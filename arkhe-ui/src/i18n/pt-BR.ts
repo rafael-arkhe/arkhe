@@ -442,7 +442,6 @@ export const PT_BR: MessageCatalog = {
       receiptsUnit: 'recibos',
       reverifyButton: 'Reverificar pacote',
       loadAnotherButton: 'Carregar outro .ovb',
-      cancelButton: 'Cancelar',
       dismissErrorAriaLabel: 'Fechar alerta',
       recoveryModal: {
         closeAriaLabel: 'Fechar modal de recuperação',

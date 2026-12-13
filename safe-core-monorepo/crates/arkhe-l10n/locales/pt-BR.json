@@ -18,7 +18,6 @@
   "verify_error.invalid_cbor": "CBOR determinístico inválido: {detail}",
   "verify_error.invalid_mmr": "consistência MMR inválida: {detail}",
   "verify_error.disallowed_mmr_profile": "perfil MMR não autorizado pela política: {detail}",
-  "verify_error.unregistered_context": "contexto FIPS 204 não registrado",
   "verify_error.invalid_ovb": "pacote .ovb inválido: {detail}",
 
   "verify.status.passed": "[ ok ]",

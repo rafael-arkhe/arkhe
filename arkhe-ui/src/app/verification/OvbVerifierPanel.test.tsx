@@ -12,7 +12,9 @@ import {
   type OvbReceiptSummary,
   type OvbVerificationReport,
   parseOvbReport,
+  VerifyWorkerError,
 } from '../verify-protocol';
+import { createWorkerVerifyApi } from '../verify-worker-supervisor';
 import { OvbVerifierPanel } from './OvbVerifierPanel';
 import type { WasmState } from './shared-ui';
 
@@ -185,6 +187,7 @@ function makeVerifyApi(
     receiptIndex: number,
     options?: VerifyCallOptions,
   ) => Promise<Uint8Array> = async (bytes) => bytes,
+  overrides: Partial<VerifyApi> = {},
 ): VerifyApi {
   return {
     verifyAttestation: async () => ({
