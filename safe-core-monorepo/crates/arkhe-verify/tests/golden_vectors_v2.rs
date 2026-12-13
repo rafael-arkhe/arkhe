@@ -78,10 +78,22 @@ fn sibling_golden_vectors_path() -> Option<PathBuf> {
 
 #[test]
 fn fips204_context_registry_covers_all_normative_domains() {
-    assert_eq!(Fips204Context::WormgraphV1.as_bytes(), FIPS204_CTX_WORMGRAPH_V1);
-    assert_eq!(Fips204Context::EvidentialV2.as_bytes(), FIPS204_CTX_EVIDENTIAL_V2);
-    assert_eq!(Fips204Context::EvidentialV3.as_bytes(), FIPS204_CTX_EVIDENTIAL_V3);
-    assert_eq!(Fips204Context::HybridPqcV1.as_bytes(), FIPS204_CTX_HYBRID_PQC_V1);
+    assert_eq!(
+        Fips204Context::WormgraphV1.as_bytes(),
+        FIPS204_CTX_WORMGRAPH_V1
+    );
+    assert_eq!(
+        Fips204Context::EvidentialV2.as_bytes(),
+        FIPS204_CTX_EVIDENTIAL_V2
+    );
+    assert_eq!(
+        Fips204Context::EvidentialV3.as_bytes(),
+        FIPS204_CTX_EVIDENTIAL_V3
+    );
+    assert_eq!(
+        Fips204Context::HybridPqcV1.as_bytes(),
+        FIPS204_CTX_HYBRID_PQC_V1
+    );
     assert_eq!(Fips204Context::AfirV2.as_bytes(), FIPS204_CTX_AFIR_V2);
     assert_eq!(Fips204Context::Rfc0002V1.as_bytes(), FIPS204_CTX_RFC0002_V1);
     assert_eq!(

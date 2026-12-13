@@ -238,8 +238,8 @@ export function mapOvbError(
   if (
     workerCode === 'worker-timeout' ||
     lower.includes('[err_worker_timeout]') ||
-    lower.includes('timed out') ||
     lower.includes('timeout') ||
+    lower.includes('timed out') ||
     lower.includes('time limit') ||
     lower.includes('tempo limite') ||
     lower.includes('tempo esgotado')

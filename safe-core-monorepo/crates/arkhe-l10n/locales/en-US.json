@@ -220,6 +220,17 @@
   "cli.out.info_core": "Unified core: arkhe-verify (same Rust core as arkhe-verify-wasm)",
   "cli.out.info_primitives": "Primitives: ML-DSA-65 (FIPS 204) · BLAKE3 · CBOR RFC 8949 §4.2 · MMR · OVB v2 · Ed25519/RFC 6962",
 
+  "ovb.phase.zip_parse": "1. ZIP archive parsing",
+  "ovb.phase.manifest_cbor": "2. CBOR manifest",
+  "ovb.phase.mldsa65_signature": "3. ML-DSA-65 signature",
+  "ovb.phase.bundle_id": "4. Bundle ID (BLAKE3)",
+  "ovb.phase.file_integrity": "5. File integrity",
+  "ovb.phase.wasm_digest": "6. Pinned runtime digest",
+  "ovb.phase.execution_policy": "7. Execution policy",
+  "ovb.phase.afir_receipts": "8. AFiR Receipts",
+  "ovb.phase.mmr_consistency": "9. MMR consistency proof",
+  "ovb.phase.final_verdict": "10. Final verdict",
+
   "ovb.manifest.missing_version": "required field 'version' is missing or invalid",
   "ovb.manifest.unsupported_version": "unsupported manifest version: {version} (expected {expected})",
   "ovb.manifest.missing_field": "required field '{field}' is missing",

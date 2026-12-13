@@ -2,8 +2,15 @@
 //! `arkhe-verify-primitives` versioned multi-suite envelopes.
 
 use arkhe_verify_primitives::{
-    blake3_bytes, decode_and_verify_receipt_envelope, verify_receipt_envelope, EnvelopeError,
-    Fips204Context, MmrProofRef, ReceiptEnvelope, SuiteId, SuitePolicy,
+    blake3_bytes, Fips204Context, MmrProofRef, ReceiptEnvelope, SuiteId,
+};
+#[cfg(all(
+    feature = "ml-dsa-65",
+    feature = "ml-dsa-44",
+    feature = "ed25519-legacy"
+))]
+use arkhe_verify_primitives::{
+    decode_and_verify_receipt_envelope, verify_receipt_envelope, EnvelopeError, SuitePolicy,
     RECEIPT_ENVELOPE_VERSION_V1,
 };
 

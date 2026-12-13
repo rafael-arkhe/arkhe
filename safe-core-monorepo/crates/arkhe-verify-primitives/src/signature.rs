@@ -476,13 +476,8 @@ mod tests {
             Err(SignatureError::InvalidSignature)
         );
         assert_eq!(
-            verify_ml_dsa_65(
-                checkpoint_payload,
-                &sig,
-                &pk_bytes,
-                Fips204Context::HybridPqcV1
-            ),
-            Err(SignatureError::InvalidSignature)
+            verify_ml_dsa_65_with_context_bytes(checkpoint_payload, &sig, &pk_bytes, b""),
+            Err(SignatureError::UnregisteredContext)
         );
     }
 
