@@ -1,4 +1,4 @@
-import { Textarea, useLocale } from '@arkhe/ui';
+import { DiagnosticText, Textarea, useLocale } from '@arkhe/ui';
 import { useEffect, useState } from 'react';
 
 import { useTrustRoots } from './TrustRootProvider';
@@ -10,6 +10,8 @@ import {
   validateTrustRootManaged,
 } from './trust-root-validation-cache';
 import type { TrustRootValidation, VerifyApi } from './verify-adapter';
+
+const DIAG_SLOT_MARKER = '__ARKHE_DIAG_SLOT__';
 
 export interface TrustRootsViewProps {
   verifyApi: VerifyApi | null;
@@ -73,12 +75,17 @@ export function TrustRootsView({ verifyApi }: TrustRootsViewProps) {
     };
   }, [verifyApi, draftJson]);
 
-  const validationError =
-    validation && !validation.ok
-      ? validation.error === 'empty'
-        ? catalog.app.desktop.trustRootUi.emptyError
-        : catalog.app.desktop.trustRootUi.invalidError(validation.error ?? '')
+  const hasValidationError = Boolean(validation && !validation.ok);
+  const isEmptyValidationError = Boolean(
+    validation && !validation.ok && validation.error === 'empty',
+  );
+  const rawValidationError =
+    validation && !validation.ok && validation.error && validation.error !== 'empty'
+      ? validation.error
       : null;
+  const [invalidPrefix, invalidSuffix] = catalog.app.desktop.trustRootUi
+    .invalidError(DIAG_SLOT_MARKER)
+    .split(DIAG_SLOT_MARKER);
 
   return (
     <div className="ovb-stack" data-testid="trust-roots-view">
@@ -107,14 +114,24 @@ export function TrustRootsView({ verifyApi }: TrustRootsViewProps) {
               updateProfileJson(activeProfile.id, nextValue);
             }
           }}
-          aria-invalid={validationError !== null ? true : undefined}
-          aria-describedby={validationError !== null ? errorId : undefined}
+          aria-invalid={hasValidationError ? true : undefined}
+          aria-describedby={hasValidationError ? errorId : undefined}
           placeholder={catalog.app.attestationForm.trustRootPlaceholder}
         />
 
-        {validationError !== null && (
+        {hasValidationError && (
           <p id={errorId} className="app-form__error" role="alert">
-            {validationError}
+            {isEmptyValidationError ? (
+              catalog.app.desktop.trustRootUi.emptyError
+            ) : rawValidationError ? (
+              <DiagnosticText
+                message={rawValidationError}
+                prefix={invalidPrefix}
+                suffix={invalidSuffix}
+              />
+            ) : (
+              catalog.app.desktop.trustRootUi.invalidError(null)
+            )}
           </p>
         )}
       </section>

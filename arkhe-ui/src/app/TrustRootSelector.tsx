@@ -1,4 +1,4 @@
-import { HiddenFileTrigger, Input, Textarea, useLocale } from '@arkhe/ui';
+import { DiagnosticText, HiddenFileTrigger, Input, Textarea, useLocale } from '@arkhe/ui';
 import {
   ChevronDown,
   ChevronRight,
@@ -495,10 +495,10 @@ export function TrustRootSelector({
           <label htmlFor={selectId} className="app-trust-root__label">
             {picker.profileLabel}
           </label>
-          <select
+          <Select
             ref={selectRef}
             id={selectId}
-            className="app-trust-root__select"
+            size="sm"
             data-testid="trust-root-profile-select"
             value={activeProfile.id}
             onChange={handleProfileChange}
@@ -513,7 +513,7 @@ export function TrustRootSelector({
                 {profile.name}
               </option>
             ))}
-          </select>
+          </Select>
           {keyCountBadge}
         </div>
 
@@ -526,52 +526,57 @@ export function TrustRootSelector({
             }}
           >
             {({ open }) => (
-              <button
+              <Button
                 type="button"
-                className="app-trust-root__action-btn"
+                variant="secondary"
+                size="sm"
                 data-testid="trust-root-import-btn"
                 onClick={open}
               >
                 <Upload size={13} strokeWidth={1.75} aria-hidden="true" />
                 <span>{picker.importButton}</span>
-              </button>
+              </Button>
             )}
           </HiddenFileTrigger>
-          <button
+          <Button
             type="button"
-            className="app-trust-root__action-btn"
+            variant="secondary"
+            size="sm"
             data-testid="trust-root-export-btn"
             onClick={handleExport}
           >
             <Download size={13} strokeWidth={1.75} aria-hidden="true" />
             <span>{picker.exportButton}</span>
-          </button>
+          </Button>
           {!collapsible && (
             <>
-              <button
+              <Button
                 type="button"
-                className="app-trust-root__action-btn"
+                variant="secondary"
+                size="sm"
                 data-testid="trust-root-rename-btn"
                 disabled={activeProfile.readonly}
                 onClick={openRenameForm}
               >
                 {picker.renameButton}
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
-                className="app-trust-root__action-btn app-trust-root__action-btn--danger"
+                variant="secondary"
+                size="sm"
                 data-testid="trust-root-delete-btn"
                 disabled={activeProfile.readonly}
                 onClick={handleDelete}
               >
                 {picker.deleteButton}
-              </button>
+              </Button>
             </>
           )}
           {collapsible && (
-            <button
+            <Button
               type="button"
-              className="app-trust-root__toggle-btn"
+              variant="ghost"
+              size="sm"
               aria-expanded={isExpanded}
               aria-controls={bodyPanelId}
               data-testid="trust-root-toggle-btn"
@@ -583,7 +588,7 @@ export function TrustRootSelector({
                 <ChevronDown size={15} strokeWidth={1.75} aria-hidden="true" />
               )}
               <span>{isExpanded ? picker.collapseButton : picker.expandButton}</span>
-            </button>
+            </Button>
           )}
         </div>
       </div>
@@ -591,7 +596,7 @@ export function TrustRootSelector({
       {/* Inline errors or storage notices remain visible even when collapsed */}
       {validation && !validation.ok && validation.error && (
         <p className="app-trust-root__error" role="alert" data-testid="trust-root-validation-error">
-          {validation.error}
+          <DiagnosticText message={validation.error} />
         </p>
       )}
 
@@ -626,7 +631,9 @@ export function TrustRootSelector({
                 {fingerprints.map((fp, idx) => (
                   <span key={fp}>
                     {idx > 0 ? ' · ' : ''}
-                    <code className="app-trust-root__fp-chip">{fp}</code>
+                    <Badge status="pending">
+                      <code>{fp}</code>
+                    </Badge>
                   </span>
                 ))}
               </span>
@@ -678,14 +685,15 @@ export function TrustRootSelector({
             >
               {picker.saveButton}
             </button>
-            <button
+            <Button
               type="button"
-              className="app-trust-root__action-btn"
+              variant="secondary"
+              size="sm"
               data-testid="trust-root-cancel-btn"
               onClick={handleCancelInline}
             >
               {picker.cancelButton}
-            </button>
+            </Button>
           </div>
         )}
 
@@ -712,40 +720,43 @@ export function TrustRootSelector({
             <span className="app-trust-root__description" data-testid="trust-root-description">
               {activeProfile.description}
             </span>
-            <span className="app-trust-root__kind-tag" data-testid="trust-root-kind-badge">
+            <Badge status="pending" data-testid="trust-root-kind-badge">
               {activeProfile.readonly ? picker.builtInBadge : picker.customBadge}
-            </span>
+            </Badge>
           </div>
 
           {collapsible && (
             <div className="app-trust-root__actions">
-              <button
+              <Button
                 type="button"
-                className="app-trust-root__action-btn"
+                variant="secondary"
+                size="sm"
                 data-testid="trust-root-new-btn"
                 onClick={openNewProfileForm}
               >
                 <Plus size={13} strokeWidth={1.75} aria-hidden="true" />
                 <span>{picker.newProfileButton}</span>
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
-                className="app-trust-root__action-btn"
+                variant="secondary"
+                size="sm"
                 data-testid="trust-root-rename-btn"
                 disabled={activeProfile.readonly}
                 onClick={openRenameForm}
               >
                 {picker.renameButton}
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
-                className="app-trust-root__action-btn app-trust-root__action-btn--danger"
+                variant="secondary"
+                size="sm"
                 data-testid="trust-root-delete-btn"
                 disabled={activeProfile.readonly}
                 onClick={handleDelete}
               >
                 {picker.deleteButton}
-              </button>
+              </Button>
             </div>
           )}
         </div>
@@ -789,23 +800,25 @@ export function TrustRootSelector({
             {isDirty && (
               <div className="app-trust-root__manual-actions">
                 {!activeProfile.readonly && (
-                  <button
+                  <Button
                     type="button"
-                    className="app-trust-root__action-btn"
+                    variant="secondary"
+                    size="sm"
                     data-testid="trust-root-update-btn"
                     onClick={() => onUpdateProfileJson(activeProfile.id, trustRootJson)}
                   >
                     {picker.updateProfileButton}
-                  </button>
+                  </Button>
                 )}
-                <button
+                <Button
                   type="button"
-                  className="app-trust-root__action-btn"
+                  variant="secondary"
+                  size="sm"
                   data-testid="trust-root-save-manual-btn"
                   onClick={openSaveManualForm}
                 >
                   {picker.saveAsProfileButton}
-                </button>
+                </Button>
               </div>
             )}
           </div>

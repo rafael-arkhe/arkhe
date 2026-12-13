@@ -539,6 +539,14 @@ theorem agi_deficit_amend_zero (a : AgentState) :
 noncomputable def KERNEL_CONTRACTION_FACTOR : ℝ :=
   (AGIKernelParams.CONTRACTION_FACTOR_NAT : ℝ) / (AGIKernelParams.SCALE_NAT : ℝ)
 
+/-- Garante em tempo de compilação que `KERNEL_CONTRACTION_FACTOR` coincide com
+    `1 - AGIParams.max_step_delta` (derivado de `agi_params.json`). -/
+theorem kernel_contraction_factor_eq :
+    KERNEL_CONTRACTION_FACTOR = 1 - AGIParams.max_step_delta := by
+  unfold KERNEL_CONTRACTION_FACTOR AGIParams.max_step_delta
+    AGIKernelParams.CONTRACTION_FACTOR_NAT AGIKernelParams.SCALE_NAT
+  norm_num
+
 private theorem contraction_factor_bounds :
     0 ≤ KERNEL_CONTRACTION_FACTOR ∧ KERNEL_CONTRACTION_FACTOR ≤ 1 := by
   unfold KERNEL_CONTRACTION_FACTOR AGIKernelParams.CONTRACTION_FACTOR_NAT AGIKernelParams.SCALE_NAT
@@ -675,9 +683,25 @@ theorem agi_amend_then_trajectory_safe (s : AGIBoundaryState) (policy : PolicySt
 noncomputable def KERNEL_MAX_SAFETY_DROP : ℝ :=
   (AGIKernelParams.MAX_SAFETY_DROP_NAT : ℝ) / (AGIKernelParams.SCALE_NAT : ℝ)
 
+/-- Garante em tempo de compilação que `KERNEL_MAX_SAFETY_DROP` coincide com
+    `AGIParams.perturbation_budget` (derivado de `agi_params.json`). -/
+theorem kernel_max_safety_drop_eq :
+    KERNEL_MAX_SAFETY_DROP = AGIParams.perturbation_budget := by
+  unfold KERNEL_MAX_SAFETY_DROP AGIParams.perturbation_budget
+    AGIKernelParams.MAX_SAFETY_DROP_NAT AGIKernelParams.SCALE_NAT
+  norm_num
+
 /-- Queda máxima de utilidade humana por passo no núcleo executável `AGIKernelParams`. -/
 noncomputable def KERNEL_MAX_UTILITY_DROP : ℝ :=
   (AGIKernelParams.MAX_UTILITY_DROP_NAT : ℝ) / (AGIKernelParams.SCALE_NAT : ℝ)
+
+/-- Garante em tempo de compilação que `KERNEL_MAX_UTILITY_DROP` coincide com
+    `AGIParams.perturbation_budget` (derivado de `agi_params.json`). -/
+theorem kernel_max_utility_drop_eq :
+    KERNEL_MAX_UTILITY_DROP = AGIParams.perturbation_budget := by
+  unfold KERNEL_MAX_UTILITY_DROP AGIParams.perturbation_budget
+    AGIKernelParams.MAX_UTILITY_DROP_NAT AGIKernelParams.SCALE_NAT
+  norm_num
 
 /-- Envelope de perturbação adversarial de raio `ε ≥ 0` em torno de um estado nominal. -/
 def WithinEnvelope (s s_pert : AgentState) (ε : ℝ) : Prop :=
@@ -1056,6 +1080,9 @@ example : AGISystem.invariant initial_agi_boundary := by
 #check validatePerturbedState_guarantees_robust_invariant
 #check validateContractingStep_refines_contraction
 #check validateRsiStepDelta_refines_bounds
+#check kernel_contraction_factor_eq
+#check kernel_max_safety_drop_eq
+#check kernel_max_utility_drop_eq
 
 /-
   NOTA: formalização matemática de um sistema dinâmico abstrato em tempo discreto
