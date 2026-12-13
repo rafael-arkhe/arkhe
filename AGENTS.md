@@ -487,3 +487,34 @@ Execute a verificação localmente na raiz do repositório:
 python3 tools/scripts/ci_supply_chain_guard.py --repo-root .
 zizmor --offline .github/workflows
 ```
+
+## Detecção Dinâmica de Crates Cargo Afetados (`cargo-affected-changes`)
+
+Os workflows `.github/workflows/arkhe-ui-ci.yml` (jobs `changes` e `arkhe-ui-ci-gate`) e `.github/workflows/build-verify-wasm.yml` (jobs `changes` e `build-verify-wasm-gate`) utilizam a ação composta compartilhada `.github/actions/cargo-affected-changes` para resolver automaticamente dependências locais transitivas (`path` e `workspace = true`) a partir dos manifestos `Cargo.toml` com Python `tomllib`, sem listas manuais de caminhos em YAML.
+
+Antes de enviar alterações, execute o detector localmente na raiz do repositório para conferir quais crates são monitorados e se o diff atual aciona o workflow:
+
+```bash
+python3 .github/actions/cargo-affected-changes/cargo_affected_changes.py \
+  --manifest safe-core-monorepo/crates/arkhe-verify-wasm/Cargo.toml \
+  --manifest arkhe-ui/src-tauri/Cargo.toml \
+  --extra-path 'arkhe-ui/**' \
+  --extra-path 'toolchain-manifest.json' \
+  --extra-path '.github/workflows/arkhe-ui-ci.yml' \
+  --base-ref origin/main \
+  --head-ref HEAD
+
+python3 .github/actions/cargo-affected-changes/cargo_affected_changes.py \
+  --manifest verification/arkhe-proof-release/Cargo.toml \
+  --manifest verification/arkhe-proof-release/loader/Cargo.toml \
+  --extra-path 'verification/arkhe-proof-release/**' \
+  --extra-path '.github/workflows/build-verify-wasm.yml' \
+  --base-ref origin/main \
+  --head-ref HEAD
+```
+
+Para executar a suíte de testes unitários do detector:
+
+```bash
+python3 -m unittest tests/test_cargo_affected_changes.py -v
+```
