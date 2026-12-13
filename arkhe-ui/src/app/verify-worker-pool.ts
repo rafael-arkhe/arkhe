@@ -13,22 +13,45 @@ import type {
   VerifyWorkerResponse,
 } from './verify-protocol';
 
+/** Opções de execução por chamada no modo de worker efêmero. */
+export interface VerifyCallOptions {
+  /** Tempo máximo de parede (ms) antes de encerrar o worker isolado. */
+  timeoutMs?: number;
+  /** Sinal de cancelamento que termina imediatamente o worker em execução. */
+  signal?: AbortSignal;
+}
+
 /** O que a app pode pedir ao verificador (executa num Web Worker dedicado). */
 export interface VerifyApi {
   /** Confere uma atestação JSON legada fora da thread principal. */
-  verifyAttestation(attestationJson: string, trustRootJson: string): Promise<AttestationReport>;
+  verifyAttestation(
+    attestationJson: string,
+    trustRootJson: string,
+    options?: VerifyCallOptions,
+  ): Promise<AttestationReport>;
 
   /** Verifica um pacote `.ovb` (ZIP v2) fora da thread principal. */
-  verifyOvbBundle(bundleBytes: Uint8Array, trustRootJson?: string): Promise<OvbVerificationReport>;
+  verifyOvbBundle(
+    bundleBytes: Uint8Array,
+    trustRootJson?: string,
+    options?: VerifyCallOptions,
+  ): Promise<OvbVerificationReport>;
 
   /** Altera 1 byte num recibo `.ovb` em memória fora da thread principal. */
-  tamperOvbReceiptByte(bundleBytes: Uint8Array, receiptIndex: number): Promise<Uint8Array>;
+  tamperOvbReceiptByte(
+    bundleBytes: Uint8Array,
+    receiptIndex: number,
+    options?: VerifyCallOptions,
+  ): Promise<Uint8Array>;
 
   /** Valida um trust root JSON fora da thread principal. */
-  validateTrustRoot(trustRootJson: string): Promise<TrustRootValidation>;
+  validateTrustRoot(
+    trustRootJson: string,
+    options?: VerifyCallOptions,
+  ): Promise<TrustRootValidation>;
 
   /**
-   * Termina o Web Worker subjacente e rejeita quaisquer pedidos ainda em voo.
+   * Termina o(s) Web Worker(s) subjacente(s) e rejeita quaisquer pedidos ainda em voo.
    * Idempotente: chamadas adicionais não têm efeito.
    */
   dispose(): void;

@@ -15,8 +15,8 @@ from __future__ import annotations
 import argparse
 import subprocess
 import sys
+from collections.abc import Iterable, Sequence
 from pathlib import Path, PurePosixPath
-from typing import Iterable, Sequence
 
 DEFAULT_TARGET_PREFIX = "arkhe-rsi-jax"
 DEFAULT_EXEMPTIONS_REL = "arkhe-rsi-jax/.rsi-artifact-exemptions.txt"

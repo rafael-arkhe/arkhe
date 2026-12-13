@@ -148,7 +148,7 @@ def test_export_static_html(tmp_path):
     path = str(tmp_path / "dash.html")
     result = export_static_html(path)
     assert result == path
-    with open(path, "r", encoding="utf-8") as f:
+    with open(path, encoding="utf-8") as f:
         html = f.read()
     assert "plotly" in html.lower()
 
@@ -158,7 +158,7 @@ def test_export_static_html_accessibility(tmp_path):
     update_state({"phi_total": 0.769, "tunnel_grid": grid})
     path = str(tmp_path / "dash_a11y.html")
     export_static_html(path)
-    with open(path, "r", encoding="utf-8") as f:
+    with open(path, encoding="utf-8") as f:
         html = f.read()
     assert '<html lang="pt-BR">' in html
     assert "<title>" in html and "</title>" in html

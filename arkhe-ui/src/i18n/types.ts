@@ -420,6 +420,16 @@ export interface MessageCatalog {
       readonly receiptsUnit: string;
       readonly reverifyButton: string;
       readonly loadAnotherButton: string;
+      readonly cancelButton: string;
+      readonly dismissErrorAriaLabel: string;
+      readonly recoveryModal: {
+        readonly closeAriaLabel: string;
+        readonly timeoutLimitTag: (bundleName: string, timeoutSeconds: number) => string;
+        readonly crashTag: (bundleName: string) => string;
+        readonly dismissButton: string;
+        readonly loadAnotherButton: string;
+        readonly retryButton: string;
+      };
       readonly resultsTitle: string;
       readonly verifyingLabel: string;
       readonly verificationFailedBadge: string;
@@ -520,6 +530,11 @@ export interface MessageCatalog {
       readonly metadataFormatVersion: string;
       readonly metadataReceiptCount: string;
       readonly metadataArchiveBytes: string;
+      readonly metadataMmrMatchLabel: string;
+      readonly metadataMmrMatched: string;
+      readonly metadataMmrMismatch: string;
+      readonly metadataMmrUnavailable: string;
+      readonly metadataUnavailable: string;
       readonly metadataReceipts: string;
       readonly metadataReceiptsVerified: (count: number) => string;
       readonly openTamperLabLink: string;
@@ -550,14 +565,12 @@ export interface MessageCatalog {
       readonly tabReceipts: (receiptCount: number) => string;
       readonly tabMetadata: string;
       readonly tabRawJson: string;
-      readonly exportJsonButton: string;
       readonly exportCsvButton: string;
+      readonly exportSarifButton: string;
       readonly printSummaryButton: string;
       readonly copyButton: string;
       readonly copiedLabel: string;
-      readonly copyDigestAriaLabel: (receiptId: string) => string;
       readonly copyFieldAriaLabel: (fieldLabel: string) => string;
-      readonly copyJsonButton: string;
       readonly downloadJsonButton: string;
       readonly filterAll: (count: number) => string;
       readonly filterPassed: (count: number) => string;
@@ -566,8 +579,6 @@ export interface MessageCatalog {
       readonly phaseExpandAriaLabel: (phaseLabel: string) => string;
       readonly phaseNoChecks: string;
       readonly phaseEmptyFailed: string;
-      readonly checkPassed: string;
-      readonly checkFailed: string;
       readonly receiptsSearchPlaceholder: string;
       readonly receiptsSearchAriaLabel: string;
       readonly receiptsFilterAriaLabel: string;
@@ -853,6 +864,9 @@ export interface MessageCatalog {
       readonly invalidArchive: ErrorMessageEntry;
       readonly readFailed: ErrorMessageEntry;
       readonly tamperFailed: ErrorMessageEntry;
+      readonly workerCrash: ErrorMessageEntry;
+      readonly workerTimeout: ErrorMessageEntry;
+      readonly cancelled: ErrorMessageEntry;
       readonly unknown: ErrorMessageEntry;
     };
     readonly gguf: {

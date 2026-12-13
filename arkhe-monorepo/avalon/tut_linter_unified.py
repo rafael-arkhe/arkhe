@@ -17,11 +17,11 @@ Invariants: INV-TUT-01, INV-TUT-02, INV-PHI-01, INV-DATA-01, INV-MOCK-01,
            INV-SIGMA-01, INV-DFT-01, INV-OPT-01, INV-OPT-02
 """
 
-import numpy as np
-import re
 import ast
+import re
 from pathlib import Path
-from typing import List, Dict, Optional
+
+import numpy as np
 
 
 class TUTLinterUnified:
@@ -58,7 +58,7 @@ class TUTLinterUnified:
 
     def __init__(self, tolerance: float = 1e-6):
         self.tolerance = tolerance
-        self.violations: List[Dict] = []
+        self.violations: list[dict] = []
 
     # ------------------------------------------------------------------
     # Context helpers
@@ -103,8 +103,8 @@ class TUTLinterUnified:
         Text-based checks then see only real code, so a module's own
         docstrings and string-literal patterns cannot match themselves.
         """
-        import tokenize
         import io
+        import tokenize
 
         def _idx(line: int, col: int) -> int:
             cum = 0
@@ -194,7 +194,9 @@ class TUTLinterUnified:
 
         return True
 
-    def compute_mean_tanh_bound(self, sigma_array: np.ndarray, source: str = "unknown") -> Optional[float]:
+    def compute_mean_tanh_bound(
+        self, sigma_array: np.ndarray, source: str = "unknown"
+    ) -> float | None:
         """Compute the ensemble TUT bound from an array of Sigma values."""
         sigma_array = np.asarray(sigma_array).flatten()
         if len(sigma_array) == 0:
@@ -583,8 +585,8 @@ class TUTLinterUnified:
 
 def main():
     """CLI entry point for CI integration."""
-    import sys
     import argparse
+    import sys
 
     parser = argparse.ArgumentParser(description="Avalon TUT Linter Unified v2.1")
     parser.add_argument("paths", nargs="+", help="Files or directories to scan")

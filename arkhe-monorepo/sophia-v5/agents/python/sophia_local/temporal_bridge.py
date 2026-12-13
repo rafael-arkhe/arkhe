@@ -4,6 +4,7 @@ Garante Loopseal-1 (ancoragem temporal) e Loopseal-2 (prova imutável) sem
 qualquer dependência de rede. O ledger é um arquivo JSONL local:
 cada registro referencia o hash do anterior (cadeia) e assina o payload.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -11,7 +12,7 @@ import json
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 GENESIS = "0" * 64
 
@@ -25,10 +26,8 @@ class TemporalBridge:
         self.ledger_path.parent.mkdir(parents=True, exist_ok=True)
 
     @staticmethod
-    def _hash(payload: Dict[str, Any]) -> str:
-        return hashlib.sha3_256(
-            json.dumps(payload, sort_keys=True).encode("utf-8")
-        ).hexdigest()
+    def _hash(payload: dict[str, Any]) -> str:
+        return hashlib.sha3_256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
 
     @staticmethod
     def _now() -> str:
@@ -43,7 +42,7 @@ class TemporalBridge:
         except json.JSONDecodeError:
             return GENESIS
 
-    def anchor(self, event: str, data: Dict[str, Any]) -> str:
+    def anchor(self, event: str, data: dict[str, Any]) -> str:
         """Ancora um evento na cadeia local. Append-only, imutável e auditável."""
         with self._lock:
             previous = self._last_hash()
@@ -53,14 +52,15 @@ class TemporalBridge:
                 "data": data,
                 "previous": previous,
             }
-            seal = self._hash({"event": event, "timestamp": record["timestamp"],
-                               "data": data, "previous": previous})
+            seal = self._hash(
+                {"event": event, "timestamp": record["timestamp"], "data": data, "previous": previous}
+            )
             record["seal"] = seal
             with self.ledger_path.open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps(record, sort_keys=True) + "\n")
         return seal
 
-    def tail(self, n: int = 20) -> List[Dict[str, Any]]:
+    def tail(self, n: int = 20) -> list[dict[str, Any]]:
         if not self.ledger_path.exists():
             return []
         lines = self.ledger_path.read_text(encoding="utf-8").strip().splitlines()
@@ -76,8 +76,14 @@ class TemporalBridge:
             rec = json.loads(line)
             if rec.get("previous") != previous:
                 return False, count
-            expected = self._hash({"event": rec["event"], "timestamp": rec["timestamp"],
-                                   "data": rec["data"], "previous": rec["previous"]})
+            expected = self._hash(
+                {
+                    "event": rec["event"],
+                    "timestamp": rec["timestamp"],
+                    "data": rec["data"],
+                    "previous": rec["previous"],
+                }
+            )
             if rec.get("seal") != expected:
                 return False, count
             previous = rec["seal"]
@@ -89,13 +95,14 @@ class TemporalBridge:
             return 0
         return len(self.ledger_path.read_text(encoding="utf-8").strip().splitlines())
 
-    def anchor_cycle(self, metrics: Dict[str, float]) -> str:
+    def anchor_cycle(self, metrics: dict[str, float]) -> str:
         """Ancora as métricas de um ciclo de agentes na TemporalChain."""
         return self.anchor("sophia_cycle", metrics)
 
 
-def load_bridge(path: Optional[str] = None) -> TemporalBridge:
+def load_bridge(path: str | None = None) -> TemporalBridge:
     import tempfile
+
     if path:
         return TemporalBridge(Path(path))
     return TemporalBridge(Path(tempfile.gettempdir()) / "sophia_ledger.jsonl")

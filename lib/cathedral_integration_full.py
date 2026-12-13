@@ -257,7 +257,8 @@ class SINDyBridge1089:
                 for coef, name in zip(self._Xi[:, dim], self._feature_names)
                 if abs(coef) > self.threshold
             ]
-            eqs.append("dx%d/dt = %s" % (dim, " + ".join(terms) if terms else "0"))
+            rhs = " + ".join(terms) if terms else "0"
+            eqs.append(f"dx{dim}/dt = {rhs}")
         return eqs
 
     def get_sparsity(self):

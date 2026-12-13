@@ -6,7 +6,6 @@ import importlib.util
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Optional
 
 import pytest
 from eth_account import Account
@@ -39,9 +38,9 @@ def _build_message(
     address: str,
     uri: str,
     nonce: str,
-    issued_at: Optional[str] = None,
-    expiration_time: Optional[str] = None,
-    not_before: Optional[str] = None,
+    issued_at: str | None = None,
+    expiration_time: str | None = None,
+    not_before: str | None = None,
     chain_id: int = 999,
 ) -> str:
     now_str = issued_at if issued_at is not None else _iso(datetime.now(timezone.utc))
