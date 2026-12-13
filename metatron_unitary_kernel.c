@@ -391,6 +391,39 @@ static void test_zeno_contract_handoff(void) {
     printf("✅ test_zeno_contract_handoff PASSED\n");
 }
 
+static void test_observador_cycle_zeno_adapter(void) {
+    PrimordialState obs;
+    ZenoState zeno;
+    CoherenceState init_coh;
+
+    ObservadorPrimordial_Init(&obs);
+    Zeno_Init(&zeno, ZENO_TARGET_RATIO, ZENO_TOLERANCE, &init_coh);
+    ZenoVetoContext vctx = { .zeno = &zeno, .dt_us = 1 };
+
+    /* Estado decoerente deve ser recuperado via Zeno_VetoAdapter (OBS_VETO_RECOVERED) */
+    CoherenceState decoh = { .phi_c = 0.25, .phi_delta = 1.00, .ratio = 0.25, .entropy = 0.75 };
+    CoherenceState out = ObservadorPrimordial_Cycle(&obs, decoh, 10.0, Zeno_VetoAdapter, &vctx);
+    assert(out.ratio == ZENO_RESTORE_RATIO);
+    assert(out.phi_c == ZENO_RESTORE_PHI_C);
+    assert(out.entropy == ZENO_RESTORE_ENTROPY);
+    assert(ObservadorPrimordial_IsAwake(&obs) == true);
+    assert(zeno.veto_count == 1);
+
+    /* Watchdog disparado retorna OBS_VETO_FAILED e o ciclo deve falhar fechado */
+    zeno.watchdog_tripped = true;
+    out = ObservadorPrimordial_Cycle(&obs, decoh, 20.0, Zeno_VetoAdapter, &vctx);
+    assert(out.phi_c == 0.0 && out.phi_delta == 1.0 && out.ratio == 0.0 && out.entropy == 1.0);
+    assert(ObservadorPrimordial_IsAwake(&obs) == false);
+
+    /* Contexto NULL também retorna OBS_VETO_FAILED e falha fechado */
+    zeno.watchdog_tripped = false;
+    out = ObservadorPrimordial_Cycle(&obs, decoh, 30.0, Zeno_VetoAdapter, NULL);
+    assert(out.phi_c == 0.0 && out.phi_delta == 1.0 && out.ratio == 0.0 && out.entropy == 1.0);
+    assert(ObservadorPrimordial_IsAwake(&obs) == false);
+
+    printf("✅ test_observador_cycle_zeno_adapter PASSED\n");
+}
+
 int main(void) {
     printf("=== METATRON UNIT TESTS (K13, dt=0.001, gamma_b=255.0) ===\n");
     test_cayley_invert_roundtrip();
@@ -400,6 +433,7 @@ int main(void) {
     test_placement_bounds();
     test_observador_integration();
     test_zeno_contract_handoff();
+    test_observador_cycle_zeno_adapter();
     printf("=== ALL METATRON TESTS PASSED ===\n");
     return 0;
 }

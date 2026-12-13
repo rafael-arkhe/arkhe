@@ -7,7 +7,9 @@ on:
     paths:
       - "zeno_params.json"
       - "zeno_params.h"
+      - "zeno_veto.h"
       - "zeno_veto.c"
+      - "observador_primordial.h"
       - "observador_primordial.c"
       - "coherence.h"
       - "lean-llm-agi/ZenoParams.lean"
@@ -19,7 +21,9 @@ on:
     paths:
       - "zeno_params.json"
       - "zeno_params.h"
+      - "zeno_veto.h"
       - "zeno_veto.c"
+      - "observador_primordial.h"
       - "observador_primordial.c"
       - "coherence.h"
       - "lean-llm-agi/ZenoParams.lean"
@@ -51,8 +55,10 @@ jobs:
           set -euo pipefail
           python3 tools/scripts/sync_zeno_params.py --check
 
-      - name: Build and run zeno_veto.c unit tests (C99 strict)
+      - name: Build and run zeno_veto.c and observador_primordial.c unit tests (C99 strict)
         run: |
           set -euo pipefail
-          gcc -std=c99 -Wall -Wextra -Werror -DZENO_UNIT_TEST zeno_veto.c -lm -o /tmp/zeno_veto_test
+          gcc -std=c99 -D__STDC_NO_ATOMICS__ -Wall -Wextra -Werror -DZENO_UNIT_TEST zeno_veto.c -lm -o /tmp/zeno_veto_test
           /tmp/zeno_veto_test
+          gcc -std=c99 -D__STDC_NO_ATOMICS__ -Wall -Wextra -Werror -DOBSERVADOR_UNIT_TEST observador_primordial.c -lm -o /tmp/observador_primordial_test
+          /tmp/observador_primordial_test

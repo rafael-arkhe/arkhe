@@ -29,9 +29,14 @@ jobs:
           gcc "${CFLAGS[@]}" -DZENO_UNIT_TEST zeno_veto.c -o /tmp/test_zeno_asan -lm
           gcc "${CFLAGS[@]}" -DOBSERVADOR_UNIT_TEST observador_primordial.c -o /tmp/test_obs_asan -lm
           gcc "${CFLAGS[@]}" -DMETATRON_UNIT_TEST metatron_unitary_kernel.c -o /tmp/test_metatron_asan -lm
+          gcc "${CFLAGS[@]}" -I. -DMETATRON_BRIDGE_UNIT_TEST \
+            arkhe-monorepo/bloco_517/metatron_observer_bridge.c \
+            arkhe-monorepo/bloco_517/metatron_unitary_kernel_ppu.c \
+            observador_primordial.c -o /tmp/test_bridge_asan -lm
           /tmp/test_zeno_asan
           /tmp/test_obs_asan
           /tmp/test_metatron_asan
+          /tmp/test_bridge_asan
 
       - name: Build and run unit tests under -DNDEBUG
         run: |
@@ -40,20 +45,37 @@ jobs:
           gcc "${CFLAGS[@]}" -DZENO_UNIT_TEST zeno_veto.c -o /tmp/test_zeno_ndebug -lm
           gcc "${CFLAGS[@]}" -DOBSERVADOR_UNIT_TEST observador_primordial.c -o /tmp/test_obs_ndebug -lm
           gcc "${CFLAGS[@]}" -DMETATRON_UNIT_TEST metatron_unitary_kernel.c -o /tmp/test_metatron_ndebug -lm
+          gcc "${CFLAGS[@]}" -I. -DMETATRON_BRIDGE_UNIT_TEST \
+            arkhe-monorepo/bloco_517/metatron_observer_bridge.c \
+            arkhe-monorepo/bloco_517/metatron_unitary_kernel_ppu.c \
+            observador_primordial.c -o /tmp/test_bridge_ndebug -lm
           /tmp/test_zeno_ndebug
           /tmp/test_obs_ndebug
           /tmp/test_metatron_ndebug
+          /tmp/test_bridge_ndebug
 
-      - name: Build and run embedded non-C11-atomics fallback and bridge check
+      - name: Build and run embedded non-C11-atomics fallback, standalone headers, and bridge link test
         run: |
           set -euo pipefail
           CFLAGS=(-std=c99 -D__STDC_NO_ATOMICS__ -Wall -Wextra -Werror -O2 -DNDEBUG)
           gcc "${CFLAGS[@]}" -DZENO_UNIT_TEST zeno_veto.c -o /tmp/test_zeno_c99 -lm
           gcc "${CFLAGS[@]}" -DOBSERVADOR_UNIT_TEST observador_primordial.c -o /tmp/test_obs_c99 -lm
           gcc "${CFLAGS[@]}" -DMETATRON_UNIT_TEST metatron_unitary_kernel.c -o /tmp/test_metatron_c99 -lm
+          gcc "${CFLAGS[@]}" -I. -DMETATRON_BRIDGE_UNIT_TEST \
+            arkhe-monorepo/bloco_517/metatron_observer_bridge.c \
+            arkhe-monorepo/bloco_517/metatron_unitary_kernel_ppu.c \
+            observador_primordial.c -o /tmp/test_bridge_c99 -lm
           /tmp/test_zeno_c99
           /tmp/test_obs_c99
           /tmp/test_metatron_c99
-          gcc -std=c99 -Wall -Wextra -Werror -DMETATRON_BRIDGE_SHIM -c \
-            arkhe-monorepo/bloco_517/metatron_observer_bridge.c \
-            -o /tmp/metatron_observer_bridge.o
+          /tmp/test_bridge_c99
+          # Verify independent header inclusion and separate-TU production compilation (C99 & C11)
+          for std_flags in "-std=c99 -D__STDC_NO_ATOMICS__" "-std=c11"; do
+            printf '#include "observador_primordial.h"\nint tu_obs_hdr(void) { return 0; }\n' | \
+              gcc $std_flags -Wall -Wextra -Werror -I. -x c - -c -o /tmp/hdr_obs.o
+            printf '#include "zeno_veto.h"\nint tu_zeno_hdr(void) { return 0; }\n' | \
+              gcc $std_flags -Wall -Wextra -Werror -I. -x c - -c -o /tmp/hdr_zeno.o
+            gcc $std_flags -Wall -Wextra -Werror -I. -c zeno_veto.c -o /tmp/zeno_veto.o
+            gcc $std_flags -Wall -Wextra -Werror -I. -c observador_primordial.c -o /tmp/observador_primordial.o
+            gcc $std_flags -Wall -Wextra -Werror -I. -c arkhe-monorepo/bloco_517/metatron_observer_bridge.c -o /tmp/metatron_observer_bridge.o
+          done
