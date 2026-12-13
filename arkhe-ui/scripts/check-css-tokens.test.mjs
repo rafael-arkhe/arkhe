@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { describe, it } from 'node:test';
 
 import {
   extractDeclaredTokens,
   findDuplicateTopLevelClassSelectors,
   findUndefinedTokenUsages,
+  readCssWithImports,
   validateCssFiles,
 } from './check-css-tokens.mjs';
 
@@ -69,5 +73,21 @@ describe('check-css-tokens static validation', () => {
     );
 
     assert.deepEqual(duplicates, [{ selector: '.ovb-tabs', lines: [1, 10] }]);
+  });
+
+  it('recursively resolves relative @import statements when collecting tokens', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'arkhe-css-tokens-'));
+    try {
+      const basePath = path.join(dir, 'base.css');
+      const entryPath = path.join(dir, 'entry.css');
+      writeFileSync(basePath, ':root { --surface: #09090b; }\n', 'utf8');
+      writeFileSync(entryPath, '@import "./base.css";\n:root { --panel: #18181b; }\n', 'utf8');
+
+      const tokens = extractDeclaredTokens(readCssWithImports(entryPath, dir));
+      assert.equal(tokens.has('--surface'), true);
+      assert.equal(tokens.has('--panel'), true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

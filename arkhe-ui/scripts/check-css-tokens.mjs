@@ -10,7 +10,9 @@
  *      are declared at most once, preventing cascade collisions such as
  *      duplicate `.ovb-tabs` or `.ovb-warning-banner` blocks.
  */
-import { readdirSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -57,6 +59,80 @@ export function collectCssFiles(dir) {
  */
 export function stripCssComments(css) {
   return css.replace(/\/\*[\s\S]*?\*\//g, (match) => match.replace(/[^\n]/g, ' '));
+}
+
+const VENDORED_TOKEN_IMPORTS = new Map([
+  [
+    '@arkhe/tokens/tokens.css',
+    { tarballPrefix: 'arkhe-tokens-', entry: 'package/dist/tokens.css' },
+  ],
+  [
+    '@arkhe/design-system/tokens.css',
+    { tarballPrefix: 'arkhe-design-system-', entry: 'package/styles/tokens.css' },
+  ],
+]);
+
+/**
+ * Reads a vendored `@arkhe/*` CSS entry from `vendor/*.tgz` when the package
+ * is not installed in `node_modules`.
+ * @param {string} specifier
+ * @param {string} rootDir
+ * @returns {string | null}
+ */
+function readVendoredCssImport(specifier, rootDir) {
+  const spec = VENDORED_TOKEN_IMPORTS.get(specifier);
+  if (!spec) {
+    return null;
+  }
+  const vendorDir = path.join(rootDir, 'vendor');
+  if (!existsSync(vendorDir)) {
+    return null;
+  }
+  const tarball = readdirSync(vendorDir)
+    .filter((name) => name.startsWith(spec.tarballPrefix) && name.endsWith('.tgz'))
+    .sort()
+    .at(-1);
+  if (!tarball) {
+    return null;
+  }
+  return execFileSync('tar', ['-xOf', path.join(vendorDir, tarball), spec.entry], {
+    encoding: 'utf8',
+  });
+}
+
+/**
+ * Reads a CSS file and recursively expands its `@import` statements so token
+ * declarations split across `./tokens.css` and `@arkhe/tokens/tokens.css` are
+ * all discovered.
+ * @param {string} filePath
+ * @param {string} [rootDir]
+ * @param {Set<string>} [seen]
+ * @returns {string}
+ */
+export function readCssWithImports(filePath, rootDir = ROOT_DIR, seen = new Set()) {
+  const absPath = path.resolve(filePath);
+  if (seen.has(absPath)) {
+    return '';
+  }
+  seen.add(absPath);
+
+  const requireFromFile = createRequire(absPath);
+  const content = readFileSync(absPath, 'utf8');
+  return content.replace(/@import\s+["']([^"']+)["']\s*;/g, (_match, specifier) => {
+    if (specifier.startsWith('.')) {
+      return readCssWithImports(path.resolve(path.dirname(absPath), specifier), rootDir, seen);
+    }
+    try {
+      const resolved = requireFromFile.resolve(specifier);
+      return readCssWithImports(resolved, rootDir, seen);
+    } catch {
+      const vendored = readVendoredCssImport(specifier, rootDir);
+      if (vendored !== null) {
+        return vendored;
+      }
+      throw new Error(`Unable to resolve CSS @import "${specifier}" from ${absPath}`);
+    }
+  });
 }
 
 /**
@@ -208,14 +284,18 @@ export function validateCssFiles(options = {}) {
   const verifierCssFile = options.verifierCssFile ?? VERIFIER_CSS_FILE;
   const runtimeTokens = options.runtimeTokens ?? RUNTIME_CUSTOM_PROPERTIES;
 
-  const declaredTokens = extractDeclaredTokens(readFileSync(tokensFile, 'utf8'));
+  const declaredTokens = extractDeclaredTokens(readCssWithImports(tokensFile, rootDir));
   const allowedTokens = new Set([...declaredTokens, ...runtimeTokens]);
   const cssFiles = collectCssFiles(srcDir);
 
   const undefinedTokenErrors = [];
   for (const filePath of cssFiles) {
     const relPath = path.relative(rootDir, filePath).replaceAll('\\', '/');
-    const missing = findUndefinedTokenUsages(readFileSync(filePath, 'utf8'), allowedTokens);
+    const fileCss = readFileSync(filePath, 'utf8');
+    const localTokens = extractDeclaredTokens(fileCss);
+    const fileAllowedTokens =
+      localTokens.size > 0 ? new Set([...allowedTokens, ...localTokens]) : allowedTokens;
+    const missing = findUndefinedTokenUsages(fileCss, fileAllowedTokens);
     for (const item of missing) {
       undefinedTokenErrors.push({ file: relPath, token: item.token, line: item.line });
     }
