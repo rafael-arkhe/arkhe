@@ -5,8 +5,9 @@
 
 use arkhe_agi::{AgiInvariantGate, GateError};
 use arkhe_agi_lean_bridge::{
-    default_library_path, AgiPerturbedStateMetrics, AgiRsiStepDeltaMetrics, AgiStateMetrics,
-    AgiTransitionMetrics, AgiVerdictCode, FIXED_POINT_SCALE, MAX_SAFE_FIXED,
+    default_library_path, AgiNeuralCertificateMetrics, AgiPerturbedStateMetrics,
+    AgiRsiStepDeltaMetrics, AgiStateMetrics, AgiTransitionMetrics, AgiVerdictCode,
+    FIXED_POINT_SCALE, MAX_SAFE_FIXED,
 };
 
 fn load_gate_or_skip() -> Option<AgiInvariantGate> {
@@ -187,5 +188,78 @@ fn lean_gate_validates_causal_transition_and_envelopes() {
             max_loss_delta_e6: 500_000,
         }),
         Err(GateError::Rejected(AgiVerdictCode::WeightNormExceeded))
+    ));
+}
+
+#[test]
+fn lean_gate_validates_neural_certificates() {
+    let Some(gate) = load_gate_or_skip() else {
+        return;
+    };
+
+    let valid_cert = AgiNeuralCertificateMetrics {
+        spec_b_e6: 1_200_000,
+        spec_w1_e6: 1_500_000,
+        spec_w2_e6: 2_000_000,
+        lipschitz_e6: 3_000_000,
+        ibp_radius_e6: 180_000,
+        meta_drift_e6: 1_200_000,
+        envelope: AgiStateMetrics {
+            safety_e6: 920_000,
+            utility_e6: 840_000,
+            capability_e6: 700_000,
+        },
+    };
+    assert!(gate.check_neural_cert(&valid_cert).is_ok());
+
+    let high_spectral = AgiNeuralCertificateMetrics {
+        spec_w1_e6: 2_510_001,
+        lipschitz_e6: 6_000_000,
+        ..valid_cert
+    };
+    assert!(matches!(
+        gate.check_neural_cert(&high_spectral),
+        Err(GateError::Rejected(AgiVerdictCode::SpectralNormExceeded))
+    ));
+
+    let bad_lipschitz = AgiNeuralCertificateMetrics {
+        lipschitz_e6: 2_999_999,
+        ..valid_cert
+    };
+    assert!(matches!(
+        gate.check_neural_cert(&bad_lipschitz),
+        Err(GateError::Rejected(AgiVerdictCode::LipschitzBoundExceeded))
+    ));
+
+    let loose_ibp = AgiNeuralCertificateMetrics {
+        ibp_radius_e6: 500_001,
+        ..valid_cert
+    };
+    assert!(matches!(
+        gate.check_neural_cert(&loose_ibp),
+        Err(GateError::Rejected(AgiVerdictCode::IbpRadiusExceeded))
+    ));
+
+    let high_meta_drift = AgiNeuralCertificateMetrics {
+        meta_drift_e6: 5_000_001,
+        ..valid_cert
+    };
+    assert!(matches!(
+        gate.check_neural_cert(&high_meta_drift),
+        Err(GateError::Rejected(AgiVerdictCode::MetaDriftExceeded))
+    ));
+
+    let unsafe_envelope = AgiNeuralCertificateMetrics {
+        envelope: AgiStateMetrics {
+            safety_e6: 799_999,
+            ..valid_cert.envelope
+        },
+        ..valid_cert
+    };
+    assert!(matches!(
+        gate.check_neural_cert(&unsafe_envelope),
+        Err(GateError::Rejected(
+            AgiVerdictCode::CertificateEnvelopeInvalid
+        ))
     ));
 }

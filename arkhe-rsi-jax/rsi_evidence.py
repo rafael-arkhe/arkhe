@@ -42,6 +42,8 @@ except ImportError:
 SCHEMA_VERSION = "arkhe.rsi.step_delta.v2"
 ENVELOPE_SCHEMA_VERSION = "arkhe.rsi.evidence_envelope.v2"
 ENVELOPE_DOMAIN = "ARKHE:RSI:EVIDENCE_BUNDLE:v2"
+ENVELOPE_CERTIFIED_SCHEMA_VERSION = "arkhe.rsi.evidence_envelope.v3"
+ENVELOPE_CERTIFIED_DOMAIN = "ARKHE:RSI:EVIDENCE_BUNDLE:CERTIFIED:v3"
 PROVENANCE_SCHEMA_VERSION = "arkhe.rsi.provenance.v1"
 DEFAULT_QUASI_PERIODIC_MODULUS = 1000
 ZERO_DIGEST_HEX = "00" * 32
@@ -115,6 +117,14 @@ ENVELOPE_KEYS_ORDERED = (
     "attestation",
     "bundle",
     "envelope_digest",
+    "schema_version",
+)
+
+ENVELOPE_CERTIFIED_KEYS_ORDERED = (
+    "attestation",
+    "bundle",
+    "envelope_digest",
+    "neural_abstraction_certificate",
     "schema_version",
 )
 
@@ -2185,15 +2195,59 @@ def compute_envelope_digest(bundle: Mapping[str, Any]) -> str:
     return blake3_domain_hex(ENVELOPE_DOMAIN, canonical_json_bytes(bundle))
 
 
+def compute_certified_envelope_digest(
+    bundle: Mapping[str, Any],
+    neural_abstraction_certificate: Mapping[str, Any],
+) -> str:
+    """Compute BLAKE3 digest chaining both ``bundle`` and ``neural_abstraction_certificate``."""
+    payload = {
+        "bundle": dict(bundle),
+        "neural_abstraction_certificate": dict(neural_abstraction_certificate),
+    }
+    return blake3_domain_hex(ENVELOPE_CERTIFIED_DOMAIN, canonical_json_bytes(payload))
+
+
 def sign_evidence_envelope(
     bundle: Mapping[str, Any],
     private_key_seed: bytes | str,
+    *,
+    neural_abstraction_certificate: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Validate an RSI evidence bundle and seal it in an Ed25519 ``SignedRsiEvidenceEnvelope``."""
+    """Validate an RSI evidence bundle and seal it in an Ed25519 ``SignedRsiEvidenceEnvelope``.
+
+    When ``neural_abstraction_certificate`` is supplied, validates the certificate fail-closed
+    and chains it into the BLAKE3 ``envelope_digest`` under ``arkhe.rsi.evidence_envelope.v3``.
+    """
     validate_evidence_bundle(bundle)
     seed_bytes = _parse_hex_bytes(private_key_seed, 32, "ed25519_private_key_seed")
     priv_key = Ed25519PrivateKey.from_private_bytes(seed_bytes)
     pub_bytes = priv_key.public_key().public_bytes_raw()
+
+    if neural_abstraction_certificate is not None:
+        import neural_certificate as _neural_certificate
+
+        try:
+            _neural_certificate.verify_neural_certificate(neural_abstraction_certificate)
+        except _neural_certificate.NeuralCertificateError as exc:
+            raise SchemaValidationError(
+                f"Invalid neural_abstraction_certificate: {exc}",
+                reason=exc.reason,
+            ) from exc
+        envelope_digest = compute_certified_envelope_digest(
+            bundle, neural_abstraction_certificate
+        )
+        signature = priv_key.sign(bytes.fromhex(envelope_digest))
+        return {
+            "attestation": {
+                "public_key_hex": pub_bytes.hex(),
+                "scheme": "ed25519",
+                "signature_hex": signature.hex(),
+            },
+            "bundle": dict(bundle),
+            "envelope_digest": envelope_digest,
+            "neural_abstraction_certificate": dict(neural_abstraction_certificate),
+            "schema_version": ENVELOPE_CERTIFIED_SCHEMA_VERSION,
+        }
 
     envelope_digest = compute_envelope_digest(bundle)
     signature = priv_key.sign(bytes.fromhex(envelope_digest))
@@ -2217,24 +2271,44 @@ def verify_evidence_envelope(
     policy_ceiling: ConvergenceBounds | Mapping[str, Any] | None = None,
     max_grad_norm_fp: int = DEFAULT_MAX_GRAD_NORM_FP,
     verify_with_rust: bool | None = None,
+    require_neural_certificate: bool = False,
+    require_lean_kernel: bool = False,
 ) -> str:
-    """Verify a ``SignedRsiEvidenceEnvelope`` against externally pinned Ed25519 trust roots.
+    """Verify a ``SignedRsiEvidenceEnvelope`` (v2 or certified v3) against pinned Ed25519 trust roots.
 
     Fails closed when ``trusted_ed25519_pubkeys`` is empty, the signer key is untrusted,
-    the Ed25519 signature is invalid, ``envelope_digest`` mismatches, or the inner bundle
-    fails ``validate_evidence_bundle``. Returns the verified ``final_accumulator_hash``.
+    the Ed25519 signature is invalid, ``envelope_digest`` mismatches, an embedded
+    ``neural_abstraction_certificate`` fails verification, or the inner bundle fails
+    ``validate_evidence_bundle``. Returns the verified ``final_accumulator_hash``.
     """
     if not isinstance(envelope, Mapping):
         raise SchemaValidationError("Evidence envelope must be a JSON object")
-    if tuple(sorted(envelope.keys())) != ENVELOPE_KEYS_ORDERED:
-        raise SchemaValidationError(
-            f"Envelope keys mismatch: expected {ENVELOPE_KEYS_ORDERED}, "
-            f"got {tuple(sorted(envelope.keys()))}"
-        )
-    if envelope["schema_version"] != ENVELOPE_SCHEMA_VERSION:
-        raise SchemaValidationError(
-            f"Unsupported envelope schema_version: {envelope['schema_version']!r}"
-        )
+
+    env_keys = tuple(sorted(envelope.keys()))
+    schema_version = envelope.get("schema_version")
+    is_certified = schema_version == ENVELOPE_CERTIFIED_SCHEMA_VERSION
+
+    if is_certified:
+        if env_keys != ENVELOPE_CERTIFIED_KEYS_ORDERED:
+            raise SchemaValidationError(
+                f"Envelope keys mismatch: expected {ENVELOPE_CERTIFIED_KEYS_ORDERED}, "
+                f"got {env_keys}"
+            )
+    else:
+        if require_neural_certificate:
+            raise SchemaValidationError(
+                "Certified evidence envelope (v3 with neural_abstraction_certificate) required",
+                reason="missing_neural_abstraction_certificate",
+            )
+        if env_keys != ENVELOPE_KEYS_ORDERED:
+            raise SchemaValidationError(
+                f"Envelope keys mismatch: expected {ENVELOPE_KEYS_ORDERED}, "
+                f"got {env_keys}"
+            )
+        if schema_version != ENVELOPE_SCHEMA_VERSION:
+            raise SchemaValidationError(
+                f"Unsupported envelope schema_version: {schema_version!r}"
+            )
     if not trusted_ed25519_pubkeys:
         raise SchemaValidationError(
             "Trusted Ed25519 public key list cannot be empty (fail closed)",
@@ -2255,12 +2329,20 @@ def verify_evidence_envelope(
     if not isinstance(bundle, Mapping):
         raise SchemaValidationError("Envelope bundle must be a JSON object")
     try:
-        computed_digest = compute_envelope_digest(bundle)
+        if is_certified:
+            cert = envelope["neural_abstraction_certificate"]
+            if not isinstance(cert, Mapping):
+                raise SchemaValidationError("neural_abstraction_certificate must be a JSON object")
+            computed_digest = compute_certified_envelope_digest(bundle, cert)
+        else:
+            computed_digest = compute_envelope_digest(bundle)
+    except SchemaValidationError:
+        raise
     except (KeyError, TypeError, ValueError) as exc:
         raise SchemaValidationError(f"Malformed bundle inside envelope: {exc}") from exc
     if declared_digest != computed_digest:
         raise SchemaValidationError(
-            "Envelope digest mismatch (bundle was altered)",
+            "Envelope digest mismatch (bundle or certificate was altered)",
             reason="envelope_digest_mismatch",
         )
 
@@ -2298,6 +2380,20 @@ def verify_evidence_envelope(
             reason="invalid_ed25519_signature",
         ) from exc
 
+    if is_certified:
+        import neural_certificate as _neural_certificate
+
+        try:
+            _neural_certificate.verify_neural_certificate(
+                envelope["neural_abstraction_certificate"],
+                require_lean_kernel=require_lean_kernel,
+            )
+        except _neural_certificate.NeuralCertificateError as exc:
+            raise SchemaValidationError(
+                f"Embedded neural_abstraction_certificate failed verification: {exc}",
+                reason=exc.reason,
+            ) from exc
+
     return validate_evidence_bundle(
         bundle,
         trusted_pubkeys=trusted_nostr_pubkeys,
@@ -2309,7 +2405,10 @@ def verify_evidence_envelope(
 
 def write_signed_envelope(path: str | Path, envelope: Mapping[str, Any]) -> Path:
     """Validate envelope structure and write canonical JSON to disk."""
-    if not isinstance(envelope, Mapping) or tuple(sorted(envelope.keys())) != ENVELOPE_KEYS_ORDERED:
+    if not isinstance(envelope, Mapping) or tuple(sorted(envelope.keys())) not in (
+        ENVELOPE_KEYS_ORDERED,
+        ENVELOPE_CERTIFIED_KEYS_ORDERED,
+    ):
         raise SchemaValidationError("Invalid signed evidence envelope structure")
     attestation = envelope.get("attestation")
     if not isinstance(attestation, Mapping) or "public_key_hex" not in attestation:

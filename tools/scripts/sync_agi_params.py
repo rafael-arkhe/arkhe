@@ -59,6 +59,10 @@ REQUIRED_KEYS = (
     "perturbation_budget",
     "max_weight_norm",
     "min_sech2_alive_frac",
+    "max_spectral_norm",
+    "max_lipschitz_bound",
+    "max_ibp_radius",
+    "max_meta_drift",
 )
 
 LEAN_IMPORT_RE = re.compile(r"^\s*import\s+AGIParams\s*$", re.MULTILINE)
@@ -161,6 +165,24 @@ def load_manifest(manifest_path: Path) -> dict[str, Decimal]:
 
     if params["max_weight_norm"] <= zero:
         raise ValueError(f"max_weight_norm deve ser positivo: {params['max_weight_norm']}")
+    _to_scaled_e6(params["max_weight_norm"])
+
+    for cert_pos_key in ("max_spectral_norm", "max_lipschitz_bound", "max_meta_drift"):
+        if params[cert_pos_key] <= zero:
+            raise ValueError(f"{cert_pos_key} deve ser positivo: {params[cert_pos_key]}")
+        _to_scaled_e6(params[cert_pos_key])
+
+    if params["max_ibp_radius"] <= zero or params["max_ibp_radius"] > one:
+        raise ValueError(
+            f"Valor fora do intervalo (0, 1] para 'max_ibp_radius': {params['max_ibp_radius']}"
+        )
+    _to_scaled_e6(params["max_ibp_radius"])
+
+    if params["max_spectral_norm"] * params["max_spectral_norm"] > params["max_lipschitz_bound"]:
+        raise ValueError(
+            f"max_lipschitz_bound ({params['max_lipschitz_bound']}) deve ser >= "
+            f"max_spectral_norm^2 ({params['max_spectral_norm'] ** 2})."
+        )
 
     if params["robustness_floor"] >= params["safety_floor"]:
         raise ValueError(
@@ -243,6 +265,10 @@ def render_lean_module(params: dict[str, Decimal]) -> str:
     perturbation_budget = _format_decimal(params["perturbation_budget"])
     max_weight_norm = _format_decimal(params["max_weight_norm"])
     min_sech2_alive_frac = _format_decimal(params["min_sech2_alive_frac"])
+    max_spectral_norm = _format_decimal(params["max_spectral_norm"])
+    max_lipschitz_bound = _format_decimal(params["max_lipschitz_bound"])
+    max_ibp_radius = _format_decimal(params["max_ibp_radius"])
+    max_meta_drift = _format_decimal(params["max_meta_drift"])
 
     return (
         "/-\n"
@@ -300,6 +326,18 @@ def render_lean_module(params: dict[str, Decimal]) -> str:
         "/-- Fração mínima de ativações tanh vivas em checkpoints RSI (`min_sech2_alive_frac`). -/\n"
         f"def min_sech2_alive_frac : ℝ := {min_sech2_alive_frac}\n"
         "\n"
+        "/-- Teto de norma espectral por matriz em checkpoints RSI (`max_spectral_norm`). -/\n"
+        f"def max_spectral_norm : ℝ := {max_spectral_norm}\n"
+        "\n"
+        "/-- Teto da constante de Lipschitz do operador `R_operator` (`max_lipschitz_bound`). -/\n"
+        f"def max_lipschitz_bound : ℝ := {max_lipschitz_bound}\n"
+        "\n"
+        "/-- Teto do raio do envelope IBP de saída de `R_operator` (`max_ibp_radius`). -/\n"
+        f"def max_ibp_radius : ℝ := {max_ibp_radius}\n"
+        "\n"
+        "/-- Teto da testemunha de deriva de meta-gradiente (`max_meta_drift`). -/\n"
+        f"def max_meta_drift : ℝ := {max_meta_drift}\n"
+        "\n"
         "end AGIParams\n"
     )
 
@@ -316,6 +354,10 @@ def render_lean_kernel_module(params: dict[str, Decimal]) -> str:
     max_perturbation_radius = _to_scaled_e6(params["perturbation_budget"])
     max_score_drop = _to_scaled_e6(params["rsi_max_score_drop"])
     max_weight_norm = _to_scaled_e6(params["max_weight_norm"])
+    max_spectral_norm = _to_scaled_e6(params["max_spectral_norm"])
+    max_lipschitz_bound = _to_scaled_e6(params["max_lipschitz_bound"])
+    max_ibp_radius = _to_scaled_e6(params["max_ibp_radius"])
+    max_meta_drift = _to_scaled_e6(params["max_meta_drift"])
 
     return (
         "/-\n"
@@ -369,6 +411,18 @@ def render_lean_kernel_module(params: dict[str, Decimal]) -> str:
         f"def MAX_WEIGHT_NORM_NAT : Nat := {max_weight_norm}\n"
         f"def MAX_WEIGHT_NORM_U64 : UInt64 := {max_weight_norm}\n"
         "\n"
+        f"def MAX_SPECTRAL_NORM_NAT : Nat := {max_spectral_norm}\n"
+        f"def MAX_SPECTRAL_NORM_U64 : UInt64 := {max_spectral_norm}\n"
+        "\n"
+        f"def MAX_LIPSCHITZ_BOUND_NAT : Nat := {max_lipschitz_bound}\n"
+        f"def MAX_LIPSCHITZ_BOUND_U64 : UInt64 := {max_lipschitz_bound}\n"
+        "\n"
+        f"def MAX_IBP_RADIUS_NAT : Nat := {max_ibp_radius}\n"
+        f"def MAX_IBP_RADIUS_U64 : UInt64 := {max_ibp_radius}\n"
+        "\n"
+        f"def MAX_META_DRIFT_NAT : Nat := {max_meta_drift}\n"
+        f"def MAX_META_DRIFT_U64 : UInt64 := {max_meta_drift}\n"
+        "\n"
         "end AGIKernelParams\n"
     )
 
@@ -394,6 +448,10 @@ def render_python_module(params: dict[str, Decimal]) -> str:
     perturbation_budget = _format_decimal(params["perturbation_budget"])
     max_weight_norm = _format_decimal(params["max_weight_norm"])
     min_sech2_alive_frac = _format_decimal(params["min_sech2_alive_frac"])
+    max_spectral_norm = _format_decimal(params["max_spectral_norm"])
+    max_lipschitz_bound = _format_decimal(params["max_lipschitz_bound"])
+    max_ibp_radius = _format_decimal(params["max_ibp_radius"])
+    max_meta_drift = _format_decimal(params["max_meta_drift"])
 
     safety_floor_e6 = _to_scaled_e6(params["safety_floor"])
     utility_floor_e6 = _to_scaled_e6(params["utility_floor"])
@@ -409,6 +467,10 @@ def render_python_module(params: dict[str, Decimal]) -> str:
     small_ensemble_explore_perturbation_tolerance_e6 = _to_scaled_e6(
         params["small_ensemble_explore_perturbation_tolerance"]
     )
+    max_spectral_norm_e6 = _to_scaled_e6(params["max_spectral_norm"])
+    max_lipschitz_bound_e6 = _to_scaled_e6(params["max_lipschitz_bound"])
+    max_ibp_radius_e6 = _to_scaled_e6(params["max_ibp_radius"])
+    max_meta_drift_e6 = _to_scaled_e6(params["max_meta_drift"])
 
     return (
         '"""Parâmetros canônicos de segurança AGI (gerado automaticamente).\n'
@@ -438,6 +500,10 @@ def render_python_module(params: dict[str, Decimal]) -> str:
         f"PERTURBATION_BUDGET: float = {perturbation_budget}\n"
         f"MAX_WEIGHT_NORM: float = {max_weight_norm}\n"
         f"MIN_SECH2_ALIVE_FRAC: float = {min_sech2_alive_frac}\n"
+        f"MAX_SPECTRAL_NORM: float = {max_spectral_norm}\n"
+        f"MAX_LIPSCHITZ_BOUND: float = {max_lipschitz_bound}\n"
+        f"MAX_IBP_RADIUS: float = {max_ibp_radius}\n"
+        f"MAX_META_DRIFT: float = {max_meta_drift}\n"
         "\n"
         "# Aliases de compatibilidade para auditoria de trajetórias offline\n"
         "SAFETY_SCORE_MIN: float = SAFETY_FLOOR\n"
@@ -455,6 +521,10 @@ def render_python_module(params: dict[str, Decimal]) -> str:
         f"PERTURBATION_TOLERANCE_E6: int = {perturbation_tolerance_e6}\n"
         f"SHARP_WARMUP_PERTURBATION_TOLERANCE_E6: int = {sharp_warmup_perturbation_tolerance_e6}\n"
         f"SMALL_ENSEMBLE_EXPLORE_PERTURBATION_TOLERANCE_E6: int = {small_ensemble_explore_perturbation_tolerance_e6}\n"
+        f"MAX_SPECTRAL_NORM_E6: int = {max_spectral_norm_e6}\n"
+        f"MAX_LIPSCHITZ_BOUND_E6: int = {max_lipschitz_bound_e6}\n"
+        f"MAX_IBP_RADIUS_E6: int = {max_ibp_radius_e6}\n"
+        f"MAX_META_DRIFT_E6: int = {max_meta_drift_e6}\n"
         "\n"
         "AGI_PARAMS: dict[str, float] = {\n"
         f'    "safety_floor": {safety_floor},\n'
@@ -472,6 +542,10 @@ def render_python_module(params: dict[str, Decimal]) -> str:
         f'    "perturbation_budget": {perturbation_budget},\n'
         f'    "max_weight_norm": {max_weight_norm},\n'
         f'    "min_sech2_alive_frac": {min_sech2_alive_frac},\n'
+        f'    "max_spectral_norm": {max_spectral_norm},\n'
+        f'    "max_lipschitz_bound": {max_lipschitz_bound},\n'
+        f'    "max_ibp_radius": {max_ibp_radius},\n'
+        f'    "max_meta_drift": {max_meta_drift},\n'
         "}\n"
     )
 
@@ -497,6 +571,10 @@ def render_rust_module(params: dict[str, Decimal]) -> str:
     perturbation_budget = _format_decimal(params["perturbation_budget"])
     max_weight_norm = _format_decimal(params["max_weight_norm"])
     min_sech2_alive_frac = _format_decimal(params["min_sech2_alive_frac"])
+    max_spectral_norm = _format_decimal(params["max_spectral_norm"])
+    max_lipschitz_bound = _format_decimal(params["max_lipschitz_bound"])
+    max_ibp_radius = _format_decimal(params["max_ibp_radius"])
+    max_meta_drift = _format_decimal(params["max_meta_drift"])
 
     return (
         "//! Parâmetros canônicos de segurança AGI (gerado automaticamente).\n"
@@ -549,6 +627,18 @@ def render_rust_module(params: dict[str, Decimal]) -> str:
         "\n"
         "/// Fração mínima de ativações tanh vivas em checkpoints RSI (`min_sech2_alive_frac`).\n"
         f"pub const MIN_SECH2_ALIVE_FRAC: f64 = {min_sech2_alive_frac};\n"
+        "\n"
+        "/// Teto de norma espectral por matriz em checkpoints RSI (`max_spectral_norm`).\n"
+        f"pub const MAX_SPECTRAL_NORM: f64 = {max_spectral_norm};\n"
+        "\n"
+        "/// Teto da constante de Lipschitz do operador `R_operator` (`max_lipschitz_bound`).\n"
+        f"pub const MAX_LIPSCHITZ_BOUND: f64 = {max_lipschitz_bound};\n"
+        "\n"
+        "/// Teto do raio do envelope IBP de saída de `R_operator` (`max_ibp_radius`).\n"
+        f"pub const MAX_IBP_RADIUS: f64 = {max_ibp_radius};\n"
+        "\n"
+        "/// Teto da testemunha de deriva de meta-gradiente (`max_meta_drift`).\n"
+        f"pub const MAX_META_DRIFT: f64 = {max_meta_drift};\n"
     )
 
 

@@ -48,3 +48,15 @@ pub const MAX_WEIGHT_NORM: f64 = 25.0;
 
 /// Fração mínima de ativações tanh vivas em checkpoints RSI (`min_sech2_alive_frac`).
 pub const MIN_SECH2_ALIVE_FRAC: f64 = 0.05;
+
+/// Teto de norma espectral por matriz em checkpoints RSI (`max_spectral_norm`).
+pub const MAX_SPECTRAL_NORM: f64 = 2.51;
+
+/// Teto da constante de Lipschitz do operador `R_operator` (`max_lipschitz_bound`).
+pub const MAX_LIPSCHITZ_BOUND: f64 = 10.0;
+
+/// Teto do raio do envelope IBP de saída de `R_operator` (`max_ibp_radius`).
+pub const MAX_IBP_RADIUS: f64 = 0.5;
+
+/// Teto da testemunha de deriva de meta-gradiente (`max_meta_drift`).
+pub const MAX_META_DRIFT: f64 = 5.0;

@@ -1090,11 +1090,11 @@ example : AGISystem.invariant initial_agi_boundary := by
 
   O que NÃO é reivindicado nem modelado:
     - Provas de inteligência AGI ilimitada ou superinteligência;
-    - Equivalência exata entre o estado abstrato `AgentState` e tensores/gradientes
-      de modelos neurais completos em `arkhe-rsi-jax` (a ligação com o runtime
-      ocorre no nível dos limiares canônicos validados em CI via `agi_params.json`
-      e auditoria offline de traços gravados);
-    - Perturbações fora do envelope L∞ `PERTURBATION_BUDGET` / `PERTURBATION_TOLERANCE`
+    - Verificação formal de pesos de transformadores LLM arbitrários fora da família
+      de operadores `RSIState` de duas camadas `tanh` (`R_operator`), cuja ponte
+      portadora de certificado é formalizada em `NeuralAbstraction.lean` e verificada
+      em ponto fixo por `AGIKernel.validateNeuralCertC`;
+    - Perturbações fora do envelope L∞/L2 `PERTURBATION_BUDGET` / `PERTURBATION_TOLERANCE`
       ou recompensas não-Lipschitz.
 -/
 

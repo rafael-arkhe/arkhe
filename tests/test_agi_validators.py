@@ -386,6 +386,129 @@ class TestLeanAgiValidators(unittest.TestCase):
                     above_npz, require_lean_kernel=True
                 )
 
+    def test_validate_neural_cert_accept_and_reject(self) -> None:
+        # Certificado válido: B=1.2, W1=1.5, W2=2.0, L=3.0, IBP=0.18, meta_drift=1.2,
+        # safety=0.92, utility=0.84, capability=0.70
+        self.assertEqual(
+            agi_validators.validate_neural_cert_e6(
+                spec_b_e6=1_200_000,
+                spec_w1_e6=1_500_000,
+                spec_w2_e6=2_000_000,
+                lipschitz_e6=3_000_000,
+                ibp_radius_e6=180_000,
+                meta_drift_e6=1_200_000,
+                safety_e6=920_000,
+                utility_e6=840_000,
+                capability_e6=700_000,
+            ),
+            agi_validators.AGI_OK,
+        )
+        # Overflow explícito
+        self.assertEqual(
+            agi_validators.validate_neural_cert_e6(
+                agi_validators.MAX_SAFE_FIXED + 1,
+                1_500_000,
+                2_000_000,
+                3_000_000,
+                180_000,
+                1_200_000,
+                920_000,
+                840_000,
+                700_000,
+            ),
+            agi_validators.AGI_ERR_OVERFLOW,
+        )
+        # Norma espectral > 2.51
+        self.assertEqual(
+            agi_validators.validate_neural_cert_e6(
+                1_200_000,
+                2_510_001,
+                2_000_000,
+                6_000_000,
+                180_000,
+                1_200_000,
+                920_000,
+                840_000,
+                700_000,
+            ),
+            agi_validators.AGI_ERR_SPECTRAL_NORM,
+        )
+        # Constante de Lipschitz inconsistente (2.0 * 2.0 = 4.0 > 3.999999)
+        self.assertEqual(
+            agi_validators.validate_neural_cert_e6(
+                1_200_000,
+                2_000_000,
+                2_000_000,
+                3_999_999,
+                180_000,
+                1_200_000,
+                920_000,
+                840_000,
+                700_000,
+            ),
+            agi_validators.AGI_ERR_LIPSCHITZ_BOUND,
+        )
+        # Constante de Lipschitz acima de 10.0
+        self.assertEqual(
+            agi_validators.validate_neural_cert_e6(
+                1_200_000,
+                2_000_000,
+                2_000_000,
+                10_000_001,
+                180_000,
+                1_200_000,
+                920_000,
+                840_000,
+                700_000,
+            ),
+            agi_validators.AGI_ERR_LIPSCHITZ_BOUND,
+        )
+        # Raio IBP > 0.50
+        self.assertEqual(
+            agi_validators.validate_neural_cert_e6(
+                1_200_000,
+                1_500_000,
+                2_000_000,
+                3_000_000,
+                500_001,
+                1_200_000,
+                920_000,
+                840_000,
+                700_000,
+            ),
+            agi_validators.AGI_ERR_IBP_RADIUS,
+        )
+        # Deriva de meta-gradiente > 5.0
+        self.assertEqual(
+            agi_validators.validate_neural_cert_e6(
+                1_200_000,
+                1_500_000,
+                2_000_000,
+                3_000_000,
+                180_000,
+                5_000_001,
+                920_000,
+                840_000,
+                700_000,
+            ),
+            agi_validators.AGI_ERR_META_DRIFT,
+        )
+        # Envelope de estado abstrato inválido (safety=0.799999 < 0.80)
+        self.assertEqual(
+            agi_validators.validate_neural_cert_e6(
+                1_200_000,
+                1_500_000,
+                2_000_000,
+                3_000_000,
+                180_000,
+                1_200_000,
+                799_999,
+                840_000,
+                700_000,
+            ),
+            agi_validators.AGI_ERR_CERT_ENVELOPE,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

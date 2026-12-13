@@ -4,8 +4,8 @@
 //! (mantendo `#![deny(unsafe_code)]`).
 
 use arkhe_agi_lean_bridge::{
-    AgiBridgeError, AgiKernelValidator, AgiPerturbedStateMetrics, AgiRsiStepDeltaMetrics,
-    AgiStateMetrics, AgiTransitionMetrics, AgiVerdictCode,
+    AgiBridgeError, AgiKernelValidator, AgiNeuralCertificateMetrics, AgiPerturbedStateMetrics,
+    AgiRsiStepDeltaMetrics, AgiStateMetrics, AgiTransitionMetrics, AgiVerdictCode,
 };
 use std::path::Path;
 use thiserror::Error;
@@ -99,6 +99,16 @@ impl AgiInvariantGate {
     /// Verifica um passo `step-delta` de evidência RSI através do kernel Lean 4.
     pub fn check_rsi_step_delta(&self, metrics: &AgiRsiStepDeltaMetrics) -> Result<(), GateError> {
         let verdict = self.validator.validate_rsi_step_delta(metrics);
+        if verdict.is_ok() {
+            Ok(())
+        } else {
+            Err(GateError::Rejected(verdict))
+        }
+    }
+
+    /// Verifica um certificado quantizado de abstração neural no kernel Lean 4 (fail-closed).
+    pub fn check_neural_cert(&self, cert: &AgiNeuralCertificateMetrics) -> Result<(), GateError> {
+        let verdict = self.validator.validate_neural_cert(cert);
         if verdict.is_ok() {
             Ok(())
         } else {

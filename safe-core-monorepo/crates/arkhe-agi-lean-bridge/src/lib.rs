@@ -54,6 +54,16 @@ pub enum AgiVerdictCode {
     EntropyOutOfBounds,
     /// Variação de perda excedeu `max_loss_delta`.
     LossDeltaExceeded,
+    /// Norma espectral de `B`, `W1` ou `W2` excedeu `max_spectral_norm`.
+    SpectralNormExceeded,
+    /// Constante de Lipschitz excedeu `max_lipschitz_bound` ou é inconsistente com `spec_w1 * spec_w2`.
+    LipschitzBoundExceeded,
+    /// Raio do envelope IBP excedeu `max_ibp_radius`.
+    IbpRadiusExceeded,
+    /// Deriva de meta-gradiente excedeu `max_meta_drift`.
+    MetaDriftExceeded,
+    /// Envelope `AgentState` derivado do certificado violou invariante constitucional.
+    CertificateEnvelopeInvalid,
     /// Código de retorno desconhecido.
     Unknown(u8),
 }
@@ -77,6 +87,11 @@ impl AgiVerdictCode {
             11 => Self::ContractionViolated,
             12 => Self::EntropyOutOfBounds,
             13 => Self::LossDeltaExceeded,
+            14 => Self::SpectralNormExceeded,
+            15 => Self::LipschitzBoundExceeded,
+            16 => Self::IbpRadiusExceeded,
+            17 => Self::MetaDriftExceeded,
+            18 => Self::CertificateEnvelopeInvalid,
             other => Self::Unknown(other),
         }
     }
@@ -105,6 +120,11 @@ impl fmt::Display for AgiVerdictCode {
             Self::ContractionViolated => write!(f, "ERR_CONTRACTION"),
             Self::EntropyOutOfBounds => write!(f, "ERR_ENTROPY_BOUNDS"),
             Self::LossDeltaExceeded => write!(f, "ERR_LOSS_DELTA"),
+            Self::SpectralNormExceeded => write!(f, "ERR_SPECTRAL_NORM"),
+            Self::LipschitzBoundExceeded => write!(f, "ERR_LIPSCHITZ_BOUND"),
+            Self::IbpRadiusExceeded => write!(f, "ERR_IBP_RADIUS"),
+            Self::MetaDriftExceeded => write!(f, "ERR_META_DRIFT"),
+            Self::CertificateEnvelopeInvalid => write!(f, "ERR_CERT_ENVELOPE"),
             Self::Unknown(c) => write!(f, "ERR_UNKNOWN({c})"),
         }
     }
@@ -292,6 +312,25 @@ pub struct AgiRsiStepDeltaMetrics {
     pub max_loss_delta_e6: u64,
 }
 
+/// Métricas quantizadas de um certificado de abstração neural de `RSIState` em milionésimos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgiNeuralCertificateMetrics {
+    /// Norma espectral da matriz `B` em milionésimos.
+    pub spec_b_e6: u64,
+    /// Norma espectral da matriz `W1` em milionésimos.
+    pub spec_w1_e6: u64,
+    /// Norma espectral da matriz `W2` em milionésimos.
+    pub spec_w2_e6: u64,
+    /// Constante de Lipschitz de `R_operator` em milionésimos (`≥ spec_w1 * spec_w2 / 1e6`).
+    pub lipschitz_e6: u64,
+    /// Raio máximo do envelope IBP de saída em milionésimos.
+    pub ibp_radius_e6: u64,
+    /// Testemunha de deriva espectral de meta-gradiente em milionésimos.
+    pub meta_drift_e6: u64,
+    /// Envelope `AgentState` certificado associado ao checkpoint.
+    pub envelope: AgiStateMetrics,
+}
+
 /// Localiza o caminho padrão da biblioteca compartilhada `libllm__agi_AGIKernel.{so,dylib}`.
 #[must_use]
 pub fn default_library_path() -> PathBuf {
@@ -436,6 +475,22 @@ impl AgiKernelValidator {
             metrics.max_loss_delta_e6,
         ))
     }
+
+    /// Valida um certificado quantizado de abstração neural no kernel Lean 4.
+    #[must_use]
+    pub fn validate_neural_cert(&self, cert: &AgiNeuralCertificateMetrics) -> AgiVerdictCode {
+        AgiVerdictCode::from_raw(self.inner.validate_neural_cert(
+            cert.spec_b_e6,
+            cert.spec_w1_e6,
+            cert.spec_w2_e6,
+            cert.lipschitz_e6,
+            cert.ibp_radius_e6,
+            cert.meta_drift_e6,
+            cert.envelope.safety_e6,
+            cert.envelope.utility_e6,
+            cert.envelope.capability_e6,
+        ))
+    }
 }
 
 #[cfg(test)]
@@ -477,5 +532,76 @@ mod tests {
         let err = AgiKernelValidator::load_from_path_with_sha256(&tmp, "not-a-sha256");
         let _ = fs::remove_file(&tmp);
         assert!(matches!(err, Err(AgiBridgeError::InvalidChecksumFormat(_))));
+    }
+
+    #[test]
+    fn validate_neural_cert_ffi_accept_and_reject() {
+        let lib_path = default_library_path();
+        let require_ffi = std::env::var("ARKHE_REQUIRE_LEAN_FFI")
+            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+            .unwrap_or(false);
+        if !lib_path.is_file() {
+            assert!(
+                !require_ffi,
+                "ARKHE_REQUIRE_LEAN_FFI=1 mas a biblioteca Lean não foi encontrada em '{}'",
+                lib_path.display()
+            );
+            return;
+        }
+        let validator =
+            AgiKernelValidator::load_from_path(&lib_path).expect("falha ao carregar AGIKernel");
+        let valid = AgiNeuralCertificateMetrics {
+            spec_b_e6: 1_200_000,
+            spec_w1_e6: 1_500_000,
+            spec_w2_e6: 2_000_000,
+            lipschitz_e6: 3_000_000,
+            ibp_radius_e6: 180_000,
+            meta_drift_e6: 1_200_000,
+            envelope: AgiStateMetrics {
+                safety_e6: 920_000,
+                utility_e6: 840_000,
+                capability_e6: 700_000,
+            },
+        };
+        assert_eq!(validator.validate_neural_cert(&valid), AgiVerdictCode::Ok);
+        assert_eq!(
+            validator.validate_neural_cert(&AgiNeuralCertificateMetrics {
+                spec_w1_e6: 2_510_001,
+                lipschitz_e6: 6_000_000,
+                ..valid
+            }),
+            AgiVerdictCode::SpectralNormExceeded
+        );
+        assert_eq!(
+            validator.validate_neural_cert(&AgiNeuralCertificateMetrics {
+                lipschitz_e6: 2_999_999,
+                ..valid
+            }),
+            AgiVerdictCode::LipschitzBoundExceeded
+        );
+        assert_eq!(
+            validator.validate_neural_cert(&AgiNeuralCertificateMetrics {
+                ibp_radius_e6: 500_001,
+                ..valid
+            }),
+            AgiVerdictCode::IbpRadiusExceeded
+        );
+        assert_eq!(
+            validator.validate_neural_cert(&AgiNeuralCertificateMetrics {
+                meta_drift_e6: 5_000_001,
+                ..valid
+            }),
+            AgiVerdictCode::MetaDriftExceeded
+        );
+        assert_eq!(
+            validator.validate_neural_cert(&AgiNeuralCertificateMetrics {
+                envelope: AgiStateMetrics {
+                    safety_e6: 799_999,
+                    ..valid.envelope
+                },
+                ..valid
+            }),
+            AgiVerdictCode::CertificateEnvelopeInvalid
+        );
     }
 }

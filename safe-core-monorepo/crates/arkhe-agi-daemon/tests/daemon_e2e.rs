@@ -122,6 +122,21 @@ uint8_t arkhe_agi_validate_rsi_step_delta(
     if (loss_after > loss_before && (loss_after - loss_before) > max_loss_delta) return 13;
     return 0;
 }
+
+uint8_t arkhe_agi_validate_neural_cert(
+    uint64_t spec_b, uint64_t spec_w1, uint64_t spec_w2, uint64_t lipschitz,
+    uint64_t ibp_radius, uint64_t meta_drift,
+    uint64_t safety, uint64_t utility, uint64_t capability) {
+    if (spec_b > MAX_SAFE || spec_w1 > MAX_SAFE || spec_w2 > MAX_SAFE ||
+        lipschitz > MAX_SAFE || ibp_radius > MAX_SAFE || meta_drift > MAX_SAFE ||
+        safety > MAX_SAFE || utility > MAX_SAFE || capability > MAX_SAFE) return 1;
+    if (spec_b > 2500000ULL || spec_w1 > 2500000ULL || spec_w2 > 2500000ULL) return 14;
+    if (lipschitz > 10000000ULL || lipschitz * SCALE < spec_w1 * spec_w2) return 15;
+    if (ibp_radius > 500000ULL) return 16;
+    if (meta_drift > 5000000ULL) return 17;
+    if (arkhe_agi_validate_state(safety, utility, capability) != 0) return 18;
+    return 0;
+}
 "#;
     let c_path = dir.join("test_agi_kernel.c");
     let so_path = dir.join("libllm__agi_AGIKernel.so");

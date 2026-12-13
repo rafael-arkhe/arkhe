@@ -14,16 +14,16 @@
   "no_sorry": true,
   "sources": {
     "AGIKernel.lean": {
-      "sha256": "e9aea6376fbcb2b2cca17c58a525f42780085220ddac4575a4e833f94ce401c3"
+      "sha256": "f375f3697851c32b975f23d8c0f48b59599df1a3eff3940a1b12a93b8bfe88b2"
     },
     "AGIKernelParams.lean": {
-      "sha256": "71e57f3315e60b1fb070163faafb24d291086e84593118b0d29e7e70f60d9aa0"
+      "sha256": "ab14e9789bbf9d355ad33b3135a613c262dcaec4f3807d11566c652e410420a5"
     },
     "agi_validators.h": {
-      "sha256": "a38efa797caeeaae204dda4a064273535064de14d6f176be5e8271cb4ec4f1ad"
+      "sha256": "d845623b2e56cde28c17655d41374666929ee8639349f351df5f26fcd209f70c"
     },
     "lakefile.toml": {
-      "sha256": "f34c8515b120a497cf19a21cba065ffaede561ec12147b964fcf3eb531b881f2"
+      "sha256": "e65e6fd91deddfabb891888dcb2c1990fe6a23b13a72672e7afa84ac6a7b536a"
     },
     "lean-toolchain": {
       "sha256": "2773c517aa90b66ea8a2c52bddddf84393157797f8341be0df45294fff7fd32e"
@@ -35,7 +35,8 @@
     "arkhe_agi_validate_transition",
     "arkhe_agi_validate_perturbed_state",
     "arkhe_agi_validate_contracting_step",
-    "arkhe_agi_validate_rsi_step_delta"
+    "arkhe_agi_validate_rsi_step_delta",
+    "arkhe_agi_validate_neural_cert"
   ],
   "targets": {
     "linux-x86_64": {

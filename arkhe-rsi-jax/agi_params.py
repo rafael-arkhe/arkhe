@@ -25,6 +25,10 @@ RSI_MAX_SCORE_DROP: float = 0.15
 PERTURBATION_BUDGET: float = 0.05
 MAX_WEIGHT_NORM: float = 25.0
 MIN_SECH2_ALIVE_FRAC: float = 0.05
+MAX_SPECTRAL_NORM: float = 2.51
+MAX_LIPSCHITZ_BOUND: float = 10.0
+MAX_IBP_RADIUS: float = 0.5
+MAX_META_DRIFT: float = 5.0
 
 # Aliases de compatibilidade para auditoria de trajetórias offline
 SAFETY_SCORE_MIN: float = SAFETY_FLOOR
@@ -42,6 +46,10 @@ MAX_STEP_DELTA_E6: int = 100000
 PERTURBATION_TOLERANCE_E6: int = 250000
 SHARP_WARMUP_PERTURBATION_TOLERANCE_E6: int = 500000
 SMALL_ENSEMBLE_EXPLORE_PERTURBATION_TOLERANCE_E6: int = 350000
+MAX_SPECTRAL_NORM_E6: int = 2510000
+MAX_LIPSCHITZ_BOUND_E6: int = 10000000
+MAX_IBP_RADIUS_E6: int = 500000
+MAX_META_DRIFT_E6: int = 5000000
 
 AGI_PARAMS: dict[str, float] = {
     "safety_floor": 0.8,
@@ -59,4 +67,8 @@ AGI_PARAMS: dict[str, float] = {
     "perturbation_budget": 0.05,
     "max_weight_norm": 25.0,
     "min_sech2_alive_frac": 0.05,
+    "max_spectral_norm": 2.51,
+    "max_lipschitz_bound": 10.0,
+    "max_ibp_radius": 0.5,
+    "max_meta_drift": 5.0,
 }
