@@ -678,7 +678,7 @@
   border-radius: 8px;
   background: var(--arkhe-surface-lowest);
   color: var(--arkhe-on-surface);
-  font: 13px/1.5 var(--arkhe-font-sans);
+  font: 13px / 1.5 var(--arkhe-font-sans);
   min-width: 0;
   width: 100%;
   margin-top: 0;
@@ -690,7 +690,7 @@
 
 .gov-field code,
 .gov-app code {
-  font: 12px/1.6 var(--arkhe-font-mono);
+  font: 12px / 1.6 var(--arkhe-font-mono);
   overflow-wrap: anywhere;
   white-space: normal;
   display: block;

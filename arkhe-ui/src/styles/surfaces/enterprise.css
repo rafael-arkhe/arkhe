@@ -131,7 +131,9 @@
   white-space: nowrap;
   text-decoration: none;
   cursor: pointer;
-  transition: background 0.15s, border-color 0.15s;
+  transition:
+    background 0.15s,
+    border-color 0.15s;
 }
 
 .ent-button:hover {
@@ -625,7 +627,9 @@
   border-radius: 8px;
   color: var(--arkhe-on-surface);
   text-decoration: none;
-  transition: border-color 0.15s, background 0.15s;
+  transition:
+    border-color 0.15s,
+    background 0.15s;
 }
 
 .ent-focus-row:hover {
@@ -758,12 +762,12 @@
   font-weight: 600;
 }
 
-.ent-steps li[aria-current='step'] {
+.ent-steps li[aria-current="step"] {
   color: var(--arkhe-primary);
   font-weight: 600;
 }
 
-.ent-steps li[aria-current='step'] > span {
+.ent-steps li[aria-current="step"] > span {
   border-color: var(--arkhe-primary-container);
   background: var(--arkhe-primary-fixed);
   color: var(--arkhe-on-primary-fixed);
@@ -978,7 +982,7 @@
   overflow: auto;
   background: var(--arkhe-surface-low);
   padding: 14px;
-  font: 12px/1.6 var(--arkhe-font-mono);
+  font: 12px / 1.6 var(--arkhe-font-mono);
   border: 1px solid var(--arkhe-border);
   border-radius: 6px;
   color: var(--arkhe-on-surface);
