@@ -115,6 +115,9 @@ export interface OvbVerificationReport {
   locale?: string;
 }
 
+/** Entrada binária aceita pelo protocolo de verificação `.ovb` (bytes ou Blob imutável). */
+export type OvbBundleInput = Uint8Array | Blob;
+
 /** Mensagens enviadas da thread principal para o worker de verificação. */
 export type VerifyWorkerRequest =
   | { type: 'init' }
@@ -127,14 +130,14 @@ export type VerifyWorkerRequest =
   | {
       type: 'verify-ovb';
       id: number;
-      bundleBytes: Uint8Array;
+      bundleBytes: OvbBundleInput;
       trustRootJson?: string;
       locale?: string;
     }
   | {
       type: 'tamper-ovb';
       id: number;
-      bundleBytes: Uint8Array;
+      bundleBytes: OvbBundleInput;
       receiptIndex: number;
     }
   | {
@@ -373,4 +376,53 @@ export function formatWorkerError(error: unknown): string {
     return error;
   }
   return String(error);
+}
+
+/**
+ * Extrai o `ArrayBuffer` subjacente para transferência zero-copy via `postMessage`
+ * apenas quando o `Uint8Array` representa uma vista completa, não vazia e não partilhada.
+ */
+export function extractTransferableBuffers(bytes: Uint8Array): Transferable[] {
+  if (bytes.byteLength === 0) {
+    return [];
+  }
+  const buffer = bytes.buffer;
+  if (!(buffer instanceof ArrayBuffer)) {
+    return [];
+  }
+  if (bytes.byteOffset !== 0 || bytes.byteLength !== buffer.byteLength) {
+    return [];
+  }
+  return [buffer];
+}
+
+/**
+ * Normaliza uma entrada `.ovb` (`Uint8Array | Blob`) para `Uint8Array`.
+ * Usado dentro do Web Worker para ler `Blob` fora da thread principal e em mocks de teste.
+ */
+export async function readOvbBundleBytes(input: OvbBundleInput): Promise<Uint8Array> {
+  if (input instanceof Uint8Array) {
+    return input;
+  }
+  if (typeof input.arrayBuffer === 'function') {
+    return new Uint8Array(await input.arrayBuffer());
+  }
+  if (typeof Response !== 'undefined') {
+    return new Uint8Array(await new Response(input).arrayBuffer());
+  }
+  if (typeof FileReader !== 'undefined') {
+    return await new Promise<Uint8Array>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (reader.result instanceof ArrayBuffer) {
+          resolve(new Uint8Array(reader.result));
+        } else {
+          reject(new Error('Falha ao ler Blob como ArrayBuffer.'));
+        }
+      };
+      reader.onerror = () => reject(reader.error ?? new Error('Falha ao ler Blob.'));
+      reader.readAsArrayBuffer(input);
+    });
+  }
+  throw new Error('Ambiente sem suporte para leitura de Blob em bytes.');
 }

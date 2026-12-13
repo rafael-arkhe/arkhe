@@ -27,7 +27,11 @@ const mockVerifyApi: VerifyApi = {
     receipts: [],
     metadata: null,
   })),
-  tamperOvbReceiptByte: vi.fn(async (bytes: Uint8Array) => bytes),
+  tamperOvbReceiptByte: vi.fn(async (bundleInput: Uint8Array | Blob) =>
+    bundleInput instanceof Uint8Array
+      ? bundleInput
+      : new Uint8Array(await bundleInput.arrayBuffer()),
+  ),
   dispose: vi.fn(),
 };
 

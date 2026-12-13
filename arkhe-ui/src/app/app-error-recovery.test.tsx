@@ -3,7 +3,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { click, render } from '../../test/render';
 import { PT_BR } from '../i18n/pt-BR';
-import type { AttestationReport, OvbVerificationReport, VerifyApi } from './verify-adapter';
+import type {
+  AttestationReport,
+  OvbBundleInput,
+  OvbVerificationReport,
+  VerifyApi,
+} from './verify-adapter';
+import { readOvbBundleBytes } from './verify-protocol';
 
 const VALID_OVB_REPORT: OvbVerificationReport = {
   ok: true,
@@ -56,9 +62,11 @@ const tamperOvbReceiptByteMock =
 vi.mock('./verify-adapter', () => ({
   loadVerify: vi.fn(
     async (): Promise<VerifyApi> => ({
-      verifyOvbBundle: verifyOvbBundleMock,
+      verifyOvbBundle: async (bundleInput: OvbBundleInput) =>
+        verifyOvbBundleMock(await readOvbBundleBytes(bundleInput)),
       verifyAttestation: verifyAttestationMock,
-      tamperOvbReceiptByte: tamperOvbReceiptByteMock,
+      tamperOvbReceiptByte: async (bundleInput: OvbBundleInput, receiptIndex: number) =>
+        tamperOvbReceiptByteMock(await readOvbBundleBytes(bundleInput), receiptIndex),
       validateTrustRoot: vi.fn(async () => ({
         ok: true,
         keyCount: 1,

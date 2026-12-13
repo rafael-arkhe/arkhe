@@ -8,6 +8,7 @@
 import {
   type AttestationReport,
   DEFAULT_VERIFY_TIMEOUT_MS,
+  type OvbBundleInput,
   type OvbVerificationReport,
   type TrustRootValidation,
   VerifyWorkerError,
@@ -21,12 +22,14 @@ export const DEFAULT_WORKER_MAX_CRASHES = 3;
 /** Janela deslizante (em ms) para contagem de falhas consecutivas do worker (60s). */
 export const DEFAULT_WORKER_CRASH_WINDOW_MS = 60_000;
 
-/** Opções opcionais por pedido para `VerifyApi` (tempo limite e cancelamento). */
+/** Opções opcionais por pedido para `VerifyApi` (tempo limite, cancelamento e locale). */
 export interface VerifyRequestOptions {
   /** Tempo máximo em milissegundos antes de cancelar o pedido e reiniciar o worker. */
   timeoutMs?: number;
   /** Sinal de cancelamento externo (`AbortController.signal`). */
   signal?: AbortSignal;
+  /** Locale BCP-47 para diagnósticos localizados emitidos pelo WASM. */
+  locale?: string;
 }
 
 /** Eventos de ciclo de vida emitidos pelo supervisor do Web Worker. */
@@ -40,7 +43,7 @@ export type VerifyWorkerLifecycleListener = (event: VerifyWorkerLifecycleEvent) 
 
 /** Interface mínima de Worker consumida por `createWorkerVerifyApi` (facilita testes). */
 export interface WorkerLike {
-  postMessage(message: VerifyWorkerRequest): void;
+  postMessage(message: VerifyWorkerRequest, transfer?: Transferable[]): void;
   terminate(): void;
   addEventListener(
     type: 'message',
@@ -84,14 +87,14 @@ export interface VerifyApi {
 
   /** Verifica um pacote `.ovb` (ZIP v2) fora da thread principal. */
   verifyOvbBundle(
-    bundleBytes: Uint8Array,
+    bundleBytes: OvbBundleInput,
     trustRootJson?: string,
-    options?: VerifyRequestOptions,
+    optionsOrLocale?: VerifyRequestOptions | string,
   ): Promise<OvbVerificationReport>;
 
   /** Altera 1 byte num recibo `.ovb` em memória fora da thread principal. */
   tamperOvbReceiptByte(
-    bundleBytes: Uint8Array,
+    bundleBytes: OvbBundleInput,
     receiptIndex: number,
     options?: VerifyRequestOptions,
   ): Promise<Uint8Array>;
@@ -306,6 +309,15 @@ export function createWorkerVerifyApi(
       const crashError = new VerifyWorkerError('worker-crash', message);
       failAllPending(crashError);
 
+      if (workerFactory === null) {
+        disposed = true;
+        settleReadyWithError(crashError);
+        emitLifecycle({ kind: 'failed', reason: message, circuitOpen: true });
+        lifecycleListeners.clear();
+        supervisor.onDispose?.();
+        return;
+      }
+
       const now = supervisor.now();
       const cutoff = now - supervisor.crashWindowMs;
       while (crashTimestamps.length > 0 && crashTimestamps[0] < cutoff) {
@@ -313,7 +325,7 @@ export function createWorkerVerifyApi(
       }
       crashTimestamps.push(now);
 
-      if (crashTimestamps.length >= supervisor.maxCrashes || workerFactory === null) {
+      if (crashTimestamps.length >= supervisor.maxCrashes) {
         openCircuit(message);
         return;
       }
@@ -328,17 +340,22 @@ export function createWorkerVerifyApi(
           (id) => ({ type: 'verify', id, attestationJson, trustRootJson }),
           options,
         ),
-      verifyOvbBundle: (bundleBytes, trustRootJson, options) =>
-        sendRequest<OvbVerificationReport>(
+      verifyOvbBundle: (bundleBytes, trustRootJson, optionsOrLocale) => {
+        const options = typeof optionsOrLocale === 'string' ? undefined : optionsOrLocale;
+        const locale =
+          typeof optionsOrLocale === 'string' ? optionsOrLocale : optionsOrLocale?.locale;
+        return sendRequest<OvbVerificationReport>(
           (resolve, reject, cleanup) => ({ kind: 'ovb', resolve, reject, cleanup }),
           (id) => ({
             type: 'verify-ovb',
             id,
             bundleBytes,
             ...(trustRootJson !== undefined ? { trustRootJson } : {}),
+            ...(locale !== undefined ? { locale } : {}),
           }),
           options,
-        ),
+        );
+      },
       tamperOvbReceiptByte: (bundleBytes, receiptIndex, options) =>
         sendRequest<Uint8Array>(
           (resolve, reject, cleanup) => ({ kind: 'tamper', resolve, reject, cleanup }),

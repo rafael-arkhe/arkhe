@@ -16,10 +16,12 @@ import initVerifyGlue, {
   verify_ovb_bundle_with_trust_root,
 } from '@arkhe/verify-wasm';
 import {
+  extractTransferableBuffers,
   formatWorkerError,
   parseOvbReport,
   parseReport,
   parseTrustRootValidation,
+  readOvbBundleBytes,
   type VerifyWorkerRequest,
   type VerifyWorkerResponse,
 } from './verify-protocol';
@@ -36,7 +38,7 @@ export interface VerifyWorkerDependencies {
   ) => string;
   tamperOvbReceiptByte?: (bundleBytes: Uint8Array, receiptIndex: number) => Uint8Array;
   validateTrustRoot?: (trustRootJson: string) => string;
-  postMessage: (message: VerifyWorkerResponse) => void;
+  postMessage: (message: VerifyWorkerResponse, transfer?: Transferable[]) => void;
 }
 
 /**
@@ -97,27 +99,27 @@ export function createVerifyWorkerHandler(
       }
 
       if (request.type === 'verify-ovb') {
+        const bundleBytes = await readOvbBundleBytes(request.bundleBytes);
+        if (!initialized) {
+          return;
+        }
         const trimmedTrustRoot = request.trustRootJson?.trim() ?? '';
         const trimmedLocale = request.locale?.trim() ?? '';
         let reportJson: string;
         if (trimmedLocale.length > 0 && deps.verifyOvbBundleWithLocale) {
-          reportJson = deps.verifyOvbBundleWithLocale(
-            request.bundleBytes,
-            trimmedTrustRoot,
-            trimmedLocale,
-          );
+          reportJson = deps.verifyOvbBundleWithLocale(bundleBytes, trimmedTrustRoot, trimmedLocale);
         } else if (trimmedTrustRoot.length > 0 && deps.verifyOvbBundleWithTrustRoot) {
-          reportJson = deps.verifyOvbBundleWithTrustRoot(request.bundleBytes, trimmedTrustRoot);
+          reportJson = deps.verifyOvbBundleWithTrustRoot(bundleBytes, trimmedTrustRoot);
         } else if (deps.verifyOvbBundle) {
           reportJson =
             trimmedTrustRoot.length > 0
-              ? deps.verifyOvbBundle(request.bundleBytes, trimmedTrustRoot)
-              : deps.verifyOvbBundle(request.bundleBytes);
+              ? deps.verifyOvbBundle(bundleBytes, trimmedTrustRoot)
+              : deps.verifyOvbBundle(bundleBytes);
         } else if (deps.verifyOvbBundleWithTrustRoot) {
-          reportJson = deps.verifyOvbBundleWithTrustRoot(request.bundleBytes, trimmedTrustRoot);
+          reportJson = deps.verifyOvbBundleWithTrustRoot(bundleBytes, trimmedTrustRoot);
         } else if (deps.verifyOvbBundleWithLocale) {
           reportJson = deps.verifyOvbBundleWithLocale(
-            request.bundleBytes,
+            bundleBytes,
             trimmedTrustRoot,
             trimmedLocale || 'pt-BR',
           );
@@ -137,12 +139,28 @@ export function createVerifyWorkerHandler(
         if (!deps.tamperOvbReceiptByte) {
           throw new Error('Simulador de adulteração .ovb não está configurado no worker.');
         }
-        const tampered = deps.tamperOvbReceiptByte(request.bundleBytes, request.receiptIndex);
-        deps.postMessage({
-          type: 'tamper-result',
-          id: request.id,
-          bundleBytes: tampered,
-        });
+        const bundleBytes = await readOvbBundleBytes(request.bundleBytes);
+        if (!initialized) {
+          return;
+        }
+        const tampered = deps.tamperOvbReceiptByte(bundleBytes, request.receiptIndex);
+        const transfer = extractTransferableBuffers(tampered);
+        if (transfer.length > 0) {
+          deps.postMessage(
+            {
+              type: 'tamper-result',
+              id: request.id,
+              bundleBytes: tampered,
+            },
+            transfer,
+          );
+        } else {
+          deps.postMessage({
+            type: 'tamper-result',
+            id: request.id,
+            bundleBytes: tampered,
+          });
+        }
         return;
       }
 
@@ -168,7 +186,7 @@ export function createVerifyWorkerHandler(
 }
 
 interface DedicatedWorkerScopeLike {
-  postMessage(message: VerifyWorkerResponse): void;
+  postMessage(message: VerifyWorkerResponse, transfer?: Transferable[]): void;
   addEventListener(
     type: 'message',
     listener: (event: MessageEvent<VerifyWorkerRequest>) => void,
@@ -200,7 +218,13 @@ if (workerScope !== null) {
     verifyOvbBundleWithLocale: verify_ovb_bundle_with_locale,
     tamperOvbReceiptByte: tamper_ovb_receipt_byte,
     validateTrustRoot: validate_trust_root,
-    postMessage: (message) => workerScope.postMessage(message),
+    postMessage: (message, transfer) => {
+      if (transfer && transfer.length > 0) {
+        workerScope.postMessage(message, transfer);
+      } else {
+        workerScope.postMessage(message);
+      }
+    },
   });
 
   workerScope.addEventListener('message', (event: MessageEvent<VerifyWorkerRequest>) => {

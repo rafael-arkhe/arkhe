@@ -150,7 +150,7 @@ function buildReport(tamperedIndex: number | null): OvbVerificationReport {
 }
 
 let lastTamperedIndex: number | null = null;
-const tamperSpy = vi.fn(async (_bytes: Uint8Array, receiptIndex: number) => {
+const tamperSpy = vi.fn(async (_bundleInput: Uint8Array | Blob, receiptIndex: number) => {
   lastTamperedIndex = receiptIndex;
   return new Uint8Array([0x50, 0x4b, receiptIndex]);
 });
@@ -171,7 +171,11 @@ vi.mock('./verify-adapter', () => ({
       fingerprints: [],
       error: null,
     })),
-    verifyOvbBundle: vi.fn(async (bytes: Uint8Array) => {
+    verifyOvbBundle: vi.fn(async (bundleInput: Uint8Array | Blob) => {
+      const bytes =
+        bundleInput instanceof Uint8Array
+          ? bundleInput
+          : new Uint8Array(await bundleInput.arrayBuffer());
       if (bytes.length === 3 && bytes[0] === 0x50 && bytes[1] === 0x4b) {
         return buildReport(bytes[2] ?? lastTamperedIndex);
       }

@@ -94,7 +94,10 @@ vi.mock('./verify-adapter', () => ({
       verifyAttestation: mockVerifyAttestation,
       validateTrustRoot: mockValidateTrustRoot,
       verifyOvbBundle: mockVerifyOvbBundle,
-      tamperOvbReceiptByte: async (bytes: Uint8Array) => bytes,
+      tamperOvbReceiptByte: async (bundleInput) =>
+        bundleInput instanceof Uint8Array
+          ? bundleInput
+          : new Uint8Array(await bundleInput.arrayBuffer()),
       dispose: () => undefined,
     }),
   ),
