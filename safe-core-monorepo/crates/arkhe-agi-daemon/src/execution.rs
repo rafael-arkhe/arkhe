@@ -9,7 +9,7 @@ use std::sync::Arc;
 use arkhe_agent_vm::{AAVMManager, AgentPolicy};
 use arkhe_agi::{Tool, ToolRegistry};
 use arkhe_core::SafetyVerdict;
-use arkhe_evidence_client::{EvidenceRecord, EvidentialClient, EvidentialReceipt};
+use arkhe_evidence_client::{EvidentialClient, VerifiedReceipt};
 use arkhe_inference::ToolCall;
 use arkhe_web3_security::agents::EvidenceBus;
 use async_trait::async_trait;
@@ -176,35 +176,20 @@ impl ExecutionStage {
         self.aavm_manager.list_vms().await.len() as u64
     }
 
-    /// Verifica a integridade criptográfica do recibo TEE e a correspondência exata
-    /// entre as ferramentas recebidas e os digests atestados na Camada 4.
+    /// Verifica a correspondência exata entre as ferramentas recebidas e os
+    /// digests atestados no [`VerifiedReceipt`] da Camada 4.
+    ///
+    /// A integridade criptográfica do registro, da prova de inclusão `AKG-MMR-v2`
+    /// e do checkpoint fixado já é garantida em tempo de compilação pelo tipo
+    /// selado [`VerifiedReceipt`].
     fn verify_attested_payload(
         intent_id: &str,
         session_id: &str,
         subject: &str,
         approved_tools: &[ProposedToolCall],
-        receipt: &EvidentialReceipt,
+        receipt: &VerifiedReceipt,
     ) -> Result<CanonicalIntentEvidence, DaemonError> {
         let rec = &receipt.record;
-        let expected_hash = EvidenceRecord::compute_hash(&rec.prev_hash, &rec.payload);
-        if !bool::from(expected_hash.ct_eq(&rec.hash)) {
-            return Err(DaemonError::Execution(
-                "falha na integridade do hash de catálogo do recibo TEE antes da execução"
-                    .to_string(),
-            ));
-        }
-        let expected_record_hash = EvidenceRecord::compute_record_hash(
-            rec.index,
-            rec.timestamp,
-            &rec.prev_hash,
-            &rec.payload,
-        );
-        if !bool::from(expected_record_hash.ct_eq(&rec.record_hash)) {
-            return Err(DaemonError::Execution(
-                "falha na integridade do record_hash do recibo TEE antes da execução".to_string(),
-            ));
-        }
-
         let attested: CanonicalIntentEvidence =
             serde_json::from_slice(&rec.payload).map_err(|e| {
                 DaemonError::Execution(format!(
@@ -265,8 +250,34 @@ impl ExecutionStage {
         Ok(attested)
     }
 
-    /// Executa ferramentas aprovadas exclusivamente após recibo evidencial assinado e
-    /// verificação criptográfica dos digests atestados na Camada 4.
+    /// Executa ferramentas aprovadas exclusivamente após [`VerifiedReceipt`]
+    /// criptograficamente verificado e conferência dos digests atestados na Camada 4.
+    ///
+    /// Passar um [`arkhe_evidence_client::EvidentialReceipt`] bruto não compila:
+    ///
+    /// ```compile_fail
+    /// use arkhe_agi_daemon::{ExecutionStage, ExecutionTarget, VerifiedAttestation};
+    /// use arkhe_evidence_client::EvidentialReceipt;
+    ///
+    /// async fn reject_unverified(
+    ///     stage: &ExecutionStage,
+    ///     att: &VerifiedAttestation,
+    ///     raw: &EvidentialReceipt,
+    /// ) {
+    ///     let _ = stage
+    ///         .execute_approved(
+    ///             "id",
+    ///             "sess",
+    ///             "subj",
+    ///             "intent",
+    ///             ExecutionTarget::LocalAavm,
+    ///             &[],
+    ///             att,
+    ///             raw,
+    ///         )
+    ///         .await;
+    /// }
+    /// ```
     pub async fn execute_approved(
         &self,
         intent_id: &str,
@@ -276,7 +287,7 @@ impl ExecutionStage {
         target: ExecutionTarget,
         approved_tools: &[ProposedToolCall],
         attestation: &VerifiedAttestation,
-        receipt: &EvidentialReceipt,
+        receipt: &VerifiedReceipt,
     ) -> Result<(String, Vec<ToolExecutionOutcome>), DaemonError> {
         let attested =
             Self::verify_attested_payload(intent_id, session_id, subject, approved_tools, receipt)?;

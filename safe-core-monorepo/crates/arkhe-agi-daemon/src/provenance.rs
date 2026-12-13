@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use arkhe_evidence_client::{
-    EvidentialClient, EvidentialReceipt, FailClosedClient, MtlsClientConfig, MtlsEvidentialClient,
+    EvidentialClient, FailClosedClient, MtlsClientConfig, MtlsEvidentialClient, VerifiedReceipt,
 };
 use serde::{Deserialize, Serialize};
 
@@ -97,7 +97,7 @@ impl EvidenceStage {
     }
 
     /// Persiste o registro canônico da transição aprovada no enclave TEE e exige
-    /// um [`EvidentialReceipt`] assinado antes de liberar a Camada 5.
+    /// um [`VerifiedReceipt`] criptograficamente verificado antes de liberar a Camada 5.
     pub async fn commit_verified_transition(
         &self,
         intent_id: &str,
@@ -105,7 +105,7 @@ impl EvidenceStage {
         proposal: &CognitiveProposal,
         containment: &ContainmentDecision,
         formal: &FormalVerificationReceipt,
-    ) -> Result<EvidentialReceipt, DaemonError> {
+    ) -> Result<VerifiedReceipt, DaemonError> {
         let expected_intent_hash = canonical_intent_hash_hex(&proposal.intent);
         if expected_intent_hash != containment.intent_hash_hex {
             return Err(DaemonError::EvidenceFailedClosed(

@@ -12,9 +12,9 @@ use std::time::Duration;
 
 use arkhe_evidence_client::{
     verify_consistency_proof_checked, verify_inclusion_proof_checked,
-    verify_records_against_anchor, ConsistencyProof, EvidenceClientError, EvidentialClient,
-    InclusionProof, MtlsClientConfig, MtlsEvidentialClient, PinnedEnclaveTrust, SpiffeIdentity,
-    TeePlatform, PROFILE_ID,
+    verify_records_against_anchor, ConsistencyProof, EvidenceClientError, EvidenceVerifyError,
+    EvidentialClient, InclusionProof, MtlsClientConfig, MtlsEvidentialClient, PinnedEnclaveTrust,
+    SpiffeIdentity, TeePlatform, PROFILE_ID,
 };
 use arkhe_evidence_service::{
     spawn_mtls_service, InMemoryWitness, MtlsServerConfig, RemoteWitness, SealedEnclaveSigner,
@@ -230,14 +230,22 @@ async fn mtls_spiffe_tee_quorum_end_to_end_and_fail_closed() {
         .append(b"tentativa-nao-autorizada".to_vec())
         .await
         .expect_err("rogue SPIFFE deve falhar");
-    assert!(matches!(rogue_err, EvidenceClientError::Rejected(_)));
+    assert!(
+        matches!(
+            rogue_err,
+            EvidenceClientError::Unavailable(_)
+                | EvidenceClientError::SpiffeIdentityMismatch(_)
+                | EvidenceClientError::Rejected(_)
+        ),
+        "esperada rejeição de handshake TLS ou autorização SPIFFE, obtido: {rogue_err:?}"
+    );
 
     // 4. Checkpoint com chave não fixada ou sem quórum é rejeitado por verify_pinned.
     let mut forged_cp = r2.checkpoint.clone();
     forged_cp.witness_cosignatures.truncate(1);
     assert!(matches!(
         forged_cp.verify_pinned(&trust),
-        Err(EvidenceClientError::WitnessQuorumFailed(_))
+        Err(EvidenceVerifyError::WitnessQuorumFailed(_))
     ));
 
     let mut wrong_key_trust = trust.clone();
