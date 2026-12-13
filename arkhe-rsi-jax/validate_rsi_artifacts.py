@@ -22,8 +22,9 @@ import hashlib
 import json
 import os
 import sys
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any
 
 import numpy as np
 
@@ -559,9 +560,7 @@ def validate_artifact_bundle(
             expected_commit=expected_commit,
         )
         summary["checkpoint"] = npz_path.relative_to(artifact_dir).as_posix()
-        summary["metadata"] = (
-            Path(summary["metadata"]).relative_to(artifact_dir).as_posix()
-        )
+        summary["metadata"] = Path(summary["metadata"]).relative_to(artifact_dir).as_posix()
         checkpoint_summaries.append(summary)
 
     evidence_dir = artifact_dir / "evidence"
@@ -660,9 +659,7 @@ def write_manifest(artifact_dir: Path, manifest_path: Path, summary: dict[str, A
     payload = dict(summary)
     payload["files_sha256"] = files_sha256
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
-    manifest_path.write_text(
-        json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
+    manifest_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return manifest_path
 
 
@@ -708,7 +705,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.split_ablation_reports:
         ablation_json = artifact_dir / "ablation_all.json"
         if not ablation_json.exists():
-            print(f"::error::ablation_all.json ausente para split: {ablation_json}", file=sys.stderr)
+            print(
+                f"::error::ablation_all.json ausente para split: {ablation_json}", file=sys.stderr
+            )
             return 1
         emit_split_ablation_reports(
             ablation_json,

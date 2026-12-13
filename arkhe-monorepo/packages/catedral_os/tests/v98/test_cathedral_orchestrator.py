@@ -27,7 +27,7 @@ class _ThreadingHTTPServer(http.server.ThreadingHTTPServer):
 class TestSecretAndJWT(unittest.TestCase):
     def test_no_hardcoded_secret_literal_in_source(self):
         source_path = co.__file__
-        with open(source_path, "r", encoding="utf-8") as f:
+        with open(source_path, encoding="utf-8") as f:
             source = f.read()
         self.assertNotIn("catedral_super_secret_key_v98", source)
         self.assertIsInstance(co.SECRET_KEY, bytes)

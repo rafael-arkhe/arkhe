@@ -121,20 +121,7 @@ def test_dream_rsi_deterministic_replay():
     r2 = dream_rsi_eval.run_dream_rsi_evaluation(**kwargs)
 
     assert r1["report"]["metrics"] == r2["report"]["metrics"]
-    assert (
-        r1["report"]["handoff_refs"]["baseline_ref"] == r2["report"]["handoff_refs"]["baseline_ref"]
-    )
-    assert (
-        r1["report"]["handoff_refs"]["candidate_ref"]
-        == r2["report"]["handoff_refs"]["candidate_ref"]
-    )
-    assert (
-        r1["report"]["handoff_refs"]["rollback_ref"] == r2["report"]["handoff_refs"]["rollback_ref"]
-    )
-    assert (
-        r1["report"]["handoff_refs"]["evaluation_ref"]
-        == r2["report"]["handoff_refs"]["evaluation_ref"]
-    )
+    assert r1["report"]["handoff_refs"] == r2["report"]["handoff_refs"]
     assert r1["report"]["worker_execution_id"] == r2["report"]["worker_execution_id"]
     assert r1["worker_record"] == r2["worker_record"]
 
@@ -150,6 +137,45 @@ def test_dream_rsi_deterministic_replay():
     )
     assert rsi_evidence.parse_nostr_content(ev1)["timestamp"] == expected_iso
     rsi_evidence.validate_evidence_bundle(r1["evidence_bundle"], trusted_pubkeys={TEST_PUBKEY_HEX})
+
+
+def test_compute_evidence_bundle_digest_ignores_sig_and_clock_but_rejects_invalid_sig():
+    """compute_evidence_bundle_digest ignora variações de sig/relógio e rejeita assinatura inválida."""
+    res = dream_rsi_eval.run_dream_rsi_evaluation(
+        seed=99,
+        dim=10,
+        out_dim=3,
+        base_steps=8,
+        adapt_steps=6,
+        dream_steps=3,
+        nostr_private_key_hex=TEST_PRIVKEY_HEX,
+        created_at=1770000400,
+    )
+    bundle = res["evidence_bundle"]
+    digest_orig = arkhe_chain_handoff.compute_evidence_bundle_digest(bundle)
+
+    # Reassinar o mesmo evento com aux_rand diferente gera sig distinta, mas mesmo digest
+    resigned_same_ts = copy.deepcopy(bundle)
+    orig_ev = resigned_same_ts["nostr_event"]
+    orig_content = rsi_evidence.parse_nostr_content(orig_ev)
+    resigned_same_ts["nostr_event"] = rsi_evidence.sign_nostr_event(
+        orig_content,
+        TEST_PRIVKEY_HEX,
+        created_at=orig_ev["created_at"],
+        kind=orig_ev["kind"],
+        tags=orig_ev["tags"],
+        aux_rand=b"\x07" * 32,
+    )
+    assert resigned_same_ts["nostr_event"]["sig"] != bundle["nostr_event"]["sig"]
+    assert arkhe_chain_handoff.compute_evidence_bundle_digest(resigned_same_ts) == digest_orig
+
+    # Alterar assinatura para valor inválido deve falhar fechado (SchemaValidationError)
+    tampered_sig = copy.deepcopy(bundle)
+    sig_hex = tampered_sig["nostr_event"]["sig"]
+    flipped_last = "0" if sig_hex[-1] != "0" else "1"
+    tampered_sig["nostr_event"]["sig"] = sig_hex[:-1] + flipped_last
+    with pytest.raises(rsi_evidence.SchemaValidationError):
+        arkhe_chain_handoff.compute_evidence_bundle_digest(tampered_sig)
 
 
 def test_dream_rsi_cli_deterministic_replay(tmp_path):

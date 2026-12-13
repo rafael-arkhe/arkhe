@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import json
+import math
 import os
 import sys
 from dataclasses import dataclass
@@ -63,6 +64,10 @@ DEFAULT_ANCHOR_WEIGHT = 0.05
 DEFAULT_REPLAY_WEIGHT = 0.60
 DEFAULT_N_SAMPLES = 8
 DEFAULT_PERT = 0.5
+DEFAULT_CLIP_NORM = 5.0
+DEFAULT_WEIGHT_DECAY = 1e-2
+DEFAULT_MAX_WEIGHT_NORM = agi_params.MAX_WEIGHT_NORM
+DEFAULT_MAX_SPECTRAL_NORM = 2.5
 
 
 @dataclass(frozen=True)
@@ -412,17 +417,16 @@ def _prepare_dream_nostr_event(
     aux_rand: bytes | None = None,
 ) -> dict[str, Any]:
     s_val, p_val, v_val, er_val = _state_diagnostics(state, key, n_samples=n_samples)
-    if created_at is None:
-        now_dt = datetime.datetime.now(datetime.timezone.utc)
-        ts_unix = int(now_dt.timestamp())
-        ts_iso = now_dt.isoformat().replace("+00:00", "Z")
-    else:
-        ts_unix = int(created_at)
-        ts_iso = (
-            datetime.datetime.fromtimestamp(ts_unix, tz=datetime.timezone.utc)
-            .isoformat()
-            .replace("+00:00", "Z")
-        )
+    ts_unix = (
+        int(datetime.datetime.now(datetime.timezone.utc).timestamp())
+        if created_at is None
+        else int(created_at)
+    )
+    ts_iso = (
+        datetime.datetime.fromtimestamp(ts_unix, tz=datetime.timezone.utc)
+        .isoformat()
+        .replace("+00:00", "Z")
+    )
     header_digest = rsi_evidence.ZERO_DIGEST_HEX
     state_digest = rsi_evidence.compute_nostr_state_digest(
         bundle_header_digest=header_digest,
@@ -483,6 +487,16 @@ def run_dream_rsi_evaluation(
     aux_rand: bytes | None = None,
 ) -> dict[str, Any]:
     """Executa avaliação determinística Dream-RSI + meta-aprendizagem e monta handoff."""
+    if not math.isfinite(lr) or lr <= 0.0:
+        raise rsi_numeric_guards.NumericGuardError(
+            f"lr deve ser finito e positivo, recebido: {lr!r}",
+            stage="init",
+        )
+    if not math.isfinite(dream_lr) or dream_lr <= 0.0:
+        raise rsi_numeric_guards.NumericGuardError(
+            f"dream_lr deve ser finito e positivo, recebido: {dream_lr!r}",
+            stage="init",
+        )
     explicit_aux_rand = _validate_aux_rand(aux_rand)
     guard_cfg = rsi_numeric_guards.NumericGuardConfig()
 

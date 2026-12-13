@@ -22,10 +22,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sys
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 os.environ.setdefault("JAX_PLATFORMS", "cpu")
 
@@ -45,6 +47,10 @@ from jax import jit, random, value_and_grad  # noqa: E402
 
 BENCHMARK_SCHEMA_VERSION = "arkhe.dream_rsi.benchmark.v1"
 DEFAULT_SCENARIO_TEXT = "arkhe:dream-rsi:world-model:consolidation:v1:seed=42"
+DEFAULT_CLIP_NORM = 5.0
+DEFAULT_WEIGHT_DECAY = 1e-2
+DEFAULT_MAX_WEIGHT_NORM = agi_params.MAX_WEIGHT_NORM
+DEFAULT_MAX_SPECTRAL_NORM = 2.5
 
 
 def _seed_u32_from_digest(digest_hex: str, offset: int = 0) -> int:
@@ -143,6 +149,13 @@ def _adam_init(
 ) -> tuple[dict[str, jnp.ndarray], dict[str, jnp.ndarray]]:
     st = rsi_numeric_guards.adamw_init(dict(params))
     return st.m, st.v
+
+
+def _compute_weight_norm(params: Mapping[str, jnp.ndarray]) -> float:
+    sq_sum = sum(float(jnp.sum(v * v)) for v in params.values())
+    if not math.isfinite(sq_sum):
+        raise rsi_numeric_guards.NumericGuardError("non-finite weight norm encountered")
+    return math.sqrt(sq_sum)
 
 
 def _adam_step(
@@ -257,6 +270,8 @@ def run_dream_rsi_benchmark(
     """Execute the deterministic CPU Dream-RSI consolidation & transfer benchmark."""
     if steps < 10:
         raise ValueError(f"steps must be >= 10, got {steps}")
+    if not math.isfinite(lr) or lr <= 0.0:
+        raise ValueError(f"lr must be finite and positive, got {lr!r}")
 
     forecast, world_record = arkhe_chain_bridge.world_model_simulate(scenario)
     datasets = _generate_task_datasets(
@@ -292,6 +307,8 @@ def run_dream_rsi_benchmark(
         "task_b_mse": float(_mse(baseline_params, xb_ev, yb_ev)),
         "task_c_mse": float(_mse(baseline_params, xc_ev, yc_ev)),
     }
+    if not all(math.isfinite(v) for v in baseline_metrics.values()):
+        raise ValueError(f"Non-finite baseline metrics: {baseline_metrics!r}")
 
     # 2. Naive sequential adaptation on Task B (forgetting baseline)
     naive_params = _train_single_task(
@@ -308,6 +325,8 @@ def run_dream_rsi_benchmark(
         "task_b_mse": float(_mse(naive_params, xb_ev, yb_ev)),
         "task_c_mse": float(_mse(naive_params, xc_ev, yc_ev)),
     }
+    if not all(math.isfinite(v) for v in naive_metrics.values()):
+        raise ValueError(f"Non-finite naive metrics: {naive_metrics!r}")
 
     # 3. Dream-RSI consolidation + meta-transfer
     consolidated_params = _train_dream_consolidation(
@@ -380,6 +399,12 @@ def run_dream_rsi_benchmark(
         raise rsi_numeric_guards.NumericGuardError(
             f"dream consolidation diverged on task_a (init={init_task_a_mse:.6f}, "
             f"consolidated={consolidated_metrics['task_a_mse']:.6f})",
+            stage="convergence",
+        )
+    if retention_gain <= 0.0:
+        raise rsi_numeric_guards.NumericGuardError(
+            f"dream consolidation failed to retain task_a over naive adaptation "
+            f"(retention_gain={retention_gain:.6f})",
             stage="convergence",
         )
 

@@ -14,7 +14,6 @@ import hashlib
 import time
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Dict, List, Optional
 
 # ---------------------------------------------------------------------------
 # I. Layer Definition
@@ -60,10 +59,10 @@ class SubstrateRef:
     name: str
     layer: Layer
     status: str  # ACTIVE, PARTIAL, MISSING
-    file_path: Optional[str] = None
+    file_path: str | None = None
     test_count: int = 0
     theosis: float = 0.0
-    dependencies: List[str] = field(default_factory=list)
+    dependencies: list[str] = field(default_factory=list)
 
     def short_id(self) -> str:
         return self.id.split(" ")[0] if " " in self.id else self.id
@@ -304,7 +303,7 @@ class PostCathedralInternet:
     """The Post-Cathedral Internet runtime — 7-layer stack validator and explorer."""
 
     def __init__(self):
-        self.substrates: Dict[str, SubstrateRef] = {s.id: s for s in ARCHITECTURE}
+        self.substrates: dict[str, SubstrateRef] = {s.id: s for s in ARCHITECTURE}
         self.genesis_time = time.time()
         self.seal = self._compute_seal()
 
@@ -336,14 +335,14 @@ class PostCathedralInternet:
         vals = [s.theosis for s in self.substrates.values() if s.status == "ACTIVE"]
         return sum(vals) / len(vals) if vals else 0.0
 
-    def layer_substrates(self, layer: Layer) -> List[SubstrateRef]:
+    def layer_substrates(self, layer: Layer) -> list[SubstrateRef]:
         return [s for s in self.substrates.values() if s.layer == layer]
 
     def layer_theosis(self, layer: Layer) -> float:
         vals = [s.theosis for s in self.layer_substrates(layer)]
         return sum(vals) / len(vals) if vals else 0.0
 
-    def layer_summary(self, layer: Layer) -> Dict:
+    def layer_summary(self, layer: Layer) -> dict:
         subs = self.layer_substrates(layer)
         active = sum(1 for s in subs if s.status == "ACTIVE")
         missing = sum(1 for s in subs if s.status == "MISSING")
@@ -356,14 +355,14 @@ class PostCathedralInternet:
             "substrates": [s.id for s in subs],
         }
 
-    def get_stack(self) -> List[Dict]:
+    def get_stack(self) -> list[dict]:
         """Return the full 7-layer stack as a list of layer summaries."""
         return [self.layer_summary(Layer(i)) for i in range(1, 8)]
 
-    def find_missing(self) -> List[SubstrateRef]:
+    def find_missing(self) -> list[SubstrateRef]:
         return [s for s in self.substrates.values() if s.status == "MISSING"]
 
-    def find_partial(self) -> List[SubstrateRef]:
+    def find_partial(self) -> list[SubstrateRef]:
         return [s for s in self.substrates.values() if s.status == "PARTIAL"]
 
     def cross_link_count(self) -> int:
@@ -383,7 +382,7 @@ class PostCathedralInternet:
         raw = f"PostCathedralInternet:{self.genesis_time}:{len(ARCHITECTURE)}"
         return hashlib.sha3_256(raw.encode()).hexdigest()[:16]
 
-    def generate_manifest(self) -> Dict:
+    def generate_manifest(self) -> dict:
         return {
             "seal": self.seal,
             "genesis": self.genesis_time,

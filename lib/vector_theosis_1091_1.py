@@ -17,7 +17,6 @@ from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum, auto
-from typing import Dict
 
 import numpy as np
 
@@ -63,7 +62,7 @@ class HiddenStateSnapshot:
     token_text: str
     vector: np.ndarray = field(repr=False)
 
-    def to_dict(self) -> Dict:
+    def to_dict(self) -> dict:
         return {
             "timestamp": self.timestamp,
             "layer": self.layer,
@@ -84,7 +83,7 @@ class TEEReading:
     window_size: int
     status: TrajectoryStatus
 
-    def to_dict(self) -> Dict:
+    def to_dict(self) -> dict:
         return {
             "timestamp": self.timestamp,
             "tee": round(self.tee, 8),
@@ -107,7 +106,7 @@ class TheosisReading:
     alpha: float
     gate_status: AxiarquiaGate
 
-    def to_dict(self) -> Dict:
+    def to_dict(self) -> dict:
         return {
             "timestamp": self.timestamp,
             "theosis": round(self.theosis, 8),

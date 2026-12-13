@@ -51,6 +51,10 @@ pub enum VerifyError {
     #[error("assinatura Ed25519 inválida")]
     InvalidSignature,
 
+    /// O contexto de separação de domínio FIPS 204 não está registrado no catálogo canônico.
+    #[error("contexto de domínio FIPS 204 não registrado")]
+    UnregisteredContext,
+
     /// O digest SHA-256 calculado não confere com o digest declarado.
     #[error("digest SHA-256 não confere com o declarado")]
     DigestMismatch,
@@ -114,6 +118,7 @@ impl VerifyError {
             VerifyError::UntrustedKey => "VERIFY_UNTRUSTED_KEY",
             VerifyError::InvalidPublicKey => "VERIFY_INVALID_PUBLIC_KEY",
             VerifyError::InvalidSignature => "VERIFY_INVALID_SIGNATURE",
+            VerifyError::UnregisteredContext => "VERIFY_UNREGISTERED_CONTEXT",
             VerifyError::DigestMismatch => "VERIFY_DIGEST_MISMATCH",
             VerifyError::InvalidInclusionProof(_) => "VERIFY_INVALID_INCLUSION_PROOF",
             VerifyError::InvalidConsistencyProof(_) => "VERIFY_INVALID_CONSISTENCY_PROOF",
@@ -161,6 +166,9 @@ impl VerifyError {
             }
             VerifyError::InvalidSignature => {
                 arkhe_l10n::t_for(locale, "verify_error.invalid_signature").to_string()
+            }
+            VerifyError::UnregisteredContext => {
+                arkhe_l10n::t_for(locale, "verify_error.unregistered_context").to_string()
             }
             VerifyError::DigestMismatch => {
                 arkhe_l10n::t_for(locale, "verify_error.digest_mismatch").to_string()

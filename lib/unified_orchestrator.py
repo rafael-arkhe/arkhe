@@ -14,7 +14,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Dict, List, Optional, Set
+from typing import Any
 
 
 class SubstrateStatus(Enum):
@@ -37,8 +37,8 @@ class HealthCheck:
     timestamp: str
     latency_ms: float
     status: SubstrateStatus
-    error: Optional[str] = None
-    metadata: Dict[str, Any] = field(default_factory=dict)
+    error: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -47,8 +47,8 @@ class CircuitBreaker:
     state: CircuitState = CircuitState.CLOSED
     failure_count: int = 0
     success_count: int = 0
-    last_failure: Optional[str] = None
-    last_success: Optional[str] = None
+    last_failure: str | None = None
+    last_success: str | None = None
     threshold: int = 5
     timeout_seconds: int = 30
     half_open_max: int = 3
@@ -97,13 +97,13 @@ class UnifiedOrchestrator:
     ]
 
     def __init__(self):
-        self.substrates: Dict[str, Any] = {}
-        self.health_checks: Dict[str, List[HealthCheck]] = {}
-        self.circuit_breakers: Dict[str, CircuitBreaker] = {}
+        self.substrates: dict[str, Any] = {}
+        self.health_checks: dict[str, list[HealthCheck]] = {}
+        self.circuit_breakers: dict[str, CircuitBreaker] = {}
         self.metrics = OrchestratorMetrics()
-        self.logs: List[str] = []
+        self.logs: list[str] = []
         self.is_running = False
-        self._tasks: Set[asyncio.Task] = set()
+        self._tasks: set[asyncio.Task] = set()
         for sid in self.MANAGED_SUBSTRATES:
             self.circuit_breakers[sid] = CircuitBreaker(
                 substrate_id=sid, threshold=5, timeout_seconds=30
@@ -153,7 +153,7 @@ class UnifiedOrchestrator:
                 error=str(e),
             )
 
-    async def run_all_health_checks(self) -> Dict[str, HealthCheck]:
+    async def run_all_health_checks(self) -> dict[str, HealthCheck]:
         results = {}
         for sid in self.substrates:
             ck = await self.health_check(sid)

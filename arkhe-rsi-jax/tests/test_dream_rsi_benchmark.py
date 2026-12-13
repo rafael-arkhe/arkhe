@@ -203,3 +203,20 @@ def test_dream_rsi_benchmark_adam_step_rejects_non_finite_grads():
         dream_rsi_benchmark._adam_step(
             params, zero_grads, m, v, step_idx=1, lr=0.01, loss=float("inf")
         )
+
+
+def test_dream_rsi_benchmark_aborts_fail_closed_on_nan_or_inf():
+    """Per-step finiteness checks abort fail-closed on NaN/Inf in single-task and consolidation loops."""
+    key = dream_rsi_benchmark.random.PRNGKey(7)
+    params = dream_rsi_benchmark._init_model(key, in_dim=4, hidden_dim=8)
+    x = dream_rsi_benchmark.random.normal(
+        dream_rsi_benchmark.random.PRNGKey(8), (16, 4), dtype=jnp.float32
+    )
+    y_nan = jnp.full((16,), float("nan"), dtype=jnp.float32)
+
+    with pytest.raises(rsi_numeric_guards.NumericGuardError, match="non-finite"):
+        dream_rsi_benchmark._train_single_task(params, x, y_nan, steps=5, lr=0.01)
+
+    y_ok = jnp.zeros((16,), dtype=jnp.float32)
+    with pytest.raises(rsi_numeric_guards.NumericGuardError, match="non-finite"):
+        dream_rsi_benchmark._train_dream_consolidation(params, x, y_ok, x, y_nan, steps=5, lr=0.01)
