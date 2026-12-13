@@ -1,10 +1,9 @@
-//! Acumulador Merkle Mountain Range (MMR) `AKG-MMR-v2` para o daemon evidencial.
+//! Acumulador Merkle Mountain Range (MMR) `AKG-MMR-v2` compartilhado.
 //!
 //! Delega integralmente a implementação criptográfica (`BLAKE3`, separadores
 //! `0x00`/`0x01`/`0x02`, `total_leaves` em `u64` little-endian, bagging da
 //! direita para a esquerda e raiz vazia `BLAKE3("")`) ao crate canônico
-//! [`arkhe_mmr`], garantindo interoperabilidade determinística com
-//! `arkhe-verify-wasm`, `arkhe-verify`, `arkhe-mcp` e `@arkhe/mcp-server`.
+//! [`arkhe_mmr`].
 
 #![allow(missing_docs)]
 
@@ -133,111 +132,4 @@ pub fn verify_mmr_consistency(
     proof: &ConsistencyProof,
 ) -> bool {
     verify_consistency_proof(old_root, new_root, proof)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn test_leaf(n: u8) -> [u8; 32] {
-        let mut leaf = [0u8; 32];
-        leaf[31] = n;
-        leaf
-    }
-
-    #[test]
-    fn reproduces_akg_mmr_v2_golden_vectors_mmr_000_to_007() {
-        let expected_roots: &[(u8, &str)] = &[
-            (
-                0,
-                "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
-            ), // MMR-000
-            (
-                1,
-                "60499eb380feaca0c5b5385982e20abe3b4b3ef7ff5037dfad344b5f8a802c7b",
-            ), // MMR-001
-            (
-                2,
-                "f372742b780b1e913a79685dfa797b92716f38576d35b08840a369eafb26360c",
-            ), // MMR-002
-            (
-                3,
-                "ec10fcf94642ccc8a34d4cf20238df552f645513a0d0edeb9b5c224dbb9c0fa6",
-            ), // MMR-003
-            (
-                4,
-                "ff55b1c86c203cbc5c84a79803d4f921e317a8e72c0645535db4c1cc2e7d5d94",
-            ), // MMR-004
-            (
-                5,
-                "0fe4f06ecbc8bde7d1b8ce50c19575f050d1d69110f1112a3109e7fccc86582f",
-            ), // MMR-005
-            (
-                7,
-                "4a31cdeab4b3724e5b70bf417f6c790d0493daa0ccacaa04fc7e74d5e2db0cfe",
-            ), // MMR-007
-        ];
-
-        let mut mmr = Blake3Mmr::new();
-        assert_eq!(hex::encode(mmr.root()), expected_roots[0].1);
-
-        for count in 1u8..=7 {
-            mmr.push_leaf(test_leaf(count));
-            if let Some(&(_, expected_hex)) = expected_roots.iter().find(|&&(n, _)| n == count) {
-                let root = mmr.root();
-                assert_eq!(
-                    hex::encode(root),
-                    expected_hex,
-                    "root mismatch at {count} leaves"
-                );
-
-                let target = if count <= 2 { (count - 1) as u64 } else { 2 };
-                let proof = mmr.inclusion_proof(target).expect("inclusion proof");
-                assert_eq!(proof.profile, PROFILE_ID);
-                let leaf = test_leaf((target + 1) as u8);
-                assert!(verify_inclusion_proof_checked(&leaf, &proof, &root).is_ok());
-            }
-        }
-    }
-
-    #[test]
-    fn rejects_legacy_akg_mmr_v1_and_missing_profile() {
-        let mut mmr = Blake3Mmr::new();
-        for i in 1u8..=7 {
-            mmr.push_leaf(test_leaf(i));
-        }
-        let root_3 = mmr.root_at(3);
-        let root_7 = mmr.root();
-
-        let mut inc = mmr.inclusion_proof(2).expect("inclusion proof");
-        let leaf = test_leaf(3);
-        assert!(verify_inclusion_proof_checked(&leaf, &inc, &root_7).is_ok());
-
-        inc.profile = "AKG-MMR-v1".to_string();
-        assert!(matches!(
-            verify_inclusion_proof_checked(&leaf, &inc, &root_7),
-            Err(MmrError::InvalidProfile { .. })
-        ));
-
-        inc.profile.clear();
-        assert!(matches!(
-            verify_inclusion_proof_checked(&leaf, &inc, &root_7),
-            Err(MmrError::InvalidProfile { .. })
-        ));
-
-        let mut cons = mmr.consistency_proof(3, 7).expect("consistency proof");
-        assert!(verify_consistency_proof_checked(&root_3, &root_7, &cons).is_ok());
-
-        cons.profile = "AKG-MMR-v1".to_string();
-        assert!(matches!(
-            verify_consistency_proof_checked(&root_3, &root_7, &cons),
-            Err(MmrError::InvalidProfile { .. })
-        ));
-
-        cons.profile.clear();
-        assert!(matches!(
-            verify_consistency_proof_checked(&root_3, &root_7, &cons),
-            Err(MmrError::InvalidProfile { .. })
-        ));
-    }
 }

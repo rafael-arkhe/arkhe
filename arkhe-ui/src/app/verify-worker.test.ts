@@ -648,4 +648,96 @@ describe('verify-worker protocol', () => {
       report: { ok: true, verdictKind: 'verified' },
     });
   });
+
+  it('forwards locale through worker adapter and dispatches to verifyOvbBundleWithLocale', async () => {
+    const fake = createFakeWorker();
+    const apiPromise = createWorkerVerifyApi(fake.worker);
+    fake.emitMessage({ type: 'ready' });
+    const api = await apiPromise;
+
+    const bytes = new Uint8Array([4, 5, 6]);
+    const trustRoot = '["aabbcc"]';
+    const verifyPromise = api.verifyOvbBundle(bytes, trustRoot, 'en-US');
+
+    expect(fake.posted[1]).toEqual({
+      type: 'verify-ovb',
+      id: 1,
+      bundleBytes: bytes,
+      trustRootJson: trustRoot,
+      locale: 'en-US',
+    });
+
+    fake.emitMessage({
+      type: 'ovb-result',
+      id: 1,
+      report: {
+        ok: true,
+        verdictKind: 'verified',
+        locale: 'en-US',
+        passedPhases: 10,
+        totalPhases: 10,
+        passedChecks: 45,
+        totalChecks: 45,
+        phases: [],
+        metadata: {
+          formatVersion: 2,
+          bundleId: 'b1',
+          algorithm: 'ML-DSA-65 / BLAKE3',
+          mmrRoot: 'm1',
+          computedMmrRoot: 'm1',
+          wasmDigest: 'w1',
+          policyDigest: 'p1',
+          receiptCount: 2,
+          archiveBytes: 3,
+        },
+        receipts: [],
+        error: null,
+      },
+    });
+    await expect(verifyPromise).resolves.toMatchObject({
+      ok: true,
+      verdictKind: 'verified',
+      locale: 'en-US',
+    });
+
+    const verifyWithLocale = vi.fn((_b: Uint8Array, _tr: string, loc: string) =>
+      JSON.stringify({
+        ok: true,
+        verdict_kind: 'verified',
+        locale: loc,
+        passed_phases: 10,
+        total_phases: 10,
+        passed_checks: 45,
+        total_checks: 45,
+        phases: [],
+        metadata: {},
+        receipts: [],
+        error: null,
+      }),
+    );
+
+    const responses: VerifyWorkerResponse[] = [];
+    const handler = createVerifyWorkerHandler({
+      initWasm: async () => undefined,
+      verifyAttestation: () => '{}',
+      verifyOvbBundleWithLocale: verifyWithLocale,
+      postMessage: (msg) => responses.push(msg),
+    });
+
+    await handler({ type: 'init' });
+    await handler({
+      type: 'verify-ovb',
+      id: 21,
+      bundleBytes: bytes,
+      trustRootJson: trustRoot,
+      locale: 'pt-PT',
+    });
+
+    expect(verifyWithLocale).toHaveBeenCalledWith(bytes, trustRoot, 'pt-PT');
+    expect(responses[1]).toMatchObject({
+      type: 'ovb-result',
+      id: 21,
+      report: { ok: true, verdictKind: 'verified', locale: 'pt-PT' },
+    });
+  });
 });

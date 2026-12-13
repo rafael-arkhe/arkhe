@@ -7,6 +7,7 @@ import os
 import sys
 from pathlib import Path
 
+import jax.numpy as jnp
 import pytest
 
 pytestmark = pytest.mark.fast
@@ -15,8 +16,10 @@ RSI_DIR = Path(__file__).resolve().parents[1]
 if str(RSI_DIR) not in sys.path:
     sys.path.insert(0, str(RSI_DIR))
 
+import agi_params  # noqa: E402
 import arkhe_chain_bridge  # noqa: E402
 import dream_rsi_benchmark  # noqa: E402
+import rsi_numeric_guards  # noqa: E402
 
 
 def _find_arkhe_chain_dir() -> Path | None:

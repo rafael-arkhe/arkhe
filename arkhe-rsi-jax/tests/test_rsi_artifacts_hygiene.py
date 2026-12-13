@@ -320,3 +320,182 @@ def test_validator_rejects_capability_ceiling_breach_trace():
             bundle, source_label="synthetic_bad_ceiling.json"
         )
 
+
+# ==============================================================================
+# 4. Lean AGIKernel fail-closed checks & Frobenius ceil rounding
+# ==============================================================================
+
+
+def test_validate_evidence_steps_with_lean_optional_and_fail_closed(monkeypatch):
+    bundle = {
+        "steps": [
+            {
+                "payload": {
+                    "weight_norm_e6": 12_000_000,
+                    "loss_e6": 1_000_000,
+                    "entropy_e6": 800_000,
+                }
+            }
+        ]
+    }
+    monkeypatch.setattr(validator.agi_validators, "is_agi_library_available", lambda: False)
+
+    optional = validator.validate_evidence_steps_with_lean(bundle, require_lean_kernel=False)
+    assert optional == {"lean_kernel_validated": False, "steps_checked": 0}
+
+    with pytest.raises(validator.ArtifactValidationError, match="AGIKernel obrigatória ausente"):
+        validator.validate_evidence_steps_with_lean(bundle, require_lean_kernel=True)
+
+
+def test_validate_artifact_bundle_require_lean_kernel_fail_closed_and_propagates(
+    tmp_path, monkeypatch
+):
+    # 1. Fail-closed on empty artifact dir when Lean library is unavailable
+    monkeypatch.setattr(validator.agi_validators, "is_agi_library_available", lambda: False)
+    with pytest.raises(validator.ArtifactValidationError, match="AGIKernel obrigatória ausente"):
+        validator.validate_artifact_bundle(
+            tmp_path,
+            require_checkpoints=False,
+            require_evidence=False,
+            require_ablation=False,
+            require_lean_kernel=True,
+        )
+    assert validator.main(["--artifact-dir", str(tmp_path), "--require-lean-kernel"]) == 1
+
+    # 2. Direct checkpoint call also fails closed when Lean library is unavailable
+    npz_path = tmp_path / "results" / "unit_state.npz"
+    _write_synthetic_checkpoint(npz_path, git_commit="c" * 40)
+    with pytest.raises(validator.ArtifactValidationError, match="AGIKernel obrigatória ausente"):
+        validator.validate_checkpoint_and_sidecar(
+            npz_path, expected_commit="c" * 40, require_lean_kernel=True
+        )
+
+    # 3. With Lean library available, validate_artifact_bundle propagates flag and records result
+    evidence_dir = tmp_path / "evidence"
+    evidence_dir.mkdir(parents=True, exist_ok=True)
+    ev_path = evidence_dir / "unit_evidence.json"
+    ev_path.write_text("{}", encoding="utf-8")
+
+    synthetic_bundle = {
+        "schema_version": "arkhe.rsi.step_delta.v1",
+        "script_version": "RSI-v3.3",
+        "mode": "sharp",
+        "final_accumulator_hash": "0" * 64,
+        "steps": [
+            {
+                "winding_index": 1,
+                "payload": {
+                    "step_index": 0,
+                    "weight_norm_e6": 10_000_000,
+                    "loss_e6": 1_000_000,
+                    "loss_delta_e6": 0,
+                    "purity_e6": 500_000,
+                    "visibility_e6": 600_000,
+                },
+            }
+        ],
+    }
+    monkeypatch.setattr(
+        validator.rsi_evidence,
+        "load_and_validate_evidence_file",
+        lambda _p: synthetic_bundle,
+    )
+    monkeypatch.setattr(validator.agi_validators, "is_agi_library_available", lambda: True)
+    calls: list[int] = []
+
+    def _fake_validate_step(*args, **kwargs):
+        weight_norm_e6 = args[0] if args else kwargs["weight_norm_e6"]
+        calls.append(int(weight_norm_e6))
+        return validator.agi_validators.AGI_OK
+
+    monkeypatch.setattr(
+        validator.agi_validators,
+        "validate_rsi_step_delta_e6",
+        _fake_validate_step,
+    )
+
+    summary = validator.validate_artifact_bundle(
+        tmp_path,
+        expected_commit="c" * 40,
+        require_checkpoints=False,
+        require_evidence=False,
+        require_ablation=False,
+        require_lean_kernel=True,
+    )
+    assert len(summary["evidence_bundles"]) == 1
+    assert summary["evidence_bundles"][0]["lean_kernel_validated"] is True
+    assert summary["evidence_bundles"][0]["agi_trajectory_compliance"]["compliant"] is True
+    # 3 matrices in checkpoint + 1 step in evidence
+    assert len(calls) == 4
+
+
+def test_validator_checkpoint_norm_ceil_rounding_rejects_above_25(tmp_path, monkeypatch):
+    def _write_norm_checkpoint(npz_path: Path, norm_val: float) -> None:
+        dim = 8
+        b_mat = np.zeros((dim, dim), dtype=np.float64)
+        b_mat[0, 0] = norm_val
+        w_small = np.eye(dim, dtype=np.float64) * 0.01
+        npz_path.parent.mkdir(parents=True, exist_ok=True)
+        np.savez(
+            npz_path,
+            B=b_mat,
+            W1=w_small,
+            b1=np.zeros((dim,), dtype=np.float64),
+            W2=w_small,
+            b2=np.zeros((dim,), dtype=np.float64),
+            Lambda=np.ones((dim,), dtype=np.float64) * 0.1,
+            I=np.ones((dim,), dtype=np.float64) * 0.5,
+            J=np.ones((dim,), dtype=np.float64) * 0.5,
+            dim=np.asarray(dim),
+        )
+        meta = {
+            "seed": 42,
+            "dim": dim,
+            "n_samples": 8,
+            "pert": 0.5,
+            "steps": 10,
+            "lr": 0.02,
+            "mode": "sharp",
+            "optimizer": "adam",
+            "clip_norm": 10.0,
+            "eig_jitter": 0.0,
+            "train_key_mode": "stochastic",
+            "script_version": "RSI-v3.3",
+            "git_commit": "d" * 40,
+            "timestamp_utc": "2026-12-13T00:00:00Z",
+            "versions": {
+                "python": "3.12.0",
+                "jax": "0.12.0",
+                "jaxlib": "0.12.0",
+                "numpy": "2.2.0",
+            },
+        }
+        meta_path = npz_path.with_name(f"{npz_path.stem}_metadata.json")
+        meta_path.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+
+    observed_e6: list[int] = []
+
+    def _fake_lean_norm_check(weight_norm_e6, *_args, **_kwargs):
+        observed_e6.append(int(weight_norm_e6))
+        if int(weight_norm_e6) > 25_000_000:
+            return validator.agi_validators.AGI_ERR_WEIGHT_NORM
+        return validator.agi_validators.AGI_OK
+
+    monkeypatch.setattr(validator.agi_validators, "is_agi_library_available", lambda: True)
+    monkeypatch.setattr(
+        validator.agi_validators,
+        "validate_rsi_step_delta_e6",
+        _fake_lean_norm_check,
+    )
+
+    exact_npz = tmp_path / "exact_25_state.npz"
+    _write_norm_checkpoint(exact_npz, 25.0)
+    validator.validate_checkpoint_and_sidecar(exact_npz, require_lean_kernel=True)
+    assert observed_e6[0] == 25_000_000
+
+    observed_e6.clear()
+    above_npz = tmp_path / "above_25_state.npz"
+    _write_norm_checkpoint(above_npz, 25.0000004)
+    with pytest.raises(validator.ArtifactValidationError, match="ERR_WEIGHT_NORM"):
+        validator.validate_checkpoint_and_sidecar(above_npz, require_lean_kernel=True)
+    assert observed_e6[0] == 25_000_001

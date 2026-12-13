@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import datetime
 import json
 import re
 import subprocess
@@ -10,6 +11,7 @@ import sys
 from pathlib import Path
 
 import blake3
+import jax.numpy as jnp
 import pytest
 
 pytestmark = pytest.mark.fast
@@ -18,9 +20,11 @@ RSI_DIR = Path(__file__).resolve().parents[1]
 if str(RSI_DIR) not in sys.path:
     sys.path.insert(0, str(RSI_DIR))
 
+import agi_params  # noqa: E402
 import arkhe_chain_handoff  # noqa: E402
 import dream_rsi_eval  # noqa: E402
 import rsi_evidence  # noqa: E402
+import rsi_numeric_guards  # noqa: E402
 
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 TEST_PRIVKEY_HEX = "33" * 32
@@ -110,7 +114,7 @@ def test_dream_rsi_deterministic_replay():
         adapt_steps=8,
         dream_steps=4,
         nostr_private_key_hex=TEST_PRIVKEY_HEX,
-        created_at=1770000300,
+        created_at=fixed_ts,
     )
     r1 = dream_rsi_eval.run_dream_rsi_evaluation(**kwargs)
     r2 = dream_rsi_eval.run_dream_rsi_evaluation(**kwargs)

@@ -4,12 +4,14 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use arkhe_evidence_client::{
-    EvidenceClientError, PinnedEnclaveTrust, SignedCheckpoint, TeeAttestationEvidence, TeePlatform,
-    TrustedWitness, ML_DSA_65_CTX,
-};
+use arkhe_evidence_client::{EvidenceClientError, TeeAttestationEvidence, TeePlatform};
+#[cfg(any(test, feature = "local-dev-simulator"))]
+use arkhe_evidence_client::{PinnedEnclaveTrust, SignedCheckpoint, TrustedWitness, ML_DSA_65_CTX};
+#[cfg(any(test, feature = "local-dev-simulator"))]
 use arkhe_pqc_core::{generate_ml_dsa_65_keypair, MlDsa65PrivateKey};
+#[cfg(any(test, feature = "local-dev-simulator"))]
 use arkhe_tee::derive_report_data;
+#[cfg(any(test, feature = "local-dev-simulator"))]
 use ed25519_dalek::{Signer as Ed25519Signer, SigningKey};
 
 /// Relógio estritamente monotônico pertencente ao enclave evidencial.
@@ -86,8 +88,12 @@ pub trait EnclaveSigner: Send + Sync {
     fn sign_checkpoint_bytes(&self, message: &[u8]) -> Result<String, EvidenceClientError>;
 }
 
-/// Implementação selada de [`EnclaveSigner`] mantendo a chave privada `ML-DSA-65`
-/// encapsulada sem qualquer método de exportação, vinculada via `arkhe_tee::derive_report_data`.
+/// Implementação simulada em memória de [`EnclaveSigner`] mantendo a chave privada `ML-DSA-65`
+/// encapsulada sem método de exportação, vinculada via `arkhe_tee::derive_report_data`.
+///
+/// Disponível exclusivamente em testes ou com a feature `local-dev-simulator`
+/// (bloqueada em builds de produção por `compile_error!`).
+#[cfg(any(test, feature = "local-dev-simulator"))]
 pub struct SealedEnclaveSigner {
     platform: TeePlatform,
     enclave_measurement_hex: String,
@@ -98,18 +104,17 @@ pub struct SealedEnclaveSigner {
     attestation_root_public_key_hex: String,
 }
 
+#[cfg(any(test, feature = "local-dev-simulator"))]
 impl SealedEnclaveSigner {
-    /// Gera uma nova identidade selada `ML-DSA-65` vinculada a uma plataforma TEE/HSM,
-    /// medição do enclave (`MRTD`/`PCR0`) e chave raiz de atestação de hardware.
-    pub fn generate(
+    /// Constrói um assinador selado a partir de uma chave privada `ML-DSA-65`
+    /// e de uma chave raiz de atestação provisionadas externamente.
+    pub fn from_provisioned_keys(
         platform: TeePlatform,
         enclave_measurement_hex: impl Into<String>,
+        secret_key: MlDsa65PrivateKey,
         attestation_root_key: &SigningKey,
     ) -> Result<Self, EvidenceClientError> {
-        let (pk, sk) = generate_ml_dsa_65_keypair().map_err(|e| {
-            EvidenceClientError::Crypto(format!("falha ao gerar par ML-DSA-65 no enclave: {e}"))
-        })?;
-        let pk_bytes = pk.to_bytes();
+        let pk_bytes = secret_key.public_key().to_bytes();
         let public_key_hex = hex::encode(pk_bytes);
 
         let report_data = derive_report_data(&pk_bytes);
@@ -133,12 +138,26 @@ impl SealedEnclaveSigner {
             platform,
             enclave_measurement_hex,
             public_key_hex,
-            secret_key: sk,
+            secret_key,
             attestation,
             attestation_root_public_key_hex: hex::encode(
                 attestation_root_key.verifying_key().to_bytes(),
             ),
         })
+    }
+
+    /// Gera uma nova identidade selada `ML-DSA-65` em memória apenas para desenvolvimento
+    /// local e testes (`test` ou feature `local-dev-simulator`).
+    #[cfg(any(test, feature = "local-dev-simulator"))]
+    pub fn generate(
+        platform: TeePlatform,
+        enclave_measurement_hex: impl Into<String>,
+        attestation_root_key: &SigningKey,
+    ) -> Result<Self, EvidenceClientError> {
+        let (_pk, sk) = generate_ml_dsa_65_keypair().map_err(|e| {
+            EvidenceClientError::Crypto(format!("falha ao gerar par ML-DSA-65 no enclave: {e}"))
+        })?;
+        Self::from_provisioned_keys(platform, enclave_measurement_hex, sk, attestation_root_key)
     }
 
     /// Constrói a política [`PinnedEnclaveTrust`] correspondente a este enclave
@@ -182,6 +201,7 @@ impl SealedEnclaveSigner {
     }
 }
 
+#[cfg(any(test, feature = "local-dev-simulator"))]
 impl EnclaveSigner for SealedEnclaveSigner {
     fn platform(&self) -> TeePlatform {
         self.platform

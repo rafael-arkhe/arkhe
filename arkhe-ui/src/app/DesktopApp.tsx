@@ -1362,7 +1362,11 @@ export function DesktopApp() {
                   </TabPanel>
 
                   <TabPanel value="ovb">
-                    <OvbVerifierPanel wasm={wasm} trustRootJson={trustRootJson} />
+                    <OvbVerifierPanel
+                      wasm={wasm}
+                      trustRootJson={trustRootJson}
+                      onRestartVerifier={onRetryWasm}
+                    />
                   </TabPanel>
                 </Tabs>
               </>

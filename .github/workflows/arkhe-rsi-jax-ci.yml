@@ -36,6 +36,9 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  ARKHE_CHAIN_PIN: 3a2d5cea48afbb0fc3b76fdbd39b6155d12e6f12
+
 jobs:
   rsi-fast-tests:
     name: Fast RSI schema, Rust arkhe-ann-py parity & Dream-RSI chain bridge (CPU)
@@ -50,19 +53,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Checkout pinned quadratic-agi for arkhe-ann-py PyO3 bindings
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: rafael-arkhe/quadratic-agi
-          ref: 23c1ee383703f515459ad66a7338c3f57c6607da
-          path: .vendor/quadratic-agi
-          persist-credentials: false
-
-      - name: Checkout pinned arkhe-chain for world-model & learning bridge
+      # Note: arkhe-ann-py (and all L1-L4 P2P Rust crates) were consolidated from
+      # rafael-arkhe/quadratic-agi into rafael-arkhe/arkhe-chain/p2p/ in quadratic-agi PR #170.
+      - name: Checkout pinned arkhe-chain for arkhe-ann-py & Dream-RSI bridge
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: rafael-arkhe/arkhe-chain
-          ref: a5bcba5a2937669772d2efab14b06c0edc5b8eb3
+          ref: 3a2d5cea48afbb0fc3b76fdbd39b6155d12e6f12
           path: .vendor/arkhe-chain
           persist-credentials: false
 
@@ -82,24 +79,25 @@ jobs:
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
-            .vendor/quadratic-agi/arkhe-agi-p2p/target
             .vendor/arkhe-chain/target
             /tmp/arkhe-ann-py-dist
-          key: ${{ runner.os }}-rsi-rust-${{ hashFiles('.vendor/quadratic-agi/arkhe-agi-p2p/Cargo.lock', '.vendor/arkhe-chain/Cargo.lock') }}
+          key: ${{ runner.os }}-rsi-rust-${{ hashFiles('.vendor/arkhe-chain/Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-rsi-rust-
 
       - name: Build and install arkhe-ann-py wheel via maturin
         run: |
+          set -euo pipefail
           python -m pip install --upgrade pip "maturin>=1.7,<2.0"
           mkdir -p /tmp/arkhe-ann-py-dist
           maturin build --release \
-            --manifest-path .vendor/quadratic-agi/arkhe-agi-p2p/crates/l4-governance/arkhe-ann-py/Cargo.toml \
+            --manifest-path .vendor/arkhe-chain/p2p/crates/l4-governance/arkhe-ann-py/Cargo.toml \
             --out /tmp/arkhe-ann-py-dist
           python -m pip install --no-cache-dir --force-reinstall /tmp/arkhe-ann-py-dist/*.whl
 
       - name: Install pinned arkhe-rsi-jax CPU and dev dependencies
         run: |
+          set -euo pipefail
           python -m pip install --no-cache-dir "./arkhe-rsi-jax[dev]"
 
       - name: Run Rust parity, schema, smoke & Dream-RSI chain bridge tests
@@ -107,6 +105,7 @@ jobs:
         env:
           ARKHE_CHAIN_DIR: ${{ github.workspace }}/.vendor/arkhe-chain
         run: |
+          set -euo pipefail
           pytest -v -c pyproject.toml \
             tests/test_rsi_evidence_schema.py \
             tests/test_dream_rsi_benchmark.py \
@@ -114,12 +113,140 @@ jobs:
 
       - name: Run Dream-RSI benchmark and verify WorkerExecutionRecord via arkhe-chain
         working-directory: arkhe-rsi-jax
+        env:
+          ARKHE_CHAIN_DIR: ${{ github.workspace }}/.vendor/arkhe-chain
         run: |
+          set -euo pipefail
           mkdir -p /tmp/rsi-fast-evidence
           python dream_rsi_benchmark.py \
             --steps 50 \
-            --verify-chain-dir "${{ github.workspace }}/.vendor/arkhe-chain" \
+            --verify-chain-dir "${ARKHE_CHAIN_DIR}" \
             --output /tmp/rsi-fast-evidence/dream_rsi_bridge.json
+
+  rsi-upstream-drift-check:
+    name: Upstream drift check vs arkhe-chain & quadratic-agi HEAD (CPU)
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' }}
+    continue-on-error: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      JAX_PLATFORMS: cpu
+      ARKHE_REQUIRE_RUST_VERIFIER: '1'
+      ARKHE_REQUIRE_CHAIN_BRIDGE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Checkout arkhe-chain HEAD for upstream parity & drift check
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: rafael-arkhe/arkhe-chain
+          fetch-depth: 0
+          path: .vendor/arkhe-chain
+          persist-credentials: false
+
+      - name: Checkout quadratic-agi HEAD for upstream drift telemetry
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: rafael-arkhe/quadratic-agi
+          fetch-depth: 0
+          path: .vendor/quadratic-agi
+          persist-credentials: false
+
+      - name: Report upstream pin commit distance
+        run: |
+          set -euo pipefail
+          CHAIN_HEAD="$(git -C .vendor/arkhe-chain rev-parse HEAD)"
+          QAGI_HEAD="$(git -C .vendor/quadratic-agi rev-parse HEAD)"
+          echo "Pinned arkhe-chain SHA: ${ARKHE_CHAIN_PIN}"
+          echo "Upstream arkhe-chain HEAD: ${CHAIN_HEAD}"
+          echo "Upstream quadratic-agi HEAD: ${QAGI_HEAD}"
+          if git -C .vendor/arkhe-chain cat-file -e "${ARKHE_CHAIN_PIN}^{commit}" 2>/dev/null; then
+            CHAIN_DISTANCE="$(git -C .vendor/arkhe-chain rev-list --count "${ARKHE_CHAIN_PIN}..HEAD")"
+            echo "arkhe-chain pin is ${CHAIN_DISTANCE} commit(s) behind HEAD."
+            if [[ "${CHAIN_DISTANCE}" -gt 0 ]]; then
+              echo "::warning::arkhe-chain pin (${ARKHE_CHAIN_PIN}) is ${CHAIN_DISTANCE} commit(s) behind HEAD (${CHAIN_HEAD})."
+            fi
+          else
+            CHAIN_DISTANCE="diverged-or-unmerged"
+            echo "::warning::Pinned commit ${ARKHE_CHAIN_PIN} not found in arkhe-chain history."
+          fi
+          {
+            echo "### Upstream RSI Drift Check"
+            echo ""
+            echo "| Repository | Pinned SHA | Upstream HEAD | Commit Distance |"
+            echo "| --- | --- | --- | --- |"
+            echo "| \`rafael-arkhe/arkhe-chain\` | \`${ARKHE_CHAIN_PIN}\` | \`${CHAIN_HEAD}\` | \`${CHAIN_DISTANCE}\` |"
+            echo "| \`rafael-arkhe/quadratic-agi\` | consolidated into \`arkhe-chain/p2p/\` | \`${QAGI_HEAD}\` | \`0 (consolidated)\` |"
+          } | tee -a "${GITHUB_STEP_SUMMARY}"
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: 'arkhe-rsi-jax/pyproject.toml'
+
+      - name: Cache Cargo and maturin build artifacts (upstream HEAD)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            .vendor/arkhe-chain/target
+            /tmp/arkhe-ann-py-drift-dist
+          key: ${{ runner.os }}-rsi-rust-drift-${{ hashFiles('.vendor/arkhe-chain/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-rsi-rust-drift-
+            ${{ runner.os }}-rsi-rust-
+
+      - name: Verify arkhe-core default and compat-l4 tests against arkhe-chain HEAD
+        run: |
+          set -euo pipefail
+          cargo test --manifest-path .vendor/arkhe-chain/Cargo.toml -p arkhe-core
+          cargo test --manifest-path .vendor/arkhe-chain/Cargo.toml -p arkhe-core --features compat-l4
+
+      - name: Build and install arkhe-ann-py wheel from arkhe-chain HEAD
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip "maturin>=1.7,<2.0"
+          mkdir -p /tmp/arkhe-ann-py-drift-dist
+          maturin build --release \
+            --manifest-path .vendor/arkhe-chain/p2p/crates/l4-governance/arkhe-ann-py/Cargo.toml \
+            --out /tmp/arkhe-ann-py-drift-dist
+          python -m pip install --no-cache-dir --force-reinstall /tmp/arkhe-ann-py-drift-dist/*.whl
+
+      - name: Install pinned arkhe-rsi-jax CPU and dev dependencies
+        run: |
+          set -euo pipefail
+          python -m pip install --no-cache-dir "./arkhe-rsi-jax[dev]"
+
+      - name: Run Rust parity, schema, smoke & Dream-RSI chain bridge tests against HEAD
+        working-directory: arkhe-rsi-jax
+        env:
+          ARKHE_CHAIN_DIR: ${{ github.workspace }}/.vendor/arkhe-chain
+        run: |
+          set -euo pipefail
+          pytest -v -c pyproject.toml \
+            tests/test_rsi_evidence_schema.py \
+            tests/test_dream_rsi_benchmark.py \
+            tests/test_rsi_smoke.py
+
+      - name: Run Dream-RSI benchmark and verify WorkerExecutionRecord against arkhe-chain HEAD
+        working-directory: arkhe-rsi-jax
+        env:
+          ARKHE_CHAIN_DIR: ${{ github.workspace }}/.vendor/arkhe-chain
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/rsi-drift-evidence
+          python dream_rsi_benchmark.py \
+            --steps 50 \
+            --verify-chain-dir "${ARKHE_CHAIN_DIR}" \
+            --output /tmp/rsi-drift-evidence/dream_rsi_bridge.json
 
   rsi-core-and-evidence:
     name: RSI core, stability, reproducibility & evidence (CPU)
@@ -179,64 +306,103 @@ jobs:
       - name: Generate and validate canonical RSI evidence and provenance envelopes
         working-directory: arkhe-rsi-jax
         run: |
-          mkdir -p /tmp/rsi-ci-evidence
+          OUT_DIR=/tmp/rsi-ci-evidence
+          mkdir -p "$OUT_DIR/results" "$OUT_DIR/results3" "$OUT_DIR/evidence"
           python arkhe_rsi_v3_1.py \
             --mode sharp \
-            --steps 6 \
+            --steps 10 \
+            --dim 127 \
+            --ensemble 64 \
+            --seed 42 \
+            --no-plot \
+            --nostr \
+            --output "$OUT_DIR/results" \
+            --evidence-out "$OUT_DIR/evidence/rsi_step_delta_v3_1_sharp.json"
+          python arkhe_rsi_v3_1.py \
+            --mode explore \
+            --steps 20 \
             --dim 16 \
             --ensemble 8 \
             --seed 42 \
             --no-plot \
             --nostr \
-            --output /tmp/rsi-ci-evidence \
-            --evidence-out /tmp/rsi-ci-evidence/rsi_step_delta_v3_1_sharp.json
+            --output "$OUT_DIR/results" \
+            --evidence-out "$OUT_DIR/evidence/rsi_step_delta_v3_1_explore.json"
           python arkhe_rsi_v3_3.py \
             --mode sharp \
-            --steps 6 \
+            --optimizer adam \
+            --steps 10 \
+            --dim 127 \
+            --ensemble 64 \
+            --seed 42 \
+            --no-plot \
+            --nostr \
+            --output "$OUT_DIR/results3" \
+            --evidence-out "$OUT_DIR/evidence/rsi_step_delta_v3_3_sharp_adam.json"
+          python arkhe_rsi_v3_3.py \
+            --mode explore \
+            --optimizer adam \
+            --steps 20 \
             --dim 16 \
             --ensemble 8 \
             --seed 42 \
             --no-plot \
             --nostr \
-            --output /tmp/rsi-ci-evidence \
-            --evidence-out /tmp/rsi-ci-evidence/rsi_step_delta_v3_3_sharp.json
+            --output "$OUT_DIR/results3" \
+            --evidence-out "$OUT_DIR/evidence/rsi_step_delta_v3_3_explore_adam.json"
           python interference_transformer.py \
             --suite order-trend \
             --steps 2 \
             --seeds 0..1 \
-            --json-out /tmp/rsi-ci-evidence/interference_order_trend.json
+            --json-out "$OUT_DIR/interference_order_trend.json"
           python dream_rsi_eval.py \
             --seed 42 \
             --dim 16 \
             --base-steps 20 \
             --adapt-steps 12 \
             --dream-steps 6 \
-            --evidence-out /tmp/rsi-ci-evidence/dream_rsi_step_delta.json \
-            --handoff-out /tmp/rsi-ci-evidence/dream_rsi_worker_record.json \
-            --report-out /tmp/rsi-ci-evidence/dream_rsi_report.json
+            --evidence-out "$OUT_DIR/dream_rsi_step_delta.json" \
+            --handoff-out "$OUT_DIR/dream_rsi_worker_record.json" \
+            --report-out "$OUT_DIR/dream_rsi_report.json"
           python -m rsi_evidence validate \
-            /tmp/rsi-ci-evidence/rsi_step_delta_v3_1_sharp.json \
-            /tmp/rsi-ci-evidence/rsi_step_delta_v3_3_sharp.json \
-            /tmp/rsi-ci-evidence/dream_rsi_step_delta.json
+            "$OUT_DIR/evidence/rsi_step_delta_v3_1_sharp.json" \
+            "$OUT_DIR/evidence/rsi_step_delta_v3_1_explore.json" \
+            "$OUT_DIR/evidence/rsi_step_delta_v3_3_sharp_adam.json" \
+            "$OUT_DIR/evidence/rsi_step_delta_v3_3_explore_adam.json" \
+            "$OUT_DIR/dream_rsi_step_delta.json"
           python -c "import arkhe_chain_handoff; arkhe_chain_handoff.load_and_validate_worker_execution_record('/tmp/rsi-ci-evidence/dream_rsi_worker_record.json')"
           python -m rsi_evidence validate-provenance \
-            /tmp/rsi-ci-evidence/arkhe_rsi_v3_1_sharp_state_metadata.json \
-            /tmp/rsi-ci-evidence/arkhe_rsi_v3_3_sharp_adam_state_metadata.json \
-            /tmp/rsi-ci-evidence/interference_order_trend.json
+            "$OUT_DIR/results/arkhe_rsi_v3_1_sharp_state_metadata.json" \
+            "$OUT_DIR/results/arkhe_rsi_v3_1_explore_state_metadata.json" \
+            "$OUT_DIR/results3/arkhe_rsi_v3_3_sharp_adam_state_metadata.json" \
+            "$OUT_DIR/results3/arkhe_rsi_v3_3_explore_adam_state_metadata.json" \
+            "$OUT_DIR/interference_order_trend.json"
+          python validate_rsi_artifacts.py \
+            --artifact-dir "$OUT_DIR" \
+            --require-checkpoints \
+            --require-evidence \
+            --write-manifest "$OUT_DIR/manifest.json" \
+            --compliance-out "$OUT_DIR/agi_trajectory_compliance.json"
 
       - name: Upload canonical evidence and provenance artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: arkhe-rsi-evidence-bundle
           path: |
-            /tmp/rsi-ci-evidence/rsi_step_delta_v3_1_sharp.json
-            /tmp/rsi-ci-evidence/rsi_step_delta_v3_3_sharp.json
+            /tmp/rsi-ci-evidence/evidence/rsi_step_delta_v3_1_sharp.json
+            /tmp/rsi-ci-evidence/evidence/rsi_step_delta_v3_1_explore.json
+            /tmp/rsi-ci-evidence/evidence/rsi_step_delta_v3_3_sharp_adam.json
+            /tmp/rsi-ci-evidence/evidence/rsi_step_delta_v3_3_explore_adam.json
             /tmp/rsi-ci-evidence/dream_rsi_step_delta.json
             /tmp/rsi-ci-evidence/dream_rsi_worker_record.json
             /tmp/rsi-ci-evidence/dream_rsi_report.json
-            /tmp/rsi-ci-evidence/arkhe_rsi_v3_1_sharp_state_metadata.json
-            /tmp/rsi-ci-evidence/arkhe_rsi_v3_3_sharp_adam_state_metadata.json
+            /tmp/rsi-ci-evidence/results/arkhe_rsi_v3_1_sharp_state_metadata.json
+            /tmp/rsi-ci-evidence/results/arkhe_rsi_v3_1_explore_state_metadata.json
+            /tmp/rsi-ci-evidence/results3/arkhe_rsi_v3_3_sharp_adam_state_metadata.json
+            /tmp/rsi-ci-evidence/results3/arkhe_rsi_v3_3_explore_adam_state_metadata.json
             /tmp/rsi-ci-evidence/interference_order_trend.json
+            /tmp/rsi-ci-evidence/manifest.json
+            /tmp/rsi-ci-evidence/agi_trajectory_compliance.json
           retention-days: 14
 
   rsi-interference-tests:

@@ -40,6 +40,8 @@ except ImportError:
     _arkhe_ann_py = None
 
 SCHEMA_VERSION = "arkhe.rsi.step_delta.v2"
+ENVELOPE_SCHEMA_VERSION = "arkhe.rsi.evidence_envelope.v2"
+ENVELOPE_DOMAIN = "ARKHE:RSI:EVIDENCE_BUNDLE:v2"
 PROVENANCE_SCHEMA_VERSION = "arkhe.rsi.provenance.v1"
 DEFAULT_QUASI_PERIODIC_MODULUS = 1000
 ZERO_DIGEST_HEX = "00" * 32
@@ -114,6 +116,12 @@ ENVELOPE_KEYS_ORDERED = (
     "bundle",
     "envelope_digest",
     "schema_version",
+)
+
+ENVELOPE_ATTESTATION_KEYS_ORDERED = (
+    "public_key_hex",
+    "scheme",
+    "signature_hex",
 )
 
 PAYLOAD_KEYS_ORDERED_V1 = (
@@ -407,6 +415,107 @@ class ConvergenceBounds:
 
 DEFAULT_CONVERGENCE_BOUNDS = ConvergenceBounds.default()
 
+SMALL_ENSEMBLE_THRESHOLD = 64
+POLICY_PROFILE_FULL_SCALE = "full_scale"
+POLICY_PROFILE_SMALL_ENSEMBLE_EXPLORE = "small_ensemble_explore"
+SMALL_ENSEMBLE_EXPLORE_MAX_LOSS_DELTA_FP = 2 * METRIC_SCALE  # +2.000000
+
+FULL_SCALE_CONVERGENCE_BOUNDS = DEFAULT_CONVERGENCE_BOUNDS
+SMALL_ENSEMBLE_EXPLORE_CONVERGENCE_BOUNDS = ConvergenceBounds(
+    max_weight_norm_fp=DEFAULT_CONVERGENCE_BOUNDS.max_weight_norm_fp,
+    max_loss_delta_fp=SMALL_ENSEMBLE_EXPLORE_MAX_LOSS_DELTA_FP,
+    min_entropy_fp=DEFAULT_CONVERGENCE_BOUNDS.min_entropy_fp,
+    max_entropy_fp=DEFAULT_CONVERGENCE_BOUNDS.max_entropy_fp,
+)
+
+CONVERGENCE_BOUNDS_PROFILES: dict[str, ConvergenceBounds] = {
+    POLICY_PROFILE_FULL_SCALE: FULL_SCALE_CONVERGENCE_BOUNDS,
+    POLICY_PROFILE_SMALL_ENSEMBLE_EXPLORE: SMALL_ENSEMBLE_EXPLORE_CONVERGENCE_BOUNDS,
+}
+
+
+def get_convergence_bounds_profile(profile: str) -> ConvergenceBounds:
+    """Return the canonical ``ConvergenceBounds`` for a named policy profile."""
+    if profile not in CONVERGENCE_BOUNDS_PROFILES:
+        raise SchemaValidationError(
+            f"Unknown convergence_bounds policy profile: {profile!r} "
+            f"(expected one of {tuple(sorted(CONVERGENCE_BOUNDS_PROFILES))})",
+            reason="unknown_policy_profile",
+        )
+    return CONVERGENCE_BOUNDS_PROFILES[profile]
+
+
+def is_small_ensemble_explore_regime(mode: str, n_samples: int) -> bool:
+    """Return True iff ``(mode, n_samples)`` qualifies for ``small_ensemble_explore``."""
+    return (
+        isinstance(mode, str)
+        and mode == "explore"
+        and _is_strict_int(n_samples)
+        and 0 < n_samples < SMALL_ENSEMBLE_THRESHOLD
+    )
+
+
+def select_convergence_bounds_profile(mode: str, n_samples: int) -> tuple[str, ConvergenceBounds]:
+    """Select the canonical named ``ConvergenceBounds`` profile for ``(mode, n_samples)``."""
+    if is_small_ensemble_explore_regime(mode, n_samples):
+        return (
+            POLICY_PROFILE_SMALL_ENSEMBLE_EXPLORE,
+            SMALL_ENSEMBLE_EXPLORE_CONVERGENCE_BOUNDS,
+        )
+    return (POLICY_PROFILE_FULL_SCALE, FULL_SCALE_CONVERGENCE_BOUNDS)
+
+
+def resolve_policy_ceiling_for_bundle(
+    bundle: Mapping[str, Any],
+    policy_ceiling: ConvergenceBounds | Mapping[str, Any] | None = None,
+    *,
+    policy_profile: str | None = None,
+) -> tuple[str, ConvergenceBounds]:
+    """Resolve the effective policy profile name and ceiling for an evidence bundle.
+
+    Enforces fail-closed regime eligibility: ``small_ensemble_explore`` is only allowed
+    when ``bundle['mode'] == 'explore'`` and ``bundle['n_samples'] < SMALL_ENSEMBLE_THRESHOLD``.
+    All other regimes default to ``full_scale`` without relaxing any bound.
+    """
+    mode = bundle.get("mode")
+    n_samples = bundle.get("n_samples")
+    eligible_small_explore = is_small_ensemble_explore_regime(mode, n_samples)
+
+    if policy_ceiling is not None:
+        coerced = ConvergenceBounds.coerce(policy_ceiling)
+        if policy_profile is not None:
+            expected_bounds = get_convergence_bounds_profile(policy_profile)
+            if (
+                policy_profile == POLICY_PROFILE_SMALL_ENSEMBLE_EXPLORE
+                and not eligible_small_explore
+            ):
+                raise SchemaValidationError(
+                    f"Policy profile {policy_profile!r} is only eligible for mode='explore' "
+                    f"with n_samples < {SMALL_ENSEMBLE_THRESHOLD} "
+                    f"(got mode={mode!r}, n_samples={n_samples!r})",
+                    reason="ineligible_policy_profile",
+                )
+            coerced.check_within_policy(expected_bounds)
+            return policy_profile, coerced
+        if coerced == FULL_SCALE_CONVERGENCE_BOUNDS:
+            return POLICY_PROFILE_FULL_SCALE, coerced
+        if coerced == SMALL_ENSEMBLE_EXPLORE_CONVERGENCE_BOUNDS and eligible_small_explore:
+            return POLICY_PROFILE_SMALL_ENSEMBLE_EXPLORE, coerced
+        return "custom", coerced
+
+    if policy_profile is not None:
+        ceiling = get_convergence_bounds_profile(policy_profile)
+        if policy_profile == POLICY_PROFILE_SMALL_ENSEMBLE_EXPLORE and not eligible_small_explore:
+            raise SchemaValidationError(
+                f"Policy profile {policy_profile!r} is only eligible for mode='explore' "
+                f"with n_samples < {SMALL_ENSEMBLE_THRESHOLD} "
+                f"(got mode={mode!r}, n_samples={n_samples!r})",
+                reason="ineligible_policy_profile",
+            )
+        return policy_profile, ceiling
+
+    return select_convergence_bounds_profile(mode, n_samples)
+
 
 def _validate_step_physical_bounds(
     payload: Mapping[str, Any],
@@ -490,6 +599,14 @@ def _validate_step_physical_bounds(
                 f"({computed_loss_delta}) exceeds max_loss_delta_fp ({bounds.max_loss_delta_fp})",
                 step_index=step_index,
                 reason="consecutive_loss_delta_exceeds_max",
+            )
+        if abs(payload["loss_delta_e6"] - computed_loss_delta) > 1:
+            raise SchemaValidationError(
+                f"Step {step_index} convergence violation: declared loss_delta_e6 "
+                f"({payload['loss_delta_e6']}) inconsistent with consecutive loss delta "
+                f"({computed_loss_delta})",
+                step_index=step_index,
+                reason="loss_delta_inconsistent",
             )
 
 
@@ -949,7 +1066,41 @@ class WindingAccumulator:
             + int(step).to_bytes(8, byteorder="big", signed=False)
             + delta
         )
-        return blake3.blake3(data).hexdigest() == expected_hash_hex
+        computed = blake3.blake3(data).hexdigest()
+
+        # Case 1: Candidate next transition from the current head.
+        if previous_hash_hex == self.accumulator_hash_hex:
+            expected_next = (self.winding_index + 1) % self.quasi_periodic_modulus
+            if step == expected_next and computed == expected_hash_hex:
+                return True
+            # Fall through only if previous_hash_hex is also an earlier retained root.
+            if previous_hash_hex not in self.invariant_roots[:-1]:
+                return False
+
+        # Case 2: Post-step verification of step 1 from genesis.
+        if previous_hash_hex == ZERO_DIGEST_HEX and len(self.invariant_roots) == 1:
+            return (
+                step == self.winding_index
+                and computed == expected_hash_hex
+                and expected_hash_hex == self.accumulator_hash_hex
+            )
+
+        # Case 3: Historical transition whose previous_hash_hex is retained in invariant_roots.
+        roots_len = len(self.invariant_roots)
+        modulus = self.quasi_periodic_modulus
+        head_mod = self.winding_index % modulus
+        for pos in range(max(0, roots_len - 1)):
+            if self.invariant_roots[pos] == previous_hash_hex:
+                steps_back = roots_len - 2 - pos
+                expected_step = (head_mod + modulus - (steps_back % modulus)) % modulus
+                if (
+                    step == expected_step
+                    and computed == expected_hash_hex
+                    and expected_hash_hex == self.invariant_roots[pos + 1]
+                ):
+                    return True
+
+        return False
 
 
 def build_step_delta_payload(
@@ -1335,6 +1486,7 @@ def validate_evidence_bundle_rust(
     *,
     trusted_pubkeys: Collection[str] | None = None,
     policy_ceiling: ConvergenceBounds | Mapping[str, Any] | None = None,
+    policy_profile: str | None = None,
     max_grad_norm_fp: int = DEFAULT_MAX_GRAD_NORM_FP,
 ) -> str:
     """Validate an ``arkhe.rsi.step_delta.v2`` bundle through native Rust ``arkhe_ann_py``.
@@ -1353,15 +1505,17 @@ def validate_evidence_bundle_rust(
                 "trusted_pubkeys allowlist cannot be empty (fail closed)",
                 reason="empty_trusted_pubkeys",
             )
-    rust_ceiling = None
-    if policy_ceiling is not None:
-        coerced = ConvergenceBounds.coerce(policy_ceiling)
-        rust_ceiling = _arkhe_ann_py.ConvergenceBounds(
-            coerced.max_weight_norm_fp,
-            coerced.max_loss_delta_fp,
-            coerced.min_entropy_fp,
-            coerced.max_entropy_fp,
-        )
+    _, resolved_ceiling = resolve_policy_ceiling_for_bundle(
+        bundle,
+        policy_ceiling=policy_ceiling,
+        policy_profile=policy_profile,
+    )
+    rust_ceiling = _arkhe_ann_py.ConvergenceBounds(
+        resolved_ceiling.max_weight_norm_fp,
+        resolved_ceiling.max_loss_delta_fp,
+        resolved_ceiling.min_entropy_fp,
+        resolved_ceiling.max_entropy_fp,
+    )
     try:
         bundle_json = canonical_json_bytes(bundle).decode("utf-8")
     except (TypeError, ValueError) as exc:
@@ -1383,6 +1537,7 @@ def validate_evidence_bundle(
     *,
     trusted_pubkeys: Collection[str] | None = None,
     policy_ceiling: ConvergenceBounds | Mapping[str, Any] | None = None,
+    policy_profile: str | None = None,
     max_grad_norm_fp: int = DEFAULT_MAX_GRAD_NORM_FP,
     verify_with_rust: bool | None = None,
 ) -> str:
@@ -1434,7 +1589,11 @@ def validate_evidence_bundle(
         raise SchemaValidationError(f"Invalid max_grad_norm_fp: {max_grad_norm_fp!r}")
 
     bundle_bounds = ConvergenceBounds.from_mapping(bundle["convergence_bounds"])
-    ceiling = ConvergenceBounds.coerce(policy_ceiling)
+    _, ceiling = resolve_policy_ceiling_for_bundle(
+        bundle,
+        policy_ceiling=policy_ceiling,
+        policy_profile=policy_profile,
+    )
     bundle_bounds.check_within_policy(ceiling)
 
     steps = bundle["steps"]
@@ -1691,11 +1850,18 @@ def load_and_validate_evidence_file(
     path: str | Path,
     *,
     trusted_pubkeys: Collection[str] | None = None,
+    policy_ceiling: ConvergenceBounds | Mapping[str, Any] | None = None,
+    policy_profile: str | None = None,
 ) -> dict[str, Any]:
     """Load an evidence bundle JSON file, verify canonical formatting, and validate digests."""
     raw_text = Path(path).read_text(encoding="utf-8")
     data = json.loads(raw_text)
-    validate_evidence_bundle(data, trusted_pubkeys=trusted_pubkeys)
+    validate_evidence_bundle(
+        data,
+        trusted_pubkeys=trusted_pubkeys,
+        policy_ceiling=policy_ceiling,
+        policy_profile=policy_profile,
+    )
     return data
 
 
@@ -1989,6 +2155,172 @@ def load_and_validate_provenance_file(path: str | Path) -> dict[str, Any]:
     return data
 
 
+def blake3_domain_hex(domain: str, data: bytes) -> str:
+    """Compute domain-separated keyed BLAKE3 digest matching ``arkhe_core::hash_domain``."""
+    key = blake3.blake3(b"ARKHE:DOMAIN_KEY:v1:" + domain.encode("utf-8")).digest()
+    return blake3.blake3(data, key=key).hexdigest()
+
+
+def _parse_hex_bytes(value: str | bytes, expected_len: int, field_name: str) -> bytes:
+    if isinstance(value, bytes):
+        raw = value
+    elif isinstance(value, str):
+        try:
+            raw = bytes.fromhex(value.strip())
+        except ValueError as exc:
+            raise SchemaValidationError(f"Invalid hex for {field_name}: {exc}") from exc
+    else:
+        raise SchemaValidationError(f"Invalid type for {field_name}: {type(value).__name__}")
+    if len(raw) != expected_len:
+        raise SchemaValidationError(
+            f"Invalid byte length for {field_name}: expected {expected_len}, got {len(raw)}"
+        )
+    return raw
+
+
+def compute_envelope_digest(bundle: Mapping[str, Any]) -> str:
+    """Compute domain-separated BLAKE3 digest over canonical JSON of a v2 evidence bundle."""
+    if not isinstance(bundle, Mapping):
+        raise SchemaValidationError("Envelope bundle must be a JSON object")
+    return blake3_domain_hex(ENVELOPE_DOMAIN, canonical_json_bytes(bundle))
+
+
+def sign_evidence_envelope(
+    bundle: Mapping[str, Any],
+    private_key_seed: bytes | str,
+) -> dict[str, Any]:
+    """Validate an RSI evidence bundle and seal it in an Ed25519 ``SignedRsiEvidenceEnvelope``."""
+    validate_evidence_bundle(bundle)
+    seed_bytes = _parse_hex_bytes(private_key_seed, 32, "ed25519_private_key_seed")
+    priv_key = Ed25519PrivateKey.from_private_bytes(seed_bytes)
+    pub_bytes = priv_key.public_key().public_bytes_raw()
+
+    envelope_digest = compute_envelope_digest(bundle)
+    signature = priv_key.sign(bytes.fromhex(envelope_digest))
+    return {
+        "attestation": {
+            "public_key_hex": pub_bytes.hex(),
+            "scheme": "ed25519",
+            "signature_hex": signature.hex(),
+        },
+        "bundle": dict(bundle),
+        "envelope_digest": envelope_digest,
+        "schema_version": ENVELOPE_SCHEMA_VERSION,
+    }
+
+
+def verify_evidence_envelope(
+    envelope: Mapping[str, Any],
+    *,
+    trusted_ed25519_pubkeys: Sequence[str | bytes],
+    trusted_nostr_pubkeys: Collection[str] | None = None,
+    policy_ceiling: ConvergenceBounds | Mapping[str, Any] | None = None,
+    max_grad_norm_fp: int = DEFAULT_MAX_GRAD_NORM_FP,
+    verify_with_rust: bool | None = None,
+) -> str:
+    """Verify a ``SignedRsiEvidenceEnvelope`` against externally pinned Ed25519 trust roots.
+
+    Fails closed when ``trusted_ed25519_pubkeys`` is empty, the signer key is untrusted,
+    the Ed25519 signature is invalid, ``envelope_digest`` mismatches, or the inner bundle
+    fails ``validate_evidence_bundle``. Returns the verified ``final_accumulator_hash``.
+    """
+    if not isinstance(envelope, Mapping):
+        raise SchemaValidationError("Evidence envelope must be a JSON object")
+    if tuple(sorted(envelope.keys())) != ENVELOPE_KEYS_ORDERED:
+        raise SchemaValidationError(
+            f"Envelope keys mismatch: expected {ENVELOPE_KEYS_ORDERED}, "
+            f"got {tuple(sorted(envelope.keys()))}"
+        )
+    if envelope["schema_version"] != ENVELOPE_SCHEMA_VERSION:
+        raise SchemaValidationError(
+            f"Unsupported envelope schema_version: {envelope['schema_version']!r}"
+        )
+    if not trusted_ed25519_pubkeys:
+        raise SchemaValidationError(
+            "Trusted Ed25519 public key list cannot be empty (fail closed)",
+            reason="empty_trusted_ed25519_pubkeys",
+        )
+
+    pinned_keys = {
+        _parse_hex_bytes(k, 32, "trusted_ed25519_pubkey") for k in trusted_ed25519_pubkeys
+    }
+
+    declared_digest = envelope["envelope_digest"]
+    if not _is_hex_digest(declared_digest):
+        raise SchemaValidationError(
+            f"Invalid envelope_digest: {declared_digest!r}",
+            reason="invalid_envelope_digest",
+        )
+    bundle = envelope["bundle"]
+    if not isinstance(bundle, Mapping):
+        raise SchemaValidationError("Envelope bundle must be a JSON object")
+    try:
+        computed_digest = compute_envelope_digest(bundle)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise SchemaValidationError(f"Malformed bundle inside envelope: {exc}") from exc
+    if declared_digest != computed_digest:
+        raise SchemaValidationError(
+            "Envelope digest mismatch (bundle was altered)",
+            reason="envelope_digest_mismatch",
+        )
+
+    attestation = envelope["attestation"]
+    if not isinstance(attestation, Mapping):
+        raise SchemaValidationError("Envelope attestation must be a JSON object")
+    if tuple(sorted(attestation.keys())) != ENVELOPE_ATTESTATION_KEYS_ORDERED:
+        raise SchemaValidationError(
+            f"Envelope attestation keys mismatch: expected {ENVELOPE_ATTESTATION_KEYS_ORDERED}, "
+            f"got {tuple(sorted(attestation.keys()))}"
+        )
+    if attestation.get("scheme") != "ed25519":
+        raise SchemaValidationError(
+            f"Unsupported attestation scheme: {attestation.get('scheme')!r}",
+            reason="unsupported_attestation_scheme",
+        )
+    pub_bytes = _parse_hex_bytes(
+        attestation.get("public_key_hex", ""), 32, "attestation.public_key_hex"
+    )
+    if pub_bytes not in pinned_keys:
+        raise SchemaValidationError(
+            "Envelope signer public key is not in pinned trust roots",
+            reason="untrusted_ed25519_pubkey",
+        )
+    sig_bytes = _parse_hex_bytes(
+        attestation.get("signature_hex", ""), 64, "attestation.signature_hex"
+    )
+    try:
+        Ed25519PublicKey.from_public_bytes(pub_bytes).verify(
+            sig_bytes, bytes.fromhex(computed_digest)
+        )
+    except InvalidSignature as exc:
+        raise SchemaValidationError(
+            "Invalid Ed25519 envelope signature",
+            reason="invalid_ed25519_signature",
+        ) from exc
+
+    return validate_evidence_bundle(
+        bundle,
+        trusted_pubkeys=trusted_nostr_pubkeys,
+        policy_ceiling=policy_ceiling,
+        max_grad_norm_fp=max_grad_norm_fp,
+        verify_with_rust=verify_with_rust,
+    )
+
+
+def write_signed_envelope(path: str | Path, envelope: Mapping[str, Any]) -> Path:
+    """Validate envelope structure and write canonical JSON to disk."""
+    if not isinstance(envelope, Mapping) or tuple(sorted(envelope.keys())) != ENVELOPE_KEYS_ORDERED:
+        raise SchemaValidationError("Invalid signed evidence envelope structure")
+    attestation = envelope.get("attestation")
+    if not isinstance(attestation, Mapping) or "public_key_hex" not in attestation:
+        raise SchemaValidationError("Signed envelope missing attestation.public_key_hex")
+    verify_evidence_envelope(envelope, trusted_ed25519_pubkeys=[attestation["public_key_hex"]])
+    out_path = Path(path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_bytes(canonical_json_bytes(envelope) + b"\n")
+    return out_path
+
+
 def load_and_verify_envelope_file(
     path: str | Path,
     *,
@@ -2014,6 +2346,12 @@ def _cli(argv: Sequence[str] | None = None) -> int:
         default=None,
         help="Allowlisted 64-char hex x-only secp256k1 publisher pubkey (repeatable)",
     )
+    val_p.add_argument(
+        "--policy-profile",
+        choices=sorted(CONVERGENCE_BOUNDS_PROFILES.keys()),
+        default=None,
+        help="Explicit ConvergenceBounds policy profile ceiling (default: auto-resolved from bundle mode/n_samples)",
+    )
     prov_p = sub.add_parser(
         "validate-provenance",
         help="Validate one or more arkhe.rsi.provenance.v1 JSON files",
@@ -2026,10 +2364,15 @@ def _cli(argv: Sequence[str] | None = None) -> int:
             bundle = load_and_validate_evidence_file(
                 file_path,
                 trusted_pubkeys=args.trusted_pubkey,
+                policy_profile=args.policy_profile,
+            )
+            profile_name, _ = resolve_policy_ceiling_for_bundle(
+                bundle,
+                policy_profile=args.policy_profile,
             )
             print(
                 f"OK: {file_path} "
-                f"(schema={bundle['schema_version']}, steps={len(bundle['steps'])}, "
+                f"(schema={bundle['schema_version']}, profile={profile_name}, steps={len(bundle['steps'])}, "
                 f"pubkey={bundle['nostr_event']['pubkey'][:16]}..., "
                 f"final_hash={bundle['final_accumulator_hash'][:16]}...)"
             )

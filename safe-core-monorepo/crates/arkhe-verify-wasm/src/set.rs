@@ -180,7 +180,9 @@ mod tests {
         let trust_root = TrustRoot::parse(&format!("[\"{pk_hex}\"]")).expect("trust root");
 
         let payload = canonical_rekor_set_payload("aGVsbG8=", 1_700_000_001, "pqc1", 9).expect("c");
-        let sig = sk.sign_deterministic(&payload, &[]).expect("sign");
+        let sig = sk
+            .sign_deterministic(&payload, crate::pqc::ML_DSA_CONTEXT)
+            .expect("sign");
 
         let input = RekorSetInput {
             body: "aGVsbG8=".to_string(),
