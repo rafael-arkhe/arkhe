@@ -1,4 +1,11 @@
-import { Button, ThemeToggle, TopNav, useLiveAnnouncer, useLocale } from '@arkhe/ui';
+import {
+  Button,
+  LocaleSelector,
+  ThemeToggle,
+  TopNav,
+  useLiveAnnouncer,
+  useLocale,
+} from '@arkhe/ui';
 import { ArrowLeftRight, KeyRound } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
@@ -30,6 +37,11 @@ function AppShell() {
   const wasmRef = useRef(wasm);
   wasmRef.current = wasm;
   const mountedRef = useRef(true);
+
+  useEffect(() => {
+    document.title =
+      mode === 'ovb' ? catalog.app.documentTitles.ovb : catalog.app.documentTitles.legacy;
+  }, [mode, catalog]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -142,6 +154,7 @@ function AppShell() {
         }
         actions={
           <>
+            <LocaleSelector />
             <button
               ref={topbarTriggerRef}
               type="button"
