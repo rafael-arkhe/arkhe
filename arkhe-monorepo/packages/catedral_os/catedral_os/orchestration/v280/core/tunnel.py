@@ -14,8 +14,6 @@ Acoes: 0=ficar, 1=cima, 2=baixo, 3=esquerda, 4=direita.
 
 from __future__ import annotations
 
-from typing import Dict, Optional, Tuple
-
 import numpy as np
 
 
@@ -25,11 +23,15 @@ class CoherenceTunnel:
     DEFAULT_SIZE = 16
     PEAK = 0.85
 
-    def __init__(self, size: int = DEFAULT_SIZE, seed: Optional[int] = None,
-                 attractor: Optional[Tuple[int, int]] = None,
-                 peak: float = PEAK,
-                 peak_pos: Optional[Tuple[int, int]] = None,
-                 sigma: float = 5.0):
+    def __init__(
+        self,
+        size: int = DEFAULT_SIZE,
+        seed: int | None = None,
+        attractor: tuple[int, int] | None = None,
+        peak: float = PEAK,
+        peak_pos: tuple[int, int] | None = None,
+        sigma: float = 5.0,
+    ):
         self.size = size
         self.peak = min(max(float(peak), 0.0), 1.0)
         self.rng = np.random.default_rng(seed)
@@ -51,12 +53,11 @@ class CoherenceTunnel:
         field = self.peak * np.exp(-d2 / (2.0 * sigma**2))
         return field
 
-    def _coherence_at(self, pos: Tuple[int, int]) -> float:
+    def _coherence_at(self, pos: tuple[int, int]) -> float:
         iy, ix = pos
         return float(min(max(self.potential[iy, ix], 0.0), self.peak))
 
-    def _gaussian_field(self, center: Tuple[int, int],
-                        sigma: float = 2.2) -> np.ndarray:
+    def _gaussian_field(self, center: tuple[int, int], sigma: float = 2.2) -> np.ndarray:
         iy, ix = center
         rows, cols = np.mgrid[0 : self.size, 0 : self.size]
         d2 = (rows - iy) ** 2 + (cols - ix) ** 2
@@ -71,7 +72,7 @@ class CoherenceTunnel:
         self.grid = self._gaussian_field(self._attractor) * self.raw_coherence
         self.phi_raw_history = []
 
-    def apply_action(self, action: int) -> Tuple[np.ndarray, Dict]:
+    def apply_action(self, action: int) -> tuple[np.ndarray, dict]:
         """Aplica uma acao do decisor e retorna (novo gride, info)."""
         iy, ix = self._attractor
         dy, dx = 0, 0
@@ -122,7 +123,7 @@ class CoherenceTunnel:
         )
         return "\n".join(lines)
 
-    def attractor(self) -> Tuple[int, int]:
+    def attractor(self) -> tuple[int, int]:
         return self._attractor
 
     def coherence_hist(self) -> np.ndarray:

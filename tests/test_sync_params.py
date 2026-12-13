@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Testes do executor unificado sync_params.py e da auditoria de matriz C no CI."""
 
 from __future__ import annotations

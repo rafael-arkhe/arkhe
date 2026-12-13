@@ -19,11 +19,9 @@ NOTA DE HONESTIDADE (auditoria):
 Selo: CATEDRAL-OS-v86.0-SUBSTRATE-SPINOR-CAYLEY
 """
 
-import numpy as np
-import hashlib
-import time
 import logging
-from typing import Dict, Optional, Tuple
+
+import numpy as np
 
 try:
     from scipy.linalg import inv as scipy_inv
@@ -63,8 +61,8 @@ class PauliSpinor:
             return 0.0
         return float(np.angle(self.alpha / self.beta))
 
-    def bloch_angles(self) -> Tuple[float, float]:
-        """ ângulos de Bloch (θ, φ) tal que |ψ⟩ = cos(θ/2)|0⟩ + e^{iφ}sin(θ/2)|1⟩."""
+    def bloch_angles(self) -> tuple[float, float]:
+        """ângulos de Bloch (θ, φ) tal que |ψ⟩ = cos(θ/2)|0⟩ + e^{iφ}sin(θ/2)|1⟩."""
         theta = 2.0 * np.arccos(np.clip(abs(self.alpha), 0.0, 1.0))
         phi = np.angle(self.beta) - np.angle(self.alpha)
         return float(theta), float(phi)
@@ -106,7 +104,7 @@ class PauliSpinor:
         new_vec = U @ vec
         return PauliSpinor(new_vec[0], new_vec[1])
 
-    def measure(self, axis: str = 'z', u: float = None) -> Tuple[int, 'PauliSpinor']:
+    def measure(self, axis: str = "z", u: float = None) -> tuple[int, "PauliSpinor"]:
         """
         Medição conforme postulado de Born.
         axis: 'z' ou 'x'.
@@ -140,17 +138,17 @@ class PauliSpinor:
         vec = gates[gate] @ np.array([self.alpha, self.beta], dtype=complex)
         return PauliSpinor(vec[0], vec[1])
 
-    def to_dict(self) -> Dict:
+    def to_dict(self) -> dict:
         return {
-            'alpha': str(self.alpha),
-            'beta': str(self.beta),
-            'coherence': self.coherence(),
-            'phase': self.phase(),
+            "alpha": str(self.alpha),
+            "beta": str(self.beta),
+            "coherence": self.coherence(),
+            "phase": self.phase(),
         }
 
     @classmethod
-    def from_dict(cls, d: Dict) -> 'PauliSpinor':
-        return cls(complex(d['alpha']), complex(d['beta']))
+    def from_dict(cls, d: dict) -> "PauliSpinor":
+        return cls(complex(d["alpha"]), complex(d["beta"]))
 
     def __repr__(self) -> str:
         return f"PauliSpinor(Φ={self.coherence():.4f}, φ={self.phase():.4f})"

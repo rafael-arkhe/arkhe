@@ -835,7 +835,7 @@ def main():
 
     nostr_privkey = os.environ.get(args.nostr_privkey_env)
     if not nostr_privkey and args.nostr_privkey_file:
-        with open(args.nostr_privkey_file, "r", encoding="utf-8") as fh:
+        with open(args.nostr_privkey_file, encoding="utf-8") as fh:
             nostr_privkey = fh.read().strip()
     if (args.nostr or args.evidence_out) and not nostr_privkey:
         nostr_privkey = rsi_evidence.generate_nostr_private_key_hex()
