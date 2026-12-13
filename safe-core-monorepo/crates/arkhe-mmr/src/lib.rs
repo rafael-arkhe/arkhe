@@ -505,6 +505,13 @@ impl PersistentHashVec {
         }
     }
 
+    /// Appends all hashes from `hashes` in order using copy-on-write path copying.
+    pub fn extend_from_slice(&mut self, hashes: &[[u8; 32]]) {
+        for &hash in hashes {
+            self.push(hash);
+        }
+    }
+
     /// Truncates the vector to `new_len` elements in `O(log_32 N)` time without mutating
     /// chunks shared with other `Arc` snapshots.
     ///
