@@ -11,41 +11,27 @@ impl Default for CausalConsistencyScorer {
     }
 }
 
-const CAUSAL_PATTERNS: &[(&str, CausalRelation)] = &[
-    ("porque", CausalRelation::Premise),
-    ("ja que", CausalRelation::Premise),
-    ("portanto", CausalRelation::Refinement),
-    ("consequentemente", CausalRelation::Refinement),
-    ("logo", CausalRelation::Refinement),
-    ("corrigindo", CausalRelation::Correction),
-    ("na verdade", CausalRelation::Correction),
-    ("verifiquei que", CausalRelation::Validation),
-    ("assim", CausalRelation::Refinement),
-];
-
 impl CausalConsistencyScorer {
     /// Method `score`.
     pub async fn score(&self, trajectory: &SessionTrajectory) -> DimensionScore {
-        let mut links = Vec::new();
+        let turn_ids: HashSet<&str> = trajectory.turns.iter().map(|t| t.id.as_str()).collect();
+
+        let mut verified_links: Vec<&CausalLink> = Vec::new();
         for turn in &trajectory.turns {
-            let text = turn.content.to_lowercase();
-            for (pattern, relation) in CAUSAL_PATTERNS {
-                if text.contains(pattern) {
-                    if let Some(prev) = trajectory.turns.iter().rfind(|t| t.id != turn.id) {
-                        links.push(CausalLink {
-                            from_turn: prev.id.clone(),
-                            to_turn: turn.id.clone(),
-                            relation: relation.clone(),
-                            strength: 0.7,
-                        });
-                    }
-                    break; // Um link por turno
+            for link in &turn.causal_links {
+                if link.from_turn != link.to_turn
+                    && link.strength.is_finite()
+                    && link.strength > 0.0
+                    && turn_ids.contains(link.from_turn.as_str())
+                    && turn_ids.contains(link.to_turn.as_str())
+                {
+                    verified_links.push(link);
                 }
             }
         }
 
-        if links.is_empty() {
-            return DimensionScore::new(0.5, "Nenhum link causal explícito encontrado.");
+        if verified_links.is_empty() {
+            return DimensionScore::new(0.0, "Nenhum link causal estruturado encontrado.");
         }
 
         let assistant_turns: Vec<&Turn> = trajectory
@@ -53,22 +39,47 @@ impl CausalConsistencyScorer {
             .iter()
             .filter(|t| t.role == TurnRole::Assistant)
             .collect();
-        let linked_turns: HashSet<&str> = links
+
+        if assistant_turns.is_empty() {
+            return DimensionScore::new(0.0, "Nenhum turno do assistente para cobertura causal.");
+        }
+
+        let linked_turns: HashSet<&str> = verified_links
             .iter()
             .flat_map(|l| [l.from_turn.as_str(), l.to_turn.as_str()])
             .collect();
-        let coverage = linked_turns.len() as f32 / assistant_turns.len().max(1) as f32;
 
-        let evidence: Vec<String> = links
+        let covered_assistant = assistant_turns
             .iter()
-            .map(|l| format!("Causal: {} → {} ({:?})", l.from_turn, l.to_turn, l.relation))
+            .filter(|t| linked_turns.contains(t.id.as_str()))
+            .count();
+        let coverage = covered_assistant as f32 / assistant_turns.len() as f32;
+
+        let evidence: Vec<String> = verified_links
+            .iter()
+            .map(|l| {
+                format!(
+                    "Causal: {} → {} ({:?}, {:.2})",
+                    l.from_turn, l.to_turn, l.relation, l.strength
+                )
+            })
             .collect();
 
-        debug!(links = links.len(), coverage = %format!("{:.2}", coverage), "Causal scored");
+        debug!(
+            links = verified_links.len(),
+            covered_assistant,
+            coverage = %format!("{:.2}", coverage),
+            "Causal scored"
+        );
 
         DimensionScore::new(
             coverage,
-            format!("{} links em {} turns.", links.len(), assistant_turns.len()),
+            format!(
+                "{} vínculos estruturados cobrindo {}/{} turnos do assistente.",
+                verified_links.len(),
+                covered_assistant,
+                assistant_turns.len()
+            ),
         )
         .with_evidence(evidence)
     }

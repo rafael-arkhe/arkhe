@@ -1,8 +1,9 @@
 use crate::artifact_analyzer::ArtifactAnalyzer;
 use crate::causal_consistency::CausalConsistencyScorer;
-use crate::contradiction::ContradictionDetector;
+use crate::contradiction::{ContradictionDetector, ContradictionScorer};
 use crate::types::*;
 use crate::validation_detector::ValidationDetector;
+use std::sync::Arc;
 use tracing::info;
 
 const W_CAUSAL: f32 = 0.30;
@@ -13,7 +14,7 @@ const W_ARTIF: f32 = 0.25;
 /// Struct `SessionEvaluator`.
 pub struct SessionEvaluator {
     causal: CausalConsistencyScorer,
-    contradiction: ContradictionDetector,
+    contradiction: Arc<dyn ContradictionScorer>,
     validation: ValidationDetector,
     artifact: ArtifactAnalyzer,
 }
@@ -23,10 +24,16 @@ impl SessionEvaluator {
     pub fn new() -> Self {
         Self {
             causal: CausalConsistencyScorer,
-            contradiction: ContradictionDetector,
+            contradiction: Arc::new(ContradictionDetector),
             validation: ValidationDetector::new(),
             artifact: ArtifactAnalyzer,
         }
+    }
+
+    /// Replaces the contradiction scorer with a custom [`ContradictionScorer`] implementation.
+    pub fn with_contradiction_scorer(mut self, scorer: Arc<dyn ContradictionScorer>) -> Self {
+        self.contradiction = scorer;
+        self
     }
 
     /// Method `evaluate`.
@@ -34,7 +41,7 @@ impl SessionEvaluator {
         info!(session = %trajectory.id, turns = trajectory.turns.len(), "Evaluating session");
 
         let cs = self.causal.score(trajectory).await;
-        let ct = self.contradiction.score(trajectory).await;
+        let ct = self.contradiction.score_contradictions(trajectory);
         let vd = self.validation.score(trajectory).await;
         let aa = self.artifact.score(trajectory).await;
 
@@ -108,18 +115,18 @@ impl SessionEvaluator {
                 su.push(
                     match d.name.as_str() {
                         "Consistência Causal" => {
-                            "Adicione conectivos causais (porque, portanto, logo)."
+                            "Déficit de cobertura causal: registre vínculos causais estruturados na trajetória."
                         }
                         "Ausência de Contradição" => {
-                            "Revise turnos antes de afirmar o oposto. Use 'corrigindo'."
+                            "Inconsistência factual detectada: reconcilie resultados de ferramentas e estados de artefatos."
                         }
                         "Validação Explícita" => {
-                            "Adicione 'verifiquei que...' nos turnos do assistente."
+                            "Déficit de verificação: associe respostas a validações estruturadas ou resultados de ferramentas."
                         }
                         "Qualidade de Artefatos" => {
-                            "Inclua #[test] e estrutura compilável (use, impl, pub fn)."
+                            "Déficit de verificação de artefatos: execute compilação e suíte de testes para registrar telemetria."
                         }
-                        _ => "Revise esta dimensão.",
+                        _ => "Déficit na dimensão avaliada: revise a telemetria da sessão.",
                     }
                     .to_string(),
                 );

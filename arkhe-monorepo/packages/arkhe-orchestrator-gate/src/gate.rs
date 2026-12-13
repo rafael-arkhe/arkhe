@@ -173,11 +173,14 @@ pub fn i535a_commits_le_proofs(steps: &[TranscriptStep]) -> bool {
     !is_well_formed(steps) || commitments(steps) <= proofs(steps)
 }
 
-/// Erro de registro no audit do gate — recusa (I534) ou violação do ledger real.
+/// Erro de registro no audit do gate — recusa (I534), coerência inválida ou
+/// violação do ledger real.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RecordError {
     /// Passo não autorizado pelo gate (I534-A/B/C), com a causa.
     Gate(RejectReason),
+    /// Coerência Φ não finita ou fora do domínio unitário `[0, 1]`.
+    InvalidCoherence,
     /// O ledger real rejeitou (Gravity-1 monotonia, Loopseal-2 encadeamento).
     Ledger(String),
 }
@@ -219,6 +222,8 @@ impl GateAudit {
     ///
     /// * [`RecordError::Gate`] — passo recusado (sem `verified`, fora da
     ///   banda); **nada é gravado** (a cadeia permanece intacta).
+    /// * [`RecordError::InvalidCoherence`] — Φ não finito ou fora de `[0, 1]`;
+    ///   **nada é gravado** (falha fechada em debug e release).
     /// * [`RecordError::Ledger`] — o ledger real recusou (Gravity-1/Loopseal-2).
     pub fn try_record(
         &mut self,
@@ -229,11 +234,13 @@ impl GateAudit {
         success_rate: f64,
         latency_score: f64,
     ) -> Result<(), RecordError> {
+        if verdict != GateVerdict::Verified {
+            return Err(RecordError::Gate(RejectReason::NoVerifiedProof));
+        }
         let phi = phi_default([stability, success_rate, latency_score]);
         debug_assert!(!gap1_satisfied(phi) || phi_to_x1e4(phi).is_some());
         let Some(phi_x1e4) = phi_to_x1e4(phi) else {
-            debug_assert!(false, "Φ canônico fora de [0,1] — incoerência");
-            return Ok(());
+            return Err(RecordError::InvalidCoherence);
         };
         match evaluate(verdict, phi_x1e4) {
             GateDecision::Reject(reason) => Err(RecordError::Gate(reason)),
@@ -523,5 +530,51 @@ mod tests {
         assert!(reject_message(RejectReason::NoVerifiedProof, 8500).contains("I534-A"));
         assert!(reject_message(RejectReason::BelowFloor, 5774).contains("I534-B"));
         assert!(reject_message(RejectReason::AboveCeiling, 10_000).contains("I534-C"));
+    }
+
+    #[test]
+    fn audit_rejects_invalid_coherence_inputs_without_writing_ledger() {
+        let mut audit = GateAudit::new();
+        let invalid_cases = [
+            (f64::NAN, 0.95, 0.96),
+            (0.95, f64::INFINITY, 0.96),
+            (0.95, 0.96, f64::NEG_INFINITY),
+            (-0.1, 0.95, 0.96),
+            (1.5, 0.95, 0.96),
+            (1.5, 1.5, 1.5),
+        ];
+        for (idx, (s, r, l)) in invalid_cases.into_iter().enumerate() {
+            let err =
+                audit.try_record(idx as u64, (idx + 1) as u64, GateVerdict::Verified, s, r, l);
+            assert_eq!(
+                err,
+                Err(RecordError::InvalidCoherence),
+                "entrada inválida ({s}, {r}, {l}) deveria falhar fechada com InvalidCoherence"
+            );
+        }
+        assert_eq!(
+            audit.ledger().entries().len(),
+            0,
+            "nenhuma entrada deve ser gravada em caso de coerência inválida"
+        );
+    }
+
+    #[test]
+    fn audit_rejected_verdict_precedes_invalid_coherence() {
+        let mut audit = GateAudit::new();
+        for (s, r, l) in [
+            (f64::NAN, 0.95, 0.96),
+            (f64::INFINITY, 0.95, 0.96),
+            (-0.5, 0.95, 0.96),
+            (1.5, 1.5, 1.5),
+        ] {
+            let err = audit.try_record(0, 1, GateVerdict::Rejected, s, r, l);
+            assert_eq!(
+                err,
+                Err(RecordError::Gate(RejectReason::NoVerifiedProof)),
+                "veredito Rejected deve retornar NoVerifiedProof mesmo com coerência inválida"
+            );
+        }
+        assert_eq!(audit.ledger().entries().len(), 0);
     }
 }

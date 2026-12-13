@@ -51,11 +51,14 @@
 //! that can take the caller down with it.
 
 use crate::evaluator::Evaluator;
-use crate::process_timeout::run_with_timeout;
+use crate::process_timeout::{run_with_timeout, run_with_timeout_env_removed};
+use crate::workspace::{
+    parse_libtest_summary, test_summary_passed_strictly, validate_candidate_target_path,
+    ParsedTestSummary, CARGO_ENV_REMOVE,
+};
 use arkhe_rsi_core::{Artifact, EvaluationResult, RsiError};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Duration;
 
 /// A generous default fuel budget, passed through to the sandbox runner
@@ -63,6 +66,10 @@ use std::time::Duration;
 /// (`sandbox_fuel_consumed`) now that [`WasmSandboxEvaluator::with_timeout`]
 /// is the actual hard guarantee against a candidate that never returns.
 pub const DEFAULT_FUEL: u64 = 20_000_000_000;
+
+/// Maximum bytes captured from a sandboxed test binary's stdout stream so a
+/// malicious candidate cannot exhaust host memory by flooding stdout.
+const SANDBOX_STDOUT_LIMIT_BYTES: usize = 256 * 1024;
 
 /// The name of the sandbox runner binary this evaluator locates and
 /// spawns — see `src/bin/wasm_sandbox_runner.rs`.
@@ -76,6 +83,8 @@ pub struct WasmSandboxEvaluator {
     target_file: PathBuf,
     fuel: u64,
     timeout: Duration,
+    build_timeout: Duration,
+    held_out_tests: Vec<(String, String)>,
 }
 
 impl WasmSandboxEvaluator {
@@ -85,6 +94,8 @@ impl WasmSandboxEvaluator {
             target_file: target_file.into(),
             fuel: DEFAULT_FUEL,
             timeout: Duration::from_secs(30),
+            build_timeout: Duration::from_secs(120),
+            held_out_tests: Vec::new(),
         }
     }
 
@@ -105,32 +116,85 @@ impl WasmSandboxEvaluator {
         self
     }
 
+    /// Overrides the wall-clock timeout for `cargo test --no-run` builds
+    /// (default: 120s).
+    pub fn with_build_timeout(mut self, timeout: Duration) -> Self {
+        self.build_timeout = timeout;
+        self
+    }
+
+    /// Registers an immutable held-out integration test suite overlaid into
+    /// `tests/<name>.rs` after writing the candidate artifact.
+    pub fn with_held_out_test_source(
+        mut self,
+        name: impl Into<String>,
+        source: impl Into<String>,
+    ) -> Self {
+        self.held_out_tests.push((name.into(), source.into()));
+        self
+    }
+
+    /// Loads an immutable held-out integration test file from disk at
+    /// construction time and overlays it into `tests/<file_stem>.rs` after
+    /// writing each candidate artifact.
+    pub fn with_held_out_test_file(mut self, path: impl AsRef<Path>) -> Result<Self, RsiError> {
+        let path = path.as_ref();
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                RsiError::Backend(format!(
+                    "invalid held-out test filename: {}",
+                    path.display()
+                ))
+            })?
+            .to_string();
+        let source = std::fs::read_to_string(path).map_err(|e| {
+            RsiError::Backend(format!(
+                "failed to read held-out test file {}: {e}",
+                path.display()
+            ))
+        })?;
+        self.held_out_tests.push((stem, source));
+        Ok(self)
+    }
+
     /// Compiles the candidate's `wasm32-wasip1` test binary without running
     /// it (`--no-run`), parsing `--message-format=json` output to find the
-    /// produced `.wasm` path — the same structured-diagnostics approach
-    /// `validator.rs` already uses, rather than scraping human-formatted
-    /// text. Returns `Ok(None)` if the build itself failed.
-    fn build_test_wasm(&self, workspace: &Path) -> Result<Option<PathBuf>, RsiError> {
-        let output = Command::new("cargo")
-            .args([
-                "test",
-                "--no-run",
-                "--target",
-                "wasm32-wasip1",
-                "--message-format=json",
-                "--quiet",
-            ])
-            .current_dir(workspace)
-            .output()
-            .map_err(|e| {
-                RsiError::Backend(format!("failed to spawn `cargo test --no-run`: {e}"))
-            })?;
+    /// produced `.wasm` path — routed through [`run_with_timeout_env_removed`]
+    /// with `RUSTFLAGS` and `CARGO_ENCODED_RUSTFLAGS` stripped.
+    /// Returns `Ok(None)` if the build itself failed.
+    fn build_test_wasm(
+        &self,
+        workspace: &Path,
+        test_target: Option<&str>,
+    ) -> Result<Option<PathBuf>, RsiError> {
+        let mut args = vec![
+            "test",
+            "--no-run",
+            "--target",
+            "wasm32-wasip1",
+            "--message-format=json",
+            "--quiet",
+        ];
+        if let Some(name) = test_target {
+            args.push("--test");
+            args.push(name);
+        }
 
-        if !output.status.success() {
+        let (success, stdout, _stderr) = run_with_timeout_env_removed(
+            "cargo",
+            &args,
+            Some(workspace),
+            CARGO_ENV_REMOVE,
+            self.build_timeout,
+        )?;
+
+        if !success {
             return Ok(None);
         }
 
-        let stdout = String::from_utf8_lossy(&output.stdout);
         for line in stdout.lines() {
             let Ok(value) = serde_json::from_str::<Value>(line) else {
                 continue;
@@ -145,6 +209,15 @@ impl WasmSandboxEvaluator {
                 .unwrap_or(false);
             if !is_test_profile {
                 continue;
+            }
+            if let Some(expected_name) = test_target {
+                let target_name = value
+                    .get("target")
+                    .and_then(|t| t.get("name"))
+                    .and_then(Value::as_str);
+                if target_name != Some(expected_name) {
+                    continue;
+                }
             }
             if let Some(executable) = value.get("executable").and_then(Value::as_str) {
                 return Ok(Some(PathBuf::from(executable)));
@@ -214,17 +287,40 @@ fn find_runner_binary() -> Result<PathBuf, RsiError> {
 fn parse_runner_stdout(stdout: &str) -> Result<SandboxOutcome, RsiError> {
     let mut exit_code = None;
     let mut fuel_consumed = None;
+    let mut tests_passed = 0u64;
+    let mut tests_failed = 0u64;
+    let mut tests_ignored = 0u64;
+    let mut saw_test_summary = false;
+
     for line in stdout.lines() {
         if let Some(v) = line.strip_prefix("exit_code=") {
             exit_code = v.trim().parse::<i32>().ok();
         } else if let Some(v) = line.strip_prefix("fuel_consumed=") {
             fuel_consumed = v.trim().parse::<u64>().ok();
+        } else if let Some(v) = line.strip_prefix("tests_passed=") {
+            if let Ok(n) = v.trim().parse::<u64>() {
+                tests_passed = n;
+            }
+        } else if let Some(v) = line.strip_prefix("tests_failed=") {
+            if let Ok(n) = v.trim().parse::<u64>() {
+                tests_failed = n;
+            }
+        } else if let Some(v) = line.strip_prefix("tests_ignored=") {
+            if let Ok(n) = v.trim().parse::<u64>() {
+                tests_ignored = n;
+            }
+        } else if let Some(v) = line.strip_prefix("saw_test_summary=") {
+            saw_test_summary = v.trim() == "true";
         }
     }
     match (exit_code, fuel_consumed) {
         (Some(exit_code), Some(fuel_consumed)) => Ok(SandboxOutcome {
             exit_code,
             fuel_consumed,
+            tests_passed,
+            tests_failed,
+            tests_ignored,
+            saw_test_summary,
         }),
         _ => Err(RsiError::Backend(format!(
             "sandbox runner produced unparseable output: {stdout:?}"
@@ -236,6 +332,10 @@ fn parse_runner_stdout(stdout: &str) -> Result<SandboxOutcome, RsiError> {
 pub struct SandboxOutcome {
     pub exit_code: i32,
     pub fuel_consumed: u64,
+    pub tests_passed: u64,
+    pub tests_failed: u64,
+    pub tests_ignored: u64,
+    pub saw_test_summary: bool,
 }
 
 /// The actual wasmtime work — runs `wasm_path` inside a fuel-metered WASI
@@ -247,6 +347,7 @@ pub struct SandboxOutcome {
 /// child, not whatever process is evaluating a candidate.
 pub fn run_in_sandbox_process(wasm_path: &Path, fuel: u64) -> Result<SandboxOutcome, RsiError> {
     use wasmtime::{Config, Engine, Linker, Module, Store};
+    use wasmtime_wasi::p2::pipe::MemoryOutputPipe;
     use wasmtime_wasi::preview1::{self, WasiP1Ctx};
     use wasmtime_wasi::WasiCtxBuilder;
 
@@ -258,22 +359,13 @@ pub fn run_in_sandbox_process(wasm_path: &Path, fuel: u64) -> Result<SandboxOutc
     let module = Module::from_file(&engine, wasm_path)
         .map_err(|e| RsiError::Backend(format!("failed to load {}: {e}", wasm_path.display())))?;
 
-    // No preopened directories, no network, no inherited env/args beyond
-    // what WasiCtxBuilder's defaults provide — the sandboxed test binary
-    // cannot reach anything on the host filesystem. Deliberately does NOT
-    // inherit stdout/stderr either: this function itself runs inside the
-    // dedicated sandbox-runner process, whose own real stdout is this
-    // process's control protocol (`exit_code=`/`fuel_consumed=`, parsed
-    // by the caller). A real bug, found by actually running this against
-    // a candidate that printed test-harness output: inheriting the
-    // sandboxed binary's stdout let its own text land on the *same*
-    // stream as the runner's protocol lines, sometimes concatenated onto
-    // the same line with no separating newline, corrupting the parse on
-    // the caller's side. WasiCtxBuilder's default (no explicit
-    // `.stdout()`/`.stderr()` call) discards the sandboxed binary's
-    // output instead — this evaluator scores by exit code, not printed
-    // text, so nothing of value is lost.
-    let wasi_ctx: WasiP1Ctx = WasiCtxBuilder::new().build_p1();
+    // No preopened directories, no network, no inherited env/args — the
+    // sandboxed test binary cannot reach anything on the host filesystem.
+    // Capture stdout into a bounded in-memory pipe so we can parse libtest's
+    // `test result:` summary without letting untrusted stdout collide with the
+    // runner process's own stdout control protocol.
+    let stdout_pipe = MemoryOutputPipe::new(SANDBOX_STDOUT_LIMIT_BYTES);
+    let wasi_ctx: WasiP1Ctx = WasiCtxBuilder::new().stdout(stdout_pipe.clone()).build_p1();
 
     let mut store = Store::new(&engine, wasi_ctx);
     store
@@ -296,32 +388,28 @@ pub fn run_in_sandbox_process(wasm_path: &Path, fuel: u64) -> Result<SandboxOutc
     let fuel_after = store.get_fuel().unwrap_or(0);
     let fuel_consumed = fuel_before.saturating_sub(fuel_after);
 
+    let captured_stdout = String::from_utf8_lossy(&stdout_pipe.contents()).into_owned();
+    let summary = parse_libtest_summary(&captured_stdout);
+
+    let build_outcome = |exit_code: i32| SandboxOutcome {
+        exit_code,
+        fuel_consumed,
+        tests_passed: summary.passed,
+        tests_failed: summary.failed,
+        tests_ignored: summary.ignored,
+        saw_test_summary: summary.saw_summary,
+    };
+
     match result {
-        Ok(()) => Ok(SandboxOutcome {
-            exit_code: 0,
-            fuel_consumed,
-        }),
+        Ok(()) => Ok(build_outcome(0)),
         Err(trap) => match trap.downcast_ref::<wasmtime_wasi::I32Exit>() {
-            Some(exit) => Ok(SandboxOutcome {
-                exit_code: exit.0,
-                fuel_consumed,
-            }),
+            Some(exit) => Ok(build_outcome(exit.0)),
             None => match trap.downcast_ref::<wasmtime::Trap>() {
                 // On `wasm32-wasip1`, a failed `assert_eq!` inside a
                 // `#[test]` panics, which the target's panic-abort
                 // configuration turns into `std::process::abort()` —
-                // which compiles to a wasm `unreachable` instruction, not
-                // a WASI `proc_exit` (confirmed via
-                // WASMTIME_BACKTRACE_DETAILS: the trapping wasm backtrace
-                // runs through `std::sys::pal::wasi::helpers::abort_internal`
-                // and `std::process::abort`). This is a normal "the test
-                // suite ran and a test failed" outcome, not an
-                // infrastructure error — any other trap kind still
-                // propagates as a real `RsiError`.
-                Some(wasmtime::Trap::UnreachableCodeReached) => Ok(SandboxOutcome {
-                    exit_code: 1,
-                    fuel_consumed,
-                }),
+                // which compiles to a wasm `unreachable` instruction.
+                Some(wasmtime::Trap::UnreachableCodeReached) => Ok(build_outcome(1)),
                 _ => Err(RsiError::Backend(format!(
                     "sandboxed execution trapped: {trap}"
                 ))),
@@ -332,6 +420,7 @@ pub fn run_in_sandbox_process(wasm_path: &Path, fuel: u64) -> Result<SandboxOutc
 
 impl Evaluator for WasmSandboxEvaluator {
     fn evaluate(&self, artifact: &Artifact) -> Result<EvaluationResult, RsiError> {
+        validate_candidate_target_path(&self.target_file)?;
         let workspace = crate::workspace::isolate(&self.manifest_dir)?;
 
         let target_path = workspace.path().join(&self.target_file);
@@ -339,17 +428,73 @@ impl Evaluator for WasmSandboxEvaluator {
             RsiError::Backend(format!("failed to write {}: {e}", target_path.display()))
         })?;
 
-        let Some(wasm_path) = self.build_test_wasm(workspace.path())? else {
-            return Ok(EvaluationResult::new(0.0).with_metric("build_ok", 0.0));
+        // Overlay immutable held-out integration tests AFTER writing the candidate file.
+        if !self.held_out_tests.is_empty() {
+            let tests_dir = workspace.path().join("tests");
+            std::fs::create_dir_all(&tests_dir).map_err(|e| {
+                RsiError::Backend(format!(
+                    "failed to create held-out tests dir {}: {e}",
+                    tests_dir.display()
+                ))
+            })?;
+            for (name, source) in &self.held_out_tests {
+                let held_out_path = tests_dir.join(format!("{name}.rs"));
+                std::fs::write(&held_out_path, source).map_err(|e| {
+                    RsiError::Backend(format!(
+                        "failed to write held-out test {}: {e}",
+                        held_out_path.display()
+                    ))
+                })?;
+            }
+        }
+
+        let targets: Vec<Option<&str>> = if self.held_out_tests.is_empty() {
+            vec![None]
+        } else {
+            self.held_out_tests
+                .iter()
+                .map(|(name, _)| Some(name.as_str()))
+                .collect()
         };
 
-        let outcome = self.run_in_sandbox(&wasm_path)?;
-        let tests_ok = outcome.exit_code == 0;
+        let mut total_passed = 0u64;
+        let mut total_failed = 0u64;
+        let mut total_ignored = 0u64;
+        let mut total_fuel = 0u64;
+        let mut all_passed_strictly = true;
 
-        Ok(EvaluationResult::new(if tests_ok { 1.0 } else { 0.5 })
+        for target in targets {
+            let Some(wasm_path) = self.build_test_wasm(workspace.path(), target)? else {
+                return Ok(EvaluationResult::new(0.0).with_metric("build_ok", 0.0));
+            };
+
+            let outcome = self.run_in_sandbox(&wasm_path)?;
+            total_passed = total_passed.saturating_add(outcome.tests_passed);
+            total_failed = total_failed.saturating_add(outcome.tests_failed);
+            total_ignored = total_ignored.saturating_add(outcome.tests_ignored);
+            total_fuel = total_fuel.saturating_add(outcome.fuel_consumed);
+
+            let summary = ParsedTestSummary {
+                passed: outcome.tests_passed,
+                failed: outcome.tests_failed,
+                ignored: outcome.tests_ignored,
+                saw_summary: outcome.saw_test_summary,
+            };
+            if !test_summary_passed_strictly(outcome.exit_code, &summary) {
+                all_passed_strictly = false;
+            }
+        }
+
+        let tests_ok =
+            all_passed_strictly && total_passed >= 1 && total_failed == 0 && total_ignored == 0;
+
+        Ok(EvaluationResult::new(if tests_ok { 1.0 } else { 0.0 })
             .with_metric("build_ok", 1.0)
             .with_metric("tests_ok", if tests_ok { 1.0 } else { 0.0 })
-            .with_metric("sandbox_fuel_consumed", outcome.fuel_consumed as f64))
+            .with_metric("tests_passed", total_passed as f64)
+            .with_metric("tests_failed", total_failed as f64)
+            .with_metric("tests_ignored", total_ignored as f64)
+            .with_metric("sandbox_fuel_consumed", total_fuel as f64))
         // `workspace` goes out of scope here and deletes itself, whether
         // the build/sandbox run succeeded or not.
     }
@@ -419,7 +564,7 @@ mod tests {
     }
 
     #[test]
-    fn code_that_compiles_but_fails_tests_scores_half_in_the_sandbox() {
+    fn code_that_compiles_but_fails_tests_scores_zero_in_the_sandbox() {
         let dir = fixture_dir();
         let evaluator = WasmSandboxEvaluator::new(dir.path(), "src/lib.rs");
         let artifact = Artifact::new(
@@ -436,7 +581,136 @@ mod tests {
 "#,
         );
         let result = evaluator.evaluate(&artifact).unwrap();
-        assert_eq!(result.score, 0.5);
+        assert_eq!(result.score, 0.0);
+    }
+
+    #[test]
+    fn candidate_deleting_inline_tests_runs_held_out_suite_and_fails_on_zero_or_failing_tests() {
+        let dir = fixture_dir();
+
+        // 1. Without a held-out test suite, deleting all inline #[test] functions
+        // executes 0 tests and MUST score 0.0 (not 1.0).
+        let no_held_out = WasmSandboxEvaluator::new(dir.path(), "src/lib.rs");
+        let deleted_tests_candidate = Artifact::new(
+            ArtifactKind::Code,
+            "pub fn add(a: i32, b: i32) -> i32 { a + b }\n",
+        );
+        let zero_test_result = no_held_out.evaluate(&deleted_tests_candidate).unwrap();
+        assert_eq!(
+            zero_test_result.score, 0.0,
+            "0 executed tests must score 0.0"
+        );
+        assert_eq!(zero_test_result.metrics.get("tests_passed"), Some(&0.0));
+
+        // 2. With an immutable held-out test suite, a candidate with zero inline
+        // #[test] functions STILL runs the held-out suite:
+        //    - correct implementation passes held-out tests -> 1.0
+        //    - buggy implementation fails held-out tests -> 0.0
+        let held_out_src = r#"
+#[test]
+fn held_out_checks_add() {
+    assert_eq!(wasm_eval_fixture::add(2, 3), 5);
+    assert_eq!(wasm_eval_fixture::add(-1, 1), 0);
+}
+"#;
+        let with_held_out = WasmSandboxEvaluator::new(dir.path(), "src/lib.rs")
+            .with_held_out_test_source("held_out_eval", held_out_src);
+
+        let passing = with_held_out.evaluate(&deleted_tests_candidate).unwrap();
+        assert_eq!(passing.score, 1.0);
+        assert_eq!(passing.metrics.get("tests_passed"), Some(&1.0));
+        assert_eq!(passing.metrics.get("tests_failed"), Some(&0.0));
+        assert_eq!(passing.metrics.get("tests_ignored"), Some(&0.0));
+
+        let buggy_candidate = Artifact::new(
+            ArtifactKind::Code,
+            "pub fn add(a: i32, b: i32) -> i32 { a - b }\n",
+        );
+        let failing = with_held_out.evaluate(&buggy_candidate).unwrap();
+        assert_eq!(failing.score, 0.0, "failing held-out test must score 0.0");
+
+        // 3. An empty held-out test suite (0 tests) must also score 0.0.
+        let empty_held_out = WasmSandboxEvaluator::new(dir.path(), "src/lib.rs")
+            .with_held_out_test_source("empty_held_out", "// no tests here\n");
+        let empty_res = empty_held_out.evaluate(&deleted_tests_candidate).unwrap();
+        assert_eq!(empty_res.score, 0.0, "0 held-out tests must score 0.0");
+
+        // 4. Any ignored test must score 0.0.
+        let ignored_held_out = WasmSandboxEvaluator::new(dir.path(), "src/lib.rs")
+            .with_held_out_test_source(
+                "ignored_held_out",
+                r#"
+#[test]
+fn passes() { assert_eq!(wasm_eval_fixture::add(1, 1), 2); }
+#[test]
+#[ignore]
+fn skipped() { assert_eq!(wasm_eval_fixture::add(1, 1), 99); }
+"#,
+            );
+        let ignored_res = ignored_held_out.evaluate(&deleted_tests_candidate).unwrap();
+        assert_eq!(ignored_res.score, 0.0, "ignored tests must score 0.0");
+        assert_eq!(ignored_res.metrics.get("tests_ignored"), Some(&1.0));
+    }
+
+    #[test]
+    fn rejects_forbidden_candidate_target_paths() {
+        let dir = fixture_dir();
+        let artifact = Artifact::new(ArtifactKind::Code, "pub fn x() {}\n");
+
+        for forbidden in [
+            "Cargo.toml",
+            "build.rs",
+            "tests/held_out.rs",
+            "src/foo_test.rs",
+            "src/tests.rs",
+            "../escape.rs",
+            ".cargo/config.toml",
+        ] {
+            let evaluator = WasmSandboxEvaluator::new(dir.path(), forbidden);
+            assert!(
+                evaluator.evaluate(&artifact).is_err(),
+                "expected forbidden target `{forbidden}` to be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn build_test_wasm_enforces_wall_clock_timeout_and_strips_rustflags() {
+        let dir = fixture_dir();
+        std::fs::write(
+            dir.path().join("src/lib.rs"),
+            "pub fn add(a: i32, b: i32) -> i32 { a + b }\n#[test] fn ok() { assert_eq!(add(1, 2), 3); }\n",
+        )
+        .unwrap();
+
+        // 1. A 1-nanosecond build timeout must abort `cargo test --no-run` with a timeout error.
+        let tiny_timeout_eval = WasmSandboxEvaluator::new(dir.path(), "src/lib.rs")
+            .with_build_timeout(Duration::from_nanos(1));
+        let err = tiny_timeout_eval
+            .build_test_wasm(dir.path(), None)
+            .expect_err("1ns build timeout must fail");
+        assert!(
+            err.to_string().contains("timed out"),
+            "expected timeout error, got: {err}"
+        );
+
+        // 2. Verify CARGO_ENV_REMOVE strips RUSTFLAGS and CARGO_ENCODED_RUSTFLAGS in child processes.
+        assert!(CARGO_ENV_REMOVE.contains(&"RUSTFLAGS"));
+        assert!(CARGO_ENV_REMOVE.contains(&"CARGO_ENCODED_RUSTFLAGS"));
+
+        let (ok, stdout, _stderr) = run_with_timeout_env_removed(
+            "sh",
+            &[
+                "-c",
+                "printf 'R=%s|E=%s' \"${RUSTFLAGS:-}\" \"${CARGO_ENCODED_RUSTFLAGS:-}\"",
+            ],
+            None,
+            CARGO_ENV_REMOVE,
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        assert!(ok);
+        assert_eq!(stdout, "R=|E=");
     }
 
     #[test]

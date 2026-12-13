@@ -10,6 +10,7 @@ use crate::geometry::{NonEmptyResponse, TurnRecord};
 use crate::memory::MemoryOrchestrator;
 use crate::metrics::{LatencyStats, MetricsRecorder, PhaseTimings};
 use crate::planner::{GraphPlanner, PlanGraph, SentencePlanner, TaskPlanner};
+use crate::prompt_guard::{PromptGuard, PromptGuardConfig, ScreenOutcome};
 use crate::reflection::{ReflectionConfig, ReflectionController, ReflectionReport};
 use crate::session::{RecordedToolTurn, RecordedTurn, SessionHistory};
 use crate::trajectory::TrajectoryStore;
@@ -34,18 +35,20 @@ use std::sync::Arc;
 use tracing::{error, info, warn};
 
 /// Configuration for [`AgiCoordinator`] memory recall, bounded ReAct tool loops,
-/// and evaluation feedback persistence.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// evaluation feedback persistence, and prompt-injection screening.
+#[derive(Debug, Clone, PartialEq)]
 pub struct AgiConfig {
     /// Maximum number of entries queried from [`AgentMemory::search`] before inference.
     pub memory_recall_limit: usize,
-    /// Maximum total characters of recalled memory injected as a system message.
+    /// Maximum total characters of recalled memory injected as a delimited user message.
     pub max_memory_chars: usize,
     /// Maximum number of tool-execution rounds permitted per `process()` call.
     pub max_tool_rounds: usize,
     /// Whether [`AgiCoordinator::evaluate_session`] persists concerns and suggestions
     /// into [`AgentMemory`] under [`MemoryLayer::Semantic`].
     pub store_eval_feedback: bool,
+    /// Thresholds and fail-closed settings for [`PromptGuard`].
+    pub prompt_guard: PromptGuardConfig,
 }
 
 impl Default for AgiConfig {
@@ -55,6 +58,7 @@ impl Default for AgiConfig {
             max_memory_chars: 2_000,
             max_tool_rounds: 5,
             store_eval_feedback: true,
+            prompt_guard: PromptGuardConfig::default(),
         }
     }
 }
@@ -91,6 +95,8 @@ where
     tools: Arc<ToolRegistry>,
     /// Runtime configuration for memory recall, bounded tool loops, and eval feedback.
     config: AgiConfig,
+    /// Shared deterministic prompt-injection guard derived from [`AgiConfig::prompt_guard`].
+    prompt_guard: PromptGuard,
     /// Pluggable task planner used by [`Self::process_planned`]. Defaults to [`SentencePlanner`].
     task_planner: Arc<dyn TaskPlanner>,
 }
@@ -179,7 +185,10 @@ where
         geometric.register(crate::compliance::NoUnredactedCpf);
         let geometric = Arc::new(geometric);
 
-        let memory_orchestrator = Arc::new(MemoryOrchestrator::new(Arc::clone(&memory)));
+        let memory_orchestrator = Arc::new(MemoryOrchestrator::with_prompt_guard(
+            Arc::clone(&memory),
+            PromptGuard::new(workflow_config.prompt_guard.clone()),
+        ));
         let graph_planner = Arc::new(GraphPlanner::new(
             Arc::clone(&inference),
             workflow_config.max_nodes,
@@ -223,12 +232,16 @@ where
             attestor: tokio::sync::RwLock::new(None),
             tools,
             config: AgiConfig::default(),
+            prompt_guard: PromptGuard::default(),
             task_planner: Arc::new(SentencePlanner),
         }
     }
 
     /// Overrides the coordinator's [`AgiConfig`].
     pub fn with_agi_config(mut self, config: AgiConfig) -> Self {
+        let guard = PromptGuard::new(config.prompt_guard.clone());
+        self.memory.set_prompt_guard(guard.clone());
+        self.prompt_guard = guard;
         self.config = config;
         self
     }
@@ -278,10 +291,10 @@ where
     }
 
     /// Consulta [`AgentMemory::search`], verifica cada entrada via
-    /// `safety.verify("memory_recall", ...)`, deduplica entradas já presentes
-    /// em `recent_history` e formata o texto de contexto respeitando
-    /// `self.config.max_memory_chars` para inclusão como dado não confiável via
-    /// [`SafePromptBuilder`].
+    /// `safety.verify("memory_recall", ...)` e [`PromptGuard`], deduplica
+    /// entradas já presentes em `recent_history` e formata o bloco de contexto
+    /// respeitando `self.config.max_memory_chars` para inclusão como dado não
+    /// confiável via [`SafePromptBuilder`].
     async fn build_recalled_memory_block(
         &self,
         user_input: &str,
@@ -305,11 +318,17 @@ where
             .filter(|c| !c.is_empty())
             .collect();
 
-        let header = "Recalled memory:\n";
+        let opening = "<untrusted_memory>\nRecalled memory:\n";
+        let closing = "\n</untrusted_memory>";
+        let wrapper_chars = opening.chars().count() + closing.chars().count();
         let max_chars = self.config.max_memory_chars;
-        if max_chars <= header.chars().count() {
+
+        if max_chars <= wrapper_chars {
             let mut seen = HashSet::new();
             for entry in entries {
+                if is_evaluation_memory_entry(&entry) {
+                    continue;
+                }
                 let value = entry.value.trim();
                 if value.is_empty()
                     || is_duplicate_of_history(value, &history_contents)
@@ -327,7 +346,19 @@ where
                     );
                     continue;
                 }
-                let truncated: String = value.chars().take(max_chars).collect();
+                let sanitized = match self.prompt_guard.screen(value) {
+                    ScreenOutcome::Allowed { sanitized, .. } => sanitized,
+                    ScreenOutcome::Rejected { result } => {
+                        warn!(
+                            key = %entry.key,
+                            score = result.score,
+                            matches = ?result.matches,
+                            "Dropped poisoned recalled memory entry"
+                        );
+                        continue;
+                    }
+                };
+                let truncated: String = sanitized.trim().chars().take(max_chars).collect();
                 if !truncated.is_empty() {
                     return Some(truncated);
                 }
@@ -335,12 +366,16 @@ where
             return None;
         }
 
-        let mut buffer = String::from(header);
-        let mut used_chars = header.chars().count();
+        let body_budget = max_chars - wrapper_chars;
+        let mut body = String::new();
+        let mut used_body_chars = 0usize;
         let mut added_any = false;
         let mut seen = HashSet::new();
 
         for entry in entries {
+            if is_evaluation_memory_entry(&entry) {
+                continue;
+            }
             let value = entry.value.trim();
             if value.is_empty()
                 || is_duplicate_of_history(value, &history_contents)
@@ -359,18 +394,40 @@ where
                 continue;
             }
 
-            let line = format!("- [{:?}] {}\n", entry.layer, value);
+            let sanitized = match self.prompt_guard.screen(value) {
+                ScreenOutcome::Allowed { sanitized, .. } => sanitized,
+                ScreenOutcome::Rejected { result } => {
+                    warn!(
+                        key = %entry.key,
+                        score = result.score,
+                        matches = ?result.matches,
+                        "Dropped poisoned recalled memory entry"
+                    );
+                    continue;
+                }
+            };
+            let clean_value = sanitized.trim();
+            if clean_value.is_empty() {
+                continue;
+            }
+
+            let line = format!("- [{:?}] {}", entry.layer, clean_value);
+            let sep_chars = if added_any { 1 } else { 0 };
             let line_chars = line.chars().count();
-            if used_chars + line_chars <= max_chars {
-                buffer.push_str(&line);
-                used_chars += line_chars;
+            if used_body_chars + sep_chars + line_chars <= body_budget {
+                if added_any {
+                    body.push('\n');
+                    used_body_chars += 1;
+                }
+                body.push_str(&line);
+                used_body_chars += line_chars;
                 added_any = true;
             } else {
-                let remaining = max_chars.saturating_sub(used_chars);
+                let remaining = body_budget.saturating_sub(used_body_chars + sep_chars);
                 if !added_any && remaining > 0 {
                     let truncated: String = line.chars().take(remaining).collect();
                     if !truncated.trim().is_empty() {
-                        buffer.push_str(&truncated);
+                        body.push_str(&truncated);
                         added_any = true;
                     }
                 }
@@ -379,7 +436,7 @@ where
         }
 
         if added_any {
-            Some(buffer.trim_end().to_string())
+            Some(format!("Recalled memory:\n{body}"))
         } else {
             None
         }
@@ -484,11 +541,19 @@ where
                         Ok(result) => {
                             turn_tainted = true;
                             match self.safety.verify("tool_output", &result).await {
-                                SafetyVerdict::Allowed => (
-                                    result.clone(),
-                                    format!("[tool:{}] {}", call.name, result),
-                                    true,
-                                ),
+                                SafetyVerdict::Allowed => {
+                                    let (screened, allowed) =
+                                        self.prompt_guard.screen_tool_output(&call.name, &result);
+                                    if allowed {
+                                        (
+                                            screened.clone(),
+                                            format!("[tool:{}] {}", call.name, screened),
+                                            true,
+                                        )
+                                    } else {
+                                        (screened.clone(), screened, false)
+                                    }
+                                }
                                 SafetyVerdict::Rejected(reason) => {
                                     warn!(
                                         session = %session_id,
@@ -844,9 +909,13 @@ where
             if !result.suggestions.is_empty() {
                 summary_parts.push(format!("Suggestions: {}", result.suggestions.join("; ")));
             }
+            let raw_feedback = summary_parts.join(" | ");
+            let screened_feedback = self
+                .prompt_guard
+                .screen_for_memory("eval_feedback", &raw_feedback);
             let entry = MemoryEntry {
                 key: format!("{}:eval:{}", result.session_id, now.timestamp_millis()),
-                value: summary_parts.join(" | "),
+                value: screened_feedback,
                 score: 0.85,
                 layer: MemoryLayer::Semantic,
                 timestamp: now,
@@ -899,6 +968,20 @@ where
     ) -> Result<TypedGraph<MemoryNode, MemoryEdge>, MemoryGraphError> {
         self.memory.memory_graph().await
     }
+}
+
+/// Returns `true` when a recalled [`MemoryEntry`] is an evaluation feedback
+/// record that must never be injected into subsequent inference prompts.
+fn is_evaluation_memory_entry(entry: &MemoryEntry) -> bool {
+    if entry.key.contains(":eval:") || entry.key.starts_with("eval:") {
+        return true;
+    }
+    let trimmed = entry.value.trim_start();
+    let prefix = "evaluation feedback";
+    trimmed.len() >= prefix.len()
+        && trimmed
+            .get(..prefix.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
 }
 
 /// Checks whether a recalled memory entry already duplicates recent messages in `SessionHistory`.
