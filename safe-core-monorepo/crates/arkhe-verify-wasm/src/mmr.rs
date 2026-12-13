@@ -14,11 +14,139 @@
 //!    `verify_arkhe_mmr_at_1_peaks_inner`, `verify_arkhe_mmr_at_1_checkpoint_inner`),
 //!    adaptador somente leitura compatível com `arkhe-chain/evidence/arkhe-wormgraph`.
 
+use arkhe_verify_primitives::{MmrProfile, MmrProfilePolicy};
 use serde::{Deserialize, Serialize};
 
 use crate::encoding::decode_fixed_hex;
 use crate::error::VerifyError;
 use crate::hash::{ct_eq_digest, BLAKE3_LEN};
+
+/// Verifica uma prova de inclusão `AKG-MMR-v2` serializada em JSON sob
+/// [`MmrProfilePolicy`] explícita.
+pub fn verify_mmr_inclusion_v2_with_policy(
+    leaf_hex: &str,
+    proof_json: &str,
+    expected_root_hex: &str,
+    policy: &MmrProfilePolicy,
+) -> Result<(), VerifyError> {
+    require_mmr_profile(policy, MmrProfile::AkgMmrV2)?;
+    verify_mmr_inclusion_v2_inner(leaf_hex, proof_json, expected_root_hex)
+}
+
+/// Verifica uma prova de consistência M-para-N `AKG-MMR-v2` serializada em JSON
+/// sob [`MmrProfilePolicy`] explícita.
+pub fn verify_mmr_consistency_v2_with_policy(
+    old_root_hex: &str,
+    new_root_hex: &str,
+    proof_json: &str,
+    policy: &MmrProfilePolicy,
+) -> Result<(), VerifyError> {
+    require_mmr_profile(policy, MmrProfile::AkgMmrV2)?;
+    verify_mmr_consistency_v2_inner(old_root_hex, new_root_hex, proof_json)
+}
+
+/// Verifica uma prova de inclusão `arkhe-mmr/root/v1` em modo somente leitura,
+/// exigindo autorização explícita em [`MmrProfilePolicy`].
+pub fn verify_mmr_inclusion_v1_with_policy(
+    leaf: &[u8],
+    leaf_index: u64,
+    tree_size: u64,
+    proof: &[u8],
+    root_hex: &str,
+    policy: &MmrProfilePolicy,
+) -> Result<(), VerifyError> {
+    require_mmr_profile(policy, MmrProfile::LegacyRootV1)?;
+    verify_mmr_inclusion_inner(leaf, leaf_index, tree_size, proof, root_hex)
+}
+
+/// Verifica uma prova de consistência `arkhe-mmr/root/v1` em modo somente leitura,
+/// exigindo autorização explícita em [`MmrProfilePolicy`].
+pub fn verify_mmr_consistency_v1_with_policy(
+    first_size: u64,
+    second_size: u64,
+    first_root_hex: &str,
+    second_root_hex: &str,
+    proof: &MmrConsistencyProof,
+    policy: &MmrProfilePolicy,
+) -> Result<(), VerifyError> {
+    require_mmr_profile(policy, MmrProfile::LegacyRootV1)?;
+    verify_mmr_consistency_inner(
+        first_size,
+        second_size,
+        first_root_hex,
+        second_root_hex,
+        proof,
+    )
+}
+
+/// Verifica consistência `.ovb` v2 em modo somente leitura, exigindo autorização
+/// explícita em [`MmrProfilePolicy`].
+pub fn verify_ovb_mmr_consistency_with_policy(
+    leaf_digests: &[[u8; BLAKE3_LEN]],
+    expected_peaks: &[[u8; BLAKE3_LEN]],
+    expected_root: &[u8; BLAKE3_LEN],
+    policy: &MmrProfilePolicy,
+) -> Result<[u8; BLAKE3_LEN], VerifyError> {
+    require_mmr_profile(policy, MmrProfile::LegacyOvbV2)?;
+    verify_mmr_consistency(leaf_digests, expected_peaks, expected_root)
+}
+
+/// Verifica um checkpoint legado `arkhe-mmr@1` (`arkhe-wormgraph`) em modo
+/// somente leitura, exigindo autorização explícita em [`MmrProfilePolicy`].
+pub fn verify_wormgraph_mmr_at_1_with_policy(
+    record_hashes: &[[u8; BLAKE3_LEN]],
+    expected_peaks: &[[u8; BLAKE3_LEN]],
+    expected_root: &[u8; BLAKE3_LEN],
+    policy: &MmrProfilePolicy,
+) -> Result<[u8; BLAKE3_LEN], VerifyError> {
+    require_mmr_profile(policy, MmrProfile::LegacyWormgraphV1)?;
+    if record_hashes.is_empty() {
+        return Err(VerifyError::InvalidMmr(
+            "checkpoint arkhe-mmr@1 não pode ter zero folhas".to_string(),
+        ));
+    }
+
+    let leaf_count = record_hashes.len() as u64;
+    let mmr_size = 2 * leaf_count - u64::from(leaf_count.count_ones());
+    let computed_peaks = compute_mmr_peaks(record_hashes);
+    if computed_peaks.len() != expected_peaks.len() {
+        return Err(VerifyError::InvalidMmr(format!(
+            "contagem de picos arkhe-mmr@1 não confere (esperado {}, calculado {})",
+            expected_peaks.len(),
+            computed_peaks.len()
+        )));
+    }
+    for (idx, (computed, expected)) in computed_peaks.iter().zip(expected_peaks.iter()).enumerate()
+    {
+        if !ct_eq_digest(computed, expected) {
+            return Err(VerifyError::InvalidMmr(format!(
+                "pico arkhe-mmr@1 #{idx} não confere"
+            )));
+        }
+    }
+
+    let computed_root = bag_wormgraph_mmr_at_1_peaks(&computed_peaks, mmr_size);
+    if !ct_eq_digest(&computed_root, expected_root) {
+        return Err(VerifyError::InvalidMmr(
+            "raiz arkhe-mmr@1 recalculada não confere com a declarada".to_string(),
+        ));
+    }
+    Ok(computed_root)
+}
+
+fn bag_wormgraph_mmr_at_1_peaks(peaks: &[[u8; BLAKE3_LEN]], mmr_size: u64) -> [u8; BLAKE3_LEN] {
+    let (&last, init) = peaks.split_last().expect("non-empty arkhe-mmr@1 peaks");
+    let mut acc = last;
+    for peak in init.iter().rev() {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(&[0x02]);
+        hasher.update(&mmr_size.to_be_bytes());
+        hasher.update(peak);
+        hasher.update(&acc);
+        acc = *hasher.finalize().as_bytes();
+    }
+    acc
+}
 
 /// Verifica uma prova de inclusão `AKG-MMR-v2` serializada em JSON.
 pub fn verify_mmr_inclusion_v2_inner(

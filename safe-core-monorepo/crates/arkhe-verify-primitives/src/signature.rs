@@ -3,12 +3,12 @@
 
 use std::fmt;
 
+#[cfg(any(feature = "ml-dsa-44", feature = "ml-dsa-65"))]
+use arkhe_pqc_core::PqcError;
 #[cfg(feature = "ml-dsa-44")]
 use arkhe_pqc_core::{MlDsa44PublicKey, ML_DSA_44_PK_LEN, ML_DSA_44_SIG_LEN};
 #[cfg(feature = "ml-dsa-65")]
 use arkhe_pqc_core::{MlDsa65PublicKey, ML_DSA_65_PK_LEN, ML_DSA_65_SIG_LEN};
-#[cfg(any(feature = "ml-dsa-44", feature = "ml-dsa-65"))]
-use arkhe_pqc_core::PqcError;
 use ed25519_dalek::{Signature, VerifyingKey};
 
 /// Length of an Ed25519 public key in bytes.
@@ -63,6 +63,9 @@ pub const FIPS204_CTX_CHAIN_MLDSA65_V1: &[u8] = b"AKG:CHAIN:MLDSA65:v1";
 /// Canonical FIPS 204 context for versioned cross-repository receipt envelopes.
 pub const FIPS204_CTX_RECEIPT_ENVELOPE_V1: &[u8] = b"arkhe-receipt-envelope-v1";
 
+/// Canonical FIPS 204 context for `arkhe-crypto-pqc` hybrid Ed25519 + ML-DSA-65 signatures.
+pub const FIPS204_CTX_HYBRID_PQC_V1: &[u8] = b"arkhe-hybrid-pqc-v1";
+
 /// Canonical registry of NIST FIPS 204 domain-separation contexts accepted
 /// across Arkhe verification and signing crates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -87,6 +90,8 @@ pub enum Fips204Context {
     ChainMldsa65V1,
     /// `b"arkhe-receipt-envelope-v1"` — Versioned multi-suite receipt envelopes.
     ReceiptEnvelopeV1,
+    /// `b"arkhe-hybrid-pqc-v1"` — `arkhe-crypto-pqc` hybrid Ed25519 + ML-DSA-65 signatures.
+    HybridPqcV1,
 }
 
 impl Fips204Context {
@@ -102,6 +107,7 @@ impl Fips204Context {
         Self::RbbAttestV1,
         Self::ChainMldsa65V1,
         Self::ReceiptEnvelopeV1,
+        Self::HybridPqcV1,
     ];
 
     /// Raw context bytes passed to FIPS 204 `ML-DSA.Sign` / `ML-DSA.Verify`.
@@ -117,6 +123,7 @@ impl Fips204Context {
             Self::RbbAttestV1 => FIPS204_CTX_RBB_ATTEST_V1,
             Self::ChainMldsa65V1 => FIPS204_CTX_CHAIN_MLDSA65_V1,
             Self::ReceiptEnvelopeV1 => FIPS204_CTX_RECEIPT_ENVELOPE_V1,
+            Self::HybridPqcV1 => FIPS204_CTX_HYBRID_PQC_V1,
         }
     }
 
@@ -133,6 +140,7 @@ impl Fips204Context {
             Self::RbbAttestV1 => "ARKHE_RBB_ATTEST_V1",
             Self::ChainMldsa65V1 => "AKG:CHAIN:MLDSA65:v1",
             Self::ReceiptEnvelopeV1 => "arkhe-receipt-envelope-v1",
+            Self::HybridPqcV1 => "arkhe-hybrid-pqc-v1",
         }
     }
 
@@ -149,6 +157,7 @@ impl Fips204Context {
             FIPS204_CTX_RBB_ATTEST_V1 => Some(Self::RbbAttestV1),
             FIPS204_CTX_CHAIN_MLDSA65_V1 => Some(Self::ChainMldsa65V1),
             FIPS204_CTX_RECEIPT_ENVELOPE_V1 => Some(Self::ReceiptEnvelopeV1),
+            FIPS204_CTX_HYBRID_PQC_V1 => Some(Self::HybridPqcV1),
             _ => None,
         }
     }
@@ -491,5 +500,44 @@ mod tests {
             Some(Fips204Context::EvidentialV3)
         );
         assert!(!Fips204Context::is_registered(b"unknown-context"));
+    }
+
+    #[cfg(feature = "ml-dsa-65")]
+    #[test]
+    fn ml_dsa_65_verifies_evidential_v3_and_hybrid_pqc_v1() {
+        let (pk, sk) = keygen_ml_dsa_65_from_seed(&[0x77u8; 32]);
+        let pk_bytes = pk.to_bytes();
+
+        let checkpoint = b"arkhe-evidential-v3-checkpoint";
+        let ev_sig = sk
+            .sign_deterministic(checkpoint, FIPS204_CTX_EVIDENTIAL_V3)
+            .expect("sign evidential-v3");
+        assert_eq!(
+            verify_ml_dsa_65_with_context_bytes(
+                checkpoint,
+                &ev_sig,
+                &pk_bytes,
+                b"arkhe-evidential-v3"
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            verify_ml_dsa_65(checkpoint, &ev_sig, &pk_bytes, Fips204Context::EvidentialV2),
+            Err(SignatureError::InvalidSignature)
+        );
+
+        let hybrid_msg = b"arkhe-hybrid-pqc-payload";
+        let hyb_sig = sk
+            .sign_deterministic(hybrid_msg, FIPS204_CTX_HYBRID_PQC_V1)
+            .expect("sign hybrid-pqc-v1");
+        assert_eq!(
+            verify_ml_dsa_65_with_context_bytes(
+                hybrid_msg,
+                &hyb_sig,
+                &pk_bytes,
+                b"arkhe-hybrid-pqc-v1"
+            ),
+            Ok(())
+        );
     }
 }

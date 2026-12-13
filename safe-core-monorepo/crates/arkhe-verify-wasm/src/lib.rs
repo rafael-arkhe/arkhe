@@ -62,6 +62,7 @@ pub mod signature;
 pub mod wasm;
 
 pub use arkhe_mmr::{ConsistencyProof as MmrConsistencyProof, InclusionProof as MmrInclusionProof};
+pub use arkhe_verify_primitives::{MmrProfile, MmrProfilePolicy};
 pub use attestation::{
     attestation_subject, attestation_subject_for_suite, verify_parsed_attestation_inner,
     Attestation, AttestationConsistencyProof, AttestationReport, ATTESTATION_DOMAIN,
