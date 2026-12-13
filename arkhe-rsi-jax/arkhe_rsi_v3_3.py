@@ -126,42 +126,6 @@ def _loss(params, key, n_samples, pert, mode, eig_jitter):
     return purity(rho)
 
 
-def _scheduled_step_lr(lr, step, warmup_steps, mode, dim):
-    """Cronograma de learning rate com warmup gradual para sharp em alta dimensao."""
-    if warmup_steps <= 0:
-        return lr
-    eff_warmup = warmup_steps
-    if mode == "sharp" and dim >= HIGH_DIM_SHARP_WARMUP_THRESHOLD:
-        eff_warmup = max(warmup_steps, HIGH_DIM_SHARP_MIN_WARMUP_STEPS)
-    if step >= eff_warmup:
-        return lr
-    frac = (step + 1) / eff_warmup
-    if mode == "sharp":
-        return lr * (frac * frac)
-    return lr * frac
-
-
-def _eval_ensemble_entropy_and_purity(
-    Lambda,
-    B,
-    W1,
-    b1,
-    W2,
-    b2,
-    key,
-    n_samples=DEFAULT_ENSEMBLE_N,
-    pert=DEFAULT_PERT,
-    eig_jitter=DEFAULT_EIG_JITTER,
-):
-    """Avalia S(rho) e P=Tr(rho^2) em uma unica passagem (Gram dual quando N < dim)."""
-    dim = Lambda.shape[0]
-    if n_samples < dim:
-        mat = gram_matrix(Lambda, B, W1, b1, W2, b2, key, n_samples, pert)
-    else:
-        mat = density_matrix(Lambda, B, W1, b1, W2, b2, key, n_samples, pert)
-    return von_neumann_entropy(mat, eig_jitter), purity(mat)
-
-
 # ==============================================================================
 # TREINO
 # ==============================================================================
@@ -185,7 +149,6 @@ def train(
     warmup_steps=DEFAULT_WARMUP_STEPS,
     eval_key=None,
     train_key_mode=None,
-    max_backtrack_steps=DEFAULT_MAX_BACKTRACK_STEPS,
 ):
     if train_key_mode is None:
         train_key_mode = "fixed" if mode == "explore" else "stochastic"

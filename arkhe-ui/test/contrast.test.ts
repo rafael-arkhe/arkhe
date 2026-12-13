@@ -14,11 +14,22 @@
  *   um URL `file:` e `fileURLToPath` rebentaria.
  */
 import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
 const TOKENS_PATH = fileURLToPath(new URL('../src/tokens/arkhe-tokens.css', import.meta.url));
+
+function readCssWithImports(filePath: string, seen = new Set<string>()): string {
+  const canonical = resolve(filePath);
+  if (seen.has(canonical)) return '';
+  seen.add(canonical);
+  const raw = readFileSync(canonical, 'utf8');
+  return raw.replace(/@import\s+['"]([^'"]+)['"]\s*;/g, (_match, relPath: string) =>
+    readCssWithImports(resolve(dirname(canonical), relPath), seen),
+  );
+}
 
 // ---------------------------------------------------------------------------
 // Leitura e resolução dos tokens
@@ -50,7 +61,7 @@ function parseDeclarations(body: string): TokenMap {
   return out;
 }
 
-const css = readFileSync(TOKENS_PATH, 'utf8');
+const css = readCssWithImports(TOKENS_PATH);
 const blocks = parseBlocks(css);
 
 // Todos os blocos `:root` (primitivos + semânticos do tema escuro) fundem-se.
@@ -493,6 +504,10 @@ describe('contornos de controlo em repouso (SC 1.4.11)', () => {
       '../src/components/primitives/Button.tsx',
       '../src/components/primitives/IconButton.tsx',
       '../src/components/primitives/Input.tsx',
+      '../src/components/primitives/SegmentedControl.tsx',
+      '../src/components/primitives/Select.tsx',
+      '../src/components/primitives/Tabs.tsx',
+      '../src/components/primitives/TechnicalDetails.tsx',
       '../src/components/primitives/Textarea.tsx',
       '../src/components/shell/ThemeToggle.tsx',
       '../src/components/shell/LocaleSelector.tsx',
@@ -547,17 +562,7 @@ describe('contornos de controlo em repouso (SC 1.4.11)', () => {
       return ruleBlock?.body ?? '';
     };
 
-    const verifierRestSelectors = [
-      '.ovb-btn--secondary',
-      '.app-tech-details',
-      '.ovb-tabs',
-      '.ovb-tabs__item--active',
-      '.app-trust-root__select',
-      '.app-trust-root__action-btn',
-      '.ovb-search__input',
-      '.ovb-segmented',
-      '.ovb-btn-sm',
-    ];
+    const verifierRestSelectors = ['.ovb-btn--secondary'];
     for (const selector of verifierRestSelectors) {
       const ruleBody = extractRule(verifierCss, selector);
       expect(ruleBody, `verifier.css ${selector} deve usar var(--border-control)`).toContain(
@@ -568,12 +573,7 @@ describe('contornos de controlo em repouso (SC 1.4.11)', () => {
       );
     }
 
-    const verifierHoverSelectors = [
-      '.ovb-btn--secondary:hover:not(:disabled)',
-      '.app-trust-root__action-btn:hover:not(:disabled)',
-      '.app-trust-root__toggle-btn:hover:not(:disabled)',
-      '.ovb-btn-sm:hover:not(:disabled)',
-    ];
+    const verifierHoverSelectors = ['.ovb-btn--secondary:hover:not(:disabled)'];
     for (const selector of verifierHoverSelectors) {
       const ruleBody = extractRule(verifierCss, selector);
       expect(ruleBody, `verifier.css ${selector} deve usar var(--border-control-strong)`).toContain(
@@ -583,6 +583,28 @@ describe('contornos de controlo em repouso (SC 1.4.11)', () => {
         decorativeTokenRe,
       );
     }
+
+    // Regras migradas para CSS Modules (TrustRootSelector)
+    const trustRootCss = readRel('../src/app/TrustRootSelector.module.css');
+    const trustRootSelect = extractRule(trustRootCss, '.select');
+    expect(
+      trustRootSelect,
+      'TrustRootSelector.module.css .select deve usar var(--border-control)',
+    ).toContain('var(--border-control)');
+    expect(
+      trustRootSelect,
+      'TrustRootSelector.module.css .select não deve usar tokens decorativos',
+    ).not.toMatch(decorativeTokenRe);
+
+    const trustRootSelectHover = extractRule(trustRootCss, '.select:hover');
+    expect(
+      trustRootSelectHover,
+      'TrustRootSelector.module.css .select:hover deve usar var(--border-control-strong)',
+    ).toContain('var(--border-control-strong)');
+    expect(
+      trustRootSelectHover,
+      'TrustRootSelector.module.css .select:hover não deve usar tokens decorativos',
+    ).not.toMatch(decorativeTokenRe);
 
     const ggufDropzone = extractRule(desktopCss, '.app-gguf-dropzone');
     expect(ggufDropzone).toContain('var(--border-control)');
