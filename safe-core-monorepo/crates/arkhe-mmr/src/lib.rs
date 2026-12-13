@@ -512,13 +512,6 @@ impl PersistentHashVec {
         }
     }
 
-    /// Appends all hashes from `hashes` in order using copy-on-write path copying.
-    pub fn extend_from_slice(&mut self, hashes: &[[u8; 32]]) {
-        for &hash in hashes {
-            self.push(hash);
-        }
-    }
-
     /// Truncates the vector to `new_len` elements in `O(log_32 N)` time without mutating
     /// chunks shared with other `Arc` snapshots.
     ///
@@ -645,7 +638,6 @@ impl Index<usize> for PersistentHashVec {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MmrCheckpoint {
     nodes: PersistentHashVec,
-    nodes_len: usize,
     mountains: Arc<Vec<(usize, u32)>>,
     leaf_count: u64,
 }
@@ -669,14 +661,6 @@ pub struct Mmr {
     /// Active mountains `(start_node_offset, height)` ordered left-to-right.
     mountains: Arc<Vec<(usize, u32)>>,
     /// Total number of appended leaves.
-    leaf_count: u64,
-}
-
-/// Lightweight O(1) checkpoint of an [`Mmr`] backed by structural sharing.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MmrCheckpoint {
-    nodes: PersistentHashVec,
-    mountains: Arc<Vec<(usize, u32)>>,
     leaf_count: u64,
 }
 
@@ -762,8 +746,7 @@ impl Mmr {
     pub fn checkpoint(&self) -> MmrCheckpoint {
         MmrCheckpoint {
             nodes: self.nodes.clone(),
-            nodes_len: self.nodes.len(),
-            mountains: self.mountains.clone(),
+            mountains: Arc::clone(&self.mountains),
             leaf_count: self.leaf_count,
         }
     }

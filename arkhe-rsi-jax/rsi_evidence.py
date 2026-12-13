@@ -1583,7 +1583,9 @@ def verify_gate_decision_lease(
         )
     checkpoint_digest = lease.get("checkpoint_digest")
     if not isinstance(checkpoint_digest, str) or not checkpoint_digest:
-        raise SchemaValidationError("GateDecisionLease missing checkpoint_digest", reason="invalid_lease")
+        raise SchemaValidationError(
+            "GateDecisionLease missing checkpoint_digest", reason="invalid_lease"
+        )
     if expected_checkpoint_digest is not None and checkpoint_digest != expected_checkpoint_digest:
         raise SchemaValidationError(
             f"GateDecisionLease checkpoint_digest mismatch: expected={expected_checkpoint_digest}, got={checkpoint_digest}",
@@ -1592,7 +1594,9 @@ def verify_gate_decision_lease(
     expires_at = lease.get("expires_at")
     issued_at = lease.get("issued_at")
     if not _is_strict_int(expires_at) or not _is_strict_int(issued_at):
-        raise SchemaValidationError("GateDecisionLease missing valid timestamps", reason="invalid_lease")
+        raise SchemaValidationError(
+            "GateDecisionLease missing valid timestamps", reason="invalid_lease"
+        )
     if now > expires_at:
         raise SchemaValidationError(
             f"GateDecisionLease expired at {expires_at} (now={now})",
@@ -1600,7 +1604,9 @@ def verify_gate_decision_lease(
         )
     sig_hex = lease.get("signature_hex")
     if not isinstance(sig_hex, str) or not _is_hex_sig(sig_hex.strip().lower()):
-        raise SchemaValidationError("GateDecisionLease missing valid Ed25519 signature", reason="invalid_lease")
+        raise SchemaValidationError(
+            "GateDecisionLease missing valid Ed25519 signature", reason="invalid_lease"
+        )
 
     payload = {
         "action": decision.get("action"),
@@ -1615,7 +1621,9 @@ def verify_gate_decision_lease(
     }
     digest = blake3.blake3(GATE_LEASE_DOMAIN + canonical_json_bytes(payload)).digest()
     try:
-        vk = Ed25519PublicKey.from_public_bytes(bytes.fromhex(pinned_sidecar_pubkey_hex.strip().lower()))
+        vk = Ed25519PublicKey.from_public_bytes(
+            bytes.fromhex(pinned_sidecar_pubkey_hex.strip().lower())
+        )
         vk.verify(bytes.fromhex(sig_hex.strip().lower()), digest)
     except (ValueError, InvalidSignature) as exc:
         raise SchemaValidationError(
@@ -1640,8 +1648,10 @@ def verify_evidence_bundle_with_authority(
     Fails closed with ``SchemaValidationError`` if the sidecar is unconfigured, unreachable,
     denies the bundle, or returns a lease with an invalid or expired Ed25519 signature.
     """
-    resolved_socket = os.fspath(socket_path) if socket_path is not None else os.environ.get(
-        "ARKHE_GOVERNANCE_SIDECAR_SOCKET"
+    resolved_socket = (
+        os.fspath(socket_path)
+        if socket_path is not None
+        else os.environ.get("ARKHE_GOVERNANCE_SIDECAR_SOCKET")
     )
     resolved_pubkey = (
         pinned_sidecar_pubkey_hex
@@ -1706,7 +1716,11 @@ def verify_evidence_bundle_with_authority(
             reason="authority_protocol_error",
         ) from exc
 
-    if not isinstance(resp, dict) or resp.get("status") != "gate_lease" or not isinstance(resp.get("lease"), Mapping):
+    if (
+        not isinstance(resp, dict)
+        or resp.get("status") != "gate_lease"
+        or not isinstance(resp.get("lease"), Mapping)
+    ):
         raise SchemaValidationError(
             f"Rust governance authority rejected evidence bundle: {resp}",
             reason="authority_denied",
