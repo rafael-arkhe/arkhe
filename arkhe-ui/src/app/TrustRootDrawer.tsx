@@ -474,7 +474,6 @@ export function TrustRootDrawer({
             <HiddenFileTrigger
               accept=".json,application/json"
               inputTestId="trust-root-drawer-import-input"
-              ariaLabel={drawerCopy.importInputAriaLabel}
               onChange={(event) => {
                 void handleImportFileChange(event);
               }}

@@ -8,6 +8,11 @@ Validates:
    in `.github/workflows/*.yml` are pinned to a full 40-character commit SHA.
 3. Workflow paths and job IDs referenced in `AGENTS.md` exist in the repository's
    `.github/workflows/*.yml` definitions.
+4. Strict `Cargo.toml` TOML syntax and duplicate-key preflight across every
+   tracked `Cargo.toml` in the repository using stdlib `tomllib`.
+5. CI-to-local parity: every fast Python guardrail script invoked in
+   `.github/workflows/*.yml` is registered in `.pre-commit-config.yaml` and
+   documented in `AGENTS.md`.
 
 Uses only the Python 3.10+ standard library so it can run in any CI runner
 without installing third-party packages.
@@ -18,8 +23,14 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import subprocess
 from dataclasses import asdict, dataclass
 from pathlib import Path
+
+try:
+    import tomllib
+except ImportError:  # pragma: no cover - Python 3.10 fallback
+    tomllib = None
 
 SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
 WORKFLOW_USES_RE = re.compile(
@@ -32,6 +43,13 @@ JOB_REF_RE = re.compile(
 )
 BACKTICK_TOKEN_RE = re.compile(r"`([A-Za-z0-9][A-Za-z0-9._-]*)`")
 YAML_KEY_RE = re.compile(r"^([A-Za-z0-9_.-]+)\s*:(.*)$")
+TOML_ERR_LINE_RE = re.compile(r"\(at line (\d+)")
+CI_PYTHON_GUARDRAIL_RE = re.compile(
+    r"\bpython3?\s+((?:tools/scripts|scripts(?:/ci)?)/(?:check_[A-Za-z0-9_]+\.py|[A-Za-z0-9_]+_guard\.py))\b([^\n]*)"
+)
+IGNORED_TOML_SCAN_DIRS = frozenset(
+    {".git", "target", "node_modules", ".guardrail-hub-tools", ".venv", "__pycache__"}
+)
 
 
 @dataclass
@@ -437,9 +455,218 @@ def validate_agents_job_references(
     return findings
 
 
+def _discover_cargo_toml_files(repo_root: Path) -> list[str]:
+    """Return sorted repo-relative paths of every tracked Cargo.toml file."""
+    git_dir = repo_root / ".git"
+    if git_dir.exists():
+        try:
+            proc = subprocess.run(
+                ["git", "-C", str(repo_root), "ls-files", "-z"],
+                capture_output=True,
+                check=True,
+            )
+            tracked = [
+                p.decode("utf-8")
+                for p in proc.stdout.split(b"\0")
+                if p and Path(p.decode("utf-8")).name == "Cargo.toml"
+            ]
+            return sorted(tracked)
+        except (OSError, subprocess.CalledProcessError):
+            pass
+
+    discovered: list[str] = []
+    for path in sorted(repo_root.rglob("Cargo.toml")):
+        rel_parts = path.relative_to(repo_root).parts
+        if any(part in IGNORED_TOML_SCAN_DIRS for part in rel_parts):
+            continue
+        if path.is_file():
+            discovered.append(path.relative_to(repo_root).as_posix())
+    return sorted(discovered)
+
+
+def validate_cargo_toml_files(repo_root: Path) -> list[Finding]:
+    """Parse every tracked Cargo.toml with tomllib and report exact file/line errors."""
+    findings: list[Finding] = []
+    if tomllib is None:
+        findings.append(
+            Finding(
+                category="toml-preflight",
+                file="Cargo.toml",
+                line=1,
+                message="Módulo stdlib 'tomllib' indisponível (requer Python 3.11+).",
+            )
+        )
+        return findings
+
+    for rel in _discover_cargo_toml_files(repo_root):
+        full = repo_root / rel
+        if not full.is_file():
+            continue
+        try:
+            text = full.read_text(encoding="utf-8")
+            tomllib.loads(text)
+        except tomllib.TOMLDecodeError as exc:
+            line_match = TOML_ERR_LINE_RE.search(str(exc))
+            line_no = int(line_match.group(1)) if line_match else 1
+            findings.append(
+                Finding(
+                    category="toml-preflight",
+                    file=rel,
+                    line=line_no,
+                    message=f"Manifesto Cargo.toml inválido (sintaxe ou chave duplicada): {exc}",
+                )
+            )
+        except OSError as exc:
+            findings.append(
+                Finding(
+                    category="toml-preflight",
+                    file=rel,
+                    line=1,
+                    message=f"Falha ao ler Cargo.toml: {exc}",
+                )
+            )
+
+    return findings
+
+
+def _join_continued_lines(text: str) -> list[tuple[int, str]]:
+    """Join shell backslash line continuations while preserving starting 1-based line numbers."""
+    joined: list[tuple[int, str]] = []
+    pending = ""
+    pending_line = 0
+
+    for idx, raw_line in enumerate(text.splitlines(), start=1):
+        stripped = raw_line.strip()
+        if stripped.startswith("#"):
+            if pending:
+                joined.append((pending_line, pending))
+                pending = ""
+                pending_line = 0
+            continue
+        if pending:
+            combined = f"{pending} {stripped}"
+        else:
+            combined = stripped
+            pending_line = idx
+        if combined.endswith("\\"):
+            pending = combined[:-1].rstrip()
+        else:
+            joined.append((pending_line, combined))
+            pending = ""
+            pending_line = 0
+
+    if pending:
+        joined.append((pending_line, pending))
+    return joined
+
+
+def discover_ci_python_guardrails(
+    repo_root: Path,
+    workflows_rel: str,
+) -> dict[str, tuple[str, int]]:
+    """Discover fast Python guardrail scripts invoked in `.github/workflows/*.yml`.
+
+    Returns a mapping `{script_rel_path: (first_workflow_rel, first_line)}`.
+    """
+    workflows_dir = repo_root / workflows_rel
+    discovered: dict[str, tuple[str, int]] = {}
+    if not workflows_dir.is_dir():
+        return discovered
+
+    for wf_path in sorted(workflows_dir.glob("*.y*ml")):
+        if wf_path.suffix not in {".yml", ".yaml"}:
+            continue
+        wf_rel = wf_path.relative_to(repo_root).as_posix()
+        text = wf_path.read_text(encoding="utf-8")
+        for line_no, cmd_line in _join_continued_lines(text):
+            for match in CI_PYTHON_GUARDRAIL_RE.finditer(cmd_line):
+                script_rel = match.group(1)
+                rest = match.group(2)
+                if not (repo_root / script_rel).is_file():
+                    continue
+                if any(
+                    token in rest
+                    for token in (
+                        "$",
+                        "${{",
+                        "/tmp/",
+                        "--output",
+                        "--emit-matrix",
+                        "--base",
+                        "--behavioral-report",
+                        "--nightly-report",
+                    )
+                ):
+                    continue
+                discovered.setdefault(script_rel, (wf_rel, line_no))
+
+    return discovered
+
+
+def _extract_precommit_entries(precommit_path: Path) -> list[str]:
+    entries: list[str] = []
+    if not precommit_path.is_file():
+        return entries
+    for raw_line in precommit_path.read_text(encoding="utf-8").splitlines():
+        stripped = raw_line.strip()
+        if stripped.startswith("entry:"):
+            entries.append(_strip_yaml_scalar(stripped[len("entry:") :]))
+    return entries
+
+
+def validate_ci_local_parity(
+    repo_root: Path,
+    workflows_rel: str,
+    precommit_rel: str,
+    agents_rel: str,
+) -> list[Finding]:
+    """Verify every fast Python CI guardrail is registered in pre-commit and documented in AGENTS.md."""
+    findings: list[Finding] = []
+    ci_scripts = discover_ci_python_guardrails(repo_root, workflows_rel)
+    if not ci_scripts:
+        return findings
+
+    precommit_entries = _extract_precommit_entries(repo_root / precommit_rel)
+    agents_path = repo_root / agents_rel
+    agents_text = agents_path.read_text(encoding="utf-8") if agents_path.is_file() else ""
+
+    for script_rel, (wf_rel, wf_line) in sorted(ci_scripts.items()):
+        in_precommit = any(script_rel in entry for entry in precommit_entries)
+        if not in_precommit:
+            findings.append(
+                Finding(
+                    category="ci-parity",
+                    file=wf_rel,
+                    line=wf_line,
+                    message=(
+                        f"Guardrail Python de CI '{script_rel}' não está registrado em "
+                        f"'{precommit_rel}'."
+                    ),
+                )
+            )
+
+        if script_rel not in agents_text:
+            findings.append(
+                Finding(
+                    category="ci-parity",
+                    file=wf_rel,
+                    line=wf_line,
+                    message=(
+                        f"Guardrail Python de CI '{script_rel}' não está documentado em "
+                        f"'{agents_rel}'."
+                    ),
+                )
+            )
+
+    return findings
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Audit pre-commit config, SHA pins, and AGENTS.md workflow job references."
+        description=(
+            "Audit pre-commit config, SHA pins, AGENTS.md workflow job references, "
+            "Cargo.toml syntax/duplicate keys, and CI-to-local guardrail parity."
+        )
     )
     parser.add_argument("--repo-root", default=".", help="Repository root path.")
     parser.add_argument("--precommit-config", default=".pre-commit-config.yaml")
@@ -448,6 +675,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--validate-precommit", default="true")
     parser.add_argument("--enforce-sha-pins", default="true")
     parser.add_argument("--validate-agents-jobs", default="true")
+    parser.add_argument("--validate-toml", default="true")
+    parser.add_argument("--validate-ci-parity", default="true")
     parser.add_argument("--report-out", default="")
     parser.add_argument("--repository-name", default="")
     args = parser.parse_args(argv)
@@ -456,8 +685,12 @@ def main(argv: list[str] | None = None) -> int:
     do_precommit = _parse_bool(args.validate_precommit)
     do_sha_pins = _parse_bool(args.enforce_sha_pins)
     do_agents_jobs = _parse_bool(args.validate_agents_jobs)
+    do_toml = _parse_bool(args.validate_toml)
+    do_ci_parity = _parse_bool(args.validate_ci_parity)
 
     findings: list[Finding] = []
+    if do_toml:
+        findings.extend(validate_cargo_toml_files(repo_root))
     if do_precommit:
         findings.extend(validate_precommit_config(repo_root, args.precommit_config, do_sha_pins))
     if do_sha_pins:
@@ -466,13 +699,21 @@ def main(argv: list[str] | None = None) -> int:
         findings.extend(
             validate_agents_job_references(repo_root, args.agents_path, args.workflows_dir)
         )
+    if do_ci_parity:
+        findings.extend(
+            validate_ci_local_parity(
+                repo_root, args.workflows_dir, args.precommit_config, args.agents_path
+            )
+        )
 
     report = {
         "repository": args.repository_name or repo_root.name,
         "checks": {
+            "validate_toml": do_toml,
             "validate_precommit": do_precommit,
             "enforce_sha_pins": do_sha_pins,
             "validate_agents_jobs": do_agents_jobs,
+            "validate_ci_parity": do_ci_parity,
         },
         "status": "pass" if not findings else "fail",
         "finding_count": len(findings),

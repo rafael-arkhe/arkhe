@@ -440,6 +440,7 @@ export const EN: MessageCatalog = {
       receiptsUnit: 'receipts',
       reverifyButton: 'Re-verify bundle',
       loadAnotherButton: 'Load another .ovb',
+      cancelButton: 'Cancel',
       dismissErrorAriaLabel: 'Dismiss alert',
       recoveryModal: {
         closeAriaLabel: 'Close recovery modal',
@@ -526,6 +527,7 @@ export const EN: MessageCatalog = {
             'One or more cryptographic checks failed. The bundle contents, signatures, or MMR consistency proof do not match the sealed manifest.',
         },
       },
+      configureTrustRootButton: 'Configure trust root',
       phases: {
         zip_parse: '1. ZIP archive parsing',
         manifest_cbor: '2. CBOR manifest',
