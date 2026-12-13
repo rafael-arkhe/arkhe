@@ -112,11 +112,18 @@ describe('OVB navigation clarity and heading hierarchy', () => {
       phases: [],
       receipts: [],
       metadata: {
+        formatVersion: 2,
         bundleId: 'abcd1234',
         algorithm: 'ML-DSA-65 / BLAKE3',
         mmrRoot: 'efgh5678',
+        computedMmrRoot: 'efgh5678',
+        wasmDigest: null,
+        policyDigest: null,
         receiptCount: 12,
+        archiveBytes: 2048,
       },
+      verdictKind: 'verified' as const,
+      error: null,
     }));
     loadVerifyMock.mockResolvedValue({
       verifyAttestation,

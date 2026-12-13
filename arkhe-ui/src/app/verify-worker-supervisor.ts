@@ -33,6 +33,8 @@ export interface VerifyRequestOptions {
    * sem cópia estruturada (destacando o buffer no chamador). Padrão: `false`.
    */
   transfer?: boolean;
+  /** Locale BCP-47 opcional para mensagens localizadas no worker WASM. */
+  locale?: string;
 }
 
 /** Eventos de ciclo de vida emitidos pelo supervisor do Web Worker. */
@@ -342,6 +344,7 @@ export function createWorkerVerifyApi(
             id,
             bundleBytes,
             ...(trustRootJson !== undefined ? { trustRootJson } : {}),
+            ...(options?.locale !== undefined ? { locale: options.locale } : {}),
           }),
           options,
         ),

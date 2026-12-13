@@ -30,6 +30,9 @@ vi.mock('../src/app/verify-adapter', () => ({
         quorum: true,
         error: null,
       }),
+      verifyOvbBundle: vi.fn(),
+      tamperOvbReceiptByte: vi.fn(),
+      validateTrustRoot: vi.fn(),
       dispose: vi.fn(),
     }),
 }));

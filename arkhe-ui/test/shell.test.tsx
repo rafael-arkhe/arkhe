@@ -8,7 +8,7 @@ import { Chamber } from '../src/components/shell/Chamber';
 import { ModeToggle } from '../src/components/shell/ModeToggle';
 import { NAV_TABS, SideNav } from '../src/components/shell/SideNav';
 import { TopNav } from '../src/components/shell/TopNav';
-import { cleanupAll, click, render } from './render';
+import { click, render } from './render';
 
 function must<T>(value: T | null | undefined): T {
   if (value == null) {
@@ -419,7 +419,7 @@ describe('SideNav', () => {
       />,
     );
 
-    expect(container.querySelectorAll('button')).toHaveLength(2);
+    expect(container.querySelectorAll('nav button')).toHaveLength(2);
     expect(q(container, '[data-testid="nav-verify"]').getAttribute('aria-current')).toBe('page');
     expect(q(container, '[data-testid="nav-gguf"]').getAttribute('aria-current')).toBeNull();
     expect(container.querySelector('[data-testid="nav-ledger"]')).toBeNull();

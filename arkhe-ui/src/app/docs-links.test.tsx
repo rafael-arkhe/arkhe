@@ -18,7 +18,8 @@ import { OvbAuditConsole } from './OvbAuditConsole';
 import { UpdatesPanel } from './UpdatesPanel';
 import { VerifierShell } from './VerifierShell';
 import { LegacyAttestationPanel } from './verification/LegacyAttestationPanel';
-import type { OvbVerificationReport, VerifyApi } from './verify-protocol';
+import type { VerifyApi } from './verify-adapter';
+import type { OvbVerificationReport } from './verify-protocol';
 
 vi.mock('./verify-adapter', () => ({
   loadVerify: vi.fn(),
@@ -212,7 +213,6 @@ describe('Centralized docs links across shell, errors, and diagnostics', () => {
         report={report}
         bundleName="tampered.ovb"
         verifying={false}
-        isTampered={true}
         tamperedReceiptIndex={0}
         disabled={false}
         catalog={EN}

@@ -13,7 +13,7 @@ function makeFileEntry(
   name: string,
   bytes: Uint8Array = new Uint8Array([1, 2, 3]),
 ): FileSystemFileEntryLike {
-  const file = new File([bytes], name, { type: 'application/octet-stream' });
+  const file = new File([new Uint8Array(bytes)], name, { type: 'application/octet-stream' });
   return {
     isFile: true,
     isDirectory: false,

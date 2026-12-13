@@ -455,7 +455,6 @@ describe('Tabbed OVB Audit Console', () => {
         report={reportWithCodes}
         bundleName="tampered.ovb"
         verifying={false}
-        isTampered={true}
         tamperedReceiptIndex={0}
         disabled={false}
         catalog={EN}
