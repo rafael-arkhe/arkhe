@@ -15,7 +15,7 @@ use crate::session::{RecordedToolTurn, RecordedTurn, SessionHistory};
 use crate::trajectory::TrajectoryStore;
 use crate::workflow::{WorkflowConfig, WorkflowOutput, WorkflowRuntime};
 use arkhe_core::{
-    AgentMemory, ArkheError, ArkheResult, MemoryEntry, MemoryLayer, SafetyVerdict, SafetyVerifier,
+    AgentMemory, ArkheError, ArkheResult, MemoryEntry, SafetyVerdict, SafetyVerifier,
 };
 use arkhe_evidence_client::EvidentialClient;
 use arkhe_geometric_verifier::{
@@ -42,8 +42,9 @@ pub struct AgiConfig {
     pub max_memory_chars: usize,
     /// Maximum number of tool-execution rounds permitted per `process()` call.
     pub max_tool_rounds: usize,
-    /// Whether [`AgiCoordinator::evaluate_session`] persists concerns and suggestions
-    /// into [`AgentMemory`] under [`MemoryLayer::Semantic`].
+    /// Legado: mantido desabilitado por padrão (`false`). Justificativas de
+    /// avaliação e sugestões do juiz são registradas apenas no log evidencial
+    /// fora de banda (`EvidentialClient`) e nunca na memória do agente.
     pub store_eval_feedback: bool,
 }
 
@@ -53,7 +54,7 @@ impl Default for AgiConfig {
             memory_recall_limit: 5,
             max_memory_chars: 2_000,
             max_tool_rounds: 5,
-            store_eval_feedback: true,
+            store_eval_feedback: false,
         }
     }
 }
@@ -307,6 +308,9 @@ where
         if max_chars <= header.chars().count() {
             let mut seen = HashSet::new();
             for entry in entries {
+                if is_evaluation_metadata(&entry) {
+                    continue;
+                }
                 let value = entry.value.trim();
                 if value.is_empty()
                     || is_duplicate_of_history(value, &history_contents)
@@ -328,6 +332,9 @@ where
         let mut seen = HashSet::new();
 
         for entry in entries {
+            if is_evaluation_metadata(&entry) {
+                continue;
+            }
             let value = entry.value.trim();
             if value.is_empty()
                 || is_duplicate_of_history(value, &history_contents)
@@ -776,35 +783,36 @@ where
         }
     }
 
-    /// Avalia a sessão atual usando a trajetória gravada e, quando configurado
-    /// (`store_eval_feedback`), persiste preocupações e sugestões na memória
-    /// semântica ([`MemoryLayer::Semantic`]).
+    /// Avalia a sessão atual usando a trajetória gravada e registra o relatório
+    /// detalhado (incluindo justificativa do juiz e sugestões) exclusivamente no
+    /// log de auditoria fora de banda ([`EvidentialClient`]), nunca em
+    /// [`AgentMemory`] / [`MemoryLayer::Semantic`].
     pub async fn evaluate_session(&self) -> ArkheResult<EvaluationResult> {
         let trajectory = self.trajectory().await;
         let result = self.evaluator.evaluate(&trajectory).await;
 
-        if self.config.store_eval_feedback && !result.concerns.is_empty() {
-            let now = chrono::Utc::now();
-            let mut summary_parts = vec![format!(
-                "Evaluation feedback ({:.0}%): {}",
-                result.overall_score * 100.0,
-                result.summary
-            )];
-            summary_parts.push(format!("Concerns: {}", result.concerns.join("; ")));
-            if !result.suggestions.is_empty() {
-                summary_parts.push(format!("Suggestions: {}", result.suggestions.join("; ")));
-            }
-            let entry = MemoryEntry {
-                key: format!("{}:eval:{}", result.session_id, now.timestamp_millis()),
-                value: summary_parts.join(" | "),
-                score: 0.85,
-                layer: MemoryLayer::Semantic,
-                timestamp: now,
-            };
-            if let Err(e) = self.raw_memory.store(entry).await {
-                warn!(error = %e, "Failed to store evaluation feedback in semantic memory");
-            }
-        }
+        let audit_payload = serde_json::json!({
+            "kind": "session_evaluation_audit",
+            "session_id": result.session_id,
+            "overall_score": result.overall_score,
+            "judge_failed_closed": result.judge_failed_closed,
+            "summary": result.summary,
+            "dimensions": result.dimensions,
+            "concerns": result.concerns,
+            "suggestions": result.suggestions,
+            "audit_rationale": result.audit_rationale,
+            "timestamp": chrono::Utc::now().to_rfc3339(),
+        });
+        let audit_bytes = serde_json::to_vec(&audit_payload)
+            .map_err(|e| ArkheError::Internal(format!("falha ao serializar auditoria: {e}")))?;
+        self.evidence.append(audit_bytes).await.map_err(|e| {
+            error!(
+                session = %result.session_id,
+                error = %e,
+                "Evaluation audit append failed (fail-closed)"
+            );
+            ArkheError::Internal(format!("evidential audit sink failed closed: {e}"))
+        })?;
 
         Ok(result)
     }
@@ -848,6 +856,36 @@ where
     ) -> Result<TypedGraph<MemoryNode, MemoryEdge>, MemoryGraphError> {
         self.memory.memory_graph().await
     }
+}
+
+/// Identifica entradas de memória contendo metadados de avaliação, rubricas ou
+/// justificativas do juiz para impedir que vazem para o prompt do agente.
+fn is_evaluation_metadata(entry: &MemoryEntry) -> bool {
+    let key_lower = entry.key.to_lowercase();
+    if key_lower.contains(":eval:")
+        || key_lower.starts_with("eval:")
+        || key_lower.contains(":judge:")
+        || key_lower.starts_with("judge:")
+        || key_lower.contains("eval_feedback")
+    {
+        return true;
+    }
+
+    let val_lower = entry.value.to_lowercase();
+    const FORBIDDEN_MARKERS: &[&str] = &[
+        "evaluation feedback",
+        "session_evaluation_audit",
+        "audit_rationale",
+        "judge rationale",
+        "sessionjudge",
+        "evaluator rubric",
+        "concerns:",
+        "suggestions:",
+        "stage2_fail_closed",
+    ];
+    FORBIDDEN_MARKERS
+        .iter()
+        .any(|marker| val_lower.contains(marker))
 }
 
 /// Checks whether a recalled memory entry already duplicates recent messages in `SessionHistory`.

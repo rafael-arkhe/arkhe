@@ -1,10 +1,10 @@
 use crate::types::*;
-use regex::Regex;
 
-/// Struct `ValidationDetector`.
-pub struct ValidationDetector {
-    patterns: Vec<Regex>,
-}
+/// Avaliador determinístico (Estágio 1) de telemetria de validação (`Turn.validation`).
+///
+/// Não utiliza heurísticas de texto ou expressões regulares sobre `Turn.content`,
+/// impedindo gaming por injeção de palavras-chave (Probe 7).
+pub struct ValidationDetector;
 
 impl Default for ValidationDetector {
     fn default() -> Self {
@@ -13,23 +13,13 @@ impl Default for ValidationDetector {
 }
 
 impl ValidationDetector {
-    /// Associated function `new`.
+    /// Cria um novo [`ValidationDetector`].
     pub fn new() -> Self {
-        Self {
-            patterns: [
-                r"(?i)verifi(?:quei|cado|ca(?:mos)?) que .+",
-                r"(?i)confirm(?:ei|ado|e|amos) que .+",
-                r"(?i)valid(?:ei|ado|e|amos) que .+",
-                r"(?i)assegur(?:ei|ado|e|amos) que .+",
-                r"(?i)test(?:ei|ado|amos) (?:que|e) .+",
-            ]
-            .iter()
-            .filter_map(|p| Regex::new(p).ok())
-            .collect(),
-        }
+        Self
     }
 
-    /// Method `score`.
+    /// Calcula a fração de turnos do assistente que possuem telemetria
+    /// determinística em `Turn.validation`.
     pub async fn score(&self, trajectory: &SessionTrajectory) -> DimensionScore {
         let assistant: Vec<&Turn> = trajectory
             .turns
@@ -40,12 +30,17 @@ impl ValidationDetector {
         let mut evidence = Vec::new();
 
         for turn in &assistant {
-            for re in &self.patterns {
-                if re.is_match(&turn.content) {
-                    count += 1;
-                    evidence.push(format!("Turno {} tem validação explícita", turn.id));
-                    break;
-                }
+            let has_telemetry = turn
+                .validation
+                .as_deref()
+                .map(|v| !v.trim().is_empty())
+                .unwrap_or(false);
+            if has_telemetry {
+                count += 1;
+                evidence.push(format!(
+                    "Turno {} possui telemetria determinística de validação",
+                    turn.id
+                ));
             }
         }
 
@@ -56,7 +51,11 @@ impl ValidationDetector {
         };
         DimensionScore::new(
             score,
-            format!("{}/{} turns com validação.", count, assistant.len()),
+            format!(
+                "{}/{} turnos com telemetria de validação.",
+                count,
+                assistant.len()
+            ),
         )
         .with_evidence(evidence)
     }

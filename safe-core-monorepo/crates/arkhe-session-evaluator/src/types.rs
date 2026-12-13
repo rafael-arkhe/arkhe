@@ -157,6 +157,22 @@ impl DimensionScore {
     }
 }
 
+/// Pontuações determinísticas do Estágio 1 derivadas exclusivamente de telemetria
+/// estruturada da trajetória.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Stage1TelemetryScores {
+    /// Pontuação de elos causais estruturados (`Turn.causal_links`).
+    pub causal: DimensionScore,
+    /// Pontuação de validação determinística (`Turn.validation`).
+    pub validation: DimensionScore,
+    /// Pontuação de compilação e testes (`Artifact.compilable`, `Artifact.tests_passed`).
+    pub artifact: DimensionScore,
+    /// Pontuação determinística de linha de base de contradições.
+    pub contradiction: DimensionScore,
+    /// Pontuação agregada ponderada do Estágio 1 (sem juiz semântico).
+    pub stage1_score: f32,
+}
+
 /// Struct `EvaluationResult`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EvaluationResult {
@@ -174,6 +190,14 @@ pub struct EvaluationResult {
     pub concerns: Vec<String>,
     /// Field `suggestions`.
     pub suggestions: Vec<String>,
+    /// Justificativa detalhada do juiz do Estágio 2 destinada exclusivamente ao
+    /// log de auditoria fora de banda (`EvidentialClient`), nunca à memória do agente.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audit_rationale: Option<String>,
+    /// Indica que o Estágio 2 falhou fechado (juiz indisponível, erro ou timeout)
+    /// e a pontuação geral foi limitada abaixo do limiar de reforço.
+    #[serde(default)]
+    pub judge_failed_closed: bool,
 }
 
 /// Struct `EvaluationDimension`.

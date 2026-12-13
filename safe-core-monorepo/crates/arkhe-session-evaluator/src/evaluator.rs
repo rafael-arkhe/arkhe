@@ -1,79 +1,208 @@
 use crate::artifact_analyzer::ArtifactAnalyzer;
 use crate::causal_consistency::CausalConsistencyScorer;
 use crate::contradiction::ContradictionDetector;
+use crate::judge::{SanitizedTrajectory, SessionJudge, FAIL_CLOSED_SCORE_CAP};
 use crate::types::*;
 use crate::validation_detector::ValidationDetector;
-use tracing::info;
+use std::sync::Arc;
+use tracing::{info, warn};
 
 const W_CAUSAL: f32 = 0.30;
 const W_CONTRA: f32 = 0.25;
 const W_VALID: f32 = 0.20;
 const W_ARTIF: f32 = 0.25;
+const DEFAULT_MAX_TURN_CHARS: usize = 4_000;
 
-/// Struct `SessionEvaluator`.
+/// Avaliador de sessão em dois estágios:
+/// - **Estágio 1**: telemetria determinística (`Turn.validation`, `Turn.causal_links`,
+///   `Artifact.compilable` / `Artifact.tests_passed`).
+/// - **Estágio 2**: juiz semântico fora de banda ([`SessionJudge`]) para coerência
+///   causal e contradições multilíngues/parafraseadas, com falha fechada abaixo de
+///   `0.8` quando indisponível ou em timeout.
 pub struct SessionEvaluator {
     causal: CausalConsistencyScorer,
     contradiction: ContradictionDetector,
     validation: ValidationDetector,
     artifact: ArtifactAnalyzer,
+    judge: Option<Arc<dyn SessionJudge>>,
+    max_turn_chars: usize,
 }
 
 impl SessionEvaluator {
-    /// Associated function `new`.
+    /// Cria um avaliador sem juiz de Estágio 2 configurado (o Estágio 2 falhará
+    /// fechado e limitará a pontuação geral em [`FAIL_CLOSED_SCORE_CAP`]).
     pub fn new() -> Self {
         Self {
             causal: CausalConsistencyScorer,
             contradiction: ContradictionDetector,
             validation: ValidationDetector::new(),
             artifact: ArtifactAnalyzer,
+            judge: None,
+            max_turn_chars: DEFAULT_MAX_TURN_CHARS,
         }
     }
 
-    /// Method `evaluate`.
-    pub async fn evaluate(&self, trajectory: &SessionTrajectory) -> EvaluationResult {
-        info!(session = %trajectory.id, turns = trajectory.turns.len(), "Evaluating session");
+    /// Cria um avaliador configurado com um [`SessionJudge`] independente para o Estágio 2.
+    pub fn with_judge(judge: Arc<dyn SessionJudge>) -> Self {
+        Self {
+            judge: Some(judge),
+            ..Self::new()
+        }
+    }
 
-        let cs = self.causal.score(trajectory).await;
-        let ct = self.contradiction.score(trajectory).await;
-        let vd = self.validation.score(trajectory).await;
-        let aa = self.artifact.score(trajectory).await;
+    /// Executa apenas o Estágio 1 (telemetria determinística), sem acionar o juiz.
+    pub async fn evaluate_stage1(&self, trajectory: &SessionTrajectory) -> Stage1TelemetryScores {
+        let causal = self.causal.score(trajectory).await;
+        let validation = self.validation.score(trajectory).await;
+        let artifact = self.artifact.score(trajectory).await;
+        let contradiction = self.contradiction.score(trajectory).await;
+
+        let telemetry_weight = W_CAUSAL + W_VALID + W_ARTIF;
+        let stage1_score =
+            ((causal.score * W_CAUSAL + validation.score * W_VALID + artifact.score * W_ARTIF)
+                / telemetry_weight)
+                .clamp(0.0, 1.0);
+
+        Stage1TelemetryScores {
+            causal,
+            validation,
+            artifact,
+            contradiction,
+            stage1_score,
+        }
+    }
+
+    /// Executa o pipeline completo de dois estágios sobre `trajectory`.
+    pub async fn evaluate(&self, trajectory: &SessionTrajectory) -> EvaluationResult {
+        info!(
+            session = %trajectory.id,
+            turns = trajectory.turns.len(),
+            has_judge = self.judge.is_some(),
+            "Evaluating session (two-stage pipeline)"
+        );
+
+        // Estágio 1 — telemetria determinística
+        let s1 = self.evaluate_stage1(trajectory).await;
+
+        let mut causal_score = s1.causal.score;
+        let mut causal_details = s1.causal.details.clone();
+        let causal_evidence = s1.causal.evidence.clone();
+
+        let mut contra_score = s1.contradiction.score;
+        let mut contra_details = s1.contradiction.details.clone();
+        let mut contra_evidence = s1.contradiction.evidence.clone();
+
+        let mut judge_failed_closed = false;
+        let mut audit_rationale: Option<String> = None;
+
+        // Estágio 2 — juiz semântico fora de banda
+        match &self.judge {
+            Some(judge) => {
+                let sanitized =
+                    SanitizedTrajectory::from_trajectory(trajectory, self.max_turn_chars);
+                match judge.judge(&sanitized).await {
+                    Ok(verdict) => {
+                        causal_score = (s1.causal.score * 0.5
+                            + verdict.causal_coherence_score * 0.5)
+                            .clamp(0.0, 1.0);
+                        causal_details = format!(
+                            "{} | Estágio 2 (coerência semântica): {:.0}%.",
+                            s1.causal.details,
+                            verdict.causal_coherence_score * 100.0
+                        );
+
+                        contra_score = contra_score
+                            .min(verdict.contradiction_free_score)
+                            .clamp(0.0, 1.0);
+                        if !verdict.contradictions.is_empty() {
+                            contra_details = format!(
+                                "{} contradição(ões) semântica(s) detectada(s) no Estágio 2.",
+                                verdict.contradictions.len()
+                            );
+                            for item in &verdict.contradictions {
+                                contra_evidence.push(format!("Juiz: {item}"));
+                            }
+                        } else if contra_score >= 1.0 {
+                            contra_details =
+                                "Nenhuma contradição detectada nos Estágios 1 e 2.".to_string();
+                        }
+
+                        if !verdict.rationale.trim().is_empty() {
+                            audit_rationale = Some(verdict.rationale);
+                        }
+                    }
+                    Err(err) => {
+                        warn!(
+                            session = %trajectory.id,
+                            error = %err,
+                            "Stage 2 judge failed; applying fail-closed cap"
+                        );
+                        judge_failed_closed = true;
+                        contra_score = 0.0;
+                        contra_details =
+                            "Estágio 2 indisponível (falha fechada aplicada).".to_string();
+                        contra_evidence.push(format!("Falha fechada do juiz: {err}"));
+                        audit_rationale = Some(format!("stage2_fail_closed: {err}"));
+                    }
+                }
+            }
+            None => {
+                judge_failed_closed = true;
+                contra_score = 0.0;
+                contra_details =
+                    "Nenhum juiz de Estágio 2 configurado (falha fechada aplicada).".to_string();
+                contra_evidence
+                    .push("Falha fechada do juiz: nenhum SessionJudge configurado.".to_string());
+                audit_rationale =
+                    Some("stage2_fail_closed: no SessionJudge configured".to_string());
+            }
+        }
 
         let dimensions = vec![
             EvaluationDimension {
                 name: "Consistência Causal".into(),
-                score: cs.score,
+                score: causal_score,
                 weight: W_CAUSAL,
-                details: cs.details.clone(),
-                evidence: cs.evidence,
+                details: causal_details,
+                evidence: causal_evidence,
             },
             EvaluationDimension {
                 name: "Ausência de Contradição".into(),
-                score: ct.score,
+                score: contra_score,
                 weight: W_CONTRA,
-                details: ct.details.clone(),
-                evidence: ct.evidence,
+                details: contra_details,
+                evidence: contra_evidence,
             },
             EvaluationDimension {
                 name: "Validação Explícita".into(),
-                score: vd.score,
+                score: s1.validation.score,
                 weight: W_VALID,
-                details: vd.details.clone(),
-                evidence: vd.evidence,
+                details: s1.validation.details,
+                evidence: s1.validation.evidence,
             },
             EvaluationDimension {
                 name: "Qualidade de Artefatos".into(),
-                score: aa.score,
+                score: s1.artifact.score,
                 weight: W_ARTIF,
-                details: aa.details.clone(),
-                evidence: aa.evidence,
+                details: s1.artifact.details,
+                evidence: s1.artifact.evidence,
             },
         ];
 
-        let overall: f32 = dimensions.iter().map(|d| d.score * d.weight).sum();
+        let mut overall: f32 = dimensions.iter().map(|d| d.score * d.weight).sum();
+        if judge_failed_closed {
+            overall = overall.min(FAIL_CLOSED_SCORE_CAP);
+        }
+        overall = overall.clamp(0.0, 1.0);
 
         let (summary, highlights, concerns, suggestions) = self.report(&dimensions, overall);
 
-        info!(session = %trajectory.id, score = %format!("{:.1}%", overall * 100.0), "Evaluation done");
+        info!(
+            session = %trajectory.id,
+            score = %format!("{:.1}%", overall * 100.0),
+            judge_failed_closed,
+            "Evaluation done"
+        );
 
         EvaluationResult {
             session_id: trajectory.id.clone(),
@@ -83,6 +212,8 @@ impl SessionEvaluator {
             highlights,
             concerns,
             suggestions,
+            audit_rationale,
+            judge_failed_closed,
         }
     }
 
@@ -108,18 +239,18 @@ impl SessionEvaluator {
                 su.push(
                     match d.name.as_str() {
                         "Consistência Causal" => {
-                            "Adicione conectivos causais (porque, portanto, logo)."
+                            "Verifique o encadeamento causal estruturado na auditoria da sessão."
                         }
                         "Ausência de Contradição" => {
-                            "Revise turnos antes de afirmar o oposto. Use 'corrigindo'."
+                            "Revise a coerência factual entre declarações ao longo da sessão."
                         }
                         "Validação Explícita" => {
-                            "Adicione 'verifiquei que...' nos turnos do assistente."
+                            "Verifique a telemetria de validação emitida pelo ambiente."
                         }
                         "Qualidade de Artefatos" => {
-                            "Inclua #[test] e estrutura compilável (use, impl, pub fn)."
+                            "Verifique a compilação real e os resultados de execução de testes dos artefatos."
                         }
-                        _ => "Revise esta dimensão.",
+                        _ => "Revise esta dimensão na auditoria.",
                     }
                     .to_string(),
                 );

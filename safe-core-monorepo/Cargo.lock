@@ -703,11 +703,13 @@ dependencies = [
 name = "arkhe-session-evaluator"
 version = "0.1.0"
 dependencies = [
+ "arkhe-inference",
+ "async-trait",
  "chrono",
- "regex",
  "serde",
  "serde_json",
  "strsim 0.11.1",
+ "thiserror 1.0.69",
  "tokio",
  "tracing",
 ]

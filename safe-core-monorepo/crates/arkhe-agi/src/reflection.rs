@@ -122,17 +122,13 @@ impl ReflectionController {
                 .await;
 
             let action = if self.config.allow_replan && replans_remaining > 0 {
-                let reason = if evaluation.concerns.is_empty() {
-                    format!(
-                        "overall score {:.2} below threshold {:.2}",
-                        evaluation.overall_score, self.config.min_score_threshold
-                    )
-                } else {
-                    evaluation.concerns.join("; ")
-                };
+                let reason = format!(
+                    "quality_threshold_not_met: score {:.2} < {:.2}",
+                    evaluation.overall_score, self.config.min_score_threshold
+                );
                 ReflectionAction::TriggerReplan {
                     reason,
-                    suggestions: evaluation.suggestions.clone(),
+                    suggestions: Vec::new(),
                 }
             } else {
                 ReflectionAction::DownrankMemory {

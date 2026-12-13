@@ -2,7 +2,10 @@ use crate::types::*;
 use std::collections::HashSet;
 use tracing::debug;
 
-/// Struct `CausalConsistencyScorer`.
+/// Avaliador determinístico (Estágio 1) de elos causais estruturados (`Turn.causal_links`).
+///
+/// Não utiliza correspondência de substrings sobre `Turn.content` e retorna `0.0`
+/// quando não existem elos causais válidos registrados na trajetória.
 pub struct CausalConsistencyScorer;
 
 impl Default for CausalConsistencyScorer {
@@ -11,64 +14,64 @@ impl Default for CausalConsistencyScorer {
     }
 }
 
-const CAUSAL_PATTERNS: &[(&str, CausalRelation)] = &[
-    ("porque", CausalRelation::Premise),
-    ("ja que", CausalRelation::Premise),
-    ("portanto", CausalRelation::Refinement),
-    ("consequentemente", CausalRelation::Refinement),
-    ("logo", CausalRelation::Refinement),
-    ("corrigindo", CausalRelation::Correction),
-    ("na verdade", CausalRelation::Correction),
-    ("verifiquei que", CausalRelation::Validation),
-    ("assim", CausalRelation::Refinement),
-];
-
 impl CausalConsistencyScorer {
-    /// Method `score`.
+    /// Calcula a cobertura causal determinística a partir dos `Turn.causal_links`
+    /// válidos registrados na trajetória.
     pub async fn score(&self, trajectory: &SessionTrajectory) -> DimensionScore {
-        let mut links = Vec::new();
-        for turn in &trajectory.turns {
-            let text = turn.content.to_lowercase();
-            for (pattern, relation) in CAUSAL_PATTERNS {
-                if text.contains(pattern) {
-                    if let Some(prev) = trajectory.turns.iter().rfind(|t| t.id != turn.id) {
-                        links.push(CausalLink {
-                            from_turn: prev.id.clone(),
-                            to_turn: turn.id.clone(),
-                            relation: relation.clone(),
-                            strength: 0.7,
-                        });
-                    }
-                    break; // Um link por turno
-                }
-            }
-        }
-
-        if links.is_empty() {
-            return DimensionScore::new(0.5, "Nenhum link causal explícito encontrado.");
-        }
+        let known_turn_ids: HashSet<&str> =
+            trajectory.turns.iter().map(|t| t.id.as_str()).collect();
 
         let assistant_turns: Vec<&Turn> = trajectory
             .turns
             .iter()
             .filter(|t| t.role == TurnRole::Assistant)
             .collect();
-        let linked_turns: HashSet<&str> = links
-            .iter()
-            .flat_map(|l| [l.from_turn.as_str(), l.to_turn.as_str()])
-            .collect();
-        let coverage = linked_turns.len() as f32 / assistant_turns.len().max(1) as f32;
 
-        let evidence: Vec<String> = links
+        if assistant_turns.is_empty() {
+            return DimensionScore::new(0.0, "Nenhum turno do assistente para cobertura causal.");
+        }
+
+        let mut valid_links: Vec<&CausalLink> = Vec::new();
+        let mut linked_assistants: HashSet<&str> = HashSet::new();
+
+        for turn in &assistant_turns {
+            for link in &turn.causal_links {
+                let valid = link.strength.is_finite()
+                    && link.strength > 0.0
+                    && link.from_turn != link.to_turn
+                    && known_turn_ids.contains(link.from_turn.as_str())
+                    && known_turn_ids.contains(link.to_turn.as_str());
+                if valid {
+                    valid_links.push(link);
+                    linked_assistants.insert(turn.id.as_str());
+                }
+            }
+        }
+
+        if valid_links.is_empty() {
+            return DimensionScore::new(0.0, "Nenhum elo causal estruturado válido registrado.");
+        }
+
+        let coverage = linked_assistants.len() as f32 / assistant_turns.len() as f32;
+        let evidence: Vec<String> = valid_links
             .iter()
             .map(|l| format!("Causal: {} → {} ({:?})", l.from_turn, l.to_turn, l.relation))
             .collect();
 
-        debug!(links = links.len(), coverage = %format!("{:.2}", coverage), "Causal scored");
+        debug!(
+            links = valid_links.len(),
+            coverage = %format!("{:.2}", coverage),
+            "Stage 1 causal telemetry scored"
+        );
 
         DimensionScore::new(
             coverage,
-            format!("{} links em {} turns.", links.len(), assistant_turns.len()),
+            format!(
+                "{} elo(s) causal(is) válido(s) cobrindo {}/{} turnos.",
+                valid_links.len(),
+                linked_assistants.len(),
+                assistant_turns.len()
+            ),
         )
         .with_evidence(evidence)
     }

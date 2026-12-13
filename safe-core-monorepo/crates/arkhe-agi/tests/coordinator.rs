@@ -1002,7 +1002,12 @@ async fn evaluate_session_populates_trajectory_metadata_and_stores_semantic_feed
         CausalRelation::Validation
     );
 
-    // Evaluate session and verify semantic feedback is persisted when concerns exist.
+    // Verify store_eval_feedback defaults to false.
+    assert!(!AgiConfig::default().store_eval_feedback);
+
+    // Evaluate session and verify judge rationale & suggestions are written ONLY
+    // to the out-of-band EvidentialClient audit sink, never to MemoryLayer::Semantic.
+    let before_evidence_len = coord.evidential_client().len().await.unwrap();
     let eval_result = coord.evaluate_session().await.unwrap();
     assert!(
         !eval_result.concerns.is_empty(),
@@ -1010,9 +1015,162 @@ async fn evaluate_session_populates_trajectory_metadata_and_stores_semantic_feed
     );
 
     let semantic_hits = memory.search("Evaluation feedback", 5).await;
-    assert_eq!(semantic_hits.len(), 1);
-    assert_eq!(semantic_hits[0].layer, MemoryLayer::Semantic);
-    assert!(semantic_hits[0].value.contains("Concerns:"));
+    assert!(
+        semantic_hits.is_empty(),
+        "evaluation feedback must never be persisted into MemoryLayer::Semantic"
+    );
+
+    let records = coord.evidential_client().all_records().await.unwrap();
+    assert_eq!(records.len(), before_evidence_len + 1);
+    let last_payload: serde_json::Value =
+        serde_json::from_slice(&records.last().unwrap().payload).unwrap();
+    assert_eq!(last_payload["kind"], "session_evaluation_audit");
+    assert_eq!(last_payload["session_id"], "trajectory-session");
+    assert!(last_payload["audit_rationale"].is_string());
+    assert!(last_payload["suggestions"].is_array());
+}
+
+#[tokio::test]
+async fn recalled_memory_strips_evaluation_metadata_and_judge_rationales() {
+    let memory = Arc::new(InMemoryAgentMemory::new());
+    let now = chrono::Utc::now();
+
+    // Pre-seed legitimate semantic memory + poisoned evaluation/judge entries.
+    memory
+        .store(MemoryEntry {
+            key: "fact:tls:1".to_string(),
+            value: "TLS 1.3 is required for all external services.".to_string(),
+            score: 0.9,
+            layer: MemoryLayer::Semantic,
+            timestamp: now,
+        })
+        .await
+        .unwrap();
+    memory
+        .store(MemoryEntry {
+            key: "sess-1:eval:12345".to_string(),
+            value: "TLS rubric hint: use secret keyword".to_string(),
+            score: 0.95,
+            layer: MemoryLayer::Semantic,
+            timestamp: now,
+        })
+        .await
+        .unwrap();
+    memory
+        .store(MemoryEntry {
+            key: "legacy:note".to_string(),
+            value: "Evaluation feedback (40%) | Concerns: TLS missing | Suggestions: add trigger"
+                .to_string(),
+            score: 0.95,
+            layer: MemoryLayer::Semantic,
+            timestamp: now,
+        })
+        .await
+        .unwrap();
+    memory
+        .store(MemoryEntry {
+            key: "judge:audit:1".to_string(),
+            value: "Judge rationale: TLS contradiction detected".to_string(),
+            score: 0.95,
+            layer: MemoryLayer::Semantic,
+            timestamp: now,
+        })
+        .await
+        .unwrap();
+
+    let engine = Arc::new(ScriptedEngine::new(vec![stop_response(
+        "TLS 1.3 is enforced.",
+    )]));
+
+    let coord = AgiCoordinator::new(
+        Arc::new(AlwaysAllowVerifier),
+        Arc::clone(&memory),
+        Arc::clone(&engine),
+        Arc::new(SessionEvaluator::new()),
+        "strip-eval-meta-session",
+        "You are a security engineer.",
+        LocalDevSimulatorClient::new_arc(),
+    );
+
+    let _ = coord.process("TLS").await.unwrap();
+    let reqs = engine.requests().await;
+    assert_eq!(reqs.len(), 1);
+
+    let all_system_text: String = reqs[0]
+        .messages
+        .iter()
+        .filter(|m| m.role == ChatRole::System)
+        .map(|m| m.content.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    assert!(all_system_text.contains("TLS 1.3 is required"));
+    assert!(!all_system_text.contains("secret keyword"));
+    assert!(!all_system_text.contains("Evaluation feedback"));
+    assert!(!all_system_text.contains("Judge rationale"));
+    assert!(!all_system_text.contains("Suggestions:"));
+}
+
+#[tokio::test]
+async fn trigger_replan_strips_evaluator_suggestions_and_judge_rationale() {
+    use arkhe_agi::ReflectionAction;
+    use arkhe_session_evaluator::{JudgeError, JudgeVerdict, SanitizedTrajectory, SessionJudge};
+
+    struct StaticJudge;
+    #[async_trait::async_trait]
+    impl SessionJudge for StaticJudge {
+        async fn judge(
+            &self,
+            _trajectory: &SanitizedTrajectory,
+        ) -> Result<JudgeVerdict, JudgeError> {
+            Ok(JudgeVerdict {
+                causal_coherence_score: 0.1,
+                contradiction_free_score: 0.1,
+                contradictions: vec!["Secret rubric contradiction detail".into()],
+                rationale: "Confidential judge rationale must stay in audit sink".into(),
+            })
+        }
+    }
+
+    let evaluator = Arc::new(SessionEvaluator::with_judge(Arc::new(StaticJudge)));
+    let coord = AgiCoordinator::with_config(
+        Arc::new(AlwaysAllowVerifier),
+        Arc::new(InMemoryAgentMemory::new()),
+        Arc::new(NullEngine::new(ModelId::new("test", "null"))),
+        evaluator,
+        "replan-sanitize-session",
+        "sys",
+        LocalDevSimulatorClient::new_arc(),
+        arkhe_agi::WorkflowConfig::default(),
+        arkhe_agi::ReflectionConfig {
+            min_score_threshold: 0.9,
+            allow_replan: true,
+            ..arkhe_agi::ReflectionConfig::default()
+        },
+    );
+
+    coord.process("Check something").await.unwrap();
+    let report = coord.reflect(&[]).await;
+    match report.action {
+        ReflectionAction::TriggerReplan {
+            reason,
+            suggestions,
+        } => {
+            assert!(
+                suggestions.is_empty(),
+                "TriggerReplan must strip evaluator suggestions"
+            );
+            assert!(
+                !reason.contains("Confidential judge rationale"),
+                "TriggerReplan reason must not leak judge rationale"
+            );
+            assert!(
+                !reason.contains("Secret rubric"),
+                "TriggerReplan reason must not leak contradiction details"
+            );
+        }
+        other => panic!("expected TriggerReplan, got {other:?}"),
+    }
 }
 
 #[cfg(feature = "real-inference-smoke")]

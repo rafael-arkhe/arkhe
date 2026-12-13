@@ -1,4 +1,4 @@
-//! Crate documentation.
+//! Avaliador de sessões em dois estágios (telemetria determinística + juiz semântico fora de banda).
 
 #![warn(missing_docs)]
 #![deny(unsafe_code)]
@@ -11,10 +11,16 @@ pub mod causal_consistency;
 pub mod contradiction;
 /// Module `evaluator`.
 pub mod evaluator;
+/// Module `judge`.
+pub mod judge;
 /// Module `types`.
 pub mod types;
 /// Module `validation_detector`.
 pub mod validation_detector;
 
 pub use evaluator::SessionEvaluator;
+pub use judge::{
+    parse_judge_verdict, InferenceSessionJudge, JudgeConfig, JudgeError, JudgeVerdict,
+    SanitizedArtifact, SanitizedTrajectory, SanitizedTurn, SessionJudge, FAIL_CLOSED_SCORE_CAP,
+};
 pub use types::*;
