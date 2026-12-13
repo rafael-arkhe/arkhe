@@ -2,7 +2,7 @@
 
 use arkhe_verify_primitives::signature::{
     verify_ed25519_strict, verify_ml_dsa_65_with_context_bytes, SignatureError,
-    ED25519_SIGNATURE_LEN as PRIMITIVE_SIGNATURE_LEN,
+    ED25519_SIGNATURE_LEN as PRIMITIVE_SIGNATURE_LEN, FIPS204_CTX_HYBRID_PQC_V1,
     ML_DSA_65_SIGNATURE_LEN as PRIMITIVE_ML_DSA_65_SIGNATURE_LEN,
 };
 use serde::{Deserialize, Serialize};
@@ -65,13 +65,13 @@ pub fn verify_ml_dsa_65_with_context(
 }
 
 /// Confere uma assinatura ML-DSA-65 (FIPS 204) com chave pública já decodificada
-/// usando o contexto vazio padrão (`&[]`).
+/// usando o contexto canônico não vazio [`FIPS204_CTX_HYBRID_PQC_V1`].
 pub fn verify_ml_dsa_65_with_key(
     message: &[u8],
     signature: &[u8],
     key_bytes: &[u8],
 ) -> Result<(), VerifyError> {
-    verify_ml_dsa_65_with_context(message, signature, key_bytes, &[])
+    verify_ml_dsa_65_with_context(message, signature, key_bytes, FIPS204_CTX_HYBRID_PQC_V1)
 }
 
 /// Confere uma assinatura ML-DSA-65 com contexto FIPS 204 explícito **e** que a
@@ -96,14 +96,21 @@ pub fn verify_ml_dsa_65_inner_with_context(
     verify_ml_dsa_65_with_context(message, signature, &key_bytes, context)
 }
 
-/// Confere uma assinatura ML-DSA-65 **e** que a chave está no trust root.
+/// Confere uma assinatura ML-DSA-65 sob o contexto canônico não vazio
+/// [`FIPS204_CTX_HYBRID_PQC_V1`] **e** que a chave está no trust root.
 pub fn verify_ml_dsa_65_inner(
     message: &[u8],
     signature: &[u8],
     public_key_hex: &str,
     trust_root: &crate::encoding::TrustRoot,
 ) -> Result<(), VerifyError> {
-    verify_ml_dsa_65_inner_with_context(message, signature, public_key_hex, trust_root, &[])
+    verify_ml_dsa_65_inner_with_context(
+        message,
+        signature,
+        public_key_hex,
+        trust_root,
+        FIPS204_CTX_HYBRID_PQC_V1,
+    )
 }
 
 /// Confere uma assinatura despachando pela [`CryptoSuite`] declarada.

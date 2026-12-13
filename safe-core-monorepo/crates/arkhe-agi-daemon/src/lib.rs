@@ -44,7 +44,12 @@ pub use attestation::{
     MeasuredRsiDelta, PinnedEvaluatorKey, SignedMetricAttestation, VerifiedAttestation,
 };
 pub use cognition::{
-    AttestedDryRunVerifier, CognitiveProposal, CognitiveStage, ProposedMetrics, ProposedToolCall,
+    AttestedDryRunVerifier, CognitiveProposal, CognitiveStage, MeasuredMetrics,
+    PromptSafetyVerifier, ProposedToolCall, RsiProposalInput,
+};
+pub use containment::{
+    canonical_intent_hash_hex, canonical_tool_arguments_hash_hex, CapabilityToken,
+    ContainmentDecision, DeterministicContainment, ToolArgumentDigest, MAX_TOOL_ARGUMENTS_BYTES,
 };
 pub use containment::{CapabilityToken, ContainmentDecision, DeterministicContainment};
 pub use error::DaemonError;
@@ -57,7 +62,8 @@ pub use formal::{
     PinnedRsiBounds,
 };
 pub use grpc::{
-    spawn_tcp_server, spawn_unix_server, AgiControlPlaneService, AuthPolicy, ServerHandle,
+    current_effective_uid, default_unix_socket_path, spawn_tcp_server, spawn_unix_server,
+    AgiControlPlaneService, AuthPolicy, ServerHandle,
 };
 pub use pipeline::{
     IntentOutcome, IntentRequest, OrchestrationPipeline, PipelineHealth, SharedPipeline,

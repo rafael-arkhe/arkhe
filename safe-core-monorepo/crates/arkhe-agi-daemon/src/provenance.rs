@@ -7,8 +7,8 @@
 use std::sync::Arc;
 
 use arkhe_evidence_client::{
-    EvidentialClient, EvidentialReceipt, FailClosedClient, MtlsClientConfig, MtlsEvidentialClient,
-    PinnedEnclaveTrust,
+    EvidentialClient, FailClosedClient, MtlsClientConfig, MtlsEvidentialClient, PinnedEnclaveTrust,
+    VerifiedReceipt,
 };
 use serde::{Deserialize, Serialize};
 
@@ -52,11 +52,11 @@ pub struct CanonicalIntentEvidence {
     pub evaluator_key_id: String,
     /// Digest BLAKE3 hexadecimal da atestação empírica verificada.
     pub attestation_digest_hex: String,
-    /// Hash BLAKE3 hexadecimal da intenção vinculada.
+    /// Hash BLAKE3 hexadecimal da intenção vinculada pela atestação.
     pub intent_hash: String,
-    /// Hashes BLAKE3 hexadecimais de cada chamada de ferramenta vinculada.
+    /// Hashes BLAKE3 hexadecimais de cada chamada de ferramenta vinculada pela atestação.
     pub tool_arguments_hashes: Vec<String>,
-    /// Digest BLAKE3 hexadecimal agregado do payload canônico.
+    /// Digest BLAKE3 hexadecimal agregado do payload canônico da atestação.
     pub payload_digest_hex: String,
 }
 
@@ -105,7 +105,7 @@ impl EvidenceStage {
     }
 
     /// Persiste o registro canônico da transição aprovada no enclave TEE e exige
-    /// um [`EvidentialReceipt`] assinado antes de liberar a Camada 5.
+    /// um [`VerifiedReceipt`] criptograficamente verificado antes de liberar a Camada 5.
     pub async fn commit_verified_transition(
         &self,
         intent_id: &str,
@@ -113,7 +113,7 @@ impl EvidenceStage {
         proposal: &CognitiveProposal,
         containment: &ContainmentDecision,
         formal: &FormalVerificationReceipt,
-    ) -> Result<EvidentialReceipt, DaemonError> {
+    ) -> Result<VerifiedReceipt, DaemonError> {
         let record = CanonicalIntentEvidence {
             intent_id: intent_id.to_string(),
             subject: subject.to_string(),

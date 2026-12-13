@@ -465,7 +465,7 @@ where
             h.to_vec()
         };
         let recalled_memory = self
-            .build_recalled_memory_block(user_input, &history_messages)
+            .build_recalled_memory_message(user_input, &history_messages)
             .await;
 
         let mut prompt_builder = SafePromptBuilder::new();
@@ -500,7 +500,7 @@ where
 
         let mut tool_turns: Vec<RecordedToolTurn> = Vec::new();
         let mut all_tools_succeeded = true;
-        let mut turn_tainted = false;
+        let turn_tainted = false;
         let mut rounds: usize = 0;
         let mut last_tool_outputs: Vec<String> = Vec::new();
 

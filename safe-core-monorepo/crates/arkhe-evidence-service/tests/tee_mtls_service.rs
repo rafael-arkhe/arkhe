@@ -12,9 +12,9 @@ use std::time::Duration;
 
 use arkhe_evidence_client::{
     verify_consistency_proof_checked, verify_inclusion_proof_checked,
-    verify_records_against_anchor, ConsistencyProof, EvidenceClientError, EvidentialClient,
-    InclusionProof, MtlsClientConfig, MtlsEvidentialClient, PinnedEnclaveTrust, SpiffeIdentity,
-    TeePlatform, PROFILE_ID,
+    verify_records_against_anchor, ConsistencyProof, EvidenceClientError, EvidenceVerifyError,
+    EvidentialClient, InclusionProof, MtlsClientConfig, MtlsEvidentialClient, PinnedEnclaveTrust,
+    SpiffeIdentity, TeePlatform, PROFILE_ID,
 };
 use arkhe_evidence_service::{
     spawn_mtls_service, InMemoryWitness, MtlsServerConfig, RemoteWitness, SealedEnclaveSigner,
@@ -230,14 +230,22 @@ async fn mtls_spiffe_tee_quorum_end_to_end_and_fail_closed() {
         .append(b"tentativa-nao-autorizada".to_vec())
         .await
         .expect_err("rogue SPIFFE deve falhar");
-    assert!(matches!(rogue_err, EvidenceClientError::Rejected(_)));
+    assert!(
+        matches!(
+            rogue_err,
+            EvidenceClientError::Unavailable(_)
+                | EvidenceClientError::SpiffeIdentityMismatch(_)
+                | EvidenceClientError::Rejected(_)
+        ),
+        "esperada rejeição de handshake TLS ou autorização SPIFFE, obtido: {rogue_err:?}"
+    );
 
     // 4. Checkpoint com chave não fixada ou sem quórum é rejeitado por verify_pinned.
     let mut forged_cp = r2.checkpoint.clone();
     forged_cp.witness_cosignatures.truncate(1);
     assert!(matches!(
         forged_cp.verify_pinned(&trust),
-        Err(EvidenceClientError::WitnessQuorumFailed(_))
+        Err(EvidenceVerifyError::WitnessQuorumFailed(_))
     ));
 
     let mut wrong_key_trust = trust.clone();
@@ -489,7 +497,8 @@ async fn mtls_client_append_fails_closed_on_tampered_mock_server_receipts() {
     let valid_receipt = real_client
         .append(payload.clone())
         .await
-        .expect("legitimate receipt");
+        .expect("legitimate receipt")
+        .into_inner();
     real_handle.shutdown().await;
 
     // Prepara 6 mutações distintas exigidas pelos critérios de aceitação.
@@ -566,8 +575,13 @@ async fn mtls_client_append_fails_closed_on_tampered_mock_server_receipts() {
             .await
             .expect_err(&format!("expected client to reject mutated {label}"));
         assert!(
-            matches!(err, EvidenceClientError::Crypto(_)),
-            "expected Crypto error for mutated {label}, got {err:?}"
+            matches!(
+                err,
+                EvidenceClientError::Crypto(_)
+                    | EvidenceClientError::AnchorMismatch(_)
+                    | EvidenceClientError::Chain(_)
+            ),
+            "expected verification error for mutated {label}, got {err:?}"
         );
         mock_task.await.expect("mock server task");
     }

@@ -78,7 +78,7 @@ impl SessionEvaluator {
         }
     }
 
-    /// Method `evaluate`.
+    /// Executa o pipeline completo de dois estágios sobre `trajectory`.
     pub async fn evaluate(&self, trajectory: &SessionTrajectory) -> EvaluationResult {
         info!(
             session = %trajectory.id,

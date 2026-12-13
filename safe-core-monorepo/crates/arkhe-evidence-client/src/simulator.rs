@@ -17,7 +17,7 @@ use crate::mmr::{record_leaf_digest, Blake3Mmr, MmrConsistencyProof, PROFILE_ID}
 use crate::types::{
     derive_enclave_report_data, EvidenceClientError, EvidenceRecord, EvidentialReceipt,
     PinnedEnclaveTrust, SignedCheckpoint, TeeAttestationEvidence, TeePlatform, TrustedWitness,
-    WitnessCosignature, GENESIS_HASH, ML_DSA_65_CTX,
+    VerifiedReceipt, WitnessCosignature, GENESIS_HASH, ML_DSA_65_CTX,
 };
 
 struct SimulatorState {
@@ -138,8 +138,9 @@ impl Default for LocalDevSimulatorClient {
 
 #[async_trait]
 impl EvidentialClient for LocalDevSimulatorClient {
-    async fn append(&self, payload: Vec<u8>) -> Result<EvidentialReceipt, EvidenceClientError> {
+    async fn append(&self, payload: Vec<u8>) -> Result<VerifiedReceipt, EvidenceClientError> {
         self.ensure_available()?;
+        let expected_payload = payload.clone();
         let mut state = self.state.lock().await;
         let index = state.records.len() as u64;
         let prev_hash = state.records.last().map(|r| r.hash).unwrap_or(GENESIS_HASH);
@@ -186,18 +187,19 @@ impl EvidentialClient for LocalDevSimulatorClient {
             attestation: self.attestation.clone(),
             witness_cosignatures,
         };
-        checkpoint.verify_pinned(&self.pinned_trust)?;
-        state.latest_checkpoint = Some(checkpoint.clone());
-
-        Ok(EvidentialReceipt {
+        let receipt = EvidentialReceipt {
             record,
             tree_size,
             mmr_profile: PROFILE_ID.to_string(),
             mmr_root_hex: hex::encode(mmr_root),
             leaf_digest_hex: hex::encode(leaf_digest),
             inclusion_proof,
-            checkpoint,
-        })
+            checkpoint: checkpoint.clone(),
+        };
+        let verified = VerifiedReceipt::verify(receipt, &expected_payload, &self.pinned_trust)?;
+        state.latest_checkpoint = Some(checkpoint);
+
+        Ok(verified)
     }
 
     async fn len(&self) -> Result<usize, EvidenceClientError> {

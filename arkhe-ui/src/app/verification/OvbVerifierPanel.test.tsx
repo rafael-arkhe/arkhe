@@ -3,12 +3,14 @@ import { act, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { click, render } from '../../../test/render';
-import type { VerifyApi } from '../verify-adapter';
+import { LocaleProvider, PT_BR } from '../../i18n';
+import { createWorkerVerifyApi, type VerifyApi, type VerifyCallOptions } from '../verify-adapter';
 import {
   type OvbPhaseReport,
   type OvbReceiptSummary,
   type OvbVerificationReport,
   parseOvbReport,
+  VerifyWorkerError,
 } from '../verify-protocol';
 import { OvbVerifierPanel } from './OvbVerifierPanel';
 import type { WasmState } from './shared-ui';
@@ -182,6 +184,7 @@ function makeVerifyApi(
     receiptIndex: number,
     options?: VerifyCallOptions,
   ) => Promise<Uint8Array> = async (bytes) => bytes,
+  overrides?: Partial<VerifyApi>,
 ): VerifyApi {
   return {
     verifyAttestation: async () => ({
