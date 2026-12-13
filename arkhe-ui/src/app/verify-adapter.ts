@@ -2,7 +2,7 @@
  * A fronteira com o WASM — juntamente com [`verify-worker.ts`](./verify-worker.ts),
  * os únicos dois módulos da app que sabem que existe um WebAssembly
  * (`crates/arkhe-verify-wasm`, alvo `web`) e onde ele vive no disco. O resto da
- * app fala só com `VerifyApi`.
+ * app fala só com `VerifyApi` e `VerifyWorkerPool`.
  *
  * Em runtime de navegador/Tauri (`loadVerify`), a inicialização e toda a
  * verificação criptográfica (`.ovb` com ML-DSA-65/BLAKE3/CBOR/MMR e atestações
@@ -21,6 +21,7 @@ import {
 import {
   type AttestationReport,
   DEFAULT_EPHEMERAL_TIMEOUT_MS,
+  extractTransferableBuffers,
   type OvbVerificationReport,
   parseOvbReport,
   parseReport,
@@ -30,10 +31,12 @@ import {
   type VerifyWorkerRequest,
   type VerifyWorkerResponse,
 } from './verify-protocol';
+import type { VerifyCallOptions } from './verify-worker-pool';
 import {
   createWorkerVerifyApi,
   DEFAULT_WORKER_CRASH_WINDOW_MS,
   DEFAULT_WORKER_MAX_CRASHES,
+  loadVerify as loadSupervisedVerify,
   type VerifyApi,
   type VerifyRequestOptions,
   type VerifyWorkerLifecycleEvent,
@@ -47,6 +50,7 @@ export {
   type AttestationReport,
   classifyOvbFailure,
   DEFAULT_EPHEMERAL_TIMEOUT_MS,
+  DEFAULT_VERIFY_TIMEOUT_MS,
   type OvbCheckReport,
   type OvbFailureKind,
   type OvbMetadata,
@@ -63,6 +67,21 @@ export {
   type VerifyWorkerErrorCode,
 } from './verify-protocol';
 export {
+  type BatchItemOutcome,
+  type BatchRunOptions,
+  type BatchRunSummary,
+  type BatchSkipReason,
+  type BatchWorkItem,
+  clampWorkerPoolConcurrency,
+  createVerifyWorkerPool,
+  defaultWorkerPoolConcurrency,
+  MAX_WORKER_POOL_SIZE,
+  runBatchWithVerifier,
+  type VerifyCallOptions,
+  VerifyWorkerPool,
+  type VerifyWorkerPoolOptions,
+} from './verify-worker-pool';
+export {
   createWorkerVerifyApi,
   DEFAULT_WORKER_CRASH_WINDOW_MS,
   DEFAULT_WORKER_MAX_CRASHES,
@@ -71,7 +90,6 @@ export {
   type VerifyWorkerLifecycleEvent,
   type VerifyWorkerLifecycleListener,
   type WorkerFactory,
-  type WorkerLike,
   type WorkerSupervisorOptions,
 };
 
@@ -113,9 +131,6 @@ export interface SyncVerifyApi {
   /** Altera deterministicamente 1 byte no recibo indicado de um pacote `.ovb`. */
   tamperOvbReceiptByte(bundleBytes: Uint8Array, receiptIndex: number): Uint8Array;
 }
-
-/** Opções de execução por chamada no modo de worker efêmero. */
-export type VerifyCallOptions = VerifyRequestOptions;
 
 function syncApi(): SyncVerifyApi {
   return {
@@ -396,7 +411,17 @@ export function createEphemeralVerifyApi(options: EphemeralVerifyApiOptions = {}
             if (data.type === 'ready') {
               ready = true;
               try {
-                activeWorker.postMessage(makeMessage(requestId));
+                const message = makeMessage(requestId);
+                const transfer =
+                  callOptions?.transfer === true &&
+                  (message.type === 'verify-ovb' || message.type === 'tamper-ovb')
+                    ? extractTransferableBuffers(message.bundleBytes)
+                    : [];
+                if (transfer.length > 0) {
+                  activeWorker.postMessage(message, transfer);
+                } else {
+                  activeWorker.postMessage(message);
+                }
               } catch (error: unknown) {
                 finishReject(
                   new Error(
@@ -537,8 +562,6 @@ export function createEphemeralVerifyApi(options: EphemeralVerifyApiOptions = {}
   };
 }
 
-let pendingVerify: Promise<VerifyApi> | null = null;
-
 /**
  * Inicializa o verificador pelo caminho do navegador num Web Worker dedicado.
  *
@@ -559,23 +582,5 @@ export function loadVerify(options?: LoadVerifyOptions): Promise<VerifyApi> {
     }
   }
 
-  if (pendingVerify === null) {
-    let promise: Promise<VerifyApi> | null = null;
-    promise = (async () => {
-      return createWorkerVerifyApi(createDefaultModuleWorker, {
-        onDispose: () => {
-          if (pendingVerify === promise) {
-            pendingVerify = null;
-          }
-        },
-      });
-    })().catch((error: unknown) => {
-      if (pendingVerify === promise) {
-        pendingVerify = null;
-      }
-      throw error;
-    });
-    pendingVerify = promise;
-  }
-  return pendingVerify;
+  return loadSupervisedVerify();
 }
