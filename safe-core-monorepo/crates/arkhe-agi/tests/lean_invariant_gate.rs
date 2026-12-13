@@ -158,10 +158,10 @@ fn lean_gate_validates_causal_transition_and_envelopes() {
         Err(GateError::Rejected(AgiVerdictCode::PerturbationMargin))
     ));
 
-    // Dinâmica contrativa RSI (fator 0.90: prev=0.50 -> gap=0.50 -> next >= 0.55)
-    assert!(gate.check_contracting_step(500_000, 550_000).is_ok());
+    // Dinâmica contrativa RSI (fator 0.50: prev=0.50 -> gap=0.50 -> next >= 0.75)
+    assert!(gate.check_contracting_step(500_000, 750_000).is_ok());
     assert!(matches!(
-        gate.check_contracting_step(500_000, 549_999),
+        gate.check_contracting_step(500_000, 749_999),
         Err(GateError::Rejected(AgiVerdictCode::ContractionViolated))
     ));
 

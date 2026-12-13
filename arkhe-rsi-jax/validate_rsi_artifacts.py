@@ -805,7 +805,7 @@ def validate_artifact_bundle(
                 "schema_version": bundle["schema_version"],
                 "script_version": bundle["script_version"],
                 "mode": bundle["mode"],
-                "n_samples": bundle["n_samples"],
+                "n_samples": bundle.get("n_samples"),
                 "steps": len(bundle["steps"]),
                 "policy_profile": trajectory_compliance["policy_profile"],
                 "convergence_bounds": trajectory_compliance["convergence_bounds"],

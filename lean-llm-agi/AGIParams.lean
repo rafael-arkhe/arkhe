@@ -44,6 +44,15 @@ def rsi_decay_rate : ℝ := 0.5
 /-- Queda máxima tolerada de escore entre iterações RSI (`rsi_max_score_drop`). -/
 def rsi_max_score_drop : ℝ := 0.15
 
+/-- Fator de contração explícito do kernel executável (`kernel_contraction_factor` ∈ (0, 1)). -/
+def kernel_contraction_factor : ℝ := 0.5
+
+/-- Queda máxima explícita de segurança por passo no kernel executável (`kernel_max_safety_drop`). -/
+def kernel_max_safety_drop : ℝ := 0.15
+
+/-- Queda máxima explícita de utilidade por passo no kernel executável (`kernel_max_utility_drop`). -/
+def kernel_max_utility_drop : ℝ := 0.15
+
 /-- Orçamento de perturbação adversarial L∞ (`perturbation_budget`). -/
 def perturbation_budget : ℝ := 0.05
 
