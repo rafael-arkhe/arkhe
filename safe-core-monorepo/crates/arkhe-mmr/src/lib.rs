@@ -505,6 +505,85 @@ impl PersistentHashVec {
         }
     }
 
+    /// Appends every hash in `slice` to this persistent vector in order.
+    pub fn extend_from_slice(&mut self, slice: &[[u8; 32]]) {
+        for &hash in slice {
+            self.push(hash);
+        }
+    }
+
+    /// Shortens the vector, keeping the first `new_len` hashes and dropping the rest
+    /// in `O(log_32 N)` copy-on-write time without mutating shared snapshots.
+    ///
+    /// If `new_len` is greater than or equal to the current length, this has no effect.
+    pub fn truncate(&mut self, new_len: usize) {
+        if new_len >= self.len {
+            return;
+        }
+        if new_len == 0 {
+            self.root = None;
+            self.len = 0;
+            self.shift = 0;
+            return;
+        }
+
+        let last_index = new_len - 1;
+        while self.shift > 0 && (last_index >> self.shift) == 0 {
+            let next_root = match self.root.as_deref() {
+                Some(HashNode::Branch(branch)) => branch.children[0]
+                    .as_ref()
+                    .expect("non-empty branch must have child 0")
+                    .clone(),
+                _ => unreachable!("branch chunk expected at shift > 0"),
+            };
+            self.root = Some(next_root);
+            self.shift -= RADIX_BITS;
+        }
+
+        let root = self
+            .root
+            .as_mut()
+            .expect("non-empty PersistentHashVec must have a root");
+        Self::truncate_into(root, self.shift, last_index);
+        self.len = new_len;
+    }
+
+    fn truncate_into(node: &mut Arc<HashNode>, level: u32, last_index: usize) {
+        if level == 0 {
+            let target_len = ((last_index & RADIX_MASK) + 1) as u8;
+            let current_len = match node.as_ref() {
+                HashNode::Leaf(leaf) => leaf.len,
+                HashNode::Branch(_) => unreachable!("leaf chunk expected at level 0"),
+            };
+            if current_len != target_len {
+                match Arc::make_mut(node) {
+                    HashNode::Leaf(leaf) => {
+                        leaf.len = target_len;
+                    }
+                    HashNode::Branch(_) => unreachable!("leaf chunk expected at level 0"),
+                }
+            }
+            return;
+        }
+
+        let slot = (last_index >> level) & RADIX_MASK;
+        let target_len = (slot + 1) as u8;
+        match Arc::make_mut(node) {
+            HashNode::Branch(branch) => {
+                let prev_len = branch.len as usize;
+                for child in &mut branch.children[target_len as usize..prev_len] {
+                    *child = None;
+                }
+                branch.len = target_len;
+                let child = branch.children[slot]
+                    .as_mut()
+                    .expect("truncated branch slot must exist");
+                Self::truncate_into(child, level - RADIX_BITS, last_index);
+            }
+            HashNode::Leaf(_) => unreachable!("branch chunk expected at level > 0"),
+        }
+    }
+
     #[cfg(test)]
     fn leaf_chunk_ptr(&self, index: usize) -> Option<*const HashNode> {
         if index >= self.len {
@@ -533,6 +612,24 @@ impl Index<usize> for PersistentHashVec {
     fn index(&self, index: usize) -> &Self::Output {
         self.get(index)
             .expect("PersistentHashVec index out of bounds")
+    }
+}
+
+/// Lightweight O(log N) rollback checkpoint for [`Mmr`].
+///
+/// Captures only the post-order node count, active mountain descriptors (at most
+/// 64 entries for `u64` leaf counts), and leaf count without copying the `nodes` buffer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MmrCheckpoint {
+    nodes_len: usize,
+    mountains: Arc<Vec<(usize, u32)>>,
+    leaf_count: u64,
+}
+
+impl MmrCheckpoint {
+    /// Returns the number of leaves captured in this checkpoint.
+    pub fn leaf_count(&self) -> u64 {
+        self.leaf_count
     }
 }
 
@@ -801,7 +898,7 @@ impl Mmr {
             });
         }
         self.nodes.extend_from_slice(&delta.delta_nodes);
-        self.mountains = delta.mountains;
+        self.mountains = Arc::new(delta.mountains);
         self.leaf_count = delta.leaf_count;
         Ok(())
     }
@@ -1075,7 +1172,7 @@ impl<'a> MmrBatchOverlay<'a> {
             base,
             base_nodes_len: base.nodes.len(),
             delta_nodes: Vec::new(),
-            mountains: base.mountains.clone(),
+            mountains: base.mountains.as_ref().clone(),
             leaf_count: base.leaf_count,
         }
     }
@@ -2442,6 +2539,47 @@ mod tests {
                 verify_consistency_proof_checked(&old_r, &new_r, &cp),
                 Ok(()),
                 "consistency proof failed for ({m}, {k})"
+            );
+        }
+    }
+
+    #[test]
+    fn persistent_hash_vec_truncate_and_extend_preserve_snapshots_and_boundaries() {
+        let hashes = make_seq_leaves(1_100);
+        let mut full = PersistentHashVec::new();
+        full.extend_from_slice(&hashes);
+        assert_eq!(full.len(), 1_100);
+
+        // Truncating to >= len is a no-op.
+        let mut noop = full.clone();
+        noop.truncate(1_100);
+        noop.truncate(2_000);
+        assert_eq!(noop, full);
+
+        // Truncate across depth-2 (1024), depth-1 (32), and empty (0) boundaries while
+        // verifying snapshot immutability and subsequent pushes.
+        for &target in &[1_025usize, 1_024, 1_023, 512, 64, 33, 32, 31, 1, 0] {
+            let snapshot = full.clone();
+            let mut truncated = full.clone();
+            truncated.truncate(target);
+
+            let mut fresh = PersistentHashVec::new();
+            fresh.extend_from_slice(&hashes[..target]);
+            assert_eq!(truncated, fresh, "truncate({target}) structural mismatch");
+            assert_eq!(truncated.len(), target);
+            assert_eq!(truncated.get(target), None);
+
+            // Original snapshot must be completely unaffected by CoW truncation.
+            assert_eq!(snapshot.len(), 1_100);
+            assert_eq!(snapshot[1_099], hashes[1_099]);
+
+            // Subsequent pushes after truncation must match a freshly built vector.
+            let extra = &hashes[target..(target + 40).min(hashes.len())];
+            truncated.extend_from_slice(extra);
+            fresh.extend_from_slice(extra);
+            assert_eq!(
+                truncated, fresh,
+                "post-truncate extend mismatch at target={target}"
             );
         }
     }
