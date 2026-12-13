@@ -9,14 +9,47 @@ impl Default for ValidationDetector {
     }
 }
 
-/// Returns `true` if a structured `Turn.validation` value represents a positive
-/// (non-empty, non-failure) validation outcome.
+/// Returns `true` if a structured `Turn.validation` value explicitly matches an
+/// allowlisted positive validation status and does not contain any failure marker.
 pub(crate) fn is_positive_validation(validation: &str) -> bool {
     let normalized = validation.trim().to_ascii_lowercase();
-    if normalized.is_empty() {
+    if normalized.is_empty() || is_failure_marker(&normalized) {
         return false;
     }
-    !is_failure_marker(&normalized)
+
+    const POSITIVE_PREFIXES: &[&str] = &["geometric_verified", "geometricverifier: ok"];
+    if POSITIVE_PREFIXES
+        .iter()
+        .any(|prefix| has_prefix_with_boundary(&normalized, prefix))
+    {
+        return true;
+    }
+
+    const POSITIVE_TOKENS: &[&str] = &[
+        "verified",
+        "ok",
+        "passed",
+        "pass",
+        "valid",
+        "succeeded",
+        "success",
+        "true",
+        "geometric_verified",
+    ];
+    normalized
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .any(|tok| POSITIVE_TOKENS.contains(&tok))
+}
+
+fn has_prefix_with_boundary(normalized: &str, prefix: &str) -> bool {
+    match normalized.strip_prefix(prefix) {
+        Some("") => true,
+        Some(rest) => rest
+            .chars()
+            .next()
+            .is_some_and(|c| !c.is_ascii_alphanumeric() && c != '_'),
+        None => false,
+    }
 }
 
 /// Returns `true` if a structured `Turn.validation` value explicitly indicates a failure.
@@ -123,5 +156,62 @@ impl ValidationDetector {
             ),
         )
         .with_evidence(evidence)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allowlist_accepts_explicit_positive_validations() {
+        for label in [
+            "verified",
+            "ok",
+            "passed",
+            "pass",
+            "valid",
+            "succeeded",
+            "success",
+            "true",
+            "geometric_verified",
+            "geometric_verified:Coordinate(1, 2)",
+            "GeometricVerifier: OK (deadbeef)",
+            "GeometricVerifier: OK (coord=deadbeef)",
+            "tool:check:ok",
+        ] {
+            assert!(
+                is_positive_validation(label),
+                "expected positive validation for {label:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn allowlist_rejects_non_verified_and_failed_labels() {
+        for label in [
+            "",
+            "   ",
+            "unverified",
+            "skipped",
+            "pending",
+            "timeout",
+            "failed",
+            "error",
+            "rejected",
+            "invalid",
+            "denied",
+            "false",
+            "tool:cargo_test:failed",
+            "verified: failed",
+            "GeometricVerifier: OK (failed)",
+            "not_verified",
+            "unknown",
+        ] {
+            assert!(
+                !is_positive_validation(label),
+                "expected non-positive validation for {label:?}"
+            );
+        }
     }
 }
