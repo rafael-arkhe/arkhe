@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 import sys
-from typing import Dict
 
 sys.path.insert(0, __import__("os").path.dirname(__file__) + "/..")
 from fiscal_calibration import HISTORY_2020_2024, calibrate, coherence_feed  # noqa: E402
@@ -21,7 +20,7 @@ class TesourorSensor:
     def __init__(self) -> None:
         self.params = calibrate(HISTORY_2020_2024)
 
-    def sample(self, revenue: float, expense: float) -> Dict[str, float]:
+    def sample(self, revenue: float, expense: float) -> dict[str, float]:
         return {
             "revenue": revenue,
             "expense": expense,
@@ -31,7 +30,7 @@ class TesourorSensor:
     def emit_json(self, revenue: float, expense: float) -> str:
         return json.dumps(self.sample(revenue, expense))
 
-    def calibrate_summary(self) -> Dict[str, object]:
+    def calibrate_summary(self) -> dict[str, object]:
         return {
             "eps": self.params["eps"],
             "gain": round(self.params["gain"], 4),
@@ -55,7 +54,7 @@ if __name__ == "__main__":
     _o = tempfile.NamedTemporaryFile("w", delete=False, suffix=".json", delete_on_close=False)
     _o.write(sensor.emit_json(1240.0, 980.0))
     _o.close()
-    with open(_o.name, "r", encoding="utf-8") as fh:
+    with open(_o.name, encoding="utf-8") as fh:
         parsed = json.load(fh)
     if "coherence_feed" not in parsed:
         fail += 1

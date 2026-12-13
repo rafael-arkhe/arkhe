@@ -46,7 +46,7 @@ except ImportError:
 logger = logging.getLogger(__name__)
 
 
-def _parse_cors_origins(raw: Optional[str]) -> tuple[str, ...]:
+def _parse_cors_origins(raw: str | None) -> tuple[str, ...]:
     """Parse comma-separated explicit HTTP(S) CORS origins, rejecting wildcards and malformed entries."""
     if not raw:
         return ()
@@ -136,7 +136,7 @@ _DID_SEGMENT_RE = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9._-]*$")
 
 
 def _normalize_did_path_segments(
-    path: Optional[str],
+    path: str | None,
     *,
     allow_colon_separator: bool = False,
 ) -> tuple[str, ...]:
@@ -171,7 +171,7 @@ def _normalize_did_path_segments(
 
 
 def _resolve_did_file_path(
-    path: Optional[str] = None,
+    path: str | None = None,
     *,
     allow_colon_separator: bool = False,
 ) -> Path:
@@ -245,7 +245,7 @@ class DIDWebManager:
         }
 
     @staticmethod
-    def host_did(domain: str, did_document: dict, path: Optional[str] = None) -> str:
+    def host_did(domain: str, did_document: dict, path: str | None = None) -> str:
         """
         Hospeda um documento DID no domínio especificado.
         - path None  -> /.well-known/did.json  (did:web:example.com)

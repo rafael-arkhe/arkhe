@@ -12,19 +12,18 @@ Uso:
   python litho_updater.py --check nanoscribe   # Verifica apenas Nanoscribe
 """
 
-import json
-import re
 import argparse
+import json
 import logging
-from pathlib import Path
-from datetime import datetime, timezone
-from typing import Dict, Any, Optional, List, Tuple
-from dataclasses import dataclass, asdict
-
-import urllib.request
+import re
 import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
 
-logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
+logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
 
 # ============================================================
@@ -69,11 +68,11 @@ class ParameterSpec:
     unit: str
     tolerance_pct: float
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {"value": self.value, "unit": self.unit, "tolerance_pct": self.tolerance_pct}
 
     @classmethod
-    def from_dict(cls, d: Dict[str, Any]) -> "ParameterSpec":
+    def from_dict(cls, d: dict[str, Any]) -> "ParameterSpec":
         return cls(value=d["value"], unit=d["unit"], tolerance_pct=d["tolerance_pct"])
 
 
@@ -81,10 +80,10 @@ class ParameterSpec:
 class EquipmentSpec:
     manufacturer: str
     technology: str
-    parameters: Dict[str, ParameterSpec]
-    metadata: Dict[str, Any]
+    parameters: dict[str, ParameterSpec]
+    metadata: dict[str, Any]
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "manufacturer": self.manufacturer,
             "technology": self.technology,
@@ -93,7 +92,7 @@ class EquipmentSpec:
         }
 
     @classmethod
-    def from_dict(cls, name: str, d: Dict[str, Any]) -> "EquipmentSpec":
+    def from_dict(cls, name: str, d: dict[str, Any]) -> "EquipmentSpec":
         return cls(
             manufacturer=d.get("manufacturer", ""),
             technology=d.get("technology", ""),
@@ -140,9 +139,9 @@ class SpecExtractor:
     }
 
     @classmethod
-    def extract_from_html(cls, html: str, source_url: str) -> Dict[str, ParameterSpec]:
+    def extract_from_html(cls, html: str, source_url: str) -> dict[str, ParameterSpec]:
         """Tenta extrair parâmetros de HTML. Retorna dict vazio se não conseguir."""
-        params: Dict[str, ParameterSpec] = {}
+        params: dict[str, ParameterSpec] = {}
         for param_name, pattern in cls.PATTERNS.items():
             match = pattern.search(html)
             if match:
@@ -157,7 +156,7 @@ class SpecExtractor:
         return params
 
     @classmethod
-    def _to_si(cls, value: float, unit: str) -> Tuple[float, str]:
+    def _to_si(cls, value: float, unit: str) -> tuple[float, str]:
         if unit in cls.UNIT_MAP:
             factor, si_unit = cls.UNIT_MAP[unit]
             return value * factor, si_unit
@@ -176,7 +175,7 @@ class SpecExtractor:
         return tolerances.get(param_name, 10)
 
 
-def fetch_url(url: str, timeout: int = 15) -> Optional[str]:
+def fetch_url(url: str, timeout: int = 15) -> str | None:
     """Busca conteúdo HTML de uma URL."""
     try:
         req = urllib.request.Request(
@@ -201,7 +200,7 @@ def fetch_url(url: str, timeout: int = 15) -> Optional[str]:
 # BANCO DE DADOS BASE (v3.1.0 — dados verificados manualmente)
 # ============================================================
 
-BASE_EQUIPMENT_DB: Dict[str, EquipmentSpec] = {
+BASE_EQUIPMENT_DB: dict[str, EquipmentSpec] = {
     "Quantum X Shape": EquipmentSpec(
         manufacturer="Nanoscribe",
         technology="2PP",
@@ -216,7 +215,11 @@ BASE_EQUIPMENT_DB: Dict[str, EquipmentSpec] = {
             "stage_repeatability": ParameterSpec(150e-9, "m", 10),
             "wavelength": ParameterSpec(780e-9, "m", 1),
         },
-        metadata={"url": "https://www.nanoscribe.com/quantum-x-shape", "last_verified": "2026-08-15", "source": "Nanoscribe official"}
+        metadata={
+            "url": "https://www.nanoscribe.com/quantum-x-shape",
+            "last_verified": "2026-08-15",
+            "source": "Nanoscribe official",
+        },
     ),
     "Quantum X Align": EquipmentSpec(
         manufacturer="Nanoscribe",
@@ -232,7 +235,11 @@ BASE_EQUIPMENT_DB: Dict[str, EquipmentSpec] = {
             "wavelength": ParameterSpec(780e-9, "m", 1),
             "alignment_accuracy": ParameterSpec(100e-9, "m", 10),
         },
-        metadata={"url": "https://www.nanoscribe.com/quantum-x-align", "last_verified": "2026-08-15", "source": "Nanoscribe official"}
+        metadata={
+            "url": "https://www.nanoscribe.com/quantum-x-align",
+            "last_verified": "2026-08-15",
+            "source": "Nanoscribe official",
+        },
     ),
     "NanoOne 1000": EquipmentSpec(
         manufacturer="UpNano",
@@ -248,7 +255,11 @@ BASE_EQUIPMENT_DB: Dict[str, EquipmentSpec] = {
             "wavelength": ParameterSpec(780e-9, "m", 1),
             "laser_power": ParameterSpec(1.0, "W", 10),
         },
-        metadata={"url": "https://www.upnano.com/nanoone-1000", "last_verified": "2026-08-15", "source": "UpNano official / UMD Nanocenter"}
+        metadata={
+            "url": "https://www.upnano.com/nanoone-1000",
+            "last_verified": "2026-08-15",
+            "source": "UpNano official / UMD Nanocenter",
+        },
     ),
     "NanoOne Green": EquipmentSpec(
         manufacturer="UpNano",
@@ -264,7 +275,11 @@ BASE_EQUIPMENT_DB: Dict[str, EquipmentSpec] = {
             "wavelength": ParameterSpec(515e-9, "m", 1),
             "laser_power": ParameterSpec(0.4, "W", 10),
         },
-        metadata={"url": "https://www.upnano.com/nanoone-green", "last_verified": "2026-08-15", "source": "UpNano official"}
+        metadata={
+            "url": "https://www.upnano.com/nanoone-green",
+            "last_verified": "2026-08-15",
+            "source": "UpNano official",
+        },
     ),
     "Heidelberg MLA150": EquipmentSpec(
         manufacturer="Heidelberg Instruments",
@@ -279,7 +294,12 @@ BASE_EQUIPMENT_DB: Dict[str, EquipmentSpec] = {
             "write_speed_405": ParameterSpec(1100, "mm²/min", 15),
             "write_speed_375": ParameterSpec(500, "mm²/min", 15),
         },
-        metadata={"url": "https://heidelberg-instruments.com/mla150", "last_verified": "2026-08-15", "source": "Heidelberg official / UCSB Nanofab / Stanford SNF", "note": "2025 upgrade: min feature size 0.45 µm"}
+        metadata={
+            "url": "https://heidelberg-instruments.com/mla150",
+            "last_verified": "2026-08-15",
+            "source": "Heidelberg official / UCSB Nanofab / Stanford SNF",
+            "note": "2025 upgrade: min feature size 0.45 µm",
+        },
     ),
     "Raith EBPG 5200 Plus": EquipmentSpec(
         manufacturer="Raith",
@@ -295,7 +315,12 @@ BASE_EQUIPMENT_DB: Dict[str, EquipmentSpec] = {
             "overlay_accuracy": ParameterSpec(5e-9, "m", 10),
             "stitching_accuracy": ParameterSpec(8e-9, "m", 10),
         },
-        metadata={"url": "https://raith.com/products/ebpg", "last_verified": "2026-08-15", "source": "Raith official / NIST / UPenn Singh Center", "note": "EBPG 5200 Plus: beam current up to 350 nA, overlay ≤ 5 nm"}
+        metadata={
+            "url": "https://raith.com/products/ebpg",
+            "last_verified": "2026-08-15",
+            "source": "Raith official / NIST / UPenn Singh Center",
+            "note": "EBPG 5200 Plus: beam current up to 350 nA, overlay ≤ 5 nm",
+        },
     ),
 }
 
@@ -307,9 +332,9 @@ BASE_EQUIPMENT_DB: Dict[str, EquipmentSpec] = {
 class Updater:
     def __init__(self):
         self.current_db = BASE_EQUIPMENT_DB
-        self.proposed_changes: List[Tuple[str, str, Any, Any]] = []  # (equip, param, old, new)
+        self.proposed_changes: list[tuple[str, str, Any, Any]] = []  # (equip, param, old, new)
 
-    def check_source(self, source_name: str, url: str) -> Optional[Dict[str, ParameterSpec]]:
+    def check_source(self, source_name: str, url: str) -> dict[str, ParameterSpec] | None:
         """Tenta extrair dados de uma fonte."""
         logger.info(f"Verificando {source_name}: {url}")
         html = fetch_url(url)
@@ -322,9 +347,9 @@ class Updater:
             logger.info(f"  Nenhum parâmetro extraído (página pode usar JS dinâmico)")
         return params
 
-    def check_all_sources(self) -> Dict[str, Dict[str, ParameterSpec]]:
+    def check_all_sources(self) -> dict[str, dict[str, ParameterSpec]]:
         """Verifica todas as fontes e retorna propostas de mudança."""
-        proposals: Dict[str, Dict[str, ParameterSpec]] = {}
+        proposals: dict[str, dict[str, ParameterSpec]] = {}
         for vendor, urls in SOURCES.items():
             for page_name, url in urls.items():
                 params = self.check_source(f"{vendor}/{page_name}", url)
@@ -334,7 +359,7 @@ class Updater:
                         proposals[equip_name] = params
         return proposals
 
-    def _map_page_to_equipment(self, page_name: str) -> Optional[str]:
+    def _map_page_to_equipment(self, page_name: str) -> str | None:
         mapping = {
             "quantum_x_shape": "Quantum X Shape",
             "quantum_x_align": "Quantum X Align",
@@ -345,7 +370,7 @@ class Updater:
         }
         return mapping.get(page_name)
 
-    def diff(self, proposals: Dict[str, Dict[str, ParameterSpec]]) -> str:
+    def diff(self, proposals: dict[str, dict[str, ParameterSpec]]) -> str:
         """Gera relatório diff entre banco atual e propostas."""
         lines = ["# Relatório de Atualização — Litho Verifier", ""]
         lines.append(f"Gerado em: {datetime.now(timezone.utc).isoformat()}")
@@ -391,7 +416,9 @@ class Updater:
 
         return "\n".join(lines)
 
-    def generate_json(self, proposals: Dict[str, Dict[str, ParameterSpec]], output_path: Path) -> None:
+    def generate_json(
+        self, proposals: dict[str, dict[str, ParameterSpec]], output_path: Path
+    ) -> None:
         """Gera equipment_db.json com propostas aplicadas (requer review)."""
         db = {}
         for equip_name, spec in self.current_db.items():
@@ -443,7 +470,7 @@ def main():
         else:
             sources = SOURCES
 
-        proposals: Dict[str, Dict[str, ParameterSpec]] = {}
+        proposals: dict[str, dict[str, ParameterSpec]] = {}
         for vendor, urls in sources.items():
             for page_name, url in urls.items():
                 params = updater.check_source(f"{vendor}/{page_name}", url)

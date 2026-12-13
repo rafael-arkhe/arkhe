@@ -29,7 +29,7 @@ import json
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any
 
 # ---------------------------------------------------------------------------
 # §1  S-Measure (espelho do Lean SMeasureCore)
@@ -98,11 +98,12 @@ class HolographicMemory:
 
     def put(self, kind: str, content: str) -> str:
         cid = cid_of(content)
-        self.entries.append({"cid": cid, "kind": kind, "content": content,
-                             "seq": len(self.entries)})
+        self.entries.append(
+            {"cid": cid, "kind": kind, "content": content, "seq": len(self.entries)}
+        )
         return cid
 
-    def get(self, cid: str) -> Optional[dict[str, Any]]:
+    def get(self, cid: str) -> dict[str, Any] | None:
         for e in self.entries:
             if e["cid"] == cid:
                 return e

@@ -11,6 +11,11 @@ on:
         description: "Tag da release no GitHub (ex.: v1.2.3)"
         type: string
         required: true
+      release_name:
+        description: "Titulo opcional da GitHub Release (padrao: tag da release)"
+        type: string
+        required: false
+        default: ""
       oci_image_name:
         description: "Nome qualificado opcional da imagem OCI sem digest (ex.: ghcr.io/org/imagem)"
         type: string
@@ -155,6 +160,7 @@ jobs:
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           tag_name: ${{ inputs.release_tag }}
+          name: ${{ inputs.release_name }}
           draft: ${{ inputs.draft }}
           prerelease: ${{ inputs.prerelease }}
           generate_release_notes: ${{ inputs.generate_release_notes }}
