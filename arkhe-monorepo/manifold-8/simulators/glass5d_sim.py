@@ -13,7 +13,6 @@ import os
 import time
 import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from typing import Optional
 from urllib.parse import urlsplit
 
 try:

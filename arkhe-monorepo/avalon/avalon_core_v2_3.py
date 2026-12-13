@@ -36,6 +36,7 @@ import numpy as np
 
 try:  # numba route
     from numba import jit, prange
+
     HAVE_NUMBA = True
 except ImportError:  # numpy fallback route
     HAVE_NUMBA = False
@@ -43,6 +44,7 @@ except ImportError:  # numpy fallback route
     def jit(nopython=True, parallel=False, cache=True, **kwargs):
         def _decorator(fn: Callable) -> Callable:
             return fn
+
         return _decorator
 
     # prange not available in pure python; use range
@@ -59,6 +61,7 @@ INV_PHI = 1.0 / PHI
 # ============================================================
 # 1. TOPOLOGY FACTORY
 # ============================================================
+
 
 class TopologyFactory:
     """Gera grafos para diferentes topologias (nos rotulados como int)."""
@@ -86,11 +89,11 @@ class TopologyFactory:
         de
         radius. Para chain/complete, n_graph = n.
         """
-        if topology == 'honeycomb':
-            G = TopologyFactory.honeycomb(kwargs.get('radius', n // 2))
-        elif topology == 'chain':
+        if topology == "honeycomb":
+            G = TopologyFactory.honeycomb(kwargs.get("radius", n // 2))
+        elif topology == "chain":
             G = TopologyFactory.chain(n)
-        elif topology == 'complete':
+        elif topology == "complete":
             G = TopologyFactory.complete(n)
         else:
             raise ValueError(f"Unknown topology: {topology}")
@@ -103,6 +106,7 @@ class TopologyFactory:
 # ============================================================
 # 2. NUMBA-ACCELERATED KERNELS
 # ============================================================
+
 
 @jit(nopython=True, parallel=False, cache=True)
 def drift_kuramoto(
@@ -203,6 +207,7 @@ def integrate_ensemble(
 # 3. ENSEMBLE WRAPPER
 # ============================================================
 
+
 def run_ensemble(
     topology: str,
     n_nodes: int,
@@ -231,9 +236,7 @@ def run_ensemble(
         adj[j, i] = 1.0
 
     n_steps = int(t_max / dt)
-    theta0 = np.random.default_rng(seed).uniform(
-        -np.pi, np.pi, (n_traj, n_graph)
-    )
+    theta0 = np.random.default_rng(seed).uniform(-np.pi, np.pi, (n_traj, n_graph))
 
     start = time.time()
     theta_final, Sigma, Q = integrate_ensemble(
@@ -242,24 +245,25 @@ def run_ensemble(
     elapsed = time.time() - start
 
     from tut_bound_module import TUTBound  # v2.1 module (single source of truth)
+
     tut = TUTBound(bootstrap_samples=500, seed=seed)
     result = tut.compute(Sigma, Q)
 
     return {
-        'topology': topology,
-        'n_nodes': n_graph,
-        'n_edges': len(edges),
-        'n_traj': n_traj,
-        't_max': t_max,
-        'dt': dt,
-        'backend': 'numba' if HAVE_NUMBA else 'numpy',
-        'elapsed_s': elapsed,
-        'avg_sigma': float(np.mean(Sigma)),
-        'eps_sq_tut': float(result.eps_sq_tut),
-        'eps_sq_obs': float(result.eps_sq_observed),
-        'bound_satisfied': bool(result.bound_satisfied),
-        'bootstrap_std': float(result.bootstrap_std),
-        'dft_assumption_verified': dft_assumption_verified,
+        "topology": topology,
+        "n_nodes": n_graph,
+        "n_edges": len(edges),
+        "n_traj": n_traj,
+        "t_max": t_max,
+        "dt": dt,
+        "backend": "numba" if HAVE_NUMBA else "numpy",
+        "elapsed_s": elapsed,
+        "avg_sigma": float(np.mean(Sigma)),
+        "eps_sq_tut": float(result.eps_sq_tut),
+        "eps_sq_obs": float(result.eps_sq_observed),
+        "bound_satisfied": bool(result.bound_satisfied),
+        "bootstrap_std": float(result.bootstrap_std),
+        "dft_assumption_verified": dft_assumption_verified,
     }
 
 
@@ -267,16 +271,17 @@ def run_ensemble(
 # 4. I6 SANITY TEST (equilibrio -> Sigma ~ 0)
 # ============================================================
 
+
 def test_equilibrium_sigma(tolerance: float = 1.0e-3) -> bool:
     """
     I6: Para J=0 e omega=0, F=0, portanto dSigma=(0 - 0)/T = 0.
     A formulacao antiga (noise^2) produziria Sigma ~ N*n_steps.
     """
     ok = True
-    for topo in ('chain', 'honeycomb', 'complete'):
+    for topo in ("chain", "honeycomb", "complete"):
         res_kwargs = {}
-        if topo == 'honeycomb':
-            res_kwargs['radius'] = 2
+        if topo == "honeycomb":
+            res_kwargs["radius"] = 2
         edges, n_graph = TopologyFactory.get_edges(topo, 16, **res_kwargs)
         adj = np.zeros((n_graph, n_graph))
         for i, j in edges:
@@ -285,14 +290,22 @@ def test_equilibrium_sigma(tolerance: float = 1.0e-3) -> bool:
 
         theta0 = np.zeros((50, n_graph))
         _, Sigma, _ = integrate_ensemble(
-            theta0, adj, J=0.0, omega=0.0,
-            T_bath=1.0, dt=0.05, n_steps=200, seed=1,
+            theta0,
+            adj,
+            J=0.0,
+            omega=0.0,
+            T_bath=1.0,
+            dt=0.05,
+            n_steps=200,
+            seed=1,
         )
         max_sigma = float(np.max(np.abs(Sigma)))
         pass_ = max_sigma < tolerance
         ok = ok and pass_
-        print(f"  {topo:>10}: max|Sigma| = {max_sigma:.3e} "
-              f"(tolerance {tolerance}) -> {'OK' if pass_ else 'FAIL'}")
+        print(
+            f"  {topo:>10}: max|Sigma| = {max_sigma:.3e} "
+            f"(tolerance {tolerance}) -> {'OK' if pass_ else 'FAIL'}"
+        )
     return ok
 
 
@@ -397,18 +410,20 @@ def sweep_floquet_topologies(
         ensemble = model.ensemble()
         result = analyze_tut(ensemble, dft_assumption_verified=False)
 
-        results.append({
-            'topology': topo,
-            'n_nodes': graph.number_of_nodes(),
-            'n_edges': graph.number_of_edges(),
-            'eps_sq_tut': result.eps_sq_tut,
-            'eps_sq_observed': result.eps_sq_observed,
-            'avg_sigma': result.avg_sigma,
-            'avg_tanh': result.avg_tanh,
-            'ci_low': result.ci_low,
-            'ci_high': result.ci_high,
-            'dist_to_1phi': result.distance_to_phi,
-        })
+        results.append(
+            {
+                "topology": topo,
+                "n_nodes": graph.number_of_nodes(),
+                "n_edges": graph.number_of_edges(),
+                "eps_sq_tut": result.eps_sq_tut,
+                "eps_sq_observed": result.eps_sq_observed,
+                "avg_sigma": result.avg_sigma,
+                "avg_tanh": result.avg_tanh,
+                "ci_low": result.ci_low,
+                "ci_high": result.ci_high,
+                "dist_to_1phi": result.distance_to_phi,
+            }
+        )
 
     return results
 
@@ -449,13 +464,13 @@ def report_sweep(results: dict) -> str:
     lines.append("-" * 60)
     for key in sorted(results):
         res = results[key]
-        dist = abs(res['eps_sq_tut'] - INV_PHI)
+        dist = abs(res["eps_sq_tut"] - INV_PHI)
         lines.append(
             f"{res['topology']:>12} | {key.split('_')[-1]:>4} | "
             f"{res['n_nodes']:>3} | {res['eps_sq_tut']:>9.4f} | {dist:.4f}"
         )
 
-    tuts = [r['eps_sq_tut'] for r in results.values() if np.isfinite(r['eps_sq_tut'])]
+    tuts = [r["eps_sq_tut"] for r in results.values() if np.isfinite(r["eps_sq_tut"])]
     if tuts:
         lines.append("-" * 60)
         lines.append(f"mean eps^2_TUT = {np.mean(tuts):.4f}  (1/phi = {INV_PHI:.4f})")
@@ -471,7 +486,7 @@ if __name__ == "__main__":
     import argparse
 
     parser = argparse.ArgumentParser(description="Avalon Core v2.3")
-    parser.add_argument("--topologies", nargs="+", default=['chain', 'honeycomb', 'complete'])
+    parser.add_argument("--topologies", nargs="+", default=["chain", "honeycomb", "complete"])
     parser.add_argument("--n_nodes", type=int, default=24)
     parser.add_argument("--n_traj", type=int, default=500)
     parser.add_argument("--seed", type=int, default=42)

@@ -2,7 +2,6 @@
 
 import numpy as np
 import pytest
-
 from arkhe_rf.dpdm_reference import DPDMReference
 
 

@@ -6,28 +6,32 @@ Rode de dentro de substrate_264_peer_review/ :
     python -m pytest tests -v
 """
 
-import os
-import sys
-
-
 import pytest
 
 from catedral_os.substrates.v145.substrate_264_peer_review import (
-    PeerReviewEngine, SEVERITY, DECISION_TYPE, REVIEW_DIMENSIONS,
-    detect_problems, compute_scores, recommend_decision, run_demo_flow,
-    can_be_resubmitted,
+    DECISION_TYPE,
+    REVIEW_DIMENSIONS,
+    SEVERITY,
+    PeerReviewEngine,
+    compute_scores,
+    detect_problems,
+    recommend_decision,
+    run_demo_flow,
 )
-
 
 # ---------------------------------------------------------------------------
 # Detecção de problemas (12+2 categorias)
 # ---------------------------------------------------------------------------
-CLEAN_TEXT = ("Apresentamos metodologia detalhada, dados empíricos robustos, "
-              "análise estatística, contexto histórico e teoria; o framework "
-              "empregado está bem fundamentado na bibliografia com muitas "
-              "referências. Objetivo e pergunta de pesquisa claros.")
-CLEAN_ABS = ("Artigo com metodologia, dados e análise, objetivos definidos e "
-             "contribuição que avança o campo.")
+CLEAN_TEXT = (
+    "Apresentamos metodologia detalhada, dados empíricos robustos, "
+    "análise estatística, contexto histórico e teoria; o framework "
+    "empregado está bem fundamentado na bibliografia com muitas "
+    "referências. Objetivo e pergunta de pesquisa claros."
+)
+CLEAN_ABS = (
+    "Artigo com metodologia, dados e análise, objetivos definidos e "
+    "contribuição que avança o campo."
+)
 
 
 def basic_engine():
@@ -35,19 +39,33 @@ def basic_engine():
 
 
 def make_ms(engine, text=CLEAN_TEXT, abstract=CLEAN_ABS):
-    return engine.create_manuscript("Título", abstract, text, ["A"],
-                                    {"ai_used": "yes", "gdpr": "compliant",
-                                     "fapesp_compliant": "yes",
-                                     "icc_esomar": "yes"})
+    return engine.create_manuscript(
+        "Título",
+        abstract,
+        text,
+        ["A"],
+        {"ai_used": "yes", "gdpr": "compliant", "fapesp_compliant": "yes", "icc_esomar": "yes"},
+    )
 
 
 def test_all_severities_defined():
     # every detected problem type must have a severity mapping
-    for p in ["methodological_flaw", "insufficient_data", "unclear_contribution",
-              "unclear_objectives", "internal_incoherence", "external_incoherence",
-              "poor_contextualization", "weak_theory", "poor_lit_review",
-              "concept_misuse", "style_issues", "poor_title_abstract",
-              "plagiarism", "fabricated_data"]:
+    for p in [
+        "methodological_flaw",
+        "insufficient_data",
+        "unclear_contribution",
+        "unclear_objectives",
+        "internal_incoherence",
+        "external_incoherence",
+        "poor_contextualization",
+        "weak_theory",
+        "poor_lit_review",
+        "concept_misuse",
+        "style_issues",
+        "poor_title_abstract",
+        "plagiarism",
+        "fabricated_data",
+    ]:
         assert p in SEVERITY
         assert 1 <= SEVERITY[p] <= 10
 
@@ -99,7 +117,7 @@ def test_score_reflects_severity():
 
 
 def test_more_severe_lower_score():
-    o_low = compute_scores(["style_issues"])[1]     # sev 3 -> 0.7
+    o_low = compute_scores(["style_issues"])[1]  # sev 3 -> 0.7
     o_high = compute_scores(["unclear_objectives"])[1]  # sev 8 -> 0.2
     assert o_low > o_high
 
@@ -181,8 +199,7 @@ def test_assign_and_review():
     report = engine.evaluate_manuscript(ms.id, rv.id)
     assert report["manuscript_id"] == ms.id
     assert report["reviewer_id"] == rv.id
-    assert report["review_quality"]["status"] in ("excellent", "adequate",
-                                                  "needs_improvement")
+    assert report["review_quality"]["status"] in ("excellent", "adequate", "needs_improvement")
 
 
 # ---------------------------------------------------------------------------
@@ -236,9 +253,13 @@ def test_transparency_report():
 def test_ethics_coi_violation():
     engine = basic_engine()
     rv = engine.create_reviewer("Prof. X", "Metodologia")
-    ms = engine.create_manuscript("T", CLEAN_ABS, CLEAN_TEXT, ["A"],
-                                  {"excluded_reviewers": [rv.id],
-                                   "ai_used": "yes", "gdpr": "compliant"})
+    ms = engine.create_manuscript(
+        "T",
+        CLEAN_ABS,
+        CLEAN_TEXT,
+        ["A"],
+        {"excluded_reviewers": [rv.id], "ai_used": "yes", "gdpr": "compliant"},
+    )
     eth = engine.ethics_check(ms.id, rv.id)
     assert eth["conflict_of_interest_ok"] is False
     assert eth["overall"] is False

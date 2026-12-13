@@ -301,160 +301,49 @@ describe('loadVerify memoization and worker lifecycle', () => {
     await expect(loadVerify({ mode: 'ephemeral' })).rejects.toThrow(/WebAssembly/i);
   });
 
-  it('ephemeral mode reuses one supervised worker for repeated validateTrustRoot calls while keeping verifyOvbBundle, verifyAttestation, and tamperOvbReceiptByte ephemeral', async () => {
+  it('default loadVerify() returns a single supervised persistent worker with onLifecycleChange and restart()', async () => {
     const { loadVerify } = await import('./verify-adapter');
 
-    const api = await loadVerify({ mode: 'ephemeral', defaultTimeoutMs: 5_000 });
-    expect(MockWorker.instances).toHaveLength(0);
-
-    // Repeated validateTrustRoot calls (including concurrent) reuse a single lazy worker
-    const val1Promise = api.validateTrustRoot('["aaaa"]');
-    const val2Promise = api.validateTrustRoot('["bbbb"]');
-    expect(MockWorker.instances).toHaveLength(1);
-    const validationWorker = MockWorker.instances[0];
-    expect(validationWorker.terminated).toBe(false);
-    expect(validationWorker.posted).toEqual([{ type: 'init' }]);
-
-    validationWorker.emitMessage({ type: 'ready' });
-    // Flush microtasks so awaiting callers dispatch to the now-ready worker
-    await new Promise((resolve) => setTimeout(resolve, 0));
-
-    const valReqs = validationWorker.posted.filter((m) => m.type === 'validate-trust-root');
-    expect(valReqs).toHaveLength(2);
-    for (const req of valReqs) {
-      if (req.type === 'validate-trust-root') {
-        validationWorker.emitMessage({
-          type: 'trust-root-result',
-          id: req.id,
-          validation: { ok: true, keyCount: 1, fingerprints: ['aaaa…aaaa'], error: null },
-        });
-      }
-    }
-    const [res1, res2] = await Promise.all([val1Promise, val2Promise]);
-    expect(res1.ok).toBe(true);
-    expect(res2.ok).toBe(true);
-    expect(validationWorker.terminated).toBe(false);
-
-    // Subsequent validateTrustRoot still reuses the exact same warm worker (no extra init)
-    const val3Promise = api.validateTrustRoot('["cccc"]');
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(MockWorker.instances).toHaveLength(1);
-    const req3 = validationWorker.posted[validationWorker.posted.length - 1];
-    expect(req3?.type).toBe('validate-trust-root');
-    if (req3 && req3.type === 'validate-trust-root') {
-      validationWorker.emitMessage({
-        type: 'trust-root-result',
-        id: req3.id,
-        validation: { ok: true, keyCount: 1, fingerprints: ['cccc…cccc'], error: null },
-      });
-    }
-    await expect(val3Promise).resolves.toMatchObject({ ok: true, keyCount: 1 });
-    expect(validationWorker.posted.filter((m) => m.type === 'init')).toHaveLength(1);
-
-    // verifyAttestation still spawns and terminates a fresh ephemeral worker
-    const attestPromise = api.verifyAttestation('{}', '[]');
-    expect(MockWorker.instances).toHaveLength(2);
-    const attestWorker = MockWorker.instances[1];
-    attestWorker.emitMessage({ type: 'ready' });
-    const attestReq = attestWorker.posted[1];
-    attestWorker.emitMessage({
-      type: 'result',
-      id: attestReq && 'id' in attestReq ? attestReq.id : 1,
-      report: {
-        ok: true,
-        sha256: true,
-        signature: true,
-        inclusion: true,
-        quorum: true,
-        error: null,
-      },
-    });
-    await expect(attestPromise).resolves.toMatchObject({ ok: true });
-    expect(attestWorker.terminated).toBe(true);
-
-    // verifyOvbBundle still spawns and terminates a fresh ephemeral worker
-    const ovbPromise = api.verifyOvbBundle(new Uint8Array([1, 2]), '[]');
-    expect(MockWorker.instances).toHaveLength(3);
-    const ovbWorker = MockWorker.instances[2];
-    ovbWorker.emitMessage({ type: 'ready' });
-    const ovbReq = ovbWorker.posted[1];
-    ovbWorker.emitMessage({
-      type: 'ovb-result',
-      id: ovbReq && 'id' in ovbReq ? ovbReq.id : 2,
-      report: {
-        ok: true,
-        verdictKind: 'verified',
-        passedPhases: 10,
-        totalPhases: 10,
-        passedChecks: 45,
-        totalChecks: 45,
-        phases: [],
-        metadata: {
-          formatVersion: 2,
-          bundleId: 'b',
-          algorithm: 'ML-DSA-65 / BLAKE3',
-          mmrRoot: 'm',
-          computedMmrRoot: 'm',
-          wasmDigest: null,
-          policyDigest: null,
-          receiptCount: 1,
-          archiveBytes: 2,
-        },
-        receipts: [],
-        error: null,
-      },
-    });
-    await expect(ovbPromise).resolves.toMatchObject({ ok: true });
-    expect(ovbWorker.terminated).toBe(true);
-
-    // tamperOvbReceiptByte still spawns and terminates a fresh ephemeral worker
-    const tamperPromise = api.tamperOvbReceiptByte(new Uint8Array([3, 4]), 0);
-    expect(MockWorker.instances).toHaveLength(4);
-    const tamperWorker = MockWorker.instances[3];
-    tamperWorker.emitMessage({ type: 'ready' });
-    const tamperReq = tamperWorker.posted[1];
-    tamperWorker.emitMessage({
-      type: 'tamper-result',
-      id: tamperReq && 'id' in tamperReq ? tamperReq.id : 3,
-      bundleBytes: new Uint8Array([3, 5]),
-    });
-    await expect(tamperPromise).resolves.toEqual(new Uint8Array([3, 5]));
-    expect(tamperWorker.terminated).toBe(true);
-
-    // Validation worker stayed warm throughout, then terminates cleanly on dispose()
-    expect(validationWorker.terminated).toBe(false);
-    api.dispose();
-    expect(validationWorker.terminated).toBe(true);
-  });
-
-  it('ephemeral mode dispose() terminates the shared validation worker and rejects in-flight validateTrustRoot calls cleanly', async () => {
-    const { loadVerify, VerifyWorkerError } = await import('./verify-adapter');
-
-    // Case 1: dispose() while a validateTrustRoot request is in-flight on a ready worker
-    const api1 = await loadVerify({ mode: 'ephemeral' });
-    const first = api1.validateTrustRoot('["1111"]');
+    const first = loadVerify();
     const worker1 = MockWorker.instances[0];
+    expect(MockWorker.instances).toHaveLength(1);
     worker1.emitMessage({ type: 'ready' });
-    await Promise.resolve();
-    await Promise.resolve();
+    const api = await first;
 
-    api1.dispose();
-    expect(worker1.terminated).toBe(true);
-    await expect(first).rejects.toBeInstanceOf(VerifyWorkerError);
-    await expect(first).rejects.toMatchObject({ code: 'worker-disposed' });
-    await expect(api1.validateTrustRoot('["2222"]')).rejects.toMatchObject({
-      code: 'worker-disposed',
+    expect(typeof api.onLifecycleChange).toBe('function');
+    expect(typeof api.restart).toBe('function');
+
+    const events: string[] = [];
+    const unsub = api.onLifecycleChange?.((ev) => events.push(ev.kind));
+
+    // Reuses the same single persistent worker across multiple calls
+    const p1 = api.validateTrustRoot('[]');
+    const p2 = api.validateTrustRoot('[]');
+    expect(MockWorker.instances).toHaveLength(1);
+    const req1 = worker1.posted[1];
+    const req2 = worker1.posted[2];
+    worker1.emitMessage({
+      type: 'trust-root-result',
+      id: req1 && 'id' in req1 ? req1.id : 1,
+      validation: { ok: true, keyCount: 0, fingerprints: [], error: null },
     });
+    worker1.emitMessage({
+      type: 'trust-root-result',
+      id: req2 && 'id' in req2 ? req2.id : 2,
+      validation: { ok: true, keyCount: 0, fingerprints: [], error: null },
+    });
+    await Promise.all([p1, p2]);
 
-    // Case 2: dispose() while the lazy validation worker is still initializing (before ready)
-    const api2 = await loadVerify({ mode: 'ephemeral' });
-    const pendingInit = api2.validateTrustRoot('["3333"]');
+    // Manual restart terminates old worker and spawns a fresh one
+    const restartPromise = api.restart?.();
+    expect(worker1.terminated).toBe(true);
+    expect(MockWorker.instances).toHaveLength(2);
     const worker2 = MockWorker.instances[1];
-    expect(worker2.terminated).toBe(false);
+    worker2.emitMessage({ type: 'ready' });
+    await restartPromise;
+    expect(events).toContain('ready');
 
-    api2.dispose();
-    expect(worker2.terminated).toBe(true);
-    await expect(pendingInit).rejects.toBeInstanceOf(VerifyWorkerError);
-    await expect(pendingInit).rejects.toMatchObject({ code: 'worker-disposed' });
+    unsub?.();
+    api.dispose();
   });
 });

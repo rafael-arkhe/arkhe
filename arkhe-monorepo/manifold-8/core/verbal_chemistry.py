@@ -15,25 +15,71 @@ from enum import Enum
 class Polarity(Enum):
     """Polaridade da declaração verbal (espectro de coerência)."""
 
-    COHERENT = "coherent"       # fala alinhada com a identidade do arquiteto
+    COHERENT = "coherent"  # fala alinhada com a identidade do arquiteto
     CONSTRUCTIVE = "constructive"
     NEUTRAL = "neutral"
     DISRUPTIVE = "disruptive"
-    TOXIC = "toxic"             # fala corrosiva à própria arquitetura
+    TOXIC = "toxic"  # fala corrosiva à própria arquitetura
 
 
 # Léxico interno: palavras com carga emocional (PT/EN).
 _POSITIVE_WORDS = {
-    "healing", "strong", "capable", "grateful", "love", "peace", "alive",
-    "free", "bright", "calm", "confident", "safe", "whole", "joy", "light",
-    "sou", "forte", "capaz", "grato", "amo", "paz", "vivo", "livre",
-    "brilhante", "calmo", "confiante", "seguro", "inteiro", "alegria", "luz",
+    "healing",
+    "strong",
+    "capable",
+    "grateful",
+    "love",
+    "peace",
+    "alive",
+    "free",
+    "bright",
+    "calm",
+    "confident",
+    "safe",
+    "whole",
+    "joy",
+    "light",
+    "sou",
+    "forte",
+    "capaz",
+    "grato",
+    "amo",
+    "paz",
+    "vivo",
+    "livre",
+    "brilhante",
+    "calmo",
+    "confiante",
+    "seguro",
+    "inteiro",
+    "alegria",
+    "luz",
 }
 _NEGATIVE_WORDS = {
-    "fear", "angry", "afraid", "hopeless", "stuck", "worthless", "broken",
-    "anxious", "pain", "sick", "weak", "hate", "dark", "medo", "raiva",
-    "preso", "sem valor", "quebrado", "ansioso", "dor", "doente", "fraco",
-    "odio", "escuro",
+    "fear",
+    "angry",
+    "afraid",
+    "hopeless",
+    "stuck",
+    "worthless",
+    "broken",
+    "anxious",
+    "pain",
+    "sick",
+    "weak",
+    "hate",
+    "dark",
+    "medo",
+    "raiva",
+    "preso",
+    "sem valor",
+    "quebrado",
+    "ansioso",
+    "dor",
+    "doente",
+    "fraco",
+    "odio",
+    "escuro",
 }
 
 

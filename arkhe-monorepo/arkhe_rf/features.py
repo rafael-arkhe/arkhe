@@ -119,9 +119,7 @@ def extract_features(
 
     noise_floor_db = float(np.percentile(psd_db, noise_percentile))
 
-    idx, peak_freqs_rel = _detect_peaks(
-        freqs, psd_db, noise_floor_db, min_prominence_db=min_prominence_db
-    )
+    idx, peak_freqs_rel = _detect_peaks(freqs, psd_db, noise_floor_db, min_prominence_db=min_prominence_db)
 
     peaks = []
     for fi in idx:
@@ -139,17 +137,17 @@ def extract_features(
     # Potência por 8 sub-bandas lineares + total.
     n_sub = 8
     subband_idx = np.linspace(0, n_bins, n_sub + 1).astype(int)
-    subbands_db = [
-        float(np.mean(psd_db[subband_idx[i] : subband_idx[i + 1]]))
-        for i in range(n_sub)
-    ]
+    subbands_db = [float(np.mean(psd_db[subband_idx[i] : subband_idx[i + 1]])) for i in range(n_sub)]
     band_flatness = float(np.std(subbands_db))
 
     # Vetor de features: 64 bins de PSD relativa ao piso + 4 estatísticas.
     coarse = np.array(
-        [float(np.mean(psd_db[a:b])) for a, b in
-         zip(np.linspace(0, n_bins, 65).astype(int)[:-1],
-             np.linspace(0, n_bins, 65).astype(int)[1:])]
+        [
+            float(np.mean(psd_db[a:b]))
+            for a, b in zip(
+                np.linspace(0, n_bins, 65).astype(int)[:-1], np.linspace(0, n_bins, 65).astype(int)[1:]
+            )
+        ]
     )
     relative = coarse - noise_floor_db
     half_bw = sample_rate / 2.0
@@ -208,9 +206,7 @@ def inject_synthetic_doppler(
     out["peak_freq_offset"] -= doppler_hz
     out["all_peaks"] = [p - doppler_hz for p in out["all_peaks"]]
     hb = _config.SAMPLE_RATE_DEFAULT / 2.0
-    out["feature_vector"][66] = float(
-        np.clip(out["peak_freq_offset"] / hb, -1.0, 1.0)
-    )
+    out["feature_vector"][66] = float(np.clip(out["peak_freq_offset"] / hb, -1.0, 1.0))
     out["band_power"]["peak_offset_hz"] = out["peak_freq_offset"]
     return out
 
@@ -221,14 +217,16 @@ if __name__ == "__main__":
     fs_hz = 250e3
     n = sr * 0.01
     t = np.arange(n) / sr
-    iq = np.exp(2j * np.pi * fs_hz * t) * 0.5 + 0.01 * (
-        np.random.randn(n) + 1j * np.random.randn(n)
-    )
+    iq = np.exp(2j * np.pi * fs_hz * t) * 0.5 + 0.01 * (np.random.randn(n) + 1j * np.random.randn(n))
     feat = extract_features(iq, sample_rate=sr, center_freq=1992.5e6)
-    print(f"SNR={feat['snr_db']:.1f} dB  pico rel={feat['peak_freq_offset']/1e3:.1f} kHz "
-          f"abs={feat['peak_freq']/1e6:.1f} MHz  peaks={feat['num_peaks']} "
-          f"feat_dim={len(feat['feature_vector'])}")
+    print(
+        f"SNR={feat['snr_db']:.1f} dB  pico rel={feat['peak_freq_offset'] / 1e3:.1f} kHz "
+        f"abs={feat['peak_freq'] / 1e6:.1f} MHz  peaks={feat['num_peaks']} "
+        f"feat_dim={len(feat['feature_vector'])}"
+    )
 
     est = estimate_leo_doppler_max(1992.5e6)
-    print(f"Doppler LEO @1.9925 GHz: ±{est['delta_f_max_khz']:.2f} kHz, "
-          f"taxa ~{est['doppler_rate_khz_per_s']:.3f} kHz/s")
+    print(
+        f"Doppler LEO @1.9925 GHz: ±{est['delta_f_max_khz']:.2f} kHz, "
+        f"taxa ~{est['doppler_rate_khz_per_s']:.3f} kHz/s"
+    )

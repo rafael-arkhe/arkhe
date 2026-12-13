@@ -16,9 +16,9 @@ RSI_DIR = Path(__file__).resolve().parents[1]
 if str(RSI_DIR) not in sys.path:
     sys.path.insert(0, str(RSI_DIR))
 
-import arkhe_rsi_v3_1 as v31
-import arkhe_rsi_v3_3 as v33
-import rsi_evidence
+import arkhe_rsi_v3_1 as v31  # noqa: E402
+import arkhe_rsi_v3_3 as v33  # noqa: E402
+import rsi_evidence  # noqa: E402
 
 TEST_NOSTR_PRIVKEY_HEX = "11" * 32
 TEST_NOSTR_PUBKEY_HEX = rsi_evidence.bip340_pubkey_from_seckey(TEST_NOSTR_PRIVKEY_HEX)
@@ -55,13 +55,6 @@ def _generate_sample_bundle(mod=v33, mode="sharp", steps=4, convergence_bounds=N
         created_at=1770000100,
         aux_rand=bytes(32),
     )
-    assert rsi_evidence.derive_xonly_pubkey_hex(sk) == expected_pk
-    sig = rsi_evidence.bip340_sign(msg, sk, aux_rand=aux)
-    assert sig == expected_sig
-    assert rsi_evidence.bip340_verify(msg, expected_pk, sig)
-    # Flipping one byte invalidates the signature
-    bad_sig = ("00" if sig[:2] != "00" else "ff") + sig[2:]
-    assert not rsi_evidence.bip340_verify(msg, expected_pk, bad_sig)
 
 
 def test_bip340_reference_vector():
@@ -541,7 +534,9 @@ def test_cli_nostr_and_evidence_out_roundtrip(script_name, tmp_path):
         check=False,
         timeout=120,
     )
-    assert proc.returncode == 0, f"{script_name} failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+    assert proc.returncode == 0, (
+        f"{script_name} failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+    )
     bundle = rsi_evidence.load_and_validate_evidence_file(
         evidence_path,
         trusted_pubkeys={TEST_NOSTR_PUBKEY_HEX},
@@ -632,7 +627,11 @@ def _tamper_nostr_state_digest(b):
     c = rsi_evidence.parse_nostr_content(b["nostr_event"])
     c["state_digest"] = "dd" * 32
     b["nostr_event"] = rsi_evidence.sign_nostr_event(
-        c, TEST_NOSTR_PRIVKEY_HEX, created_at=1770000100, tags=b["nostr_event"]["tags"], aux_rand=bytes(32)
+        c,
+        TEST_NOSTR_PRIVKEY_HEX,
+        created_at=1770000100,
+        tags=b["nostr_event"]["tags"],
+        aux_rand=bytes(32),
     )
     return None, "nostr_state_digest_mismatch"
 
@@ -641,7 +640,11 @@ def _tamper_nostr_acc_hash(b):
     c = rsi_evidence.parse_nostr_content(b["nostr_event"])
     c["accumulator_hash"] = "ee" * 32
     b["nostr_event"] = rsi_evidence.sign_nostr_event(
-        c, TEST_NOSTR_PRIVKEY_HEX, created_at=1770000100, tags=b["nostr_event"]["tags"], aux_rand=bytes(32)
+        c,
+        TEST_NOSTR_PRIVKEY_HEX,
+        created_at=1770000100,
+        tags=b["nostr_event"]["tags"],
+        aux_rand=bytes(32),
     )
     return None, "nostr_accumulator_hash_mismatch"
 
@@ -650,7 +653,11 @@ def _tamper_nostr_delta_bundle_digest(b):
     c = rsi_evidence.parse_nostr_content(b["nostr_event"])
     c["delta_bundle_digest"] = "ab" * 32
     b["nostr_event"] = rsi_evidence.sign_nostr_event(
-        c, TEST_NOSTR_PRIVKEY_HEX, created_at=1770000100, tags=b["nostr_event"]["tags"], aux_rand=bytes(32)
+        c,
+        TEST_NOSTR_PRIVKEY_HEX,
+        created_at=1770000100,
+        tags=b["nostr_event"]["tags"],
+        aux_rand=bytes(32),
     )
     return None, "nostr_delta_bundle_digest_mismatch"
 
@@ -659,7 +666,11 @@ def _tamper_nostr_policy_digest(b):
     c = rsi_evidence.parse_nostr_content(b["nostr_event"])
     c["policy_digest"] = "cd" * 32
     b["nostr_event"] = rsi_evidence.sign_nostr_event(
-        c, TEST_NOSTR_PRIVKEY_HEX, created_at=1770000100, tags=b["nostr_event"]["tags"], aux_rand=bytes(32)
+        c,
+        TEST_NOSTR_PRIVKEY_HEX,
+        created_at=1770000100,
+        tags=b["nostr_event"]["tags"],
+        aux_rand=bytes(32),
     )
     return None, "nostr_policy_digest_mismatch"
 

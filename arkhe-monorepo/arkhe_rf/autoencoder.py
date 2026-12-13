@@ -86,9 +86,7 @@ if TORCH_AVAILABLE:  # pragma: no cover
             z_elf = self.elf_enc(elf)
             return self.fusion(torch.cat([z_rf, z_elf], dim=1))
 
-        def forward(
-            self, rf: "torch.Tensor", elf: "torch.Tensor"
-        ) -> tuple["torch.Tensor", "torch.Tensor"]:
+        def forward(self, rf: "torch.Tensor", elf: "torch.Tensor") -> tuple["torch.Tensor", "torch.Tensor"]:
             z = self.encode(rf, elf)
             out = self.decoder(z)
             rf_out = out[:, : self.rf_dim]
@@ -127,16 +125,14 @@ if TORCH_AVAILABLE:  # pragma: no cover
             device: str = "cpu",
         ):
             if not TORCH_AVAILABLE:
-                raise ImportError(
-                    "PyTorch é necessário. `pip install 'arkhe-rf[ml]'`"
-                )
+                raise ImportError("PyTorch é necessário. `pip install 'arkhe-rf[ml]'`")
             torch.manual_seed(seed)
             np.random.seed(seed)
             self.device = device
             self.sigma = float(sigma)
-            self.model = MultiModalAutoencoder(
-                rf_dim=rf_dim, elf_dim=elf_dim, latent_dim=latent_dim
-            ).to(device)
+            self.model = MultiModalAutoencoder(rf_dim=rf_dim, elf_dim=elf_dim, latent_dim=latent_dim).to(
+                device
+            )
             self.rf_dim, self.elf_dim = rf_dim, elf_dim
             self.rf_mean = np.zeros(rf_dim, dtype=np.float64)
             self.rf_std = np.ones(rf_dim, dtype=np.float64)

@@ -16,10 +16,8 @@ RSI_DIR = Path(__file__).resolve().parents[1]
 if str(RSI_DIR) not in sys.path:
     sys.path.insert(0, str(RSI_DIR))
 
-import agi_params  # noqa: E402
 import arkhe_chain_bridge  # noqa: E402
 import dream_rsi_benchmark  # noqa: E402
-import rsi_numeric_guards  # noqa: E402
 
 
 def _find_arkhe_chain_dir() -> Path | None:
@@ -151,7 +149,6 @@ def test_dream_rsi_benchmark_verified_by_arkhe_chain_rust_crates():
 
 def test_dream_rsi_benchmark_stress_lr_bounds_weights_and_blocks_divergent_proposal(monkeypatch):
     """Under lr=5.0, weight_norm stays <= 25.0 and divergent runs never emit LearningProposal."""
-    import jax.numpy as jnp
     from jax import random
 
     # 1. Single-task training under lr=5.0 must keep weight_norm <= 25.0
@@ -183,7 +180,6 @@ def test_dream_rsi_benchmark_stress_lr_bounds_weights_and_blocks_divergent_propo
 
 def test_dream_rsi_benchmark_aborts_fail_closed_on_nan_or_inf():
     """Per-step finiteness checks abort fail-closed on NaN/Inf in single-task and consolidation loops."""
-    import jax.numpy as jnp
     from jax import random
 
     key = random.PRNGKey(7)

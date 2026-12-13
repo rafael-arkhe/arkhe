@@ -29,7 +29,7 @@ export interface VerifyRequestOptions {
   timeoutMs?: number;
   /** Sinal de cancelamento externo (`AbortController.signal`). */
   signal?: AbortSignal;
-  /** Locale BCP-47 opcional para diagnósticos localizados no WASM. */
+  /** Código BCP-47 usado pelo WASM para localizar diagnósticos `.ovb`. */
   locale?: string;
   /**
    * Quando `true`, transfere o `ArrayBuffer` exclusivo de `bundleBytes` para o worker
@@ -274,8 +274,9 @@ export function createWorkerVerifyApi(
       failAllPending(error);
       settleReadyWithError(error);
       emitLifecycle({ kind: 'failed', reason: message, circuitOpen: true });
-      if (workerFactory === null) {
+      if (workerFactory === null && !disposed) {
         disposed = true;
+        lifecycleListeners.clear();
         supervisor.onDispose?.();
       }
     };

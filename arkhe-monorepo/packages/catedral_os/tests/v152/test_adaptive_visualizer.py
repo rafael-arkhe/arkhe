@@ -1,13 +1,12 @@
 # catedral_os_v152/tests/test_adaptive_visualizer.py
 """Testes da governanca adaptativa (I199/G14) e visualizador."""
 
-import time
-
-import pytest
-
-from catedral_os.orchestration.v152.adaptive.governance_adaptive import AdaptiveGovernance, GovernanceMetrics
+from catedral_os.orchestration.v152.adaptive.governance_adaptive import (
+    AdaptiveGovernance,
+    GovernanceMetrics,
+)
 from catedral_os.orchestration.v152.adaptive.shell_selector import ShellSelector
-from catedral_os.orchestration.v152.core.temporal_chain import Handover, TemporalChain
+from catedral_os.orchestration.v152.core.temporal_chain import TemporalChain
 from catedral_os.orchestration.v152.dashboard.visualizer import MeshVisualizer
 
 
@@ -55,8 +54,11 @@ def test_governance_adjusts_low_coherence():
     gov.inference_interval = 0.1
     gov.target_phi = 0.95
     metrics = GovernanceMetrics(
-        perception_rate=1.0, inference_rate=0.8, proof_rate=0.4,
-        undulator_rate=0.3, total_coherence=0.2,  # < 80% do alvo
+        perception_rate=1.0,
+        inference_rate=0.8,
+        proof_rate=0.4,
+        undulator_rate=0.3,
+        total_coherence=0.2,  # < 80% do alvo
         energy_efficiency=1e16,
     )
     gov._adjust_parameters(metrics)
@@ -69,8 +71,11 @@ def test_governance_adjusts_low_efficiency():
     gov = AdaptiveGovernance(chain=chain, integrator=integrator)
     gov.decay_rate = 0.001
     metrics = GovernanceMetrics(
-        perception_rate=1.0, inference_rate=0.8, proof_rate=0.4,
-        undulator_rate=0.3, total_coherence=0.9,
+        perception_rate=1.0,
+        inference_rate=0.8,
+        proof_rate=0.4,
+        undulator_rate=0.3,
+        total_coherence=0.9,
         energy_efficiency=1e10,  # < 1e14
     )
     gov._adjust_parameters(metrics)

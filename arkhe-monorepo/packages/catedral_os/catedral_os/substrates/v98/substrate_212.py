@@ -36,14 +36,14 @@ except ImportError:  # pragma: no cover - caminho de fallback em ambientes sem o
     # Fallback inline (mesma semântica do módulo canônico)
     _ANATEL_IMPORTED = False
     RESTRICTED_BANDS = [
-        (108.0, 137.0),      # Aviação (VOR/ILS + COM)
-        (121.5, 121.5),      # Emergência
-        (406.0, 406.1),      # COSPAS-SARSAT
-        (1544.0, 1545.0),    # COSPAS downlink
-        (1559.0, 1610.0),    # GNSS/RNSS
-        (1525.0, 1559.0),    # MSS downlink
-        (1626.5, 1660.5),    # MSS uplink
-        (1400.0, 1427.0),    # Astronomia rádio (ITU RR 5.340)
+        (108.0, 137.0),  # Aviação (VOR/ILS + COM)
+        (121.5, 121.5),  # Emergência
+        (406.0, 406.1),  # COSPAS-SARSAT
+        (1544.0, 1545.0),  # COSPAS downlink
+        (1559.0, 1610.0),  # GNSS/RNSS
+        (1525.0, 1559.0),  # MSS downlink
+        (1626.5, 1660.5),  # MSS uplink
+        (1400.0, 1427.0),  # Astronomia rádio (ITU RR 5.340)
     ]
     ISM_EXEMPT = [(433.05, 434.79)]
 
@@ -81,6 +81,7 @@ except ImportError:  # pragma: no cover - caminho de fallback em ambientes sem o
                 return "Faixa restrita"
         return ""
 
+
 # ---- Dependências de segurança ----
 try:
     import jwt
@@ -111,8 +112,8 @@ except ImportError as e:
 # ---- Logging ----
 logging.basicConfig(
     level=logging.INFO,
-    format='%(asctime)s [%(levelname)s] %(name)s: %(message)s',
-    datefmt='%Y-%m-%d %H:%M:%S'
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    datefmt="%Y-%m-%d %H:%M:%S",
 )
 logger = logging.getLogger("substrate_212")
 
@@ -120,6 +121,7 @@ logger = logging.getLogger("substrate_212")
 # =============================================================================
 # 1. GERENCIADOR DE CHAVES (Persistente, RSA-4096)
 # =============================================================================
+
 
 class KeyManager:
     """
@@ -147,11 +149,13 @@ class KeyManager:
         logger.warning("Chave não encontrada. Gerando nova RSA-4096...")
         key = rsa.generate_private_key(public_exponent=65537, key_size=4096)
         with open(self.key_path, "wb") as f:
-            f.write(key.private_bytes(
-                encoding=Encoding.PEM,
-                format=PrivateFormat.TraditionalOpenSSL,
-                encryption_algorithm=NoEncryption()
-            ))
+            f.write(
+                key.private_bytes(
+                    encoding=Encoding.PEM,
+                    format=PrivateFormat.TraditionalOpenSSL,
+                    encryption_algorithm=NoEncryption(),
+                )
+            )
         os.chmod(self.key_path, 0o600)
         logger.info(f"Chave salva em {self.key_path}")
         return key
@@ -215,16 +219,13 @@ def generate_self_signed_cert(
 
     if sans:
         builder = builder.add_extension(
-            SubjectAlternativeName([DNSName(dns) for dns in sans]),
-            critical=False
+            SubjectAlternativeName([DNSName(dns) for dns in sans]), critical=False
         )
 
     cert = builder.sign(private_key, hashes.SHA256())
     cert_pem = cert.public_bytes(Encoding.PEM)
     key_pem = private_key.private_bytes(
-        Encoding.PEM,
-        PrivateFormat.TraditionalOpenSSL,
-        NoEncryption()
+        Encoding.PEM, PrivateFormat.TraditionalOpenSSL, NoEncryption()
     )
     return cert_pem, key_pem
 
@@ -232,6 +233,7 @@ def generate_self_signed_cert(
 # =============================================================================
 # 3. VAULT INTEGRAÇÃO (HTTPS + fallback)
 # =============================================================================
+
 
 class VaultClient:
     def __init__(self):
@@ -249,10 +251,7 @@ class VaultClient:
                 logger.warning("hvac não instalado. Vault indisponível.")
                 return
             self._client = hvac.Client(
-                url=self.url,
-                token=self.token,
-                verify=os.getenv("VAULT_CACERT", True),
-                timeout=5
+                url=self.url, token=self.token, verify=os.getenv("VAULT_CACERT", True), timeout=5
             )
             if self._client.is_authenticated():
                 self._available = True
@@ -306,11 +305,13 @@ def check_ct_logs(domain: str, limit: int = 10) -> dict[str, Any]:
             return {"status": "success", "logs": [], "count": 0}
         logs = []
         for entry in data[:limit]:
-            logs.append({
-                "issuer": entry.get("issuer_name", ""),
-                "not_before": entry.get("not_before", ""),
-                "common_name": entry.get("name_value", ""),
-            })
+            logs.append(
+                {
+                    "issuer": entry.get("issuer_name", ""),
+                    "not_before": entry.get("not_before", ""),
+                    "common_name": entry.get("name_value", ""),
+                }
+            )
         return {"status": "success", "logs": logs, "count": len(logs)}
     except requests.exceptions.RequestException as e:
         logger.error(f"crt.sh error: {e}")
@@ -326,6 +327,7 @@ def check_ct_logs(domain: str, limit: int = 10) -> dict[str, Any]:
 # =============================================================================
 # 6. ORQUESTRADOR PRINCIPAL
 # =============================================================================
+
 
 @dataclass
 class GatewayStatus:
@@ -398,8 +400,10 @@ class CertificateGateway:
 # 7. CLI / ENTRYPOINT
 # =============================================================================
 
+
 def main():
     import argparse
+
     parser = argparse.ArgumentParser(description="Substrato 212 — Certificate Gateway")
     parser.add_argument("--status", action="store_true", help="Exibe status do gateway")
     parser.add_argument("--issue-jwt", nargs=2, metavar=("SUBJECT", "SCOPE"), help="Emite JWT")

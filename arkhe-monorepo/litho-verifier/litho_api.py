@@ -16,18 +16,17 @@ import logging
 import os
 import tempfile
 from pathlib import Path
-from typing import Optional
-from fastapi import FastAPI, File, UploadFile, Form, HTTPException
+
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
-from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
 
 # Importar do litho_verifier (deve estar no mesmo diretório)
 from litho_verifier_v310 import (
-    run, to_markdown, load_equipment_db, DEFAULT_EQUIPMENT_DB,
-    EquipmentProfile, cross_validate_parameters, extract_all_parameters,
-    identify_equipment, format_value_si
+    DEFAULT_EQUIPMENT_DB,
+    run,
+    to_markdown,
 )
+from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
 
@@ -66,10 +65,11 @@ async def _save_upload_to_temp(upload: UploadFile, max_bytes: int, suffix: str) 
             tmp_path.unlink(missing_ok=True)
         raise
 
+
 app = FastAPI(
     title="Litho Verifier API",
     description="Validação automática de especificações de litografia 3D",
-    version="3.1.0"
+    version="3.1.0",
 )
 
 
@@ -122,18 +122,24 @@ async def validate(request: ValidateRequest):
             if len(tol_json.encode("utf-8")) > MAX_JSON_BYTES:
                 raise HTTPException(status_code=413, detail="Payload too large")
 
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".txt", delete=False, encoding="utf-8") as f:
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".txt", delete=False, encoding="utf-8"
+        ) as f:
             tmp_path = Path(f.name)
             f.write(request.text)
 
         # Se equipment_db customizado fornecido, salvar temporariamente
         if equip_json is not None:
-            with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False, encoding="utf-8") as f:
+            with tempfile.NamedTemporaryFile(
+                mode="w", suffix=".json", delete=False, encoding="utf-8"
+            ) as f:
                 equip_file = Path(f.name)
                 f.write(equip_json)
 
         if tol_json is not None:
-            with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False, encoding="utf-8") as f:
+            with tempfile.NamedTemporaryFile(
+                mode="w", suffix=".json", delete=False, encoding="utf-8"
+            ) as f:
                 tol_file = Path(f.name)
                 f.write(tol_json)
 
@@ -203,7 +209,7 @@ async def list_equipment():
                 "manufacturer": data.get("manufacturer", ""),
                 "technology": data.get("technology", ""),
                 "parameters": list(data.get("parameters", {}).keys()),
-                "metadata": data.get("metadata", {})
+                "metadata": data.get("metadata", {}),
             }
             for name, data in DEFAULT_EQUIPMENT_DB.items()
         ]
@@ -213,6 +219,7 @@ async def list_equipment():
 # ============================================================
 # INTERFACE HTML EMBUTIDA
 # ============================================================
+
 
 def _csp_sha256(content: str) -> str:
     digest = hashlib.sha256(content.encode("utf-8")).digest()
@@ -546,4 +553,5 @@ scan_speed: 6.25 m/s"></textarea>
 
 if __name__ == "__main__":
     import uvicorn
+
     uvicorn.run(app, host="0.0.0.0", port=8000)

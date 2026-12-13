@@ -35,10 +35,11 @@ logger = logging.getLogger("substrate.metasurface_modulator")
 @dataclass
 class MetasurfaceConfig:
     """Configuração da metasuperfície."""
-    modulation_depth: float = 0.28   # 28%
-    speed_ps: float = 25.0           # 25 ps
-    bandwidth_nm: float = 14.0       # 14 nm
-    polarization: str = 'y'
+
+    modulation_depth: float = 0.28  # 28%
+    speed_ps: float = 25.0  # 25 ps
+    bandwidth_nm: float = 14.0  # 14 nm
+    polarization: str = "y"
     kink_nonlinearity: float = 0.05  # coeficiente cúbico do perfil kink
 
 
@@ -61,9 +62,12 @@ class SiliconMetasurface:
     def speed_ps(self) -> float:
         return self.config.speed_ps
 
-    def modulate(self, spinor: PauliSpinor,
-                  modulation: Optional[float] = None,
-                  phase_shift: Optional[float] = None) -> PauliSpinor:
+    def modulate(
+        self,
+        spinor: PauliSpinor,
+        modulation: Optional[float] = None,
+        phase_shift: Optional[float] = None,
+    ) -> PauliSpinor:
         """
         Modula a coerência usando a metasuperfície.
 

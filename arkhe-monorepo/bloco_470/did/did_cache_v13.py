@@ -160,12 +160,14 @@ class DIDResolverWithCache:
         return {
             "@context": "https://www.w3.org/ns/did/v1",
             "id": did,
-            "verification_method": [{
-                "id": f"{did}#key-1",
-                "type": "Ed25519VerificationKey2020",
-                "controller": did,
-                "publicKeyMultibase": public_key,
-            }],
+            "verification_method": [
+                {
+                    "id": f"{did}#key-1",
+                    "type": "Ed25519VerificationKey2020",
+                    "controller": did,
+                    "publicKeyMultibase": public_key,
+                }
+            ],
             "authentication": [f"{did}#key-1"],
             "assertionMethod": [f"{did}#key-1"],
         }

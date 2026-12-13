@@ -106,7 +106,8 @@ class EVMSimulatorWithFallback:
                 with open(os.path.join(tmp, f"{name}.json"), "w", encoding="utf-8") as fh:
                     json.dump(data, fh)
             cmd = [
-                self.evm_path, "t8n",
+                self.evm_path,
+                "t8n",
                 f"--input.alloc={os.path.join(tmp, 'alloc.json')}",
                 f"--input.txs={os.path.join(tmp, 'txs.json')}",
                 f"--input.env={os.path.join(tmp, 'env.json')}",
@@ -177,7 +178,9 @@ if __name__ == "__main__":
     else:
         print(f"[EVM] revert detectado -> {r2['error']}")
 
-    r3 = sim2.simulate_by_hash("0xdeadbeef")  # fetcher retorna fake_tx sempre; teste forma do payload
+    r3 = sim2.simulate_by_hash(
+        "0xdeadbeef"
+    )  # fetcher retorna fake_tx sempre; teste forma do payload
     if r3.get("status") not in ("0x0", "0x1"):
         fail += 1
     else:

@@ -2,7 +2,6 @@
 
 import hmac
 import os
-from typing import Optional
 
 DEFAULT_MAX_BODY_BYTES = 1024 * 1024  # 1 MiB
 

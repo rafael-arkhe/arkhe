@@ -3,11 +3,11 @@
 Gera baseline de hashes dos arquivos críticos, verifica em loop contínuo
 e grava alertas em log append-only. Sem dependências externas.
 """
+
 from __future__ import annotations
 
 import hashlib
 import json
-import os
 import threading
 import time
 from dataclasses import dataclass, field
@@ -96,8 +96,7 @@ def run_cli() -> None:
     parser.add_argument("--build-baseline", action="store_true")
     parser.add_argument("--check", action="store_true")
     parser.add_argument(
-        "--state-dir", default=".", help="onde gravar baseline (" +
-        str(_P("file_hashes.json")) + ")"
+        "--state-dir", default=".", help="onde gravar baseline (" + str(_P("file_hashes.json")) + ")"
     )
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="[sophia_integrity] %(message)s")
@@ -123,5 +122,6 @@ def run_cli() -> None:
         mon.build_baseline()
         mon.run_continuous()
         import time
+
         while True:
             time.sleep(1)

@@ -7,14 +7,15 @@ Core TUT bound computation with bootstrap confidence intervals.
 v2.1: Unchanged from v2.0 - physics is correct.
 """
 
-import numpy as np
 from dataclasses import dataclass
-from typing import Optional
+
+import numpy as np
 
 
 @dataclass
 class TUTResult:
     """Container for TUT computation results."""
+
     eps_sq_tut: float
     eps_sq_observed: float
     avg_sigma: float
@@ -78,7 +79,7 @@ class TUTBound:
         if abs(mean_q) < 1e-12:
             eps_sq_observed = np.inf
         else:
-            eps_sq_observed = mean_q ** 2 / var_q if var_q > 0 else np.inf
+            eps_sq_observed = mean_q**2 / var_q if var_q > 0 else np.inf
 
         # Bootstrap for uncertainty quantification
         bounds = []

@@ -120,6 +120,38 @@ export interface TrustRootSelectorProps {
 
 type InlineMode = 'none' | 'save-import' | 'save-manual' | 'create-new' | 'rename';
 
+const trustRootValidationCache = new WeakMap<VerifyApi, Map<string, TrustRootValidation>>();
+
+export function getCachedTrustRootValidation(
+  api: VerifyApi,
+  trustRootJson: string,
+): TrustRootValidation | undefined {
+  return trustRootValidationCache.get(api)?.get(trustRootJson);
+}
+
+export function setCachedTrustRootValidation(
+  api: VerifyApi,
+  trustRootJson: string,
+  validation: TrustRootValidation,
+): void {
+  let apiCache = trustRootValidationCache.get(api);
+  if (!apiCache) {
+    apiCache = new Map<string, TrustRootValidation>();
+    trustRootValidationCache.set(api, apiCache);
+  }
+  apiCache.set(trustRootJson, validation);
+}
+
+export function isAbortLikeError(error: unknown): boolean {
+  return (
+    (error instanceof Error && error.name === 'AbortError') ||
+    (typeof error === 'object' &&
+      error !== null &&
+      'code' in error &&
+      (error as { code?: unknown }).code === 'worker-aborted')
+  );
+}
+
 function parseFallbackKeyFingerprints(json: string): string[] {
   try {
     const parsed: unknown = JSON.parse(json);
@@ -267,11 +299,10 @@ export function TrustRootSelector({
     [controlledExpanded, onExpandedChange],
   );
 
-  // Automatic WASM validation when `verifyApi` is provided and `validation` prop is omitted.
-  // Reuses cached results per VerifyApi instance and debounces live edits by 250 ms with AbortController.
+  // Automatic WASM validation when `verifyApi` is provided and `validation` prop is omitted
+  // (cached per VerifyApi instance + debounced 250 ms with AbortController cleanup).
   const [autoValidation, setAutoValidation] = useState<TrustRootValidation | null>(null);
   const [autoValidating, setAutoValidating] = useState(false);
-  const validationSeqRef = useRef(0);
 
   useEffect(() => {
     if (propValidation !== undefined) return;

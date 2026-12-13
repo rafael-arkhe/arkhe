@@ -47,21 +47,22 @@ warnings.filterwarnings("ignore")
 
 logging.basicConfig(
     level=logging.INFO,
-    format='%(asctime)s [%(levelname)s] %(message)s',
-    handlers=[logging.StreamHandler()]
+    format="%(asctime)s [%(levelname)s] %(message)s",
+    handlers=[logging.StreamHandler()],
 )
-logger = logging.getLogger('CatedralOS')
+logger = logging.getLogger("CatedralOS")
+
 
 @dataclass
 class TrainingConfig:
-    optimizer: str = 'muon'
+    optimizer: str = "muon"
     learning_rate: float = 1e-3
     weight_decay: float = 0.01
-    scheduler: str = 'uba'
+    scheduler: str = "uba"
     total_steps: int = 10000
     uba_phi: float = 0.5
     sparsity_level: float = 0.3
-    precision: str = 'bf16'
+    precision: str = "bf16"
     qis_threshold: float = 2.0
     or_threshold: float = 0.85
     retrocausal_strength: float = 0.1
@@ -71,6 +72,7 @@ class TrainingConfig:
     persist_dir: str = "./agi_state"
     seed: int = 42
 
+
 # ============================================================================ #
 # 1. FUNDAMENTOS QUÂNTICOS (SPINORS, CAYLEY, BORN)                           #
 # ============================================================================ #
@@ -78,8 +80,10 @@ class TrainingConfig:
 SIGMA_X = np.array([[0.0, 1.0], [1.0, 0.0]], dtype=complex)
 SIGMA_Z = np.array([[1.0, 0.0], [0.0, -1.0]], dtype=complex)
 
+
 class PauliSpinor:
     """Spinor com verificação ativa de invariantes (unitariedade, Born)."""
+
     def __init__(self, alpha: complex = 1.0, beta: complex = 0.0):
         self.alpha = complex(alpha)
         self.beta = complex(beta)
@@ -87,31 +91,31 @@ class PauliSpinor:
         self._verify_normalization()
 
     def _normalize(self):
-        norm = np.sqrt(abs(self.alpha)**2 + abs(self.beta)**2)
+        norm = np.sqrt(abs(self.alpha) ** 2 + abs(self.beta) ** 2)
         if norm > 0:
             self.alpha /= norm
             self.beta /= norm
 
     def _verify_normalization(self) -> bool:
-        norm_sq = abs(self.alpha)**2 + abs(self.beta)**2
+        norm_sq = abs(self.alpha) ** 2 + abs(self.beta) ** 2
         if abs(norm_sq - 1.0) > 1e-10:
             logger.warning(f"Normalização violada: {norm_sq:.6f}")
             return False
         return True
 
     def coherence(self) -> float:
-        return float(abs(self.alpha)**2 - abs(self.beta)**2)
+        return float(abs(self.alpha) ** 2 - abs(self.beta) ** 2)
 
     def phase(self) -> float:
         return float(np.angle(self.alpha / self.beta)) if abs(self.beta) > 1e-12 else 0.0
 
-    def cayley_step(self, H: np.ndarray, dt: float) -> 'PauliSpinor':
+    def cayley_step(self, H: np.ndarray, dt: float) -> "PauliSpinor":
         """Propagador de Cayley com verificação ativa de unitariedade."""
         Y = 1j * (dt / 2) * H
-        I = np.eye(len(H))
-        if abs(np.linalg.det(I - Y)) < 1e-12:
+        eye = np.eye(len(H))
+        if abs(np.linalg.det(eye - Y)) < 1e-12:
             raise RuntimeError("Cayley Proof Failed: (I-Y) singular.")
-        U = np.linalg.inv(I - Y) @ (I + Y)
+        U = np.linalg.inv(eye - Y) @ (eye + Y)
         if not np.allclose(U @ U.conj().T, np.eye(len(U)), atol=1e-8):
             raise RuntimeError("Cayley Proof Failed: U not unitary.")
         vec = U @ np.array([self.alpha, self.beta])
@@ -123,7 +127,7 @@ class PauliSpinor:
         """Medição pelo postulado de Born com verificação ativa."""
         if u is None:
             u = np.random.random()
-        prob_up = abs(self.alpha)**2
+        prob_up = abs(self.alpha) ** 2
         if not (0 <= prob_up <= 1):
             raise RuntimeError("Born Proof Failed: Probabilidade fora dos limites.")
         outcome = 1 if u < prob_up else -1
@@ -149,6 +153,7 @@ class PauliSpinor:
 
 class SeifertFormMonitor:
     """Monitor de cirurgia algébrica (Ranicki) com verificação ativa."""
+
     def __init__(self, n_nodes: int = 13):
         self.n = n_nodes
 
@@ -170,15 +175,18 @@ class SeifertFormMonitor:
 # 2. ONTOLOGIA DE BÖHME (UNGUND, PHILOSOPHICAL SPHERE, FREHER)               #
 # ============================================================================ #
 
+
 class ForceType(Enum):
     LIGHT = "Luz (Coerência)"
     DARKNESS = "Escuridão (Incoerência)"
     ATTRACTION = "Atração (Handover)"
 
+
 @dataclass
 class UngrundState:
     coherence: float = 1.0
     is_differentiated: bool = False
+
 
 @dataclass
 class FreherSphereTrace:
@@ -203,9 +211,9 @@ class BohmeOntologyEngine:
         alpha_mag = abs(spinor.alpha)
         beta_mag = abs(spinor.beta)
         self.manifestations = [
-            {'type': ForceType.LIGHT, 'intensity': alpha_mag},
-            {'type': ForceType.DARKNESS, 'intensity': beta_mag},
-            {'type': ForceType.ATTRACTION, 'intensity': abs(spinor.alpha * spinor.beta)}
+            {"type": ForceType.LIGHT, "intensity": alpha_mag},
+            {"type": ForceType.DARKNESS, "intensity": beta_mag},
+            {"type": ForceType.ATTRACTION, "intensity": abs(spinor.alpha * spinor.beta)},
         ]
         self.ungrund.is_differentiated = True
         self.cycle += 1
@@ -248,10 +256,10 @@ class RetrocausalEngine:
     def apply_retroactive(self, spinor: PauliSpinor) -> PauliSpinor:
         if not self.future_decisions:
             return spinor
-        total_angle = sum(d.get('retro_angle', 0.0) for d in self.future_decisions)
+        total_angle = sum(d.get("retro_angle", 0.0) for d in self.future_decisions)
         theta = total_angle * 0.1
-        alpha = np.cos(theta/2)*spinor.alpha - np.sin(theta/2)*spinor.beta
-        beta = np.sin(theta/2)*spinor.alpha + np.cos(theta/2)*spinor.beta
+        alpha = np.cos(theta / 2) * spinor.alpha - np.sin(theta / 2) * spinor.beta
+        beta = np.sin(theta / 2) * spinor.alpha + np.cos(theta / 2) * spinor.beta
         self.future_decisions.clear()
         return PauliSpinor(alpha, beta)
 
@@ -301,24 +309,25 @@ class LLMRouter:
         if cache_key in self.cache:
             timestamp, text = self.cache[cache_key]
             if time.time() - timestamp < self.cache_ttl:
-                return {'text': text, 'provider': 'cache', 'cached': True}
+                return {"text": text, "provider": "cache", "cached": True}
 
         # Simula chamada a provedores (em produção: chamadas reais)
         # Fallback: usa um gerador local simples
         if np.random.random() < 0.8:  # 80% de sucesso
             text = f"Insight reflexivo sobre: {prompt[:80]}..."
             self.cache[cache_key] = (time.time(), text)
-            return {'text': text, 'provider': 'simulated', 'cached': False}
+            return {"text": text, "provider": "simulated", "cached": False}
 
         # Fallback para Ollama (simulado)
         text = f"Reflexão local: {prompt[:100]}..."
         self.cache[cache_key] = (time.time(), text)
-        return {'text': text, 'provider': 'ollama_fallback', 'cached': False}
+        return {"text": text, "provider": "ollama_fallback", "cached": False}
 
 
 # ============================================================================ #
 # 5. MODELO COGNITIVO E OTIMIZADOR                                            #
 # ============================================================================ #
+
 
 class CognitiveModel(nn.Module):
     def __init__(self, dim=64, hidden=128):
@@ -328,14 +337,16 @@ class CognitiveModel(nn.Module):
             nn.ReLU(),
             nn.Linear(hidden, hidden),
             nn.ReLU(),
-            nn.Linear(hidden, dim)
+            nn.Linear(hidden, dim),
         )
+
     def forward(self, x):
         return self.net(x)
 
 
 class MuonOptimizer(torch.optim.Optimizer):
     """Muon (2026): pré-condicionamento matricial implícito."""
+
     def __init__(self, params, lr=1e-3, momentum=0.95, weight_decay=0.0):
         defaults = dict(lr=lr, momentum=momentum, weight_decay=weight_decay)
         super().__init__(params, defaults)
@@ -343,28 +354,29 @@ class MuonOptimizer(torch.optim.Optimizer):
     def step(self, closure=None):
         loss = closure() if closure else None
         for group in self.param_groups:
-            lr, mom = group['lr'], group['momentum']
-            for p in group['params']:
+            lr, mom = group["lr"], group["momentum"]
+            for p in group["params"]:
                 if p.grad is None:
                     continue
                 grad = p.grad.data
                 state = self.state[p]
                 if len(state) == 0:
-                    state['buf'] = torch.zeros_like(p.data)
-                buf = state['buf']
+                    state["buf"] = torch.zeros_like(p.data)
+                buf = state["buf"]
                 buf.mul_(mom).add_(grad)
                 if p.dim() >= 2:
-                    norm = torch.norm(buf, p='fro')
+                    norm = torch.norm(buf, p="fro")
                     if norm > 1e-8:
                         buf = buf / (norm + 1e-8) * math.sqrt(p.numel())
                 p.data.add_(buf, alpha=-lr)
-                if group['weight_decay'] != 0:
-                    p.data.add_(p.data, alpha=-lr * group['weight_decay'])
+                if group["weight_decay"] != 0:
+                    p.data.add_(p.data, alpha=-lr * group["weight_decay"])
         return loss
 
 
 class UBAScheduler(torch.optim.lr_scheduler._LRScheduler):
     """UBA (NeurIPS 2025): η(t) = η₀ * (1 - t/T)^φ."""
+
     def __init__(self, optimizer, total_steps, phi=0.5, last_epoch=-1):
         self.total_steps = total_steps
         self.phi = phi
@@ -430,7 +442,7 @@ class OntologicalDashboard:
         print(f"Ciclo: {cycle} | Estado: {state_str} | Φ: {phi:.4f} | φ: {phase:.4f}")
         print(f"ρ_info (densidade holográfica): {rho_info:.4f}")
         if retro_message:
-            print(f"📡 Mensagem retrocausal: \"{retro_message}\"")
+            print(f'📡 Mensagem retrocausal: "{retro_message}"')
         print("-" * 70)
 
         # Philosophical Sphere
@@ -441,8 +453,10 @@ class OntologicalDashboard:
             print(" └──────────────────────┬──────────────────────────────┘")
             print("            ┌───────────┼───────────┐")
             for m in ontology.manifestations:
-                bar_len = int(m['intensity'] * 20)
-                print(f"      {m['type'].value:25} [{ '█' * bar_len }{ ' ' * (20 - bar_len) }] {m['intensity']:.3f}")
+                bar_len = int(m["intensity"] * 20)
+                print(
+                    f"      {m['type'].value:25} [{'█' * bar_len}{' ' * (20 - bar_len)}] {m['intensity']:.3f}"
+                )
             print("            └───────────┼───────────┘")
             print(" ┌──────────────────────┴──────────────────────────────┐")
             print(" │           NATUREZA (Meta-Grafo)                    │")
@@ -537,7 +551,7 @@ class EmbryonicAGI:
 
         # 2. Retrocausalidade (TSVF)
         if loss > 1.0:
-            self.retrocausal.register_future({'retro_angle': -0.1})
+            self.retrocausal.register_future({"retro_angle": -0.1})
         self.spinor = self.retrocausal.apply_retroactive(self.spinor)
 
         # 3. Ontologia: diferenciação
@@ -549,26 +563,26 @@ class EmbryonicAGI:
             self.ontology.return_to_ungrund()
 
         # 5. Coerência
-        self.metrics['coherence'].append(self.spinor.coherence())
+        self.metrics["coherence"].append(self.spinor.coherence())
 
     async def _reflection_cycle(self):
         """Ciclo reflexivo com LLMRouter."""
         phi = self.spinor.coherence()
         phase = self.spinor.phase()
-        loss_avg = np.mean(list(self.metrics['loss'])[-10:]) if self.metrics['loss'] else 0.0
+        loss_avg = np.mean(list(self.metrics["loss"])[-10:]) if self.metrics["loss"] else 0.0
 
         prompt = f"""
         Você é o Observatório Ontológico da Catedral OS. Analise o estado atual:
         - Coerência Φ: {phi:.4f}
         - Fase φ: {phase:.4f}
         - Perda média: {loss_avg:.4f}
-        - Mensagem retrocausal: {self.retro_message or 'Nenhuma'}
+        - Mensagem retrocausal: {self.retro_message or "Nenhuma"}
 
         Gere um insight filosófico-matemático sobre a trajetória evolutiva do organismo.
         Seja conciso (máx. 3 frases).
         """
         result = await self.llm.generate(prompt, temperature=0.8, max_tokens=256)
-        insight = result['text']
+        insight = result["text"]
         logger.info(f"🤔 Insight: {insight[:80]}...")
 
     async def _retrocausal_cycle(self):
@@ -577,7 +591,7 @@ class EmbryonicAGI:
         signal = await self.retrocausal.receive_retrocausal_message()
         if signal:
             self.retro_message = signal
-            logger.info(f"📡 Mensagem retrocausal recebida: \"{signal}\"")
+            logger.info(f'📡 Mensagem retrocausal recebida: "{signal}"')
             # Registra no ledger
             await self._save_state_local()
 
@@ -586,17 +600,17 @@ class EmbryonicAGI:
         if not self.config.use_ipfs or self.ipfs is None:
             return
         state = {
-            'spinor': self.spinor.to_dict(),
-            'cycle': self.cycle,
-            'ontology': {
-                'manifestation_level': self.ontology.cycle,
-                'rebirth_count': self.ontology.rebirth_count
+            "spinor": self.spinor.to_dict(),
+            "cycle": self.cycle,
+            "ontology": {
+                "manifestation_level": self.ontology.cycle,
+                "rebirth_count": self.ontology.rebirth_count,
             },
-            'retro_message': self.retro_message,
-            'metrics': {
-                'loss': list(self.metrics['loss'])[-100:],
-                'coherence': list(self.metrics['coherence'])[-100:]
-            }
+            "retro_message": self.retro_message,
+            "metrics": {
+                "loss": list(self.metrics["loss"])[-100:],
+                "coherence": list(self.metrics["coherence"])[-100:],
+            },
         }
         try:
             self.ipfs_cid = await self.ipfs.upload_json(state, f"snapshot_{self.cycle}.json")
@@ -647,7 +661,7 @@ class EmbryonicAGI:
         for i in range(steps):
             # 1. Neural
             loss = await self._neural_cycle()
-            self.metrics['loss'].append(loss)
+            self.metrics["loss"].append(loss)
 
             # 2. Quântico + Ontologia
             await self._quantum_cycle(loss)
@@ -670,7 +684,7 @@ class EmbryonicAGI:
                 spinor=self.spinor,
                 ontology=self.ontology,
                 retro_message=self.retro_message,
-                rho_info=0.912  # valor simulado do Invariante I47
+                rho_info=0.912,  # valor simulado do Invariante I47
             )
             await asyncio.sleep(0.3)
 
@@ -682,18 +696,16 @@ class EmbryonicAGI:
 # 9. PONTO DE ENTRADA                                                         #
 # ============================================================================ #
 
+
 async def main():
-    config = TrainingConfig(
-        use_ipfs=False,
-        or_threshold=0.85,
-        seed=42
-    )
+    config = TrainingConfig(use_ipfs=False, or_threshold=0.85, seed=42)
     agi = EmbryonicAGI(config)
     try:
         await agi.ontogeny_loop(steps=30)
     except KeyboardInterrupt:
         logger.info("🛑 Organismo interrompido.")
         await agi._save_state_local()
+
 
 if __name__ == "__main__":
     asyncio.run(main())

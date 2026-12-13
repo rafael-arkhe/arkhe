@@ -2,7 +2,6 @@
 
 import numpy as np
 import pytest
-
 from arkhe_rf import QISKIT_OK
 
 if not QISKIT_OK:

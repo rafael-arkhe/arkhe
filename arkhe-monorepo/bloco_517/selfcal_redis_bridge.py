@@ -13,7 +13,6 @@ VETAGEM:
 
 from __future__ import annotations
 
-
 PHI_TARGET = 0.618  # Auric gap (Gap-1 familia: 0.577350..0.999900)
 KLR_DEFAULT = 0.5
 LR_MAX = 1.0
@@ -83,7 +82,9 @@ if __name__ == "__main__":
         fail += 1
         print(f"[SEL] FAIL: monotonia da LR ({lr_low=:.4f} {lr_mid=:.4f} {lr_high=:.4f})")
     else:
-        print(f"[SEL] monotonia OK  lr(0.3)={lr_low:.4f} < lr(0.618)={lr_mid:.4f} < lr(0.9)={lr_high:.4f}")
+        print(
+            f"[SEL] monotonia OK  lr(0.3)={lr_low:.4f} < lr(0.618)={lr_mid:.4f} < lr(0.9)={lr_high:.4f}"
+        )
     if not (LR_MIN <= lr_low <= LR_MAX and lr_high <= LR_MAX):
         fail += 1
         print("[SEL] FAIL: clamp LR")
@@ -97,7 +98,9 @@ if __name__ == "__main__":
         fail += 1
         print(f"[SEL] FAIL: estado (real: {st})")
     else:
-        print(f"[SEL] ponte estado OK (backend={b2.backend}, step={st['step']}, lr={float(st['lr']):.4f})")
+        print(
+            f"[SEL] ponte estado OK (backend={b2.backend}, step={st['step']}, lr={float(st['lr']):.4f})"
+        )
 
     print(f"[SEL] {'ALL CHECKS PASS' if fail == 0 else 'CHECKS FAILED'}")
     sys.exit(1 if fail else 0)

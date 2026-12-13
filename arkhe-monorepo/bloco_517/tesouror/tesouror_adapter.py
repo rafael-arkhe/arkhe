@@ -35,7 +35,9 @@ class TesourorAdapter:
         if self.is_available():
             out = subprocess.run(
                 [self.rscript, "-e", "cat(1)", "--args", str(liquidity), str(delta)],
-                capture_output=True, text=True, timeout=10,
+                capture_output=True,
+                text=True,
+                timeout=10,
             )
             if out.returncode == 0:
                 try:

@@ -11,14 +11,13 @@ Nota de auditoria:
 
 from __future__ import annotations
 
-import binascii
 import struct
 import threading
 import time
-from typing import Optional
 
 try:
     import serial  # type: ignore
+
     _HAS_SERIAL = True
 except Exception:  # pragma: no cover - ambiente sem pyserial
     serial = None  # type: ignore
@@ -56,14 +55,14 @@ def unframe(data: bytes) -> bytes | None:
         i += 1
     if i >= len(data) - 1:
         return None
-    length = struct.unpack(">H", data[i + 1:i + 3])[0]
+    length = struct.unpack(">H", data[i + 1 : i + 3])[0]
     payload_start = i + 3
     payload_end = payload_start + length
     crc_pos = payload_end
     if crc_pos + 2 >= len(data) or data[crc_pos + 2] != EOF:
         return None
     payload = data[payload_start:payload_end]
-    crc_recv = struct.unpack(">H", data[crc_pos:crc_pos + 2])[0]
+    crc_recv = struct.unpack(">H", data[crc_pos : crc_pos + 2])[0]
     if crc_recv != crc16_xmodem(payload):
         return None
     return payload
@@ -86,8 +85,9 @@ def simulate_z1t_response(cmd: bytes) -> bytes:
 class Z1TBridge:
     """Bridge UART/USB para Z1T com reconexao (G8) e fallback (G11)."""
 
-    def __init__(self, port: str = "COM3", baud: int = 115200,
-                 max_retries: int = 3, backoff_s: float = 0.5):
+    def __init__(
+        self, port: str = "COM3", baud: int = 115200, max_retries: int = 3, backoff_s: float = 0.5
+    ):
         self.port = port
         self.baud = baud
         self.max_retries = max_retries
@@ -127,7 +127,7 @@ class Z1TBridge:
                     serial_port.close()
                 except Exception:
                     pass
-                time.sleep(self.backoff_s * (2 ** attempt))
+                time.sleep(self.backoff_s * (2**attempt))
             self._simulating = True
             return True  # fallback honesto
 
@@ -183,5 +183,5 @@ class Z1TBridge:
         """Extrai a coerencia de inferencia do payload Z1T (f32 final)."""
         if len(payload) < 4:
             return 0.0
-        phi, = struct.unpack_from("<f", payload, len(payload) - 4)
+        (phi,) = struct.unpack_from("<f", payload, len(payload) - 4)
         return max(0.0, min(1.0, phi))

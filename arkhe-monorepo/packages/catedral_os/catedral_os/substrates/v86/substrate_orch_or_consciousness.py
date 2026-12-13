@@ -23,7 +23,7 @@ Selo: CATEDRAL-OS-v86.0-SUBSTRATE-ORCH-OR
 
 import logging
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -67,8 +67,7 @@ class ConsciousnessEngine:
         self.superposition_states = list(states)
         return self.superposition_states
 
-    def compute_gravity_discount(self, spinor: PauliSpinor,
-                                  energy_gap: float = 1.0) -> float:
+    def compute_gravity_discount(self, spinor: PauliSpinor, energy_gap: float = 1.0) -> float:
         """
         Desconto gravitacional simplificado de Penrose.
         E_G proporcional à curvatura espaço-tempo × energia.
@@ -81,8 +80,9 @@ class ConsciousnessEngine:
         curvature = 0.1 + 0.9 * coherence
         return float(curvature * energy_gap)
 
-    def objective_reduction(self, selection_criterion: str = 'max_coherence',
-                             energy_gap: float = 1.0) -> PauliSpinor:
+    def objective_reduction(
+        self, selection_criterion: str = "max_coherence", energy_gap: float = 1.0
+    ) -> PauliSpinor:
         """
         Redução Objetiva (OR): colapsa a superposição em um único estado.
 
@@ -98,26 +98,21 @@ class ConsciousnessEngine:
 
         self.cycle_id += 1
 
-        if selection_criterion == 'max_coherence':
-            selected = max(self.superposition_states,
-                           key=lambda s: abs(s.coherence()))
-        elif selection_criterion == 'max_fidelity':
+        if selection_criterion == "max_coherence":
+            selected = max(self.superposition_states, key=lambda s: abs(s.coherence()))
+        elif selection_criterion == "max_fidelity":
             ref = self.superposition_states[0]
-            selected = max(self.superposition_states,
-                           key=lambda s: s.fidelity_with(ref))
-        elif selection_criterion == 'gravity_weighted':
-            weights = np.array([
-                self.compute_gravity_discount(s, energy_gap)
-                for s in self.superposition_states
-            ])
+            selected = max(self.superposition_states, key=lambda s: s.fidelity_with(ref))
+        elif selection_criterion == "gravity_weighted":
+            weights = np.array(
+                [self.compute_gravity_discount(s, energy_gap) for s in self.superposition_states]
+            )
             probs = np.exp(weights - np.max(weights))
             probs /= probs.sum()
             idx = np.random.choice(len(self.superposition_states), p=probs)
             selected = self.superposition_states[idx]
-        elif selection_criterion == 'random':
-            selected = self.superposition_states[
-                np.random.randint(len(self.superposition_states))
-            ]
+        elif selection_criterion == "random":
+            selected = self.superposition_states[np.random.randint(len(self.superposition_states))]
         else:
             selected = self.superposition_states[0]
 

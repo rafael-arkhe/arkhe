@@ -50,8 +50,9 @@ def s_measure(d: list[float], i: list[float], rho: float = 1.0) -> float:
     return max(0.0, min(1.0, c))
 
 
-def delta_s(rho: float, n: int, d: list[float], i: list[float],
-            d2: list[float], i2: list[float]) -> float:
+def delta_s(
+    rho: float, n: int, d: list[float], i: list[float], d2: list[float], i2: list[float]
+) -> float:
     """Variação de subjetividade entre dois estados."""
     return s_measure(d2, i2, rho) - s_measure(d, i, rho)
 
@@ -157,6 +158,7 @@ class SFTState(TypedDict, total=False):  # type: ignore[misc]
 
 # --- nós ---------------------------------------------------------------
 
+
 def plan_node(state: SFTState) -> dict[str, str]:
     task = state.get("task", "selo constitucional")
     return {
@@ -189,8 +191,12 @@ def execute_node(state: SFTState) -> dict[str, Any]:
     ledger: list[dict[str, Any]] = state.get("ledger", [])
     if not blocked:
         ledger = list(ledger) + [
-            {"cid": cid_of(state.get("task", "")), "kind": "execute",
-             "content": state.get("task", ""), "seq": len(ledger)}
+            {
+                "cid": cid_of(state.get("task", "")),
+                "kind": "execute",
+                "content": state.get("task", ""),
+                "seq": len(ledger),
+            }
         ]
     return {
         "smeasure": new_sm,
@@ -211,15 +217,18 @@ def validate_node(state: SFTState) -> dict[str, str]:
 def improve_node(state: SFTState) -> dict[str, Any]:
     ledger: list[dict[str, Any]] = state.get("ledger", [])
     ledger = list(ledger) + [
-        {"cid": cid_of(state.get("task", "") + " + melhoria"),
-         "kind": "improve",
-         "content": state.get("task", "") + " + melhoria",
-         "seq": len(ledger)}
+        {
+            "cid": cid_of(state.get("task", "") + " + melhoria"),
+            "kind": "improve",
+            "content": state.get("task", "") + " + melhoria",
+            "seq": len(ledger),
+        }
     ]
     return {"ledger": ledger}
 
 
 # --- construção do grafo ------------------------------------------------
+
 
 def build_graph():
     g = StateGraph(SFTState)
@@ -274,11 +283,14 @@ def run(task: str, smeasure: float = 0.5, gain: float = 0.1) -> dict[str, Any]:
 # §4  CLI: demonstra os três cenários
 # ---------------------------------------------------------------------------
 
+
 def _fmt(s: dict[str, Any]) -> None:
     print(f"  task       : {s.get('task')}")
     print(f"  agente     : {s.get('agent')}")
-    print(f"  S-Measure  : {s.get('prev_smeasure')} -> {s.get('smeasure'):.3f}  "
-          f"(ΔS = {s.get('delta_s'):+.3f})")
+    print(
+        f"  S-Measure  : {s.get('prev_smeasure')} -> {s.get('smeasure'):.3f}  "
+        f"(ΔS = {s.get('delta_s'):+.3f})"
+    )
     print(f"  bloqueada  : {s.get('blocked')}")
     print(f"  resultado  : {s.get('result')}")
     print(f"  ledger     : {s.get('ledger')}")
@@ -298,8 +310,7 @@ def main(argv: list[str] | None = None) -> int:
             gain = float(args[2]) if len(args) > 2 else 0.1
             scenarios = [(task, sm, gain)]
         except (IndexError, ValueError):
-            print("uso: python sft_orchestrator.py [task smeasure gain]",
-                  file=sys.stderr)
+            print("uso: python sft_orchestrator.py [task smeasure gain]", file=sys.stderr)
             return 2
 
     print(f"[arkhe-sft-orchestrator] backend langgraph = {LANGGRAPH}")
@@ -312,9 +323,11 @@ def main(argv: list[str] | None = None) -> int:
 
     mem = HolographicMemory()
     c1 = mem.put("30002", "nota buzz selada")
-    c2 = mem.put("30003", "segunda nota")
-    print(f"\n[memoria holografica] {mem.len()} entradas, "
-          f"no-overwrite preserva #{c1[:12]}...: {mem.get(c1) is not None}")
+    mem.put("30003", "segunda nota")
+    print(
+        f"\n[memoria holografica] {mem.len()} entradas, "
+        f"no-overwrite preserva #{c1[:12]}...: {mem.get(c1) is not None}"
+    )
     return 0
 
 

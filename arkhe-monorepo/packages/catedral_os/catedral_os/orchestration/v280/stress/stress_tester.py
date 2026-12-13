@@ -75,7 +75,8 @@ class StressTester:
                 "successes": successes,
                 "failures": failures,
                 "success_rate": successes / (successes + failures)
-                if (successes + failures) else 0.0,
+                if (successes + failures)
+                else 0.0,
             }
 
         with ThreadPoolExecutor(max_workers=self.num_workers) as executor:

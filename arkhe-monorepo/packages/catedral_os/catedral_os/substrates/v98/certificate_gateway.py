@@ -22,6 +22,7 @@ serviços externos não subidos (Vault, ACME de produção, CT logs ao vivo)
 relatam estado "indisponível" — nunca sucesso falso. As funções que NÃO
 precisam de rede (JWT, tiny_ca PKI local, validação) são testáveis offline.
 """
+
 from __future__ import annotations
 
 import logging
@@ -93,8 +94,8 @@ for _pkg in (
 
 
 # Configurações padrão da Catedral
-JWT_MIN_KEY_BYTES: int = 32          # RFC 7518 §3.2 / PyJWT InsecureKeyLengthWarning
-CERT_MAX_DAYS: int = 90              # política Let's Encrypt (validade máxima)
+JWT_MIN_KEY_BYTES: int = 32  # RFC 7518 §3.2 / PyJWT InsecureKeyLengthWarning
+CERT_MAX_DAYS: int = 90  # política Let's Encrypt (validade máxima)
 ACME_LETSENCRYPT: str = "https://acme-v02.api.letsencrypt.org/directory"
 VAULT_DEFAULT_URL: str = "http://localhost:8200"
 
@@ -148,6 +149,7 @@ def jwt_verify(token: str, secret: bytes) -> dict[str, Any]:
 def _ca_loader_for(ca_cert, ca_key):
     """Persiste a CA em PEM temporário e devolve um CAFileLoader do tiny_ca."""
     import tempfile  # noqa: PLC0415
+
     from cryptography.hazmat.primitives import serialization  # noqa: PLC0415
 
     tiny_ca = _mod("tiny_ca")
@@ -182,9 +184,7 @@ def pki_issue_self_signed(
     _require(_CAPS.get("tiny_ca", False), "tiny_ca")
     tiny_ca = _mod("tiny_ca")
     if days_valid > CERT_MAX_DAYS:
-        raise CertificateGatewayError(
-            f"validade {days_valid}d excede o máximo {CERT_MAX_DAYS}d"
-        )
+        raise CertificateGatewayError(f"validade {days_valid}d excede o máximo {CERT_MAX_DAYS}d")
 
     ca_cert, ca_key = tiny_ca.CertificateFactory.build_self_signed_ca(
         common_name=f"{common_name} CA",

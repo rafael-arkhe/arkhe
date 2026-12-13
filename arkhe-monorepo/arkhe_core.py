@@ -1,7 +1,9 @@
+from datetime import datetime, timedelta
+
 import numpy as np
 import pandas as pd
 import yfinance as yf
-from datetime import datetime, timedelta
+
 
 class ArkheCore:
     """Nucleo funcional do ARKHE TRADER (sem geometria)."""
@@ -20,17 +22,17 @@ class ArkheCore:
     def compute_signal(self, prices_dict):
         all_vols = []
         for s, prices in prices_dict.items():
-            rets = np.diff(np.log(prices))[-self.lookback:]
+            rets = np.diff(np.log(prices))[-self.lookback :]
             all_vols.append(np.std(rets))
 
         signals = {}
         for s, prices in prices_dict.items():
-            rets = np.diff(np.log(prices))[-self.lookback:]
+            rets = np.diff(np.log(prices))[-self.lookback :]
             vol = np.std(rets) + 1e-12
             rank = np.searchsorted(np.sort(all_vols), vol) / len(all_vols)
             r = np.clip(0.1 + 0.8 * rank, 0.01, 0.98)
-            slope, _ = np.polyfit(np.arange(self.lookback), prices[-self.lookback:], 1)
-            momentum = slope / np.mean(prices[-self.lookback:])
+            slope, _ = np.polyfit(np.arange(self.lookback), prices[-self.lookback :], 1)
+            momentum = slope / np.mean(prices[-self.lookback :])
             signals[s] = r * np.clip(momentum / vol, -1, 1)
         return signals
 
@@ -49,7 +51,7 @@ class ArkheCore:
         turnover = sum(abs(self.positions[s] - old_pos.get(s, 0)) for s in self.symbols)
         gross_pnl = sum(old_pos.get(s, 0) * returns.get(s, 0) for s in self.symbols)
         net_pnl = gross_pnl - turnover * cost
-        self.equity *= (1 + net_pnl)
+        self.equity *= 1 + net_pnl
         self.peak_equity = max(self.peak_equity, self.equity)
         self.history.append(self.equity)
         return (self.peak_equity - self.equity) / self.peak_equity > self.max_drawdown
@@ -67,17 +69,19 @@ def metrics(eq_series):
 
 
 if __name__ == "__main__":
-    symbols = ['AAPL', 'MSFT', 'GOOG', 'AMZN', 'TSLA']
+    symbols = ["AAPL", "MSFT", "GOOG", "AMZN", "TSLA"]
     end = datetime.now()
     start = end - timedelta(days=3 * 365)
     print("Baixando dados reais...")
-    data = yf.download(symbols, start=start, end=end, interval='1d', auto_adjust=False, progress=False)['Adj Close'].dropna()
+    data = yf.download(
+        symbols, start=start, end=end, interval="1d", auto_adjust=False, progress=False
+    )["Adj Close"].dropna()
     dates = data.index
 
     trader = ArkheCore(symbols)
     stopped = False
     for i in range(60, len(data) - 1):
-        prices = {s: data[s].iloc[:i + 1].values for s in symbols}
+        prices = {s: data[s].iloc[: i + 1].values for s in symbols}
         returns = {s: (data[s].iloc[i + 1] - data[s].iloc[i]) / data[s].iloc[i] for s in symbols}
         trader.step(prices)
         if trader.update_equity(returns):
@@ -85,31 +89,31 @@ if __name__ == "__main__":
             stopped = True
             break
 
-    eq_idx = dates[60:len(trader.history) + 60]
+    eq_idx = dates[60 : len(trader.history) + 60]
     eq = pd.Series(trader.history, index=eq_idx)
 
     bh = data.pct_change().mean(axis=1)
-    bh_eq = (1 + bh).cumprod().loc[eq_idx[0]:]
+    bh_eq = (1 + bh).cumprod().loc[eq_idx[0] :]
 
     ar, av, sh, dd = metrics(eq)
     bh_ar, bh_av, bh_sh, bh_dd = metrics(bh_eq)
 
-    print("\n" + "="*54)
+    print("\n" + "=" * 54)
     print("ARKHE CORE - DADOS REAIS (Yahoo Finance)")
-    print("="*54)
+    print("=" * 54)
     print(f"Periodo:          {dates[60].date()} a {dates[-1].date()}")
     print(f"Dias operados:    {len(trader.history)} | stop: {stopped}")
-    print(f"\nARKHE CORE:")
-    print(f"  Retorno Anual:  {ar*100:+.2f}%")
-    print(f"  Volatilidade:   {av*100:.2f}%")
+    print("\nARKHE CORE:")
+    print(f"  Retorno Anual:  {ar * 100:+.2f}%")
+    print(f"  Volatilidade:   {av * 100:.2f}%")
     print(f"  Sharpe Ratio:   {sh:.2f}")
-    print(f"  Max Drawdown:   {dd*100:.2f}%")
+    print(f"  Max Drawdown:   {dd * 100:.2f}%")
     print(f"  Equity Final:   {eq.iloc[-1]:.4f}")
-    print(f"\nBUY & HOLD (equal-weight):")
-    print(f"  Retorno Anual:  {bh_ar*100:+.2f}%")
-    print(f"  Volatilidade:   {bh_av*100:.2f}%")
+    print("\nBUY & HOLD (equal-weight):")
+    print(f"  Retorno Anual:  {bh_ar * 100:+.2f}%")
+    print(f"  Volatilidade:   {bh_av * 100:.2f}%")
     print(f"  Sharpe Ratio:   {bh_sh:.2f}")
-    print(f"  Max Drawdown:   {bh_dd*100:.2f}%")
+    print(f"  Max Drawdown:   {bh_dd * 100:.2f}%")
     print(f"  Equity Final:   {bh_eq.iloc[-1]:.4f}")
-    print(f"\nAlpha vs B&H:     {(ar - bh_ar)*100:+.2f}% anual")
-    print("="*54)
+    print(f"\nAlpha vs B&H:     {(ar - bh_ar) * 100:+.2f}% anual")
+    print("=" * 54)

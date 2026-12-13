@@ -119,16 +119,12 @@ class ConsolidationLeanValidator(BaseLeanValidator):
         # Ainda convergindo — não é violação, mas também não é claim.
         return InvariantStatus.PENDING
 
-    def check_i240(
-        self, warp: float, phi_star: float, tol: float = WARP_TOL
-    ) -> InvariantStatus:
+    def check_i240(self, warp: float, phi_star: float, tol: float = WARP_TOL) -> InvariantStatus:
         if abs(warp - phi_star) < tol:
             return InvariantStatus.VERIFIED
         return InvariantStatus.VIOLATED
 
-    def check_i241(
-        self, delta_reward: float, limit: float = REWARD_LIMIT
-    ) -> InvariantStatus:
+    def check_i241(self, delta_reward: float, limit: float = REWARD_LIMIT) -> InvariantStatus:
         if abs(delta_reward) <= limit:
             return InvariantStatus.VERIFIED
         return InvariantStatus.VIOLATED
@@ -204,9 +200,7 @@ class NHSELeanValidator(BaseLeanValidator):
             return InvariantStatus.VIOLATED
         return InvariantStatus.PENDING
 
-    def check_i320(
-        self, sigma: float, limit: float = CRAMER_RAO_LIMIT
-    ) -> InvariantStatus:
+    def check_i320(self, sigma: float, limit: float = CRAMER_RAO_LIMIT) -> InvariantStatus:
         if sigma < 0.0:
             return InvariantStatus.PENDING
         if sigma < limit:

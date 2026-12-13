@@ -11,6 +11,7 @@ Cobre apenas o que é verificável OFFLINE neste ambiente JAVA:
 Os recursos que exigem serviço ao vivo (Vault, ACME produção, CT streaming)
 NÃO têm sucesso falso: são marcados como indisponíveis.
 """
+
 import unittest
 
 import catedral_os.substrates.v98.certificate_gateway as gw

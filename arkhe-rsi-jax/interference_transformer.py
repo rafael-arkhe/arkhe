@@ -32,15 +32,9 @@ Run:  python interference_transformer.py [--suite {stress,order-trend,all}]
 """
 
 import argparse
-import datetime
-from functools import partial
-from importlib import metadata as importlib_metadata
 import json
 import math
 import os
-from pathlib import Path
-import platform
-import subprocess
 import sys
 from functools import partial
 from pathlib import Path
@@ -52,7 +46,6 @@ if _SCRIPT_DIR not in sys.path:
 import jax  # noqa: E402
 import jax.numpy as jnp  # noqa: E402
 import numpy as np  # noqa: E402
-import rsi_evidence  # noqa: E402
 import rsi_provenance  # noqa: E402
 from jax import jit, random, value_and_grad, vmap  # noqa: E402
 
@@ -84,16 +77,16 @@ def make_batch(key, n, task, seq_len=SEQ_LEN, n_mark=N_MARK):
     Exactly n_mark positions are marked (marker=1); their a-values determine y.
     """
     k_a, k_m = random.split(key)
-    a = random.normal(k_a, (n, seq_len))                     # scalar feature
+    a = random.normal(k_a, (n, seq_len))  # scalar feature
     # choose n_mark distinct marked positions per row
     marks = jnp.argsort(random.uniform(k_m, (n, seq_len)), axis=1)[:, :n_mark]
-    marker = jax.nn.one_hot(marks, seq_len).sum(axis=1)      # (n, L) 0/1
-    a_marked = jnp.take_along_axis(a, marks, axis=1)         # (n, n_mark)
+    marker = jax.nn.one_hot(marks, seq_len).sum(axis=1)  # (n, L) 0/1
+    a_marked = jnp.take_along_axis(a, marks, axis=1)  # (n, n_mark)
     if task == "mul":
         y = jnp.prod(a_marked, axis=1)
     else:  # add
         y = jnp.sum(a_marked, axis=1)
-    feats = jnp.stack([a, marker], axis=-1)                  # (n, L, 2)
+    feats = jnp.stack([a, marker], axis=-1)  # (n, L, 2)
     return feats, y
 
 
@@ -102,7 +95,7 @@ def pos_encoding(seq_len, d):
     i = np.arange(d)[None, :]
     ang = pos / np.power(10000.0, (2 * (i // 2)) / d)
     pe = np.where(i % 2 == 0, np.sin(ang), np.cos(ang))
-    return jnp.asarray(pe, dtype=jnp.float32)                # (L, d)
+    return jnp.asarray(pe, dtype=jnp.float32)  # (L, d)
 
 
 # ---------------------------------------------------------------------------
@@ -112,22 +105,29 @@ def pos_encoding(seq_len, d):
 
 def init_params(key, d=D_MODEL):
     ks = random.split(key, 12)
-    g = lambda k, shp, s: random.normal(k, shp) * s
+
+    def g(k, shp, s):
+        return random.normal(k, shp) * s
+
     return {
         "Win": g(ks[0], (2, d), 0.5),
         "Wq": g(ks[1], (d, d), 1 / jnp.sqrt(d)),
         "Wk": g(ks[2], (d, d), 1 / jnp.sqrt(d)),
         "Wv": g(ks[3], (d, d), 1 / jnp.sqrt(d)),
         "Wo": g(ks[4], (d, d), 1 / jnp.sqrt(d)),
-        "B":  g(ks[5], (d, d), 1 / jnp.sqrt(d)),
+        "B": g(ks[5], (d, d), 1 / jnp.sqrt(d)),
         "W1": g(ks[6], (d, d), 1 / jnp.sqrt(d)),
         "b1": jnp.zeros(d),
         "W2": g(ks[7], (d, d), 1 / jnp.sqrt(d)),
         "b2": jnp.zeros(d),
-        "g1": jnp.ones(d), "be1": jnp.zeros(d),   # LayerNorm 1
-        "g2": jnp.ones(d), "be2": jnp.zeros(d),   # LayerNorm 2
-        "w_out": g(ks[8], (d,), 1 / jnp.sqrt(d)), "b_out": jnp.zeros(()),
+        "g1": jnp.ones(d),
+        "be1": jnp.zeros(d),  # LayerNorm 1
+        "g2": jnp.ones(d),
+        "be2": jnp.zeros(d),  # LayerNorm 2
+        "w_out": g(ks[8], (d,), 1 / jnp.sqrt(d)),
+        "b_out": jnp.zeros(()),
     }
+
 
 # ---------------------------------------------------------------------------
 # model (single example: x is (L, d)); vmap over batch
@@ -148,22 +148,22 @@ def R(x, p):
 def attention(x, p):
     d = x.shape[-1]
     Q, K, V = x @ p["Wq"], x @ p["Wk"], x @ p["Wv"]
-    scores = (Q @ K.T) / jnp.sqrt(d)                # (L, L)
+    scores = (Q @ K.T) / jnp.sqrt(d)  # (L, L)
     A = jax.nn.softmax(scores, axis=-1)
-    return (A @ V) @ p["Wo"]                         # (L, d)
+    return (A @ V) @ p["Wo"]  # (L, d)
 
 
 def forward_single(p, feats, interference, pe):
-    x = feats @ p["Win"] + pe                         # (L, d)
+    x = feats @ p["Win"] + pe  # (L, d)
     z = layernorm(x + attention(x, p), p["g1"], p["be1"])
     Bz, Bx = z @ p["B"], x @ p["B"]
     if interference:
-        g = R(Bz + Bx, p) - R(Bz, p) - R(Bx, p)     # second-order
+        g = R(Bz + Bx, p) - R(Bz, p) - R(Bx, p)  # second-order
     else:
-        g = R(Bz, p)                                 # first-order (same params)
+        g = R(Bz, p)  # first-order (same params)
     out = layernorm(z + g, p["g2"], p["be2"])
-    pooled = out.mean(axis=0)                        # (d,)
-    return pooled @ p["w_out"] + p["b_out"]          # scalar
+    pooled = out.mean(axis=0)  # (d,)
+    return pooled @ p["w_out"] + p["b_out"]  # scalar
 
 
 def predict(p, feats, interference, pe):
@@ -232,34 +232,39 @@ def clip_grads_by_global_norm(grads, max_grad_norm):
         1.0,
     )
     clipped_grads = jax.tree_util.tree_map(lambda g: g * scale, grads)
-    clipped_norm_sq = sum(
-        jnp.sum(g * g) for g in jax.tree_util.tree_leaves(clipped_grads)
-    )
+    clipped_norm_sq = sum(jnp.sum(g * g) for g in jax.tree_util.tree_leaves(clipped_grads))
     clipped_grad_norm = jnp.sqrt(clipped_norm_sq)
     return clipped_grads, raw_grad_norm, clipped_grad_norm
 
 
 @partial(jit, static_argnames=("interference", "freeze_attn"))
 def train_step(
-    p, m, v, t, feats, y, lr, pe, interference, freeze_attn,
+    p,
+    m,
+    v,
+    t,
+    feats,
+    y,
+    lr,
+    pe,
+    interference,
+    freeze_attn,
     max_grad_norm=DEFAULT_MAX_GRAD_NORM,
 ):
     loss, grads = value_and_grad(mse_loss)(p, feats, y, interference, pe)
-    if freeze_attn:                                  # attention held at init
+    if freeze_attn:  # attention held at init
         for k in _ATTN_KEYS:
             grads[k] = jnp.zeros_like(grads[k])
-    grads, grad_norm, clipped_grad_norm = clip_grads_by_global_norm(
-        grads, max_grad_norm
-    )
+    grads, grad_norm, clipped_grad_norm = clip_grads_by_global_norm(grads, max_grad_norm)
     t = t + 1
     b1, b2, eps = 0.9, 0.999, 1e-8
     m = jax.tree_util.tree_map(lambda mm, g: b1 * mm + (1 - b1) * g, m, grads)
     v = jax.tree_util.tree_map(lambda vv, g: b2 * vv + (1 - b2) * g * g, v, grads)
-    mc = 1 - b1 ** t
-    vc = 1 - b2 ** t
+    mc = 1 - b1**t
+    vc = 1 - b2**t
     p = jax.tree_util.tree_map(
-        lambda pp, mm, vv: pp - lr * (mm / mc) / (jnp.sqrt(vv / vc) + eps),
-        p, m, v)
+        lambda pp, mm, vv: pp - lr * (mm / mc) / (jnp.sqrt(vv / vc) + eps), p, m, v
+    )
     params_finite = jax.tree_util.tree_reduce(
         jnp.logical_and,
         jax.tree_util.tree_map(lambda x: jnp.all(jnp.isfinite(x)), p),
@@ -289,7 +294,7 @@ def run(
     variant = "interference" if interference else "baseline"
     key = random.PRNGKey(seed)
     key, ki = random.split(key)
-    p = init_params(ki, dim)                          # SAME init for both variants
+    p = init_params(ki, dim)  # SAME init for both variants
     pe = pos_encoding(seq_len, dim)
     m, v, t = adam_init(p)
     max_raw_grad_norm = 0.0
@@ -305,22 +310,20 @@ def run(
         grad_norm_val = float(grad_norm)
         clipped_grad_norm_val = float(clipped_grad_norm)
         if not math.isfinite(loss_val):
-            raise NonFiniteError(
-                regime_name, variant, seed, step_idx, "loss", loss_val
-            )
+            raise NonFiniteError(regime_name, variant, seed, step_idx, "loss", loss_val)
         if not math.isfinite(grad_norm_val):
-            raise NonFiniteError(
-                regime_name, variant, seed, step_idx, "grad_norm", grad_norm_val
-            )
+            raise NonFiniteError(regime_name, variant, seed, step_idx, "grad_norm", grad_norm_val)
         if not math.isfinite(clipped_grad_norm_val):
             raise NonFiniteError(
-                regime_name, variant, seed, step_idx,
-                "clipped_grad_norm", clipped_grad_norm_val,
+                regime_name,
+                variant,
+                seed,
+                step_idx,
+                "clipped_grad_norm",
+                clipped_grad_norm_val,
             )
         if not bool(params_finite):
-            raise NonFiniteError(
-                regime_name, variant, seed, step_idx, "params", float("nan")
-            )
+            raise NonFiniteError(regime_name, variant, seed, step_idx, "params", float("nan"))
         if grad_norm_val > max_raw_grad_norm:
             max_raw_grad_norm = grad_norm_val
         if clipped_grad_norm_val > max_clipped_grad_norm:
@@ -337,11 +340,15 @@ def run(
         raise NonFiniteError(regime_name, variant, seed, "eval", "eval_r2", r2)
 
     if return_diagnostics:
-        return mse, r2, {
-            "max_raw_grad_norm": max_raw_grad_norm,
-            "max_clipped_grad_norm": max_clipped_grad_norm,
-            "non_finite_count": 0,
-        }
+        return (
+            mse,
+            r2,
+            {
+                "max_raw_grad_norm": max_raw_grad_norm,
+                "max_clipped_grad_norm": max_clipped_grad_norm,
+                "non_finite_count": 0,
+            },
+        )
     return mse, r2
 
 
@@ -761,9 +768,7 @@ def parse_seeds(seed_tokens=None, num_seeds=None):
             duplicates.append(s)
         seen.add(s)
     if duplicates:
-        raise ValueError(
-            f"Duplicate seeds are not allowed: {sorted(set(duplicates))}"
-        )
+        raise ValueError(f"Duplicate seeds are not allowed: {sorted(set(duplicates))}")
     return seeds
 
 
@@ -910,9 +915,7 @@ def format_order_trend_table(results):
         p = res["paired"]
         wins_str = f"{p['interference_wins']}/{p['n_seeds']}"
         sep_str = f"yes ({p['verdict']})" if p["separated"] else f"no ({p['verdict']})"
-        delta_ci = (
-            f"{p['mean_delta']:+.4f} [{p['ci_95_low']:+.4f}, {p['ci_95_high']:+.4f}]"
-        )
+        delta_ci = f"{p['mean_delta']:+.4f} [{p['ci_95_low']:+.4f}, {p['ci_95_high']:+.4f}]"
         base_str = f"{b['mse_mean']:.4f} +/- {b['mse_std']:.4f}"
         interf_str = f"{i['mse_mean']:.4f} +/- {i['mse_std']:.4f}"
         lines.append(
@@ -1006,9 +1009,8 @@ def main(argv=None):
     except ValueError as exc:
         ap.error(str(exc))
 
-    n_comparisons = (
-        (len(STRESS_REGIMES) if args.suite in ("stress", "all") else 0)
-        + (len(ORDER_TREND_REGIMES) if args.suite in ("order-trend", "all") else 0)
+    n_comparisons = (len(STRESS_REGIMES) if args.suite in ("stress", "all") else 0) + (
+        len(ORDER_TREND_REGIMES) if args.suite in ("order-trend", "all") else 0
     )
     alpha_adjusted = DEFAULT_ALPHA / n_comparisons
 

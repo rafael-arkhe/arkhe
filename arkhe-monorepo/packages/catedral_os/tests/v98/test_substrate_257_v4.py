@@ -2,14 +2,16 @@
 """
 Testes automatizados para Substrato 257 v4 (pytest) — BSTCM Unified Integration.
 """
+
 import numpy as np
 import pytest
+
 from catedral_os.substrates.v98.substrate_257_v4_unified import (
-    SSVEPFrequency,
+    FSOBridge,
     HarmonicChannel,
+    SSVEPFrequency,
     SSVEPProcessor,
     STCMetasurface,
-    FSOBridge,
     Substrate257Unified,
 )
 
@@ -23,10 +25,12 @@ def ssvep():
 def signal():
     fs, duration = 512, 4
     t = np.linspace(0, duration, int(fs * duration))
-    return np.column_stack([
-        0.9 * np.sin(2 * np.pi * 10.0 * t) + 0.3 * np.random.randn(len(t)),
-        0.9 * np.sin(2 * np.pi * 10.0 * t + 0.2) + 0.3 * np.random.randn(len(t)),
-    ])
+    return np.column_stack(
+        [
+            0.9 * np.sin(2 * np.pi * 10.0 * t) + 0.3 * np.random.randn(len(t)),
+            0.9 * np.sin(2 * np.pi * 10.0 * t + 0.2) + 0.3 * np.random.randn(len(t)),
+        ]
+    )
 
 
 def test_frequency_enum():
@@ -59,16 +63,17 @@ def test_peak_detect(ssvep):
 
 def test_process_signal_returns_plausible(signal, ssvep):
     result = ssvep.process_signal(signal)
-    assert result['detected_frequency'] in ssvep.frequencies
-    assert result['command'] in (0, 1, 2, 3)
-    assert isinstance(result['sig_spec'], list)
+    assert result["detected_frequency"] in ssvep.frequencies
+    assert result["command"] in (0, 1, 2, 3)
+    assert isinstance(result["sig_spec"], list)
 
 
 def test_stc_matrix_validation():
     ms = STCMetasurface()
     with pytest.raises(ValueError):
-        ms.apply_stc_matrix("bad", np.zeros((8, 8)).astype(np.uint8),
-                            HarmonicChannel.FUNDAMENTAL, 0.0)
+        ms.apply_stc_matrix(
+            "bad", np.zeros((8, 8)).astype(np.uint8), HarmonicChannel.FUNDAMENTAL, 0.0
+        )
 
 
 def test_stc_apply_and_expand():
@@ -92,18 +97,18 @@ def test_set_leds():
 def test_harmonic_beam():
     ms = STCMetasurface()
     result = ms.generate_harmonic_beam(HarmonicChannel.MINUS_2ND)
-    assert result['angle_deg'] == 10.0
-    assert result['harmonic'] == -2
+    assert result["angle_deg"] == 10.0
+    assert result["harmonic"] == -2
 
 
 def test_rsi_optimize_collects_then_optimizes():
     ms = STCMetasurface()
     r1 = ms.rsi_optimize(0.5)
-    assert r1['status'] == 'collecting'
+    assert r1["status"] == "collecting"
     ms.rsi_optimize(0.6)
     r3 = ms.rsi_optimize(0.62)  # melhoria
-    assert r3['status'] == 'optimized'
-    assert r3['improvement'] > 0
+    assert r3["status"] == "optimized"
+    assert r3["improvement"] > 0
     assert ms._rsi_fitness_history == [0.5, 0.6, 0.62]
 
 
@@ -111,11 +116,11 @@ def test_fso_hybrid_transmit():
     fso = FSOBridge()
     data = b"command_3"
     result = fso.hybrid_transmit(data, HarmonicChannel.MINUS_2ND, {})
-    assert result['hybrid_transmission'] is True
-    assert result['total_size'] == len(data)
-    assert result['rf']['data_size'] == len(data) // 2
-    assert result['optical']['wavelength'] == 1550
-    assert len(result['optical']['qkd_key']) == 16
+    assert result["hybrid_transmission"] is True
+    assert result["total_size"] == len(data)
+    assert result["rf"]["data_size"] == len(data) // 2
+    assert result["optical"]["wavelength"] == 1550
+    assert len(result["optical"]["qkd_key"]) == 16
 
 
 def test_coherence_measurement():
@@ -134,12 +139,12 @@ def test_unified_pipeline(signal):
 
     substrate = Substrate257Unified(di_meter=MockDIMeter())
     result = substrate.process_and_evolve(signal, validation_score=0.85)
-    assert result['classification']['command'] in (0, 1, 2, 3)
-    assert result['stc_angle'] in (-15, 30, -45, 10)
-    assert result['stc_harmonic'] in (-2, -1, 1, 2)
-    assert result['coherence'] is not None
+    assert result["classification"]["command"] in (0, 1, 2, 3)
+    assert result["stc_angle"] in (-15, 30, -45, 10)
+    assert result["stc_harmonic"] in (-2, -1, 1, 2)
+    assert result["coherence"] is not None
     assert len(substrate.history) == 1
-    assert result['rsi']['status'] == 'collecting'
+    assert result["rsi"]["status"] == "collecting"
 
 
 if __name__ == "__main__":

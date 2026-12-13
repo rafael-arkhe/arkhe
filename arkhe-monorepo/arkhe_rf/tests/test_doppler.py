@@ -2,7 +2,6 @@
 
 import numpy as np
 import pytest
-
 from arkhe_rf.doppler import (
     DopplerTracker,
     doppler_shift_iq,
@@ -47,9 +46,7 @@ def make_leo_trajectory(dmax=50e3, tau=50.0, t0=-40.0):
 
 def test_tracker_detects_leo_pass():
     t, f = make_leo_trajectory()
-    tracker = DopplerTracker(
-        window_size=40, slope_min_hz=500.0, slope_max_hz=5000.0, r_squared_min=0.7
-    )
+    tracker = DopplerTracker(window_size=40, slope_min_hz=500.0, slope_max_hz=5000.0, r_squared_min=0.7)
     states = [tracker.update(float(fi), float(ti)) for fi, ti in zip(f, t)]
     good = [s for s in states if s.is_satellite]
     assert good, "nenhum frame classificado como satélite"
@@ -71,8 +68,9 @@ def test_doppler_shift_moves_peak():
     tt = np.arange(n) / sr
     tone = 100e3
     iq = 0.5 * np.exp(2j * np.pi * tone * tt)
-    iq += 0.01 * (np.random.default_rng(0).standard_normal(n)
-                  + 1j * np.random.default_rng(1).standard_normal(n))
+    iq += 0.01 * (
+        np.random.default_rng(0).standard_normal(n) + 1j * np.random.default_rng(1).standard_normal(n)
+    )
 
     f0 = extract_features(iq, sample_rate=sr, center_freq=1992.5e6)
     shifted = doppler_shift_iq(iq, tone, sr)  # puxa o tom para ~DC

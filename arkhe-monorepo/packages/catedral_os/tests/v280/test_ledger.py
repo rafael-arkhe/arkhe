@@ -1,10 +1,6 @@
 # catedral_os_v280/tests/test_ledger.py
 """Testes do ledger (L1): hash-chain local + fallback IPFS."""
 
-import os
-
-import pytest
-
 from catedral_os.persistence.ipfs_ledger import IPFSLedger
 from catedral_os.persistence.local_ledger import LocalLedger
 

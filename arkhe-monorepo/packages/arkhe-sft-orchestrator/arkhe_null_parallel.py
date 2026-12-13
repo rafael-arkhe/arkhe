@@ -21,28 +21,30 @@ import numpy as np
 
 try:
     import mpi4py.MPI as MPI
+
     HAVE_MPI = True
 except Exception:
     HAVE_MPI = False
 
-from extract_ixpe_stokes import extract_stokes, modulation_factor, pi_to_kev
-from magthomscatt_wrapper import fit_m1, m1_model
+from extract_ixpe_stokes import extract_stokes
+from magthomscatt_wrapper import fit_m1
 
 DEFAULT_RNG = np.random.default_rng(260115452)
 
 
-def null_pd_samples(rng, sigma_q: float, sigma_u: float, I: float, mu_eff: float,
-                    n: int) -> np.ndarray:
+def null_pd_samples(
+    rng, sigma_q: float, sigma_u: float, stokes_i: float, mu_eff: float, n: int
+) -> np.ndarray:
     """PD values (percent) drawn from the null distribution (Rayleigh-like)."""
     q = rng.normal(0.0, sigma_q, n)
     u = rng.normal(0.0, sigma_u, n)
-    return 100.0 * np.hypot(q, u) / (I * mu_eff)
+    return 100.0 * np.hypot(q, u) / (stokes_i * mu_eff)
 
 
 def _worker_impl(task) -> np.ndarray:
-    seed, chunk, sQ, sU, I, mu_eff = task
+    seed, chunk, sQ, sU, stokes_i, mu_eff = task
     rng = np.random.default_rng(seed)
-    return null_pd_samples(rng, sQ, sU, I, mu_eff, chunk)
+    return null_pd_samples(rng, sQ, sU, stokes_i, mu_eff, chunk)
 
 
 def energy_binned_pd(
@@ -69,7 +71,7 @@ def run_null_test(
 ) -> dict[str, object]:
     """Run the null hypothesis test against the observed Stokes extraction."""
     obs = extract_stokes(data_dir, pi_lo=pi_lo, pi_hi=pi_hi)
-    I = obs["I"]
+    stokes_i = obs["I"]
     # Stokes-sum variances under the null (sum of squared per-event weights)
     sQ = np.sqrt(sum(d.get("ss_Q", 0.0) for d in obs["dets"]))
     sU = np.sqrt(sum(d.get("ss_U", 0.0) for d in obs["dets"]))
@@ -81,16 +83,19 @@ def run_null_test(
         comm = MPI.COMM_WORLD
         rank = comm.Get_rank()
         size = comm.Get_size()
-        local = null_pd_samples(DEFAULT_RNG, sQ, sU, I, mu_eff, n_sims // size)
+        local = null_pd_samples(DEFAULT_RNG, sQ, sU, stokes_i, mu_eff, n_sims // size)
         all_samples = None
         if rank == 0:
             all_samples = np.concatenate(comm.gather(local, root=0))
     else:
         import multiprocessing as mp
+
         n_cpu = min(16, max(1, (os.cpu_count() or 1) - 1), n_sims)
         chunk = int(np.ceil(n_sims / n_cpu))
-        tasks = [(int(DEFAULT_RNG.integers(0, 2**31)), chunk, sQ, sU, I, mu_eff)
-                 for _ in range(n_cpu)]
+        tasks = [
+            (int(DEFAULT_RNG.integers(0, 2**31)), chunk, sQ, sU, stokes_i, mu_eff)
+            for _ in range(n_cpu)
+        ]
         with mp.Pool(n_cpu) as pool:
             parts = pool.map(_worker_impl, tasks)
         all_samples = np.concatenate(parts)[:n_sims]

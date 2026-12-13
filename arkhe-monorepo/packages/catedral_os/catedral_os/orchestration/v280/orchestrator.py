@@ -119,8 +119,11 @@ class CatedralOS:
                 "workers_report": [],
             }
             return self.stress_report
-        tester = StressTester(self.system_step, num_workers=self.num_tunnels,
-                              fault_probability=0.05 if faults else 0.0)
+        tester = StressTester(
+            self.system_step,
+            num_workers=self.num_tunnels,
+            fault_probability=0.05 if faults else 0.0,
+        )
         self.stress_report = tester.start(duration=duration)
         return self.stress_report
 
@@ -136,9 +139,9 @@ class CatedralOS:
             "version": "v280.0",
             "num_tunnels": self.num_tunnels,
             "total_actions": sum(s.steps for s in states),
-            "avg_phi_total": round(
-                sum(s.phi_total for s in states) / len(states), 4
-            ) if states else 0.0,
+            "avg_phi_total": round(sum(s.phi_total for s in states) / len(states), 4)
+            if states
+            else 0.0,
             "ledger": ledger_stat,
             "invariants": {k: sorted(list(v)) for k, v in statuses.items()},
             "stress": self.stress_report or None,
@@ -189,15 +192,21 @@ def main() -> None:
     parser.add_argument("--tunnels", type=int, default=4)
     parser.add_argument("--phi-star", type=float, default=0.85)
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--stress", type=int, default=0,
-                        help="segundos de estresse (0 = sem estresse)")
+    parser.add_argument(
+        "--stress", type=int, default=0, help="segundos de estresse (0 = sem estresse)"
+    )
     parser.add_argument("--block", default="ledger/bloco_0816.json")
-    parser.add_argument("--dashboard", action="store_true",
-                        help="exporta o dashboard estatico depois de rodar")
+    parser.add_argument(
+        "--dashboard", action="store_true", help="exporta o dashboard estatico depois de rodar"
+    )
     args = parser.parse_args()
 
-    osl = CatedralOS(num_tunnels=args.tunnels, phi_star=args.phi_star,
-                     seed=args.seed, ledger_path="ledger_chain.jsonl")
+    osl = CatedralOS(
+        num_tunnels=args.tunnels,
+        phi_star=args.phi_star,
+        seed=args.seed,
+        ledger_path="ledger_chain.jsonl",
+    )
     summary = osl.run(steps=args.steps)
     if args.stress > 0:
         osl.run_stress(duration=args.stress)
