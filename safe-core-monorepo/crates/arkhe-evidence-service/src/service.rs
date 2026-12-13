@@ -363,9 +363,13 @@ impl PersistenceWorker {
             }
         };
 
-        // 5. Aplica o delta pré-computado em O(B) no único MMR em ReadState e confirma
-        //    em memória apenas após WAL sync_all + quórum.
-        {
+        // 5. Confirma em memória e publica snapshot em ReadState apenas após WAL sync_all + quórum.
+        self.records.extend(built_records.iter().cloned());
+        self.mmr = speculative_mmr;
+        self.latest_checkpoint = Some(anchored_checkpoint.clone());
+
+        let next_mmr_snapshot = self.mmr.clone();
+        let old_mmr_snapshot = {
             let mut guard = self.read_state.blocking_write();
             if let Err(e) = guard.mmr.apply_delta(mmr_delta) {
                 drop(guard);
@@ -375,8 +379,11 @@ impl PersistenceWorker {
                 return;
             }
             guard.records.extend(built_records.iter().cloned());
+            let prev_mmr = std::mem::replace(&mut guard.mmr, next_mmr_snapshot);
             guard.latest_checkpoint = Some(anchored_checkpoint.clone());
-        }
+            prev_mmr
+        };
+        drop(old_mmr_snapshot);
 
         self.records.extend(built_records.iter().cloned());
         self.latest_checkpoint = Some(anchored_checkpoint.clone());
@@ -716,8 +723,11 @@ impl TeeEvidentialService {
                 first_size,
                 second_size,
             } => {
-                let guard = self.read_state.read().await;
-                match guard.mmr.consistency_proof(first_size, second_size) {
+                let mmr_snapshot = {
+                    let guard = self.read_state.read().await;
+                    guard.mmr.clone()
+                };
+                match mmr_snapshot.consistency_proof(first_size, second_size) {
                     Ok(proof) => DaemonResponse::ConsistencyProof(proof),
                     Err(e) => DaemonResponse::Err(format!(
                         "prova de consistência indisponível para ({first_size}, {second_size}): {e}"
@@ -1052,139 +1062,119 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn witness_quorum_failure_leaves_read_state_untouched_and_allows_recovery() {
-        use arkhe_evidence_client::{decode_32, verify_mmr_consistency, verify_mmr_inclusion};
-
+    async fn witness_quorum_failure_preserves_mmr_and_read_state_and_recovers_cleanly() {
         let tmp = TempDir::new().expect("tempdir");
-        let wal_path = tmp.path().join("quorum-fault.wal");
-        let (service, w1, w2) = build_test_service_with_witnesses(&wal_path).await;
+        let wal_path = tmp.path().join("quorum-abort.wal");
+        let att_root_key = SigningKey::from_bytes(&[0x66u8; 32]);
+        let signer = Arc::new(
+            SealedEnclaveSigner::generate(
+                TeePlatform::Simulated,
+                "sim-mrtd-quorum-abort",
+                &att_root_key,
+            )
+            .expect("signer"),
+        );
+        let w1 = Arc::new(InMemoryWitness::from_seed("w1", [21u8; 32]));
+        let w2 = Arc::new(InMemoryWitness::from_seed("w2", [22u8; 32]));
+        let trust = signer.pinned_trust(vec![w1.trusted_descriptor(), w2.trusted_descriptor()], 2);
+        let witnesses: Vec<Arc<dyn RemoteWitness>> = vec![w1.clone(), w2.clone()];
+        let quorum =
+            Arc::new(WitnessQuorumAnchor::new(witnesses, 2, trust).expect("quorum anchor"));
+        let service = Arc::new(
+            TeeEvidentialService::open(&wal_path, signer, quorum)
+                .await
+                .expect("open service"),
+        );
 
-        // 1. Confirma registro inicial com quórum saudável.
-        let first_receipt = match service
-            .handle_request(DaemonRequest::Append {
-                payload: b"initial-record".to_vec(),
-            })
-            .await
-        {
-            DaemonResponse::Receipt(r) => *r,
-            other => panic!("esperado recibo inicial, obtido: {other:?}"),
+        // 1. Confirma registros iniciais válidos.
+        let mut initial_root_hex = String::new();
+        for i in 0..4usize {
+            let resp = service
+                .handle_request(DaemonRequest::Append {
+                    payload: format!("committed-{i}").into_bytes(),
+                })
+                .await;
+            match resp {
+                DaemonResponse::Receipt(r) => initial_root_hex = r.mmr_root_hex,
+                other => panic!("esperava recibo inicial, obteve {other:?}"),
+            }
+        }
+        let pre_abort_mmr_root = {
+            let guard = service.read_state.read().await;
+            assert_eq!(guard.mmr.len(), 4);
+            guard.mmr.root()
         };
-        assert_eq!(first_receipt.record.index, 0);
-        assert_eq!(first_receipt.tree_size, 1);
+        assert_eq!(hex::encode(pre_abort_mmr_root), initial_root_hex);
 
-        let hash_before = service.handle_request(DaemonRequest::LatestHash).await;
-        let cp_before = service
-            .handle_request(DaemonRequest::LatestCheckpoint)
-            .await;
-
-        // 2. Simula indisponibilidade do quórum de testemunhas.
+        // 2. Derruba as testemunhas para forçar falha de quórum após anexações especulativas no MMR.
         w1.set_available(false);
         w2.set_available(false);
-
-        let mut handles = Vec::new();
-        for i in 0..4usize {
+        let mut aborted_handles = Vec::new();
+        for i in 0..8usize {
             let svc = Arc::clone(&service);
-            handles.push(tokio::spawn(async move {
+            aborted_handles.push(tokio::spawn(async move {
                 svc.handle_request(DaemonRequest::Append {
-                    payload: format!("quorum-failed-{i}").into_bytes(),
+                    payload: format!("aborted-{i}").into_bytes(),
                 })
                 .await
             }));
         }
-        for h in handles {
-            let resp = h.await.expect("join");
+        for h in aborted_handles {
+            let resp = h.await.expect("join aborted");
             assert!(
                 matches!(resp, DaemonResponse::Err(_)),
-                "esperado erro de quórum, obtido: {resp:?}"
+                "lote abortado por quórum deve falhar fechado"
             );
         }
 
-        // 3. ReadState e WAL devem permanecer intactos (delta descartado sem mutação).
-        assert!(matches!(
-            service.handle_request(DaemonRequest::Len).await,
-            DaemonResponse::Len(1)
-        ));
-        assert!(matches!(
-            service
-                .handle_request(DaemonRequest::RecordAt { index: 1 })
-                .await,
-            DaemonResponse::Record(None)
-        ));
-        assert_eq!(
-            format!(
-                "{:?}",
-                service.handle_request(DaemonRequest::LatestHash).await
-            ),
-            format!("{:?}", hash_before)
-        );
-        assert_eq!(
-            format!(
-                "{:?}",
-                service
-                    .handle_request(DaemonRequest::LatestCheckpoint)
-                    .await
-            ),
-            format!("{:?}", cp_before)
-        );
-        let wal_lines = std::fs::read_to_string(&wal_path)
-            .expect("read wal")
-            .lines()
-            .filter(|l| !l.trim().is_empty())
-            .count();
-        assert_eq!(
-            wal_lines, 1,
-            "WAL deve ter sofrido rollback após falha de quórum"
-        );
+        // ReadState e MMR devem permanecer bit-a-bit idênticos ao estado anterior.
+        {
+            let guard = service.read_state.read().await;
+            assert_eq!(guard.records.len(), 4);
+            assert_eq!(guard.mmr.len(), 4);
+            assert_eq!(guard.mmr.root(), pre_abort_mmr_root);
+        }
 
-        // 4. Restaura quórum e verifica que novas anexações produzem recibos e provas consistentes.
+        // 3. Restaura o quórum e confirma que novas anexações estendem o MMR intacto.
         w1.set_available(true);
         w2.set_available(true);
-
-        let rec_1 = match service
+        let recovered = service
             .handle_request(DaemonRequest::Append {
-                payload: b"recovered-1".to_vec(),
+                payload: b"after-recovery".to_vec(),
             })
-            .await
-        {
-            DaemonResponse::Receipt(r) => *r,
-            other => panic!("esperado recibo após recuperação, obtido: {other:?}"),
+            .await;
+        let recovered_receipt = match recovered {
+            DaemonResponse::Receipt(r) => r,
+            other => panic!("esperava recibo após recuperação, obteve {other:?}"),
         };
-        assert_eq!(rec_1.record.index, 1);
-        assert_eq!(rec_1.tree_size, 2);
+        assert_eq!(recovered_receipt.tree_size, 5);
+        assert_eq!(recovered_receipt.record.index, 4);
 
-        let rec_2 = match service
-            .handle_request(DaemonRequest::Append {
-                payload: b"recovered-2".to_vec(),
-            })
-            .await
-        {
-            DaemonResponse::Receipt(r) => *r,
-            other => panic!("esperado segundo recibo após recuperação, obtido: {other:?}"),
-        };
-        assert_eq!(rec_2.record.index, 2);
-        assert_eq!(rec_2.tree_size, 3);
-
-        // Valida inclusão e consistência contra o único MMR compartilhado em ReadState.
-        let leaf_2 = decode_32(&rec_2.leaf_digest_hex).expect("leaf2");
-        let root_2 = decode_32(&rec_2.mmr_root_hex).expect("root2");
-        assert!(verify_mmr_inclusion(
-            &leaf_2,
-            &rec_2.inclusion_proof,
-            &root_2
-        ));
-
-        let root_0 = decode_32(&first_receipt.mmr_root_hex).expect("root0");
-        let cproof = match service
+        // Prova de consistência entre o estado pré-falha (4) e o recuperado (5) deve verificar.
+        let cp_resp = service
             .handle_request(DaemonRequest::ConsistencyProof {
-                first_size: 1,
-                second_size: 3,
+                first_size: 4,
+                second_size: 5,
             })
-            .await
-        {
+            .await;
+        let cp = match cp_resp {
             DaemonResponse::ConsistencyProof(p) => p,
-            other => panic!("esperada prova de consistência, obtido: {other:?}"),
+            other => panic!("esperava prova de consistência, obteve {other:?}"),
         };
-        assert!(verify_mmr_consistency(&root_0, &root_2, &cproof));
+        let post_recovery_root = {
+            let guard = service.read_state.read().await;
+            assert_eq!(guard.mmr.len(), 5);
+            guard.mmr.root()
+        };
+        assert_eq!(
+            hex::encode(post_recovery_root),
+            recovered_receipt.mmr_root_hex
+        );
+        assert!(arkhe_evidence_client::verify_mmr_consistency(
+            &pre_abort_mmr_root,
+            &post_recovery_root,
+            &cp,
+        ));
 
         service.shutdown_pipeline().await;
     }

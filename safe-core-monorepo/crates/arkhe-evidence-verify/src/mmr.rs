@@ -11,9 +11,8 @@ pub use arkhe_mmr::{
     bag_hash, bag_peaks, empty_root, leaf_hash, mountain_layout, node_hash,
     verify_consistency_proof, verify_consistency_proof_checked, verify_inclusion_proof,
     verify_inclusion_proof_bytes_checked, verify_inclusion_proof_checked, ConsistencyProof,
-    InclusionProof, Mmr, MmrBatchDelta, MmrBatchOverlay, MmrError,
-    MAX_CONSISTENCY_PROOF_VECTOR_LEN, MAX_INCLUSION_PROOF_HASHES, PROFILE_DIGEST_HEX, PROFILE_ID,
-    PROFILE_VERSION,
+    InclusionProof, Mmr, MmrError, PersistentHashVec, MAX_CONSISTENCY_PROOF_VECTOR_LEN,
+    MAX_INCLUSION_PROOF_HASHES, PROFILE_DIGEST_HEX, PROFILE_ID, PROFILE_VERSION,
 };
 
 pub const BLAKE3_LEN: usize = 32;
@@ -34,7 +33,7 @@ pub fn record_leaf_digest(leaf_bytes: &[u8]) -> [u8; BLAKE3_LEN] {
 #[derive(Debug, Clone, Default)]
 pub struct Blake3Mmr {
     inner: Mmr,
-    leaves: Vec<[u8; BLAKE3_LEN]>,
+    leaves: PersistentHashVec,
 }
 
 impl Blake3Mmr {
@@ -65,11 +64,9 @@ impl Blake3Mmr {
 
     /// Retorna os picos das montanhas (esquerda para a direita) no tamanho `size`.
     pub fn peaks_at(&self, size: u64) -> Vec<[u8; BLAKE3_LEN]> {
-        if size == self.len() {
-            return self.inner.peaks();
-        }
-        let prefix = Mmr::from_leaves(&self.leaves[..size as usize]);
-        prefix.peaks()
+        self.inner
+            .peaks_at(size)
+            .expect("tamanho de prefixo MMR fora dos limites")
     }
 
     /// Retorna a raiz `AKG-MMR-v2` atual.
@@ -79,11 +76,9 @@ impl Blake3Mmr {
 
     /// Retorna a raiz `AKG-MMR-v2` para o prefixo de tamanho `size`.
     pub fn root_at(&self, size: u64) -> [u8; BLAKE3_LEN] {
-        if size == self.len() {
-            return self.inner.root();
-        }
-        let prefix = Mmr::from_leaves(&self.leaves[..size as usize]);
-        prefix.root()
+        self.inner
+            .root_at(size)
+            .expect("tamanho de prefixo MMR fora dos limites")
     }
 
     /// Gera uma prova de inclusão `AKG-MMR-v2` O(log N) para `leaf_index`.
@@ -118,19 +113,8 @@ impl Blake3Mmr {
         first_size: u64,
         second_size: u64,
     ) -> Result<ConsistencyProof, MmrError> {
-        if first_size > second_size || second_size > self.len() {
-            return Err(MmrError::InvalidConsistencyRange {
-                old_size: first_size,
-                new_size: second_size,
-            });
-        }
-        let old_size = usize::try_from(first_size).map_err(|_| MmrError::IntegerOverflow)?;
-        if second_size == self.len() {
-            return self.inner.generate_consistency_proof(old_size);
-        }
-        let end = usize::try_from(second_size).map_err(|_| MmrError::IntegerOverflow)?;
-        let prefix = Mmr::from_leaves(&self.leaves[..end]);
-        prefix.generate_consistency_proof(old_size)
+        self.inner
+            .generate_consistency_proof_between(first_size, second_size)
     }
 }
 

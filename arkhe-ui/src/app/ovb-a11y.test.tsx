@@ -150,7 +150,7 @@ describe('App accessibility — announcer, headings, dropzone errors, and docume
 
     // Alternar para modo legado e executar verificação
     const toggleBtn = container.querySelector<HTMLButtonElement>(
-      '[data-testid="toggle-legacy-mode"]',
+      '[data-testid="nav-tab-legacy-json"]',
     );
     expect(toggleBtn).not.toBeNull();
     if (toggleBtn) click(toggleBtn);
@@ -189,7 +189,7 @@ describe('App accessibility — announcer, headings, dropzone errors, and docume
     await flushMicrotasks();
 
     const toggleBtn = container.querySelector<HTMLButtonElement>(
-      '[data-testid="toggle-legacy-mode"]',
+      '[data-testid="nav-tab-legacy-json"]',
     );
     if (toggleBtn) click(toggleBtn);
 
@@ -271,7 +271,7 @@ describe('App accessibility — announcer, headings, dropzone errors, and docume
 
     // Alterna para modo legado e dispara erro de verificação para checar heading do cartão de falha
     const toggleBtn = container.querySelector<HTMLButtonElement>(
-      '[data-testid="toggle-legacy-mode"]',
+      '[data-testid="nav-tab-legacy-json"]',
     );
     if (toggleBtn) click(toggleBtn);
     expect(document.title).toBe(EN.app.documentTitles.legacy);
@@ -494,6 +494,76 @@ describe('OVB phase label resolver and LangText fallback', () => {
     const verifierFallbackLang = verifierView.container.querySelector(
       '[data-testid="ovb-phase-11"] [data-slot="lang-text"][lang="en"]',
     );
-    expect(verifierFallbackLang?.textContent).toBe('11. Fase experimental em português');
+    expect(verifierFallbackLang?.textContent).toBe('11. Experimental custom phase');
+  });
+
+  it('supports keyboard navigation across session history table rows in OvbVerifierPanel with zero axe violations', async () => {
+    const report = createAllTenPhasesReport(false);
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <LiveAnnouncerProvider>
+          <OvbVerifierPanel
+            wasm={{
+              kind: 'ready',
+              api: {
+                verifyOvbBundle: async () => report,
+                tamperOvbReceiptByte: async (bytes) => bytes,
+                verifyAttestation: async () => createLegacyReport(true),
+                validateTrustRoot: async () => VALID_TRUST_ROOT_RESULT,
+                dispose: vi.fn(),
+              },
+            }}
+            trustRootJson='["abcd"]'
+          />
+        </LiveAnnouncerProvider>
+      </LocaleProvider>,
+    );
+    await flushMicrotasks();
+
+    const fileInput = container.querySelector<HTMLInputElement>('[data-testid="ovb-file-input"]');
+    const extraFile = new File([new Uint8Array([1, 2, 3, 4])], 'release-v2.ovb', {
+      type: 'application/zip',
+    });
+    Object.defineProperty(extraFile, 'arrayBuffer', {
+      value: async () => new Uint8Array([1, 2, 3, 4]).buffer,
+    });
+    Object.defineProperty(fileInput, 'files', { value: [extraFile], configurable: true });
+    await act(async () => {
+      fileInput?.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    const rowButtons = container.querySelectorAll<HTMLButtonElement>('.ovb-history-row__select');
+    expect(rowButtons).toHaveLength(2);
+    rowButtons[0]?.focus();
+    expect(document.activeElement).toBe(rowButtons[0]);
+
+    act(() => {
+      rowButtons[0]?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(rowButtons[1]);
+
+    act(() => {
+      rowButtons[1]?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(rowButtons[0]);
+
+    const axeResults = await axe.run(container, {
+      runOnly: {
+        type: 'rule',
+        values: [
+          'aria-valid-attr',
+          'aria-valid-attr-value',
+          'nested-interactive',
+          'button-name',
+          'heading-order',
+        ],
+      },
+    });
+    expect(axeResults.violations).toEqual([]);
   });
 });

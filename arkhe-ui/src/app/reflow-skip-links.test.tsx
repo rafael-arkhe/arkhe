@@ -52,7 +52,7 @@ describe('Reflow CSS, skip links e navegação empilhada (DesktopApp e App)', ()
     document.documentElement.lang = DEFAULT_LOCALE;
   });
 
-  it('renderiza o skip link do TopNav apontando para <main id="desktop-main" tabIndex={-1}> no DesktopApp', async () => {
+  it('renderiza o skip link do TopNav apontando para <main id="ovb-main" tabIndex={-1}> no DesktopApp', async () => {
     const { container } = render(
       <LocaleProvider>
         <ThemeProvider>
@@ -63,11 +63,11 @@ describe('Reflow CSS, skip links e navegação empilhada (DesktopApp e App)', ()
     await flushMicrotasks();
 
     const skipLink = container.querySelector<HTMLAnchorElement>('[data-testid="topnav-skip-link"]');
-    const main = container.querySelector<HTMLElement>('main#desktop-main');
+    const main = container.querySelector<HTMLElement>('main#ovb-main');
 
     expect(skipLink).not.toBeNull();
     expect(main).not.toBeNull();
-    expect(skipLink?.getAttribute('href')).toBe('#desktop-main');
+    expect(skipLink?.getAttribute('href')).toBe('#ovb-main');
     expect(main?.getAttribute('tabindex')).toBe('-1');
 
     // O skip link aparece antes de <main> na ordem do DOM
