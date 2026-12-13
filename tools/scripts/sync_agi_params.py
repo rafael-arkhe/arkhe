@@ -34,6 +34,7 @@ RUST_MODULE_REL = Path("safe-core-monorepo/crates/arkhe-rsi/src/agi_params.rs")
 LEAN_AGI_REL = Path("lean-llm-agi/AGI.lean")
 LEAN_AGI_KERNEL_REL = Path("lean-llm-agi/AGIKernel.lean")
 LEAN_LAKEFILE_REL = Path("lean-llm-agi/lakefile.toml")
+BUILD_MANIFEST_REL = Path("lean-llm-agi/build-manifest.json")
 PYTHON_VALIDATOR_REL = Path("arkhe-rsi-jax/validate_rsi_artifacts.py")
 PY_VALIDATOR_REL = PYTHON_VALIDATOR_REL
 RUST_LIB_REL = Path("safe-core-monorepo/crates/arkhe-rsi/src/lib.rs")

@@ -42,6 +42,8 @@ except ImportError:
 SCHEMA_VERSION = "arkhe.rsi.step_delta.v2"
 ENVELOPE_SCHEMA_VERSION = "arkhe.rsi.evidence_envelope.v2"
 ENVELOPE_DOMAIN = "ARKHE:RSI:EVIDENCE_BUNDLE:v2"
+EVAL_RECEIPT_SCHEMA_VERSION = "arkhe.eval.receipt.v1"
+EVAL_RECEIPT_DOMAIN = b"ARKHE:EVAL:RECEIPT:v1\x00"
 PROVENANCE_SCHEMA_VERSION = "arkhe.rsi.provenance.v1"
 DEFAULT_QUASI_PERIODIC_MODULUS = 1000
 ZERO_DIGEST_HEX = "00" * 32
@@ -1333,7 +1335,11 @@ def build_evidence_bundle(
     return bundle
 
 
-def _validate_trusted_pubkeys(trusted_pubkeys: Collection[str] | None) -> set[str]:
+def _validate_trusted_pubkeys(
+    trusted_pubkeys: Collection[str] | None,
+    *,
+    revoked_pubkeys: Collection[str] | None = None,
+) -> tuple[set[str], set[str]]:
     if trusted_pubkeys is None:
         raise SchemaValidationError(
             "trusted_pubkeys allowlist is required (fail closed)",
@@ -1352,7 +1358,13 @@ def _validate_trusted_pubkeys(trusted_pubkeys: Collection[str] | None) -> set[st
                 reason="invalid_nostr_pubkey",
             )
         normalized.add(pk)
-    return normalized
+    revoked: set[str] = set()
+    if revoked_pubkeys is not None:
+        for pk in revoked_pubkeys:
+            if not _is_hex_digest(pk):
+                raise SchemaValidationError(f"Invalid revoked publisher pubkey: {pk!r}")
+            revoked.add(pk)
+    return normalized, revoked
 
 
 def validate_nostr_event(
@@ -1360,6 +1372,8 @@ def validate_nostr_event(
     *,
     require_accumulator_binding: bool = False,
     trusted_pubkeys: Collection[str] | None = None,
+    revoked_pubkeys: Collection[str] | None = None,
+    allow_untrusted_pubkeys: bool = False,
 ) -> dict[str, Any]:
     """Validate full NIP-01 BIP-340 signed kind:39000 Nostr telemetry event and digests."""
     if not isinstance(event, Mapping):
@@ -1386,8 +1400,32 @@ def validate_nostr_event(
             reason="invalid_nostr_pubkey",
         )
 
-    if trusted_pubkeys is not None:
-        if len(trusted_pubkeys) == 0 or pubkey not in trusted_pubkeys:
+    if not allow_untrusted_pubkeys:
+        pinned_set, revoked_set = _validate_trusted_pubkeys(
+            trusted_pubkeys,
+            revoked_pubkeys=revoked_pubkeys,
+        )
+        if pubkey in revoked_set:
+            raise SchemaValidationError(
+                f"Revoked nostr_event publisher pubkey: {pubkey}",
+                reason="revoked_nostr_pubkey",
+            )
+        if pubkey not in pinned_set:
+            raise SchemaValidationError(
+                f"Untrusted nostr_event publisher pubkey: {pubkey}",
+                reason="untrusted_nostr_pubkey",
+            )
+    elif trusted_pubkeys is not None:
+        pinned_set, revoked_set = _validate_trusted_pubkeys(
+            trusted_pubkeys,
+            revoked_pubkeys=revoked_pubkeys,
+        )
+        if pubkey in revoked_set:
+            raise SchemaValidationError(
+                f"Revoked nostr_event publisher pubkey: {pubkey}",
+                reason="revoked_nostr_pubkey",
+            )
+        if pubkey not in pinned_set:
             raise SchemaValidationError(
                 f"Untrusted nostr_event publisher pubkey: {pubkey}",
                 reason="untrusted_nostr_pubkey",
@@ -1538,7 +1576,6 @@ def validate_evidence_bundle_rust(
         bundle_json = canonical_json_bytes(bundle).decode("utf-8")
     except (TypeError, ValueError) as exc:
         raise SchemaValidationError(f"Failed to serialize bundle JSON: {exc}") from exc
-    pubkeys_list = sorted(normalized_pubkeys) if normalized_pubkeys is not None else None
     try:
         return _arkhe_ann_py.verify_rsi_evidence_bundle_json(
             bundle_json,
@@ -1565,7 +1602,9 @@ def validate_evidence_bundle(
     Requires an explicit non-empty ``trusted_pubkeys`` allowlist by default (fail closed)
     unless ``allow_untrusted_pubkeys=True`` is explicitly passed for lab testing.
     Enforces committed ``convergence_bounds`` against ``policy_ceiling`` (defaults to
-    ``ConvergenceBounds.default()``), validates every step's ``StepMetrics`` against the
+    ``ConvergenceBounds.default()``), requires pinned ``trusted_pubkeys`` by default
+    (fail closed unless ``allow_untrusted_pubkeys=True`` is explicitly requested for
+    non-production tests), validates every step's ``StepMetrics`` against the
     committed bounds, and checks integer-only physical and gradient-norm bounds.
     When ``arkhe_ann_py`` is available (or ``ARKHE_REQUIRE_RUST_VERIFIER=1`` is set),
     also verifies the bundle through the native Rust ``arkhe-ann-spec`` verifier and
@@ -1786,7 +1825,9 @@ def validate_evidence_bundle(
     nostr_content = validate_nostr_event(
         bundle["nostr_event"],
         require_accumulator_binding=True,
-        trusted_pubkeys=normalized_pubkeys,
+        trusted_pubkeys=trusted_pubkeys,
+        revoked_pubkeys=revoked_pubkeys,
+        allow_untrusted_pubkeys=allow_untrusted_pubkeys,
     )
     if nostr_content["dim"] != bundle["dim"]:
         raise SchemaValidationError(
@@ -1899,6 +1940,8 @@ def load_and_validate_evidence_file(
     path: str | Path,
     *,
     trusted_pubkeys: Collection[str] | None = None,
+    revoked_pubkeys: Collection[str] | None = None,
+    allow_untrusted_pubkeys: bool = False,
     policy_ceiling: ConvergenceBounds | Mapping[str, Any] | None = None,
     policy_profile: str | None = None,
 ) -> dict[str, Any]:
@@ -1908,6 +1951,8 @@ def load_and_validate_evidence_file(
     validate_evidence_bundle(
         data,
         trusted_pubkeys=trusted_pubkeys,
+        revoked_pubkeys=revoked_pubkeys,
+        allow_untrusted_pubkeys=allow_untrusted_pubkeys,
         policy_ceiling=policy_ceiling,
         policy_profile=policy_profile,
     )
@@ -2361,12 +2406,96 @@ def verify_evidence_envelope(
     )
 
 
-def write_signed_envelope(
-    path: str | Path,
-    envelope: Mapping[str, Any],
+def verify_evaluation_receipt(
+    receipt: Mapping[str, Any],
     *,
-    trusted_nostr_pubkeys: Collection[str] | None = None,
-) -> Path:
+    trusted_evaluator_pubkeys: Sequence[str | bytes],
+    revoked_evaluator_pubkeys: Collection[str | bytes] | None = None,
+    expected_checkpoint_digest: str | None = None,
+    expected_suite_digest: str | None = None,
+) -> str:
+    """Verify an ``ARKHE:EVAL:RECEIPT:v1`` isolated evaluator receipt (fail closed).
+
+    Returns the deterministic SHA-256 hex digest of the canonical receipt body.
+    """
+    if not isinstance(receipt, Mapping):
+        raise SchemaValidationError(
+            "Evaluation receipt must be a JSON object",
+            reason="invalid_eval_receipt",
+        )
+    if receipt.get("schema_version") != EVAL_RECEIPT_SCHEMA_VERSION:
+        raise SchemaValidationError(
+            f"Unsupported evaluation receipt schema_version: {receipt.get('schema_version')!r}",
+            reason="unsupported_eval_receipt_schema",
+        )
+    if not trusted_evaluator_pubkeys:
+        raise SchemaValidationError(
+            "trusted_evaluator_pubkeys cannot be empty (fail closed)",
+            reason="missing_trusted_evaluator_pubkeys",
+        )
+    pinned = {
+        _parse_hex_bytes(k, 32, "trusted_evaluator_pubkey")
+        for k in trusted_evaluator_pubkeys
+    }
+    revoked = (
+        {
+            _parse_hex_bytes(k, 32, "revoked_evaluator_pubkey")
+            for k in revoked_evaluator_pubkeys
+        }
+        if revoked_evaluator_pubkeys
+        else set()
+    )
+
+    pub_bytes = _parse_hex_bytes(
+        receipt.get("evaluator_pubkey_hex", ""),
+        32,
+        "evaluator_pubkey_hex",
+    )
+    if pub_bytes in revoked:
+        raise SchemaValidationError(
+            "Evaluation receipt signer public key has been revoked",
+            reason="revoked_evaluator_pubkey",
+        )
+    if pub_bytes not in pinned:
+        raise SchemaValidationError(
+            "Evaluation receipt signer public key is not in pinned evaluator keys",
+            reason="untrusted_evaluator_pubkey",
+        )
+    sig_bytes = _parse_hex_bytes(
+        receipt.get("signature_hex", ""),
+        64,
+        "signature_hex",
+    )
+
+    if expected_checkpoint_digest is not None:
+        if receipt.get("checkpoint_digest") != expected_checkpoint_digest:
+            raise SchemaValidationError(
+                "Evaluation receipt checkpoint_digest mismatch",
+                reason="eval_receipt_checkpoint_mismatch",
+            )
+    if expected_suite_digest is not None:
+        if receipt.get("benchmark_suite_digest") != expected_suite_digest:
+            raise SchemaValidationError(
+                "Evaluation receipt benchmark_suite_digest mismatch",
+                reason="eval_receipt_suite_digest_mismatch",
+            )
+
+    body = {k: v for k, v in receipt.items() if k != "signature_hex"}
+    canonical = canonical_json_bytes(body)
+    try:
+        Ed25519PublicKey.from_public_bytes(pub_bytes).verify(
+            sig_bytes, EVAL_RECEIPT_DOMAIN + canonical
+        )
+    except InvalidSignature as exc:
+        raise SchemaValidationError(
+            "Invalid Ed25519 signature on evaluation receipt",
+            reason="invalid_eval_receipt_signature",
+        ) from exc
+
+    return hashlib.sha256(canonical_json_bytes(dict(receipt))).hexdigest()
+
+
+def write_signed_envelope(path: str | Path, envelope: Mapping[str, Any]) -> Path:
     """Validate envelope structure and write canonical JSON to disk."""
     if not isinstance(envelope, Mapping) or tuple(sorted(envelope.keys())) != ENVELOPE_KEYS_ORDERED:
         raise SchemaValidationError("Invalid signed evidence envelope structure")
