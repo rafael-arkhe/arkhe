@@ -42,7 +42,7 @@ STORE_PATH = os.path.join(DATA_DIR, "records.json")
 
 def _load() -> dict:
     if os.path.exists(STORE_PATH):
-        with open(STORE_PATH, "r", encoding="utf-8") as f:
+        with open(STORE_PATH, encoding="utf-8") as f:
             return json.load(f)
     return {}
 
@@ -56,7 +56,7 @@ RECORDS = _load()
 
 
 class Glass5DHandler(BaseHTTPRequestHandler):
-    def _send(self, code: int, payload: dict, extra_headers: Optional[dict] = None) -> None:
+    def _send(self, code: int, payload: dict, extra_headers: dict | None = None) -> None:
         body = json.dumps(payload, default=str).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json")

@@ -22,12 +22,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 os.environ.setdefault("JAX_PLATFORMS", "cpu")
 
+import agi_params
 import arkhe_chain_bridge
 import blake3
 import jax
@@ -38,6 +41,10 @@ from jax import jit, random, value_and_grad
 
 BENCHMARK_SCHEMA_VERSION = "arkhe.dream_rsi.benchmark.v1"
 DEFAULT_SCENARIO_TEXT = "arkhe:dream-rsi:world-model:consolidation:v1:seed=42"
+DEFAULT_CLIP_NORM = 5.0
+DEFAULT_WEIGHT_DECAY = 1e-2
+DEFAULT_MAX_WEIGHT_NORM = agi_params.MAX_WEIGHT_NORM
+DEFAULT_MAX_SPECTRAL_NORM = 2.5
 
 
 def _seed_u32_from_digest(digest_hex: str, offset: int = 0) -> int:
@@ -131,10 +138,70 @@ def _mse(params: Mapping[str, jnp.ndarray], x: jnp.ndarray, y: jnp.ndarray) -> j
     return jnp.mean((pred - y) ** 2)
 
 
-def _adam_init(params: Mapping[str, jnp.ndarray]) -> tuple[dict[str, jnp.ndarray], dict[str, jnp.ndarray]]:
+def _adam_init(
+    params: Mapping[str, jnp.ndarray],
+) -> tuple[dict[str, jnp.ndarray], dict[str, jnp.ndarray]]:
     m = {k: jnp.zeros_like(v) for k, v in params.items()}
     v = {k: jnp.zeros_like(v) for k, v in params.items()}
     return m, v
+
+
+def _all_finite_mapping(tensors: Mapping[str, jnp.ndarray]) -> bool:
+    return all(bool(jnp.all(jnp.isfinite(v))) for v in tensors.values())
+
+
+def _assert_finite_step(
+    stage: str,
+    step_idx: int,
+    loss_val: jnp.ndarray,
+    grads: Mapping[str, jnp.ndarray],
+) -> None:
+    if not bool(jnp.isfinite(loss_val)):
+        raise ValueError(f"Non-finite loss in {stage} at step {step_idx}: {loss_val!r}")
+    if not _all_finite_mapping(grads):
+        raise ValueError(f"Non-finite gradients in {stage} at step {step_idx}")
+
+
+def _assert_finite_params(
+    stage: str,
+    step_idx: int,
+    params: Mapping[str, jnp.ndarray],
+) -> None:
+    if not _all_finite_mapping(params):
+        raise ValueError(f"Non-finite parameters in {stage} at step {step_idx}")
+
+
+def _cap_param_tensor(
+    p: jnp.ndarray,
+    max_weight_norm: float,
+    max_spectral_norm: float,
+) -> jnp.ndarray:
+    """Apply spectral and Frobenius norm caps to 2D weight matrices."""
+    if p.ndim >= 2:
+        if max_spectral_norm > 0.0:
+            sigma = jnp.linalg.svd(p, compute_uv=False)[0]
+            spec_scale = jnp.where(
+                jnp.isfinite(sigma),
+                jnp.minimum(1.0, max_spectral_norm / (sigma + 1e-10)),
+                jnp.nan,
+            )
+            p = p * spec_scale
+        if max_weight_norm > 0.0:
+            norm = jnp.linalg.norm(p)
+            frob_scale = jnp.where(
+                jnp.isfinite(norm),
+                jnp.minimum(1.0, max_weight_norm / (norm + 1e-10)),
+                jnp.nan,
+            )
+            p = p * frob_scale
+    return p
+
+
+def _compute_weight_norm(params: Mapping[str, jnp.ndarray]) -> float:
+    sq_sum = sum(float(jnp.sum(v * v)) for v in params.values())
+    if not math.isfinite(sq_sum):
+        raise ValueError("Non-finite weight norm encountered")
+    return math.sqrt(sq_sum)
 
 
 def _adam_step(
@@ -144,21 +211,39 @@ def _adam_step(
     v: dict[str, jnp.ndarray],
     step_idx: int,
     lr: float,
+    clip_norm: float = DEFAULT_CLIP_NORM,
+    weight_decay: float = DEFAULT_WEIGHT_DECAY,
+    max_weight_norm: float = DEFAULT_MAX_WEIGHT_NORM,
+    max_spectral_norm: float = DEFAULT_MAX_SPECTRAL_NORM,
 ) -> tuple[dict[str, jnp.ndarray], dict[str, jnp.ndarray], dict[str, jnp.ndarray]]:
+    gnorm = jnp.sqrt(sum(jnp.sum(grads[k] * grads[k]) for k in params) + 1e-12)
+    grad_scale = jnp.minimum(1.0, clip_norm / gnorm) if clip_norm > 0.0 else 1.0
+    decay_factor = min(float(lr) * float(weight_decay), 0.5) if weight_decay > 0.0 else 0.0
+
     b1, b2, eps = 0.9, 0.999, 1e-8
     new_params: dict[str, jnp.ndarray] = {}
     new_m: dict[str, jnp.ndarray] = {}
     new_v: dict[str, jnp.ndarray] = {}
     t = float(step_idx)
     for k in params:
-        g = grads[k]
+        g = grads[k] * grad_scale
         mk = b1 * m[k] + (1.0 - b1) * g
         vk = b2 * v[k] + (1.0 - b2) * (g * g)
         m_hat = mk / (1.0 - b1**t)
         v_hat = vk / (1.0 - b2**t)
-        new_params[k] = params[k] - lr * m_hat / (jnp.sqrt(v_hat) + eps)
+        p_new = params[k] - decay_factor * params[k] - lr * m_hat / (jnp.sqrt(v_hat) + eps)
+        new_params[k] = _cap_param_tensor(p_new, max_weight_norm, max_spectral_norm)
         new_m[k] = mk
         new_v[k] = vk
+
+    if max_weight_norm > 0.0:
+        total_norm = jnp.sqrt(sum(jnp.sum(p * p) for p in new_params.values()) + 1e-12)
+        global_scale = jnp.where(
+            jnp.isfinite(total_norm),
+            jnp.minimum(1.0, max_weight_norm / total_norm),
+            jnp.nan,
+        )
+        new_params = {k: p * global_scale for k, p in new_params.items()}
     return new_params, new_m, new_v
 
 
@@ -169,13 +254,18 @@ def _train_single_task(
     *,
     steps: int,
     lr: float,
+    stage: str = "single_task",
+    guard_config: rsi_numeric_guards.NumericGuardConfig | None = None,
 ) -> dict[str, jnp.ndarray]:
     loss_and_grad = jit(value_and_grad(_mse))
-    m, v = _adam_init(params)
+    cfg = guard_config or rsi_numeric_guards.NumericGuardConfig()
     cur = dict(params)
+    opt_state = rsi_numeric_guards.adamw_init(cur)
     for step_idx in range(1, steps + 1):
-        _, grads = loss_and_grad(cur, x, y)
+        loss_val, grads = loss_and_grad(cur, x, y)
+        _assert_finite_step("single_task", step_idx, loss_val, grads)
         cur, m, v = _adam_step(cur, grads, m, v, step_idx, lr)
+        _assert_finite_params("single_task", step_idx, cur)
     return cur
 
 
@@ -190,6 +280,7 @@ def _train_dream_consolidation(
     lr: float,
     replay_weight: float = 1.0,
     anchor_weight: float = 0.01,
+    guard_config: rsi_numeric_guards.NumericGuardConfig | None = None,
 ) -> dict[str, jnp.ndarray]:
     """Dream-RSI consolidation: wake Task-B adaptation + episodic Task-A replay + anchor regularization."""
 
@@ -202,11 +293,14 @@ def _train_dream_consolidation(
         return 0.5 * (loss_b + replay_weight * loss_replay_a) + anchor_weight * anchor_pen
 
     loss_and_grad = jit(value_and_grad(_dream_loss))
-    m, v = _adam_init(baseline_params)
+    cfg = guard_config or rsi_numeric_guards.NumericGuardConfig()
     cur = dict(baseline_params)
+    opt_state = rsi_numeric_guards.adamw_init(cur)
     for step_idx in range(1, steps + 1):
-        _, grads = loss_and_grad(cur)
+        loss_val, grads = loss_and_grad(cur)
+        _assert_finite_step("dream_consolidation", step_idx, loss_val, grads)
         cur, m, v = _adam_step(cur, grads, m, v, step_idx, lr)
+        _assert_finite_params("dream_consolidation", step_idx, cur)
     return cur
 
 
@@ -221,6 +315,8 @@ def run_dream_rsi_benchmark(
     """Execute the deterministic CPU Dream-RSI consolidation & transfer benchmark."""
     if steps < 10:
         raise ValueError(f"steps must be >= 10, got {steps}")
+    if not math.isfinite(lr) or lr <= 0.0:
+        raise ValueError(f"lr must be finite and positive, got {lr!r}")
 
     forecast, world_record = arkhe_chain_bridge.world_model_simulate(scenario)
     datasets = _generate_task_datasets(
@@ -234,9 +330,17 @@ def run_dream_rsi_benchmark(
 
     init_key = random.PRNGKey(_seed_u32_from_digest(forecast.scenario_digest, 8))
     init_params = _init_model(init_key, in_dim, hidden_dim)
+    init_task_a_mse = float(_mse(init_params, xa_ev, ya_ev))
+    if not math.isfinite(init_task_a_mse):
+        raise ValueError(f"Non-finite initial Task A MSE: {init_task_a_mse!r}")
 
     # 1. Baseline training on Task A
     baseline_params = _train_single_task(init_params, xa_tr, ya_tr, steps=steps, lr=lr)
+    baseline_weight_norm = _compute_weight_norm(baseline_params)
+    if baseline_weight_norm > DEFAULT_MAX_WEIGHT_NORM + 1e-4:
+        raise ValueError(
+            f"Baseline weight_norm exceeded ceiling ({DEFAULT_MAX_WEIGHT_NORM}): {baseline_weight_norm}"
+        )
     baseline_ref = _hash_params(baseline_params)
     rollback_ref = baseline_ref
 
@@ -245,14 +349,26 @@ def run_dream_rsi_benchmark(
         "task_b_mse": float(_mse(baseline_params, xb_ev, yb_ev)),
         "task_c_mse": float(_mse(baseline_params, xc_ev, yc_ev)),
     }
+    if not all(math.isfinite(v) for v in baseline_metrics.values()):
+        raise ValueError(f"Non-finite baseline metrics: {baseline_metrics!r}")
 
     # 2. Naive sequential adaptation on Task B (forgetting baseline)
-    naive_params = _train_single_task(baseline_params, xb_tr, yb_tr, steps=steps, lr=lr)
+    naive_params = _train_single_task(
+        baseline_params,
+        xb_tr,
+        yb_tr,
+        steps=steps,
+        lr=lr,
+        stage="naive_adapt",
+        guard_config=guard_cfg,
+    )
     naive_metrics = {
         "task_a_mse": float(_mse(naive_params, xa_ev, ya_ev)),
         "task_b_mse": float(_mse(naive_params, xb_ev, yb_ev)),
         "task_c_mse": float(_mse(naive_params, xc_ev, yc_ev)),
     }
+    if not all(math.isfinite(v) for v in naive_metrics.values()):
+        raise ValueError(f"Non-finite naive metrics: {naive_metrics!r}")
 
     # 3. Dream-RSI consolidation + meta-transfer
     consolidated_params = _train_dream_consolidation(
@@ -263,16 +379,44 @@ def run_dream_rsi_benchmark(
         yb_tr,
         steps=steps,
         lr=lr,
+        guard_config=guard_cfg,
     )
+    consolidated_weight_norm = _compute_weight_norm(consolidated_params)
+    if consolidated_weight_norm > DEFAULT_MAX_WEIGHT_NORM + 1e-4:
+        raise ValueError(
+            f"Consolidated weight_norm exceeded ceiling ({DEFAULT_MAX_WEIGHT_NORM}): "
+            f"{consolidated_weight_norm}"
+        )
     candidate_ref = _hash_params(consolidated_params)
     consolidated_metrics = {
         "task_a_mse": float(_mse(consolidated_params, xa_ev, ya_ev)),
         "task_b_mse": float(_mse(consolidated_params, xb_ev, yb_ev)),
         "task_c_mse": float(_mse(consolidated_params, xc_ev, yc_ev)),
     }
+    if not all(math.isfinite(v) for v in consolidated_metrics.values()):
+        raise ValueError(f"Non-finite consolidated metrics: {consolidated_metrics!r}")
 
     retention_gain = naive_metrics["task_a_mse"] - consolidated_metrics["task_a_mse"]
     transfer_gain = baseline_metrics["task_c_mse"] - consolidated_metrics["task_c_mse"]
+
+    # Fail-closed convergence gate: block LearningProposal / WorkerExecutionRecord on divergence
+    if baseline_metrics["task_a_mse"] >= init_task_a_mse:
+        raise ValueError(
+            "Convergence failure: baseline Task A MSE did not improve over untrained init "
+            f"({baseline_metrics['task_a_mse']:.6f} >= {init_task_a_mse:.6f}); "
+            "blocking LearningProposal emission"
+        )
+    if consolidated_metrics["task_b_mse"] >= baseline_metrics["task_b_mse"]:
+        raise ValueError(
+            "Convergence failure: consolidated Task B MSE did not improve over baseline "
+            f"({consolidated_metrics['task_b_mse']:.6f} >= {baseline_metrics['task_b_mse']:.6f}); "
+            "blocking LearningProposal emission"
+        )
+    if retention_gain <= 0.0:
+        raise ValueError(
+            "Convergence failure: Dream consolidation failed to retain Task A over naive adaptation "
+            f"(retention_gain={retention_gain:.6f}); blocking LearningProposal emission"
+        )
 
     evaluation_summary = {
         "baseline": baseline_metrics,

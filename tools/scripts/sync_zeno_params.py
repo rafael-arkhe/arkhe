@@ -26,6 +26,7 @@ MANIFEST_REL = Path("zeno_params.json")
 C_HEADER_REL = Path("zeno_params.h")
 LEAN_MODULE_REL = Path("lean-llm-agi/ZenoParams.lean")
 C_SOURCE_REL = Path("zeno_veto.c")
+OBSERVADOR_C_REL = Path("observador_primordial.c")
 LEAN_PERCOLATION_REL = Path("lean-llm-agi/Percolation.lean")
 
 REQUIRED_KEYS = (
@@ -197,13 +198,14 @@ def check_target(path: Path, expected: str, root: Path) -> list[str]:
 
 
 def check_wiring(root: Path) -> list[str]:
-    """Verify that zeno_veto.c includes zeno_params.h and Percolation.lean imports ZenoParams."""
+    """Verify that zeno_veto.c and observador_primordial.c include zeno_params.h and Percolation.lean imports ZenoParams."""
     errors: list[str] = []
-    c_source = root / C_SOURCE_REL
-    if not c_source.exists():
-        errors.append(f"Arquivo C ausente: {C_SOURCE_REL.as_posix()}")
-    elif not INCLUDE_RE.search(c_source.read_text(encoding="utf-8")):
-        errors.append(f'{C_SOURCE_REL.as_posix()} deve incluir #include "zeno_params.h".')
+    for c_rel in (C_SOURCE_REL, OBSERVADOR_C_REL):
+        c_source = root / c_rel
+        if not c_source.exists():
+            errors.append(f"Arquivo C ausente: {c_rel.as_posix()}")
+        elif not INCLUDE_RE.search(c_source.read_text(encoding="utf-8")):
+            errors.append(f'{c_rel.as_posix()} deve incluir #include "zeno_params.h".')
 
     lean_perc = root / LEAN_PERCOLATION_REL
     if not lean_perc.exists():
@@ -214,7 +216,7 @@ def check_wiring(root: Path) -> list[str]:
     return errors
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Gera ou valida cabeçalho C e módulo Lean a partir de zeno_params.json."
     )
@@ -235,7 +237,7 @@ def main() -> int:
         default=ROOT,
         help="Diretório raiz do repositório (padrão: raiz detectada automaticamente).",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     root = args.root.resolve()
 
     try:

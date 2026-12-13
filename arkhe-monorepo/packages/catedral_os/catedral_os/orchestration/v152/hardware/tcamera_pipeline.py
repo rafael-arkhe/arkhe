@@ -14,7 +14,7 @@ import random
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable
 
 from catedral_os.orchestration.v152.core.spectral import SpectralHandover
 
@@ -25,7 +25,7 @@ class FrameHandover:
     phi: float
     timestamp: float
     spectral: SpectralHandover
-    metadata: Dict[str, Any] = field(default_factory=dict)
+    metadata: dict[str, Any] = field(default_factory=dict)
 
 
 class TCameraPipeline:
@@ -35,8 +35,8 @@ class TCameraPipeline:
         self.fps = fps
         self._rng = random.Random(seed)
         self._running = False
-        self._thread: Optional[threading.Thread] = None
-        self._callback: Optional[Callable[[FrameHandover], None]] = None
+        self._thread: threading.Thread | None = None
+        self._callback: Callable[[FrameHandover], None] | None = None
         self._frame_count = 0
 
     def set_handover_callback(self, cb: Callable[[FrameHandover], None]) -> None:

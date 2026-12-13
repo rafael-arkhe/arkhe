@@ -52,7 +52,7 @@ def make_entry(spec, entry, timestamp, payload, prev_hash):
     }
 
 
-class Verdict(object):
+class Verdict:
     VALID = "VALID"
     INVALID = "INVALID"
     NOT_VERIFIABLE = "NOT-VERIFIABLE"
@@ -114,7 +114,7 @@ def run_vectors():
     for index, (entries, head, want) in enumerate(expected, start=1):
         got, _ = verify_chain(entries, expected_head=head)
         status = "PASS" if got == want else "FAIL"
-        print("vector {0}: {1} (got {2}, expected {3})".format(index, status, got, want))
+        print(f"vector {index}: {status} (got {got}, expected {want})")
         if got != want:
             return 1
     print("sample head (anchor for fixtures):", chain[-1]["hash"])

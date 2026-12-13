@@ -13,7 +13,6 @@ import logging
 import math
 import time
 from dataclasses import asdict, dataclass, field
-from typing import Dict, List, Optional
 
 import torch
 import torch.nn as nn
@@ -52,7 +51,7 @@ class ZkAGIConfig:
     qk_rope_dim: int = 32
     v_head_dim: int = 64
 
-    PANTHEON_FATHERS: List[str] = field(
+    PANTHEON_FATHERS: list[str] = field(
         default_factory=lambda: [
             "Aristoteles",
             "Al-Khwarizmi",
@@ -69,7 +68,7 @@ class ZkAGIConfig:
         ]
     )
 
-    def to_dict(self) -> Dict:
+    def to_dict(self) -> dict:
         return {k: v for k, v in asdict(self).items() if not k.startswith("_")}
 
 
@@ -135,7 +134,7 @@ class GroupedQueryAttention(nn.Module):
         x: torch.Tensor,
         freqs_cos: torch.Tensor,
         freqs_sin: torch.Tensor,
-        mask: Optional[torch.Tensor] = None,
+        mask: torch.Tensor | None = None,
     ) -> torch.Tensor:
         B, T, D = x.shape
         q = self.q_proj(x).view(B, T, self.n_heads, self.head_dim)
@@ -193,8 +192,8 @@ class TransformerBlock(nn.Module):
         x: torch.Tensor,
         freqs_cos: torch.Tensor,
         freqs_sin: torch.Tensor,
-        mask: Optional[torch.Tensor] = None,
-        pantheon_embed: Optional[torch.Tensor] = None,
+        mask: torch.Tensor | None = None,
+        pantheon_embed: torch.Tensor | None = None,
     ) -> torch.Tensor:
         residual = x
         x = self.attn_norm(x)
@@ -236,7 +235,7 @@ class RetrocausalCache(nn.Module):
         if len(self.buffer) > self.depth:
             self.buffer.pop(0)
 
-    def retrieve(self, idx: int = -1) -> Optional[torch.Tensor]:
+    def retrieve(self, idx: int = -1) -> torch.Tensor | None:
         if not self.buffer:
             return None
         idx = min(abs(idx), len(self.buffer) - 1)
@@ -352,7 +351,7 @@ class ZkAGI(nn.Module):
 
     def forward(
         self, input_ids: torch.Tensor, pantheon_active: bool = True, retrocausal: bool = False
-    ) -> Dict[str, torch.Tensor]:
+    ) -> dict[str, torch.Tensor]:
         B, T = input_ids.shape
         device = input_ids.device
 
@@ -421,14 +420,14 @@ class ZkAGI(nn.Module):
                 generated = torch.cat([generated, next_token], dim=-1)
         return generated
 
-    def get_tensor_commitments(self) -> Dict[str, str]:
+    def get_tensor_commitments(self) -> dict[str, str]:
         commitments = {}
         for name, param in self.named_parameters():
             data_bytes = param.data.cpu().numpy().tobytes()
             commitments[name] = hashlib.sha3_256(data_bytes).hexdigest()
         return commitments
 
-    def get_model_metadata(self) -> Dict:
+    def get_model_metadata(self) -> dict:
         config_dict = self.config.to_dict()
         param_count = sum(p.numel() for p in self.parameters())
         param_count_quant = param_count // 4
@@ -465,7 +464,7 @@ class ZkAGI(nn.Module):
 # =============================================================================
 
 
-def create_zkagi(config: Optional[ZkAGIConfig] = None) -> ZkAGI:
+def create_zkagi(config: ZkAGIConfig | None = None) -> ZkAGI:
     if config is None:
         config = ZkAGIConfig()
     model = ZkAGI(config)

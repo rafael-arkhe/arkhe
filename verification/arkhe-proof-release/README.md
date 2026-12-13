@@ -1,73 +1,74 @@
-# Arkhe verifier and authenticated policy release
+# Verificador Arkhe e release de política autenticada
 
 > **Aviso de consolidação do runtime canônico**: o snapshot órfão
 > `runtime-reference/` foi descontinuado e removido deste diretório. O binário
 > canônico de produção da AGI está consolidado em
 > `arkhe-chain/orchestration/arkhe-runtime`.
 
-Isolated, reviewable snapshot of the actual D:/arkhe production verifier source,
-not the loader demo's answer-42 fixture. This does not replace the repository's
-existing root Cargo workspace.
+Snapshot isolado e revisável do código-fonte real do verificador de produção de `D:/arkhe`,
+e não a fixture `answer-42` da demonstração do carregador. Isto não substitui o
+workspace Cargo raiz existente do repositório.
 
-The new `policy` module is shared by native tests and the production WASM. It
-checks principal signatures, exact request-to-intent equality, worker-to-key
-authorization and signatures, record contents/hash, audience, policy digest,
-time bounds, spending cap and module/version pairs. Canonical signatures cover
-domain-separated, length-prefixed bytes including the full payload. The caller
-must supply trusted registries, policy and time; agents cannot supply authority.
+O novo módulo `policy` é compartilhado pelos testes nativos e pelo WASM de produção. Ele
+verifica assinaturas do principal, igualdade exata entre requisição e intenção, autorização
+e assinaturas de worker para chave, conteúdo/hash do registro, audiência, digest de política,
+limites temporais, teto de gastos e pares módulo/versão. As assinaturas canônicas cobrem
+bytes separados por domínio e prefixados por comprimento, incluindo a carga útil completa.
+O chamador deve fornecer registros confiáveis, política e relógio; agentes não podem
+fornecer autoridade.
 
-Compatibility tests generate only v1-permitted requests and execute 10,000 cases
-for each of compatible expansion and explicitly justified version removal.
-Migration reasons are separate from runtime permissions and cannot relax spending.
-Adversarial vectors include a positive control and 15 rejected attacks, including
-the original changed-digest scenario 10 and changing the amount while re-signing
-a consistent worker record. Test signing seeds are synthetic test credentials,
-not production keys.
+Os testes de compatibilidade geram apenas requisições permitidas na v1 e executam 10.000 casos
+tanto para expansão compatível quanto para remoção de versão explicitamente justificada.
+Motivos de migração são separados das permissões de runtime e não podem relaxar limites de gasto.
+Os vetores adversariais incluem um controle positivo e 15 ataques rejeitados, incluindo
+o cenário original 10 de digest alterado e a alteração do valor enquanto se reassina
+um registro de worker consistente. As sementes de assinatura de teste são credenciais sintéticas
+de teste, e não chaves de produção.
 
-The workflow builds the production `arkhe-verify-wasm`, signs it using GitHub
-OIDC/Cosign and public Rekor, captures public trust using Cosign's authenticated
-TUF client, verifies offline independently with Cosign and the pinned Rust 0.6.6
-loader, then executes those policy vectors inside the admitted WASM with Wasmtime.
-Browser-only imports trap if invoked; none grant synthetic verification success.
+O workflow compila o `arkhe-verify-wasm` de produção, assina-o usando OIDC/Cosign do GitHub
+e o Rekor público, captura a confiança pública usando o cliente TUF autenticado do Cosign,
+verifica offline de forma independente com o Cosign e com o carregador Rust 0.6.6 fixado, e então
+executa esses vetores de política dentro do WASM admitido com Wasmtime.
+Importações exclusivas de navegador disparam trap se invocadas; nenhuma concede sucesso sintético
+de verificação.
 
-The workflow exact signer identity is tied to its repository/path/ref. The loader
-also pins the WASM digest before compiling exactly the verified bytes. A saved
-root directory is trusted host configuration; never trust a root supplied solely
-by an unverified bundle. The Rust 0.6.6 TUF acquisition path failed locally; the
-workflow deliberately uses Cosign's TUF client instead, without bypassing checks.
+A identidade exata do signatário do workflow está vinculada ao seu repositório/caminho/ref. O
+carregador também fixa o digest do WASM antes de compilar exatamente os bytes verificados. Um
+diretório raiz salvo é configuração confiável do host; nunca confie em uma raiz fornecida apenas
+por um pacote não verificado. O caminho de aquisição TUF em Rust 0.6.6 falhou localmente; o
+workflow usa deliberadamente o cliente TUF do Cosign em seu lugar, sem contornar verificações.
 
-Legacy integration: the production runtime factory wraps the existing resolver
-with an operator-configured authenticated context. Existing admission and broker
-calls then require the signed request, bind its principal, worker, operation,
-canonical parameters and policy to the legacy intent, and preserve the original
-governance requirements. `AuthenticatedEvidence` transports untrusted proof bytes;
-it grants no authority. Executors must implement `execute_authenticated` and use
-the verified typed action; the default refuses execution. The `host-dispatch`
-package compiles the exact factory source from the runtime; it is not the entire
-runtime HTTP service.
+Integração legada: a fábrica do runtime de produção encapsula o resolvedor existente
+com um contexto autenticado configurado pelo operador. As chamadas existentes de admissão e
+broker passam então a exigir a requisição assinada, vinculam seu principal, worker, operação,
+parâmetros canônicos e política à intenção legada e preservam os requisitos originais de
+governança. `AuthenticatedEvidence` transporta bytes de prova não confiáveis;
+ela não concede autoridade. Executores devem implementar `execute_authenticated` e usar
+a ação tipada verificada; o comportamento padrão recusa a execução. O pacote `host-dispatch`
+compila o código-fonte exato da fábrica do runtime; ele não é o serviço HTTP completo do runtime.
 
-The SQLite journal atomically consumes the caller nonce with the operation
-reservation. Completed operations replay their saved receipt. In the local SQL
-path, effect, receipt, reservation and nonce commit in one transaction, or all
-roll back, including on panic. The callback is trusted to perform local SQL only.
-For external effects, the reservation is durable before dispatch. Error, panic,
-abrupt process exit or receipt-write failure leaves `UNCERTAIN`; restart refuses
-redispatch and requires reconciliation. This is not an atomic transaction with
-an external provider and does not promise exactly-once provider execution.
+O journal SQLite consome atomicamente o nonce do chamador junto com a reserva da operação.
+Operações concluídas reproduzem seu recibo salvo. No caminho SQL local, efeito, recibo,
+reserva e nonce são confirmados em uma única transação, ou todos são revertidos, inclusive
+em caso de pânico. O callback é confiado apenas para executar SQL local.
+Para efeitos externos, a reserva é durável antes do despacho. Erro, pânico, encerramento
+abrupto do processo ou falha na escrita do recibo deixam o estado em `UNCERTAIN`; a reinicialização
+recusa o redespacho e exige reconciliação. Isto não é uma transação atômica com um provedor
+externo e não promete execução exatamente-uma-vez no provedor.
 
-Enable `sqlite-dispatch` in the full runtime and construct its authenticated
-factory using trusted operator registries/policy, a durable database path and an
-adapted executor. Existing callers without that configured resolver retain their
-legacy profile; no live deployment is changed by this snapshot. The authenticated
-AP2 payment path refuses dispatch until closed-mandate and nonce consumption can
-be combined. SLSA levels and universal compatibility remain outside this evidence.
-The loader binary, build, host configuration and dispatcher remain trusted.
+Habilite `sqlite-dispatch` no runtime completo e construa sua fábrica autenticada usando
+registros/política confiáveis do operador, um caminho de banco de dados durável e um executor
+adaptado. Chamadores existentes sem esse resolvedor configurado mantêm seu perfil legado;
+nenhuma implantação ativa é alterada por este snapshot. O caminho autenticado de pagamento AP2
+recusa o despacho até que o mandato fechado e o consumo de nonce possam ser combinados. Níveis
+SLSA e compatibilidade universal permanecem fora desta evidência. O binário do carregador,
+o build, a configuração do host e o despachante permanecem confiáveis.
 
-The journal suite includes a real subprocess exiting with code 86 after a synced
-external-effect marker, concurrent independent connections, restart/replay,
-nonce reuse, parameter mismatch and SQL rollback. Its ignored child test is
-invoked explicitly by the parent crash test; it is not missing coverage.
+A suíte do journal inclui um subprocesso real saindo com código 86 após um marcador sincronizado
+de efeito externo, conexões concorrentes independentes, reinicialização/reexecução, reutilização
+de nonce, divergência de parâmetros e rollback SQL. Seu teste filho ignorado é invocado
+explicitamente pelo teste pai de falha; não se trata de cobertura ausente.
 
-Artifacts contain the actual WASM, bundle, captured trust, source/run/commit
-metadata and observed native/WASM test results. Check the workflow conclusion;
-the presence of this source alone is not evidence that signing succeeded.
+Os artefatos contêm o WASM real, o pacote, a confiança capturada, metadados de origem/execução/commit
+e resultados observados dos testes nativos/WASM. Verifique a conclusão do workflow; a presença
+deste código-fonte por si só não é evidência de que a assinatura foi bem-sucedida.

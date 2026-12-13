@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import importlib.util
 import logging
-from typing import Dict, Optional
 
 from .local_ledger import LocalLedger
 
@@ -32,7 +31,7 @@ class IPFSLedger:
         self,
         gateway: str = DEFAULT_GATEWAY,
         use_ipfs: bool = True,
-        local_path: Optional[str] = None,
+        local_path: str | None = None,
         timeout: float = 2.0,
         persist: bool = True,
         ledger_name: str = LocalLedger.DEFAULT_LEDGER_NAME,
@@ -61,7 +60,7 @@ class IPFSLedger:
                 self.use_ipfs = False
 
     # ------------------------------------------------------------------ #
-    def append(self, entry: Dict) -> str:
+    def append(self, entry: dict) -> str:
         """Adiciona uma entrada; retorna o CID IPFS ou o hash local.
 
         O fluxo: assina e encadeia localmente (mesma regra do fallback),
@@ -96,7 +95,7 @@ class IPFSLedger:
         self.local.tamper(index, key, value)
 
     # ------------------------------------------------------------------ #
-    def stats(self) -> Dict:
+    def stats(self) -> dict:
         stat = self.local.stats()
         stat["ipfs_available"] = IPFS_AVAILABLE
         stat["ipfs_ready"] = self.ipfs_ready

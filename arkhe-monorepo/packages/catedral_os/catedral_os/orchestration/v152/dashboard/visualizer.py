@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from typing import List
 
 
 @dataclass
@@ -25,7 +24,7 @@ class MeshVisualizer:
     def __init__(self, width: int = 40, height: int = 20):
         self.width = width
         self.height = height
-        self.nodes: List[Node] = []
+        self.nodes: list[Node] = []
         self._chars = " .:-=+*#%@@"
 
     def add_node(self, x: float, y: float, phi: float, label: str = "") -> None:

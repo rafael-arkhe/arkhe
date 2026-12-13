@@ -27,9 +27,7 @@ def get_max_body_bytes() -> int:
     return value if value > 0 else DEFAULT_MAX_BODY_BYTES
 
 
-def verify_bearer_token(
-    auth_header: Optional[str], expected_key: Optional[str] = None
-) -> bool:
+def verify_bearer_token(auth_header: str | None, expected_key: str | None = None) -> bool:
     """Valida cabeçalho Authorization: Bearer <token> em tempo constante.
 
     Falha fechado (False) quando ARKHE_API_KEY está vazia ou não configurada.
@@ -52,9 +50,7 @@ def verify_bearer_token(
     return hmac.compare_digest(token.encode("utf-8"), key.encode("utf-8"))
 
 
-def parse_content_length(
-    raw_header: Optional[str], max_bytes: Optional[int] = None
-) -> int:
+def parse_content_length(raw_header: str | None, max_bytes: int | None = None) -> int:
     """Valida e converte o cabeçalho Content-Length antes da leitura do socket."""
     if raw_header is None:
         return 0
