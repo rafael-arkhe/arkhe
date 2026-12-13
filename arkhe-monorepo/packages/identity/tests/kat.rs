@@ -99,3 +99,31 @@ fn kat_flock_sign_verify() {
     assert!(bundle.signature.is_some());
     assert!(flock_bridge::verify_firmware_bundle(&bundle, &pk).unwrap());
 }
+
+#[test]
+fn kat_verify_error_semantics() {
+    let seed = [0xABu8; 32];
+    let (pk, sk) = pqc::ml_dsa_65_keypair_from_seed(&seed).unwrap();
+    let msg = b"ARKHE-KAT-VECTOR-2026";
+    let sig = pqc::ml_dsa_65_sign(&sk, msg).unwrap();
+
+    // Wrong key / signature lengths return Err(IdentityError::Pqc(_))
+    assert!(matches!(
+        pqc::ml_dsa_65_verify(&pk[..10], msg, &sig),
+        Err(error::IdentityError::Pqc(_))
+    ));
+    assert!(matches!(
+        pqc::ml_dsa_65_verify(&pk, msg, &sig[..10]),
+        Err(error::IdentityError::Pqc(_))
+    ));
+    assert!(matches!(
+        pqc::ml_dsa_65_sign(&sk[..10], msg),
+        Err(error::IdentityError::Pqc(_))
+    ));
+
+    // Valid signature returns Ok(true); tampered signature returns Ok(false)
+    assert!(pqc::ml_dsa_65_verify(&pk, msg, &sig).unwrap());
+    let mut bad_sig = sig.clone();
+    bad_sig[0] ^= 0x01;
+    assert!(!pqc::ml_dsa_65_verify(&pk, msg, &bad_sig).unwrap());
+}
