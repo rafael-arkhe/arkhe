@@ -26,8 +26,6 @@ import {
   parseReport,
   parseTrustRootValidation,
   type TrustRootValidation,
-  type VerifyWorkerRequest,
-  type VerifyWorkerResponse,
 } from './verify-protocol';
 
 export {
@@ -46,7 +44,22 @@ export {
   parseReport,
   parseTrustRootValidation,
   type TrustRootValidation,
+  VerifyWorkerError,
+  type VerifyWorkerErrorCode,
 } from './verify-protocol';
+export {
+  createWorkerVerifyApi,
+  DEFAULT_WORKER_CRASH_WINDOW_MS,
+  DEFAULT_WORKER_MAX_CRASHES,
+  loadVerify,
+  type VerifyApi,
+  type VerifyRequestOptions,
+  type VerifyWorkerLifecycleEvent,
+  type VerifyWorkerLifecycleListener,
+  type WorkerFactory,
+  type WorkerLike,
+  type WorkerSupervisorOptions,
+} from './verify-worker-supervisor';
 
 /** O que o verificador síncrono (`initVerifyFromBytes`, testes Node) expõe. */
 export interface SyncVerifyApi {

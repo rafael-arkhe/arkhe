@@ -64,6 +64,7 @@ export function OvbVerifierPanel({ wasm, trustRootJson, onAnnounceResult }: OvbV
   const effectiveTrustRootJson = trustRootJson ?? trustRootContext?.activeProfile.trustRootJson;
   const { announce } = useLiveAnnouncer();
   const hasLiveAnnouncer = useContext(LiveAnnouncerContext) !== null;
+  const hasExternalAnnouncer = onAnnounceResult !== undefined || hasLiveAnnouncer;
   const catalogRef = useRef(catalog);
   catalogRef.current = catalog;
   const onAnnounceResultRef = useRef(onAnnounceResult);
@@ -313,6 +314,73 @@ export function OvbVerifierPanel({ wasm, trustRootJson, onAnnounceResult }: OvbV
     runOvbVerification(wasm.api, originalBundleBytes, effectiveTrustRootJson);
   }, [wasm, ovbVerifying, originalBundleBytes, effectiveTrustRootJson, runOvbVerification]);
 
+  const onCancelVerification = useCallback(() => {
+    const controller = activeAbortControllerRef.current;
+    if (!controller) return;
+    controller.abort();
+  }, []);
+
+  const onRetryFromBanner = useCallback(() => {
+    if (ovbVerifying) return;
+    if (wasm.kind === 'ready') {
+      runOvbVerification(wasm.api, activeBundleBytes, effectiveTrustRootJson);
+      return;
+    }
+    setOvbError(null);
+    if (onRestartVerifier) {
+      onRestartVerifier();
+    } else if (wasm.kind === 'failed' && wasm.api?.restart) {
+      void wasm.api.restart();
+    }
+  }, [
+    wasm,
+    ovbVerifying,
+    activeBundleBytes,
+    effectiveTrustRootJson,
+    runOvbVerification,
+    onRestartVerifier,
+  ]);
+
+  const onRestartFromBanner = useCallback(() => {
+    activeAbortControllerRef.current?.abort();
+    activeAbortControllerRef.current = null;
+    setOvbVerifying(false);
+    setOvbError(null);
+    setOvbReport(null);
+    if (onRestartVerifier) {
+      onRestartVerifier();
+      return;
+    }
+    const restartFn =
+      wasm.kind === 'ready' || wasm.kind === 'recovering'
+        ? wasm.api.restart
+        : wasm.kind === 'failed'
+          ? wasm.api?.restart
+          : undefined;
+    if (restartFn) {
+      void restartFn().then(
+        () => {
+          if (mountedRef.current && wasm.kind === 'ready') {
+            runOvbVerification(wasm.api, activeBundleBytes, effectiveTrustRootJson);
+          }
+        },
+        (error: unknown) => {
+          if (!mountedRef.current) return;
+          setOvbError(mapOvbError(error, catalogRef.current));
+        },
+      );
+    }
+  }, [wasm, onRestartVerifier, activeBundleBytes, effectiveTrustRootJson, runOvbVerification]);
+
+  const onDismissError = useCallback(() => {
+    setOvbError(null);
+    if (reverifyButtonRef.current && !reverifyButtonRef.current.disabled) {
+      reverifyButtonRef.current.focus();
+    } else {
+      uploadButtonRef.current?.focus();
+    }
+  }, []);
+
   const onSimulateTamper = useCallback(() => {
     if (wasm.kind !== 'ready' || ovbVerifying) return;
     if (typeof wasm.api.tamperOvbReceiptByte !== 'function') return;
@@ -344,7 +412,7 @@ export function OvbVerifierPanel({ wasm, trustRootJson, onAnnounceResult }: OvbV
             ),
           );
           setOvbVerifying(false);
-          onAnnounceResultRef.current?.('');
+          announcePolite(mapped.summary);
           return;
         }
         lastVerifiedTrustRootRef.current = effectiveTrustRootJson;

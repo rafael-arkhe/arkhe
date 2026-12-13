@@ -11,6 +11,7 @@ import {
   parseOvbReport,
 } from '../verify-protocol';
 import { OvbVerifierPanel } from './OvbVerifierPanel';
+import type { WasmState } from './shared-ui';
 
 const FULL_BUNDLE_ID = '9f3c84d10e2a7b55c901f44e81a29f3c84d10e2a7b55c901f44e81a2deadbeef';
 const FULL_MMR_ROOT = '8a4f12c9b04d7e31a8f50c22d91b44e9108a4f12c9b04d7e31a8f50c22d91b44';
@@ -200,6 +201,7 @@ function makeVerifyApi(
     verifyOvbBundle,
     tamperOvbReceiptByte,
     dispose: () => undefined,
+    ...overrides,
   };
 }
 
@@ -941,5 +943,348 @@ describe('OvbVerifierPanel locale propagation and error mapping', () => {
     expect(fallbackSpan).not.toBeNull();
     expect(fallbackSpan?.textContent).toBe('99. Custom Canonical Phase');
     expect(container.querySelector('span[lang="pt-BR"]')).toBeNull();
+  });
+});
+
+class IntegrationFakeWorker implements WorkerLike {
+  readonly listeners = new Map<string, Set<(event: unknown) => void>>();
+  terminated = false;
+  onPostMessage?: (message: VerifyWorkerRequest, worker: IntegrationFakeWorker) => void;
+
+  postMessage(message: VerifyWorkerRequest): void {
+    this.onPostMessage?.(message, this);
+  }
+
+  addEventListener(type: string, listener: (event: unknown) => void): void {
+    const set = this.listeners.get(type) ?? new Set();
+    set.add(listener);
+    this.listeners.set(type, set);
+  }
+
+  removeEventListener(type: string, listener: (event: unknown) => void): void {
+    this.listeners.get(type)?.delete(listener);
+  }
+
+  terminate(): void {
+    this.terminated = true;
+  }
+
+  emitMessage(data: VerifyWorkerResponse): void {
+    for (const listener of [...(this.listeners.get('message') ?? [])]) {
+      listener({ data });
+    }
+  }
+
+  emitError(message: string): void {
+    for (const listener of [...(this.listeners.get('error') ?? [])]) {
+      listener({ message });
+    }
+  }
+}
+
+function SupervisedHarness({ api }: { api: VerifyApi }) {
+  const [wasm, setWasm] = useState<WasmState>({ kind: 'ready', api });
+
+  useEffect(() => {
+    return api.onLifecycleChange?.((event) => {
+      if (event.kind === 'ready') {
+        setWasm({ kind: 'ready', api });
+      } else if (event.kind === 'recovering') {
+        setWasm({
+          kind: 'recovering',
+          api,
+          reason: event.reason,
+          attempt: event.attempt,
+          maxAttempts: event.maxAttempts,
+        });
+      } else {
+        setWasm({
+          kind: 'failed',
+          api,
+          error: event.reason,
+          circuitOpen: event.circuitOpen,
+        });
+      }
+    });
+  }, [api]);
+
+  return (
+    <LocaleProvider defaultLocale="en" storageKey="test-locale-supervised">
+      <span data-testid="harness-wasm-state">{wasm.kind}</span>
+      <OvbVerifierPanel
+        wasm={wasm}
+        onRestartVerifier={() => {
+          void api.restart?.();
+        }}
+      />
+    </LocaleProvider>
+  );
+}
+
+describe('OvbVerifierPanel crash recovery, timeout, and cancellation', () => {
+  it('maps verification crashes through mapOvbError and renders TechnicalDetails plus recovery buttons', async () => {
+    const verifyOvbBundle = vi
+      .fn<
+        (
+          bytes: Uint8Array,
+          trustRootJson?: string,
+          options?: VerifyRequestOptions,
+        ) => Promise<OvbVerificationReport>
+      >()
+      .mockRejectedValueOnce(new VerifyWorkerError('worker-crash', 'WASM trap: unreachable'))
+      .mockResolvedValueOnce(
+        makeReport({
+          ok: true,
+          verdictKind: 'verified',
+          passedPhases: 10,
+          totalPhases: 10,
+          passedChecks: 45,
+          totalChecks: 45,
+          phases: [],
+          error: null,
+        }),
+      );
+    const api = makeVerifyApi(verifyOvbBundle);
+    const onRestartVerifier = vi.fn();
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="en" storageKey="test-locale-crash">
+        <OvbVerifierPanel wasm={{ kind: 'ready', api }} onRestartVerifier={onRestartVerifier} />
+      </LocaleProvider>,
+    );
+    await flushAsync();
+
+    const banner = container.querySelector('[data-testid="ovb-error-banner"]');
+    expect(banner).not.toBeNull();
+    expect(banner?.getAttribute('data-error-category')).toBe('ovb-worker-crashed');
+    expect(banner?.textContent).toContain(EN.errors.ovb.workerCrashed.summary);
+    expect(banner?.textContent).toContain(EN.errors.ovb.workerCrashed.hint);
+
+    // Interrupted state shown in results card
+    expect(container.querySelector('[data-testid="ovb-interrupted-state"]')).not.toBeNull();
+
+    // TechnicalDetails collapsed by default (hidden), expands on click
+    const detailsToggle = container.querySelector<HTMLButtonElement>(
+      '[data-testid="ovb-error-details-toggle"]',
+    );
+    expect(detailsToggle).not.toBeNull();
+    expect(detailsToggle?.getAttribute('aria-expanded')).toBe('false');
+    const collapsedPanel = container.querySelector<HTMLElement>(
+      '[data-testid="ovb-error-details-panel"]',
+    );
+    expect(collapsedPanel?.hidden).toBe(true);
+
+    await act(async () => {
+      detailsToggle?.click();
+    });
+    const detailsPanel = container.querySelector<HTMLElement>(
+      '[data-testid="ovb-error-details-panel"]',
+    );
+    expect(detailsPanel?.hidden).toBe(false);
+    expect(detailsPanel?.textContent).toContain('WASM trap: unreachable');
+
+    // Retry re-runs verification and clears the banner on success
+    const retryBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-ovb-error-retry"]',
+    );
+    expect(retryBtn).not.toBeNull();
+    await act(async () => {
+      retryBtn?.click();
+    });
+    await flushAsync();
+
+    expect(verifyOvbBundle).toHaveBeenCalledTimes(2);
+    expect(container.querySelector('[data-testid="ovb-error-banner"]')).toBeNull();
+    expect(
+      container
+        .querySelector('[data-testid="ovb-overall-verdict"]')
+        ?.getAttribute('data-verdict-kind'),
+    ).toBe('verified');
+  });
+
+  it('maps tamper simulation failures through mapOvbError with recovery controls', async () => {
+    const verifyOvbBundle = vi.fn(async () =>
+      makeReport({
+        ok: true,
+        verdictKind: 'verified',
+        passedPhases: 10,
+        totalPhases: 10,
+        passedChecks: 45,
+        totalChecks: 45,
+        phases: [],
+        error: null,
+      }),
+    );
+    const tamperOvbReceiptByte = vi.fn(async () => {
+      throw new VerifyWorkerError('worker-timeout', 'tamper worker timed out after 30000ms');
+    });
+    const api = makeVerifyApi(verifyOvbBundle, { tamperOvbReceiptByte });
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="pt-BR" storageKey="test-locale-tamper">
+        <OvbVerifierPanel wasm={{ kind: 'ready', api }} />
+      </LocaleProvider>,
+    );
+    await flushAsync();
+
+    const tamperBtn = container.querySelector<HTMLButtonElement>('[data-testid="btn-tamper-ovb"]');
+    expect(tamperBtn).not.toBeNull();
+    await act(async () => {
+      tamperBtn?.click();
+    });
+    await flushAsync();
+
+    const banner = container.querySelector('[data-testid="ovb-error-banner"]');
+    expect(banner).not.toBeNull();
+    expect(banner?.getAttribute('data-error-category')).toBe('ovb-timeout');
+    expect(banner?.textContent).toContain(PT_BR.errors.ovb.timeout.summary);
+    expect(container.querySelector('[data-testid="btn-ovb-error-retry"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="btn-ovb-error-restart"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="btn-ovb-error-dismiss"]')).not.toBeNull();
+  });
+
+  it('renders a Cancel button while verifying that aborts the active request and re-enables controls', async () => {
+    let observedSignal: AbortSignal | undefined;
+    const verifyOvbBundle = vi.fn(
+      (_bytes: Uint8Array, _trustRootJson?: string, options?: VerifyRequestOptions) =>
+        new Promise<OvbVerificationReport>((_resolve, reject) => {
+          observedSignal = options?.signal;
+          options?.signal?.addEventListener('abort', () => {
+            reject(new VerifyWorkerError('worker-aborted', 'Verification cancelled by user'));
+          });
+        }),
+    );
+    const api = makeVerifyApi(verifyOvbBundle);
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="en" storageKey="test-locale-cancel">
+        <OvbVerifierPanel wasm={{ kind: 'ready', api }} />
+      </LocaleProvider>,
+    );
+    await flushAsync();
+
+    const cancelBtn = container.querySelector<HTMLButtonElement>('[data-testid="btn-cancel-ovb"]');
+    const reverifyBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-reverify-ovb"]',
+    );
+    const tamperBtn = container.querySelector<HTMLButtonElement>('[data-testid="btn-tamper-ovb"]');
+    expect(cancelBtn).not.toBeNull();
+    expect(reverifyBtn?.disabled).toBe(true);
+    expect(tamperBtn?.disabled).toBe(true);
+    expect(observedSignal?.aborted).toBe(false);
+
+    await act(async () => {
+      cancelBtn?.click();
+    });
+    await flushAsync();
+
+    expect(observedSignal?.aborted).toBe(true);
+    expect(container.querySelector('[data-testid="btn-cancel-ovb"]')).toBeNull();
+    expect(reverifyBtn?.disabled).toBe(false);
+    expect(tamperBtn?.disabled).toBe(false);
+
+    const banner = container.querySelector('[data-testid="ovb-error-banner"]');
+    expect(banner?.getAttribute('data-error-category')).toBe('ovb-cancelled');
+    expect(banner?.textContent).toContain(EN.errors.ovb.cancelled.summary);
+
+    // Dismiss hides banner and returns focus to the Re-verify button
+    const dismissBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-ovb-error-dismiss"]',
+    );
+    await act(async () => {
+      dismissBtn?.click();
+    });
+    expect(container.querySelector('[data-testid="ovb-error-banner"]')).toBeNull();
+    expect(document.activeElement).toBe(reverifyBtn);
+  });
+
+  it('opens circuit breaker after 3 worker crashes and recovers when clicking Restart verifier', async () => {
+    let crashRemaining = 3;
+    const api = await createWorkerVerifyApi(
+      () => {
+        const worker = new IntegrationFakeWorker();
+        worker.onPostMessage = (msg, w) => {
+          queueMicrotask(() => {
+            if (msg.type === 'init') {
+              w.emitMessage({ type: 'ready' });
+              return;
+            }
+            if (crashRemaining > 0) {
+              crashRemaining -= 1;
+              w.emitError('fatal WASM worker crash');
+            } else if (msg.type === 'verify-ovb') {
+              w.emitMessage({
+                type: 'ovb-result',
+                id: msg.id,
+                report: makeReport({
+                  ok: true,
+                  verdictKind: 'verified',
+                  passedPhases: 10,
+                  totalPhases: 10,
+                  passedChecks: 45,
+                  totalChecks: 45,
+                  phases: [],
+                  error: null,
+                }),
+              });
+            }
+          });
+        };
+        return worker;
+      },
+      { maxCrashes: 3, crashWindowMs: 60_000 },
+    );
+
+    const { container } = render(<SupervisedHarness api={api} />);
+    // Crash 1 (initial auto-verify)
+    await flushAsync();
+    expect(container.querySelector('[data-testid="harness-wasm-state"]')?.textContent).toBe(
+      'ready',
+    );
+    expect(
+      container
+        .querySelector('[data-testid="ovb-error-banner"]')
+        ?.getAttribute('data-error-category'),
+    ).toBe('ovb-worker-crashed');
+
+    // Crash 2 (click Retry)
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="btn-ovb-error-retry"]')?.click();
+    });
+    await flushAsync();
+    expect(container.querySelector('[data-testid="harness-wasm-state"]')?.textContent).toBe(
+      'ready',
+    );
+
+    // Crash 3 (click Retry) -> circuit opens -> failed state
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="btn-ovb-error-retry"]')?.click();
+    });
+    await flushAsync();
+    expect(container.querySelector('[data-testid="harness-wasm-state"]')?.textContent).toBe(
+      'failed',
+    );
+
+    // Click Restart verifier -> resets circuit breaker -> ready -> re-verify succeeds
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="btn-ovb-error-restart"]')?.click();
+    });
+    await flushAsync();
+    expect(container.querySelector('[data-testid="harness-wasm-state"]')?.textContent).toBe(
+      'ready',
+    );
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="btn-reverify-ovb"]')?.click();
+    });
+    await flushAsync();
+
+    expect(
+      container
+        .querySelector('[data-testid="ovb-overall-verdict"]')
+        ?.getAttribute('data-verdict-kind'),
+    ).toBe('verified');
+    expect(container.querySelector('[data-testid="ovb-error-banner"]')).toBeNull();
+    api.dispose();
   });
 });
