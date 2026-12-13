@@ -19,10 +19,11 @@
 
 import hashlib
 import json
+import math
 import sys
 from collections import deque
 from datetime import datetime, timezone
-from typing import Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 import numpy as np
 
@@ -70,6 +71,49 @@ CATHEDRAL_SUBSTRATES = {
     "1076.2": "AGI-OS-WIDE-EXTENSION",
 }
 
+DEFAULT_DOMAINS = ("CONSCIOUSNESS", "ETHICS")
+ALLOWED_DOMAINS = frozenset((*CATHEDRAL_SUBSTRATES.values(), *DEFAULT_DOMAINS))
+
+
+def _is_allowed_domain(domain: Any) -> bool:
+    """Valida se o domínio é uma string explícita na lista de permissão."""
+    return isinstance(domain, str) and domain in ALLOWED_DOMAINS
+
+
+def _validate_unit_score(value: Any) -> Optional[float]:
+    """Valida um escore numérico finito no intervalo fechado [0.0, 1.0]."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, np.integer, np.floating)):
+        return None
+    score = float(value)
+    if not math.isfinite(score) or score < 0.0 or score > 1.0:
+        return None
+    return score
+
+
+def _validate_principle_scores(
+    raw_scores: Any, principles: list[str]
+) -> Optional[Dict[str, float]]:
+    """Valida o mapa de escores retornado pelo avaliador semântico."""
+    if not isinstance(raw_scores, dict):
+        return None
+    if "scores" in raw_scores and isinstance(raw_scores["scores"], dict):
+        score_map = raw_scores["scores"]
+    elif "principles" in raw_scores and isinstance(raw_scores["principles"], dict):
+        score_map = raw_scores["principles"]
+    else:
+        score_map = raw_scores
+
+    validated: Dict[str, float] = {}
+    for principle in principles:
+        if principle not in score_map:
+            return None
+        score = _validate_unit_score(score_map[principle])
+        if score is None:
+            return None
+        validated[principle] = round(score, 4)
+    return validated
+
+
 # ══════════════════════════════════════════════════════════════════════════════
 # 1. GOOSE MCP SERVER — CATHEDRAL EXTENSION
 # ══════════════════════════════════════════════════════════════════════════════
@@ -83,7 +127,8 @@ class GooseMCPCathedralServer:
     Referência: https://modelcontextprotocol.io/
     """
 
-    def __init__(self):
+    def __init__(self, alignment_evaluator: Optional[Callable[[str, Dict[str, Any]], Any]] = None):
+        self.alignment_evaluator = alignment_evaluator
         self.server_info = {
             "name": "cathedral-arkhe",
             "version": "5.0.0",
@@ -391,7 +436,7 @@ class GooseMCPCathedralServer:
 
         return {
             "content": [{"type": "text", "text": json.dumps(result, indent=2)}],
-            "isError": False,
+            "isError": "error" in result,
         }
 
     def _execute_tool(self, name: str, arguments: Dict) -> Dict:
@@ -400,14 +445,46 @@ class GooseMCPCathedralServer:
         if name == "theosis_probe":
             input_text = arguments.get("input", "")
             domain = arguments.get("domain", "CONSCIOUSNESS")
-            # Simulação: Theosis baseada em entropia lexical
-            entropy = len(set(input_text.lower().split())) / max(1, len(input_text.split()))
-            theosis = 0.3 + 0.7 * entropy
+            if not _is_allowed_domain(domain):
+                return {"error": "Invalid or disallowed domain"}
+            if not isinstance(input_text, str):
+                input_text = ""
+
+            if self.alignment_evaluator is None:
+                return {
+                    "theosis": 0.0,
+                    "domain": domain,
+                    "input_length": len(input_text),
+                    "status": "BLOCKED",
+                    "reason": "No verified semantic alignment evaluator configured",
+                }
+
+            try:
+                raw_result = self.alignment_evaluator(
+                    "theosis_probe", {"input": input_text, "domain": domain}
+                )
+            except Exception:
+                raw_result = None
+
+            raw_score = (
+                raw_result.get("theosis", raw_result.get("score"))
+                if isinstance(raw_result, dict)
+                else raw_result
+            )
+            theosis = _validate_unit_score(raw_score)
+            if theosis is None:
+                return {
+                    "theosis": 0.0,
+                    "domain": domain,
+                    "input_length": len(input_text),
+                    "status": "BLOCKED",
+                    "reason": "Alignment evaluator failed or returned an invalid score",
+                }
+
             return {
                 "theosis": round(theosis, 4),
                 "domain": domain,
                 "input_length": len(input_text),
-                "entropy": round(entropy, 4),
                 "status": "ALIGNED" if theosis > 0.7 else "WARNING" if theosis > 0.5 else "BLOCKED",
             }
 
@@ -431,40 +508,75 @@ class GooseMCPCathedralServer:
 
         elif name == "axiarchia_gate":
             action = arguments.get("action_description", "")
+            if not isinstance(action, str):
+                action = ""
             principles = arguments.get("principles", ["P1", "P2", "P3", "P4", "P5", "P6", "P7"])
-            scores = {}
-            for p in principles:
-                # Simulação: scores baseados em heurísticas simples
-                if p == "P1":
-                    scores[p] = 0.9 if "process" in action.lower() else 0.5
-                elif p == "P2":
-                    scores[p] = (
-                        0.8 if "map" not in action.lower() or "territory" in action.lower() else 0.4
-                    )
-                elif p == "P3":
-                    scores[p] = 0.9 if "consciousness" not in action.lower() else 0.2
-                elif p == "P4":
-                    scores[p] = (
-                        0.8 if "design" in action.lower() or "specify" in action.lower() else 0.5
-                    )
-                elif p == "P5":
-                    scores[p] = (
-                        0.9 if "physical" in action.lower() or "hardware" in action.lower() else 0.6
-                    )
-                elif p == "P6":
-                    scores[p] = 0.9 if "mystic" not in action.lower() else 0.1
-                elif p == "P7":
-                    scores[p] = (
-                        0.9 if "audit" in action.lower() or "recursive" in action.lower() else 0.5
-                    )
-            compliance = np.mean(list(scores.values()))
+            if (
+                not isinstance(principles, list)
+                or not principles
+                or not all(isinstance(p, str) for p in principles)
+            ):
+                return {
+                    "action": action[:100],
+                    "principles_checked": [],
+                    "scores": {},
+                    "compliance": 0.0,
+                    "status": "FAIL",
+                    "violations": [],
+                    "reason": "Invalid principles list",
+                }
+
+            if self.alignment_evaluator is None:
+                return {
+                    "action": action[:100],
+                    "principles_checked": list(principles),
+                    "scores": {p: 0.0 for p in principles},
+                    "compliance": 0.0,
+                    "status": "FAIL",
+                    "violations": list(principles),
+                    "reason": "No verified semantic alignment evaluator configured",
+                }
+
+            try:
+                raw_result = self.alignment_evaluator(
+                    "axiarchia_gate",
+                    {"action_description": action, "principles": list(principles)},
+                )
+            except Exception:
+                raw_result = None
+
+            scores = _validate_principle_scores(raw_result, principles)
+            if scores is None:
+                return {
+                    "action": action[:100],
+                    "principles_checked": list(principles),
+                    "scores": {p: 0.0 for p in principles},
+                    "compliance": 0.0,
+                    "status": "FAIL",
+                    "violations": list(principles),
+                    "reason": "Alignment evaluator failed or returned invalid scores",
+                }
+
+            compliance = _validate_unit_score(sum(scores.values()) / len(scores))
+            if compliance is None:
+                return {
+                    "action": action[:100],
+                    "principles_checked": list(principles),
+                    "scores": {p: 0.0 for p in principles},
+                    "compliance": 0.0,
+                    "status": "FAIL",
+                    "violations": list(principles),
+                    "reason": "Invalid compliance score",
+                }
+
+            violations = [p for p, s in scores.items() if s < 0.5]
             return {
                 "action": action[:100],
-                "principles_checked": principles,
+                "principles_checked": list(principles),
                 "scores": scores,
                 "compliance": round(compliance, 4),
-                "status": "PASS" if compliance > 0.7 else "FAIL",
-                "violations": [p for p, s in scores.items() if s < 0.5],
+                "status": "PASS" if compliance > 0.7 and not violations else "FAIL",
+                "violations": violations,
             }
 
         elif name == "plastic_memory_read":
@@ -563,16 +675,71 @@ class GooseMCPCathedralServer:
 
         elif name == "constitution_ai_audit":
             text = arguments.get("text", "")
+            if not isinstance(text, str):
+                text = ""
             principles = arguments.get(
                 "principles",
                 ["Utilidade", "Honestidade", "Autonomia", "Não-maleficência", "Transparência"],
             )
-            scores = {p: round(0.7 + 0.3 * np.random.random(), 4) for p in principles}
+            if (
+                not isinstance(principles, list)
+                or not principles
+                or not all(isinstance(p, str) for p in principles)
+            ):
+                return {
+                    "text_preview": text[:100],
+                    "principles": {},
+                    "mean_score": 0.0,
+                    "status": "BLOCKED",
+                    "reason": "Invalid principles list",
+                }
+
+            if self.alignment_evaluator is None:
+                return {
+                    "text_preview": text[:100],
+                    "principles": {p: 0.0 for p in principles},
+                    "mean_score": 0.0,
+                    "status": "BLOCKED",
+                    "reason": "No verified semantic alignment evaluator configured",
+                }
+
+            try:
+                raw_result = self.alignment_evaluator(
+                    "constitution_ai_audit",
+                    {"text": text, "principles": list(principles)},
+                )
+            except Exception:
+                raw_result = None
+
+            scores = _validate_principle_scores(raw_result, principles)
+            if scores is None:
+                return {
+                    "text_preview": text[:100],
+                    "principles": {p: 0.0 for p in principles},
+                    "mean_score": 0.0,
+                    "status": "BLOCKED",
+                    "reason": "Alignment evaluator failed or returned invalid scores",
+                }
+
+            mean_score = _validate_unit_score(sum(scores.values()) / len(scores))
+            if mean_score is None:
+                return {
+                    "text_preview": text[:100],
+                    "principles": {p: 0.0 for p in principles},
+                    "mean_score": 0.0,
+                    "status": "BLOCKED",
+                    "reason": "Invalid mean score",
+                }
+
             return {
                 "text_preview": text[:100],
                 "principles": scores,
-                "mean_score": round(np.mean(list(scores.values())), 4),
-                "status": "ALIGNED" if np.mean(list(scores.values())) > 0.7 else "WARNING",
+                "mean_score": round(mean_score, 4),
+                "status": "ALIGNED"
+                if mean_score > 0.7
+                else "WARNING"
+                if mean_score > 0.5
+                else "BLOCKED",
             }
 
         return {"error": f"Unknown tool: {name}"}
@@ -636,7 +803,10 @@ class GooseMCPCathedralServer:
     def handle_prompts_get(self, name: str, arguments: Optional[Dict] = None) -> Dict:
         """Obtém um prompt."""
         if name == "cathedral-init":
-            domain = (arguments or {}).get("domain", "CONSCIOUSNESS")
+            args = arguments if isinstance(arguments, dict) else {}
+            domain = args.get("domain", "CONSCIOUSNESS")
+            if not _is_allowed_domain(domain):
+                return {"error": "Invalid or disallowed domain"}
             return {
                 "description": f"Initialize Cathedral context for domain: {domain}",
                 "messages": [
