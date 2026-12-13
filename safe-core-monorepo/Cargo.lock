@@ -262,11 +262,13 @@ dependencies = [
  "arkhe-evidence-client",
  "arkhe-inference",
  "arkhe-kernel-baremetal",
+ "arkhe-pqc-core",
  "arkhe-prompt-detector",
  "arkhe-rsi",
  "arkhe-rsi-core",
  "arkhe-safe-core",
  "arkhe-session-evaluator",
+ "arkhe-tee",
  "arkhe-web3-security",
  "async-trait",
  "blake3",
@@ -279,12 +281,15 @@ dependencies = [
  "protoc-bin-vendored",
  "rcgen",
  "reqwest 0.13.4",
+ "rustls",
+ "rustls-pemfile",
  "serde",
  "serde_json",
  "subtle",
  "tempfile",
  "thiserror 1.0.69",
  "tokio",
+ "tokio-rustls",
  "tokio-stream",
  "tonic",
  "tonic-build",
@@ -382,14 +387,17 @@ dependencies = [
  "blake3",
  "ed25519-dalek",
  "hex",
+ "rcgen",
  "rustls",
  "rustls-pemfile",
  "rustls-pki-types",
  "serde",
  "serde_json",
+ "subtle",
  "thiserror 1.0.69",
  "tokio",
  "tokio-rustls",
+ "x509-cert",
 ]
 
 [[package]]
@@ -2494,7 +2502,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e7c1832837b905bbfb5101e07cc24c8deddf52f93225eee6ead5f4d63d53ddcb"
 dependencies = [
  "const-oid 0.9.6",
- "pem-rfc7468",
+ "pem-rfc7468 0.7.0",
  "zeroize",
 ]
 
@@ -2507,6 +2515,7 @@ dependencies = [
  "const-oid 0.10.2",
  "der_derive",
  "flagset",
+ "pem-rfc7468 1.0.0",
  "zeroize",
 ]
 
@@ -5645,6 +5654,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "pem-rfc7468"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a6305423e0e7738146434843d1694d621cce767262b2a86910beab705e4493d9"
+dependencies = [
+ "base64ct",
+]
+
+[[package]]
 name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8245,6 +8263,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1f3ccbac311fea05f86f61904b462b55fb3df8837a366dfc601a0161d0532f20"
 
 [[package]]
+name = "tls_codec"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0de2e01245e2bb89d6f05801c564fa27624dbd7b1846859876c7dad82e90bf6b"
+dependencies = [
+ "tls_codec_derive",
+ "zeroize",
+]
+
+[[package]]
+name = "tls_codec_derive"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2d2e76690929402faae40aebdda620a2c0e25dd6d3b9afe48867dfd95991f4bd"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.118",
+]
+
+[[package]]
 name = "tokenizers"
 version = "0.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10146,6 +10185,7 @@ dependencies = [
  "const-oid 0.10.2",
  "der 0.8.2",
  "spki 0.8.0",
+ "tls_codec",
 ]
 
 [[package]]

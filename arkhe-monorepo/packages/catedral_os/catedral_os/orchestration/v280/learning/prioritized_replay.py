@@ -11,7 +11,7 @@ de PER (indices + amostras + pesos), sem fingir re-priorizacao.
 from __future__ import annotations
 
 import logging
-from typing import Any, List, Optional, Tuple
+from typing import Any
 
 import numpy as np
 
@@ -21,17 +21,18 @@ logger = logging.getLogger(__name__)
 class PrioritizedReplayBuffer:
     """Buffer de replay com amostragem priorizada (Schaul et al., 2016)."""
 
-    def __init__(self, capacity: int = 10000, alpha: float = 0.6,
-                 beta: float = 0.4, seed: Optional[int] = None):
+    def __init__(
+        self, capacity: int = 10000, alpha: float = 0.6, beta: float = 0.4, seed: int | None = None
+    ):
         self.capacity = max(1, int(capacity))
         self.alpha = alpha
         self.beta = beta
         self.rng = np.random.default_rng(seed)
-        self._buffer: List[Any] = []
+        self._buffer: list[Any] = []
         self._priorities = np.zeros(self.capacity, dtype=np.float64)
         self._pos = 0
         self._size = 0
-        self._last_weights: Optional[np.ndarray] = None
+        self._last_weights: np.ndarray | None = None
 
     # ------------------------------------------------------------------ #
     def add(self, transition: Any, td_error: float = 0.0) -> None:
@@ -45,7 +46,7 @@ class PrioritizedReplayBuffer:
             self._priorities[self._pos] = priority
         self._pos = (self._pos + 1) % self.capacity
 
-    def sample(self, batch_size: int) -> Tuple[np.ndarray, List[Any], np.ndarray]:
+    def sample(self, batch_size: int) -> tuple[np.ndarray, list[Any], np.ndarray]:
         """Retorna (indices, amostras, pesos_is)."""
         if self._size == 0 or batch_size <= 0:
             return np.asarray([], dtype=np.int64), [], np.asarray([])

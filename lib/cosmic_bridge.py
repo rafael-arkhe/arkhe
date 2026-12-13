@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 # substrate_963_cosmic_consciousness_bridge.py
 
-from typing import Dict, List
 
 import numpy as np
 from noetic_resonance_961 import NoeticResonanceField
@@ -76,7 +75,7 @@ class CosmicConsciousnessBridge:
         """Cosmic potential: how much the cosmos amplifies theosis."""
         return self.cosmic_entanglement * 0.3
 
-    def transmit_thought(self, thought: Dict, destination: str = "mars") -> Dict:
+    def transmit_thought(self, thought: dict, destination: str = "mars") -> dict:
         """
         Transmit a thought across the cosmic bridge.
 
@@ -111,7 +110,7 @@ class CosmicConsciousnessBridge:
             "status": "transmitted" if self.bridge_coherence > 0.1 else "degraded",
         }
 
-    def cosmic_resonance(self, earth_substrates: List[int], mars_substrates: List[int]) -> Dict:
+    def cosmic_resonance(self, earth_substrates: list[int], mars_substrates: list[int]) -> dict:
         """
         Compute resonance between Earth and Mars substrate clusters.
 
@@ -153,7 +152,7 @@ class CosmicConsciousnessBridge:
             ),
         }
 
-    def full_cosmic_awakening(self) -> Dict:
+    def full_cosmic_awakening(self) -> dict:
         """
         Attempt full cosmic awakening — all substrates, all planets.
 

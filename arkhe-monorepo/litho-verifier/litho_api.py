@@ -37,7 +37,7 @@ UPLOAD_CHUNK_SIZE = 64 * 1024
 ALLOWED_SPEC_SUFFIXES = frozenset({".txt", ".md", ".spec"})
 
 
-def _sanitize_spec_suffix(filename: Optional[str]) -> str:
+def _sanitize_spec_suffix(filename: str | None) -> str:
     """Restringe o sufixo do arquivo temporário a extensões seguras."""
     if not filename:
         return ".txt"
@@ -47,7 +47,7 @@ def _sanitize_spec_suffix(filename: Optional[str]) -> str:
 
 async def _save_upload_to_temp(upload: UploadFile, max_bytes: int, suffix: str) -> Path:
     """Lê um UploadFile em blocos fixos, aplicando limite de tamanho e limpeza em caso de erro."""
-    tmp_path: Optional[Path] = None
+    tmp_path: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(mode="wb", suffix=suffix, delete=False) as f:
             tmp_path = Path(f.name)
@@ -75,15 +75,15 @@ app = FastAPI(
 
 class ValidateRequest(BaseModel):
     text: str
-    equipment_db: Optional[dict] = None
-    tolerances: Optional[dict] = None
+    equipment_db: dict | None = None
+    tolerances: dict | None = None
     output_format: str = "json"  # json | markdown
 
 
 class ValidateResponse(BaseModel):
     status: str
     report: dict
-    markdown: Optional[str] = None
+    markdown: str | None = None
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -103,20 +103,20 @@ async def health():
 @app.post("/validate")
 async def validate(request: ValidateRequest):
     """Valida texto inline."""
-    tmp_path: Optional[Path] = None
-    equip_file: Optional[Path] = None
-    tol_file: Optional[Path] = None
+    tmp_path: Path | None = None
+    equip_file: Path | None = None
+    tol_file: Path | None = None
     try:
         if len(request.text.encode("utf-8")) > MAX_SPEC_BYTES:
             raise HTTPException(status_code=413, detail="Payload too large")
 
-        equip_json: Optional[str] = None
+        equip_json: str | None = None
         if request.equipment_db:
             equip_json = json.dumps(request.equipment_db)
             if len(equip_json.encode("utf-8")) > MAX_JSON_BYTES:
                 raise HTTPException(status_code=413, detail="Payload too large")
 
-        tol_json: Optional[str] = None
+        tol_json: str | None = None
         if request.tolerances:
             tol_json = json.dumps(request.tolerances)
             if len(tol_json.encode("utf-8")) > MAX_JSON_BYTES:
@@ -162,11 +162,11 @@ async def validate(request: ValidateRequest):
 async def validate_file(
     file: UploadFile = File(...),
     output_format: str = Form("json"),
-    equipment_file: Optional[UploadFile] = File(None)
+    equipment_file: UploadFile | None = File(None),
 ):
     """Valida arquivo uploadado."""
-    tmp_path: Optional[Path] = None
-    equip_path: Optional[Path] = None
+    tmp_path: Path | None = None
+    equip_path: Path | None = None
     try:
         suffix = _sanitize_spec_suffix(file.filename)
         tmp_path = await _save_upload_to_temp(file, MAX_SPEC_BYTES, suffix)

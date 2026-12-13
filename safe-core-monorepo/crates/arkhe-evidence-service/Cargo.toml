@@ -17,8 +17,13 @@ name = "arkhe-evidence-service"
 path = "src/bin/arkhe-evidence-service.rs"
 
 [[bin]]
-name = "arkhe-witness"
-path = "src/bin/arkhe-witness.rs"
+name = "arkhe-witness-node"
+path = "src/bin/arkhe-witness-node.rs"
+
+[[test]]
+name = "tee_mtls_service"
+path = "tests/tee_mtls_service.rs"
+required-features = ["local-dev-simulator"]
 
 [dependencies]
 arkhe-core = { package = "arkhe-safe-core", path = "../arkhe-safe-core", version = "0.1.0" }

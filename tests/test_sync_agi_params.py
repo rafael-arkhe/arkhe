@@ -28,8 +28,12 @@ def _seed_workspace(tmp_path: Path) -> Path:
         "import Mathlib\nimport Boundary\nimport AGIParams\n",
         encoding="utf-8",
     )
+    (tmp_path / "lean-llm-agi" / "AGIKernel.lean").write_text(
+        "import Init\nimport AGIKernelParams\n",
+        encoding="utf-8",
+    )
     (tmp_path / "lean-llm-agi" / "lakefile.toml").write_text(
-        '[[lean_lib]]\nname = "AGIParams"\n',
+        '[[lean_lib]]\nname = "AGIKernelParams"\n\n[[lean_lib]]\nname = "AGIParams"\n',
         encoding="utf-8",
     )
     (tmp_path / "arkhe-rsi-jax").mkdir(parents=True, exist_ok=True)
@@ -50,9 +54,11 @@ def _stage_minimal_repo(tmp_path: Path) -> Path:
     files = [
         sync_agi_params.MANIFEST_REL,
         sync_agi_params.LEAN_MODULE_REL,
+        sync_agi_params.LEAN_KERNEL_MODULE_REL,
         sync_agi_params.PYTHON_MODULE_REL,
         sync_agi_params.RUST_MODULE_REL,
         sync_agi_params.LEAN_AGI_REL,
+        sync_agi_params.LEAN_AGI_KERNEL_REL,
         sync_agi_params.LEAN_LAKEFILE_REL,
         sync_agi_params.PYTHON_VALIDATOR_REL,
         sync_agi_params.RUST_LIB_REL,
@@ -102,6 +108,7 @@ def test_check_fails_when_generated_python_file_is_edited(tmp_path: Path) -> Non
     "target_rel",
     [
         sync_agi_params.LEAN_MODULE_REL,
+        sync_agi_params.LEAN_KERNEL_MODULE_REL,
         sync_agi_params.PYTHON_MODULE_REL,
         sync_agi_params.RUST_MODULE_REL,
     ],
@@ -118,6 +125,22 @@ def test_check_detects_missing_lean_import(tmp_path: Path) -> None:
     agi_lean = root / sync_agi_params.LEAN_AGI_REL
     content = agi_lean.read_text(encoding="utf-8").replace("import AGIParams\n", "")
     agi_lean.write_text(content, encoding="utf-8")
+    assert sync_agi_params.main(["--check", "--root", str(root)]) == 1
+
+
+def test_check_detects_missing_lean_kernel_import(tmp_path: Path) -> None:
+    root = _stage_minimal_repo(tmp_path)
+    agi_kernel = root / sync_agi_params.LEAN_AGI_KERNEL_REL
+    content = agi_kernel.read_text(encoding="utf-8").replace("import AGIKernelParams\n", "")
+    agi_kernel.write_text(content, encoding="utf-8")
+    assert sync_agi_params.main(["--check", "--root", str(root)]) == 1
+
+
+def test_check_detects_missing_lakefile_kernel_lib(tmp_path: Path) -> None:
+    root = _stage_minimal_repo(tmp_path)
+    lakefile = root / sync_agi_params.LEAN_LAKEFILE_REL
+    content = lakefile.read_text(encoding="utf-8").replace('name = "AGIKernelParams"\n', "")
+    lakefile.write_text(content, encoding="utf-8")
     assert sync_agi_params.main(["--check", "--root", str(root)]) == 1
 
 
@@ -166,3 +189,14 @@ def test_rejects_invalid_perturbation_budget(tmp_path: Path) -> None:
     data["perturbation_budget"] = 0.5
     manifest_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     assert sync_agi_params.main(["--check", "--root", str(root)]) == 1
+
+
+def test_rejects_regime_perturbation_tolerance_below_base(tmp_path: Path) -> None:
+    bad_manifest = tmp_path / "agi_params.json"
+    bad_payload = json.loads((ROOT / "agi_params.json").read_text(encoding="utf-8"))
+    bad_payload["sharp_warmup_perturbation_tolerance"] = 0.1
+    bad_manifest.write_text(json.dumps(bad_payload), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="sharp_warmup_perturbation_tolerance"):
+        sync_agi_params.load_manifest(bad_manifest)
+
