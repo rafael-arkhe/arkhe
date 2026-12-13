@@ -146,8 +146,8 @@ pub fn verify_c2pa_claim_signature(
     serde_json::to_string(&result).map_err(|e| JsValue::from_str(&e.to_string()))
 }
 
-/// Verify an ML-DSA-65 (FIPS 204) signature locally using `arkhe-verify-core`'s
-/// local adapter, with an explicit hex-encoded FIPS 204 context (`""` for `&[]`).
+/// Verify an ML-DSA-65 (FIPS 204) signature locally using `arkhe-verify-primitives`,
+/// with an explicit hex-encoded FIPS 204 context (`""` for `&[]`).
 #[wasm_bindgen]
 pub fn verify_ml_dsa_65(
     message: &[u8],
@@ -155,15 +155,16 @@ pub fn verify_ml_dsa_65(
     public_key_hex: &str,
     fips204_context_hex: &str,
 ) -> Result<bool, JsValue> {
+    let sig = hex::decode(signature_hex).map_err(|_| JsValue::from_str("invalid signature_hex"))?;
+    let pk =
+        hex::decode(public_key_hex).map_err(|_| JsValue::from_str("invalid public_key_hex"))?;
     let ctx = hex::decode(fips204_context_hex)
         .map_err(|_| JsValue::from_str("invalid fips204_context_hex"))?;
-    arkhe_verify_core::c2pa::mldsa65::verify_with_context(
-        message,
-        signature_hex,
-        public_key_hex,
-        &ctx,
-    )
-    .map_err(|e| JsValue::from_str(&e.to_string()))
+    match arkhe_verify_primitives::ml_dsa_65::verify_ml_dsa_65(message, &sig, &pk, &ctx) {
+        Ok(()) => Ok(true),
+        Err(arkhe_verify_primitives::ml_dsa_65::MlDsa65Error::InvalidSignature) => Ok(false),
+        Err(e) => Err(JsValue::from_str(&e.to_string())),
+    }
 }
 
 /// Verify a BLAKE3 MMR proof offline; anchoring transport is not an authority.

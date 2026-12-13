@@ -50,7 +50,7 @@ def run_script(script_name, args, description):
 
 def load_json(path):
     try:
-        with open(path, 'r', encoding='utf-8') as fh:
+        with open(path, encoding="utf-8") as fh:
             return json.load(fh)
     except Exception as exc:  # noqa: BLE001
         print(f"ERRO ao ler JSON {path}: {exc}")

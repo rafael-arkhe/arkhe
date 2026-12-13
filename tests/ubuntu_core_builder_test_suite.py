@@ -3,7 +3,6 @@ import json
 import sys
 import time
 from pathlib import Path
-from typing import List
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -20,7 +19,7 @@ from substrate_255 import (  # noqa: E402
 
 TESTS_PASSED = 0
 TESTS_FAILED = 0
-TEST_RESULTS: List[tuple] = []
+TEST_RESULTS: list[tuple] = []
 
 
 def test(name: str):

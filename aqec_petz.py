@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """aqec_petz.py — Mapa de recuperação de Petz em NumPy puro.
 
 BLOCO 509 v69 (vetado) — C9:

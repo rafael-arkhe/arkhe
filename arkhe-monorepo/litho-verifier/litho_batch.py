@@ -12,24 +12,21 @@ Integração CI/CD:
   python litho_batch.py --input-dir ./specs --fail-on-error  # exit code 1 se ERROR
 """
 
-import os
-import sys
-import json
-import time
 import argparse
+import json
 import logging
-from pathlib import Path
-from datetime import datetime, timezone
-from typing import List, Dict, Any, Optional
-from dataclasses import dataclass, asdict
+import sys
+import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+from pathlib import Path
 
 # Importar do litho_verifier
-from litho_verifier_v310 import run, to_markdown, DEFAULT_EQUIPMENT_DB
+from litho_verifier_v310 import run, to_markdown
 
 logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+    level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 )
 logger = logging.getLogger(__name__)
 
@@ -44,11 +41,11 @@ class BatchResult:
     warning: int
     error: int
     unverifiable: int
-    report_path: Optional[str] = None
-    error_msg: Optional[str] = None
+    report_path: str | None = None
+    error_msg: str | None = None
 
 
-def process_file(file_path: Path, output_dir: Path, output_formats: List[str]) -> BatchResult:
+def process_file(file_path: Path, output_dir: Path, output_formats: list[str]) -> BatchResult:
     """Processa um único arquivo de especificação."""
     try:
         report = run(file_path)
@@ -100,10 +97,10 @@ def process_file(file_path: Path, output_dir: Path, output_formats: List[str]) -
 def process_batch(
     input_dir: Path,
     output_dir: Path,
-    output_formats: List[str],
+    output_formats: list[str],
     max_workers: int = 4,
-    equipment_file: Optional[Path] = None
-) -> List[BatchResult]:
+    equipment_file: Path | None = None,
+) -> list[BatchResult]:
     """Processa todos os arquivos em um diretório."""
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -116,7 +113,7 @@ def process_batch(
 
     logger.info(f"Processando {len(files)} arquivo(s) com {max_workers} worker(s)...")
 
-    results: List[BatchResult] = []
+    results: list[BatchResult] = []
     with ProcessPoolExecutor(max_workers=max_workers) as executor:
         futures = {executor.submit(process_file, f, output_dir, output_formats): f for f in files}
         for future in as_completed(futures):
@@ -128,7 +125,7 @@ def process_batch(
     return results
 
 
-def generate_summary(results: List[BatchResult], output_dir: Path) -> None:
+def generate_summary(results: list[BatchResult], output_dir: Path) -> None:
     """Gera relatório consolidado do batch."""
     total_confirmed = sum(r.confirmed for r in results)
     total_warning = sum(r.warning for r in results)
@@ -188,7 +185,7 @@ def generate_summary(results: List[BatchResult], output_dir: Path) -> None:
     logger.info(f"Resumo salvo em: {summary_path} e {md_path}")
 
 
-def watch_mode(input_dir: Path, output_dir: Path, output_formats: List[str], interval: int = 30):
+def watch_mode(input_dir: Path, output_dir: Path, output_formats: list[str], interval: int = 30):
     """Modo daemon: observa diretório e processa novos arquivos."""
     logger.info(f"Modo watch ativado: {input_dir} (intervalo: {interval}s)")
     processed: set = set()
@@ -212,7 +209,7 @@ def watch_mode(input_dir: Path, output_dir: Path, output_formats: List[str], int
         time.sleep(interval)
 
 
-def notify_slack(webhook_url: str, results: List[BatchResult]) -> None:
+def notify_slack(webhook_url: str, results: list[BatchResult]) -> None:
     """Envia notificação para Slack."""
     try:
         import urllib.request

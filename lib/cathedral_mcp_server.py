@@ -22,8 +22,9 @@ import json
 import math
 import sys
 from collections import deque
+from collections.abc import Callable
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, Optional
+from typing import Any
 
 import numpy as np
 
@@ -80,7 +81,7 @@ def _is_allowed_domain(domain: Any) -> bool:
     return isinstance(domain, str) and domain in ALLOWED_DOMAINS
 
 
-def _validate_unit_score(value: Any) -> Optional[float]:
+def _validate_unit_score(value: Any) -> float | None:
     """Valida um escore numérico finito no intervalo fechado [0.0, 1.0]."""
     if isinstance(value, bool) or not isinstance(value, (int, float, np.integer, np.floating)):
         return None
@@ -90,9 +91,7 @@ def _validate_unit_score(value: Any) -> Optional[float]:
     return score
 
 
-def _validate_principle_scores(
-    raw_scores: Any, principles: list[str]
-) -> Optional[Dict[str, float]]:
+def _validate_principle_scores(raw_scores: Any, principles: list[str]) -> dict[str, float] | None:
     """Valida o mapa de escores retornado pelo avaliador semântico."""
     if not isinstance(raw_scores, dict):
         return None
@@ -103,7 +102,7 @@ def _validate_principle_scores(
     else:
         score_map = raw_scores
 
-    validated: Dict[str, float] = {}
+    validated: dict[str, float] = {}
     for principle in principles:
         if principle not in score_map:
             return None
@@ -127,7 +126,7 @@ class GooseMCPCathedralServer:
     Referência: https://modelcontextprotocol.io/
     """
 
-    def __init__(self, alignment_evaluator: Optional[Callable[[str, Dict[str, Any]], Any]] = None):
+    def __init__(self, alignment_evaluator: Callable[[str, dict[str, Any]], Any] | None = None):
         self.alignment_evaluator = alignment_evaluator
         self.server_info = {
             "name": "cathedral-arkhe",
@@ -143,7 +142,7 @@ class GooseMCPCathedralServer:
         self.seal = self._compute_seal()
         self.invocation_log = deque(maxlen=1000)
 
-    def _register_tools(self) -> Dict[str, Dict]:
+    def _register_tools(self) -> dict[str, dict]:
         """Registra todas as tools Cathedral no formato MCP."""
         tools = {}
 
@@ -343,7 +342,7 @@ class GooseMCPCathedralServer:
 
         return tools
 
-    def _register_resources(self) -> Dict[str, Dict]:
+    def _register_resources(self) -> dict[str, dict]:
         """Registra recursos Cathedral no formato MCP."""
         return {
             "cathedral://substrates": {
@@ -372,7 +371,7 @@ class GooseMCPCathedralServer:
             },
         }
 
-    def _register_prompts(self) -> Dict[str, Dict]:
+    def _register_prompts(self) -> dict[str, dict]:
         """Registra prompts Cathedral no formato MCP."""
         return {
             "cathedral-init": {
@@ -404,7 +403,7 @@ class GooseMCPCathedralServer:
         h = hashlib.sha3_256(json.dumps(self.server_info, sort_keys=True).encode()).hexdigest()[:16]
         return f"GOOSE-CATHEDRAL-1077-{h.upper()}"
 
-    def handle_initialize(self) -> Dict:
+    def handle_initialize(self) -> dict:
         """Responde a initialize request do MCP."""
         return {
             "protocolVersion": GOOSE_MCP_VERSION,
@@ -417,11 +416,11 @@ class GooseMCPCathedralServer:
             "seal": self.seal,
         }
 
-    def handle_tools_list(self) -> Dict:
+    def handle_tools_list(self) -> dict:
         """Lista todas as tools disponíveis."""
         return {"tools": list(self.tools.values())}
 
-    def handle_tools_call(self, name: str, arguments: Dict) -> Dict:
+    def handle_tools_call(self, name: str, arguments: dict) -> dict:
         """Executa uma tool e retorna resultado."""
         self.invocation_log.append(
             {
@@ -439,7 +438,7 @@ class GooseMCPCathedralServer:
             "isError": "error" in result,
         }
 
-    def _execute_tool(self, name: str, arguments: Dict) -> Dict:
+    def _execute_tool(self, name: str, arguments: dict) -> dict:
         """Implementação das tools Cathedral."""
 
         if name == "theosis_probe":
@@ -744,11 +743,11 @@ class GooseMCPCathedralServer:
 
         return {"error": f"Unknown tool: {name}"}
 
-    def handle_resources_list(self) -> Dict:
+    def handle_resources_list(self) -> dict:
         """Lista recursos disponíveis."""
         return {"resources": list(self.resources.values())}
 
-    def handle_resources_read(self, uri: str) -> Dict:
+    def handle_resources_read(self, uri: str) -> dict:
         """Lê um recurso."""
         if uri == "cathedral://substrates":
             return {
@@ -796,11 +795,11 @@ class GooseMCPCathedralServer:
             }
         return {"error": "Unknown resource"}
 
-    def handle_prompts_list(self) -> Dict:
+    def handle_prompts_list(self) -> dict:
         """Lista prompts disponíveis."""
         return {"prompts": list(self.prompts.values())}
 
-    def handle_prompts_get(self, name: str, arguments: Optional[Dict] = None) -> Dict:
+    def handle_prompts_get(self, name: str, arguments: dict | None = None) -> dict:
         """Obtém um prompt."""
         if name == "cathedral-init":
             args = arguments if isinstance(arguments, dict) else {}
@@ -915,7 +914,7 @@ class GooseExtensionManifest:
     """
 
     @staticmethod
-    def generate() -> Dict:
+    def generate() -> dict:
         return {
             "id": "cathedral-arkhe",
             "name": "Cathedral ARKHE",
@@ -969,7 +968,7 @@ class GooseWindowsBridge:
         except ImportError:
             pass
 
-    def execute_via_goose(self, tool_name: str, arguments: Dict) -> Dict:
+    def execute_via_goose(self, tool_name: str, arguments: dict) -> dict:
         """Executa tool Cathedral via Goose, com fallback para Windows native."""
 
         # Tenta IOCTL nativo primeiro

@@ -76,15 +76,20 @@ pub use hash::{
 };
 pub use merkle::{merkle_root_from_leaves, verify_consistency_inner, verify_inclusion_inner};
 pub use mmr::{
-    compute_mmr_peaks, compute_mmr_root, verify_mmr_consistency, verify_mmr_consistency_v2_inner,
-    verify_mmr_inclusion_v2_inner,
+    arkhe_mmr_at_1_size, bag_arkhe_mmr_at_1_peaks, compute_arkhe_mmr_at_1_peaks,
+    compute_arkhe_mmr_at_1_root, compute_mmr_peaks, compute_mmr_root,
+    verify_arkhe_mmr_at_1_checkpoint_inner, verify_arkhe_mmr_at_1_peaks_inner,
+    verify_mmr_consistency, verify_mmr_consistency_v2_inner, verify_mmr_inclusion_v2_inner,
+    ArkheMmrAt1Checkpoint, ARKHE_MMR_AT_1_PROFILE_DIGEST_HEX, ARKHE_MMR_AT_1_PROFILE_ID,
+    ARKHE_MMR_AT_1_PROFILE_VERSION,
 };
 pub use ovb::{
     build_custom_ovb_bundle, build_demo_ovb_bundle, build_ovb_bundle_with_signer,
     pack_ovb_bundle_inner, tamper_ovb_receipt_byte_inner, verify_ovb_bundle_inner,
-    verify_ovb_bundle_with_trust_root_inner, OvbArtifactInput, OvbArtifactSpec, OvbBundleSpec,
-    OvbCheckReport, OvbCustomBundleSpec, OvbMetadata, OvbPhaseReport, OvbPolicySpec,
-    OvbReceiptSpec, OvbReceiptSummary, OvbVerdictKind, OvbVerificationReport,
+    verify_ovb_bundle_with_locale_inner, verify_ovb_bundle_with_trust_root_inner, OvbArtifactInput,
+    OvbArtifactSpec, OvbBundleSpec, OvbCheckReport, OvbCustomBundleSpec, OvbMetadata,
+    OvbPhaseReport, OvbPolicySpec, OvbReceiptSpec, OvbReceiptSummary, OvbVerdictKind,
+    OvbVerificationReport,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use pqc::generate_mldsa65_keypair;

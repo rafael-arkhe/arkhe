@@ -198,4 +198,106 @@ describe('loadVerify memoization and worker lifecycle', () => {
 
     await expect(loadVerify()).rejects.toThrow(/Web Workers/i);
   });
+
+  it('ephemeral mode validates support once without spawning a background worker and terminates each per-call worker in finally', async () => {
+    const { loadVerify } = await import('./verify-adapter');
+
+    const api = await loadVerify({ mode: 'ephemeral', defaultTimeoutMs: 5_000 });
+    expect(MockWorker.instances).toHaveLength(0);
+
+    // 1. Successful verification spawns one worker and terminates it on settlement
+    const verifyPromise = api.verifyOvbBundle(new Uint8Array([1, 2, 3]), '["k1"]');
+    expect(MockWorker.instances).toHaveLength(1);
+    const worker1 = MockWorker.instances[0];
+    expect(worker1.terminated).toBe(false);
+
+    worker1.emitMessage({ type: 'ready' });
+    const req1 = worker1.posted[1];
+    expect(req1?.type).toBe('verify-ovb');
+    worker1.emitMessage({
+      type: 'ovb-result',
+      id: req1 && 'id' in req1 ? req1.id : 1,
+      report: {
+        ok: true,
+        verdictKind: 'verified',
+        passedPhases: 10,
+        totalPhases: 10,
+        passedChecks: 45,
+        totalChecks: 45,
+        phases: [],
+        metadata: {
+          formatVersion: 2,
+          bundleId: 'abc',
+          algorithm: 'ML-DSA-65 / BLAKE3',
+          mmrRoot: 'def',
+          computedMmrRoot: 'def',
+          wasmDigest: null,
+          policyDigest: null,
+          receiptCount: 1,
+          archiveBytes: 3,
+        },
+        receipts: [],
+        error: null,
+      },
+    });
+    const report = await verifyPromise;
+    expect(report.ok).toBe(true);
+    expect(worker1.terminated).toBe(true);
+
+    // 2. Worker crash terminates immediately and never poisons subsequent calls
+    const crashPromise = api.tamperOvbReceiptByte(new Uint8Array([4, 5]), 0);
+    expect(MockWorker.instances).toHaveLength(2);
+    const worker2 = MockWorker.instances[1];
+    worker2.emitError('RuntimeError: unreachable');
+    await expect(crashPromise).rejects.toThrow(/\[ERR_WORKER_CRASH\]/);
+    expect(worker2.terminated).toBe(true);
+
+    // 3. Subsequent call spawns a fresh worker and succeeds
+    const tamperPromise = api.tamperOvbReceiptByte(new Uint8Array([4, 5]), 0);
+    expect(MockWorker.instances).toHaveLength(3);
+    const worker3 = MockWorker.instances[2];
+    worker3.emitMessage({ type: 'ready' });
+    const req3 = worker3.posted[1];
+    worker3.emitMessage({
+      type: 'tamper-result',
+      id: req3 && 'id' in req3 ? req3.id : 3,
+      bundleBytes: new Uint8Array([9, 9]),
+    });
+    await expect(tamperPromise).resolves.toEqual(new Uint8Array([9, 9]));
+    expect(worker3.terminated).toBe(true);
+
+    // 4. Timeout terminates hung worker immediately
+    vi.useFakeTimers();
+    try {
+      const timeoutPromise = api.verifyOvbBundle(new Uint8Array([1]), undefined, { timeoutMs: 50 });
+      const worker4 = MockWorker.instances[3];
+      expect(worker4.terminated).toBe(false);
+      vi.advanceTimersByTime(60);
+      await expect(timeoutPromise).rejects.toThrow(/\[ERR_WORKER_TIMEOUT\]/);
+      expect(worker4.terminated).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    // 5. AbortSignal terminates worker immediately
+    const controller = new AbortController();
+    const cancelPromise = api.verifyOvbBundle(new Uint8Array([1]), undefined, {
+      signal: controller.signal,
+    });
+    const worker5 = MockWorker.instances[4];
+    expect(worker5.terminated).toBe(false);
+    controller.abort();
+    await expect(cancelPromise).rejects.toThrow(/\[ERR_WORKER_ABORTED\]/);
+    expect(worker5.terminated).toBe(true);
+
+    // Every single spawned worker has been terminated (zero orphans)
+    expect(MockWorker.instances.every((w) => w.terminated)).toBe(true);
+  });
+
+  it('ephemeral mode rejects when WebAssembly is unavailable', async () => {
+    vi.stubGlobal('WebAssembly', undefined);
+    const { loadVerify } = await import('./verify-adapter');
+
+    await expect(loadVerify({ mode: 'ephemeral' })).rejects.toThrow(/WebAssembly/i);
+  });
 });

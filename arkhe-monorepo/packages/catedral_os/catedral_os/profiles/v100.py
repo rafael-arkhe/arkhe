@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import sys
-from typing import List
 
 from catedral_os.profiles.base import ReleaseProfile
 
 
-def _run_v100(argv: List[str]) -> int:
+def _run_v100(argv: list[str]) -> int:
     from catedral_os.orchestration import v100_orchestrator
 
     old_argv = sys.argv
