@@ -19,7 +19,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::encoding::decode_fixed_hex;
 use crate::error::VerifyError;
-use crate::hash::{ct_eq_digest, BLAKE3_LEN};
+use crate::hash::{blake3_domain, ct_eq_digest, BLAKE3_LEN};
+
+fn require_mmr_profile(policy: &MmrProfilePolicy, profile: MmrProfile) -> Result<(), VerifyError> {
+    policy
+        .require_allowed(profile)
+        .map_err(|err| VerifyError::DisallowedMmrProfile(err.to_string()))
+}
 
 /// Verifica uma prova de inclusão `AKG-MMR-v2` serializada em JSON sob
 /// [`MmrProfilePolicy`] explícita.
@@ -43,40 +49,6 @@ pub fn verify_mmr_consistency_v2_with_policy(
 ) -> Result<(), VerifyError> {
     require_mmr_profile(policy, MmrProfile::AkgMmrV2)?;
     verify_mmr_consistency_v2_inner(old_root_hex, new_root_hex, proof_json)
-}
-
-/// Verifica uma prova de inclusão `arkhe-mmr/root/v1` em modo somente leitura,
-/// exigindo autorização explícita em [`MmrProfilePolicy`].
-pub fn verify_mmr_inclusion_v1_with_policy(
-    leaf: &[u8],
-    leaf_index: u64,
-    tree_size: u64,
-    proof: &[u8],
-    root_hex: &str,
-    policy: &MmrProfilePolicy,
-) -> Result<(), VerifyError> {
-    require_mmr_profile(policy, MmrProfile::LegacyRootV1)?;
-    verify_mmr_inclusion_inner(leaf, leaf_index, tree_size, proof, root_hex)
-}
-
-/// Verifica uma prova de consistência `arkhe-mmr/root/v1` em modo somente leitura,
-/// exigindo autorização explícita em [`MmrProfilePolicy`].
-pub fn verify_mmr_consistency_v1_with_policy(
-    first_size: u64,
-    second_size: u64,
-    first_root_hex: &str,
-    second_root_hex: &str,
-    proof: &MmrConsistencyProof,
-    policy: &MmrProfilePolicy,
-) -> Result<(), VerifyError> {
-    require_mmr_profile(policy, MmrProfile::LegacyRootV1)?;
-    verify_mmr_consistency_inner(
-        first_size,
-        second_size,
-        first_root_hex,
-        second_root_hex,
-        proof,
-    )
 }
 
 /// Verifica consistência `.ovb` v2 em modo somente leitura, exigindo autorização
@@ -519,22 +491,6 @@ mod tests {
         let mut tampered = leaves.clone();
         tampered[5][0] ^= 0x01;
         assert!(verify_mmr_consistency(&tampered, &peaks, &root).is_err());
-    }
-
-    #[test]
-    fn attestation_mmr_inclusion_and_consistency_roundtrip() {
-        let leaves: Vec<Vec<u8>> = (0..7u32)
-            .map(|i| format!("leaf-{i}").into_bytes())
-            .collect();
-        let root_3 = crate::encoding::encode_hex(&mmr_root_from_leaves(&leaves[..3]));
-        let root_7 = crate::encoding::encode_hex(&mmr_root_from_leaves(&leaves));
-
-        let proof = mmr_inclusion_proof_from_leaves(&leaves, 4).expect("inclusion proof");
-        assert!(verify_mmr_inclusion_inner(&leaves[4], 4, 7, &proof, &root_7).is_ok());
-        assert!(verify_mmr_inclusion_inner(b"tampered", 4, 7, &proof, &root_7).is_err());
-
-        let cons = mmr_consistency_proof_from_leaves(&leaves, 3).expect("consistency proof");
-        assert!(verify_mmr_consistency_inner(3, 7, &root_3, &root_7, &cons).is_ok());
     }
 
     #[test]
