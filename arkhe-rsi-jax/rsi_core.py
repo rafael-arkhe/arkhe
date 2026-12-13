@@ -428,9 +428,41 @@ def run_training_loop(
     grad_norm_key="grad_norm",
     include_lambda_ratio=False,
     include_m_norm=False,
+    ewc_lambda=0.0,
+    ewc_anchor_params=None,
+    ewc_fisher=None,
+    replay_buffer_size=0,
+    replay_weight=0.0,
 ):
-    """Executa o loop de treino RSI com guardas de NaN, rollback, clipping e warmup."""
+    """Executa o loop de treino RSI com guardas de NaN, rollback, clipping, warmup e EWC/replay opcionais."""
+    if ewc_lambda < 0.0:
+        raise ValueError(f"ewc_lambda deve ser >= 0.0, recebido {ewc_lambda!r}")
+    if replay_buffer_size < 0:
+        raise ValueError(f"replay_buffer_size deve ser >= 0, recebido {replay_buffer_size!r}")
+    if replay_weight < 0.0:
+        raise ValueError(f"replay_weight deve ser >= 0.0, recebido {replay_weight!r}")
+
     params = (state.B, state.W1, state.b1, state.W2, state.b2, state.Lambda)
+
+    use_ewc = float(ewc_lambda) > 0.0
+    use_replay = int(replay_buffer_size) > 0
+    if use_ewc:
+        anchor_params = params if ewc_anchor_params is None else ewc_anchor_params
+        if ewc_fisher is not None:
+            fisher_diag = jax.tree_util.tree_map(lambda x: jnp.asarray(x), ewc_fisher)
+            fisher_acc = None
+            fisher_steps = 0
+        else:
+            fisher_diag = jax.tree_util.tree_map(jnp.zeros_like, params)
+            fisher_acc = jax.tree_util.tree_map(jnp.zeros_like, params)
+            fisher_steps = 0
+    else:
+        anchor_params = None
+        fisher_diag = None
+        fisher_acc = None
+        fisher_steps = 0
+
+    replay_buffer = [] if use_replay else None
 
     if eval_key is None:
         key, eval_key = random.split(key)
@@ -452,6 +484,10 @@ def run_training_loop(
     if include_m_norm:
         metric_keys.append("M_norm")
     metric_keys.extend(["loss", grad_norm_key, "weight_norm", "states"])
+    if use_ewc:
+        metric_keys.append("ewc_penalty")
+    if use_replay:
+        metric_keys.append("replay_loss")
 
     hist = {k: [] for k in metric_keys}
     hist["aborted"] = False
@@ -468,6 +504,49 @@ def run_training_loop(
         loss, grads = value_and_grad_fn(loss_fn)(
             params, loss_key, n_samples, pert, *loss_extra_args
         )
+
+        replay_loss_val = 0.0
+        if use_replay:
+            if len(replay_buffer) > 0 and replay_weight > 0.0:
+                replay_key = replay_buffer[step % len(replay_buffer)]
+                r_loss, r_grads = value_and_grad_fn(loss_fn)(
+                    params, replay_key, n_samples, pert, *loss_extra_args
+                )
+                replay_loss_val = float(r_loss)
+                loss = loss + replay_weight * r_loss
+                grads = jax.tree_util.tree_map(lambda g, rg: g + replay_weight * rg, grads, r_grads)
+            replay_buffer.append(loss_key)
+            if len(replay_buffer) > int(replay_buffer_size):
+                replay_buffer.pop(0)
+
+        ewc_penalty_val = 0.0
+        if use_ewc:
+            active_fisher = (
+                jax.tree_util.tree_map(lambda a: a / float(fisher_steps), fisher_acc)
+                if (fisher_acc is not None and fisher_steps > 0)
+                else fisher_diag
+            )
+            ewc_penalty = (
+                0.5
+                * ewc_lambda
+                * sum(
+                    jnp.sum(f * (p - a) ** 2)
+                    for p, a, f in zip(
+                        jax.tree_util.tree_leaves(params),
+                        jax.tree_util.tree_leaves(anchor_params),
+                        jax.tree_util.tree_leaves(active_fisher),
+                    )
+                )
+            )
+            ewc_penalty_val = float(ewc_penalty)
+            loss = loss + ewc_penalty
+            grads = jax.tree_util.tree_map(
+                lambda g, p, a, f: g + ewc_lambda * f * (p - a),
+                grads,
+                params,
+                anchor_params,
+                active_fisher,
+            )
 
         if not bool(jnp.isfinite(loss)):
             hist["aborted"] = True
@@ -511,6 +590,9 @@ def run_training_loop(
             break
 
         params, opt_state = cand_params, cand_opt_state
+        if use_ewc and fisher_acc is not None:
+            fisher_acc = jax.tree_util.tree_map(lambda a, g: a + g * g, fisher_acc, grads)
+            fisher_steps += 1
         newI, newJ = sample_pair_fn(Lambda, k_pair, pert)
         st = state.replace(
             B=B,
@@ -539,9 +621,20 @@ def run_training_loop(
         weight_norm = float(jnp.sqrt(jnp.sum(B * B) + jnp.sum(W1 * W1) + jnp.sum(W2 * W2)))
         hist["weight_norm"].append(weight_norm)
         hist["states"].append(st)
+        if use_ewc:
+            hist["ewc_penalty"].append(ewc_penalty_val)
+        if use_replay:
+            hist["replay_loss"].append(replay_loss_val)
 
     if len(hist["states"]) == 0:
         hist["states"].append(state)
+
+    if use_ewc:
+        hist["ewc_fisher_final"] = (
+            jax.tree_util.tree_map(lambda a: a / float(fisher_steps), fisher_acc)
+            if (fisher_acc is not None and fisher_steps > 0)
+            else fisher_diag
+        )
 
     return hist
 
