@@ -8,7 +8,7 @@ HKDF-SHA3-256**, with a self-sovereign `did:arkhe` DID format.
 1. A BIP39 mnemonic expands to a 64-byte seed (standard BIP39).
 2. `HKDF-SHA3-256(seed, info = "arkhe-v1-<agent_id>-mldsa65")` derives a 32-byte
    ML-DSA-65 seed.
-3. `libcrux-ml-dsa` (FIPS 204) turns that seed into an ML-DSA-65 keypair.
+3. `fips204` (FIPS 204) turns that seed into an ML-DSA-65 keypair.
 4. The DID fingerprint binds the **public key** (not just the seed): `SHA3-256(
    "arkhe-did-v1" + agent_id + pk)[0..16]`.
 
