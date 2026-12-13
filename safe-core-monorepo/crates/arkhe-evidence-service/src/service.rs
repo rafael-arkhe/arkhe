@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use arkhe_evidence_client::grpc::pb;
 use arkhe_evidence_client::grpc::pb::evidence_service_server::{
@@ -39,6 +40,36 @@ pub const DEFAULT_PERSIST_QUEUE_CAPACITY: usize = 256;
 
 /// Tamanho máximo padrão de lote para group-commit no worker de persistência.
 pub const DEFAULT_MAX_BATCH_SIZE: usize = 64;
+
+/// Tempo limite padrão de ociosidade para leitura em conexões mTLS keep-alive do servidor.
+pub const DEFAULT_SERVER_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Tempo de vida máximo padrão de uma conexão mTLS keep-alive no servidor (abaixo da janela de rotação SPIRE).
+pub const DEFAULT_SERVER_MAX_CONN_LIFETIME: Duration = Duration::from_secs(300);
+
+/// Limite máximo padrão de bytes aceito por linha NDJSON no servidor (16 MiB).
+pub const DEFAULT_SERVER_MAX_LINE_BYTES: usize = DEFAULT_MAX_NDJSON_LINE_BYTES;
+
+/// Configuração de keep-alive NDJSON para servidores mTLS (`arkhe-evidence-service` e `arkhe-witness-node`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MtlsKeepAliveConfig {
+    /// Tempo máximo de ociosidade aguardando a próxima linha NDJSON antes de encerrar o socket.
+    pub idle_timeout: Duration,
+    /// Tempo de vida máximo de uma conexão mTLS aceita antes de forçar encerramento limpo.
+    pub max_connection_lifetime: Duration,
+    /// Limite máximo de bytes permitido por linha NDJSON recebida.
+    pub max_line_bytes: usize,
+}
+
+impl Default for MtlsKeepAliveConfig {
+    fn default() -> Self {
+        Self {
+            idle_timeout: DEFAULT_SERVER_IDLE_TIMEOUT,
+            max_connection_lifetime: DEFAULT_SERVER_MAX_CONN_LIFETIME,
+            max_line_bytes: DEFAULT_SERVER_MAX_LINE_BYTES,
+        }
+    }
+}
 
 /// Configuração do pipeline de persistência com group-commit de [`TeeEvidentialService`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
