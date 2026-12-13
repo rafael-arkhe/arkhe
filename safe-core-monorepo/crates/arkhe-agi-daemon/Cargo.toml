@@ -20,6 +20,7 @@ arkhe-core = { package = "arkhe-safe-core", path = "../arkhe-safe-core" }
 # NUNCA importar `arkhe-evidence-service` nem habilitar `local-dev-simulator`.
 arkhe-evidence-client = { path = "../arkhe-evidence-client", default-features = false }
 arkhe-inference = { path = "../arkhe-inference" }
+arkhe-prompt-detector = { path = "../arkhe-prompt-detector" }
 arkhe-kernel = { package = "arkhe-kernel-baremetal", path = "../../../kernel" }
 arkhe-prompt-detector = { path = "../arkhe-prompt-detector" }
 arkhe-rsi = { path = "../arkhe-rsi" }

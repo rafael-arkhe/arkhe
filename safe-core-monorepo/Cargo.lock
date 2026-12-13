@@ -214,6 +214,7 @@ dependencies = [
  "arkhe-health-check",
  "arkhe-identity",
  "arkhe-inference",
+ "arkhe-prompt-detector",
  "arkhe-reasoning",
  "arkhe-safe-core",
  "arkhe-session-evaluator",
@@ -629,8 +630,11 @@ dependencies = [
 name = "arkhe-prompt-detector"
 version = "0.1.0"
 dependencies = [
+ "arkhe-safe-core",
+ "async-trait",
  "regex",
  "serde",
+ "tokio",
 ]
 
 [[package]]
@@ -697,6 +701,7 @@ dependencies = [
  "chrono",
  "hex",
  "serde",
+ "serde_json",
  "thiserror 1.0.69",
  "tokio",
 ]

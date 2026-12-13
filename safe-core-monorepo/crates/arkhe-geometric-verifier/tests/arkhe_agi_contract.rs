@@ -185,6 +185,7 @@ impl<M: AgentMemory> MirroredCoordinator<M> {
                 score: 0.9,
                 layer: MemoryLayer::Working,
                 timestamp: now,
+                tainted: false,
             })
             .await
             .map_err(ArkheError::Internal)?;
@@ -196,6 +197,7 @@ impl<M: AgentMemory> MirroredCoordinator<M> {
                 score: 0.7,
                 layer: MemoryLayer::Episodic,
                 timestamp: now,
+                tainted: false,
             })
             .await
             .map_err(ArkheError::Internal)?;

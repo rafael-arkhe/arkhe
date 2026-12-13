@@ -32,6 +32,6 @@ pub mod snapshot;
 pub use lifecycle::{InvalidTransition, Lifecycle, LifecycleState};
 pub use manager::{AAVMManager, AavmError, AavmSummary};
 pub use plan::{evaluate_plan, evaluate_service_health, PlanFailure, PlanOutcome};
-pub use policy::AgentPolicy;
-pub use session::PolicyVerifier;
+pub use policy::{AgentPolicy, DEFAULT_AGENT_CAPABILITIES};
+pub use session::{GuardedPolicyVerifier, PolicyVerifier};
 pub use snapshot::AavmSnapshot;

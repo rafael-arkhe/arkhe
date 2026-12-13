@@ -1,14 +1,26 @@
 //! Detecção de prompt injection — AISVS C2.1.3, C2.1.8.
 
+use std::sync::OnceLock;
+
+use arkhe_core::{SafetyVerdict, SafetyVerifier};
+use async_trait::async_trait;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+
+/// Ações inspecionadas por [`PromptGuardVerifier`].
+pub const GUARDED_ACTIONS: &[&str] = &[
+    "llm_inference",
+    "memory_recall",
+    "tool_execution",
+    "tool_output",
+];
 
 /// Veredito da detecção.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DetectionVerdict {
     /// Limpo, sem padrões suspeitos.
     Clean,
-    /// Flagged — padrões suspeitos mas não conclusivos.
+    /// Sinalizado — padrões suspeitos mas não conclusivos.
     Flag,
     /// Rejeitar — provável injection.
     Reject,
@@ -21,6 +33,17 @@ pub struct DetectionResult {
     pub score: f32,
     pub matches: Vec<String>,
     pub warnings: Vec<String>,
+}
+
+/// Remove tokens de controle de templates de chat (`[INST]`, `[/INST]`,
+/// `<<SYS>>`, `<</SYS>>` e `<|...|>`) preservando o restante do texto.
+pub fn sanitize_control_tokens(text: &str) -> String {
+    static CONTROL_TOKEN_RE: OnceLock<Regex> = OnceLock::new();
+    let re = CONTROL_TOKEN_RE.get_or_init(|| {
+        Regex::new(r"(?i)\[/?INST\]|<<\s*/?SYS\s*>>|<\|[^|]*\|>")
+            .expect("regex estática de tokens de controle é válida")
+    });
+    re.replace_all(text, "").into_owned()
 }
 
 /// Detector de prompt injection baseado em regras.
@@ -182,9 +205,65 @@ impl Default for PromptInjectionDetector {
     }
 }
 
+/// Verificador composável que delega checagens de capacidade ao verificador
+/// interno e aplica [`PromptInjectionDetector`] ao `context` nas ações
+/// protegidas (`"llm_inference"`, `"memory_recall"`, `"tool_execution"` e
+/// `"tool_output"`).
+///
+/// O verificador interno é sempre invocado primeiro para preservar o registro
+/// de auditoria fail-closed (como o invariante `FI-A04` do `PolicyVerifier`).
+pub struct PromptGuardVerifier<V: SafetyVerifier> {
+    inner: V,
+    detector: PromptInjectionDetector,
+}
+
+impl<V: SafetyVerifier> PromptGuardVerifier<V> {
+    /// Cria um novo [`PromptGuardVerifier`] envolvendo `inner` com o detector padrão.
+    pub fn new(inner: V) -> Self {
+        Self {
+            inner,
+            detector: PromptInjectionDetector::new(),
+        }
+    }
+
+    /// Cria um [`PromptGuardVerifier`] com um [`PromptInjectionDetector`] explícito.
+    pub fn with_detector(inner: V, detector: PromptInjectionDetector) -> Self {
+        Self { inner, detector }
+    }
+
+    /// Retorna referência ao verificador interno.
+    pub fn inner(&self) -> &V {
+        &self.inner
+    }
+}
+
+#[async_trait]
+impl<V: SafetyVerifier> SafetyVerifier for PromptGuardVerifier<V> {
+    async fn verify(&self, action: &str, context: &str) -> SafetyVerdict {
+        // Delega primeiro ao verificador interno para preservar auditoria fail-closed.
+        let inner_verdict = self.inner.verify(action, context).await;
+        if let SafetyVerdict::Rejected(reason) = inner_verdict {
+            return SafetyVerdict::Rejected(reason);
+        }
+
+        if GUARDED_ACTIONS.contains(&action) {
+            let result = self.detector.detect(context);
+            if result.verdict == DetectionVerdict::Reject {
+                return SafetyVerdict::Rejected(format!(
+                    "prompt injection bloqueada na ação '{action}' (score={:.2}, matches={:?})",
+                    result.score, result.matches
+                ));
+            }
+        }
+
+        SafetyVerdict::Allowed
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use arkhe_core::{AlwaysAllowVerifier, AlwaysRejectVerifier};
 
     #[test]
     fn test_clean_input() {

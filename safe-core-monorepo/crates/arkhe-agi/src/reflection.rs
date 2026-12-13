@@ -245,6 +245,7 @@ mod tests {
             score: 0.8,
             layer: MemoryLayer::Semantic,
             timestamp: Utc::now(),
+            tainted: false,
         })
         .await
         .unwrap();

@@ -63,6 +63,7 @@ fn entry(key: &str, layer: MemoryLayer, score: f32) -> MemoryEntry {
         score,
         layer,
         timestamp: Utc::now(),
+        tainted: false,
     }
 }
 

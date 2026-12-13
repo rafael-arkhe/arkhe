@@ -554,6 +554,7 @@ async fn reflection_controller_downranks_memory_and_triggers_corrective_replan_o
             score: 0.85,
             layer: MemoryLayer::Semantic,
             timestamp: chrono::Utc::now(),
+            tainted: false,
         })
         .await
         .unwrap();

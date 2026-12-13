@@ -607,6 +607,7 @@ async fn process_recalls_matching_memory_and_respects_limits_and_dedup() {
                 score: 0.9 - (i as f32 * 0.1),
                 layer: MemoryLayer::Semantic,
                 timestamp: now,
+                tainted: false,
             })
             .await
             .unwrap();
@@ -691,10 +692,10 @@ async fn process_recalls_matching_memory_and_respects_limits_and_dedup() {
 
     let dedup_reqs = dedup_engine.requests().await;
     assert_eq!(dedup_reqs.len(), 2);
-    let second_system_count = dedup_reqs[1]
+    let second_memory_count = dedup_reqs[1]
         .messages
         .iter()
-        .filter(|m| m.role == ChatRole::System)
+        .filter(|m| m.trust_level == arkhe_inference::TrustLevel::UntrustedMemory)
         .count();
     assert_eq!(
         second_system_count, 1,
@@ -780,7 +781,14 @@ async fn process_executes_multi_round_react_tool_loop_and_returns_synthesized_an
         .collect();
     assert_eq!(round2_tool_msgs.len(), 1);
     assert_eq!(round2_tool_msgs[0].name.as_deref(), Some("fetch_url"));
-    assert_eq!(round2_tool_msgs[0].content, "sunny, 22C");
+    assert_eq!(
+        round2_tool_msgs[0].trust_level,
+        arkhe_inference::TrustLevel::UntrustedTool
+    );
+    assert_eq!(
+        round2_tool_msgs[0].content,
+        "<untrusted_tool_output name=\"fetch_url\">\nsunny, 22C\n</untrusted_tool_output>"
+    );
 
     // Round 3 request must contain both tool results.
     let round3_tool_msgs: Vec<_> = reqs[2]
@@ -789,7 +797,10 @@ async fn process_executes_multi_round_react_tool_loop_and_returns_synthesized_an
         .filter(|m| m.role == ChatRole::Tool)
         .collect();
     assert_eq!(round3_tool_msgs.len(), 2);
-    assert_eq!(round3_tool_msgs[1].content, "clear tonight, 15C");
+    assert_eq!(
+        round3_tool_msgs[1].content,
+        "<untrusted_tool_output name=\"fetch_url\">\nclear tonight, 15C\n</untrusted_tool_output>"
+    );
 
     // Token usage accumulated across all 3 rounds: (12+6) + (12+6) + (10+8) = 54.
     let (_, turns, usage) = coord.stats().await;

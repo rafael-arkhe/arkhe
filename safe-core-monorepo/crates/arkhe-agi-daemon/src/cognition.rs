@@ -174,6 +174,7 @@ impl CognitiveStage {
             "camada cognitiva não persiste evidências diretamente",
         ));
 
+        let verifier = Arc::new(PromptGuardVerifier::new(PlanningOnlyVerifier));
         let coordinator = AgiCoordinator::new(
             Arc::clone(&verifier),
             memory,
@@ -188,6 +189,7 @@ impl CognitiveStage {
         let registry = Registry::new(Box::new(InMemoryRegistryBackend::new()), 0.05);
 
         Self {
+            verifier,
             coordinator,
             verifier,
             evaluator,

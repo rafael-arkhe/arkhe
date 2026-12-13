@@ -38,6 +38,12 @@ pub struct MemoryEntry {
     /// `AgiCoordinator` reutiliza o mesmo `now` do turno para todas as entradas
     /// que dele derivam. Serve para datar e ordenar a evidência.
     pub timestamp: DateTime<Utc>,
+    /// Indica se a entrada tem proveniência contaminada (por exemplo, derivada
+    /// de saída de ferramenta externa ou entrada não confiável) e não pode ser
+    /// promovida diretamente para [`MemoryLayer::Semantic`] ou
+    /// [`MemoryLayer::Procedural`] sem verificação de conteúdo.
+    #[serde(default)]
+    pub tainted: bool,
 }
 
 /// Camada de memória.
@@ -224,7 +230,21 @@ mod tests {
             score,
             layer,
             timestamp: Utc::now(),
+            tainted: false,
         }
+    }
+
+    #[test]
+    fn legacy_memory_entry_deserializes_with_tainted_false() {
+        let json = r#"{
+            "key": "k1",
+            "value": "hello",
+            "score": 0.8,
+            "layer": "Working",
+            "timestamp": "2026-01-01T00:00:00Z"
+        }"#;
+        let parsed: MemoryEntry = serde_json::from_str(json).expect("deserialização legada");
+        assert!(!parsed.tainted);
     }
 
     #[tokio::test]

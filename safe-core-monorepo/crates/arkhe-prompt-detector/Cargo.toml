@@ -6,8 +6,13 @@ license.workspace = true
 description = "Prompt injection detection — AISVS C2.1.3, C2.1.8"
 
 [dependencies]
+arkhe-core = { package = "arkhe-safe-core", path = "../arkhe-safe-core" }
+async-trait = { workspace = true }
 serde = { workspace = true }
 regex = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt"] }
 
 [lints]
 workspace = true
