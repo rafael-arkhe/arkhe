@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-from typing import List
-
 from catedral_os.profiles.base import ReleaseProfile
 
 
-def _run_v152(argv: List[str]) -> int:
+def _run_v152(argv: list[str]) -> int:
     from catedral_os.orchestration.v152.triad_integrator import TriadIntegrator
 
     integrator = TriadIntegrator()

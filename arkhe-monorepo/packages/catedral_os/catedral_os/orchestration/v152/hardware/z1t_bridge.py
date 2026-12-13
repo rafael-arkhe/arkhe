@@ -47,7 +47,7 @@ def frame(payload: bytes) -> bytes:
     return struct.pack(f">BH{length}sHB", SOF, length, payload, crc16_xmodem(payload), EOF)
 
 
-def unframe(data: bytes) -> Optional[bytes]:
+def unframe(data: bytes) -> bytes | None:
     """G1: extrai payload validando CRC e EOF. Retorna None se invalido."""
     if len(data) < 6:
         return None
@@ -134,7 +134,7 @@ class Z1TBridge:
     # ------------------------------------------------------------------ #
     # Comando (G1 framing)
     # ------------------------------------------------------------------ #
-    def send_command(self, cmd: bytes) -> Optional[bytes]:
+    def send_command(self, cmd: bytes) -> bytes | None:
         """Envia comando com framing; retorna payload da resposta ou None."""
         if not self._connected:
             self.connect()

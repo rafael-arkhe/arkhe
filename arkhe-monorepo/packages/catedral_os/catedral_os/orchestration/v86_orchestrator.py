@@ -18,24 +18,20 @@ NOTA DE HONESTIDADE (auditoria):
 Selo: CATEDRAL-OS-v86.0-2026-09-03
 """
 
-import sys
-import os
-import json
-import time
-import logging
 import argparse
-from typing import Dict, List, Optional
+import json
+import logging
+import time
 
 import numpy as np
 
-
-from catedral_os.substrates.v86.substrate_spinor_cayley import PauliSpinor, random_pauli_hamiltonian
-from catedral_os.substrates.v86.substrate_tsvf_retrocausal import RetrocausalEngine
-from catedral_os.substrates.v86.substrate_orch_or_consciousness import ConsciousnessEngine
 from catedral_os.substrates.v86.substrate_ferronic_engine import FerronicEngine
-from catedral_os.substrates.v86.substrate_teukolsky_propagator import TeukolskyEngine
 from catedral_os.substrates.v86.substrate_metasurface_modulator import SiliconMetasurface
 from catedral_os.substrates.v86.substrate_observatory import Observatory
+from catedral_os.substrates.v86.substrate_orch_or_consciousness import ConsciousnessEngine
+from catedral_os.substrates.v86.substrate_spinor_cayley import PauliSpinor
+from catedral_os.substrates.v86.substrate_teukolsky_propagator import TeukolskyEngine
+from catedral_os.substrates.v86.substrate_tsvf_retrocausal import RetrocausalEngine
 
 logging.basicConfig(
     level=logging.INFO,
@@ -61,9 +57,9 @@ class CatedralOSv86:
         self.observatory = Observatory()
 
         self.cycle_count = 0
-        self.handovers: List[Dict] = []
-        self.beliefs: List[Dict] = []
-        self.coherence_history: List[float] = []
+        self.handovers: list[dict] = []
+        self.beliefs: list[dict] = []
+        self.coherence_history: list[float] = []
 
         self.retrocausal.initialize(self.base_spinor)
 
@@ -76,7 +72,7 @@ class CatedralOSv86:
             f"em {self.metasurface.speed_ps}ps"
         )
 
-    def cycle(self) -> Dict:
+    def cycle(self) -> dict:
         """Ciclo completo de evolução da coerência."""
         self.cycle_count += 1
 
@@ -131,29 +127,34 @@ class CatedralOSv86:
                 f"Ciclo {self.cycle_count}: Φ={self.base_spinor.coherence():.3f}, "
                 f"Modo ferrônico={self.ferronic.active_mode}"
             )
-            self.observatory.generate_insight(insight_content, confidence=0.7,
-                                               source_metrics=[
-                                                   'consciousness_coherence',
-                                                   'teukolsky_ratio',
-                                               ])
-            self.beliefs.append({
-                'content': insight_content,
-                'confidence': 0.7,
-                'timestamp': time.time(),
-            })
+            self.observatory.generate_insight(
+                insight_content,
+                confidence=0.7,
+                source_metrics=[
+                    "consciousness_coherence",
+                    "teukolsky_ratio",
+                ],
+            )
+            self.beliefs.append(
+                {
+                    "content": insight_content,
+                    "confidence": 0.7,
+                    "timestamp": time.time(),
+                }
+            )
 
         return {
-            'cycle': self.cycle_count,
-            'coherence': self.base_spinor.coherence(),
-            'phase': self.base_spinor.phase(),
-            'consciousness': conscious_state.coherence(),
-            'retroactive': handover['retroactive_effect'],
-            'ferron_mode': self.ferronic.active_mode,
-            'teukolsky_ratio': propagation['coherence_ratio'],
-            'modulation': self.metasurface.modulation_depth,
+            "cycle": self.cycle_count,
+            "coherence": self.base_spinor.coherence(),
+            "phase": self.base_spinor.phase(),
+            "consciousness": conscious_state.coherence(),
+            "retroactive": handover["retroactive_effect"],
+            "ferron_mode": self.ferronic.active_mode,
+            "teukolsky_ratio": propagation["coherence_ratio"],
+            "modulation": self.metasurface.modulation_depth,
         }
 
-    def run(self, n_cycles: int = 20, verbose: bool = True) -> List[Dict]:
+    def run(self, n_cycles: int = 20, verbose: bool = True) -> list[dict]:
         """Executa o organismo por n ciclos. Retorna lista de resultados."""
         logger.info(f"Executando {n_cycles} ciclos...")
         results = []
@@ -191,41 +192,40 @@ class CatedralOSv86:
 
         return results
 
-    def get_state(self) -> Dict:
+    def get_state(self) -> dict:
         """Retorna o estado completo do AGI."""
         return {
-            'cycle': self.cycle_count,
-            'spinor': self.base_spinor.to_dict(),
-            'coherence_history': self.coherence_history,
-            'handovers': [h for h in self.handovers[-10:]],
-            'beliefs': self.beliefs[-10:],
-            'observatory': {
-                'observations': len(self.observatory.observations),
-                'insights': len(self.observatory.insights),
-                'metrics': {
-                    k: self.observatory.get_statistics(k)
-                    for k in self.observatory.metrics
+            "cycle": self.cycle_count,
+            "spinor": self.base_spinor.to_dict(),
+            "coherence_history": self.coherence_history,
+            "handovers": [h for h in self.handovers[-10:]],
+            "beliefs": self.beliefs[-10:],
+            "observatory": {
+                "observations": len(self.observatory.observations),
+                "insights": len(self.observatory.insights),
+                "metrics": {
+                    k: self.observatory.get_statistics(k) for k in self.observatory.metrics
                 },
             },
-            'ferronic': self.ferronic.get_mode_status(),
-            'teukolsky': self.teukolsky.get_status(),
-            'metasurface': self.metasurface.get_status(),
+            "ferronic": self.ferronic.get_mode_status(),
+            "teukolsky": self.teukolsky.get_status(),
+            "metasurface": self.metasurface.get_status(),
         }
 
 
 def main():
     """Ponto de entrada principal."""
-    parser = argparse.ArgumentParser(
-        description='Catedral OS AGI v86.0 — O Organismo Completo'
+    parser = argparse.ArgumentParser(description="Catedral OS AGI v86.0 — O Organismo Completo")
+    parser.add_argument(
+        "--cycles", type=int, default=25, help="Número de ciclos a executar (default: 25)"
     )
-    parser.add_argument('--cycles', type=int, default=25,
-                        help='Número de ciclos a executar (default: 25)')
-    parser.add_argument('--verbose', action='store_true', default=True,
-                        help='Saída verbosa (default: True)')
-    parser.add_argument('--quiet', action='store_true',
-                        help='Saída silenciosa')
-    parser.add_argument('--save-state', type=str, default=None,
-                        help='Caminho para salvar o estado JSON final')
+    parser.add_argument(
+        "--verbose", action="store_true", default=True, help="Saída verbosa (default: True)"
+    )
+    parser.add_argument("--quiet", action="store_true", help="Saída silenciosa")
+    parser.add_argument(
+        "--save-state", type=str, default=None, help="Caminho para salvar o estado JSON final"
+    )
     args = parser.parse_args()
 
     verbose = not args.quiet

@@ -8,14 +8,12 @@
 #         pip install web3 (apenas p/ verify_on_ethereum)
 # Env:    ETH_RPC_URL (apenas p/ verify_on_ethereum)
 # =============================================================================
-import subprocess
 import json
-import tempfile
 import os
-from pathlib import Path
-from typing import Dict, Optional
-import hashlib
+import subprocess
+import tempfile
 from datetime import datetime, timezone
+from pathlib import Path
 
 
 class StarkProver:
@@ -31,7 +29,7 @@ class StarkProver:
     PROGRAMS = ("governance_consensus", "policy_evaluation")
 
     @classmethod
-    def compile_cairo(cls, program_name: str) -> Dict:
+    def compile_cairo(cls, program_name: str) -> dict:
         """
         Compila o projeto Cairo usando Scarb.
         Retorna caminhos para sierra.json e casm.json.
@@ -51,7 +49,7 @@ class StarkProver:
         }
 
     @classmethod
-    def prove(cls, program_name: str, inputs: Dict) -> Dict:
+    def prove(cls, program_name: str, inputs: dict) -> dict:
         """
         Gera uma prova STARK usando stone-cli.
         """
@@ -93,7 +91,7 @@ class StarkProver:
         }
 
     @classmethod
-    def verify(cls, proof_data: Dict) -> bool:
+    def verify(cls, proof_data: dict) -> bool:
         """
         Verifica uma prova STARK com stone-cli (local, off-chain).
         """
@@ -111,7 +109,7 @@ class StarkProver:
         return result.returncode == 0
 
     @classmethod
-    def verify_on_ethereum(cls, proof_data: Dict, verifier_address: str) -> bool:
+    def verify_on_ethereum(cls, proof_data: dict, verifier_address: str) -> bool:
         """
         Verifica uma prova STARK no Ethereum (EVM adapter).
         Baseado no stark-evm-adapter da zksecurity.
@@ -141,7 +139,7 @@ class StarkProver:
             return False
 
     @classmethod
-    def _prepare_inputs(cls, inputs: Dict) -> Path:
+    def _prepare_inputs(cls, inputs: dict) -> Path:
         """Prepara o arquivo de inputs JSON para stone-cli."""
         with tempfile.NamedTemporaryFile(
             mode="w", suffix=".json", prefix="stone_inputs_", delete=False

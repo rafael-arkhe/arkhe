@@ -86,9 +86,10 @@ from __future__ import annotations
 import hashlib
 import os
 import sys
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 SCHEMA_VERSION = "1.4"
 
@@ -131,6 +132,7 @@ def _ensure_gguf_importable() -> None:
     """
     try:
         import gguf  # noqa: F401
+
         return
     except ImportError:
         pass
@@ -145,6 +147,7 @@ def _ensure_gguf_importable() -> None:
         if (candidate / "gguf" / "__init__.py").is_file():
             sys.path.insert(0, str(candidate))
             import gguf  # noqa: F401
+
             return
 
     raise ImportError(
@@ -284,7 +287,12 @@ def attestation_fields(
             None,
             "Capabilities são declarações do signatário, não verificações.",
         ),
-        (prefix + "revocation.revocable_at", string, None, "https://arkhe.computer/revocation.json"),
+        (
+            prefix + "revocation.revocable_at",
+            string,
+            None,
+            "https://arkhe.computer/revocation.json",
+        ),
         (prefix + "revocation.strategy", array, string, ["short_lived"]),
         # A âncora vive no bundle companheiro, não aqui: é isso que a v1.4 diz.
         (prefix + "anchored.external", GGUFValueType.BOOL, None, True),
@@ -375,9 +383,7 @@ def extend(
     if not input_path.is_file():
         raise SystemExit(f"ficheiro de entrada inexistente: {input_path}")
     if output_path.exists():
-        raise SystemExit(
-            f"a saída já existe: {output_path} — apague-a à mão se quiser regerar"
-        )
+        raise SystemExit(f"a saída já existe: {output_path} — apague-a à mão se quiser regerar")
 
     print(f"base:       {input_path}")
     base_sha256 = sha256_file(input_path)
@@ -403,7 +409,9 @@ def extend(
     writer.data_alignment = reader.alignment
 
     copied_keys = copy_existing_key_values(reader, writer)
-    print(f"kv do base: {copied_keys} pares copiados (o base declara {len(reader.fields) - len(HEADER_PSEUDO_FIELDS)})")
+    print(
+        f"kv do base: {copied_keys} pares copiados (o base declara {len(reader.fields) - len(HEADER_PSEUDO_FIELDS)})"
+    )
 
     new_fields = attestation_fields(base_sha256, base_blake3, base_size, extended_at)
     for key, vtype, sub_type, value in new_fields:

@@ -7,6 +7,9 @@
  * de mensagens sincronizados entre ambos os lados da fronteira `postMessage`.
  */
 
+/** Tempo padrão (15 s) de parede por verificação isolada, alinhado a REQ-VER-05. */
+export const DEFAULT_EPHEMERAL_TIMEOUT_MS = 15_000;
+
 /** O relatório que `verify_attestation` devolve, já interpretado. */
 export interface AttestationReport {
   suite?: 'v1-classic' | 'v2-pqc' | string;

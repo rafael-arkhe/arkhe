@@ -11,12 +11,11 @@
 # =============================================================================
 import json
 import os
-from web3 import Web3
-from eth_account import Account
 from pathlib import Path
+
 import requests
-import time
-from typing import Dict, Optional, List
+from eth_account import Account
+from web3 import Web3
 
 
 class OnChainDeployer:
@@ -33,7 +32,7 @@ class OnChainDeployer:
     # ------------------------------------------------------------------------
     # DEPLOY
     # ------------------------------------------------------------------------
-    def deploy_verifier(self, private_key: str, contract_json_path: str) -> Dict:
+    def deploy_verifier(self, private_key: str, contract_json_path: str) -> dict:
         """
         Deploy do verificador Groth16 em Sepolia a partir do artefato JSON
         (artifacts/contracts/verifiers/Groth16Verifier.sol/GovernanceVerifier.json).
@@ -78,7 +77,7 @@ class OnChainDeployer:
     # ------------------------------------------------------------------------
     # VERIFICAÇÃO DE PROVA GROTH16
     # ------------------------------------------------------------------------
-    def verify_proof_onchain(self, verifier_address: str, proof: Dict) -> bool:
+    def verify_proof_onchain(self, verifier_address: str, proof: dict) -> bool:
         """
         Verifica uma prova zk-SNARK on-chain no GovernanceVerifier.
         proof precisa das chaves: a (2), b (2x2), c (2), public_signals (list).
@@ -100,7 +99,7 @@ class OnChainDeployer:
             return False
 
     @staticmethod
-    def governance_abi() -> List[dict]:
+    def governance_abi() -> list[dict]:
         """ABI mínima do GovernanceVerifier (event + funções de verificação)."""
         return [
             {
@@ -198,6 +197,9 @@ if __name__ == "__main__":
         pk = os.environ.get("PRIVATE_KEY")
         if not pk:
             raise SystemExit("PRIVATE_KEY é obrigatória.")
-        artifact = os.environ.get("VERIFIER_ARTIFACT", "artifacts/contracts/verifiers/Groth16Verifier.sol/GovernanceVerifier.json")
+        artifact = os.environ.get(
+            "VERIFIER_ARTIFACT",
+            "artifacts/contracts/verifiers/Groth16Verifier.sol/GovernanceVerifier.json",
+        )
         result = deployer.deploy_verifier(pk, artifact)
         print(json.dumps(result, indent=2))

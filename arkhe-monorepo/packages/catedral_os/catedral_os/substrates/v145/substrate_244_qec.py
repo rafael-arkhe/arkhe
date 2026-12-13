@@ -17,8 +17,6 @@ de código e limiar. Qualquer menção a qubits reais seria desonesta — aqui a
 modelamos os parâmetros de coding theory.
 """
 
-from typing import Dict, Tuple
-
 # Limiar de referência GV (adimensional) usado na análise
 GV_THRESHOLD = 0.1100
 
@@ -26,8 +24,7 @@ GV_THRESHOLD = 0.1100
 class QuantumErrorCorrection:
     """Analisador de códigos CSS / limiar de memória quântica."""
 
-    def analyze_memory(self, K: int = 32, S: int = 10**9,
-                       eps: float = 1e-3) -> Dict:
+    def analyze_memory(self, K: int = 32, S: int = 10**9, eps: float = 1e-3) -> dict:
         """
         Analisa um código CSS sob o regime de memória (K lógicos, tempo S).
         Retorna parâmetros do código e comparação com o limiar GV.
@@ -61,15 +58,16 @@ class QuantumErrorCorrection:
             "eps": eps,
         }
 
-    def css_code(self, K: int, S: int = 10**9, eps: float = 1e-3) -> Tuple:
+    def css_code(self, K: int, S: int = 10**9, eps: float = 1e-3) -> tuple:
         """Compatibilidade com a assinatura qec_css_code/4 do Prolog."""
         res = self.analyze_memory(K, S, eps)
-        return (res["code"]["N"], res["code"]["K"], res["code"]["d"],
-                res["code"]["rate"])
+        return (res["code"]["N"], res["code"]["K"], res["code"]["d"], res["code"]["rate"])
 
 
 if __name__ == "__main__":
     q = QuantumErrorCorrection()
     r = q.analyze_memory(32)
-    print(f"QEC: N={r['code']['N']} K={r['code']['K']} d={r['code']['d']} "
-          f"rate={r['code']['rate']:.3f} abaixo_limiar={r['below_threshold']}")
+    print(
+        f"QEC: N={r['code']['N']} K={r['code']['K']} d={r['code']['d']} "
+        f"rate={r['code']['rate']:.3f} abaixo_limiar={r['below_threshold']}"
+    )

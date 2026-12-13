@@ -157,6 +157,12 @@ describe('mapOvbError', () => {
     expect(mappedEn.category).toBe('ovb-worker-crashed');
     expect(mappedEn.summary).toBe(EN.errors.ovb.workerCrashed.summary);
     expect(mappedEn.hint).toBe(EN.errors.ovb.workerCrashed.hint);
+
+    const ephemeralCrash = mapOvbError(
+      new Error('[ERR_WORKER_CRASH] RuntimeError: unreachable'),
+      EN,
+    );
+    expect(ephemeralCrash.category).toBe('ovb-worker-crashed');
   });
 
   it('classifica tempo limite (timeout) da verificação .ovb em pt-BR, pt-PT e en', () => {
@@ -181,6 +187,14 @@ describe('mapOvbError', () => {
       summary: EN.errors.ovb.timeout.summary,
       hint: EN.errors.ovb.timeout.hint,
     });
+    expect(
+      mapOvbError(
+        new Error(
+          '[ERR_WORKER_TIMEOUT] Isolated verification worker exceeded the 15000ms time limit.',
+        ),
+        EN,
+      ).category,
+    ).toBe('ovb-timeout');
   });
 
   it('classifica cancelamento pelo usuário em pt-BR, pt-PT e en', () => {

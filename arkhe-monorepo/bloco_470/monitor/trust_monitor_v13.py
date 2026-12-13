@@ -10,16 +10,17 @@
 #
 # Requer: pip install requests
 # =============================================================================
-import json
-import time
-import threading
-import smtplib
-import requests
-from datetime import datetime, timedelta, timezone
-from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Callable, Any
-from enum import Enum
 import hashlib
+import smtplib
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from enum import Enum
+from typing import Any
+
+import requests
 
 
 class AlertSeverity(Enum):
@@ -49,7 +50,7 @@ class Alert:
     channel: AlertChannel
     acknowledged: bool = False
     resolved: bool = False
-    resolved_at: Optional[datetime] = None
+    resolved_at: datetime | None = None
 
 
 @dataclass
@@ -70,9 +71,9 @@ class TrustMonitor:
     def __init__(self, federation_manager: Any):
         self.federation = federation_manager
         self.thresholds = TrustThresholds()
-        self.alerts: Dict[str, Alert] = {}
-        self.alert_history: List[Alert] = []
-        self._handlers: Dict[AlertChannel, List[Callable]] = {
+        self.alerts: dict[str, Alert] = {}
+        self.alert_history: list[Alert] = []
+        self._handlers: dict[AlertChannel, list[Callable]] = {
             channel: [] for channel in AlertChannel
         }
         self._running = False
@@ -152,7 +153,7 @@ class TrustMonitor:
         message: str,
         trust_score: float,
         threshold: float,
-    ) -> Optional[Alert]:
+    ) -> Alert | None:
         """Cria um novo alerta com deduplicação + cooldown."""
         existing = self._get_active_alert(peer)
         if existing:
@@ -191,7 +192,7 @@ class TrustMonitor:
         self._send_alert(alert, message)
         return alert
 
-    def _get_active_alert(self, peer: str) -> Optional[Alert]:
+    def _get_active_alert(self, peer: str) -> Alert | None:
         """Obtém um alerta ativo para um peer."""
         for alert in self.alerts.values():
             if alert.peer == peer and not alert.resolved:
@@ -214,7 +215,7 @@ class TrustMonitor:
                 except Exception as e:
                     print(f"[TrustMonitor] Handler error for {channel}: {e}")
 
-    def get_alerts(self, resolved: bool = False) -> List[Alert]:
+    def get_alerts(self, resolved: bool = False) -> list[Alert]:
         """Obtém alertas ativos ou resolvidos."""
         if resolved:
             return [a for a in self.alerts.values() if a.resolved]
@@ -227,7 +228,7 @@ class TrustMonitor:
             return True
         return False
 
-    def get_stats(self) -> Dict:
+    def get_stats(self) -> dict:
         """Obtém estatísticas do monitoramento."""
         active = [a for a in self.alerts.values() if not a.resolved]
         critical = [a for a in active if a.severity == AlertSeverity.CRITICAL]
@@ -261,11 +262,14 @@ class AlertHandlers:
             AlertSeverity.WARNING: "⚠️",
             AlertSeverity.INFO: "ℹ️",
         }
-        print(f"{emoji.get(alert.severity, '📢')} [{alert.severity.value.upper()}] {alert.peer}: {message}")
+        print(
+            f"{emoji.get(alert.severity, '📢')} [{alert.severity.value.upper()}] {alert.peer}: {message}"
+        )
 
     @staticmethod
-    def email_handler(smtp_config: Dict) -> Callable:
+    def email_handler(smtp_config: dict) -> Callable:
         """Handler para email."""
+
         def handler(alert: Alert, message: str) -> None:
             try:
                 with smtplib.SMTP(smtp_config["host"], smtp_config.get("port", 587)) as server:
@@ -322,7 +326,7 @@ class _StubPeer:
 
 class _StubFederation:
     def __init__(self):
-        self._peers: Dict[str, _StubPeer] = {
+        self._peers: dict[str, _StubPeer] = {
             "Catedral-PR": _StubPeer("Catedral-PR", 0.92),
             "Catedral-SP": _StubPeer("Catedral-SP", 0.78),
             "Catedral-RJ": _StubPeer("Catedral-RJ", 0.63),

@@ -21,7 +21,7 @@ from __future__ import annotations
 import copy
 import time
 from dataclasses import dataclass, field
-from typing import Any, Dict, List
+from typing import Any
 
 import numpy as np
 
@@ -38,12 +38,12 @@ class SystemState:
     delta_reward: float = 0.0
     steps: int = 0
     tunnel: CoherenceTunnel = field(default_factory=CoherenceTunnel)
-    phi_history: List[float] = field(default_factory=list)
-    handovers: List[Dict[str, Any]] = field(default_factory=list)
+    phi_history: list[float] = field(default_factory=list)
+    handovers: list[dict[str, Any]] = field(default_factory=list)
     ledger_entries: int = 0
     ipfs_cid: str = "GENESIS"
     chain_ok: bool = True
-    validation: Dict[str, Any] = field(default_factory=dict)
+    validation: dict[str, Any] = field(default_factory=dict)
     replay_size: int = 0
     replay_mean_priority: float = 0.0
     cpu_usage: float = 1.0
@@ -67,7 +67,7 @@ class SystemState:
         self.phi_history.append(estimate)
         return estimate
 
-    def add_handover(self, source: str, metadata: Dict[str, Any]) -> None:
+    def add_handover(self, source: str, metadata: dict[str, Any]) -> None:
         self.handovers.append(
             {
                 "source": source,
@@ -76,7 +76,7 @@ class SystemState:
             }
         )
 
-    def to_verification(self) -> Dict[str, Any]:
+    def to_verification(self) -> dict[str, Any]:
         """Estado reduzido consumido pelo validador Lean em tempo real."""
         window = 20
         history = self.phi_history[-window:]
@@ -93,13 +93,13 @@ class SystemState:
             "memory_usage": self.memory_usage,
         }
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         data = copy.deepcopy(self.__dict__)
         data["tunnel"] = self.tunnel.grid.tolist()
         return data
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> "SystemState":
+    def from_dict(cls, data: dict[str, Any]) -> SystemState:
         state = cls()
         for key in state.__dict__.keys():
             if key in data:

@@ -15,7 +15,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 
 class FAIRDimension(Enum):
@@ -57,7 +57,7 @@ class FAIRScore:
         self.seal = f"FAIR-{hashlib.sha3_256(json.dumps(p, sort_keys=True).encode()).hexdigest()[:16].upper()}"
         return self.seal
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "ro_id": self.ro_id,
             "findable": round(self.findable, 4),
@@ -87,7 +87,7 @@ class FAIRAlert:
 class FAIRTrend:
     ro_id: str
     dimension: FAIRDimension
-    scores: List[Tuple[str, float]] = field(default_factory=list)
+    scores: list[tuple[str, float]] = field(default_factory=list)
 
     @property
     def slope(self) -> float:
@@ -120,13 +120,13 @@ class FAIRMetricsDashboard:
     }
 
     def __init__(self):
-        self.scores: Dict[str, FAIRScore] = {}
-        self.history: Dict[str, List[FAIRScore]] = {}
-        self.alerts: List[FAIRAlert] = []
-        self.trends: Dict[str, FAIRTrend] = {}
-        self.ro_metadata: Dict[str, Dict] = {}
+        self.scores: dict[str, FAIRScore] = {}
+        self.history: dict[str, list[FAIRScore]] = {}
+        self.alerts: list[FAIRAlert] = []
+        self.trends: dict[str, FAIRTrend] = {}
+        self.ro_metadata: dict[str, dict] = {}
 
-    def compute_fair_score(self, ro_id: str, metadata: Dict) -> FAIRScore:
+    def compute_fair_score(self, ro_id: str, metadata: dict) -> FAIRScore:
         findable = 0.0
         if metadata.get("dpid"):
             findable += 0.25
@@ -211,7 +211,7 @@ class FAIRMetricsDashboard:
                 )
             )
 
-    def get_ro_dashboard(self, ro_id: str) -> Optional[Dict]:
+    def get_ro_dashboard(self, ro_id: str) -> dict | None:
         if ro_id not in self.scores:
             return None
         score = self.scores[ro_id]
@@ -243,7 +243,7 @@ class FAIRMetricsDashboard:
             "trends": trends,
         }
 
-    def get_global_summary(self) -> Dict:
+    def get_global_summary(self) -> dict:
         if not self.scores:
             return {"total_ros": 0, "avg_overall": 0.0}
         n = len(self.scores)

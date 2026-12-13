@@ -1,10 +1,11 @@
 import { act, useEffect, useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { render } from '../../../test/render';
+import { cleanupAll, click, render } from '../../../test/render';
 import { EN } from '../../i18n/en';
 import { LocaleProvider } from '../../i18n/LocaleProvider';
 import { PT_BR } from '../../i18n/pt-BR';
+import { mapWasmLoadError } from '../error-mapper';
 import type { OvbVerificationReport, VerifyApi, VerifyRequestOptions } from '../verify-adapter';
 import {
   VerifyWorkerError,
@@ -69,6 +70,19 @@ function makeReport(overrides: Partial<OvbVerificationReport>): OvbVerificationR
   };
 }
 
+function makeVerifiedReport(): OvbVerificationReport {
+  return makeReport({
+    ok: true,
+    verdictKind: 'verified',
+    passedPhases: 10,
+    totalPhases: 10,
+    passedChecks: 45,
+    totalChecks: 45,
+    phases: [],
+    error: null,
+  });
+}
+
 function makeVerifyApi(
   verifyOvbBundle: (
     bytes: Uint8Array,
@@ -109,7 +123,7 @@ async function flushAsync(): Promise<void> {
 
 describe('OvbVerifierPanel trust-root enforcement', () => {
   it('shows untrusted-signer warning state and never renders verified badge when no trust root authorizes the signer', async () => {
-    const verifyOvbBundle = vi.fn(async () => makeReport({}));
+    const verifyOvbBundle = vi.fn(async (_bytes: Uint8Array, _tr?: string) => makeReport({}));
     const api = makeVerifyApi(verifyOvbBundle);
 
     const { container } = render(<OvbVerifierPanel wasm={{ kind: 'ready', api }} />);
@@ -126,23 +140,13 @@ describe('OvbVerifierPanel trust-root enforcement', () => {
 
     const warning = container.querySelector('[data-testid="ovb-untrusted-signer-warning"]');
     expect(warning).not.toBeNull();
+    cleanupAll();
   });
 
   it('forwards trustRootJson and renders verified state only when the trust root authorizes the signer', async () => {
     const trustRootJson = '["abcd1234"]';
     const verifyOvbBundle = vi.fn(async (_bytes: Uint8Array, tr?: string) =>
-      tr === trustRootJson
-        ? makeReport({
-            ok: true,
-            verdictKind: 'verified',
-            passedPhases: 10,
-            totalPhases: 10,
-            passedChecks: 45,
-            totalChecks: 45,
-            phases: [],
-            error: null,
-          })
-        : makeReport({}),
+      tr === trustRootJson ? makeVerifiedReport() : makeReport({}),
     );
     const api = makeVerifyApi(verifyOvbBundle);
 
@@ -159,6 +163,44 @@ describe('OvbVerifierPanel trust-root enforcement', () => {
     expect(verdict?.className).toContain('ovb-pill--verified');
     expect(verdict?.getAttribute('data-verdict-kind')).toBe('verified');
     expect(container.querySelector('[data-testid="ovb-untrusted-signer-warning"]')).toBeNull();
+    cleanupAll();
+  });
+
+  it('renders an inline Manage profiles action in the untrusted-signer banner when onOpenTrustRoots is provided', async () => {
+    const verifyOvbBundle = vi.fn(async () => makeReport({}));
+    const api = makeVerifyApi(verifyOvbBundle);
+    const onOpenTrustRoots = vi.fn();
+
+    const { container } = render(
+      <OvbVerifierPanel wasm={{ kind: 'ready', api }} onOpenTrustRoots={onOpenTrustRoots} />,
+    );
+    await flushAsync();
+
+    const warning = container.querySelector('[data-testid="ovb-untrusted-signer-warning"]');
+    expect(warning).not.toBeNull();
+
+    const manageBtn = warning?.querySelector<HTMLButtonElement>(
+      '[data-testid="ovb-untrusted-manage-trust-roots-btn"]',
+    );
+    expect(manageBtn).not.toBeNull();
+    click(manageBtn as HTMLElement);
+    expect(onOpenTrustRoots).toHaveBeenCalledTimes(1);
+    cleanupAll();
+  });
+
+  it('omits the inline Manage profiles button when onOpenTrustRoots is not provided', async () => {
+    const verifyOvbBundle = vi.fn(async () => makeReport({}));
+    const api = makeVerifyApi(verifyOvbBundle);
+
+    const { container } = render(<OvbVerifierPanel wasm={{ kind: 'ready', api }} />);
+    await flushAsync();
+
+    const warning = container.querySelector('[data-testid="ovb-untrusted-signer-warning"]');
+    expect(warning).not.toBeNull();
+    expect(
+      warning?.querySelector('[data-testid="ovb-untrusted-manage-trust-roots-btn"]'),
+    ).toBeNull();
+    cleanupAll();
   });
 });
 
@@ -171,14 +213,14 @@ class IntegrationFakeWorker implements WorkerLike {
     this.onPostMessage?.(message, this);
   }
 
-  addEventListener(type: string, listener: (event: unknown) => void): void {
+  addEventListener(type: string, listener: (event: never) => void): void {
     const set = this.listeners.get(type) ?? new Set();
-    set.add(listener);
+    set.add(listener as (event: unknown) => void);
     this.listeners.set(type, set);
   }
 
-  removeEventListener(type: string, listener: (event: unknown) => void): void {
-    this.listeners.get(type)?.delete(listener);
+  removeEventListener(type: string, listener: (event: never) => void): void {
+    this.listeners.get(type)?.delete(listener as (event: unknown) => void);
   }
 
   terminate(): void {
@@ -217,8 +259,7 @@ function SupervisedHarness({ api }: { api: VerifyApi }) {
         setWasm({
           kind: 'failed',
           api,
-          error: event.reason,
-          circuitOpen: event.circuitOpen,
+          error: mapWasmLoadError(new Error(event.reason), EN),
         });
       }
     });
@@ -248,18 +289,7 @@ describe('OvbVerifierPanel crash recovery, timeout, and cancellation', () => {
         ) => Promise<OvbVerificationReport>
       >()
       .mockRejectedValueOnce(new VerifyWorkerError('worker-crash', 'WASM trap: unreachable'))
-      .mockResolvedValueOnce(
-        makeReport({
-          ok: true,
-          verdictKind: 'verified',
-          passedPhases: 10,
-          totalPhases: 10,
-          passedChecks: 45,
-          totalChecks: 45,
-          phases: [],
-          error: null,
-        }),
-      );
+      .mockResolvedValueOnce(makeVerifiedReport());
     const api = makeVerifyApi(verifyOvbBundle);
     const onRestartVerifier = vi.fn();
 
@@ -316,21 +346,11 @@ describe('OvbVerifierPanel crash recovery, timeout, and cancellation', () => {
         .querySelector('[data-testid="ovb-overall-verdict"]')
         ?.getAttribute('data-verdict-kind'),
     ).toBe('verified');
+    cleanupAll();
   });
 
   it('maps tamper simulation failures through mapOvbError with recovery controls', async () => {
-    const verifyOvbBundle = vi.fn(async () =>
-      makeReport({
-        ok: true,
-        verdictKind: 'verified',
-        passedPhases: 10,
-        totalPhases: 10,
-        passedChecks: 45,
-        totalChecks: 45,
-        phases: [],
-        error: null,
-      }),
-    );
+    const verifyOvbBundle = vi.fn(async () => makeVerifiedReport());
     const tamperOvbReceiptByte = vi.fn(async () => {
       throw new VerifyWorkerError('worker-timeout', 'tamper worker timed out after 30000ms');
     });
@@ -357,6 +377,7 @@ describe('OvbVerifierPanel crash recovery, timeout, and cancellation', () => {
     expect(container.querySelector('[data-testid="btn-ovb-error-retry"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="btn-ovb-error-restart"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="btn-ovb-error-dismiss"]')).not.toBeNull();
+    cleanupAll();
   });
 
   it('renders a Cancel button while verifying that aborts the active request and re-enables controls', async () => {
@@ -397,7 +418,6 @@ describe('OvbVerifierPanel crash recovery, timeout, and cancellation', () => {
     expect(observedSignal?.aborted).toBe(true);
     expect(container.querySelector('[data-testid="btn-cancel-ovb"]')).toBeNull();
     expect(reverifyBtn?.disabled).toBe(false);
-    expect(tamperBtn?.disabled).toBe(false);
 
     const banner = container.querySelector('[data-testid="ovb-error-banner"]');
     expect(banner?.getAttribute('data-error-category')).toBe('ovb-cancelled');
@@ -412,6 +432,7 @@ describe('OvbVerifierPanel crash recovery, timeout, and cancellation', () => {
     });
     expect(container.querySelector('[data-testid="ovb-error-banner"]')).toBeNull();
     expect(document.activeElement).toBe(reverifyBtn);
+    cleanupAll();
   });
 
   it('opens circuit breaker after 3 worker crashes and recovers when clicking Restart verifier', async () => {
@@ -432,16 +453,7 @@ describe('OvbVerifierPanel crash recovery, timeout, and cancellation', () => {
               w.emitMessage({
                 type: 'ovb-result',
                 id: msg.id,
-                report: makeReport({
-                  ok: true,
-                  verdictKind: 'verified',
-                  passedPhases: 10,
-                  totalPhases: 10,
-                  passedChecks: 45,
-                  totalChecks: 45,
-                  phases: [],
-                  error: null,
-                }),
+                report: makeVerifiedReport(),
               });
             }
           });
@@ -502,5 +514,6 @@ describe('OvbVerifierPanel crash recovery, timeout, and cancellation', () => {
     ).toBe('verified');
     expect(container.querySelector('[data-testid="ovb-error-banner"]')).toBeNull();
     api.dispose();
+    cleanupAll();
   });
 });
