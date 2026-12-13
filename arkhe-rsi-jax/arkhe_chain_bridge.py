@@ -250,11 +250,7 @@ RSI_JAX_ROLLBACK_DOMAIN = b"AKG:RSI_JAX:ROLLBACK:v1\0"
 
 
 def _maybe_hex64(value: Any) -> str | None:
-    if (
-        isinstance(value, str)
-        and len(value) == 64
-        and all(c in "0123456789abcdef" for c in value)
-    ):
+    if isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value):
         return value
     return None
 
@@ -288,9 +284,9 @@ def propose_from_telemetry(
         "scenario_id": scenario_id,
         "scenario_metadata": dict(scenario_metadata),
     }
-    scenario_bytes = json.dumps(
-        scenario_payload, sort_keys=True, separators=(",", ":")
-    ).encode("utf-8")
+    scenario_bytes = json.dumps(scenario_payload, sort_keys=True, separators=(",", ":")).encode(
+        "utf-8"
+    )
 
     forecast, world_record = world_model_simulate(
         scenario_bytes,
@@ -340,7 +336,11 @@ def propose_from_telemetry(
         horizon = 2
 
     prediction_error = round(forecast.uncertainty_bps / 10_000.0, 6)
-    goal = external_goal.strip() if isinstance(external_goal, str) and external_goal.strip() else "VIABILITY"
+    goal = (
+        external_goal.strip()
+        if isinstance(external_goal, str) and external_goal.strip()
+        else "VIABILITY"
+    )
 
     return {
         "anchor": anchor,
