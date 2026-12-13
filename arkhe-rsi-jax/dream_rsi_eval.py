@@ -38,14 +38,18 @@ _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 
+import agi_params  # noqa: E402
 import arkhe_chain_handoff  # noqa: E402
+import blake3  # noqa: E402
 import jax  # noqa: E402
 import jax.numpy as jnp  # noqa: E402
 import numpy as np  # noqa: E402
 import rsi_evidence  # noqa: E402
+import rsi_numeric_guards  # noqa: E402
 from jax import jit, random, value_and_grad, vmap  # noqa: E402
 
 SCRIPT_VERSION = "Dream-RSI-v1.0"
+DREAM_NOSTR_AUX_RAND_DOMAIN = b"AKG:DREAM_RSI:BIP340_AUX_RAND:v1\0"
 DEFAULT_DIM = 16
 DEFAULT_OUT_DIM = 4
 DEFAULT_SEED = 42
@@ -90,7 +94,9 @@ class DreamRSIState:
         }
 
 
-def init_dream_state(key: jax.Array, dim: int = DEFAULT_DIM, out_dim: int = DEFAULT_OUT_DIM) -> DreamRSIState:
+def init_dream_state(
+    key: jax.Array, dim: int = DEFAULT_DIM, out_dim: int = DEFAULT_OUT_DIM
+) -> DreamRSIState:
     """Inicializa parâmetros da membrana de interferência e cabeça vetorial."""
     ks = random.split(key, 9)
     scale = 1.0 / jnp.sqrt(float(dim))
@@ -109,7 +115,9 @@ def init_dream_state(key: jax.Array, dim: int = DEFAULT_DIM, out_dim: int = DEFA
     )
 
 
-def _r_operator(x: jnp.ndarray, W1: jnp.ndarray, b1: jnp.ndarray, W2: jnp.ndarray, b2: jnp.ndarray) -> jnp.ndarray:
+def _r_operator(
+    x: jnp.ndarray, W1: jnp.ndarray, b1: jnp.ndarray, W2: jnp.ndarray, b2: jnp.ndarray
+) -> jnp.ndarray:
     return jnp.tanh(W2 @ jnp.tanh(W1 @ x + b1) + b2)
 
 
@@ -281,37 +289,69 @@ def _state_diagnostics(
     eff_rank = float(1.0 / (purity + 1e-10))
 
     m_ref = _membrane(state.I, state.J, state.B, state.W1, state.b1, state.W2, state.b2)
-    m2 = m_ref ** 2
+    m2 = m_ref**2
     hi, lo = jnp.max(m2), jnp.min(m2)
     vis = float(jnp.clip((hi - lo) / (hi + lo + 1e-10), 0.0, 1.0))
     return max(entropy, 0.0), purity, vis, eff_rank
 
 
-def _adam_init(params: tuple[jnp.ndarray, ...]) -> tuple[tuple[jnp.ndarray, ...], tuple[jnp.ndarray, ...]]:
-    zeros = tuple(jnp.zeros_like(p) for p in params)
-    return zeros, zeros
+def _adam_init(params: tuple[jnp.ndarray, ...]) -> rsi_numeric_guards.AdamWState:
+    return rsi_numeric_guards.adamw_init(params)
 
 
 def _adam_step(
     params: tuple[jnp.ndarray, ...],
     grads: tuple[jnp.ndarray, ...],
-    m_state: tuple[jnp.ndarray, ...],
-    v_state: tuple[jnp.ndarray, ...],
-    step: int,
+    opt_state: rsi_numeric_guards.AdamWState,
     lr: float,
-    clip_norm: float = 5.0,
-) -> tuple[tuple[jnp.ndarray, ...], tuple[jnp.ndarray, ...], tuple[jnp.ndarray, ...], float]:
-    gnorm = jnp.sqrt(sum(jnp.sum(g * g) for g in grads) + 1e-12)
-    scale = jnp.minimum(1.0, clip_norm / gnorm)
-    clipped = tuple(g * scale for g in grads)
+    *,
+    loss: Any = 0.0,
+    step: int | None = None,
+    stage: str | None = None,
+    config: rsi_numeric_guards.NumericGuardConfig | None = None,
+) -> tuple[tuple[jnp.ndarray, ...], rsi_numeric_guards.AdamWState, float]:
+    return rsi_numeric_guards.guarded_adamw_step(
+        params,
+        loss,
+        grads,
+        opt_state,
+        lr,
+        step=step,
+        stage=stage,
+        config=config,
+    )
 
-    b1, b2, eps = 0.9, 0.999, 1e-8
-    new_m = tuple(b1 * m + (1.0 - b1) * g for m, g in zip(m_state, clipped))
-    new_v = tuple(b2 * v + (1.0 - b2) * (g * g) for v, g in zip(v_state, clipped))
-    m_hat = tuple(m / (1.0 - b1 ** step) for m in new_m)
-    v_hat = tuple(v / (1.0 - b2 ** step) for v in new_v)
-    new_params = tuple(p - lr * mh / (jnp.sqrt(vh) + eps) for p, mh, vh in zip(params, m_hat, v_hat))
-    return new_params, new_m, new_v, float(gnorm)
+
+def _validate_aux_rand(aux_rand: bytes | None) -> bytes | None:
+    if aux_rand is None:
+        return None
+    if not isinstance(aux_rand, (bytes, bytearray)) or len(aux_rand) != 32:
+        raise rsi_evidence.SchemaValidationError(
+            f"aux_rand deve conter exatamente 32 bytes, recebido: {type(aux_rand).__name__}"
+        )
+    return bytes(aux_rand)
+
+
+def _derive_deterministic_aux_rand(
+    *,
+    private_key_hex: str,
+    created_at: int,
+    seed: int,
+    mode: str,
+    purpose: str,
+    context_digest: str,
+) -> bytes:
+    """Deriva 32 bytes determinísticos de ``aux_rand`` via BLAKE3 com separação de domínio."""
+    hasher = blake3.blake3()
+    hasher.update(DREAM_NOSTR_AUX_RAND_DOMAIN)
+    hasher.update(purpose.encode("utf-8") + b"\0")
+    hasher.update(SCRIPT_VERSION.encode("utf-8") + b"\0")
+    hasher.update(mode.encode("utf-8") + b"\0")
+    hasher.update(int(seed).to_bytes(8, byteorder="big", signed=True))
+    hasher.update(int(created_at).to_bytes(8, byteorder="big", signed=True))
+    hasher.update(private_key_hex.encode("ascii") + b"\0")
+    hasher.update(context_digest.encode("ascii"))
+    return hasher.digest()
 
 
 @jit
@@ -341,7 +381,11 @@ def _grad_consolidation(
         loss_base = _mse_loss(p, base_xs, base_ctxs, base_ys)
         loss_shift = _mse_loss(p, shift_xs, shift_ctxs, shift_ys)
         anchor_pen = sum(jnp.mean((a - b) ** 2) for a, b in zip(p, anchor_params))
-        return replay_weight * loss_base + (1.0 - replay_weight) * loss_shift + anchor_weight * anchor_pen
+        return (
+            replay_weight * loss_base
+            + (1.0 - replay_weight) * loss_shift
+            + anchor_weight * anchor_pen
+        )
 
     return value_and_grad(_obj)(params)
 
@@ -365,11 +409,20 @@ def _prepare_dream_nostr_event(
     private_key_hex: str,
     created_at: int | None = None,
     n_samples: int = DEFAULT_N_SAMPLES,
+    aux_rand: bytes | None = None,
 ) -> dict[str, Any]:
     s_val, p_val, v_val, er_val = _state_diagnostics(state, key, n_samples=n_samples)
-    now_dt = datetime.datetime.now(datetime.timezone.utc)
-    ts_iso = now_dt.isoformat().replace("+00:00", "Z")
-    ts_unix = int(now_dt.timestamp()) if created_at is None else int(created_at)
+    if created_at is None:
+        now_dt = datetime.datetime.now(datetime.timezone.utc)
+        ts_unix = int(now_dt.timestamp())
+        ts_iso = now_dt.isoformat().replace("+00:00", "Z")
+    else:
+        ts_unix = int(created_at)
+        ts_iso = (
+            datetime.datetime.fromtimestamp(ts_unix, tz=datetime.timezone.utc)
+            .isoformat()
+            .replace("+00:00", "Z")
+        )
     header_digest = rsi_evidence.ZERO_DIGEST_HEX
     state_digest = rsi_evidence.compute_nostr_state_digest(
         bundle_header_digest=header_digest,
@@ -400,12 +453,14 @@ def _prepare_dream_nostr_event(
         ["d", f"arkhe-rsi:{SCRIPT_VERSION}:{mode}"],
         ["schema", rsi_evidence.SCHEMA_VERSION],
     ]
+    resolved_aux = _validate_aux_rand(aux_rand)
     return rsi_evidence.sign_nostr_event(
         content,
         private_key_hex,
         created_at=ts_unix,
         kind=rsi_evidence.NOSTR_KIND_RSI_EVIDENCE,
         tags=tags,
+        aux_rand=resolved_aux,
     )
 
 
@@ -425,8 +480,12 @@ def run_dream_rsi_evaluation(
     n_samples: int = DEFAULT_N_SAMPLES,
     nostr_private_key_hex: str | None = None,
     created_at: int | None = None,
+    aux_rand: bytes | None = None,
 ) -> dict[str, Any]:
     """Executa avaliação determinística Dream-RSI + meta-aprendizagem e monta handoff."""
+    explicit_aux_rand = _validate_aux_rand(aux_rand)
+    guard_cfg = rsi_numeric_guards.NumericGuardConfig()
+
     root_key = random.PRNGKey(int(seed))
     k_init, k_data, k_diag, k_nostr = random.split(root_key, 4)
 
@@ -441,21 +500,40 @@ def run_dream_rsi_evaluation(
 
     # 1. Baseline em T_base
     params = _pack_params(init_state)
-    m_st, v_st = _adam_init(params)
+    opt_st = _adam_init(params)
     for step in range(1, base_steps + 1):
-        _, grads = _grad_mse(params, *benchmarks["base_train"])
-        params, m_st, v_st, _ = _adam_step(params, grads, m_st, v_st, step, lr)
+        loss_val, grads = _grad_mse(params, *benchmarks["base_train"])
+        params, opt_st, _ = _adam_step(
+            params,
+            grads,
+            opt_st,
+            lr,
+            loss=loss_val,
+            step=step,
+            stage="baseline",
+            config=guard_cfg,
+        )
 
     baseline_state = _unpack_params(params, init_state)
     baseline_params = params
     baseline_metrics = _evaluate_stage(baseline_params, benchmarks)
+    rsi_numeric_guards.assert_finite_metrics(baseline_metrics, stage="baseline")
 
     # 2. Adaptação meta-aprendida em T_shift
     adapted_params = baseline_params
-    m_ad, v_ad = _adam_init(adapted_params)
+    opt_ad = _adam_init(adapted_params)
     for step in range(1, adapt_steps + 1):
-        _, grads = _grad_mse(adapted_params, *benchmarks["shift_train"])
-        adapted_params, m_ad, v_ad, _ = _adam_step(adapted_params, grads, m_ad, v_ad, step, lr)
+        loss_val, grads = _grad_mse(adapted_params, *benchmarks["shift_train"])
+        adapted_params, opt_ad, _ = _adam_step(
+            adapted_params,
+            grads,
+            opt_ad,
+            lr,
+            loss=loss_val,
+            step=step,
+            stage="adapt",
+            config=guard_cfg,
+        )
 
     adapted_state = _unpack_params(adapted_params, init_state)
     adapted_raw = _evaluate_stage(adapted_params, benchmarks)
@@ -464,10 +542,11 @@ def run_dream_rsi_evaluation(
         "adaptation_gain": baseline_metrics["shift_loss"] - adapted_raw["shift_loss"],
         "forgetting_delta": adapted_raw["base_loss"] - baseline_metrics["base_loss"],
     }
+    rsi_numeric_guards.assert_finite_metrics(adapted_metrics, stage="adapt")
 
     # 3. Consolidação Dream-RSI (replay episódico + âncora de rollback)
     dream_params = adapted_params
-    m_dr, v_dr = _adam_init(dream_params)
+    opt_dr = _adam_init(dream_params)
     hist: dict[str, list[Any]] = {
         "S": [],
         "P": [],
@@ -491,14 +570,53 @@ def run_dream_rsi_evaluation(
             replay_weight,
             anchor_weight,
         )
-        dream_params, m_dr, v_dr, gnorm = _adam_step(dream_params, grads, m_dr, v_dr, step, dream_lr)
+        dream_params, opt_dr, gnorm = _adam_step(
+            dream_params,
+            grads,
+            opt_dr,
+            dream_lr,
+            loss=loss_val,
+            step=step,
+            stage="consolidation",
+            config=guard_cfg,
+        )
         step_state = _unpack_params(dream_params, init_state)
 
         diag_key, step_diag_key = random.split(diag_key)
-        s_val, p_val, v_val, er_val = _state_diagnostics(step_state, step_diag_key, n_samples=n_samples)
+        s_val, p_val, v_val, er_val = _state_diagnostics(
+            step_state, step_diag_key, n_samples=n_samples
+        )
         loss_float = float(loss_val)
         loss_delta = 0.0 if prev_loss is None else loss_float - prev_loss
         prev_loss = loss_float
+        weight_norm = rsi_evidence.compute_weight_norm(step_state)
+
+        rsi_numeric_guards.assert_finite_metrics(
+            {
+                "S": s_val,
+                "P": p_val,
+                "V": v_val,
+                "eff_rank": er_val,
+                "loss": loss_float,
+                "loss_delta": loss_delta,
+                "grad_norm": gnorm,
+                "weight_norm": weight_norm,
+            },
+            stage="consolidation",
+            step=step,
+        )
+        if weight_norm > agi_params.MAX_WEIGHT_NORM + 1e-4:
+            raise rsi_numeric_guards.NumericGuardError(
+                f"weight_norm={weight_norm:.6f} excedeu teto {agi_params.MAX_WEIGHT_NORM}",
+                stage="consolidation",
+                step=step,
+            )
+        if loss_delta > agi_params.MAX_STEP_DELTA:
+            raise rsi_numeric_guards.NumericGuardError(
+                f"loss_delta={loss_delta:.6f} excedeu teto {agi_params.MAX_STEP_DELTA}",
+                stage="consolidation",
+                step=step,
+            )
 
         hist["S"].append(s_val)
         hist["P"].append(p_val)
@@ -507,7 +625,7 @@ def run_dream_rsi_evaluation(
         hist["loss"].append(loss_float)
         hist["loss_delta"].append(loss_delta)
         hist["grad_norm"].append(gnorm)
-        hist["weight_norm"].append(rsi_evidence.compute_weight_norm(step_state))
+        hist["weight_norm"].append(weight_norm)
         hist["states"].append(step_state)
 
     consolidated_state = hist["states"][-1]
@@ -515,16 +633,49 @@ def run_dream_rsi_evaluation(
     consolidated_metrics = {
         **consolidated_raw,
         "retention_recovery": adapted_raw["base_loss"] - consolidated_raw["base_loss"],
-        "retention_ratio": baseline_metrics["base_loss"] / max(consolidated_raw["base_loss"], 1e-12),
+        "retention_ratio": baseline_metrics["base_loss"]
+        / max(consolidated_raw["base_loss"], 1e-12),
         "heldout_gain": baseline_metrics["heldout_loss"] - consolidated_raw["heldout_loss"],
     }
+    rsi_numeric_guards.assert_finite_metrics(consolidated_metrics, stage="consolidated")
 
     # 4. Evidência canônica assinada arkhe.rsi.step_delta.v2 (somente assinatura local)
-    privkey = (
-        nostr_private_key_hex
-        or os.environ.get("ARKHE_NOSTR_PRIVKEY_HEX")
-        or rsi_evidence.generate_nostr_private_key_hex()
+    baseline_ref = arkhe_chain_handoff.compute_checkpoint_digest(
+        baseline_state.as_checkpoint_dict()
     )
+    candidate_ref = arkhe_chain_handoff.compute_checkpoint_digest(
+        consolidated_state.as_checkpoint_dict()
+    )
+    rollback_ref = arkhe_chain_handoff.compute_rollback_checkpoint_digest(
+        baseline_state.as_checkpoint_dict()
+    )
+
+    fixed_privkey = nostr_private_key_hex or os.environ.get("ARKHE_NOSTR_PRIVKEY_HEX")
+    privkey = fixed_privkey or rsi_evidence.generate_nostr_private_key_hex()
+    if explicit_aux_rand is not None:
+        prepare_aux_rand: bytes | None = explicit_aux_rand
+        bundle_aux_rand: bytes | None = explicit_aux_rand
+    elif created_at is not None and fixed_privkey:
+        prepare_aux_rand = _derive_deterministic_aux_rand(
+            private_key_hex=privkey,
+            created_at=int(created_at),
+            seed=int(seed),
+            mode="dream_rsi",
+            purpose="prepare_nostr_event",
+            context_digest=candidate_ref,
+        )
+        bundle_aux_rand = _derive_deterministic_aux_rand(
+            private_key_hex=privkey,
+            created_at=int(created_at),
+            seed=int(seed),
+            mode="dream_rsi",
+            purpose="evidence_bundle",
+            context_digest=candidate_ref,
+        )
+    else:
+        prepare_aux_rand = None
+        bundle_aux_rand = None
+
     nostr_ev = _prepare_dream_nostr_event(
         consolidated_state,
         k_nostr,
@@ -532,6 +683,7 @@ def run_dream_rsi_evaluation(
         private_key_hex=privkey,
         created_at=created_at,
         n_samples=n_samples,
+        aux_rand=prepare_aux_rand,
     )
     evidence_bundle = rsi_evidence.build_evidence_bundle(
         initial_state=adapted_state,
@@ -545,15 +697,11 @@ def run_dream_rsi_evaluation(
         nostr_event=nostr_ev,
         nostr_private_key_hex=privkey,
         created_at=created_at,
+        aux_rand=bundle_aux_rand,
     )
 
     # 5. Handoff WorkerExecutionRecord para arkhe-chain
-    baseline_ref = arkhe_chain_handoff.compute_checkpoint_digest(baseline_state.as_checkpoint_dict())
-    candidate_ref = arkhe_chain_handoff.compute_checkpoint_digest(consolidated_state.as_checkpoint_dict())
     evaluation_ref = arkhe_chain_handoff.compute_evidence_bundle_digest(evidence_bundle)
-    rollback_ref = arkhe_chain_handoff.compute_rollback_checkpoint_digest(
-        baseline_state.as_checkpoint_dict()
-    )
     worker_record = arkhe_chain_handoff.build_worker_execution_record(
         baseline_ref=baseline_ref,
         candidate_ref=candidate_ref,
@@ -607,6 +755,17 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--anchor-weight", type=float, default=DEFAULT_ANCHOR_WEIGHT)
     parser.add_argument("--ensemble", type=int, default=DEFAULT_N_SAMPLES)
     parser.add_argument(
+        "--nostr-privkey",
+        default=None,
+        help="Chave privada Nostr (64 hex) para assinatura determinística local do bundle.",
+    )
+    parser.add_argument(
+        "--created-at",
+        type=int,
+        default=None,
+        help="Timestamp Unix UTC fixo (em segundos) para reprodução determinística do evento Nostr.",
+    )
+    parser.add_argument(
         "--evidence-out",
         default=None,
         help="Caminho para gravar o bundle assinado arkhe.rsi.step_delta.v2 (JSON).",
@@ -639,6 +798,8 @@ def main(argv: list[str] | None = None) -> int:
         replay_weight=args.replay_weight,
         anchor_weight=args.anchor_weight,
         n_samples=args.ensemble,
+        nostr_private_key_hex=args.nostr_privkey,
+        created_at=args.created_at,
     )
 
     m = result["report"]["metrics"]
@@ -675,7 +836,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.report_out:
         rp_path = Path(args.report_out)
         rp_path.parent.mkdir(parents=True, exist_ok=True)
-        rp_path.write_text(json.dumps(result["report"], indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        rp_path.write_text(
+            json.dumps(result["report"], indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
         print(f"Relatório Dream-RSI salvo em {rp_path}")
     return 0
 

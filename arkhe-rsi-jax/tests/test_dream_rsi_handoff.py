@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import datetime
 import json
 import re
 import subprocess
@@ -10,6 +11,7 @@ import sys
 from pathlib import Path
 
 import blake3
+import jax.numpy as jnp
 import pytest
 
 pytestmark = pytest.mark.fast
@@ -18,9 +20,11 @@ RSI_DIR = Path(__file__).resolve().parents[1]
 if str(RSI_DIR) not in sys.path:
     sys.path.insert(0, str(RSI_DIR))
 
+import agi_params  # noqa: E402
 import arkhe_chain_handoff  # noqa: E402
 import dream_rsi_eval  # noqa: E402
 import rsi_evidence  # noqa: E402
+import rsi_numeric_guards  # noqa: E402
 
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 TEST_PRIVKEY_HEX = "33" * 32
@@ -101,7 +105,8 @@ def test_dream_rsi_evaluation_metrics_and_signed_bundle():
 
 
 def test_dream_rsi_deterministic_replay():
-    """Duas execuções com mesma seed e chave produzem métricas e digests idênticos."""
+    """Duas execuções com mesma seed, created_at e chave produzem handoff e assinatura idênticos."""
+    fixed_ts = 1770000300
     kwargs = dict(
         seed=1337,
         dim=12,
@@ -110,15 +115,129 @@ def test_dream_rsi_deterministic_replay():
         adapt_steps=8,
         dream_steps=4,
         nostr_private_key_hex=TEST_PRIVKEY_HEX,
-        created_at=1770000300,
+        created_at=fixed_ts,
     )
     r1 = dream_rsi_eval.run_dream_rsi_evaluation(**kwargs)
     r2 = dream_rsi_eval.run_dream_rsi_evaluation(**kwargs)
 
     assert r1["report"]["metrics"] == r2["report"]["metrics"]
-    assert r1["report"]["handoff_refs"]["baseline_ref"] == r2["report"]["handoff_refs"]["baseline_ref"]
-    assert r1["report"]["handoff_refs"]["candidate_ref"] == r2["report"]["handoff_refs"]["candidate_ref"]
-    assert r1["report"]["handoff_refs"]["rollback_ref"] == r2["report"]["handoff_refs"]["rollback_ref"]
+    assert (
+        r1["report"]["handoff_refs"]["baseline_ref"] == r2["report"]["handoff_refs"]["baseline_ref"]
+    )
+    assert (
+        r1["report"]["handoff_refs"]["candidate_ref"]
+        == r2["report"]["handoff_refs"]["candidate_ref"]
+    )
+    assert (
+        r1["report"]["handoff_refs"]["rollback_ref"] == r2["report"]["handoff_refs"]["rollback_ref"]
+    )
+    assert (
+        r1["report"]["handoff_refs"]["evaluation_ref"]
+        == r2["report"]["handoff_refs"]["evaluation_ref"]
+    )
+    assert r1["report"]["worker_execution_id"] == r2["report"]["worker_execution_id"]
+    assert r1["worker_record"] == r2["worker_record"]
+
+    ev1 = r1["evidence_bundle"]["nostr_event"]
+    ev2 = r2["evidence_bundle"]["nostr_event"]
+    assert ev1["id"] == ev2["id"]
+    assert ev1["sig"] == ev2["sig"]
+    assert ev1["created_at"] == fixed_ts
+    expected_iso = (
+        datetime.datetime.fromtimestamp(fixed_ts, tz=datetime.timezone.utc)
+        .isoformat()
+        .replace("+00:00", "Z")
+    )
+    assert rsi_evidence.parse_nostr_content(ev1)["timestamp"] == expected_iso
+    rsi_evidence.validate_evidence_bundle(r1["evidence_bundle"], trusted_pubkeys={TEST_PUBKEY_HEX})
+
+
+def test_dream_rsi_cli_deterministic_replay(tmp_path):
+    """CLI com --seed, --nostr-privkey e --created-at gera artefatos JSON idênticos."""
+    fixed_ts = "1770000300"
+    outputs = []
+    for idx in (1, 2):
+        run_dir = tmp_path / f"run_{idx}"
+        ev_path = run_dir / "evidence.json"
+        handoff_path = run_dir / "handoff.json"
+        report_path = run_dir / "report.json"
+        cmd = [
+            sys.executable,
+            str(RSI_DIR / "dream_rsi_eval.py"),
+            "--seed",
+            "42",
+            "--dim",
+            "12",
+            "--out-dim",
+            "3",
+            "--base-steps",
+            "10",
+            "--adapt-steps",
+            "8",
+            "--dream-steps",
+            "4",
+            "--nostr-privkey",
+            TEST_PRIVKEY_HEX,
+            "--created-at",
+            fixed_ts,
+            "--evidence-out",
+            str(ev_path),
+            "--handoff-out",
+            str(handoff_path),
+            "--report-out",
+            str(report_path),
+        ]
+        subprocess.run(cmd, capture_output=True, text=True, check=True)
+        outputs.append((ev_path.read_bytes(), handoff_path.read_bytes(), report_path.read_bytes()))
+
+    assert outputs[0][0] == outputs[1][0]
+    assert outputs[0][1] == outputs[1][1]
+    assert outputs[0][2] == outputs[1][2]
+
+
+def test_dream_rsi_eval_high_lr_respects_weight_norm_or_aborts():
+    """Sob lr=5.0 e dream_lr=5.0, respeita MAX_WEIGHT_NORM (25.0) ou aborta fail-closed."""
+    try:
+        res = dream_rsi_eval.run_dream_rsi_evaluation(
+            seed=42,
+            dim=12,
+            out_dim=3,
+            base_steps=10,
+            adapt_steps=8,
+            dream_steps=6,
+            lr=5.0,
+            dream_lr=5.0,
+            nostr_private_key_hex=TEST_PRIVKEY_HEX,
+            created_at=1770000300,
+        )
+    except rsi_numeric_guards.NumericGuardError:
+        return
+
+    bundle = res["evidence_bundle"]
+    rsi_evidence.validate_evidence_bundle(bundle, trusted_pubkeys={TEST_PUBKEY_HEX})
+    for step_rec in bundle["steps"]:
+        wnorm = step_rec["payload"]["weight_norm_e6"] / float(rsi_evidence.METRIC_SCALE)
+        assert wnorm <= agi_params.MAX_WEIGHT_NORM + 1e-4
+
+
+def test_numeric_guards_abort_fail_closed_on_non_finite_inputs():
+    """Guardas numéricos abortam imediatamente com NumericGuardError diante de NaN ou Inf."""
+    params = (jnp.ones((4, 4), dtype=jnp.float32), jnp.zeros((4,), dtype=jnp.float32))
+    opt_state = rsi_numeric_guards.adamw_init(params)
+    finite_grads = (jnp.ones((4, 4), dtype=jnp.float32), jnp.ones((4,), dtype=jnp.float32))
+    nan_grads = (jnp.full((4, 4), jnp.nan, dtype=jnp.float32), jnp.zeros((4,), dtype=jnp.float32))
+    inf_grads = (jnp.full((4, 4), jnp.inf, dtype=jnp.float32), jnp.zeros((4,), dtype=jnp.float32))
+
+    with pytest.raises(rsi_numeric_guards.NumericGuardError, match="non-finite loss"):
+        rsi_numeric_guards.guarded_adamw_step(
+            params, float("nan"), finite_grads, opt_state, 0.01, step=1
+        )
+
+    with pytest.raises(rsi_numeric_guards.NumericGuardError, match="non-finite gradients"):
+        rsi_numeric_guards.guarded_adamw_step(params, 1.0, nan_grads, opt_state, 0.01, step=1)
+
+    with pytest.raises(rsi_numeric_guards.NumericGuardError, match="non-finite gradients"):
+        rsi_numeric_guards.guarded_adamw_step(params, 1.0, inf_grads, opt_state, 0.01, step=1)
 
 
 def test_worker_execution_record_validation_rejects_malformed_digests():

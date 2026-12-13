@@ -7,6 +7,7 @@ import os
 import sys
 from pathlib import Path
 
+import jax.numpy as jnp
 import pytest
 
 pytestmark = pytest.mark.fast
@@ -15,8 +16,10 @@ RSI_DIR = Path(__file__).resolve().parents[1]
 if str(RSI_DIR) not in sys.path:
     sys.path.insert(0, str(RSI_DIR))
 
+import agi_params  # noqa: E402
 import arkhe_chain_bridge  # noqa: E402
 import dream_rsi_benchmark  # noqa: E402
+import rsi_numeric_guards  # noqa: E402
 
 
 def _find_arkhe_chain_dir() -> Path | None:
@@ -108,7 +111,9 @@ def test_dream_rsi_benchmark_verified_by_arkhe_chain_rust_crates():
     )
     if chain_dir is None:
         if require_chain:
-            pytest.fail("ARKHE_REQUIRE_CHAIN_BRIDGE=1 is set but arkhe-chain checkout was not found")
+            pytest.fail(
+                "ARKHE_REQUIRE_CHAIN_BRIDGE=1 is set but arkhe-chain checkout was not found"
+            )
         pytest.skip("arkhe-chain checkout not present locally")
 
     result = dream_rsi_benchmark.run_dream_rsi_benchmark(
@@ -121,9 +126,17 @@ def test_dream_rsi_benchmark_verified_by_arkhe_chain_rust_crates():
         chain_dir,
     )
     assert verified["status"] == "verified"
-    assert verified["world_model_record"]["input_digest"] == result["world_model_forecast"]["scenario_digest"]
-    assert verified["world_model_record"]["output_digest"] == result["world_model_forecast"]["forecast_digest"]
-    assert verified["learning_record"]["output_digest"] == result["learning_record"]["output_digest"]
+    assert (
+        verified["world_model_record"]["input_digest"]
+        == result["world_model_forecast"]["scenario_digest"]
+    )
+    assert (
+        verified["world_model_record"]["output_digest"]
+        == result["world_model_forecast"]["forecast_digest"]
+    )
+    assert (
+        verified["learning_record"]["output_digest"] == result["learning_record"]["output_digest"]
+    )
     assert verified["learning_record"]["execution_id"] == result["learning_record"]["execution_id"]
     assert verified["learning_record"]["confidence_bps"] is None
     assert "containment review" in verified["learning_record"]["uncertainty_note"]
@@ -134,3 +147,59 @@ def test_dream_rsi_benchmark_verified_by_arkhe_chain_rust_crates():
     tampered["expected_scenario_digest"] = "00" * 32
     with pytest.raises(RuntimeError, match="scenario_digest mismatch"):
         arkhe_chain_bridge.verify_bridge_with_arkhe_chain_rust(tampered, chain_dir)
+
+
+def test_dream_rsi_benchmark_high_lr_caps_norms_and_blocks_proposal(monkeypatch):
+    """Under lr=5.0, optimizer caps norms <= MAX_WEIGHT_NORM and blocks LearningProposal emission."""
+    propose_called = False
+    orig_propose = arkhe_chain_bridge.learning_propose
+
+    def _spy_propose(*args, **kwargs):
+        nonlocal propose_called
+        propose_called = True
+        return orig_propose(*args, **kwargs)
+
+    monkeypatch.setattr(arkhe_chain_bridge, "learning_propose", _spy_propose)
+
+    scenario = b"arkhe:dream-rsi:stress:high-lr:v1"
+    forecast, _ = arkhe_chain_bridge.world_model_simulate(scenario)
+    datasets = dream_rsi_benchmark._generate_task_datasets(
+        forecast.scenario_digest,
+        forecast.forecast_digest,
+        in_dim=8,
+    )
+    xa_tr, ya_tr, _, _ = datasets["task_a"]
+    init_key = dream_rsi_benchmark.random.PRNGKey(
+        dream_rsi_benchmark._seed_u32_from_digest(forecast.scenario_digest, 8)
+    )
+    init_params = dream_rsi_benchmark._init_model(init_key, 8, 24)
+
+    # Single-task training under lr=5.0 must keep combined 2D Frobenius norm <= MAX_WEIGHT_NORM
+    stressed = dream_rsi_benchmark._train_single_task(init_params, xa_tr, ya_tr, steps=20, lr=5.0)
+    assert rsi_numeric_guards.all_finite(stressed)
+    assert (
+        rsi_numeric_guards.combined_2d_frobenius_norm(stressed) <= agi_params.MAX_WEIGHT_NORM + 1e-4
+    )
+
+    # Full benchmark under lr=5.0 must fail closed and never emit LearningProposal
+    with pytest.raises(rsi_numeric_guards.NumericGuardError):
+        dream_rsi_benchmark.run_dream_rsi_benchmark(scenario=scenario, steps=30, lr=5.0)
+    assert not propose_called
+
+
+def test_dream_rsi_benchmark_adam_step_rejects_non_finite_grads():
+    """_adam_step fails closed on NaN/Inf gradients or loss."""
+    init_key = dream_rsi_benchmark.random.PRNGKey(7)
+    params = dream_rsi_benchmark._init_model(init_key, 4, 8)
+    m, v = dream_rsi_benchmark._adam_init(params)
+    bad_grads = {k: jnp.zeros_like(val) for k, val in params.items()}
+    bad_grads["W1"] = jnp.full_like(params["W1"], jnp.nan)
+
+    with pytest.raises(rsi_numeric_guards.NumericGuardError, match="non-finite gradients"):
+        dream_rsi_benchmark._adam_step(params, bad_grads, m, v, step_idx=1, lr=0.01)
+
+    zero_grads = {k: jnp.zeros_like(val) for k, val in params.items()}
+    with pytest.raises(rsi_numeric_guards.NumericGuardError, match="non-finite loss"):
+        dream_rsi_benchmark._adam_step(
+            params, zero_grads, m, v, step_idx=1, lr=0.01, loss=float("inf")
+        )

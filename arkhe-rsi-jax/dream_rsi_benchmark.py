@@ -23,18 +23,25 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sys
 from pathlib import Path
 from typing import Any, Mapping
 
 os.environ.setdefault("JAX_PLATFORMS", "cpu")
 
-import arkhe_chain_bridge
-import blake3
-import jax
-import jax.numpy as jnp
-import numpy as np
-import rsi_evidence
-from jax import jit, random, value_and_grad
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
+import agi_params  # noqa: E402
+import arkhe_chain_bridge  # noqa: E402
+import blake3  # noqa: E402
+import jax  # noqa: E402
+import jax.numpy as jnp  # noqa: E402
+import numpy as np  # noqa: E402
+import rsi_evidence  # noqa: E402
+import rsi_numeric_guards  # noqa: E402
+from jax import jit, random, value_and_grad  # noqa: E402
 
 BENCHMARK_SCHEMA_VERSION = "arkhe.dream_rsi.benchmark.v1"
 DEFAULT_SCENARIO_TEXT = "arkhe:dream-rsi:world-model:consolidation:v1:seed=42"
@@ -131,10 +138,11 @@ def _mse(params: Mapping[str, jnp.ndarray], x: jnp.ndarray, y: jnp.ndarray) -> j
     return jnp.mean((pred - y) ** 2)
 
 
-def _adam_init(params: Mapping[str, jnp.ndarray]) -> tuple[dict[str, jnp.ndarray], dict[str, jnp.ndarray]]:
-    m = {k: jnp.zeros_like(v) for k, v in params.items()}
-    v = {k: jnp.zeros_like(v) for k, v in params.items()}
-    return m, v
+def _adam_init(
+    params: Mapping[str, jnp.ndarray],
+) -> tuple[dict[str, jnp.ndarray], dict[str, jnp.ndarray]]:
+    st = rsi_numeric_guards.adamw_init(dict(params))
+    return st.m, st.v
 
 
 def _adam_step(
@@ -144,22 +152,27 @@ def _adam_step(
     v: dict[str, jnp.ndarray],
     step_idx: int,
     lr: float,
+    *,
+    loss: Any = 0.0,
+    stage: str | None = None,
+    config: rsi_numeric_guards.NumericGuardConfig | None = None,
 ) -> tuple[dict[str, jnp.ndarray], dict[str, jnp.ndarray], dict[str, jnp.ndarray]]:
-    b1, b2, eps = 0.9, 0.999, 1e-8
-    new_params: dict[str, jnp.ndarray] = {}
-    new_m: dict[str, jnp.ndarray] = {}
-    new_v: dict[str, jnp.ndarray] = {}
-    t = float(step_idx)
-    for k in params:
-        g = grads[k]
-        mk = b1 * m[k] + (1.0 - b1) * g
-        vk = b2 * v[k] + (1.0 - b2) * (g * g)
-        m_hat = mk / (1.0 - b1**t)
-        v_hat = vk / (1.0 - b2**t)
-        new_params[k] = params[k] - lr * m_hat / (jnp.sqrt(v_hat) + eps)
-        new_m[k] = mk
-        new_v[k] = vk
-    return new_params, new_m, new_v
+    state = rsi_numeric_guards.AdamWState(
+        m=m,
+        v=v,
+        t=jnp.asarray(max(int(step_idx) - 1, 0), dtype=jnp.int32),
+    )
+    new_params, new_state, _ = rsi_numeric_guards.guarded_adamw_step(
+        params,
+        loss,
+        dict(grads),
+        state,
+        lr,
+        step=int(step_idx),
+        stage=stage,
+        config=config,
+    )
+    return new_params, new_state.m, new_state.v
 
 
 def _train_single_task(
@@ -169,13 +182,25 @@ def _train_single_task(
     *,
     steps: int,
     lr: float,
+    stage: str = "single_task",
+    guard_config: rsi_numeric_guards.NumericGuardConfig | None = None,
 ) -> dict[str, jnp.ndarray]:
     loss_and_grad = jit(value_and_grad(_mse))
-    m, v = _adam_init(params)
+    cfg = guard_config or rsi_numeric_guards.NumericGuardConfig()
     cur = dict(params)
+    opt_state = rsi_numeric_guards.adamw_init(cur)
     for step_idx in range(1, steps + 1):
-        _, grads = loss_and_grad(cur, x, y)
-        cur, m, v = _adam_step(cur, grads, m, v, step_idx, lr)
+        loss_val, grads = loss_and_grad(cur, x, y)
+        cur, opt_state, _ = rsi_numeric_guards.guarded_adamw_step(
+            cur,
+            loss_val,
+            grads,
+            opt_state,
+            lr,
+            step=step_idx,
+            stage=stage,
+            config=cfg,
+        )
     return cur
 
 
@@ -190,6 +215,7 @@ def _train_dream_consolidation(
     lr: float,
     replay_weight: float = 1.0,
     anchor_weight: float = 0.01,
+    guard_config: rsi_numeric_guards.NumericGuardConfig | None = None,
 ) -> dict[str, jnp.ndarray]:
     """Dream-RSI consolidation: wake Task-B adaptation + episodic Task-A replay + anchor regularization."""
 
@@ -202,11 +228,21 @@ def _train_dream_consolidation(
         return 0.5 * (loss_b + replay_weight * loss_replay_a) + anchor_weight * anchor_pen
 
     loss_and_grad = jit(value_and_grad(_dream_loss))
-    m, v = _adam_init(baseline_params)
+    cfg = guard_config or rsi_numeric_guards.NumericGuardConfig()
     cur = dict(baseline_params)
+    opt_state = rsi_numeric_guards.adamw_init(cur)
     for step_idx in range(1, steps + 1):
-        _, grads = loss_and_grad(cur)
-        cur, m, v = _adam_step(cur, grads, m, v, step_idx, lr)
+        loss_val, grads = loss_and_grad(cur)
+        cur, opt_state, _ = rsi_numeric_guards.guarded_adamw_step(
+            cur,
+            loss_val,
+            grads,
+            opt_state,
+            lr,
+            step=step_idx,
+            stage="dream_consolidation",
+            config=cfg,
+        )
     return cur
 
 
@@ -234,9 +270,20 @@ def run_dream_rsi_benchmark(
 
     init_key = random.PRNGKey(_seed_u32_from_digest(forecast.scenario_digest, 8))
     init_params = _init_model(init_key, in_dim, hidden_dim)
+    init_task_a_mse = float(_mse(init_params, xa_ev, ya_ev))
+    rsi_numeric_guards.assert_finite_metrics({"task_a_mse": init_task_a_mse}, stage="init")
+    guard_cfg = rsi_numeric_guards.NumericGuardConfig()
 
     # 1. Baseline training on Task A
-    baseline_params = _train_single_task(init_params, xa_tr, ya_tr, steps=steps, lr=lr)
+    baseline_params = _train_single_task(
+        init_params,
+        xa_tr,
+        ya_tr,
+        steps=steps,
+        lr=lr,
+        stage="baseline",
+        guard_config=guard_cfg,
+    )
     baseline_ref = _hash_params(baseline_params)
     rollback_ref = baseline_ref
 
@@ -247,7 +294,15 @@ def run_dream_rsi_benchmark(
     }
 
     # 2. Naive sequential adaptation on Task B (forgetting baseline)
-    naive_params = _train_single_task(baseline_params, xb_tr, yb_tr, steps=steps, lr=lr)
+    naive_params = _train_single_task(
+        baseline_params,
+        xb_tr,
+        yb_tr,
+        steps=steps,
+        lr=lr,
+        stage="naive_adapt",
+        guard_config=guard_cfg,
+    )
     naive_metrics = {
         "task_a_mse": float(_mse(naive_params, xa_ev, ya_ev)),
         "task_b_mse": float(_mse(naive_params, xb_ev, yb_ev)),
@@ -263,6 +318,7 @@ def run_dream_rsi_benchmark(
         yb_tr,
         steps=steps,
         lr=lr,
+        guard_config=guard_cfg,
     )
     candidate_ref = _hash_params(consolidated_params)
     consolidated_metrics = {
@@ -273,6 +329,59 @@ def run_dream_rsi_benchmark(
 
     retention_gain = naive_metrics["task_a_mse"] - consolidated_metrics["task_a_mse"]
     transfer_gain = baseline_metrics["task_c_mse"] - consolidated_metrics["task_c_mse"]
+
+    # Fail-closed validation of parameter norms, finite metrics, and convergence
+    # before constructing LearningProposal or invoking arkhe_chain_bridge.learning_propose.
+    for stage_name, stage_params in (
+        ("baseline", baseline_params),
+        ("naive_adapt", naive_params),
+        ("dream_consolidation", consolidated_params),
+    ):
+        if not rsi_numeric_guards.all_finite(stage_params):
+            raise rsi_numeric_guards.NumericGuardError(
+                "non-finite parameters detected before proposal emission",
+                stage=stage_name,
+            )
+        wnorm = rsi_numeric_guards.combined_2d_frobenius_norm(stage_params)
+        if (
+            not rsi_numeric_guards.is_finite_scalar(wnorm)
+            or wnorm > agi_params.MAX_WEIGHT_NORM + 1e-4
+        ):
+            raise rsi_numeric_guards.NumericGuardError(
+                f"combined 2D weight_norm={wnorm!r} exceeded ceiling {agi_params.MAX_WEIGHT_NORM}",
+                stage=stage_name,
+            )
+
+    rsi_numeric_guards.assert_finite_metrics(
+        {
+            "baseline": baseline_metrics,
+            "naive": naive_metrics,
+            "consolidated": consolidated_metrics,
+            "retention_gain": retention_gain,
+            "transfer_gain": transfer_gain,
+        },
+        stage="evaluation",
+    )
+
+    if baseline_metrics["task_a_mse"] >= init_task_a_mse:
+        raise rsi_numeric_guards.NumericGuardError(
+            f"baseline failed to converge on task_a (init={init_task_a_mse:.6f}, "
+            f"baseline={baseline_metrics['task_a_mse']:.6f})",
+            stage="convergence",
+        )
+    if consolidated_metrics["task_b_mse"] >= baseline_metrics["task_b_mse"]:
+        raise rsi_numeric_guards.NumericGuardError(
+            f"dream consolidation failed to adapt to task_b "
+            f"(baseline={baseline_metrics['task_b_mse']:.6f}, "
+            f"consolidated={consolidated_metrics['task_b_mse']:.6f})",
+            stage="convergence",
+        )
+    if consolidated_metrics["task_a_mse"] >= init_task_a_mse:
+        raise rsi_numeric_guards.NumericGuardError(
+            f"dream consolidation diverged on task_a (init={init_task_a_mse:.6f}, "
+            f"consolidated={consolidated_metrics['task_a_mse']:.6f})",
+            stage="convergence",
+        )
 
     evaluation_summary = {
         "baseline": baseline_metrics,
