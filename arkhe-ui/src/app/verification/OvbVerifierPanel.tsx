@@ -11,6 +11,7 @@ import {
   AlertCircle,
   Download,
   Eye,
+  KeyRound,
   Package,
   RefreshCw,
   Trash2,
@@ -39,9 +40,8 @@ import {
   downloadBatchOvbReportCsv,
   downloadBatchOvbReportJson,
 } from '../ovb-export';
-import { formatOvbVerdict } from '../ovb-verdict';
 import { useOptionalTrustRoots } from '../TrustRootProvider';
-import type { OvbVerificationReport, VerifyApi } from '../verify-adapter';
+import type { OvbVerificationReport, TrustRootValidation, VerifyApi } from '../verify-adapter';
 import { DEFAULT_EPHEMERAL_TIMEOUT_MS } from '../verify-protocol';
 import type { WasmState } from './shared-ui';
 
@@ -160,11 +160,24 @@ function getFocusableElements(container: HTMLElement): HTMLElement[] {
   return Array.from(nodes).filter((el) => !el.hidden && el.getAttribute('aria-hidden') !== 'true');
 }
 
+function countJsonTrustRootKeys(json: string): number | null {
+  try {
+    const parsed: unknown = JSON.parse(json);
+    if (!Array.isArray(parsed)) return null;
+    if (parsed.every((item) => typeof item === 'string' && item.trim().length > 0)) {
+      return parsed.length;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export interface OvbVerifierPanelProps {
   wasm: WasmState;
   /** Optional trust root JSON override; falls back to active TrustRootProvider profile when present. */
   trustRootJson?: string;
-  /** Optional callback to open the trust-root management drawer from inline warnings. */
+  /** Optional callback to open the shared Trust Roots tab from inline controls and warnings. */
   onOpenTrustRoots?: () => void;
   /** Callback to announce OVB verification and tamper results in a polite live region. */
   onAnnounceResult?: (announcement: string) => void;
@@ -172,7 +185,7 @@ export interface OvbVerifierPanelProps {
   onRestartVerifier?: () => void;
   /** Optional per-verification timeout in milliseconds (defaults to DEFAULT_EPHEMERAL_TIMEOUT_MS). */
   timeoutMs?: number;
-  /** Optional override for directory selection support detection (primarily for tests). */
+  /** Optional override for whether directory selection is supported in the current browser. */
   directorySelectionSupported?: boolean;
 }
 
@@ -183,15 +196,13 @@ export function OvbVerifierPanel({
   onAnnounceResult,
   timeoutMs = DEFAULT_EPHEMERAL_TIMEOUT_MS,
 }: OvbVerifierPanelProps) {
-  const { catalog, locale } = useLocale();
+  const { catalog } = useLocale();
   const trustRootContext = useOptionalTrustRoots();
   const effectiveTrustRootJson = trustRootJson ?? trustRootContext?.activeProfile.trustRootJson;
   const { announce } = useLiveAnnouncer();
   const hasLiveAnnouncer = useContext(LiveAnnouncerContext) !== null;
   const catalogRef = useRef(catalog);
   catalogRef.current = catalog;
-  const localeRef = useRef(locale);
-  localeRef.current = locale;
   const onAnnounceResultRef = useRef(onAnnounceResult);
   onAnnounceResultRef.current = onAnnounceResult;
   const effectiveTrustRootRef = useRef<string | undefined>(effectiveTrustRootJson);
@@ -214,7 +225,40 @@ export function OvbVerifierPanel({
     total: number;
   } | null>(null);
   const [tamperRunning, setTamperRunning] = useState(false);
+  const [trustRootValidation, setTrustRootValidation] = useState<TrustRootValidation | null>(null);
 
+  const activeProfileJson = trustRootContext?.activeProfile.trustRootJson;
+  const fallbackTrustRootKeyCount = useMemo(
+    () => (activeProfileJson ? countJsonTrustRootKeys(activeProfileJson) : null),
+    [activeProfileJson],
+  );
+
+  useEffect(() => {
+    if (
+      !activeProfileJson ||
+      wasm.kind !== 'ready' ||
+      typeof wasm.api.validateTrustRoot !== 'function'
+    ) {
+      setTrustRootValidation(null);
+      return;
+    }
+    let cancelled = false;
+    void wasm.api
+      .validateTrustRoot(activeProfileJson)
+      .then((result) => {
+        if (!cancelled) {
+          setTrustRootValidation(result);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setTrustRootValidation(null);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeProfileJson, wasm]);
   const mountedRef = useRef(true);
   const entriesRef = useRef(entries);
   const updateEntries = useCallback(
@@ -235,6 +279,7 @@ export function OvbVerifierPanel({
   const prevTrustRootRef = useRef<string | undefined>(effectiveTrustRootJson);
   const rowButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const reverifyButtonRef = useRef<HTMLButtonElement | null>(null);
+  const trustRootSelectRef = useRef<HTMLSelectElement | null>(null);
   const openFilePickerRef = useRef<(() => void) | null>(null);
   const modalRef = useRef<HTMLDivElement | null>(null);
   const modalCloseBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -312,22 +357,82 @@ export function OvbVerifierPanel({
     };
   }, [recoveryError, dismissRecoveryModal]);
 
-  const formatVerdictAnnouncement = useCallback(
-    (report: OvbVerificationReport): string => formatOvbVerdict(report, catalogRef.current).label,
-    [],
-  );
+  const formatVerdictAnnouncement = useCallback((report: OvbVerificationReport): string => {
+    const c = catalogRef.current;
+    if (report.ok) {
+      return c.app.ovb.verdictPassed(
+        report.passedPhases,
+        report.totalPhases,
+        report.passedChecks,
+        report.totalChecks,
+      );
+    }
+    if (report.verdictKind === 'untrusted_signer') {
+      return c.app.ovb.verdictUntrustedSigner(
+        report.passedPhases,
+        report.totalPhases,
+        report.passedChecks,
+        report.totalChecks,
+      );
+    }
+    if (report.verdictKind === 'invalid_format') {
+      return c.app.ovb.verdictInvalidFormat(
+        report.passedPhases,
+        report.totalPhases,
+        report.passedChecks,
+        report.totalChecks,
+      );
+    }
+    if (report.verdictKind === 'policy_violation') {
+      return c.app.ovb.verdictPolicyViolation(
+        report.passedPhases,
+        report.totalPhases,
+        report.passedChecks,
+        report.totalChecks,
+      );
+    }
+    return c.app.ovb.verdictFailed(
+      report.passedPhases,
+      report.totalPhases,
+      report.passedChecks,
+      report.totalChecks,
+    );
+  }, []);
 
-  // Mark prior verified/failed entries stale whenever the active trust root changes.
-  // When driven by TrustRootProvider (no explicit trustRootJson prop override),
-  // automatically re-verify the currently selected bundle while preserving stale markers
-  // for other multi-bundle history entries.
+  // Re-verify automatically when switching profiles in a single-bundle inline trust-root session,
+  // while preserving the stale-entry banner for multi-bundle sessions and controlled trustRootJson props.
+  const hasInlineTrustRoot = trustRootContext !== null && trustRootJson === undefined;
   useEffect(() => {
     if (prevTrustRootRef.current === effectiveTrustRootJson) return;
     prevTrustRootRef.current = effectiveTrustRootJson;
 
-    const autoReverifySelected = trustRootJson === undefined && trustRootContext !== null;
-    const activeEntryId = selectedIdRef.current;
-    let queuedSelected = false;
+    const current = entriesRef.current;
+    if (
+      hasInlineTrustRoot &&
+      current.length === 1 &&
+      current[0] &&
+      current[0].originalBytes !== null &&
+      current[0].status !== 'queued' &&
+      current[0].status !== 'verifying'
+    ) {
+      cancelRequestedRef.current = false;
+      setOvbError(null);
+      setRecoveryError(null);
+      updateEntries((prev) =>
+        prev.map((entry, idx) =>
+          idx === 0 && entry.originalBytes !== null
+            ? {
+                ...entry,
+                stale: false,
+                error: null,
+                status: 'queued',
+              }
+            : entry,
+        ),
+      );
+      setQueueTick((t) => t + 1);
+      return;
+    }
 
     updateEntries((prev) =>
       prev.map((entry) => {
@@ -352,14 +457,7 @@ export function OvbVerifierPanel({
           : entry;
       }),
     );
-
-    if (queuedSelected) {
-      cancelRequestedRef.current = false;
-      setOvbError(null);
-      setRecoveryError(null);
-      setQueueTick((t) => t + 1);
-    }
-  }, [effectiveTrustRootJson, trustRootContext, trustRootJson, updateEntries]);
+  }, [effectiveTrustRootJson, hasInlineTrustRoot, updateEntries]);
 
   // Sequential queue runner: processes queued bundles one by one through VerifyApi.verifyOvbBundle.
   const drainQueue = useCallback(
@@ -432,7 +530,6 @@ export function OvbVerifierPanel({
             const report = await api.verifyOvbBundle(bytesToVerify, trustRootSnapshot, {
               timeoutMs,
               signal: controller.signal,
-              locale: localeRef.current,
             });
             if (activeAbortRef.current === controller) {
               activeAbortRef.current = null;
@@ -884,7 +981,6 @@ export function OvbVerifierPanel({
             .verifyOvbBundle(tamperedBytes, trustRootSnapshot, {
               timeoutMs,
               signal: controller.signal,
-              locale: localeRef.current,
             })
             .then((report) => {
               if (activeAbortRef.current === controller) {
@@ -1083,8 +1179,69 @@ export function OvbVerifierPanel({
     }
   };
 
+  const trustRootStatusBadge =
+    trustRootValidation !== null ? (
+      <span
+        className={`ovb-pill ovb-pill--compact ${
+          trustRootValidation.ok ? 'ovb-pill--verified ovb-tabular-nums' : 'ovb-pill--error'
+        }`}
+        data-testid="ovb-active-trust-root-status"
+      >
+        {trustRootValidation.ok
+          ? catalog.trustRoots.summaryBar.validKeys(trustRootValidation.keyCount)
+          : catalog.trustRoots.summaryBar.invalidProfile}
+      </span>
+    ) : fallbackTrustRootKeyCount !== null ? (
+      <span
+        className="ovb-pill ovb-pill--compact ovb-pill--verified ovb-tabular-nums"
+        data-testid="ovb-active-trust-root-status"
+      >
+        {catalog.trustRoots.summaryBar.validKeys(fallbackTrustRootKeyCount)}
+      </span>
+    ) : wasm.kind === 'loading' ? (
+      <span
+        className="ovb-pill ovb-pill--compact ovb-pill--pending"
+        data-testid="ovb-active-trust-root-status"
+      >
+        {catalog.trustRoots.summaryBar.validating}
+      </span>
+    ) : null;
+
   return (
     <>
+      {trustRootContext !== null && (
+        <div className="ovb-trust-root-strip" data-testid="ovb-active-trust-root-strip">
+          <div className="ovb-trust-root-strip__info">
+            <KeyRound
+              size={16}
+              strokeWidth={1.75}
+              className="ovb-trust-root-strip__icon"
+              aria-hidden="true"
+            />
+            <span className="ovb-trust-root-strip__text">
+              {catalog.trustRoots.summaryBar.label}{' '}
+              <strong
+                className="ovb-trust-root-strip__name"
+                data-testid="ovb-active-trust-root-name"
+              >
+                {trustRootContext.activeProfile.name}
+              </strong>
+            </span>
+            {trustRootStatusBadge}
+          </div>
+          {onOpenTrustRoots && (
+            <button
+              type="button"
+              className="ovb-trust-root-strip__action"
+              data-testid="ovb-active-trust-root-manage-btn"
+              onClick={onOpenTrustRoots}
+            >
+              {catalog.trustRoots.summaryBar.manageButton}
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Top Card: Multi-File .ovb Drag-and-Drop Dropzone */}
       <section className="ovb-card">
         <div className="ovb-card__header">
@@ -1354,9 +1511,10 @@ export function OvbVerifierPanel({
                   const phasesText = entry.report
                     ? `${entry.report.passedPhases}/${entry.report.totalPhases}`
                     : '—';
-                  const receiptsText = entry.report?.metadata
-                    ? `${entry.report.metadata.receiptCount} ${catalog.app.ovb.receiptsUnit}`
-                    : '—';
+                  const receiptsText =
+                    entry.report?.metadata != null
+                      ? `${entry.report.metadata.receiptCount} ${catalog.app.ovb.receiptsUnit}`
+                      : '—';
                   const canReverify =
                     wasm.kind === 'ready' &&
                     entry.originalBytes !== null &&
@@ -1493,16 +1651,31 @@ export function OvbVerifierPanel({
           title={catalog.app.ovb.verdicts.untrusted_signer.title}
           description={catalog.app.ovb.verdicts.untrusted_signer.description}
           action={
-            onOpenTrustRoots ? (
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                data-testid="ovb-untrusted-manage-trust-roots-btn"
-                onClick={onOpenTrustRoots}
-              >
-                {catalog.trustRoots.summaryBar.manageButton}
-              </Button>
+            trustRootContext !== null || onOpenTrustRoots ? (
+              <div className="flex flex-wrap items-center gap-2">
+                {trustRootContext !== null && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    data-testid="ovb-configure-trust-root-btn"
+                    onClick={onConfigureTrustRoot}
+                  >
+                    {catalog.app.ovb.configureTrustRootButton}
+                  </Button>
+                )}
+                {onOpenTrustRoots && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    data-testid="ovb-untrusted-manage-trust-roots-btn"
+                    onClick={onOpenTrustRoots}
+                  >
+                    {catalog.trustRoots.summaryBar.manageButton}
+                  </Button>
+                )}
+              </div>
             ) : undefined
           }
         />
@@ -1575,11 +1748,19 @@ export function OvbVerifierPanel({
               <p id={modalDescId} className="ovb-recovery-modal__hint">
                 {recoveryError.error.hint}
               </p>
-              <TechnicalDetails
-                detail={recoveryError.error.rawDetail}
-                ariaLabel={catalog.app.ovb.errorDetailsAriaLabel}
-                testIdPrefix="ovb-recovery-error"
-              />
+              <div className="ovb-error-meta">
+                {recoveryError.error.docsUrl && (
+                  <TroubleshootingLink
+                    href={recoveryError.error.docsUrl}
+                    testId="ovb-recovery-error-docs-link"
+                  />
+                )}
+                <TechnicalDetails
+                  detail={recoveryError.error.rawDetail}
+                  ariaLabel={catalog.app.ovb.errorDetailsAriaLabel}
+                  testIdPrefix="ovb-recovery-error"
+                />
+              </div>
             </div>
 
             <div className="ovb-recovery-modal__footer">

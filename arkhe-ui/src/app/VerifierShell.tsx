@@ -1,10 +1,8 @@
 import { Button, Tab, TabList, Tabs, ThemeToggle, TopNav, useLocale } from '@arkhe/ui';
-import { KeyRound } from 'lucide-react';
-import type { ReactNode, RefObject } from 'react';
-
-import { useOptionalTrustRoots } from './TrustRootProvider';
+import type { ReactNode } from 'react';
+import { DOCS_URLS } from './docs-links';
 import styles from './VerifierShell.module.css';
-import { TechnicalDetails, type WasmState } from './verification/shared-ui';
+import { TechnicalDetails, TroubleshootingLink, type WasmState } from './verification/shared-ui';
 
 export interface VerifierShellTab<T extends string = string> {
   id: T;
@@ -67,6 +65,8 @@ export function VerifierShell<T extends string = string>({
         <TopNav
           skipToMainHref="#ovb-main"
           skipToMainLabel={skipToMainLabel ?? catalog.app.ovb.skipToMain}
+          docsHref={DOCS_URLS.index}
+          docsLabel={catalog.shell.topNav.docsLinkLabel}
           showModeToggle={false}
           showSearch={false}
           statusSlot={null}
@@ -128,10 +128,15 @@ export function VerifierShell<T extends string = string>({
               </div>
               <p className="ovb-text-muted">{wasm.error.summary}</p>
               <p className="ovb-text-muted">{wasm.error.hint}</p>
-              <TechnicalDetails
-                detail={wasm.error.rawDetail}
-                ariaLabel={catalog.app.wasmFailedCard.detailsAriaLabel}
-              />
+              <div className="ovb-error-meta">
+                {wasm.error.docsUrl && (
+                  <TroubleshootingLink href={wasm.error.docsUrl} testId="wasm-error-docs-link" />
+                )}
+                <TechnicalDetails
+                  detail={wasm.error.rawDetail}
+                  ariaLabel={catalog.app.wasmFailedCard.detailsAriaLabel}
+                />
+              </div>
             </section>
           )}
 

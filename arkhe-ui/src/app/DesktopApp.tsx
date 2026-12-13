@@ -148,38 +148,39 @@ function DesktopAppShell() {
   );
 
   return (
-    <>
-      <VerifierShell
-        tabs={tabs}
-        activeTab={activeTab}
-        onTabChange={setActiveTab}
-        idPrefix="desktop-shell"
-        navAriaLabel={catalog.app.ovb.navAriaLabel}
-        skipToMainLabel={catalog.app.ovb.skipToMain}
-        header={pageHeader}
-        wasm={wasm}
-        onRetryWasm={onRetryWasm}
-        trustRootDrawerOpen={drawerOpen}
-        onOpenTrustRoots={openTrustRoots}
-        trustRootTriggerRef={topbarTriggerRef}
-        dataTestId="desktop-app"
-      >
-        <TabPanel value="ovb">
-          <OvbVerifierPanel
-            wasm={wasm}
-            onOpenTrustRoots={openTrustRoots}
-            onRestartVerifier={onRestartVerifier}
-            onAnnounceResult={announce}
-          />
-        </TabPanel>
+    <VerifierShell
+      tabs={tabs}
+      activeTab={activeTab}
+      onTabChange={setActiveTab}
+      idPrefix="desktop-shell"
+      navAriaLabel={catalog.app.ovb.navAriaLabel}
+      skipToMainLabel={catalog.app.ovb.skipToMain}
+      header={pageHeader}
+      wasm={wasm}
+      onRetryWasm={onRetryWasm}
+      dataTestId="desktop-app"
+    >
+      <TabPanel value="ovb" keepMounted={activeTab !== 'legacy-json'}>
+        <OvbVerifierPanel
+          wasm={wasm}
+          onOpenTrustRoots={() => setActiveTab('trust-roots')}
+          onRestartVerifier={onRestartVerifier}
+          onAnnounceResult={announce}
+        />
+      </TabPanel>
 
-        <TabPanel value="legacy-json">
-          <LegacyAttestationPanel
-            wasm={wasm}
-            initialAttestationJson={VALID_SAMPLE_ATTESTATION_JSON}
-            trustRootJson={activeProfile.trustRootJson}
-            trustRootProfilesSlot={
-              <TrustRootSelector verifyApi={wasm.kind === 'ready' ? wasm.api : null} />
+      <TabPanel value="legacy-json">
+        <LegacyAttestationPanel
+          wasm={wasm}
+          initialAttestationJson={VALID_SAMPLE_ATTESTATION_JSON}
+          trustRootJson={activeProfile.trustRootJson}
+          trustRootProfilesSlot={
+            <TrustRootSelector verifyApi={wasm.kind === 'ready' ? wasm.api : null} />
+          }
+          defaultManualEditorOpen
+          onAnnounceResult={(message) => {
+            if (message) {
+              announce(message, 'polite');
             }
             defaultManualEditorOpen
             onAnnounceResult={(message) => {
