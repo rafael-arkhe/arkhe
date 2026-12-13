@@ -11,23 +11,65 @@ on:
     paths:
       - "src/Governance/**"
       - ".github/workflows/governance-lean.yml"
+      - "arpa_randcast.c"
+      - "cluster_client.c"
+      - "likelihood_kernel.c"
+      - "thermodynamics_kernel.c"
+      - "observador_primordial.c"
+      - "zeno_veto.c"
+      - "coherence.h"
+      - "zeno_params.json"
+      - "zeno_params.h"
+      - "agi_params.json"
+      - "lean-llm-agi/ZenoParams.lean"
+      - "lean-llm-agi/Percolation.lean"
+      - "lean-llm-agi/AGIParams.lean"
+      - "lean-llm-agi/AGIKernelParams.lean"
+      - "lean-llm-agi/build-manifest.json"
       - "tools/scripts/audit_lean_soundness.py"
+      - "tools/scripts/governance_c_kernels_manifest.json"
+      - "tools/scripts/run_governance_c_matrix.py"
+      - "tools/scripts/sync_params.py"
+      - "tools/scripts/sync_zeno_params.py"
+      - "tools/scripts/sync_agi_params.py"
       - "governance_validators.py"
       - "cluster_client.py"
       - "tests/governance/**"
       - "tests/test_governance_validators.py"
-      - "tools/scripts/audit_lean_soundness.py"
+      - "tests/test_governance_parity.py"
+      - "tests/test_sync_params.py"
   pull_request:
     branches: [main]
     paths:
       - "src/Governance/**"
       - ".github/workflows/governance-lean.yml"
+      - "arpa_randcast.c"
+      - "cluster_client.c"
+      - "likelihood_kernel.c"
+      - "thermodynamics_kernel.c"
+      - "observador_primordial.c"
+      - "zeno_veto.c"
+      - "coherence.h"
+      - "zeno_params.json"
+      - "zeno_params.h"
+      - "agi_params.json"
+      - "lean-llm-agi/ZenoParams.lean"
+      - "lean-llm-agi/Percolation.lean"
+      - "lean-llm-agi/AGIParams.lean"
+      - "lean-llm-agi/AGIKernelParams.lean"
+      - "lean-llm-agi/build-manifest.json"
       - "tools/scripts/audit_lean_soundness.py"
+      - "tools/scripts/governance_c_kernels_manifest.json"
+      - "tools/scripts/run_governance_c_matrix.py"
+      - "tools/scripts/sync_params.py"
+      - "tools/scripts/sync_zeno_params.py"
+      - "tools/scripts/sync_agi_params.py"
       - "governance_validators.py"
       - "cluster_client.py"
       - "tests/governance/**"
       - "tests/test_governance_validators.py"
-      - "tools/scripts/audit_lean_soundness.py"
+      - "tests/test_governance_parity.py"
+      - "tests/test_sync_params.py"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -45,6 +87,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Verify unified parameter sync, declarative wiring, and C kernel manifest coverage
+        run: |
+          set -euo pipefail
+          python3 tools/scripts/sync_params.py --check
+          python3 tools/scripts/run_governance_c_matrix.py --check-coverage
 
       - name: Block axiom, sorry, admit, and vacuous True theorems
         run: |
@@ -66,37 +114,21 @@ jobs:
           set -euo pipefail
           python3 tools/scripts/audit_lean_soundness.py --package src/Governance
 
-      - name: Compile and run C unit tests linked against Lean validators
+      - name: Compile and run governance C kernel matrix (host Lean, bare-metal, ASan/UBSan, NDEBUG)
         run: |
+          set -euo pipefail
           LEAN_LIBDIR="$(cd src/Governance && lake env lean --print-libdir)"
           GOV_LIB="src/Governance/.lake/build/lib/libgovernance__proofs_Governance.a"
-          LINK_FLAGS="${GOV_LIB} -L${LEAN_LIBDIR} -Wl,-rpath,${LEAN_LIBDIR} -lleanshared -lm"
+          python3 tools/scripts/run_governance_c_matrix.py \
+            --mode all \
+            --lean-libdir "${LEAN_LIBDIR}" \
+            --gov-lib "${GOV_LIB}"
 
-          gcc -std=c99 -Wall -Wextra -Werror -DARPA_UNIT_TEST arpa_randcast.c ${LINK_FLAGS} -o /tmp/arpa_test
-          /tmp/arpa_test
-
-          gcc -std=c99 -Wall -Wextra -Werror -DLIKELIHOOD_UNIT_TEST likelihood_kernel.c ${LINK_FLAGS} -o /tmp/lik_test
-          /tmp/lik_test
-
-          gcc -std=c99 -Wall -Wextra -Werror -DCLUSTER_UNIT_TEST cluster_client.c ${LINK_FLAGS} -o /tmp/cluster_test
-          /tmp/cluster_test
-
-          gcc -std=c99 -Wall -Wextra -Werror -DTHERMO_UNIT_TEST thermodynamics_kernel.c ${LINK_FLAGS} -o /tmp/thermo_test
-          /tmp/thermo_test
-
-          # Also verify bare-metal (AURIX TC4x) host-free compilation split
-          gcc -std=c99 -Wall -Wextra -Werror -DARKHE_BARE_METAL -DARPA_UNIT_TEST arpa_randcast.c -o /tmp/arpa_bm_test
-          /tmp/arpa_bm_test
-          gcc -std=c99 -Wall -Wextra -Werror -DARKHE_BARE_METAL -DLIKELIHOOD_UNIT_TEST likelihood_kernel.c -lm -o /tmp/lik_bm_test
-          /tmp/lik_bm_test
-          gcc -std=c99 -Wall -Wextra -Werror -DARKHE_BARE_METAL -DCLUSTER_UNIT_TEST cluster_client.c -o /tmp/cluster_bm_test
-          /tmp/cluster_bm_test
-          gcc -std=c99 -Wall -Wextra -Werror -DARKHE_BARE_METAL -DTHERMO_UNIT_TEST thermodynamics_kernel.c -o /tmp/thermo_bm_test
-          /tmp/thermo_bm_test
-
-      - name: Run Python ctypes validator selftests and integration suite
+      - name: Run Python ctypes validator selftests, parity suite, and integration tests
         run: |
+          set -euo pipefail
           python3 toon_ledger.py
           python3 likelihood_analysis.py
           python3 cluster_client.py
           python3 -m unittest discover -s tests -p test_governance_validators.py -v
+          python3 -m unittest discover -s tests -p test_governance_parity.py -v
