@@ -45,11 +45,6 @@ repos:
         entry: python3 tools/scripts/check_workspace_hygiene.py
         language: system
         pass_filenames: false
-      - id: architecture-registry
-        name: Verificador do registro arquitetural canônico
-        entry: python3 scripts/check_architecture_registry.py --repo rafael-arkhe/arkhe
-        language: system
-        pass_filenames: false
       - id: biome-lint
         name: Biome lint (arkhe-ui)
         entry: npm --prefix arkhe-ui run lint

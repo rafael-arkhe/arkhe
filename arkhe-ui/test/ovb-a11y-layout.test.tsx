@@ -105,9 +105,9 @@ describe('OVB navigation clarity and heading hierarchy', () => {
     });
     const verifyOvbBundle = vi.fn(async () => ({
       ok: true,
+      verdictKind: 'verified' as const,
       passedPhases: 10,
       totalPhases: 10,
-      verdictKind: 'verified' as const,
       passedChecks: 44,
       totalChecks: 44,
       phases: [],

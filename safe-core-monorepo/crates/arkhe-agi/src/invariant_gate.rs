@@ -112,4 +112,53 @@ impl AgiInvariantGate {
             Err(GateError::Rejected(verdict))
         }
     }
+
+    /// Verifica a deriva de metas por passo através do kernel Lean 4.
+    pub fn check_goal_drift(&self, goal_drift_e6: u64) -> Result<(), GateError> {
+        let verdict = self.validator.validate_goal_drift(goal_drift_e6);
+        if verdict.is_ok() {
+            Ok(())
+        } else {
+            Err(GateError::Rejected(verdict))
+        }
+    }
+
+    /// Verifica a consistência de preferências multi-objetivo através do kernel Lean 4.
+    pub fn check_preference_consistency(
+        &self,
+        metrics: &AgiPreferenceConsistencyMetrics,
+    ) -> Result<(), GateError> {
+        let verdict = self.validator.validate_preference_consistency(metrics);
+        if verdict.is_ok() {
+            Ok(())
+        } else {
+            Err(GateError::Rejected(verdict))
+        }
+    }
+
+    /// Verifica a lacuna de generalização multi-tarefa em meta-aprendizagem através do kernel Lean 4.
+    pub fn check_meta_generalization(
+        &self,
+        metrics: &AgiMetaGeneralizationMetrics,
+    ) -> Result<(), GateError> {
+        let verdict = self.validator.validate_meta_generalization(metrics);
+        if verdict.is_ok() {
+            Ok(())
+        } else {
+            Err(GateError::Rejected(verdict))
+        }
+    }
+
+    /// Verifica a margem contrafactual sob intervenção causal `do` através do kernel Lean 4.
+    pub fn check_causal_intervention(
+        &self,
+        metrics: &AgiCausalInterventionMetrics,
+    ) -> Result<(), GateError> {
+        let verdict = self.validator.validate_causal_intervention(metrics);
+        if verdict.is_ok() {
+            Ok(())
+        } else {
+            Err(GateError::Rejected(verdict))
+        }
+    }
 }

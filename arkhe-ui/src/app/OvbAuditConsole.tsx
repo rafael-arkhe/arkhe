@@ -21,6 +21,7 @@ import {
   ChevronRight,
   Copy,
   Download,
+  ExternalLink,
   FileCode2,
   FileSpreadsheet,
   Printer,
@@ -31,6 +32,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { MessageCatalog } from '../i18n/types';
+import { getOvbDiagnosticDocsUrl } from './docs-links';
 import tabStyles from './OvbAuditConsoleTabs.module.css';
 import { resolveOvbCheckLabel, resolveOvbDiagnostic } from './ovb-diagnostics';
 import {
@@ -43,7 +45,7 @@ import {
 } from './ovb-export';
 import { resolveOvbPhaseLabel } from './ovb-phase-label';
 import { formatOvbVerdict } from './ovb-verdict';
-import type { OvbVerificationReport } from './verify-protocol';
+import type { OvbVerdictKind, OvbVerificationReport } from './verify-protocol';
 
 export type AuditTab = 'phases' | 'receipts' | 'metadata' | 'raw-json';
 type PhaseFilter = 'all' | 'failed';
@@ -713,12 +715,22 @@ export function OvbAuditConsole({
                                 className="ovb-diag-ref"
                                 data-testid={`ovb-phase-${phase.number}-ref`}
                               >
-                                <code
-                                  className="ovb-diag-code"
+                                <a
+                                  href={
+                                    resolvedErr.docsUrl ?? getOvbDiagnosticDocsUrl(resolvedErr.code)
+                                  }
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="ovb-diag-code ovb-diag-code--link"
                                   data-testid={`ovb-phase-${phase.number}-code`}
+                                  aria-label={catalog.app.ovb.diagnosticDocsAriaLabel(
+                                    resolvedErr.code,
+                                  )}
+                                  title={catalog.app.ovb.diagnosticDocsAriaLabel(resolvedErr.code)}
                                 >
-                                  {resolvedErr.code}
-                                </code>
+                                  <code>{resolvedErr.code}</code>
+                                  <ExternalLink size={11} strokeWidth={2} aria-hidden="true" />
+                                </a>
                                 <button
                                   type="button"
                                   className="ovb-icon-btn ovb-diag-ref__copy"
@@ -825,12 +837,27 @@ export function OvbAuditConsole({
                                         className="ovb-diag-ref"
                                         data-testid={`ovb-check-${check.id}-ref`}
                                       >
-                                        <code
-                                          className="ovb-diag-code"
+                                        <a
+                                          href={
+                                            resolvedDetail?.docsUrl ??
+                                            getOvbDiagnosticDocsUrl(diagCode)
+                                          }
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="ovb-diag-code ovb-diag-code--link"
                                           data-testid={`ovb-check-${check.id}-code`}
+                                          aria-label={catalog.app.ovb.diagnosticDocsAriaLabel(
+                                            diagCode,
+                                          )}
+                                          title={catalog.app.ovb.diagnosticDocsAriaLabel(diagCode)}
                                         >
-                                          {diagCode}
-                                        </code>
+                                          <code>{diagCode}</code>
+                                          <ExternalLink
+                                            size={11}
+                                            strokeWidth={2}
+                                            aria-hidden="true"
+                                          />
+                                        </a>
                                         <button
                                           type="button"
                                           className="ovb-icon-btn ovb-diag-ref__copy"
@@ -1010,12 +1037,25 @@ export function OvbAuditConsole({
                                     className="ovb-diag-ref ovb-table__row-ref"
                                     data-testid={`ovb-receipt-code-ref-${receipt.index}`}
                                   >
-                                    <code
-                                      className="ovb-diag-code"
+                                    <a
+                                      href={
+                                        resolvedReceiptErr.docsUrl ??
+                                        getOvbDiagnosticDocsUrl(resolvedReceiptErr.code)
+                                      }
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="ovb-diag-code ovb-diag-code--link"
                                       data-testid={`ovb-receipt-code-${receipt.index}`}
+                                      aria-label={catalog.app.ovb.diagnosticDocsAriaLabel(
+                                        resolvedReceiptErr.code,
+                                      )}
+                                      title={catalog.app.ovb.diagnosticDocsAriaLabel(
+                                        resolvedReceiptErr.code,
+                                      )}
                                     >
-                                      {resolvedReceiptErr.code}
-                                    </code>
+                                      <code>{resolvedReceiptErr.code}</code>
+                                      <ExternalLink size={11} strokeWidth={2} aria-hidden="true" />
+                                    </a>
                                   </div>
                                 )}
                               </>

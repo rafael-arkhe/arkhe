@@ -9,6 +9,10 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from cathedral_mcp_server import (
     ALLOWED_DOMAINS,
+    DKES_MAX_ELEMENTS,
+    DKES_MAX_K,
+    DKES_MAX_T,
+    DKES_MAX_VEC_LEN,
     ETA_PLASTICITY,
     LAMBDA_THESIS,
     NTT_SPEEDUP,
