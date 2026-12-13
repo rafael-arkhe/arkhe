@@ -49,6 +49,28 @@
         "type": "string",
         "minLength": 1
       }
+    },
+    "lexiconSourceExtensions": {
+      "type": "array",
+      "uniqueItems": true,
+      "description": "Extensões adicionais de arquivos de código fonte varridos pela regra pt-pt-term (ex.: .ts, .tsx, .js, .jsx, .mjs, .cjs, .vue, .svelte).",
+      "items": {
+        "type": "string",
+        "pattern": "^\\.[A-Za-z0-9]+$"
+      }
+    },
+    "lexiconIgnoreGlobs": {
+      "type": "array",
+      "uniqueItems": true,
+      "description": "Padrões glob relativos à raiz isentos exclusivamente das regras de léxico pt-PT (pt-pt-term e pt-pt-file).",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "includeTestsInLexicon": {
+      "type": "boolean",
+      "description": "Quando true, inclui arquivos de teste (*.test.*, *.spec.*, test_*) na varredura de léxico pt-PT."
     }
   }
 }

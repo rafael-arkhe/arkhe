@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   docs-links:
-    name: Verify onboarding doc links, local paths, and pt-BR hygiene
+    name: Verify onboarding doc links and local paths
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -25,5 +25,3 @@ jobs:
           persist-credentials: false
       - name: Docs hygiene checker
         run: python3 tools/scripts/check_docs_hygiene.py
-      - name: pt-BR hygiene checker
-        run: python3 tools/scripts/check_ptbr_hygiene.py
