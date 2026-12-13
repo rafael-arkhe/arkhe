@@ -475,9 +475,9 @@ dependencies = [
 name = "arkhe-identity"
 version = "0.1.0"
 dependencies = [
+ "arkhe-pqc-core",
  "bip39",
  "bs58",
- "fips204",
  "hex",
  "hkdf 0.12.4",
  "prost 0.12.6",
@@ -612,7 +612,6 @@ version = "0.1.0"
 dependencies = [
  "fips203",
  "fips204",
- "thiserror 1.0.69",
 ]
 
 [[package]]
