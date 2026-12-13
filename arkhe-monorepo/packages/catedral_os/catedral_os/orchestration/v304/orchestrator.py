@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 Catedral OS v304.0 — Orquestrador com systemd Type=notify e SIGHUP reload
 """
 
 import asyncio
+import json
+import logging
 import signal
 import sys
 import time
-import json
-import logging
-from pathlib import Path
-from typing import Dict, List, Optional, Any, Callable, Awaitable
+from collections.abc import Awaitable
 from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable
 
 try:
     import yaml
@@ -20,7 +20,8 @@ except ImportError:
     yaml = None
 
 try:
-    from prometheus_client import start_http_server, Gauge, Counter, Histogram
+    from prometheus_client import Counter, Gauge, Histogram, start_http_server
+
     PROMETHEUS_AVAILABLE = True
 except ImportError:
     PROMETHEUS_AVAILABLE = False
@@ -51,9 +52,10 @@ class SystemdNotifier:
         self._init()
 
     def _init(self):
-        import socket
         import os
-        socket_path = os.environ.get('NOTIFY_SOCKET')
+        import socket
+
+        socket_path = os.environ.get("NOTIFY_SOCKET")
         if socket_path:
             try:
                 self._socket = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
@@ -121,7 +123,7 @@ class DaemonSpec:
 class OrquestradorV304:
     def __init__(self, config_path: str = "/opt/catedral-os/config/production.yaml"):
         self.config = self._load_config(config_path)
-        self.daemons: Dict[str, DaemonSpec] = {}
+        self.daemons: dict[str, DaemonSpec] = {}
         self.running = False
         self._notifier = SystemdNotifier()
         self._reload_flag = False

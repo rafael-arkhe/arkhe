@@ -576,7 +576,9 @@ class TestPtBrGuard(unittest.TestCase):
             )
             self.assertEqual(rc_notice, 0)
             self.assertIn("::notice::1 entrada(s) da linha de base foram resolvidas!", out_notice)
-            self.assertTrue(json.loads(report_notice.read_text(encoding="utf-8"))["summary"]["passed"])
+            self.assertTrue(
+                json.loads(report_notice.read_text(encoding="utf-8"))["summary"]["passed"]
+            )
 
             # With fail-on-stale-baseline=true: emits error, passed=false, exits 1
             report_fail = repo / "report-fail.json"
@@ -598,7 +600,9 @@ class TestPtBrGuard(unittest.TestCase):
             )
             self.assertEqual(rc_fail, 1)
             self.assertIn("::error::1 entrada(s) da linha de base foram resolvidas!", out_fail)
-            self.assertFalse(json.loads(report_fail.read_text(encoding="utf-8"))["summary"]["passed"])
+            self.assertFalse(
+                json.loads(report_fail.read_text(encoding="utf-8"))["summary"]["passed"]
+            )
 
     def test_subpackage_readme_and_spec_docs_language_guard(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

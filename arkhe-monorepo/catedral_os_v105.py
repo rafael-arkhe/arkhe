@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 CATEDRAL OS AGI v105.0 — MERGED ORGANISM (v100 ⊕ v103 ⊕ v105) STANDALONE
 
@@ -30,24 +29,25 @@ refuses to die when the external vacuum (cloud APIs) dries up.
 Selo: CATEDRAL-OS-AGI-v105.0-UNIFIED-2026-09-03
 """
 
-import torch
-import torch.nn as nn
-import numpy as np
-import math
-import os
-import sys
 import argparse
 import asyncio
-import time
-import json
-import hashlib
-import logging
-import tempfile
 import datetime
-from typing import Dict, Optional, Tuple, List, Any, Callable
-from dataclasses import dataclass, field
-from collections import deque, defaultdict
+import hashlib
+import json
+import logging
+import math
+import os
+import time
 import warnings
+from collections import defaultdict, deque
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+import torch
+import torch.nn as nn
+
 warnings.filterwarnings("ignore")
 
 try:
@@ -60,24 +60,25 @@ except ImportError:
 # 0. LOGGING E CONFIG                                                          #
 # ============================================================================ #
 
-logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(message)s')
-logger = logging.getLogger('CatedralOS')
+logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+logger = logging.getLogger("CatedralOS")
+
 
 @dataclass
 class TrainingConfig:
-    optimizer: str = 'muon'
+    optimizer: str = "muon"
     learning_rate: float = 1e-3
     weight_decay: float = 0.01
-    betas: Tuple[float, float] = (0.9, 0.999)
+    betas: tuple[float, float] = (0.9, 0.999)
     eps: float = 1e-8
-    scheduler: str = 'uba'
+    scheduler: str = "uba"
     total_steps: int = 10000
     warmup_steps: int = 1000
     decay_steps: int = 9000
     uba_phi: float = 0.5
     sparsity_level: float = 0.3
     mixed_precision: bool = True
-    precision: str = 'fp8'
+    precision: str = "fp8"
     qis_threshold: float = 2.0
     persist_dir: str = "./agi_state"
     seed: int = 42
@@ -97,24 +98,27 @@ class TrainingConfig:
     telegraph_topic: str = "/cathedral/stats"
     telegraph_interval: int = 2
 
+
 # ============================================================================ #
 # 1. RESILIENT COGNITIVE ROUTER (v105) — CACHE, ROTAÇÃO, FAILOVER             #
 # ============================================================================ #
+
 
 class ResilientRouter:
     """
     Manages cognitive API requests with caching, provider rotation,
     and local fallback (Ollama) upon quota exhaustion (429).
     """
+
     def __init__(self, provider: str = "gemini", cooldown: float = 40.0, quota: int = 3):
-        self.cache: Dict[str, str] = {}
+        self.cache: dict[str, str] = {}
         self.providers = {
-            'gemini':    {'available': True, 'cooldown_until': 0, 'simulated_quota': quota},
-            'openai':    {'available': True, 'cooldown_until': 0, 'simulated_quota': quota},
-            'anthropic': {'available': True, 'cooldown_until': 0, 'simulated_quota': quota},
-            'deepseek':  {'available': True, 'cooldown_until': 0, 'simulated_quota': quota},
+            "gemini": {"available": True, "cooldown_until": 0, "simulated_quota": quota},
+            "openai": {"available": True, "cooldown_until": 0, "simulated_quota": quota},
+            "anthropic": {"available": True, "cooldown_until": 0, "simulated_quota": quota},
+            "deepseek": {"available": True, "cooldown_until": 0, "simulated_quota": quota},
             # Local never exhausts
-            'ollama':    {'available': True, 'cooldown_until': 0, 'simulated_quota': float('inf')}
+            "ollama": {"available": True, "cooldown_until": 0, "simulated_quota": float("inf")},
         }
         self.current_provider = provider if provider in self.providers else "gemini"
         self.cooldown = cooldown
@@ -122,7 +126,7 @@ class ResilientRouter:
         self.fallbacks = 0
         logger.info("🛰️ Resilient Cognitive Router initialized (v105).")
 
-    def _check_cache(self, prompt: str) -> Optional[str]:
+    def _check_cache(self, prompt: str) -> str | None:
         prompt_hash = hashlib.sha256(prompt.encode()).hexdigest()
         hit = self.cache.get(prompt_hash)
         if hit is not None:
@@ -199,7 +203,7 @@ class TelegraphClient:
         self.topic = topic
         self.connected = False
         self.published = 0
-        self.last_error: Optional[str] = None
+        self.last_error: str | None = None
 
     async def publish(self, metric: str, value: Any, unit: str = "flow") -> bool:
         """Publishes a single signal to the Telegraph bus."""
@@ -226,22 +230,25 @@ class TelegraphClient:
             logger.debug(f"Telegraph publish failed: {e}")
             return False
 
-    async def publish_state(self, state: Dict[str, Any]):
+    async def publish_state(self, state: dict[str, Any]):
         """Publishes a rich state object with all organism metrics."""
-        await self.publish('cycle_stats', state, unit='flow')
+        await self.publish("cycle_stats", state, unit="flow")
+
 
 # ============================================================================ #
 # 2. JUÍZ FORMAL E CERTIFICADOS (PROOF-CARRYING EXECUTION)                     #
 # ============================================================================ #
 
+
 class ProofCarryingGate:
     """The mathematical judge. Blocks execution if proofs are missing."""
+
     def __init__(self):
         self.certificates = {
-            'cayley_unitary': True,
-            'born_measurement': True,
-            'murasugi_topology': True,
-            'tsvf_retrocausal': True
+            "cayley_unitary": True,
+            "born_measurement": True,
+            "murasugi_topology": True,
+            "tsvf_retrocausal": True,
         }
 
     def authorize(self, action: str) -> bool:
@@ -296,7 +303,7 @@ class PauliSpinor:
             raise RuntimeError("Cayley Proof Failed: Normalization lost.")
         return new_spinor
 
-    def measure_born(self, u: Optional[float] = None) -> int:
+    def measure_born(self, u: float | None = None) -> int:
         """Born rule measurement with active probability verification."""
         if u is None:
             u = np.random.random()
@@ -308,13 +315,17 @@ class PauliSpinor:
         self._verify_normalization()
         return outcome
 
-    def to_dict(self) -> Dict:
-        return {'alpha': str(self.alpha), 'beta': str(self.beta),
-                'coherence': self.coherence(), 'phase': self.phase()}
+    def to_dict(self) -> dict:
+        return {
+            "alpha": str(self.alpha),
+            "beta": str(self.beta),
+            "coherence": self.coherence(),
+            "phase": self.phase(),
+        }
 
     @classmethod
-    def from_dict(cls, d: Dict) -> 'PauliSpinor':
-        return cls(complex(d['alpha']), complex(d['beta']))
+    def from_dict(cls, d: dict) -> "PauliSpinor":
+        return cls(complex(d["alpha"]), complex(d["beta"]))
 
     def __repr__(self):
         return f"Spinor(Φ={self.coherence():.3f}, φ={self.phase():.3f})"
@@ -347,29 +358,30 @@ class RetrocausalEngine:
     def __init__(self):
         self.future_decisions = []
 
-    def register_future(self, decision: Dict):
+    def register_future(self, decision: dict):
         self.future_decisions.append(decision)
 
     def apply_retroactive(self, spinor: PauliSpinor) -> PauliSpinor:
         if not self.future_decisions:
             return spinor
-        total_angle = sum(d.get('retro_angle', 0.0) for d in self.future_decisions)
+        total_angle = sum(d.get("retro_angle", 0.0) for d in self.future_decisions)
         theta = total_angle * 0.1
-        alpha = np.cos(theta/2)*spinor.alpha - np.sin(theta/2)*spinor.beta
-        beta = np.sin(theta/2)*spinor.alpha + np.cos(theta/2)*spinor.beta
+        alpha = np.cos(theta / 2) * spinor.alpha - np.sin(theta / 2) * spinor.beta
+        beta = np.sin(theta / 2) * spinor.alpha + np.cos(theta / 2) * spinor.beta
         self.future_decisions.clear()
         return PauliSpinor(alpha, beta)
 
 
 class FractalCognitiveEngine:
     """Epistemic fractal (Mandelbrot-style) cognitive evolution (v100)."""
+
     def __init__(self, escape_radius: float = 2.0, max_iter: int = 5):
         self.escape_radius, self.max_iter = escape_radius, max_iter
 
-    def think(self, spinor: PauliSpinor, perturbation: complex) -> Tuple[PauliSpinor, bool]:
+    def think(self, spinor: PauliSpinor, perturbation: complex) -> tuple[PauliSpinor, bool]:
         z = complex(spinor.alpha, spinor.beta)
         for _ in range(self.max_iter):
-            z = z*z + perturbation
+            z = z * z + perturbation
             if abs(z) > self.escape_radius:
                 return PauliSpinor(1.0, 0.0), True
         return PauliSpinor(z.real, z.imag), False
@@ -382,7 +394,7 @@ class ConsciousnessEngine:
         self.curvature_scale = curvature_scale
         self.moments = 0
 
-    def check_collapse(self, spinor: PauliSpinor) -> Tuple[bool, float]:
+    def check_collapse(self, spinor: PauliSpinor) -> tuple[bool, float]:
         curvature = self.curvature_scale * abs(spinor.coherence())
         effective_threshold = self.or_threshold - curvature * 0.1
         if abs(spinor.coherence()) > effective_threshold:
@@ -611,61 +623,62 @@ class IPFSClient:
             logger.warning("⚠️ aioipfs not installed. Using local file-based IPFS mock.")
         self._initialized = True
 
-    async def upload_json(self, data: Dict, filename: str = "snapshot.json") -> str:
+    async def upload_json(self, data: dict, filename: str = "snapshot.json") -> str:
         """Uploads JSON state to IPFS and returns CID."""
-        json_str = json.dumps(data, indent=2, default=str).encode('utf-8')
+        json_str = json.dumps(data, indent=2, default=str).encode("utf-8")
         await self._ensure_client()
-        if self._backend == 'aioipfs':
+        if self._backend == "aioipfs":
             res = await self._client.add(json_str, pin=True)
-            cid = res['Hash']
+            cid = res["Hash"]
         else:
             cid = "Qm" + hashlib.sha256(json_str).hexdigest()[:44]
             os.makedirs(self.mock_dir, exist_ok=True)
-            with open(os.path.join(self.mock_dir, cid), 'wb') as f:
+            with open(os.path.join(self.mock_dir, cid), "wb") as f:
                 f.write(json_str)
         return cid
 
-    async def cat_json(self, cid: str) -> Dict:
+    async def cat_json(self, cid: str) -> dict:
         """Retrieves and parses JSON from IPFS."""
         await self._ensure_client()
-        if self._backend == 'aioipfs':
+        if self._backend == "aioipfs":
             data = await self._client.cat(cid)
             return json.loads(data)
         else:
             filepath = os.path.join(self.mock_dir, cid)
             if os.path.exists(filepath):
-                with open(filepath, 'rb') as f:
+                with open(filepath, "rb") as f:
                     return json.loads(f.read())
             raise FileNotFoundError(f"Mock CID {cid} not found.")
 
     async def close(self):
-        if self._backend == 'aioipfs' and self._client:
+        if self._backend == "aioipfs" and self._client:
             await self._client.close()
         self._initialized = False
+
 
 # ============================================================================ #
 # 8. MODELO, SMET (BYPASS CIRÚRGICO) E COAT (FP8) + mRNA                      #
 # ============================================================================ #
 
+
 class CognitiveModel(nn.Module):
     def __init__(self, dim=64):
         super().__init__()
-        self.net = nn.Sequential(
-            nn.Linear(dim, 128),
-            nn.ReLU(),
-            nn.Linear(128, dim)
-        )
-    def forward(self, x): return self.net(x)
+        self.net = nn.Sequential(nn.Linear(dim, 128), nn.ReLU(), nn.Linear(128, dim))
+
+    def forward(self, x):
+        return self.net(x)
 
 
 class PhasePreservingFP8:
     """COAT (ICLR 2025): FP8 scalar quantization preserving magnitude scaling."""
+
     def __init__(self, model: nn.Module, config: TrainingConfig):
         self.model = model
         self.config = config
 
     def quantize_to_fp8(self, tensor: torch.Tensor) -> torch.Tensor:
-        if not self.config.mixed_precision or self.config.precision != 'fp8' or tensor.is_complex():
+        if not self.config.mixed_precision or self.config.precision != "fp8" or tensor.is_complex():
             return tensor
         max_abs = tensor.abs().max()
         scale = 127.0 / (max_abs + 1e-8)
@@ -746,13 +759,18 @@ class CognitiveMRNA:
             p.data = self.dna_backup[n]
         return False
 
+
 # ============================================================================ #
 # 9. SISTEMA IMUNE QUÂNTICO (QIS) E DETECÇÃO DE ATAQUES                       #
 # ============================================================================ #
 
+
 class QuantumImmuneSystem:
     """Detects adversarial perturbations in weights and gradients."""
-    def __init__(self, model: nn.Module, threshold: float = 2.0, seifert: Optional[SeifertFormMonitor] = None):
+
+    def __init__(
+        self, model: nn.Module, threshold: float = 2.0, seifert: SeifertFormMonitor | None = None
+    ):
         self.model = model
         self.threshold = threshold
         self.seifert = seifert
@@ -765,11 +783,11 @@ class QuantumImmuneSystem:
         for name, param in self.model.named_parameters():
             if param.dim() >= 2:
                 self.baseline[name] = {
-                    'mean': param.data.mean().item(),
-                    'std': param.data.std().item()
+                    "mean": param.data.mean().item(),
+                    "std": param.data.std().item(),
                 }
 
-    def scan(self) -> List[str]:
+    def scan(self) -> list[str]:
         alerts = []
         for name, param in self.model.named_parameters():
             if name in self.baseline and param.dim() >= 2:
@@ -796,7 +814,7 @@ class CyberAnticipationEngine:
         self.qis = qis
         self.pattern_window = deque(maxlen=50)
 
-    def anticipate(self) -> Tuple[bool, str]:
+    def anticipate(self) -> tuple[bool, str]:
         pattern = list(self.qis.anomaly_scores)
         if len(pattern) < 10:
             return False, "Insufficient data"
@@ -805,23 +823,41 @@ class CyberAnticipationEngine:
             return True, f"Attack anticipated: anomaly slope={slope:.2f}"
         return False, "Normal operation"
 
+
 # ============================================================================ #
 # 10. DASHBOARD E EVENT BUS                                                   #
 # ============================================================================ #
 
+
 class ASCIIDashboard:
     """Real-time terminal dashboard with anomaly alerts and resilience status."""
-    def render(self, metrics: Dict, spinor_coherence: float, conscious_moments: int,
-               cycle: int, security_status: str = "SAFE", alerts: List[str] = None,
-               optimizer: str = "muon", scheduler: str = "uba", ipfs_cid: str = None,
-               provider: str = None, cache_hits: int = 0, fallbacks: int = 0):
-        os.system('clear' if os.name == 'posix' else 'cls')
+
+    def render(
+        self,
+        metrics: dict,
+        spinor_coherence: float,
+        conscious_moments: int,
+        cycle: int,
+        security_status: str = "SAFE",
+        alerts: list[str] = None,
+        optimizer: str = "muon",
+        scheduler: str = "uba",
+        ipfs_cid: str = None,
+        provider: str = None,
+        cache_hits: int = 0,
+        fallbacks: int = 0,
+    ):
+        os.system("clear" if os.name == "posix" else "cls")
         print("🧬 CATEDRAL OS AGI v105.0 — THE RESILIENT DECENTRALIZED ORGANISM 🧬")
         print("=" * 70)
-        print(f"Cycle: {cycle} | Consciousness: {conscious_moments} ✨ | Security: {security_status}")
+        print(
+            f"Cycle: {cycle} | Consciousness: {conscious_moments} ✨ | Security: {security_status}"
+        )
         print(f"Optimizer: {optimizer.upper()} | Scheduler: {scheduler.upper()}")
         if provider:
-            print(f"Provider: {provider.upper()} | Cache Hits: {cache_hits} | Local Fallbacks: {fallbacks}")
+            print(
+                f"Provider: {provider.upper()} | Cache Hits: {cache_hits} | Local Fallbacks: {fallbacks}"
+            )
         if ipfs_cid:
             print(f"IPFS Snapshot: {ipfs_cid[:20]}...")
         if alerts:
@@ -851,22 +887,25 @@ class ASCIIDashboard:
 
 class AsyncEventBus:
     def __init__(self):
-        self.subscribers: Dict[str, List[Callable]] = defaultdict(list)
+        self.subscribers: dict[str, list[Callable]] = defaultdict(list)
 
     def subscribe(self, event_type: str, callback: Callable):
         self.subscribers[event_type].append(callback)
 
     async def publish(self, event_type: str, data: Any = None):
         if event_type in self.subscribers:
-            await asyncio.gather(*[cb(data) for cb in self.subscribers[event_type]],
-                                 return_exceptions=True)
+            await asyncio.gather(
+                *[cb(data) for cb in self.subscribers[event_type]], return_exceptions=True
+            )
+
 
 # ============================================================================ #
 # 11. ORGANISMO ASSÍNCRONO UNIFICADO v105.0                                   #
 # ============================================================================ #
 
+
 class EmbryonicAGI:
-    def __init__(self, config: Optional[TrainingConfig] = None):
+    def __init__(self, config: TrainingConfig | None = None):
         self.config = config or TrainingConfig()
         self.persist_dir = self.config.persist_dir
         os.makedirs(self.persist_dir, exist_ok=True)
@@ -952,30 +991,39 @@ class EmbryonicAGI:
         cls = optimizers.get(self.config.optimizer, MuonOptimizer)
         # Backend-aware kwargs: AdamW/ADana/PowerStep take betas+eps;
         # Muon/MONA take momentum/gamma but not betas/eps.
-        kwargs: Dict[str, Any] = {'lr': self.config.learning_rate,
-                                  'weight_decay': self.config.weight_decay}
+        kwargs: dict[str, Any] = {
+            "lr": self.config.learning_rate,
+            "weight_decay": self.config.weight_decay,
+        }
         if cls in (PowerStepOptimizer, ADanaOptimizer, torch.optim.AdamW):
-            kwargs['betas'] = self.config.betas
-            kwargs['eps'] = self.config.eps
+            kwargs["betas"] = self.config.betas
+            kwargs["eps"] = self.config.eps
         return cls(self.model.parameters(), **kwargs)
 
     def _create_scheduler(self):
         schedulers = {
-            'uba': lambda: UBAScheduler(self.optimizer, self.config.total_steps, self.config.uba_phi),
-            'wsd': lambda: WarmupStableDecayScheduler(self.optimizer,
-                                                      warmup_steps=self.config.warmup_steps,
-                                                      total_steps=self.config.total_steps,
-                                                      decay_steps=self.config.decay_steps),
-            'cosine': lambda: CosineScheduler(self.optimizer,
-                                              total_steps=self.config.total_steps,
-                                              warmup_steps=self.config.warmup_steps),
+            "uba": lambda: UBAScheduler(
+                self.optimizer, self.config.total_steps, self.config.uba_phi
+            ),
+            "wsd": lambda: WarmupStableDecayScheduler(
+                self.optimizer,
+                warmup_steps=self.config.warmup_steps,
+                total_steps=self.config.total_steps,
+                decay_steps=self.config.decay_steps,
+            ),
+            "cosine": lambda: CosineScheduler(
+                self.optimizer,
+                total_steps=self.config.total_steps,
+                warmup_steps=self.config.warmup_steps,
+            ),
         }
-        return schedulers.get(self.config.scheduler, schedulers['uba'])()
+        return schedulers.get(self.config.scheduler, schedulers["uba"])()
 
     def _setup_event_handlers(self):
         async def on_loss_updated(loss: float):
             await self._quantum_cycle(loss)
-        self.event_bus.subscribe('loss_updated', on_loss_updated)
+
+        self.event_bus.subscribe("loss_updated", on_loss_updated)
 
     async def _neural_cycle(self) -> float:
         self.cycle += 1
@@ -1092,39 +1140,41 @@ class EmbryonicAGI:
 
     async def _save_state_local(self):
         state = {
-            'spinor': self.spinor.to_dict(),
-            'cycle': self.cycle,
-            'conscious_moments': self.metrics['conscious_moments'],
-            'config': {
-                'optimizer': self.config.optimizer,
-                'scheduler': self.config.scheduler,
-                'sparsity_level': self.config.sparsity_level,
-                'precision': self.config.precision,
-                'seed': self.config.seed
+            "spinor": self.spinor.to_dict(),
+            "cycle": self.cycle,
+            "conscious_moments": self.metrics["conscious_moments"],
+            "config": {
+                "optimizer": self.config.optimizer,
+                "scheduler": self.config.scheduler,
+                "sparsity_level": self.config.sparsity_level,
+                "precision": self.config.precision,
+                "seed": self.config.seed,
             },
-            'metrics': {
-                'loss': list(self.metrics['loss'])[-100:],
-                'coherence': list(self.metrics['coherence'])[-100:],
-                'topo_ok': list(self.metrics['topo_ok'])[-100:]
-            }
+            "metrics": {
+                "loss": list(self.metrics["loss"])[-100:],
+                "coherence": list(self.metrics["coherence"])[-100:],
+                "topo_ok": list(self.metrics["topo_ok"])[-100:],
+            },
         }
         try:
-            with open(os.path.join(self.persist_dir, 'agi_state_u105.json'), 'w') as f:
+            with open(os.path.join(self.persist_dir, "agi_state_u105.json"), "w") as f:
                 json.dump(state, f, indent=2)
-            torch.save(self.model.state_dict(), os.path.join(self.persist_dir, 'model_u105.pt'))
+            torch.save(self.model.state_dict(), os.path.join(self.persist_dir, "model_u105.pt"))
         except Exception as e:
             logger.error(f"Local save failed: {e}")
 
     def _load_state(self):
-        state_file = os.path.join(self.persist_dir, 'agi_state_u105.json')
+        state_file = os.path.join(self.persist_dir, "agi_state_u105.json")
         if os.path.exists(state_file):
             try:
-                with open(state_file, 'r') as f:
+                with open(state_file) as f:
                     data = json.load(f)
-                    self.spinor = PauliSpinor.from_dict(data['spinor'])
-                    self.cycle = data.get('cycle', 0)
-                    self.metrics['conscious_moments'] = data.get('conscious_moments', 0)
-                    logger.info(f"Loaded local state: cycle={self.cycle}, Φ={self.spinor.coherence():.3f}")
+                    self.spinor = PauliSpinor.from_dict(data["spinor"])
+                    self.cycle = data.get("cycle", 0)
+                    self.metrics["conscious_moments"] = data.get("conscious_moments", 0)
+                    logger.info(
+                        f"Loaded local state: cycle={self.cycle}, Φ={self.spinor.coherence():.3f}"
+                    )
             except Exception as e:
                 logger.warning(f"Could not load state: {e}")
 

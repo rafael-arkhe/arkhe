@@ -34,10 +34,10 @@ Cross-links:
 
 import hashlib
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -135,11 +135,11 @@ class Hamiltonian:
 class TrainingTrajectory:
     """Trajetoria completa de treinamento: (q_t, p_t, H_t) para t=0..T."""
 
-    states: List[AgentState] = field(default_factory=list)
-    momenta: List[Momentum] = field(default_factory=list)
-    energies: List[float] = field(default_factory=list)
-    theosis_values: List[float] = field(default_factory=list)
-    rewards: List[float] = field(default_factory=list)
+    states: list[AgentState] = field(default_factory=list)
+    momenta: list[Momentum] = field(default_factory=list)
+    energies: list[float] = field(default_factory=list)
+    theosis_values: list[float] = field(default_factory=list)
+    rewards: list[float] = field(default_factory=list)
 
     def append(self, state: AgentState, momentum: Momentum, reward: float = 0.0):
         self.states.append(state)
@@ -195,8 +195,8 @@ class SymplecticIntegrator:
         return q * (q**2 - 1)
 
     def step(
-        self, state: AgentState, momentum: Momentum, external_force: Optional[np.ndarray] = None
-    ) -> Tuple[AgentState, Momentum]:
+        self, state: AgentState, momentum: Momentum, external_force: np.ndarray | None = None
+    ) -> tuple[AgentState, Momentum]:
         """
         Um passo Stormer-Verlet com forca externa (gradiente de reward).
         """
@@ -276,15 +276,15 @@ class AGIHamiltonianTraining:
         self.trajectory = TrainingTrajectory()
 
         # Callbacks para cross-links
-        self.replay_buffer: List[Dict] = []  # 951
+        self.replay_buffer: list[dict] = []  # 951
         self.attention_weights: np.ndarray = np.ones(7) / 7  # 952
-        self.world_model_rollout_fn: Optional[Callable] = None  # 890
-        self.ethics_validator: Optional[Callable] = None  # 954
-        self.retrocausal_cache: Dict[int, np.ndarray] = {}  # 248
+        self.world_model_rollout_fn: Callable | None = None  # 890
+        self.ethics_validator: Callable | None = None  # 954
+        self.retrocausal_cache: dict[int, np.ndarray] = {}  # 248
 
     def initialize_agent(
-        self, seed_q: Optional[np.ndarray] = None, seed_p: Optional[np.ndarray] = None
-    ) -> Tuple[AgentState, Momentum]:
+        self, seed_q: np.ndarray | None = None, seed_p: np.ndarray | None = None
+    ) -> tuple[AgentState, Momentum]:
         """Inicializa agente em estado neutro ou com seed."""
         if seed_q is None:
             q = np.random.uniform(-0.1, 0.1, 7)  # Quase neutro
@@ -300,7 +300,7 @@ class AGIHamiltonianTraining:
         momentum = Momentum(p=p)
         return state, momentum
 
-    def compute_external_force(self, state: AgentState, experience_batch: List[Dict]) -> np.ndarray:
+    def compute_external_force(self, state: AgentState, experience_batch: list[dict]) -> np.ndarray:
         """
         Computa forca externa a partir de um batch de experiencias.
         Analogo ao gradiente de policy gradient / RL.
@@ -364,9 +364,9 @@ class AGIHamiltonianTraining:
 
     def train(
         self,
-        experience_stream: List[List[Dict]],
-        initial_state: Optional[AgentState] = None,
-        initial_momentum: Optional[Momentum] = None,
+        experience_stream: list[list[dict]],
+        initial_state: AgentState | None = None,
+        initial_momentum: Momentum | None = None,
         verbose: bool = True,
     ) -> TrainingTrajectory:
         """
