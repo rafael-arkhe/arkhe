@@ -1,4 +1,9 @@
 export {
+  AlertBanner,
+  type AlertBannerProps,
+  alertBannerVariants,
+} from './AlertBanner';
+export {
   Badge,
   type BadgeProps,
   badgeVariants,
@@ -25,6 +30,15 @@ export {
   type HeadingTag,
   useHeadingLevel,
 } from './Card';
+export {
+  DiagnosticText,
+  type DiagnosticTextProps,
+} from './DiagnosticText';
+export {
+  DigestField,
+  type DigestFieldLayout,
+  type DigestFieldProps,
+} from './DigestField';
 export {
   FileDropzone,
   type FileDropzoneProps,
@@ -72,6 +86,19 @@ export {
   type ScrollableRegionProps,
 } from './ScrollableRegion';
 export {
+  SegmentedControl,
+  SegmentedControlItem,
+  type SegmentedControlItemProps,
+  type SegmentedControlProps,
+  segmentedControlItemVariants,
+  segmentedControlVariants,
+} from './SegmentedControl';
+export {
+  Select,
+  type SelectProps,
+  selectVariants,
+} from './Select';
+export {
   StatusBadge,
   type StatusBadgeProps,
   statusBadgeVariants,
@@ -95,6 +122,8 @@ export {
   type TabProps,
   Tabs,
   type TabsProps,
+  tabListVariants,
+  tabVariants,
 } from './Tabs';
 export {
   TechnicalDetails,

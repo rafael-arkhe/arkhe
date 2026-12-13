@@ -1,0 +1,95 @@
+name: Cargo Affected Changes
+description: >-
+  Dynamically resolves transitive local Cargo path dependencies from target
+  Cargo.toml manifests using Python tomllib and checks whether git changes
+  affect any resolved crate or extra non-Rust glob pattern.
+
+inputs:
+  manifests:
+    description: >-
+      Newline-separated list of target Cargo.toml manifest paths relative to
+      working-directory (e.g. crates/my-crate/Cargo.toml).
+    required: false
+    default: ""
+  extra-paths:
+    description: >-
+      Newline-separated list of extra non-Rust glob patterns relative to
+      working-directory (e.g. golden/**, .github/workflows/ci.yml).
+    required: false
+    default: ""
+  base-ref:
+    description: >-
+      Optional base git SHA or ref. Defaults to pull_request.base.sha on
+      pull_request events or github.event.before on push events.
+    required: false
+    default: ""
+  head-ref:
+    description: "Optional head git SHA or ref (defaults to HEAD)."
+    required: false
+    default: "HEAD"
+  working-directory:
+    description: "Repository root directory (defaults to '.')."
+    required: false
+    default: "."
+
+outputs:
+  affected:
+    description: "'true' when any resolved crate or extra glob changed (or on fail-open events), else 'false'."
+    value: ${{ steps.detect.outputs.affected }}
+  reason:
+    description: "Human-readable reason for the detection verdict."
+    value: ${{ steps.detect.outputs.reason }}
+  watched-paths:
+    description: "JSON array of resolved crate paths, workspace manifests/lockfiles, and extra globs."
+    value: ${{ steps.detect.outputs.watched-paths }}
+  matched-files:
+    description: "JSON array of changed files that matched watched-paths."
+    value: ${{ steps.detect.outputs.matched-files }}
+
+runs:
+  using: composite
+  steps:
+    - name: Detect affected Cargo crates and extra paths
+      id: detect
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        INPUT_MANIFESTS: ${{ inputs.manifests }}
+        INPUT_EXTRA_PATHS: ${{ inputs.extra-paths }}
+        INPUT_BASE_REF: ${{ inputs.base-ref }}
+        INPUT_HEAD_REF: ${{ inputs.head-ref }}
+        INPUT_WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        EVENT_NAME: ${{ github.event_name }}
+        EVENT_REF: ${{ github.ref }}
+        PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        PUSH_BEFORE_SHA: ${{ github.event.before }}
+      run: |
+        set -euo pipefail
+
+        base_ref="${INPUT_BASE_REF}"
+        if [[ -z "${base_ref}" ]]; then
+          if [[ "${EVENT_NAME}" == "pull_request" || "${EVENT_NAME}" == "pull_request_target" ]]; then
+            base_ref="${PR_BASE_SHA}"
+          elif [[ "${EVENT_NAME}" == "push" ]]; then
+            base_ref="${PUSH_BEFORE_SHA}"
+          fi
+        fi
+
+        args=(
+          "--repo-root" "${INPUT_WORKING_DIRECTORY:-.}"
+          "--event-name" "${EVENT_NAME}"
+          "--github-ref" "${EVENT_REF}"
+          "--base-ref" "${base_ref}"
+          "--head-ref" "${INPUT_HEAD_REF:-HEAD}"
+          "--github-output" "${GITHUB_OUTPUT}"
+        )
+
+        if [[ -n "${INPUT_MANIFESTS}" ]]; then
+          args+=("--manifest" "${INPUT_MANIFESTS}")
+        fi
+
+        if [[ -n "${INPUT_EXTRA_PATHS}" ]]; then
+          args+=("--extra-path" "${INPUT_EXTRA_PATHS}")
+        fi
+
+        python3 "${ACTION_PATH}/cargo_affected_changes.py" "${args[@]}"
