@@ -465,6 +465,13 @@ impl PersistentHashVec {
         self.len += 1;
     }
 
+    /// Appends all hashes from `slice` in order.
+    pub fn extend_from_slice(&mut self, slice: &[[u8; 32]]) {
+        for &hash in slice {
+            self.push(hash);
+        }
+    }
+
     fn new_path(level: u32, hash: [u8; 32]) -> Arc<HashNode> {
         let mut node = Arc::new(HashNode::Leaf(LeafChunk::single(hash)));
         let mut cur_level = 0;
@@ -533,6 +540,24 @@ impl Index<usize> for PersistentHashVec {
     fn index(&self, index: usize) -> &Self::Output {
         self.get(index)
             .expect("PersistentHashVec index out of bounds")
+    }
+}
+
+/// Lightweight O(1) rollback checkpoint for [`Mmr`].
+///
+/// Captures persistent `Arc`-backed handles to the radix tree nodes and mountain
+/// descriptors along with the leaf count without copying the underlying node buffers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MmrCheckpoint {
+    nodes: PersistentHashVec,
+    mountains: Arc<Vec<(usize, u32)>>,
+    leaf_count: u64,
+}
+
+impl MmrCheckpoint {
+    /// Returns the number of leaves captured in this checkpoint.
+    pub fn leaf_count(&self) -> u64 {
+        self.leaf_count
     }
 }
 
@@ -628,30 +653,30 @@ impl Mmr {
         self.nodes.len()
     }
 
-    /// Captures a lightweight O(log N) checkpoint of the current MMR state without
-    /// copying the underlying post-order `nodes` vector.
+    /// Captures a lightweight O(1) persistent checkpoint of the current MMR state
+    /// without copying the underlying post-order `nodes` radix tree.
     pub fn checkpoint(&self) -> MmrCheckpoint {
         MmrCheckpoint {
-            nodes_len: self.nodes.len(),
+            nodes: self.nodes.clone(),
             mountains: self.mountains.clone(),
             leaf_count: self.leaf_count,
         }
     }
 
-    /// Rolls back the MMR to a previously captured [`MmrCheckpoint`] in O(log N) time.
+    /// Rolls back the MMR to a previously captured [`MmrCheckpoint`] in O(1) time.
     ///
-    /// Truncates `self.nodes` to `checkpoint.nodes_len` and restores `self.mountains`
-    /// and `self.leaf_count`.
+    /// Restores `self.nodes`, `self.mountains`, and `self.leaf_count` from the
+    /// persistent checkpoint handles.
     pub fn rollback(&mut self, checkpoint: MmrCheckpoint) {
         debug_assert!(
-            checkpoint.nodes_len <= self.nodes.len(),
+            checkpoint.nodes.len() <= self.nodes.len(),
             "cannot rollback MMR to a checkpoint ahead of current nodes_len"
         );
         debug_assert!(
             checkpoint.leaf_count <= self.leaf_count,
             "cannot rollback MMR to a checkpoint ahead of current leaf_count"
         );
-        self.nodes.truncate(checkpoint.nodes_len);
+        self.nodes = checkpoint.nodes;
         self.mountains = checkpoint.mountains;
         self.leaf_count = checkpoint.leaf_count;
     }
@@ -801,7 +826,7 @@ impl Mmr {
             });
         }
         self.nodes.extend_from_slice(&delta.delta_nodes);
-        self.mountains = delta.mountains;
+        self.mountains = Arc::new(delta.mountains);
         self.leaf_count = delta.leaf_count;
         Ok(())
     }
@@ -1075,7 +1100,7 @@ impl<'a> MmrBatchOverlay<'a> {
             base,
             base_nodes_len: base.nodes.len(),
             delta_nodes: Vec::new(),
-            mountains: base.mountains.clone(),
+            mountains: base.mountains.as_ref().clone(),
             leaf_count: base.leaf_count,
         }
     }
