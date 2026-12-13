@@ -13,8 +13,8 @@ use arkhe_core::{AgentMemory, ArkheError, ArkheResult, SafetyVerdict, SafetyVeri
 use arkhe_evidence_client::EvidentialClient;
 use arkhe_geometric_verifier::GeometricVerifier;
 use arkhe_inference::{
-    ChatMessage, FinishReason, InferenceEngine, InferenceRequest, SamplingParams, TokenUsage,
-    ToolCall,
+    ChatMessage, FinishReason, InferenceEngine, InferenceRequest, SafePromptBuilder,
+    SamplingParams, TokenUsage, ToolCall, TrustLevel,
 };
 use arkhe_orcid::OrcidVerification;
 use arkhe_session_evaluator::{CausalLink, CausalRelation, TurnRole};
@@ -84,6 +84,10 @@ pub struct NodeExecutionRecord {
     pub usage: TokenUsage,
     /// UTC timestamp when the node completed.
     pub timestamp: DateTime<Utc>,
+    /// Indica se o nó consumiu ou produziu dados contaminados (ferramentas ou nós anteriores contaminados).
+    pub tainted: bool,
+    /// Indica se o conteúdo do nó foi aprovado na verificação de segurança para consolidação.
+    pub content_verified: bool,
 }
 
 /// Complete output of a [`WorkflowRuntime`] execution.
@@ -390,11 +394,18 @@ where
                     output: rec.output.clone(),
                     tools_used: rec.tools_used.clone(),
                     confidence: rec.confidence,
-                    verified: true,
+                    verified: rec.content_verified,
+                    tainted: rec.tainted,
                 })
                 .collect();
             self.memory
-                .consolidate(&session_id, &goal, &candidates, overall_score)
+                .consolidate_verified(
+                    &session_id,
+                    &goal,
+                    &candidates,
+                    overall_score,
+                    self.safety.as_ref(),
+                )
                 .await
         } else {
             ConsolidationReport::default()
@@ -564,6 +575,24 @@ where
                 warn!(session = %session_id, node = %node.id, reason = %reason, "Safety rejected tool node");
                 return Err(NodeExecError::Fatal(ArkheError::PermissionDenied(reason)));
             }
+            let tool_name = node.tool_name.clone().unwrap_or_default();
+            let args = node
+                .tool_arguments
+                .clone()
+                .unwrap_or_else(|| serde_json::json!({}));
+            let tool_payload = format!("{tool_name}:{args}");
+            if let SafetyVerdict::Rejected(reason) =
+                self.safety.verify("tool_execution", &tool_payload).await
+            {
+                warn!(
+                    session = %session_id,
+                    node = %node.id,
+                    tool = %tool_name,
+                    reason = %reason,
+                    "Execução de ferramenta rejeitada pelo verificador de segurança"
+                );
+                return Err(NodeExecError::Fatal(ArkheError::PermissionDenied(reason)));
+            }
         }
         let safety_ms = phase_safety_start.elapsed().as_millis() as u64;
 
@@ -614,8 +643,23 @@ where
             let node = &nodes[idx];
             let (node_id, tool_name, tool_res) = item.expect("every spawned task returned");
             let now = Utc::now();
-            let tool_output = match tool_res {
-                Ok(out) => out,
+            let (tool_output, output_verified) = match tool_res {
+                Ok(out) => match self.safety.verify("tool_output", &out).await {
+                    SafetyVerdict::Allowed => (out, true),
+                    SafetyVerdict::Rejected(reason) => {
+                        warn!(
+                            session = %session_id,
+                            node = %node_id,
+                            tool = %tool_name,
+                            reason = %reason,
+                            "Saída de ferramenta rejeitada pelo verificador de segurança"
+                        );
+                        (
+                            format!("[tool:{tool_name} output redacted] safety rejected: {reason}"),
+                            false,
+                        )
+                    }
+                },
                 Err(err) => {
                     self.trajectory
                         .record_tool_invocation(
@@ -633,7 +677,7 @@ where
                             reason: err.to_string(),
                         });
                     }
-                    format!("[tool:{tool_name} failed] {err}")
+                    (format!("[tool:{tool_name} failed] {err}"), false)
                 }
             };
 
@@ -644,7 +688,7 @@ where
 
             let phase_mem = std::time::Instant::now();
             self.memory
-                .record_turn(session_id, &node.prompt, &response_text, 0.9, now)
+                .record_turn_with_taint(session_id, &node.prompt, &response_text, 0.9, now, true)
                 .await;
             let memory_ms = phase_mem.elapsed().as_millis() as u64;
 
@@ -695,6 +739,8 @@ where
                 geometric_coordinate: coord_hex,
                 usage: TokenUsage::default(),
                 timestamp: now,
+                tainted: true,
+                content_verified: output_verified,
             });
         }
 
@@ -728,8 +774,8 @@ where
         }
         let safety_ms = phase_safety.elapsed().as_millis() as u64;
 
-        // 2. Retrieve node-relevant memory.
-        let retrieved_entries = self
+        // 2. Retrieve node-relevant memory and verify each entry via `memory_recall`.
+        let raw_retrieved = self
             .memory
             .retrieve_for_node(
                 &node.prompt,
@@ -737,9 +783,28 @@ where
                 cfg.memory_limit_per_layer,
             )
             .await;
-        for entry in &retrieved_entries {
-            if !contributing_memory_keys.contains(&entry.key) {
-                contributing_memory_keys.push(entry.key.clone());
+        let mut retrieved_entries = Vec::with_capacity(raw_retrieved.len());
+        let mut node_tainted = false;
+        for entry in raw_retrieved {
+            match self.safety.verify("memory_recall", &entry.value).await {
+                SafetyVerdict::Allowed => {
+                    if entry.tainted {
+                        node_tainted = true;
+                    }
+                    if !contributing_memory_keys.contains(&entry.key) {
+                        contributing_memory_keys.push(entry.key.clone());
+                    }
+                    retrieved_entries.push(entry);
+                }
+                SafetyVerdict::Rejected(reason) => {
+                    warn!(
+                        session = %session_id,
+                        node = %node.id,
+                        key = %entry.key,
+                        reason = %reason,
+                        "Entrada de memória rejeitada em WorkflowRuntime"
+                    );
+                }
             }
         }
 
@@ -810,20 +875,24 @@ where
                 geometric_coordinate: coord_hex,
                 usage: TokenUsage::default(),
                 timestamp: now,
+                tainted: node_tainted,
+                content_verified: true,
             });
         }
 
-        // 3. Build messages: system prompt + memory context + upstream DAG outputs + history + node prompt.
-        let mut messages = vec![ChatMessage::system(&self.system_prompt)];
+        // 3. Build messages via SafePromptBuilder (trusted system prompt + delimited untrusted memory/upstream + history + node prompt).
+        let mut prompt_builder = SafePromptBuilder::new();
+        prompt_builder
+            .push_system(&self.system_prompt, TrustLevel::TrustedSystem)
+            .map_err(|e| NodeExecError::Fatal(ArkheError::PermissionDenied(e.to_string())))?;
+
         if !retrieved_entries.is_empty() {
             let mem_block = retrieved_entries
                 .iter()
                 .map(|e| format!("- [{:?}] ({:.2}) {}", e.layer, e.score, e.value))
                 .collect::<Vec<_>>()
                 .join("\n");
-            messages.push(ChatMessage::system(&format!(
-                "Relevant memory context:\n{mem_block}"
-            )));
+            prompt_builder.push_untrusted_memory(&format!("Relevant memory context:\n{mem_block}"));
         }
 
         let incoming = plan.incoming_edges(&node.id);
@@ -831,17 +900,23 @@ where
             let mut dep_block = String::from("Upstream DAG node outputs:\n");
             for edge in &incoming {
                 if let Some(prev) = completed_map.get(&edge.from) {
+                    if prev.tainted {
+                        node_tainted = true;
+                    }
                     dep_block.push_str(&format!("- [{}]: {}\n", prev.node_id, prev.output));
                 }
             }
-            messages.push(ChatMessage::system(&dep_block));
+            prompt_builder.push_untrusted_upstream(&dep_block);
         }
 
         {
             let h = history.read().await;
-            messages.extend(h.to_vec());
+            prompt_builder
+                .push_history(h.to_vec())
+                .map_err(|e| NodeExecError::Fatal(ArkheError::PermissionDenied(e.to_string())))?;
         }
-        messages.push(ChatMessage::user(&node.prompt));
+        prompt_builder.push_user(&node.prompt);
+        let mut messages = prompt_builder.build();
 
         // 4. Iterative inference + tool execution loop (up to max_tool_rounds).
         let phase_inf = std::time::Instant::now();
@@ -851,6 +926,7 @@ where
         let mut tools_used = Vec::new();
         let mut final_content = String::new();
         let mut final_finish_reason = FinishReason::Stop;
+        let mut tool_output_rejected = false;
 
         for round in 0..max_rounds {
             let request = InferenceRequest {
@@ -877,11 +953,45 @@ where
                 break;
             }
 
-            // Dispatch tool_calls concurrently via JoinSet bounded by max_concurrency.
+            // Verifica segurança de cada chamada de ferramenta antes do despacho concorrente.
+            let mut verified_calls: Vec<(usize, ToolCall, Option<String>)> =
+                Vec::with_capacity(response.tool_calls.len());
+            for (idx, call) in response.tool_calls.iter().cloned().enumerate() {
+                let tool_payload = format!("{}:{}", call.name, call.arguments);
+                match self.safety.verify("tool_execution", &tool_payload).await {
+                    SafetyVerdict::Allowed => verified_calls.push((idx, call, None)),
+                    SafetyVerdict::Rejected(reason) => {
+                        warn!(
+                            session = %session_id,
+                            node = %node.id,
+                            tool = %call.name,
+                            reason = %reason,
+                            "Chamada de ferramenta rejeitada pelo verificador de segurança"
+                        );
+                        verified_calls.push((idx, call, Some(reason)));
+                    }
+                }
+            }
+
+            // Dispatch allowed tool_calls concurrently via JoinSet bounded by max_concurrency.
             let semaphore = Arc::new(Semaphore::new(cfg.max_concurrency.max(1)));
             let mut join_set: JoinSet<(usize, ToolCall, Result<String, ToolError>)> =
                 JoinSet::new();
-            for (idx, call) in response.tool_calls.iter().cloned().enumerate() {
+            let mut results: Vec<Option<(ToolCall, Result<String, ToolError>)>> =
+                (0..response.tool_calls.len()).map(|_| None).collect();
+
+            for (idx, call, rejected_reason) in verified_calls {
+                if let Some(reason) = rejected_reason {
+                    let tool_name = call.name.clone();
+                    results[idx] = Some((
+                        call,
+                        Err(ToolError::Failed {
+                            tool: tool_name,
+                            reason: format!("safety rejected: {reason}"),
+                        }),
+                    ));
+                    continue;
+                }
                 let tools = Arc::clone(&self.tools);
                 let sem = Arc::clone(&semaphore);
                 join_set.spawn(async move {
@@ -891,8 +1001,6 @@ where
                 });
             }
 
-            let mut results: Vec<Option<(ToolCall, Result<String, ToolError>)>> =
-                (0..response.tool_calls.len()).map(|_| None).collect();
             while let Some(joined) = join_set.join_next().await {
                 match joined {
                     Ok((idx, call, res)) => results[idx] = Some((call, res)),
@@ -916,21 +1024,56 @@ where
                 let now_tool = Utc::now();
                 match res {
                     Ok(output) => {
-                        if !tools_used.contains(&call.name) {
-                            tools_used.push(call.name.clone());
+                        node_tainted = true;
+                        match self.safety.verify("tool_output", &output).await {
+                            SafetyVerdict::Allowed => {
+                                if !tools_used.contains(&call.name) {
+                                    tools_used.push(call.name.clone());
+                                }
+                                self.trajectory
+                                    .record_tool_invocation(
+                                        format!("{}:r{}:t{}", node.id, round, idx),
+                                        &node.id,
+                                        &call.name,
+                                        &output,
+                                        true,
+                                        now_tool,
+                                    )
+                                    .await;
+                                messages.push(SafePromptBuilder::format_tool_message(
+                                    &call.name, &output, &call.id,
+                                ));
+                                folded_tool_lines.push(format!("[tool:{}] {}", call.name, output));
+                            }
+                            SafetyVerdict::Rejected(reason) => {
+                                tool_output_rejected = true;
+                                warn!(
+                                    session = %session_id,
+                                    node = %node.id,
+                                    tool = %call.name,
+                                    reason = %reason,
+                                    "Saída de ferramenta rejeitada pelo verificador de segurança"
+                                );
+                                let redacted = format!(
+                                    "[tool:{} output redacted] safety rejected: {}",
+                                    call.name, reason
+                                );
+                                self.trajectory
+                                    .record_tool_invocation(
+                                        format!("{}:r{}:t{}", node.id, round, idx),
+                                        &node.id,
+                                        &call.name,
+                                        &redacted,
+                                        false,
+                                        now_tool,
+                                    )
+                                    .await;
+                                messages.push(SafePromptBuilder::format_tool_message(
+                                    &call.name, &redacted, &call.id,
+                                ));
+                                folded_tool_lines.push(redacted);
+                            }
                         }
-                        self.trajectory
-                            .record_tool_invocation(
-                                format!("{}:r{}:t{}", node.id, round, idx),
-                                &node.id,
-                                &call.name,
-                                &output,
-                                true,
-                                now_tool,
-                            )
-                            .await;
-                        messages.push(ChatMessage::tool(&call.name, &output, &call.id));
-                        folded_tool_lines.push(format!("[tool:{}] {}", call.name, output));
                     }
                     Err(err) => {
                         warn!(tool = %call.name, error = %err, "Tool execution failed");
@@ -951,7 +1094,9 @@ where
                             });
                         }
                         let err_text = format!("[tool:{} failed] {}", call.name, err);
-                        messages.push(ChatMessage::tool(&call.name, &err_text, &call.id));
+                        messages.push(SafePromptBuilder::format_tool_message(
+                            &call.name, &err_text, &call.id,
+                        ));
                         folded_tool_lines.push(err_text);
                     }
                 }
@@ -984,7 +1129,14 @@ where
         // 6. Store working + episodic turn in MemoryOrchestrator.
         let phase_mem = std::time::Instant::now();
         self.memory
-            .record_turn(session_id, &node.prompt, &final_content, confidence, now)
+            .record_turn_with_taint(
+                session_id,
+                &node.prompt,
+                &final_content,
+                confidence,
+                now,
+                node_tainted,
+            )
             .await;
         let memory_ms = phase_mem.elapsed().as_millis() as u64;
 
@@ -1049,6 +1201,8 @@ where
             geometric_coordinate: coord_hex,
             usage: node_usage,
             timestamp: now,
+            tainted: node_tainted,
+            content_verified: !tool_output_rejected,
         })
     }
 

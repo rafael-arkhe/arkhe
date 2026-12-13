@@ -13,6 +13,7 @@ arkhe-identity = { path = "../arkhe-identity", version = "0.1.0" }
 arkhe-crypto-pqc = { path = "../arkhe-crypto-pqc", version = "0.1.0" }
 arkhe-web3-security = { path = "../arkhe-web3-security", version = "0.1.0" }
 arkhe-agi = { path = "../arkhe-agi", version = "0.1.0" }
+arkhe-prompt-detector = { path = "../arkhe-prompt-detector", version = "0.1.0" }
 arkhe-inference = { path = "../arkhe-inference", version = "0.1.0" }
 arkhe-session-evaluator = { path = "../arkhe-session-evaluator", version = "0.1.0" }
 arkhe-reasoning = { path = "../arkhe-reasoning", version = "0.1.0" }

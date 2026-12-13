@@ -28,8 +28,9 @@ pub use error::InferenceError;
 pub use null::NullEngine;
 pub use registry::{BackendType, ModelCapabilities, ModelId, ModelLicense, ModelRegistry};
 pub use types::{
-    ChatMessage, ChatRole, FinishReason, InferenceRequest, InferenceResponse, SamplingParams,
-    StreamChunk, StreamEvent, TokenUsage, ToolCall, ToolDefinition,
+    ChatMessage, ChatRole, FinishReason, InferenceRequest, InferenceResponse, PromptBuilderError,
+    SafePromptBuilder, SamplingParams, StreamChunk, StreamEvent, TokenUsage, ToolCall,
+    ToolDefinition, TrustLevel,
 };
 
 /// Type alias `InferenceResult`.

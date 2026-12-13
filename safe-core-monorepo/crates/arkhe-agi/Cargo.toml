@@ -25,6 +25,7 @@ reqwest = { version = "0.13.4", default-features = false, features = ["json", "r
 
 [dev-dependencies]
 arkhe-evidence-client = { path = "../arkhe-evidence-client", features = ["local-dev-simulator"] }
+arkhe-prompt-detector = { path = "../arkhe-prompt-detector" }
 mockito = "1.7.2"
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["full"] }

@@ -113,8 +113,8 @@ pub fn key_node_id(key: &str) -> String {
 /// use arkhe_geometric_verifier::memory_graph::build_from_memory;
 /// use chrono::Utc;
 /// # let memory = InMemoryAgentMemory::new();
-/// # memory.store(MemoryEntry { key: "w".into(), value: "User: hi".into(), score: 0.9, layer: MemoryLayer::Working, timestamp: Utc::now() }).await.unwrap();
-/// # memory.store(MemoryEntry { key: "e".into(), value: "Query: hi".into(), score: 0.7, layer: MemoryLayer::Episodic, timestamp: Utc::now() }).await.unwrap();
+/// # memory.store(MemoryEntry { key: "w".into(), value: "User: hi".into(), score: 0.9, layer: MemoryLayer::Working, timestamp: Utc::now(), tainted: false }).await.unwrap();
+/// # memory.store(MemoryEntry { key: "e".into(), value: "Query: hi".into(), score: 0.7, layer: MemoryLayer::Episodic, timestamp: Utc::now(), tainted: false }).await.unwrap();
 /// # let links = vec![("w".to_string(), "e".to_string(), 1.0f32)];
 /// let graph = build_from_memory(&memory, &links).await.unwrap();
 ///
@@ -189,6 +189,7 @@ mod tests {
             score,
             layer,
             timestamp: Utc::now(),
+            tainted: false,
         }
     }
 

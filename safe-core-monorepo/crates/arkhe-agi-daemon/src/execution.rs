@@ -189,7 +189,9 @@ impl ExecutionStage {
                     .iter()
                     .map(|t| format!("tool:{}", t.name))
                     .collect();
-                capabilities.push("llm_inference".to_string());
+                for cap in arkhe_agent_vm::DEFAULT_AGENT_CAPABILITIES {
+                    capabilities.push((*cap).to_string());
+                }
 
                 let policy = AgentPolicy {
                     max_lifetime_secs: 300,

@@ -11,6 +11,7 @@ use arkhe_agi::{AgiCoordinator, SentencePlanner, TaskPlanner};
 use arkhe_core::{InMemoryAgentMemory, SafetyVerdict, SafetyVerifier};
 use arkhe_evidence_client::{EvidentialClient, FailClosedClient};
 use arkhe_inference::{ModelId, NullEngine};
+use arkhe_prompt_detector::PromptGuardVerifier;
 use arkhe_rsi::{InMemoryRegistryBackend, Registry};
 use arkhe_rsi_core::{CheckpointStatus, Digest, EvaluationResult, IterationRecord};
 use arkhe_session_evaluator::SessionEvaluator;
@@ -109,7 +110,9 @@ impl SafetyVerifier for PlanningOnlyVerifier {
 
 /// Estágio cognitivo integrando [`AgiCoordinator`] (planejamento) e [`arkhe_rsi::Registry`].
 pub struct CognitiveStage {
-    coordinator: AgiCoordinator<PlanningOnlyVerifier, InMemoryAgentMemory, NullEngine>,
+    verifier: Arc<PromptGuardVerifier<PlanningOnlyVerifier>>,
+    coordinator:
+        AgiCoordinator<PromptGuardVerifier<PlanningOnlyVerifier>, InMemoryAgentMemory, NullEngine>,
     task_planner: Arc<dyn TaskPlanner>,
     rsi_registry: Mutex<RsiState>,
 }
@@ -133,8 +136,9 @@ impl CognitiveStage {
             "camada cognitiva não persiste evidências diretamente",
         ));
 
+        let verifier = Arc::new(PromptGuardVerifier::new(PlanningOnlyVerifier));
         let coordinator = AgiCoordinator::new(
-            Arc::new(PlanningOnlyVerifier),
+            Arc::clone(&verifier),
             memory,
             inference,
             evaluator,
@@ -147,6 +151,7 @@ impl CognitiveStage {
         let registry = Registry::new(Box::new(InMemoryRegistryBackend::new()), 0.05);
 
         Self {
+            verifier,
             coordinator,
             task_planner: Arc::new(SentencePlanner),
             rsi_registry: Mutex::new(RsiState {
@@ -172,6 +177,14 @@ impl CognitiveStage {
             return Err(DaemonError::InvalidRequest(
                 "intenção cognitiva não pode ser vazia".to_string(),
             ));
+        }
+
+        if let SafetyVerdict::Rejected(reason) =
+            self.verifier.verify("llm_inference", trimmed).await
+        {
+            return Err(DaemonError::Cognition(format!(
+                "intenção bloqueada por PromptGuardVerifier: {reason}"
+            )));
         }
 
         // 1. Decompõe a intenção via TaskPlanner e compila o PlanGraph via AgiCoordinator.

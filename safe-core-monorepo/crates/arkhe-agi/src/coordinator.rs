@@ -24,7 +24,8 @@ use arkhe_geometric_verifier::{
     GeometricVerifier, TypedGraph,
 };
 use arkhe_inference::{
-    ChatMessage, ChatRole, FinishReason, InferenceEngine, InferenceRequest, TokenUsage,
+    ChatMessage, ChatRole, FinishReason, InferenceEngine, InferenceRequest, SafePromptBuilder,
+    TokenUsage, TrustLevel,
 };
 use arkhe_orcid::{OrcidClient, OrcidError, OrcidId, OrcidVerification};
 use arkhe_session_evaluator::{EvaluationResult, SessionEvaluator, SessionTrajectory};
@@ -276,14 +277,16 @@ where
         self.attestor.read().await.clone()
     }
 
-    /// Queries [`AgentMemory::search`], deduplicates entries already present in
-    /// `recent_history`, and formats a system-message context block within
-    /// `self.config.max_memory_chars`.
-    async fn build_recalled_memory_message(
+    /// Consulta [`AgentMemory::search`], verifica cada entrada via
+    /// `safety.verify("memory_recall", ...)`, deduplica entradas já presentes
+    /// em `recent_history` e formata o texto de contexto respeitando
+    /// `self.config.max_memory_chars` para inclusão como dado não confiável via
+    /// [`SafePromptBuilder`].
+    async fn build_recalled_memory_block(
         &self,
         user_input: &str,
         recent_history: &[ChatMessage],
-    ) -> Option<ChatMessage> {
+    ) -> Option<String> {
         if self.config.memory_recall_limit == 0 || self.config.max_memory_chars == 0 {
             return None;
         }
@@ -314,9 +317,19 @@ where
                 {
                     continue;
                 }
+                if let SafetyVerdict::Rejected(reason) =
+                    self.safety.verify("memory_recall", value).await
+                {
+                    warn!(
+                        key = %entry.key,
+                        reason = %reason,
+                        "Entrada de memória recuperada rejeitada pelo verificador de segurança"
+                    );
+                    continue;
+                }
                 let truncated: String = value.chars().take(max_chars).collect();
                 if !truncated.is_empty() {
-                    return Some(ChatMessage::system(&truncated));
+                    return Some(truncated);
                 }
             }
             return None;
@@ -333,6 +346,16 @@ where
                 || is_duplicate_of_history(value, &history_contents)
                 || !seen.insert(value.to_string())
             {
+                continue;
+            }
+            if let SafetyVerdict::Rejected(reason) =
+                self.safety.verify("memory_recall", value).await
+            {
+                warn!(
+                    key = %entry.key,
+                    reason = %reason,
+                    "Entrada de memória recuperada rejeitada pelo verificador de segurança"
+                );
                 continue;
             }
 
@@ -356,7 +379,7 @@ where
         }
 
         if added_any {
-            Some(ChatMessage::system(buffer.trim_end()))
+            Some(buffer.trim_end().to_string())
         } else {
             None
         }
@@ -395,15 +418,21 @@ where
             h.to_vec()
         };
         let recalled_memory = self
-            .build_recalled_memory_message(user_input, &history_messages)
+            .build_recalled_memory_block(user_input, &history_messages)
             .await;
 
-        let mut messages = vec![ChatMessage::system(&self.system_prompt)];
-        if let Some(mem_msg) = recalled_memory {
-            messages.push(mem_msg);
+        let mut prompt_builder = SafePromptBuilder::new();
+        prompt_builder
+            .push_system(&self.system_prompt, TrustLevel::TrustedSystem)
+            .map_err(|e| ArkheError::PermissionDenied(e.to_string()))?;
+        if let Some(mem_block) = recalled_memory {
+            prompt_builder.push_untrusted_memory(&mem_block);
         }
-        messages.extend(history_messages);
-        messages.push(ChatMessage::user(user_input));
+        prompt_builder
+            .push_history(history_messages)
+            .map_err(|e| ArkheError::PermissionDenied(e.to_string()))?;
+        prompt_builder.push_user(user_input);
+        let mut messages = prompt_builder.build();
 
         let tool_defs = self.tools.definitions().await;
 
@@ -424,6 +453,7 @@ where
 
         let mut tool_turns: Vec<RecordedToolTurn> = Vec::new();
         let mut all_tools_succeeded = true;
+        let mut turn_tainted = false;
         let mut rounds: usize = 0;
         let mut last_tool_outputs: Vec<String> = Vec::new();
 
@@ -451,11 +481,29 @@ where
                         (note.clone(), note, false)
                     }
                     SafetyVerdict::Allowed => match self.tools.execute(call).await {
-                        Ok(result) => (
-                            result.clone(),
-                            format!("[tool:{}] {}", call.name, result),
-                            true,
-                        ),
+                        Ok(result) => {
+                            turn_tainted = true;
+                            match self.safety.verify("tool_output", &result).await {
+                                SafetyVerdict::Allowed => (
+                                    result.clone(),
+                                    format!("[tool:{}] {}", call.name, result),
+                                    true,
+                                ),
+                                SafetyVerdict::Rejected(reason) => {
+                                    warn!(
+                                        session = %session_id,
+                                        tool = %call.name,
+                                        reason = %reason,
+                                        "Saída de ferramenta rejeitada pelo verificador de segurança"
+                                    );
+                                    let note = format!(
+                                        "[tool:{} output redacted] safety rejected: {}",
+                                        call.name, reason
+                                    );
+                                    (note.clone(), note, false)
+                                }
+                            }
+                        }
                         Err(err) => {
                             warn!(tool = %call.name, error = %err, "Tool execution failed");
                             let note = format!("[tool:{} failed] {}", call.name, err);
@@ -469,7 +517,8 @@ where
                 }
                 last_tool_outputs.push(formatted_note);
 
-                let tool_msg = ChatMessage::tool(&call.name, &tool_result_text, &call.id);
+                let tool_msg =
+                    SafePromptBuilder::format_tool_message(&call.name, &tool_result_text, &call.id);
                 let tool_ts = chrono::Utc::now();
                 messages.push(tool_msg.clone());
                 tool_turns.push(RecordedToolTurn {
@@ -563,12 +612,13 @@ where
         };
         let _ = self
             .memory
-            .record_turn(
+            .record_turn_with_taint(
                 &session_id,
                 user_input,
                 &response.content,
                 working_score,
                 now,
+                turn_tainted,
             )
             .await;
         let memory_ms = phase_start.elapsed().as_millis() as u64;
@@ -800,6 +850,7 @@ where
                 score: 0.85,
                 layer: MemoryLayer::Semantic,
                 timestamp: now,
+                tainted: false,
             };
             if let Err(e) = self.raw_memory.store(entry).await {
                 warn!(error = %e, "Failed to store evaluation feedback in semantic memory");
