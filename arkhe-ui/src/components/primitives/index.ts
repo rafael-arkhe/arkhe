@@ -1,6 +1,7 @@
 export {
   AlertBanner,
   type AlertBannerProps,
+  type AlertBannerVariant,
   alertBannerVariants,
 } from './AlertBanner';
 export {

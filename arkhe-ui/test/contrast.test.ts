@@ -584,6 +584,28 @@ describe('contornos de controlo em repouso (SC 1.4.11)', () => {
       );
     }
 
+    // Regras migradas para CSS Modules (TrustRootSelector)
+    const trustRootCss = readRel('../src/app/TrustRootSelector.module.css');
+    const trustRootSelect = extractRule(trustRootCss, '.select');
+    expect(
+      trustRootSelect,
+      'TrustRootSelector.module.css .select deve usar var(--border-control)',
+    ).toContain('var(--border-control)');
+    expect(
+      trustRootSelect,
+      'TrustRootSelector.module.css .select não deve usar tokens decorativos',
+    ).not.toMatch(decorativeTokenRe);
+
+    const trustRootSelectHover = extractRule(trustRootCss, '.select:hover');
+    expect(
+      trustRootSelectHover,
+      'TrustRootSelector.module.css .select:hover deve usar var(--border-control-strong)',
+    ).toContain('var(--border-control-strong)');
+    expect(
+      trustRootSelectHover,
+      'TrustRootSelector.module.css .select:hover não deve usar tokens decorativos',
+    ).not.toMatch(decorativeTokenRe);
+
     const ggufDropzone = extractRule(desktopCss, '.app-gguf-dropzone');
     expect(ggufDropzone).toContain('var(--border-control)');
     expect(ggufDropzone).not.toMatch(decorativeTokenRe);
