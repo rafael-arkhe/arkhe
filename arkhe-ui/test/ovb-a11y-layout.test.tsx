@@ -105,6 +105,7 @@ describe('OVB navigation clarity and heading hierarchy', () => {
     });
     const verifyOvbBundle = vi.fn(async () => ({
       ok: true,
+      verdictKind: 'verified' as const,
       passedPhases: 10,
       totalPhases: 10,
       passedChecks: 44,
@@ -112,11 +113,17 @@ describe('OVB navigation clarity and heading hierarchy', () => {
       phases: [],
       receipts: [],
       metadata: {
+        formatVersion: 2,
         bundleId: 'abcd1234',
         algorithm: 'ML-DSA-65 / BLAKE3',
         mmrRoot: 'efgh5678',
+        computedMmrRoot: 'efgh5678',
+        wasmDigest: null,
+        policyDigest: null,
         receiptCount: 12,
+        archiveBytes: 4096,
       },
+      error: null,
     }));
     loadVerifyMock.mockResolvedValue({
       verifyAttestation,

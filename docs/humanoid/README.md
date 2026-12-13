@@ -7,16 +7,16 @@ A especificação canônica das **26 invariantes** (`AAE-1..6`, `MG-1..7`, `PC-1
 
 ## Papel deste repositório (`rafael-arkhe/arkhe`)
 
-Este repositório fornece o substrato durável validado do `AuthorizedActionExecutor` em SQLite (`verification/arkhe-proof-release/kernel/arkhe-kernel/src/broker_sqlite.rs`), sustentando os fundamentos da **Onda 2**:
+A certificação fail-closed do gate de conformidade humanóide opera sob **propriedade de dois repositórios**:
 
-- **`AAE-2`**: Transações imediatas (`TransactionBehavior::Immediate`) e consumo atômico de nonce via `PRIMARY KEY(caller, nonce)` (`broker_sqlite.rs:L20-L88`, `L217-L248`).
-- **`AAE-3`**: Preservação de estado `UNCERTAIN` e semântica de replay idempotente após falhas/reinícios sem redespacho duplicado.
-- **`AAE-5`**: Isolamento concorrente `at-most-once` entre múltiplas conexões.
-- **`AAE-6`** (meta da Onda 2): Otimização do caminho crítico de admissão/autorização para atingir o orçamento de **≤ 100 µs p99**.
+- **`rafael-arkhe/arkhe-chain`** (`ci-arkhe-chain-ed25519-v1`): proprietário canônico de `AuthorizedActionExecutor` (`AAE-1..AAE-6`, em `kernel/arkhe-kernel/src/authorized_action_executor.rs`), `MetacognitiveGate` (`MG-1..MG-7`), `PerceptionCore` (`PC-1..PC-6`, bancada Jetson Orin HIL) e `ContainmentGate` (`CG-1..CG-7`).
+- **`rafael-arkhe/quadratic-agi`** (`ci-quadratic-agi-ed25519-v1`): proprietário da atestação secundária federada de contenção (`ContainmentGateSecondary`, `CG-3` e `CG-7`).
 
-## Guardrail de regressão obrigatório
+Este repositório (`rafael-arkhe/arkhe`) não emite mais atestações assinadas de `AuthorizedActionExecutor` para o gate consolidado; ele preserva o substrato histórico de referência em SQLite (`verification/arkhe-proof-release/kernel/arkhe-kernel/src/broker_sqlite.rs`) que originou os fundamentos duráveis de `AAE-2`, `AAE-3` e `AAE-5`.
 
-Qualquer migração ou otimização na Onda 2 **não pode quebrar** os 16 testes de durabilidade do `arkhe-kernel`:
+## Guardrail de regressão de referência
+
+Os testes históricos de durabilidade do broker SQLite permanecem como referência em `verification/arkhe-proof-release`:
 
 ```bash
 cd verification/arkhe-proof-release

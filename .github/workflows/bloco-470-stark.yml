@@ -109,9 +109,26 @@ jobs:
               --public-output "stark/proofs/${program}_public.json"
           done
 
+      - name: Generate EVM STARKVerifier contract
+        run: |
+          mkdir -p stark/artifacts
+          stone-cli serialize-proof \
+            --proof stark/proofs/governance_consensus_proof.json \
+            --output stark/artifacts/STARKVerifier.sol \
+            --target evm
+          test -s stark/artifacts/STARKVerifier.sol
+          ! grep -q "IS_PLACEHOLDER" stark/artifacts/STARKVerifier.sol
+
       - name: Upload STARK proofs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bloco-470-stark-proofs
           path: arkhe-monorepo/bloco_470/stark/proofs/*.json
+          retention-days: 30
+
+      - name: Upload generated STARKVerifier
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bloco-470-stark-verifier
+          path: arkhe-monorepo/bloco_470/stark/artifacts/STARKVerifier.sol
           retention-days: 30

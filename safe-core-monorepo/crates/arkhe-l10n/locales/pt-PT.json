@@ -7,7 +7,7 @@
   "verify_error.untrusted_key": "chave pública apresentada não está no trust root",
   "verify_error.invalid_public_key": "chave pública Ed25519 inválida",
   "verify_error.invalid_signature": "assinatura Ed25519 inválida",
-  "verify_error.unregistered_context": "contexto de domínio FIPS 204 não registado",
+  "verify_error.unregistered_context": "contexto de domínio FIPS 204 não registrado",
   "verify_error.digest_mismatch": "digest SHA-256 não corresponde ao declarado",
   "verify_error.invalid_inclusion_proof": "prova de inclusão Merkle inválida: {detail}",
   "verify_error.invalid_consistency_proof": "prova de consistência inválida: {detail}",
@@ -144,7 +144,7 @@
   "cli.ns.tui.about": "Inicia a interface de terminal interativa do Arkhe OS (arkhe-tui)",
   "cli.init.about": "Inicializa o trust root local em ~/.arkhe/trusted_root.json (ou $ARKHE_HOME/trusted_root.json)",
   "cli.keygen.about": "Gera um par de chaves ML-DSA-65 (FIPS 204) usando o CSPRNG do sistema",
-  "cli.pack_ovb.about": "Empacota artefactos reais num pacote .ovb v2 assinado com ML-DSA-65",
+  "cli.pack_ovb.about": "Empacota artefatos reais num pacote .ovb v2 assinado com ML-DSA-65",
   "cli.export_ovb.about": "Exporta um pacote .ovb v2 assinado com ML-DSA-65, BLAKE3, CBOR determinístico e MMR",
 
 

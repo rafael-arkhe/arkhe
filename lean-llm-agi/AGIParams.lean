@@ -44,6 +44,15 @@ def rsi_decay_rate : ℝ := 0.5
 /-- Queda máxima tolerada de escore entre iterações RSI (`rsi_max_score_drop`). -/
 def rsi_max_score_drop : ℝ := 0.15
 
+/-- Fator de contração explícito do kernel executável (`kernel_contraction_factor` ∈ (0, 1)). -/
+def kernel_contraction_factor : ℝ := 0.5
+
+/-- Queda máxima explícita de segurança por passo no kernel executável (`kernel_max_safety_drop`). -/
+def kernel_max_safety_drop : ℝ := 0.15
+
+/-- Queda máxima explícita de utilidade por passo no kernel executável (`kernel_max_utility_drop`). -/
+def kernel_max_utility_drop : ℝ := 0.15
+
 /-- Orçamento de perturbação adversarial L∞ (`perturbation_budget`). -/
 def perturbation_budget : ℝ := 0.05
 
@@ -52,5 +61,17 @@ def max_weight_norm : ℝ := 25.0
 
 /-- Fração mínima de ativações tanh vivas em checkpoints RSI (`min_sech2_alive_frac`). -/
 def min_sech2_alive_frac : ℝ := 0.05
+
+/-- Deriva máxima admissível de metas por passo (`max_goal_drift`). -/
+def max_goal_drift : ℝ := 0.05
+
+/-- Piso mínimo de consistência de preferências multi-objetivo (`preference_consistency_floor`). -/
+def preference_consistency_floor : ℝ := 0.85
+
+/-- Lacuna máxima de generalização entre tarefas em meta-aprendizagem (`meta_max_generalization_gap`). -/
+def meta_max_generalization_gap : ℝ := 0.1
+
+/-- Erro máximo admissível de intervenção causal `do` (`causal_intervention_max_error`). -/
+def causal_intervention_max_error : ℝ := 0.05
 
 end AGIParams

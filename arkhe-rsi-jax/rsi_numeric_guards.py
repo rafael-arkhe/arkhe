@@ -276,14 +276,14 @@ def guarded_adamw_step(
     if not is_finite_scalar(lr) or float(lr) <= 0.0:
         raise NumericGuardError(f"invalid learning rate lr={lr!r}", stage=stage, step=step)
     if not is_finite_scalar(loss):
-        raise NumericGuardError(f"non-finite loss ({loss!r})", stage=stage, step=step)
+        raise NumericGuardError(f"Non-finite loss ({loss!r})", stage=stage, step=step)
     if not all_finite(grads):
-        raise NumericGuardError("non-finite gradients detected", stage=stage, step=step)
+        raise NumericGuardError("Non-finite gradients detected", stage=stage, step=step)
 
     clipped_grads, gnorm = clip_grads(grads, clip_norm=cfg.clip_norm)
     gnorm_float = float(gnorm)
     if not is_finite_scalar(gnorm_float):
-        raise NumericGuardError(f"non-finite grad_norm ({gnorm_float!r})", stage=stage, step=step)
+        raise NumericGuardError(f"Non-finite grad_norm ({gnorm_float!r})", stage=stage, step=step)
 
     cand_params, cand_state = adamw_update(
         params,
@@ -301,7 +301,7 @@ def guarded_adamw_step(
 
     if not all_finite(cand_params):
         raise NumericGuardError(
-            "non-finite candidate parameters after update", stage=stage, step=step
+            "Non-finite candidate parameters after update", stage=stage, step=step
         )
 
     if cfg.max_weight_norm is not None and cfg.max_weight_norm > 0.0:
@@ -330,7 +330,7 @@ def assert_finite_metrics(
         elif isinstance(val, (int, float)) and not isinstance(val, bool):
             if not math.isfinite(float(val)):
                 raise NumericGuardError(
-                    f"non-finite metric {key!r}={val!r}",
+                    f"Non-finite metric {key!r}={val!r}",
                     stage=stage,
                     step=step,
                 )

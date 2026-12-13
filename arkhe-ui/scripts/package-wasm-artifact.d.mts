@@ -16,3 +16,10 @@ export function packageWasmArtifact(options?: PackageWasmArtifactOptions): {
   manifestPath: string;
   manifest: Record<string, unknown>;
 };
+export interface TarEntry {
+  name: string;
+  content: Buffer;
+}
+
+export function createDeterministicTar(entries: TarEntry[]): Buffer;
+export function createDeterministicTarGz(entries: TarEntry[]): Buffer;

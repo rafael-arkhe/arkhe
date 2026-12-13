@@ -68,7 +68,7 @@ safety-check-headers:
 test-safety: $(SAFETY_LIB) safety-check-headers
 	$(CC) $(CPPFLAGS) $(CFLAGS) -DZENO_UNIT_TEST zeno_veto.c -o /tmp/test_zeno $(LDLIBS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -DOBSERVADOR_UNIT_TEST observador_primordial.c -o /tmp/test_obs $(LDLIBS)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -DMETATRON_UNIT_TEST metatron_unitary_kernel.c $(SAFETY_LIB) -o /tmp/test_metatron $(LDLIBS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DARKHE_BARE_METAL -DMETATRON_UNIT_TEST metatron_unitary_kernel.c $(SAFETY_LIB) -o /tmp/test_metatron $(LDLIBS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -DMETATRON_BRIDGE_UNIT_TEST \
 		arkhe-monorepo/bloco_517/metatron_observer_bridge.c \
 		arkhe-monorepo/bloco_517/metatron_unitary_kernel_ppu.c \

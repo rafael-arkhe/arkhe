@@ -55,25 +55,28 @@ pub mod pqc {
     use alloc::{format, vec::Vec};
 
     use crate::error::IdentityError;
-    use fips204::ml_dsa_65;
-    use fips204::traits::{KeyGen, SerDes, Signer, Verifier};
+    use arkhe_pqc_core::{
+        keygen_ml_dsa_65_from_seed, verify_ml_dsa_65, MlDsa65PrivateKey, PqcError,
+    };
+    use zeroize::Zeroize;
 
     pub fn ml_dsa_65_keypair_from_seed(
         seed: &[u8; 32],
     ) -> Result<(Vec<u8>, Vec<u8>), IdentityError> {
-        let (pk, sk) = ml_dsa_65::KG::keygen_from_seed(seed);
-        Ok((pk.into_bytes().to_vec(), sk.into_bytes().to_vec()))
+        let (pk, sk) = keygen_ml_dsa_65_from_seed(seed);
+        let pk_vec = pk.to_bytes().to_vec();
+        let mut sk_bytes = sk.to_bytes();
+        let sk_vec = sk_bytes.to_vec();
+        sk_bytes.zeroize();
+        Ok((pk_vec, sk_vec))
     }
 
     pub fn ml_dsa_65_sign(sk: &[u8], message: &[u8]) -> Result<Vec<u8>, IdentityError> {
-        let sk_arr: [u8; 4032] = sk
-            .try_into()
-            .map_err(|_| IdentityError::Pqc("invalid sk length: expected 4032".into()))?;
-        let signing_key = ml_dsa_65::PrivateKey::try_from_bytes(sk_arr)
-            .map_err(|e| IdentityError::Pqc(format!("invalid sk: {}", e)))?;
+        let signing_key = MlDsa65PrivateKey::from_bytes(sk)
+            .map_err(|e| IdentityError::Pqc(format!("invalid sk: {e}")))?;
         let sig = signing_key
-            .try_sign_with_seed(&[0u8; 32], message, &[])
-            .map_err(|e| IdentityError::Pqc(format!("sign failed: {}", e)))?;
+            .sign_deterministic(message, &[])
+            .map_err(|e| IdentityError::Pqc(format!("sign failed: {e}")))?;
         Ok(sig.to_vec())
     }
 
@@ -82,15 +85,10 @@ pub mod pqc {
         message: &[u8],
         signature: &[u8],
     ) -> Result<bool, IdentityError> {
-        let pk_arr: [u8; 1952] = pk
-            .try_into()
-            .map_err(|_| IdentityError::Pqc("invalid pk length: expected 1952".into()))?;
-        let sig_arr: [u8; 3309] = signature
-            .try_into()
-            .map_err(|_| IdentityError::Pqc("invalid sig length: expected 3309".into()))?;
-        let Ok(vk) = ml_dsa_65::PublicKey::try_from_bytes(pk_arr) else {
-            return Ok(false);
-        };
-        Ok(vk.verify(message, &sig_arr, &[]))
+        match verify_ml_dsa_65(pk, message, signature, &[]) {
+            Ok(()) => Ok(true),
+            Err(PqcError::InvalidSignature | PqcError::InvalidPublicKey) => Ok(false),
+            Err(e) => Err(IdentityError::Pqc(format!("{e}"))),
+        }
     }
 }
