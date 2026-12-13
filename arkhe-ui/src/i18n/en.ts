@@ -153,12 +153,13 @@ export const EN: MessageCatalog = {
       trustRootUi: {
         sectionLabel: 'Trust root profiles',
         validKeysCount: (count: number) =>
-          count === 1 ? '1 Ed25519 key verified' : `${count} Ed25519 keys verified`,
-        emptyError: 'Trust root is empty. Provide at least one Ed25519 public key.',
+          count === 1 ? '1 key verified' : `${count} keys verified`,
+        emptyError:
+          'Trust root is empty. Provide at least one ML-DSA-65 (.ovb) or Ed25519 (legacy JSON) public key.',
         invalidError: (detail: string | null) =>
           detail
-            ? `Invalid trust root (${detail}). Provide a JSON array of 32-byte hex Ed25519 public keys.`
-            : 'Invalid trust root. Provide a JSON array of 32-byte hex Ed25519 public keys.',
+            ? `Invalid trust root (${detail}). Provide a JSON array of hex ML-DSA-65 or Ed25519 public keys.`
+            : 'Invalid trust root. Provide a JSON array of hex ML-DSA-65 or Ed25519 public keys.',
         saveProfileButton: 'Save profile',
         renameButton: 'Rename',
         deleteButton: 'Delete',
@@ -973,8 +974,7 @@ export const EN: MessageCatalog = {
     },
     summaryBar: {
       label: 'Active trust root:',
-      validKeys: (keyCount: number) =>
-        keyCount === 1 ? '1 valid Ed25519 key' : `${keyCount} valid Ed25519 keys`,
+      validKeys: (keyCount: number) => (keyCount === 1 ? '1 valid key' : `${keyCount} valid keys`),
       invalidProfile: 'Invalid trust root JSON',
       validating: 'Validating keys…',
       manageButton: 'Manage profiles',
@@ -983,8 +983,7 @@ export const EN: MessageCatalog = {
       title: 'Trust Root Profiles',
       subtitle: 'Stored locally in your browser with zero network calls.',
       closeAriaLabel: 'Close trust root profiles drawer',
-      ovbScopeNote:
-        'Offline .ovb bundles verify against embedded bundle roots. The active profile below applies to legacy JSON attestation verification.',
+      ovbScopeNote: 'Applies to .ovb bundle signers and legacy JSON attestations.',
       importButton: 'Import .json',
       importInputAriaLabel: 'Import trust root JSON file',
       newProfileButton: 'New profile',
@@ -996,7 +995,7 @@ export const EN: MessageCatalog = {
         'No custom profiles saved yet. Import a .json file or create a new profile.',
       keyCount: (count: number) => (count === 1 ? '1 key' : `${count} keys`),
       activeWithKeys: (keyCount: number) =>
-        keyCount === 1 ? 'Active · 1 valid Ed25519 key' : `Active · ${keyCount} valid Ed25519 keys`,
+        keyCount === 1 ? 'Active · 1 valid key' : `Active · ${keyCount} valid keys`,
       activeInvalid: 'Active · Invalid JSON',
       activeValidating: 'Active · Validating…',
       useProfileButton: 'Use profile',
@@ -1004,7 +1003,7 @@ export const EN: MessageCatalog = {
       renameButton: 'Rename',
       exportButton: 'Export .json',
       deleteButton: 'Delete',
-      fingerprintsLabel: 'Ed25519 key fingerprints',
+      fingerprintsLabel: 'Authorized key fingerprints (ML-DSA-65 / Ed25519)',
       noFingerprints: 'No keys in this trust root.',
       editor: {
         createTitle: 'New custom profile',
@@ -1014,12 +1013,12 @@ export const EN: MessageCatalog = {
         namePlaceholder: 'e.g. Audit Team Keys',
         descriptionLabel: 'Description (optional)',
         descriptionPlaceholder: 'Short note about these witness keys',
-        jsonLabel: 'Trust root JSON (Ed25519 hex public keys)',
-        jsonPlaceholder: '["<64-char hex Ed25519 public key>"]',
+        jsonLabel: 'Trust root JSON (ML-DSA-65 or Ed25519 hex public keys)',
+        jsonPlaceholder: '["<hex ML-DSA-65 or Ed25519 public key>"]',
         validationPending: 'Validating with local WASM verifier…',
         validationUnavailable: 'Local WASM verifier is not ready yet.',
         validationValid: (keyCount: number) =>
-          keyCount === 1 ? 'Valid · 1 Ed25519 key' : `Valid · ${keyCount} Ed25519 keys`,
+          keyCount === 1 ? 'Valid · 1 key' : `Valid · ${keyCount} keys`,
         validationInvalidPrefix: 'Validation error:',
         nameRequiredError: 'Enter a profile name before saving.',
         saveButton: 'Save changes',
