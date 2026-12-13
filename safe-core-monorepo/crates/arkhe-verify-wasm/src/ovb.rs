@@ -9,6 +9,7 @@
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read, Write};
 
+use arkhe_l10n::{t_for, Locale};
 use serde::{Deserialize, Serialize};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
@@ -17,7 +18,7 @@ use crate::cbor::{decode_canonical, encode_canonical, CborValue, MAX_CBOR_PAYLOA
 use crate::encoding::{decode_fixed_hex, encode_hex, TrustRoot, ML_DSA_65_PK_LEN};
 use crate::error::VerifyError;
 use crate::hash::{blake3_bytes, blake3_domain, blake3_hex, ct_eq_digest, BLAKE3_LEN};
-use crate::mmr::{bag_mmr_peaks, compute_mmr_peaks, compute_mmr_root};
+use crate::mmr::{compute_mmr_peaks, compute_mmr_root};
 use crate::pqc::{
     deterministic_mldsa65_keypair, deterministic_mldsa65_sign, mldsa65_public_key_bytes,
     parse_mldsa65_private_key, parse_mldsa65_private_key_bytes_or_hex, parse_mldsa65_public_key,
@@ -188,6 +189,9 @@ pub struct OvbVerificationReport {
     /// Structured parameters for the first fatal failure, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub params: Option<BTreeMap<String, String>>,
+    /// BCP-47 locale used to localize check labels and diagnostic messages.
+    #[serde(default)]
+    pub locale: String,
 }
 
 fn derive_verdict_kind(ok: bool, phases: &[OvbPhaseReport]) -> OvbVerdictKind {
@@ -781,6 +785,69 @@ pub struct OvbBundleSpec {
 #[must_use]
 pub fn verify_ovb_bundle_inner(bundle_bytes: &[u8]) -> OvbVerificationReport {
     verify_ovb_bundle_with_trust_root_inner(bundle_bytes, None)
+}
+
+/// Runs the complete 10-phase offline verification pipeline over raw `.ovb` ZIP
+/// bytes with an explicit [`Locale`] for localized check labels while always
+/// preserving structured diagnostic `code` and `params`.
+///
+/// Never panics on untrusted or malformed input.
+#[must_use]
+pub fn verify_ovb_bundle_with_locale_inner(
+    bundle_bytes: &[u8],
+    trust_root: Option<&TrustRoot>,
+    locale: Locale,
+) -> OvbVerificationReport {
+    let mut report = verify_ovb_bundle_with_trust_root_inner(bundle_bytes, trust_root);
+    report.locale = locale.as_str().to_string();
+    if locale != Locale::EnUs {
+        for phase in &mut report.phases {
+            for check in &mut phase.checks {
+                if let Some(key) = static_check_l10n_key(&check.id) {
+                    check.label = t_for(locale, key).to_string();
+                }
+            }
+        }
+    }
+    report
+}
+
+fn static_check_l10n_key(check_id: &str) -> Option<&'static str> {
+    match check_id {
+        "1.1" => Some("ovb.check.1_1.label"),
+        "1.2" => Some("ovb.check.1_2.label"),
+        "1.3" => Some("ovb.check.1_3.label"),
+        "2.1" => Some("ovb.check.2_1.label"),
+        "2.2" => Some("ovb.check.2_2.label"),
+        "2.3" => Some("ovb.check.2_3.label"),
+        "2.4" => Some("ovb.check.2_4.label"),
+        "3.1" => Some("ovb.check.3_1.label"),
+        "3.2" => Some("ovb.check.3_2.label"),
+        "3.3" => Some("ovb.check.3_3.label"),
+        "3.4" => Some("ovb.check.3_4.label"),
+        "3.5" => Some("ovb.check.3_5.label"),
+        "3.6" => Some("ovb.check.3_6.label"),
+        "4.1" => Some("ovb.check.4_1.label"),
+        "4.2" => Some("ovb.check.4_2.label"),
+        "5.1" => Some("ovb.check.5_1.label"),
+        "5.2" => Some("ovb.check.5_2.label"),
+        "5.3" => Some("ovb.check.5_3.label"),
+        "5.4" => Some("ovb.check.5_4.label"),
+        "6.1" => Some("ovb.check.6_1.label"),
+        "6.2" => Some("ovb.check.6_2.label"),
+        "6.3" => Some("ovb.check.6_3.label"),
+        "7.1" => Some("ovb.check.7_1.label"),
+        "7.2" => Some("ovb.check.7_2.label"),
+        "7.3" => Some("ovb.check.7_3.label"),
+        "7.4" => Some("ovb.check.7_4.label"),
+        "9.1" => Some("ovb.check.9_1.label"),
+        "9.2" => Some("ovb.check.9_2.label"),
+        "9.3" => Some("ovb.check.9_3.label"),
+        "9.4" => Some("ovb.check.9_4.label"),
+        "10.1" => Some("ovb.check.10_1.label"),
+        "10.2" => Some("ovb.check.10_2.label"),
+        _ => None,
+    }
 }
 
 /// Runs the complete 10-phase offline verification pipeline over raw `.ovb` ZIP
@@ -1817,7 +1884,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     );
 
     let computed_peaks = compute_mmr_peaks(&leaf_digests);
-    let computed_root = bag_mmr_peaks(&computed_peaks);
+    let computed_root = arkhe_mmr::bag_peaks(leaf_digests.len() as u64, &computed_peaks);
     metadata.computed_mmr_root = Some(encode_hex(&computed_root));
     p9.push_result(
         "9.2",
@@ -1947,6 +2014,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
         error,
         code,
         params,
+        locale: Locale::EnUs.as_str().to_string(),
     }
 }
 
@@ -2311,7 +2379,7 @@ where
     }
 
     let mmr_peaks = compute_mmr_peaks(&leaf_digests);
-    let mmr_root = bag_mmr_peaks(&mmr_peaks);
+    let mmr_root = arkhe_mmr::bag_peaks(leaf_digests.len() as u64, &mmr_peaks);
 
     let bundle_id = compute_bundle_id(
         OVB_FORMAT_VERSION,

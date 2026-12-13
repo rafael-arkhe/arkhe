@@ -2228,7 +2228,6 @@ fn run_verify_ovb_batch(
 
 fn run_inspect_ovb(
     bundle: &Path,
-    json: bool,
     trust_root_path: Option<&Path>,
     allow_untrusted_signer: bool,
     output: Option<&Path>,

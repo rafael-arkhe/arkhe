@@ -9,7 +9,7 @@ type OvbPhaseKey = keyof MessageCatalog['app']['ovb']['phases'];
 export interface ResolvedOvbPhaseLabel {
   /** Texto plano do rótulo (para `aria-label` e atributos textuais). */
   text: string;
-  /** Indica se recorreu ao rótulo bruto canónico em inglês emitido pelo WASM. */
+  /** Indica se recorreu ao rótulo canônico em inglês emitido pelo WASM. */
   isFallback: boolean;
   /** Nó React pronto para renderização (envolve fallback em `<LangText lang="en">`). */
   node: ReactNode;
@@ -19,8 +19,8 @@ export interface ResolvedOvbPhaseLabel {
  * Resolve o título localizado de uma fase OVB a partir do catálogo ativo
  * (`catalog.app.ovb.phases` e `phaseAfirReceipts`).
  *
- * Quando `phase.key` não está mapeado no catálogo e recorre ao rótulo bruto
- * canónico em inglês emitido pelo WASM (`safe-core-monorepo/crates/arkhe-verify-wasm/src/ovb.rs`),
+ * Quando `phase.key` não está mapeado no catálogo e recorre ao rótulo canônico
+ * em inglês emitido pelo WASM (`safe-core-monorepo/crates/arkhe-verify-wasm/src/ovb.rs`),
  * envolve o texto em `<LangText lang="en">` conforme WCAG 2.2 SC 3.1.2 (H58).
  */
 export function resolveOvbPhaseLabel(

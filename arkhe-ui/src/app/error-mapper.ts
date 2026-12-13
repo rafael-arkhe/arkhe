@@ -26,6 +26,9 @@ export type OvbErrorCategory =
   | 'ovb-invalid-archive'
   | 'ovb-read-failed'
   | 'ovb-tamper-failed'
+  | 'ovb-worker-crash'
+  | 'ovb-worker-timeout'
+  | 'ovb-cancelled'
   | 'ovb-unknown';
 
 export type GgufErrorCategory =
@@ -198,12 +201,84 @@ export function mapVerificationError(
   };
 }
 
+function getWorkerErrorCode(error: unknown): string | null {
+  if (typeof error === 'object' && error !== null && 'code' in error) {
+    const code = (error as { code?: unknown }).code;
+    return typeof code === 'string' ? code : null;
+  }
+  return null;
+}
+
 export function mapOvbError(
   error: unknown,
   catalog: MessageCatalog = PT_BR,
 ): MappedError<OvbErrorCategory> {
   const rawDetail = normalizeRawError(error, catalog);
   const lower = rawDetail.toLowerCase();
+  const workerCode = getWorkerErrorCode(error);
+
+  if (
+    workerCode === 'worker-aborted' ||
+    (error instanceof Error && error.name === 'AbortError') ||
+    lower.includes('[err_worker_aborted]') ||
+    lower.includes('aborterror') ||
+    lower.includes('cancelada') ||
+    lower.includes('cancelled') ||
+    lower.includes('canceled') ||
+    lower.includes('aborted')
+  ) {
+    return {
+      category: 'ovb-cancelled',
+      summary: catalog.errors.ovb.cancelled.summary,
+      hint: catalog.errors.ovb.cancelled.hint,
+      rawDetail,
+    };
+  }
+
+  if (
+    workerCode === 'worker-timeout' ||
+    lower.includes('[err_worker_timeout]') ||
+    lower.includes('timed out') ||
+    lower.includes('timeout') ||
+    lower.includes('time limit') ||
+    lower.includes('tempo limite') ||
+    lower.includes('tempo esgotado')
+  ) {
+    return {
+      category: 'ovb-worker-timeout',
+      summary: catalog.errors.ovb.workerTimeout.summary,
+      hint: catalog.errors.ovb.workerTimeout.hint,
+      rawDetail,
+    };
+  }
+
+  if (
+    workerCode === 'worker-crash' ||
+    workerCode === 'worker-circuit-open' ||
+    workerCode === 'worker-disposed' ||
+    lower.includes('[err_worker_crash]') ||
+    lower.includes('web worker') ||
+    lower.includes('worker') ||
+    lower.includes('wasm') ||
+    lower.includes('webassembly') ||
+    lower.includes('sigsegv') ||
+    lower.includes('crashed') ||
+    lower.includes('unreachable') ||
+    lower.includes('out of memory') ||
+    lower.includes('messageerror') ||
+    lower.includes('desserializar') ||
+    lower.includes('disjuntor') ||
+    lower.includes('circuit') ||
+    lower.includes('falhas repetidas') ||
+    lower.includes('foi encerrado')
+  ) {
+    return {
+      category: 'ovb-worker-crash',
+      summary: catalog.errors.ovb.workerCrash.summary,
+      hint: catalog.errors.ovb.workerCrash.hint,
+      rawDetail,
+    };
+  }
 
   if (
     lower.includes('empty file') ||
