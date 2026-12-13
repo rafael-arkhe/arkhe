@@ -20,9 +20,9 @@ use rand::rngs::OsRng;
 /// assinaturas PQC híbridas, importado de `arkhe-verify-primitives`.
 pub const DEFAULT_HYBRID_CONTEXT: Fips204Context = Fips204Context::HybridPqcV1;
 
-/// Bytes brutos do contexto padrão (`b"arkhe-hybrid-pqc-v1"`) usados por
-/// [`HybridSigningKey::sign`] e [`HybridVerifyingKey::verify`].
-pub const ML_DSA_CONTEXT: &[u8] = FIPS204_CTX_HYBRID_PQC_V1;
+/// Bytes do contexto canônico FIPS 204 para assinaturas PQC híbridas.
+#[cfg_attr(not(test), allow(dead_code))]
+const ML_DSA_CONTEXT: &[u8] = FIPS204_CTX_HYBRID_PQC_V1;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PqcSignatureError {
@@ -285,14 +285,17 @@ mod tests {
             .verifying_key
             .verify_with_context(msg, &sig, Fips204Context::HybridPqcV1)
             .is_ok());
-        // Must not verify under any other context, and empty context is unregistered.
-        assert!(Fips204Context::from_bytes(b"").is_none());
+        // Must not verify under any other registered context.
         assert!(kp
             .verifying_key
             .verify_with_context(msg, &sig, Fips204Context::EvidentialV3)
             .is_err());
+        assert!(kp
+            .verifying_key
+            .verify_with_context(msg, &sig, Fips204Context::AfirV2)
+            .is_err());
 
-        // Signature created under a different context must be rejected by default strict verify().
+        // Signature produced under another context must be rejected by default strict verify().
         let other_ctx_sig = kp
             .signing_key
             .sign_with_context(msg, Fips204Context::EvidentialV3)

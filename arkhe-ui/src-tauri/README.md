@@ -22,9 +22,14 @@ A partir de `arkhe-ui/` (é onde vive o `package.json`; o `tauri` CLI corre o
 `beforeDevCommand`/`beforeBuildCommand` nesse directório):
 
 ```text
-npm run tauri:dev     # janela com HMR do Vite
-npm run tauri build   # os instaladores
+npm run tauri:dev           # janela com HMR do Vite
+npm run tauri:build         # instaladores da plataforma atual
+npm run tauri:build:windows # instaladores Windows (.msi via WiX e .exe via NSIS)
+npm run tauri:android:init  # inicializa o projeto Gradle Android
+npm run tauri:android:build # compila o pacote Android (.apk)
 ```
+
+Para o guia completo de empacotamento, assinatura opcional e verificação de checksums (`SHA256SUMS` / `SHA256SUMS.json`) para Android e Windows, consulte [`PACKAGING.md`](PACKAGING.md).
 
 O `frontendDist` é `../dist-app` — **o mesmo build da Fase 4**, embutido no
 binário em vez de servido. Não há um segundo pipeline de frontend.
