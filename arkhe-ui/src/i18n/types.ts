@@ -403,6 +403,7 @@ export interface MessageCatalog {
       readonly subtitle: string;
       readonly wasmReady: string;
       readonly wasmLoading: string;
+      readonly wasmRecovering: string;
       readonly wasmFailed: string;
       readonly pqcBadge: string;
       readonly switchToLegacy: string;
@@ -420,9 +421,26 @@ export interface MessageCatalog {
       readonly receiptsUnit: string;
       readonly reverifyButton: string;
       readonly loadAnotherButton: string;
+      readonly cancelButton: string;
+      readonly dismissErrorAriaLabel: string;
+      readonly recoveryModal: {
+        readonly closeAriaLabel: string;
+        readonly timeoutLimitTag: (bundleName: string, timeoutSeconds: number) => string;
+        readonly crashTag: (bundleName: string) => string;
+        readonly dismissButton: string;
+        readonly loadAnotherButton: string;
+        readonly retryButton: string;
+      };
       readonly resultsTitle: string;
+      readonly reportLocaleLabel: (locale: string) => string;
       readonly verifyingLabel: string;
+      readonly retryButton: string;
+      readonly restartVerifierButton: string;
+      readonly dismissErrorButton: string;
       readonly verificationFailedBadge: string;
+      readonly verificationInterruptedBadge: string;
+      readonly verificationInterruptedTitle: string;
+      readonly verificationInterruptedDescription: string;
       readonly checklistUnavailableTitle: string;
       readonly checklistUnavailableDescription: string;
       readonly verdictPassed: (
@@ -520,11 +538,11 @@ export interface MessageCatalog {
       readonly metadataFormatVersion: string;
       readonly metadataReceiptCount: string;
       readonly metadataArchiveBytes: string;
-      readonly metadataUnavailable: string;
       readonly metadataMmrMatchLabel: string;
       readonly metadataMmrMatched: string;
       readonly metadataMmrMismatch: string;
       readonly metadataMmrUnavailable: string;
+      readonly metadataUnavailable: string;
       readonly metadataReceipts: string;
       readonly metadataReceiptsVerified: (count: number) => string;
       readonly openTamperLabLink: string;
@@ -556,6 +574,7 @@ export interface MessageCatalog {
       readonly tabMetadata: string;
       readonly tabRawJson: string;
       readonly exportCsvButton: string;
+      readonly exportSarifButton: string;
       readonly printSummaryButton: string;
       readonly copyButton: string;
       readonly copiedLabel: string;
@@ -808,6 +827,9 @@ export interface MessageCatalog {
       readonly invalidArchive: ErrorMessageEntry;
       readonly readFailed: ErrorMessageEntry;
       readonly tamperFailed: ErrorMessageEntry;
+      readonly workerCrash: ErrorMessageEntry;
+      readonly workerTimeout: ErrorMessageEntry;
+      readonly cancelled: ErrorMessageEntry;
       readonly unknown: ErrorMessageEntry;
     };
     readonly gguf: {

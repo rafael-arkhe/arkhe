@@ -9,11 +9,13 @@ export { TechnicalDetails, type TechnicalDetailsProps } from '@arkhe/ui';
 export type WasmState =
   | { kind: 'loading' }
   | { kind: 'ready'; api: VerifyApi }
-  | { kind: 'failed'; error: MappedError };
+  | { kind: 'recovering'; api: VerifyApi; attempt: number; maxAttempts: number; reason: string }
+  | { kind: 'failed'; error: MappedError; api?: VerifyApi };
 
 export function useWasmVerifier(): {
   wasm: WasmState;
   onRetryWasm: () => void;
+  onRestartVerifier: () => void;
 } {
   const { catalog } = useLocale();
   const catalogRef = useRef(catalog);
@@ -21,39 +23,82 @@ export function useWasmVerifier(): {
 
   const [wasm, setWasm] = useState<WasmState>({ kind: 'loading' });
   const [wasmAttempt, setWasmAttempt] = useState(0);
+  const activeApiRef = useRef<VerifyApi | null>(null);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: wasmAttempt intentionally retriggers worker initialization
   useEffect(() => {
     let cancelled = false;
     let activeApi: VerifyApi | null = null;
-    loadVerify().then(
+    let unsubscribeLifecycle: (() => void) | null = null;
+    loadVerify({ mode: 'ephemeral' }).then(
       (api) => {
         if (cancelled) {
           api.dispose?.();
           return;
         }
         activeApi = api;
+        activeApiRef.current = api;
         setWasm({ kind: 'ready', api });
+
+        unsubscribeLifecycle =
+          api.onLifecycleChange?.((event) => {
+            if (cancelled) return;
+            if (event.kind === 'ready') {
+              setWasm({ kind: 'ready', api });
+              return;
+            }
+            if (event.kind === 'recovering') {
+              setWasm({
+                kind: 'recovering',
+                api,
+                attempt: event.attempt,
+                maxAttempts: event.maxAttempts,
+                reason: event.reason,
+              });
+              return;
+            }
+            setWasm({
+              kind: 'failed',
+              api,
+              error: mapWasmLoadError(new Error(event.reason), catalogRef.current),
+            });
+          }) ?? null;
       },
       (error: unknown) => {
         if (!cancelled) {
+          activeApiRef.current = null;
           setWasm({ kind: 'failed', error: mapWasmLoadError(error, catalogRef.current) });
         }
       },
     );
     return () => {
       cancelled = true;
+      unsubscribeLifecycle?.();
+      if (activeApiRef.current === activeApi) {
+        activeApiRef.current = null;
+      }
       activeApi?.dispose?.();
     };
   }, [wasmAttempt]);
 
   const onRetryWasm = useCallback(() => {
     if (wasm.kind === 'loading') return;
+    const currentApi = activeApiRef.current;
+    if (currentApi && typeof currentApi.restart === 'function') {
+      void currentApi.restart().catch((error: unknown) => {
+        setWasm({
+          kind: 'failed',
+          api: currentApi,
+          error: mapWasmLoadError(error, catalogRef.current),
+        });
+      });
+      return;
+    }
     setWasm({ kind: 'loading' });
     setWasmAttempt((n) => n + 1);
   }, [wasm.kind]);
 
-  return { wasm, onRetryWasm };
+  return { wasm, onRetryWasm, onRestartVerifier: onRetryWasm };
 }
 
 export function Spinner() {

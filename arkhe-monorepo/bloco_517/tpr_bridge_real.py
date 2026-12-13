@@ -19,7 +19,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from typing import Dict, Optional
 
 import numpy as np
 
@@ -32,10 +31,10 @@ class TPRBridgeReal:
 
     def __init__(
         self,
-        api_url: Optional[str] = None,
-        api_key: Optional[str] = None,
+        api_url: str | None = None,
+        api_key: str | None = None,
         model_id: str = "ibm/granite-3-8b-instruct",
-        w_path: Optional[str] = None,
+        w_path: str | None = None,
     ) -> None:
         self.api_url = api_url or os.getenv("WATSONX_API_URL")
         self.api_key = api_key or os.getenv("WATSONX_API_KEY")
@@ -44,7 +43,7 @@ class TPRBridgeReal:
         self.W = self._load_W_matrix(w_path)
 
     # ------------------------------------------------------------------ S2
-    def _load_W_matrix(self, w_path: Optional[str]) -> np.ndarray:
+    def _load_W_matrix(self, w_path: str | None) -> np.ndarray:
         """Carrega W de arquivo; senao constroi fallback ortonormal fixo."""
         candidates = [w_path, os.getenv("WX_MATRIX_PATH"), "models/discover_W_matrix.npy"]
         for path in candidates:
@@ -65,7 +64,7 @@ class TPRBridgeReal:
         return W.T.astype(np.float32)
 
     # ------------------------------------------------------------- watsonx
-    def get_hidden_state(self, text: str) -> Optional[np.ndarray]:
+    def get_hidden_state(self, text: str) -> np.ndarray | None:
         """Hidden state do token final via API watsonx (rede, opcional)."""
         import requests  # importação tardia: nao exigida no selftest
 
@@ -99,7 +98,7 @@ class TPRBridgeReal:
         return v
 
     # ---------------------------------------------------------------- S1
-    def project(self, hidden: np.ndarray) -> Dict[str, float]:
+    def project(self, hidden: np.ndarray) -> dict[str, float]:
         """Projeta h via W_transform e deriva o pacote de coerencia."""
         h = np.asarray(hidden, dtype=np.float32)
         if h.shape[0] != self.W.shape[1]:
@@ -117,7 +116,9 @@ class TPRBridgeReal:
             "phi_sync": phi_sync,
         }
 
-    def extract_coherence_from_tpr(self, text: str, hidden: Optional[np.ndarray] = None) -> Dict[str, float]:
+    def extract_coherence_from_tpr(
+        self, text: str, hidden: np.ndarray | None = None
+    ) -> dict[str, float]:
         """Extrai coerencia do texto; usa hidden fornecido ou sintético."""
         if hidden is None:
             hidden = self.get_hidden_state(text)

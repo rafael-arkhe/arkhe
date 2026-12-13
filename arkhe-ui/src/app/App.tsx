@@ -18,7 +18,7 @@ function AppShell() {
   const { activeProfile } = useTrustRoots();
   const { announce } = useLiveAnnouncer();
   const [mode, setMode] = useState<VerifierMode>('ovb');
-  const { wasm, onRetryWasm } = useWasmVerifier();
+  const { wasm, onRetryWasm, onRestartVerifier } = useWasmVerifier();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [validations, setValidations] = useState<Record<string, TrustRootValidation>>({});
   const topbarTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -80,8 +80,9 @@ function AppShell() {
             <button
               ref={topbarTriggerRef}
               type="button"
-              className="ovb-pill ovb-pill--brand"
+              className="ovb-pill ovb-pill--brand ovb-topbar-trigger"
               data-testid="trust-root-topbar-trigger"
+              aria-label={catalog.trustRoots.topbar.pillAriaLabel(activeProfile.name)}
               aria-haspopup="dialog"
               aria-expanded={drawerOpen}
               onClick={() => setDrawerOpen(true)}
@@ -128,7 +129,9 @@ function AppShell() {
                 ? catalog.app.ovb.wasmReady
                 : wasm.kind === 'failed'
                   ? catalog.app.ovb.wasmFailed
-                  : catalog.app.ovb.wasmLoading}
+                  : wasm.kind === 'recovering'
+                    ? catalog.app.ovb.wasmRecovering
+                    : catalog.app.ovb.wasmLoading}
             </span>
             <span className="ovb-pill ovb-pill--brand">{catalog.app.ovb.pqcBadge}</span>
           </div>
@@ -170,6 +173,8 @@ function AppShell() {
         <OvbVerifierPanel
           wasm={wasm}
           trustRootJson={activeProfile.trustRootJson}
+          onOpenTrustRoots={() => setDrawerOpen(true)}
+          onRestartVerifier={onRestartVerifier}
           onAnnounceResult={announce}
         />
       ) : (

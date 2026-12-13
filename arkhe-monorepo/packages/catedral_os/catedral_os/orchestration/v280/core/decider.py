@@ -24,7 +24,6 @@ O retorno e um novo `SystemState` com `validation`, `ipfs_cid`,
 from __future__ import annotations
 
 import logging
-from typing import Dict, Optional, Tuple
 
 import numpy as np
 
@@ -45,8 +44,7 @@ ACTION_DIM = 5  # 0=stay, 1=up, 2=down, 3=left, 4=right
 class AttentionHead:
     """Atencao simples sobre o gride (posicoes sinusoidais como keys)."""
 
-    def __init__(self, size: int, context_dim: int = CONTEXT_DIM,
-                 seed: Optional[int] = None):
+    def __init__(self, size: int, context_dim: int = CONTEXT_DIM, seed: int | None = None):
         self.size = size
         self.context_dim = context_dim
         rng = np.random.default_rng(seed)
@@ -59,8 +57,7 @@ class AttentionHead:
         )  # (size, context_dim)
         self.q_proj = rng.standard_normal((context_dim, GRID_FLAT + SCALAR_DIM)) * 0.05
 
-    def forward(self, grid_flat: np.ndarray,
-                scalars: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    def forward(self, grid_flat: np.ndarray, scalars: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Retorna (contexto, pesos de atencao)."""
         x = np.concatenate([grid_flat, scalars])
         q = self.q_proj @ x  # (context_dim,)
@@ -76,11 +73,15 @@ class AttentionHead:
 class Decider:
     """Decisor Double DQN + Atencao sobre o tunel de coerencia."""
 
-    def __init__(self, tunnel: Optional[CoherenceTunnel] = None,
-                 ledger: Optional[IPFSLedger] = None,
-                 validator: Optional[MiniLeanValidator] = None,
-                 phi_star: float = 0.85, seed: Optional[int] = None,
-                 episode: int = 0):
+    def __init__(
+        self,
+        tunnel: CoherenceTunnel | None = None,
+        ledger: IPFSLedger | None = None,
+        validator: MiniLeanValidator | None = None,
+        phi_star: float = 0.85,
+        seed: int | None = None,
+        episode: int = 0,
+    ):
         self.tunnel = tunnel or CoherenceTunnel(seed=seed, peak=phi_star)
         self.tunnel.reset()
         self.ledger = ledger or IPFSLedger(use_ipfs=False)

@@ -366,9 +366,9 @@ export const PT_BR: MessageCatalog = {
       confirmInstallNotice: (version: string) =>
         `A versão ${version} será baixada e instalada para substituir a versão em execução.`,
       downloadingLabel: 'Baixando atualização…',
-      startingDownloadLabel: 'Iniciando transferência…',
+      startingDownloadLabel: 'Iniciando download…',
       finalizingInstallLabel: 'Concluindo instalação…',
-      progressAriaLabel: 'Progresso da transferência da atualização',
+      progressAriaLabel: 'Progresso do download da atualização',
       installedBadge: 'Instalada',
       installedRestartNotice: (version: string) =>
         `Atualização para a versão ${version} instalada. Reinicie o aplicativo manualmente para executar a nova versão.`,
@@ -422,6 +422,7 @@ export const PT_BR: MessageCatalog = {
       subtitle: 'Verificação criptográfica local no seu dispositivo sem chamadas a servidores.',
       wasmReady: 'Verificador local: pronto',
       wasmLoading: 'Verificador local: carregando',
+      wasmRecovering: 'Verificador local: reiniciando…',
       wasmFailed: 'Verificador local: indisponível',
       pqcBadge: 'ML-DSA-65 + MMR',
       switchToLegacy: 'Atestação JSON legada',
@@ -441,9 +442,28 @@ export const PT_BR: MessageCatalog = {
       receiptsUnit: 'recibos',
       reverifyButton: 'Reverificar pacote',
       loadAnotherButton: 'Carregar outro .ovb',
+      cancelButton: 'Cancelar',
+      dismissErrorAriaLabel: 'Fechar alerta',
+      recoveryModal: {
+        closeAriaLabel: 'Fechar modal de recuperação',
+        timeoutLimitTag: (bundleName: string, timeoutSeconds: number) =>
+          `${bundleName} · limite de ${timeoutSeconds}s`,
+        crashTag: (bundleName: string) => `${bundleName} · worker isolado`,
+        dismissButton: 'Dispensar',
+        loadAnotherButton: 'Carregar outro .ovb',
+        retryButton: 'Tentar verificação novamente',
+      },
       resultsTitle: 'Resultado da Verificação',
+      reportLocaleLabel: (locale: string) => `Idioma do relatório: ${locale}`,
       verifyingLabel: 'Verificando pacote localmente…',
+      retryButton: 'Tentar novamente',
+      restartVerifierButton: 'Reiniciar verificador',
+      dismissErrorButton: 'Dispensar',
       verificationFailedBadge: 'Verificação falhou',
+      verificationInterruptedBadge: 'Verificação interrompida',
+      verificationInterruptedTitle: 'A verificação não foi concluída',
+      verificationInterruptedDescription:
+        'Tente verificar novamente acima para executar todas as 10 fases criptográficas, incluindo verificações de assinatura ML-DSA-65 e provas de inclusão MMR.',
       checklistUnavailableTitle: 'Lista de verificação indisponível para este pacote',
       checklistUnavailableDescription:
         'Corrija o erro do pacote acima ou carregue outro arquivo .ovb para executar todas as 10 fases de verificação.',
@@ -560,11 +580,11 @@ export const PT_BR: MessageCatalog = {
       metadataFormatVersion: 'Versão do formato',
       metadataReceiptCount: 'Quantidade de recibos',
       metadataArchiveBytes: 'Tamanho do pacote',
-      metadataUnavailable: 'Indisponível',
       metadataMmrMatchLabel: 'Consistência da Raiz MMR',
-      metadataMmrMatched: 'Raiz MMR consistente',
+      metadataMmrMatched: 'Raiz MMR coincide',
       metadataMmrMismatch: 'Divergência na Raiz MMR',
       metadataMmrUnavailable: 'Raiz MMR indisponível',
+      metadataUnavailable: 'Indisponível',
       metadataReceipts: 'Recibos',
       metadataReceiptsVerified: (count: number) => `${count} verificados`,
       openTamperLabLink: 'Testar detecção no Laboratório de Adulteração →',
@@ -599,6 +619,7 @@ export const PT_BR: MessageCatalog = {
       tabMetadata: 'Metadados',
       tabRawJson: 'JSON Bruto',
       exportCsvButton: 'Exportar CSV',
+      exportSarifButton: 'Exportar SARIF',
       printSummaryButton: 'Imprimir resumo',
       copyButton: 'Copiar',
       copiedLabel: 'Copiado',
@@ -832,7 +853,7 @@ export const PT_BR: MessageCatalog = {
     },
     picker: {
       profileLabel: 'Perfil de raiz de confiança',
-      builtInBadge: 'Predefinido · Somente leitura',
+      builtInBadge: 'Padrão · Somente leitura',
       customBadge: 'Personalizado',
       importButton: 'Importar .json',
       exportButton: 'Exportar .json',
@@ -929,6 +950,18 @@ export const PT_BR: MessageCatalog = {
       tamperFailed: {
         summary: 'Não foi possível simular a adulteração neste pacote .ovb.',
         hint: 'Verifique se o pacote contém recibos AFiR válidos ou restaure o pacote de demonstração para testar a detecção de adulteração.',
+      },
+      workerCrash: {
+        summary: 'O worker isolado de verificação foi encerrado inesperadamente',
+        hint: 'O worker isolado falhou e foi encerrado automaticamente. Seu espaço de trabalho continua seguro e não foi afetado.',
+      },
+      workerTimeout: {
+        summary: 'A verificação excedeu o tempo limite no worker isolado',
+        hint: 'O worker isolado de verificação excedeu o limite de tempo e foi encerrado automaticamente. Seu espaço de trabalho continua seguro e não foi afetado.',
+      },
+      cancelled: {
+        summary: 'Verificação cancelada.',
+        hint: 'O worker isolado de verificação foi encerrado imediatamente. Você pode tentar novamente ou carregar outro pacote .ovb.',
       },
       unknown: {
         summary: 'Não foi possível verificar o pacote .ovb.',

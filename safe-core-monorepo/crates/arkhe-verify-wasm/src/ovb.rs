@@ -9,6 +9,7 @@
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read, Write};
 
+use arkhe_l10n::{t_fmt_for, t_for, Locale};
 use serde::{Deserialize, Serialize};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
@@ -164,6 +165,9 @@ pub struct OvbVerificationReport {
     pub receipts: Vec<OvbReceiptSummary>,
     /// First fatal error cause, if any.
     pub error: Option<String>,
+    /// BCP-47 locale used to localize check labels and diagnostic messages.
+    #[serde(default)]
+    pub locale: String,
 }
 
 fn derive_verdict_kind(ok: bool, phases: &[OvbPhaseReport]) -> OvbVerdictKind {
@@ -198,23 +202,22 @@ fn derive_verdict_kind(ok: bool, phases: &[OvbPhaseReport]) -> OvbVerdictKind {
     }
 }
 
-/// Canonical English phase title for a stable OVB phase key.
+/// Rótulo canônico em pt-BR para uma chave estável de fase OVB.
 ///
-/// Consumers with UI catalogs (such as `@arkhe/ui`) translate phases directly
-/// from [`OvbPhaseReport::key`]; this canonical English fallback keeps JSON
-/// exports and CLI consumers locale-neutral without hardcoded Portuguese titles.
+/// Mantém alinhamento com o catálogo `pt-BR` de `arkhe-ui`, a CLI (`verify-ovb`)
+/// e as exportações JSON; chaves desconhecidas retornam a própria chave.
 fn canonical_phase_label(key: &str) -> &str {
     match key {
-        "zip_parse" => "1. ZIP archive parsing",
-        "manifest_cbor" => "2. CBOR manifest",
-        "mldsa65_signature" => "3. ML-DSA-65 signature",
-        "bundle_id" => "4. Bundle ID (BLAKE3)",
-        "file_integrity" => "5. File integrity",
-        "wasm_digest" => "6. Pinned runtime digest",
-        "execution_policy" => "7. Execution policy",
-        "afir_receipts" => "8. AFiR Receipts",
-        "mmr_consistency" => "9. MMR consistency proof",
-        "final_verdict" => "10. Final verdict",
+        "zip_parse" => "1. Leitura do arquivo ZIP",
+        "manifest_cbor" => "2. Manifesto CBOR",
+        "mldsa65_signature" => "3. Assinatura ML-DSA-65",
+        "bundle_id" => "4. Identificador do pacote (BLAKE3)",
+        "file_integrity" => "5. Integridade de arquivos",
+        "wasm_digest" => "6. Resumo fixado do verificador",
+        "execution_policy" => "7. Política de execução",
+        "afir_receipts" => "8. Recibos AFiR",
+        "mmr_consistency" => "9. Prova de consistência MMR",
+        "final_verdict" => "10. Veredito final",
         _ => key,
     }
 }
@@ -358,91 +361,187 @@ struct ParsedManifest {
     receipt_count: u64,
 }
 
-fn parse_manifest_cbor(cbor: &CborValue) -> Result<ParsedManifest, String> {
+fn parse_manifest_cbor(cbor: &CborValue, locale: Locale) -> Result<ParsedManifest, String> {
     let version = cbor
         .map_get("version")
         .and_then(CborValue::as_u64)
-        .ok_or_else(|| "campo obrigatório 'version' ausente ou inválido".to_string())?;
+        .ok_or_else(|| t_for(locale, "ovb.manifest.missing_version").to_string())?;
     if version != OVB_FORMAT_VERSION {
-        return Err(format!(
-            "versão de manifesto não suportada: {version} (esperada {OVB_FORMAT_VERSION})"
+        let ver_s = version.to_string();
+        let exp_s = OVB_FORMAT_VERSION.to_string();
+        return Err(t_fmt_for(
+            locale,
+            "ovb.manifest.unsupported_version",
+            &[("version", &ver_s), ("expected", &exp_s)],
         ));
     }
     let bundle_id_hex = cbor
         .map_get("bundle_id")
         .and_then(CborValue::as_text)
-        .ok_or_else(|| "campo obrigatório 'bundle_id' ausente".to_string())?;
-    let bundle_id = decode_fixed_hex::<BLAKE3_LEN>(bundle_id_hex)
-        .map_err(|e| format!("bundle_id inválido: {e}"))?;
+        .ok_or_else(|| {
+            t_fmt_for(
+                locale,
+                "ovb.manifest.missing_field",
+                &[("field", "bundle_id")],
+            )
+        })?;
+    let bundle_id = decode_fixed_hex::<BLAKE3_LEN>(bundle_id_hex).map_err(|e| {
+        let detail = e.localized_message(locale);
+        t_fmt_for(
+            locale,
+            "ovb.manifest.invalid_field",
+            &[("field", "bundle_id"), ("detail", &detail)],
+        )
+    })?;
 
     let algorithm = cbor
         .map_get("algorithm")
         .and_then(CborValue::as_text)
-        .ok_or_else(|| "campo obrigatório 'algorithm' ausente".to_string())?
+        .ok_or_else(|| {
+            t_fmt_for(
+                locale,
+                "ovb.manifest.missing_field",
+                &[("field", "algorithm")],
+            )
+        })?
         .to_string();
 
     let signer_public_key = cbor
         .map_get("signer_public_key")
         .and_then(CborValue::as_bytes)
-        .ok_or_else(|| "campo obrigatório 'signer_public_key' ausente".to_string())?
+        .ok_or_else(|| {
+            t_fmt_for(
+                locale,
+                "ovb.manifest.missing_field",
+                &[("field", "signer_public_key")],
+            )
+        })?
         .to_vec();
 
     let files_map = cbor
         .map_get("files")
         .and_then(CborValue::as_map)
-        .ok_or_else(|| "campo obrigatório 'files' ausente".to_string())?;
+        .ok_or_else(|| t_fmt_for(locale, "ovb.manifest.missing_field", &[("field", "files")]))?;
     let mut files = BTreeMap::new();
     for (k, v) in files_map {
         let path = k
             .as_text()
-            .ok_or_else(|| "chave de ficheiro não textual em 'files'".to_string())?;
-        let digest_hex = v
-            .as_text()
-            .ok_or_else(|| format!("digest inválido para '{path}' em 'files'"))?;
-        let digest = decode_fixed_hex::<BLAKE3_LEN>(digest_hex)
-            .map_err(|e| format!("digest BLAKE3 inválido para '{path}': {e}"))?;
+            .ok_or_else(|| t_for(locale, "ovb.manifest.non_text_file_key").to_string())?;
+        let digest_hex = v.as_text().ok_or_else(|| {
+            t_fmt_for(
+                locale,
+                "ovb.manifest.invalid_file_digest_entry",
+                &[("path", path)],
+            )
+        })?;
+        let digest = decode_fixed_hex::<BLAKE3_LEN>(digest_hex).map_err(|e| {
+            t_fmt_for(
+                locale,
+                "ovb.manifest.invalid_file_blake3",
+                &[("path", path), ("detail", &e.localized_message(locale))],
+            )
+        })?;
         files.insert(path.to_string(), digest);
     }
 
     let wasm_digest_hex = cbor
         .map_get("wasm_digest")
         .and_then(CborValue::as_text)
-        .ok_or_else(|| "campo obrigatório 'wasm_digest' ausente".to_string())?;
-    let wasm_digest = decode_fixed_hex::<BLAKE3_LEN>(wasm_digest_hex)
-        .map_err(|e| format!("wasm_digest inválido: {e}"))?;
+        .ok_or_else(|| {
+            t_fmt_for(
+                locale,
+                "ovb.manifest.missing_field",
+                &[("field", "wasm_digest")],
+            )
+        })?;
+    let wasm_digest = decode_fixed_hex::<BLAKE3_LEN>(wasm_digest_hex).map_err(|e| {
+        let detail = e.localized_message(locale);
+        t_fmt_for(
+            locale,
+            "ovb.manifest.invalid_field",
+            &[("field", "wasm_digest"), ("detail", &detail)],
+        )
+    })?;
 
     let policy_digest_hex = cbor
         .map_get("policy_digest")
         .and_then(CborValue::as_text)
-        .ok_or_else(|| "campo obrigatório 'policy_digest' ausente".to_string())?;
-    let policy_digest = decode_fixed_hex::<BLAKE3_LEN>(policy_digest_hex)
-        .map_err(|e| format!("policy_digest inválido: {e}"))?;
+        .ok_or_else(|| {
+            t_fmt_for(
+                locale,
+                "ovb.manifest.missing_field",
+                &[("field", "policy_digest")],
+            )
+        })?;
+    let policy_digest = decode_fixed_hex::<BLAKE3_LEN>(policy_digest_hex).map_err(|e| {
+        let detail = e.localized_message(locale);
+        t_fmt_for(
+            locale,
+            "ovb.manifest.invalid_field",
+            &[("field", "policy_digest"), ("detail", &detail)],
+        )
+    })?;
 
     let mmr_root_hex = cbor
         .map_get("mmr_root")
         .and_then(CborValue::as_text)
-        .ok_or_else(|| "campo obrigatório 'mmr_root' ausente".to_string())?;
-    let mmr_root = decode_fixed_hex::<BLAKE3_LEN>(mmr_root_hex)
-        .map_err(|e| format!("mmr_root inválido: {e}"))?;
+        .ok_or_else(|| {
+            t_fmt_for(
+                locale,
+                "ovb.manifest.missing_field",
+                &[("field", "mmr_root")],
+            )
+        })?;
+    let mmr_root = decode_fixed_hex::<BLAKE3_LEN>(mmr_root_hex).map_err(|e| {
+        let detail = e.localized_message(locale);
+        t_fmt_for(
+            locale,
+            "ovb.manifest.invalid_field",
+            &[("field", "mmr_root"), ("detail", &detail)],
+        )
+    })?;
 
     let peaks_arr = cbor
         .map_get("mmr_peaks")
         .and_then(CborValue::as_array)
-        .ok_or_else(|| "campo obrigatório 'mmr_peaks' ausente".to_string())?;
+        .ok_or_else(|| {
+            t_fmt_for(
+                locale,
+                "ovb.manifest.missing_field",
+                &[("field", "mmr_peaks")],
+            )
+        })?;
     let mut mmr_peaks = Vec::with_capacity(peaks_arr.len());
     for (idx, item) in peaks_arr.iter().enumerate() {
-        let hex_str = item
-            .as_text()
-            .ok_or_else(|| format!("mmr_peaks[{idx}] não é string hex"))?;
-        let peak = decode_fixed_hex::<BLAKE3_LEN>(hex_str)
-            .map_err(|e| format!("mmr_peaks[{idx}] inválido: {e}"))?;
+        let idx_s = idx.to_string();
+        let hex_str = item.as_text().ok_or_else(|| {
+            t_fmt_for(
+                locale,
+                "ovb.manifest.mmr_peak_not_hex",
+                &[("index", &idx_s)],
+            )
+        })?;
+        let peak = decode_fixed_hex::<BLAKE3_LEN>(hex_str).map_err(|e| {
+            let detail = e.localized_message(locale);
+            t_fmt_for(
+                locale,
+                "ovb.manifest.mmr_peak_invalid",
+                &[("index", &idx_s), ("detail", &detail)],
+            )
+        })?;
         mmr_peaks.push(peak);
     }
 
     let receipt_count = cbor
         .map_get("receipt_count")
         .and_then(CborValue::as_u64)
-        .ok_or_else(|| "campo obrigatório 'receipt_count' ausente".to_string())?;
+        .ok_or_else(|| {
+            t_fmt_for(
+                locale,
+                "ovb.manifest.missing_field",
+                &[("field", "receipt_count")],
+            )
+        })?;
 
     Ok(ParsedManifest {
         version,
@@ -555,13 +654,28 @@ pub fn verify_ovb_bundle_inner(bundle_bytes: &[u8]) -> OvbVerificationReport {
 
 /// Runs the complete 10-phase offline verification pipeline over raw `.ovb` ZIP
 /// bytes, optionally enforcing that the manifest's ML-DSA-65 public key is
-/// present in `trust_root` (fail-closed).
+/// present in `trust_root` (fail-closed), using the environment locale.
 ///
 /// Never panics on untrusted or malformed input.
 #[must_use]
 pub fn verify_ovb_bundle_with_trust_root_inner(
     bundle_bytes: &[u8],
     trust_root: Option<&TrustRoot>,
+) -> OvbVerificationReport {
+    verify_ovb_bundle_with_locale_inner(bundle_bytes, trust_root, Locale::from_env())
+}
+
+/// Runs the complete 10-phase offline verification pipeline over raw `.ovb` ZIP
+/// bytes, optionally enforcing that the manifest's ML-DSA-65 public key is
+/// present in `trust_root` (fail-closed), localizing all check labels and
+/// diagnostic messages using `locale`.
+///
+/// Never panics on untrusted or malformed input.
+#[must_use]
+pub fn verify_ovb_bundle_with_locale_inner(
+    bundle_bytes: &[u8],
+    trust_root: Option<&TrustRoot>,
+    locale: Locale,
 ) -> OvbVerificationReport {
     let mut metadata = OvbMetadata {
         archive_bytes: bundle_bytes.len(),
@@ -578,28 +692,35 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     let mut archive_opt = if archive_size_ok {
         match ZipArchive::new(Cursor::new(bundle_bytes)) {
             Ok(arch) => {
-                p1.push("1.1", "Estrutura ZIP e tamanho do arquivo", true, None);
+                p1.push("1.1", t_for(locale, "ovb.check.1_1.label"), true, None);
                 Some(arch)
             }
             Err(err) => {
+                let detail = err.to_string();
                 p1.push(
                     "1.1",
-                    "Estrutura ZIP e tamanho do arquivo",
+                    t_for(locale, "ovb.check.1_1.label"),
                     false,
-                    Some(format!("arquivo ZIP inválido: {err}")),
+                    Some(t_fmt_for(
+                        locale,
+                        "ovb.check.1_1.invalid_zip",
+                        &[("detail", &detail)],
+                    )),
                 );
                 None
             }
         }
     } else {
+        let actual = bundle_bytes.len().to_string();
+        let max = MAX_OVB_ARCHIVE_BYTES.to_string();
         p1.push(
             "1.1",
-            "Estrutura ZIP e tamanho do arquivo",
+            t_for(locale, "ovb.check.1_1.label"),
             false,
-            Some(format!(
-                "tamanho do arquivo fora dos limites ({} bytes, máx. {} bytes)",
-                bundle_bytes.len(),
-                MAX_OVB_ARCHIVE_BYTES
+            Some(t_fmt_for(
+                locale,
+                "ovb.check.1_1.size_out_of_bounds",
+                &[("actual", &actual), ("max", &max)],
             )),
         );
         None
@@ -608,12 +729,16 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     if let Some(ref mut archive) = archive_opt {
         let count = archive.len();
         if count == 0 || count > MAX_OVB_ENTRIES {
+            let count_s = count.to_string();
+            let max_s = MAX_OVB_ENTRIES.to_string();
             p1.push(
                 "1.2",
-                "Limites de entradas e segurança de caminhos",
+                t_for(locale, "ovb.check.1_2.label"),
                 false,
-                Some(format!(
-                    "número de entradas fora do limite ({count}, máx. {MAX_OVB_ENTRIES})"
+                Some(t_fmt_for(
+                    locale,
+                    "ovb.check.1_2.entry_count_out_of_bounds",
+                    &[("count", &count_s), ("max", &max_s)],
                 )),
             );
         } else {
@@ -623,7 +748,13 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
                 let mut file = match archive.by_index(i) {
                     Ok(f) => f,
                     Err(err) => {
-                        limit_err = Some(format!("erro ao ler entrada ZIP #{i}: {err}"));
+                        let idx_s = i.to_string();
+                        let detail = err.to_string();
+                        limit_err = Some(t_fmt_for(
+                            locale,
+                            "ovb.check.1_2.read_entry_error",
+                            &[("index", &idx_s), ("detail", &detail)],
+                        ));
                         break;
                     }
                 };
@@ -632,29 +763,48 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
                 }
                 let name = file.name().to_string();
                 if !is_safe_archive_path(&name) {
-                    limit_err = Some(format!("caminho inseguro no arquivo ZIP: '{name}'"));
+                    limit_err = Some(t_fmt_for(
+                        locale,
+                        "ovb.check.1_2.unsafe_path",
+                        &[("name", &name)],
+                    ));
                     break;
                 }
                 if entries.contains_key(&name) {
-                    limit_err = Some(format!("entrada duplicada no arquivo ZIP: '{name}'"));
+                    limit_err = Some(t_fmt_for(
+                        locale,
+                        "ovb.check.1_2.duplicate_entry",
+                        &[("name", &name)],
+                    ));
                     break;
                 }
                 let mut buf = Vec::new();
                 let mut limited = file.by_ref().take((MAX_OVB_ENTRY_BYTES + 1) as u64);
                 if let Err(err) = limited.read_to_end(&mut buf) {
-                    limit_err = Some(format!("falha ao descomprimir '{name}': {err}"));
+                    let detail = err.to_string();
+                    limit_err = Some(t_fmt_for(
+                        locale,
+                        "ovb.check.1_2.decompress_error",
+                        &[("name", &name), ("detail", &detail)],
+                    ));
                     break;
                 }
                 if buf.len() > MAX_OVB_ENTRY_BYTES {
-                    limit_err = Some(format!(
-                        "entrada '{name}' excede o limite de {MAX_OVB_ENTRY_BYTES} bytes"
+                    let max_s = MAX_OVB_ENTRY_BYTES.to_string();
+                    limit_err = Some(t_fmt_for(
+                        locale,
+                        "ovb.check.1_2.entry_too_large",
+                        &[("name", &name), ("max", &max_s)],
                     ));
                     break;
                 }
                 total_uncompressed = total_uncompressed.saturating_add(buf.len());
                 if total_uncompressed > MAX_OVB_TOTAL_UNCOMPRESSED_BYTES {
-                    limit_err = Some(format!(
-                        "tamanho total descomprimido excede {MAX_OVB_TOTAL_UNCOMPRESSED_BYTES} bytes"
+                    let max_s = MAX_OVB_TOTAL_UNCOMPRESSED_BYTES.to_string();
+                    limit_err = Some(t_fmt_for(
+                        locale,
+                        "ovb.check.1_2.total_uncompressed_too_large",
+                        &[("max", &max_s)],
                     ));
                     break;
                 }
@@ -662,7 +812,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
             }
             p1.push(
                 "1.2",
-                "Limites de entradas e segurança de caminhos",
+                t_for(locale, "ovb.check.1_2.label"),
                 limit_err.is_none(),
                 limit_err,
             );
@@ -670,9 +820,9 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     } else {
         p1.push(
             "1.2",
-            "Limites de entradas e segurança de caminhos",
+            t_for(locale, "ovb.check.1_2.label"),
             false,
-            Some("arquivo ZIP não pôde ser aberto".to_string()),
+            Some(t_for(locale, "ovb.check.1_2.zip_not_opened").to_string()),
         );
     }
 
@@ -690,14 +840,12 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
         && !receipt_paths.is_empty();
     p1.push(
         "1.3",
-        "Entradas obrigatórias presentes no pacote",
+        t_for(locale, "ovb.check.1_3.label"),
         has_required,
         if has_required {
             None
         } else {
-            Some(
-                "faltam entradas obrigatórias (manifest.cbor, manifest.sig, policy.cbor, wasm/verify.wasm, receipts/*.cbor)".to_string(),
-            )
+            Some(t_for(locale, "ovb.check.1_3.missing_required").to_string())
         },
     );
     let phase1 = p1.finish();
@@ -711,12 +859,12 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
         manifest_bytes.is_some_and(|b| !b.is_empty() && b.len() <= MAX_CBOR_PAYLOAD_BYTES);
     p2.push(
         "2.1",
-        "Tamanho do manifesto CBOR dentro do limite",
+        t_for(locale, "ovb.check.2_1.label"),
         manifest_size_ok,
         if manifest_size_ok {
             None
         } else {
-            Some("manifest.cbor ausente, vazio ou acima do limite".to_string())
+            Some(t_for(locale, "ovb.check.2_1.invalid_size").to_string())
         },
     );
 
@@ -725,7 +873,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
             Ok(val) => {
                 p2.push(
                     "2.2",
-                    "Descodificação CBOR determinística (RFC 8949 §4.2)",
+                    t_for(locale, "ovb.check.2_2.label"),
                     true,
                     None,
                 );
@@ -734,9 +882,9 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
             Err(err) => {
                 p2.push(
                     "2.2",
-                    "Descodificação CBOR determinística (RFC 8949 §4.2)",
+                    t_for(locale, "ovb.check.2_2.label"),
                     false,
-                    Some(err.to_string()),
+                    Some(err.localized_message(locale)),
                 );
                 None
             }
@@ -744,15 +892,15 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     } else {
         p2.push(
             "2.2",
-            "Descodificação CBOR determinística (RFC 8949 §4.2)",
+            t_for(locale, "ovb.check.2_2.label"),
             false,
-            Some("manifest.cbor ausente".to_string()),
+            Some(t_for(locale, "ovb.check.2_2.missing_manifest").to_string()),
         );
         None
     };
 
     let parsed_manifest = if let Some(ref cbor) = manifest_cbor {
-        match parse_manifest_cbor(cbor) {
+        match parse_manifest_cbor(cbor, locale) {
             Ok(m) => {
                 metadata.format_version = Some(m.version);
                 metadata.bundle_id = Some(encode_hex(&m.bundle_id));
@@ -760,18 +908,13 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
                 metadata.mmr_root = Some(encode_hex(&m.mmr_root));
                 metadata.wasm_digest = Some(encode_hex(&m.wasm_digest));
                 metadata.policy_digest = Some(encode_hex(&m.policy_digest));
-                p2.push(
-                    "2.3",
-                    "Esquema v2 e campos obrigatórios do manifesto",
-                    true,
-                    None,
-                );
+                p2.push("2.3", t_for(locale, "ovb.check.2_3.label"), true, None);
                 Some(m)
             }
             Err(err) => {
                 p2.push(
                     "2.3",
-                    "Esquema v2 e campos obrigatórios do manifesto",
+                    t_for(locale, "ovb.check.2_3.label"),
                     false,
                     Some(err),
                 );
@@ -781,9 +924,9 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     } else {
         p2.push(
             "2.3",
-            "Esquema v2 e campos obrigatórios do manifesto",
+            t_for(locale, "ovb.check.2_3.label"),
             false,
-            Some("manifesto CBOR não pôde ser descodificado".to_string()),
+            Some(t_for(locale, "ovb.check.2_3.manifest_undecoded").to_string()),
         );
         None
     };
@@ -796,21 +939,18 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
             }
         }
         if missing_in_zip.is_empty() {
-            p2.push(
-                "2.4",
-                "Tabela de arquivos do manifesto corresponde ao ZIP",
-                true,
-                None,
-            );
+            p2.push("2.4", t_for(locale, "ovb.check.2_4.label"), true, None);
             true
         } else {
+            let files_joined = missing_in_zip.join(", ");
             p2.push(
                 "2.4",
-                "Tabela de arquivos do manifesto corresponde ao ZIP",
+                t_for(locale, "ovb.check.2_4.label"),
                 false,
-                Some(format!(
-                    "arquivos declarados ausentes no ZIP: {}",
-                    missing_in_zip.join(", ")
+                Some(t_fmt_for(
+                    locale,
+                    "ovb.check.2_4.missing_in_zip",
+                    &[("files", &files_joined)],
                 )),
             );
             false
@@ -818,9 +958,9 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     } else {
         p2.push(
             "2.4",
-            "Tabela de arquivos do manifesto corresponde ao ZIP",
+            t_for(locale, "ovb.check.2_4.label"),
             false,
-            Some("manifesto indisponível".to_string()),
+            Some(t_for(locale, "ovb.check.2_4.manifest_unavailable").to_string()),
         );
         false
     };
@@ -838,12 +978,12 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
         .is_some_and(|m| m.algorithm == "ML-DSA-65");
     p3.push(
         "3.1",
-        "Algoritmo declarado ML-DSA-65 (FIPS 204)",
+        t_for(locale, "ovb.check.3_1.label"),
         alg_ok,
         if alg_ok {
             None
         } else {
-            Some("algoritmo do manifesto não é ML-DSA-65".to_string())
+            Some(t_for(locale, "ovb.check.3_1.wrong_algorithm").to_string())
         },
     );
 
@@ -853,13 +993,16 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     let pk_ok = parsed_pk.is_some();
     p3.push(
         "3.2",
-        "Chave pública ML-DSA-65 válida (1952 bytes)",
+        t_for(locale, "ovb.check.3_2.label"),
         pk_ok,
         if pk_ok {
             None
         } else {
-            Some(format!(
-                "chave pública ML-DSA-65 inválida (esperados {ML_DSA_65_PK_LEN} bytes)"
+            let exp_s = ML_DSA_65_PK_LEN.to_string();
+            Some(t_fmt_for(
+                locale,
+                "ovb.check.3_2.invalid_pk",
+                &[("expected", &exp_s)],
             ))
         },
     );
@@ -867,13 +1010,16 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     let sig_len_ok = sig_bytes.is_some_and(|s| s.len() == ML_DSA_65_SIG_LEN);
     p3.push(
         "3.3",
-        "Assinatura manifest.sig válida (3309 bytes)",
+        t_for(locale, "ovb.check.3_3.label"),
         sig_len_ok,
         if sig_len_ok {
             None
         } else {
-            Some(format!(
-                "tamanho inválido em manifest.sig (esperados {ML_DSA_65_SIG_LEN} bytes)"
+            let exp_s = ML_DSA_65_SIG_LEN.to_string();
+            Some(t_fmt_for(
+                locale,
+                "ovb.check.3_3.invalid_sig_len",
+                &[("expected", &exp_s)],
             ))
         },
     );
@@ -881,12 +1027,12 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     let manifest_msg = manifest_bytes.map(manifest_signing_message);
     p3.push(
         "3.4",
-        "Payload canónico de assinatura com separação de domínio",
+        t_for(locale, "ovb.check.3_4.label"),
         manifest_msg.is_some(),
         if manifest_msg.is_some() {
             None
         } else {
-            Some("manifest.cbor indisponível para derivar payload de assinatura".to_string())
+            Some(t_for(locale, "ovb.check.3_4.manifest_unavailable").to_string())
         },
     );
 
@@ -896,12 +1042,12 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     };
     p3.push(
         "3.5",
-        "Verificação criptográfica ML-DSA-65 (FIPS 204)",
+        t_for(locale, "ovb.check.3_5.label"),
         sig_verified,
         if sig_verified {
             None
         } else {
-            Some("assinatura ML-DSA-65 do manifesto não confere".to_string())
+            Some(t_for(locale, "ovb.check.3_5.sig_mismatch").to_string())
         },
     );
 
@@ -912,27 +1058,21 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
                 .is_some_and(|m| tr.contains_ml_dsa_65(&m.signer_public_key));
             p3.push(
                 "3.6",
-                "Chave pública ML-DSA-65 autorizada no trust root",
+                t_for(locale, "ovb.check.3_6.label"),
                 signer_trusted,
                 if signer_trusted {
                     None
                 } else {
-                    Some(
-                        "signatário não confiável: chave pública ML-DSA-65 ausente do trust root"
-                            .to_string(),
-                    )
+                    Some(t_for(locale, "ovb.check.3_6.untrusted_key").to_string())
                 },
             );
         }
         None => {
             p3.push(
                 "3.6",
-                "Chave pública ML-DSA-65 autorizada no trust root",
+                t_for(locale, "ovb.check.3_6.label"),
                 false,
-                Some(
-                    "signatário não confiável: nenhum trust root fornecido para autorizar a chave pública ML-DSA-65"
-                        .to_string(),
-                ),
+                Some(t_for(locale, "ovb.check.3_6.no_trust_root").to_string()),
             );
         }
     }
@@ -956,12 +1096,12 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     });
     p4.push(
         "4.1",
-        "Cálculo canónico do Bundle ID (BLAKE3)",
+        t_for(locale, "ovb.check.4_1.label"),
         computed_bundle_id.is_some(),
         if computed_bundle_id.is_some() {
             None
         } else {
-            Some("manifesto indisponível para calcular Bundle ID".to_string())
+            Some(t_for(locale, "ovb.check.4_1.manifest_unavailable").to_string())
         },
     );
 
@@ -971,12 +1111,12 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     };
     p4.push(
         "4.2",
-        "Bundle ID calculado confere com o manifesto",
+        t_for(locale, "ovb.check.4_2.label"),
         bundle_id_matches,
         if bundle_id_matches {
             None
         } else {
-            Some("Bundle ID BLAKE3 não confere com o declarado no manifesto".to_string())
+            Some(t_for(locale, "ovb.check.4_2.mismatch").to_string())
         },
     );
     let phase4 = p4.finish();
@@ -988,13 +1128,21 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     let mut digest_cache: BTreeMap<&str, [u8; BLAKE3_LEN]> = BTreeMap::new();
     let mut check_file_digest = |path: &str| -> Result<(), String> {
         let Some(m) = parsed_manifest.as_ref() else {
-            return Err("manifesto indisponível".to_string());
+            return Err(t_for(locale, "ovb.check.5_file.manifest_unavailable").to_string());
         };
         let Some(expected) = m.files.get(path) else {
-            return Err(format!("'{path}' não declarado na tabela de arquivos"));
+            return Err(t_fmt_for(
+                locale,
+                "ovb.check.5_file.undeclared",
+                &[("path", path)],
+            ));
         };
         let Some((entry_key, bytes)) = entries.get_key_value(path) else {
-            return Err(format!("'{path}' ausente no arquivo ZIP"));
+            return Err(t_fmt_for(
+                locale,
+                "ovb.check.5_file.missing_in_zip",
+                &[("path", path)],
+            ));
         };
         let actual = *digest_cache
             .entry(entry_key.as_str())
@@ -1002,10 +1150,12 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
         if ct_eq_digest(&actual, expected) {
             Ok(())
         } else {
-            Err(format!(
-                "digest BLAKE3 divergente em {path}: esperado {}, calculado {}",
-                encode_hex(expected),
-                encode_hex(&actual)
+            let exp_hex = encode_hex(expected);
+            let act_hex = encode_hex(&actual);
+            Err(t_fmt_for(
+                locale,
+                "ovb.check.5_file.digest_mismatch",
+                &[("path", path), ("expected", &exp_hex), ("actual", &act_hex)],
             ))
         }
     };
@@ -1013,7 +1163,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     let policy_file_res = check_file_digest("policy.cbor");
     p5.push(
         "5.1",
-        "Integridade BLAKE3 de policy.cbor",
+        t_for(locale, "ovb.check.5_1.label"),
         policy_file_res.is_ok(),
         policy_file_res.err(),
     );
@@ -1021,7 +1171,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     let wasm_file_res = check_file_digest("wasm/verify.wasm");
     p5.push(
         "5.2",
-        "Integridade BLAKE3 de wasm/verify.wasm",
+        t_for(locale, "ovb.check.5_2.label"),
         wasm_file_res.is_ok(),
         wasm_file_res.err(),
     );
@@ -1030,12 +1180,12 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
         !receipt_paths.is_empty() && receipt_paths.iter().all(|p| !entries[p].is_empty());
     p5.push(
         "5.3",
-        "Recibos presentes e não vazios",
+        t_for(locale, "ovb.check.5_3.label"),
         receipts_non_empty,
         if receipts_non_empty {
             None
         } else {
-            Some("nenhum recibo válido encontrado em receipts/".to_string())
+            Some(t_for(locale, "ovb.check.5_3.no_valid_receipts").to_string())
         },
     );
 
@@ -1047,10 +1197,10 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     }
     p5.push(
         "5.4",
-        "Digests BLAKE3 de todos os recibos conferem",
+        t_for(locale, "ovb.check.5_4.label"),
         receipts_non_empty && receipt_mismatches.is_empty(),
         if !receipts_non_empty {
-            Some("nenhum recibo para validar".to_string())
+            Some(t_for(locale, "ovb.check.5_4.no_receipts").to_string())
         } else if receipt_mismatches.is_empty() {
             None
         } else {
@@ -1069,18 +1219,20 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
             .cloned()
             .collect()
     } else {
-        vec!["manifesto indisponível".to_string()]
+        vec![t_for(locale, "ovb.check.5_file.manifest_unavailable").to_string()]
     };
     p5.push(
         "5.5",
-        "Ausência de arquivos não declarados no pacote",
+        t_for(locale, "ovb.check.5_5.label"),
         undeclared_files.is_empty(),
         if undeclared_files.is_empty() {
             None
         } else {
-            Some(format!(
-                "arquivos não declarados: {}",
-                undeclared_files.join(", ")
+            let files_joined = undeclared_files.join(", ");
+            Some(t_fmt_for(
+                locale,
+                "ovb.check.5_5.undeclared_files",
+                &[("files", &files_joined)],
             ))
         },
     );
@@ -1102,14 +1254,14 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     let all_files_ok = p5.checks.iter().all(|c| c.ok) && extra_file_mismatches.is_empty();
     p5.push(
         "5.6",
-        "Integridade global da tabela de arquivos",
+        t_for(locale, "ovb.check.5_6.label"),
         all_files_ok,
         if all_files_ok {
             None
         } else if !extra_file_mismatches.is_empty() {
             Some(extra_file_mismatches.join("; "))
         } else {
-            Some("adulteração ou inconsistência detectada nos arquivos do pacote".to_string())
+            Some(t_for(locale, "ovb.check.5_6.tampering_detected").to_string())
         },
     );
     let phase5 = p5.finish();
@@ -1122,12 +1274,12 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     let wasm_magic_ok = wasm_bytes.is_some_and(|b| b.len() >= 8 && &b[0..4] == b"\0asm");
     p6.push(
         "6.1",
-        "Cabeçalho binário WebAssembly (\\0asm) válido",
+        t_for(locale, "ovb.check.6_1.label"),
         wasm_magic_ok,
         if wasm_magic_ok {
             None
         } else {
-            Some("wasm/verify.wasm não contém cabeçalho WebAssembly válido".to_string())
+            Some(t_for(locale, "ovb.check.6_1.invalid_header").to_string())
         },
     );
 
@@ -1143,12 +1295,12 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     };
     p6.push(
         "6.2",
-        "Digest BLAKE3 de wasm/verify.wasm confere com o digest fixado",
+        t_for(locale, "ovb.check.6_2.label"),
         wasm_pinned_ok,
         if wasm_pinned_ok {
             None
         } else {
-            Some("digest BLAKE3 do artefato WASM não confere com manifest.wasm_digest".to_string())
+            Some(t_for(locale, "ovb.check.6_2.digest_mismatch").to_string())
         },
     );
     let phase6 = p6.finish();
@@ -1163,7 +1315,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
             Ok(val) => {
                 p7.push(
                     "7.1",
-                    "Descodificação CBOR determinística de policy.cbor",
+                    t_for(locale, "ovb.check.7_1.label"),
                     true,
                     None,
                 );
@@ -1172,9 +1324,9 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
             Err(err) => {
                 p7.push(
                     "7.1",
-                    "Descodificação CBOR determinística de policy.cbor",
+                    t_for(locale, "ovb.check.7_1.label"),
                     false,
-                    Some(err.to_string()),
+                    Some(err.localized_message(locale)),
                 );
                 None
             }
@@ -1182,9 +1334,9 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     } else {
         p7.push(
             "7.1",
-            "Descodificação CBOR determinística de policy.cbor",
+            t_for(locale, "ovb.check.7_1.label"),
             false,
-            Some("policy.cbor ausente".to_string()),
+            Some(t_for(locale, "ovb.check.7_1.missing_policy").to_string()),
         );
         None
     };
@@ -1205,12 +1357,12 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     });
     p7.push(
         "7.2",
-        "Regras obrigatórias de política presentes",
+        t_for(locale, "ovb.check.7_2.label"),
         policy_rules.is_some(),
         if policy_rules.is_some() {
             None
         } else {
-            Some("policy.cbor não declara todas as regras obrigatórias".to_string())
+            Some(t_for(locale, "ovb.check.7_2.missing_rules").to_string())
         },
     );
 
@@ -1226,12 +1378,12 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     };
     p7.push(
         "7.3",
-        "Digest BLAKE3 de policy.cbor confere com manifest.policy_digest",
+        t_for(locale, "ovb.check.7_3.label"),
         policy_digest_ok,
         if policy_digest_ok {
             None
         } else {
-            Some("digest BLAKE3 de policy.cbor não confere com o manifesto".to_string())
+            Some(t_for(locale, "ovb.check.7_3.digest_mismatch").to_string())
         },
     );
 
@@ -1250,12 +1402,12 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     };
     p7.push(
         "7.4",
-        "Pacote cumpre todas as restrições da política de execução",
+        t_for(locale, "ovb.check.7_4.label"),
         policy_satisfied,
         if policy_satisfied {
             None
         } else {
-            Some("restrições da política de execução não satisfeitas".to_string())
+            Some(t_for(locale, "ovb.check.7_4.unsatisfied").to_string())
         },
     );
     let phase7 = p7.finish();
@@ -1270,9 +1422,9 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     if receipt_paths.is_empty() {
         p8.push(
             "8.1",
-            "Recibos AFiR presentes no pacote",
+            t_for(locale, "ovb.check.8_1.label"),
             false,
-            Some("nenhum recibo AFiR encontrado em receipts/".to_string()),
+            Some(t_for(locale, "ovb.check.8_1.no_receipts").to_string()),
         );
     } else {
         for (idx, path) in receipt_paths.iter().enumerate() {
@@ -1290,7 +1442,9 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
                 .copied();
             let expected_hex = expected_digest.map(|d| encode_hex(&d));
 
-            let mut receipt_id = format!("recibo #{:02}", idx + 1);
+            let padded_idx = format!("{:02}", idx + 1);
+            let mut receipt_id =
+                t_fmt_for(locale, "ovb.receipt.fallback_id", &[("index", &padded_idx)]);
             let mut err_msg: Option<String> = None;
 
             match decode_canonical(bytes) {
@@ -1299,39 +1453,85 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
                         receipt_id = id.to_string();
                     }
                     let verify_res: Result<(), String> = (|| {
-                        let id = cbor
-                            .map_get("id")
-                            .and_then(CborValue::as_text)
-                            .ok_or_else(|| "campo 'id' ausente".to_string())?;
+                        let id =
+                            cbor.map_get("id")
+                                .and_then(CborValue::as_text)
+                                .ok_or_else(|| {
+                                    t_fmt_for(
+                                        locale,
+                                        "ovb.receipt.missing_field",
+                                        &[("field", "id")],
+                                    )
+                                })?;
                         let sequence = cbor
                             .map_get("sequence")
                             .and_then(CborValue::as_u64)
-                            .ok_or_else(|| "campo 'sequence' ausente".to_string())?;
+                            .ok_or_else(|| {
+                                t_fmt_for(
+                                    locale,
+                                    "ovb.receipt.missing_field",
+                                    &[("field", "sequence")],
+                                )
+                            })?;
                         let event_type = cbor
                             .map_get("event_type")
                             .and_then(CborValue::as_text)
-                            .ok_or_else(|| "campo 'event_type' ausente".to_string())?;
+                            .ok_or_else(|| {
+                                t_fmt_for(
+                                    locale,
+                                    "ovb.receipt.missing_field",
+                                    &[("field", "event_type")],
+                                )
+                            })?;
                         let amount_minor = cbor
                             .map_get("amount_minor")
                             .and_then(CborValue::as_u64)
-                            .ok_or_else(|| "campo 'amount_minor' ausente".to_string())?;
+                            .ok_or_else(|| {
+                                t_fmt_for(
+                                    locale,
+                                    "ovb.receipt.missing_field",
+                                    &[("field", "amount_minor")],
+                                )
+                            })?;
                         let currency = cbor
                             .map_get("currency")
                             .and_then(CborValue::as_text)
-                            .ok_or_else(|| "campo 'currency' ausente".to_string())?;
+                            .ok_or_else(|| {
+                                t_fmt_for(
+                                    locale,
+                                    "ovb.receipt.missing_field",
+                                    &[("field", "currency")],
+                                )
+                            })?;
                         let payload_blake3 = cbor
                             .map_get("payload_blake3")
                             .and_then(CborValue::as_bytes)
-                            .ok_or_else(|| "campo 'payload_blake3' ausente".to_string())?;
+                            .ok_or_else(|| {
+                                t_fmt_for(
+                                    locale,
+                                    "ovb.receipt.missing_field",
+                                    &[("field", "payload_blake3")],
+                                )
+                            })?;
                         let sig = cbor
                             .map_get("signature")
                             .and_then(CborValue::as_bytes)
-                            .ok_or_else(|| "campo 'signature' ausente".to_string())?;
+                            .ok_or_else(|| {
+                                t_fmt_for(
+                                    locale,
+                                    "ovb.receipt.missing_field",
+                                    &[("field", "signature")],
+                                )
+                            })?;
                         if parsed_manifest.is_none() {
-                            return Err("chave pública do manifesto indisponível".to_string());
+                            return Err(t_for(locale, "ovb.receipt.pk_unavailable").to_string());
                         }
                         let pk = parsed_pk.as_ref().ok_or_else(|| {
-                            format!("assinatura ML-DSA-65 inválida no recibo {id} ({path})")
+                            t_fmt_for(
+                                locale,
+                                "ovb.receipt.invalid_signature",
+                                &[("id", id), ("path", path)],
+                            )
                         })?;
 
                         let msg = receipt_signing_message(
@@ -1343,13 +1543,19 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
                             payload_blake3,
                         );
                         verify_mldsa65_with_parsed_key(&msg, sig, pk).map_err(|_| {
-                            format!("assinatura ML-DSA-65 inválida no recibo {id} ({path})")
+                            t_fmt_for(
+                                locale,
+                                "ovb.receipt.invalid_signature",
+                                &[("id", id), ("path", path)],
+                            )
                         })?;
 
                         if let Some(exp) = expected_digest {
                             if !ct_eq_digest(&actual_digest, &exp) {
-                                return Err(format!(
-                                    "digest BLAKE3 do recibo {id} diverge do manifesto"
+                                return Err(t_fmt_for(
+                                    locale,
+                                    "ovb.receipt.digest_mismatch",
+                                    &[("id", id)],
                                 ));
                             }
                         }
@@ -1361,14 +1567,23 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
                     }
                 }
                 Err(err) => {
-                    err_msg = Some(format!("CBOR inválido em {path}: {err}"));
+                    let detail = err.localized_message(locale);
+                    err_msg = Some(t_fmt_for(
+                        locale,
+                        "ovb.receipt.invalid_cbor",
+                        &[("path", path), ("detail", &detail)],
+                    ));
                 }
             }
 
             let ok = err_msg.is_none();
             p8.push(
                 format!("8.{}", idx + 1),
-                format!("Recibo {} ({path})", receipt_id),
+                t_fmt_for(
+                    locale,
+                    "ovb.receipt.label",
+                    &[("id", &receipt_id), ("path", path)],
+                ),
                 ok,
                 err_msg.clone(),
             );
@@ -1394,12 +1609,12 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
         .is_some_and(|m| m.receipt_count == leaf_digests.len() as u64 && !leaf_digests.is_empty());
     p9.push(
         "9.1",
-        "Contagem de folhas MMR corresponde aos recibos",
+        t_for(locale, "ovb.check.9_1.label"),
         count_matches,
         if count_matches {
             None
         } else {
-            Some("contagem de folhas MMR não corresponde ao número de recibos".to_string())
+            Some(t_for(locale, "ovb.check.9_1.count_mismatch").to_string())
         },
     );
 
@@ -1408,12 +1623,12 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     metadata.computed_mmr_root = Some(encode_hex(&computed_root));
     p9.push(
         "9.2",
-        "Recálculo determinístico de picos e raiz MMR (BLAKE3)",
+        t_for(locale, "ovb.check.9_2.label"),
         !leaf_digests.is_empty() && !computed_peaks.is_empty(),
         if !leaf_digests.is_empty() {
             None
         } else {
-            Some("sem folhas para recalcular MMR".to_string())
+            Some(t_for(locale, "ovb.check.9_2.no_leaves").to_string())
         },
     );
 
@@ -1426,12 +1641,12 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     });
     p9.push(
         "9.3",
-        "Picos MMR recalculados conferem com o histórico",
+        t_for(locale, "ovb.check.9_3.label"),
         peaks_ok,
         if peaks_ok {
             None
         } else {
-            Some("picos MMR divergem do histórico selado no manifesto".to_string())
+            Some(t_for(locale, "ovb.check.9_3.peaks_mismatch").to_string())
         },
     );
 
@@ -1440,18 +1655,20 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
             if peaks_ok && ct_eq_digest(&computed_root, &m.mmr_root) {
                 Ok(())
             } else {
-                Err(format!(
-                    "raiz MMR divergente: esperada {}, calculada {}",
-                    encode_hex(&m.mmr_root),
-                    encode_hex(&computed_root)
+                let exp_hex = encode_hex(&m.mmr_root);
+                let act_hex = encode_hex(&computed_root);
+                Err(t_fmt_for(
+                    locale,
+                    "ovb.check.9_4.root_mismatch",
+                    &[("expected", &exp_hex), ("actual", &act_hex)],
                 ))
             }
         }
-        None => Err("manifesto indisponível para verificar raiz MMR".to_string()),
+        None => Err(t_for(locale, "ovb.check.9_4.manifest_unavailable").to_string()),
     };
     p9.push(
         "9.4",
-        "Raiz MMR recalculada confere com manifest.mmr_root",
+        t_for(locale, "ovb.check.9_4.label"),
         mmr_root_res.is_ok(),
         mmr_root_res.err(),
     );
@@ -1467,22 +1684,22 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     let mut p10 = PhaseBuilder::new(10, "final_verdict");
     p10.push(
         "10.1",
-        "Zero falhas nas fases 1–9 (fail-closed)",
+        t_for(locale, "ovb.check.10_1.label"),
         all_earlier_ok,
         if all_earlier_ok {
             None
         } else {
-            Some("uma ou mais fases de verificação falharam".to_string())
+            Some(t_for(locale, "ovb.check.10_1.earlier_failed").to_string())
         },
     );
     p10.push(
         "10.2",
-        "Veredito criptográfico selado",
+        t_for(locale, "ovb.check.10_2.label"),
         all_earlier_ok,
         if all_earlier_ok {
             None
         } else {
-            Some("pacote rejeitado por violação de integridade ou autenticação".to_string())
+            Some(t_for(locale, "ovb.check.10_2.rejected").to_string())
         },
     );
     let phase10 = p10.finish();
@@ -1509,6 +1726,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
         metadata,
         receipts: receipts_out,
         error,
+        locale: locale.as_str().to_string(),
     }
 }
 
@@ -2447,20 +2665,20 @@ mod tests {
         assert_eq!(report.verdict_kind, OvbVerdictKind::Verified);
         assert_eq!(report.passed_phases, 10);
         assert_eq!(report.total_phases, 10);
-        assert_eq!(report.passed_checks, 44);
-        assert_eq!(report.total_checks, 44);
-        assert_eq!(report.phases[4].label, "5. File integrity");
+        assert_eq!(report.passed_checks, 45);
+        assert_eq!(report.total_checks, 45);
+        assert_eq!(report.phases[4].label, "5. Integridade de arquivos");
         let expected_labels = [
-            ("zip_parse", "1. ZIP archive parsing"),
-            ("manifest_cbor", "2. CBOR manifest"),
-            ("mldsa65_signature", "3. ML-DSA-65 signature"),
-            ("bundle_id", "4. Bundle ID (BLAKE3)"),
-            ("file_integrity", "5. File integrity"),
-            ("wasm_digest", "6. Pinned runtime digest"),
-            ("execution_policy", "7. Execution policy"),
-            ("afir_receipts", "8. AFiR Receipts"),
-            ("mmr_consistency", "9. MMR consistency proof"),
-            ("final_verdict", "10. Final verdict"),
+            ("zip_parse", "1. Leitura do arquivo ZIP"),
+            ("manifest_cbor", "2. Manifesto CBOR"),
+            ("mldsa65_signature", "3. Assinatura ML-DSA-65"),
+            ("bundle_id", "4. Identificador do pacote (BLAKE3)"),
+            ("file_integrity", "5. Integridade de arquivos"),
+            ("wasm_digest", "6. Resumo fixado do verificador"),
+            ("execution_policy", "7. Política de execução"),
+            ("afir_receipts", "8. Recibos AFiR"),
+            ("mmr_consistency", "9. Prova de consistência MMR"),
+            ("final_verdict", "10. Veredito final"),
         ];
         for (phase, (expected_key, expected_label)) in
             report.phases.iter().zip(expected_labels.iter())
@@ -2474,6 +2692,60 @@ mod tests {
             report.metadata.algorithm.as_deref(),
             Some("ML-DSA-65 / BLAKE3")
         );
+    }
+
+    #[test]
+    fn canonical_phase_label_and_ovb_checks_use_pt_br_without_pt_pt_terms() {
+        let expected_labels = [
+            ("zip_parse", "1. Leitura do arquivo ZIP"),
+            ("manifest_cbor", "2. Manifesto CBOR"),
+            ("mldsa65_signature", "3. Assinatura ML-DSA-65"),
+            ("bundle_id", "4. Identificador do pacote (BLAKE3)"),
+            ("file_integrity", "5. Integridade de arquivos"),
+            ("wasm_digest", "6. Resumo fixado do verificador"),
+            ("execution_policy", "7. Política de execução"),
+            ("afir_receipts", "8. Recibos AFiR"),
+            ("mmr_consistency", "9. Prova de consistência MMR"),
+            ("final_verdict", "10. Veredito final"),
+        ];
+        for (key, expected) in expected_labels {
+            assert_eq!(canonical_phase_label(key), expected);
+        }
+        assert_eq!(canonical_phase_label("unknown_phase"), "unknown_phase");
+
+        let bundle = build_demo_ovb_bundle(12, 2026).expect("build demo bundle");
+        let (demo_pk, _) = deterministic_mldsa65_keypair(2026);
+        let tr_demo =
+            TrustRoot::parse(&format!("[\"{}\"]", encode_hex(&demo_pk))).expect("parse demo root");
+        let report = verify_ovb_bundle_with_trust_root_inner(&bundle, Some(&tr_demo));
+
+        assert!(report.ok, "unexpected failure: {:?}", report.error);
+        for (phase, (expected_key, expected_label)) in
+            report.phases.iter().zip(expected_labels.iter())
+        {
+            assert_eq!(phase.key, *expected_key);
+            assert_eq!(phase.label, *expected_label);
+            for check in &phase.checks {
+                for forbidden in ["ficheiro", "Descodificação", "descodificado", "canónico"] {
+                    assert!(
+                        !check.label.contains(forbidden),
+                        "check {} label contains pt-PT term '{}': {}",
+                        check.id,
+                        forbidden,
+                        check.label
+                    );
+                    if let Some(detail) = &check.detail {
+                        assert!(
+                            !detail.contains(forbidden),
+                            "check {} detail contains pt-PT term '{}': {}",
+                            check.id,
+                            forbidden,
+                            detail
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -2929,6 +3201,112 @@ mod tests {
             elapsed_large.as_secs_f64() * 1000.0 / f64::from(iters_large),
             iters_large,
             elapsed_large.as_secs_f64() * 1000.0,
+        );
+    }
+
+    #[test]
+    fn ovb_diagnostics_localize_to_en_us_pt_br_and_pt_pt() {
+        let bundle = build_demo_ovb_bundle(4, 2026).expect("build demo bundle");
+        let tampered = tamper_ovb_receipt_byte_inner(&bundle, 1).expect("tamper receipt 2");
+
+        // Unanchored bundle in en-US: check labels, 3.6 detail, and receipt errors are English.
+        let en_unanchored = verify_ovb_bundle_with_locale_inner(&bundle, None, Locale::EnUs);
+        assert_eq!(en_unanchored.locale, "en-US");
+        assert!(!en_unanchored.ok);
+        assert_eq!(
+            en_unanchored.phases[0].checks[0].label,
+            "ZIP structure and archive size"
+        );
+        assert_eq!(
+            en_unanchored.phases[1].checks[1].label,
+            "Deterministic CBOR decoding (RFC 8949 §4.2)"
+        );
+        let en_3_6 = en_unanchored.phases[2]
+            .checks
+            .iter()
+            .find(|c| c.id == "3.6")
+            .expect("check 3.6");
+        assert!(
+            en_3_6
+                .detail
+                .as_deref()
+                .unwrap_or("")
+                .contains("untrusted signer: no trust root provided"),
+            "unexpected en-US 3.6 detail: {:?}",
+            en_3_6.detail
+        );
+        // Zero Portuguese leakage in en-US check labels and details.
+        for phase in &en_unanchored.phases {
+            for check in &phase.checks {
+                assert!(
+                    !check.label.contains("arquivo")
+                        && !check.label.contains("ficheiro")
+                        && !check.label.contains("assinatura")
+                        && !check.label.contains("Descodificação"),
+                    "Portuguese leaked in en-US check label {}: {}",
+                    check.id,
+                    check.label
+                );
+            }
+        }
+
+        // Tampered bundle in en-US: phase 5, 8, 9 diagnostics are English.
+        let (pk, _) = deterministic_mldsa65_keypair(2026);
+        let tr = TrustRoot::parse(&format!("[\"{}\"]", encode_hex(&pk))).expect("parse root");
+        let en_tampered = verify_ovb_bundle_with_locale_inner(&tampered, Some(&tr), Locale::EnUs);
+        assert!(!en_tampered.ok);
+        assert!(
+            en_tampered.phases[4].checks[3]
+                .detail
+                .as_deref()
+                .unwrap_or("")
+                .contains("computed BLAKE3 digest for"),
+            "unexpected en-US 5.4 detail: {:?}",
+            en_tampered.phases[4].checks[3].detail
+        );
+        assert!(
+            en_tampered.receipts[1]
+                .error
+                .as_deref()
+                .unwrap_or("")
+                .contains("failed ML-DSA-65 signature verification"),
+            "unexpected en-US receipt error: {:?}",
+            en_tampered.receipts[1].error
+        );
+        assert!(
+            en_tampered.phases[8].checks[3]
+                .detail
+                .as_deref()
+                .unwrap_or("")
+                .contains("MMR root"),
+            "unexpected en-US 9.4 detail: {:?}",
+            en_tampered.phases[8].checks[3].detail
+        );
+
+        // pt-BR uses Brazilian orthography ("arquivo", "Decodificação", "canônico").
+        let pt_br = verify_ovb_bundle_with_locale_inner(&bundle, Some(&tr), Locale::PtBr);
+        assert_eq!(pt_br.locale, "pt-BR");
+        assert!(pt_br.ok);
+        assert_eq!(
+            pt_br.phases[0].checks[0].label,
+            "Estrutura ZIP e tamanho do arquivo"
+        );
+        assert_eq!(
+            pt_br.phases[1].checks[1].label,
+            "Decodificação CBOR determinística (RFC 8949 §4.2)"
+        );
+
+        // pt-PT uses European Portuguese orthography ("ficheiro", "Descodificação", "canónico").
+        let pt_pt = verify_ovb_bundle_with_locale_inner(&bundle, Some(&tr), Locale::PtPt);
+        assert_eq!(pt_pt.locale, "pt-PT");
+        assert!(pt_pt.ok);
+        assert_eq!(
+            pt_pt.phases[0].checks[0].label,
+            "Estrutura ZIP e tamanho do ficheiro"
+        );
+        assert_eq!(
+            pt_pt.phases[1].checks[1].label,
+            "Descodificação CBOR determinística (RFC 8949 §4.2)"
         );
     }
 }
