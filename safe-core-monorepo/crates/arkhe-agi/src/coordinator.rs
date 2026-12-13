@@ -500,7 +500,7 @@ where
 
         let mut tool_turns: Vec<RecordedToolTurn> = Vec::new();
         let mut all_tools_succeeded = true;
-        let mut turn_tainted = false;
+        let turn_tainted = false;
         let mut rounds: usize = 0;
         let mut last_tool_outputs: Vec<String> = Vec::new();
 

@@ -949,7 +949,7 @@ where
         let mut tools_used = Vec::new();
         let mut final_content = String::new();
         let mut final_finish_reason = FinishReason::Stop;
-        let mut tool_output_rejected = false;
+        let tool_output_rejected = false;
 
         for round in 0..max_rounds {
             let request = InferenceRequest {

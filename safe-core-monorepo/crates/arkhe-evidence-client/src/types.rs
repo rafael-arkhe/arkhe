@@ -689,6 +689,7 @@ impl SignedCheckpoint {
             ));
         }
 
+        // arkhe-tee:allow-verify-async: TeeAttestationEvidence::verify_async delega a TdxVerifier::verify_async_with_claim com CollateralPolicy::FailClosedOnStale
         let tdx_ver = self.attestation.verify_async(trust).await?;
         let msg = self.verify_ml_dsa_signature_only(trust)?;
         Ok((msg, tdx_ver))
