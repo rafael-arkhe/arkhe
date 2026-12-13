@@ -377,7 +377,7 @@ class TestOrchestratorDashboard:
         with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as f:
             path = orch.export_dashboard(f.name)
         try:
-            with open(path, "r") as f:
+            with open(path) as f:
                 data = json.load(f)
             assert data["substrate"] == "1076.2"
             assert data["generation"] == 1

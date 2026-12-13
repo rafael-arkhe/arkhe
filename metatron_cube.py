@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """metatron_cube.py — espelho hermético (host, numpy) do metatron_unitary_kernel.c
 
 BLOCO 507 — Alicerce Metatrônico: Cubo de Metatron como evolução unitária

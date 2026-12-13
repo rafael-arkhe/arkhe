@@ -50,7 +50,6 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
-from typing import Dict, List, Optional
 
 import numpy as np
 
@@ -141,7 +140,7 @@ class GGUFHeader:
 class TensorInfo:
     name: str
     n_dims: int
-    dims: List[int]
+    dims: list[int]
     type_code: int
     offset: int
 
@@ -177,11 +176,11 @@ class ZKMLProof:
     model_hash: str
     input_hash: str
     output_hash: str
-    proof_bytes: Optional[bytes]
+    proof_bytes: bytes | None
     status: str
     created_at: float
-    verified_at: Optional[float] = None
-    verification_time_ms: Optional[float] = None
+    verified_at: float | None = None
+    verification_time_ms: float | None = None
 
 
 @dataclass
@@ -189,8 +188,8 @@ class AgenticStep:
     phase: str
     input_text: str
     output_text: str
-    tools_used: List[str]
-    reflection: Optional[str]
+    tools_used: list[str]
+    reflection: str | None
     theosis_at_step: float
     timestamp: float
 
@@ -200,8 +199,8 @@ class TemporalAnchor:
     anchor_id: str
     merkle_root: str
     zk_proof_hash: str
-    theosis_reading: Dict
-    block_number: Optional[int] = None
+    theosis_reading: dict
+    block_number: int | None = None
     confirmed: bool = False
 
 
@@ -209,13 +208,13 @@ class TemporalAnchor:
 class KlerosVerdict:
     case_id: str
     trigger_gate: str
-    trigger_reason: Dict
+    trigger_reason: dict
     verdict: str
-    evidence: Dict
+    evidence: dict
     timestamp: float
-    zk_proof_hash: Optional[str] = None
+    zk_proof_hash: str | None = None
     resolved: bool = False
-    resolution: Optional[str] = None
+    resolution: str | None = None
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
