@@ -521,9 +521,7 @@ def check_wiring(root: Path) -> list[str]:
     if not lean_agi_kernel.exists():
         errors.append(f"Arquivo Lean ausente: {LEAN_AGI_KERNEL_REL.as_posix()}")
     elif not LEAN_KERNEL_IMPORT_RE.search(lean_agi_kernel.read_text(encoding="utf-8")):
-        errors.append(
-            f"{LEAN_AGI_KERNEL_REL.as_posix()} deve importar `import AGIKernelParams`."
-        )
+        errors.append(f"{LEAN_AGI_KERNEL_REL.as_posix()} deve importar `import AGIKernelParams`.")
 
     lakefile = root / LEAN_LAKEFILE_REL
     if not lakefile.exists():
