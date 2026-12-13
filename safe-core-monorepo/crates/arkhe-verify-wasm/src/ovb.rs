@@ -540,14 +540,30 @@ fn parse_manifest_cbor(cbor: &CborValue) -> Result<ParsedManifest, OvbDiag> {
         })?;
     let mut files = BTreeMap::new();
     for (k, v) in files_map {
-        let path = k
-            .as_text()
-            .ok_or_else(|| t_for(locale, "ovb.manifest.non_text_file_key").to_string())?;
-        let digest_hex = v
-            .as_text()
-            .ok_or_else(|| format!("digest inválido para '{path}' em 'files'"))?;
-        let digest = decode_fixed_hex::<BLAKE3_LEN>(digest_hex)
-            .map_err(|e| format!("digest BLAKE3 inválido para '{path}': {e}"))?;
+        let path = k.as_text().ok_or_else(|| {
+            OvbDiag::new(
+                "OVB_MANIFEST_FILES_KEY_INVALID",
+                "Non-text file key in manifest 'files' table",
+            )
+        })?;
+        let digest_hex = v.as_text().ok_or_else(|| {
+            OvbDiag::with_params(
+                "OVB_MANIFEST_FILE_DIGEST_INVALID",
+                [
+                    ("path", path.to_string()),
+                    ("reason", "not a hex string".to_string()),
+                ],
+                format!("Invalid digest for '{path}' in 'files'"),
+            )
+        })?;
+        let digest = decode_fixed_hex::<BLAKE3_LEN>(digest_hex).map_err(|e| {
+            let reason = canonical_verify_error(&e);
+            OvbDiag::with_params(
+                "OVB_MANIFEST_FILE_DIGEST_INVALID",
+                [("path", path.to_string()), ("reason", reason.clone())],
+                format!("Invalid BLAKE3 digest for '{path}': {reason}"),
+            )
+        })?;
         files.insert(path.to_string(), digest);
     }
 
@@ -783,8 +799,9 @@ pub fn verify_ovb_bundle_with_locale_inner(
 ) -> OvbVerificationReport {
     let mut report = verify_ovb_bundle_with_trust_root_inner(bundle_bytes, trust_root);
     report.locale = locale.as_str().to_string();
-    if locale != Locale::EnUs {
-        for phase in &mut report.phases {
+    for phase in &mut report.phases {
+        phase.label = canonical_phase_label(&phase.key, locale).to_string();
+        if locale != Locale::EnUs {
             for check in &mut phase.checks {
                 if let Some(key) = static_check_l10n_key(&check.id) {
                     check.label = t_for(locale, key).to_string();
@@ -843,6 +860,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     bundle_bytes: &[u8],
     trust_root: Option<&TrustRoot>,
 ) -> OvbVerificationReport {
+    let locale = Locale::EnUs;
     let mut metadata = OvbMetadata {
         archive_bytes: bundle_bytes.len(),
         ..OvbMetadata::default()
@@ -1040,7 +1058,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     let manifest_cbor = if let Some(bytes) = manifest_bytes {
         match decode_canonical(bytes) {
             Ok(val) => {
-                p2.push("2.2", t_for(locale, "ovb.check.2_2.label"), true, None);
+                p2.push_ok("2.2", t_for(locale, "ovb.check.2_2.label"));
                 Some(val)
             }
             Err(err) => {
@@ -1048,8 +1066,11 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
                 p2.push_fail(
                     "2.2",
                     t_for(locale, "ovb.check.2_2.label"),
-                    false,
-                    Some(err.localized_message(locale)),
+                    OvbDiag::with_params(
+                        "OVB_MANIFEST_CBOR_INVALID",
+                        [("reason", reason.clone())],
+                        format!("Invalid CBOR manifest: {reason}"),
+                    ),
                 );
                 None
             }
@@ -1058,8 +1079,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
         p2.push_fail(
             "2.2",
             t_for(locale, "ovb.check.2_2.label"),
-            false,
-            Some(t_for(locale, "ovb.check.2_2.missing_manifest").to_string()),
+            OvbDiag::new("OVB_MANIFEST_MISSING", "manifest.cbor is missing"),
         );
         None
     };
@@ -1085,8 +1105,10 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
         p2.push_fail(
             "2.3",
             t_for(locale, "ovb.check.2_3.label"),
-            false,
-            Some(t_for(locale, "ovb.check.2_3.manifest_undecoded").to_string()),
+            OvbDiag::new(
+                "OVB_MANIFEST_DECODE_UNAVAILABLE",
+                "CBOR manifest could not be decoded",
+            ),
         );
         None
     };
@@ -1540,7 +1562,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     let policy_cbor = if let Some(bytes) = policy_bytes {
         match decode_canonical(bytes) {
             Ok(val) => {
-                p7.push("7.1", t_for(locale, "ovb.check.7_1.label"), true, None);
+                p7.push_ok("7.1", t_for(locale, "ovb.check.7_1.label"));
                 Some(val)
             }
             Err(err) => {
@@ -1548,8 +1570,11 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
                 p7.push_fail(
                     "7.1",
                     t_for(locale, "ovb.check.7_1.label"),
-                    false,
-                    Some(err.localized_message(locale)),
+                    OvbDiag::with_params(
+                        "OVB_POLICY_CBOR_INVALID",
+                        [("reason", reason.clone())],
+                        format!("Invalid policy.cbor CBOR: {reason}"),
+                    ),
                 );
                 None
             }
@@ -1558,8 +1583,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
         p7.push_fail(
             "7.1",
             t_for(locale, "ovb.check.7_1.label"),
-            false,
-            Some(t_for(locale, "ovb.check.7_1.missing_policy").to_string()),
+            OvbDiag::new("OVB_POLICY_MISSING", "policy.cbor is missing"),
         );
         None
     };
@@ -1936,7 +1960,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     ];
     let all_earlier_ok = earlier_phases.iter().all(|p| p.ok);
     let mut p10 = PhaseBuilder::new(10, "final_verdict", locale);
-    p10.push(
+    p10.push_result(
         "10.1",
         "Zero failures in phases 1–9 (fail-closed)",
         all_earlier_ok,
@@ -2960,19 +2984,19 @@ mod tests {
         }
         assert_eq!(
             report.phases[1].checks[1].label,
-            "Decodificação CBOR determinística (RFC 8949 §4.2)"
+            "Deterministic CBOR decoding (RFC 8949 §4.2)"
         );
         assert_eq!(
             report.phases[2].checks[3].label,
-            "Payload canônico de assinatura com separação de domínio"
+            "Canonical domain-separated signing payload"
         );
         assert_eq!(
             report.phases[3].checks[0].label,
-            "Cálculo canônico do Bundle ID (BLAKE3)"
+            "Canonical Bundle ID calculation (BLAKE3)"
         );
         assert_eq!(
             report.phases[6].checks[0].label,
-            "Decodificação CBOR determinística de policy.cbor"
+            "Deterministic CBOR decoding of policy.cbor"
         );
         assert_eq!(report.receipts.len(), 12);
         assert!(report.receipts.iter().all(|r| r.ok));
@@ -3028,7 +3052,7 @@ mod tests {
             TrustRoot::parse(&format!("[\"{}\"]", encode_hex(&demo_pk))).expect("parse demo root");
 
         let report = with_locale_env(None, None, || {
-            verify_ovb_bundle_with_trust_root_inner(&bundle, Some(&tr_demo))
+            verify_ovb_bundle_with_locale_inner(&bundle, Some(&tr_demo), Locale::from_env())
         });
 
         assert!(report.ok, "unexpected failure: {:?}", report.error);
@@ -3145,7 +3169,7 @@ mod tests {
         let tr_demo =
             TrustRoot::parse(&format!("[\"{}\"]", encode_hex(&demo_pk))).expect("parse demo root");
         let report = with_locale_env(None, None, || {
-            verify_ovb_bundle_with_trust_root_inner(&bundle, Some(&tr_demo))
+            verify_ovb_bundle_with_locale_inner(&bundle, Some(&tr_demo), Locale::PtBr)
         });
 
         assert!(report.ok, "unexpected failure: {:?}", report.error);

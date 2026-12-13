@@ -293,6 +293,24 @@ impl ConsistencyProof {
     }
 }
 
+/// Lightweight O(log N) rollback checkpoint for [`Mmr`].
+///
+/// Captures only the post-order node count, active mountain descriptors (at most
+/// 64 entries for `u64` leaf counts), and leaf count without copying the `nodes` buffer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MmrCheckpoint {
+    nodes_len: usize,
+    mountains: Arc<Vec<(usize, u32)>>,
+    leaf_count: u64,
+}
+
+impl MmrCheckpoint {
+    /// Returns the number of leaves captured in this checkpoint.
+    pub fn leaf_count(&self) -> u64 {
+        self.leaf_count
+    }
+}
+
 const RADIX_BITS: u32 = 5;
 const RADIX_SIZE: usize = 1 << RADIX_BITS;
 const RADIX_MASK: usize = RADIX_SIZE - 1;
@@ -463,6 +481,78 @@ impl PersistentHashVec {
             .expect("non-empty PersistentHashVec must have a root");
         Self::push_into(root, self.shift, index, hash);
         self.len += 1;
+    }
+
+    /// Appends all hashes from `hashes` in order.
+    pub fn extend_from_slice(&mut self, hashes: &[[u8; 32]]) {
+        for &hash in hashes {
+            self.push(hash);
+        }
+    }
+
+    /// Shortens the vector, keeping the first `new_len` elements and dropping the rest
+    /// in `O(log_32 N)` copy-on-write time.
+    ///
+    /// If `new_len` is greater than or equal to the current length, this has no effect.
+    pub fn truncate(&mut self, new_len: usize) {
+        if new_len >= self.len {
+            return;
+        }
+        if new_len == 0 {
+            self.root = None;
+            self.len = 0;
+            self.shift = 0;
+            return;
+        }
+
+        let last_index = new_len - 1;
+        if let Some(root) = self.root.as_mut() {
+            Self::truncate_node(root, self.shift, last_index);
+        }
+
+        while self.shift > 0 && (last_index >> self.shift) == 0 {
+            let next_root = match self.root.as_ref() {
+                Some(node) => match node.as_ref() {
+                    HashNode::Branch(branch) => branch.children[0].clone(),
+                    HashNode::Leaf(_) => break,
+                },
+                None => break,
+            };
+            self.root = next_root;
+            self.shift -= RADIX_BITS;
+        }
+
+        self.len = new_len;
+    }
+
+    fn truncate_node(node: &mut Arc<HashNode>, level: u32, last_index: usize) {
+        if level == 0 {
+            match Arc::make_mut(node) {
+                HashNode::Leaf(leaf) => {
+                    let keep = (last_index & RADIX_MASK) + 1;
+                    for slot in keep..(leaf.len as usize) {
+                        leaf.items[slot] = [0u8; 32];
+                    }
+                    leaf.len = keep as u8;
+                }
+                HashNode::Branch(_) => unreachable!("leaf chunk expected at level 0"),
+            }
+            return;
+        }
+
+        let last_slot = (last_index >> level) & RADIX_MASK;
+        match Arc::make_mut(node) {
+            HashNode::Branch(branch) => {
+                for slot in (last_slot + 1)..(branch.len as usize) {
+                    branch.children[slot] = None;
+                }
+                branch.len = (last_slot + 1) as u8;
+                if let Some(child) = branch.children[last_slot].as_mut() {
+                    Self::truncate_node(child, level - RADIX_BITS, last_index);
+                }
+            }
+            HashNode::Leaf(_) => unreachable!("branch chunk expected at level > 0"),
+        }
     }
 
     fn new_path(level: u32, hash: [u8; 32]) -> Arc<HashNode> {
@@ -801,7 +891,7 @@ impl Mmr {
             });
         }
         self.nodes.extend_from_slice(&delta.delta_nodes);
-        self.mountains = delta.mountains;
+        self.mountains = Arc::new(delta.mountains);
         self.leaf_count = delta.leaf_count;
         Ok(())
     }
@@ -1075,7 +1165,7 @@ impl<'a> MmrBatchOverlay<'a> {
             base,
             base_nodes_len: base.nodes.len(),
             delta_nodes: Vec::new(),
-            mountains: base.mountains.clone(),
+            mountains: base.mountains.to_vec(),
             leaf_count: base.leaf_count,
         }
     }
