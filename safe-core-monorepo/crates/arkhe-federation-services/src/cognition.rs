@@ -19,18 +19,18 @@ use uuid::Uuid;
 /// Implementação gRPC de [`CognitionService`] respaldada por `arkhe-agi`.
 pub struct CognitionGrpcService {
     signing_key: SigningKey,
-    trusted_intent_signer: Option<VerifyingKey>,
+    trusted_intent_signer: VerifyingKey,
     allowed_peers: Vec<String>,
     planner: Arc<dyn TaskPlanner>,
     model_id: String,
 }
 
 impl CognitionGrpcService {
-    /// Cria o serviço gRPC de cognição com chave de assinatura Ed25519 e allowlist mTLS.
+    /// Cria o serviço gRPC de cognição com chave de assinatura Ed25519, chave confiável fixada e allowlist mTLS.
     #[must_use]
     pub fn new(
         signing_key: SigningKey,
-        trusted_intent_signer: Option<VerifyingKey>,
+        trusted_intent_signer: VerifyingKey,
         allowed_peers: Vec<String>,
     ) -> Self {
         Self {
@@ -86,8 +86,8 @@ impl CognitionService for CognitionGrpcService {
         let intent = req
             .intent
             .ok_or_else(|| Status::invalid_argument("FAIL_CLOSED: missing WorkIntent"))?;
-        let intent_digest = verify_work_intent(&intent, self.trusted_intent_signer.as_ref())
-            .map_err(|err| {
+        let intent_digest =
+            verify_work_intent(&intent, &self.trusted_intent_signer).map_err(|err| {
                 tracing::warn!(
                     event = "cognition.intent_rejected",
                     peer = %peer_id,
