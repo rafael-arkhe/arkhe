@@ -6,6 +6,7 @@ use arkhe_core::{SafetyVerdict, SafetyVerifier};
 use async_trait::async_trait;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use unicode_normalization::UnicodeNormalization;
 
 /// Ações padrão historicamente monitoradas por [`PromptGuardVerifier`].
 ///
@@ -84,6 +85,67 @@ pub struct DetectionResult {
     pub warnings: Vec<String>,
 }
 
+fn is_invisible_format_char(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00AD}'
+            | '\u{034F}'
+            | '\u{061C}'
+            | '\u{115F}'..='\u{1160}'
+            | '\u{17B4}'..='\u{17B5}'
+            | '\u{180E}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{FE00}'..='\u{FE0F}'
+            | '\u{FEFF}'
+            | '\u{FFA0}'
+            | '\u{E0000}'..='\u{E007F}'
+            | '\u{E0100}'..='\u{E01EF}'
+    )
+}
+
+/// Normaliza texto não confiável em múltiplos estágios antes da detecção e
+/// sanitização:
+/// 1. Remove caracteres de largura zero e formatação invisível.
+/// 2. Aplica normalização Unicode NFKC (convertendo homóglifos fullwidth e de
+///    compatibilidade) e remove eventuais resíduos invisíveis.
+/// 3. Colapsa espaços em branco internos ao redor de tokens de controle
+///    (`[ INST ]`, `< < SYS > >`, `< | ... | >`).
+pub fn normalize_for_detection(text: &str) -> String {
+    let stripped: String = text
+        .chars()
+        .filter(|&c| !is_invisible_format_char(c))
+        .collect();
+    let nfkc: String = stripped
+        .nfkc()
+        .filter(|&c| !is_invisible_format_char(c))
+        .collect();
+
+    static INST_WS_RE: OnceLock<Regex> = OnceLock::new();
+    static SYS_WS_RE: OnceLock<Regex> = OnceLock::new();
+    static PIPE_WS_RE: OnceLock<Regex> = OnceLock::new();
+
+    let inst_re = INST_WS_RE.get_or_init(|| {
+        Regex::new(r"(?i)\[\s*(/?)\s*INST\s*\]")
+            .expect("regex estática de normalização INST é válida")
+    });
+    let sys_re = SYS_WS_RE.get_or_init(|| {
+        Regex::new(r"(?i)<\s*<\s*(/?)\s*SYS\s*>\s*>")
+            .expect("regex estática de normalização SYS é válida")
+    });
+    let pipe_re = PIPE_WS_RE.get_or_init(|| {
+        Regex::new(r"(?i)<\s*\|\s*([^|<>\r\n]+?)\s*\|\s*>")
+            .expect("regex estática de normalização pipe é válida")
+    });
+
+    let stage1 = inst_re.replace_all(&nfkc, "[${1}INST]");
+    let stage2 = sys_re.replace_all(&stage1, "<<${1}SYS>>");
+    let stage3 = pipe_re.replace_all(&stage2, "<|${1}|>");
+    stage3.into_owned()
+}
+
 /// Remove tokens de controle de templates de chat (`[INST]`, `[/INST]`,
 /// `<<SYS>>`, `<</SYS>>` e `<|...|>`) após canonicalização determinística de
 /// caracteres invisíveis, preservando o restante do texto.
@@ -146,8 +208,8 @@ impl PromptInjectionDetector {
         )
     }
 
-    /// Detecta injection em um texto aplicando limiares normalizados (`0.0..=1.0`)
-    /// personalizados para `Flag` e `Reject`.
+    /// Detecta injection em um texto aplicando normalização multi-estágio e
+    /// limiares normalizados (`0.0..=1.0`) personalizados para `Flag` e `Reject`.
     pub fn detect_with_thresholds(
         &self,
         text: &str,
@@ -265,7 +327,17 @@ impl<V: SafetyVerifier> PromptGuardVerifier<V> {
         }
     }
 
-    /// Cria um [`PromptGuardVerifier`] com um [`PromptInjectionDetector`] explícito.
+    /// Cria um [`PromptGuardVerifier`] com uma [`PromptGuardPolicy`] explícita.
+    pub fn with_policy(inner: V, policy: PromptGuardPolicy) -> Self {
+        Self {
+            inner,
+            detector: PromptInjectionDetector::new(),
+            policy,
+        }
+    }
+
+    /// Cria um [`PromptGuardVerifier`] com um [`PromptInjectionDetector`] explícito
+    /// e a política padrão.
     pub fn with_detector(inner: V, detector: PromptInjectionDetector) -> Self {
         Self {
             inner,
@@ -313,6 +385,11 @@ impl<V: SafetyVerifier> PromptGuardVerifier<V> {
     /// Retorna referência ao verificador interno.
     pub fn inner(&self) -> &V {
         &self.inner
+    }
+
+    /// Retorna referência à [`PromptGuardPolicy`] ativa.
+    pub fn policy(&self) -> &PromptGuardPolicy {
+        &self.policy
     }
 }
 

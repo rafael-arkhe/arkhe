@@ -32,7 +32,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { MessageCatalog } from '../i18n/types';
 import tabStyles from './OvbAuditConsoleTabs.module.css';
-import { resolveOvbCheckLabel, resolveOvbDiagnostic } from './ovb-diagnostics';
+import {
+  OvbDiagnosticCodeDisclosure,
+  resolveOvbCheckLabel,
+  resolveOvbDiagnostic,
+} from './ovb-diagnostics';
 import {
   buildExportFilename,
   downloadTextFile,
@@ -42,6 +46,7 @@ import {
   shortenReceiptDigest,
 } from './ovb-export';
 import { resolveOvbPhaseLabel } from './ovb-phase-label';
+import { formatOvbVerdict } from './ovb-verdict';
 import type { OvbVerdictKind, OvbVerificationReport } from './verify-protocol';
 
 export type AuditTab = 'phases' | 'receipts' | 'metadata' | 'raw-json';
@@ -402,24 +407,34 @@ export function OvbAuditConsole({
             <span className="ovb-pill ovb-pill--pending" data-testid="ovb-verifying-badge">
               {catalog.app.ovb.verifyingLabel}
             </span>
-          ) : verdict ? (
-            <span
-              className={`ovb-pill ovb-pill--${verdict.tone}`}
-              role={suppressVerdictLiveRegion ? undefined : 'status'}
-              aria-live={suppressVerdictLiveRegion ? undefined : 'polite'}
-              data-testid="ovb-overall-verdict"
-              data-verdict-kind={verdict.kind}
-              data-verdict-tone={verdict.tone}
-            >
-              {verdict.tone === 'verified' ? (
-                <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
-              ) : verdict.tone === 'error' ? (
-                <AlertCircle size={14} strokeWidth={2} aria-hidden="true" />
-              ) : (
-                <AlertTriangle size={14} strokeWidth={2} aria-hidden="true" />
-              )}
-              <span>{verdict.pillText}</span>
-            </span>
+          ) : verdict && report ? (
+            (() => {
+              const formattedVerdict = formatOvbVerdict(report, catalog);
+              const toneClass = `ovb-pill--${verdict.tone}`;
+              const pillClasses =
+                formattedVerdict.pillClass === toneClass
+                  ? `ovb-pill ${toneClass}`
+                  : `ovb-pill ${formattedVerdict.pillClass} ${toneClass}`;
+              return (
+                <span
+                  className={pillClasses}
+                  role={suppressVerdictLiveRegion ? undefined : 'status'}
+                  aria-live={suppressVerdictLiveRegion ? undefined : 'polite'}
+                  data-testid="ovb-overall-verdict"
+                  data-verdict-kind={verdict.kind}
+                  data-verdict-tone={verdict.tone}
+                >
+                  {verdict.tone === 'verified' ? (
+                    <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
+                  ) : verdict.tone === 'error' ? (
+                    <AlertCircle size={14} strokeWidth={2} aria-hidden="true" />
+                  ) : (
+                    <AlertTriangle size={14} strokeWidth={2} aria-hidden="true" />
+                  )}
+                  <span>{verdict.pillText}</span>
+                </span>
+              );
+            })()
           ) : (
             <span className="ovb-pill ovb-pill--pending">
               {catalog.app.ovb.noReportPlaceholder}
@@ -708,12 +723,12 @@ export function OvbAuditConsole({
                                 className="ovb-diag-ref"
                                 data-testid={`ovb-phase-${phase.number}-ref`}
                               >
-                                <code
-                                  className="ovb-diag-code"
-                                  data-testid={`ovb-phase-${phase.number}-code`}
-                                >
-                                  {resolvedErr.code}
-                                </code>
+                                <OvbDiagnosticCodeDisclosure
+                                  code={resolvedErr.code}
+                                  catalog={catalog}
+                                  codeTestId={`ovb-phase-${phase.number}-code`}
+                                  testIdPrefix={`ovb-phase-${phase.number}`}
+                                />
                                 <button
                                   type="button"
                                   className="ovb-icon-btn ovb-diag-ref__copy"
@@ -820,12 +835,12 @@ export function OvbAuditConsole({
                                         className="ovb-diag-ref"
                                         data-testid={`ovb-check-${check.id}-ref`}
                                       >
-                                        <code
-                                          className="ovb-diag-code"
-                                          data-testid={`ovb-check-${check.id}-code`}
-                                        >
-                                          {diagCode}
-                                        </code>
+                                        <OvbDiagnosticCodeDisclosure
+                                          code={diagCode}
+                                          catalog={catalog}
+                                          codeTestId={`ovb-check-${check.id}-code`}
+                                          testIdPrefix={`ovb-check-${check.id}`}
+                                        />
                                         <button
                                           type="button"
                                           className="ovb-icon-btn ovb-diag-ref__copy"
