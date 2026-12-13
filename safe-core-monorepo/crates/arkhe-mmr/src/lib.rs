@@ -465,6 +465,13 @@ impl PersistentHashVec {
         self.len += 1;
     }
 
+    /// Appends all 32-byte hashes from `slice` in order via [`Self::push`].
+    pub fn extend_from_slice(&mut self, slice: &[[u8; 32]]) {
+        for &hash in slice {
+            self.push(hash);
+        }
+    }
+
     fn new_path(level: u32, hash: [u8; 32]) -> Arc<HashNode> {
         let mut node = Arc::new(HashNode::Leaf(LeafChunk::single(hash)));
         let mut cur_level = 0;
@@ -628,34 +635,6 @@ impl Mmr {
         self.nodes.len()
     }
 
-    /// Captures a lightweight O(log N) checkpoint of the current MMR state without
-    /// copying the underlying post-order `nodes` vector.
-    pub fn checkpoint(&self) -> MmrCheckpoint {
-        MmrCheckpoint {
-            nodes_len: self.nodes.len(),
-            mountains: self.mountains.clone(),
-            leaf_count: self.leaf_count,
-        }
-    }
-
-    /// Rolls back the MMR to a previously captured [`MmrCheckpoint`] in O(log N) time.
-    ///
-    /// Truncates `self.nodes` to `checkpoint.nodes_len` and restores `self.mountains`
-    /// and `self.leaf_count`.
-    pub fn rollback(&mut self, checkpoint: MmrCheckpoint) {
-        debug_assert!(
-            checkpoint.nodes_len <= self.nodes.len(),
-            "cannot rollback MMR to a checkpoint ahead of current nodes_len"
-        );
-        debug_assert!(
-            checkpoint.leaf_count <= self.leaf_count,
-            "cannot rollback MMR to a checkpoint ahead of current leaf_count"
-        );
-        self.nodes.truncate(checkpoint.nodes_len);
-        self.mountains = checkpoint.mountains;
-        self.leaf_count = checkpoint.leaf_count;
-    }
-
     /// Returns the current mountain peaks ordered left-to-right.
     pub fn peaks(&self) -> Vec<[u8; 32]> {
         self.mountains
@@ -801,7 +780,7 @@ impl Mmr {
             });
         }
         self.nodes.extend_from_slice(&delta.delta_nodes);
-        self.mountains = delta.mountains;
+        self.mountains = Arc::new(delta.mountains);
         self.leaf_count = delta.leaf_count;
         Ok(())
     }
@@ -1075,7 +1054,7 @@ impl<'a> MmrBatchOverlay<'a> {
             base,
             base_nodes_len: base.nodes.len(),
             delta_nodes: Vec::new(),
-            mountains: base.mountains.clone(),
+            mountains: base.mountains.as_ref().clone(),
             leaf_count: base.leaf_count,
         }
     }
