@@ -309,9 +309,7 @@ def test_convergence_bounds_and_policy_ceiling_enforcement():
     )
     weak_bundle = _generate_sample_bundle(convergence_bounds=weak_bounds)
     with pytest.raises(rsi_evidence.SchemaValidationError, match="Policy ceiling exceeded"):
-        rsi_evidence.validate_evidence_bundle(
-            weak_bundle, trusted_pubkeys=[TEST_NOSTR_PUBKEY_HEX]
-        )
+        rsi_evidence.validate_evidence_bundle(weak_bundle, trusted_pubkeys=[TEST_NOSTR_PUBKEY_HEX])
 
 
 def test_diverging_synthetic_metrics_fail_construction_and_validation():
@@ -697,9 +695,7 @@ def test_rust_and_python_tamper_errors_match_step_index_and_reason(tamper_fn):
             bundle, trusted_pubkeys=[TEST_NOSTR_PUBKEY_HEX], verify_with_rust=False
         )
     with pytest.raises(rsi_evidence.SchemaValidationError) as rs_exc:
-        rsi_evidence.validate_evidence_bundle_rust(
-            bundle, trusted_pubkeys=[TEST_NOSTR_PUBKEY_HEX]
-        )
+        rsi_evidence.validate_evidence_bundle_rust(bundle, trusted_pubkeys=[TEST_NOSTR_PUBKEY_HEX])
 
     assert py_exc.value.step_index == expected_step
     assert rs_exc.value.step_index == expected_step
