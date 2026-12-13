@@ -171,6 +171,8 @@ export interface OvbVerifierPanelProps {
   onRestartVerifier?: () => void;
   /** Optional per-verification timeout in milliseconds (defaults to DEFAULT_EPHEMERAL_TIMEOUT_MS). */
   timeoutMs?: number;
+  /** Optional override for directory selection support detection (primarily for tests). */
+  directorySelectionSupported?: boolean;
 }
 
 export function OvbVerifierPanel({
