@@ -288,7 +288,9 @@ impl PersistenceWorker {
             }
             guard.records.extend(prepared.built_records.iter().cloned());
             guard.latest_checkpoint = Some(prepared.anchored_checkpoint.clone());
-        }
+            prev_mmr
+        };
+        drop(old_mmr_snapshot);
 
         self.records.extend(prepared.built_records.iter().cloned());
         self.latest_checkpoint = Some(prepared.anchored_checkpoint.clone());
@@ -340,15 +342,16 @@ impl PersistenceWorker {
             reply_senders.push(item.reply_tx);
         }
 
-        // Calcula raiz especulativa, provas de inclusão e delta sobre o único MMR
-        // compartilhado em ReadState sob bloqueio de leitura curto, liberando-o antes
-        // de assinatura ML-DSA-65, E/S de WAL e ancoragem em quórum.
-        let (mmr_root, tree_size, inclusion_proofs, mmr_delta) = {
+        // Clona o snapshot persistente do MMR em O(1) sob bloqueio de leitura curto,
+        // liberando-o imediatamente antes de inserir folhas, gerar provas, assinar
+        // com ML-DSA-65, gravar no WAL e ancorar no quórum.
+        let mut speculative_mmr = {
             let guard = self.read_state.blocking_read();
-            let mut overlay = guard.mmr.begin_batch();
-            for &leaf_digest in &leaf_digests {
-                overlay.push_leaf(leaf_digest);
-            }
+            guard.mmr.clone()
+        };
+        for &leaf_digest in &leaf_digests {
+            speculative_mmr.push_leaf(leaf_digest);
+        }
 
             let mmr_root = overlay.root();
             let tree_size = overlay.len();
@@ -361,9 +364,13 @@ impl PersistenceWorker {
                 inclusion_proofs.push(proof);
             }
 
-            let delta = overlay.into_delta();
-            (mmr_root, tree_size, inclusion_proofs, delta)
-        };
+        let mut inclusion_proofs = Vec::with_capacity(built_records.len());
+        for record in &built_records {
+            let proof = speculative_mmr
+                .inclusion_proof(record.index)
+                .map_err(|e| format!("erro ao gerar prova de inclusão AKG-MMR-v2: {e}"))?;
+            inclusion_proofs.push(proof);
+        }
         let mmr_root_hex = hex::encode(mmr_root);
 
         // 2. Assina o checkpoint do lote com ML-DSA-65 fora do executor Tokio.
@@ -418,7 +425,8 @@ impl PersistenceWorker {
         };
 
         // 4. Ancora no quórum distribuído de testemunhas ANTES de confirmar em memória
-        //    ou publicar em ReadState. Em caso de falha, desfaz o lote no WAL (fail-closed).
+        //    ou publicar em ReadState. Em caso de falha, desfaz o lote no WAL (fail-closed)
+        //    e descarta `speculative_mmr`.
         let (done_tx, done_rx) = oneshot::channel();
         if self
             .anchor_req_tx
