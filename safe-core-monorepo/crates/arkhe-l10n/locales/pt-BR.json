@@ -7,6 +7,7 @@
   "verify_error.untrusted_key": "chave pública apresentada não está no trust root",
   "verify_error.invalid_public_key": "chave pública Ed25519 inválida",
   "verify_error.invalid_signature": "assinatura Ed25519 inválida",
+  "verify_error.unregistered_context": "contexto de domínio FIPS 204 não registrado",
   "verify_error.digest_mismatch": "digest SHA-256 não confere com o declarado",
   "verify_error.invalid_inclusion_proof": "prova de inclusão Merkle inválida: {detail}",
   "verify_error.invalid_consistency_proof": "prova de consistência inválida: {detail}",

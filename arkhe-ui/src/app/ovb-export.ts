@@ -79,7 +79,7 @@ function toCliPhase(phase: OvbPhaseReport): CliOvbPhaseReport {
     ok: phase.ok,
     passed_checks: phase.passedChecks,
     total_checks: phase.totalChecks,
-    checks: phase.checks.map(toCliCheck),
+    checks: (phase.checks ?? []).map(toCliCheck),
     error: phase.error,
   };
 }
@@ -121,9 +121,9 @@ export function toCliOvbReport(report: OvbVerificationReport): CliOvbVerificatio
     total_phases: report.totalPhases,
     passed_checks: report.passedChecks,
     total_checks: report.totalChecks,
-    phases: report.phases.map(toCliPhase),
+    phases: (report.phases ?? []).map(toCliPhase),
     metadata: toCliMetadata(report.metadata),
-    receipts: report.receipts.map(toCliReceipt),
+    receipts: (report.receipts ?? []).map(toCliReceipt),
     error: report.error,
   };
 }
@@ -131,6 +131,217 @@ export function toCliOvbReport(report: OvbVerificationReport): CliOvbVerificatio
 /** Formata o relatório completo em JSON indentado compatível com o CLI. */
 export function formatCliOvbJson(report: OvbVerificationReport): string {
   return JSON.stringify(toCliOvbReport(report), null, 2);
+}
+
+/** Regra SARIF v2.1.0 derivada de uma verificação ou fase com falha. */
+export interface SarifReportingDescriptor {
+  id: string;
+  name: string;
+  shortDescription: {
+    text: string;
+  };
+  defaultConfiguration: {
+    level: 'error' | 'warning' | 'note';
+  };
+}
+
+/** Ocorrência SARIF v2.1.0 para uma verificação ou fase que falhou. */
+export interface SarifResult {
+  ruleId: string;
+  level: 'error' | 'warning' | 'note';
+  message: {
+    text: string;
+  };
+  locations: Array<{
+    physicalLocation: {
+      artifactLocation: {
+        uri: string;
+      };
+    };
+  }>;
+  properties: {
+    phaseNumber: number;
+    phaseKey: string;
+    phaseLabel: string;
+    checkId?: string;
+  };
+}
+
+/** Execução SARIF v2.1.0 do verificador offline de pacotes `.ovb`. */
+export interface SarifRun {
+  tool: {
+    driver: {
+      name: string;
+      informationUri: string;
+      rules: SarifReportingDescriptor[];
+    };
+  };
+  results: SarifResult[];
+  invocations: Array<{
+    executionSuccessful: boolean;
+    properties: {
+      ok: boolean;
+      verdictKind: OvbVerificationReport['verdictKind'];
+      passedPhases: number;
+      totalPhases: number;
+      passedChecks: number;
+      totalChecks: number;
+      bundleId: string | null;
+      mmrRoot: string | null;
+      computedMmrRoot: string | null;
+    };
+  }>;
+}
+
+/** Documento SARIF v2.1.0 completo para integração em CI e auditoria offline. */
+export interface SarifLog {
+  $schema: 'https://json.schemastore.org/sarif-2.1.0.json';
+  version: '2.1.0';
+  runs: SarifRun[];
+}
+
+function resolveReceiptUriForCheck(
+  report: OvbVerificationReport,
+  check: OvbCheckReport,
+  fallbackUri: string,
+): string {
+  const haystack = `${check.id} ${check.label} ${check.detail ?? ''}`.toLowerCase();
+  for (const receipt of report.receipts ?? []) {
+    if (
+      (receipt.path && haystack.includes(receipt.path.toLowerCase())) ||
+      (receipt.receiptId && haystack.includes(receipt.receiptId.toLowerCase()))
+    ) {
+      return receipt.path;
+    }
+  }
+  return fallbackUri;
+}
+
+/**
+ * Converte o relatório de verificação `.ovb` em um objeto SARIF v2.1.0,
+ * mapeando cada fase e verificação com falha sem nenhuma chamada de rede.
+ */
+export function toOvbSarifLog(report: OvbVerificationReport, bundleName = 'bundle.ovb'): SarifLog {
+  const rulesById = new Map<string, SarifReportingDescriptor>();
+  const results: SarifResult[] = [];
+  const artifactUri = bundleName.trim() || 'bundle.ovb';
+
+  for (const phase of report.phases ?? []) {
+    const failedChecks = (phase.checks ?? []).filter((check) => !check.ok);
+
+    if (failedChecks.length > 0) {
+      for (const check of failedChecks) {
+        const ruleId = check.id.trim() || `phase.${phase.key || phase.number}`;
+        const level: 'error' | 'warning' =
+          report.verdictKind === 'untrusted_signer' && check.id === '3.6' ? 'warning' : 'error';
+
+        if (!rulesById.has(ruleId)) {
+          rulesById.set(ruleId, {
+            id: ruleId,
+            name: phase.key || `phase_${phase.number}`,
+            shortDescription: { text: check.label || phase.label },
+            defaultConfiguration: { level },
+          });
+        }
+
+        const messageText = check.detail ? `${check.label}: ${check.detail}` : check.label;
+        const uri = resolveReceiptUriForCheck(report, check, artifactUri);
+
+        results.push({
+          ruleId,
+          level,
+          message: { text: messageText },
+          locations: [
+            {
+              physicalLocation: {
+                artifactLocation: { uri },
+              },
+            },
+          ],
+          properties: {
+            phaseNumber: phase.number,
+            phaseKey: phase.key,
+            phaseLabel: phase.label,
+            checkId: check.id,
+          },
+        });
+      }
+      continue;
+    }
+
+    if (!phase.ok) {
+      const ruleId = `phase.${phase.key || phase.number}`;
+      const level: 'error' | 'warning' =
+        report.verdictKind === 'untrusted_signer' && phase.key === 'mldsa65_signature'
+          ? 'warning'
+          : 'error';
+
+      if (!rulesById.has(ruleId)) {
+        rulesById.set(ruleId, {
+          id: ruleId,
+          name: phase.key || `phase_${phase.number}`,
+          shortDescription: { text: phase.label },
+          defaultConfiguration: { level },
+        });
+      }
+
+      results.push({
+        ruleId,
+        level,
+        message: { text: phase.error ?? phase.label },
+        locations: [
+          {
+            physicalLocation: {
+              artifactLocation: { uri: artifactUri },
+            },
+          },
+        ],
+        properties: {
+          phaseNumber: phase.number,
+          phaseKey: phase.key,
+          phaseLabel: phase.label,
+        },
+      });
+    }
+  }
+
+  return {
+    $schema: 'https://json.schemastore.org/sarif-2.1.0.json',
+    version: '2.1.0',
+    runs: [
+      {
+        tool: {
+          driver: {
+            name: 'arkhe-ovb-verifier',
+            informationUri: 'https://github.com/rafael-arkhe/arkhe',
+            rules: Array.from(rulesById.values()),
+          },
+        },
+        results,
+        invocations: [
+          {
+            executionSuccessful: true,
+            properties: {
+              ok: report.ok,
+              verdictKind: report.verdictKind,
+              passedPhases: report.passedPhases,
+              totalPhases: report.totalPhases,
+              passedChecks: report.passedChecks,
+              totalChecks: report.totalChecks,
+              bundleId: report.metadata.bundleId,
+              mmrRoot: report.metadata.mmrRoot,
+              computedMmrRoot: report.metadata.computedMmrRoot,
+            },
+          },
+        ],
+      },
+    ],
+  };
+}
+
+/** Formata falhas de fases e verificações `.ovb` em JSON SARIF v2.1.0 indentado. */
+export function formatOvbSarif(report: OvbVerificationReport, bundleName = 'bundle.ovb'): string {
+  return JSON.stringify(toOvbSarifLog(report, bundleName), null, 2);
 }
 
 function escapeCsvCell(value: string): string {

@@ -115,6 +115,7 @@ npm run format:check
 npm run build:wasm
 npm run typecheck
 npx vitest run --coverage
+npm run build:app
 npm run build-storybook
 npx playwright test
 ```
@@ -462,6 +463,7 @@ npm run format:check
 npm run build:wasm
 npm run typecheck
 npx vitest run --coverage
+npm run build:app
 npm run build-storybook
 npx playwright test
 ```
