@@ -15,6 +15,14 @@ on:
         description: "Verificar se os workflows e jobs de CI citados em AGENTS.md existem"
         type: boolean
         default: true
+      validate_toml:
+        description: "Validar sintaxe TOML e chaves duplicadas em todos os Cargo.toml rastreados"
+        type: boolean
+        default: true
+      validate_ci_parity:
+        description: "Verificar paridade entre scripts Python rápidos de CI, .pre-commit-config.yaml e AGENTS.md"
+        type: boolean
+        default: true
       precommit_config_path:
         description: "Caminho do arquivo .pre-commit-config.yaml relativo à raiz do repositório"
         type: string
@@ -94,6 +102,8 @@ jobs:
           VALIDATE_PRECOMMIT: ${{ inputs.validate_precommit }}
           ENFORCE_SHA_PINS: ${{ inputs.enforce_sha_pins }}
           VALIDATE_AGENTS_JOBS: ${{ inputs.validate_agents_jobs }}
+          VALIDATE_TOML: ${{ inputs.validate_toml }}
+          VALIDATE_CI_PARITY: ${{ inputs.validate_ci_parity }}
           PRECOMMIT_CONFIG_PATH: ${{ inputs.precommit_config_path }}
           AGENTS_PATH: ${{ inputs.agents_path }}
           WORKFLOWS_DIR: ${{ inputs.workflows_dir }}
@@ -115,6 +125,8 @@ jobs:
             --validate-precommit "${VALIDATE_PRECOMMIT:-true}" \
             --enforce-sha-pins "${ENFORCE_SHA_PINS:-true}" \
             --validate-agents-jobs "${VALIDATE_AGENTS_JOBS:-true}" \
+            --validate-toml "${VALIDATE_TOML:-true}" \
+            --validate-ci-parity "${VALIDATE_CI_PARITY:-true}" \
             --report-out "guardrail-audit-report.json"
 
       - name: Upload guardrail audit report

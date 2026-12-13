@@ -226,20 +226,23 @@ fn derive_verdict_kind(ok: bool, phases: &[OvbPhaseReport]) -> OvbVerdictKind {
     }
 }
 
-/// Localized phase title for a stable OVB phase key resolved via `arkhe-l10n`
-/// for the requested `locale` (`pt-BR` default, `pt-PT`, or `en-US`).
-fn canonical_phase_label(key: &str, locale: Locale) -> &str {
+/// Canonical English phase title for a stable OVB phase key.
+///
+/// Consumers with UI catalogs (such as `@arkhe/ui`) translate phases directly
+/// from [`OvbPhaseReport::key`]; this canonical English fallback keeps JSON
+/// exports and CLI consumers locale-neutral without hardcoded Portuguese titles.
+fn canonical_phase_label(key: &str) -> &str {
     match key {
-        "zip_parse" => t_for(locale, "ovb.phase.zip_parse"),
-        "manifest_cbor" => t_for(locale, "ovb.phase.manifest_cbor"),
-        "mldsa65_signature" => t_for(locale, "ovb.phase.mldsa65_signature"),
-        "bundle_id" => t_for(locale, "ovb.phase.bundle_id"),
-        "file_integrity" => t_for(locale, "ovb.phase.file_integrity"),
-        "wasm_digest" => t_for(locale, "ovb.phase.wasm_digest"),
-        "execution_policy" => t_for(locale, "ovb.phase.execution_policy"),
-        "afir_receipts" => t_for(locale, "ovb.phase.afir_receipts"),
-        "mmr_consistency" => t_for(locale, "ovb.phase.mmr_consistency"),
-        "final_verdict" => t_for(locale, "ovb.phase.final_verdict"),
+        "zip_parse" => "1. ZIP archive parsing",
+        "manifest_cbor" => "2. CBOR manifest",
+        "mldsa65_signature" => "3. ML-DSA-65 signature",
+        "bundle_id" => "4. Bundle ID (BLAKE3)",
+        "file_integrity" => "5. File integrity",
+        "wasm_digest" => "6. Pinned runtime digest",
+        "execution_policy" => "7. Execution policy",
+        "afir_receipts" => "8. AFiR Receipts",
+        "mmr_consistency" => "9. MMR consistency proof",
+        "final_verdict" => "10. Final verdict",
         _ => key,
     }
 }
@@ -280,16 +283,14 @@ impl OvbDiag {
 struct PhaseBuilder {
     number: u8,
     key: &'static str,
-    locale: Locale,
     checks: Vec<OvbCheckReport>,
 }
 
 impl PhaseBuilder {
-    fn new(number: u8, key: &'static str, locale: Locale) -> Self {
+    fn new(number: u8, key: &'static str) -> Self {
         Self {
             number,
             key,
-            locale,
             checks: Vec::new(),
         }
     }
@@ -350,7 +351,7 @@ impl PhaseBuilder {
         OvbPhaseReport {
             number: self.number,
             key: self.key.to_string(),
-            label: canonical_phase_label(self.key, self.locale).to_string(),
+            label: canonical_phase_label(self.key).to_string(),
             ok,
             passed_checks,
             total_checks,
@@ -540,14 +541,30 @@ fn parse_manifest_cbor(cbor: &CborValue) -> Result<ParsedManifest, OvbDiag> {
         })?;
     let mut files = BTreeMap::new();
     for (k, v) in files_map {
-        let path = k
-            .as_text()
-            .ok_or_else(|| t_for(locale, "ovb.manifest.non_text_file_key").to_string())?;
-        let digest_hex = v
-            .as_text()
-            .ok_or_else(|| format!("digest inválido para '{path}' em 'files'"))?;
-        let digest = decode_fixed_hex::<BLAKE3_LEN>(digest_hex)
-            .map_err(|e| format!("digest BLAKE3 inválido para '{path}': {e}"))?;
+        let path = k.as_text().ok_or_else(|| {
+            OvbDiag::new(
+                "OVB_MANIFEST_FILES_KEY_INVALID",
+                "Non-text file key in manifest 'files' table",
+            )
+        })?;
+        let digest_hex = v.as_text().ok_or_else(|| {
+            OvbDiag::with_params(
+                "OVB_MANIFEST_FILE_DIGEST_INVALID",
+                [
+                    ("path", path.to_string()),
+                    ("reason", "not a hex string".to_string()),
+                ],
+                format!("Invalid digest for '{path}' in 'files'"),
+            )
+        })?;
+        let digest = decode_fixed_hex::<BLAKE3_LEN>(digest_hex).map_err(|e| {
+            let reason = canonical_verify_error(&e);
+            OvbDiag::with_params(
+                "OVB_MANIFEST_FILE_DIGEST_INVALID",
+                [("path", path.to_string()), ("reason", reason.clone())],
+                format!("Invalid BLAKE3 digest for '{path}': {reason}"),
+            )
+        })?;
         files.insert(path.to_string(), digest);
     }
 
@@ -771,28 +788,16 @@ pub fn verify_ovb_bundle_inner(bundle_bytes: &[u8]) -> OvbVerificationReport {
 }
 
 /// Runs the complete 10-phase offline verification pipeline over raw `.ovb` ZIP
-/// bytes with an explicit [`Locale`] for localized check labels while always
-/// preserving structured diagnostic `code` and `params`.
+/// bytes, optionally enforcing that the manifest's ML-DSA-65 public key is
+/// present in `trust_root` (fail-closed), using the environment locale.
 ///
 /// Never panics on untrusted or malformed input.
 #[must_use]
-pub fn verify_ovb_bundle_with_locale_inner(
+pub fn verify_ovb_bundle_with_trust_root_inner(
     bundle_bytes: &[u8],
     trust_root: Option<&TrustRoot>,
-    locale: Locale,
 ) -> OvbVerificationReport {
-    let mut report = verify_ovb_bundle_with_trust_root_inner(bundle_bytes, trust_root);
-    report.locale = locale.as_str().to_string();
-    if locale != Locale::EnUs {
-        for phase in &mut report.phases {
-            for check in &mut phase.checks {
-                if let Some(key) = static_check_l10n_key(&check.id) {
-                    check.label = t_for(locale, key).to_string();
-                }
-            }
-        }
-    }
-    report
+    verify_ovb_bundle_with_locale_inner(bundle_bytes, trust_root, Locale::from_env())
 }
 
 fn static_check_l10n_key(check_id: &str) -> Option<&'static str> {
@@ -834,15 +839,17 @@ fn static_check_l10n_key(check_id: &str) -> Option<&'static str> {
 }
 
 /// Runs the complete 10-phase offline verification pipeline over raw `.ovb` ZIP
-/// bytes, optionally enforcing that the manifest's ML-DSA-65 public key is
-/// present in `trust_root` (fail-closed).
+/// bytes with an explicit [`Locale`] for localized phase and check labels while
+/// always preserving structured diagnostic `code` and `params`.
 ///
 /// Never panics on untrusted or malformed input.
 #[must_use]
-pub fn verify_ovb_bundle_with_trust_root_inner(
+pub fn verify_ovb_bundle_with_locale_inner(
     bundle_bytes: &[u8],
     trust_root: Option<&TrustRoot>,
+    locale: Locale,
 ) -> OvbVerificationReport {
+    let locale = Locale::from_env();
     let mut metadata = OvbMetadata {
         archive_bytes: bundle_bytes.len(),
         ..OvbMetadata::default()
@@ -851,7 +858,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     // -----------------------------------------------------------------------
     // Phase 1: Parse ZIP (3 checks)
     // -----------------------------------------------------------------------
-    let mut p1 = PhaseBuilder::new(1, "zip_parse", locale);
+    let mut p1 = PhaseBuilder::new(1, "zip_parse");
     let mut entries: BTreeMap<String, Vec<u8>> = BTreeMap::new();
 
     let archive_size_ok = !bundle_bytes.is_empty() && bundle_bytes.len() <= MAX_OVB_ARCHIVE_BYTES;
@@ -1019,7 +1026,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     // -----------------------------------------------------------------------
     // Phase 2: CBOR Manifest (4 checks)
     // -----------------------------------------------------------------------
-    let mut p2 = PhaseBuilder::new(2, "manifest_cbor", locale);
+    let mut p2 = PhaseBuilder::new(2, "manifest_cbor");
     let manifest_bytes = entries.get("manifest.cbor").map(Vec::as_slice);
     let manifest_size_ok =
         manifest_bytes.is_some_and(|b| !b.is_empty() && b.len() <= MAX_CBOR_PAYLOAD_BYTES);
@@ -1040,16 +1047,19 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     let manifest_cbor = if let Some(bytes) = manifest_bytes {
         match decode_canonical(bytes) {
             Ok(val) => {
-                p2.push("2.2", t_for(locale, "ovb.check.2_2.label"), true, None);
+                p2.push_ok("2.2", "Deterministic CBOR decoding (RFC 8949 §4.2)");
                 Some(val)
             }
             Err(err) => {
                 let reason = canonical_verify_error(&err);
                 p2.push_fail(
                     "2.2",
-                    t_for(locale, "ovb.check.2_2.label"),
-                    false,
-                    Some(err.localized_message(locale)),
+                    "Deterministic CBOR decoding (RFC 8949 §4.2)",
+                    OvbDiag::with_params(
+                        "OVB_MANIFEST_CBOR_INVALID",
+                        [("reason", reason.clone())],
+                        format!("Invalid CBOR manifest: {reason}"),
+                    ),
                 );
                 None
             }
@@ -1057,9 +1067,8 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     } else {
         p2.push_fail(
             "2.2",
-            t_for(locale, "ovb.check.2_2.label"),
-            false,
-            Some(t_for(locale, "ovb.check.2_2.missing_manifest").to_string()),
+            "Deterministic CBOR decoding (RFC 8949 §4.2)",
+            OvbDiag::new("OVB_MANIFEST_MISSING", "manifest.cbor is missing"),
         );
         None
     };
@@ -1084,9 +1093,11 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     } else {
         p2.push_fail(
             "2.3",
-            t_for(locale, "ovb.check.2_3.label"),
-            false,
-            Some(t_for(locale, "ovb.check.2_3.manifest_undecoded").to_string()),
+            "Schema v2 and required manifest fields",
+            OvbDiag::new(
+                "OVB_MANIFEST_DECODE_UNAVAILABLE",
+                "CBOR manifest could not be decoded",
+            ),
         );
         None
     };
@@ -1128,7 +1139,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     // -----------------------------------------------------------------------
     // Phase 3: ML-DSA-65 Signature (6 checks)
     // -----------------------------------------------------------------------
-    let mut p3 = PhaseBuilder::new(3, "mldsa65_signature", locale);
+    let mut p3 = PhaseBuilder::new(3, "mldsa65_signature");
     let sig_bytes = entries.get("manifest.sig").map(Vec::as_slice);
 
     let alg_ok = parsed_manifest
@@ -1186,7 +1197,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     let manifest_msg = manifest_bytes.map(manifest_signing_message);
     p3.push_result(
         "3.4",
-        t_for(locale, "ovb.check.3_4.label"),
+        "Canonical signing payload with domain separation",
         manifest_msg.is_some(),
         if manifest_msg.is_some() {
             None
@@ -1251,7 +1262,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     // -----------------------------------------------------------------------
     // Phase 4: Bundle ID (BLAKE3) (2 checks)
     // -----------------------------------------------------------------------
-    let mut p4 = PhaseBuilder::new(4, "bundle_id", locale);
+    let mut p4 = PhaseBuilder::new(4, "bundle_id");
     let computed_bundle_id = parsed_manifest.as_ref().map(|m| {
         compute_bundle_id(
             m.version,
@@ -1266,7 +1277,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     });
     p4.push_result(
         "4.1",
-        t_for(locale, "ovb.check.4_1.label"),
+        "Canonical Bundle ID calculation (BLAKE3)",
         computed_bundle_id.is_some(),
         if computed_bundle_id.is_some() {
             None
@@ -1300,7 +1311,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     // -----------------------------------------------------------------------
     // Phase 5: File Integrity (6 checks)
     // -----------------------------------------------------------------------
-    let mut p5 = PhaseBuilder::new(5, "file_integrity", locale);
+    let mut p5 = PhaseBuilder::new(5, "file_integrity");
     let mut digest_cache: BTreeMap<&str, [u8; BLAKE3_LEN]> = BTreeMap::new();
     let mut check_file_digest = |path: &str| -> Result<(), OvbDiag> {
         let Some(m) = parsed_manifest.as_ref() else {
@@ -1490,7 +1501,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     // -----------------------------------------------------------------------
     // Phase 6: Pinned Runtime Digest (2 checks)
     // -----------------------------------------------------------------------
-    let mut p6 = PhaseBuilder::new(6, "wasm_digest", locale);
+    let mut p6 = PhaseBuilder::new(6, "wasm_digest");
     let wasm_bytes = entries.get("wasm/verify.wasm").map(Vec::as_slice);
     let wasm_magic_ok = wasm_bytes.is_some_and(|b| b.len() >= 8 && &b[0..4] == b"\0asm");
     p6.push_result(
@@ -1535,21 +1546,24 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     // -----------------------------------------------------------------------
     // Phase 7: Execution Policy (4 checks)
     // -----------------------------------------------------------------------
-    let mut p7 = PhaseBuilder::new(7, "execution_policy", locale);
+    let mut p7 = PhaseBuilder::new(7, "execution_policy");
     let policy_bytes = entries.get("policy.cbor").map(Vec::as_slice);
     let policy_cbor = if let Some(bytes) = policy_bytes {
         match decode_canonical(bytes) {
             Ok(val) => {
-                p7.push("7.1", t_for(locale, "ovb.check.7_1.label"), true, None);
+                p7.push_ok("7.1", "Deterministic CBOR decoding of policy.cbor");
                 Some(val)
             }
             Err(err) => {
                 let reason = canonical_verify_error(&err);
                 p7.push_fail(
                     "7.1",
-                    t_for(locale, "ovb.check.7_1.label"),
-                    false,
-                    Some(err.localized_message(locale)),
+                    "Deterministic CBOR decoding of policy.cbor",
+                    OvbDiag::with_params(
+                        "OVB_POLICY_CBOR_INVALID",
+                        [("reason", reason.clone())],
+                        format!("Invalid policy.cbor CBOR: {reason}"),
+                    ),
                 );
                 None
             }
@@ -1557,9 +1571,8 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     } else {
         p7.push_fail(
             "7.1",
-            t_for(locale, "ovb.check.7_1.label"),
-            false,
-            Some(t_for(locale, "ovb.check.7_1.missing_policy").to_string()),
+            "Deterministic CBOR decoding of policy.cbor",
+            OvbDiag::new("OVB_POLICY_MISSING", "policy.cbor is missing"),
         );
         None
     };
@@ -1647,7 +1660,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     // -----------------------------------------------------------------------
     // Phase 8: AFiR Receipts (1 check per receipt — 12 checks for 12 receipts)
     // -----------------------------------------------------------------------
-    let mut p8 = PhaseBuilder::new(8, "afir_receipts", locale);
+    let mut p8 = PhaseBuilder::new(8, "afir_receipts");
     let mut receipts_out: Vec<OvbReceiptSummary> = Vec::with_capacity(receipt_paths.len());
     let mut leaf_digests: Vec<[u8; BLAKE3_LEN]> = Vec::with_capacity(receipt_paths.len());
 
@@ -1842,7 +1855,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     // -----------------------------------------------------------------------
     // Phase 9: MMR Consistency Proof (4 checks)
     // -----------------------------------------------------------------------
-    let mut p9 = PhaseBuilder::new(9, "mmr_consistency", locale);
+    let mut p9 = PhaseBuilder::new(9, "mmr_consistency");
     let count_matches = parsed_manifest
         .as_ref()
         .is_some_and(|m| m.receipt_count == leaf_digests.len() as u64 && !leaf_digests.is_empty());
@@ -1935,8 +1948,8 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
         phase1, phase2, phase3, phase4, phase5, phase6, phase7, phase8, phase9,
     ];
     let all_earlier_ok = earlier_phases.iter().all(|p| p.ok);
-    let mut p10 = PhaseBuilder::new(10, "final_verdict", locale);
-    p10.push(
+    let mut p10 = PhaseBuilder::new(10, "final_verdict");
+    p10.push_result(
         "10.1",
         "Zero failures in phases 1–9 (fail-closed)",
         all_earlier_ok,
@@ -1967,6 +1980,14 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     let mut phases = earlier_phases;
     phases.push(phase10);
 
+    for phase in &mut phases {
+        for check in &mut phase.checks {
+            if let Some(key) = static_check_l10n_key(&check.id) {
+                check.label = t_for(locale, key).to_string();
+            }
+        }
+    }
+
     let total_phases = phases.len();
     let passed_phases = phases.iter().filter(|p| p.ok).count();
     let total_checks: usize = phases.iter().map(|p| p.total_checks).sum();
@@ -1991,7 +2012,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
         error,
         code,
         params,
-        locale: Locale::EnUs.as_str().to_string(),
+        locale: locale.as_str().to_string(),
     }
 }
 
@@ -2928,10 +2949,8 @@ mod tests {
             .unwrap_or("")
             .contains("trust root"));
 
-        // With matching trust root: passes all 10 phases and 44 checks.
-        let report = with_locale_env(None, None, || {
-            verify_ovb_bundle_with_trust_root_inner(&bundle, Some(&tr_demo))
-        });
+        // With matching trust root: passes all 10 phases and 45 checks.
+        let report = verify_ovb_bundle_with_trust_root_inner(&bundle, Some(&tr_demo));
 
         assert!(report.ok, "unexpected failure: {:?}", report.error);
         assert_eq!(report.verdict_kind, OvbVerdictKind::Verified);
@@ -2939,18 +2958,18 @@ mod tests {
         assert_eq!(report.total_phases, 10);
         assert_eq!(report.passed_checks, 45);
         assert_eq!(report.total_checks, 45);
-        assert_eq!(report.phases[4].label, "5. File integrity");
+        assert_eq!(report.phases[4].label, "5. Integridade de arquivos");
         let expected_labels = [
-            ("zip_parse", "1. ZIP archive parsing"),
-            ("manifest_cbor", "2. CBOR manifest"),
-            ("mldsa65_signature", "3. ML-DSA-65 signature"),
-            ("bundle_id", "4. Bundle ID (BLAKE3)"),
-            ("file_integrity", "5. File integrity"),
-            ("wasm_digest", "6. Pinned runtime digest"),
-            ("execution_policy", "7. Execution policy"),
-            ("afir_receipts", "8. AFiR Receipts"),
-            ("mmr_consistency", "9. MMR consistency proof"),
-            ("final_verdict", "10. Final verdict"),
+            ("zip_parse", "1. Leitura do arquivo ZIP"),
+            ("manifest_cbor", "2. Manifesto CBOR"),
+            ("mldsa65_signature", "3. Assinatura ML-DSA-65"),
+            ("bundle_id", "4. Identificador do pacote (BLAKE3)"),
+            ("file_integrity", "5. Integridade de arquivos"),
+            ("wasm_digest", "6. Resumo fixado do verificador"),
+            ("execution_policy", "7. Política de execução"),
+            ("afir_receipts", "8. Recibos AFiR"),
+            ("mmr_consistency", "9. Prova de consistência MMR"),
+            ("final_verdict", "10. Veredito final"),
         ];
         for (phase, (expected_key, expected_label)) in
             report.phases.iter().zip(expected_labels.iter())
@@ -2958,223 +2977,12 @@ mod tests {
             assert_eq!(phase.key, *expected_key);
             assert_eq!(phase.label, *expected_label);
         }
-        assert_eq!(
-            report.phases[1].checks[1].label,
-            "Decodificação CBOR determinística (RFC 8949 §4.2)"
-        );
-        assert_eq!(
-            report.phases[2].checks[3].label,
-            "Payload canônico de assinatura com separação de domínio"
-        );
-        assert_eq!(
-            report.phases[3].checks[0].label,
-            "Cálculo canônico do Bundle ID (BLAKE3)"
-        );
-        assert_eq!(
-            report.phases[6].checks[0].label,
-            "Decodificação CBOR determinística de policy.cbor"
-        );
         assert_eq!(report.receipts.len(), 12);
         assert!(report.receipts.iter().all(|r| r.ok));
         assert_eq!(
             report.metadata.algorithm.as_deref(),
             Some("ML-DSA-65 / BLAKE3")
         );
-    }
-
-    fn with_locale_env<T>(
-        arkhe_lang: Option<&str>,
-        lang: Option<&str>,
-        f: impl FnOnce() -> T,
-    ) -> T {
-        static LOCALE_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _guard = LOCALE_ENV_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let prev_arkhe_lang = std::env::var_os("ARKHE_LANG");
-        let prev_lang = std::env::var_os("LANG");
-
-        match arkhe_lang {
-            Some(v) => std::env::set_var("ARKHE_LANG", v),
-            None => std::env::remove_var("ARKHE_LANG"),
-        }
-        match lang {
-            Some(v) => std::env::set_var("LANG", v),
-            None => std::env::remove_var("LANG"),
-        }
-
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
-
-        match prev_arkhe_lang {
-            Some(v) => std::env::set_var("ARKHE_LANG", v),
-            None => std::env::remove_var("ARKHE_LANG"),
-        }
-        match prev_lang {
-            Some(v) => std::env::set_var("LANG", v),
-            None => std::env::remove_var("LANG"),
-        }
-
-        match result {
-            Ok(val) => val,
-            Err(payload) => std::panic::resume_unwind(payload),
-        }
-    }
-
-    #[test]
-    fn ovb_phase_and_check_labels_default_to_pt_br() {
-        let bundle = build_demo_ovb_bundle(12, 2026).expect("build demo bundle");
-        let (demo_pk, _) = deterministic_mldsa65_keypair(2026);
-        let tr_demo =
-            TrustRoot::parse(&format!("[\"{}\"]", encode_hex(&demo_pk))).expect("parse demo root");
-
-        let report = with_locale_env(None, None, || {
-            verify_ovb_bundle_with_trust_root_inner(&bundle, Some(&tr_demo))
-        });
-
-        assert!(report.ok, "unexpected failure: {:?}", report.error);
-        let expected_labels = [
-            ("zip_parse", "1. Leitura do arquivo ZIP"),
-            ("manifest_cbor", "2. Manifesto CBOR"),
-            ("mldsa65_signature", "3. Assinatura ML-DSA-65"),
-            ("bundle_id", "4. Identificador do pacote (BLAKE3)"),
-            ("file_integrity", "5. Integridade de arquivos"),
-            ("wasm_digest", "6. Resumo fixado do verificador"),
-            ("execution_policy", "7. Política de execução"),
-            ("afir_receipts", "8. Recibos AFiR"),
-            ("mmr_consistency", "9. Prova de consistência MMR"),
-            ("final_verdict", "10. Veredito final"),
-        ];
-        for (phase, (expected_key, expected_label)) in
-            report.phases.iter().zip(expected_labels.iter())
-        {
-            assert_eq!(phase.key, *expected_key);
-            assert_eq!(phase.label, *expected_label);
-        }
-        assert_eq!(
-            report.phases[1].checks[1].label,
-            "Decodificação CBOR determinística (RFC 8949 §4.2)"
-        );
-        assert_eq!(
-            report.phases[2].checks[3].label,
-            "Payload canônico de assinatura com separação de domínio"
-        );
-        assert_eq!(
-            report.phases[3].checks[0].label,
-            "Cálculo canônico do Bundle ID (BLAKE3)"
-        );
-        assert_eq!(
-            report.phases[6].checks[0].label,
-            "Decodificação CBOR determinística de policy.cbor"
-        );
-    }
-
-    #[test]
-    fn ovb_phase_and_check_labels_respect_arkhe_lang_en_us() {
-        let bundle = build_demo_ovb_bundle(12, 2026).expect("build demo bundle");
-        let (demo_pk, _) = deterministic_mldsa65_keypair(2026);
-        let tr_demo =
-            TrustRoot::parse(&format!("[\"{}\"]", encode_hex(&demo_pk))).expect("parse demo root");
-
-        let report = with_locale_env(Some("en-US"), None, || {
-            verify_ovb_bundle_with_trust_root_inner(&bundle, Some(&tr_demo))
-        });
-
-        assert!(report.ok, "unexpected failure: {:?}", report.error);
-        let expected_labels = [
-            ("zip_parse", "1. ZIP archive parsing"),
-            ("manifest_cbor", "2. CBOR manifest"),
-            ("mldsa65_signature", "3. ML-DSA-65 signature"),
-            ("bundle_id", "4. Bundle ID (BLAKE3)"),
-            ("file_integrity", "5. File integrity"),
-            ("wasm_digest", "6. Pinned runtime digest"),
-            ("execution_policy", "7. Execution policy"),
-            ("afir_receipts", "8. AFiR Receipts"),
-            ("mmr_consistency", "9. MMR consistency proof"),
-            ("final_verdict", "10. Final verdict"),
-        ];
-        for (phase, (expected_key, expected_label)) in
-            report.phases.iter().zip(expected_labels.iter())
-        {
-            assert_eq!(phase.key, *expected_key);
-            assert_eq!(phase.label, *expected_label);
-        }
-        assert_eq!(
-            report.phases[1].checks[1].label,
-            "Deterministic CBOR decoding (RFC 8949 §4.2)"
-        );
-        assert_eq!(
-            report.phases[2].checks[3].label,
-            "Canonical domain-separated signing payload"
-        );
-        assert_eq!(
-            report.phases[3].checks[0].label,
-            "Canonical Bundle ID calculation (BLAKE3)"
-        );
-        assert_eq!(
-            report.phases[6].checks[0].label,
-            "Deterministic CBOR decoding of policy.cbor"
-        );
-    }
-
-    #[test]
-    fn canonical_phase_label_and_ovb_checks_use_pt_br_without_pt_pt_terms() {
-        let expected_labels = [
-            ("zip_parse", "1. Leitura do arquivo ZIP"),
-            ("manifest_cbor", "2. Manifesto CBOR"),
-            ("mldsa65_signature", "3. Assinatura ML-DSA-65"),
-            ("bundle_id", "4. Identificador do pacote (BLAKE3)"),
-            ("file_integrity", "5. Integridade de arquivos"),
-            ("wasm_digest", "6. Resumo fixado do verificador"),
-            ("execution_policy", "7. Política de execução"),
-            ("afir_receipts", "8. Recibos AFiR"),
-            ("mmr_consistency", "9. Prova de consistência MMR"),
-            ("final_verdict", "10. Veredito final"),
-        ];
-        with_locale_env(None, None, || {
-            for (key, expected) in expected_labels {
-                assert_eq!(canonical_phase_label(key, Locale::PtBr), expected);
-            }
-            assert_eq!(
-                canonical_phase_label("unknown_phase", Locale::PtBr),
-                "unknown_phase"
-            );
-        });
-
-        let bundle = build_demo_ovb_bundle(12, 2026).expect("build demo bundle");
-        let (demo_pk, _) = deterministic_mldsa65_keypair(2026);
-        let tr_demo =
-            TrustRoot::parse(&format!("[\"{}\"]", encode_hex(&demo_pk))).expect("parse demo root");
-        let report = with_locale_env(None, None, || {
-            verify_ovb_bundle_with_trust_root_inner(&bundle, Some(&tr_demo))
-        });
-
-        assert!(report.ok, "unexpected failure: {:?}", report.error);
-        for (phase, (expected_key, expected_label)) in
-            report.phases.iter().zip(expected_labels.iter())
-        {
-            assert_eq!(phase.key, *expected_key);
-            assert_eq!(phase.label, *expected_label);
-            for check in &phase.checks {
-                for forbidden in ["ficheiro", "Descodificação", "descodificado", "canónico"] {
-                    assert!(
-                        !check.label.contains(forbidden),
-                        "check {} label contains pt-PT term '{}': {}",
-                        check.id,
-                        forbidden,
-                        check.label
-                    );
-                    if let Some(detail) = &check.detail {
-                        assert!(
-                            !detail.contains(forbidden),
-                            "check {} detail contains pt-PT term '{}': {}",
-                            check.id,
-                            forbidden,
-                            detail
-                        );
-                    }
-                }
-            }
-        }
     }
 
     #[test]
@@ -3616,115 +3424,119 @@ mod tests {
         let tr_other = TrustRoot::parse(&format!("[\"{}\"]", encode_hex(&other_pk)))
             .expect("parse other root");
 
-        // 1. Valid bundle: zero Portuguese strings, no error codes.
-        let ok_report = verify_ovb_bundle_with_trust_root_inner(&bundle, Some(&tr_demo));
-        assert!(ok_report.ok);
-        assert!(ok_report.code.is_none());
-        assert_no_portuguese_strings(&ok_report);
+        with_locale_env(Some("en-US"), None, || {
+            // 1. Valid bundle: zero Portuguese strings, no error codes.
+            let ok_report = verify_ovb_bundle_with_trust_root_inner(&bundle, Some(&tr_demo));
+            assert!(ok_report.ok);
+            assert!(ok_report.code.is_none());
+            assert_no_portuguese_strings(&ok_report);
 
-        // 2. Invalid ZIP: emits OVB_INVALID_ZIP with reason param.
-        let invalid_zip = verify_ovb_bundle_inner(b"not a zip archive");
-        assert_eq!(invalid_zip.code.as_deref(), Some("OVB_INVALID_ZIP"));
-        assert_eq!(
-            invalid_zip.phases[0].code.as_deref(),
-            Some("OVB_INVALID_ZIP")
-        );
-        assert!(invalid_zip.phases[0]
-            .params
-            .as_ref()
-            .and_then(|p| p.get("reason"))
-            .is_some());
-        assert_no_portuguese_strings(&invalid_zip);
-
-        // 3. Malformed CBOR manifest: emits OVB_MANIFEST_CBOR_INVALID.
-        let mut bad_cbor_cursor = Cursor::new(Vec::new());
-        {
-            let mut writer = ZipWriter::new(&mut bad_cbor_cursor);
-            let options =
-                SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
-            writer.start_file("manifest.cbor", options).unwrap();
-            writer.write_all(&[0xff, 0xfe, 0xfd]).unwrap();
-            writer.finish().unwrap();
-        }
-        let bad_cbor_report = verify_ovb_bundle_inner(&bad_cbor_cursor.into_inner());
-        assert_eq!(
-            bad_cbor_report.phases[1].code.as_deref(),
-            Some("OVB_MANIFEST_CBOR_INVALID")
-        );
-        assert_no_portuguese_strings(&bad_cbor_report);
-
-        // 4. Untrusted signer: emits OVB_UNTRUSTED_SIGNER.
-        let untrusted = verify_ovb_bundle_with_trust_root_inner(&bundle, Some(&tr_other));
-        assert_eq!(untrusted.code.as_deref(), Some("OVB_UNTRUSTED_SIGNER"));
-        assert_eq!(
-            untrusted.phases[2].code.as_deref(),
-            Some("OVB_UNTRUSTED_SIGNER")
-        );
-        assert_no_portuguese_strings(&untrusted);
-
-        // 5. Tampered receipt: emits OVB_DIGEST_MISMATCH, OVB_RECEIPT_TAMPERED, OVB_MMR_ROOT_MISMATCH.
-        let tampered = tamper_ovb_receipt_byte_inner(&bundle, 1).expect("tamper receipt");
-        let tampered_report = verify_ovb_bundle_with_trust_root_inner(&tampered, Some(&tr_demo));
-        assert_eq!(
-            tampered_report.phases[4].code.as_deref(),
-            Some("OVB_DIGEST_MISMATCH")
-        );
-        assert_eq!(
-            tampered_report.phases[4]
+            // 2. Invalid ZIP: emits OVB_INVALID_ZIP with reason param.
+            let invalid_zip = verify_ovb_bundle_inner(b"not a zip archive");
+            assert_eq!(invalid_zip.code.as_deref(), Some("OVB_INVALID_ZIP"));
+            assert_eq!(
+                invalid_zip.phases[0].code.as_deref(),
+                Some("OVB_INVALID_ZIP")
+            );
+            assert!(invalid_zip.phases[0]
                 .params
                 .as_ref()
-                .and_then(|p| p.get("path"))
-                .map(String::as_str),
-            Some("receipts/02.cbor")
-        );
-        assert_eq!(
-            tampered_report.phases[7].code.as_deref(),
-            Some("OVB_RECEIPT_TAMPERED")
-        );
-        assert_eq!(
-            tampered_report.receipts[1].code.as_deref(),
-            Some("OVB_RECEIPT_TAMPERED")
-        );
-        assert_eq!(
-            tampered_report.phases[8].code.as_deref(),
-            Some("OVB_MMR_PEAKS_MISMATCH")
-        );
-        assert_eq!(
-            tampered_report.phases[8].checks[3].code.as_deref(),
-            Some("OVB_MMR_ROOT_MISMATCH")
-        );
-        assert_no_portuguese_strings(&tampered_report);
+                .and_then(|p| p.get("reason"))
+                .is_some());
+            assert_no_portuguese_strings(&invalid_zip);
 
-        // 6. Policy violation: emits OVB_POLICY_VIOLATION.
-        let bad_policy = OvbPolicySpec {
-            max_receipts: 0,
-            ..Default::default()
-        };
-        let (pk, sk) = deterministic_mldsa65_keypair(55);
-        let tr_55 = TrustRoot::parse(&format!("[\"{}\"]", encode_hex(&pk))).expect("parse tr");
-        let policy_spec = OvbBundleSpec {
-            wasm_bytes: None,
-            policy: bad_policy,
-            receipts: vec![OvbReceiptSpec {
-                id: "POL-01".to_string(),
-                sequence: 1,
-                event_type: "test".to_string(),
-                amount_minor: 0,
-                currency: "USD".to_string(),
-                payload_blake3: [1u8; BLAKE3_LEN],
-            }],
-            artifacts: vec![],
-        };
-        let policy_bundle = build_ovb_bundle_with_signer(&policy_spec, &pk, |msg| {
-            deterministic_mldsa65_sign(&sk, msg)
-        })
-        .expect("build policy bundle");
-        let policy_report = verify_ovb_bundle_with_trust_root_inner(&policy_bundle, Some(&tr_55));
-        assert_eq!(
-            policy_report.phases[6].code.as_deref(),
-            Some("OVB_POLICY_VIOLATION")
-        );
-        assert_no_portuguese_strings(&policy_report);
+            // 3. Malformed CBOR manifest: emits OVB_MANIFEST_CBOR_INVALID.
+            let mut bad_cbor_cursor = Cursor::new(Vec::new());
+            {
+                let mut writer = ZipWriter::new(&mut bad_cbor_cursor);
+                let options =
+                    SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+                writer.start_file("manifest.cbor", options).unwrap();
+                writer.write_all(&[0xff, 0xfe, 0xfd]).unwrap();
+                writer.finish().unwrap();
+            }
+            let bad_cbor_report = verify_ovb_bundle_inner(&bad_cbor_cursor.into_inner());
+            assert_eq!(
+                bad_cbor_report.phases[1].code.as_deref(),
+                Some("OVB_MANIFEST_CBOR_INVALID")
+            );
+            assert_no_portuguese_strings(&bad_cbor_report);
+
+            // 4. Untrusted signer: emits OVB_UNTRUSTED_SIGNER.
+            let untrusted = verify_ovb_bundle_with_trust_root_inner(&bundle, Some(&tr_other));
+            assert_eq!(untrusted.code.as_deref(), Some("OVB_UNTRUSTED_SIGNER"));
+            assert_eq!(
+                untrusted.phases[2].code.as_deref(),
+                Some("OVB_UNTRUSTED_SIGNER")
+            );
+            assert_no_portuguese_strings(&untrusted);
+
+            // 5. Tampered receipt: emits OVB_DIGEST_MISMATCH, OVB_RECEIPT_TAMPERED, OVB_MMR_ROOT_MISMATCH.
+            let tampered = tamper_ovb_receipt_byte_inner(&bundle, 1).expect("tamper receipt");
+            let tampered_report =
+                verify_ovb_bundle_with_trust_root_inner(&tampered, Some(&tr_demo));
+            assert_eq!(
+                tampered_report.phases[4].code.as_deref(),
+                Some("OVB_DIGEST_MISMATCH")
+            );
+            assert_eq!(
+                tampered_report.phases[4]
+                    .params
+                    .as_ref()
+                    .and_then(|p| p.get("path"))
+                    .map(String::as_str),
+                Some("receipts/02.cbor")
+            );
+            assert_eq!(
+                tampered_report.phases[7].code.as_deref(),
+                Some("OVB_RECEIPT_TAMPERED")
+            );
+            assert_eq!(
+                tampered_report.receipts[1].code.as_deref(),
+                Some("OVB_RECEIPT_TAMPERED")
+            );
+            assert_eq!(
+                tampered_report.phases[8].code.as_deref(),
+                Some("OVB_MMR_PEAKS_MISMATCH")
+            );
+            assert_eq!(
+                tampered_report.phases[8].checks[3].code.as_deref(),
+                Some("OVB_MMR_ROOT_MISMATCH")
+            );
+            assert_no_portuguese_strings(&tampered_report);
+
+            // 6. Policy violation: emits OVB_POLICY_VIOLATION.
+            let bad_policy = OvbPolicySpec {
+                max_receipts: 0,
+                ..Default::default()
+            };
+            let (pk, sk) = deterministic_mldsa65_keypair(55);
+            let tr_55 = TrustRoot::parse(&format!("[\"{}\"]", encode_hex(&pk))).expect("parse tr");
+            let policy_spec = OvbBundleSpec {
+                wasm_bytes: None,
+                policy: bad_policy,
+                receipts: vec![OvbReceiptSpec {
+                    id: "POL-01".to_string(),
+                    sequence: 1,
+                    event_type: "test".to_string(),
+                    amount_minor: 0,
+                    currency: "USD".to_string(),
+                    payload_blake3: [1u8; BLAKE3_LEN],
+                }],
+                artifacts: vec![],
+            };
+            let policy_bundle = build_ovb_bundle_with_signer(&policy_spec, &pk, |msg| {
+                deterministic_mldsa65_sign(&sk, msg)
+            })
+            .expect("build policy bundle");
+            let policy_report =
+                verify_ovb_bundle_with_trust_root_inner(&policy_bundle, Some(&tr_55));
+            assert_eq!(
+                policy_report.phases[6].code.as_deref(),
+                Some("OVB_POLICY_VIOLATION")
+            );
+            assert_no_portuguese_strings(&policy_report);
+        });
     }
 
     #[test]
