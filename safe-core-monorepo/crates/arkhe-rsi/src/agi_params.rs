@@ -58,6 +58,18 @@ pub const MAX_WEIGHT_NORM: f64 = 25.0;
 /// Fração mínima de ativações tanh vivas em checkpoints RSI (`min_sech2_alive_frac`).
 pub const MIN_SECH2_ALIVE_FRAC: f64 = 0.05;
 
+/// Deriva máxima admissível de metas por passo (`max_goal_drift`).
+pub const MAX_GOAL_DRIFT: f64 = 0.05;
+
+/// Piso mínimo de consistência de preferências multi-objetivo (`preference_consistency_floor`).
+pub const PREFERENCE_CONSISTENCY_FLOOR: f64 = 0.85;
+
+/// Lacuna máxima de generalização entre tarefas em meta-aprendizagem (`meta_max_generalization_gap`).
+pub const META_MAX_GENERALIZATION_GAP: f64 = 0.1;
+
+/// Erro máximo admissível de intervenção causal `do` (`causal_intervention_max_error`).
+pub const CAUSAL_INTERVENTION_MAX_ERROR: f64 = 0.05;
+
 /// Teto de norma espectral por matriz em checkpoints RSI (`max_spectral_norm`).
 pub const MAX_SPECTRAL_NORM: f64 = 2.51;
 

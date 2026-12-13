@@ -254,40 +254,48 @@ mod tests {
     use super::*;
 
     #[test]
-    fn blake3_mmr_batch_and_apply_delta_match_direct_push() {
+    fn blake3_mmr_persistent_snapshot_clone_isolates_speculative_batch() {
         let mut direct = Blake3Mmr::new();
-        let mut via_delta = Blake3Mmr::new();
+        let mut base = Blake3Mmr::new();
 
         for i in 0..17u64 {
             let bytes = format!("base-record-{i}");
-            assert_eq!(
-                direct.push(bytes.as_bytes()),
-                via_delta.push(bytes.as_bytes())
-            );
+            assert_eq!(direct.push(bytes.as_bytes()), base.push(bytes.as_bytes()));
         }
 
-        let initial_size = direct.len();
-        let initial_root = direct.root();
+        let initial_size = base.len();
+        let initial_root = base.root();
 
         let batch_items: Vec<[u8; 32]> = (0..13u64)
             .map(|j| record_leaf_digest(format!("batch-record-{j}").as_bytes()))
             .collect();
 
-        let mut overlay = via_delta.begin_batch();
+        let mut speculative = base.clone();
         for &digest in &batch_items {
-            assert_eq!(overlay.push_leaf(digest), direct.push_leaf(digest));
+            assert_eq!(speculative.push_leaf(digest), direct.push_leaf(digest));
         }
 
-        assert_eq!(overlay.len(), direct.len());
-        assert_eq!(overlay.root(), direct.root());
+        // O snapshot base permanece inalterado enquanto o lote especulativo diverge.
+        assert_eq!(base.len(), initial_size);
+        assert_eq!(base.root(), initial_root);
+        assert_eq!(base.leaves.len(), initial_size as usize);
+
+        assert_eq!(speculative.len(), direct.len());
+        assert_eq!(speculative.root(), direct.root());
+        assert_eq!(speculative.root_at(initial_size), initial_root);
 
         for idx in 0..direct.len() {
             assert_eq!(
-                overlay.inclusion_proof(idx).unwrap(),
+                speculative.inclusion_proof(idx).unwrap(),
                 direct.inclusion_proof(idx).unwrap()
             );
         }
 
+        let mut via_delta = base.clone();
+        let mut overlay = via_delta.begin_batch();
+        for &digest in &batch_items {
+            overlay.push_leaf(digest);
+        }
         let delta = overlay.into_delta();
         assert_eq!(delta.batch_len(), batch_items.len());
         assert_eq!(delta.tree_size(), direct.len());

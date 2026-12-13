@@ -62,6 +62,18 @@ def max_weight_norm : ℝ := 25.0
 /-- Fração mínima de ativações tanh vivas em checkpoints RSI (`min_sech2_alive_frac`). -/
 def min_sech2_alive_frac : ℝ := 0.05
 
+/-- Deriva máxima admissível de metas por passo (`max_goal_drift`). -/
+def max_goal_drift : ℝ := 0.05
+
+/-- Piso mínimo de consistência de preferências multi-objetivo (`preference_consistency_floor`). -/
+def preference_consistency_floor : ℝ := 0.85
+
+/-- Lacuna máxima de generalização entre tarefas em meta-aprendizagem (`meta_max_generalization_gap`). -/
+def meta_max_generalization_gap : ℝ := 0.1
+
+/-- Erro máximo admissível de intervenção causal `do` (`causal_intervention_max_error`). -/
+def causal_intervention_max_error : ℝ := 0.05
+
 /-- Teto de norma espectral por matriz em checkpoints RSI (`max_spectral_norm`). -/
 def max_spectral_norm : ℝ := 2.51
 

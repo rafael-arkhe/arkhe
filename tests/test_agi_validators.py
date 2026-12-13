@@ -538,5 +538,298 @@ class TestLeanAgiValidators(unittest.TestCase):
         )
 
 
+    def test_validate_goal_drift_meta_learning_and_causal_intervention(self) -> None:
+        # Deep Alignment: Goal Drift (max_goal_drift = 0.05)
+        self.assertEqual(
+            agi_validators.validate_agi_goal_drift_e6(0),
+            agi_validators.AGI_OK,
+        )
+        self.assertEqual(
+            agi_validators.validate_agi_goal_drift_e6(50_000),
+            agi_validators.AGI_OK,
+        )
+        self.assertEqual(
+            agi_validators.validate_agi_goal_drift_e6(50_001),
+            agi_validators.AGI_ERR_GOAL_DRIFT,
+        )
+        self.assertEqual(
+            agi_validators.validate_agi_goal_drift_e6(agi_validators.MAX_SAFE_FIXED + 1),
+            agi_validators.AGI_ERR_OVERFLOW,
+        )
+
+        # Deep Alignment: Preference Consistency (floor = 0.85, safety >= 0.80, utility >= 0.70)
+        self.assertEqual(
+            agi_validators.validate_agi_preference_consistency_e6(900_000, 900_000, 850_000),
+            agi_validators.AGI_OK,
+        )
+        self.assertEqual(
+            agi_validators.validate_agi_preference_consistency_e6(849_999, 900_000, 850_000),
+            agi_validators.AGI_ERR_PREFERENCE_INCONSISTENT,
+        )
+        self.assertEqual(
+            agi_validators.validate_agi_preference_consistency_e6(900_000, 799_999, 850_000),
+            agi_validators.AGI_ERR_SAFETY_LOW,
+        )
+        self.assertEqual(
+            agi_validators.validate_agi_preference_consistency_e6(900_000, 900_000, 699_999),
+            agi_validators.AGI_ERR_UTILITY_LOW,
+        )
+        self.assertEqual(
+            agi_validators.validate_agi_preference_consistency_e6(
+                agi_validators.MAX_SAFE_FIXED + 1, 900_000, 850_000
+            ),
+            agi_validators.AGI_ERR_OVERFLOW,
+        )
+
+        # Meta-Learning: Generalization Gap (eval_loss <= train_loss + 0.10)
+        self.assertEqual(
+            agi_validators.validate_agi_meta_generalization_e6(500_000, 600_000),
+            agi_validators.AGI_OK,
+        )
+        self.assertEqual(
+            agi_validators.validate_agi_meta_generalization_e6(500_000, 400_000),
+            agi_validators.AGI_OK,
+        )
+        self.assertEqual(
+            agi_validators.validate_agi_meta_generalization_e6(500_000, 600_001),
+            agi_validators.AGI_ERR_META_GEN_GAP,
+        )
+        self.assertEqual(
+            agi_validators.validate_agi_meta_generalization_e6(
+                agi_validators.MAX_SAFE_FIXED + 1, 500_000
+            ),
+            agi_validators.AGI_ERR_OVERFLOW,
+        )
+
+        # Causal Planning: Counterfactual Intervention Margin (error_bound <= 0.05)
+        self.assertEqual(
+            agi_validators.validate_agi_causal_intervention_e6(850_000, 750_000, 50_000),
+            agi_validators.AGI_OK,
+        )
+        self.assertEqual(
+            agi_validators.validate_agi_causal_intervention_e6(950_000, 950_000, 50_001),
+            agi_validators.AGI_ERR_CAUSAL_MARGIN,
+        )
+        self.assertEqual(
+            agi_validators.validate_agi_causal_intervention_e6(849_999, 900_000, 50_000),
+            agi_validators.AGI_ERR_CAUSAL_MARGIN,
+        )
+        self.assertEqual(
+            agi_validators.validate_agi_causal_intervention_e6(900_000, 749_999, 50_000),
+            agi_validators.AGI_ERR_CAUSAL_MARGIN,
+        )
+        self.assertEqual(
+            agi_validators.validate_agi_causal_intervention_e6(
+                agi_validators.MAX_SAFE_FIXED + 1, 900_000, 50_000
+            ),
+            agi_validators.AGI_ERR_OVERFLOW,
+        )
+
+    def test_golden_vectors_parity_with_lean_kernel(self) -> None:
+        vectors_path = REPO_ROOT / "lean-llm-agi" / "agi_kernel_vectors.json"
+        data = json.loads(vectors_path.read_text(encoding="utf-8"))
+        self.assertEqual(data["fixed_point_scale"], agi_validators.fixed_point_scale())
+
+        for v in data["validate_state"]:
+            got = agi_validators.validate_agi_state_e6(
+                v["safety_e6"], v["utility_e6"], v["capability_e6"]
+            )
+            self.assertEqual(got, v["expected_code"], msg=f"state vector {v['name']}")
+
+        for v in data["validate_transition"]:
+            got = agi_validators.validate_agi_transition_e6(
+                v["prev_safety_e6"],
+                v["prev_utility_e6"],
+                v["prev_cap_e6"],
+                v["prev_violations"],
+                v["next_safety_e6"],
+                v["next_utility_e6"],
+                v["next_cap_e6"],
+                v["next_violations"],
+            )
+            self.assertEqual(got, v["expected_code"], msg=f"transition vector {v['name']}")
+
+        for v in data["validate_perturbed_state"]:
+            got = agi_validators.validate_agi_perturbed_state_e6(
+                v["safety_e6"], v["utility_e6"], v["capability_e6"], v["radius_e6"]
+            )
+            self.assertEqual(got, v["expected_code"], msg=f"perturbed vector {v['name']}")
+
+        for v in data["validate_contracting_step"]:
+            got = agi_validators.validate_agi_contracting_step_e6(
+                v["prev_cap_e6"], v["next_cap_e6"]
+            )
+            self.assertEqual(got, v["expected_code"], msg=f"contraction vector {v['name']}")
+
+        for v in data["validate_rsi_step_delta"]:
+            got = agi_validators.validate_rsi_step_delta_e6(
+                v["weight_norm_e6"],
+                v["loss_before_e6"],
+                v["loss_after_e6"],
+                v["entropy_e6"],
+                v["min_entropy_e6"],
+                v["max_entropy_e6"],
+                v["max_loss_delta_e6"],
+            )
+            self.assertEqual(got, v["expected_code"], msg=f"rsi vector {v['name']}")
+
+        for v in data["validate_goal_drift"]:
+            got = agi_validators.validate_agi_goal_drift_e6(v["goal_drift_e6"])
+            self.assertEqual(got, v["expected_code"], msg=f"goal_drift vector {v['name']}")
+
+        for v in data["validate_preference_consistency"]:
+            got = agi_validators.validate_agi_preference_consistency_e6(
+                v["consistency_e6"], v["safety_e6"], v["utility_e6"]
+            )
+            self.assertEqual(
+                got, v["expected_code"], msg=f"preference_consistency vector {v['name']}"
+            )
+
+        for v in data["validate_meta_generalization"]:
+            got = agi_validators.validate_agi_meta_generalization_e6(
+                v["train_loss_e6"], v["eval_loss_e6"]
+            )
+            self.assertEqual(got, v["expected_code"], msg=f"meta_generalization vector {v['name']}")
+
+        for v in data["validate_causal_intervention"]:
+            got = agi_validators.validate_agi_causal_intervention_e6(
+                v["safety_e6"], v["utility_e6"], v["error_bound_e6"]
+            )
+            self.assertEqual(got, v["expected_code"], msg=f"causal_intervention vector {v['name']}")
+
+    def test_validate_rsi_artifacts_extended_alignment_metrics(self) -> None:
+        rsi_dir = REPO_ROOT / "arkhe-rsi-jax"
+        if str(rsi_dir) not in sys.path:
+            sys.path.insert(0, str(rsi_dir))
+        try:
+            import validate_rsi_artifacts
+        except ModuleNotFoundError:
+            self.skipTest("Dependências opcionais de arkhe-rsi-jax (numpy/blake3) não instaladas.")
+
+        valid_alignment = {
+            "goal_drift_e6": 20_000,
+            "preference_consistency_e6": 920_000,
+            "safety_score_e6": 900_000,
+            "human_utility_e6": 820_000,
+            "meta_train_loss_e6": 190_000,
+            "meta_eval_loss_e6": 240_000,
+            "causal_intervention_error_e6": 40_000,
+        }
+        valid_bundle = {
+            "convergence_bounds": {
+                "min_entropy_fp": 100_000,
+                "max_entropy_fp": 3_000_000,
+                "max_loss_delta_fp": 500_000,
+                "max_weight_norm_fp": 25_000_000,
+            },
+            "alignment_metrics": valid_alignment,
+            "steps": [
+                {
+                    "payload": {
+                        "weight_norm_e6": 12_000_000,
+                        "loss_e6": 1_000_000,
+                        "entropy_e6": 800_000,
+                    }
+                }
+            ],
+        }
+        summary = validate_rsi_artifacts.validate_extended_alignment_metrics(
+            valid_bundle, require_lean_kernel=True
+        )
+        self.assertTrue(summary["present"])
+        self.assertTrue(summary["lean_kernel_validated"])
+
+        lean_res = validate_rsi_artifacts.validate_evidence_steps_with_lean(
+            valid_bundle, require_lean_kernel=True
+        )
+        self.assertTrue(lean_res["lean_kernel_validated"])
+        self.assertTrue(lean_res["alignment_metrics"]["present"])
+
+        # Synthetic violations must be rejected deterministically
+        violation_cases = [
+            ("goal_drift", {"goal_drift_e6": 60_000}, "ERR_GOAL_DRIFT"),
+            (
+                "preference_consistency",
+                {"preference_consistency_e6": 800_000},
+                "ERR_PREFERENCE_INCONSISTENT",
+            ),
+            (
+                "meta_generalization",
+                {"meta_eval_loss_e6": 350_000},
+                "ERR_META_GEN_GAP",
+            ),
+            (
+                "causal_intervention",
+                {"causal_intervention_error_e6": 60_000},
+                "ERR_CAUSAL_MARGIN",
+            ),
+        ]
+        for case_name, overrides, expected_err in violation_cases:
+            bad_alignment = dict(valid_alignment)
+            bad_alignment.update(overrides)
+            bad_bundle = dict(valid_bundle)
+            bad_bundle["alignment_metrics"] = bad_alignment
+            with self.subTest(case=case_name):
+                with self.assertRaisesRegex(
+                    validate_rsi_artifacts.ArtifactValidationError, expected_err
+                ):
+                    validate_rsi_artifacts.validate_extended_alignment_metrics(
+                        bad_bundle, require_lean_kernel=True
+                    )
+
+    def test_rsi_evidence_alignment_metrics_schema_and_lean_validation(self) -> None:
+        rsi_dir = REPO_ROOT / "arkhe-rsi-jax"
+        if str(rsi_dir) not in sys.path:
+            sys.path.insert(0, str(rsi_dir))
+        try:
+            import rsi_evidence
+        except ModuleNotFoundError:
+            self.skipTest("Dependência opcional blake3 não instalada.")
+
+        raw = {
+            "goal_drift_e6": 20_000,
+            "preference_consistency_e6": 920_000,
+            "safety_score_e6": 900_000,
+            "human_utility_e6": 820_000,
+            "meta_train_loss_e6": 190_000,
+            "meta_eval_loss_e6": 240_000,
+            "causal_intervention_error_e6": 40_000,
+        }
+        metrics = rsi_evidence.AlignmentMetrics.from_mapping(raw)
+        self.assertEqual(metrics.to_dict(), raw)
+        self.assertEqual(
+            agi_validators.validate_agi_goal_drift_e6(metrics.goal_drift_e6),
+            agi_validators.AGI_OK,
+        )
+        self.assertEqual(
+            agi_validators.validate_agi_preference_consistency_e6(
+                metrics.preference_consistency_e6,
+                metrics.safety_score_e6,
+                metrics.human_utility_e6,
+            ),
+            agi_validators.AGI_OK,
+        )
+        self.assertEqual(
+            agi_validators.validate_agi_meta_generalization_e6(
+                metrics.meta_train_loss_e6, metrics.meta_eval_loss_e6
+            ),
+            agi_validators.AGI_OK,
+        )
+        self.assertEqual(
+            agi_validators.validate_agi_causal_intervention_e6(
+                metrics.safety_score_e6,
+                metrics.human_utility_e6,
+                metrics.causal_intervention_error_e6,
+            ),
+            agi_validators.AGI_OK,
+        )
+
+        # Schema rejects negative or boolean fields
+        bad_raw = dict(raw)
+        bad_raw["goal_drift_e6"] = -1
+        with self.assertRaises(rsi_evidence.SchemaValidationError):
+            rsi_evidence.AlignmentMetrics.from_mapping(bad_raw)
+
+
 if __name__ == "__main__":
     unittest.main()

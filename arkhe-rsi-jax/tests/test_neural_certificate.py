@@ -191,6 +191,7 @@ def test_certified_evidence_envelope_v3_roundtrip_and_tamper() -> None:
 
     final_hash = re_mod.verify_evidence_envelope(
         env,
+        trusted_nostr_pubkeys=[bundle["nostr_event"]["pubkey"]],
         trusted_ed25519_pubkeys=[pub_hex],
         require_neural_certificate=True,
         require_lean_kernel=True,
@@ -203,6 +204,7 @@ def test_certified_evidence_envelope_v3_roundtrip_and_tamper() -> None:
     with pytest.raises(re_mod.SchemaValidationError):
         re_mod.verify_evidence_envelope(
             bad_env,
+            trusted_nostr_pubkeys=[bundle["nostr_event"]["pubkey"]],
             trusted_ed25519_pubkeys=[pub_hex],
             require_neural_certificate=True,
             require_lean_kernel=True,

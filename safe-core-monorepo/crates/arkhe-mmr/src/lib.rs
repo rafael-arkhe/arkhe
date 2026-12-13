@@ -87,7 +87,7 @@ pub enum MmrError {
     RootMismatch,
     /// Integer arithmetic overflow prevented on untrusted input.
     IntegerOverflow,
-    /// Batch delta was computed against a different base MMR node count.
+    /// Batch delta was computed against a different base MMR length.
     StaleDelta {
         expected_base_nodes: usize,
         actual_base_nodes: usize,
@@ -145,12 +145,10 @@ impl fmt::Display for MmrError {
             Self::StaleDelta {
                 expected_base_nodes,
                 actual_base_nodes,
-            } => {
-                write!(
-                    f,
-                    "stale MMR batch delta: expected base node count {expected_base_nodes}, actual {actual_base_nodes}"
-                )
-            }
+            } => write!(
+                f,
+                "stale MMR batch delta: expected base node count {expected_base_nodes}, got {actual_base_nodes}"
+            ),
         }
     }
 }
