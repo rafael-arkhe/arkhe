@@ -1,9 +1,7 @@
 import {
-  Button,
-  Input,
+  DiagnosticText,
+  DigestField,
   ScrollableRegion,
-  SegmentedControl,
-  SegmentedControlItem,
   Tab,
   TabList,
   TabPanel,
@@ -29,7 +27,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { MessageCatalog } from '../i18n/types';
-import { resolveOvbCheckLabel, resolveOvbDiagnostic } from './ovb-diagnostics';
+import { resolveOvbCheckLabel } from './ovb-diagnostics';
 import {
   buildExportFilename,
   downloadTextFile,
@@ -549,7 +547,6 @@ export function OvbAuditConsole({
                         data-testid={`ovb-phase-toggle-${phase.number}`}
                         aria-expanded={isExpanded}
                         aria-controls={checksPanelId}
-                        aria-label={catalog.app.ovb.phaseExpandAriaLabel(resolvedLabel.text)}
                         onClick={() => togglePhase(phase.key)}
                       >
                         <span className="ovb-phase__title-group">
@@ -587,27 +584,19 @@ export function OvbAuditConsole({
                         </span>
                       </button>
 
-                      {(() => {
-                        if (phase.ok) return null;
-                        const resolvedErr = resolveOvbDiagnostic(
-                          { code: phase.code, params: phase.params, message: phase.error },
-                          catalog,
-                        );
-                        if (!resolvedErr) return null;
-                        return (
-                          <div className="ovb-phase__error" role="status">
-                            <span className="ovb-phase__error-text">{resolvedErr.node}</span>
-                            {resolvedErr.code && (
-                              <code
-                                className="ovb-diag-code"
-                                data-testid={`ovb-phase-${phase.number}-code`}
-                              >
-                                {resolvedErr.code}
-                              </code>
-                            )}
-                          </div>
-                        );
-                      })()}
+                      {!phase.ok && (phase.error || phase.code) && (
+                        <div className="ovb-phase__error" role="status">
+                          <DiagnosticText
+                            code={phase.code}
+                            params={phase.params}
+                            message={phase.error}
+                            catalog={catalog}
+                            className="ovb-phase__error-text"
+                            showCode
+                            codeTestId={`ovb-phase-${phase.number}-code`}
+                          />
+                        </div>
+                      )}
 
                       {isExpanded && (
                         <ul
@@ -620,10 +609,6 @@ export function OvbAuditConsole({
                           ) : (
                             (phase.checks ?? []).map((check) => {
                               const resolvedCheckLabel = resolveOvbCheckLabel(check, catalog);
-                              const resolvedDetail = resolveOvbDiagnostic(
-                                { code: check.code, params: check.params, message: check.detail },
-                                catalog,
-                              );
                               return (
                                 <li
                                   key={check.id}
@@ -654,12 +639,15 @@ export function OvbAuditConsole({
                                       {resolvedCheckLabel.node}
                                     </span>
                                   </div>
-                                  {resolvedDetail && (
+                                  {(check.detail || check.code) && (
                                     <p className="ovb-check__detail">
-                                      <span>{resolvedDetail.node}</span>
-                                      {resolvedDetail.code && (
-                                        <code className="ovb-diag-code">{resolvedDetail.code}</code>
-                                      )}
+                                      <DiagnosticText
+                                        code={check.code}
+                                        params={check.params}
+                                        message={check.detail}
+                                        catalog={catalog}
+                                        showCode
+                                      />
                                     </p>
                                   )}
                                 </li>
@@ -792,40 +780,48 @@ export function OvbAuditConsole({
                         </td>
                         <td className="ovb-table__path">
                           <span>{receipt.path}</span>
-                          {(() => {
-                            const resolvedReceiptErr = resolveOvbDiagnostic(
-                              {
-                                code: receipt.code,
-                                params: receipt.params,
-                                message: receipt.error,
-                              },
-                              catalog,
-                            );
-                            if (!resolvedReceiptErr) return null;
-                            return (
-                              <span className="ovb-table__row-error">
-                                <span>{resolvedReceiptErr.node}</span>
-                                {resolvedReceiptErr.code && (
-                                  <code className="ovb-diag-code">{resolvedReceiptErr.code}</code>
-                                )}
-                              </span>
-                            );
-                          })()}
+                          {(receipt.error || receipt.code) && (
+                            <span className="ovb-table__row-error">
+                              <DiagnosticText
+                                code={receipt.code}
+                                params={receipt.params}
+                                message={receipt.error}
+                                catalog={catalog}
+                                showCode
+                              />
+                            </span>
+                          )}
                         </td>
                         <td className="ovb-table__muted">{receipt.receiptId}</td>
                         <td
                           className={digestMismatch ? 'ovb-mono-code--danger' : 'ovb-table__muted'}
-                          title={receipt.blake3Hex}
-                          data-testid={`ovb-receipt-actual-${receipt.index}`}
                         >
-                          {shortenReceiptDigest(receipt.blake3Hex)}
+                          <DigestField
+                            value={receipt.blake3Hex}
+                            label={`${receipt.receiptId || receipt.path} (${catalog.app.ovb.receiptActualLabel})`}
+                            layout="compact"
+                            formatCollapsed={shortenReceiptDigest}
+                            mismatch={digestMismatch}
+                            catalog={catalog}
+                            valueTestId={`ovb-receipt-actual-${receipt.index}`}
+                            revealButtonTestId={`btn-reveal-receipt-actual-${receipt.index}`}
+                            copyButtonTestId={`btn-copy-receipt-actual-${receipt.index}`}
+                          />
                         </td>
                         <td
                           className={digestMismatch ? 'ovb-mono-code--danger' : 'ovb-table__muted'}
-                          title={receipt.expectedBlake3Hex ?? undefined}
-                          data-testid={`ovb-receipt-expected-${receipt.index}`}
                         >
-                          {shortenReceiptDigest(receipt.expectedBlake3Hex)}
+                          <DigestField
+                            value={receipt.expectedBlake3Hex}
+                            label={`${receipt.receiptId || receipt.path} (${catalog.app.ovb.receiptExpectedLabel})`}
+                            layout="compact"
+                            formatCollapsed={shortenReceiptDigest}
+                            mismatch={digestMismatch}
+                            catalog={catalog}
+                            valueTestId={`ovb-receipt-expected-${receipt.index}`}
+                            revealButtonTestId={`btn-reveal-receipt-expected-${receipt.index}`}
+                            copyButtonTestId={`btn-copy-receipt-expected-${receipt.index}`}
+                          />
                         </td>
                         <td>
                           <span
