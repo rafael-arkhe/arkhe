@@ -978,7 +978,7 @@ dependencies = [
 
 [[package]]
 name = "arkhe-mmr"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "blake3",
  "hex",
@@ -1121,16 +1121,15 @@ version = "0.1.0"
 dependencies = [
  "fips203",
  "fips204",
- "thiserror 1.0.69",
 ]
 
 [[package]]
 name = "arkhe-pqc-identity"
 version = "0.1.0"
 dependencies = [
+ "arkhe-pqc-core",
  "bip39",
  "bs58",
- "fips204",
  "hex",
  "hkdf",
  "prost 0.12.6",

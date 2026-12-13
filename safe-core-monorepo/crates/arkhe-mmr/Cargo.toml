@@ -1,8 +1,11 @@
 [package]
 name = "arkhe-mmr"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/rafael-arkhe/arkhe"
+keywords = ["mmr", "merkle", "blake3", "no-std", "wasm"]
+categories = ["cryptography", "data-structures", "no-std", "wasm"]
 description = "Shared no_std normative AKG-MMR-v2 Merkle Mountain Range implementation with O(log N) inclusion, consistency proofs, and WASM verifier"
 
 [lib]
@@ -22,3 +25,12 @@ wasm-bindgen = { version = "0.2", optional = true }
 
 [lints]
 workspace = true
+
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = [
+    "-O",
+    "--enable-bulk-memory",
+    "--enable-nontrapping-float-to-int",
+    "--enable-sign-ext",
+    "--enable-mutable-globals",
+]

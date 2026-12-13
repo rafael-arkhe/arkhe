@@ -114,7 +114,6 @@ name = "arkhe-pqc-core"
 version = "0.1.0"
 dependencies = [
  "fips204",
- "thiserror 1.0.69",
 ]
 
 [[package]]
