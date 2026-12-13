@@ -11,6 +11,7 @@
 //! Primitivas clássicas (`Ed25519`, `SHA-256`) **não** pertencem a este crate — vivem em
 //! `arkhe-verify-primitives`.
 
+#![cfg_attr(not(feature = "std"), no_std)]
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 
@@ -280,5 +281,25 @@ mod tests {
         ct1024[0] ^= 0xff;
         let ss_bad1024 = kp1024.decapsulate(&ct1024).expect("decap");
         assert_ne!(ss_a1024, ss_bad1024);
+    }
+
+    #[cfg(feature = "std")]
+    #[test]
+    fn pqc_error_display_and_std_error() {
+        fn assert_std_error<E: std::error::Error>(_: &E) {}
+
+        let err = PqcError::InvalidPublicKeyLength {
+            expected: 1952,
+            actual: 10,
+        };
+        assert_std_error(&err);
+        assert_eq!(
+            err.to_string(),
+            "comprimento de chave pública inválido: esperado 1952 bytes, recebido 10"
+        );
+        assert_eq!(
+            PqcError::InvalidSignature.to_string(),
+            "assinatura pós-quântica inválida"
+        );
     }
 }

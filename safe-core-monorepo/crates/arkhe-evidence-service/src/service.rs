@@ -175,11 +175,11 @@ struct PreparedBatch {
     built_records: Vec<EvidenceRecord>,
     leaf_digests: Vec<[u8; 32]>,
     inclusion_proofs: Vec<InclusionProof>,
+    mmr_delta: Blake3MmrDelta,
     mmr_root_hex: String,
     tree_size: u64,
-    anchored_checkpoint: SignedCheckpoint,
-    mmr_delta: Blake3MmrDelta,
     pre_batch_wal_len: u64,
+    anchored_checkpoint: SignedCheckpoint,
 }
 
 struct AnchorBatchRequest {
@@ -243,8 +243,8 @@ impl PersistenceWorker {
             }
         };
 
-        // 5. Confirma em memória e publica atualização incremental O(B) em ReadState
-        //    apenas após WAL sync_all + quórum.
+        // 5. Publica o delta O(B) no único MMR compartilhado em ReadState e confirma
+        //    em memória apenas após WAL sync_all + quórum.
         {
             let mut guard = self.read_state.blocking_write();
             if let Err(e) = guard.mmr.apply_delta(prepared.mmr_delta) {
@@ -407,11 +407,11 @@ impl PersistenceWorker {
             built_records,
             leaf_digests,
             inclusion_proofs,
+            mmr_delta,
             mmr_root_hex,
             tree_size,
-            anchored_checkpoint,
-            mmr_delta,
             pre_batch_wal_len,
+            anchored_checkpoint,
         })
     }
 

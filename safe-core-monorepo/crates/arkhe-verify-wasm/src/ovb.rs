@@ -788,28 +788,16 @@ pub fn verify_ovb_bundle_inner(bundle_bytes: &[u8]) -> OvbVerificationReport {
 }
 
 /// Runs the complete 10-phase offline verification pipeline over raw `.ovb` ZIP
-/// bytes with an explicit [`Locale`] for localized check labels while always
-/// preserving structured diagnostic `code` and `params`.
+/// bytes, optionally enforcing that the manifest's ML-DSA-65 public key is
+/// present in `trust_root` (fail-closed), using the environment locale.
 ///
 /// Never panics on untrusted or malformed input.
 #[must_use]
-pub fn verify_ovb_bundle_with_locale_inner(
+pub fn verify_ovb_bundle_with_trust_root_inner(
     bundle_bytes: &[u8],
     trust_root: Option<&TrustRoot>,
-    locale: Locale,
 ) -> OvbVerificationReport {
-    let mut report = verify_ovb_bundle_with_trust_root_inner(bundle_bytes, trust_root);
-    report.locale = locale.as_str().to_string();
-    if locale != Locale::EnUs {
-        for phase in &mut report.phases {
-            for check in &mut phase.checks {
-                if let Some(key) = static_check_l10n_key(&check.id) {
-                    check.label = t_for(locale, key).to_string();
-                }
-            }
-        }
-    }
-    report
+    verify_ovb_bundle_with_locale_inner(bundle_bytes, trust_root, Locale::from_env())
 }
 
 fn static_check_l10n_key(check_id: &str) -> Option<&'static str> {
@@ -851,14 +839,15 @@ fn static_check_l10n_key(check_id: &str) -> Option<&'static str> {
 }
 
 /// Runs the complete 10-phase offline verification pipeline over raw `.ovb` ZIP
-/// bytes, optionally enforcing that the manifest's ML-DSA-65 public key is
-/// present in `trust_root` (fail-closed).
+/// bytes with an explicit [`Locale`] for localized phase and check labels while
+/// always preserving structured diagnostic `code` and `params`.
 ///
 /// Never panics on untrusted or malformed input.
 #[must_use]
-pub fn verify_ovb_bundle_with_trust_root_inner(
+pub fn verify_ovb_bundle_with_locale_inner(
     bundle_bytes: &[u8],
     trust_root: Option<&TrustRoot>,
+    locale: Locale,
 ) -> OvbVerificationReport {
     let mut metadata = OvbMetadata {
         archive_bytes: bundle_bytes.len(),
@@ -1990,6 +1979,30 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     let mut phases = earlier_phases;
     phases.push(phase10);
 
+    for phase in &mut phases {
+        let phase_l10n_key = match phase.key.as_str() {
+            "zip_parse" => Some("ovb.phase.zip_parse"),
+            "manifest_cbor" => Some("ovb.phase.manifest_cbor"),
+            "mldsa65_signature" => Some("ovb.phase.mldsa65_signature"),
+            "bundle_id" => Some("ovb.phase.bundle_id"),
+            "file_integrity" => Some("ovb.phase.file_integrity"),
+            "wasm_digest" => Some("ovb.phase.wasm_digest"),
+            "execution_policy" => Some("ovb.phase.execution_policy"),
+            "afir_receipts" => Some("ovb.phase.afir_receipts"),
+            "mmr_consistency" => Some("ovb.phase.mmr_consistency"),
+            "final_verdict" => Some("ovb.phase.final_verdict"),
+            _ => None,
+        };
+        if let Some(key) = phase_l10n_key {
+            phase.label = t_for(locale, key).to_string();
+        }
+        for check in &mut phase.checks {
+            if let Some(key) = static_check_l10n_key(&check.id) {
+                check.label = t_for(locale, key).to_string();
+            }
+        }
+    }
+
     let total_phases = phases.len();
     let passed_phases = phases.iter().filter(|p| p.ok).count();
     let total_checks: usize = phases.iter().map(|p| p.total_checks).sum();
@@ -2014,7 +2027,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
         error,
         code,
         params,
-        locale: Locale::EnUs.as_str().to_string(),
+        locale: locale.as_str().to_string(),
     }
 }
 
@@ -2960,18 +2973,18 @@ mod tests {
         assert_eq!(report.total_phases, 10);
         assert_eq!(report.passed_checks, 45);
         assert_eq!(report.total_checks, 45);
-        assert_eq!(report.phases[4].label, "5. File integrity");
+        assert_eq!(report.phases[4].label, "5. Integridade de arquivos");
         let expected_labels = [
-            ("zip_parse", "1. ZIP archive parsing"),
-            ("manifest_cbor", "2. CBOR manifest"),
-            ("mldsa65_signature", "3. ML-DSA-65 signature"),
-            ("bundle_id", "4. Bundle ID (BLAKE3)"),
-            ("file_integrity", "5. File integrity"),
-            ("wasm_digest", "6. Pinned runtime digest"),
-            ("execution_policy", "7. Execution policy"),
-            ("afir_receipts", "8. AFiR Receipts"),
-            ("mmr_consistency", "9. MMR consistency proof"),
-            ("final_verdict", "10. Final verdict"),
+            ("zip_parse", "1. Leitura do arquivo ZIP"),
+            ("manifest_cbor", "2. Manifesto CBOR"),
+            ("mldsa65_signature", "3. Assinatura ML-DSA-65"),
+            ("bundle_id", "4. Identificador do pacote (BLAKE3)"),
+            ("file_integrity", "5. Integridade de arquivos"),
+            ("wasm_digest", "6. Resumo fixado do verificador"),
+            ("execution_policy", "7. Política de execução"),
+            ("afir_receipts", "8. Recibos AFiR"),
+            ("mmr_consistency", "9. Prova de consistência MMR"),
+            ("final_verdict", "10. Veredito final"),
         ];
         for (phase, (expected_key, expected_label)) in
             report.phases.iter().zip(expected_labels.iter())
@@ -3427,13 +3440,14 @@ mod tests {
             .expect("parse other root");
 
         // 1. Valid bundle: zero Portuguese strings, no error codes.
-        let ok_report = verify_ovb_bundle_with_trust_root_inner(&bundle, Some(&tr_demo));
+        let ok_report = verify_ovb_bundle_with_locale_inner(&bundle, Some(&tr_demo), Locale::EnUs);
         assert!(ok_report.ok);
         assert!(ok_report.code.is_none());
         assert_no_portuguese_strings(&ok_report);
 
         // 2. Invalid ZIP: emits OVB_INVALID_ZIP with reason param.
-        let invalid_zip = verify_ovb_bundle_inner(b"not a zip archive");
+        let invalid_zip =
+            verify_ovb_bundle_with_locale_inner(b"not a zip archive", None, Locale::EnUs);
         assert_eq!(invalid_zip.code.as_deref(), Some("OVB_INVALID_ZIP"));
         assert_eq!(
             invalid_zip.phases[0].code.as_deref(),
@@ -3456,7 +3470,8 @@ mod tests {
             writer.write_all(&[0xff, 0xfe, 0xfd]).unwrap();
             writer.finish().unwrap();
         }
-        let bad_cbor_report = verify_ovb_bundle_inner(&bad_cbor_cursor.into_inner());
+        let bad_cbor_report =
+            verify_ovb_bundle_with_locale_inner(&bad_cbor_cursor.into_inner(), None, Locale::EnUs);
         assert_eq!(
             bad_cbor_report.phases[1].code.as_deref(),
             Some("OVB_MANIFEST_CBOR_INVALID")
@@ -3464,7 +3479,7 @@ mod tests {
         assert_no_portuguese_strings(&bad_cbor_report);
 
         // 4. Untrusted signer: emits OVB_UNTRUSTED_SIGNER.
-        let untrusted = verify_ovb_bundle_with_trust_root_inner(&bundle, Some(&tr_other));
+        let untrusted = verify_ovb_bundle_with_locale_inner(&bundle, Some(&tr_other), Locale::EnUs);
         assert_eq!(untrusted.code.as_deref(), Some("OVB_UNTRUSTED_SIGNER"));
         assert_eq!(
             untrusted.phases[2].code.as_deref(),
@@ -3474,7 +3489,8 @@ mod tests {
 
         // 5. Tampered receipt: emits OVB_DIGEST_MISMATCH, OVB_RECEIPT_TAMPERED, OVB_MMR_ROOT_MISMATCH.
         let tampered = tamper_ovb_receipt_byte_inner(&bundle, 1).expect("tamper receipt");
-        let tampered_report = verify_ovb_bundle_with_trust_root_inner(&tampered, Some(&tr_demo));
+        let tampered_report =
+            verify_ovb_bundle_with_locale_inner(&tampered, Some(&tr_demo), Locale::EnUs);
         assert_eq!(
             tampered_report.phases[4].code.as_deref(),
             Some("OVB_DIGEST_MISMATCH")
@@ -3529,7 +3545,8 @@ mod tests {
             deterministic_mldsa65_sign(&sk, msg)
         })
         .expect("build policy bundle");
-        let policy_report = verify_ovb_bundle_with_trust_root_inner(&policy_bundle, Some(&tr_55));
+        let policy_report =
+            verify_ovb_bundle_with_locale_inner(&policy_bundle, Some(&tr_55), Locale::EnUs);
         assert_eq!(
             policy_report.phases[6].code.as_deref(),
             Some("OVB_POLICY_VIOLATION")
