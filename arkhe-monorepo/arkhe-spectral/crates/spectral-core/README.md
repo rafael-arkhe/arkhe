@@ -1,27 +1,20 @@
 # spectral-core
 
-Spectral analysis core for the ARKHE runtime — incremental SVD, DAG
-Laplacian/Fiedler analysis, orthogonal (Procrustes) key alignment and
-ML-DSA-65 wire-format guarding, built on `nalgebra 0.33`.
+Núcleo de análise espectral para o runtime ARKHE — SVD incremental, análise de Laplaciano/Fiedler em DAGs, alinhamento ortogonal (Procrustes) de chaves e guarda de formato wire ML-DSA-65, construído sobre `nalgebra 0.33`.
 
-> **Design honesty:** this crate does **not** claim a spectral method is
-> trustworthy just because an eigenvalue is separated by a tolerance. The
-> Laplacian API exposes `is_fiedler_unique` (mathematical uniqueness) **and**
-> `is_fiedler_reliable` (numerical stability against `ε_mach·λ_max`) and only
-> returns a Fiedler vector when **both** hold — otherwise `None`, so callers
-> never silently use a corrupted partition.
+> **Honestidade de design:** este crate **não** afirma que um método espectral é confiável apenas porque um autovalor está separado por uma tolerância. A API de Laplaciano expõe `is_fiedler_unique` (unicidade matemática) **e** `is_fiedler_reliable` (estabilidade numérica frente a `ε_mach·λ_max`) e só retorna um vetor de Fiedler quando **ambos** são verdadeiros — caso contrário retorna `None`, impedindo que chamadores usem silenciosamente uma partição corrompida.
 
-## Modules
+## Módulos
 
-| Module | What it provides |
+| Módulo | O que fornece |
 |---|---|
-| `svd` | `IncrementalSVD` — Brand (2006) + Zhang (2022) periodic re-orthogonalization; entropy (base 2), effective rank, `spectral_state()`, `reconstruct()` |
+| `svd` | `IncrementalSVD` — Brand (2006) + reortogonalização periódica de Zhang (2022); entropia (base 2), posto efetivo, `spectral_state()`, `reconstruct()` |
 | `laplacian` | `build_symmetrized_laplacian`, `analyze_laplacian`, `fiedler_partition`, `check_dag_health`, `FIEDLER_RELIABILITY_KAPPA` |
-| `procrustes` | `align_keys` (Kabsch, reflection handling), `key_compatibility_error` |
-| `ml_dsa_guard` | `ml_dsa_65_offsets` — canonical FIPS 204 ML-DSA-65 wire offsets (c̃=48, z=3200, h=61, total 3309) |
+| `procrustes` | `align_keys` (Kabsch, tratamento de reflexões), `key_compatibility_error` |
+| `ml_dsa_guard` | `ml_dsa_65_offsets` — offsets canônicos FIPS 204 ML-DSA-65 em wire (c̃=48, z=3200, h=61, total 3309) |
 | `error` | `SpectralError` |
 
-## Laplacian analysis
+## Análise de Laplaciano
 
 ```rust
 use nalgebra::DMatrix;
@@ -39,29 +32,24 @@ if let Some(v) = &a.fiedler_vector {
 }
 ```
 
-### Why `is_fiedler_reliable`?
+### Por que `is_fiedler_reliable`?
 
-`λ₂` being mathematically simple is necessary but not sufficient. On a
-dumbbell `K₃-ε-K₃` with `ε=1e-9`, the solver returns a vector that is
-numerically indistinguishable from the constant vector (`λ₂ ≈ ε_mach·λ_max`).
-The criterion `λ₂ > FIEDLER_RELIABILITY_KAPPA · ε_mach · λ_max` (κ = 3e6)
-separates the regimes:
+O fato de `λ₂` ser matematicamente simples é necessário, mas não suficiente. Em um haltere `K₃-ε-K₃` com `ε=1e-9`, o solver retorna um vetor numericamente indistinguível do vetor constante (`λ₂ ≈ ε_mach·λ_max`). O critério `λ₂ > FIEDLER_RELIABILITY_KAPPA · ε_mach · λ_max` (κ = 3e6) separa os regimes:
 
-| ε | λ₂ | λ₂/(ε_mach·λ_max) | Reliable |
+| ε | λ₂ | λ₂/(ε_mach·λ_max) | Confiável |
 |---|---|---|---|
-| 1e-8 | ~6.7e-9 | ~1e7 | ✅ yes |
-| 1e-9 | ~6.7e-10 | ~1e6 (boundary) | ❌ no |
+| 1e-8 | ~6.7e-9 | ~1e7 | ✅ sim |
+| 1e-9 | ~6.7e-10 | ~1e6 (fronteira) | ❌ não |
 
-Calibrated empirically; see `test_severe_bottleneck_api_reflects_numerical_reality`.
+Calibrado empiricamente; consulte `test_severe_bottleneck_api_reflects_numerical_reality`.
 
-## Guarantees
+## Garantias
 
-- Depends only on `nalgebra`, `thiserror`, `serde` (+ `approx` in dev).
-- No `unsafe` blocks.
-- Where a result is numerically questionable, the API returns `None`/an
-  explicit warning instead of fabricating a number.
+- Depende apenas de `nalgebra`, `thiserror`, `serde` (+ `approx` em desenvolvimento).
+- Sem blocos `unsafe`.
+- Quando um resultado é numericamente questionável, a API retorna `None` ou um alerta explícito em vez de fabricar um número.
 
-## Example: DAG health
+## Exemplo: saúde de DAG
 
 ```rust
 use spectral_core::laplacian::*;
@@ -71,6 +59,6 @@ let a = analyze_laplacian(&lap).unwrap();
 assert!(check_dag_health(&a, 0.1).is_some()); // low connectivity alert
 ```
 
-## License
+## Licença
 
 MIT OR Apache-2.0

@@ -1,77 +1,30 @@
 # arkhe-storage
 
-FI-032 — content-addressed storage for agent-produced artifacts: convergent
-CHK encryption, Merkle-verified chunked objects, and ML-KEM-1024
-encapsulation of a `ChkKey` for sharing a stored object with one specific
-recipient agent.
+FI-032 — armazenamento endereçado por conteúdo para artefatos produzidos por agentes: criptografia convergente CHK, objetos fragmentados verificados por Merkle e encapsulamento ML-KEM-1024 de uma `ChkKey` para compartilhar um objeto armazenado com um agente destinatário específico.
 
 ## Status
 
-16/16 tests pass (`chk`: 12, `encapsulation`: 4). Verified:
-`../docs/verification/README.md` (run from `safe-core-monorepo/`).
+16/16 testes aprovados (`chk`: 12, `encapsulation`: 4). Verificado em: `../docs/verification/README.md` (executado a partir de `safe-core-monorepo/`).
 
-## Provenance
+## Proveniência
 
-`chk.rs` is ported from `arkhe-workspace-v5/arkhe/crates/arkhe-storage` — a
-sibling, unrelated Cargo workspace with its own real, tested (12/12)
-implementation. This is the first time that code has been type-checked or
-tested as part of `safe-core-monorepo`. Its `Cargo.toml` declared
-`arkhe-core`/`arkhe-identity` as dependencies its code never actually used
-(confirmed by reading the full source) — dropped here rather than carried
-over as dead weight.
+`chk.rs` foi portado de `arkhe-workspace-v5/arkhe/crates/arkhe-storage` — um workspace Cargo irmão, não relacionado, com sua própria implementação real e testada (12/12). Esta é a primeira vez que esse código é verificado por tipos e testado como parte de `safe-core-monorepo`. Seu `Cargo.toml` declarava `arkhe-core`/`arkhe-identity` como dependências que o código nunca usava (confirmado pela leitura completa do fonte) — removidas aqui em vez de carregadas como peso morto.
 
-`encapsulation.rs` is new.
+`encapsulation.rs` é novo.
 
-## What's actually here
+## O que realmente existe aqui
 
-- **`chk.rs`** — `chk_encode`/`chk_decode` (convergent CHK: the key is
-  `hash(plaintext)`, so identical content naturally deduplicates),
-  `ChunkStore`/`InMemoryStore` (rejects a write whose declared address
-  doesn't match the ciphertext's hash), `merkle_root` (deterministic,
-  order- and value-sensitive), `store_object`/`load_object` (chunk, encrypt,
-  store, and — on load — reverify the Merkle root before returning any
-  byte).
-- **`encapsulation.rs`** (FI-032, new) — `encapsulate_chk_key`/
-  `decapsulate_chk_key`: wraps a 32-byte `ChkKey` in a ChaCha20-Poly1305
-  AEAD ciphertext, keyed by an HKDF-derived symmetric key from an
-  ML-KEM-1024 (FIPS 203) shared secret encapsulated against a specific
-  recipient's public key (`arkhe-crypto-pqc`'s `kem` module). Only the
-  holder of the matching decapsulation key can recover the `ChkKey`. The
-  AEAD nonce is derived (via SHA-256) from the KEM ciphertext rather than
-  drawn from a new CSPRNG dependency — safe because `try_encaps` draws
-  fresh internal randomness on every call, so the KEM ciphertext (and
-  therefore the derived nonce) is already unique per encapsulation;
-  `two_encapsulations_of_the_same_key_use_different_kem_ciphertexts_and_nonces`
-  confirms this directly rather than asserting it from a comment.
+- **`chk.rs`** — `chk_encode`/`chk_decode` (CHK convergente: a chave é `hash(plaintext)`, de modo que conteúdo idêntico deduplica naturalmente), `ChunkStore`/`InMemoryStore` (rejeita escrita cujo endereço declarado não coincida com o hash do texto cifrado), `merkle_root` (determinístico, sensível à ordem e ao valor), `store_object`/`load_object` (fragmenta, cifra, armazena e — ao carregar — reverifica a raiz Merkle antes de retornar qualquer byte).
+- **`encapsulation.rs`** (FI-032, novo) — `encapsulate_chk_key`/`decapsulate_chk_key`: envolve uma `ChkKey` de 32 bytes em um texto cifrado AEAD ChaCha20-Poly1305, cifrado com chave simétrica derivada via HKDF a partir de um segredo compartilhado ML-KEM-1024 (FIPS 203) encapsulado para a chave pública de um destinatário específico (módulo `kem` de `arkhe-crypto-pqc`). Apenas o detentor da chave de desencapsulamento correspondente consegue recuperar a `ChkKey`. O nonce AEAD é derivado (via SHA-256) do texto cifrado KEM em vez de adicionar uma nova dependência de CSPRNG — seguro porque `try_encaps` sorteia aleatoriedade interna nova a cada chamada, tornando o texto cifrado KEM (e, portanto, o nonce derivado) único por encapsulamento; `two_encapsulations_of_the_same_key_use_different_kem_ciphertexts_and_nonces` confirma isso diretamente em vez de apenas afirmá-lo em comentário.
 
-Building this required a real, previously-missing piece in
-`arkhe-crypto-pqc`: `KemKeypair::encaps_key_bytes` let you serialize *your
-own* public key to send to someone else, but there was no way to
-reconstruct a *recipient's* public key from bytes you received — every
-existing caller already held a live `KemKeypair`, so nothing had needed
-this yet. Added `arkhe_crypto_pqc::kem::encaps_key_from_bytes` (with its
-own roundtrip test) to close that gap.
+Construir isso exigiu uma peça real que antes faltava em `arkhe-crypto-pqc`: `KemKeypair::encaps_key_bytes` permitia serializar *sua própria* chave pública para enviar a outra parte, mas não havia como reconstruir a chave pública de um *destinatário* a partir dos bytes recebidos — todos os chamadores anteriores já possuíam um `KemKeypair` em memória. Foi adicionada `arkhe_crypto_pqc::kem::encaps_key_from_bytes` (com teste próprio de ida e volta) para fechar essa lacuna.
 
-## Cryptographic limits (labeled, not hidden)
+## Limites criptográficos (declarados, não ocultos)
 
-- `chk.rs`'s keystream is deterministic (SHA-256 counter mode) — **not
-  AEAD**. There is no MAC-based integrity check for local, at-rest storage
-  using `chk.rs` alone; `ChunkStore::put` only rejects an
-  address/ciphertext mismatch, and `load_object` only rejects a tampered
-  Merkle root. `encapsulation.rs` adds real AEAD, but only for the
-  cross-agent key-sharing path — it does not retroactively change anything
-  about storing/reading chunks locally through `chk.rs` directly.
-- The convergent `ChkKey` is *supposed* to be derivable by anyone who
-  already has the plaintext — that is what gives deduplication. It is not
-  a secret with respect to the plaintext; `encapsulation.rs` protects it
-  only *in transit* to a recipient who does not yet have the plaintext.
+- O fluxo de chaves de `chk.rs` é determinístico (modo contador SHA-256) — **não é AEAD**. Não há verificação de integridade baseada em MAC para armazenamento local em repouso usando apenas `chk.rs`; `ChunkStore::put` rejeita apenas divergência entre endereço e texto cifrado, e `load_object` rejeita apenas uma raiz Merkle adulterada. `encapsulation.rs` adiciona AEAD real, mas apenas no caminho de compartilhamento de chave entre agentes — não altera retroativamente o armazenamento/leitura local de chunks via `chk.rs`.
+- A `ChkKey` convergente *deve* ser derivável por qualquer um que já possua o texto claro — é isso que viabiliza a deduplicação. Ela não é um segredo em relação ao texto claro; `encapsulation.rs` a protege apenas *em trânsito* para um destinatário que ainda não possui o texto claro.
 
-## What's explicitly not here
+## O que explicitamente não está aqui
 
-- **No P2P transport, no network I/O.** This crate is data model and
-  cryptography only. See `arkhe-network`'s `chunk_share` module for the
-  message-level exchange protocol built on top of this — which is itself
-  not a live socket/transport layer either (see that crate's README).
-- **No persistent/on-disk store.** `InMemoryStore` is the only
-  `ChunkStore` implementation here; a real deployment would need a
-  disk- or database-backed one implementing the same trait.
+- **Sem transporte P2P, sem E/S de rede.** Este crate trata apenas de modelo de dados e criptografia. Veja o módulo `chunk_share` de `arkhe-network` para o protocolo de troca em nível de mensagem construído sobre isso — que tampouco é uma camada de sockets/transporte ativa (veja o README daquele crate).
+- **Sem armazenamento persistente em disco.** `InMemoryStore` é a única implementação de `ChunkStore` aqui; uma implantação real precisaria de uma implementação em disco ou banco de dados para o mesmo trait.
