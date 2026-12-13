@@ -10,7 +10,9 @@ keywords = ["pqc", "post-quantum", "ml-dsa", "ml-kem", "fips204"]
 categories = ["cryptography"]
 
 [features]
-default = ["verify-only", "ml-dsa-65"]
+default = ["std", "verify-only", "ml-dsa-65"]
+# Suporte à biblioteca padrão (`std::error::Error` em `PqcError`).
+std = []
 # Verificação sem RNG do sistema operacional (compatível com wasm32-unknown-unknown).
 verify-only = []
 # Geração de chaves e assinatura com CSPRNG do sistema operacional.
@@ -27,7 +29,6 @@ ml-dsa-87 = ["fips204/ml-dsa-87"]
 [dependencies]
 fips204 = { version = "=0.4.6", default-features = false }
 fips203 = { version = "0.4", default-features = false, optional = true }
-thiserror = "1.0"
 
 [lints.rust]
 unsafe_code = "warn"
