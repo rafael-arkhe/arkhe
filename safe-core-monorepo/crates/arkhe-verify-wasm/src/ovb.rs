@@ -228,21 +228,20 @@ fn derive_verdict_kind(ok: bool, phases: &[OvbPhaseReport]) -> OvbVerdictKind {
 
 /// Canonical English phase title for a stable OVB phase key.
 ///
-/// Consumers with UI catalogs (such as `@arkhe/ui`) translate phases directly
-/// from [`OvbPhaseReport::key`]; this canonical English fallback keeps JSON
-/// exports and CLI consumers locale-neutral without hardcoded Portuguese titles.
-fn canonical_phase_label(key: &str) -> &str {
+/// Localized phase title for a stable OVB phase key resolved via `arkhe-l10n`
+/// for the requested `locale` (`pt-BR` default, `pt-PT`, or `en-US`).
+fn canonical_phase_label(key: &str, locale: Locale) -> &str {
     match key {
-        "zip_parse" => "1. ZIP archive parsing",
-        "manifest_cbor" => "2. CBOR manifest",
-        "mldsa65_signature" => "3. ML-DSA-65 signature",
-        "bundle_id" => "4. Bundle ID (BLAKE3)",
-        "file_integrity" => "5. File integrity",
-        "wasm_digest" => "6. Pinned runtime digest",
-        "execution_policy" => "7. Execution policy",
-        "afir_receipts" => "8. AFiR Receipts",
-        "mmr_consistency" => "9. MMR consistency proof",
-        "final_verdict" => "10. Final verdict",
+        "zip_parse" => t_for(locale, "ovb.phase.zip_parse"),
+        "manifest_cbor" => t_for(locale, "ovb.phase.manifest_cbor"),
+        "mldsa65_signature" => t_for(locale, "ovb.phase.mldsa65_signature"),
+        "bundle_id" => t_for(locale, "ovb.phase.bundle_id"),
+        "file_integrity" => t_for(locale, "ovb.phase.file_integrity"),
+        "wasm_digest" => t_for(locale, "ovb.phase.wasm_digest"),
+        "execution_policy" => t_for(locale, "ovb.phase.execution_policy"),
+        "afir_receipts" => t_for(locale, "ovb.phase.afir_receipts"),
+        "mmr_consistency" => t_for(locale, "ovb.phase.mmr_consistency"),
+        "final_verdict" => t_for(locale, "ovb.phase.final_verdict"),
         _ => key,
     }
 }
@@ -351,7 +350,7 @@ impl PhaseBuilder {
         OvbPhaseReport {
             number: self.number,
             key: self.key.to_string(),
-            label: canonical_phase_label(self.key).to_string(),
+            label: canonical_phase_label(self.key, Locale::EnUs).to_string(),
             ok,
             passed_checks,
             total_checks,
@@ -789,7 +788,7 @@ pub fn verify_ovb_bundle_inner(bundle_bytes: &[u8]) -> OvbVerificationReport {
 
 /// Runs the complete 10-phase offline verification pipeline over raw `.ovb` ZIP
 /// bytes, optionally enforcing that the manifest's ML-DSA-65 public key is
-/// present in `trust_root` (fail-closed), using the environment locale.
+/// present in `trust_root` (fail-closed), returning canonical English diagnostics.
 ///
 /// Never panics on untrusted or malformed input.
 #[must_use]
@@ -797,7 +796,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     bundle_bytes: &[u8],
     trust_root: Option<&TrustRoot>,
 ) -> OvbVerificationReport {
-    verify_ovb_bundle_with_locale_inner(bundle_bytes, trust_root, Locale::from_env())
+    verify_ovb_bundle_with_locale_inner(bundle_bytes, trust_root, Locale::EnUs)
 }
 
 fn localize_ovb_diag(
@@ -1082,7 +1081,6 @@ pub fn verify_ovb_bundle_with_locale_inner(
     trust_root: Option<&TrustRoot>,
     locale: Locale,
 ) -> OvbVerificationReport {
-    let locale = Locale::from_env();
     let mut metadata = OvbMetadata {
         archive_bytes: bundle_bytes.len(),
         ..OvbMetadata::default()
@@ -2231,9 +2229,19 @@ pub fn verify_ovb_bundle_with_locale_inner(
     let ok = passed_phases == total_phases && passed_checks == total_checks;
     let verdict_kind = derive_verdict_kind(ok, &phases);
     let first_failed_phase = phases.iter().find(|p| p.error.is_some());
-    let error = first_failed_phase.and_then(|p| p.error.clone());
+    let mut error = first_failed_phase.and_then(|p| p.error.clone());
     let code = first_failed_phase.and_then(|p| p.code.clone());
     let params = first_failed_phase.and_then(|p| p.params.clone());
+
+    if locale != Locale::EnUs {
+        for phase in &mut phases {
+            for check in &mut phase.checks {
+                if let Some(key) = static_check_l10n_key(&check.id) {
+                    check.label = t_for(locale, key).to_string();
+                }
+            }
+        }
+    }
 
     OvbVerificationReport {
         ok,
@@ -3198,7 +3206,9 @@ mod tests {
             .contains("trust root"));
 
         // With matching trust root: passes all 10 phases and 45 checks.
-        let report = verify_ovb_bundle_with_trust_root_inner(&bundle, Some(&tr_demo));
+        let report = with_locale_env(None, None, || {
+            verify_ovb_bundle_with_locale_inner(&bundle, Some(&tr_demo), Locale::from_env())
+        });
 
         assert!(report.ok, "unexpected failure: {:?}", report.error);
         assert_eq!(report.verdict_kind, OvbVerdictKind::Verified);
