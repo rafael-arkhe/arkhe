@@ -94,6 +94,7 @@ describe('OVB navigation clarity and heading hierarchy', () => {
     });
     const verifyOvbBundle = vi.fn(async () => ({
       ok: true,
+      verdictKind: 'verified' as const,
       passedPhases: 10,
       totalPhases: 10,
       passedChecks: 44,
@@ -111,8 +112,9 @@ describe('OVB navigation clarity and heading hierarchy', () => {
         wasmDigest: null,
         policyDigest: null,
         receiptCount: 12,
-        archiveBytes: 2048,
+        archiveBytes: 4096,
       },
+      error: null,
     }));
     loadVerifyMock.mockResolvedValue({
       verifyAttestation,

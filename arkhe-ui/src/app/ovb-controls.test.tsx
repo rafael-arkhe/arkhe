@@ -23,7 +23,7 @@ const mockReport: OvbVerificationReport = {
     wasmDigest: null,
     policyDigest: null,
     receiptCount: 12,
-    archiveBytes: 2048,
+    archiveBytes: 4096,
   },
   phases: [
     {
@@ -40,8 +40,8 @@ const mockReport: OvbVerificationReport = {
   receipts: [
     {
       index: 0,
-      path: 'r0',
-      receiptId: 'r0',
+      path: 'receipts/01.cbor',
+      receiptId: 'receipt-01',
       blake3Hex: '00112233445566778899aabbccddeeff',
       expectedBlake3Hex: '00112233445566778899aabbccddeeff',
       ok: true,
@@ -49,8 +49,8 @@ const mockReport: OvbVerificationReport = {
     },
     {
       index: 1,
-      path: 'r1',
-      receiptId: 'r1',
+      path: 'receipts/02.cbor',
+      receiptId: 'receipt-02',
       blake3Hex: '112233445566778899aabbccddeeff00',
       expectedBlake3Hex: '112233445566778899aabbccddeeff00',
       ok: true,
@@ -58,8 +58,8 @@ const mockReport: OvbVerificationReport = {
     },
     {
       index: 2,
-      path: 'r2',
-      receiptId: 'r2',
+      path: 'receipts/03.cbor',
+      receiptId: 'receipt-03',
       blake3Hex: '2233445566778899aabbccddeeff0011',
       expectedBlake3Hex: '2233445566778899aabbccddeeff0011',
       ok: true,
@@ -67,14 +67,15 @@ const mockReport: OvbVerificationReport = {
     },
     {
       index: 3,
-      path: 'r3',
-      receiptId: 'r3',
+      path: 'receipts/04.cbor',
+      receiptId: 'receipt-04',
       blake3Hex: '33445566778899aabbccddeeff001122',
       expectedBlake3Hex: '33445566778899aabbccddeeff001122',
       ok: true,
       error: null,
     },
   ],
+  error: null,
 };
 
 const verifyOvbBundleMock = vi.fn<(bytes: Uint8Array) => Promise<OvbVerificationReport>>();

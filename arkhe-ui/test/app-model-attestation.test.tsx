@@ -80,8 +80,12 @@ describe('App — fluxo unificado Modelo GGUF + Atestação e cópia de digest',
     mocks.updaterAvailable = true;
 
     mocks.loadVerify.mockResolvedValue({
-      verifyAttestation: (a: string, t: string) => mocks.verifyAttestation(a, t),
-    } as unknown as VerifyApi);
+      verifyAttestation: async (a, t) => mocks.verifyAttestation(a, t),
+      validateTrustRoot: vi.fn(),
+      verifyOvbBundle: vi.fn(),
+      tamperOvbReceiptByte: vi.fn(),
+      dispose: vi.fn(),
+    });
 
     writeTextMock.mockReset();
     writeTextMock.mockResolvedValue(undefined);

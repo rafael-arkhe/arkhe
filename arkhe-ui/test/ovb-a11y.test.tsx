@@ -22,7 +22,7 @@ const MOCK_OVB_REPORT: OvbVerificationReport = {
     wasmDigest: null,
     policyDigest: null,
     receiptCount: 12,
-    archiveBytes: 2048,
+    archiveBytes: 4096,
   },
   phases: [
     {
@@ -39,14 +39,15 @@ const MOCK_OVB_REPORT: OvbVerificationReport = {
   receipts: [
     {
       index: 3,
-      path: 'r3',
-      receiptId: 'r3',
+      path: 'receipts/04.cbor',
+      receiptId: 'receipt-04',
       blake3Hex: 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4',
       expectedBlake3Hex: 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4',
       ok: true,
       error: null,
     },
   ],
+  error: null,
 };
 
 const loadVerifyMock = vi.fn<() => Promise<VerifyApi>>();

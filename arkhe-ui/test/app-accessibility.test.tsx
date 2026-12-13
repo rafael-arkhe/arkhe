@@ -27,6 +27,17 @@ function must<T>(value: T | null | undefined): T {
 }
 
 const loadVerifyMock = vi.fn<() => Promise<VerifyApi>>();
+
+function makeVerifyApi(
+  overrides: Partial<VerifyApi> & Pick<VerifyApi, 'verifyAttestation' | 'dispose'>,
+): VerifyApi {
+  return {
+    validateTrustRoot: vi.fn(),
+    verifyOvbBundle: vi.fn(),
+    tamperOvbReceiptByte: vi.fn(),
+    ...overrides,
+  };
+}
 const nativeInspectionAvailableMock = vi.fn<() => boolean>();
 const inspectGgufModelMock =
   vi.fn<(path: string, options?: InspectGgufOptions) => Promise<InspectionResult>>();
@@ -71,6 +82,13 @@ import {
   UPDATE_CHECK_TIMEOUT_MS,
 } from '../src/app/DesktopApp';
 import { ErrorBoundary } from '../src/app/ErrorBoundary';
+
+function must<T>(value: T | null | undefined): T {
+  if (value == null) {
+    throw new Error('Expected non-null value in test');
+  }
+  return value;
+}
 
 function createDeferred<T>() {
   let resolve!: (value: T) => void;
@@ -138,48 +156,21 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     expect(must(badgeRow).textContent).toContain('Verificador local: carregando');
 
     await act(async () => {
-      readyDeferred.resolve({
-        verifyAttestation: async () => ({
-          ok: true,
-          sha256: true,
-          signature: true,
-          inclusion: true,
-          quorum: true,
-          consistency: null,
-          set: null,
-          error: null,
+      readyDeferred.resolve(
+        makeVerifyApi({
+          verifyAttestation: async () => ({
+            ok: true,
+            sha256: true,
+            signature: true,
+            inclusion: true,
+            quorum: true,
+            consistency: null,
+            set: null,
+            error: null,
+          }),
+          dispose: vi.fn(),
         }),
-        verifyOvbBundle: vi.fn(async () => ({
-          ok: true,
-          verdictKind: 'verified' as const,
-          passedPhases: 0,
-          totalPhases: 0,
-          passedChecks: 0,
-          totalChecks: 0,
-          phases: [],
-          receipts: [],
-          metadata: {
-            formatVersion: 2,
-            bundleId: '',
-            algorithm: '',
-            mmrRoot: '',
-            computedMmrRoot: '',
-            wasmDigest: null,
-            policyDigest: null,
-            receiptCount: 0,
-            archiveBytes: 0,
-          },
-          error: null,
-        })),
-        tamperOvbReceiptByte: vi.fn(async (bytes: Uint8Array) => bytes),
-        validateTrustRoot: vi.fn(async () => ({
-          ok: true,
-          keyCount: 1,
-          fingerprints: [],
-          error: null,
-        })),
-        dispose: vi.fn(),
-      });
+      );
       await readyDeferred.promise;
     });
 
@@ -283,48 +274,21 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
 
     // Segunda tentativa resolve -> volta para ready e habilita verificação
     await act(async () => {
-      secondAttempt.resolve({
-        verifyAttestation: async () => ({
-          ok: true,
-          sha256: true,
-          signature: true,
-          inclusion: true,
-          quorum: true,
-          consistency: null,
-          set: null,
-          error: null,
+      secondAttempt.resolve(
+        makeVerifyApi({
+          verifyAttestation: async () => ({
+            ok: true,
+            sha256: true,
+            signature: true,
+            inclusion: true,
+            quorum: true,
+            consistency: null,
+            set: null,
+            error: null,
+          }),
+          dispose: vi.fn(),
         }),
-        verifyOvbBundle: vi.fn(async () => ({
-          ok: true,
-          verdictKind: 'verified' as const,
-          passedPhases: 0,
-          totalPhases: 0,
-          passedChecks: 0,
-          totalChecks: 0,
-          phases: [],
-          receipts: [],
-          metadata: {
-            formatVersion: 2,
-            bundleId: '',
-            algorithm: '',
-            mmrRoot: '',
-            computedMmrRoot: '',
-            wasmDigest: null,
-            policyDigest: null,
-            receiptCount: 0,
-            archiveBytes: 0,
-          },
-          error: null,
-        })),
-        tamperOvbReceiptByte: vi.fn(async (bytes: Uint8Array) => bytes),
-        validateTrustRoot: vi.fn(async () => ({
-          ok: true,
-          keyCount: 1,
-          fingerprints: [],
-          error: null,
-        })),
-        dispose: vi.fn(),
-      });
+      );
       await secondAttempt.promise;
     });
 
@@ -403,39 +367,12 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
 
     const verifyDeferred = createDeferred<AttestationReport>();
     await act(async () => {
-      wasmDeferred.resolve({
-        verifyAttestation: () => verifyDeferred.promise,
-        verifyOvbBundle: vi.fn(async () => ({
-          ok: true,
-          verdictKind: 'verified' as const,
-          passedPhases: 0,
-          totalPhases: 0,
-          passedChecks: 0,
-          totalChecks: 0,
-          phases: [],
-          receipts: [],
-          metadata: {
-            formatVersion: 2,
-            bundleId: '',
-            algorithm: '',
-            mmrRoot: '',
-            computedMmrRoot: '',
-            wasmDigest: null,
-            policyDigest: null,
-            receiptCount: 0,
-            archiveBytes: 0,
-          },
-          error: null,
-        })),
-        tamperOvbReceiptByte: vi.fn(async (bytes: Uint8Array) => bytes),
-        validateTrustRoot: vi.fn(async () => ({
-          ok: true,
-          keyCount: 1,
-          fingerprints: [],
-          error: null,
-        })),
-        dispose: vi.fn(),
-      });
+      wasmDeferred.resolve(
+        makeVerifyApi({
+          verifyAttestation: () => verifyDeferred.promise,
+          dispose: vi.fn(),
+        }),
+      );
       await wasmDeferred.promise;
     });
 
@@ -527,39 +464,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     const verifyAttestation = vi.fn(async () => {
       throw new Error(`erro-attestation: ${'x'.repeat(160)}`);
     });
-    loadVerifyMock.mockResolvedValueOnce({
-      verifyAttestation,
-      verifyOvbBundle: vi.fn(async () => ({
-        ok: true,
-        verdictKind: 'verified' as const,
-        passedPhases: 0,
-        totalPhases: 0,
-        passedChecks: 0,
-        totalChecks: 0,
-        phases: [],
-        receipts: [],
-        metadata: {
-          formatVersion: 2,
-          bundleId: '',
-          algorithm: '',
-          mmrRoot: '',
-          computedMmrRoot: '',
-          wasmDigest: null,
-          policyDigest: null,
-          receiptCount: 0,
-          archiveBytes: 0,
-        },
-        error: null,
-      })),
-      tamperOvbReceiptByte: vi.fn(async (bytes: Uint8Array) => bytes),
-      validateTrustRoot: vi.fn(async () => ({
-        ok: true,
-        keyCount: 1,
-        fingerprints: [],
-        error: null,
-      })),
-      dispose: vi.fn(),
-    });
+    loadVerifyMock.mockResolvedValueOnce(makeVerifyApi({ verifyAttestation, dispose: vi.fn() }));
     inspectGgufModelMock.mockResolvedValueOnce({
       kind: 'failed',
       message: `erro-gguf: ${'y'.repeat(160)}`,
@@ -678,39 +583,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
       })
       .mockRejectedValueOnce(new Error('erro de parse'));
 
-    loadVerifyMock.mockResolvedValueOnce({
-      verifyAttestation,
-      verifyOvbBundle: vi.fn(async () => ({
-        ok: true,
-        verdictKind: 'verified' as const,
-        passedPhases: 0,
-        totalPhases: 0,
-        passedChecks: 0,
-        totalChecks: 0,
-        phases: [],
-        receipts: [],
-        metadata: {
-          formatVersion: 2,
-          bundleId: '',
-          algorithm: '',
-          mmrRoot: '',
-          computedMmrRoot: '',
-          wasmDigest: null,
-          policyDigest: null,
-          receiptCount: 0,
-          archiveBytes: 0,
-        },
-        error: null,
-      })),
-      tamperOvbReceiptByte: vi.fn(async (bytes: Uint8Array) => bytes),
-      validateTrustRoot: vi.fn(async () => ({
-        ok: true,
-        keyCount: 1,
-        fingerprints: [],
-        error: null,
-      })),
-      dispose: vi.fn(),
-    });
+    loadVerifyMock.mockResolvedValueOnce(makeVerifyApi({ verifyAttestation, dispose: vi.fn() }));
 
     const firstInspectDeferred = createDeferred<InspectionResult>();
     const secondInspectDeferred = createDeferred<InspectionResult>();
@@ -948,46 +821,19 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
   });
 
   it('mapeia erros distintos no UpdateResultCard com botão Tentar novamente e detalhes técnicos colapsados', async () => {
-    loadVerifyMock.mockResolvedValueOnce({
-      verifyAttestation: async () => ({
-        ok: false,
-        sha256: true,
-        signature: true,
-        inclusion: false,
-        quorum: true,
-        error: 'merkle inclusion proof invalid',
+    loadVerifyMock.mockResolvedValueOnce(
+      makeVerifyApi({
+        verifyAttestation: async () => ({
+          ok: false,
+          sha256: true,
+          signature: true,
+          inclusion: false,
+          quorum: true,
+          error: 'merkle inclusion proof invalid',
+        }),
+        dispose: vi.fn(),
       }),
-      verifyOvbBundle: vi.fn(async () => ({
-        ok: true,
-        verdictKind: 'verified' as const,
-        passedPhases: 0,
-        totalPhases: 0,
-        passedChecks: 0,
-        totalChecks: 0,
-        phases: [],
-        receipts: [],
-        metadata: {
-          formatVersion: 2,
-          bundleId: '',
-          algorithm: '',
-          mmrRoot: '',
-          computedMmrRoot: '',
-          wasmDigest: null,
-          policyDigest: null,
-          receiptCount: 0,
-          archiveBytes: 0,
-        },
-        error: null,
-      })),
-      tamperOvbReceiptByte: vi.fn(async (bytes: Uint8Array) => bytes),
-      validateTrustRoot: vi.fn(async () => ({
-        ok: true,
-        keyCount: 1,
-        fingerprints: [],
-        error: null,
-      })),
-      dispose: vi.fn(),
-    });
+    );
     checkForUpdateMock
       .mockResolvedValueOnce({
         kind: 'failed',
@@ -1042,46 +888,19 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
   });
 
   it('selecciona ficheiro .gguf no Tauri, copia digest e verifica atestação ligada', async () => {
-    loadVerifyMock.mockResolvedValueOnce({
-      verifyAttestation: async () => ({
-        ok: true,
-        sha256: true,
-        signature: true,
-        inclusion: true,
-        quorum: true,
-        error: null,
+    loadVerifyMock.mockResolvedValueOnce(
+      makeVerifyApi({
+        verifyAttestation: async () => ({
+          ok: true,
+          sha256: true,
+          signature: true,
+          inclusion: true,
+          quorum: true,
+          error: null,
+        }),
+        dispose: vi.fn(),
       }),
-      verifyOvbBundle: vi.fn(async () => ({
-        ok: true,
-        verdictKind: 'verified' as const,
-        passedPhases: 0,
-        totalPhases: 0,
-        passedChecks: 0,
-        totalChecks: 0,
-        phases: [],
-        receipts: [],
-        metadata: {
-          formatVersion: 2,
-          bundleId: '',
-          algorithm: '',
-          mmrRoot: '',
-          computedMmrRoot: '',
-          wasmDigest: null,
-          policyDigest: null,
-          receiptCount: 0,
-          archiveBytes: 0,
-        },
-        error: null,
-      })),
-      tamperOvbReceiptByte: vi.fn(async (bytes: Uint8Array) => bytes),
-      validateTrustRoot: vi.fn(async () => ({
-        ok: true,
-        keyCount: 1,
-        fingerprints: [],
-        error: null,
-      })),
-      dispose: vi.fn(),
-    });
+    );
     pickGgufModelFileMock.mockResolvedValueOnce({
       kind: 'selected',
       path: '/modelos/arkhe-v3.gguf',
@@ -1235,39 +1054,12 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
   it('termina o worker via dispose() e ignora respostas tardias quando desmontado durante uma verificação', async () => {
     const verifyDeferred = createDeferred<AttestationReport>();
     const dispose = vi.fn();
-    loadVerifyMock.mockResolvedValueOnce({
-      verifyAttestation: () => verifyDeferred.promise,
-      verifyOvbBundle: vi.fn(async () => ({
-        ok: true,
-        verdictKind: 'verified' as const,
-        passedPhases: 0,
-        totalPhases: 0,
-        passedChecks: 0,
-        totalChecks: 0,
-        phases: [],
-        receipts: [],
-        metadata: {
-          formatVersion: 2,
-          bundleId: '',
-          algorithm: '',
-          mmrRoot: '',
-          computedMmrRoot: '',
-          wasmDigest: null,
-          policyDigest: null,
-          receiptCount: 0,
-          archiveBytes: 0,
-        },
-        error: null,
-      })),
-      tamperOvbReceiptByte: vi.fn(async (bytes: Uint8Array) => bytes),
-      validateTrustRoot: vi.fn(async () => ({
-        ok: true,
-        keyCount: 1,
-        fingerprints: [],
-        error: null,
-      })),
-      dispose,
-    });
+    loadVerifyMock.mockResolvedValueOnce(
+      makeVerifyApi({
+        verifyAttestation: () => verifyDeferred.promise,
+        dispose,
+      }),
+    );
 
     const { container } = render(<DesktopApp />);
     await flushMicrotasks();
@@ -1298,33 +1090,12 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
   });
 
   it('mantém Verificar desactivado com trust root vazio e mostra validação inline com aria-invalid ao perder foco', async () => {
-    loadVerifyMock.mockResolvedValueOnce({
-      verifyAttestation: vi.fn(),
-      verifyOvbBundle: vi.fn(async () => ({
-        ok: true,
-        verdictKind: 'verified' as const,
-        passedPhases: 0,
-        totalPhases: 0,
-        passedChecks: 0,
-        totalChecks: 0,
-        phases: [],
-        receipts: [],
-        metadata: {
-          formatVersion: 2,
-          bundleId: '',
-          algorithm: '',
-          mmrRoot: '',
-          computedMmrRoot: '',
-          wasmDigest: null,
-          policyDigest: null,
-          receiptCount: 0,
-          archiveBytes: 0,
-        },
-        error: null,
-      })),
-      tamperOvbReceiptByte: vi.fn(async (bytes: Uint8Array) => bytes),
-      dispose: vi.fn(),
-    } as unknown as VerifyApi);
+    loadVerifyMock.mockResolvedValueOnce(
+      makeVerifyApi({
+        verifyAttestation: vi.fn(),
+        dispose: vi.fn(),
+      }),
+    );
 
     const { container } = render(<DesktopApp />);
     await act(async () => {
@@ -1391,39 +1162,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
         quorum: true,
         error: null,
       });
-    loadVerifyMock.mockResolvedValueOnce({
-      verifyAttestation,
-      verifyOvbBundle: vi.fn(async () => ({
-        ok: true,
-        verdictKind: 'verified' as const,
-        passedPhases: 0,
-        totalPhases: 0,
-        passedChecks: 0,
-        totalChecks: 0,
-        phases: [],
-        receipts: [],
-        metadata: {
-          formatVersion: 2,
-          bundleId: '',
-          algorithm: '',
-          mmrRoot: '',
-          computedMmrRoot: '',
-          wasmDigest: null,
-          policyDigest: null,
-          receiptCount: 0,
-          archiveBytes: 0,
-        },
-        error: null,
-      })),
-      tamperOvbReceiptByte: vi.fn(async (bytes: Uint8Array) => bytes),
-      validateTrustRoot: vi.fn(async () => ({
-        ok: true,
-        keyCount: 1,
-        fingerprints: [],
-        error: null,
-      })),
-      dispose: vi.fn(),
-    });
+    loadVerifyMock.mockResolvedValueOnce(makeVerifyApi({ verifyAttestation, dispose: vi.fn() }));
 
     inspectGgufModelMock
       .mockResolvedValueOnce({ kind: 'failed', message: 'ENOENT' })
@@ -1522,39 +1261,9 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
   });
 
   it('permite cancelar inspectGgufModel e checkForUpdate em curso, reabilitando o botão e ignorando respostas tardias', async () => {
-    loadVerifyMock.mockResolvedValueOnce({
-      verifyAttestation: vi.fn(),
-      verifyOvbBundle: vi.fn(async () => ({
-        ok: true,
-        verdictKind: 'verified' as const,
-        passedPhases: 0,
-        totalPhases: 0,
-        passedChecks: 0,
-        totalChecks: 0,
-        phases: [],
-        receipts: [],
-        metadata: {
-          formatVersion: 2,
-          bundleId: '',
-          algorithm: '',
-          mmrRoot: '',
-          computedMmrRoot: '',
-          wasmDigest: null,
-          policyDigest: null,
-          receiptCount: 0,
-          archiveBytes: 0,
-        },
-        error: null,
-      })),
-      tamperOvbReceiptByte: vi.fn(async (bytes: Uint8Array) => bytes),
-      validateTrustRoot: vi.fn(async () => ({
-        ok: true,
-        keyCount: 1,
-        fingerprints: [],
-        error: null,
-      })),
-      dispose: vi.fn(),
-    });
+    loadVerifyMock.mockResolvedValueOnce(
+      makeVerifyApi({ verifyAttestation: vi.fn(), dispose: vi.fn() }),
+    );
     const inspectDeferred = createDeferred<InspectionResult>();
     const updateDeferred = createDeferred<UpdateCheck>();
     inspectGgufModelMock.mockReturnValueOnce(inspectDeferred.promise);
@@ -1633,39 +1342,9 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
   it('encerra estado ocupado e mostra cartão de falha com timeout quando inspectGgufModel ou checkForUpdate excedem o prazo', async () => {
     vi.useFakeTimers();
     try {
-      loadVerifyMock.mockResolvedValueOnce({
-        verifyAttestation: vi.fn(),
-        verifyOvbBundle: vi.fn(async () => ({
-          ok: true,
-          verdictKind: 'verified' as const,
-          passedPhases: 0,
-          totalPhases: 0,
-          passedChecks: 0,
-          totalChecks: 0,
-          phases: [],
-          receipts: [],
-          metadata: {
-            formatVersion: 2,
-            bundleId: '',
-            algorithm: '',
-            mmrRoot: '',
-            computedMmrRoot: '',
-            wasmDigest: null,
-            policyDigest: null,
-            receiptCount: 0,
-            archiveBytes: 0,
-          },
-          error: null,
-        })),
-        tamperOvbReceiptByte: vi.fn(async (bytes: Uint8Array) => bytes),
-        validateTrustRoot: vi.fn(async () => ({
-          ok: true,
-          keyCount: 1,
-          fingerprints: [],
-          error: null,
-        })),
-        dispose: vi.fn(),
-      });
+      loadVerifyMock.mockResolvedValueOnce(
+        makeVerifyApi({ verifyAttestation: vi.fn(), dispose: vi.fn() }),
+      );
       inspectGgufModelMock.mockReturnValueOnce(createDeferred<InspectionResult>().promise);
       checkForUpdateMock.mockReturnValueOnce(createDeferred<UpdateCheck>().promise);
 
@@ -1718,39 +1397,9 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
 
   it('não actualiza estado após desmontar enquanto inspectGgufModel ou checkForUpdate estão pendentes', async () => {
     const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    loadVerifyMock.mockResolvedValueOnce({
-      verifyAttestation: vi.fn(),
-      verifyOvbBundle: vi.fn(async () => ({
-        ok: true,
-        verdictKind: 'verified' as const,
-        passedPhases: 0,
-        totalPhases: 0,
-        passedChecks: 0,
-        totalChecks: 0,
-        phases: [],
-        receipts: [],
-        metadata: {
-          formatVersion: 2,
-          bundleId: '',
-          algorithm: '',
-          mmrRoot: '',
-          computedMmrRoot: '',
-          wasmDigest: null,
-          policyDigest: null,
-          receiptCount: 0,
-          archiveBytes: 0,
-        },
-        error: null,
-      })),
-      tamperOvbReceiptByte: vi.fn(async (bytes: Uint8Array) => bytes),
-      validateTrustRoot: vi.fn(async () => ({
-        ok: true,
-        keyCount: 1,
-        fingerprints: [],
-        error: null,
-      })),
-      dispose: vi.fn(),
-    });
+    loadVerifyMock.mockResolvedValueOnce(
+      makeVerifyApi({ verifyAttestation: vi.fn(), dispose: vi.fn() }),
+    );
     const inspectDeferred = createDeferred<InspectionResult>();
     const updateDeferred = createDeferred<UpdateCheck>();
     inspectGgufModelMock.mockReturnValueOnce(inspectDeferred.promise);
@@ -1827,41 +1476,25 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
   it('usa o primitivo Tabs nas abas de verificação com roving tabIndex e setas pulando a aba desabilitada', async () => {
     nativeInspectionAvailableMock.mockReturnValue(false);
     updaterRuntimeAvailableMock.mockReturnValue(false);
-    loadVerifyMock.mockResolvedValue({
-      verifyAttestation: async () => ({
-        ok: true,
-        sha256: true,
-        signature: true,
-        inclusion: true,
-        quorum: true,
-        error: null,
+    loadVerifyMock.mockResolvedValue(
+      makeVerifyApi({
+        verifyAttestation: async () => ({
+          ok: true,
+          sha256: true,
+          signature: true,
+          inclusion: true,
+          quorum: true,
+          error: null,
+        }),
+        validateTrustRoot: async () => ({
+          ok: true,
+          keyCount: 1,
+          fingerprints: ['aa'],
+          error: null,
+        }),
+        dispose: vi.fn(),
       }),
-      validateTrustRoot: async () => ({ ok: true, keyCount: 1, fingerprints: ['aa'], error: null }),
-      verifyOvbBundle: vi.fn(async () => ({
-        ok: true,
-        verdictKind: 'verified' as const,
-        passedPhases: 0,
-        totalPhases: 0,
-        passedChecks: 0,
-        totalChecks: 0,
-        phases: [],
-        receipts: [],
-        metadata: {
-          formatVersion: 2,
-          bundleId: '',
-          algorithm: '',
-          mmrRoot: '',
-          computedMmrRoot: '',
-          wasmDigest: null,
-          policyDigest: null,
-          receiptCount: 0,
-          archiveBytes: 0,
-        },
-        error: null,
-      })),
-      tamperOvbReceiptByte: vi.fn(async (bytes: Uint8Array) => bytes),
-      dispose: vi.fn(),
-    });
+    );
 
     const { container } = render(
       <LiveAnnouncerProvider>
@@ -1909,44 +1542,23 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
   it('associa #trust-root-manager-json ao alerta de erro via aria-invalid e aria-describedby', async () => {
     nativeInspectionAvailableMock.mockReturnValue(true);
     updaterRuntimeAvailableMock.mockReturnValue(true);
-    loadVerifyMock.mockResolvedValue({
-      verifyAttestation: async () => ({
-        ok: true,
-        sha256: true,
-        signature: true,
-        inclusion: true,
-        quorum: true,
-        error: null,
+    loadVerifyMock.mockResolvedValue(
+      makeVerifyApi({
+        verifyAttestation: async () => ({
+          ok: true,
+          sha256: true,
+          signature: true,
+          inclusion: true,
+          quorum: true,
+          error: null,
+        }),
+        validateTrustRoot: async (json: string) =>
+          json.includes('invalid')
+            ? { ok: false, keyCount: 0, fingerprints: [], error: 'JSON inválido' }
+            : { ok: true, keyCount: 1, fingerprints: ['aa'], error: null },
+        dispose: vi.fn(),
       }),
-      validateTrustRoot: async (json: string) =>
-        json.includes('invalid')
-          ? { ok: false, keyCount: 0, fingerprints: [], error: 'JSON inválido' }
-          : { ok: true, keyCount: 1, fingerprints: ['aa'], error: null },
-      verifyOvbBundle: vi.fn(async () => ({
-        ok: true,
-        verdictKind: 'verified' as const,
-        passedPhases: 0,
-        totalPhases: 0,
-        passedChecks: 0,
-        totalChecks: 0,
-        phases: [],
-        receipts: [],
-        metadata: {
-          formatVersion: 2,
-          bundleId: '',
-          algorithm: '',
-          mmrRoot: '',
-          computedMmrRoot: '',
-          wasmDigest: null,
-          policyDigest: null,
-          receiptCount: 0,
-          archiveBytes: 0,
-        },
-        error: null,
-      })),
-      tamperOvbReceiptByte: vi.fn(async (bytes: Uint8Array) => bytes),
-      dispose: vi.fn(),
-    });
+    );
 
     const { container } = render(
       <LiveAnnouncerProvider>
@@ -1980,41 +1592,25 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
   it('anuncia veredito de atestação vinculada via LiveAnnouncerProvider e transições de fase do UpdateResultCard sem spam de bytes', async () => {
     nativeInspectionAvailableMock.mockReturnValue(true);
     updaterRuntimeAvailableMock.mockReturnValue(true);
-    loadVerifyMock.mockResolvedValue({
-      verifyAttestation: async () => ({
-        ok: true,
-        sha256: true,
-        signature: true,
-        inclusion: true,
-        quorum: true,
-        error: null,
+    loadVerifyMock.mockResolvedValue(
+      makeVerifyApi({
+        verifyAttestation: async () => ({
+          ok: true,
+          sha256: true,
+          signature: true,
+          inclusion: true,
+          quorum: true,
+          error: null,
+        }),
+        validateTrustRoot: async () => ({
+          ok: true,
+          keyCount: 1,
+          fingerprints: ['aa'],
+          error: null,
+        }),
+        dispose: vi.fn(),
       }),
-      validateTrustRoot: async () => ({ ok: true, keyCount: 1, fingerprints: ['aa'], error: null }),
-      verifyOvbBundle: vi.fn(async () => ({
-        ok: true,
-        verdictKind: 'verified' as const,
-        passedPhases: 0,
-        totalPhases: 0,
-        passedChecks: 0,
-        totalChecks: 0,
-        phases: [],
-        receipts: [],
-        metadata: {
-          formatVersion: 2,
-          bundleId: '',
-          algorithm: '',
-          mmrRoot: '',
-          computedMmrRoot: '',
-          wasmDigest: null,
-          policyDigest: null,
-          receiptCount: 0,
-          archiveBytes: 0,
-        },
-        error: null,
-      })),
-      tamperOvbReceiptByte: vi.fn(async (bytes: Uint8Array) => bytes),
-      dispose: vi.fn(),
-    });
+    );
 
     const inspectionResult: InspectionResult = {
       kind: 'inspected',
@@ -2063,10 +1659,10 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     const updateInfo: UpdateInfo = {
       version: '2.0.0',
       currentVersion: '1.0.0',
+      assetName: 'arkhe-ui-2.0.0.AppImage',
+      assetKind: 'appimage',
       notes: 'Notas de lançamento',
       publishedAt: '2026-12-12T00:00:00Z',
-      assetName: 'arkhe-2.0.0.AppImage',
-      assetKind: 'appimage',
       updateAvailable: true,
     };
     checkForUpdateMock.mockResolvedValueOnce({ kind: 'available', update: updateInfo });

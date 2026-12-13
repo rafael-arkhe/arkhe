@@ -106,6 +106,7 @@ def test_dream_rsi_evaluation_metrics_and_signed_bundle():
 
 def test_dream_rsi_deterministic_replay():
     """Duas execuções com mesma seed, created_at e chave produzem digests e execution_id idênticos."""
+    fixed_ts = 1770000300
     kwargs = dict(
         seed=1337,
         dim=12,
@@ -152,7 +153,14 @@ def test_compute_evidence_bundle_digest_ignores_sig_and_clock_but_rejects_invali
         created_at=1770000400,
     )
     bundle = res["evidence_bundle"]
-    digest_orig = arkhe_chain_handoff.compute_evidence_bundle_digest(bundle)
+    with pytest.raises(rsi_evidence.SchemaValidationError) as exc_missing:
+        arkhe_chain_handoff.compute_evidence_bundle_digest(bundle)
+    assert exc_missing.value.reason == "missing_trusted_pubkeys"
+
+    digest_orig = arkhe_chain_handoff.compute_evidence_bundle_digest(
+        bundle,
+        trusted_pubkeys=[TEST_PUBKEY_HEX],
+    )
 
     # Reassinar o mesmo evento com aux_rand diferente gera sig distinta, mas mesmo digest
     resigned_same_ts = copy.deepcopy(bundle)
@@ -167,7 +175,13 @@ def test_compute_evidence_bundle_digest_ignores_sig_and_clock_but_rejects_invali
         aux_rand=b"\x07" * 32,
     )
     assert resigned_same_ts["nostr_event"]["sig"] != bundle["nostr_event"]["sig"]
-    assert arkhe_chain_handoff.compute_evidence_bundle_digest(resigned_same_ts) == digest_orig
+    assert (
+        arkhe_chain_handoff.compute_evidence_bundle_digest(
+            resigned_same_ts,
+            trusted_pubkeys=[TEST_PUBKEY_HEX],
+        )
+        == digest_orig
+    )
 
     # Alterar assinatura para valor inválido deve falhar fechado (SchemaValidationError)
     tampered_sig = copy.deepcopy(bundle)
@@ -175,7 +189,10 @@ def test_compute_evidence_bundle_digest_ignores_sig_and_clock_but_rejects_invali
     flipped_last = "0" if sig_hex[-1] != "0" else "1"
     tampered_sig["nostr_event"]["sig"] = sig_hex[:-1] + flipped_last
     with pytest.raises(rsi_evidence.SchemaValidationError):
-        arkhe_chain_handoff.compute_evidence_bundle_digest(tampered_sig)
+        arkhe_chain_handoff.compute_evidence_bundle_digest(
+            tampered_sig,
+            trusted_pubkeys=[TEST_PUBKEY_HEX],
+        )
 
 
 def test_dream_rsi_eval_stress_lr_bounds_weight_norm_and_finiteness_aborts():
