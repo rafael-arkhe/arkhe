@@ -1,4 +1,4 @@
-import { HiddenFileTrigger, LangText, useLocale } from '@arkhe/ui';
+import { HiddenFileTrigger, LiveAnnouncerContext, useLiveAnnouncer, useLocale } from '@arkhe/ui';
 import {
   AlertCircle,
   AlertTriangle,
@@ -21,7 +21,7 @@ import {
   useState,
 } from 'react';
 
-import { DEMO_OVB_FILENAME, DEMO_OVB_TRUST_ROOT_JSON, getDemoOvbBytes } from '../ovb-demo-fixture';
+import { DEMO_OVB_FILENAME, getDemoOvbBytes } from '../ovb-demo-fixture';
 import { resolveOvbPhaseLabel } from '../ovb-phase-label';
 import { useOptionalTrustRoots } from '../TrustRootProvider';
 import type { OvbVerificationReport, VerifyApi } from '../verify-adapter';
@@ -51,17 +51,26 @@ function formatBundleSize(bytes: number): string {
 
 export interface OvbVerifierPanelProps {
   wasm: WasmState;
+  /** Optional explicit trust root JSON (overrides TrustRootProvider context). */
+  trustRootJson?: string;
   /** Callback to announce OVB verification and tamper results in a polite live region. */
   onAnnounceResult?: (announcement: string) => void;
+  /** Optional callback to open the trust root configuration drawer from the untrusted-signer warning. */
+  onOpenTrustRoots?: () => void;
 }
 
-export function OvbVerifierPanel({ wasm, onAnnounceResult }: OvbVerifierPanelProps) {
+export function OvbVerifierPanel({
+  wasm,
+  trustRootJson,
+  onAnnounceResult,
+  onOpenTrustRoots,
+}: OvbVerifierPanelProps) {
   const { catalog } = useLocale();
   const trustRootContext = useOptionalTrustRoots();
-  const effectiveTrustRootJson =
-    trustRootJson ?? trustRootContext?.activeProfile.trustRootJson ?? DEMO_OVB_TRUST_ROOT_JSON;
+  const effectiveTrustRootJson = trustRootJson ?? trustRootContext?.activeProfile.trustRootJson;
   const { announce } = useLiveAnnouncer();
   const hasLiveAnnouncer = useContext(LiveAnnouncerContext) !== null;
+  const hasExternalAnnouncer = Boolean(onAnnounceResult) || hasLiveAnnouncer;
   const catalogRef = useRef(catalog);
   catalogRef.current = catalog;
   const onAnnounceResultRef = useRef(onAnnounceResult);
@@ -99,22 +108,33 @@ export function OvbVerifierPanel({ wasm, onAnnounceResult }: OvbVerifierPanelPro
             report.passedChecks,
             report.totalChecks,
           )
-        : c.app.ovb.verdictFailed(
-            report.passedPhases,
-            report.totalPhases,
-            report.passedChecks,
-            report.totalChecks,
-          );
-      announce(verdict, 'polite');
+        : report.verdictKind === 'untrusted_signer'
+          ? c.app.ovb.verdictUntrustedSigner(
+              report.passedPhases,
+              report.totalPhases,
+              report.passedChecks,
+              report.totalChecks,
+            )
+          : c.app.ovb.verdictFailed(
+              report.passedPhases,
+              report.totalPhases,
+              report.passedChecks,
+              report.totalChecks,
+            );
+      if (onAnnounceResultRef.current) {
+        onAnnounceResultRef.current(verdict);
+      } else {
+        announce(verdict, 'polite');
+      }
     },
     [announce],
   );
 
   const runOvbVerification = useCallback(
-    (api: VerifyApi, bytes: Uint8Array, activeTrustRootJson: string) => {
+    (api: VerifyApi, bytes: Uint8Array, activeTrustRootJson: string | undefined) => {
       if (typeof api.verifyOvbBundle !== 'function') return;
       const seq = ++ovbVerifySeqRef.current;
-      lastVerifiedRef.current = { api, bytes, trustRootJson: activeTrustRootJson };
+      lastVerifiedTrustRootRef.current = activeTrustRootJson;
       setOvbVerifying(true);
       setOvbError(null);
       void api.verifyOvbBundle(bytes, activeTrustRootJson).then(
@@ -228,11 +248,7 @@ export function OvbVerifierPanel({ wasm, onAnnounceResult }: OvbVerifierPanelPro
           onAnnounceResultRef.current?.('');
           return;
         }
-        lastVerifiedRef.current = {
-          api: wasm.api,
-          bytes: tamperedBytes,
-          trustRootJson: effectiveTrustRootJson,
-        };
+        lastVerifiedTrustRootRef.current = effectiveTrustRootJson;
         setActiveBundleBytes(tamperedBytes);
         setIsTampered(true);
         return wasm.api.verifyOvbBundle(tamperedBytes, effectiveTrustRootJson).then((report) => {
@@ -331,20 +347,28 @@ export function OvbVerifierPanel({ wasm, onAnnounceResult }: OvbVerifierPanelPro
         <div className="ovb-card ovb-grid__main">
           <div className="ovb-card__header ovb-card__header--bordered">
             <h2 className="ovb-card__title">{catalog.app.ovb.resultsTitle}</h2>
-            <div
-              role={hasLiveAnnouncer ? undefined : 'status'}
-              aria-live={hasLiveAnnouncer ? undefined : 'polite'}
-              aria-atomic={hasLiveAnnouncer ? undefined : 'true'}
-            >
+            <div>
               {ovbVerifying ? (
                 <span className="ovb-pill ovb-pill--pending">{catalog.app.ovb.verifyingLabel}</span>
               ) : ovbReport ? (
                 <span
-                  className={`ovb-pill ${ovbReport.ok ? 'ovb-pill--verified' : 'ovb-pill--error'}`}
+                  className={`ovb-pill ${
+                    ovbReport.ok
+                      ? 'ovb-pill--verified'
+                      : isUntrustedSigner
+                        ? 'ovb-pill--warning'
+                        : 'ovb-pill--error'
+                  }`}
                   data-testid="ovb-overall-verdict"
+                  data-verdict-kind={ovbReport.verdictKind}
+                  role={hasExternalAnnouncer ? undefined : 'status'}
+                  aria-live={hasExternalAnnouncer ? undefined : 'polite'}
+                  aria-atomic={hasExternalAnnouncer ? undefined : 'true'}
                 >
                   {ovbReport.ok ? (
                     <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
+                  ) : isUntrustedSigner ? (
+                    <AlertTriangle size={14} strokeWidth={2} aria-hidden="true" />
                   ) : (
                     <AlertCircle size={14} strokeWidth={2} aria-hidden="true" />
                   )}
@@ -356,12 +380,19 @@ export function OvbVerifierPanel({ wasm, onAnnounceResult }: OvbVerifierPanelPro
                           ovbReport.passedChecks,
                           ovbReport.totalChecks,
                         )
-                      : catalog.app.ovb.verdictFailed(
-                          ovbReport.passedPhases,
-                          ovbReport.totalPhases,
-                          ovbReport.passedChecks,
-                          ovbReport.totalChecks,
-                        )}
+                      : isUntrustedSigner
+                        ? catalog.app.ovb.verdictUntrustedSigner(
+                            ovbReport.passedPhases,
+                            ovbReport.totalPhases,
+                            ovbReport.passedChecks,
+                            ovbReport.totalChecks,
+                          )
+                        : catalog.app.ovb.verdictFailed(
+                            ovbReport.passedPhases,
+                            ovbReport.totalPhases,
+                            ovbReport.passedChecks,
+                            ovbReport.totalChecks,
+                          )}
                   </span>
                 </span>
               ) : null}
@@ -374,11 +405,28 @@ export function OvbVerifierPanel({ wasm, onAnnounceResult }: OvbVerifierPanelPro
               data-testid="ovb-untrusted-signer-warning"
               role="status"
             >
-              <AlertTriangle size={16} strokeWidth={1.75} aria-hidden="true" />
-              <div className="ovb-warning-banner__body">
-                <strong>{catalog.app.ovb.verdicts.untrusted_signer.title}</strong>
-                <p>{catalog.app.ovb.verdicts.untrusted_signer.description}</p>
+              <div className="ovb-warning-banner__content">
+                <AlertTriangle
+                  size={16}
+                  strokeWidth={1.75}
+                  className="ovb-warning-banner__icon"
+                  aria-hidden="true"
+                />
+                <div className="ovb-warning-banner__body">
+                  <strong>{catalog.app.ovb.verdicts.untrusted_signer.title}</strong>
+                  <p>{catalog.app.ovb.verdicts.untrusted_signer.description}</p>
+                </div>
               </div>
+              {onOpenTrustRoots && (
+                <button
+                  type="button"
+                  className="ovb-btn ovb-warning-banner__action"
+                  data-testid="btn-configure-trust-root"
+                  onClick={onOpenTrustRoots}
+                >
+                  {catalog.app.ovb.verdicts.untrusted_signer.configureTrustRootButton}
+                </button>
+              )}
             </div>
           )}
 

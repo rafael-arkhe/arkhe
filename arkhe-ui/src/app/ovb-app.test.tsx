@@ -476,7 +476,7 @@ describe('App .ovb verifier workflow (real WASM)', () => {
 
     const ovbTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-ovb"]');
     const legacyTab = container.querySelector<HTMLButtonElement>(
-      '[data-testid="toggle-legacy-mode"]',
+      '[data-testid="nav-tab-legacy"]',
     );
     expect(ovbTab).not.toBeNull();
     expect(legacyTab).not.toBeNull();
@@ -660,7 +660,7 @@ describe('App .ovb verifier workflow (real WASM)', () => {
       return status?.textContent?.includes('pronto') ?? false;
     });
 
-    const tab = container.querySelector<HTMLElement>('[data-testid="toggle-legacy-mode"]');
+    const tab = container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy"]');
     click(tab as HTMLElement);
 
     const dropzoneInput = container.querySelector<HTMLInputElement>(
@@ -744,7 +744,7 @@ describe('App .ovb verifier workflow (real WASM)', () => {
       return status?.textContent?.includes('pronto') ?? false;
     });
 
-    const tab = container.querySelector<HTMLElement>('[data-testid="toggle-legacy-mode"]');
+    const tab = container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy"]');
     click(tab as HTMLElement);
 
     const form = container.querySelector<HTMLFormElement>('form.app-chamber__form');
@@ -835,7 +835,7 @@ describe('App .ovb verifier workflow (real WASM)', () => {
       return container.querySelector('[data-testid="ovb-overall-verdict"]') !== null;
     });
 
-    const tab = container.querySelector<HTMLElement>('[data-testid="toggle-legacy-mode"]');
+    const tab = container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy"]');
     click(tab as HTMLElement);
 
     const fileInput = container.querySelector<HTMLInputElement>(

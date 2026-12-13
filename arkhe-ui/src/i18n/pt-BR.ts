@@ -497,6 +497,7 @@ export const PT_BR: MessageCatalog = {
           title: 'Signatário não confiável (sem raiz de confiança autorizada)',
           description:
             'A integridade interna do pacote foi verificada, mas a chave pública ML-DSA-65 do signatário não está autorizada por nenhuma raiz de confiança ativa. Configure uma raiz de confiança antes de confiar neste pacote.',
+          configureTrustRootButton: 'Configurar raiz de confiança',
         },
         policy_violation: {
           title: 'Violação de política de execução',
@@ -780,7 +781,7 @@ export const PT_BR: MessageCatalog = {
       subtitle: 'Salvos localmente no seu navegador sem nenhuma chamada de rede.',
       closeAriaLabel: 'Fechar painel de perfis de raiz de confiança',
       ovbScopeNote:
-        'Pacotes .ovb offline usam raízes incorporadas ao próprio pacote. O perfil ativo abaixo aplica-se à verificação de atestações JSON legadas.',
+        'O perfil de raiz de confiança ativo autoriza tanto signatários de pacotes .ovb offline (ML-DSA-65) quanto atestações JSON legadas (Ed25519).',
       importButton: 'Importar .json',
       importInputAriaLabel: 'Importar arquivo JSON de raiz de confiança',
       newProfileButton: 'Novo perfil',

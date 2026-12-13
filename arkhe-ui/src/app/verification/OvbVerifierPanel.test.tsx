@@ -1,7 +1,7 @@
 import { act } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { render } from '../../../test/render';
+import { click, render } from '../../../test/render';
 import type { OvbVerificationReport, VerifyApi } from '../verify-adapter';
 import { OvbVerifierPanel } from './OvbVerifierPanel';
 
@@ -110,6 +110,25 @@ describe('OvbVerifierPanel trust-root enforcement', () => {
 
     const warning = container.querySelector('[data-testid="ovb-untrusted-signer-warning"]');
     expect(warning).not.toBeNull();
+    expect(container.querySelector('[data-testid="btn-configure-trust-root"]')).toBeNull();
+  });
+
+  it('renders Configure trust root CTA inside untrusted-signer warning when onOpenTrustRoots is provided', async () => {
+    const verifyOvbBundle = vi.fn(async () => makeReport({}));
+    const onOpenTrustRoots = vi.fn();
+    const api = makeVerifyApi(verifyOvbBundle);
+
+    const { container } = render(
+      <OvbVerifierPanel wasm={{ kind: 'ready', api }} onOpenTrustRoots={onOpenTrustRoots} />,
+    );
+    await flushAsync();
+
+    const configureBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-configure-trust-root"]',
+    );
+    expect(configureBtn).not.toBeNull();
+    click(configureBtn as HTMLElement);
+    expect(onOpenTrustRoots).toHaveBeenCalledTimes(1);
   });
 
   it('forwards trustRootJson and renders verified state only when the trust root authorizes the signer', async () => {

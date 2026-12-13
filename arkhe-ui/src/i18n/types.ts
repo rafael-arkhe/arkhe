@@ -475,6 +475,7 @@ export interface MessageCatalog {
         readonly untrusted_signer: {
           readonly title: string;
           readonly description: string;
+          readonly configureTrustRootButton: string;
         };
       };
       readonly phases: {

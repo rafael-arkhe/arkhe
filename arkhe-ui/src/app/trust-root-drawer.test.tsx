@@ -220,7 +220,7 @@ describe('TrustRootProvider e TrustRootDrawer', () => {
     expect(document.activeElement).toBe(topbarTrigger);
 
     // Alternar para o modo legado exibe a barra de resumo sem Textarea de raiz de confiança
-    const toggleLegacy = container.querySelector<HTMLElement>('[data-testid="toggle-legacy-mode"]');
+    const toggleLegacy = container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy"]');
     click(toggleLegacy as HTMLElement);
 
     await waitForCondition(() =>
@@ -438,7 +438,7 @@ describe('TrustRootProvider e TrustRootDrawer', () => {
     );
 
     // Alterna para o modo legado e verifica o aviso na barra de resumo
-    click(container.querySelector('[data-testid="toggle-legacy-mode"]') as HTMLElement);
+    click(container.querySelector('[data-testid="nav-tab-legacy"]') as HTMLElement);
     const legacyNotice = container.querySelector('[data-testid="legacy-trust-root-notice"]');
     expect(legacyNotice).not.toBeNull();
     expect(legacyNotice?.textContent).toContain(PT_BR.trustRoots.notices.storageUnavailable);

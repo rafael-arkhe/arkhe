@@ -179,9 +179,7 @@ describe('App error hints, technical details, and recovery actions', () => {
       return container.querySelector('[data-testid="ovb-overall-verdict"]') !== null;
     });
 
-    click(
-      container.querySelector<HTMLElement>('[data-testid="toggle-legacy-mode"]') as HTMLElement,
-    );
+    click(container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy"]') as HTMLElement);
 
     const fileInput = container.querySelector<HTMLInputElement>(
       '[data-slot="file-dropzone-input"]',
@@ -232,9 +230,7 @@ describe('App error hints, technical details, and recovery actions', () => {
       return container.querySelector('[data-testid="ovb-overall-verdict"]') !== null;
     });
 
-    click(
-      container.querySelector<HTMLElement>('[data-testid="toggle-legacy-mode"]') as HTMLElement,
-    );
+    click(container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy"]') as HTMLElement);
 
     verifyAttestationMock.mockRejectedValueOnce(new Error('EOF while parsing JSON at line 1'));
 

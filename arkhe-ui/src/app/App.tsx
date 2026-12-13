@@ -1,5 +1,5 @@
-import { Button, LocaleSelector, ThemeToggle, useLiveAnnouncer, useLocale } from '@arkhe/ui';
-import { ArrowLeftRight, KeyRound, ShieldCheck } from 'lucide-react';
+import { Button, ThemeToggle, TopNav, useLiveAnnouncer, useLocale } from '@arkhe/ui';
+import { KeyRound } from 'lucide-react';
 import { useCallback, useRef, useState } from 'react';
 
 import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
@@ -45,17 +45,27 @@ function AppShell() {
 
   return (
     <div className="ovb-app">
-      <a className="ovb-skip-link" href="#ovb-main">
-        {catalog.app.ovb.skipToMain}
-      </a>
-
       {/* Top Navigation Bar */}
       <TopNav
         skipToMainHref="#ovb-main"
         skipToMainLabel={catalog.app.ovb.skipToMain}
         showModeToggle={false}
         showSearch={false}
-        statusSlot={null}
+        statusSlot={
+          <button
+            ref={topbarTriggerRef}
+            type="button"
+            className="ovb-pill ovb-pill--brand ovb-trust-root-trigger"
+            data-testid="trust-root-topbar-trigger"
+            aria-label={catalog.trustRoots.topbar.pillAriaLabel(activeProfile.name)}
+            aria-haspopup="dialog"
+            aria-expanded={drawerOpen}
+            onClick={() => setDrawerOpen(true)}
+          >
+            <KeyRound size={14} strokeWidth={1.75} aria-hidden="true" />
+            <span>{catalog.trustRoots.topbar.pillLabel(activeProfile.name)}</span>
+          </button>
+        }
         navigation={
           <nav className="ovb-nav" aria-label={catalog.app.ovb.navAriaLabel}>
             <button
@@ -69,11 +79,12 @@ function AppShell() {
             </button>
             <button
               type="button"
+              data-testid="nav-tab-legacy"
               className={`ovb-nav__item ${mode === 'legacy-json' ? 'ovb-nav__item--active' : ''}`}
               aria-current={mode === 'legacy-json' ? 'page' : undefined}
-              onClick={() => setMode(mode === 'ovb' ? 'legacy-json' : 'ovb')}
+              onClick={() => setMode('legacy-json')}
             >
-              {catalog.app.ovb.navSwitchMode}
+              {catalog.app.ovb.navLegacyJson}
             </button>
           </nav>
         }
@@ -110,20 +121,6 @@ function AppShell() {
               <span className="ovb-pill ovb-pill--brand">{catalog.app.ovb.pqcBadge}</span>
             </div>
           </div>
-
-          <div>
-            <button
-              type="button"
-              className="ovb-mode-link"
-              data-testid="toggle-legacy-mode"
-              onClick={() => setMode(mode === 'ovb' ? 'legacy-json' : 'ovb')}
-            >
-              <ArrowLeftRight size={14} strokeWidth={1.75} aria-hidden="true" />
-              <span>
-                {mode === 'ovb' ? catalog.app.ovb.switchToLegacy : catalog.app.ovb.switchToOvb}
-              </span>
-            </button>
-          </div>
         </section>
 
         {wasm.kind === 'failed' && (
@@ -144,7 +141,11 @@ function AppShell() {
         )}
 
         {mode === 'ovb' ? (
-          <OvbVerifierPanel wasm={wasm} onAnnounceResult={announce} />
+          <OvbVerifierPanel
+            wasm={wasm}
+            onAnnounceResult={announce}
+            onOpenTrustRoots={() => setDrawerOpen(true)}
+          />
         ) : (
           <LegacyAttestationPanel
             wasm={wasm}

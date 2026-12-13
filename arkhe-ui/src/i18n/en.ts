@@ -494,6 +494,7 @@ export const EN: MessageCatalog = {
           title: 'Untrusted signer (no authorized trust root)',
           description:
             'Internal integrity checks passed, but the ML-DSA-65 signing key is not authorized by any active trust root. Configure a trusted root before trusting this bundle.',
+          configureTrustRootButton: 'Configure trust root',
         },
         policy_violation: {
           title: 'Execution policy violation',
@@ -772,7 +773,7 @@ export const EN: MessageCatalog = {
       subtitle: 'Stored locally in your browser with zero network calls.',
       closeAriaLabel: 'Close trust root profiles drawer',
       ovbScopeNote:
-        'Offline .ovb bundles verify against embedded bundle roots. The active profile below applies to legacy JSON attestation verification.',
+        'The active trust root profile authorizes both offline .ovb bundle signers (ML-DSA-65) and legacy JSON attestations (Ed25519).',
       importButton: 'Import .json',
       importInputAriaLabel: 'Import trust root JSON file',
       newProfileButton: 'New profile',
