@@ -124,7 +124,7 @@ async function openLegacyMode(): Promise<HTMLElement> {
         .querySelector('[data-testid="wasm-status-badge"]')
         ?.textContent?.includes('pronto') ?? false,
   );
-  const toggleBtn = container.querySelector<HTMLElement>('[data-testid="toggle-legacy-mode"]');
+  const toggleBtn = container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy-json"]');
   expect(toggleBtn).not.toBeNull();
   click(toggleBtn as HTMLElement);
   await waitForCondition(

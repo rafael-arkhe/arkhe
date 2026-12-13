@@ -477,6 +477,7 @@ export interface MessageCatalog {
           readonly description: string;
         };
       };
+      readonly configureTrustRootButton: string;
       readonly phases: {
         readonly zip_parse: string;
         readonly manifest_cbor: string;
@@ -777,6 +778,11 @@ export interface MessageCatalog {
       readonly importValidationFailed: string;
       readonly emptyNameError: string;
       readonly dropzoneSavePrompt: (suggestedName: string) => string;
+      readonly expandButton: string;
+      readonly collapseButton: string;
+      readonly activeKeysLabel: string;
+      readonly scopeNote: string;
+      readonly newProfileButton: string;
     };
   };
   readonly errors: {

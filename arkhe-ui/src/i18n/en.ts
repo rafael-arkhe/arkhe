@@ -438,6 +438,7 @@ export const EN: MessageCatalog = {
       receiptsUnit: 'receipts',
       reverifyButton: 'Re-verify bundle',
       loadAnotherButton: 'Load another .ovb',
+      configureTrustRootButton: 'Configure trust root',
       resultsTitle: 'Verification Result',
       verifyingLabel: 'Verifying bundle locally…',
       verificationFailedBadge: 'Verification failed',
@@ -842,6 +843,11 @@ export const EN: MessageCatalog = {
       emptyNameError: 'Enter a name for the profile.',
       dropzoneSavePrompt: (suggestedName: string) =>
         `Trust root loaded from "${suggestedName}". Save it locally to reuse across sessions.`,
+      expandButton: 'Expand',
+      collapseButton: 'Collapse',
+      activeKeysLabel: 'Active keys:',
+      scopeNote: 'Applies to .ovb bundle signers and legacy JSON attestations.',
+      newProfileButton: 'New profile',
     },
   },
   errors: {

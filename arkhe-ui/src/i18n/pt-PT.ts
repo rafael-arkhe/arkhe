@@ -442,6 +442,7 @@ export const PT_PT: MessageCatalog = {
       receiptsUnit: 'recibos',
       reverifyButton: 'Re-verificar pacote',
       loadAnotherButton: 'Carregar outro .ovb',
+      configureTrustRootButton: 'Configurar raiz de confiança',
       resultsTitle: 'Resultado da Verificação',
       verifyingLabel: 'A verificar pacote localmente…',
       verificationFailedBadge: 'Verificação falhou',
@@ -854,6 +855,11 @@ export const PT_PT: MessageCatalog = {
       emptyNameError: 'Indique um nome para o perfil.',
       dropzoneSavePrompt: (suggestedName: string) =>
         `Raiz de confiança carregada de "${suggestedName}". Guarde localmente para reutilizar entre sessões.`,
+      expandButton: 'Expandir',
+      collapseButton: 'Recolher',
+      activeKeysLabel: 'Chaves activas:',
+      scopeNote: 'Aplica-se aos signatários de pacotes .ovb e atestações JSON legadas.',
+      newProfileButton: 'Novo perfil',
     },
   },
   errors: {

@@ -2,9 +2,15 @@ import {
   Badge,
   Button,
   FileDropzone,
+  LiveAnnouncerContext,
   ScrollableRegion,
   StatusBadge,
+  Tab,
+  TabList,
+  TabPanel,
+  Tabs,
   Textarea,
+  useLiveAnnouncer,
   useLocale,
 } from '@arkhe/ui';
 import {
@@ -26,6 +32,7 @@ import {
 } from 'lucide-react';
 import {
   type FormEvent,
+  type KeyboardEvent,
   useCallback,
   useContext,
   useEffect,

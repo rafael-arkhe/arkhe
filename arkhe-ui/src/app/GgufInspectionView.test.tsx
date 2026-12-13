@@ -181,7 +181,7 @@ describe('App GGUF navigation mode & GgufInspectionView', () => {
     const ovbNav = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-ovb"]');
     const ggufNav = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-gguf"]');
     const legacyNav = container.querySelector<HTMLButtonElement>(
-      '[data-testid="toggle-legacy-mode"]',
+      '[data-testid="nav-tab-legacy-json"]',
     );
 
     expect(ovbNav).not.toBeNull();

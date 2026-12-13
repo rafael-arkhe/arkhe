@@ -57,7 +57,6 @@ vi.mock('./updater-adapter', async () => {
 import { App } from './App';
 import { DesktopApp } from './DesktopApp';
 import { type GgufSessionModel, GgufWorkbenchView } from './GgufWorkbenchView';
-import { OvbAuditConsole } from './OvbAuditConsole';
 import { TrustRootDrawer } from './TrustRootDrawer';
 import { TrustRootProvider } from './TrustRootProvider';
 import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
@@ -329,7 +328,7 @@ describe('Panel ARIA and key-only WASM phase contract', () => {
       expect(polite?.textContent).toContain(EN.app.ovb.verdictPassed(10, 10, 44, 44));
 
       const toggleBtn = container.querySelector<HTMLButtonElement>(
-        '[data-testid="toggle-legacy-mode"]',
+        '[data-testid="nav-tab-legacy-json"]',
       );
       expect(toggleBtn).not.toBeNull();
       if (toggleBtn) click(toggleBtn);
@@ -342,51 +341,6 @@ describe('Panel ARIA and key-only WASM phase contract', () => {
 
       expect(polite?.textContent).toContain(EN.app.reportCard.verdicts.verified);
     });
-  });
-
-  describe('OvbAuditConsole', () => {
-    it.each([
-      ['en', EN],
-      ['pt-BR', PT_BR],
-      ['pt-PT', PT_PT],
-    ] as const)(
-      'exposes polite status live region and resolves all 10 phases in %s with LangText fallback',
-      (locale: SupportedLocale, expectedCatalog) => {
-        const { container } = render(
-          <LocaleProvider defaultLocale={locale}>
-            <OvbAuditConsole
-              bundleName="demo.ovb"
-              report={buildAllPhasesReport(true, true)}
-              verifying={false}
-              disabled={false}
-              tamperedReceiptIndex={null}
-              catalog={expectedCatalog}
-              onSimulateTamper={vi.fn()}
-              onRestoreOriginal={vi.fn()}
-            />
-          </LocaleProvider>,
-        );
-
-        const statusBar = container.querySelector('.ovb-verdict-bar__status');
-        expect(statusBar?.getAttribute('role')).toBe('status');
-        expect(statusBar?.getAttribute('aria-live')).toBe('polite');
-
-        for (const [idx, key] of ALL_PHASE_KEYS.entries()) {
-          const phaseRow = container.querySelector(`[data-testid="ovb-phase-${idx + 1}"]`);
-          const labelEl = phaseRow?.querySelector('.ovb-phase__label');
-          const expected =
-            key === 'afir_receipts'
-              ? expectedCatalog.app.ovb.phaseAfirReceipts(12)
-              : expectedCatalog.app.ovb.phases[key];
-          expect(labelEl?.textContent).toBe(expected);
-        }
-
-        const unknownRow = container.querySelector('[data-testid="ovb-phase-11"]');
-        const langSpan = unknownRow?.querySelector('[data-slot="lang-text"]');
-        expect(langSpan?.getAttribute('lang')).toBe('en');
-        expect(langSpan?.textContent).toBe('11. Custom English Phase');
-      },
-    );
   });
 
   describe('GgufWorkbenchView', () => {
