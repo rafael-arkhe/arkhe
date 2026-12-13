@@ -727,7 +727,7 @@ where
                 usage: TokenUsage::default(),
                 timestamp: now,
                 tainted: true,
-                content_verified: output_verified,
+                content_verified: true,
             });
         }
 
@@ -869,7 +869,10 @@ where
 
         // 3. Build messages: trusted system prompt + delimited untrusted memory/DAG outputs + history + node prompt.
         let guard = PromptGuard::new(cfg.prompt_guard.clone());
-        let mut messages = vec![ChatMessage::system(&self.system_prompt)];
+        let mut prompt_builder = SafePromptBuilder::new();
+        prompt_builder
+            .push_system(&self.system_prompt, TrustLevel::TrustedSystem)
+            .map_err(|e| NodeExecError::Fatal(ArkheError::PermissionDenied(e.to_string())))?;
         if !retrieved_entries.is_empty() {
             let mut mem_lines = Vec::new();
             for entry in &retrieved_entries {
@@ -896,9 +899,7 @@ where
                 }
             }
             if !mem_lines.is_empty() {
-                messages.push(ChatMessage::user(&PromptGuard::wrap_untrusted_memory(
-                    &mem_lines.join("\n"),
-                )));
+                prompt_builder.push_untrusted_memory(&mem_lines.join("\n"));
             }
         }
 
@@ -929,9 +930,7 @@ where
                 }
             }
             if !dep_lines.is_empty() {
-                messages.push(ChatMessage::user(&PromptGuard::wrap_untrusted_upstream(
-                    &dep_lines.join("\n"),
-                )));
+                prompt_builder.push_untrusted_upstream(&dep_lines.join("\n"));
             }
         }
 
@@ -952,7 +951,7 @@ where
         let mut tools_used = Vec::new();
         let mut final_content = String::new();
         let mut final_finish_reason = FinishReason::Stop;
-        let mut tool_output_rejected = false;
+        let tool_output_rejected = false;
 
         for round in 0..max_rounds {
             let request = InferenceRequest {

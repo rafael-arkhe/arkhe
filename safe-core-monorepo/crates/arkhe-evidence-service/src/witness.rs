@@ -5,14 +5,17 @@
 //! de pelo menos `quorum_threshold` testemunhas externas independentes.
 
 use std::collections::HashSet;
+#[cfg(any(test, feature = "local-dev-simulator"))]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+#[cfg(any(test, feature = "local-dev-simulator"))]
+use arkhe_evidence_client::decode_32;
 use arkhe_evidence_client::{
-    decode_32, EvidenceClientError, PinnedEnclaveTrust, SignedCheckpoint, TrustedWitness,
-    WitnessCosignature,
+    EvidenceClientError, PinnedEnclaveTrust, SignedCheckpoint, TrustedWitness, WitnessCosignature,
 };
 use async_trait::async_trait;
+#[cfg(any(test, feature = "local-dev-simulator"))]
 use ed25519_dalek::{Signer as Ed25519Signer, SigningKey};
 use tokio::sync::RwLock;
 
@@ -36,6 +39,7 @@ pub trait RemoteWitness: Send + Sync {
 
 /// Testemunha em memória com chave Ed25519 independente e suporte a simulação
 /// de indisponibilidade para testes fail-closed de quórum.
+#[cfg(any(test, feature = "local-dev-simulator"))]
 pub struct InMemoryWitness {
     witness_id: String,
     signing_key: SigningKey,
@@ -43,6 +47,7 @@ pub struct InMemoryWitness {
     last_tree_size: RwLock<u64>,
 }
 
+#[cfg(any(test, feature = "local-dev-simulator"))]
 impl InMemoryWitness {
     /// Cria uma testemunha a partir de uma chave Ed25519 fornecida.
     pub fn new(witness_id: impl Into<String>, signing_key: SigningKey) -> Self {
@@ -65,6 +70,7 @@ impl InMemoryWitness {
     }
 }
 
+#[cfg(any(test, feature = "local-dev-simulator"))]
 #[async_trait]
 impl RemoteWitness for InMemoryWitness {
     fn witness_id(&self) -> &str {

@@ -7,6 +7,19 @@ description = "Serviço evidencial remoto em enclave TEE/HSM com mTLS SPIFFE/SPI
 license.workspace = true
 repository.workspace = true
 
+[features]
+default = []
+# Simulador explícito apenas para desenvolvimento local e testes — proibido em builds de produção.
+local-dev-simulator = []
+
+[[bin]]
+name = "arkhe-evidence-service"
+path = "src/bin/arkhe-evidence-service.rs"
+
+[[bin]]
+name = "arkhe-witness"
+path = "src/bin/arkhe-witness.rs"
+
 [dependencies]
 arkhe-core = { package = "arkhe-safe-core", path = "../arkhe-safe-core", version = "0.1.0" }
 arkhe-evidence-client = { path = "../arkhe-evidence-client", version = "0.1.0" }
@@ -21,11 +34,14 @@ rustls-pemfile = "2"
 rustls-pki-types = "1"
 serde = { workspace = true }
 serde_json = { workspace = true }
+subtle = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["sync", "net", "io-util", "fs", "rt", "rt-multi-thread", "macros", "time", "signal"] }
 tokio-rustls = "0.26"
+zeroize = { workspace = true }
 
 [dev-dependencies]
+arkhe-evidence-service = { path = ".", features = ["local-dev-simulator"] }
 rcgen = "0.13"
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["full"] }

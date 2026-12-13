@@ -397,6 +397,7 @@ name = "arkhe-evidence-service"
 version = "0.1.0"
 dependencies = [
  "arkhe-evidence-client",
+ "arkhe-evidence-service",
  "arkhe-pqc-core",
  "arkhe-safe-core",
  "arkhe-tee",
@@ -410,10 +411,12 @@ dependencies = [
  "rustls-pki-types",
  "serde",
  "serde_json",
+ "subtle",
  "tempfile",
  "thiserror 1.0.69",
  "tokio",
  "tokio-rustls",
+ "zeroize",
 ]
 
 [[package]]
@@ -716,6 +719,7 @@ dependencies = [
  "chrono",
  "serde",
  "serde_json",
+ "thiserror 1.0.69",
  "tokio",
  "tracing",
 ]

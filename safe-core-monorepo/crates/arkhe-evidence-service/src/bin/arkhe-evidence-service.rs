@@ -10,19 +10,31 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use arkhe_evidence_client::{PinnedEnclaveTrust, SpiffeIdentity, TeePlatform};
 use arkhe_evidence_service::{
-    spawn_mtls_service, InMemoryWitness, MtlsServerConfig, RemoteWitness, SealedEnclaveSigner,
-    TeeEvidentialService, WitnessQuorumAnchor,
+    load_auth_token_file, load_ed25519_signing_key_file, load_ml_dsa_65_signing_key_file,
+    load_secret_bytes_strict, spawn_mtls_service, MtlsServerConfig, RemoteSocketWitness,
+    RemoteWitness, SealedEnclaveSigner, TeeEvidentialService, WitnessQuorumAnchor,
+    DEFAULT_WITNESS_IO_TIMEOUT,
 };
-use ed25519_dalek::SigningKey;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Serialize)]
 struct ReadyMetadata {
     addr: String,
     pinned_trust: PinnedEnclaveTrust,
+}
+
+#[derive(Deserialize)]
+struct WitnessEndpointSpec {
+    socket_path: PathBuf,
+    auth_token_file: PathBuf,
+    #[serde(default)]
+    witness_id: Option<String>,
+    #[serde(default)]
+    public_key_hex: Option<String>,
 }
 
 fn required_env(key: &str) -> Result<String, String> {
@@ -40,8 +52,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let wal_path = PathBuf::from(required_env("ARKHE_EVIDENCE_WAL_PATH")?);
     let server_cert_pem = std::fs::read(required_env("ARKHE_EVIDENCE_SERVER_CERT_PEM")?)
         .map_err(|e| format!("falha ao ler certificado do servidor: {e}"))?;
-    let server_key_pem = std::fs::read(required_env("ARKHE_EVIDENCE_SERVER_KEY_PEM")?)
-        .map_err(|e| format!("falha ao ler chave privada do servidor: {e}"))?;
+    let server_key_path = PathBuf::from(required_env("ARKHE_EVIDENCE_SERVER_KEY_PEM")?);
+    let server_key_pem = load_secret_bytes_strict(&server_key_path)
+        .map_err(|e| format!("falha ao ler chave privada do servidor: {e}"))?
+        .to_vec();
     let client_ca_pem = std::fs::read(required_env("ARKHE_EVIDENCE_CLIENT_CA_PEM")?)
         .map_err(|e| format!("falha ao ler CA de clientes: {e}"))?;
 
@@ -67,24 +81,74 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(2);
+    let witness_timeout = std::env::var("ARKHE_EVIDENCE_WITNESS_TIMEOUT_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .map(Duration::from_millis)
+        .unwrap_or(DEFAULT_WITNESS_IO_TIMEOUT);
 
-    let att_root_key = SigningKey::from_bytes(&[0x42u8; 32]);
+    // Carrega chaves provisionadas a partir de arquivos de segredo com permissões estritas 0o600.
+    let att_root_key_path =
+        PathBuf::from(required_env("ARKHE_EVIDENCE_ATTESTATION_ROOT_KEY_FILE")?);
+    let att_root_key = load_ed25519_signing_key_file(&att_root_key_path)
+        .map_err(|e| format!("falha ao carregar chave raiz de atestação: {e}"))?;
+
+    let signing_key_path = PathBuf::from(required_env("ARKHE_EVIDENCE_SIGNING_KEY_FILE")?);
+    let signing_key = load_ml_dsa_65_signing_key_file(&signing_key_path)
+        .map_err(|e| format!("falha ao carregar chave privada ML-DSA-65 do enclave: {e}"))?;
+
     let signer = Arc::new(
-        SealedEnclaveSigner::generate(TeePlatform::IntelTdx, &measurement, &att_root_key)
-            .map_err(|e| format!("falha ao inicializar assinador do enclave: {e}"))?,
+        SealedEnclaveSigner::from_provisioned_keys(
+            TeePlatform::IntelTdx,
+            &measurement,
+            signing_key,
+            &att_root_key,
+        )
+        .map_err(|e| format!("falha ao inicializar assinador do enclave: {e}"))?,
     );
 
-    let w1 = Arc::new(InMemoryWitness::from_seed("witness-alpha", [1u8; 32]));
-    let w2 = Arc::new(InMemoryWitness::from_seed("witness-beta", [2u8; 32]));
-    let w3 = Arc::new(InMemoryWitness::from_seed("witness-gamma", [3u8; 32]));
+    // Conecta às testemunhas remotas executadas em processos OS isolados via Unix sockets autenticados.
+    let witnesses_cfg_path = PathBuf::from(required_env("ARKHE_EVIDENCE_WITNESSES_CONFIG")?);
+    let witnesses_cfg_bytes = std::fs::read(&witnesses_cfg_path).map_err(|e| {
+        format!(
+            "falha ao ler configuração de testemunhas '{}': {e}",
+            witnesses_cfg_path.display()
+        )
+    })?;
+    let witness_specs: Vec<WitnessEndpointSpec> = serde_json::from_slice(&witnesses_cfg_bytes)
+        .map_err(|e| format!("JSON inválido em ARKHE_EVIDENCE_WITNESSES_CONFIG: {e}"))?;
+    if witness_specs.is_empty() {
+        return Err("ARKHE_EVIDENCE_WITNESSES_CONFIG deve declarar ao menos uma testemunha".into());
+    }
 
-    let trusted_witnesses = vec![
-        w1.trusted_descriptor(),
-        w2.trusted_descriptor(),
-        w3.trusted_descriptor(),
-    ];
+    let mut trusted_witnesses = Vec::with_capacity(witness_specs.len());
+    let mut witnesses: Vec<Arc<dyn RemoteWitness>> = Vec::with_capacity(witness_specs.len());
+    for spec in witness_specs {
+        let token = load_auth_token_file(&spec.auth_token_file).map_err(|e| {
+            format!(
+                "falha ao carregar token da testemunha '{}': {e}",
+                spec.socket_path.display()
+            )
+        })?;
+        let witness = RemoteSocketWitness::connect_and_describe(
+            &spec.socket_path,
+            token,
+            witness_timeout,
+            spec.witness_id.as_deref(),
+            spec.public_key_hex.as_deref(),
+        )
+        .await
+        .map_err(|e| {
+            format!(
+                "falha ao conectar à testemunha isolada '{}': {e}",
+                spec.socket_path.display()
+            )
+        })?;
+        trusted_witnesses.push(witness.trusted_descriptor());
+        witnesses.push(Arc::new(witness));
+    }
+
     let pinned_trust = signer.pinned_trust(trusted_witnesses, quorum);
-    let witnesses: Vec<Arc<dyn RemoteWitness>> = vec![w1, w2, w3];
     let quorum_anchor = Arc::new(
         WitnessQuorumAnchor::new(witnesses, quorum, pinned_trust.clone())
             .map_err(|e| format!("falha ao configurar quórum de testemunhas: {e}"))?,

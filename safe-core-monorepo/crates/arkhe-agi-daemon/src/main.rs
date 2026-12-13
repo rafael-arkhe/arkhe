@@ -12,8 +12,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use arkhe_agi_daemon::{
-    spawn_tcp_server, spawn_unix_server, ArkheChainAdapter, AttestationVerifier,
-    AttestationVerifierConfig, AuthPolicy, CapabilityToken, CognitiveStage,
+    current_process_uid, spawn_tcp_server, spawn_unix_server, ArkheChainAdapter,
+    AttestationVerifier, AttestationVerifierConfig, AuthPolicy, CapabilityToken, CognitiveStage,
     DeterministicContainment, EvidenceStage, ExecutionStage, FormalGate, HttpArkheChainAdapter,
     LeanBridgeValidator, OrchestrationPipeline, PinnedEvaluatorKey, PinnedRsiBounds,
     UnconfiguredArkheChainAdapter,
@@ -21,6 +21,18 @@ use arkhe_agi_daemon::{
 use arkhe_evidence_client::{MtlsClientConfig, PinnedEnclaveTrust, SpiffeIdentity};
 use clap::Parser;
 use tonic::transport::{Identity, ServerTlsConfig};
+
+fn default_unix_socket_path() -> PathBuf {
+    if let Ok(runtime_dir) = std::env::var("XDG_RUNTIME_DIR") {
+        let trimmed = runtime_dir.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed)
+                .join("arkhe-agi-daemon")
+                .join("arkhe-agi-daemon.sock");
+        }
+    }
+    PathBuf::from("/run/arkhe-agi-daemon/arkhe-agi-daemon.sock")
+}
 
 /// Opções de linha de comando do `arkhe-agi-daemon`.
 #[derive(Debug, Parser)]
@@ -33,15 +45,20 @@ struct Cli {
     #[arg(long, env = "ARKHE_DAEMON_TCP_ADDR", default_value = "127.0.0.1:50061")]
     tcp_addr: SocketAddr,
 
-    /// Token Bearer obrigatório para autenticar chamadas no listener TCP.
+    /// Token Bearer obrigatório para autenticar chamadas nos listeners Unix socket e TCP.
     #[arg(long, env = "ARKHE_DAEMON_AUTH_TOKEN")]
     auth_token: Option<String>,
 
-    /// Caminho do Unix domain socket para o plano de controle local.
+    /// Lista opcional de UIDs POSIX autorizados via `SO_PEERCRED` no Unix domain socket
+    /// (separados por vírgula; padrão: UID efetivo do processo do daemon).
+    #[arg(long, env = "ARKHE_DAEMON_ALLOWED_PEER_UIDS", value_delimiter = ',')]
+    allowed_peer_uids: Vec<u32>,
+
+    /// Caminho do Unix domain socket em diretório privado (`0o700`) para o plano de controle local.
     #[arg(
         long,
         env = "ARKHE_DAEMON_UNIX_SOCKET",
-        default_value = "/tmp/arkhe-agi-daemon.sock"
+        default_value_os_t = default_unix_socket_path()
     )]
     unix_socket: PathBuf,
 
@@ -262,24 +279,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         execution,
     ));
 
-    let unix_handle = spawn_unix_server(
-        &cli.unix_socket,
-        Arc::clone(&pipeline),
-        AuthPolicy::unix_socket_local(),
-    )
-    .await?;
+    let auth_token = cli.auth_token.clone().ok_or(
+        "ARKHE_DAEMON_AUTH_TOKEN ou --auth-token é obrigatório para autenticar os listeners Unix socket e TCP",
+    )?;
+    let allowed_peer_uids = if cli.allowed_peer_uids.is_empty() {
+        vec![current_process_uid()?]
+    } else {
+        cli.allowed_peer_uids.clone()
+    };
+    let unix_auth =
+        AuthPolicy::require_unix_peer_and_bearer_token(auth_token.clone(), allowed_peer_uids)?;
+
+    let unix_handle = spawn_unix_server(&cli.unix_socket, Arc::clone(&pipeline), unix_auth).await?;
     tracing::info!(
         unix_socket = %cli.unix_socket.display(),
-        "arkhe-agi-daemon escutando em Unix domain socket"
+        "arkhe-agi-daemon escutando em Unix domain socket autenticado (0600 + SO_PEERCRED + Bearer)"
     );
 
     let tcp_handle = if cli.unix_only {
         None
     } else {
-        let token = cli.auth_token.clone().ok_or(
-            "ARKHE_DAEMON_AUTH_TOKEN ou --auth-token é obrigatório para habilitar o listener TCP autenticado",
-        )?;
-        let auth = AuthPolicy::require_bearer_token(token)?;
+        let auth = AuthPolicy::require_bearer_token(auth_token)?;
         let tls_config = match (&cli.tls_cert_pem, &cli.tls_key_pem) {
             (Some(cert_path), Some(key_path)) => {
                 let cert = std::fs::read(cert_path)?;
