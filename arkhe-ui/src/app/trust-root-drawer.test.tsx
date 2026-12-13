@@ -9,7 +9,12 @@ import { PT_BR } from '../i18n/pt-BR';
 import { PT_PT } from '../i18n/pt-PT';
 import { LOCALE_STORAGE_KEY } from '../i18n/types';
 import { TrustRootProvider } from './TrustRootProvider';
-import { DEFAULT_PRESET_ID, DEV_LOCAL_PRESET_ID, TRUST_ROOT_STORAGE_KEY } from './trust-root-store';
+import {
+  DEFAULT_PRESET_ID,
+  DEV_LOCAL_PRESET_ID,
+  OFFICIAL_RELEASE_TRUST_ROOT_JSON,
+  TRUST_ROOT_STORAGE_KEY,
+} from './trust-root-store';
 import type { TrustRootValidation, VerifyApi } from './verify-adapter';
 
 const { mockValidateTrustRoot, mockVerifyAttestation, mockVerifyOvbBundle } = vi.hoisted(() => ({
@@ -658,5 +663,130 @@ describe('TrustRootDrawer hidden file input focus exclusion', () => {
       },
     });
     expect(results.violations).toEqual([]);
+  });
+});
+
+describe('OVB untrusted signer banner and topbar trust root triggers', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.clear();
+  });
+
+  afterEach(() => {
+    cleanupAll();
+    window.localStorage.clear();
+  });
+
+  it('opens TrustRootDrawer from topbar and untrusted signer banner, re-verifies on profile switch, and restores focus to topbarTriggerRef after banner unmounts', async () => {
+    mockVerifyOvbBundle.mockImplementation(async (_bytes: Uint8Array, trustRootJson?: string) => {
+      const authorized = trustRootJson === OFFICIAL_RELEASE_TRUST_ROOT_JSON;
+      return {
+        ok: authorized,
+        verdictKind: authorized ? 'verified' : 'untrusted_signer',
+        passedPhases: authorized ? 10 : 8,
+        totalPhases: 10,
+        passedChecks: authorized ? 45 : 42,
+        totalChecks: 45,
+        phases: [],
+        metadata: {
+          formatVersion: 2,
+          bundleId: 'a'.repeat(64),
+          algorithm: 'ML-DSA-65 / BLAKE3',
+          mmrRoot: 'b'.repeat(64),
+          computedMmrRoot: 'b'.repeat(64),
+          wasmDigest: null,
+          policyDigest: null,
+          receiptCount: 12,
+          archiveBytes: 2048,
+        },
+        receipts: [],
+        error: authorized ? null : 'untrusted signer',
+      };
+    });
+
+    const storage = createMemoryStorage();
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <TrustRootProvider storage={storage}>
+          <App />
+        </TrustRootProvider>
+      </LocaleProvider>,
+    );
+
+    await waitForCondition(
+      () =>
+        container
+          .querySelector('[data-testid="ovb-overall-verdict"]')
+          ?.getAttribute('data-verdict-kind') === 'verified',
+    );
+
+    const topbarTrigger = container.querySelector<HTMLButtonElement>(
+      '[data-testid="trust-root-topbar-trigger"]',
+    );
+    expect(topbarTrigger).not.toBeNull();
+    expect(topbarTrigger?.getAttribute('aria-haspopup')).toBe('dialog');
+    expect(topbarTrigger?.getAttribute('aria-expanded')).toBe('false');
+
+    // Open drawer from topbar pill and switch to dev-local (untrusted for this bundle)
+    click(topbarTrigger as HTMLElement);
+    expect(topbarTrigger?.getAttribute('aria-expanded')).toBe('true');
+    expect(container.querySelector('[data-testid="trust-root-drawer"]')).not.toBeNull();
+
+    const useDevLocal = container.querySelector<HTMLButtonElement>(
+      `[data-testid="trust-root-use-${DEV_LOCAL_PRESET_ID}"]`,
+    );
+    expect(useDevLocal).not.toBeNull();
+    click(useDevLocal as HTMLElement);
+
+    await waitForCondition(
+      () =>
+        container
+          .querySelector('[data-testid="ovb-overall-verdict"]')
+          ?.getAttribute('data-verdict-kind') === 'untrusted_signer',
+    );
+    expect(container.querySelector('[data-testid="ovb-untrusted-signer-warning"]')).not.toBeNull();
+
+    // Close drawer via Escape -> focus returns to topbar trigger
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="trust-root-drawer"]')).toBeNull();
+    expect(topbarTrigger?.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(topbarTrigger);
+
+    // Open drawer via the inline button inside the untrusted signer warning banner
+    const bannerBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="ovb-untrusted-manage-trust-roots-btn"]',
+    );
+    expect(bannerBtn).not.toBeNull();
+    expect(bannerBtn?.textContent).toBe(EN.trustRoots.summaryBar.manageButton);
+    click(bannerBtn as HTMLElement);
+    expect(container.querySelector('[data-testid="trust-root-drawer"]')).not.toBeNull();
+    expect(topbarTrigger?.getAttribute('aria-expanded')).toBe('true');
+
+    // Select official profile -> re-verifies bundle and unmounts the warning banner
+    const useOfficial = container.querySelector<HTMLButtonElement>(
+      `[data-testid="trust-root-use-${DEFAULT_PRESET_ID}"]`,
+    );
+    expect(useOfficial).not.toBeNull();
+    click(useOfficial as HTMLElement);
+
+    await waitForCondition(
+      () =>
+        container
+          .querySelector('[data-testid="ovb-overall-verdict"]')
+          ?.getAttribute('data-verdict-kind') === 'verified',
+    );
+    expect(container.querySelector('[data-testid="ovb-untrusted-signer-warning"]')).toBeNull();
+
+    // Closing drawer after the banner unmounted still restores focus safely to topbarTriggerRef
+    const closeBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="trust-root-drawer-close"]',
+    );
+    expect(closeBtn).not.toBeNull();
+    click(closeBtn as HTMLElement);
+    expect(container.querySelector('[data-testid="trust-root-drawer"]')).toBeNull();
+    expect(topbarTrigger?.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(topbarTrigger);
   });
 });

@@ -205,12 +205,10 @@ describe('App shell navigation, TopNav trust root trigger, and untrusted-signer 
 
     // Click inline "Configure trust root" CTA inside untrusted-signer warning
     const configureBtn = container.querySelector<HTMLButtonElement>(
-      '[data-testid="btn-configure-trust-root"]',
+      '[data-testid="ovb-untrusted-manage-trust-roots-btn"]',
     );
     expect(configureBtn).not.toBeNull();
-    expect(configureBtn?.textContent?.trim()).toBe(
-      EN.app.ovb.verdicts.untrusted_signer.configureTrustRootButton,
-    );
+    expect(configureBtn?.textContent?.trim()).toBe(EN.trustRoots.summaryBar.manageButton);
     click(configureBtn as HTMLElement);
     expect(container.querySelector('[data-testid="trust-root-drawer"]')).not.toBeNull();
 

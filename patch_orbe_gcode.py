@@ -36,7 +36,6 @@ NOTAS:
 import os
 import re
 import sys
-from typing import List, Optional, Tuple
 
 # -----------------------------------------------------------------------------
 # CONFIGURAÇÃO
@@ -59,12 +58,12 @@ BRIDGE_Z = 5.2  # Z do bloco de pontes
 # -----------------------------------------------------------------------------
 # LEITURA E ESCRITA
 # -----------------------------------------------------------------------------
-def ler_gcode(caminho: str) -> List[str]:
-    with open(caminho, "r", encoding="utf-8") as f:
+def ler_gcode(caminho: str) -> list[str]:
+    with open(caminho, encoding="utf-8") as f:
         return f.readlines()
 
 
-def escrever_gcode(caminho: str, linhas: List[str]):
+def escrever_gcode(caminho: str, linhas: list[str]):
     with open(caminho, "w", encoding="utf-8") as f:
         f.writelines(linhas)
 
@@ -75,7 +74,7 @@ def escrever_gcode(caminho: str, linhas: List[str]):
 _NUM = r"([+-]?(?:\d+\.?\d*|\.\d+))"
 
 
-def get_value(line: str, code: str) -> Optional[float]:
+def get_value(line: str, code: str) -> float | None:
     """Extrai o valor numérico simples (X,Y,Z,E,F) de um código em uma linha."""
     m = re.search(r"\b" + code + r"\s*" + _NUM, line)
     return float(m.group(1)) if m else None
@@ -87,7 +86,7 @@ def has_code(line: str, code: str) -> bool:
 
 def parse_g1(
     line: str,
-) -> Tuple[Optional[float], Optional[float], Optional[float], Optional[float], Optional[float]]:
+) -> tuple[float | None, float | None, float | None, float | None, float | None]:
     """Extrai X, Y, Z, E, F de G1/G0. Linha que não seja movimento -> (None,None,None,None,None)."""
     if not line.startswith(("G1", "G0")):
         return (None, None, None, None, None)
@@ -155,8 +154,8 @@ def format_g1_e(e: float, f: float = 3000.0) -> str:
 # -----------------------------------------------------------------------------
 # CORREÇÃO PRINCIPAL
 # -----------------------------------------------------------------------------
-def aplicar_patch(linhas: List[str]) -> List[str]:
-    out: List[str] = []
+def aplicar_patch(linhas: list[str]) -> list[str]:
+    out: list[str] = []
     N = len(linhas)
     i = 0
 

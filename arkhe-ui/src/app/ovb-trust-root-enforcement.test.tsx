@@ -121,7 +121,21 @@ describe('Aplicação OVB — validação obrigatória de trust root ponta a pon
 
     expect(observedTrustRoots.at(-1)).toBe(VALID_SAMPLE_TRUST_ROOT_JSON);
 
-    // 4. Voltar para o perfil padrão reverifica automaticamente e restaura o veredito verificado
+    // Fecha o painel e verifica restauração de foco na pill do cabeçalho
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="trust-root-drawer"]')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    // 4. Abre novamente pelo botão inline no banner de signatário não confiável, restaura o perfil oficial e verifica foco
+    const bannerBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="ovb-untrusted-manage-trust-roots-btn"]',
+    );
+    expect(bannerBtn).not.toBeNull();
+    click(bannerBtn as HTMLElement);
+    expect(container.querySelector('[data-testid="trust-root-drawer"]')).not.toBeNull();
+
     const officialBtn = container.querySelector<HTMLButtonElement>(
       `[data-testid="trust-root-use-${DEFAULT_PRESET_ID}"]`,
     );
@@ -134,5 +148,13 @@ describe('Aplicação OVB — validação obrigatória de trust root ponta a pon
     });
 
     expect(observedTrustRoots.at(-1)).toBe(OFFICIAL_RELEASE_TRUST_ROOT_JSON);
+    expect(container.querySelector('[data-testid="ovb-untrusted-signer-warning"]')).toBeNull();
+
+    // Mesmo após o banner ser desmontado, fechar o painel restaura o foco com segurança para a pill do cabeçalho
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="trust-root-drawer"]')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
   });
 });

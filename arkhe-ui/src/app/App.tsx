@@ -143,8 +143,9 @@ function AppShell() {
         {mode === 'ovb' ? (
           <OvbVerifierPanel
             wasm={wasm}
-            onAnnounceResult={announce}
+            trustRootJson={activeProfile.trustRootJson}
             onOpenTrustRoots={() => setDrawerOpen(true)}
+            onAnnounceResult={announce}
           />
         ) : (
           <LegacyAttestationPanel

@@ -6,14 +6,14 @@ import sys
 import time
 from collections import defaultdict
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 # ========================================================================
 # GLOBAL TEST INFRASTRUCTURE
 # ========================================================================
 TESTS_PASSED = 0
 TESTS_FAILED = 0
-TEST_RESULTS: List[tuple] = []
+TEST_RESULTS: list[tuple] = []
 
 
 def test(name: str):
@@ -101,7 +101,7 @@ class PhiCGlobalSnapshot:
     node_count: int
     entangled_pairs: int
     global_phi_c: float
-    local_phi_c_values: Dict[str, float]
+    local_phi_c_values: dict[str, float]
     energy_consumption_fj: float
     consensus_round: int
     canonical_seal: str
@@ -133,16 +133,16 @@ class QuantumPolaritonicNode:
     SWITCHING_ENERGY_FJ = 4.0  # from Substrate 250
     COHERENCE_TIME_PS = 100.0
 
-    def __init__(self, node_id: str, config: QuantumPolaritonicConfig, position: Tuple[int, int]):
+    def __init__(self, node_id: str, config: QuantumPolaritonicConfig, position: tuple[int, int]):
         self.node_id = node_id
         self.config = config
         self.position = position
-        self.state: Optional[PolaritonicState] = None
-        self.entangled_links: List[EntanglementLink] = []
-        self.vote_history: List[OpticalConsensusVote] = []
+        self.state: PolaritonicState | None = None
+        self.entangled_links: list[EntanglementLink] = []
+        self.vote_history: list[OpticalConsensusVote] = []
         self._operation_count = 0
 
-    def initialize_state(self, seed: Optional[int] = None):
+    def initialize_state(self, seed: int | None = None):
         if seed is not None:
             random.seed(seed)
         rabi = random.gauss(self.config.rabi_splitting_mean, self.config.rabi_splitting_std)
@@ -180,7 +180,7 @@ class QuantumPolaritonicNode:
         self._operation_count += 1
         return self.state.phi_c_local
 
-    def optical_switch(self, pump_power: float) -> Tuple[float, str]:
+    def optical_switch(self, pump_power: float) -> tuple[float, str]:
         if self.state is None:
             raise RuntimeError("Node not initialized")
         energy_fj = self.SWITCHING_ENERGY_FJ * pump_power
@@ -191,7 +191,7 @@ class QuantumPolaritonicNode:
         seal = self._generate_operation_seal("switch", energy_fj)
         return energy_fj, seal
 
-    def measure_quantum_state(self) -> Dict[str, Any]:
+    def measure_quantum_state(self) -> dict[str, Any]:
         if self.state is None:
             raise RuntimeError("Node not initialized")
         self._operation_count += 1
@@ -218,8 +218,8 @@ class QuantumPolaritonicNode:
 class QuantumPolaritonicMesh:
     def __init__(self, config: QuantumPolaritonicConfig):
         self.config = config
-        self.nodes: Dict[str, QuantumPolaritonicNode] = {}
-        self.entanglement_links: Dict[str, EntanglementLink] = {}
+        self.nodes: dict[str, QuantumPolaritonicNode] = {}
+        self.entanglement_links: dict[str, EntanglementLink] = {}
         self._link_counter = 0
         self._build_mesh()
 
@@ -232,7 +232,7 @@ class QuantumPolaritonicMesh:
                 node.initialize_state(seed=i * size + j)
                 self.nodes[node_id] = node
 
-    def create_entanglement(self, node_a_id: str, node_b_id: str) -> Optional[EntanglementLink]:
+    def create_entanglement(self, node_a_id: str, node_b_id: str) -> EntanglementLink | None:
         node_a = self.nodes.get(node_a_id)
         node_b = self.nodes.get(node_b_id)
         if not node_a or not node_b:
@@ -275,7 +275,7 @@ class QuantumPolaritonicMesh:
                         created += 1
         return created
 
-    def get_global_phi_c(self) -> Tuple[float, Dict[str, float]]:
+    def get_global_phi_c(self) -> tuple[float, dict[str, float]]:
         local_values = {}
         for node_id, node in self.nodes.items():
             if node.state:
@@ -292,7 +292,7 @@ class QuantumPolaritonicMesh:
         global_phi_c = min(1.0, avg_local + entanglement_bonus)
         return global_phi_c, local_values
 
-    def get_mesh_statistics(self) -> Dict[str, Any]:
+    def get_mesh_statistics(self) -> dict[str, Any]:
         global_phi_c, local_values = self.get_global_phi_c()
         return {
             "node_count": len(self.nodes),
@@ -324,12 +324,12 @@ class OpticalConsensusEngine:
 
     def __init__(self, mesh: QuantumPolaritonicMesh):
         self.mesh = mesh
-        self.votes: Dict[str, List[OpticalConsensusVote]] = defaultdict(list)
-        self.consensus_history: List[Dict[str, Any]] = []
+        self.votes: dict[str, list[OpticalConsensusVote]] = defaultdict(list)
+        self.consensus_history: list[dict[str, Any]] = []
         self._vote_counter = 0
 
     def cast_optical_vote(
-        self, node_id: str, proposal_hash: str, preferred_phase: Optional[float] = None
+        self, node_id: str, proposal_hash: str, preferred_phase: float | None = None
     ) -> OpticalConsensusVote:
         node = self.mesh.nodes.get(node_id)
         if not node or not node.state:
@@ -353,7 +353,7 @@ class OpticalConsensusEngine:
         node.vote_history.append(vote)
         return vote
 
-    def tally_interference_pattern(self, proposal_hash: str) -> Dict[str, Any]:
+    def tally_interference_pattern(self, proposal_hash: str) -> dict[str, Any]:
         votes = self.votes.get(proposal_hash, [])
         if not votes:
             return {
@@ -381,7 +381,7 @@ class OpticalConsensusEngine:
 
     def run_consensus_round(
         self, proposal_hash: str, sample_fraction: float = 0.25
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         node_ids = list(self.mesh.nodes.keys())
         sample_size = max(3, int(len(node_ids) * sample_fraction))
         sampled = random.sample(node_ids, min(sample_size, len(node_ids)))
@@ -398,10 +398,10 @@ class OpticalConsensusEngine:
 class PhiCGlobalOptimizer:
     def __init__(self, mesh: QuantumPolaritonicMesh):
         self.mesh = mesh
-        self.optimization_history: List[Dict[str, Any]] = []
+        self.optimization_history: list[dict[str, Any]] = []
         self._round = 0
 
-    def compute_gradient(self) -> Dict[str, float]:
+    def compute_gradient(self) -> dict[str, float]:
         gradients = {}
         for node_id, node in self.mesh.nodes.items():
             if not node.state:
@@ -422,7 +422,7 @@ class PhiCGlobalOptimizer:
             gradients[node_id] = avg_neighbor - node.state.phi_c_local
         return gradients
 
-    def _get_neighbors(self, node_id: str) -> List[str]:
+    def _get_neighbors(self, node_id: str) -> list[str]:
         node = self.mesh.nodes.get(node_id)
         if not node:
             return []
@@ -434,7 +434,7 @@ class PhiCGlobalOptimizer:
                 neighbors.append(f"QP-{ni:02d}-{nj:02d}")
         return neighbors
 
-    def optimize_step(self, learning_rate: float = 0.1) -> Dict[str, Any]:
+    def optimize_step(self, learning_rate: float = 0.1) -> dict[str, Any]:
         self._round += 1
         gradients = self.compute_gradient()
         old_global, _ = self.mesh.get_global_phi_c()
@@ -459,8 +459,8 @@ class PhiCGlobalOptimizer:
         return record
 
     def optimize_until_convergence(
-        self, target: Optional[float] = None, max_rounds: int = 50, tolerance: float = 1e-4
-    ) -> Dict[str, Any]:
+        self, target: float | None = None, max_rounds: int = 50, tolerance: float = 1e-4
+    ) -> dict[str, Any]:
         target = target or self.mesh.config.target_phi_c
         record = {"new_global_phi_c": 0.0}
         for _ in range(max_rounds):
@@ -495,10 +495,10 @@ class PhiCGlobalOptimizer:
 class OpticalBusBridge:
     def __init__(self, mesh: QuantumPolaritonicMesh):
         self.mesh = mesh
-        self.message_log: List[Dict[str, Any]] = []
+        self.message_log: list[dict[str, Any]] = []
         self._msg_counter = 0
 
-    def encode_phi_c_to_optical(self, phi_c: float) -> Dict[str, Any]:
+    def encode_phi_c_to_optical(self, phi_c: float) -> dict[str, Any]:
         wavelength_nm = 400 + phi_c * 400
         intensity = phi_c
         phase = phi_c * 2 * math.pi
@@ -520,7 +520,7 @@ class OpticalBusBridge:
         phi_c_phase = max(0.0, min(1.0, phi_c_phase))
         return round((phi_c + phi_c_intensity + phi_c_phase) / 3, 6)
 
-    def broadcast_phi_c_global(self) -> Dict[str, Any]:
+    def broadcast_phi_c_global(self) -> dict[str, Any]:
         global_phi_c, local_values = self.mesh.get_global_phi_c()
         optical_signal = self.encode_phi_c_to_optical(global_phi_c)
         self._msg_counter += 1
@@ -540,8 +540,8 @@ class OpticalBusBridge:
         return message
 
     def receive_constitutional_verdict(
-        self, node_id: str, verdict: Dict[str, Any]
-    ) -> Dict[str, Any]:
+        self, node_id: str, verdict: dict[str, Any]
+    ) -> dict[str, Any]:
         node = self.mesh.nodes.get(node_id)
         if not node:
             return {"error": "node_not_found"}
