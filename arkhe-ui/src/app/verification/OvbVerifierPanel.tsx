@@ -3,7 +3,6 @@ import {
   Button,
   HiddenFileTrigger,
   LiveAnnouncerContext,
-  TechnicalDetails,
   useLiveAnnouncer,
   useLocale,
 } from '@arkhe/ui';
@@ -14,6 +13,7 @@ import {
   KeyRound,
   Package,
   RefreshCw,
+  RotateCcw,
   Trash2,
   Upload,
   X,
@@ -26,21 +26,18 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useId,
   useMemo,
   useRef,
   useState,
 } from 'react';
 
-import { type MappedError, mapOvbError, type OvbErrorCategory } from '../error-mapper';
-import { OvbAuditConsole } from '../OvbAuditConsole';
 import { DEMO_OVB_FILENAME, getDemoOvbBytes } from '../ovb-demo-fixture';
 import {
   type BatchOvbExportEntry,
   downloadBatchOvbReportCsv,
   downloadBatchOvbReportJson,
 } from '../ovb-export';
-import { formatOvbVerdict } from '../ovb-verdict';
+import { resolveOvbPhaseLabel } from '../ovb-phase-label';
 import { useOptionalTrustRoots } from '../TrustRootProvider';
 import type { OvbVerificationReport, TrustRootValidation, VerifyApi } from '../verify-adapter';
 import { DEFAULT_EPHEMERAL_TIMEOUT_MS } from '../verify-protocol';
@@ -49,6 +46,7 @@ import type { WasmState } from './shared-ui';
 const MAX_UPLOAD_BYTES = 32 * 1024 * 1024;
 const MAX_SESSION_ENTRIES = 50;
 const MAX_RETAINED_BYTES = 128 * 1024 * 1024;
+const TARGET_TAMPER_RECEIPT_INDEX = 3; // recibo #04 (0-based)
 
 export type SessionBundleStatus =
   | 'queued'
@@ -67,17 +65,21 @@ export interface SessionBundleEntry {
   error: string | null;
   originalBytes: Uint8Array | null;
   activeBytes: Uint8Array | null;
-  tamperedReceiptIndex: number | null;
+  isTampered: boolean;
   verifiedTrustRootJson: string | undefined;
   stale: boolean;
 }
 
-interface RecoveryErrorState {
-  error: MappedError<OvbErrorCategory>;
-  entryId: string;
-  bundleName: string;
-  operation: 'verify' | 'tamper';
-  receiptIndex?: number;
+function shortenDigest(hex: string | null, prefix: string): string {
+  if (!hex) return '—';
+  if (hex.length <= 12) return `${prefix}:${hex}`;
+  return `${prefix}:${hex.slice(0, 4)}…${hex.slice(-4)}`;
+}
+
+function shortenReceiptDigest(hex: string | null): string {
+  if (!hex) return 'blake3:—';
+  if (hex.length <= 12) return `blake3:${hex}`;
+  return `blake3:${hex.slice(0, 6)}…${hex.slice(-4)}`;
 }
 
 function formatBundleSize(bytes: number): string {
@@ -148,7 +150,7 @@ function createInitialDemoEntry(id: string): SessionBundleEntry {
     error: null,
     originalBytes: bytes,
     activeBytes: bytes,
-    tamperedReceiptIndex: null,
+    isTampered: false,
     verifiedTrustRootJson: undefined,
     stale: false,
   };
@@ -184,44 +186,33 @@ export interface OvbVerifierPanelProps {
   onAnnounceResult?: (announcement: string) => void;
   /** Optional callback to restart the supervised WASM worker verifier. */
   onRestartVerifier?: () => void;
-  /** Optional per-verification timeout in milliseconds (defaults to DEFAULT_EPHEMERAL_TIMEOUT_MS). */
+  /** Optional per-verification timeout in milliseconds. */
   timeoutMs?: number;
-  /** Optional override for directory selection support detection (primarily for tests). */
+  /** Optional override for whether directory selection is supported in the current browser. */
   directorySelectionSupported?: boolean;
 }
 
-export function OvbVerifierPanel({
-  wasm,
-  trustRootJson,
-  onOpenTrustRoots,
-  onAnnounceResult,
-  timeoutMs = DEFAULT_EPHEMERAL_TIMEOUT_MS,
-}: OvbVerifierPanelProps) {
-  const { catalog, locale } = useLocale();
+export function OvbVerifierPanel({ wasm, trustRootJson, onAnnounceResult }: OvbVerifierPanelProps) {
+  const { catalog } = useLocale();
   const trustRootContext = useOptionalTrustRoots();
   const effectiveTrustRootJson = trustRootJson ?? trustRootContext?.activeProfile.trustRootJson;
   const { announce } = useLiveAnnouncer();
   const hasLiveAnnouncer = useContext(LiveAnnouncerContext) !== null;
   const catalogRef = useRef(catalog);
   catalogRef.current = catalog;
-  const localeRef = useRef(locale);
-  localeRef.current = locale;
   const onAnnounceResultRef = useRef(onAnnounceResult);
   onAnnounceResultRef.current = onAnnounceResult;
   const effectiveTrustRootRef = useRef<string | undefined>(effectiveTrustRootJson);
   effectiveTrustRootRef.current = effectiveTrustRootJson;
-
-  const modalTitleId = useId();
-  const modalDescId = useId();
 
   const nextEntryIdRef = useRef(2);
   const [entries, setEntries] = useState<SessionBundleEntry[]>(() => [
     createInitialDemoEntry('ovb-1'),
   ]);
   const [selectedId, setSelectedId] = useState<string | null>('ovb-1');
-  const [ovbError, setOvbError] = useState<MappedError<OvbErrorCategory> | null>(null);
-  const [recoveryError, setRecoveryError] = useState<RecoveryErrorState | null>(null);
   const [isDraggingOvb, setIsDraggingOvb] = useState(false);
+  const [trustRootExpanded, setTrustRootExpanded] = useState(false);
+  const trustRootSelectRef = useRef<HTMLSelectElement | null>(null);
   const [queueTick, setQueueTick] = useState(0);
   const [batchProgress, setBatchProgress] = useState<{
     completed: number;
@@ -278,10 +269,10 @@ export function OvbVerifierPanel({
   const cancelRequestedRef = useRef(false);
   const batchRunSeqRef = useRef(0);
   const tamperSeqRef = useRef(0);
-  const activeAbortRef = useRef<AbortController | null>(null);
   const prevTrustRootRef = useRef<string | undefined>(effectiveTrustRootJson);
   const rowButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const reverifyButtonRef = useRef<HTMLButtonElement | null>(null);
+  const trustRootSelectRef = useRef<HTMLSelectElement | null>(null);
   const openFilePickerRef = useRef<(() => void) | null>(null);
   const modalRef = useRef<HTMLDivElement | null>(null);
   const modalCloseBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -291,8 +282,6 @@ export function OvbVerifierPanel({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      activeAbortRef.current?.abort();
-      activeAbortRef.current = null;
     };
   }, []);
 
@@ -308,74 +297,107 @@ export function OvbVerifierPanel({
     [announce, hasLiveAnnouncer],
   );
 
-  const dismissRecoveryModal = useCallback(() => {
-    setRecoveryError(null);
-    const prev = previousFocusRef.current;
-    previousFocusRef.current = null;
-    if (prev?.isConnected) {
-      prev.focus();
+  const formatVerdictAnnouncement = useCallback((report: OvbVerificationReport): string => {
+    const c = catalogRef.current;
+    if (report.ok) {
+      return c.app.ovb.verdictPassed(
+        report.passedPhases,
+        report.totalPhases,
+        report.passedChecks,
+        report.totalChecks,
+      );
     }
+    if (report.verdictKind === 'untrusted_signer') {
+      return c.app.ovb.verdictUntrustedSigner(
+        report.passedPhases,
+        report.totalPhases,
+        report.passedChecks,
+        report.totalChecks,
+      );
+    }
+    if (report.verdictKind === 'invalid_format') {
+      return c.app.ovb.verdictInvalidFormat(
+        report.passedPhases,
+        report.totalPhases,
+        report.passedChecks,
+        report.totalChecks,
+      );
+    }
+    if (report.verdictKind === 'policy_violation') {
+      return c.app.ovb.verdictPolicyViolation(
+        report.passedPhases,
+        report.totalPhases,
+        report.passedChecks,
+        report.totalChecks,
+      );
+    }
+    return c.app.ovb.verdictFailed(
+      report.passedPhases,
+      report.totalPhases,
+      report.passedChecks,
+      report.totalChecks,
+    );
   }, []);
 
-  // Focus management and keyboard focus trap for the recovery modal.
-  useEffect(() => {
-    if (recoveryError === null) return;
-    previousFocusRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    modalCloseBtnRef.current?.focus();
-
-    const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        dismissRecoveryModal();
-        return;
-      }
-      if (event.key !== 'Tab' || !modalRef.current) return;
-      const focusables = getFocusableElements(modalRef.current);
-      if (focusables.length === 0) return;
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      if (!first || !last) return;
-      if (event.shiftKey) {
-        if (
-          document.activeElement === first ||
-          !modalRef.current.contains(document.activeElement)
-        ) {
-          event.preventDefault();
-          last.focus();
-        }
-      } else if (
-        document.activeElement === last ||
-        !modalRef.current.contains(document.activeElement)
-      ) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [recoveryError, dismissRecoveryModal]);
-
-  const formatVerdictAnnouncement = useCallback(
-    (report: OvbVerificationReport): string => formatOvbVerdict(report, catalogRef.current).label,
-    [],
-  );
-
-  // Mark prior verified/failed entries stale whenever the active trust root changes.
+  // Re-verify automatically when switching profiles in a single-bundle inline trust-root session,
+  // while preserving the stale-entry banner for multi-bundle sessions and controlled trustRootJson props.
+  const hasInlineTrustRoot = trustRootContext !== null && trustRootJson === undefined;
   useEffect(() => {
     if (prevTrustRootRef.current === effectiveTrustRootJson) return;
     prevTrustRootRef.current = effectiveTrustRootJson;
+
+    const current = entriesRef.current;
+    if (
+      hasInlineTrustRoot &&
+      current.length === 1 &&
+      current[0] &&
+      current[0].originalBytes !== null &&
+      current[0].status !== 'queued' &&
+      current[0].status !== 'verifying'
+    ) {
+      cancelRequestedRef.current = false;
+      setOvbError(null);
+      setRecoveryError(null);
+      updateEntries((prev) =>
+        prev.map((entry, idx) =>
+          idx === 0 && entry.originalBytes !== null
+            ? {
+                ...entry,
+                stale: false,
+                error: null,
+                status: 'queued',
+              }
+            : entry,
+        ),
+      );
+      setQueueTick((t) => t + 1);
+      return;
+    }
+
     updateEntries((prev) =>
-      prev.map((entry) =>
-        entry.report !== null && entry.verifiedTrustRootJson !== effectiveTrustRootJson
+      prev.map((entry) => {
+        if (
+          autoReverifySelected &&
+          entry.id === activeEntryId &&
+          entry.originalBytes !== null &&
+          entry.status !== 'verifying' &&
+          entry.status !== 'queued'
+        ) {
+          queuedSelected = true;
+          return {
+            ...entry,
+            status: 'queued',
+            stale: false,
+            error: null,
+          };
+        }
+
+        return entry.report !== null && entry.verifiedTrustRootJson !== effectiveTrustRootJson
           ? { ...entry, stale: true }
-          : entry,
-      ),
+          : entry;
+      }),
     );
-  }, [effectiveTrustRootJson, updateEntries]);
+  }, [effectiveTrustRootJson, hasInlineTrustRoot, updateEntries]);
 
   // Sequential queue runner: processes queued bundles one by one through VerifyApi.verifyOvbBundle.
   const drainQueue = useCallback(
@@ -441,18 +463,9 @@ export function OvbVerifierPanel({
           );
 
           const trustRootSnapshot = effectiveTrustRootRef.current;
-          const controller = new AbortController();
-          activeAbortRef.current = controller;
 
           try {
-            const report = await api.verifyOvbBundle(bytesToVerify, trustRootSnapshot, {
-              timeoutMs,
-              signal: controller.signal,
-              locale: localeRef.current,
-            });
-            if (activeAbortRef.current === controller) {
-              activeAbortRef.current = null;
-            }
+            const report = await api.verifyOvbBundle(bytesToVerify, trustRootSnapshot);
             if (!mountedRef.current || batchRunSeqRef.current !== runSeq) return;
 
             const stillExists = entriesRef.current.some((item) => item.id === nextEntry.id);
@@ -500,22 +513,7 @@ export function OvbVerifierPanel({
               announcePolite(formatVerdictAnnouncement(report));
             }
           } catch (error: unknown) {
-            if (activeAbortRef.current === controller) {
-              activeAbortRef.current = null;
-            }
             if (!mountedRef.current || batchRunSeqRef.current !== runSeq) return;
-            const mapped = mapOvbError(error, catalogRef.current);
-
-            if (mapped.category === 'ovb-cancelled') {
-              updateEntries((prev) =>
-                prev.map((item) =>
-                  item.id === nextEntry.id ? { ...item, status: 'cancelled', error: null } : item,
-                ),
-              );
-              announcePolite(mapped.summary);
-              break;
-            }
-
             const message = error instanceof Error ? error.message : String(error);
             updateEntries((prev) =>
               prev.map((item) =>
@@ -531,22 +529,6 @@ export function OvbVerifierPanel({
                   : item,
               ),
             );
-
-            if (
-              mapped.category === 'ovb-worker-timeout' ||
-              mapped.category === 'ovb-worker-crash'
-            ) {
-              setRecoveryError({
-                error: mapped,
-                entryId: nextEntry.id,
-                bundleName: nextEntry.name,
-                operation: 'verify',
-              });
-              announcePolite(mapped.summary);
-            } else {
-              setOvbError(mapped);
-            }
-
             completedInRun += 1;
             failedInRun += 1;
             if (isBatchRun || totalInRun > 1) {
@@ -593,7 +575,7 @@ export function OvbVerifierPanel({
         }
       }
     },
-    [announcePolite, formatVerdictAnnouncement, timeoutMs, updateEntries],
+    [announcePolite, formatVerdictAnnouncement, updateEntries],
   );
 
   // Trigger sequential queue drain whenever WASM becomes ready or new items are queued.
@@ -610,50 +592,21 @@ export function OvbVerifierPanel({
       if (!fileList || fileList.length === 0) return;
       const files = Array.from(fileList);
       cancelRequestedRef.current = false;
-      setRecoveryError(null);
 
       const created: SessionBundleEntry[] = [];
-      let lastValidationError: MappedError<OvbErrorCategory> | null = null;
-
       for (const file of files) {
         const id = `ovb-${nextEntryIdRef.current++}`;
-        if (file.size === 0) {
-          const mapped = mapOvbError(
-            new Error(`Empty file: ${file.name} (0 bytes)`),
-            catalogRef.current,
-          );
-          lastValidationError = mapped;
+        if (file.size === 0 || file.size > MAX_UPLOAD_BYTES) {
           created.push({
             id,
             name: file.name,
             sizeBytes: file.size,
             status: 'error',
             report: null,
-            error: mapped.summary,
+            error: catalogRef.current.app.ovb.invalidFileError,
             originalBytes: null,
             activeBytes: null,
-            tamperedReceiptIndex: null,
-            verifiedTrustRootJson: undefined,
-            stale: false,
-          });
-          continue;
-        }
-        if (file.size > MAX_UPLOAD_BYTES) {
-          const mapped = mapOvbError(
-            new Error(`File too large: ${file.name} (${formatBundleSize(file.size)}, max 32 MB)`),
-            catalogRef.current,
-          );
-          lastValidationError = mapped;
-          created.push({
-            id,
-            name: file.name,
-            sizeBytes: file.size,
-            status: 'error',
-            report: null,
-            error: mapped.summary,
-            originalBytes: null,
-            activeBytes: null,
-            tamperedReceiptIndex: null,
+            isTampered: false,
             verifiedTrustRootJson: undefined,
             stale: false,
           });
@@ -672,23 +625,22 @@ export function OvbVerifierPanel({
             error: null,
             originalBytes: bytes,
             activeBytes: bytes,
-            tamperedReceiptIndex: null,
+            isTampered: false,
             verifiedTrustRootJson: undefined,
             stale: false,
           });
         } catch (error: unknown) {
-          const mapped = mapOvbError(error, catalogRef.current);
-          lastValidationError = mapped;
           created.push({
             id,
             name: file.name,
             sizeBytes: file.size,
             status: 'error',
             report: null,
-            error: mapped.summary,
+            error:
+              error instanceof Error ? error.message : catalogRef.current.app.ovb.invalidFileError,
             originalBytes: null,
             activeBytes: null,
-            tamperedReceiptIndex: null,
+            isTampered: false,
             verifiedTrustRootJson: undefined,
             stale: false,
           });
@@ -697,7 +649,6 @@ export function OvbVerifierPanel({
 
       if (!mountedRef.current || created.length === 0) return;
 
-      setOvbError(lastValidationError);
       const firstNewId = created[0]?.id ?? selectedIdRef.current;
       setSelectedId(firstNewId);
       updateEntries((prev) => enforceSessionMemoryBounds([...prev, ...created], firstNewId));
@@ -732,15 +683,13 @@ export function OvbVerifierPanel({
   const onReverifyEntry = useCallback(
     (entryId: string) => {
       cancelRequestedRef.current = false;
-      setOvbError(null);
-      setRecoveryError(null);
       updateEntries((prev) =>
         prev.map((item) =>
           item.id === entryId && item.originalBytes !== null
             ? {
                 ...item,
                 activeBytes: item.originalBytes,
-                tamperedReceiptIndex: null,
+                isTampered: false,
                 stale: false,
                 error: null,
                 status: 'queued',
@@ -755,8 +704,6 @@ export function OvbVerifierPanel({
 
   const onReverifyAll = useCallback(() => {
     cancelRequestedRef.current = false;
-    setOvbError(null);
-    setRecoveryError(null);
     let queuedCount = 0;
     updateEntries((prev) =>
       prev.map((item) => {
@@ -765,7 +712,7 @@ export function OvbVerifierPanel({
         return {
           ...item,
           activeBytes: item.originalBytes,
-          tamperedReceiptIndex: null,
+          isTampered: false,
           stale: false,
           error: null,
           status: 'queued',
@@ -788,26 +735,6 @@ export function OvbVerifierPanel({
     }
   }, [announcePolite, updateEntries]);
 
-  const onCancelVerification = useCallback(() => {
-    cancelRequestedRef.current = true;
-    batchRunSeqRef.current += 1;
-    tamperSeqRef.current += 1;
-    queueRunningRef.current = false;
-    const controller = activeAbortRef.current;
-    activeAbortRef.current = null;
-    controller?.abort();
-    setTamperRunning(false);
-    setBatchProgress(null);
-    updateEntries((prev) =>
-      prev.map((item) =>
-        item.status === 'verifying' || item.status === 'queued'
-          ? { ...item, status: 'cancelled', error: null }
-          : item,
-      ),
-    );
-    announcePolite(catalogRef.current.errors.ovb.cancelled.summary);
-  }, [announcePolite, updateEntries]);
-
   const onRemoveEntry = useCallback(
     (entryId: string) => {
       updateEntries((prev) => {
@@ -825,11 +752,7 @@ export function OvbVerifierPanel({
     cancelRequestedRef.current = true;
     batchRunSeqRef.current += 1;
     queueRunningRef.current = false;
-    activeAbortRef.current?.abort();
-    activeAbortRef.current = null;
     setBatchProgress(null);
-    setOvbError(null);
-    setRecoveryError(null);
     updateEntries(() => []);
     setSelectedId(null);
     announcePolite(catalogRef.current.app.ovb.batch.announceHistoryCleared);
@@ -840,163 +763,82 @@ export function OvbVerifierPanel({
     [entries, selectedId],
   );
 
-  const onSimulateTamper = useCallback(
-    (receiptIndex: number) => {
-      if (wasm.kind !== 'ready' || tamperRunning) return;
-      if (!selectedEntry?.originalBytes) return;
-      if (typeof wasm.api.tamperOvbReceiptByte !== 'function') return;
+  const onSimulateTamper = useCallback(() => {
+    if (wasm.kind !== 'ready' || tamperRunning) return;
+    if (!selectedEntry?.originalBytes) return;
+    if (typeof wasm.api.tamperOvbReceiptByte !== 'function') return;
 
-      const targetId = selectedEntry.id;
-      const targetName = selectedEntry.name;
-      const originalBytes = selectedEntry.originalBytes;
-      const trustRootSnapshot = effectiveTrustRootRef.current;
-      const seq = ++tamperSeqRef.current;
+    const targetId = selectedEntry.id;
+    const originalBytes = selectedEntry.originalBytes;
+    const trustRootSnapshot = effectiveTrustRootRef.current;
+    const seq = ++tamperSeqRef.current;
 
-      activeAbortRef.current?.abort();
-      const controller = new AbortController();
-      activeAbortRef.current = controller;
+    setTamperRunning(true);
+    updateEntries((prev) =>
+      prev.map((item) =>
+        item.id === targetId ? { ...item, status: 'verifying', error: null } : item,
+      ),
+    );
 
-      setTamperRunning(true);
-      setOvbError(null);
-      setRecoveryError(null);
-      updateEntries((prev) =>
-        prev.map((item) =>
-          item.id === targetId ? { ...item, status: 'verifying', error: null } : item,
-        ),
-      );
-
-      void wasm.api
-        .tamperOvbReceiptByte(originalBytes, receiptIndex, {
-          timeoutMs,
-          signal: controller.signal,
-        })
-        .then((tamperedBytes) => {
-          if (!mountedRef.current || tamperSeqRef.current !== seq) return;
-          if (tamperedBytes.length === 0) {
-            if (activeAbortRef.current === controller) {
-              activeAbortRef.current = null;
-            }
-            const mapped = mapOvbError(
-              new Error(catalogRef.current.app.ovb.tamperFailedError),
-              catalogRef.current,
-            );
-            setOvbError(mapped);
-            updateEntries((prev) =>
-              prev.map((item) =>
-                item.id === targetId
-                  ? {
-                      ...item,
-                      status: 'error',
-                      error: mapped.summary,
-                    }
-                  : item,
-              ),
-            );
-            setTamperRunning(false);
-            announcePolite(mapped.summary);
-            return;
-          }
-          return wasm.api
-            .verifyOvbBundle(tamperedBytes, trustRootSnapshot, {
-              timeoutMs,
-              signal: controller.signal,
-              locale: localeRef.current,
-            })
-            .then((report) => {
-              if (activeAbortRef.current === controller) {
-                activeAbortRef.current = null;
-              }
-              if (!mountedRef.current || tamperSeqRef.current !== seq) return;
-              updateEntries((prev) =>
-                prev.map((item) =>
-                  item.id === targetId
-                    ? {
-                        ...item,
-                        activeBytes: tamperedBytes,
-                        tamperedReceiptIndex: receiptIndex,
-                        report,
-                        status: report.ok ? 'verified' : 'failed',
-                        error: report.error,
-                        verifiedTrustRootJson: trustRootSnapshot,
-                        stale: effectiveTrustRootRef.current !== trustRootSnapshot,
-                      }
-                    : item,
-                ),
-              );
-              setTamperRunning(false);
-              announcePolite(formatVerdictAnnouncement(report));
-            });
-        })
-        .catch((error: unknown) => {
-          if (activeAbortRef.current === controller) {
-            activeAbortRef.current = null;
-          }
-          if (!mountedRef.current || tamperSeqRef.current !== seq) return;
-          const mapped = mapOvbError(error, catalogRef.current);
-          if (mapped.category === 'ovb-cancelled') {
-            updateEntries((prev) =>
-              prev.map((item) =>
-                item.id === targetId ? { ...item, status: 'cancelled', error: null } : item,
-              ),
-            );
-            setTamperRunning(false);
-            announcePolite(mapped.summary);
-            return;
-          }
-          const message = error instanceof Error ? error.message : String(error);
+    void wasm.api
+      .tamperOvbReceiptByte(originalBytes, TARGET_TAMPER_RECEIPT_INDEX)
+      .then((tamperedBytes) => {
+        if (!mountedRef.current || tamperSeqRef.current !== seq) return;
+        if (tamperedBytes.length === 0) {
           updateEntries((prev) =>
             prev.map((item) =>
-              item.id === targetId ? { ...item, status: 'error', error: message } : item,
+              item.id === targetId
+                ? {
+                    ...item,
+                    status: 'error',
+                    error: catalogRef.current.app.ovb.tamperFailedError,
+                  }
+                : item,
             ),
           );
-          if (mapped.category === 'ovb-worker-timeout' || mapped.category === 'ovb-worker-crash') {
-            setRecoveryError({
-              error: mapped,
-              entryId: targetId,
-              bundleName: targetName,
-              operation: 'tamper',
-              receiptIndex,
-            });
-          } else {
-            setOvbError(mapped);
-          }
           setTamperRunning(false);
-          announcePolite(mapped.summary);
+          return;
+        }
+        return wasm.api.verifyOvbBundle(tamperedBytes, trustRootSnapshot).then((report) => {
+          if (!mountedRef.current || tamperSeqRef.current !== seq) return;
+          updateEntries((prev) =>
+            prev.map((item) =>
+              item.id === targetId
+                ? {
+                    ...item,
+                    activeBytes: tamperedBytes,
+                    isTampered: true,
+                    report,
+                    status: report.ok ? 'verified' : 'failed',
+                    error: report.error,
+                    verifiedTrustRootJson: trustRootSnapshot,
+                    stale: effectiveTrustRootRef.current !== trustRootSnapshot,
+                  }
+                : item,
+            ),
+          );
+          setTamperRunning(false);
+          announcePolite(formatVerdictAnnouncement(report));
         });
-    },
-    [
-      wasm,
-      tamperRunning,
-      selectedEntry,
-      timeoutMs,
-      announcePolite,
-      formatVerdictAnnouncement,
-      updateEntries,
-    ],
-  );
-
-  const onRecoveryLoadAnother = useCallback(() => {
-    setRecoveryError(null);
-    previousFocusRef.current = null;
-    openFilePickerRef.current?.();
-  }, []);
-
-  const onRecoveryRetry = useCallback(() => {
-    if (!recoveryError) return;
-    const { entryId, operation, receiptIndex } = recoveryError;
-    setRecoveryError(null);
-    previousFocusRef.current = null;
-    if (operation === 'tamper' && receiptIndex !== undefined) {
-      onSimulateTamper(receiptIndex);
-    } else {
-      onReverifyEntry(entryId);
-    }
-  }, [recoveryError, onSimulateTamper, onReverifyEntry]);
-
-  const onRestoreSelected = useCallback(() => {
-    if (!selectedEntry) return;
-    onReverifyEntry(selectedEntry.id);
-  }, [selectedEntry, onReverifyEntry]);
+      })
+      .catch((error: unknown) => {
+        if (!mountedRef.current || tamperSeqRef.current !== seq) return;
+        const message = error instanceof Error ? error.message : String(error);
+        updateEntries((prev) =>
+          prev.map((item) =>
+            item.id === targetId ? { ...item, status: 'error', error: message } : item,
+          ),
+        );
+        setTamperRunning(false);
+      });
+  }, [
+    wasm,
+    tamperRunning,
+    selectedEntry,
+    announcePolite,
+    formatVerdictAnnouncement,
+    updateEntries,
+  ]);
 
   const toExportEntries = useCallback(
     (): BatchOvbExportEntry[] =>
@@ -1193,17 +1035,6 @@ export function OvbVerifierPanel({
           </div>
 
           <div className="ovb-dropzone__actions">
-            {ovbVerifying && (
-              <button
-                type="button"
-                className="ovb-btn ovb-btn--secondary"
-                data-testid="btn-cancel-ovb"
-                onClick={onCancelVerification}
-              >
-                <XCircle size={16} strokeWidth={1.75} aria-hidden="true" />
-                <span>{catalog.app.ovb.cancelButton}</span>
-              </button>
-            )}
             <button
               ref={reverifyButtonRef}
               type="button"
@@ -1266,6 +1097,13 @@ export function OvbVerifierPanel({
               <X size={15} strokeWidth={2} aria-hidden="true" />
             </button>
           </div>
+        </section>
+
+        {ovbError !== null && (
+          <p className="ovb-error-banner" role="alert">
+            <AlertCircle size={16} strokeWidth={1.75} aria-hidden="true" />
+            <span>{ovbError}</span>
+          </p>
         )}
       </section>
 
@@ -1571,127 +1409,200 @@ export function OvbVerifierPanel({
           title={catalog.app.ovb.verdicts.untrusted_signer.title}
           description={catalog.app.ovb.verdicts.untrusted_signer.description}
           action={
-            onOpenTrustRoots ? (
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                data-testid="ovb-untrusted-manage-trust-roots-btn"
-                onClick={onOpenTrustRoots}
-              >
-                {catalog.trustRoots.summaryBar.manageButton}
-              </Button>
+            trustRootContext !== null || onOpenTrustRoots ? (
+              <div className="flex flex-wrap items-center gap-2">
+                {trustRootContext !== null && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    data-testid="ovb-configure-trust-root-btn"
+                    onClick={onConfigureTrustRoot}
+                  >
+                    {catalog.app.ovb.configureTrustRootButton}
+                  </Button>
+                )}
+                {onOpenTrustRoots && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    data-testid="ovb-untrusted-manage-trust-roots-btn"
+                    onClick={onOpenTrustRoots}
+                  >
+                    {catalog.trustRoots.summaryBar.manageButton}
+                  </Button>
+                )}
+              </div>
             ) : undefined
           }
         />
       )}
 
-      {selectedEntry && (
-        <div className="ovb-card__title-stack">
-          <h2 className="ovb-card__title">{catalog.app.ovb.resultsTitle}</h2>
-          <span className="ovb-mono-muted" data-testid="ovb-selected-bundle-name">
-            {selectedEntry.name}
-          </span>
+          {isUntrustedSigner && (
+            <AlertBanner
+              tone="warning"
+              data-testid="ovb-untrusted-signer-warning"
+              role="status"
+              icon={<AlertTriangle size={16} strokeWidth={1.75} aria-hidden="true" />}
+              title={catalog.app.ovb.verdicts.untrusted_signer.title}
+              action={
+                trustRootContext !== null ? (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    data-testid="ovb-configure-trust-root-btn"
+                    onClick={onConfigureTrustRoot}
+                  >
+                    {catalog.app.ovb.configureTrustRootButton}
+                  </Button>
+                ) : undefined
+              }
+            >
+              <p>{catalog.app.ovb.verdicts.untrusted_signer.description}</p>
+            </AlertBanner>
+          )}
+
+          <ol className="ovb-phases" data-testid="ovb-phases-list">
+            {(ovbReport?.phases ?? []).map((phase) => {
+              const failText =
+                phase.key === 'final_verdict'
+                  ? catalog.app.ovb.phaseRejected
+                  : catalog.app.ovb.phaseFailed;
+              return (
+                <li
+                  key={phase.key}
+                  className="ovb-phase"
+                  data-testid={`ovb-phase-${phase.number}`}
+                  data-ok={String(phase.ok)}
+                >
+                  <div className="ovb-phase__row">
+                    <span
+                      className={`ovb-phase__label ${
+                        phase.key === 'final_verdict' ? 'ovb-phase__label--strong' : ''
+                      }`}
+                    >
+                      {resolveOvbPhaseLabel(phase, receiptCount, catalog).node}
+                    </span>
+                    <div className="ovb-phase__status">
+                      <span className="ovb-mono-muted">
+                        {phase.passedChecks}/{phase.totalChecks}
+                      </span>
+                      <span
+                        className={`ovb-pill ovb-pill--compact ${
+                          phase.ok ? 'ovb-pill--verified' : 'ovb-pill--error'
+                        }`}
+                      >
+                        {phase.ok ? (
+                          <Check size={12} strokeWidth={2.25} aria-hidden="true" />
+                        ) : (
+                          <X size={12} strokeWidth={2.25} aria-hidden="true" />
+                        )}
+                        <span>{phase.ok ? catalog.app.ovb.phasePassed : failText}</span>
+                      </span>
+                    </div>
+                  </div>
+                  {!phase.ok && phase.error && (
+                    <p className="ovb-phase__error" role="status">
+                      {phase.error}
+                    </p>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
         </div>
-      )}
 
-      {/* Full-Width 4-Tab Audit Console bound to the selected session entry */}
-      <OvbAuditConsole
-        bundleName={selectedEntry?.name ?? DEMO_OVB_FILENAME}
-        report={ovbReport}
-        verifying={ovbVerifying}
-        disabled={wasm.kind !== 'ready' || !selectedEntry || selectedEntry.originalBytes === null}
-        tamperedReceiptIndex={selectedEntry?.tamperedReceiptIndex ?? null}
-        catalog={catalog}
-        suppressVerdictLiveRegion={hasLiveAnnouncer}
-        onSimulateTamper={onSimulateTamper}
-        onRestoreOriginal={onRestoreSelected}
-      />
-
-      {recoveryError !== null && (
-        <div
-          className="ovb-recovery-backdrop"
-          data-testid="ovb-recovery-modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby={modalTitleId}
-          aria-describedby={modalDescId}
-        >
-          <div ref={modalRef} className="ovb-recovery-modal" data-testid="ovb-recovery-modal">
-            <div className="ovb-recovery-modal__header">
-              <div className="ovb-recovery-modal__heading">
-                <div className="ovb-recovery-modal__icon" aria-hidden="true">
-                  <AlertCircle size={20} strokeWidth={1.75} />
-                </div>
-                <div className="ovb-recovery-modal__titles">
-                  <h2 id={modalTitleId} className="ovb-recovery-modal__title">
-                    {recoveryError.error.summary}
-                  </h2>
-                  <span className="ovb-recovery-modal__tag" data-testid="ovb-recovery-context-tag">
-                    {recoveryError.error.category === 'ovb-worker-timeout'
-                      ? catalog.app.ovb.recoveryModal.timeoutLimitTag(
-                          recoveryError.bundleName,
-                          Math.max(1, Math.round(timeoutMs / 1000)),
-                        )
-                      : catalog.app.ovb.recoveryModal.crashTag(recoveryError.bundleName)}
-                  </span>
-                </div>
-              </div>
-              <button
-                ref={modalCloseBtnRef}
-                type="button"
-                className="ovb-recovery-modal__close"
-                data-testid="btn-recovery-close"
-                aria-label={catalog.app.ovb.recoveryModal.closeAriaLabel}
-                onClick={dismissRecoveryModal}
-              >
-                <X size={18} strokeWidth={1.75} aria-hidden="true" />
-              </button>
+        {/* Right Column: Tamper Mode + Cryptographic Metadata */}
+        <div className="ovb-grid__side">
+          {/* Tamper Mode Card */}
+          <div className="ovb-card">
+            <div className="ovb-card__header">
+              <h2 className="ovb-card__title">{catalog.app.ovb.tamperTitle}</h2>
+              <Bug size={18} strokeWidth={1.75} className="ovb-icon-danger" aria-hidden="true" />
             </div>
+            <p className="ovb-text-muted">
+              {catalog.app.ovb.tamperDescription(targetReceiptNumber)}
+            </p>
 
             <div className="ovb-recovery-modal__body">
               <p id={modalDescId} className="ovb-recovery-modal__hint">
                 {recoveryError.error.hint}
               </p>
-              <TechnicalDetails
-                detail={recoveryError.error.rawDetail}
-                ariaLabel={catalog.app.ovb.errorDetailsAriaLabel}
-                testIdPrefix="ovb-recovery-error"
-              />
-            </div>
-
-            <div className="ovb-recovery-modal__footer">
-              <button
-                type="button"
-                className="ovb-btn ovb-btn--ghost"
-                data-testid="btn-recovery-dismiss"
-                onClick={dismissRecoveryModal}
-              >
-                {catalog.app.ovb.recoveryModal.dismissButton}
-              </button>
-              <div className="ovb-recovery-modal__actions">
-                <button
-                  type="button"
-                  className="ovb-btn ovb-btn--secondary"
-                  data-testid="btn-recovery-load-another"
-                  onClick={onRecoveryLoadAnother}
-                >
-                  {catalog.app.ovb.recoveryModal.loadAnotherButton}
-                </button>
-                <button
-                  type="button"
-                  className="ovb-btn ovb-btn--primary"
-                  data-testid="btn-recovery-retry"
-                  disabled={wasm.kind !== 'ready'}
-                  onClick={onRecoveryRetry}
-                >
-                  {catalog.app.ovb.recoveryModal.retryButton}
-                </button>
+              <div className="ovb-error-meta">
+                {recoveryError.error.docsUrl && (
+                  <TroubleshootingLink
+                    href={recoveryError.error.docsUrl}
+                    testId="ovb-recovery-error-docs-link"
+                  />
+                )}
+                <TechnicalDetails
+                  detail={recoveryError.error.rawDetail}
+                  ariaLabel={catalog.app.ovb.errorDetailsAriaLabel}
+                  testIdPrefix="ovb-recovery-error"
+                />
               </div>
             </div>
+
+            <button
+              type="button"
+              className="ovb-btn ovb-btn--danger"
+              data-testid="btn-tamper-ovb"
+              disabled={
+                wasm.kind !== 'ready' ||
+                ovbVerifying ||
+                !selectedEntry ||
+                selectedEntry.originalBytes === null
+              }
+              onClick={onSimulateTamper}
+            >
+              <AlertTriangle size={16} strokeWidth={1.75} aria-hidden="true" />
+              <span>{catalog.app.ovb.tamperButton}</span>
+            </button>
+
+            {isTampered && selectedEntry && (
+              <button
+                type="button"
+                className="ovb-btn ovb-btn--secondary ovb-btn--full"
+                data-testid="btn-restore-ovb"
+                disabled={
+                  wasm.kind !== 'ready' || ovbVerifying || selectedEntry.originalBytes === null
+                }
+                onClick={() => onReverifyEntry(selectedEntry.id)}
+              >
+                <RotateCcw size={15} strokeWidth={1.75} aria-hidden="true" />
+                <span>{catalog.app.ovb.restoreButton}</span>
+              </button>
+            )}
+          </div>
+
+          {/* Cryptographic Metadata Card */}
+          <div className="ovb-card">
+            <h2 className="ovb-card__eyebrow">{catalog.app.ovb.metadataTitle}</h2>
+            <dl className="ovb-meta-list">
+              <div className="ovb-meta-list__row">
+                <dt className="ovb-text-muted">{catalog.app.ovb.metadataBundleId}</dt>
+                <dd className="ovb-mono-code" data-testid="ovb-meta-bundle-id">
+                  {shortenDigest(ovbReport?.metadata.bundleId ?? null, 'blake3')}
+                </dd>
+              </div>
+              <div className="ovb-meta-list__row">
+                <dt className="ovb-text-muted">{catalog.app.ovb.metadataAlgorithm}</dt>
+                <dd className="ovb-mono-code" data-testid="ovb-meta-algorithm">
+                  {ovbReport?.metadata.algorithm ?? 'ML-DSA-65 / BLAKE3'}
+                </dd>
+              </div>
+              <div className="ovb-meta-list__row">
+                <dt className="ovb-text-muted">{catalog.app.ovb.metadataMmrRoot}</dt>
+                <dd className="ovb-mono-code" data-testid="ovb-meta-mmr-root">
+                  {shortenDigest(ovbReport?.metadata.mmrRoot ?? null, 'mmr')}
+                </dd>
+              </div>
+            </dl>
           </div>
         </div>
-      )}
+      </section>
     </>
   );
 }

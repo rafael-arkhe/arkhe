@@ -20,6 +20,8 @@ library Pairing {
 
     // Prime do corpo base da curva BN254 (alt_bn128)
     uint256 constant Q = 21888242871839275222246405745257275088696311157297823662689037894645226208583;
+    // Ordem do corpo escalar da curva BN254 (alt_bn128)
+    uint256 internal constant SNARK_SCALAR_FIELD = 21888242871839275222246405745257275088548364400416034343698204186575808495617;
 
     function negate(G1Point memory p) internal pure returns (G1Point memory) {
         if (p.X == 0 && p.Y == 0) return G1Point(0, 0);
@@ -102,6 +104,8 @@ library Pairing {
 contract Groth16Verifier {
     using Pairing for *;
 
+    uint256 internal constant SNARK_SCALAR_FIELD = Pairing.SNARK_SCALAR_FIELD;
+
     struct VerifyingKey {
         Pairing.G1Point alpha1;
         Pairing.G2Point beta2;
@@ -116,7 +120,7 @@ contract Groth16Verifier {
         Pairing.G1Point c;
     }
 
-    function verifyingKey() internal pure returns (VerifyingKey memory vk) {
+    function verifyingKey() internal pure virtual returns (VerifyingKey memory vk) {
         vk.alpha1 = Pairing.G1Point(
             20491192805390485299153009773594534940189261866228447918068658471970481763042,
             9383485363053290200918347156157836566562967994039712273449902621266178545958
@@ -181,7 +185,7 @@ contract Groth16Verifier {
         // vk_x = ic[0] + ic[1] * input[0] + ...
         Pairing.G1Point memory vk_x = Pairing.G1Point(0, 0);
         for (uint256 i = 0; i < input.length; i++) {
-            if (input[i] >= Pairing.Q) return false;
+            if (input[i] >= SNARK_SCALAR_FIELD) return false;
             vk_x = Pairing.addition(vk_x, Pairing.scalar_mul(vk.ic[i + 1], input[i]));
         }
         vk_x = Pairing.addition(vk_x, vk.ic[0]);
@@ -216,6 +220,7 @@ contract GovernanceVerifier is Groth16Verifier {
         uint256[2] memory c,
         uint256[1] memory input
     ) public returns (bool) {
+        if (input[0] > 100) return false;
         bool ok = verifyProof(a, b, c, input);
         emit Verified(msg.sender, ok, input[0]);
         return ok;
@@ -230,6 +235,7 @@ contract GovernanceVerifier is Groth16Verifier {
         uint256 threshold
     ) public view returns (bool) {
         require(threshold <= 100, "Threshold must be <= 100");
+        if (input[0] > 100) return false;
         bool ok = verifyProof(a, b, c, input);
         return ok && input[0] >= threshold;
     }

@@ -30,7 +30,7 @@ function ensureWasmReady(): Promise<unknown> {
     wasmInitPromise = initPromise;
     return initPromise;
   }
-  return wasmInitPromise;
+  return wasmInitPromise ?? Promise.resolve();
 }
 
 vi.mock('./verify-adapter', async (importOriginal) => {

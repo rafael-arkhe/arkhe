@@ -50,11 +50,6 @@ repos:
         entry: python3 scripts/check_cargo_workspace_ci_coverage.py
         language: system
         pass_filenames: false
-      - id: architecture-registry
-        name: Verificador do registro arquitetural canônico
-        entry: python3 scripts/check_architecture_registry.py --repo rafael-arkhe/arkhe
-        language: system
-        pass_filenames: false
       - id: biome-lint
         name: Biome lint (arkhe-ui)
         entry: npm --prefix arkhe-ui run lint

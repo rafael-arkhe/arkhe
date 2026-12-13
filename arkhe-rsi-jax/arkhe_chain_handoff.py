@@ -11,7 +11,12 @@ Todos os digests utilizam BLAKE3 (64 caracteres hexadecimais minúsculos), e o
 
 from __future__ import annotations
 
+import argparse
 import json
+import os
+import sys
+import urllib.error
+import urllib.request
 from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import Any
@@ -27,6 +32,7 @@ DEFAULT_UNCERTAINTY_NOTE = "proposal only; requires containment review and shado
 LEARNING_PROPOSAL_DOMAIN = b"AKG:LEARNING:PROPOSAL:v0\0"
 CHECKPOINT_DIGEST_DOMAIN = b"AKG:LEARNING:CHECKPOINT:v0\0"
 ROLLBACK_CHECKPOINT_DOMAIN = b"AKG:LEARNING:ROLLBACK:v0\0"
+EWC_METADATA_DOMAIN = b"AKG:LEARNING:EWC_METADATA:v0\0"
 
 REQUIRED_WORKER_RECORD_FIELDS = (
     "module_id",
@@ -148,6 +154,49 @@ def compute_learning_proposal_digest(
     return blake3_domain_hex(LEARNING_PROPOSAL_DOMAIN, payload)
 
 
+def validate_ewc_metadata(ewc_metadata: Mapping[str, Any]) -> None:
+    """Valida metadados EWC/replay exportados para avaliação pelo MetacognitiveGate."""
+    if not isinstance(ewc_metadata, Mapping):
+        raise HandoffValidationError("ewc_metadata deve ser um objeto JSON.")
+
+    for bool_field in ("ewc_active", "replay_active"):
+        if bool_field not in ewc_metadata or not isinstance(ewc_metadata[bool_field], bool):
+            raise HandoffValidationError(f"ewc_metadata.{bool_field} deve ser booleano.")
+
+    for float_field in (
+        "ewc_lambda",
+        "fisher_trace",
+        "parameter_delta_l2",
+        "mean_ewc_penalty",
+        "max_ewc_penalty",
+        "replay_weight",
+    ):
+        val = ewc_metadata.get(float_field)
+        if (
+            isinstance(val, bool)
+            or not isinstance(val, (int, float))
+            or not math.isfinite(float(val))
+            or float(val) < 0.0
+        ):
+            raise HandoffValidationError(
+                f"ewc_metadata.{float_field} deve ser número finito não negativo: {val!r}"
+            )
+
+    for int_field in ("replay_buffer_size", "replay_capacity"):
+        val = ewc_metadata.get(int_field)
+        if isinstance(val, bool) or not isinstance(val, int) or val < 0:
+            raise HandoffValidationError(
+                f"ewc_metadata.{int_field} deve ser inteiro não negativo: {val!r}"
+            )
+
+
+def compute_ewc_metadata_digest(ewc_metadata: Mapping[str, Any]) -> str:
+    """Calcula digest BLAKE3 canônico separado por domínio dos metadados EWC/replay."""
+    validate_ewc_metadata(ewc_metadata)
+    canonical = rsi_evidence.canonical_json_bytes(dict(ewc_metadata))
+    return blake3_domain_hex(EWC_METADATA_DOMAIN, canonical)
+
+
 def build_worker_execution_record(
     *,
     baseline_ref: str,
@@ -158,6 +207,7 @@ def build_worker_execution_record(
     module_version: str = DEFAULT_MODULE_VERSION,
     confidence_bps: int | None = None,
     uncertainty_note: str | None = DEFAULT_UNCERTAINTY_NOTE,
+    ewc_metadata: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Constrói um ``WorkerExecutionRecord`` compatível com ``arkhe-chain``."""
     output_digest = compute_learning_proposal_digest(
@@ -176,6 +226,10 @@ def build_worker_execution_record(
         "uncertainty_note": uncertainty_note,
         "execution_id": f"learn:{output_digest}",
     }
+    if ewc_metadata is not None:
+        validate_ewc_metadata(ewc_metadata)
+        record["ewc_metadata"] = dict(ewc_metadata)
+        record["ewc_metadata_digest"] = compute_ewc_metadata_digest(ewc_metadata)
     validate_worker_execution_record(record)
     return record
 
@@ -227,6 +281,18 @@ def validate_worker_execution_record(record: Mapping[str, Any]) -> None:
     if uncertainty_note is not None and not isinstance(uncertainty_note, str):
         raise HandoffValidationError("uncertainty_note deve ser string ou null.")
 
+    if "ewc_metadata" in record and record["ewc_metadata"] is not None:
+        validate_ewc_metadata(record["ewc_metadata"])
+        expected_ewc_digest = compute_ewc_metadata_digest(record["ewc_metadata"])
+        actual_ewc_digest = record.get("ewc_metadata_digest")
+        if actual_ewc_digest != expected_ewc_digest:
+            raise HandoffValidationError(
+                "ewc_metadata_digest ausente ou divergente de ewc_metadata."
+            )
+    elif "ewc_metadata_digest" in record and record["ewc_metadata_digest"] is not None:
+        if not _is_hex64(record["ewc_metadata_digest"]):
+            raise HandoffValidationError("ewc_metadata_digest deve corresponder a ^[0-9a-f]{64}$.")
+
 
 def write_worker_execution_record(path: str | Path, record: Mapping[str, Any]) -> Path:
     """Valida e grava um ``WorkerExecutionRecord`` em JSON canônico."""
@@ -242,3 +308,121 @@ def load_and_validate_worker_execution_record(path: str | Path) -> dict[str, Any
     raw = json.loads(Path(path).read_text(encoding="utf-8"))
     validate_worker_execution_record(raw)
     return raw
+
+
+class HandoffSubmissionError(RuntimeError):
+    """Erro disparado ao submeter ``WorkerExecutionRecord`` via HTTP ao ``arkhe-runtime``."""
+
+
+def submit_worker_execution_record(
+    record: Mapping[str, Any],
+    runtime_url: str,
+    *,
+    token: str | None = None,
+    timeout_secs: float = 15.0,
+) -> dict[str, Any]:
+    """Valida e envia um ``WorkerExecutionRecord`` para ``POST /v1/cognition/handoff``.
+
+    Opera em modo fail-closed: o registro é validado por
+    ``validate_worker_execution_record`` antes de qualquer chamada de rede.
+    """
+    validate_worker_execution_record(record)
+    base = runtime_url.strip().rstrip("/")
+    if not base:
+        raise HandoffSubmissionError("runtime_url deve ser uma URL HTTP(S) não vazia.")
+
+    endpoint = f"{base}/v1/cognition/handoff"
+    payload = rsi_evidence.canonical_json_bytes(record)
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
+    if token and token.strip():
+        headers["Authorization"] = f"Bearer {token.strip()}"
+
+    req = urllib.request.Request(endpoint, data=payload, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_secs) as resp:
+            status = getattr(resp, "status", 200)
+            body = resp.read().decode("utf-8")
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace") if exc.fp else str(exc)
+        raise HandoffSubmissionError(
+            f"arkhe-runtime rejeitou POST /v1/cognition/handoff (HTTP {exc.code}): {detail}"
+        ) from exc
+    except urllib.error.URLError as exc:
+        raise HandoffSubmissionError(
+            f"falha de transporte ao conectar em {endpoint}: {exc.reason}"
+        ) from exc
+
+    if not (200 <= status < 300):
+        raise HandoffSubmissionError(
+            f"arkhe-runtime retornou status inesperado HTTP {status}: {body}"
+        )
+
+    try:
+        parsed = json.loads(body)
+    except json.JSONDecodeError as exc:
+        raise HandoffSubmissionError(f"resposta JSON inválida de {endpoint}: {exc}") from exc
+
+    if not isinstance(parsed, dict):
+        raise HandoffSubmissionError("resposta do arkhe-runtime deve ser um objeto JSON.")
+    return parsed
+
+
+def submit_worker_execution_record_file(
+    path: str | Path,
+    runtime_url: str,
+    *,
+    token: str | None = None,
+    timeout_secs: float = 15.0,
+) -> dict[str, Any]:
+    """Carrega, valida e envia um arquivo JSON ``WorkerExecutionRecord`` ao ``arkhe-runtime``."""
+    record = load_and_validate_worker_execution_record(path)
+    return submit_worker_execution_record(
+        record,
+        runtime_url,
+        token=token,
+        timeout_secs=timeout_secs,
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Cliente CLI fino para submeter um ``WorkerExecutionRecord`` ao ``arkhe-runtime``."""
+    parser = argparse.ArgumentParser(
+        description="Envia um WorkerExecutionRecord validado para POST /v1/cognition/handoff."
+    )
+    parser.add_argument(
+        "--record",
+        required=True,
+        help="Caminho para o arquivo JSON contendo o WorkerExecutionRecord.",
+    )
+    parser.add_argument(
+        "--runtime-url",
+        default=os.environ.get("ARKHE_RUNTIME_URL", ""),
+        help="URL base do arkhe-runtime (ou variável ARKHE_RUNTIME_URL).",
+    )
+    parser.add_argument(
+        "--token",
+        default=os.environ.get("ARKHE_RUNTIME_TOKEN"),
+        help="Token Bearer opcional (ou variável ARKHE_RUNTIME_TOKEN).",
+    )
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=15.0,
+        help="Timeout HTTP em segundos (padrão: 15.0).",
+    )
+    args = parser.parse_args(argv)
+    result = submit_worker_execution_record_file(
+        args.record,
+        args.runtime_url,
+        token=args.token,
+        timeout_secs=args.timeout,
+    )
+    sys.stdout.write(json.dumps(result, ensure_ascii=False, sort_keys=True) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

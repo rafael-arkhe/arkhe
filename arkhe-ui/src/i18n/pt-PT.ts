@@ -39,6 +39,8 @@ export const PT_PT: MessageCatalog = {
       closeSearchAriaLabel: 'Fechar pesquisa',
       rootValidated: 'Raiz de confiança validada',
       hitlOverride: 'Controlo humano (bloqueio seguro)',
+      docsLinkLabel: 'Documentação',
+      docsLinkAriaLabel: 'Abrir documentação (abre num novo separador)',
       actions: {
         terminal: 'Terminal do sistema',
         shield: 'Protecção do núcleo',
@@ -401,6 +403,9 @@ export const PT_PT: MessageCatalog = {
     },
     technicalDetails: {
       toggleLabel: 'Detalhes técnicos',
+      troubleshootingLinkLabel: 'Guia de resolução de problemas',
+      troubleshootingLinkAriaLabel:
+        'Abrir guia de resolução de problemas (abre num novo separador)',
     },
     errorBoundary: {
       title: 'Ocorreu um erro inesperado',
@@ -444,7 +449,10 @@ export const PT_PT: MessageCatalog = {
       receiptsUnit: 'recibos',
       reverifyButton: 'Re-verificar pacote',
       loadAnotherButton: 'Carregar outro .ovb',
+      cancelButton: 'Cancelar',
       dismissErrorAriaLabel: 'Fechar alerta',
+      diagnosticDocsAriaLabel: (code: string) =>
+        `Abrir documentação de ${code} (abre num novo separador)`,
       recoveryModal: {
         closeAriaLabel: 'Fechar modal de recuperação',
         timeoutLimitTag: (bundleName: string, timeoutSeconds: number) =>
@@ -454,6 +462,7 @@ export const PT_PT: MessageCatalog = {
         loadAnotherButton: 'Carregar outro .ovb',
         retryButton: 'Repetir verificação',
       },
+      configureTrustRootButton: 'Configurar raiz de confiança',
       resultsTitle: 'Resultado da Verificação',
       reportLocaleLabel: (locale: string) => `Idioma do relatório: ${locale}`,
       verifyingLabel: 'A verificar pacote localmente…',
@@ -519,6 +528,7 @@ export const PT_PT: MessageCatalog = {
           title: 'Signatário não confiável (sem raiz de confiança autorizada)',
           description:
             'A integridade interna do pacote foi verificada, mas a chave pública ML-DSA-65 do signatário não está autorizada por nenhuma raiz de confiança ativa. Configure uma raiz de confiança antes de confiar neste pacote.',
+          configureTrustRootButton: 'Configurar raiz de confiança',
         },
         policy_violation: {
           title: 'Violação de política de execução',

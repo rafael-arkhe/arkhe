@@ -36,6 +36,7 @@ for _path in (_SCRIPT_DIR, _REPO_ROOT):
 
 import agi_params  # noqa: E402
 import interference_transformer  # noqa: E402
+import neural_certificate  # noqa: E402
 import rsi_evidence  # noqa: E402
 
 import agi_validators  # noqa: E402
@@ -214,6 +215,7 @@ def validate_checkpoint_and_sidecar(
     min_sech2_alive_frac: float = agi_params.MIN_SECH2_ALIVE_FRAC,
     expected_commit: str | None = None,
     require_lean_kernel: bool = False,
+    require_certificate: bool = False,
 ) -> dict[str, Any]:
     """Valida um checkpoint .npz e seu sidecar *_metadata.json."""
     if not npz_path.exists():
@@ -328,9 +330,33 @@ def validate_checkpoint_and_sidecar(
 
     validate_agi_safety_metrics(meta, source=str(meta_path))
 
+    cert_path = npz_path.with_name(f"{npz_path.stem}_neural_cert.json")
+    cert_result: dict[str, Any] | None = None
+    if cert_path.exists():
+        try:
+            cert_data = json.loads(cert_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            raise ArtifactValidationError(f"{cert_path}: JSON invalido: {exc}") from exc
+        try:
+            cert_result = neural_certificate.verify_neural_certificate(
+                cert_data,
+                checkpoint_arrays=arrays,
+                require_lean_kernel=require_lean_kernel,
+            )
+        except neural_certificate.NeuralCertificateError as exc:
+            raise ArtifactValidationError(
+                f"{npz_path}: certificado neural invalido ({cert_path.name}): {exc}"
+            ) from exc
+    elif require_certificate:
+        raise ArtifactValidationError(
+            f"{npz_path}: certificado neural obrigatorio ausente: {cert_path}"
+        )
+
     return {
         "checkpoint": str(npz_path),
         "metadata": str(meta_path),
+        "neural_certificate": str(cert_path) if cert_result is not None else None,
+        "neural_certificate_verified": cert_result is not None,
         "script_version": meta["script_version"],
         "mode": meta["mode"],
         "optimizer": meta["optimizer"],
@@ -871,6 +897,7 @@ def validate_artifact_bundle(
     require_evidence: bool = True,
     require_ablation: bool = True,
     require_lean_kernel: bool = False,
+    require_certificates: bool = False,
     min_seeds: int = 10,
 ) -> dict[str, Any]:
     """Valida todos os artefatos presentes em ``artifact_dir`` e retorna resumo estruturado."""
@@ -902,9 +929,14 @@ def validate_artifact_bundle(
             min_sech2_alive_frac=min_sech2_alive_frac,
             expected_commit=expected_commit,
             require_lean_kernel=require_lean_kernel,
+            require_certificate=require_certificates,
         )
         summary["checkpoint"] = npz_path.relative_to(artifact_dir).as_posix()
         summary["metadata"] = Path(summary["metadata"]).relative_to(artifact_dir).as_posix()
+        if summary["neural_certificate"] is not None:
+            summary["neural_certificate"] = (
+                Path(summary["neural_certificate"]).relative_to(artifact_dir).as_posix()
+            )
         checkpoint_summaries.append(summary)
 
     evidence_dir = artifact_dir / "evidence"
@@ -1058,6 +1090,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Exige a biblioteca Lean AGIKernel compilada para validar evidências e checkpoints.",
     )
     parser.add_argument(
+        "--require-certificates",
+        action="store_true",
+        help="Exige certificado de abstração neural (*_neural_cert.json) válido para cada checkpoint.",
+    )
+    parser.add_argument(
         "--split-ablation-reports",
         action="store_true",
         help="Gera stress_results.txt e order_trend.txt a partir de ablation_all.json antes da validacao.",
@@ -1100,6 +1137,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             require_evidence=args.require_evidence,
             require_ablation=args.require_ablation,
             require_lean_kernel=args.require_lean_kernel,
+            require_certificates=args.require_certificates,
             min_seeds=args.min_seeds,
         )
     except ArtifactValidationError as exc:
