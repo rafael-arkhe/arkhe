@@ -1,4 +1,6 @@
 import {
+  AlertBanner,
+  Button,
   HiddenFileTrigger,
   LiveAnnouncerContext,
   TechnicalDetails,
@@ -1290,34 +1292,26 @@ export function OvbVerifierPanel({
   const renderChecklistAndMetadata = () => (
     <>
       {isUntrustedSigner && (
-        <div
-          className="ovb-warning-banner"
-          data-testid="ovb-untrusted-signer-warning"
+        <AlertBanner
+          variant="warning"
           role="status"
-        >
-          <div className="ovb-warning-banner__content">
-            <AlertTriangle
-              size={16}
-              strokeWidth={1.75}
-              className="ovb-warning-banner__icon"
-              aria-hidden="true"
-            />
-            <div className="ovb-warning-banner__body">
-              <strong>{catalog.app.ovb.verdicts.untrusted_signer.title}</strong>
-              <p>{catalog.app.ovb.verdicts.untrusted_signer.description}</p>
-            </div>
-          </div>
-          {onOpenTrustRoots && (
-            <button
-              type="button"
-              className="ovb-btn ovb-btn--secondary ovb-btn--compact ovb-warning-banner__action"
-              data-testid="ovb-untrusted-manage-trust-roots-btn"
-              onClick={onOpenTrustRoots}
-            >
-              {catalog.trustRoots.summaryBar.manageButton}
-            </button>
-          )}
-        </div>
+          data-testid="ovb-untrusted-signer-warning"
+          title={catalog.app.ovb.verdicts.untrusted_signer.title}
+          description={catalog.app.ovb.verdicts.untrusted_signer.description}
+          action={
+            onOpenTrustRoots && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                data-testid="ovb-untrusted-manage-trust-roots-btn"
+                onClick={onOpenTrustRoots}
+              >
+                {catalog.trustRoots.summaryBar.manageButton}
+              </Button>
+            )
+          }
+        />
       )}
 
       {isBatchMode && selectedBatchItem?.status === 'skipped' && (
@@ -1800,26 +1794,26 @@ export function OvbVerifierPanel({
         )}
 
         {summary.staleCount > 0 && (
-          <div
-            className="ovb-warning-banner ovb-stale-banner"
-            data-testid="ovb-stale-trust-root-banner"
+          <AlertBanner
+            variant="warning"
             role="status"
-          >
-            <AlertTriangle size={16} strokeWidth={1.75} aria-hidden="true" />
-            <div className="ovb-warning-banner__body">
-              <p>{catalog.app.ovb.batch.staleNotice}</p>
-            </div>
-            <button
-              type="button"
-              className="ovb-btn ovb-btn--primary ovb-btn--compact"
-              data-testid="btn-reverify-stale-all"
-              disabled={wasm.kind !== 'ready' || summary.reverifiableCount === 0}
-              onClick={onReverifyAll}
-            >
-              <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" />
-              <span>{catalog.app.ovb.batch.reverifyAllButton}</span>
-            </button>
-          </div>
+            className="ovb-stale-banner"
+            data-testid="ovb-stale-trust-root-banner"
+            description={catalog.app.ovb.batch.staleNotice}
+            action={
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                data-testid="btn-reverify-stale-all"
+                disabled={wasm.kind !== 'ready' || summary.reverifiableCount === 0}
+                onClick={onReverifyAll}
+              >
+                <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" />
+                <span>{catalog.app.ovb.batch.reverifyAllButton}</span>
+              </Button>
+            }
+          />
         )}
 
         {entries.length === 0 ? (
@@ -1984,34 +1978,26 @@ export function OvbVerifierPanel({
       </section>
 
       {isUntrustedSigner && (
-        <div
-          className="ovb-warning-banner"
-          data-testid="ovb-untrusted-signer-warning"
+        <AlertBanner
+          variant="warning"
           role="status"
-        >
-          <div className="ovb-warning-banner__content">
-            <AlertTriangle
-              size={16}
-              strokeWidth={1.75}
-              className="ovb-warning-banner__icon"
-              aria-hidden="true"
-            />
-            <div className="ovb-warning-banner__body">
-              <strong>{catalog.app.ovb.verdicts.untrusted_signer.title}</strong>
-              <p>{catalog.app.ovb.verdicts.untrusted_signer.description}</p>
-            </div>
-          </div>
-          {onOpenTrustRoots && (
-            <button
-              type="button"
-              className="ovb-btn ovb-btn--secondary ovb-btn--compact ovb-warning-banner__action"
-              data-testid="ovb-untrusted-manage-trust-roots-btn"
-              onClick={onOpenTrustRoots}
-            >
-              {catalog.trustRoots.summaryBar.manageButton}
-            </button>
-          )}
-        </div>
+          data-testid="ovb-untrusted-signer-warning"
+          title={catalog.app.ovb.verdicts.untrusted_signer.title}
+          description={catalog.app.ovb.verdicts.untrusted_signer.description}
+          action={
+            onOpenTrustRoots && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                data-testid="ovb-untrusted-manage-trust-roots-btn"
+                onClick={onOpenTrustRoots}
+              >
+                {catalog.trustRoots.summaryBar.manageButton}
+              </Button>
+            )
+          }
+        />
       )}
 
       {selectedEntry && (

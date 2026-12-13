@@ -18,6 +18,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { MessageCatalog } from '../i18n/types';
+import tabStyles from './OvbAuditConsoleTabs.module.css';
 import { resolveOvbCheckLabel, resolveOvbDiagnostic } from './ovb-diagnostics';
 import {
   buildExportFilename,
@@ -440,20 +441,20 @@ export function OvbAuditConsole({
 
       {/* WAI-ARIA 4-Tab Bar */}
       <Tabs value={activeTab} onValueChange={setActiveTab} idPrefix="ovb">
-        <TabList className="ovb-tabs" aria-label={catalog.app.ovb.tabsAriaLabel}>
-          <Tab value="phases" className="ovb-tabs__tab" data-testid="tab-phases">
+        <TabList className={tabStyles.tabList} aria-label={catalog.app.ovb.tabsAriaLabel}>
+          <Tab value="phases" className={tabStyles.tab} data-testid="tab-phases">
             {catalog.app.ovb.tabPhases(report?.passedPhases ?? 0, report?.totalPhases ?? 10)}
           </Tab>
 
-          <Tab value="receipts" className="ovb-tabs__tab" data-testid="tab-receipts">
+          <Tab value="receipts" className={tabStyles.tab} data-testid="tab-receipts">
             {catalog.app.ovb.tabReceipts(receiptCount)}
           </Tab>
 
-          <Tab value="metadata" className="ovb-tabs__tab" data-testid="tab-metadata">
+          <Tab value="metadata" className={tabStyles.tab} data-testid="tab-metadata">
             {catalog.app.ovb.tabMetadata}
           </Tab>
 
-          <Tab value="raw-json" className="ovb-tabs__tab" data-testid="tab-raw-json">
+          <Tab value="raw-json" className={tabStyles.tab} data-testid="tab-raw-json">
             {catalog.app.ovb.tabRawJson}
           </Tab>
         </TabList>

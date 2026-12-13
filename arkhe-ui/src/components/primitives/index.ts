@@ -1,4 +1,9 @@
 export {
+  AlertBanner,
+  type AlertBannerProps,
+  type AlertBannerVariant,
+} from './AlertBanner';
+export {
   Badge,
   type BadgeProps,
   badgeVariants,
