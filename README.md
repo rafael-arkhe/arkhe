@@ -54,9 +54,9 @@ cargo run -p arkhe-cli --bin arkhe -- verify-ovb /tmp/demo.ovb
 # CLI nativo `arkhe-verify` para verificação de modelos GGUF e atestações (safe-core-monorepo/crates/arkhe-verify)
 cargo run -p arkhe-verify -- --help
 
-# Testes da biblioteca de produção `arkhe-verify-core` (crate somente biblioteca, sem binário)
+# Testes do workspace de verificação de produção (`arkhe-verify-core` consolidado em rafael-arkhe/arkhe-chain)
 cd ../verification/arkhe-proof-release
-cargo test -p arkhe-verify-core
+cargo test -p arkhe-policy-verify-wasm
 ```
 
 ### 2. Interface web (`arkhe-ui`) e pré-requisito WASM (`pkg-web/`)
@@ -500,7 +500,7 @@ Arkhe oferece cinco serviços, cada um ancorado em primitiva madura. Para cada: 
 
 | Campo | Valor |
 |---|---|
-| Biblioteca de produção | `verification/arkhe-proof-release/verification/crates/arkhe-verify-core/` (somente biblioteca `lib.rs`, sem alvo binário `[[bin]]`) |
+| Biblioteca de produção | [`verification/crates/arkhe-verify-core/`](https://github.com/rafael-arkhe/arkhe-chain/tree/main/verification/crates/arkhe-verify-core) em `rafael-arkhe/arkhe-chain` (somente biblioteca `lib.rs`, sem alvo binário `[[bin]]`; consolidado conforme `architecture-registry.toml`) |
 | CLI unificado no repositório | `safe-core-monorepo/crates/arkhe-cli/` (`[[bin]] name = "arkhe"`, 15 subcomandos delegando em `arkhe-verify`) |
 | CLI de verificação GGUF/atestações | `safe-core-monorepo/crates/arkhe-verify/` (binário `arkhe-verify` via `safe-core-monorepo/crates/arkhe-verify/src/main.rs` + fachada nativa `lib.rs`) |
 | Testes (`arkhe-verify-core`) | 161 (0 falhas) |
