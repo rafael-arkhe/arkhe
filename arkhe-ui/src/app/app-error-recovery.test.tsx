@@ -3,10 +3,18 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { click, render } from '../../test/render';
 import { PT_BR } from '../i18n/pt-BR';
-import type { AttestationReport, OvbVerificationReport, VerifyApi } from './verify-adapter';
+import { DOCS_URLS, ERROR_CATEGORY_DOCS_URLS } from './docs-links';
+import type {
+  AttestationReport,
+  OvbBundleInput,
+  OvbVerificationReport,
+  VerifyApi,
+} from './verify-adapter';
+import { readOvbBundleBytes } from './verify-protocol';
 
 const VALID_OVB_REPORT: OvbVerificationReport = {
   ok: true,
+  verdictKind: 'verified',
   passedPhases: 10,
   totalPhases: 10,
   passedChecks: 44,
@@ -56,9 +64,11 @@ const tamperOvbReceiptByteMock =
 vi.mock('./verify-adapter', () => ({
   loadVerify: vi.fn(
     async (): Promise<VerifyApi> => ({
-      verifyOvbBundle: verifyOvbBundleMock,
+      verifyOvbBundle: async (bundleInput: OvbBundleInput) =>
+        verifyOvbBundleMock(await readOvbBundleBytes(bundleInput)),
       verifyAttestation: verifyAttestationMock,
-      tamperOvbReceiptByte: tamperOvbReceiptByteMock,
+      tamperOvbReceiptByte: async (bundleInput: OvbBundleInput, receiptIndex: number) =>
+        tamperOvbReceiptByteMock(await readOvbBundleBytes(bundleInput), receiptIndex),
       validateTrustRoot: vi.fn(async () => ({
         ok: true,
         keyCount: 1,
@@ -275,5 +285,59 @@ describe('App error hints, technical details, and recovery actions', () => {
         container.querySelector('[data-testid="legacy-attestation-report"]') !== null
       );
     });
+  });
+
+  it('renders TopNav Docs link and troubleshooting links with safe external attributes on OVB errors', async () => {
+    const { container } = render(<App />);
+
+    await waitForCondition(() => {
+      return container.querySelector('[data-testid="ovb-overall-verdict"]') !== null;
+    });
+
+    const topNavDocs = container.querySelector<HTMLAnchorElement>(
+      '[data-testid="topnav-docs-link"]',
+    );
+    expect(topNavDocs).not.toBeNull();
+    expect(topNavDocs?.getAttribute('href')).toBe(DOCS_URLS.index);
+    expect(topNavDocs?.getAttribute('target')).toBe('_blank');
+    expect(topNavDocs?.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(topNavDocs?.textContent).toContain(PT_BR.shell.topNav.docsLinkLabel);
+
+    verifyOvbBundleMock.mockRejectedValueOnce(
+      new Error('Invalid ZIP central directory signature at byte 0'),
+    );
+
+    const dropzone = container.querySelector<HTMLElement>('[data-testid="ovb-dropzone"]');
+    const corrupted = new File([new Uint8Array([0, 1, 2, 3])], 'corrupted.ovb', {
+      type: 'application/zip',
+    });
+    Object.defineProperty(corrupted, 'arrayBuffer', {
+      value: async () => new Uint8Array([0, 1, 2, 3]).buffer,
+    });
+
+    act(() => {
+      const dropEvent = new Event('drop', { bubbles: true, cancelable: true });
+      Object.defineProperty(dropEvent, 'dataTransfer', {
+        value: { files: [corrupted] },
+      });
+      dropzone?.dispatchEvent(dropEvent);
+    });
+
+    await waitForCondition(() => {
+      return container.querySelector('[data-testid="ovb-error-banner"]') !== null;
+    });
+
+    const errorDocsLink = container.querySelector<HTMLAnchorElement>(
+      '[data-testid="ovb-error-docs-link"]',
+    );
+    expect(errorDocsLink).not.toBeNull();
+    expect(errorDocsLink?.getAttribute('href')).toBe(
+      ERROR_CATEGORY_DOCS_URLS['ovb-invalid-archive'],
+    );
+    expect(errorDocsLink?.getAttribute('target')).toBe('_blank');
+    expect(errorDocsLink?.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(errorDocsLink?.textContent).toContain(
+      PT_BR.app.technicalDetails.troubleshootingLinkLabel,
+    );
   });
 });

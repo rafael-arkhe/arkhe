@@ -58,7 +58,26 @@ impl VerifiedReceipt {
     ) -> Result<Self, EvidenceVerifyError> {
         // 1. Verifica atestação de hardware, assinatura ML-DSA-65 fixada e quórum.
         receipt.checkpoint.verify_pinned(trust)?;
+        Self::verify_body(receipt, expected_payload)
+    }
 
+    /// Versão assíncrona de [`Self::verify`], utilizando
+    /// [`SignedCheckpoint::verify_pinned_async`](crate::SignedCheckpoint::verify_pinned_async)
+    /// para verificação Intel TDX DCAP sem criar runtimes Tokio aninhados.
+    pub async fn verify_async(
+        receipt: EvidentialReceipt,
+        expected_payload: &[u8],
+        trust: &PinnedEnclaveTrust,
+    ) -> Result<Self, EvidenceVerifyError> {
+        // 1. Verifica atestação de hardware (incluindo DCAP TDX assíncrono), ML-DSA-65 e quórum.
+        receipt.checkpoint.verify_pinned_async(trust).await?;
+        Self::verify_body(receipt, expected_payload)
+    }
+
+    fn verify_body(
+        receipt: EvidentialReceipt,
+        expected_payload: &[u8],
+    ) -> Result<Self, EvidenceVerifyError> {
         // 2. Carimbo de tempo do registro deve ser estritamente positivo.
         if receipt.record.timestamp == 0 {
             return Err(EvidenceVerifyError::Crypto(

@@ -5,9 +5,10 @@
 
 pub use arkhe_evidence_verify::{
     derive_enclave_report_data, ChainError, EvidenceRecord, EvidenceVerifyError, EvidentialReceipt,
-    PinnedEnclaveTrust, SignedCheckpoint, TeeAttestationEvidence, TeePlatform, TrustedWitness,
-    VerifiedReceipt, WitnessCosignature, ATTESTATION_CHAIN_DOMAIN, CHECKPOINT_DOMAIN, GENESIS_HASH,
-    ML_DSA_65_CTX, RECORD_HASH_DOMAIN, REPORT_DATA_DOMAIN, WITNESS_COSIGN_DOMAIN,
+    PinnedEnclaveTrust, SignedCheckpoint, TdxAttestationVerification, TeeAttestationEvidence,
+    TeePlatform, TrustedWitness, VerifiedReceipt, WitnessCosignature, ATTESTATION_CHAIN_DOMAIN,
+    CHECKPOINT_DOMAIN, GENESIS_HASH, ML_DSA_65_CTX, RECORD_HASH_DOMAIN, REPORT_DATA_DOMAIN,
+    WITNESS_COSIGN_DOMAIN,
 };
 use serde::{Deserialize, Serialize};
 

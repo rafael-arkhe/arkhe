@@ -6,15 +6,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanupAll, click, render } from '../../../test/render';
 import { EN } from '../../i18n/en';
 import { PT_BR } from '../../i18n/pt-BR';
-import type { VerifyApi, VerifyCallOptions } from '../verify-adapter';
+import type { OvbBundleInput, VerifyApi, VerifyCallOptions } from '../verify-adapter';
 import {
   type OvbPhaseReport,
   type OvbReceiptSummary,
   type OvbVerificationReport,
   parseOvbReport,
-  VerifyWorkerError,
+  readOvbBundleBytes,
 } from '../verify-protocol';
-import { createWorkerVerifyApi } from '../verify-worker-supervisor';
 import { OvbVerifierPanel } from './OvbVerifierPanel';
 
 const FULL_BUNDLE_ID = '9f3c84d10e2a7b55c901f44e81a29f3c84d10e2a7b55c901f44e81a2deadbeef';
@@ -177,16 +176,15 @@ function makeVerifiedReport(): OvbVerificationReport {
 
 function makeVerifyApi(
   verifyOvbBundle: (
-    bytes: Uint8Array,
+    bundle: OvbBundleInput,
     trustRootJson?: string,
     options?: VerifyCallOptions,
   ) => Promise<OvbVerificationReport>,
   tamperOvbReceiptByte: (
-    bytes: Uint8Array,
+    bundle: OvbBundleInput,
     receiptIndex: number,
     options?: VerifyCallOptions,
-  ) => Promise<Uint8Array> = async (bytes) => bytes,
-  overrides?: Partial<VerifyApi>,
+  ) => Promise<Uint8Array> = async (bundle) => readOvbBundleBytes(bundle),
 ): VerifyApi {
   return {
     verifyAttestation: async () => ({
@@ -219,7 +217,7 @@ async function flushAsync(): Promise<void> {
 
 describe('OvbVerifierPanel trust-root enforcement', () => {
   it('shows untrusted-signer warning state and never renders verified badge when no trust root authorizes the signer', async () => {
-    const verifyOvbBundle = vi.fn(async (_bytes: Uint8Array, _tr?: string) => makeReport({}));
+    const verifyOvbBundle = vi.fn(async (_bundle: OvbBundleInput, _tr?: string) => makeReport({}));
     const api = makeVerifyApi(verifyOvbBundle);
 
     const { container } = render(<OvbVerifierPanel wasm={{ kind: 'ready', api }} />);
@@ -240,7 +238,7 @@ describe('OvbVerifierPanel trust-root enforcement', () => {
 
   it('forwards trustRootJson and renders verified state only when the trust root authorizes the signer', async () => {
     const trustRootJson = '["abcd1234"]';
-    const verifyOvbBundle = vi.fn(async (_bytes: Uint8Array, tr?: string) =>
+    const verifyOvbBundle = vi.fn(async (_bundle: OvbBundleInput, tr?: string) =>
       tr === trustRootJson ? makeVerifiedReport() : makeReport({}),
     );
     const api = makeVerifyApi(verifyOvbBundle);
@@ -564,9 +562,10 @@ describe('OvbVerifierPanel batch queue and session history table', () => {
     let maxConcurrent = 0;
     let activeCount = 0;
 
-    const verifyOvbBundle = vi.fn(async (bytes: Uint8Array) => {
+    const verifyOvbBundle = vi.fn(async (bundle: OvbBundleInput) => {
       activeCount += 1;
       maxConcurrent = Math.max(maxConcurrent, activeCount);
+      const bytes = await readOvbBundleBytes(bundle);
       const marker = bytes[0] ?? 0;
       inFlight.push(marker);
       await new Promise((r) => setTimeout(r, 2));
@@ -676,9 +675,10 @@ describe('OvbVerifierPanel batch queue and session history table', () => {
   });
 
   it('marks only invalid/oversized files as error and continues verifying remaining valid bundles', async () => {
-    const verifyOvbBundle = vi.fn(async (bytes: Uint8Array) =>
-      makeBatchReport(true, `valid000000000${bytes[0]}`, `mmr000000000${bytes[0]}`, 12),
-    );
+    const verifyOvbBundle = vi.fn(async (bundle: OvbBundleInput) => {
+      const bytes = await readOvbBundleBytes(bundle);
+      return makeBatchReport(true, `valid000000000${bytes[0]}`, `mmr000000000${bytes[0]}`, 12);
+    });
     const api = makeVerifyApi(verifyOvbBundle);
     const { container } = render(
       <LocaleProvider defaultLocale="en">
@@ -720,7 +720,7 @@ describe('OvbVerifierPanel batch queue and session history table', () => {
   });
 
   it('marks prior results stale when trustRootJson changes and re-verifies all on click', async () => {
-    const verifyOvbBundle = vi.fn(async (_bytes: Uint8Array, tr?: string) =>
+    const verifyOvbBundle = vi.fn(async (_bundle: OvbBundleInput, tr?: string) =>
       makeBatchReport(tr === '["root-2"]', 'bundle0000000001', 'mmr0000000000001', 12),
     );
     const api = makeVerifyApi(verifyOvbBundle);
@@ -758,7 +758,7 @@ describe('OvbVerifierPanel batch queue and session history table', () => {
       container.querySelector('[data-testid="ovb-history-row"]')?.getAttribute('data-status'),
     ).toBe('verified');
     expect(verifyOvbBundle).toHaveBeenLastCalledWith(
-      expect.any(Uint8Array),
+      expect.any(Blob),
       '["root-2"]',
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
@@ -766,7 +766,8 @@ describe('OvbVerifierPanel batch queue and session history table', () => {
 
   it('exports BatchReportJson matching arkhe-cli schema and supports cancel, remove, and keyboard navigation', async () => {
     const resolvers: Array<() => void> = [];
-    const verifyOvbBundle = vi.fn(async (bytes: Uint8Array) => {
+    const verifyOvbBundle = vi.fn(async (bundle: OvbBundleInput) => {
+      const bytes = await readOvbBundleBytes(bundle);
       if (bytes[0] === 9) {
         await new Promise<void>((resolve) => {
           resolvers.push(resolve);
@@ -1000,7 +1001,7 @@ describe('OvbVerifierPanel ephemeral isolation, cancel, and recovery modal', () 
   it('shows inline Cancel button while verifying, aborts the signal immediately, and unlocks panel actions', async () => {
     let capturedSignal: AbortSignal | undefined;
     const verifyOvbBundle = vi.fn(
-      (_bytes: Uint8Array, _trustRoot?: string, options?: VerifyCallOptions) => {
+      (_bundle: OvbBundleInput, _trustRoot?: string, options?: VerifyCallOptions) => {
         capturedSignal = options?.signal;
         return new Promise<OvbVerificationReport>((_resolve, reject) => {
           options?.signal?.addEventListener('abort', () => {
@@ -1089,5 +1090,33 @@ describe('OvbVerifierPanel ephemeral isolation, cancel, and recovery modal', () 
 
     expect(container.querySelector('[data-testid="ovb-recovery-modal"]')).toBeNull();
     expect(clickSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('forwards active UI locale into verifyOvbBundle on initial verification and tamper re-verification', async () => {
+    const verifyOvbBundle = vi.fn(
+      async (_bundle: OvbBundleInput, _trustRoot?: string, _options?: VerifyCallOptions) =>
+        makeFullReport(false),
+    );
+    const api = makeVerifyApi(verifyOvbBundle);
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="en" storageKey="test-ovb-locale-forward">
+        <OvbVerifierPanel wasm={{ kind: 'ready', api }} />
+      </LocaleProvider>,
+    );
+    await flushAsync();
+
+    expect(verifyOvbBundle).toHaveBeenCalledTimes(1);
+    const initialOptions = verifyOvbBundle.mock.calls[0]?.[2];
+    expect(initialOptions).toMatchObject({ locale: 'en' });
+
+    const tamperBtn = container.querySelector<HTMLButtonElement>('[data-testid="btn-tamper-ovb"]');
+    expect(tamperBtn).not.toBeNull();
+    click(tamperBtn as HTMLElement);
+    await flushAsync();
+
+    expect(verifyOvbBundle).toHaveBeenCalledTimes(2);
+    const tamperOptions = verifyOvbBundle.mock.calls[1]?.[2];
+    expect(tamperOptions).toMatchObject({ locale: 'en' });
   });
 });

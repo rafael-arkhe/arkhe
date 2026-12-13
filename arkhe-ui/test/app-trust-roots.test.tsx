@@ -50,7 +50,7 @@ function realisticMockValidate(trustRootJson: string): TrustRootValidation {
     const fingerprints: string[] = [];
     for (const raw of parsed) {
       const cleaned = raw.startsWith('0x') ? raw.slice(2) : raw;
-      if (!/^[0-9a-fA-F]{64}$/.test(cleaned)) {
+      if (!/^[0-9a-fA-F]{64}$/.test(cleaned) && !/^[0-9a-fA-F]{3904}$/.test(cleaned)) {
         return {
           ok: false,
           keyCount: 0,
@@ -114,8 +114,11 @@ describe('App — perfis locais de trust root, validação WASM e persistência'
     verifyState.validateTrustRoot.mockImplementation(realisticMockValidate);
     verifyState.loadVerify.mockReset();
     verifyState.loadVerify.mockResolvedValue({
-      verifyAttestation: (a, t) => verifyState.verifyAttestation(a, t),
-      validateTrustRoot: (t) => verifyState.validateTrustRoot(t),
+      verifyAttestation: async (a, t) => verifyState.verifyAttestation(a, t),
+      validateTrustRoot: async (t) => verifyState.validateTrustRoot(t),
+      verifyOvbBundle: vi.fn(),
+      tamperOvbReceiptByte: vi.fn(),
+      dispose: vi.fn(),
     });
   });
 
@@ -130,7 +133,7 @@ describe('App — perfis locais de trust root, validação WASM e persistência'
     expect(officialBtn.getAttribute('aria-pressed')).toBe('true');
 
     // Contagem de chaves e impressões digitais mostradas sem abrir o editor
-    expect(container.textContent).toContain('3 chaves Ed25519 válidas');
+    expect(container.textContent).toContain('4 chaves Ed25519 válidas');
     expect(container.textContent).toContain('43a7…fd3c');
 
     // Colar apenas a atestação habilita Verificar com o trust root predefinido
@@ -145,6 +148,7 @@ describe('App — perfis locais de trust root, validação WASM e persistência'
     act(() => {
       form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
+    await flushAsync();
 
     expect(verifyState.verifyAttestation).toHaveBeenCalledWith(
       VALID_SAMPLE_ATTESTATION_JSON,
@@ -230,7 +234,7 @@ describe('App — perfis locais de trust root, validação WASM e persistência'
     setFieldValue(attestationField, VALID_SAMPLE_ATTESTATION_JSON);
 
     const fileInput = container.querySelector(
-      'input[aria-label="Importar raiz de confiança JSON"]',
+      '.app-trust-root__actions input[type="file"]',
     ) as HTMLInputElement;
     const submitBtn = container.querySelector('button[type="submit"]') as HTMLButtonElement;
 

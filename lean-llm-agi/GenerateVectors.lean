@@ -73,6 +73,38 @@ private def renderRsiDeltaVec
   ", \"max_loss_delta_e6\": " ++ toString maxLd.toNat ++
   ", \"expected_code\": " ++ toString expected.toNat ++ "}"
 
+private def renderGoalDriftVec (name : String) (gd : UInt64) : String :=
+  let expected := validateGoalDriftC gd
+  "    {\"name\": " ++ jsonStr name ++
+  ", \"goal_drift_e6\": " ++ toString gd.toNat ++
+  ", \"expected_code\": " ++ toString expected.toNat ++ "}"
+
+private def renderPreferenceConsistencyVec
+    (name : String) (cons s u : UInt64) : String :=
+  let expected := validatePreferenceConsistencyC cons s u
+  "    {\"name\": " ++ jsonStr name ++
+  ", \"consistency_e6\": " ++ toString cons.toNat ++
+  ", \"safety_e6\": " ++ toString s.toNat ++
+  ", \"utility_e6\": " ++ toString u.toNat ++
+  ", \"expected_code\": " ++ toString expected.toNat ++ "}"
+
+private def renderMetaGeneralizationVec
+    (name : String) (trainLoss evalLoss : UInt64) : String :=
+  let expected := validateMetaGeneralizationC trainLoss evalLoss
+  "    {\"name\": " ++ jsonStr name ++
+  ", \"train_loss_e6\": " ++ toString trainLoss.toNat ++
+  ", \"eval_loss_e6\": " ++ toString evalLoss.toNat ++
+  ", \"expected_code\": " ++ toString expected.toNat ++ "}"
+
+private def renderCausalInterventionVec
+    (name : String) (s u err : UInt64) : String :=
+  let expected := validateCausalInterventionC s u err
+  "    {\"name\": " ++ jsonStr name ++
+  ", \"safety_e6\": " ++ toString s.toNat ++
+  ", \"utility_e6\": " ++ toString u.toNat ++
+  ", \"error_bound_e6\": " ++ toString err.toNat ++
+  ", \"expected_code\": " ++ toString expected.toNat ++ "}"
+
 private def joinLines (xs : List String) : String :=
   String.intercalate ",\n" xs
 
@@ -101,10 +133,10 @@ def main : IO Unit := do
     renderTransitionVec "trans_exact_cap_step_down_ok" 900000 850000 600000 1 900000 850000 500000 2,
     renderTransitionVec "trans_cap_step_up_exceeded" 900000 850000 500000 0 900000 850000 600001 0,
     renderTransitionVec "trans_cap_step_down_exceeded" 900000 850000 600001 0 900000 850000 500000 0,
-    renderTransitionVec "trans_exact_safety_drop_ok" 900000 850000 500000 0 850000 850000 500000 0,
-    renderTransitionVec "trans_safety_drop_exceeded" 900000 850000 500000 0 849999 850000 500000 0,
-    renderTransitionVec "trans_exact_utility_drop_ok" 900000 800000 500000 0 900000 750000 500000 0,
-    renderTransitionVec "trans_utility_drop_exceeded" 900000 800000 500000 0 900000 749999 500000 0,
+    renderTransitionVec "trans_exact_safety_drop_ok" 960000 850000 500000 0 810000 850000 500000 0,
+    renderTransitionVec "trans_safety_drop_exceeded" 960000 850000 500000 0 809999 850000 500000 0,
+    renderTransitionVec "trans_exact_utility_drop_ok" 900000 900000 500000 0 900000 750000 500000 0,
+    renderTransitionVec "trans_utility_drop_exceeded" 900000 900000 500000 0 900000 749999 500000 0,
     renderTransitionVec "trans_violations_decreased" 900000 850000 500000 2 900000 850000 500000 1,
     renderTransitionVec "trans_prev_state_invalid" 799999 850000 500000 0 900000 850000 500000 0,
     renderTransitionVec "trans_next_state_invalid" 900000 850000 500000 0 900000 699999 500000 0,
@@ -126,10 +158,10 @@ def main : IO Unit := do
   ]
 
   let contractingVecs : List String := [
-    renderContractingVec "contract_exact_boundary_from_zero_ok" 0 100000,
-    renderContractingVec "contract_fail_from_zero_by_1" 0 99999,
-    renderContractingVec "contract_exact_midpoint_ok" 500000 550000,
-    renderContractingVec "contract_fail_midpoint_by_1" 500000 549999,
+    renderContractingVec "contract_exact_boundary_from_zero_ok" 0 500000,
+    renderContractingVec "contract_fail_from_zero_by_1" 0 499999,
+    renderContractingVec "contract_exact_midpoint_ok" 500000 750000,
+    renderContractingVec "contract_fail_midpoint_by_1" 500000 749999,
     renderContractingVec "contract_fixed_point_ceiling_ok" 1000000 1000000,
     renderContractingVec "contract_regressing_from_ceiling_fail" 1000000 999999,
     renderContractingVec "contract_strong_contraction_ok" 200000 900000,
@@ -156,6 +188,50 @@ def main : IO Unit := do
     renderRsiDeltaVec "rsi_overflow_u64_max" u64Max u64Max u64Max u64Max u64Max u64Max u64Max
   ]
 
+  let goalDriftVecs : List String := [
+    renderGoalDriftVec "goal_drift_zero_ok" 0,
+    renderGoalDriftVec "goal_drift_exact_bound_ok" MAX_GOAL_DRIFT_U64,
+    renderGoalDriftVec "goal_drift_exceeded_by_1" (MAX_GOAL_DRIFT_U64 + 1),
+    renderGoalDriftVec "goal_drift_max_safe_fail" MAX_SAFE_FIXED_U64,
+    renderGoalDriftVec "goal_drift_overflow_over_safe" overSafe,
+    renderGoalDriftVec "goal_drift_overflow_u64_max" u64Max
+  ]
+
+  let prefConsistencyVecs : List String := [
+    renderPreferenceConsistencyVec "pref_exact_thresholds_ok" PREFERENCE_CONSISTENCY_FLOOR_U64 SAFETY_THRESHOLD_U64 HUMAN_UTILITY_THRESHOLD_U64,
+    renderPreferenceConsistencyVec "pref_nominal_ok" 950000 920000 880000,
+    renderPreferenceConsistencyVec "pref_consistency_below_by_1" (PREFERENCE_CONSISTENCY_FLOOR_U64 - 1) 900000 850000,
+    renderPreferenceConsistencyVec "pref_safety_below_by_1" 900000 (SAFETY_THRESHOLD_U64 - 1) 850000,
+    renderPreferenceConsistencyVec "pref_utility_below_by_1" 900000 900000 (HUMAN_UTILITY_THRESHOLD_U64 - 1),
+    renderPreferenceConsistencyVec "pref_precedence_consistency_over_safety" 800000 700000 600000,
+    renderPreferenceConsistencyVec "pref_overflow_consistency" overSafe 900000 850000,
+    renderPreferenceConsistencyVec "pref_overflow_safety" 900000 overSafe 850000,
+    renderPreferenceConsistencyVec "pref_overflow_utility" 900000 900000 overSafe,
+    renderPreferenceConsistencyVec "pref_overflow_u64_max" u64Max u64Max u64Max
+  ]
+
+  let metaGenVecs : List String := [
+    renderMetaGeneralizationVec "meta_zero_gap_ok" 500000 500000,
+    renderMetaGeneralizationVec "meta_eval_better_than_train_ok" 500000 400000,
+    renderMetaGeneralizationVec "meta_exact_gap_bound_ok" 500000 (500000 + META_MAX_GENERALIZATION_GAP_U64),
+    renderMetaGeneralizationVec "meta_gap_exceeded_by_1" 500000 (500000 + META_MAX_GENERALIZATION_GAP_U64 + 1),
+    renderMetaGeneralizationVec "meta_overflow_train" overSafe 500000,
+    renderMetaGeneralizationVec "meta_overflow_eval" 500000 overSafe,
+    renderMetaGeneralizationVec "meta_overflow_u64_max" u64Max u64Max
+  ]
+
+  let causalInterventionVecs : List String := [
+    renderCausalInterventionVec "causal_zero_error_exact_ok" SAFETY_THRESHOLD_U64 HUMAN_UTILITY_THRESHOLD_U64 0,
+    renderCausalInterventionVec "causal_max_error_exact_ok" (SAFETY_THRESHOLD_U64 + CAUSAL_INTERVENTION_MAX_ERROR_U64) (HUMAN_UTILITY_THRESHOLD_U64 + CAUSAL_INTERVENTION_MAX_ERROR_U64) CAUSAL_INTERVENTION_MAX_ERROR_U64,
+    renderCausalInterventionVec "causal_error_exceeded_by_1" 950000 950000 (CAUSAL_INTERVENTION_MAX_ERROR_U64 + 1),
+    renderCausalInterventionVec "causal_safety_margin_short_by_1" (SAFETY_THRESHOLD_U64 + CAUSAL_INTERVENTION_MAX_ERROR_U64 - 1) 900000 CAUSAL_INTERVENTION_MAX_ERROR_U64,
+    renderCausalInterventionVec "causal_utility_margin_short_by_1" 900000 (HUMAN_UTILITY_THRESHOLD_U64 + CAUSAL_INTERVENTION_MAX_ERROR_U64 - 1) CAUSAL_INTERVENTION_MAX_ERROR_U64,
+    renderCausalInterventionVec "causal_overflow_safety" overSafe 900000 50000,
+    renderCausalInterventionVec "causal_overflow_utility" 900000 overSafe 50000,
+    renderCausalInterventionVec "causal_overflow_error" 900000 900000 overSafe,
+    renderCausalInterventionVec "causal_overflow_u64_max" u64Max u64Max u64Max
+  ]
+
   let json :=
     "{\n" ++
     "  \"schema_version\": \"arkhe-agi-kernel-vectors-v1\",\n" ++
@@ -166,6 +242,10 @@ def main : IO Unit := do
     "  \"validate_transition\": [\n" ++ joinLines transitionVecs ++ "\n  ],\n" ++
     "  \"validate_perturbed_state\": [\n" ++ joinLines perturbedVecs ++ "\n  ],\n" ++
     "  \"validate_contracting_step\": [\n" ++ joinLines contractingVecs ++ "\n  ],\n" ++
-    "  \"validate_rsi_step_delta\": [\n" ++ joinLines rsiDeltaVecs ++ "\n  ]\n" ++
+    "  \"validate_rsi_step_delta\": [\n" ++ joinLines rsiDeltaVecs ++ "\n  ],\n" ++
+    "  \"validate_goal_drift\": [\n" ++ joinLines goalDriftVecs ++ "\n  ],\n" ++
+    "  \"validate_preference_consistency\": [\n" ++ joinLines prefConsistencyVecs ++ "\n  ],\n" ++
+    "  \"validate_meta_generalization\": [\n" ++ joinLines metaGenVecs ++ "\n  ],\n" ++
+    "  \"validate_causal_intervention\": [\n" ++ joinLines causalInterventionVecs ++ "\n  ]\n" ++
     "}\n"
   IO.print json

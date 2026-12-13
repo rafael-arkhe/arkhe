@@ -6,7 +6,7 @@
 //! auditoria externo (`EvidentialClient`) e nunca devem ser persistidas na
 //! memória do agente.
 
-use crate::types::{Artifact, SessionTrajectory, Turn};
+use crate::types::{Artifact, SessionTrajectory, Turn, ValidationOutcome};
 use arkhe_inference::{ChatMessage, InferenceEngine, InferenceRequest, SamplingParams};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -144,11 +144,7 @@ impl SanitizedTrajectory {
 
 fn sanitize_turn(turn: &Turn, max_turn_chars: usize) -> SanitizedTurn {
     let content: String = turn.content.chars().take(max_turn_chars).collect();
-    let has_validation_telemetry = turn
-        .validation
-        .as_deref()
-        .map(|v| !v.trim().is_empty())
-        .unwrap_or(false);
+    let has_validation_telemetry = matches!(turn.validation, Some(ValidationOutcome::Verified));
     SanitizedTurn {
         id: turn.id.clone(),
         role: turn.role.to_string(),
@@ -310,4 +306,57 @@ fn extract_json_object(text: &str) -> Option<&str> {
         return None;
     }
     Some(&text[start..=end])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::TurnRole;
+    use chrono::Utc;
+
+    fn make_turn(id: &str, validation: Option<&str>) -> Turn {
+        Turn {
+            id: id.to_string(),
+            role: TurnRole::Assistant,
+            content: "response".to_string(),
+            timestamp: Utc::now(),
+            reasoning: None,
+            validation: validation.map(ValidationOutcome::from_legacy_str),
+            artifacts: Vec::new(),
+            confidence: None,
+            causal_links: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn sanitize_turn_marks_has_validation_telemetry_using_allowlist() {
+        for negative in [
+            None,
+            Some(""),
+            Some("unverified"),
+            Some("skipped"),
+            Some("pending"),
+            Some("timeout"),
+            Some("failed"),
+        ] {
+            let sanitized = sanitize_turn(&make_turn("t-neg", negative), 100);
+            assert!(
+                !sanitized.has_validation_telemetry,
+                "expected has_validation_telemetry=false for {negative:?}"
+            );
+        }
+
+        for positive in [
+            Some("verified"),
+            Some("geometric_verified"),
+            Some("GeometricVerifier: OK (deadbeef)"),
+            Some("tool:check:ok"),
+        ] {
+            let sanitized = sanitize_turn(&make_turn("t-pos", positive), 100);
+            assert!(
+                sanitized.has_validation_telemetry,
+                "expected has_validation_telemetry=true for {positive:?}"
+            );
+        }
+    }
 }

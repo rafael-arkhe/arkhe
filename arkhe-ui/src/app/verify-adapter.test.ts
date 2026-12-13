@@ -343,6 +343,22 @@ describe('verify-adapter sobre o alvo `web` do arkhe-verify-wasm', () => {
     const emptyRootReport = verify.verifyOvbBundle(demoBytes, '[]');
     expect(emptyRootReport.ok).toBe(false);
     expect(emptyRootReport.phases[2].ok).toBe(false);
+
+    // Trust root omitido ou string vazia falha fechado na Fase 3.6 (OVB_NO_TRUST_ROOT)
+    for (const omittedReport of [
+      verify.verifyOvbBundle(demoBytes),
+      verify.verifyOvbBundle(demoBytes, ''),
+    ]) {
+      expect(omittedReport.ok).toBe(false);
+      expect(omittedReport.verdictKind).toBe('untrusted_signer');
+      expect(omittedReport.phases[2].ok).toBe(false);
+      const omittedCheck36 = omittedReport.phases[2].checks.find((c) => c.id === '3.6');
+      expect(omittedCheck36).toBeDefined();
+      expect(omittedCheck36?.ok).toBe(false);
+      if (omittedCheck36?.code !== undefined) {
+        expect(omittedCheck36.code).toBe('OVB_NO_TRUST_ROOT');
+      }
+    }
   });
 
   it('NEGATIVO (.ovb tamper): alterar 1 byte no recibo #04 falha Integridade de ficheiros, Recibos AFiR e MMR', () => {
@@ -388,7 +404,7 @@ describe('createEphemeralVerifyApi — isolamento por verificação e encerramen
     const messageErrorListeners = new Set<(event: MessageEvent) => void>();
 
     const worker: WorkerLike = {
-      postMessage(...args) {
+      postMessage(...args: [message: VerifyWorkerRequest, transfer?: Transferable[]]) {
         const [message, transfer] = args;
         posted.push(message);
         postCalls.push({ args, message, transfer });
@@ -531,7 +547,78 @@ describe('createEphemeralVerifyApi — isolamento por verificação e encerramen
     await expect(p6).rejects.toThrow(/\[ERR_WORKER_ABORTED\]/);
     expect(workers[5].isTerminated()).toBe(true);
 
+    // Every single spawned worker has been terminated (zero orphans)
     expect(workers.every((w) => w.isTerminated())).toBe(true);
+  });
+
+  it('passa Blob diretamente ao worker efêmero e sobrevive a retentativas após crash e timeout', async () => {
+    const workers: ReturnType<typeof createFakeWorker>[] = [];
+    const api = createEphemeralVerifyApi({
+      createWorker: () => {
+        const w = createFakeWorker();
+        workers.push(w);
+        return w.worker;
+      },
+      defaultTimeoutMs: 5_000,
+    });
+
+    const bundleBlob = new Blob([new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x05])]);
+
+    // 1. Crash on first attempt with Blob
+    const crashAttempt = api.verifyOvbBundle(bundleBlob);
+    workers[0].emitMessage({ type: 'ready' });
+    const req1 = workers[0].posted[1];
+    expect(req1?.type === 'verify-ovb' && req1.bundleBytes).toBe(bundleBlob);
+    workers[0].emitError('RuntimeError: memory access out of bounds');
+    await expect(crashAttempt).rejects.toThrow(/\[ERR_WORKER_CRASH\]/);
+    expect(workers[0].isTerminated()).toBe(true);
+
+    // 2. Timeout on second attempt with the same Blob
+    vi.useFakeTimers();
+    try {
+      const timeoutAttempt = api.verifyOvbBundle(bundleBlob, undefined, { timeoutMs: 20 });
+      workers[1].emitMessage({ type: 'ready' });
+      const req2 = workers[1].posted[1];
+      expect(req2?.type === 'verify-ovb' && req2.bundleBytes).toBe(bundleBlob);
+      vi.advanceTimersByTime(25);
+      await expect(timeoutAttempt).rejects.toThrow(/\[ERR_WORKER_TIMEOUT\]/);
+      expect(workers[1].isTerminated()).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    // 3. Retry with the exact same Blob succeeds and Blob contents remain intact
+    const retryAttempt = api.verifyOvbBundle(bundleBlob);
+    workers[2].emitMessage({ type: 'ready' });
+    const req3 = workers[2].posted[1];
+    expect(req3?.type === 'verify-ovb' && req3.bundleBytes).toBe(bundleBlob);
+    workers[2].emitMessage({
+      type: 'ovb-result',
+      id: req3 && 'id' in req3 ? req3.id : 3,
+      report: dummyReport,
+    });
+    await expect(retryAttempt).resolves.toEqual(dummyReport);
+    expect(workers[2].isTerminated()).toBe(true);
+
+    // 4. Tamper also forwards Blob directly without main-thread copy
+    const tamperAttempt = api.tamperOvbReceiptByte(bundleBlob, 3);
+    workers[3].emitMessage({ type: 'ready' });
+    const req4 = workers[3].posted[1];
+    expect(req4?.type === 'tamper-ovb' && req4.bundleBytes).toBe(bundleBlob);
+    const tamperedBytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x04]);
+    workers[3].emitMessage({
+      type: 'tamper-result',
+      id: req4 && 'id' in req4 ? req4.id : 4,
+      bundleBytes: tamperedBytes,
+    });
+    await expect(tamperAttempt).resolves.toBe(tamperedBytes);
+    expect(workers[3].isTerminated()).toBe(true);
+
+    // Blob remains readable and untouched across all attempts
+    expect(bundleBlob.size).toBe(5);
+    expect(new Uint8Array(await bundleBlob.arrayBuffer())).toEqual(
+      new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x05]),
+    );
   });
 
   it('mantém structured clone por padrão e transfere ArrayBuffer exclusivo apenas com transfer: true', async () => {

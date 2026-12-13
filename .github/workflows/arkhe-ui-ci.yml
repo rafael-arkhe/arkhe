@@ -10,32 +10,10 @@ on:
   push:
     branches:
       - main
-    paths:
-      - 'arkhe-ui/**'
-      - 'safe-core-monorepo/crates/arkhe-verify-wasm/**'
-      - 'safe-core-monorepo/crates/arkhe-l10n/**'
-      - 'safe-core-monorepo/crates/arkhe-mmr/**'
-      - 'safe-core-monorepo/crates/arkhe-verify-primitives/**'
-      - 'safe-core-monorepo/crates/arkhe-verify/**'
-      - 'safe-core-monorepo/Cargo.toml'
-      - 'safe-core-monorepo/Cargo.lock'
-      - 'toolchain-manifest.json'
-      - '.github/workflows/arkhe-ui-ci.yml'
     tags:
       - 'arkhe-verify-wasm-v*'
       - 'v*'
   pull_request:
-    paths:
-      - 'arkhe-ui/**'
-      - 'safe-core-monorepo/crates/arkhe-verify-wasm/**'
-      - 'safe-core-monorepo/crates/arkhe-l10n/**'
-      - 'safe-core-monorepo/crates/arkhe-mmr/**'
-      - 'safe-core-monorepo/crates/arkhe-verify-primitives/**'
-      - 'safe-core-monorepo/crates/arkhe-verify/**'
-      - 'safe-core-monorepo/Cargo.toml'
-      - 'safe-core-monorepo/Cargo.lock'
-      - 'toolchain-manifest.json'
-      - '.github/workflows/arkhe-ui-ci.yml'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -45,8 +23,37 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Detectar crates e caminhos afetados
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      affected: ${{ steps.detect.outputs.affected }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolver grafo de dependências Cargo e caminhos extras
+        id: detect
+        uses: ./.github/actions/cargo-affected-changes
+        with:
+          manifests: |
+            safe-core-monorepo/crates/arkhe-verify-wasm/Cargo.toml
+            arkhe-ui/src-tauri/Cargo.toml
+          extra-paths: |
+            arkhe-ui/**
+            toolchain-manifest.json
+            .github/workflows/arkhe-ui-ci.yml
+            .github/actions/cargo-affected-changes/**
+            .github/actions/setup-rust-ci/**
+
   toolchain:
     name: Carregar manifesto de toolchain
+    needs: changes
+    if: needs.changes.outputs.affected == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -82,7 +89,8 @@ jobs:
 
   build-wasm:
     name: Build e empacotamento arkhe-verify-wasm
-    needs: toolchain
+    needs: [changes, toolchain]
+    if: needs.changes.outputs.affected == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -103,28 +111,34 @@ jobs:
         with:
           node-version: ${{ needs.toolchain.outputs.node-version }}
 
+      - name: Verificar sintaxe dos scripts de build WASM
+        working-directory: arkhe-ui
+        run: |
+          node --check scripts/ensure-wasm.mjs
+          node --check scripts/package-wasm-artifact.mjs
+
       - name: Setup Rust CI (versão fixada em toolchain-manifest.json)
         uses: ./.github/actions/setup-rust-ci
         with:
           toolchain: ${{ needs.toolchain.outputs.rust-version }}
           components: rustfmt, clippy
           targets: wasm32-unknown-unknown
-          workspaces: safe-core-monorepo -> target
+          workspaces: safe-core-monorepo/verifier-workspace -> target
           enable-sccache: 'false'
 
-      - name: Validar paridade de wasm-bindgen entre Cargo.lock e toolchain-manifest.json
+      - name: Validar paridade de wasm-bindgen entre verifier-workspace/Cargo.lock e toolchain-manifest.json
         working-directory: safe-core-monorepo
         env:
           EXPECTED_WB: ${{ needs.toolchain.outputs.wasm-bindgen-version }}
         run: |
-          WB=$(cargo tree -p arkhe-verify-wasm -i wasm-bindgen \
+          WB=$(cargo tree --manifest-path verifier-workspace/Cargo.toml -p arkhe-verify-wasm -i wasm-bindgen \
                  | sed -n 's/^wasm-bindgen v\([0-9.]*\).*/\1/p' | head -1)
           if [ -z "$WB" ]; then
             echo "::error::Failed to resolve wasm-bindgen version from cargo tree"
             exit 1
           fi
           if [ "$WB" != "$EXPECTED_WB" ]; then
-            echo "::error::wasm-bindgen drift: Cargo.lock=$WB != toolchain-manifest.json=$EXPECTED_WB"
+            echo "::error::wasm-bindgen drift: verifier-workspace/Cargo.lock=$WB != toolchain-manifest.json=$EXPECTED_WB"
             exit 1
           fi
           echo "wasm-bindgen validado em paridade: $WB"
@@ -138,15 +152,15 @@ jobs:
 
       - name: Instalar wasm-bindgen-cli na versão fixada
         if: steps.wb-cache.outputs.cache-hit != 'true'
-        working-directory: safe-core-monorepo
+        working-directory: safe-core-monorepo/verifier-workspace
         run: cargo install wasm-bindgen-cli --version "${{ needs.toolchain.outputs.wasm-bindgen-version }}" --locked
 
-      - name: Testes nativos e Clippy de arkhe-verify-wasm
+      - name: Testes nativos e Clippy de arkhe-verify-wasm (workspace desacoplado)
         working-directory: safe-core-monorepo
         run: |
-          cargo fmt -p arkhe-verify-wasm -- --check
-          cargo clippy -p arkhe-verify-wasm --all-targets -- -D warnings
-          cargo test -p arkhe-verify-wasm --no-fail-fast
+          cargo fmt --manifest-path verifier-workspace/Cargo.toml -p arkhe-verify-wasm -- --check
+          cargo clippy --manifest-path verifier-workspace/Cargo.toml -p arkhe-verify-wasm --all-targets -- -D warnings
+          cargo test --manifest-path verifier-workspace/Cargo.toml -p arkhe-verify-wasm --no-fail-fast
 
       - name: Validar sintaxe do script ensure-wasm.mjs
         working-directory: arkhe-ui
@@ -156,7 +170,7 @@ jobs:
         working-directory: arkhe-ui
         run: node scripts/ensure-wasm.mjs --local --force
 
-      - name: Empacotar bundle web versionado e gerar SHA256SUMS
+      - name: Empacotar bundle web versionado (@arkhe/verify-wasm) e gerar SHA256SUMS
         working-directory: arkhe-ui
         run: |
           node scripts/package-wasm-artifact.mjs --out-dir ../safe-core-monorepo/crates/arkhe-verify-wasm/dist-wasm
@@ -170,35 +184,6 @@ jobs:
           path: safe-core-monorepo/crates/arkhe-verify-wasm/dist-wasm/
           if-no-files-found: error
           retention-days: 14
-
-      - name: Empacotar pkg-web/ versionado e gerar SHA256SUMS
-        working-directory: .
-        env:
-          WASM_BINDGEN_VERSION: ${{ needs.toolchain.outputs.wasm-bindgen-version }}
-        run: |
-          set -euo pipefail
-          CRATE_VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("safe-core-monorepo/Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
-          ARTIFACT_NAME="arkhe-verify-wasm-pkg-web-${CRATE_VERSION}-wb${WASM_BINDGEN_VERSION}.tar.gz"
-          OUT_DIR="arkhe-ui/dist-wasm-release"
-          rm -rf "${OUT_DIR}"
-          mkdir -p "${OUT_DIR}"
-          tar -czf "${OUT_DIR}/${ARTIFACT_NAME}" \
-            -C safe-core-monorepo/crates/arkhe-verify-wasm \
-            pkg-web
-          (
-            cd "${OUT_DIR}"
-            sha256sum "${ARTIFACT_NAME}" > "${ARTIFACT_NAME}.sha256"
-            sha256sum "${ARTIFACT_NAME}" > SHA256SUMS
-            sha256sum --check --strict SHA256SUMS
-          )
-
-      - name: Enviar artefato pkg-web/ versionado
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: arkhe-verify-wasm-pkg-web-${{ github.sha }}
-          path: arkhe-ui/dist-wasm-release/
-          if-no-files-found: error
-          retention-days: 30
 
   verify:
     name: lint · format · typecheck · unit · build · e2e (Node-only)
@@ -238,13 +223,15 @@ jobs:
           name: arkhe-verify-wasm-web-${{ needs.toolchain.outputs.artifact-version }}-${{ github.sha }}
           path: wasm-artifact
 
-      - name: Validar sintaxe do script ensure-wasm.mjs
-        run: node --check scripts/ensure-wasm.mjs
-
       - name: Instalar dependências
         run: npm ci
 
-      - name: Validar e extrair bundle WASM via SHA-256 (sem Cargo)
+      - name: Verificar sintaxe e testes do script ensure-wasm.mjs
+        run: |
+          node --check scripts/ensure-wasm.mjs
+          node --test scripts/ensure-wasm.test.mjs
+
+      - name: Validar e extrair bundle WASM via SHA-256 em @arkhe/verify-wasm (sem Cargo)
         env:
           ARKHE_WASM_ARTIFACT_URL: file://${{ github.workspace }}/wasm-artifact/${{ needs.toolchain.outputs.artifact-archive }}
           ARKHE_WASM_MANIFEST_PATH: ${{ github.workspace }}/wasm-artifact/manifest.json
@@ -255,6 +242,9 @@ jobs:
 
       - name: Format check (Biome)
         run: npm run format:check
+
+      - name: Verificar tokens e seletores CSS
+        run: npm run check:css
 
       - name: Typecheck
         env:
@@ -275,6 +265,11 @@ jobs:
         env:
           ARKHE_WASM_MANIFEST_PATH: ${{ github.workspace }}/wasm-artifact/manifest.json
         run: npm run build:app
+
+      - name: Build de produção da aplicação desktop
+        env:
+          ARKHE_WASM_MANIFEST_PATH: ${{ github.workspace }}/wasm-artifact/manifest.json
+        run: npm run build:desktop
 
       # Testes de stories via @storybook/addon-vitest — BLOQUEADO.
       # `@storybook/addon-vitest@10.6.0` declara peer `vitest: ^3.0.0 || ^4.0.0`,
@@ -423,7 +418,7 @@ jobs:
   prepare-wasm-prebuilt-release:
     name: Resolver metadados da release pkg-web
     needs: [build-wasm, verify]
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -436,7 +431,7 @@ jobs:
         id: release-meta
         run: |
           set -euo pipefail
-          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             {
               echo "tag=${GITHUB_REF_NAME}"
               echo "name=Release ${GITHUB_REF_NAME}"
@@ -451,7 +446,7 @@ jobs:
   publish-wasm-prebuilt:
     name: publish prebuilt pkg-web (tarball + SHA256SUMS + SLSA)
     needs: [build-wasm, verify, prepare-wasm-prebuilt-release]
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     permissions:
       contents: write
       id-token: write
@@ -465,6 +460,8 @@ jobs:
 
   tauri-tests:
     name: Tauri Rust tests (arkhe-ui/src-tauri)
+    needs: changes
+    if: needs.changes.outputs.affected == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -498,3 +495,65 @@ jobs:
 
       - name: Executar testes Rust do casco Tauri
         run: cargo test --no-fail-fast
+
+  arkhe-ui-ci-gate:
+    name: arkhe-ui CI Gate
+    needs:
+      - changes
+      - toolchain
+      - build-wasm
+      - verify
+      - sign-and-attest-wasm
+      - publish-wasm-release
+      - chromatic
+      - prepare-wasm-prebuilt-release
+      - publish-wasm-prebuilt
+      - tauri-tests
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    env:
+      RES_CHANGES: ${{ needs.changes.result }}
+      RES_TOOLCHAIN: ${{ needs.toolchain.result }}
+      RES_BUILD_WASM: ${{ needs.build-wasm.result }}
+      RES_VERIFY: ${{ needs.verify.result }}
+      RES_SIGN: ${{ needs.sign-and-attest-wasm.result }}
+      RES_PUBLISH_WASM: ${{ needs.publish-wasm-release.result }}
+      RES_CHROMATIC: ${{ needs.chromatic.result }}
+      RES_PREPARE_PREBUILT: ${{ needs.prepare-wasm-prebuilt-release.result }}
+      RES_PUBLISH_PREBUILT: ${{ needs.publish-wasm-prebuilt.result }}
+      RES_TAURI: ${{ needs.tauri-tests.result }}
+    steps:
+      - name: Avaliar portão final do arkhe-ui CI
+        run: |
+          set -euo pipefail
+          failed=0
+
+          if [[ "$RES_CHANGES" != "success" ]]; then
+            echo "::error::Job obrigatório 'changes' não teve sucesso (result=${RES_CHANGES})."
+            failed=1
+          fi
+
+          for pair in \
+            "toolchain:${RES_TOOLCHAIN}" \
+            "build-wasm:${RES_BUILD_WASM}" \
+            "verify:${RES_VERIFY}" \
+            "sign-and-attest-wasm:${RES_SIGN}" \
+            "publish-wasm-release:${RES_PUBLISH_WASM}" \
+            "chromatic:${RES_CHROMATIC}" \
+            "prepare-wasm-prebuilt-release:${RES_PREPARE_PREBUILT}" \
+            "publish-wasm-prebuilt:${RES_PUBLISH_PREBUILT}" \
+            "tauri-tests:${RES_TAURI}"; do
+            name="${pair%%:*}"
+            result="${pair#*:}"
+            if [[ "$result" != "success" && "$result" != "skipped" ]]; then
+              echo "::error::Job '${name}' falhou ou foi cancelado (result=${result})."
+              failed=1
+            fi
+          done
+
+          if [[ "$failed" -ne 0 ]]; then
+            exit 1
+          fi

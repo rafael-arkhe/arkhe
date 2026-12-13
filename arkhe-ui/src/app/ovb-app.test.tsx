@@ -15,10 +15,12 @@ import { getDemoOvbBytes } from './ovb-demo-fixture';
 import { loadVerify, type VerifyApi } from './verify-adapter';
 import {
   classifyOvbFailure,
+  type OvbBundleInput,
   type OvbVerificationReport,
   parseOvbReport,
   parseReport,
   parseTrustRootValidation,
+  readOvbBundleBytes,
 } from './verify-protocol';
 
 const require = createRequire(import.meta.url);
@@ -45,10 +47,14 @@ async function createRealVerifyApi(): Promise<VerifyApi> {
       parseReport(verify_attestation(attestationJson, trustRootJson)),
     validateTrustRoot: async (trustRootJson: string) =>
       parseTrustRootValidation(validate_trust_root(trustRootJson)),
-    verifyOvbBundle: async (bundleBytes: Uint8Array, trustRootJson: string) =>
-      parseOvbReport(verify_ovb_bundle_with_trust_root(bundleBytes, trustRootJson)),
-    tamperOvbReceiptByte: async (bundleBytes: Uint8Array, receiptIndex: number) =>
-      tamper_ovb_receipt_byte(bundleBytes, receiptIndex),
+    verifyOvbBundle: async (bundleInput: OvbBundleInput, trustRootJson = '') => {
+      const bundleBytes = await readOvbBundleBytes(bundleInput);
+      return parseOvbReport(verify_ovb_bundle_with_trust_root(bundleBytes, trustRootJson));
+    },
+    tamperOvbReceiptByte: async (bundleInput: OvbBundleInput, receiptIndex: number) => {
+      const bundleBytes = await readOvbBundleBytes(bundleInput);
+      return tamper_ovb_receipt_byte(bundleBytes, receiptIndex);
+    },
     dispose: () => undefined,
   };
 }
@@ -64,14 +70,18 @@ vi.mock('./verify-adapter', async (importOriginal) => {
           parseReport(verify_attestation(attestationJson, trustRootJson)),
         validateTrustRoot: async (trustRootJson: string) =>
           parseTrustRootValidation(validate_trust_root(trustRootJson)),
-        verifyOvbBundle: async (bundleBytes: Uint8Array, trustRootJson: string) =>
-          overrideVerifyOvbBundle
+        verifyOvbBundle: async (bundleInput: OvbBundleInput, trustRootJson = '') => {
+          const bundleBytes = await readOvbBundleBytes(bundleInput);
+          return overrideVerifyOvbBundle
             ? overrideVerifyOvbBundle(bundleBytes, trustRootJson)
-            : parseOvbReport(verify_ovb_bundle_with_trust_root(bundleBytes, trustRootJson)),
-        tamperOvbReceiptByte: async (bundleBytes: Uint8Array, receiptIndex: number) =>
-          overrideTamperOvbReceiptByte
+            : parseOvbReport(verify_ovb_bundle_with_trust_root(bundleBytes, trustRootJson));
+        },
+        tamperOvbReceiptByte: async (bundleInput: OvbBundleInput, receiptIndex: number) => {
+          const bundleBytes = await readOvbBundleBytes(bundleInput);
+          return overrideTamperOvbReceiptByte
             ? overrideTamperOvbReceiptByte(bundleBytes, receiptIndex)
-            : tamper_ovb_receipt_byte(bundleBytes, receiptIndex),
+            : tamper_ovb_receipt_byte(bundleBytes, receiptIndex);
+        },
         dispose: () => undefined,
       };
     }),
@@ -127,6 +137,7 @@ async function uploadOvbFile(container: HTMLElement, file: File): Promise<void> 
 function makeSyntheticReport(receiptCount: number, ok = true): OvbVerificationReport {
   return {
     ok,
+    verdictKind: ok ? 'verified' : 'integrity_violation',
     passedPhases: ok ? 10 : 6,
     totalPhases: 10,
     passedChecks: ok ? 32 + receiptCount : 32 + Math.max(0, receiptCount - 1),
@@ -891,6 +902,7 @@ describe('classifyOvbFailure', () => {
     ];
     return {
       ok,
+      verdictKind: ok ? 'verified' : 'integrity_violation',
       passedPhases: ok ? 10 : 10 - failedKeys.length,
       totalPhases: 10,
       passedChecks: ok ? 44 : 10,

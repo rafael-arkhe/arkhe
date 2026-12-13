@@ -1,124 +1,31 @@
 # arkhe-rsi
 
-FI-050 — self-limited recursive self-improvement: a candidate change to the
-system can only become active through a pipeline that (1) validates and
-evaluates it against the real toolchain, (2) requires human quorum
-approval with single-vote veto, (3) verifies the resulting history against
-hard structural invariants before persisting it, and (4) can always be
-rolled back to the last stable checkpoint — automatically, if a verifier
-upstream of this crate detects an excessive score drop. No step is
-optional or bypassable from inside this crate: `Registry::append` is the
-only way to extend the history, and it always runs through `Verifier`
-first.
+FI-050 — autoaperfeiçoamento recursivo autolimitado: uma mudança candidata no sistema só pode se tornar ativa por meio de um pipeline que (1) a valida e avalia contra a toolchain real, (2) exige aprovação humana em quórum com veto por voto único, (3) verifica o histórico resultante contra invariantes estruturais rígidos antes de persisti-lo e (4) pode sempre sofrer rollback para o último checkpoint estável — automaticamente, caso um verificador a montante detecte queda excessiva de pontuação. Nenhuma etapa é opcional ou contornável por dentro deste crate: `Registry::append` é o único meio de estender o histórico e sempre passa por `Verifier` antes.
 
 ## Status
 
-39/39 tests pass (36 unit + 3 integration in `tests/composition.rs`).
-Verified: `../docs/verification/README.md` (run from `safe-core-monorepo/`).
+39/39 testes aprovados (36 unitários + 3 de integração em `tests/composition.rs`). Verificado em: `../docs/verification/README.md` (executado a partir de `safe-core-monorepo/`).
 
-## What's actually here
+## O que realmente existe aqui
 
-- **`validator.rs` / `evaluator.rs`** — `RustClippyValidator` (static:
-  `cargo check` + `cargo clippy`, both with `--message-format=json` for
-  structured diagnostics instead of scraping human-formatted text) and
-  `CargoTestEvaluator` (dynamic: real `cargo build` + `cargo test`, scored
-  1.0/0.5/0.0). Both copy `manifest_dir` into a disposable
-  `tempfile::TempDir` before writing the candidate's content and running
-  any command — `manifest_dir` (the real repository) is never touched,
-  confirmed by `evaluate_never_mutates_the_original_manifest_dir` /
-  `validate_never_mutates_the_original_manifest_dir` running a build that
-  deliberately fails to compile and checking the original file
-  afterward. **This runs untrusted candidate code with the same privileges
-  as the host process** — no sandboxing. See the "Sandboxing" section
-  below.
-- **`approval.rs`** — `ApprovalWorkflow`: a candidate is approved once
-  `quorum` distinct reviewers vote `Approve`; a single `Reject` vetoes it
-  immediately regardless of how many approvals exist. Deliberately
-  separate from `Verifier`: approval is a human policy decision, not a
-  structural invariant of the record itself.
-- **`verifier.rs`** — `Verifier::push` enforces, on every new
-  `IterationRecord`: the hash chain never breaks; a `RolledBack` record
-  always carries a `rollback_id`; the same candidate artifact is never
-  recorded twice; the final score never drops by more than
-  `max_score_drop` versus the previous iteration (a rollback record is
-  exempt from this — it exists specifically to remediate a score drop, so
-  the check that would block it would be self-defeating). On any error,
-  `push` leaves the verifier's state completely unchanged.
-- **`registry.rs`** — `Registry::append` is the single write path: it runs
-  the candidate record through `Verifier` first, and only persists via
-  `RegistryBackend` (`InMemoryRegistryBackend` or `SledRegistryBackend`,
-  `sled_backend.rs`, disk-backed) if that succeeds. `Registry::restore`
-  replays a backend's full history back through a fresh `Verifier`,
-  so a backend that already has bad data on disk is caught, not trusted.
-- **`checkpoint_store.rs`** — tracks every `Validated` record with an
-  applied artifact as a rollback target, in the order they occurred.
-- **`rollback.rs`** — `RollbackManager::rollback` is not a special
-  mechanism: it appends a new `IterationRecord` (status `RolledBack`,
-  `rollback_id` pointing at the reverted checkpoint) through the exact
-  same `Registry::append` path as any other iteration. It rolls back to
-  the last stable checkpoint *excluding* the current tip — if the current
-  tip is itself the problem (discovered after the fact), rolling back
-  "to the last stable checkpoint" without excluding it would be a no-op.
-  The rollback record's score is copied from the target checkpoint's own
-  record, not reset to `0.0` — it's returning to something already
-  known-good, not a new failure.
+- **`validator.rs` / `evaluator.rs`** — `RustClippyValidator` (estático: `cargo check` + `cargo clippy`, ambos com `--message-format=json` para diagnósticos estruturados em vez de raspar saída textual) e `CargoTestEvaluator` (dinâmico: `cargo build` + `cargo test` reais, pontuados em 1.0/0.5/0.0). Ambos copiam `manifest_dir` para um `tempfile::TempDir` descartável antes de gravar o conteúdo do candidato e executar qualquer comando — `manifest_dir` (o repositório real) nunca é alterado, confirmado por `evaluate_never_mutates_the_original_manifest_dir` / `validate_never_mutates_the_original_manifest_dir`, que executam um build deliberadamente quebrado e verificam o arquivo original depois. **Isso executa código candidato não confiável com os mesmos privilégios do processo host** — sem sandboxing. Veja a seção "Sandboxing" abaixo.
+- **`approval.rs`** — `ApprovalWorkflow`: um candidato é aprovado quando `quorum` revisores distintos votam `Approve`; um único `Reject` veta imediatamente, independentemente de quantas aprovações existam. Deliberadamente separado de `Verifier`: aprovação é uma decisão de política humana, não um invariante estrutural do registro.
+- **`verifier.rs`** — `Verifier::push` impõe, em cada novo `IterationRecord`: a cadeia de hashes nunca quebra; um registro `RolledBack` sempre carrega um `rollback_id`; o mesmo artefato candidato nunca é registrado duas vezes; a pontuação final nunca cai mais do que `max_score_drop` em relação à iteração anterior (um registro de rollback fica isento dessa regra, pois existe justamente para remediar uma queda de pontuação). Em caso de erro, `push` mantém o estado do verificador completamente inalterado.
+- **`registry.rs`** — `Registry::append` é o único caminho de escrita: passa o registro candidato pelo `Verifier` primeiro e só persiste via `RegistryBackend` (`InMemoryRegistryBackend` ou `SledRegistryBackend`, `sled_backend.rs`, em disco) se a verificação passar. `Registry::restore` reproduz todo o histórico do backend através de um novo `Verifier`, de modo que dados corrompidos em disco são detectados em vez de confiados.
+- **`checkpoint_store.rs`** — rastreia cada registro `Validated` com artefato aplicado como alvo de rollback, na ordem em que ocorreu.
+- **`rollback.rs`** — `RollbackManager::rollback` não é um mecanismo especial: acrescenta um novo `IterationRecord` (status `RolledBack`, `rollback_id` apontando para o checkpoint revertido) pelo mesmo caminho `Registry::append` de qualquer outra iteração. Ele reverte para o último checkpoint estável *excluindo* a ponta atual — se a ponta atual for o próprio problema descoberto depois, reverter sem excluí-la seria um no-op. A pontuação do registro de rollback é copiada do próprio checkpoint alvo, não zerada para `0.0`, pois representa o retorno a um estado já conhecido como bom.
 
 ## Sandboxing
 
-`CargoTestEvaluator` runs `cargo build`/`cargo test` on candidate code
-directly on the host, with the full privileges of the process running
-this crate — a malicious candidate's `build.rs` or `#[test]` body can do
-anything the host process can (filesystem, network, process spawning).
-Isolation here means "won't corrupt `manifest_dir`," not "can't do
-anything else."
+`CargoTestEvaluator` executa `cargo build`/`cargo test` em código candidato diretamente no host, com todos os privilégios do processo que executa este crate — o `build.rs` ou um `#[test]` malicioso pode fazer tudo que o processo host faz (sistema de arquivos, rede, criação de processos). Isolamento aqui significa "não corrompe `manifest_dir`", não "não pode fazer mais nada".
 
-`wasm_sandbox.rs` (new) closes part of that gap: `WasmSandboxEvaluator`
-compiles the candidate for `wasm32-wasip1` and runs its tests inside a
-`wasmtime` WASI sandbox with no preopened directories, no network, and no
-inherited environment — confirmed, not just configured, by
-`candidate_code_cannot_read_the_host_filesystem`, which asserts a
-candidate's own attempt to read a file in its sandboxed working directory
-actually fails.
+`wasm_sandbox.rs` (novo) fecha parte dessa lacuna: `WasmSandboxEvaluator` compila o candidato para `wasm32-wasip1` e executa seus testes dentro de um sandbox WASI do `wasmtime` sem diretórios pré-abertos, sem rede e sem ambiente herdado — confirmado (não apenas configurado) por `candidate_code_cannot_read_the_host_filesystem`, que comprova que a tentativa do candidato de ler um arquivo em seu diretório de trabalho realmente falha.
 
-**Real, reproduced platform bug, and the real fix — not a workaround.**
-wasmtime supports metering execution in "fuel" specifically so a runaway
-candidate (`loop {}` in a `#[test]`, which hangs `CargoTestEvaluator`
-forever — a realistic occurrence for an RSI candidate, not just an
-adversarial hypothetical) can be interrupted. An earlier version of this
-evaluator ran wasmtime directly in the calling process, and discovered
-(by actually running the fuel-exhaustion case, not just compiling it)
-that letting the fuel budget actually run out **crashes the entire host
-process** on this development machine (Windows, wasmtime 28.0.1) with
-`STATUS_STACK_BUFFER_OVERRUN` — inside wasmtime's own trap-unwind helper,
-before any Rust error handling ever runs. Confirmed to persist with a
-dedicated 64MiB-stack thread and in `--release`, ruling out "not enough
-stack" and "debug-build-only" as the cause.
+**Bug real e reproduzido de plataforma, com correção real — não contorno.** O wasmtime suporta medição de execução em "fuel" justamente para interromper um candidato em laço infinito (`loop {}` em um `#[test]`, que trava `CargoTestEvaluator` indefinidamente — algo realista para um candidato de RSI, não apenas uma hipótese adversarial). Uma versão anterior executava o wasmtime diretamente no processo chamador e descobriu (executando de fato o caso de exaustão de fuel) que esgotar o orçamento de fuel **derruba o processo host inteiro** nesta máquina de desenvolvimento (Windows, wasmtime 28.0.1) com `STATUS_STACK_BUFFER_OVERRUN` — dentro do auxiliar interno de unwind de trap do wasmtime, antes de qualquer tratamento de erro em Rust. Confirmado que persiste com thread dedicada de 64 MiB de pilha e em `--release`, descartando falta de pilha ou modo debug como causa.
 
-**The fix: the actual wasmtime call now runs in a dedicated child
-process** — a `[[bin]]` target of this crate,
-`arkhe-rsi-wasm-sandbox-runner` (`src/bin/wasm_sandbox_runner.rs`),
-spawned and wall-clock-bounded by `WasmSandboxEvaluator::with_timeout`
-(default 30s) via a shared `process_timeout::run_with_timeout` helper
-(extracted from what was previously duplicated cargo-subprocess-timeout
-logic in `validator.rs`). If wasmtime crashes the child, the *parent*
-observes an abnormal exit code and returns a normal `Err`, not a shared-
-process abort. `an_infinite_loop_cannot_crash_or_hang_the_caller` proves
-this directly: a genuinely non-terminating candidate still returns from
-`evaluate()` within the configured timeout, whether the child completed
-cleanly, was killed on timeout, or crashed. See `wasm_sandbox.rs`'s module
-doc comment for the full account, including a second real bug this
-redesign's own testing caught: inheriting the sandboxed candidate's
-stdout mixed it with the runner's own `exit_code=`/`fuel_consumed=`
-control-protocol lines on the same stream, corrupting the parse — fixed
-by not inheriting the sandboxed process's stdout/stderr at all (this
-evaluator scores by exit code, not printed text).
+**A correção: a chamada real ao wasmtime agora executa em um processo filho dedicado** — um alvo `[[bin]]` deste crate, `arkhe-rsi-wasm-sandbox-runner` (`src/bin/wasm_sandbox_runner.rs`), criado e limitado por tempo de relógio em `WasmSandboxEvaluator::with_timeout` (padrão 30 s) via auxiliar compartilhado `process_timeout::run_with_timeout` (extraído da lógica de timeout de subprocesso antes duplicada em `validator.rs`). Se o wasmtime derrubar o processo filho, o *pai* observa um código de saída anormal e retorna um `Err` comum em vez de abortar o processo compartilhado. `an_infinite_loop_cannot_crash_or_hang_the_caller` comprova isso diretamente: um candidato que não termina retorna de `evaluate()` dentro do timeout configurado, seja encerrando normalmente, sendo encerrado por timeout ou sofrendo crash. Veja o comentário de módulo em `wasm_sandbox.rs` para o relato completo, incluindo um segundo bug real capturado pelos testes desse redesenho: herdar o stdout do candidato misturava sua saída às linhas `exit_code=`/`fuel_consumed=` do protocolo de controle do runner — corrigido deixando de herdar stdout/stderr do processo em sandbox (este avaliador pontua por código de saída, não por texto impresso).
 
-## What's explicitly not here
+## O que explicitamente não está aqui
 
-- **No `Selector`.** Ranking candidates by criteria beyond "compiles /
-  tests pass" doesn't exist — `Evaluator` deliberately only answers
-  unambiguous yes/no questions.
-- **No automatic triggering of `RollbackManager::rollback`.** This crate
-  provides the mechanism; deciding *when* to call it (e.g., in response to
-  a `ScoreDropExceeded` from a live loop, not just from `Verifier::push`
-  rejecting a bad append) belongs to a caller.
+- **Sem `Selector`.** Ranquear candidatos por critérios além de "compila / testes passam" não existe — `Evaluator` deliberadamente responde apenas perguntas binárias inequívocas.
+- **Sem disparo automático de `RollbackManager::rollback`.** Este crate fornece o mecanismo; decidir *quando* invocá-lo (por exemplo, em resposta a um `ScoreDropExceeded` em um laço ativo, e não apenas quando `Verifier::push` rejeita um acréscimo inválido) cabe ao chamador.

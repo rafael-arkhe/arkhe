@@ -1,62 +1,44 @@
-import { LiveAnnouncerProvider, LocaleProvider, ThemeProvider } from '@arkhe/ui';
+import { LiveAnnouncerProvider, LocaleProvider } from '@arkhe/ui';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { cleanupAll, click, render } from '../../test/render';
-import type { TrustRootValidation, VerifyApi } from './verify-adapter';
+import type { TrustRootValidation, VerifyApi, VerifyRequestOptions } from './verify-adapter';
 
-const { mockValidateTrustRoot, mockVerifyAttestation, mockVerifyOvbBundle } = vi.hoisted(() => ({
-  mockValidateTrustRoot: vi.fn(),
-  mockVerifyAttestation: vi.fn(async () => ({
-    ok: true,
-    sha256: true,
-    signature: true,
-    inclusion: true,
-    quorum: true,
-    error: null,
-  })),
-  mockVerifyOvbBundle: vi.fn(async () => ({
-    ok: true,
-    verdictKind: 'verified' as const,
-    passedPhases: 10,
-    totalPhases: 10,
-    passedChecks: 45,
-    totalChecks: 45,
-    phases: [],
-    metadata: {
-      formatVersion: 2,
-      bundleId: 'a'.repeat(64),
-      algorithm: 'ML-DSA-65 / BLAKE3',
-      mmrRoot: 'b'.repeat(64),
-      computedMmrRoot: 'b'.repeat(64),
-      wasmDigest: null,
-      policyDigest: null,
-      receiptCount: 1,
-      archiveBytes: 256,
-    },
-    receipts: [],
-    error: null,
-  })),
+const mocks = vi.hoisted(() => ({
+  loadVerify: vi.fn<() => Promise<VerifyApi>>(),
+  validateTrustRoot:
+    vi.fn<
+      (trustRootJson: string, options?: VerifyRequestOptions) => Promise<TrustRootValidation>
+    >(),
 }));
 
-vi.mock('./verify-adapter', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./verify-adapter')>();
+vi.mock('./verify-adapter', () => ({
+  loadVerify: () => mocks.loadVerify(),
+}));
+
+vi.mock('./verification/OvbVerifierPanel', () => ({
+  OvbVerifierPanel: () => null,
+}));
+
+vi.mock('./gguf-adapter', async () => {
+  const actual = await vi.importActual<typeof import('./gguf-adapter')>('./gguf-adapter');
   return {
     ...actual,
-    loadVerify: vi.fn(
-      async (): Promise<VerifyApi> => ({
-        verifyAttestation: mockVerifyAttestation,
-        validateTrustRoot: mockValidateTrustRoot,
-        verifyOvbBundle: mockVerifyOvbBundle,
-        tamperOvbReceiptByte: async (bytes: Uint8Array) => bytes,
-        dispose: () => undefined,
-      }),
-    ),
+    nativeInspectionAvailable: () => false,
+    subscribeGgufFileDrop: () => () => {},
+  };
+});
+
+vi.mock('./updater-adapter', async () => {
+  const actual = await vi.importActual<typeof import('./updater-adapter')>('./updater-adapter');
+  return {
+    ...actual,
+    updaterRuntimeAvailable: () => false,
   };
 });
 
 import { DesktopApp } from './DesktopApp';
-import { VerifyWorkerError } from './verify-protocol';
 
 function setTextareaValue(el: HTMLTextAreaElement, value: string): void {
   const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
@@ -67,7 +49,13 @@ function setTextareaValue(el: HTMLTextAreaElement, value: string): void {
   });
 }
 
-describe('DesktopApp trustRootJson debounced validation and AbortController cancellation', () => {
+function createAbortError(): Error {
+  const err = new Error('[ERR_WORKER_ABORTED] Verificação cancelada pelo usuário.');
+  err.name = 'AbortError';
+  return err;
+}
+
+describe('DesktopApp trustRootJson validation debounce and AbortSignal cancellation', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     window.localStorage.clear();
@@ -79,126 +67,142 @@ describe('DesktopApp trustRootJson debounced validation and AbortController canc
     window.localStorage.clear();
   });
 
-  it('debounces rapid trustRootJson edits by 250 ms, aborts superseded requests, and ignores AbortError / worker-aborted silently', async () => {
+  it('debounces rapid trustRootJson edits by 250ms, deduplicates TrustRootsView + TrustRootSelector, aborts superseded in-flight calls via AbortSignal, and ignores AbortError', async () => {
     vi.useFakeTimers();
 
     const signals: AbortSignal[] = [];
-    const deferreds: Array<{
+    const deferredResolvers: Array<{
       resolve: (value: TrustRootValidation) => void;
-      reject: (error: unknown) => void;
+      reject: (reason?: unknown) => void;
+      signal?: AbortSignal;
     }> = [];
 
-    mockValidateTrustRoot.mockImplementation(
-      (_json: string, options?: { signal?: AbortSignal }) => {
-        if (options?.signal) {
-          signals.push(options.signal);
+    mocks.validateTrustRoot.mockImplementation((_json, options) => {
+      const signal = options?.signal;
+      if (signal) signals.push(signal);
+      return new Promise<TrustRootValidation>((resolve, reject) => {
+        if (signal?.aborted) {
+          reject(createAbortError());
+          return;
         }
-        return new Promise<TrustRootValidation>((resolve, reject) => {
-          deferreds.push({ resolve, reject });
-        });
-      },
-    );
+        const entry = { resolve, reject, signal };
+        deferredResolvers.push(entry);
+        signal?.addEventListener(
+          'abort',
+          () => {
+            reject(createAbortError());
+          },
+          { once: true },
+        );
+      });
+    });
+
+    const api: VerifyApi = {
+      verifyAttestation: vi.fn(),
+      verifyOvbBundle: vi.fn(),
+      tamperOvbReceiptByte: vi.fn(),
+      validateTrustRoot: mocks.validateTrustRoot,
+      dispose: vi.fn(),
+    };
+    mocks.loadVerify.mockResolvedValue(api);
 
     const { container } = render(
-      <LocaleProvider>
-        <ThemeProvider>
-          <LiveAnnouncerProvider>
-            <DesktopApp />
-          </LiveAnnouncerProvider>
-        </ThemeProvider>
+      <LocaleProvider defaultLocale="en">
+        <LiveAnnouncerProvider>
+          <DesktopApp />
+        </LiveAnnouncerProvider>
       </LocaleProvider>,
     );
 
-    // Flush loadVerify promise so wasm transitions to ready
+    // Flush loadVerify promise so wasm becomes ready
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();
     });
 
-    // Switch to Trust Roots workflow tab
-    const trustRootsTab = container.querySelector<HTMLButtonElement>(
+    // Navigate to Trust Roots tab (renders both TrustRootSelector and TrustRootsView)
+    const trustRootsTab = container.querySelector<HTMLElement>(
       '[data-testid="nav-tab-trust-roots"]',
     );
     expect(trustRootsTab).not.toBeNull();
     click(trustRootsTab as HTMLElement);
 
-    // Advance past the initial 250 ms debounce for the default trust root
-    act(() => {
-      vi.advanceTimersByTime(250);
-    });
-    const initialCalls = mockValidateTrustRoot.mock.calls.length;
-    expect(initialCalls).toBeGreaterThanOrEqual(1);
-    expect(signals.length).toBe(initialCalls);
+    // Initial validation should not fire before 250ms
+    expect(mocks.validateTrustRoot).toHaveBeenCalledTimes(0);
 
-    // Resolve initial validation calls
+    // Advance 250ms -> single deduplicated call dispatches for both TrustRootSelector & TrustRootsView
     await act(async () => {
-      for (const deferred of deferreds) {
-        deferred.resolve({
-          ok: true,
-          keyCount: 1,
-          fingerprints: ['aaaa…aaaa'],
-          error: null,
-        });
-      }
+      vi.advanceTimersByTime(250);
+      await Promise.resolve();
+    });
+    expect(mocks.validateTrustRoot).toHaveBeenCalledTimes(1);
+    expect(signals).toHaveLength(1);
+    expect(signals[0]?.aborted).toBe(false);
+
+    // Resolve initial validation
+    await act(async () => {
+      deferredResolvers[0]?.resolve({
+        ok: true,
+        keyCount: 1,
+        fingerprints: ['aaaa…aaaa'],
+        error: null,
+      });
       await Promise.resolve();
     });
 
-    const trustRootTextarea = container.querySelector<HTMLTextAreaElement>(
-      '#trust-root-manager-json',
+    // Locate trust-root manager textarea in TrustRootsView
+    const textarea = container.querySelector<HTMLTextAreaElement>(
+      '[data-testid="trust-root-manager-json"]',
     );
-    expect(trustRootTextarea).not.toBeNull();
+    expect(textarea).not.toBeNull();
 
-    // Perform 12 rapid keystrokes spaced 25 ms apart (< 250 ms debounce window)
-    const burstCount = 12;
-    for (let i = 1; i <= burstCount; i++) {
-      setTextareaValue(trustRootTextarea as HTMLTextAreaElement, `["${'b'.repeat(i)}"]`);
-      act(() => {
-        vi.advanceTimersByTime(25);
+    // Type 10 rapid keystrokes within < 250ms intervals
+    for (let i = 1; i <= 10; i++) {
+      setTextareaValue(textarea as HTMLTextAreaElement, `["${'a'.repeat(i)}"]`);
+      await act(async () => {
+        vi.advanceTimersByTime(50);
       });
     }
 
-    // Still only the initial calls have happened — all 12 rapid edits were absorbed by debounce
-    expect(mockValidateTrustRoot).toHaveBeenCalledTimes(initialCalls);
+    // Still only the initial call because debounce kept resetting
+    expect(mocks.validateTrustRoot).toHaveBeenCalledTimes(1);
 
-    // Wait 250 ms -> exactly 1 debounced call fires for the final value
-    act(() => {
-      vi.advanceTimersByTime(250);
-    });
-    expect(mockValidateTrustRoot).toHaveBeenCalledTimes(initialCalls + 1);
-    expect(mockValidateTrustRoot).toHaveBeenLastCalledWith(`["${'b'.repeat(burstCount)}"]`, {
-      signal: expect.any(AbortSignal),
-    });
-    const editSignalIndex = signals.length - 1;
-    expect(signals[editSignalIndex].aborted).toBe(false);
-
-    // Edit again while the debounced call is still in-flight -> its AbortSignal must abort
-    const finalJson = `["${'c'.repeat(64)}"]`;
-    setTextareaValue(trustRootTextarea as HTMLTextAreaElement, finalJson);
-    expect(signals[editSignalIndex].aborted).toBe(true);
-
-    // Rejecting the aborted call with VerifyWorkerError('worker-aborted') is treated silently
+    // Pause 250ms -> single debounced call fires for the final value
     await act(async () => {
-      deferreds[editSignalIndex].reject(new VerifyWorkerError('worker-aborted', 'Cancelado'));
+      vi.advanceTimersByTime(250);
       await Promise.resolve();
     });
+    expect(mocks.validateTrustRoot).toHaveBeenCalledTimes(2);
+    expect(mocks.validateTrustRoot).toHaveBeenLastCalledWith(
+      `["${'a'.repeat(10)}"]`,
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    const inFlightSignal = signals[1];
+    expect(inFlightSignal?.aborted).toBe(false);
 
-    // Advance 250 ms for the final edit
-    act(() => {
-      vi.advanceTimersByTime(250);
+    // New edit arrives while call #2 is still in-flight -> call #2 is aborted immediately
+    const finalValidJson = `["${'b'.repeat(64)}"]`;
+    setTextareaValue(textarea as HTMLTextAreaElement, finalValidJson);
+    expect(inFlightSignal?.aborted).toBe(true);
+
+    // Flush the AbortError rejection microtasks -> should NOT flash validation error
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
     });
-    expect(mockValidateTrustRoot).toHaveBeenCalledTimes(initialCalls + 2);
-    const finalSignalIndex = signals.length - 1;
-    expect(signals[finalSignalIndex].aborted).toBe(false);
+    expect(container.querySelector('#trust-root-manager-json-error')).toBeNull();
 
-    // Unmounting while the final call is in-flight aborts its signal cleanly
+    // Advance 250ms -> call #3 dispatches
+    await act(async () => {
+      vi.advanceTimersByTime(250);
+      await Promise.resolve();
+    });
+    expect(mocks.validateTrustRoot).toHaveBeenCalledTimes(3);
+    const thirdSignal = signals[2];
+    expect(thirdSignal?.aborted).toBe(false);
+
+    // Unmounting while call #3 is in-flight aborts it immediately
     cleanupAll();
-    expect(signals[finalSignalIndex].aborted).toBe(true);
-
-    const abortError = new Error('Aborted');
-    abortError.name = 'AbortError';
-    await act(async () => {
-      deferreds[finalSignalIndex].reject(abortError);
-      await Promise.resolve();
-    });
+    expect(thirdSignal?.aborted).toBe(true);
   });
 });

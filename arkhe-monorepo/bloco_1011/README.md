@@ -38,7 +38,7 @@
 | 2 | `import Mathlib`, `ℝ`, provas tautológicas `by rfl` | Núcleo **core** sem Mathlib, sem `sorry`; teoremas com trabalho real (indução/cases/omega/simp) sobre a semântica do crate |
 | 3 | «bloco 7» / «bloco 1046» / nomes errados | Próximo bloco real: **1011** (handover 1010); pacote do crates.io é **`cutile`** (não `cutile-rs`) |
 | 4 | Mock `tensors: HashMap` + `self.tensors.lock()` sem `Mutex` | `MockGpuBackend` com `Mutex<HashMap<…>>` real (mutabilidade interior correta) |
-| 5 | API lazy `backend.tensor([…]).partition(…).sync()` | API **não existe** no cutile real — registada a documentada: `#[cutile::module]` + `kernel::add(…).first().unpartition().to_host_vec().sync_on(&stream)` |
+| 5 | API lazy `backend.tensor([…]).partition(…).sync()` | API **não existe** no cutile real — registrada a documentada: `#[cutile::module]` + `kernel::add(…).first().unpartition().to_host_vec().sync_on(&stream)` |
 | 6 | «PRONTO PARA DEPLOY» sem kernel | Veredito sempre do kernel real via FFI (`LeanKernel`→`KernelVerdict::is_sound`), fechado por teste de integração |
 
 ---
@@ -50,7 +50,7 @@
 - Modelo: `LaunchStatus` (satisfied/violated) × `LaunchOutcome` (ok/failed) ×
   `Nat` — espelho 1:1 do `audit.rs` do crate.
 - **7 teoremas** elaborados no kernel, exit 0:
-  - `I536A` — **isolamento do contrato**: trilha bem-formada ⟹ todo registo
+  - `I536A` — **isolamento do contrato**: trilha bem-formada ⟹ todo registro
     satisfez (indução sobre a lista).
   - `I536B/C/D` — **banda de geometria**: autorizada ⟹ `threads ≤ 1024`,
     `grid ≤ 2³¹−1`, e estritamente positiva nas duas dimensões.

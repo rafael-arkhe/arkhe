@@ -1,16 +1,17 @@
-import { Textarea, useLocale } from '@arkhe/ui';
+import { DiagnosticText, Textarea, useLocale } from '@arkhe/ui';
 import { useEffect, useState } from 'react';
 
 import { useTrustRoots } from './TrustRootProvider';
+import { TrustRootSelector } from './TrustRootSelector';
 import {
   getCachedTrustRootValidation,
-  isAbortLikeError,
-  setCachedTrustRootValidation,
-  TrustRootSelector,
-} from './TrustRootSelector';
+  isAbortError,
+  TRUST_ROOT_VALIDATION_DEBOUNCE_MS,
+  validateTrustRootManaged,
+} from './trust-root-validation-cache';
 import type { TrustRootValidation, VerifyApi } from './verify-adapter';
 
-const VALIDATION_DEBOUNCE_MS = 250;
+const DIAG_SLOT_MARKER = '__ARKHE_DIAG_SLOT__';
 
 export interface TrustRootsViewProps {
   verifyApi: VerifyApi | null;
@@ -47,37 +48,44 @@ export function TrustRootsView({ verifyApi }: TrustRootsViewProps) {
     }
 
     let cancelled = false;
-    let controller: AbortController | null = null;
+    let activeController: AbortController | null = null;
     const timerId = setTimeout(() => {
-      controller = new AbortController();
-      void verifyApi
-        .validateTrustRoot(draftJson, { signal: controller.signal })
-        .then((result) => {
-          setCachedTrustRootValidation(verifyApi, draftJson, result);
-          if (!cancelled && !controller?.signal.aborted) {
+      if (cancelled) return;
+      const controller = new AbortController();
+      activeController = controller;
+      void validateTrustRootManaged(verifyApi, draftJson, { signal: controller.signal }).then(
+        (result) => {
+          if (!cancelled && !controller.signal.aborted) {
             setValidation(result);
           }
-        })
-        .catch((error: unknown) => {
-          if (!cancelled && !controller?.signal.aborted && !isAbortLikeError(error)) {
-            setValidation(null);
+        },
+        (error: unknown) => {
+          if (cancelled || controller.signal.aborted || isAbortError(error)) {
+            return;
           }
-        });
-    }, VALIDATION_DEBOUNCE_MS);
+          setValidation(null);
+        },
+      );
+    }, TRUST_ROOT_VALIDATION_DEBOUNCE_MS);
 
     return () => {
       cancelled = true;
       clearTimeout(timerId);
-      controller?.abort();
+      activeController?.abort();
     };
   }, [verifyApi, draftJson]);
 
-  const validationError =
-    validation && !validation.ok
-      ? validation.error === 'empty'
-        ? catalog.app.desktop.trustRootUi.emptyError
-        : catalog.app.desktop.trustRootUi.invalidError(validation.error ?? '')
+  const hasValidationError = Boolean(validation && !validation.ok);
+  const isEmptyValidationError = Boolean(
+    validation && !validation.ok && validation.error === 'empty',
+  );
+  const rawValidationError =
+    validation && !validation.ok && validation.error && validation.error !== 'empty'
+      ? validation.error
       : null;
+  const [invalidPrefix, invalidSuffix] = catalog.app.desktop.trustRootUi
+    .invalidError(DIAG_SLOT_MARKER)
+    .split(DIAG_SLOT_MARKER);
 
   return (
     <div className="ovb-stack" data-testid="trust-roots-view">
@@ -106,14 +114,24 @@ export function TrustRootsView({ verifyApi }: TrustRootsViewProps) {
               updateProfileJson(activeProfile.id, nextValue);
             }
           }}
-          aria-invalid={validationError !== null ? true : undefined}
-          aria-describedby={validationError !== null ? errorId : undefined}
+          aria-invalid={hasValidationError ? true : undefined}
+          aria-describedby={hasValidationError ? errorId : undefined}
           placeholder={catalog.app.attestationForm.trustRootPlaceholder}
         />
 
-        {validationError !== null && (
+        {hasValidationError && (
           <p id={errorId} className="app-form__error" role="alert">
-            {validationError}
+            {isEmptyValidationError ? (
+              catalog.app.desktop.trustRootUi.emptyError
+            ) : rawValidationError ? (
+              <DiagnosticText
+                message={rawValidationError}
+                prefix={invalidPrefix}
+                suffix={invalidSuffix}
+              />
+            ) : (
+              catalog.app.desktop.trustRootUi.invalidError(null)
+            )}
           </p>
         )}
       </section>

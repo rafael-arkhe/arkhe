@@ -80,7 +80,11 @@ describe('App — fluxo unificado Modelo GGUF + Atestação e cópia de digest',
     mocks.updaterAvailable = true;
 
     mocks.loadVerify.mockResolvedValue({
-      verifyAttestation: (a, t) => mocks.verifyAttestation(a, t),
+      verifyAttestation: async (a, t) => mocks.verifyAttestation(a, t),
+      validateTrustRoot: vi.fn(),
+      verifyOvbBundle: vi.fn(),
+      tamperOvbReceiptByte: vi.fn(),
+      dispose: vi.fn(),
     });
 
     writeTextMock.mockReset();
@@ -95,8 +99,6 @@ describe('App — fluxo unificado Modelo GGUF + Atestação e cópia de digest',
     mocks.verifyGgufAttestation.mockResolvedValueOnce({
       kind: 'verified',
       report: {
-        path: '/modelos/arkhe-q4.gguf',
-        bytes: 211456,
         ok: true,
         header: {
           ok: true,
@@ -195,8 +197,6 @@ describe('App — fluxo unificado Modelo GGUF + Atestação e cópia de digest',
       .mockResolvedValueOnce({
         kind: 'verified',
         report: {
-          path: '/modelos/adulterado.gguf',
-          bytes: 28,
           ok: false,
           header: {
             ok: true,
@@ -282,7 +282,7 @@ describe('App — fluxo unificado Modelo GGUF + Atestação e cópia de digest',
     mocks.inspectGgufModel.mockResolvedValueOnce({
       kind: 'inspected',
       inspection: {
-        path: '/modelos/grande.gguf',
+        path: '/modelos/arkhe-q4.gguf',
         bytes: 99999999,
         digest_hex: MODEL_DIGEST,
         header: {

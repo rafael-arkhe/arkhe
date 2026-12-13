@@ -14,10 +14,9 @@ import {
   tamper_ovb_receipt_byte,
   validate_trust_root,
   verify_attestation,
-  verify_ovb_bundle,
   verify_ovb_bundle_with_locale,
   verify_ovb_bundle_with_trust_root,
-} from '../../../safe-core-monorepo/crates/arkhe-verify-wasm/pkg-web/arkhe_verify_wasm.js';
+} from '@arkhe/verify-wasm';
 import {
   type AttestationReport,
   DEFAULT_EPHEMERAL_TIMEOUT_MS,
@@ -51,6 +50,8 @@ export {
   classifyOvbFailure,
   DEFAULT_EPHEMERAL_TIMEOUT_MS,
   DEFAULT_VERIFY_TIMEOUT_MS,
+  extractTransferableBuffers,
+  type OvbBundleInput,
   type OvbCheckReport,
   type OvbFailureKind,
   type OvbMetadata,
@@ -62,6 +63,7 @@ export {
   parseOvbReport,
   parseReport,
   parseTrustRootValidation,
+  readOvbBundleBytes,
   type TrustRootValidation,
   VerifyWorkerError,
   type VerifyWorkerErrorCode,
@@ -90,6 +92,7 @@ export {
   type VerifyWorkerLifecycleEvent,
   type VerifyWorkerLifecycleListener,
   type WorkerFactory,
+  type WorkerLike,
   type WorkerSupervisorOptions,
 };
 
@@ -144,11 +147,7 @@ function syncApi(): SyncVerifyApi {
       if (trimmedLocale.length > 0 && typeof verify_ovb_bundle_with_locale === 'function') {
         return parseOvbReport(verify_ovb_bundle_with_locale(bundleBytes, trimmed, trimmedLocale));
       }
-      return parseOvbReport(
-        trimmed.length > 0
-          ? verify_ovb_bundle_with_trust_root(bundleBytes, trimmed)
-          : verify_ovb_bundle(bundleBytes),
-      );
+      return parseOvbReport(verify_ovb_bundle_with_trust_root(bundleBytes, trimmed));
     },
     tamperOvbReceiptByte: (bundleBytes, receiptIndex) =>
       tamper_ovb_receipt_byte(bundleBytes, receiptIndex),
@@ -414,7 +413,8 @@ export function createEphemeralVerifyApi(options: EphemeralVerifyApiOptions = {}
                 const message = makeMessage(requestId);
                 const transfer =
                   callOptions?.transfer === true &&
-                  (message.type === 'verify-ovb' || message.type === 'tamper-ovb')
+                  (message.type === 'verify-ovb' || message.type === 'tamper-ovb') &&
+                  message.bundleBytes instanceof Uint8Array
                     ? extractTransferableBuffers(message.bundleBytes)
                     : [];
                 if (transfer.length > 0) {
@@ -509,9 +509,12 @@ export function createEphemeralVerifyApi(options: EphemeralVerifyApiOptions = {}
         (id) => ({ type: 'verify', id, attestationJson, trustRootJson }),
         callOptions,
       ),
-    verifyOvbBundle: (bundleBytes, trustRootJson, callOptions) => {
-      const locale = typeof callOptions === 'string' ? callOptions : callOptions?.locale;
-      const requestOptions = typeof callOptions === 'string' ? undefined : callOptions;
+    verifyOvbBundle: (bundleBytes, trustRootJson, callOptionsOrLocale) => {
+      const normalizedOptions: VerifyCallOptions | undefined =
+        typeof callOptionsOrLocale === 'string'
+          ? { locale: callOptionsOrLocale }
+          : callOptionsOrLocale;
+      const locale = normalizedOptions?.locale?.trim();
       return runInEphemeralWorker<OvbVerificationReport>(
         'ovb-result',
         (data) => (data.type === 'ovb-result' ? data.report : undefined),
@@ -520,9 +523,9 @@ export function createEphemeralVerifyApi(options: EphemeralVerifyApiOptions = {}
           id,
           bundleBytes,
           ...(trustRootJson !== undefined ? { trustRootJson } : {}),
-          ...(locale !== undefined ? { locale } : {}),
+          ...(locale ? { locale } : {}),
         }),
-        requestOptions,
+        normalizedOptions,
       );
     },
     tamperOvbReceiptByte: (bundleBytes, receiptIndex, callOptions) =>

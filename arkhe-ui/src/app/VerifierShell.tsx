@@ -1,7 +1,10 @@
 import { Button, Tab, TabList, Tabs, ThemeToggle, TopNav, useLocale } from '@arkhe/ui';
-import type { ReactNode } from 'react';
-
-import { TechnicalDetails, type WasmState } from './verification/shared-ui';
+import { KeyRound } from 'lucide-react';
+import type { ReactNode, RefObject } from 'react';
+import { DOCS_URLS } from './docs-links';
+import { useOptionalTrustRoots } from './TrustRootProvider';
+import styles from './VerifierShell.module.css';
+import { TechnicalDetails, TroubleshootingLink, type WasmState } from './verification/shared-ui';
 
 export interface VerifierShellTab<T extends string = string> {
   id: T;
@@ -20,6 +23,12 @@ export interface VerifierShellProps<T extends string = string> {
   header?: ReactNode;
   wasm?: WasmState;
   onRetryWasm?: () => void;
+  /** Whether the global TrustRootDrawer is currently open. */
+  trustRootDrawerOpen?: boolean;
+  /** Callback invoked when the user clicks the top-bar trust root pill. */
+  onOpenTrustRoots?: () => void;
+  /** Optional ref forwarded to the top-bar trust root pill for focus restoration. */
+  trustRootTriggerRef?: RefObject<HTMLButtonElement | null>;
   children: ReactNode;
   className?: string;
   dataTestId?: string;
@@ -29,7 +38,7 @@ export interface VerifierShellProps<T extends string = string> {
  * Shared top-level application shell used by both Web (`App.tsx`) and Desktop (`DesktopApp.tsx`).
  *
  * Guarantees a single `#ovb-main` skip link via `TopNav`, deterministic WAI-ARIA `Tabs`
- * navigation in the top bar, consistent theme/locale controls, and a single `<main id="ovb-main">`.
+ * navigation in the top bar, consistent theme/locale/trust-root controls, and a single `<main id="ovb-main">`.
  */
 export function VerifierShell<T extends string = string>({
   tabs,
@@ -41,11 +50,16 @@ export function VerifierShell<T extends string = string>({
   header,
   wasm,
   onRetryWasm,
+  trustRootDrawerOpen = false,
+  onOpenTrustRoots,
+  trustRootTriggerRef,
   children,
   className,
   dataTestId,
 }: VerifierShellProps<T>) {
   const { catalog } = useLocale();
+  const trustRootContext = useOptionalTrustRoots();
+  const activeProfileName = trustRootContext?.activeProfile.name ?? null;
 
   return (
     <div className={className ? `ovb-app ${className}` : 'ovb-app'} data-testid={dataTestId}>
@@ -53,26 +67,52 @@ export function VerifierShell<T extends string = string>({
         <TopNav
           skipToMainHref="#ovb-main"
           skipToMainLabel={skipToMainLabel ?? catalog.app.ovb.skipToMain}
+          docsHref={DOCS_URLS.index}
+          docsLabel={catalog.shell.topNav.docsLinkLabel}
           showModeToggle={false}
           showSearch={false}
           statusSlot={null}
           showLocaleSelector
           navigation={
-            <TabList className="ovb-tabs" aria-label={navAriaLabel}>
+            <TabList className={styles.tabList} aria-label={navAriaLabel}>
               {tabs.map((tab) => (
                 <Tab
                   key={tab.id}
                   value={tab.id}
                   disabled={tab.disabled}
                   data-testid={tab.testId ?? `nav-tab-${tab.id}`}
-                  className={`ovb-tabs__item ${activeTab === tab.id ? 'ovb-tabs__item--active' : ''}`}
+                  className={
+                    activeTab === tab.id ? `${styles.tab} ${styles.tabActive}` : styles.tab
+                  }
                 >
                   {tab.label}
                 </Tab>
               ))}
             </TabList>
           }
-          actions={<ThemeToggle />}
+          actions={
+            <>
+              {activeProfileName !== null && onOpenTrustRoots && (
+                <button
+                  ref={trustRootTriggerRef}
+                  type="button"
+                  className="ovb-pill ovb-pill--brand ovb-topbar-trigger"
+                  data-testid="trust-root-topbar-trigger"
+                  title={catalog.trustRoots.topbar.pillLabel(activeProfileName)}
+                  aria-label={catalog.trustRoots.topbar.pillAriaLabel(activeProfileName)}
+                  aria-haspopup="dialog"
+                  aria-expanded={trustRootDrawerOpen}
+                  onClick={onOpenTrustRoots}
+                >
+                  <KeyRound size={14} strokeWidth={1.75} aria-hidden="true" />
+                  <span className="ovb-topbar-trigger__label">
+                    {catalog.trustRoots.topbar.pillLabel(activeProfileName)}
+                  </span>
+                </button>
+              )}
+              <ThemeToggle />
+            </>
+          }
         />
 
         <main id="ovb-main" tabIndex={-1} className="ovb-main">
@@ -90,10 +130,15 @@ export function VerifierShell<T extends string = string>({
               </div>
               <p className="ovb-text-muted">{wasm.error.summary}</p>
               <p className="ovb-text-muted">{wasm.error.hint}</p>
-              <TechnicalDetails
-                detail={wasm.error.rawDetail}
-                ariaLabel={catalog.app.wasmFailedCard.detailsAriaLabel}
-              />
+              <div className="ovb-error-meta">
+                {wasm.error.docsUrl && (
+                  <TroubleshootingLink href={wasm.error.docsUrl} testId="wasm-error-docs-link" />
+                )}
+                <TechnicalDetails
+                  detail={wasm.error.rawDetail}
+                  ariaLabel={catalog.app.wasmFailedCard.detailsAriaLabel}
+                />
+              </div>
             </section>
           )}
 

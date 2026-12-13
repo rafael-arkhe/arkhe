@@ -1,6 +1,8 @@
 import {
   Badge,
   Button,
+  DiagnosticText,
+  DigestField,
   FileDropzone,
   LiveAnnouncerContext,
   ScrollableRegion,
@@ -16,9 +18,7 @@ import {
 import {
   AlertCircle,
   AlertTriangle,
-  Check,
   CheckCircle2,
-  Copy,
   Cpu,
   FileSearch,
   HardDrive,
@@ -32,7 +32,6 @@ import {
 } from 'lucide-react';
 import {
   type FormEvent,
-  type KeyboardEvent,
   useCallback,
   useContext,
   useEffect,
@@ -54,20 +53,8 @@ import {
 } from './gguf-adapter';
 import { parseIntakeFiles } from './intake-parser';
 
-async function copyTextToClipboard(text: string): Promise<boolean> {
-  if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
-    return false;
-  }
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 const STREAMING_THRESHOLD_BYTES = 256 * 1024 * 1024;
-const COPY_FEEDBACK_MS = 1600;
+const DIAG_SLOT_MARKER = '__ARKHE_DIAG_SLOT__';
 
 export interface GgufSessionModel {
   id: string;
@@ -89,7 +76,6 @@ export interface GgufWorkbenchViewProps {
 }
 
 type DetailTab = 'overview' | 'metadata' | 'attestation';
-const DETAIL_TABS: readonly DetailTab[] = ['overview', 'metadata', 'attestation'];
 
 function fileNameFromPath(filePath: string): string {
   const normalized = filePath.replace(/\\/g, '/');
@@ -160,12 +146,10 @@ export function GgufWorkbenchView({
   const [inspectError, setInspectError] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const [metadataQuery, setMetadataQuery] = useState('');
-  const [copiedDigest, setCopiedDigest] = useState(false);
   const [verifyingAttestation, setVerifyingAttestation] = useState(false);
   const [intakeErrors, setIntakeErrors] = useState<string[]>([]);
 
   const mountedRef = useRef(true);
-  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const searchInputId = useId();
   const attestationInputId = useId();
   const trustRootInputId = useId();
@@ -174,9 +158,6 @@ export function GgufWorkbenchView({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      if (copyTimerRef.current !== null) {
-        clearTimeout(copyTimerRef.current);
-      }
     };
   }, []);
 
@@ -189,7 +170,6 @@ export function GgufWorkbenchView({
   const handleSelectModel = useCallback(
     (id: string) => {
       setMetadataQuery('');
-      setCopiedDigest(false);
       setIntakeErrors([]);
       onSelectModel(id);
     },
@@ -255,18 +235,10 @@ export function GgufWorkbenchView({
     });
   }, [nativeAvailable, handleInspectPath]);
 
-  const onCopyDigest = useCallback(() => {
-    if (!selectedModel) return;
-    const text = `sha256:${selectedModel.inspection.digest_hex}`;
-    void copyTextToClipboard(text).then((ok) => {
-      if (!mountedRef.current || !ok) return;
-      setCopiedDigest(true);
-      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
-      copyTimerRef.current = setTimeout(() => {
-        if (mountedRef.current) setCopiedDigest(false);
-      }, COPY_FEEDBACK_MS);
-    });
-  }, [selectedModel]);
+  const [metadataErrorPrefix, metadataErrorSuffix] = useMemo(
+    () => wb.metadataErrorNotice(DIAG_SLOT_MARKER).split(DIAG_SLOT_MARKER),
+    [wb],
+  );
 
   const metadataEntries = selectedModel?.inspection.metadata_entries ?? [];
   const filteredMetadata = useMemo(() => {
@@ -541,24 +513,19 @@ export function GgufWorkbenchView({
                 </div>
               </div>
 
-              <div className="gguf-digest-bar">
-                <code className="gguf-digest-bar__value" data-testid="gguf-active-digest">
-                  sha256:{selectedModel.inspection.digest_hex}
-                </code>
-                <button
-                  type="button"
-                  className="ovb-btn ovb-btn--compact ovb-btn--secondary"
-                  data-testid="btn-copy-gguf-digest"
-                  onClick={onCopyDigest}
-                >
-                  {copiedDigest ? (
-                    <Check size={14} strokeWidth={2} aria-hidden="true" />
-                  ) : (
-                    <Copy size={14} strokeWidth={1.75} aria-hidden="true" />
-                  )}
-                  <span>{copiedDigest ? wb.copiedDigestButton : wb.copyDigestButton}</span>
-                </button>
-              </div>
+              <DigestField
+                key={selectedModel.id}
+                value={selectedModel.inspection.digest_hex}
+                label={catalog.app.inspectionCard.facts.digest}
+                layout="bar"
+                prefix="sha256"
+                revealable={false}
+                copyButtonLabel={wb.copyDigestButton}
+                copiedButtonLabel={wb.copiedDigestButton}
+                announcement={catalog.app.ggufForm.copyDigestAnnouncement}
+                valueTestId="gguf-active-digest"
+                copyButtonTestId="btn-copy-gguf-digest"
+              />
             </header>
 
             {/* Detail Tabs */}
@@ -601,7 +568,7 @@ export function GgufWorkbenchView({
                       <div className="ovb-error-banner__body">
                         <p className="ovb-error-banner__summary">{wb.overviewHeaderErrorTitle}</p>
                         <p className="ovb-error-banner__hint">
-                          {selectedModel.inspection.header.error}
+                          <DiagnosticText message={selectedModel.inspection.header.error} />
                         </p>
                       </div>
                     </div>
@@ -700,7 +667,13 @@ export function GgufWorkbenchView({
                       data-testid="gguf-kv-error-notice"
                     >
                       <AlertCircle size={16} strokeWidth={1.75} aria-hidden="true" />
-                      <span>{wb.metadataErrorNotice(selectedModel.inspection.metadata_error)}</span>
+                      <span>
+                        <DiagnosticText
+                          message={selectedModel.inspection.metadata_error}
+                          prefix={metadataErrorPrefix}
+                          suffix={metadataErrorSuffix}
+                        />
+                      </span>
                     </div>
                   )}
 
@@ -837,7 +810,9 @@ export function GgufWorkbenchView({
                       data-testid="gguf-attestation-error"
                     >
                       <AlertCircle size={18} strokeWidth={1.75} aria-hidden="true" />
-                      <span>{selectedModel.attestationError}</span>
+                      <span>
+                        <DiagnosticText message={selectedModel.attestationError} />
+                      </span>
                     </div>
                   )}
 
@@ -919,7 +894,9 @@ export function GgufWorkbenchView({
                       </ol>
 
                       {selectedModel.attestationReport.error && (
-                        <p className="ovb-phase__error">{selectedModel.attestationReport.error}</p>
+                        <p className="ovb-phase__error">
+                          <DiagnosticText message={selectedModel.attestationReport.error} />
+                        </p>
                       )}
                     </div>
                   )}

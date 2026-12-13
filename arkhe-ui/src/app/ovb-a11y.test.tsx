@@ -6,8 +6,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { click, render } from '../../test/render';
 import { EN } from '../i18n/en';
 import { PT_BR } from '../i18n/pt-BR';
+import { PT_PT } from '../i18n/pt-PT';
 import { DEFAULT_LOCALE, LOCALE_STORAGE_KEY } from '../i18n/types';
-import type { AttestationReport, OvbVerificationReport, VerifyApi } from './verify-adapter';
+import type {
+  AttestationReport,
+  OvbBundleInput,
+  OvbVerificationReport,
+  VerifyApi,
+} from './verify-adapter';
 
 const loadVerifyMock = vi.fn<() => Promise<VerifyApi>>();
 
@@ -16,13 +22,15 @@ vi.mock('./verify-adapter', () => ({
 }));
 
 import { App } from './App';
+import { OvbAuditConsole } from './OvbAuditConsole';
 import { resolveOvbPhaseLabel } from './ovb-phase-label';
 import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
-import type { OvbPhaseReport } from './verify-protocol';
+import { type OvbPhaseReport, readOvbBundleBytes } from './verify-protocol';
 
 function createOvbReport(ok: boolean): OvbVerificationReport {
   return {
     ok,
+    verdictKind: ok ? 'verified' : 'integrity_violation',
     passedPhases: ok ? 10 : 6,
     totalPhases: 10,
     passedChecks: ok ? 44 : 40,
@@ -105,7 +113,7 @@ describe('App accessibility — announcer, headings, dropzone errors, and docume
 
   it('anuncia verificação OVB, simulação de adulteração e verificação legada via LiveAnnouncerProvider sem mover foco', async () => {
     const verifyOvbBundle = vi
-      .fn<(bytes: Uint8Array) => Promise<OvbVerificationReport>>()
+      .fn<(bundle: OvbBundleInput) => Promise<OvbVerificationReport>>()
       .mockResolvedValueOnce(createOvbReport(true))
       .mockResolvedValueOnce(createOvbReport(false));
     const tamperOvbReceiptByte = vi.fn(async () => new Uint8Array([1, 2, 3, 4]));
@@ -411,6 +419,7 @@ function createAllTenPhasesReport(includeUnmapped = false): OvbVerificationRepor
   }
   return {
     ok: true,
+    verdictKind: 'verified',
     passedPhases: phases.length,
     totalPhases: phases.length,
     passedChecks: 21,
@@ -476,7 +485,7 @@ describe('OVB phase label resolver and LangText fallback', () => {
               kind: 'ready',
               api: {
                 verifyOvbBundle: async () => report,
-                tamperOvbReceiptByte: async (bytes) => bytes,
+                tamperOvbReceiptByte: async (bundle) => readOvbBundleBytes(bundle),
                 verifyAttestation: async () => createLegacyReport(true),
                 validateTrustRoot: async () => VALID_TRUST_ROOT_RESULT,
                 dispose: vi.fn(),
@@ -507,7 +516,7 @@ describe('OVB phase label resolver and LangText fallback', () => {
               kind: 'ready',
               api: {
                 verifyOvbBundle: async () => report,
-                tamperOvbReceiptByte: async (bytes) => bytes,
+                tamperOvbReceiptByte: async (bundle) => readOvbBundleBytes(bundle),
                 verifyAttestation: async () => createLegacyReport(true),
                 validateTrustRoot: async () => VALID_TRUST_ROOT_RESULT,
                 dispose: vi.fn(),
@@ -562,6 +571,151 @@ describe('OVB phase label resolver and LangText fallback', () => {
           'button-name',
           'heading-order',
         ],
+      },
+    });
+    expect(axeResults.violations).toEqual([]);
+  });
+});
+
+describe('OvbAuditConsole accessibility primitives (SC 4.1.2, 2.5.3, 2.1.1, 4.1.3)', () => {
+  it.each([
+    ['en', EN],
+    ['pt-BR', PT_BR],
+    ['pt-PT', PT_PT],
+  ] as const)(
+    'omits aria-label override on .ovb-phase__toggle in %s so accessible name includes label, check count, and status',
+    (locale, catalog) => {
+      const report = createOvbReport(false);
+      const { container } = render(
+        <LocaleProvider defaultLocale={locale}>
+          <LiveAnnouncerProvider>
+            <OvbAuditConsole
+              bundleName="demo.ovb"
+              report={report}
+              verifying={false}
+              disabled={false}
+              tamperedReceiptIndex={3}
+              catalog={catalog}
+              onSimulateTamper={vi.fn()}
+              onRestoreOriginal={vi.fn()}
+            />
+          </LiveAnnouncerProvider>
+        </LocaleProvider>,
+      );
+
+      const toggle = container.querySelector<HTMLButtonElement>(
+        '[data-testid="ovb-phase-toggle-1"]',
+      );
+      expect(toggle).not.toBeNull();
+      expect(toggle?.getAttribute('aria-label')).toBeNull();
+      expect(toggle?.textContent).toContain(catalog.app.ovb.phases.final_verdict);
+      expect(toggle?.textContent).toContain('0/1');
+      expect(toggle?.textContent).toContain(catalog.app.ovb.phaseRejected);
+    },
+  );
+
+  it('provides keyboard-operable reveal (aria-pressed) and copy controls with live announcement for actual and expected receipt digests', async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+
+    const actualHex = 'a'.repeat(64);
+    const expectedHex = 'b'.repeat(64);
+    const report: OvbVerificationReport = {
+      ...createOvbReport(false),
+      receipts: [
+        {
+          index: 3,
+          path: 'receipts/04.cbor',
+          receiptId: 'receipt-04',
+          blake3Hex: actualHex,
+          expectedBlake3Hex: expectedHex,
+          ok: false,
+          error: 'hash mismatch',
+        },
+      ],
+    };
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="pt-BR">
+        <LiveAnnouncerProvider>
+          <OvbAuditConsole
+            bundleName="demo.ovb"
+            report={report}
+            verifying={false}
+            disabled={false}
+            tamperedReceiptIndex={3}
+            catalog={PT_BR}
+            onSimulateTamper={vi.fn()}
+            onRestoreOriginal={vi.fn()}
+          />
+        </LiveAnnouncerProvider>
+      </LocaleProvider>,
+    );
+
+    const receiptsTab = container.querySelector<HTMLButtonElement>('[data-testid="tab-receipts"]');
+    expect(receiptsTab).not.toBeNull();
+    if (receiptsTab) click(receiptsTab);
+
+    const actualCell = container.querySelector('[data-testid="ovb-receipt-actual-3"]');
+    const expectedCell = container.querySelector('[data-testid="ovb-receipt-expected-3"]');
+    expect(actualCell?.textContent).not.toContain(actualHex);
+    expect(expectedCell?.textContent).not.toContain(expectedHex);
+
+    const revealActualBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-reveal-receipt-actual-3"]',
+    );
+    const copyActualBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-copy-receipt-actual-3"]',
+    );
+    const revealExpectedBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-reveal-receipt-expected-3"]',
+    );
+    const copyExpectedBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-copy-receipt-expected-3"]',
+    );
+
+    expect(revealActualBtn?.getAttribute('aria-pressed')).toBe('false');
+    expect(revealExpectedBtn?.getAttribute('aria-pressed')).toBe('false');
+    expect(copyActualBtn).not.toBeNull();
+    expect(copyExpectedBtn).not.toBeNull();
+
+    if (revealActualBtn) click(revealActualBtn);
+    expect(revealActualBtn?.getAttribute('aria-pressed')).toBe('true');
+    expect(actualCell?.textContent).toContain(actualHex);
+    expect(actualCell?.classList.contains('ovb-mono-code--expanded')).toBe(true);
+
+    if (revealExpectedBtn) click(revealExpectedBtn);
+    expect(revealExpectedBtn?.getAttribute('aria-pressed')).toBe('true');
+    expect(expectedCell?.textContent).toContain(expectedHex);
+
+    const polite = container.querySelector('[data-slot="live-announcer-polite"]');
+    if (copyActualBtn) click(copyActualBtn);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(writeText).toHaveBeenCalledWith(actualHex);
+    expect(polite?.textContent).toContain(
+      PT_BR.app.ovb.copiedAnnouncement(`receipt-04 (${PT_BR.app.ovb.receiptActualLabel})`),
+    );
+
+    if (copyExpectedBtn) click(copyExpectedBtn);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(writeText).toHaveBeenCalledWith(expectedHex);
+    expect(polite?.textContent).toContain(
+      PT_BR.app.ovb.copiedAnnouncement(`receipt-04 (${PT_BR.app.ovb.receiptExpectedLabel})`),
+    );
+
+    const axeResults = await axe.run(container, {
+      runOnly: {
+        type: 'rule',
+        values: ['button-name', 'aria-valid-attr', 'aria-valid-attr-value', 'nested-interactive'],
       },
     });
     expect(axeResults.violations).toEqual([]);

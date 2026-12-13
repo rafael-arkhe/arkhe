@@ -145,6 +145,22 @@ pub enum TeeError {
         reason: String,
     },
 
+    /// The host provides no hardware TDX quote generation backend.
+    #[error("no TDX quote generation backend available: {tried}")]
+    QuoteGenerationUnsupported {
+        /// Description of the backends that were probed.
+        tried: String,
+    },
+
+    /// A TDX quote generation backend existed but failed to produce a quote.
+    #[error("TDX quote generation backend {backend} failed: {reason}")]
+    QuoteGenerationFailed {
+        /// Backend that was used.
+        backend: String,
+        /// Failure detail.
+        reason: String,
+    },
+
     /// A quote disagrees with a previously recorded provenance binding.
     #[error("provenance binding mismatch on `{field}`: bound={expected}, observed={actual}")]
     BindingMismatch {
