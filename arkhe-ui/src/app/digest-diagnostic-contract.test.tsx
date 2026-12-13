@@ -423,6 +423,9 @@ describe('Shared DigestField and DiagnosticText accessibility contracts', () => 
         </LocaleProvider>,
       );
 
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 275));
+      });
       await flushMicrotasks();
 
       // TrustRootsView validation error keeps localized prefix/suffix outside lang="en"
