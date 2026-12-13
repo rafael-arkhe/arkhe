@@ -127,15 +127,13 @@ enum Commands {
     #[command(hide = true)]
     InspectOvb {
         bundle: PathBuf,
+        /// Arquivo JSON ou lista de chaves públicas ML-DSA-65 confiáveis (trust root)
         #[arg(long = "trust-root")]
         trust_root: Option<PathBuf>,
         #[arg(long = "allow-untrusted-signer", conflicts_with = "trust_root")]
         allow_untrusted_signer: bool,
         #[arg(long)]
         json: bool,
-        /// Arquivo JSON ou lista de chaves públicas ML-DSA-65 confiáveis (trust root)
-        #[arg(long = "trust-root")]
-        trust_root: Option<PathBuf>,
     },
     /// Gera um par de chaves ML-DSA-65 (FIPS 204) usando o CSPRNG do sistema
     #[command(hide = true)]
@@ -199,18 +197,6 @@ enum Commands {
         /// Semente determinística para geração das chaves e recibos no modo demo
         #[arg(long, default_value_t = 2026)]
         seed: u64,
-    },
-    /// Empacota artefatos reais em um pacote .ovb v2 assinado com ML-DSA-65
-    #[command(hide = true)]
-    PackOvb {
-        #[arg(long = "artifact", required = true)]
-        artifacts: Vec<PathBuf>,
-        #[arg(long = "signing-key")]
-        signing_key: PathBuf,
-        #[arg(long)]
-        policy: Option<PathBuf>,
-        #[arg(short, long)]
-        output: PathBuf,
     },
     #[command(hide = true)]
     TamperOvb {
@@ -291,8 +277,6 @@ enum VerifyCommands {
         allow_untrusted_signer: bool,
         #[arg(long)]
         json: bool,
-        #[arg(long = "trust-root")]
-        trust_root: Option<PathBuf>,
     },
     ExportOvb {
         #[arg(short, long)]
@@ -665,9 +649,16 @@ fn run(command: Commands, locale: Locale) -> Result<ExitCode> {
         Commands::VerifyCustody(args) => run_verify_ovb_batch(&args, true, locale),
         Commands::InspectOvb {
             bundle,
-            json,
             trust_root,
-        } => run_inspect_ovb(&bundle, json, trust_root.as_deref(), locale),
+            allow_untrusted_signer,
+            json,
+        } => run_inspect_ovb(
+            &bundle,
+            trust_root.as_deref(),
+            allow_untrusted_signer,
+            json,
+            locale,
+        ),
         Commands::Keygen {
             output_key,
             output_pub,
@@ -948,9 +939,16 @@ fn run_verify(command: VerifyCommands, locale: Locale) -> Result<ExitCode> {
         VerifyCommands::Custody(args) => run_verify_ovb_batch(&args, true, locale),
         VerifyCommands::InspectOvb {
             bundle,
-            json,
             trust_root,
-        } => run_inspect_ovb(&bundle, json, trust_root.as_deref(), locale),
+            allow_untrusted_signer,
+            json,
+        } => run_inspect_ovb(
+            &bundle,
+            trust_root.as_deref(),
+            allow_untrusted_signer,
+            json,
+            locale,
+        ),
         VerifyCommands::ExportOvb {
             output,
             receipts,
@@ -994,6 +992,7 @@ fn run_verify(command: VerifyCommands, locale: Locale) -> Result<ExitCode> {
                     &[("path", &output.display().to_string())],
                 )
             })?;
+            let receipt_num = receipt.to_string();
             println!(
                 "{}",
                 t_fmt_for(
@@ -1750,7 +1749,21 @@ fn run_verify_ovb_batch(
     };
     let verbose = args.verbose || default_verbose;
 
-    let trust_root = load_optional_trust_root(args.trust_root.as_deref(), locale)?;
+    let trust_root = match (args.trust_root.as_deref(), args.allow_untrusted_signer) {
+        (Some(tr_path), _) => load_optional_trust_root(Some(tr_path), locale)?,
+        (None, true) => {
+            eprintln!(
+                "AVISO: verificação sem trust root (--allow-untrusted-signer): autenticidade do signatário NÃO verificada."
+            );
+            None
+        }
+        (None, false) => {
+            bail!(
+                "--trust-root <caminho> é obrigatório para verificar pacotes .ovb (forneça um trust root JSON com chaves públicas ML-DSA-65 autorizadas ou use --allow-untrusted-signer apenas para inspeção estrutural sem garantia de autenticidade)"
+            );
+        }
+    };
+    let untrusted_signer = trust_root.is_none();
 
     let (targets, is_batch) = collect_ovb_paths(&args.bundles, locale)?;
 
@@ -1954,15 +1967,30 @@ fn run_verify_ovb_batch(
 
 fn run_inspect_ovb(
     bundle: &Path,
-    json: bool,
     trust_root_path: Option<&Path>,
+    allow_untrusted_signer: bool,
+    json: bool,
     locale: Locale,
 ) -> Result<ExitCode> {
     let bundle_disp = bundle.display().to_string();
     let bytes = fs::read(bundle)
         .with_context(|| t_fmt_for(locale, "cli.err.read_bundle", &[("path", &bundle_disp)]))?;
-    let trust_root = load_optional_trust_root(trust_root_path, locale)?;
-    let report = verify_ovb_bundle_with_trust_root(&bytes, trust_root.as_ref());
+    let parsed_trust_root = match trust_root_path {
+        Some(tr_path) => load_optional_trust_root(Some(tr_path), locale)?,
+        None => {
+            if allow_untrusted_signer {
+                eprintln!(
+                    "AVISO: inspeção sem trust root (--allow-untrusted-signer): autenticidade do signatário NÃO verificada."
+                );
+            } else {
+                eprintln!(
+                    "AVISO: inspeção estrutural sem --trust-root: autenticidade do signatário NÃO verificada."
+                );
+            }
+            None
+        }
+    };
+    let report = verify_ovb_bundle_with_trust_root(&bytes, parsed_trust_root.as_ref());
     if json {
         println!("{}", serde_json::to_string_pretty(&report.metadata)?);
     } else {
@@ -2038,7 +2066,7 @@ fn run_inspect_ovb(
             )
         );
     }
-    let exit_ok = if trust_root.is_some() {
+    let exit_ok = if parsed_trust_root.is_some() {
         report.ok
     } else {
         report.metadata.format_version.is_some()
@@ -2108,6 +2136,11 @@ fn print_ovb_report(
         }
     }
     println!();
+    if untrusted_signer {
+        println!(
+            "AVISO: signatário NÃO autenticado (--allow-untrusted-signer); resultado cobre apenas integridade estrutural."
+        );
+    }
     println!(
         "{}",
         t_fmt_for(
