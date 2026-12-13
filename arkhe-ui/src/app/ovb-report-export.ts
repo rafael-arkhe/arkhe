@@ -61,6 +61,36 @@ export interface CliOvbVerificationReport {
 }
 
 /**
+ * Entrada individual de `BatchReportJson`, espelhando `BatchItemJson` em
+ * `safe-core-monorepo/crates/arkhe-cli/src/main.rs:L1688-L1696`.
+ */
+export interface CliBatchItemJson {
+  path: string;
+  ok: boolean;
+  report?: CliOvbVerificationReport;
+  error?: string;
+}
+
+/**
+ * Relatório JSON em lote compatível com `arkhe-cli verify-ovb --format json`,
+ * espelhando `BatchReportJson` em `safe-core-monorepo/crates/arkhe-cli/src/main.rs:L1698-L1705`.
+ */
+export interface CliBatchReportJson {
+  ok: boolean;
+  total: number;
+  passed: number;
+  failed: number;
+  results: CliBatchItemJson[];
+}
+
+export interface BatchExportItemInput {
+  /** Relative folder path (or filename) of the `.ovb` bundle. */
+  path: string;
+  report: OvbVerificationReport | null;
+  error: string | null;
+}
+
+/**
  * Converte `OvbVerificationReport` para o esquema snake_case determinístico
  * emitido por `serde_json::to_string_pretty(&report)` no `arkhe-cli`.
  */
@@ -138,6 +168,82 @@ export function downloadOvbReportJson(
 ): { filename: string; json: string } {
   const json = serializeOvbReportToCliJson(report);
   const filename = buildOvbReportFilename(bundleName);
+  const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  try {
+    link.click();
+  } finally {
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  }
+  return { filename, json };
+}
+
+/**
+ * Converte uma lista de resultados em lote para `BatchReportJson` compatível com
+ * `arkhe-cli verify-ovb --format json`, preservando caminhos relativos em `path`.
+ */
+export function toCliBatchReport(items: readonly BatchExportItemInput[]): CliBatchReportJson {
+  const results: CliBatchItemJson[] = items.map((item) => {
+    const entry: CliBatchItemJson = {
+      path: item.path,
+      ok: item.report?.ok === true,
+    };
+    if (item.report !== null) {
+      entry.report = toCliOvbReport(item.report);
+    }
+    if (item.error !== null) {
+      entry.error = item.error;
+    }
+    return entry;
+  });
+
+  const total = results.length;
+  const passed = results.filter((entry) => entry.ok).length;
+  const failed = total - passed;
+
+  return {
+    ok: failed === 0 && total > 0,
+    total,
+    passed,
+    failed,
+    results,
+  };
+}
+
+/**
+ * Serializa o relatório em lote para JSON formatado (indentação de 2 espaços)
+ * compatível com `arkhe-cli verify-ovb --format json`.
+ */
+export function serializeBatchReportToCliJson(items: readonly BatchExportItemInput[]): string {
+  return JSON.stringify(toCliBatchReport(items), null, 2);
+}
+
+/**
+ * Constrói um nome de ficheiro determinístico para o relatório em lote exportado.
+ */
+export function buildBatchReportFilename(rootName?: string | null): string {
+  const trimmed = rootName?.trim() ?? '';
+  const base = trimmed.length > 0 ? trimmed.replace(/[^a-zA-Z0-9._-]+/g, '-') : 'arkhe-batch';
+  const stripped = base.replace(/\.json$/i, '').replace(/^-+|-+$/g, '') || 'arkhe-batch';
+  return `${stripped}-batch-report.json`;
+}
+
+/**
+ * Descarrega localmente o relatório em lote como ficheiro `.json` sem chamadas
+ * de rede.
+ */
+export function downloadBatchReportJson(
+  items: readonly BatchExportItemInput[],
+  rootName?: string | null,
+): { filename: string; json: string } {
+  const json = serializeBatchReportToCliJson(items);
+  const filename = buildBatchReportFilename(rootName);
   const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');

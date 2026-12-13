@@ -628,6 +628,56 @@ export const EN: MessageCatalog = {
       rawJsonDescription:
         'Canonical snake_case verification report matching the local CLI JSON output.',
       noReportPlaceholder: 'Waiting for local verification report…',
+      batch: {
+        dropZonePrompt: 'Drop a release folder or .ovb files',
+        selectFilesButton: 'Select files',
+        selectFolderButton: 'Select folder',
+        workersLabel: 'Workers:',
+        workersAriaLabel: 'Worker concurrency',
+        failFastLabel: 'Fail-fast',
+        failFastAriaLabel: 'Stop queued verifications on first failure',
+        cancelButton: 'Cancel',
+        exportBatchJsonButton: 'Export JSON',
+        progressSummary: (completed: number, total: number) => `${completed} of ${total} verified`,
+        workersActive: (active: number) =>
+          active === 1 ? '1 worker active' : `${active} workers active`,
+        haltedOnFailure: 'Halted on failure',
+        cancelledNotice: 'Cancelled',
+        queueTitle: 'Batch Queue',
+        inspectorTitle: 'Bundle Inspector',
+        filterAriaLabel: 'Filter batch queue by status',
+        filterAll: (count: number) => `All (${count})`,
+        filterPassed: (count: number) => `Passed (${count})`,
+        filterFailed: (count: number) => `Failed (${count})`,
+        filterSkipped: (count: number) => `Skipped (${count})`,
+        queueEmptyFilter: 'No bundles match this filter.',
+        statusQueued: 'Queued',
+        statusVerifying: 'Verifying…',
+        statusPassed: (passedPhases: number, totalPhases: number) =>
+          `Verified · ${passedPhases}/${totalPhases}`,
+        statusFailedPhase: (phaseNumber: number) => `Failed · Phase ${phaseNumber}`,
+        statusFailed: 'Failed',
+        statusError: 'I/O Error',
+        statusSkippedFailFast: 'Skipped (fail-fast)',
+        statusSkippedCancelled: 'Skipped (cancelled)',
+        noOvbFoundInDrop: 'No .ovb bundles were found in the selected folder or files.',
+        directoryUnsupportedNotice:
+          'Folder selection is not supported in this browser; use Select files or drag multiple .ovb files directly.',
+        truncatedDepthNotice: (maxDepth: number) =>
+          `Subdirectories deeper than ${maxDepth} levels were skipped to keep the browser responsive.`,
+        truncatedCountNotice: (maxFiles: number) =>
+          `Batch capped at ${maxFiles} .ovb bundles per run.`,
+        ignoredFilesNotice: (count: number) =>
+          count === 1 ? '1 non-.ovb file ignored.' : `${count} non-.ovb files ignored.`,
+        skippedInspectorTitle: 'Verification skipped',
+        skippedFailFastDescription:
+          'This bundle was not started because Fail-fast halted the batch after an earlier failure.',
+        skippedCancelledDescription:
+          'This bundle was not started because the batch run was cancelled.',
+        queuedInspectorDescription: 'Waiting for an available local worker…',
+        batchCompleteAnnouncement: (passed: number, failed: number, skipped: number) =>
+          `Batch verification complete: ${passed} passed, ${failed} failed, ${skipped} skipped.`,
+      },
     },
     ggufWorkbench: {
       sidebarTitle: 'Session models',

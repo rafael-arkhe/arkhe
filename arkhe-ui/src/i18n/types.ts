@@ -589,6 +589,51 @@ export interface MessageCatalog {
       readonly rawJsonTitle: string;
       readonly rawJsonDescription: string;
       readonly noReportPlaceholder: string;
+      readonly batch: {
+        readonly dropZonePrompt: string;
+        readonly selectFilesButton: string;
+        readonly selectFolderButton: string;
+        readonly workersLabel: string;
+        readonly workersAriaLabel: string;
+        readonly failFastLabel: string;
+        readonly failFastAriaLabel: string;
+        readonly cancelButton: string;
+        readonly exportBatchJsonButton: string;
+        readonly progressSummary: (completed: number, total: number) => string;
+        readonly workersActive: (active: number) => string;
+        readonly haltedOnFailure: string;
+        readonly cancelledNotice: string;
+        readonly queueTitle: string;
+        readonly inspectorTitle: string;
+        readonly filterAriaLabel: string;
+        readonly filterAll: (count: number) => string;
+        readonly filterPassed: (count: number) => string;
+        readonly filterFailed: (count: number) => string;
+        readonly filterSkipped: (count: number) => string;
+        readonly queueEmptyFilter: string;
+        readonly statusQueued: string;
+        readonly statusVerifying: string;
+        readonly statusPassed: (passedPhases: number, totalPhases: number) => string;
+        readonly statusFailedPhase: (phaseNumber: number) => string;
+        readonly statusFailed: string;
+        readonly statusError: string;
+        readonly statusSkippedFailFast: string;
+        readonly statusSkippedCancelled: string;
+        readonly noOvbFoundInDrop: string;
+        readonly directoryUnsupportedNotice: string;
+        readonly truncatedDepthNotice: (maxDepth: number) => string;
+        readonly truncatedCountNotice: (maxFiles: number) => string;
+        readonly ignoredFilesNotice: (count: number) => string;
+        readonly skippedInspectorTitle: string;
+        readonly skippedFailFastDescription: string;
+        readonly skippedCancelledDescription: string;
+        readonly queuedInspectorDescription: string;
+        readonly batchCompleteAnnouncement: (
+          passed: number,
+          failed: number,
+          skipped: number,
+        ) => string;
+      };
     };
     readonly ggufWorkbench: {
       readonly sidebarTitle: string;

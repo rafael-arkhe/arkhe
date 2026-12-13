@@ -634,6 +634,58 @@ export const PT_BR: MessageCatalog = {
       rawJsonDescription:
         'Relatório canônico em snake_case equivalente à saída JSON da linha de comando local.',
       noReportPlaceholder: 'Aguardando relatório de verificação local…',
+      batch: {
+        dropZonePrompt: 'Arraste uma pasta de release ou arquivos .ovb',
+        selectFilesButton: 'Selecionar arquivos',
+        selectFolderButton: 'Selecionar pasta',
+        workersLabel: 'Workers:',
+        workersAriaLabel: 'Quantidade de workers paralelos',
+        failFastLabel: 'Fail-fast',
+        failFastAriaLabel: 'Interromper fila na primeira falha',
+        cancelButton: 'Cancelar',
+        exportBatchJsonButton: 'Exportar JSON',
+        progressSummary: (completed: number, total: number) =>
+          `${completed} de ${total} verificados`,
+        workersActive: (active: number) =>
+          active === 1 ? '1 worker ativo' : `${active} workers ativos`,
+        haltedOnFailure: 'Interrompido por falha',
+        cancelledNotice: 'Cancelado',
+        queueTitle: 'Fila em Lote',
+        inspectorTitle: 'Inspetor de Pacote',
+        filterAriaLabel: 'Filtrar fila em lote por estado',
+        filterAll: (count: number) => `Todos (${count})`,
+        filterPassed: (count: number) => `Aprovados (${count})`,
+        filterFailed: (count: number) => `Com falha (${count})`,
+        filterSkipped: (count: number) => `Ignorados (${count})`,
+        queueEmptyFilter: 'Nenhum pacote corresponde a este filtro.',
+        statusQueued: 'Na fila',
+        statusVerifying: 'Verificando…',
+        statusPassed: (passedPhases: number, totalPhases: number) =>
+          `Verificado · ${passedPhases}/${totalPhases}`,
+        statusFailedPhase: (phaseNumber: number) => `Falhou · Fase ${phaseNumber}`,
+        statusFailed: 'Falhou',
+        statusError: 'Erro de leitura',
+        statusSkippedFailFast: 'Ignorado (fail-fast)',
+        statusSkippedCancelled: 'Ignorado (cancelado)',
+        noOvbFoundInDrop:
+          'Nenhum pacote .ovb foi encontrado na pasta ou nos arquivos selecionados.',
+        directoryUnsupportedNotice:
+          'Seleção de pastas não é suportada neste navegador; use Selecionar arquivos ou arraste múltiplos arquivos .ovb.',
+        truncatedDepthNotice: (maxDepth: number) =>
+          `Subdiretórios além de ${maxDepth} níveis foram ignorados para manter a interface responsiva.`,
+        truncatedCountNotice: (maxFiles: number) =>
+          `Lote limitado a ${maxFiles} pacotes .ovb por execução.`,
+        ignoredFilesNotice: (count: number) =>
+          count === 1 ? '1 arquivo não-.ovb ignorado.' : `${count} arquivos não-.ovb ignorados.`,
+        skippedInspectorTitle: 'Verificação ignorada',
+        skippedFailFastDescription:
+          'Este pacote não foi iniciado porque o modo Fail-fast interrompeu o lote após uma falha anterior.',
+        skippedCancelledDescription:
+          'Este pacote não foi iniciado porque a execução em lote foi cancelada.',
+        queuedInspectorDescription: 'Aguardando um worker local disponível…',
+        batchCompleteAnnouncement: (passed: number, failed: number, skipped: number) =>
+          `Verificação em lote concluída: ${passed} aprovados, ${failed} com falha, ${skipped} ignorados.`,
+      },
     },
     ggufWorkbench: {
       sidebarTitle: 'Modelos da sessão',
