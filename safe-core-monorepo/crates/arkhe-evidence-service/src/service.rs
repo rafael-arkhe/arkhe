@@ -356,12 +356,15 @@ impl PersistenceWorker {
         self.mmr = speculative_mmr;
         self.latest_checkpoint = Some(anchored_checkpoint.clone());
 
-        {
+        let next_mmr_snapshot = self.mmr.clone();
+        let old_mmr_snapshot = {
             let mut guard = self.read_state.blocking_write();
             guard.records.extend(built_records.iter().cloned());
-            guard.mmr = self.mmr.clone();
+            let prev_mmr = std::mem::replace(&mut guard.mmr, next_mmr_snapshot);
             guard.latest_checkpoint = Some(anchored_checkpoint.clone());
-        }
+            prev_mmr
+        };
+        drop(old_mmr_snapshot);
 
         // 6. Entrega recibos individuais verificáveis a todos os chamadores do lote.
         for (((record, leaf_digest), inclusion_proof), reply_tx) in built_records
@@ -699,8 +702,11 @@ impl TeeEvidentialService {
                 first_size,
                 second_size,
             } => {
-                let guard = self.read_state.read().await;
-                match guard.mmr.consistency_proof(first_size, second_size) {
+                let mmr_snapshot = {
+                    let guard = self.read_state.read().await;
+                    guard.mmr.clone()
+                };
+                match mmr_snapshot.consistency_proof(first_size, second_size) {
                     Ok(proof) => DaemonResponse::ConsistencyProof(proof),
                     Err(e) => DaemonResponse::Err(format!(
                         "prova de consistência indisponível para ({first_size}, {second_size}): {e}"
@@ -1018,5 +1024,123 @@ mod tests {
             })
             .await;
         assert!(matches!(after, DaemonResponse::Err(_)));
+    }
+
+    #[tokio::test]
+    async fn witness_quorum_failure_preserves_mmr_and_read_state_and_recovers_cleanly() {
+        let tmp = TempDir::new().expect("tempdir");
+        let wal_path = tmp.path().join("quorum-abort.wal");
+        let att_root_key = SigningKey::from_bytes(&[0x66u8; 32]);
+        let signer = Arc::new(
+            SealedEnclaveSigner::generate(
+                TeePlatform::Simulated,
+                "sim-mrtd-quorum-abort",
+                &att_root_key,
+            )
+            .expect("signer"),
+        );
+        let w1 = Arc::new(InMemoryWitness::from_seed("w1", [21u8; 32]));
+        let w2 = Arc::new(InMemoryWitness::from_seed("w2", [22u8; 32]));
+        let trust = signer.pinned_trust(vec![w1.trusted_descriptor(), w2.trusted_descriptor()], 2);
+        let witnesses: Vec<Arc<dyn RemoteWitness>> = vec![w1.clone(), w2.clone()];
+        let quorum =
+            Arc::new(WitnessQuorumAnchor::new(witnesses, 2, trust).expect("quorum anchor"));
+        let service = Arc::new(
+            TeeEvidentialService::open(&wal_path, signer, quorum)
+                .await
+                .expect("open service"),
+        );
+
+        // 1. Confirma registros iniciais válidos.
+        let mut initial_root_hex = String::new();
+        for i in 0..4usize {
+            let resp = service
+                .handle_request(DaemonRequest::Append {
+                    payload: format!("committed-{i}").into_bytes(),
+                })
+                .await;
+            match resp {
+                DaemonResponse::Receipt(r) => initial_root_hex = r.mmr_root_hex,
+                other => panic!("esperava recibo inicial, obteve {other:?}"),
+            }
+        }
+        let pre_abort_mmr_root = {
+            let guard = service.read_state.read().await;
+            assert_eq!(guard.mmr.len(), 4);
+            guard.mmr.root()
+        };
+        assert_eq!(hex::encode(pre_abort_mmr_root), initial_root_hex);
+
+        // 2. Derruba as testemunhas para forçar falha de quórum após anexações especulativas no MMR.
+        w1.set_available(false);
+        w2.set_available(false);
+        let mut aborted_handles = Vec::new();
+        for i in 0..8usize {
+            let svc = Arc::clone(&service);
+            aborted_handles.push(tokio::spawn(async move {
+                svc.handle_request(DaemonRequest::Append {
+                    payload: format!("aborted-{i}").into_bytes(),
+                })
+                .await
+            }));
+        }
+        for h in aborted_handles {
+            let resp = h.await.expect("join aborted");
+            assert!(
+                matches!(resp, DaemonResponse::Err(_)),
+                "lote abortado por quórum deve falhar fechado"
+            );
+        }
+
+        // ReadState e MMR devem permanecer bit-a-bit idênticos ao estado anterior.
+        {
+            let guard = service.read_state.read().await;
+            assert_eq!(guard.records.len(), 4);
+            assert_eq!(guard.mmr.len(), 4);
+            assert_eq!(guard.mmr.root(), pre_abort_mmr_root);
+        }
+
+        // 3. Restaura o quórum e confirma que novas anexações estendem o MMR intacto.
+        w1.set_available(true);
+        w2.set_available(true);
+        let recovered = service
+            .handle_request(DaemonRequest::Append {
+                payload: b"after-recovery".to_vec(),
+            })
+            .await;
+        let recovered_receipt = match recovered {
+            DaemonResponse::Receipt(r) => r,
+            other => panic!("esperava recibo após recuperação, obteve {other:?}"),
+        };
+        assert_eq!(recovered_receipt.tree_size, 5);
+        assert_eq!(recovered_receipt.record.index, 4);
+
+        // Prova de consistência entre o estado pré-falha (4) e o recuperado (5) deve verificar.
+        let cp_resp = service
+            .handle_request(DaemonRequest::ConsistencyProof {
+                first_size: 4,
+                second_size: 5,
+            })
+            .await;
+        let cp = match cp_resp {
+            DaemonResponse::ConsistencyProof(p) => p,
+            other => panic!("esperava prova de consistência, obteve {other:?}"),
+        };
+        let post_recovery_root = {
+            let guard = service.read_state.read().await;
+            assert_eq!(guard.mmr.len(), 5);
+            guard.mmr.root()
+        };
+        assert_eq!(
+            hex::encode(post_recovery_root),
+            recovered_receipt.mmr_root_hex
+        );
+        assert!(arkhe_evidence_client::verify_mmr_consistency(
+            &pre_abort_mmr_root,
+            &post_recovery_root,
+            &cp,
+        ));
+
+        service.shutdown_pipeline().await;
     }
 }
