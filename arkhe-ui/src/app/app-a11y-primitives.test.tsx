@@ -192,7 +192,9 @@ describe('App accessibility — errors, live status regions, headings, and local
     );
     await flushMicrotasks();
 
-    const toggleLegacy = container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy-json"]');
+    const toggleLegacy = container.querySelector<HTMLElement>(
+      '[data-testid="nav-tab-legacy-json"]',
+    );
     expect(toggleLegacy).not.toBeNull();
     if (toggleLegacy) click(toggleLegacy);
 

@@ -217,11 +217,18 @@ export function mapOvbError(
   const lower = rawDetail.toLowerCase();
   const workerCode = getWorkerErrorCode(error);
 
+  const isAbortError = error instanceof Error && error.name === 'AbortError';
   if (
     workerCode === 'worker-aborted' ||
-    (error instanceof Error && error.name === 'AbortError') ||
+    isAbortError ||
+    lower.includes('[err_worker_aborted]') ||
     lower.includes('aborterror') ||
+    lower.includes('verificação cancelada') ||
     lower.includes('cancelada') ||
+    lower.includes('verification cancelled') ||
+    lower.includes('verification canceled') ||
+    lower.includes('cancelled by the user') ||
+    lower.includes('canceled by the user') ||
     lower.includes('cancelled') ||
     lower.includes('canceled') ||
     lower.includes('aborted')
@@ -236,61 +243,6 @@ export function mapOvbError(
 
   if (
     workerCode === 'worker-timeout' ||
-    lower.includes('timeout') ||
-    lower.includes('timed out') ||
-    lower.includes('tempo limite')
-  ) {
-    return {
-      category: 'ovb-timeout',
-      summary: catalog.errors.ovb.timeout.summary,
-      hint: catalog.errors.ovb.timeout.hint,
-      rawDetail,
-    };
-  }
-
-  if (
-    workerCode === 'worker-crash' ||
-    workerCode === 'worker-circuit-open' ||
-    workerCode === 'worker-disposed' ||
-    lower.includes('web worker') ||
-    lower.includes('worker') ||
-    lower.includes('sigsegv') ||
-    lower.includes('crashed') ||
-    lower.includes('messageerror') ||
-    lower.includes('desserializar') ||
-    lower.includes('disjuntor') ||
-    lower.includes('circuit') ||
-    lower.includes('falhas repetidas') ||
-    lower.includes('foi encerrado')
-  ) {
-    return {
-      category: 'ovb-worker-crashed',
-      summary: catalog.errors.ovb.workerCrashed.summary,
-      hint: catalog.errors.ovb.workerCrashed.hint,
-      rawDetail,
-    };
-  }
-
-  const isAbortError = error instanceof Error && error.name === 'AbortError';
-  if (
-    isAbortError ||
-    lower.includes('[err_worker_aborted]') ||
-    lower.includes('aborterror') ||
-    lower.includes('verificação cancelada') ||
-    lower.includes('verification cancelled') ||
-    lower.includes('verification canceled') ||
-    lower.includes('cancelled by the user') ||
-    lower.includes('canceled by the user')
-  ) {
-    return {
-      category: 'ovb-cancelled',
-      summary: catalog.errors.ovb.cancelled.summary,
-      hint: catalog.errors.ovb.cancelled.hint,
-      rawDetail,
-    };
-  }
-
-  if (
     lower.includes('[err_worker_timeout]') ||
     lower.includes('timed out') ||
     lower.includes('timeout') ||
@@ -307,14 +259,24 @@ export function mapOvbError(
   }
 
   if (
+    workerCode === 'worker-crash' ||
+    workerCode === 'worker-circuit-open' ||
+    workerCode === 'worker-disposed' ||
     lower.includes('[err_worker_crash]') ||
     lower.includes('web worker') ||
     lower.includes('worker') ||
+    lower.includes('sigsegv') ||
+    lower.includes('crashed') ||
     lower.includes('wasm') ||
     lower.includes('webassembly') ||
     lower.includes('unreachable') ||
     lower.includes('out of memory') ||
-    lower.includes('messageerror')
+    lower.includes('messageerror') ||
+    lower.includes('desserializar') ||
+    lower.includes('disjuntor') ||
+    lower.includes('circuit') ||
+    lower.includes('falhas repetidas') ||
+    lower.includes('foi encerrado')
   ) {
     return {
       category: 'ovb-worker-crash',
