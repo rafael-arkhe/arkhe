@@ -103,6 +103,35 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
     verifyState.loadVerify.mockReset();
     verifyState.loadVerify.mockResolvedValue({
       verifyAttestation: (a, t) => verifyState.verifyAttestation(a, t),
+      verifyOvbBundle: vi.fn(async () => ({
+        ok: true,
+        verdictKind: 'verified' as const,
+        passedPhases: 0,
+        totalPhases: 0,
+        passedChecks: 0,
+        totalChecks: 0,
+        phases: [],
+        receipts: [],
+        metadata: {
+          formatVersion: 2,
+          bundleId: '',
+          algorithm: '',
+          mmrRoot: '',
+          computedMmrRoot: '',
+          wasmDigest: null,
+          policyDigest: null,
+          receiptCount: 0,
+          archiveBytes: 0,
+        },
+        error: null,
+      })),
+      tamperOvbReceiptByte: vi.fn(async (bytes: Uint8Array) => bytes),
+      validateTrustRoot: vi.fn(async () => ({
+        ok: true,
+        keyCount: 1,
+        fingerprints: [],
+        error: null,
+      })),
       dispose: vi.fn(),
     });
 
@@ -453,6 +482,35 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
     await act(async () => {
       resolveWasm({
         verifyAttestation: (a: string, t: string) => verifyState.verifyAttestation(a, t),
+        verifyOvbBundle: vi.fn(async () => ({
+          ok: true,
+          verdictKind: 'verified' as const,
+          passedPhases: 0,
+          totalPhases: 0,
+          passedChecks: 0,
+          totalChecks: 0,
+          phases: [],
+          receipts: [],
+          metadata: {
+            formatVersion: 2,
+            bundleId: '',
+            algorithm: '',
+            mmrRoot: '',
+            computedMmrRoot: '',
+            wasmDigest: null,
+            policyDigest: null,
+            receiptCount: 0,
+            archiveBytes: 0,
+          },
+          error: null,
+        })),
+        tamperOvbReceiptByte: vi.fn(async (bytes: Uint8Array) => bytes),
+        validateTrustRoot: vi.fn(async () => ({
+          ok: true,
+          keyCount: 1,
+          fingerprints: [],
+          error: null,
+        })),
         dispose: vi.fn(),
       } as unknown as VerifyApi);
       await Promise.resolve();

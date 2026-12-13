@@ -454,13 +454,14 @@ export function OvbVerifierPanel({
           <div className="ovb-card__header ovb-card__header--bordered ovb-results-header">
             <div className="ovb-results-header__title-group">
               <h2 className="ovb-card__title">{catalog.app.ovb.resultsTitle}</h2>
-              <div
-                role={hasExternalAnnouncer ? undefined : 'status'}
-                aria-live={hasExternalAnnouncer ? undefined : 'polite'}
-                aria-atomic={hasExternalAnnouncer ? undefined : 'true'}
-              >
+              <div>
                 {ovbVerifying ? (
-                  <span className="ovb-pill ovb-pill--pending">
+                  <span
+                    className="ovb-pill ovb-pill--pending"
+                    role={hasExternalAnnouncer ? undefined : 'status'}
+                    aria-live={hasExternalAnnouncer ? undefined : 'polite'}
+                    aria-atomic={hasExternalAnnouncer ? undefined : 'true'}
+                  >
                     {catalog.app.ovb.verifyingLabel}
                   </span>
                 ) : ovbReport ? (
@@ -474,6 +475,9 @@ export function OvbVerifierPanel({
                     }`}
                     data-testid="ovb-overall-verdict"
                     data-verdict-kind={ovbReport.verdictKind}
+                    role={hasExternalAnnouncer ? undefined : 'status'}
+                    aria-live={hasExternalAnnouncer ? undefined : 'polite'}
+                    aria-atomic={hasExternalAnnouncer ? undefined : 'true'}
                   >
                     {ovbReport.ok ? (
                       <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
@@ -618,7 +622,7 @@ export function OvbVerifierPanel({
               <Bug size={18} strokeWidth={1.75} className="ovb-icon-danger" aria-hidden="true" />
             </div>
             <p className="ovb-text-muted">
-              {catalog.app.ovb.tamperDescription(targetReceiptNumber)}
+              {catalog.app.ovb.tamperDescription(String(targetReceiptNumber))}
             </p>
 
             <div className="ovb-hash-preview">
@@ -626,7 +630,7 @@ export function OvbVerifierPanel({
                 className={`ovb-mono-code ${isTampered ? 'ovb-mono-code--danger' : ''}`}
                 data-testid="tamper-hash-preview"
               >
-                {catalog.app.ovb.tamperReceiptLabel(targetReceiptNumber)} ·{' '}
+                {catalog.app.ovb.tamperReceiptLabel(String(targetReceiptNumber))} ·{' '}
                 {shortenReceiptDigest(targetReceipt?.blake3Hex ?? null)}
                 {isTampered ? ` ${catalog.app.ovb.tamperByteAltered}` : ''}
               </code>

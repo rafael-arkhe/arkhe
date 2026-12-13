@@ -30,7 +30,6 @@ import {
 import {
   type ChangeEvent,
   type FormEvent,
-  type KeyboardEvent,
   useCallback,
   useContext,
   useEffect,
@@ -93,7 +92,6 @@ export const UPDATE_CHECK_TIMEOUT_MS = 15_000;
 
 type DesktopWorkflow = 'verify' | 'gguf' | 'trust-roots' | 'updates';
 type VerifyMode = 'attestation' | 'model-attestation' | 'ovb';
-const VERIFY_MODES: readonly VerifyMode[] = ['attestation', 'model-attestation', 'ovb'];
 
 type InstallState =
   | { kind: 'idle' }
@@ -343,7 +341,7 @@ function TrustRootProfilesBar({
       )}
 
       <div className="app-trust-root__summary">
-        {trustRootValidation && trustRootValidation.ok ? (
+        {trustRootValidation?.ok ? (
           <Badge status="verified">
             {catalog.app.desktop.trustRootUi.validKeysCount(trustRootValidation.keyCount)}
           </Badge>
@@ -485,11 +483,6 @@ export function DesktopApp() {
   const navDrawerId = useId();
   const menuTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [verifyMode, setVerifyMode] = useState<VerifyMode>('attestation');
-  const verifyTabRefs = useRef<Record<VerifyMode, HTMLButtonElement | null>>({
-    attestation: null,
-    'model-attestation': null,
-    ovb: null,
-  });
 
   // Shared attestation + trust root state
   const [attestationJson, setAttestationJson] = useState('');
@@ -1012,32 +1005,6 @@ export function DesktopApp() {
       onImportFile={onImportTrustRootFile}
       onExportProfile={onExportTrustRootProfile}
     />
-  );
-
-  const handleVerifyTabKeyDown = useCallback(
-    (event: KeyboardEvent<HTMLButtonElement>, tab: VerifyMode) => {
-      const enabledTabs = hasNativeInspection
-        ? VERIFY_MODES
-        : VERIFY_MODES.filter((mode) => mode !== 'model-attestation');
-      const idx = enabledTabs.indexOf(tab);
-      if (idx < 0) return;
-      let nextTab: VerifyMode | null = null;
-      if (event.key === 'ArrowRight') {
-        nextTab = enabledTabs[(idx + 1) % enabledTabs.length] ?? null;
-      } else if (event.key === 'ArrowLeft') {
-        nextTab = enabledTabs[(idx - 1 + enabledTabs.length) % enabledTabs.length] ?? null;
-      } else if (event.key === 'Home') {
-        nextTab = enabledTabs[0] ?? null;
-      } else if (event.key === 'End') {
-        nextTab = enabledTabs[enabledTabs.length - 1] ?? null;
-      }
-      if (nextTab !== null) {
-        event.preventDefault();
-        setVerifyMode(nextTab);
-        verifyTabRefs.current[nextTab]?.focus();
-      }
-    },
-    [hasNativeInspection],
   );
 
   const activeFingerprints = useMemo(

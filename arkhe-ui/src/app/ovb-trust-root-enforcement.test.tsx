@@ -28,7 +28,7 @@ function ensureWasmReady(): Promise<unknown> {
     const wasmPath = require.resolve('@arkhe/verify-wasm/arkhe_verify_wasm_bg.wasm');
     wasmInitPromise = initWasm({ module_or_path: readFileSync(wasmPath) });
   }
-  return wasmInitPromise;
+  return wasmInitPromise ?? Promise.resolve();
 }
 
 vi.mock('./verify-adapter', async (importOriginal) => {

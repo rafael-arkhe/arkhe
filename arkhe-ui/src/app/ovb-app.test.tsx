@@ -127,6 +127,7 @@ async function uploadOvbFile(container: HTMLElement, file: File): Promise<void> 
 function makeSyntheticReport(receiptCount: number, ok = true): OvbVerificationReport {
   return {
     ok,
+    verdictKind: ok ? 'verified' : 'integrity_violation',
     passedPhases: ok ? 10 : 6,
     totalPhases: 10,
     passedChecks: ok ? 32 + receiptCount : 32 + Math.max(0, receiptCount - 1),
@@ -475,9 +476,7 @@ describe('App .ovb verifier workflow (real WASM)', () => {
     });
 
     const ovbTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-ovb"]');
-    const legacyTab = container.querySelector<HTMLButtonElement>(
-      '[data-testid="nav-tab-legacy"]',
-    );
+    const legacyTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-legacy"]');
     expect(ovbTab).not.toBeNull();
     expect(legacyTab).not.toBeNull();
     expect(ovbTab?.getAttribute('aria-current')).toBe('page');
@@ -891,6 +890,7 @@ describe('classifyOvbFailure', () => {
     ];
     return {
       ok,
+      verdictKind: ok ? 'verified' : 'integrity_violation',
       passedPhases: ok ? 10 : 10 - failedKeys.length,
       totalPhases: 10,
       passedChecks: ok ? 44 : 10,
@@ -903,7 +903,7 @@ describe('classifyOvbFailure', () => {
         passedChecks: failedKeys.includes(key) ? 0 : 1,
         totalChecks: 1,
         checks: [],
-        error: failedKeys.includes(key) ? 'failed' : null,
+        error: failedKeys.includes(key) ? 'integrity_violation' : null,
       })),
       metadata: {
         formatVersion: 2,
@@ -917,7 +917,7 @@ describe('classifyOvbFailure', () => {
         archiveBytes: 0,
       },
       receipts: [],
-      error: ok ? null : 'failed',
+      error: ok ? null : 'integrity_violation',
     };
   }
 

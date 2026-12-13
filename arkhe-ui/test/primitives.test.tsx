@@ -60,7 +60,7 @@ describe('Button', () => {
     const seen = new Set<string>();
     for (const variant of ['primary', 'secondary', 'ghost', 'destructive'] as const) {
       const { container } = render(<Button variant={variant}>x</Button>);
-      const cls = container.querySelector('[data-slot="button"]')?.className;
+      const cls = must(container.querySelector('[data-slot="button"]')).className;
       seen.add(cls);
       expect(cls).toBe(buttonVariants({ variant }));
     }
@@ -158,7 +158,7 @@ describe('Input', () => {
   it('cada tamanho produz exactamente uma padding horizontal (sem merges ambíguos)', () => {
     for (const size of ['sm', 'md', 'lg'] as const) {
       const { container } = render(<Input size={size} aria-label="x" />);
-      const cls = container.querySelector('[data-slot="input"]')?.className;
+      const cls = must(container.querySelector('[data-slot="input"]')).className;
       expect(cls.match(/\bpx-\d/g) ?? []).toHaveLength(1);
     }
   });
@@ -579,12 +579,13 @@ describe('FileDropzone', () => {
         )}
       />,
     );
-    const zone = container.querySelector('[data-slot="file-dropzone"]')!;
-    const actionsSlot = container.querySelector('[data-slot="file-dropzone-actions"]')!;
-    const uploadBtn = container.querySelector<HTMLButtonElement>(
-      '[data-testid="dropzone-upload"]',
-    )!;
-    const input = container.querySelector<HTMLInputElement>('[data-slot="file-dropzone-input"]')!;
+    const zone = container.querySelector('[data-slot="file-dropzone"]');
+    const actionsSlot = container.querySelector('[data-slot="file-dropzone-actions"]');
+    const uploadBtn = container.querySelector<HTMLButtonElement>('[data-testid="dropzone-upload"]');
+    const input = container.querySelector<HTMLInputElement>('[data-slot="file-dropzone-input"]');
+    if (!zone || !actionsSlot || !uploadBtn || !input) {
+      throw new Error('Expected FileDropzone elements to be rendered');
+    }
     const clickSpy = vi.spyOn(input, 'click');
 
     expect(container.querySelector('[data-testid="dropzone-label"]')?.textContent).toBe(

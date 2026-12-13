@@ -114,9 +114,33 @@ describe('App — perfis locais de trust root, validação WASM e persistência'
     verifyState.validateTrustRoot.mockImplementation(realisticMockValidate);
     verifyState.loadVerify.mockReset();
     verifyState.loadVerify.mockResolvedValue({
-      verifyAttestation: (a, t) => verifyState.verifyAttestation(a, t),
-      validateTrustRoot: (t) => verifyState.validateTrustRoot(t),
-    });
+      verifyAttestation: async (a: string, t: string) => verifyState.verifyAttestation(a, t),
+      validateTrustRoot: async (t: string) => verifyState.validateTrustRoot(t),
+      verifyOvbBundle: vi.fn(async () => ({
+        ok: true,
+        verdictKind: 'verified' as const,
+        passedPhases: 0,
+        totalPhases: 0,
+        passedChecks: 0,
+        totalChecks: 0,
+        phases: [],
+        receipts: [],
+        metadata: {
+          formatVersion: 2,
+          bundleId: '',
+          algorithm: '',
+          mmrRoot: '',
+          computedMmrRoot: '',
+          wasmDigest: null,
+          policyDigest: null,
+          receiptCount: 0,
+          archiveBytes: 0,
+        },
+        error: null,
+      })),
+      tamperOvbReceiptByte: vi.fn(async (bytes: Uint8Array) => bytes),
+      dispose: vi.fn(),
+    } as unknown as VerifyApi);
   });
 
   it('pré-selecciona o perfil oficial com armazenamento vazio e permite verificar sem colar chaves hex', async () => {

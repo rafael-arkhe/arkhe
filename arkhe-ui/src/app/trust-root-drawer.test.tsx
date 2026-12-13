@@ -65,27 +65,33 @@ const { mockValidateTrustRoot, mockVerifyAttestation, mockVerifyOvbBundle } = vi
     quorum: true,
     error: null,
   })),
-  mockVerifyOvbBundle: vi.fn(async () => ({
-    ok: true,
-    passedPhases: 10,
-    totalPhases: 10,
-    passedChecks: 44,
-    totalChecks: 44,
-    phases: [],
-    metadata: {
-      formatVersion: 2,
-      bundleId: 'a'.repeat(64),
-      algorithm: 'ML-DSA-65 / BLAKE3',
-      mmrRoot: 'b'.repeat(64),
-      computedMmrRoot: 'b'.repeat(64),
-      wasmDigest: null,
-      policyDigest: null,
-      receiptCount: 12,
-      archiveBytes: 2048,
-    },
-    receipts: [],
-    error: null,
-  })),
+  mockVerifyOvbBundle: vi.fn(
+    async (
+      _bytes: Uint8Array,
+      _trustRootJson?: string,
+    ): Promise<import('./verify-adapter').OvbVerificationReport> => ({
+      ok: true,
+      verdictKind: 'verified',
+      passedPhases: 10,
+      totalPhases: 10,
+      passedChecks: 44,
+      totalChecks: 44,
+      phases: [],
+      metadata: {
+        formatVersion: 2,
+        bundleId: 'a'.repeat(64),
+        algorithm: 'ML-DSA-65 / BLAKE3',
+        mmrRoot: 'b'.repeat(64),
+        computedMmrRoot: 'b'.repeat(64),
+        wasmDigest: null,
+        policyDigest: null,
+        receiptCount: 12,
+        archiveBytes: 2048,
+      },
+      receipts: [],
+      error: null,
+    }),
+  ),
 }));
 
 vi.mock('./verify-adapter', () => ({
@@ -545,11 +551,12 @@ describe('TrustRootDrawer form error ARIA associations', () => {
         <TrustRootProvider>
           <TrustRootDrawer
             open
-            mode="web"
+            mode="ovb"
             verifyApi={verifyApi}
             validations={{}}
             onEnsureValidated={vi.fn()}
             onClose={vi.fn()}
+            returnFocusRef={{ current: null }}
             restoreFocus={false}
           />
         </TrustRootProvider>
@@ -682,7 +689,7 @@ describe('OVB untrusted signer banner and topbar trust root triggers', () => {
       const authorized = trustRootJson === OFFICIAL_RELEASE_TRUST_ROOT_JSON;
       return {
         ok: authorized,
-        verdictKind: authorized ? 'verified' : 'untrusted_signer',
+        verdictKind: authorized ? ('verified' as const) : ('untrusted_signer' as const),
         passedPhases: authorized ? 10 : 8,
         totalPhases: 10,
         passedChecks: authorized ? 45 : 42,

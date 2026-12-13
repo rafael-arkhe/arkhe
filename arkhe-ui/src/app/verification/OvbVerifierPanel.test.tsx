@@ -191,7 +191,9 @@ async function flushAsync(): Promise<void> {
 
 describe('OvbVerifierPanel trust-root enforcement', () => {
   it('shows untrusted-signer warning state and never renders verified badge when no trust root authorizes the signer', async () => {
-    const verifyOvbBundle = vi.fn(async () => makeReport({}));
+    const verifyOvbBundle = vi.fn(async (_bytes: Uint8Array, _trustRootJson?: string) =>
+      makeReport({}),
+    );
     const api = makeVerifyApi(verifyOvbBundle);
 
     const { container } = render(<OvbVerifierPanel wasm={{ kind: 'ready', api }} />);

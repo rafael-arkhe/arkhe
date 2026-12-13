@@ -80,7 +80,7 @@ describe('OVB navigation clarity and heading hierarchy', () => {
     );
 
     expect(container.querySelector('.ovb-nav')).toBeNull();
-    const toggles = container.querySelectorAll('[data-testid="toggle-legacy-mode"]');
+    const toggles = container.querySelectorAll('[data-testid="nav-tab-legacy"]');
     expect(toggles).toHaveLength(1);
     expect(toggles[0].textContent).toContain('Atestação JSON legada');
 
@@ -111,11 +111,18 @@ describe('OVB navigation clarity and heading hierarchy', () => {
       totalChecks: 44,
       phases: [],
       receipts: [],
+      verdictKind: 'verified' as const,
+      error: null,
       metadata: {
+        formatVersion: 2,
         bundleId: 'abcd1234',
         algorithm: 'ML-DSA-65 / BLAKE3',
         mmrRoot: 'efgh5678',
+        computedMmrRoot: 'efgh5678',
+        wasmDigest: null,
+        policyDigest: null,
         receiptCount: 12,
+        archiveBytes: 2048,
       },
     }));
     loadVerifyMock.mockResolvedValue({

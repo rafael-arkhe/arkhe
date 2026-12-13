@@ -70,6 +70,35 @@ describe('App polish — transições de estado, progresso, formatação pt-BR e
     verifyState.loadVerify.mockReset();
     verifyState.loadVerify.mockResolvedValue({
       verifyAttestation: (a, t) => verifyState.verifyAttestation(a, t),
+      verifyOvbBundle: vi.fn(async () => ({
+        ok: true,
+        verdictKind: 'verified' as const,
+        passedPhases: 0,
+        totalPhases: 0,
+        passedChecks: 0,
+        totalChecks: 0,
+        phases: [],
+        receipts: [],
+        metadata: {
+          formatVersion: 2,
+          bundleId: '',
+          algorithm: '',
+          mmrRoot: '',
+          computedMmrRoot: '',
+          wasmDigest: null,
+          policyDigest: null,
+          receiptCount: 0,
+          archiveBytes: 0,
+        },
+        error: null,
+      })),
+      tamperOvbReceiptByte: vi.fn(async (bytes: Uint8Array) => bytes),
+      validateTrustRoot: vi.fn(async () => ({
+        ok: true,
+        keyCount: 1,
+        fingerprints: [],
+        error: null,
+      })),
       dispose: vi.fn(),
     });
 
@@ -98,6 +127,35 @@ describe('App polish — transições de estado, progresso, formatação pt-BR e
     await act(async () => {
       resolveWasm({
         verifyAttestation: (a, t) => verifyState.verifyAttestation(a, t),
+        verifyOvbBundle: vi.fn(async () => ({
+          ok: true,
+          verdictKind: 'verified' as const,
+          passedPhases: 0,
+          totalPhases: 0,
+          passedChecks: 0,
+          totalChecks: 0,
+          phases: [],
+          receipts: [],
+          metadata: {
+            formatVersion: 2,
+            bundleId: '',
+            algorithm: '',
+            mmrRoot: '',
+            computedMmrRoot: '',
+            wasmDigest: null,
+            policyDigest: null,
+            receiptCount: 0,
+            archiveBytes: 0,
+          },
+          error: null,
+        })),
+        tamperOvbReceiptByte: vi.fn(async (bytes: Uint8Array) => bytes),
+        validateTrustRoot: vi.fn(async () => ({
+          ok: true,
+          keyCount: 1,
+          fingerprints: [],
+          error: null,
+        })),
         dispose: vi.fn(),
       });
       await Promise.resolve();

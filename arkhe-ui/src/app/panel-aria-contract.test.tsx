@@ -39,7 +39,7 @@ vi.mock('./gguf-adapter', async () => {
     nativeInspectionAvailable: () => mocks.nativeInspectionAvailable(),
     inspectGgufModel: (...args: unknown[]) => mocks.inspectGgufModel(...args),
     pickGgufModelFile: (...args: unknown[]) => mocks.pickGgufModelFile(...args),
-    subscribeGgufFileDrop: (...args: unknown[]) => mocks.subscribeGgufFileDrop(...args),
+    subscribeGgufFileDrop: () => mocks.subscribeGgufFileDrop(),
     verifyModelAttestation: (...args: unknown[]) => mocks.verifyModelAttestation(...args),
   };
 });
@@ -326,7 +326,9 @@ describe('Panel ARIA and key-only WASM phase contract', () => {
       const polite = container.querySelector('[data-slot="live-announcer-polite"]');
       expect(polite?.textContent).toContain(EN.app.ovb.verdictPassed(10, 10, 44, 44));
 
-      const toggleBtn = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-legacy"]');
+      const toggleBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="nav-tab-legacy"]',
+      );
       expect(toggleBtn).not.toBeNull();
       if (toggleBtn) click(toggleBtn);
       await flushMicrotasks();
@@ -360,6 +362,7 @@ describe('Panel ARIA and key-only WASM phase contract', () => {
           <TrustRootProvider>
             <TrustRootDrawer
               open
+              mode="ovb"
               onClose={vi.fn()}
               returnFocusRef={{ current: null }}
               verifyApi={api}

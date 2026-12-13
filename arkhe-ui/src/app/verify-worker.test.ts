@@ -342,7 +342,7 @@ describe('verify-worker protocol', () => {
     const handler = createVerifyWorkerHandler({
       initWasm: async () => undefined,
       verifyAttestation: () => '{}',
-      verifyOvbBundle: (bytes, trustRootJson) => {
+      verifyOvbBundleWithTrustRoot: (bytes: Uint8Array, trustRootJson: string) => {
         receivedOvbArgs.push({ bytes, trustRootJson });
         return JSON.stringify(rawRustOvbJson);
       },
