@@ -600,6 +600,64 @@ class TestPtBrGuard(unittest.TestCase):
             self.assertIn("::error::1 entrada(s) da linha de base foram resolvidas!", out_fail)
             self.assertFalse(json.loads(report_fail.read_text(encoding="utf-8"))["summary"]["passed"])
 
+    def test_subpackage_readme_and_spec_docs_language_guard(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            pkg_dir = repo / "packages" / "exemplo"
+            pkg_dir.mkdir(parents=True)
+            (pkg_dir / "README.md").write_text(
+                "# Example Package\n\n"
+                "This package provides a deterministic verification engine for the workflow.\n"
+                "You can build and run all tests directly from the repository root with cargo.\n"
+                "These files should be validated before any release is published.\n",
+                encoding="utf-8",
+            )
+            spec_dir = repo / "spec"
+            spec_dir.mkdir(parents=True)
+            (spec_dir / "exemplo.md").write_text(
+                "# Example Specification\n\n"
+                "This document defines the normative contract that all implementations must follow.\n"
+                "The verification rules are deterministic and must not depend on external state.\n"
+                "When tests are executed, the output files should match the canonical vectors.\n",
+                encoding="utf-8",
+            )
+            # Short technical pt-BR README with commands and table should pass without false positives
+            ok_dir = repo / "crates" / "tecnico"
+            ok_dir.mkdir(parents=True)
+            (ok_dir / "README.md").write_text(
+                "# Crate Técnico\n\n"
+                "Pacote responsável pela verificação determinística de provas SHA-256 e MMR.\n\n"
+                "## Comandos\n\n"
+                "```bash\n"
+                "cargo build --release\n"
+                "cargo test --all-targets\n"
+                "```\n\n"
+                "| Comando | Descrição |\n"
+                "| --- | --- |\n"
+                "| `build` | Compila o binário local |\n"
+                "| `test` | Executa a suíte de validação |\n",
+                encoding="utf-8",
+            )
+
+            report_path = repo / "report.json"
+            rc, out = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                    "--report-out",
+                    str(report_path),
+                ]
+            )
+            self.assertEqual(rc, 1)
+            self.assertIn("::error file=packages/exemplo/README.md,line=1::[docs-language]", out)
+            self.assertIn("::error file=spec/exemplo.md,line=1::[docs-language]", out)
+            self.assertNotIn("crates/tecnico/README.md", out)
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            self.assertEqual(report["metrics"]["docs"]["totalDocs"], 3)
+            self.assertEqual(report["metrics"]["docs"]["portugueseDocs"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

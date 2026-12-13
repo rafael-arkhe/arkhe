@@ -1,15 +1,10 @@
 # arkhe-allo
 
-A real, compiling, tested Foundry implementation of the Allo.Capital capital-allocation
-suite. Built to replace a series of pasted "production-ready" contracts that did not
-compile and re-introduced their own critical bugs. Every fix here is backed by a passing
-test **and** was checked against a throwaway demo proving the same assertion fails on the
-buggy design — so the fixes are load-bearing, not cosmetic.
+Implementação real, compilável e testada em Foundry da suíte de alocação de capital Allo.Capital. Construída para substituir uma série de contratos colados como "prontos para produção" que não compilavam e reintroduziam bugs críticos próprios. Cada correção aqui é respaldada por um teste que passa **e** foi validada contra uma demonstração descartável comprovando que a mesma asserção falha no design defeituoso — garantindo que as correções sejam estruturais, não cosméticas.
 
-## Quick start
+## Início rápido
 
-Self-contained: OpenZeppelin 5.x is vendored under `lib/`, and the tests use a minimal
-inline cheatcode interface instead of `forge-std`, so there is **nothing to install**.
+Autocontido: o OpenZeppelin 5.x está empacotado em `lib/`, e os testes usam uma interface mínima de cheatcodes inline em vez de `forge-std`, portanto **não há nada para instalar**.
 
 ```bash
 forge build
@@ -20,9 +15,9 @@ forge snapshot        # gas snapshot -> .gas-snapshot
 forge script script/DeployAll.s.sol   # simulate deploying + wiring the whole suite
 ```
 
-Requires Foundry (`forge`). If `forge` isn't on PATH it may be at `~/.foundry/bin/forge`.
+Requer Foundry (`forge`). Se `forge` não estiver no `PATH`, pode estar em `~/.foundry/bin/forge`.
 
-## Layout
+## Estrutura
 
 ```
 arkhe-allo/
@@ -41,21 +36,21 @@ arkhe-allo/
 └── foundry.toml                        solc 0.8.24, relative OZ remapping
 ```
 
-## What each contract fixes (original audit → fix → proof)
+## O que cada contrato corrige (auditoria original → correção → prova)
 
-| Contract | Original critical | Fix | Proven by |
+| Contrato | Falha crítica original | Correção | Comprovado por |
 |---|---|---|---|
-| AlloPool | double-spend accounting | `availableBalance()` reserves against unlocked balance; `distribute` capped at `totalAllocated` | `PoolInvariant` fuzz: `distributed ≤ allocated ≤ deposits` |
-| QuadraticFundingStrategy | fake linear "QF" | genuine `(Σ√c)² − Σc`; funds actually pooled + distributed | same 4 ETH total, more contributors ⇒ ~75 vs ~25 |
-| FutarchyStrategy | 1:1 exchange, no price | constant-product AMM + 1:1 share redemption | 2nd identical buy yields fewer shares; dust buy can't flip |
-| FutarchyGovernor | market decided nothing | YES funds beneficiary from a *separate* pool; trader collateral untouched | redemption & funding independence test |
-| DirectToContractIncentives | open `claimReward` drain | oracle EIP-191 signature + per-user nonce + cap | unsigned/forged claim reverts |
-| CookieJar | unapproved claim locked the pool | claim only records; pool touched only on approval | pending grant leaves `availableBalance` full |
-| DedicatedDomainAllocation | funds stuck (never forwarded) | `fundDomain` forwards to pool; per-domain budget cap | budget isolation across domains |
-| RetroFundingStrategy | evaluators hard-capped at 3 | dynamic, unbounded evaluator set | 5 evaluators all score |
+| AlloPool | contabilidade com gasto duplo | `availableBalance()` reserva sobre saldo desbloqueado; `distribute` limitado a `totalAllocated` | fuzz `PoolInvariant`: `distributed ≤ allocated ≤ deposits` |
+| QuadraticFundingStrategy | "QF" linear falso | `(Σ√c)² − Σc` real; fundos efetivamente agrupados e distribuídos | mesmo total de 4 ETH, mais contribuidores ⇒ ~75 vs ~25 |
+| FutarchyStrategy | troca 1:1, sem preço | AMM de produto constante + resgate de cotas 1:1 | 2ª compra idêntica rende menos cotas; compra residual não inverte resultado |
+| FutarchyGovernor | mercado não decidia nada | YES financia beneficiário a partir de um pool *separado*; colateral dos traders intacto | teste de independência de resgate e financiamento |
+| DirectToContractIncentives | drenagem aberta em `claimReward` | assinatura EIP-191 do oráculo + nonce por usuário + teto | reivindicação sem assinatura ou forjada reverte |
+| CookieJar | solicitação não aprovada travava o pool | solicitação apenas registra; pool só é movimentado na aprovação | bolsa pendente mantém `availableBalance` integral |
+| DedicatedDomainAllocation | fundos retidos (nunca encaminhados) | `fundDomain` encaminha ao pool; teto orçamentário por domínio | isolamento orçamentário entre domínios |
+| RetroFundingStrategy | avaliadores limitados a 3 | conjunto dinâmico e ilimitado de avaliadores | 5 avaliadores pontuam normalmente |
 
-## Notes / non-goals
+## Observações / fora de escopo
 
-- Each strategy uses its **own** `AlloPool` (a pool's `STRATEGY_ROLE` is single-holder).
-- Not audited; no upgradeability/pausing; oracle key management is out of scope.
-- The `DeployAll` oracle defaults to the deployer — set a real oracle for Incentives.
+- Cada estratégia usa seu **próprio** `AlloPool` (o papel `STRATEGY_ROLE` de um pool tem titular único).
+- Não auditado; sem atualizabilidade/pausa; gestão de chaves do oráculo está fora de escopo.
+- O oráculo de `DeployAll` usa o deployer por padrão — configure um oráculo real para Incentives.

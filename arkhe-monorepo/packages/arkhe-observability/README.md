@@ -1,35 +1,29 @@
 # arkhe-observability
 
-ARKHE Observatory — the read-only bridge between the Safe-Core anti-hallucination
-policy and the Cathedral dashboard (Chladni Cloud), plus the **TPM hardware anchor**.
+ARKHE Observatory — ponte somente leitura entre a política antialucinação do Safe-Core e o painel da Catedral (Chladni Cloud), além da **âncora de hardware TPM**.
 
-## What it does
+## O que faz
 
-- Subscribes to the recurrency daemon's `WatchTickets` stream.
-- Runs a local `RecurrencyPolicy` to derive constitutional metrics (vibe, clamp
-  state, R², multiplicity).
-- Publishes them on the Telegraph ξM-field bus so the dashboard renders live.
-- **Never** issues `SetRegime` — enforcement stays in `arkhe-safe-core`.
+- Assina o fluxo `WatchTickets` do daemon de recorrência.
+- Executa uma `RecurrencyPolicy` local para derivar métricas constitucionais (vibe, estado de clamp, R², multiplicidade).
+- Publica esses sinais no barramento Telegraph ξM-field para que o painel renderize em tempo real.
+- **Nunca** emite `SetRegime` — a aplicação de políticas permanece em `arkhe-safe-core`.
 
-### Topics
+### Tópicos
 
-| Topic | Signals |
+| Tópico | Sinais |
 |---|---|
 | `/cathedral/stats` | `cycle_stats`, `phi_confidence` |
 | `/cathedral/events` | `security_event`, `identity_attestation`, `execution_attestation`, `multiplicity_attestation` |
-| `/cathedral/control` | `<metric>_response` (replies to dashboard commands) |
+| `/cathedral/control` | `<metric>_response` (respostas a comandos do painel) |
 | `/signal/phi` | `phiInterop` |
 
-## TPM hardware anchor
+## Âncora de hardware TPM
 
-`TpmAnchor` (`src/tpm.rs`) seals an attestation signing key in the **real OS
-TPM** using Windows NCrypt/CNG (SRK-bound, sealed), and signs identity /
-execution attestations with it.
+`TpmAnchor` (`src/tpm.rs`) sela uma chave de assinatura de atestação no **TPM real do sistema operacional** usando Windows NCrypt/CNG (vinculada à SRK e selada) e assina atestações de identidade e execução com ela.
 
-- The unsafe FFI for TPM calls is **confined to `tpm.rs`** and documented block
-  by block.
-- Crate-wide `[lints.rust] unsafe_code = "deny"` — any new unsafe outside
-  `tpm.rs` fails the build.
+- A FFI `unsafe` para chamadas TPM fica **confinada a `tpm.rs`** e documentada bloco a bloco.
+- Todo o crate declara `[lints.rust] unsafe_code = "deny"` — qualquer novo `unsafe` fora de `tpm.rs` falha a compilação.
 
 ```rust
 use arkhe_observability::{TpmAnchor, Signal};
@@ -38,6 +32,6 @@ let anchor = arkhe_observability::load_tpm_anchor()?; // NCrypt-backed
 let sig = anchor.sign(b"attestation")?;
 ```
 
-## License
+## Licença
 
 MIT OR Apache-2.0

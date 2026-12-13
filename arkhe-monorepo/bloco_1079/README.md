@@ -33,7 +33,7 @@
 
 | Camada | Mecanismo | Garantia |
 | :--- | :--- | :--- |
-| Formato de entrada | JSON canónico com `prev_hash` | base verificável (Ghost-1) |
+| Formato de entrada | JSON canônico com `prev_hash` | base verificável (Ghost-1) |
 | Hash chain | SHA3-256 por entrada, append-only | tamper-evident dentro da cadeia (Loopseal-2) |
 | Âncora | head/root comprometido (ledger tipo `CoherenceLedger` \| TLSNotary \| Safe multisig) | **tamper-proof** — fecha a reescrita do servidor |
 | Procedimento | 5 passos: GET → reencadear → monotonia → âncora → veredito | contrato executável por terceiro |
@@ -41,7 +41,7 @@
 **Veredito tripartido** (distinção epistémica exigida pelo protocolo):
 
 - `VÁLIDO` — reencadeamento ok + monotonia ok + âncora confere.
-- `INVÁLIDO` — qualquer mismatch de hash ou timestamp não-monotónico.
+- `INVÁLIDO` — qualquer mismatch de hash ou timestamp não-monotônico.
 - `NÃO-VERIFICÁVEL` — sem âncora publicada. **Não é VÁLIDO nem INVÁLIDO**:
   "não provado" ≠ "provado falso".
 
@@ -67,7 +67,7 @@ inventa estado que não existe (precedente I461/I462, bloco 990).
 - **Sem código**: ADR-003 é o **contrato**, não a implementação. Nenhum cargo
   test/clippy aplicável a este bloco.
 - **Vetores planejados** (Anexo A do ADR-003): flip de `payload` → INVÁLIDO
-  imediato; `timestamp` não-monotónico → INVÁLIDO; head sem âncora →
+  imediato; `timestamp` não-monotônico → INVÁLIDO; head sem âncora →
   `NÃO-VERIFICÁVEL`.
 - **Futuro (condicional à decisão)**: núcleo Lean 4 para encadeamento/monotonia
   (padrão I511–I516) e provas TLA+ do modelo de ameaça com/sem âncora.

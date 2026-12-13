@@ -6,13 +6,9 @@
 # remova a linha correspondente deste baseline para manter o CI verde.
 
 pt-pt-file:arkhe-ui/src/i18n/pt-PT.ts
-pt-pt-term:arkhe-monorepo/bloco_1009/README.md
 pt-pt-term:arkhe-monorepo/bloco_1010/evidencia/execucao_gate_orquestracao_i534_i535.md
-pt-pt-term:arkhe-monorepo/bloco_1011/README.md
 pt-pt-term:arkhe-monorepo/bloco_1011/evidencia/execucao_camada_gpu_i536_i538.md
-pt-pt-term:arkhe-monorepo/bloco_1079/README.md
 pt-pt-term:arkhe-monorepo/bloco_1079/evidencia/ADR-003-target-of-record-verification.md
-pt-pt-term:arkhe-monorepo/bloco_988/README.md
 pt-pt-term:arkhe-monorepo/docs/ADR-003-target-of-record-verification.md
 pt-pt-term:arkhe-monorepo/docs/e9-falsification-criteria.md
 pt-pt-term:arkhe-monorepo/docs/ledger-repair.md
@@ -23,26 +19,26 @@ pt-pt-term:arkhe-monorepo/docs/parecer_v510_substrato_fotonico.md
 pt-pt-term:arkhe-monorepo/docs/parecer_v511_agente_epm.md
 pt-pt-term:arkhe-monorepo/docs/parecer_v514_orquestracao_agentica.md
 pt-pt-term:arkhe-monorepo/docs/protocol/p2p_spec.md
-pt-pt-term:arkhe-monorepo/docs/substrate/README.md
 pt-pt-term:arkhe-monorepo/docs/triple_consolidation.md
 pt-pt-term:arkhe-monorepo/packages/arkhe-safe-manifold/CONSCIOUSNESS.md
 pt-pt-term:arkhe-monorepo/packages/arkhe-sft-orchestrator/NOTES.md
-pt-pt-term:arkhe-monorepo/web/README.md
 pt-pt-term:arkhe-monorepo/web/catedral_ext.js
 pt-pt-term:arkhe-ui/.storybook/main.ts
-pt-pt-term:arkhe-ui/README.md
 pt-pt-term:arkhe-ui/e2e/focus.spec.ts
 pt-pt-term:arkhe-ui/e2e/reflow.spec.ts
 pt-pt-term:arkhe-ui/e2e/smoke.spec.ts
 pt-pt-term:arkhe-ui/scripts/benchmark-worker.mjs
-pt-pt-term:arkhe-ui/src-tauri/README.md
 pt-pt-term:arkhe-ui/src/app/error-mapper.ts
 pt-pt-term:arkhe-ui/src/app/gguf-adapter.test.ts
 pt-pt-term:arkhe-ui/src/app/gguf-adapter.ts
 pt-pt-term:arkhe-ui/src/app/hashtree-updater-guest.ts
 pt-pt-term:arkhe-ui/src/app/intake-parser.test.ts
 pt-pt-term:arkhe-ui/src/app/intake-parser.ts
-pt-pt-term:arkhe-ui/src/app/ovb-app.test.tsx
+pt-pt-term:arkhe-ui/src/app/ovb-audit-console.test.tsx
+pt-pt-term:arkhe-ui/src/app/ovb-export.ts
+pt-pt-term:arkhe-ui/src/app/ovb-inspector.test.tsx
+pt-pt-term:arkhe-ui/src/app/ovb-report-export.test.ts
+pt-pt-term:arkhe-ui/src/app/ovb-report-export.ts
 pt-pt-term:arkhe-ui/src/app/sample-fixture.ts
 pt-pt-term:arkhe-ui/src/app/trust-root-store.test.ts
 pt-pt-term:arkhe-ui/src/app/trust-root-store.ts

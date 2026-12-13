@@ -1,29 +1,22 @@
-# lean_specs — Machine-verified band-isomorphism specs
+# lean_specs — Especificações de isomorfismo de banda verificadas em máquina
 
-Formal statements for the Arkhe hypergraph **band / seam model**, checked by
-the Lean theorem prover (Lean 4.32.2, `lean` + `lake 5.0.0` via `elan`).
+Enunciados formais para o **modelo de banda / costura** do hipergrafo Arkhe, verificados pelo provador de teoremas Lean (Lean 4.32.2, `lean` + `lake 5.0.0` via `elan`).
 
-No Mathlib, no `omega`, no `native_decide` — every proof is discharged by
-elementary equal-equality reasoning, so each file compiles with a single
-`lean <file>` invocation.
+Sem Mathlib, sem `omega`, sem `native_decide` — toda prova é descarregada por raciocínio elementar de igualdade, de modo que cada arquivo compila com uma única invocação `lean <arquivo>`.
 
-## Files
+## Arquivos
 
-| File | Statement | Verified |
-|------|-----------|----------|
-| `band_iso_core.lean` | Abstract `bandIso`: for setoids `Sx`, `Sd` and a seam rep `inj : D -> X`, `hcov` (every site is covered modulo `Sx`) + `hfaith` (restricted orbit relation is exactly `Sd`) yields a genuine `Iso (Quotient Sd) (Quotient Sx)` — no `sorry`. | `lean band_iso_core.lean` → exit 0 |
-| `band_iso_lattice.lean` | Concrete instantiation on the finite lattice `D = X = Fin 3` with the discrete congruence. Both hypotheses discharged; produces `bandIsoLattice : Band.Iso (Quotient discrete) (Quotient discrete)`. | `lean band_iso_lattice.lean` → exit 0 |
+| Arquivo | Enunciado | Verificado |
+|---|---|---|
+| `band_iso_core.lean` | `bandIso` abstrato: para setoides `Sx`, `Sd` e um representante de costura `inj : D -> X`, `hcov` (todo sítio é coberto módulo `Sx`) + `hfaith` (a relação de órbita restrita é exatamente `Sd`) produz um `Iso (Quotient Sd) (Quotient Sx)` genuíno — sem `sorry`. | `lean band_iso_core.lean` → exit 0 |
+| `band_iso_lattice.lean` | Instanciação concreta no reticulado finito `D = X = Fin 3` com congruência discreta. Ambas as hipóteses descarregadas; produz `bandIsoLattice : Band.Iso (Quotient discrete) (Quotient discrete)`. | `lean band_iso_lattice.lean` → exit 0 |
 
-## Why this matters (invariant impact)
+## Por que isso importa (impacto nos invariantes)
 
-- The band/seam is the gluing rule that makes a "Möbius-like" lattice site
-  well-defined. The abstract lemma pins down exactly which two facts the
-  construction needs (`hcov`, `hfaith`), and the concrete file shows those
-  facts are *checkable*, not assumed.
-- It replaces the earlier `sorry`-stubbed `.lean` files in this project with
-  verified statements, consistent with the Simplicity/Integrity invariants.
+- A banda/costura é a regra de colagem que torna bem-definido um sítio de reticulado "tipo Möbius". O lema abstrato fixa exatamente quais dois fatos a construção exige (`hcov`, `hfaith`), e o arquivo concreto demonstra que esses fatos são *verificáveis*, não assumidos.
+- Substitui os arquivos `.lean` anteriores com stubs `sorry` neste projeto por enunciados verificados, em conformidade com os invariantes de Simplicidade e Integridade.
 
-## Reproducing
+## Reprodução
 
 ```sh
 lean band_iso_core.lean     # exit 0

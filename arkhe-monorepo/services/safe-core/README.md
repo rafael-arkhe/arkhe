@@ -1,46 +1,36 @@
 # arkhe-safe-core
 
-The enforceable safety collar for the ARKHE StateDaemon — a **gRPC watchdog**
-that converts the recurrency daemon's `WatchTickets` stream into
-`SetRegime` policy decisions.
+Colar de segurança executável para o ARKHE StateDaemon — um **watchdog gRPC** que converte o fluxo `WatchTickets` do daemon de recorrência em decisões de política `SetRegime`.
 
-## Policy
+## Política
 
-Each ticket is run through `RecurrencyPolicy`, which computes the constitutional
-metric **vibe = broadcast × weak_closure** (Zheng et al., 2026, Table 2). When
-vibe falls below threshold, the watchdog raises a `PolicyAction` and issues
-`SetRegime` (including the `DeepSleep` collateral) back to the daemon.
+Cada ticket passa por `RecurrencyPolicy`, que calcula a métrica constitucional **vibe = broadcast × weak_closure** (Zheng et al., 2026, Tabela 2). Quando `vibe` cai abaixo do limiar, o watchdog emite uma `PolicyAction` e envia `SetRegime` (incluindo o colateral `DeepSleep`) de volta ao daemon.
 
 ## Runtime
 
-The `safe_core` binary wires it all together:
+O binário `safe_core` conecta todos os componentes:
 
-- `run_watchdog_with_recorder` — the enforcement loop.
-- `Fanout` → `TelemetrySink` (append-only JSONL, `safe-core-telemetry.jsonl`).
-- `MetricsServer` (HTTP): `/api/v1/policy/metrics`, `/api/v1/policy/tickets`,
-  `/healthz`.
+- `run_watchdog_with_recorder` — laço principal de aplicação de política.
+- `Fanout` → `TelemetrySink` (JSONL somente acréscimo, `safe-core-telemetry.jsonl`).
+- `MetricsServer` (HTTP): `/api/v1/policy/metrics`, `/api/v1/policy/tickets`, `/healthz`.
 
-### Configuration (environment)
+### Configuração (variáveis de ambiente)
 
-| Variable | Default | Purpose |
-|----------|---------|---------|
-| `RECURRENCY_GRPC_ADDR` | `http://127.0.0.1:50051` | recurrency daemon endpoint |
-| `SAFE_CORE_TELEMETRY_PATH` | `safe-core-telemetry.jsonl` | JSONL append-only log |
-| `SAFE_CORE_METRICS_ADDR` | `127.0.0.1:8080` | metrics HTTP listener |
+| Variável | Padrão | Finalidade |
+|---|---|---|
+| `RECURRENCY_GRPC_ADDR` | `http://127.0.0.1:50051` | endpoint do daemon de recorrência |
+| `SAFE_CORE_TELEMETRY_PATH` | `safe-core-telemetry.jsonl` | log JSONL somente acréscimo |
+| `SAFE_CORE_METRICS_ADDR` | `127.0.0.1:8080` | listener HTTP de métricas |
 
-Runtime constants: `VIBE_THRESHOLD = 0.8`, `VIBE_WINDOW = 8`,
-`CLAMP_COOLDOWN = 12`.
+Constantes de runtime: `VIBE_THRESHOLD = 0.8`, `VIBE_WINDOW = 8`, `CLAMP_COOLDOWN = 12`.
 
-> **Scope honesty:** this is the *enforcement watchdog*, not a "provably
-> unfireable safety kernel". Its decision rule is small and read-only-testable;
-> formalization of the policy decision rule is a tracked Lean-nucleus work item.
+> **Honestidade de escopo:** este é o *watchdog de aplicação*, não um "kernel de segurança comprovadamente infalível". Sua regra de decisão é pequena e testável em modo somente leitura; a formalização dessa regra é um item rastreado no núcleo Lean.
 
-## Guarantees
+## Garantias
 
-- `[lints.rust] unsafe_code = "deny"` — zero unsafe.
-- Read-only observability legs: the watchdog only writes policy decisions;
-  the metrics/telemetry paths never re-inject state.
+- `[lints.rust] unsafe_code = "deny"` — zero código `unsafe`.
+- Ramos de observabilidade somente leitura: o watchdog apenas escreve decisões de política; os caminhos de métricas e telemetria nunca reinjetam estado.
 
-## License
+## Licença
 
 MIT OR Apache-2.0
