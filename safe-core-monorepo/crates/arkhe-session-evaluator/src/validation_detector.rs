@@ -68,21 +68,20 @@ fn is_failure_marker(normalized: &str) -> bool {
 }
 
 /// Returns `Some(true)` if a `TurnRole::Tool` turn succeeded according to its
-/// structured telemetry, `Some(false)` if it explicitly failed, or `None` if no
-/// structured outcome was recorded.
+/// structured telemetry, `Some(false)` if it explicitly failed or timed out,
+/// or `None` if no positive/failed outcome was recorded.
 pub(crate) fn tool_turn_outcome(turn: &Turn) -> Option<bool> {
     if turn.role != TurnRole::Tool {
         return None;
     }
-    if let Some(ref validation) = turn.validation {
-        if is_failed_validation(validation) {
-            return Some(false);
-        }
-        if is_positive_validation(validation) {
-            return Some(true);
-        }
+    match turn.validation {
+        Some(ValidationOutcome::Verified) => Some(true),
+        Some(ValidationOutcome::Failed | ValidationOutcome::TimedOut) => Some(false),
+        Some(
+            ValidationOutcome::Unverified | ValidationOutcome::Skipped | ValidationOutcome::Pending,
+        ) => None,
+        None => turn.confidence.map(|c| c >= 0.5),
     }
-    turn.confidence.map(|c| c >= 0.5)
 }
 
 impl ValidationDetector {
@@ -92,7 +91,7 @@ impl ValidationDetector {
     }
 
     /// Calcula a fração de turnos do assistente que possuem telemetria
-    /// determinística em `Turn.validation`.
+    /// determinística positiva (`ValidationOutcome::Verified`) em `Turn.validation`.
     pub async fn score(&self, trajectory: &SessionTrajectory) -> DimensionScore {
         let mut assistant_count = 0usize;
         let mut validated_count = 0usize;
@@ -104,13 +103,12 @@ impl ValidationDetector {
             }
             assistant_count += 1;
 
-            if let Some(ref val) = turn.validation {
-                if is_positive_validation(val) {
+            if let Some(outcome) = turn.validation {
+                if outcome == ValidationOutcome::Verified {
                     validated_count += 1;
                     evidence.push(format!(
                         "Turno {} validado via telemetria estruturada ({})",
-                        turn.id,
-                        val.trim()
+                        turn.id, outcome
                     ));
                 }
                 continue;

@@ -37,6 +37,11 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+try:
+    from cathedral_mcp_server import validate_dkes_gram_inputs
+except ImportError:
+    from lib.cathedral_mcp_server import validate_dkes_gram_inputs
+
 # ══════════════════════════════════════════════════════════════════════════════
 # CONSTANTES CANÔNICAS
 # ══════════════════════════════════════════════════════════════════════════════
@@ -195,12 +200,16 @@ class CathedralToolsForAntigravity:
     @staticmethod
     def dkes_gram_compute(input_vector: list[float], T: int = 8, K: int = 4) -> str:
         """Runs DKES-GRAM ensemble (3 RKHS experts + GRAM sampling + ZK proof)."""
-        np.random.randn(T, K, len(input_vector))
-        best_idx = int(np.argmax(np.random.randn(K)))
+        validated, error = validate_dkes_gram_inputs(input_vector, T, K)
+        if error is not None or validated is None:
+            return json.dumps({"error": error or "Invalid dkes_gram_compute arguments"})
+        vec_len, t_val, k_val = validated
+        np.random.randn(t_val, k_val, vec_len)
+        best_idx = int(np.argmax(np.random.randn(k_val)))
         return json.dumps(
             {
-                "T": T,
-                "K": K,
+                "T": t_val,
+                "K": k_val,
                 "best_trajectory": best_idx,
                 "zk_valid": True,
                 "ntt_speedup": 459.8,
