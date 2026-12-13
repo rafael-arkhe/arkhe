@@ -1,0 +1,103 @@
+/*
+ * zeno_veto.h — Interface pública do Efeito Zeno no Kernel AQ2
+ * Bloco 1193 — O Efeito Zeno como Mecanismo de Veto
+ * Protocolo: SASC-ZENO-VETO-2026
+ * Plataforma: AURIX TC4x (Infineon)
+ */
+
+#ifndef ZENO_VETO_H
+#define ZENO_VETO_H
+
+#include <stdint.h>
+#include <stdbool.h>
+#include "coherence.h"
+#include "zeno_params.h"
+#include "observador_primordial.h"
+
+/* ==========================================================================
+ * CONFIGURAÇÃO DO ZENO
+ * ========================================================================== */
+
+#define ZENO_MAX_VETO_HISTORY      1000                    /* Histórico de vetos */
+
+/* ==========================================================================
+ * ESTRUTURA DE DADOS (Estado local — reentrante)
+ * ========================================================================== */
+
+typedef struct {
+    double phi_c;
+    double phi_delta;
+    double ratio;
+    uint64_t measurement_count;
+    uint64_t veto_count;
+    double target_ratio;
+    double tolerance;
+    double stabilization_rate;
+    bool watchdog_tripped;
+    /* Histórico circular */
+    double ratio_history[ZENO_MAX_VETO_HISTORY];
+    uint32_t history_ptr;
+} ZenoState;
+
+/* ==========================================================================
+ * CONTEXTO V2 PARA INTEGRAÇÃO COM ObservadorPrimordial_CycleWithContext
+ * ========================================================================== */
+
+typedef struct {
+    ZenoState *zeno;
+    uint32_t dt_us;
+} ZenoVetoContext;
+
+/* ==========================================================================
+ * FUNÇÕES DO KERNEL
+ * ========================================================================== */
+
+/**
+ * @brief Inicializa o mecanismo Zeno (O1: requer ponteiro de estado).
+ */
+void Zeno_Init(ZenoState *zeno, double target_ratio, double tolerance, CoherenceState *coh);
+
+/**
+ * @brief Executa uma medição Zeno.
+ * @return true se o veto foi ativado e reconstruiu coh; false caso contrário.
+ */
+bool Zeno_Measure(ZenoState *zeno, CoherenceState *coh, uint32_t dt_us);
+
+/**
+ * @brief Calcula a taxa de estabilização em [0.0, 1.0].
+ */
+double Zeno_GetStabilizationRate(const ZenoState *zeno);
+
+/**
+ * @brief Calcula a taxa média de vetos no último período.
+ */
+double Zeno_GetVetoRate(const ZenoState *zeno, uint32_t window_size);
+
+/**
+ * @brief Loop de medição Zeno com Watchdog (Z5).
+ * @return true se concluiu todos os ciclos sem exaustão do watchdog; false em falha.
+ */
+bool Zeno_RunCycles(ZenoState *zeno, CoherenceState *coh, uint32_t total_cycles, uint32_t dt_us);
+
+/**
+ * @brief Converte o estado Zeno para o formato JSON do Protocolo V3.0 (fail-closed em não-finito).
+ * @return Número de bytes escritos, ou 0 em erro/não-finito/truncamento.
+ */
+uint32_t Zeno_ExportToProtocol(const ZenoState *zeno, const CoherenceState *coh, char *buffer, uint32_t size);
+
+/**
+ * @brief Verifica se o sistema está no regime Zeno (coerência sustentada sem watchdog disparado).
+ */
+bool Zeno_IsInZenoRegime(const ZenoState *zeno, const CoherenceState *coh);
+
+/**
+ * @brief Ponte V2 compatível com ObservadorPrimordial_CycleWithContext.
+ * @param ctx Ponteiro para ZenoVetoContext.
+ * @param state Estado de coerência a medir e, se necessário, reconstruir.
+ * @return OBS_VETO_RESTORED se Zeno_Measure vetou e reconstruiu,
+ *         OBS_VETO_ALREADY_COHERENT se nenhum veto foi necessário,
+ *         OBS_VETO_FAILED em ponteiro nulo ou watchdog disparado.
+ */
+ObsVetoStatus Zeno_VetoBridge(void *ctx, CoherenceState *state);
+
+#endif /* ZENO_VETO_H */

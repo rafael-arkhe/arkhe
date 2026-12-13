@@ -57,3 +57,9 @@ jobs:
           gcc -std=c99 -Wall -Wextra -Werror -DMETATRON_BRIDGE_SHIM -c \
             arkhe-monorepo/bloco_517/metatron_observer_bridge.c \
             -o /tmp/metatron_observer_bridge.o
+          gcc "${CFLAGS[@]}" -I. -DMETATRON_BRIDGE_UNIT_TEST \
+            arkhe-monorepo/bloco_517/metatron_observer_bridge.c \
+            observador_primordial.c \
+            arkhe-monorepo/bloco_517/metatron_unitary_kernel_ppu.c \
+            -o /tmp/test_metatron_bridge_c99 -lm
+          /tmp/test_metatron_bridge_c99

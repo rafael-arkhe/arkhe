@@ -13,32 +13,12 @@
 #include <math.h>
 #include "coherence.h"
 #include "zeno_params.h"
-
-#if !defined(__STDC_NO_ATOMICS__) && defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L)
-#include <stdatomic.h>
-typedef _Atomic bool ObsProcessingFlag;
-#define OBS_PROCESSING_TRY_ACQUIRE(flag_ptr) \
-    (!atomic_exchange_explicit((flag_ptr), true, memory_order_acquire))
-#define OBS_PROCESSING_RELEASE(flag_ptr) \
-    atomic_store_explicit((flag_ptr), false, memory_order_release)
-#define OBS_PROCESSING_IS_SET(flag_ptr) \
-    atomic_load_explicit((flag_ptr), memory_order_acquire)
-#else
-/* Fallback lock-free para toolchains embarcados sem <stdatomic.h> (ex.: AURIX) */
-typedef volatile bool ObsProcessingFlag;
-#define OBS_PROCESSING_TRY_ACQUIRE(flag_ptr) \
-    (!__atomic_test_and_set((flag_ptr), __ATOMIC_ACQUIRE))
-#define OBS_PROCESSING_RELEASE(flag_ptr) \
-    __atomic_clear((flag_ptr), __ATOMIC_RELEASE)
-#define OBS_PROCESSING_IS_SET(flag_ptr) \
-    __atomic_load_n((flag_ptr), __ATOMIC_ACQUIRE)
-#endif
+#include "observador_primordial.h"
 
 /* ==========================================================================
- * CONFIGURAÇÃO DO OBSERVADOR
+ * CONFIGURAÇÃO INTERNA DO OBSERVADOR
  * ========================================================================== */
 
-#define OBSERVADOR_MAX_HISTORY     1024                   /* Histórico circular */
 #define OBSERVADOR_CONSISTENCY_EPS 1e-9                   /* Tolerância de consistência numérica */
 
 static const CoherenceState OBSERVADOR_FAIL_CLOSED_STATE = {
@@ -79,31 +59,6 @@ static bool ObservadorPrimordial_IsStateCoherent(const CoherenceState *state) {
 }
 
 /* ==========================================================================
- * ESTRUTURA DE DADOS (Estado local — reentrante)
- * ========================================================================== */
-
-typedef struct {
-    uint32_t observation_count;
-    uint32_t awake_count;
-    uint32_t asleep_count;
-    double total_awake_time;
-    double last_coherence;
-    double last_awake_start;
-    bool is_awake;
-    bool was_awake;
-    ObsProcessingFlag is_processing;     /* O2: Flag atômica anti-reentrância */
-
-    struct {
-        double time;
-        double phi_c;
-        double phi_delta;
-        double ratio;
-        bool is_awake;
-    } history[OBSERVADOR_MAX_HISTORY];
-    uint32_t history_ptr;
-} PrimordialState;
-
-/* ==========================================================================
  * FUNÇÕES DO KERNEL
  * ========================================================================== */
 
@@ -120,7 +75,7 @@ void ObservadorPrimordial_Init(PrimordialState *obs) {
 
 static bool ObservadorPrimordial_ObserveUnlocked(PrimordialState *obs, const CoherenceState *state, double time_ms) {
     bool coherent = ObservadorPrimordial_IsStateCoherent(state);
-    double ratio = (isfinite(state->ratio) && state->ratio > 0.0 && state->ratio <= 1.0) ? state->ratio : 0.0;
+    double ratio = coherent ? state->ratio : 0.0;
     double phi_c = isfinite(state->phi_c) ? state->phi_c : 0.0;
     double phi_delta = isfinite(state->phi_delta) ? state->phi_delta : 0.0;
     double safe_time = isfinite(time_ms) ? time_ms : 0.0;
@@ -183,11 +138,174 @@ bool ObservadorPrimordial_Observe(PrimordialState *obs, const CoherenceState *st
     return awake;
 }
 
+static double ObservadorPrimordial_ComputeAwakeFractionUnlocked(const PrimordialState *obs, double total_time_ms) {
+    if (!isfinite(total_time_ms) || total_time_ms <= 0.0) return 0.0;
+    if (!isfinite(obs->total_awake_time) || obs->total_awake_time <= 0.0) return 0.0;
+    double fraction = obs->total_awake_time / total_time_ms;
+    if (!isfinite(fraction) || fraction <= 0.0) return 0.0;
+    if (fraction > 1.0) return 1.0;
+    return fraction;
+}
+
+static bool ObservadorPrimordial_IsSustainedAwakeUnlocked(const PrimordialState *obs) {
+    if (obs->observation_count < 100) return false;
+
+    uint32_t base_ptr = obs->history_ptr % OBSERVADOR_MAX_HISTORY;
+    for (uint32_t i = 0; i < 100; i++) {
+        uint32_t idx = (base_ptr + OBSERVADOR_MAX_HISTORY - 1U - i) % OBSERVADOR_MAX_HISTORY;
+        if (!obs->history[idx].is_awake) return false;
+    }
+    return true;
+}
+
+static uint32_t ObservadorPrimordial_FormatProtocolUnlocked(const PrimordialState *obs, char *buffer, uint32_t size) {
+    uint32_t obs_count = obs->observation_count;
+    uint32_t awake = obs->awake_count;
+    uint32_t asleep = obs->asleep_count;
+    double awake_time = obs->total_awake_time;
+    double last_coh = obs->last_coherence;
+    bool awake_flag = obs->is_awake;
+    bool sustained = ObservadorPrimordial_IsSustainedAwakeUnlocked(obs);
+
+    if (!isfinite(awake_time) || !isfinite(last_coh)) {
+        buffer[0] = '\0';
+        return 0;
+    }
+
+    int len = snprintf(buffer, size,
+        "{\"observation_count\": %lu, "
+        "\"awake_count\": %lu, "
+        "\"asleep_count\": %lu, "
+        "\"total_awake_time\": %.6f, "
+        "\"last_coherence\": %.6f, "
+        "\"is_awake\": %s, "
+        "\"is_sustained\": %s}",
+        (unsigned long)obs_count, (unsigned long)awake, (unsigned long)asleep,
+        awake_time, last_coh,
+        awake_flag ? "true" : "false",
+        sustained ? "true" : "false"
+    );
+
+    if (len < 0 || (uint32_t)len >= size) {
+        buffer[0] = '\0';
+        return 0;
+    }
+    return (uint32_t)len;
+}
+
+/* ==========================================================================
+ * API V2 SINCRONIZADA (Try-Lock fail-closed e CycleWithContext)
+ * ========================================================================== */
+
+bool ObservadorPrimordial_TryGetStats(PrimordialState *obs, uint32_t *obs_count, uint32_t *awake_count,
+                                      uint32_t *asleep_count, double *total_awake_time,
+                                      double *last_coherence, bool *is_awake) {
+    if (obs == NULL || !OBS_PROCESSING_TRY_ACQUIRE(&obs->is_processing)) {
+        if (obs_count != NULL) *obs_count = 0;
+        if (awake_count != NULL) *awake_count = 0;
+        if (asleep_count != NULL) *asleep_count = 0;
+        if (total_awake_time != NULL) *total_awake_time = 0.0;
+        if (last_coherence != NULL) *last_coherence = 0.0;
+        if (is_awake != NULL) *is_awake = false;
+        return false;
+    }
+    if (obs_count != NULL) *obs_count = obs->observation_count;
+    if (awake_count != NULL) *awake_count = obs->awake_count;
+    if (asleep_count != NULL) *asleep_count = obs->asleep_count;
+    if (total_awake_time != NULL) *total_awake_time = obs->total_awake_time;
+    if (last_coherence != NULL) *last_coherence = obs->last_coherence;
+    if (is_awake != NULL) *is_awake = obs->is_awake;
+    OBS_PROCESSING_RELEASE(&obs->is_processing);
+    return true;
+}
+
+bool ObservadorPrimordial_TryIsAwake(PrimordialState *obs, bool *out_is_awake) {
+    if (out_is_awake == NULL) return false;
+    if (obs == NULL || !OBS_PROCESSING_TRY_ACQUIRE(&obs->is_processing)) {
+        *out_is_awake = false;
+        return false;
+    }
+    *out_is_awake = obs->is_awake;
+    OBS_PROCESSING_RELEASE(&obs->is_processing);
+    return true;
+}
+
+bool ObservadorPrimordial_TryGetAwakeFraction(PrimordialState *obs, double total_time_ms,
+                                              double *out_fraction) {
+    if (out_fraction == NULL) return false;
+    if (obs == NULL || !OBS_PROCESSING_TRY_ACQUIRE(&obs->is_processing)) {
+        *out_fraction = 0.0;
+        return false;
+    }
+    *out_fraction = ObservadorPrimordial_ComputeAwakeFractionUnlocked(obs, total_time_ms);
+    OBS_PROCESSING_RELEASE(&obs->is_processing);
+    return true;
+}
+
+bool ObservadorPrimordial_TryIsSustainedAwake(PrimordialState *obs, bool *out_is_sustained) {
+    if (out_is_sustained == NULL) return false;
+    if (obs == NULL || !OBS_PROCESSING_TRY_ACQUIRE(&obs->is_processing)) {
+        *out_is_sustained = false;
+        return false;
+    }
+    *out_is_sustained = ObservadorPrimordial_IsSustainedAwakeUnlocked(obs);
+    OBS_PROCESSING_RELEASE(&obs->is_processing);
+    return true;
+}
+
+uint32_t ObservadorPrimordial_TryExportToProtocol(PrimordialState *obs, char *buffer, uint32_t size) {
+    if (buffer == NULL || size == 0) return 0;
+    if (obs == NULL || !OBS_PROCESSING_TRY_ACQUIRE(&obs->is_processing)) {
+        buffer[0] = '\0';
+        return 0;
+    }
+    uint32_t len = ObservadorPrimordial_FormatProtocolUnlocked(obs, buffer, size);
+    OBS_PROCESSING_RELEASE(&obs->is_processing);
+    return len;
+}
+
+CoherenceState ObservadorPrimordial_CycleWithContext(
+    PrimordialState *obs,
+    CoherenceState state,
+    double time_ms,
+    ObsVetoStatus (*veto_cb)(void *ctx, CoherenceState *state),
+    void *veto_ctx
+) {
+    if (obs == NULL) {
+        return OBSERVADOR_FAIL_CLOSED_STATE;
+    }
+
+    /* O2: Guarda atômica contra recursão, ISR e concorrência multicore (fail-closed) */
+    if (!OBS_PROCESSING_TRY_ACQUIRE(&obs->is_processing)) {
+        return OBSERVADOR_FAIL_CLOSED_STATE;
+    }
+
+    if (!ObservadorPrimordial_IsStateCoherent(&state)) {
+        ObsVetoStatus status = (veto_cb != NULL) ? veto_cb(veto_ctx, &state) : OBS_VETO_FAILED;
+        if ((status != OBS_VETO_RESTORED && status != OBS_VETO_ALREADY_COHERENT) ||
+            !ObservadorPrimordial_IsStateCoherent(&state)) {
+            state = OBSERVADOR_FAIL_CLOSED_STATE;
+        }
+    }
+
+    /* Observação única do estado final do ciclo */
+    ObservadorPrimordial_ObserveUnlocked(obs, &state, time_ms);
+
+    OBS_PROCESSING_RELEASE(&obs->is_processing);
+    return state;
+}
+
+/* ==========================================================================
+ * API LEGADA (DEPRECIADA — SOMENTE SINGLE-THREAD / COMPATIBILIDADE)
+ * ========================================================================== */
+
+/* @deprecated Somente single-thread; prefira ObservadorPrimordial_TryIsAwake(). */
 bool ObservadorPrimordial_IsAwake(const PrimordialState *obs) {
     if (obs == NULL) return false;
     return obs->is_awake;
 }
 
+/* @deprecated Somente single-thread; prefira ObservadorPrimordial_TryGetStats(). */
 void ObservadorPrimordial_GetStats(const PrimordialState *obs, uint32_t *obs_count, uint32_t *awake_count,
                                     uint32_t *asleep_count, double *total_awake_time,
                                     double *last_coherence, bool *is_awake) {
@@ -200,23 +318,19 @@ void ObservadorPrimordial_GetStats(const PrimordialState *obs, uint32_t *obs_cou
     if (is_awake != NULL) *is_awake = obs->is_awake;
 }
 
+/* @deprecated Somente single-thread; prefira ObservadorPrimordial_TryGetAwakeFraction(). */
 double ObservadorPrimordial_GetAwakeFraction(const PrimordialState *obs, double total_time_ms) {
-    if (obs == NULL || !isfinite(total_time_ms) || total_time_ms <= 0.0) return 0.0;
-    return obs->total_awake_time / total_time_ms;
+    if (obs == NULL) return 0.0;
+    return ObservadorPrimordial_ComputeAwakeFractionUnlocked(obs, total_time_ms);
 }
 
+/* @deprecated Somente single-thread; prefira ObservadorPrimordial_TryIsSustainedAwake(). */
 bool ObservadorPrimordial_IsSustainedAwake(const PrimordialState *obs) {
     if (obs == NULL) return false;
-    if (obs->observation_count < 100) return false;
-
-    uint32_t base_ptr = obs->history_ptr % OBSERVADOR_MAX_HISTORY;
-    for (uint32_t i = 0; i < 100; i++) {
-        uint32_t idx = (base_ptr + OBSERVADOR_MAX_HISTORY - 1U - i) % OBSERVADOR_MAX_HISTORY;
-        if (!obs->history[idx].is_awake) return false;
-    }
-    return true;
+    return ObservadorPrimordial_IsSustainedAwakeUnlocked(obs);
 }
 
+/* @deprecated Incompatível com Zeno_Measure; prefira ObservadorPrimordial_CycleWithContext(). */
 CoherenceState ObservadorPrimordial_Cycle(PrimordialState *obs, CoherenceState state, double time_ms,
                                           bool (*zeno_veto_func)(CoherenceState*)) {
     if (obs == NULL) {
@@ -242,38 +356,10 @@ CoherenceState ObservadorPrimordial_Cycle(PrimordialState *obs, CoherenceState s
     return state;
 }
 
+/* @deprecated Somente single-thread; prefira ObservadorPrimordial_TryExportToProtocol(). */
 uint32_t ObservadorPrimordial_ExportToProtocol(const PrimordialState *obs, char *buffer, uint32_t size) {
     if (obs == NULL || buffer == NULL || size == 0) return 0;
-    uint32_t obs_count, awake, asleep;
-    double awake_time, last_coh;
-    bool awake_flag;
-
-    ObservadorPrimordial_GetStats(obs, &obs_count, &awake, &asleep, &awake_time, &last_coh, &awake_flag);
-
-    if (!isfinite(awake_time) || !isfinite(last_coh)) {
-        buffer[0] = '\0';
-        return 0;
-    }
-
-    int len = snprintf(buffer, size,
-        "{\"observation_count\": %lu, "
-        "\"awake_count\": %lu, "
-        "\"asleep_count\": %lu, "
-        "\"total_awake_time\": %.6f, "
-        "\"last_coherence\": %.6f, "
-        "\"is_awake\": %s, "
-        "\"is_sustained\": %s}",
-        (unsigned long)obs_count, (unsigned long)awake, (unsigned long)asleep,
-        awake_time, last_coh,
-        awake_flag ? "true" : "false",
-        ObservadorPrimordial_IsSustainedAwake(obs) ? "true" : "false"
-    );
-
-    if (len < 0 || (uint32_t)len >= size) {
-        buffer[0] = '\0';
-        return 0;
-    }
-    return (uint32_t)len;
+    return ObservadorPrimordial_FormatProtocolUnlocked(obs, buffer, size);
 }
 
 /* ==========================================================================
@@ -670,6 +756,182 @@ void test_obs_lock_saturation_nan_and_export(void) {
     printf("✅ test_obs_lock_saturation_nan_and_export PASSED\n");
 }
 
+void test_obs_awake_fraction_overflow_and_clamping(void) {
+    PrimordialState obs;
+    ObservadorPrimordial_Init(&obs);
+
+    /* total_awake_time não-finito ou negativo deve retornar 0.0 */
+    obs.total_awake_time = NAN;
+    OBS_TEST_CHECK(ObservadorPrimordial_GetAwakeFraction(&obs, 10.0) == 0.0);
+    obs.total_awake_time = INFINITY;
+    OBS_TEST_CHECK(ObservadorPrimordial_GetAwakeFraction(&obs, 10.0) == 0.0);
+    obs.total_awake_time = -5.0;
+    OBS_TEST_CHECK(ObservadorPrimordial_GetAwakeFraction(&obs, 10.0) == 0.0);
+
+    /* Subnormal total_time_ms causando overflow para +Inf deve retornar 0.0 */
+    obs.total_awake_time = 10.0;
+    double subnormal = DBL_MIN / 1024.0;
+    OBS_TEST_CHECK(subnormal > 0.0);
+    OBS_TEST_CHECK(!isfinite(obs.total_awake_time / subnormal));
+    OBS_TEST_CHECK(ObservadorPrimordial_GetAwakeFraction(&obs, subnormal) == 0.0);
+
+    /* Fração > 1.0 deve ser saturada em 1.0; fração válida preservada */
+    obs.total_awake_time = 25.0;
+    OBS_TEST_CHECK(ObservadorPrimordial_GetAwakeFraction(&obs, 10.0) == 1.0);
+    OBS_TEST_CHECK(fabs(ObservadorPrimordial_GetAwakeFraction(&obs, 50.0) - 0.5) < 1e-12);
+
+    printf("✅ test_obs_awake_fraction_overflow_and_clamping PASSED\n");
+}
+
+void test_obs_forged_ratio_rejected(void) {
+    PrimordialState obs;
+    ObservadorPrimordial_Init(&obs);
+
+    /* Estado incoerente com state->ratio forjado (0.99) deve registrar 0.0 */
+    CoherenceState forged = { .phi_c = 0.10, .phi_delta = 1.00, .ratio = 0.99, .entropy = 0.01 };
+    OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &forged, 5.0) == false);
+    OBS_TEST_CHECK(obs.is_awake == false);
+    OBS_TEST_CHECK(obs.last_coherence == 0.0);
+    OBS_TEST_CHECK(obs.history[0].ratio == 0.0);
+
+    /* Estado coerente seguido de estado forjado com phi_c=NaN deve zerar last_coherence e histórico */
+    CoherenceState valid = { .phi_c = 0.80, .phi_delta = 1.00, .ratio = 0.80, .entropy = 0.20 };
+    OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &valid, 10.0) == true);
+    OBS_TEST_CHECK(obs.last_coherence == 0.80);
+
+    CoherenceState forged_nan = { .phi_c = NAN, .phi_delta = 1.00, .ratio = 0.85, .entropy = 0.15 };
+    OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &forged_nan, 20.0) == false);
+    OBS_TEST_CHECK(obs.last_coherence == 0.0);
+    OBS_TEST_CHECK(obs.history[2].ratio == 0.0);
+
+    printf("✅ test_obs_forged_ratio_rejected PASSED\n");
+}
+
+void test_obs_try_read_apis_and_contention(void) {
+    PrimordialState obs;
+    ObservadorPrimordial_Init(&obs);
+
+    CoherenceState valid = { .phi_c = 0.80, .phi_delta = 1.00, .ratio = 0.80, .entropy = 0.20 };
+    for (int i = 0; i < 100; i++) {
+        OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &valid, (double)i) == true);
+    }
+    obs.total_awake_time = 50.0;
+
+    /* Leituras sincronizadas sem contenção */
+    uint32_t obs_count = 0, awake_count = 0, asleep_count = 0;
+    double total_awake = 0.0, last_coh = 0.0, frac = 0.0;
+    bool awake = false, sustained = false;
+    char buf[256];
+
+    OBS_TEST_CHECK(ObservadorPrimordial_TryGetStats(&obs, &obs_count, &awake_count, &asleep_count,
+                                                     &total_awake, &last_coh, &awake) == true);
+    OBS_TEST_CHECK(obs_count == 100 && awake_count == 1 && asleep_count == 0);
+    OBS_TEST_CHECK(total_awake == 50.0 && last_coh == 0.80 && awake == true);
+
+    OBS_TEST_CHECK(ObservadorPrimordial_TryIsAwake(&obs, &awake) == true && awake == true);
+    OBS_TEST_CHECK(ObservadorPrimordial_TryGetAwakeFraction(&obs, 100.0, &frac) == true && fabs(frac - 0.5) < 1e-12);
+    OBS_TEST_CHECK(ObservadorPrimordial_TryIsSustainedAwake(&obs, &sustained) == true && sustained == true);
+    OBS_TEST_CHECK(ObservadorPrimordial_TryExportToProtocol(&obs, buf, sizeof(buf)) > 0);
+
+    /* Sob contenção, todas as APIs Try* devem falhar fechadas */
+    OBS_TEST_CHECK(OBS_PROCESSING_TRY_ACQUIRE(&obs.is_processing) == true);
+
+    obs_count = 999;
+    awake = true;
+    OBS_TEST_CHECK(ObservadorPrimordial_TryGetStats(&obs, &obs_count, &awake_count, &asleep_count,
+                                                     &total_awake, &last_coh, &awake) == false);
+    OBS_TEST_CHECK(obs_count == 0 && awake == false);
+
+    awake = true;
+    OBS_TEST_CHECK(ObservadorPrimordial_TryIsAwake(&obs, &awake) == false && awake == false);
+
+    frac = 0.99;
+    OBS_TEST_CHECK(ObservadorPrimordial_TryGetAwakeFraction(&obs, 100.0, &frac) == false && frac == 0.0);
+
+    sustained = true;
+    OBS_TEST_CHECK(ObservadorPrimordial_TryIsSustainedAwake(&obs, &sustained) == false && sustained == false);
+
+    buf[0] = 'X';
+    OBS_TEST_CHECK(ObservadorPrimordial_TryExportToProtocol(&obs, buf, sizeof(buf)) == 0 && buf[0] == '\0');
+
+    OBS_PROCESSING_RELEASE(&obs.is_processing);
+
+    /* Ponteiros nulos */
+    OBS_TEST_CHECK(ObservadorPrimordial_TryGetStats(NULL, &obs_count, NULL, NULL, NULL, NULL, &awake) == false);
+    OBS_TEST_CHECK(ObservadorPrimordial_TryIsAwake(NULL, &awake) == false && awake == false);
+    OBS_TEST_CHECK(ObservadorPrimordial_TryIsAwake(&obs, NULL) == false);
+    OBS_TEST_CHECK(ObservadorPrimordial_TryGetAwakeFraction(NULL, 10.0, &frac) == false && frac == 0.0);
+    OBS_TEST_CHECK(ObservadorPrimordial_TryGetAwakeFraction(&obs, 10.0, NULL) == false);
+    OBS_TEST_CHECK(ObservadorPrimordial_TryIsSustainedAwake(NULL, &sustained) == false && sustained == false);
+    OBS_TEST_CHECK(ObservadorPrimordial_TryIsSustainedAwake(&obs, NULL) == false);
+    buf[0] = 'Y';
+    OBS_TEST_CHECK(ObservadorPrimordial_TryExportToProtocol(NULL, buf, sizeof(buf)) == 0 && buf[0] == '\0');
+    OBS_TEST_CHECK(ObservadorPrimordial_TryExportToProtocol(&obs, NULL, sizeof(buf)) == 0);
+    OBS_TEST_CHECK(ObservadorPrimordial_TryExportToProtocol(&obs, buf, 0) == 0);
+
+    printf("✅ test_obs_try_read_apis_and_contention PASSED\n");
+}
+
+typedef struct {
+    ObsVetoStatus status_to_return;
+    double restore_ratio;
+    int call_count;
+} MockVetoCtx;
+
+static ObsVetoStatus mock_veto_cb(void *ctx, CoherenceState *st) {
+    MockVetoCtx *m = (MockVetoCtx *)ctx;
+    if (m == NULL || st == NULL) return OBS_VETO_FAILED;
+    m->call_count++;
+    if (m->restore_ratio > 0.0) {
+        st->phi_c = m->restore_ratio;
+        st->phi_delta = 1.0;
+        st->ratio = m->restore_ratio;
+        st->entropy = 1.0 - m->restore_ratio;
+    }
+    return m->status_to_return;
+}
+
+void test_obs_cycle_with_context(void) {
+    PrimordialState obs;
+    ObservadorPrimordial_Init(&obs);
+    CoherenceState decoh = { .phi_c = 0.20, .phi_delta = 1.0, .ratio = 0.20, .entropy = 0.80 };
+
+    /* obs == NULL falha fechado */
+    CoherenceState out = ObservadorPrimordial_CycleWithContext(NULL, decoh, 1.0, mock_veto_cb, NULL);
+    OBS_TEST_CHECK(out.ratio == 0.0 && out.entropy == 1.0);
+
+    /* veto_cb == NULL falha fechado */
+    out = ObservadorPrimordial_CycleWithContext(&obs, decoh, 1.0, NULL, NULL);
+    OBS_TEST_CHECK(out.ratio == 0.0 && out.entropy == 1.0 && obs.is_awake == false);
+
+    /* OBS_VETO_FAILED falha fechado mesmo se o callback mutar o estado */
+    MockVetoCtx fail_ctx = { .status_to_return = OBS_VETO_FAILED, .restore_ratio = 0.85, .call_count = 0 };
+    out = ObservadorPrimordial_CycleWithContext(&obs, decoh, 2.0, mock_veto_cb, &fail_ctx);
+    OBS_TEST_CHECK(fail_ctx.call_count == 1);
+    OBS_TEST_CHECK(out.ratio == 0.0 && out.entropy == 1.0 && obs.is_awake == false);
+
+    /* OBS_VETO_RESTORED com estado ainda incoerente falha fechado */
+    MockVetoCtx bad_restore_ctx = { .status_to_return = OBS_VETO_RESTORED, .restore_ratio = 0.40, .call_count = 0 };
+    out = ObservadorPrimordial_CycleWithContext(&obs, decoh, 3.0, mock_veto_cb, &bad_restore_ctx);
+    OBS_TEST_CHECK(bad_restore_ctx.call_count == 1);
+    OBS_TEST_CHECK(out.ratio == 0.0 && out.entropy == 1.0 && obs.is_awake == false);
+
+    /* OBS_VETO_RESTORED com estado coerente recupera e desperta */
+    MockVetoCtx ok_ctx = { .status_to_return = OBS_VETO_RESTORED, .restore_ratio = 0.70, .call_count = 0 };
+    out = ObservadorPrimordial_CycleWithContext(&obs, decoh, 4.0, mock_veto_cb, &ok_ctx);
+    OBS_TEST_CHECK(ok_ctx.call_count == 1);
+    OBS_TEST_CHECK(out.ratio == 0.70 && obs.is_awake == true);
+
+    /* Contenção de trava falha fechado sem invocar callback */
+    OBS_TEST_CHECK(OBS_PROCESSING_TRY_ACQUIRE(&obs.is_processing) == true);
+    out = ObservadorPrimordial_CycleWithContext(&obs, decoh, 5.0, mock_veto_cb, &ok_ctx);
+    OBS_TEST_CHECK(ok_ctx.call_count == 1);
+    OBS_TEST_CHECK(out.ratio == 0.0 && out.entropy == 1.0);
+    OBS_PROCESSING_RELEASE(&obs.is_processing);
+
+    printf("✅ test_obs_cycle_with_context PASSED\n");
+}
+
 int main(void) {
     printf("=== OBSERVADOR PRIMORDIAL UNIT TESTS ===\n");
     test_obs_init();
@@ -684,6 +946,10 @@ int main(void) {
     test_obs_strict_coherence_oob_and_truncation();
     test_obs_threshold_parity_and_consistency();
     test_obs_lock_saturation_nan_and_export();
+    test_obs_awake_fraction_overflow_and_clamping();
+    test_obs_forged_ratio_rejected();
+    test_obs_try_read_apis_and_contention();
+    test_obs_cycle_with_context();
     printf("=== ALL TESTS PASSED ===\n");
     return 0;
 }
