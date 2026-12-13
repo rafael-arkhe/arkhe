@@ -10,14 +10,18 @@ use arkhe_pqc_core::{
     generate_ml_dsa_65_keypair, MlDsa65PrivateKey, MlDsa65PublicKey, ML_DSA_65_PK_LEN,
     ML_DSA_65_SIG_LEN,
 };
+use arkhe_verify_primitives::signature::{Fips204Context, FIPS204_CTX_HYBRID_PQC_V1};
 use ed25519_dalek::{
     Signature as Ed25519Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey,
 };
 use rand::rngs::OsRng;
 
-/// Empty domain-separation context imported from the canonical FIPS 204
-/// registry in `arkhe-verify-primitives` for transition compatibility.
-const ML_DSA_CONTEXT: &[u8] = arkhe_verify_primitives::signature::FIPS204_CTX_LEGACY_EMPTY;
+/// Canonical FIPS 204 domain-separation context for hybrid PQC signatures.
+pub const DEFAULT_HYBRID_CONTEXT: Fips204Context = Fips204Context::HybridPqcV1;
+
+/// Default raw context bytes (`b"arkhe-hybrid-pqc-v1"`) used by
+/// [`HybridSigningKey::sign`] and [`HybridVerifyingKey::verify`].
+pub const ML_DSA_CONTEXT: &[u8] = FIPS204_CTX_HYBRID_PQC_V1;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PqcSignatureError {
@@ -92,15 +96,27 @@ pub fn generate_hybrid_keypair() -> Result<HybridKeyPair, PqcSignatureError> {
 }
 
 impl HybridSigningKey {
-    /// Signs `msg` under both schemes. The resulting `HybridSignature` is
-    /// only meaningful together — an attacker who can forge one half still
-    /// cannot produce a signature that passes [`HybridVerifyingKey::verify`].
+    /// Signs `msg` under both schemes using the canonical registered hybrid
+    /// context ([`Fips204Context::HybridPqcV1`]). The resulting
+    /// `HybridSignature` is only meaningful together — an attacker who can
+    /// forge one half still cannot produce a signature that passes
+    /// [`HybridVerifyingKey::verify`].
     pub fn sign(&self, msg: &[u8]) -> Result<HybridSignature, PqcSignatureError> {
+        self.sign_with_context(msg, DEFAULT_HYBRID_CONTEXT)
+    }
+
+    /// Signs `msg` under both schemes using an explicit registered
+    /// [`Fips204Context`] for the ML-DSA-65 half.
+    pub fn sign_with_context(
+        &self,
+        msg: &[u8],
+        context: Fips204Context,
+    ) -> Result<HybridSignature, PqcSignatureError> {
         let ed_sig: Ed25519Signature = self.ed25519.sign(msg);
 
         let ml_sig = self
             .ml_dsa
-            .sign(msg, ML_DSA_CONTEXT)
+            .sign(msg, context.as_bytes())
             .map_err(|_| PqcSignatureError::MlDsaSign)?;
 
         Ok(HybridSignature {
@@ -130,18 +146,30 @@ impl HybridSigningKey {
 }
 
 impl HybridVerifyingKey {
-    /// Verifies `sig` over `msg`. **Both** sub-signatures must be valid —
-    /// this is the entire point of a hybrid scheme: a single broken
-    /// primitive (classical or post-quantum) must not be enough to forge a
-    /// signature.
+    /// Verifies `sig` over `msg` using [`Fips204Context::HybridPqcV1`].
+    /// **Both** sub-signatures must be valid — this is the entire point of a
+    /// hybrid scheme: a single broken primitive (classical or post-quantum)
+    /// must not be enough to forge a signature. Never silently retries with an
+    /// empty context.
     pub fn verify(&self, msg: &[u8], sig: &HybridSignature) -> Result<(), PqcSignatureError> {
+        self.verify_with_context(msg, sig, DEFAULT_HYBRID_CONTEXT)
+    }
+
+    /// Verifies `sig` over `msg` using an explicit registered [`Fips204Context`]
+    /// for the ML-DSA-65 half. Both sub-signatures must be valid.
+    pub fn verify_with_context(
+        &self,
+        msg: &[u8],
+        sig: &HybridSignature,
+        context: Fips204Context,
+    ) -> Result<(), PqcSignatureError> {
         let ed_sig = Ed25519Signature::from_bytes(&sig.ed_sig);
         self.ed25519
             .verify(msg, &ed_sig)
             .map_err(|_| PqcSignatureError::Ed25519Invalid)?;
 
         self.ml_dsa
-            .verify(msg, &sig.ml_sig, ML_DSA_CONTEXT)
+            .verify(msg, &sig.ml_sig, context.as_bytes())
             .map_err(|_| PqcSignatureError::MlDsaInvalid)?;
 
         Ok(())
@@ -155,12 +183,26 @@ impl HybridVerifyingKey {
         self.ml_dsa.to_bytes()
     }
 
-    /// Verifies only the ML-DSA-65 half of `sig`, ignoring the Ed25519 half.
+    /// Verifies only the ML-DSA-65 half of `sig` under
+    /// [`Fips204Context::HybridPqcV1`], ignoring the Ed25519 half.
     /// For callers operating under a PQC-only policy that don't require the
     /// classical signature to also be present/valid — see
     /// `arkhe-web3-security`'s `WalletPolicy::PqcOnly`.
     pub fn verify_ml_dsa_only(&self, msg: &[u8], sig: &HybridSignature) -> bool {
-        self.ml_dsa.verify(msg, &sig.ml_sig, ML_DSA_CONTEXT).is_ok()
+        self.verify_ml_dsa_only_with_context(msg, sig, DEFAULT_HYBRID_CONTEXT)
+    }
+
+    /// Verifies only the ML-DSA-65 half of `sig` under an explicit registered
+    /// [`Fips204Context`], ignoring the Ed25519 half.
+    pub fn verify_ml_dsa_only_with_context(
+        &self,
+        msg: &[u8],
+        sig: &HybridSignature,
+        context: Fips204Context,
+    ) -> bool {
+        self.ml_dsa
+            .verify(msg, &sig.ml_sig, context.as_bytes())
+            .is_ok()
     }
 }
 
@@ -229,5 +271,38 @@ mod tests {
         let derived = kp.signing_key.verifying_key();
         assert_eq!(derived.ed25519_bytes(), kp.verifying_key.ed25519_bytes());
         assert_eq!(derived.ml_dsa_bytes(), kp.verifying_key.ml_dsa_bytes());
+    }
+
+    #[test]
+    fn default_hybrid_signature_uses_registered_non_empty_context_without_empty_fallback() {
+        let kp = generate_hybrid_keypair().unwrap();
+        let msg = b"hybrid context separation test";
+        let sig = kp.signing_key.sign(msg).unwrap();
+
+        assert_eq!(ML_DSA_CONTEXT, b"arkhe-hybrid-pqc-v1");
+        assert!(kp
+            .verifying_key
+            .verify_with_context(msg, &sig, Fips204Context::HybridPqcV1)
+            .is_ok());
+        // Must not verify under LegacyEmpty or any other context.
+        assert!(kp
+            .verifying_key
+            .verify_with_context(msg, &sig, Fips204Context::LegacyEmpty)
+            .is_err());
+        assert!(kp
+            .verifying_key
+            .verify_with_context(msg, &sig, Fips204Context::EvidentialV3)
+            .is_err());
+
+        // Legacy empty-context signature must be rejected by default strict verify().
+        let legacy_sig = kp
+            .signing_key
+            .sign_with_context(msg, Fips204Context::LegacyEmpty)
+            .unwrap();
+        assert!(kp.verifying_key.verify(msg, &legacy_sig).is_err());
+        assert!(kp
+            .verifying_key
+            .verify_with_context(msg, &legacy_sig, Fips204Context::LegacyEmpty)
+            .is_ok());
     }
 }

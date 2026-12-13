@@ -41,9 +41,10 @@ impl CryptoSuite {
 fn map_signature_error(err: SignatureError) -> VerifyError {
     match err {
         SignatureError::InvalidPublicKey => VerifyError::InvalidPublicKey,
-        SignatureError::WeakPublicKey
-        | SignatureError::UnregisteredContext
-        | SignatureError::InvalidSignature => VerifyError::InvalidSignature,
+        SignatureError::UnregisteredContext => VerifyError::UnregisteredContext,
+        SignatureError::WeakPublicKey | SignatureError::InvalidSignature => {
+            VerifyError::InvalidSignature
+        }
         SignatureError::WrongPublicKeyLength { expected, actual }
         | SignatureError::WrongSignatureLength { expected, actual } => {
             VerifyError::WrongLength { expected, actual }
@@ -275,6 +276,35 @@ mod tests {
         // Uma assinatura do vazio não vale para um message não-vazio.
         assert_eq!(
             verify_signature_inner(MESSAGE, &sign(1, b""), &public_hex(1), &root),
+            Err(VerifyError::InvalidSignature)
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn ml_dsa_65_accepts_evidential_v3_and_preserves_unregistered_context_error() {
+        let (pk, sk) = arkhe_pqc_core::keygen_ml_dsa_65_from_seed(&[0x33u8; 32]);
+        let pk_bytes = pk.to_bytes();
+        let message = b"arkhe-evidential-v3-checkpoint-payload";
+        let sig = sk
+            .sign_deterministic(message, b"arkhe-evidential-v3")
+            .expect("sign");
+
+        assert_eq!(
+            verify_ml_dsa_65_with_context(message, &sig, &pk_bytes, b"arkhe-evidential-v3"),
+            Ok(())
+        );
+        assert_eq!(
+            verify_ml_dsa_65_with_context(message, &sig, &pk_bytes, b"unregistered-ctx"),
+            Err(VerifyError::UnregisteredContext)
+        );
+        // Wrong registered context fails with InvalidSignature and never retries empty context.
+        assert_eq!(
+            verify_ml_dsa_65_with_context(message, &sig, &pk_bytes, b"arkhe-evidential-v2"),
+            Err(VerifyError::InvalidSignature)
+        );
+        assert_eq!(
+            verify_ml_dsa_65_with_context(message, &sig, &pk_bytes, b""),
             Err(VerifyError::InvalidSignature)
         );
     }

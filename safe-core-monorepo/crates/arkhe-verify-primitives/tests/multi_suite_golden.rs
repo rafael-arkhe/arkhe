@@ -39,7 +39,11 @@ fn golden_canonical_digest_binds_suite_id_deterministically() {
     assert_ne!(env44.canonical_digest(), env_ed.canonical_digest());
 }
 
-#[cfg(all(feature = "ml-dsa-65", feature = "ml-dsa-44", feature = "ed25519-legacy"))]
+#[cfg(all(
+    feature = "ml-dsa-65",
+    feature = "ml-dsa-44",
+    feature = "ed25519-legacy"
+))]
 #[test]
 fn golden_matrix_verifies_all_suites_and_blocks_downgrade() {
     use ed25519_dalek::{Signer, SigningKey};

@@ -62,6 +62,7 @@ pub mod signature;
 pub mod wasm;
 
 pub use arkhe_mmr::{ConsistencyProof as MmrConsistencyProof, InclusionProof as MmrInclusionProof};
+pub use arkhe_verify_primitives::{MmrProfile, MmrProfilePolicy};
 pub use attestation::{
     attestation_subject, attestation_subject_for_suite, verify_parsed_attestation_inner,
     Attestation, AttestationConsistencyProof, AttestationReport, ATTESTATION_DOMAIN,
@@ -78,8 +79,11 @@ pub use merkle::{merkle_root_from_leaves, verify_consistency_inner, verify_inclu
 pub use mmr::{
     bag_mmr_peaks, compute_mmr_peaks, compute_mmr_root, mmr_consistency_proof_from_leaves,
     mmr_inclusion_proof_from_leaves, mmr_root_from_leaves, verify_mmr_consistency,
-    verify_mmr_consistency_inner, verify_mmr_consistency_v2_inner, verify_mmr_inclusion_inner,
-    verify_mmr_inclusion_v2_inner,
+    verify_mmr_consistency_inner, verify_mmr_consistency_v1_with_policy,
+    verify_mmr_consistency_v2_inner, verify_mmr_consistency_v2_with_policy,
+    verify_mmr_inclusion_inner, verify_mmr_inclusion_v1_with_policy, verify_mmr_inclusion_v2_inner,
+    verify_mmr_inclusion_v2_with_policy, verify_ovb_mmr_consistency_with_policy,
+    verify_wormgraph_mmr_at_1_with_policy,
 };
 pub use ovb::{
     build_custom_ovb_bundle, build_demo_ovb_bundle, build_ovb_bundle_with_signer,
