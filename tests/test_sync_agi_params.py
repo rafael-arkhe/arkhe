@@ -199,4 +199,3 @@ def test_rejects_regime_perturbation_tolerance_below_base(tmp_path: Path) -> Non
 
     with pytest.raises(ValueError, match="sharp_warmup_perturbation_tolerance"):
         sync_agi_params.load_manifest(bad_manifest)
-
