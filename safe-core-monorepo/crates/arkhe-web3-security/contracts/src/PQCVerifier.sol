@@ -44,16 +44,26 @@ contract PQCVerifier {
     event HybridSignatureVerified(address indexed account, bytes32 indexed messageHash);
 
     error NotRegistered();
+    error UnauthorizedCaller();
+    error AlreadyRegistered();
+    error InvalidAddress();
+    error InvalidCommitment();
     error ClassicalSignatureInvalid();
     error OracleAttestationInvalid();
 
     constructor(address _authorizedOracle) {
+        if (_authorizedOracle == address(0)) revert InvalidAddress();
         authorizedOracle = _authorizedOracle;
     }
 
     /// @notice Registers a hybrid account: binds an on-chain address to its classical
     /// signer and a commitment to its ML-DSA-65 public key.
     function registerAccount(address account, address classicalSigner, bytes32 mlDsaPubKeyCommitment) external {
+        if (msg.sender != account) revert UnauthorizedCaller();
+        if (accounts[account].registered) revert AlreadyRegistered();
+        if (account == address(0) || classicalSigner == address(0)) revert InvalidAddress();
+        if (mlDsaPubKeyCommitment == bytes32(0)) revert InvalidCommitment();
+
         accounts[account] =
             HybridAccount({classicalSigner: classicalSigner, mlDsaPubKeyCommitment: mlDsaPubKeyCommitment, registered: true});
         emit AccountRegistered(account, classicalSigner, mlDsaPubKeyCommitment);
@@ -97,7 +107,7 @@ contract PQCVerifier {
 
         bytes32 attestationHash = keccak256(abi.encode(messageHash, acct.mlDsaPubKeyCommitment));
         address recoveredOracle = ecrecover(attestationHash, oracleV, oracleR, oracleS);
-        if (recoveredOracle != authorizedOracle) {
+        if (recoveredOracle == address(0) || recoveredOracle != authorizedOracle) {
             revert OracleAttestationInvalid();
         }
 
