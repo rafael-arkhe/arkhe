@@ -16,9 +16,9 @@ repos:
 
   - repo: local
     hooks:
-      - id: ptbr-hygiene
-        name: Verificador de higiene linguística pt-BR
-        entry: python3 tools/scripts/check_ptbr_hygiene.py
+      - id: ptbr-guard
+        name: Verificador centralizado de governança pt-BR
+        entry: python3 tools/scripts/ptbr_guard.py --repo-root . --glossary governance/ptbr-glossary.v1.json --config .github/ptbr-guard.json --baseline .github/ptbr-baseline.json --fail-on-stale-baseline true
         language: system
         pass_filenames: false
       - id: pt-br-locale

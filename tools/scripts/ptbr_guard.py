@@ -39,8 +39,11 @@ DEFAULT_IGNORED_DIRS = {
     "__pycache__",
     "build",
     "dist",
+    "dist-app",
     "node_modules",
+    "pkg-web",
     "quarantine",
+    "storybook-static",
     "target",
     "tmp",
     "upstream",
@@ -67,9 +70,12 @@ GLOSSARY_SELF_FILES = HUB_GLOSSARY_SELF_FILES | {
 }
 
 SEMVER_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
+SOURCE_EXT_RE = re.compile(r"^\.[A-Za-z0-9]+$")
 WILDCARD_CHARS = set("*?[")
 
 PT_PT_LOCALE_FILE_RE = re.compile(r"^pt[-_]pt\.(ts|tsx|js|mjs|cjs|json)$", re.IGNORECASE)
+PT_PT_FILENAME_RE = re.compile(r"(?:^|[/_.-])pt[-_]pt(?:[/_.-]|$)", re.IGNORECASE)
+MINIFIED_JS_SUFFIXES = (".min.js", ".min.mjs", ".min.cjs")
 EN_CATALOG_NAMES = {"en.json", "en-us.json", "en_us.json"}
 PT_BR_CATALOG_NAMES = {"pt-br.json", "pt_br.json"}
 
@@ -203,6 +209,9 @@ class GuardConfig:
     html_lang_ignore_globs: tuple[str, ...] = ()
     html_lang_allowed_placeholders: tuple[str, ...] = ()
     docs_language_ignore_globs: tuple[str, ...] = ()
+    lexicon_source_extensions: tuple[str, ...] = ()
+    lexicon_ignore_globs: tuple[str, ...] = ()
+    include_tests_in_lexicon: bool = False
 
 
 def _normalize_rel_pattern(pattern: str) -> str:
@@ -270,6 +279,9 @@ def validate_guard_config(
         "htmlLangIgnoreGlobs",
         "htmlLangAllowedPlaceholders",
         "docsLanguageIgnoreGlobs",
+        "lexiconSourceExtensions",
+        "lexiconIgnoreGlobs",
+        "includeTestsInLexicon",
     }
     if schema and isinstance(schema.get("required"), list):
         required_keys = list(schema["required"])
@@ -324,7 +336,7 @@ def validate_guard_config(
                     f"Caminho inválido em 'glossaryFiles': '{item}' não pode conter coringas."
                 )
 
-    for glob_field in ("htmlLangIgnoreGlobs", "docsLanguageIgnoreGlobs"):
+    for glob_field in ("htmlLangIgnoreGlobs", "docsLanguageIgnoreGlobs", "lexiconIgnoreGlobs"):
         globs = _validate_string_list(glob_field)
         if globs is None:
             continue
@@ -339,6 +351,24 @@ def validate_guard_config(
                     f"Padrão excessivamente amplo em '{glob_field}': '{pat}' "
                     "(exige prefixo de diretório concreto; coringas na raiz são proibidos)."
                 )
+
+    source_exts = _validate_string_list("lexiconSourceExtensions")
+    if source_exts is not None:
+        seen_lower: set[str] = set()
+        for ext in source_exts:
+            cleaned = ext.strip()
+            if not SOURCE_EXT_RE.match(cleaned):
+                errors.append(
+                    f"Extensão inválida em 'lexiconSourceExtensions': '{ext}' "
+                    "(deve iniciar com '.' seguido apenas de letras/dígitos, ex.: '.ts')."
+                )
+            elif cleaned.lower() in seen_lower:
+                errors.append(f"Valor duplicado em 'lexiconSourceExtensions': '{ext}'.")
+            else:
+                seen_lower.add(cleaned.lower())
+
+    if "includeTestsInLexicon" in config and not isinstance(config["includeTestsInLexicon"], bool):
+        errors.append("Campo 'includeTestsInLexicon' deve ser um booleano (true/false).")
 
     placeholders = _validate_string_list("htmlLangAllowedPlaceholders")
     if placeholders is not None:
@@ -379,6 +409,13 @@ def load_guard_config(
             docs_language_ignore_globs=tuple(
                 _normalize_rel_pattern(p) for p in raw.get("docsLanguageIgnoreGlobs", [])
             ),
+            lexicon_source_extensions=tuple(
+                p.strip().lower() for p in raw.get("lexiconSourceExtensions", [])
+            ),
+            lexicon_ignore_globs=tuple(
+                _normalize_rel_pattern(p) for p in raw.get("lexiconIgnoreGlobs", [])
+            ),
+            include_tests_in_lexicon=bool(raw.get("includeTestsInLexicon", False)),
         ),
         [],
     )
@@ -555,6 +592,11 @@ def check_pt_pt_lexicon(
         if config is not None
         else GLOSSARY_SELF_FILES
     )
+    source_extensions = (
+        {ext.lower() for ext in config.lexicon_source_extensions} if config is not None else set()
+    )
+    lexicon_ignore_globs = config.lexicon_ignore_globs if config is not None else ()
+    include_tests = config.include_tests_in_lexicon if config is not None else False
 
     compiled_terms: list[tuple[str, str, re.Pattern[str]]] = [
         (
@@ -571,8 +613,27 @@ def check_pt_pt_lexicon(
 
     for fpath in files:
         rel = _rel_posix(fpath, repo_root)
-        if rel in glossary_files or _is_test_file(fpath.name):
+        if rel in glossary_files:
             continue
+        if _matches_any_glob(rel, lexicon_ignore_globs):
+            continue
+        if _is_test_file(fpath.name) and not include_tests:
+            continue
+
+        if PT_PT_FILENAME_RE.search(rel):
+            files_with_violations.add(rel)
+            findings.append(
+                Finding(
+                    rule="pt-pt-file",
+                    file=rel,
+                    line=1,
+                    message=(
+                        f'Arquivo de variante pt-PT "{rel}" detectado; '
+                        "padronize o catálogo para pt-BR."
+                    ),
+                    fingerprint=f"pt-pt-file:{rel}",
+                )
+            )
 
         suffix = fpath.suffix.lower()
         in_docs = (
@@ -581,10 +642,13 @@ def check_pt_pt_lexicon(
             and not rel.startswith("docs/en/")
             and fpath.name not in DEFAULT_EXCLUDED_DOC_NAMES
         )
-        in_html = suffix == ".html"
+        in_html = suffix in {".html", ".htm"}
         in_i18n = _is_i18n_file(rel) and suffix in {".ts", ".tsx", ".js", ".mjs", ".json"}
+        in_source = suffix in source_extensions and not fpath.name.lower().endswith(
+            MINIFIED_JS_SUFFIXES
+        )
 
-        if not (in_html or in_docs or in_i18n):
+        if not (in_html or in_docs or in_i18n or in_source):
             continue
 
         raw = _read_text_safe(fpath)

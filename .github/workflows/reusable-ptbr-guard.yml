@@ -30,7 +30,7 @@ on:
       fail_on_stale_baseline:
         description: "Falhar o job quando existirem entradas obsoletas resolvidas no baseline"
         type: boolean
-        default: false
+        default: true
       glossary_ref:
         description: "Commit SHA ou tag opcional de rafael-arkhe/arkhe para o glossário e validador"
         type: string
@@ -139,7 +139,7 @@ jobs:
             "--check-i18n-catalogs" "${CHECK_I18N_CATALOGS:-true}"
             "--check-docs-language" "${CHECK_DOCS_LANGUAGE:-true}"
             "--fail-on-regression" "${FAIL_ON_REGRESSION:-true}"
-            "--fail-on-stale-baseline" "${FAIL_ON_STALE_BASELINE:-false}"
+            "--fail-on-stale-baseline" "${FAIL_ON_STALE_BASELINE:-true}"
           )
 
           if [[ -n "${BASELINE_PATH:-}" && -f "${BASELINE_PATH}" ]]; then

@@ -9,5 +9,17 @@
   "htmlLangAllowedPlaceholders": [
     "{{locale}}"
   ],
-  "docsLanguageIgnoreGlobs": []
+  "docsLanguageIgnoreGlobs": [],
+  "lexiconSourceExtensions": [
+    ".ts",
+    ".tsx",
+    ".js",
+    ".jsx",
+    ".mjs",
+    ".cjs",
+    ".vue",
+    ".svelte"
+  ],
+  "lexiconIgnoreGlobs": [],
+  "includeTestsInLexicon": true
 }

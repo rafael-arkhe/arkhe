@@ -1,0 +1,485 @@
+# Workflow de empacotamento e release do aplicativo Tauri v2 (`arkhe-ui/src-tauri/`).
+# Produz instaladores Windows (`.msi` via WiX e `.exe` via NSIS) e Android (`.apk`),
+# gera checksums `SHA256SUMS` / `SHA256SUMS.json` e opcionalmente publica GitHub Release.
+name: arkhe-ui Empacotamento e Release (Windows e Android)
+
+on:
+  workflow_dispatch:
+    inputs:
+      android_targets:
+        description: "Alvos Android separados por vírgula (ex.: aarch64 ou aarch64,armv7,i686,x86_64)"
+        type: string
+        required: false
+        default: "aarch64"
+      publish_release:
+        description: "Publicar os instaladores no GitHub Release ao final"
+        type: boolean
+        required: false
+        default: false
+      release_tag:
+        description: "Tag da release no GitHub (obrigatória quando publish_release=true; ex.: arkhe-ui-v0.2.3)"
+        type: string
+        required: false
+        default: ""
+      prerelease:
+        description: "Marcar a GitHub Release como pré-release"
+        type: boolean
+        required: false
+        default: true
+  push:
+    tags:
+      - 'arkhe-ui-v*'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  toolchain:
+    name: Carregar manifesto de toolchain e versão Tauri
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      node-version: ${{ steps.manifest.outputs.node_version }}
+      npm-version: ${{ steps.manifest.outputs.npm_version }}
+      rust-version: ${{ steps.manifest.outputs.rust_version }}
+      wasm-bindgen-version: ${{ steps.manifest.outputs.wasm_bindgen_version }}
+      artifact-version: ${{ steps.manifest.outputs.artifact_version }}
+      artifact-archive: ${{ steps.manifest.outputs.artifact_archive }}
+      app-version: ${{ steps.manifest.outputs.app_version }}
+    steps:
+      - name: Checkout manifesto e tauri.conf.json
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            toolchain-manifest.json
+            arkhe-ui/src-tauri/tauri.conf.json
+          sparse-checkout-cone-mode: false
+
+      - name: Ler versões fixadas em toolchain-manifest.json e tauri.conf.json
+        id: manifest
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, pathlib
+          data = json.loads(pathlib.Path("toolchain-manifest.json").read_text(encoding="utf-8"))
+          tauri = json.loads(pathlib.Path("arkhe-ui/src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
+          print(f"node_version={data['node']['version']}")
+          print(f"npm_version={data['npm']['version']}")
+          print(f"rust_version={data['rust']['version']}")
+          print(f"wasm_bindgen_version={data['wasmBindgenCli']['version']}")
+          print(f"artifact_version={data['wasmArtifact']['version']}")
+          print(f"artifact_archive={data['wasmArtifact']['archive']}")
+          print(f"app_version={tauri['version']}")
+          PY
+
+  build-wasm:
+    name: Compilar e empacotar arkhe-verify-wasm
+    needs: toolchain
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      CARGO_TERM_COLOR: never
+    steps:
+      - name: Checkout repositório
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Configurar Node.js (fixado pelo manifesto)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ needs.toolchain.outputs.node-version }}
+
+      - name: Configurar Rust CI (versão fixada pelo manifesto)
+        uses: ./.github/actions/setup-rust-ci
+        with:
+          toolchain: ${{ needs.toolchain.outputs.rust-version }}
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+          workspaces: safe-core-monorepo -> target
+          enable-sccache: 'false'
+
+      - name: Cache wasm-bindgen-cli
+        id: wb-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: ${{ runner.os }}-wasm-bindgen-${{ needs.toolchain.outputs.wasm-bindgen-version }}
+
+      - name: Instalar wasm-bindgen-cli na versão fixada
+        if: steps.wb-cache.outputs.cache-hit != 'true'
+        working-directory: safe-core-monorepo
+        env:
+          WASM_BINDGEN_VERSION: ${{ needs.toolchain.outputs.wasm-bindgen-version }}
+        run: cargo install wasm-bindgen-cli --version "${WASM_BINDGEN_VERSION}" --locked
+
+      - name: Compilar arkhe-verify-wasm a partir do código-fonte
+        working-directory: arkhe-ui
+        run: node scripts/ensure-wasm.mjs --local --force
+
+      - name: Empacotar bundle WASM web e verificar SHA256SUMS
+        working-directory: arkhe-ui
+        run: |
+          node scripts/package-wasm-artifact.mjs --out-dir ../safe-core-monorepo/crates/arkhe-verify-wasm/dist-wasm
+          cd ../safe-core-monorepo/crates/arkhe-verify-wasm/dist-wasm
+          sha256sum --check --strict SHA256SUMS
+
+      - name: Enviar artefato WASM pré-compilado
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: arkhe-ui-packaging-wasm-${{ github.sha }}
+          path: safe-core-monorepo/crates/arkhe-verify-wasm/dist-wasm/
+          if-no-files-found: error
+          retention-days: 7
+
+  package-windows:
+    name: Empacotar Windows (.msi WiX e .exe NSIS)
+    needs: [toolchain, build-wasm]
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      CARGO_TERM_COLOR: never
+    steps:
+      - name: Checkout repositório
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ needs.toolchain.outputs.node-version }}
+          cache: 'npm'
+          cache-dependency-path: arkhe-ui/package-lock.json
+
+      - name: Configurar Rust (stable)
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: Cache dependências Cargo (Windows)
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: arkhe-ui/src-tauri -> target
+          shared-key: arkhe-ui-packaging-windows
+
+      - name: Baixar artefato WASM pré-compilado
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: arkhe-ui-packaging-wasm-${{ github.sha }}
+          path: wasm-artifact
+
+      - name: Instalar dependências npm
+        working-directory: arkhe-ui
+        run: npm ci
+
+      - name: Extrair bundle WASM validado por SHA-256
+        working-directory: arkhe-ui
+        shell: bash
+        env:
+          ARKHE_WASM_ARTIFACT_URL: file://${{ github.workspace }}/wasm-artifact/${{ needs.toolchain.outputs.artifact-archive }}
+          ARKHE_WASM_MANIFEST_PATH: ${{ github.workspace }}/wasm-artifact/manifest.json
+        run: node scripts/ensure-wasm.mjs --force
+
+      - name: Compilar instaladores Windows (.msi via WiX e .exe via NSIS)
+        working-directory: arkhe-ui
+        env:
+          ARKHE_WASM_MANIFEST_PATH: ${{ github.workspace }}/wasm-artifact/manifest.json
+        run: npm run tauri:build:windows
+
+      - name: Assinar instaladores Windows (opcional quando segredos estiverem configurados)
+        if: github.event_name != 'pull_request'
+        working-directory: arkhe-ui
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          WINDOWS_TIMESTAMP_URL: ${{ secrets.WINDOWS_TIMESTAMP_URL }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrEmpty($env:WINDOWS_CERTIFICATE_BASE64) -or [string]::IsNullOrEmpty($env:WINDOWS_CERTIFICATE_PASSWORD)) {
+            Write-Host "::notice::Segredos de assinatura Windows não configurados; mantendo instaladores sem assinatura Authenticode."
+            exit 0
+          }
+          $certPath = Join-Path $env:RUNNER_TEMP "arkhe-signing-cert.pfx"
+          [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE_BASE64))
+          $timestampUrl = if ([string]::IsNullOrEmpty($env:WINDOWS_TIMESTAMP_URL)) { "http://timestamp.digicert.com" } else { $env:WINDOWS_TIMESTAMP_URL }
+          $signtool = Get-ChildItem -Path "C:\Program Files (x86)\Windows Kits\10\bin" -Filter "signtool.exe" -Recurse |
+            Where-Object { $_.FullName -like "*\x64\signtool.exe" } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+          if (-not $signtool) {
+            throw "signtool.exe não encontrado no Windows SDK."
+          }
+          try {
+            $files = @()
+            $files += Get-ChildItem -Path "src-tauri/target/release/bundle/msi" -Filter "*.msi" -Recurse -ErrorAction SilentlyContinue
+            $files += Get-ChildItem -Path "src-tauri/target/release/bundle/nsis" -Filter "*.exe" -Recurse -ErrorAction SilentlyContinue
+            foreach ($file in $files) {
+              & $signtool.FullName sign /fd SHA256 /f $certPath /p $env:WINDOWS_CERTIFICATE_PASSWORD /tr $timestampUrl /td SHA256 $file.FullName
+              if ($LASTEXITCODE -ne 0) {
+                throw "Falha ao assinar $($file.Name)"
+              }
+            }
+          } finally {
+            if (Test-Path $certPath) {
+              Remove-Item -Force $certPath
+            }
+          }
+
+      - name: Coletar instaladores Windows e gerar/verificar SHA256SUMS
+        working-directory: arkhe-ui
+        run: |
+          node scripts/package-installers.mjs \
+            --input-dir src-tauri/target/release/bundle/msi \
+            --input-dir src-tauri/target/release/bundle/nsis \
+            --out-dir dist-installers/windows \
+            --require-extensions .msi,.exe
+          node scripts/package-installers.mjs --verify dist-installers/windows --require-extensions .msi,.exe
+
+      - name: Enviar artefatos Windows (.msi, .exe e SHA256SUMS)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: arkhe-ui-installers-windows-${{ github.sha }}
+          path: arkhe-ui/dist-installers/windows/
+          if-no-files-found: error
+          retention-days: 30
+
+  package-android:
+    name: Empacotar Android (.apk)
+    needs: [toolchain, build-wasm]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      CARGO_TERM_COLOR: never
+    steps:
+      - name: Checkout repositório
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ needs.toolchain.outputs.node-version }}
+          cache: 'npm'
+          cache-dependency-path: arkhe-ui/package-lock.json
+
+      - name: Configurar Rust (stable + alvos Android)
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+
+      - name: Cache dependências Cargo (Android)
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: arkhe-ui/src-tauri -> target
+          shared-key: arkhe-ui-packaging-android
+
+      - name: Configurar JDK 17 e Android SDK/NDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "${JAVA_HOME_17_X64:-}" && -d "${JAVA_HOME_17_X64}" ]]; then
+            echo "JAVA_HOME=${JAVA_HOME_17_X64}" >> "$GITHUB_ENV"
+            echo "${JAVA_HOME_17_X64}/bin" >> "$GITHUB_PATH"
+          else
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends openjdk-17-jdk
+            JAVA_DIR="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
+            echo "JAVA_HOME=${JAVA_DIR}" >> "$GITHUB_ENV"
+          fi
+
+          ANDROID_SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=${ANDROID_SDK}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${ANDROID_SDK}" >> "$GITHUB_ENV"
+
+          NDK_DIR="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+          if [[ -z "${NDK_DIR}" || ! -d "${NDK_DIR}" ]]; then
+            NDK_DIR="$(find "${ANDROID_SDK}/ndk" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V | tail -n 1 || true)"
+          fi
+          if [[ -z "${NDK_DIR}" || ! -d "${NDK_DIR}" ]]; then
+            yes | "${ANDROID_SDK}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+            "${ANDROID_SDK}/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" "platforms;android-35" "build-tools;35.0.0"
+            NDK_DIR="${ANDROID_SDK}/ndk/27.2.12479018"
+          fi
+          echo "NDK_HOME=${NDK_DIR}" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=${NDK_DIR}" >> "$GITHUB_ENV"
+          echo "JDK/Android configurados: ANDROID_HOME=${ANDROID_SDK} | NDK_HOME=${NDK_DIR}"
+
+      - name: Baixar artefato WASM pré-compilado
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: arkhe-ui-packaging-wasm-${{ github.sha }}
+          path: wasm-artifact
+
+      - name: Instalar dependências npm
+        working-directory: arkhe-ui
+        run: npm ci
+
+      - name: Extrair bundle WASM validado por SHA-256
+        working-directory: arkhe-ui
+        env:
+          ARKHE_WASM_ARTIFACT_URL: file://${{ github.workspace }}/wasm-artifact/${{ needs.toolchain.outputs.artifact-archive }}
+          ARKHE_WASM_MANIFEST_PATH: ${{ github.workspace }}/wasm-artifact/manifest.json
+        run: node scripts/ensure-wasm.mjs --force
+
+      - name: Inicializar projeto Android Tauri e aplicar regras ProGuard
+        working-directory: arkhe-ui
+        run: |
+          set -euo pipefail
+          npx tauri android init --ci
+          if [[ -f src-tauri/android/proguard-rules.pro && -d src-tauri/gen/android/app ]]; then
+            cp src-tauri/android/proguard-rules.pro src-tauri/gen/android/app/proguard-rules.pro
+          fi
+
+      - name: Compilar APK Android
+        working-directory: arkhe-ui
+        env:
+          ARKHE_WASM_MANIFEST_PATH: ${{ github.workspace }}/wasm-artifact/manifest.json
+          ANDROID_TARGETS: ${{ inputs.android_targets || 'aarch64' }}
+        run: |
+          set -euo pipefail
+          TARGET_ARGS=()
+          IFS=',' read -ra RAW_TARGETS <<< "${ANDROID_TARGETS}"
+          for t in "${RAW_TARGETS[@]}"; do
+            trimmed="$(echo "${t}" | xargs)"
+            if [[ -n "${trimmed}" ]]; then
+              if [[ ! "${trimmed}" =~ ^(aarch64|armv7|i686|x86_64)$ ]]; then
+                echo "::error::Alvo Android inválido: ${trimmed}"
+                exit 1
+              fi
+              TARGET_ARGS+=(--target "${trimmed}")
+            fi
+          done
+          npx tauri android build --apk "${TARGET_ARGS[@]}"
+
+      - name: Assinar APK Android com keystore (opcional quando segredos estiverem configurados)
+        if: github.event_name != 'pull_request'
+        working-directory: arkhe-ui
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${ANDROID_KEYSTORE_BASE64}" || -z "${ANDROID_KEYSTORE_PASSWORD}" || -z "${ANDROID_KEY_ALIAS}" || -z "${ANDROID_KEY_PASSWORD}" ]]; then
+            echo "::notice::Segredos de keystore Android não configurados; mantendo APK de preview sem assinatura."
+            exit 0
+          fi
+
+          BUILD_TOOLS_DIR="$(find "${ANDROID_HOME}/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          ZIPALIGN="${BUILD_TOOLS_DIR}/zipalign"
+          APKSIGNER="${BUILD_TOOLS_DIR}/apksigner"
+          KEYSTORE_PATH="${RUNNER_TEMP}/arkhe-release.keystore"
+
+          trap 'rm -f "${KEYSTORE_PATH}"' EXIT
+          printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 --decode > "${KEYSTORE_PATH}"
+
+          mapfile -t APKS < <(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' | LC_ALL=C sort)
+          if [[ "${#APKS[@]}" -eq 0 ]]; then
+            echo "::error::Nenhum arquivo .apk encontrado para assinatura."
+            exit 1
+          fi
+
+          for apk in "${APKS[@]}"; do
+            aligned="${apk%.apk}-aligned.apk"
+            signed="${apk%-unsigned.apk}.apk"
+            "${ZIPALIGN}" -f -p 4 "${apk}" "${aligned}"
+            "${APKSIGNER}" sign \
+              --ks "${KEYSTORE_PATH}" \
+              --ks-pass "env:ANDROID_KEYSTORE_PASSWORD" \
+              --ks-key-alias "${ANDROID_KEY_ALIAS}" \
+              --key-pass "env:ANDROID_KEY_PASSWORD" \
+              --out "${signed}" \
+              "${aligned}"
+            "${APKSIGNER}" verify "${signed}"
+            rm -f "${aligned}"
+            if [[ "${apk}" != "${signed}" ]]; then
+              rm -f "${apk}"
+            fi
+          done
+
+      - name: Coletar APKs Android e gerar/verificar SHA256SUMS
+        working-directory: arkhe-ui
+        run: |
+          set -euo pipefail
+          node scripts/package-installers.mjs \
+            --input-dir src-tauri/gen/android/app/build/outputs/apk \
+            --out-dir dist-installers/android \
+            --require-extensions .apk
+          node scripts/package-installers.mjs --verify dist-installers/android --require-extensions .apk
+          (cd dist-installers/android && sha256sum --check --strict SHA256SUMS)
+
+      - name: Enviar artefatos Android (.apk e SHA256SUMS)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: arkhe-ui-installers-android-${{ github.sha }}
+          path: arkhe-ui/dist-installers/android/
+          if-no-files-found: error
+          retention-days: 30
+
+  prepare-release:
+    name: Resolver metadados da GitHub Release
+    needs: [toolchain, package-windows, package-android]
+    if: github.event_name != 'pull_request' && (startsWith(github.ref, 'refs/tags/arkhe-ui-v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      name: ${{ steps.meta.outputs.name }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+    steps:
+      - name: Validar e resolver tag da release
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.release_tag }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          APP_VERSION: ${{ needs.toolchain.outputs.app-version }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" == refs/tags/arkhe-ui-v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            IS_PRE="false"
+          else
+            TAG="${INPUT_TAG:-arkhe-ui-v${APP_VERSION}}"
+            IS_PRE="${INPUT_PRERELEASE:-true}"
+          fi
+          if [[ ! "${TAG}" =~ ^arkhe-ui-v[0-9A-Za-z._+-]+$ ]]; then
+            echo "::error::Tag de release inválida: ${TAG}"
+            exit 1
+          fi
+          {
+            echo "tag=${TAG}"
+            echo "name=Arkhe UI ${TAG}"
+            echo "prerelease=${IS_PRE}"
+          } >> "$GITHUB_OUTPUT"
+
+  publish-release:
+    name: Publicar instaladores Windows e Android no GitHub Release
+    needs: [prepare-release, package-windows, package-android]
+    if: github.event_name != 'pull_request' && (startsWith(github.ref, 'refs/tags/arkhe-ui-v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release))
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/reusable-release-publish.yml
+    with:
+      artifact_pattern: arkhe-ui-installers-*-${{ github.sha }}
+      release_tag: ${{ needs.prepare-release.outputs.tag }}
+      release_name: ${{ needs.prepare-release.outputs.name }}
+      prerelease: ${{ needs.prepare-release.outputs.prerelease == 'true' }}
+      generate_release_notes: true
