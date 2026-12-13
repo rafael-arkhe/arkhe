@@ -17,9 +17,9 @@ pub mod types;
 pub use anchor::{AnchorSnapshot, MonotonicAnchorState};
 pub use mmr::{
     record_leaf_digest, verify_consistency_proof_checked, verify_inclusion_proof_checked,
-    verify_mmr_consistency, verify_mmr_inclusion, Blake3Mmr, Blake3MmrBatch, Blake3MmrDelta,
-    ConsistencyProof, InclusionProof, MmrBatchDelta, MmrBatchOverlay, MmrConsistencyProof,
-    MmrError, MmrInclusionProof, BLAKE3_LEN, PROFILE_ID,
+    verify_mmr_consistency, verify_mmr_inclusion, Blake3Mmr, Blake3MmrBatch, Blake3MmrCheckpoint,
+    Blake3MmrDelta, ConsistencyProof, InclusionProof, MmrBatchDelta, MmrBatchOverlay,
+    MmrCheckpoint, MmrConsistencyProof, MmrError, MmrInclusionProof, BLAKE3_LEN, PROFILE_ID,
 };
 pub use receipt::VerifiedReceipt;
 pub use spiffe::{
@@ -29,7 +29,7 @@ pub use spiffe::{
 pub use types::{
     decode_32, derive_enclave_report_data, verify_records_against_anchor, ChainError,
     EvidenceRecord, EvidenceVerifyError, EvidentialReceipt, PinnedEnclaveTrust, SignedCheckpoint,
-    TeeAttestationEvidence, TeePlatform, TrustedWitness, WitnessCosignature,
-    ATTESTATION_CHAIN_DOMAIN, CHECKPOINT_DOMAIN, GENESIS_HASH, ML_DSA_65_CTX, RECORD_HASH_DOMAIN,
-    REPORT_DATA_DOMAIN, WITNESS_COSIGN_DOMAIN,
+    TdxAttestationVerification, TeeAttestationEvidence, TeePlatform, TrustedWitness,
+    WitnessCosignature, ATTESTATION_CHAIN_DOMAIN, CHECKPOINT_DOMAIN, GENESIS_HASH, ML_DSA_65_CTX,
+    RECORD_HASH_DOMAIN, REPORT_DATA_DOMAIN, WITNESS_COSIGN_DOMAIN,
 };

@@ -1,55 +1,25 @@
 # arkhe-agent-vm
 
-Arkhe Agent VM (AAVM): lifecycle-managed, policy-constrained agent
-identities, integrating three already-verified crates rather than
-reinventing any of them:
+Arkhe Agent VM (AAVM): identidades de agentes com ciclo de vida gerenciado e restritas por política, integrando crates já verificados em vez de reinventá-los:
 
-- **`arkhe-identity`** — each AAVM gets a [`Gdid`] derived from a truncated
-  BLAKE3 hash of its ML-DSA-65 public key (tagged `Gdid::VERSION_ML_DSA_65`).
-- **`arkhe-crypto-pqc`** — each AAVM's identity is a hybrid Ed25519 +
-  ML-DSA-65 keypair (see [ADR-0001](../../docs/decisions/ADR-0001-two-pqc-crates.md):
-  native secret-key zeroization matters here, since `create_vm` briefly
-  holds live secret material).
-- **`arkhe-web3-security`** — creation, destruction, and per-action checks
-  are recorded to its `EvidenceBus` under invariant IDs `FI-A01`–`FI-A08`.
-- **`arkhe-agi`** — `AAVMManager::spawn_agent_session` wraps a real
-  `AgiCoordinator` (safety check → inference call → memory write → history
-  update) so every `process()` call is gated by the owning AAVM's *live*
-  `AgentPolicy` and `LifecycleState`. See "Execution environment" below.
+- **`arkhe-identity`** — cada AAVM recebe um [`Gdid`] derivado de um hash BLAKE3 truncado de sua chave pública ML-DSA-65 (marcado com `Gdid::VERSION_ML_DSA_65`).
+- **`arkhe-crypto-pqc`** — a identidade de cada AAVM é um par de chaves híbrido Ed25519 + ML-DSA-65 (veja [ADR-0001](../../docs/decisions/ADR-0001-two-pqc-crates.md): a zeroização nativa de chave secreta importa aqui, pois `create_vm` mantém brevemente material secreto ativo).
+- **`arkhe-web3-security`** — criação, destruição e verificações por ação são registradas em seu `EvidenceBus` sob os IDs de invariante `FI-A01`–`FI-A08`.
+- **`arkhe-agi`** — `AAVMManager::spawn_agent_session` envolve um `AgiCoordinator` real (verificação de segurança → chamada de inferência → escrita em memória → atualização de histórico) de modo que toda chamada `process()` seja filtrada pela `AgentPolicy` e pelo `LifecycleState` *ativos* da AAVM proprietária. Veja "Ambiente de execução" abaixo.
 
 ## Status
 
-63/63 tests pass. Verified: `../docs/verification/README.md` (run from
-`safe-core-monorepo/`).
+63/63 testes aprovados. Verificado em: `../docs/verification/README.md` (executado a partir de `safe-core-monorepo/`).
 
-## Capability certificates (FI-A08)
+## Certificados de capacidade (FI-A08)
 
-Each AAVM also gets a `arkhe_identity::GdidCertificate` — a **separate**
-capability system from `AgentPolicy`, using `arkhe-identity`'s fixed,
-4-flag `CapabilityBitmap` (`CONSENSUS`/`INFERENCE`/`GOVERNANCE_VOTE`/`HUBBLE_RELAY`)
-rather than `AgentPolicy`'s free-form action strings. Issued and self-signed
-at `create_vm` time using the VM's own Ed25519 sub-key, self-verified
-immediately (FI-A08), and retrievable via `AAVMManager::capability_certificate(id)`.
-`capability_bitmap_from_policy` maps the subset of `AgentPolicy.allowed_capabilities`
-strings that have a corresponding GDID-level flag (e.g. `"llm_inference"` →
-`INFERENCE`) — anything else in the policy is still enforced at the
-`PolicyVerifier`/FI-A04 level, it just has no bit to set here. Two
-different vocabularies for two different scopes, not a bug.
+Cada AAVM também recebe um `arkhe_identity::GdidCertificate` — um sistema de capacidades **separado** de `AgentPolicy`, usando o `CapabilityBitmap` fixo de 4 flags de `arkhe-identity` (`CONSENSUS`/`INFERENCE`/`GOVERNANCE_VOTE`/`HUBBLE_RELAY`) em vez das strings livres de ação de `AgentPolicy`. É emitido e autoassinado em `create_vm` usando a subchave Ed25519 da própria VM, autoverificado imediatamente (FI-A08) e recuperável via `AAVMManager::capability_certificate(id)`. `capability_bitmap_from_policy` mapeia o subconjunto de strings em `AgentPolicy.allowed_capabilities` que possui flag correspondente em nível de GDID (ex.: `"llm_inference"` → `INFERENCE`) — todo o restante da política continua sendo imposto no nível de `PolicyVerifier`/FI-A04. São dois vocabulários distintos para dois escopos distintos, não um bug.
 
-Adding this required a real change to `arkhe-identity` itself:
-`GdidCertificate::issue` existed only as a private, test-only helper before
-this — there was no way to construct a certificate that passed `verify()`
-from outside the crate (`payload()`/`GdidCertPayload` are private). Promoted
-to a real `pub fn`.
+Adicionar isso exigiu uma mudança real no próprio `arkhe-identity`: `GdidCertificate::issue` existia apenas como auxiliar privado restrito a testes e foi promovido a `pub fn`.
 
-## Execution environment: policy-gated agent sessions
+## Ambiente de execução: sessões de agente filtradas por política
 
-`spawn_agent_session` is what makes an AAVM an actual execution
-environment, not just an identity/lifecycle record:
-
-This is the exact pattern used in
-`manager.rs::tests::spawned_agent_session_processes_when_llm_inference_is_allowed`
-(run for real, not just sketched — see Status above):
+`spawn_agent_session` é o que torna uma AAVM um ambiente real de execução, e não apenas um registro de identidade/ciclo de vida. Este é o padrão exato usado em `manager.rs::tests::spawned_agent_session_processes_when_llm_inference_is_allowed`:
 
 ```rust
 use std::sync::Arc;
@@ -84,147 +54,44 @@ let response = coordinator.process("hello").await?; // gated by FI-A04, see belo
 manager.destroy_vm(&vm.id).await?; // FI-A03 recorded; next process() call on `coordinator` now fails
 ```
 
-Every `process()` call goes through [`session::PolicyVerifier`], which
-implements `arkhe_core::SafetyVerifier` — the exact hook `AgiCoordinator`
-already calls before every inference request, not a new one invented for
-this. It enforces **FI-A04**: an action is allowed only if
-`AgentPolicy::allows(action)` holds *and* the VM's `LifecycleState` is
-`Running`. Both are read live through a shared `Arc<RwLock<Lifecycle>>` /
-`Arc<AgentPolicy>` — so `destroy_vm`/`sweep_expired` called on a VM after a
-session was already spawned from it takes effect on that session's *next*
-`process()` call, not just on newly-spawned sessions. Proven with an actual
-`AgiCoordinator`+`NullEngine` in
-`manager.rs::tests::destroying_the_vm_blocks_further_process_calls_on_an_already_spawned_session`.
+Toda chamada `process()` passa por [`session::PolicyVerifier`], que implementa `arkhe_core::SafetyVerifier` — exatamente o gancho que `AgiCoordinator` já invoca antes de cada requisição de inferência. Ele impõe **FI-A04**: uma ação só é permitida se `AgentPolicy::allows(action)` for verdadeira *e* o `LifecycleState` da VM estiver em `Running`. Ambos são lidos ao vivo por meio de `Arc<RwLock<Lifecycle>>` / `Arc<AgentPolicy>` compartilhados — logo, `destroy_vm`/`sweep_expired` sobre uma VM após a criação de uma sessão bloqueia a *próxima* chamada `process()` dessa sessão, comprovado em `manager.rs::tests::destroying_the_vm_blocks_further_process_calls_on_an_already_spawned_session`.
 
-**What this is not:** in-process, type-system-level policy enforcement —
-not OS-level sandboxing. Nothing in this workspace does process isolation,
-resource limiting, or syscall filtering yet (the former `arkhe-tool-sandbox`
-and `arkhe-syscall-bridge` stubs were non-functional placeholders and have
-been removed). A
-`PolicyVerifier` stops a disallowed `process()` call from *starting*; it
-does not constrain what an allowed call can do once inference actually
-runs.
+**O que isto não é:** trata-se de imposição de política em processo e em nível de sistema de tipos — não de sandboxing em nível de sistema operacional. Nada neste workspace faz isolamento de processos, limitação de recursos ou filtragem de syscalls ainda (os antigos stubs `arkhe-tool-sandbox` e `arkhe-syscall-bridge` eram placeholders não funcionais e foram removidos). Um `PolicyVerifier` impede que uma chamada `process()` não autorizada *inicie*; não restringe o que uma chamada autorizada faz depois que a inferência começa.
 
-FI-A04 is formalized in `proofs/lean/AgentVm/PolicyGate.lean` and **is
-type-checked** — `lake build`, 5/5 jobs, exit 0 (`../docs/verification/lake-build-agent-vm-2026-07-11.txt`).
-The first version failed to build (`simp` didn't fully evaluate a concrete
-`BEq` comparison); see that directory's `README.md` for the fix.
+FI-A04 está formalizado em `proofs/lean/AgentVm/PolicyGate.lean` e **verificado por tipos** — `lake build`, 5/5 jobs, código de saída 0 (`../docs/verification/lake-build-agent-vm-2026-07-11.txt`).
 
 ## Snapshots (FI-A05)
 
-`AAVMManager::snapshot(id)` captures a hash-verifiable record of a VM's
-current public state (`gdid`, `LifecycleState`, `AgentPolicy`, timestamp),
-records the integrity verdict to `EvidenceBus`, and returns an
-`AavmSnapshot`. Scoped deliberately narrow — see `src/snapshot.rs`'s doc
-comment: this is a state hash, not a resumable process checkpoint, since
-nothing in this crate (or the `AgiCoordinator` it spawns) persists an
-agent's conversation history anywhere the manager can reach.
-`Snapshot::verify_integrity()` is the "restoration" check in this scoped
-version: it confirms a snapshot hasn't been tampered with since capture,
-not that it can revive a live agent. Formalized (determinism +
-tamper-detection-given-hash-injectivity) in
-`proofs/lean/AgentVm/SnapshotIntegrity.lean`, type-checked.
+`AAVMManager::snapshot(id)` captura um registro verificável por hash do estado público atual de uma VM (`gdid`, `LifecycleState`, `AgentPolicy`, timestamp), registra o veredito de integridade no `EvidenceBus` e retorna um `AavmSnapshot`. O escopo é deliberadamente restrito: trata-se de um hash de estado, não de um checkpoint resumível de processo. `Snapshot::verify_integrity()` confirma que o snapshot não foi adulterado desde a captura. Formalizado em `proofs/lean/AgentVm/SnapshotIntegrity.lean` e verificado por tipos.
 
-## Fail-closed faulting (FI-023) and execution deadlines (FI-055)
+## Falha fechada (FI-023) e prazos de execução (FI-055)
 
-`Lifecycle` gained a fifth state, `SafeClosed`, and an optional `deadline:
-Option<u64>` — both **additive**: no existing variant, transition, or field
-was removed or renamed, so every pre-existing test and both Lean proofs
-(`PolicyGate.lean`, `SnapshotIntegrity.lean`) kept passing unmodified.
+`Lifecycle` recebeu um quinto estado, `SafeClosed`, e um campo opcional `deadline: Option<u64>` — ambos **aditivos**, preservando todos os testes existentes e ambas as provas Lean sem modificação.
 
-- **`Lifecycle::fault()`** (FI-023) forces a transition to `SafeClosed` from
-  *any* non-terminal state (`Creating`, `Running`, or `Terminating`),
-  deliberately skipping the normal `Terminating` step — a fault is an
-  emergency stop, not a graceful shutdown. `SafeClosed` can only go on to
-  `Destroyed`; it can never return to `Running`. `AAVMManager::fault_vm(id)`
-  wraps this and records **FI-A09**; a faulted VM's `PolicyVerifier` rejects
-  every subsequent `process()` call, same live-enforcement guarantee as
-  `destroy_vm` (`faulted_vm_rejects_further_agent_actions`).
-- **`Lifecycle::set_deadline`/`is_past_deadline`** (FI-055) add an optional
-  absolute-timestamp deadline. `AAVMManager::set_deadline(id, Some(t))` sets
-  it; `AAVMManager::sweep_timed_out()` finds every `Running` VM whose
-  deadline is in the past, calls `fault_vm` on each (recording FI-A09), and
-  additionally records a summary **FI-A10** verdict. A VM with no deadline
-  set never times out (`no_deadline_set_never_times_out`).
+- **`Lifecycle::fault()`** (FI-023) força transição para `SafeClosed` a partir de *qualquer* estado não terminal (`Creating`, `Running` ou `Terminating`), pulando deliberadamente `Terminating` (parada de emergência). `SafeClosed` só pode avançar para `Destroyed` e nunca volta a `Running`. `AAVMManager::fault_vm(id)` envolve isso e registra **FI-A09**; o `PolicyVerifier` de uma VM em falha rejeita todas as chamadas `process()` subsequentes (`faulted_vm_rejects_further_agent_actions`).
+- **`Lifecycle::set_deadline`/`is_past_deadline`** (FI-055) adicionam um prazo absoluto opcional por timestamp. `AAVMManager::set_deadline(id, Some(t))` define o prazo; `AAVMManager::sweep_timed_out()` localiza toda VM `Running` cujo prazo expirou, invoca `fault_vm` em cada uma (registrando FI-A09) e registra um veredito resumo **FI-A10**. Uma VM sem prazo nunca expira (`no_deadline_set_never_times_out`).
 
-This is deliberately **not** the redesign a since-superseded planning
-document proposed: that version replaced the state machine outright and
-added `AAVMManager::tick(&mut self)`, which conflicts with the real
-`AAVMManager`'s `&self`-only, `Arc<RwLock<..>>`-based interior-mutability
-design (every other method — `create_vm`, `destroy_vm`, `sweep_expired` —
-takes `&self`). `sweep_timed_out(&self)` matches that existing pattern
-instead of introducing a `&mut self` outlier.
+`sweep_timed_out(&self)` mantém o design existente de mutabilidade interior via `&self` e `Arc<RwLock<..>>`, coerente com `create_vm`, `destroy_vm` e `sweep_expired`.
 
-## Plan kinds: execution vs. service (FI-032)
+## Tipos de plano: execução vs. serviço (FI-032)
 
-`plan.rs` distinguishes two kinds of `arkhe_reasoning::Plan` (the
-`PlanKind` enum itself lives in `arkhe-reasoning`, which stays
-dependency-free — see that crate's docs):
+`plan.rs` distingue dois tipos de `arkhe_reasoning::Plan` (o enum `PlanKind` vive em `arkhe-reasoning`, sem dependências):
 
-- **`PlanKind::Execution`** — must terminate. `evaluate_plan` first
-  validates the plan is acyclic (FI-031), then checks the owning VM's
-  `Lifecycle::is_past_deadline()` (FI-055): past deadline is
-  `PlanOutcome::Failed(PlanFailure::DeadlineExceeded)`; otherwise
-  `PlanOutcome::Done`. A `Lifecycle` with no deadline set never times out
-  (matching `Lifecycle::is_past_deadline`'s own semantics), so an
-  execution plan on such a VM is `Done` as soon as it validates — this is
-  exactly `execution_plan_past_its_deadline_is_failed` /
-  `execution_plan_with_no_deadline_is_done` in `plan.rs`'s tests.
-- **`PlanKind::Service`** — persistent, no deadline enforcement.
-  `evaluate_plan` returns `PlanOutcome::Running` once validated;
-  `evaluate_service_health` is a thin wrapper over
-  `arkhe_health_check::HealthChecker::readiness` for ongoing monitoring —
-  no new health-check machinery invented here.
+- **`PlanKind::Execution`** — deve terminar. `evaluate_plan` valida primeiro que o plano é acíclico (FI-031) e depois consulta `Lifecycle::is_past_deadline()` (FI-055): prazo excedido retorna `PlanOutcome::Failed(PlanFailure::DeadlineExceeded)`; caso contrário, `PlanOutcome::Done`.
+- **`PlanKind::Service`** — persistente, sem imposição de prazo. `evaluate_plan` retorna `PlanOutcome::Running` após validação; `evaluate_service_health` é um invólucro fino sobre `arkhe_health_check::HealthChecker::readiness`.
 
-Building this required fixing `arkhe-health-check` itself, which had never
-been a workspace member before (added this pass): it referenced
-`serde_json::Value` without declaring `serde_json` as a dependency
-(`E0433`), and had a dead `checks.iter().map(|c| c.status).max()` call that
-doesn't compile (`HealthStatus` has no `Ord`) — its result was never even
-read; the function already recomputes `status` via an explicit `any()`
-chain below it. Fixed by adding the missing dependency and deleting the
-dead line, not by inventing an `Ord` semantics nothing actually needed.
+Construir isso exigiu corrigir o próprio `arkhe-health-check` (adicionando `serde_json` ao `Cargo.toml` e removendo uma linha morta que exigia `Ord` em `HealthStatus`).
 
-## What each module actually does
+## O que cada módulo faz
 
-- **`lifecycle.rs`** — a real state machine (`Creating -> Running ->
-  Terminating -> Destroyed`) that *rejects* invalid transitions. An earlier
-  sketch of this had unconditional setters with no validation at all —
-  calling `destroy()` twice would silently "succeed." This version returns
-  `Err(InvalidTransition)` instead; see the module's tests for the specific
-  invalid transitions it catches (skipping `Running`, destroying twice,
-  starting after destroy).
-- **`policy.rs`** — `AgentPolicy` replaces an earlier undefined "Daoloop"
-  placeholder with concrete fields (`max_lifetime_secs`,
-  `allowed_capabilities`) and a real `is_expired()` check.
-- **`manager.rs`** — `AAVMManager::create_vm`/`destroy_vm`/`sweep_expired`.
-  `sweep_expired` exists because the compiler caught a real bug during
-  development: `AgentPolicy` was stored on each VM's handle but never
-  actually read anywhere (`warning: field 'policy' is never read`) — the
-  expiry check it enables was built but not wired in. `sweep_expired`
-  closes that gap: it terminates any AAVM whose own policy says it's
-  outlived `max_lifetime_secs`, regardless of what else asked it to stop.
-  **FI-A07** records evidence for every individual `Lifecycle` transition
-  (not just the higher-level FI-A01–FI-A03 summaries) — `create_vm`'s
-  `Creating -> Running` step previously produced no evidence at all;
-  `destroy_vm` now records two FI-A07 entries (`Running -> Terminating`,
-  `Terminating -> Destroyed`) alongside its existing combined FI-A03
-  verdict, rather than replacing it.
+- **`lifecycle.rs`** — máquina de estados real (`Creating -> Running -> Terminating -> Destroyed`) que *rejeita* transições inválidas com `Err(InvalidTransition)`.
+- **`policy.rs`** — `AgentPolicy` com campos concretos (`max_lifetime_secs`, `allowed_capabilities`) e checagem real `is_expired()`.
+- **`manager.rs`** — `AAVMManager::create_vm`/`destroy_vm`/`sweep_expired`. `sweep_expired` encerra qualquer AAVM que tenha ultrapassado `max_lifetime_secs`. **FI-A07** registra evidências para cada transição individual de `Lifecycle` (`Creating -> Running`, `Running -> Terminating`, `Terminating -> Destroyed`).
 
 ## Logging
 
-`create_vm`/`destroy_vm`/`snapshot` and `PolicyVerifier::verify` emit
-`tracing` events (`info` for normal lifecycle events, `warn` for rejections
-and failures) — structured execution logs at AAVM task boundaries, wired
-into the same `tracing` facade the rest of the workspace already uses (no
-new logging framework introduced).
+`create_vm`/`destroy_vm`/`snapshot` e `PolicyVerifier::verify` emitem eventos `tracing` (`info` para eventos normais de ciclo de vida, `warn` para rejeições e falhas) na mesma fachada `tracing` usada pelo restante do workspace.
 
-## Secret custody
+## Custódia de segredos
 
-`AAVMManager` does **not** retain a VM's signing key for its lifetime. It's
-generated, used once (to self-sign a fixed challenge and verify it — FI-A01,
-proof the VM holds the key matching its own GDID), and dropped — zeroized
-via `arkhe-crypto-pqc`'s native `ZeroizeOnDrop` — before `create_vm`
-returns. Only the public `HybridVerifyingKey` is kept. If a use case needs
-the manager to sign on a VM's behalf later in its life, that's a distinct
-design decision this crate doesn't make.
+`AAVMManager` **não** retém a chave de assinatura de uma VM durante sua vida útil. Ela é gerada, usada uma única vez (para autoassinar um desafio fixo e verificá-lo — FI-A01) e descartada — zeroizada via `ZeroizeOnDrop` nativo de `arkhe-crypto-pqc` — antes do retorno de `create_vm`. Apenas a `HybridVerifyingKey` pública é mantida.

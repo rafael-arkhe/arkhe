@@ -9,6 +9,7 @@ import {
   type AttestationReport,
   DEFAULT_VERIFY_TIMEOUT_MS,
   extractTransferableBuffers,
+  type OvbBundleInput,
   type OvbVerificationReport,
   type TrustRootValidation,
   VerifyWorkerError,
@@ -35,6 +36,8 @@ export interface VerifyRequestOptions {
    * sem cópia estruturada (destacando o buffer no chamador). Padrão: `false`.
    */
   transfer?: boolean;
+  /** Etiqueta BCP-47 opcional (ex.: `'en-US'`, `'pt-BR'`, `'pt-PT'`) para localizar o relatório WASM. */
+  locale?: string;
 }
 
 /** Eventos de ciclo de vida emitidos pelo supervisor do Web Worker. */
@@ -92,14 +95,14 @@ export interface VerifyApi {
 
   /** Verifica um pacote `.ovb` (ZIP v2) fora da thread principal. */
   verifyOvbBundle(
-    bundleBytes: Uint8Array,
+    bundleBytes: OvbBundleInput,
     trustRootJson?: string,
-    optionsOrLocale?: VerifyRequestOptions | string,
+    options?: VerifyRequestOptions | string,
   ): Promise<OvbVerificationReport>;
 
   /** Altera 1 byte num recibo `.ovb` em memória fora da thread principal. */
   tamperOvbReceiptByte(
-    bundleBytes: Uint8Array,
+    bundleBytes: OvbBundleInput,
     receiptIndex: number,
     options?: VerifyRequestOptions,
   ): Promise<Uint8Array>;
@@ -319,6 +322,15 @@ export function createWorkerVerifyApi(
       const crashError = new VerifyWorkerError('worker-crash', message);
       failAllPending(crashError);
 
+      if (workerFactory === null) {
+        disposed = true;
+        settleReadyWithError(crashError);
+        emitLifecycle({ kind: 'failed', reason: message, circuitOpen: true });
+        lifecycleListeners.clear();
+        supervisor.onDispose?.();
+        return;
+      }
+
       const now = supervisor.now();
       const cutoff = now - supervisor.crashWindowMs;
       while (crashTimestamps.length > 0 && crashTimestamps[0] < cutoff) {
@@ -326,7 +338,7 @@ export function createWorkerVerifyApi(
       }
       crashTimestamps.push(now);
 
-      if (crashTimestamps.length >= supervisor.maxCrashes || workerFactory === null) {
+      if (crashTimestamps.length >= supervisor.maxCrashes) {
         openCircuit(message);
         return;
       }
@@ -342,9 +354,9 @@ export function createWorkerVerifyApi(
           options,
         ),
       verifyOvbBundle: (bundleBytes, trustRootJson, optionsOrLocale) => {
-        const options: VerifyRequestOptions | undefined =
+        const normalizedOptions: VerifyRequestOptions | undefined =
           typeof optionsOrLocale === 'string' ? { locale: optionsOrLocale } : optionsOrLocale;
-        const locale = options?.locale;
+        const locale = normalizedOptions?.locale?.trim();
         return sendRequest<OvbVerificationReport>(
           (resolve, reject, cleanup) => ({ kind: 'ovb', resolve, reject, cleanup }),
           (id) => ({
@@ -352,9 +364,9 @@ export function createWorkerVerifyApi(
             id,
             bundleBytes,
             ...(trustRootJson !== undefined ? { trustRootJson } : {}),
-            ...(locale !== undefined ? { locale } : {}),
+            ...(locale ? { locale } : {}),
           }),
-          options,
+          normalizedOptions,
         );
       },
       tamperOvbReceiptByte: (bundleBytes, receiptIndex, options) =>
@@ -660,7 +672,8 @@ export function createWorkerVerifyApi(
             const message = makeMessage(id);
             const transfer =
               options?.transfer === true &&
-              (message.type === 'verify-ovb' || message.type === 'tamper-ovb')
+              (message.type === 'verify-ovb' || message.type === 'tamper-ovb') &&
+              message.bundleBytes instanceof Uint8Array
                 ? extractTransferableBuffers(message.bundleBytes)
                 : [];
             if (transfer.length > 0) {
@@ -730,13 +743,13 @@ export function loadVerify(): Promise<VerifyApi> {
         });
       return createWorkerVerifyApi(createWorker, {
         onDispose: () => {
-          if (pendingVerify === promise) {
+          if (promise !== null && pendingVerify === promise) {
             pendingVerify = null;
           }
         },
       });
     })().catch((error: unknown) => {
-      if (pendingVerify === promise) {
+      if (promise !== null && pendingVerify === promise) {
         pendingVerify = null;
       }
       throw error;

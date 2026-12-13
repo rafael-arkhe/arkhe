@@ -1,8 +1,9 @@
 import { TabPanel, useLiveAnnouncer, useLocale } from '@arkhe/ui';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 
 import { type GgufSessionModel, GgufWorkbenchView } from './GgufWorkbenchView';
 import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
+import { TrustRootDrawer } from './TrustRootDrawer';
 import { TrustRootProvider, useOptionalTrustRoots, useTrustRoots } from './TrustRootProvider';
 import { TrustRootSelector } from './TrustRootSelector';
 import { TrustRootsView } from './TrustRootsView';
@@ -24,8 +25,18 @@ function DesktopAppShell() {
   const { wasm, onRetryWasm, onRestartVerifier } = useWasmVerifier();
 
   const [activeTab, setActiveTab] = useState<DesktopTab>('ovb');
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const topbarTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [ggufModels, setGgufModels] = useState<GgufSessionModel[]>([]);
   const [selectedGgufModelId, setSelectedGgufModelId] = useState<string | null>(null);
+
+  const openTrustRoots = useCallback(() => {
+    setDrawerOpen(true);
+  }, []);
+
+  const closeTrustRoots = useCallback(() => {
+    setDrawerOpen(false);
+  }, []);
 
   const handleAddOrUpdateGgufModel = useCallback((model: GgufSessionModel) => {
     setGgufModels((prev) => {
@@ -137,61 +148,74 @@ function DesktopAppShell() {
   );
 
   return (
-    <VerifierShell
-      tabs={tabs}
-      activeTab={activeTab}
-      onTabChange={setActiveTab}
-      idPrefix="desktop-shell"
-      navAriaLabel={catalog.app.ovb.navAriaLabel}
-      skipToMainLabel={catalog.app.ovb.skipToMain}
-      header={pageHeader}
-      wasm={wasm}
-      onRetryWasm={onRetryWasm}
-      dataTestId="desktop-app"
-    >
-      <TabPanel value="ovb">
-        <OvbVerifierPanel
-          wasm={wasm}
-          onRestartVerifier={onRestartVerifier}
-          onAnnounceResult={announce}
-        />
-      </TabPanel>
+    <>
+      <VerifierShell
+        tabs={tabs}
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
+        idPrefix="desktop-shell"
+        navAriaLabel={catalog.app.ovb.navAriaLabel}
+        skipToMainLabel={catalog.app.ovb.skipToMain}
+        header={pageHeader}
+        wasm={wasm}
+        onRetryWasm={onRetryWasm}
+        trustRootDrawerOpen={drawerOpen}
+        onOpenTrustRoots={openTrustRoots}
+        trustRootTriggerRef={topbarTriggerRef}
+        dataTestId="desktop-app"
+      >
+        <TabPanel value="ovb" keepMounted={activeTab !== 'legacy-json'}>
+          <OvbVerifierPanel
+            wasm={wasm}
+            onOpenTrustRoots={() => setActiveTab('trust-roots')}
+            onRestartVerifier={onRestartVerifier}
+            onAnnounceResult={announce}
+          />
+        </TabPanel>
 
-      <TabPanel value="legacy-json">
-        <LegacyAttestationPanel
-          wasm={wasm}
-          initialAttestationJson={VALID_SAMPLE_ATTESTATION_JSON}
-          trustRootJson={activeProfile.trustRootJson}
-          trustRootProfilesSlot={
-            <TrustRootSelector verifyApi={wasm.kind === 'ready' ? wasm.api : null} />
-          }
-          defaultManualEditorOpen
-          onAnnounceResult={(message) => {
-            if (message) {
-              announce(message, 'polite');
+        <TabPanel value="legacy-json">
+          <LegacyAttestationPanel
+            wasm={wasm}
+            initialAttestationJson={VALID_SAMPLE_ATTESTATION_JSON}
+            trustRootJson={activeProfile.trustRootJson}
+            trustRootProfilesSlot={
+              <TrustRootSelector verifyApi={wasm.kind === 'ready' ? wasm.api : null} />
             }
-          }}
-        />
-      </TabPanel>
+            defaultManualEditorOpen
+            onAnnounceResult={(message) => {
+              if (message) {
+                announce(message, 'polite');
+              }
+            }}
+          />
+        </TabPanel>
 
-      <TabPanel value="gguf">
-        <GgufWorkbenchView
-          models={ggufModels}
-          selectedModelId={selectedGgufModelId}
-          onAddOrUpdateModel={handleAddOrUpdateGgufModel}
-          onSelectModel={setSelectedGgufModelId}
-          defaultTrustRootJson={activeProfile.trustRootJson}
-        />
-      </TabPanel>
+        <TabPanel value="gguf">
+          <GgufWorkbenchView
+            models={ggufModels}
+            selectedModelId={selectedGgufModelId}
+            onAddOrUpdateModel={handleAddOrUpdateGgufModel}
+            onSelectModel={setSelectedGgufModelId}
+            defaultTrustRootJson={activeProfile.trustRootJson}
+          />
+        </TabPanel>
 
-      <TabPanel value="trust-roots">
-        <TrustRootsView verifyApi={wasm.kind === 'ready' ? wasm.api : null} />
-      </TabPanel>
+        <TabPanel value="trust-roots">
+          <TrustRootsView verifyApi={wasm.kind === 'ready' ? wasm.api : null} />
+        </TabPanel>
 
-      <TabPanel value="updates">
-        <UpdatesView />
-      </TabPanel>
-    </VerifierShell>
+        <TabPanel value="updates">
+          <UpdatesView />
+        </TabPanel>
+      </VerifierShell>
+
+      <TrustRootDrawer
+        open={drawerOpen}
+        onClose={closeTrustRoots}
+        verifyApi={wasm.kind === 'ready' ? wasm.api : null}
+        fallbackFocusRef={topbarTriggerRef}
+      />
+    </>
   );
 }
 

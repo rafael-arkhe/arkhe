@@ -1,31 +1,25 @@
 # concept-pca
 
-Conceptual coverage of an embedding space via PCA for the ARKHE runtime:
-how many principal components explain a target fraction of variance, plus
-mean pairwise cosine similarities between concepts.
+Cobertura conceitual de um espaço de embeddings via PCA para o runtime ARKHE: quantos componentes principais explicam uma fração alvo da variância, além das similaridades médias de cosseno em pares entre conceitos.
 
-## What it provides
+## O que fornece
 
-`pca_concept_coverage(embeddings, concepts, variance_threshold)` returns a
-`ConceptCoverage`:
+`pca_concept_coverage(embeddings, concepts, variance_threshold)` retorna um `ConceptCoverage`:
 
-| Field | Meaning |
+| Campo | Significado |
 |---|---|
-| `explained_variance_ratio` | cumulative variance of the selected components (`= coverage`) |
-| `n_components` | number of components needed to reach the threshold |
-| `coverage` | same ratio — variance captured by the selected components |
-| `concept_similarities` | per-concept mean cosine similarity vs. all others |
+| `explained_variance_ratio` | variância acumulada dos componentes selecionados (`= coverage`) |
+| `n_components` | número de componentes necessários para atingir o limiar |
+| `coverage` | mesma razão — variância capturada pelos componentes selecionados |
+| `concept_similarities` | similaridade média de cosseno por conceito em relação a todos os outros |
 
-### Behaviour
+### Comportamento
 
-- **Centering:** row-wise demeaning (per-feature sample mean) before SVD —
-  `row_mean()` from `nalgebra 0.33` returns the 1×D row directly.
-- **Degenerate case:** if total variance < 1e-12, returns coverage `0.0`
-  with zero components.
-- **Similarities:** cosine on the **original** embeddings (not the centered
-  ones), clamped to `≥ 0`, skipping zero-norm vectors.
+- **Centralização:** subtração da média por linha (média amostral por atributo) antes da SVD — `row_mean()` de `nalgebra 0.33` retorna diretamente a linha 1×D.
+- **Caso degenerado:** se a variância total for `< 1e-12`, retorna cobertura `0.0` com zero componentes.
+- **Similaridades:** cosseno sobre os embeddings **originais** (não os centralizados), limitado a `≥ 0`, ignorando vetores de norma zero.
 
-## Example
+## Exemplo
 
 ```rust
 use nalgebra::DMatrix;
@@ -47,13 +41,12 @@ for (name, sim) in &cov.concept_similarities {
 }
 ```
 
-## Guarantees
+## Garantias
 
-- Depends only on `nalgebra` and `serde` (+ `approx` in dev).
-- No `unsafe` blocks.
-- Returns `Err` on empty input or on a mismatch between the number of
-  embeddings and the number of concept names (no silent truncation).
+- Depende apenas de `nalgebra` e `serde` (+ `approx` em desenvolvimento).
+- Sem blocos `unsafe`.
+- Retorna `Err` em entrada vazia ou divergência entre o número de embeddings e o número de nomes de conceitos (sem truncamento silencioso).
 
-## License
+## Licença
 
 MIT OR Apache-2.0

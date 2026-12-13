@@ -2,12 +2,13 @@ import { DiagnosticText, Textarea, useLocale } from '@arkhe/ui';
 import { useEffect, useState } from 'react';
 
 import { useTrustRoots } from './TrustRootProvider';
+import { TrustRootSelector } from './TrustRootSelector';
 import {
   getCachedTrustRootValidation,
-  isAbortLikeError,
-  setCachedTrustRootValidation,
-  TrustRootSelector,
-} from './TrustRootSelector';
+  isAbortError,
+  TRUST_ROOT_VALIDATION_DEBOUNCE_MS,
+  validateTrustRootManaged,
+} from './trust-root-validation-cache';
 import type { TrustRootValidation, VerifyApi } from './verify-adapter';
 
 const DIAG_SLOT_MARKER = '__ARKHE_DIAG_SLOT__';
@@ -39,34 +40,38 @@ export function TrustRootsView({ verifyApi }: TrustRootsViewProps) {
       setValidation(null);
       return;
     }
+
     const cached = getCachedTrustRootValidation(verifyApi, draftJson);
-    if (cached) {
+    if (cached !== undefined) {
       setValidation(cached);
       return;
     }
+
     let cancelled = false;
-    const controller = new AbortController();
+    let activeController: AbortController | null = null;
     const timerId = setTimeout(() => {
-      if (cancelled || controller.signal.aborted) return;
-      void Promise.resolve(
-        verifyApi.validateTrustRoot(draftJson, { signal: controller.signal }),
-      ).then(
+      if (cancelled) return;
+      const controller = new AbortController();
+      activeController = controller;
+      void validateTrustRootManaged(verifyApi, draftJson, { signal: controller.signal }).then(
         (result) => {
-          setCachedTrustRootValidation(verifyApi, draftJson, result);
           if (!cancelled && !controller.signal.aborted) {
             setValidation(result);
           }
         },
         (error: unknown) => {
-          if (cancelled || controller.signal.aborted || isAbortLikeError(error)) return;
+          if (cancelled || controller.signal.aborted || isAbortError(error)) {
+            return;
+          }
           setValidation(null);
         },
       );
-    }, 250);
+    }, TRUST_ROOT_VALIDATION_DEBOUNCE_MS);
+
     return () => {
       cancelled = true;
       clearTimeout(timerId);
-      controller.abort();
+      activeController?.abort();
     };
   }, [verifyApi, draftJson]);
 

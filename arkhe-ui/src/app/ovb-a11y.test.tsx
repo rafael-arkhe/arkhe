@@ -8,7 +8,12 @@ import { EN } from '../i18n/en';
 import { PT_BR } from '../i18n/pt-BR';
 import { PT_PT } from '../i18n/pt-PT';
 import { DEFAULT_LOCALE, LOCALE_STORAGE_KEY } from '../i18n/types';
-import type { AttestationReport, OvbVerificationReport, VerifyApi } from './verify-adapter';
+import type {
+  AttestationReport,
+  OvbBundleInput,
+  OvbVerificationReport,
+  VerifyApi,
+} from './verify-adapter';
 
 const loadVerifyMock = vi.fn<() => Promise<VerifyApi>>();
 
@@ -20,11 +25,12 @@ import { App } from './App';
 import { OvbAuditConsole } from './OvbAuditConsole';
 import { resolveOvbPhaseLabel } from './ovb-phase-label';
 import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
-import type { OvbPhaseReport } from './verify-protocol';
+import { type OvbPhaseReport, readOvbBundleBytes } from './verify-protocol';
 
 function createOvbReport(ok: boolean): OvbVerificationReport {
   return {
     ok,
+    verdictKind: ok ? 'verified' : 'integrity_violation',
     passedPhases: ok ? 10 : 6,
     totalPhases: 10,
     passedChecks: ok ? 44 : 40,
@@ -107,7 +113,7 @@ describe('App accessibility — announcer, headings, dropzone errors, and docume
 
   it('anuncia verificação OVB, simulação de adulteração e verificação legada via LiveAnnouncerProvider sem mover foco', async () => {
     const verifyOvbBundle = vi
-      .fn<(bytes: Uint8Array) => Promise<OvbVerificationReport>>()
+      .fn<(bundle: OvbBundleInput) => Promise<OvbVerificationReport>>()
       .mockResolvedValueOnce(createOvbReport(true))
       .mockResolvedValueOnce(createOvbReport(false));
     const tamperOvbReceiptByte = vi.fn(async () => new Uint8Array([1, 2, 3, 4]));
@@ -413,6 +419,7 @@ function createAllTenPhasesReport(includeUnmapped = false): OvbVerificationRepor
   }
   return {
     ok: true,
+    verdictKind: 'verified',
     passedPhases: phases.length,
     totalPhases: phases.length,
     passedChecks: 21,
@@ -478,7 +485,7 @@ describe('OVB phase label resolver and LangText fallback', () => {
               kind: 'ready',
               api: {
                 verifyOvbBundle: async () => report,
-                tamperOvbReceiptByte: async (bytes) => bytes,
+                tamperOvbReceiptByte: async (bundle) => readOvbBundleBytes(bundle),
                 verifyAttestation: async () => createLegacyReport(true),
                 validateTrustRoot: async () => VALID_TRUST_ROOT_RESULT,
                 dispose: vi.fn(),
@@ -509,7 +516,7 @@ describe('OVB phase label resolver and LangText fallback', () => {
               kind: 'ready',
               api: {
                 verifyOvbBundle: async () => report,
-                tamperOvbReceiptByte: async (bytes) => bytes,
+                tamperOvbReceiptByte: async (bundle) => readOvbBundleBytes(bundle),
                 verifyAttestation: async () => createLegacyReport(true),
                 validateTrustRoot: async () => VALID_TRUST_ROOT_RESULT,
                 dispose: vi.fn(),

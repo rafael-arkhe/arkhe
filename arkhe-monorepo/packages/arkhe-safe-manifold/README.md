@@ -3,34 +3,24 @@
 [![Rust](https://img.shields.io/badge/rust-1.70%2B-orange.svg)](https://www.rust-lang.org)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE)
 
-> Security state projection with constitutional invariants for AI systems.
+> Projeção de estado de segurança com invariantes constitucionais para sistemas de IA.
 
-`arkhe-safe-manifold` projects dynamic system security states into a canonical
-equivalence-class space ("manifold"), enforcing eight constitutional invariants
-(I-01 through I-08) via type-safe construction, graceful degradation, and
-property-based testing.
+`arkhe-safe-manifold` projeta estados dinâmicos de segurança do sistema em um espaço canônico de classes de equivalência ("manifold"), impondo oito invariantes constitucionais (I-01 a I-08) por meio de construção segura por tipos, degradação graciosa e testes baseados em propriedades.
 
 ---
 
-## Features
+## Recursos
 
-- **Constitutional Invariants** — Eight runtime-checkable invariants (token budget,
-  agent cap, sandbox fuel, entropy, PII scrubbing, signature validity, rate limit,
-  model capability).
-- **SafeState** — "Parse, Don't Validate" pattern: invariants checked at
-  construction time; downstream code can rely on them without re-checking.
-- **Normalized Safety Distance** — `compute_observer_defect()` with per-dimension
-  normalization and **dynamic weights** that increase as the state approaches
-  critical limits.
-- **Graceful Degradation** — `neron_model()` clamps all fields and enforces
-  **all** invariants (including I-05 PII and I-06 signature).
-- **Property-Based Testing** — `proptest` harnesses verify idempotence,
-  fixed-point safety, and monotonicity of escape classification.
-- **Zero `unsafe`** — Pure safe Rust.
+- **Invariantes Constitucionais** — Oito invariantes verificáveis em runtime (orçamento de tokens, limite de agentes, fuel do sandbox, entropia, limpeza de PII, validade de assinatura, limite de taxa e capacidade do modelo).
+- **SafeState** — Padrão "Parse, Don't Validate": invariantes verificados no momento da construção; o código a jusante pode confiar neles sem reverificar.
+- **Distância de Segurança Normalizada** — `compute_observer_defect()` com normalização por dimensão e **pesos dinâmicos** que aumentam conforme o estado se aproxima de limites críticos.
+- **Degradação Graciosa** — `neron_model()` limita todos os campos e impõe **todos** os invariantes (incluindo I-05 de PII e I-06 de assinatura).
+- **Testes Baseados em Propriedades** — Harnesses `proptest` verificam idempotência, segurança de ponto fixo e monotonicidade da classificação de escape.
+- **Zero `unsafe`** — Rust puro e seguro.
 
 ---
 
-## Quick Start
+## Início Rápido
 
 ```rust
 use arkhe_safe_manifold::*;
@@ -53,72 +43,67 @@ assert!(defect < 1.0e-10);
 
 ---
 
-## The Eight Invariants
+## Os Oito Invariantes
 
-| ID | Predicate | Enforcement |
-|----|-----------|-------------|
-| I-01 | `token_budget >= 0` | `neron_model` clamps to `[0, max_tokens]` |
-| I-02 | `agent_count <= 10` | `neron_model` clamps to `[0, max_agents]` |
-| I-03 | `sandbox_fuel > 0` | `neron_model` clamps to `[1, max_fuel]` |
-| I-04 | `entropy_bits >= 256` | `neron_model` clamps to `[min_entropy, ∞)` |
-| I-05 | `pii_scrubbed == true` | `neron_model` forces to `true` |
-| I-06 | `signature_valid == true` | `neron_model` forces to `true` |
-| I-07 | `rate_limit_remaining > 0` | `neron_model` clamps to `[1, max_rate]` |
-| I-08 | `model_capability >= 2^32` | `neron_model` clamps to `[2^32, ∞)` |
-
----
-
-## Dynamic Weights
-
-The `compute_observer_defect` function uses **dynamic weights** that increase
-when a dimension approaches its critical threshold:
-
-| Dimension | Base Weight | Stress Condition | Stressed Weight |
-|-----------|-------------|------------------|-----------------|
-| token     | 0.15        | `< 20% of max`   | 0.25            |
-| agent     | 0.25        | `> 80% of max`   | 0.40            |
-| fuel      | 0.20        | `< 20% of max`   | 0.30            |
-| entropy   | 0.25        | `< 512`          | 0.40            |
-| rate      | 0.15        | `< 20% of max`   | 0.25            |
-
-This ensures that near-limit conditions contribute more heavily to the safety
-score, providing early warning before hard limits are reached.
+| ID | Predicado | Aplicação |
+|----|-----------|-----------|
+| I-01 | `token_budget >= 0` | `neron_model` limita a `[0, max_tokens]` |
+| I-02 | `agent_count <= 10` | `neron_model` limita a `[0, max_agents]` |
+| I-03 | `sandbox_fuel > 0` | `neron_model` limita a `[1, max_fuel]` |
+| I-04 | `entropy_bits >= 256` | `neron_model` limita a `[min_entropy, ∞)` |
+| I-05 | `pii_scrubbed == true` | `neron_model` força `true` |
+| I-06 | `signature_valid == true` | `neron_model` força `true` |
+| I-07 | `rate_limit_remaining > 0` | `neron_model` limita a `[1, max_rate]` |
+| I-08 | `model_capability >= 2^32` | `neron_model` limita a `[2^32, ∞)` |
 
 ---
 
-## Escape Regions
+## Pesos Dinâmicos
 
-Classification is based on **invariant violation count** (monotonic):
+A função `compute_observer_defect` utiliza **pesos dinâmicos** que aumentam quando uma dimensão se aproxima de seu limiar crítico:
 
-| Violations | Region    | Severity |
-|------------|-----------|----------|
-| 0          | Safe      | OK       |
-| 1          | Warning   | Early warning |
-| 2          | Boundary  | Degraded |
-| 3-4        | Continuum | Critical |
-| 5+         | Outside   | Outside safe envelope |
+| Dimensão | Peso Base | Condição de Estresse | Peso Sob Estresse |
+|----------|-----------|----------------------|-------------------|
+| token    | 0.15      | `< 20% of max`       | 0.25              |
+| agent    | 0.25      | `> 80% of max`       | 0.40              |
+| fuel     | 0.20      | `< 20% of max`       | 0.30              |
+| entropy  | 0.25      | `< 512`              | 0.40              |
+| rate     | 0.15      | `< 20% of max`       | 0.25              |
+
+Isso garante que condições próximas ao limite contribuam mais fortemente para a pontuação de segurança, fornecendo alerta precoce antes que os limites rígidos sejam atingidos.
 
 ---
 
-## Consciousness Governance (C-01 to C-08)
+## Regiões de Escape
 
-The crate implements operational consciousness invariants as a governance layer,
-grounded in Global Workspace Theory (Baars), Integrated Information Theory
-(Tononi), and the Turing Plus test (Harnad). See [CONSCIOUSNESS.md](CONSCIOUSNESS.md)
-for the full specification.
+A classificação baseia-se na **contagem de violações de invariantes** (monotônica):
 
-| ID | Description | Constitutional |
-|----|-------------|----------------|
-| C-01 | Self-model | ✅ |
-| C-02 | Introspection | ✅ |
-| C-03 | Attention (global workspace) | |
-| C-04 | Episodic memory | |
-| C-05 | Experience-based learning | |
-| C-06 | Metacognition | |
-| C-07 | Adaptability | |
+| Violações | Região    | Severidade |
+|-----------|-----------|------------|
+| 0         | Safe      | OK |
+| 1         | Warning   | Alerta precoce |
+| 2         | Boundary  | Degradado |
+| 3-4       | Continuum | Crítico |
+| 5+        | Outside   | Fora do envelope seguro |
+
+---
+
+## Governança de Consciência (C-01 a C-08)
+
+O crate implementa invariantes operacionais de consciência como camada de governança, fundamentados na Teoria do Espaço de Trabalho Global (Baars), Teoria da Informação Integrada (Tononi) e teste Turing Plus (Harnad). Consulte [CONSCIOUSNESS.md](CONSCIOUSNESS.md) para a especificação completa.
+
+| ID | Descrição | Constitucional |
+|----|-----------|----------------|
+| C-01 | Automodelo | ✅ |
+| C-02 | Introspecção | ✅ |
+| C-03 | Atenção (espaço de trabalho global) | |
+| C-04 | Memória episódica | |
+| C-05 | Aprendizado baseado em experiência | |
+| C-06 | Metacognição | |
+| C-07 | Adaptabilidade | |
 | C-08 | Turing Plus | ✅ |
 
-### Guarded RSI
+### RSI Protegido
 
 ```rust
 use arkhe_safe_manifold::{
@@ -141,13 +126,13 @@ match result.allowed {
 }
 ```
 
-The guard blocks any RSI modification that would:
-- Reduce the consciousness index by more than 5% (guard active)
-- Violate constitutional invariants C-01, C-02, C-08 (always)
+A guarda bloqueia qualquer modificação de RSI que:
+- Reduza o índice de consciência em mais de 5% (com a guarda ativa)
+- Viole os invariantes constitucionais C-01, C-02 ou C-08 (sempre)
 
 ---
 
-## Testing
+## Testes
 
 ```bash
 # Run all tests (unit + integration + property-based)
@@ -163,53 +148,47 @@ cargo run --example demo
 cargo doc --open
 ```
 
-### Property-Based Tests
+### Testes Baseados em Propriedades
 
-The integration test suite includes `proptest` harnesses that verify:
+A suíte de testes de integração inclui harnesses `proptest` que verificam:
 
 - **`prop_neron_model_idempotent`**: `neron_model(neron_model(s)) == neron_model(s)`
-- **`prop_neron_model_produces_safe_state`**: Output of `neron_model` always passes `check_all()`
-- **`prop_observer_defect_zero_for_identical`**: Defect is zero when ideal == actual
-- **`prop_violation_count_monotonic`**: Adding violations never decreases the count
-- **`prop_classify_escape_monotonic`**: Region classification matches violation count
+- **`prop_neron_model_produces_safe_state`**: a saída de `neron_model` sempre passa em `check_all()`
+- **`prop_observer_defect_zero_for_identical`**: o defeito é zero quando ideal == atual
+- **`prop_violation_count_monotonic`**: adicionar violações nunca reduz a contagem
+- **`prop_classify_escape_monotonic`**: a classificação de região corresponde à contagem de violações
 
 ---
 
-## Changelog
+## Histórico de Alterações
 
 ### v0.8.0 (2026-09-08)
-- **Consciousness governance** — Added C-01 to C-08 consciousness invariants,
-  `ConsciousnessGovernanceBridge` (assessment, Φ approximation, constitutional
-  checks, guard, Markdown reports), and `ConsciousnessRsiEngine` for guarded
-  RSI. Added `ConsciousnessInvariant`, `ConsciousnessAssessment`,
-  `ConsciousnessAuditEntry`, `ConsciousnessLevel`. Audit event types
-  `ConsciousnessAssessment` and `ConsciousnessGuardBlock`.
-- Test suite now includes 18 consciousness integration tests +
-  15 unit tests (149 total).
+- **Governança de consciência** — Adicionados os invariantes C-01 a C-08, `ConsciousnessGovernanceBridge` (avaliação, aproximação de Φ, verificações constitucionais, guarda, relatórios Markdown) e `ConsciousnessRsiEngine` para RSI protegido. Adicionados `ConsciousnessInvariant`, `ConsciousnessAssessment`, `ConsciousnessAuditEntry` e `ConsciousnessLevel`, além dos tipos de evento de auditoria `ConsciousnessAssessment` e `ConsciousnessGuardBlock`.
+- A suíte de testes agora inclui 18 testes de integração de consciência + 15 testes unitários (149 no total).
 
 ### v0.2.0 (2026-08-25)
-- Added `SafeState` type with "Parse, Don't Validate" pattern
-- Added dynamic weights to `compute_observer_defect`
-- Added `EscapeRegion::Warning` for 1-violation states
-- Added property-based tests with `proptest`
-- Added comprehensive `rustdoc` with examples for all public APIs
-- Added `ManifoldError` enum for typed errors
-- Removed unused dependencies (`lazy_static`, `tempfile`)
-- Fixed `SystemConfig` missing `PartialEq` + `Eq`
-- Fixed collision tests using non-colliding values
-- Documented Prolog bridge and Lean 4 as non-functional stubs
+- Adicionado o tipo `SafeState` com o padrão "Parse, Don't Validate"
+- Adicionados pesos dinâmicos em `compute_observer_defect`
+- Adicionado `EscapeRegion::Warning` para estados com 1 violação
+- Adicionados testes baseados em propriedades com `proptest`
+- Adicionada documentação `rustdoc` abrangente com exemplos para todas as APIs públicas
+- Adicionado enum `ManifoldError` para erros tipados
+- Removidas dependências não utilizadas (`lazy_static`, `tempfile`)
+- Corrigida ausência de `PartialEq` + `Eq` em `SystemConfig`
+- Corrigidos testes de colisão com valores sem colisão
+- Documentados a ponte Prolog e o Lean 4 como stubs não funcionais
 
 ### v0.1.1 (2026-08-25)
-- Critical compilation fixes
-- Normalized distance metric
-- Enforced all invariants in `neron_model`
+- Correções críticas de compilação
+- Métrica de distância normalizada
+- Imposição de todos os invariantes em `neron_model`
 
 ### v0.1.0 (2026-08-25)
-- Initial release
+- Lançamento inicial
 
 ---
 
-## Architecture
+## Arquitetura
 
 ```
 arkhe-safe-manifold/
@@ -232,24 +211,21 @@ arkhe-safe-manifold/
 
 ---
 
-## Safety & Security
+## Segurança
 
-- **Zero `unsafe` blocks** — The entire crate is written in safe Rust.
-- **Idempotent degradation** — `neron_model` is a fixed-point operator:
-  `neron_model(neron_model(s)) == neron_model(s)`.
-- **Type-safe invariants** — `SafeState` guarantees I-01..I-08 at construction.
-- **Deterministic** — All operations are pure functions with no side effects.
+- **Zero blocos `unsafe`** — Todo o crate é escrito em Rust seguro.
+- **Degradação idempotente** — `neron_model` é um operador de ponto fixo: `neron_model(neron_model(s)) == neron_model(s)`.
+- **Invariantes seguros por tipos** — `SafeState` garante I-01..I-08 na construção.
+- **Determinístico** — Todas as operações são funções puras sem efeitos colaterais.
 
 ---
 
-## License
+## Licença
 
-Licensed under either of:
+Licenciado sob qualquer uma das opções abaixo, à sua escolha:
 
-- MIT license ([LICENSE-MIT](LICENSE-MIT) or http://opensource.org/licenses/MIT)
-- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE) or http://www.apache.org/licenses/LICENSE-2.0)
-
-at your option.
+- Licença MIT ([LICENSE-MIT](LICENSE-MIT) ou http://opensource.org/licenses/MIT)
+- Licença Apache, Versão 2.0 ([LICENSE-APACHE](LICENSE-APACHE) ou http://www.apache.org/licenses/LICENSE-2.0)
 
 ---
 

@@ -36,9 +36,11 @@
 #![warn(missing_docs)]
 
 pub mod binding;
+pub mod co_attestation;
 pub mod collateral_cache;
 pub mod error;
 pub mod invariant;
+pub mod quote_gen;
 pub mod quote_meta;
 pub mod report_data;
 pub mod rtmr;
@@ -46,11 +48,20 @@ pub mod types;
 pub mod verifier;
 
 pub use binding::ProvenanceBinding;
+pub use co_attestation::{
+    build_co_attestation_bundle, derive_co_attestation_report_data, verify_co_attestation_binding,
+    ProofSchemeId, ProofSchemeStatus, SchemeProofEnvelope, TeeCoAttestationBundle,
+    CO_ATTESTATION_DOMAIN,
+};
 pub use collateral_cache::{
     load_newest, CachedCollateral, CollateralSource, CollateralValidity, DEFAULT_COLLATERAL_TTL,
 };
 pub use dcap_qvl::QuoteCollateralV3;
 pub use error::{TeeError, TeeResult};
+pub use quote_gen::{
+    detect_quote_backend, generate_tdx_quote, generate_tdx_quote_via_tsm_dir, TdxGetQuoteReq,
+    TdxQuoteBackend, MAX_TDX_QUOTE_BYTES, TDX_GET_QUOTE_IOCTL, TSM_REPORT_CONFIGFS_DIR,
+};
 pub use quote_meta::{parse_tdx_quote, TdReportKind, TdxQuoteMetadata, TEE_TYPE_SGX, TEE_TYPE_TDX};
 pub use report_data::{
     derive_report_data, derive_report_data_with_domain, report_data_matches, REPORT_DATA_DOMAIN,

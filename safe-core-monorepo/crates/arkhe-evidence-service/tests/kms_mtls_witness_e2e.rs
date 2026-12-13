@@ -208,6 +208,16 @@ async fn spawn_mock_kms_server(
     }
 }
 
+fn write_secret_file(path: &Path, bytes: &[u8]) {
+    std::fs::write(path, bytes).expect("escrever arquivo secreto");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+            .expect("definir permissão 0600 no arquivo secreto");
+    }
+}
+
 fn wait_for_file(path: &Path, timeout: Duration) -> Vec<u8> {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
@@ -239,6 +249,11 @@ fn evidence_service_binary_refuses_startup_without_kms_or_witnesses() {
     std::fs::write(&ca_path, &pki.ca_pem).unwrap();
     std::fs::write(&cert_path, &srv_cert).unwrap();
     std::fs::write(&key_path, &srv_key).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
 
     // Tenta iniciar sem credenciais KMS nem lista de testemunhas: deve falhar fechado.
     let output = Command::new(bin)
@@ -292,6 +307,11 @@ async fn end_to_end_kms_and_three_witness_processes_over_mtls() {
     let srv_key_path = tmp.path().join("srv.key");
     std::fs::write(&srv_cert_path, &srv_cert).unwrap();
     std::fs::write(&srv_key_path, &srv_key).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&srv_key_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
 
     // 1. Provisiona chave ML-DSA-65 dentro do KMS remoto (nunca entregue ao evidence-service)
     //    e gera o pacote de atestação TeePlatform::HsmKms.
@@ -311,6 +331,7 @@ async fn end_to_end_kms_and_three_witness_processes_over_mtls() {
         enclave_measurement_hex: measurement.clone(),
         report_data_hex,
         attestation_chain_sig_hex: hex::encode(att_sig.to_bytes()),
+        tdx_quote_bytes: None,
     };
     let att_path = tmp.path().join("kms-attestation.json");
     std::fs::write(&att_path, serde_json::to_vec_pretty(&attestation).unwrap()).unwrap();
@@ -336,6 +357,12 @@ async fn end_to_end_kms_and_three_witness_processes_over_mtls() {
         pinned_public_key_hex: kms_pk_hex.clone(),
         trusted_witnesses: Vec::new(),
         witness_quorum_threshold: 2,
+        expected_rtmr_hex: None,
+        tdx_pccs_url: None,
+        tdx_collateral_cache_dir: None,
+        tdx_collateral_ttl_secs: None,
+        tdx_offline_cache_only: false,
+        require_hardware_tdx_quote: false,
     };
     let witness_trust_path = tmp.path().join("witness-enclave-trust.json");
     std::fs::write(
@@ -658,6 +685,7 @@ async fn remote_mtls_witness_enforces_rpc_timeout_against_stalled_peer() {
             enclave_measurement_hex: "m".to_string(),
             report_data_hex: hex::encode([0u8; 64]),
             attestation_chain_sig_hex: hex::encode([0u8; 64]),
+            tdx_quote_bytes: None,
         },
         witness_cosignatures: Vec::new(),
     };
@@ -671,6 +699,12 @@ async fn remote_mtls_witness_enforces_rpc_timeout_against_stalled_peer() {
             public_key_hex: hex::encode(sk.verifying_key().to_bytes()),
         }],
         witness_quorum_threshold: 1,
+        expected_rtmr_hex: None,
+        tdx_pccs_url: None,
+        tdx_collateral_cache_dir: None,
+        tdx_collateral_ttl_secs: None,
+        tdx_offline_cache_only: false,
+        require_hardware_tdx_quote: false,
     };
 
     let start = Instant::now();

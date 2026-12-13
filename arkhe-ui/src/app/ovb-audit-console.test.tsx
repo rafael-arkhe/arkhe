@@ -3,6 +3,9 @@ import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { cleanupAll, click, render } from '../../test/render';
+import { EN } from '../i18n/en';
+import { OVB_DIAGNOSTIC_DOCS_URLS } from './docs-links';
+import { OvbAuditConsole } from './OvbAuditConsole';
 import type { OvbVerificationReport } from './verify-protocol';
 
 const FULL_BUNDLE_ID = 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90';
@@ -150,7 +153,7 @@ function buildReport(tamperedIndex: number | null): OvbVerificationReport {
 }
 
 let lastTamperedIndex: number | null = null;
-const tamperSpy = vi.fn(async (_bytes: Uint8Array, receiptIndex: number) => {
+const tamperSpy = vi.fn(async (_bundleInput: Uint8Array | Blob, receiptIndex: number) => {
   lastTamperedIndex = receiptIndex;
   return new Uint8Array([0x50, 0x4b, receiptIndex]);
 });
@@ -171,7 +174,11 @@ vi.mock('./verify-adapter', () => ({
       fingerprints: [],
       error: null,
     })),
-    verifyOvbBundle: vi.fn(async (bytes: Uint8Array) => {
+    verifyOvbBundle: vi.fn(async (bundleInput: Uint8Array | Blob) => {
+      const bytes =
+        bundleInput instanceof Uint8Array
+          ? bundleInput
+          : new Uint8Array(await bundleInput.arrayBuffer());
       if (bytes.length === 3 && bytes[0] === 0x50 && bytes[1] === 0x4b) {
         return buildReport(bytes[2] ?? lastTamperedIndex);
       }
@@ -333,9 +340,12 @@ describe('Tabbed OVB Audit Console', () => {
     });
 
     expect(tamperSpy).toHaveBeenCalledWith(
-      expect.any(Uint8Array),
+      expect.any(Blob),
       1,
-      expect.objectContaining({ timeoutMs: expect.any(Number) }),
+      expect.objectContaining({
+        timeoutMs: expect.any(Number),
+        signal: expect.any(AbortSignal),
+      }),
     );
     expect(container.querySelector('[data-testid="badge-tampered-receipt-1"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="receipts-mmr-mismatch"]')).not.toBeNull();
@@ -412,6 +422,78 @@ describe('Tabbed OVB Audit Console', () => {
       runOnly: {
         type: 'rule',
         values: ['aria-valid-attr', 'aria-valid-attr-value', 'button-name', 'label'],
+      },
+    });
+    expect(results.violations).toEqual([]);
+  });
+
+  it('links failed ovb-diag-code badges to OVB spec anchors with rel="noopener noreferrer" and passes axe', async () => {
+    const base = buildReport(0);
+    const reportWithCodes: OvbVerificationReport = {
+      ...base,
+      code: 'OVB_DIGEST_MISMATCH',
+      phases: base.phases.map((phase) =>
+        phase.number === 5
+          ? {
+              ...phase,
+              code: 'OVB_DIGEST_MISMATCH',
+              params: { path: 'receipts/01.cbor' },
+              checks: phase.checks.map((c, idx) =>
+                idx === 0
+                  ? { ...c, code: 'OVB_DIGEST_MISMATCH', params: { path: 'receipts/01.cbor' } }
+                  : c,
+              ),
+            }
+          : phase,
+      ),
+      receipts: base.receipts.map((r, idx) =>
+        idx === 0
+          ? {
+              ...r,
+              code: 'OVB_RECEIPT_TAMPERED',
+              params: { receipt_id: r.receiptId, path: r.path },
+            }
+          : r,
+      ),
+    };
+
+    const { container } = render(
+      <OvbAuditConsole
+        report={reportWithCodes}
+        bundleName="tampered.ovb"
+        verifying={false}
+        tamperedReceiptIndex={0}
+        disabled={false}
+        catalog={EN}
+        onSimulateTamper={vi.fn()}
+        onRestoreOriginal={vi.fn()}
+      />,
+    );
+
+    const phaseCodeLink = container.querySelector<HTMLAnchorElement>(
+      '[data-testid="ovb-phase-5-code"]',
+    );
+    expect(phaseCodeLink?.tagName).toBe('A');
+    expect(phaseCodeLink?.getAttribute('href')).toBe(OVB_DIAGNOSTIC_DOCS_URLS.OVB_DIGEST_MISMATCH);
+    expect(phaseCodeLink?.getAttribute('target')).toBe('_blank');
+    expect(phaseCodeLink?.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(phaseCodeLink?.textContent).toContain('OVB_DIGEST_MISMATCH');
+
+    // Switch to Receipts tab and verify receipt diagnostic code badge is also linked.
+    click(container.querySelector('[data-testid="tab-receipts"]') as HTMLElement);
+    const receiptLinks = Array.from(
+      container.querySelectorAll<HTMLAnchorElement>('a.ovb-diag-code--link'),
+    );
+    const receiptLink = receiptLinks.find((el) => el.textContent?.includes('OVB_RECEIPT_TAMPERED'));
+    expect(receiptLink).toBeDefined();
+    expect(receiptLink?.getAttribute('href')).toBe(OVB_DIAGNOSTIC_DOCS_URLS.OVB_RECEIPT_TAMPERED);
+    expect(receiptLink?.getAttribute('target')).toBe('_blank');
+    expect(receiptLink?.getAttribute('rel')).toBe('noopener noreferrer');
+
+    const results = await axe.run(container, {
+      runOnly: {
+        type: 'rule',
+        values: ['link-name', 'aria-valid-attr', 'aria-valid-attr-value'],
       },
     });
     expect(results.violations).toEqual([]);

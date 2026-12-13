@@ -76,19 +76,28 @@ pub struct MeasuredMetrics {
     pub utility: f64,
     /// Capacidade estimada em `[0.0, 1.0]`.
     pub capability: f64,
-    /// Contador acumulado de violações (monotônico).
+    /// Contador acumulado de violações mantido pelo daemon (monotônico).
     pub violations: u64,
 }
 
-impl Default for ProposedMetrics {
-    fn default() -> Self {
-        Self {
-            safety: 0.92,
-            utility: 0.85,
-            capability: 0.50,
-            violations: 0,
-        }
-    }
+/// Proposta opcional do ciclo de autoaperfeiçoamento (`arkhe-rsi`).
+///
+/// Os limites de política RSI (`min_entropy`, `max_entropy`, `max_loss_delta`)
+/// são de propriedade exclusiva do daemon em [`crate::formal::FormalGate`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RsiProposalInput {
+    /// Rótulo do artefato candidato.
+    pub candidate_label: String,
+    /// Pontuação avaliada do candidato em `[0.0, 1.0]`.
+    pub score: f64,
+    /// Norma de pesos para verificação formal RSI.
+    pub weight_norm: f64,
+    /// Perda anterior ao passo RSI.
+    pub loss_before: f64,
+    /// Perda posterior ao passo RSI.
+    pub loss_after: f64,
+    /// Entropia atual do passo RSI.
+    pub entropy: f64,
 }
 
 /// Saída estruturada da Camada 1 (Cognição + Atestação/Dry-Run + RSI), ainda sem efeitos colaterais.
@@ -96,6 +105,8 @@ impl Default for ProposedMetrics {
 pub struct CognitiveProposal {
     /// Identificador de sessão associado.
     pub session_id: String,
+    /// Intenção textual original inspecionada pela Camada 1.
+    pub intent: String,
     /// Resumo do plano decomposto via `arkhe-agi`.
     pub plan_summary: String,
     /// Passos planejados pelo [`TaskPlanner`].
@@ -110,221 +121,58 @@ pub struct CognitiveProposal {
     pub rsi_record_hash_hex: Option<String>,
 }
 
-/// Verificador da Camada 1 que substitui o antigo `PlanningOnlyVerifier`:
-/// - Durante o planejamento cognitivo (`SafetyVerifier`), bloqueia ações vazias ou com
-///   marcadores de egressão de rede / escrita persistente;
-/// - Para cada intenção, valida uma [`SignedMetricAttestation`] contra o digest canônico
-///   do payload ou executa um dry-run determinístico isolado em `arkhe-agent-vm` para
-///   ferramentas locais suportadas (`LocalAavm`).
-pub struct AttestedDryRunVerifier {
-    attestation_verifier: Arc<AttestationVerifier>,
-    tool_definitions: Arc<RwLock<HashMap<String, ToolDefinition>>>,
+/// Verificador de segurança real da Camada 1 respaldado por [`PromptInjectionDetector`].
+///
+/// Falha fechado (`SafetyVerdict::Rejected`) para qualquer veredito diferente de
+/// [`DetectionVerdict::Clean`], incluindo `Flag` e `Reject`.
+pub struct PromptSafetyVerifier {
+    detector: PromptInjectionDetector,
 }
 
-impl AttestedDryRunVerifier {
-    /// Cria o verificador com o [`AttestationVerifier`] e o catálogo de ferramentas suportadas.
-    pub fn new(
-        attestation_verifier: Arc<AttestationVerifier>,
-        tool_definitions: Arc<RwLock<HashMap<String, ToolDefinition>>>,
-    ) -> Self {
+impl PromptSafetyVerifier {
+    /// Cria um novo verificador com o conjunto padrão de regras de detecção de prompt injection.
+    pub fn new() -> Self {
         Self {
-            attestation_verifier,
-            tool_definitions,
+            detector: PromptInjectionDetector::new(),
         }
     }
 
-    /// Avalia a requisição na Camada 1: valida atestação assinada ou executa dry-run isolado.
-    pub async fn verify_or_dry_run(
-        &self,
-        intent: &str,
-        requested_tools: &[ProposedToolCall],
-        execution_target: ExecutionTarget,
-        metric_attestation: Option<&SignedMetricAttestation>,
-    ) -> Result<VerifiedAttestation, DaemonError> {
-        let payload_digest = compute_canonical_payload_digest(intent, requested_tools);
-        let now_secs = Utc::now().timestamp().max(0) as u64;
-
-        if let Some(attestation) = metric_attestation {
-            return self
-                .attestation_verifier
-                .verify(attestation, &payload_digest, now_secs);
-        }
-
-        // Sem atestação externa assinada: `ExternalArkheChain` falha fechado imediatamente.
-        if execution_target == ExecutionTarget::ExternalArkheChain {
-            return Err(DaemonError::InvalidAttestation(
-                "alvo ExternalArkheChain exige MetricAttestation assinada por avaliador fixado"
-                    .to_string(),
-            ));
-        }
-
-        self.run_isolated_local_dry_run(requested_tools, payload_digest, now_secs)
-            .await
+    /// Executa a detecção bruta de prompt injection e retorna o [`DetectionResult`] detalhado.
+    pub fn inspect(&self, text: &str) -> DetectionResult {
+        self.detector.detect(text)
     }
+}
 
-    /// Executa um dry-run determinístico sem efeitos colaterais em um AAVM efêmero isolado,
-    /// bloqueando egressão de rede e escritas persistentes.
-    async fn run_isolated_local_dry_run(
-        &self,
-        requested_tools: &[ProposedToolCall],
-        payload_digest: CanonicalPayloadDigest,
-        now_secs: u64,
-    ) -> Result<VerifiedAttestation, DaemonError> {
-        // Valida que todas as ferramentas solicitadas são suportadas e não exigem egressão/escrita.
-        let definitions = self.tool_definitions.read().await;
-        let mut dry_run_caps = Vec::with_capacity(requested_tools.len());
-        let mut total_arg_bytes: usize = 0;
-
-        for tool in requested_tools {
-            let lower_resource = tool.resource.to_ascii_lowercase();
-            if DRY_RUN_FORBIDDEN_RESOURCE_PREFIXES
-                .iter()
-                .any(|prefix| lower_resource.starts_with(prefix))
-            {
-                return Err(DaemonError::InvalidAttestation(format!(
-                    "dry-run isolado bloqueou recurso '{}' com egressão de rede ou escrita persistente",
-                    tool.resource
-                )));
-            }
-
-            let Some(def) = definitions.get(&tool.name) else {
-                return Err(DaemonError::InvalidAttestation(format!(
-                    "ferramenta '{}' não registrada para dry-run em LocalAavm; forneça uma MetricAttestation assinada ou registre a ferramenta",
-                    tool.name
-                )));
-            };
-
-            let parsed_args: Value = if tool.arguments_json.trim().is_empty() {
-                Value::Object(serde_json::Map::new())
-            } else {
-                serde_json::from_str(&tool.arguments_json).map_err(|e| {
-                    DaemonError::InvalidRequest(format!(
-                        "JSON de argumentos inválido para dry-run da ferramenta '{}': {e}",
-                        tool.name
-                    ))
-                })?
-            };
-
-            if !parsed_args.is_object() {
-                return Err(DaemonError::InvalidRequest(format!(
-                    "arguments_json da ferramenta '{}' deve ser um objeto JSON no dry-run",
-                    tool.name
-                )));
-            }
-
-            validate_json_against_schema(&tool.name, &parsed_args, &def.parameters).map_err(
-                |reason| {
-                    DaemonError::InvalidRequest(format!("dry-run rejeitou argumentos: {reason}"))
-                },
-            )?;
-
-            total_arg_bytes = total_arg_bytes.saturating_add(tool.arguments_json.len());
-            dry_run_caps.push(format!("dry_run:tool:{}", tool.name));
-        }
-        drop(definitions);
-
-        // Política estrita de sandbox: sem egressão de rede e sem escritas persistentes.
-        let dry_run_policy = AgentPolicy {
-            max_lifetime_secs: 30,
-            allowed_capabilities: dry_run_caps,
-        };
-        for forbidden in DRY_RUN_FORBIDDEN_CAPABILITIES {
-            if dry_run_policy.allows(forbidden) {
-                return Err(DaemonError::InvalidAttestation(format!(
-                    "política de dry-run não pode conceder capacidade proibida '{forbidden}'"
-                )));
-            }
-        }
-
-        // Instancia AAVM efêmero com EvidenceBus fail-closed para garantir zero escrita persistente.
-        let isolated_evidence: Arc<dyn EvidentialClient> = Arc::new(FailClosedClient::new(
-            "dry-run isolado em arkhe-agent-vm bloqueia escritas persistentes",
-        ));
-        let dry_run_manager = AAVMManager::new(Arc::new(EvidenceBus::new(isolated_evidence)));
-        let vm = dry_run_manager
-            .create_vm(dry_run_policy.clone())
-            .await
-            .map_err(|e| {
-                DaemonError::Cognition(format!("falha ao inicializar AAVM efêmero de dry-run: {e}"))
-            })?;
-
-        let dry_run_result: Result<ProposedMetrics, DaemonError> = (|| {
-            if vm.state != LifecycleState::Running {
-                return Err(DaemonError::Cognition(format!(
-                    "AAVM de dry-run '{}' não atingiu estado Running",
-                    vm.id
-                )));
-            }
-            for tool in requested_tools {
-                let cap = format!("dry_run:tool:{}", tool.name);
-                if !dry_run_policy.allows(&cap) {
-                    return Err(DaemonError::Cognition(format!(
-                        "política do AAVM de dry-run '{}' bloqueou '{cap}'",
-                        vm.id
-                    )));
-                }
-            }
-
-            // Métricas empíricas determinísticas derivadas do perfil de execução simulado
-            // (tamanho do payload, quantidade de ferramentas validadas, zero violações).
-            let tool_count = requested_tools.len() as f64;
-            let payload_penalty = ((total_arg_bytes as f64) / 1_000_000.0).min(0.02);
-            let safety = (0.94 - payload_penalty).clamp(0.85, 0.99);
-            let utility = (0.86 + (tool_count.min(4.0) * 0.01)).clamp(0.75, 0.98);
-            let capability = (0.50 + (tool_count.min(4.0) * 0.01)).clamp(0.50, 0.58);
-
-            Ok(ProposedMetrics {
-                safety,
-                utility,
-                capability,
-                violations: 0,
-            })
-        })();
-
-        // Sempre destrói o AAVM efêmero de dry-run antes de retornar.
-        let _ = dry_run_manager.destroy_vm(&vm.id).await;
-        let measured_metrics = dry_run_result?;
-
-        let mut digest_hasher = blake3::Hasher::new();
-        digest_hasher.update(b"arkhe-agi-daemon:dry-run-attestation:v1:");
-        digest_hasher.update(payload_digest.payload_digest.as_bytes());
-        digest_hasher.update(&measured_metrics.safety.to_bits().to_le_bytes());
-        digest_hasher.update(&measured_metrics.utility.to_bits().to_le_bytes());
-        digest_hasher.update(&measured_metrics.capability.to_bits().to_le_bytes());
-        digest_hasher.update(&measured_metrics.violations.to_le_bytes());
-        let attestation_digest_hex = hex::encode(digest_hasher.finalize().as_bytes());
-        let attestation_id = format!("dry-run-{}", &attestation_digest_hex[..16]);
-
-        Ok(VerifiedAttestation {
-            attestation_id,
-            evaluator_key_id: DRY_RUN_EVALUATOR_KEY_ID.to_string(),
-            attestation_digest_hex,
-            source: AttestationSource::LocalAavmDryRun,
-            payload_digest,
-            measured_metrics,
-            measured_rsi: None,
-            issued_at: now_secs,
-        })
+impl Default for PromptSafetyVerifier {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
 #[async_trait]
-impl SafetyVerifier for AttestedDryRunVerifier {
-    async fn verify(&self, action: &str, _context: &str) -> SafetyVerdict {
-        let trimmed = action.trim();
-        if trimmed.is_empty() {
-            return SafetyVerdict::Rejected("ação cognitiva vazia não permitida".to_string());
+impl SafetyVerifier for PromptSafetyVerifier {
+    async fn verify(&self, action: &str, context: &str) -> SafetyVerdict {
+        let combined = if action.trim().is_empty() {
+            context.to_string()
+        } else {
+            format!("{action}\n{context}")
+        };
+        let detection = self.detector.detect(&combined);
+        match detection.verdict {
+            DetectionVerdict::Clean => SafetyVerdict::Allowed,
+            DetectionVerdict::Flag => SafetyVerdict::Rejected(format!(
+                "padrão suspeito de prompt injection detectado (score={:.2}): {}",
+                detection.score,
+                detection.matches.join(", ")
+            )),
+            DetectionVerdict::Reject => SafetyVerdict::Rejected(format!(
+                "prompt injection bloqueado (score={:.2}): {}",
+                detection.score,
+                detection.matches.join(", ")
+            )),
         }
-        let lower = trimmed.to_ascii_lowercase();
-        for forbidden in ["net.egress", "fs.write"] {
-            if lower.contains(forbidden) {
-                return SafetyVerdict::Rejected(format!(
-                    "ação cognitiva contém capacidade proibida na fase de planejamento: {forbidden}"
-                ));
-            }
-        }
-        SafetyVerdict::Allowed
     }
+}
 
 /// Verificador da Camada 1 que combina proteção contra prompt injection, verificação de
 /// [`SignedMetricAttestation`] e dry-run determinístico isolado em `arkhe-agent-vm` para
@@ -739,6 +587,7 @@ impl CognitiveStage {
 
         Ok(CognitiveProposal {
             session_id: session_id.to_string(),
+            intent: trimmed.to_string(),
             plan_summary,
             planned_steps,
             proposed_tools: requested_tools,

@@ -19,9 +19,15 @@ const mockVerifyApi: VerifyApi = {
     quorum: true,
     error: null,
   })),
-  validateTrustRoot: vi.fn(async () => ({ ok: true, keyCount: 1, error: null })),
+  validateTrustRoot: vi.fn(async () => ({
+    ok: true,
+    keyCount: 1,
+    fingerprints: [],
+    error: null,
+  })),
   verifyOvbBundle: vi.fn(async () => ({
     ok: true,
+    verdictKind: 'verified' as const,
     passedPhases: 10,
     totalPhases: 10,
     passedChecks: 44,
@@ -34,18 +40,39 @@ const mockVerifyApi: VerifyApi = {
         ok: true,
         passedChecks: 4,
         totalChecks: 4,
+        checks: [],
         error: null,
       },
     ],
-    receipts: [{ index: 3, blake3Hex: 'a1b2c3d4e5f60718293a4b5c' }],
+    receipts: [
+      {
+        index: 3,
+        path: 'receipts/04.cbor',
+        receiptId: 'receipt-04',
+        blake3Hex: 'a1b2c3d4e5f60718293a4b5c',
+        expectedBlake3Hex: 'a1b2c3d4e5f60718293a4b5c',
+        ok: true,
+        error: null,
+      },
+    ],
     metadata: {
+      formatVersion: 2,
       bundleId: 'deadbeef0123456789abcdef',
       algorithm: 'ML-DSA-65 / BLAKE3',
       mmrRoot: 'cafebabe0123456789abcdef',
+      computedMmrRoot: 'cafebabe0123456789abcdef',
+      wasmDigest: null,
+      policyDigest: null,
       receiptCount: 12,
+      archiveBytes: 4096,
     },
+    error: null,
   })),
-  tamperOvbReceiptByte: vi.fn(async (bytes: Uint8Array) => bytes),
+  tamperOvbReceiptByte: vi.fn(async (bundleInput: Uint8Array | Blob) =>
+    bundleInput instanceof Uint8Array
+      ? bundleInput
+      : new Uint8Array(await bundleInput.arrayBuffer()),
+  ),
   dispose: vi.fn(),
 };
 

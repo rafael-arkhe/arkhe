@@ -1,209 +1,129 @@
 # `arkhe-event-bus`
 
-Typed publish/subscribe for the Arkhe Trust Infrastructure — **Phase 1: in
-memory**.
+Publicação/assinatura tipada para a Infraestrutura de Confiança Arkhe — **Fase 1: em memória**.
 
-This crate implements the `arkhe-event-bus` row of Table 1 of the canonical
-Arkhe paper, *"Arkhe: A Verifiable Trust Infrastructure and Engineering Roadmap
-for Artificial General Intelligence"* (**DOI 10.5281/zenodo.21383201**, record
-published 2026-07-15, file `AGI.pdf`), and nothing beyond it.
+Este crate implementa a linha `arkhe-event-bus` da Tabela 1 do artigo canônico da Arkhe, *"Arkhe: A Verifiable Trust Infrastructure and Engineering Roadmap for Artificial General Intelligence"* (**DOI 10.5281/zenodo.21383201**, registro publicado em 2026-07-15, arquivo `AGI.pdf`), e nada além disso.
 
-The contract, quoted verbatim from §5.2 ("The shape of the contracts"):
+O contrato, citado literalmente da §5.2 ("The shape of the contracts"):
 
-> `EventBus / Publisher / Subscriber` — typed topics (attestation
-> completed/failed, storage stored, amendments proposed/applied, kill switch
-> activated, credentials verified/rejected, alerts); mandatory `EventMeta` with
-> identifiers and schema version on every event; malformed events are
-> unpublishable.
+> `EventBus / Publisher / Subscriber` — tópicos tipados (atestação concluída/falha, armazenamento gravado, emendas propostas/aplicadas, kill switch ativado, credenciais verificadas/rejeitadas, alertas); `EventMeta` obrigatório com identificadores e versão de esquema em todo evento; eventos malformados não são publicáveis.
 
-Its one-line invariant, quoted from Table 1:
+Sua invariante de uma linha, citada da Tabela 1:
 
-> **Platform · `arkhe-event-bus`** — No crate knows another directly; all domain
-> communication is typed pub/sub.
+> **Plataforma · `arkhe-event-bus`** — Nenhum crate conhece outro diretamente; toda comunicação de domínio é pub/sub tipado.
 
-And its phase, quoted from §4.5:
+E sua fase, citada da §4.5:
 
-> Phase 1 (2026–2027) delivers storage, identity, event bus, and observability
-> with local IPFS and **in-memory pub/sub**.
+> Fase 1 (2026–2027) entrega armazenamento, identidade, barramento de eventos e observabilidade com IPFS local e **pub/sub em memória**.
 
-This crate *is* that "in-memory pub/sub". The paper was downloaded and read while
-writing this crate; it is not copied into the repository.
+Este crate *é* esse "pub/sub em memória". O artigo foi baixado e lido durante a escrita deste crate; ele não é copiado para o repositório.
 
-## This is a standalone workspace
+## Este é um workspace independente
 
-`Cargo.toml` declares its own `[workspace]` table, following the existing
-precedent in `safe-core-monorepo/crates/arkhe-tee` and
-`arkhe-monorepo/packages/arkhe-core`. It is deliberately **not** listed in
-`safe-core-monorepo/Cargo.toml`'s `members`, because that workspace does not
-resolve today: its committed member list names crates that are absent from disk
-(`arkhe-geometric-verifier`, `arkhe-security`, `arkhe-buzz-relay`,
-`arkhe-web-gateway`, `arkhe-mcp-server`, `arkhe-orcid`, `arkhe-change`), so
-`cargo metadata` fails at the root. The broken host workspace was **not**
-repaired and nothing outside this directory was modified — see "Evidence" below.
+`Cargo.toml` declara sua própria tabela `[workspace]`, seguindo o precedente existente em `safe-core-monorepo/crates/arkhe-tee` e `arkhe-monorepo/packages/arkhe-core`. Ele deliberadamente **não** está listado em `members` de `safe-core-monorepo/Cargo.toml`, porque esse workspace não resolve hoje: sua lista de membros comitada cita crates ausentes em disco (`arkhe-geometric-verifier`, `arkhe-security`, `arkhe-buzz-relay`, `arkhe-web-gateway`, `arkhe-mcp-server`, `arkhe-orcid`, `arkhe-change`), então `cargo metadata` falha na raiz. O workspace hospedeiro quebrado **não** foi reparado e nada fora deste diretório foi modificado — veja "Evidências" abaixo.
 
-## What is here
+## O que está aqui
 
-| Module | Purpose |
+| Módulo | Propósito |
 |---|---|
-| `topic` | `Topic`: validated typed topics. The nine §5.2 topics are constants; unknown topics are accepted (`T-E3`). |
-| `meta` | `EventMeta` with the four `T-E2` identifiers, `IdGenerator`, `SchemaVersion`. |
-| `event` | `Event`: meta + JSON payload + optional signature, plus the canonical bytes a signature covers. |
-| `signature` | `SignatureVerifier` (**pluggable; no crypto backend here**), `EventSignature`, `SignaturePolicy`. |
-| `log` | `EventLog`: append-only, monotonic `SequenceNumber`s, Merkle root, `Checkpoint` fencing. |
-| `bus` | `EventBus`: fail-closed `publish`, typed `subscribe`, delivery. |
-| `invariant` | The invariants `T-E1`, `T-E2`, `T-E3` (paper-owned IDs) and `EB-01`, `EB-02` (crate-local), with executable checks where one exists. |
-| `error` | `BusError`, with `is_rejection()` separating event refusals from transport failures. |
+| `topic` | `Topic`: tópicos tipados validados. Os nove tópicos da §5.2 são constantes; tópicos desconhecidos são aceitos (`T-E3`). |
+| `meta` | `EventMeta` com os quatro identificadores `T-E2`, `IdGenerator`, `SchemaVersion`. |
+| `event` | `Event`: metadados + payload JSON + assinatura opcional, além dos bytes canônicos cobertos por uma assinatura. |
+| `signature` | `SignatureVerifier` (**plugável; sem backend criptográfico aqui**), `EventSignature`, `SignaturePolicy`. |
+| `log` | `EventLog`: append-only, `SequenceNumber`s monotônicos, raiz Merkle, cercamento (`Checkpoint` fencing). |
+| `bus` | `EventBus`: `publish` fail-closed, `subscribe` tipado, entrega. |
+| `invariant` | As invariantes `T-E1`, `T-E2`, `T-E3` (IDs do artigo) e `EB-01`, `EB-02` (locais ao crate), com verificações executáveis quando existentes. |
+| `error` | `BusError`, com `is_rejection()` separando recusas de eventos de falhas de transporte. |
 
-## The three publish gates
+## Os três portões de publicação
 
-`publish` is the only way into the log, and it fails closed. No mutation happens
-until every gate has passed:
+`publish` é a única entrada no log, e falha de forma fechada (fail-closed). Nenhuma mutação acontece até que todos os portões sejam aprovados:
 
-1. **Structural** — mandatory `EventMeta`, non-empty identifiers, a legal topic,
-   `schema_version.major >= 1`, and derived values (canonical payload, signing
-   bytes, digest) that agree with the fields.
-2. **Signature** — the `T-12` policy gate (below).
-3. **Uniqueness and append** — under the log lock, so that the check and the
-   append cannot interleave.
+1. **Estrutural** — `EventMeta` obrigatório, identificadores não vazios, um tópico válido, `schema_version.major >= 1`, e valores derivados (payload canônico, bytes de assinatura, digest) consistentes com os campos.
+2. **Assinatura** — o portão de política `T-12` (abaixo).
+3. **Unicidade e anexação** — sob o lock do log, de modo que a verificação e a anexação não possam se intercalar.
 
-A refusal returns a typed `BusError` for which `is_rejection()` is `true`, and
-leaves the log length, the Merkle root and every subscriber exactly as they were.
-The tests assert the "leaves no trace" half explicitly, not only that an `Err`
-came back.
+Uma recusa retorna um `BusError` tipado para o qual `is_rejection()` é `true`, e deixa o comprimento do log, a raiz Merkle e todos os assinantes exatamente como estavam. Os testes validam explicitamente a metade "não deixa rastro", e não apenas o retorno de `Err`.
 
-## Threat-model coverage
+## Cobertura do modelo de ameaças
 
-From §6.2 of the paper:
+Da §6.2 do artigo:
 
-| Threat | Mitigation named by the paper | Status here |
+| Ameaça | Mitigação citada pelo artigo | Status aqui |
 |---|---|---|
-| **T-12** — man-in-the-middle between crates | "mTLS with 24-hour certificates plus per-event Ed25519 signatures verified by the bus" | The **signature half is implemented** (`bus` + `signature`). The mTLS half is **not** — it is transport, out of scope. |
-| **T-13** — replay against the event log | "monotonic sequence numbers, Merkle roots, signed events, checkpoint fencing" | **All four present**: `EventLog` assigns strictly increasing sequence numbers; `current_root()` is a Merkle root over event digests; signed events are the `signature` module; `Checkpoint` + `EventLog::admits_as_new` is the fence. |
+| **T-12** — man-in-the-middle entre crates | "mTLS com certificados de 24 horas mais assinaturas Ed25519 por evento verificadas pelo barramento" | A **metade de assinatura está implementada** (`bus` + `signature`). A metade mTLS **não** está — é transporte, fora de escopo. |
+| **T-13** — replay contra o log de eventos | "números de sequência monotônicos, raízes Merkle, eventos assinados, cercamento de checkpoint" | **Todos os quatro presentes**: `EventLog` atribui números de sequência estritamente crescentes; `current_root()` é uma raiz Merkle sobre digests de eventos; eventos assinados estão no módulo `signature`; `Checkpoint` + `EventLog::admits_as_new` é a cerca. |
 
-### No cryptographic backend is embedded, on purpose
+### Nenhum backend criptográfico está embutido, propositalmente
 
-The bus owns *where* verification happens and *what* bytes are covered. It holds
-no key material and ships no Ed25519 implementation. `SignatureVerifier` is a
-trait the embedding application implements with the crypto stack it already
-audits, and the message it receives is `Event::signing_bytes()`:
+O barramento é dono de *onde* a verificação ocorre e de *quais* bytes são cobertos. Ele não mantém material de chave e não distribui implementação Ed25519. `SignatureVerifier` é uma trait que a aplicação hospedeira implementa com a pilha criptográfica que ela já audita, e a mensagem recebida é `Event::signing_bytes()`:
 
 ```text
 "ARKHE-EVENT-BUS/v1/event" ‖ u64-le(meta length) ‖ canonical meta ‖ canonical payload
 ```
 
-Canonical JSON means `serde_json::to_value` → `serde_json::to_vec`, i.e. compact
-JSON with object keys sorted (serde_json's default `Map` is a `BTreeMap`). Two
-consequences, both asserted by tests:
+JSON canônico significa `serde_json::to_value` → `serde_json::to_vec`, isto é, JSON compacto com chaves de objeto ordenadas (o `Map` padrão do `serde_json` é um `BTreeMap`). Duas consequências, ambas comprovadas por testes:
 
-* struct field order does not matter, so a future reordering of `EventMeta`
-  cannot silently invalidate existing signatures;
-* `to_json` → `from_json` preserves `signing_bytes()` and the digest
-  **byte-for-byte**, so an event received as JSON verifies identically to the one
-  the publisher signed.
+* a ordem dos campos da struct não importa, de modo que uma reordenação futura de `EventMeta` não pode invalidar silenciosamente assinaturas existentes;
+* `to_json` → `from_json` preserva `signing_bytes()` e o digest **byte a byte**, de modo que um evento recebido como JSON verifica de forma idêntica ao assinado pelo publicador.
 
-Adding `ed25519-dalek` (or any backend) would put an implementation whose failure
-mode is silent forgery into this crate's dependency graph. Phase 1 keeps that
-decision with the caller, whose keys it is.
+Adicionar `ed25519-dalek` (ou qualquer backend) colocaria no grafo de dependências deste crate uma implementação cujo modo de falha é falsificação silenciosa. A Fase 1 mantém essa decisão com o chamador, a quem pertencem as chaves.
 
-## Why `tokio::sync::broadcast`
+## Por que `tokio::sync::broadcast`
 
-Recorded as a decision, with the alternatives it beat:
+Registrado como decisão, com as alternativas superadas:
 
-* **Fan-out is the requirement.** §5.2's `Subscriber` is plural — attestation,
-  storage, governance, security and observability all consume the same stream.
-  `mpsc` gives one consumer per channel and would need one channel per subscriber
-  per topic, hand-rolled.
-* **A bounded buffer with an explicit lag report.** `broadcast` never blocks
-  `publish` and never drops silently: a slow subscriber receives
-  `BusError::SubscriberLagged { skipped }`, and the log still holds the events for
-  replay. `watch` keeps only the newest value, losing exactly the history §4.2
-  promises to replay.
-* **`send` is synchronous**, so `publish` keeps §5.2's
-  `publish(event) -> Result<SequenceNumber, _>` shape and needs no runtime; only
-  the consuming side is `async`.
-* **Every subscriber sees every event in log order** for events published by a
-  single thread, which is what makes an `A → B → C` causal chain arrive as a
-  chain.
+* **Fan-out é o requisito.** O `Subscriber` da §5.2 é plural — atestação, armazenamento, governança, segurança e observabilidade consomem todos o mesmo fluxo. `mpsc` fornece um consumidor por canal e exigiria um canal por assinante por tópico, implementado manualmente.
+* **Buffer limitado com relato explícito de atraso.** `broadcast` nunca bloqueia `publish` e nunca descarta silenciosamente: um assinante lento recebe `BusError::SubscriberLagged { skipped }`, e o log continua guardando os eventos para replay. `watch` mantém apenas o valor mais recente, perdendo exatamente o histórico que a §4.2 promete reproduzir.
+* **`send` é síncrono**, de modo que `publish` mantém a assinatura `publish(event) -> Result<SequenceNumber, _>` da §5.2 e não precisa de runtime; apenas o lado consumidor é `async`.
+* **Todo assinante vê todos os eventos na ordem do log** para eventos publicados por uma única thread, o que garante que uma cadeia causal `A → B → C` chegue como uma cadeia.
 
-Delivery semantics, stated rather than implied:
+Semântica de entrega, declarada em vez de implícita:
 
-* **No history for late subscribers.** `broadcast` delivers from subscription
-  time forward. Catch-up is `replay(seq)`; dedupe on `event_id`. There is no
-  at-least-once or exactly-once guarantee in Phase 1 — there is "delivered while
-  subscribed, and always in the log".
-* **Ordering is the log's, not the channel's, when publishers race.** Concurrent
-  publishers may be appended in one order and delivered in another. Every
-  delivery carries its `SequenceNumber`, so a consumer sorts by it; the log never
-  disagrees with itself. This is asserted by a test with eight threads.
+* **Sem histórico para assinantes tardios.** `broadcast` entrega a partir do momento da assinatura em diante. A recuperação é via `replay(seq)`; deduplicação via `event_id`. Não há garantia at-least-once ou exactly-once na Fase 1 — há "entregue enquanto assinado, e sempre no log".
+* **A ordenação é a do log, não a do canal, quando publicadores disputam.** Publicadores concorrentes podem ser anexados em uma ordem e entregues em outra. Cada entrega carrega seu `SequenceNumber`, permitindo que o consumidor ordene por ele; o log nunca discorda de si mesmo. Isso é testado com oito threads.
 
-## Dependencies
+## Dependências
 
-| Direct dependency | Why |
+| Dependência direta | Motivo |
 |---|---|
-| `serde` (derive) | serialization of meta, identifiers, topics, schema versions |
-| `serde_json` | the payload, the wire envelope, and canonicalisation |
-| `tokio` (`sync` only) | `broadcast` for fan-out delivery |
+| `serde` (derive) | serialização de metadados, identificadores, tópicos, versões de esquema |
+| `serde_json` | payload, envelope de transmissão e canonização |
+| `tokio` (apenas `sync`) | `broadcast` para entrega em fan-out |
 | `thiserror` | `BusError` |
-| `blake3` | event digests and the Merkle tree |
-| `hex` | hex rendering of digests, roots and signatures |
+| `blake3` | digests de eventos e árvore Merkle |
+| `hex` | renderização hexadecimal de digests, raízes e assinaturas |
 
-### `blake3` is pinned to the pure-Rust implementation
+### `blake3` está fixado na implementação Rust pura
 
-`blake3`'s default features make its **build script compile C and assembly** for
-the SIMD kernels through the `cc` crate. That was observed here, not assumed: a
-fresh `target/` grew `blake3_avx2_x86-64_windows_msvc.o`,
-`blake3_avx512_x86-64_windows_msvc.o`, `blake3_sse2_x86-64_windows_msvc.o`,
-`blake3_sse41_x86-64_windows_msvc.o`, `blake3_avx512_assembly.lib` and
-`blake3_sse2_sse41_avx2_assembly.lib`. A library should not require a C toolchain
-of every consumer and every CI runner for that.
+As features padrão do `blake3` fazem seu **script de build compilar C e assembly** para os kernels SIMD através do crate `cc`. Isso foi observado aqui, não presumido: um `target/` limpo gerou `blake3_avx2_x86-64_windows_msvc.o`, `blake3_avx512_x86-64_windows_msvc.o`, `blake3_sse2_x86-64_windows_msvc.o`, `blake3_sse41_x86-64_windows_msvc.o`, `blake3_avx512_assembly.lib` e `blake3_sse2_sse41_avx2_assembly.lib`. Uma biblioteca não deveria exigir uma toolchain C de todo consumidor e de todo runner de CI por causa disso.
 
-This crate therefore pins `default-features = false, features = ["std", "pure"]`,
-which selects blake3's portable Rust implementation. The algorithm and the digests
-are unchanged — only the implementation is — and the digest and Merkle-root tests
-would fail if that were not true. Verified after the swap on a wiped `target/`:
-no assembly objects and no `.lib` are produced, and the build script takes the
-Rust-intrinsics path (annotated *"No C code to compile here"* in its source).
+Portanto, este crate fixa `default-features = false, features = ["std", "pure"]`, selecionando a implementação Rust portável do `blake3`. O algoritmo e os digests permanecem inalterados — apenas a implementação muda — e os testes de digest e raiz Merkle falhariam se isso não fosse verdade. Verificado após a troca em um `target/` limpo: nenhum objeto assembly e nenhum `.lib` são produzidos, e o script de build segue o caminho de intrínsecos Rust (anotado com *"No C code to compile here"* no código-fonte).
 
-Two honest footnotes:
+Duas notas honestas:
 
-* blake3's build script still **probes** for a C compiler even in `pure` mode — it
-  writes and tries to build `flag_check.c`, which is what the remaining
-  `flag_check.obj` in `target/debug/build/blake3-*/out` is. Its source handles a
-  missing compiler (`NoCompiler` → the Rust path), **but that path was not
-  exercised here**: this host has a working compiler, so the graceful-degradation
-  branch is read, not tested.
-* This mirrors `arkhe-tee`'s pinned `rustcrypto` backend instead of `ring`, for the
-  same reason. To recover the assembly, drop `default-features = false, features =
-  ["pure"]` and accept the `cc` dependency.
+* O script de build do `blake3` ainda **sonda** a existência de um compilador C mesmo no modo `pure` — ele escreve e tenta compilar `flag_check.c`, que é o `flag_check.obj` restante em `target/debug/build/blake3-*/out`. Seu código trata a ausência de compilador (`NoCompiler` → caminho Rust), **mas esse caminho não foi exercitado aqui**: este host tem um compilador funcional, então o ramo de degradação graciosa foi lido, não testado.
+* Isso espelha o backend `rustcrypto` fixado no `arkhe-tee` em vez de `ring`, pelo mesmo motivo. Para recuperar o assembly, remova `default-features = false, features = ["pure"]` e aceite a dependência `cc`.
 
-The Cargo.lock inside this directory pins the exact set; `cargo tree --depth 1`
-shows nothing beyond the six direct dependencies above.
+O `Cargo.lock` dentro deste diretório fixa o conjunto exato; `cargo tree --depth 1` não mostra nada além das seis dependências diretas acima.
 
-## Invariants
+## Invariantes
 
-| ID | Owner | Statement |
+| ID | Origem | Enunciado |
 |---|---|---|
-| `T-E1` | paper §4.2 | Domain crates never import each other; all domain-to-domain communication flows through `arkhe-event-bus` as typed pub/sub. A direct import fails compilation and blocks CI. |
-| `T-E2` | paper §4.2 | Every event carries `event_id`, `trace_id`, `causation_id` and `correlation_id`, and they survive publishing, delivery, logging and a JSON round trip. |
-| `T-E3` | paper §4.2 | Unknown topics, unknown payload members and future schema versions never panic a consumer; each yields a value or a typed error. |
-| `EB-01` | this crate | §5.2's "malformed events are unpublishable": a refused publish leaves the log, its root and every subscriber untouched. |
-| `EB-02` | this crate | Sequence numbers are monotonic from 1; replay reproduces the logged order exactly; the root is stable for the same log and moves when an event's bytes move; checkpoint fencing refuses already-fenced history. |
+| `T-E1` | artigo §4.2 | Crates de domínio nunca importam uns aos outros; toda comunicação entre domínios flui pelo `arkhe-event-bus` como pub/sub tipado. Uma importação direta falha na compilação e bloqueia o CI. |
+| `T-E2` | artigo §4.2 | Todo evento carrega `event_id`, `trace_id`, `causation_id` e `correlation_id`, e eles sobrevivem à publicação, entrega, gravação no log e round-trip JSON. |
+| `T-E3` | artigo §4.2 | Tópicos desconhecidos, membros de payload desconhecidos e versões futuras de esquema nunca causam pânico em um consumidor; cada caso produz um valor ou um erro tipado. |
+| `EB-01` | este crate | Regra da §5.2 ("eventos malformados não são publicáveis"): uma publicação recusada deixa o log, sua raiz e todos os assinantes intactos. |
+| `EB-02` | este crate | Números de sequência são monotônicos a partir de 1; o replay reproduz exatamente a ordem gravada; a raiz é estável para o mesmo log e muda quando os bytes de um evento mudam; o cercamento de checkpoint recusa histórico já cercado. |
 
-The repository's governed canonical ID spaces (`I6xx`, `I-xx`) are deliberately
-**not** reused. `T-E1`/`T-E2`/`T-E3` keep the paper's own identifiers, and the
-two crate-local invariants use this crate's own `EB-` prefix.
+Os espaços canônicos de IDs governados do repositório (`I6xx`, `I-xx`) deliberadamente **não** são reutilizados. `T-E1`/`T-E2`/`T-E3` mantêm os identificadores próprios do artigo, e as duas invariantes locais ao crate usam o prefixo próprio `EB-`.
 
-### `T-E1` cannot be checked from inside this crate
+### `T-E1` não pode ser verificada de dentro deste crate
 
-`T-E1` is a property **between crates**, enforced by the compiler and CI by the
-absence of an import edge. Nothing running inside `arkhe-event-bus` can observe
-whether `arkhe-attestation` imports `arkhe-storage`. It is therefore declared
-with `check: None` and a `verification` string that names the real mechanism;
-`tests/invariants.rs::t_e1_is_declared_with_the_papers_identifier_and_not_faked`
-asserts that no runtime "check" is claimed for it. A fabricated self-test would
-be evidence of nothing. **This crate does not claim `T-E1` as verified.**
+`T-E1` é uma propriedade **entre crates**, imposta pelo compilador e pelo CI pela ausência de uma aresta de importação. Nada executando dentro do `arkhe-event-bus` consegue observar se `arkhe-attestation` importa `arkhe-storage`. Por isso, ela é declarada com `check: None` e uma string `verification` que nomeia o mecanismo real; `tests/invariants.rs::t_e1_is_declared_with_the_papers_identifier_and_not_faked` garante que nenhuma verificação em tempo de execução seja alegada para ela. Um autoteste fabricado não seria evidência de nada. **Este crate não alega `T-E1` como verificada.**
 
-## What the tests actually prove
+## O que os testes realmente provam
 
 ```console
 $ cargo test                          # exit 0
@@ -215,121 +135,46 @@ $ cargo test                          # exit 0
     Doc-tests arkhe_event_bus           3 passed
 ```
 
-* **`tests/contract.rs`** — `T-E2` end to end (a three-event `A → B → C` chain:
-  `causation_id` points at the previous event, `trace_id` and `correlation_id`
-  stay constant, all four identifiers survive delivery, the log, and a JSON round
-  trip); `T-E3` with `catch_unwind` around unknown topics, an unknown future
-  *major* schema (which must produce a typed `UnsupportedSchemaVersion` naming
-  the sequence, not a panic) and unknown payload members; the "unpublishable"
-  rule over twelve distinct malformed envelopes, asserting after each one that
-  the log length and the Merkle root did not move and that the subscriber
-  received nothing; duplicate `event_id` refusal; all nine canonical topics.
-* **`tests/audit.rs`** — monotonic sequence numbers, including under eight
-  concurrent publishing threads (every sequence `1..=200` handed out exactly
-  once); exact replay from an arbitrary sequence; Merkle-root stability for the
-  same log, and movement when a payload changes, when two events are swapped, and
-  when the log is truncated; every prefix root distinct; reconstruction from the
-  event stream alone (the §4.2 "audited from the event stream alone" claim);
-  checkpoint verification; and fencing — history at or below a checkpoint is
-  refused as "new", a rewritten prefix is detected with a
-  `CheckpointMismatch` naming both roots, and a stream that does not reach the
-  fence is refused rather than trusted.
-* **`tests/signature.rs`** — `SignaturePolicy::Required` without a verifier
-  refuses both signed and unsigned events; a missing signature under `Required`
-  is refused; a signature over different bytes is refused; the verifier is handed
-  exactly `Event::signing_bytes()`, and again after a JSON round trip; a verifier
-  that returns `false` is believed.
-* **`tests/invariants.rs`** — the declared invariants pass; `T-E1` is declared
-  with the paper's identifier and explicitly not faked; crate-local IDs avoid the
-  governed namespaces; the documented delivery semantics (late subscribers get no
-  history, the log is how they catch up, a dropped bus reports
-  `SubscriptionClosed` instead of going quiet).
+* **`tests/contract.rs`** — `T-E2` de ponta a ponta (uma cadeia de três eventos `A → B → C`: `causation_id` aponta para o evento anterior, `trace_id` e `correlation_id` permanecem constantes, todos os quatro identificadores sobrevivem à entrega, ao log e a um round-trip JSON); `T-E3` com `catch_unwind` sobre tópicos desconhecidos, uma versão *major* futura desconhecida de esquema (que deve produzir um erro tipado `UnsupportedSchemaVersion` nomeando a sequência, sem pânico) e membros de payload desconhecidos; a regra de "não publicável" sobre doze envelopes malformados distintos, garantindo após cada um que o tamanho do log e a raiz Merkle não mudaram e que o assinante nada recebeu; recusa de `event_id` duplicado; todos os nove tópicos canônicos.
+* **`tests/audit.rs`** — números de sequência monotônicos, inclusive sob oito threads publicadoras concorrentes (cada sequência `1..=200` emitida exatamente uma vez); replay exato a partir de uma sequência arbitrária; estabilidade da raiz Merkle para o mesmo log e alteração quando um payload muda, quando dois eventos são trocados e quando o log é truncado; cada raiz de prefixo distinta; reconstrução apenas a partir do fluxo de eventos (alegação da §4.2 "auditado apenas a partir do fluxo de eventos"); verificação de checkpoint; e cercamento — histórico igual ou anterior a um checkpoint é recusado como "novo", um prefixo reescrito é detectado com `CheckpointMismatch` citando ambas as raízes, e um fluxo que não alcança a cerca é recusado em vez de confiável.
+* **`tests/signature.rs`** — `SignaturePolicy::Required` sem verificador recusa tanto eventos assinados quanto não assinados; assinatura ausente sob `Required` é recusada; assinatura sobre bytes diferentes é recusada; o verificador recebe exatamente `Event::signing_bytes()`, inclusive após um round-trip JSON; um verificador que retorna `false` é respeitado.
+* **`tests/invariants.rs`** — as invariantes declaradas passam; `T-E1` é declarada com o identificador do artigo e explicitamente não falsificada; IDs locais ao crate evitam os namespaces governados; a semântica de entrega documentada (assinantes tardios não recebem histórico, o log é a forma de recuperação, um barramento descartado reporta `SubscriptionClosed` em vez de silenciar).
 
-### What the signature tests do *not* prove
+### O que os testes de assinatura *não* provam
 
-The stand-in verifier in `tests/signature.rs` accepts a signature equal to
-`BLAKE3(message)`. That is **not a signature scheme** and is forgeable by anyone
-who can read the message. It is the right instrument for testing the bus's
-plumbing (refusal when unverifiable, exact bytes handed over, canonicalisation
-stability), and it proves nothing about Ed25519.
+O verificador substituto em `tests/signature.rs` aceita uma assinatura igual a `BLAKE3(message)`. Isso **não é um esquema de assinatura** e é falsificável por qualquer pessoa que leia a mensagem. Ele é o instrumento adequado para testar o encanamento do barramento (recusa quando não verificável, bytes exatos entregues, estabilidade da canonização), e nada prova sobre Ed25519.
 
-## Not verified / out of scope
+## Não verificado / fora de escopo
 
-Explicitly **not** implemented here, and **not** claimed to work:
+Explicitamente **não** implementado aqui, e **não** alegado como funcional:
 
-* **Persistence of any kind.** No disk, no `arkhe-storage`, no IPFS, no pinning.
-  A process exit loses the log. (§4.5 pairs this bus with "local IPFS" in Phase 1;
-  that half is not this crate.)
-* **A cryptographic signature backend.** No Ed25519, no key management, no
-  rotation. Only the pluggable trait, and only the plumbing it needs is tested
-  (see above). `T-12` is therefore *half* mitigated here.
-* **mTLS, 24-hour certificates, transport security** — the other half of `T-12`.
-* **Global / cross-process uniqueness of `event_id`.** Uniqueness is enforced per
-  `EventBus` instance, in memory. Two processes can mint the same id; nothing in
-  this crate can detect that. Making it global needs the identity/storage crates.
-* **`IdGenerator` is not an identity provider.** Its salt is process id plus
-  first-use time; it is a convenience for keeping the per-bus uniqueness check
-  meaningful, not an unforgeable identity, and not a CSPRNG.
-* **Timestamp plausibility.** `EventMeta::timestamp_unix_us` is carried, never
-  validated (monotonicity, skew, ordering). Phase 1 has no clock policy.
-* **Merkle proofs of inclusion.** The root is computed and exposed; Merkle *paths*
-  are not, so a third party cannot be handed a compact proof that a given event is
-  in a given log — only the root comparison.
-* **Merkle semantics for byte-identical events.** The root binds content. A swap
-  of two events whose bytes are identical is not a distinguishable change,
-  because there is nothing to distinguish. Reordering *distinct* events is
-  detected.
-* **At-least-once or exactly-once delivery.** See "Delivery semantics".
-* **Back-pressure beyond the bounded channel.** A lagging subscriber is reported,
-  not slowed down; the publisher is never blocked.
-* **Consumer-side schema handling.** §4.2's `T-E3` gate is implemented
-  (`SchemaVersion::is_readable_by`, `Subscription::recv_understanding`), and
-  unknown *members* are preserved rather than dropped. Nothing here can guarantee
-  that a consumer's own payload handling is forward compatible.
-* **Load, latency and multi-node behaviour.** No benchmark, no soak test, no
-  network, no consensus. `T-13`'s checkpoint fencing is a local mechanism here,
-  not a distributed one.
-* **C-free builds, only partly.** `blake3` with the `pure` feature compiles no C
-  or assembly for its kernels, but its build script still probes for a C compiler
-  and the no-compiler fallback was not exercised on this host (see
-  "Dependencies").
-* **Production hardening of the tokio runtime.** The async API needs a runtime;
-  no runtime is created or owned by this crate.
+* **Persistência de qualquer tipo.** Sem disco, sem `arkhe-storage`, sem IPFS, sem pinning. O encerramento do processo perde o log. (A §4.5 pareia este barramento com "IPFS local" na Fase 1; essa metade não pertence a este crate.)
+* **Backend criptográfico de assinatura.** Sem Ed25519, sem gerenciamento de chaves, sem rotação. Apenas a trait plugável e o encanamento necessário são testados (veja acima). Portanto, `T-12` está *meio* mitigada aqui.
+* **mTLS, certificados de 24 horas, segurança de transporte** — a outra metade de `T-12`.
+* **Unicidade global / entre processos de `event_id`.** A unicidade é imposta por instância de `EventBus`, em memória. Dois processos podem emitir o mesmo ID; nada neste crate detecta isso. Torná-la global requer os crates de identidade/armazenamento.
+* **`IdGenerator` não é um provedor de identidade.** Seu sal é o ID do processo mais o instante do primeiro uso; é uma conveniência para manter significativa a verificação de unicidade por barramento, não uma identidade infalsificável nem um CSPRNG.
+* **Plausibilidade de timestamps.** `EventMeta::timestamp_unix_us` é transportado, nunca validado (monotonicidade, desvio, ordenação). A Fase 1 não tem política de relógio.
+* **Provas Merkle de inclusão.** A raiz é calculada e exposta; *caminhos* Merkle não são, então um terceiro não pode receber uma prova compacta de que um dado evento está em um dado log — apenas a comparação da raiz.
+* **Semântica Merkle para eventos idênticos byte a byte.** A raiz vincula conteúdo. A troca de dois eventos cujos bytes são idênticos não é uma mudança distinguível, pois não há o que distinguir. A reordenação de eventos *distintos* é detectada.
+* **Entrega at-least-once ou exactly-once.** Veja "Semântica de entrega".
+* **Contrapressão além do canal limitado.** Um assinante atrasado é reportado, não desacelerado; o publicador nunca é bloqueado.
+* **Tratamento de esquema no consumidor.** O portão `T-E3` da §4.2 está implementado (`SchemaVersion::is_readable_by`, `Subscription::recv_understanding`), e *membros* desconhecidos são preservados em vez de descartados. Nada aqui garante que o próprio tratamento de payload de um consumidor seja compatível com versões futuras.
+* **Carga, latência e comportamento multinó.** Sem benchmark, sem teste de resistência, sem rede, sem consenso. O cercamento de checkpoint de `T-13` aqui é um mecanismo local, não distribuído.
+* **Builds sem C, apenas parcialmente.** `blake3` com a feature `pure` não compila C nem assembly para seus kernels, mas seu script de build ainda sonda um compilador C e o fallback sem compilador não foi exercitado neste host (veja "Dependências").
+* **Endurecimento de produção do runtime tokio.** A API assíncrona exige um runtime; nenhum runtime é criado ou mantido por este crate.
 
-### Declared divergences from the paper, and from the plan
+### Divergências declaradas em relação ao artigo e ao plano
 
-* **Topic string syntax is invented here.** §5.2 names the topics in prose and
-  fixes no string form. This crate encodes them as `lower_snake` segments joined
-  by `.`, and pins the mapping in `topic::CANONICAL_TOPICS`. The prose word is the
-  authority; the spelling is this crate's choice, documented so it can be amended
-  rather than guessed.
-* **`causation_id` is `Option<EventId>`.** §4.2 says every event *carries* all
-  four identifiers. The field is always present in the struct and on the wire, and
-  `None` explicitly means "this is a chain root" — a modelling decision, stated
-  here instead of hidden.
-* **`blake3` is pinned to `pure`**, where the plan named only "blake3". Reason and
-  evidence are in "Dependencies": the default features compile C/assembly and
-  impose a C toolchain on every consumer.
-* **`src/event.rs` exists** in addition to the modules named in the plan, so that
-  identity/versioning (`meta.rs`) and the message itself (`event.rs`) stay
-  separate.
-* **Four integration test binaries** instead of one `tests/integration.rs` (the
-  `arkhe-tee` precedent), so that each test maps to one property.
-* **`EventBus::log()` returns a clone**, not a lock guard: a snapshot keeps the
-  mutex private and cannot be held across an `await`. The cost is copying the
-  entry list (the events themselves are shared `Arc`s).
-* **Lock poisoning is recovered from, deliberately.** Every critical section is a
-  `Vec`/`HashMap` operation with no user code inside — signature verification,
-  canonicalisation and validation all happen outside the locks — so a poisoned
-  guard cannot describe a torn structure. The reasoning is recorded at the
-  `lock` helper rather than left as an unexplained `unwrap_or_else`.
-* **`publish`'s structural re-check is defence in depth.** The crate's
-  constructors make an invalid `Event` unrepresentable, so gate 1 cannot fire
-  through the public API today. The *reachable* refusals are the wire path
-  (`Event::from_json`) and gates 2 and 3. Said plainly rather than presented as
-  three equally reachable gates.
+* **A sintaxe de string dos tópicos foi inventada aqui.** A §5.2 nomeia os tópicos em prosa e não fixa uma forma em string. Este crate os codifica como segmentos `lower_snake` unidos por `.`, e fixa o mapeamento em `topic::CANONICAL_TOPICS`. A prosa é a autoridade; a grafia é escolha deste crate, documentada para poder ser emendada em vez de adivinhada.
+* **`causation_id` é `Option<EventId>`.** A §4.2 diz que todo evento *carrega* todos os quatro identificadores. O campo está sempre presente na struct e no formato de transmissão, e `None` significa explicitamente "esta é a raiz de uma cadeia" — uma decisão de modelagem declarada aqui em vez de oculta.
+* **`blake3` está fixado em `pure`**, onde o plano citava apenas "blake3". Motivo e evidência estão em "Dependências": as features padrão compilam C/assembly e impõem uma toolchain C a todo consumidor.
+* **`src/event.rs` existe** além dos módulos citados no plano, para que identidade/versionamento (`meta.rs`) e a mensagem em si (`event.rs`) permaneçam separados.
+* **Quatro binários de teste de integração** em vez de um único `tests/integration.rs` (seguindo o precedente de `arkhe-tee`), para que cada teste mapeie para uma propriedade.
+* **`EventBus::log()` retorna um clone**, não um lock guard: um snapshot mantém o mutex privado e não pode ser mantido através de um `await`. O custo é copiar a lista de entradas (os eventos em si são `Arc`s compartilhados).
+* **Recuperação deliberada de lock poisoning.** Toda seção crítica é uma operação de `Vec`/`HashMap` sem código de usuário interno — verificação de assinatura, canonização e validação acontecem fora dos locks — de modo que um guard envenenado não pode descrever uma estrutura corrompida. O raciocínio está registrado no helper `lock` em vez de deixado como um `unwrap_or_else` sem explicação.
+* **A reverificação estrutural em `publish` é defesa em profundidade.** Os construtores do crate tornam um `Event` inválido irrepresentável, então o portão 1 não pode disparar pela API pública hoje. As recusas *alcançáveis* são o caminho de transmissão (`Event::from_json`) e os portões 2 e 3. Declarado abertamente em vez de apresentado como três portões igualmente alcançáveis.
 
-## Usage
+## Uso
 
 ```rust,no_run
 use arkhe_event_bus::bus::{BusConfig, EventBus};
@@ -341,7 +186,7 @@ use arkhe_event_bus::topic::{ATTESTATION_COMPLETED, KILL_SWITCH_ACTIVATED};
 let bus = EventBus::new(BusConfig::default());
 let mut attestations = bus.subscribe(ATTESTATION_COMPLETED);
 
-// A chain root: one trace, one correlation.
+// Uma raiz de cadeia: um trace, uma correlação.
 let root = EventMeta::root(
     ATTESTATION_COMPLETED,
     SchemaVersion::V1,
@@ -355,7 +200,7 @@ let root_sequence = bus.publish(Event::new(root.clone(), serde_json::json!({
     "graph": "dg_01H",
 }))?)?;
 
-// A caused event: same trace, same correlation, causation_id = the event above.
+// Um evento causado: mesmo trace, mesma correlação, causation_id = o evento acima.
 let child = root.caused_by(bus.new_event_id()?, arkhe_event_bus::now_unix_us());
 bus.publish(Event::new(child, serde_json::json!({
     "stage": "verified",
@@ -366,16 +211,16 @@ if let Some(delivery) = attestations.try_recv()? {
     println!("seq {} {:?}", delivery.sequence().get(), delivery.event_id());
 }
 
-// The log is the authority; the channels are a convenience.
+// O log é a autoridade; os canais são uma conveniência.
 println!("events = {}", bus.log_len());
 println!("root   = {}", bus.current_root().to_hex());
 println!("replay = {}", bus.replay(root_sequence)?.len());
 
-// A checkpoint fences what has been recorded so far.
+// Um checkpoint cerca o que foi registrado até agora.
 let checkpoint = bus.checkpoint();
 assert!(bus.verify_against(&checkpoint).is_ok());
 
-// A different topic, same bus.
+// Um tópico diferente, mesmo barramento.
 bus.publish(Event::new(
     EventMeta::root(
         KILL_SWITCH_ACTIVATED,
@@ -391,19 +236,19 @@ bus.publish(Event::new(
 # }
 ```
 
-Using a real signature scheme means implementing one trait and opting in:
+Usar um esquema de assinatura real significa implementar uma trait e habilitar a política:
 
 ```rust,no_run
 use std::sync::Arc;
 use arkhe_event_bus::bus::{BusConfig, EventBus};
 use arkhe_event_bus::signature::{SignaturePolicy, SignatureVerifier};
 
-/// Your audited Ed25519 verifier lives in your crate, with your keys.
-struct Ed25519Verifier { /* your key material */ }
+/// Seu verificador Ed25519 auditado vive no seu crate, com suas chaves.
+struct Ed25519Verifier { /* seu material de chave */ }
 
 impl SignatureVerifier for Ed25519Verifier {
     fn verify(&self, message: &[u8], signature: &[u8]) -> bool {
-        // `message` is `Event::signing_bytes()` — always. `false` fails closed.
+        // `message` é `Event::signing_bytes()` — sempre. `false` falha de forma fechada.
         # let _ = (message, signature); false
     }
 }
@@ -414,10 +259,9 @@ let bus = EventBus::with_verifier(
 );
 ```
 
-## Evidence
+## Evidências
 
-Produced from inside this directory on the host that wrote the crate (Windows,
-x86_64, `cargo 1.94.0` / `rustc 1.94.0`):
+Produzidas de dentro deste diretório no host que escreveu o crate (Windows, x86_64, `cargo 1.94.0` / `rustc 1.94.0`):
 
 ```console
 $ cargo check --all-targets                          # exit 0, no warnings
@@ -425,39 +269,26 @@ $ cargo clippy --all-targets -- -D warnings          # exit 0, no warnings
 $ cargo test                                         # exit 0, 129 tests (see above)
 $ cargo doc --no-deps                                # exit 0, no warnings
 
-# The library has no panic paths: same strict lint set on production code only.
+# A biblioteca não tem caminhos de pânico: mesmo conjunto estrito de lints apenas no código de produção.
 $ cargo clippy --lib -- -D warnings -D clippy::unwrap_used -D clippy::expect_used \
       -D clippy::panic -D clippy::todo -D clippy::unreachable -D clippy::indexing_slicing
                                                      # exit 0
-# Control: the same lints over test code fail (exit 101, 24 errors), proving the
-# instrument above is actually measuring something.
+# Controle: os mesmos lints sobre o código de teste falham (exit 101, 24 errors), provando que
+# o instrumento acima realmente está medindo algo.
 $ cargo clippy --all-targets -- -D clippy::panic -D clippy::unwrap_used
                                                      # exit 101, 24 errors, all in #[cfg(test)] / tests/
 ```
 
-An independent audit of the library lines (test modules excluded) found no
-`panic!`, no `unwrap()`, no `expect(`, no `unreachable!`, no `todo!` and no
-`unimplemented!`; the only indexing is a full-range slice (`&self.signing_bytes[..]`),
-which cannot panic. The one `unwrap_or_else` on a lock is the documented
-poison-recovery path, not a panic path.
+Uma auditoria independente das linhas da biblioteca (módulos de teste excluídos) não encontrou nenhum `panic!`, nenhum `unwrap()`, nenhum `expect(`, nenhum `unreachable!`, nenhum `todo!` e nenhum `unimplemented!`; a única indexação é um slice de intervalo completo (`&self.signing_bytes[..]`), que não pode entrar em pânico. O único `unwrap_or_else` em um lock é o caminho documentado de recuperação de poison, não um caminho de pânico.
 
-`#![forbid(unsafe_code)]` is declared in `src/lib.rs` and `unsafe_code =
-"forbid"` in `Cargo.toml`.
+`#![forbid(unsafe_code)]` está declarado em `src/lib.rs` e `unsafe_code = "forbid"` em `Cargo.toml`.
 
-### Nothing outside this directory was touched
+### Nada fora deste diretório foi tocado
 
-* Every file written during the session sits under
-  `safe-core-monorepo/crates/arkhe-event-bus/`: 2111 files under
-  `safe-core-monorepo/` are newer than this crate's `Cargo.toml` (created at the
-  start of the work), and **0** of them are outside the crate (the 2111 are the
-  crate's sources, `Cargo.lock` and its own `target/`).
-* `git status --short --untracked-files=no` reports the 51 tracked modifications
-  that were already in the working tree before this work began — none of them
-  under this crate. This crate is the only new path (`?? safe-core-monorepo/crates/arkhe-event-bus/`).
-* `safe-core-monorepo/Cargo.toml` was **not** edited and this crate was **not**
-  added to its `members`; the host workspace is left exactly as broken as it was
-  found. No cargo command was run from it.
+* Todos os arquivos gravados durante a sessão residem sob `safe-core-monorepo/crates/arkhe-event-bus/`: 2111 arquivos sob `safe-core-monorepo/` são mais novos que o `Cargo.toml` deste crate (criado no início do trabalho), e **0** deles estão fora do crate (os 2111 são os fontes do crate, `Cargo.lock` e seu próprio `target/`).
+* `git status --short --untracked-files=no` reporta as 51 modificações rastreadas que já estavam na árvore de trabalho antes do início deste trabalho — nenhuma delas sob este crate. Este crate é o único caminho novo (`?? safe-core-monorepo/crates/arkhe-event-bus/`).
+* `safe-core-monorepo/Cargo.toml` **não** foi editado e este crate **não** foi adicionado aos seus `members`; o workspace hospedeiro foi deixado exatamente tão quebrado quanto foi encontrado. Nenhum comando `cargo` foi executado a partir dele.
 
-## License
+## Licença
 
-`MIT OR Apache-2.0`, matching the rest of the tree.
+`MIT OR Apache-2.0`, acompanhando o restante da árvore.

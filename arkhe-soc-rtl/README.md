@@ -1,12 +1,8 @@
-# arkhe-soc-rtl — AFE Smith-Chart → Domain-D CORDIC
+# arkhe-soc-rtl — AFE Smith-Chart → CORDIC de Domínio D
 
-Real, reviewable implementation of the AFE mapper that turns 8 channels of
-homodyne I/Q into the fundamental-domain vector `domain_d[0..7]`, where each
-node is the physical power-coupling `1 - |Γ|²`.
+Implementação real e revisável do mapeador AFE que converte 8 canais de I/Q homódino no vetor de domínio fundamental `domain_d[0..7]`, onde cada nó representa o acoplamento físico de potência `1 - |Γ|²`.
 
-This replaces the `afe_smith_cordic.sv` *sketch* from the v26.3 doc, which did
-not work (dead 1-bit rotation direction, no sign handling, off-by-one scaling,
-non-wrapping channel counter, incomplete AXI). See the checklist status below.
+Substitui o *esboço* `afe_smith_cordic.sv` do documento v26.3, que não funcionava (direção de rotação morta de 1 bit, sem tratamento de sinal, escala deslocada em 1, contador de canais sem wrap e AXI incompleto). Veja o status da checklist abaixo.
 
 ```
 arkhe-soc-rtl/
@@ -17,15 +13,15 @@ arkhe-soc-rtl/
 └── docs/NV_DIAMOND_RnD.md       quarantined speculation (item S9)
 ```
 
-## What actually runs here
+## O que realmente executa aqui
 
-`model/cordic_ref.py` executes and self-checks with stock Python (no deps):
+`model/cordic_ref.py` executa e realiza autoverificação com Python padrão (sem dependências):
 
 ```bash
 python3 model/cordic_ref.py
 ```
 
-Result (measured, not asserted):
+Resultado (medido, não assumido):
 
 ```
 CORDIC gain K     = 1.6467601927
@@ -36,56 +32,44 @@ coupling: Gamma=0 -> 1.00000 | |Gamma|=1 -> 0.00000 | |Gamma|=0.5 -> 0.74976
 SELFCHECK PASSED
 ```
 
-The RTL is a line-by-line transcription of this model; the cocotb TB
-(`tb/`) checks the DUT against `smith_pipeline()` per channel. **The Verilog was
-NOT simulated in the authoring environment — no iverilog/verilator/cocotb was
-available.** To close that gap, run `make` in `tb/` on a machine with a
-simulator; the pass/fail is the differential comparison, so it is objective.
+O RTL é uma transcrição linha a linha deste modelo; o testbench cocotb (`tb/`) verifica o DUT contra `smith_pipeline()` por canal. **O Verilog NÃO foi simulado no ambiente de autoria — não havia iverilog/verilator/cocotb disponível.** Para fechar essa lacuna, execute `make` em `tb/` em uma máquina com simulador; o critério de aprovação/reprovação é a comparação diferencial, portanto objetivo.
 
-## Q-format map (checklist M5)
+## Mapa de formatos Q (checklist M5)
 
-| Signal                | Format   | 1.0 =  | Notes |
-|-----------------------|----------|--------|-------|
-| `adc_i`, `adc_q`      | Q2.13 (signed, 16b) | 8192 | Re/Im of Γ; Q2.13 gives ±4.0 headroom over the ±1 passive range |
-| CORDIC `x`,`y`        | Q2.13 (signed, 24b) | 8192 | widened for CORDIC gain K≈1.6468 |
-| magnitude (post-INV_K)| Q2.13 (signed)      | 8192 | `(x*INV_K) >> 15`, INV_K = round(2¹⁵/K) = 19898 |
-| `mag_q16`             | Q16.16 (signed)     | 65536| magnitude rescaled `<< 3` (13→16 frac bits) |
-| `gamma_sq`            | Q16.16              | 65536| `(mag_q16²) >> 16` |
-| `domain_d[ch]`        | Q16.16 (unsigned)   | 65536| `1 - |Γ|²`, clipped to [0,1] |
+| Sinal | Formato | 1.0 = | Observações |
+|---|---|---|---|
+| `adc_i`, `adc_q` | Q2.13 (com sinal, 16b) | 8192 | Re/Im de Γ; Q2.13 oferece margem ±4.0 sobre a faixa passiva ±1 |
+| CORDIC `x`,`y` | Q2.13 (com sinal, 24b) | 8192 | alargado para o ganho CORDIC K≈1.6468 |
+| magnitude (pós-INV_K) | Q2.13 (com sinal) | 8192 | `(x*INV_K) >> 15`, INV_K = round(2¹⁵/K) = 19898 |
+| `mag_q16` | Q16.16 (com sinal) | 65536 | magnitude reescalada `<< 3` (13→16 bits fracionários) |
+| `gamma_sq` | Q16.16 | 65536 | `(mag_q16²) >> 16` |
+| `domain_d[ch]` | Q16.16 (sem sinal) | 65536 | `1 - |Γ|²`, limitado a [0,1] |
 
-Why magnitude-only: vectoring mode yields the magnitude in `x` without ever
-needing the accumulated angle `z`, so the atan LUT (and the draft's LUT/scaling
-bug) is deleted, not fixed.
+Por que somente magnitude: o modo vetorial fornece a magnitude em `x` sem jamais precisar do ângulo acumulado `z`, de modo que a LUT de `atan` (e o bug de LUT/escala do rascunho) foi removida em vez de remendada.
 
-## Throughput (checklist M7)
+## Vazão (checklist M7)
 
-Per channel: `S_IDLE` accept (1) + `S_RUN` (N_ITER = 12) + `S_DONE` writeback (1)
-= **14 cycles/channel**. Eight channels = **112 cycles**.
+Por canal: aceitação em `S_IDLE` (1) + `S_RUN` (N_ITER = 12) + gravação em `S_DONE` (1) = **14 ciclos/canal**. Oito canais = **112 ciclos**.
 
-| Clock    | 8-channel latency |
-|----------|-------------------|
-| 100 MHz  | 1.12 µs           |
-| 200 MHz  | 0.56 µs           |
+| Clock | Latência de 8 canais |
+|---|---|
+| 100 MHz | 1.12 µs |
+| 200 MHz | 0.56 µs |
 
-Note: the honest number is **1.12 µs @ 100 MHz**, not the "960 ns" the checklist
-guessed — that figure omitted the accept + writeback cycles (it assumed a flat
-12 cycles/channel = 96 → 960 ns). Pipelining the accept/writeback into `S_RUN`
-would recover it; the current design keeps them explicit for clarity.
+Observação: o valor honesto é **1.12 µs @ 100 MHz**, não os "960 ns" estimados na checklist — aquele número omitia os ciclos de aceitação e gravação (assumindo 12 ciclos/canal = 96 → 960 ns). Fazer pipeline da aceitação/gravação dentro de `S_RUN` recuperaria esse tempo; o design atual os mantém explícitos por clareza.
 
-## Checklist status
+## Status da checklist
 
-| Item | Description | Status |
-|------|-------------|--------|
-| **C1** | Sign extension in `x`,`y` | ✅ done — `abs_i/abs_q` first-quadrant fold, sign-extended to INT_W |
-| **C2** | AXI4-Lite B channel (`bvalid`/`bresp`) | ✅ done — full AW/W/B write channel |
-| **C3** | Rotation direction not a 1-bit `reg signed` | ✅ done — `dir_pos` combinational net |
-| **M5** | Document Q-format ADC→CORDIC→out | ✅ done — table above + RTL header |
-| **M6** | AR→R pipelined, VALID ⟂ READY | ✅ done — 1-cycle registered read, `rvalid` set independent of `rready` |
-| **M7** | Document 8-channel throughput | ✅ done — 1.12 µs @100 MHz (corrected from 960 ns) |
-| **S9** | Isolate NV-Diamond into R&D doc | ✅ done — `docs/NV_DIAMOND_RnD.md` |
-| **TEST** | 4-quadrant magnitude | ✅ model-verified (worst 2.75e-4); ⏳ RTL pending a simulator |
-| **TEST** | AXI protocol via VIP (cocotb) | ⏳ TB written (`test_axi_protocol`); ⏳ needs iverilog/verilator to run |
+| Item | Descrição | Status |
+|---|---|---|
+| **C1** | Extensão de sinal em `x`,`y` | ✅ concluído — dobra `abs_i/abs_q` para o 1º quadrante, com extensão de sinal para INT_W |
+| **C2** | Canal B AXI4-Lite (`bvalid`/`bresp`) | ✅ concluído — canal completo de escrita AW/W/B |
+| **C3** | Direção de rotação sem `reg signed` de 1 bit | ✅ concluído — rede combinacional `dir_pos` |
+| **M5** | Documentar formato Q ADC→CORDIC→saída | ✅ concluído — tabela acima + cabeçalho RTL |
+| **M6** | AR→R em pipeline, VALID ⟂ READY | ✅ concluído — leitura registrada de 1 ciclo, `rvalid` independente de `rready` |
+| **M7** | Documentar vazão de 8 canais | ✅ concluído — 1.12 µs @100 MHz (corrigido de 960 ns) |
+| **S9** | Isolar NV-Diamond em documento de P&D | ✅ concluído — `docs/NV_DIAMOND_RnD.md` |
+| **TEST** | Magnitude nos 4 quadrantes | ✅ verificado no modelo (pior erro 2.75e-4); ⏳ RTL aguardando simulador |
+| **TEST** | Protocolo AXI via VIP (cocotb) | ⏳ TB escrito (`test_axi_protocol`); ⏳ precisa de iverilog/verilator para rodar |
 
-Two items are `⏳ pending a simulator` and I am not marking them ✅: the model
-proves the arithmetic, but the RTL itself has not been executed here. That is the
-one gap between this and "verified silicon-ready."
+Dois itens permanecem como `⏳ aguardando simulador` e não são marcados como ✅: o modelo comprova a aritmética, mas o RTL em si não foi executado aqui. Essa é a única lacuna entre isto e "verificado pronto para silício".

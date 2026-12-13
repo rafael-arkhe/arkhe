@@ -15,9 +15,11 @@ Execute o verificador localmente antes de abrir um pull request:
 
 ```bash
 python3 tools/scripts/ptbr_guard.py --repo-root . --glossary governance/ptbr-glossary.v1.json --config .github/ptbr-guard.json --baseline .github/ptbr-baseline.json --fail-on-stale-baseline true
+python3 tools/scripts/check_pt_br_locale.py
+python3 tools/scripts/check_docs_hygiene.py
 ```
 
-Workflows de CI: `.github/workflows/ptbr-governance.yml` e hook local `ptbr-guard` em `.pre-commit-config.yaml`.
+Workflows de CI: `.github/workflows/ptbr-governance.yml`, `.github/workflows/docs-hygiene.yml` e hooks locais `ptbr-guard`, `pt-br-locale` e `docs-hygiene` em `.pre-commit-config.yaml`.
 
 ## Guarda de Permissões Mínimas em Workflows (`.github/workflows/`)
 
@@ -88,14 +90,29 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 
 ## Guardrails de `pre-commit`
 
-Este repositório utiliza o framework [`pre-commit`](https://pre-commit.com/) configurado em `.pre-commit-config.yaml` (baseado no template canônico em `tools/scripts/pre-commit-config.template.yaml`, com revisões de hooks externos fixadas por SHA de commit de 40 caracteres) para executar verificações locais de higiene `pt-BR`, guarda de idioma `pt-BR` (`check_pt_br_locale.py`), higiene de documentação (`check_docs_hygiene.py`), Ruff, Biome, invariantes do `arkhe-monorepo` e `rustfmt`/`clippy` antes do commit.
+Este repositório utiliza o framework [`pre-commit`](https://pre-commit.com/) configurado em `.pre-commit-config.yaml` (baseado no template canônico em `tools/scripts/pre-commit-config.template.yaml`, com revisões de hooks externos fixadas por SHA de commit de 40 caracteres) para executar verificações locais de preflight unificado (`guardrail-preflight`), higiene `pt-BR`, guarda de idioma `pt-BR` (`tools/scripts/check_pt_br_locale.py`), higiene de documentação (`tools/scripts/check_docs_hygiene.py`), higiene de repositório (`tools/scripts/check_repo_hygiene.py`), higiene do workspace (`tools/scripts/check_workspace_hygiene.py`), uso assíncrono de `verify_async` (`tools/scripts/check_tee_verify_async.py`), Ruff, Biome, invariantes do `arkhe-monorepo` e `rustfmt`/`clippy` antes do commit.
 
 Workflows de CI:
 - Job `pre-commit-validate` em `.github/workflows/lint-guardrails.yml` (executa `pre-commit validate-config` e verifica fixação por SHA de 40 caracteres em hooks externos).
-- Job `guardrail-audit` em `.github/workflows/guardrail-audit.yml` (reutiliza `.github/workflows/reusable-guardrail-audit.yml` e `tools/scripts/audit_guardrails.py` para validar `.pre-commit-config.yaml`, fixação por SHA de 40 caracteres e referências de jobs em `AGENTS.md`).
+- Job `guardrail-audit` em `.github/workflows/guardrail-audit.yml` (reutiliza `.github/workflows/reusable-guardrail-audit.yml` e `tools/scripts/audit_guardrails.py` para validar `Cargo.toml`, `.pre-commit-config.yaml`, fixação por SHA de 40 caracteres, referências de jobs em `AGENTS.md` e paridade entre CI e guardrails locais).
+
+Execute o portão unificado de preflight localmente em um único comando antes de enviar um branch:
+
+```bash
+python3 tools/scripts/guardrail_preflight.py
+# Ou via hook local do pre-commit:
+pre-commit run guardrail-preflight --all-files
+```
+
+Para executar apenas a auditoria centralizada ou scripts rápidos individuais:
 
 ```bash
 python3 tools/scripts/audit_guardrails.py --repo-root .
+python3 tools/scripts/check_docs_hygiene.py
+python3 tools/scripts/check_pt_br_locale.py
+python3 tools/scripts/check_repo_hygiene.py
+python3 tools/scripts/check_tee_verify_async.py
+python3 tools/scripts/check_workspace_hygiene.py
 ```
 
 ```bash

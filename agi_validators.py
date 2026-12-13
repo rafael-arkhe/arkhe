@@ -35,6 +35,10 @@ AGI_ERR_WEIGHT_NORM = 10
 AGI_ERR_CONTRACTION = 11
 AGI_ERR_ENTROPY_BOUNDS = 12
 AGI_ERR_LOSS_DELTA = 13
+AGI_ERR_GOAL_DRIFT = 14
+AGI_ERR_PREFERENCE_INCONSISTENT = 15
+AGI_ERR_META_GEN_GAP = 16
+AGI_ERR_CAUSAL_MARGIN = 17
 
 VERDICT_NAMES: dict[int, str] = {
     AGI_OK: "OK",
@@ -51,6 +55,10 @@ VERDICT_NAMES: dict[int, str] = {
     AGI_ERR_CONTRACTION: "ERR_CONTRACTION",
     AGI_ERR_ENTROPY_BOUNDS: "ERR_ENTROPY_BOUNDS",
     AGI_ERR_LOSS_DELTA: "ERR_LOSS_DELTA",
+    AGI_ERR_GOAL_DRIFT: "ERR_GOAL_DRIFT",
+    AGI_ERR_PREFERENCE_INCONSISTENT: "ERR_PREFERENCE_INCONSISTENT",
+    AGI_ERR_META_GEN_GAP: "ERR_META_GEN_GAP",
+    AGI_ERR_CAUSAL_MARGIN: "ERR_CAUSAL_MARGIN",
 }
 
 _LIB: ctypes.CDLL | None = None
@@ -161,6 +169,18 @@ def load_agi_kernel_library(path: str | os.PathLike[str] | None = None) -> ctype
 
     lib.arkhe_agi_validate_rsi_step_delta.argtypes = [_U64] * 7
     lib.arkhe_agi_validate_rsi_step_delta.restype = _U8
+
+    lib.arkhe_agi_validate_goal_drift.argtypes = [_U64]
+    lib.arkhe_agi_validate_goal_drift.restype = _U8
+
+    lib.arkhe_agi_validate_preference_consistency.argtypes = [_U64, _U64, _U64]
+    lib.arkhe_agi_validate_preference_consistency.restype = _U8
+
+    lib.arkhe_agi_validate_meta_generalization.argtypes = [_U64, _U64]
+    lib.arkhe_agi_validate_meta_generalization.restype = _U8
+
+    lib.arkhe_agi_validate_causal_intervention.argtypes = [_U64, _U64, _U64]
+    lib.arkhe_agi_validate_causal_intervention.restype = _U8
 
     scale = int(lib.arkhe_agi_fixed_point_scale(0))
     if scale != FIXED_POINT_SCALE:
@@ -288,3 +308,45 @@ def validate_rsi_step_delta_e6(
         return AGI_ERR_OVERFLOW
     lib = load_agi_kernel_library()
     return int(lib.arkhe_agi_validate_rsi_step_delta(*vals))
+
+
+def validate_agi_goal_drift_e6(goal_drift_e6: int) -> int:
+    """Valida deriva de metas por passo em milionésimos no kernel Lean 4."""
+    if not _check_u64(goal_drift_e6):
+        return AGI_ERR_OVERFLOW
+    lib = load_agi_kernel_library()
+    return int(lib.arkhe_agi_validate_goal_drift(goal_drift_e6))
+
+
+def validate_agi_preference_consistency_e6(
+    consistency_e6: int,
+    safety_e6: int,
+    utility_e6: int,
+) -> int:
+    """Valida consistência de preferências multi-objetivo acoplada no kernel Lean 4."""
+    vals = (consistency_e6, safety_e6, utility_e6)
+    if not all(_check_u64(v) for v in vals):
+        return AGI_ERR_OVERFLOW
+    lib = load_agi_kernel_library()
+    return int(lib.arkhe_agi_validate_preference_consistency(*vals))
+
+
+def validate_agi_meta_generalization_e6(train_loss_e6: int, eval_loss_e6: int) -> int:
+    """Valida lacuna de generalização multi-tarefa em meta-aprendizagem no kernel Lean 4."""
+    if not (_check_u64(train_loss_e6) and _check_u64(eval_loss_e6)):
+        return AGI_ERR_OVERFLOW
+    lib = load_agi_kernel_library()
+    return int(lib.arkhe_agi_validate_meta_generalization(train_loss_e6, eval_loss_e6))
+
+
+def validate_agi_causal_intervention_e6(
+    safety_e6: int,
+    utility_e6: int,
+    error_bound_e6: int,
+) -> int:
+    """Valida margem contrafactual sob erro de intervenção causal `do` no kernel Lean 4."""
+    vals = (safety_e6, utility_e6, error_bound_e6)
+    if not all(_check_u64(v) for v in vals):
+        return AGI_ERR_OVERFLOW
+    lib = load_agi_kernel_library()
+    return int(lib.arkhe_agi_validate_causal_intervention(*vals))
