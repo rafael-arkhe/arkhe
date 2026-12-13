@@ -944,7 +944,11 @@ async fn evaluate_session_populates_trajectory_metadata_and_stores_semantic_feed
         "trajectory-session",
         "sys",
         LocalDevSimulatorClient::new_arc(),
-    );
+    )
+    .with_agi_config(AgiConfig {
+        store_eval_feedback: true,
+        ..AgiConfig::default()
+    });
     coord
         .register_tool(FetchUrlTool::with_base_url(server.url()))
         .await;
@@ -1013,6 +1017,109 @@ async fn evaluate_session_populates_trajectory_metadata_and_stores_semantic_feed
     assert_eq!(semantic_hits.len(), 1);
     assert_eq!(semantic_hits[0].layer, MemoryLayer::Semantic);
     assert!(semantic_hits[0].value.contains("Concerns:"));
+}
+
+#[tokio::test]
+async fn default_config_disables_eval_feedback_and_recall_filters_eval_entries() {
+    assert!(
+        !AgiConfig::default().store_eval_feedback,
+        "store_eval_feedback must default to false"
+    );
+
+    let memory = Arc::new(InMemoryAgentMemory::new());
+    // Pre-populate memory with both an evaluation feedback entry (matching the query)
+    // and a normal semantic fact.
+    memory
+        .store(MemoryEntry {
+            key: "sess-1:eval:1700000000".into(),
+            value: "Evaluation feedback (25%): Baixa qualidade | Suggestions: Adicione porque e verifiquei que".into(),
+            score: 0.95,
+            layer: MemoryLayer::Semantic,
+            timestamp: chrono::Utc::now(),
+        })
+        .await
+        .unwrap();
+    memory
+        .store(MemoryEntry {
+            key: "eval:legacy".into(),
+            value: "Suggestions: #[test] pub fn".into(),
+            score: 0.95,
+            layer: MemoryLayer::Semantic,
+            timestamp: chrono::Utc::now(),
+        })
+        .await
+        .unwrap();
+    memory
+        .store(MemoryEntry {
+            key: "fact:service".into(),
+            value: "Evaluation feedback checklist for service deployment".into(),
+            score: 0.90,
+            layer: MemoryLayer::Semantic,
+            timestamp: chrono::Utc::now(),
+        })
+        .await
+        .unwrap();
+    memory
+        .store(MemoryEntry {
+            key: "fact:valid".into(),
+            value: "Service deployment target is us-east".into(),
+            score: 0.80,
+            layer: MemoryLayer::Semantic,
+            timestamp: chrono::Utc::now(),
+        })
+        .await
+        .unwrap();
+
+    let engine = Arc::new(ScriptedEngine::new(vec![InferenceResponse {
+        content: "Deployed to us-east.".into(),
+        tool_calls: Vec::new(),
+        usage: TokenUsage::new(10, 5),
+        finish_reason: FinishReason::Stop,
+        timestamp: chrono::Utc::now(),
+        metadata: HashMap::new(),
+    }]));
+
+    let coord = AgiCoordinator::new(
+        Arc::new(AlwaysAllowVerifier),
+        Arc::clone(&memory),
+        Arc::clone(&engine),
+        Arc::new(SessionEvaluator::new()),
+        "no-eval-leak-session",
+        "sys",
+        LocalDevSimulatorClient::new_arc(),
+    );
+
+    // Query that matches all stored entries; recalled memory must exclude all eval records.
+    coord
+        .process("Evaluation feedback service deployment")
+        .await
+        .unwrap();
+
+    let recorded = engine.recorded_requests.lock().await;
+    assert_eq!(recorded.len(), 1);
+    for msg in &recorded[0].messages {
+        if msg.role == arkhe_inference::ChatRole::System {
+            assert!(
+                !msg.content.contains("Evaluation feedback"),
+                "recalled system prompt must never contain evaluation feedback: {:?}",
+                msg.content
+            );
+            assert!(
+                !msg.content.contains("Suggestions:"),
+                "recalled system prompt must never contain evaluator suggestions: {:?}",
+                msg.content
+            );
+        }
+    }
+
+    // Default config must also not store evaluation feedback on evaluate_session().
+    let before_eval = memory.search("Evaluation feedback", 20).await.len();
+    let _ = coord.evaluate_session().await.unwrap();
+    let after_eval = memory.search("Evaluation feedback", 20).await.len();
+    assert_eq!(
+        before_eval, after_eval,
+        "evaluate_session must not persist feedback when store_eval_feedback is false"
+    );
 }
 
 #[cfg(feature = "real-inference-smoke")]

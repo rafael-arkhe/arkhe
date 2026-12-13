@@ -41,10 +41,15 @@ async fn empty_session_gets_baseline_score() {
 #[tokio::test]
 async fn contradiction_detection_works() {
     let evaluator = SessionEvaluator::new();
-    let trajectory = make_trajectory(vec![
-        make_turn("t1", TurnRole::Assistant, "A resposta é sim."),
-        make_turn("t2", TurnRole::Assistant, "A resposta não é sim."),
-    ]);
+    let mut tool_turn = make_turn("t1", TurnRole::Tool, "exit 1");
+    tool_turn.validation = Some("tool:cargo_test:failed".to_string());
+    tool_turn.confidence = Some(0.0);
+
+    let mut assistant_turn = make_turn("t2", TurnRole::Assistant, "Todos os testes passaram.");
+    assistant_turn.validation = Some("verified".to_string());
+    assistant_turn.confidence = Some(0.95);
+
+    let trajectory = make_trajectory(vec![tool_turn, assistant_turn]);
     let result = evaluator.evaluate(&trajectory).await;
 
     let contradiction_dim = result
@@ -55,26 +60,29 @@ async fn contradiction_detection_works() {
 
     assert!(
         contradiction_dim.score < 1.0,
-        "Deveria detectar contradição"
+        "Deveria detectar contradição estrutural após falha de ferramenta"
     );
 }
 
 #[tokio::test]
 async fn causal_links_improve_score() {
     let evaluator = SessionEvaluator::new();
-    let trajectory = make_trajectory(vec![
-        make_turn("t1", TurnRole::User, "O que é X?"),
-        make_turn(
-            "t2",
-            TurnRole::Assistant,
-            "X é Y porque Z. Portanto, X implica W.",
-        ),
-        make_turn(
-            "t3",
-            TurnRole::Assistant,
-            "Logo, podemos concluir que X → W.",
-        ),
-    ]);
+    let mut t2 = make_turn("t2", TurnRole::Assistant, "Conclusão intermediária.");
+    t2.causal_links.push(CausalLink {
+        from_turn: "t1".to_string(),
+        to_turn: "t2".to_string(),
+        relation: CausalRelation::Premise,
+        strength: 0.9,
+    });
+    let mut t3 = make_turn("t3", TurnRole::Assistant, "Conclusão final.");
+    t3.causal_links.push(CausalLink {
+        from_turn: "t2".to_string(),
+        to_turn: "t3".to_string(),
+        relation: CausalRelation::Refinement,
+        strength: 0.85,
+    });
+
+    let trajectory = make_trajectory(vec![make_turn("t1", TurnRole::User, "O que é X?"), t2, t3]);
     let result = evaluator.evaluate(&trajectory).await;
 
     let causal_dim = result
@@ -83,20 +91,19 @@ async fn causal_links_improve_score() {
         .find(|d| d.name == "Consistência Causal")
         .unwrap();
 
-    assert!(causal_dim.score > 0.0, "Deveria detectar links causais");
+    assert!(
+        causal_dim.score > 0.0,
+        "Deveria pontuar vínculos causais estruturados"
+    );
 }
 
 #[tokio::test]
 async fn validation_detection_works() {
     let evaluator = SessionEvaluator::new();
-    let trajectory = make_trajectory(vec![
-        make_turn("t1", TurnRole::User, "Faça X."),
-        make_turn(
-            "t2",
-            TurnRole::Assistant,
-            "Fiz X. Verifiquei que X funciona corretamente.",
-        ),
-    ]);
+    let mut t2 = make_turn("t2", TurnRole::Assistant, "Fiz X.");
+    t2.validation = Some("geometric_verified".to_string());
+
+    let trajectory = make_trajectory(vec![make_turn("t1", TurnRole::User, "Faça X."), t2]);
     let result = evaluator.evaluate(&trajectory).await;
 
     let val_dim = result
@@ -105,7 +112,10 @@ async fn validation_detection_works() {
         .find(|d| d.name == "Validação Explícita")
         .unwrap();
 
-    assert!(val_dim.score > 0.0, "Deveria detectar validação explícita");
+    assert!(
+        val_dim.score > 0.0,
+        "Deveria detectar validação estruturada"
+    );
 }
 
 #[tokio::test]
@@ -118,10 +128,10 @@ async fn artifact_quality_score_works() {
     trajectory.artifacts.push(Artifact {
         id: "a1".to_string(),
         artifact_type: ArtifactType::Code,
-        content: "use std::io;\npub fn main() { println!(\"hello\"); }\n#[cfg(test)]\n#[test]\nfn test_main() { assert!(true); }".to_string(),
+        content: "pub fn main() {}".to_string(),
         metadata: std::collections::HashMap::new(),
-        compilable: None,
-        tests_passed: None,
+        compilable: Some(true),
+        tests_passed: Some(true),
         errors: Vec::new(),
     });
 
@@ -135,6 +145,6 @@ async fn artifact_quality_score_works() {
 
     assert!(
         art_dim.score > 0.5,
-        "Código com use + pub fn + #[test] deve ter score alto"
+        "Artefato com compilação e testes verificados deve ter score alto"
     );
 }

@@ -11,6 +11,10 @@ description = "FI-050 — self-limited RSI: quorum approval, hash-chain/score-dr
 name = "arkhe-rsi-wasm-sandbox-runner"
 path = "src/bin/wasm_sandbox_runner.rs"
 
+[features]
+default = []
+unsafe-host-evaluator = []
+
 [dependencies]
 arkhe-rsi-core = { path = "../arkhe-rsi-core" }
 sled = { workspace = true }
