@@ -53,7 +53,10 @@ fn unified_golden_vectors_mldsa65_mmr_v2_and_legacy_rejection() {
             assert_eq!(res, Err(SignatureError::UnregisteredContext));
         }
         if vec_entry["reason"] == "legacy_mldsa44_rejected" {
-            assert!(matches!(res, Err(SignatureError::WrongPublicKeyLength { .. })));
+            assert!(matches!(
+                res,
+                Err(SignatureError::WrongPublicKeyLength { .. })
+            ));
         }
     }
 

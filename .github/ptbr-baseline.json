@@ -5,7 +5,9 @@
     "docs-language:Exhibit_FIVE_Natural_Engineering_v268.md",
     "docs-language:arkhe_meta_analysis_graph_loop_harness.md",
     "i18n-locale-name:arkhe-ui/src/i18n/pt-PT.ts",
+    "i18n-locale-name:safe-core-monorepo/crates/arkhe-l10n/locales/pt-PT.json",
     "pt-pt-file:arkhe-ui/src/i18n/pt-PT.ts",
+    "pt-pt-file:safe-core-monorepo/crates/arkhe-l10n/locales/pt-PT.json",
     "pt-pt-term:arkhe-monorepo/web/catedral_ext.js:ecrã",
     "pt-pt-term:arkhe-ui/.storybook/main.ts:secção",
     "pt-pt-term:arkhe-ui/e2e/focus.spec.ts:controlo",
@@ -14,6 +16,7 @@
     "pt-pt-term:arkhe-ui/e2e/reflow.spec.ts:registo",
     "pt-pt-term:arkhe-ui/e2e/reflow.spec.ts:seleccionar",
     "pt-pt-term:arkhe-ui/e2e/smoke.spec.ts:controlo",
+    "pt-pt-term:arkhe-ui/src/app/error-mapper.test.ts:utilizador",
     "pt-pt-term:arkhe-ui/src/app/error-mapper.ts:ficheiro",
     "pt-pt-term:arkhe-ui/src/app/gguf-adapter.test.ts:ficheiro",
     "pt-pt-term:arkhe-ui/src/app/gguf-adapter.test.ts:inspecção",
@@ -44,6 +47,7 @@
     "pt-pt-term:arkhe-ui/src/app/verify-adapter.test.ts:artefacto",
     "pt-pt-term:arkhe-ui/src/app/verify-adapter.test.ts:ficheiro",
     "pt-pt-term:arkhe-ui/src/app/verify-adapter.test.ts:ficheiros",
+    "pt-pt-term:arkhe-ui/src/app/verify-adapter.ts:utilizador",
     "pt-pt-term:arkhe-ui/src/components/primitives/Card.stories.tsx:artefacto",
     "pt-pt-term:arkhe-ui/src/components/primitives/FileDropzone.stories.tsx:ficheiro",
     "pt-pt-term:arkhe-ui/src/components/primitives/FileDropzone.stories.tsx:ficheiros",
@@ -131,6 +135,11 @@
     "pt-pt-term:arkhe-ui/test/shell.test.tsx:registos",
     "pt-pt-term:docs/onchain-memory/2026.md:artefacto",
     "pt-pt-term:docs/onchain-memory/2026.md:ficheiro",
-    "pt-pt-term:docs/onchain-memory/2026.md:ficheiros"
+    "pt-pt-term:docs/onchain-memory/2026.md:ficheiros",
+    "pt-pt-term:safe-core-monorepo/crates/arkhe-l10n/locales/pt-PT.json:canónico",
+    "pt-pt-term:safe-core-monorepo/crates/arkhe-l10n/locales/pt-PT.json:ficheiro",
+    "pt-pt-term:safe-core-monorepo/crates/arkhe-l10n/locales/pt-PT.json:ficheiros",
+    "pt-pt-term:safe-core-monorepo/crates/arkhe-l10n/locales/pt-PT.json:registo",
+    "pt-pt-term:safe-core-monorepo/crates/arkhe-l10n/locales/pt-PT.json:secção"
   ]
 }

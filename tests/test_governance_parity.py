@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Suíte de paridade de vetores de fronteira Lean-C e contratos FFI de governança.
 
 Valida:

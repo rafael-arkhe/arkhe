@@ -25,8 +25,8 @@ use crate::hash::{
 };
 use crate::merkle::{merkle_root_from_leaves, verify_consistency_inner, verify_inclusion_inner};
 use crate::ovb::{
-    tamper_ovb_receipt_byte_inner, verify_ovb_bundle_inner,
-    verify_ovb_bundle_with_trust_root_inner, OvbVerificationReport,
+    tamper_ovb_receipt_byte_inner, verify_ovb_bundle_inner, verify_ovb_bundle_with_locale_inner,
+    OvbMetadata, OvbVerdictKind, OvbVerificationReport,
 };
 use crate::quorum::verify_witness_quorum_inner;
 use crate::set::{verify_rekor_set_inner, RekorSetInput};
@@ -465,7 +465,8 @@ pub fn attestation_subject_hex(attestation_json: &str) -> String {
 #[allow(deprecated)]
 #[wasm_bindgen]
 pub fn verify_ovb_bundle(bundle_bytes: &[u8]) -> String {
-    render_ovb_report(&verify_ovb_bundle_inner(bundle_bytes))
+    let locale = arkhe_l10n::Locale::from_env();
+    render_ovb_report(&verify_ovb_bundle_inner(bundle_bytes), locale)
 }
 
 /// Verifica um pacote `.ovb` (ZIP offline v2) exigindo que a chave pública
@@ -475,20 +476,62 @@ pub fn verify_ovb_bundle(bundle_bytes: &[u8]) -> String {
 /// ausente devolvem relatório JSON com `ok: false` (fail-closed).
 #[wasm_bindgen]
 pub fn verify_ovb_bundle_with_trust_root(bundle_bytes: &[u8], trust_root_json: &str) -> String {
-    let trust_root = match TrustRoot::parse(trust_root_json) {
-        Ok(tr) => tr,
-        Err(err) => {
-            return format!(
-                "{{\"ok\":false,\"verdict_kind\":\"untrusted_signer\",\"passed_phases\":0,\"total_phases\":10,\"passed_checks\":0,\"total_checks\":0,\"phases\":[],\"metadata\":{{\"format_version\":null,\"bundle_id\":null,\"algorithm\":null,\"mmr_root\":null,\"computed_mmr_root\":null,\"wasm_digest\":null,\"policy_digest\":null,\"receipt_count\":0,\"archive_bytes\":{}}},\"receipts\":[],\"error\":\"trust root inválido: {}\"}}",
-                bundle_bytes.len(),
-                err.to_string().replace('"', "'")
-            );
+    verify_ovb_bundle_with_locale(
+        bundle_bytes,
+        trust_root_json,
+        arkhe_l10n::Locale::from_env().as_str(),
+    )
+}
+
+/// Verifica um pacote `.ovb` (ZIP offline v2) com suporte a localização explícita
+/// (`"en-US"`, `"pt-BR"`, `"pt-PT"`, ou prefixo `"en"`/`"pt"`).
+///
+/// Quando `trust_root_json` é vazio (ou somente espaços), executa a verificação
+/// sem trust root ancorado (fase 3.6 falha em modo fail-closed com `untrusted_signer`).
+/// Quando `trust_root_json` não é vazio, faz o parse do JSON e exige a chave do
+/// signatário no trust root.
+///
+/// Nunca lança nem entra em pânico: entradas malformadas devolvem relatório JSON
+/// estruturado com `ok: false` e diagnósticos localizados no `locale` informado.
+#[wasm_bindgen]
+pub fn verify_ovb_bundle_with_locale(
+    bundle_bytes: &[u8],
+    trust_root_json: &str,
+    locale: &str,
+) -> String {
+    let parsed_locale =
+        arkhe_l10n::Locale::parse(locale).unwrap_or_else(arkhe_l10n::Locale::from_env);
+    let trimmed = trust_root_json.trim();
+    let trust_root = if trimmed.is_empty() {
+        None
+    } else {
+        match TrustRoot::parse(trimmed) {
+            Ok(tr) => Some(tr),
+            Err(err) => {
+                let report = OvbVerificationReport {
+                    ok: false,
+                    verdict_kind: OvbVerdictKind::UntrustedSigner,
+                    passed_phases: 0,
+                    total_phases: 10,
+                    passed_checks: 0,
+                    total_checks: 0,
+                    phases: Vec::new(),
+                    metadata: OvbMetadata {
+                        archive_bytes: bundle_bytes.len(),
+                        ..OvbMetadata::default()
+                    },
+                    receipts: Vec::new(),
+                    error: Some(err.localized_message(parsed_locale)),
+                    locale: parsed_locale.as_str().to_string(),
+                };
+                return render_ovb_report(&report, parsed_locale);
+            }
         }
     };
-    render_ovb_report(&verify_ovb_bundle_with_trust_root_inner(
-        bundle_bytes,
-        Some(&trust_root),
-    ))
+    render_ovb_report(
+        &verify_ovb_bundle_with_locale_inner(bundle_bytes, trust_root.as_ref(), parsed_locale),
+        parsed_locale,
+    )
 }
 
 /// Altera deterministicamente 1 byte no recibo `receipt_index` (0-based) de um
@@ -501,13 +544,19 @@ pub fn tamper_ovb_receipt_byte(bundle_bytes: &[u8], receipt_index: usize) -> Vec
     tamper_ovb_receipt_byte_inner(bundle_bytes, receipt_index).unwrap_or_default()
 }
 
-fn render_ovb_report(report: &OvbVerificationReport) -> String {
+fn render_ovb_report(report: &OvbVerificationReport, locale: arkhe_l10n::Locale) -> String {
     match serde_json::to_string(report) {
         Ok(json) => json,
-        Err(err) => format!(
-            "{{\"ok\":false,\"verdict_kind\":\"invalid_format\",\"passed_phases\":0,\"total_phases\":10,\"passed_checks\":0,\"total_checks\":0,\"phases\":[],\"metadata\":{{\"format_version\":null,\"bundle_id\":null,\"algorithm\":null,\"mmr_root\":null,\"computed_mmr_root\":null,\"wasm_digest\":null,\"policy_digest\":null,\"receipt_count\":0,\"archive_bytes\":0}},\"receipts\":[],\"error\":\"falha ao serializar o relatório OVB: {}\"}}",
-            err.to_string().replace('"', "'")
-        ),
+        Err(err) => {
+            let detail = err.to_string().replace('"', "'");
+            let msg =
+                arkhe_l10n::t_fmt_for(locale, "ovb.wasm.serialize_error", &[("detail", &detail)]);
+            format!(
+                "{{\"ok\":false,\"verdict_kind\":\"invalid_format\",\"passed_phases\":0,\"total_phases\":10,\"passed_checks\":0,\"total_checks\":0,\"phases\":[],\"metadata\":{{\"format_version\":null,\"bundle_id\":null,\"algorithm\":null,\"mmr_root\":null,\"computed_mmr_root\":null,\"wasm_digest\":null,\"policy_digest\":null,\"receipt_count\":0,\"archive_bytes\":0}},\"receipts\":[],\"error\":\"{}\",\"locale\":\"{}\"}}",
+                msg.replace('"', "'"),
+                locale.as_str()
+            )
+        }
     }
 }
 
@@ -733,6 +782,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(deprecated)]
     fn ovb_wasm_wrapper_rejects_unanchored_and_accepts_trusted_root() {
         let bundle = crate::ovb::build_demo_ovb_bundle(2, 4242).expect("build demo bundle");
         let (pk, _) = crate::pqc::deterministic_mldsa65_keypair(4242);

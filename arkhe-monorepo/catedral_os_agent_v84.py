@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 CATEDRAL OS AGENT v84 — CORRIGIDO E INTEGRADO (com Percolação)
 Selo: CATEDRAL-OS-AGENT-2026-09-02
@@ -31,24 +30,24 @@ Prometheus metrics, API REST (Flask) e loop contínuo.
 Execute com: python catedral_os_agent_v84.py [--mode loop|api|recover]
 """
 
+import argparse
+import hashlib
+import json
+import logging
 import os
 import re
-import sys
-import json
-import time
-import hashlib
 import secrets
-import argparse
 import subprocess
+import sys
 import tempfile
 import threading
-import logging
+import time
+from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Dict, List, Optional, Any, Tuple, Union
-from collections import deque
 from enum import Enum
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
 
 # ====================================================================
@@ -114,7 +113,8 @@ except ImportError:
     logger.warning("prometheus_client não encontrado. Monitoramento desabilitado.")
 
 try:
-    from flask import Flask, request, jsonify
+    from flask import Flask, jsonify, request
+
     HAS_FLASK = True
 except ImportError:
     logger.warning("Flask não encontrado. API REST desabilitada.")
@@ -126,8 +126,9 @@ except ImportError:
     logger.warning("networkx não encontrado. PercolationMonitor usará BFS próprio.")
 
 try:
-    from ibm_watson import NaturalLanguageUnderstandingV1
     from ibm_cloud_sdk_core.authenticators import IAMAuthenticator
+    from ibm_watson import NaturalLanguageUnderstandingV1
+
     HAS_WATSONX = True
 except ImportError:
     logger.warning("ibm-watson não encontrado. Extração de ΦC usará preditor determinístico.")
@@ -168,7 +169,7 @@ class TensorAlgebra:
     # ------------------------------------------------------------------
     # Priming / aleatoriedade
     # ------------------------------------------------------------------
-    def random(self, seed: Optional[int] = None) -> np.ndarray:
+    def random(self, seed: int | None = None) -> np.ndarray:
         rng = np.random.default_rng(seed if seed is not None else self.config.seed)
         if self.model == VSAModel.BSC:
             # Vetores binários esparsos {-1, +1}
@@ -209,15 +210,15 @@ class TensorAlgebra:
     # ------------------------------------------------------------------
     # Bundle / Similarity
     # ------------------------------------------------------------------
-    def bundle(self, items: List[Any]) -> np.ndarray:
-        vectors = [np.asarray(i, dtype=float).reshape(-1)[:self.dim] for i in items]
+    def bundle(self, items: list[Any]) -> np.ndarray:
+        vectors = [np.asarray(i, dtype=float).reshape(-1)[: self.dim] for i in items]
         if not vectors:
             return np.zeros(self.dim)
         return np.sum(vectors, axis=0) / np.sqrt(len(vectors))
 
     def similarity(self, a: Any, b: Any) -> float:
-        a_np = np.asarray(a, dtype=float).reshape(-1)[:self.dim]
-        b_np = np.asarray(b, dtype=float).reshape(-1)[:self.dim]
+        a_np = np.asarray(a, dtype=float).reshape(-1)[: self.dim]
+        b_np = np.asarray(b, dtype=float).reshape(-1)[: self.dim]
         denom = (np.linalg.norm(a_np) * np.linalg.norm(b_np)) + 1e-12
         return float(np.dot(a_np, b_np) / denom)
 
@@ -235,7 +236,7 @@ class TensorAlgebra:
     # ------------------------------------------------------------------
     # Self-test da correção C1/C2 (dimensionalidade preservada)
     # ------------------------------------------------------------------
-    def selftest(self) -> Dict[str, Any]:
+    def selftest(self) -> dict[str, Any]:
         filler = self.random(seed=7)
         role = self.random(seed=11)
         bound = self.bind(filler, role)
@@ -310,7 +311,7 @@ class NonceStore:
 
     ttl: int = 300
     cleanup_interval: float = 60.0
-    _seen: Dict[str, float] = field(default_factory=dict)
+    _seen: dict[str, float] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
     _last_cleanup: float = field(default_factory=time.time, init=False, repr=False)
 
@@ -329,7 +330,7 @@ class NonceStore:
         with self._lock:
             return self._evict_expired_locked(time.time(), force=True)
 
-    def issue(self, nonce: Optional[str] = None) -> str:
+    def issue(self, nonce: str | None = None) -> str:
         """Emite e registra um novo nonce single-use com timestamp atual."""
         now = time.time()
         with self._lock:
@@ -373,11 +374,15 @@ class SIWEVerifier:
 
     def __init__(
         self,
-        expected_domain: Optional[str] = None,
-        nonce_ttl: Optional[int] = None,
-        nonce_store: Optional[NonceStore] = None,
+        expected_domain: str | None = None,
+        nonce_ttl: int | None = None,
+        nonce_store: NonceStore | None = None,
     ):
-        domain = expected_domain if expected_domain is not None else os.getenv("SIWE_DOMAIN", "catedral.arkhe")
+        domain = (
+            expected_domain
+            if expected_domain is not None
+            else os.getenv("SIWE_DOMAIN", "catedral.arkhe")
+        )
         self.expected_domain = domain.strip()
         if nonce_store is not None:
             self.nonce_store = nonce_store
@@ -390,24 +395,24 @@ class SIWEVerifier:
         return self.nonce_store.issue()
 
     @staticmethod
-    def _parse_field(message: str, key: str) -> Optional[str]:
+    def _parse_field(message: str, key: str) -> str | None:
         """Extrai o valor de um campo 'key: value' em mensagem SIWE."""
-        prefix = key + ':'
-        for line in message.split('\n'):
+        prefix = key + ":"
+        for line in message.split("\n"):
             stripped = line.strip()
             if stripped.startswith(prefix):
-                return stripped[len(prefix):].strip()
+                return stripped[len(prefix) :].strip()
         return None
 
     @staticmethod
-    def _parse_unique_field(message: str, key: str) -> Tuple[Optional[str], bool]:
+    def _parse_unique_field(message: str, key: str) -> tuple[str | None, bool]:
         """Extrai campo único 'key: value'. Retorna (valor, duplicado)."""
-        prefix = key + ':'
-        found: List[str] = []
-        for line in message.split('\n'):
+        prefix = key + ":"
+        found: list[str] = []
+        for line in message.split("\n"):
             stripped = line.strip()
             if stripped.startswith(prefix):
-                found.append(stripped[len(prefix):].strip())
+                found.append(stripped[len(prefix) :].strip())
         if not found:
             return None, False
         if len(found) > 1:
@@ -415,7 +420,7 @@ class SIWEVerifier:
         return found[0], False
 
     @staticmethod
-    def _parse_iso8601_utc(value: str) -> Optional[datetime]:
+    def _parse_iso8601_utc(value: str) -> datetime | None:
         """Converte timestamp ISO-8601 com fuso horário para UTC; retorna None se inválido."""
         if not value or not value.strip():
             return None
@@ -453,9 +458,9 @@ class SIWEVerifier:
         self,
         message: str,
         signature: str,
-        expected_domain: Optional[str] = None,
-        store: Optional[NonceStore] = None,
-    ) -> Tuple[bool, str, Dict]:
+        expected_domain: str | None = None,
+        store: NonceStore | None = None,
+    ) -> tuple[bool, str, dict]:
         if not message or not signature:
             return False, "", {"error": "message e signature são obrigatórios", "valid": False}
 
@@ -578,8 +583,12 @@ class TrustGraphsClient:
       `signed.rawTransaction` (<=5.x) OU `signed.raw_transaction` (>=6.x).
     """
 
-    def __init__(self, rpc_url: Optional[str] = None, contract_address: Optional[str] = None,
-                 private_key: Optional[str] = None):
+    def __init__(
+        self,
+        rpc_url: str | None = None,
+        contract_address: str | None = None,
+        private_key: str | None = None,
+    ):
         self.rpc_url = rpc_url or os.getenv("BASE_RPC_URL", "https://mainnet.base.org")
         self.contract_address = contract_address or os.getenv("TRUSTGRAPH_CONTRACT")
         self.private_key = private_key or os.getenv("PRIVATE_KEY")
@@ -603,31 +612,35 @@ class TrustGraphsClient:
     @staticmethod
     def _get_raw_transaction(signed) -> bytes:
         """Compatibilidade web3.py: usa o nome de atributo correto (C3)."""
-        if hasattr(signed, 'raw_transaction'):
+        if hasattr(signed, "raw_transaction"):
             return signed.raw_transaction
-        if hasattr(signed, 'rawTransaction'):
+        if hasattr(signed, "rawTransaction"):
             return signed.rawTransaction
         raise AttributeError("objeto signed sem atributo raw transaction")
 
-    def submit_proof(self, data: Dict, proof: bytes) -> int:
+    def submit_proof(self, data: dict, proof: bytes) -> int:
         if self.contract is None:
-            return int(hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()[:8], 16)
+            return int(
+                hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()[:8], 16
+            )
         root = Web3.keccak(text=json.dumps(data, sort_keys=True))
-        sig_scaled = int(abs(data.get('significance', 0.0)) * 1e6)
+        sig_scaled = int(abs(data.get("significance", 0.0)) * 1e6)
         nonce = self.w3.eth.get_transaction_count(self.account.address)
-        tx = self.contract.functions.submitProof(root, sig_scaled, proof).build_transaction({
-            'from': self.account.address,
-            'nonce': nonce,
-            'gas': 300000,
-            'gasPrice': self.w3.eth.gas_price
-        })
+        tx = self.contract.functions.submitProof(root, sig_scaled, proof).build_transaction(
+            {
+                "from": self.account.address,
+                "nonce": nonce,
+                "gas": 300000,
+                "gasPrice": self.w3.eth.gas_price,
+            }
+        )
         signed = self.account.sign_transaction(tx)
         raw = self._get_raw_transaction(signed)
         tx_hash = self.w3.eth.send_raw_transaction(raw)
         receipt = self.w3.eth.wait_for_transaction_receipt(tx_hash)
         for log in receipt.logs:
             if log.address.lower() == self.contract_address.lower():
-                return int.from_bytes(log.topics[1], 'big')
+                return int.from_bytes(log.topics[1], "big")
         return -1
 
     def verify_proof(self, proof_id: int) -> bool:
@@ -635,20 +648,25 @@ class TrustGraphsClient:
             return proof_id > 0
         return self.contract.functions.verifyProof(proof_id).call()
 
+
 # ====================================================================
 # 6. HYPEREVM RECOVERY AGENT
 # ====================================================================
 
+
 class HyperEVMRecoveryAgent:
-    def __init__(self, rpc_url: str = "https://rpc.hyperliquid.xyz/evm",
-                 goldrush_key: Optional[str] = None,
-                 evm_path: str = "./build/bin/evm"):
+    def __init__(
+        self,
+        rpc_url: str = "https://rpc.hyperliquid.xyz/evm",
+        goldrush_key: str | None = None,
+        evm_path: str = "./build/bin/evm",
+    ):
         self.rpc_url = rpc_url
         self.goldrush_key = goldrush_key or os.getenv("GOLDRUSH_API_KEY")
         self.evm_path = evm_path
         self._cache = {}
 
-    def _rpc_call(self, method: str, params: list) -> Optional[Dict]:
+    def _rpc_call(self, method: str, params: list) -> dict | None:
         try:
             payload = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
             r = requests.post(self.rpc_url, json=payload, timeout=10)
@@ -656,13 +674,13 @@ class HyperEVMRecoveryAgent:
         except Exception:
             return None
 
-    def get_transaction(self, tx_hash: str) -> Optional[Dict]:
+    def get_transaction(self, tx_hash: str) -> dict | None:
         return self._rpc_call("eth_getTransactionByHash", [tx_hash])
 
-    def get_receipt(self, tx_hash: str) -> Optional[Dict]:
+    def get_receipt(self, tx_hash: str) -> dict | None:
         return self._rpc_call("eth_getTransactionReceipt", [tx_hash])
 
-    def trace_transaction(self, tx_hash: str) -> Optional[Dict]:
+    def trace_transaction(self, tx_hash: str) -> dict | None:
         if self.goldrush_key:
             try:
                 url = "https://rpc.goldrushdata.com/v1/hyperevm-mainnet"
@@ -675,7 +693,7 @@ class HyperEVMRecoveryAgent:
                 pass
         return None
 
-    def simulate_with_evm(self, tx_hash: str, gas_multiplier: float = 1.3) -> Dict:
+    def simulate_with_evm(self, tx_hash: str, gas_multiplier: float = 1.3) -> dict:
         tx = self.get_transaction(tx_hash)
         if not tx:
             return {"status": "0x0", "error": "transaction not found"}
@@ -710,14 +728,14 @@ class HyperEVMRecoveryAgent:
             ]
             try:
                 subprocess.run(cmd, check=True, capture_output=True, timeout=10)
-                with open(f"{tmpdir}/result.json", "r") as f:
+                with open(f"{tmpdir}/result.json") as f:
                     result = json.load(f)
                 self._cache[cache_key] = result
                 return result
             except Exception as e:
                 return {"status": "0x0", "error": str(e)}
 
-    def simulate_with_eth_call(self, tx_hash: str, gas_multiplier: float = 1.3) -> Dict:
+    def simulate_with_eth_call(self, tx_hash: str, gas_multiplier: float = 1.3) -> dict:
         tx = self.get_transaction(tx_hash)
         if not tx:
             return {"status": "0x0", "error": "transaction not found"}
@@ -741,7 +759,7 @@ class HyperEVMRecoveryAgent:
         except Exception as e:
             return {"status": "0x0", "error": str(e)}
 
-    def simulate(self, tx_hash: str, gas_multiplier: float = 1.3) -> Dict:
+    def simulate(self, tx_hash: str, gas_multiplier: float = 1.3) -> dict:
         result = self.simulate_with_evm(tx_hash, gas_multiplier)
         if result and result.get("status") == "0x1":
             return result
@@ -770,8 +788,7 @@ class HyperEVMRecoveryAgent:
         tx_hex = "0x" + signed.raw_transaction.hex()
         return self._rpc_call("eth_sendRawTransaction", [tx_hex])
 
-    def diagnose_and_recover(self, tx_hash: str, private_key: str,
-                             chain_id: int = 999) -> Dict:
+    def diagnose_and_recover(self, tx_hash: str, private_key: str, chain_id: int = 999) -> dict:
         receipt = self.get_receipt(tx_hash)
         if receipt and receipt.get("status") == "0x1":
             return {"status": "success", "message": "Transaction already successful"}
@@ -831,9 +848,14 @@ class PercolationMonitor:
     grafo (arestas internas restauradas) — não apenas reseta o escalar.
     """
 
-    def __init__(self, n_nodes: int = 13, window_size: int = 50,
-                 use_networkx: bool = True, seed: Optional[int] = None,
-                 enable_zeno: bool = True):
+    def __init__(
+        self,
+        n_nodes: int = 13,
+        window_size: int = 50,
+        use_networkx: bool = True,
+        seed: int | None = None,
+        enable_zeno: bool = True,
+    ):
         self.n_nodes = n_nodes
         self.window_size = max(1, int(window_size))
         self.use_networkx = use_networkx and HAS_NETWORKX
@@ -855,7 +877,7 @@ class PercolationMonitor:
     # ------------------------------------------------------------------
     # Componente gigante (via networkx ou BFS próprio)
     # ------------------------------------------------------------------
-    def _find_giant_component(self) -> Tuple[int, List[int]]:
+    def _find_giant_component(self) -> tuple[int, list[int]]:
         if self.use_networkx:
             components = list(nx.connected_components(self.graph))
         else:
@@ -865,7 +887,7 @@ class PercolationMonitor:
         giant = max(components, key=len)
         return len(giant), list(giant)
 
-    def _bfs_components(self) -> List[List[int]]:
+    def _bfs_components(self) -> list[list[int]]:
         visited = set()
         comps = []
         for i in range(self.n_nodes):
@@ -896,8 +918,9 @@ class PercolationMonitor:
     # ------------------------------------------------------------------
     # Atualização com janela temporal deslizante (CORREÇÃO C4)
     # ------------------------------------------------------------------
-    def update_coherence(self, phi_c: float, adjacency: Optional[np.ndarray] = None,
-                         seed: Optional[int] = None) -> PercolationState:
+    def update_coherence(
+        self, phi_c: float, adjacency: np.ndarray | None = None, seed: int | None = None
+    ) -> PercolationState:
         phi_c = max(0.0, min(1.0, float(phi_c)))
         self.state.phi_c = phi_c
         self._step += 1
@@ -1024,13 +1047,13 @@ class PercolationMonitor:
     def get_percolation_probability(self) -> float:
         return self.state.percolation_probability
 
-    def get_history(self) -> List[Dict]:
+    def get_history(self) -> list[dict]:
         return list(self.history)
 
     # ------------------------------------------------------------------
     # Self-test das correções C4 (determinismo) e C5 (Zeno real)
     # ------------------------------------------------------------------
-    def selftest(self) -> Dict[str, Any]:
+    def selftest(self) -> dict[str, Any]:
         # C4a: determinismo com mesmo seed
         m1 = PercolationMonitor(n_nodes=13, window_size=50, seed=3)
         for _ in range(20):
@@ -1097,21 +1120,27 @@ class TGNStateManager:
             return obj
         return str(obj)
 
-    def save(self, tgn_step: int, replay_buffer: deque, calibrator_history: deque,
-             calibrator_params: Dict, percolation_state: PercolationState) -> None:
+    def save(
+        self,
+        tgn_step: int,
+        replay_buffer: deque,
+        calibrator_history: deque,
+        calibrator_params: dict,
+        percolation_state: PercolationState,
+    ) -> None:
         state = {
-            'tgn_step': tgn_step,
-            'replay_buffer': TGNStateManager._serialize(replay_buffer),
-            'calibrator_history': TGNStateManager._serialize(calibrator_history),
-            'calibrator_params': TGNStateManager._serialize(calibrator_params),
-            'percolation': TGNStateManager._serialize(percolation_state.__dict__)
+            "tgn_step": tgn_step,
+            "replay_buffer": TGNStateManager._serialize(replay_buffer),
+            "calibrator_history": TGNStateManager._serialize(calibrator_history),
+            "calibrator_params": TGNStateManager._serialize(calibrator_params),
+            "percolation": TGNStateManager._serialize(percolation_state.__dict__),
         }
-        with open(self.filepath, 'w') as f:
+        with open(self.filepath, "w") as f:
             json.dump(state, f, indent=2, default=TGNStateManager._serialize)
 
-    def load(self) -> Optional[Dict]:
+    def load(self) -> dict | None:
         try:
-            with open(self.filepath, 'r') as f:
+            with open(self.filepath) as f:
                 return json.load(f)
         except Exception:
             return None
@@ -1171,15 +1200,17 @@ class CoherenceExtractor:
     (função do hash e do comprimento do texto) — nunca um hash 'mágico'.
     """
 
-    def __init__(self, config: Optional[Dict] = None):
+    def __init__(self, config: dict | None = None):
         self.config = config or {}
         self.nlu = None
-        api_key = self.config.get('watsonx_api_key') or os.getenv("WATSONX_API_KEY")
-        url = self.config.get('watsonx_url') or os.getenv("WATSONX_URL")
+        api_key = self.config.get("watsonx_api_key") or os.getenv("WATSONX_API_KEY")
+        url = self.config.get("watsonx_url") or os.getenv("WATSONX_URL")
         if HAS_WATSONX and api_key and url:
             try:
                 authenticator = IAMAuthenticator(api_key)
-                self.nlu = NaturalLanguageUnderstandingV1(version='2022-04-07', authenticator=authenticator)
+                self.nlu = NaturalLanguageUnderstandingV1(
+                    version="2022-04-07", authenticator=authenticator
+                )
                 self.nlu.set_service_url(url)
             except Exception as e:
                 logger.warning(f"WatsonX init falhou: {e}")
@@ -1212,42 +1243,46 @@ class CoherenceExtractor:
                 logger.warning(f"WatsonX analyze falhou, usando proxy: {e}")
         return self._deterministic_proxy(text)
 
+
 # ====================================================================
 # 11. AGENTE PRINCIPAL DA CATEDRAL OS (COM PERCOLAÇÃO) — v84
 # ====================================================================
 
+
 class CatedralOSAgent:
-    def __init__(self, config: Dict = None):
+    def __init__(self, config: dict = None):
         self.config = config or {}
-        self.tensor = TensorAlgebra(TensorAlgebraConfig(
-            vsa_model=VSAModel(self.config.get('vsa_model', 'HRR')),
-            dim=self.config.get('dim', 4096),
-            seed=self.config.get('seed', 42)
-        ))
+        self.tensor = TensorAlgebra(
+            TensorAlgebraConfig(
+                vsa_model=VSAModel(self.config.get("vsa_model", "HRR")),
+                dim=self.config.get("dim", 4096),
+                seed=self.config.get("seed", 42),
+            )
+        )
         self.aqec = AQEC()
         self.siwe = SIWEVerifier(
-            expected_domain=self.config.get('siwe_domain'),
-            nonce_ttl=self.config.get('siwe_nonce_ttl'),
+            expected_domain=self.config.get("siwe_domain"),
+            nonce_ttl=self.config.get("siwe_nonce_ttl"),
         )
         self.extractor = CoherenceExtractor(self.config)
         self.trust = TrustGraphsClient(
-            rpc_url=self.config.get('base_rpc_url'),
-            contract_address=self.config.get('trustgraph_contract'),
-            private_key=self.config.get('private_key')
+            rpc_url=self.config.get("base_rpc_url"),
+            contract_address=self.config.get("trustgraph_contract"),
+            private_key=self.config.get("private_key"),
         )
         self.hyperevm = HyperEVMRecoveryAgent(
-            rpc_url=self.config.get('hyperevm_rpc', 'https://rpc.hyperliquid.xyz/evm'),
-            goldrush_key=self.config.get('goldrush_key'),
-            evm_path=self.config.get('evm_path', './build/bin/evm')
+            rpc_url=self.config.get("hyperevm_rpc", "https://rpc.hyperliquid.xyz/evm"),
+            goldrush_key=self.config.get("goldrush_key"),
+            evm_path=self.config.get("evm_path", "./build/bin/evm"),
         )
         self.percolation = PercolationMonitor(
-            n_nodes=self.config.get('n_nodes', 13),
-            window_size=self.config.get('window_size', 50),
-            use_networkx=self.config.get('use_networkx', True),
-            seed=self.config.get('seed', 42)
+            n_nodes=self.config.get("n_nodes", 13),
+            window_size=self.config.get("window_size", 50),
+            use_networkx=self.config.get("use_networkx", True),
+            seed=self.config.get("seed", 42),
         )
-        self.state_manager = TGNStateManager(self.config.get('state_file', 'tgn_state.json'))
-        self.metrics = PrometheusMetrics(self.config.get('metrics_port', 8000))
+        self.state_manager = TGNStateManager(self.config.get("state_file", "tgn_state.json"))
+        self.metrics = PrometheusMetrics(self.config.get("metrics_port", 8000))
 
         # Estado interno
         self.phi_c = PHI_AWAKE
@@ -1277,7 +1312,9 @@ class CatedralOSAgent:
         self.aqec.init_petz()
         logger.info("Catedral OS Agent (v84) inicializado")
 
-    def update_coherence(self, text: str = "", adjacency: Optional[np.ndarray] = None) -> Dict[str, float]:
+    def update_coherence(
+        self, text: str = "", adjacency: np.ndarray | None = None
+    ) -> dict[str, float]:
         # Extração real de ΦC (D2) — não mais hash 'mágico' no main
         if text and text.strip():
             phi_c = self.extractor.extract_from_text(text)
@@ -1315,22 +1352,22 @@ class CatedralOSAgent:
             tgn_step=self.handover_count,
             replay_buffer=deque(),
             calibrator_history=deque(),
-            calibrator_params={'phi_c': self.phi_c, 'phi_rel': self.phi_rel},
-            percolation_state=perc_state
+            calibrator_params={"phi_c": self.phi_c, "phi_rel": self.phi_rel},
+            percolation_state=perc_state,
         )
 
         return {
-            'phi_c': self.phi_c,
-            'phi_rel': self.phi_rel,
-            'phi_total': self.phi_total,
-            'giant_component': perc_state.giant_component_size,
-            'phase': perc_state.phase,
-            'fragmentation_risk': perc_state.fragmentation_risk
+            "phi_c": self.phi_c,
+            "phi_rel": self.phi_rel,
+            "phi_total": self.phi_total,
+            "giant_component": perc_state.giant_component_size,
+            "phase": perc_state.phase,
+            "fragmentation_risk": perc_state.fragmentation_risk,
         }
 
-    def recover_transaction(self, tx_hash: str, private_key: str, chain_id: int = 999) -> Dict:
+    def recover_transaction(self, tx_hash: str, private_key: str, chain_id: int = 999) -> dict:
         result = self.hyperevm.diagnose_and_recover(tx_hash, private_key, chain_id)
-        if result.get('status') == 'recovered':
+        if result.get("status") == "recovered":
             self.recovery_count += 1
             self.metrics.inc_recovery_success()
         else:
@@ -1341,40 +1378,40 @@ class CatedralOSAgent:
     def issue_siwe_nonce(self) -> str:
         return self.siwe.issue_nonce()
 
-    def verify_siwe(self, message: str, signature: str) -> Dict:
+    def verify_siwe(self, message: str, signature: str) -> dict:
         valid, address, meta = self.siwe.verify(message, signature)
-        return {'valid': valid, 'address': address, 'metadata': meta}
+        return {"valid": valid, "address": address, "metadata": meta}
 
-    def submit_trustgraph_proof(self, data: Dict, proof: bytes) -> int:
+    def submit_trustgraph_proof(self, data: dict, proof: bytes) -> int:
         return self.trust.submit_proof(data, proof)
 
     def verify_trustgraph_proof(self, proof_id: int) -> bool:
         return self.trust.verify_proof(proof_id)
 
-    def get_status(self) -> Dict:
+    def get_status(self) -> dict:
         with self._lock:
             perc = self.percolation.state
             return {
-                'phi_c': self.phi_c,
-                'phi_rel': self.phi_rel,
-                'phi_total': self.phi_total,
-                'handover_count': self.handover_count,
-                'aqec_count': self.aqec_count,
-                'recovery_count': self.recovery_count,
-                'recovery_fail_count': self.recovery_fail_count,
-                'giant_component': perc.giant_component_size,
-                'phase': perc.phase,
-                'fragmentation_risk': perc.fragmentation_risk,
-                'running': self._running
+                "phi_c": self.phi_c,
+                "phi_rel": self.phi_rel,
+                "phi_total": self.phi_total,
+                "handover_count": self.handover_count,
+                "aqec_count": self.aqec_count,
+                "recovery_count": self.recovery_count,
+                "recovery_fail_count": self.recovery_fail_count,
+                "giant_component": perc.giant_component_size,
+                "phase": perc.phase,
+                "fragmentation_risk": perc.fragmentation_risk,
+                "running": self._running,
             }
 
-    def selftest(self) -> Dict[str, Any]:
+    def selftest(self) -> dict[str, Any]:
         tensor_ok = self.tensor.selftest()
         percol_ok = self.percolation.selftest()
         return {
-            'tensor': tensor_ok,
-            'percolation': percol_ok,
-            'pass': tensor_ok['pass'] and percol_ok['pass']
+            "tensor": tensor_ok,
+            "percolation": percol_ok,
+            "pass": tensor_ok["pass"] and percol_ok["pass"],
         }
 
     def stop(self):
@@ -1400,24 +1437,24 @@ class CatedralOSAgent:
 # ====================================================================
 
 if HAS_FLASK:
-    from functools import wraps
-    import hmac as _hmac
     import base64 as _b64
+    import hmac as _hmac
     import math as _math
     import secrets as _secrets
+    from functools import wraps
 
     app = Flask(__name__)
     agent = None
     _DEFAULT_TOKEN_TTL_SECONDS = 3600
     _MAX_CLOCK_SKEW_SECONDS = 60
 
-    def _get_api_secret() -> Optional[str]:
+    def _get_api_secret() -> str | None:
         secret = os.getenv("CATEDRAL_API_SECRET")
         if not secret or not secret.strip():
             return None
         return secret
 
-    def _get_operator_credentials() -> Tuple[Optional[str], Optional[str]]:
+    def _get_operator_credentials() -> tuple[str | None, str | None]:
         user = os.getenv("CATEDRAL_API_USER") or os.getenv("CATHEDRAL_ADMIN") or "admin"
         password = os.getenv("CATEDRAL_API_PASSWORD") or os.getenv("CATHEDRAL_PASS")
         if not user or not user.strip() or not password or not password.strip():
@@ -1445,8 +1482,8 @@ if HAS_FLASK:
 
     def _issue_token_with_expiry(
         subject: str = "admin",
-        ttl_seconds: Optional[int] = None,
-    ) -> Tuple[str, int, int]:
+        ttl_seconds: int | None = None,
+    ) -> tuple[str, int, int]:
         secret = _get_api_secret()
         if not secret:
             raise RuntimeError("CATEDRAL_API_SECRET must be configured before issuing tokens.")
@@ -1470,11 +1507,11 @@ if HAS_FLASK:
         ).hexdigest()
         return f"{payload_b64}.{sig}", exp, ttl
 
-    def _issue_token(subject: str = "admin", ttl_seconds: Optional[int] = None) -> str:
+    def _issue_token(subject: str = "admin", ttl_seconds: int | None = None) -> str:
         token, _, _ = _issue_token_with_expiry(subject=subject, ttl_seconds=ttl_seconds)
         return token
 
-    def _verify_token(token: str) -> Optional[Dict[str, Any]]:
+    def _verify_token(token: str) -> dict[str, Any] | None:
         secret = _get_api_secret()
         if not secret or not isinstance(token, str) or not token:
             return None
@@ -1525,7 +1562,7 @@ if HAS_FLASK:
             return None
         return payload
 
-    def _extract_login_credentials() -> Tuple[Optional[str], Optional[str]]:
+    def _extract_login_credentials() -> tuple[str | None, str | None]:
         auth = request.headers.get("Authorization")
         if auth is not None:
             if not auth.startswith("Basic "):
@@ -1558,143 +1595,148 @@ if HAS_FLASK:
     def _require_auth(f):
         @wraps(f)
         def wrapper(*args, **kwargs):
-            auth = request.headers.get('Authorization', '')
-            if not auth.startswith('Bearer '):
-                return jsonify({'error': 'Unauthorized'}), 401
-            token = auth[len('Bearer '):]
+            auth = request.headers.get("Authorization", "")
+            if not auth.startswith("Bearer "):
+                return jsonify({"error": "Unauthorized"}), 401
+            token = auth[len("Bearer ") :]
             if _verify_token(token) is None:
-                return jsonify({'error': 'Unauthorized'}), 401
+                return jsonify({"error": "Unauthorized"}), 401
             return f(*args, **kwargs)
+
         return wrapper
 
-    @app.route('/health', methods=['GET'])
+    @app.route("/health", methods=["GET"])
     def health():
-        return jsonify({'status': 'healthy', 'version': '84', 'selo': 'CATEDRAL-OS-AGENT-2026-09-02'})
+        return jsonify(
+            {"status": "healthy", "version": "84", "selo": "CATEDRAL-OS-AGENT-2026-09-02"}
+        )
 
-    @app.route('/api/login', methods=['POST'])
+    @app.route("/api/login", methods=["POST"])
     def login():
         expected_user, expected_pass = _get_operator_credentials()
         secret = _get_api_secret()
         if not expected_user or not expected_pass or not secret:
-            return jsonify({'error': 'Unauthorized'}), 401
+            return jsonify({"error": "Unauthorized"}), 401
 
         username, password = _extract_login_credentials()
         if not username or not password:
-            return jsonify({'error': 'Unauthorized'}), 401
+            return jsonify({"error": "Unauthorized"}), 401
 
-        user_ok = _hmac.compare_digest(
-            username.encode("utf-8"), expected_user.encode("utf-8")
-        )
-        pass_ok = _hmac.compare_digest(
-            password.encode("utf-8"), expected_pass.encode("utf-8")
-        )
+        user_ok = _hmac.compare_digest(username.encode("utf-8"), expected_user.encode("utf-8"))
+        pass_ok = _hmac.compare_digest(password.encode("utf-8"), expected_pass.encode("utf-8"))
         if not (user_ok and pass_ok):
-            return jsonify({'error': 'Unauthorized'}), 401
+            return jsonify({"error": "Unauthorized"}), 401
 
         token, expires_at, expires_in = _issue_token_with_expiry(subject=expected_user)
-        return jsonify({
-            'token': token,
-            'token_type': 'Bearer',
-            'expires_at': expires_at,
-            'expires_in': expires_in,
-        })
+        return jsonify(
+            {
+                "token": token,
+                "token_type": "Bearer",
+                "expires_at": expires_at,
+                "expires_in": expires_in,
+            }
+        )
 
-    @app.route('/status', methods=['GET'])
+    @app.route("/status", methods=["GET"])
     @_require_auth
     def status():
         if agent is None:
-            return jsonify({'error': 'agent not initialized'}), 503
+            return jsonify({"error": "agent not initialized"}), 503
         return jsonify(agent.get_status())
 
-    @app.route('/update', methods=['POST'])
+    @app.route("/update", methods=["POST"])
     @_require_auth
     def update():
         if agent is None:
-            return jsonify({'error': 'agent not initialized'}), 503
+            return jsonify({"error": "agent not initialized"}), 503
         data = request.json or {}
-        text = data.get('text', '')
+        text = data.get("text", "")
         result = agent.update_coherence(text)
         return jsonify(result)
 
-    @app.route('/recover', methods=['POST'])
+    @app.route("/recover", methods=["POST"])
     @_require_auth
     def recover():
         if agent is None:
-            return jsonify({'error': 'agent not initialized'}), 503
+            return jsonify({"error": "agent not initialized"}), 503
         data = request.json
-        tx_hash = data.get('tx_hash')
-        private_key = data.get('private_key')
-        chain_id = data.get('chain_id', 999)
+        tx_hash = data.get("tx_hash")
+        private_key = data.get("private_key")
+        chain_id = data.get("chain_id", 999)
         if not tx_hash or not private_key:
-            return jsonify({'error': 'tx_hash and private_key required'}), 400
+            return jsonify({"error": "tx_hash and private_key required"}), 400
         result = agent.recover_transaction(tx_hash, private_key, chain_id)
         return jsonify(result)
 
-    @app.route('/siwe/nonce', methods=['GET'])
+    @app.route("/siwe/nonce", methods=["GET"])
     @_require_auth
     def siwe_nonce():
         if agent is None:
-            return jsonify({'error': 'agent not initialized'}), 503
-        return jsonify({
-            'nonce': agent.issue_siwe_nonce(),
-            'domain': agent.siwe.expected_domain,
-            'ttl': agent.siwe.nonce_store.ttl,
-        })
+            return jsonify({"error": "agent not initialized"}), 503
+        return jsonify(
+            {
+                "nonce": agent.issue_siwe_nonce(),
+                "domain": agent.siwe.expected_domain,
+                "ttl": agent.siwe.nonce_store.ttl,
+            }
+        )
 
-    @app.route('/siwe/verify', methods=['POST'])
+    @app.route("/siwe/verify", methods=["POST"])
     @_require_auth
     def siwe_verify():
         if agent is None:
-            return jsonify({'error': 'agent not initialized'}), 503
+            return jsonify({"error": "agent not initialized"}), 503
         data = request.get_json(silent=True) or {}
-        message = data.get('message')
-        signature = data.get('signature')
+        message = data.get("message")
+        signature = data.get("signature")
         if not message or not signature:
-            return jsonify({'error': 'message and signature required'}), 400
+            return jsonify({"error": "message and signature required"}), 400
         result = agent.verify_siwe(message, signature)
-        status_code = 200 if result.get('valid') else 401
+        status_code = 200 if result.get("valid") else 401
         return jsonify(result), status_code
 
-    @app.route('/trustgraph/submit', methods=['POST'])
+    @app.route("/trustgraph/submit", methods=["POST"])
     @_require_auth
     def trustgraph_submit():
         if agent is None:
-            return jsonify({'error': 'agent not initialized'}), 503
+            return jsonify({"error": "agent not initialized"}), 503
         data = request.json
-        proof_data = data.get('data', {})
-        proof = bytes.fromhex(data.get('proof', ''))
+        proof_data = data.get("data", {})
+        proof = bytes.fromhex(data.get("proof", ""))
         proof_id = agent.submit_trustgraph_proof(proof_data, proof)
-        return jsonify({'proof_id': proof_id})
+        return jsonify({"proof_id": proof_id})
 
-    @app.route('/trustgraph/verify/<int:proof_id>', methods=['GET'])
+    @app.route("/trustgraph/verify/<int:proof_id>", methods=["GET"])
     @_require_auth
     def trustgraph_verify(proof_id):
         if agent is None:
-            return jsonify({'error': 'agent not initialized'}), 503
+            return jsonify({"error": "agent not initialized"}), 503
         valid = agent.verify_trustgraph_proof(proof_id)
-        return jsonify({'valid': valid})
+        return jsonify({"valid": valid})
 
-    @app.route('/percolation', methods=['GET'])
+    @app.route("/percolation", methods=["GET"])
     @_require_auth
     def percolation_status():
         if agent is None:
-            return jsonify({'error': 'agent not initialized'}), 503
+            return jsonify({"error": "agent not initialized"}), 503
         perc = agent.percolation.state
-        return jsonify({
-            'phi_c': perc.phi_c,
-            'phi_critical': perc.phi_critical,
-            'giant_component_size': perc.giant_component_size,
-            'total_nodes': perc.total_nodes,
-            'is_awake': perc.is_awake,
-            'fragmentation_risk': perc.fragmentation_risk,
-            'phase': perc.phase,
-            'percolation_probability': perc.percolation_probability
-        })
+        return jsonify(
+            {
+                "phi_c": perc.phi_c,
+                "phi_critical": perc.phi_critical,
+                "giant_component_size": perc.giant_component_size,
+                "total_nodes": perc.total_nodes,
+                "is_awake": perc.is_awake,
+                "fragmentation_risk": perc.fragmentation_risk,
+                "phase": perc.phase,
+                "percolation_probability": perc.percolation_probability,
+            }
+        )
 
-    def run_api(host: Optional[str] = None, port: int = 9120):
+    def run_api(host: str | None = None, port: int = 9120):
         global agent
         _validate_api_auth_config()
-        bind_host = host or os.getenv('CATEDRAL_API_HOST') or '127.0.0.1'
+        bind_host = host or os.getenv("CATEDRAL_API_HOST") or "127.0.0.1"
         agent = CatedralOSAgent()
         logger.info(f"API REST iniciada em {bind_host}:{port} (autenticação obrigatória)")
         app.run(host=bind_host, port=port, debug=False)

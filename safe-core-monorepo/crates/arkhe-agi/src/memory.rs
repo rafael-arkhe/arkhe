@@ -11,7 +11,7 @@
 //!   [`crate::reflection::ReflectionController`].
 
 use crate::prompt_guard::PromptGuard;
-use arkhe_core::{AgentMemory, MemoryEntry, MemoryLayer};
+use arkhe_core::{AgentMemory, MemoryEntry, MemoryLayer, SafetyVerdict, SafetyVerifier};
 use arkhe_geometric_verifier::{
     memory_graph::{self, MemoryEdge, MemoryGraphError, MemoryNode},
     TypedGraph,

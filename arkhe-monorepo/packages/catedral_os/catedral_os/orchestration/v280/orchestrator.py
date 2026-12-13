@@ -25,28 +25,34 @@ import json
 import logging
 import time
 from pathlib import Path
-from typing import Dict, Optional
 
 from catedral_os.orchestration.v280.core.decider import Decider
 from catedral_os.orchestration.v280.core.state import SystemState
-from catedral_os.orchestration.v280.dashboard.dash_app import CURRENT_STATE, export_static_html, get_metrics
-from catedral_os.persistence.ipfs_ledger import IPFSLedger
+from catedral_os.orchestration.v280.dashboard.dash_app import (
+    CURRENT_STATE,
+    export_static_html,
+    get_metrics,
+)
 from catedral_os.orchestration.v280.scheduler.multi_tunnel import MultiTunnelScheduler
 from catedral_os.orchestration.v280.stress.stress_tester import StressTester
+from catedral_os.persistence.ipfs_ledger import IPFSLedger
 from catedral_os.validation.lean_validator import MiniLeanValidator
 
-logging.basicConfig(
-    level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
-)
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("catedral_os_v280")
 
 
 class CatedralOS:
     """Sistema Catedral OS v280.0 integrado."""
 
-    def __init__(self, num_tunnels: int = 4, phi_star: float = 0.85,
-                 seed: Optional[int] = None, ledger_path: Optional[str] = None,
-                 use_ipfs: bool = False):
+    def __init__(
+        self,
+        num_tunnels: int = 4,
+        phi_star: float = 0.85,
+        seed: int | None = None,
+        ledger_path: str | None = None,
+        use_ipfs: bool = False,
+    ):
         self.num_tunnels = num_tunnels
         self.phi_star = phi_star
         self.seed = seed
@@ -65,7 +71,7 @@ class CatedralOS:
             self.scheduler.add_worker(decider, SystemState(phi_star=phi_star))
 
         self.steps = 0
-        self.stress_report: Dict = {}
+        self.stress_report: dict = {}
 
     # ------------------------------------------------------------------ #
     def system_step(self) -> bool:
@@ -78,7 +84,7 @@ class CatedralOS:
         except Exception:
             return False
 
-    def run(self, steps: int = 300) -> Dict:
+    def run(self, steps: int = 300) -> dict:
         logger.info("Iniciando %d passos em %d tuneis", steps, self.num_tunnels)
         for _ in range(steps):
             self.scheduler.step_all(1)
@@ -103,7 +109,7 @@ class CatedralOS:
             }
         )
 
-    def run_stress(self, duration: int = 10, faults: bool = True) -> Dict:
+    def run_stress(self, duration: int = 10, faults: bool = True) -> dict:
         if duration <= 0:
             self.stress_report = {
                 "total_workers": self.num_tunnels,
@@ -119,7 +125,7 @@ class CatedralOS:
         return self.stress_report
 
     # ------------------------------------------------------------------ #
-    def summary(self) -> Dict:
+    def summary(self) -> dict:
         states = self.scheduler.get_states()
         ledger_stat = self.ledger.stats()
         statuses = {}

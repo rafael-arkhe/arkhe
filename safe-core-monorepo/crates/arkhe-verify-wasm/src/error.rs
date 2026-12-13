@@ -101,6 +101,10 @@ pub enum VerifyError {
     #[error("consistência MMR inválida: {0}")]
     InvalidMmr(String),
 
+    /// O perfil MMR declarado não é permitido pela [`arkhe_verify_primitives::MmrProfilePolicy`].
+    #[error("perfil MMR não autorizado pela política: {0}")]
+    DisallowedMmrProfile(String),
+
     /// O pacote `.ovb` é inválido ou excedeu os limites de segurança.
     #[error("pacote .ovb inválido: {0}")]
     InvalidOvb(String),
@@ -128,6 +132,7 @@ impl VerifyError {
             VerifyError::QuorumNotMet { .. } => "VERIFY_QUORUM_NOT_MET",
             VerifyError::InvalidCbor(_) => "VERIFY_INVALID_CBOR",
             VerifyError::InvalidMmr(_) => "VERIFY_INVALID_MMR",
+            VerifyError::DisallowedMmrProfile(_) => "VERIFY_DISALLOWED_MMR_PROFILE",
             VerifyError::InvalidOvb(_) => "VERIFY_INVALID_OVB",
         }
     }
@@ -215,6 +220,11 @@ impl VerifyError {
             VerifyError::InvalidMmr(detail) => {
                 arkhe_l10n::t_fmt_for(locale, "verify_error.invalid_mmr", &[("detail", detail)])
             }
+            VerifyError::DisallowedMmrProfile(detail) => arkhe_l10n::t_fmt_for(
+                locale,
+                "verify_error.disallowed_mmr_profile",
+                &[("detail", detail)],
+            ),
             VerifyError::InvalidOvb(detail) => {
                 arkhe_l10n::t_fmt_for(locale, "verify_error.invalid_ovb", &[("detail", detail)])
             }
