@@ -9,7 +9,6 @@ import {
 } from '@arkhe/ui';
 import {
   AlertCircle,
-  AlertTriangle,
   Download,
   Eye,
   KeyRound,
@@ -41,6 +40,7 @@ import {
   downloadBatchOvbReportCsv,
   downloadBatchOvbReportJson,
 } from '../ovb-export';
+import { formatOvbVerdict } from '../ovb-verdict';
 import { useOptionalTrustRoots } from '../TrustRootProvider';
 import type { OvbVerificationReport, TrustRootValidation, VerifyApi } from '../verify-adapter';
 import { DEFAULT_EPHEMERAL_TIMEOUT_MS } from '../verify-protocol';
@@ -186,6 +186,8 @@ export interface OvbVerifierPanelProps {
   onRestartVerifier?: () => void;
   /** Optional per-verification timeout in milliseconds (defaults to DEFAULT_EPHEMERAL_TIMEOUT_MS). */
   timeoutMs?: number;
+  /** Optional override for directory selection support detection (primarily for tests). */
+  directorySelectionSupported?: boolean;
 }
 
 export function OvbVerifierPanel({
@@ -195,13 +197,15 @@ export function OvbVerifierPanel({
   onAnnounceResult,
   timeoutMs = DEFAULT_EPHEMERAL_TIMEOUT_MS,
 }: OvbVerifierPanelProps) {
-  const { catalog } = useLocale();
+  const { catalog, locale } = useLocale();
   const trustRootContext = useOptionalTrustRoots();
   const effectiveTrustRootJson = trustRootJson ?? trustRootContext?.activeProfile.trustRootJson;
   const { announce } = useLiveAnnouncer();
   const hasLiveAnnouncer = useContext(LiveAnnouncerContext) !== null;
   const catalogRef = useRef(catalog);
   catalogRef.current = catalog;
+  const localeRef = useRef(locale);
+  localeRef.current = locale;
   const onAnnounceResultRef = useRef(onAnnounceResult);
   onAnnounceResultRef.current = onAnnounceResult;
   const effectiveTrustRootRef = useRef<string | undefined>(effectiveTrustRootJson);
@@ -258,7 +262,6 @@ export function OvbVerifierPanel({
       cancelled = true;
     };
   }, [activeProfileJson, wasm]);
-
   const mountedRef = useRef(true);
   const entriesRef = useRef(entries);
   const updateEntries = useCallback(
@@ -356,47 +359,10 @@ export function OvbVerifierPanel({
     };
   }, [recoveryError, dismissRecoveryModal]);
 
-  const formatVerdictAnnouncement = useCallback((report: OvbVerificationReport): string => {
-    const c = catalogRef.current;
-    if (report.ok) {
-      return c.app.ovb.verdictPassed(
-        report.passedPhases,
-        report.totalPhases,
-        report.passedChecks,
-        report.totalChecks,
-      );
-    }
-    if (report.verdictKind === 'untrusted_signer') {
-      return c.app.ovb.verdictUntrustedSigner(
-        report.passedPhases,
-        report.totalPhases,
-        report.passedChecks,
-        report.totalChecks,
-      );
-    }
-    if (report.verdictKind === 'invalid_format') {
-      return c.app.ovb.verdictInvalidFormat(
-        report.passedPhases,
-        report.totalPhases,
-        report.passedChecks,
-        report.totalChecks,
-      );
-    }
-    if (report.verdictKind === 'policy_violation') {
-      return c.app.ovb.verdictPolicyViolation(
-        report.passedPhases,
-        report.totalPhases,
-        report.passedChecks,
-        report.totalChecks,
-      );
-    }
-    return c.app.ovb.verdictFailed(
-      report.passedPhases,
-      report.totalPhases,
-      report.passedChecks,
-      report.totalChecks,
-    );
-  }, []);
+  const formatVerdictAnnouncement = useCallback(
+    (report: OvbVerificationReport): string => formatOvbVerdict(report, catalogRef.current).label,
+    [],
+  );
 
   // Mark prior verified/failed entries stale whenever the active trust root changes.
   useEffect(() => {
@@ -482,6 +448,7 @@ export function OvbVerifierPanel({
             const report = await api.verifyOvbBundle(bytesToVerify, trustRootSnapshot, {
               timeoutMs,
               signal: controller.signal,
+              locale: localeRef.current,
             });
             if (activeAbortRef.current === controller) {
               activeAbortRef.current = null;
@@ -933,6 +900,7 @@ export function OvbVerifierPanel({
             .verifyOvbBundle(tamperedBytes, trustRootSnapshot, {
               timeoutMs,
               signal: controller.signal,
+              locale: localeRef.current,
             })
             .then((report) => {
               if (activeAbortRef.current === controller) {

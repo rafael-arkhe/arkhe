@@ -26,7 +26,9 @@ const observedTrustRoots: string[] = [];
 function ensureWasmReady(): Promise<unknown> {
   if (!wasmInitPromise) {
     const wasmPath = require.resolve('@arkhe/verify-wasm/arkhe_verify_wasm_bg.wasm');
-    wasmInitPromise = initWasm({ module_or_path: readFileSync(wasmPath) });
+    const initPromise: Promise<unknown> = initWasm({ module_or_path: readFileSync(wasmPath) });
+    wasmInitPromise = initPromise;
+    return initPromise;
   }
   return wasmInitPromise;
 }

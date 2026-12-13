@@ -438,7 +438,6 @@ export const EN: MessageCatalog = {
       receiptsUnit: 'receipts',
       reverifyButton: 'Re-verify bundle',
       loadAnotherButton: 'Load another .ovb',
-      cancelButton: 'Cancel',
       dismissErrorAriaLabel: 'Dismiss alert',
       recoveryModal: {
         closeAriaLabel: 'Close recovery modal',
@@ -452,6 +451,7 @@ export const EN: MessageCatalog = {
       resultsTitle: 'Verification Result',
       reportLocaleLabel: (locale: string) => `Report locale: ${locale}`,
       verifyingLabel: 'Verifying bundle locally…',
+      cancelButton: 'Cancel',
       retryButton: 'Retry',
       restartVerifierButton: 'Restart verifier',
       dismissErrorButton: 'Dismiss',

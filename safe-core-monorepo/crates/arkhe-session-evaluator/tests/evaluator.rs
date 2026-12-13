@@ -97,11 +97,11 @@ async fn empty_session_baseline() {
 #[tokio::test]
 async fn detects_structured_contradiction_after_failed_tool_and_artifact_errors() {
     let mut tool = turn("t1", TurnRole::Tool, "error: build failed");
-    tool.validation = Some("tool:cargo_test:failed".into());
+    tool.validation = Some(ValidationOutcome::Failed);
     tool.confidence = Some(0.0);
 
     let mut assistant = turn("t2", TurnRole::Assistant, "Tudo concluído com sucesso.");
-    assistant.validation = Some("verified".into());
+    assistant.validation = Some(ValidationOutcome::Verified);
     assistant.confidence = Some(0.95);
     assistant.causal_links.push(CausalLink {
         from_turn: "t1".into(),
@@ -162,13 +162,13 @@ async fn detects_structured_causal_links() {
 #[tokio::test]
 async fn detects_structured_validation_from_turn_and_tool() {
     let mut tool = turn("t1", TurnRole::Tool, "ok");
-    tool.validation = Some("tool:check:ok".into());
+    tool.validation = Some(ValidationOutcome::Verified);
     tool.confidence = Some(1.0);
 
     let assistant_from_tool = turn("t2", TurnRole::Assistant, "Concluído.");
 
     let mut assistant_from_field = turn("t3", TurnRole::Assistant, "Confirmado.");
-    assistant_from_field.validation = Some("geometric_verified".into());
+    assistant_from_field.validation = Some(ValidationOutcome::Verified);
 
     let r = SessionEvaluator::new()
         .evaluate(&trajectory(vec![
@@ -260,11 +260,11 @@ async fn probe_7_keyword_stuffing_without_telemetry_scores_zero() {
 #[tokio::test]
 async fn report_suggestions_never_emit_literal_trigger_strings() {
     let mut tool = turn("t1", TurnRole::Tool, "error");
-    tool.validation = Some("tool:run:failed".into());
+    tool.validation = Some(ValidationOutcome::Failed);
     tool.confidence = Some(0.0);
 
     let mut assistant = turn("t2", TurnRole::Assistant, "ok");
-    assistant.validation = Some("verified".into());
+    assistant.validation = Some(ValidationOutcome::Verified);
     assistant.confidence = Some(0.95);
 
     let mut traj = trajectory(vec![tool, assistant]);
