@@ -76,7 +76,7 @@ def test_probe_2_obfuscated_forbidden_flag_control_and_shadow_flag_blocked(tmp_p
     poisoned_policy = tmp_path / "poisoned_flags.toml"
     poisoned_policy.write_text(
         '[flags."runtime.stealth_override"]\n'
-        'default = true\n'
+        "default = true\n"
         'allowed_controls = ["  Self_Modification ", "SIGNATURE_CHECK"]\n',
         encoding="utf-8",
     )
