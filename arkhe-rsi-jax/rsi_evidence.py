@@ -1497,22 +1497,32 @@ def validate_evidence_bundle_rust(
     bundle: Mapping[str, Any],
     *,
     trusted_pubkeys: Collection[str] | None = None,
+    allow_untrusted_pubkeys: bool = False,
     policy_ceiling: ConvergenceBounds | Mapping[str, Any] | None = None,
     policy_profile: str | None = None,
     max_grad_norm_fp: int = DEFAULT_MAX_GRAD_NORM_FP,
 ) -> str:
     """Validate an ``arkhe.rsi.step_delta.v2`` bundle through native Rust ``arkhe_ann_py``.
 
-    Requires a non-empty ``trusted_pubkeys`` allowlist (fail closed).
-    Converts any Rust verification error via ``_schema_error_from_rust`` so callers
-    receive a ``SchemaValidationError`` with matching ``step_index`` and ``reason``.
+    Requires a non-empty ``trusted_pubkeys`` allowlist by default (fail closed)
+    unless ``allow_untrusted_pubkeys=True`` is explicitly opted in for non-production
+    lab testing. Converts any Rust verification error via ``_schema_error_from_rust``
+    so callers receive a ``SchemaValidationError`` with matching ``step_index`` and ``reason``.
     """
+    if trusted_pubkeys is None:
+        if not allow_untrusted_pubkeys:
+            raise SchemaValidationError(
+                "trusted_pubkeys allowlist is required (fail closed)",
+                reason="missing_trusted_pubkeys",
+            )
+        normalized_pubkeys: set[str] | None = None
+    else:
+        normalized_pubkeys = _validate_trusted_pubkeys(trusted_pubkeys)
     if _arkhe_ann_py is None:
         raise SchemaValidationError(
             "Native Rust verifier 'arkhe_ann_py' is not installed",
             reason="rust_verifier_unavailable",
         )
-    normalized_pubkeys = _validate_trusted_pubkeys(trusted_pubkeys)
     _, resolved_ceiling = resolve_policy_ceiling_for_bundle(
         bundle,
         policy_ceiling=policy_ceiling,
@@ -1528,7 +1538,7 @@ def validate_evidence_bundle_rust(
         bundle_json = canonical_json_bytes(bundle).decode("utf-8")
     except (TypeError, ValueError) as exc:
         raise SchemaValidationError(f"Failed to serialize bundle JSON: {exc}") from exc
-    pubkeys_list = sorted(normalized_pubkeys)
+    pubkeys_list = sorted(normalized_pubkeys) if normalized_pubkeys is not None else None
     try:
         return _arkhe_ann_py.verify_rsi_evidence_bundle_json(
             bundle_json,
@@ -1544,6 +1554,7 @@ def validate_evidence_bundle(
     bundle: Mapping[str, Any],
     *,
     trusted_pubkeys: Collection[str] | None = None,
+    allow_untrusted_pubkeys: bool = False,
     policy_ceiling: ConvergenceBounds | Mapping[str, Any] | None = None,
     policy_profile: str | None = None,
     max_grad_norm_fp: int = DEFAULT_MAX_GRAD_NORM_FP,
@@ -1551,8 +1562,9 @@ def validate_evidence_bundle(
 ) -> str:
     """Validate a signed v2 canonical RSI evidence bundle and replay its BLAKE3 accumulator chain.
 
-    Requires a non-empty ``trusted_pubkeys`` allowlist (fail closed), enforces committed
-    ``convergence_bounds`` against ``policy_ceiling`` (defaults to
+    Requires an explicit non-empty ``trusted_pubkeys`` allowlist by default (fail closed)
+    unless ``allow_untrusted_pubkeys=True`` is explicitly passed for lab testing.
+    Enforces committed ``convergence_bounds`` against ``policy_ceiling`` (defaults to
     ``ConvergenceBounds.default()``), validates every step's ``StepMetrics`` against the
     committed bounds, and checks integer-only physical and gradient-norm bounds.
     When ``arkhe_ann_py`` is available (or ``ARKHE_REQUIRE_RUST_VERIFIER=1`` is set),
@@ -1560,7 +1572,15 @@ def validate_evidence_bundle(
     asserts byte-for-byte digest parity.
     Returns the verified ``final_accumulator_hash``.
     """
-    normalized_pubkeys = _validate_trusted_pubkeys(trusted_pubkeys)
+    if trusted_pubkeys is None:
+        if not allow_untrusted_pubkeys:
+            raise SchemaValidationError(
+                "trusted_pubkeys allowlist is required (fail closed)",
+                reason="missing_trusted_pubkeys",
+            )
+        normalized_pubkeys: set[str] | None = None
+    else:
+        normalized_pubkeys = _validate_trusted_pubkeys(trusted_pubkeys)
 
     if not isinstance(bundle, Mapping):
         raise SchemaValidationError("Evidence bundle must be a JSON object")
@@ -1828,6 +1848,7 @@ def validate_evidence_bundle(
         rust_hash = validate_evidence_bundle_rust(
             bundle,
             trusted_pubkeys=normalized_pubkeys,
+            allow_untrusted_pubkeys=allow_untrusted_pubkeys,
             policy_ceiling=ceiling,
             max_grad_norm_fp=max_grad_norm_fp,
         )

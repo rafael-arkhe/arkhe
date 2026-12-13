@@ -672,6 +672,14 @@ pub struct Mmr {
     leaf_count: u64,
 }
 
+/// Lightweight O(1) checkpoint of an [`Mmr`] backed by structural sharing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MmrCheckpoint {
+    nodes: PersistentHashVec,
+    mountains: Arc<Vec<(usize, u32)>>,
+    leaf_count: u64,
+}
+
 impl Mmr {
     /// Creates a new empty MMR.
     pub fn new() -> Self {
@@ -766,7 +774,7 @@ impl Mmr {
     /// persistent snapshot captured in `checkpoint`.
     pub fn rollback(&mut self, checkpoint: MmrCheckpoint) {
         debug_assert!(
-            checkpoint.nodes_len <= self.nodes.len(),
+            checkpoint.nodes.len() <= self.nodes.len(),
             "cannot rollback MMR to a checkpoint ahead of current nodes_len"
         );
         debug_assert!(

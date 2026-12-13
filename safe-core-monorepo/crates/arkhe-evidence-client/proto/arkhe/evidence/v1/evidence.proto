@@ -1,0 +1,207 @@
+syntax = "proto3";
+
+package arkhe.evidence.v1;
+
+// Plataforma de hardware TEE/HSM que custodía a chave ML-DSA-65 não exportável.
+enum TeePlatform {
+  TEE_PLATFORM_UNSPECIFIED = 0;
+  TEE_PLATFORM_AWS_NITRO_ENCLAVE = 1;
+  TEE_PLATFORM_INTEL_TDX = 2;
+  TEE_PLATFORM_HSM_KMS = 3;
+  TEE_PLATFORM_SIMULATED = 4;
+}
+
+// Registro imutável da cadeia evidencial com carimbo monotônico do enclave.
+message EvidenceRecord {
+  uint64 index = 1;
+  bytes payload = 2;
+  uint64 timestamp = 3;
+  bytes prev_hash = 4;
+  bytes hash = 5;
+  bytes record_hash = 6;
+}
+
+// Evidência de atestação remota de hardware vinculando medição e chave pública ML-DSA-65.
+message TeeAttestationEvidence {
+  TeePlatform platform = 1;
+  string enclave_measurement_hex = 2;
+  string report_data_hex = 3;
+  string attestation_chain_sig_hex = 4;
+}
+
+// Coassinatura Ed25519 emitida por uma testemunha externa independente.
+message WitnessCosignature {
+  string witness_id = 1;
+  string public_key_hex = 2;
+  string signature_hex = 3;
+}
+
+// Checkpoint MMR assinado por ML-DSA-65 no enclave e coassinado pelo quórum de testemunhas.
+message SignedCheckpoint {
+  uint64 tree_size = 1;
+  string mmr_root_hex = 2;
+  string latest_record_hash_hex = 3;
+  uint64 timestamp = 4;
+  string public_key_hex = 5;
+  string signature_hex = 6;
+  TeeAttestationEvidence attestation = 7;
+  repeated WitnessCosignature witness_cosignatures = 8;
+}
+
+// Prova estruturada de inclusão AKG-MMR-v2.
+message InclusionProof {
+  string profile = 1;
+  uint64 leaf_index = 2;
+  uint64 total_leaves = 3;
+  repeated bytes hashes = 4;
+  repeated string directions = 5;
+}
+
+// Prova estruturada de consistência AKG-MMR-v2.
+message ConsistencyProof {
+  string profile = 1;
+  uint64 old_size = 2;
+  uint64 new_size = 3;
+  repeated bytes old_peaks = 4;
+  repeated bytes right_siblings = 5;
+  repeated bytes new_peaks = 6;
+}
+
+// Recibo imutável emitido pelo serviço evidencial remoto.
+message EvidentialReceipt {
+  EvidenceRecord record = 1;
+  uint64 tree_size = 2;
+  string mmr_profile = 3;
+  string mmr_root_hex = 4;
+  string leaf_digest_hex = 5;
+  InclusionProof inclusion_proof = 6;
+  SignedCheckpoint checkpoint = 7;
+}
+
+// Requisições e respostas do EvidenceService (mapeamento 1:1 de DaemonRequest/DaemonResponse).
+
+message AppendRequest {
+  bytes payload = 1;
+}
+
+message AppendResponse {
+  EvidentialReceipt receipt = 1;
+}
+
+message LenRequest {}
+
+message LenResponse {
+  uint64 len = 1;
+}
+
+message RecordAtRequest {
+  uint64 index = 1;
+}
+
+message RecordAtResponse {
+  optional EvidenceRecord record = 1;
+}
+
+message AllRecordsRequest {}
+
+message AllRecordsResponse {
+  repeated EvidenceRecord records = 1;
+}
+
+message LatestHashRequest {}
+
+message LatestHashResponse {
+  string hash_hex = 1;
+}
+
+message LatestCheckpointRequest {}
+
+message LatestCheckpointResponse {
+  optional SignedCheckpoint checkpoint = 1;
+}
+
+message ConsistencyProofRequest {
+  uint64 first_size = 1;
+  uint64 second_size = 2;
+}
+
+message ConsistencyProofResponse {
+  ConsistencyProof proof = 1;
+}
+
+message PublicKeyHexRequest {}
+
+message PublicKeyHexResponse {
+  string public_key_hex = 1;
+}
+
+// Envelope canônico cobrindo todas as variantes de DaemonRequest.
+message DaemonRequestEnvelope {
+  oneof request {
+    AppendRequest append = 1;
+    LenRequest len = 2;
+    RecordAtRequest record_at = 3;
+    AllRecordsRequest all_records = 4;
+    LatestHashRequest latest_hash = 5;
+    LatestCheckpointRequest latest_checkpoint = 6;
+    ConsistencyProofRequest consistency_proof = 7;
+    PublicKeyHexRequest public_key_hex = 8;
+  }
+}
+
+// Envelope canônico cobrindo todas as variantes de DaemonResponse.
+message DaemonResponseEnvelope {
+  oneof response {
+    EvidentialReceipt receipt = 1;
+    uint64 len = 2;
+    RecordAtResponse record = 3;
+    AllRecordsResponse records = 4;
+    string hash_hex = 5;
+    LatestCheckpointResponse checkpoint = 6;
+    ConsistencyProof consistency_proof = 7;
+    string public_key_hex = 8;
+    string error = 9;
+  }
+}
+
+// Requisições e respostas do WitnessService (mapeamento 1:1 de WitnessRpcRequest/WitnessRpcResponse).
+
+message CosignRequest {
+  SignedCheckpoint checkpoint = 1;
+}
+
+message CosignResponse {
+  WitnessCosignature cosignature = 1;
+}
+
+// Envelope canônico cobrindo todas as variantes de WitnessRpcRequest.
+message WitnessRpcRequestEnvelope {
+  oneof request {
+    CosignRequest cosign = 1;
+  }
+}
+
+// Envelope canônico cobrindo todas as variantes de WitnessRpcResponse.
+message WitnessRpcResponseEnvelope {
+  oneof response {
+    WitnessCosignature cosignature = 1;
+    string error = 2;
+  }
+}
+
+// Serviço gRPC evidencial autenticado via mTLS + SPIFFE/SPIRE.
+service EvidenceService {
+  rpc Append(AppendRequest) returns (AppendResponse);
+  rpc Len(LenRequest) returns (LenResponse);
+  rpc RecordAt(RecordAtRequest) returns (RecordAtResponse);
+  rpc AllRecords(AllRecordsRequest) returns (AllRecordsResponse);
+  rpc LatestHash(LatestHashRequest) returns (LatestHashResponse);
+  rpc LatestCheckpoint(LatestCheckpointRequest) returns (LatestCheckpointResponse);
+  rpc ConsistencyProof(ConsistencyProofRequest) returns (ConsistencyProofResponse);
+  rpc PublicKeyHex(PublicKeyHexRequest) returns (PublicKeyHexResponse);
+}
+
+// Serviço gRPC de testemunha remota independente autenticado via mTLS + SPIFFE/SPIRE.
+service WitnessService {
+  rpc Cosign(CosignRequest) returns (CosignResponse);
+}

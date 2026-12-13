@@ -1,0 +1,31 @@
+/* =====================================================================
+   @arkhe/ui — Tokens compartilhados (agnósticos de framework)
+   =====================================================================
+   Consome a fonte canônica `@arkhe/tokens/tokens.css` (Camada 1 + Camada 2,
+   dark-first, tema claro e presets de superfície Core/Enterprise/GovTech) e
+   expõe apenas aliases de compatibilidade para superfícies legadas.
+   ===================================================================== */
+@import "@arkhe/tokens/tokens.css";
+
+:root {
+  /* Tipografia e raios expostos sem Tailwind */
+  --font-sans: var(--arkhe-font-sans);
+  --font-display: var(--arkhe-font-display);
+  --font-mono: var(--arkhe-font-mono);
+  --radius-control: var(--arkhe-radius-control);
+  --radius-panel: var(--arkhe-radius-panel);
+
+  /* Aliases compatíveis com Core e verificador E02 */
+  --color-primary: var(--surface-accent);
+  --color-accent: var(--surface-accent);
+  --color-background: var(--arkhe-bg);
+  --color-surface: var(--arkhe-surface-lowest);
+  --color-text-primary: var(--arkhe-on-surface);
+  --color-text-secondary: var(--arkhe-on-surface-variant);
+  --color-border: var(--arkhe-border);
+  --color-border-strong: var(--arkhe-border-strong);
+  --color-pass: var(--arkhe-pass);
+  --color-fail: var(--arkhe-fail);
+  --color-inconclusive: var(--arkhe-inconclusive);
+  --shadow: var(--arkhe-shadow-card);
+}
