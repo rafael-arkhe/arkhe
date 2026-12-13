@@ -30,10 +30,11 @@ pub fn record_leaf_digest(leaf_bytes: &[u8]) -> [u8; BLAKE3_LEN] {
     *blake3::hash(leaf_bytes).as_bytes()
 }
 
-/// Ponto de restauração leve O(log N) para [`Blake3Mmr`].
+/// Ponto de restauração leve O(1) para [`Blake3Mmr`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Blake3MmrCheckpoint {
     inner: MmrCheckpoint,
+    leaves: PersistentHashVec,
 }
 
 impl Blake3MmrCheckpoint {
@@ -63,19 +64,19 @@ impl Blake3Mmr {
         self.inner.is_empty()
     }
 
-    /// Captura um ponto de restauração leve O(log N) sem clonar nós ou folhas históricas.
+    /// Captura um ponto de restauração leve O(1) sem clonar nós ou folhas históricas.
     pub fn checkpoint(&self) -> Blake3MmrCheckpoint {
         Blake3MmrCheckpoint {
             inner: self.inner.checkpoint(),
+            leaves: self.leaves.clone(),
         }
     }
 
-    /// Reverte o acumulador para um [`Blake3MmrCheckpoint`] anterior em O(log N),
-    /// restaurando tanto `inner` quanto o vetor `leaves`.
+    /// Reverte o acumulador para um [`Blake3MmrCheckpoint`] anterior em O(1),
+    /// restaurando tanto `inner` quanto o vetor persistente `leaves`.
     pub fn rollback(&mut self, checkpoint: Blake3MmrCheckpoint) {
-        let leaf_count = checkpoint.inner.leaf_count();
         self.inner.rollback(checkpoint.inner);
-        self.leaves.truncate(leaf_count as usize);
+        self.leaves = checkpoint.leaves;
     }
 
     /// Compromete os bytes canônicos de um registro evidencial como uma folha
@@ -324,6 +325,69 @@ mod tests {
         assert_eq!(mmr.len(), len_before);
         assert_eq!(mmr.root(), root_before);
         assert_eq!(mmr.leaves.len(), len_before as usize);
+    }
+
+    #[test]
+    fn blake3_mmr_checkpoint_and_rollback_match_fresh_mmr() {
+        let digests: Vec<[u8; BLAKE3_LEN]> = (0..64usize)
+            .map(|i| record_leaf_digest(format!("record-{i}").as_bytes()))
+            .collect();
+        for &base_len in &[0usize, 1, 3, 4, 7, 8, 15, 16, 31, 32] {
+            let mut mmr = Blake3Mmr::new();
+            let mut fresh = Blake3Mmr::new();
+            for &d in &digests[..base_len] {
+                mmr.push_leaf(d);
+                fresh.push_leaf(d);
+            }
+
+            let cp = mmr.checkpoint();
+            assert_eq!(cp.leaf_count(), base_len as u64);
+
+            for &d in &digests[base_len..base_len + 17] {
+                mmr.push_leaf(d);
+            }
+            assert_eq!(mmr.len(), (base_len + 17) as u64);
+            assert_eq!(mmr.leaves.len(), base_len + 17);
+
+            mmr.rollback(cp);
+            assert_eq!(mmr, fresh);
+            assert_eq!(mmr.len(), fresh.len());
+            assert_eq!(mmr.leaves.len(), base_len);
+            assert_eq!(mmr.root(), fresh.root());
+
+            for size in 0..=base_len as u64 {
+                assert_eq!(mmr.peaks_at(size), fresh.peaks_at(size));
+                assert_eq!(mmr.root_at(size), fresh.root_at(size));
+            }
+            if base_len >= 2 {
+                let mid = (base_len / 2) as u64;
+                let cp_mmr = mmr.consistency_proof(mid, base_len as u64).unwrap();
+                let cp_fresh = fresh.consistency_proof(mid, base_len as u64).unwrap();
+                assert_eq!(cp_mmr, cp_fresh);
+                assert!(verify_mmr_consistency(
+                    &mmr.root_at(mid),
+                    &mmr.root(),
+                    &cp_mmr
+                ));
+            }
+
+            let extra = &digests[base_len + 5..base_len + 15];
+            for &d in extra {
+                mmr.push_leaf(d);
+                fresh.push_leaf(d);
+            }
+            assert_eq!(mmr, fresh);
+            assert_eq!(mmr.root(), fresh.root());
+            let new_len = mmr.len();
+            let proof = mmr.consistency_proof(base_len as u64, new_len).unwrap();
+            let expected_proof = fresh.consistency_proof(base_len as u64, new_len).unwrap();
+            assert_eq!(proof, expected_proof);
+            assert!(verify_mmr_consistency(
+                &mmr.root_at(base_len as u64),
+                &mmr.root(),
+                &proof
+            ));
+        }
     }
 
     #[test]
