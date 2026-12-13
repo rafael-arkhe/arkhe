@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Testes de integração Python `ctypes` para o kernel computável de AGI em Lean 4."""
 
 from __future__ import annotations

@@ -9,7 +9,7 @@ import json
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Dict, Optional
+from typing import Any
 
 
 class ResearchObjectType(Enum):
@@ -25,8 +25,8 @@ class ResearchObjectType(Enum):
 @dataclass
 class FAIRMetadata:
     dpid: str
-    doi: Optional[str] = None
-    orcid_id: Optional[str] = None
+    doi: str | None = None
+    orcid_id: str | None = None
     title: str = ""
     description: str = ""
     keywords: list = field(default_factory=list)
@@ -79,7 +79,7 @@ class ResearchObject:
     is_peer_reviewed: bool = False
     review_count: int = 0
     timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
-    temporal_anchor: Optional[str] = None
+    temporal_anchor: str | None = None
     seal: str = ""
 
     def compute_seal(self) -> str:
@@ -112,7 +112,7 @@ class DeSciNodesBridge:
         content: bytes,
         title: str,
         description: str,
-        orcid_id: Optional[str] = None,
+        orcid_id: str | None = None,
         keywords: list = None,
         cathedral_substrates: list = None,
     ) -> ResearchObject:
@@ -163,7 +163,7 @@ class DeSciNodesBridge:
             ro.cathedral_seals.append(substrate_seal)
         return True
 
-    def get_fair_report(self, dpid: str) -> Optional[Dict[str, Any]]:
+    def get_fair_report(self, dpid: str) -> dict[str, Any] | None:
         if dpid not in self.research_objects:
             return None
         ro = self.research_objects[dpid]
