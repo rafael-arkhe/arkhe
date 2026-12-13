@@ -9,6 +9,7 @@
 
 use arkhe_session_evaluator::{
     Artifact, ArtifactType, CausalLink, CausalRelation, SessionTrajectory, Turn, TurnRole,
+    ValidationOutcome,
 };
 use chrono::{DateTime, Utc};
 use std::collections::HashMap;
@@ -26,8 +27,8 @@ pub struct NodeTurnRecord {
     pub timestamp: DateTime<Utc>,
     /// Reasoning trace or prompt rationale for this node.
     pub reasoning: Option<String>,
-    /// Geometric / safety verification verdict summary.
-    pub validation: Option<String>,
+    /// Geometric / safety verification verdict outcome.
+    pub validation: Option<ValidationOutcome>,
     /// Confidence score in `[0.0, 1.0]`.
     pub confidence: Option<f32>,
     /// Explicit causal edges from upstream turns/nodes into this turn.
@@ -149,9 +150,9 @@ impl TrajectoryStore {
             timestamp,
             reasoning: Some(format!("Executed tool `{tool_name}`")),
             validation: Some(if succeeded {
-                "tool_execution: ok".to_string()
+                ValidationOutcome::Verified
             } else {
-                "tool_execution: failed".to_string()
+                ValidationOutcome::Failed
             }),
             confidence: Some(if succeeded { 0.9 } else { 0.2 }),
             causal_links: vec![CausalLink {
@@ -249,7 +250,7 @@ mod tests {
                 content: "pub fn ok() {}".into(),
                 timestamp: t1,
                 reasoning: Some("Synthesized from goal".into()),
-                validation: Some("GeometricVerifier: OK (deadbeef)".into()),
+                validation: Some(ValidationOutcome::Verified),
                 confidence: Some(0.92),
                 causal_links: vec![CausalLink {
                     from_turn: user_id,
