@@ -131,6 +131,7 @@ export function OvbPhaseAccordion({
                       message={phase.error}
                       catalog={catalog}
                       showCode
+                      codeTestId={`ovb-phase-${phase.number}-code`}
                     />
                   </p>
                 )}

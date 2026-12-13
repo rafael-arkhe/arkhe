@@ -1,4 +1,6 @@
 import {
+  AlertBanner,
+  Button,
   HiddenFileTrigger,
   LiveAnnouncerContext,
   TechnicalDetails,
@@ -260,8 +262,6 @@ export function OvbVerifierPanel({
         announce(message, 'polite');
       } else if (onAnnounceResultRef.current) {
         onAnnounceResultRef.current(message);
-      } else {
-        announce(message, 'polite');
       }
     },
     [announce, hasLiveAnnouncer],
@@ -1323,26 +1323,28 @@ export function OvbVerifierPanel({
         )}
 
         {summary.staleCount > 0 && (
-          <div
-            className="ovb-warning-banner ovb-stale-banner"
+          <AlertBanner
+            tone="warning"
+            className="ovb-stale-banner"
             data-testid="ovb-stale-trust-root-banner"
             role="status"
+            icon={<AlertTriangle size={16} strokeWidth={1.75} aria-hidden="true" />}
+            action={
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                data-testid="btn-reverify-stale-all"
+                disabled={wasm.kind !== 'ready' || summary.reverifiableCount === 0}
+                onClick={onReverifyAll}
+              >
+                <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" />
+                <span>{catalog.app.ovb.batch.reverifyAllButton}</span>
+              </Button>
+            }
           >
-            <AlertTriangle size={16} strokeWidth={1.75} aria-hidden="true" />
-            <div className="ovb-warning-banner__body">
-              <p>{catalog.app.ovb.batch.staleNotice}</p>
-            </div>
-            <button
-              type="button"
-              className="ovb-btn ovb-btn--primary ovb-btn--compact"
-              data-testid="btn-reverify-stale-all"
-              disabled={wasm.kind !== 'ready' || summary.reverifiableCount === 0}
-              onClick={onReverifyAll}
-            >
-              <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" />
-              <span>{catalog.app.ovb.batch.reverifyAllButton}</span>
-            </button>
-          </div>
+            <p>{catalog.app.ovb.batch.staleNotice}</p>
+          </AlertBanner>
         )}
 
         {entries.length === 0 ? (
@@ -1507,45 +1509,38 @@ export function OvbVerifierPanel({
       </section>
 
       {isUntrustedSigner && (
-        <div
-          className="ovb-warning-banner"
+        <AlertBanner
+          tone="warning"
           data-testid="ovb-untrusted-signer-warning"
           role="status"
-        >
-          <div className="ovb-warning-banner__content">
-            <AlertTriangle
-              size={16}
-              strokeWidth={1.75}
-              className="ovb-warning-banner__icon"
-              aria-hidden="true"
-            />
-            <div className="ovb-warning-banner__body">
-              <strong>{catalog.app.ovb.verdicts.untrusted_signer.title}</strong>
-              <p>{catalog.app.ovb.verdicts.untrusted_signer.description}</p>
-            </div>
-          </div>
-          {onOpenTrustRoots ? (
-            <button
-              type="button"
-              className="ovb-btn ovb-btn--secondary ovb-btn--compact ovb-warning-banner__action"
-              data-testid="ovb-untrusted-manage-trust-roots-btn"
-              onClick={onOpenTrustRoots}
-            >
-              {catalog.trustRoots.summaryBar.manageButton}
-            </button>
-          ) : (
-            trustRootContext !== null && (
-              <button
+          icon={<AlertTriangle size={16} strokeWidth={1.75} aria-hidden="true" />}
+          title={catalog.app.ovb.verdicts.untrusted_signer.title}
+          action={
+            onOpenTrustRoots ? (
+              <Button
                 type="button"
-                className="ovb-warning-banner__action"
+                variant="secondary"
+                size="sm"
+                data-testid="ovb-untrusted-manage-trust-roots-btn"
+                onClick={onOpenTrustRoots}
+              >
+                {catalog.trustRoots.summaryBar.manageButton}
+              </Button>
+            ) : trustRootContext !== null ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
                 data-testid="ovb-configure-trust-root-btn"
                 onClick={onConfigureTrustRoot}
               >
                 {catalog.app.ovb.configureTrustRootButton}
-              </button>
-            )
-          )}
-        </div>
+              </Button>
+            ) : undefined
+          }
+        >
+          <p>{catalog.app.ovb.verdicts.untrusted_signer.description}</p>
+        </AlertBanner>
       )}
 
       {selectedEntry && (

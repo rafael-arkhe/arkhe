@@ -31,6 +31,18 @@ python3 tools/scripts/workflow_permissions_guard.py
 
 Workflows de CI: `.github/workflows/workflow-permissions-guard.yml` (chamador) e `.github/workflows/reusable-workflow-permissions-guard.yml` (reutilizável centralizado).
 
+## Validação Local de Workflows e Filtros de Caminhos Cargo (`.github/workflows/**`)
+
+O validador centralizado `tools/scripts/validate_workflows.py` verifica sintaxe YAML, `working-directory`, scripts locais, `actionlint`/`shellcheck`, paridade de fixtures entre `push.paths` e `pull_request.paths`, diretórios inexistentes e dependências transitivas locais de `Cargo.toml`.
+
+Workflows de CI: `.github/workflows/workflow-lint.yml` (job `workflow-lint`) e `.github/workflows/reusable-workflow-guard.yml`.
+
+Execute localmente na raiz do repositório após alterar `.github/workflows/**` ou `**/Cargo.toml`:
+
+```bash
+python3 tools/scripts/validate_workflows.py --repo-root . --baseline .github/workflow-lint-baseline.json
+```
+
 ## Workspaces Rust (`safe-core-monorepo`, `arkhe-monorepo`, raiz, `verification/arkhe-proof-release` e `arkhe-ui/src-tauri`)
 
 Os workspaces `safe-core-monorepo` e `arkhe-monorepo` definem regras compartilhadas de formatação em `rustfmt.toml` e políticas de lint via `[workspace.lints]` no `Cargo.toml` raiz (herdadas por todos os membros via `[lints] workspace = true`).
@@ -488,4 +500,35 @@ Execute a verificação localmente na raiz do repositório:
 ```bash
 python3 tools/scripts/ci_supply_chain_guard.py --repo-root .
 zizmor --offline .github/workflows
+```
+
+## Detecção Dinâmica de Crates Cargo Afetados (`cargo-affected-changes`)
+
+Os workflows `.github/workflows/arkhe-ui-ci.yml` (jobs `changes` e `arkhe-ui-ci-gate`) e `.github/workflows/build-verify-wasm.yml` (jobs `changes` e `build-verify-wasm-gate`) utilizam a ação composta compartilhada `.github/actions/cargo-affected-changes` para resolver automaticamente dependências locais transitivas (`path` e `workspace = true`) a partir dos manifestos `Cargo.toml` com Python `tomllib`, sem listas manuais de caminhos em YAML.
+
+Antes de enviar alterações, execute o detector localmente na raiz do repositório para conferir quais crates são monitorados e se o diff atual aciona o workflow:
+
+```bash
+python3 .github/actions/cargo-affected-changes/cargo_affected_changes.py \
+  --manifest safe-core-monorepo/crates/arkhe-verify-wasm/Cargo.toml \
+  --manifest arkhe-ui/src-tauri/Cargo.toml \
+  --extra-path 'arkhe-ui/**' \
+  --extra-path 'toolchain-manifest.json' \
+  --extra-path '.github/workflows/arkhe-ui-ci.yml' \
+  --base-ref origin/main \
+  --head-ref HEAD
+
+python3 .github/actions/cargo-affected-changes/cargo_affected_changes.py \
+  --manifest verification/arkhe-proof-release/Cargo.toml \
+  --manifest verification/arkhe-proof-release/loader/Cargo.toml \
+  --extra-path 'verification/arkhe-proof-release/**' \
+  --extra-path '.github/workflows/build-verify-wasm.yml' \
+  --base-ref origin/main \
+  --head-ref HEAD
+```
+
+Para executar a suíte de testes unitários do detector:
+
+```bash
+python3 -m unittest tests/test_cargo_affected_changes.py -v
 ```
