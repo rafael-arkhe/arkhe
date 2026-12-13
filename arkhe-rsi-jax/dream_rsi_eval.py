@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import json
+import math
 import os
 import sys
 from dataclasses import dataclass
@@ -38,6 +39,7 @@ _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 
+import agi_params  # noqa: E402
 import arkhe_chain_handoff  # noqa: E402
 import jax  # noqa: E402
 import jax.numpy as jnp  # noqa: E402
@@ -59,6 +61,10 @@ DEFAULT_ANCHOR_WEIGHT = 0.05
 DEFAULT_REPLAY_WEIGHT = 0.60
 DEFAULT_N_SAMPLES = 8
 DEFAULT_PERT = 0.5
+DEFAULT_CLIP_NORM = 5.0
+DEFAULT_WEIGHT_DECAY = 1e-2
+DEFAULT_MAX_WEIGHT_NORM = agi_params.MAX_WEIGHT_NORM
+DEFAULT_MAX_SPECTRAL_NORM = 2.5
 
 
 @dataclass(frozen=True)
@@ -90,7 +96,9 @@ class DreamRSIState:
         }
 
 
-def init_dream_state(key: jax.Array, dim: int = DEFAULT_DIM, out_dim: int = DEFAULT_OUT_DIM) -> DreamRSIState:
+def init_dream_state(
+    key: jax.Array, dim: int = DEFAULT_DIM, out_dim: int = DEFAULT_OUT_DIM
+) -> DreamRSIState:
     """Inicializa parâmetros da membrana de interferência e cabeça vetorial."""
     ks = random.split(key, 9)
     scale = 1.0 / jnp.sqrt(float(dim))
@@ -109,7 +117,9 @@ def init_dream_state(key: jax.Array, dim: int = DEFAULT_DIM, out_dim: int = DEFA
     )
 
 
-def _r_operator(x: jnp.ndarray, W1: jnp.ndarray, b1: jnp.ndarray, W2: jnp.ndarray, b2: jnp.ndarray) -> jnp.ndarray:
+def _r_operator(
+    x: jnp.ndarray, W1: jnp.ndarray, b1: jnp.ndarray, W2: jnp.ndarray, b2: jnp.ndarray
+) -> jnp.ndarray:
     return jnp.tanh(W2 @ jnp.tanh(W1 @ x + b1) + b2)
 
 
@@ -281,15 +291,64 @@ def _state_diagnostics(
     eff_rank = float(1.0 / (purity + 1e-10))
 
     m_ref = _membrane(state.I, state.J, state.B, state.W1, state.b1, state.W2, state.b2)
-    m2 = m_ref ** 2
+    m2 = m_ref**2
     hi, lo = jnp.max(m2), jnp.min(m2)
     vis = float(jnp.clip((hi - lo) / (hi + lo + 1e-10), 0.0, 1.0))
     return max(entropy, 0.0), purity, vis, eff_rank
 
 
-def _adam_init(params: tuple[jnp.ndarray, ...]) -> tuple[tuple[jnp.ndarray, ...], tuple[jnp.ndarray, ...]]:
+def _adam_init(
+    params: tuple[jnp.ndarray, ...],
+) -> tuple[tuple[jnp.ndarray, ...], tuple[jnp.ndarray, ...]]:
     zeros = tuple(jnp.zeros_like(p) for p in params)
     return zeros, zeros
+
+
+def _all_finite(tensors: tuple[jnp.ndarray, ...]) -> bool:
+    return all(bool(jnp.all(jnp.isfinite(x))) for x in tensors)
+
+
+def _assert_finite_step(
+    stage: str,
+    step: int,
+    loss_val: jnp.ndarray,
+    grads: tuple[jnp.ndarray, ...],
+) -> None:
+    if not bool(jnp.isfinite(loss_val)):
+        raise ValueError(f"Perda não finita em {stage} no passo {step}: {loss_val!r}")
+    if not _all_finite(grads):
+        raise ValueError(f"Gradientes não finitos em {stage} no passo {step}.")
+
+
+def _assert_finite_params(stage: str, step: int, params: tuple[jnp.ndarray, ...]) -> None:
+    if not _all_finite(params):
+        raise ValueError(f"Parâmetros não finitos em {stage} no passo {step}.")
+
+
+def _cap_param_tensor(
+    p: jnp.ndarray,
+    max_weight_norm: float,
+    max_spectral_norm: float,
+) -> jnp.ndarray:
+    """Aplica tetos de norma espectral e Frobenius em matrizes (>=2D)."""
+    if p.ndim >= 2:
+        if max_spectral_norm > 0.0:
+            sigma = jnp.linalg.svd(p, compute_uv=False)[0]
+            spec_scale = jnp.where(
+                jnp.isfinite(sigma),
+                jnp.minimum(1.0, max_spectral_norm / (sigma + 1e-10)),
+                jnp.nan,
+            )
+            p = p * spec_scale
+        if max_weight_norm > 0.0:
+            norm = jnp.linalg.norm(p)
+            frob_scale = jnp.where(
+                jnp.isfinite(norm),
+                jnp.minimum(1.0, max_weight_norm / (norm + 1e-10)),
+                jnp.nan,
+            )
+            p = p * frob_scale
+    return p
 
 
 def _adam_step(
@@ -299,7 +358,10 @@ def _adam_step(
     v_state: tuple[jnp.ndarray, ...],
     step: int,
     lr: float,
-    clip_norm: float = 5.0,
+    clip_norm: float = DEFAULT_CLIP_NORM,
+    weight_decay: float = DEFAULT_WEIGHT_DECAY,
+    max_weight_norm: float = DEFAULT_MAX_WEIGHT_NORM,
+    max_spectral_norm: float = DEFAULT_MAX_SPECTRAL_NORM,
 ) -> tuple[tuple[jnp.ndarray, ...], tuple[jnp.ndarray, ...], tuple[jnp.ndarray, ...], float]:
     gnorm = jnp.sqrt(sum(jnp.sum(g * g) for g in grads) + 1e-12)
     scale = jnp.minimum(1.0, clip_norm / gnorm)
@@ -308,10 +370,26 @@ def _adam_step(
     b1, b2, eps = 0.9, 0.999, 1e-8
     new_m = tuple(b1 * m + (1.0 - b1) * g for m, g in zip(m_state, clipped))
     new_v = tuple(b2 * v + (1.0 - b2) * (g * g) for v, g in zip(v_state, clipped))
-    m_hat = tuple(m / (1.0 - b1 ** step) for m in new_m)
-    v_hat = tuple(v / (1.0 - b2 ** step) for v in new_v)
-    new_params = tuple(p - lr * mh / (jnp.sqrt(vh) + eps) for p, mh, vh in zip(params, m_hat, v_hat))
-    return new_params, new_m, new_v, float(gnorm)
+    m_hat = tuple(m / (1.0 - b1**step) for m in new_m)
+    v_hat = tuple(v / (1.0 - b2**step) for v in new_v)
+    decay_factor = min(float(lr) * float(weight_decay), 0.5) if weight_decay > 0.0 else 0.0
+    updated = tuple(
+        _cap_param_tensor(
+            p - decay_factor * p - lr * mh / (jnp.sqrt(vh) + eps),
+            max_weight_norm,
+            max_spectral_norm,
+        )
+        for p, mh, vh in zip(params, m_hat, v_hat)
+    )
+    if max_weight_norm > 0.0:
+        total_norm = jnp.sqrt(sum(jnp.sum(p * p) for p in updated) + 1e-12)
+        global_scale = jnp.where(
+            jnp.isfinite(total_norm),
+            jnp.minimum(1.0, max_weight_norm / total_norm),
+            jnp.nan,
+        )
+        updated = tuple(p * global_scale for p in updated)
+    return updated, new_m, new_v, float(gnorm)
 
 
 @jit
@@ -341,7 +419,11 @@ def _grad_consolidation(
         loss_base = _mse_loss(p, base_xs, base_ctxs, base_ys)
         loss_shift = _mse_loss(p, shift_xs, shift_ctxs, shift_ys)
         anchor_pen = sum(jnp.mean((a - b) ** 2) for a, b in zip(p, anchor_params))
-        return replay_weight * loss_base + (1.0 - replay_weight) * loss_shift + anchor_weight * anchor_pen
+        return (
+            replay_weight * loss_base
+            + (1.0 - replay_weight) * loss_shift
+            + anchor_weight * anchor_pen
+        )
 
     return value_and_grad(_obj)(params)
 
@@ -367,9 +449,16 @@ def _prepare_dream_nostr_event(
     n_samples: int = DEFAULT_N_SAMPLES,
 ) -> dict[str, Any]:
     s_val, p_val, v_val, er_val = _state_diagnostics(state, key, n_samples=n_samples)
-    now_dt = datetime.datetime.now(datetime.timezone.utc)
-    ts_iso = now_dt.isoformat().replace("+00:00", "Z")
-    ts_unix = int(now_dt.timestamp()) if created_at is None else int(created_at)
+    ts_unix = (
+        int(datetime.datetime.now(datetime.timezone.utc).timestamp())
+        if created_at is None
+        else int(created_at)
+    )
+    ts_iso = (
+        datetime.datetime.fromtimestamp(ts_unix, tz=datetime.timezone.utc)
+        .isoformat()
+        .replace("+00:00", "Z")
+    )
     header_digest = rsi_evidence.ZERO_DIGEST_HEX
     state_digest = rsi_evidence.compute_nostr_state_digest(
         bundle_header_digest=header_digest,
@@ -427,6 +516,11 @@ def run_dream_rsi_evaluation(
     created_at: int | None = None,
 ) -> dict[str, Any]:
     """Executa avaliação determinística Dream-RSI + meta-aprendizagem e monta handoff."""
+    if not math.isfinite(lr) or lr <= 0.0:
+        raise ValueError(f"lr deve ser finito e positivo, recebido: {lr!r}")
+    if not math.isfinite(dream_lr) or dream_lr <= 0.0:
+        raise ValueError(f"dream_lr deve ser finito e positivo, recebido: {dream_lr!r}")
+
     root_key = random.PRNGKey(int(seed))
     k_init, k_data, k_diag, k_nostr = random.split(root_key, 4)
 
@@ -443,22 +537,30 @@ def run_dream_rsi_evaluation(
     params = _pack_params(init_state)
     m_st, v_st = _adam_init(params)
     for step in range(1, base_steps + 1):
-        _, grads = _grad_mse(params, *benchmarks["base_train"])
+        loss_val, grads = _grad_mse(params, *benchmarks["base_train"])
+        _assert_finite_step("baseline", step, loss_val, grads)
         params, m_st, v_st, _ = _adam_step(params, grads, m_st, v_st, step, lr)
+        _assert_finite_params("baseline", step, params)
 
     baseline_state = _unpack_params(params, init_state)
     baseline_params = params
     baseline_metrics = _evaluate_stage(baseline_params, benchmarks)
+    if not all(math.isfinite(v) for v in baseline_metrics.values()):
+        raise ValueError(f"Métricas não finitas após baseline: {baseline_metrics!r}")
 
     # 2. Adaptação meta-aprendida em T_shift
     adapted_params = baseline_params
     m_ad, v_ad = _adam_init(adapted_params)
     for step in range(1, adapt_steps + 1):
-        _, grads = _grad_mse(adapted_params, *benchmarks["shift_train"])
+        loss_val, grads = _grad_mse(adapted_params, *benchmarks["shift_train"])
+        _assert_finite_step("adapt", step, loss_val, grads)
         adapted_params, m_ad, v_ad, _ = _adam_step(adapted_params, grads, m_ad, v_ad, step, lr)
+        _assert_finite_params("adapt", step, adapted_params)
 
     adapted_state = _unpack_params(adapted_params, init_state)
     adapted_raw = _evaluate_stage(adapted_params, benchmarks)
+    if not all(math.isfinite(v) for v in adapted_raw.values()):
+        raise ValueError(f"Métricas não finitas após adaptação: {adapted_raw!r}")
     adapted_metrics = {
         **adapted_raw,
         "adaptation_gain": baseline_metrics["shift_loss"] - adapted_raw["shift_loss"],
@@ -491,14 +593,26 @@ def run_dream_rsi_evaluation(
             replay_weight,
             anchor_weight,
         )
-        dream_params, m_dr, v_dr, gnorm = _adam_step(dream_params, grads, m_dr, v_dr, step, dream_lr)
+        _assert_finite_step("dream_consolidation", step, loss_val, grads)
+        dream_params, m_dr, v_dr, gnorm = _adam_step(
+            dream_params, grads, m_dr, v_dr, step, dream_lr
+        )
+        _assert_finite_params("dream_consolidation", step, dream_params)
         step_state = _unpack_params(dream_params, init_state)
 
         diag_key, step_diag_key = random.split(diag_key)
-        s_val, p_val, v_val, er_val = _state_diagnostics(step_state, step_diag_key, n_samples=n_samples)
+        s_val, p_val, v_val, er_val = _state_diagnostics(
+            step_state, step_diag_key, n_samples=n_samples
+        )
         loss_float = float(loss_val)
         loss_delta = 0.0 if prev_loss is None else loss_float - prev_loss
         prev_loss = loss_float
+        w_norm = rsi_evidence.compute_weight_norm(step_state)
+        if not all(
+            math.isfinite(val)
+            for val in (s_val, p_val, v_val, er_val, loss_float, loss_delta, gnorm, w_norm)
+        ):
+            raise ValueError(f"Métricas não finitas em dream_consolidation no passo {step}.")
 
         hist["S"].append(s_val)
         hist["P"].append(p_val)
@@ -507,7 +621,7 @@ def run_dream_rsi_evaluation(
         hist["loss"].append(loss_float)
         hist["loss_delta"].append(loss_delta)
         hist["grad_norm"].append(gnorm)
-        hist["weight_norm"].append(rsi_evidence.compute_weight_norm(step_state))
+        hist["weight_norm"].append(w_norm)
         hist["states"].append(step_state)
 
     consolidated_state = hist["states"][-1]
@@ -515,7 +629,8 @@ def run_dream_rsi_evaluation(
     consolidated_metrics = {
         **consolidated_raw,
         "retention_recovery": adapted_raw["base_loss"] - consolidated_raw["base_loss"],
-        "retention_ratio": baseline_metrics["base_loss"] / max(consolidated_raw["base_loss"], 1e-12),
+        "retention_ratio": baseline_metrics["base_loss"]
+        / max(consolidated_raw["base_loss"], 1e-12),
         "heldout_gain": baseline_metrics["heldout_loss"] - consolidated_raw["heldout_loss"],
     }
 
@@ -548,8 +663,12 @@ def run_dream_rsi_evaluation(
     )
 
     # 5. Handoff WorkerExecutionRecord para arkhe-chain
-    baseline_ref = arkhe_chain_handoff.compute_checkpoint_digest(baseline_state.as_checkpoint_dict())
-    candidate_ref = arkhe_chain_handoff.compute_checkpoint_digest(consolidated_state.as_checkpoint_dict())
+    baseline_ref = arkhe_chain_handoff.compute_checkpoint_digest(
+        baseline_state.as_checkpoint_dict()
+    )
+    candidate_ref = arkhe_chain_handoff.compute_checkpoint_digest(
+        consolidated_state.as_checkpoint_dict()
+    )
     evaluation_ref = arkhe_chain_handoff.compute_evidence_bundle_digest(evidence_bundle)
     rollback_ref = arkhe_chain_handoff.compute_rollback_checkpoint_digest(
         baseline_state.as_checkpoint_dict()
@@ -607,6 +726,17 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--anchor-weight", type=float, default=DEFAULT_ANCHOR_WEIGHT)
     parser.add_argument("--ensemble", type=int, default=DEFAULT_N_SAMPLES)
     parser.add_argument(
+        "--nostr-privkey",
+        default=None,
+        help="Chave privada Nostr BIP-340 em hexadecimal (64 caracteres) para assinatura local.",
+    )
+    parser.add_argument(
+        "--created-at",
+        type=int,
+        default=None,
+        help="Timestamp Unix (UTC) opcional para reprodução determinística do evento Nostr.",
+    )
+    parser.add_argument(
         "--evidence-out",
         default=None,
         help="Caminho para gravar o bundle assinado arkhe.rsi.step_delta.v2 (JSON).",
@@ -639,6 +769,8 @@ def main(argv: list[str] | None = None) -> int:
         replay_weight=args.replay_weight,
         anchor_weight=args.anchor_weight,
         n_samples=args.ensemble,
+        nostr_private_key_hex=args.nostr_privkey,
+        created_at=args.created_at,
     )
 
     m = result["report"]["metrics"]
@@ -675,7 +807,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.report_out:
         rp_path = Path(args.report_out)
         rp_path.parent.mkdir(parents=True, exist_ok=True)
-        rp_path.write_text(json.dumps(result["report"], indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        rp_path.write_text(
+            json.dumps(result["report"], indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
         print(f"Relatório Dream-RSI salvo em {rp_path}")
     return 0
 

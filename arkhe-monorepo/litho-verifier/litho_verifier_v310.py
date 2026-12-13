@@ -20,22 +20,21 @@ CHANGELOG v3.1.0:
   - NEW: Parâmetros adicionais de CTP/MES/prensas (cP, bar, L/min, °C)
 """
 
-import re
-import json
 import argparse
+import json
 import logging
-import unittest
 import math
+import re
 import sys
 import tempfile
+import unittest
 from dataclasses import dataclass, field
-from pathlib import Path
 from datetime import datetime, timezone
-from typing import Optional, Tuple, List, Dict, Any, Union
+from pathlib import Path
+from typing import Any
 
 logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+    level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 )
 logger = logging.getLogger(__name__)
 
@@ -43,34 +42,64 @@ logger = logging.getLogger(__name__)
 # UNIDADES E CONVERSÃO (SI)
 # ============================================================
 
-UNIT_ALIASES: Dict[str, float] = {
+UNIT_ALIASES: dict[str, float] = {
     # Comprimento (SI: metro)
-    "nm": 1e-9, "µm": 1e-6, "um": 1e-6, "μm": 1e-6,
-    "mm": 1e-3, "cm": 1e-2, "m": 1.0, "km": 1e3,
+    "nm": 1e-9,
+    "µm": 1e-6,
+    "um": 1e-6,
+    "μm": 1e-6,
+    "mm": 1e-3,
+    "cm": 1e-2,
+    "m": 1.0,
+    "km": 1e3,
     # Potência (SI: watt)
-    "W": 1.0, "mW": 1e-3, "kW": 1e3,
+    "W": 1.0,
+    "mW": 1e-3,
+    "kW": 1e3,
     # Tempo (SI: segundo)
-    "fs": 1e-15, "ps": 1e-12, "ns": 1e-9,
-    "µs": 1e-6, "us": 1e-6, "ms": 1e-3, "s": 1.0,
+    "fs": 1e-15,
+    "ps": 1e-12,
+    "ns": 1e-9,
+    "µs": 1e-6,
+    "us": 1e-6,
+    "ms": 1e-3,
+    "s": 1.0,
     # Frequência (SI: hertz)
-    "Hz": 1.0, "MHz": 1e6, "GHz": 1e9,
+    "Hz": 1.0,
+    "MHz": 1e6,
+    "GHz": 1e9,
     # Corrente (SI: ampere)
-    "nA": 1e-9, "µA": 1e-6, "mA": 1e-3, "A": 1.0,
+    "nA": 1e-9,
+    "µA": 1e-6,
+    "mA": 1e-3,
+    "A": 1.0,
     # Tensão (SI: volt)
-    "kV": 1e3, "V": 1.0, "mV": 1e-3,
+    "kV": 1e3,
+    "V": 1.0,
+    "mV": 1e-3,
     # Compostas (superscript + ASCII)
-    "mm³/h": 1e-9 / 3600, "mm3/h": 1e-9 / 3600,
-    "mm³/s": 1e-9, "mm3/s": 1e-9,
-    "mm²/min": 1e-6 / 60, "mm2/min": 1e-6 / 60,
-    "mm²/s": 1e-6, "mm2/s": 1e-6,
-    "mm/s": 1e-3, "m/s": 1.0,
+    "mm³/h": 1e-9 / 3600,
+    "mm3/h": 1e-9 / 3600,
+    "mm³/s": 1e-9,
+    "mm3/s": 1e-9,
+    "mm²/min": 1e-6 / 60,
+    "mm2/min": 1e-6 / 60,
+    "mm²/s": 1e-6,
+    "mm2/s": 1e-6,
+    "mm/s": 1e-3,
+    "m/s": 1.0,
     # CTP / MES / Prensas
-    "cP": 1e-3, "°C": 1.0, "bar": 1e5, "psi": 6894.76,
-    "m/min": 1 / 60, "L/min": 1 / 60000, "N/m": 1.0,
+    "cP": 1e-3,
+    "°C": 1.0,
+    "bar": 1e5,
+    "psi": 6894.76,
+    "m/min": 1 / 60,
+    "L/min": 1 / 60000,
+    "N/m": 1.0,
 }
 
-NUMERIC_RE = re.compile(r'([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)')
-PARAM_NAME_RE = re.compile(r'[^\W\d_]\w*')
+NUMERIC_RE = re.compile(r"([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)")
+PARAM_NAME_RE = re.compile(r"[^\W\d_]\w*")
 
 
 def normalize_to_si(value: float, unit: str) -> float:
@@ -88,7 +117,7 @@ def normalize_to_si(value: float, unit: str) -> float:
     raise ValueError(f"Unidade desconhecida: '{unit}'")
 
 
-def safe_float(s: Union[str, None]) -> Optional[float]:
+def safe_float(s: str | None) -> float | None:
     if s is None:
         return None
     if isinstance(s, (int, float)):
@@ -99,7 +128,7 @@ def safe_float(s: Union[str, None]) -> Optional[float]:
         return None
 
 
-def _metric_prefix(value: float, unit: str) -> Tuple[float, str]:
+def _metric_prefix(value: float, unit: str) -> tuple[float, str]:
     """Retorna (valor_escalado, prefixo) para a unidade base."""
     if not unit:
         return value, ""
@@ -125,7 +154,7 @@ def _metric_prefix(value: float, unit: str) -> Tuple[float, str]:
     return value, ""
 
 
-def format_value_si(value: float, original_unit: Optional[str] = None) -> str:
+def format_value_si(value: float, original_unit: str | None = None) -> str:
     """Formata valor SI de volta para a unidade original com prefixos métricos."""
     if original_unit:
         try:
@@ -150,9 +179,10 @@ def format_value_si(value: float, original_unit: Optional[str] = None) -> str:
 # BANCO DE DADOS ATUALIZADO (2025-2026)
 # ============================================================
 
-DEFAULT_EQUIPMENT_DB: Dict[str, Dict[str, Any]] = {
+DEFAULT_EQUIPMENT_DB: dict[str, dict[str, Any]] = {
     "Quantum X Shape": {
-        "manufacturer": "Nanoscribe", "technology": "2PP",
+        "manufacturer": "Nanoscribe",
+        "technology": "2PP",
         "parameters": {
             "feature_size_xy": {"value": 100e-9, "unit": "m", "tolerance_pct": 10},
             "feature_size_z": {"value": 500e-9, "unit": "m", "tolerance_pct": 15},
@@ -164,10 +194,14 @@ DEFAULT_EQUIPMENT_DB: Dict[str, Dict[str, Any]] = {
             "stage_repeatability": {"value": 150e-9, "unit": "m", "tolerance_pct": 10},
             "wavelength": {"value": 780e-9, "unit": "m", "tolerance_pct": 1},
         },
-        "metadata": {"url": "https://www.nanoscribe.com/quantum-x-shape", "last_verified": "2026-08-15"}
+        "metadata": {
+            "url": "https://www.nanoscribe.com/quantum-x-shape",
+            "last_verified": "2026-08-15",
+        },
     },
     "Quantum X Align": {
-        "manufacturer": "Nanoscribe", "technology": "2PP",
+        "manufacturer": "Nanoscribe",
+        "technology": "2PP",
         "parameters": {
             "feature_size_xy": {"value": 100e-9, "unit": "m", "tolerance_pct": 10},
             "surface_roughness_ra": {"value": 5e-9, "unit": "m", "tolerance_pct": 20},
@@ -179,10 +213,14 @@ DEFAULT_EQUIPMENT_DB: Dict[str, Dict[str, Any]] = {
             "wavelength": {"value": 780e-9, "unit": "m", "tolerance_pct": 1},
             "alignment_accuracy": {"value": 100e-9, "unit": "m", "tolerance_pct": 10},
         },
-        "metadata": {"url": "https://www.nanoscribe.com/quantum-x-align", "last_verified": "2026-08-15"}
+        "metadata": {
+            "url": "https://www.nanoscribe.com/quantum-x-align",
+            "last_verified": "2026-08-15",
+        },
     },
     "NanoOne 1000": {
-        "manufacturer": "UpNano", "technology": "2PP",
+        "manufacturer": "UpNano",
+        "technology": "2PP",
         "parameters": {
             "feature_size_xy": {"value": 170e-9, "unit": "m", "tolerance_pct": 10},
             "feature_size_z": {"value": 550e-9, "unit": "m", "tolerance_pct": 10},
@@ -194,10 +232,15 @@ DEFAULT_EQUIPMENT_DB: Dict[str, Dict[str, Any]] = {
             "wavelength": {"value": 780e-9, "unit": "m", "tolerance_pct": 1},
             "laser_power": {"value": 1.0, "unit": "W", "tolerance_pct": 10},
         },
-        "metadata": {"url": "https://www.upnano.com/nanoone-1000", "last_verified": "2026-08-15", "source": "UpNano official / UMD Nanocenter"}
+        "metadata": {
+            "url": "https://www.upnano.com/nanoone-1000",
+            "last_verified": "2026-08-15",
+            "source": "UpNano official / UMD Nanocenter",
+        },
     },
     "NanoOne Green": {
-        "manufacturer": "UpNano", "technology": "2PP",
+        "manufacturer": "UpNano",
+        "technology": "2PP",
         "parameters": {
             "feature_size_xy": {"value": 200e-9, "unit": "m", "tolerance_pct": 10},
             "feature_size_z": {"value": 550e-9, "unit": "m", "tolerance_pct": 10},
@@ -209,10 +252,11 @@ DEFAULT_EQUIPMENT_DB: Dict[str, Dict[str, Any]] = {
             "wavelength": {"value": 515e-9, "unit": "m", "tolerance_pct": 1},
             "laser_power": {"value": 0.4, "unit": "W", "tolerance_pct": 10},
         },
-        "metadata": {"url": "https://www.upnano.com/nanoone-green", "last_verified": "2026-08-15"}
+        "metadata": {"url": "https://www.upnano.com/nanoone-green", "last_verified": "2026-08-15"},
     },
     "Heidelberg MLA150": {
-        "manufacturer": "Heidelberg Instruments", "technology": "Maskless",
+        "manufacturer": "Heidelberg Instruments",
+        "technology": "Maskless",
         "parameters": {
             "min_feature_size": {"value": 0.45e-6, "unit": "m", "tolerance_pct": 10},
             "overlay_accuracy_front": {"value": 250e-9, "unit": "m", "tolerance_pct": 10},
@@ -223,10 +267,16 @@ DEFAULT_EQUIPMENT_DB: Dict[str, Dict[str, Any]] = {
             "write_speed_405": {"value": 1100, "unit": "mm²/min", "tolerance_pct": 15},
             "write_speed_375": {"value": 500, "unit": "mm²/min", "tolerance_pct": 15},
         },
-        "metadata": {"url": "https://heidelberg-instruments.com/mla150", "last_verified": "2026-08-15", "source": "Heidelberg official / UCSB Nanofab / Stanford SNF", "note": "2025 upgrade: min feature size 0.45 µm"}
+        "metadata": {
+            "url": "https://heidelberg-instruments.com/mla150",
+            "last_verified": "2026-08-15",
+            "source": "Heidelberg official / UCSB Nanofab / Stanford SNF",
+            "note": "2025 upgrade: min feature size 0.45 µm",
+        },
     },
     "Raith EBPG 5200 Plus": {
-        "manufacturer": "Raith", "technology": "EBL",
+        "manufacturer": "Raith",
+        "technology": "EBL",
         "parameters": {
             "resolution": {"value": 8e-9, "unit": "m", "tolerance_pct": 10},
             "spot_size": {"value": 2e-9, "unit": "m", "tolerance_pct": 20},
@@ -238,8 +288,13 @@ DEFAULT_EQUIPMENT_DB: Dict[str, Dict[str, Any]] = {
             "overlay_accuracy": {"value": 5e-9, "unit": "m", "tolerance_pct": 10},
             "stitching_accuracy": {"value": 8e-9, "unit": "m", "tolerance_pct": 10},
         },
-        "metadata": {"url": "https://raith.com/products/ebpg", "last_verified": "2026-08-15", "source": "Raith official / NIST / UPenn Singh Center", "note": "EBPG 5200 Plus: beam current up to 350 nA, overlay ≤ 5 nm"}
-    }
+        "metadata": {
+            "url": "https://raith.com/products/ebpg",
+            "last_verified": "2026-08-15",
+            "source": "Raith official / NIST / UPenn Singh Center",
+            "note": "EBPG 5200 Plus: beam current up to 350 nA, overlay ≤ 5 nm",
+        },
+    },
 }
 
 
@@ -247,7 +302,8 @@ DEFAULT_EQUIPMENT_DB: Dict[str, Dict[str, Any]] = {
 # SCHEMA VALIDATION (NP4)
 # ============================================================
 
-def _validate_equipment_schema(data: Dict[str, Any]) -> bool:
+
+def _validate_equipment_schema(data: dict[str, Any]) -> bool:
     if not isinstance(data, dict):
         logger.warning("Raiz do JSON não é um dicionário")
         return False
@@ -279,30 +335,30 @@ def _validate_equipment_schema(data: Dict[str, Any]) -> bool:
     return True
 
 
-def load_equipment_db(path: Optional[Path] = None) -> Dict[str, Dict[str, Any]]:
+def load_equipment_db(path: Path | None = None) -> dict[str, dict[str, Any]]:
     if path and path.exists():
         try:
-            with open(path, 'r', encoding='utf-8') as f:
+            with open(path, encoding="utf-8") as f:
                 data = json.load(f)
             if isinstance(data, dict) and _validate_equipment_schema(data):
                 logger.info(f"Carregados {len(data)} equipamentos de {path}")
                 return data
             else:
                 logger.warning(f"JSON de equipamentos inválido (schema). Usando defaults.")
-        except (json.JSONDecodeError, IOError, UnicodeDecodeError) as e:
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError) as e:
             logger.warning(f"Erro ao carregar {path}: {e}. Usando defaults.")
     return DEFAULT_EQUIPMENT_DB
 
 
-def load_tolerances(path: Optional[Path] = None) -> Dict[str, Dict[str, Any]]:
+def load_tolerances(path: Path | None = None) -> dict[str, dict[str, Any]]:
     if path and path.exists():
         try:
-            with open(path, 'r', encoding='utf-8') as f:
+            with open(path, encoding="utf-8") as f:
                 data = json.load(f)
             if isinstance(data, dict):
                 logger.info(f"Tolerâncias carregadas de {path}")
                 return data
-        except (json.JSONDecodeError, IOError, UnicodeDecodeError) as e:
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError) as e:
             logger.warning(f"Erro ao carregar tolerâncias: {e}. Usando defaults.")
     return {}
 
@@ -316,12 +372,12 @@ class EquipmentProfile:
     name: str
     manufacturer: str
     technology: str
-    parameters: Dict[str, Tuple[float, str, float]]
-    metadata: Dict[str, Any] = field(default_factory=dict)
+    parameters: dict[str, tuple[float, str, float]]
+    metadata: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
-    def from_dict(cls, name: str, data: Dict[str, Any]) -> "EquipmentProfile":
-        params: Dict[str, Tuple[float, str, float]] = {}
+    def from_dict(cls, name: str, data: dict[str, Any]) -> "EquipmentProfile":
+        params: dict[str, tuple[float, str, float]] = {}
         for pname, pdata in data.get("parameters", {}).items():
             raw_value = pdata["value"]
             unit = pdata["unit"]
@@ -358,13 +414,14 @@ class CrossValidationResult:
 # PARSER DE PARÂMETROS (NP3 corrigido com grupos nomeados)
 # ============================================================
 
-def extract_all_parameters(text: str) -> List[Tuple[str, float, str]]:
+
+def extract_all_parameters(text: str) -> list[tuple[str, float, str]]:
     """Extrai parâmetros no formato nome: valor unidade."""
-    results: List[Tuple[str, float, str]] = []
+    results: list[tuple[str, float, str]] = []
     # Grupos nomeados para todos os campos — imunes a mudanças na regex
     pattern = re.compile(
-        r'(?<!\w)(?P<name>[^\W\d_]\w*)\s*[:=<>≤≥]\s*(?P<value>[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*(?P<unit>[a-zA-Zµμ/³²0-9]+)?',
-        re.IGNORECASE
+        r"(?<!\w)(?P<name>[^\W\d_]\w*)\s*[:=<>≤≥]\s*(?P<value>[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*(?P<unit>[a-zA-Zµμ/³²0-9]+)?",
+        re.IGNORECASE,
     )
     for m in pattern.finditer(text):
         raw_name = m.group("name")
@@ -376,7 +433,7 @@ def extract_all_parameters(text: str) -> List[Tuple[str, float, str]]:
     return results
 
 
-def identify_equipment(text: str, equipment_db: Dict[str, Dict[str, Any]]) -> Optional[str]:
+def identify_equipment(text: str, equipment_db: dict[str, dict[str, Any]]) -> str | None:
     """Identifica equipamento pelo nome completo ou palavras-chave."""
     text_lower = text.lower()
     for name in equipment_db.keys():
@@ -398,9 +455,11 @@ def identify_equipment(text: str, equipment_db: Dict[str, Dict[str, Any]]) -> Op
     return None
 
 
-def _nearest_equipment(text: str, claim_offset: int, equipment_db: Dict[str, Dict[str, Any]]) -> Optional[str]:
+def _nearest_equipment(
+    text: str, claim_offset: int, equipment_db: dict[str, dict[str, Any]]
+) -> str | None:
     """Retorna o equipamento cujo nome ocorre mais próximo antes de claim_offset."""
-    best_name: Optional[str] = None
+    best_name: str | None = None
     best_offset = -1
     text_lower = text.lower()
     for name in equipment_db.keys():
@@ -418,14 +477,15 @@ def _nearest_equipment(text: str, claim_offset: int, equipment_db: Dict[str, Dic
 # VALIDAÇÃO CRUZADA
 # ============================================================
 
+
 def cross_validate_parameters(
-    declared: List[Tuple[str, float, str]],
+    declared: list[tuple[str, float, str]],
     profile: EquipmentProfile,
-    tolerance_config: Optional[Dict[str, Dict[str, Any]]] = None
-) -> List[CrossValidationResult]:
+    tolerance_config: dict[str, dict[str, Any]] | None = None,
+) -> list[CrossValidationResult]:
     if tolerance_config is None:
         tolerance_config = {}
-    results: List[CrossValidationResult] = []
+    results: list[CrossValidationResult] = []
     for param_name, declared_val, declared_unit in declared:
         matched_name = None
         for p in profile.parameters.keys():
@@ -496,11 +556,11 @@ _SPEC_PATTERN = re.compile(rf"[:=<>≤≥]\s*[\d.eE+-]+\s*(?:{_UNIT_PATTERN})", 
 _UNIT_VALUE_PATTERN = re.compile(rf"[\d.eE+-]+\s*(?:{_UNIT_PATTERN})", re.IGNORECASE)
 
 
-def split_claims_with_positions(text: str) -> List[Tuple[str, int]]:
+def split_claims_with_positions(text: str) -> list[tuple[str, int]]:
     """Divide o texto em afirmações, retornando (afirmação, offset no texto)."""
     lines = text.splitlines()
-    claims: List[Tuple[str, int]] = []
-    buf: List[str] = []
+    claims: list[tuple[str, int]] = []
+    buf: list[str] = []
     buf_start = -1
 
     def flush():
@@ -537,7 +597,7 @@ def split_claims_with_positions(text: str) -> List[Tuple[str, int]]:
     return claims
 
 
-def split_claims(text: str) -> List[str]:
+def split_claims(text: str) -> list[str]:
     """Divide o texto em afirmações (somente strings)."""
     return [claim for claim, _ in split_claims_with_positions(text)]
 
@@ -546,7 +606,10 @@ def split_claims(text: str) -> List[str]:
 # ORQUESTRAÇÃO PRINCIPAL
 # ============================================================
 
-def run(path: Path, equipment_file: Optional[Path] = None, tolerance_file: Optional[Path] = None) -> Dict[str, Any]:
+
+def run(
+    path: Path, equipment_file: Path | None = None, tolerance_file: Path | None = None
+) -> dict[str, Any]:
     if not path.exists():
         raise FileNotFoundError(f"Arquivo não encontrado: {path}")
     if not path.is_file():
@@ -559,7 +622,7 @@ def run(path: Path, equipment_file: Optional[Path] = None, tolerance_file: Optio
     tolerance_config = load_tolerances(tolerance_file)
 
     claims_with_pos = split_claims_with_positions(text)
-    validation_results: List[Dict[str, Any]] = []
+    validation_results: list[dict[str, Any]] = []
 
     for idx, (claim, claim_offset) in enumerate(claims_with_pos):
         equipment = identify_equipment(claim, equipment_db)
@@ -621,12 +684,12 @@ def run(path: Path, equipment_file: Optional[Path] = None, tolerance_file: Optio
     }
 
 
-def to_markdown(report: Dict[str, Any]) -> str:
-    lines: List[str] = []
-    lines.append("# Relatório de Validação — " + str(Path(report['source_file']).name))
-    lines.append("\nGerado em: " + report['generated_at_utc'])
-    lines.append("\nAfirmações analisadas: **" + str(report['n_claims']) + "**")
-    lines.append("Validações realizadas: **" + str(report['n_validations']) + "**")
+def to_markdown(report: dict[str, Any]) -> str:
+    lines: list[str] = []
+    lines.append("# Relatório de Validação — " + str(Path(report["source_file"]).name))
+    lines.append("\nGerado em: " + report["generated_at_utc"])
+    lines.append("\nAfirmações analisadas: **" + str(report["n_claims"]) + "**")
+    lines.append("Validações realizadas: **" + str(report["n_validations"]) + "**")
     lines.append("\n## Distribuição de Status")
     emojis = {"CONFIRMED": "✅", "WARNING": "⚠️", "ERROR": "❌", "UNVERIFIABLE": "🔍"}
     for status, count in report["status_counts"].items():

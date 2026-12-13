@@ -8,7 +8,6 @@ import logging
 import os
 import threading
 import time
-from typing import Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -16,10 +15,10 @@ logger = logging.getLogger(__name__)
 class WormGraph:
     """Thread-safe hash-chained ledger with optional JSONL persistence."""
 
-    def __init__(self, db_file: Optional[str] = None, chain_prev_hash: Optional[bool] = None):
+    def __init__(self, db_file: str | None = None, chain_prev_hash: bool | None = None):
         self.db_file = db_file
         self.chain_prev_hash = bool(db_file) if chain_prev_hash is None else chain_prev_hash
-        self.ledger: List[Dict] = []
+        self.ledger: list[dict] = []
         self._lock = threading.Lock()
         if self.db_file:
             self._load()
@@ -27,7 +26,7 @@ class WormGraph:
     def _load(self) -> None:
         if self.db_file and os.path.exists(self.db_file):
             try:
-                with open(self.db_file, "r", encoding="utf-8") as f:
+                with open(self.db_file, encoding="utf-8") as f:
                     for line in f:
                         line = line.strip()
                         if line:
@@ -38,7 +37,7 @@ class WormGraph:
             except OSError:
                 pass
 
-    def commit(self, block: Dict) -> bool:
+    def commit(self, block: dict) -> bool:
         with self._lock:
             block["index"] = len(self.ledger)
             block["timestamp"] = time.time()
@@ -58,6 +57,6 @@ class WormGraph:
             logger.info("WormGraph: Bloco #%d commitado", block["index"])
             return True
 
-    def get_ledger(self) -> List[Dict]:
+    def get_ledger(self) -> list[dict]:
         with self._lock:
             return list(self.ledger)

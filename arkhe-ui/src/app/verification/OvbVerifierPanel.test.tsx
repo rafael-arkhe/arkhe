@@ -3,9 +3,106 @@ import axe from 'axe-core';
 import { act, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { click, render } from '../../../test/render';
-import type { OvbVerificationReport, VerifyApi } from '../verify-adapter';
+import { cleanupAll, click, render } from '../../../test/render';
+import type { VerifyApi } from '../verify-adapter';
+import {
+  type OvbPhaseReport,
+  type OvbReceiptSummary,
+  type OvbVerificationReport,
+  parseOvbReport,
+} from '../verify-protocol';
 import { OvbVerifierPanel } from './OvbVerifierPanel';
+
+const FULL_BUNDLE_ID = '9f3c84d10e2a7b55c901f44e81a29f3c84d10e2a7b55c901f44e81a2deadbeef';
+const FULL_MMR_ROOT = '8a4f12c9b04d7e31a8f50c22d91b44e9108a4f12c9b04d7e31a8f50c22d91b44';
+const FULL_TAMPERED_MMR_ROOT = '3c19a0e4f82b1d99c703e51a44f8927b043c19a0e4f82b1d99c703e51a44f892';
+const FULL_WASM_DIGEST = '4d2e88a1c3f09b72e114d55a8c32f090ab4d2e88a1c3f09b72e114d55a8c32f0';
+const FULL_POLICY_DIGEST = '11c890a4e2d7b318f092c44a1e88d34f2011c890a4e2d7b318f092c44a1e88d3';
+const EXPECTED_RECEIPT_04 = '04a1b2c3d4e5f60718293a4b5c6d7e8f9004a1b2c3d4e5f60718293a4b5c6d7e';
+const ACTUAL_RECEIPT_04 = '2b04f9c1e5d87a022b04f9c1e5d87a022b04f9c1e5d87a022b04f9c1e519f0c3';
+
+function makeFullReceipts(tampered: boolean): OvbReceiptSummary[] {
+  return Array.from({ length: 12 }, (_, idx) => {
+    const num = String(idx + 1).padStart(2, '0');
+    const baseHex =
+      idx === 3
+        ? EXPECTED_RECEIPT_04
+        : `${num}a1b2c3d4e5f60718293a4b5c6d7e8f90${num}a1b2c3d4e5f60718293a4b5c6d7e`;
+    const isTamperedTarget = tampered && idx === 3;
+    return {
+      index: idx,
+      path: `receipts/${num}.cbor`,
+      receiptId: `AFIR-${num}`,
+      blake3Hex: isTamperedTarget ? ACTUAL_RECEIPT_04 : baseHex,
+      expectedBlake3Hex: baseHex,
+      ok: !isTamperedTarget,
+      error: isTamperedTarget ? 'BLAKE3 digest mismatch on receipts/04.cbor' : null,
+    };
+  });
+}
+
+function makeFullPhases(tampered: boolean): OvbPhaseReport[] {
+  const defs: Array<{ number: number; key: string; total: number; failWhenTampered?: boolean }> = [
+    { number: 1, key: 'zip_parse', total: 3 },
+    { number: 2, key: 'manifest_cbor', total: 4 },
+    { number: 3, key: 'mldsa65_signature', total: 3 },
+    { number: 4, key: 'bundle_id', total: 2 },
+    { number: 5, key: 'file_integrity', total: 12, failWhenTampered: true },
+    { number: 6, key: 'wasm_digest', total: 2 },
+    { number: 7, key: 'execution_policy', total: 3 },
+    { number: 8, key: 'afir_receipts', total: 12, failWhenTampered: true },
+    { number: 9, key: 'mmr_consistency', total: 2, failWhenTampered: true },
+    { number: 10, key: 'final_verdict', total: 1, failWhenTampered: true },
+  ];
+
+  return defs.map((def) => {
+    const failed = tampered && Boolean(def.failWhenTampered);
+    return {
+      number: def.number,
+      key: def.key,
+      label: `${def.number}. ${def.key}`,
+      ok: !failed,
+      passedChecks: failed ? Math.max(0, def.total - 1) : def.total,
+      totalChecks: def.total,
+      checks: [
+        {
+          id: `${def.number}.1`,
+          label: `Check ${def.number}.1`,
+          ok: !failed,
+          detail: failed
+            ? `Failure detail for phase ${def.number}`
+            : `Verified check ${def.number}.1`,
+        },
+      ],
+      error: failed ? `Phase ${def.number} failed` : null,
+    };
+  });
+}
+
+function makeFullReport(tampered: boolean): OvbVerificationReport {
+  return {
+    ok: !tampered,
+    verdictKind: tampered ? 'integrity_violation' : 'verified',
+    passedPhases: tampered ? 6 : 10,
+    totalPhases: 10,
+    passedChecks: tampered ? 40 : 44,
+    totalChecks: 44,
+    phases: makeFullPhases(tampered),
+    metadata: {
+      formatVersion: 2,
+      bundleId: FULL_BUNDLE_ID,
+      algorithm: 'ML-DSA-65 / BLAKE3',
+      mmrRoot: FULL_MMR_ROOT,
+      computedMmrRoot: tampered ? FULL_TAMPERED_MMR_ROOT : FULL_MMR_ROOT,
+      wasmDigest: FULL_WASM_DIGEST,
+      policyDigest: FULL_POLICY_DIGEST,
+      receiptCount: 12,
+      archiveBytes: 24576,
+    },
+    receipts: makeFullReceipts(tampered),
+    error: tampered ? 'BLAKE3 digest mismatch on receipts/04.cbor' : null,
+  };
+}
 
 function makeReport(overrides: Partial<OvbVerificationReport>): OvbVerificationReport {
   return {
@@ -95,7 +192,7 @@ async function flushAsync(): Promise<void> {
 
 describe('OvbVerifierPanel trust-root enforcement', () => {
   it('shows untrusted-signer warning state and never renders verified badge when no trust root authorizes the signer', async () => {
-    const verifyOvbBundle = vi.fn(async () => makeReport({}));
+    const verifyOvbBundle = vi.fn(async (_bytes: Uint8Array, _tr?: string) => makeReport({}));
     const api = makeVerifyApi(verifyOvbBundle);
 
     const { container } = render(<OvbVerifierPanel wasm={{ kind: 'ready', api }} />);
@@ -145,6 +242,228 @@ describe('OvbVerifierPanel trust-root enforcement', () => {
     expect(verdict?.className).toContain('ovb-pill--verified');
     expect(verdict?.getAttribute('data-verdict-kind')).toBe('verified');
     expect(container.querySelector('[data-testid="ovb-untrusted-signer-warning"]')).toBeNull();
+    cleanupAll();
+  });
+
+  it('renders an inline Manage profiles action in the untrusted-signer banner when onOpenTrustRoots is provided', async () => {
+    const verifyOvbBundle = vi.fn(async () => makeReport({}));
+    const api = makeVerifyApi(verifyOvbBundle);
+    const onOpenTrustRoots = vi.fn();
+
+    const { container } = render(
+      <OvbVerifierPanel wasm={{ kind: 'ready', api }} onOpenTrustRoots={onOpenTrustRoots} />,
+    );
+    await flushAsync();
+
+    const warning = container.querySelector('[data-testid="ovb-untrusted-signer-warning"]');
+    expect(warning).not.toBeNull();
+
+    const manageBtn = warning?.querySelector<HTMLButtonElement>(
+      '[data-testid="ovb-untrusted-manage-trust-roots-btn"]',
+    );
+    expect(manageBtn).not.toBeNull();
+    click(manageBtn as HTMLElement);
+    expect(onOpenTrustRoots).toHaveBeenCalledTimes(1);
+    cleanupAll();
+  });
+
+  it('omits the inline Manage profiles button when onOpenTrustRoots is not provided', async () => {
+    const verifyOvbBundle = vi.fn(async () => makeReport({}));
+    const api = makeVerifyApi(verifyOvbBundle);
+
+    const { container } = render(<OvbVerifierPanel wasm={{ kind: 'ready', api }} />);
+    await flushAsync();
+
+    const warning = container.querySelector('[data-testid="ovb-untrusted-signer-warning"]');
+    expect(warning).not.toBeNull();
+    expect(
+      warning?.querySelector('[data-testid="ovb-untrusted-manage-trust-roots-btn"]'),
+    ).toBeNull();
+    cleanupAll();
+  });
+});
+
+describe('OvbVerifierPanel audit console, metadata, and offline exports', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('toggles individual phases, filters failed phases, and inspects receipts in OvbAuditConsole', async () => {
+    const api = makeVerifyApi(vi.fn(async () => makeFullReport(false)));
+    const { container } = render(
+      <OvbVerifierPanel wasm={{ kind: 'ready', api }} trustRootJson='["abcd"]' />,
+    );
+    await flushAsync();
+
+    // Clean bundle starts with all 10 phases collapsed
+    for (let i = 1; i <= 10; i++) {
+      expect(
+        container
+          .querySelector(`[data-testid="ovb-phase-toggle-${i}"]`)
+          ?.getAttribute('aria-expanded'),
+      ).toBe('false');
+    }
+
+    // Expand Phase 1 individually and inspect its check detail
+    const phase1Toggle = container.querySelector<HTMLElement>('[data-testid="ovb-phase-toggle-1"]');
+    click(phase1Toggle as HTMLElement);
+    expect(phase1Toggle?.getAttribute('aria-expanded')).toBe('true');
+    const phase1Panel = container.querySelector('[data-testid="ovb-phase-checks-1"]');
+    expect(phase1Panel?.textContent).toContain('1.1');
+    expect(phase1Panel?.textContent).toContain('Verified check 1.1');
+
+    // Switch to Receipts tab and verify all 12 receipts are rendered
+    click(container.querySelector('[data-testid="tab-receipts"]') as HTMLElement);
+    expect(container.querySelector('[data-testid="ovb-receipt-row-0"]')?.textContent).toContain(
+      'receipts/01.cbor',
+    );
+    expect(container.querySelector('[data-testid="ovb-receipt-row-11"]')?.textContent).toContain(
+      'receipts/12.cbor',
+    );
+  });
+
+  it('auto-expands failed phases on tamper, filters receipts to failed only, copies digests, and highlights MMR mismatch in 9-field metadata panel', async () => {
+    const writeTextMock = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: writeTextMock },
+    });
+
+    const api = makeVerifyApi(vi.fn(async () => makeFullReport(true)));
+    const { container } = render(
+      <LiveAnnouncerProvider>
+        <OvbVerifierPanel wasm={{ kind: 'ready', api }} trustRootJson='["abcd"]' />
+      </LiveAnnouncerProvider>,
+    );
+    await flushAsync();
+
+    // OvbAuditConsole is mounted with tamper button and metadata panel
+    expect(container.querySelector('[data-testid="ovb-audit-console"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="btn-tamper-ovb"]')).not.toBeNull();
+
+    // Failing phases (5, 8, 9, 10) auto-expand; passing phases remain collapsed
+    for (const num of [5, 8, 9, 10]) {
+      expect(
+        container
+          .querySelector(`[data-testid="ovb-phase-toggle-${num}"]`)
+          ?.getAttribute('aria-expanded'),
+      ).toBe('true');
+    }
+    expect(
+      container.querySelector('[data-testid="ovb-phase-toggle-1"]')?.getAttribute('aria-expanded'),
+    ).toBe('false');
+
+    // Receipts tab shows all 12 receipts initially; filtering to failed shows only receipt #04
+    click(container.querySelector('[data-testid="tab-receipts"]') as HTMLElement);
+    expect(container.querySelector('[data-testid="ovb-receipt-row-0"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="ovb-receipt-row-3"]')).not.toBeNull();
+
+    const failedFilterBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="receipt-filter-failed"]',
+    );
+    expect(failedFilterBtn).not.toBeNull();
+    click(failedFilterBtn as HTMLElement);
+
+    expect(container.querySelector('[data-testid="ovb-receipt-row-0"]')).toBeNull();
+    expect(container.querySelector('[data-testid="ovb-receipt-row-3"]')?.textContent).toContain(
+      'receipts/04.cbor',
+    );
+
+    // Copy BLAKE3 digest of receipt #04
+    click(container.querySelector('[data-testid="btn-copy-receipt-3"]') as HTMLElement);
+    await flushAsync();
+    expect(writeTextMock).toHaveBeenCalledWith(ACTUAL_RECEIPT_04);
+
+    // Metadata tab renders all 9 metadata fields and highlights MMR mismatch
+    click(container.querySelector('[data-testid="tab-metadata"]') as HTMLElement);
+    expect(container.querySelector('[data-testid="ovb-meta-bundle-id"]')?.textContent).toBe(
+      FULL_BUNDLE_ID,
+    );
+    expect(container.querySelector('[data-testid="ovb-meta-algorithm"]')?.textContent).toBe(
+      'ML-DSA-65 / BLAKE3',
+    );
+    expect(container.querySelector('[data-testid="ovb-meta-mmr-root"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="ovb-meta-computed-mmr-root"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="ovb-meta-wasm-digest"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="ovb-meta-policy-digest"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="ovb-meta-format-version"]')?.textContent).toBe(
+      'v2',
+    );
+    expect(container.querySelector('[data-testid="ovb-meta-receipt-count"]')?.textContent).toBe(
+      '12',
+    );
+    expect(
+      container.querySelector('[data-testid="ovb-meta-archive-bytes"]')?.textContent,
+    ).toContain('24576 B');
+
+    expect(
+      container.querySelector('[data-testid="ovb-mmr-match-status"]')?.getAttribute('data-status'),
+    ).toBe('mismatch');
+
+    // Copy full value for bundleId
+    click(container.querySelector('[data-testid="btn-copy-meta-bundleId"]') as HTMLElement);
+    await flushAsync();
+    expect(writeTextMock).toHaveBeenLastCalledWith(FULL_BUNDLE_ID);
+  });
+
+  it('exports CLI-compatible JSON and RFC 4180 CSV offline with live announcements and zero axe violations', async () => {
+    const blobs: Blob[] = [];
+    const createObjectURL = vi.fn((blob: Blob) => {
+      blobs.push(blob);
+      return `blob:test-${blobs.length}`;
+    });
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal('URL', {
+      ...URL,
+      createObjectURL,
+      revokeObjectURL,
+    });
+    const downloads: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      downloads.push(this.download);
+    });
+
+    const api = makeVerifyApi(vi.fn(async () => makeFullReport(true)));
+    const { container } = render(
+      <LiveAnnouncerProvider>
+        <OvbVerifierPanel wasm={{ kind: 'ready', api }} trustRootJson='["abcd"]' />
+      </LiveAnnouncerProvider>,
+    );
+    await flushAsync();
+
+    // Export JSON
+    click(container.querySelector('[data-testid="btn-export-json"]') as HTMLElement);
+    expect(downloads[0]).toBe('demo-report.json');
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:test-1');
+    const jsonText = await blobs[0]?.text();
+    const parsedJson = JSON.parse(jsonText ?? '{}') as Record<string, unknown>;
+    expect(parsedJson.ok).toBe(false);
+    expect(parsedJson.passed_phases).toBe(6);
+    expect((parsedJson.metadata as Record<string, unknown>).bundle_id).toBe(FULL_BUNDLE_ID);
+    expect(parseOvbReport(jsonText ?? '').metadata.computedMmrRoot).toBe(FULL_TAMPERED_MMR_ROOT);
+
+    // Export CSV
+    click(container.querySelector('[data-testid="btn-export-csv"]') as HTMLElement);
+    expect(downloads[1]).toBe('demo-receipts.csv');
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:test-2');
+    const csvText = await blobs[1]?.text();
+    const csvLines = (csvText ?? '').split('\r\n');
+    expect(csvLines[0]).toBe('index,path,receipt_id,blake3_hex,expected_blake3_hex,status,error');
+    expect(csvLines).toHaveLength(13); // header + 12 receipts
+    expect(csvLines[4]).toContain(ACTUAL_RECEIPT_04);
+    expect(csvLines[4]).toContain(',failed,');
+
+    // Accessibility check
+    const results = await axe.run(container, {
+      runOnly: {
+        type: 'rule',
+        values: ['button-name', 'aria-valid-attr-value', 'aria-allowed-attr', 'label'],
+      },
+    });
+    expect(results.violations).toEqual([]);
   });
 });
 
@@ -322,7 +641,7 @@ describe('OvbVerifierPanel batch queue and session history table', () => {
       'release-billing-v2.4.ovb',
     );
     expect(container.querySelector('[data-testid="ovb-meta-bundle-id"]')?.textContent).toContain(
-      'id00…03ff',
+      'id000000000003ff',
     );
     expect(container.querySelector('[data-testid="ovb-phase-5"]')?.getAttribute('data-ok')).toBe(
       'false',

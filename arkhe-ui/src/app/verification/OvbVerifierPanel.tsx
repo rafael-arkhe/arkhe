@@ -2,17 +2,12 @@ import { HiddenFileTrigger, LiveAnnouncerContext, useLiveAnnouncer, useLocale } 
 import {
   AlertCircle,
   AlertTriangle,
-  Bug,
-  Check,
-  CheckCircle2,
   Download,
   Eye,
   Package,
   RefreshCw,
-  RotateCcw,
   Trash2,
   Upload,
-  X,
   XCircle,
 } from 'lucide-react';
 import {
@@ -27,13 +22,13 @@ import {
   useState,
 } from 'react';
 
+import { OvbAuditConsole } from '../OvbAuditConsole';
 import { DEMO_OVB_FILENAME, getDemoOvbBytes } from '../ovb-demo-fixture';
-import { resolveOvbPhaseLabel } from '../ovb-phase-label';
 import {
   type BatchOvbExportEntry,
   downloadBatchOvbReportCsv,
   downloadBatchOvbReportJson,
-} from '../ovb-report-export';
+} from '../ovb-export';
 import { useOptionalTrustRoots } from '../TrustRootProvider';
 import type { OvbVerificationReport, VerifyApi } from '../verify-adapter';
 import type { WasmState } from './shared-ui';
@@ -41,7 +36,6 @@ import type { WasmState } from './shared-ui';
 const MAX_UPLOAD_BYTES = 32 * 1024 * 1024;
 const MAX_SESSION_ENTRIES = 50;
 const MAX_RETAINED_BYTES = 128 * 1024 * 1024;
-const TARGET_TAMPER_RECEIPT_INDEX = 3; // recibo #04 (0-based)
 
 export type SessionBundleStatus =
   | 'queued'
@@ -60,21 +54,9 @@ export interface SessionBundleEntry {
   error: string | null;
   originalBytes: Uint8Array | null;
   activeBytes: Uint8Array | null;
-  isTampered: boolean;
+  tamperedReceiptIndex: number | null;
   verifiedTrustRootJson: string | undefined;
   stale: boolean;
-}
-
-function shortenDigest(hex: string | null, prefix: string): string {
-  if (!hex) return '—';
-  if (hex.length <= 12) return `${prefix}:${hex}`;
-  return `${prefix}:${hex.slice(0, 4)}…${hex.slice(-4)}`;
-}
-
-function shortenReceiptDigest(hex: string | null): string {
-  if (!hex) return 'blake3:—';
-  if (hex.length <= 12) return `blake3:${hex}`;
-  return `blake3:${hex.slice(0, 6)}…${hex.slice(-4)}`;
 }
 
 function formatBundleSize(bytes: number): string {
@@ -145,7 +127,7 @@ function createInitialDemoEntry(id: string): SessionBundleEntry {
     error: null,
     originalBytes: bytes,
     activeBytes: bytes,
-    isTampered: false,
+    tamperedReceiptIndex: null,
     verifiedTrustRootJson: undefined,
     stale: false,
   };
@@ -155,11 +137,18 @@ export interface OvbVerifierPanelProps {
   wasm: WasmState;
   /** Optional trust root JSON override; falls back to active TrustRootProvider profile when present. */
   trustRootJson?: string;
+  /** Optional callback to open the trust-root management drawer from inline warnings. */
+  onOpenTrustRoots?: () => void;
   /** Callback to announce OVB verification and tamper results in a polite live region. */
   onAnnounceResult?: (announcement: string) => void;
 }
 
-export function OvbVerifierPanel({ wasm, trustRootJson, onAnnounceResult }: OvbVerifierPanelProps) {
+export function OvbVerifierPanel({
+  wasm,
+  trustRootJson,
+  onOpenTrustRoots,
+  onAnnounceResult,
+}: OvbVerifierPanelProps) {
   const { catalog } = useLocale();
   const trustRootContext = useOptionalTrustRoots();
   const effectiveTrustRootJson = trustRootJson ?? trustRootContext?.activeProfile.trustRootJson;
@@ -214,9 +203,12 @@ export function OvbVerifierPanel({ wasm, trustRootJson, onAnnounceResult }: OvbV
   const announcePolite = useCallback(
     (message: string) => {
       if (!message) return;
-      announce(message, 'polite');
-      if (!hasLiveAnnouncer) {
-        onAnnounceResultRef.current?.(message);
+      if (hasLiveAnnouncer) {
+        announce(message, 'polite');
+      } else if (onAnnounceResultRef.current) {
+        onAnnounceResultRef.current(message);
+      } else {
+        announce(message, 'polite');
       }
     },
     [announce, hasLiveAnnouncer],
@@ -484,7 +476,7 @@ export function OvbVerifierPanel({ wasm, trustRootJson, onAnnounceResult }: OvbV
             error: catalogRef.current.app.ovb.invalidFileError,
             originalBytes: null,
             activeBytes: null,
-            isTampered: false,
+            tamperedReceiptIndex: null,
             verifiedTrustRootJson: undefined,
             stale: false,
           });
@@ -503,7 +495,7 @@ export function OvbVerifierPanel({ wasm, trustRootJson, onAnnounceResult }: OvbV
             error: null,
             originalBytes: bytes,
             activeBytes: bytes,
-            isTampered: false,
+            tamperedReceiptIndex: null,
             verifiedTrustRootJson: undefined,
             stale: false,
           });
@@ -518,7 +510,7 @@ export function OvbVerifierPanel({ wasm, trustRootJson, onAnnounceResult }: OvbV
               error instanceof Error ? error.message : catalogRef.current.app.ovb.invalidFileError,
             originalBytes: null,
             activeBytes: null,
-            isTampered: false,
+            tamperedReceiptIndex: null,
             verifiedTrustRootJson: undefined,
             stale: false,
           });
@@ -567,7 +559,7 @@ export function OvbVerifierPanel({ wasm, trustRootJson, onAnnounceResult }: OvbV
             ? {
                 ...item,
                 activeBytes: item.originalBytes,
-                isTampered: false,
+                tamperedReceiptIndex: null,
                 stale: false,
                 error: null,
                 status: 'queued',
@@ -590,7 +582,7 @@ export function OvbVerifierPanel({ wasm, trustRootJson, onAnnounceResult }: OvbV
         return {
           ...item,
           activeBytes: item.originalBytes,
-          isTampered: false,
+          tamperedReceiptIndex: null,
           stale: false,
           error: null,
           status: 'queued',
@@ -641,82 +633,83 @@ export function OvbVerifierPanel({ wasm, trustRootJson, onAnnounceResult }: OvbV
     [entries, selectedId],
   );
 
-  const onSimulateTamper = useCallback(() => {
-    if (wasm.kind !== 'ready' || tamperRunning) return;
-    if (!selectedEntry?.originalBytes) return;
-    if (typeof wasm.api.tamperOvbReceiptByte !== 'function') return;
+  const onSimulateTamper = useCallback(
+    (receiptIndex: number) => {
+      if (wasm.kind !== 'ready' || tamperRunning) return;
+      if (!selectedEntry?.originalBytes) return;
+      if (typeof wasm.api.tamperOvbReceiptByte !== 'function') return;
 
-    const targetId = selectedEntry.id;
-    const originalBytes = selectedEntry.originalBytes;
-    const trustRootSnapshot = effectiveTrustRootRef.current;
-    const seq = ++tamperSeqRef.current;
+      const targetId = selectedEntry.id;
+      const originalBytes = selectedEntry.originalBytes;
+      const trustRootSnapshot = effectiveTrustRootRef.current;
+      const seq = ++tamperSeqRef.current;
 
-    setTamperRunning(true);
-    updateEntries((prev) =>
-      prev.map((item) =>
-        item.id === targetId ? { ...item, status: 'verifying', error: null } : item,
-      ),
-    );
+      setTamperRunning(true);
+      updateEntries((prev) =>
+        prev.map((item) =>
+          item.id === targetId ? { ...item, status: 'verifying', error: null } : item,
+        ),
+      );
 
-    void wasm.api
-      .tamperOvbReceiptByte(originalBytes, TARGET_TAMPER_RECEIPT_INDEX)
-      .then((tamperedBytes) => {
-        if (!mountedRef.current || tamperSeqRef.current !== seq) return;
-        if (tamperedBytes.length === 0) {
-          updateEntries((prev) =>
-            prev.map((item) =>
-              item.id === targetId
-                ? {
-                    ...item,
-                    status: 'error',
-                    error: catalogRef.current.app.ovb.tamperFailedError,
-                  }
-                : item,
-            ),
-          );
-          setTamperRunning(false);
-          return;
-        }
-        return wasm.api.verifyOvbBundle(tamperedBytes, trustRootSnapshot).then((report) => {
+      void wasm.api
+        .tamperOvbReceiptByte(originalBytes, receiptIndex)
+        .then((tamperedBytes) => {
           if (!mountedRef.current || tamperSeqRef.current !== seq) return;
+          if (tamperedBytes.length === 0) {
+            updateEntries((prev) =>
+              prev.map((item) =>
+                item.id === targetId
+                  ? {
+                      ...item,
+                      status: 'error',
+                      error: catalogRef.current.app.ovb.tamperFailedError,
+                    }
+                  : item,
+              ),
+            );
+            setTamperRunning(false);
+            return;
+          }
+          return wasm.api.verifyOvbBundle(tamperedBytes, trustRootSnapshot).then((report) => {
+            if (!mountedRef.current || tamperSeqRef.current !== seq) return;
+            updateEntries((prev) =>
+              prev.map((item) =>
+                item.id === targetId
+                  ? {
+                      ...item,
+                      activeBytes: tamperedBytes,
+                      tamperedReceiptIndex: receiptIndex,
+                      report,
+                      status: report.ok ? 'verified' : 'failed',
+                      error: report.error,
+                      verifiedTrustRootJson: trustRootSnapshot,
+                      stale: effectiveTrustRootRef.current !== trustRootSnapshot,
+                    }
+                  : item,
+              ),
+            );
+            setTamperRunning(false);
+            announcePolite(formatVerdictAnnouncement(report));
+          });
+        })
+        .catch((error: unknown) => {
+          if (!mountedRef.current || tamperSeqRef.current !== seq) return;
+          const message = error instanceof Error ? error.message : String(error);
           updateEntries((prev) =>
             prev.map((item) =>
-              item.id === targetId
-                ? {
-                    ...item,
-                    activeBytes: tamperedBytes,
-                    isTampered: true,
-                    report,
-                    status: report.ok ? 'verified' : 'failed',
-                    error: report.error,
-                    verifiedTrustRootJson: trustRootSnapshot,
-                    stale: effectiveTrustRootRef.current !== trustRootSnapshot,
-                  }
-                : item,
+              item.id === targetId ? { ...item, status: 'error', error: message } : item,
             ),
           );
           setTamperRunning(false);
-          announcePolite(formatVerdictAnnouncement(report));
         });
-      })
-      .catch((error: unknown) => {
-        if (!mountedRef.current || tamperSeqRef.current !== seq) return;
-        const message = error instanceof Error ? error.message : String(error);
-        updateEntries((prev) =>
-          prev.map((item) =>
-            item.id === targetId ? { ...item, status: 'error', error: message } : item,
-          ),
-        );
-        setTamperRunning(false);
-      });
-  }, [
-    wasm,
-    tamperRunning,
-    selectedEntry,
-    announcePolite,
-    formatVerdictAnnouncement,
-    updateEntries,
-  ]);
+    },
+    [wasm, tamperRunning, selectedEntry, announcePolite, formatVerdictAnnouncement, updateEntries],
+  );
+
+  const onRestoreSelected = useCallback(() => {
+    if (!selectedEntry) return;
+    onReverifyEntry(selectedEntry.id);
+  }, [selectedEntry, onReverifyEntry]);
 
   const toExportEntries = useCallback(
     (): BatchOvbExportEntry[] =>
@@ -794,11 +787,6 @@ export function OvbVerifierPanel({ wasm, trustRootJson, onAnnounceResult }: OvbV
   const ovbVerifying =
     selectedEntry?.status === 'verifying' || selectedEntry?.status === 'queued' || tamperRunning;
   const ovbError = selectedEntry?.status === 'error' ? selectedEntry.error : null;
-  const isTampered = selectedEntry?.isTampered ?? false;
-  const targetReceipt =
-    ovbReport?.receipts[TARGET_TAMPER_RECEIPT_INDEX] ?? ovbReport?.receipts[0] ?? null;
-  const receiptCount = ovbReport?.metadata.receiptCount ?? 12;
-  const targetReceiptNumber = String((targetReceipt?.index ?? 3) + 1).padStart(2, '0');
   const isUntrustedSigner =
     ovbReport !== null && !ovbReport.ok && ovbReport.verdictKind === 'untrusted_signer';
 
@@ -824,14 +812,6 @@ export function OvbVerifierPanel({ wasm, trustRootJson, onAnnounceResult }: OvbV
         return { label: b.statusCancelled, pillClass: 'ovb-pill--pending' };
     }
   };
-
-  const overallVerdictPillClass = ovbReport
-    ? ovbReport.ok
-      ? 'ovb-pill--verified'
-      : isUntrustedSigner
-        ? 'ovb-pill--warning'
-        : 'ovb-pill--error'
-    : 'ovb-pill--pending';
 
   return (
     <>
@@ -1203,196 +1183,58 @@ export function OvbVerifierPanel({ wasm, trustRootJson, onAnnounceResult }: OvbV
         )}
       </section>
 
-      {/* Bottom Two-Column Results Area (8/4 Split) */}
-      <section className="ovb-grid">
-        {/* Left Column: 10-Phase Verification Checklist */}
-        <div className="ovb-card ovb-grid__main">
-          <div className="ovb-card__header ovb-card__header--bordered">
-            <div className="ovb-card__title-stack">
-              <h2 className="ovb-card__title">{catalog.app.ovb.resultsTitle}</h2>
-              {selectedEntry && (
-                <span className="ovb-mono-muted" data-testid="ovb-selected-bundle-name">
-                  {selectedEntry.name}
-                </span>
-              )}
-            </div>
-            <div
-              role={hasLiveAnnouncer ? undefined : 'status'}
-              aria-live={hasLiveAnnouncer ? undefined : 'polite'}
-              aria-atomic={hasLiveAnnouncer ? undefined : 'true'}
-            >
-              {ovbVerifying ? (
-                <span className="ovb-pill ovb-pill--pending">{catalog.app.ovb.verifyingLabel}</span>
-              ) : ovbReport ? (
-                <span
-                  className={`ovb-pill ${overallVerdictPillClass}`}
-                  data-testid="ovb-overall-verdict"
-                  data-verdict-kind={ovbReport.verdictKind}
-                >
-                  {ovbReport.ok ? (
-                    <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
-                  ) : isUntrustedSigner ? (
-                    <AlertTriangle size={14} strokeWidth={2} aria-hidden="true" />
-                  ) : (
-                    <AlertCircle size={14} strokeWidth={2} aria-hidden="true" />
-                  )}
-                  <span>{formatVerdictAnnouncement(ovbReport)}</span>
-                </span>
-              ) : null}
+      {isUntrustedSigner && (
+        <div
+          className="ovb-warning-banner"
+          data-testid="ovb-untrusted-signer-warning"
+          role="status"
+        >
+          <div className="ovb-warning-banner__content">
+            <AlertTriangle
+              size={16}
+              strokeWidth={1.75}
+              className="ovb-warning-banner__icon"
+              aria-hidden="true"
+            />
+            <div className="ovb-warning-banner__body">
+              <strong>{catalog.app.ovb.verdicts.untrusted_signer.title}</strong>
+              <p>{catalog.app.ovb.verdicts.untrusted_signer.description}</p>
             </div>
           </div>
-
-          {isUntrustedSigner && (
-            <div
-              className="ovb-warning-banner"
-              data-testid="ovb-untrusted-signer-warning"
-              role="status"
-            >
-              <AlertTriangle size={16} strokeWidth={1.75} aria-hidden="true" />
-              <div className="ovb-warning-banner__body">
-                <strong>{catalog.app.ovb.verdicts.untrusted_signer.title}</strong>
-                <p>{catalog.app.ovb.verdicts.untrusted_signer.description}</p>
-              </div>
-            </div>
-          )}
-
-          <ol className="ovb-phases" data-testid="ovb-phases-list">
-            {(ovbReport?.phases ?? []).map((phase) => {
-              const failText =
-                phase.key === 'final_verdict'
-                  ? catalog.app.ovb.phaseRejected
-                  : catalog.app.ovb.phaseFailed;
-              return (
-                <li
-                  key={phase.key}
-                  className="ovb-phase"
-                  data-testid={`ovb-phase-${phase.number}`}
-                  data-ok={String(phase.ok)}
-                >
-                  <div className="ovb-phase__row">
-                    <span
-                      className={`ovb-phase__label ${
-                        phase.key === 'final_verdict' ? 'ovb-phase__label--strong' : ''
-                      }`}
-                    >
-                      {resolveOvbPhaseLabel(phase, receiptCount, catalog).node}
-                    </span>
-                    <div className="ovb-phase__status">
-                      <span className="ovb-mono-muted">
-                        {phase.passedChecks}/{phase.totalChecks}
-                      </span>
-                      <span
-                        className={`ovb-pill ovb-pill--compact ${
-                          phase.ok ? 'ovb-pill--verified' : 'ovb-pill--error'
-                        }`}
-                      >
-                        {phase.ok ? (
-                          <Check size={12} strokeWidth={2.25} aria-hidden="true" />
-                        ) : (
-                          <X size={12} strokeWidth={2.25} aria-hidden="true" />
-                        )}
-                        <span>{phase.ok ? catalog.app.ovb.phasePassed : failText}</span>
-                      </span>
-                    </div>
-                  </div>
-                  {!phase.ok && phase.error && (
-                    <p className="ovb-phase__error" role="status">
-                      {phase.error}
-                    </p>
-                  )}
-                </li>
-              );
-            })}
-          </ol>
-        </div>
-
-        {/* Right Column: Tamper Mode + Cryptographic Metadata */}
-        <div className="ovb-grid__side">
-          {/* Tamper Mode Card */}
-          <div className="ovb-card">
-            <div className="ovb-card__header">
-              <h2 className="ovb-card__title">{catalog.app.ovb.tamperTitle}</h2>
-              <Bug size={18} strokeWidth={1.75} className="ovb-icon-danger" aria-hidden="true" />
-            </div>
-            <p className="ovb-text-muted">
-              {catalog.app.ovb.tamperDescription(targetReceiptNumber)}
-            </p>
-
-            <div className="ovb-hash-preview">
-              <code
-                className={`ovb-mono-code ${isTampered ? 'ovb-mono-code--danger' : ''}`}
-                data-testid="tamper-hash-preview"
-              >
-                {catalog.app.ovb.tamperReceiptLabel(targetReceiptNumber)} ·{' '}
-                {shortenReceiptDigest(targetReceipt?.blake3Hex ?? null)}
-                {isTampered ? ` ${catalog.app.ovb.tamperByteAltered}` : ''}
-              </code>
-              <span
-                className={`ovb-status-dot ${
-                  isTampered ? 'ovb-status-dot--error' : 'ovb-status-dot--verified'
-                }`}
-                aria-hidden="true"
-              />
-            </div>
-
+          {onOpenTrustRoots && (
             <button
               type="button"
-              className="ovb-btn ovb-btn--danger"
-              data-testid="btn-tamper-ovb"
-              disabled={
-                wasm.kind !== 'ready' ||
-                ovbVerifying ||
-                !selectedEntry ||
-                selectedEntry.originalBytes === null
-              }
-              onClick={onSimulateTamper}
+              className="ovb-btn ovb-btn--secondary ovb-btn--compact ovb-warning-banner__action"
+              data-testid="ovb-untrusted-manage-trust-roots-btn"
+              onClick={onOpenTrustRoots}
             >
-              <AlertTriangle size={16} strokeWidth={1.75} aria-hidden="true" />
-              <span>{catalog.app.ovb.tamperButton}</span>
+              {catalog.trustRoots.summaryBar.manageButton}
             </button>
-
-            {isTampered && selectedEntry && (
-              <button
-                type="button"
-                className="ovb-btn ovb-btn--secondary ovb-btn--full"
-                data-testid="btn-restore-ovb"
-                disabled={
-                  wasm.kind !== 'ready' || ovbVerifying || selectedEntry.originalBytes === null
-                }
-                onClick={() => onReverifyEntry(selectedEntry.id)}
-              >
-                <RotateCcw size={15} strokeWidth={1.75} aria-hidden="true" />
-                <span>{catalog.app.ovb.restoreButton}</span>
-              </button>
-            )}
-          </div>
-
-          {/* Cryptographic Metadata Card */}
-          <div className="ovb-card">
-            <h2 className="ovb-card__eyebrow">{catalog.app.ovb.metadataTitle}</h2>
-            <dl className="ovb-meta-list">
-              <div className="ovb-meta-list__row">
-                <dt className="ovb-text-muted">{catalog.app.ovb.metadataBundleId}</dt>
-                <dd className="ovb-mono-code" data-testid="ovb-meta-bundle-id">
-                  {shortenDigest(ovbReport?.metadata.bundleId ?? null, 'blake3')}
-                </dd>
-              </div>
-              <div className="ovb-meta-list__row">
-                <dt className="ovb-text-muted">{catalog.app.ovb.metadataAlgorithm}</dt>
-                <dd className="ovb-mono-code" data-testid="ovb-meta-algorithm">
-                  {ovbReport?.metadata.algorithm ?? 'ML-DSA-65 / BLAKE3'}
-                </dd>
-              </div>
-              <div className="ovb-meta-list__row">
-                <dt className="ovb-text-muted">{catalog.app.ovb.metadataMmrRoot}</dt>
-                <dd className="ovb-mono-code" data-testid="ovb-meta-mmr-root">
-                  {shortenDigest(ovbReport?.metadata.mmrRoot ?? null, 'mmr')}
-                </dd>
-              </div>
-            </dl>
-          </div>
+          )}
         </div>
-      </section>
+      )}
+
+      {selectedEntry && (
+        <div className="ovb-card__title-stack">
+          <h2 className="ovb-card__title">{catalog.app.ovb.resultsTitle}</h2>
+          <span className="ovb-mono-muted" data-testid="ovb-selected-bundle-name">
+            {selectedEntry.name}
+          </span>
+        </div>
+      )}
+
+      {/* Full-Width 4-Tab Audit Console bound to the selected session entry */}
+      <OvbAuditConsole
+        bundleName={selectedEntry?.name ?? DEMO_OVB_FILENAME}
+        report={ovbReport}
+        verifying={ovbVerifying}
+        disabled={wasm.kind !== 'ready' || !selectedEntry || selectedEntry.originalBytes === null}
+        tamperedReceiptIndex={selectedEntry?.tamperedReceiptIndex ?? null}
+        catalog={catalog}
+        suppressVerdictLiveRegion={hasLiveAnnouncer}
+        onSimulateTamper={onSimulateTamper}
+        onRestoreOriginal={onRestoreSelected}
+      />
     </>
   );
 }

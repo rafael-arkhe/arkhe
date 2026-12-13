@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Auditoria de cadeia de suprimentos para workflows do GitHub Actions.
+"""Auditoria de cadeia de suprimentos para workflows e ações compostas do GitHub Actions.
 
-Verifica todos os arquivos `.github/workflows/*.yml` e `*.yaml` contra:
+Verifica todos os arquivos `.github/workflows/*.yml`, `.github/workflows/*.yaml`,
+`.github/actions/**/action.yml` e `.github/actions/**/action.yaml` contra:
 1. Referências externas `uses:` não fixadas em SHA de commit de 40 caracteres hexadecimais.
 2. Etapas shell com pipes remotos não verificados (`curl`/`wget` para `sh`/`bash`/`zsh`).
 3. Etapas shell com `git clone` não fixado (prefira `actions/checkout` com SHA fixado).
@@ -35,10 +36,15 @@ class Finding:
 
 
 def iter_workflow_files(repo_root: Path) -> list[Path]:
+    files: list[Path] = []
     workflows_dir = repo_root / ".github" / "workflows"
-    if not workflows_dir.is_dir():
-        return []
-    files = sorted(workflows_dir.glob("*.yml")) + sorted(workflows_dir.glob("*.yaml"))
+    if workflows_dir.is_dir():
+        files.extend(workflows_dir.glob("*.yml"))
+        files.extend(workflows_dir.glob("*.yaml"))
+    actions_dir = repo_root / ".github" / "actions"
+    if actions_dir.is_dir():
+        files.extend(actions_dir.rglob("action.yml"))
+        files.extend(actions_dir.rglob("action.yaml"))
     return sorted(set(files))
 
 

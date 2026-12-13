@@ -1,16 +1,26 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  type BatchOvbExportEntry,
+  buildBatchOvbReportFilename,
   buildExportFilename,
+  downloadBatchOvbReportCsv,
+  downloadBatchOvbReportJson,
   formatCliOvbJson,
+  formatOvbSarif,
   formatReceiptsCsv,
+  type SarifLog,
+  serializeBatchOvbReportToCliJson,
+  serializeBatchOvbReportToCsv,
   shortenReceiptDigest,
+  toCliBatchOvbReport,
   toCliOvbReport,
 } from './ovb-export';
 import { type OvbVerificationReport, parseOvbReport } from './verify-protocol';
 
 const SAMPLE_REPORT: OvbVerificationReport = {
   ok: false,
+  verdictKind: 'integrity_violation',
   passedPhases: 6,
   totalPhases: 10,
   passedChecks: 40,
@@ -131,5 +141,268 @@ describe('ovb-export utilities', () => {
     expect(
       shortenReceiptDigest('7f9a4c1e00000000000000000000000000000000000000000000000082d09a41'),
     ).toBe('b3:7f9a4c1e…82d09a41');
+  });
+
+  it('formats phase and check failures into valid SARIF v2.1.0 JSON', () => {
+    const sarifJson = formatOvbSarif(SAMPLE_REPORT, 'demo.ovb');
+    const sarif = JSON.parse(sarifJson) as SarifLog;
+
+    expect(sarif.$schema).toBe('https://json.schemastore.org/sarif-2.1.0.json');
+    expect(sarif.version).toBe('2.1.0');
+    expect(sarif.runs).toHaveLength(1);
+
+    const run = sarif.runs[0];
+    expect(run?.tool.driver.name).toBe('arkhe-ovb-verifier');
+    expect(run?.tool.driver.rules).toHaveLength(1);
+    expect(run?.tool.driver.rules[0]?.id).toBe('file.receipt_04');
+
+    expect(run?.results).toHaveLength(1);
+    const finding = run?.results[0];
+    expect(finding?.ruleId).toBe('file.receipt_04');
+    expect(finding?.level).toBe('error');
+    expect(finding?.message.text).toBe('receipts/04.cbor digest: expected 5b20c88a, got e409f11c');
+    expect(finding?.locations[0]?.physicalLocation.artifactLocation.uri).toBe('demo.ovb');
+    expect(finding?.properties.phaseKey).toBe('file_integrity');
+    expect(finding?.properties.checkId).toBe('file.receipt_04');
+
+    expect(run?.invocations[0]?.executionSuccessful).toBe(true);
+    expect(run?.invocations[0]?.properties.ok).toBe(false);
+    expect(run?.invocations[0]?.properties.passedPhases).toBe(6);
+  });
+
+  it('maps receipt-linked failures, phase-only failures, untrusted signer warnings, and passing reports in SARIF', () => {
+    const passingReport: OvbVerificationReport = {
+      ...SAMPLE_REPORT,
+      ok: true,
+      verdictKind: 'verified',
+      passedPhases: 10,
+      passedChecks: 44,
+      phases: SAMPLE_REPORT.phases.slice(0, 1),
+      error: null,
+    };
+    const passingSarif = JSON.parse(formatOvbSarif(passingReport, 'clean.ovb')) as SarifLog;
+    expect(passingSarif.runs[0]?.results).toEqual([]);
+    expect(passingSarif.runs[0]?.tool.driver.rules).toEqual([]);
+
+    const mixedReport: OvbVerificationReport = {
+      ...SAMPLE_REPORT,
+      verdictKind: 'untrusted_signer',
+      phases: [
+        {
+          number: 3,
+          key: 'mldsa65_signature',
+          label: '3. ML-DSA-65 signature',
+          ok: false,
+          passedChecks: 5,
+          totalChecks: 6,
+          checks: [
+            {
+              id: '3.6',
+              label: 'Signer key authorized in trust root',
+              ok: false,
+              detail: 'untrusted signer',
+            },
+          ],
+          error: 'untrusted signer',
+        },
+        {
+          number: 8,
+          key: 'afir_receipts',
+          label: '8. AFiR Receipts',
+          ok: false,
+          passedChecks: 1,
+          totalChecks: 2,
+          checks: [
+            {
+              id: 'afir.AFIR-02',
+              label: 'Receipt receipts/02.cbor signature',
+              ok: false,
+              detail: 'invalid digest',
+            },
+          ],
+          error: 'receipt failure',
+        },
+        {
+          number: 10,
+          key: 'final_verdict',
+          label: '10. Final verdict',
+          ok: false,
+          passedChecks: 0,
+          totalChecks: 1,
+          checks: [],
+          error: 'Bundle rejected',
+        },
+      ],
+    };
+
+    const mixedSarif = JSON.parse(formatOvbSarif(mixedReport, 'audit.ovb')) as SarifLog;
+    const results = mixedSarif.runs[0]?.results ?? [];
+    expect(results).toHaveLength(3);
+    expect(results[0]?.ruleId).toBe('3.6');
+    expect(results[0]?.level).toBe('warning');
+    expect(results[1]?.ruleId).toBe('afir.AFIR-02');
+    expect(results[1]?.locations[0]?.physicalLocation.artifactLocation.uri).toBe(
+      'receipts/02.cbor',
+    );
+    expect(results[2]?.ruleId).toBe('phase.final_verdict');
+    expect(results[2]?.message.text).toBe('Bundle rejected');
+  });
+
+  describe('batch OVB report export (BatchReportJson & CSV)', () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    });
+
+    function makePassingReport(): OvbVerificationReport {
+      return {
+        ...SAMPLE_REPORT,
+        ok: true,
+        verdictKind: 'verified',
+        passedPhases: 10,
+        totalPhases: 10,
+        passedChecks: 44,
+        totalChecks: 44,
+        metadata: {
+          ...SAMPLE_REPORT.metadata,
+          receiptCount: 12,
+        },
+        error: null,
+      };
+    }
+
+    it('serializes BatchReportJson with exact arkhe-cli top-level keys and optional report/error fields', () => {
+      const entries: BatchOvbExportEntry[] = [
+        {
+          name: 'release-core.ovb',
+          sizeBytes: 49152,
+          status: 'verified',
+          report: makePassingReport(),
+          error: null,
+        },
+        {
+          name: 'release-billing.ovb',
+          sizeBytes: 53248,
+          status: 'failed',
+          report: SAMPLE_REPORT,
+          error: 'receipts/04.cbor: BLAKE3 mismatch',
+        },
+        {
+          name: 'oversized.ovb',
+          sizeBytes: 40 * 1024 * 1024,
+          status: 'error',
+          report: null,
+          error: 'File exceeds 32 MB limit',
+        },
+      ];
+
+      const json = serializeBatchOvbReportToCliJson(entries);
+      const parsed = JSON.parse(json) as Record<string, unknown>;
+
+      // Exact top-level key order matching Rust BatchReportJson
+      expect(Object.keys(parsed)).toEqual(['ok', 'total', 'passed', 'failed', 'results']);
+      expect(parsed.ok).toBe(false);
+      expect(parsed.total).toBe(3);
+      expect(parsed.passed).toBe(1);
+      expect(parsed.failed).toBe(2);
+
+      const results = parsed.results as Array<Record<string, unknown>>;
+      expect(results).toHaveLength(3);
+      expect(Object.keys(results[0] ?? {})).toEqual(['path', 'ok', 'report']);
+      expect(results[0]?.path).toBe('release-core.ovb');
+      expect(results[0]?.ok).toBe(true);
+
+      // Failed verification has report, omits io_error
+      expect(Object.keys(results[1] ?? {})).toEqual(['path', 'ok', 'report']);
+      expect(results[1]?.ok).toBe(false);
+
+      // Pre-verification invalid/oversized file has error, omits report
+      expect(Object.keys(results[2] ?? {})).toEqual(['path', 'ok', 'error']);
+      expect(results[2]?.ok).toBe(false);
+      expect(results[2]?.error).toBe('File exceeds 32 MB limit');
+
+      expect(toCliBatchOvbReport(entries)).toEqual(parsed);
+    });
+
+    it('sets top-level ok=true only when total > 0 and failed === 0', () => {
+      expect(toCliBatchOvbReport([]).ok).toBe(false);
+      const allPass = toCliBatchOvbReport([
+        {
+          name: 'a.ovb',
+          sizeBytes: 1024,
+          status: 'verified',
+          report: makePassingReport(),
+          error: null,
+        },
+      ]);
+      expect(allPass.ok).toBe(true);
+      expect(allPass.total).toBe(1);
+      expect(allPass.passed).toBe(1);
+      expect(allPass.failed).toBe(0);
+    });
+
+    it('serializes flat RFC 4180 CSV summary with proper escaping', () => {
+      const entries: BatchOvbExportEntry[] = [
+        {
+          name: 'release,core "v2".ovb',
+          sizeBytes: 4096,
+          status: 'verified',
+          report: makePassingReport(),
+          error: null,
+        },
+        {
+          name: 'bad.ovb',
+          sizeBytes: 0,
+          status: 'error',
+          report: null,
+          error: 'Empty file, rejected',
+        },
+      ];
+
+      const csv = serializeBatchOvbReportToCsv(entries);
+      const lines = csv.split('\r\n');
+      expect(lines).toHaveLength(3);
+      expect(lines[0]).toBe(
+        'filename,size_bytes,receipts,status,verdict,passed_phases,total_phases,passed_checks,total_checks,bundle_id,mmr_root,error',
+      );
+      expect(lines[1]).toContain('"release,core ""v2"".ovb"');
+      expect(lines[1]).toContain(',4096,12,verified,verified,10,10,44,44,');
+      expect(lines[2]).toContain('bad.ovb,0,,error,error,,,,,,,"Empty file, rejected"');
+    });
+
+    it('downloads batch JSON and CSV locally via Blob without network calls', () => {
+      const createObjectURL = vi.fn(() => 'blob:mock-batch');
+      const revokeObjectURL = vi.fn();
+      vi.stubGlobal('URL', {
+        ...URL,
+        createObjectURL,
+        revokeObjectURL,
+      });
+      const clickSpy = vi
+        .spyOn(HTMLAnchorElement.prototype, 'click')
+        .mockImplementation(() => undefined);
+
+      const entries: BatchOvbExportEntry[] = [
+        {
+          name: 'bundle-1.ovb',
+          sizeBytes: 2048,
+          status: 'verified',
+          report: makePassingReport(),
+          error: null,
+        },
+      ];
+
+      const jsonRes = downloadBatchOvbReportJson(entries);
+      expect(jsonRes.filename).toBe(buildBatchOvbReportFilename('json'));
+      expect(JSON.parse(jsonRes.json).total).toBe(1);
+
+      const csvRes = downloadBatchOvbReportCsv(entries);
+      expect(csvRes.filename).toBe(buildBatchOvbReportFilename('csv'));
+      expect(csvRes.csv).toContain('bundle-1.ovb');
+
+      expect(createObjectURL).toHaveBeenCalledTimes(2);
+      expect(clickSpy).toHaveBeenCalledTimes(2);
+      expect(revokeObjectURL).toHaveBeenCalledTimes(2);
+    });
   });
 });

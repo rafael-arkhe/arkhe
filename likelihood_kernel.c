@@ -271,6 +271,7 @@ LikelihoodResult Likelihood_Analyze(const LikelihoodEvent *ev, uint32_t n,
 
 #ifdef LIKELIHOOD_UNIT_TEST
 
+#undef NDEBUG
 #include <assert.h>
 
 /* Dataset sintético determinístico: 40 eventos EXATAMENTE na banda ER

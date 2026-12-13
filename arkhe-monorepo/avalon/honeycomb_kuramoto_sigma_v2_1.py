@@ -19,10 +19,10 @@ STATUS: Ready for execution.
 
 from __future__ import annotations
 
-import numpy as np
-import networkx as nx
-from typing import Tuple, Optional
 from dataclasses import dataclass
+
+import networkx as nx
+import numpy as np
 
 
 @dataclass
@@ -31,7 +31,7 @@ class KuramotoResult:
     Q: float
     Sigma: float
     theta_final: np.ndarray
-    trajectory: Optional[np.ndarray] = None
+    trajectory: np.ndarray | None = None
 
 
 class HoneycombKuramotoSigma:
@@ -60,7 +60,7 @@ class HoneycombKuramotoSigma:
         J: float = 1.0,
         temperature: float = 1.0,  # INV-OPT-02: renamed from T
         omega_std: float = 0.1,
-        seed: Optional[int] = None,
+        seed: int | None = None,
     ):
         self.graph = graph
         self.N = graph.number_of_nodes()
@@ -150,7 +150,7 @@ class HoneycombKuramotoSigma:
         t_max: float = 10.0,
         dt: float = 0.05,
         seed: int = 42,
-    ) -> Tuple[np.ndarray, np.ndarray]:
+    ) -> tuple[np.ndarray, np.ndarray]:
         """Run ensemble of trajectories."""
         self.rng = np.random.default_rng(seed)
         Q_vals = []

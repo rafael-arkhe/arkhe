@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 BLOCO 470 v30.1 — QEC TOTALMENTE EM JAX (SEM PyMatching)
 ================================================================================
@@ -10,17 +9,16 @@ BLOCO 470 v30.1 — QEC TOTALMENTE EM JAX (SEM PyMatching)
 ================================================================================
 """
 
-import numpy as np
 import jax
 import jax.numpy as jnp
 import matplotlib
-matplotlib.use('Agg')
-import matplotlib.pyplot as plt
+import numpy as np
+
+matplotlib.use("Agg")
 import json
 import warnings
 from collections import deque
-from typing import Dict, List, Tuple
-import time
+
 
 warnings.filterwarnings("ignore")
 
@@ -61,29 +59,40 @@ def qec_fidelity(p_error: jnp.ndarray) -> jnp.ndarray:
     """
     return 0.965 + 0.035 * jnp.tanh(30.0 * (0.13 - p_error))
 
+
 # =============================================================================
 # 2. NÚCLEO MATEMÁTICO ACELERADO (JAX JIT)
 # =============================================================================
+
 
 @jax.jit
 def jax_plutonian_phase(t_unix: jnp.ndarray) -> jnp.ndarray:
     return (OMEGA_PLUTO * (t_unix - J2000_UNIX)) % (2.0 * jnp.pi)
 
+
 @jax.jit
-def jax_handover_fidelity(coherence: jnp.ndarray, gamma_B: jnp.ndarray,
-                          phase_2026: jnp.ndarray, phase_2178: jnp.ndarray) -> jnp.ndarray:
+def jax_handover_fidelity(
+    coherence: jnp.ndarray, gamma_B: jnp.ndarray, phase_2026: jnp.ndarray, phase_2178: jnp.ndarray
+) -> jnp.ndarray:
     c = jnp.clip(coherence, 0.0, 1.0)
     theta = 2.0 * jnp.arccos(jnp.sqrt(c))
     phi_2026 = gamma_B + phase_2026
     phi_2178 = gamma_B + phase_2178
-    ket_2026 = jnp.array([jnp.cos(theta/2.0), jnp.exp(1j*phi_2026)*jnp.sin(theta/2.0)])
-    ket_2178 = jnp.array([jnp.cos(theta/2.0), jnp.exp(1j*phi_2178)*jnp.sin(theta/2.0)])
-    return jnp.abs(jnp.vdot(ket_2026, ket_2178))**2
+    ket_2026 = jnp.array([jnp.cos(theta / 2.0), jnp.exp(1j * phi_2026) * jnp.sin(theta / 2.0)])
+    ket_2178 = jnp.array([jnp.cos(theta / 2.0), jnp.exp(1j * phi_2178) * jnp.sin(theta / 2.0)])
+    return jnp.abs(jnp.vdot(ket_2026, ket_2178)) ** 2
+
 
 @jax.jit
-def jax_pid_update(measured_mean: jnp.ndarray, target: jnp.ndarray,
-                   integral: jnp.ndarray, prev_error: jnp.ndarray,
-                   kp: jnp.ndarray, ki: jnp.ndarray, kd: jnp.ndarray) -> Tuple:
+def jax_pid_update(
+    measured_mean: jnp.ndarray,
+    target: jnp.ndarray,
+    integral: jnp.ndarray,
+    prev_error: jnp.ndarray,
+    kp: jnp.ndarray,
+    ki: jnp.ndarray,
+    kd: jnp.ndarray,
+) -> tuple:
     error = target - measured_mean
     new_integral = integral + error
     derivative = error - prev_error

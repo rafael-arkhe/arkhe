@@ -6,7 +6,7 @@ import {
   useLiveAnnouncer,
   useLocale,
 } from '@arkhe/ui';
-import { ArrowLeftRight } from 'lucide-react';
+import { ArrowLeftRight, KeyRound } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
@@ -92,6 +92,19 @@ function AppShell() {
         actions={
           <>
             <LocaleSelector />
+            <button
+              ref={topbarTriggerRef}
+              type="button"
+              className="ovb-pill ovb-pill--brand ovb-topbar-trigger"
+              data-testid="trust-root-topbar-trigger"
+              aria-label={catalog.trustRoots.topbar.pillAriaLabel(activeProfile.name)}
+              aria-haspopup="dialog"
+              aria-expanded={drawerOpen}
+              onClick={() => setDrawerOpen(true)}
+            >
+              <KeyRound size={14} strokeWidth={1.75} aria-hidden="true" />
+              <span>{catalog.trustRoots.topbar.pillLabel(activeProfile.name)}</span>
+            </button>
             <ThemeToggle />
           </>
         }
@@ -161,7 +174,12 @@ function AppShell() {
         )}
 
         {mode === 'ovb' ? (
-          <OvbVerifierPanel wasm={wasm} onAnnounceResult={announce} />
+          <OvbVerifierPanel
+            wasm={wasm}
+            trustRootJson={activeProfile.trustRootJson}
+            onOpenTrustRoots={() => setDrawerOpen(true)}
+            onAnnounceResult={announce}
+          />
         ) : (
           <LegacyAttestationPanel
             wasm={wasm}
