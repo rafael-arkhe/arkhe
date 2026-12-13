@@ -3506,8 +3506,10 @@ mod tests {
         assert_no_portuguese_strings(&tampered_report);
 
         // 6. Policy violation: emits OVB_POLICY_VIOLATION.
-        let mut bad_policy = OvbPolicySpec::default();
-        bad_policy.max_receipts = 0;
+        let bad_policy = OvbPolicySpec {
+            max_receipts: 0,
+            ..Default::default()
+        };
         let (pk, sk) = deterministic_mldsa65_keypair(55);
         let tr_55 = TrustRoot::parse(&format!("[\"{}\"]", encode_hex(&pk))).expect("parse tr");
         let policy_spec = OvbBundleSpec {

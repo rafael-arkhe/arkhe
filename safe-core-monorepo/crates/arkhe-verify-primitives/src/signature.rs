@@ -480,7 +480,7 @@ mod tests {
                 checkpoint_payload,
                 &sig,
                 &pk_bytes,
-                Fips204Context::LegacyEmpty
+                Fips204Context::HybridPqcV1
             ),
             Err(SignatureError::InvalidSignature)
         );
