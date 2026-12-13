@@ -512,13 +512,6 @@ impl PersistentHashVec {
         }
     }
 
-    /// Appends all hashes from `hashes` in order using copy-on-write path copying.
-    pub fn extend_from_slice(&mut self, hashes: &[[u8; 32]]) {
-        for &hash in hashes {
-            self.push(hash);
-        }
-    }
-
     /// Truncates the vector to `new_len` elements in `O(log_32 N)` time without mutating
     /// chunks shared with other `Arc` snapshots.
     ///
@@ -766,7 +759,7 @@ impl Mmr {
     /// persistent snapshot captured in `checkpoint`.
     pub fn rollback(&mut self, checkpoint: MmrCheckpoint) {
         debug_assert!(
-            checkpoint.nodes_len <= self.nodes.len(),
+            checkpoint.nodes.len() <= self.nodes.len(),
             "cannot rollback MMR to a checkpoint ahead of current nodes_len"
         );
         debug_assert!(

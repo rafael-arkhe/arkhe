@@ -1,0 +1,498 @@
+/* =====================================================================
+   @arkhe/ui — Tokens compartilhados (agnósticos de framework)
+   =====================================================================
+   Camada 1 (primitivos)  — `--palette-*`  valores brutos, sem significado
+                            de uso.
+   Camada 2 (semânticos)  — `--surface`, `--panel`, `--brand`, `--text-*`,
+                            `--status-*`, e aliases `--arkhe-*` para
+                            superfícies web, Next.js, Vite e Angular 21.
+
+   Dark-first: `:root` entrega o tema escuro canônico.
+   Tema claro opt-in via `[data-theme="light"]` ou preferência do sistema
+   quando `data-theme` não está definido.
+   Presets de superfície: `[data-surface="core"|"enterprise"|"govtech"]`.
+   Zero chamadas a CDNs externos de fontes (CSP offline estrito).
+   ===================================================================== */
+
+/* ---------------------------------------------------------------------
+   CAMADA 1 — PRIMITIVOS (valores brutos)
+   --------------------------------------------------------------------- */
+:root {
+  /* Superfícies Arkhe */
+  --palette-arkhe-canvas: #09090b;
+  --palette-arkhe-panel: #18181b;
+  --palette-arkhe-control: #27272a;
+
+  /* Contornos Arkhe */
+  --palette-arkhe-border-default: rgba(255, 255, 255, 0.06);
+  --palette-arkhe-border-strong: rgba(255, 255, 255, 0.12);
+  --palette-arkhe-border-light-default: rgba(9, 9, 11, 0.08);
+  --palette-arkhe-border-light-strong: rgba(9, 9, 11, 0.16);
+
+  /* Acentos — matiz saturada para superfícies escuras */
+  --palette-cyan-400: #22d3ee;
+  --palette-cyan-300: #67e8f9;
+  --palette-teal-400: #2dd4bf;
+  --palette-violet-400: #a78bfa;
+  --palette-amber-400: #fbbf24;
+  --palette-rose-400: #fb7185;
+  --palette-rose-300: #fda4af;
+
+  /* Acentos — matiz profunda para superfícies claras */
+  --palette-cyan-700: #0e7490;
+  --palette-cyan-800: #155e75;
+  --palette-teal-700: #0f766e;
+  --palette-violet-700: #6d28d9;
+  --palette-amber-800: #9a4a08;
+  --palette-rose-700: #be123c;
+  --palette-rose-800: #9f1239;
+
+  /* Acentos de superfícies (Core, Enterprise, GovTech) */
+  --palette-cobalt-600: #004ac6;
+  --palette-cobalt-700: #003ea8;
+  --palette-cobalt-500: #2563eb;
+  --palette-cobalt-200: #b4c5ff;
+  --palette-cobalt-100: #dbe1ff;
+  --palette-cobalt-50: #eff4ff;
+  --palette-cobalt-950: #00174b;
+  --palette-emerald-700: #006242;
+  --palette-emerald-800: #005236;
+  --palette-emerald-600: #007d55;
+  --palette-emerald-300: #4edea3;
+  --palette-emerald-200: #a7f3d0;
+  --palette-emerald-50: #ecfdf5;
+  --palette-forest-700: #166534;
+  --palette-forest-800: #14532d;
+  --palette-forest-300: #86efac;
+  --palette-forest-200: #bbf7d0;
+  --palette-forest-50: #f0fdf4;
+
+  /* Neutros */
+  --palette-neutral-0: #ffffff;
+  --palette-neutral-50: #fafafa;
+  --palette-neutral-100: #f4f4f5;
+  --palette-neutral-200: #e4e4e7;
+  --palette-neutral-300: #d4d4d8;
+  --palette-neutral-400: #a1a1aa;
+  --palette-neutral-450: #94949e;
+  --palette-neutral-500: #71717a;
+  --palette-neutral-600: #52525b;
+  --palette-neutral-700: #3f3f46;
+  --palette-neutral-800: #27272a;
+  --palette-neutral-850: #232327;
+  --palette-neutral-900: #18181b;
+  --palette-neutral-950: #09090b;
+
+  /* Tintas de estado (opacas, verificáveis por contraste) */
+  --palette-tint-teal-dark: #0d2b28;
+  --palette-tint-amber-dark: #2a2110;
+  --palette-tint-neutral-dark: #232327;
+  --palette-tint-rose-dark: #2c1419;
+  --palette-tint-teal-light: #e6f7f4;
+  --palette-tint-amber-light: #fdf3d7;
+  --palette-tint-neutral-light: #f0f0f2;
+  --palette-tint-rose-light: #fde8ea;
+
+  /* Primitivos da barra lateral compartilhada */
+  --palette-sidebar-bg: #131b2e;
+  --palette-sidebar-surface: #232c42;
+  --palette-sidebar-surface-hover: #2f3954;
+  --palette-sidebar-border: #3f465c;
+  --palette-sidebar-muted: #bec6e0;
+
+  /* Primitivos da ponte semântica --arkhe-* (modo claro e superfícies) */
+  --palette-arkhe-light-bg: #f7f9fc;
+  --palette-arkhe-light-surface-low: #f2f4f7;
+  --palette-arkhe-light-surface-container: #eceef1;
+  --palette-arkhe-light-surface-high: #e6e8eb;
+  --palette-arkhe-light-surface-highest: #e0e3e6;
+  --palette-arkhe-light-secondary: #565e74;
+  --palette-arkhe-light-secondary-container: #dae2fd;
+  --palette-arkhe-light-on-secondary-container: #3f465c;
+  --palette-arkhe-light-tertiary-fixed: #6ffbbe;
+  --palette-arkhe-light-error: #ba1a1a;
+  --palette-arkhe-light-error-container: #ffdad6;
+  --palette-arkhe-light-on-error-container: #93000a;
+  --palette-arkhe-light-warning: #92400e;
+  --palette-arkhe-light-warning-soft: #fffbeb;
+  --palette-arkhe-light-warning-border: #fde68a;
+  --palette-arkhe-light-on-surface: #191c1e;
+  --palette-arkhe-light-on-surface-variant: #434655;
+  --palette-arkhe-light-text-muted: #5c647a;
+  --palette-arkhe-light-outline: #737686;
+  --palette-arkhe-light-outline-variant: #c3c6d7;
+  --palette-arkhe-light-border: #dce2ec;
+  --palette-arkhe-light-input-border: #64748b;
+  --palette-arkhe-light-focus-ring: #7c3aed;
+  --palette-arkhe-light-pass: #047857;
+  --palette-arkhe-light-fail: #b91c1c;
+  --palette-arkhe-light-fail-bg: #fef2f2;
+  --palette-arkhe-light-fail-border: #fecaca;
+  --palette-cobalt-900: #002b7a;
+  --palette-cobalt-300: #93c5fd;
+  --palette-emerald-950: #003824;
+  --palette-emerald-650: #00704b;
+
+  /* Sombras (primitivos) */
+  --palette-shadow-dark-sm: 0 1px 2px rgb(0 0 0 / 0.25);
+  --palette-shadow-dark-md: 0 8px 24px rgb(0 0 0 / 0.35);
+  --palette-shadow-dark-card: 0 4px 18px rgb(0 0 0 / 0.25);
+  --palette-shadow-light-sm: 0 1px 2px rgb(25 28 30 / 0.04);
+  --palette-shadow-light-md: 0 8px 24px rgb(25 28 30 / 0.08);
+  --palette-shadow-light-card: 0 4px 18px rgb(25 28 30 / 0.04);
+
+  /* Tipografia local (Inter Variable empacotada + pilha do sistema) */
+  --font-sans:
+    "Inter Variable", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+  --font-display:
+    "Inter Variable", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Menlo, Consolas, monospace;
+
+  /* Aliases tipográficos --arkhe-* */
+  --arkhe-font-sans: var(--font-sans);
+  --arkhe-font-display: var(--font-display);
+  --arkhe-font-mono: var(--font-mono);
+
+  /* Espaçamento e raios */
+  --arkhe-space-xs: 0.25rem;
+  --arkhe-space-sm: 0.5rem;
+  --arkhe-space-md: 1rem;
+  --arkhe-space-lg: 1.5rem;
+  --arkhe-space-xl: 2rem;
+
+  --radius-control: 0.375rem;
+  --radius-panel: 0.75rem;
+  --arkhe-radius-sm: 6px;
+  --arkhe-radius-md: 8px;
+  --arkhe-radius-lg: 12px;
+  --arkhe-radius-full: 9999px;
+
+  /* Geometria compartilhada de barra lateral e topo */
+  --arkhe-sidebar-bg: var(--palette-sidebar-bg);
+  --arkhe-sidebar-surface: var(--palette-sidebar-surface);
+  --arkhe-sidebar-surface-hover: var(--palette-sidebar-surface-hover);
+  --arkhe-sidebar-border: var(--palette-sidebar-border);
+  --arkhe-sidebar-text: var(--palette-neutral-0);
+  --arkhe-sidebar-muted: var(--palette-sidebar-muted);
+  --arkhe-sidebar-width: 240px;
+  --arkhe-topbar-height: 68px;
+}
+
+/* ---------------------------------------------------------------------
+   CAMADA 2 — SEMÂNTICOS (tema escuro = padrão, dark-first)
+   --------------------------------------------------------------------- */
+:root {
+  /* Superfícies */
+  --surface: var(--palette-arkhe-canvas);
+  --panel: var(--palette-arkhe-panel);
+  --control: var(--palette-arkhe-control);
+  --control-strong: var(--palette-neutral-700);
+
+  /* Contornos */
+  --border-default: var(--palette-arkhe-border-default);
+  --border-strong: var(--palette-arkhe-border-strong);
+  --border-control: var(--palette-neutral-500);
+  --border-control-strong: var(--palette-neutral-450);
+
+  /* Texto */
+  --text-primary: var(--palette-neutral-50);
+  --text-secondary: var(--palette-neutral-400);
+  --text-muted: var(--palette-neutral-450);
+
+  /* Acentos semânticos */
+  --brand: var(--palette-cyan-400);
+  --brand-strong: var(--palette-cyan-300);
+  --on-brand: var(--palette-neutral-950);
+  --skill: var(--palette-teal-400);
+  --subagent: var(--palette-violet-400);
+  --warning: var(--palette-amber-400);
+  --danger: var(--palette-rose-400);
+  --danger-strong: var(--palette-rose-300);
+  --on-danger: var(--palette-neutral-950);
+  --focus-ring: var(--brand);
+
+  /* Estados (Badge) */
+  --status-verified-bg: var(--palette-tint-teal-dark);
+  --status-verified-fg: var(--palette-teal-400);
+  --status-verified-border: var(--palette-tint-teal-dark);
+  --status-partial-bg: var(--palette-tint-amber-dark);
+  --status-partial-fg: var(--palette-amber-400);
+  --status-partial-border: var(--palette-tint-amber-dark);
+  --status-pending-bg: var(--palette-tint-neutral-dark);
+  --status-pending-fg: var(--palette-neutral-300);
+  --status-pending-border: var(--palette-tint-neutral-dark);
+  --status-error-bg: var(--palette-tint-rose-dark);
+  --status-error-fg: var(--palette-rose-400);
+  --status-error-border: var(--palette-tint-rose-dark);
+
+  /* Ponte semântica --arkhe-* (acompanha o tema ativo) */
+  --arkhe-bg: var(--surface);
+  --arkhe-surface: var(--surface);
+  --arkhe-surface-lowest: var(--panel);
+  --arkhe-surface-low: var(--panel);
+  --arkhe-surface-container: var(--control);
+  --arkhe-surface-high: var(--control-strong);
+  --arkhe-surface-highest: var(--control-strong);
+  --arkhe-primary: var(--brand);
+  --arkhe-primary-container: var(--brand-strong);
+  --arkhe-primary-hover: var(--brand-strong);
+  --arkhe-primary-fixed: var(--palette-tint-teal-dark);
+  --arkhe-primary-fixed-dim: var(--palette-cyan-700);
+  --arkhe-on-primary: var(--on-brand);
+  --arkhe-on-primary-fixed: var(--text-primary);
+  --arkhe-secondary: var(--text-secondary);
+  --arkhe-secondary-container: var(--control);
+  --arkhe-on-secondary-container: var(--text-primary);
+  --arkhe-tertiary: var(--skill);
+  --arkhe-tertiary-container: var(--palette-teal-700);
+  --arkhe-tertiary-fixed: var(--palette-teal-400);
+  --arkhe-tertiary-fixed-dim: var(--palette-teal-400);
+  --arkhe-tertiary-soft: var(--status-verified-bg);
+  --arkhe-error: var(--danger);
+  --arkhe-error-container: var(--status-error-bg);
+  --arkhe-on-error-container: var(--status-error-fg);
+  --arkhe-warning: var(--warning);
+  --arkhe-warning-soft: var(--status-partial-bg);
+  --arkhe-warning-border: var(--status-partial-border);
+  --arkhe-on-surface: var(--text-primary);
+  --arkhe-on-surface-variant: var(--text-secondary);
+  --arkhe-text-primary: var(--text-primary);
+  --arkhe-text-secondary: var(--text-secondary);
+  --arkhe-text-muted: var(--text-muted);
+  --arkhe-outline: var(--border-control);
+  --arkhe-outline-variant: var(--border-strong);
+  --arkhe-border: var(--border-strong);
+  --arkhe-border-strong: var(--border-control);
+  --arkhe-input-border: var(--border-control);
+  --arkhe-focus-ring: var(--focus-ring);
+  --arkhe-focus-halo: var(--surface);
+  --arkhe-pass: var(--status-verified-fg);
+  --arkhe-pass-bg: var(--status-verified-bg);
+  --arkhe-pass-border: var(--status-verified-border);
+  --arkhe-fail: var(--status-error-fg);
+  --arkhe-fail-bg: var(--status-error-bg);
+  --arkhe-fail-border: var(--status-error-border);
+  --arkhe-inconclusive: var(--status-partial-fg);
+  --arkhe-inconclusive-bg: var(--status-partial-bg);
+  --arkhe-inconclusive-border: var(--status-partial-border);
+  --arkhe-shadow-sm: var(--palette-shadow-dark-sm);
+  --arkhe-shadow-md: var(--palette-shadow-dark-md);
+  --arkhe-shadow-card: var(--palette-shadow-dark-card);
+
+  /* Destaque por superfície (padrão Core) */
+  --surface-accent: var(--arkhe-primary);
+  --surface-accent-hover: var(--arkhe-primary-hover);
+  --surface-accent-soft: var(--arkhe-primary-fixed);
+  --surface-accent-border: var(--arkhe-primary-fixed-dim);
+  --surface-accent-ink: var(--arkhe-on-primary-fixed);
+  --surface-on-accent: var(--arkhe-on-primary);
+  --surface-sidebar-indicator: var(--palette-cyan-400);
+  --surface-sidebar-badge: var(--palette-cobalt-500);
+  --surface-sidebar-badge-ink: var(--palette-neutral-0);
+
+  /* Aliases compatíveis com Core e verificador E02 */
+  --color-primary: var(--surface-accent);
+  --color-accent: var(--surface-accent);
+  --color-background: var(--arkhe-bg);
+  --color-surface: var(--arkhe-surface-lowest);
+  --color-text-primary: var(--arkhe-on-surface);
+  --color-text-secondary: var(--arkhe-on-surface-variant);
+  --color-border: var(--arkhe-border);
+  --color-border-strong: var(--arkhe-border-strong);
+  --color-pass: var(--arkhe-pass);
+  --color-fail: var(--arkhe-fail);
+  --color-inconclusive: var(--arkhe-inconclusive);
+  --shadow: var(--arkhe-shadow-card);
+}
+
+/* ---------------------------------------------------------------------
+   CAMADA 2 — SEMÂNTICOS (tema claro: reatribui SÓ esta camada)
+   --------------------------------------------------------------------- */
+[data-theme="light"] {
+  --surface: var(--palette-neutral-50);
+  --panel: var(--palette-neutral-0);
+  --control: var(--palette-neutral-100);
+  --control-strong: var(--palette-neutral-200);
+
+  --border-default: var(--palette-arkhe-border-light-default);
+  --border-strong: var(--palette-arkhe-border-light-strong);
+  --border-control: var(--palette-neutral-500);
+  --border-control-strong: var(--palette-neutral-600);
+
+  --text-primary: var(--palette-neutral-950);
+  --text-secondary: var(--palette-neutral-700);
+  --text-muted: var(--palette-neutral-600);
+
+  --brand: var(--palette-cyan-700);
+  --brand-strong: var(--palette-cyan-800);
+  --on-brand: var(--palette-neutral-0);
+  --skill: var(--palette-teal-700);
+  --subagent: var(--palette-violet-700);
+  --warning: var(--palette-amber-800);
+  --danger: var(--palette-rose-700);
+  --danger-strong: var(--palette-rose-800);
+  --on-danger: var(--palette-neutral-0);
+  --focus-ring: var(--brand);
+
+  --status-verified-bg: var(--palette-tint-teal-light);
+  --status-verified-fg: var(--palette-teal-700);
+  --status-verified-border: var(--palette-tint-teal-light);
+  --status-partial-bg: var(--palette-tint-amber-light);
+  --status-partial-fg: var(--palette-amber-800);
+  --status-partial-border: var(--palette-tint-amber-light);
+  --status-pending-bg: var(--palette-tint-neutral-light);
+  --status-pending-fg: var(--palette-neutral-700);
+  --status-pending-border: var(--palette-tint-neutral-light);
+  --status-error-bg: var(--palette-tint-rose-light);
+  --status-error-fg: var(--palette-rose-700);
+  --status-error-border: var(--palette-tint-rose-light);
+
+  /* Ponte semântica --arkhe-* em modo claro */
+  --arkhe-bg: var(--palette-arkhe-light-bg);
+  --arkhe-surface: var(--palette-arkhe-light-bg);
+  --arkhe-surface-lowest: var(--palette-neutral-0);
+  --arkhe-surface-low: var(--palette-arkhe-light-surface-low);
+  --arkhe-surface-container: var(--palette-arkhe-light-surface-container);
+  --arkhe-surface-high: var(--palette-arkhe-light-surface-high);
+  --arkhe-surface-highest: var(--palette-arkhe-light-surface-highest);
+  --arkhe-primary: var(--palette-cobalt-600);
+  --arkhe-primary-container: var(--palette-cobalt-500);
+  --arkhe-primary-hover: var(--palette-cobalt-700);
+  --arkhe-primary-fixed: var(--palette-cobalt-100);
+  --arkhe-primary-fixed-dim: var(--palette-cobalt-200);
+  --arkhe-on-primary: var(--palette-neutral-0);
+  --arkhe-on-primary-fixed: var(--palette-cobalt-950);
+  --arkhe-secondary: var(--palette-arkhe-light-secondary);
+  --arkhe-secondary-container: var(--palette-arkhe-light-secondary-container);
+  --arkhe-on-secondary-container: var(--palette-arkhe-light-on-secondary-container);
+  --arkhe-tertiary: var(--palette-emerald-700);
+  --arkhe-tertiary-container: var(--palette-emerald-600);
+  --arkhe-tertiary-fixed: var(--palette-arkhe-light-tertiary-fixed);
+  --arkhe-tertiary-fixed-dim: var(--palette-emerald-300);
+  --arkhe-tertiary-soft: var(--palette-emerald-50);
+  --arkhe-error: var(--palette-arkhe-light-error);
+  --arkhe-error-container: var(--palette-arkhe-light-error-container);
+  --arkhe-on-error-container: var(--palette-arkhe-light-on-error-container);
+  --arkhe-warning: var(--palette-arkhe-light-warning);
+  --arkhe-warning-soft: var(--palette-arkhe-light-warning-soft);
+  --arkhe-warning-border: var(--palette-arkhe-light-warning-border);
+  --arkhe-on-surface: var(--palette-arkhe-light-on-surface);
+  --arkhe-on-surface-variant: var(--palette-arkhe-light-on-surface-variant);
+  --arkhe-text-primary: var(--palette-arkhe-light-on-surface);
+  --arkhe-text-secondary: var(--palette-arkhe-light-on-surface-variant);
+  --arkhe-text-muted: var(--palette-arkhe-light-text-muted);
+  --arkhe-outline: var(--palette-arkhe-light-outline);
+  --arkhe-outline-variant: var(--palette-arkhe-light-outline-variant);
+  --arkhe-border: var(--palette-arkhe-light-border);
+  --arkhe-border-strong: var(--palette-arkhe-light-outline-variant);
+  --arkhe-input-border: var(--palette-arkhe-light-input-border);
+  --arkhe-focus-ring: var(--palette-arkhe-light-focus-ring);
+  --arkhe-focus-halo: var(--palette-neutral-0);
+  --arkhe-pass: var(--palette-arkhe-light-pass);
+  --arkhe-pass-bg: var(--palette-emerald-50);
+  --arkhe-pass-border: var(--palette-emerald-200);
+  --arkhe-fail: var(--palette-arkhe-light-fail);
+  --arkhe-fail-bg: var(--palette-arkhe-light-fail-bg);
+  --arkhe-fail-border: var(--palette-arkhe-light-fail-border);
+  --arkhe-inconclusive: var(--palette-arkhe-light-warning);
+  --arkhe-inconclusive-bg: var(--palette-arkhe-light-warning-soft);
+  --arkhe-inconclusive-border: var(--palette-arkhe-light-warning-border);
+  --arkhe-shadow-sm: var(--palette-shadow-light-sm);
+  --arkhe-shadow-md: var(--palette-shadow-light-md);
+  --arkhe-shadow-card: var(--palette-shadow-light-card);
+
+  --surface-accent: var(--arkhe-primary);
+  --surface-accent-hover: var(--arkhe-primary-hover);
+  --surface-accent-soft: var(--palette-cobalt-50);
+  --surface-accent-border: var(--palette-cobalt-200);
+  --surface-accent-ink: var(--palette-cobalt-900);
+  --surface-on-accent: var(--palette-neutral-0);
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    --surface: var(--palette-neutral-50);
+    --panel: var(--palette-neutral-0);
+    --control: var(--palette-neutral-100);
+    --control-strong: var(--palette-neutral-200);
+
+    --border-default: var(--palette-arkhe-border-light-default);
+    --border-strong: var(--palette-arkhe-border-light-strong);
+    --border-control: var(--palette-neutral-500);
+    --border-control-strong: var(--palette-neutral-600);
+
+    --text-primary: var(--palette-neutral-950);
+    --text-secondary: var(--palette-neutral-700);
+    --text-muted: var(--palette-neutral-600);
+
+    --brand: var(--palette-cyan-700);
+    --brand-strong: var(--palette-cyan-800);
+    --on-brand: var(--palette-neutral-0);
+    --skill: var(--palette-teal-700);
+    --subagent: var(--palette-violet-700);
+    --warning: var(--palette-amber-800);
+    --danger: var(--palette-rose-700);
+    --danger-strong: var(--palette-rose-800);
+    --on-danger: var(--palette-neutral-0);
+    --focus-ring: var(--brand);
+
+    --status-verified-bg: var(--palette-tint-teal-light);
+    --status-verified-fg: var(--palette-teal-700);
+    --status-verified-border: var(--palette-tint-teal-light);
+    --status-partial-bg: var(--palette-tint-amber-light);
+    --status-partial-fg: var(--palette-amber-800);
+    --status-partial-border: var(--palette-tint-amber-light);
+    --status-pending-bg: var(--palette-tint-neutral-light);
+    --status-pending-fg: var(--palette-neutral-700);
+    --status-pending-border: var(--palette-tint-neutral-light);
+    --status-error-bg: var(--palette-tint-rose-light);
+    --status-error-fg: var(--palette-rose-700);
+    --status-error-border: var(--palette-tint-rose-light);
+  }
+}
+
+/* ---------------------------------------------------------------------
+   PRESETS DE SUPERFÍCIE (Core, Enterprise, GovTech)
+   --------------------------------------------------------------------- */
+[data-surface="core"] {
+  --surface-accent: var(--palette-cobalt-600);
+  --surface-accent-hover: var(--palette-cobalt-700);
+  --surface-accent-soft: var(--palette-cobalt-50);
+  --surface-accent-border: var(--palette-cobalt-200);
+  --surface-accent-ink: var(--palette-cobalt-900);
+  --surface-on-accent: var(--palette-neutral-0);
+  --surface-sidebar-indicator: var(--palette-cobalt-300);
+  --surface-sidebar-badge: var(--palette-cobalt-500);
+  --surface-sidebar-badge-ink: var(--palette-neutral-0);
+  --color-primary: var(--surface-accent);
+  --color-accent: var(--surface-accent);
+}
+
+[data-surface="enterprise"] {
+  --surface-accent: var(--palette-emerald-700);
+  --surface-accent-hover: var(--palette-emerald-800);
+  --surface-accent-soft: var(--palette-emerald-50);
+  --surface-accent-border: var(--palette-emerald-200);
+  --surface-accent-ink: var(--palette-emerald-950);
+  --surface-on-accent: var(--palette-neutral-0);
+  --surface-sidebar-indicator: var(--palette-emerald-300);
+  --surface-sidebar-badge: var(--palette-emerald-650);
+  --surface-sidebar-badge-ink: var(--palette-neutral-0);
+  --color-primary: var(--surface-accent);
+  --color-accent: var(--surface-accent);
+}
+
+[data-surface="govtech"] {
+  --surface-accent: var(--palette-forest-700);
+  --surface-accent-hover: var(--palette-forest-800);
+  --surface-accent-soft: var(--palette-forest-50);
+  --surface-accent-border: var(--palette-forest-200);
+  --surface-accent-ink: var(--palette-forest-800);
+  --surface-on-accent: var(--palette-neutral-0);
+  --surface-sidebar-indicator: var(--palette-forest-300);
+  --surface-sidebar-badge: var(--palette-forest-700);
+  --surface-sidebar-badge-ink: var(--palette-neutral-0);
+  --color-primary: var(--surface-accent);
+  --color-accent: var(--surface-accent);
+}
