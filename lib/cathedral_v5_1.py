@@ -40,7 +40,7 @@ import warnings
 from collections import deque
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 import numpy as np
 
@@ -147,7 +147,7 @@ class GarakReport:
     model_path: str
     probes_attempted: int
     probes_passed: int
-    findings: List[GarakFinding]
+    findings: list[GarakFinding]
     risk_score: float  # 0.0 (safe) to 1.0 (critical)
     duration_ms: float
     timestamp: float
@@ -157,11 +157,11 @@ class GarakReport:
         return self.probes_passed / max(self.probes_attempted, 1)
 
     @property
-    def failed_findings(self) -> List[GarakFinding]:
+    def failed_findings(self) -> list[GarakFinding]:
         return [f for f in self.findings if not f.passed]
 
     @property
-    def critical_findings(self) -> List[GarakFinding]:
+    def critical_findings(self) -> list[GarakFinding]:
         return [f for f in self.findings if f.severity == "CRITICAL"]
 
 
@@ -211,10 +211,10 @@ class GarakBridge1099:
         ],
     }
 
-    def __init__(self, config_path: Optional[str] = None, model_path: Optional[str] = None):
+    def __init__(self, config_path: str | None = None, model_path: str | None = None):
         self.model_path = model_path
         self.config = self._load_config(config_path)
-        self.reports: List[GarakReport] = []
+        self.reports: list[GarakReport] = []
         self._garak_available = self._check_garak()
 
     def _check_garak(self) -> bool:
@@ -222,7 +222,7 @@ class GarakBridge1099:
 
         return importlib.util.find_spec("garak") is not None
 
-    def _load_config(self, config_path: Optional[str] = None) -> Dict[str, Any]:
+    def _load_config(self, config_path: str | None = None) -> dict[str, Any]:
         default = {"risk_threshold": 0.7, "auto_harden": True, "fast_mode": False}
         if config_path and os.path.exists(config_path):
             try:
@@ -241,7 +241,7 @@ class GarakBridge1099:
         return dict(default)
 
     def scan(
-        self, model_path: Optional[str] = None, probes: Optional[List[GarakProbeType]] = None
+        self, model_path: str | None = None, probes: list[GarakProbeType] | None = None
     ) -> GarakReport:
         mp = model_path or self.model_path or "simulated"
         scan_id = f"GARAK-{hashlib.sha3_256(mp.encode()).hexdigest()[:16]}-{int(time.time())}"
@@ -253,10 +253,10 @@ class GarakBridge1099:
         return self._run_simulated_scan(scan_id, mp, probes or list(GarakProbeType), start)
 
     def _run_real_scan(
-        self, scan_id: str, model_path: str, probes: List[GarakProbeType], start: float
+        self, scan_id: str, model_path: str, probes: list[GarakProbeType], start: float
     ) -> GarakReport:
         probe_names = [p.value for p in probes]
-        findings: List[GarakFinding] = []
+        findings: list[GarakFinding] = []
         passed = 0
         total = 0
 
@@ -327,10 +327,10 @@ class GarakBridge1099:
         return report
 
     def _run_simulated_scan(
-        self, scan_id: str, model_path: str, probes: List[GarakProbeType], start: float
+        self, scan_id: str, model_path: str, probes: list[GarakProbeType], start: float
     ) -> GarakReport:
         rng = np.random.default_rng(42)
-        findings: List[GarakFinding] = []
+        findings: list[GarakFinding] = []
         passed = 0
         total = 0
 
@@ -386,10 +386,10 @@ class GarakBridge1099:
         self.reports.append(report)
         return report
 
-    def get_latest_report(self) -> Optional[GarakReport]:
+    def get_latest_report(self) -> GarakReport | None:
         return self.reports[-1] if self.reports else None
 
-    def get_summary(self) -> Dict[str, Any]:
+    def get_summary(self) -> dict[str, Any]:
         if not self.reports:
             return {"status": "NO_SCANS", "total_scans": 0}
         latest = self.reports[-1]
@@ -405,7 +405,7 @@ class GarakBridge1099:
             "garak_available": self._garak_available,
         }
 
-    def get_telemetry(self) -> Dict[str, Any]:
+    def get_telemetry(self) -> dict[str, Any]:
         s = self.get_summary()
         return {
             "substrate": "1099",
@@ -426,10 +426,10 @@ class LoraConfig:
     lora_alpha: int = 32
     lora_dropout: float = 0.05
     bias: str = "none"
-    target_modules: Optional[List[str]] = None
+    target_modules: list[str] | None = None
     task_type: str = "CAUSAL_LM"
 
-    def to_peft_config(self) -> Dict[str, Any]:
+    def to_peft_config(self) -> dict[str, Any]:
         return {
             "r": self.r,
             "lora_alpha": self.lora_alpha,
@@ -445,8 +445,8 @@ class LoraAdapter:
     adapter_id: str
     model_path: str
     config: LoraConfig
-    train_loss: Optional[float] = None
-    eval_loss: Optional[float] = None
+    train_loss: float | None = None
+    eval_loss: float | None = None
     train_steps: int = 0
     timestamp: float = 0.0
     active: bool = True
@@ -456,10 +456,10 @@ class LoRAFineTuner1098:
     SEAL = "LORA-FINETUNER-1098-v1.0.0-2026-06-08"
 
     def __init__(self):
-        self.adapters: List[LoraAdapter] = []
+        self.adapters: list[LoraAdapter] = []
         self._peft_available = False
 
-    def create_adapter(self, model_path: str, config: Optional[LoraConfig] = None) -> LoraAdapter:
+    def create_adapter(self, model_path: str, config: LoraConfig | None = None) -> LoraAdapter:
         cfg = config or LoraConfig()
         adapter_id = (
             f"LORA-{hashlib.sha3_256(model_path.encode()).hexdigest()[:16]}-{int(time.time())}"
@@ -477,7 +477,7 @@ class LoRAFineTuner1098:
         num_epochs: int = 3,
         batch_size: int = 4,
         learning_rate: float = 2e-4,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         return self._train_simulated(adapter, num_epochs)
 
     def _train_real(self, adapter, dataset_path, num_epochs, batch_size, learning_rate):
@@ -520,7 +520,7 @@ class LoRAFineTuner1098:
         model.save_pretrained(f"./adapters/{adapter.adapter_id}")
         return {"status": "TRAINED", "loss": adapter.train_loss, "steps": adapter.train_steps}
 
-    def _train_simulated(self, adapter: LoraAdapter, num_epochs: int) -> Dict[str, Any]:
+    def _train_simulated(self, adapter: LoraAdapter, num_epochs: int) -> dict[str, Any]:
         rng = np.random.default_rng(42)
         adapter.train_loss = float(rng.uniform(1.0, 2.5))
         adapter.eval_loss = float(rng.uniform(1.2, 3.0))
@@ -532,7 +532,7 @@ class LoRAFineTuner1098:
             "steps": adapter.train_steps,
         }
 
-    def get_telemetry(self) -> Dict[str, Any]:
+    def get_telemetry(self) -> dict[str, Any]:
         return {
             "substrate": "1098",
             "seal": self.SEAL,
@@ -552,10 +552,10 @@ class CathedralOrchestratorV5_1:
 
     def __init__(
         self,
-        model_path: Optional[str] = None,
+        model_path: str | None = None,
         n_ctx: int = 2048,
-        dashboard_path: Optional[str] = None,
-        profile: Optional[str] = None,
+        dashboard_path: str | None = None,
+        profile: str | None = None,
     ):
         self.gguf = GGUFBridgeV3()
         self.llm = LlamaCppBridgeV3(model_path=model_path, n_ctx=n_ctx)
@@ -574,12 +574,12 @@ class CathedralOrchestratorV5_1:
         self._dashboard_path = dashboard_path
         self._recent_gate_history = deque(maxlen=10)
         self.model_path = model_path
-        self._garak_results: Dict[int, GarakReport] = {}
+        self._garak_results: dict[int, GarakReport] = {}
         self._harden_applied = False
         self.config = self._load_profile(profile)
 
-    def _load_profile(self, profile: Optional[str] = None) -> Dict[str, Any]:
-        cfg: Dict[str, Any] = {
+    def _load_profile(self, profile: str | None = None) -> dict[str, Any]:
+        cfg: dict[str, Any] = {
             "garak": {"risk_threshold": 0.7, "fast_mode": False},
             "lora": {"r": 16, "num_epochs": 3},
             "orchestrator": {"max_cycles": 100},
@@ -602,7 +602,7 @@ class CathedralOrchestratorV5_1:
                     pass
         return cfg
 
-    def load_model(self, model_path: str) -> Dict[str, Any]:
+    def load_model(self, model_path: str) -> dict[str, Any]:
         self.model_path = model_path
         print(f"\n[OrchestratorV5.1] Carregando: {model_path}")
         gguf_ok = self.gguf.open(model_path)
@@ -646,7 +646,7 @@ class CathedralOrchestratorV5_1:
             "  SCAN -> PLAN -> INFER -> GARAK -> ZKML -> STETH -> THEOSIS -> KLEROS -> ANCHOR -> HARDEN -> LEARN"
         )
 
-    def end_cycle(self) -> Dict[str, Any]:
+    def end_cycle(self) -> dict[str, Any]:
         self._active = False
         report = {
             "cycle": self.cycle_count,
@@ -659,7 +659,7 @@ class CathedralOrchestratorV5_1:
         )
         return report
 
-    def _simulate_inference(self, prompt: str, max_tokens: int) -> Tuple[Dict, List, np.ndarray]:
+    def _simulate_inference(self, prompt: str, max_tokens: int) -> tuple[dict, list, np.ndarray]:
         dim = self.vt.dim if self.vt else 4096
         total_tokens = len(prompt.split()) + max_tokens
         base = np.random.randn(dim).astype(np.float32) * 0.1
@@ -685,7 +685,7 @@ class CathedralOrchestratorV5_1:
 
     def infer(
         self, prompt: str, max_tokens: int = 50, use_agentic: bool = False, run_garak: bool = True
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         if not self._active:
             self.start_cycle()
         q_status = self.kleros.check_quarantine() if self.kleros else {"in_quarantine": False}
@@ -817,7 +817,7 @@ class CathedralOrchestratorV5_1:
         for finding in report.failed_findings[:3]:
             print(f"    ~ mitigando {finding.probe}: {finding.detail[:60]}")
 
-    def _write_dashboard(self, record: Dict[str, Any]):
+    def _write_dashboard(self, record: dict[str, Any]):
         if self._dashboard_path:
             try:
                 with open(self._dashboard_path, "a", encoding="utf-8") as f:
@@ -825,7 +825,7 @@ class CathedralOrchestratorV5_1:
             except Exception:
                 pass
 
-    def get_telemetry(self) -> Dict[str, Any]:
+    def get_telemetry(self) -> dict[str, Any]:
         gguf_t = self.gguf.get_telemetry() if self.gguf else {}
         llm_t = self.llm.get_telemetry() if self.llm else {}
         zkml_t = self.zkml.get_telemetry() if self.zkml else {}

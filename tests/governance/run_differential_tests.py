@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """Executor de testes diferenciais compartilhados entre Lean, C e Python.
 
 Verifica:
