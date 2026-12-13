@@ -371,8 +371,10 @@ export function createEphemeralVerifyApi(options: EphemeralVerifyApiOptions = {}
         (id) => ({ type: 'verify', id, attestationJson, trustRootJson }),
         callOptions,
       ),
-    verifyOvbBundle: (bundleBytes, trustRootJson, callOptions) =>
-      runInEphemeralWorker<OvbVerificationReport>(
+    verifyOvbBundle: (bundleBytes, trustRootJson, callOptions) => {
+      const locale = typeof callOptions === 'string' ? callOptions : callOptions?.locale;
+      const requestOptions = typeof callOptions === 'string' ? undefined : callOptions;
+      return runInEphemeralWorker<OvbVerificationReport>(
         'ovb-result',
         (data) => (data.type === 'ovb-result' ? data.report : undefined),
         (id) => ({
@@ -380,9 +382,11 @@ export function createEphemeralVerifyApi(options: EphemeralVerifyApiOptions = {}
           id,
           bundleBytes,
           ...(trustRootJson !== undefined ? { trustRootJson } : {}),
+          ...(locale !== undefined ? { locale } : {}),
         }),
-        callOptions,
-      ),
+        requestOptions,
+      );
+    },
     tamperOvbReceiptByte: (bundleBytes, receiptIndex, callOptions) =>
       runInEphemeralWorker<Uint8Array>(
         'tamper-result',

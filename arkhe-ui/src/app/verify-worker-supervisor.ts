@@ -33,6 +33,8 @@ export interface VerifyRequestOptions {
    * sem cópia estruturada (destacando o buffer no chamador). Padrão: `false`.
    */
   transfer?: boolean;
+  /** Optional BCP-47 locale forwarded to WASM for localized check diagnostics. */
+  locale?: string;
 }
 
 /** Eventos de ciclo de vida emitidos pelo supervisor do Web Worker. */
@@ -92,7 +94,7 @@ export interface VerifyApi {
   verifyOvbBundle(
     bundleBytes: Uint8Array,
     trustRootJson?: string,
-    options?: VerifyRequestOptions,
+    options?: VerifyRequestOptions | string,
   ): Promise<OvbVerificationReport>;
 
   /** Altera 1 byte num recibo `.ovb` em memória fora da thread principal. */
@@ -334,17 +336,21 @@ export function createWorkerVerifyApi(
           (id) => ({ type: 'verify', id, attestationJson, trustRootJson }),
           options,
         ),
-      verifyOvbBundle: (bundleBytes, trustRootJson, options) =>
-        sendRequest<OvbVerificationReport>(
+      verifyOvbBundle: (bundleBytes, trustRootJson, options) => {
+        const locale = typeof options === 'string' ? options : options?.locale;
+        const requestOptions = typeof options === 'string' ? undefined : options;
+        return sendRequest<OvbVerificationReport>(
           (resolve, reject, cleanup) => ({ kind: 'ovb', resolve, reject, cleanup }),
           (id) => ({
             type: 'verify-ovb',
             id,
             bundleBytes,
             ...(trustRootJson !== undefined ? { trustRootJson } : {}),
+            ...(locale !== undefined ? { locale } : {}),
           }),
-          options,
-        ),
+          requestOptions,
+        );
+      },
       tamperOvbReceiptByte: (bundleBytes, receiptIndex, options) =>
         sendRequest<Uint8Array>(
           (resolve, reject, cleanup) => ({ kind: 'tamper', resolve, reject, cleanup }),

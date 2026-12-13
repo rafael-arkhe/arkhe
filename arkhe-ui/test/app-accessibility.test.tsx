@@ -11,10 +11,10 @@ import type {
 } from '../src/app/gguf-adapter';
 import type {
   CheckForUpdateOptions,
-  InstallUpdateResult,
   UpdateCheck,
   UpdateDownloadProgress,
   UpdateInfo,
+  UpdateInstallResult,
 } from '../src/app/updater-adapter';
 import type { AttestationReport, VerifyApi } from '../src/app/verify-adapter';
 import { cleanupAll, click, render } from './render';
@@ -34,7 +34,7 @@ const installUpdateMock =
     (
       info: UpdateInfo,
       onProgress?: (progress: UpdateDownloadProgress) => void,
-    ) => Promise<InstallUpdateResult>
+    ) => Promise<UpdateInstallResult>
   >();
 
 vi.mock('../src/app/verify-adapter', () => ({
@@ -64,6 +64,17 @@ import {
   UPDATE_CHECK_TIMEOUT_MS,
 } from '../src/app/DesktopApp';
 import { ErrorBoundary } from '../src/app/ErrorBoundary';
+
+function makeVerifyApi(overrides: Partial<VerifyApi> = {}): VerifyApi {
+  return {
+    verifyAttestation: vi.fn(),
+    verifyOvbBundle: vi.fn(),
+    tamperOvbReceiptByte: vi.fn(),
+    validateTrustRoot: vi.fn(),
+    dispose: vi.fn(),
+    ...overrides,
+  };
+}
 
 function createDeferred<T>() {
   let resolve!: (value: T) => void;
@@ -138,19 +149,21 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     expect(must(badgeRow).textContent).toContain('Verificador local: carregando');
 
     await act(async () => {
-      readyDeferred.resolve({
-        verifyAttestation: async () => ({
-          ok: true,
-          sha256: true,
-          signature: true,
-          inclusion: true,
-          quorum: true,
-          consistency: null,
-          set: null,
-          error: null,
+      readyDeferred.resolve(
+        makeVerifyApi({
+          verifyAttestation: async () => ({
+            ok: true,
+            sha256: true,
+            signature: true,
+            inclusion: true,
+            quorum: true,
+            consistency: null,
+            set: null,
+            error: null,
+          }),
+          dispose: vi.fn(),
         }),
-        dispose: vi.fn(),
-      });
+      );
       await readyDeferred.promise;
     });
 
@@ -254,19 +267,21 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
 
     // Segunda tentativa resolve -> volta para ready e habilita verificação
     await act(async () => {
-      secondAttempt.resolve({
-        verifyAttestation: async () => ({
-          ok: true,
-          sha256: true,
-          signature: true,
-          inclusion: true,
-          quorum: true,
-          consistency: null,
-          set: null,
-          error: null,
+      secondAttempt.resolve(
+        makeVerifyApi({
+          verifyAttestation: async () => ({
+            ok: true,
+            sha256: true,
+            signature: true,
+            inclusion: true,
+            quorum: true,
+            consistency: null,
+            set: null,
+            error: null,
+          }),
+          dispose: vi.fn(),
         }),
-        dispose: vi.fn(),
-      });
+      );
       await secondAttempt.promise;
     });
 
@@ -345,10 +360,12 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
 
     const verifyDeferred = createDeferred<AttestationReport>();
     await act(async () => {
-      wasmDeferred.resolve({
-        verifyAttestation: () => verifyDeferred.promise,
-        dispose: vi.fn(),
-      });
+      wasmDeferred.resolve(
+        makeVerifyApi({
+          verifyAttestation: () => verifyDeferred.promise,
+          dispose: vi.fn(),
+        }),
+      );
       await wasmDeferred.promise;
     });
 
@@ -440,7 +457,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     const verifyAttestation = vi.fn(async () => {
       throw new Error(`erro-attestation: ${'x'.repeat(160)}`);
     });
-    loadVerifyMock.mockResolvedValueOnce({ verifyAttestation, dispose: vi.fn() });
+    loadVerifyMock.mockResolvedValueOnce(makeVerifyApi({ verifyAttestation, dispose: vi.fn() }));
     inspectGgufModelMock.mockResolvedValueOnce({
       kind: 'failed',
       message: `erro-gguf: ${'y'.repeat(160)}`,
@@ -559,7 +576,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
       })
       .mockRejectedValueOnce(new Error('erro de parse'));
 
-    loadVerifyMock.mockResolvedValueOnce({ verifyAttestation, dispose: vi.fn() });
+    loadVerifyMock.mockResolvedValueOnce(makeVerifyApi({ verifyAttestation, dispose: vi.fn() }));
 
     const firstInspectDeferred = createDeferred<InspectionResult>();
     const secondInspectDeferred = createDeferred<InspectionResult>();
@@ -797,17 +814,19 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
   });
 
   it('mapeia erros distintos no UpdateResultCard com botão Tentar novamente e detalhes técnicos colapsados', async () => {
-    loadVerifyMock.mockResolvedValueOnce({
-      verifyAttestation: async () => ({
-        ok: false,
-        sha256: true,
-        signature: true,
-        inclusion: false,
-        quorum: true,
-        error: 'merkle inclusion proof invalid',
+    loadVerifyMock.mockResolvedValueOnce(
+      makeVerifyApi({
+        verifyAttestation: async () => ({
+          ok: false,
+          sha256: true,
+          signature: true,
+          inclusion: false,
+          quorum: true,
+          error: 'merkle inclusion proof invalid',
+        }),
+        dispose: vi.fn(),
       }),
-      dispose: vi.fn(),
-    });
+    );
     checkForUpdateMock
       .mockResolvedValueOnce({
         kind: 'failed',
@@ -862,17 +881,19 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
   });
 
   it('selecciona ficheiro .gguf no Tauri, copia digest e verifica atestação ligada', async () => {
-    loadVerifyMock.mockResolvedValueOnce({
-      verifyAttestation: async () => ({
-        ok: true,
-        sha256: true,
-        signature: true,
-        inclusion: true,
-        quorum: true,
-        error: null,
+    loadVerifyMock.mockResolvedValueOnce(
+      makeVerifyApi({
+        verifyAttestation: async () => ({
+          ok: true,
+          sha256: true,
+          signature: true,
+          inclusion: true,
+          quorum: true,
+          error: null,
+        }),
+        dispose: vi.fn(),
       }),
-      dispose: vi.fn(),
-    });
+    );
     pickGgufModelFileMock.mockResolvedValueOnce({
       kind: 'selected',
       path: '/modelos/arkhe-v3.gguf',
@@ -1026,10 +1047,12 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
   it('termina o worker via dispose() e ignora respostas tardias quando desmontado durante uma verificação', async () => {
     const verifyDeferred = createDeferred<AttestationReport>();
     const dispose = vi.fn();
-    loadVerifyMock.mockResolvedValueOnce({
-      verifyAttestation: () => verifyDeferred.promise,
-      dispose,
-    });
+    loadVerifyMock.mockResolvedValueOnce(
+      makeVerifyApi({
+        verifyAttestation: () => verifyDeferred.promise,
+        dispose,
+      }),
+    );
 
     const { container } = render(<DesktopApp />);
     await flushMicrotasks();
@@ -1060,10 +1083,12 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
   });
 
   it('mantém Verificar desactivado com trust root vazio e mostra validação inline com aria-invalid ao perder foco', async () => {
-    loadVerifyMock.mockResolvedValueOnce({
-      verifyAttestation: vi.fn(),
-      dispose: vi.fn(),
-    });
+    loadVerifyMock.mockResolvedValueOnce(
+      makeVerifyApi({
+        verifyAttestation: vi.fn(),
+        dispose: vi.fn(),
+      }),
+    );
 
     const { container } = render(<DesktopApp />);
     await act(async () => {
@@ -1130,7 +1155,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
         quorum: true,
         error: null,
       });
-    loadVerifyMock.mockResolvedValueOnce({ verifyAttestation, dispose: vi.fn() });
+    loadVerifyMock.mockResolvedValueOnce(makeVerifyApi({ verifyAttestation, dispose: vi.fn() }));
 
     inspectGgufModelMock
       .mockResolvedValueOnce({ kind: 'failed', message: 'ENOENT' })
@@ -1229,7 +1254,9 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
   });
 
   it('permite cancelar inspectGgufModel e checkForUpdate em curso, reabilitando o botão e ignorando respostas tardias', async () => {
-    loadVerifyMock.mockResolvedValueOnce({ verifyAttestation: vi.fn(), dispose: vi.fn() });
+    loadVerifyMock.mockResolvedValueOnce(
+      makeVerifyApi({ verifyAttestation: vi.fn(), dispose: vi.fn() }),
+    );
     const inspectDeferred = createDeferred<InspectionResult>();
     const updateDeferred = createDeferred<UpdateCheck>();
     inspectGgufModelMock.mockReturnValueOnce(inspectDeferred.promise);
@@ -1308,7 +1335,9 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
   it('encerra estado ocupado e mostra cartão de falha com timeout quando inspectGgufModel ou checkForUpdate excedem o prazo', async () => {
     vi.useFakeTimers();
     try {
-      loadVerifyMock.mockResolvedValueOnce({ verifyAttestation: vi.fn(), dispose: vi.fn() });
+      loadVerifyMock.mockResolvedValueOnce(
+        makeVerifyApi({ verifyAttestation: vi.fn(), dispose: vi.fn() }),
+      );
       inspectGgufModelMock.mockReturnValueOnce(createDeferred<InspectionResult>().promise);
       checkForUpdateMock.mockReturnValueOnce(createDeferred<UpdateCheck>().promise);
 
@@ -1361,7 +1390,9 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
 
   it('não actualiza estado após desmontar enquanto inspectGgufModel ou checkForUpdate estão pendentes', async () => {
     const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    loadVerifyMock.mockResolvedValueOnce({ verifyAttestation: vi.fn(), dispose: vi.fn() });
+    loadVerifyMock.mockResolvedValueOnce(
+      makeVerifyApi({ verifyAttestation: vi.fn(), dispose: vi.fn() }),
+    );
     const inspectDeferred = createDeferred<InspectionResult>();
     const updateDeferred = createDeferred<UpdateCheck>();
     inspectGgufModelMock.mockReturnValueOnce(inspectDeferred.promise);
@@ -1438,18 +1469,25 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
   it('usa o primitivo Tabs nas abas de verificação com roving tabIndex e setas pulando a aba desabilitada', async () => {
     nativeInspectionAvailableMock.mockReturnValue(false);
     updaterRuntimeAvailableMock.mockReturnValue(false);
-    loadVerifyMock.mockResolvedValue({
-      verifyAttestation: async () => ({
-        ok: true,
-        sha256: true,
-        signature: true,
-        inclusion: true,
-        quorum: true,
-        error: null,
+    loadVerifyMock.mockResolvedValue(
+      makeVerifyApi({
+        verifyAttestation: async () => ({
+          ok: true,
+          sha256: true,
+          signature: true,
+          inclusion: true,
+          quorum: true,
+          error: null,
+        }),
+        validateTrustRoot: async () => ({
+          ok: true,
+          keyCount: 1,
+          fingerprints: ['aa'],
+          error: null,
+        }),
+        dispose: vi.fn(),
       }),
-      validateTrustRoot: async () => ({ ok: true, keyCount: 1, fingerprints: ['aa'], error: null }),
-      dispose: vi.fn(),
-    });
+    );
 
     const { container } = render(
       <LiveAnnouncerProvider>
@@ -1497,21 +1535,23 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
   it('associa #trust-root-manager-json ao alerta de erro via aria-invalid e aria-describedby', async () => {
     nativeInspectionAvailableMock.mockReturnValue(true);
     updaterRuntimeAvailableMock.mockReturnValue(true);
-    loadVerifyMock.mockResolvedValue({
-      verifyAttestation: async () => ({
-        ok: true,
-        sha256: true,
-        signature: true,
-        inclusion: true,
-        quorum: true,
-        error: null,
+    loadVerifyMock.mockResolvedValue(
+      makeVerifyApi({
+        verifyAttestation: async () => ({
+          ok: true,
+          sha256: true,
+          signature: true,
+          inclusion: true,
+          quorum: true,
+          error: null,
+        }),
+        validateTrustRoot: async (json: string) =>
+          json.includes('invalid')
+            ? { ok: false, keyCount: 0, fingerprints: [], error: 'JSON inválido' }
+            : { ok: true, keyCount: 1, fingerprints: ['aa'], error: null },
+        dispose: vi.fn(),
       }),
-      validateTrustRoot: async (json: string) =>
-        json.includes('invalid')
-          ? { ok: false, keyCount: 0, fingerprints: [], error: 'JSON inválido' }
-          : { ok: true, keyCount: 1, fingerprints: ['aa'], error: null },
-      dispose: vi.fn(),
-    });
+    );
 
     const { container } = render(
       <LiveAnnouncerProvider>
@@ -1545,18 +1585,25 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
   it('anuncia veredito de atestação vinculada via LiveAnnouncerProvider e transições de fase do UpdateResultCard sem spam de bytes', async () => {
     nativeInspectionAvailableMock.mockReturnValue(true);
     updaterRuntimeAvailableMock.mockReturnValue(true);
-    loadVerifyMock.mockResolvedValue({
-      verifyAttestation: async () => ({
-        ok: true,
-        sha256: true,
-        signature: true,
-        inclusion: true,
-        quorum: true,
-        error: null,
+    loadVerifyMock.mockResolvedValue(
+      makeVerifyApi({
+        verifyAttestation: async () => ({
+          ok: true,
+          sha256: true,
+          signature: true,
+          inclusion: true,
+          quorum: true,
+          error: null,
+        }),
+        validateTrustRoot: async () => ({
+          ok: true,
+          keyCount: 1,
+          fingerprints: ['aa'],
+          error: null,
+        }),
+        dispose: vi.fn(),
       }),
-      validateTrustRoot: async () => ({ ok: true, keyCount: 1, fingerprints: ['aa'], error: null }),
-      dispose: vi.fn(),
-    });
+    );
 
     const inspectionResult: InspectionResult = {
       kind: 'inspected',
@@ -1605,13 +1652,16 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     const updateInfo: UpdateInfo = {
       version: '2.0.0',
       currentVersion: '1.0.0',
+      assetName: 'arkhe-ui.AppImage',
+      assetKind: 'appimage',
       notes: 'Notas de lançamento',
       publishedAt: '2026-12-12T00:00:00Z',
+      updateAvailable: true,
     };
     checkForUpdateMock.mockResolvedValueOnce({ kind: 'available', update: updateInfo });
 
     let emitProgress: ((progress: UpdateDownloadProgress) => void) | undefined;
-    const installDeferred = createDeferred<InstallUpdateResult>();
+    const installDeferred = createDeferred<UpdateInstallResult>();
     installUpdateMock.mockImplementationOnce((_info, onProgress) => {
       emitProgress = onProgress;
       return installDeferred.promise;
