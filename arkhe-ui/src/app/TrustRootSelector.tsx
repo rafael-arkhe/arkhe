@@ -1,4 +1,13 @@
-import { Badge, Button, HiddenFileTrigger, Input, Textarea, useLocale } from '@arkhe/ui';
+import {
+  Badge,
+  Button,
+  DiagnosticText,
+  HiddenFileTrigger,
+  Input,
+  Select,
+  Textarea,
+  useLocale,
+} from '@arkhe/ui';
 import {
   ChevronDown,
   ChevronRight,
@@ -446,9 +455,10 @@ export function TrustRootSelector({
           <label htmlFor={selectId} className={styles.label}>
             {picker.profileLabel}
           </label>
-          <select
+          <Select
             ref={selectRef}
             id={selectId}
+            size="sm"
             className={styles.select}
             data-testid="trust-root-profile-select"
             value={activeProfile.id}
@@ -464,7 +474,7 @@ export function TrustRootSelector({
                 {profile.name}
               </option>
             ))}
-          </select>
+          </Select>
           {keyCountBadge}
         </div>
 
@@ -526,7 +536,7 @@ export function TrustRootSelector({
           {collapsible && (
             <Button
               type="button"
-              variant="secondary"
+              variant="ghost"
               size="sm"
               aria-expanded={isExpanded}
               aria-controls={bodyPanelId}
@@ -547,7 +557,7 @@ export function TrustRootSelector({
       {/* Inline errors or storage notices remain visible even when collapsed */}
       {validation && !validation.ok && validation.error && (
         <p className={styles.error} role="alert" data-testid="trust-root-validation-error">
-          {validation.error}
+          <DiagnosticText message={validation.error} />
         </p>
       )}
 

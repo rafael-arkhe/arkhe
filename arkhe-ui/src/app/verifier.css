@@ -1599,6 +1599,29 @@
   flex-shrink: 0;
 }
 
+.arkhe-digest-field--compact {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.arkhe-digest-field__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.125rem;
+  flex-shrink: 0;
+}
+
+.arkhe-digest-field--bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
 .ovb-mono-code--truncate {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1931,57 +1954,6 @@
   color: var(--text-secondary);
 }
 
-.app-tech-details {
-  display: flex;
-  flex-direction: column;
-  border: 1px solid var(--border-control);
-  border-radius: var(--radius-control);
-  background-color: var(--surface);
-  overflow: hidden;
-}
-
-.app-tech-details__trigger {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.5rem 0.75rem;
-  border: 0;
-  background-color: var(--panel);
-  color: var(--text-secondary);
-  font-size: 0.8125rem;
-  font-weight: 500;
-  text-align: left;
-  cursor: pointer;
-  transition:
-    background-color 150ms ease,
-    color 150ms ease;
-}
-
-.app-tech-details__trigger:hover {
-  background-color: var(--control);
-  color: var(--text-primary);
-}
-
-.app-tech-details__trigger:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -2px;
-}
-
-.app-tech-details__chevron {
-  flex-shrink: 0;
-}
-
-.app-tech-details__panel {
-  padding: 0.75rem;
-  border-top: 1px solid var(--border-default);
-  background-color: var(--surface);
-}
-
-.app-tech-details__panel[hidden] {
-  display: none;
-}
-
 .app-failure__detail {
   margin: 0;
   font-family: var(--font-mono);
@@ -2187,61 +2159,10 @@
   pointer-events: none;
 }
 
-.ovb-search__input {
+.ovb-search [data-slot="input"] {
   width: 18rem;
   max-width: 100%;
-  padding: 0.4375rem 0.75rem 0.4375rem 2.25rem;
-  border-radius: 0.5rem;
-  border: 1px solid var(--border-control);
-  background-color: var(--surface);
-  color: var(--text-primary);
-  font: inherit;
-  font-size: 0.8125rem;
-}
-
-.ovb-search__input::placeholder {
-  color: var(--text-muted);
-}
-
-.ovb-search__input:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
-  border-color: var(--brand);
-}
-
-.ovb-segmented {
-  margin: 0;
-  display: inline-flex;
-  align-items: center;
-  padding: 0.1875rem;
-  border-radius: 0.5rem;
-  background-color: var(--surface);
-  border: 1px solid var(--border-control);
-  gap: 0.125rem;
-}
-
-.ovb-segmented__btn {
-  border: 0;
-  border-radius: 0.375rem;
-  background: transparent;
-  padding: 0.3125rem 0.6875rem;
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  font-weight: 500;
-  color: var(--text-secondary);
-  cursor: pointer;
-  transition:
-    background-color 150ms ease,
-    color 150ms ease;
-}
-
-.ovb-segmented__btn:hover {
-  color: var(--text-primary);
-}
-
-.ovb-segmented__btn--active {
-  background-color: var(--control);
-  color: var(--text-primary);
+  padding-left: 2.25rem;
 }
 
 .ovb-mmr-warning {
@@ -2486,36 +2407,6 @@
   gap: 0.5rem;
 }
 
-.ovb-btn-sm {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0.25rem 0.625rem;
-  border-radius: 0.375rem;
-  border: 1px solid var(--border-control);
-  background: transparent;
-  color: var(--text-secondary);
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  font-weight: 500;
-  cursor: pointer;
-  transition:
-    background-color 150ms ease,
-    border-color 150ms ease,
-    color 150ms ease;
-}
-
-.ovb-btn-sm:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.ovb-btn-sm:hover:not(:disabled) {
-  background-color: var(--control-strong);
-  border-color: var(--border-control-strong);
-  color: var(--text-primary);
-}
-
 /* Metadata tab */
 .ovb-meta-banner {
   display: flex;
@@ -2622,8 +2513,7 @@
   .ovb-console [role="tablist"],
   .ovb-console .ovb-toolbar,
   .ovb-console .ovb-table__col-actions,
-  .ovb-console .ovb-icon-btn,
-  .ovb-console .ovb-btn-sm {
+  .ovb-console .ovb-icon-btn {
     display: none;
   }
 

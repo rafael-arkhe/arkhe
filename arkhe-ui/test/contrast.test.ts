@@ -493,6 +493,10 @@ describe('contornos de controlo em repouso (SC 1.4.11)', () => {
       '../src/components/primitives/Button.tsx',
       '../src/components/primitives/IconButton.tsx',
       '../src/components/primitives/Input.tsx',
+      '../src/components/primitives/SegmentedControl.tsx',
+      '../src/components/primitives/Select.tsx',
+      '../src/components/primitives/Tabs.tsx',
+      '../src/components/primitives/TechnicalDetails.tsx',
       '../src/components/primitives/Textarea.tsx',
       '../src/components/shell/ThemeToggle.tsx',
       '../src/components/shell/LocaleSelector.tsx',
@@ -547,13 +551,7 @@ describe('contornos de controlo em repouso (SC 1.4.11)', () => {
       return ruleBlock?.body ?? '';
     };
 
-    const verifierRestSelectors = [
-      '.ovb-btn--secondary',
-      '.app-tech-details',
-      '.ovb-search__input',
-      '.ovb-segmented',
-      '.ovb-btn-sm',
-    ];
+    const verifierRestSelectors = ['.ovb-btn--secondary'];
     for (const selector of verifierRestSelectors) {
       const ruleBody = extractRule(verifierCss, selector);
       expect(ruleBody, `verifier.css ${selector} deve usar var(--border-control)`).toContain(
@@ -564,10 +562,7 @@ describe('contornos de controlo em repouso (SC 1.4.11)', () => {
       );
     }
 
-    const verifierHoverSelectors = [
-      '.ovb-btn--secondary:hover:not(:disabled)',
-      '.ovb-btn-sm:hover:not(:disabled)',
-    ];
+    const verifierHoverSelectors = ['.ovb-btn--secondary:hover:not(:disabled)'];
     for (const selector of verifierHoverSelectors) {
       const ruleBody = extractRule(verifierCss, selector);
       expect(ruleBody, `verifier.css ${selector} deve usar var(--border-control-strong)`).toContain(
