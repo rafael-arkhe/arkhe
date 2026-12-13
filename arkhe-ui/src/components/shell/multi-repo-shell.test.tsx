@@ -1,0 +1,231 @@
+import axe from 'axe-core';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  cascade,
+  FailClosedGate,
+  gateState,
+  isTau,
+  LayerStack,
+  ProofStepTree,
+  proofVerdict,
+  TriadGauge,
+  triadState,
+} from '../../cockpit';
+import { registerArkheElements } from '../../elements';
+import {
+  DEFAULT_SURFACE_URLS,
+  getArkheSurfaces,
+  resolveSurfaceFromPathname,
+  resolveSurfaceUrls,
+  SURFACES,
+} from '../../surfaces';
+import {
+  ArkheErrorView,
+  ArkheLoadingSkeleton,
+  ArkheNotFoundView,
+  Badge,
+  Digest,
+  Empty,
+  LoadingCards,
+  Notice,
+  PageTitle,
+  PublicMain,
+} from '../primitives';
+import {
+  AppLauncher,
+  ArkheFooter,
+  ArkheTopbar,
+  resolveLauncherFocusIndex,
+  resolveMenuKeyTransition,
+  resolveTriggerKeyTransition,
+  userInitials,
+} from './index';
+
+let activeRoot: Root | null = null;
+let activeContainer: HTMLDivElement | null = null;
+
+function mount(node: React.ReactNode, theme: 'dark' | 'light' = 'dark'): HTMLDivElement {
+  document.documentElement.setAttribute('data-theme', theme);
+  activeContainer = document.createElement('div');
+  document.body.appendChild(activeContainer);
+  activeRoot = createRoot(activeContainer);
+  act(() => {
+    activeRoot?.render(node);
+  });
+  return activeContainer;
+}
+
+afterEach(() => {
+  if (activeRoot) {
+    act(() => {
+      activeRoot?.unmount();
+    });
+    activeRoot = null;
+  }
+  if (activeContainer) {
+    activeContainer.remove();
+    activeContainer = null;
+  }
+  document.documentElement.removeAttribute('data-theme');
+});
+
+describe('surfaces', () => {
+  it('resolveSurfaceFromPathname maps core, enterprise, and govtech routes', () => {
+    expect(SURFACES).toEqual(['core', 'enterprise', 'govtech']);
+    expect(resolveSurfaceFromPathname('/')).toBe('core');
+    expect(resolveSurfaceFromPathname('/enterprise/recibos')).toBe('enterprise');
+    expect(resolveSurfaceFromPathname('/govtech/auditoria')).toBe('govtech');
+  });
+
+  it('resolveSurfaceUrls and getArkheSurfaces honor overrides and trim trailing slashes', () => {
+    const urls = resolveSurfaceUrls({
+      core: 'https://core.arkhe.local/',
+      enterprise: 'https://ent.arkhe.local///',
+    });
+    expect(urls.core).toBe('https://core.arkhe.local');
+    expect(urls.enterprise).toBe('https://ent.arkhe.local');
+    expect(urls.govtech).toBe(DEFAULT_SURFACE_URLS.govtech);
+    const links = getArkheSurfaces(urls);
+    expect(links).toHaveLength(3);
+    expect(links.map((item) => item.id)).toEqual(['core', 'enterprise', 'govtech']);
+  });
+});
+
+describe('cockpit fail-closed rules', () => {
+  it('validates tau values and cascades refuted layers upward', () => {
+    expect(isTau('LEMMA')).toBe(true);
+    expect(isTau('UNKNOWN')).toBe(false);
+    const rows = cascade({ L0: 'LEMMA', L1: 'REFUTED', L2: 'LEMMA' });
+    expect(rows[0].blockedBy).toBeNull();
+    expect(rows[1].tau).toBe('REFUTED');
+    expect(rows[2].blockedBy).toBe('L1');
+    expect(rows[9].blockedBy).toBe('L1');
+  });
+
+  it('derives proofVerdict, gateState, and triadState fail-closed', () => {
+    expect(proofVerdict([])).toEqual({
+      verdict: 'Incomplete',
+      tau: 'CONJECTURE',
+      reason: 'Incomplete{no-steps}',
+    });
+    expect(
+      proofVerdict([
+        { id: 'sig', title: 'Assinatura', status: 'pass' },
+        { id: 'mmr', title: 'MMR', status: 'fail' },
+      ]),
+    ).toEqual({ verdict: 'Rejected', tau: 'REFUTED', reason: 'Refuted{mmr}' });
+    expect(
+      proofVerdict([
+        { id: 'sig', title: 'Assinatura', status: 'pass' },
+        { id: 'opt', title: 'Opcional', status: 'skipped', optional: true },
+      ]),
+    ).toEqual({ verdict: 'Verified', tau: 'LEMMA', reason: null });
+
+    expect(gateState(null)).toEqual({ enabled: false, reason: 'Incomplete{evidence-missing}' });
+    expect(gateState({ ok: true })).toEqual({ enabled: true, reason: null });
+
+    expect(triadState({ have: 2, need: 3, tau: 'LEMMA' })).toEqual({
+      tau: 'CONJECTURE',
+      fraction: 2 / 3,
+      label: '2/3',
+    });
+    expect(triadState({ have: -1, need: 3, tau: 'LEMMA' })).toEqual({
+      tau: 'PENDING',
+      fraction: 0,
+      label: '—',
+    });
+  });
+
+  it('renders cockpit components without axe violations', async () => {
+    const onAction = vi.fn();
+    const container = mount(
+      <div>
+        <TriadGauge kind="integrity" have={3} need={3} tau="LEMMA" detail="Quórum completo" />
+        <LayerStack states={{ L0: 'LEMMA', L1: 'LEMMA' }} />
+        <ProofStepTree steps={[{ id: 's1', title: 'Hash SHA-256', status: 'pass' }]} />
+        <FailClosedGate
+          label="Publicar"
+          evidence={{ ok: false, detail: 'sem-prova' }}
+          onAction={onAction}
+        />
+      </div>,
+    );
+    const results = await axe.run(container);
+    expect(results.violations).toEqual([]);
+  });
+});
+
+describe('AppLauncher, ArkheTopbar, ArkheFooter, and surface primitives', () => {
+  it('computes keyboard transitions and user initials', () => {
+    expect(userInitials('Maria Silva Santos')).toBe('MS');
+    expect(resolveLauncherFocusIndex(0, 'ArrowDown', 3)).toBe(1);
+    expect(resolveLauncherFocusIndex(0, 'ArrowUp', 3)).toBe(2);
+    expect(resolveLauncherFocusIndex(1, 'Home', 3)).toBe(0);
+    expect(resolveLauncherFocusIndex(1, 'End', 3)).toBe(2);
+    expect(resolveTriggerKeyTransition(false, 0, 'ArrowDown', 3)?.open).toBe(true);
+    expect(resolveMenuKeyTransition(1, 'Escape', 3)?.focusTarget).toBe('trigger');
+  });
+
+  it('renders shell and recovery components with zero axe violations in dark and light themes', async () => {
+    for (const theme of ['dark', 'light'] as const) {
+      const container = mount(
+        <div>
+          <ArkheTopbar
+            currentSurface="enterprise"
+            brandTitle="Arkhe Enterprise"
+            brandIcon={<span>A</span>}
+            navItems={[{ key: 'home', label: 'Início', href: '/', active: true }]}
+          />
+          <PublicMain>
+            <PageTitle eyebrow="GOVERNANÇA" title="Painel de evidências" />
+            <Badge verdict="PASS">Verificado</Badge>
+            <Digest value="0123456789abcdef0123456789abcdef" />
+            <Notice>Operação local concluída.</Notice>
+            <h2>Registros</h2>
+            <Empty title="Sem registros" />
+            <LoadingCards />
+            <ArkheNotFoundView />
+            <ArkheErrorView onRetry={() => undefined} />
+            <ArkheLoadingSkeleton cards={2} />
+          </PublicMain>
+          <ArkheFooter left="Arkhe" right="Offline" />
+          <AppLauncher current="core" />
+        </div>,
+        theme,
+      );
+      const results = await axe.run(container);
+      expect(results.violations).toEqual([]);
+      act(() => {
+        activeRoot?.unmount();
+      });
+      activeRoot = null;
+      activeContainer?.remove();
+      activeContainer = null;
+    }
+  });
+});
+
+describe('framework-agnostic Custom Elements', () => {
+  it('registers and renders arkhe-status-badge, arkhe-shell-bar, and arkhe-theme-toggle', () => {
+    registerArkheElements();
+    const container = document.createElement('div');
+    container.innerHTML = `
+      <arkhe-shell-bar title="Arkhe Preflight" subtitle="Verificador"></arkhe-shell-bar>
+      <arkhe-status-badge status="verified">Verificado</arkhe-status-badge>
+      <arkhe-theme-toggle></arkhe-theme-toggle>
+    `;
+    document.body.appendChild(container);
+    const bar = container.querySelector('arkhe-shell-bar');
+    const badge = container.querySelector('arkhe-status-badge');
+    const toggle = container.querySelector('arkhe-theme-toggle');
+    expect(bar?.shadowRoot?.querySelector('.title')?.textContent).toBe('Arkhe Preflight');
+    expect(badge?.shadowRoot?.innerHTML).toContain('--status-verified-bg');
+    const btn = toggle?.shadowRoot?.querySelector('button');
+    expect(btn).not.toBeNull();
+    btn?.click();
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+    container.remove();
+  });
+});
