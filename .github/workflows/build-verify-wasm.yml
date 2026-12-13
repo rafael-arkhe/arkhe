@@ -67,8 +67,8 @@ jobs:
           cargo test --locked --workspace 2>&1 | tee artifacts/legacy-journal-tests.txt
       - name: Build actual production verifier WASM
         env:
-          BASELINE_WASM_BYTES: '562849'
-          MAX_WASM_BYTES: '600000'
+          BASELINE_WASM_BYTES: '360006'
+          MAX_WASM_BYTES: '380000'
         run: |
           cargo build --locked --profile wasm-release --target wasm32-unknown-unknown -p arkhe-policy-verify-wasm 2>&1 | tee artifacts/wasm-build.txt
           raw_wasm="target/wasm32-unknown-unknown/wasm-release/arkhe_policy_verify_wasm.wasm"
