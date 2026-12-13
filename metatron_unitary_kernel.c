@@ -412,6 +412,12 @@ static void test_observer_zeno_shared_contract(void) {
     assert(out.phi_c == 0.0 && out.phi_delta == 1.0 && out.ratio == 0.0 && out.entropy == 1.0);
     assert(ObservadorPrimordial_IsAwake(&obs) == false);
 
+    /* Contexto NULL também retorna SAFETY_VETO_FAILED e falha fechado */
+    zeno.watchdog_tripped = false;
+    out = ObservadorPrimordial_Cycle(&obs, decoh, 3.0, Zeno_EvaluateVeto, NULL);
+    assert(out.phi_c == 0.0 && out.phi_delta == 1.0 && out.ratio == 0.0 && out.entropy == 1.0);
+    assert(ObservadorPrimordial_IsAwake(&obs) == false);
+
     printf("✅ test_observer_zeno_shared_contract PASSED\n");
 }
 
