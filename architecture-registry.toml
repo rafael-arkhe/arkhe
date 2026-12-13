@@ -50,7 +50,6 @@ formal_verification_paths = [
     "lean-llm-agi/AGIKernel.lean",
     "lean-llm-agi/Boundary.lean",
 ]
-ovb_pqc_workspace = "crates"
 
 [repositories.quadratic-agi]
 repo = "rafael-arkhe/quadratic-agi"
