@@ -258,7 +258,7 @@ class SINDyBridge1089:
                 if abs(coef) > self.threshold
             ]
             rhs = " + ".join(terms) if terms else "0"
-            eqs.append(f"dx{dim:d}/dt = {rhs}")
+            eqs.append(f"dx{dim}/dt = {rhs}")
         return eqs
 
     def get_sparsity(self):
