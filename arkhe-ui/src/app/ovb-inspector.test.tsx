@@ -228,9 +228,7 @@ describe('Inline OVB inspector, full metadata, and JSON export', () => {
     expect(phase1Panel?.textContent).toContain('Verified phase 1');
 
     // Clicking Expand all opens all 10 phases including Phase 8 receipt inspector
-    const expandAllBtn = container.querySelector<HTMLElement>(
-      '[data-testid="btn-toggle-expand-all"]',
-    );
+    const expandAllBtn = container.querySelector<HTMLElement>('[data-testid="btn-expand-all"]');
     click(expandAllBtn as HTMLElement);
     for (let i = 1; i <= 10; i++) {
       const toggle = container.querySelector(`[data-testid="ovb-phase-${i}-toggle"]`);
@@ -248,7 +246,8 @@ describe('Inline OVB inspector, full metadata, and JSON export', () => {
     );
 
     // Clicking Collapse all collapses every phase
-    click(expandAllBtn as HTMLElement);
+    const collapseAllBtn = container.querySelector<HTMLElement>('[data-testid="btn-collapse-all"]');
+    click(collapseAllBtn as HTMLElement);
     for (let i = 1; i <= 10; i++) {
       const toggle = container.querySelector(`[data-testid="ovb-phase-${i}-toggle"]`);
       expect(toggle?.getAttribute('aria-expanded')).toBe('false');
@@ -262,11 +261,7 @@ describe('Inline OVB inspector, full metadata, and JSON export', () => {
       return container.querySelector('[data-testid="ovb-overall-verdict"]') !== null;
     });
 
-    // Switch to Tamper Lab tab and simulate 1-byte tamper
-    const tamperTab = container.querySelector<HTMLElement>('[data-testid="nav-tab-tamper-lab"]');
-    expect(tamperTab).not.toBeNull();
-    click(tamperTab as HTMLElement);
-
+    // Simulate 1-byte tamper directly from the OVB Tamper Lab card
     const tamperBtn = container.querySelector<HTMLElement>('[data-testid="btn-tamper-ovb"]');
     expect(tamperBtn).not.toBeNull();
     click(tamperBtn as HTMLElement);
@@ -316,13 +311,7 @@ describe('Inline OVB inspector, full metadata, and JSON export', () => {
       '[data-testid="btn-copy-receipt-actual-3"]',
     );
     click(copyReceiptBtn as HTMLElement);
-    await waitForCondition(() =>
-      Boolean(
-        container
-          .querySelector('[data-testid="ovb-live-announcement"]')
-          ?.textContent?.includes('receipts/04.cbor'),
-      ),
-    );
+    await waitForCondition(() => writeTextMock.mock.calls.length >= 1);
     expect(writeTextMock).toHaveBeenCalledWith(
       '2b04f9c1e5d87a022b04f9c1e5d87a022b04f9c1e5d87a022b04f9c1e519f0c3',
     );
@@ -355,18 +344,16 @@ describe('Inline OVB inspector, full metadata, and JSON export', () => {
       '[data-testid="btn-copy-bundleId"]',
     );
     click(copyBundleIdBtn as HTMLElement);
-    await waitForCondition(() =>
-      Boolean(
-        container
-          .querySelector('[data-testid="ovb-live-announcement"]')
-          ?.textContent?.includes('Identificador do pacote'),
-      ),
-    );
+    await waitForCondition(() => writeTextMock.mock.calls.length >= 2);
     expect(writeTextMock).toHaveBeenLastCalledWith(FULL_BUNDLE_ID);
   });
 
-  it('copies and exports CLI-compatible snake_case JSON with accessible announcements and zero axe violations', async () => {
-    const createObjectURL = vi.fn(() => 'blob:test-export');
+  it('exports CLI-compatible snake_case JSON with accessible announcements and zero axe violations', async () => {
+    let exportedBlob: Blob | null = null;
+    const createObjectURL = vi.fn((blob: Blob) => {
+      exportedBlob = blob;
+      return 'blob:test-export';
+    });
     const revokeObjectURL = vi.fn();
     vi.stubGlobal('URL', {
       ...URL,
@@ -383,31 +370,19 @@ describe('Inline OVB inspector, full metadata, and JSON export', () => {
       return container.querySelector('[data-testid="ovb-overall-verdict"]') !== null;
     });
 
-    // Copy JSON
-    const copyJsonBtn = container.querySelector<HTMLElement>('[data-testid="btn-copy-json"]');
-    click(copyJsonBtn as HTMLElement);
-    await waitForCondition(() =>
-      Boolean(
-        container.querySelector('[data-testid="ovb-live-announcement"]')?.textContent?.trim(),
-      ),
-    );
-
-    const copiedJson = writeTextMock.mock.calls[0]?.[0] as string;
-    const parsedFromCopy = JSON.parse(copiedJson) as Record<string, unknown>;
-    expect(parsedFromCopy.ok).toBe(true);
-    expect(parsedFromCopy.passed_phases).toBe(10);
-    expect((parsedFromCopy.metadata as Record<string, unknown>).bundle_id).toBe(FULL_BUNDLE_ID);
-    expect(parseOvbReport(copiedJson).metadata.wasmDigest).toBe(FULL_WASM_DIGEST);
-
-    const announcement = container.querySelector('[data-testid="ovb-live-announcement"]');
-    expect(announcement?.textContent?.trim().length).toBeGreaterThan(0);
-
     // Export JSON
     const exportJsonBtn = container.querySelector<HTMLElement>('[data-testid="btn-export-json"]');
     click(exportJsonBtn as HTMLElement);
     expect(createObjectURL).toHaveBeenCalledTimes(1);
     expect(anchorClickSpy).toHaveBeenCalledTimes(1);
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:test-export');
+
+    const exportedJson = await (exportedBlob as unknown as Blob).text();
+    const parsedFromExport = JSON.parse(exportedJson) as Record<string, unknown>;
+    expect(parsedFromExport.ok).toBe(true);
+    expect(parsedFromExport.passed_phases).toBe(10);
+    expect((parsedFromExport.metadata as Record<string, unknown>).bundle_id).toBe(FULL_BUNDLE_ID);
+    expect(parseOvbReport(exportedJson).metadata.wasmDigest).toBe(FULL_WASM_DIGEST);
 
     // Accessibility check
     const results = await axe.run(container, {

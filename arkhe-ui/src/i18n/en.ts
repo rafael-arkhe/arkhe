@@ -521,6 +521,7 @@ export const EN: MessageCatalog = {
           title: 'Untrusted signer (no authorized trust root)',
           description:
             'Internal integrity checks passed, but the ML-DSA-65 signing key is not authorized by any active trust root. Configure a trusted root before trusting this bundle.',
+          configureTrustRootButton: 'Configure trust root',
         },
         policy_violation: {
           title: 'Execution policy violation',

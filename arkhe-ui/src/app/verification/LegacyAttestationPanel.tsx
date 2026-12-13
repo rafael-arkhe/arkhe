@@ -60,6 +60,8 @@ export interface LegacyAttestationPanelProps {
   headerSlot?: ReactNode;
   /** Whether the manual JSON editor starts expanded (default: false). */
   defaultManualEditorOpen?: boolean;
+  /** Hide the raw trust root textarea when managed externally via TrustRootDrawer. */
+  hideTrustRootEditor?: boolean;
   /** Callback to announce verification results in a polite live region. */
   onAnnounceResult?: (announcement: string) => void;
 }
@@ -76,6 +78,7 @@ export function LegacyAttestationPanel({
   trustRootProfilesSlot,
   headerSlot,
   defaultManualEditorOpen = false,
+  hideTrustRootEditor = false,
   onAnnounceResult,
 }: LegacyAttestationPanelProps) {
   const { catalog } = useLocale();
@@ -309,6 +312,7 @@ export function LegacyAttestationPanel({
   const onLoadSample = useCallback(() => {
     setAttestationJson(VALID_SAMPLE_ATTESTATION_JSON);
     setTrustRootJson(VALID_SAMPLE_TRUST_ROOT_JSON);
+    setIntakeErrors([]);
     setFailure(null);
     if (wasm.kind === 'ready' && !verifying) {
       runVerification(wasm.api, VALID_SAMPLE_ATTESTATION_JSON, VALID_SAMPLE_TRUST_ROOT_JSON);
@@ -418,7 +422,7 @@ export function LegacyAttestationPanel({
           )}
 
           {intakeErrors.length > 0 && (
-            <div className="app-intake__errors" role="alert">
+            <div className="app-intake__errors" data-testid="legacy-intake-errors" role="alert">
               {intakeErrors.map((err) => (
                 <p key={err} className="app-intake__error-item">
                   {err}
@@ -471,26 +475,28 @@ export function LegacyAttestationPanel({
                 )}
               </div>
 
-              <div className="app-form__field">
-                <label htmlFor="trust-root" className="app-form__label">
-                  {catalog.app.attestationForm.trustRootLabel}
-                </label>
-                <Textarea
-                  id="trust-root"
-                  rows={3}
-                  value={trustRootJson}
-                  aria-invalid={showTrustRootError ? 'true' : undefined}
-                  aria-describedby={showTrustRootError ? 'trust-root-error' : undefined}
-                  onChange={(e) => setTrustRootJson(e.target.value)}
-                  onBlur={() => setTrustRootTouched(true)}
-                  placeholder={catalog.app.attestationForm.trustRootPlaceholder}
-                />
-                {showTrustRootError && (
-                  <p id="trust-root-error" className="app-form__error" role="alert">
-                    {trustRootValidationError}
-                  </p>
-                )}
-              </div>
+              {!hideTrustRootEditor && (
+                <div className="app-form__field">
+                  <label htmlFor="trust-root" className="app-form__label">
+                    {catalog.app.attestationForm.trustRootLabel}
+                  </label>
+                  <Textarea
+                    id="trust-root"
+                    rows={3}
+                    value={trustRootJson}
+                    aria-invalid={showTrustRootError ? 'true' : undefined}
+                    aria-describedby={showTrustRootError ? 'trust-root-error' : undefined}
+                    onChange={(e) => setTrustRootJson(e.target.value)}
+                    onBlur={() => setTrustRootTouched(true)}
+                    placeholder={catalog.app.attestationForm.trustRootPlaceholder}
+                  />
+                  {showTrustRootError && (
+                    <p id="trust-root-error" className="app-form__error" role="alert">
+                      {trustRootValidationError}
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 
@@ -510,8 +516,17 @@ export function LegacyAttestationPanel({
             >
               {catalog.app.attestationForm.tamperDemoButton}
             </Button>
-            <span className="app__hint" role="status" aria-live="polite">
+            <span className="app__hint" role="status" aria-live="polite" aria-atomic="true">
               {busyHint}
+            </span>
+            <span
+              className="sr-only"
+              data-testid="legacy-verification-status"
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+            >
+              {busyHint || (reportVerdict ? reportVerdict.label : '')}
             </span>
           </div>
         </form>
@@ -522,7 +537,11 @@ export function LegacyAttestationPanel({
       </div>
 
       {failure && (
-        <div className="ovb-card ovb-card--error app-failure-card" role="alert">
+        <div
+          className="ovb-card ovb-card--error app-failure-card"
+          data-testid="legacy-failure-card"
+          role="alert"
+        >
           <div className="ovb-card__header">
             <h2 className="ovb-card__title">{catalog.app.verificationFailureCard.title}</h2>
             <div className="app-failure__actions">
@@ -533,6 +552,15 @@ export function LegacyAttestationPanel({
                 onClick={onRetryVerification}
               >
                 {catalog.app.wasmFailedCard.retryButton}
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                data-testid="btn-legacy-failure-load-sample"
+                disabled={verifying}
+                onClick={onLoadSample}
+              >
+                {catalog.app.attestationForm.loadSampleButton}
               </Button>
               <Button type="button" variant="secondary" onClick={() => setFailure(null)}>
                 {catalog.app.desktop.clearButton}

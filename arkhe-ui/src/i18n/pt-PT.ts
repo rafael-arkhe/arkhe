@@ -528,6 +528,7 @@ export const PT_PT: MessageCatalog = {
           title: 'Signatário não confiável (sem raiz de confiança autorizada)',
           description:
             'A integridade interna do pacote foi verificada, mas a chave pública ML-DSA-65 do signatário não está autorizada por nenhuma raiz de confiança ativa. Configure uma raiz de confiança antes de confiar neste pacote.',
+          configureTrustRootButton: 'Configurar raiz de confiança',
         },
         policy_violation: {
           title: 'Violação de política de execução',

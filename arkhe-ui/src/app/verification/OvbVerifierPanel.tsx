@@ -211,6 +211,8 @@ export function OvbVerifierPanel({ wasm, trustRootJson, onAnnounceResult }: OvbV
   ]);
   const [selectedId, setSelectedId] = useState<string | null>('ovb-1');
   const [isDraggingOvb, setIsDraggingOvb] = useState(false);
+  const [trustRootExpanded, setTrustRootExpanded] = useState(false);
+  const trustRootSelectRef = useRef<HTMLSelectElement | null>(null);
   const [queueTick, setQueueTick] = useState(0);
   const [batchProgress, setBatchProgress] = useState<{
     completed: number;
