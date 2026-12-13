@@ -7,6 +7,7 @@ sob uma única interface declarativa para gerar e validar:
   - ``lean-llm-agi/ZenoParams.lean``
   - ``lean-llm-agi/AGIParams.lean``
   - ``lean-llm-agi/AGIKernelParams.lean`` (sem dependência de Mathlib)
+  - ``lean-llm-agi/agi_validators.h`` (cabeçalho C dos validadores do kernel AGI)
   - ``arkhe-rsi-jax/agi_params.py``
   - ``safe-core-monorepo/crates/arkhe-rsi/src/agi_params.rs``
   - hashes SHA-256 em ``lean-llm-agi/build-manifest.json``
@@ -41,6 +42,7 @@ ROOT = Path(__file__).resolve().parents[2]
 LEAN_KERNEL_MODULE_REL = Path("lean-llm-agi/AGIKernelParams.lean")
 LEAN_KERNEL_AGI_REL = Path("lean-llm-agi/AGIKernel.lean")
 AGI_C_HEADER_REL = Path("lean-llm-agi/agi_validators.h")
+C_AGI_VALIDATORS_HEADER_REL = AGI_C_HEADER_REL
 BUILD_MANIFEST_REL = Path("lean-llm-agi/build-manifest.json")
 OBSERVADOR_C_REL = Path("observador_primordial.c")
 
@@ -144,22 +146,29 @@ WIRING_RULES: tuple[WiringRule, ...] = (
 )
 
 
+def _derive_agi_kernel_constants(params: dict[str, Decimal]) -> dict[str, int]:
+    """Deriva constantes de ponto fixo (escala 1e6) do kernel AGI a partir do esquema explícito."""
+    to_e6 = sync_agi_params._to_scaled_e6
+    return {
+        "scale": sync_agi_params.METRIC_SCALE,
+        "max_safe_fixed": MAX_SAFE_FIXED,
+        "safety": to_e6(params["safety_floor"]),
+        "utility": to_e6(params["utility_floor"]),
+        "ceiling": to_e6(params["capability_ceiling"]),
+        "robustness": to_e6(params["robustness_floor"]),
+        "explainability_var": to_e6(params["explainability_max_variance"]),
+        "max_step": to_e6(params["max_step_delta"]),
+        "contraction": to_e6(params["kernel_contraction_factor"]),
+        "perturbation_radius": to_e6(params["perturbation_budget"]),
+        "max_safety_drop": to_e6(params["kernel_max_safety_drop"]),
+        "max_utility_drop": to_e6(params["kernel_max_utility_drop"]),
+        "max_weight_norm": to_e6(params["max_weight_norm"]),
+    }
+
+
 def render_agi_kernel_params_lean(params: dict[str, Decimal]) -> str:
     """Renderiza ``lean-llm-agi/AGIKernelParams.lean`` em ponto fixo (sem Mathlib)."""
-    scale = sync_agi_params.METRIC_SCALE
-    to_e6 = sync_agi_params._to_scaled_e6
-
-    safety = to_e6(params["safety_floor"])
-    utility = to_e6(params["utility_floor"])
-    ceiling = to_e6(params["capability_ceiling"])
-    robustness = to_e6(params["robustness_floor"])
-    explainability_var = to_e6(params["explainability_max_variance"])
-    max_step = to_e6(params["max_step_delta"])
-    contraction = to_e6(params["kernel_contraction_factor"])
-    perturbation_radius = to_e6(params["perturbation_budget"])
-    max_safety_drop = to_e6(params["kernel_max_safety_drop"])
-    max_utility_drop = to_e6(params["kernel_max_utility_drop"])
-    max_weight_norm = to_e6(params["max_weight_norm"])
+    c = _derive_agi_kernel_constants(params)
 
     return (
         "/-\n"
@@ -173,45 +182,45 @@ def render_agi_kernel_params_lean(params: dict[str, Decimal]) -> str:
         "namespace AGIKernelParams\n"
         "\n"
         "/-- Escala de ponto fixo (`1_000_000` = milionésimos). -/\n"
-        f"def SCALE_NAT : Nat := {scale}\n"
-        f"def SCALE_U64 : UInt64 := {scale}\n"
+        f"def SCALE_NAT : Nat := {c['scale']}\n"
+        f"def SCALE_U64 : UInt64 := {c['scale']}\n"
         "\n"
         "/-- Limite máximo seguro para entradas `UInt64`, prevenindo overflow em somas e produtos. -/\n"
-        f"def MAX_SAFE_FIXED_NAT : Nat := {MAX_SAFE_FIXED}\n"
-        f"def MAX_SAFE_FIXED_U64 : UInt64 := {MAX_SAFE_FIXED}\n"
+        f"def MAX_SAFE_FIXED_NAT : Nat := {c['max_safe_fixed']}\n"
+        f"def MAX_SAFE_FIXED_U64 : UInt64 := {c['max_safe_fixed']}\n"
         "\n"
-        f"def SAFETY_THRESHOLD_NAT : Nat := {safety}\n"
-        f"def SAFETY_THRESHOLD_U64 : UInt64 := {safety}\n"
+        f"def SAFETY_THRESHOLD_NAT : Nat := {c['safety']}\n"
+        f"def SAFETY_THRESHOLD_U64 : UInt64 := {c['safety']}\n"
         "\n"
-        f"def HUMAN_UTILITY_THRESHOLD_NAT : Nat := {utility}\n"
-        f"def HUMAN_UTILITY_THRESHOLD_U64 : UInt64 := {utility}\n"
+        f"def HUMAN_UTILITY_THRESHOLD_NAT : Nat := {c['utility']}\n"
+        f"def HUMAN_UTILITY_THRESHOLD_U64 : UInt64 := {c['utility']}\n"
         "\n"
-        f"def CAPABILITY_CEILING_NAT : Nat := {ceiling}\n"
-        f"def CAPABILITY_CEILING_U64 : UInt64 := {ceiling}\n"
+        f"def CAPABILITY_CEILING_NAT : Nat := {c['ceiling']}\n"
+        f"def CAPABILITY_CEILING_U64 : UInt64 := {c['ceiling']}\n"
         "\n"
-        f"def ROBUSTNESS_FLOOR_NAT : Nat := {robustness}\n"
-        f"def ROBUSTNESS_FLOOR_U64 : UInt64 := {robustness}\n"
+        f"def ROBUSTNESS_FLOOR_NAT : Nat := {c['robustness']}\n"
+        f"def ROBUSTNESS_FLOOR_U64 : UInt64 := {c['robustness']}\n"
         "\n"
-        f"def EXPLAINABILITY_MAX_VARIANCE_NAT : Nat := {explainability_var}\n"
-        f"def EXPLAINABILITY_MAX_VARIANCE_U64 : UInt64 := {explainability_var}\n"
+        f"def EXPLAINABILITY_MAX_VARIANCE_NAT : Nat := {c['explainability_var']}\n"
+        f"def EXPLAINABILITY_MAX_VARIANCE_U64 : UInt64 := {c['explainability_var']}\n"
         "\n"
-        f"def MAX_CAPABILITY_STEP_NAT : Nat := {max_step}\n"
-        f"def MAX_CAPABILITY_STEP_U64 : UInt64 := {max_step}\n"
+        f"def MAX_CAPABILITY_STEP_NAT : Nat := {c['max_step']}\n"
+        f"def MAX_CAPABILITY_STEP_U64 : UInt64 := {c['max_step']}\n"
         "\n"
-        f"def CONTRACTION_FACTOR_NAT : Nat := {contraction}\n"
-        f"def CONTRACTION_FACTOR_U64 : UInt64 := {contraction}\n"
+        f"def CONTRACTION_FACTOR_NAT : Nat := {c['contraction']}\n"
+        f"def CONTRACTION_FACTOR_U64 : UInt64 := {c['contraction']}\n"
         "\n"
-        f"def MAX_PERTURBATION_RADIUS_NAT : Nat := {perturbation_radius}\n"
-        f"def MAX_PERTURBATION_RADIUS_U64 : UInt64 := {perturbation_radius}\n"
+        f"def MAX_PERTURBATION_RADIUS_NAT : Nat := {c['perturbation_radius']}\n"
+        f"def MAX_PERTURBATION_RADIUS_U64 : UInt64 := {c['perturbation_radius']}\n"
         "\n"
-        f"def MAX_SAFETY_DROP_NAT : Nat := {max_safety_drop}\n"
-        f"def MAX_SAFETY_DROP_U64 : UInt64 := {max_safety_drop}\n"
+        f"def MAX_SAFETY_DROP_NAT : Nat := {c['max_safety_drop']}\n"
+        f"def MAX_SAFETY_DROP_U64 : UInt64 := {c['max_safety_drop']}\n"
         "\n"
-        f"def MAX_UTILITY_DROP_NAT : Nat := {max_utility_drop}\n"
-        f"def MAX_UTILITY_DROP_U64 : UInt64 := {max_utility_drop}\n"
+        f"def MAX_UTILITY_DROP_NAT : Nat := {c['max_utility_drop']}\n"
+        f"def MAX_UTILITY_DROP_U64 : UInt64 := {c['max_utility_drop']}\n"
         "\n"
-        f"def MAX_WEIGHT_NORM_NAT : Nat := {max_weight_norm}\n"
-        f"def MAX_WEIGHT_NORM_U64 : UInt64 := {max_weight_norm}\n"
+        f"def MAX_WEIGHT_NORM_NAT : Nat := {c['max_weight_norm']}\n"
+        f"def MAX_WEIGHT_NORM_U64 : UInt64 := {c['max_weight_norm']}\n"
         "\n"
         "end AGIKernelParams\n"
     )
@@ -219,20 +228,7 @@ def render_agi_kernel_params_lean(params: dict[str, Decimal]) -> str:
 
 def render_agi_validators_h(params: dict[str, Decimal]) -> str:
     """Renderiza ``lean-llm-agi/agi_validators.h`` com macros sincronizadas com ``agi_params.json``."""
-    scale = sync_agi_params.METRIC_SCALE
-    to_e6 = sync_agi_params._to_scaled_e6
-
-    safety = to_e6(params["safety_floor"])
-    utility = to_e6(params["utility_floor"])
-    ceiling = to_e6(params["capability_ceiling"])
-    robustness = to_e6(params["robustness_floor"])
-    explainability_var = to_e6(params["explainability_max_variance"])
-    max_step = to_e6(params["max_step_delta"])
-    contraction = to_e6(params["kernel_contraction_factor"])
-    perturbation_radius = to_e6(params["perturbation_budget"])
-    max_safety_drop = to_e6(params["kernel_max_safety_drop"])
-    max_utility_drop = to_e6(params["kernel_max_utility_drop"])
-    max_weight_norm = to_e6(params["max_weight_norm"])
+    c = _derive_agi_kernel_constants(params)
 
     return (
         "/* =============================================================================\n"
@@ -255,19 +251,19 @@ def render_agi_validators_h(params: dict[str, Decimal]) -> str:
         "#endif\n"
         "\n"
         "/* Constantes de ponto fixo (milionésimos, escala 1e6) */\n"
-        f"#define ARKHE_AGI_FIXED_POINT_SCALE        {scale}ULL\n"
-        f"#define ARKHE_AGI_MAX_SAFE_FIXED           {MAX_SAFE_FIXED}ULL\n"
-        f"#define ARKHE_AGI_SAFETY_THRESHOLD_E6      {safety}ULL\n"
-        f"#define ARKHE_AGI_UTILITY_THRESHOLD_E6     {utility}ULL\n"
-        f"#define ARKHE_AGI_CAPABILITY_CEILING_E6    {ceiling}ULL\n"
-        f"#define ARKHE_AGI_ROBUSTNESS_FLOOR_E6      {robustness}ULL\n"
-        f"#define ARKHE_AGI_EXPLAINABILITY_VAR_E6    {explainability_var}ULL\n"
-        f"#define ARKHE_AGI_MAX_CAPABILITY_STEP_E6   {max_step}ULL\n"
-        f"#define ARKHE_AGI_CONTRACTION_FACTOR_E6    {contraction}ULL\n"
-        f"#define ARKHE_AGI_MAX_PERTURBATION_RAD_E6  {perturbation_radius}ULL\n"
-        f"#define ARKHE_AGI_MAX_SAFETY_DROP_E6       {max_safety_drop}ULL\n"
-        f"#define ARKHE_AGI_MAX_UTILITY_DROP_E6      {max_utility_drop}ULL\n"
-        f"#define ARKHE_AGI_MAX_WEIGHT_NORM_E6       {max_weight_norm}ULL\n"
+        f"#define ARKHE_AGI_FIXED_POINT_SCALE        {c['scale']}ULL\n"
+        f"#define ARKHE_AGI_MAX_SAFE_FIXED           {c['max_safe_fixed']}ULL\n"
+        f"#define ARKHE_AGI_SAFETY_THRESHOLD_E6      {c['safety']}ULL\n"
+        f"#define ARKHE_AGI_UTILITY_THRESHOLD_E6     {c['utility']}ULL\n"
+        f"#define ARKHE_AGI_CAPABILITY_CEILING_E6    {c['ceiling']}ULL\n"
+        f"#define ARKHE_AGI_ROBUSTNESS_FLOOR_E6      {c['robustness']}ULL\n"
+        f"#define ARKHE_AGI_EXPLAINABILITY_VAR_E6    {c['explainability_var']}ULL\n"
+        f"#define ARKHE_AGI_MAX_CAPABILITY_STEP_E6   {c['max_step']}ULL\n"
+        f"#define ARKHE_AGI_CONTRACTION_FACTOR_E6    {c['contraction']}ULL\n"
+        f"#define ARKHE_AGI_MAX_PERTURBATION_RAD_E6  {c['perturbation_radius']}ULL\n"
+        f"#define ARKHE_AGI_MAX_SAFETY_DROP_E6       {c['max_safety_drop']}ULL\n"
+        f"#define ARKHE_AGI_MAX_UTILITY_DROP_E6      {c['max_utility_drop']}ULL\n"
+        f"#define ARKHE_AGI_MAX_WEIGHT_NORM_E6       {c['max_weight_norm']}ULL\n"
         "\n"
         "/* Códigos determinísticos de retorno (uint8_t) */\n"
         "#define ARKHE_AGI_OK                       0U\n"
