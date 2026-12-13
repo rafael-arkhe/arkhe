@@ -28,6 +28,7 @@ for _path in (_SCRIPT_DIR, _REPO_ROOT):
         sys.path.insert(0, str(_path))
 
 import agi_params  # noqa: E402
+
 import agi_validators  # noqa: E402
 
 CERT_SCHEMA_VERSION = "arkhe.rsi.neural_abstraction_cert.v1"

@@ -128,8 +128,14 @@ def test_neural_certificate_rejects_tampering_and_loose_ibp() -> None:
 
 def test_certified_evidence_envelope_v3_roundtrip_and_tamper() -> None:
     import types
+
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-    from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat, PublicFormat
+    from cryptography.hazmat.primitives.serialization import (
+        Encoding,
+        NoEncryption,
+        PrivateFormat,
+        PublicFormat,
+    )
 
     state0_dict = _make_state_dict(dim=16, scale=0.8, seed=18)
     state1_dict = _make_state_dict(dim=16, scale=0.82, seed=19)
