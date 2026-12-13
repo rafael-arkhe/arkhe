@@ -11,7 +11,6 @@ import initVerifyGlue, {
   tamper_ovb_receipt_byte,
   validate_trust_root,
   verify_attestation,
-  verify_ovb_bundle,
   verify_ovb_bundle_with_locale,
   verify_ovb_bundle_with_trust_root,
 } from '@arkhe/verify-wasm';
@@ -28,7 +27,6 @@ import {
 export interface VerifyWorkerDependencies {
   initWasm: () => Promise<unknown>;
   verifyAttestation: (attestationJson: string, trustRootJson: string) => string;
-  verifyOvbBundle?: (bundleBytes: Uint8Array, trustRootJson?: string) => string;
   verifyOvbBundleWithTrustRoot?: (bundleBytes: Uint8Array, trustRootJson: string) => string;
   verifyOvbBundleWithLocale?: (
     bundleBytes: Uint8Array,
@@ -107,13 +105,6 @@ export function createVerifyWorkerHandler(
             trimmedTrustRoot,
             trimmedLocale,
           );
-        } else if (trimmedTrustRoot.length > 0 && deps.verifyOvbBundleWithTrustRoot) {
-          reportJson = deps.verifyOvbBundleWithTrustRoot(request.bundleBytes, trimmedTrustRoot);
-        } else if (deps.verifyOvbBundle) {
-          reportJson =
-            trimmedTrustRoot.length > 0
-              ? deps.verifyOvbBundle(request.bundleBytes, trimmedTrustRoot)
-              : deps.verifyOvbBundle(request.bundleBytes);
         } else if (deps.verifyOvbBundleWithTrustRoot) {
           reportJson = deps.verifyOvbBundleWithTrustRoot(request.bundleBytes, trimmedTrustRoot);
         } else if (deps.verifyOvbBundleWithLocale) {
@@ -202,7 +193,6 @@ if (workerScope !== null) {
   const handleMessage = createVerifyWorkerHandler({
     initWasm: () => initVerifyGlue(),
     verifyAttestation: verify_attestation,
-    verifyOvbBundle: verify_ovb_bundle,
     verifyOvbBundleWithTrustRoot: verify_ovb_bundle_with_trust_root,
     verifyOvbBundleWithLocale: verify_ovb_bundle_with_locale,
     tamperOvbReceiptByte: tamper_ovb_receipt_byte,
