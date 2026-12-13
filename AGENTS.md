@@ -31,6 +31,18 @@ python3 tools/scripts/workflow_permissions_guard.py
 
 Workflows de CI: `.github/workflows/workflow-permissions-guard.yml` (chamador) e `.github/workflows/reusable-workflow-permissions-guard.yml` (reutilizável centralizado).
 
+## Validação Local de Workflows e Filtros de Caminhos Cargo (`.github/workflows/**`)
+
+O validador centralizado `tools/scripts/validate_workflows.py` verifica sintaxe YAML, `working-directory`, scripts locais, `actionlint`/`shellcheck`, paridade de fixtures entre `push.paths` e `pull_request.paths`, diretórios inexistentes e dependências transitivas locais de `Cargo.toml`.
+
+Workflows de CI: `.github/workflows/workflow-lint.yml` (job `workflow-lint`) e `.github/workflows/reusable-workflow-guard.yml`.
+
+Execute localmente na raiz do repositório após alterar `.github/workflows/**` ou `**/Cargo.toml`:
+
+```bash
+python3 tools/scripts/validate_workflows.py --repo-root . --baseline .github/workflow-lint-baseline.json
+```
+
 ## Workspaces Rust (`safe-core-monorepo`, `arkhe-monorepo`, raiz, `verification/arkhe-proof-release` e `arkhe-ui/src-tauri`)
 
 Os workspaces `safe-core-monorepo` e `arkhe-monorepo` definem regras compartilhadas de formatação em `rustfmt.toml` e políticas de lint via `[workspace.lints]` no `Cargo.toml` raiz (herdadas por todos os membros via `[lints] workspace = true`).
@@ -165,21 +177,23 @@ cd arkhe-ui/src-tauri
 cargo test
 ```
 
-## Guardrails de Python (`arkhe-test/`, `tools/scripts/`, `tests/`, `lib/`, `*.py`)
+## Guardrails de Python (`arkhe-test/`, `tools/scripts/`, `tests/`, `lib/`, `tools/adversarial_harness/`, `tools/onchain-memory/`, `*.py`)
 
-Workflow de CI: job `python-ruff` em `.github/workflows/lint-guardrails.yml`. A configuração do Ruff fica no `pyproject.toml` raiz (`[tool.ruff]` e `[tool.ruff.lint]`, mirando Python 3.10), com adesão faseada por diretórios (Onda 0: `arkhe-test/`, `tools/scripts/`; Onda 1: `tests/`, `lib/`, `*.py`; ondas futuras rastreadas em `extend-exclude` no `pyproject.toml`). Além da verificação completa na Onda 0 e na Onda 1, todo pull request executa Ruff com escopo de diff nas linhas modificadas de qualquer arquivo `.py` do repositório.
+Workflows de CI: job `python-ruff` em `.github/workflows/lint-guardrails.yml` (que reutiliza o workflow centralizado `.github/workflows/reusable-python-ruff.yml`). A configuração do Ruff fica no `pyproject.toml` raiz (`[tool.ruff]` e `[tool.ruff.lint]`, mirando Python 3.10), com adesão faseada por diretórios (Onda 0: `arkhe-test/`, `tools/scripts/`; Onda 1: `tests/`, `lib/`, `*.py`; Onda 2: `tools/adversarial_harness/`, `tools/onchain-memory/`; ondas futuras rastreadas em `extend-exclude` no `pyproject.toml`). Além da verificação completa nos diretórios em `strict_paths`, todo pull request e push executa `tools/scripts/ruff_diff_check.py` nas linhas modificadas de qualquer arquivo `.py` do repositório. Os hooks `ruff-check` e `ruff-format` em `.pre-commit-config.yaml` verificam todos os arquivos `.py` em stage (exceto arquivos malformados em quarentena).
 
 ```bash
 pip install ruff==0.17.6
-ruff check arkhe-test tools/scripts tests lib *.py
-ruff format --check arkhe-test tools/scripts tests lib *.py
+ruff check arkhe-test tools/scripts tests lib tools/adversarial_harness tools/onchain-memory *.py
+ruff format --check arkhe-test tools/scripts tests lib tools/adversarial_harness tools/onchain-memory *.py
 python3 tools/scripts/ruff_diff_check.py --base origin/main --head HEAD
+pre-commit validate-config
+pre-commit run ruff-check --all-files
 ```
 
-Para formatar automaticamente os arquivos Python no escopo:
+Para formatar automaticamente os arquivos Python no escopo estrito:
 
 ```bash
-ruff format arkhe-test tools/scripts tests lib *.py
+ruff format arkhe-test tools/scripts tests lib tools/adversarial_harness tools/onchain-memory *.py
 ```
 
 ## Auditoria de Namespace de Invariantes (`arkhe-monorepo`)
@@ -486,4 +500,35 @@ Execute a verificação localmente na raiz do repositório:
 ```bash
 python3 tools/scripts/ci_supply_chain_guard.py --repo-root .
 zizmor --offline .github/workflows
+```
+
+## Detecção Dinâmica de Crates Cargo Afetados (`cargo-affected-changes`)
+
+Os workflows `.github/workflows/arkhe-ui-ci.yml` (jobs `changes` e `arkhe-ui-ci-gate`) e `.github/workflows/build-verify-wasm.yml` (jobs `changes` e `build-verify-wasm-gate`) utilizam a ação composta compartilhada `.github/actions/cargo-affected-changes` para resolver automaticamente dependências locais transitivas (`path` e `workspace = true`) a partir dos manifestos `Cargo.toml` com Python `tomllib`, sem listas manuais de caminhos em YAML.
+
+Antes de enviar alterações, execute o detector localmente na raiz do repositório para conferir quais crates são monitorados e se o diff atual aciona o workflow:
+
+```bash
+python3 .github/actions/cargo-affected-changes/cargo_affected_changes.py \
+  --manifest safe-core-monorepo/crates/arkhe-verify-wasm/Cargo.toml \
+  --manifest arkhe-ui/src-tauri/Cargo.toml \
+  --extra-path 'arkhe-ui/**' \
+  --extra-path 'toolchain-manifest.json' \
+  --extra-path '.github/workflows/arkhe-ui-ci.yml' \
+  --base-ref origin/main \
+  --head-ref HEAD
+
+python3 .github/actions/cargo-affected-changes/cargo_affected_changes.py \
+  --manifest verification/arkhe-proof-release/Cargo.toml \
+  --manifest verification/arkhe-proof-release/loader/Cargo.toml \
+  --extra-path 'verification/arkhe-proof-release/**' \
+  --extra-path '.github/workflows/build-verify-wasm.yml' \
+  --base-ref origin/main \
+  --head-ref HEAD
+```
+
+Para executar a suíte de testes unitários do detector:
+
+```bash
+python3 -m unittest tests/test_cargo_affected_changes.py -v
 ```

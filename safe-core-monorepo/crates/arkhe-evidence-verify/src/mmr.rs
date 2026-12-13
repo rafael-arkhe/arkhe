@@ -30,10 +30,11 @@ pub fn record_leaf_digest(leaf_bytes: &[u8]) -> [u8; BLAKE3_LEN] {
     *blake3::hash(leaf_bytes).as_bytes()
 }
 
-/// Ponto de restauração leve O(log N) para [`Blake3Mmr`].
+/// Ponto de restauração leve O(1) para [`Blake3Mmr`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Blake3MmrCheckpoint {
     inner: MmrCheckpoint,
+    leaves: PersistentHashVec,
 }
 
 impl Blake3MmrCheckpoint {
@@ -63,19 +64,19 @@ impl Blake3Mmr {
         self.inner.is_empty()
     }
 
-    /// Captura um ponto de restauração leve O(log N) sem clonar nós ou folhas históricas.
+    /// Captura um ponto de restauração leve O(1) sem clonar nós ou folhas históricas.
     pub fn checkpoint(&self) -> Blake3MmrCheckpoint {
         Blake3MmrCheckpoint {
             inner: self.inner.checkpoint(),
+            leaves: self.leaves.clone(),
         }
     }
 
-    /// Reverte o acumulador para um [`Blake3MmrCheckpoint`] anterior em O(log N),
-    /// restaurando tanto `inner` quanto o vetor `leaves`.
+    /// Reverte o acumulador para um [`Blake3MmrCheckpoint`] anterior em O(1),
+    /// restaurando tanto `inner` quanto o vetor persistente `leaves`.
     pub fn rollback(&mut self, checkpoint: Blake3MmrCheckpoint) {
-        let leaf_count = checkpoint.inner.leaf_count();
         self.inner.rollback(checkpoint.inner);
-        self.leaves.truncate(leaf_count as usize);
+        self.leaves = checkpoint.leaves;
     }
 
     /// Compromete os bytes canônicos de um registro evidencial como uma folha

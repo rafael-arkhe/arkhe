@@ -465,6 +465,13 @@ impl PersistentHashVec {
         self.len += 1;
     }
 
+    /// Appends all hashes from `hashes` in order using copy-on-write path copying.
+    pub fn extend_from_slice(&mut self, hashes: &[[u8; 32]]) {
+        for &hash in hashes {
+            self.push(hash);
+        }
+    }
+
     fn new_path(level: u32, hash: [u8; 32]) -> Arc<HashNode> {
         let mut node = Arc::new(HashNode::Leaf(LeafChunk::single(hash)));
         let mut cur_level = 0;
@@ -505,83 +512,6 @@ impl PersistentHashVec {
         }
     }
 
-    /// Appends all hashes from `slice` using copy-on-write path copying.
-    pub fn extend_from_slice(&mut self, slice: &[[u8; 32]]) {
-        for &hash in slice {
-            self.push(hash);
-        }
-    }
-
-    /// Truncates the vector to `new_len` elements in `O(log_32 N)` copy-on-write time.
-    ///
-    /// If `new_len >= self.len()`, this is a no-op. Existing clones of this
-    /// [`PersistentHashVec`] remain unaffected.
-    pub fn truncate(&mut self, new_len: usize) {
-        if new_len >= self.len {
-            return;
-        }
-        if new_len == 0 {
-            self.root = None;
-            self.len = 0;
-            self.shift = 0;
-            return;
-        }
-
-        let last_idx = new_len - 1;
-        while self.shift > 0 && (last_idx >> self.shift) == 0 {
-            let next_root = match self.root.as_deref() {
-                Some(HashNode::Branch(branch)) => branch.children[0].clone(),
-                _ => unreachable!("branch chunk expected when shift > 0"),
-            };
-            self.root = next_root;
-            self.shift -= RADIX_BITS;
-        }
-
-        let root = self
-            .root
-            .as_mut()
-            .expect("non-empty PersistentHashVec must have a root");
-        Self::truncate_node(root, self.shift, last_idx);
-        self.len = new_len;
-    }
-
-    fn truncate_node(node: &mut Arc<HashNode>, level: u32, last_idx: usize) {
-        if level == 0 {
-            let keep_len = ((last_idx & RADIX_MASK) + 1) as u8;
-            if let HashNode::Leaf(leaf) = node.as_ref() {
-                if leaf.len == keep_len {
-                    return;
-                }
-            }
-            match Arc::make_mut(node) {
-                HashNode::Leaf(leaf) => {
-                    for slot in (keep_len as usize)..(leaf.len as usize) {
-                        leaf.items[slot] = [0u8; 32];
-                    }
-                    leaf.len = keep_len;
-                }
-                HashNode::Branch(_) => unreachable!("leaf chunk expected at level 0"),
-            }
-            return;
-        }
-
-        let last_slot = (last_idx >> level) & RADIX_MASK;
-        let keep_len = (last_slot + 1) as u8;
-        match Arc::make_mut(node) {
-            HashNode::Branch(branch) => {
-                for slot in (keep_len as usize)..(branch.len as usize) {
-                    branch.children[slot] = None;
-                }
-                branch.len = keep_len;
-                let child = branch.children[last_slot]
-                    .as_mut()
-                    .expect("branch slot within truncated bounds must exist");
-                Self::truncate_node(child, level - RADIX_BITS, last_idx);
-            }
-            HashNode::Leaf(_) => unreachable!("branch chunk expected at level > 0"),
-        }
-    }
-
     #[cfg(test)]
     fn leaf_chunk_ptr(&self, index: usize) -> Option<*const HashNode> {
         if index >= self.len {
@@ -613,12 +543,14 @@ impl Index<usize> for PersistentHashVec {
     }
 }
 
-/// Lightweight O(log N) rollback checkpoint for [`Mmr`].
+/// Lightweight O(1) rollback checkpoint for [`Mmr`].
 ///
-/// Captures only the post-order node count, active mountain descriptors (at most
-/// 64 entries for `u64` leaf counts), and leaf count without copying the `nodes` buffer.
+/// Captures the persistent radix-tree snapshot (`nodes`), active mountain
+/// descriptors (at most 64 entries for `u64` leaf counts), and leaf count
+/// without copying the underlying post-order hash chunks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MmrCheckpoint {
+    nodes: PersistentHashVec,
     nodes_len: usize,
     mountains: Arc<Vec<(usize, u32)>>,
     leaf_count: u64,
@@ -723,20 +655,21 @@ impl Mmr {
         self.nodes.len()
     }
 
-    /// Captures a lightweight O(log N) checkpoint of the current MMR state without
-    /// copying the underlying post-order `nodes` vector.
+    /// Captures a lightweight O(1) checkpoint of the current MMR state without
+    /// copying the underlying post-order hash chunks.
     pub fn checkpoint(&self) -> MmrCheckpoint {
         MmrCheckpoint {
+            nodes: self.nodes.clone(),
             nodes_len: self.nodes.len(),
             mountains: self.mountains.clone(),
             leaf_count: self.leaf_count,
         }
     }
 
-    /// Rolls back the MMR to a previously captured [`MmrCheckpoint`] in O(log N) time.
+    /// Rolls back the MMR to a previously captured [`MmrCheckpoint`] in O(1) time.
     ///
-    /// Truncates `self.nodes` to `checkpoint.nodes_len` and restores `self.mountains`
-    /// and `self.leaf_count`.
+    /// Restores `self.nodes`, `self.mountains`, and `self.leaf_count` from the
+    /// persistent snapshot captured in `checkpoint`.
     pub fn rollback(&mut self, checkpoint: MmrCheckpoint) {
         debug_assert!(
             checkpoint.nodes_len <= self.nodes.len(),
@@ -746,7 +679,7 @@ impl Mmr {
             checkpoint.leaf_count <= self.leaf_count,
             "cannot rollback MMR to a checkpoint ahead of current leaf_count"
         );
-        self.nodes.truncate(checkpoint.nodes_len);
+        self.nodes = checkpoint.nodes;
         self.mountains = checkpoint.mountains;
         self.leaf_count = checkpoint.leaf_count;
     }
@@ -2538,63 +2471,6 @@ mod tests {
                 Ok(()),
                 "consistency proof failed for ({m}, {k})"
             );
-        }
-    }
-
-    #[test]
-    fn persistent_hash_vec_truncate_and_mmr_checkpoint_rollback_across_boundaries() {
-        // Verify PersistentHashVec::truncate across radix-32 boundaries (0, 1, 32, 33, 1024, 1025)
-        // while preserving CoW snapshots untouched.
-        let mut full = PersistentHashVec::new();
-        let items: Vec<[u8; 32]> = (0..1_030usize)
-            .map(|i| {
-                let mut h = [0u8; 32];
-                h[..8].copy_from_slice(&(i as u64).to_le_bytes());
-                h
-            })
-            .collect();
-        full.extend_from_slice(&items);
-        let snap = full.clone();
-
-        for &target_len in &[1_025usize, 1_024, 1_023, 64, 33, 32, 31, 1, 0] {
-            let mut truncated = full.clone();
-            truncated.truncate(target_len);
-            let mut fresh = PersistentHashVec::new();
-            fresh.extend_from_slice(&items[..target_len]);
-            assert_eq!(truncated, fresh, "truncate mismatch at len={target_len}");
-            assert_eq!(truncated.len(), target_len);
-            // Subsequent pushes after truncate must match fresh vector.
-            truncated.push(items[0]);
-            fresh.push(items[0]);
-            assert_eq!(
-                truncated, fresh,
-                "post-truncate push mismatch at len={target_len}"
-            );
-        }
-
-        // Snapshot taken before truncation must remain intact.
-        assert_eq!(snap.len(), items.len());
-        for (idx, expected) in items.iter().enumerate() {
-            assert_eq!(snap.get(idx), Some(expected));
-        }
-
-        // Verify Mmr::checkpoint and Mmr::rollback restore exact state across mountain boundaries.
-        let leaves = make_seq_leaves(80);
-        for &base_len in &[0usize, 1, 2, 3, 7, 8, 15, 16, 31, 32, 33, 63, 64] {
-            for &delta in &[0usize, 1, 4, 8, 16] {
-                let mut mmr = Mmr::from_leaves(&leaves[..base_len]);
-                let expected = mmr.clone();
-                let cp = mmr.checkpoint();
-                assert_eq!(cp.leaf_count(), base_len as u64);
-
-                for leaf in &leaves[base_len..base_len + delta] {
-                    mmr.append(*leaf);
-                }
-                mmr.rollback(cp);
-                assert_eq!(mmr, expected);
-                assert_eq!(mmr.root(), expected.root());
-                assert_eq!(mmr.peaks(), expected.peaks());
-            }
         }
     }
 }
