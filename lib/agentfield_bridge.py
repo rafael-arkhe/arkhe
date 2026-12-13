@@ -27,11 +27,12 @@ import asyncio
 import hashlib
 import json
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum, IntEnum
 from functools import wraps
-from typing import Any, Callable, Dict, List, Optional, Type
+from typing import Any
 
 # =====================================================================
 # ENUMS E ESTRUTURAS DE DADOS
@@ -83,14 +84,14 @@ class BridgeConfig:
     ipfs_public_gateway: str = "https://ipfs.io/ipfs/"
 
     enable_nostr: bool = False
-    nostr_relays: List[str] = field(
+    nostr_relays: list[str] = field(
         default_factory=lambda: [
             "wss://relay.arkhe-cathedral.org",
             "wss://nostr.wine",
             "wss://relay.damus.io",
         ]
     )
-    nostr_private_key: Optional[str] = None
+    nostr_private_key: str | None = None
 
 
 @dataclass
@@ -100,10 +101,10 @@ class ArkheJobResult:
     job_id: str
     model_id: str
     result: str
-    temporal_anchor: Optional[str] = None
-    axiarchy_score: Optional[float] = None
+    temporal_anchor: str | None = None
+    axiarchy_score: float | None = None
     passport_verified: bool = False
-    bindu_memory_id: Optional[str] = None
+    bindu_memory_id: str | None = None
     latency_ms: float = 0.0
     cost_link: float = 0.0
     seal: str = ""
@@ -125,12 +126,12 @@ class ReasonerContext:
     """Contexto de execução de um reasoner AgentField-ARKHE."""
 
     reasoner_id: str
-    tags: List[str] = field(default_factory=list)
-    schema: Optional[Type] = None
+    tags: list[str] = field(default_factory=list)
+    schema: type | None = None
     axiarchy_policy: str = "P1-P7"
     passport_required: bool = False
     bindu_memory_scope: str = "session"
-    mesh_target_nodes: List[str] = field(default_factory=list)
+    mesh_target_nodes: list[str] = field(default_factory=list)
 
 
 # =====================================================================
@@ -154,12 +155,12 @@ class AgentFieldBridge:
     SUBSTRATE_ID = "989.y.4"
     SEAL = "AF-BRIDGE-989Y4-A1B2C3D4E5F67890"
 
-    def __init__(self, config: Optional[BridgeConfig] = None):
+    def __init__(self, config: BridgeConfig | None = None):
         self.config = config or BridgeConfig()
         self.status = BridgeStatus.INITIALIZED
-        self.reasoners: Dict[str, ReasonerContext] = {}
-        self.memory_cache: Dict[str, Any] = {}
-        self.call_history: List[Dict] = []
+        self.reasoners: dict[str, ReasonerContext] = {}
+        self.memory_cache: dict[str, Any] = {}
+        self.call_history: list[dict] = []
         self._session_id = (
             f"af-session-{hashlib.sha3_256(str(time.time()).encode()).hexdigest()[:12]}"
         )
@@ -178,7 +179,7 @@ class AgentFieldBridge:
     # ───────────────────────────────────────────────
     # Themis: Governança
     # ───────────────────────────────────────────────
-    async def _axiarchy_pre_check(self, prompt: str, policy: str = "P1-P7") -> Dict[str, Any]:
+    async def _axiarchy_pre_check(self, prompt: str, policy: str = "P1-P7") -> dict[str, Any]:
         if not self.config.enable_axiarchy_pre_check:
             return {"approved": True, "score": 1.0, "policy": policy}
         score = 0.95
@@ -190,7 +191,7 @@ class AgentFieldBridge:
             "seal": f"AXIARCHY-{hashlib.sha3_256(prompt.encode()).hexdigest()[:16].upper()}",
         }
 
-    async def _passport_verify(self, identity_token: Optional[str] = None) -> Dict[str, Any]:
+    async def _passport_verify(self, identity_token: str | None = None) -> dict[str, Any]:
         if not self.config.enable_passport_gating:
             return {"verified": True, "stamps": [], "score": 0}
         return {
@@ -206,12 +207,12 @@ class AgentFieldBridge:
     async def ai(
         self,
         system: str,
-        user: Optional[str] = None,
-        schema: Optional[Type] = None,
-        model: Optional[str] = None,
+        user: str | None = None,
+        schema: type | None = None,
+        model: str | None = None,
         priority: BridgePriority = BridgePriority.MEDIUM,
         axiarchy_policy: str = "P1-P7",
-        passport_token: Optional[str] = None,
+        passport_token: str | None = None,
     ) -> ArkheJobResult:
         start = time.time()
 
@@ -303,12 +304,12 @@ class AgentFieldBridge:
     # ───────────────────────────────────────────────
     def reasoner(
         self,
-        tags: Optional[List[str]] = None,
-        schema: Optional[Type] = None,
+        tags: list[str] | None = None,
+        schema: type | None = None,
         axiarchy_policy: str = "P1-P7",
         passport_required: bool = False,
         bindu_scope: str = "session",
-        mesh_nodes: Optional[List[str]] = None,
+        mesh_nodes: list[str] | None = None,
     ):
         def decorator(func: Callable) -> Callable:
             reasoner_id = f"reasoner-{func.__name__}-{hashlib.sha3_256(func.__code__.co_code).hexdigest()[:12]}"
@@ -324,7 +325,7 @@ class AgentFieldBridge:
             )
 
             @wraps(func)
-            async def wrapper(*args, **kwargs) -> Dict[str, Any]:
+            async def wrapper(*args, **kwargs) -> dict[str, Any]:
                 system_prompt = func.__doc__ or f"Execute {func.__name__}"
                 ethics = await self._axiarchy_pre_check(system_prompt, axiarchy_policy)
                 if not ethics["approved"]:
@@ -370,9 +371,9 @@ class AgentFieldBridge:
     async def call(
         self,
         target_reasoner: str,
-        payload: Dict[str, Any],
+        payload: dict[str, Any],
         timeout_ms: int = 5000,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         mesh_latency = 239
         return {
             "status": "completed",
@@ -386,7 +387,7 @@ class AgentFieldBridge:
     # ───────────────────────────────────────────────
     # Bindu: shared_memory
     # ───────────────────────────────────────────────
-    def shared_memory(self, key: str, value: Optional[Any] = None) -> Any:
+    def shared_memory(self, key: str, value: Any | None = None) -> Any:
         if value is not None:
             self.memory_cache[key] = {
                 "value": value,
@@ -412,7 +413,7 @@ class AgentFieldBridge:
     # ───────────────────────────────────────────────
     # Mnemosyne Distribuída: IPFS (persistência imutável)
     # ───────────────────────────────────────────────
-    async def _publish_to_ipfs(self, data: Dict[str, Any]) -> str:
+    async def _publish_to_ipfs(self, data: dict[str, Any]) -> str:
         if not self.config.enable_ipfs:
             return ""
         content = json.dumps(data, sort_keys=True, ensure_ascii=False)
@@ -460,7 +461,7 @@ class AgentFieldBridge:
         }
         return responses.get(model_id, f"[ARKHE-100T] Resposta via {model_id}: {prompt[:60]}...")
 
-    def _structure_output(self, text: str, schema: Type) -> str:
+    def _structure_output(self, text: str, schema: type) -> str:
         return json.dumps(
             {
                 "structured": True,
@@ -470,7 +471,7 @@ class AgentFieldBridge:
             ensure_ascii=False,
         )
 
-    def get_bridge_metrics(self) -> Dict[str, Any]:
+    def get_bridge_metrics(self) -> dict[str, Any]:
         return {
             "substrate": self.SUBSTRATE_ID,
             "seal": self.SEAL,

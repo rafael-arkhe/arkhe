@@ -27,7 +27,7 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 import numpy as np
 
@@ -180,7 +180,7 @@ class WindowsNativeInterface:
             }
         )
 
-    def read_registry(self, key_path: str) -> Optional[Dict]:
+    def read_registry(self, key_path: str) -> dict | None:
         if not self.is_windows:
             return None
         try:
@@ -225,10 +225,10 @@ class WindowsNativeInterface:
 class ProcessAgent:
     def __init__(self, win_intf: WindowsNativeInterface):
         self.state = OSState()
-        self.process_theosis: Dict[int, float] = {}
+        self.process_theosis: dict[int, float] = {}
         self.win_intf = win_intf
 
-    def scan_processes(self) -> Dict[int, Dict]:
+    def scan_processes(self) -> dict[int, dict]:
         processes = {}
         try:
             import psutil
@@ -267,14 +267,14 @@ class ProcessAgent:
 
 
 class FileSystemAgent:
-    def __init__(self, win_intf: WindowsNativeInterface, watch_paths: Optional[List[str]] = None):
+    def __init__(self, win_intf: WindowsNativeInterface, watch_paths: list[str] | None = None):
         self.state = OSState()
         self.watch_paths = watch_paths or [os.path.expanduser("~"), "C:" + os.sep]
         self.io_events: deque = deque(maxlen=1000)
-        self.file_theosis: Dict[str, float] = {}
+        self.file_theosis: dict[str, float] = {}
         self.win_intf = win_intf
 
-    def scan_io_activity(self) -> List[Dict]:
+    def scan_io_activity(self) -> list[dict]:
         events = []
         for path in self.watch_paths:
             if os.path.exists(path):
@@ -307,10 +307,10 @@ class FileSystemAgent:
 class NetworkAgent:
     def __init__(self, win_intf: WindowsNativeInterface):
         self.state = OSState()
-        self.connection_theosis: Dict[Tuple, float] = {}
+        self.connection_theosis: dict[tuple, float] = {}
         self.win_intf = win_intf
 
-    def scan_connections(self) -> List[Dict]:
+    def scan_connections(self) -> list[dict]:
         connections = []
         try:
             import psutil
@@ -347,10 +347,10 @@ class NetworkAgent:
 class ServiceAgent:
     def __init__(self, win_intf: WindowsNativeInterface):
         self.state = OSState()
-        self.service_theosis: Dict[str, float] = {}
+        self.service_theosis: dict[str, float] = {}
         self.win_intf = win_intf
 
-    def scan_services(self) -> Dict[str, Dict]:
+    def scan_services(self) -> dict[str, dict]:
         services = {}
         try:
             import psutil
@@ -393,7 +393,7 @@ class MemoryAgent:
         self.memory_theosis: float = 0.0
         self.win_intf = win_intf
 
-    def scan_memory(self) -> Dict[str, Any]:
+    def scan_memory(self) -> dict[str, Any]:
         try:
             import psutil
 
@@ -429,7 +429,7 @@ class SecurityAgent:
         self.ethical_violations: int = 0
         self.win_intf = win_intf
 
-    def scan_security_events(self) -> List[Dict]:
+    def scan_security_events(self) -> list[dict]:
         events = []
         simulated = [
             {"event_id": 4624, "type": "logon", "severity": "info"},
@@ -459,9 +459,9 @@ class IOCTLAgent:
     def __init__(self, win_intf: WindowsNativeInterface):
         self.state = OSState()
         self.win_intf = win_intf
-        self.ioctl_theosis: Dict[str, float] = {}
+        self.ioctl_theosis: dict[str, float] = {}
 
-    def scan_ioctl_activity(self) -> Dict[str, Any]:
+    def scan_ioctl_activity(self) -> dict[str, Any]:
         log = list(self.win_intf.ioctl_log)[-50:]
         if not log:
             return {}
@@ -490,9 +490,9 @@ class EventLogAgent:
     def __init__(self, win_intf: WindowsNativeInterface):
         self.state = OSState()
         self.win_intf = win_intf
-        self.event_theosis: Dict[int, float] = {}
+        self.event_theosis: dict[int, float] = {}
 
-    def scan_event_log(self) -> List[Dict]:
+    def scan_event_log(self) -> list[dict]:
         events = []
         cathedral_events = [
             {"event_id": 1001, "symbol": "TheosisThresholdExceeded", "level": "Warning"},
@@ -525,7 +525,7 @@ class EventLogAgent:
 class AGIOSWideOrchestrator:
     def __init__(self):
         self.win_intf = WindowsNativeInterface()
-        self.agents: Dict[str, Any] = {
+        self.agents: dict[str, Any] = {
             "PROCESS": ProcessAgent(self.win_intf),
             "FILESYSTEM": FileSystemAgent(self.win_intf),
             "NETWORK": NetworkAgent(self.win_intf),
@@ -536,7 +536,7 @@ class AGIOSWideOrchestrator:
             "EVENTLOG": EventLogAgent(self.win_intf),
         }
         self.num_domains = len(OS_DOMAINS)
-        self.plastic_links: Dict[Tuple[int, int], PlasticLink] = {}
+        self.plastic_links: dict[tuple[int, int], PlasticLink] = {}
         domain_to_idx = {d: i for i, d in enumerate(OS_DOMAINS)}
         for i in range(self.num_domains):
             for j in range(self.num_domains):
@@ -548,7 +548,7 @@ class AGIOSWideOrchestrator:
         self.domain_to_idx = domain_to_idx
         self.idx_to_domain = {v: k for k, v in domain_to_idx.items()}
 
-    def scan_all(self) -> Dict[str, Any]:
+    def scan_all(self) -> dict[str, Any]:
         results = {}
         for name, agent in self.agents.items():
             if hasattr(agent, "scan_processes"):
@@ -604,7 +604,7 @@ class AGIOSWideOrchestrator:
                 link.plasticity_events += 1
             link.weight *= HOMEOSTASIS_DECAY
 
-    def step(self) -> Dict[str, Any]:
+    def step(self) -> dict[str, Any]:
         self.generation += 1
         self.scan_all()
         self.apply_plasticity()
@@ -645,7 +645,7 @@ class AGIOSWideOrchestrator:
         self.global_history.append(entry)
         return entry
 
-    def run_continuous(self, interval: float = 2.0, max_steps: Optional[int] = None):
+    def run_continuous(self, interval: float = 2.0, max_steps: int | None = None):
         self.running = True
         step = 0
         print("=" * 70)
@@ -674,7 +674,7 @@ class AGIOSWideOrchestrator:
             self.running = False
         return self.get_dashboard()
 
-    def get_dashboard(self) -> Dict[str, Any]:
+    def get_dashboard(self) -> dict[str, Any]:
         recent = list(self.global_history)[-100:]
         return {
             "substrate": "1076.2",

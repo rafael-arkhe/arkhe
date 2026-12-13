@@ -18,7 +18,7 @@ import json
 import os
 import subprocess
 import tempfile
-from typing import Dict, List, Optional, Sequence
+from collections.abc import Sequence
 
 import numpy as np
 from scipy.optimize import curve_fit
@@ -35,8 +35,8 @@ def m1_model(energy_kev: np.ndarray, A: float, alpha: float, beta: float) -> np.
 def fit_m1(
     energy_kev: Sequence[float],
     pd: Sequence[float],
-    pd_err: Optional[Sequence[float]] = None,
-) -> Dict[str, object]:
+    pd_err: Sequence[float] | None = None,
+) -> dict[str, object]:
     """Fit the M1 model to measured PD(E), return params + covariance."""
     E = np.asarray(energy_kev, dtype=float)
     P = np.asarray(pd, dtype=float)
@@ -59,7 +59,7 @@ def fit_m1(
     }
 
 
-def _run_external(energy_kev: Sequence[float], pd: Sequence[float]) -> Optional[Dict[str, object]]:
+def _run_external(energy_kev: Sequence[float], pd: Sequence[float]) -> dict[str, object] | None:
     exe = os.environ.get("MAGTHOMSCATT_EXE")
     if not exe or not os.path.exists(exe):
         return None
@@ -82,15 +82,19 @@ def _run_external(energy_kev: Sequence[float], pd: Sequence[float]) -> Optional[
 class MAGTHOMSCATT:
     """Fit the M1 magnetic-Thomson-scattering model to PD(E) measurements."""
 
-    def __init__(self, energy_kev: Sequence[float], pd: Sequence[float],
-                 pd_err: Optional[Sequence[float]] = None):
+    def __init__(
+        self,
+        energy_kev: Sequence[float],
+        pd: Sequence[float],
+        pd_err: Sequence[float] | None = None,
+    ):
         self.energy_kev = np.asarray(energy_kev, dtype=float)
         self.pd = np.asarray(pd, dtype=float)
         self.pd_err = pd_err
         self.result = None
         self.mode = "analytical-M1"
 
-    def fit(self) -> Dict[str, object]:
+    def fit(self) -> dict[str, object]:
         ext = _run_external(self.energy_kev, self.pd)
         if ext is not None:
             self.mode = "executable"

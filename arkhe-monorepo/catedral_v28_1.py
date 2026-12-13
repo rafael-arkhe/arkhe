@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 BLOCO 470 v28.1 — CORREÇÃO CRÍTICA
 ================================================================================
@@ -14,15 +13,16 @@ Correções aplicadas:
 ================================================================================
 """
 
-import numpy as np
 import matplotlib
-matplotlib.use('Agg')
-import matplotlib.pyplot as plt
+import numpy as np
+
+matplotlib.use("Agg")
 import json
-import time
-from typing import Dict, List, Tuple, Optional
-from dataclasses import dataclass, field
 import warnings
+from dataclasses import dataclass
+
+import matplotlib.pyplot as plt
+
 warnings.filterwarnings("ignore")
 
 # =============================================================================
@@ -107,7 +107,7 @@ class SurfaceCodeT0:
         except ImportError:
             return False
 
-    def _syndrome(self, frame: np.ndarray, plaq: List[Tuple[int, int]]) -> np.ndarray:
+    def _syndrome(self, frame: np.ndarray, plaq: list[tuple[int, int]]) -> np.ndarray:
         """Síndrome dos estabilizadores (paridade do quadro sobre cada placa)."""
         dq = self.dq_index
         syn = np.zeros(len(plaq), dtype=int)
@@ -117,8 +117,9 @@ class SurfaceCodeT0:
                 syn[s] ^= frame[dq[q]]
         return syn
 
-    def step(self, frame_x: np.ndarray, frame_z: np.ndarray,
-             rng: np.random.Generator) -> Tuple[np.ndarray, np.ndarray]:
+    def step(
+        self, frame_x: np.ndarray, frame_z: np.ndarray, rng: np.random.Generator
+    ) -> tuple[np.ndarray, np.ndarray]:
         """
         Um ciclo de ruído + decodificação MWPM sobre quadros de Pauli.
 
@@ -145,7 +146,7 @@ class SurfaceCodeT0:
 
         return frame_x, frame_z
 
-    def _greedy(self, frame: np.ndarray, plaq: List[Tuple[int, int]]) -> np.ndarray:
+    def _greedy(self, frame: np.ndarray, plaq: list[tuple[int, int]]) -> np.ndarray:
         """Correção greedy local (fallback sem PyMatching)."""
         dq = self.dq_index
         syn = self._syndrome(frame, plaq)
@@ -165,8 +166,9 @@ class SurfaceCodeT0:
             r += 1
         return frame
 
-    def simulate(self, seed: Optional[int] = None, n_steps: int = N_STEPS_T0,
-                 p_error: Optional[float] = None) -> Dict:
+    def simulate(
+        self, seed: int | None = None, n_steps: int = N_STEPS_T0, p_error: float | None = None
+    ) -> dict:
         """
         Simula n_steps ciclos round‑independent (cada ciclo parte de um quadro
         limpo). A coerência é o peso residual médio normalizado.
@@ -209,7 +211,7 @@ class GenomeEncoder:
         self.key = key
         self.rng = np.random.default_rng(key)
 
-    def encode(self) -> Tuple[np.ndarray, float]:
+    def encode(self) -> tuple[np.ndarray, float]:
         """Codifica genoma como matriz de coerência e extrai fase γ_B."""
         snps = self.rng.binomial(1, 0.5, self.n_snps)
         phases = self.rng.uniform(-np.pi, np.pi, self.n_snps)
@@ -246,21 +248,21 @@ class VectorHandover:
         c = max(0.0, min(1.0, self.coherence))
         self.theta = 2.0 * np.arccos(np.sqrt(c))
         self.phi = self.gamma_B + self.clock.phase(self.t_epoch)
-        self.ket = np.array([
-            np.cos(self.theta / 2.0),
-            np.exp(1j * self.phi) * np.sin(self.theta / 2.0)
-        ], dtype=np.complex128)
+        self.ket = np.array(
+            [np.cos(self.theta / 2.0), np.exp(1j * self.phi) * np.sin(self.theta / 2.0)],
+            dtype=np.complex128,
+        )
 
-    def fidelity(self, other: 'VectorHandover') -> float:
-        return float(np.abs(np.vdot(self.ket, other.ket))**2)
+    def fidelity(self, other: "VectorHandover") -> float:
+        return float(np.abs(np.vdot(self.ket, other.ket)) ** 2)
 
-    def to_dict(self) -> Dict:
+    def to_dict(self) -> dict:
         return {
-            'coherence': float(self.coherence),
-            'theta': float(self.theta),
-            'phi': float(self.phi),
-            'ket_real': [float(np.real(self.ket[0])), float(np.real(self.ket[1]))],
-            'ket_imag': [float(np.imag(self.ket[0])), float(np.imag(self.ket[1]))]
+            "coherence": float(self.coherence),
+            "theta": float(self.theta),
+            "phi": float(self.phi),
+            "ket_real": [float(np.real(self.ket[0])), float(np.real(self.ket[1]))],
+            "ket_imag": [float(np.imag(self.ket[0])), float(np.imag(self.ket[1]))],
         }
 
 
@@ -312,24 +314,25 @@ class PIDNoiseExplorer:
 # JANELA NÃO‑TAUTOLÓGICA (critério com limite superior)
 # =============================================================================
 
+
 @dataclass
 class NonTautologicalWindow:
     coherence_min: float = 0.99
     fidelity_min: float = 0.94
-    fidelity_max: float = 0.999   # < 1.0 para evitar tautologia
+    fidelity_max: float = 0.999  # < 1.0 para evitar tautologia
 
     def is_valid(self, coherence: float, fidelity: float) -> bool:
-        return (coherence > self.coherence_min and
-                self.fidelity_min < fidelity < self.fidelity_max)
+        return coherence > self.coherence_min and self.fidelity_min < fidelity < self.fidelity_max
 
 
 # =============================================================================
 # PROTOCOLO COMPLETO COM PID INTRA‑SIMULAÇÃO
 # =============================================================================
 
-def run_protocol_with_pid(seed: int, use_pid: bool = True,
-                          pid_update_interval: int = 50,
-                          verbose: bool = False) -> Dict:
+
+def run_protocol_with_pid(
+    seed: int, use_pid: bool = True, pid_update_interval: int = 50, verbose: bool = False
+) -> dict:
     """
     Executa o protocolo com PID ajustando p_error dentro da simulação.
     """
@@ -430,46 +433,54 @@ def run_stochastic_validation(n_seeds: int = 10, pass_threshold: float = 0.8,
 # VISUALIZAÇÃO
 # =============================================================================
 
-def plot_results(results: List[Dict], pass_rate: float, valid: bool):
+
+def plot_results(results: list[dict], pass_rate: float, valid: bool):
     fig, axes = plt.subplots(2, 2, figsize=(14, 10))
-    fig.suptitle(f'BLOCO 470 v28.1 — Validação Não‑Tautológica (Pass rate: {pass_rate:.1%})')
+    fig.suptitle(f"BLOCO 470 v28.1 — Validação Não‑Tautológica (Pass rate: {pass_rate:.1%})")
 
     # (a) Coerência por seed
     ax = axes[0, 0]
-    seeds = [r['seed'] for r in results]
-    coherences = [r['coherence'] for r in results]
-    colors = ['green' if r['valid'] else 'red' for r in results]
+    seeds = [r["seed"] for r in results]
+    coherences = [r["coherence"] for r in results]
+    colors = ["green" if r["valid"] else "red" for r in results]
     ax.bar(seeds, coherences, color=colors, alpha=0.7)
-    ax.axhline(0.99, color='blue', linestyle='--', label='C_min = 0.99')
-    ax.set_xlabel('Seed')
-    ax.set_ylabel('Coerência C')
-    ax.set_title('(a) Coerência por Seed')
+    ax.axhline(0.99, color="blue", linestyle="--", label="C_min = 0.99")
+    ax.set_xlabel("Seed")
+    ax.set_ylabel("Coerência C")
+    ax.set_title("(a) Coerência por Seed")
     ax.legend()
-    ax.grid(True, axis='y')
+    ax.grid(True, axis="y")
 
     # (b) Fidelidade por seed
     ax = axes[0, 1]
-    fidelities = [r['fidelity'] for r in results]
+    fidelities = [r["fidelity"] for r in results]
     ax.bar(seeds, fidelities, color=colors, alpha=0.7)
-    ax.axhline(0.94, color='orange', linestyle='--', label='F_min = 0.94')
-    ax.axhline(0.999, color='red', linestyle='--', label='F_max = 0.999')
-    ax.axhline(0.965, color='green', linestyle=':', label='Alvo PID = 0.965')
-    ax.set_xlabel('Seed')
-    ax.set_ylabel('Fidelidade F')
-    ax.set_title('(b) Fidelidade por Seed')
+    ax.axhline(0.94, color="orange", linestyle="--", label="F_min = 0.94")
+    ax.axhline(0.999, color="red", linestyle="--", label="F_max = 0.999")
+    ax.axhline(0.965, color="green", linestyle=":", label="Alvo PID = 0.965")
+    ax.set_xlabel("Seed")
+    ax.set_ylabel("Fidelidade F")
+    ax.set_title("(b) Fidelidade por Seed")
     ax.legend()
-    ax.grid(True, axis='y')
+    ax.grid(True, axis="y")
 
     # (c) Janela C × F
     ax = axes[1, 0]
-    ax.scatter(coherences, fidelities, c=seeds, cmap='viridis', s=100, zorder=5)
-    rect = plt.Rectangle((0.99, 0.94), 0.01, 0.059,
-                         edgecolor='green', facecolor='lightgreen', alpha=0.3,
-                         linewidth=2, label='Janela Válida')
+    ax.scatter(coherences, fidelities, c=seeds, cmap="viridis", s=100, zorder=5)
+    rect = plt.Rectangle(
+        (0.99, 0.94),
+        0.01,
+        0.059,
+        edgecolor="green",
+        facecolor="lightgreen",
+        alpha=0.3,
+        linewidth=2,
+        label="Janela Válida",
+    )
     ax.add_patch(rect)
-    ax.set_xlabel('Coerência C')
-    ax.set_ylabel('Fidelidade F')
-    ax.set_title('(c) Janela Não‑Tautológica')
+    ax.set_xlabel("Coerência C")
+    ax.set_ylabel("Fidelidade F")
+    ax.set_title("(c) Janela Não‑Tautológica")
     ax.legend()
     ax.grid(True)
     ax.set_xlim(0.95, 1.01)

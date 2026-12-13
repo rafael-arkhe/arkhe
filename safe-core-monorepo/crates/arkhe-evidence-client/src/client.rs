@@ -12,7 +12,9 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader as TokioBufReader};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 
-use crate::mmr::MmrConsistencyProof;
+use crate::mmr::{
+    record_leaf_digest, verify_inclusion_proof_checked, MmrConsistencyProof, PROFILE_ID,
+};
 use crate::spiffe::{extract_spiffe_ids_from_cert_der, SpiffeIdentity};
 use crate::types::{
     decode_32, DaemonRequest, DaemonResponse, EvidenceClientError, EvidenceRecord,
@@ -312,17 +314,94 @@ impl MtlsEvidentialClient {
     }
 }
 
+fn verify_append_receipt(
+    expected_payload_hash: &blake3::Hash,
+    receipt: &EvidentialReceipt,
+    pinned_trust: &PinnedEnclaveTrust,
+) -> Result<(), EvidenceClientError> {
+    receipt.checkpoint.verify_pinned(pinned_trust)?;
+
+    let rec = &receipt.record;
+    if rec.timestamp == 0 {
+        return Err(EvidenceClientError::Crypto(
+            "enclave retornou carimbo de tempo nulo".to_string(),
+        ));
+    }
+    if blake3::hash(&rec.payload) != *expected_payload_hash {
+        return Err(EvidenceClientError::Crypto(
+            "payload do recibo diverge do payload enviado".to_string(),
+        ));
+    }
+    if EvidenceRecord::compute_hash(&rec.prev_hash, &rec.payload) != rec.hash {
+        return Err(EvidenceClientError::Crypto(
+            "hash de catálogo do registro no recibo não confere".to_string(),
+        ));
+    }
+    if EvidenceRecord::compute_record_hash(rec.index, rec.timestamp, &rec.prev_hash, &rec.payload)
+        != rec.record_hash
+    {
+        return Err(EvidenceClientError::Crypto(
+            "record_hash do registro no recibo não confere".to_string(),
+        ));
+    }
+    if receipt.tree_size != receipt.checkpoint.tree_size {
+        return Err(EvidenceClientError::Crypto(format!(
+            "tree_size do recibo ({}) diverge do checkpoint ({})",
+            receipt.tree_size, receipt.checkpoint.tree_size
+        )));
+    }
+    if receipt.mmr_root_hex != receipt.checkpoint.mmr_root_hex {
+        return Err(EvidenceClientError::Crypto(
+            "mmr_root_hex do recibo diverge do checkpoint".to_string(),
+        ));
+    }
+    if rec.index >= receipt.tree_size {
+        return Err(EvidenceClientError::Crypto(format!(
+            "índice do registro ({}) fora dos limites de tree_size ({})",
+            rec.index, receipt.tree_size
+        )));
+    }
+    if receipt.inclusion_proof.leaf_index != rec.index {
+        return Err(EvidenceClientError::Crypto(format!(
+            "leaf_index da prova de inclusão ({}) diverge do índice do registro ({})",
+            receipt.inclusion_proof.leaf_index, rec.index
+        )));
+    }
+    if receipt.inclusion_proof.total_leaves != receipt.tree_size {
+        return Err(EvidenceClientError::Crypto(format!(
+            "total_leaves da prova de inclusão ({}) diverge de tree_size ({})",
+            receipt.inclusion_proof.total_leaves, receipt.tree_size
+        )));
+    }
+    if receipt.mmr_profile != PROFILE_ID {
+        return Err(EvidenceClientError::Crypto(format!(
+            "perfil MMR do recibo inválido: esperado '{PROFILE_ID}', obtido '{}'",
+            receipt.mmr_profile
+        )));
+    }
+
+    let leaf_digest = record_leaf_digest(&rec.mmr_leaf_bytes());
+    let receipt_leaf_digest = decode_32(&receipt.leaf_digest_hex)?;
+    if receipt_leaf_digest != leaf_digest {
+        return Err(EvidenceClientError::Crypto(
+            "leaf_digest_hex do recibo diverge do digest recomputado da folha".to_string(),
+        ));
+    }
+
+    let mmr_root = decode_32(&receipt.checkpoint.mmr_root_hex)?;
+    verify_inclusion_proof_checked(&leaf_digest, &receipt.inclusion_proof, &mmr_root)
+        .map_err(|e| EvidenceClientError::Crypto(format!("prova de inclusão MMR inválida: {e}")))?;
+
+    Ok(())
+}
+
 #[async_trait]
 impl EvidentialClient for MtlsEvidentialClient {
     async fn append(&self, payload: Vec<u8>) -> Result<EvidentialReceipt, EvidenceClientError> {
+        let expected_payload_hash = blake3::hash(&payload);
         match self.rpc(DaemonRequest::Append { payload }).await? {
             DaemonResponse::Receipt(receipt) => {
-                receipt.checkpoint.verify_pinned(&self.pinned_trust)?;
-                if receipt.record.timestamp == 0 {
-                    return Err(EvidenceClientError::Crypto(
-                        "enclave retornou carimbo de tempo nulo".to_string(),
-                    ));
-                }
+                verify_append_receipt(&expected_payload_hash, &receipt, &self.pinned_trust)?;
                 Ok(*receipt)
             }
             DaemonResponse::Err(e) => Err(EvidenceClientError::Rejected(e)),
@@ -421,5 +500,109 @@ impl EvidentialClient for MtlsEvidentialClient {
                 "resposta inesperada para PublicKeyHex".to_string(),
             )),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::simulator::LocalDevSimulatorClient;
+
+    async fn sample_receipt() -> (blake3::Hash, EvidentialReceipt, PinnedEnclaveTrust) {
+        let sim = LocalDevSimulatorClient::new();
+        let _ = sim.append(b"first-entry".to_vec()).await.expect("append 1");
+        let payload = b"second-entry-payload".to_vec();
+        let expected_hash = blake3::hash(&payload);
+        let receipt = sim.append(payload).await.expect("append 2");
+        (expected_hash, receipt, sim.pinned_trust().clone())
+    }
+
+    #[tokio::test]
+    async fn accepts_valid_append_receipt() {
+        let (expected_hash, receipt, trust) = sample_receipt().await;
+        assert!(verify_append_receipt(&expected_hash, &receipt, &trust).is_ok());
+    }
+
+    #[tokio::test]
+    async fn rejects_tampered_payload() {
+        let (_expected_hash, receipt, trust) = sample_receipt().await;
+        let different_hash = blake3::hash(b"different-submitted-payload");
+        assert!(matches!(
+            verify_append_receipt(&different_hash, &receipt, &trust),
+            Err(EvidenceClientError::Crypto(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn rejects_mutated_record_hashes() {
+        let (expected_hash, mut receipt, trust) = sample_receipt().await;
+        receipt.record.hash[0] ^= 0xFF;
+        assert!(matches!(
+            verify_append_receipt(&expected_hash, &receipt, &trust),
+            Err(EvidenceClientError::Crypto(_))
+        ));
+
+        let (expected_hash, mut receipt, trust) = sample_receipt().await;
+        receipt.record.record_hash[0] ^= 0xFF;
+        assert!(matches!(
+            verify_append_receipt(&expected_hash, &receipt, &trust),
+            Err(EvidenceClientError::Crypto(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn rejects_mismatched_checkpoint_metadata() {
+        let (expected_hash, mut receipt, trust) = sample_receipt().await;
+        receipt.tree_size += 1;
+        assert!(matches!(
+            verify_append_receipt(&expected_hash, &receipt, &trust),
+            Err(EvidenceClientError::Crypto(_))
+        ));
+
+        let (expected_hash, mut receipt, trust) = sample_receipt().await;
+        receipt.mmr_root_hex = "00".repeat(32);
+        assert!(matches!(
+            verify_append_receipt(&expected_hash, &receipt, &trust),
+            Err(EvidenceClientError::Crypto(_))
+        ));
+
+        let (expected_hash, mut receipt, trust) = sample_receipt().await;
+        receipt.inclusion_proof.leaf_index = 0;
+        assert!(matches!(
+            verify_append_receipt(&expected_hash, &receipt, &trust),
+            Err(EvidenceClientError::Crypto(_))
+        ));
+
+        let (expected_hash, mut receipt, trust) = sample_receipt().await;
+        receipt.inclusion_proof.total_leaves += 1;
+        assert!(matches!(
+            verify_append_receipt(&expected_hash, &receipt, &trust),
+            Err(EvidenceClientError::Crypto(_))
+        ));
+
+        let (expected_hash, mut receipt, trust) = sample_receipt().await;
+        receipt.leaf_digest_hex = "ff".repeat(32);
+        assert!(matches!(
+            verify_append_receipt(&expected_hash, &receipt, &trust),
+            Err(EvidenceClientError::Crypto(_))
+        ));
+
+        let (expected_hash, mut receipt, trust) = sample_receipt().await;
+        receipt.mmr_profile = "AKG-MMR-v1".to_string();
+        assert!(matches!(
+            verify_append_receipt(&expected_hash, &receipt, &trust),
+            Err(EvidenceClientError::Crypto(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn rejects_invalid_inclusion_proof() {
+        let (expected_hash, mut receipt, trust) = sample_receipt().await;
+        assert!(!receipt.inclusion_proof.hashes.is_empty());
+        receipt.inclusion_proof.hashes[0][0] ^= 0x01;
+        assert!(matches!(
+            verify_append_receipt(&expected_hash, &receipt, &trust),
+            Err(EvidenceClientError::Crypto(_))
+        ));
     }
 }

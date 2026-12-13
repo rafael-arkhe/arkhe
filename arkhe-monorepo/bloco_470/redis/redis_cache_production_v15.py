@@ -12,15 +12,16 @@
 # Requer: pip install redis
 # Env:    REDIS_PASSWORD, REDIS_SENTINEL_HOSTS (host:port csv)
 # =============================================================================
+import json
+import logging
+import os
+from typing import Any
+
 import redis
 from redis.sentinel import Sentinel
-import os
-import json
-from typing import Optional, Dict, Any, List, Tuple
-import logging
 
 
-def _parse_sentinel_hosts(raw: str) -> List[Tuple[str, int]]:
+def _parse_sentinel_hosts(raw: str) -> list[tuple[str, int]]:
     """Converte 'host:port,host:port' em lista de tuplas."""
     hosts = []
     for entry in raw.split(","):
@@ -40,7 +41,7 @@ class RedisCacheProduction:
     Redis cache para produção com failover automático via Sentinel.
     """
 
-    def __init__(self, sentinel_hosts: Optional[List[Tuple[str, int]]] = None):
+    def __init__(self, sentinel_hosts: list[tuple[str, int]] | None = None):
         self.password = os.environ.get("REDIS_PASSWORD", "")
         self.sentinel_hosts = sentinel_hosts or _parse_sentinel_hosts(
             os.environ.get("REDIS_SENTINEL_HOSTS", "redis-catedral-sentinel:26379")
@@ -53,7 +54,7 @@ class RedisCacheProduction:
             retry_on_timeout=True,
         )
 
-        self._stats: Dict[str, int] = {"hits": 0, "misses": 0, "errors": 0}
+        self._stats: dict[str, int] = {"hits": 0, "misses": 0, "errors": 0}
 
     def _get_client(self) -> redis.Redis:
         """Obtém o master via Sentinel."""
@@ -76,7 +77,7 @@ class RedisCacheProduction:
     # ------------------------------------------------------------------------
     # OPS
     # ------------------------------------------------------------------------
-    def get(self, key: str) -> Optional[Any]:
+    def get(self, key: str) -> Any | None:
         """Obtém valor do cache."""
         try:
             client = self._get_client()
@@ -121,7 +122,7 @@ class RedisCacheProduction:
             logging.error(f"Redis delete error: {e}")
             return False
 
-    def get_read_only(self, key: str) -> Optional[Any]:
+    def get_read_only(self, key: str) -> Any | None:
         """Leitura via réplica (custo menor, relaxa consistência)."""
         try:
             client = self._get_slave()
@@ -136,7 +137,7 @@ class RedisCacheProduction:
             logging.error(f"Redis slave get error: {e}")
             return None
 
-    def get_or_compute(self, key: str, compute, ttl: int = 300) -> Optional[Any]:
+    def get_or_compute(self, key: str, compute, ttl: int = 300) -> Any | None:
         """
         Cache-aside com stampede protection.
         Tenta setnx com valor temporário de "in-flight"; se outro processo
@@ -167,7 +168,7 @@ class RedisCacheProduction:
                     return cached
             return None
 
-    def get_stats(self) -> Dict:
+    def get_stats(self) -> dict:
         """Estatísticas do cache."""
         total = self._stats["hits"] + self._stats["misses"]
         return {

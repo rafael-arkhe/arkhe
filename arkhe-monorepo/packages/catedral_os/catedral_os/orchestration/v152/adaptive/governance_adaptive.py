@@ -13,7 +13,6 @@ import threading
 import time
 from collections import deque
 from dataclasses import dataclass
-from typing import Deque, Optional
 
 
 @dataclass
@@ -32,10 +31,10 @@ class AdaptiveGovernance:
     def __init__(self, chain, integrator) -> None:
         self.chain = chain
         self.integrator = integrator
-        self._history: Deque[GovernanceMetrics] = deque(maxlen=100)
+        self._history: deque[GovernanceMetrics] = deque(maxlen=100)
         self._lock = threading.RLock()
         self._running = False
-        self._thread: Optional[threading.Thread] = None
+        self._thread: threading.Thread | None = None
 
         # Parametros ajustaveis
         self.target_phi = 0.95

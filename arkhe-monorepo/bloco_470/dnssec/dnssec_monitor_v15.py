@@ -12,21 +12,18 @@
 # Env:    DNSSEC_API_TOKEN, DNSSEC_MAX_MONITORS, DNSSEC_MONITOR_HOST, DNSSEC_MONITOR_PORT
 # Uso:    python dnssec_monitor_v15.py
 # =============================================================================
-from collections import deque
-from functools import wraps
 import hmac
+import logging
 import os
 import re
-import dns.resolver
+import threading
+from collections import deque
+from datetime import datetime, timezone
+from functools import wraps
+
 import dns.dnssec
 import dns.rdatatype
-import json
-import time
-import threading
-from typing import Dict, List, Optional, Tuple
-from datetime import datetime, timedelta, timezone
-import logging
-
+import dns.resolver
 
 MIN_CHECK_INTERVAL = 60
 MAX_CHECK_INTERVAL = 86400
@@ -77,7 +74,7 @@ def validate_interval(interval: object) -> int:
     return interval
 
 
-def get_server_config() -> Tuple[str, int]:
+def get_server_config() -> tuple[str, int]:
     """Return bind host and port from environment, defaulting to localhost."""
     host = os.environ.get("DNSSEC_MONITOR_HOST", "").strip() or DEFAULT_HOST
     port = _parse_positive_int_env("DNSSEC_MONITOR_PORT", DEFAULT_PORT)
@@ -137,7 +134,7 @@ class DNSSECMonitor:
             if self._stop_event.wait(self.check_interval):
                 break
 
-    def validate(self) -> Dict:
+    def validate(self) -> dict:
         """
         Valida a cadeia DNSSEC completa.
         Retorna score (0-100), grade (A-F), issues e recomendações.
@@ -203,7 +200,7 @@ class DNSSECMonitor:
 
         return result
 
-    def _check_ds(self) -> Dict:
+    def _check_ds(self) -> dict:
         """Verifica DS records no pai."""
         try:
             answers = self.resolver.resolve(self.domain, dns.rdatatype.DS, want_dnssec=True)
@@ -223,10 +220,15 @@ class DNSSECMonitor:
                 "issues": [],
             }
         except Exception as e:
-            return {"found": False, "parentDomain": self.domain, "recordCount": 0,
-                    "records": [], "issues": [str(e)]}
+            return {
+                "found": False,
+                "parentDomain": self.domain,
+                "recordCount": 0,
+                "records": [],
+                "issues": [str(e)],
+            }
 
-    def _check_dnskey(self) -> Dict:
+    def _check_dnskey(self) -> dict:
         """Verifica DNSKEY com KSK/ZSK classification."""
         try:
             answers = self.resolver.resolve(self.domain, dns.rdatatype.DNSKEY, want_dnssec=True)
@@ -246,10 +248,15 @@ class DNSSECMonitor:
                 "issues": [],
             }
         except Exception as e:
-            return {"found": False, "keyCount": 0, "keySigningKeys": [],
-                    "zoneSigningKeys": [], "issues": [str(e)]}
+            return {
+                "found": False,
+                "keyCount": 0,
+                "keySigningKeys": [],
+                "zoneSigningKeys": [],
+                "issues": [str(e)],
+            }
 
-    def _check_rrsig(self) -> Dict:
+    def _check_rrsig(self) -> dict:
         """Verifica RRSIG coverage em record types comuns."""
         record_types = ["A", "AAAA", "MX", "TXT", "DNSKEY"]
         checked = []
@@ -286,7 +293,7 @@ class DNSSECMonitor:
             "issues": [],
         }
 
-    def _check_ad_bit(self) -> Dict:
+    def _check_ad_bit(self) -> dict:
         """Verifica suporte ao AD bit (resposta autenticada)."""
         try:
             answers = self.resolver.resolve(self.domain, "A", want_dnssec=True)
@@ -295,7 +302,7 @@ class DNSSECMonitor:
         except Exception:
             return {"supported": False, "issues": ["AD bit check failed"]}
 
-    def _check_alerts(self, result: Dict) -> None:
+    def _check_alerts(self, result: dict) -> None:
         """Gera alertas baseados no resultado."""
         if result["score"] < 70:
             alert = {
@@ -312,7 +319,7 @@ class DNSSECMonitor:
                 f"DNSSEC alert for {self.domain}: score={result['score']}, grade={result['grade']}"
             )
 
-    def get_status(self) -> Dict:
+    def get_status(self) -> dict:
         """Obtém status atual do monitoramento."""
         with self._alerts_lock:
             alerts_snapshot = list(self._alerts)
@@ -332,7 +339,7 @@ class DNSSECMonitor:
 from flask import Flask, jsonify, request
 
 app = Flask(__name__)
-monitors: Dict[str, DNSSECMonitor] = {}
+monitors: dict[str, DNSSECMonitor] = {}
 monitors_lock = threading.Lock()
 
 

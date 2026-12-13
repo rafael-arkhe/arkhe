@@ -1,16 +1,16 @@
 """
 crypto_utils.py — Criptografia AES-256-GCM para dados sensíveis.
 """
+
 import os
+
+from cryptography.hazmat.backends import default_backend
+from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
-from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.backends import default_backend
-import base64
-from typing import Tuple
 
 
-def generate_key_from_password(password: str, salt: bytes = None) -> Tuple[bytes, bytes]:
+def generate_key_from_password(password: str, salt: bytes = None) -> tuple[bytes, bytes]:
     """
     Deriva uma chave AES-256 a partir de uma senha usando PBKDF2.
     Retorna (key, salt).
@@ -28,7 +28,7 @@ def generate_key_from_password(password: str, salt: bytes = None) -> Tuple[bytes
     return key, salt
 
 
-def encrypt_aes_gcm(plaintext: bytes, key: bytes) -> Tuple[bytes, bytes]:
+def encrypt_aes_gcm(plaintext: bytes, key: bytes) -> tuple[bytes, bytes]:
     """
     Criptografa dados com AES-256-GCM.
     Retorna (nonce, ciphertext). O tag de autenticação (16 bytes) é
@@ -53,7 +53,7 @@ if __name__ == "__main__":
     key, salt = generate_key_from_password(password)
 
     # Criptografa
-    plaintext = "Dados sensíveis da Catedral OS".encode("utf-8")
+    plaintext = "Dados sensíveis da Catedral OS".encode()
     nonce, ciphertext = encrypt_aes_gcm(plaintext, key)
 
     # Decriptografa

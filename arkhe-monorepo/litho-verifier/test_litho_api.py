@@ -238,13 +238,17 @@ class TestLithoApiDomXss(unittest.TestCase):
     def _post_file(self, path: str, filename: str, content: bytes) -> dict:
         boundary = f"----LithoTestBoundary{uuid.uuid4().hex}"
         body = (
-            f"--{boundary}\r\n"
-            f'Content-Disposition: form-data; name="output_format"\r\n\r\n'
-            f"json\r\n"
-            f"--{boundary}\r\n"
-            f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'
-            f"Content-Type: text/plain\r\n\r\n"
-        ).encode("utf-8") + content + f"\r\n--{boundary}--\r\n".encode("utf-8")
+            (
+                f"--{boundary}\r\n"
+                f'Content-Disposition: form-data; name="output_format"\r\n\r\n'
+                f"json\r\n"
+                f"--{boundary}\r\n"
+                f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'
+                f"Content-Type: text/plain\r\n\r\n"
+            ).encode()
+            + content
+            + f"\r\n--{boundary}--\r\n".encode()
+        )
 
         req = urllib.request.Request(
             f"{self.base_url}{path}",
@@ -421,7 +425,7 @@ class TestLithoApiLimitsAndCleanup(unittest.TestCase):
                     f"--{boundary}\r\n"
                     f'Content-Disposition: form-data; name="{name}"\r\n\r\n'
                     f"{value}\r\n"
-                ).encode("utf-8")
+                ).encode()
             )
         for field_name, filename, content, content_type in files:
             chunks.append(
@@ -429,11 +433,11 @@ class TestLithoApiLimitsAndCleanup(unittest.TestCase):
                     f"--{boundary}\r\n"
                     f'Content-Disposition: form-data; name="{field_name}"; filename="{filename}"\r\n'
                     f"Content-Type: {content_type}\r\n\r\n"
-                ).encode("utf-8")
+                ).encode()
             )
             chunks.append(content)
             chunks.append(b"\r\n")
-        chunks.append(f"--{boundary}--\r\n".encode("utf-8"))
+        chunks.append(f"--{boundary}--\r\n".encode())
         body = b"".join(chunks)
 
         req = urllib.request.Request(
