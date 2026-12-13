@@ -277,6 +277,24 @@ impl ConsistencyProof {
     }
 }
 
+/// Lightweight O(log N) rollback checkpoint for [`Mmr`].
+///
+/// Captures only the post-order node count, active mountain descriptors (at most
+/// 64 entries for `u64` leaf counts), and leaf count without copying the `nodes` buffer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MmrCheckpoint {
+    nodes_len: usize,
+    mountains: Vec<(usize, u32)>,
+    leaf_count: u64,
+}
+
+impl MmrCheckpoint {
+    /// Returns the number of leaves captured in this checkpoint.
+    pub fn leaf_count(&self) -> u64 {
+        self.leaf_count
+    }
+}
+
 /// Append-only `AKG-MMR-v2` Merkle Mountain Range.
 ///
 /// Internally stores mountain subtrees in post-order for O(1) amortized append,
@@ -366,6 +384,34 @@ impl Mmr {
     /// Returns the number of stored post-order nodes (`2N - popcount(N)`).
     pub fn node_count(&self) -> usize {
         self.nodes.len()
+    }
+
+    /// Captures a lightweight O(log N) checkpoint of the current MMR state without
+    /// copying the underlying post-order `nodes` vector.
+    pub fn checkpoint(&self) -> MmrCheckpoint {
+        MmrCheckpoint {
+            nodes_len: self.nodes.len(),
+            mountains: self.mountains.clone(),
+            leaf_count: self.leaf_count,
+        }
+    }
+
+    /// Rolls back the MMR to a previously captured [`MmrCheckpoint`] in O(log N) time.
+    ///
+    /// Truncates `self.nodes` to `checkpoint.nodes_len` and restores `self.mountains`
+    /// and `self.leaf_count`.
+    pub fn rollback(&mut self, checkpoint: MmrCheckpoint) {
+        debug_assert!(
+            checkpoint.nodes_len <= self.nodes.len(),
+            "cannot rollback MMR to a checkpoint ahead of current nodes_len"
+        );
+        debug_assert!(
+            checkpoint.leaf_count <= self.leaf_count,
+            "cannot rollback MMR to a checkpoint ahead of current leaf_count"
+        );
+        self.nodes.truncate(checkpoint.nodes_len);
+        self.mountains = checkpoint.mountains;
+        self.leaf_count = checkpoint.leaf_count;
     }
 
     /// Returns the current mountain peaks ordered left-to-right.
@@ -1634,6 +1680,63 @@ mod tests {
             let old_root = mmr.root_at(m).unwrap();
             let new_root = mmr.root_at(n).unwrap();
             assert!(verify_consistency_proof(&old_root, &new_root, &actual));
+        }
+    }
+
+    #[test]
+    fn checkpoint_and_rollback_restore_exact_state_across_boundaries() {
+        let all_leaves = make_seq_leaves(80);
+
+        // Test power-of-two and non-power-of-two checkpoint sizes, including empty (0).
+        let checkpoint_sizes = [0usize, 1, 2, 3, 4, 5, 7, 8, 15, 16, 17, 31, 32, 33, 63, 64];
+        let speculative_deltas = [0usize, 1, 2, 3, 4, 7, 8, 15, 16];
+
+        for &base_len in &checkpoint_sizes {
+            for &delta in &speculative_deltas {
+                let mut mmr = Mmr::from_leaves(&all_leaves[..base_len]);
+                let expected = mmr.clone();
+                let cp = mmr.checkpoint();
+                assert_eq!(cp.leaf_count(), base_len as u64);
+                assert!(cp.mountains.len() <= 64);
+
+                // Append speculative leaves that cross mountain merge boundaries.
+                for leaf in &all_leaves[base_len..base_len + delta] {
+                    mmr.append(*leaf);
+                }
+                assert_eq!(mmr.len(), base_len + delta);
+
+                // Roll back and assert bit-for-bit internal and external equality.
+                mmr.rollback(cp);
+                assert_eq!(mmr, expected);
+                assert_eq!(mmr.nodes, expected.nodes);
+                assert_eq!(mmr.mountains, expected.mountains);
+                assert_eq!(mmr.leaf_count(), expected.leaf_count());
+                assert_eq!(mmr.node_count(), expected.node_count());
+                assert_eq!(mmr.peaks(), expected.peaks());
+                assert_eq!(mmr.root(), expected.root());
+
+                for (idx, leaf) in all_leaves.iter().enumerate().take(base_len) {
+                    let proof = mmr.generate_proof(idx).unwrap();
+                    let expected_proof = expected.generate_proof(idx).unwrap();
+                    assert_eq!(proof, expected_proof);
+                    assert!(verify_inclusion_proof(leaf, &proof, &mmr.root()));
+                }
+
+                // Subsequent appends after rollback must match a fresh MMR.
+                let mut fresh = Mmr::from_leaves(&all_leaves[..base_len]);
+                for leaf in &all_leaves[base_len..base_len + 9] {
+                    mmr.append(*leaf);
+                    fresh.append(*leaf);
+                }
+                assert_eq!(mmr, fresh);
+                assert_eq!(mmr.root(), fresh.root());
+                for idx in [0usize, base_len, base_len + 8] {
+                    let p1 = mmr.generate_proof(idx).unwrap();
+                    let p2 = fresh.generate_proof(idx).unwrap();
+                    assert_eq!(p1, p2);
+                    assert!(verify_inclusion_proof(&all_leaves[idx], &p1, &mmr.root()));
+                }
+            }
         }
     }
 }
