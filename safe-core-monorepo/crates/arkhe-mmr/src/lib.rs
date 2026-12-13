@@ -628,6 +628,34 @@ impl Mmr {
         self.nodes.len()
     }
 
+    /// Captures a lightweight O(log N) checkpoint of the current MMR state without
+    /// copying the underlying post-order `nodes` vector.
+    pub fn checkpoint(&self) -> MmrCheckpoint {
+        MmrCheckpoint {
+            nodes_len: self.nodes.len(),
+            mountains: self.mountains.clone(),
+            leaf_count: self.leaf_count,
+        }
+    }
+
+    /// Rolls back the MMR to a previously captured [`MmrCheckpoint`] in O(log N) time.
+    ///
+    /// Truncates `self.nodes` to `checkpoint.nodes_len` and restores `self.mountains`
+    /// and `self.leaf_count`.
+    pub fn rollback(&mut self, checkpoint: MmrCheckpoint) {
+        debug_assert!(
+            checkpoint.nodes_len <= self.nodes.len(),
+            "cannot rollback MMR to a checkpoint ahead of current nodes_len"
+        );
+        debug_assert!(
+            checkpoint.leaf_count <= self.leaf_count,
+            "cannot rollback MMR to a checkpoint ahead of current leaf_count"
+        );
+        self.nodes.truncate(checkpoint.nodes_len);
+        self.mountains = checkpoint.mountains;
+        self.leaf_count = checkpoint.leaf_count;
+    }
+
     /// Returns the current mountain peaks ordered left-to-right.
     pub fn peaks(&self) -> Vec<[u8; 32]> {
         self.mountains
