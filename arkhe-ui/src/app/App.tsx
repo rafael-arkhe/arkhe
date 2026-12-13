@@ -1,6 +1,13 @@
-import { Button, ThemeToggle, TopNav, useLiveAnnouncer, useLocale } from '@arkhe/ui';
+import {
+  Button,
+  LiveAnnouncerContext,
+  ThemeToggle,
+  TopNav,
+  useLiveAnnouncer,
+  useLocale,
+} from '@arkhe/ui';
 import { KeyRound } from 'lucide-react';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 
 import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
 import { TrustRootDrawer } from './TrustRootDrawer';
@@ -14,22 +21,34 @@ type VerifierMode = 'ovb' | 'legacy-json';
 
 function AppShell() {
   const { catalog } = useLocale();
-  const { activeProfile } = useTrustRoots();
+  const { activeProfile, storageAvailable, notice } = useTrustRoots();
+  const liveAnnouncerCtx = useContext(LiveAnnouncerContext);
   const { announce } = useLiveAnnouncer();
   const [mode, setMode] = useState<VerifierMode>('ovb');
   const { wasm, onRetryWasm, onRestartVerifier } = useWasmVerifier();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [validations, setValidations] = useState<Record<string, TrustRootValidation>>({});
   const topbarTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const legacyManageBtnRef = useRef<HTMLButtonElement | null>(null);
+  const [drawerReturnFocusRef, setDrawerReturnFocusRef] = useState(topbarTriggerRef);
   const inFlightValidationsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    document.title =
+      mode === 'ovb' ? catalog.app.documentTitles.ovb : catalog.app.documentTitles.legacy;
+  }, [mode, catalog]);
 
   const onEnsureValidated = useCallback(
     (trustRootJson: string) => {
       if (wasm.kind !== 'ready' || typeof wasm.api.validateTrustRoot !== 'function') return;
       if (inFlightValidationsRef.current.has(trustRootJson)) return;
       inFlightValidationsRef.current.add(trustRootJson);
-      void wasm.api
-        .validateTrustRoot(trustRootJson)
+      const validationPromise = wasm.api.validateTrustRoot(trustRootJson);
+      if (!validationPromise || typeof validationPromise.then !== 'function') {
+        inFlightValidationsRef.current.delete(trustRootJson);
+        return;
+      }
+      void validationPromise
         .then((result) => {
           setValidations((prev) =>
             prev[trustRootJson] ? prev : { ...prev, [trustRootJson]: result },
@@ -42,6 +61,24 @@ function AppShell() {
     },
     [wasm],
   );
+
+  useEffect(() => {
+    if (wasm.kind === 'ready') {
+      onEnsureValidated(activeProfile.trustRootJson);
+    }
+  }, [wasm.kind, activeProfile.trustRootJson, onEnsureValidated]);
+
+  const activeValidation = validations[activeProfile.trustRootJson] ?? null;
+
+  const openDrawerFromTopbar = useCallback(() => {
+    setDrawerReturnFocusRef(topbarTriggerRef);
+    setDrawerOpen(true);
+  }, []);
+
+  const openDrawerFromLegacy = useCallback(() => {
+    setDrawerReturnFocusRef(legacyManageBtnRef);
+    setDrawerOpen(true);
+  }, []);
 
   return (
     <div className="ovb-app">
@@ -60,7 +97,7 @@ function AppShell() {
             aria-label={catalog.trustRoots.topbar.pillAriaLabel(activeProfile.name)}
             aria-haspopup="dialog"
             aria-expanded={drawerOpen}
-            onClick={() => setDrawerOpen(true)}
+            onClick={openDrawerFromTopbar}
           >
             <KeyRound size={14} strokeWidth={1.75} aria-hidden="true" />
             <span>{catalog.trustRoots.topbar.pillLabel(activeProfile.name)}</span>
@@ -146,9 +183,9 @@ function AppShell() {
           <OvbVerifierPanel
             wasm={wasm}
             trustRootJson={activeProfile.trustRootJson}
-            onOpenTrustRoots={() => setDrawerOpen(true)}
+            onOpenTrustRoots={openDrawerFromTopbar}
             onRestartVerifier={onRestartVerifier}
-            onAnnounceResult={announce}
+            onAnnounceResult={liveAnnouncerCtx ? announce : undefined}
           />
         ) : (
           <LegacyAttestationPanel
@@ -156,11 +193,42 @@ function AppShell() {
             initialAttestationJson={VALID_SAMPLE_ATTESTATION_JSON}
             trustRootJson={activeProfile.trustRootJson}
             defaultManualEditorOpen
-            onAnnounceResult={(message) => {
-              if (message) {
-                announce(message, 'polite');
-              }
-            }}
+            hideTrustRootEditor
+            trustRootProfilesSlot={
+              <div className="ovb-legacy-trust-root">
+                <div className="ovb-legacy-trust-root__row">
+                  <span data-testid="legacy-trust-root-value">
+                    {activeProfile.name}
+                    {activeValidation?.ok
+                      ? ` · ${catalog.trustRoots.summaryBar.validKeys(activeValidation.keyCount)}`
+                      : ''}
+                  </span>
+                  <Button
+                    ref={legacyManageBtnRef}
+                    type="button"
+                    variant="secondary"
+                    data-testid="manage-trust-roots-btn"
+                    onClick={openDrawerFromLegacy}
+                  >
+                    {catalog.trustRoots.summaryBar.manageButton}
+                  </Button>
+                </div>
+                {!storageAvailable && notice && (
+                  <p data-testid="legacy-trust-root-notice" className="ovb-text-muted">
+                    {notice}
+                  </p>
+                )}
+              </div>
+            }
+            onAnnounceResult={
+              liveAnnouncerCtx
+                ? (message) => {
+                    if (message) {
+                      announce(message, 'polite');
+                    }
+                  }
+                : undefined
+            }
           />
         )}
       </main>
@@ -172,7 +240,7 @@ function AppShell() {
         validations={validations}
         onEnsureValidated={onEnsureValidated}
         onClose={() => setDrawerOpen(false)}
-        returnFocusRef={topbarTriggerRef}
+        returnFocusRef={drawerReturnFocusRef}
       />
     </div>
   );

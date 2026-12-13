@@ -393,7 +393,7 @@ describe('SideNav', () => {
       />,
     );
 
-    expect(container.querySelectorAll('button')).toHaveLength(2);
+    expect(container.querySelectorAll('nav[data-slot="side-nav"] button')).toHaveLength(2);
     expect(q(container, '[data-testid="nav-verify"]').getAttribute('aria-current')).toBe('page');
     expect(q(container, '[data-testid="nav-gguf"]').getAttribute('aria-current')).toBeNull();
     expect(container.querySelector('[data-testid="nav-ledger"]')).toBeNull();

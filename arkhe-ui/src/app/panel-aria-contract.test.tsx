@@ -625,7 +625,9 @@ describe('Panel ARIA and key-only WASM phase contract', () => {
       await flushMicrotasks();
 
       const liveReport = container.querySelector('[data-testid="live-report"]');
-      expect(liveReport?.textContent).toContain(EN.app.desktop.modelAttestation.reportTitle);
+      expect(liveReport?.textContent).toContain(
+        EN.app.desktop.modelAttestation.linkedSummaryPrefix,
+      );
       expect(liveReport?.textContent).toContain(EN.app.reportCard.verdicts.verified);
 
       // Navigate to Updates workflow and check UpdateResultCard progress phase live region

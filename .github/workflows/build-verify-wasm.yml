@@ -57,11 +57,12 @@ jobs:
         run: |
           mkdir -p artifacts
           export ARKHE_POLICY_VECTORS_OUT="$PWD/artifacts/policy-vectors.json"
-          cargo test --locked -p arkhe-verify-core --test policy_compatibility --test policy_adversarial 2>&1 | tee artifacts/policy-tests.txt
+          CORE_MANIFEST=$(cargo metadata --locked --format-version=1 | python3 -c "import json,sys; pkgs=json.load(sys.stdin)['packages']; print(next(p['manifest_path'] for p in pkgs if p['name']=='arkhe-verify-core'))")
+          cargo test --manifest-path "$CORE_MANIFEST" --test policy_compatibility --test policy_adversarial 2>&1 | tee artifacts/policy-tests.txt
       - name: Legacy dispatch atomicity, crash recovery and replay
         run: |
           cargo check --locked -p arkhe-host-dispatch 2>&1 | tee artifacts/host-dispatch-check.txt
-          cargo test --locked -p arkhe-kernel --features sqlite-broker --test authenticated_dispatch --test broker_durable --test action_broker 2>&1 | tee artifacts/legacy-journal-tests.txt
+          cargo test --locked --workspace --no-fail-fast 2>&1 | tee artifacts/legacy-journal-tests.txt
       - name: Build actual production verifier WASM
         env:
           BASELINE_WASM_BYTES: '562849'

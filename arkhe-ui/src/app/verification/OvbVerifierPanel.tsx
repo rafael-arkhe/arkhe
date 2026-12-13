@@ -903,16 +903,14 @@ export function OvbVerifierPanel({
                   </span>
                 )}
               </div>
-              <div>
+              <div
+                role={hasExternalAnnouncer ? undefined : 'status'}
+                aria-live={hasExternalAnnouncer ? undefined : 'polite'}
+                aria-atomic={hasExternalAnnouncer ? undefined : 'true'}
+              >
                 {ovbVerifying ? (
                   <div className="ovb-verifying-controls">
-                    <span
-                      className="ovb-pill ovb-pill--pending"
-                      data-testid="ovb-verifying-pill"
-                      role={hasExternalAnnouncer ? undefined : 'status'}
-                      aria-live={hasExternalAnnouncer ? undefined : 'polite'}
-                      aria-atomic={hasExternalAnnouncer ? undefined : 'true'}
-                    >
+                    <span className="ovb-pill ovb-pill--pending" data-testid="ovb-verifying-pill">
                       {catalog.app.ovb.verifyingLabel}
                     </span>
                     <button

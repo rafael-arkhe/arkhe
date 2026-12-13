@@ -276,7 +276,7 @@ describe('App accessibility — errors, live status regions, headings, and local
     const select = container.querySelector<HTMLSelectElement>('[data-testid="locale-selector"]');
     expect(select).not.toBeNull();
     expect(document.documentElement.lang).toBe('pt-BR');
-    expect(document.title).toBe(PT_BR.documentTitle);
+    expect(document.title).toBe(PT_BR.app.documentTitles.ovb);
 
     const options = Array.from(select?.querySelectorAll('option') ?? []);
     expect(options.map((opt) => [opt.value, opt.getAttribute('lang')])).toEqual([
@@ -292,6 +292,6 @@ describe('App accessibility — errors, live status regions, headings, and local
     });
 
     expect(document.documentElement.lang).toBe('en');
-    expect(document.title).toBe(EN.documentTitle);
+    expect(document.title).toBe(EN.app.documentTitles.ovb);
   });
 });

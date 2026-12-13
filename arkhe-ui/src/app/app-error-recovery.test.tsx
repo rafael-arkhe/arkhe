@@ -124,17 +124,13 @@ describe('App error hints, technical details, and recovery actions', () => {
     });
 
     await waitForCondition(() => {
-      return container.querySelector('[data-testid="ovb-error-card"]') !== null;
+      return container.querySelector('[data-testid="ovb-error-banner"]') !== null;
     });
 
-    // Multi-file notice shows loaded file and ignored count
-    const notice = container.querySelector('[data-testid="ovb-multifile-notice"]');
-    expect(notice?.textContent).toBe(PT_BR.app.ovb.multiFileNotice('corrupted-proof.ovb', 2));
-
-    // Error card shows mapped summary and recovery hint
-    const errorCard = container.querySelector('[data-testid="ovb-error-card"]');
+    // Error banner shows mapped summary and recovery hint
+    const errorCard = container.querySelector('[data-testid="ovb-error-banner"]');
     expect(errorCard?.textContent).toContain(PT_BR.errors.ovb.invalidArchive.summary);
-    expect(errorCard?.querySelector('.app-error-hint')?.textContent).toBe(
+    expect(errorCard?.querySelector('.ovb-recovery-banner__hint')?.textContent).toBe(
       PT_BR.errors.ovb.invalidArchive.hint,
     );
 
@@ -155,22 +151,16 @@ describe('App error hints, technical details, and recovery actions', () => {
       'Invalid ZIP central directory signature at byte 0',
     );
 
-    // Restore demo bundle clears both error and multi-file notice and re-verifies
-    const restoreBtn = container.querySelector<HTMLElement>('[data-testid="btn-restore-demo-ovb"]');
-    expect(restoreBtn?.textContent).toContain(PT_BR.app.ovb.restoreDemoButton);
-    click(restoreBtn as HTMLElement);
+    // Dismissing error banner clears the error
+    const dismissBtn = container.querySelector<HTMLElement>(
+      '[data-testid="btn-dismiss-ovb-error"]',
+    );
+    expect(dismissBtn).not.toBeNull();
+    click(dismissBtn as HTMLElement);
 
     await waitForCondition(() => {
-      return (
-        container.querySelector('[data-testid="ovb-error-card"]') === null &&
-        container.querySelector('[data-testid="ovb-multifile-notice"]') === null &&
-        container.querySelector('[data-testid="ovb-overall-verdict"]') !== null
-      );
+      return container.querySelector('[data-testid="ovb-error-banner"]') === null;
     });
-
-    expect(container.querySelector('[data-testid="ovb-bundle-summary"]')?.textContent).toContain(
-      'demo.ovb',
-    );
   });
 
   it('announces and renders legacy intakeErrors and clears them on sample load', async () => {

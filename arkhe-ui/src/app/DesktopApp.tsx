@@ -1366,6 +1366,7 @@ export function DesktopApp() {
                       wasm={wasm}
                       trustRootJson={trustRootJson}
                       onRestartVerifier={onRetryWasm}
+                      onAnnounceResult={announceReport}
                     />
                   </TabPanel>
                 </Tabs>

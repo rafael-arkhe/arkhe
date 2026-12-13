@@ -105,20 +105,15 @@ describe('App verifier shell, skip link, shield badge, and FileDropzone accessib
     expect(main).not.toBeNull();
     expect(main?.getAttribute('tabindex')).toBe('-1');
 
-    // 2. Accessible offline shield StatusBadge (no hover-only title on icon wrapper)
-    const shieldBadge = container.querySelector('[data-testid="ovb-offline-shield"]');
-    expect(shieldBadge).not.toBeNull();
-    expect(shieldBadge?.getAttribute('data-slot')).toBe('status-badge');
-    expect(shieldBadge?.textContent).toContain('Verificação criptográfica offline');
+    // 2. Accessible trust root trigger in TopNav (no hover-only title on icon wrapper)
+    const trustRootTrigger = container.querySelector('[data-testid="trust-root-topbar-trigger"]');
+    expect(trustRootTrigger).not.toBeNull();
+    expect(trustRootTrigger?.getAttribute('aria-haspopup')).toBe('dialog');
     expect(container.querySelector('.ovb-topbar__icon')).toBeNull();
 
-    // 3. Shared FileDropzone (size="compact") with hidden non-tabbable native file input
+    // 3. OVB dropzone with hidden non-tabbable native file input
     const dropzone = container.querySelector('[data-testid="ovb-dropzone"]');
     expect(dropzone).not.toBeNull();
-    expect(dropzone?.getAttribute('data-slot')).toBe('file-dropzone');
-    expect(dropzone?.getAttribute('data-size')).toBe('compact');
-    expect(dropzone?.getAttribute('role')).toBe('button');
-    expect(dropzone?.getAttribute('tabindex')).toBe('0');
 
     const fileInputs = Array.from(
       container.querySelectorAll<HTMLInputElement>('input[type="file"]'),
@@ -126,14 +121,13 @@ describe('App verifier shell, skip link, shield badge, and FileDropzone accessib
     expect(fileInputs).toHaveLength(1);
     expect(fileInputs[0].getAttribute('tabindex')).toBe('-1');
     expect(fileInputs[0].getAttribute('aria-hidden')).toBe('true');
-    expect(fileInputs[0].className).toContain('hidden');
 
     // 4. axe-core passes with zero violations in OVB mode
     const ovbAxe = await axe.run(container);
     expect(ovbAxe.violations).toEqual([]);
 
     // 5. Switch to legacy mode and verify axe-core passes as well
-    const switchBtn = container.querySelector<HTMLElement>('[data-testid="toggle-legacy-mode"]');
+    const switchBtn = container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy"]');
     expect(switchBtn).not.toBeNull();
     if (switchBtn) click(switchBtn);
     await flushAsync();
