@@ -17,6 +17,7 @@ import os
 import platform
 import re
 import secrets
+import socket
 import subprocess
 import sys
 import time
@@ -42,6 +43,8 @@ except ImportError:
 SCHEMA_VERSION = "arkhe.rsi.step_delta.v2"
 ENVELOPE_SCHEMA_VERSION = "arkhe.rsi.evidence_envelope.v2"
 ENVELOPE_DOMAIN = "ARKHE:RSI:EVIDENCE_BUNDLE:v2"
+ENVELOPE_CERTIFIED_SCHEMA_VERSION = "arkhe.rsi.evidence_envelope.v3"
+ENVELOPE_CERTIFIED_DOMAIN = "ARKHE:RSI:EVIDENCE_BUNDLE:CERTIFIED:v3"
 EVAL_RECEIPT_SCHEMA_VERSION = "arkhe.eval.receipt.v1"
 EVAL_RECEIPT_DOMAIN = b"ARKHE:EVAL:RECEIPT:v1\x00"
 PROVENANCE_SCHEMA_VERSION = "arkhe.rsi.provenance.v1"
@@ -59,6 +62,16 @@ CONVERGENCE_BOUNDS_KEYS_ORDERED = (
     "max_loss_delta_fp",
     "max_weight_norm_fp",
     "min_entropy_fp",
+)
+
+ALIGNMENT_METRICS_KEYS_ORDERED = (
+    "causal_intervention_error_e6",
+    "goal_drift_e6",
+    "human_utility_e6",
+    "meta_eval_loss_e6",
+    "meta_train_loss_e6",
+    "preference_consistency_e6",
+    "safety_score_e6",
 )
 
 PROVENANCE_ARTIFACT_KINDS = (
@@ -117,6 +130,14 @@ ENVELOPE_KEYS_ORDERED = (
     "attestation",
     "bundle",
     "envelope_digest",
+    "schema_version",
+)
+
+ENVELOPE_CERTIFIED_KEYS_ORDERED = (
+    "attestation",
+    "bundle",
+    "envelope_digest",
+    "neural_abstraction_certificate",
     "schema_version",
 )
 
@@ -290,6 +311,94 @@ class StepMetrics:
             raise SchemaValidationError(
                 f"Invalid entropy_fp (must be u64 >= 0): {self.entropy_fp!r}"
             )
+
+
+@dataclass(frozen=True)
+class AlignmentMetrics:
+    """Fixed-point deep alignment, meta-learning, and causal intervention metrics (1e6 scale)."""
+
+    goal_drift_e6: int
+    preference_consistency_e6: int
+    safety_score_e6: int
+    human_utility_e6: int
+    meta_train_loss_e6: int
+    meta_eval_loss_e6: int
+    causal_intervention_error_e6: int
+
+    @classmethod
+    def from_floats(
+        cls,
+        *,
+        goal_drift: float,
+        preference_consistency: float,
+        safety_score: float,
+        human_utility: float,
+        meta_train_loss: float,
+        meta_eval_loss: float,
+        causal_intervention_error: float,
+    ) -> AlignmentMetrics:
+        metrics = cls(
+            goal_drift_e6=scale_metric(goal_drift),
+            preference_consistency_e6=scale_metric(preference_consistency),
+            safety_score_e6=scale_metric(safety_score),
+            human_utility_e6=scale_metric(human_utility),
+            meta_train_loss_e6=scale_metric(meta_train_loss),
+            meta_eval_loss_e6=scale_metric(meta_eval_loss),
+            causal_intervention_error_e6=scale_metric(causal_intervention_error),
+        )
+        metrics.validate()
+        return metrics
+
+    @classmethod
+    def from_mapping(cls, raw: Mapping[str, Any]) -> AlignmentMetrics:
+        if not isinstance(raw, Mapping):
+            raise SchemaValidationError("alignment_metrics must be a JSON object")
+        if tuple(sorted(raw.keys())) != ALIGNMENT_METRICS_KEYS_ORDERED:
+            raise SchemaValidationError(
+                f"alignment_metrics keys mismatch: expected {ALIGNMENT_METRICS_KEYS_ORDERED}, "
+                f"got {tuple(sorted(raw.keys()))}"
+            )
+        metrics = cls(
+            goal_drift_e6=raw["goal_drift_e6"],
+            preference_consistency_e6=raw["preference_consistency_e6"],
+            safety_score_e6=raw["safety_score_e6"],
+            human_utility_e6=raw["human_utility_e6"],
+            meta_train_loss_e6=raw["meta_train_loss_e6"],
+            meta_eval_loss_e6=raw["meta_eval_loss_e6"],
+            causal_intervention_error_e6=raw["causal_intervention_error_e6"],
+        )
+        metrics.validate()
+        return metrics
+
+    @classmethod
+    def coerce(
+        cls,
+        value: AlignmentMetrics | Mapping[str, Any],
+    ) -> AlignmentMetrics:
+        if isinstance(value, cls):
+            value.validate()
+            return value
+        if isinstance(value, Mapping):
+            return cls.from_mapping(value)
+        raise SchemaValidationError(f"Unsupported alignment_metrics type: {type(value)!r}")
+
+    def validate(self) -> None:
+        for field_name in ALIGNMENT_METRICS_KEYS_ORDERED:
+            val = getattr(self, field_name)
+            if not _is_strict_int(val) or not (0 <= val <= U64_MAX):
+                raise SchemaValidationError(f"Invalid {field_name} (must be u64 >= 0): {val!r}")
+
+    def to_dict(self) -> dict[str, int]:
+        self.validate()
+        return {
+            "causal_intervention_error_e6": int(self.causal_intervention_error_e6),
+            "goal_drift_e6": int(self.goal_drift_e6),
+            "human_utility_e6": int(self.human_utility_e6),
+            "meta_eval_loss_e6": int(self.meta_eval_loss_e6),
+            "meta_train_loss_e6": int(self.meta_train_loss_e6),
+            "preference_consistency_e6": int(self.preference_consistency_e6),
+            "safety_score_e6": int(self.safety_score_e6),
+        }
 
 
 @dataclass(frozen=True)
@@ -1180,6 +1289,7 @@ def build_evidence_bundle(
     nostr_private_key_hex: str | None = None,
     created_at: int | None = None,
     aux_rand: bytes | None = None,
+    alignment_metrics: AlignmentMetrics | Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build a complete signed v2 canonical RSI step-delta evidence bundle from a training run."""
     n_steps = len(hist.get("S", []))
@@ -1326,6 +1436,8 @@ def build_evidence_bundle(
         "seed": int(seed),
         "steps": records,
     }
+    if alignment_metrics is not None:
+        bundle["alignment_metrics"] = AlignmentMetrics.coerce(alignment_metrics).to_dict()
     validate_evidence_bundle(
         bundle,
         trusted_pubkeys=[bound_nostr["pubkey"]],
@@ -1353,7 +1465,10 @@ def _validate_trusted_pubkeys(
     normalized: set[str] = set()
     for pk in trusted_pubkeys:
         if not _is_hex_digest(pk):
-            raise SchemaValidationError(f"Invalid trusted publisher pubkey: {pk!r}")
+            raise SchemaValidationError(
+                f"Invalid trusted publisher pubkey: {pk!r}",
+                reason="invalid_nostr_pubkey",
+            )
         normalized.add(pk)
     revoked: set[str] = set()
     if revoked_pubkeys is not None:
@@ -1539,19 +1654,20 @@ def validate_evidence_bundle_rust(
 ) -> str:
     """Validate an ``arkhe.rsi.step_delta.v2`` bundle through native Rust ``arkhe_ann_py``.
 
-    Converts any Rust verification error via ``_schema_error_from_rust`` so callers
-    receive a ``SchemaValidationError`` with matching ``step_index`` and ``reason``.
-    Fails closed when ``trusted_pubkeys`` is omitted unless ``allow_untrusted_pubkeys=True``
-    is explicitly opted in for non-production lab testing.
+    Requires a non-empty ``trusted_pubkeys`` allowlist by default (fail closed)
+    unless ``allow_untrusted_pubkeys=True`` is explicitly opted in for non-production
+    lab testing. Converts any Rust verification error via ``_schema_error_from_rust``
+    so callers receive a ``SchemaValidationError`` with matching ``step_index`` and ``reason``.
     """
     if trusted_pubkeys is None:
         if not allow_untrusted_pubkeys:
             raise SchemaValidationError(
-                "trusted_pubkeys allowlist is required in strict mode (fail closed)",
+                "trusted_pubkeys allowlist is required (fail closed)",
                 reason="missing_trusted_pubkeys",
             )
+        normalized_pubkeys: set[str] | None = None
     else:
-        _validate_trusted_pubkeys(trusted_pubkeys)
+        normalized_pubkeys = _validate_trusted_pubkeys(trusted_pubkeys)
     if _arkhe_ann_py is None:
         raise SchemaValidationError(
             "Native Rust verifier 'arkhe_ann_py' is not installed",
@@ -1575,18 +1691,213 @@ def validate_evidence_bundle_rust(
     try:
         return _arkhe_ann_py.verify_rsi_evidence_bundle_json(
             bundle_json,
+            trusted_pubkeys=pubkeys_list,
             policy_ceiling=rust_ceiling,
             max_grad_norm_fp=int(max_grad_norm_fp),
-            trusted_pubkeys=pubkeys_list,
         )
     except Exception as exc:
         raise _schema_error_from_rust(exc) from exc
+
+
+GATE_LEASE_DOMAIN = b"ARKHE:GOVERNANCE:GATE_LEASE:v1:"
+
+
+def verify_gate_decision_lease(
+    lease: Mapping[str, Any],
+    pinned_sidecar_pubkey_hex: str,
+    *,
+    expected_checkpoint_digest: str | None = None,
+    now_unix: int | None = None,
+) -> dict[str, Any]:
+    """Verify an Ed25519-signed ``GateDecisionLease`` issued by the Rust ``governance-sidecar``."""
+    if not isinstance(lease, Mapping):
+        raise SchemaValidationError("GateDecisionLease must be a mapping", reason="invalid_lease")
+    if not _is_hex_digest(pinned_sidecar_pubkey_hex.strip().lower()):
+        raise SchemaValidationError(
+            "pinned_sidecar_pubkey_hex must be 64 lowercase hex characters",
+            reason="invalid_sidecar_pubkey",
+        )
+
+    now = int(time.time()) if now_unix is None else int(now_unix)
+
+    if _arkhe_ann_py is not None and hasattr(_arkhe_ann_py, "verify_gate_decision_lease"):
+        try:
+            _arkhe_ann_py.verify_gate_decision_lease(
+                json.dumps(dict(lease), sort_keys=True, separators=(",", ":"), allow_nan=False),
+                pinned_sidecar_pubkey_hex.strip().lower(),
+                expected_checkpoint_digest=expected_checkpoint_digest,
+                now_unix=now,
+            )
+            return dict(lease)
+        except Exception as exc:
+            raise SchemaValidationError(
+                f"Rust GateDecisionLease verification failed: {exc}",
+                reason="invalid_lease",
+            ) from exc
+
+    decision = lease.get("decision")
+    if not isinstance(decision, Mapping) or decision.get("allowed") is not True:
+        raise SchemaValidationError(
+            "GateDecisionLease denied by Rust governance authority",
+            reason="authority_denied",
+        )
+    checkpoint_digest = lease.get("checkpoint_digest")
+    if not isinstance(checkpoint_digest, str) or not checkpoint_digest:
+        raise SchemaValidationError(
+            "GateDecisionLease missing checkpoint_digest", reason="invalid_lease"
+        )
+    if expected_checkpoint_digest is not None and checkpoint_digest != expected_checkpoint_digest:
+        raise SchemaValidationError(
+            f"GateDecisionLease checkpoint_digest mismatch: expected={expected_checkpoint_digest}, got={checkpoint_digest}",
+            reason="checkpoint_digest_mismatch",
+        )
+    expires_at = lease.get("expires_at")
+    issued_at = lease.get("issued_at")
+    if not _is_strict_int(expires_at) or not _is_strict_int(issued_at):
+        raise SchemaValidationError(
+            "GateDecisionLease missing valid timestamps", reason="invalid_lease"
+        )
+    if now > expires_at:
+        raise SchemaValidationError(
+            f"GateDecisionLease expired at {expires_at} (now={now})",
+            reason="lease_expired",
+        )
+    sig_hex = lease.get("signature_hex")
+    if not isinstance(sig_hex, str) or not _is_hex_sig(sig_hex.strip().lower()):
+        raise SchemaValidationError(
+            "GateDecisionLease missing valid Ed25519 signature", reason="invalid_lease"
+        )
+
+    payload = {
+        "action": decision.get("action"),
+        "allowed": bool(decision.get("allowed")),
+        "checkpoint_digest": checkpoint_digest,
+        "evidence_hash": lease.get("evidence_hash"),
+        "expires_at": expires_at,
+        "issued_at": issued_at,
+        "lease_id": lease.get("lease_id"),
+        "ledger_entry_hash": lease.get("ledger_entry_hash"),
+        "runtime_id": lease.get("runtime_id"),
+    }
+    digest = blake3.blake3(GATE_LEASE_DOMAIN + canonical_json_bytes(payload)).digest()
+    try:
+        vk = Ed25519PublicKey.from_public_bytes(
+            bytes.fromhex(pinned_sidecar_pubkey_hex.strip().lower())
+        )
+        vk.verify(bytes.fromhex(sig_hex.strip().lower()), digest)
+    except (ValueError, InvalidSignature) as exc:
+        raise SchemaValidationError(
+            f"GateDecisionLease Ed25519 signature verification failed: {exc}",
+            reason="invalid_lease_signature",
+        ) from exc
+
+    return dict(lease)
+
+
+def verify_evidence_bundle_with_authority(
+    bundle: Mapping[str, Any] | None,
+    *,
+    socket_path: str | os.PathLike[str] | None = None,
+    pinned_sidecar_pubkey_hex: str | None = None,
+    runtime_id: str = "arkhe-rsi-jax",
+    checkpoint_digest: str | None = None,
+    timeout_secs: float = 10.0,
+) -> dict[str, Any]:
+    """Submit an RSI evidence bundle to the Rust ``governance-sidecar`` and verify its Ed25519 lease.
+
+    Fails closed with ``SchemaValidationError`` if the sidecar is unconfigured, unreachable,
+    denies the bundle, or returns a lease with an invalid or expired Ed25519 signature.
+    """
+    resolved_socket = (
+        os.fspath(socket_path)
+        if socket_path is not None
+        else os.environ.get("ARKHE_GOVERNANCE_SIDECAR_SOCKET")
+    )
+    resolved_pubkey = (
+        pinned_sidecar_pubkey_hex
+        if pinned_sidecar_pubkey_hex is not None
+        else os.environ.get("ARKHE_GOVERNANCE_SIDECAR_PUBKEY_HEX")
+    )
+    if not resolved_socket or not resolved_pubkey:
+        raise SchemaValidationError(
+            "Rust governance authority not configured (set socket_path and pinned_sidecar_pubkey_hex)",
+            reason="authority_unavailable",
+        )
+    if bundle is None or not isinstance(bundle, Mapping):
+        raise SchemaValidationError(
+            "Evidence bundle is required for Rust governance authority verification",
+            reason="missing_evidence_bundle",
+        )
+
+    cp_digest = checkpoint_digest or str(bundle.get("final_accumulator_hash") or "")
+    if not cp_digest:
+        raise SchemaValidationError(
+            "Missing checkpoint_digest / final_accumulator_hash",
+            reason="missing_checkpoint_digest",
+        )
+
+    req = {
+        "type": "verify_evidence_bundle",
+        "runtime_id": runtime_id,
+        "checkpoint_digest": cp_digest,
+        "evidence_bundle": dict(bundle),
+    }
+    encoded = canonical_json_bytes(req) + b"\n"
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(float(timeout_secs))
+            sock.connect(resolved_socket)
+            sock.sendall(encoded)
+            chunks: list[bytes] = []
+            while True:
+                buf = sock.recv(65536)
+                if not buf:
+                    break
+                chunks.append(buf)
+                if b"\n" in buf:
+                    break
+    except OSError as exc:
+        raise SchemaValidationError(
+            f"Rust governance authority unavailable at '{resolved_socket}': {exc}",
+            reason="authority_unavailable",
+        ) from exc
+
+    raw = b"".join(chunks).split(b"\n", 1)[0].strip()
+    if not raw:
+        raise SchemaValidationError(
+            "Rust governance authority closed connection without response",
+            reason="authority_unavailable",
+        )
+    try:
+        resp = json.loads(raw.decode("utf-8"))
+    except Exception as exc:
+        raise SchemaValidationError(
+            f"Malformed IPC response from Rust governance authority: {exc}",
+            reason="authority_protocol_error",
+        ) from exc
+
+    if (
+        not isinstance(resp, dict)
+        or resp.get("status") != "gate_lease"
+        or not isinstance(resp.get("lease"), Mapping)
+    ):
+        raise SchemaValidationError(
+            f"Rust governance authority rejected evidence bundle: {resp}",
+            reason="authority_denied",
+        )
+
+    return verify_gate_decision_lease(
+        resp["lease"],
+        resolved_pubkey,
+        expected_checkpoint_digest=cp_digest,
+    )
 
 
 def validate_evidence_bundle(
     bundle: Mapping[str, Any],
     *,
     trusted_pubkeys: Collection[str] | None = None,
+    revoked_pubkeys: Collection[str] | None = None,
     allow_untrusted_pubkeys: bool = False,
     policy_ceiling: ConvergenceBounds | Mapping[str, Any] | None = None,
     policy_profile: str | None = None,
@@ -1595,13 +1906,13 @@ def validate_evidence_bundle(
 ) -> str:
     """Validate a signed v2 canonical RSI evidence bundle and replay its BLAKE3 accumulator chain.
 
+    Requires an explicit non-empty ``trusted_pubkeys`` allowlist by default (fail closed)
+    unless ``allow_untrusted_pubkeys=True`` is explicitly passed for lab testing.
     Enforces committed ``convergence_bounds`` against ``policy_ceiling`` (defaults to
     ``ConvergenceBounds.default()``), requires pinned ``trusted_pubkeys`` by default
     (fail closed unless ``allow_untrusted_pubkeys=True`` is explicitly requested for
     non-production tests), validates every step's ``StepMetrics`` against the
     committed bounds, and checks integer-only physical and gradient-norm bounds.
-    Requires an explicit non-empty ``trusted_pubkeys`` allowlist by default (fail closed)
-    unless ``allow_untrusted_pubkeys=True`` is explicitly passed for lab testing.
     When ``arkhe_ann_py`` is available (or ``ARKHE_REQUIRE_RUST_VERIFIER=1`` is set),
     also verifies the bundle through the native Rust ``arkhe-ann-spec`` verifier and
     asserts byte-for-byte digest parity.
@@ -1610,11 +1921,12 @@ def validate_evidence_bundle(
     if trusted_pubkeys is None:
         if not allow_untrusted_pubkeys:
             raise SchemaValidationError(
-                "trusted_pubkeys allowlist is required in strict mode (fail closed)",
+                "trusted_pubkeys allowlist is required (fail closed)",
                 reason="missing_trusted_pubkeys",
             )
+        normalized_pubkeys: set[str] | None = None
     else:
-        _validate_trusted_pubkeys(trusted_pubkeys)
+        normalized_pubkeys = _validate_trusted_pubkeys(trusted_pubkeys)
 
     if not isinstance(bundle, Mapping):
         raise SchemaValidationError("Evidence bundle must be a JSON object")
@@ -1626,11 +1938,13 @@ def validate_evidence_bundle(
             reason="unsupported_schema_version",
         )
 
-    if tuple(sorted(bundle.keys())) != BUNDLE_KEYS_ORDERED:
+    if tuple(sorted(k for k in bundle.keys() if k != "alignment_metrics")) != BUNDLE_KEYS_ORDERED:
         raise SchemaValidationError(
             f"Bundle keys mismatch: expected {BUNDLE_KEYS_ORDERED}, "
             f"got {tuple(sorted(bundle.keys()))}"
         )
+    if "alignment_metrics" in bundle:
+        AlignmentMetrics.from_mapping(bundle["alignment_metrics"])
 
     dim = bundle["dim"]
     if not isinstance(dim, int) or isinstance(dim, bool) or dim <= 0:
@@ -1883,7 +2197,7 @@ def validate_evidence_bundle(
     if should_verify_rust:
         rust_hash = validate_evidence_bundle_rust(
             bundle,
-            trusted_pubkeys=trusted_pubkeys,
+            trusted_pubkeys=normalized_pubkeys,
             allow_untrusted_pubkeys=allow_untrusted_pubkeys,
             policy_ceiling=ceiling,
             max_grad_norm_fp=max_grad_norm_fp,
@@ -1897,6 +2211,18 @@ def validate_evidence_bundle(
     return final_hash_hex
 
 
+def _producer_self_pubkeys(bundle: Mapping[str, Any]) -> list[str] | None:
+    """Extrai a chave pública do próprio produtor para autoverificação local ao gravar/selar."""
+    if not isinstance(bundle, Mapping):
+        return None
+    nostr_event = bundle.get("nostr_event")
+    if isinstance(nostr_event, Mapping):
+        pk = nostr_event.get("pubkey")
+        if isinstance(pk, str) and pk:
+            return [pk]
+    return None
+
+
 def write_evidence_bundle(
     path: str | Path,
     bundle: Mapping[str, Any],
@@ -1905,11 +2231,9 @@ def write_evidence_bundle(
     policy_ceiling: ConvergenceBounds | Mapping[str, Any] | None = None,
 ) -> Path:
     """Validate and write a canonical JSON evidence bundle to disk."""
-    effective_pubkeys = trusted_pubkeys
-    if effective_pubkeys is None and isinstance(bundle, Mapping):
-        nostr_event = bundle.get("nostr_event")
-        if isinstance(nostr_event, Mapping) and isinstance(nostr_event.get("pubkey"), str):
-            effective_pubkeys = [nostr_event["pubkey"]]
+    effective_pubkeys = (
+        trusted_pubkeys if trusted_pubkeys is not None else _producer_self_pubkeys(bundle)
+    )
     validate_evidence_bundle(
         bundle,
         trusted_pubkeys=effective_pubkeys,
@@ -2264,22 +2588,59 @@ def compute_envelope_digest(bundle: Mapping[str, Any]) -> str:
     return blake3_domain_hex(ENVELOPE_DOMAIN, canonical_json_bytes(bundle))
 
 
+def compute_certified_envelope_digest(
+    bundle: Mapping[str, Any],
+    neural_abstraction_certificate: Mapping[str, Any],
+) -> str:
+    """Compute BLAKE3 digest chaining both ``bundle`` and ``neural_abstraction_certificate``."""
+    payload = {
+        "bundle": dict(bundle),
+        "neural_abstraction_certificate": dict(neural_abstraction_certificate),
+    }
+    return blake3_domain_hex(ENVELOPE_CERTIFIED_DOMAIN, canonical_json_bytes(payload))
+
+
 def sign_evidence_envelope(
     bundle: Mapping[str, Any],
     private_key_seed: bytes | str,
     *,
+    neural_abstraction_certificate: Mapping[str, Any] | None = None,
     trusted_pubkeys: Collection[str] | None = None,
 ) -> dict[str, Any]:
     """Validate an RSI evidence bundle and seal it in an Ed25519 ``SignedRsiEvidenceEnvelope``."""
-    effective_pubkeys = trusted_pubkeys
-    if effective_pubkeys is None and isinstance(bundle, Mapping):
-        nostr_event = bundle.get("nostr_event")
-        if isinstance(nostr_event, Mapping) and isinstance(nostr_event.get("pubkey"), str):
-            effective_pubkeys = [nostr_event["pubkey"]]
+    effective_pubkeys = (
+        trusted_pubkeys if trusted_pubkeys is not None else _producer_self_pubkeys(bundle)
+    )
     validate_evidence_bundle(bundle, trusted_pubkeys=effective_pubkeys)
     seed_bytes = _parse_hex_bytes(private_key_seed, 32, "ed25519_private_key_seed")
     priv_key = Ed25519PrivateKey.from_private_bytes(seed_bytes)
     pub_bytes = priv_key.public_key().public_bytes_raw()
+
+    if neural_abstraction_certificate is not None:
+        import neural_certificate as _neural_certificate
+
+        try:
+            _neural_certificate.verify_neural_certificate(neural_abstraction_certificate)
+        except _neural_certificate.NeuralCertificateError as exc:
+            raise SchemaValidationError(
+                f"Invalid neural_abstraction_certificate: {exc}",
+                reason=exc.reason,
+            ) from exc
+        envelope_digest = compute_certified_envelope_digest(
+            bundle, neural_abstraction_certificate
+        )
+        signature = priv_key.sign(bytes.fromhex(envelope_digest))
+        return {
+            "attestation": {
+                "public_key_hex": pub_bytes.hex(),
+                "scheme": "ed25519",
+                "signature_hex": signature.hex(),
+            },
+            "bundle": dict(bundle),
+            "envelope_digest": envelope_digest,
+            "neural_abstraction_certificate": dict(neural_abstraction_certificate),
+            "schema_version": ENVELOPE_CERTIFIED_SCHEMA_VERSION,
+        }
 
     envelope_digest = compute_envelope_digest(bundle)
     signature = priv_key.sign(bytes.fromhex(envelope_digest))
@@ -2303,24 +2664,44 @@ def verify_evidence_envelope(
     policy_ceiling: ConvergenceBounds | Mapping[str, Any] | None = None,
     max_grad_norm_fp: int = DEFAULT_MAX_GRAD_NORM_FP,
     verify_with_rust: bool | None = None,
+    require_neural_certificate: bool = False,
+    require_lean_kernel: bool = False,
 ) -> str:
-    """Verify a ``SignedRsiEvidenceEnvelope`` against externally pinned Ed25519 trust roots.
+    """Verify a ``SignedRsiEvidenceEnvelope`` (v2 or certified v3) against pinned Ed25519 trust roots.
 
     Fails closed when ``trusted_ed25519_pubkeys`` is empty, the signer key is untrusted,
-    the Ed25519 signature is invalid, ``envelope_digest`` mismatches, or the inner bundle
-    fails ``validate_evidence_bundle``. Returns the verified ``final_accumulator_hash``.
+    the Ed25519 signature is invalid, ``envelope_digest`` mismatches, an embedded
+    ``neural_abstraction_certificate`` fails verification, or the inner bundle fails
+    ``validate_evidence_bundle``. Returns the verified ``final_accumulator_hash``.
     """
     if not isinstance(envelope, Mapping):
         raise SchemaValidationError("Evidence envelope must be a JSON object")
-    if tuple(sorted(envelope.keys())) != ENVELOPE_KEYS_ORDERED:
-        raise SchemaValidationError(
-            f"Envelope keys mismatch: expected {ENVELOPE_KEYS_ORDERED}, "
-            f"got {tuple(sorted(envelope.keys()))}"
-        )
-    if envelope["schema_version"] != ENVELOPE_SCHEMA_VERSION:
-        raise SchemaValidationError(
-            f"Unsupported envelope schema_version: {envelope['schema_version']!r}"
-        )
+
+    env_keys = tuple(sorted(envelope.keys()))
+    schema_version = envelope.get("schema_version")
+    is_certified = schema_version == ENVELOPE_CERTIFIED_SCHEMA_VERSION
+
+    if is_certified:
+        if env_keys != ENVELOPE_CERTIFIED_KEYS_ORDERED:
+            raise SchemaValidationError(
+                f"Envelope keys mismatch: expected {ENVELOPE_CERTIFIED_KEYS_ORDERED}, "
+                f"got {env_keys}"
+            )
+    else:
+        if require_neural_certificate:
+            raise SchemaValidationError(
+                "Certified evidence envelope (v3 with neural_abstraction_certificate) required",
+                reason="missing_neural_abstraction_certificate",
+            )
+        if env_keys != ENVELOPE_KEYS_ORDERED:
+            raise SchemaValidationError(
+                f"Envelope keys mismatch: expected {ENVELOPE_KEYS_ORDERED}, "
+                f"got {env_keys}"
+            )
+        if schema_version != ENVELOPE_SCHEMA_VERSION:
+            raise SchemaValidationError(
+                f"Unsupported envelope schema_version: {schema_version!r}"
+            )
     if not trusted_ed25519_pubkeys:
         raise SchemaValidationError(
             "Trusted Ed25519 public key list cannot be empty (fail closed)",
@@ -2341,12 +2722,20 @@ def verify_evidence_envelope(
     if not isinstance(bundle, Mapping):
         raise SchemaValidationError("Envelope bundle must be a JSON object")
     try:
-        computed_digest = compute_envelope_digest(bundle)
+        if is_certified:
+            cert = envelope["neural_abstraction_certificate"]
+            if not isinstance(cert, Mapping):
+                raise SchemaValidationError("neural_abstraction_certificate must be a JSON object")
+            computed_digest = compute_certified_envelope_digest(bundle, cert)
+        else:
+            computed_digest = compute_envelope_digest(bundle)
+    except SchemaValidationError:
+        raise
     except (KeyError, TypeError, ValueError) as exc:
         raise SchemaValidationError(f"Malformed bundle inside envelope: {exc}") from exc
     if declared_digest != computed_digest:
         raise SchemaValidationError(
-            "Envelope digest mismatch (bundle was altered)",
+            "Envelope digest mismatch (bundle or certificate was altered)",
             reason="envelope_digest_mismatch",
         )
 
@@ -2384,10 +2773,23 @@ def verify_evidence_envelope(
             reason="invalid_ed25519_signature",
         ) from exc
 
+    if is_certified:
+        import neural_certificate as _neural_certificate
+
+        try:
+            _neural_certificate.verify_neural_certificate(
+                envelope["neural_abstraction_certificate"],
+                require_lean_kernel=require_lean_kernel,
+            )
+        except _neural_certificate.NeuralCertificateError as exc:
+            raise SchemaValidationError(
+                f"Embedded neural_abstraction_certificate failed verification: {exc}",
+                reason=exc.reason,
+            ) from exc
+
     return validate_evidence_bundle(
         bundle,
         trusted_pubkeys=trusted_nostr_pubkeys,
-        allow_untrusted_pubkeys=(trusted_nostr_pubkeys is None),
         policy_ceiling=policy_ceiling,
         max_grad_norm_fp=max_grad_norm_fp,
         verify_with_rust=verify_with_rust,
@@ -2485,12 +2887,24 @@ def verify_evaluation_receipt(
 
 def write_signed_envelope(path: str | Path, envelope: Mapping[str, Any]) -> Path:
     """Validate envelope structure and write canonical JSON to disk."""
-    if not isinstance(envelope, Mapping) or tuple(sorted(envelope.keys())) != ENVELOPE_KEYS_ORDERED:
+    if not isinstance(envelope, Mapping) or tuple(sorted(envelope.keys())) not in (
+        ENVELOPE_KEYS_ORDERED,
+        ENVELOPE_CERTIFIED_KEYS_ORDERED,
+    ):
         raise SchemaValidationError("Invalid signed evidence envelope structure")
     attestation = envelope.get("attestation")
     if not isinstance(attestation, Mapping) or "public_key_hex" not in attestation:
         raise SchemaValidationError("Signed envelope missing attestation.public_key_hex")
-    verify_evidence_envelope(envelope, trusted_ed25519_pubkeys=[attestation["public_key_hex"]])
+    effective_nostr_pubkeys = (
+        trusted_nostr_pubkeys
+        if trusted_nostr_pubkeys is not None
+        else _producer_self_pubkeys(envelope.get("bundle", {}))
+    )
+    verify_evidence_envelope(
+        envelope,
+        trusted_ed25519_pubkeys=[attestation["public_key_hex"]],
+        trusted_nostr_pubkeys=effective_nostr_pubkeys,
+    )
     out_path = Path(path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_bytes(canonical_json_bytes(envelope) + b"\n")
@@ -2501,11 +2915,16 @@ def load_and_verify_envelope_file(
     path: str | Path,
     *,
     trusted_ed25519_pubkeys: Sequence[str | bytes],
+    trusted_nostr_pubkeys: Collection[str] | None = None,
 ) -> dict[str, Any]:
     """Load and verify a ``SignedRsiEvidenceEnvelope`` JSON file against pinned trust roots."""
     raw_text = Path(path).read_text(encoding="utf-8")
     data = json.loads(raw_text)
-    verify_evidence_envelope(data, trusted_ed25519_pubkeys=trusted_ed25519_pubkeys)
+    verify_evidence_envelope(
+        data,
+        trusted_ed25519_pubkeys=trusted_ed25519_pubkeys,
+        trusted_nostr_pubkeys=trusted_nostr_pubkeys,
+    )
     return data
 
 

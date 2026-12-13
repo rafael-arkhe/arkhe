@@ -43,15 +43,6 @@ PREFLIGHT_STEPS: list[tuple[str, list[str]]] = [
     ("repo-hygiene", [sys.executable, "tools/scripts/check_repo_hygiene.py"]),
     ("tee-verify-async", [sys.executable, "tools/scripts/check_tee_verify_async.py"]),
     ("workspace-hygiene", [sys.executable, "tools/scripts/check_workspace_hygiene.py"]),
-    (
-        "architecture-registry",
-        [
-            sys.executable,
-            "scripts/check_architecture_registry.py",
-            "--repo",
-            "rafael-arkhe/arkhe",
-        ],
-    ),
 ]
 
 

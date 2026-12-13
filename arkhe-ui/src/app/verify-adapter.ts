@@ -16,7 +16,7 @@ import {
   verify_attestation,
   verify_ovb_bundle_with_locale,
   verify_ovb_bundle_with_trust_root,
-} from '../../../safe-core-monorepo/crates/arkhe-verify-wasm/pkg-web/arkhe_verify_wasm.js';
+} from '@arkhe/verify-wasm';
 import {
   type AttestationReport,
   DEFAULT_EPHEMERAL_TIMEOUT_MS,

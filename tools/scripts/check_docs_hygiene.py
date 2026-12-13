@@ -366,6 +366,7 @@ def check_document(
     for lineno, line in iter_non_fenced_lines(text):
         external_link_spans: list[tuple[int, int]] = []
         # 1. Check relative Markdown links [text](target)
+        external_link_spans: list[tuple[int, int]] = []
         for match in MD_LINK_RE.finditer(line):
             raw = match.group(1).strip()
             if not raw or raw.startswith("#"):

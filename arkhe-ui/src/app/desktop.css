@@ -35,7 +35,7 @@
   gap: 0.5rem;
 }
 
-.app-shell__sidenav > div:first-child {
+.app-shell .app-shell__sidenav > div:first-child {
   flex-direction: row;
   flex-wrap: wrap;
   align-items: center;
@@ -98,7 +98,7 @@
     gap: 1rem;
   }
 
-  .app-shell__sidenav > div:first-child {
+  .app-shell .app-shell__sidenav > div:first-child {
     flex-direction: column;
     flex-wrap: nowrap;
     align-items: stretch;

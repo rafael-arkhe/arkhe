@@ -25,5 +25,9 @@ arkhe-mmr = { path = "../arkhe-mmr" }
 blake3 = "1.5"
 serde_json = "1.0"
 
-[lints]
-workspace = true
+[lints.rust]
+unsafe_code = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
