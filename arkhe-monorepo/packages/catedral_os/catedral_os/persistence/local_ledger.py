@@ -87,9 +87,7 @@ class LocalLedger:
             directory = os.path.dirname(self.path)
             if directory:
                 os.makedirs(directory, exist_ok=True)
-            first_time = (
-                not os.path.exists(self.path) or os.path.getsize(self.path) == 0
-            )
+            first_time = not os.path.exists(self.path) or os.path.getsize(self.path) == 0
             with open(self.path, "a", encoding="utf-8") as f:
                 if first_time:
                     f.write(json.dumps(self._header(), ensure_ascii=False) + "\n")
@@ -148,8 +146,7 @@ class LocalLedger:
             # a âncora real é a cauda da cadeia — evita continuar o encadeamento
             # a partir de um last_hash obsoleto.
             self.last_hash = (
-                self.chain[-1]["hash"] if self.chain
-                else header.get("last_hash", self.GENESIS)
+                self.chain[-1]["hash"] if self.chain else header.get("last_hash", self.GENESIS)
             )
             logger.info("Ledger local carregado: %d entradas", len(self.chain))
         except Exception as exc:  # pragma: no cover - caminho de erro

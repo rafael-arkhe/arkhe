@@ -16,7 +16,6 @@ v5.0-emp -- 2026-08-11
 """
 
 import argparse
-import os
 import sys
 
 import numpy as np
@@ -24,7 +23,7 @@ import numpy as np
 K_LENS = 40.0
 B_MIN, B_MAX = 1.0, 100.0
 N_BITS = 32
-SCALE = 2 ** 16
+SCALE = 2**16
 N_BINS = 256
 EPS = 1e-12
 
@@ -107,7 +106,7 @@ def find_collapse_threshold(p_vals, kl_vals, floor=None):
 
 
 def write_csv(path, p_vals, kl_vals):
-    with open(path, 'w', encoding='utf-8') as fh:
+    with open(path, "w", encoding="utf-8") as fh:
         fh.write("p_flip,d_kl_bits\n")
         for p, k in zip(p_vals, kl_vals):
             fh.write(f"{p:.6f},{k:.6f}\n")
@@ -115,78 +114,66 @@ def write_csv(path, p_vals, kl_vals):
 
 def make_plot(p_vals, kl_vals, kls_floor, floor, p_steep, p_curv, out_plot):
     import matplotlib
-    matplotlib.use('Agg')
+
+    matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13, 5))
-    ax1.semilogx(p_vals, kl_vals, 'bo-', label='D_KL(p) bruto')
-    ax1.axhline(floor, color='gray', ls=':', label=f'piso ruido {floor:.4f}')
-    ax1.axvline(p_steep, color='red', ls='--',
-                label=f'colapso (max d1) p={p_steep:.4f}')
-    ax1.axvline(p_curv, color='orange', ls=':',
-                label=f'argmax|d2| p={p_curv:.4f}')
-    ax1.set_xlabel('Bit-flip probability p')
-    ax1.set_ylabel('KL divergence (bits)')
+    ax1.semilogx(p_vals, kl_vals, "bo-", label="D_KL(p) bruto")
+    ax1.axhline(floor, color="gray", ls=":", label=f"piso ruido {floor:.4f}")
+    ax1.axvline(p_steep, color="red", ls="--", label=f"colapso (max d1) p={p_steep:.4f}")
+    ax1.axvline(p_curv, color="orange", ls=":", label=f"argmax|d2| p={p_curv:.4f}")
+    ax1.set_xlabel("Bit-flip probability p")
+    ax1.set_ylabel("KL divergence (bits)")
     ax1.legend(fontsize=8)
-    ax1.grid(True, which='both', alpha=0.3)
-    ax1.set_title('D_KL monotona (log-p)')
+    ax1.grid(True, which="both", alpha=0.3)
+    ax1.set_title("D_KL monotona (log-p)")
 
-    ax2.semilogx(p_vals, kls_floor, 'go-', label='D_KL apos piso')
-    ax2.axvline(p_steep, color='red', ls='--', label='max inclinacao')
-    ax2.set_xlabel('Bit-flip probability p')
-    ax2.set_ylabel('KL - floor (bits)')
+    ax2.semilogx(p_vals, kls_floor, "go-", label="D_KL apos piso")
+    ax2.axvline(p_steep, color="red", ls="--", label="max inclinacao")
+    ax2.set_xlabel("Bit-flip probability p")
+    ax2.set_ylabel("KL - floor (bits)")
     ax2.legend(fontsize=8)
-    ax2.grid(True, which='both', alpha=0.3)
-    ax2.set_title('Regime de transicao (piso subtraido)')
+    ax2.grid(True, which="both", alpha=0.3)
+    ax2.set_title("Regime de transicao (piso subtraido)")
 
-    fig.suptitle('Inflection-point detection for structural collapse (v5.0-emp)')
+    fig.suptitle("Inflection-point detection for structural collapse (v5.0-emp)")
     fig.tight_layout()
     fig.savefig(out_plot, dpi=150)
     print(f"Grafico salvo: {out_plot}")
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(
-        description="Deteccao do ponto de colapso via D_KL monotona.")
-    ap.add_argument('--n', type=int, default=50000,
-                    help='amostras por medicao (default 50000)')
-    ap.add_argument('--p-max', type=float, default=0.5,
-                    help='limite superior do sweep')
-    ap.add_argument('--n-low', type=int, default=24,
-                    help='pontos log-spaced em p<0.1')
-    ap.add_argument('--n-high', type=int, default=8,
-                    help='pontos uniformes em p>0.12')
-    ap.add_argument('--out', default=None, help='CSV de saida')
-    ap.add_argument('--plot', default='inflection_detection_v5.png',
-                    help='PNG de saida')
-    ap.add_argument('--seed', type=int, default=0,
-                    help='semente global do sweep')
+    ap = argparse.ArgumentParser(description="Deteccao do ponto de colapso via D_KL monotona.")
+    ap.add_argument("--n", type=int, default=50000, help="amostras por medicao (default 50000)")
+    ap.add_argument("--p-max", type=float, default=0.5, help="limite superior do sweep")
+    ap.add_argument("--n-low", type=int, default=24, help="pontos log-spaced em p<0.1")
+    ap.add_argument("--n-high", type=int, default=8, help="pontos uniformes em p>0.12")
+    ap.add_argument("--out", default=None, help="CSV de saida")
+    ap.add_argument("--plot", default="inflection_detection_v5.png", help="PNG de saida")
+    ap.add_argument("--seed", type=int, default=0, help="semente global do sweep")
     args = ap.parse_args(argv)
 
     p_vals = build_sweep_grid(args.p_max, args.n_low, args.n_high)
-    kl_vals = np.array([measure_kl_vs_ideal(p, args.n, args.seed + i)
-                        for i, p in enumerate(p_vals)])
+    kl_vals = np.array(
+        [measure_kl_vs_ideal(p, args.n, args.seed + i) for i, p in enumerate(p_vals)]
+    )
 
-    p_steep, p_curv, floor, kls_floor = find_collapse_threshold(
-        p_vals, kl_vals)
+    p_steep, p_curv, floor, kls_floor = find_collapse_threshold(p_vals, kl_vals)
 
-    print(f"Amostras/medicao: {args.n} | pontos: {len(p_vals)} | "
-          f"piso KL(0): {floor:.4f}")
-    print(f"p_collapse (max inclinacao):  p = {p_steep:.4f}  "
-          f"-> p_op = {0.7 * p_steep:.4f}")
-    print(f"p_collapse (argmax|d2|):      p = {p_curv:.5f}  "
-          f"[fragil: rastreia piso de ruido]")
+    print(f"Amostras/medicao: {args.n} | pontos: {len(p_vals)} | piso KL(0): {floor:.4f}")
+    print(f"p_collapse (max inclinacao):  p = {p_steep:.4f}  -> p_op = {0.7 * p_steep:.4f}")
+    print(f"p_collapse (argmax|d2|):      p = {p_curv:.5f}  [fragil: rastreia piso de ruido]")
 
     if args.out:
         write_csv(args.out, p_vals, kl_vals)
         print(f"CSV salvo: {args.out}")
 
     if args.plot:
-        make_plot(p_vals, kl_vals, kls_floor, floor, p_steep, p_curv,
-                  args.plot)
+        make_plot(p_vals, kl_vals, kls_floor, floor, p_steep, p_curv, args.plot)
 
     return 0
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     sys.exit(main())

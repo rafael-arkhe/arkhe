@@ -103,6 +103,7 @@ def operator_from_plmn(plmn: str) -> str:
 @dataclass
 class NetworkInfo:
     """Informações de rede coletadas via ADB."""
+
     plmn_home: str = ""
     plmn_sim: str = ""
     plmn_network: str = ""

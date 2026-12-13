@@ -48,13 +48,15 @@ class OnChainDeployer:
         contract = self.w3.eth.contract(abi=abi, bytecode=bytecode)
         nonce = self.w3.eth.get_transaction_count(account.address)
 
-        tx = contract.constructor().build_transaction({
-            "from": account.address,
-            "nonce": nonce,
-            "gas": 3_000_000,
-            "gasPrice": self.w3.eth.gas_price,
-            "chainId": self.CHAIN_ID,
-        })
+        tx = contract.constructor().build_transaction(
+            {
+                "from": account.address,
+                "nonce": nonce,
+                "gas": 3_000_000,
+                "gasPrice": self.w3.eth.gas_price,
+                "chainId": self.CHAIN_ID,
+            }
+        )
 
         signed_tx = account.sign_transaction(tx)
         tx_hash = self.w3.eth.send_raw_transaction(signed_tx.rawTransaction)
@@ -105,7 +107,12 @@ class OnChainDeployer:
             {
                 "anonymous": False,
                 "inputs": [
-                    {"indexed": True, "internalType": "address", "name": "sender", "type": "address"},
+                    {
+                        "indexed": True,
+                        "internalType": "address",
+                        "name": "sender",
+                        "type": "address",
+                    },
                     {"indexed": False, "internalType": "bool", "name": "success", "type": "bool"},
                     {"indexed": False, "internalType": "uint256", "name": "phi", "type": "uint256"},
                 ],
@@ -141,16 +148,18 @@ class OnChainDeployer:
     # ------------------------------------------------------------------------
     # ETHERSCAN
     # ------------------------------------------------------------------------
-    def _verify_on_etherscan(self, address: str, source_path: str, abi, contract_json: dict) -> None:
+    def _verify_on_etherscan(
+        self, address: str, source_path: str, abi, contract_json: dict
+    ) -> None:
         api_key = os.environ.get("ETHERSCAN_API_KEY")
         if not api_key:
             print("⚠️ ETHERSCAN_API_KEY não definida; pulando verificação.")
             return
 
         try:
-            source_code = contract_json.get("metadata", {}).get("sources", {})
+            contract_json.get("metadata", {}).get("sources", {})
         except Exception:
-            source_code = {}
+            pass
 
         # Em produção, guarde o fonte completo no artefato; aqui usamos o arquivo .sol
         source = contract_json.get("sourceCode")
@@ -165,7 +174,13 @@ class OnChainDeployer:
             "action": "verifysourcecode",
             "apikey": api_key,
             "contractaddress": address,
-            "sourceCode": json.dumps({"language": "Solidity", "sources": {"Groth16Verifier.sol": {"content": source}}, "settings": {"optimizer": {"enabled": True, "runs": 200}}}),
+            "sourceCode": json.dumps(
+                {
+                    "language": "Solidity",
+                    "sources": {"Groth16Verifier.sol": {"content": source}},
+                    "settings": {"optimizer": {"enabled": True, "runs": 200}},
+                }
+            ),
             "codeformat": "solidity-standard-json-input",
             "contractname": "contracts/verifiers/Groth16Verifier.sol:GovernanceVerifier",
             "compilerversion": "v0.8.24",

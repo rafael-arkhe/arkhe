@@ -70,16 +70,12 @@ class IonosphericSaturationMonitor:
         amp_fund = amp_at(_config.SCHUMANN_FUNDAMENTAL_HZ)
         mode_amps = [amp_at(f) for f in _config.SCHUMANN_EIGENMODES_HZ]
         harmonic_ratio = float(np.sum(mode_amps) / (amp_fund + 1e-12))
-        saturation_score = float(
-            (amp_fund / (self.threshold_amp + 1e-12)) * (1.0 + harmonic_ratio)
-        )
+        saturation_score = float((amp_fund / (self.threshold_amp + 1e-12)) * (1.0 + harmonic_ratio))
         saturated = bool(saturation_score > 2.0)
 
         entry = {
             "amp_fundamental": amp_fund,
-            "eigenmode_amps": dict(
-                zip([f"{f:.1f}" for f in _config.SCHUMANN_EIGENMODES_HZ], mode_amps)
-            ),
+            "eigenmode_amps": dict(zip([f"{f:.1f}" for f in _config.SCHUMANN_EIGENMODES_HZ], mode_amps)),
             "harmonic_ratio": harmonic_ratio,
             "saturation_score": saturation_score,
             "saturated": saturated,
@@ -97,6 +93,8 @@ if __name__ == "__main__":
     with ELFLoop(sample_rate=250.0, seed=1) as loop:
         sig = loop.capture(duration=10.0)
         res = monitor.check_saturation(sig)
-        print(f"score={res['saturation_score']:.3f} "
-              f"harm={res['harmonic_ratio']:.3f} "
-              f"saturated={res['saturated']}")
+        print(
+            f"score={res['saturation_score']:.3f} "
+            f"harm={res['harmonic_ratio']:.3f} "
+            f"saturated={res['saturated']}"
+        )

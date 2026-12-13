@@ -47,12 +47,13 @@ def load_events(
         else:
             # auto-detect any evt2 file for this detector unit in data_dir
             import glob
+
             pat = os.path.join(data_dir, f"ixpe*_{det}_evt2_*.fits*")
             hits = sorted(glob.glob(pat))
             if not hits:
                 raise FileNotFoundError(
-                    f"missing event file for {det}: {path} "
-                    f"(also tried glob {pat})")
+                    f"missing event file for {det}: {path} (also tried glob {pat})"
+                )
             path = hits[0]
     with fits.open(path) as hdul:
         t = hdul[1].data
@@ -103,12 +104,16 @@ def extract_stokes(
         def sums(mask):
             W, Q, U = ev["W"][mask], ev["Q"][mask], ev["U"][mask]
             return {
-                "I": W.sum(), "Q": (W * Q).sum(), "U": (W * U).sum(),
+                "I": W.sum(),
+                "Q": (W * Q).sum(),
+                "U": (W * U).sum(),
                 "n": int(mask.sum()),
-                "ss_I": (W**2).sum(), "ss_Q": ((W * Q) ** 2).sum(),
+                "ss_I": (W**2).sum(),
+                "ss_Q": ((W * Q) ** 2).sum(),
                 "ss_U": ((W * U) ** 2).sum(),
                 "mu_wsum": (modulation_factor(pi_to_kev(ev["PI"][mask])) * W).sum(),
-                "wsum": W.sum(), "w2sum": (W**2).sum(),
+                "wsum": W.sum(),
+                "w2sum": (W**2).sum(),
             }
 
         S = sums(m_src)
@@ -128,32 +133,44 @@ def extract_stokes(
         agg["w2sum"] += net["w2sum"]
         per_du.append({"det": det, "n_src": S["n"], **{k: float(v) for k, v in net.items()}})
 
-    I, Q, U = agg["I"], agg["Q"], agg["U"]
+    stokes_i, Q, U = agg["I"], agg["Q"], agg["U"]
     sI2, sQ2, sU2 = agg["ss_I"], agg["ss_Q"], agg["ss_U"]
     mu_eff = agg["mu_wsum"] / agg["wsum"] if agg["wsum"] > 0 else 0.0
 
-    A = np.hypot(Q, U) / I if I > 0 else 0.0
+    A = np.hypot(Q, U) / stokes_i if stokes_i > 0 else 0.0
     pd = 100.0 * A / mu_eff if mu_eff > 0 else 0.0
     pa_rad = 0.5 * np.arctan2(U, Q)
 
-    sig_q = np.sqrt(sQ2) if sQ2 > 0 else 0.0
-    sig_u = np.sqrt(sU2) if sU2 > 0 else 0.0
+    np.sqrt(sQ2) if sQ2 > 0 else 0.0
+    np.sqrt(sU2) if sU2 > 0 else 0.0
     sig_i = np.sqrt(sI2) if sI2 > 0 else 0.0
     # sigma_PD^2 = (Q^2 s_Q^2 + U^2 s_U^2) / ((Q^2+U^2) I^2) + (PD^2 s_I^2)/I^2
-    denom = (Q**2 + U**2) * I**2
-    sig_pd = (np.sqrt(Q**2 * sQ2 + U**2 * sU2) / np.sqrt(denom + 1e-12) if (Q or U) else 0.0)
-    sig_pd = 100.0 * np.hypot(sig_pd, pd / 100.0 * sig_i / I) / mu_eff
-    sig_pa = 0.5 * np.sqrt((U**2 * sQ2 + Q**2 * sU2) / (Q**2 + U**2 + 1e-12) ** 2) if (Q or U) else 0.0
+    denom = (Q**2 + U**2) * stokes_i**2
+    sig_pd = np.sqrt(Q**2 * sQ2 + U**2 * sU2) / np.sqrt(denom + 1e-12) if (Q or U) else 0.0
+    sig_pd = 100.0 * np.hypot(sig_pd, pd / 100.0 * sig_i / stokes_i) / mu_eff
+    sig_pa = (
+        0.5 * np.sqrt((U**2 * sQ2 + Q**2 * sU2) / (Q**2 + U**2 + 1e-12) ** 2) if (Q or U) else 0.0
+    )
 
-    mdp99 = 100.0 * 4.292 * np.sqrt(agg["w2sum"]) / (agg["wsum"] * mu_eff) if agg["wsum"] > 0 else 0.0
+    mdp99 = (
+        100.0 * 4.292 * np.sqrt(agg["w2sum"]) / (agg["wsum"] * mu_eff) if agg["wsum"] > 0 else 0.0
+    )
 
     return {
         "data_dir": data_dir,
-        "region": {"pi_lo": pi_lo, "pi_hi": pi_hi, "r_src": r_src,
-                   "r_bkg_lo": r_bkg_lo, "r_bkg_hi": r_bkg_hi,
-                   "x0": x0, "y0": y0},
+        "region": {
+            "pi_lo": pi_lo,
+            "pi_hi": pi_hi,
+            "r_src": r_src,
+            "r_bkg_lo": r_bkg_lo,
+            "r_bkg_hi": r_bkg_hi,
+            "x0": x0,
+            "y0": y0,
+        },
         "dets": per_du,
-        "I": float(I), "Q": float(Q), "U": float(U),
+        "I": float(stokes_i),
+        "Q": float(Q),
+        "U": float(U),
         "n_src": int(agg["n"]),
         "mu_eff": float(mu_eff),
         "modulation_A": float(A),
@@ -177,8 +194,9 @@ def main() -> None:
     ap.add_argument("--out-json", default=None)
     args = ap.parse_args()
 
-    result = extract_stokes(args.data_dir, args.pi_lo, args.pi_hi,
-                            args.r_src, args.r_bkg_lo, args.r_bkg_hi)
+    result = extract_stokes(
+        args.data_dir, args.pi_lo, args.pi_hi, args.r_src, args.r_bkg_lo, args.r_bkg_hi
+    )
     print(json.dumps(result, indent=2))
     if args.out_json:
         with open(args.out_json, "w") as fh:

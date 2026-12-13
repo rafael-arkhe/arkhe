@@ -3,9 +3,10 @@
 ARKHE-ZEITGEIST v4.2.1 — Módulo consolidado com todas as correções.
 Executa suíte de testes sintéticos end-to-end.
 """
-import numpy as np
+
 from collections import deque
-from scipy.linalg import eigvalsh
+
+import numpy as np
 from scipy import stats
 
 
@@ -66,7 +67,7 @@ class IncrementalSVD:
         # Vt: extended
         extended = np.zeros((k + 1, self._n_cols))
         if k > 0:
-            extended[:k, :self._n_cols - 1] = self.Vt[:k, :]
+            extended[:k, : self._n_cols - 1] = self.Vt[:k, :]
         extended[k, self._n_cols - 1] = 1.0
         Vt_new = Vtb[:new_k, :] @ extended
 
@@ -79,13 +80,13 @@ class IncrementalSVD:
 
         # Truncamento
         limiar = max(1e-12, 1e-10 * self.s[0]) if self.s[0] > 0 else 1e-12
-        keep = self.s[:self.k] > limiar
+        keep = self.s[: self.k] > limiar
         if not np.any(keep):
             keep[0] = True
         if not np.all(keep):
-            self.U = self.U[:, :self.k][:, keep]
-            self.s = self.s[:self.k][keep]
-            self.Vt = self.Vt[:self.k, :][keep, :]
+            self.U = self.U[:, : self.k][:, keep]
+            self.s = self.s[: self.k][keep]
+            self.Vt = self.Vt[: self.k, :][keep, :]
             self.k = int(keep.sum())
 
         # Reortogonalização periódica
@@ -96,8 +97,8 @@ class IncrementalSVD:
         if self.k < 2:
             self._steps_since_reorth = 0
             return
-        Q, R = np.linalg.qr(self.U[:, :self.k])
-        M = R @ np.diag(self.s[:self.k]) @ self.Vt[:self.k, :]
+        Q, R = np.linalg.qr(self.U[:, : self.k])
+        M = R @ np.diag(self.s[: self.k]) @ self.Vt[: self.k, :]
         Um, sm, Vtm = np.linalg.svd(M, full_matrices=False)
         new_k = min(len(sm), self.k)
         self.U[:, :new_k] = Q @ Um[:, :new_k]
@@ -109,38 +110,44 @@ class IncrementalSVD:
     def get_entropy(self):
         if self.k == 0:
             return 0.0
-        p = self.s[:self.k]**2 / (np.sum(self.s[:self.k]**2) + 1e-12)
+        p = self.s[: self.k] ** 2 / (np.sum(self.s[: self.k] ** 2) + 1e-12)
         return float(-np.sum(p * np.log2(p + 1e-12)))
 
     def get_effective_rank(self):
         h = self.get_entropy()
-        return 2.0 ** h if h > 0 else 1.0
+        return 2.0**h if h > 0 else 1.0
 
     def spectral_state(self):
         if self.k == 0:
-            return {'entropy': 0.0, 'effective_rank': 1.0,
-                    'dominant_ratio': 1.0, 'eigenvalues': np.array([]),
-                    'rank': 0, 'n_experiences': self._n_cols}
-        p = self.s[:self.k]**2 / (np.sum(self.s[:self.k]**2) + 1e-12)
+            return {
+                "entropy": 0.0,
+                "effective_rank": 1.0,
+                "dominant_ratio": 1.0,
+                "eigenvalues": np.array([]),
+                "rank": 0,
+                "n_experiences": self._n_cols,
+            }
+        p = self.s[: self.k] ** 2 / (np.sum(self.s[: self.k] ** 2) + 1e-12)
         h = float(-np.sum(p * np.log2(p + 1e-12)))
         return {
-            'entropy': h,
-            'effective_rank': 2.0 ** h,
-            'dominant_ratio': float(np.max(p)),
-            'eigenvalues': p,
-            'rank': self.k,
-            'n_experiences': self._n_cols,
+            "entropy": h,
+            "effective_rank": 2.0**h,
+            "dominant_ratio": float(np.max(p)),
+            "eigenvalues": p,
+            "rank": self.k,
+            "n_experiences": self._n_cols,
         }
 
     def reconstruct(self):
         if self.k == 0:
             return np.zeros((self.n_rows, self._n_cols))
-        return self.U[:, :self.k] @ np.diag(self.s[:self.k]) @ self.Vt[:self.k, :]
+        return self.U[:, : self.k] @ np.diag(self.s[: self.k]) @ self.Vt[: self.k, :]
 
 
 class AdaptiveCUSUM:
-    def __init__(self, window=30, target_fpr=0.005, burn_in=40,
-                 min_threshold=0.5, max_threshold=5.0):
+    def __init__(
+        self, window=30, target_fpr=0.005, burn_in=40, min_threshold=0.5, max_threshold=5.0
+    ):
         self.window = window
         self.target_fpr = target_fpr
         self.burn_in = burn_in
@@ -155,7 +162,7 @@ class AdaptiveCUSUM:
         self._history.append(value)
         if len(self._history) < self.burn_in + self.window:
             return False, self._threshold
-        recent = np.array(self._history[-self.window:])
+        recent = np.array(self._history[-self.window :])
         mean, std = np.mean(recent), np.std(recent)
         if std < 1e-12:
             return False, self._threshold
@@ -172,7 +179,9 @@ class AdaptiveCUSUM:
         return False, self._threshold
 
     def detect_changes(self, data):
-        self._history.clear(); self._cumsum = 0.0; self._changes.clear()
+        self._history.clear()
+        self._cumsum = 0.0
+        self._changes.clear()
         for i, v in enumerate(data):
             self.update(v)
         return list(self._changes)
@@ -200,7 +209,7 @@ class SafeCorePolynomialBridge:
 
         st = self._svd.spectral_state()
         self._states.append(st)
-        entropy = st['entropy']
+        entropy = st["entropy"]
         dsdt = entropy - self._last_entropy if self._step > 1 else 0.0
         self._last_entropy = entropy
 
@@ -209,13 +218,13 @@ class SafeCorePolynomialBridge:
             self._regime_changes.append(self._step)
 
         m = {
-            'step': self._step,
-            'entropy': entropy,
-            'effective_rank': st['effective_rank'],
-            'dominant_ratio': st['dominant_ratio'],
-            'dsdt': dsdt,
-            'svd_rank': st['rank'],
-            'regime_change': det,
+            "step": self._step,
+            "entropy": entropy,
+            "effective_rank": st["effective_rank"],
+            "dominant_ratio": st["dominant_ratio"],
+            "dsdt": dsdt,
+            "svd_rank": st["rank"],
+            "regime_change": det,
         }
         self._metrics.append(m)
         return m
@@ -227,6 +236,7 @@ class SafeCorePolynomialBridge:
 # ============================================================
 # TESTES
 # ============================================================
+
 
 def test_svd_reconstruction():
     np.random.seed(42)
@@ -240,10 +250,12 @@ def test_svd_reconstruction():
         svd.add_column(c)
     A = np.column_stack(cols)
     err = np.linalg.norm(A - svd.reconstruct())
-    orth_u = np.linalg.norm(svd.U[:, :svd.k].T @ svd.U[:, :svd.k] - np.eye(svd.k))
-    orth_v = np.linalg.norm(svd.Vt[:svd.k, :] @ svd.Vt[:svd.k, :].T - np.eye(svd.k))
+    orth_u = np.linalg.norm(svd.U[:, : svd.k].T @ svd.U[:, : svd.k] - np.eye(svd.k))
+    orth_v = np.linalg.norm(svd.Vt[: svd.k, :] @ svd.Vt[: svd.k, :].T - np.eye(svd.k))
     ok = err < 1e-8 and orth_u < 1e-8 and orth_v < 1e-8
-    print(f"TEST SVD: err={err:.2e}, orth_u={orth_u:.2e}, orth_v={orth_v:.2e} -> {'PASS' if ok else 'FAIL'}")
+    print(
+        f"TEST SVD: err={err:.2e}, orth_u={orth_u:.2e}, orth_v={orth_v:.2e} -> {'PASS' if ok else 'FAIL'}"
+    )
     return ok
 
 
@@ -252,12 +264,14 @@ def test_regime_detection():
     tp = fp = fn = 0
     for sim in range(n_sim):
         np.random.seed(sim)
-        data = np.concatenate([
-            np.random.normal(0.01, 0.03, cps[0]),
-            np.random.normal(0.05, 0.03, cps[1] - cps[0]),
-            np.random.normal(-0.03, 0.03, cps[2] - cps[1]),
-            np.random.normal(0.08, 0.03, n_steps - cps[2]),
-        ])
+        data = np.concatenate(
+            [
+                np.random.normal(0.01, 0.03, cps[0]),
+                np.random.normal(0.05, 0.03, cps[1] - cps[0]),
+                np.random.normal(-0.03, 0.03, cps[2] - cps[1]),
+                np.random.normal(0.08, 0.03, n_steps - cps[2]),
+            ]
+        )
         det = AdaptiveCUSUM().detect_changes(data)
         for cp in cps:
             if any(abs(d - cp) < tol for d in det):
@@ -279,14 +293,17 @@ def test_memory_bounded():
     for i in range(200):
         b.record_experience(np.random.randn(10), 0.5)
     ok = len(b._metrics) == 50 and len(b._states) == 50
-    print(f"TEST MEMORY: len(metrics)={len(b._metrics)}, len(states)={len(b._states)} -> {'PASS' if ok else 'FAIL'}")
+    print(
+        f"TEST MEMORY: len(metrics)={len(b._metrics)}, len(states)={len(b._states)} -> {'PASS' if ok else 'FAIL'}"
+    )
     return ok
 
 
 def test_rank_base2():
     svd = IncrementalSVD(10, 8)
     for i in range(8):
-        c = np.zeros(10); c[i] = 1.0
+        c = np.zeros(10)
+        c[i] = 1.0
         svd.add_column(c)
     er = svd.get_effective_rank()
     ok = abs(er - 8.0) < 0.5

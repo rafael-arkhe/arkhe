@@ -12,28 +12,26 @@ Integra:
 """
 
 import hashlib
+import importlib.util
 import logging
 import secrets
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import Enum
 
 import numpy as np
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from scipy.signal import cheby1, filtfilt
 
-try:
-    from scipy.linalg import svd
-    HAS_SCIPY = True
-except ImportError:
-    HAS_SCIPY = False
+HAS_SCIPY = importlib.util.find_spec("scipy.linalg") is not None
 
-logger = logging.getLogger('catedral.substrate_257_v4')
+logger = logging.getLogger("catedral.substrate_257_v4")
 
 
 # ============================================================================
 # 1. CONFIGURAÇÃO E CONSTANTES
 # ============================================================================
+
 
 class SSVEPFrequency(Enum):
     F1 = 8.5
@@ -53,6 +51,7 @@ class HarmonicChannel(Enum):
 @dataclass
 class STCMatrix:
     """Matriz de codificação espaço-temporal."""
+
     matrix: np.ndarray
     harmonic: HarmonicChannel
     angle_deg: float
@@ -62,6 +61,7 @@ class STCMatrix:
 # ============================================================================
 # 2. SSVEP PROCESSOR (Chebyshev + CCA)
 # ============================================================================
+
 
 class SSVEPProcessor:
     def __init__(self, sampling_rate: int = 512, window_sec: float = 4.0):
@@ -106,7 +106,7 @@ class SSVEPProcessor:
         # Filtragem Chebyshev
         filtered_bands = []
         for ch in range(raw_signal.shape[1]):
-            ch_bands = self._apply_filter_bank(raw_signal[:, ch:ch + 1])
+            ch_bands = self._apply_filter_bank(raw_signal[:, ch : ch + 1])
             filtered_bands.append(ch_bands)
 
         # FFT + weighted summation
@@ -145,6 +145,7 @@ class SSVEPProcessor:
             Xn, Rn = X[:n], ref[:n]
             try:
                 import scipy.linalg as la
+
                 XTX = Xn.T @ Xn + 1e-6 * np.eye(Xn.shape[1])
                 RTR = Rn.T @ Rn + 1e-6 * np.eye(Rn.shape[1])
                 XTR = Xn.T @ Rn
@@ -170,6 +171,7 @@ class SSVEPProcessor:
 # 3. STC METASURFACE COM RSI OTIMIZAÇÃO
 # ============================================================================
 
+
 class STCMetasurface:
     def __init__(self, grid_size: int = 32, subgrid_size: int = 16):
         self.grid_size = grid_size
@@ -180,14 +182,16 @@ class STCMetasurface:
         self._rsi_fitness_history = []
         self._mutation_strength = 0.05
 
-    def apply_stc_matrix(self, matrix_id: str, matrix: np.ndarray,
-                         harmonic: HarmonicChannel, angle_deg: float) -> STCMatrix:
+    def apply_stc_matrix(
+        self, matrix_id: str, matrix: np.ndarray, harmonic: HarmonicChannel, angle_deg: float
+    ) -> STCMatrix:
         if matrix.shape != (self.subgrid_size, self.subgrid_size):
             raise ValueError(f"Matriz deve ser {self.subgrid_size}x{self.subgrid_size}")
         expanded = np.kron(np.ones((2, 2), dtype=np.uint8), matrix)
         self.pin_diodes = expanded
-        stc = STCMatrix(matrix=matrix.copy(), harmonic=harmonic,
-                        angle_deg=angle_deg, time_intervals=11)
+        stc = STCMatrix(
+            matrix=matrix.copy(), harmonic=harmonic, angle_deg=angle_deg, time_intervals=11
+        )
         self.stc_matrices[matrix_id] = stc
         return stc
 
@@ -222,14 +226,18 @@ class STCMetasurface:
         else:
             self._mutation_strength = max(0.01, self._mutation_strength * 0.9)
 
-        return {"status": "optimized", "score": validation_score,
-                "mutation_strength": self._mutation_strength,
-                "improvement": improvement}
+        return {
+            "status": "optimized",
+            "score": validation_score,
+            "mutation_strength": self._mutation_strength,
+            "improvement": improvement,
+        }
 
 
 # ============================================================================
 # 4. UNIFIED BSTCM + FSO BRIDGE
 # ============================================================================
+
 
 class FSOBridge:
     """Ponte entre BSTCM (RF) e FSO (Óptico) para comunicação híbrida."""
@@ -258,7 +266,7 @@ class FSOBridge:
         rf_result = {
             "channel": rf_channel.value,
             "data_size": len(rf_data),
-            "status": "transmitted"
+            "status": "transmitted",
         }
 
         # Simula transmissão Óptica via FSO
@@ -267,7 +275,7 @@ class FSOBridge:
             "modulation": self.fso_state["modulation"],
             "qkd_key": hashlib.sha256(optical_data).hexdigest()[:16],
             "data_size": len(optical_data),
-            "status": "transmitted"
+            "status": "transmitted",
         }
 
         return {
@@ -275,7 +283,7 @@ class FSOBridge:
             "rf": rf_result,
             "optical": optical_result,
             "total_size": len(data),
-            "timestamp": time.time()
+            "timestamp": time.time(),
         }
 
     def measure_communication_coherence(self, rf_snr_db: float, optical_snr_db: float) -> float:
@@ -289,6 +297,7 @@ class FSOBridge:
 # ============================================================================
 # 5. SUBSTRATO 257 v4 — UNIFICADO
 # ============================================================================
+
 
 class Substrate257Unified:
     """
@@ -311,12 +320,16 @@ class Substrate257Unified:
         """
         # 1. Classificação SSVEP
         result = self.ssvep.process_signal(raw_signal)
-        command = result['command']
+        command = result["command"]
 
         # 2. Aplica STC correspondente ao comando
         angle_map = {0: -15, 1: 30, 2: -45, 3: 10}
-        harmonic_map = {0: HarmonicChannel.PLUS_1ST, 1: HarmonicChannel.MINUS_1ST,
-                        2: HarmonicChannel.PLUS_2ND, 3: HarmonicChannel.MINUS_2ND}
+        harmonic_map = {
+            0: HarmonicChannel.PLUS_1ST,
+            1: HarmonicChannel.MINUS_1ST,
+            2: HarmonicChannel.PLUS_2ND,
+            3: HarmonicChannel.MINUS_2ND,
+        }
         angle = angle_map.get(command, 0)
         harmonic = harmonic_map.get(command, HarmonicChannel.PLUS_1ST)
 
@@ -325,8 +338,11 @@ class Substrate257Unified:
         self.metasurface.apply_stc_matrix(f"M{command}", stc_matrix, harmonic, angle)
 
         # 3. RSI optimization (se validation_score fornecido)
-        rsi_result = self.metasurface.rsi_optimize(validation_score) \
-            if validation_score is not None else None
+        rsi_result = (
+            self.metasurface.rsi_optimize(validation_score)
+            if validation_score is not None
+            else None
+        )
 
         # 4. Transmissão híbrida (RF + FSO)
         data = f"command_{command}".encode()
@@ -339,23 +355,27 @@ class Substrate257Unified:
 
         # 6. Registro no WormGraph
         if self.wormgraph:
-            self.wormgraph.commit({
-                "event": "bstcm_unified",
+            self.wormgraph.commit(
+                {
+                    "event": "bstcm_unified",
+                    "command": command,
+                    "angle": angle,
+                    "harmonic": harmonic.value,
+                    "rsi": rsi_result,
+                    "hybrid": hybrid,
+                    "coherence": coherence,
+                    "timestamp": time.time(),
+                }
+            )
+
+        self.history.append(
+            {
+                "timestamp": time.time(),
                 "command": command,
                 "angle": angle,
-                "harmonic": harmonic.value,
-                "rsi": rsi_result,
-                "hybrid": hybrid,
-                "coherence": coherence,
-                "timestamp": time.time()
-            })
-
-        self.history.append({
-            "timestamp": time.time(),
-            "command": command,
-            "angle": angle,
-            "rsi_score": validation_score
-        })
+                "rsi_score": validation_score,
+            }
+        )
 
         return {
             "classification": result,
@@ -363,7 +383,7 @@ class Substrate257Unified:
             "stc_harmonic": harmonic.value,
             "rsi": rsi_result,
             "hybrid_transmission": hybrid,
-            "coherence": coherence
+            "coherence": coherence,
         }
 
 
@@ -426,10 +446,12 @@ if __name__ == "__main__":
     fs, duration = 512, 4
     t = np.linspace(0, duration, int(fs * duration))
     freq_to_test = 10.0
-    signal = np.column_stack([
-        np.sin(2 * np.pi * freq_to_test * t) + 0.3 * np.random.randn(len(t)),
-        np.sin(2 * np.pi * freq_to_test * t + 0.2) + 0.3 * np.random.randn(len(t))
-    ])
+    signal = np.column_stack(
+        [
+            np.sin(2 * np.pi * freq_to_test * t) + 0.3 * np.random.randn(len(t)),
+            np.sin(2 * np.pi * freq_to_test * t + 0.2) + 0.3 * np.random.randn(len(t)),
+        ]
+    )
 
     print("1. Processando sinal SSVEP e evoluindo BSTCM...")
     result = substrate.process_and_evolve(signal, validation_score=0.85)

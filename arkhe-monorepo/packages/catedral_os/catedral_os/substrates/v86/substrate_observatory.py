@@ -30,6 +30,7 @@ logger = logging.getLogger("substrate.observatory")
 @dataclass
 class Observation:
     """Uma observação individual."""
+
     timestamp: float
     metric: str
     value: Any
@@ -39,6 +40,7 @@ class Observation:
 @dataclass
 class Insight:
     """Um insight gerado pelo observatório."""
+
     timestamp: float
     content: str
     confidence: float
@@ -78,7 +80,7 @@ class Observatory:
                 continue
 
         if not numeric:
-            return {'count': len(vals)}
+            return {"count": len(vals)}
 
         n = len(numeric)
         mean = sum(numeric) / n
@@ -103,7 +105,7 @@ class Observatory:
         Retorna valores que excedem threshold desvios padrão da média.
         """
         stats = self.get_statistics(metric)
-        if stats.get('count', 0) < min_samples or stats.get('std', 0) < 1e-12:
+        if stats.get("count", 0) < min_samples or stats.get("std", 0) < 1e-12:
             return []
 
         vals = list(self.metrics.get(metric, []))
@@ -114,17 +116,19 @@ class Observatory:
             except (TypeError, ValueError):
                 continue
 
-        mean, std = stats['mean'], stats['std']
+        mean, std = stats["mean"], stats["std"]
         anomalies = []
         for v in numeric[-20:]:
             z = abs(v - mean) / std
             if z > threshold:
-                anomalies.append({
-                    'value': v,
-                    'z_score': z,
-                    'mean': mean,
-                    'std': std,
-                })
+                anomalies.append(
+                    {
+                        "value": v,
+                        "z_score": z,
+                        "mean": mean,
+                        "std": std,
+                    }
+                )
         return anomalies
 
     def detect_trend(self, metric: str, window: int = 50) -> Optional[str]:

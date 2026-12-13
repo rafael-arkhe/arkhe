@@ -49,9 +49,9 @@ B_CRIT_GAUSS = 4.414e13
 
 # Dados VERIFICADOS de Abbassi et al. 2026 (arXiv:2607.06422)
 VERIFIED_FF_DATA = {
-    "1E1547.0-5408":  {"B": 3.2e14, "f_FF": 1.14},
+    "1E1547.0-5408": {"B": 3.2e14, "f_FF": 1.14},
     "1RXSJ1708-4009": {"B": 4.6e14, "f_FF": 1.37},
-    "SGR1806-20":     {"B": 2.0e15, "f_FF": 2.13},
+    "SGR1806-20": {"B": 2.0e15, "f_FF": 2.13},
 }
 
 # Incertezas conservadoras adotadas (Seção 3 de Abbassi et al. 2026,
@@ -158,6 +158,7 @@ def apply_finite_field_correction(
 # 2. Perfil de Voigt NORMALIZADO EM AREA
 # ---------------------------------------------------------------------------
 
+
 def voigt_profile(E: np.ndarray, E_res: float, sigma: float, gamma: float) -> np.ndarray:
     """Perfil de Voigt normalizado em area (∫V dE = 1)."""
     z = ((E - E_res) + 1j * gamma) / (sigma * np.sqrt(2))
@@ -174,19 +175,22 @@ def gaussian_dip(E: np.ndarray, E_res: float, sigma: float) -> np.ndarray:
 # 3. Geometria: RVM
 # ---------------------------------------------------------------------------
 
+
 def geometry_angle_theta(phi: np.ndarray, rvm_params: dict) -> np.ndarray:
     alpha = rvm_params["alpha"]
     beta = rvm_params["beta"]
     phi0 = rvm_params.get("phi0", 0.0)
     num = np.sin(alpha) * np.sin(phi - phi0)
-    den = (np.sin(alpha + beta) * np.cos(alpha)
-           - np.cos(alpha + beta) * np.sin(alpha) * np.cos(phi - phi0))
+    den = np.sin(alpha + beta) * np.cos(alpha) - np.cos(alpha + beta) * np.sin(alpha) * np.cos(
+        phi - phi0
+    )
     return np.arctan2(num, den)
 
 
 # ---------------------------------------------------------------------------
 # 4. Modelo PD(E, phi)
 # ---------------------------------------------------------------------------
+
 
 def pd_model(
     E: np.ndarray,
@@ -234,6 +238,7 @@ def pd_model(
 # 5. Priors
 # ---------------------------------------------------------------------------
 
+
 class PriorSource(Enum):
     WIDE_UNINFORMATIVE = "wide_uninformative"
     NICER_RCS = "nicer_rcs_independent_window"
@@ -275,18 +280,28 @@ def build_priors(
     if mode == "independent":
         eta_prior = Prior("eta", PriorSource.WIDE_UNINFORMATIVE, uniform(0.0, 1.0))
         alpha_prior = Prior("alpha_rvm", PriorSource.WIDE_UNINFORMATIVE, uniform(0.0, np.pi))
-        beta_prior = Prior("beta_rvm", PriorSource.WIDE_UNINFORMATIVE, uniform(-np.pi/4, np.pi/4))
+        beta_prior = Prior(
+            "beta_rvm", PriorSource.WIDE_UNINFORMATIVE, uniform(-np.pi / 4, np.pi / 4)
+        )
     else:
-        eta_prior = Prior("eta", PriorSource.NICER_RCS, gaussian(calib["eta_mu"], calib["eta_sigma"]))
-        alpha_prior = Prior("alpha_rvm", PriorSource.RVM_OUT_OF_BAND, gaussian(calib["alpha_mu"], calib["alpha_sigma"]))
-        beta_prior = Prior("beta_rvm", PriorSource.RVM_OUT_OF_BAND, gaussian(calib["beta_mu"], calib["beta_sigma"]))
+        eta_prior = Prior(
+            "eta", PriorSource.NICER_RCS, gaussian(calib["eta_mu"], calib["eta_sigma"])
+        )
+        alpha_prior = Prior(
+            "alpha_rvm",
+            PriorSource.RVM_OUT_OF_BAND,
+            gaussian(calib["alpha_mu"], calib["alpha_sigma"]),
+        )
+        beta_prior = Prior(
+            "beta_rvm", PriorSource.RVM_OUT_OF_BAND, gaussian(calib["beta_mu"], calib["beta_sigma"])
+        )
 
     common = {
         "E_res": Prior("E_res", PriorSource.WIDE_UNINFORMATIVE, uniform(e_res_lo, e_res_hi)),
         "sigma": Prior("sigma", PriorSource.WIDE_UNINFORMATIVE, uniform(0.05, 3.0)),
         "gamma": Prior("gamma", PriorSource.WIDE_UNINFORMATIVE, uniform(0.01, 3.0)),
         "dPD_dip": Prior("dPD_dip", PriorSource.WIDE_UNINFORMATIVE, uniform(0.0, 0.5)),
-        "phi0": Prior("phi0", PriorSource.WIDE_UNINFORMATIVE, uniform(0.0, 2*np.pi)),
+        "phi0": Prior("phi0", PriorSource.WIDE_UNINFORMATIVE, uniform(0.0, 2 * np.pi)),
     }
     if with_f_sigma:
         common["f_sigma"] = Prior("f_sigma", PriorSource.WIDE_UNINFORMATIVE, uniform(0.5, 3.0))
@@ -300,6 +315,7 @@ def build_priors(
 # 6. Likelihood e dynesty
 # ---------------------------------------------------------------------------
 
+
 @dataclass
 class Dataset:
     E: np.ndarray
@@ -310,8 +326,7 @@ class Dataset:
     phase_averaged: bool = True  # False habilita modelagem PD(E, phi) fase-resolvida
 
 
-def make_prior_transform(priors: dict[str, Prior], with_resonance: bool,
-                         dip_type: str = "voigt"):
+def make_prior_transform(priors: dict[str, Prior], with_resonance: bool, dip_type: str = "voigt"):
     if with_resonance:
         keys = ["eta", "alpha_rvm", "beta_rvm", "E_res", "sigma", "dPD_dip", "phi0"]
         if dip_type == "voigt":
@@ -360,13 +375,18 @@ def _domain_ok(params: dict, keys: list[str]) -> bool:
     beta = params.get("beta_rvm", None)
     if alpha is not None and not (0.0 < alpha < np.pi):
         return False
-    if beta is not None and not (-np.pi/2 < beta < np.pi/2):
+    if beta is not None and not (-np.pi / 2 < beta < np.pi / 2):
         return False
     return True
 
 
-def make_loglikelihood(data: Dataset, with_resonance: bool, keys: list[str],
-                       dip_type: str = "voigt", f_ff_ref: float = 1.0):
+def make_loglikelihood(
+    data: Dataset,
+    with_resonance: bool,
+    keys: list[str],
+    dip_type: str = "voigt",
+    f_ff_ref: float = 1.0,
+):
     def loglike(theta: np.ndarray) -> float:
         params = dict(zip(keys, theta))
         if not _domain_ok(params, keys):
@@ -379,13 +399,23 @@ def make_loglikelihood(data: Dataset, with_resonance: bool, keys: list[str],
         if with_resonance:
             gamma_val = params.get("gamma", 0.001)
             model = pd_model(
-                data.E, data.phi,
-                theta_params={"alpha": params["alpha_rvm"], "beta": params["beta_rvm"], "phi0": params["phi0"]},
+                data.E,
+                data.phi,
+                theta_params={
+                    "alpha": params["alpha_rvm"],
+                    "beta": params["beta_rvm"],
+                    "phi0": params["phi0"],
+                },
                 pd_base_fn=data.pd_base_fn,
-                eta=params["eta"], E_res=params["E_res"], sigma=params["sigma"],
-                gamma=gamma_val, dPD_dip=params["dPD_dip"],
-                with_resonance=True, phase_averaged=data.phase_averaged,
-                dip_type=dip_type, f_ff_scale=f_ff_scale,
+                eta=params["eta"],
+                E_res=params["E_res"],
+                sigma=params["sigma"],
+                gamma=gamma_val,
+                dPD_dip=params["dPD_dip"],
+                with_resonance=True,
+                phase_averaged=data.phase_averaged,
+                dip_type=dip_type,
+                f_ff_scale=f_ff_scale,
             )
         else:
             model = data.pd_base_fn(data.E)
@@ -423,30 +453,53 @@ def interpret_bayes_factor(ln_bf: float) -> tuple[str, float]:
     return "evidencia decisiva", log10_bf
 
 
-def run_nested_sampling(data, priors, with_resonance, dip_type="voigt",
-                        nlive=500, dlogz=0.01, seed=42, f_ff_ref=1.0,
-                        print_progress=False):
+def run_nested_sampling(
+    data,
+    priors,
+    with_resonance,
+    dip_type="voigt",
+    nlive=500,
+    dlogz=0.01,
+    seed=42,
+    f_ff_ref=1.0,
+    print_progress=False,
+):
     """Amostragem aninhada com semente fixa para reproducibilidade."""
     import dynesty
+
     prior_transform, keys = make_prior_transform(priors, with_resonance, dip_type)
     loglike = make_loglikelihood(data, with_resonance, keys, dip_type, f_ff_ref)
     ndim = len(keys)
     if ndim == 0:
         return loglike(np.array([])), 0.0, None
     rng = np.random.default_rng(seed)
-    sampler = dynesty.NestedSampler(loglike, prior_transform, ndim, nlive=nlive,
-                                    sample="rslice" if ndim > 4 else "unif",
-                                    rstate=rng)
+    sampler = dynesty.NestedSampler(
+        loglike,
+        prior_transform,
+        ndim,
+        nlive=nlive,
+        sample="rslice" if ndim > 4 else "unif",
+        rstate=rng,
+    )
     sampler.run_nested(dlogz=dlogz, print_progress=print_progress)
     results = sampler.results
     return results.logz[-1], results.logzerr[-1], results
 
 
-def bayes_factor_analysis(data, calib, source_name="4U0142+61", user_f_FF=None,
-                          nlive=500, e_res_lo=1.0, e_res_hi=15.0,
-                          seed=42, dlogz=0.01,
-                          f_ff_ref=None, f_ff_sigma=None,
-                          print_progress=False):
+def bayes_factor_analysis(
+    data,
+    calib,
+    source_name="4U0142+61",
+    user_f_FF=None,
+    nlive=500,
+    e_res_lo=1.0,
+    e_res_hi=15.0,
+    seed=42,
+    dlogz=0.01,
+    f_ff_ref=None,
+    f_ff_sigma=None,
+    print_progress=False,
+):
     """Comparacao H1 (sem dip) vs H1.5 (Gaussiano) vs H2 (Voigt), por modo.
 
     f_ff_ref/f_ff_sigma: propagam a correcao de campo finito como nuisance
@@ -461,29 +514,56 @@ def bayes_factor_analysis(data, calib, source_name="4U0142+61", user_f_FF=None,
 
     out = {}
     for mode in ("independent", "calibrated"):
-        priors = build_priors(mode, calib, with_f_sigma=True,
-                              e_res_lo=e_res_lo, e_res_hi=e_res_hi,
-                              f_ff_ref=f_ff_ref, f_ff_sigma=f_ff_sigma)
-        logz1, logz1e, _ = run_nested_sampling(data, priors, with_resonance=False,
-                                               nlive=nlive, dlogz=dlogz, seed=seed,
-                                               f_ff_ref=f_ff_ref,
-                                               print_progress=print_progress)
-        logz15, logz15e, _ = run_nested_sampling(data, priors, with_resonance=True,
-                                                 dip_type="gaussian", nlive=nlive,
-                                                 dlogz=dlogz, seed=seed + 1,
-                                                 f_ff_ref=f_ff_ref,
-                                                 print_progress=print_progress)
-        logz2, logz2e, _ = run_nested_sampling(data, priors, with_resonance=True,
-                                               dip_type="voigt", nlive=nlive,
-                                               dlogz=dlogz, seed=seed + 2,
-                                               f_ff_ref=f_ff_ref,
-                                               print_progress=print_progress)
+        priors = build_priors(
+            mode,
+            calib,
+            with_f_sigma=True,
+            e_res_lo=e_res_lo,
+            e_res_hi=e_res_hi,
+            f_ff_ref=f_ff_ref,
+            f_ff_sigma=f_ff_sigma,
+        )
+        logz1, logz1e, _ = run_nested_sampling(
+            data,
+            priors,
+            with_resonance=False,
+            nlive=nlive,
+            dlogz=dlogz,
+            seed=seed,
+            f_ff_ref=f_ff_ref,
+            print_progress=print_progress,
+        )
+        logz15, logz15e, _ = run_nested_sampling(
+            data,
+            priors,
+            with_resonance=True,
+            dip_type="gaussian",
+            nlive=nlive,
+            dlogz=dlogz,
+            seed=seed + 1,
+            f_ff_ref=f_ff_ref,
+            print_progress=print_progress,
+        )
+        logz2, logz2e, _ = run_nested_sampling(
+            data,
+            priors,
+            with_resonance=True,
+            dip_type="voigt",
+            nlive=nlive,
+            dlogz=dlogz,
+            seed=seed + 2,
+            f_ff_ref=f_ff_ref,
+            print_progress=print_progress,
+        )
         label21, log10_21 = interpret_bayes_factor(logz2 - logz1)
         label215, log10_215 = interpret_bayes_factor(logz2 - logz15)
         out[mode] = {
-            "logZ_H1": float(logz1), "logZ_H1_err": float(logz1e),
-            "logZ_H1.5": float(logz15), "logZ_H1.5_err": float(logz15e),
-            "logZ_H2": float(logz2), "logZ_H2_err": float(logz2e),
+            "logZ_H1": float(logz1),
+            "logZ_H1_err": float(logz1e),
+            "logZ_H1.5": float(logz15),
+            "logZ_H1.5_err": float(logz15e),
+            "logZ_H2": float(logz2),
+            "logZ_H2_err": float(logz2e),
             "ln_BF_H2_H1": float(logz2 - logz1),
             "ln_BF_H2_H1.5": float(logz2 - logz15),
             "log10_BF_H2_H1": float(log10_21),
@@ -508,19 +588,38 @@ if __name__ == "__main__":
         return 0.6 + 0.01 * E
 
     true_model = pd_model(
-        E_grid, phi_grid,
+        E_grid,
+        phi_grid,
         theta_params={"alpha": 1.0, "beta": 0.05, "phi0": 0.0},
         pd_base_fn=pd_base_example,
-        eta=0.5, E_res=5.9, sigma=0.5, gamma=0.3,
-        dPD_dip=0.15, with_resonance=True, phase_averaged=True, dip_type="voigt"
+        eta=0.5,
+        E_res=5.9,
+        sigma=0.5,
+        gamma=0.3,
+        dPD_dip=0.15,
+        with_resonance=True,
+        phase_averaged=True,
+        dip_type="voigt",
     )
     pd_obs = true_model + rng.normal(0, 0.02, size=E_grid.size)
     pd_err = np.full_like(E_grid, 0.02)
-    data = Dataset(E=E_grid, phi=phi_grid, PD_obs=pd_obs, PD_err=pd_err,
-                   pd_base_fn=pd_base_example, phase_averaged=True)
+    data = Dataset(
+        E=E_grid,
+        phi=phi_grid,
+        PD_obs=pd_obs,
+        PD_err=pd_err,
+        pd_base_fn=pd_base_example,
+        phase_averaged=True,
+    )
 
-    calib = {"eta_mu": 0.5, "eta_sigma": 0.1, "alpha_mu": 1.0, "alpha_sigma": 0.2,
-             "beta_mu": 0.05, "beta_sigma": 0.05}
+    calib = {
+        "eta_mu": 0.5,
+        "eta_sigma": 0.1,
+        "alpha_mu": 1.0,
+        "alpha_sigma": 0.2,
+        "beta_mu": 0.05,
+        "beta_sigma": 0.05,
+    }
 
     print("=" * 60)
     print("PIPELINE BAYESIANO M2+ v2.2 — TESTE DE VALIDACAO")
@@ -544,21 +643,41 @@ if __name__ == "__main__":
     print(f"ln_BF=6.3 -> log10_BF={log10:.2f} -> {label}")
 
     E_few = np.array([3.0, 4.5, 5.9, 7.0])
-    pd_test = pd_model(E_few, np.array([0.0]), theta_params={"alpha": 1.0, "beta": 0.05, "phi0": 0.0},
-                       pd_base_fn=pd_base_example, eta=0.5, E_res=5.9, sigma=0.5, gamma=0.3,
-                       dPD_dip=0.15, with_resonance=True, phase_averaged=True)
+    pd_test = pd_model(
+        E_few,
+        np.array([0.0]),
+        theta_params={"alpha": 1.0, "beta": 0.05, "phi0": 0.0},
+        pd_base_fn=pd_base_example,
+        eta=0.5,
+        E_res=5.9,
+        sigma=0.5,
+        gamma=0.3,
+        dPD_dip=0.15,
+        with_resonance=True,
+        phase_averaged=True,
+    )
     print(f"PD modelado em E={E_few}: {pd_test}")
     print(f"  -> Minimo em E={E_few[np.argmin(pd_test)]:.1f} keV")
 
     print("\n--- Rodando inferencia Bayesiana (seed=42, f_FF propagado) ---")
     try:
-        results = bayes_factor_analysis(data, calib, source_name="4U0142+61",
-                                        user_f_FF=1.32, f_ff_ref=1.32, f_ff_sigma=0.05,
-                                        nlive=200, dlogz=0.5, seed=42)
+        results = bayes_factor_analysis(
+            data,
+            calib,
+            source_name="4U0142+61",
+            user_f_FF=1.32,
+            f_ff_ref=1.32,
+            f_ff_sigma=0.05,
+            nlive=200,
+            dlogz=0.5,
+            seed=42,
+        )
         for mode, r in results.items():
             print(f"\n[{mode}]")
-            print(f"  ln BF(H2/H1) = {r['ln_BF_H2_H1']:.2f} -> "
-                  f"{r['interpretation_H2_H1']} (log10={r['log10_BF_H2_H1']:.2f})")
+            print(
+                f"  ln BF(H2/H1) = {r['ln_BF_H2_H1']:.2f} -> "
+                f"{r['interpretation_H2_H1']} (log10={r['log10_BF_H2_H1']:.2f})"
+            )
             print(f"  f_FF ref={r['f_FF']['ref']} +- {r['f_FF']['sigma']}")
     except ImportError:
         print("dynesty nao instalado — pip install dynesty")

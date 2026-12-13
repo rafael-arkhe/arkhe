@@ -4,7 +4,6 @@
 import base64
 import hashlib
 import hmac
-from html.parser import HTMLParser
 import http.client
 import http.server
 import json
@@ -14,6 +13,7 @@ import tempfile
 import threading
 import time
 import unittest
+from html.parser import HTMLParser
 
 import catedral_os.orchestration.cathedral_orchestrator as co
 from catedral_os.orchestration.network_orchestrator import NetworkConfig, NetworkOrchestrator
@@ -270,20 +270,28 @@ class TestCathedralHTTPServer(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertIn("status", json.loads(body))
 
-        st, body, _ = self._request("POST", "/api/think", body={"input": "status"}, headers=auth_header)
+        st, body, _ = self._request(
+            "POST", "/api/think", body={"input": "status"}, headers=auth_header
+        )
         self.assertEqual(st, 200)
         think_resp = json.loads(body)
         self.assertIn("output", think_resp)
         self.assertIn("status", think_resp)
 
         st, body, _ = self._request(
-            "POST", "/api/manifest_iccid", body={"iccid": "89441111222233334446"}, headers=auth_header
+            "POST",
+            "/api/manifest_iccid",
+            body={"iccid": "89441111222233334446"},
+            headers=auth_header,
         )
         self.assertEqual(st, 200)
         self.assertIn("status", json.loads(body))
 
         st, body, _ = self._request(
-            "POST", "/api/network/stream", body={"content": "holo", "quality": "6DoF"}, headers=auth_header
+            "POST",
+            "/api/network/stream",
+            body={"content": "holo", "quality": "6DoF"},
+            headers=auth_header,
         )
         self.assertEqual(st, 200)
         stream_resp = json.loads(body)

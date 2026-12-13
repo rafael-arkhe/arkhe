@@ -27,8 +27,7 @@ import numpy as np
 class DynamicsEngine:
     """Motor de dinâmica caótica baseado no sistema de Chen."""
 
-    def __init__(self, a: float = 35.0, b: float = 3.0, c: float = 28.0,
-                 dt: float = 0.001):
+    def __init__(self, a: float = 35.0, b: float = 3.0, c: float = 28.0, dt: float = 0.001):
         self.a = a
         self.b = b
         self.c = c
@@ -75,7 +74,9 @@ class DynamicsEngine:
         metrics = self.analyze_trajectory(traj)
         return {
             "trajectory": traj,
-            "initial_state": np.asarray(initial_state if initial_state is not None else [0.1, 0.0, 0.0]),
+            "initial_state": np.asarray(
+                initial_state if initial_state is not None else [0.1, 0.0, 0.0]
+            ),
             "parameters": {"a": self.a, "b": self.b, "c": self.c, "dt": self.dt},
             "metrics": metrics,
         }
@@ -137,5 +138,7 @@ if __name__ == "__main__":
     res = eng.simulate(steps=2000)
     m = res["metrics"]
     lam = eng.lyapunov_estimate()
-    print(f"Chen: mean_y={m['mean_y']:.2f} entropia={m['approx_entropy']:.3f} "
-          f"Lyapunov≈{lam:.3f} caótico={lam > 0}")
+    print(
+        f"Chen: mean_y={m['mean_y']:.2f} entropia={m['approx_entropy']:.3f} "
+        f"Lyapunov≈{lam:.3f} caótico={lam > 0}"
+    )

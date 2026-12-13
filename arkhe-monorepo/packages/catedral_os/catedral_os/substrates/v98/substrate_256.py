@@ -92,9 +92,11 @@ class EmergentLandscape:
     std_dd: float
     median_dd: float
 
+
 @dataclass
 class BootstrapResult:
     """Resultados de bootstrap para inferência."""
+
     mean: float
     std: float
     ci_lower: float
@@ -106,11 +108,13 @@ class BootstrapResult:
 # 2. VAR FITTER (CORRIGIDO E OTIMIZADO)
 # ============================================================================
 
+
 class VARFitter:
     """Ajuste VAR com validação cruzada para seleção de ordem."""
 
-    def __init__(self, max_lag: int = 30, criterion: str = 'aic',
-                 use_cv: bool = False, n_folds: int = 5):
+    def __init__(
+        self, max_lag: int = 30, criterion: str = "aic", use_cv: bool = False, n_folds: int = 5
+    ):
         self.max_lag = max_lag
         self.criterion = criterion
         self.use_cv = use_cv
@@ -137,7 +141,7 @@ class VARFitter:
         Y = data[p:, :]
         X = np.zeros((T - p, n * p))
         for lag in range(p):
-            X[:, lag * n:(lag + 1) * n] = data[p - lag - 1:T - lag - 1, :]
+            X[:, lag * n : (lag + 1) * n] = data[p - lag - 1 : T - lag - 1, :]
 
         # Ridge regularization para estabilidade
         XTX = X.T @ X
@@ -149,7 +153,7 @@ class VARFitter:
 
         A_coeffs = np.zeros((p, n, n))
         for k in range(p):
-            A_coeffs[k] = B[k * n:(k + 1) * n, :].T
+            A_coeffs[k] = B[k * n : (k + 1) * n, :].T
 
         return VARModel(A=A_coeffs, V=V, p=p, n=n)
 
@@ -161,7 +165,7 @@ class VARFitter:
             return np.inf
         aic = T * logdet_V + 2 * n * n * p
         bic = T * logdet_V + np.log(T) * n * n * p
-        return aic if self.criterion == 'aic' else bic
+        return aic if self.criterion == "aic" else bic
 
     def to_state_space(self, model: VARModel) -> StateSpaceModel:
         """Converte VAR para espaço de estados (companion form)."""
@@ -169,9 +173,9 @@ class VARFitter:
         r = n * p
         A_ss = np.zeros((r, r))
         for k in range(p):
-            A_ss[:n, k * n:(k + 1) * n] = model.A[k]
+            A_ss[:n, k * n : (k + 1) * n] = model.A[k]
         for k in range(1, p):
-            A_ss[k * n:(k + 1) * n, (k - 1) * n:k * n] = np.eye(n)
+            A_ss[k * n : (k + 1) * n, (k - 1) * n : k * n] = np.eye(n)
 
         C = np.zeros((n, r))
         C[:, :n] = np.eye(n)
@@ -186,15 +190,22 @@ class VARFitter:
 # 3. OTIMIZAÇÃO NA VARIEDADE DE GRASSMANN (GRADIENTE DESCENDENTE PROJETADO)
 # ============================================================================
 
+
 class GrassmannOptimizer:
     """
     Otimização de n-macros na variedade de Grassmann.
     Usa gradiente descendente com projeção no espaço tangente e retração exponencial.
     """
 
-    def __init__(self, ss_model: StateSpaceModel, n_macro: int,
-                 n_runs: int = 50, max_iter: int = 500,
-                 learning_rate: float = 0.01, tol: float = 1e-8):
+    def __init__(
+        self,
+        ss_model: StateSpaceModel,
+        n_macro: int,
+        n_runs: int = 50,
+        max_iter: int = 500,
+        learning_rate: float = 0.01,
+        tol: float = 1e-8,
+    ):
         self.ss = ss_model
         self.n_macro = n_macro
         self.n_runs = n_runs
@@ -220,7 +231,7 @@ class GrassmannOptimizer:
         cost = 0.0
         for Q in self.Qk:
             MQM = M @ Q @ M.T
-            cost += np.linalg.norm(MQM, ord='fro') ** 2
+            cost += np.linalg.norm(MQM, ord="fro") ** 2
         return cost
 
     def _proxy_gradient(self, M: np.ndarray) -> np.ndarray:
@@ -278,14 +289,14 @@ class GrassmannOptimizer:
         """
         M_new = M + direction
         Q, _ = qr(M_new.T)
-        return Q[:, :self.n_macro].T
+        return Q[:, : self.n_macro].T
 
     def optimize_single_run(self, run_id: int) -> MacroSubspace:
         """Executa uma otimização completa."""
         # Inicialização: PCA plus ruído
         M0 = np.random.randn(self.n_macro, self.N)
         Q0, _ = qr(M0.T)
-        M0 = Q0[:, :self.n_macro].T
+        M0 = Q0[:, : self.n_macro].T
 
         M = M0.copy()
         best_M = M.copy()
@@ -308,7 +319,7 @@ class GrassmannOptimizer:
                 best_M = M_new.copy()
                 lr *= 1.05  # acelera se melhorou
             else:
-                lr *= 0.5   # reduz se piorou
+                lr *= 0.5  # reduz se piorou
 
             M = M_new.copy()
 
@@ -319,7 +330,7 @@ class GrassmannOptimizer:
         for _ in range(10):
             M_pert = best_M + 0.01 * np.random.randn(*best_M.shape)
             Q_pert, _ = qr(M_pert.T)
-            M_pert = Q_pert[:, :self.n_macro].T
+            M_pert = Q_pert[:, : self.n_macro].T
             dd_pert = self._dd_cost_spectral(M_pert)
             if dd_pert < best_dd:
                 best_dd = dd_pert
@@ -334,7 +345,7 @@ class GrassmannOptimizer:
             dd=best_dd,
             di=di,
             source_weights=source_weights,
-            convergence_iter=it
+            convergence_iter=it,
         )
 
     def _compute_source_weights(self, M: np.ndarray) -> np.ndarray:
@@ -355,6 +366,7 @@ class GrassmannOptimizer:
 # 4. STRUCTURE-FRAGMENTATION (SF) COM THRESHOLD ADAPTATIVO
 # ============================================================================
 
+
 class StructureFragmentationAnalyzer:
     """Calcula SF index com threshold adaptativo."""
 
@@ -371,7 +383,7 @@ class StructureFragmentationAnalyzer:
                 s = np.clip(s, 0, 1)
                 angles = np.arccos(s)
                 # Distância Grassmanniana normalizada
-                dist = np.sqrt(np.sum(angles ** 2)) / (np.pi / 2)
+                dist = np.sqrt(np.sum(angles**2)) / (np.pi / 2)
                 sim[i, j] = 1.0 - min(dist, 1.0)
                 sim[j, i] = sim[i, j]
         return sim
@@ -399,6 +411,7 @@ class StructureFragmentationAnalyzer:
 # 5. BOOTSTRAP PARA INTERVALOS DE CONFIANÇA
 # ============================================================================
 
+
 class BootstrapAnalyzer:
     """Análise de bootstrap para DD e SF."""
 
@@ -424,7 +437,7 @@ class BootstrapAnalyzer:
             std=np.std(dd_vals),
             ci_lower=lower,
             ci_upper=upper,
-            n_bootstrap=n_bootstrap
+            n_bootstrap=n_bootstrap,
         )
 
 
@@ -464,7 +477,7 @@ class Substrate256EmergentDynamicsV3:
 
         if self.use_gpu:
             # Converte para GPU se disponível
-            data_gpu = cp.asarray(data)
+            cp.asarray(data)
             # (as operações de GPU seriam implementadas aqui)
 
         # 1. Ajusta VAR
@@ -497,36 +510,40 @@ class Substrate256EmergentDynamicsV3:
                 sf_threshold=sf_threshold,
                 mean_dd=float(np.mean(dd_vals)),
                 std_dd=float(np.std(dd_vals)),
-                median_dd=float(np.median(dd_vals))
+                median_dd=float(np.median(dd_vals)),
             )
             self.landscapes[n_dim] = landscape
 
             results[n_dim] = {
-                'sf_index': sf_index,
-                'sf_threshold': sf_threshold,
-                'mean_dd': landscape.mean_dd,
-                'std_dd': landscape.std_dd,
-                'median_dd': landscape.median_dd,
-                'n_macros': len(macros),
-                'time_sec': elapsed
+                "sf_index": sf_index,
+                "sf_threshold": sf_threshold,
+                "mean_dd": landscape.mean_dd,
+                "std_dd": landscape.std_dd,
+                "median_dd": landscape.median_dd,
+                "n_macros": len(macros),
+                "time_sec": elapsed,
             }
-            logger.info(f"  n={n_dim}: SF={sf_index:.3f}, DD={landscape.mean_dd:.3f}±{landscape.std_dd:.3f} ({elapsed:.1f}s)")
+            logger.info(
+                f"  n={n_dim}: SF={sf_index:.3f}, DD={landscape.mean_dd:.3f}±{landscape.std_dd:.3f} ({elapsed:.1f}s)"
+            )
 
         # 3. Detecta sweet spot
         self._detect_sweet_spot()
 
         # 4. Registra no WormGraph
         if self.wormgraph:
-            self.wormgraph.commit({
-                "event": "emergent_analysis_v3",
-                "scales": list(results.keys()),
-                "sweet_spot": self.current_sweet_spot,
-                "sweet_spot_score": self.sweet_spot_score,
-                "results": {str(k): v for k, v in results.items()},
-                "var_order": var_model.p,
-                "n_runs": n_runs,
-                "timestamp": time.time()
-            })
+            self.wormgraph.commit(
+                {
+                    "event": "emergent_analysis_v3",
+                    "scales": list(results.keys()),
+                    "sweet_spot": self.current_sweet_spot,
+                    "sweet_spot_score": self.sweet_spot_score,
+                    "results": {str(k): v for k, v in results.items()},
+                    "var_order": var_model.p,
+                    "n_runs": n_runs,
+                    "timestamp": time.time(),
+                }
+            )
 
         return results
 
@@ -568,7 +585,7 @@ class Substrate256EmergentDynamicsV3:
             anesth_dd = [m.dd for m in anesth_lands[scale].macros]
 
             # Mann-Whitney U
-            U, p = mannwhitneyu(wake_dd, anesth_dd, alternative='two-sided')
+            U, p = mannwhitneyu(wake_dd, anesth_dd, alternative="two-sided")
 
             # Bootstrap para intervalo de confiança da diferença
             diff = np.mean(wake_dd) - np.mean(anesth_dd)
@@ -581,12 +598,12 @@ class Substrate256EmergentDynamicsV3:
             ci_upper = np.percentile(boot_diffs, 97.5)
 
             comparisons[scale] = {
-                'u_stat': float(U),
-                'p_value': float(p),
-                'diff_mean': float(diff),
-                'ci_lower': float(ci_lower),
-                'ci_upper': float(ci_upper),
-                'significant': p < 0.05
+                "u_stat": float(U),
+                "p_value": float(p),
+                "diff_mean": float(diff),
+                "ci_lower": float(ci_lower),
+                "ci_upper": float(ci_upper),
+                "significant": p < 0.05,
             }
 
         return comparisons
@@ -610,17 +627,15 @@ class Substrate256EmergentDynamicsV3:
             "dd_ci_upper": boot.ci_upper,
             "n_macros": len(landscape.macros),
             "top_sources": sorted(
-                enumerate(landscape.macros[0].source_weights),
-                key=lambda x: x[1], reverse=True
-            )[:5]
+                enumerate(landscape.macros[0].source_weights), key=lambda x: x[1], reverse=True
+            )[:5],
         }
 
     def get_rsi_fitness(self, data: np.ndarray) -> float:
         """
         Retorna fitness para RSI baseado no sweet spot score.
         """
-        self.analyze(data, scales=list(range(2, min(8, data.shape[1]))),
-                     n_runs=15, max_iter=200)
+        self.analyze(data, scales=list(range(2, min(8, data.shape[1]))), n_runs=15, max_iter=200)
         return self.sweet_spot_score
 
 
@@ -628,8 +643,8 @@ class Substrate256EmergentDynamicsV3:
 # 7. VISUALIZAÇÃO AVANÇADA
 # ============================================================================
 
-def visualize_emergent_landscape(landscape: EmergentLandscape,
-                                 output_file: str = None):
+
+def visualize_emergent_landscape(landscape: EmergentLandscape, output_file: str = None):
     """Visualização detalhada da paisagem emergente."""
     import matplotlib.pyplot as plt
     from matplotlib.gridspec import GridSpec
@@ -640,23 +655,28 @@ def visualize_emergent_landscape(landscape: EmergentLandscape,
     # 1. Matriz de similaridade
     ax1 = fig.add_subplot(gs[0, 0])
     sim = landscape.similarity_matrix
-    im = ax1.imshow(sim, cmap='viridis', interpolation='nearest')
-    ax1.set_title(f'Similaridade (n={landscape.scale})')
-    ax1.set_xlabel('Run')
-    ax1.set_ylabel('Run')
+    im = ax1.imshow(sim, cmap="viridis", interpolation="nearest")
+    ax1.set_title(f"Similaridade (n={landscape.scale})")
+    ax1.set_xlabel("Run")
+    ax1.set_ylabel("Run")
     plt.colorbar(im, ax=ax1)
 
     # 2. Distribuição de DD
     ax2 = fig.add_subplot(gs[0, 1])
     dd_vals = [m.dd for m in landscape.macros]
-    ax2.hist(dd_vals, bins=20, alpha=0.7, color='teal', edgecolor='black')
-    ax2.axvline(landscape.mean_dd, color='red', linestyle='--',
-                label=f'Média: {landscape.mean_dd:.3f}')
-    ax2.axvline(landscape.median_dd, color='orange', linestyle='--',
-                label=f'Mediana: {landscape.median_dd:.3f}')
-    ax2.set_title(f'DD Distribution (SF={landscape.sf_index:.3f})')
-    ax2.set_xlabel('DD')
-    ax2.set_ylabel('Frequência')
+    ax2.hist(dd_vals, bins=20, alpha=0.7, color="teal", edgecolor="black")
+    ax2.axvline(
+        landscape.mean_dd, color="red", linestyle="--", label=f"Média: {landscape.mean_dd:.3f}"
+    )
+    ax2.axvline(
+        landscape.median_dd,
+        color="orange",
+        linestyle="--",
+        label=f"Mediana: {landscape.median_dd:.3f}",
+    )
+    ax2.set_title(f"DD Distribution (SF={landscape.sf_index:.3f})")
+    ax2.set_xlabel("DD")
+    ax2.set_ylabel("Frequência")
     ax2.legend()
 
     # 3. Contribuição das fontes (top 10)
@@ -665,26 +685,31 @@ def visualize_emergent_landscape(landscape: EmergentLandscape,
     top_idx = np.argsort(weights)[-10:][::-1]
     ax3.bar(range(len(top_idx)), weights[top_idx])
     ax3.set_xticks(range(len(top_idx)))
-    ax3.set_xticklabels([f'S{i}' for i in top_idx], rotation=45, ha='right')
-    ax3.set_title('Top 10 fontes (beta)')
-    ax3.set_ylabel('Beta')
+    ax3.set_xticklabels([f"S{i}" for i in top_idx], rotation=45, ha="right")
+    ax3.set_title("Top 10 fontes (beta)")
+    ax3.set_ylabel("Beta")
 
     # 4. DD vs SF por escala
-    ax4 = fig.add_subplot(gs[1, 0])
+    fig.add_subplot(gs[1, 0])
     # Seria necessário múltiplas escalas; placeholder
 
     # 5. Evolução do sweet spot (placeholder)
     ax5 = fig.add_subplot(gs[1, 1:3])
-    ax5.text(0.5, 0.5, f'Sweet Spot: n={landscape.scale}\n'
-                      f'SF={landscape.sf_index:.3f}\n'
-                      f'DD={landscape.mean_dd:.3f}',
-             ha='center', va='center', fontsize=14, transform=ax5.transAxes)
+    ax5.text(
+        0.5,
+        0.5,
+        f"Sweet Spot: n={landscape.scale}\nSF={landscape.sf_index:.3f}\nDD={landscape.mean_dd:.3f}",
+        ha="center",
+        va="center",
+        fontsize=14,
+        transform=ax5.transAxes,
+    )
     ax5.set_axis_off()
 
-    plt.suptitle(f'Paisagem Emergente — Escala {landscape.scale}', fontsize=16)
+    plt.suptitle(f"Paisagem Emergente — Escala {landscape.scale}", fontsize=16)
 
     if output_file:
-        plt.savefig(output_file, dpi=150, bbox_inches='tight')
+        plt.savefig(output_file, dpi=150, bbox_inches="tight")
         logger.info(f"Visualização salva em {output_file}")
     plt.show()
 
@@ -694,9 +719,9 @@ def visualize_emergent_landscape(landscape: EmergentLandscape,
 # ============================================================================
 
 if __name__ == "__main__":
-    print("\n" + "="*60)
+    print("\n" + "=" * 60)
     print("🧬 SUBSTRATO 256 v3.0 — EMERGENT DYNAMICS ADVANCED")
-    print("="*60 + "\n")
+    print("=" * 60 + "\n")
 
     np.random.seed(42)
     T, N = 500, 15
@@ -709,11 +734,11 @@ if __name__ == "__main__":
 
     wake_data = np.zeros((T, N))
     for t in range(2, T):
-        wake_data[t] = A1 @ wake_data[t-1] + A2 @ wake_data[t-2] + 0.1 * np.random.randn(N)
+        wake_data[t] = A1 @ wake_data[t - 1] + A2 @ wake_data[t - 2] + 0.1 * np.random.randn(N)
 
     anesth_data = np.zeros((T, N))
     for t in range(2, T):
-        anesth_data[t] = 0.3 * A1 @ anesth_data[t-1] + 0.5 * np.random.randn(N)
+        anesth_data[t] = 0.3 * A1 @ anesth_data[t - 1] + 0.5 * np.random.randn(N)
 
     # Análise
     substrate = Substrate256EmergentDynamicsV3()
@@ -724,14 +749,26 @@ if __name__ == "__main__":
     for scale, res in results.items():
         print(f"  n={scale}: SF={res['sf_index']:.3f}, DD={res['mean_dd']:.3f}±{res['std_dd']:.3f}")
 
-    print(f"\n🎯 Sweet Spot: n={substrate.current_sweet_spot} (score={substrate.sweet_spot_score:.3f})")
+    print(
+        f"\n🎯 Sweet Spot: n={substrate.current_sweet_spot} (score={substrate.sweet_spot_score:.3f})"
+    )
 
     # Comparação
     print("\n2. Comparando Wake vs Anesthesia...")
     comp = substrate.compare_conditions(wake_data, anesth_data, scales=[2, 3, 4])
     for scale, stat in comp.items():
-        sig = "***" if stat['p_value'] < 0.001 else "**" if stat['p_value'] < 0.01 else "*" if stat['p_value'] < 0.05 else "ns"
-        print(f"  n={scale}: diff={stat['diff_mean']:.3f} [{stat['ci_lower']:.3f}, {stat['ci_upper']:.3f}] {sig}")
+        sig = (
+            "***"
+            if stat["p_value"] < 0.001
+            else "**"
+            if stat["p_value"] < 0.01
+            else "*"
+            if stat["p_value"] < 0.05
+            else "ns"
+        )
+        print(
+            f"  n={scale}: diff={stat['diff_mean']:.3f} [{stat['ci_lower']:.3f}, {stat['ci_upper']:.3f}] {sig}"
+        )
 
     # Fitness RSI
     print(f"\n🎯 RSI Fitness: {substrate.get_rsi_fitness(wake_data):.3f}")

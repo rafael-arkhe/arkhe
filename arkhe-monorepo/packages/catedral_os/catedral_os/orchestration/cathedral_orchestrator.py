@@ -277,7 +277,14 @@ class JWTManager:
                 return False
 
             return True
-        except (ValueError, TypeError, KeyError, json.JSONDecodeError, binascii.Error, UnicodeDecodeError):
+        except (
+            ValueError,
+            TypeError,
+            KeyError,
+            json.JSONDecodeError,
+            binascii.Error,
+            UnicodeDecodeError,
+        ):
             return False
 
     @staticmethod
@@ -313,9 +320,7 @@ class AuthManager:
     def verify_token(self, token: str) -> bool:
         try:
             payload_b64, sig = token.rsplit(".", 1)
-            expected = hmac.new(
-                self.secret, payload_b64.encode(), hashlib.sha256
-            ).hexdigest()
+            expected = hmac.new(self.secret, payload_b64.encode(), hashlib.sha256).hexdigest()
             if not hmac.compare_digest(expected, sig):
                 return False
             payload = json.loads(base64.urlsafe_b64decode(payload_b64 + "=="))
@@ -558,12 +563,8 @@ class CathedralV87Handler(http.server.BaseHTTPRequestHandler):
             try:
                 decoded = base64.b64decode(auth[6:]).decode("utf-8")
                 user, pwd = decoded.split(":", 1)
-                user_ok = hmac.compare_digest(
-                    user.encode("utf-8"), ADMIN_USER.encode("utf-8")
-                )
-                pass_ok = hmac.compare_digest(
-                    pwd.encode("utf-8"), configured_pass.encode("utf-8")
-                )
+                user_ok = hmac.compare_digest(user.encode("utf-8"), ADMIN_USER.encode("utf-8"))
+                pass_ok = hmac.compare_digest(pwd.encode("utf-8"), configured_pass.encode("utf-8"))
                 if user_ok and pass_ok:
                     token = self.core.auth.create_token(user)
                     self._json_response({"token": token})
@@ -676,12 +677,14 @@ class CathedralV87Handler(http.server.BaseHTTPRequestHandler):
         elif req_path == "/api/ledger":
             self._json_response(self.wormgraph.get_ledger())
         elif req_path == "/api/health":
-            self._json_response({
-                "status": "online",
-                "version": "8.7",
-                "uptime": time.time(),
-                "veto_status": "ARMED (α≥0.95 → KILL-SWITCH)",
-            })
+            self._json_response(
+                {
+                    "status": "online",
+                    "version": "8.7",
+                    "uptime": time.time(),
+                    "veto_status": "ARMED (α≥0.95 → KILL-SWITCH)",
+                }
+            )
         elif req_path == "/api/eclipse":
             self._json_response(self.core.manifest_eclipse())
         else:
@@ -777,7 +780,11 @@ class CathedralV98Core(BaseCathedralCore):
         if SIMHarvester.luhn_valid(iccid):
             raw = f"{iccid}:{time.time()}:{os.urandom(16).hex()}"
             block_hash = hashlib.sha256(raw.encode()).hexdigest()
-            return {"iccid": iccid, "block_hash": block_hash, "status": "sovereign_anchor (fallback)"}
+            return {
+                "iccid": iccid,
+                "block_hash": block_hash,
+                "status": "sovereign_anchor (fallback)",
+            }
 
         return {"iccid": iccid, "status": "invalid_luhn"}
 
@@ -915,14 +922,16 @@ class CathedralV98Handler(http.server.BaseHTTPRequestHandler):
         elif path == "/api/ledger":
             self._json_response(self.wormgraph.get_ledger())
         elif path == "/api/health":
-            self._json_response({
-                "status": "online",
-                "version": "9.8",
-                "uptime": time.time(),
-                "veto_status": "ARMED (α≥0.95 → KILL-SWITCH)",
-                "network": self.network.get_health() if self.network else None,
-                "security": "HTTPS + JWT Enabled",
-            })
+            self._json_response(
+                {
+                    "status": "online",
+                    "version": "9.8",
+                    "uptime": time.time(),
+                    "veto_status": "ARMED (α≥0.95 → KILL-SWITCH)",
+                    "network": self.network.get_health() if self.network else None,
+                    "security": "HTTPS + JWT Enabled",
+                }
+            )
         elif path == "/api/eclipse":
             self._json_response(self.core.manifest_eclipse())
         elif path == "/api/network":
@@ -954,10 +963,12 @@ class CathedralV98Handler(http.server.BaseHTTPRequestHandler):
                 self._json_response({"error": "Unauthorized"}, 401)
                 return
             configured_user, _ = _get_configured_credentials()
-            token = JWTManager.create_token({
-                "user": configured_user,
-                "exp": int(time.time()) + TOKEN_TTL_SECONDS,
-            })
+            token = JWTManager.create_token(
+                {
+                    "user": configured_user,
+                    "exp": int(time.time()) + TOKEN_TTL_SECONDS,
+                }
+            )
             self._json_response({"token": token})
             return
 
@@ -989,11 +1000,13 @@ class CathedralV98Handler(http.server.BaseHTTPRequestHandler):
                 iccid = data.get("iccid", None)
                 manifest = self.core.manifest_iccid(iccid)
                 if manifest.get("status", "").startswith("sovereign_anchor"):
-                    self.wormgraph.commit({
-                        "type": "iccid_manifestation",
-                        "iccid": manifest.get("iccid"),
-                        "manifest_hash": manifest.get("block_hash"),
-                    })
+                    self.wormgraph.commit(
+                        {
+                            "type": "iccid_manifestation",
+                            "iccid": manifest.get("iccid"),
+                            "manifest_hash": manifest.get("block_hash"),
+                        }
+                    )
                 self._json_response(manifest)
             except json.JSONDecodeError:
                 self._json_response({"error": "Invalid JSON"}, 400)
@@ -1009,11 +1022,13 @@ class CathedralV98Handler(http.server.BaseHTTPRequestHandler):
                     stream = self.network.route_holographic_stream(
                         data.get("content", ""), data.get("quality", "6DoF")
                     )
-                    self._json_response({
-                        "stream_id": stream.stream_id,
-                        "nodes": len(stream.active_nodes),
-                        "latency_ms": stream.latency_ms,
-                    })
+                    self._json_response(
+                        {
+                            "stream_id": stream.stream_id,
+                            "nodes": len(stream.active_nodes),
+                            "latency_ms": stream.latency_ms,
+                        }
+                    )
                 else:
                     self._json_response({"error": "Network not initialized"}, 503)
             except Exception as exc:
@@ -1086,6 +1101,7 @@ class CathedralV145Core(BaseCathedralCore):
     def dynamics(self):
         if self._dynamics is None:
             from catedral_os.substrates.v145.substrate_229_dynamics import DynamicsEngine
+
             self._dynamics = DynamicsEngine()
         return self._dynamics
 
@@ -1093,6 +1109,7 @@ class CathedralV145Core(BaseCathedralCore):
     def plasma(self):
         if self._plasma is None:
             from catedral_os.substrates.v145.substrate_237_plasma import PlasmaRailgunSimulator
+
             self._plasma = PlasmaRailgunSimulator()
         return self._plasma
 
@@ -1100,6 +1117,7 @@ class CathedralV145Core(BaseCathedralCore):
     def plx(self):
         if self._plx is None:
             from catedral_os.substrates.v145.substrate_238_plx import PLXSimulator
+
             self._plx = PLXSimulator()
         return self._plx
 
@@ -1107,6 +1125,7 @@ class CathedralV145Core(BaseCathedralCore):
     def magnet(self):
         if self._magnet is None:
             from catedral_os.substrates.v145.substrate_239_magnet import KiloteslaMagnet
+
             self._magnet = KiloteslaMagnet()
         return self._magnet
 
@@ -1114,6 +1133,7 @@ class CathedralV145Core(BaseCathedralCore):
     def qec(self):
         if self._qec is None:
             from catedral_os.substrates.v145.substrate_244_qec import QuantumErrorCorrection
+
             self._qec = QuantumErrorCorrection()
         return self._qec
 
@@ -1121,6 +1141,7 @@ class CathedralV145Core(BaseCathedralCore):
     def wnbn(self):
         if self._wnbn is None:
             from catedral_os.substrates.v145.substrate_245_wnbn import WNBNClient, WNBNConfig
+
             self._wnbn = WNBNClient(
                 WNBNConfig(server_url=os.getenv("WNBN_SERVER", "http://localhost:5000"))
             )
@@ -1255,9 +1276,7 @@ class CathedralV145Handler(http.server.BaseHTTPRequestHandler):
                 decoded = base64.b64decode(auth[6:]).decode("utf-8")
                 user, pwd = decoded.split(":", 1)
                 user_ok = hmac.compare_digest(user.encode("utf-8"), ADMIN_USER.encode("utf-8"))
-                pass_ok = hmac.compare_digest(
-                    pwd.encode("utf-8"), configured_pass.encode("utf-8")
-                )
+                pass_ok = hmac.compare_digest(pwd.encode("utf-8"), configured_pass.encode("utf-8"))
                 if user_ok and pass_ok:
                     token = self.core.auth.create_token(user)
                     self._json_response({"token": token})
@@ -1384,12 +1403,14 @@ def run_v87(
     wormgraph = WormGraph()
     CathedralV87Handler.core = core
     CathedralV87Handler.wormgraph = wormgraph
-    wormgraph.commit({
-        "event": "cathedral_v87_init",
-        "version": "8.7",
-        "substrates": list(range(163, 207)),
-        "audit_status": "Veto ATIVO em α≥0.95 (não standby)",
-    })
+    wormgraph.commit(
+        {
+            "event": "cathedral_v87_init",
+            "version": "8.7",
+            "substrates": list(range(163, 207)),
+            "audit_status": "Veto ATIVO em α≥0.95 (não standby)",
+        }
+    )
     bind_host = host or os.getenv("CATHEDRAL_HOST", "127.0.0.1")
     bind_port = port or int(os.getenv("CATHEDRAL_PORT", "8080"))
     with ThreadingHTTPServer((bind_host, bind_port), CathedralV87Handler) as httpd:
@@ -1412,13 +1433,15 @@ def run_v98(port: int = 8443, prolog_file: str | None = None) -> None:
     CathedralV98Handler.core = core
     CathedralV98Handler.wormgraph = wormgraph
     CathedralV98Handler.network = network
-    wormgraph.commit({
-        "event": "cathedral_v98_init",
-        "version": "9.8",
-        "substrates": list(range(163, 219)),
-        "network": "6G/LEO/INC + Quantum Mesh + Sovereign ID + EH-CRSN + Secure Connectivity",
-        "audit_status": "Veto ATIVO em α≥0.95",
-    })
+    wormgraph.commit(
+        {
+            "event": "cathedral_v98_init",
+            "version": "9.8",
+            "substrates": list(range(163, 219)),
+            "network": "6G/LEO/INC + Quantum Mesh + Sovereign ID + EH-CRSN + Secure Connectivity",
+            "audit_status": "Veto ATIVO em α≥0.95",
+        }
+    )
     cert_path, key_path = ensure_tls_certificates()
     httpd = socketserver.TCPServer(("", port), CathedralV98Handler)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -1453,11 +1476,13 @@ def run_v145(
     bind_host = host or os.getenv("CATHEDRAL_HOST", "127.0.0.1")
     bind_port = port or int(os.getenv("CATHEDRAL_PORT", "8443"))
     httpd = ThreadingHTTPServer((bind_host, bind_port), CathedralV145Handler)
-    core.wormgraph.commit({
-        "event": "cathedral_v145_boot",
-        "version": "14.5",
-        "substrates": list(range(163, 246)),
-    })
+    core.wormgraph.commit(
+        {
+            "event": "cathedral_v145_boot",
+            "version": "14.5",
+            "substrates": list(range(163, 246)),
+        }
+    )
     logger.info("Catedral OS v14.5 ativo em http://%s:%d", bind_host, bind_port)
     print(f"  🌐 Servidor: http://{bind_host}:{bind_port}", flush=True)
     try:

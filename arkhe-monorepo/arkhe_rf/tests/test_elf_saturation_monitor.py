@@ -1,9 +1,6 @@
 """Testes do monitor de saturação ionosférica (DPDM)."""
 
 import numpy as np
-import pytest
-
-from arkhe_rf.config import SCHUMANN_FUNDAMENTAL_HZ
 from arkhe_rf.elf_loop import ELFLoop
 from arkhe_rf.elf_saturation_monitor import IonosphericSaturationMonitor
 
@@ -17,8 +14,9 @@ def _tone(amp, fs=250.0, duration=10.0, freq=7.83):
 def test_returns_expected_keys_and_finite_values():
     mon = IonosphericSaturationMonitor()
     res = mon.check_saturation(_tone(1.0))
-    assert {"amp_fundamental", "eigenmode_amps", "harmonic_ratio",
-            "saturation_score", "saturated"} <= set(res)
+    assert {"amp_fundamental", "eigenmode_amps", "harmonic_ratio", "saturation_score", "saturated"} <= set(
+        res
+    )
     assert np.isfinite(res["saturation_score"])
     assert 0.0 <= res["harmonic_ratio"]
 

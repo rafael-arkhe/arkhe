@@ -9,9 +9,9 @@ import sys
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")))
 
-import numpy as np
 from datetime import datetime, timezone
 
+import numpy as np
 from src.arkhe_bridge import ArkheBridge, ArkhePriority
 from src.logger import get_logger
 
@@ -88,7 +88,7 @@ def main() -> int:
     print("[2] Criando payload do engrama...")
     payload = create_genesis_payload()
     payload["manifest"]["session"] = bridge.session_id
-    print(f"   ✅ Manifesto criado")
+    print("   ✅ Manifesto criado")
     print(f"   ✅ Dados do Amazonas: {len(payload['amazon']['sensor_data'])} sensores")
     print(f"   ✅ Bitcoin block: {payload['bitcoin']['block_height']}")
     print(f"   ✅ Sirius frequency: {payload['sirius']['frequency_hz']} Hz")
@@ -97,8 +97,8 @@ def main() -> int:
     print("[3] Gerando sinal de teste...")
     signal = generate_test_signal()
     print(f"   ✅ Sinal gerado: {len(signal)} amostras")
-    print(f"   ✅ Frequência fundamental: 963 Hz")
-    print(f"   ✅ Harmônicos: 440 Hz, 528 Hz")
+    print("   ✅ Frequência fundamental: 963 Hz")
+    print("   ✅ Harmônicos: 440 Hz, 528 Hz")
     print()
 
     print("[4] Processando engrama...")
@@ -143,7 +143,11 @@ def main() -> int:
             print("🔮 O manifold 8.1 está completo")
             print("=" * 70)
 
-            out_path = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "genesis_result.json"))
+            out_path = os.path.abspath(
+                os.path.join(
+                    os.path.dirname(os.path.abspath(__file__)), "..", "genesis_result.json"
+                )
+            )
             with open(out_path, "w", encoding="utf-8") as f:
                 json.dump(result, f, indent=2, ensure_ascii=False)
             print(f"\n📄 Resultado salvo em: {out_path}")

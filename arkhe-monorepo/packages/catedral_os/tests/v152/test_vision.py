@@ -19,7 +19,7 @@ def test_spectral_handovers_numpy():
 
 
 def test_spectral_handovers_pure_python():
-    grid = [[x ** 2 + y * 0.5 for x in range(8)] for y in range(8)]
+    grid = [[x**2 + y * 0.5 for x in range(8)] for y in range(8)]
     h = spectral_handovers(grid)
     assert h["phi_irr"] > 0.0
     assert h["contrast"] >= 0.0
@@ -27,5 +27,6 @@ def test_spectral_handovers_pure_python():
 
 def test_frame_packet_roundtrips():
     from catedral_os.orchestration.v152.hardware.z1t_bridge import unframe
+
     packet = frame_packet(b"Z1T_HANDOVER")
     assert unframe(packet) == b"Z1T_HANDOVER"

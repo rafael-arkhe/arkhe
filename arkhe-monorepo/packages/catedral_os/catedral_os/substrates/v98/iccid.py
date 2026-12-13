@@ -2,9 +2,9 @@
 """
 iccid.py — Funções para validação e leitura de ICCID
 """
-import hashlib
-import re
+
 from typing import Optional
+
 
 def luhn_checksum(digits: str) -> bool:
     """Valida ICCID via algoritmo de Luhn (ISO/IEC 7812-1)"""
@@ -19,6 +19,7 @@ def luhn_checksum(digits: str) -> bool:
                 value -= 9
         total += value
     return total % 10 == 0
+
 
 def extract_iccid_from_json(data: dict) -> Optional[str]:
     """Extrai ICCID de um dicionário JSON retornado pelo pySim-shell"""

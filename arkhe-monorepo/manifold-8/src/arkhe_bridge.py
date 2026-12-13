@@ -36,6 +36,7 @@ _CONNECT_CHECK_INTERVAL = 10.0
 
 class ArkhePriority(Enum):
     """Prioridades para jobs no ROQUO."""
+
     LOW = "low"
     NORMAL = "normal"
     HIGH = "high"
@@ -44,6 +45,7 @@ class ArkhePriority(Enum):
 
 class TopologicalValidation(Enum):
     """Status de validação topológica."""
+
     VALID = "valid"
     INVALID = "invalid"
     DEGRADED = "degraded"
@@ -53,6 +55,7 @@ class TopologicalValidation(Enum):
 @dataclass
 class EngramMetadata:
     """Metadados de um engrama arquivado no Glass5D."""
+
     session_id: str
     created_at: str
     source: str
@@ -158,9 +161,7 @@ class ArkheBridge:
                     self.status[f"{name}_connected"] = True
                     logger.info(f"✅ {name.upper()} conectado: {url}")
                 else:
-                    logger.warning(
-                        f"⚠️ {name.upper()} respondeu com status {response.status_code}"
-                    )
+                    logger.warning(f"⚠️ {name.upper()} respondeu com status {response.status_code}")
                     self.status[f"{name}_connected"] = False
             except Exception as e:
                 logger.warning(f"⚠️ {name.upper()} indisponível: {e}")
@@ -323,9 +324,7 @@ class ArkheBridge:
                 return status
 
             if job_status in ["failed", "error", "cancelled"]:
-                logger.error(
-                    f"❌ Job {job_id} falhou: {status.get('error_message', 'unknown')}"
-                )
+                logger.error(f"❌ Job {job_id} falhou: {status.get('error_message', 'unknown')}")
                 return status
 
             logger.debug(f"⏳ Job {job_id} ainda em execução... ({job_status})")
@@ -591,9 +590,7 @@ class ArkheBridge:
             else:
                 metrics_manager.record_error("topological_validation", "data_quality")
 
-            logger.debug(
-                f"🧬 Validação topológica: {validation.value} (winding={winding:.3f})"
-            )
+            logger.debug(f"🧬 Validação topológica: {validation.value} (winding={winding:.3f})")
             return result
 
         except Exception as e:

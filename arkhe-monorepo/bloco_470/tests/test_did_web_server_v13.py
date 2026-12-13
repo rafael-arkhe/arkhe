@@ -10,7 +10,6 @@ if str(DID_DIR) not in sys.path:
 
 import did_web_server_v13 as server  # noqa: E402
 
-
 TEST_ADMIN_TOKEN = "test-super-secret-did-admin-token"
 
 
@@ -181,7 +180,9 @@ class TestPathConfinement:
         test_client, _ = client
         outside_canary = tmp_path / "canary"
         outside_canary.mkdir(exist_ok=True)
-        (outside_canary / "did.json").write_text(json.dumps({"secret": "outside"}), encoding="utf-8")
+        (outside_canary / "did.json").write_text(
+            json.dumps({"secret": "outside"}), encoding="utf-8"
+        )
 
         resp = test_client.get(raw_url)
         assert resp.status_code == 400
@@ -191,7 +192,9 @@ class TestPathConfinement:
         _, _ = client
         outside_canary = tmp_path / "canary"
         outside_canary.mkdir(exist_ok=True)
-        (outside_canary / "did.json").write_text(json.dumps({"secret": "outside"}), encoding="utf-8")
+        (outside_canary / "did.json").write_text(
+            json.dumps({"secret": "outside"}), encoding="utf-8"
+        )
 
         with server.app.test_request_context():
             resp, status = server.serve_did_path(str(outside_canary))

@@ -5,9 +5,9 @@ import sys
 
 import jax
 import jax.numpy as jnp
-from jax import random, value_and_grad
 import numpy as np
 import pytest
+from jax import random, value_and_grad
 
 sys.path.insert(0, os.path.dirname(__file__))
 
@@ -320,10 +320,8 @@ def test_lr_warmup_scales_initial_step(mod):
     key = random.PRNGKey(3)
     state = mod.RSIState(dim=16, key=key)
 
-    hist_warm = mod.train(
-        state, key, steps=1, lr=0.05, n_samples=8, warmup_steps=5)
-    hist_nowarm = mod.train(
-        state, key, steps=1, lr=0.05, n_samples=8, warmup_steps=0)
+    hist_warm = mod.train(state, key, steps=1, lr=0.05, n_samples=8, warmup_steps=5)
+    hist_nowarm = mod.train(state, key, steps=1, lr=0.05, n_samples=8, warmup_steps=0)
 
     d_warm = float(jnp.linalg.norm(hist_warm["states"][-1].W1 - state.W1))
     d_nowarm = float(jnp.linalg.norm(hist_nowarm["states"][-1].W1 - state.W1))
@@ -345,11 +343,25 @@ def test_gram_matrix_eigenvalue_parity_and_finite_grads(mod):
     params = (state.B, state.W1, state.b1, state.W2, state.b2, state.Lambda)
 
     rho = mod.density_matrix(
-        state.Lambda, state.B, state.W1, state.b1, state.W2, state.b2,
-        mod.FIXED_ENSEMBLE_KEY, n_samples=n_samples)
+        state.Lambda,
+        state.B,
+        state.W1,
+        state.b1,
+        state.W2,
+        state.b2,
+        mod.FIXED_ENSEMBLE_KEY,
+        n_samples=n_samples,
+    )
     G = mod.gram_matrix(
-        state.Lambda, state.B, state.W1, state.b1, state.W2, state.b2,
-        mod.FIXED_ENSEMBLE_KEY, n_samples=n_samples)
+        state.Lambda,
+        state.B,
+        state.W1,
+        state.b1,
+        state.W2,
+        state.b2,
+        mod.FIXED_ENSEMBLE_KEY,
+        n_samples=n_samples,
+    )
 
     assert rho.shape == (dim, dim)
     assert G.shape == (n_samples, n_samples)
@@ -365,9 +377,18 @@ def test_gram_matrix_eigenvalue_parity_and_finite_grads(mod):
     # Entropy parity
     S_rho = float(mod.von_neumann_entropy(rho))
     S_G = float(mod.von_neumann_entropy(G))
-    S_ens = float(mod.entropy_from_ensemble(
-        state.Lambda, state.B, state.W1, state.b1, state.W2, state.b2,
-        mod.FIXED_ENSEMBLE_KEY, n_samples=n_samples))
+    S_ens = float(
+        mod.entropy_from_ensemble(
+            state.Lambda,
+            state.B,
+            state.W1,
+            state.b1,
+            state.W2,
+            state.b2,
+            mod.FIXED_ENSEMBLE_KEY,
+            n_samples=n_samples,
+        )
+    )
     assert np.isclose(S_rho, S_G, atol=1e-5)
     assert np.isclose(S_ens, S_G, atol=1e-6)
 
@@ -375,7 +396,8 @@ def test_gram_matrix_eigenvalue_parity_and_finite_grads(mod):
     def _ent(p):
         B, W1, b1, W2, b2, Lambda = p
         return mod.entropy_from_ensemble(
-            Lambda, B, W1, b1, W2, b2, mod.FIXED_ENSEMBLE_KEY, n_samples=n_samples)
+            Lambda, B, W1, b1, W2, b2, mod.FIXED_ENSEMBLE_KEY, n_samples=n_samples
+        )
 
     val, grads = value_and_grad(_ent)(params)
     assert bool(jnp.isfinite(val))

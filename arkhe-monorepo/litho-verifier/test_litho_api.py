@@ -13,11 +13,11 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest import mock
 import urllib.error
 import urllib.request
 import uuid
 from pathlib import Path
+from unittest import mock
 
 import uvicorn
 
@@ -272,12 +272,18 @@ class TestLithoApiDomXss(unittest.TestCase):
 
         script_js = _extract_tag_body(html, "script")
         style_css = _extract_tag_body(html, "style")
-        expected_script_hash = base64.b64encode(hashlib.sha256(script_js.encode("utf-8")).digest()).decode("ascii")
-        expected_style_hash = base64.b64encode(hashlib.sha256(style_css.encode("utf-8")).digest()).decode("ascii")
+        expected_script_hash = base64.b64encode(
+            hashlib.sha256(script_js.encode("utf-8")).digest()
+        ).decode("ascii")
+        expected_style_hash = base64.b64encode(
+            hashlib.sha256(style_css.encode("utf-8")).digest()
+        ).decode("ascii")
 
         self.assertIn(f"'sha256-{expected_script_hash}'", csp)
         self.assertIn(f"'sha256-{expected_style_hash}'", csp)
-        self.assertIsNone(re.search(r"\son(?:click|submit|change|error|load)\s*=", html, re.IGNORECASE))
+        self.assertIsNone(
+            re.search(r"\son(?:click|submit|change|error|load)\s*=", html, re.IGNORECASE)
+        )
         self.assertNotIn(".innerHTML", script_js)
 
     def test_validate_renders_html_marker_as_literal_text(self):
@@ -460,7 +466,12 @@ class TestLithoApiLimitsAndCleanup(unittest.TestCase):
                     "/validate/file",
                     fields=[("output_format", "json")],
                     files=[
-                        ("file", "spec.txt", b"Quantum X Shape: feature_size_xy = 100 nm\n", "text/plain"),
+                        (
+                            "file",
+                            "spec.txt",
+                            b"Quantum X Shape: feature_size_xy = 100 nm\n",
+                            "text/plain",
+                        ),
                         ("equipment_file", "bad.json", b"\xff\xfe", "application/json"),
                     ],
                 )
@@ -491,7 +502,12 @@ class TestLithoApiLimitsAndCleanup(unittest.TestCase):
                     "/validate/file",
                     fields=[("output_format", "json")],
                     files=[
-                        ("file", "spec.txt", b"Quantum X Shape: feature_size_xy = 100 nm\n", "text/plain"),
+                        (
+                            "file",
+                            "spec.txt",
+                            b"Quantum X Shape: feature_size_xy = 100 nm\n",
+                            "text/plain",
+                        ),
                         ("equipment_file", "huge.json", oversized_json, "application/json"),
                     ],
                 )
@@ -559,7 +575,12 @@ class TestLithoApiLimitsAndCleanup(unittest.TestCase):
                     "/validate/file",
                     fields=[("output_format", "json")],
                     files=[
-                        ("file", "spec.txt", b"Quantum X Shape: feature_size_xy = 100 nm\n", "text/plain"),
+                        (
+                            "file",
+                            "spec.txt",
+                            b"Quantum X Shape: feature_size_xy = 100 nm\n",
+                            "text/plain",
+                        ),
                         ("equipment_file", "equip.json", b"{}", "application/json"),
                     ],
                 )
@@ -577,7 +598,12 @@ class TestLithoApiLimitsAndCleanup(unittest.TestCase):
                         "/validate/file",
                         fields=[("output_format", "json")],
                         files=[
-                            ("file", filename, b"Quantum X Shape: feature_size_xy = 100 nm\n", "text/plain"),
+                            (
+                                "file",
+                                filename,
+                                b"Quantum X Shape: feature_size_xy = 100 nm\n",
+                                "text/plain",
+                            ),
                         ],
                     )
                     self.assertEqual(status, 200)

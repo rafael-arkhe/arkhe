@@ -6,22 +6,21 @@ Verifica que o eSIM é lido do armazenamento do perfil (virtual, sem chip
 físico) e que o ICCID é válido por Luhn, emissor identificado, âncora
 soberana gerada, e que NENHUM leitor físico (pySim) é acionado.
 """
+
 import hashlib
 import json
 import os
 import re
 import tempfile
 import unittest
-from pathlib import Path
-
-from catedral_os.substrates.v98.esim_profile import (
-    VirtualESIM,
-    luhn_valid,
-    identify_issuer,
-    read_iccid_from_virtual_esim,
-)
 
 from catedral_os.assets import get_data_file
+from catedral_os.substrates.v98.esim_profile import (
+    VirtualESIM,
+    identify_issuer,
+    luhn_valid,
+    read_iccid_from_virtual_esim,
+)
 
 CANONICAL_ICCID = "89441111222233334446"
 PROFILE_FILE = str(get_data_file("v98", "virtual_esim_profile.json"))
@@ -69,6 +68,7 @@ class TestVirtualESIM(unittest.TestCase):
     def test_virtual_path_requires_no_hardware(self):
         """A leitura VIRTUAL não depende de lpac/serial/hardware físico."""
         import catedral_os.substrates.v98.esim_profile as esim_profile
+
         # A via virtual lê direto do arquivo de perfil, sem binário externo.
         self.assertEqual(esim_profile.read_iccid_from_virtual_esim(PROFILE_FILE), CANONICAL_ICCID)
         # O aparelho virtual indica explicitamente a ausência de chip físico.
@@ -79,6 +79,7 @@ class TestVirtualESIM(unittest.TestCase):
     def test_physical_path_is_separate_and_gated(self):
         """A via física (lpac) existe, mas é separada e falha se o binário não existir."""
         import catedral_os.substrates.v98.esim_profile as esim_profile
+
         # Sem binário lpac instalado => LPACError honesto, não sucesso falso.
         with self.assertRaises(esim_profile.LPACError):
             esim_profile._run_lpac(["profile", "list"])

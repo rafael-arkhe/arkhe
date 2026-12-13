@@ -206,8 +206,7 @@ def build() -> None:
     nb = {
         "cells": cells,
         "metadata": {
-            "kernelspec": {"display_name": "Python 3", "language": "python",
-                           "name": "python3"},
+            "kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"},
             "language_info": {"name": "python"},
         },
         "nbformat": 4,
@@ -218,14 +217,19 @@ def build() -> None:
         json.dump(nb, fh, ensure_ascii=False, indent=1)
     print(f"escrito: {NOTEBOOK}")
 
-    script_body = '"""' + TITLE + '"""' + "\n\n" + (
-        "import matplotlib\n"
-        "matplotlib.use('Agg')  # headless-safe (o notebook mantém o "
-        "backend interativo)\n"
-        "import matplotlib.pyplot as _plt\n"
-        "_plt.show = lambda *a, **k: None   # sem janela em CLI\n\n"
-    ) + "\n\n".join(
-        c["source"] for c in cells if c["cell_type"] == "code"
+    script_body = (
+        '"""'
+        + TITLE
+        + '"""'
+        + "\n\n"
+        + (
+            "import matplotlib\n"
+            "matplotlib.use('Agg')  # headless-safe (o notebook mantém o "
+            "backend interativo)\n"
+            "import matplotlib.pyplot as _plt\n"
+            "_plt.show = lambda *a, **k: None   # sem janela em CLI\n\n"
+        )
+        + "\n\n".join(c["source"] for c in cells if c["cell_type"] == "code")
     )
     with open(SCRIPT, "w", encoding="utf-8") as fh:
         fh.write(script_body)

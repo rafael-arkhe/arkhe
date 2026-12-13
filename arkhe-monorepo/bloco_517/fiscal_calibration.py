@@ -24,7 +24,7 @@ HISTORY_2020_2024: list[dict[str, float]] = [
     {"year": 2024, "revenue": 1240.0, "expense": 980.0},
 ]
 
-ANCHOR = 0.7       # ponto de trabalho (coerencia fiscal alimentando o Observador)
+ANCHOR = 0.7  # ponto de trabalho (coerencia fiscal alimentando o Observador)
 SCALE = 1_000_000  # escala inteira p/ contrato Lean
 
 

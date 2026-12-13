@@ -1,4 +1,5 @@
 # python/core/__init__.py
+from .entropy import constructive_entropy, spectral_entropy
 from .spectral import (
     SpectralHandover,
     compute_anti_flatness,
@@ -9,7 +10,6 @@ from .spectral import (
     is_godel_threshold_reached,
     organize_in_shells,
 )
-from .entropy import constructive_entropy, spectral_entropy
 
 __all__ = [
     "SpectralHandover",

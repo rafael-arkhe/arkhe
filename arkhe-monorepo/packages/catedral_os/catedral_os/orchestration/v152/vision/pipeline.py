@@ -22,7 +22,6 @@ import math
 import time
 
 from catedral_os.orchestration.v152.core.spectral import (
-    compute_anti_flatness,
     godel_threshold,
     irreducible_coherence,
 )
@@ -55,9 +54,8 @@ def spectral_handovers_from_grid(grid: list[list[float]]) -> dict[str, float]:
     n = len(grid) * (len(grid[0]) if grid else 0)
     contrast = _contrast(grid)
 
-    shells = [contrast * (1.0 / (2 ** k)) for k in range(1, 6)]
-    phi_crit = godel_threshold(n + 1) \
-        if n > 2 else 0.0
+    shells = [contrast * (1.0 / (2**k)) for k in range(1, 6)]
+    phi_crit = godel_threshold(n + 1) if n > 2 else 0.0
     anti_flatness = 0.0
     if shells and sum(shells) > 0:
         mean = sum(shells) / len(shells)

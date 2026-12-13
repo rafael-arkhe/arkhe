@@ -47,8 +47,8 @@ class _SimSchumannSource:
             phi = self.rng.uniform(0, 2 * np.pi)
             sig += amp * np.sin(2 * np.pi * f * tt + phi + phase_offset)
         sig *= env
-        sig += self.rng.standard_normal(n) * 0.05       # ruído ionosférico
-        sig += 0.02 * np.sin(2 * np.pi * tt / 120.0)    # deriva lenta
+        sig += self.rng.standard_normal(n) * 0.05  # ruído ionosférico
+        sig += 0.02 * np.sin(2 * np.pi * tt / 120.0)  # deriva lenta
         return sig
 
     @property
@@ -99,9 +99,7 @@ class ELFLoop:
             return True
         except Exception as exc:  # noqa: BLE001 — backend opcional
             if required:
-                raise RuntimeError(
-                    f"ADC serial indisponível em '{self.port}': {exc}"
-                ) from exc
+                raise RuntimeError(f"ADC serial indisponível em '{self.port}': {exc}") from exc
             return False
 
     # ------------------------------------------------------------------
@@ -135,9 +133,7 @@ class ELFLoop:
                     continue  # linha inválida → amostra zero
             signal = filtfilt(self._b, self._a, raw)
         else:
-            signal = filtfilt(
-                self._b, self._a, self._sim.synthesize(n, phase_offset)
-            )
+            signal = filtfilt(self._b, self._a, self._sim.synthesize(n, phase_offset))
             self._t_sim = ts_start + n / self.fs
 
         self.last_timestamps = [ts_start, ts_start + n / self.fs]
@@ -176,12 +172,10 @@ class ELFLoop:
         freq_delta_7 = float(f_est - _config.SCHUMANN_FUNDAMENTAL_HZ)
 
         amp_7 = amps[0]
-        fidelity_ratio = float(
-            np.mean([amps[h] / (amp_7 + 1e-12) for h in range(1, len(amps))])
-        )
+        fidelity_ratio = float(np.mean([amps[h] / (amp_7 + 1e-12) for h in range(1, len(amps))]))
         crest_factor = float(np.max(np.abs(signal)) / (np.std(signal) + 1e-12))
-        bandpow_low = float(np.mean(mag[1:int(n * 10 / self.fs)]))   # 0–10 Hz
-        bandpow_high = float(np.mean(mag[int(n * 10 / self.fs):]))   # 10–35 Hz
+        bandpow_low = float(np.mean(mag[1 : int(n * 10 / self.fs)]))  # 0–10 Hz
+        bandpow_high = float(np.mean(mag[int(n * 10 / self.fs) :]))  # 10–35 Hz
         std_norm = float(np.std(signal) / (amp_7 + 1e-12))
         prominence_7 = float(
             mag[idxs[0]] - 0.5 * (mag[max(0, idxs[0] - 8)] + mag[min(len(mag) - 1, idxs[0] + 8)])
@@ -192,20 +186,16 @@ class ELFLoop:
         # Largura (~6 dB) do pico fundamental em Hz.
         half = mag[idxs[0]] / 2.0
         k = 0
-        while (
-            idxs[0] - k - 1 >= 0 and mag[idxs[0] - k - 1] > half and k < 40
-        ):
+        while idxs[0] - k - 1 >= 0 and mag[idxs[0] - k - 1] > half and k < 40:
             k += 1
-        peak_width_hz = float(
-            (2 * k + 1) * abs(freqs[1] - freqs[0]) if len(freqs) > 1 else 0.0
-        )
+        peak_width_hz = float((2 * k + 1) * abs(freqs[1] - freqs[0]) if len(freqs) > 1 else 0.0)
 
         scale = max(1.0, amp_7)
         feature_vector = np.array(
             [
-                *[a / scale for a in amps],          # 5
-                *[p / np.pi for p in phases],        # 5
-                amp_7 / (np.std(signal) + 1e-12),    # snr_est
+                *[a / scale for a in amps],  # 5
+                *[p / np.pi for p in phases],  # 5
+                amp_7 / (np.std(signal) + 1e-12),  # snr_est
                 crest_factor,
                 bandpow_low / (amp_7 + 1e-12),
                 bandpow_high / (amp_7 + 1e-12),
@@ -225,9 +215,7 @@ class ELFLoop:
             "phase_fundamental": phases[0],
             "amplitudes": dict(zip([f"{f:.1f}" for f in _config.SCHUMANN_FREQS_HZ], amps)),
             "phases": dict(zip([f"{f:.1f}" for f in _config.SCHUMANN_FREQS_HZ], phases)),
-            "harmonics": {
-                f_h: a for f_h, a in zip(_config.SCHUMANN_HARMONICS, amps[1:])
-            },
+            "harmonics": {f_h: a for f_h, a in zip(_config.SCHUMANN_HARMONICS, amps[1:])},
             "snr_est": float(amp_7 / (np.std(signal) + 1e-12)),
             "frequency_est_hz": f_est,
             "freq_delta_7_hz": freq_delta_7,
@@ -267,7 +255,9 @@ if __name__ == "__main__":
         print("backend:", loop.describe())
         sig = loop.capture(duration=10.0)
         feats = loop.extract_schumann_features(sig)
-        print(f"fundamental: {feats['amp_fundamental']:.4f} V @ "
-              f"{feats['frequency_est_hz']:.2f} Hz | snr={feats['snr_est']:.1f} "
-              f"| harmónicos: {[round(a,3) for a in feats['amplitudes'].values()]}")
+        print(
+            f"fundamental: {feats['amp_fundamental']:.4f} V @ "
+            f"{feats['frequency_est_hz']:.2f} Hz | snr={feats['snr_est']:.1f} "
+            f"| harmónicos: {[round(a, 3) for a in feats['amplitudes'].values()]}"
+        )
         print(f"feature_vector dim: {feats['feature_vector'].shape}")

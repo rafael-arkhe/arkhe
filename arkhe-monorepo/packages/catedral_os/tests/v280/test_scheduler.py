@@ -3,8 +3,8 @@
 
 from catedral_os.orchestration.v280.core.decider import Decider
 from catedral_os.orchestration.v280.core.state import SystemState
-from catedral_os.persistence.ipfs_ledger import IPFSLedger
 from catedral_os.orchestration.v280.scheduler.multi_tunnel import MultiTunnelScheduler
+from catedral_os.persistence.ipfs_ledger import IPFSLedger
 from catedral_os.validation.lean_validator import MiniLeanValidator
 
 
@@ -13,8 +13,9 @@ def test_scheduler_step_all_sync():
     validator = MiniLeanValidator()
     scheduler = MultiTunnelScheduler(num_tunnels=3, seed=7)
     for tid in range(3):
-        decider = Decider(ledger=ledger, validator=validator,
-                          phi_star=0.85, seed=10 + tid, episode=tid)
+        decider = Decider(
+            ledger=ledger, validator=validator, phi_star=0.85, seed=10 + tid, episode=tid
+        )
         scheduler.add_worker(decider, SystemState(phi_star=0.85))
     assert scheduler.count == 3
 
@@ -31,8 +32,9 @@ def test_scheduler_threads_share_ledger():
     validator = MiniLeanValidator()
     scheduler = MultiTunnelScheduler(num_tunnels=2, seed=5)
     for tid in range(2):
-        decider = Decider(ledger=ledger, validator=validator,
-                          phi_star=0.85, seed=20 + tid, episode=tid)
+        decider = Decider(
+            ledger=ledger, validator=validator, phi_star=0.85, seed=20 + tid, episode=tid
+        )
         scheduler.add_worker(decider, SystemState(phi_star=0.85))
 
     scheduler.start_all()
@@ -48,8 +50,9 @@ def test_scheduler_threads_share_ledger():
 
 def test_scheduler_worker_stops_cleanly():
     scheduler = MultiTunnelScheduler(num_tunnels=1, seed=1)
-    scheduler.add_worker(Decider(ledger=IPFSLedger(use_ipfs=False, persist=False),
-                                 seed=1), SystemState())
+    scheduler.add_worker(
+        Decider(ledger=IPFSLedger(use_ipfs=False, persist=False), seed=1), SystemState()
+    )
     scheduler.start_all()
     scheduler.stop_all()
     assert not any(w.running for w in scheduler.workers)

@@ -2,7 +2,6 @@
 """Testes do Prioritized Experience Replay (L2) e do Double DQN."""
 
 import numpy as np
-import pytest
 
 from catedral_os.orchestration.v280.learning.dqn_agent import DoubleDQNAgent, DQNetwork
 from catedral_os.orchestration.v280.learning.prioritized_replay import PrioritizedReplayBuffer
@@ -46,8 +45,9 @@ def test_dqn_forward_shapes():
 
 
 def test_agent_select_and_train():
-    agent = DoubleDQNAgent(obs_dim=24, act_dim=5, hidden=16, seed=0,
-                           eps_start=0.9, batch_size=8, buffer_capacity=100)
+    agent = DoubleDQNAgent(
+        obs_dim=24, act_dim=5, hidden=16, seed=0, eps_start=0.9, batch_size=8, buffer_capacity=100
+    )
     obs = np.random.default_rng(0).normal(size=24)
     # exploração
     for _ in range(10):

@@ -37,17 +37,19 @@ from .gps_sync import GPSSync, pps_next_second
 
 try:  # PyTorch é opcional (extra "ml").
     from .autoencoder import (
+        TORCH_AVAILABLE,
         MultiModalAutoencoder,
         ReconstructionAnomalyDetector,
-        TORCH_AVAILABLE,
         anomaly_event,
         train_autoencoder,
     )
+
     TORCH_OK = TORCH_AVAILABLE
 except ImportError:  # pragma: no cover
     TORCH_OK = False
 
 try:  # Qiskit é opcional (extra "quantum").
+    from .qpe_estimator import run_qpe, run_qpe_with_plasma_noise
     from .quantum_pipeline import (
         QISKIT_AVAILABLE,
         QuantumKernel,
@@ -55,7 +57,7 @@ try:  # Qiskit é opcional (extra "quantum").
         VQClassifier,
         compare_quantum_classical,
     )
-    from .qpe_estimator import run_qpe, run_qpe_with_plasma_noise
+
     QISKIT_OK = QISKIT_AVAILABLE
 except ImportError:  # pragma: no cover
     QISKIT_OK = False

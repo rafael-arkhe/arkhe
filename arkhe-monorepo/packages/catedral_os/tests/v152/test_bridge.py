@@ -1,8 +1,6 @@
 # catedral_os_v152/tests/test_bridge.py
 """Testes da bridge Z1T: framing G1, CRC, fallback (G11)."""
 
-import pytest
-
 from catedral_os.orchestration.v152.hardware.z1t_bridge import (
     Z1TBridge,
     crc16_xmodem,

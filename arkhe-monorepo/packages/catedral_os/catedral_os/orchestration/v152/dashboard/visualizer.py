@@ -56,8 +56,7 @@ class MeshVisualizer:
         lines = []
         for row in grid:
             line = "".join(
-                self._chars[min(int(v * (len(self._chars) - 1)), len(self._chars) - 1)]
-                for v in row
+                self._chars[min(int(v * (len(self._chars) - 1)), len(self._chars) - 1)] for v in row
             )
             lines.append(line)
         lines.append("-" * self.width)

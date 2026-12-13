@@ -19,9 +19,7 @@ import numpy as np
 
 matplotlib.use("Agg")
 import json
-import time
 import warnings
-from dataclasses import dataclass
 
 import matplotlib.pyplot as plt
 
@@ -62,8 +60,10 @@ FIDELITY_MAX = 0.999
 # 1. RELÓGIO PLUTONIANO (DE440)
 # =============================================================================
 
+
 class PlutonianClock:
     """Relógio sincronizado com a órbita de Plutão (período DE440)."""
+
     def __init__(self, epoch_unix: float = J2000_UNIX):
         self.epoch_unix = epoch_unix
         self.omega = PLUTO_MEAN_MOTION_RAD_S
@@ -78,15 +78,16 @@ class PlutonianClock:
 
     def to_dict(self) -> dict:
         return {
-            'period_years': self.period_years,
-            'omega_rad_s': self.omega,
-            'source': 'JPL DE440/PLU060 (2024)'
+            "period_years": self.period_years,
+            "omega_rad_s": self.omega,
+            "source": "JPL DE440/PLU060 (2024)",
         }
 
 
 # =============================================================================
 # 2. GENOME ENCODER
 # =============================================================================
+
 
 class GenomeEncoder:
     def __init__(self, n_snps: int = 1000, dim: int = 32, key: int = 42):
@@ -101,7 +102,7 @@ class GenomeEncoder:
         for i in range(min(self.n_snps, self.dim * self.dim)):
             r, c = divmod(i, self.dim)
             C[r, c] = snps[i] * np.exp(1j * phases[i])
-        norm = np.sqrt(np.sum(np.abs(C)**2))
+        norm = np.sqrt(np.sum(np.abs(C) ** 2))
         if norm > 0:
             C /= norm
         phase_sum = np.sum(C * np.exp(1j * np.pi * np.arange(self.dim)[:, None] / self.dim))
@@ -111,6 +112,7 @@ class GenomeEncoder:
 # =============================================================================
 # 3. HANDOVER VETORIAL (ESTADO DE BLOCH)
 # =============================================================================
+
 
 class VectorHandover:
     def __init__(self, coherence: float, gamma_B: float, clock: PlutonianClock, t_unix: float):
@@ -125,18 +127,18 @@ class VectorHandover:
         phi = self.gamma_B + self.clock.phase(self.t_unix)
         self.theta = theta
         self.phi = phi
-        self.ket = np.array([
-            np.cos(theta / 2.0),
-            np.exp(1j * phi) * np.sin(theta / 2.0)
-        ], dtype=np.complex128)
+        self.ket = np.array(
+            [np.cos(theta / 2.0), np.exp(1j * phi) * np.sin(theta / 2.0)], dtype=np.complex128
+        )
 
-    def fidelity(self, other: 'VectorHandover') -> float:
-        return float(np.abs(np.vdot(self.ket, other.ket))**2)
+    def fidelity(self, other: "VectorHandover") -> float:
+        return float(np.abs(np.vdot(self.ket, other.ket)) ** 2)
 
 
 # =============================================================================
 # 4. SURFACE CODE (MODO PRODUCT)
 # =============================================================================
+
 
 class SurfaceCodeT0:
     def __init__(self, L: int = 7, p_error: float = 0.02, use_pymatching: bool = True):
@@ -145,27 +147,25 @@ class SurfaceCodeT0:
         self.n_qubits = L * L
         self.use_pymatching = use_pymatching and self._check_pymatching()
         if self.use_pymatching:
-            import pymatching
-            self.matcher_x = self._build_matcher('horizontal')
-            self.matcher_z = self._build_matcher('vertical')
+            self.matcher_x = self._build_matcher("horizontal")
+            self.matcher_z = self._build_matcher("vertical")
         else:
             self.matcher_x = self.matcher_z = None
 
     @staticmethod
     def _check_pymatching() -> bool:
-        try:
-            import pymatching
-            return True
-        except ImportError:
-            return False
+        import importlib.util
+
+        return importlib.util.find_spec("pymatching") is not None
 
     def _build_matcher(self, orientation: str):
         import pymatching
+
         L = self.L
         n_checks = L * (L - 1)
         H = np.zeros((n_checks, self.n_qubits), dtype=int)
         idx = 0
-        if orientation == 'horizontal':
+        if orientation == "horizontal":
             for i in range(L):
                 for j in range(L - 1):
                     q1, q2 = i * L + j, i * L + (j + 1)
@@ -183,7 +183,7 @@ class SurfaceCodeT0:
     def _compute_syndrome(self, errors: np.ndarray, orientation: str) -> np.ndarray:
         L = self.L
         syndrome = []
-        if orientation == 'horizontal':
+        if orientation == "horizontal":
             for i in range(L):
                 for j in range(L - 1):
                     q1, q2 = i * L + j, i * L + (j + 1)
@@ -213,18 +213,18 @@ class SurfaceCodeT0:
 
         if self.use_pymatching and self.matcher_x is not None:
             # Erros Z são detectados pelos estabilizadores X (paridade horizontal)
-            syndrome_x = self._compute_syndrome(frame_z, 'horizontal')
+            syndrome_x = self._compute_syndrome(frame_z, "horizontal")
             correction_z = self.matcher_x.decode(syndrome_x)
             frame_z ^= correction_z
 
             # Erros X são detectados pelos estabilizadores Z (paridade vertical)
-            syndrome_z = self._compute_syndrome(frame_x, 'vertical')
+            syndrome_z = self._compute_syndrome(frame_x, "vertical")
             correction_x = self.matcher_z.decode(syndrome_z)
             frame_x ^= correction_x
         else:
             # Fallback (sem PyMatching)
-            frame_z = self._greedy(frame_z, 'horizontal')
-            frame_x = self._greedy(frame_x, 'vertical')
+            frame_z = self._greedy(frame_z, "horizontal")
+            frame_x = self._greedy(frame_x, "vertical")
 
         return frame_x, frame_z
 
@@ -236,7 +236,7 @@ class SurfaceCodeT0:
         r = 0
         while active and r < 16:
             votes = {}
-            if orientation == 'horizontal':
+            if orientation == "horizontal":
                 for i in range(L):
                     for j in range(L - 1):
                         if syn[i * (L - 1) + j]:
@@ -282,8 +282,8 @@ class SurfaceCodeT0:
                 self.p_error = p_current
                 # Reconstroi matchers com o novo p_error
                 if self.use_pymatching:
-                    self.matcher_x = self._build_matcher('horizontal')
-                    self.matcher_z = self._build_matcher('vertical')
+                    self.matcher_x = self._build_matcher("horizontal")
+                    self.matcher_z = self._build_matcher("vertical")
 
             # Cada ciclo parte de um quadro limpo (memória round-independent);
             # a coerência reflete o resíduo real que o decodificador não removeu.
@@ -303,18 +303,18 @@ class SurfaceCodeT0:
                 p_current -= output
                 p_current = max(P_MIN, min(P_MAX, p_current))
                 prev_error = error
-                pid_history.append({'step': t, 'fidelity': fidelity, 'p_error': p_current})
+                pid_history.append({"step": t, "fidelity": fidelity, "p_error": p_current})
 
         return {
-            'mean': float(np.mean(coherences)),
-            'std': float(np.std(coherences)),
-            'min': float(np.min(coherences)),
-            'max': float(np.max(coherences)),
-            'final_fidelity': float(coherences[-1]),
-            'coherence_history': coherences,
-            'p_error_history': p_errors,
-            'pid_history': pid_history if use_pid else [],
-            'final_p_error': float(p_current) if use_pid else float(self.p_error)
+            "mean": float(np.mean(coherences)),
+            "std": float(np.std(coherences)),
+            "min": float(np.min(coherences)),
+            "max": float(np.max(coherences)),
+            "final_fidelity": float(coherences[-1]),
+            "coherence_history": coherences,
+            "p_error_history": p_errors,
+            "pid_history": pid_history if use_pid else [],
+            "final_p_error": float(p_current) if use_pid else float(self.p_error),
         }
 
 
@@ -337,7 +337,7 @@ def run_full_protocol(seed: int, use_pid: bool = False, verbose: bool = False) -
     # Surface Code
     code = SurfaceCodeT0(L=L, p_error=P_ERROR_BASE, use_pymatching=True)
     sim = code.simulate(seed=seed, n_steps=N_STEPS_T0, use_pid=use_pid)
-    coherence_mean = sim['mean']
+    coherence_mean = sim["mean"]
 
     # Handover
     h2026 = VectorHandover(coherence_mean, gamma_B, clock, t_2026)
@@ -345,21 +345,22 @@ def run_full_protocol(seed: int, use_pid: bool = False, verbose: bool = False) -
     fidelity_retro = h2026.fidelity(h2178)
 
     # Janela não-tautológica
-    valid = (coherence_mean > COHERENCE_MIN and
-             FIDELITY_MIN < fidelity_retro < FIDELITY_MAX)
+    valid = coherence_mean > COHERENCE_MIN and FIDELITY_MIN < fidelity_retro < FIDELITY_MAX
 
     if verbose:
         status = "✅" if valid else "❌"
-        print(f"  Seed {seed:2d}: C={coherence_mean:.6f} F={fidelity_retro:.6f} θ={h2026.theta:.4f} → {status}")
+        print(
+            f"  Seed {seed:2d}: C={coherence_mean:.6f} F={fidelity_retro:.6f} θ={h2026.theta:.4f} → {status}"
+        )
 
     return {
-        'seed': seed,
-        'coherence': coherence_mean,
-        'fidelity': fidelity_retro,
-        'theta': h2026.theta,
-        'gamma_B': gamma_B,
-        'valid': valid,
-        'simulation': sim
+        "seed": seed,
+        "coherence": coherence_mean,
+        "fidelity": fidelity_retro,
+        "theta": h2026.theta,
+        "gamma_B": gamma_B,
+        "valid": valid,
+        "simulation": sim,
     }
 
 
@@ -458,17 +459,17 @@ def plot_validation(
 
     # (d) Evolução do p_error (primeiro seed)
     ax = axes[1, 1]
-    if results and results[0]['simulation']['pid_history']:
-        pid_hist = results[0]['simulation']['pid_history']
-        steps = [h['step'] for h in pid_hist]
-        p_vals = [h['p_error'] for h in pid_hist]
-        ax.plot(steps, p_vals, 'b-', linewidth=2)
-        ax.set_xlabel('Step')
-        ax.set_ylabel('p_error')
-        ax.set_title('(d) PID: Ajuste de p_error (Seed 0)')
+    if results and results[0]["simulation"]["pid_history"]:
+        pid_hist = results[0]["simulation"]["pid_history"]
+        steps = [h["step"] for h in pid_hist]
+        p_vals = [h["p_error"] for h in pid_hist]
+        ax.plot(steps, p_vals, "b-", linewidth=2)
+        ax.set_xlabel("Step")
+        ax.set_ylabel("p_error")
+        ax.set_title("(d) PID: Ajuste de p_error (Seed 0)")
         ax.grid(True)
     else:
-        ax.text(0.5, 0.5, 'PID desativado', ha='center', va='center', transform=ax.transAxes)
+        ax.text(0.5, 0.5, "PID desativado", ha="center", va="center", transform=ax.transAxes)
 
     plt.tight_layout()
     plt.savefig(filename, dpi=150)
@@ -482,24 +483,35 @@ def plot_validation(
 
 if __name__ == "__main__":
     # Verifica PyMatching
-    try:
-        import pymatching
+    import importlib.util
+
+    if importlib.util.find_spec("pymatching") is not None:
         print("✅ PyMatching disponível")
-    except ImportError:
+    else:
         print("❌ PyMatching não encontrado — instale: pip install pymatching")
         exit(1)
 
     # Validação com PID
     print("\n--- COM PID ---")
     val_pid = stochastic_validation(use_pid=True, n_seeds=N_SEEDS, verbose=True)
-    plot_validation(val_pid['results'], val_pid['pass_rate'], val_pid['valid'],
-                    use_pid=True, filename="validation_v28_6_pid.png")
+    plot_validation(
+        val_pid["results"],
+        val_pid["pass_rate"],
+        val_pid["valid"],
+        use_pid=True,
+        filename="validation_v28_6_pid.png",
+    )
 
     # Validação sem PID
     print("\n--- SEM PID ---")
     val_nopid = stochastic_validation(use_pid=False, n_seeds=N_SEEDS, verbose=True)
-    plot_validation(val_nopid['results'], val_nopid['pass_rate'], val_nopid['valid'],
-                    use_pid=False, filename="validation_v28_6_nopid.png")
+    plot_validation(
+        val_nopid["results"],
+        val_nopid["pass_rate"],
+        val_nopid["valid"],
+        use_pid=False,
+        filename="validation_v28_6_nopid.png",
+    )
 
     # Salva JSON
     def json_safe(obj):
@@ -517,49 +529,63 @@ if __name__ == "__main__":
             return obj
 
     output = {
-        'version': 'v28.6',
-        'config': {
-            'L': L,
-            'p_error_base': P_ERROR_BASE,
-            'n_steps': N_STEPS_T0,
-            'n_seeds': N_SEEDS,
-            'pass_threshold': PASS_THRESHOLD,
-            'coherence_min': COHERENCE_MIN,
-            'fidelity_min': FIDELITY_MIN,
-            'fidelity_max': FIDELITY_MAX,
-            'target_fidelity': TARGET_FIDELITY,
-            'pid_update_interval': PID_UPDATE_INTERVAL,
-            'pluto_period_years': PLUTO_SIDEREAL_PERIOD_YEARS,
+        "version": "v28.6",
+        "config": {
+            "L": L,
+            "p_error_base": P_ERROR_BASE,
+            "n_steps": N_STEPS_T0,
+            "n_seeds": N_SEEDS,
+            "pass_threshold": PASS_THRESHOLD,
+            "coherence_min": COHERENCE_MIN,
+            "fidelity_min": FIDELITY_MIN,
+            "fidelity_max": FIDELITY_MAX,
+            "target_fidelity": TARGET_FIDELITY,
+            "pid_update_interval": PID_UPDATE_INTERVAL,
+            "pluto_period_years": PLUTO_SIDEREAL_PERIOD_YEARS,
         },
-        'with_pid': {
-            'pass_rate': val_pid['pass_rate'],
-            'valid': val_pid['valid'],
-            'results': [
-                {'seed': r['seed'], 'coherence': r['coherence'],
-                 'fidelity': r['fidelity'], 'theta': r['theta'],
-                 'gamma_B': r['gamma_B'], 'valid': r['valid']}
-                for r in val_pid['results']
-            ]
+        "with_pid": {
+            "pass_rate": val_pid["pass_rate"],
+            "valid": val_pid["valid"],
+            "results": [
+                {
+                    "seed": r["seed"],
+                    "coherence": r["coherence"],
+                    "fidelity": r["fidelity"],
+                    "theta": r["theta"],
+                    "gamma_B": r["gamma_B"],
+                    "valid": r["valid"],
+                }
+                for r in val_pid["results"]
+            ],
         },
-        'without_pid': {
-            'pass_rate': val_nopid['pass_rate'],
-            'valid': val_nopid['valid'],
-            'results': [
-                {'seed': r['seed'], 'coherence': r['coherence'],
-                 'fidelity': r['fidelity'], 'theta': r['theta'],
-                 'gamma_B': r['gamma_B'], 'valid': r['valid']}
-                for r in val_nopid['results']
-            ]
-        }
+        "without_pid": {
+            "pass_rate": val_nopid["pass_rate"],
+            "valid": val_nopid["valid"],
+            "results": [
+                {
+                    "seed": r["seed"],
+                    "coherence": r["coherence"],
+                    "fidelity": r["fidelity"],
+                    "theta": r["theta"],
+                    "gamma_B": r["gamma_B"],
+                    "valid": r["valid"],
+                }
+                for r in val_nopid["results"]
+            ],
+        },
     }
 
-    with open('catedral_v28_6_results.json', 'w') as f:
+    with open("catedral_v28_6_results.json", "w") as f:
         json.dump(json_safe(output), f, indent=2)
 
     print("\n📋 Resultados salvos em catedral_v28_6_results.json")
 
-    print(f"\n{'='*70}")
+    print(f"\n{'=' * 70}")
     print("VEREDITO FINAL v28.6")
-    print(f"{'='*70}")
-    print(f"  Com PID:    Pass rate = {val_pid['pass_rate']:.1%} -> {'✅ VÁLIDO' if val_pid['valid'] else '❌ INVÁLIDO'}")
-    print(f"  Sem PID:    Pass rate = {val_nopid['pass_rate']:.1%} -> {'✅ VÁLIDO' if val_nopid['valid'] else '❌ INVÁLIDO'}")
+    print(f"{'=' * 70}")
+    print(
+        f"  Com PID:    Pass rate = {val_pid['pass_rate']:.1%} -> {'✅ VÁLIDO' if val_pid['valid'] else '❌ INVÁLIDO'}"
+    )
+    print(
+        f"  Sem PID:    Pass rate = {val_nopid['pass_rate']:.1%} -> {'✅ VÁLIDO' if val_nopid['valid'] else '❌ INVÁLIDO'}"
+    )

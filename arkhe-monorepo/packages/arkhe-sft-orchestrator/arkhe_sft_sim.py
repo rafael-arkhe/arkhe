@@ -43,11 +43,11 @@ def wavelength(m: float) -> float:
 
 
 def compton_frequency(m: float) -> float:
-    return m * C_LIGHT ** 2 / HBAR
+    return m * C_LIGHT**2 / HBAR
 
 
 def schwarzschild_radius(m: float) -> float:
-    return 2.0 * G_NEWTON * m / C_LIGHT ** 2
+    return 2.0 * G_NEWTON * m / C_LIGHT**2
 
 
 def capture_area(m: float) -> float:
@@ -55,11 +55,11 @@ def capture_area(m: float) -> float:
 
 
 def planck_area() -> float:
-    return PLANCK_LENGTH ** 2
+    return PLANCK_LENGTH**2
 
 
 def is_bh_excluded(m: float) -> bool:
-    return 4.0 * G_NEWTON * m ** 2 < HBAR * C_LIGHT
+    return 4.0 * G_NEWTON * m**2 < HBAR * C_LIGHT
 
 
 def modes(m: float) -> list[float]:
@@ -82,10 +82,11 @@ def verify_electron() -> bool:
     lam = wavelength(m)
     nu = compton_frequency(m)
     rs = schwarzschild_radius(m)
-    print(f"  eletrão: r_spin = {r:.4e} m | λ = {lam:.4e} m "
-          f"| ν_C = {nu:.4e} Hz")
-    print(f"           r_S = {rs:.4e} m | C_A = {capture_area(m):.4e} m² "
-          f"| A_P = {planck_area():.4e} m²")
+    print(f"  eletrão: r_spin = {r:.4e} m | λ = {lam:.4e} m | ν_C = {nu:.4e} Hz")
+    print(
+        f"           r_S = {rs:.4e} m | C_A = {capture_area(m):.4e} m² "
+        f"| A_P = {planck_area():.4e} m²"
+    )
     ok &= check("r_spin > 0", r > 0.0)
     ok &= check("λ > 0", lam > 0.0)
     ok &= check("ν_C > 0", nu > 0.0)
@@ -93,14 +94,16 @@ def verify_electron() -> bool:
     ok &= check("C_A > 0", capture_area(m) > 0.0)
     ok &= check("A_P > 0", planck_area() > 0.0)
     # λ = 4π·r_spin = h/(m·c) → 4π·r_spin·m·c/hbar = 2π
-    ok &= check("4π·r_spin·m·c = 2·hbar·π (identidade λ)",
-                math.isclose(4.0 * math.pi * r * m * C_LIGHT,
-                             2.0 * HBAR * math.pi, rel_tol=1e-12))
+    ok &= check(
+        "4π·r_spin·m·c = 2·hbar·π (identidade λ)",
+        math.isclose(4.0 * math.pi * r * m * C_LIGHT, 2.0 * HBAR * math.pi, rel_tol=1e-12),
+    )
     # r_spin·(2·m·c) = hbar  (q_rspin_relation do Lean)
-    ok &= check("r_spin·2·m·c = hbar (relação fundamental)",
-                math.isclose(r * (2.0 * m * C_LIGHT), HBAR, rel_tol=1e-12))
-    ok &= check("4·g·m² < hbar·c ⇒ r_S < r_spin (não colapsa)",
-                is_bh_excluded(m) and rs < r)
+    ok &= check(
+        "r_spin·2·m·c = hbar (relação fundamental)",
+        math.isclose(r * (2.0 * m * C_LIGHT), HBAR, rel_tol=1e-12),
+    )
+    ok &= check("4·g·m² < hbar·c ⇒ r_S < r_spin (não colapsa)", is_bh_excluded(m) and rs < r)
     return ok
 
 
@@ -110,34 +113,31 @@ def verify_mass_hierarchy() -> bool:
     lam_p = wavelength(PROTON_MASS)
     nu_e = compton_frequency(ELECTRON_MASS)
     nu_p = compton_frequency(PROTON_MASS)
-    ok = check(f"λ(protão) < λ(eletrão): {lam_p:.3e} < {lam_e:.3e}",
-               lam_p < lam_e)
-    ok &= check(f"ν(protão) > ν(eletrão): {nu_p:.3e} > {nu_e:.3e}",
-                nu_p > nu_e)
+    ok = check(f"λ(protão) < λ(eletrão): {lam_p:.3e} < {lam_e:.3e}", lam_p < lam_e)
+    ok &= check(f"ν(protão) > ν(eletrão): {nu_p:.3e} > {nu_e:.3e}", nu_p > nu_e)
     return ok
 
 
 def verify_nine_modes() -> bool:
     ms = modes(ELECTRON_MASS)
-    ok = check(f"exatamente {len(ms)} modos (Fin 9)",
-               len(ms) == MODE_COUNT == 9)
-    ok &= check("modos distintos entre si",
-                len(set(ms)) == MODE_COUNT)
+    ok = check(f"exatamente {len(ms)} modos (Fin 9)", len(ms) == MODE_COUNT == 9)
+    ok &= check("modos distintos entre si", len(set(ms)) == MODE_COUNT)
     return ok
 
 
 def verify_buzz_ledger() -> bool:
     """No-overwrite: o ledger append-only preserva escritas anteriores."""
     from sft_orchestrator import HolographicMemory, cid_of
+
     mem = HolographicMemory()
     first = mem.put("30002", "estado A")
     mem.put("30003", "estado B")
-    ok = check("duas escritas ⇒ duas entradas (append-only)",
-               mem.len() == 2)
-    ok &= check("escrita antiga preservada pelo CID (no-overwrite)",
-                mem.get(first) is not None and mem.get(first)["content"] == "estado A")
-    ok &= check("CID determinístico (sha256)",
-                cid_of("estado A") == first)
+    ok = check("duas escritas ⇒ duas entradas (append-only)", mem.len() == 2)
+    ok &= check(
+        "escrita antiga preservada pelo CID (no-overwrite)",
+        mem.get(first) is not None and mem.get(first)["content"] == "estado A",
+    )
+    ok &= check("CID determinístico (sha256)", cid_of("estado A") == first)
     return ok
 
 
@@ -159,8 +159,7 @@ def main(argv: list[str] | None = None) -> int:
         results.append(fn())
         print()
     ok = all(results)
-    print(f"RESULTADO GLOBAL: {'PASS' if ok else 'FAIL'} "
-          f"({sum(results)}/{len(results)} grupos)")
+    print(f"RESULTADO GLOBAL: {'PASS' if ok else 'FAIL'} ({sum(results)}/{len(results)} grupos)")
     return 0 if ok else 1
 
 

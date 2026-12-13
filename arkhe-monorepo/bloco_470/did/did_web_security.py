@@ -119,7 +119,7 @@ def parse_and_validate_did_web(
     if not did.startswith(_DID_WEB_PREFIX):
         raise DIDTargetValidationError("DID must start with 'did:web:'")
 
-    method_specific = did[len(_DID_WEB_PREFIX):]
+    method_specific = did[len(_DID_WEB_PREFIX) :]
     if not method_specific:
         raise DIDTargetValidationError("DID missing domain component")
 
@@ -138,7 +138,11 @@ def parse_and_validate_did_web(
         if len(host_and_port) != 2:
             raise DIDTargetValidationError("Malformed percent-encoded port in DID domain")
         hostname_raw, port_str = host_and_port
-        if not port_str or not port_str.isdigit() or (len(port_str) > 1 and port_str.startswith("0")):
+        if (
+            not port_str
+            or not port_str.isdigit()
+            or (len(port_str) > 1 and port_str.startswith("0"))
+        ):
             raise DIDTargetValidationError("Invalid port in DID domain")
         port = int(port_str)
         if port < 1 or port > 65535:
@@ -156,7 +160,12 @@ def parse_and_validate_did_web(
     if _is_ip_literal(hostname):
         raise DIDTargetValidationError("Raw IP literals are not permitted in did:web domains")
 
-    if len(hostname) > 253 or hostname.startswith(".") or hostname.endswith(".") or ".." in hostname:
+    if (
+        len(hostname) > 253
+        or hostname.startswith(".")
+        or hostname.endswith(".")
+        or ".." in hostname
+    ):
         raise DIDTargetValidationError("Invalid hostname length or dot placement")
 
     labels = hostname.split(".")
@@ -248,7 +257,9 @@ class _BlockedHTTPAdapter(BaseAdapter):
     """Adapter that unconditionally blocks plain HTTP requests."""
 
     def send(self, request, **kwargs):  # pragma: no cover - defense in depth
-        raise DIDTargetValidationError("Plain HTTP requests are not permitted for did:web resolution")
+        raise DIDTargetValidationError(
+            "Plain HTTP requests are not permitted for did:web resolution"
+        )
 
     def close(self) -> None:
         return None
