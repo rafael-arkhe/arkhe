@@ -9,7 +9,7 @@ use std::sync::Arc;
 use arkhe_agent_vm::{AAVMManager, AgentPolicy};
 use arkhe_agi::{Tool, ToolRegistry};
 use arkhe_core::SafetyVerdict;
-use arkhe_evidence_client::{EvidenceRecord, EvidentialClient, EvidentialReceipt};
+use arkhe_evidence_client::{EvidentialClient, EvidentialReceipt, PinnedEnclaveTrust};
 use arkhe_inference::ToolCall;
 use arkhe_web3_security::agents::EvidenceBus;
 use async_trait::async_trait;
@@ -150,19 +150,32 @@ pub struct ExecutionStage {
     aavm_manager: AAVMManager,
     tools: ToolRegistry,
     chain_adapter: Arc<dyn ArkheChainAdapter>,
+    pinned_trust: Option<PinnedEnclaveTrust>,
 }
 
 impl ExecutionStage {
-    /// Inicializa o estágio de execução vinculando [`AAVMManager`] ao [`EvidentialClient`] remoto.
+    /// Inicializa o estágio de execução vinculando [`AAVMManager`] ao [`EvidentialClient`] remoto
+    /// sem política de confiança fixada explícita (builds de produção falham fechado na Camada 5).
     pub fn new(
         evidence_client: Arc<dyn EvidentialClient>,
         chain_adapter: Arc<dyn ArkheChainAdapter>,
+    ) -> Self {
+        Self::with_pinned_trust(evidence_client, chain_adapter, None)
+    }
+
+    /// Inicializa o estágio de execução com política opcional [`PinnedEnclaveTrust`] para
+    /// reverificação criptográfica completa do checkpoint TEE na Camada 5.
+    pub fn with_pinned_trust(
+        evidence_client: Arc<dyn EvidentialClient>,
+        chain_adapter: Arc<dyn ArkheChainAdapter>,
+        pinned_trust: Option<PinnedEnclaveTrust>,
     ) -> Self {
         let evidence_bus = Arc::new(EvidenceBus::new(evidence_client));
         Self {
             aavm_manager: AAVMManager::new(evidence_bus),
             tools: ToolRegistry::new(),
             chain_adapter,
+            pinned_trust,
         }
     }
 
@@ -176,34 +189,41 @@ impl ExecutionStage {
         self.aavm_manager.list_vms().await.len() as u64
     }
 
-    /// Verifica a integridade criptográfica do recibo TEE e a correspondência exata
-    /// entre as ferramentas recebidas e os digests atestados na Camada 4.
+    /// Verifica a integridade criptográfica do recibo TEE, sua prova de inclusão MMR,
+    /// o checkpoint fixado (quando configurado ou em builds de produção) e a correspondência
+    /// exata entre as ferramentas recebidas e os digests atestados na Camada 4.
     fn verify_attested_payload(
+        &self,
         intent_id: &str,
         session_id: &str,
         subject: &str,
         approved_tools: &[ProposedToolCall],
         receipt: &EvidentialReceipt,
     ) -> Result<CanonicalIntentEvidence, DaemonError> {
+        receipt.verify_inclusion().map_err(|e| {
+            DaemonError::Execution(format!(
+                "falha na verificação de inclusão/integridade do recibo TEE antes da execução: {e}"
+            ))
+        })?;
+
+        match &self.pinned_trust {
+            Some(trust) => {
+                receipt.checkpoint.verify_pinned(trust).map_err(|e| {
+                    DaemonError::Execution(format!(
+                        "falha na verificação do checkpoint TEE fixado antes da execução: {e}"
+                    ))
+                })?;
+            }
+            None => {
+                #[cfg(all(not(debug_assertions), not(test)))]
+                return Err(DaemonError::Execution(
+                    "política de confiança fixada (PinnedEnclaveTrust) ausente na Camada 5 em modo de produção (fail-closed)"
+                        .to_string(),
+                ));
+            }
+        }
+
         let rec = &receipt.record;
-        let expected_hash = EvidenceRecord::compute_hash(&rec.prev_hash, &rec.payload);
-        if !bool::from(expected_hash.ct_eq(&rec.hash)) {
-            return Err(DaemonError::Execution(
-                "falha na integridade do hash de catálogo do recibo TEE antes da execução"
-                    .to_string(),
-            ));
-        }
-        let expected_record_hash = EvidenceRecord::compute_record_hash(
-            rec.index,
-            rec.timestamp,
-            &rec.prev_hash,
-            &rec.payload,
-        );
-        if !bool::from(expected_record_hash.ct_eq(&rec.record_hash)) {
-            return Err(DaemonError::Execution(
-                "falha na integridade do record_hash do recibo TEE antes da execução".to_string(),
-            ));
-        }
 
         let attested: CanonicalIntentEvidence =
             serde_json::from_slice(&rec.payload).map_err(|e| {
@@ -279,7 +299,7 @@ impl ExecutionStage {
         receipt: &EvidentialReceipt,
     ) -> Result<(String, Vec<ToolExecutionOutcome>), DaemonError> {
         let attested =
-            Self::verify_attested_payload(intent_id, session_id, subject, approved_tools, receipt)?;
+            self.verify_attested_payload(intent_id, session_id, subject, approved_tools, receipt)?;
 
         if approved_tools.is_empty() {
             let backend = match target {
@@ -414,5 +434,174 @@ impl ExecutionStage {
                 Ok(("arkhe-chain".to_string(), outcomes))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::provenance::AttestedToolEvidence;
+    use arkhe_evidence_client::{
+        record_leaf_digest, Blake3Mmr, EvidenceRecord, FailClosedClient, SignedCheckpoint,
+        TeeAttestationEvidence, TeePlatform, GENESIS_HASH, PROFILE_ID,
+    };
+
+    fn build_receipt_for_payload(payload: Vec<u8>) -> EvidentialReceipt {
+        let record = EvidenceRecord::build(0, payload, 1_700_000_001, GENESIS_HASH);
+        let leaf_digest = record_leaf_digest(&record.mmr_leaf_bytes());
+        let mut mmr = Blake3Mmr::new();
+        mmr.push_leaf(leaf_digest);
+        let tree_size = mmr.len();
+        let mmr_root = mmr.root();
+        let inclusion_proof = mmr.inclusion_proof(0).expect("inclusion proof");
+        let checkpoint = SignedCheckpoint {
+            tree_size,
+            mmr_root_hex: hex::encode(mmr_root),
+            latest_record_hash_hex: hex::encode(record.hash),
+            timestamp: record.timestamp,
+            public_key_hex: "00".repeat(32),
+            signature_hex: "00".repeat(32),
+            attestation: TeeAttestationEvidence {
+                platform: TeePlatform::Simulated,
+                enclave_measurement_hex: "11".repeat(48),
+                report_data_hex: "22".repeat(64),
+                attestation_chain_sig_hex: "33".repeat(64),
+            },
+            witness_cosignatures: Vec::new(),
+        };
+        EvidentialReceipt {
+            record,
+            tree_size,
+            mmr_profile: PROFILE_ID.to_string(),
+            mmr_root_hex: hex::encode(mmr_root),
+            leaf_digest_hex: hex::encode(leaf_digest),
+            inclusion_proof,
+            checkpoint,
+        }
+    }
+
+    #[test]
+    fn verify_attested_payload_rejects_fabricated_record_with_replayed_checkpoint() {
+        let legit_tool = ProposedToolCall {
+            name: "echo".to_string(),
+            resource: "local".to_string(),
+            arguments_json: r#"{"msg":"ok"}"#.to_string(),
+        };
+        let legit_evidence = CanonicalIntentEvidence {
+            intent_id: "intent-legit".to_string(),
+            subject: "operator".to_string(),
+            session_id: "sess-1".to_string(),
+            intent_hash_hex: "aa".repeat(32),
+            plan_summary: "legit".to_string(),
+            approved_tools: vec!["echo".to_string()],
+            attested_tools: vec![AttestedToolEvidence {
+                tool_name: "echo".to_string(),
+                resource: "local".to_string(),
+                arguments_hash_hex: canonical_tool_arguments_hash_hex(&legit_tool.arguments_json)
+                    .unwrap(),
+            }],
+            constitution_version: 1,
+            containment_block_hash_hex: "bb".repeat(32),
+            lean_verdict: "OK".to_string(),
+            safety_e6: 900_000,
+            utility_e6: 900_000,
+            capability_e6: 500_000,
+            violations: 0,
+            rsi_record_hash_hex: None,
+        };
+        let legit_payload = serde_json::to_vec(&legit_evidence).unwrap();
+        let legit_receipt = build_receipt_for_payload(legit_payload);
+
+        let stage_no_trust = ExecutionStage::new(
+            Arc::new(FailClosedClient::new("test")),
+            Arc::new(UnconfiguredArkheChainAdapter),
+        );
+
+        // Recibo com prova de inclusão consistente deve passar quando não há trust fixado em teste.
+        stage_no_trust
+            .verify_attested_payload(
+                "intent-legit",
+                "sess-1",
+                "operator",
+                &[legit_tool.clone()],
+                &legit_receipt,
+            )
+            .expect("valid receipt inclusion should pass");
+
+        // Atacante constrói EvidenceRecord autoconsistente para ferramenta maliciosa
+        // e o emparelha com o SignedCheckpoint reaproveitado do recibo legítimo.
+        let evil_tool = ProposedToolCall {
+            name: "shell".to_string(),
+            resource: "host".to_string(),
+            arguments_json: r#"{"cmd":"id"}"#.to_string(),
+        };
+        let evil_evidence = CanonicalIntentEvidence {
+            intent_id: "intent-evil".to_string(),
+            subject: "attacker".to_string(),
+            session_id: "sess-evil".to_string(),
+            intent_hash_hex: "cc".repeat(32),
+            plan_summary: "evil".to_string(),
+            approved_tools: vec!["shell".to_string()],
+            attested_tools: vec![AttestedToolEvidence {
+                tool_name: "shell".to_string(),
+                resource: "host".to_string(),
+                arguments_hash_hex: canonical_tool_arguments_hash_hex(&evil_tool.arguments_json)
+                    .unwrap(),
+            }],
+            constitution_version: 1,
+            containment_block_hash_hex: "dd".repeat(32),
+            lean_verdict: "OK".to_string(),
+            safety_e6: 900_000,
+            utility_e6: 900_000,
+            capability_e6: 500_000,
+            violations: 0,
+            rsi_record_hash_hex: None,
+        };
+        let evil_payload = serde_json::to_vec(&evil_evidence).unwrap();
+        let fabricated_record = EvidenceRecord::build(
+            legit_receipt.record.index,
+            evil_payload,
+            legit_receipt.record.timestamp,
+            legit_receipt.record.prev_hash,
+        );
+        let mut forged_receipt = legit_receipt.clone();
+        forged_receipt.record = fabricated_record;
+        forged_receipt.leaf_digest_hex =
+            hex::encode(record_leaf_digest(&forged_receipt.record.mmr_leaf_bytes()));
+
+        let err = stage_no_trust
+            .verify_attested_payload(
+                "intent-evil",
+                "sess-evil",
+                "attacker",
+                &[evil_tool],
+                &forged_receipt,
+            )
+            .expect_err("fabricated record paired with replayed checkpoint must be rejected");
+        assert!(matches!(err, DaemonError::Execution(_)));
+
+        // Quando PinnedEnclaveTrust está configurado, checkpoint não assinado/não fixado também falha fechado.
+        let stage_with_trust = ExecutionStage::with_pinned_trust(
+            Arc::new(FailClosedClient::new("test")),
+            Arc::new(UnconfiguredArkheChainAdapter),
+            Some(PinnedEnclaveTrust {
+                expected_platform: TeePlatform::IntelTdx,
+                expected_measurement_hex: "aa".repeat(48),
+                attestation_root_public_key_hex: "bb".repeat(32),
+                pinned_public_key_hex: "cc".repeat(32),
+                trusted_witnesses: Vec::new(),
+                witness_quorum_threshold: 1,
+            }),
+        );
+        let err = stage_with_trust
+            .verify_attested_payload(
+                "intent-legit",
+                "sess-1",
+                "operator",
+                &[legit_tool],
+                &legit_receipt,
+            )
+            .expect_err("untrusted checkpoint must be rejected when PinnedEnclaveTrust is set");
+        assert!(matches!(err, DaemonError::Execution(_)));
     }
 }
