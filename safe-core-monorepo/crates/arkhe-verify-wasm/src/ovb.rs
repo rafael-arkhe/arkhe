@@ -1082,7 +1082,6 @@ pub fn verify_ovb_bundle_with_locale_inner(
     trust_root: Option<&TrustRoot>,
     locale: Locale,
 ) -> OvbVerificationReport {
-    let locale = Locale::from_env();
     let mut metadata = OvbMetadata {
         archive_bytes: bundle_bytes.len(),
         ..OvbMetadata::default()
@@ -2214,6 +2213,9 @@ pub fn verify_ovb_bundle_with_locale_inner(
     phases.push(phase10);
 
     for phase in &mut phases {
+        if let Some(key) = static_phase_l10n_key(&phase.key) {
+            phase.label = t_for(locale, key).to_string();
+        }
         for check in &mut phase.checks {
             if let Some(key) = static_check_l10n_key(&check.id) {
                 check.label = t_for(locale, key).to_string();
@@ -3656,6 +3658,44 @@ mod tests {
                     "found Portuguese token '{needle}' in canonical OVB report string: {text}"
                 );
             }
+        }
+    }
+
+    fn with_locale_env<T>(
+        arkhe_lang: Option<&str>,
+        lang: Option<&str>,
+        f: impl FnOnce() -> T,
+    ) -> T {
+        static LOCALE_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = LOCALE_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let prev_arkhe_lang = std::env::var_os("ARKHE_LANG");
+        let prev_lang = std::env::var_os("LANG");
+
+        match arkhe_lang {
+            Some(v) => std::env::set_var("ARKHE_LANG", v),
+            None => std::env::remove_var("ARKHE_LANG"),
+        }
+        match lang {
+            Some(v) => std::env::set_var("LANG", v),
+            None => std::env::remove_var("LANG"),
+        }
+
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+
+        match prev_arkhe_lang {
+            Some(v) => std::env::set_var("ARKHE_LANG", v),
+            None => std::env::remove_var("ARKHE_LANG"),
+        }
+        match prev_lang {
+            Some(v) => std::env::set_var("LANG", v),
+            None => std::env::remove_var("LANG"),
+        }
+
+        match result {
+            Ok(val) => val,
+            Err(payload) => std::panic::resume_unwind(payload),
         }
     }
 
