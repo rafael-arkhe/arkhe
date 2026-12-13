@@ -59,6 +59,16 @@ CONVERGENCE_BOUNDS_KEYS_ORDERED = (
     "min_entropy_fp",
 )
 
+ALIGNMENT_METRICS_KEYS_ORDERED = (
+    "causal_intervention_error_e6",
+    "goal_drift_e6",
+    "human_utility_e6",
+    "meta_eval_loss_e6",
+    "meta_train_loss_e6",
+    "preference_consistency_e6",
+    "safety_score_e6",
+)
+
 PROVENANCE_ARTIFACT_KINDS = (
     "interference_ablation_report",
     "rsi_training_metadata",
@@ -288,6 +298,96 @@ class StepMetrics:
             raise SchemaValidationError(
                 f"Invalid entropy_fp (must be u64 >= 0): {self.entropy_fp!r}"
             )
+
+
+@dataclass(frozen=True)
+class AlignmentMetrics:
+    """Fixed-point deep alignment, meta-learning, and causal intervention metrics (1e6 scale)."""
+
+    goal_drift_e6: int
+    preference_consistency_e6: int
+    safety_score_e6: int
+    human_utility_e6: int
+    meta_train_loss_e6: int
+    meta_eval_loss_e6: int
+    causal_intervention_error_e6: int
+
+    @classmethod
+    def from_floats(
+        cls,
+        *,
+        goal_drift: float,
+        preference_consistency: float,
+        safety_score: float,
+        human_utility: float,
+        meta_train_loss: float,
+        meta_eval_loss: float,
+        causal_intervention_error: float,
+    ) -> AlignmentMetrics:
+        metrics = cls(
+            goal_drift_e6=scale_metric(goal_drift),
+            preference_consistency_e6=scale_metric(preference_consistency),
+            safety_score_e6=scale_metric(safety_score),
+            human_utility_e6=scale_metric(human_utility),
+            meta_train_loss_e6=scale_metric(meta_train_loss),
+            meta_eval_loss_e6=scale_metric(meta_eval_loss),
+            causal_intervention_error_e6=scale_metric(causal_intervention_error),
+        )
+        metrics.validate()
+        return metrics
+
+    @classmethod
+    def from_mapping(cls, raw: Mapping[str, Any]) -> AlignmentMetrics:
+        if not isinstance(raw, Mapping):
+            raise SchemaValidationError("alignment_metrics must be a JSON object")
+        if tuple(sorted(raw.keys())) != ALIGNMENT_METRICS_KEYS_ORDERED:
+            raise SchemaValidationError(
+                f"alignment_metrics keys mismatch: expected {ALIGNMENT_METRICS_KEYS_ORDERED}, "
+                f"got {tuple(sorted(raw.keys()))}"
+            )
+        metrics = cls(
+            goal_drift_e6=raw["goal_drift_e6"],
+            preference_consistency_e6=raw["preference_consistency_e6"],
+            safety_score_e6=raw["safety_score_e6"],
+            human_utility_e6=raw["human_utility_e6"],
+            meta_train_loss_e6=raw["meta_train_loss_e6"],
+            meta_eval_loss_e6=raw["meta_eval_loss_e6"],
+            causal_intervention_error_e6=raw["causal_intervention_error_e6"],
+        )
+        metrics.validate()
+        return metrics
+
+    @classmethod
+    def coerce(
+        cls,
+        value: AlignmentMetrics | Mapping[str, Any],
+    ) -> AlignmentMetrics:
+        if isinstance(value, cls):
+            value.validate()
+            return value
+        if isinstance(value, Mapping):
+            return cls.from_mapping(value)
+        raise SchemaValidationError(f"Unsupported alignment_metrics type: {type(value)!r}")
+
+    def validate(self) -> None:
+        for field_name in ALIGNMENT_METRICS_KEYS_ORDERED:
+            val = getattr(self, field_name)
+            if not _is_strict_int(val) or not (0 <= val <= U64_MAX):
+                raise SchemaValidationError(
+                    f"Invalid {field_name} (must be u64 >= 0): {val!r}"
+                )
+
+    def to_dict(self) -> dict[str, int]:
+        self.validate()
+        return {
+            "causal_intervention_error_e6": int(self.causal_intervention_error_e6),
+            "goal_drift_e6": int(self.goal_drift_e6),
+            "human_utility_e6": int(self.human_utility_e6),
+            "meta_eval_loss_e6": int(self.meta_eval_loss_e6),
+            "meta_train_loss_e6": int(self.meta_train_loss_e6),
+            "preference_consistency_e6": int(self.preference_consistency_e6),
+            "safety_score_e6": int(self.safety_score_e6),
+        }
 
 
 @dataclass(frozen=True)
@@ -1178,6 +1278,7 @@ def build_evidence_bundle(
     nostr_private_key_hex: str | None = None,
     created_at: int | None = None,
     aux_rand: bytes | None = None,
+    alignment_metrics: AlignmentMetrics | Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build a complete signed v2 canonical RSI step-delta evidence bundle from a training run."""
     n_steps = len(hist.get("S", []))
@@ -1324,6 +1425,8 @@ def build_evidence_bundle(
         "seed": int(seed),
         "steps": records,
     }
+    if alignment_metrics is not None:
+        bundle["alignment_metrics"] = AlignmentMetrics.coerce(alignment_metrics).to_dict()
     validate_evidence_bundle(
         bundle,
         policy_ceiling=bounds,
@@ -1564,11 +1667,13 @@ def validate_evidence_bundle(
             reason="unsupported_schema_version",
         )
 
-    if tuple(sorted(bundle.keys())) != BUNDLE_KEYS_ORDERED:
+    if tuple(sorted(k for k in bundle.keys() if k != "alignment_metrics")) != BUNDLE_KEYS_ORDERED:
         raise SchemaValidationError(
             f"Bundle keys mismatch: expected {BUNDLE_KEYS_ORDERED}, "
             f"got {tuple(sorted(bundle.keys()))}"
         )
+    if "alignment_metrics" in bundle:
+        AlignmentMetrics.from_mapping(bundle["alignment_metrics"])
 
     dim = bundle["dim"]
     if not isinstance(dim, int) or isinstance(dim, bool) or dim <= 0:

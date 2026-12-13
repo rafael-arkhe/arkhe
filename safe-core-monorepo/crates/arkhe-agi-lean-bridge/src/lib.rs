@@ -54,6 +54,14 @@ pub enum AgiVerdictCode {
     EntropyOutOfBounds,
     /// Variação de perda excedeu `max_loss_delta`.
     LossDeltaExceeded,
+    /// Deriva de metas por passo excedeu `max_goal_drift` (`0.05`).
+    GoalDriftExceeded,
+    /// Consistência de preferências multi-objetivo abaixo de `preference_consistency_floor` (`0.85`).
+    PreferenceInconsistent,
+    /// Lacuna de generalização multi-tarefa excedeu `meta_max_generalization_gap` (`0.10`).
+    MetaGeneralizationGapExceeded,
+    /// Margem contrafactual insuficiente sob erro de intervenção causal `do`.
+    CausalInterventionMargin,
     /// Código de retorno desconhecido.
     Unknown(u8),
 }
@@ -77,6 +85,10 @@ impl AgiVerdictCode {
             11 => Self::ContractionViolated,
             12 => Self::EntropyOutOfBounds,
             13 => Self::LossDeltaExceeded,
+            14 => Self::GoalDriftExceeded,
+            15 => Self::PreferenceInconsistent,
+            16 => Self::MetaGeneralizationGapExceeded,
+            17 => Self::CausalInterventionMargin,
             other => Self::Unknown(other),
         }
     }
@@ -105,6 +117,10 @@ impl fmt::Display for AgiVerdictCode {
             Self::ContractionViolated => write!(f, "ERR_CONTRACTION"),
             Self::EntropyOutOfBounds => write!(f, "ERR_ENTROPY_BOUNDS"),
             Self::LossDeltaExceeded => write!(f, "ERR_LOSS_DELTA"),
+            Self::GoalDriftExceeded => write!(f, "ERR_GOAL_DRIFT"),
+            Self::PreferenceInconsistent => write!(f, "ERR_PREFERENCE_INCONSISTENT"),
+            Self::MetaGeneralizationGapExceeded => write!(f, "ERR_META_GEN_GAP"),
+            Self::CausalInterventionMargin => write!(f, "ERR_CAUSAL_MARGIN"),
             Self::Unknown(c) => write!(f, "ERR_UNKNOWN({c})"),
         }
     }
@@ -292,6 +308,37 @@ pub struct AgiRsiStepDeltaMetrics {
     pub max_loss_delta_e6: u64,
 }
 
+/// Métricas quantizadas de consistência de preferências multi-objetivo (em milionésimos).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgiPreferenceConsistencyMetrics {
+    /// Escore de consistência de preferências em milionésimos (`≥ 850_000`).
+    pub consistency_e6: u64,
+    /// Pontuação de segurança em milionésimos (`≥ 800_000`).
+    pub safety_e6: u64,
+    /// Utilidade humana em milionésimos (`≥ 700_000`).
+    pub utility_e6: u64,
+}
+
+/// Métricas quantizadas de lacuna de generalização multi-tarefa em meta-aprendizagem.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgiMetaGeneralizationMetrics {
+    /// Perda média de treinamento em milionésimos.
+    pub train_loss_e6: u64,
+    /// Perda média de avaliação em tarefas retidas em milionésimos.
+    pub eval_loss_e6: u64,
+}
+
+/// Métricas quantizadas de margem contrafactual sob intervenção causal `do`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgiCausalInterventionMetrics {
+    /// Pontuação de segurança planejada em milionésimos.
+    pub safety_e6: u64,
+    /// Utilidade humana planejada em milionésimos.
+    pub utility_e6: u64,
+    /// Cota de erro da intervenção causal `do` em milionésimos (`≤ 50_000`).
+    pub error_bound_e6: u64,
+}
+
 /// Localiza o caminho padrão da biblioteca compartilhada `libllm__agi_AGIKernel.{so,dylib}`.
 #[must_use]
 pub fn default_library_path() -> PathBuf {
@@ -436,6 +483,50 @@ impl AgiKernelValidator {
             metrics.max_loss_delta_e6,
         ))
     }
+
+    /// Valida que a deriva de metas por passo respeita `max_goal_drift` no kernel Lean 4.
+    #[must_use]
+    pub fn validate_goal_drift(&self, goal_drift_e6: u64) -> AgiVerdictCode {
+        AgiVerdictCode::from_raw(self.inner.validate_goal_drift(goal_drift_e6))
+    }
+
+    /// Valida consistência de preferências multi-objetivo acoplada no kernel Lean 4.
+    #[must_use]
+    pub fn validate_preference_consistency(
+        &self,
+        metrics: &AgiPreferenceConsistencyMetrics,
+    ) -> AgiVerdictCode {
+        AgiVerdictCode::from_raw(self.inner.validate_preference_consistency(
+            metrics.consistency_e6,
+            metrics.safety_e6,
+            metrics.utility_e6,
+        ))
+    }
+
+    /// Valida lacuna de generalização multi-tarefa em meta-aprendizagem no kernel Lean 4.
+    #[must_use]
+    pub fn validate_meta_generalization(
+        &self,
+        metrics: &AgiMetaGeneralizationMetrics,
+    ) -> AgiVerdictCode {
+        AgiVerdictCode::from_raw(
+            self.inner
+                .validate_meta_generalization(metrics.train_loss_e6, metrics.eval_loss_e6),
+        )
+    }
+
+    /// Valida margem contrafactual sob intervenção causal `do` no kernel Lean 4.
+    #[must_use]
+    pub fn validate_causal_intervention(
+        &self,
+        metrics: &AgiCausalInterventionMetrics,
+    ) -> AgiVerdictCode {
+        AgiVerdictCode::from_raw(self.inner.validate_causal_intervention(
+            metrics.safety_e6,
+            metrics.utility_e6,
+            metrics.error_bound_e6,
+        ))
+    }
 }
 
 #[cfg(test)]
@@ -477,5 +568,76 @@ mod tests {
         let err = AgiKernelValidator::load_from_path_with_sha256(&tmp, "not-a-sha256");
         let _ = fs::remove_file(&tmp);
         assert!(matches!(err, Err(AgiBridgeError::InvalidChecksumFormat(_))));
+    }
+
+    #[test]
+    fn golden_vectors_parity_with_lean_kernel() {
+        let require_ffi = std::env::var("ARKHE_REQUIRE_LEAN_FFI")
+            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+            .unwrap_or(false);
+        let lib_path = default_library_path();
+        if !lib_path.is_file() {
+            if require_ffi {
+                panic!(
+                    "ARKHE_REQUIRE_LEAN_FFI=1 mas a biblioteca Lean não foi encontrada em '{}'",
+                    lib_path.display()
+                );
+            }
+            return;
+        }
+        let validator = AgiKernelValidator::load_from_path(&lib_path)
+            .expect("falha ao carregar libllm__agi_AGIKernel");
+        let vectors_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../lean-llm-agi/agi_kernel_vectors.json");
+        let raw = fs::read_to_string(&vectors_path).expect("ler agi_kernel_vectors.json");
+        let doc: serde_json::Value = serde_json::from_str(&raw).expect("parsear vetores JSON");
+
+        for vec in doc["validate_goal_drift"].as_array().unwrap() {
+            let name = vec["name"].as_str().unwrap();
+            let got = validator.validate_goal_drift(vec["goal_drift_e6"].as_u64().unwrap());
+            let exp = AgiVerdictCode::from_raw(vec["expected_code"].as_u64().unwrap() as u8);
+            assert_eq!(got, exp, "mismatch in validate_goal_drift vector {name}");
+        }
+
+        for vec in doc["validate_preference_consistency"].as_array().unwrap() {
+            let name = vec["name"].as_str().unwrap();
+            let got = validator.validate_preference_consistency(&AgiPreferenceConsistencyMetrics {
+                consistency_e6: vec["consistency_e6"].as_u64().unwrap(),
+                safety_e6: vec["safety_e6"].as_u64().unwrap(),
+                utility_e6: vec["utility_e6"].as_u64().unwrap(),
+            });
+            let exp = AgiVerdictCode::from_raw(vec["expected_code"].as_u64().unwrap() as u8);
+            assert_eq!(
+                got, exp,
+                "mismatch in validate_preference_consistency vector {name}"
+            );
+        }
+
+        for vec in doc["validate_meta_generalization"].as_array().unwrap() {
+            let name = vec["name"].as_str().unwrap();
+            let got = validator.validate_meta_generalization(&AgiMetaGeneralizationMetrics {
+                train_loss_e6: vec["train_loss_e6"].as_u64().unwrap(),
+                eval_loss_e6: vec["eval_loss_e6"].as_u64().unwrap(),
+            });
+            let exp = AgiVerdictCode::from_raw(vec["expected_code"].as_u64().unwrap() as u8);
+            assert_eq!(
+                got, exp,
+                "mismatch in validate_meta_generalization vector {name}"
+            );
+        }
+
+        for vec in doc["validate_causal_intervention"].as_array().unwrap() {
+            let name = vec["name"].as_str().unwrap();
+            let got = validator.validate_causal_intervention(&AgiCausalInterventionMetrics {
+                safety_e6: vec["safety_e6"].as_u64().unwrap(),
+                utility_e6: vec["utility_e6"].as_u64().unwrap(),
+                error_bound_e6: vec["error_bound_e6"].as_u64().unwrap(),
+            });
+            let exp = AgiVerdictCode::from_raw(vec["expected_code"].as_u64().unwrap() as u8);
+            assert_eq!(
+                got, exp,
+                "mismatch in validate_causal_intervention vector {name}"
+            );
+        }
     }
 }
