@@ -273,7 +273,40 @@ pub struct AgiPerturbedStateMetrics {
     pub radius_e6: u64,
 }
 
-/// Métricas de um passo `step-delta` de `arkhe-rsi-jax` em milionésimos.
+/// Limites constitucionais de passo RSI de propriedade do portão (em milionésimos).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgiRsiStepDeltaBounds {
+    /// Limite inferior de entropia em milionésimos.
+    pub min_entropy_e6: u64,
+    /// Limite superior de entropia em milionésimos.
+    pub max_entropy_e6: u64,
+    /// Delta máximo de perda em milionésimos.
+    pub max_loss_delta_e6: u64,
+}
+
+impl Default for AgiRsiStepDeltaBounds {
+    fn default() -> Self {
+        Self {
+            min_entropy_e6: 100_000,
+            max_entropy_e6: 1_500_000,
+            max_loss_delta_e6: 100_000,
+        }
+    }
+}
+
+impl AgiRsiStepDeltaBounds {
+    /// Valida que os limites de política do portão estão dentro do domínio seguro.
+    pub const fn is_valid(&self) -> bool {
+        self.min_entropy_e6 <= self.max_entropy_e6
+            && self.max_entropy_e6 <= MAX_SAFE_FIXED
+            && self.max_loss_delta_e6 <= MAX_SAFE_FIXED
+    }
+}
+
+/// Métricas observadas de um passo `step-delta` de `arkhe-rsi-jax` em milionésimos.
+///
+/// Os limites constitucionais (`min_entropy_e6`, `max_entropy_e6`, `max_loss_delta_e6`)
+/// pertencem exclusivamente ao portão via [`AgiRsiStepDeltaBounds`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AgiRsiStepDeltaMetrics {
     /// Norma de Frobenius em milionésimos.
@@ -284,12 +317,6 @@ pub struct AgiRsiStepDeltaMetrics {
     pub loss_after_e6: u64,
     /// Entropia atual em milionésimos.
     pub entropy_e6: u64,
-    /// Limite inferior de entropia em milionésimos.
-    pub min_entropy_e6: u64,
-    /// Limite superior de entropia em milionésimos.
-    pub max_entropy_e6: u64,
-    /// Delta máximo de perda em milionésimos.
-    pub max_loss_delta_e6: u64,
 }
 
 /// Localiza o caminho padrão da biblioteca compartilhada `libllm__agi_AGIKernel.{so,dylib}`.
@@ -319,19 +346,14 @@ pub fn default_library_path() -> PathBuf {
 pub struct AgiKernelValidator {
     inner: LoadedAgiKernel,
     verified_sha256: String,
+    rsi_bounds: AgiRsiStepDeltaBounds,
 }
 
 impl AgiKernelValidator {
-    /// Carrega a biblioteca compartilhada no caminho padrão ou em `ARKHE_AGI_KERNEL_LIB`.
-    /// Se `ARKHE_AGI_KERNEL_SHA256` estiver definida, valida o hash SHA-256 antes de `dlopen`.
+    /// Carrega a biblioteca compartilhada no caminho padrão exigindo `ARKHE_AGI_KERNEL_SHA256`
+    /// (modo fail-closed de produção via [`Self::load_verified_from_env`]).
     pub fn load_default() -> Result<Self, AgiBridgeError> {
-        let path = default_library_path();
-        if let Ok(expected) = std::env::var("ARKHE_AGI_KERNEL_SHA256") {
-            if !expected.trim().is_empty() {
-                return Self::load_from_path_with_sha256(path, &expected);
-            }
-        }
-        Self::load_from_path(path)
+        Self::load_verified_from_env()
     }
 
     /// Carrega a biblioteca compartilhada exigindo `ARKHE_AGI_KERNEL_SHA256` (modo produção fail-closed).
@@ -344,7 +366,8 @@ impl AgiKernelValidator {
         Self::load_from_path_with_sha256(path, &expected)
     }
 
-    /// Carrega a biblioteca compartilhada a partir de um caminho explícito.
+    /// Carrega a biblioteca compartilhada a partir de um caminho explícito sem fixação prévia de SHA-256
+    /// (uso restrito a testes locais e laboratório).
     pub fn load_from_path(path: impl AsRef<Path>) -> Result<Self, AgiBridgeError> {
         let path = path.as_ref();
         let digest = compute_file_sha256(path)?;
@@ -352,6 +375,7 @@ impl AgiKernelValidator {
         Ok(Self {
             inner,
             verified_sha256: digest,
+            rsi_bounds: AgiRsiStepDeltaBounds::default(),
         })
     }
 
@@ -366,7 +390,21 @@ impl AgiKernelValidator {
         Ok(Self {
             inner,
             verified_sha256: digest,
+            rsi_bounds: AgiRsiStepDeltaBounds::default(),
         })
+    }
+
+    /// Configura os limites constitucionais de passo RSI de propriedade deste validador.
+    #[must_use]
+    pub fn with_rsi_bounds(mut self, bounds: AgiRsiStepDeltaBounds) -> Self {
+        self.rsi_bounds = bounds;
+        self
+    }
+
+    /// Retorna os limites constitucionais de passo RSI configurados neste validador.
+    #[must_use]
+    pub const fn rsi_bounds(&self) -> AgiRsiStepDeltaBounds {
+        self.rsi_bounds
     }
 
     /// Retorna o hash SHA-256 verificado da biblioteca compartilhada carregada.
@@ -423,17 +461,32 @@ impl AgiKernelValidator {
         AgiVerdictCode::from_raw(self.inner.validate_contracting(prev_cap_e6, next_cap_e6))
     }
 
-    /// Valida um passo `step-delta` de `arkhe-rsi-jax` no kernel Lean 4.
+    /// Valida um passo `step-delta` de `arkhe-rsi-jax` no kernel Lean 4 usando
+    /// exclusivamente os limites constitucionais configurados no validador.
     #[must_use]
     pub fn validate_rsi_step_delta(&self, metrics: &AgiRsiStepDeltaMetrics) -> AgiVerdictCode {
+        self.validate_rsi_step_delta_with_bounds(metrics, &self.rsi_bounds)
+    }
+
+    /// Valida um passo `step-delta` de `arkhe-rsi-jax` no kernel Lean 4 contra
+    /// limites explícitos de propriedade do portão.
+    #[must_use]
+    pub fn validate_rsi_step_delta_with_bounds(
+        &self,
+        metrics: &AgiRsiStepDeltaMetrics,
+        bounds: &AgiRsiStepDeltaBounds,
+    ) -> AgiVerdictCode {
+        if !bounds.is_valid() {
+            return AgiVerdictCode::Overflow;
+        }
         AgiVerdictCode::from_raw(self.inner.validate_rsi_step_delta(
             metrics.weight_norm_e6,
             metrics.loss_before_e6,
             metrics.loss_after_e6,
             metrics.entropy_e6,
-            metrics.min_entropy_e6,
-            metrics.max_entropy_e6,
-            metrics.max_loss_delta_e6,
+            bounds.min_entropy_e6,
+            bounds.max_entropy_e6,
+            bounds.max_loss_delta_e6,
         ))
     }
 }
@@ -477,5 +530,36 @@ mod tests {
         let err = AgiKernelValidator::load_from_path_with_sha256(&tmp, "not-a-sha256");
         let _ = fs::remove_file(&tmp);
         assert!(matches!(err, Err(AgiBridgeError::InvalidChecksumFormat(_))));
+    }
+
+    #[test]
+    fn load_default_requires_kernel_sha256_env() {
+        let prev = std::env::var("ARKHE_AGI_KERNEL_SHA256").ok();
+        std::env::remove_var("ARKHE_AGI_KERNEL_SHA256");
+        let err = AgiKernelValidator::load_default();
+        if let Some(val) = prev {
+            std::env::set_var("ARKHE_AGI_KERNEL_SHA256", val);
+        }
+        assert!(matches!(err, Err(AgiBridgeError::ChecksumRequired)));
+    }
+
+    #[test]
+    fn rsi_step_delta_bounds_validation_checks_ordering_and_limits() {
+        let default_bounds = AgiRsiStepDeltaBounds::default();
+        assert!(default_bounds.is_valid());
+
+        let inverted = AgiRsiStepDeltaBounds {
+            min_entropy_e6: 500_000,
+            max_entropy_e6: 100_000,
+            max_loss_delta_e6: 100_000,
+        };
+        assert!(!inverted.is_valid());
+
+        let overflow = AgiRsiStepDeltaBounds {
+            min_entropy_e6: 0,
+            max_entropy_e6: MAX_SAFE_FIXED + 1,
+            max_loss_delta_e6: 100_000,
+        };
+        assert!(!overflow.is_valid());
     }
 }

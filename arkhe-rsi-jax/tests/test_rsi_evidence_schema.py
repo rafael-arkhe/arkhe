@@ -281,7 +281,10 @@ def test_convergence_bounds_and_policy_ceiling_enforcement():
         max_entropy_fp=50 * rsi_evidence.METRIC_SCALE,
     )
     bundle = _generate_sample_bundle(convergence_bounds=strict_bounds)
-    assert rsi_evidence.validate_evidence_bundle(bundle) == bundle["final_accumulator_hash"]
+    assert (
+        rsi_evidence.validate_evidence_bundle(bundle, trusted_pubkeys=[TEST_NOSTR_PUBKEY_HEX])
+        == bundle["final_accumulator_hash"]
+    )
 
     # Verifier with an even stricter policy ceiling rejects the bundle
     tighter_policy = rsi_evidence.ConvergenceBounds(
@@ -291,7 +294,11 @@ def test_convergence_bounds_and_policy_ceiling_enforcement():
         max_entropy_fp=50 * rsi_evidence.METRIC_SCALE,
     )
     with pytest.raises(rsi_evidence.SchemaValidationError, match="Policy ceiling exceeded"):
-        rsi_evidence.validate_evidence_bundle(bundle, policy_ceiling=tighter_policy)
+        rsi_evidence.validate_evidence_bundle(
+            bundle,
+            trusted_pubkeys=[TEST_NOSTR_PUBKEY_HEX],
+            policy_ceiling=tighter_policy,
+        )
 
     # Weakened committed bounds exceeding default policy ceiling fail closed
     weak_bounds = rsi_evidence.ConvergenceBounds(
@@ -302,7 +309,9 @@ def test_convergence_bounds_and_policy_ceiling_enforcement():
     )
     weak_bundle = _generate_sample_bundle(convergence_bounds=weak_bounds)
     with pytest.raises(rsi_evidence.SchemaValidationError, match="Policy ceiling exceeded"):
-        rsi_evidence.validate_evidence_bundle(weak_bundle)
+        rsi_evidence.validate_evidence_bundle(
+            weak_bundle, trusted_pubkeys=[TEST_NOSTR_PUBKEY_HEX]
+        )
 
 
 def test_diverging_synthetic_metrics_fail_construction_and_validation():
@@ -542,11 +551,14 @@ def test_pure_python_fallback_when_rust_unavailable(monkeypatch):
     monkeypatch.setattr(rsi_evidence, "_arkhe_ann_py", None)
     monkeypatch.delenv("ARKHE_REQUIRE_RUST_VERIFIER", raising=False)
     assert not rsi_evidence.has_rust_verifier()
-    assert rsi_evidence.validate_evidence_bundle(bundle) == bundle["final_accumulator_hash"]
+    assert (
+        rsi_evidence.validate_evidence_bundle(bundle, trusted_pubkeys=[TEST_NOSTR_PUBKEY_HEX])
+        == bundle["final_accumulator_hash"]
+    )
 
     monkeypatch.setenv("ARKHE_REQUIRE_RUST_VERIFIER", "1")
     with pytest.raises(rsi_evidence.SchemaValidationError) as exc_info:
-        rsi_evidence.validate_evidence_bundle(bundle)
+        rsi_evidence.validate_evidence_bundle(bundle, trusted_pubkeys=[TEST_NOSTR_PUBKEY_HEX])
     assert exc_info.value.reason == "rust_verifier_unavailable"
 
 
@@ -681,9 +693,13 @@ def test_rust_and_python_tamper_errors_match_step_index_and_reason(tamper_fn):
     expected_step, expected_reason = tamper_fn(bundle)
 
     with pytest.raises(rsi_evidence.SchemaValidationError) as py_exc:
-        rsi_evidence.validate_evidence_bundle(bundle, verify_with_rust=False)
+        rsi_evidence.validate_evidence_bundle(
+            bundle, trusted_pubkeys=[TEST_NOSTR_PUBKEY_HEX], verify_with_rust=False
+        )
     with pytest.raises(rsi_evidence.SchemaValidationError) as rs_exc:
-        rsi_evidence.validate_evidence_bundle_rust(bundle)
+        rsi_evidence.validate_evidence_bundle_rust(
+            bundle, trusted_pubkeys=[TEST_NOSTR_PUBKEY_HEX]
+        )
 
     assert py_exc.value.step_index == expected_step
     assert rs_exc.value.step_index == expected_step
