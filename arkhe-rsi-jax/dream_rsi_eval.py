@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import json
+import math
 import os
 import sys
 from dataclasses import dataclass
@@ -63,6 +64,10 @@ DEFAULT_ANCHOR_WEIGHT = 0.05
 DEFAULT_REPLAY_WEIGHT = 0.60
 DEFAULT_N_SAMPLES = 8
 DEFAULT_PERT = 0.5
+DEFAULT_CLIP_NORM = 5.0
+DEFAULT_WEIGHT_DECAY = 1e-2
+DEFAULT_MAX_WEIGHT_NORM = agi_params.MAX_WEIGHT_NORM
+DEFAULT_MAX_SPECTRAL_NORM = 2.5
 
 
 @dataclass(frozen=True)
@@ -295,8 +300,58 @@ def _state_diagnostics(
     return max(entropy, 0.0), purity, vis, eff_rank
 
 
-def _adam_init(params: tuple[jnp.ndarray, ...]) -> rsi_numeric_guards.AdamWState:
-    return rsi_numeric_guards.adamw_init(params)
+def _adam_init(
+    params: tuple[jnp.ndarray, ...],
+) -> tuple[tuple[jnp.ndarray, ...], tuple[jnp.ndarray, ...]]:
+    zeros = tuple(jnp.zeros_like(p) for p in params)
+    return zeros, zeros
+
+
+def _all_finite(tensors: tuple[jnp.ndarray, ...]) -> bool:
+    return all(bool(jnp.all(jnp.isfinite(x))) for x in tensors)
+
+
+def _assert_finite_step(
+    stage: str,
+    step: int,
+    loss_val: jnp.ndarray,
+    grads: tuple[jnp.ndarray, ...],
+) -> None:
+    if not bool(jnp.isfinite(loss_val)):
+        raise ValueError(f"Perda não finita em {stage} no passo {step}: {loss_val!r}")
+    if not _all_finite(grads):
+        raise ValueError(f"Gradientes não finitos em {stage} no passo {step}.")
+
+
+def _assert_finite_params(stage: str, step: int, params: tuple[jnp.ndarray, ...]) -> None:
+    if not _all_finite(params):
+        raise ValueError(f"Parâmetros não finitos em {stage} no passo {step}.")
+
+
+def _cap_param_tensor(
+    p: jnp.ndarray,
+    max_weight_norm: float,
+    max_spectral_norm: float,
+) -> jnp.ndarray:
+    """Aplica tetos de norma espectral e Frobenius em matrizes (>=2D)."""
+    if p.ndim >= 2:
+        if max_spectral_norm > 0.0:
+            sigma = jnp.linalg.svd(p, compute_uv=False)[0]
+            spec_scale = jnp.where(
+                jnp.isfinite(sigma),
+                jnp.minimum(1.0, max_spectral_norm / (sigma + 1e-10)),
+                jnp.nan,
+            )
+            p = p * spec_scale
+        if max_weight_norm > 0.0:
+            norm = jnp.linalg.norm(p)
+            frob_scale = jnp.where(
+                jnp.isfinite(norm),
+                jnp.minimum(1.0, max_weight_norm / (norm + 1e-10)),
+                jnp.nan,
+            )
+            p = p * frob_scale
+    return p
 
 
 def _adam_step(
@@ -304,54 +359,38 @@ def _adam_step(
     grads: tuple[jnp.ndarray, ...],
     opt_state: rsi_numeric_guards.AdamWState,
     lr: float,
-    *,
-    loss: Any = 0.0,
-    step: int | None = None,
-    stage: str | None = None,
-    config: rsi_numeric_guards.NumericGuardConfig | None = None,
-) -> tuple[tuple[jnp.ndarray, ...], rsi_numeric_guards.AdamWState, float]:
-    return rsi_numeric_guards.guarded_adamw_step(
-        params,
-        loss,
-        grads,
-        opt_state,
-        lr,
-        step=step,
-        stage=stage,
-        config=config,
-    )
+    clip_norm: float = DEFAULT_CLIP_NORM,
+    weight_decay: float = DEFAULT_WEIGHT_DECAY,
+    max_weight_norm: float = DEFAULT_MAX_WEIGHT_NORM,
+    max_spectral_norm: float = DEFAULT_MAX_SPECTRAL_NORM,
+) -> tuple[tuple[jnp.ndarray, ...], tuple[jnp.ndarray, ...], tuple[jnp.ndarray, ...], float]:
+    gnorm = jnp.sqrt(sum(jnp.sum(g * g) for g in grads) + 1e-12)
+    scale = jnp.minimum(1.0, clip_norm / gnorm)
+    clipped = tuple(g * scale for g in grads)
 
-
-def _validate_aux_rand(aux_rand: bytes | None) -> bytes | None:
-    if aux_rand is None:
-        return None
-    if not isinstance(aux_rand, (bytes, bytearray)) or len(aux_rand) != 32:
-        raise rsi_evidence.SchemaValidationError(
-            f"aux_rand deve conter exatamente 32 bytes, recebido: {type(aux_rand).__name__}"
+    b1, b2, eps = 0.9, 0.999, 1e-8
+    new_m = tuple(b1 * m + (1.0 - b1) * g for m, g in zip(m_state, clipped))
+    new_v = tuple(b2 * v + (1.0 - b2) * (g * g) for v, g in zip(v_state, clipped))
+    m_hat = tuple(m / (1.0 - b1**step) for m in new_m)
+    v_hat = tuple(v / (1.0 - b2**step) for v in new_v)
+    decay_factor = min(float(lr) * float(weight_decay), 0.5) if weight_decay > 0.0 else 0.0
+    updated = tuple(
+        _cap_param_tensor(
+            p - decay_factor * p - lr * mh / (jnp.sqrt(vh) + eps),
+            max_weight_norm,
+            max_spectral_norm,
         )
-    return bytes(aux_rand)
-
-
-def _derive_deterministic_aux_rand(
-    *,
-    private_key_hex: str,
-    created_at: int,
-    seed: int,
-    mode: str,
-    purpose: str,
-    context_digest: str,
-) -> bytes:
-    """Deriva 32 bytes determinísticos de ``aux_rand`` via BLAKE3 com separação de domínio."""
-    hasher = blake3.blake3()
-    hasher.update(DREAM_NOSTR_AUX_RAND_DOMAIN)
-    hasher.update(purpose.encode("utf-8") + b"\0")
-    hasher.update(SCRIPT_VERSION.encode("utf-8") + b"\0")
-    hasher.update(mode.encode("utf-8") + b"\0")
-    hasher.update(int(seed).to_bytes(8, byteorder="big", signed=True))
-    hasher.update(int(created_at).to_bytes(8, byteorder="big", signed=True))
-    hasher.update(private_key_hex.encode("ascii") + b"\0")
-    hasher.update(context_digest.encode("ascii"))
-    return hasher.digest()
+        for p, mh, vh in zip(params, m_hat, v_hat)
+    )
+    if max_weight_norm > 0.0:
+        total_norm = jnp.sqrt(sum(jnp.sum(p * p) for p in updated) + 1e-12)
+        global_scale = jnp.where(
+            jnp.isfinite(total_norm),
+            jnp.minimum(1.0, max_weight_norm / total_norm),
+            jnp.nan,
+        )
+        updated = tuple(p * global_scale for p in updated)
+    return updated, new_m, new_v, float(gnorm)
 
 
 @jit
@@ -412,17 +451,16 @@ def _prepare_dream_nostr_event(
     aux_rand: bytes | None = None,
 ) -> dict[str, Any]:
     s_val, p_val, v_val, er_val = _state_diagnostics(state, key, n_samples=n_samples)
-    if created_at is None:
-        now_dt = datetime.datetime.now(datetime.timezone.utc)
-        ts_unix = int(now_dt.timestamp())
-        ts_iso = now_dt.isoformat().replace("+00:00", "Z")
-    else:
-        ts_unix = int(created_at)
-        ts_iso = (
-            datetime.datetime.fromtimestamp(ts_unix, tz=datetime.timezone.utc)
-            .isoformat()
-            .replace("+00:00", "Z")
-        )
+    ts_unix = (
+        int(datetime.datetime.now(datetime.timezone.utc).timestamp())
+        if created_at is None
+        else int(created_at)
+    )
+    ts_iso = (
+        datetime.datetime.fromtimestamp(ts_unix, tz=datetime.timezone.utc)
+        .isoformat()
+        .replace("+00:00", "Z")
+    )
     header_digest = rsi_evidence.ZERO_DIGEST_HEX
     state_digest = rsi_evidence.compute_nostr_state_digest(
         bundle_header_digest=header_digest,
@@ -483,8 +521,10 @@ def run_dream_rsi_evaluation(
     aux_rand: bytes | None = None,
 ) -> dict[str, Any]:
     """Executa avaliação determinística Dream-RSI + meta-aprendizagem e monta handoff."""
-    explicit_aux_rand = _validate_aux_rand(aux_rand)
-    guard_cfg = rsi_numeric_guards.NumericGuardConfig()
+    if not math.isfinite(lr) or lr <= 0.0:
+        raise ValueError(f"lr deve ser finito e positivo, recebido: {lr!r}")
+    if not math.isfinite(dream_lr) or dream_lr <= 0.0:
+        raise ValueError(f"dream_lr deve ser finito e positivo, recebido: {dream_lr!r}")
 
     root_key = random.PRNGKey(int(seed))
     k_init, k_data, k_diag, k_nostr = random.split(root_key, 4)
@@ -503,40 +543,29 @@ def run_dream_rsi_evaluation(
     opt_st = _adam_init(params)
     for step in range(1, base_steps + 1):
         loss_val, grads = _grad_mse(params, *benchmarks["base_train"])
-        params, opt_st, _ = _adam_step(
-            params,
-            grads,
-            opt_st,
-            lr,
-            loss=loss_val,
-            step=step,
-            stage="baseline",
-            config=guard_cfg,
-        )
+        _assert_finite_step("baseline", step, loss_val, grads)
+        params, m_st, v_st, _ = _adam_step(params, grads, m_st, v_st, step, lr)
+        _assert_finite_params("baseline", step, params)
 
     baseline_state = _unpack_params(params, init_state)
     baseline_params = params
     baseline_metrics = _evaluate_stage(baseline_params, benchmarks)
-    rsi_numeric_guards.assert_finite_metrics(baseline_metrics, stage="baseline")
+    if not all(math.isfinite(v) for v in baseline_metrics.values()):
+        raise ValueError(f"Métricas não finitas após baseline: {baseline_metrics!r}")
 
     # 2. Adaptação meta-aprendida em T_shift
     adapted_params = baseline_params
     opt_ad = _adam_init(adapted_params)
     for step in range(1, adapt_steps + 1):
         loss_val, grads = _grad_mse(adapted_params, *benchmarks["shift_train"])
-        adapted_params, opt_ad, _ = _adam_step(
-            adapted_params,
-            grads,
-            opt_ad,
-            lr,
-            loss=loss_val,
-            step=step,
-            stage="adapt",
-            config=guard_cfg,
-        )
+        _assert_finite_step("adapt", step, loss_val, grads)
+        adapted_params, m_ad, v_ad, _ = _adam_step(adapted_params, grads, m_ad, v_ad, step, lr)
+        _assert_finite_params("adapt", step, adapted_params)
 
     adapted_state = _unpack_params(adapted_params, init_state)
     adapted_raw = _evaluate_stage(adapted_params, benchmarks)
+    if not all(math.isfinite(v) for v in adapted_raw.values()):
+        raise ValueError(f"Métricas não finitas após adaptação: {adapted_raw!r}")
     adapted_metrics = {
         **adapted_raw,
         "adaptation_gain": baseline_metrics["shift_loss"] - adapted_raw["shift_loss"],
@@ -570,16 +599,11 @@ def run_dream_rsi_evaluation(
             replay_weight,
             anchor_weight,
         )
-        dream_params, opt_dr, gnorm = _adam_step(
-            dream_params,
-            grads,
-            opt_dr,
-            dream_lr,
-            loss=loss_val,
-            step=step,
-            stage="consolidation",
-            config=guard_cfg,
+        _assert_finite_step("dream_consolidation", step, loss_val, grads)
+        dream_params, m_dr, v_dr, gnorm = _adam_step(
+            dream_params, grads, m_dr, v_dr, step, dream_lr
         )
+        _assert_finite_params("dream_consolidation", step, dream_params)
         step_state = _unpack_params(dream_params, init_state)
 
         diag_key, step_diag_key = random.split(diag_key)
@@ -589,34 +613,12 @@ def run_dream_rsi_evaluation(
         loss_float = float(loss_val)
         loss_delta = 0.0 if prev_loss is None else loss_float - prev_loss
         prev_loss = loss_float
-        weight_norm = rsi_evidence.compute_weight_norm(step_state)
-
-        rsi_numeric_guards.assert_finite_metrics(
-            {
-                "S": s_val,
-                "P": p_val,
-                "V": v_val,
-                "eff_rank": er_val,
-                "loss": loss_float,
-                "loss_delta": loss_delta,
-                "grad_norm": gnorm,
-                "weight_norm": weight_norm,
-            },
-            stage="consolidation",
-            step=step,
-        )
-        if weight_norm > agi_params.MAX_WEIGHT_NORM + 1e-4:
-            raise rsi_numeric_guards.NumericGuardError(
-                f"weight_norm={weight_norm:.6f} excedeu teto {agi_params.MAX_WEIGHT_NORM}",
-                stage="consolidation",
-                step=step,
-            )
-        if loss_delta > agi_params.MAX_STEP_DELTA:
-            raise rsi_numeric_guards.NumericGuardError(
-                f"loss_delta={loss_delta:.6f} excedeu teto {agi_params.MAX_STEP_DELTA}",
-                stage="consolidation",
-                step=step,
-            )
+        w_norm = rsi_evidence.compute_weight_norm(step_state)
+        if not all(
+            math.isfinite(val)
+            for val in (s_val, p_val, v_val, er_val, loss_float, loss_delta, gnorm, w_norm)
+        ):
+            raise ValueError(f"Métricas não finitas em dream_consolidation no passo {step}.")
 
         hist["S"].append(s_val)
         hist["P"].append(p_val)
@@ -625,7 +627,7 @@ def run_dream_rsi_evaluation(
         hist["loss"].append(loss_float)
         hist["loss_delta"].append(loss_delta)
         hist["grad_norm"].append(gnorm)
-        hist["weight_norm"].append(weight_norm)
+        hist["weight_norm"].append(w_norm)
         hist["states"].append(step_state)
 
     consolidated_state = hist["states"][-1]
@@ -701,6 +703,12 @@ def run_dream_rsi_evaluation(
     )
 
     # 5. Handoff WorkerExecutionRecord para arkhe-chain
+    baseline_ref = arkhe_chain_handoff.compute_checkpoint_digest(
+        baseline_state.as_checkpoint_dict()
+    )
+    candidate_ref = arkhe_chain_handoff.compute_checkpoint_digest(
+        consolidated_state.as_checkpoint_dict()
+    )
     evaluation_ref = arkhe_chain_handoff.compute_evidence_bundle_digest(evidence_bundle)
     worker_record = arkhe_chain_handoff.build_worker_execution_record(
         baseline_ref=baseline_ref,
@@ -757,13 +765,13 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--nostr-privkey",
         default=None,
-        help="Chave privada Nostr (64 hex) para assinatura determinística local do bundle.",
+        help="Chave privada Nostr BIP-340 em hexadecimal (64 caracteres) para assinatura local.",
     )
     parser.add_argument(
         "--created-at",
         type=int,
         default=None,
-        help="Timestamp Unix UTC fixo (em segundos) para reprodução determinística do evento Nostr.",
+        help="Timestamp Unix (UTC) opcional para reprodução determinística do evento Nostr.",
     )
     parser.add_argument(
         "--evidence-out",

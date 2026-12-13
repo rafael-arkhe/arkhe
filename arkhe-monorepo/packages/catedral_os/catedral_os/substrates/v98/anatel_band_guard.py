@@ -2,9 +2,14 @@
 """
 anatel_band_guard.py — Validação de faixas de frequência conforme Res. 772/2025
 """
+
+from __future__ import annotations
+
 import csv
+import json
+import re
+import subprocess
 from pathlib import Path
-from typing import List, Tuple, Optional, Dict, Any
 
 # ============================================================================
 # 1. Faixas restritas do PDFF (Res. 772/2025 e complementares)
@@ -112,17 +117,19 @@ def get_restriction_reason(freq_mhz: float) -> str:
                 return "Faixa restrita por resolução ANATEL"
     return ""
 
+
 # ============================================================================
 # 2. Consulta a CSV externo (PDFF)
 # ============================================================================
 
-def load_bands_from_csv(csv_path: str | Path) -> List[Tuple[float, float]]:
+
+def load_bands_from_csv(csv_path: str | Path) -> list[tuple[float, float]]:
     """
     Carrega faixas restritas de um arquivo CSV no formato:
     low_freq,high_freq,description
     """
     bands = []
-    with open(csv_path, 'r', encoding='utf-8') as f:
+    with open(csv_path, encoding="utf-8") as f:
         reader = csv.reader(f)
         for row in reader:
             if len(row) >= 2:
@@ -134,7 +141,8 @@ def load_bands_from_csv(csv_path: str | Path) -> List[Tuple[float, float]]:
                     continue
     return bands
 
-def load_bands_from_anatel_pdff() -> List[Tuple[float, float]]:
+
+def load_bands_from_anatel_pdff() -> list[tuple[float, float]]:
     """
     Tenta carregar as faixas do PDFF a partir de um arquivo CSV padrão.
     Se não existir, retorna a lista RESTRICTED_BANDS.
@@ -191,7 +199,7 @@ class LoRaHardwareStub:
             f"Instale pyLoraRFM9x e conecte o módulo para operação real."
         )
 
-    def receive(self, timeout: float = 1.0) -> Optional[bytes]:
+    def receive(self, timeout: float = 1.0) -> bytes | None:
         raise NotImplementedError(
             f"Recepção LoRa requer hardware RFM95/RFM96 configurado. "
             f"Nenhuma recepção real disponível no stub."
@@ -201,12 +209,8 @@ class LoRaHardwareStub:
 # 4. Integração com pysim (leitura de ICCID via subprocesso)
 # ============================================================================
 
-import subprocess
-import re
-import json
-from typing import Optional
 
-def read_iccid_from_pysim(reader: Optional[str] = None) -> Optional[str]:
+def read_iccid_from_pysim(reader: str | None = None) -> str | None:
     """
     Leitura FÍSICA legada via pySim-shell.py (Osmocom) via subprocesso.
 

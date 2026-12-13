@@ -26,9 +26,7 @@ def run_cmd(cmd: list, cwd: Path = BASE_DIR) -> tuple:
     start = time.time()
     env = os.environ.copy()
     env["PYTHONPATH"] = str(BASE_DIR)
-    res = subprocess.run(
-        cmd, cwd=str(cwd), env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
-    )
+    res = subprocess.run(cmd, cwd=str(cwd), env=env, capture_output=True, text=True)
     duration = time.time() - start
     return res.returncode == 0, res.stdout, res.stderr, duration
 

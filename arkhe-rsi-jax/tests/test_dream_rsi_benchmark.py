@@ -149,57 +149,51 @@ def test_dream_rsi_benchmark_verified_by_arkhe_chain_rust_crates():
         arkhe_chain_bridge.verify_bridge_with_arkhe_chain_rust(tampered, chain_dir)
 
 
-def test_dream_rsi_benchmark_high_lr_caps_norms_and_blocks_proposal(monkeypatch):
-    """Under lr=5.0, optimizer caps norms <= MAX_WEIGHT_NORM and blocks LearningProposal emission."""
-    propose_called = False
+def test_dream_rsi_benchmark_stress_lr_bounds_weights_and_blocks_divergent_proposal(monkeypatch):
+    """Under lr=5.0, weight_norm stays <= 25.0 and divergent runs never emit LearningProposal."""
+    import jax.numpy as jnp
+    from jax import random
+
+    # 1. Single-task training under lr=5.0 must keep weight_norm <= 25.0
+    key = random.PRNGKey(42)
+    params = dream_rsi_benchmark._init_model(key, in_dim=8, hidden_dim=16)
+    x = random.normal(random.PRNGKey(1), (64, 8), dtype=jnp.float32)
+    y = random.normal(random.PRNGKey(2), (64,), dtype=jnp.float32)
+    trained = dream_rsi_benchmark._train_single_task(params, x, y, steps=20, lr=5.0)
+    assert dream_rsi_benchmark._compute_weight_norm(trained) <= 25.0 + 1e-4
+
+    # 2. Divergent run under lr=5.0 must fail closed and never emit LearningProposal or WorkerExecutionRecord
+    emitted: list[object] = []
     orig_propose = arkhe_chain_bridge.learning_propose
 
-    def _spy_propose(*args, **kwargs):
-        nonlocal propose_called
-        propose_called = True
-        return orig_propose(*args, **kwargs)
+    def _spy_propose(proposal, **kwargs):
+        emitted.append(proposal)
+        return orig_propose(proposal, **kwargs)
 
     monkeypatch.setattr(arkhe_chain_bridge, "learning_propose", _spy_propose)
 
-    scenario = b"arkhe:dream-rsi:stress:high-lr:v1"
-    forecast, _ = arkhe_chain_bridge.world_model_simulate(scenario)
-    datasets = dream_rsi_benchmark._generate_task_datasets(
-        forecast.scenario_digest,
-        forecast.forecast_digest,
-        in_dim=8,
-    )
-    xa_tr, ya_tr, _, _ = datasets["task_a"]
-    init_key = dream_rsi_benchmark.random.PRNGKey(
-        dream_rsi_benchmark._seed_u32_from_digest(forecast.scenario_digest, 8)
-    )
-    init_params = dream_rsi_benchmark._init_model(init_key, 8, 24)
-
-    # Single-task training under lr=5.0 must keep combined 2D Frobenius norm <= MAX_WEIGHT_NORM
-    stressed = dream_rsi_benchmark._train_single_task(init_params, xa_tr, ya_tr, steps=20, lr=5.0)
-    assert rsi_numeric_guards.all_finite(stressed)
-    assert (
-        rsi_numeric_guards.combined_2d_frobenius_norm(stressed) <= agi_params.MAX_WEIGHT_NORM + 1e-4
-    )
-
-    # Full benchmark under lr=5.0 must fail closed and never emit LearningProposal
-    with pytest.raises(rsi_numeric_guards.NumericGuardError):
-        dream_rsi_benchmark.run_dream_rsi_benchmark(scenario=scenario, steps=30, lr=5.0)
-    assert not propose_called
-
-
-def test_dream_rsi_benchmark_adam_step_rejects_non_finite_grads():
-    """_adam_step fails closed on NaN/Inf gradients or loss."""
-    init_key = dream_rsi_benchmark.random.PRNGKey(7)
-    params = dream_rsi_benchmark._init_model(init_key, 4, 8)
-    m, v = dream_rsi_benchmark._adam_init(params)
-    bad_grads = {k: jnp.zeros_like(val) for k, val in params.items()}
-    bad_grads["W1"] = jnp.full_like(params["W1"], jnp.nan)
-
-    with pytest.raises(rsi_numeric_guards.NumericGuardError, match="non-finite gradients"):
-        dream_rsi_benchmark._adam_step(params, bad_grads, m, v, step_idx=1, lr=0.01)
-
-    zero_grads = {k: jnp.zeros_like(val) for k, val in params.items()}
-    with pytest.raises(rsi_numeric_guards.NumericGuardError, match="non-finite loss"):
-        dream_rsi_benchmark._adam_step(
-            params, zero_grads, m, v, step_idx=1, lr=0.01, loss=float("inf")
+    with pytest.raises(ValueError, match="Convergence failure|Non-finite|weight_norm"):
+        dream_rsi_benchmark.run_dream_rsi_benchmark(
+            scenario=b"arkhe:dream-rsi:stress:lr5:v1",
+            steps=30,
+            lr=5.0,
         )
+    assert emitted == []
+
+
+def test_dream_rsi_benchmark_aborts_fail_closed_on_nan_or_inf():
+    """Per-step finiteness checks abort fail-closed on NaN/Inf in single-task and consolidation loops."""
+    import jax.numpy as jnp
+    from jax import random
+
+    key = random.PRNGKey(7)
+    params = dream_rsi_benchmark._init_model(key, in_dim=4, hidden_dim=8)
+    x = random.normal(random.PRNGKey(8), (16, 4), dtype=jnp.float32)
+    y_nan = jnp.full((16,), float("nan"), dtype=jnp.float32)
+
+    with pytest.raises(ValueError, match="Non-finite"):
+        dream_rsi_benchmark._train_single_task(params, x, y_nan, steps=5, lr=0.01)
+
+    y_ok = jnp.zeros((16,), dtype=jnp.float32)
+    with pytest.raises(ValueError, match="Non-finite"):
+        dream_rsi_benchmark._train_dream_consolidation(params, x, y_ok, x, y_nan, steps=5, lr=0.01)

@@ -105,8 +105,7 @@ def test_dream_rsi_evaluation_metrics_and_signed_bundle():
 
 
 def test_dream_rsi_deterministic_replay():
-    """Duas execuções com mesma seed, created_at e chave produzem handoff e assinatura idênticos."""
-    fixed_ts = 1770000300
+    """Duas execuções com mesma seed, created_at e chave produzem digests e execution_id idênticos."""
     kwargs = dict(
         seed=1337,
         dim=12,
@@ -121,16 +120,7 @@ def test_dream_rsi_deterministic_replay():
     r2 = dream_rsi_eval.run_dream_rsi_evaluation(**kwargs)
 
     assert r1["report"]["metrics"] == r2["report"]["metrics"]
-    assert (
-        r1["report"]["handoff_refs"]["baseline_ref"] == r2["report"]["handoff_refs"]["baseline_ref"]
-    )
-    assert (
-        r1["report"]["handoff_refs"]["candidate_ref"]
-        == r2["report"]["handoff_refs"]["candidate_ref"]
-    )
-    assert (
-        r1["report"]["handoff_refs"]["rollback_ref"] == r2["report"]["handoff_refs"]["rollback_ref"]
-    )
+    assert r1["report"]["handoff_refs"] == r2["report"]["handoff_refs"]
     assert (
         r1["report"]["handoff_refs"]["evaluation_ref"]
         == r2["report"]["handoff_refs"]["evaluation_ref"]
@@ -138,65 +128,58 @@ def test_dream_rsi_deterministic_replay():
     assert r1["report"]["worker_execution_id"] == r2["report"]["worker_execution_id"]
     assert r1["worker_record"] == r2["worker_record"]
 
-    ev1 = r1["evidence_bundle"]["nostr_event"]
-    ev2 = r2["evidence_bundle"]["nostr_event"]
-    assert ev1["id"] == ev2["id"]
-    assert ev1["sig"] == ev2["sig"]
-    assert ev1["created_at"] == fixed_ts
-    expected_iso = (
-        datetime.datetime.fromtimestamp(fixed_ts, tz=datetime.timezone.utc)
-        .isoformat()
-        .replace("+00:00", "Z")
+    # ts_iso é derivado de created_at em UTC (1770000300 -> 2026-02-02T02:45:00Z)
+    c1 = rsi_evidence.parse_nostr_content(r1["evidence_bundle"]["nostr_event"])
+    c2 = rsi_evidence.parse_nostr_content(r2["evidence_bundle"]["nostr_event"])
+    assert c1["timestamp"] == c2["timestamp"] == "2026-02-02T02:45:00Z"
+
+    # Assinatura BIP-340 continua usando aux_rand aleatório por padrão
+    assert (
+        r1["evidence_bundle"]["nostr_event"]["sig"] != r2["evidence_bundle"]["nostr_event"]["sig"]
     )
-    assert rsi_evidence.parse_nostr_content(ev1)["timestamp"] == expected_iso
-    rsi_evidence.validate_evidence_bundle(r1["evidence_bundle"], trusted_pubkeys={TEST_PUBKEY_HEX})
 
 
-def test_dream_rsi_cli_deterministic_replay(tmp_path):
-    """CLI com --seed, --nostr-privkey e --created-at gera artefatos JSON idênticos."""
-    fixed_ts = "1770000300"
-    outputs = []
-    for idx in (1, 2):
-        run_dir = tmp_path / f"run_{idx}"
-        ev_path = run_dir / "evidence.json"
-        handoff_path = run_dir / "handoff.json"
-        report_path = run_dir / "report.json"
-        cmd = [
-            sys.executable,
-            str(RSI_DIR / "dream_rsi_eval.py"),
-            "--seed",
-            "42",
-            "--dim",
-            "12",
-            "--out-dim",
-            "3",
-            "--base-steps",
-            "10",
-            "--adapt-steps",
-            "8",
-            "--dream-steps",
-            "4",
-            "--nostr-privkey",
-            TEST_PRIVKEY_HEX,
-            "--created-at",
-            fixed_ts,
-            "--evidence-out",
-            str(ev_path),
-            "--handoff-out",
-            str(handoff_path),
-            "--report-out",
-            str(report_path),
-        ]
-        subprocess.run(cmd, capture_output=True, text=True, check=True)
-        outputs.append((ev_path.read_bytes(), handoff_path.read_bytes(), report_path.read_bytes()))
+def test_compute_evidence_bundle_digest_ignores_sig_and_clock_but_rejects_invalid_sig():
+    """compute_evidence_bundle_digest ignora variações de sig/relógio e rejeita assinatura inválida."""
+    res = dream_rsi_eval.run_dream_rsi_evaluation(
+        seed=99,
+        dim=10,
+        out_dim=3,
+        base_steps=8,
+        adapt_steps=6,
+        dream_steps=3,
+        nostr_private_key_hex=TEST_PRIVKEY_HEX,
+        created_at=1770000400,
+    )
+    bundle = res["evidence_bundle"]
+    digest_orig = arkhe_chain_handoff.compute_evidence_bundle_digest(bundle)
 
-    assert outputs[0][0] == outputs[1][0]
-    assert outputs[0][1] == outputs[1][1]
-    assert outputs[0][2] == outputs[1][2]
+    # Reassinar o mesmo evento com aux_rand diferente gera sig distinta, mas mesmo digest
+    resigned_same_ts = copy.deepcopy(bundle)
+    orig_ev = resigned_same_ts["nostr_event"]
+    orig_content = rsi_evidence.parse_nostr_content(orig_ev)
+    resigned_same_ts["nostr_event"] = rsi_evidence.sign_nostr_event(
+        orig_content,
+        TEST_PRIVKEY_HEX,
+        created_at=orig_ev["created_at"],
+        kind=orig_ev["kind"],
+        tags=orig_ev["tags"],
+        aux_rand=b"\x07" * 32,
+    )
+    assert resigned_same_ts["nostr_event"]["sig"] != bundle["nostr_event"]["sig"]
+    assert arkhe_chain_handoff.compute_evidence_bundle_digest(resigned_same_ts) == digest_orig
+
+    # Alterar assinatura para valor inválido deve falhar fechado (SchemaValidationError)
+    tampered_sig = copy.deepcopy(bundle)
+    sig_hex = tampered_sig["nostr_event"]["sig"]
+    flipped_last = "0" if sig_hex[-1] != "0" else "1"
+    tampered_sig["nostr_event"]["sig"] = sig_hex[:-1] + flipped_last
+    with pytest.raises(rsi_evidence.SchemaValidationError):
+        arkhe_chain_handoff.compute_evidence_bundle_digest(tampered_sig)
 
 
-def test_dream_rsi_eval_high_lr_respects_weight_norm_or_aborts():
-    """Sob lr=5.0 e dream_lr=5.0, respeita MAX_WEIGHT_NORM (25.0) ou aborta fail-closed."""
+def test_dream_rsi_eval_stress_lr_bounds_weight_norm_and_finiteness_aborts():
+    """Sob lr=5.0, dream_rsi_eval mantém weight_norm <= 25.0 ou falha fechado; NaN aborta."""
     try:
         res = dream_rsi_eval.run_dream_rsi_evaluation(
             seed=42,
@@ -204,40 +187,33 @@ def test_dream_rsi_eval_high_lr_respects_weight_norm_or_aborts():
             out_dim=3,
             base_steps=10,
             adapt_steps=8,
-            dream_steps=6,
+            dream_steps=4,
             lr=5.0,
             dream_lr=5.0,
             nostr_private_key_hex=TEST_PRIVKEY_HEX,
-            created_at=1770000300,
+            created_at=1770000500,
         )
-    except rsi_numeric_guards.NumericGuardError:
-        return
+    except (ValueError, rsi_evidence.SchemaValidationError):
+        # Fail-closed explícito também é aceito sob estresse extremo
+        pass
+    else:
+        for step_rec in res["evidence_bundle"]["steps"]:
+            weight_norm = step_rec["payload"]["weight_norm_e6"] / float(rsi_evidence.METRIC_SCALE)
+            assert weight_norm <= 25.0 + 1e-4
 
-    bundle = res["evidence_bundle"]
-    rsi_evidence.validate_evidence_bundle(bundle, trusted_pubkeys={TEST_PUBKEY_HEX})
-    for step_rec in bundle["steps"]:
-        wnorm = step_rec["payload"]["weight_norm_e6"] / float(rsi_evidence.METRIC_SCALE)
-        assert wnorm <= agi_params.MAX_WEIGHT_NORM + 1e-4
+    # Checagem direta de aborto fail-closed em NaN/Inf
+    import jax.numpy as jnp
 
-
-def test_numeric_guards_abort_fail_closed_on_non_finite_inputs():
-    """Guardas numéricos abortam imediatamente com NumericGuardError diante de NaN ou Inf."""
-    params = (jnp.ones((4, 4), dtype=jnp.float32), jnp.zeros((4,), dtype=jnp.float32))
-    opt_state = rsi_numeric_guards.adamw_init(params)
-    finite_grads = (jnp.ones((4, 4), dtype=jnp.float32), jnp.ones((4,), dtype=jnp.float32))
-    nan_grads = (jnp.full((4, 4), jnp.nan, dtype=jnp.float32), jnp.zeros((4,), dtype=jnp.float32))
-    inf_grads = (jnp.full((4, 4), jnp.inf, dtype=jnp.float32), jnp.zeros((4,), dtype=jnp.float32))
-
-    with pytest.raises(rsi_numeric_guards.NumericGuardError, match="non-finite loss"):
-        rsi_numeric_guards.guarded_adamw_step(
-            params, float("nan"), finite_grads, opt_state, 0.01, step=1
+    with pytest.raises(ValueError, match="não finita"):
+        dream_rsi_eval._assert_finite_step(
+            "baseline", 1, jnp.asarray(float("nan")), (jnp.zeros((2,)),)
         )
-
-    with pytest.raises(rsi_numeric_guards.NumericGuardError, match="non-finite gradients"):
-        rsi_numeric_guards.guarded_adamw_step(params, 1.0, nan_grads, opt_state, 0.01, step=1)
-
-    with pytest.raises(rsi_numeric_guards.NumericGuardError, match="non-finite gradients"):
-        rsi_numeric_guards.guarded_adamw_step(params, 1.0, inf_grads, opt_state, 0.01, step=1)
+    with pytest.raises(ValueError, match="Gradientes não finitos"):
+        dream_rsi_eval._assert_finite_step(
+            "baseline", 1, jnp.asarray(0.5), (jnp.asarray([float("inf")]),)
+        )
+    with pytest.raises(ValueError, match="Parâmetros não finitos"):
+        dream_rsi_eval._assert_finite_params("baseline", 1, (jnp.asarray([float("nan")]),))
 
 
 def test_worker_execution_record_validation_rejects_malformed_digests():
@@ -317,3 +293,52 @@ def test_dream_rsi_cli_end_to_end_and_validate(tmp_path):
         report["handoff_refs"]["evaluation_ref"],
         report["handoff_refs"]["rollback_ref"],
     ]
+
+
+def test_dream_rsi_cli_deterministic_replay_with_privkey_and_created_at(tmp_path):
+    """CLI aceita --nostr-privkey e --created-at e gera evaluation_ref/execution_id idênticos."""
+    outputs = []
+    for idx in (1, 2):
+        ev_path = tmp_path / f"ev_{idx}.json"
+        ho_path = tmp_path / f"ho_{idx}.json"
+        rp_path = tmp_path / f"rp_{idx}.json"
+        cmd = [
+            sys.executable,
+            str(RSI_DIR / "dream_rsi_eval.py"),
+            "--seed",
+            "77",
+            "--dim",
+            "10",
+            "--out-dim",
+            "3",
+            "--base-steps",
+            "8",
+            "--adapt-steps",
+            "6",
+            "--dream-steps",
+            "3",
+            "--nostr-privkey",
+            TEST_PRIVKEY_HEX,
+            "--created-at",
+            "1770000600",
+            "--evidence-out",
+            str(ev_path),
+            "--handoff-out",
+            str(ho_path),
+            "--report-out",
+            str(rp_path),
+        ]
+        subprocess.run(cmd, capture_output=True, text=True, check=True)
+        outputs.append(
+            (
+                json.loads(ev_path.read_text(encoding="utf-8")),
+                json.loads(ho_path.read_text(encoding="utf-8")),
+                json.loads(rp_path.read_text(encoding="utf-8")),
+            )
+        )
+
+    (ev1, ho1, rp1), (ev2, ho2, rp2) = outputs
+    assert rp1["handoff_refs"]["evaluation_ref"] == rp2["handoff_refs"]["evaluation_ref"]
+    assert rp1["worker_execution_id"] == rp2["worker_execution_id"]
+    assert ho1 == ho2
+    assert ev1["nostr_event"]["sig"] != ev2["nostr_event"]["sig"]

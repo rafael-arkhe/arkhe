@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable
 
 
 @dataclass(frozen=True)
@@ -14,19 +14,19 @@ class ReleaseProfile:
     version: str
     description: str
     ledger_id: str
-    invariants: Tuple[str, ...] = ()
-    theorem_file: Optional[str] = None
-    substrates: Tuple[str, ...] = ()
-    http_routes: Tuple[str, ...] = ()
-    default_port: Optional[int] = None
+    invariants: tuple[str, ...] = ()
+    theorem_file: str | None = None
+    substrates: tuple[str, ...] = ()
+    http_routes: tuple[str, ...] = ()
+    default_port: int | None = None
     use_tls: bool = False
     auth_mode: str = "none"
-    prolog_file: Optional[str] = None
-    dashboard_asset: Optional[str] = None
-    runner: Optional[Callable[[List[str]], Any]] = None
-    metadata: Dict[str, Any] = field(default_factory=dict)
+    prolog_file: str | None = None
+    dashboard_asset: str | None = None
+    runner: Callable[[list[str]], Any] | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "name": self.name,
             "version": self.version,

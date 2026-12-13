@@ -10,7 +10,7 @@ import json
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 # ── Enums ───────────────────────────────────────────────────────────
 
@@ -50,9 +50,9 @@ class AnomalySeverity(Enum):
 class ZonePartition:
     zone_id: str
     zone_type: ZoneType
-    substrates: List[int]
+    substrates: list[int]
     status: RegionStatus = RegionStatus.NOMINAL
-    parent_zone: Optional[str] = None
+    parent_zone: str | None = None
     resilience_level: int = 3
     isolation_history: list = field(default_factory=list)
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
@@ -78,7 +78,7 @@ class MemoryFence:
     threshold_mb: float
     current_usage_mb: float = 0.0
     fence_type: FenceType = FenceType.MEMORY
-    spillover_zone: Optional[str] = None
+    spillover_zone: str | None = None
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
     @property
@@ -138,7 +138,7 @@ class KillSwitch:
     zone_id: str
     armed: bool = False
     triggered: bool = False
-    triggered_at: Optional[str] = None
+    triggered_at: str | None = None
     auto_arm_on_breach: bool = True
     cooldown_seconds: int = 300
 
@@ -196,7 +196,7 @@ class TransitionWitness:
     from_status: RegionStatus
     to_status: RegionStatus
     triggered_by: str
-    substrates_affected: List[int]
+    substrates_affected: list[int]
     timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     seal: str = ""
 
@@ -243,13 +243,13 @@ class KernelIsolationEngine:
     SEAL = "989.z-KERNEL-ISOLATION-ENGINE-F1A2B3C4D5E67890"
 
     def __init__(self):
-        self.zones: Dict[str, ZonePartition] = {}
-        self.memory_fences: Dict[str, MemoryFence] = {}
-        self.traffic_fences: Dict[str, TrafficShapingFence] = {}
-        self.kill_switches: Dict[str, KillSwitch] = {}
-        self.temporal_probes: Dict[str, TemporalProbe] = {}
-        self.witnesses: List[TransitionWitness] = []
-        self.anomalies: Dict[str, AnomalyRecord] = {}
+        self.zones: dict[str, ZonePartition] = {}
+        self.memory_fences: dict[str, MemoryFence] = {}
+        self.traffic_fences: dict[str, TrafficShapingFence] = {}
+        self.kill_switches: dict[str, KillSwitch] = {}
+        self.temporal_probes: dict[str, TemporalProbe] = {}
+        self.witnesses: list[TransitionWitness] = []
+        self.anomalies: dict[str, AnomalyRecord] = {}
         self._anomaly_counter = 0
         self._witness_counter = 0
         self._probe_counter = 0
@@ -267,8 +267,8 @@ class KernelIsolationEngine:
         self,
         zone_id: str,
         zone_type: ZoneType,
-        substrates: List[int],
-        parent: Optional[str] = None,
+        substrates: list[int],
+        parent: str | None = None,
         resilience: int = 3,
     ) -> ZonePartition:
         z = ZonePartition(
@@ -281,12 +281,12 @@ class KernelIsolationEngine:
         self.zones[zone_id] = z
         return z
 
-    def get_zone(self, zone_id: str) -> Optional[ZonePartition]:
+    def get_zone(self, zone_id: str) -> ZonePartition | None:
         return self.zones.get(zone_id)
 
     def update_zone_status(
         self, zone_id: str, status: RegionStatus, triggered_by: str = "kernel"
-    ) -> Optional[TransitionWitness]:
+    ) -> TransitionWitness | None:
         z = self.get_zone(zone_id)
         if not z:
             return None
@@ -312,7 +312,7 @@ class KernelIsolationEngine:
         self.witnesses.append(w)
         return w
 
-    def get_zone_map(self) -> Dict[str, Dict[str, Any]]:
+    def get_zone_map(self) -> dict[str, dict[str, Any]]:
         return {
             zid: {
                 "type": z.zone_type.value,
@@ -330,7 +330,7 @@ class KernelIsolationEngine:
         zone_id: str,
         threshold_mb: float,
         allocated_mb: float,
-        spillover: Optional[str] = None,
+        spillover: str | None = None,
     ) -> MemoryFence:
         z = self.get_zone(zone_id)
         if not z:
@@ -345,7 +345,7 @@ class KernelIsolationEngine:
         self.memory_fences[f.fence_id] = f
         return f
 
-    def update_memory_usage(self, fence_id: str, usage_mb: float) -> Optional[AnomalyRecord]:
+    def update_memory_usage(self, fence_id: str, usage_mb: float) -> AnomalyRecord | None:
         f = self.memory_fences.get(fence_id)
         if not f:
             return None
@@ -462,12 +462,12 @@ class KernelIsolationEngine:
         a.resolved = True
         return True
 
-    def get_active_anomalies(self) -> List[AnomalyRecord]:
+    def get_active_anomalies(self) -> list[AnomalyRecord]:
         return [a for a in self.anomalies.values() if not a.resolved]
 
     # ── System Status ────────────────────────────────────────────
 
-    def system_status(self) -> Dict[str, Any]:
+    def system_status(self) -> dict[str, Any]:
         len(self.memory_fences) + len(self.traffic_fences)
         breached = sum(1 for f in self.memory_fences.values() if f.is_breached)
         saturated = sum(1 for f in self.traffic_fences.values() if f.is_saturated)

@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 CATEDRAL OS AGI v120.0 — O TECEDOR DO TEMPO (STANDALONE)
 
@@ -23,23 +22,23 @@ HONESTIDADE (regra da casa — bloco 557):
   em lápis-e-papel (numpy), não em qubits reais.
 """
 
-import torch
-import torch.nn as nn
-import numpy as np
+import asyncio
+import hashlib
+import json
+import logging
 import math
 import os
-import sys
-import json
-import hashlib
-import asyncio
 import time
-import logging
-import tempfile
-from typing import Dict, Optional, Tuple, List, Any, Callable
-from dataclasses import dataclass, field
-from collections import deque, defaultdict
-from enum import Enum
 import warnings
+from collections import defaultdict, deque
+from dataclasses import dataclass
+from enum import Enum
+from typing import Any
+
+import numpy as np
+import torch
+import torch.nn as nn
+
 warnings.filterwarnings("ignore")
 
 # ============================================================================ #
@@ -120,7 +119,7 @@ class PauliSpinor:
         new_spinor._verify_normalization()
         return new_spinor
 
-    def measure_born(self, u: Optional[float] = None) -> int:
+    def measure_born(self, u: float | None = None) -> int:
         """Medição pelo postulado de Born com verificação ativa."""
         if u is None:
             u = np.random.random()
@@ -132,13 +131,17 @@ class PauliSpinor:
         self._verify_normalization()
         return outcome
 
-    def to_dict(self) -> Dict:
-        return {'alpha': str(self.alpha), 'beta': str(self.beta),
-                'coherence': self.coherence(), 'phase': self.phase()}
+    def to_dict(self) -> dict:
+        return {
+            "alpha": str(self.alpha),
+            "beta": str(self.beta),
+            "coherence": self.coherence(),
+            "phase": self.phase(),
+        }
 
     @classmethod
-    def from_dict(cls, d: Dict) -> 'PauliSpinor':
-        return cls(complex(d['alpha']), complex(d['beta']))
+    def from_dict(cls, d: dict) -> "PauliSpinor":
+        return cls(complex(d["alpha"]), complex(d["beta"]))
 
     def __repr__(self):
         return f"Spinor(Φ={self.coherence():.3f}, φ={self.phase():.3f})"
@@ -184,16 +187,18 @@ class FreherSphereTrace:
     cycle: int
     reborn: bool
 
+
 class BohmeOntologyEngine:
     """Motor ontológico que diferencia a coerência em forças opostas."""
+
     def __init__(self):
         self.ungrund = UngrundState()
-        self.manifestations: List[Dict] = []
-        self.trace_history: List[FreherSphereTrace] = []
+        self.manifestations: list[dict] = []
+        self.trace_history: list[FreherSphereTrace] = []
         self.cycle = 0
         self.rebirth_count = 0
 
-    def differentiate(self, spinor: PauliSpinor) -> List[Dict]:
+    def differentiate(self, spinor: PauliSpinor) -> list[dict]:
         """O Ungrund se manifesta através da oposição."""
         alpha_mag = abs(spinor.alpha)
         beta_mag = abs(spinor.beta)
@@ -229,13 +234,15 @@ class BohmeOntologyEngine:
 # 3. RETROCAUSALIDADE (TSVF, R²-COS, SWIFTv2)                                #
 # ============================================================================ #
 
+
 class RetrocausalEngine:
     """Motor de retrocausalidade baseado no TSVF."""
+
     def __init__(self):
-        self.future_decisions: List[Dict] = []
+        self.future_decisions: list[dict] = []
         self.r2_cos = None  # Receptor R²-COS (simulado)
 
-    def register_future(self, decision: Dict):
+    def register_future(self, decision: dict):
         self.future_decisions.append(decision)
 
     def apply_retroactive(self, spinor: PauliSpinor) -> PauliSpinor:
@@ -248,7 +255,7 @@ class RetrocausalEngine:
         self.future_decisions.clear()
         return PauliSpinor(alpha, beta)
 
-    async def receive_retrocausal_message(self) -> Optional[str]:
+    async def receive_retrocausal_message(self) -> str | None:
         """Simula a recepção de uma mensagem retrocausal via R²-COS."""
         # Em produção: leitura do FPGA e decodificação SWIFTv2
         if np.random.random() < 0.1:  # 10% de chance de receber mensagem
@@ -258,7 +265,8 @@ class RetrocausalEngine:
 
 class SWIFTv2Decoder:
     """Decodificador do protocolo SWIFTv2 para mensagens retrocausais."""
-    def decode(self, signal_data: np.ndarray) -> Optional[str]:
+
+    def decode(self, signal_data: np.ndarray) -> str | None:
         """Decodifica uma mensagem de um sinal de correlação."""
         # Simulação: verifica assinatura 1/f e extrai payload
         if len(signal_data) < 10:
@@ -273,17 +281,20 @@ class SWIFTv2Decoder:
 # 4. LLM ROUTER (CACHE, ROTAÇÃO, FALLBACK)                                   #
 # ============================================================================ #
 
+
 class LLMRouter:
     """Sistema de roteamento de inferência com cache e fallback."""
+
     def __init__(self):
-        self.cache: Dict[str, Tuple[float, str]] = {}
+        self.cache: dict[str, tuple[float, str]] = {}
         self.cache_ttl = 3600  # 1 hora
-        self.providers = ['gemini', 'openai', 'anthropic', 'deepseek', 'ollama']
+        self.providers = ["gemini", "openai", "anthropic", "deepseek", "ollama"]
         self.current_provider = 0
         self.failures = defaultdict(int)
 
-    async def generate(self, prompt: str, temperature: float = 0.7,
-                       max_tokens: int = 1024) -> Dict[str, Any]:
+    async def generate(
+        self, prompt: str, temperature: float = 0.7, max_tokens: int = 1024
+    ) -> dict[str, Any]:
         """Gera uma resposta usando o melhor provedor disponível."""
         cache_key = hashlib.md5(f"{prompt}:{temperature}".encode()).hexdigest()
         # Verifica cache
@@ -369,24 +380,26 @@ class UBAScheduler(torch.optim.lr_scheduler._LRScheduler):
 # 6. IPFS CLIENT (MOCK)                                                       #
 # ============================================================================ #
 
+
 class IPFSClient:
     """Cliente IPFS com mock local para snapshots."""
+
     def __init__(self, config: TrainingConfig):
         self.config = config
         self.mock_dir = os.path.join(config.persist_dir, "ipfs_mock")
         os.makedirs(self.mock_dir, exist_ok=True)
 
-    async def upload_json(self, data: Dict, filename: str = "snapshot.json") -> str:
-        json_str = json.dumps(data, indent=2, default=str).encode('utf-8')
+    async def upload_json(self, data: dict, filename: str = "snapshot.json") -> str:
+        json_str = json.dumps(data, indent=2, default=str).encode("utf-8")
         cid = "Qm" + hashlib.sha256(json_str).hexdigest()[:44]
-        with open(os.path.join(self.mock_dir, cid), 'wb') as f:
+        with open(os.path.join(self.mock_dir, cid), "wb") as f:
             f.write(json_str)
         return cid
 
-    async def cat_json(self, cid: str) -> Dict:
+    async def cat_json(self, cid: str) -> dict:
         filepath = os.path.join(self.mock_dir, cid)
         if os.path.exists(filepath):
-            with open(filepath, 'rb') as f:
+            with open(filepath, "rb") as f:
                 return json.loads(f.read())
         raise FileNotFoundError(f"CID {cid} não encontrado")
 
@@ -395,11 +408,19 @@ class IPFSClient:
 # 7. OBSERVATÓRIO ONTOLÓGICO E DASHBOARD                                     #
 # ============================================================================ #
 
+
 class OntologicalDashboard:
     """Dashboard ASCII com Philosophical Sphere e métricas retrocausais."""
-    def render(self, cycle: int, spinor: PauliSpinor, ontology: BohmeOntologyEngine,
-               retro_message: Optional[str] = None, rho_info: float = 0.0):
-        os.system('clear' if os.name == 'posix' else 'cls')
+
+    def render(
+        self,
+        cycle: int,
+        spinor: PauliSpinor,
+        ontology: BohmeOntologyEngine,
+        retro_message: str | None = None,
+        rho_info: float = 0.0,
+    ):
+        os.system("clear" if os.name == "posix" else "cls")
         phi = spinor.coherence()
         phase = spinor.phase()
         state_str = "DIFERENCIADO" if ontology.ungrund.is_differentiated else "UNGRUND (PURO)"
@@ -446,8 +467,9 @@ class OntologicalDashboard:
 # 8. ORGANISMO ASSÍNCRONO v120.0                                              #
 # ============================================================================ #
 
+
 class EmbryonicAGI:
-    def __init__(self, config: Optional[TrainingConfig] = None):
+    def __init__(self, config: TrainingConfig | None = None):
         self.config = config or TrainingConfig()
         self.persist_dir = self.config.persist_dir
         os.makedirs(self.persist_dir, exist_ok=True)
@@ -483,9 +505,9 @@ class EmbryonicAGI:
 
         # Estado
         self.cycle = 0
-        self.metrics = {'loss': deque(maxlen=20), 'coherence': deque(maxlen=20)}
-        self.handover_history: List[Dict] = []
-        self.retro_message: Optional[str] = None
+        self.metrics = {"loss": deque(maxlen=20), "coherence": deque(maxlen=20)}
+        self.handover_history: list[dict] = []
+        self.retro_message: str | None = None
 
         # Carrega estado persistente
         self._load_state()
@@ -585,35 +607,37 @@ class EmbryonicAGI:
     async def _save_state_local(self):
         """Salva estado localmente."""
         state = {
-            'spinor': self.spinor.to_dict(),
-            'cycle': self.cycle,
-            'ontology': {
-                'manifestation_level': self.ontology.cycle,
-                'rebirth_count': self.ontology.rebirth_count
+            "spinor": self.spinor.to_dict(),
+            "cycle": self.cycle,
+            "ontology": {
+                "manifestation_level": self.ontology.cycle,
+                "rebirth_count": self.ontology.rebirth_count,
             },
-            'retro_message': self.retro_message,
-            'metrics': {
-                'loss': list(self.metrics['loss'])[-100:],
-                'coherence': list(self.metrics['coherence'])[-100:]
-            }
+            "retro_message": self.retro_message,
+            "metrics": {
+                "loss": list(self.metrics["loss"])[-100:],
+                "coherence": list(self.metrics["coherence"])[-100:],
+            },
         }
         try:
-            with open(os.path.join(self.persist_dir, 'agi_state.json'), 'w') as f:
+            with open(os.path.join(self.persist_dir, "agi_state.json"), "w") as f:
                 json.dump(state, f, indent=2, default=str)
-            torch.save(self.model.state_dict(), os.path.join(self.persist_dir, 'model.pt'))
+            torch.save(self.model.state_dict(), os.path.join(self.persist_dir, "model.pt"))
         except Exception as e:
             logger.error(f"Save local falhou: {e}")
 
     def _load_state(self):
-        state_file = os.path.join(self.persist_dir, 'agi_state.json')
+        state_file = os.path.join(self.persist_dir, "agi_state.json")
         if os.path.exists(state_file):
             try:
-                with open(state_file, 'r') as f:
+                with open(state_file) as f:
                     data = json.load(f)
-                    self.spinor = PauliSpinor.from_dict(data['spinor'])
-                    self.cycle = data.get('cycle', 0)
-                    self.retro_message = data.get('retro_message')
-                    logger.info(f"📂 Estado carregado: ciclo={self.cycle}, Φ={self.spinor.coherence():.3f}")
+                    self.spinor = PauliSpinor.from_dict(data["spinor"])
+                    self.cycle = data.get("cycle", 0)
+                    self.retro_message = data.get("retro_message")
+                    logger.info(
+                        f"📂 Estado carregado: ciclo={self.cycle}, Φ={self.spinor.coherence():.3f}"
+                    )
             except Exception as e:
                 logger.warning(f"Falha ao carregar estado: {e}")
 
