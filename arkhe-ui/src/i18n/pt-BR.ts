@@ -457,6 +457,8 @@ export const PT_BR: MessageCatalog = {
       resultsTitle: 'Resultado da Verificação',
       reportLocaleLabel: (locale: string) => `Idioma do relatório: ${locale}`,
       verifyingLabel: 'Verificando pacote localmente…',
+      cancelButton: 'Cancelar',
+      configureTrustRootButton: 'Configurar raiz de confiança',
       retryButton: 'Tentar novamente',
       restartVerifierButton: 'Reiniciar verificador',
       dismissErrorButton: 'Dispensar',

@@ -42,7 +42,8 @@ import {
   shortenReceiptDigest,
 } from './ovb-export';
 import { resolveOvbPhaseLabel } from './ovb-phase-label';
-import type { OvbVerdictKind, OvbVerificationReport } from './verify-protocol';
+import { formatOvbVerdict } from './ovb-verdict';
+import type { OvbVerificationReport } from './verify-protocol';
 
 export type AuditTab = 'phases' | 'receipts' | 'metadata' | 'raw-json';
 type PhaseFilter = 'all' | 'failed';
@@ -402,24 +403,28 @@ export function OvbAuditConsole({
             <span className="ovb-pill ovb-pill--pending" data-testid="ovb-verifying-badge">
               {catalog.app.ovb.verifyingLabel}
             </span>
-          ) : verdict ? (
-            <span
-              className={`ovb-pill ovb-pill--${verdict.tone}`}
-              role={suppressVerdictLiveRegion ? undefined : 'status'}
-              aria-live={suppressVerdictLiveRegion ? undefined : 'polite'}
-              data-testid="ovb-overall-verdict"
-              data-verdict-kind={verdict.kind}
-              data-verdict-tone={verdict.tone}
-            >
-              {verdict.tone === 'verified' ? (
-                <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
-              ) : verdict.tone === 'error' ? (
-                <AlertCircle size={14} strokeWidth={2} aria-hidden="true" />
-              ) : (
-                <AlertTriangle size={14} strokeWidth={2} aria-hidden="true" />
-              )}
-              <span>{verdict.pillText}</span>
-            </span>
+          ) : report ? (
+            (() => {
+              const formattedVerdict = formatOvbVerdict(report, catalog);
+              return (
+                <span
+                  className={`ovb-pill ${formattedVerdict.pillClass}`}
+                  role={suppressVerdictLiveRegion ? undefined : 'status'}
+                  aria-live={suppressVerdictLiveRegion ? undefined : 'polite'}
+                  data-testid="ovb-overall-verdict"
+                  data-verdict-kind={report.verdictKind}
+                >
+                  {formattedVerdict.tone === 'verified' ? (
+                    <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
+                  ) : formattedVerdict.tone === 'warning' ? (
+                    <AlertTriangle size={14} strokeWidth={2} aria-hidden="true" />
+                  ) : (
+                    <AlertCircle size={14} strokeWidth={2} aria-hidden="true" />
+                  )}
+                  <span>{formattedVerdict.label}</span>
+                </span>
+              );
+            })()
           ) : (
             <span className="ovb-pill ovb-pill--pending">
               {catalog.app.ovb.noReportPlaceholder}

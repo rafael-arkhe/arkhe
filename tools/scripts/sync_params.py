@@ -41,8 +41,9 @@ ROOT = Path(__file__).resolve().parents[2]
 
 LEAN_KERNEL_MODULE_REL = Path("lean-llm-agi/AGIKernelParams.lean")
 LEAN_KERNEL_AGI_REL = Path("lean-llm-agi/AGIKernel.lean")
-AGI_VALIDATORS_H_REL = sync_agi_params.C_HEADER_REL
-C_AGI_VALIDATORS_HEADER_REL = AGI_VALIDATORS_H_REL
+AGI_C_HEADER_REL = sync_agi_params.C_HEADER_REL
+AGI_VALIDATORS_H_REL = AGI_C_HEADER_REL
+C_AGI_VALIDATORS_HEADER_REL = AGI_C_HEADER_REL
 BUILD_MANIFEST_REL = Path("lean-llm-agi/build-manifest.json")
 OBSERVADOR_C_REL = Path("observador_primordial.c")
 
@@ -311,8 +312,8 @@ def build_targets(root: Path, scope: str = "all") -> list[tuple[Path, Path, str,
                     sync_agi_params.MANIFEST_REL.as_posix(),
                 ),
                 (
-                    root / AGI_VALIDATORS_H_REL,
-                    AGI_VALIDATORS_H_REL,
+                    root / AGI_C_HEADER_REL,
+                    AGI_C_HEADER_REL,
                     render_agi_validators_h(agi_params),
                     sync_agi_params.MANIFEST_REL.as_posix(),
                 ),
