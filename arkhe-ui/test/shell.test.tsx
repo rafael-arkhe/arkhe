@@ -8,7 +8,7 @@ import { Chamber } from '../src/components/shell/Chamber';
 import { ModeToggle } from '../src/components/shell/ModeToggle';
 import { NAV_TABS, SideNav } from '../src/components/shell/SideNav';
 import { TopNav } from '../src/components/shell/TopNav';
-import { cleanupAll, click, render } from './render';
+import { click, render } from './render';
 
 function must<T>(value: T | null | undefined): T {
   if (value == null) {
@@ -267,6 +267,32 @@ describe('TopNav', () => {
     expect(results.violations).toEqual([]);
   });
 
+  it('renderiza link opcional de documentação com target="_blank", rel seguro, focus-ring e passa axe', async () => {
+    const withoutDocs = render(<TopNav />);
+    expect(withoutDocs.container.querySelector('[data-testid="topnav-docs-link"]')).toBeNull();
+
+    const { container } = render(
+      <TopNav
+        docsHref="https://github.com/rafael-arkhe/arkhe/blob/main/docs/INDEX.md"
+        docsLabel="Documentação"
+      />,
+    );
+    const link = q(container, '[data-testid="topnav-docs-link"]') as HTMLAnchorElement;
+    expect(link.tagName).toBe('A');
+    expect(link.getAttribute('href')).toBe(
+      'https://github.com/rafael-arkhe/arkhe/blob/main/docs/INDEX.md',
+    );
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(link.className).toContain('focus-ring');
+    expect(link.textContent).toContain('Documentação');
+
+    const results = await axe.run(container, {
+      runOnly: { type: 'rule', values: ['link-name', 'aria-valid-attr'] },
+    });
+    expect(results.violations).toEqual([]);
+  });
+
   it('encaminha Ctrl+K e Cmd+K para a pesquisa desktop ou mobile conforme o viewport', () => {
     const originalMatchMedia = window.matchMedia;
     let isDesktop = true;
@@ -393,7 +419,7 @@ describe('SideNav', () => {
       />,
     );
 
-    expect(container.querySelectorAll('button')).toHaveLength(2);
+    expect(container.querySelectorAll('nav button')).toHaveLength(2);
     expect(q(container, '[data-testid="nav-verify"]').getAttribute('aria-current')).toBe('page');
     expect(q(container, '[data-testid="nav-gguf"]').getAttribute('aria-current')).toBeNull();
     expect(container.querySelector('[data-testid="nav-ledger"]')).toBeNull();

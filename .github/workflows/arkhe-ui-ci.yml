@@ -260,6 +260,9 @@ jobs:
       - name: Format check (Biome)
         run: npm run format:check
 
+      - name: Verificar tokens e seletores CSS
+        run: npm run check:css
+
       - name: Typecheck
         env:
           ARKHE_WASM_MANIFEST_PATH: ${{ github.workspace }}/wasm-artifact/manifest.json

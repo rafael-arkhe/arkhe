@@ -56,13 +56,14 @@ impl ThermoLedger {
 
     /// Registra uma etapa verificando a 2ª lei (`energy_cut >= bits_erased`).
     pub fn add(&mut self, label: &'static str, energy_cut: u64, bits_erased: u64) {
-        if self.n < THERMO_MAX_STEPS {
-            self.steps[self.n] = ThermoStep {
-                label,
-                energy_cut,
-                bits_erased,
-            };
+        if self.n >= THERMO_MAX_STEPS {
+            return;
         }
+        self.steps[self.n] = ThermoStep {
+            label,
+            energy_cut,
+            bits_erased,
+        };
         self.total_energy = self.total_energy.saturating_add(energy_cut);
         self.total_bits = self.total_bits.saturating_add(bits_erased);
         let landauer_ok = validate_landauer(energy_cut, bits_erased);
@@ -75,9 +76,11 @@ impl ThermoLedger {
 
     /// Verifica monotonicidade livre de overflow e ausência de violação de Landauer.
     pub fn is_monotonic(&self) -> bool {
+        if self.n > THERMO_MAX_STEPS {
+            return false;
+        }
         let mut cum: u64 = 0;
-        let stored = self.n.min(THERMO_MAX_STEPS);
-        for step in self.steps.iter().take(stored) {
+        for step in self.steps.iter().take(self.n) {
             match cum.checked_add(step.energy_cut) {
                 Some(next) => cum = next,
                 None => return false,
@@ -129,6 +132,7 @@ mod tests {
         assert!(mean_div_le_self(7, 9));
         assert!(mean_div_le_self(0, 0));
         assert!(mean_div_le_self(1u64 << 62, 1u64 << 62));
+        assert!(!mean_div_le_self(u64::MAX, 1));
 
         let mut violation = ThermoLedger::new();
         violation.add("ok_step", 100, 50);
@@ -136,5 +140,17 @@ mod tests {
         assert!(violation.landauer_breach);
         assert_eq!(violation.breach_index, 1);
         assert!(!violation.is_monotonic());
+
+        let mut full = ThermoLedger::new();
+        for _ in 0..(THERMO_MAX_STEPS + 8) {
+            full.add("bounded_step", 10, 5);
+        }
+        assert_eq!(full.n, THERMO_MAX_STEPS);
+        assert_eq!(full.total_energy, (THERMO_MAX_STEPS as u64) * 10);
+        assert_eq!(full.total_bits, (THERMO_MAX_STEPS as u64) * 5);
+        assert!(full.is_monotonic());
+
+        full.n = THERMO_MAX_STEPS + 1;
+        assert!(!full.is_monotonic());
     }
 }

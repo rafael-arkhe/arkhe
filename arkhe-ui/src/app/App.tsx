@@ -4,12 +4,13 @@ import { useEffect, useMemo, useState } from 'react';
 import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
 import { TrustRootProvider, useOptionalTrustRoots, useTrustRoots } from './TrustRootProvider';
 import { TrustRootSelector } from './TrustRootSelector';
+import { TrustRootsView } from './TrustRootsView';
 import { VerifierShell, type VerifierShellTab } from './VerifierShell';
 import { LegacyAttestationPanel } from './verification/LegacyAttestationPanel';
 import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
 import { useWasmVerifier } from './verification/shared-ui';
 
-type VerifierMode = 'ovb' | 'legacy-json';
+type VerifierMode = 'ovb' | 'legacy-json' | 'trust-roots';
 
 function AppShell() {
   const { catalog } = useLocale();
@@ -20,23 +21,60 @@ function AppShell() {
 
   useEffect(() => {
     document.title =
-      mode === 'ovb' ? catalog.app.documentTitles.ovb : catalog.app.documentTitles.legacy;
+      mode === 'legacy-json' ? catalog.app.documentTitles.legacy : catalog.app.documentTitles.ovb;
   }, [mode, catalog]);
 
   const tabs = useMemo<readonly VerifierShellTab<VerifierMode>[]>(
     () => [
       { id: 'ovb', label: catalog.app.ovb.navVerifier, testId: 'nav-tab-ovb' },
       { id: 'legacy-json', label: catalog.app.ovb.navSwitchMode, testId: 'nav-tab-legacy-json' },
+      {
+        id: 'trust-roots',
+        label: catalog.app.workflows.trustRoots.navLabel,
+        testId: 'nav-tab-trust-roots',
+      },
     ],
-    [catalog.app.ovb.navSwitchMode, catalog.app.ovb.navVerifier],
+    [
+      catalog.app.ovb.navSwitchMode,
+      catalog.app.ovb.navVerifier,
+      catalog.app.workflows.trustRoots.navLabel,
+    ],
   );
+
+  const headerCopy = useMemo(() => {
+    switch (mode) {
+      case 'trust-roots':
+        return {
+          title: catalog.app.workflows.trustRoots.title,
+          subtitle: catalog.app.workflows.trustRoots.lede,
+        };
+      case 'legacy-json':
+        return {
+          title: catalog.app.workflows.verify.title,
+          subtitle: catalog.app.workflows.verify.lede,
+        };
+      default:
+        return {
+          title: catalog.app.ovb.title,
+          subtitle: catalog.app.ovb.subtitle,
+        };
+    }
+  }, [
+    mode,
+    catalog.app.ovb.subtitle,
+    catalog.app.ovb.title,
+    catalog.app.workflows.trustRoots.lede,
+    catalog.app.workflows.trustRoots.title,
+    catalog.app.workflows.verify.lede,
+    catalog.app.workflows.verify.title,
+  ]);
 
   const pageHeader = (
     <section className="ovb-header">
       <div className="ovb-header__row">
         <div className="ovb-header__titles">
-          <h1 className="ovb-header__title">{catalog.app.ovb.title}</h1>
-          <p className="ovb-header__subtitle">{catalog.app.ovb.subtitle}</p>
+          <h1 className="ovb-header__title">{headerCopy.title}</h1>
+          <p className="ovb-header__subtitle">{headerCopy.subtitle}</p>
         </div>
         <div className="ovb-header__badges" role="status" aria-live="polite">
           <span
@@ -76,9 +114,10 @@ function AppShell() {
       wasm={wasm}
       onRetryWasm={onRetryWasm}
     >
-      <TabPanel value="ovb">
+      <TabPanel value="ovb" keepMounted={mode !== 'legacy-json'}>
         <OvbVerifierPanel
           wasm={wasm}
+          onOpenTrustRoots={() => setMode('trust-roots')}
           onRestartVerifier={onRestartVerifier}
           onAnnounceResult={announce}
         />
@@ -99,6 +138,10 @@ function AppShell() {
             }
           }}
         />
+      </TabPanel>
+
+      <TabPanel value="trust-roots">
+        <TrustRootsView verifyApi={wasm.kind === 'ready' ? wasm.api : null} />
       </TabPanel>
     </VerifierShell>
   );

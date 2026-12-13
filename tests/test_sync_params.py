@@ -57,11 +57,26 @@ def test_repo_unified_sync_and_wrappers_pass() -> None:
     assert sync_agi_params.main(["--check", "--root", str(ROOT)]) == 0
 
 
+def test_render_agi_kernel_params_lean_matches_strict_kernel_semantics() -> None:
+    params = sync_agi_params.load_manifest(ROOT / sync_agi_params.MANIFEST_REL)
+    rendered_lean = sync_params.render_agi_kernel_params_lean(params)
+    rendered_header = sync_params.render_agi_validators_h(params)
+    assert "def CONTRACTION_FACTOR_NAT : Nat := 900000" in rendered_lean
+    assert "def MAX_SAFETY_DROP_NAT : Nat := 50000" in rendered_lean
+    assert "def MAX_UTILITY_DROP_NAT : Nat := 50000" in rendered_lean
+    assert "#define ARKHE_AGI_CONTRACTION_FACTOR_E6    900000ULL" in rendered_header
+    assert "#define ARKHE_AGI_MAX_SAFETY_DROP_E6       50000ULL" in rendered_header
+    assert "#define ARKHE_AGI_MAX_UTILITY_DROP_E6      50000ULL" in rendered_header
+
+
 def test_generate_and_check_roundtrip_updates_build_manifest(tmp_path: Path) -> None:
     ws = _stage_full_workspace(tmp_path)
     agi_manifest = ws / sync_agi_params.MANIFEST_REL
     data = json.loads(agi_manifest.read_text(encoding="utf-8"))
     data["safety_floor"] = 0.85
+    data["kernel_contraction_factor"] = 0.85
+    data["kernel_max_safety_drop"] = 0.04
+    data["kernel_max_utility_drop"] = 0.03
     agi_manifest.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
     assert sync_params.main(["--check", "--root", str(ws)]) == 1
@@ -69,15 +84,22 @@ def test_generate_and_check_roundtrip_updates_build_manifest(tmp_path: Path) -> 
     assert sync_params.main(["--check", "--root", str(ws)]) == 0
     assert sync_agi_params.main(["--check", "--root", str(ws)]) == 0
 
-    header_text = (ws / sync_params.C_AGI_VALIDATORS_HEADER_REL).read_text(encoding="utf-8")
+    header_text = (ws / sync_params.AGI_C_HEADER_REL).read_text(encoding="utf-8")
     assert "#define ARKHE_AGI_SAFETY_THRESHOLD_E6      850000ULL" in header_text
+    assert "#define ARKHE_AGI_CONTRACTION_FACTOR_E6    850000ULL" in header_text
+    assert "#define ARKHE_AGI_MAX_SAFETY_DROP_E6       40000ULL" in header_text
+    assert "#define ARKHE_AGI_MAX_UTILITY_DROP_E6      30000ULL" in header_text
+
+    kernel_text = (ws / sync_params.LEAN_KERNEL_MODULE_REL).read_text(encoding="utf-8")
+    assert "def CONTRACTION_FACTOR_NAT : Nat := 850000" in kernel_text
+    assert "def MAX_SAFETY_DROP_NAT : Nat := 40000" in kernel_text
+    assert "def MAX_UTILITY_DROP_NAT : Nat := 30000" in kernel_text
 
     # Executar sync_agi_params.py --generate deve produzir exatamente os mesmos artefatos
-    expected_kernel = (ws / sync_params.LEAN_KERNEL_MODULE_REL).read_text(encoding="utf-8")
     expected_manifest = (ws / sync_params.BUILD_MANIFEST_REL).read_text(encoding="utf-8")
     assert sync_agi_params.main(["--generate", "--root", str(ws)]) == 0
-    assert (ws / sync_params.LEAN_KERNEL_MODULE_REL).read_text(encoding="utf-8") == expected_kernel
-    assert (ws / sync_params.C_AGI_VALIDATORS_HEADER_REL).read_text(encoding="utf-8") == header_text
+    assert (ws / sync_params.LEAN_KERNEL_MODULE_REL).read_text(encoding="utf-8") == kernel_text
+    assert (ws / sync_params.AGI_C_HEADER_REL).read_text(encoding="utf-8") == header_text
     assert (ws / sync_params.BUILD_MANIFEST_REL).read_text(encoding="utf-8") == expected_manifest
     assert sync_params.main(["--check", "--root", str(ws)]) == 0
 
@@ -89,7 +111,7 @@ def test_generate_and_check_roundtrip_updates_build_manifest(tmp_path: Path) -> 
         sync_zeno_params.LEAN_MODULE_REL,
         sync_agi_params.LEAN_MODULE_REL,
         sync_params.LEAN_KERNEL_MODULE_REL,
-        sync_params.AGI_VALIDATORS_H_REL,
+        sync_params.AGI_C_HEADER_REL,
         sync_agi_params.PYTHON_MODULE_REL,
         sync_agi_params.RUST_MODULE_REL,
     ],
@@ -101,7 +123,7 @@ def test_manual_edit_in_any_generated_artifact_fails_check(
     target = ws / target_rel
     target.write_text(target.read_text(encoding="utf-8") + "\n/* drift */\n", encoding="utf-8")
     assert sync_params.main(["--check", "--root", str(ws)]) == 1
-    if target_rel == sync_params.C_AGI_VALIDATORS_HEADER_REL:
+    if target_rel == sync_params.AGI_C_HEADER_REL:
         assert sync_agi_params.main(["--check", "--root", str(ws)]) == 1
 
 
