@@ -459,6 +459,7 @@ export const PT_BR: MessageCatalog = {
         loadAnotherButton: 'Carregar outro .ovb',
         retryButton: 'Tentar verificação novamente',
       },
+      configureTrustRootButton: 'Configurar raiz de confiança',
       resultsTitle: 'Resultado da Verificação',
       reportLocaleLabel: (locale: string) => `Idioma do relatório: ${locale}`,
       verifyingLabel: 'Verificando pacote localmente…',

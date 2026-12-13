@@ -232,16 +232,16 @@ fn derive_verdict_kind(ok: bool, phases: &[OvbPhaseReport]) -> OvbVerdictKind {
 /// for the requested `locale` (`pt-BR` default, `pt-PT`, or `en-US`).
 fn canonical_phase_label(key: &str, locale: Locale) -> &str {
     match key {
-        "zip_parse" => t_for(locale, "ovb.phase.zip_parse"),
-        "manifest_cbor" => t_for(locale, "ovb.phase.manifest_cbor"),
-        "mldsa65_signature" => t_for(locale, "ovb.phase.mldsa65_signature"),
-        "bundle_id" => t_for(locale, "ovb.phase.bundle_id"),
-        "file_integrity" => t_for(locale, "ovb.phase.file_integrity"),
-        "wasm_digest" => t_for(locale, "ovb.phase.wasm_digest"),
-        "execution_policy" => t_for(locale, "ovb.phase.execution_policy"),
-        "afir_receipts" => t_for(locale, "ovb.phase.afir_receipts"),
-        "mmr_consistency" => t_for(locale, "ovb.phase.mmr_consistency"),
-        "final_verdict" => t_for(locale, "ovb.phase.final_verdict"),
+        "zip_parse" => "1. ZIP archive parsing",
+        "manifest_cbor" => "2. CBOR manifest",
+        "mldsa65_signature" => "3. ML-DSA-65 signature",
+        "bundle_id" => "4. Bundle ID (BLAKE3)",
+        "file_integrity" => "5. File integrity",
+        "wasm_digest" => "6. Pinned runtime digest",
+        "execution_policy" => "7. Execution policy",
+        "afir_receipts" => "8. AFiR Receipts",
+        "mmr_consistency" => "9. MMR consistency proof",
+        "final_verdict" => "10. Final verdict",
         _ => key,
     }
 }
