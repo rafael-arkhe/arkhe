@@ -6,6 +6,7 @@ on:
       - ".github/workflows/**"
       - ".github/workflow-lint-baseline.json"
       - "tools/scripts/validate_workflows.py"
+      - "**/Cargo.toml"
   push:
     branches:
       - main
@@ -13,6 +14,7 @@ on:
       - ".github/workflows/**"
       - ".github/workflow-lint-baseline.json"
       - "tools/scripts/validate_workflows.py"
+      - "**/Cargo.toml"
   workflow_dispatch:
 
 concurrency:

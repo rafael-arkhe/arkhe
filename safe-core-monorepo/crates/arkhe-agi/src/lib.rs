@@ -19,6 +19,7 @@ pub mod session;
 pub mod trajectory;
 pub mod workflow;
 
+pub use arkhe_prompt_detector::{ActionScope, FlagAction, PromptGuardPolicy};
 pub use compliance::NoUnredactedCpf;
 pub use coordinator::{AgiConfig, AgiCoordinator};
 pub use executor::{FetchUrlTool, Tool, ToolError, ToolRegistry};
@@ -32,7 +33,7 @@ pub use planner::{
     decompose, GraphPlanner, LlmTaskPlanner, Plan, PlanEdge, PlanError, PlanGraph, PlanNode,
     PlanNodeKind, PlanStep, SentencePlanner, TaskPlanner, DEFAULT_MAX_PLAN_NODES,
 };
-pub use prompt_guard::{PromptGuard, PromptGuardConfig, ScreenOutcome};
+pub use prompt_guard::{PromptGuard, ScreenOutcome};
 pub use reflection::{ReflectionAction, ReflectionConfig, ReflectionController, ReflectionReport};
 pub use session::{RecordedToolTurn, RecordedTurn, SessionHistory, TurnMetadata};
 pub use trajectory::{build_node_artifact, NodeTurnRecord, TrajectoryStore};

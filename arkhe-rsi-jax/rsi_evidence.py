@@ -1542,12 +1542,9 @@ def validate_evidence_bundle_rust(
 
     Converts any Rust verification error via ``_schema_error_from_rust`` so callers
     receive a ``SchemaValidationError`` with matching ``step_index`` and ``reason``.
+    Fails closed when ``trusted_pubkeys`` is omitted unless ``allow_untrusted_pubkeys=True``
+    is explicitly opted in for non-production lab testing.
     """
-    if _arkhe_ann_py is None:
-        raise SchemaValidationError(
-            "Native Rust verifier 'arkhe_ann_py' is not installed",
-            reason="rust_verifier_unavailable",
-        )
     pubkeys_list: list[str] | None = None
     if not allow_untrusted_pubkeys or trusted_pubkeys is not None:
         pinned_set, revoked_set = _validate_trusted_pubkeys(
@@ -1561,6 +1558,11 @@ def validate_evidence_bundle_rust(
                 reason="revoked_nostr_pubkey",
             )
         pubkeys_list = active_keys
+    if _arkhe_ann_py is None:
+        raise SchemaValidationError(
+            "Native Rust verifier 'arkhe_ann_py' is not installed",
+            reason="rust_verifier_unavailable",
+        )
     _, resolved_ceiling = resolve_policy_ceiling_for_bundle(
         bundle,
         policy_ceiling=policy_ceiling,
@@ -1601,10 +1603,10 @@ def validate_evidence_bundle(
     """Validate a signed v2 canonical RSI evidence bundle and replay its BLAKE3 accumulator chain.
 
     Enforces committed ``convergence_bounds`` against ``policy_ceiling`` (defaults to
-    ``ConvergenceBounds.default()``), requires pinned ``trusted_pubkeys`` by default
-    (fail closed unless ``allow_untrusted_pubkeys=True`` is explicitly requested for
-    non-production tests), validates every step's ``StepMetrics`` against the
-    committed bounds, and checks integer-only physical and gradient-norm bounds.
+    ``ConvergenceBounds.default()``), requires an explicit non-empty ``trusted_pubkeys``
+    allowlist by default (fail closed unless ``allow_untrusted_pubkeys=True`` is explicitly
+    passed for non-production lab testing), validates every step's ``StepMetrics`` against
+    the committed bounds, and checks integer-only physical and gradient-norm bounds.
     When ``arkhe_ann_py`` is available (or ``ARKHE_REQUIRE_RUST_VERIFIER=1`` is set),
     also verifies the bundle through the native Rust ``arkhe-ann-spec`` verifier and
     asserts byte-for-byte digest parity.
@@ -2266,10 +2268,10 @@ def sign_evidence_envelope(
     bundle: Mapping[str, Any],
     private_key_seed: bytes | str,
     *,
-    trusted_nostr_pubkeys: Collection[str] | None = None,
+    trusted_pubkeys: Collection[str] | None = None,
 ) -> dict[str, Any]:
     """Validate an RSI evidence bundle and seal it in an Ed25519 ``SignedRsiEvidenceEnvelope``."""
-    effective_pubkeys = trusted_nostr_pubkeys
+    effective_pubkeys = trusted_pubkeys
     if effective_pubkeys is None and isinstance(bundle, Mapping):
         nostr_event = bundle.get("nostr_event")
         if isinstance(nostr_event, Mapping) and _is_hex_digest(nostr_event.get("pubkey")):

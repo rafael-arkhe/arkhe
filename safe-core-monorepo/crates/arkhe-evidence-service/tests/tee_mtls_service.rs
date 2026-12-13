@@ -437,10 +437,82 @@ async fn concurrent_32_appends_with_interleaved_reads_preserve_chain_and_amortiz
 
 #[tokio::test]
 async fn mtls_client_append_fails_closed_on_tampered_mock_server_receipts() {
-    use arkhe_evidence_client::{DaemonRequest, DaemonResponse, EvidentialReceipt};
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use arkhe_evidence_client::grpc::pb;
+    use arkhe_evidence_client::grpc::pb::evidence_service_server::{
+        EvidenceService, EvidenceServiceServer,
+    };
+    use arkhe_evidence_client::EvidentialReceipt;
+    use arkhe_evidence_service::grpc_server::{
+        build_grpc_server_builder, spawn_spiffe_tls_incoming,
+    };
+    use arkhe_evidence_service::GrpcTransportConfig;
+    use std::sync::atomic::AtomicU64;
     use tokio::net::TcpListener;
-    use tokio_rustls::TlsAcceptor;
+
+    struct TamperedEvidenceService {
+        receipt: EvidentialReceipt,
+    }
+
+    #[tonic::async_trait]
+    impl EvidenceService for TamperedEvidenceService {
+        async fn append(
+            &self,
+            _request: tonic::Request<pb::AppendRequest>,
+        ) -> Result<tonic::Response<pb::AppendResponse>, tonic::Status> {
+            Ok(tonic::Response::new(pb::AppendResponse {
+                receipt: Some(pb::EvidentialReceipt::from(self.receipt.clone())),
+            }))
+        }
+
+        async fn len(
+            &self,
+            _request: tonic::Request<pb::LenRequest>,
+        ) -> Result<tonic::Response<pb::LenResponse>, tonic::Status> {
+            Err(tonic::Status::unimplemented("não usado no mock"))
+        }
+
+        async fn record_at(
+            &self,
+            _request: tonic::Request<pb::RecordAtRequest>,
+        ) -> Result<tonic::Response<pb::RecordAtResponse>, tonic::Status> {
+            Err(tonic::Status::unimplemented("não usado no mock"))
+        }
+
+        async fn all_records(
+            &self,
+            _request: tonic::Request<pb::AllRecordsRequest>,
+        ) -> Result<tonic::Response<pb::AllRecordsResponse>, tonic::Status> {
+            Err(tonic::Status::unimplemented("não usado no mock"))
+        }
+
+        async fn latest_hash(
+            &self,
+            _request: tonic::Request<pb::LatestHashRequest>,
+        ) -> Result<tonic::Response<pb::LatestHashResponse>, tonic::Status> {
+            Err(tonic::Status::unimplemented("não usado no mock"))
+        }
+
+        async fn latest_checkpoint(
+            &self,
+            _request: tonic::Request<pb::LatestCheckpointRequest>,
+        ) -> Result<tonic::Response<pb::LatestCheckpointResponse>, tonic::Status> {
+            Err(tonic::Status::unimplemented("não usado no mock"))
+        }
+
+        async fn consistency_proof(
+            &self,
+            _request: tonic::Request<pb::ConsistencyProofRequest>,
+        ) -> Result<tonic::Response<pb::ConsistencyProofResponse>, tonic::Status> {
+            Err(tonic::Status::unimplemented("não usado no mock"))
+        }
+
+        async fn public_key_hex(
+            &self,
+            _request: tonic::Request<pb::PublicKeyHexRequest>,
+        ) -> Result<tonic::Response<pb::PublicKeyHexResponse>, tonic::Status> {
+            Err(tonic::Status::unimplemented("não usado no mock"))
+        }
+    }
 
     let server_id = "spiffe://arkhe.local/ns/evidence/sa/tee-log";
     let client_id = "spiffe://arkhe.local/ns/ops/sa/arkhe-agi";
@@ -529,31 +601,32 @@ async fn mtls_client_append_fails_closed_on_tampered_mock_server_receipts() {
         ("inclusion_proof", mutated_proof),
     ];
 
-    let rustls_cfg = server_tls.build_rustls_config().expect("server tls");
-    let acceptor = TlsAcceptor::from(rustls_cfg);
-
     for (label, bad_receipt) in cases {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind mock");
         let addr = listener.local_addr().expect("mock addr");
-        let acc = acceptor.clone();
-        let resp_receipt = bad_receipt.clone();
+        let transport_cfg = GrpcTransportConfig::default();
+        let (accept_shutdown_tx, accept_shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+        let (serve_shutdown_tx, serve_shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+        let handshakes = Arc::new(AtomicU64::new(0));
+        let (incoming, accept_task) = spawn_spiffe_tls_incoming(
+            listener,
+            server_tls.clone(),
+            transport_cfg,
+            handshakes,
+            accept_shutdown_rx,
+        )
+        .expect("mock tls incoming");
+        let mut server_builder = build_grpc_server_builder(transport_cfg);
         let mock_task = tokio::spawn(async move {
-            let (tcp, _) = listener.accept().await.expect("accept");
-            let tls = acc.accept(tcp).await.expect("tls accept");
-            let (read_half, mut write_half) = tokio::io::split(tls);
-            let mut reader = BufReader::new(read_half);
-            let mut line = String::new();
-            let _ = reader.read_line(&mut line).await.expect("read req");
-            let req: DaemonRequest = serde_json::from_str(line.trim()).expect("parse req");
-            assert!(matches!(req, DaemonRequest::Append { .. }));
-            let mut out = serde_json::to_string(&DaemonResponse::Receipt(Box::new(resp_receipt)))
-                .expect("encode resp");
-            out.push('\n');
-            write_half
-                .write_all(out.as_bytes())
-                .await
-                .expect("write resp");
-            write_half.flush().await.expect("flush resp");
+            let _ = server_builder
+                .add_service(EvidenceServiceServer::new(TamperedEvidenceService {
+                    receipt: bad_receipt,
+                }))
+                .serve_with_incoming_shutdown(incoming, async {
+                    let _ = serve_shutdown_rx.await;
+                })
+                .await;
+            accept_task.abort();
         });
 
         let client = MtlsEvidentialClient::new(MtlsClientConfig {
@@ -583,6 +656,335 @@ async fn mtls_client_append_fails_closed_on_tampered_mock_server_receipts() {
             ),
             "expected verification error for mutated {label}, got {err:?}"
         );
+        let _ = accept_shutdown_tx.send(());
+        let _ = serve_shutdown_tx.send(());
         mock_task.await.expect("mock server task");
     }
+}
+
+#[tokio::test]
+async fn grpc_multiplexes_concurrent_rpcs_over_single_mtls_handshake() {
+    let server_id = "spiffe://arkhe.local/ns/evidence/sa/tee-log";
+    let client_id = "spiffe://arkhe.local/ns/ops/sa/arkhe-agi";
+    let rogue_id = "spiffe://arkhe.local/ns/untrusted/sa/rogue";
+    let pki = generate_test_pki(server_id, client_id, rogue_id);
+
+    let att_root_key = SigningKey::from_bytes(&[0x61u8; 32]);
+    let signer = Arc::new(
+        SealedEnclaveSigner::generate(TeePlatform::IntelTdx, "tdx-mrtd-mux", &att_root_key)
+            .expect("enclave signer"),
+    );
+    let w1 = Arc::new(InMemoryWitness::from_seed("mux-w1", [21u8; 32]));
+    let w2 = Arc::new(InMemoryWitness::from_seed("mux-w2", [22u8; 32]));
+    let trust = signer.pinned_trust(vec![w1.trusted_descriptor(), w2.trusted_descriptor()], 2);
+    let quorum =
+        Arc::new(WitnessQuorumAnchor::new(vec![w1, w2], 2, trust.clone()).expect("quorum"));
+
+    let tmp = TempDir::new().expect("tempdir");
+    let service = Arc::new(
+        TeeEvidentialService::open(&tmp.path().join("wal.jsonl"), signer, quorum)
+            .await
+            .expect("open service"),
+    );
+    let server_tls = MtlsServerConfig {
+        server_cert_chain_pem: pki.server_cert_pem.clone(),
+        server_private_key_pem: pki.server_key_pem.clone(),
+        client_ca_cert_pem: pki.ca_pem.clone(),
+        allowed_client_spiffe_ids: vec![SpiffeIdentity::parse(client_id).unwrap()],
+    };
+    let handle = spawn_mtls_service("127.0.0.1:0".parse().unwrap(), server_tls, service)
+        .await
+        .expect("spawn service");
+
+    let client = Arc::new(
+        MtlsEvidentialClient::new(MtlsClientConfig {
+            endpoint: handle.addr.to_string(),
+            server_name: "localhost".to_string(),
+            workload_spiffe_id: SpiffeIdentity::parse(client_id).unwrap(),
+            expected_server_spiffe_id: SpiffeIdentity::parse(server_id).unwrap(),
+            client_cert_pem: pki.client_cert_pem.clone(),
+            client_key_pem: pki.client_key_pem.clone(),
+            ca_bundle_pem: pki.ca_pem.clone(),
+            pinned_trust: trust,
+            connect_timeout: Duration::from_secs(5),
+            rpc_timeout: Duration::from_secs(15),
+        })
+        .expect("client"),
+    );
+
+    // Aquece a conexão HTTP/2 persistente com 1 chamada inicial e dispara 32 RPCs concorrentes.
+    client.append(b"warmup-mux".to_vec()).await.expect("warmup");
+    let mut tasks = Vec::new();
+    for i in 0..32usize {
+        let c = Arc::clone(&client);
+        tasks.push(tokio::spawn(async move {
+            let _ = c
+                .append(format!("mux-event-{i}").into_bytes())
+                .await
+                .expect("append");
+            let _ = c.len().await.expect("len");
+            let _ = c.latest_hash().await.expect("latest_hash");
+        }));
+    }
+    for t in tasks {
+        t.await.expect("join");
+    }
+
+    assert_eq!(
+        handle.tls_handshake_count(),
+        1,
+        "todas as 97 RPCs concorrentes devem ser multiplexadas em exatamente 1 handshake mTLS"
+    );
+
+    handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn grpc_remote_mtls_witness_multiplexes_over_single_handshake_and_rejects_spiffe_mismatch() {
+    use arkhe_evidence_service::{
+        spawn_witness_mtls_server, RemoteMtlsWitness, RemoteMtlsWitnessConfig, WitnessNodeService,
+    };
+
+    let witness_spiffe = "spiffe://arkhe.local/ns/witness/sa/node-1";
+    let service_spiffe = "spiffe://arkhe.local/ns/evidence/sa/tee-log";
+    let rogue_spiffe = "spiffe://arkhe.local/ns/untrusted/sa/rogue";
+    let pki = generate_test_pki(witness_spiffe, service_spiffe, rogue_spiffe);
+
+    let att_root_key = SigningKey::from_bytes(&[0x62u8; 32]);
+    let signer =
+        SealedEnclaveSigner::generate(TeePlatform::IntelTdx, "tdx-mrtd-witness-mux", &att_root_key)
+            .expect("signer");
+    let witness_key = SigningKey::from_bytes(&[0x44u8; 32]);
+    let witness_pk_hex = hex::encode(witness_key.verifying_key().to_bytes());
+    let enclave_trust = signer.pinned_trust(Vec::new(), 1);
+
+    let tmp = TempDir::new().expect("tempdir");
+    let node = Arc::new(
+        WitnessNodeService::open(
+            "witness-mux-1".to_string(),
+            witness_key,
+            enclave_trust.clone(),
+            tmp.path().join("witness.state"),
+        )
+        .expect("witness node"),
+    );
+
+    let server_tls = MtlsServerConfig {
+        server_cert_chain_pem: pki.server_cert_pem.clone(),
+        server_private_key_pem: pki.server_key_pem.clone(),
+        client_ca_cert_pem: pki.ca_pem.clone(),
+        allowed_client_spiffe_ids: vec![SpiffeIdentity::parse(service_spiffe).unwrap()],
+    };
+    let witness_handle =
+        spawn_witness_mtls_server("127.0.0.1:0".parse().unwrap(), server_tls, node)
+            .await
+            .expect("spawn witness");
+
+    let witness_client = RemoteMtlsWitness::new(RemoteMtlsWitnessConfig {
+        witness_id: "witness-mux-1".to_string(),
+        public_key_hex: witness_pk_hex.clone(),
+        endpoint: witness_handle.addr.to_string(),
+        server_name: "localhost".to_string(),
+        workload_spiffe_id: SpiffeIdentity::parse(service_spiffe).unwrap(),
+        expected_witness_spiffe_id: SpiffeIdentity::parse(witness_spiffe).unwrap(),
+        client_cert_pem: pki.client_cert_pem.clone(),
+        client_key_pem: pki.client_key_pem.clone(),
+        ca_bundle_pem: pki.ca_pem.clone(),
+        connect_timeout: Duration::from_secs(5),
+        rpc_timeout: Duration::from_secs(5),
+    })
+    .expect("remote witness");
+
+    // Executa 5 coassinaturas sequenciais monotônicas e verifica 1 único handshake mTLS.
+    for size in 1u64..=5 {
+        let root = [size as u8; 32];
+        let leaf = [0xA0u8 + size as u8; 32];
+        let cp = signer
+            .sign_checkpoint(size, &root, &leaf, size * 1000)
+            .expect("sign cp");
+        let cosig = witness_client
+            .cosign(&cp, &enclave_trust)
+            .await
+            .expect("cosign");
+        assert_eq!(cosig.witness_id, "witness-mux-1");
+    }
+    assert_eq!(
+        witness_handle.tls_handshake_count(),
+        1,
+        "múltiplas coassinaturas de testemunha devem reutilizar 1 único handshake mTLS HTTP/2"
+    );
+
+    // 1. Cliente esperando SPIFFE ID incorreto do servidor deve falhar com SpiffeIdentityMismatch.
+    let wrong_expected = RemoteMtlsWitness::new(RemoteMtlsWitnessConfig {
+        witness_id: "witness-mux-1".to_string(),
+        public_key_hex: witness_pk_hex.clone(),
+        endpoint: witness_handle.addr.to_string(),
+        server_name: "localhost".to_string(),
+        workload_spiffe_id: SpiffeIdentity::parse(service_spiffe).unwrap(),
+        expected_witness_spiffe_id: SpiffeIdentity::parse(
+            "spiffe://arkhe.local/ns/witness/sa/other-node",
+        )
+        .unwrap(),
+        client_cert_pem: pki.client_cert_pem.clone(),
+        client_key_pem: pki.client_key_pem.clone(),
+        ca_bundle_pem: pki.ca_pem.clone(),
+        connect_timeout: Duration::from_secs(5),
+        rpc_timeout: Duration::from_secs(5),
+    })
+    .expect("wrong expected client");
+    let cp6 = signer
+        .sign_checkpoint(6, &[6u8; 32], &[0xA6u8; 32], 6000)
+        .expect("cp6");
+    let err_wrong_server = wrong_expected
+        .cosign(&cp6, &enclave_trust)
+        .await
+        .expect_err("SPIFFE ID divergente do servidor deve ser rejeitado");
+    assert!(
+        matches!(
+            err_wrong_server,
+            EvidenceClientError::SpiffeIdentityMismatch(_)
+        ),
+        "esperado SpiffeIdentityMismatch, obtido {err_wrong_server:?}"
+    );
+
+    // 2. Cliente com SVID não autorizado pelo servidor deve ser rejeitado.
+    let rogue_client = RemoteMtlsWitness::new(RemoteMtlsWitnessConfig {
+        witness_id: "witness-mux-1".to_string(),
+        public_key_hex: witness_pk_hex,
+        endpoint: witness_handle.addr.to_string(),
+        server_name: "localhost".to_string(),
+        workload_spiffe_id: SpiffeIdentity::parse(rogue_spiffe).unwrap(),
+        expected_witness_spiffe_id: SpiffeIdentity::parse(witness_spiffe).unwrap(),
+        client_cert_pem: pki.rogue_cert_pem.clone(),
+        client_key_pem: pki.rogue_key_pem.clone(),
+        ca_bundle_pem: pki.ca_pem.clone(),
+        connect_timeout: Duration::from_secs(5),
+        rpc_timeout: Duration::from_secs(5),
+    })
+    .expect("rogue witness client");
+    let err_rogue = rogue_client
+        .cosign(&cp6, &enclave_trust)
+        .await
+        .expect_err("cliente testemunha não autorizado deve ser rejeitado");
+    assert!(
+        matches!(
+            err_rogue,
+            EvidenceClientError::Unavailable(_) | EvidenceClientError::SpiffeIdentityMismatch(_)
+        ),
+        "esperado erro de rejeição mTLS para cliente não autorizado, obtido {err_rogue:?}"
+    );
+
+    witness_handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn grpc_client_reconnects_after_peer_restart_and_max_connection_age() {
+    use arkhe_evidence_service::{spawn_mtls_service_with_config, GrpcTransportConfig};
+
+    let server_id = "spiffe://arkhe.local/ns/evidence/sa/tee-log";
+    let client_id = "spiffe://arkhe.local/ns/ops/sa/arkhe-agi";
+    let rogue_id = "spiffe://arkhe.local/ns/untrusted/sa/rogue";
+    let pki = generate_test_pki(server_id, client_id, rogue_id);
+
+    let att_root_key = SigningKey::from_bytes(&[0x63u8; 32]);
+    let signer = Arc::new(
+        SealedEnclaveSigner::generate(TeePlatform::IntelTdx, "tdx-mrtd-reconnect", &att_root_key)
+            .expect("enclave signer"),
+    );
+    let w1 = Arc::new(InMemoryWitness::from_seed("rec-w1", [31u8; 32]));
+    let w2 = Arc::new(InMemoryWitness::from_seed("rec-w2", [32u8; 32]));
+    let trust = signer.pinned_trust(vec![w1.trusted_descriptor(), w2.trusted_descriptor()], 2);
+    let quorum =
+        Arc::new(WitnessQuorumAnchor::new(vec![w1, w2], 2, trust.clone()).expect("quorum"));
+
+    let tmp = TempDir::new().expect("tempdir");
+    let wal_path = tmp.path().join("wal.jsonl");
+    let signer_dyn: Arc<dyn arkhe_evidence_service::EnclaveSigner> = signer;
+    let service1 = Arc::new(
+        TeeEvidentialService::open(&wal_path, Arc::clone(&signer_dyn), Arc::clone(&quorum))
+            .await
+            .expect("open service 1"),
+    );
+    let server_tls = MtlsServerConfig {
+        server_cert_chain_pem: pki.server_cert_pem.clone(),
+        server_private_key_pem: pki.server_key_pem.clone(),
+        client_ca_cert_pem: pki.ca_pem.clone(),
+        allowed_client_spiffe_ids: vec![SpiffeIdentity::parse(client_id).unwrap()],
+    };
+
+    // Parte A: rotação automática quando `max_connection_age` expira.
+    let short_age_cfg = GrpcTransportConfig {
+        max_connection_age: Some(Duration::from_millis(500)),
+        ..GrpcTransportConfig::default()
+    };
+    let handle1 = spawn_mtls_service_with_config(
+        "127.0.0.1:0".parse().unwrap(),
+        server_tls.clone(),
+        short_age_cfg,
+        service1,
+    )
+    .await
+    .expect("spawn service 1");
+    let bound_addr = handle1.addr;
+
+    let client = MtlsEvidentialClient::with_transport_config(
+        MtlsClientConfig {
+            endpoint: bound_addr.to_string(),
+            server_name: "localhost".to_string(),
+            workload_spiffe_id: SpiffeIdentity::parse(client_id).unwrap(),
+            expected_server_spiffe_id: SpiffeIdentity::parse(server_id).unwrap(),
+            client_cert_pem: pki.client_cert_pem.clone(),
+            client_key_pem: pki.client_key_pem.clone(),
+            ca_bundle_pem: pki.ca_pem.clone(),
+            pinned_trust: trust,
+            connect_timeout: Duration::from_secs(5),
+            rpc_timeout: Duration::from_secs(5),
+        },
+        short_age_cfg,
+    )
+    .expect("client");
+
+    let r1 = client
+        .append(b"before-max-age".to_vec())
+        .await
+        .expect("append 1");
+    assert_eq!(r1.tree_size, 1);
+    assert_eq!(handle1.tls_handshake_count(), 1);
+
+    tokio::time::sleep(Duration::from_millis(550)).await;
+
+    let r2 = client
+        .append(b"after-max-age".to_vec())
+        .await
+        .expect("append 2 após rotação de max_connection_age");
+    assert_eq!(r2.tree_size, 2);
+    assert!(
+        handle1.tls_handshake_count() >= 2,
+        "expiração de max_connection_age deve forçar novo handshake mTLS, obtido {}",
+        handle1.tls_handshake_count()
+    );
+
+    // Parte B: reconexão transparente após reinício completo do servidor no mesmo endereço.
+    handle1.shutdown().await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let service2 = Arc::new(
+        TeeEvidentialService::open(&wal_path, signer_dyn, quorum)
+            .await
+            .expect("reabrir serviço a partir do WAL"),
+    );
+    let handle2 = spawn_mtls_service(bound_addr, server_tls, service2)
+        .await
+        .expect("reiniciar servidor no mesmo endereço");
+
+    // Aguarda expiração do canal antigo (500ms) ou reconexão direta do tonic após EOF.
+    tokio::time::sleep(Duration::from_millis(550)).await;
+    let r3 = client
+        .append(b"after-peer-restart".to_vec())
+        .await
+        .expect("append 3 após reinício do peer");
+    assert_eq!(r3.tree_size, 3);
+    assert_eq!(handle2.tls_handshake_count(), 1);
+
+    handle2.shutdown().await;
 }

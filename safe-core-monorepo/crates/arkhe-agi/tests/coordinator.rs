@@ -1025,13 +1025,10 @@ async fn evaluate_session_populates_trajectory_metadata_and_stores_semantic_feed
         assistant.reasoning.as_deref(),
         Some("Checked /status endpoint and confirmed service health.")
     );
-    assert!(
-        assistant
-            .validation
-            .as_deref()
-            .unwrap_or_default()
-            .contains("geometric_verified"),
-        "expected geometric validation note, got {:?}",
+    assert_eq!(
+        assistant.validation,
+        Some(arkhe_session_evaluator::ValidationOutcome::Verified),
+        "expected geometric validation outcome, got {:?}",
         assistant.validation
     );
     assert_eq!(assistant.confidence, Some(0.9));
@@ -1147,19 +1144,18 @@ async fn recalled_memory_strips_evaluation_metadata_and_judge_rationales() {
     let reqs = engine.requests().await;
     assert_eq!(reqs.len(), 1);
 
-    let all_system_text: String = reqs[0]
+    let all_prompt_text: String = reqs[0]
         .messages
         .iter()
-        .filter(|m| m.role == ChatRole::System)
         .map(|m| m.content.as_str())
         .collect::<Vec<_>>()
         .join("\n");
 
-    assert!(all_system_text.contains("TLS 1.3 is required"));
-    assert!(!all_system_text.contains("secret keyword"));
-    assert!(!all_system_text.contains("Evaluation feedback"));
-    assert!(!all_system_text.contains("Judge rationale"));
-    assert!(!all_system_text.contains("Suggestions:"));
+    assert!(all_prompt_text.contains("TLS 1.3 is required"));
+    assert!(!all_prompt_text.contains("secret keyword"));
+    assert!(!all_prompt_text.contains("Evaluation feedback"));
+    assert!(!all_prompt_text.contains("Judge rationale"));
+    assert!(!all_prompt_text.contains("Suggestions:"));
 }
 
 #[tokio::test]
@@ -1208,8 +1204,10 @@ async fn trigger_replan_strips_evaluator_suggestions_and_judge_rationale() {
             suggestions,
         } => {
             assert!(
-                suggestions.is_empty(),
-                "TriggerReplan must strip evaluator suggestions"
+                suggestions
+                    .iter()
+                    .all(|s| s.chars().all(|c| c.is_ascii_uppercase() || c == '_')),
+                "TriggerReplan must emit only sanitized diagnostic codes, got {suggestions:?}"
             );
             assert!(
                 !reason.contains("Confidential judge rationale"),

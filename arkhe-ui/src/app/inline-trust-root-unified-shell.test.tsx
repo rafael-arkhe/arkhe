@@ -30,11 +30,11 @@ import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
 
 function buildOvbReport(opts: {
   ok: boolean;
-  verdictKind?: 'verified' | 'untrusted_signer' | 'failed';
+  verdictKind?: 'verified' | 'untrusted_signer' | 'integrity_violation';
 }): OvbVerificationReport {
   return {
     ok: opts.ok,
-    verdictKind: opts.verdictKind ?? (opts.ok ? 'verified' : 'failed'),
+    verdictKind: opts.verdictKind ?? (opts.ok ? 'verified' : 'integrity_violation'),
     passedPhases: opts.ok ? 10 : 9,
     totalPhases: 10,
     passedChecks: opts.ok ? 44 : 43,
