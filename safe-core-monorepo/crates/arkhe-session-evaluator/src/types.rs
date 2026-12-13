@@ -21,6 +21,121 @@ pub struct SessionTrajectory {
     pub metadata: HashMap<String, serde_json::Value>,
 }
 
+/// Resultado determinístico tipado de validação de um turno.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ValidationOutcome {
+    /// Validação concluída com sucesso comprovado.
+    Verified,
+    /// Validação falhou explicitamente.
+    Failed,
+    /// Turno sem verificação positiva confirmada (padrão seguro para rótulos desconhecidos).
+    Unverified,
+    /// Validação ignorada/pulada.
+    Skipped,
+    /// Validação pendente.
+    Pending,
+    /// Validação expirou por tempo limite.
+    TimedOut,
+}
+
+impl ValidationOutcome {
+    /// Converte uma representação textual legada ou serializada em [`ValidationOutcome`],
+    /// aplicando uma lista explícita de formatos positivos e mapeando rótulos
+    /// desconhecidos para [`ValidationOutcome::Unverified`].
+    pub fn from_legacy_str(raw: &str) -> Self {
+        let normalized = raw.trim().to_ascii_lowercase();
+        if normalized.is_empty() {
+            return Self::Unverified;
+        }
+
+        let tokens: Vec<&str> = normalized
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|t| !t.is_empty())
+            .collect();
+
+        const FAILURE_TOKENS: &[&str] = &[
+            "failed", "fail", "error", "rejected", "reject", "invalid", "denied", "false",
+        ];
+        if tokens.iter().any(|tok| FAILURE_TOKENS.contains(tok)) {
+            return Self::Failed;
+        }
+
+        if normalized == "timed_out"
+            || normalized == "timedout"
+            || normalized == "timeout"
+            || tokens
+                .iter()
+                .any(|tok| matches!(*tok, "timeout" | "timedout"))
+        {
+            return Self::TimedOut;
+        }
+
+        if normalized == "skipped" || normalized == "skip" || tokens.contains(&"skipped") {
+            return Self::Skipped;
+        }
+
+        if normalized == "pending" || tokens.contains(&"pending") {
+            return Self::Pending;
+        }
+
+        if normalized == "unverified" || normalized == "none" || normalized == "unknown" {
+            return Self::Unverified;
+        }
+
+        let is_exact_positive = matches!(
+            normalized.as_str(),
+            "verified"
+                | "geometric_verified"
+                | "ok"
+                | "passed"
+                | "pass"
+                | "valid"
+                | "approved"
+                | "true"
+        );
+        let is_geometric_ok = normalized.starts_with("geometric_verified:")
+            || normalized.starts_with("geometricverifier: ok");
+        let is_tool_ok = (normalized.starts_with("tool:")
+            && (normalized.ends_with(":ok")
+                || normalized.ends_with(":passed")
+                || normalized.ends_with(":verified")))
+            || matches!(
+                normalized.as_str(),
+                "tool_execution: ok" | "tool_execution: passed" | "tool_execution: verified"
+            );
+
+        if is_exact_positive || is_geometric_ok || is_tool_ok {
+            Self::Verified
+        } else {
+            Self::Unverified
+        }
+    }
+}
+
+impl std::fmt::Display for ValidationOutcome {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Verified => write!(f, "verified"),
+            Self::Failed => write!(f, "failed"),
+            Self::Unverified => write!(f, "unverified"),
+            Self::Skipped => write!(f, "skipped"),
+            Self::Pending => write!(f, "pending"),
+            Self::TimedOut => write!(f, "timed_out"),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for ValidationOutcome {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let raw = String::deserialize(deserializer)?;
+        Ok(Self::from_legacy_str(&raw))
+    }
+}
+
 /// Struct `Turn`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Turn {
@@ -35,7 +150,7 @@ pub struct Turn {
     /// Field `reasoning`.
     pub reasoning: Option<String>,
     /// Field `validation`.
-    pub validation: Option<String>,
+    pub validation: Option<ValidationOutcome>,
     /// Field `artifacts`.
     pub artifacts: Vec<String>,
     /// Field `confidence`.

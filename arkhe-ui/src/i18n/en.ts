@@ -416,6 +416,8 @@ export const EN: MessageCatalog = {
       navTamperLab: 'Tamper Lab',
       navLegacyJson: 'Legacy JSON',
       navSwitchMode: 'Switch Mode',
+      cancelButton: 'Cancel',
+      configureTrustRootButton: 'Configure trust root',
       title: 'Arkhe Offline Verification',
       subtitle: 'Local cryptographic verification on your device with zero server calls.',
       wasmReady: 'Local verifier: ready',
@@ -440,7 +442,6 @@ export const EN: MessageCatalog = {
       receiptsUnit: 'receipts',
       reverifyButton: 'Re-verify bundle',
       loadAnotherButton: 'Load another .ovb',
-      cancelButton: 'Cancel',
       dismissErrorAriaLabel: 'Dismiss alert',
       recoveryModal: {
         closeAriaLabel: 'Close recovery modal',
@@ -527,7 +528,6 @@ export const EN: MessageCatalog = {
             'One or more cryptographic checks failed. The bundle contents, signatures, or MMR consistency proof do not match the sealed manifest.',
         },
       },
-      configureTrustRootButton: 'Configure trust root',
       phases: {
         zip_parse: '1. ZIP archive parsing',
         manifest_cbor: '2. CBOR manifest',
@@ -588,9 +588,13 @@ export const EN: MessageCatalog = {
       diagnostics: {
         OVB_INVALID_ZIP: () => 'Invalid or corrupted ZIP archive',
         OVB_ARCHIVE_SIZE_OUT_OF_BOUNDS: (p) =>
-          `Archive size (${p.bytes ?? '?'} bytes) is out of allowed bounds (max ${p.max_bytes ?? '?'} bytes)`,
+          p.bytes || p.max_bytes
+            ? `Archive size (${p.bytes ?? '?'} bytes) is out of allowed bounds (max ${p.max_bytes ?? '?'} bytes)`
+            : 'Archive size is out of allowed bounds',
         OVB_ENTRY_COUNT_OUT_OF_BOUNDS: (p) =>
-          `ZIP entry count (${p.count ?? '?'}) is out of allowed bounds (1..=${p.max_entries ?? '?'})`,
+          p.count || p.max_entries
+            ? `ZIP entry count (${p.count ?? '?'}) is out of allowed bounds (1..=${p.max_entries ?? '?'})`
+            : 'ZIP entry count is out of allowed bounds',
         OVB_ZIP_ENTRY_READ_FAILED: (p) =>
           `Failed to read ZIP entry #${p.index ?? '?'}${p.reason ? `: ${p.reason}` : ''}`,
         OVB_UNSAFE_ARCHIVE_PATH: (p) => `Unsafe archive path: ${p.path ?? '?'}`,
