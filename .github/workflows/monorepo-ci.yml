@@ -212,14 +212,16 @@ jobs:
               fi
 
               case "$file" in
+                Makefile|\
                 coherence.h|\
+                safety_kernel_contract.h|\
                 zeno_params.h|\
                 zeno_params.json|\
                 tools/scripts/sync_zeno_params.py|\
-                zeno_veto.c|\
                 zeno_veto.h|\
-                observador_primordial.c|\
+                zeno_veto.c|\
                 observador_primordial.h|\
+                observador_primordial.c|\
                 metatron_unitary_kernel.c|\
                 arkhe-monorepo/bloco_517/metatron_observer_bridge.c|\
                 .github/workflows/c-safety-kernels.yml)

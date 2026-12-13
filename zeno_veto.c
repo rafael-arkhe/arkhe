@@ -12,9 +12,8 @@
 #include <stdio.h>
 #include <math.h>
 #include <assert.h>
-#include "coherence.h"
-#include "zeno_params.h"
 #include "zeno_veto.h"
+#include "zeno_params.h"
 
 /* ==========================================================================
  * CONFIGURAÇÃO DO ZENO
@@ -234,6 +233,36 @@ bool Zeno_Measure(ZenoState *zeno, CoherenceState *coh, uint32_t dt_us) {
 }
 
 /**
+ * @brief Ponto de entrada canônico do contrato compartilhado de veto (SafetyVetoCallback)
+ * @param ctx Ponteiro para ZenoState
+ * @param coh Estado de coerência a avaliar e, se necessário, reconstruir
+ * @return SAFETY_VETO_OK_NO_ACTION, SAFETY_VETO_RECOVERED ou SAFETY_VETO_FAILED
+ */
+SafetyVetoStatus Zeno_EvaluateVeto(void *ctx, CoherenceState *coh) {
+    ZenoState *zeno = (ZenoState *)ctx;
+    if (zeno == NULL || coh == NULL) {
+        return SAFETY_VETO_FAILED;
+    }
+    if (zeno->watchdog_tripped) {
+        return SAFETY_VETO_FAILED;
+    }
+    if (!isfinite(zeno->target_ratio) || zeno->target_ratio <= 0.0 || zeno->target_ratio > 1.0 ||
+        !isfinite(zeno->tolerance) || zeno->tolerance < 0.0 || zeno->tolerance >= zeno->target_ratio) {
+        return SAFETY_VETO_FAILED;
+    }
+
+    bool vetoed = Zeno_Measure(zeno, coh, 0U);
+    if (!vetoed) {
+        return SAFETY_VETO_OK_NO_ACTION;
+    }
+    if (!isfinite(coh->ratio) || coh->ratio > 1.0 ||
+        Zeno_ShouldVeto(coh->ratio, zeno->target_ratio, zeno->tolerance)) {
+        return SAFETY_VETO_FAILED;
+    }
+    return SAFETY_VETO_RECOVERED;
+}
+
+/**
  * @brief Calcula a taxa de estabilização
  * @param zeno Estado local do Zeno
  * @return Fração de medições que evitaram colapso [0.0, 1.0]
@@ -394,6 +423,7 @@ bool Zeno_IsInZenoRegime(const ZenoState *zeno, const CoherenceState *coh) {
            (zeno->stabilization_rate > 0.90) &&
            isfinite(zeno->target_ratio) &&
            (zeno->target_ratio > 0.0) &&
+           (zeno->target_ratio <= 1.0) &&
            isfinite(coh->ratio) &&
            (coh->ratio > zeno->target_ratio) &&
            (coh->ratio <= 1.0);
@@ -773,12 +803,12 @@ void test_short_watchdog_trip(void) {
     printf("✅ test_short_watchdog_trip PASSED\n");
 }
 
-void test_zeno_regime_guards(void) {
+void test_zeno_regime_fail_closed(void) {
     ZenoState zeno;
     CoherenceState coh;
     Zeno_Init(&zeno, 0.80, 0.01, &coh);
     zeno.measurement_count = 150;
-    zeno.stabilization_rate = 0.95;
+    zeno.stabilization_rate = 0.98;
     coh.ratio = 0.85;
 
     /* Regime válido com target_ratio customizado */
@@ -789,29 +819,31 @@ void test_zeno_regime_guards(void) {
     assert(Zeno_IsInZenoRegime(&zeno, &coh) == false);
     zeno.watchdog_tripped = false;
 
-    /* coh->ratio acima de ZENO_TARGET_RATIO mas <= zeno->target_ratio deve falhar */
-    coh.ratio = 0.75;
+    /* Deve respeitar zeno->target_ratio customizado (não ZENO_TARGET_RATIO) */
+    coh.ratio = 0.70;
     assert(Zeno_IsInZenoRegime(&zeno, &coh) == false);
     coh.ratio = 0.80;
     assert(Zeno_IsInZenoRegime(&zeno, &coh) == false);
 
-    /* coh->ratio > 1.0 deve ser rejeitado */
+    /* coh->ratio > 1.0 deve falhar fechado */
     coh.ratio = 1.05;
     assert(Zeno_IsInZenoRegime(&zeno, &coh) == false);
     coh.ratio = 1.0;
     assert(Zeno_IsInZenoRegime(&zeno, &coh) == true);
 
-    /* target_ratio não-finito ou não-positivo deve falhar fechado */
+    /* target_ratio não-finito, <= 0.0 ou > 1.0 deve falhar fechado */
     zeno.target_ratio = 0.0;
     assert(Zeno_IsInZenoRegime(&zeno, &coh) == false);
     zeno.target_ratio = -0.5;
+    assert(Zeno_IsInZenoRegime(&zeno, &coh) == false);
+    zeno.target_ratio = 1.1;
     assert(Zeno_IsInZenoRegime(&zeno, &coh) == false);
     zeno.target_ratio = NAN;
     assert(Zeno_IsInZenoRegime(&zeno, &coh) == false);
     zeno.target_ratio = INFINITY;
     assert(Zeno_IsInZenoRegime(&zeno, &coh) == false);
 
-    printf("✅ test_zeno_regime_guards PASSED\n");
+    printf("✅ test_zeno_regime_fail_closed PASSED\n");
 }
 
 void test_zeno_export_non_finite_fail_closed(void) {
@@ -823,39 +855,69 @@ void test_zeno_export_non_finite_fail_closed(void) {
     assert(Zeno_ExportToProtocol(&zeno, &coh, buf, sizeof(buf)) > 0);
 
     /* Cada um dos seis campos flutuantes não-finitos deve limpar buffer[0] e retornar 0 */
-    ZenoState z_bad = zeno;
-    CoherenceState c_bad = coh;
-
+    ZenoState bad_z = zeno;
+    bad_z.ratio = NAN;
     buf[0] = 'A';
-    z_bad.ratio = NAN;
-    assert(Zeno_ExportToProtocol(&z_bad, &coh, buf, sizeof(buf)) == 0 && buf[0] == '\0');
+    assert(Zeno_ExportToProtocol(&bad_z, &coh, buf, sizeof(buf)) == 0 && buf[0] == '\0');
 
-    z_bad = zeno;
+    bad_z = zeno;
+    bad_z.stabilization_rate = INFINITY;
     buf[0] = 'B';
-    z_bad.stabilization_rate = INFINITY;
-    assert(Zeno_ExportToProtocol(&z_bad, &coh, buf, sizeof(buf)) == 0 && buf[0] == '\0');
+    assert(Zeno_ExportToProtocol(&bad_z, &coh, buf, sizeof(buf)) == 0 && buf[0] == '\0');
 
-    c_bad = coh;
+    CoherenceState bad_c = coh;
+    bad_c.phi_c = NAN;
     buf[0] = 'C';
-    c_bad.phi_c = NAN;
-    assert(Zeno_ExportToProtocol(&zeno, &c_bad, buf, sizeof(buf)) == 0 && buf[0] == '\0');
+    assert(Zeno_ExportToProtocol(&zeno, &bad_c, buf, sizeof(buf)) == 0 && buf[0] == '\0');
 
-    c_bad = coh;
+    bad_c = coh;
+    bad_c.phi_delta = INFINITY;
     buf[0] = 'D';
-    c_bad.phi_delta = INFINITY;
-    assert(Zeno_ExportToProtocol(&zeno, &c_bad, buf, sizeof(buf)) == 0 && buf[0] == '\0');
+    assert(Zeno_ExportToProtocol(&zeno, &bad_c, buf, sizeof(buf)) == 0 && buf[0] == '\0');
 
-    c_bad = coh;
+    bad_c = coh;
+    bad_c.ratio = -INFINITY;
     buf[0] = 'E';
-    c_bad.ratio = -INFINITY;
-    assert(Zeno_ExportToProtocol(&zeno, &c_bad, buf, sizeof(buf)) == 0 && buf[0] == '\0');
+    assert(Zeno_ExportToProtocol(&zeno, &bad_c, buf, sizeof(buf)) == 0 && buf[0] == '\0');
 
-    c_bad = coh;
+    bad_c = coh;
+    bad_c.entropy = NAN;
     buf[0] = 'F';
-    c_bad.entropy = NAN;
-    assert(Zeno_ExportToProtocol(&zeno, &c_bad, buf, sizeof(buf)) == 0 && buf[0] == '\0');
+    assert(Zeno_ExportToProtocol(&zeno, &bad_c, buf, sizeof(buf)) == 0 && buf[0] == '\0');
 
     printf("✅ test_zeno_export_non_finite_fail_closed PASSED\n");
+}
+
+void test_zeno_evaluate_veto_contract(void) {
+    ZenoState zeno;
+    CoherenceState coh;
+    Zeno_Init(&zeno, ZENO_TARGET_RATIO, ZENO_TOLERANCE, &coh);
+
+    /* Ponteiros NULL falham fechados */
+    assert(Zeno_EvaluateVeto(NULL, &coh) == SAFETY_VETO_FAILED);
+    assert(Zeno_EvaluateVeto(&zeno, NULL) == SAFETY_VETO_FAILED);
+
+    /* Estado coerente -> OK_NO_ACTION */
+    CoherenceState ok_coh = { .phi_c = 0.80, .phi_delta = 1.00, .ratio = 0.80, .entropy = 0.20 };
+    assert(Zeno_EvaluateVeto(&zeno, &ok_coh) == SAFETY_VETO_OK_NO_ACTION);
+    assert(fabs(ok_coh.ratio - 0.80) < 1e-12);
+
+    /* Estado decoerente -> RECOVERED com reconstrução válida */
+    CoherenceState decoh = { .phi_c = 0.20, .phi_delta = 1.00, .ratio = 0.20, .entropy = 0.80 };
+    assert(Zeno_EvaluateVeto(&zeno, &decoh) == SAFETY_VETO_RECOVERED);
+    assert(decoh.ratio == ZENO_RESTORE_RATIO);
+    assert(decoh.entropy == ZENO_RESTORE_ENTROPY);
+
+    /* Watchdog disparado -> FAILED */
+    zeno.watchdog_tripped = true;
+    assert(Zeno_EvaluateVeto(&zeno, &ok_coh) == SAFETY_VETO_FAILED);
+    zeno.watchdog_tripped = false;
+
+    /* ZenoState não inicializado (zero) -> FAILED */
+    ZenoState zero_zeno = {0};
+    assert(Zeno_EvaluateVeto(&zero_zeno, &decoh) == SAFETY_VETO_FAILED);
+
+    printf("✅ test_zeno_evaluate_veto_contract PASSED\n");
 }
 
 void test_zeno_veto_bridge(void) {
@@ -909,8 +971,9 @@ int main(void) {
     test_bounded_phi_c_decay_and_veto();
     test_custom_target_ratio_recovery();
     test_short_watchdog_trip();
-    test_zeno_regime_guards();
+    test_zeno_regime_fail_closed();
     test_zeno_export_non_finite_fail_closed();
+    test_zeno_evaluate_veto_contract();
     test_zeno_veto_bridge();
     printf("=== ALL TESTS PASSED ===\n");
     return 0;

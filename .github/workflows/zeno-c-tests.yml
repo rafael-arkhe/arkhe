@@ -5,13 +5,17 @@ on:
   push:
     branches: [main]
     paths:
+      - "Makefile"
       - "zeno_params.json"
       - "zeno_params.h"
-      - "zeno_veto.c"
       - "zeno_veto.h"
-      - "observador_primordial.c"
+      - "zeno_veto.c"
       - "observador_primordial.h"
+      - "observador_primordial.c"
+      - "safety_kernel_contract.h"
       - "coherence.h"
+      - "metatron_unitary_kernel.c"
+      - "arkhe-monorepo/bloco_517/metatron_observer_bridge.c"
       - "lean-llm-agi/ZenoParams.lean"
       - "lean-llm-agi/Percolation.lean"
       - "tools/scripts/sync_zeno_params.py"
@@ -19,13 +23,17 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - "Makefile"
       - "zeno_params.json"
       - "zeno_params.h"
-      - "zeno_veto.c"
       - "zeno_veto.h"
-      - "observador_primordial.c"
+      - "zeno_veto.c"
       - "observador_primordial.h"
+      - "observador_primordial.c"
+      - "safety_kernel_contract.h"
       - "coherence.h"
+      - "metatron_unitary_kernel.c"
+      - "arkhe-monorepo/bloco_517/metatron_observer_bridge.c"
       - "lean-llm-agi/ZenoParams.lean"
       - "lean-llm-agi/Percolation.lean"
       - "tools/scripts/sync_zeno_params.py"
@@ -55,10 +63,9 @@ jobs:
           set -euo pipefail
           python3 tools/scripts/sync_zeno_params.py --check
 
-      - name: Build and run zeno_veto.c and observador_primordial.c unit tests (C99 strict)
+      - name: Build libarkhe_safety.a and run C safety kernel tests (C99 strict)
         run: |
           set -euo pipefail
-          gcc -std=c99 -Wall -Wextra -Werror -DZENO_UNIT_TEST zeno_veto.c -lm -o /tmp/zeno_veto_test
-          /tmp/zeno_veto_test
-          gcc -std=c99 -Wall -Wextra -Werror -DOBSERVADOR_UNIT_TEST observador_primordial.c -lm -o /tmp/observador_primordial_test
-          /tmp/observador_primordial_test
+          make clean-safety
+          make CFLAGS="-std=c99 -D__STDC_NO_ATOMICS__ -Wall -Wextra -Werror -O2" test-safety
+          make clean-safety

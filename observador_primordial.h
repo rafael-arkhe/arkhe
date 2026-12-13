@@ -12,32 +12,56 @@
 #include <stdbool.h>
 #include "coherence.h"
 #include "zeno_params.h"
+#include "safety_kernel_contract.h"
 
 #if !defined(__STDC_NO_ATOMICS__) && defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L)
 #include <stdatomic.h>
 typedef _Atomic bool ObsProcessingFlag;
+typedef _Atomic uint32_t ObsSeqCounter;
 #define OBS_PROCESSING_TRY_ACQUIRE(flag_ptr) \
     (!atomic_exchange_explicit((flag_ptr), true, memory_order_acquire))
 #define OBS_PROCESSING_RELEASE(flag_ptr) \
     atomic_store_explicit((flag_ptr), false, memory_order_release)
 #define OBS_PROCESSING_IS_SET(flag_ptr) \
     atomic_load_explicit((flag_ptr), memory_order_acquire)
+#define OBS_SEQ_INIT(seq_ptr) \
+    atomic_store_explicit((seq_ptr), 0U, memory_order_relaxed)
+#define OBS_SEQ_LOAD_ACQUIRE(seq_ptr) \
+    atomic_load_explicit((seq_ptr), memory_order_acquire)
+#define OBS_SEQ_WRITE_BEGIN(seq_ptr) \
+    atomic_fetch_add_explicit((seq_ptr), 1U, memory_order_acq_rel)
+#define OBS_SEQ_WRITE_END(seq_ptr) \
+    atomic_fetch_add_explicit((seq_ptr), 1U, memory_order_release)
+#define OBS_SEQ_READ_FENCE() \
+    atomic_thread_fence(memory_order_acquire)
 #else
 /* Fallback lock-free para toolchains embarcados sem <stdatomic.h> (ex.: AURIX) */
 typedef volatile bool ObsProcessingFlag;
+typedef volatile uint32_t ObsSeqCounter;
 #define OBS_PROCESSING_TRY_ACQUIRE(flag_ptr) \
     (!__atomic_test_and_set((flag_ptr), __ATOMIC_ACQUIRE))
 #define OBS_PROCESSING_RELEASE(flag_ptr) \
     __atomic_clear((flag_ptr), __ATOMIC_RELEASE)
 #define OBS_PROCESSING_IS_SET(flag_ptr) \
     __atomic_load_n((flag_ptr), __ATOMIC_ACQUIRE)
+#define OBS_SEQ_INIT(seq_ptr) \
+    __atomic_store_n((seq_ptr), 0U, __ATOMIC_RELAXED)
+#define OBS_SEQ_LOAD_ACQUIRE(seq_ptr) \
+    __atomic_load_n((seq_ptr), __ATOMIC_ACQUIRE)
+#define OBS_SEQ_WRITE_BEGIN(seq_ptr) \
+    __atomic_fetch_add((seq_ptr), 1U, __ATOMIC_ACQ_REL)
+#define OBS_SEQ_WRITE_END(seq_ptr) \
+    __atomic_fetch_add((seq_ptr), 1U, __ATOMIC_RELEASE)
+#define OBS_SEQ_READ_FENCE() \
+    __atomic_thread_fence(__ATOMIC_ACQUIRE)
 #endif
 
 /* ==========================================================================
  * CONFIGURAÇÃO DO OBSERVADOR
  * ========================================================================== */
 
-#define OBSERVADOR_MAX_HISTORY     1024                   /* Histórico circular */
+#define OBSERVADOR_MAX_HISTORY         1024U  /* Histórico circular */
+#define OBSERVADOR_SEQLOCK_MAX_RETRIES 4U     /* Limite determinístico de tentativas do leitor */
 
 /* ==========================================================================
  * CONTRATO V2 DE STATUS DE VETO
@@ -66,6 +90,7 @@ typedef struct {
     bool is_awake;
     bool was_awake;
     ObsProcessingFlag is_processing;     /* O2: Flag atômica anti-reentrância */
+    ObsSeqCounter seq;                   /* Seqlock: par=estável, ímpar=escrita em curso */
 
     struct {
         double time;
@@ -78,7 +103,7 @@ typedef struct {
 } PrimordialState;
 
 /* ==========================================================================
- * FUNÇÕES DO KERNEL (API Estável)
+ * FUNÇÕES DO KERNEL (API Estável com Seqlock e Contrato Compartilhado)
  * ========================================================================== */
 
 /**
@@ -92,8 +117,41 @@ void ObservadorPrimordial_Init(PrimordialState *obs);
  */
 bool ObservadorPrimordial_Observe(PrimordialState *obs, const CoherenceState *state, double time_ms);
 
+/**
+ * @brief Verifica se o observador está desperto via snapshot seqlock (fail-closed em contenção).
+ */
+bool ObservadorPrimordial_IsAwake(const PrimordialState *obs);
+
+/**
+ * @brief Obtém estatísticas do observador via snapshot seqlock consistente.
+ */
+void ObservadorPrimordial_GetStats(const PrimordialState *obs, uint32_t *obs_count, uint32_t *awake_count,
+                                    uint32_t *asleep_count, double *total_awake_time,
+                                    double *last_coherence, bool *is_awake);
+
+/**
+ * @brief Calcula a fração de tempo desperto em [0.0, 1.0] via snapshot seqlock.
+ */
+double ObservadorPrimordial_GetAwakeFraction(const PrimordialState *obs, double total_time_ms);
+
+/**
+ * @brief Verifica coerência sustentada (>=100 observações despertas) via snapshot seqlock.
+ */
+bool ObservadorPrimordial_IsSustainedAwake(const PrimordialState *obs);
+
+/**
+ * @brief Executa um ciclo completo usando o contrato compartilhado SafetyVetoCallback.
+ */
+CoherenceState ObservadorPrimordial_Cycle(PrimordialState *obs, CoherenceState state, double time_ms,
+                                          SafetyVetoCallback veto_cb, void *veto_ctx);
+
+/**
+ * @brief Exporta o estado para JSON via snapshot seqlock consistente (fail-closed).
+ */
+uint32_t ObservadorPrimordial_ExportToProtocol(const PrimordialState *obs, char *buffer, uint32_t size);
+
 /* ==========================================================================
- * API V2 SINCRONIZADA (Recomendada para uso concorrente e integração Zeno)
+ * API V2 SINCRONIZADA (Try-Lock explícito e CycleWithContext)
  * ========================================================================== */
 
 /**
@@ -145,48 +203,5 @@ CoherenceState ObservadorPrimordial_CycleWithContext(
     ObsVetoStatus (*veto_cb)(void *ctx, CoherenceState *state),
     void *veto_ctx
 );
-
-/* ==========================================================================
- * API LEGADA (DEPRECIADA — SOMENTE SINGLE-THREAD / INCOMPATÍVEL COM Zeno_Measure)
- * ========================================================================== */
-
-/**
- * @deprecated Uso exclusivo em thread única; inseguro sob concorrência (data race C11).
- *             Prefira ObservadorPrimordial_TryIsAwake().
- */
-bool ObservadorPrimordial_IsAwake(const PrimordialState *obs);
-
-/**
- * @deprecated Uso exclusivo em thread única; inseguro sob concorrência (data race C11).
- *             Prefira ObservadorPrimordial_TryGetStats().
- */
-void ObservadorPrimordial_GetStats(const PrimordialState *obs, uint32_t *obs_count, uint32_t *awake_count,
-                                    uint32_t *asleep_count, double *total_awake_time,
-                                    double *last_coherence, bool *is_awake);
-
-/**
- * @deprecated Uso exclusivo em thread única; inseguro sob concorrência (data race C11).
- *             Prefira ObservadorPrimordial_TryGetAwakeFraction().
- */
-double ObservadorPrimordial_GetAwakeFraction(const PrimordialState *obs, double total_time_ms);
-
-/**
- * @deprecated Uso exclusivo em thread única; inseguro sob concorrência (data race C11).
- *             Prefira ObservadorPrimordial_TryIsSustainedAwake().
- */
-bool ObservadorPrimordial_IsSustainedAwake(const PrimordialState *obs);
-
-/**
- * @deprecated Incompatível com Zeno_Measure (assinatura e polaridade booleana divergentes).
- *             Prefira ObservadorPrimordial_CycleWithContext() com Zeno_VetoBridge().
- */
-CoherenceState ObservadorPrimordial_Cycle(PrimordialState *obs, CoherenceState state, double time_ms,
-                                          bool (*zeno_veto_func)(CoherenceState*));
-
-/**
- * @deprecated Uso exclusivo em thread única; inseguro sob concorrência (data race C11).
- *             Prefira ObservadorPrimordial_TryExportToProtocol().
- */
-uint32_t ObservadorPrimordial_ExportToProtocol(const PrimordialState *obs, char *buffer, uint32_t size);
 
 #endif /* OBSERVADOR_PRIMORDIAL_H */

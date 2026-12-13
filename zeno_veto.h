@@ -12,6 +12,7 @@
 #include <stdbool.h>
 #include "coherence.h"
 #include "zeno_params.h"
+#include "safety_kernel_contract.h"
 #include "observador_primordial.h"
 
 /* ==========================================================================
@@ -62,6 +63,11 @@ void Zeno_Init(ZenoState *zeno, double target_ratio, double tolerance, Coherence
  * @return true se o veto foi ativado e reconstruiu coh; false caso contrário.
  */
 bool Zeno_Measure(ZenoState *zeno, CoherenceState *coh, uint32_t dt_us);
+
+/**
+ * @brief Ponto de entrada canônico do contrato compartilhado de veto (SafetyVetoCallback).
+ */
+SafetyVetoStatus Zeno_EvaluateVeto(void *ctx, CoherenceState *coh);
 
 /**
  * @brief Calcula a taxa de estabilização em [0.0, 1.0].
