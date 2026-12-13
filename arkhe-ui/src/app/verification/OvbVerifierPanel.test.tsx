@@ -12,9 +12,7 @@ import {
   type OvbReceiptSummary,
   type OvbVerificationReport,
   parseOvbReport,
-  VerifyWorkerError,
 } from '../verify-protocol';
-import { createWorkerVerifyApi } from '../verify-worker-supervisor';
 import { OvbVerifierPanel } from './OvbVerifierPanel';
 
 const FULL_BUNDLE_ID = '9f3c84d10e2a7b55c901f44e81a29f3c84d10e2a7b55c901f44e81a2deadbeef';
@@ -206,6 +204,7 @@ function makeVerifyApi(
     verifyOvbBundle,
     tamperOvbReceiptByte,
     dispose: () => undefined,
+    ...overrides,
   };
 }
 

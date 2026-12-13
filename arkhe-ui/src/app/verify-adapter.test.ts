@@ -388,7 +388,7 @@ describe('createEphemeralVerifyApi — isolamento por verificação e encerramen
     const messageErrorListeners = new Set<(event: MessageEvent) => void>();
 
     const worker: WorkerLike = {
-      postMessage(...args) {
+      postMessage(...args: [message: VerifyWorkerRequest, transfer?: Transferable[]]) {
         const [message, transfer] = args;
         posted.push(message);
         postCalls.push({ args, message, transfer });
