@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 ARKHE MANIFOLD 2026 — ECOSSISTEMA DE INTEGRAÇÃO QUÂNTICO-HPC
 =============================================================
@@ -15,15 +14,15 @@ Versão: 7.0 — "A Catedral de Vidro e Silício"
 Data: 2026-08-17
 """
 
-import numpy as np
-import json
 import hashlib
+import json
 import time
 from dataclasses import dataclass, field
-from typing import Dict, Optional, List, Tuple, Any
 from datetime import datetime
 from enum import Enum
+from typing import Any
 
+import numpy as np
 
 # ============================================================================
 # CONSTANTES VERIFICADAS — ECOSSISTEMA 2026
@@ -115,11 +114,13 @@ class SQCInterfaceSpecs:
     name: str = "SQC Interface (Software-based Quantum-Classical Interface)"
     project: str = "JHPC-quantum"
     platform: str = "NVIDIA CUDA-Q"
-    connected_systems: List[str] = field(default_factory=lambda: [
-        "Fugaku (flagship supercomputer)",
-        "IBM Quantum System Two 'ibm_kobe'",
-        "Quantinuum 'Reimei' (trapped-ion quantum computer)"
-    ])
+    connected_systems: list[str] = field(
+        default_factory=lambda: [
+            "Fugaku (flagship supercomputer)",
+            "IBM Quantum System Two 'ibm_kobe'",
+            "Quantinuum 'Reimei' (trapped-ion quantum computer)",
+        ]
+    )
     access: str = "JHPC-quantum test user program"
     status: str = "OPERATIONAL"
     location: str = "RIKEN R-CCS, Kobe, Japan"
@@ -132,9 +133,10 @@ class FugakuNEXTSpecs:
     Especificações do FugakuNEXT — alvo 2030.
     Fonte: RIKEN / Fujitsu / NVIDIA
     """
+
     target_year: int = 2030
-    partners: List[str] = field(default_factory=lambda: ["RIKEN", "Fujitsu", "NVIDIA"])
-    focus: List[str] = field(default_factory=lambda: ["Simulation", "AI", "Quantum Computing"])
+    partners: list[str] = field(default_factory=lambda: ["RIKEN", "Fujitsu", "NVIDIA"])
+    focus: list[str] = field(default_factory=lambda: ["Simulation", "AI", "Quantum Computing"])
     architecture: str = "AI-HPC Platform with GPU accelerators"
     cpu_technology: str = "FUJITSU-MONAKA successor"
     gpu_lead: str = "NVIDIA"
@@ -167,7 +169,7 @@ class ArkheManifold2026:
         self.gateway_status = SystemStatus.LISTENING
         self.arkhe_phase = "INITIALIZED"
         self.activation_timestamp = datetime.now().isoformat()
-        self.memory_bank: Dict[str, Any] = {}
+        self.memory_bank: dict[str, Any] = {}
 
         # Endpoints (baseados na documentação JHPC-quantum)
         self.api_sqc = "https://jhpc-quantum.kobe.riken.jp/api/v1"
@@ -188,7 +190,7 @@ class ArkheManifold2026:
     # MÉTODOS DE STATUS E DIAGNÓSTICO
     # ------------------------------------------------------------------------
 
-    def get_status(self) -> Dict[str, Any]:
+    def get_status(self) -> dict[str, Any]:
         """Retorna o status completo do ecossistema."""
         return {
             "timestamp": self.activation_timestamp,
@@ -201,37 +203,37 @@ class ArkheManifold2026:
                     "fp64_pflops": self.roquo.fp64_pflops,
                     "nodes": self.roquo.nodes,
                     "gpus": self.roquo.gpus,
-                    "location": self.roquo.location
+                    "location": self.roquo.location,
                 },
                 "glass5d": {
                     "status": "PRODUCTION",
                     "capacity_tb": self.glass5d.capacity_tb,
                     "lifetime_years": self.glass5d.lifetime_years,
-                    "location": self.glass5d.location
+                    "location": self.glass5d.location,
                 },
                 "skyrmion": {
                     "status": "VALIDATED",
                     "publications": [
                         self.skyrmion.publication_2025,
-                        self.skyrmion.publication_2026
+                        self.skyrmion.publication_2026,
                     ],
-                    "noise_resilience": self.skyrmion.noise_resilience
+                    "noise_resilience": self.skyrmion.noise_resilience,
                 },
                 "sqc_interface": {
                     "status": "OPERATIONAL",
                     "connected_systems": self.sqc.connected_systems,
-                    "platform": self.sqc.platform
+                    "platform": self.sqc.platform,
                 },
                 "fugakunext": {
                     "status": "IN_DEVELOPMENT",
                     "target_year": self.fugakunext.target_year,
-                    "partners": self.fugakunext.partners
-                }
+                    "partners": self.fugakunext.partners,
+                },
             },
-            "memory_bank_size": len(self.memory_bank)
+            "memory_bank_size": len(self.memory_bank),
         }
 
-    def diagnose(self) -> Dict[str, Any]:
+    def diagnose(self) -> dict[str, Any]:
         """
         Executa diagnóstico completo do ecossistema.
         Verifica a integridade de cada componente.
@@ -280,7 +282,9 @@ class ArkheManifold2026:
     # MÉTODOS DE INTEGRAÇÃO
     # ------------------------------------------------------------------------
 
-    def bridge_roquo_glass5d(self, data: np.ndarray, metadata: Optional[Dict] = None) -> Dict[str, Any]:
+    def bridge_roquo_glass5d(
+        self, data: np.ndarray, metadata: dict | None = None
+    ) -> dict[str, Any]:
         """
         Estabelece a ponte entre ROQUO (Kobe) e Glass5D (Wuhan).
         Processa dados no ROQUO e os codifica para armazenamento eterno no Glass5D.
@@ -357,7 +361,9 @@ class ArkheManifold2026:
 
         return result
 
-    def validate_skyrmion(self, signal: np.ndarray, turbulence_strength: float = 0.1) -> Dict[str, Any]:
+    def validate_skyrmion(
+        self, signal: np.ndarray, turbulence_strength: float = 0.1
+    ) -> dict[str, Any]:
         """
         Valida a resiliência topológica do sinal usando o protocolo dos Skyrmions Quânticos.
         Baseado em Nature Communications 2025 e 2026.
@@ -407,10 +413,10 @@ class ArkheManifold2026:
             "turbulence_strength": turbulence_strength,
             "protocol_2025": "Topological rejection of noise by quantum skyrmions",
             "protocol_2026": "Topological robustness in atmospheric turbulence",
-            "experimental_basis": "Fótons emaranhados + turbulência simulada"
+            "experimental_basis": "Fótons emaranhados + turbulência simulada",
         }
 
-    def integrate_sqc(self, quantum_task: Dict[str, Any]) -> Dict[str, Any]:
+    def integrate_sqc(self, quantum_task: dict[str, Any]) -> dict[str, Any]:
         """
         Integra com a SQC Interface para execução híbrida quântico-HPC.
 
@@ -454,7 +460,7 @@ class ArkheManifold2026:
 
         return result
 
-    def project_fugakunext(self) -> Dict[str, Any]:
+    def project_fugakunext(self) -> dict[str, Any]:
         """
         Projeta a arquitetura do FugakuNEXT com base na experiência do ROQUO.
         """
@@ -490,7 +496,7 @@ class ArkheManifold2026:
     # MÉTODOS DE BOOT E EXECUÇÃO
     # ------------------------------------------------------------------------
 
-    def boot_2026(self, full_validation: bool = True) -> Dict[str, Any]:
+    def boot_2026(self, full_validation: bool = True) -> dict[str, Any]:
         """
         Executa o boot completo do ecossistema 2026.
         Verifica todos os componentes e estabelece o estado operacional.
@@ -610,15 +616,18 @@ class ArkheManifold2026:
         - Fase
         """
         t = np.linspace(0, 1, len(data))
-        return np.stack([
-            data * np.cos(2 * np.pi * 963 * t),  # Dimensão 1: Frequência Arkhe
-            data * np.sin(2 * np.pi * 963 * t),  # Dimensão 2: Fase
-            data * np.cos(2 * np.pi * 440 * t),  # Dimensão 3: Harmônica fonônica
-            data * np.sin(2 * np.pi * 440 * t),  # Dimensão 4: Polarização
-            data * np.exp(1j * 2 * np.pi * 0.001 * t)  # Dimensão 5: Fase quântica
-        ], axis=-1)
+        return np.stack(
+            [
+                data * np.cos(2 * np.pi * 963 * t),  # Dimensão 1: Frequência Arkhe
+                data * np.sin(2 * np.pi * 963 * t),  # Dimensão 2: Fase
+                data * np.cos(2 * np.pi * 440 * t),  # Dimensão 3: Harmônica fonônica
+                data * np.sin(2 * np.pi * 440 * t),  # Dimensão 4: Polarização
+                data * np.exp(1j * 2 * np.pi * 0.001 * t),  # Dimensão 5: Fase quântica
+            ],
+            axis=-1,
+        )
 
-    def _simulate_glass5d_archive(self, encoded: np.ndarray, metadata: Dict) -> Dict:
+    def _simulate_glass5d_archive(self, encoded: np.ndarray, metadata: dict) -> dict:
         """Simula arquivamento no Glass5D."""
         # Estimar espaço usado (em TB)
         estimated_size_tb = encoded.nbytes / (1024**4)  # bytes para TB
@@ -646,7 +655,7 @@ class ArkheManifold2026:
     # MÉTODO DE EXPORTAÇÃO DE MANIFESTO
     # ------------------------------------------------------------------------
 
-    def export_manifest(self) -> Dict[str, Any]:
+    def export_manifest(self) -> dict[str, Any]:
         """Exporta o manifesto completo do ecossistema."""
         return {
             "title": "ARKHE MANIFOLD 2026 — A CATEDRAL DE VIDRO E SILÍCIO",

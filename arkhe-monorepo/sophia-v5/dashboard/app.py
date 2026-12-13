@@ -15,7 +15,7 @@ import threading
 import time
 import webbrowser
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any
 
 import yaml
 from flask import Flask, Response, abort, g, jsonify, render_template, request, send_from_directory
@@ -39,7 +39,7 @@ ALLOWED_SHARED_ASSETS = frozenset(
 BASE_DIR = Path(__file__).resolve().parent.parent
 SHARED_REFLOW_CSS_PATH = BASE_DIR.parent / "web" / "shared" / "dashboard-reflow.css"
 CONFIG_PATH = Path(__file__).resolve().parent.parent.parent / "config" / "sophia.yaml"
-CONFIG: Dict[str, Any] = {}
+CONFIG: dict[str, Any] = {}
 if CONFIG_PATH.exists():
     CONFIG = yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8")) or {}
 
@@ -57,7 +57,7 @@ integrity = IntegrityMonitor(
     critical_files=[BASE_DIR / "pyproject.toml"],
 )
 
-_orch_thread: Optional[threading.Thread] = None
+_orch_thread: threading.Thread | None = None
 _running = False
 
 DEFAULT_BIND_HOST = "127.0.0.1"

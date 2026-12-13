@@ -9,7 +9,7 @@ import sys
 import threading
 from http.server import HTTPServer
 from pathlib import Path
-from typing import Any, Dict, Tuple
+from typing import Any
 
 import pytest
 import requests
@@ -29,7 +29,7 @@ from src.arkhe_bridge import ArkheBridge, ArkhePriority
 from src.config import Settings
 
 
-def _start_server(handler_cls) -> Tuple[HTTPServer, int, threading.Thread]:
+def _start_server(handler_cls) -> tuple[HTTPServer, int, threading.Thread]:
     server = HTTPServer(("127.0.0.1", 0), handler_cls)
     port = server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -41,9 +41,9 @@ def _raw_http_request(
     port: int,
     method: str,
     path: str,
-    headers: Dict[str, str],
+    headers: dict[str, str],
     body: bytes = b"",
-) -> Tuple[int, str]:
+) -> tuple[int, str]:
     """Envia requisição HTTP crua via socket sem aguardar envio de corpo excessivo."""
     lines = [f"{method} {path} HTTP/1.1", f"Host: 127.0.0.1:{port}"]
     for key, value in headers.items():
@@ -57,7 +57,7 @@ def _raw_http_request(
         while True:
             try:
                 data = sock.recv(4096)
-            except socket.timeout:
+            except TimeoutError:
                 break
             if not data:
                 break
@@ -387,7 +387,7 @@ class TestEventProcessorHardening:
             async def fail_if_called():
                 raise AssertionError("receive() must not be called for rejected Content-Length")
 
-            async def send(message: Dict[str, Any]):
+            async def send(message: dict[str, Any]):
                 sent.append(message)
 
             scope = {
@@ -453,7 +453,7 @@ class TestEventProcessorHardening:
             async def receive():
                 return chunks.pop(0)
 
-            async def send(message: Dict[str, Any]):
+            async def send(message: dict[str, Any]):
                 sent.append(message)
 
             scope = {

@@ -6,7 +6,6 @@ import hashlib
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
 
 _BACKBONE = ("wired_fiber", 3.0, 12.0)
 _EDGE = ("wired_fiber", 6.0, 8.0)
@@ -14,17 +13,52 @@ _ACCESS_6G = ("wireless_6g", 11.0, 4.0)
 _ACCESS_LEO = ("wireless_leo", 25.0, 1.0)
 _FALLBACK_VHF = ("wireless_vhf", 40.0, 0.1)
 
-_NODES: List[Dict] = [
-    {"id": 0, "role": "backbone", "iface": _BACKBONE[0], "latency_ms": _BACKBONE[1], "bandwidth_gbps": _BACKBONE[2], "state": "active"},
-    {"id": 1, "role": "edge", "iface": _EDGE[0], "latency_ms": _EDGE[1], "bandwidth_gbps": _EDGE[2], "state": "active"},
-    {"id": 2, "role": "access", "iface": _ACCESS_6G[0], "latency_ms": _ACCESS_6G[1], "bandwidth_gbps": _ACCESS_6G[2], "state": "active"},
-    {"id": 3, "role": "access", "iface": _ACCESS_LEO[0], "latency_ms": _ACCESS_LEO[1], "bandwidth_gbps": _ACCESS_LEO[2], "state": "active"},
-    {"id": 4, "role": "fallback", "iface": _FALLBACK_VHF[0], "latency_ms": _FALLBACK_VHF[1], "bandwidth_gbps": _FALLBACK_VHF[2], "state": "standby"},
+_NODES: list[dict] = [
+    {
+        "id": 0,
+        "role": "backbone",
+        "iface": _BACKBONE[0],
+        "latency_ms": _BACKBONE[1],
+        "bandwidth_gbps": _BACKBONE[2],
+        "state": "active",
+    },
+    {
+        "id": 1,
+        "role": "edge",
+        "iface": _EDGE[0],
+        "latency_ms": _EDGE[1],
+        "bandwidth_gbps": _EDGE[2],
+        "state": "active",
+    },
+    {
+        "id": 2,
+        "role": "access",
+        "iface": _ACCESS_6G[0],
+        "latency_ms": _ACCESS_6G[1],
+        "bandwidth_gbps": _ACCESS_6G[2],
+        "state": "active",
+    },
+    {
+        "id": 3,
+        "role": "access",
+        "iface": _ACCESS_LEO[0],
+        "latency_ms": _ACCESS_LEO[1],
+        "bandwidth_gbps": _ACCESS_LEO[2],
+        "state": "active",
+    },
+    {
+        "id": 4,
+        "role": "fallback",
+        "iface": _FALLBACK_VHF[0],
+        "latency_ms": _FALLBACK_VHF[1],
+        "bandwidth_gbps": _FALLBACK_VHF[2],
+        "state": "standby",
+    },
 ]
 
-_QUANTUM_PAIRS: List[tuple] = [(0, 1, 0.99), (1, 2, 0.95), (2, 3, 0.92), (3, 4, 0.89)]
+_QUANTUM_PAIRS: list[tuple] = [(0, 1, 0.99), (1, 2, 0.95), (2, 3, 0.92), (3, 4, 0.89)]
 
-_QUALITY_MAP: Dict[str, tuple] = {
+_QUALITY_MAP: dict[str, tuple] = {
     "6DoF": ("volumetric_h265", 4.0),
     "4K": ("hevc_4k", 0.6),
     "1080p": ("avc_1080p", 0.2),
@@ -36,14 +70,14 @@ _QUALITY_MAP: Dict[str, tuple] = {
 class NetworkConfig:
     veto_threshold: float = 0.85
     tick_interval: float = 2.0
-    node_defs: List[Dict] = field(default_factory=lambda: [dict(n) for n in _NODES])
-    quantum_pairs: List[tuple] = field(default_factory=lambda: list(_QUANTUM_PAIRS))
+    node_defs: list[dict] = field(default_factory=lambda: [dict(n) for n in _NODES])
+    quantum_pairs: list[tuple] = field(default_factory=lambda: list(_QUANTUM_PAIRS))
 
 
 @dataclass
 class Stream:
     stream_id: str
-    active_nodes: List[int]
+    active_nodes: list[int]
     latency_ms: float
     bandwidth_gbps: float
     codec: str
@@ -61,14 +95,14 @@ class NetworkMetrics:
 class NetworkOrchestrator:
     """Orchestrates the 6G/LEO/INC + Quantum Mesh connectivity substrate (v98 profile)."""
 
-    def __init__(self, config: Optional[NetworkConfig] = None):
+    def __init__(self, config: NetworkConfig | None = None):
         self.config = config or NetworkConfig()
-        self._nodes: List[Dict] = [dict(n) for n in self.config.node_defs]
-        self._pairs: List[tuple] = [(a, b, f) for a, b, f in self.config.quantum_pairs]
+        self._nodes: list[dict] = [dict(n) for n in self.config.node_defs]
+        self._pairs: list[tuple] = [(a, b, f) for a, b, f in self.config.quantum_pairs]
         self.metrics = NetworkMetrics()
         self._started = False
         self._lock = threading.Lock()
-        self._tick: Optional[threading.Thread] = None
+        self._tick: threading.Thread | None = None
         self._stop = threading.Event()
         self._boot = time.time()
 
@@ -116,7 +150,7 @@ class NetworkOrchestrator:
         self.metrics.bandwidth_gbps = bw
         self.metrics.uptime_s = time.time() - self._boot
 
-    def _quantum_health(self) -> Dict:
+    def _quantum_health(self) -> dict:
         alpha = self._alpha()
         fidelities = [f for _, _, f in self._pairs]
         optimal = sum(fidelities) / len(fidelities)
@@ -129,11 +163,11 @@ class NetworkOrchestrator:
             "alpha_network": round(alpha, 4),
         }
 
-    def get_quantum_health(self) -> Dict:
+    def get_quantum_health(self) -> dict:
         with self._lock:
             return self._quantum_health()
 
-    def get_health(self) -> Dict:
+    def get_health(self) -> dict:
         with self._lock:
             alpha = self._alpha()
             q = self._quantum_health()
@@ -164,7 +198,7 @@ class NetworkOrchestrator:
                     bandwidth_gbps=0.0,
                     codec=codec,
                 )
-            chosen: List[Dict] = []
+            chosen: list[dict] = []
             acc_bw = 0.0
             for node in active:
                 chosen.append(node)
@@ -172,7 +206,7 @@ class NetworkOrchestrator:
                 if acc_bw >= bandwidth:
                     break
             latency = max(n["latency_ms"] for n in chosen) + 0.5
-            digest = hashlib.sha256(f"{content}|{quality}".encode("utf-8")).hexdigest()
+            digest = hashlib.sha256(f"{content}|{quality}".encode()).hexdigest()
             stream_id = f"strm-{digest[:8]}"
             return Stream(
                 stream_id=stream_id,
@@ -197,21 +231,21 @@ class SimulatedNetworkConfig:
 class SimulatedNetworkOrchestrator:
     """Orquestrador de rede com fila de mensagens thread-safe (v145 profile)."""
 
-    def __init__(self, config: Optional[SimulatedNetworkConfig] = None):
+    def __init__(self, config: SimulatedNetworkConfig | None = None):
         self.config = config or SimulatedNetworkConfig()
         self._running = False
         self._lock = threading.Lock()
-        self._queue: List[Dict] = []
-        self._sent: List[Dict] = []
+        self._queue: list[dict] = []
+        self._sent: list[dict] = []
 
-    def start(self) -> Dict:
+    def start(self) -> dict:
         with self._lock:
             self._running = True
             state = self._snapshot()
             self._sent.append({"kind": "ifup", **state, "ts": time.time()})
             return state
 
-    def shutdown(self) -> Dict:
+    def shutdown(self) -> dict:
         with self._lock:
             self._running = False
             state = self._snapshot()
@@ -221,7 +255,7 @@ class SimulatedNetworkOrchestrator:
     def is_running(self) -> bool:
         return self._running
 
-    def send(self, destination: str, payload: Dict) -> Dict:
+    def send(self, destination: str, payload: dict) -> dict:
         msg = {
             "destination": destination,
             "payload": payload,
@@ -234,14 +268,14 @@ class SimulatedNetworkOrchestrator:
                 return {"status": "queued", "message": msg}
             return {"status": "rejected_or_offline", "message": msg}
 
-    def drain(self) -> List[Dict]:
+    def drain(self) -> list[dict]:
         with self._lock:
             msgs = self._queue
             self._queue = []
             self._sent.extend(msgs)
             return msgs
 
-    def _snapshot(self) -> Dict:
+    def _snapshot(self) -> dict:
         return {
             "interface": self.config.interface,
             "ip": self.config.ip,
@@ -252,5 +286,5 @@ class SimulatedNetworkOrchestrator:
             "sent": len(self._sent),
         }
 
-    def status(self) -> Dict:
+    def status(self) -> dict:
         return self._snapshot()
