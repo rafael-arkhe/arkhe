@@ -5,9 +5,11 @@ import importlib
 import json
 import os
 import socket
+import ssl
+import subprocess
 import sys
 import threading
-from http.server import HTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -108,6 +110,14 @@ class TestDefaultsAndConfig:
         monkeypatch.delenv("ARKHE_API_KEY", raising=False)
         assert Settings().ARKHE_API_KEY == ""
         assert Settings.from_env().ARKHE_API_KEY == ""
+
+    def test_config_ca_bundle_defaults_empty_and_loads_from_env(self, monkeypatch):
+        monkeypatch.delenv("ARKHE_CA_BUNDLE", raising=False)
+        assert Settings().ARKHE_CA_BUNDLE == ""
+        assert Settings.from_env().ARKHE_CA_BUNDLE == ""
+
+        monkeypatch.setenv("ARKHE_CA_BUNDLE", "/etc/ssl/certs/arkhe-ca.pem")
+        assert Settings.from_env().ARKHE_CA_BUNDLE == "/etc/ssl/certs/arkhe-ca.pem"
 
     def test_simulators_default_host_to_loopback(self, monkeypatch):
         monkeypatch.delenv("HOST", raising=False)
@@ -476,3 +486,199 @@ class TestEventProcessorHardening:
             return sent[0]["status"]
 
         assert asyncio.run(call_streamed()) == 413
+
+
+class TestArkheBridgeTlsAndHealthAuth:
+    @pytest.fixture
+    def self_signed_cert(self, tmp_path: Path) -> tuple[Path, Path]:
+        cert_path = tmp_path / "cert.pem"
+        key_path = tmp_path / "key.pem"
+        subprocess.run(
+            [
+                "openssl",
+                "req",
+                "-x509",
+                "-newkey",
+                "rsa:2048",
+                "-keyout",
+                str(key_path),
+                "-out",
+                str(cert_path),
+                "-days",
+                "1",
+                "-nodes",
+                "-subj",
+                "/CN=127.0.0.1",
+                "-addext",
+                "subjectAltName=IP:127.0.0.1,DNS:localhost",
+                "-addext",
+                "basicConstraints=critical,CA:TRUE",
+                "-addext",
+                "keyUsage=critical,digitalSignature,keyCertSign",
+            ],
+            check=True,
+            capture_output=True,
+        )
+        return cert_path, key_path
+
+    @staticmethod
+    def _make_recording_handler(recorded: list[dict[str, Any]]):
+        class RecordingHandler(BaseHTTPRequestHandler):
+            def _send(self, code: int, payload: dict[str, Any]) -> None:
+                body = json.dumps(payload).encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self) -> None:
+                recorded.append(
+                    {
+                        "method": "GET",
+                        "path": self.path,
+                        "authorization": self.headers.get("Authorization"),
+                        "session_id": self.headers.get("X-Session-Id"),
+                    }
+                )
+                if self.path == "/health":
+                    self._send(200, {"status": "ok"})
+                    return
+                self._send(404, {"error": "not found"})
+
+            def do_POST(self) -> None:
+                length = int(self.headers.get("Content-Length", "0"))
+                if length > 0:
+                    self.rfile.read(length)
+                recorded.append(
+                    {
+                        "method": "POST",
+                        "path": self.path,
+                        "authorization": self.headers.get("Authorization"),
+                        "session_id": self.headers.get("X-Session-Id"),
+                    }
+                )
+                if self.path == "/jobs":
+                    if not verify_bearer_token(self.headers.get("Authorization")):
+                        self._send(401, {"error": "unauthorized"})
+                        return
+                    self._send(202, {"job_id": "roquo-tls-001", "status": "queued"})
+                    return
+                self._send(404, {"error": "not found"})
+
+            def log_message(self, fmt: str, *args: Any) -> None:
+                return None
+
+        return RecordingHandler
+
+    @staticmethod
+    def _start_https_server(
+        handler_cls, cert_path: Path, key_path: Path
+    ) -> tuple[HTTPServer, int, threading.Thread]:
+        server = HTTPServer(("127.0.0.1", 0), handler_cls)
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(certfile=str(cert_path), keyfile=str(key_path))
+        server.socket = ctx.wrap_socket(server.socket, server_side=True)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        return server, port, thread
+
+    def test_rejects_self_signed_https_and_marks_disconnected(self, self_signed_cert, monkeypatch):
+        cert_path, key_path = self_signed_cert
+        recorded: list[dict[str, Any]] = []
+        server, port, _ = self._start_https_server(
+            self._make_recording_handler(recorded), cert_path, key_path
+        )
+
+        import src.arkhe_bridge as bridge_mod
+        from src.config import settings
+
+        try:
+            monkeypatch.setenv("ARKHE_API_KEY", "tls-secret-token")
+            monkeypatch.delenv("ARKHE_CA_BUNDLE", raising=False)
+            monkeypatch.setattr(settings, "ARKHE_CA_BUNDLE", "")
+            monkeypatch.setattr(settings, "ROQUO_API_URL", f"https://127.0.0.1:{port}")
+            monkeypatch.setattr(settings, "GLASS5D_API_URL", f"https://127.0.0.1:{port}")
+            monkeypatch.setattr(settings, "SQC_API_URL", f"https://127.0.0.1:{port}")
+            monkeypatch.setattr(settings, "SIMULATION_MODE", True)
+            bridge_mod._LAST_CONNECT_CHECK.clear()
+
+            bridge = ArkheBridge()
+            assert bridge._http.verify is True
+            assert bridge.status["roquo_connected"] is False
+            assert bridge.status["glass5d_connected"] is False
+            assert bridge.status["sqc_connected"] is False
+            assert bridge.status["last_error"] is not None
+            assert recorded == []
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_custom_ca_bundle_allows_https_and_omits_auth_on_health(
+        self, self_signed_cert, monkeypatch
+    ):
+        cert_path, key_path = self_signed_cert
+        recorded: list[dict[str, Any]] = []
+        server, port, _ = self._start_https_server(
+            self._make_recording_handler(recorded), cert_path, key_path
+        )
+
+        import src.arkhe_bridge as bridge_mod
+        from src.config import settings
+
+        try:
+            monkeypatch.setenv("ARKHE_API_KEY", "tls-secret-token")
+            monkeypatch.setenv("ARKHE_CA_BUNDLE", str(cert_path))
+            monkeypatch.setattr(settings, "ROQUO_API_URL", f"https://127.0.0.1:{port}")
+            monkeypatch.setattr(settings, "GLASS5D_API_URL", f"https://127.0.0.1:{port}")
+            monkeypatch.setattr(settings, "SQC_API_URL", f"https://127.0.0.1:{port}")
+            monkeypatch.setattr(settings, "SIMULATION_MODE", False)
+            bridge_mod._LAST_CONNECT_CHECK.clear()
+
+            bridge = ArkheBridge()
+            assert bridge._http.verify == str(cert_path)
+            assert bridge.status["roquo_connected"] is True
+            assert bridge.status["glass5d_connected"] is True
+            assert bridge.status["sqc_connected"] is True
+
+            health_reqs = [req for req in recorded if req["path"] == "/health"]
+            assert len(health_reqs) == 3
+            assert all(req["authorization"] is None for req in health_reqs)
+            assert all(req["session_id"] == bridge.session_id for req in health_reqs)
+
+            job = bridge.submit_job_to_roquo({"x": 42})
+            assert job["job_id"] == "roquo-tls-001"
+
+            job_reqs = [req for req in recorded if req["path"] == "/jobs"]
+            assert len(job_reqs) == 1
+            assert job_reqs[0]["authorization"] == "Bearer tls-secret-token"
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_http_health_probe_never_sends_authorization(self, monkeypatch):
+        recorded: list[dict[str, Any]] = []
+        server, port, _ = _start_server(self._make_recording_handler(recorded))
+
+        import src.arkhe_bridge as bridge_mod
+        from src.config import settings
+
+        try:
+            monkeypatch.setenv("ARKHE_API_KEY", "http-secret-token")
+            monkeypatch.delenv("ARKHE_CA_BUNDLE", raising=False)
+            monkeypatch.setattr(settings, "ARKHE_CA_BUNDLE", "")
+            monkeypatch.setattr(settings, "ROQUO_API_URL", f"http://127.0.0.1:{port}")
+            monkeypatch.setattr(settings, "GLASS5D_API_URL", f"http://127.0.0.1:{port}")
+            monkeypatch.setattr(settings, "SQC_API_URL", f"http://127.0.0.1:{port}")
+            monkeypatch.setattr(settings, "SIMULATION_MODE", False)
+            bridge_mod._LAST_CONNECT_CHECK.clear()
+
+            bridge = ArkheBridge()
+            assert bridge.status["roquo_connected"] is True
+            assert len(recorded) == 3
+            assert all(req["path"] == "/health" for req in recorded)
+            assert all(req["authorization"] is None for req in recorded)
+        finally:
+            server.shutdown()
+            server.server_close()
