@@ -85,20 +85,82 @@ pub fn load_signing_key_env(var: &str) -> Result<SigningKey, String> {
     Ok(SigningKey::from_bytes(&arr))
 }
 
-/// Decodifica uma chave pública Ed25519 opcional (32 bytes hex) de uma variável de ambiente.
-pub fn load_optional_verifying_key_env(var: &str) -> Result<Option<VerifyingKey>, String> {
-    let Ok(raw) = env::var(var) else {
-        return Ok(None);
-    };
+/// Decodifica uma chave pública Ed25519 obrigatória (32 bytes hex) de uma variável de ambiente em modo fail-closed.
+pub fn load_verifying_key_env(var: &str) -> Result<VerifyingKey, String> {
+    let raw = env::var(var).map_err(|_| format!("FAIL_CLOSED: {var} é obrigatório"))?;
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return Ok(None);
+        return Err(format!("FAIL_CLOSED: {var} não pode ser vazio"));
     }
-    let bytes = hex::decode(trimmed).map_err(|e| format!("{var} hex inválido: {e}"))?;
-    let arr: [u8; 32] = bytes
-        .try_into()
-        .map_err(|_| format!("{var} deve conter exatamente 32 bytes (64 hex chars)"))?;
-    let key =
-        VerifyingKey::from_bytes(&arr).map_err(|e| format!("{var} chave pública inválida: {e}"))?;
-    Ok(Some(key))
+    let bytes =
+        hex::decode(trimmed).map_err(|e| format!("FAIL_CLOSED: {var} hex inválido: {e}"))?;
+    let arr: [u8; 32] = bytes.try_into().map_err(|_| {
+        format!("FAIL_CLOSED: {var} deve conter exatamente 32 bytes (64 hex chars)")
+    })?;
+    VerifyingKey::from_bytes(&arr)
+        .map_err(|e| format!("FAIL_CLOSED: {var} chave pública inválida: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn load_verifying_key_env_rejects_unset_var() {
+        let var = "ARKHE_TEST_UNSET_TRUSTED_KEY_HEX";
+        env::remove_var(var);
+        let err = load_verifying_key_env(var).unwrap_err();
+        assert!(err.contains("FAIL_CLOSED:"));
+        assert!(err.contains(var));
+    }
+
+    #[test]
+    fn load_verifying_key_env_rejects_blank_var() {
+        let var = "ARKHE_TEST_BLANK_TRUSTED_KEY_HEX";
+        env::set_var(var, "   \t\n ");
+        let err = load_verifying_key_env(var).unwrap_err();
+        env::remove_var(var);
+        assert!(err.contains("FAIL_CLOSED:"));
+        assert!(err.contains(var));
+    }
+
+    #[test]
+    fn load_verifying_key_env_rejects_invalid_hex_and_length() {
+        let var_hex = "ARKHE_TEST_BAD_HEX_TRUSTED_KEY_HEX";
+        env::set_var(var_hex, "zzzz");
+        let err_hex = load_verifying_key_env(var_hex).unwrap_err();
+        env::remove_var(var_hex);
+        assert!(err_hex.contains("FAIL_CLOSED:"));
+        assert!(err_hex.contains(var_hex));
+
+        let var_len = "ARKHE_TEST_SHORT_TRUSTED_KEY_HEX";
+        env::set_var(var_len, "deadbeef");
+        let err_len = load_verifying_key_env(var_len).unwrap_err();
+        env::remove_var(var_len);
+        assert!(err_len.contains("FAIL_CLOSED:"));
+        assert!(err_len.contains(var_len));
+    }
+
+    #[test]
+    fn load_verifying_key_env_rejects_invalid_ed25519_bytes() {
+        let var = "ARKHE_TEST_INVALID_POINT_TRUSTED_KEY_HEX";
+        // 32 bytes that do not decompress to a valid Edwards25519 point (y = 2 with sign bit 0).
+        let mut invalid = [0u8; 32];
+        invalid[0] = 2;
+        env::set_var(var, hex::encode(invalid));
+        let err = load_verifying_key_env(var).unwrap_err();
+        env::remove_var(var);
+        assert!(err.contains("FAIL_CLOSED:"));
+        assert!(err.contains(var));
+    }
+
+    #[test]
+    fn load_verifying_key_env_accepts_valid_key() {
+        let var = "ARKHE_TEST_VALID_TRUSTED_KEY_HEX";
+        let expected = SigningKey::from_bytes(&[7u8; 32]).verifying_key();
+        env::set_var(var, format!("  {}  ", hex::encode(expected.to_bytes())));
+        let loaded = load_verifying_key_env(var).unwrap();
+        env::remove_var(var);
+        assert_eq!(loaded, expected);
+    }
 }
