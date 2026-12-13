@@ -201,7 +201,7 @@ export function TrustRootDrawer({
     };
   }, [open, onClose]);
 
-  // Validação WASM ao vivo para o JSON em edição no editor do painel.
+  // Validação WASM ao vivo para o JSON em edição no editor do painel (debounce 250 ms).
   const editorJson = editor?.trustRootJson ?? null;
   useEffect(() => {
     if (editorJson === null) {
@@ -216,25 +216,41 @@ export function TrustRootDrawer({
     }
 
     const seq = ++editorValidationSeqRef.current;
+    let controller: AbortController | null = null;
     setEditorValidating(true);
 
-    void verifyApi.validateTrustRoot(editorJson).then(
-      (result) => {
-        if (editorValidationSeqRef.current !== seq) return;
-        setEditorValidation(result);
-        setEditorValidating(false);
-      },
-      (error: unknown) => {
-        if (editorValidationSeqRef.current !== seq) return;
-        setEditorValidation({
-          ok: false,
-          keyCount: 0,
-          fingerprints: [],
-          error: error instanceof Error ? error.message : String(error),
-        });
-        setEditorValidating(false);
-      },
-    );
+    const timerId = setTimeout(() => {
+      controller = new AbortController();
+      void verifyApi.validateTrustRoot(editorJson, { signal: controller.signal }).then(
+        (result) => {
+          if (editorValidationSeqRef.current !== seq || controller?.signal.aborted) return;
+          setEditorValidation(result);
+          setEditorValidating(false);
+        },
+        (error: unknown) => {
+          const isAbort =
+            controller?.signal.aborted ||
+            (error instanceof Error && error.name === 'AbortError') ||
+            (typeof error === 'object' &&
+              error !== null &&
+              'code' in error &&
+              (error as { code?: unknown }).code === 'worker-aborted');
+          if (editorValidationSeqRef.current !== seq || isAbort) return;
+          setEditorValidation({
+            ok: false,
+            keyCount: 0,
+            fingerprints: [],
+            error: error instanceof Error ? error.message : String(error),
+          });
+          setEditorValidating(false);
+        },
+      );
+    }, 250);
+
+    return () => {
+      clearTimeout(timerId);
+      controller?.abort();
+    };
   }, [editorJson, verifyApi]);
 
   const onOpenNewEditor = useCallback(() => {

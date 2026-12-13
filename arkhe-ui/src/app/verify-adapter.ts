@@ -26,7 +26,22 @@ import {
   parseReport,
   parseTrustRootValidation,
   type TrustRootValidation,
+  VerifyWorkerError,
+  type VerifyWorkerRequest,
+  type VerifyWorkerResponse,
 } from './verify-protocol';
+import {
+  createWorkerVerifyApi,
+  DEFAULT_WORKER_CRASH_WINDOW_MS,
+  DEFAULT_WORKER_MAX_CRASHES,
+  type VerifyApi,
+  type VerifyRequestOptions,
+  type VerifyWorkerLifecycleEvent,
+  type VerifyWorkerLifecycleListener,
+  type WorkerFactory,
+  type WorkerLike,
+  type WorkerSupervisorOptions,
+} from './verify-worker-supervisor';
 
 export {
   type AttestationReport,
@@ -51,7 +66,6 @@ export {
   createWorkerVerifyApi,
   DEFAULT_WORKER_CRASH_WINDOW_MS,
   DEFAULT_WORKER_MAX_CRASHES,
-  loadVerify,
   type VerifyApi,
   type VerifyRequestOptions,
   type VerifyWorkerLifecycleEvent,
@@ -59,7 +73,27 @@ export {
   type WorkerFactory,
   type WorkerLike,
   type WorkerSupervisorOptions,
-} from './verify-worker-supervisor';
+};
+
+/** Intervalo padrão de debounce (ms) para validação ao vivo de trust root JSON. */
+export const TRUST_ROOT_VALIDATION_DEBOUNCE_MS = 250;
+
+/** Identifica erros de cancelamento silencioso (`AbortError` ou `worker-aborted`). */
+export function isValidationAbortError(error: unknown): boolean {
+  if (error instanceof VerifyWorkerError && error.code === 'worker-aborted') {
+    return true;
+  }
+  if (error instanceof Error && error.name === 'AbortError') {
+    return true;
+  }
+  if (typeof error === 'object' && error !== null) {
+    const candidate = error as { code?: unknown; name?: unknown };
+    if (candidate.code === 'worker-aborted' || candidate.name === 'AbortError') {
+      return true;
+    }
+  }
+  return false;
+}
 
 /** O que o verificador síncrono (`initVerifyFromBytes`, testes Node) expõe. */
 export interface SyncVerifyApi {
@@ -81,66 +115,7 @@ export interface SyncVerifyApi {
 }
 
 /** Opções de execução por chamada no modo de worker efêmero. */
-export interface VerifyCallOptions {
-  /** Tempo máximo de parede (ms) antes de encerrar o worker isolado. */
-  timeoutMs?: number;
-  /** Sinal de cancelamento que termina imediatamente o worker em execução. */
-  signal?: AbortSignal;
-}
-
-/** O que a app pode pedir ao verificador (executa num Web Worker dedicado). */
-export interface VerifyApi {
-  /** Confere uma atestação JSON legada fora da thread principal. */
-  verifyAttestation(
-    attestationJson: string,
-    trustRootJson: string,
-    options?: VerifyCallOptions,
-  ): Promise<AttestationReport>;
-
-  /** Verifica um pacote `.ovb` (ZIP v2) fora da thread principal. */
-  verifyOvbBundle(
-    bundleBytes: Uint8Array,
-    trustRootJson?: string,
-    options?: VerifyCallOptions,
-  ): Promise<OvbVerificationReport>;
-
-  /** Altera 1 byte num recibo `.ovb` em memória fora da thread principal. */
-  tamperOvbReceiptByte(
-    bundleBytes: Uint8Array,
-    receiptIndex: number,
-    options?: VerifyCallOptions,
-  ): Promise<Uint8Array>;
-
-  /** Valida um trust root JSON fora da thread principal. */
-  validateTrustRoot(
-    trustRootJson: string,
-    options?: VerifyCallOptions,
-  ): Promise<TrustRootValidation>;
-
-  /**
-   * Termina o(s) Web Worker(s) subjacente(s) e rejeita quaisquer pedidos ainda em voo.
-   * Idempotente: chamadas adicionais não têm efeito.
-   */
-  dispose(): void;
-}
-
-/** Interface mínima de Worker consumida por `createWorkerVerifyApi` (facilita testes). */
-export interface WorkerLike {
-  postMessage(message: VerifyWorkerRequest): void;
-  terminate(): void;
-  addEventListener(
-    type: 'message',
-    listener: (event: MessageEvent<VerifyWorkerResponse>) => void,
-  ): void;
-  addEventListener(type: 'error', listener: (event: ErrorEvent) => void): void;
-  addEventListener(type: 'messageerror', listener: (event: MessageEvent) => void): void;
-  removeEventListener(
-    type: 'message',
-    listener: (event: MessageEvent<VerifyWorkerResponse>) => void,
-  ): void;
-  removeEventListener(type: 'error', listener: (event: ErrorEvent) => void): void;
-  removeEventListener(type: 'messageerror', listener: (event: MessageEvent) => void): void;
-}
+export type VerifyCallOptions = VerifyRequestOptions;
 
 function syncApi(): SyncVerifyApi {
   return {
@@ -173,209 +148,6 @@ export function initVerifyFromBytes(bytes: BufferSource | WebAssembly.Module): S
   return syncApi();
 }
 
-type PendingRequest =
-  | {
-      kind: 'attestation';
-      resolve: (report: AttestationReport) => void;
-      reject: (error: Error) => void;
-    }
-  | {
-      kind: 'ovb';
-      resolve: (report: OvbVerificationReport) => void;
-      reject: (error: Error) => void;
-    }
-  | {
-      kind: 'tamper';
-      resolve: (bytes: Uint8Array) => void;
-      reject: (error: Error) => void;
-    }
-  | {
-      kind: 'trust-root';
-      resolve: (validation: TrustRootValidation) => void;
-      reject: (error: Error) => void;
-    };
-
-/**
- * Envolve um Web Worker já instanciado no protocolo tipado de `VerifyApi`.
- */
-export function createWorkerVerifyApi(
-  worker: WorkerLike,
-  onDispose?: () => void,
-): Promise<VerifyApi> {
-  return new Promise<VerifyApi>((resolveInit, rejectInit) => {
-    let settledInit = false;
-    let disposed = false;
-    let nextRequestId = 1;
-    const pending = new Map<number, PendingRequest>();
-
-    const cleanup = () => {
-      worker.removeEventListener('message', onMessage);
-      worker.removeEventListener('error', onError);
-      worker.removeEventListener('messageerror', onMessageError);
-      worker.terminate();
-      onDispose?.();
-    };
-
-    const failAllPending = (reason: Error) => {
-      for (const entry of pending.values()) {
-        entry.reject(reason);
-      }
-      pending.clear();
-    };
-
-    const dispose = () => {
-      if (disposed) return;
-      disposed = true;
-      failAllPending(new Error('Verificação cancelada: o verificador WASM foi encerrado.'));
-      cleanup();
-    };
-
-    const handleFatalError = (message: string) => {
-      const error = new Error(message);
-      if (!settledInit) {
-        settledInit = true;
-        disposed = true;
-        cleanup();
-        rejectInit(error);
-        return;
-      }
-      if (!disposed) {
-        disposed = true;
-        failAllPending(error);
-        cleanup();
-      }
-    };
-
-    const sendRequest = <T>(
-      makeEntry: (resolve: (value: T) => void, reject: (error: Error) => void) => PendingRequest,
-      makeMessage: (id: number) => VerifyWorkerRequest,
-    ): Promise<T> => {
-      if (disposed) {
-        return Promise.reject(new Error('O verificador WASM foi encerrado.'));
-      }
-      const id = nextRequestId++;
-      return new Promise<T>((resolve, reject) => {
-        pending.set(id, makeEntry(resolve, reject));
-        try {
-          worker.postMessage(makeMessage(id));
-        } catch (error: unknown) {
-          pending.delete(id);
-          reject(error instanceof Error ? error : new Error(String(error)));
-        }
-      });
-    };
-
-    const onMessage = (event: MessageEvent<VerifyWorkerResponse>) => {
-      const data = event.data;
-      if (!settledInit) {
-        if (data.type === 'ready') {
-          settledInit = true;
-          resolveInit({
-            verifyAttestation: (attestationJson, trustRootJson) =>
-              sendRequest<AttestationReport>(
-                (resolve, reject) => ({ kind: 'attestation', resolve, reject }),
-                (id) => ({ type: 'verify', id, attestationJson, trustRootJson }),
-              ),
-            verifyOvbBundle: (bundleBytes, trustRootJson, locale) =>
-              sendRequest<OvbVerificationReport>(
-                (resolve, reject) => ({ kind: 'ovb', resolve, reject }),
-                (id) => ({
-                  type: 'verify-ovb',
-                  id,
-                  bundleBytes,
-                  ...(trustRootJson !== undefined ? { trustRootJson } : {}),
-                  ...(locale !== undefined ? { locale } : {}),
-                }),
-              ),
-            tamperOvbReceiptByte: (bundleBytes, receiptIndex) =>
-              sendRequest<Uint8Array>(
-                (resolve, reject) => ({ kind: 'tamper', resolve, reject }),
-                (id) => ({ type: 'tamper-ovb', id, bundleBytes, receiptIndex }),
-              ),
-            validateTrustRoot: (trustRootJson) =>
-              sendRequest<TrustRootValidation>(
-                (resolve, reject) => ({ kind: 'trust-root', resolve, reject }),
-                (id) => ({ type: 'validate-trust-root', id, trustRootJson }),
-              ),
-            dispose,
-          });
-          return;
-        }
-        if (data.type === 'init-error') {
-          handleFatalError(data.message || 'Falha ao inicializar o verificador WASM no worker.');
-        }
-        return;
-      }
-
-      if (data.type === 'result') {
-        const entry = pending.get(data.id);
-        if (entry && entry.kind === 'attestation') {
-          pending.delete(data.id);
-          entry.resolve(data.report);
-        }
-        return;
-      }
-
-      if (data.type === 'ovb-result') {
-        const entry = pending.get(data.id);
-        if (entry && entry.kind === 'ovb') {
-          pending.delete(data.id);
-          entry.resolve(data.report);
-        }
-        return;
-      }
-
-      if (data.type === 'tamper-result') {
-        const entry = pending.get(data.id);
-        if (entry && entry.kind === 'tamper') {
-          pending.delete(data.id);
-          entry.resolve(data.bundleBytes);
-        }
-        return;
-      }
-
-      if (data.type === 'trust-root-result') {
-        const entry = pending.get(data.id);
-        if (entry && entry.kind === 'trust-root') {
-          pending.delete(data.id);
-          entry.resolve(data.validation);
-        }
-        return;
-      }
-
-      if (data.type === 'error') {
-        const entry = pending.get(data.id);
-        if (entry) {
-          pending.delete(data.id);
-          entry.reject(new Error(data.message));
-        }
-      }
-    };
-
-    const onError = (event: ErrorEvent) => {
-      const message =
-        typeof event.message === 'string' && event.message.trim() !== ''
-          ? event.message
-          : 'Erro inesperado no Web Worker de verificação WASM.';
-      handleFatalError(message);
-    };
-
-    const onMessageError = () => {
-      handleFatalError('Falha ao desserializar mensagem do Web Worker de verificação WASM.');
-    };
-
-    worker.addEventListener('message', onMessage);
-    worker.addEventListener('error', onError);
-    worker.addEventListener('messageerror', onMessageError);
-
-    try {
-      worker.postMessage({ type: 'init' });
-    } catch (error: unknown) {
-      handleFatalError(error instanceof Error ? error.message : String(error));
-    }
-  });
-}
-
 export interface EphemeralVerifyApiOptions {
   /** Fábrica de Web Worker usada a cada chamada (permite injeção em testes). */
   createWorker?: () => WorkerLike;
@@ -386,8 +158,9 @@ export interface EphemeralVerifyApiOptions {
 export interface LoadVerifyOptions {
   /**
    * - `'ephemeral'`: valida suporte a Web Worker e WebAssembly uma vez na
-   *   inicialização e expõe uma fachada sem estado que cria e termina um
-   *   worker dedicado por chamada.
+   *   inicialização e expõe uma fachada que isola verificações criptográficas
+   *   em workers efêmeros por chamada, reutilizando um worker supervisionado
+   *   sob demanda para validação de trust roots.
    * - `'persistent'` (padrão): reutiliza um único worker dedicado memoizado.
    */
   mode?: 'ephemeral' | 'persistent';
@@ -396,7 +169,7 @@ export interface LoadVerifyOptions {
 }
 
 function createAbortError(
-  message = '[ERR_WORKER_ABORTED] Verificação cancelada pelo utilizador.',
+  message = '[ERR_WORKER_ABORTED] Verificação cancelada pelo usuário.',
 ): Error {
   const error = new Error(message);
   error.name = 'AbortError';
@@ -428,15 +201,124 @@ function assertVerifierRuntimeSupport(): void {
 }
 
 /**
- * Cria uma fachada `VerifyApi` sem estado que isola cada operação num Web Worker
+ * Cria uma fachada `VerifyApi` que isola cada operação criptográfica
+ * (`verifyOvbBundle`, `verifyAttestation`, `tamperOvbReceiptByte`) num Web Worker
  * efêmero (uso único) com limite estrito de tempo de parede e suporte a
- * `AbortSignal`. O worker é sempre terminado em `finally`.
+ * `AbortSignal`, sempre terminado em `finally`.
+ *
+ * Para `validateTrustRoot`, inicializa sob demanda e reutiliza um único worker
+ * supervisionado via `createWorkerVerifyApi`, encerrado em `dispose()`.
  */
 export function createEphemeralVerifyApi(options: EphemeralVerifyApiOptions = {}): VerifyApi {
   const createWorker = options.createWorker ?? createDefaultModuleWorker;
   const defaultTimeoutMs = options.defaultTimeoutMs ?? DEFAULT_EPHEMERAL_TIMEOUT_MS;
   const activeControllers = new Set<AbortController>();
+  const disposeController = new AbortController();
+  let disposed = false;
   let nextRequestId = 1;
+  let validationWorkerPromise: Promise<VerifyApi> | null = null;
+  let validationWorkerApi: VerifyApi | null = null;
+  let lastValidationWorker: WorkerLike | null = null;
+
+  const getValidationWorkerApi = (): Promise<VerifyApi> => {
+    if (disposed) {
+      return Promise.reject(
+        new VerifyWorkerError('worker-disposed', 'O verificador WASM foi encerrado.'),
+      );
+    }
+    if (validationWorkerPromise === null) {
+      const wrappedCreateWorker: WorkerFactory = () => {
+        const worker = createWorker();
+        lastValidationWorker = worker;
+        return worker;
+      };
+      let promise: Promise<VerifyApi> | null = null;
+      promise = createWorkerVerifyApi(wrappedCreateWorker, {
+        defaultTimeoutMs,
+        onDispose: () => {
+          if (validationWorkerPromise === promise) {
+            validationWorkerPromise = null;
+          }
+          validationWorkerApi = null;
+        },
+      })
+        .then((api) => {
+          if (disposed) {
+            api.dispose();
+            throw new VerifyWorkerError(
+              'worker-disposed',
+              'Verificação cancelada: o verificador WASM foi encerrado.',
+            );
+          }
+          validationWorkerApi = api;
+          return api;
+        })
+        .catch((error: unknown) => {
+          if (validationWorkerPromise === promise) {
+            validationWorkerPromise = null;
+          }
+          throw error;
+        });
+      validationWorkerPromise = promise;
+    }
+    return validationWorkerPromise;
+  };
+
+  const awaitValidationWorker = (signal?: AbortSignal): Promise<VerifyApi> => {
+    if (disposed) {
+      return Promise.reject(
+        new VerifyWorkerError('worker-disposed', 'O verificador WASM foi encerrado.'),
+      );
+    }
+    if (signal?.aborted) {
+      return Promise.reject(
+        new VerifyWorkerError('worker-aborted', 'Verificação cancelada pelo usuário.'),
+      );
+    }
+    const initPromise = getValidationWorkerApi();
+    return new Promise<VerifyApi>((resolve, reject) => {
+      let settled = false;
+
+      const cleanup = () => {
+        disposeController.signal.removeEventListener('abort', onDisposeAbort);
+        signal?.removeEventListener('abort', onExternalAbort);
+      };
+
+      const finishResolve = (api: VerifyApi) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(api);
+      };
+
+      const finishReject = (error: unknown) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(error);
+      };
+
+      const onDisposeAbort = () => {
+        finishReject(
+          new VerifyWorkerError(
+            'worker-disposed',
+            'Verificação cancelada: o verificador WASM foi encerrado.',
+          ),
+        );
+      };
+
+      const onExternalAbort = () => {
+        finishReject(
+          new VerifyWorkerError('worker-aborted', 'Verificação cancelada pelo usuário.'),
+        );
+      };
+
+      disposeController.signal.addEventListener('abort', onDisposeAbort, { once: true });
+      signal?.addEventListener('abort', onExternalAbort, { once: true });
+
+      void initPromise.then(finishResolve, finishReject);
+    });
+  };
 
   const runInEphemeralWorker = async <T>(
     expectedType: VerifyWorkerResponse['type'],
@@ -602,8 +484,10 @@ export function createEphemeralVerifyApi(options: EphemeralVerifyApiOptions = {}
         (id) => ({ type: 'verify', id, attestationJson, trustRootJson }),
         callOptions,
       ),
-    verifyOvbBundle: (bundleBytes, trustRootJson, callOptions) =>
-      runInEphemeralWorker<OvbVerificationReport>(
+    verifyOvbBundle: (bundleBytes, trustRootJson, callOptions) => {
+      const locale = typeof callOptions === 'string' ? callOptions : callOptions?.locale;
+      const requestOptions = typeof callOptions === 'string' ? undefined : callOptions;
+      return runInEphemeralWorker<OvbVerificationReport>(
         'ovb-result',
         (data) => (data.type === 'ovb-result' ? data.report : undefined),
         (id) => ({
@@ -611,9 +495,11 @@ export function createEphemeralVerifyApi(options: EphemeralVerifyApiOptions = {}
           id,
           bundleBytes,
           ...(trustRootJson !== undefined ? { trustRootJson } : {}),
+          ...(locale !== undefined ? { locale } : {}),
         }),
-        callOptions,
-      ),
+        requestOptions,
+      );
+    },
     tamperOvbReceiptByte: (bundleBytes, receiptIndex, callOptions) =>
       runInEphemeralWorker<Uint8Array>(
         'tamper-result',
@@ -621,18 +507,32 @@ export function createEphemeralVerifyApi(options: EphemeralVerifyApiOptions = {}
         (id) => ({ type: 'tamper-ovb', id, bundleBytes, receiptIndex }),
         callOptions,
       ),
-    validateTrustRoot: (trustRootJson, callOptions) =>
-      runInEphemeralWorker<TrustRootValidation>(
-        'trust-root-result',
-        (data) => (data.type === 'trust-root-result' ? data.validation : undefined),
-        (id) => ({ type: 'validate-trust-root', id, trustRootJson }),
-        callOptions,
-      ),
+    validateTrustRoot: async (trustRootJson, callOptions) => {
+      const validationApi = await awaitValidationWorker(callOptions?.signal);
+      if (disposed) {
+        throw new VerifyWorkerError(
+          'worker-disposed',
+          'Verificação cancelada: o verificador WASM foi encerrado.',
+        );
+      }
+      return validationApi.validateTrustRoot(trustRootJson, callOptions);
+    },
     dispose: () => {
+      if (disposed) return;
+      disposed = true;
+      disposeController.abort();
       for (const controller of [...activeControllers]) {
         controller.abort();
       }
       activeControllers.clear();
+      if (validationWorkerApi !== null) {
+        validationWorkerApi.dispose();
+        validationWorkerApi = null;
+      } else if (lastValidationWorker !== null) {
+        lastValidationWorker.terminate();
+      }
+      lastValidationWorker = null;
+      validationWorkerPromise = null;
     },
   };
 }
@@ -643,8 +543,9 @@ let pendingVerify: Promise<VerifyApi> | null = null;
  * Inicializa o verificador pelo caminho do navegador num Web Worker dedicado.
  *
  * Com `{ mode: 'ephemeral' }`, valida suporte a Web Workers e WebAssembly uma
- * vez na inicialização e devolve uma fachada sem estado que cria e encerra um
- * worker isolado por verificação.
+ * vez na inicialização e devolve uma fachada que cria e encerra um worker
+ * isolado por verificação criptográfica, reutilizando um worker supervisionado
+ * sob demanda para `validateTrustRoot`.
  */
 export function loadVerify(options?: LoadVerifyOptions): Promise<VerifyApi> {
   if (options?.mode === 'ephemeral') {
@@ -659,12 +560,14 @@ export function loadVerify(options?: LoadVerifyOptions): Promise<VerifyApi> {
   }
 
   if (pendingVerify === null) {
-    const promise = (async () => {
-      const worker = createDefaultModuleWorker();
-      return createWorkerVerifyApi(worker, () => {
-        if (pendingVerify === promise) {
-          pendingVerify = null;
-        }
+    let promise: Promise<VerifyApi> | null = null;
+    promise = (async () => {
+      return createWorkerVerifyApi(createDefaultModuleWorker, {
+        onDispose: () => {
+          if (pendingVerify === promise) {
+            pendingVerify = null;
+          }
+        },
       });
     })().catch((error: unknown) => {
       if (pendingVerify === promise) {

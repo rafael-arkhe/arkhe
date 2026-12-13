@@ -582,10 +582,9 @@ describe('TrustRootDrawer form error ARIA associations', () => {
       jsonTextarea.dispatchEvent(new Event('input', { bubbles: true }));
       jsonTextarea.dispatchEvent(new Event('change', { bubbles: true }));
     });
-    await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
-    });
+    await waitForCondition(
+      () => container.querySelector('[data-testid="trust-root-editor-error"]') !== null,
+    );
 
     const jsonErrorEl = container.querySelector<HTMLElement>(
       '[data-testid="trust-root-editor-error"]',
@@ -603,10 +602,9 @@ describe('TrustRootDrawer form error ARIA associations', () => {
       jsonTextarea.dispatchEvent(new Event('input', { bubbles: true }));
       jsonTextarea.dispatchEvent(new Event('change', { bubbles: true }));
     });
-    await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
-    });
+    await waitForCondition(
+      () => container.querySelector('[data-testid="trust-root-editor-valid"]') !== null,
+    );
 
     expect(jsonTextarea.getAttribute('aria-invalid')).toBeNull();
     expect(jsonTextarea.getAttribute('aria-describedby')).toBeNull();
@@ -788,5 +786,199 @@ describe('OVB untrusted signer banner and topbar trust root triggers', () => {
     expect(container.querySelector('[data-testid="trust-root-drawer"]')).toBeNull();
     expect(topbarTrigger?.getAttribute('aria-expanded')).toBe('false');
     expect(document.activeElement).toBe(topbarTrigger);
+  });
+});
+
+describe('TrustRootDrawer debouncing, AbortSignal cancellation, and App caching', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.clear();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    cleanupAll();
+    window.localStorage.clear();
+  });
+
+  it('debounces K rapid keystrokes into a single validateTrustRoot call after 250 ms and aborts in-flight signals on new input or unmount', async () => {
+    vi.useFakeTimers();
+    const signals: AbortSignal[] = [];
+    const resolvers: Array<{
+      resolve: (v: TrustRootValidation) => void;
+      reject: (e: unknown) => void;
+    }> = [];
+
+    const verifyApi: VerifyApi = {
+      verifyAttestation: mockVerifyAttestation,
+      verifyOvbBundle: mockVerifyOvbBundle,
+      tamperOvbReceiptByte: async (bytes) => bytes,
+      validateTrustRoot: vi.fn((_json: string, options?: { signal?: AbortSignal }) => {
+        if (options?.signal) {
+          signals.push(options.signal);
+        }
+        return new Promise<TrustRootValidation>((resolve, reject) => {
+          resolvers.push({ resolve, reject });
+        });
+      }),
+      dispose: () => undefined,
+    };
+
+    const { container } = render(
+      <LocaleProvider>
+        <TrustRootProvider storage={createMemoryStorage()}>
+          <TrustRootDrawer
+            open
+            mode="ovb"
+            verifyApi={verifyApi}
+            validations={{}}
+            onEnsureValidated={vi.fn()}
+            onClose={vi.fn()}
+            returnFocusRef={{ current: null }}
+            restoreFocus={false}
+          />
+        </TrustRootProvider>
+      </LocaleProvider>,
+    );
+
+    click(container.querySelector('[data-testid="trust-root-new-btn"]') as HTMLElement);
+    const jsonTextarea = container.querySelector<HTMLTextAreaElement>(
+      '[data-testid="trust-root-editor-json"]',
+    );
+    expect(jsonTextarea).not.toBeNull();
+
+    // Rapidly type K = 15 characters spaced 30 ms apart (< 250 ms debounce window)
+    const K = 15;
+    for (let i = 1; i <= K; i++) {
+      setInputValue(jsonTextarea as HTMLTextAreaElement, `["${'a'.repeat(i)}"]`);
+      act(() => {
+        vi.advanceTimersByTime(30);
+      });
+    }
+
+    // Before the 250 ms pause finishes, validateTrustRoot has NOT been called yet
+    expect(verifyApi.validateTrustRoot).toHaveBeenCalledTimes(0);
+
+    // Advance past 250 ms pause -> exactly 1 debounced call fires with an AbortSignal
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
+    expect(verifyApi.validateTrustRoot).toHaveBeenCalledTimes(1);
+    expect(verifyApi.validateTrustRoot).toHaveBeenLastCalledWith(`["${'a'.repeat(K)}"]`, {
+      signal: expect.any(AbortSignal),
+    });
+    expect(signals).toHaveLength(1);
+    expect(signals[0].aborted).toBe(false);
+
+    // Typing again while the first request is still in-flight aborts the first AbortSignal
+    setInputValue(jsonTextarea as HTMLTextAreaElement, VALID_CUSTOM_JSON);
+    expect(signals[0].aborted).toBe(true);
+
+    // Rejecting the aborted call with AbortError or worker-aborted must NOT flash an error banner
+    const abortErr = new Error('Verificação cancelada pelo usuário.');
+    abortErr.name = 'AbortError';
+    await act(async () => {
+      resolvers[0].reject(abortErr);
+      await Promise.resolve();
+    });
+    expect(container.querySelector('[data-testid="trust-root-editor-error"]')).toBeNull();
+
+    // Let the second debounced call fire
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
+    expect(verifyApi.validateTrustRoot).toHaveBeenCalledTimes(2);
+    expect(signals).toHaveLength(2);
+    expect(signals[1].aborted).toBe(false);
+
+    // Resolve the second call so we have valid live state
+    await act(async () => {
+      resolvers[1].resolve({
+        ok: true,
+        keyCount: 2,
+        fingerprints: ['1111…1111', '2222…2222'],
+        error: null,
+      });
+      await Promise.resolve();
+    });
+    expect(container.querySelector('[data-testid="trust-root-editor-valid"]')).not.toBeNull();
+
+    // Trigger a third call, then unmount while it is in-flight -> AbortSignal aborts cleanly
+    setInputValue(jsonTextarea as HTMLTextAreaElement, '["bbbb"]');
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
+    expect(signals).toHaveLength(3);
+    expect(signals[2].aborted).toBe(false);
+
+    cleanupAll();
+    expect(signals[2].aborted).toBe(true);
+    await act(async () => {
+      const workerAbortedErr = Object.assign(new Error('worker-aborted'), {
+        code: 'worker-aborted',
+      });
+      resolvers[2].reject(workerAbortedErr);
+      await Promise.resolve();
+    });
+  });
+
+  it('reopening TrustRootDrawer with 2 + N unchanged profiles invokes validateTrustRoot zero additional times', async () => {
+    const customProfiles = Array.from({ length: 4 }, (_, idx) => ({
+      id: `custom-cached-${idx + 1}`,
+      name: `Perfil ${idx + 1}`,
+      description: '',
+      trustRootJson: JSON.stringify([String(idx + 1).repeat(64)]),
+      builtIn: false as const,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    }));
+
+    const storage = createMemoryStorage({
+      [TRUST_ROOT_STORAGE_KEY]: JSON.stringify({
+        version: 1,
+        activeProfileId: DEFAULT_PRESET_ID,
+        customProfiles,
+      }),
+    });
+
+    const { container } = render(
+      <LocaleProvider>
+        <TrustRootProvider storage={storage}>
+          <App />
+        </TrustRootProvider>
+      </LocaleProvider>,
+    );
+
+    await waitForCondition(
+      () =>
+        container
+          .querySelector('[data-testid="wasm-status-badge"]')
+          ?.textContent?.includes('pronto') ?? false,
+    );
+
+    const trigger = container.querySelector<HTMLButtonElement>(
+      '[data-testid="trust-root-topbar-trigger"]',
+    );
+    expect(trigger).not.toBeNull();
+
+    // First open: 2 built-in presets + 4 custom profiles = 6 validations
+    click(trigger as HTMLElement);
+    await waitForCondition(() => mockValidateTrustRoot.mock.calls.length === 6);
+    expect(mockValidateTrustRoot).toHaveBeenCalledTimes(6);
+
+    // Close and reopen 3 more times with unchanged profiles -> 0 additional validateTrustRoot calls
+    for (let reopen = 0; reopen < 3; reopen++) {
+      click(container.querySelector('[data-testid="trust-root-drawer-close"]') as HTMLElement);
+      expect(container.querySelector('[data-testid="trust-root-drawer"]')).toBeNull();
+
+      click(trigger as HTMLElement);
+      expect(container.querySelector('[data-testid="trust-root-drawer"]')).not.toBeNull();
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+    }
+
+    expect(mockValidateTrustRoot).toHaveBeenCalledTimes(6);
   });
 });

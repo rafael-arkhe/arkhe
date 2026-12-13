@@ -387,6 +387,9 @@ describe('Panel ARIA and key-only WASM phase contract', () => {
       );
       expect(jsonInput).not.toBeNull();
       if (jsonInput) changeValue(jsonInput, '{bad');
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 275));
+      });
       await flushMicrotasks();
 
       const jsonError = container.querySelector('[data-testid="trust-root-editor-error"]');
@@ -397,6 +400,9 @@ describe('Panel ARIA and key-only WASM phase contract', () => {
 
       // Make JSON valid so save button enables, then submit with empty name to trigger name error
       if (jsonInput) changeValue(jsonInput, '["valid"]');
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 275));
+      });
       await flushMicrotasks();
 
       expect(jsonInput?.getAttribute('aria-invalid')).toBeNull();

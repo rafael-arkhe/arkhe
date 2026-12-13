@@ -22,15 +22,18 @@ function AppShell() {
   const [validations, setValidations] = useState<Record<string, TrustRootValidation>>({});
   const topbarTriggerRef = useRef<HTMLButtonElement | null>(null);
   const inFlightValidationsRef = useRef<Set<string>>(new Set());
+  const cachedValidationsRef = useRef<Map<string, TrustRootValidation>>(new Map());
 
   const onEnsureValidated = useCallback(
     (trustRootJson: string) => {
       if (wasm.kind !== 'ready' || typeof wasm.api.validateTrustRoot !== 'function') return;
+      if (cachedValidationsRef.current.has(trustRootJson)) return;
       if (inFlightValidationsRef.current.has(trustRootJson)) return;
       inFlightValidationsRef.current.add(trustRootJson);
       void wasm.api
         .validateTrustRoot(trustRootJson)
         .then((result) => {
+          cachedValidationsRef.current.set(trustRootJson, result);
           setValidations((prev) =>
             prev[trustRootJson] ? prev : { ...prev, [trustRootJson]: result },
           );
