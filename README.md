@@ -1,9 +1,9 @@
 > [!WARNING]
 > **Repositório consolidado e em processo de arquivamento (somente leitura):**
 > Este repositório foi consolidado no monorepo Cargo unificado [**`rafael-arkhe/arkhe-chain`**](https://github.com/rafael-arkhe/arkhe-chain) preservando o histórico Git. Todo desenvolvimento ativo continua lá:
-> - Provas formais Lean 4 (`lean-llm-agi/`) → [`formal/lean-llm-agi/`](https://github.com/rafael-arkhe/arkhe-chain/tree/main/formal/lean-llm-agi)
-> - Modo bare-metal `no_std + alloc` (`kernel/`) → [`kernel/arkhe-kernel/`](https://github.com/rafael-arkhe/arkhe-chain/tree/main/kernel/arkhe-kernel) (`--no-default-features --features baremetal`)
-> - Verificação criptográfica e crates centrais → [`kernel/`](https://github.com/rafael-arkhe/arkhe-chain/tree/main/kernel), [`verification/`](https://github.com/rafael-arkhe/arkhe-chain/tree/main/verification) e [`evidence/`](https://github.com/rafael-arkhe/arkhe-chain/tree/main/evidence)
+> - Provas formais Lean 4 (`lean-llm-agi/`) → [formal/lean-llm-agi/](https://github.com/rafael-arkhe/arkhe-chain/tree/main/formal/lean-llm-agi)
+> - Modo bare-metal `no_std + alloc` (`kernel/`) → [kernel/arkhe-kernel/](https://github.com/rafael-arkhe/arkhe-chain/tree/main/kernel/arkhe-kernel) (`--no-default-features --features baremetal`)
+> - Verificação criptográfica e crates centrais → [kernel/](https://github.com/rafael-arkhe/arkhe-chain/tree/main/kernel), [verification/](https://github.com/rafael-arkhe/arkhe-chain/tree/main/verification) e [evidence/](https://github.com/rafael-arkhe/arkhe-chain/tree/main/evidence)
 >
 > Após o merge da consolidação, este repositório deve ser arquivado em modo somente leitura.
 
@@ -54,9 +54,10 @@ cargo run -p arkhe-cli --bin arkhe -- verify-ovb /tmp/demo.ovb
 # CLI nativo `arkhe-verify` para verificação de modelos GGUF e atestações (safe-core-monorepo/crates/arkhe-verify)
 cargo run -p arkhe-verify -- --help
 
-# Testes da biblioteca de produção `arkhe-verify-core` (crate somente biblioteca, sem binário)
+# Testes do crate WASM de políticas em `verification/arkhe-proof-release`
+# (o crate biblioteca canônico `arkhe-verify-core` foi consolidado em rafael-arkhe/arkhe-chain)
 cd ../verification/arkhe-proof-release
-cargo test -p arkhe-verify-core
+cargo test -p arkhe-policy-verify-wasm
 ```
 
 ### 2. Interface web (`arkhe-ui`) e pré-requisito WASM (`pkg-web/`)
@@ -500,7 +501,7 @@ Arkhe oferece cinco serviços, cada um ancorado em primitiva madura. Para cada: 
 
 | Campo | Valor |
 |---|---|
-| Biblioteca de produção | `verification/arkhe-proof-release/verification/crates/arkhe-verify-core/` (somente biblioteca `lib.rs`, sem alvo binário `[[bin]]`) |
+| Biblioteca de produção | [rafael-arkhe/arkhe-chain — verification/crates/arkhe-verify-core/](https://github.com/rafael-arkhe/arkhe-chain/tree/main/verification/crates/arkhe-verify-core) (consolidada conforme `architecture-registry.toml`; somente biblioteca `lib.rs`, sem alvo binário `[[bin]]`) |
 | CLI unificado no repositório | `safe-core-monorepo/crates/arkhe-cli/` (`[[bin]] name = "arkhe"`, 15 subcomandos delegando em `arkhe-verify`) |
 | CLI de verificação GGUF/atestações | `safe-core-monorepo/crates/arkhe-verify/` (binário `arkhe-verify` via `safe-core-monorepo/crates/arkhe-verify/src/main.rs` + fachada nativa `lib.rs`) |
 | Testes (`arkhe-verify-core`) | 161 (0 falhas) |
