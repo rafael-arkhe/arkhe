@@ -115,9 +115,9 @@ describe('App — perfis locais de trust root, validação WASM e persistência'
     verifyState.loadVerify.mockReset();
     verifyState.loadVerify.mockResolvedValue({
       verifyAttestation: async (a, t) => verifyState.verifyAttestation(a, t),
+      validateTrustRoot: async (t) => verifyState.validateTrustRoot(t),
       verifyOvbBundle: vi.fn(),
       tamperOvbReceiptByte: vi.fn(),
-      validateTrustRoot: async (t) => verifyState.validateTrustRoot(t),
       dispose: vi.fn(),
     });
   });

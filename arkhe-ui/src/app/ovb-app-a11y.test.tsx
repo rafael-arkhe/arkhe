@@ -48,7 +48,7 @@ const mockVerifyApi: VerifyApi = {
       {
         index: 3,
         path: 'receipts/04.cbor',
-        receiptId: 'AFIR-04',
+        receiptId: 'receipt-04',
         blake3Hex: 'a1b2c3d4e5f60718293a4b5c',
         expectedBlake3Hex: 'a1b2c3d4e5f60718293a4b5c',
         ok: true,
@@ -64,7 +64,7 @@ const mockVerifyApi: VerifyApi = {
       wasmDigest: null,
       policyDigest: null,
       receiptCount: 12,
-      archiveBytes: 2048,
+      archiveBytes: 4096,
     },
     error: null,
   })),

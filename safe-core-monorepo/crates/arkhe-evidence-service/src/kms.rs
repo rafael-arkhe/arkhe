@@ -29,6 +29,36 @@ pub const DEFAULT_KMS_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 /// Tempo limite padrão para cada operação RPC de assinatura no KMS/HSM.
 pub const DEFAULT_KMS_RPC_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Tempo máximo padrão de ociosidade antes de renovar a sessão mTLS persistente do KMS/HSM.
+pub const DEFAULT_KMS_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Tempo de vida máximo padrão da sessão mTLS persistente do KMS/HSM antes de exigir novo handshake SPIFFE.
+pub const DEFAULT_KMS_MAX_CONNECTION_AGE: Duration = Duration::from_secs(240);
+
+/// Política de reutilização da sessão mTLS persistente de [`KmsEnclaveSigner`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KmsSessionConfig {
+    /// Tempo máximo de ociosidade antes de descartar a sessão mTLS em cache.
+    pub idle_timeout: Duration,
+    /// Tempo de vida máximo da sessão mTLS antes de forçar reconexão e nova verificação SPIFFE.
+    pub max_connection_age: Duration,
+}
+
+impl Default for KmsSessionConfig {
+    fn default() -> Self {
+        Self {
+            idle_timeout: DEFAULT_KMS_IDLE_TIMEOUT,
+            max_connection_age: DEFAULT_KMS_MAX_CONNECTION_AGE,
+        }
+    }
+}
+
+struct KmsSession {
+    stream: BufReader<StreamOwned<ClientConnection, TcpStream>>,
+    created_at: Instant,
+    last_used: Instant,
+}
+
 /// Requisição RPC de assinatura enviada ao endpoint KMS/HSM sobre mTLS.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct KmsSignRequest {
@@ -109,8 +139,18 @@ pub struct KmsEnclaveSigner {
 
 impl KmsEnclaveSigner {
     /// Valida a configuração mTLS/SPIFFE e o pacote de atestação provisionado
-    /// para `TeePlatform::HsmKms`, falhando fechado se qualquer campo for inválido.
+    /// para `TeePlatform::HsmKms` usando [`KmsSessionConfig::default`], falhando
+    /// fechado se qualquer campo for inválido.
     pub fn new(cfg: KmsSignerConfig) -> Result<Self, EvidenceClientError> {
+        Self::with_session_config(cfg, KmsSessionConfig::default())
+    }
+
+    /// Valida a configuração mTLS/SPIFFE e inicializa [`KmsEnclaveSigner`] com
+    /// política explícita de sessão mTLS persistente ([`KmsSessionConfig`]).
+    pub fn with_session_config(
+        cfg: KmsSignerConfig,
+        session_config: KmsSessionConfig,
+    ) -> Result<Self, EvidenceClientError> {
         if cfg.endpoint.trim().is_empty() {
             return Err(EvidenceClientError::Unavailable(
                 "endpoint do KMS/HSM não pode ser vazio".to_string(),
@@ -230,6 +270,7 @@ impl KmsEnclaveSigner {
                 ))
             }
         })?;
+        let _ = tcp.set_nodelay(true);
         tcp.set_read_timeout(Some(self.rpc_timeout)).map_err(|e| {
             EvidenceClientError::Io(format!("falha ao configurar read_timeout: {e}"))
         })?;
@@ -420,8 +461,91 @@ impl EnclaveSigner for KmsEnclaveSigner {
             }
         };
 
-        let resp: KmsSignResponse = serde_json::from_str(line.trim())
+impl EnclaveSigner for KmsEnclaveSigner {
+    fn platform(&self) -> TeePlatform {
+        TeePlatform::HsmKms
+    }
+
+    fn public_key_hex(&self) -> &str {
+        &self.public_key_hex
+    }
+
+    fn attestation(&self) -> TeeAttestationEvidence {
+        self.attestation.clone()
+    }
+
+    fn sign_checkpoint_bytes(&self, message: &[u8]) -> Result<String, EvidenceClientError> {
+        let req = KmsSignRequest {
+            key_id: self.key_id.clone(),
+            context_hex: hex::encode(ML_DSA_65_CTX),
+            message_hex: hex::encode(message),
+        };
+        let mut encoded = serde_json::to_string(&req)
             .map_err(|e| EvidenceClientError::Serialization(e.to_string()))?;
+        encoded.push('\n');
+
+        let resp = {
+            let mut guard = match self.session.lock() {
+                Ok(g) => g,
+                Err(poisoned) => {
+                    let mut g = poisoned.into_inner();
+                    *g = None;
+                    g
+                }
+            };
+
+            let now = Instant::now();
+            if let Some(existing) = guard.as_ref() {
+                if self.is_session_expired(existing, now) {
+                    *guard = None;
+                }
+            }
+
+            let reused = guard.is_some();
+            if reused {
+                self.reuse_count.fetch_add(1, Ordering::Relaxed);
+            } else {
+                *guard = Some(self.dial_session()?);
+            }
+
+            let first_attempt = {
+                let session = guard.as_mut().expect("sessão KMS inicializada");
+                self.exchange_on_session(session, encoded.as_bytes())
+            };
+
+            match first_attempt {
+                Ok(resp) => {
+                    if let Some(session) = guard.as_mut() {
+                        if self.is_session_expired(session, Instant::now()) {
+                            *guard = None;
+                        } else {
+                            session.last_used = Instant::now();
+                        }
+                    }
+                    resp
+                }
+                Err(err) => {
+                    *guard = None;
+                    let retryable = reused
+                        && matches!(
+                            err,
+                            EvidenceClientError::Unavailable(_) | EvidenceClientError::Io(_)
+                        );
+                    if retryable {
+                        let mut fresh = self.dial_session()?;
+                        let resp = self.exchange_on_session(&mut fresh, encoded.as_bytes())?;
+                        if !self.is_session_expired(&fresh, Instant::now()) {
+                            fresh.last_used = Instant::now();
+                            *guard = Some(fresh);
+                        }
+                        resp
+                    } else {
+                        return Err(err);
+                    }
+                }
+            }
+        };
+
         match resp {
             KmsSignResponse::Signature { signature_hex } => {
                 let sig_bytes = hex::decode(&signature_hex).map_err(|e| {

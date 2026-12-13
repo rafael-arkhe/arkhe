@@ -56,6 +56,7 @@ export {
   VerifyWorkerError,
   type VerifyWorkerErrorCode,
 } from './verify-protocol';
+export type { WorkerLike } from './verify-worker-supervisor';
 export {
   type BatchItemOutcome,
   type BatchRunOptions,
@@ -80,7 +81,6 @@ export {
   type VerifyWorkerLifecycleEvent,
   type VerifyWorkerLifecycleListener,
   type WorkerFactory,
-  type WorkerLike,
   type WorkerSupervisorOptions,
 } from './verify-worker-supervisor';
 
@@ -366,8 +366,13 @@ export function createEphemeralVerifyApi(options: EphemeralVerifyApiOptions = {}
         (id) => ({ type: 'verify', id, attestationJson, trustRootJson }),
         callOptions,
       ),
-    verifyOvbBundle: (bundleBytes, trustRootJson, callOptions) =>
-      runInEphemeralWorker<OvbVerificationReport>(
+    verifyOvbBundle: (bundleBytes, trustRootJson, callOptionsOrLocale) => {
+      const normalizedOptions: VerifyCallOptions | undefined =
+        typeof callOptionsOrLocale === 'string'
+          ? { locale: callOptionsOrLocale }
+          : callOptionsOrLocale;
+      const locale = normalizedOptions?.locale?.trim();
+      return runInEphemeralWorker<OvbVerificationReport>(
         'ovb-result',
         (data) => (data.type === 'ovb-result' ? data.report : undefined),
         (id) => ({
@@ -375,9 +380,11 @@ export function createEphemeralVerifyApi(options: EphemeralVerifyApiOptions = {}
           id,
           bundleBytes,
           ...(trustRootJson !== undefined ? { trustRootJson } : {}),
+          ...(locale ? { locale } : {}),
         }),
-        callOptions,
-      ),
+        normalizedOptions,
+      );
+    },
     tamperOvbReceiptByte: (bundleBytes, receiptIndex, callOptions) =>
       runInEphemeralWorker<Uint8Array>(
         'tamper-result',

@@ -103,9 +103,9 @@ describe('App semantics — landmarks, navegação shell e hierarquia de cabeça
     verifyState.loadVerify.mockReset();
     verifyState.loadVerify.mockResolvedValue({
       verifyAttestation: (a, t) => verifyState.verifyAttestation(a, t),
+      validateTrustRoot: vi.fn(),
       verifyOvbBundle: vi.fn(),
       tamperOvbReceiptByte: vi.fn(),
-      validateTrustRoot: vi.fn(),
       dispose: vi.fn(),
     });
 

@@ -14,21 +14,26 @@
  *   um URL `file:` e `fileURLToPath` rebentaria.
  */
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
 const TOKENS_PATH = fileURLToPath(new URL('../src/tokens/arkhe-tokens.css', import.meta.url));
+const requireFromTest = createRequire(import.meta.url);
 
 function readCssWithImports(filePath: string, seen = new Set<string>()): string {
-  const canonical = resolve(filePath);
-  if (seen.has(canonical)) return '';
-  seen.add(canonical);
-  const raw = readFileSync(canonical, 'utf8');
-  return raw.replace(/@import\s+['"]([^'"]+)['"]\s*;/g, (_match, relPath: string) =>
-    readCssWithImports(resolve(dirname(canonical), relPath), seen),
-  );
+  const absPath = resolve(filePath);
+  if (seen.has(absPath)) return '';
+  seen.add(absPath);
+  const content = readFileSync(absPath, 'utf8');
+  return content.replace(/@import\s+["']([^"']+)["']\s*;/g, (_match, specifier: string) => {
+    const targetPath = specifier.startsWith('.')
+      ? resolve(dirname(absPath), specifier)
+      : requireFromTest.resolve(specifier);
+    return readCssWithImports(targetPath, seen);
+  });
 }
 
 // ---------------------------------------------------------------------------

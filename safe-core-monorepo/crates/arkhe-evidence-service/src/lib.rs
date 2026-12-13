@@ -31,8 +31,9 @@ pub use keys::{
     load_secret_bytes_strict,
 };
 pub use kms::{
-    KmsEnclaveSigner, KmsSignRequest, KmsSignResponse, KmsSignerConfig,
-    DEFAULT_KMS_CONNECT_TIMEOUT, DEFAULT_KMS_RPC_TIMEOUT,
+    KmsEnclaveSigner, KmsSessionConfig, KmsSignRequest, KmsSignResponse, KmsSignerConfig,
+    DEFAULT_KMS_CONNECT_TIMEOUT, DEFAULT_KMS_IDLE_TIMEOUT, DEFAULT_KMS_MAX_CONNECTION_AGE,
+    DEFAULT_KMS_RPC_TIMEOUT,
 };
 pub use service::{
     spawn_mtls_service, spawn_mtls_service_with_config, MtlsServerConfig, MtlsServerHandle,
@@ -42,9 +43,10 @@ pub use service::{
 #[cfg(any(test, feature = "local-dev-simulator"))]
 pub use witness::InMemoryWitness;
 pub use witness::{
-    RemoteMtlsWitness, RemoteMtlsWitnessConfig, RemoteWitness, WitnessQuorumAnchor,
-    WitnessRpcRequest, WitnessRpcResponse, DEFAULT_WITNESS_CONNECT_TIMEOUT,
-    DEFAULT_WITNESS_RPC_TIMEOUT,
+    default_witness_pool_config, RemoteMtlsWitness, RemoteMtlsWitnessConfig, RemoteWitness,
+    WitnessQuorumAnchor, WitnessRpcRequest, WitnessRpcResponse, DEFAULT_WITNESS_CONNECT_TIMEOUT,
+    DEFAULT_WITNESS_MAX_CONNECTION_AGE, DEFAULT_WITNESS_POOL_IDLE_TIMEOUT,
+    DEFAULT_WITNESS_POOL_MAX_SIZE, DEFAULT_WITNESS_RPC_TIMEOUT,
 };
 pub use witness_node::{
     load_ed25519_signing_key_from_path, spawn_witness_mtls_server,

@@ -207,21 +207,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map_err(|e| format!("JSON de atestação KMS inválido: {e}"))?;
 
     let signer = Arc::new(
-        KmsEnclaveSigner::new(KmsSignerConfig {
-            endpoint: kms_endpoint,
-            server_name: kms_server_name,
-            workload_spiffe_id: workload_spiffe_id.clone(),
-            expected_kms_spiffe_id,
-            client_cert_pem: outbound_cert_pem.clone(),
-            client_key_pem: outbound_key_pem.clone(),
-            ca_bundle_pem: outbound_ca_pem.clone(),
-            key_id: kms_key_id,
-            public_key_hex: kms_public_key_hex,
-            attestation,
-            attestation_root_public_key_hex,
-            connect_timeout: kms_connect_timeout,
-            rpc_timeout: kms_rpc_timeout,
-        })
+        KmsEnclaveSigner::with_session_config(
+            KmsSignerConfig {
+                endpoint: kms_endpoint,
+                server_name: kms_server_name,
+                workload_spiffe_id: workload_spiffe_id.clone(),
+                expected_kms_spiffe_id,
+                client_cert_pem: outbound_cert_pem.clone(),
+                client_key_pem: outbound_key_pem.clone(),
+                ca_bundle_pem: outbound_ca_pem.clone(),
+                key_id: kms_key_id,
+                public_key_hex: kms_public_key_hex,
+                attestation,
+                attestation_root_public_key_hex,
+                connect_timeout: kms_connect_timeout,
+                rpc_timeout: kms_rpc_timeout,
+            },
+            KmsSessionConfig::default(),
+        )
         .map_err(|e| format!("falha ao inicializar assinador KMS/HSM: {e}"))?,
     );
 

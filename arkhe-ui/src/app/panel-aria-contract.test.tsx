@@ -21,7 +21,7 @@ const mocks = vi.hoisted(() => ({
   nativeInspectionAvailable: vi.fn<() => boolean>(() => false),
   inspectGgufModel: vi.fn(),
   pickGgufModelFile: vi.fn(),
-  subscribeGgufFileDrop: vi.fn((_handlers?: unknown) => () => {}),
+  subscribeGgufFileDrop: vi.fn((..._args: unknown[]) => () => {}),
   verifyModelAttestation: vi.fn(),
   updaterAvailable: vi.fn<() => boolean>(() => false),
   checkForUpdate: vi.fn(),
@@ -39,7 +39,7 @@ vi.mock('./gguf-adapter', async () => {
     nativeInspectionAvailable: () => mocks.nativeInspectionAvailable(),
     inspectGgufModel: (...args: unknown[]) => mocks.inspectGgufModel(...args),
     pickGgufModelFile: (...args: unknown[]) => mocks.pickGgufModelFile(...args),
-    subscribeGgufFileDrop: (handlers: unknown) => mocks.subscribeGgufFileDrop(handlers),
+    subscribeGgufFileDrop: (...args: unknown[]) => mocks.subscribeGgufFileDrop(...args),
     verifyModelAttestation: (...args: unknown[]) => mocks.verifyModelAttestation(...args),
   };
 });
