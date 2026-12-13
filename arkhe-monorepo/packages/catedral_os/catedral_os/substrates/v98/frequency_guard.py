@@ -3,11 +3,12 @@
 frequency_guard.py — Validação de faixas de frequência com base no PDFF (Res. 789/2026).
 Inclui faixas de aviação, satélite, astronomia, TV 3.0 e 5G.
 """
-from decimal import Decimal, ROUND_HALF_EVEN
-from typing import Union, Optional, List, Tuple, Dict, Any
-from dataclasses import dataclass
+
 import csv
+from dataclasses import dataclass
+from decimal import ROUND_HALF_EVEN, Decimal
 from pathlib import Path
+from typing import Optional, Union
 
 
 @dataclass
@@ -27,30 +28,24 @@ class FrequencyGuard:
         # ---- Emergência e Aviação (intocáveis) ----
         (Decimal("121.500"), Decimal("121.500"), "emergency_121_5"),
         (Decimal("108.000"), Decimal("137.000"), "aviation_108_137"),
-
         # ---- COSPAS-SARSAT ----
         (Decimal("406.000"), Decimal("406.100"), "cospas_ul_406"),
         (Decimal("1544.000"), Decimal("1545.000"), "cospas_dl_1544_1545"),
-
         # ---- GNSS/RNSS (GPS, Galileo, GLONASS) ----
         (Decimal("1559.000"), Decimal("1610.000"), "gnss_rnss_1559_1610"),
-
         # ---- Astronomia rádio (ITU RR 5.340) ----
         (Decimal("1400.000"), Decimal("1427.000"), "astronomy_rr_5_340"),
-
         # ---- MSS (Móvel por Satélite) ----
         (Decimal("1525.000"), Decimal("1559.000"), "mss_downlink_1525_1559"),
         (Decimal("1626.500"), Decimal("1660.500"), "mss_uplink_1626_1660"),
-
         # ---- TV 3.0 (faixa de 300 MHz) ----
         (Decimal("250.000"), Decimal("322.000"), "tv_30_250_322"),
-
         # ---- 5G (faixas leiloadas no Brasil) ----
-        (Decimal("2300.000"), Decimal("2400.000"), "5g_2300_2400"),   # 2.3 GHz
-        (Decimal("3300.000"), Decimal("3800.000"), "5g_3300_3800"),   # 3.5 GHz (n78)
+        (Decimal("2300.000"), Decimal("2400.000"), "5g_2300_2400"),  # 2.3 GHz
+        (Decimal("3300.000"), Decimal("3800.000"), "5g_3300_3800"),  # 3.5 GHz (n78)
     ]
 
-    def __init__(self, bands: Optional[List[Tuple[Decimal, Decimal, str]]] = None):
+    def __init__(self, bands: Optional[list[tuple[Decimal, Decimal, str]]] = None):
         """
         Inicializa o guardião com uma lista de faixas.
         Se bands for None, usa DEFAULT_BANDS.
@@ -97,7 +92,7 @@ class FrequencyGuard:
         (valores em MHz, com precisão decimal)
         """
         bands = []
-        with open(csv_path, 'r', encoding='utf-8') as f:
+        with open(csv_path, encoding="utf-8") as f:
             reader = csv.reader(f)
             for row in reader:
                 if len(row) >= 3:

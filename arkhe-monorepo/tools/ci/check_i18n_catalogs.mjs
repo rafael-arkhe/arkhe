@@ -3,10 +3,10 @@
  * CI i18n catalog validator for rafael-arkhe/arkhe.
  *
  * Verifies:
- *  1. 100% key parity between pt-BR.json and en-US.json.
- *  2. 100% placeholder ({name}) parity between pt-BR and en-US values.
- *  3. Non-empty string values for every key in both locales.
- *  4. Every catalog key referenced in Rust source files exists in both catalogs.
+ *  1. 100% key parity across pt-BR.json, pt-PT.json, and en-US.json.
+ *  2. 100% placeholder ({name}) parity across pt-BR, pt-PT, and en-US values.
+ *  3. Non-empty string values for every key in all locales.
+ *  4. Every catalog key referenced in Rust source files exists in all catalogs.
  *  5. Zero pt-PT prohibited terms in pt-BR.json.
  */
 
@@ -22,6 +22,7 @@ const LOCALES_DIR = path.join(
   "locales"
 );
 const PT_BR_PATH = path.join(LOCALES_DIR, "pt-BR.json");
+const PT_PT_PATH = path.join(LOCALES_DIR, "pt-PT.json");
 const EN_US_PATH = path.join(LOCALES_DIR, "en-US.json");
 
 const PT_PT_FORBIDDEN = [
@@ -77,14 +78,19 @@ function walkRustFiles(dir) {
 function main() {
   const violations = [];
   const ptBr = loadCatalog(PT_BR_PATH);
+  const ptPt = loadCatalog(PT_PT_PATH);
   const enUs = loadCatalog(EN_US_PATH);
 
   const ptKeys = new Set(Object.keys(ptBr));
+  const ptPtKeys = new Set(Object.keys(ptPt));
   const enKeys = new Set(Object.keys(enUs));
 
   for (const key of ptKeys) {
     if (!enKeys.has(key)) {
       violations.push(`Key '${key}' exists in pt-BR.json but is missing from en-US.json`);
+    }
+    if (!ptPtKeys.has(key)) {
+      violations.push(`Key '${key}' exists in pt-BR.json but is missing from pt-PT.json`);
     }
   }
   for (const key of enKeys) {
@@ -92,13 +98,23 @@ function main() {
       violations.push(`Key '${key}' exists in en-US.json but is missing from pt-BR.json`);
     }
   }
+  for (const key of ptPtKeys) {
+    if (!ptKeys.has(key)) {
+      violations.push(`Key '${key}' exists in pt-PT.json but is missing from pt-BR.json`);
+    }
+  }
 
   for (const key of [...ptKeys].sort()) {
     const ptVal = ptBr[key];
+    const ptPtVal = ptPt[key];
     const enVal = enUs[key];
 
     if (typeof ptVal !== "string" || ptVal.trim().length === 0) {
       violations.push(`pt-BR.json key '${key}' must be a non-empty string`);
+      continue;
+    }
+    if (typeof ptPtVal !== "string" || ptPtVal.trim().length === 0) {
+      violations.push(`pt-PT.json key '${key}' must be a non-empty string`);
       continue;
     }
     if (typeof enVal !== "string" || enVal.trim().length === 0) {
@@ -107,10 +123,16 @@ function main() {
     }
 
     const ptPh = extractPlaceholders(ptVal);
+    const ptPtPh = extractPlaceholders(ptPtVal);
     const enPh = extractPlaceholders(enVal);
     if (JSON.stringify(ptPh) !== JSON.stringify(enPh)) {
       violations.push(
         `Placeholder mismatch for '${key}': pt-BR=${JSON.stringify(ptPh)} vs en-US=${JSON.stringify(enPh)}`
+      );
+    }
+    if (JSON.stringify(ptPh) !== JSON.stringify(ptPtPh)) {
+      violations.push(
+        `Placeholder mismatch for '${key}': pt-BR=${JSON.stringify(ptPh)} vs pt-PT=${JSON.stringify(ptPtPh)}`
       );
     }
 
@@ -125,7 +147,7 @@ function main() {
     }
   }
 
-  // Verify every referenced arkhe_l10n key in Rust source exists in both catalogs.
+  // Verify every referenced arkhe_l10n key in Rust source exists in all catalogs.
   const keyCallRe =
     /(?:arkhe_l10n::|\b)t(?:_fmt)?(?:_for)?\(\s*(?:[^,"]+,\s*)?"([a-z0-9_]+(?:\.[a-z0-9_]+)+)"/g;
   for (const dir of SOURCE_SCAN_DIRS) {
@@ -133,7 +155,7 @@ function main() {
       const text = fs.readFileSync(file, "utf8");
       for (const m of text.matchAll(keyCallRe)) {
         const key = m[1];
-        if (!ptKeys.has(key) || !enKeys.has(key)) {
+        if (!ptKeys.has(key) || !ptPtKeys.has(key) || !enKeys.has(key)) {
           const rel = path.relative(REPO_ROOT, file);
           violations.push(`Referenced key '${key}' in ${rel} is missing from catalog`);
         }
@@ -150,7 +172,7 @@ function main() {
   }
 
   console.log(
-    `i18n catalog check PASSED: ${ptKeys.size} key(s) verified with 100% pt-BR/en-US parity and 0 pt-PT terms.`
+    `i18n catalog check PASSED: ${ptKeys.size} key(s) verified with 100% pt-BR/pt-PT/en-US parity and 0 pt-PT terms in pt-BR.`
   );
 }
 

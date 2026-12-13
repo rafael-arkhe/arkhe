@@ -16,7 +16,6 @@ da rede target (`tau`). Sem dependencia de framework externo.
 from __future__ import annotations
 
 import logging
-from typing import Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -32,8 +31,7 @@ def relu(x: np.ndarray) -> np.ndarray:
 class DQNetwork:
     """MLP numpy: obs -> [relu -> relu -> linear] -> acoes."""
 
-    def __init__(self, in_dim: int, hidden: int, out_dim: int,
-                 seed: Optional[int] = None):
+    def __init__(self, in_dim: int, hidden: int, out_dim: int, seed: int | None = None):
         rng = np.random.default_rng(seed)
         self.w1 = rng.standard_normal((in_dim, hidden)) * np.sqrt(1.0 / in_dim)
         self.b1 = np.zeros(hidden, dtype=np.float64)
@@ -42,7 +40,7 @@ class DQNetwork:
         self.w3 = rng.standard_normal((hidden, out_dim)) * np.sqrt(1.0 / hidden)
         self.b3 = np.zeros(out_dim, dtype=np.float64)
 
-    def forward(self, x: np.ndarray) -> Tuple[np.ndarray, tuple]:
+    def forward(self, x: np.ndarray) -> tuple[np.ndarray, tuple]:
         z1 = x @ self.w1 + self.b1
         a1 = relu(z1)
         z2 = a1 @ self.w2 + self.b2
@@ -76,7 +74,7 @@ class DQNetwork:
             w -= lr * g
         return loss
 
-    def copy_from(self, other: "DQNetwork") -> None:
+    def copy_from(self, other: DQNetwork) -> None:
         self.w1 = other.w1.copy()
         self.b1 = other.b1.copy()
         self.w2 = other.w2.copy()
@@ -88,12 +86,23 @@ class DQNetwork:
 class DoubleDQNAgent:
     """Agente Double DQN com replay priorizado e exploracao epsilon-greedy."""
 
-    def __init__(self, obs_dim: int, act_dim: int, hidden: int = 48,
-                 gamma: float = 0.95, lr: float = 1e-3, tau: float = 0.02,
-                 eps_start: float = 0.9, eps_min: float = 0.05,
-                 eps_decay: float = 0.995, batch_size: int = 32,
-                 buffer_capacity: int = 10000, alpha: float = 0.6,
-                 beta: float = 0.4, seed: Optional[int] = None):
+    def __init__(
+        self,
+        obs_dim: int,
+        act_dim: int,
+        hidden: int = 48,
+        gamma: float = 0.95,
+        lr: float = 1e-3,
+        tau: float = 0.02,
+        eps_start: float = 0.9,
+        eps_min: float = 0.05,
+        eps_decay: float = 0.995,
+        batch_size: int = 32,
+        buffer_capacity: int = 10000,
+        alpha: float = 0.6,
+        beta: float = 0.4,
+        seed: int | None = None,
+    ):
         self.obs_dim = obs_dim
         self.act_dim = act_dim
         self.eps_start = eps_start
@@ -116,7 +125,7 @@ class DoubleDQNAgent:
         self.steps = 0
 
     # ------------------------------------------------------------------ #
-    def select_action(self, obs: np.ndarray) -> Tuple[int, np.ndarray]:
+    def select_action(self, obs: np.ndarray) -> tuple[int, np.ndarray]:
         """Greedy (Double DQN) com exploracao epsilon-greedy."""
         q = self.online.forward(obs.reshape(1, -1))[0][0]
         if self.rng.random() < self._eps:
@@ -176,7 +185,7 @@ class DoubleDQNAgent:
         ):
             target_w[:] = self.tau * online_w + (1.0 - self.tau) * target_w
 
-    def decay_epsilon(self, factor: Optional[float] = None) -> None:
+    def decay_epsilon(self, factor: float | None = None) -> None:
         factor = factor or self.eps_decay
         self._eps = max(self.eps_min, self._eps * factor)
 

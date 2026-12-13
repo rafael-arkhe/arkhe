@@ -25,8 +25,8 @@ use crate::hash::{
 };
 use crate::merkle::{merkle_root_from_leaves, verify_consistency_inner, verify_inclusion_inner};
 use crate::ovb::{
-    tamper_ovb_receipt_byte_inner, verify_ovb_bundle_inner,
-    verify_ovb_bundle_with_trust_root_inner, OvbVerificationReport,
+    tamper_ovb_receipt_byte_inner, verify_ovb_bundle_inner, verify_ovb_bundle_with_locale_inner,
+    OvbMetadata, OvbVerdictKind, OvbVerificationReport,
 };
 use crate::quorum::verify_witness_quorum_inner;
 use crate::set::{verify_rekor_set_inner, RekorSetInput};
@@ -275,6 +275,44 @@ pub fn verify_mmr_consistency_v2(old_root_hex: &str, new_root_hex: &str, proof_j
     crate::mmr::verify_mmr_consistency_v2_inner(old_root_hex, new_root_hex, proof_json).is_ok()
 }
 
+/// Confere, em modo somente leitura, um checkpoint `arkhe-mmr@1` (emitido por
+/// `arkhe-wormgraph`) serializado em JSON (`ArkheMmrAt1Checkpoint`).
+///
+/// Valida `leaf_count`, `mmr_size`, `profile_digest_hex` (quando presente) e o
+/// bagging de picos com `mmr_size` em big-endian. Nunca entra em pânico nem
+/// lança exceção; devolve `false` para entradas inválidas.
+#[wasm_bindgen]
+pub fn verify_arkhe_mmr_at_1_checkpoint(checkpoint_json: &str) -> bool {
+    let Ok(checkpoint) = serde_json::from_str::<crate::mmr::ArkheMmrAt1Checkpoint>(checkpoint_json)
+    else {
+        return false;
+    };
+    crate::mmr::verify_arkhe_mmr_at_1_checkpoint_inner(&checkpoint, None).is_ok()
+}
+
+/// Confere um checkpoint `arkhe-mmr@1` regenerando picos e raiz a partir de um
+/// array JSON de `record_hashes` em hex (32 bytes cada).
+///
+/// Nunca entra em pânico nem lança exceção; devolve `false` para entradas inválidas.
+#[wasm_bindgen]
+pub fn verify_arkhe_mmr_at_1_records(checkpoint_json: &str, record_hashes_hex_json: &str) -> bool {
+    let Ok(checkpoint) = serde_json::from_str::<crate::mmr::ArkheMmrAt1Checkpoint>(checkpoint_json)
+    else {
+        return false;
+    };
+    let Ok(hashes_hex) = serde_json::from_str::<Vec<String>>(record_hashes_hex_json) else {
+        return false;
+    };
+    let mut records = Vec::with_capacity(hashes_hex.len());
+    for hash_hex in &hashes_hex {
+        let Ok(digest) = decode_fixed_hex::<32>(hash_hex) else {
+            return false;
+        };
+        records.push(digest);
+    }
+    crate::mmr::verify_arkhe_mmr_at_1_checkpoint_inner(&checkpoint, Some(&records)).is_ok()
+}
+
 /// §2.1 — confere que ao menos `threshold` witnesses **distintos** e
 /// confiáveis assinaram `subject`.
 ///
@@ -427,7 +465,8 @@ pub fn attestation_subject_hex(attestation_json: &str) -> String {
 #[allow(deprecated)]
 #[wasm_bindgen]
 pub fn verify_ovb_bundle(bundle_bytes: &[u8]) -> String {
-    render_ovb_report(&verify_ovb_bundle_inner(bundle_bytes))
+    let locale = arkhe_l10n::Locale::from_env();
+    render_ovb_report(&verify_ovb_bundle_inner(bundle_bytes), locale)
 }
 
 /// Verifica um pacote `.ovb` (ZIP offline v2) exigindo que a chave pública
@@ -437,20 +476,62 @@ pub fn verify_ovb_bundle(bundle_bytes: &[u8]) -> String {
 /// ausente devolvem relatório JSON com `ok: false` (fail-closed).
 #[wasm_bindgen]
 pub fn verify_ovb_bundle_with_trust_root(bundle_bytes: &[u8], trust_root_json: &str) -> String {
-    let trust_root = match TrustRoot::parse(trust_root_json) {
-        Ok(tr) => tr,
-        Err(err) => {
-            return format!(
-                "{{\"ok\":false,\"verdict_kind\":\"untrusted_signer\",\"passed_phases\":0,\"total_phases\":10,\"passed_checks\":0,\"total_checks\":0,\"phases\":[],\"metadata\":{{\"format_version\":null,\"bundle_id\":null,\"algorithm\":null,\"mmr_root\":null,\"computed_mmr_root\":null,\"wasm_digest\":null,\"policy_digest\":null,\"receipt_count\":0,\"archive_bytes\":{}}},\"receipts\":[],\"error\":\"trust root inválido: {}\"}}",
-                bundle_bytes.len(),
-                err.to_string().replace('"', "'")
-            );
+    verify_ovb_bundle_with_locale(
+        bundle_bytes,
+        trust_root_json,
+        arkhe_l10n::Locale::from_env().as_str(),
+    )
+}
+
+/// Verifica um pacote `.ovb` (ZIP offline v2) com suporte a localização explícita
+/// (`"en-US"`, `"pt-BR"`, `"pt-PT"`, ou prefixo `"en"`/`"pt"`).
+///
+/// Quando `trust_root_json` é vazio (ou somente espaços), executa a verificação
+/// sem trust root ancorado (fase 3.6 falha em modo fail-closed com `untrusted_signer`).
+/// Quando `trust_root_json` não é vazio, faz o parse do JSON e exige a chave do
+/// signatário no trust root.
+///
+/// Nunca lança nem entra em pânico: entradas malformadas devolvem relatório JSON
+/// estruturado com `ok: false` e diagnósticos localizados no `locale` informado.
+#[wasm_bindgen]
+pub fn verify_ovb_bundle_with_locale(
+    bundle_bytes: &[u8],
+    trust_root_json: &str,
+    locale: &str,
+) -> String {
+    let parsed_locale =
+        arkhe_l10n::Locale::parse(locale).unwrap_or_else(arkhe_l10n::Locale::from_env);
+    let trimmed = trust_root_json.trim();
+    let trust_root = if trimmed.is_empty() {
+        None
+    } else {
+        match TrustRoot::parse(trimmed) {
+            Ok(tr) => Some(tr),
+            Err(err) => {
+                let report = OvbVerificationReport {
+                    ok: false,
+                    verdict_kind: OvbVerdictKind::UntrustedSigner,
+                    passed_phases: 0,
+                    total_phases: 10,
+                    passed_checks: 0,
+                    total_checks: 0,
+                    phases: Vec::new(),
+                    metadata: OvbMetadata {
+                        archive_bytes: bundle_bytes.len(),
+                        ..OvbMetadata::default()
+                    },
+                    receipts: Vec::new(),
+                    error: Some(err.localized_message(parsed_locale)),
+                    locale: parsed_locale.as_str().to_string(),
+                };
+                return render_ovb_report(&report, parsed_locale);
+            }
         }
     };
-    render_ovb_report(&verify_ovb_bundle_with_trust_root_inner(
-        bundle_bytes,
-        Some(&trust_root),
-    ))
+    render_ovb_report(
+        &verify_ovb_bundle_with_locale_inner(bundle_bytes, trust_root.as_ref(), parsed_locale),
+        parsed_locale,
+    )
 }
 
 /// Altera deterministicamente 1 byte no recibo `receipt_index` (0-based) de um
@@ -463,13 +544,19 @@ pub fn tamper_ovb_receipt_byte(bundle_bytes: &[u8], receipt_index: usize) -> Vec
     tamper_ovb_receipt_byte_inner(bundle_bytes, receipt_index).unwrap_or_default()
 }
 
-fn render_ovb_report(report: &OvbVerificationReport) -> String {
+fn render_ovb_report(report: &OvbVerificationReport, locale: arkhe_l10n::Locale) -> String {
     match serde_json::to_string(report) {
         Ok(json) => json,
-        Err(err) => format!(
-            "{{\"ok\":false,\"verdict_kind\":\"invalid_format\",\"passed_phases\":0,\"total_phases\":10,\"passed_checks\":0,\"total_checks\":0,\"phases\":[],\"metadata\":{{\"format_version\":null,\"bundle_id\":null,\"algorithm\":null,\"mmr_root\":null,\"computed_mmr_root\":null,\"wasm_digest\":null,\"policy_digest\":null,\"receipt_count\":0,\"archive_bytes\":0}},\"receipts\":[],\"error\":\"falha ao serializar o relatório OVB: {}\"}}",
-            err.to_string().replace('"', "'")
-        ),
+        Err(err) => {
+            let detail = err.to_string().replace('"', "'");
+            let msg =
+                arkhe_l10n::t_fmt_for(locale, "ovb.wasm.serialize_error", &[("detail", &detail)]);
+            format!(
+                "{{\"ok\":false,\"verdict_kind\":\"invalid_format\",\"passed_phases\":0,\"total_phases\":10,\"passed_checks\":0,\"total_checks\":0,\"phases\":[],\"metadata\":{{\"format_version\":null,\"bundle_id\":null,\"algorithm\":null,\"mmr_root\":null,\"computed_mmr_root\":null,\"wasm_digest\":null,\"policy_digest\":null,\"receipt_count\":0,\"archive_bytes\":0}},\"receipts\":[],\"error\":\"{}\",\"locale\":\"{}\"}}",
+                msg.replace('"', "'"),
+                locale.as_str()
+            )
+        }
     }
 }
 
@@ -695,11 +782,13 @@ mod tests {
     }
 
     #[test]
+    #[allow(deprecated)]
     fn ovb_wasm_wrapper_rejects_unanchored_and_accepts_trusted_root() {
         let bundle = crate::ovb::build_demo_ovb_bundle(2, 4242).expect("build demo bundle");
         let (pk, _) = crate::pqc::deterministic_mldsa65_keypair(4242);
         let trust_root_json = format!("[\"{}\"]", encode_hex(&pk));
 
+        #[allow(deprecated)]
         let unanchored: serde_json::Value =
             serde_json::from_str(&verify_ovb_bundle(&bundle)).expect("JSON válido");
         assert_eq!(unanchored["ok"], false);
@@ -718,5 +807,70 @@ mod tests {
                 .expect("JSON válido");
         assert_eq!(malformed_tr["ok"], false);
         assert_eq!(malformed_tr["verdict_kind"], "untrusted_signer");
+    }
+
+    #[test]
+    fn wasm_verifies_evidential_v3_and_arkhe_mmr_at_1_checkpoints() {
+        // 1. ML-DSA-65 sob contexto `arkhe-evidential-v3` via superfície WASM.
+        let (pk, sk) = arkhe_pqc_core::keygen_ml_dsa_65_from_seed(&[0x77u8; 32]);
+        let pk_hex = encode_hex(&pk.to_bytes());
+        let trust_root = format!("[\"{pk_hex}\"]");
+        let payload = b"arkhe-evidential/checkpoint/v3-tee-pqc:wasm";
+        let sig = sk
+            .sign_deterministic(payload, b"arkhe-evidential-v3")
+            .expect("sign");
+        let ctx_v3_hex = "61726b68652d65766964656e7469616c2d7633";
+        assert!(verify_ml_dsa_65_with_context(
+            payload,
+            &sig,
+            &pk_hex,
+            &trust_root,
+            ctx_v3_hex
+        ));
+        // Contexto não registrado retorna false sem pânico.
+        assert!(!verify_ml_dsa_65_with_context(
+            payload,
+            &sig,
+            &pk_hex,
+            &trust_root,
+            "756e72656769737465726564"
+        ));
+
+        // 2. Checkpoint `arkhe-mmr@1` canônico de 7 folhas do `arkhe-wormgraph`.
+        let checkpoint_json = serde_json::json!({
+            "leaf_count": 7,
+            "mmr_size": 11,
+            "root_hex": "5b72738d4f0581752327a48be16dae227da624f7e0316b39f512f1f787fbdb64",
+            "peaks_hex": [
+                "ff55b1c86c203cbc5c84a79803d4f921e317a8e72c0645535db4c1cc2e7d5d94",
+                "3e405514d5bd48d670e457b92c484d3f6089cb692472e9c2ffc6a68415ba1543",
+                "fbb0dc973121b4536952de0370b3dfd5cc1eb45c432d8b7c33e8142cc9fb91ed"
+            ],
+            "profile_digest_hex": crate::mmr::ARKHE_MMR_AT_1_PROFILE_DIGEST_HEX
+        })
+        .to_string();
+        assert!(verify_arkhe_mmr_at_1_checkpoint(&checkpoint_json));
+        assert!(!verify_arkhe_mmr_at_1_checkpoint("not-json"));
+
+        let record_hashes: Vec<String> = (1..=7u8)
+            .map(|v| {
+                let mut b = [0u8; 32];
+                b[31] = v;
+                encode_hex(&b)
+            })
+            .collect();
+        let records_json = serde_json::to_string(&record_hashes).expect("serializa");
+        assert!(verify_arkhe_mmr_at_1_records(
+            &checkpoint_json,
+            &records_json
+        ));
+
+        let mut bad_records = record_hashes;
+        bad_records[4] = "00".repeat(32);
+        let bad_records_json = serde_json::to_string(&bad_records).expect("serializa");
+        assert!(!verify_arkhe_mmr_at_1_records(
+            &checkpoint_json,
+            &bad_records_json
+        ));
     }
 }

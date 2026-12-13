@@ -8,10 +8,9 @@
 # Env:    REDIS_URL (default redis://localhost:6379/0)
 # =============================================================================
 import json
+from datetime import datetime, timezone
+
 import redis
-from typing import Dict, Optional
-from datetime import datetime, timedelta, timezone
-import hashlib
 
 
 class DIDCache:
@@ -25,7 +24,7 @@ class DIDCache:
         self.ttl = ttl  # TTL padrão em segundos
         self.key_prefix = "resolver:obj:"
 
-    def get(self, did: str) -> Optional[Dict]:
+    def get(self, did: str) -> dict | None:
         """Obtém um DID do cache, validando validUntil e TTL."""
         key = f"{self.key_prefix}{did}"
         data = self.redis.get(key)
@@ -55,7 +54,7 @@ class DIDCache:
 
         return None
 
-    def set(self, did: str, document: Dict, ttl: int = None) -> None:
+    def set(self, did: str, document: dict, ttl: int = None) -> None:
         """Armazena um DID no cache."""
         key = f"{self.key_prefix}{did}"
 
@@ -91,7 +90,7 @@ class DIDCache:
             return int(self.redis.delete(*keys))
         return 0
 
-    def get_stats(self) -> Dict:
+    def get_stats(self) -> dict:
         """Obtém estatísticas do cache."""
         keys = self.redis.keys(f"{self.key_prefix}*")
         return {
@@ -119,7 +118,7 @@ class DIDResolverWithCache:
         """Registra um resolvedor para um método DID."""
         self._resolvers[method] = resolver_func
 
-    def resolve(self, did: str, force: bool = False) -> Optional[Dict]:
+    def resolve(self, did: str, force: bool = False) -> dict | None:
         """
         Resolve um DID com cache.
         force=True ignora o cache e re-resolve na fonte.
@@ -147,7 +146,7 @@ class DIDResolverWithCache:
 
         return document
 
-    def _resolve_generic(self, did: str) -> Optional[Dict]:
+    def _resolve_generic(self, did: str) -> dict | None:
         """Resolução genérica para DIDs."""
         if did.startswith("did:key:"):
             return self._resolve_did_key(did)
@@ -155,7 +154,7 @@ class DIDResolverWithCache:
             return self._resolve_did_web(did)
         return None
 
-    def _resolve_did_key(self, did: str) -> Dict:
+    def _resolve_did_key(self, did: str) -> dict:
         """Resolve um did:key (construção local do documento)."""
         public_key = did.replace("did:key:", "")
         return {
@@ -171,9 +170,10 @@ class DIDResolverWithCache:
             "assertionMethod": [f"{did}#key-1"],
         }
 
-    def _resolve_did_web(self, did: str) -> Optional[Dict]:
+    def _resolve_did_web(self, did: str) -> dict | None:
         """Resolve um did:web delegando ao DIDWebManager."""
         from did_web_server_v13 import DIDWebManager
+
         return DIDWebManager.resolve_did_web(did)
 
 

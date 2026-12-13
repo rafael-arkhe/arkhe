@@ -11,13 +11,12 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional
 
+from .linguistic_agent import LinguisticAgent
 from .patches import SophiaPatches
 from .temporal_bridge import TemporalBridge
-from .linguistic_agent import LinguisticAgent
 
-SAMPLE_TWIN_RESPONSES: List[float] = [0.5, 0.6, 0.44, 0.51, 0.57, 0.49, 0.53, 0.5]
+SAMPLE_TWIN_RESPONSES: list[float] = [0.5, 0.6, 0.44, 0.51, 0.57, 0.49, 0.53, 0.5]
 
 
 @dataclass
@@ -27,25 +26,23 @@ class LocalOrchestrator:
     loop_hz: int = 10
     state_path: Path = field(default_factory=lambda: Path("state.json"))
     ledger_path: Path = field(default_factory=lambda: Path("ledger.jsonl"))
-    twin_responses: List[float] = field(default_factory=list)
+    twin_responses: list[float] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self.patches = SophiaPatches(seed=42)
         self.bridge = TemporalBridge(self.ledger_path)
         self.linguistic = LinguisticAgent()
         self.running = False
-        self._thread: Optional[threading.Thread] = None
+        self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
         self.reset_state_metrics()
 
-    def reset_state_metrics(self) -> Dict[str, float]:
+    def reset_state_metrics(self) -> dict[str, float]:
         self.metrics = self.patches.metrics()
         self.last_cycle_seal = ""
         return self.metrics
 
-    def run_full_cycle(self, *,
-                       detections: Optional[List[str]] = None,
-                       anchor: bool = True) -> str:
+    def run_full_cycle(self, *, detections: list[str] | None = None, anchor: bool = True) -> str:
         """Executa um ciclo completo de todos os agentes (patches + linguística)."""
         self.patches.run_cycle(self.twin_responses or SAMPLE_TWIN_RESPONSES)
         self.metrics = self.patches.metrics()
@@ -92,12 +89,10 @@ class LocalOrchestrator:
             self._thread.join(timeout=2.0)
             self._thread = None
 
-    def status(self) -> Dict[str, object]:
+    def status(self) -> dict[str, object]:
         with self._lock:
             return {
-                "orchestrator": {**self.metrics,
-                                 "running": self.running,
-                                 "loop_hz": self.loop_hz},
+                "orchestrator": {**self.metrics, "running": self.running, "loop_hz": self.loop_hz},
                 "temporal": {
                     "ledger_entries": self.bridge.count(),
                     "ledger_verified": self.bridge.verify()[0],

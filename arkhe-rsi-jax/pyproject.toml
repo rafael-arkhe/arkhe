@@ -35,7 +35,9 @@ py-modules = [
     "dream_rsi_benchmark",
     "dream_rsi_eval",
     "interference_transformer",
+    "rsi_core",
     "rsi_evidence",
+    "rsi_numeric_guards",
     "rsi_provenance",
     "validate_rsi_artifacts",
 ]

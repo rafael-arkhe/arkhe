@@ -16,7 +16,6 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum, auto
-from typing import Dict, List
 
 
 class ArchitectureParadigm(Enum):
@@ -68,16 +67,16 @@ class ArchitectureSubstrate:
     name: str
     paradigm: ArchitectureParadigm
     maturity: MaturityLevel
-    deities: List[Deity]
+    deities: list[Deity]
     description: str
     equation: str
-    components: List[str]
-    patterns: List[str]
-    anti_patterns: List[str]
+    components: list[str]
+    patterns: list[str]
+    anti_patterns: list[str]
     scalability_score: float
     complexity_score: float
     resilience_score: float
-    cross_links: List[str] = field(default_factory=list)
+    cross_links: list[str] = field(default_factory=list)
     seal: str = ""
     version: str = "1.0.0"
     timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
@@ -106,7 +105,7 @@ class ArchitectureSubstrate:
 
 class CathedralArchitectureCatalog:
     def __init__(self):
-        self.substrates: Dict[str, ArchitectureSubstrate] = {}
+        self.substrates: dict[str, ArchitectureSubstrate] = {}
         self._init()
 
     def _init(self):

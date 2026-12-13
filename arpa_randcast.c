@@ -30,6 +30,8 @@
 #include <stdlib.h>
 #include <time.h>
 
+#include "src/Governance/governance_common.h"
+
 #ifndef ARKHE_BARE_METAL
 #include "src/Governance/governance_validators.h"
 #endif
@@ -83,6 +85,12 @@ static void arpa_bytes32_to_limbs(const uint8_t b[32], uint64_t out[4]) {
     }
 }
 
+static bool arpa_bytes_nonzero(const uint8_t b[32]) {
+    uint64_t limbs[4];
+    arpa_bytes32_to_limbs(b, limbs);
+    return (limbs[0] | limbs[1] | limbs[2] | limbs[3]) != 0;
+}
+
 static bool arpa_validate_fulfillment_contract(const uint8_t req_bytes[32],
                                              const uint8_t rnd_bytes[32]) {
     uint64_t req[4], rnd[4];
@@ -103,34 +111,6 @@ static bool arpa_validate_fulfillment_contract(const uint8_t req_bytes[32],
 static uint64_t arpa_mod_u64(uint64_t v, uint64_t d) {
     while (v >= d) v -= d;
     return v;
-}
-
-/* scanner `"key":"value"` (mesmo scanner validado do bloco 483) */
-static int json_scan_string(const char *body, const char *key, char *out, size_t out_size) {
-    size_t key_len = strlen(key);
-    const char *c = body;
-    while ((c = strstr(c, key)) != NULL) {
-        const char *before = c - 1;
-        const char *after = c + key_len;
-        if (before >= body && *before == '"' && *after == '"') {
-            const char *sep = after + 1;
-            while (*sep && (*sep == ' ' || *sep == '\t')) sep++;
-            if (*sep == ':') {
-                sep++;
-                while (*sep && (*sep == ' ' || *sep == '\t')) sep++;
-                if (*sep == '"') {
-                    size_t n = 0;
-                    sep++;
-                    while (*sep && *sep != '"' && n + 1 < out_size) out[n++] = *sep++;
-                    out[n] = '\0';
-                    return 1;
-                }
-            }
-        }
-        c = after;
-    }
-    if (out_size > 0) out[0] = '\0';
-    return 0;
 }
 
 /* ==========================================================================
@@ -240,15 +220,13 @@ int arpa_poll_randomness(ARPAState *state, const char *request_id_hex) {
     state->rpc_calls++;
     if (!ok || !resp) return 0;
 
-    /* extrai "data":"0x<64hex>[timestamp 64hex]" — bytes 0..31 = randomness */
-    char data[600];
     uint8_t req_bytes[32];
     memset(req_bytes, 0, sizeof(req_bytes));
     arpa_hex_to_bytes(topic, 32, req_bytes, sizeof(req_bytes));
-    state->has_randomness = false;
-    if (json_scan_string(resp, "data", data, sizeof(data))) {
-        if (arpa_hex_to_bytes(data, 32, state->randomness, sizeof(state->randomness)) == 32) {
-            state->has_randomness = arpa_validate_fulfillment_contract(req_bytes, state->randomness);
+    if (arpa_parse_randomness_log(state, resp)) {
+        if (!arpa_validate_fulfillment_contract(req_bytes, state->randomness)) {
+            state->has_randomness = false;
+            memset(state->randomness, 0, sizeof(state->randomness));
         }
     }
 #ifdef ARPA_REAL_API
@@ -296,6 +274,7 @@ void ARPA_Init(ARPAState *state) {
 
 #ifdef ARPA_UNIT_TEST
 
+#undef NDEBUG
 #include <assert.h>
 
 int main(void) {
@@ -335,6 +314,17 @@ int main(void) {
     nz_req[31] = 1;
     assert(!arpa_validate_fulfillment_contract(nz_req, zero_rnd));
     assert(arpa_validate_fulfillment_contract(nz_req, st.randomness));
+
+    /* arpa_parse_randomness_log rejeita aleatoriedade zerada e dados truncados */
+    ARPAState bad_st;
+    ARPA_Init(&bad_st);
+    const char *zero_log =
+        "{\"result\":[{\"data\":\"0x0000000000000000000000000000000000000000000000000000000000000000\"}]}";
+    assert(arpa_parse_randomness_log(&bad_st, zero_log) == 0);
+    assert(bad_st.has_randomness == false);
+    const char *short_log = "{\"result\":[{\"data\":\"0x1234\"}]}";
+    assert(arpa_parse_randomness_log(&bad_st, short_log) == 0);
+    assert(bad_st.has_randomness == false);
 #ifndef ARKHE_BARE_METAL
     assert(arkhe_arpa_seed_bits(0xFFFFFFFFFFFFFFFFULL) == ((1ULL << 53) - 1ULL));
 #endif
