@@ -21,11 +21,11 @@ NOTA DE HONESTIDADE (auditoria):
 Selo: CATEDRAL-OS-v86.0-SUBSTRATE-ORCH-OR
 """
 
-import numpy as np
-import time
 import logging
-from typing import Dict, List, Optional
+import time
 from dataclasses import dataclass, field
+
+import numpy as np
 
 from catedral_os.substrates.v86.substrate_spinor_cayley import PauliSpinor
 
@@ -35,8 +35,9 @@ logger = logging.getLogger("substrate.orch_or_consciousness")
 @dataclass
 class ConsciousMoment:
     """Um momento consciente: resultado de uma Redução Objetiva."""
+
     timestamp: float
-    selected_state: Dict
+    selected_state: dict
     superposition_size: int
     criterion: str
     spacetime_curvature: float
@@ -50,14 +51,13 @@ class ConsciousnessEngine:
     """
 
     def __init__(self, microtubule_size: int = 13, or_threshold: float = 0.5):
-        self.moments: List[ConsciousMoment] = []
-        self.superposition_states: List[PauliSpinor] = []
-        self.microtubule_lattice = np.zeros((microtubule_size, microtubule_size,
-                                              microtubule_size))
+        self.moments: list[ConsciousMoment] = []
+        self.superposition_states: list[PauliSpinor] = []
+        self.microtubule_lattice = np.zeros((microtubule_size, microtubule_size, microtubule_size))
         self.or_threshold = or_threshold
         self.cycle_id = 0
 
-    def create_superposition(self, states: List[PauliSpinor]) -> List[PauliSpinor]:
+    def create_superposition(self, states: list[PauliSpinor]) -> list[PauliSpinor]:
         """
         Cria um estado de superposição a partir de múltiplos spinors.
         Cada spinor representa um estado possível de consciência.
@@ -139,8 +139,9 @@ class ConsciousnessEngine:
         )
         return selected
 
-    def conscious_cycle(self, inputs: List[PauliSpinor],
-                         criterion: str = 'max_coherence') -> PauliSpinor:
+    def conscious_cycle(
+        self, inputs: list[PauliSpinor], criterion: str = "max_coherence"
+    ) -> PauliSpinor:
         """
         Ciclo consciente completo:
         1. Cria superposição das entradas
@@ -157,13 +158,16 @@ class ConsciousnessEngine:
         elapsed = min(window_s, now - self.moments[0].timestamp) if self.moments else 1.0
         return len(recent) / max(elapsed, 1e-6)
 
-    def get_moment_history(self, n: int = 10) -> List[Dict]:
+    def get_moment_history(self, n: int = 10) -> list[dict]:
         """Retorna os últimos n momentos conscientes."""
-        return [{
-            'cycle': m.cycle_id,
-            'coherence': m.selected_state.get('coherence', 0),
-            'curvature': m.spacetime_curvature,
-            'criterion': m.criterion,
-            'superposition_size': m.superposition_size,
-            'timestamp': m.timestamp,
-        } for m in self.moments[-n:]]
+        return [
+            {
+                "cycle": m.cycle_id,
+                "coherence": m.selected_state.get("coherence", 0),
+                "curvature": m.spacetime_curvature,
+                "criterion": m.criterion,
+                "superposition_size": m.superposition_size,
+                "timestamp": m.timestamp,
+            }
+            for m in self.moments[-n:]
+        ]

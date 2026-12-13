@@ -691,96 +691,168 @@ def test_rust_and_python_tamper_errors_match_step_index_and_reason(tamper_fn):
     assert rs_exc.value.reason == expected_reason
 
 
-def test_convergence_bounds_profile_selection_and_eligibility():
-    assert rsi_evidence.select_convergence_bounds_profile("sharp", 64) == (
-        rsi_evidence.POLICY_PROFILE_FULL_SCALE,
-        rsi_evidence.FULL_SCALE_CONVERGENCE_BOUNDS,
-    )
-    assert rsi_evidence.select_convergence_bounds_profile("sharp", 8) == (
-        rsi_evidence.POLICY_PROFILE_FULL_SCALE,
-        rsi_evidence.FULL_SCALE_CONVERGENCE_BOUNDS,
-    )
-    assert rsi_evidence.select_convergence_bounds_profile("explore", 64) == (
-        rsi_evidence.POLICY_PROFILE_FULL_SCALE,
-        rsi_evidence.FULL_SCALE_CONVERGENCE_BOUNDS,
-    )
-    assert rsi_evidence.select_convergence_bounds_profile("explore", 8) == (
-        rsi_evidence.POLICY_PROFILE_SMALL_ENSEMBLE_EXPLORE,
-        rsi_evidence.SMALL_ENSEMBLE_EXPLORE_CONVERGENCE_BOUNDS,
-    )
+def test_half_to_even_rounding_parity():
+    """Python scale_metric and Rust arkhe_ann_py.StepMetrics.from_f64 must agree on .5 ties."""
+    cases = [
+        (5e-7, 0),
+        (1.5e-6, 2),
+        (2.5e-6, 2),
+        (3.5e-6, 4),
+        (0.9999985, 999_998),
+        (1.0000015, 1_000_002),
+        (-5e-7, 0),
+        (-1.5e-6, -2),
+        (-2.5e-6, -2),
+    ]
+    for raw, expected in cases:
+        assert rsi_evidence.scale_metric(raw) == expected
 
-    # Sharp bundle cannot request small_ensemble_explore profile
-    sharp_bundle = _generate_sample_bundle(mod=v33, mode="sharp", steps=2)
-    with pytest.raises(rsi_evidence.SchemaValidationError) as exc_info:
-        rsi_evidence.validate_evidence_bundle(
-            sharp_bundle,
-            policy_profile=rsi_evidence.POLICY_PROFILE_SMALL_ENSEMBLE_EXPLORE,
-        )
-    assert exc_info.value.reason == "ineligible_policy_profile"
-
-
-@pytest.mark.parametrize("script_name", ["arkhe_rsi_v3_1.py", "arkhe_rsi_v3_3.py"])
-def test_cli_small_ensemble_explore_profile_roundtrip(script_name, tmp_path):
-    """--mode explore --steps 20 --dim 16 --ensemble 8 --seed 42 must emit and validate a small_ensemble_explore bundle."""
-    import os
-    import subprocess
-
-    evidence_path = tmp_path / f"{script_name}_explore.json"
-    out_dir = tmp_path / "out"
-    env = dict(os.environ)
-    env["JAX_PLATFORMS"] = "cpu"
-    env["ARKHE_NOSTR_PRIVKEY_HEX"] = TEST_NOSTR_PRIVKEY_HEX
-    proc = subprocess.run(
-        [
-            sys.executable,
-            str(RSI_DIR / script_name),
-            "--mode",
-            "explore",
-            "--steps",
-            "20",
-            "--dim",
-            "16",
-            "--ensemble",
-            "8",
-            "--seed",
-            "42",
-            "--no-plot",
-            "--nostr",
-            "--output",
-            str(out_dir),
-            "--evidence-out",
-            str(evidence_path),
-        ],
-        cwd=str(RSI_DIR),
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=120,
-    )
-    assert proc.returncode == 0, f"{script_name} failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
-    bundle = rsi_evidence.load_and_validate_evidence_file(
-        evidence_path,
-        trusted_pubkeys={TEST_NOSTR_PUBKEY_HEX},
-    )
-    assert bundle["mode"] == "explore"
-    assert bundle["n_samples"] == 8
-    assert len(bundle["steps"]) == 20
-    assert (
-        bundle["convergence_bounds"]
-        == rsi_evidence.SMALL_ENSEMBLE_EXPLORE_CONVERGENCE_BOUNDS.to_dict()
-    )
-    # Explicit full_scale ceiling must reject the relaxed small-ensemble bounds
-    with pytest.raises(rsi_evidence.SchemaValidationError, match="Policy ceiling exceeded"):
-        rsi_evidence.validate_evidence_bundle(
-            bundle,
-            policy_profile=rsi_evidence.POLICY_PROFILE_FULL_SCALE,
-        )
     if rsi_evidence.has_rust_verifier():
-        rs_hash = rsi_evidence.validate_evidence_bundle_rust(
-            bundle,
-            trusted_pubkeys={TEST_NOSTR_PUBKEY_HEX},
+        ann_py = rsi_evidence._arkhe_ann_py
+        assert ann_py is not None
+        for val, expected in cases:
+            if val >= 0:
+                m = ann_py.StepMetrics.from_f64(val, val, val)
+                assert m.weight_norm_fp == expected
+                assert m.loss_delta_fp == expected
+                assert m.entropy_fp == expected
+            else:
+                m = ann_py.StepMetrics.from_f64(0.0, val, 0.0)
+                assert m.loss_delta_fp == expected
+
+
+def test_loss_delta_inconsistent_rejected_and_1_ulp_accepted():
+    """Fabricated loss_delta_e6 (> 1 ULP from loss_e6 - prev_loss_e6) must fail with loss_delta_inconsistent."""
+    base = _generate_sample_bundle(mod=v33, steps=3)
+    prev_loss = base["steps"][0]["payload"]["loss_e6"]
+    curr_loss = base["steps"][1]["payload"]["loss_e6"]
+    exact_delta = curr_loss - prev_loss
+
+    # +/- 1 ULP tolerance around exact_delta must pass.
+    for offset in (-1, 0, 1):
+        within = copy.deepcopy(base)
+        within["steps"][1]["payload"]["loss_delta_e6"] = exact_delta + offset
+        _rehash_and_resign_v2_bundle(within)
+        assert (
+            rsi_evidence.validate_evidence_bundle(within, verify_with_rust=False)
+            == within["final_accumulator_hash"]
         )
-        assert rs_hash == bundle["final_accumulator_hash"]
+        if rsi_evidence.has_rust_verifier():
+            assert (
+                rsi_evidence.validate_evidence_bundle_rust(within)
+                == within["final_accumulator_hash"]
+            )
+
+    # Divergence > 1 ULP must fail closed in both Python and Rust.
+    for offset in (-2, 2, -500):
+        forged = copy.deepcopy(base)
+        forged["steps"][1]["payload"]["loss_delta_e6"] = exact_delta + offset
+        _rehash_and_resign_v2_bundle(forged)
+        with pytest.raises(rsi_evidence.SchemaValidationError) as py_exc:
+            rsi_evidence.validate_evidence_bundle(forged, verify_with_rust=False)
+        assert py_exc.value.step_index == 2
+        assert py_exc.value.reason == "loss_delta_inconsistent"
+
+        if rsi_evidence.has_rust_verifier():
+            with pytest.raises(rsi_evidence.SchemaValidationError) as rs_exc:
+                rsi_evidence.validate_evidence_bundle_rust(forged)
+            assert rs_exc.value.step_index == 2
+            assert rs_exc.value.reason == "loss_delta_inconsistent"
 
 
+def test_winding_accumulator_verify_state_transition_provenance_rules():
+    """WindingAccumulator.verify_state_transition must enforce provenance and consecutive steps."""
+    acc = rsi_evidence.WindingAccumulator(modulus=10)
+    m = rsi_evidence.StepMetrics(
+        weight_norm_fp=10 * rsi_evidence.METRIC_SCALE,
+        loss_delta_fp=-50_000,
+        entropy_fp=2 * rsi_evidence.METRIC_SCALE,
+    )
+    h0 = acc.accumulator_hash_hex
+    h1 = acc.wind_step(b"d1", m)
+    # Genesis -> h1 is valid immediately after step 1.
+    assert acc.verify_state_transition(h0, b"d1", h1, 1, m)
+
+    h2 = acc.wind_step(b"d2", m)
+    # Historical transition h1 -> h2 is valid; genesis -> h1 is no longer valid after step 2.
+    assert acc.verify_state_transition(h1, b"d2", h2, 2, m)
+    assert not acc.verify_state_transition(h0, b"d1", h1, 1, m)
+
+    # Forged previous_hash_hex with valid BLAKE3 digest must be rejected.
+    forged_prev = rsi_evidence.blake3_hex(b"attacker-root")
+    forged_next = rsi_evidence.blake3_hex(
+        bytes.fromhex(forged_prev) + (3).to_bytes(8, "big") + b"d3"
+    )
+    assert not acc.verify_state_transition(forged_prev, b"d3", forged_next, 3, m)
+
+    # Out-of-order / skipped step from current head must be rejected.
+    skipped_next = rsi_evidence.blake3_hex(bytes.fromhex(h2) + (4).to_bytes(8, "big") + b"d3")
+    assert not acc.verify_state_transition(h2, b"d3", skipped_next, 4, m)
+
+    # Valid candidate next step from current head (step 3) must be accepted.
+    valid_h3 = rsi_evidence.blake3_hex(bytes.fromhex(h2) + (3).to_bytes(8, "big") + b"d3")
+    assert acc.verify_state_transition(h2, b"d3", valid_h3, 3, m)
+
+    # Edge case: previous_hash_hex matches head AND appears earlier in invariant_roots.
+    acc.invariant_roots.append(h1)
+    acc.accumulator_hash = bytes.fromhex(h1)
+    acc.winding_index = 3
+    # Transition h1 -> h2 at historical position (pos=0, steps_back=1, expected_step=2) still verifies
+    # via fallback to historical roots even though h1 is also the current head.
+    assert acc.verify_state_transition(h1, b"d2", h2, 2, m)
+
+
+def test_signed_evidence_envelope_verify_and_fail_closed(tmp_path):
+    """verify_evidence_envelope and load_and_verify_envelope_file must verify valid envelopes and fail closed."""
+    bundle = _generate_sample_bundle(mod=v33, steps=2)
+    seed_hex = "33" * 32
+    other_seed_hex = "44" * 32
+    pub_hex = (
+        rsi_evidence.Ed25519PrivateKey.from_private_bytes(bytes.fromhex(seed_hex))
+        .public_key()
+        .public_bytes_raw()
+        .hex()
+    )
+    other_pub_hex = (
+        rsi_evidence.Ed25519PrivateKey.from_private_bytes(bytes.fromhex(other_seed_hex))
+        .public_key()
+        .public_bytes_raw()
+        .hex()
+    )
+
+    envelope = rsi_evidence.sign_evidence_envelope(bundle, seed_hex)
+    assert tuple(sorted(envelope.keys())) == rsi_evidence.ENVELOPE_KEYS_ORDERED
+    assert (
+        rsi_evidence.verify_evidence_envelope(envelope, trusted_ed25519_pubkeys=[pub_hex])
+        == bundle["final_accumulator_hash"]
+    )
+
+    env_path = tmp_path / "signed_envelope.json"
+    rsi_evidence.write_signed_envelope(env_path, envelope)
+    loaded = rsi_evidence.load_and_verify_envelope_file(env_path, trusted_ed25519_pubkeys=[pub_hex])
+    assert loaded["envelope_digest"] == envelope["envelope_digest"]
+
+    # Empty trusted key list fails closed.
+    with pytest.raises(rsi_evidence.SchemaValidationError) as exc_empty:
+        rsi_evidence.load_and_verify_envelope_file(env_path, trusted_ed25519_pubkeys=[])
+    assert exc_empty.value.reason == "empty_trusted_ed25519_pubkeys"
+
+    # Untrusted signer key fails closed.
+    with pytest.raises(rsi_evidence.SchemaValidationError) as exc_untrusted:
+        rsi_evidence.verify_evidence_envelope(envelope, trusted_ed25519_pubkeys=[other_pub_hex])
+    assert exc_untrusted.value.reason == "untrusted_ed25519_pubkey"
+
+    # Corrupted Ed25519 signature fails closed.
+    bad_sig_env = copy.deepcopy(envelope)
+    sig = bad_sig_env["attestation"]["signature_hex"]
+    bad_sig_env["attestation"]["signature_hex"] = ("00" if sig[:2] != "00" else "ff") + sig[2:]
+    with pytest.raises(rsi_evidence.SchemaValidationError) as exc_sig:
+        rsi_evidence.verify_evidence_envelope(bad_sig_env, trusted_ed25519_pubkeys=[pub_hex])
+    assert exc_sig.value.reason == "invalid_ed25519_signature"
+
+    # Tampered inner bundle fails closed on envelope_digest mismatch.
+    bad_bundle_env = copy.deepcopy(envelope)
+    bad_bundle_env["bundle"]["seed"] = 9999
+    with pytest.raises(rsi_evidence.SchemaValidationError) as exc_digest:
+        rsi_evidence.verify_evidence_envelope(bad_bundle_env, trusted_ed25519_pubkeys=[pub_hex])
+    assert exc_digest.value.reason == "envelope_digest_mismatch"

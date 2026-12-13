@@ -11,7 +11,6 @@ Entropia Construtiva — I167.
 from __future__ import annotations
 
 import math
-from typing import List
 
 from .spectral import compute_anti_flatness, godel_threshold
 
@@ -22,7 +21,7 @@ def log2_ceil(n: int) -> int:
     return int(math.ceil(math.log2(n)))
 
 
-def spectral_entropy(spectrum: List[float], n_total: int) -> float:
+def spectral_entropy(spectrum: list[float], n_total: int) -> float:
     """S~ = -sum p log2 p + log2 N."""
     total = sum(spectrum)
     if total <= 0.0:
@@ -33,8 +32,9 @@ def spectral_entropy(spectrum: List[float], n_total: int) -> float:
     return shannon + log_n
 
 
-def constructive_entropy(spectrum: List[float], n_total: int,
-                         n_handovers: int, alpha: float = 1.5) -> float:
+def constructive_entropy(
+    spectrum: list[float], n_total: int, n_handovers: int, alpha: float = 1.5
+) -> float:
     """I167: entropia construtiva do espectro."""
     s_tilde = spectral_entropy(spectrum, n_total)
     a = compute_anti_flatness(spectrum, alpha)

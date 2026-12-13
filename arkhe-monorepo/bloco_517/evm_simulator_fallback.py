@@ -18,7 +18,8 @@ import json
 import os
 import subprocess
 import tempfile
-from typing import Any, Callable, Dict, Optional
+from collections.abc import Callable
+from typing import Any
 
 
 def _int_hex(value: Any, default: str) -> str:
@@ -38,8 +39,8 @@ class EVMSimulatorWithFallback:
         self,
         evm_path: str = "evm",
         rpc_url: str = "https://rpc.hyperliquid.xyz/evm",
-        fetcher: Optional[Callable[[str], Optional[Dict]]] = None,
-        rpc_post: Optional[Callable[[str, Dict], Dict]] = None,
+        fetcher: Callable[[str], dict | None] | None = None,
+        rpc_post: Callable[[str, dict], dict] | None = None,
     ) -> None:
         self.evm_path = evm_path
         self.rpc_url = rpc_url
@@ -49,17 +50,22 @@ class EVMSimulatorWithFallback:
             self.fetcher = self._default_fetch
 
     # ------------------------------------------------------------ transporte
-    def _default_fetch(self, tx_hash: str) -> Optional[Dict]:
-        payload = {"jsonrpc": "2.0", "id": 1, "method": "eth_getTransactionByHash", "params": [tx_hash]}
+    def _default_fetch(self, tx_hash: str) -> dict | None:
+        payload = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "eth_getTransactionByHash",
+            "params": [tx_hash],
+        }
         return self._default_post(self.rpc_url, payload).get("result")
 
-    def _default_post(self, url: str, payload: Dict) -> Dict:
+    def _default_post(self, url: str, payload: dict) -> dict:
         import requests
 
         return requests.post(url, json=payload, timeout=10).json()
 
     # ---------------------------------------------------------- construcao
-    def _evm_tx_record(self, tx: Dict, gas_multiplier: float) -> Dict:
+    def _evm_tx_record(self, tx: dict, gas_multiplier: float) -> dict:
         return {
             "input": _int_hex(tx.get("input"), "0x"),
             "gas": hex(int(_to_int(tx.get("gas"), 21000) * gas_multiplier)),
@@ -69,7 +75,7 @@ class EVMSimulatorWithFallback:
             "value": _int_hex(tx.get("value"), "0x0"),
         }
 
-    def _build_call_payload(self, tx: Dict, gas_multiplier: float) -> Dict:
+    def _build_call_payload(self, tx: dict, gas_multiplier: float) -> dict:
         return {
             "from": tx.get("from"),
             "to": tx.get("to"),
@@ -80,7 +86,7 @@ class EVMSimulatorWithFallback:
         }
 
     # -------------------------------------------------------------- simulacao
-    def simulate(self, tx: Dict, gas_multiplier: float = 1.3) -> Dict:
+    def simulate(self, tx: dict, gas_multiplier: float = 1.3) -> dict:
         """Tenta evm t8n; qualquer falha cai para eth_call (fallback)."""
         if os.path.isfile(self.evm_path):
             try:
@@ -91,7 +97,7 @@ class EVMSimulatorWithFallback:
                 pass
         return self._simulate_with_eth_call(tx, gas_multiplier)
 
-    def _simulate_with_evm(self, tx: Dict, gas_multiplier: float) -> Dict:
+    def _simulate_with_evm(self, tx: dict, gas_multiplier: float) -> dict:
         with tempfile.TemporaryDirectory() as tmp:
             txs = [self._evm_tx_record(tx, gas_multiplier)]
             env = {"currentGasLimit": "0x500000"}
@@ -107,10 +113,10 @@ class EVMSimulatorWithFallback:
                 f"--output.result={os.path.join(tmp, 'result.json')}",
             ]
             subprocess.run(cmd, check=True, capture_output=True, timeout=10)
-            with open(os.path.join(tmp, "result.json"), "r", encoding="utf-8") as fh:
+            with open(os.path.join(tmp, "result.json"), encoding="utf-8") as fh:
                 return json.load(fh)
 
-    def _simulate_with_eth_call(self, tx: Dict, gas_multiplier: float) -> Dict:
+    def _simulate_with_eth_call(self, tx: dict, gas_multiplier: float) -> dict:
         payload = {
             "jsonrpc": "2.0",
             "id": 1,
@@ -128,7 +134,7 @@ class EVMSimulatorWithFallback:
             return {"status": "0x0", "error": str(exc)}
 
     # ------------------------------------------------------- conveniencia
-    def simulate_by_hash(self, tx_hash: str, gas_multiplier: float = 1.3) -> Dict:
+    def simulate_by_hash(self, tx_hash: str, gas_multiplier: float = 1.3) -> dict:
         tx = self.fetcher(tx_hash)
         if not tx:
             return {"status": "0x0", "error": "transacao nao encontrada"}
@@ -149,7 +155,7 @@ if __name__ == "__main__":
         "value": "0x0",
     }
 
-    def fake_post(url: str, payload: Dict) -> Dict:
+    def fake_post(url: str, payload: dict) -> dict:
         return {"jsonrpc": "2.0", "id": 1, "result": "0x"}
 
     sim = EVMSimulatorWithFallback(evm_path="evm", fetcher=lambda h: fake_tx, rpc_post=fake_post)
@@ -160,7 +166,7 @@ if __name__ == "__main__":
     else:
         print(f"[EVM] fallback eth_call -> status {r['status']}")
 
-    def fake_err(url: str, payload: Dict) -> Dict:
+    def fake_err(url: str, payload: dict) -> dict:
         return {"error": {"message": "execution reverted"}}
 
     sim2 = EVMSimulatorWithFallback(evm_path="evm", fetcher=lambda h: fake_tx, rpc_post=fake_err)

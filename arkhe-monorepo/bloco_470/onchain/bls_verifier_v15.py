@@ -14,10 +14,10 @@
 # Requer: pip install web3
 # Env:    BLS_VERIFIER_ADDRESS, SEPOLIA_RPC_URL
 # =============================================================================
-from web3 import Web3
-import os
 import json
-from typing import Dict, List
+import os
+
+from web3 import Web3
 
 BLS_PAIRING_INPUT_BYTES = 576  # 2 pares x 288 bytes (1 par = G1(96B) + G2(192B))
 
@@ -102,7 +102,7 @@ class BLSVerifierOnChain:
     # ------------------------------------------------------------------------
     # VERIFICAÇÃO
     # ------------------------------------------------------------------------
-    def verify(self, proof_data: Dict) -> Dict:
+    def verify(self, proof_data: dict) -> dict:
         """
         Verifica prova BLS12-381 on-chain.
 

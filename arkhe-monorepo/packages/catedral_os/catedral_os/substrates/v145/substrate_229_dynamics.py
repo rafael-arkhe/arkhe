@@ -19,8 +19,9 @@ por métodos numéricos consolidados; serve para sinalizar comportamento caótic
 (>0), não para valor quantitativo absoluto de referência.
 """
 
+from typing import Optional
+
 import numpy as np
-from typing import Dict, List, Tuple, Optional
 
 
 class DynamicsEngine:
@@ -49,8 +50,12 @@ class DynamicsEngine:
         k4 = self.rhs(state + self.dt * k3)
         return state + (self.dt / 6.0) * (k1 + 2 * k2 + 2 * k3 + k4)
 
-    def simulate(self, steps: int = 5000, initial_state: Optional[np.ndarray] = None,
-                 discard_transient: int = 1000) -> Dict:
+    def simulate(
+        self,
+        steps: int = 5000,
+        initial_state: Optional[np.ndarray] = None,
+        discard_transient: int = 1000,
+    ) -> dict:
         """
         Simula a trajetória caótica.
 
@@ -101,7 +106,7 @@ class DynamicsEngine:
         return total_log / (steps * self.dt)
 
     @staticmethod
-    def analyze_trajectory(traj: np.ndarray) -> Dict:
+    def analyze_trajectory(traj: np.ndarray) -> dict:
         """Métricas de complexidade da trajetória."""
         std = np.std(traj, axis=0)
         ranges = np.ptp(traj, axis=0)

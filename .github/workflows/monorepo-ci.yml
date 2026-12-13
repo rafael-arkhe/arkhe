@@ -221,6 +221,9 @@ jobs:
 
               case "$file" in
                 coherence.h|\
+                zeno_params.h|\
+                zeno_params.json|\
+                tools/scripts/sync_zeno_params.py|\
                 zeno_veto.c|\
                 observador_primordial.c|\
                 metatron_unitary_kernel.c|\

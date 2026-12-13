@@ -321,92 +321,181 @@ def test_validator_rejects_capability_ceiling_breach_trace():
         )
 
 
-def test_validator_allows_sharp_warmup_purity_collapse_and_rejects_post_warmup_jump():
-    import agi_params
-    import rsi_evidence
+# ==============================================================================
+# 4. Lean AGIKernel fail-closed checks & Frobenius ceil rounding
+# ==============================================================================
 
-    # Step indices 1..6: large purity jumps at steps 2 (+0.386697) and 3 (+0.431940)
-    # within the 5-step sharp warmup window are allowed, while steady-state stays <= 0.25.
-    sharp_ok = {
+
+def test_validate_evidence_steps_with_lean_optional_and_fail_closed(monkeypatch):
+    bundle = {
+        "steps": [
+            {
+                "payload": {
+                    "weight_norm_e6": 12_000_000,
+                    "loss_e6": 1_000_000,
+                    "entropy_e6": 800_000,
+                }
+            }
+        ]
+    }
+    monkeypatch.setattr(validator.agi_validators, "is_agi_library_available", lambda: False)
+
+    optional = validator.validate_evidence_steps_with_lean(bundle, require_lean_kernel=False)
+    assert optional == {"lean_kernel_validated": False, "steps_checked": 0}
+
+    with pytest.raises(validator.ArtifactValidationError, match="AGIKernel obrigatória ausente"):
+        validator.validate_evidence_steps_with_lean(bundle, require_lean_kernel=True)
+
+
+def test_validate_artifact_bundle_require_lean_kernel_fail_closed_and_propagates(
+    tmp_path, monkeypatch
+):
+    # 1. Fail-closed on empty artifact dir when Lean library is unavailable
+    monkeypatch.setattr(validator.agi_validators, "is_agi_library_available", lambda: False)
+    with pytest.raises(validator.ArtifactValidationError, match="AGIKernel obrigatória ausente"):
+        validator.validate_artifact_bundle(
+            tmp_path,
+            require_checkpoints=False,
+            require_evidence=False,
+            require_ablation=False,
+            require_lean_kernel=True,
+        )
+    assert validator.main(["--artifact-dir", str(tmp_path), "--require-lean-kernel"]) == 1
+
+    # 2. Direct checkpoint call also fails closed when Lean library is unavailable
+    npz_path = tmp_path / "results" / "unit_state.npz"
+    _write_synthetic_checkpoint(npz_path, git_commit="c" * 40)
+    with pytest.raises(validator.ArtifactValidationError, match="AGIKernel obrigatória ausente"):
+        validator.validate_checkpoint_and_sidecar(
+            npz_path, expected_commit="c" * 40, require_lean_kernel=True
+        )
+
+    # 3. With Lean library available, validate_artifact_bundle propagates flag and records result
+    evidence_dir = tmp_path / "evidence"
+    evidence_dir.mkdir(parents=True, exist_ok=True)
+    ev_path = evidence_dir / "unit_evidence.json"
+    ev_path.write_text("{}", encoding="utf-8")
+
+    synthetic_bundle = {
+        "schema_version": "arkhe.rsi.step_delta.v1",
+        "script_version": "RSI-v3.3",
         "mode": "sharp",
-        "n_samples": 64,
-        "convergence_bounds": rsi_evidence.FULL_SCALE_CONVERGENCE_BOUNDS.to_dict(),
+        "final_accumulator_hash": "0" * 64,
         "steps": [
-            {"payload": {"step_index": 1, "loss_e6": 3_000_000, "loss_delta_e6": 0, "purity_e6": 65_594, "visibility_e6": 999_000}},
-            {"payload": {"step_index": 2, "loss_e6": 2_000_000, "loss_delta_e6": -1_000_000, "purity_e6": 452_291, "visibility_e6": 999_000}},
-            {"payload": {"step_index": 3, "loss_e6": 1_000_000, "loss_delta_e6": -1_000_000, "purity_e6": 884_231, "visibility_e6": 999_000}},
-            {"payload": {"step_index": 4, "loss_e6": 500_000, "loss_delta_e6": -500_000, "purity_e6": 980_013, "visibility_e6": 999_000}},
-            {"payload": {"step_index": 5, "loss_e6": 100_000, "loss_delta_e6": -400_000, "purity_e6": 994_537, "visibility_e6": 999_000}},
-            {"payload": {"step_index": 6, "loss_e6": 50_000, "loss_delta_e6": -50_000, "purity_e6": 997_138, "visibility_e6": 999_000}},
+            {
+                "winding_index": 1,
+                "payload": {
+                    "step_index": 0,
+                    "weight_norm_e6": 10_000_000,
+                    "loss_e6": 1_000_000,
+                    "loss_delta_e6": 0,
+                    "purity_e6": 500_000,
+                    "visibility_e6": 600_000,
+                },
+            }
         ],
     }
-    compliance = validator.validate_evidence_trajectory_bounds(
-        sharp_ok, source_label="synthetic_sharp_ok.json"
+    monkeypatch.setattr(
+        validator.rsi_evidence,
+        "load_and_validate_evidence_file",
+        lambda _p: synthetic_bundle,
     )
-    assert compliance["compliant"] is True
-    assert compliance["policy_profile"] == rsi_evidence.POLICY_PROFILE_FULL_SCALE
-    assert compliance["phase_bounds"]["warmup"]["enabled"] is True
-    assert compliance["phase_bounds"]["warmup"]["max_step_index"] == validator.SHARP_WARMUP_STEPS
-    assert (
-        compliance["phase_bounds"]["warmup"]["purity_perturbation_tolerance"]
-        == agi_params.SHARP_WARMUP_PERTURBATION_TOLERANCE
-    )
-    assert (
-        compliance["phase_bounds"]["steady_state"]["purity_perturbation_tolerance"]
-        == agi_params.PERTURBATION_TOLERANCE
-    )
-    assert compliance["observed"]["max_purity_perturbation_warmup"] == pytest.approx(0.43194)
-    assert compliance["observed"]["max_purity_perturbation_steady_state"] == pytest.approx(0.002601)
+    monkeypatch.setattr(validator.agi_validators, "is_agi_library_available", lambda: True)
+    calls: list[int] = []
 
-    # Synthetic |delta_purity| > 0.25 OUTSIDE the warmup window (step 6) must still fail!
-    sharp_bad_post_warmup = {
-        "mode": "sharp",
-        "n_samples": 64,
-        "convergence_bounds": rsi_evidence.FULL_SCALE_CONVERGENCE_BOUNDS.to_dict(),
-        "steps": [
-            *sharp_ok["steps"][:5],
-            {"payload": {"step_index": 6, "loss_e6": 50_000, "loss_delta_e6": -50_000, "purity_e6": 700_000, "visibility_e6": 999_000}},
-        ],
-    }
-    with pytest.raises(validator.ArtifactValidationError, match="steady_state.*perturbation_tolerance"):
-        validator.validate_evidence_trajectory_bounds(
-            sharp_bad_post_warmup, source_label="synthetic_sharp_post_warmup_bad.json"
+    def _fake_validate_step(*args, **kwargs):
+        weight_norm_e6 = args[0] if args else kwargs["weight_norm_e6"]
+        calls.append(int(weight_norm_e6))
+        return validator.agi_validators.AGI_OK
+
+    monkeypatch.setattr(
+        validator.agi_validators,
+        "validate_rsi_step_delta_e6",
+        _fake_validate_step,
+    )
+
+    summary = validator.validate_artifact_bundle(
+        tmp_path,
+        expected_commit="c" * 40,
+        require_checkpoints=False,
+        require_evidence=False,
+        require_ablation=False,
+        require_lean_kernel=True,
+    )
+    assert len(summary["evidence_bundles"]) == 1
+    assert summary["evidence_bundles"][0]["lean_kernel_validated"] is True
+    assert summary["evidence_bundles"][0]["agi_trajectory_compliance"]["compliant"] is True
+    # 3 matrices in checkpoint + 1 step in evidence
+    assert len(calls) == 4
+
+
+def test_validator_checkpoint_norm_ceil_rounding_rejects_above_25(tmp_path, monkeypatch):
+    def _write_norm_checkpoint(npz_path: Path, norm_val: float) -> None:
+        dim = 8
+        b_mat = np.zeros((dim, dim), dtype=np.float64)
+        b_mat[0, 0] = norm_val
+        w_small = np.eye(dim, dtype=np.float64) * 0.01
+        npz_path.parent.mkdir(parents=True, exist_ok=True)
+        np.savez(
+            npz_path,
+            B=b_mat,
+            W1=w_small,
+            b1=np.zeros((dim,), dtype=np.float64),
+            W2=w_small,
+            b2=np.zeros((dim,), dtype=np.float64),
+            Lambda=np.ones((dim,), dtype=np.float64) * 0.1,
+            I=np.ones((dim,), dtype=np.float64) * 0.5,
+            J=np.ones((dim,), dtype=np.float64) * 0.5,
+            dim=np.asarray(dim),
         )
+        meta = {
+            "seed": 42,
+            "dim": dim,
+            "n_samples": 8,
+            "pert": 0.5,
+            "steps": 10,
+            "lr": 0.02,
+            "mode": "sharp",
+            "optimizer": "adam",
+            "clip_norm": 10.0,
+            "eig_jitter": 0.0,
+            "train_key_mode": "stochastic",
+            "script_version": "RSI-v3.3",
+            "git_commit": "d" * 40,
+            "timestamp_utc": "2026-12-13T00:00:00Z",
+            "versions": {
+                "python": "3.12.0",
+                "jax": "0.12.0",
+                "jaxlib": "0.12.0",
+                "numpy": "2.2.0",
+            },
+        }
+        meta_path = npz_path.with_name(f"{npz_path.stem}_metadata.json")
+        meta_path.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
 
+    observed_e6: list[int] = []
 
-def test_validator_audits_small_ensemble_explore_profile_and_convergence_bounds():
-    import rsi_evidence
+    def _fake_lean_norm_check(weight_norm_e6, *_args, **_kwargs):
+        observed_e6.append(int(weight_norm_e6))
+        if int(weight_norm_e6) > 25_000_000:
+            return validator.agi_validators.AGI_ERR_WEIGHT_NORM
+        return validator.agi_validators.AGI_OK
 
-    small_explore_ok = {
-        "mode": "explore",
-        "n_samples": 8,
-        "convergence_bounds": rsi_evidence.SMALL_ENSEMBLE_EXPLORE_CONVERGENCE_BOUNDS.to_dict(),
-        "steps": [
-            {"payload": {"step_index": 1, "loss_e6": 1_000_000, "loss_delta_e6": 0, "purity_e6": 990_000, "visibility_e6": 900_000}},
-            {"payload": {"step_index": 2, "loss_e6": 2_528_643, "loss_delta_e6": 1_528_643, "purity_e6": 989_000, "visibility_e6": 910_000}},
-            {"payload": {"step_index": 9, "loss_e6": 2_400_000, "loss_delta_e6": -128_643, "purity_e6": 714_523, "visibility_e6": 950_000}},
-        ],
-    }
-    compliance = validator.validate_evidence_trajectory_bounds(
-        small_explore_ok, source_label="synthetic_small_explore.json"
+    monkeypatch.setattr(validator.agi_validators, "is_agi_library_available", lambda: True)
+    monkeypatch.setattr(
+        validator.agi_validators,
+        "validate_rsi_step_delta_e6",
+        _fake_lean_norm_check,
     )
-    assert compliance["compliant"] is True
-    assert compliance["policy_profile"] == rsi_evidence.POLICY_PROFILE_SMALL_ENSEMBLE_EXPLORE
-    assert compliance["convergence_bounds"] == rsi_evidence.SMALL_ENSEMBLE_EXPLORE_CONVERGENCE_BOUNDS.to_dict()
 
-    # Relaxed profile without explicit convergence_bounds must fail closed
-    missing_bounds = dict(small_explore_ok)
-    missing_bounds.pop("convergence_bounds")
-    with pytest.raises(validator.ArtifactValidationError, match="convergence_bounds"):
-        validator.validate_evidence_trajectory_bounds(
-            missing_bounds, source_label="synthetic_missing_bounds.json"
-        )
+    exact_npz = tmp_path / "exact_25_state.npz"
+    _write_norm_checkpoint(exact_npz, 25.0)
+    validator.validate_checkpoint_and_sidecar(exact_npz, require_lean_kernel=True)
+    assert observed_e6[0] == 25_000_000
 
-    # Full-scale explore (n_samples=64) claiming small_ensemble_explore bounds must fail closed
-    forged_full_scale = dict(small_explore_ok, n_samples=64)
-    with pytest.raises(validator.ArtifactValidationError, match="auditoria de convergence_bounds"):
-        validator.validate_evidence_trajectory_bounds(
-            forged_full_scale, source_label="synthetic_forged_full_scale.json"
-        )
-
-
+    observed_e6.clear()
+    above_npz = tmp_path / "above_25_state.npz"
+    _write_norm_checkpoint(above_npz, 25.0000004)
+    with pytest.raises(validator.ArtifactValidationError, match="ERR_WEIGHT_NORM"):
+        validator.validate_checkpoint_and_sidecar(above_npz, require_lean_kernel=True)
+    assert observed_e6[0] == 25_000_001

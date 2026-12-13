@@ -13,13 +13,12 @@ import re
 import shutil
 import subprocess
 from dataclasses import dataclass
-from typing import Optional, List, Dict, Any
 
 # -----------------------------------------------------------------------------
 # MCC-MNC TABLE (Brazil - MCC 724)
 # Fonte: Dados da Anatel e referências do setor
 # -----------------------------------------------------------------------------
-MCC_MNC_BR: Dict[str, str] = {
+MCC_MNC_BR: dict[str, str] = {
     # Claro / Nextel
     "72400": "Claro",
     "72405": "Claro",
@@ -60,14 +59,14 @@ MCC_MNC_BR: Dict[str, str] = {
     "72433": "Algar",
     "72434": "Algar",
     # Outras
-    "72401": "Sisteer",        # MVNO
+    "72401": "Sisteer",  # MVNO
     "72407": "Sercomtel",
-    "72408": "Transatel",      # MVNO
+    "72408": "Transatel",  # MVNO
     "72437": "Unifique",
-    "72430": "Nextel",         # iDEN (descontinuado)
+    "72430": "Nextel",  # iDEN (descontinuado)
 }
 
-NETWORK_TYPE: Dict[int, str] = {
+NETWORK_TYPE: dict[int, str] = {
     0: "unknown",
     1: "GPRS",
     2: "EDGE",
@@ -111,9 +110,9 @@ class NetworkInfo:
     service_state: int = -1
     data_connection_state: int = -1
     network_type: str = ""
-    is_roaming: Optional[bool] = None
+    is_roaming: bool | None = None
     # Campos adicionais para dual-SIM e depuração
-    phone_id: Optional[int] = None
+    phone_id: int | None = None
     voice_operator_numeric: str = ""
     data_operator_numeric: str = ""
 
@@ -155,7 +154,7 @@ def parse_telephony_dump(dump: str) -> NetworkInfo:
     """
     info = NetworkInfo()
 
-    def first(pat: str) -> Optional[str]:
+    def first(pat: str) -> str | None:
         m = re.search(pat, dump)
         return m.group(1).strip() if m else None
 
@@ -204,7 +203,7 @@ def parse_telephony_dump(dump: str) -> NetworkInfo:
     return info
 
 
-def get_plmn(device_serial: Optional[str] = None, timeout: float = 2.0) -> Optional[str]:
+def get_plmn(device_serial: str | None = None, timeout: float = 2.0) -> str | None:
     """
     Obtém o PLMN da rede atual via `getprop gsm.operator.numeric`.
 
@@ -235,7 +234,7 @@ def get_plmn(device_serial: Optional[str] = None, timeout: float = 2.0) -> Optio
     return proc.stdout.strip() or None
 
 
-def get_operator_name(device_serial: Optional[str] = None, timeout: float = 2.0) -> Optional[str]:
+def get_operator_name(device_serial: str | None = None, timeout: float = 2.0) -> str | None:
     """
     Obtém o nome da operadora via `getprop gsm.operator.alpha`.
 
@@ -266,7 +265,7 @@ def get_operator_name(device_serial: Optional[str] = None, timeout: float = 2.0)
     return proc.stdout.strip() or None
 
 
-def list_devices() -> List[str]:
+def list_devices() -> list[str]:
     """
     Lista os dispositivos Android conectados via ADB.
 
@@ -292,7 +291,7 @@ def list_devices() -> List[str]:
     return devices
 
 
-def get_network_info(device_serial: Optional[str] = None, timeout: float = 5.0) -> Optional[NetworkInfo]:
+def get_network_info(device_serial: str | None = None, timeout: float = 5.0) -> NetworkInfo | None:
     """
     Obtém informações detalhadas de rede via `dumpsys telephony.registry`.
 

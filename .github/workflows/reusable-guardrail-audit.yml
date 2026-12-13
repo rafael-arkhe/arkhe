@@ -37,6 +37,10 @@ on:
         default: "guardrail-audit-report"
   workflow_dispatch:
 
+concurrency:
+  group: reusable-guardrail-audit-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 

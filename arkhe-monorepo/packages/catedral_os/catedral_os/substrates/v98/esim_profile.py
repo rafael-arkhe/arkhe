@@ -11,7 +11,7 @@ import os
 import re
 import time
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Optional
 
 from catedral_os.assets import get_data_file
 
@@ -45,7 +45,7 @@ def luhn_valid(iccid: str) -> bool:
     return total % 10 == 0
 
 
-def identify_issuer(iccid: str) -> Dict[str, str]:
+def identify_issuer(iccid: str) -> dict[str, str]:
     """Identifica a operadora a partir do prefixo IIN do ICCID (espelha substrato 211)."""
     s = str(iccid)
     for length in (7, 6, 5, 4):
@@ -65,16 +65,16 @@ class VirtualESIM:
     def __init__(self, profile_file: Optional[str] = None):
         self.profile_file = profile_file or DEFAULT_PROFILE_FILE
 
-    def _load(self) -> Dict[str, Any]:
+    def _load(self) -> dict[str, Any]:
         path = Path(self.profile_file)
         if not path.exists():
             raise FileNotFoundError(f"Perfil eSIM virtual não encontrado: {self.profile_file}")
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             data = json.load(f)
         return data
 
     @staticmethod
-    def _extract_iccid(data: Dict[str, Any]) -> Optional[str]:
+    def _extract_iccid(data: dict[str, Any]) -> Optional[str]:
         if isinstance(data, dict):
             for key in ("iccid", "ICCID"):
                 if key in data:
@@ -89,7 +89,7 @@ class VirtualESIM:
         """Lê o ICCID do perfil eSIM virtual armazenado (sem hardware físico)."""
         return self._extract_iccid(self._load())
 
-    def validate(self) -> Dict[str, Any]:
+    def validate(self) -> dict[str, Any]:
         """Valida o perfil eSIM virtual (testar esim)."""
         profile = self._load()
         esim = profile.get("esim", {})
@@ -117,7 +117,7 @@ class VirtualESIM:
 
     def manifest_profile(
         self, timestamp: Optional[str] = None, nonce: Optional[str] = None
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         Gera a âncora soberana do perfil (equivalente a iccid_register/2).
         Hash SHA-256 do blob {ICCID}:{timestamp}:{nonce}; content-addressed.
@@ -185,7 +185,7 @@ def _validate_backend(backend: Optional[str]) -> Optional[str]:
     return b
 
 
-def _parse_lpac_payload(raw: str) -> Dict[str, Any]:
+def _parse_lpac_payload(raw: str) -> dict[str, Any]:
     """
     Interpreta a resposta do lpac no envelope SGP.22:
         {"type":"lpa","payload":{"code":0,"message":"success","data":[...]}}
@@ -204,7 +204,7 @@ def _parse_lpac_payload(raw: str) -> Dict[str, Any]:
     return payload.get("data")
 
 
-def _run_lpac(args, runner=None, backend: Optional[str] = None) -> Dict[str, Any]:
+def _run_lpac(args, runner=None, backend: Optional[str] = None) -> dict[str, Any]:
     """
     Executa o binário `lpac` com os argumentos e retorna payload.data.
 
