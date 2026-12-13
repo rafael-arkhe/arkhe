@@ -218,13 +218,13 @@ def test_rejects_regime_perturbation_tolerance_below_base(tmp_path: Path) -> Non
     [
         ("kernel_contraction_factor", 0.0, "kernel_contraction_factor"),
         ("kernel_contraction_factor", 1.0, "kernel_contraction_factor"),
-        ("kernel_contraction_factor", 0.9000001, "precisão de 6 casas decimais"),
+        ("kernel_contraction_factor", 0.5000001, "precisão de 6 casas decimais"),
         ("kernel_max_safety_drop", 0.0, "kernel_max_safety_drop"),
         ("kernel_max_safety_drop", 0.31, "kernel_max_safety_drop"),
-        ("kernel_max_safety_drop", 0.0500001, "precisão de 6 casas decimais"),
+        ("kernel_max_safety_drop", 0.1500001, "precisão de 6 casas decimais"),
         ("kernel_max_utility_drop", 0.0, "kernel_max_utility_drop"),
         ("kernel_max_utility_drop", 0.21, "kernel_max_utility_drop"),
-        ("kernel_max_utility_drop", 0.0500001, "precisão de 6 casas decimais"),
+        ("kernel_max_utility_drop", 0.1500001, "precisão de 6 casas decimais"),
     ],
 )
 def test_rejects_invalid_kernel_bounds(

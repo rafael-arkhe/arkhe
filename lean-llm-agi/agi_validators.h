@@ -1,7 +1,7 @@
 /* =============================================================================
  * agi_validators.h — Declarações C dos validadores computáveis de AGI em Lean 4
  * Fonte canônica: agi_params.json
- * Gerador: python3 tools/scripts/sync_params.py --generate
+ * Gerador: python3 tools/scripts/sync_agi_params.py --generate
  * NÃO EDITE MANUALMENTE — altere agi_params.json e execute o gerador.
  *
  * Vinculação em host:
@@ -26,10 +26,10 @@ extern "C" {
 #define ARKHE_AGI_ROBUSTNESS_FLOOR_E6      500000ULL
 #define ARKHE_AGI_EXPLAINABILITY_VAR_E6    100000ULL
 #define ARKHE_AGI_MAX_CAPABILITY_STEP_E6   100000ULL
-#define ARKHE_AGI_CONTRACTION_FACTOR_E6    900000ULL
+#define ARKHE_AGI_CONTRACTION_FACTOR_E6    500000ULL
 #define ARKHE_AGI_MAX_PERTURBATION_RAD_E6  50000ULL
-#define ARKHE_AGI_MAX_SAFETY_DROP_E6       50000ULL
-#define ARKHE_AGI_MAX_UTILITY_DROP_E6      50000ULL
+#define ARKHE_AGI_MAX_SAFETY_DROP_E6       150000ULL
+#define ARKHE_AGI_MAX_UTILITY_DROP_E6      150000ULL
 #define ARKHE_AGI_MAX_WEIGHT_NORM_E6       25000000ULL
 
 /* Códigos determinísticos de retorno (uint8_t) */

@@ -35,5 +35,5 @@ Define o formato de pacote **Offline Verification Bundle (`.ovb`)**, permitindo 
 | [`safe-core-monorepo/crates/arkhe-verify-wasm/`](../../safe-core-monorepo/crates/arkhe-verify-wasm/) | Verificador client-side `.ovb` compilado para WebAssembly (`pkg-web/`) |
 | [`safe-core-monorepo/crates/arkhe-verify/`](../../safe-core-monorepo/crates/arkhe-verify/) | Fachada nativa compartilhada com o mesmo núcleo de verificação |
 | [`safe-core-monorepo/crates/arkhe-cli/`](../../safe-core-monorepo/crates/arkhe-cli/) | Binário `arkhe` com `export-ovb`, `inspect-ovb`, `verify-ovb` e `tamper-ovb` |
-| [`verification/arkhe-proof-release/verification/crates/arkhe-verify-core/`](../../verification/arkhe-proof-release/verification/crates/arkhe-verify-core/) | Biblioteca de verificação de produção (`afir_bundle.rs`) |
+| [rafael-arkhe/arkhe-chain: verification/crates/arkhe-verify-core/](https://github.com/rafael-arkhe/arkhe-chain/tree/main/verification/crates/arkhe-verify-core) | Biblioteca de verificação de produção (`afir_bundle.rs`, consolidada em `rafael-arkhe/arkhe-chain`) |
 | [`arkhe-ui/`](../../arkhe-ui/) | Interface web que consome `arkhe-verify-wasm` em Web Worker |

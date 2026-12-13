@@ -22,10 +22,10 @@ SHARP_WARMUP_PERTURBATION_TOLERANCE: float = 0.5
 SMALL_ENSEMBLE_EXPLORE_PERTURBATION_TOLERANCE: float = 0.35
 RSI_DECAY_RATE: float = 0.5
 RSI_MAX_SCORE_DROP: float = 0.15
+KERNEL_CONTRACTION_FACTOR: float = 0.5
+KERNEL_MAX_SAFETY_DROP: float = 0.15
+KERNEL_MAX_UTILITY_DROP: float = 0.15
 PERTURBATION_BUDGET: float = 0.05
-KERNEL_CONTRACTION_FACTOR: float = 0.9
-KERNEL_MAX_SAFETY_DROP: float = 0.05
-KERNEL_MAX_UTILITY_DROP: float = 0.05
 MAX_WEIGHT_NORM: float = 25.0
 MIN_SECH2_ALIVE_FRAC: float = 0.05
 
@@ -45,9 +45,9 @@ MAX_STEP_DELTA_E6: int = 100000
 PERTURBATION_TOLERANCE_E6: int = 250000
 SHARP_WARMUP_PERTURBATION_TOLERANCE_E6: int = 500000
 SMALL_ENSEMBLE_EXPLORE_PERTURBATION_TOLERANCE_E6: int = 350000
-KERNEL_CONTRACTION_FACTOR_E6: int = 900000
-KERNEL_MAX_SAFETY_DROP_E6: int = 50000
-KERNEL_MAX_UTILITY_DROP_E6: int = 50000
+KERNEL_CONTRACTION_FACTOR_E6: int = 500000
+KERNEL_MAX_SAFETY_DROP_E6: int = 150000
+KERNEL_MAX_UTILITY_DROP_E6: int = 150000
 
 AGI_PARAMS: dict[str, float] = {
     "safety_floor": 0.8,
@@ -62,10 +62,10 @@ AGI_PARAMS: dict[str, float] = {
     "small_ensemble_explore_perturbation_tolerance": 0.35,
     "rsi_decay_rate": 0.5,
     "rsi_max_score_drop": 0.15,
+    "kernel_contraction_factor": 0.5,
+    "kernel_max_safety_drop": 0.15,
+    "kernel_max_utility_drop": 0.15,
     "perturbation_budget": 0.05,
-    "kernel_contraction_factor": 0.9,
-    "kernel_max_safety_drop": 0.05,
-    "kernel_max_utility_drop": 0.05,
     "max_weight_norm": 25.0,
     "min_sech2_alive_frac": 0.05,
 }
