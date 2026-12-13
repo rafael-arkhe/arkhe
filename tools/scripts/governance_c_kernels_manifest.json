@@ -42,6 +42,10 @@
     {
       "name": "metatron_unitary_kernel",
       "source": "metatron_unitary_kernel.c",
+      "extra_sources": [
+        "observador_primordial.c",
+        "zeno_veto.c"
+      ],
       "test_macro": "METATRON_UNIT_TEST",
       "links_lean_governance": true,
       "link_math": true,
