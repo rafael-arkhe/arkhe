@@ -538,4 +538,47 @@ describe('OVB structured diagnostics and localization', () => {
       expect(ptPtResolved?.text).toBe(sample.ptPtExpected);
     }
   });
+
+  it('resolves docsUrl for known OVB_* codes and falls back safely for unknown or non-OVB codes', async () => {
+    const { DOCS_URLS, getOvbDiagnosticDocsUrl, OVB_DIAGNOSTIC_DOCS_URLS } = await import(
+      './docs-links'
+    );
+    const known = resolveOvbDiagnostic(
+      { code: 'OVB_DIGEST_MISMATCH', params: { path: 'receipts/04.cbor' } },
+      EN,
+    );
+    expect(known?.docsUrl).toBe(OVB_DIAGNOSTIC_DOCS_URLS.OVB_DIGEST_MISMATCH);
+    expect(known?.docsUrl?.startsWith(`${DOCS_URLS.ovbSpec}#`)).toBe(true);
+
+    const check = resolveOvbCheckLabel(
+      {
+        id: '5.4',
+        label: 'BLAKE3 digests of all receipts match',
+        code: 'OVB_DIGEST_MISMATCH',
+        params: { path: 'receipts/04.cbor' },
+      },
+      PT_BR,
+    );
+    expect(check.docsUrl).toBe(OVB_DIAGNOSTIC_DOCS_URLS.OVB_DIGEST_MISMATCH);
+
+    const futureOvb = resolveOvbDiagnostic(
+      { code: 'OVB_FUTURE_UNKNOWN_CODE', message: 'Future diagnostic' },
+      EN,
+    );
+    expect(futureOvb?.docsUrl).toBe(DOCS_URLS.ovbSpec);
+
+    const noCode = resolveOvbDiagnostic({ message: 'Plain diagnostic without code' }, EN);
+    expect(noCode?.docsUrl).toBeUndefined();
+
+    expect(getOvbDiagnosticDocsUrl('OVB_FUTURE_CODE')).toBe(DOCS_URLS.ovbSpec);
+    expect(getOvbDiagnosticDocsUrl('OTHER_ERROR')).toBe(DOCS_URLS.index);
+    expect(getOvbDiagnosticDocsUrl(null)).toBe(DOCS_URLS.index);
+
+    // Every localized OVB diagnostic code has an explicit anchor in OVB_DIAGNOSTIC_DOCS_URLS.
+    for (const code of Object.keys(PT_BR.app.ovb.diagnostics)) {
+      expect(Object.hasOwn(OVB_DIAGNOSTIC_DOCS_URLS, code), `Missing docs anchor for ${code}`).toBe(
+        true,
+      );
+    }
+  });
 });

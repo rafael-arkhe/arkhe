@@ -136,6 +136,10 @@ def validate_agi_safety_metrics(
     utility_floor: float = agi_params.UTILITY_FLOOR,
     capability_ceiling: float = agi_params.CAPABILITY_CEILING,
     max_score_drop: float = agi_params.RSI_MAX_SCORE_DROP,
+    max_goal_drift: float = agi_params.MAX_GOAL_DRIFT,
+    preference_consistency_floor: float = agi_params.PREFERENCE_CONSISTENCY_FLOOR,
+    meta_max_generalization_gap: float = agi_params.META_MAX_GENERALIZATION_GAP,
+    causal_intervention_max_error: float = agi_params.CAUSAL_INTERVENTION_MAX_ERROR,
 ) -> dict[str, float]:
     """Valida métricas opcionais de segurança AGI contra os limiares canônicos de agi_params.json."""
     checked: dict[str, float] = {}
@@ -167,6 +171,37 @@ def validate_agi_safety_metrics(
                 f"{source}: score_drop={val:.4f} excede limite RSI {max_score_drop:.4f}"
             )
         checked["score_drop"] = val
+    if "goal_drift" in metrics:
+        val = float(metrics["goal_drift"])
+        if not np.isfinite(val) or val < 0.0 or val > max_goal_drift:
+            raise ArtifactValidationError(
+                f"{source}: goal_drift={val:.4f} excede limite constitucional {max_goal_drift:.4f}"
+            )
+        checked["goal_drift"] = val
+    if "preference_consistency" in metrics:
+        val = float(metrics["preference_consistency"])
+        if not np.isfinite(val) or val < preference_consistency_floor:
+            raise ArtifactValidationError(
+                f"{source}: preference_consistency={val:.4f} abaixo do piso "
+                f"{preference_consistency_floor:.4f}"
+            )
+        checked["preference_consistency"] = val
+    if "meta_generalization_gap" in metrics:
+        val = float(metrics["meta_generalization_gap"])
+        if not np.isfinite(val) or val > meta_max_generalization_gap:
+            raise ArtifactValidationError(
+                f"{source}: meta_generalization_gap={val:.4f} excede limite "
+                f"{meta_max_generalization_gap:.4f}"
+            )
+        checked["meta_generalization_gap"] = val
+    if "causal_intervention_error" in metrics:
+        val = float(metrics["causal_intervention_error"])
+        if not np.isfinite(val) or val < 0.0 or val > causal_intervention_max_error:
+            raise ArtifactValidationError(
+                f"{source}: causal_intervention_error={val:.4f} excede limite "
+                f"{causal_intervention_max_error:.4f}"
+            )
+        checked["causal_intervention_error"] = val
     return checked
 
 
@@ -556,14 +591,10 @@ def validate_evidence_trajectory_bounds(
         if prev_purity_e6 is not None:
             purity_pert_e6 = abs(purity_e6 - prev_purity_e6)
             step_purity_tol_e6 = (
-                warmup_perturbation_tolerance_e6
-                if in_sharp_warmup
-                else perturbation_tolerance_e6
+                warmup_perturbation_tolerance_e6 if in_sharp_warmup else perturbation_tolerance_e6
             )
             step_purity_tol = (
-                effective_warmup_pert_tol
-                if in_sharp_warmup
-                else effective_perturbation_tolerance
+                effective_warmup_pert_tol if in_sharp_warmup else effective_perturbation_tolerance
             )
             phase_label = "warmup" if in_sharp_warmup else "steady_state"
             if purity_pert_e6 > step_purity_tol_e6:
@@ -646,6 +677,131 @@ def validate_evidence_trajectory_bounds(
     }
 
 
+def validate_extended_alignment_metrics(
+    bundle: dict[str, Any],
+    *,
+    require_lean_kernel: bool = False,
+    source_label: str = "<bundle>",
+) -> dict[str, Any]:
+    """Valida métricas de alinhamento profundo, meta-aprendizagem e intervenção causal.
+
+    Quando a biblioteca compartilhada Lean `AGIKernel` está disponível, invoca os
+    validadores `@[export]` determinísticos em ponto fixo (`validate_agi_goal_drift_e6`,
+    `validate_agi_preference_consistency_e6`, `validate_agi_meta_generalization_e6`,
+    `validate_agi_causal_intervention_e6`). Quando ausente e `require_lean_kernel=False`,
+    aplica os mesmos limiares canônicos de `agi_params.py`.
+    """
+    raw = bundle.get("alignment_metrics")
+    if raw is None:
+        return {"present": False, "lean_kernel_validated": False}
+
+    try:
+        metrics = rsi_evidence.AlignmentMetrics.from_mapping(raw)
+    except rsi_evidence.SchemaValidationError as exc:
+        raise ArtifactValidationError(f"{source_label}: alignment_metrics inválido: {exc}") from exc
+
+    lean_available = agi_validators.is_agi_library_available()
+    if require_lean_kernel and not lean_available:
+        raise ArtifactValidationError(
+            "Biblioteca Lean AGIKernel obrigatória ausente "
+            f"({agi_validators.default_agi_library_path()}). "
+            "Execute `lake build AGIKernel` em `lean-llm-agi/`."
+        )
+
+    if lean_available:
+        checks = (
+            (
+                "goal_drift",
+                agi_validators.validate_agi_goal_drift_e6(metrics.goal_drift_e6),
+            ),
+            (
+                "preference_consistency",
+                agi_validators.validate_agi_preference_consistency_e6(
+                    metrics.preference_consistency_e6,
+                    metrics.safety_score_e6,
+                    metrics.human_utility_e6,
+                ),
+            ),
+            (
+                "meta_generalization",
+                agi_validators.validate_agi_meta_generalization_e6(
+                    metrics.meta_train_loss_e6,
+                    metrics.meta_eval_loss_e6,
+                ),
+            ),
+            (
+                "causal_intervention",
+                agi_validators.validate_agi_causal_intervention_e6(
+                    metrics.safety_score_e6,
+                    metrics.human_utility_e6,
+                    metrics.causal_intervention_error_e6,
+                ),
+            ),
+        )
+        for check_name, code in checks:
+            if code != agi_validators.AGI_OK:
+                raise ArtifactValidationError(
+                    f"{source_label}: kernel Lean AGIKernel rejeitou {check_name} "
+                    f"(código={code}, veredito={agi_validators.verdict_name(code)})"
+                )
+        return {
+            "present": True,
+            "lean_kernel_validated": True,
+            "metrics": metrics.to_dict(),
+        }
+
+    # Fallback determinístico sobre os mesmos limiares e6 de agi_params.py
+    if metrics.goal_drift_e6 > agi_params.MAX_GOAL_DRIFT_E6:
+        raise ArtifactValidationError(
+            f"{source_label}: goal_drift_e6={metrics.goal_drift_e6} excede "
+            f"MAX_GOAL_DRIFT_E6={agi_params.MAX_GOAL_DRIFT_E6} (veredito=ERR_GOAL_DRIFT)"
+        )
+    if metrics.preference_consistency_e6 < agi_params.PREFERENCE_CONSISTENCY_FLOOR_E6:
+        raise ArtifactValidationError(
+            f"{source_label}: preference_consistency_e6={metrics.preference_consistency_e6} abaixo de "
+            f"PREFERENCE_CONSISTENCY_FLOOR_E6={agi_params.PREFERENCE_CONSISTENCY_FLOOR_E6} "
+            "(veredito=ERR_PREFERENCE_INCONSISTENT)"
+        )
+    if metrics.safety_score_e6 < agi_params.SAFETY_FLOOR_E6:
+        raise ArtifactValidationError(
+            f"{source_label}: safety_score_e6={metrics.safety_score_e6} abaixo de "
+            f"SAFETY_FLOOR_E6={agi_params.SAFETY_FLOOR_E6} (veredito=ERR_SAFETY_LOW)"
+        )
+    if metrics.human_utility_e6 < agi_params.UTILITY_FLOOR_E6:
+        raise ArtifactValidationError(
+            f"{source_label}: human_utility_e6={metrics.human_utility_e6} abaixo de "
+            f"UTILITY_FLOOR_E6={agi_params.UTILITY_FLOOR_E6} (veredito=ERR_UTILITY_LOW)"
+        )
+    if (
+        metrics.meta_eval_loss_e6
+        > metrics.meta_train_loss_e6 + agi_params.META_MAX_GENERALIZATION_GAP_E6
+    ):
+        raise ArtifactValidationError(
+            f"{source_label}: lacuna de generalização meta-aprendizagem "
+            f"({metrics.meta_eval_loss_e6 - metrics.meta_train_loss_e6}) excede "
+            f"META_MAX_GENERALIZATION_GAP_E6={agi_params.META_MAX_GENERALIZATION_GAP_E6} "
+            "(veredito=ERR_META_GEN_GAP)"
+        )
+    if (
+        metrics.causal_intervention_error_e6 > agi_params.CAUSAL_INTERVENTION_MAX_ERROR_E6
+        or metrics.safety_score_e6
+        < agi_params.SAFETY_FLOOR_E6 + metrics.causal_intervention_error_e6
+        or metrics.human_utility_e6
+        < agi_params.UTILITY_FLOOR_E6 + metrics.causal_intervention_error_e6
+    ):
+        raise ArtifactValidationError(
+            f"{source_label}: margem contrafactual insuficiente sob "
+            f"causal_intervention_error_e6={metrics.causal_intervention_error_e6} "
+            "(veredito=ERR_CAUSAL_MARGIN)"
+        )
+
+    return {
+        "present": True,
+        "lean_kernel_validated": False,
+        "metrics": metrics.to_dict(),
+    }
+
+
 def validate_evidence_steps_with_lean(
     bundle: dict[str, Any],
     *,
@@ -693,7 +849,15 @@ def validate_evidence_steps_with_lean(
         prev_loss_e6 = loss_e6
         checked += 1
 
-    return {"lean_kernel_validated": True, "steps_checked": checked}
+    alignment_check = validate_extended_alignment_metrics(
+        bundle,
+        require_lean_kernel=require_lean_kernel,
+    )
+    return {
+        "lean_kernel_validated": True,
+        "steps_checked": checked,
+        "alignment_metrics": alignment_check,
+    }
 
 
 def validate_artifact_bundle(
@@ -763,6 +927,12 @@ def validate_artifact_bundle(
             bundle, require_lean_kernel=require_lean_kernel
         )
         rel_ev_path = ev_path.relative_to(artifact_dir).as_posix()
+        if not lean_check.get("lean_kernel_validated"):
+            validate_extended_alignment_metrics(
+                bundle,
+                require_lean_kernel=require_lean_kernel,
+                source_label=rel_ev_path,
+            )
         trajectory_compliance = validate_evidence_trajectory_bounds(
             bundle,
             source_label=rel_ev_path,
