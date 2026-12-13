@@ -27,15 +27,15 @@ from __future__ import annotations
 import logging
 from importlib import metadata
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable
 
 logger = logging.getLogger("cathedral.certificate")
 
 # ---------------------------------------------------------------------------
 # Capacidades — import opcional e honesto
 # ---------------------------------------------------------------------------
-_CAPS: Dict[str, bool] = {}
-_MODS: Dict[str, Any] = {}
+_CAPS: dict[str, bool] = {}
+_MODS: dict[str, Any] = {}
 
 
 def _probe(name: str, mod_import: Callable[[], Any]) -> bool:
@@ -71,11 +71,20 @@ def _mod(name: str):
     _require(_CAPS.get(name, False), name)
     return _MODS.get(name)
 
+
 # Versões reais instaladas (via importlib.metadata), quando presentes.
-_REAL_VERSIONS: Dict[str, str] = {}
+_REAL_VERSIONS: dict[str, str] = {}
 for _pkg in (
-    "PyJWT", "hvac", "certstream", "certvalidator", "tiny-ca",
-    "acmeow", "asn1crypto", "didkit", "openvc-core", "certmesh",
+    "PyJWT",
+    "hvac",
+    "certstream",
+    "certvalidator",
+    "tiny-ca",
+    "acmeow",
+    "asn1crypto",
+    "didkit",
+    "openvc-core",
+    "certmesh",
 ):
     try:
         _REAL_VERSIONS[_pkg] = metadata.version(_pkg)
@@ -90,7 +99,7 @@ ACME_LETSENCRYPT: str = "https://acme-v02.api.letsencrypt.org/directory"
 VAULT_DEFAULT_URL: str = "http://localhost:8200"
 
 
-def capabilities() -> Dict[str, Any]:
+def capabilities() -> dict[str, Any]:
     """Relatório honesto das capacidades disponíveis neste ambiente."""
     return {
         "installed": {p: _REAL_VERSIONS.get(p, "desconhecido") for p in _REAL_VERSIONS},
@@ -115,7 +124,7 @@ def _require(flag: bool, what: str) -> None:
         raise NotImplementedError(f"{what} não disponível neste ambiente")
 
 
-def jwt_sign(payload: Dict[str, Any], secret: bytes) -> str:
+def jwt_sign(payload: dict[str, Any], secret: bytes) -> str:
     """Assina um JWT (HS256) com chave >= 32 bytes (hardening RFC 7518)."""
     jwt = _mod("jwt")
     if not isinstance(secret, bytes):
@@ -127,7 +136,7 @@ def jwt_sign(payload: Dict[str, Any], secret: bytes) -> str:
     return jwt.encode(payload, secret, algorithm="HS256")
 
 
-def jwt_verify(token: str, secret: bytes) -> Dict[str, Any]:
+def jwt_verify(token: str, secret: bytes) -> dict[str, Any]:
     """Verifica (e decodifica) um JWT HS256."""
     jwt = _mod("jwt")
     return jwt.decode(token, secret, algorithms=["HS256"])
@@ -161,8 +170,8 @@ def pki_issue_self_signed(
     organization: str = "Catedral OS",
     days_valid: int = CERT_MAX_DAYS,
     key_size: int = 2048,
-    san_dns: Optional[List[str]] = None,
-) -> Dict[str, Any]:
+    san_dns: list[str] | None = None,
+) -> dict[str, Any]:
     """
     Emite um certificado por uma CA local (tiny_ca), sem rede.
 
@@ -214,7 +223,7 @@ def acme_build_client(email: str, storage_path: str, server_url: str = ACME_LETS
 # ---------------------------------------------------------------------------
 # 4. certstream — CT logs (streaming; exige rede/socket)
 # ---------------------------------------------------------------------------
-def ct_monitor(callback: Callable[[Dict[str, Any]], None], url: Optional[str] = None) -> None:
+def ct_monitor(callback: Callable[[dict[str, Any]], None], url: str | None = None) -> None:
     """
     Subscreve ao fluxo de Certificate Transparency logs.
     Bloqueante. Requer conectividade; levanta se o socket falhar.
@@ -232,7 +241,7 @@ def ct_monitor(callback: Callable[[Dict[str, Any]], None], url: Optional[str] = 
 # ---------------------------------------------------------------------------
 # 5. hvac — Vault (requer servidor ao vivo)
 # ---------------------------------------------------------------------------
-def vault_client(url: str = VAULT_DEFAULT_URL, token: Optional[str] = None):
+def vault_client(url: str = VAULT_DEFAULT_URL, token: str | None = None):
     """Cria um hvac.Client. A autenticação real exige um Vault servindo."""
     _require(_CAPS.get("hvac", False), "hvac")
     return _mod("hvac").Client(url=url, token=token)
@@ -241,7 +250,7 @@ def vault_client(url: str = VAULT_DEFAULT_URL, token: Optional[str] = None):
 # ---------------------------------------------------------------------------
 # 6. certvalidator — validação de cadeia X.509 (offline, testável)
 # ---------------------------------------------------------------------------
-def chain_validate(cert_der: bytes, trust_roots: List[bytes]) -> Dict[str, Any]:
+def chain_validate(cert_der: bytes, trust_roots: list[bytes]) -> dict[str, Any]:
     """Valida um certificado X.509 contra raízes confiáveis via certvalidator."""
     _require(_CAPS.get("certvalidator", False), "certvalidator")
     from certvalidator import CertificateValidator, ValidationContext  # noqa: PLC0415
@@ -255,7 +264,7 @@ def chain_validate(cert_der: bytes, trust_roots: List[bytes]) -> Dict[str, Any]:
         return {"valid": False, "error": str(exc)}
 
 
-def iccid_san_cert(iccid: str, days_valid: int = CERT_MAX_DAYS) -> Dict[str, Any]:
+def iccid_san_cert(iccid: str, days_valid: int = CERT_MAX_DAYS) -> dict[str, Any]:
     """
     Emite um certificado com o ICCID (Substrato 211) como CN e SAN DNS.
     Representa a identidade soberana de um nó da Catedral.

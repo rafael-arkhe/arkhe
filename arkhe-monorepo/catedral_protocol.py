@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 Protocolo da Catedral — Bloco 22 (e extensão para Bloco 23)
 ================================================================================

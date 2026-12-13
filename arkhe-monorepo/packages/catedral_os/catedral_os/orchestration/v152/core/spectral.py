@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Dict, List
 
 
 def irreducible_coherence(n: int) -> float:
@@ -30,7 +29,7 @@ def godel_threshold(n: int) -> float:
     return min(1.0, 1.0 / math.log2(n))
 
 
-def compute_phi_irr(spectrum: List[float]) -> float:
+def compute_phi_irr(spectrum: list[float]) -> float:
     """Renyi-2 do espectro normalizado, limitado pelo universal (I157)."""
     n = len(spectrum)
     if n <= 2:
@@ -44,7 +43,7 @@ def compute_phi_irr(spectrum: List[float]) -> float:
     return min(renyi_2, irreducible_coherence(n))
 
 
-def is_godel_threshold_reached(spectrum: List[float]) -> bool:
+def is_godel_threshold_reached(spectrum: list[float]) -> bool:
     """I158: o espectro ja cruzou o limiar de Goedel?"""
     n = len(spectrum)
     if n <= 2:
@@ -52,8 +51,7 @@ def is_godel_threshold_reached(spectrum: List[float]) -> bool:
     return compute_phi_irr(spectrum) >= godel_threshold(n)
 
 
-def compute_anti_flatness(phi: List[float], alpha: float = 1.5,
-                          max_samples: int = 100) -> float:
+def compute_anti_flatness(phi: list[float], alpha: float = 1.5, max_samples: int = 100) -> float:
     """I159: anti-flatness A_alpha do espectro.
 
     Calculada sobre pares (i < j) do espectro normalizado:
@@ -90,9 +88,9 @@ def handover_level(idx: int) -> int:
     return int(math.floor(math.log2(idx)))
 
 
-def organize_in_shells(spectrum: List[float]) -> Dict[int, List[float]]:
+def organize_in_shells(spectrum: list[float]) -> dict[int, list[float]]:
     """I160: distribui o espectro em cascas diadicas por nivel."""
-    shells: Dict[int, List[float]] = {}
+    shells: dict[int, list[float]] = {}
     for i, val in enumerate(spectrum, start=1):
         shells.setdefault(handover_level(i), []).append(val)
     return shells
@@ -104,11 +102,11 @@ class SpectralHandover:
     phi_irr: float
     phi_crit: float
     anti_flatness: float
-    shells: Dict[int, List[float]] = field(default_factory=dict)
+    shells: dict[int, list[float]] = field(default_factory=dict)
     source: str = "TCameraS3"
 
     @classmethod
-    def extract(cls, spectrum: List[float], source: str = "TCameraS3") -> "SpectralHandover":
+    def extract(cls, spectrum: list[float], source: str = "TCameraS3") -> SpectralHandover:
         return cls(
             phi_irr=compute_phi_irr(spectrum),
             phi_crit=godel_threshold(len(spectrum)),

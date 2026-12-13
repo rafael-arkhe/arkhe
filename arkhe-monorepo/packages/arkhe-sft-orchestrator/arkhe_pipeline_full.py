@@ -19,37 +19,47 @@ import contextlib
 import io
 import json
 import os
-from typing import Dict
-
-import numpy as np
 
 import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
+import numpy as np
 
-from extract_ixpe_stokes import extract_stokes
-from magthomscatt_wrapper import m1_model, fit_m1
-from arkhe_null_parallel import run_null_test
+matplotlib.use("Agg")
 import arkhe_bayes_v22 as bayes
+import matplotlib.pyplot as plt
+from arkhe_null_parallel import run_null_test
+from magthomscatt_wrapper import fit_m1, m1_model
 
 PAPER = {
-    "PD": 47.7, "PD_err": 2.9, "PA": 75.8, "band": "2-6 keV",
+    "PD": 47.7,
+    "PD_err": 2.9,
+    "PA": 75.8,
+    "band": "2-6 keV",
     "ref": "arXiv 2601.15452 (Taverna et al. 2026)",
 }
 
 SOURCE = {"name": "1E1547.0-5408", "B_gauss": 3.2e14}
 
 CALIB_PLACEHOLDER = {
-    "eta_mu": 0.5, "eta_sigma": 0.3,
-    "alpha_mu": 1.0, "alpha_sigma": 0.5,
-    "beta_mu": 0.0, "beta_sigma": 0.3,
+    "eta_mu": 0.5,
+    "eta_sigma": 0.3,
+    "alpha_mu": 1.0,
+    "alpha_sigma": 0.5,
+    "beta_mu": 0.0,
+    "beta_sigma": 0.3,
 }
 
 
-def run_bayes_stage(profile: Dict[str, object], nlive: int = 300, dlogz: float = 0.1,
-                    e_res_lo: float = 1.0, e_res_hi: float = 8.0,
-                    modes=("independent", "calibrated"), seed: int = 260115452,
-                    f_ff_ref: float = 1.0, f_ff_sigma: float = 0.05) -> Dict[str, object]:
+def run_bayes_stage(
+    profile: dict[str, object],
+    nlive: int = 300,
+    dlogz: float = 0.1,
+    e_res_lo: float = 1.0,
+    e_res_hi: float = 8.0,
+    modes=("independent", "calibrated"),
+    seed: int = 260115452,
+    f_ff_ref: float = 1.0,
+    f_ff_sigma: float = 0.05,
+) -> dict[str, object]:
     """Bayesian comparison H1 (no resonance) vs H1.5 (Gaussian) vs H2 (Voigt)."""
     if len(profile["E"]) < 4:
         return {"skipped": True, "reason": "profile too sparse"}
@@ -81,7 +91,7 @@ def run_bayes_stage(profile: Dict[str, object], nlive: int = 300, dlogz: float =
     }
 
 
-def build_figure(result: Dict[str, object], out_path: str) -> None:
+def build_figure(result: dict[str, object], out_path: str) -> None:
     prof = result["profile"]
     m1 = result["m1_fit"]
     obs = result["observed"]
@@ -142,7 +152,7 @@ def build_figure(result: Dict[str, object], out_path: str) -> None:
     plt.close(fig)
 
 
-def validate(result: Dict[str, object]) -> Dict[str, object]:
+def validate(result: dict[str, object]) -> dict[str, object]:
     obs_pd = result["observed"]["PD"]
     obs_pa = result["observed"]["PA_deg"]
     d_pd = obs_pd - PAPER["PD"]
