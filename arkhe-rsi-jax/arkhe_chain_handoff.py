@@ -282,9 +282,7 @@ def validate_worker_execution_record(record: Mapping[str, Any]) -> None:
             )
     elif "ewc_metadata_digest" in record and record["ewc_metadata_digest"] is not None:
         if not _is_hex64(record["ewc_metadata_digest"]):
-            raise HandoffValidationError(
-                "ewc_metadata_digest deve corresponder a ^[0-9a-f]{64}$."
-            )
+            raise HandoffValidationError("ewc_metadata_digest deve corresponder a ^[0-9a-f]{64}$.")
 
 
 def write_worker_execution_record(path: str | Path, record: Mapping[str, Any]) -> Path:

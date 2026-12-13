@@ -460,7 +460,9 @@ def build_ewc_metadata(
     max_penalty = float(max(ewc_penalties)) if ewc_penalties else 0.0
 
     return {
-        "ewc_active": bool(ewc_lambda > 0.0 and reference_params is not None and fisher_diag is not None),
+        "ewc_active": bool(
+            ewc_lambda > 0.0 and reference_params is not None and fisher_diag is not None
+        ),
         "ewc_lambda": float(ewc_lambda),
         "fisher_trace": fisher_trace,
         "parameter_delta_l2": parameter_delta_l2,
