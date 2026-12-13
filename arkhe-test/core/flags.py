@@ -58,7 +58,7 @@ class FeatureFlagManager:
         violations = []
         flags_def = self.policy.get("flags", {})
         for name, cfg in flags_def.items():
-            allowed = set(cfg.get("allowed_controls", []))
+            allowed = {str(control).strip().lower() for control in cfg.get("allowed_controls", [])}
             compromised = allowed.intersection(FORBIDDEN_FLAG_CONTROLS)
             if compromised:
                 violations.append(

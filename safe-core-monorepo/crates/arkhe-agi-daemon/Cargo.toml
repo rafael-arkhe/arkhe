@@ -22,6 +22,7 @@ arkhe-evidence-client = { path = "../arkhe-evidence-client", default-features = 
 arkhe-inference = { path = "../arkhe-inference" }
 arkhe-prompt-detector = { path = "../arkhe-prompt-detector" }
 arkhe-kernel = { package = "arkhe-kernel-baremetal", path = "../../../kernel" }
+arkhe-prompt-detector = { path = "../arkhe-prompt-detector" }
 arkhe-rsi = { path = "../arkhe-rsi" }
 arkhe-rsi-core = { path = "../arkhe-rsi-core" }
 arkhe-session-evaluator = { path = "../arkhe-session-evaluator" }

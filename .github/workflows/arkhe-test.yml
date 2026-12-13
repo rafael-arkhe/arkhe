@@ -37,5 +37,8 @@ jobs:
           python -m pip install --upgrade pip
           pip install pytest
 
+      - name: Run behavioral adversarial suite
+        run: python -m pytest -v suites/adversarial/test_behavioral_adversarial.py
+
       - name: Run arkhe-test suite
         run: python -m pytest

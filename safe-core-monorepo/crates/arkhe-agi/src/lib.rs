@@ -13,6 +13,7 @@ pub mod invariant_gate;
 pub mod memory;
 pub mod metrics;
 pub mod planner;
+pub mod prompt_guard;
 pub mod reflection;
 pub mod session;
 pub mod trajectory;
@@ -31,6 +32,7 @@ pub use planner::{
     decompose, GraphPlanner, LlmTaskPlanner, Plan, PlanEdge, PlanError, PlanGraph, PlanNode,
     PlanNodeKind, PlanStep, SentencePlanner, TaskPlanner, DEFAULT_MAX_PLAN_NODES,
 };
+pub use prompt_guard::{PromptGuard, PromptGuardConfig, ScreenOutcome};
 pub use reflection::{ReflectionAction, ReflectionConfig, ReflectionController, ReflectionReport};
 pub use session::{RecordedToolTurn, RecordedTurn, SessionHistory, TurnMetadata};
 pub use trajectory::{build_node_artifact, NodeTurnRecord, TrajectoryStore};

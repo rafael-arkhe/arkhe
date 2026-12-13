@@ -10,7 +10,8 @@
 //! - score adjustment via [`AgentMemory::update_score`] driven by
 //!   [`crate::reflection::ReflectionController`].
 
-use arkhe_core::{AgentMemory, MemoryEntry, MemoryLayer, SafetyVerdict, SafetyVerifier};
+use crate::prompt_guard::PromptGuard;
+use arkhe_core::{AgentMemory, MemoryEntry, MemoryLayer};
 use arkhe_geometric_verifier::{
     memory_graph::{self, MemoryEdge, MemoryGraphError, MemoryNode},
     TypedGraph,
@@ -111,15 +112,40 @@ pub struct MemoryOrchestrator<M: AgentMemory> {
     memory: Arc<M>,
     /// `(working_key, episodic_key, weight)` links recorded per turn for FI-124 `memory_graph`.
     memory_links: tokio::sync::RwLock<Vec<(String, String, f32)>>,
+    /// Deterministic prompt-injection guard screening values before persistence.
+    prompt_guard: std::sync::RwLock<PromptGuard>,
 }
 
 impl<M: AgentMemory> MemoryOrchestrator<M> {
-    /// Creates a new orchestrator over `memory`.
+    /// Creates a new orchestrator over `memory` with default [`PromptGuard`] enabled.
     pub fn new(memory: Arc<M>) -> Self {
+        Self::with_prompt_guard(memory, PromptGuard::default())
+    }
+
+    /// Creates a new orchestrator over `memory` using a custom [`PromptGuard`].
+    pub fn with_prompt_guard(memory: Arc<M>, guard: PromptGuard) -> Self {
         Self {
             memory,
             memory_links: tokio::sync::RwLock::new(Vec::new()),
+            prompt_guard: std::sync::RwLock::new(guard),
         }
+    }
+
+    /// Updates the [`PromptGuard`] used to screen memory writes.
+    pub fn set_prompt_guard(&self, guard: PromptGuard) {
+        let mut slot = self
+            .prompt_guard
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *slot = guard;
+    }
+
+    fn screen_for_memory(&self, label: &str, text: &str) -> String {
+        let guard = self
+            .prompt_guard
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.screen_for_memory(label, text)
     }
 
     /// Returns a reference to the underlying [`AgentMemory`] handle.
@@ -203,9 +229,12 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
         );
         let episode_key = format!("{}:ep:{}", session_id, uuid::Uuid::new_v4());
 
+        let safe_user_input = self.screen_for_memory("working_memory_user_input", user_input);
+        let safe_response = self.screen_for_memory("working_memory_response", response);
+
         let working_entry = MemoryEntry {
             key: turn_key.clone(),
-            value: format!("User: {user_input}\nAssistant: {response}"),
+            value: format!("User: {safe_user_input}\nAssistant: {safe_response}"),
             score: score.clamp(0.0, 1.0),
             layer: MemoryLayer::Working,
             timestamp: now,
@@ -217,7 +246,7 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
 
         let episode_entry = MemoryEntry {
             key: episode_key.clone(),
-            value: format!("Query: {user_input}"),
+            value: format!("Query: {safe_user_input}"),
             score: 0.7,
             layer: MemoryLayer::Episodic,
             timestamp: now,
@@ -287,6 +316,8 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
         let now = Utc::now();
         let base_score = overall_score.clamp(0.5, 1.0);
 
+        let safe_goal = self.screen_for_memory("consolidation_goal", goal.trim());
+
         let mut all_tools: Vec<String> = Vec::new();
         for candidate in candidates {
             if candidate.tainted {
@@ -314,11 +345,11 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
 
             if candidate.verified && !candidate.output.trim().is_empty() {
                 let sem_key = format!("{session_id}:sem:{}", uuid::Uuid::new_v4());
+                let safe_output =
+                    self.screen_for_memory("consolidation_semantic", candidate.output.trim());
                 let sem_value = format!(
                     "Goal: {} | Node {}: {}",
-                    goal.trim(),
-                    candidate.node_id,
-                    candidate.output.trim()
+                    safe_goal, candidate.node_id, safe_output
                 );
                 let sem_entry = MemoryEntry {
                     key: sem_key.clone(),
@@ -345,7 +376,7 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
             let proc_key = format!("{session_id}:proc:{}", uuid::Uuid::new_v4());
             let proc_value = format!(
                 "Goal: {} | Workflow tools: {}",
-                goal.trim(),
+                safe_goal,
                 all_tools.join(" -> ")
             );
             let proc_entry = MemoryEntry {
