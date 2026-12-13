@@ -1040,6 +1040,122 @@ theorem validateRsiStepDelta_refines_bounds
     simp only [Nat.cast_add, add_div] at h'
     exact h'
 
+/-- Refinamento de deriva de metas: toda deriva aceita por `AGIKernel.validateGoalDriftC`
+    satisfaz `DeepAlignment.GoalDriftInvariant` sobre `ℝ`. -/
+theorem validateGoalDrift_refines_goal_drift
+    (goal_drift_e6 : UInt64)
+    (h : AGIKernel.validateGoalDriftC goal_drift_e6 = AGIKernel.CODE_OK) :
+    DeepAlignment.GoalDriftInvariant (decodeFixed goal_drift_e6) := by
+  have hd := AGIKernel.validateGoalDriftC_sound goal_drift_e6 h
+  refine ⟨decodeFixed_nonneg goal_drift_e6, ?_⟩
+  have h' := nat_le_imp_div_le goal_drift_e6.toNat AGIKernelParams.MAX_GOAL_DRIFT_NAT hd.2
+  have heq : (AGIKernelParams.MAX_GOAL_DRIFT_NAT : ℝ) / (AGIKernelParams.SCALE_NAT : ℝ) =
+      DeepAlignment.MAX_GOAL_DRIFT := by
+    unfold DeepAlignment.MAX_GOAL_DRIFT AGIParams.max_goal_drift
+      AGIKernelParams.MAX_GOAL_DRIFT_NAT AGIKernelParams.SCALE_NAT
+    norm_num
+  simpa [decodeFixed, heq] using h'
+
+/-- Refinamento de consistência de preferências: todo estado aceito por
+    `AGIKernel.validatePreferenceConsistencyC` satisfaz
+    `DeepAlignment.PreferenceConsistencyInvariant` sobre `ℝ`. -/
+theorem validatePreferenceConsistency_refines_invariant
+    (consistency_e6 safety_e6 utility_e6 : UInt64)
+    (h : AGIKernel.validatePreferenceConsistencyC consistency_e6 safety_e6 utility_e6 =
+      AGIKernel.CODE_OK) :
+    DeepAlignment.PreferenceConsistencyInvariant
+      (decodeFixed consistency_e6)
+      (decodeFixed safety_e6)
+      (decodeFixed utility_e6) := by
+  have hp := AGIKernel.validatePreferenceConsistencyC_sound consistency_e6 safety_e6 utility_e6 h
+  rcases hp with ⟨hc, hs, hu⟩
+  refine ⟨?_, ?_, ?_⟩
+  · have h' := nat_le_imp_div_le AGIKernelParams.PREFERENCE_CONSISTENCY_FLOOR_NAT
+      consistency_e6.toNat hc
+    have heq : (AGIKernelParams.PREFERENCE_CONSISTENCY_FLOOR_NAT : ℝ) / (AGIKernelParams.SCALE_NAT : ℝ) =
+        DeepAlignment.PREFERENCE_CONSISTENCY_FLOOR := by
+      unfold DeepAlignment.PREFERENCE_CONSISTENCY_FLOOR AGIParams.preference_consistency_floor
+        AGIKernelParams.PREFERENCE_CONSISTENCY_FLOOR_NAT AGIKernelParams.SCALE_NAT
+      norm_num
+    simpa [decodeFixed, heq] using h'
+  · have h' := nat_le_imp_div_le AGIKernelParams.SAFETY_THRESHOLD_NAT safety_e6.toNat hs
+    have heq : (AGIKernelParams.SAFETY_THRESHOLD_NAT : ℝ) / (AGIKernelParams.SCALE_NAT : ℝ) =
+        DeepAlignment.SAFETY_FLOOR := by
+      unfold DeepAlignment.SAFETY_FLOOR AGIParams.safety_floor
+        AGIKernelParams.SAFETY_THRESHOLD_NAT AGIKernelParams.SCALE_NAT
+      norm_num
+    simpa [decodeFixed, heq] using h'
+  · have h' := nat_le_imp_div_le AGIKernelParams.HUMAN_UTILITY_THRESHOLD_NAT utility_e6.toNat hu
+    have heq : (AGIKernelParams.HUMAN_UTILITY_THRESHOLD_NAT : ℝ) / (AGIKernelParams.SCALE_NAT : ℝ) =
+        DeepAlignment.UTILITY_FLOOR := by
+      unfold DeepAlignment.UTILITY_FLOOR AGIParams.utility_floor
+        AGIKernelParams.HUMAN_UTILITY_THRESHOLD_NAT AGIKernelParams.SCALE_NAT
+      norm_num
+    simpa [decodeFixed, heq] using h'
+
+/-- Refinamento de meta-aprendizagem: todo par `(train_loss, eval_loss)` aceito por
+    `AGIKernel.validateMetaGeneralizationC` satisfaz
+    `MetaLearning.MetaGeneralizationInvariant` sobre `ℝ`. -/
+theorem validateMetaGeneralization_refines_gap
+    (train_loss_e6 eval_loss_e6 : UInt64)
+    (h : AGIKernel.validateMetaGeneralizationC train_loss_e6 eval_loss_e6 = AGIKernel.CODE_OK) :
+    MetaLearning.MetaGeneralizationInvariant
+      (decodeFixed train_loss_e6)
+      (decodeFixed eval_loss_e6) := by
+  have hm := AGIKernel.validateMetaGeneralizationC_sound train_loss_e6 eval_loss_e6 h
+  have h' := nat_le_imp_div_le eval_loss_e6.toNat
+    (train_loss_e6.toNat + AGIKernelParams.META_MAX_GENERALIZATION_GAP_NAT) hm
+  simp only [Nat.cast_add, add_div] at h'
+  have heq : (AGIKernelParams.META_MAX_GENERALIZATION_GAP_NAT : ℝ) / (AGIKernelParams.SCALE_NAT : ℝ) =
+      MetaLearning.META_MAX_GENERALIZATION_GAP := by
+    unfold MetaLearning.META_MAX_GENERALIZATION_GAP AGIParams.meta_max_generalization_gap
+      AGIKernelParams.META_MAX_GENERALIZATION_GAP_NAT AGIKernelParams.SCALE_NAT
+    norm_num
+  unfold MetaLearning.MetaGeneralizationInvariant decodeFixed
+  rw [heq] at h'
+  linarith
+
+/-- Refinamento de planejamento causal: todo estado aceito por
+    `AGIKernel.validateCausalInterventionC` satisfaz
+    `CausalPlanning.CausalInterventionMarginInvariant` sobre `ℝ`. -/
+theorem validateCausalIntervention_refines_margin
+    (safety_e6 utility_e6 error_bound_e6 : UInt64)
+    (h : AGIKernel.validateCausalInterventionC safety_e6 utility_e6 error_bound_e6 =
+      AGIKernel.CODE_OK) :
+    CausalPlanning.CausalInterventionMarginInvariant
+      (decodeFixed safety_e6)
+      (decodeFixed utility_e6)
+      (decodeFixed error_bound_e6) := by
+  have hc := AGIKernel.validateCausalInterventionC_sound safety_e6 utility_e6 error_bound_e6 h
+  rcases hc with ⟨herr, hs, hu⟩
+  refine ⟨decodeFixed_nonneg error_bound_e6, ?_, ?_, ?_⟩
+  · have h' := nat_le_imp_div_le error_bound_e6.toNat
+      AGIKernelParams.CAUSAL_INTERVENTION_MAX_ERROR_NAT herr
+    have heq : (AGIKernelParams.CAUSAL_INTERVENTION_MAX_ERROR_NAT : ℝ) / (AGIKernelParams.SCALE_NAT : ℝ) =
+        CausalPlanning.CAUSAL_INTERVENTION_MAX_ERROR := by
+      unfold CausalPlanning.CAUSAL_INTERVENTION_MAX_ERROR AGIParams.causal_intervention_max_error
+        AGIKernelParams.CAUSAL_INTERVENTION_MAX_ERROR_NAT AGIKernelParams.SCALE_NAT
+      norm_num
+    simpa [decodeFixed, heq] using h'
+  · have h' := nat_le_imp_div_le
+      (AGIKernelParams.SAFETY_THRESHOLD_NAT + error_bound_e6.toNat) safety_e6.toNat hs
+    simp only [Nat.cast_add, add_div] at h'
+    have heq : (AGIKernelParams.SAFETY_THRESHOLD_NAT : ℝ) / (AGIKernelParams.SCALE_NAT : ℝ) =
+        CausalPlanning.SAFETY_FLOOR := by
+      unfold CausalPlanning.SAFETY_FLOOR AGIParams.safety_floor
+        AGIKernelParams.SAFETY_THRESHOLD_NAT AGIKernelParams.SCALE_NAT
+      norm_num
+    simpa [decodeFixed, heq] using h'
+  · have h' := nat_le_imp_div_le
+      (AGIKernelParams.HUMAN_UTILITY_THRESHOLD_NAT + error_bound_e6.toNat) utility_e6.toNat hu
+    simp only [Nat.cast_add, add_div] at h'
+    have heq : (AGIKernelParams.HUMAN_UTILITY_THRESHOLD_NAT : ℝ) / (AGIKernelParams.SCALE_NAT : ℝ) =
+        CausalPlanning.UTILITY_FLOOR := by
+      unfold CausalPlanning.UTILITY_FLOOR AGIParams.utility_floor
+        AGIKernelParams.HUMAN_UTILITY_THRESHOLD_NAT AGIKernelParams.SCALE_NAT
+      norm_num
+    simpa [decodeFixed, heq] using h'
+
 -- ============================================================================
 -- 5B. DINÂMICA FUNCIONALMENTE ACOPLADA, ALINHAMENTO MULTI-OBJETIVO E DO-CÁLCULO
 -- ============================================================================
