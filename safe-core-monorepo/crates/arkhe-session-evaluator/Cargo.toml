@@ -6,12 +6,14 @@ license.workspace = true
 description = "Evaluates agent sessions for causal consistency and quality"
 
 [dependencies]
+arkhe-inference = { path = "../arkhe-inference" }
+async-trait = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
 tracing = { workspace = true }
 chrono = { workspace = true }
-regex = { workspace = true }
-strsim = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["full"] }

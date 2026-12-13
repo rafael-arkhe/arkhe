@@ -1,25 +1,21 @@
 use crate::types::*;
 
-/// Struct `ArtifactAnalyzer`.
+/// Avaliador determinístico (Estágio 1) da telemetria de compilação e testes dos
+/// artefatos (`Artifact.compilable` e `Artifact.tests_passed`).
+///
+/// Não inspeciona substrings em `Artifact.content`, impedindo pontuação sem
+/// compilação ou execução real de testes.
 pub struct ArtifactAnalyzer;
+
 impl Default for ArtifactAnalyzer {
     fn default() -> Self {
         Self
     }
 }
 
-const CODE_INDICATORS: &[&str] = &[
-    "fn main()",
-    "use ",
-    "impl ",
-    "pub fn ",
-    "pub struct ",
-    "pub enum ",
-];
-const TEST_INDICATORS: &[&str] = &["#[cfg(test)]", "#[test]", "assert_eq!", "assert!"];
-
 impl ArtifactAnalyzer {
-    /// Method `score`.
+    /// Pontua artefatos de código exclusivamente a partir de `compilable == Some(true)`,
+    /// `tests_passed == Some(true)` e ausência de `errors`.
     pub async fn score(&self, trajectory: &SessionTrajectory) -> DimensionScore {
         let code: Vec<&Artifact> = trajectory
             .artifacts
@@ -32,36 +28,47 @@ impl ArtifactAnalyzer {
         }
 
         let mut compilable = 0usize;
-        let mut testable = 0usize;
+        let mut tests_passed = 0usize;
         let mut evidence = Vec::new();
 
         for a in &code {
-            let c = CODE_INDICATORS.iter().any(|i| a.content.contains(i));
-            let t = TEST_INDICATORS.iter().any(|i| a.content.contains(i));
+            let has_errors = !a.errors.is_empty();
+            let c = a.compilable == Some(true) && !has_errors;
+            let t = a.tests_passed == Some(true) && !has_errors;
             if c {
                 compilable += 1;
             }
             if t {
-                testable += 1;
+                tests_passed += 1;
             }
             let mut tags = Vec::new();
             if c {
-                tags.push("compilável");
+                tags.push("compilação verificada".to_string());
+            } else if a.compilable == Some(false) {
+                tags.push("falha na compilação".to_string());
             }
             if t {
-                tags.push("testável");
+                tags.push("testes aprovados".to_string());
+            } else if a.tests_passed == Some(false) {
+                tags.push("falha nos testes".to_string());
+            }
+            if has_errors {
+                tags.push(format!("{} erro(s) registrado(s)", a.errors.len()));
             }
             if tags.is_empty() {
-                tags.push("sem indicadores");
+                tags.push("sem telemetria verificada".to_string());
             }
             evidence.push(format!("Artefato {}: {}", a.id, tags.join(", ")));
         }
 
         let n = code.len();
-        let score = (compilable as f32 / n as f32) * 0.6 + (testable as f32 / n as f32) * 0.4;
+        let score = (compilable as f32 / n as f32) * 0.6 + (tests_passed as f32 / n as f32) * 0.4;
         DimensionScore::new(
             score,
-            format!("{}/{} compilam, {} testáveis.", compilable, n, testable),
+            format!(
+                "{}/{} com compilação verificada, {} com testes aprovados.",
+                compilable, n, tests_passed
+            ),
         )
         .with_evidence(evidence)
     }

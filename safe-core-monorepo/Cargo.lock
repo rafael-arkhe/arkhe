@@ -214,6 +214,7 @@ dependencies = [
  "arkhe-health-check",
  "arkhe-identity",
  "arkhe-inference",
+ "arkhe-prompt-detector",
  "arkhe-reasoning",
  "arkhe-safe-core",
  "arkhe-session-evaluator",
@@ -235,6 +236,7 @@ dependencies = [
  "arkhe-geometric-verifier",
  "arkhe-inference",
  "arkhe-orcid",
+ "arkhe-prompt-detector",
  "arkhe-safe-core",
  "arkhe-session-evaluator",
  "async-trait",
@@ -260,6 +262,7 @@ dependencies = [
  "arkhe-evidence-client",
  "arkhe-inference",
  "arkhe-kernel-baremetal",
+ "arkhe-prompt-detector",
  "arkhe-rsi",
  "arkhe-rsi-core",
  "arkhe-safe-core",
@@ -628,8 +631,11 @@ dependencies = [
 name = "arkhe-prompt-detector"
 version = "0.1.0"
 dependencies = [
+ "arkhe-safe-core",
+ "async-trait",
  "regex",
  "serde",
+ "tokio",
 ]
 
 [[package]]
@@ -696,6 +702,7 @@ dependencies = [
  "chrono",
  "hex",
  "serde",
+ "serde_json",
  "thiserror 1.0.69",
  "tokio",
 ]
@@ -704,11 +711,11 @@ dependencies = [
 name = "arkhe-session-evaluator"
 version = "0.1.0"
 dependencies = [
+ "arkhe-inference",
+ "async-trait",
  "chrono",
- "regex",
  "serde",
  "serde_json",
- "strsim 0.11.1",
  "tokio",
  "tracing",
 ]

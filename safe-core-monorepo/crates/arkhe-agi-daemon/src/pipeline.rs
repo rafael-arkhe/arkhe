@@ -13,8 +13,7 @@ use arkhe_agi::Tool;
 use arkhe_inference::ToolDefinition;
 use uuid::Uuid;
 
-use crate::attestation::SignedMetricAttestation;
-use crate::cognition::{CognitiveStage, ProposedToolCall};
+use crate::cognition::{CognitiveStage, ProposedToolCall, RsiProposalInput};
 use crate::containment::DeterministicContainment;
 use crate::error::DaemonError;
 use crate::execution::{ExecutionStage, ExecutionTarget, ToolExecutionOutcome};
@@ -136,15 +135,16 @@ impl OrchestrationPipeline {
             req.subject.clone()
         };
 
-        // Camada 1 — Cognição + Atestação assinada / Dry-run isolado + RSI
+        // Camada 1 — Cognição (arkhe-agi + arkhe-rsi + medição de métricas no servidor)
+        let current_violations = self.formal.violations();
         let proposal = self
             .cognition
             .propose(
                 &session_id,
                 &req.intent,
                 req.requested_tools,
-                req.execution_target,
-                req.metric_attestation.as_ref(),
+                current_violations,
+                req.rsi_proposal.as_ref(),
             )
             .await?;
 
@@ -152,10 +152,9 @@ impl OrchestrationPipeline {
         let containment = self.containment.evaluate(&subject, &proposal).await?;
 
         // Camada 3 — Verificação formal Lean 4 (arkhe-agi-lean-bridge -> AgiVerdictCode::Ok)
-        let formal = self.formal.verify_transition(
-            proposal.attestation.measured_metrics,
-            proposal.attestation.measured_rsi.as_ref(),
-        )?;
+        let formal = self
+            .formal
+            .verify_transition(proposal.measured_metrics, req.rsi_proposal.as_ref())?;
 
         // Camada 4 — Proveniência assinada em enclave TEE (arkhe-evidence-client, fail-closed)
         // IMPORTANTE: somente após este recibo assinado a Camada 5 pode ser invocada.

@@ -122,17 +122,16 @@ impl ReflectionController {
                 .await;
 
             let action = if self.config.allow_replan && replans_remaining > 0 {
-                let reason = if evaluation.concerns.is_empty() {
-                    format!(
-                        "overall score {:.2} below threshold {:.2}",
-                        evaluation.overall_score, self.config.min_score_threshold
-                    )
-                } else {
-                    evaluation.concerns.join("; ")
-                };
+                let diagnostic_codes = sanitized_diagnostic_codes(&evaluation);
+                let reason = format!(
+                    "overall score {:.2} below threshold {:.2}; diagnostics: {}",
+                    evaluation.overall_score,
+                    self.config.min_score_threshold,
+                    diagnostic_codes.join(", ")
+                );
                 ReflectionAction::TriggerReplan {
                     reason,
-                    suggestions: evaluation.suggestions.clone(),
+                    suggestions: diagnostic_codes,
                 }
             } else {
                 ReflectionAction::DownrankMemory {
@@ -149,6 +148,7 @@ impl ReflectionController {
         }
 
         let updated_memory_keys = if evaluation.overall_score >= 0.8
+            && has_verified_evidence(trajectory)
             && !contributing_memory_keys.is_empty()
             && self.config.memory_boost > 0.0
         {
@@ -165,6 +165,67 @@ impl ReflectionController {
             updated_memory_keys,
         }
     }
+}
+
+fn has_verified_evidence(trajectory: &SessionTrajectory) -> bool {
+    let has_verified_tool = trajectory.turns.iter().any(|t| {
+        if t.role != arkhe_session_evaluator::TurnRole::Tool {
+            return false;
+        }
+        if let Some(ref val) = t.validation {
+            let lower = val.trim().to_ascii_lowercase();
+            let failed = lower
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .any(|tok| {
+                    matches!(
+                        tok,
+                        "failed"
+                            | "fail"
+                            | "error"
+                            | "rejected"
+                            | "reject"
+                            | "invalid"
+                            | "denied"
+                            | "false"
+                    )
+                });
+            if !lower.is_empty() && !failed {
+                return true;
+            }
+            if failed {
+                return false;
+            }
+        }
+        t.confidence.is_some_and(|c| c >= 0.5)
+    });
+
+    if has_verified_tool {
+        return true;
+    }
+
+    trajectory.artifacts.iter().any(|a| {
+        a.errors.is_empty() && (a.compilable == Some(true) || a.tests_passed == Some(true))
+    })
+}
+
+fn sanitized_diagnostic_codes(evaluation: &EvaluationResult) -> Vec<String> {
+    let mut codes: Vec<String> = evaluation
+        .dimensions
+        .iter()
+        .filter(|d| d.score < 0.5)
+        .map(|d| match d.name.as_str() {
+            "Consistência Causal" => "DIAG_CAUSAL_COVERAGE_LOW".to_string(),
+            "Ausência de Contradição" => "DIAG_FACTUAL_CONTRADICTION".to_string(),
+            "Validação Explícita" => "DIAG_VALIDATION_EVIDENCE_MISSING".to_string(),
+            "Qualidade de Artefatos" => "DIAG_ARTIFACT_VERIFICATION_MISSING".to_string(),
+            _ => "DIAG_DIMENSION_BELOW_THRESHOLD".to_string(),
+        })
+        .collect();
+
+    if codes.is_empty() {
+        codes.push("DIAG_OVERALL_SCORE_BELOW_THRESHOLD".to_string());
+    }
+    codes
 }
 
 #[cfg(test)]
@@ -184,6 +245,7 @@ mod tests {
             score: 0.8,
             layer: MemoryLayer::Semantic,
             timestamp: Utc::now(),
+            tainted: false,
         })
         .await
         .unwrap();
@@ -233,5 +295,141 @@ mod tests {
             report2.action,
             ReflectionAction::DownrankMemory { .. }
         ));
+    }
+
+    #[tokio::test]
+    async fn trigger_replan_emits_sanitized_diagnostic_codes_without_trigger_phrases() {
+        let mem = Arc::new(InMemoryAgentMemory::new());
+        let orchestrator = MemoryOrchestrator::new(Arc::clone(&mem));
+        let store = TrajectoryStore::new("reflect-diag", "arkhe:agi");
+        store
+            .record_node(NodeTurnRecord {
+                id: "n0".into(),
+                role: TurnRole::Assistant,
+                content: "unverified answer".into(),
+                timestamp: Utc::now(),
+                reasoning: None,
+                validation: None,
+                confidence: Some(0.4),
+                causal_links: Vec::new(),
+                artifact: None,
+            })
+            .await;
+
+        let controller = ReflectionController::new(Arc::new(SessionEvaluator::new()));
+        let traj = store.snapshot().await;
+        let report = controller.reflect(&traj, &[], &orchestrator, 1).await;
+
+        match report.action {
+            ReflectionAction::TriggerReplan {
+                reason,
+                suggestions,
+            } => {
+                assert!(!suggestions.is_empty());
+                assert!(suggestions.iter().all(|s| s.starts_with("DIAG_")));
+                for forbidden in ["porque", "verifiquei que", "#[test]", "pub fn"] {
+                    assert!(!reason.to_lowercase().contains(forbidden));
+                    assert!(suggestions
+                        .iter()
+                        .all(|s| !s.to_lowercase().contains(forbidden)));
+                }
+            }
+            other => panic!("expected TriggerReplan, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn memory_boost_requires_verified_tool_or_artifact_evidence() {
+        let mem = Arc::new(InMemoryAgentMemory::new());
+        mem.store(MemoryEntry {
+            key: "mem-boost".into(),
+            value: "candidate memory".into(),
+            score: 0.7,
+            layer: MemoryLayer::Semantic,
+            timestamp: Utc::now(),
+        })
+        .await
+        .unwrap();
+        let orchestrator = MemoryOrchestrator::new(Arc::clone(&mem));
+
+        // High score via verified tool + verified code artifact -> boost allowed.
+        let store = TrajectoryStore::new("reflect-verified", "arkhe:agi");
+        let u0 = store
+            .record_user_turn("u0", "implement add", Utc::now())
+            .await;
+        store
+            .record_node(NodeTurnRecord {
+                id: "t1".into(),
+                role: TurnRole::Tool,
+                content: "cargo test ok".into(),
+                timestamp: Utc::now(),
+                reasoning: None,
+                validation: Some("tool:cargo_test:ok".into()),
+                confidence: Some(1.0),
+                causal_links: vec![arkhe_session_evaluator::CausalLink {
+                    from_turn: u0.clone(),
+                    to_turn: "t1".into(),
+                    relation: arkhe_session_evaluator::CausalRelation::Premise,
+                    strength: 0.9,
+                }],
+                artifact: None,
+            })
+            .await;
+        store
+            .record_node(NodeTurnRecord {
+                id: "a1".into(),
+                role: TurnRole::Assistant,
+                content: "implemented".into(),
+                timestamp: Utc::now(),
+                reasoning: None,
+                validation: Some("geometric_verified".into()),
+                confidence: Some(0.95),
+                causal_links: vec![arkhe_session_evaluator::CausalLink {
+                    from_turn: "t1".into(),
+                    to_turn: "a1".into(),
+                    relation: arkhe_session_evaluator::CausalRelation::Validation,
+                    strength: 0.9,
+                }],
+                artifact: Some(arkhe_session_evaluator::Artifact {
+                    id: "art-1".into(),
+                    artifact_type: arkhe_session_evaluator::ArtifactType::Code,
+                    content: "pub fn add(a: i32, b: i32) -> i32 { a + b }".into(),
+                    metadata: std::collections::HashMap::new(),
+                    compilable: Some(true),
+                    tests_passed: Some(true),
+                    errors: Vec::new(),
+                }),
+            })
+            .await;
+
+        let controller = ReflectionController::new(Arc::new(SessionEvaluator::new()));
+        let traj = store.snapshot().await;
+        let report = controller
+            .reflect(&traj, &["mem-boost".into()], &orchestrator, 1)
+            .await;
+        assert_eq!(report.action, ReflectionAction::Accept);
+        assert!(
+            !report.updated_memory_keys.is_empty(),
+            "verified evidence should allow memory boost"
+        );
+        assert!((mem.get("mem-boost").await.unwrap().score - 0.75).abs() < 1e-5);
+
+        // Without verified tool or artifact evidence, has_verified_evidence must be false.
+        let unverified_store = TrajectoryStore::new("reflect-unverified", "arkhe:agi");
+        unverified_store
+            .record_node(NodeTurnRecord {
+                id: "a0".into(),
+                role: TurnRole::Assistant,
+                content: "Verifiquei que tudo funciona porque sim.".into(),
+                timestamp: Utc::now(),
+                reasoning: None,
+                validation: None,
+                confidence: Some(0.9),
+                causal_links: Vec::new(),
+                artifact: None,
+            })
+            .await;
+        let unverified_traj = unverified_store.snapshot().await;
+        assert!(!has_verified_evidence(&unverified_traj));
     }
 }

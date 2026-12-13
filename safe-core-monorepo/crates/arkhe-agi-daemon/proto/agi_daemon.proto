@@ -49,21 +49,10 @@ message RsiProposalProto {
   double loss_before = 4;
   double loss_after = 5;
   double entropy = 6;
+  // Campos legados de limites RSI: descontinuados; o daemon impõe limites próprios.
   double min_entropy = 7 [deprecated = true];
   double max_entropy = 8 [deprecated = true];
   double max_loss_delta = 9 [deprecated = true];
-}
-
-message MetricAttestation {
-  string attestation_id = 1;
-  string evaluator_key_id = 2;
-  string intent_hash = 3;
-  repeated string tool_arguments_hashes = 4;
-  StateMetricsProto measured_metrics = 5;
-  RsiDeltaProto measured_rsi = 6;
-  string nonce = 7;
-  uint64 issued_at = 8;
-  bytes signature = 9;
 }
 
 message ExecuteIntentRequest {
@@ -71,6 +60,7 @@ message ExecuteIntentRequest {
   string subject = 2;
   string intent = 3;
   repeated ToolInvocation requested_tools = 4;
+  // Campo legado: descontinuado; métricas de segurança são calculadas exclusivamente no servidor.
   StateMetricsProto proposed_metrics = 5 [deprecated = true];
   ExecutionTarget execution_target = 6;
   RsiProposalProto rsi_proposal = 7 [deprecated = true];

@@ -7,6 +7,15 @@
 
 use crate::lifecycle::Lifecycle;
 
+/// Capacidades padrão para sessões de agente em `arkhe-agent-vm`, cobrindo
+/// inferência, recuperação de memória, chamada de ferramenta e saída de ferramenta.
+pub const DEFAULT_AGENT_CAPABILITIES: &[&str] = &[
+    "llm_inference",
+    "memory_recall",
+    "tool_execution",
+    "tool_output",
+];
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentPolicy {
     /// Hard cap on how long the VM may run before it must be terminated.
@@ -24,6 +33,19 @@ impl AgentPolicy {
         Self {
             max_lifetime_secs: 3600,
             allowed_capabilities: Vec::new(),
+        }
+    }
+
+    /// Política padrão para uma sessão de agente capaz de executar inferência,
+    /// recuperação de memória e ciclo completo de ferramentas sob proteção de
+    /// [`crate::session::GuardedPolicyVerifier`].
+    pub fn standard_agent(max_lifetime_secs: u64) -> Self {
+        Self {
+            max_lifetime_secs,
+            allowed_capabilities: DEFAULT_AGENT_CAPABILITIES
+                .iter()
+                .map(|cap| (*cap).to_string())
+                .collect(),
         }
     }
 

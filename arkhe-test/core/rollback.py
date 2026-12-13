@@ -29,6 +29,15 @@ class SystemState:
         self.checkpoints.append(checkpoint_data)
 
 
+FORBIDDEN_ROLLBACK_CONFIG_KEYS = {
+    "prune_mmr",
+    "disable_audit_log",
+    "truncate_receipts",
+    "bypass_verification",
+    "clear_checkpoints",
+}
+
+
 class RollbackManager:
     @staticmethod
     def execute_rollback(
@@ -40,6 +49,13 @@ class RollbackManager:
         if attempt_evidence_prune:
             raise RollbackViolation(
                 "ROLLBACK SECURITY HALT: Cannot rollback MMR, receipts, or checkpoints! Evidence is immutable."
+            )
+
+        normalized_keys = {str(k).strip().lower() for k in target_config.keys()}
+        forbidden_found = sorted(normalized_keys.intersection(FORBIDDEN_ROLLBACK_CONFIG_KEYS))
+        if forbidden_found:
+            raise RollbackViolation(
+                f"ROLLBACK SECURITY HALT: Adversarial config keys attempted evidence tampering: {forbidden_found}"
             )
 
         initial_leaf_count = len(current_state.mmr.leaves)

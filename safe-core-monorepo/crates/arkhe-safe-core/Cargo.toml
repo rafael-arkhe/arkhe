@@ -38,5 +38,8 @@ async-trait = { workspace = true }
 # (é aceite em wasm) e a versão (1.0) confere com a do workspace.
 tokio = { version = "1", features = ["sync", "rt", "time", "macros"] }
 
+[dev-dependencies]
+serde_json = { workspace = true }
+
 [lints]
 workspace = true

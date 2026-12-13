@@ -1,65 +1,70 @@
-//! `Evaluator` — avalia um `Artifact` de código executando o toolchain real.
-//!
-//! Nada de heurística de "qualidade": o `Evaluator` só responde duas
-//! perguntas que dão para checar sem ambiguidade — compila? os testes
-//! passam? — e devolve isso como `EvaluationResult`. Ranquear candidatos por
-//! critérios mais subjetivos é trabalho de um `Selector`, que ainda não existe.
+//! `Evaluator` — avalia um `Artifact` de código executando o toolchain real
+//! exclusivamente dentro de um backend de sandbox (`OsSandboxEvaluator` ou
+//! `WasmSandboxEvaluator`).
 
+use crate::os_sandbox::OsSandboxEvaluator;
+use crate::wasm_sandbox::WasmSandboxEvaluator;
 use arkhe_rsi_core::{Artifact, EvaluationResult, RsiError};
+#[cfg(feature = "unsafe-host-evaluator")]
 use std::path::{Path, PathBuf};
-use std::process::Command;
+#[cfg(feature = "unsafe-host-evaluator")]
 use std::time::{Duration, Instant};
 
 pub trait Evaluator {
     fn evaluate(&self, artifact: &Artifact) -> Result<EvaluationResult, RsiError>;
 }
 
+/// **UNSAFE HOST OPT-IN (`feature = "unsafe-host-evaluator"`):**
 /// Copia `manifest_dir` para um diretório descartável, escreve o conteúdo do
 /// artefato em `target_file` (relativo à raiz copiada) e roda `cargo build` +
-/// `cargo test` de verdade nessa cópia — nunca no `manifest_dir` original.
+/// `cargo test` diretamente no host. Use [`crate::WasmSandboxEvaluator`]
+/// (o [`crate::DefaultEvaluator`]) para avaliação isolada de candidatos.
 ///
-/// Isso importa porque `manifest_dir` normalmente é o repositório de verdade:
-/// sem a cópia, cada `evaluate()` sobrescreveria o arquivo alvo no working
-/// tree real, e um candidato que falha ficaria lá dentro (sujo) até a próxima
-/// chamada sobrescrever de novo. A cópia garante que `manifest_dir` nunca é
-/// tocado, e o diretório descartável (`tempfile::TempDir`) se apaga sozinho
-/// ao sair de escopo, com sucesso ou falha.
-///
-/// `target/` não é copiado — cada avaliação recompila do zero. Isso troca
-/// velocidade por isolamento; se compilação incremental entre avaliações for
-/// necessária depois, é aqui que se otimizaria.
-///
-/// Score: `1.0` se compilar e todos os testes passarem; `0.5` se compilar mas
-/// algum teste falhar; `0.0` se não compilar. `cargo test` só roda se o build
-/// passou.
+/// Score: `1.0` apenas se compilar e executar pelo menos 1 teste com 0 falhas
+/// e 0 testes ignorados; `0.0` caso contrário.
+#[cfg(feature = "unsafe-host-evaluator")]
 pub struct CargoTestEvaluator {
     manifest_dir: PathBuf,
     target_file: PathBuf,
+    timeout: Duration,
 }
 
+#[cfg(feature = "unsafe-host-evaluator")]
 impl CargoTestEvaluator {
     pub fn new(manifest_dir: impl Into<PathBuf>, target_file: impl Into<PathBuf>) -> Self {
         Self {
             manifest_dir: manifest_dir.into(),
             target_file: target_file.into(),
+            timeout: Duration::from_secs(120),
         }
     }
 
-    fn run_cargo(&self, workspace: &Path, args: &[&str]) -> Result<(bool, Duration), RsiError> {
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
+
+    fn run_cargo(
+        &self,
+        workspace: &Path,
+        args: &[&str],
+    ) -> Result<(bool, String, Duration), RsiError> {
         let start = Instant::now();
-        let status = Command::new("cargo")
-            .args(args)
-            .current_dir(workspace)
-            .status()
-            .map_err(|e| {
-                RsiError::Backend(format!("failed to spawn `cargo {}`: {e}", args.join(" ")))
-            })?;
-        Ok((status.success(), start.elapsed()))
+        let (success, stdout, _stderr) = crate::process_timeout::run_with_timeout_env_removed(
+            "cargo",
+            args,
+            Some(workspace),
+            crate::workspace::CARGO_ENV_REMOVE,
+            self.timeout,
+        )?;
+        Ok((success, stdout, start.elapsed()))
     }
 }
 
+#[cfg(feature = "unsafe-host-evaluator")]
 impl Evaluator for CargoTestEvaluator {
     fn evaluate(&self, artifact: &Artifact) -> Result<EvaluationResult, RsiError> {
+        crate::workspace::validate_candidate_target_path(&self.target_file)?;
         let workspace = crate::workspace::isolate(&self.manifest_dir)?;
 
         let target_path = workspace.path().join(&self.target_file);
@@ -67,25 +72,33 @@ impl Evaluator for CargoTestEvaluator {
             RsiError::Backend(format!("failed to write {}: {e}", target_path.display()))
         })?;
 
-        let (build_ok, build_time) = self.run_cargo(workspace.path(), &["build", "--quiet"])?;
+        let (build_ok, _build_out, build_time) =
+            self.run_cargo(workspace.path(), &["build", "--quiet"])?;
         if !build_ok {
             return Ok(EvaluationResult::new(0.0)
                 .with_metric("build_ok", 0.0)
                 .with_metric("build_secs", build_time.as_secs_f64()));
         }
 
-        let (tests_ok, test_time) = self.run_cargo(workspace.path(), &["test", "--quiet"])?;
+        let (tests_cmd_ok, test_stdout, test_time) =
+            self.run_cargo(workspace.path(), &["test", "--lib", "--quiet"])?;
+        let summary = crate::workspace::parse_libtest_summary(&test_stdout);
+        let exit_code = if tests_cmd_ok { 0 } else { 1 };
+        let tests_ok = crate::workspace::test_summary_passed_strictly(exit_code, &summary);
 
-        Ok(EvaluationResult::new(if tests_ok { 1.0 } else { 0.5 })
+        Ok(EvaluationResult::new(if tests_ok { 1.0 } else { 0.0 })
             .with_metric("build_ok", 1.0)
             .with_metric("build_secs", build_time.as_secs_f64())
             .with_metric("tests_ok", if tests_ok { 1.0 } else { 0.0 })
+            .with_metric("tests_passed", summary.passed as f64)
+            .with_metric("tests_failed", summary.failed as f64)
+            .with_metric("tests_ignored", summary.ignored as f64)
             .with_metric("test_secs", test_time.as_secs_f64()))
         // `workspace` sai de escopo aqui e se apaga, tenha o build passado ou não.
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "unsafe-host-evaluator"))]
 mod tests {
     use super::*;
     use arkhe_rsi_core::ArtifactKind;
@@ -141,7 +154,7 @@ mod tests {
     }
 
     #[test]
-    fn code_that_compiles_but_fails_tests_scores_half() {
+    fn code_that_compiles_but_fails_tests_scores_zero() {
         let dir = fixture_dir();
         let evaluator = CargoTestEvaluator::new(dir.path(), "src/lib.rs");
         let artifact = Artifact::new(
@@ -158,7 +171,7 @@ mod tests {
 "#,
         );
         let result = evaluator.evaluate(&artifact).unwrap();
-        assert_eq!(result.score, 0.5);
+        assert_eq!(result.score, 0.0);
     }
 
     #[test]
@@ -166,8 +179,6 @@ mod tests {
         let dir = fixture_dir();
         let evaluator = CargoTestEvaluator::new(dir.path(), "src/lib.rs");
 
-        // Roda três avaliações seguidas, incluindo uma que falha ao compilar —
-        // o pior caso para "sujar" o original caso a isolação não funcione.
         let good = Artifact::new(
             ArtifactKind::Code,
             "pub fn add(a: i32, b: i32) -> i32 { a + b }\n",
@@ -181,5 +192,19 @@ mod tests {
 
         let untouched = std::fs::read_to_string(dir.path().join("src/lib.rs")).unwrap();
         assert_eq!(untouched, PLACEHOLDER);
+    }
+
+    #[test]
+    fn fails_closed_when_no_sandbox_backend_is_available() {
+        let dir = fixture_dir();
+        let evaluator = CargoTestEvaluator::without_sandbox_backends(dir.path(), "src/lib.rs");
+        let artifact = Artifact::new(
+            ArtifactKind::Code,
+            "pub fn add(a: i32, b: i32) -> i32 { a + b }\n",
+        );
+        let err = evaluator
+            .evaluate(&artifact)
+            .expect_err("CargoTestEvaluator must fail closed without a sandbox backend");
+        assert!(err.to_string().contains("nenhum backend de sandbox"));
     }
 }
