@@ -297,9 +297,7 @@ def submit_worker_execution_record(
     try:
         parsed = json.loads(body)
     except json.JSONDecodeError as exc:
-        raise HandoffSubmissionError(
-            f"resposta JSON inválida de {endpoint}: {exc}"
-        ) from exc
+        raise HandoffSubmissionError(f"resposta JSON inválida de {endpoint}: {exc}") from exc
 
     if not isinstance(parsed, dict):
         raise HandoffSubmissionError("resposta do arkhe-runtime deve ser um objeto JSON.")
