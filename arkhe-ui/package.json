@@ -87,6 +87,7 @@
     "lint": "biome lint --error-on-warnings .",
     "format": "biome format --write .",
     "format:check": "biome format .",
+    "check:css": "node scripts/check-css-tokens.mjs",
     "check:reachability": "node scripts/check-reachability.mjs",
     "typecheck": "npm run build:wasm && tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json",
     "test": "npm run build:wasm && vitest run",

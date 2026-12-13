@@ -4,11 +4,12 @@
 //! nenhum registro é confirmado ao chamador antes de obter coassinaturas válidas
 //! de pelo menos `quorum_threshold` testemunhas externas independentes.
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 #[cfg(any(test, feature = "local-dev-simulator"))]
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use arkhe_evidence_client::grpc::pb;
 use arkhe_evidence_client::grpc::pb::witness_service_client::WitnessServiceClient;
@@ -32,6 +33,25 @@ pub const DEFAULT_WITNESS_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Tempo limite padrão para resposta RPC de coassinatura de uma testemunha remota.
 pub const DEFAULT_WITNESS_RPC_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Número máximo padrão de conexões mTLS simultâneas no pool por testemunha remota.
+pub const DEFAULT_WITNESS_POOL_MAX_SIZE: usize = 4;
+
+/// Tempo máximo padrão de ociosidade antes de descartar uma conexão mTLS de testemunha.
+pub const DEFAULT_WITNESS_POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Tempo máximo padrão de vida de uma conexão mTLS com uma testemunha remota.
+pub const DEFAULT_WITNESS_MAX_CONNECTION_AGE: Duration = Duration::from_secs(240);
+
+/// Retorna a configuração padrão de pool mTLS recomendada para [`RemoteMtlsWitness`].
+pub fn default_witness_pool_config() -> MtlsPoolConfig {
+    MtlsPoolConfig {
+        max_pool_size: DEFAULT_WITNESS_POOL_MAX_SIZE,
+        idle_timeout: DEFAULT_WITNESS_POOL_IDLE_TIMEOUT,
+        max_connection_age: DEFAULT_WITNESS_MAX_CONNECTION_AGE,
+        max_line_bytes: DEFAULT_MAX_NDJSON_LINE_BYTES,
+    }
+}
 
 /// Requisição RPC enviada pelo serviço evidencial a um nó `arkhe-witness-node` sobre mTLS.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -182,7 +202,8 @@ pub struct RemoteMtlsWitness {
 }
 
 impl RemoteMtlsWitness {
-    /// Constrói um cliente [`RemoteMtlsWitness`] validando chave pública Ed25519,
+    /// Constrói um cliente [`RemoteMtlsWitness`] com política padrão de pool mTLS
+    /// ([`default_witness_pool_config`]), validando chave pública Ed25519,
     /// certificados mTLS, SPIFFE ID local e parâmetros de timeout.
     pub fn new(cfg: RemoteMtlsWitnessConfig) -> Result<Self, EvidenceClientError> {
         Self::with_transport_config(cfg, GrpcTransportConfig::default())
@@ -249,17 +270,14 @@ impl RemoteMtlsWitness {
     }
 }
 
-#[async_trait]
-impl RemoteWitness for RemoteMtlsWitness {
-    fn witness_id(&self) -> &str {
-        &self.witness_id
+    /// Retorna o total acumulado de conexões TCP + handshakes mTLS estabelecidos com esta testemunha.
+    pub fn connection_dials(&self) -> u64 {
+        self.dial_count.load(Ordering::Relaxed)
     }
 
-    fn trusted_descriptor(&self) -> TrustedWitness {
-        TrustedWitness {
-            witness_id: self.witness_id.clone(),
-            public_key_hex: self.public_key_hex.clone(),
-        }
+    /// Retorna o total acumulado de chamadas de coassinatura atendidas em conexões reutilizadas.
+    pub fn connection_reuses(&self) -> u64 {
+        self.reuse_count.load(Ordering::Relaxed)
     }
 
     async fn cosign(

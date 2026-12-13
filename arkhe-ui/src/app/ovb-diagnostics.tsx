@@ -60,12 +60,79 @@ export function resolveOvbCheckLabel(
   };
 }
 
+interface WasmFallbackRule {
+  pattern: RegExp;
+  code: string;
+  extractParams?: (match: RegExpExecArray) => Record<string, string>;
+}
+
+/**
+ * Known hardcoded Portuguese error strings emitted by `arkhe-verify-wasm/src/ovb.rs`
+ * when structured diagnostic codes are absent. Mapped to catalog diagnostic keys
+ * so the UI renders localized copy in the active locale without rebuilding WASM.
+ */
+const WASM_PORTUGUESE_FALLBACK_RULES: readonly WasmFallbackRule[] = [
+  {
+    pattern: /^digest inválido para '(.+)' em 'files'$/,
+    code: 'OVB_MANIFEST_FILE_DIGEST_INVALID',
+    extractParams: (match) => ({ path: match[1] ?? '?' }),
+  },
+  {
+    pattern: /^digest BLAKE3 inválido para '(.+)':\s*(.+)$/,
+    code: 'OVB_MANIFEST_FILE_DIGEST_INVALID',
+    extractParams: (match) => ({ path: match[1] ?? '?', reason: match[2] ?? '' }),
+  },
+  {
+    pattern: /^policy\.cbor vazio ou acima do limite permitido$/,
+    code: 'OVB_POLICY_CBOR_INVALID',
+  },
+  {
+    pattern: /^wasm\/verify\.wasm inválido ou acima do limite permitido$/,
+    code: 'OVB_WASM_HEADER_INVALID',
+  },
+  {
+    pattern: /^tamanho do pacote fora dos limites$/,
+    code: 'OVB_ARCHIVE_SIZE_OUT_OF_BOUNDS',
+  },
+  {
+    pattern: /^ZIP inválido(?::\s*(.+))?$/,
+    code: 'OVB_INVALID_ZIP',
+  },
+  {
+    pattern: /^número de entradas ZIP fora dos limites$/,
+    code: 'OVB_ENTRY_COUNT_OUT_OF_BOUNDS',
+  },
+];
+
+function resolveKnownWasmFallback(
+  message: string,
+  catalog: MessageCatalog,
+  explicitCode: string | null,
+): ResolvedOvbText | null {
+  for (const rule of WASM_PORTUGUESE_FALLBACK_RULES) {
+    const match = rule.pattern.exec(message);
+    if (!match) continue;
+    const resolver = catalog.app.ovb.diagnostics[rule.code];
+    if (!resolver) continue;
+    const params = rule.extractParams ? rule.extractParams(match) : {};
+    const text = resolver(params);
+    return {
+      text,
+      code: explicitCode,
+      isFallback: false,
+      node: text,
+    };
+  }
+  return null;
+}
+
 /**
  * Resolves a localized diagnostic message from an OVB structured code and params
  * (phase error, check detail, receipt error, or top-level report error).
  *
- * Falls back to the raw canonical English message wrapped in `<LangText lang="en">`
- * when `code` is absent or unrecognized.
+ * Translates known hardcoded Portuguese WASM fallback strings via the UI catalog
+ * when structured codes are absent, and wraps any unrecognized fallback message
+ * in `<LangText lang="en">` per WCAG 2.2 SC 3.1.2.
  */
 export function resolveOvbDiagnostic(
   input: {
@@ -87,6 +154,11 @@ export function resolveOvbDiagnostic(
   const fallback = input.message?.trim() ?? '';
   if (!fallback) {
     return null;
+  }
+
+  const mappedFallback = resolveKnownWasmFallback(fallback, catalog, code);
+  if (mappedFallback) {
+    return mappedFallback;
   }
 
   return {
