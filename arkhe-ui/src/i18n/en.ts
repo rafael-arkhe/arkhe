@@ -439,7 +439,6 @@ export const EN: MessageCatalog = {
       receiptsUnit: 'receipts',
       reverifyButton: 'Re-verify bundle',
       loadAnotherButton: 'Load another .ovb',
-      cancelButton: 'Cancel',
       dismissErrorAriaLabel: 'Dismiss alert',
       recoveryModal: {
         closeAriaLabel: 'Close recovery modal',
@@ -453,7 +452,6 @@ export const EN: MessageCatalog = {
       resultsTitle: 'Verification Result',
       reportLocaleLabel: (locale: string) => `Report locale: ${locale}`,
       verifyingLabel: 'Verifying bundle locally…',
-      cancelButton: 'Cancel',
       retryButton: 'Retry',
       restartVerifierButton: 'Restart verifier',
       dismissErrorButton: 'Dismiss',
@@ -543,6 +541,135 @@ export const EN: MessageCatalog = {
       phaseFailed: 'failed',
       phaseRejected: 'rejected',
       phaseAfirReceipts: (receiptCount: number) => `8. AFiR Receipts (${receiptCount})`,
+      checks: {
+        '1.1': 'Archive size within limits (<= 32 MiB)',
+        '1.2': 'Valid ZIP archive header and directory',
+        '1.3': 'ZIP entry count within limit',
+        '1.4': 'Safe archive paths without traversal or duplicates',
+        '1.5': 'Decompression within limits (anti zip-bomb)',
+        '1.6': 'Required bundle files present',
+        '2.1': 'CBOR manifest size within limit',
+        '2.2': 'Deterministic CBOR decoding (RFC 8949 §4.2)',
+        '2.3': 'Manifest v2 schema and required fields',
+        '2.4': 'All files declared in manifest exist in ZIP',
+        '3.1': 'Declared cryptographic algorithm is ML-DSA-65 (FIPS 204)',
+        '3.2': 'Valid ML-DSA-65 public key (1952 bytes)',
+        '3.3': 'Valid ML-DSA-65 signature length (3309 bytes)',
+        '3.4': 'Manifest signing payload with domain separation',
+        '3.5': 'Valid ML-DSA-65 manifest signature',
+        '3.6': 'ML-DSA-65 public key authorized in trust root',
+        '4.1': 'Deterministic BLAKE3 Bundle ID recomputation',
+        '4.2': 'Computed Bundle ID matches manifest',
+        '5.1': 'BLAKE3 integrity of policy.cbor',
+        '5.2': 'BLAKE3 integrity of verifier module',
+        '5.3': 'Receipts present and non-empty',
+        '5.4': 'BLAKE3 digests of all receipts match',
+        '5.5': 'No undeclared files in bundle',
+        '5.6': 'Overall file table integrity',
+        '6.1': 'Valid verifier module binary header',
+        '6.2': 'BLAKE3 digest of verifier module matches pinned digest',
+        '7.1': 'Deterministic CBOR decoding of policy.cbor',
+        '7.2': 'Required policy rules present',
+        '7.3': 'BLAKE3 digest of policy.cbor matches manifest.policy_digest',
+        '7.4': 'Bundle satisfies all execution policy constraints',
+        '8.1_empty': 'AFiR receipts present in bundle',
+        '9.1': 'Leaf count matches manifest.receipt_count',
+        '9.2': 'MMR bag-of-peaks computation (BLAKE3)',
+        '9.3': 'Computed MMR peaks match manifest.mmr_peaks',
+        '9.4': 'Computed MMR root matches manifest.mmr_root',
+        '10.1': 'All 9 prior verification phases passed',
+        '10.2': 'Offline bundle integrity verified',
+      },
+      receiptCheckLabel: (receiptId: string, path: string) =>
+        `Receipt ${receiptId} (${path}): CBOR + ML-DSA-65 + BLAKE3`,
+      diagnostics: {
+        OVB_INVALID_ZIP: () => 'Invalid or corrupted ZIP archive',
+        OVB_ARCHIVE_SIZE_OUT_OF_BOUNDS: (p) =>
+          `Archive size (${p.bytes ?? '?'} bytes) is out of allowed bounds (max ${p.max_bytes ?? '?'} bytes)`,
+        OVB_ENTRY_COUNT_OUT_OF_BOUNDS: (p) =>
+          `ZIP entry count (${p.count ?? '?'}) is out of allowed bounds (1..=${p.max_entries ?? '?'})`,
+        OVB_ZIP_ENTRY_READ_FAILED: (p) =>
+          `Failed to read ZIP entry #${p.index ?? '?'}${p.reason ? `: ${p.reason}` : ''}`,
+        OVB_UNSAFE_ARCHIVE_PATH: (p) => `Unsafe archive path: ${p.path ?? '?'}`,
+        OVB_DUPLICATE_ARCHIVE_ENTRY: (p) => `Duplicate ZIP entry: ${p.path ?? '?'}`,
+        OVB_ENTRY_DECOMPRESS_FAILED: (p) =>
+          `Failed to decompress ${p.path ?? '?'}${p.reason ? `: ${p.reason}` : ''}`,
+        OVB_ENTRY_TOO_LARGE: (p) =>
+          `Entry '${p.path ?? '?'}' exceeds the ${p.max_bytes ?? '?'}-byte limit`,
+        OVB_TOTAL_UNCOMPRESSED_TOO_LARGE: (p) =>
+          `Total uncompressed size exceeds ${p.max_bytes ?? '?'} bytes`,
+        OVB_ZIP_UNAVAILABLE: () => 'ZIP archive unavailable',
+        OVB_MISSING_REQUIRED_ENTRIES: () =>
+          'Missing required bundle entries (manifest, signature, policy, verifier module, or receipts)',
+        OVB_MANIFEST_SIZE_INVALID: () => 'manifest.cbor is missing, empty, or exceeds size limit',
+        OVB_MANIFEST_CBOR_INVALID: () => 'Invalid or non-deterministic CBOR manifest',
+        OVB_MANIFEST_MISSING: () => 'manifest.cbor is missing',
+        OVB_MANIFEST_FIELD_MISSING: (p) => `Missing required manifest field '${p.field ?? '?'}'`,
+        OVB_UNSUPPORTED_MANIFEST_VERSION: (p) =>
+          `Unsupported manifest version: ${p.version ?? '?'} (expected ${p.expected ?? '2'})`,
+        OVB_MANIFEST_FIELD_INVALID: (p) =>
+          `Invalid manifest field '${p.field ?? '?'}'${p.reason ? `: ${p.reason}` : ''}`,
+        OVB_MANIFEST_FILES_KEY_INVALID: () => "Non-text file key in manifest 'files' table",
+        OVB_MANIFEST_FILE_DIGEST_INVALID: (p) =>
+          `Invalid BLAKE3 digest for '${p.path ?? '?'}'${p.reason ? `: ${p.reason}` : ''}`,
+        OVB_MANIFEST_MMR_PEAK_INVALID: (p) =>
+          `Invalid MMR peak #${p.index ?? '?'}${p.reason ? `: ${p.reason}` : ''}`,
+        OVB_MANIFEST_DECODE_UNAVAILABLE: () => 'Decoded CBOR manifest unavailable',
+        OVB_MANIFEST_FILES_MISSING_IN_ZIP: (p) =>
+          `Files declared in manifest are missing from ZIP: ${p.paths ?? '?'}`,
+        OVB_MANIFEST_UNAVAILABLE: () => 'Manifest unavailable',
+        OVB_ALGORITHM_NOT_MLDSA65: () => 'Algorithm is not ML-DSA-65',
+        OVB_INVALID_PUBLIC_KEY: (p) =>
+          `Invalid ML-DSA-65 public key (expected ${p.expected_bytes ?? '1952'} bytes)`,
+        OVB_INVALID_SIGNATURE_LENGTH: (p) =>
+          `manifest.sig is missing or has invalid length (expected ${p.expected_bytes ?? '3309'} bytes)`,
+        OVB_MANIFEST_SIGNING_PAYLOAD_UNAVAILABLE: () => 'manifest.cbor unavailable for signing',
+        OVB_MANIFEST_SIGNATURE_INVALID: () => 'Manifest ML-DSA-65 signature verification failed',
+        OVB_UNTRUSTED_SIGNER: () =>
+          'Untrusted signer: ML-DSA-65 public key is not present in the trust root',
+        OVB_NO_TRUST_ROOT: () =>
+          'Untrusted signer: no trust root provided to authorize the ML-DSA-65 public key',
+        OVB_BUNDLE_ID_UNAVAILABLE: () => 'Manifest unavailable to compute Bundle ID',
+        OVB_BUNDLE_ID_MISMATCH: () => 'Computed BLAKE3 Bundle ID does not match the manifest',
+        OVB_FILE_UNDECLARED_IN_MANIFEST: (p) =>
+          `'${p.path ?? '?'}' is not declared in the manifest file table`,
+        OVB_FILE_MISSING_IN_ZIP: (p) => `'${p.path ?? '?'}' is missing from the ZIP archive`,
+        OVB_DIGEST_MISMATCH: (p) =>
+          p.path ? `BLAKE3 digest mismatch on ${p.path}` : 'BLAKE3 file digest mismatch detected',
+        OVB_NO_VALID_RECEIPTS: () => 'No valid receipts found under receipts/',
+        OVB_NO_RECEIPTS_TO_VALIDATE: () => 'No receipts available to validate',
+        OVB_UNDECLARED_FILES: (p) => `Undeclared files in bundle: ${p.paths ?? '?'}`,
+        OVB_FILE_INTEGRITY_FAILED: () => 'Tampering or inconsistency detected in bundle files',
+        OVB_WASM_HEADER_INVALID: () => 'Verifier module does not contain a valid binary header',
+        OVB_WASM_DIGEST_MISMATCH: () =>
+          'BLAKE3 digest of verifier module does not match the pinned manifest digest',
+        OVB_POLICY_CBOR_INVALID: () => 'Invalid policy.cbor CBOR',
+        OVB_POLICY_MISSING: () => 'policy.cbor is missing',
+        OVB_POLICY_RULES_MISSING: () => 'policy.cbor does not declare all required policy rules',
+        OVB_POLICY_DIGEST_MISMATCH: () =>
+          'BLAKE3 digest of policy.cbor does not match the manifest',
+        OVB_POLICY_VIOLATION: () => 'Execution policy constraints were not satisfied',
+        OVB_NO_AFIR_RECEIPTS: () => 'No AFiR receipts found under receipts/',
+        OVB_RECEIPT_FIELD_MISSING: (p) =>
+          `Missing required receipt field '${p.field ?? '?'}'${p.path ? ` in ${p.path}` : ''}`,
+        OVB_RECEIPT_PUBKEY_UNAVAILABLE: () => 'Manifest public key unavailable',
+        OVB_RECEIPT_TAMPERED: (p) =>
+          p.receipt_id
+            ? `Invalid ML-DSA-65 signature on receipt ${p.receipt_id}${p.path ? ` (${p.path})` : ''}`
+            : 'Invalid ML-DSA-65 signature on receipt',
+        OVB_RECEIPT_DIGEST_MISMATCH: (p) =>
+          p.receipt_id
+            ? `Receipt ${p.receipt_id} BLAKE3 digest does not match manifest`
+            : 'Receipt BLAKE3 digest does not match manifest',
+        OVB_RECEIPT_CBOR_INVALID: (p) =>
+          `Invalid CBOR in ${p.path ?? 'receipt'}${p.reason ? `: ${p.reason}` : ''}`,
+        OVB_MMR_LEAF_COUNT_MISMATCH: () => 'Receipt count does not match manifest.receipt_count',
+        OVB_MMR_NO_LEAVES: () => 'No leaves available to build the MMR',
+        OVB_MMR_PEAKS_MISMATCH: () => 'Computed MMR peaks do not match the manifest',
+        OVB_MMR_ROOT_MISMATCH: () => 'Computed MMR root does not match the manifest',
+        OVB_PRIOR_PHASES_FAILED: () => 'One or more prior verification phases failed',
+        OVB_BUNDLE_REJECTED: () => 'Bundle rejected: integrity or signature verification failed',
+      },
       tamperTitle: 'Tamper Test',
       tamperCollapsedHint: 'Optional sandbox · collapsed',
       tamperExpandedHint: 'Optional sandbox · expanded',
@@ -650,6 +777,69 @@ export const EN: MessageCatalog = {
       rawJsonDescription:
         'Canonical snake_case verification report matching the local CLI JSON output.',
       noReportPlaceholder: 'Waiting for local verification report…',
+      batch: {
+        dropzoneTitle: 'Drop one or more .ovb bundles here or select multiple files',
+        dropzoneSubtitle:
+          'Supports batch verification of signed CBOR/ZIP archives entirely in-memory',
+        reverifyAllButton: 'Re-verify all',
+        addFilesButton: 'Add .ovb files',
+        historyTitle: 'Session Verification History',
+        historyTableAriaLabel: 'Session verification history',
+        summaryCounts: (total: number, passed: number, failed: number, pending: number) => {
+          const bundleLabel = total === 1 ? '1 bundle' : `${total} bundles`;
+          const parts = [bundleLabel, `${passed} verified`, `${failed} failed`];
+          if (pending > 0) {
+            parts.push(`${pending} pending`);
+          }
+          return parts.join(' · ');
+        },
+        progressLabel: (completed: number, total: number) =>
+          `Verifying ${completed} of ${total} bundles locally…`,
+        cancelQueueButton: 'Cancel remaining',
+        clearHistoryButton: 'Clear history',
+        exportJsonButton: 'Export JSON',
+        exportCsvButton: 'Export CSV',
+        staleNotice:
+          'The active trust root changed. Prior verification results are stale — re-verify all bundles to evaluate them against the current trust root.',
+        staleBadge: 'Stale',
+        emptyHistory: 'No .ovb bundles in this session yet. Drop or add files above to verify.',
+        colBundle: 'Bundle',
+        colSize: 'Size',
+        colReceipts: 'Receipts',
+        colVerdict: 'Verdict',
+        colPhases: 'Phases',
+        colActions: 'Actions',
+        statusQueued: 'Queued',
+        statusVerifying: 'Verifying…',
+        statusVerified: 'Verified',
+        statusFailed: 'Tampering detected',
+        statusUntrustedSigner: 'Untrusted signer',
+        statusError: 'Invalid file',
+        statusCancelled: 'Cancelled',
+        actionInspect: 'Inspect',
+        actionReverify: 'Re-verify',
+        actionRemove: 'Remove',
+        inspectAriaLabel: (name: string) => `Inspect ${name}`,
+        reverifyAriaLabel: (name: string) => `Re-verify ${name}`,
+        removeAriaLabel: (name: string) => `Remove ${name} from session history`,
+        evictedBytesHint:
+          'Raw bundle bytes were released to stay within browser memory limits. Re-upload this file to re-verify.',
+        announceBatchStart: (count: number) =>
+          count === 1
+            ? 'Started verifying 1 bundle.'
+            : `Started batch verification of ${count} bundles.`,
+        announceItemComplete: (index: number, total: number, name: string, verdict: string) =>
+          `Verified ${index} of ${total}: ${name} — ${verdict}.`,
+        announceBatchComplete: (total: number, passed: number, failed: number) =>
+          `Batch verification complete: ${passed} verified, ${failed} failed out of ${total} bundles.`,
+        announceQueueCancelled: (cancelledCount: number) =>
+          cancelledCount === 1
+            ? 'Cancelled 1 remaining queued bundle.'
+            : `Cancelled ${cancelledCount} remaining queued bundles.`,
+        announceHistoryCleared: 'Session verification history cleared.',
+        announceExportedJson: (filename: string) => `Exported batch JSON report as ${filename}.`,
+        announceExportedCsv: (filename: string) => `Exported batch CSV summary as ${filename}.`,
+      },
     },
     ggufWorkbench: {
       sidebarTitle: 'Session models',
@@ -864,6 +1054,11 @@ export const EN: MessageCatalog = {
       emptyNameError: 'Enter a name for the profile.',
       dropzoneSavePrompt: (suggestedName: string) =>
         `Trust root loaded from "${suggestedName}". Save it locally to reuse across sessions.`,
+      expandButton: 'Expand',
+      collapseButton: 'Collapse',
+      activeKeysLabel: 'Active keys:',
+      scopeNote: 'Applies to .ovb bundle signers and legacy JSON attestations.',
+      newProfileButton: 'New profile',
     },
   },
   errors: {

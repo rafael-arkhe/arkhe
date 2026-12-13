@@ -33,6 +33,8 @@ export interface VerifyRequestOptions {
    * sem cópia estruturada (destacando o buffer no chamador). Padrão: `false`.
    */
   transfer?: boolean;
+  /** Locale BCP-47 opcional para localizar rótulos e diagnósticos no WASM. */
+  locale?: string;
 }
 
 /** Eventos de ciclo de vida emitidos pelo supervisor do Web Worker. */
@@ -92,7 +94,7 @@ export interface VerifyApi {
   verifyOvbBundle(
     bundleBytes: Uint8Array,
     trustRootJson?: string,
-    options?: VerifyRequestOptions,
+    optionsOrLocale?: VerifyRequestOptions | string,
   ): Promise<OvbVerificationReport>;
 
   /** Altera 1 byte num recibo `.ovb` em memória fora da thread principal. */
@@ -319,7 +321,16 @@ export function createWorkerVerifyApi(
       }
       crashTimestamps.push(now);
 
-      if (crashTimestamps.length >= supervisor.maxCrashes || workerFactory === null) {
+      if (workerFactory === null) {
+        disposed = true;
+        settleReadyWithError(crashError);
+        emitLifecycle({ kind: 'failed', reason: message, circuitOpen: true });
+        lifecycleListeners.clear();
+        supervisor.onDispose?.();
+        return;
+      }
+
+      if (crashTimestamps.length >= supervisor.maxCrashes) {
         openCircuit(message);
         return;
       }
@@ -334,17 +345,22 @@ export function createWorkerVerifyApi(
           (id) => ({ type: 'verify', id, attestationJson, trustRootJson }),
           options,
         ),
-      verifyOvbBundle: (bundleBytes, trustRootJson, options) =>
-        sendRequest<OvbVerificationReport>(
+      verifyOvbBundle: (bundleBytes, trustRootJson, optionsOrLocale) => {
+        const locale =
+          typeof optionsOrLocale === 'string' ? optionsOrLocale : optionsOrLocale?.locale;
+        const options = typeof optionsOrLocale === 'string' ? undefined : optionsOrLocale;
+        return sendRequest<OvbVerificationReport>(
           (resolve, reject, cleanup) => ({ kind: 'ovb', resolve, reject, cleanup }),
           (id) => ({
             type: 'verify-ovb',
             id,
             bundleBytes,
             ...(trustRootJson !== undefined ? { trustRootJson } : {}),
+            ...(locale !== undefined ? { locale } : {}),
           }),
           options,
-        ),
+        );
+      },
       tamperOvbReceiptByte: (bundleBytes, receiptIndex, options) =>
         sendRequest<Uint8Array>(
           (resolve, reject, cleanup) => ({ kind: 'tamper', resolve, reject, cleanup }),
@@ -705,7 +721,8 @@ let pendingVerify: Promise<VerifyApi> | null = null;
  */
 export function loadVerify(): Promise<VerifyApi> {
   if (pendingVerify === null) {
-    const promise = (async () => {
+    let promise: Promise<VerifyApi> | null = null;
+    promise = (async () => {
       if (typeof Worker === 'undefined') {
         throw new Error(
           'Web Workers não estão disponíveis neste ambiente; não é possível inicializar o verificador WASM.',

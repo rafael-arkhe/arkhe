@@ -180,7 +180,7 @@ describe('App error hints, technical details, and recovery actions', () => {
     });
 
     click(
-      container.querySelector<HTMLElement>('[data-testid="toggle-legacy-mode"]') as HTMLElement,
+      container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy-json"]') as HTMLElement,
     );
 
     const fileInput = container.querySelector<HTMLInputElement>(
@@ -233,7 +233,7 @@ describe('App error hints, technical details, and recovery actions', () => {
     });
 
     click(
-      container.querySelector<HTMLElement>('[data-testid="toggle-legacy-mode"]') as HTMLElement,
+      container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy-json"]') as HTMLElement,
     );
 
     verifyAttestationMock.mockRejectedValueOnce(new Error('EOF while parsing JSON at line 1'));

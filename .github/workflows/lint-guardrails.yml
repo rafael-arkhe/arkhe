@@ -31,13 +31,13 @@ jobs:
         run: python -m pip install --no-cache-dir ruff==0.17.6
 
       - name: Ruff lint check
-        run: ruff check arkhe-test tools/scripts tests lib *.py
+        run: ruff check arkhe-test tools/scripts tests lib ./*.py
 
       - name: Ruff UP check (Wave 2 & Wave 3)
         run: ruff check --select UP causal-topological-blockchain tools/onchain-memory arkhe-rsi-jax tools/arkhe-gguf arkhe-monorepo
 
       - name: Ruff format check
-        run: ruff format --check arkhe-test tools/scripts tests lib *.py
+        run: ruff format --check arkhe-test tools/scripts tests lib ./*.py
 
       - name: Diff-scoped Ruff lint & format check (modified Python files)
         env:
