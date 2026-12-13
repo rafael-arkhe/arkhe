@@ -37,7 +37,7 @@ function makeSampleReport(): OvbVerificationReport {
       {
         number: 5,
         key: 'file_integrity',
-        label: '5. Integridade de ficheiros',
+        label: '5. Integridade de arquivos',
         ok: false,
         passedChecks: 11,
         totalChecks: 12,

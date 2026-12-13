@@ -9,15 +9,15 @@ Todo novo texto de interface, documentação (`README.md`, `docs/**`), comentár
 - Documentos `.html` devem declarar `<html lang="pt-BR">`.
 - Termos e arquivos em português europeu (`pt-PT`, como `ficheiro`, `registo`, `artefacto`, `pt-PT.ts`) são bloqueados fora do baseline de dívida conhecida.
 - Termos técnicos preservados em inglês (`SHA-256`, `WASM`, `MMR`, `trust root`, nomes de crates Rust e identificadores de API) são mantidos no original conforme o glossário.
-- A dívida histórica é registrada em `.github/ptbr-hygiene-expected.txt`; ao corrigir um arquivo listado, remova a entrada correspondente do baseline.
+- A dívida histórica é registrada em `.github/ptbr-baseline.json`; ao corrigir um arquivo listado, execute `--update-baseline` para remover a entrada obsoleta.
 
 Execute o verificador localmente antes de abrir um pull request:
 
 ```bash
-python3 tools/scripts/check_ptbr_hygiene.py
+python3 tools/scripts/ptbr_guard.py --repo-root . --glossary governance/ptbr-glossary.v1.json --config .github/ptbr-guard.json --baseline .github/ptbr-baseline.json --fail-on-stale-baseline true
 ```
 
-Workflows de CI: `.github/workflows/docs-hygiene.yml` e hook local `ptbr-hygiene` em `.pre-commit-config.yaml`.
+Workflows de CI: `.github/workflows/ptbr-governance.yml` e hook local `ptbr-guard` em `.pre-commit-config.yaml`.
 
 ## Guarda de Permissões Mínimas em Workflows (`.github/workflows/`)
 
