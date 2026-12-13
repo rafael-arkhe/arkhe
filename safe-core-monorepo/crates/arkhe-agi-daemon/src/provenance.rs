@@ -63,6 +63,18 @@ pub struct CanonicalIntentEvidence {
     pub violations: u64,
     /// Hash hexadecimal do registro RSI, quando aplicável.
     pub rsi_record_hash_hex: Option<String>,
+    /// Identificador da atestação empírica verificada.
+    pub attestation_id: String,
+    /// Identificador da chave do avaliador (ou `"local-aavm-dry-run"`).
+    pub evaluator_key_id: String,
+    /// Digest BLAKE3 hexadecimal da atestação empírica verificada.
+    pub attestation_digest_hex: String,
+    /// Hash BLAKE3 hexadecimal da intenção vinculada pela atestação.
+    pub intent_hash: String,
+    /// Hashes BLAKE3 hexadecimais de cada chamada de ferramenta vinculada pela atestação.
+    pub tool_arguments_hashes: Vec<String>,
+    /// Digest BLAKE3 hexadecimal agregado do payload canônico da atestação.
+    pub payload_digest_hex: String,
 }
 
 /// Estágio de proveniência fail-closed conectado exclusivamente a [`EvidentialClient`].
@@ -171,6 +183,16 @@ impl EvidenceStage {
             capability_e6: formal.transition.next.capability_e6,
             violations: formal.transition.next_violations,
             rsi_record_hash_hex: proposal.rsi_record_hash_hex.clone(),
+            attestation_id: proposal.attestation.attestation_id.clone(),
+            evaluator_key_id: proposal.attestation.evaluator_key_id.clone(),
+            attestation_digest_hex: proposal.attestation.attestation_digest_hex.clone(),
+            intent_hash: proposal.attestation.payload_digest.intent_hash.clone(),
+            tool_arguments_hashes: proposal
+                .attestation
+                .payload_digest
+                .tool_arguments_hashes
+                .clone(),
+            payload_digest_hex: proposal.attestation.payload_digest.payload_digest.clone(),
         };
 
         let payload = serde_json::to_vec(&record).map_err(|e| {
