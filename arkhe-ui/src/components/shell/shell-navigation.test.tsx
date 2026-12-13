@@ -170,7 +170,7 @@ describe('TopNav and responsive SideNav drawer accessibility', () => {
     expect(document.activeElement).toBe(trigger);
   });
 
-  it('translates skip link and drawer labels across pt-BR, en, and pt-PT in DesktopApp and passes axe-core', async () => {
+  it('translates skip link and tab labels across pt-BR, en, and pt-PT in DesktopApp and passes axe-core', async () => {
     const { container } = render(
       <LocaleProvider>
         <DesktopApp />
@@ -183,17 +183,18 @@ describe('TopNav and responsive SideNav drawer accessibility', () => {
     });
 
     const skipLink = container.querySelector<HTMLAnchorElement>('[data-testid="topnav-skip-link"]');
-    const main = container.querySelector<HTMLElement>('main#desktop-main');
-    const trigger = container.querySelector<HTMLButtonElement>(
-      '[data-testid="topnav-menu-trigger"]',
+    const main = container.querySelector<HTMLElement>('main#ovb-main');
+    const trustRootsTab = container.querySelector<HTMLButtonElement>(
+      '[data-testid="nav-tab-trust-roots"]',
     );
 
     expect(skipLink).not.toBeNull();
-    expect(skipLink?.getAttribute('href')).toBe('#desktop-main');
-    expect(skipLink?.textContent?.trim()).toBe(PT_BR.shell.topNav.skipToMain);
+    expect(skipLink?.getAttribute('href')).toBe('#ovb-main');
+    expect(skipLink?.textContent?.trim()).toBe(PT_BR.app.ovb.skipToMain);
     expect(main).not.toBeNull();
     expect(main?.getAttribute('tabindex')).toBe('-1');
-    expect(trigger).not.toBeNull();
+    expect(trustRootsTab).not.toBeNull();
+    expect(trustRootsTab?.textContent?.trim()).toBe(PT_BR.app.workflows.trustRoots.navLabel);
 
     // First focusable element is the skip link
     const focusables = container.querySelectorAll<HTMLElement>(
@@ -201,23 +202,9 @@ describe('TopNav and responsive SideNav drawer accessibility', () => {
     );
     expect(focusables[0]).toBe(skipLink);
 
-    // Open drawer and check pt-BR labels
-    click(trigger as HTMLButtonElement);
-    expect(container.querySelector('[data-testid="sidenav-drawer"]')?.textContent).toContain(
-      PT_BR.shell.sideNav.drawerTitle,
-    );
-    expect(
-      container.querySelector('[data-testid="sidenav-drawer-close"]')?.getAttribute('aria-label'),
-    ).toBe(PT_BR.shell.sideNav.closeDrawerAriaLabel);
-
-    // Select Trust Roots from drawer
-    const trustRootsBtn = container.querySelector<HTMLButtonElement>(
-      '[data-testid="nav-drawer-trust-roots"]',
-    );
-    expect(trustRootsBtn).not.toBeNull();
-    click(trustRootsBtn as HTMLButtonElement);
-    expect(container.querySelector('[data-testid="sidenav-drawer"]')).toBeNull();
-    expect(document.activeElement).toBe(trigger);
+    // Select Trust Roots tab
+    click(trustRootsTab as HTMLButtonElement);
+    expect(trustRootsTab?.getAttribute('aria-selected')).toBe('true');
 
     // Switch to English and check labels
     const select = container.querySelector<HTMLSelectElement>('[data-testid="locale-selector"]');
@@ -228,8 +215,8 @@ describe('TopNav and responsive SideNav drawer accessibility', () => {
         select.dispatchEvent(new Event('change', { bubbles: true }));
       }
     });
-    expect(skipLink?.textContent?.trim()).toBe(EN.shell.topNav.skipToMain);
-    expect(trigger?.getAttribute('aria-label')).toBe(EN.shell.sideNav.openDrawerAriaLabel);
+    expect(skipLink?.textContent?.trim()).toBe(EN.app.ovb.skipToMain);
+    expect(trustRootsTab?.textContent?.trim()).toBe(EN.app.workflows.trustRoots.navLabel);
 
     // Switch to pt-PT and check labels
     act(() => {
@@ -238,8 +225,8 @@ describe('TopNav and responsive SideNav drawer accessibility', () => {
         select.dispatchEvent(new Event('change', { bubbles: true }));
       }
     });
-    expect(skipLink?.textContent?.trim()).toBe(PT_PT.shell.topNav.skipToMain);
-    expect(trigger?.getAttribute('aria-label')).toBe(PT_PT.shell.sideNav.openDrawerAriaLabel);
+    expect(skipLink?.textContent?.trim()).toBe(PT_PT.app.ovb.skipToMain);
+    expect(trustRootsTab?.textContent?.trim()).toBe(PT_PT.app.workflows.trustRoots.navLabel);
 
     const results = await axe.run(container);
     expect(results.violations).toEqual([]);

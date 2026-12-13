@@ -1,0 +1,257 @@
+import { describe, expect, it, vi } from 'vitest';
+import { render } from '../../test/render';
+import { EN } from '../i18n/en';
+import { PT_BR } from '../i18n/pt-BR';
+import { PT_PT } from '../i18n/pt-PT';
+import { OvbAuditConsole } from './OvbAuditConsole';
+import { OvbPhaseAccordion } from './OvbPhaseAccordion';
+import { resolveOvbCheckLabel, resolveOvbDiagnostic } from './ovb-diagnostics';
+import { resolveOvbPhaseLabel } from './ovb-phase-label';
+import { type OvbVerificationReport, parseOvbReport } from './verify-protocol';
+
+const TAMPERED_RAW_JSON = JSON.stringify({
+  ok: false,
+  verdict_kind: 'integrity_violation',
+  passed_phases: 6,
+  total_phases: 10,
+  passed_checks: 40,
+  total_checks: 45,
+  code: 'OVB_DIGEST_MISMATCH',
+  params: {
+    path: 'receipts/04.cbor',
+    expected: 'aaaaaaaaaaaaaaaa',
+    actual: 'bbbbbbbbbbbbbbbb',
+  },
+  error:
+    'BLAKE3 digest mismatch on receipts/04.cbor: expected aaaaaaaaaaaaaaaa, got bbbbbbbbbbbbbbbb',
+  phases: [
+    {
+      number: 5,
+      key: 'file_integrity',
+      label: '5. File integrity',
+      ok: false,
+      passed_checks: 4,
+      total_checks: 6,
+      code: 'OVB_DIGEST_MISMATCH',
+      params: {
+        path: 'receipts/04.cbor',
+        expected: 'aaaaaaaaaaaaaaaa',
+        actual: 'bbbbbbbbbbbbbbbb',
+      },
+      error: 'BLAKE3 digest mismatch on receipts/04.cbor',
+      checks: [
+        {
+          id: '5.1',
+          label: 'BLAKE3 integrity of policy.cbor',
+          ok: true,
+          detail: null,
+        },
+        {
+          id: '5.4',
+          label: 'BLAKE3 digests of all receipts match',
+          ok: false,
+          code: 'OVB_DIGEST_MISMATCH',
+          params: { path: 'receipts/04.cbor' },
+          detail: 'BLAKE3 digest mismatch on receipts/04.cbor',
+        },
+      ],
+    },
+    {
+      number: 8,
+      key: 'afir_receipts',
+      label: '8. AFiR Receipts',
+      ok: false,
+      passed_checks: 11,
+      total_checks: 12,
+      code: 'OVB_RECEIPT_TAMPERED',
+      params: { receipt_id: 'AFIR-04', path: 'receipts/04.cbor' },
+      error: 'Invalid ML-DSA-65 signature on receipt AFIR-04 (receipts/04.cbor)',
+      checks: [
+        {
+          id: '8.4',
+          label: 'Receipt AFIR-04 (receipts/04.cbor): CBOR + ML-DSA-65 + BLAKE3',
+          ok: false,
+          code: 'OVB_RECEIPT_TAMPERED',
+          params: { receipt_id: 'AFIR-04', path: 'receipts/04.cbor' },
+          detail: 'Invalid ML-DSA-65 signature on receipt AFIR-04 (receipts/04.cbor)',
+        },
+      ],
+    },
+  ],
+  metadata: {
+    format_version: 2,
+    bundle_id: 'abcdef0123456789',
+    algorithm: 'ML-DSA-65 / BLAKE3',
+    mmr_root: '1111111111111111',
+    computed_mmr_root: '2222222222222222',
+    wasm_digest: '3333333333333333',
+    policy_digest: '4444444444444444',
+    receipt_count: 12,
+    archive_bytes: 4096,
+  },
+  receipts: [
+    {
+      index: 3,
+      path: 'receipts/04.cbor',
+      receipt_id: 'AFIR-04',
+      blake3_hex: 'bbbbbbbbbbbbbbbb',
+      expected_blake3_hex: 'aaaaaaaaaaaaaaaa',
+      ok: false,
+      code: 'OVB_RECEIPT_TAMPERED',
+      params: { receipt_id: 'AFIR-04', path: 'receipts/04.cbor' },
+      error: 'Invalid ML-DSA-65 signature on receipt AFIR-04 (receipts/04.cbor)',
+    },
+  ],
+});
+
+describe('OVB structured diagnostics and localization', () => {
+  it('parseOvbReport preserves structured code and params on report, phases, checks, and receipts', () => {
+    const parsed = parseOvbReport(TAMPERED_RAW_JSON);
+    expect(parsed.code).toBe('OVB_DIGEST_MISMATCH');
+    expect(parsed.params?.path).toBe('receipts/04.cbor');
+    expect(parsed.phases[0]?.code).toBe('OVB_DIGEST_MISMATCH');
+    expect(parsed.phases[0]?.checks[0]?.code).toBeUndefined();
+    expect(parsed.phases[0]?.checks[1]?.code).toBe('OVB_DIGEST_MISMATCH');
+    expect(parsed.phases[0]?.checks[1]?.params?.path).toBe('receipts/04.cbor');
+    expect(parsed.receipts[0]?.code).toBe('OVB_RECEIPT_TAMPERED');
+    expect(parsed.receipts[0]?.params?.receipt_id).toBe('AFIR-04');
+  });
+
+  it('resolveOvbPhaseLabel wraps unmapped canonical English labels in <LangText lang="en">', () => {
+    const resolved = resolveOvbPhaseLabel(
+      { key: 'unknown_future_phase', label: '11. Future verification phase' },
+      0,
+      PT_BR,
+    );
+    expect(resolved.isFallback).toBe(true);
+    expect(resolved.text).toBe('11. Future verification phase');
+    const { container } = render(<div>{resolved.node}</div>);
+    const span = container.querySelector('[lang="en"]');
+    expect(span).not.toBeNull();
+    expect(span?.textContent).toBe('11. Future verification phase');
+    expect(container.querySelector('[lang="pt-BR"]')).toBeNull();
+  });
+
+  it('resolveOvbCheckLabel and resolveOvbDiagnostic localize across en, pt-BR, and pt-PT with <LangText lang="en"> fallback', () => {
+    const check = {
+      id: '5.4',
+      label: 'BLAKE3 digests of all receipts match',
+      code: 'OVB_DIGEST_MISMATCH',
+      params: { path: 'receipts/04.cbor' },
+    };
+    expect(resolveOvbCheckLabel(check, EN).text).toBe('BLAKE3 digests of all receipts match');
+    expect(resolveOvbCheckLabel(check, PT_BR).text).toBe(
+      'Resumos BLAKE3 de todos os recibos conferem',
+    );
+    expect(resolveOvbCheckLabel(check, PT_PT).text).toBe(
+      'Resumos BLAKE3 de todos os recibos conferem',
+    );
+
+    const receiptCheck = {
+      id: '8.4',
+      label: 'Receipt AFIR-04 (receipts/04.cbor): CBOR + ML-DSA-65 + BLAKE3',
+      code: 'OVB_RECEIPT_TAMPERED',
+      params: { receipt_id: 'AFIR-04', path: 'receipts/04.cbor' },
+    };
+    expect(resolveOvbCheckLabel(receiptCheck, EN).text).toContain('Receipt AFIR-04');
+    expect(resolveOvbCheckLabel(receiptCheck, PT_BR).text).toContain('Recibo AFIR-04');
+    expect(resolveOvbCheckLabel(receiptCheck, PT_PT).text).toContain('Recibo AFIR-04');
+
+    const diagEn = resolveOvbDiagnostic(
+      { code: 'OVB_DIGEST_MISMATCH', params: { path: 'receipts/04.cbor' } },
+      EN,
+    );
+    const diagBr = resolveOvbDiagnostic(
+      { code: 'OVB_DIGEST_MISMATCH', params: { path: 'receipts/04.cbor' } },
+      PT_BR,
+    );
+    const diagPt = resolveOvbDiagnostic(
+      { code: 'OVB_FILE_MISSING_IN_ZIP', params: { path: 'policy.cbor' } },
+      PT_PT,
+    );
+    expect(diagEn?.text).toBe('BLAKE3 digest mismatch on receipts/04.cbor');
+    expect(diagEn?.code).toBe('OVB_DIGEST_MISMATCH');
+    expect(diagBr?.text).toBe('Resumo BLAKE3 divergente em receipts/04.cbor');
+    expect(diagPt?.text).toBe('policy.cbor está em falta no ficheiro ZIP');
+
+    // Unknown code falls back to canonical English wrapped in <LangText lang="en">.
+    const fallback = resolveOvbDiagnostic(
+      { code: 'OVB_FUTURE_CODE', message: 'Future canonical English diagnostic' },
+      PT_BR,
+    );
+    expect(fallback?.isFallback).toBe(true);
+    expect(fallback?.code).toBe('OVB_FUTURE_CODE');
+    const { container } = render(<div>{fallback?.node}</div>);
+    expect(container.querySelector('[lang="en"]')?.textContent).toBe(
+      'Future canonical English diagnostic',
+    );
+  });
+
+  it('OvbPhaseAccordion renders localized checks, diagnostics, and code pills in EN and PT_PT', () => {
+    const report: OvbVerificationReport = parseOvbReport(TAMPERED_RAW_JSON);
+    const { container: enContainer } = render(
+      <OvbPhaseAccordion
+        phases={report.phases}
+        receipts={report.receipts}
+        receiptCount={report.metadata.receiptCount}
+        expandedPhases={new Set([5, 8])}
+        failedOnlyReceipts={false}
+        copiedKey={null}
+        catalog={EN}
+        onTogglePhase={vi.fn()}
+        onToggleFailedOnly={vi.fn()}
+        onCopy={vi.fn()}
+      />,
+    );
+
+    const enText = enContainer.textContent ?? '';
+    expect(enText).toContain('BLAKE3 digest mismatch on receipts/04.cbor');
+    expect(enText).toContain('OVB_DIGEST_MISMATCH');
+    expect(enText).toContain('Invalid ML-DSA-65 signature on receipt AFIR-04');
+    expect(enText).toContain('OVB_RECEIPT_TAMPERED');
+    expect(enText).not.toMatch(/assinatura|recibo|divergente|ficheiro/i);
+
+    const { container: ptPtContainer } = render(
+      <OvbPhaseAccordion
+        phases={report.phases}
+        receipts={report.receipts}
+        receiptCount={report.metadata.receiptCount}
+        expandedPhases={new Set([5, 8])}
+        failedOnlyReceipts={false}
+        copiedKey={null}
+        catalog={PT_PT}
+        onTogglePhase={vi.fn()}
+        onToggleFailedOnly={vi.fn()}
+        onCopy={vi.fn()}
+      />,
+    );
+
+    const ptPtText = ptPtContainer.textContent ?? '';
+    expect(ptPtText).toContain('Resumo BLAKE3 divergente em receipts/04.cbor');
+    expect(ptPtText).toContain('Assinatura ML-DSA-65 inválida no recibo AFIR-04');
+    expect(ptPtText).toContain('5. Integridade de ficheiros');
+  });
+
+  it('OvbAuditConsole renders localized phase and receipt diagnostics with code pills', () => {
+    const report: OvbVerificationReport = parseOvbReport(TAMPERED_RAW_JSON);
+    const { container } = render(
+      <OvbAuditConsole
+        report={report}
+        bundleName="demo.ovb"
+        verifying={false}
+        isTampered={true}
+        tamperedReceiptIndex={3}
+        disabled={false}
+        catalog={EN}
+        onSimulateTamper={vi.fn()}
+        onRestoreOriginal={vi.fn()}
+      />,
+    );
+
+    const text = container.textContent ?? '';
+    expect(text).toContain('BLAKE3 digest mismatch on receipts/04.cbor');
+    expect(text).toContain('OVB_DIGEST_MISMATCH');
+    expect(text).toContain('Invalid ML-DSA-65 signature on receipt AFIR-04');
+    expect(text).toContain('OVB_RECEIPT_TAMPERED');
+  });
+});
