@@ -14,7 +14,6 @@ import {
   tamper_ovb_receipt_byte,
   validate_trust_root,
   verify_attestation,
-  verify_ovb_bundle,
   verify_ovb_bundle_with_locale,
   verify_ovb_bundle_with_trust_root,
 } from '../../../safe-core-monorepo/crates/arkhe-verify-wasm/pkg-web/arkhe_verify_wasm.js';
@@ -119,11 +118,7 @@ function syncApi(): SyncVerifyApi {
       if (trimmedLocale.length > 0 && typeof verify_ovb_bundle_with_locale === 'function') {
         return parseOvbReport(verify_ovb_bundle_with_locale(bundleBytes, trimmed, trimmedLocale));
       }
-      return parseOvbReport(
-        trimmed.length > 0
-          ? verify_ovb_bundle_with_trust_root(bundleBytes, trimmed)
-          : verify_ovb_bundle(bundleBytes),
-      );
+      return parseOvbReport(verify_ovb_bundle_with_trust_root(bundleBytes, trimmed));
     },
     tamperOvbReceiptByte: (bundleBytes, receiptIndex) =>
       tamper_ovb_receipt_byte(bundleBytes, receiptIndex),

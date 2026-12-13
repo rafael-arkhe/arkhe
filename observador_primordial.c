@@ -284,8 +284,7 @@ CoherenceState ObservadorPrimordial_Cycle(PrimordialState *obs, CoherenceState s
         if (veto_cb != NULL) {
             status = veto_cb(veto_ctx, &state);
         }
-        if ((status != SAFETY_VETO_RECOVERED && status != SAFETY_VETO_OK_NO_ACTION) ||
-            !ObservadorPrimordial_IsStateCoherent(&state)) {
+        if (status != SAFETY_VETO_RECOVERED || !ObservadorPrimordial_IsStateCoherent(&state)) {
             state = OBSERVADOR_FAIL_CLOSED_STATE;
         }
     }
@@ -440,6 +439,15 @@ static SafetyVetoStatus veto_returns_failed_and_mutates(void *ctx, CoherenceStat
     return SAFETY_VETO_FAILED;
 }
 
+static SafetyVetoStatus veto_returns_no_action_and_mutates(void *ctx, CoherenceState *st) {
+    (void)ctx;
+    st->phi_c = 0.90;
+    st->phi_delta = 1.00;
+    st->ratio = 0.90;
+    st->entropy = 0.10;
+    return SAFETY_VETO_OK_NO_ACTION;
+}
+
 static SafetyVetoStatus veto_returns_recovered_still_decoherent(void *ctx, CoherenceState *st) {
     (void)ctx;
     st->ratio = 0.50;
@@ -461,13 +469,12 @@ static SafetyVetoStatus veto_restores_coherence(void *ctx, CoherenceState *st) {
     return SAFETY_VETO_RECOVERED;
 }
 
-static PrimordialState *g_reentrant_obs = NULL;
 static CoherenceState g_reentrant_result;
 
 static SafetyVetoStatus veto_reentrant_cycle(void *ctx, CoherenceState *st) {
-    (void)ctx;
+    PrimordialState *obs = (PrimordialState *)ctx;
     CoherenceState inner = { .phi_c = 0.85, .phi_delta = 1.00, .ratio = 0.85, .entropy = 0.15 };
-    g_reentrant_result = ObservadorPrimordial_Cycle(g_reentrant_obs, inner, 2.0, NULL, NULL);
+    g_reentrant_result = ObservadorPrimordial_Cycle(obs, inner, 2.0, NULL, NULL);
     st->phi_c = 0.80;
     st->phi_delta = 1.00;
     st->ratio = 0.80;
@@ -494,19 +501,25 @@ void test_obs_cycle_fail_closed_and_veto(void) {
     OBS_TEST_CHECK(obs.observation_count == 2);
     OBS_TEST_CHECK(obs.is_awake == false);
 
+    /* Veto returning SAFETY_VETO_OK_NO_ACTION must fail closed even if it mutates state */
+    out = ObservadorPrimordial_Cycle(&obs, decoh, 2.5, veto_returns_no_action_and_mutates, NULL);
+    OBS_TEST_CHECK(out.ratio == 0.0 && out.entropy == 1.0);
+    OBS_TEST_CHECK(obs.observation_count == 3);
+    OBS_TEST_CHECK(obs.is_awake == false);
+
     /* Veto returning SAFETY_VETO_RECOVERED but leaving decoherent or NaN ratio must fail closed */
     out = ObservadorPrimordial_Cycle(&obs, decoh, 3.0, veto_returns_recovered_still_decoherent, NULL);
     OBS_TEST_CHECK(out.ratio == 0.0 && out.entropy == 1.0);
-    OBS_TEST_CHECK(obs.observation_count == 3);
+    OBS_TEST_CHECK(obs.observation_count == 4);
 
     out = ObservadorPrimordial_Cycle(&obs, decoh, 4.0, veto_returns_recovered_nan, NULL);
     OBS_TEST_CHECK(out.ratio == 0.0 && out.entropy == 1.0);
-    OBS_TEST_CHECK(obs.observation_count == 4);
+    OBS_TEST_CHECK(obs.observation_count == 5);
 
     /* Valid veto restoring coherence succeeds with 1 observation */
     out = ObservadorPrimordial_Cycle(&obs, decoh, 5.0, veto_restores_coherence, NULL);
     OBS_TEST_CHECK(out.ratio == 0.75);
-    OBS_TEST_CHECK(obs.observation_count == 5);
+    OBS_TEST_CHECK(obs.observation_count == 6);
     OBS_TEST_CHECK(obs.is_awake == true);
     OBS_TEST_CHECK(OBS_PROCESSING_IS_SET(&obs.is_processing) == false);
 
@@ -516,10 +529,9 @@ void test_obs_cycle_fail_closed_and_veto(void) {
 void test_obs_cycle_reentrancy(void) {
     PrimordialState obs;
     ObservadorPrimordial_Init(&obs);
-    g_reentrant_obs = &obs;
 
     CoherenceState decoh = { .phi_c = 0.20, .phi_delta = 1.00, .ratio = 0.20, .entropy = 0.80 };
-    CoherenceState out = ObservadorPrimordial_Cycle(&obs, decoh, 1.0, veto_reentrant_cycle, NULL);
+    CoherenceState out = ObservadorPrimordial_Cycle(&obs, decoh, 1.0, veto_reentrant_cycle, &obs);
 
     /* Re-entrant inner call must fail closed without incrementing observation_count */
     OBS_TEST_CHECK(g_reentrant_result.phi_c == 0.0 && g_reentrant_result.phi_delta == 1.0);
@@ -798,8 +810,10 @@ void test_obs_awake_fraction_overflow_and_clamp(void) {
     obs.total_awake_time = INFINITY;
     OBS_TEST_CHECK(ObservadorPrimordial_GetAwakeFraction(&obs, 10.0) == 0.0);
 
-    /* Overflow não-finito com total_time_ms subnormal -> 0.0 */
+    /* Overflow não-finito com total_time_ms DBL_MIN / subnormal -> 0.0 */
     obs.total_awake_time = 10.0;
+    OBS_TEST_CHECK(ObservadorPrimordial_GetAwakeFraction(&obs, DBL_MIN) == 0.0);
+    OBS_TEST_CHECK(ObservadorPrimordial_GetAwakeFraction(&obs, DBL_MIN / 2.0) == 0.0);
     double subnormal = DBL_MIN * 1e-10;
     OBS_TEST_CHECK(subnormal > 0.0);
     OBS_TEST_CHECK(ObservadorPrimordial_GetAwakeFraction(&obs, subnormal) == 0.0);

@@ -816,9 +816,20 @@ void test_zeno_regime_fail_closed(void) {
     assert(Zeno_IsInZenoRegime(&zeno, &coh) == false);
     zeno.target_ratio = -0.5;
     assert(Zeno_IsInZenoRegime(&zeno, &coh) == false);
+    zeno.target_ratio = 1.05;
+    assert(Zeno_IsInZenoRegime(&zeno, &coh) == false);
     zeno.target_ratio = NAN;
     assert(Zeno_IsInZenoRegime(&zeno, &coh) == false);
     zeno.target_ratio = INFINITY;
+    assert(Zeno_IsInZenoRegime(&zeno, &coh) == false);
+
+    /* Razão exatamente igual a target_ratio ou não-finita deve falhar fechado */
+    zeno.target_ratio = 0.80;
+    coh.ratio = 0.80;
+    assert(Zeno_IsInZenoRegime(&zeno, &coh) == false);
+    coh.ratio = NAN;
+    assert(Zeno_IsInZenoRegime(&zeno, &coh) == false);
+    coh.ratio = INFINITY;
     assert(Zeno_IsInZenoRegime(&zeno, &coh) == false);
 
     printf("✅ test_zeno_regime_fail_closed PASSED\n");
