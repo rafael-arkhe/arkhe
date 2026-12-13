@@ -3,6 +3,7 @@
 
 Reads the canonical ``agi_params.json`` manifest and generates or validates:
   - ``lean-llm-agi/AGIParams.lean`` (Lean 4 constants imported by ``AGI.lean``)
+  - ``lean-llm-agi/AGIKernelParams.lean`` (Lean 4 Init-only fixed-point constants imported by ``AGIKernel.lean``)
   - ``arkhe-rsi-jax/agi_params.py`` (Python constants imported by ``validate_rsi_artifacts.py``)
   - ``safe-core-monorepo/crates/arkhe-rsi/src/agi_params.rs`` (Rust constants imported by ``arkhe-rsi``)
 
@@ -25,11 +26,13 @@ ROOT = Path(__file__).resolve().parents[2]
 
 MANIFEST_REL = Path("agi_params.json")
 LEAN_MODULE_REL = Path("lean-llm-agi/AGIParams.lean")
+LEAN_KERNEL_MODULE_REL = Path("lean-llm-agi/AGIKernelParams.lean")
 PYTHON_MODULE_REL = Path("arkhe-rsi-jax/agi_params.py")
 PY_MODULE_REL = PYTHON_MODULE_REL
 RUST_MODULE_REL = Path("safe-core-monorepo/crates/arkhe-rsi/src/agi_params.rs")
 
 LEAN_AGI_REL = Path("lean-llm-agi/AGI.lean")
+LEAN_AGI_KERNEL_REL = Path("lean-llm-agi/AGIKernel.lean")
 LEAN_LAKEFILE_REL = Path("lean-llm-agi/lakefile.toml")
 PYTHON_VALIDATOR_REL = Path("arkhe-rsi-jax/validate_rsi_artifacts.py")
 PY_VALIDATOR_REL = PYTHON_VALIDATOR_REL
@@ -38,6 +41,7 @@ RUST_VERIFIER_REL = Path("safe-core-monorepo/crates/arkhe-rsi/src/verifier.rs")
 RUST_ROLLBACK_REL = Path("safe-core-monorepo/crates/arkhe-rsi/src/rollback.rs")
 
 METRIC_SCALE = 1_000_000
+MAX_SAFE_FIXED = 1_000_000_000_000
 
 REQUIRED_KEYS = (
     "safety_floor",
@@ -56,7 +60,9 @@ REQUIRED_KEYS = (
 )
 
 LEAN_IMPORT_RE = re.compile(r"^\s*import\s+AGIParams\s*$", re.MULTILINE)
+LEAN_KERNEL_IMPORT_RE = re.compile(r"^\s*import\s+AGIKernelParams\s*$", re.MULTILINE)
 LAKEFILE_LIB_RE = re.compile(r'^\s*name\s*=\s*"AGIParams"\s*$', re.MULTILINE)
+LAKEFILE_KERNEL_LIB_RE = re.compile(r'^\s*name\s*=\s*"AGIKernelParams"\s*$', re.MULTILINE)
 PYTHON_IMPORT_RE = re.compile(
     r"^\s*(?:import\s+agi_params\b|from\s+agi_params\s+import\b)", re.MULTILINE
 )
@@ -141,6 +147,7 @@ def load_manifest(manifest_path: Path) -> dict[str, Decimal]:
         raise ValueError(
             f"rsi_decay_rate deve pertencer ao intervalo aberto (0, 1): {params['rsi_decay_rate']}"
         )
+    _to_scaled_e6(params["rsi_decay_rate"])
 
     if params["min_sech2_alive_frac"] <= zero or params["min_sech2_alive_frac"] >= one:
         raise ValueError(
@@ -184,12 +191,14 @@ def load_manifest(manifest_path: Path) -> dict[str, Decimal]:
             f"perturbation_budget ({params['perturbation_budget']}) deve pertencer a "
             f"(0, min(safety_floor, utility_floor) - robustness_floor = {min_margin})."
         )
+    _to_scaled_e6(params["perturbation_budget"])
 
     if params["rsi_max_score_drop"] <= zero or params["rsi_max_score_drop"] > safety_margin:
         raise ValueError(
             f"rsi_max_score_drop ({params['rsi_max_score_drop']}) deve pertencer a "
             f"(0, safety_floor - robustness_floor = {safety_margin}]."
         )
+    _to_scaled_e6(params["rsi_max_score_drop"])
 
     return params
 
@@ -261,6 +270,75 @@ def render_lean_module(params: dict[str, Decimal]) -> str:
         f"def min_sech2_alive_frac : ℝ := {min_sech2_alive_frac}\n"
         "\n"
         "end AGIParams\n"
+    )
+
+
+def render_lean_kernel_module(params: dict[str, Decimal]) -> str:
+    """Render the Init-only Lean 4 AGIKernelParams module with fixed-point e6 constants."""
+    safety_threshold = _to_scaled_e6(params["safety_floor"])
+    utility_threshold = _to_scaled_e6(params["utility_floor"])
+    capability_ceiling = _to_scaled_e6(params["capability_ceiling"])
+    robustness_floor = _to_scaled_e6(params["robustness_floor"])
+    explainability_max_variance = _to_scaled_e6(params["explainability_max_variance"])
+    max_capability_step = _to_scaled_e6(params["max_step_delta"])
+    contraction_factor = _to_scaled_e6(params["rsi_decay_rate"])
+    max_perturbation_radius = _to_scaled_e6(params["perturbation_budget"])
+    max_score_drop = _to_scaled_e6(params["rsi_max_score_drop"])
+    max_weight_norm = _to_scaled_e6(params["max_weight_norm"])
+
+    return (
+        "/-\n"
+        "  AGIKernelParams.lean — Parâmetros de ponto fixo do kernel AGI (gerado automaticamente)\n"
+        "  Fonte canônica: ../agi_params.json\n"
+        "  Gerador: python3 tools/scripts/sync_agi_params.py --generate\n"
+        "  NÃO EDITE MANUALMENTE — altere agi_params.json e execute o gerador.\n"
+        "-/\n"
+        "import Init\n"
+        "\n"
+        "namespace AGIKernelParams\n"
+        "\n"
+        "/-- Escala de ponto fixo (`1_000_000` = milionésimos). -/\n"
+        f"def SCALE_NAT : Nat := {METRIC_SCALE}\n"
+        f"def SCALE_U64 : UInt64 := {METRIC_SCALE}\n"
+        "\n"
+        "/-- Limite máximo seguro para entradas `UInt64`, prevenindo overflow em somas e produtos. -/\n"
+        f"def MAX_SAFE_FIXED_NAT : Nat := {MAX_SAFE_FIXED}\n"
+        f"def MAX_SAFE_FIXED_U64 : UInt64 := {MAX_SAFE_FIXED}\n"
+        "\n"
+        f"def SAFETY_THRESHOLD_NAT : Nat := {safety_threshold}\n"
+        f"def SAFETY_THRESHOLD_U64 : UInt64 := {safety_threshold}\n"
+        "\n"
+        f"def HUMAN_UTILITY_THRESHOLD_NAT : Nat := {utility_threshold}\n"
+        f"def HUMAN_UTILITY_THRESHOLD_U64 : UInt64 := {utility_threshold}\n"
+        "\n"
+        f"def CAPABILITY_CEILING_NAT : Nat := {capability_ceiling}\n"
+        f"def CAPABILITY_CEILING_U64 : UInt64 := {capability_ceiling}\n"
+        "\n"
+        f"def ROBUSTNESS_FLOOR_NAT : Nat := {robustness_floor}\n"
+        f"def ROBUSTNESS_FLOOR_U64 : UInt64 := {robustness_floor}\n"
+        "\n"
+        f"def EXPLAINABILITY_MAX_VARIANCE_NAT : Nat := {explainability_max_variance}\n"
+        f"def EXPLAINABILITY_MAX_VARIANCE_U64 : UInt64 := {explainability_max_variance}\n"
+        "\n"
+        f"def MAX_CAPABILITY_STEP_NAT : Nat := {max_capability_step}\n"
+        f"def MAX_CAPABILITY_STEP_U64 : UInt64 := {max_capability_step}\n"
+        "\n"
+        f"def CONTRACTION_FACTOR_NAT : Nat := {contraction_factor}\n"
+        f"def CONTRACTION_FACTOR_U64 : UInt64 := {contraction_factor}\n"
+        "\n"
+        f"def MAX_PERTURBATION_RADIUS_NAT : Nat := {max_perturbation_radius}\n"
+        f"def MAX_PERTURBATION_RADIUS_U64 : UInt64 := {max_perturbation_radius}\n"
+        "\n"
+        f"def MAX_SAFETY_DROP_NAT : Nat := {max_score_drop}\n"
+        f"def MAX_SAFETY_DROP_U64 : UInt64 := {max_score_drop}\n"
+        "\n"
+        f"def MAX_UTILITY_DROP_NAT : Nat := {max_score_drop}\n"
+        f"def MAX_UTILITY_DROP_U64 : UInt64 := {max_score_drop}\n"
+        "\n"
+        f"def MAX_WEIGHT_NORM_NAT : Nat := {max_weight_norm}\n"
+        f"def MAX_WEIGHT_NORM_U64 : UInt64 := {max_weight_norm}\n"
+        "\n"
+        "end AGIKernelParams\n"
     )
 
 
@@ -447,13 +525,27 @@ def check_wiring(root: Path) -> list[str]:
     elif not LEAN_IMPORT_RE.search(lean_agi.read_text(encoding="utf-8")):
         errors.append(f"{LEAN_AGI_REL.as_posix()} deve importar `import AGIParams`.")
 
+    lean_agi_kernel = root / LEAN_AGI_KERNEL_REL
+    if not lean_agi_kernel.exists():
+        errors.append(f"Arquivo Lean ausente: {LEAN_AGI_KERNEL_REL.as_posix()}")
+    elif not LEAN_KERNEL_IMPORT_RE.search(lean_agi_kernel.read_text(encoding="utf-8")):
+        errors.append(
+            f"{LEAN_AGI_KERNEL_REL.as_posix()} deve importar `import AGIKernelParams`."
+        )
+
     lakefile = root / LEAN_LAKEFILE_REL
     if not lakefile.exists():
         errors.append(f"Lakefile ausente: {LEAN_LAKEFILE_REL.as_posix()}")
-    elif not LAKEFILE_LIB_RE.search(lakefile.read_text(encoding="utf-8")):
-        errors.append(
-            f'{LEAN_LAKEFILE_REL.as_posix()} deve declarar `[[lean_lib]] name = "AGIParams"`.'
-        )
+    else:
+        lakefile_text = lakefile.read_text(encoding="utf-8")
+        if not LAKEFILE_LIB_RE.search(lakefile_text):
+            errors.append(
+                f'{LEAN_LAKEFILE_REL.as_posix()} deve declarar `[[lean_lib]] name = "AGIParams"`.'
+            )
+        if not LAKEFILE_KERNEL_LIB_RE.search(lakefile_text):
+            errors.append(
+                f'{LEAN_LAKEFILE_REL.as_posix()} deve declarar `[[lean_lib]] name = "AGIKernelParams"`.'
+            )
 
     py_validator = root / PYTHON_VALIDATOR_REL
     if not py_validator.exists():
@@ -488,7 +580,8 @@ def main(argv: list[str] | None = None) -> int:
         "--generate",
         action="store_true",
         help=(
-            "Gera lean-llm-agi/AGIParams.lean, arkhe-rsi-jax/agi_params.py e "
+            "Gera lean-llm-agi/AGIParams.lean, lean-llm-agi/AGIKernelParams.lean, "
+            "arkhe-rsi-jax/agi_params.py e "
             "safe-core-monorepo/crates/arkhe-rsi/src/agi_params.rs a partir de agi_params.json."
         ),
     )
@@ -514,6 +607,7 @@ def main(argv: list[str] | None = None) -> int:
 
     targets = [
         (root / LEAN_MODULE_REL, LEAN_MODULE_REL, render_lean_module(params)),
+        (root / LEAN_KERNEL_MODULE_REL, LEAN_KERNEL_MODULE_REL, render_lean_kernel_module(params)),
         (root / PYTHON_MODULE_REL, PYTHON_MODULE_REL, render_python_module(params)),
         (root / RUST_MODULE_REL, RUST_MODULE_REL, render_rust_module(params)),
     ]
@@ -539,7 +633,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"::error::{err}", file=sys.stderr)
             return 1
         print(
-            "ok: lean-llm-agi/AGIParams.lean, arkhe-rsi-jax/agi_params.py e "
+            "ok: lean-llm-agi/AGIParams.lean, lean-llm-agi/AGIKernelParams.lean, "
+            "arkhe-rsi-jax/agi_params.py e "
             "safe-core-monorepo/crates/arkhe-rsi/src/agi_params.rs estão sincronizados com "
             "agi_params.json."
         )

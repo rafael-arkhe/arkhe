@@ -27,6 +27,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <errno.h>
 #include <time.h>
 
 #ifdef _WIN32
@@ -444,6 +445,13 @@ static void test_parse_response_token_bounds(void) {
         "\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":64,\"total_tokens\":164}}";
     cluster_parse_response(at_limit, 64u, &resp);
     CHECK(resp.ok == true);
+
+    /* 4. Rejeita tokens negativos (fail-closed via json_scan_uint32) */
+    const char *neg_tokens =
+        "{\"choices\":[{\"message\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}],"
+        "\"usage\":{\"prompt_tokens\":-1,\"completion_tokens\":5,\"total_tokens\":4}}";
+    cluster_parse_response(neg_tokens, 64u, &resp);
+    CHECK(resp.ok == false);
 }
 
 static void test_chat_fake_transport(void) {
