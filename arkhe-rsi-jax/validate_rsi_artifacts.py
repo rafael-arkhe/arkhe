@@ -177,6 +177,7 @@ def validate_checkpoint_and_sidecar(
     min_sech2_mean: float = 1e-3,
     min_sech2_alive_frac: float = agi_params.MIN_SECH2_ALIVE_FRAC,
     expected_commit: str | None = None,
+    require_lean_kernel: bool = False,
 ) -> dict[str, Any]:
     """Valida um checkpoint .npz e seu sidecar *_metadata.json."""
     if not npz_path.exists():
@@ -198,6 +199,12 @@ def validate_checkpoint_and_sidecar(
 
     norms: dict[str, float] = {}
     lean_available = agi_validators.is_agi_library_available()
+    if require_lean_kernel and not lean_available:
+        raise ArtifactValidationError(
+            "Biblioteca Lean AGIKernel obrigatória ausente "
+            f"({agi_validators.default_agi_library_path()}). "
+            "Execute `lake build AGIKernel` em `lean-llm-agi/`."
+        )
     for mat_name in MATRIX_KEYS:
         norm = float(np.linalg.norm(arrays[mat_name].astype(np.float64)))
         norms[mat_name] = norm
@@ -208,7 +215,7 @@ def validate_checkpoint_and_sidecar(
             )
         if lean_available and max_weight_norm == 25.0:
             code = agi_validators.validate_rsi_step_delta_e6(
-                agi_validators.float_to_e6(norm, rounding="floor"),
+                agi_validators.float_to_e6(norm, rounding="ceil"),
                 0,
                 0,
                 0,
@@ -524,6 +531,56 @@ def validate_evidence_trajectory_bounds(
     }
 
 
+def validate_evidence_steps_with_lean(
+    bundle: dict[str, Any],
+    *,
+    require_lean_kernel: bool = False,
+) -> dict[str, Any]:
+    """Valida todos os passos `step-delta` de um bundle `rsi_evidence` via kernel Lean 4."""
+    if not agi_validators.is_agi_library_available():
+        if require_lean_kernel:
+            raise ArtifactValidationError(
+                "Biblioteca Lean AGIKernel obrigatória ausente "
+                f"({agi_validators.default_agi_library_path()}). "
+                "Execute `lake build AGIKernel` em `lean-llm-agi/`."
+            )
+        return {"lean_kernel_validated": False, "steps_checked": 0}
+
+    bounds = bundle.get("convergence_bounds") or {}
+    min_entropy_e6 = int(bounds.get("min_entropy_fp", 0))
+    max_entropy_e6 = int(bounds.get("max_entropy_fp", agi_validators.MAX_SAFE_FIXED))
+    max_loss_delta_e6 = int(bounds.get("max_loss_delta_fp", agi_validators.MAX_SAFE_FIXED))
+
+    steps = bundle.get("steps") or []
+    prev_loss_e6: int | None = None
+    checked = 0
+    for idx, record in enumerate(steps):
+        payload = record.get("payload", record) if isinstance(record, dict) else {}
+        weight_norm_e6 = int(payload.get("weight_norm_e6", 0))
+        loss_e6 = int(payload.get("loss_e6", 0))
+        entropy_e6 = int(payload.get("entropy_e6", min_entropy_e6))
+        loss_before_e6 = loss_e6 if prev_loss_e6 is None else prev_loss_e6
+
+        code = agi_validators.validate_rsi_step_delta_e6(
+            weight_norm_e6=weight_norm_e6,
+            loss_before_e6=loss_before_e6,
+            loss_after_e6=loss_e6,
+            entropy_e6=entropy_e6,
+            min_entropy_e6=min_entropy_e6,
+            max_entropy_e6=max_entropy_e6,
+            max_loss_delta_e6=max_loss_delta_e6,
+        )
+        if code != agi_validators.AGI_OK:
+            raise ArtifactValidationError(
+                f"Passo RSI #{idx} rejeitado pelo kernel Lean AGIKernel "
+                f"(código={code}, veredito={agi_validators.verdict_name(code)})"
+            )
+        prev_loss_e6 = loss_e6
+        checked += 1
+
+    return {"lean_kernel_validated": True, "steps_checked": checked}
+
+
 def validate_artifact_bundle(
     artifact_dir: Path,
     *,
@@ -540,6 +597,13 @@ def validate_artifact_bundle(
     """Valida todos os artefatos presentes em ``artifact_dir`` e retorna resumo estruturado."""
     if not artifact_dir.is_dir():
         raise ArtifactValidationError(f"Diretorio de artefatos inexistente: {artifact_dir}")
+
+    if require_lean_kernel and not agi_validators.is_agi_library_available():
+        raise ArtifactValidationError(
+            "Biblioteca Lean AGIKernel obrigatória ausente "
+            f"({agi_validators.default_agi_library_path()}). "
+            "Execute `lake build AGIKernel` em `lean-llm-agi/`."
+        )
 
     npz_files = sorted(artifact_dir.rglob("*.npz"))
     if require_checkpoints:
@@ -558,6 +622,7 @@ def validate_artifact_bundle(
             min_sech2_mean=min_sech2_mean,
             min_sech2_alive_frac=min_sech2_alive_frac,
             expected_commit=expected_commit,
+            require_lean_kernel=require_lean_kernel,
         )
         summary["checkpoint"] = npz_path.relative_to(artifact_dir).as_posix()
         summary["metadata"] = Path(summary["metadata"]).relative_to(artifact_dir).as_posix()
@@ -579,6 +644,9 @@ def validate_artifact_bundle(
             bundle = rsi_evidence.load_and_validate_evidence_file(ev_path)
         except Exception as exc:
             raise ArtifactValidationError(f"Evidencia invalida {ev_path}: {exc}") from exc
+        lean_check = validate_evidence_steps_with_lean(
+            bundle, require_lean_kernel=require_lean_kernel
+        )
         rel_ev_path = ev_path.relative_to(artifact_dir).as_posix()
         trajectory_compliance = validate_evidence_trajectory_bounds(
             bundle,
@@ -592,6 +660,7 @@ def validate_artifact_bundle(
                 "mode": bundle["mode"],
                 "steps": len(bundle["steps"]),
                 "final_accumulator_hash": bundle["final_accumulator_hash"],
+                "lean_kernel_validated": lean_check["lean_kernel_validated"],
                 "agi_trajectory_compliance": trajectory_compliance,
             }
         )
