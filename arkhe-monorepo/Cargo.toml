@@ -59,7 +59,7 @@ members = [
     "packages/arkhe-bitcoin",
     # ARKHE-FIELD-STABILITY — Estabilidade de campo, qualidade e stub MCP (reqwest).
     # Substitui o arkhe-mcp-client externo (ADR-001); renomeado de arkhe-safe-core
-    # para não colidir com services/safe-core (watchdog anti-alucinação 491-AGI-CORTEX).
+    # para não colidir com o antigo watchdog anti-alucinação 491-AGI-CORTEX.
     "packages/arkhe-field-stability",
     # ARKHE-FIRMWARE-CONSCIOUSNESS — Governança de consciência no_std para
     # dispositivos embarcados (C-01..C-04, Φ inteiro Gap-1, watchdog, CBOR).
