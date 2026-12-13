@@ -1,7 +1,9 @@
 //! Histórico de sessão — mantém estado e metadados entre turnos.
 
 use arkhe_inference::{ChatMessage, TokenUsage};
-use arkhe_session_evaluator::{Artifact, ArtifactType, CausalLink, CausalRelation};
+use arkhe_session_evaluator::{
+    Artifact, ArtifactType, CausalLink, CausalRelation, ValidationOutcome,
+};
 use chrono::{DateTime, Utc};
 use std::collections::{HashMap, VecDeque};
 
@@ -17,7 +19,7 @@ pub struct TurnMetadata {
     /// Optional reasoning summary (e.g., from `InferenceResponse::metadata`).
     pub reasoning: Option<String>,
     /// Optional geometric verification or tool execution validation outcome.
-    pub validation: Option<String>,
+    pub validation: Option<ValidationOutcome>,
     /// Identifiers of artifacts produced during this turn (e.g., tool outputs).
     pub artifacts: Vec<String>,
     /// Confidence score in `[0.0, 1.0]` derived from finish reason and tool success.
@@ -54,8 +56,8 @@ pub struct RecordedTurn {
     pub assistant_timestamp: DateTime<Utc>,
     /// Optional reasoning summary extracted from `InferenceResponse::metadata`.
     pub reasoning: Option<String>,
-    /// Geometric verification outcome note.
-    pub validation: Option<String>,
+    /// Geometric verification outcome.
+    pub validation: Option<ValidationOutcome>,
     /// Confidence score derived from finish reason and tool execution success.
     pub confidence: Option<f32>,
     /// Aggregated token usage across all inference rounds for this turn.
@@ -231,9 +233,9 @@ impl SessionHistory {
                     timestamp: tool_turn.timestamp,
                     reasoning: None,
                     validation: Some(if tool_turn.succeeded {
-                        format!("tool:{}:ok", tool_turn.tool_name)
+                        ValidationOutcome::Verified
                     } else {
-                        format!("tool:{}:failed", tool_turn.tool_name)
+                        ValidationOutcome::Failed
                     }),
                     artifacts: vec![artifact_id.clone()],
                     confidence: Some(if tool_turn.succeeded { 1.0 } else { 0.0 }),
