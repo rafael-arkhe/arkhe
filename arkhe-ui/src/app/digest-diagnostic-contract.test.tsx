@@ -1,0 +1,463 @@
+import { LiveAnnouncerProvider, LocaleProvider } from '@arkhe/ui';
+import axe from 'axe-core';
+import { act } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { cleanupAll, click, render } from '../../test/render';
+import { EN } from '../i18n/en';
+import { PT_BR } from '../i18n/pt-BR';
+import { PT_PT } from '../i18n/pt-PT';
+import type { SupportedLocale } from '../i18n/types';
+import { type GgufSessionModel, GgufWorkbenchView } from './GgufWorkbenchView';
+import { OvbAuditConsole } from './OvbAuditConsole';
+import { OvbMetadataCard } from './OvbMetadataCard';
+import { OvbPhaseAccordion } from './OvbPhaseAccordion';
+import { TrustRootProvider } from './TrustRootProvider';
+import { TrustRootSelector } from './TrustRootSelector';
+import { TrustRootsView } from './TrustRootsView';
+import { LegacyAttestationPanel } from './verification/LegacyAttestationPanel';
+import type { VerifyApi } from './verify-adapter';
+import { type OvbVerificationReport, parseOvbReport } from './verify-protocol';
+
+vi.mock('./verify-adapter', () => ({
+  loadVerify: vi.fn(),
+}));
+
+const FULL_ACTUAL = 'b'.repeat(64);
+const FULL_EXPECTED = 'a'.repeat(64);
+const FULL_BUNDLE_ID = 'c'.repeat(64);
+const FULL_MMR = 'd'.repeat(64);
+const FULL_COMPUTED_MMR = 'e'.repeat(64);
+
+const SAMPLE_OVB_REPORT: OvbVerificationReport = parseOvbReport(
+  JSON.stringify({
+    ok: false,
+    verdict_kind: 'integrity_violation',
+    passed_phases: 8,
+    total_phases: 10,
+    passed_checks: 40,
+    total_checks: 45,
+    code: 'OVB_DIGEST_MISMATCH',
+    params: { path: 'receipts/04.cbor' },
+    error: 'BLAKE3 digest mismatch on receipts/04.cbor',
+    phases: [
+      {
+        number: 5,
+        key: 'file_integrity',
+        label: '5. File integrity',
+        ok: false,
+        passed_checks: 4,
+        total_checks: 6,
+        code: 'OVB_DIGEST_MISMATCH',
+        params: { path: 'receipts/04.cbor' },
+        error: 'BLAKE3 digest mismatch on receipts/04.cbor',
+        checks: [
+          {
+            id: '5.4',
+            label: 'BLAKE3 digests of all receipts match',
+            ok: false,
+            code: 'OVB_FUTURE_UNMAPPED',
+            detail: 'Raw canonical English check detail',
+          },
+        ],
+      },
+    ],
+    metadata: {
+      format_version: 2,
+      bundle_id: FULL_BUNDLE_ID,
+      algorithm: 'ML-DSA-65 / BLAKE3',
+      mmr_root: FULL_MMR,
+      computed_mmr_root: FULL_COMPUTED_MMR,
+      wasm_digest: '1'.repeat(64),
+      policy_digest: '2'.repeat(64),
+      receipt_count: 1,
+      archive_bytes: 4096,
+    },
+    receipts: [
+      {
+        index: 3,
+        path: 'receipts/04.cbor',
+        receipt_id: 'AFIR-04',
+        blake3_hex: FULL_ACTUAL,
+        expected_blake3_hex: FULL_EXPECTED,
+        ok: false,
+        code: 'OVB_RECEIPT_TAMPERED',
+        params: { receipt_id: 'AFIR-04', path: 'receipts/04.cbor' },
+        error: 'Invalid ML-DSA-65 signature on receipt AFIR-04 (receipts/04.cbor)',
+      },
+    ],
+  }),
+);
+
+const GGUF_MODEL_WITH_ERRORS: GgufSessionModel = {
+  id: '/models/corrupt.gguf',
+  inspection: {
+    path: '/models/corrupt.gguf',
+    bytes: 16 * 1024 * 1024,
+    digest_hex: '11'.repeat(32),
+    header: {
+      ok: false,
+      magic_ok: false,
+      available_bytes: 16 * 1024 * 1024,
+      version: null,
+      tensor_count: null,
+      metadata_kv_count: null,
+      error: 'Invalid GGUF magic header',
+    },
+    metadata_entries: [],
+    metadata_truncated: false,
+    metadata_error: 'Unexpected EOF while reading metadata',
+  },
+  attestationReport: {
+    ok: false,
+    header: {
+      ok: false,
+      magic_ok: false,
+      available_bytes: 16 * 1024 * 1024,
+      version: null,
+      tensor_count: null,
+      metadata_kv_count: null,
+      error: 'Invalid GGUF magic header',
+    },
+    model_digest_hex: '11'.repeat(32),
+    declared_payload_digest_hex: '22'.repeat(32),
+    link: {
+      ok: false,
+      expected_hex: '22'.repeat(32),
+      computed_hex: '11'.repeat(32),
+      error: 'Digest mismatch',
+    },
+    payload_is_model: true,
+    binding_mode: 'full_payload',
+    attestation: {
+      ok: false,
+      sha256: false,
+      signature: false,
+      inclusion: true,
+      quorum: true,
+      error: 'Attestation signature invalid',
+    },
+    error: 'Model attestation verification failed',
+  },
+  attestationError: 'Native verifier command rejected payload',
+  attestationJson: '{}',
+  trustRootJson: '[]',
+};
+
+const LOCALE_CASES = [
+  ['en', EN],
+  ['pt-BR', PT_BR],
+  ['pt-PT', PT_PT],
+] as const;
+
+async function flushMicrotasks(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
+describe('Shared DigestField and DiagnosticText accessibility contracts', () => {
+  afterEach(() => {
+    cleanupAll();
+    vi.restoreAllMocks();
+  });
+
+  it.each(LOCALE_CASES)(
+    'OvbAuditConsole exposes full phase toggle name (SC 4.1.2 / 2.5.3) and keyboard DigestField cells (SC 2.1.1 / 4.1.3) in %s',
+    async (locale: SupportedLocale, catalog) => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, 'clipboard', {
+        value: { writeText },
+        configurable: true,
+      });
+
+      const { container } = render(
+        <LocaleProvider defaultLocale={locale}>
+          <LiveAnnouncerProvider>
+            <OvbAuditConsole
+              bundleName="demo.ovb"
+              report={SAMPLE_OVB_REPORT}
+              verifying={false}
+              disabled={false}
+              tamperedReceiptIndex={3}
+              catalog={catalog}
+              onSimulateTamper={vi.fn()}
+              onRestoreOriginal={vi.fn()}
+            />
+          </LiveAnnouncerProvider>
+        </LocaleProvider>,
+      );
+
+      // Phase toggle must NOT override visible label with aria-label
+      const toggleBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="ovb-phase-toggle-5"]',
+      );
+      expect(toggleBtn).not.toBeNull();
+      expect(toggleBtn?.getAttribute('aria-label')).toBeNull();
+      expect(toggleBtn?.textContent).toContain(catalog.app.ovb.phases.file_integrity);
+      expect(toggleBtn?.textContent).toContain('4/6');
+      expect(toggleBtn?.textContent).toContain(catalog.app.ovb.phaseFailed);
+
+      // Switch to Receipts tab and verify both actual and expected digest cells use DigestField
+      const receiptsTab = container.querySelector<HTMLButtonElement>(
+        '[data-testid="tab-receipts"]',
+      );
+      click(receiptsTab as HTMLButtonElement);
+
+      const actualVal = container.querySelector('[data-testid="ovb-receipt-actual-3"]');
+      const expectedVal = container.querySelector('[data-testid="ovb-receipt-expected-3"]');
+      const revealActual = container.querySelector<HTMLButtonElement>(
+        '[data-testid="btn-reveal-receipt-actual-3"]',
+      );
+      const copyExpected = container.querySelector<HTMLButtonElement>(
+        '[data-testid="btn-copy-receipt-expected-3"]',
+      );
+
+      expect(actualVal?.closest('[data-slot="digest-field"]')?.getAttribute('data-layout')).toBe(
+        'compact',
+      );
+      expect(expectedVal?.closest('[data-slot="digest-field"]')?.getAttribute('data-layout')).toBe(
+        'compact',
+      );
+      expect(actualVal?.textContent).not.toBe(FULL_ACTUAL);
+      expect(revealActual?.getAttribute('aria-pressed')).toBe('false');
+
+      click(revealActual as HTMLButtonElement);
+      expect(actualVal?.textContent).toBe(FULL_ACTUAL);
+      expect(revealActual?.getAttribute('aria-pressed')).toBe('true');
+
+      copyExpected?.focus();
+      click(copyExpected as HTMLButtonElement);
+      await flushMicrotasks();
+
+      expect(writeText).toHaveBeenCalledWith(FULL_EXPECTED);
+      expect(document.activeElement).toBe(copyExpected);
+      const polite = container.querySelector('[data-slot="live-announcer-polite"]');
+      expect(polite?.textContent).toContain('AFIR-04');
+    },
+  );
+
+  it.each(LOCALE_CASES)(
+    'OvbMetadataCard delegates digest rows to DigestField without regressing testids or announcements in %s',
+    async (locale: SupportedLocale, catalog) => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, 'clipboard', {
+        value: { writeText },
+        configurable: true,
+      });
+      const onCopy = vi.fn();
+
+      const { container } = render(
+        <LocaleProvider defaultLocale={locale}>
+          <LiveAnnouncerProvider>
+            <OvbMetadataCard
+              metadata={SAMPLE_OVB_REPORT.metadata}
+              copiedKey={null}
+              catalog={catalog}
+              formatBundleSize={(bytes) => `${bytes} B`}
+              onCopy={onCopy}
+            />
+          </LiveAnnouncerProvider>
+        </LocaleProvider>,
+      );
+
+      const bundleEl = container.querySelector('[data-testid="ovb-meta-bundle-id"]');
+      expect(bundleEl?.closest('[data-slot="digest-field"]')?.getAttribute('data-layout')).toBe(
+        'stacked',
+      );
+      const revealBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="btn-reveal-bundleId"]',
+      );
+      const copyBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="btn-copy-bundleId"]',
+      );
+
+      expect(bundleEl?.textContent).not.toBe(FULL_BUNDLE_ID);
+      click(revealBtn as HTMLButtonElement);
+      expect(bundleEl?.textContent).toBe(FULL_BUNDLE_ID);
+      expect(revealBtn?.getAttribute('aria-pressed')).toBe('true');
+
+      click(copyBtn as HTMLButtonElement);
+      await flushMicrotasks();
+
+      expect(writeText).toHaveBeenCalledWith(FULL_BUNDLE_ID);
+      expect(onCopy).toHaveBeenCalledWith(
+        'meta-bundleId',
+        FULL_BUNDLE_ID,
+        catalog.app.ovb.metadataBundleId,
+      );
+      expect(container.querySelector('[data-slot="live-announcer-polite"]')?.textContent).toBe(
+        catalog.app.ovb.copiedAnnouncement(catalog.app.ovb.metadataBundleId),
+      );
+
+      const results = await axe.run(container);
+      expect(results.violations).toEqual([]);
+    },
+  );
+
+  it.each(LOCALE_CASES)(
+    'GgufWorkbenchView uses DigestField for SHA-256 bar with live copy announcement and DiagnosticText for engine errors in %s',
+    async (locale: SupportedLocale, catalog) => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, 'clipboard', {
+        value: { writeText },
+        configurable: true,
+      });
+
+      const { container } = render(
+        <LocaleProvider defaultLocale={locale}>
+          <LiveAnnouncerProvider>
+            <GgufWorkbenchView
+              models={[GGUF_MODEL_WITH_ERRORS]}
+              selectedModelId={GGUF_MODEL_WITH_ERRORS.id}
+              onAddOrUpdateModel={vi.fn()}
+              onSelectModel={vi.fn()}
+              defaultTrustRootJson="[]"
+              isNativeAvailable
+            />
+          </LiveAnnouncerProvider>
+        </LocaleProvider>,
+      );
+
+      // Digest bar copy + polite live announcement without moving focus
+      const copyBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="btn-copy-gguf-digest"]',
+      );
+      expect(
+        container
+          .querySelector('[data-testid="gguf-active-digest"]')
+          ?.closest('[data-slot="digest-field"]')
+          ?.getAttribute('data-layout'),
+      ).toBe('bar');
+      copyBtn?.focus();
+      click(copyBtn as HTMLButtonElement);
+      await flushMicrotasks();
+
+      expect(writeText).toHaveBeenCalledWith(`sha256:${'11'.repeat(32)}`);
+      expect(document.activeElement).toBe(copyBtn);
+      expect(container.querySelector('[data-slot="live-announcer-polite"]')?.textContent).toBe(
+        catalog.app.ggufForm.copyDigestAnnouncement,
+      );
+
+      const expectLangEn = locale !== 'en';
+
+      // Overview tab: header error
+      const overviewHint = container.querySelector('.ovb-error-banner__hint');
+      expect(overviewHint?.textContent).toBe('Invalid GGUF magic header');
+      expect(overviewHint?.querySelector('[lang="en"]') !== null).toBe(expectLangEn);
+
+      // Metadata tab: metadata_error with localized prefix/suffix
+      click(container.querySelector('[data-testid="gguf-tab-metadata"]') as HTMLButtonElement);
+      const metaNotice = container.querySelector('[data-testid="gguf-kv-error-notice"]');
+      expect(metaNotice?.textContent).toContain('Unexpected EOF while reading metadata');
+      expect(metaNotice?.querySelector('[lang="en"]')?.textContent ?? null).toBe(
+        expectLangEn ? 'Unexpected EOF while reading metadata' : null,
+      );
+
+      // Attestation tab: attestationError and attestationReport.error
+      click(container.querySelector('[data-testid="gguf-tab-attestation"]') as HTMLButtonElement);
+      const attErr = container.querySelector('[data-testid="gguf-attestation-error"]');
+      const reportErr = container.querySelector('.ovb-phase__error');
+      expect(attErr?.querySelector('[lang="en"]')?.textContent ?? null).toBe(
+        expectLangEn ? 'Native verifier command rejected payload' : null,
+      );
+      expect(reportErr?.querySelector('[lang="en"]')?.textContent ?? null).toBe(
+        expectLangEn ? 'Model attestation verification failed' : null,
+      );
+    },
+  );
+
+  it.each(LOCALE_CASES)(
+    'TrustRootSelector, TrustRootsView, OvbPhaseAccordion, and LegacyAttestationPanel render diagnostics through DiagnosticText in %s',
+    async (locale: SupportedLocale, catalog) => {
+      const expectLangEn = locale !== 'en';
+      const invalidApi: VerifyApi = {
+        verifyOvbBundle: vi.fn(),
+        tamperOvbReceiptByte: vi.fn(),
+        verifyAttestation: vi.fn(async () => ({
+          ok: false,
+          sha256: true,
+          signature: false,
+          inclusion: true,
+          quorum: true,
+          error: 'Invalid Ed25519 signature',
+        })),
+        validateTrustRoot: vi.fn(async () => ({
+          ok: false,
+          keyCount: 0,
+          fingerprints: [],
+          error: 'Expected JSON array of hex keys',
+        })),
+        dispose: vi.fn(),
+      };
+
+      const { container } = render(
+        <LocaleProvider defaultLocale={locale}>
+          <LiveAnnouncerProvider>
+            <TrustRootProvider>
+              <div>
+                <TrustRootsView verifyApi={invalidApi} />
+                <TrustRootSelector verifyApi={invalidApi} />
+                <OvbPhaseAccordion
+                  phases={SAMPLE_OVB_REPORT.phases}
+                  receipts={SAMPLE_OVB_REPORT.receipts}
+                  receiptCount={1}
+                  expandedPhases={new Set([5])}
+                  failedOnlyReceipts={false}
+                  copiedKey={null}
+                  catalog={catalog}
+                  onTogglePhase={vi.fn()}
+                  onToggleFailedOnly={vi.fn()}
+                  onCopy={vi.fn()}
+                />
+                <LegacyAttestationPanel
+                  wasm={{ kind: 'ready', api: invalidApi }}
+                  initialAttestationJson="{}"
+                  trustRootJson="[]"
+                />
+              </div>
+            </TrustRootProvider>
+          </LiveAnnouncerProvider>
+        </LocaleProvider>,
+      );
+
+      await flushMicrotasks();
+
+      // TrustRootsView validation error keeps localized prefix/suffix outside lang="en"
+      const managerError = container.querySelector('#trust-root-manager-json-error');
+      expect(managerError?.textContent).toContain('Expected JSON array of hex keys');
+      expect(managerError?.querySelector('[lang="en"]')?.textContent ?? null).toBe(
+        expectLangEn ? 'Expected JSON array of hex keys' : null,
+      );
+
+      // TrustRootSelector validation error
+      const selectorErrors = container.querySelectorAll(
+        '[data-testid="trust-root-validation-error"]',
+      );
+      expect(selectorErrors.length).toBeGreaterThan(0);
+      expect(selectorErrors[0]?.querySelector('[lang="en"]')?.textContent ?? null).toBe(
+        expectLangEn ? 'Expected JSON array of hex keys' : null,
+      );
+
+      // OvbPhaseAccordion unmapped English check detail
+      const checkDetail = container.querySelector('.ovb-check-row__detail');
+      expect(checkDetail?.querySelector('[lang="en"]')?.textContent ?? null).toBe(
+        expectLangEn ? 'Raw canonical English check detail' : null,
+      );
+
+      // LegacyAttestationPanel report.error
+      const submitBtn = container.querySelector<HTMLButtonElement>('button[type="submit"]');
+      click(submitBtn as HTMLButtonElement);
+      await flushMicrotasks();
+
+      const legacyCause = container.querySelector('.app-result__cause');
+      expect(legacyCause?.textContent).toContain(catalog.app.reportCard.causeLabel);
+      expect(legacyCause?.textContent).toContain('Invalid Ed25519 signature');
+      expect(legacyCause?.querySelector('[lang="en"]')?.textContent ?? null).toBe(
+        expectLangEn ? 'Invalid Ed25519 signature' : null,
+      );
+    },
+  );
+});

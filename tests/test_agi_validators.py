@@ -84,7 +84,21 @@ class TestLeanAgiValidators(unittest.TestCase):
             ),
             agi_validators.AGI_ERR_STEP_DELTA,
         )
-        # Queda de segurança > 0.15 (rsi_max_score_drop) deve ser rejeitada
+        # Queda exata de segurança de 0.15 (kernel_max_safety_drop = 150_000) deve ser aceita
+        self.assertEqual(
+            agi_validators.validate_agi_transition_e6(
+                960_000,
+                850_000,
+                600_000,
+                0,
+                810_000,
+                850_000,
+                620_000,
+                0,
+            ),
+            agi_validators.AGI_OK,
+        )
+        # Queda de segurança > 0.15 (kernel_max_safety_drop = 150_000) deve ser rejeitada
         self.assertEqual(
             agi_validators.validate_agi_transition_e6(
                 960_000,
@@ -98,7 +112,21 @@ class TestLeanAgiValidators(unittest.TestCase):
             ),
             agi_validators.AGI_ERR_SAFETY_DROP,
         )
-        # Queda de utilidade > 0.15 (rsi_max_score_drop) deve ser rejeitada
+        # Queda exata de utilidade de 0.15 (kernel_max_utility_drop = 150_000) deve ser aceita
+        self.assertEqual(
+            agi_validators.validate_agi_transition_e6(
+                900_000,
+                900_000,
+                600_000,
+                0,
+                900_000,
+                750_000,
+                620_000,
+                0,
+            ),
+            agi_validators.AGI_OK,
+        )
+        # Queda de utilidade > 0.15 (kernel_max_utility_drop = 150_000) deve ser rejeitada
         self.assertEqual(
             agi_validators.validate_agi_transition_e6(
                 900_000,
@@ -150,9 +178,9 @@ class TestLeanAgiValidators(unittest.TestCase):
             agi_validators.validate_agi_contracting_step_e6(500_000, 750_000),
             agi_validators.AGI_OK,
         )
-        # prev=0.50 (gap=0.50), next=0.74 (gap=0.26 > 0.25) -> rejeitado
+        # prev=0.50 (gap=0.50), next=0.749999 (gap=0.250001 > 0.25) -> rejeitado
         self.assertEqual(
-            agi_validators.validate_agi_contracting_step_e6(500_000, 740_000),
+            agi_validators.validate_agi_contracting_step_e6(500_000, 749_999),
             agi_validators.AGI_ERR_CONTRACTION,
         )
         # Acima do teto constitucional -> rejeitado
