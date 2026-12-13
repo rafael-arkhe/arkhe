@@ -9,6 +9,7 @@ on:
       - 'safe-core-monorepo/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
+      - 'kernel/**'
       - '.github/workflows/safe-core-monorepo.yml'
   pull_request:
     branches: [main]
@@ -16,6 +17,7 @@ on:
       - 'safe-core-monorepo/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
+      - 'kernel/**'
       - '.github/workflows/safe-core-monorepo.yml'
 
 concurrency:

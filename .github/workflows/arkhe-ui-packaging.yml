@@ -429,11 +429,11 @@ jobs:
           retention-days: 30
 
   prepare-release:
-    name: Resolver metadados da GitHub Release
+    name: Resolver metadados e consolidar manifesto da GitHub Release
     needs: [toolchain, package-windows, package-android]
     if: github.event_name != 'pull_request' && (startsWith(github.ref, 'refs/tags/arkhe-ui-v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release))
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
     outputs:
@@ -466,6 +466,52 @@ jobs:
             echo "prerelease=${IS_PRE}"
           } >> "$GITHUB_OUTPUT"
 
+      - name: Checkout script de empacotamento e tauri.conf.json
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            arkhe-ui/scripts/package-installers.mjs
+            arkhe-ui/src-tauri/tauri.conf.json
+          sparse-checkout-cone-mode: false
+
+      - name: Configurar Node.js (fixado pelo manifesto)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ needs.toolchain.outputs.node-version }}
+
+      - name: Baixar instaladores Windows
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: arkhe-ui-installers-windows-${{ github.sha }}
+          path: release-staging/windows
+
+      - name: Baixar instaladores Android
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: arkhe-ui-installers-android-${{ github.sha }}
+          path: release-staging/android
+
+      - name: Consolidar instaladores e gerar/verificar manifesto unificado
+        working-directory: arkhe-ui
+        run: |
+          set -euo pipefail
+          node scripts/package-installers.mjs \
+            --input-dir ../release-staging/windows \
+            --input-dir ../release-staging/android \
+            --out-dir dist-installers/release \
+            --require-extensions .msi,.exe,.apk
+          node scripts/package-installers.mjs --verify dist-installers/release --require-extensions .msi,.exe,.apk
+          (cd dist-installers/release && sha256sum --check --strict SHA256SUMS)
+
+      - name: Enviar artefato consolidado de release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: arkhe-ui-installers-release-${{ github.sha }}
+          path: arkhe-ui/dist-installers/release/
+          if-no-files-found: error
+          retention-days: 30
+
   publish-release:
     name: Publicar instaladores Windows e Android no GitHub Release
     needs: [prepare-release, package-windows, package-android]
@@ -476,7 +522,7 @@ jobs:
       attestations: write
     uses: ./.github/workflows/reusable-release-publish.yml
     with:
-      artifact_pattern: arkhe-ui-installers-*-${{ github.sha }}
+      artifact_pattern: arkhe-ui-installers-release-${{ github.sha }}
       release_tag: ${{ needs.prepare-release.outputs.tag }}
       release_name: ${{ needs.prepare-release.outputs.name }}
       prerelease: ${{ needs.prepare-release.outputs.prerelease == 'true' }}

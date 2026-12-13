@@ -14,9 +14,6 @@ members = [
     "kernel/thermodynamics-kernel",
     # Projetos raiz
     "projects/arkhe-sagemaker-proxy",
-    # Crates safe-core raiz
-    "crates/crates/safe-core-crypto",
-    "crates/crates/safe-core-policy",
     # Crates standalone absorvidos
     "arkhe-potts",
     "arkhe-saturon",

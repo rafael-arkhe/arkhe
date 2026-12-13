@@ -14,7 +14,6 @@ SCRIPTS_DIR = ROOT / "tools" / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-import run_governance_c_matrix  # noqa: E402
 import sync_agi_params  # noqa: E402
 import sync_params  # noqa: E402
 import sync_zeno_params  # noqa: E402
@@ -24,10 +23,10 @@ def _stage_full_workspace(tmp_path: Path) -> Path:
     """Copia manifestos, artefatos gerados e consumidores declarados para um diretório temporário."""
     rel_files = [
         sync_zeno_params.MANIFEST_REL,
-        sync_zeno_params.C_HEADER_REL,
+        sync_zeno_params.RUST_MODULE_REL,
         sync_zeno_params.LEAN_MODULE_REL,
-        sync_zeno_params.C_SOURCE_REL,
-        sync_params.OBSERVADOR_C_REL,
+        sync_zeno_params.RUST_ZENO_LIB_REL,
+        sync_zeno_params.RUST_OBSERVADOR_LIB_REL,
         sync_zeno_params.LEAN_PERCOLATION_REL,
         sync_agi_params.MANIFEST_REL,
         sync_agi_params.LEAN_MODULE_REL,
@@ -68,15 +67,29 @@ def test_generate_and_check_roundtrip_updates_build_manifest(tmp_path: Path) -> 
     assert sync_params.main(["--check", "--root", str(ws)]) == 1
     assert sync_params.main(["--generate", "--root", str(ws)]) == 0
     assert sync_params.main(["--check", "--root", str(ws)]) == 0
+    assert sync_agi_params.main(["--check", "--root", str(ws)]) == 0
+
+    header_text = (ws / sync_params.C_AGI_VALIDATORS_HEADER_REL).read_text(encoding="utf-8")
+    assert "#define ARKHE_AGI_SAFETY_THRESHOLD_E6      850000ULL" in header_text
+
+    # Executar sync_agi_params.py --generate deve produzir exatamente os mesmos artefatos
+    expected_kernel = (ws / sync_params.LEAN_KERNEL_MODULE_REL).read_text(encoding="utf-8")
+    expected_manifest = (ws / sync_params.BUILD_MANIFEST_REL).read_text(encoding="utf-8")
+    assert sync_agi_params.main(["--generate", "--root", str(ws)]) == 0
+    assert (ws / sync_params.LEAN_KERNEL_MODULE_REL).read_text(encoding="utf-8") == expected_kernel
+    assert (ws / sync_params.C_AGI_VALIDATORS_HEADER_REL).read_text(encoding="utf-8") == header_text
+    assert (ws / sync_params.BUILD_MANIFEST_REL).read_text(encoding="utf-8") == expected_manifest
+    assert sync_params.main(["--check", "--root", str(ws)]) == 0
 
 
 @pytest.mark.parametrize(
     "target_rel",
     [
-        sync_zeno_params.C_HEADER_REL,
+        sync_zeno_params.RUST_MODULE_REL,
         sync_zeno_params.LEAN_MODULE_REL,
         sync_agi_params.LEAN_MODULE_REL,
         sync_params.LEAN_KERNEL_MODULE_REL,
+        sync_params.AGI_VALIDATORS_H_REL,
         sync_agi_params.PYTHON_MODULE_REL,
         sync_agi_params.RUST_MODULE_REL,
     ],
@@ -88,22 +101,59 @@ def test_manual_edit_in_any_generated_artifact_fails_check(
     target = ws / target_rel
     target.write_text(target.read_text(encoding="utf-8") + "\n/* drift */\n", encoding="utf-8")
     assert sync_params.main(["--check", "--root", str(ws)]) == 1
+    if target_rel == sync_params.C_AGI_VALIDATORS_HEADER_REL:
+        assert sync_agi_params.main(["--check", "--root", str(ws)]) == 1
 
 
-def test_tampered_build_manifest_hash_fails_check(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "source_key",
+    ["AGIKernelParams.lean", "agi_validators.h", "lakefile.toml"],
+)
+def test_tampered_build_manifest_hash_fails_check(tmp_path: Path, source_key: str) -> None:
     ws = _stage_full_workspace(tmp_path)
     bm_path = ws / sync_params.BUILD_MANIFEST_REL
     data = json.loads(bm_path.read_text(encoding="utf-8"))
-    data["sources"]["AGIKernelParams.lean"]["sha256"] = "0" * 64
+    data["sources"][source_key]["sha256"] = "0" * 64
     bm_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     assert sync_params.main(["--check", "--root", str(ws)]) == 1
+    assert sync_agi_params.main(["--check", "--root", str(ws)]) == 1
+
+
+def test_explicit_kernel_keys_tune_independently_of_perturbation_and_step_delta(
+    tmp_path: Path,
+) -> None:
+    ws = _stage_full_workspace(tmp_path)
+    agi_manifest = ws / sync_agi_params.MANIFEST_REL
+    data = json.loads(agi_manifest.read_text(encoding="utf-8"))
+    data["kernel_contraction_factor"] = 0.6
+    data["kernel_max_safety_drop"] = 0.12
+    data["kernel_max_utility_drop"] = 0.08
+    agi_manifest.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+    assert sync_params.main(["--check", "--root", str(ws)]) == 1
+    assert sync_params.main(["--generate", "--root", str(ws)]) == 0
+    assert sync_params.main(["--check", "--root", str(ws)]) == 0
+    assert sync_agi_params.main(["--check", "--root", str(ws)]) == 0
+
+    kernel_lean = (ws / sync_params.LEAN_KERNEL_MODULE_REL).read_text(encoding="utf-8")
+    assert "def CONTRACTION_FACTOR_NAT : Nat := 600000" in kernel_lean
+    assert "def MAX_SAFETY_DROP_NAT : Nat := 120000" in kernel_lean
+    assert "def MAX_UTILITY_DROP_NAT : Nat := 80000" in kernel_lean
+    assert "def MAX_PERTURBATION_RADIUS_NAT : Nat := 50000" in kernel_lean
+    assert "def MAX_CAPABILITY_STEP_NAT : Nat := 100000" in kernel_lean
+
+    c_header = (ws / sync_params.AGI_VALIDATORS_H_REL).read_text(encoding="utf-8")
+    assert "#define ARKHE_AGI_CONTRACTION_FACTOR_E6    600000ULL" in c_header
+    assert "#define ARKHE_AGI_MAX_SAFETY_DROP_E6       120000ULL" in c_header
+    assert "#define ARKHE_AGI_MAX_UTILITY_DROP_E6      80000ULL" in c_header
+    assert "#define ARKHE_AGI_MAX_PERTURBATION_RAD_E6  50000ULL" in c_header
 
 
 @pytest.mark.parametrize(
     ("consumer_rel", "needle"),
     [
-        (sync_params.OBSERVADOR_C_REL, '#include "zeno_params.h"'),
-        (sync_zeno_params.C_SOURCE_REL, '#include "zeno_params.h"'),
+        (sync_zeno_params.RUST_OBSERVADOR_LIB_REL, "ZENO_VETO_THRESHOLD"),
+        (sync_zeno_params.RUST_ZENO_LIB_REL, "pub mod zeno_params;"),
         (sync_zeno_params.LEAN_PERCOLATION_REL, "import ZenoParams"),
         (sync_agi_params.LEAN_AGI_REL, "import AGIParams"),
         (sync_params.LEAN_KERNEL_AGI_REL, "import AGIKernelParams"),
@@ -121,38 +171,3 @@ def test_missing_wiring_fails_deterministically(
     assert needle in content
     consumer.write_text(content.replace(needle, ""), encoding="utf-8")
     assert sync_params.main(["--check", "--root", str(ws)]) == 1
-
-
-def test_governance_c_matrix_coverage_passes_and_detects_removed_kernel(tmp_path: Path) -> None:
-    assert run_governance_c_matrix.main(["--check-coverage", "--root", str(ROOT)]) == 0
-
-    # Monta cópia mínima da raiz para testar remoção intencional de kernel do manifesto/CI
-    manifest = run_governance_c_matrix.load_manifest(ROOT / run_governance_c_matrix.MANIFEST_REL)
-    files_to_copy = [
-        run_governance_c_matrix.MANIFEST_REL,
-        run_governance_c_matrix.WORKFLOW_REL,
-        *[Path(h) for h in manifest["common_headers"]],
-        *[Path(k["source"]) for k in manifest["kernels"]],
-    ]
-    for rel in files_to_copy:
-        dst = tmp_path / rel
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(ROOT / rel, dst)
-
-    assert run_governance_c_matrix.main(["--check-coverage", "--root", str(tmp_path)]) == 0
-
-    # 1. Remover um kernel do manifesto deve falhar deterministicamente
-    manifest_dst = tmp_path / run_governance_c_matrix.MANIFEST_REL
-    tampered = json.loads(manifest_dst.read_text(encoding="utf-8"))
-    tampered["kernels"] = [
-        k for k in tampered["kernels"] if k["source"] != "observador_primordial.c"
-    ]
-    manifest_dst.write_text(json.dumps(tampered, indent=2) + "\n", encoding="utf-8")
-    assert run_governance_c_matrix.main(["--check-coverage", "--root", str(tmp_path)]) == 1
-
-    # Restaura manifesto e remove caminho do workflow -> deve falhar deterministicamente
-    shutil.copy2(ROOT / run_governance_c_matrix.MANIFEST_REL, manifest_dst)
-    wf_dst = tmp_path / run_governance_c_matrix.WORKFLOW_REL
-    wf_text = wf_dst.read_text(encoding="utf-8").replace('      - "arpa_randcast.c"\n', "")
-    wf_dst.write_text(wf_text, encoding="utf-8")
-    assert run_governance_c_matrix.main(["--check-coverage", "--root", str(tmp_path)]) == 1

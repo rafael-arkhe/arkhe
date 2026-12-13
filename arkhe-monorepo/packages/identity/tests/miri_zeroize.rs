@@ -6,7 +6,7 @@
 //! This validates that ZeroizeOnDrop correctly zeroes memory on ALL drop paths,
 //! including panic unwinding and early returns.
 
-use arkhe_identity::*;
+use arkhe_pqc_identity::*;
 
 /// Verifies that MasterIdentity zeroes its seed on drop.
 #[test]

@@ -1,8 +1,8 @@
-use arkhe_identity::*;
+use arkhe_pqc_identity::*;
 use bip39::Mnemonic;
 
 fn test_seed() -> [u8; 64] {
-    let m = arkhe_identity::mnemonic::ArkheMnemonic::from_phrase(
+    let m = arkhe_pqc_identity::mnemonic::ArkheMnemonic::from_phrase(
         "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
     ).unwrap();
     *m.to_seed("test").as_bytes()
@@ -10,7 +10,7 @@ fn test_seed() -> [u8; 64] {
 
 #[test]
 fn kat_seed_length() {
-    let m = arkhe_identity::mnemonic::ArkheMnemonic::generate().unwrap();
+    let m = arkhe_pqc_identity::mnemonic::ArkheMnemonic::generate().unwrap();
     let seed = m.to_seed("");
     assert_eq!(seed.as_bytes().len(), 64);
 }
@@ -64,8 +64,8 @@ fn kat_fingerprint_determinism() {
     let entropy = [0u8; 32];
     let m1 = Mnemonic::from_entropy(&entropy).unwrap();
     let m2 = Mnemonic::from_entropy(&entropy).unwrap();
-    let seed1 = arkhe_identity::mnemonic::ArkheMnemonic::from_phrase(&m1.to_string()).unwrap();
-    let seed2 = arkhe_identity::mnemonic::ArkheMnemonic::from_phrase(&m2.to_string()).unwrap();
+    let seed1 = arkhe_pqc_identity::mnemonic::ArkheMnemonic::from_phrase(&m1.to_string()).unwrap();
+    let seed2 = arkhe_pqc_identity::mnemonic::ArkheMnemonic::from_phrase(&m2.to_string()).unwrap();
     let id1 = derive_master_identity(seed1.to_seed("").as_bytes(), "test").unwrap();
     let id2 = derive_master_identity(seed2.to_seed("").as_bytes(), "test").unwrap();
     assert_eq!(id1.fingerprint, id2.fingerprint);
@@ -73,7 +73,7 @@ fn kat_fingerprint_determinism() {
 
 #[test]
 fn kat_zeroize_on_drop() {
-    let seed = arkhe_identity::mnemonic::ArkheMnemonic::from_phrase(
+    let seed = arkhe_pqc_identity::mnemonic::ArkheMnemonic::from_phrase(
         "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
     ).unwrap().to_seed("test");
     let _ptr = seed.as_bytes().as_ptr();
@@ -98,4 +98,32 @@ fn kat_flock_sign_verify() {
     flock_bridge::sign_firmware_bundle(&mut bundle, &sk, "did:arkhe:test").unwrap();
     assert!(bundle.signature.is_some());
     assert!(flock_bridge::verify_firmware_bundle(&bundle, &pk).unwrap());
+}
+
+#[test]
+fn kat_verify_error_semantics() {
+    let seed = [0xABu8; 32];
+    let (pk, sk) = pqc::ml_dsa_65_keypair_from_seed(&seed).unwrap();
+    let msg = b"ARKHE-KAT-VECTOR-2026";
+    let sig = pqc::ml_dsa_65_sign(&sk, msg).unwrap();
+
+    // Wrong key / signature lengths return Err(IdentityError::Pqc(_))
+    assert!(matches!(
+        pqc::ml_dsa_65_verify(&pk[..10], msg, &sig),
+        Err(error::IdentityError::Pqc(_))
+    ));
+    assert!(matches!(
+        pqc::ml_dsa_65_verify(&pk, msg, &sig[..10]),
+        Err(error::IdentityError::Pqc(_))
+    ));
+    assert!(matches!(
+        pqc::ml_dsa_65_sign(&sk[..10], msg),
+        Err(error::IdentityError::Pqc(_))
+    ));
+
+    // Valid signature returns Ok(true); tampered signature returns Ok(false)
+    assert!(pqc::ml_dsa_65_verify(&pk, msg, &sig).unwrap());
+    let mut bad_sig = sig.clone();
+    bad_sig[0] ^= 0x01;
+    assert!(!pqc::ml_dsa_65_verify(&pk, msg, &bad_sig).unwrap());
 }

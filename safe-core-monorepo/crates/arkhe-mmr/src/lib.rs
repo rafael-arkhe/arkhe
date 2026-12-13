@@ -465,6 +465,13 @@ impl PersistentHashVec {
         self.len += 1;
     }
 
+    /// Appends all hashes from `hashes` in order using copy-on-write path copying.
+    pub fn extend_from_slice(&mut self, hashes: &[[u8; 32]]) {
+        for &hash in hashes {
+            self.push(hash);
+        }
+    }
+
     fn new_path(level: u32, hash: [u8; 32]) -> Arc<HashNode> {
         let mut node = Arc::new(HashNode::Leaf(LeafChunk::single(hash)));
         let mut cur_level = 0;
@@ -505,10 +512,90 @@ impl PersistentHashVec {
         }
     }
 
-    /// Appends all hashes from `slice` in order.
-    pub fn extend_from_slice(&mut self, slice: &[[u8; 32]]) {
-        for &hash in slice {
-            self.push(hash);
+    /// Truncates the vector to `new_len` elements in `O(log_32 N)` time without mutating
+    /// chunks shared with other `Arc` snapshots.
+    ///
+    /// If `new_len >= self.len()`, this is a no-op. Collapses top-level single-child branches
+    /// so `shift` matches a freshly built `PersistentHashVec` of length `new_len`.
+    pub fn truncate(&mut self, new_len: usize) {
+        if new_len >= self.len {
+            return;
+        }
+        if new_len == 0 {
+            self.root = None;
+            self.len = 0;
+            self.shift = 0;
+            return;
+        }
+
+        let last_index = new_len - 1;
+        while self.shift > 0 && ((last_index >> self.shift) & RADIX_MASK) == 0 {
+            let next_root = match self.root.as_deref() {
+                Some(HashNode::Branch(branch)) => branch.children[0].clone(),
+                _ => unreachable!("branch chunk expected when shift > 0"),
+            };
+            self.root = next_root;
+            self.shift -= RADIX_BITS;
+        }
+
+        let root = self
+            .root
+            .as_mut()
+            .expect("non-empty PersistentHashVec must have a root");
+        Self::truncate_node(root, self.shift, last_index);
+        self.len = new_len;
+    }
+
+    fn truncate_node(node: &mut Arc<HashNode>, level: u32, last_index: usize) {
+        if level == 0 {
+            let keep = (last_index & RADIX_MASK) + 1;
+            if let HashNode::Leaf(leaf) = node.as_ref() {
+                if (leaf.len as usize) <= keep {
+                    return;
+                }
+            }
+            match Arc::make_mut(node) {
+                HashNode::Leaf(leaf) => {
+                    let old_len = leaf.len as usize;
+                    for item in &mut leaf.items[keep..old_len] {
+                        *item = [0u8; 32];
+                    }
+                    leaf.len = keep as u8;
+                }
+                HashNode::Branch(_) => unreachable!("leaf chunk expected at level 0"),
+            }
+            return;
+        }
+
+        let slot = (last_index >> level) & RADIX_MASK;
+        let keep = slot + 1;
+        let subtree_mask = (1usize << level) - 1;
+        let child_needs_truncate = (last_index & subtree_mask) != subtree_mask;
+        let branch_needs_prune = match node.as_ref() {
+            HashNode::Branch(branch) => (branch.len as usize) > keep,
+            HashNode::Leaf(_) => unreachable!("branch chunk expected at level > 0"),
+        };
+        if !branch_needs_prune && !child_needs_truncate {
+            return;
+        }
+
+        match Arc::make_mut(node) {
+            HashNode::Branch(branch) => {
+                let old_len = branch.len as usize;
+                if old_len > keep {
+                    for child in &mut branch.children[keep..old_len] {
+                        *child = None;
+                    }
+                    branch.len = keep as u8;
+                }
+                if child_needs_truncate {
+                    let child = branch.children[slot]
+                        .as_mut()
+                        .expect("kept child must exist during truncate");
+                    Self::truncate_node(child, level - RADIX_BITS, last_index);
+                }
+            }
+            HashNode::Leaf(_) => unreachable!("branch chunk expected at level > 0"),
         }
     }
 
@@ -545,12 +632,13 @@ impl Index<usize> for PersistentHashVec {
 
 /// Lightweight O(1) rollback checkpoint for [`Mmr`].
 ///
-/// Captures a structurally shared persistent snapshot of `nodes`, active mountain
-/// descriptors, and `leaf_count` via `Arc` reference count increments without copying
-/// the underlying post-order node tree.
+/// Captures the persistent radix-tree snapshot (`nodes`), active mountain
+/// descriptors (at most 64 entries for `u64` leaf counts), and leaf count
+/// without copying the underlying post-order hash chunks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MmrCheckpoint {
     nodes: PersistentHashVec,
+    nodes_len: usize,
     mountains: Arc<Vec<(usize, u32)>>,
     leaf_count: u64,
 }
@@ -655,10 +743,11 @@ impl Mmr {
     }
 
     /// Captures a lightweight O(1) checkpoint of the current MMR state without
-    /// copying the underlying post-order `nodes` tree.
+    /// copying the underlying post-order hash chunks.
     pub fn checkpoint(&self) -> MmrCheckpoint {
         MmrCheckpoint {
             nodes: self.nodes.clone(),
+            nodes_len: self.nodes.len(),
             mountains: self.mountains.clone(),
             leaf_count: self.leaf_count,
         }
@@ -667,10 +756,10 @@ impl Mmr {
     /// Rolls back the MMR to a previously captured [`MmrCheckpoint`] in O(1) time.
     ///
     /// Restores `self.nodes`, `self.mountains`, and `self.leaf_count` from the
-    /// structurally shared persistent snapshot.
+    /// persistent snapshot captured in `checkpoint`.
     pub fn rollback(&mut self, checkpoint: MmrCheckpoint) {
         debug_assert!(
-            checkpoint.nodes.len() <= self.nodes.len(),
+            checkpoint.nodes_len <= self.nodes.len(),
             "cannot rollback MMR to a checkpoint ahead of current nodes_len"
         );
         debug_assert!(
@@ -1101,7 +1190,7 @@ impl<'a> MmrBatchOverlay<'a> {
             base,
             base_nodes_len: base.nodes.len(),
             delta_nodes: Vec::new(),
-            mountains: base.mountains.to_vec(),
+            mountains: base.mountains.as_ref().clone(),
             leaf_count: base.leaf_count,
         }
     }
@@ -2470,5 +2559,337 @@ mod tests {
                 "consistency proof failed for ({m}, {k})"
             );
         }
+    }
+
+    #[test]
+    fn persistent_hash_vec_truncate_across_boundaries_shift_collapse_and_isolation() {
+        let mut rng = Rng(0x1357_9BDF_2468_ACE0u64);
+        let total = 32_800usize;
+        let expected: Vec<[u8; 32]> = (0..total).map(|_| rng.next_hash()).collect();
+
+        let mut vec = PersistentHashVec::new();
+        vec.extend_from_slice(&expected);
+        assert_eq!(vec.len(), total);
+        assert_eq!(vec.shift, 15);
+
+        // No-op truncation when new_len >= len.
+        let full_snapshot = vec.clone();
+        vec.truncate(total);
+        vec.truncate(total + 100);
+        assert_eq!(vec, full_snapshot);
+
+        // Truncate progressively across multi-level shift collapse and 32-way chunk boundaries.
+        let targets = [
+            32_769usize,
+            32_768,
+            32_767,
+            1_025,
+            1_024,
+            1_023,
+            64,
+            33,
+            32,
+            31,
+            1,
+            0,
+        ];
+        for &target in &targets {
+            let mut candidate = full_snapshot.clone();
+            candidate.truncate(target);
+
+            let mut fresh = PersistentHashVec::new();
+            fresh.extend_from_slice(&expected[..target]);
+
+            assert_eq!(candidate.len(), target, "len mismatch for target={target}");
+            assert_eq!(
+                candidate.shift, fresh.shift,
+                "shift mismatch for target={target}"
+            );
+            assert_eq!(
+                candidate, fresh,
+                "PartialEq mismatch against fresh tree for target={target}"
+            );
+            assert_eq!(candidate.get(target), None);
+            if target > 0 {
+                assert_eq!(candidate.get(0), Some(&expected[0]));
+                assert_eq!(candidate.get(target - 1), Some(&expected[target - 1]));
+            }
+
+            // Re-extending after truncate must still match a freshly built vector.
+            let suffix_end = (target + 40).min(total);
+            candidate.extend_from_slice(&expected[target..suffix_end]);
+            fresh.extend_from_slice(&expected[target..suffix_end]);
+            assert_eq!(
+                candidate, fresh,
+                "post-truncate extend mismatch for target={target}"
+            );
+        }
+
+        // Verify the pre-truncate snapshot was never mutated by any truncation or re-extension.
+        assert_eq!(full_snapshot.len(), total);
+        assert_eq!(full_snapshot.shift, 15);
+        for &idx in &[
+            0usize,
+            31,
+            32,
+            33,
+            1_023,
+            1_024,
+            1_025,
+            32_767,
+            32_768,
+            total - 1,
+        ] {
+            assert_eq!(full_snapshot.get(idx), Some(&expected[idx]));
+        }
+
+        // Progressive in-place truncation on a single vector across all shift levels.
+        let mut progressive = full_snapshot.clone();
+        for &target in &targets {
+            progressive.truncate(target);
+            let mut fresh = PersistentHashVec::new();
+            fresh.extend_from_slice(&expected[..target]);
+            assert_eq!(progressive.shift, fresh.shift);
+            assert_eq!(progressive, fresh);
+        }
+        assert!(progressive.is_empty());
+        assert_eq!(progressive.root, None);
+        assert_eq!(progressive.shift, 0);
+    }
+
+    #[test]
+    fn checkpoint_and_rollback_restore_exact_state_across_boundaries() {
+        let all_leaves = make_seq_leaves(80);
+
+        // Test power-of-two and non-power-of-two checkpoint sizes, including empty (0).
+        let checkpoint_sizes = [0usize, 1, 2, 3, 4, 5, 7, 8, 15, 16, 17, 31, 32, 33, 63, 64];
+        let speculative_deltas = [0usize, 1, 2, 3, 4, 7, 8, 15, 16];
+
+        for &base_len in &checkpoint_sizes {
+            for &delta in &speculative_deltas {
+                let mut mmr = Mmr::from_leaves(&all_leaves[..base_len]);
+                let expected = mmr.clone();
+                let cp = mmr.checkpoint();
+                assert_eq!(cp.leaf_count(), base_len as u64);
+                assert!(cp.mountains.len() <= 64);
+
+                // Append speculative leaves that cross mountain merge boundaries.
+                for leaf in &all_leaves[base_len..base_len + delta] {
+                    mmr.append(*leaf);
+                }
+                assert_eq!(mmr.len(), base_len + delta);
+
+                // Roll back and assert bit-for-bit internal and external equality.
+                mmr.rollback(cp);
+                assert_eq!(mmr, expected);
+                assert_eq!(mmr.nodes, expected.nodes);
+                assert_eq!(mmr.mountains, expected.mountains);
+                assert_eq!(mmr.leaf_count(), expected.leaf_count());
+                assert_eq!(mmr.node_count(), expected.node_count());
+                assert_eq!(mmr.peaks(), expected.peaks());
+                assert_eq!(mmr.root(), expected.root());
+
+                for (idx, leaf) in all_leaves.iter().enumerate().take(base_len) {
+                    let proof = mmr.generate_proof(idx).unwrap();
+                    let expected_proof = expected.generate_proof(idx).unwrap();
+                    assert_eq!(proof, expected_proof);
+                    assert!(verify_inclusion_proof(leaf, &proof, &mmr.root()));
+                }
+
+                // Subsequent appends after rollback must match a fresh MMR.
+                let mut fresh = Mmr::from_leaves(&all_leaves[..base_len]);
+                for leaf in &all_leaves[base_len..base_len + 9] {
+                    mmr.append(*leaf);
+                    fresh.append(*leaf);
+                }
+                assert_eq!(mmr, fresh);
+                assert_eq!(mmr.root(), fresh.root());
+                for idx in [0usize, base_len, base_len + 8] {
+                    let p1 = mmr.generate_proof(idx).unwrap();
+                    let p2 = fresh.generate_proof(idx).unwrap();
+                    assert_eq!(p1, p2);
+                    assert!(verify_inclusion_proof(&all_leaves[idx], &p1, &mmr.root()));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn batch_overlay_matches_cloned_mmr_across_base_and_batch_sizes() {
+        let base_sizes = [
+            0usize, 1, 2, 3, 4, 7, 8, 15, 16, 31, 32, 63, 64, 127, 128, 255,
+        ];
+        let batch_sizes = [1usize, 2, 3, 4, 7, 8, 15, 16, 31, 32, 63, 64];
+
+        for &base_size in &base_sizes {
+            let base_leaves = make_seq_leaves(base_size);
+            let base = Mmr::from_leaves(&base_leaves);
+
+            for &batch_size in &batch_sizes {
+                let batch_leaves: Vec<[u8; 32]> = (0..batch_size)
+                    .map(|j| {
+                        let tag = ((base_size + j) as u64).to_le_bytes();
+                        *blake3::hash(&tag).as_bytes()
+                    })
+                    .collect();
+
+                let mut cloned = base.clone();
+                let mut overlay = base.batch_overlay();
+
+                for &leaf in &batch_leaves {
+                    let cloned_idx = cloned.append(leaf);
+                    let overlay_idx = overlay.append(leaf);
+                    assert_eq!(overlay_idx, cloned_idx);
+                }
+
+                assert_eq!(overlay.len(), cloned.len());
+                assert_eq!(overlay.leaf_count(), cloned.leaf_count());
+                assert_eq!(overlay.node_count(), cloned.node_count());
+                assert_eq!(overlay.peaks(), cloned.peaks());
+                assert_eq!(overlay.root(), cloned.root());
+
+                let total = cloned.len();
+                let mut check_indices = Vec::new();
+                if base_size > 0 {
+                    check_indices.push(0);
+                    check_indices.push(base_size - 1);
+                    if base_size > 2 {
+                        check_indices.push(base_size / 2);
+                    }
+                }
+                for idx in base_size..total {
+                    check_indices.push(idx);
+                }
+
+                for idx in check_indices {
+                    let expected_proof = cloned.generate_proof(idx).unwrap();
+                    let actual_proof = overlay.generate_proof(idx).unwrap();
+                    assert_eq!(
+                        actual_proof, expected_proof,
+                        "proof mismatch for base_size={base_size}, batch_size={batch_size}, idx={idx}"
+                    );
+                    let (root_rp, proof_rp) = overlay.root_and_proof(idx).unwrap();
+                    assert_eq!(root_rp, cloned.root());
+                    assert_eq!(proof_rp, expected_proof);
+
+                    let leaf = if idx < base_size {
+                        base_leaves[idx]
+                    } else {
+                        batch_leaves[idx - base_size]
+                    };
+                    assert!(verify_inclusion_proof(&leaf, &actual_proof, &cloned.root()));
+                }
+
+                assert_eq!(
+                    overlay.generate_proof(total),
+                    Err(MmrError::IndexOutOfBounds {
+                        index: total as u64,
+                        len: total as u64
+                    })
+                );
+
+                // Applying delta produces an MMR identical to direct append calls.
+                let delta = overlay.into_delta();
+                assert_eq!(delta.base_nodes_len(), base.node_count());
+                assert_eq!(delta.leaf_count(), cloned.leaf_count());
+                assert_eq!(
+                    delta.delta_nodes_len(),
+                    cloned.node_count() - base.node_count()
+                );
+
+                let mut applied = base.clone();
+                applied.apply_delta(delta).unwrap();
+                assert_eq!(applied, cloned);
+            }
+        }
+    }
+
+    #[test]
+    fn batch_overlay_all_batch_sizes_1_to_64_on_arbitrary_base() {
+        let base_leaves = make_seq_leaves(73);
+        let base = Mmr::from_leaves(&base_leaves);
+
+        for batch_size in 1usize..=64 {
+            let mut cloned = base.clone();
+            let mut overlay = base.batch_overlay();
+
+            for j in 0..batch_size {
+                let leaf = *blake3::hash(format!("arb-{batch_size}-{j}").as_bytes()).as_bytes();
+                assert_eq!(overlay.append(leaf), cloned.append(leaf));
+            }
+
+            assert_eq!(overlay.root(), cloned.root());
+            for idx in [0, 36, 72, 73, 73 + batch_size - 1] {
+                assert_eq!(
+                    overlay.generate_proof(idx).unwrap(),
+                    cloned.generate_proof(idx).unwrap()
+                );
+            }
+
+            let delta = overlay.into_delta();
+            let mut applied = base.clone();
+            applied.apply_delta(delta).unwrap();
+            assert_eq!(applied, cloned);
+        }
+    }
+
+    #[test]
+    fn apply_delta_rejects_stale_base_nodes_len_without_mutating() {
+        let mut mmr = Mmr::from_leaves(&make_seq_leaves(10));
+        let mut overlay = mmr.batch_overlay();
+        overlay.append(*blake3::hash(b"speculative-1").as_bytes());
+        overlay.append(*blake3::hash(b"speculative-2").as_bytes());
+        let delta = overlay.into_delta();
+
+        // Advance the base MMR before applying the delta.
+        let expected_base = mmr.node_count();
+        mmr.append(*blake3::hash(b"concurrent-write").as_bytes());
+        let actual_base = mmr.node_count();
+        let snapshot = mmr.clone();
+
+        let err = mmr.apply_delta(delta.clone()).unwrap_err();
+        assert_eq!(
+            err,
+            MmrError::StaleDelta {
+                expected_base_nodes: expected_base,
+                actual_base_nodes: actual_base,
+            }
+        );
+        // Base MMR must remain untouched.
+        assert_eq!(mmr, snapshot);
+
+        // Also reject applying a delta from a larger base onto a smaller MMR.
+        let mut smaller = Mmr::from_leaves(&make_seq_leaves(3));
+        let smaller_snapshot = smaller.clone();
+        let err_smaller = smaller.apply_delta(delta).unwrap_err();
+        assert_eq!(
+            err_smaller,
+            MmrError::StaleDelta {
+                expected_base_nodes: expected_base,
+                actual_base_nodes: smaller.node_count(),
+            }
+        );
+        assert_eq!(smaller, smaller_snapshot);
+    }
+
+    #[test]
+    fn batch_overlay_empty_delta_on_empty_and_nonempty_base() {
+        let mut empty = Mmr::new();
+        let empty_overlay = empty.batch_overlay();
+        assert!(empty_overlay.is_empty());
+        assert_eq!(empty_overlay.root(), empty_root());
+        assert!(empty_overlay.generate_proof(0).is_err());
+        let empty_delta = empty_overlay.into_delta();
+        empty.apply_delta(empty_delta).unwrap();
+        assert!(empty.is_empty());
+
+        let mut base = Mmr::from_leaves(&make_seq_leaves(5));
+        let snapshot = base.clone();
+        let noop_overlay = base.batch_overlay();
+        assert_eq!(noop_overlay.root(), base.root());
+        let noop_delta = noop_overlay.into_delta();
+        assert_eq!(noop_delta.delta_nodes_len(), 0);
+        base.apply_delta(noop_delta).unwrap();
+        assert_eq!(base, snapshot);
     }
 }
