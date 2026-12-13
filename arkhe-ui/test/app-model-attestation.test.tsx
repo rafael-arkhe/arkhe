@@ -81,9 +81,9 @@ describe('App — fluxo unificado Modelo GGUF + Atestação e cópia de digest',
 
     mocks.loadVerify.mockResolvedValue({
       verifyAttestation: async (a, t) => mocks.verifyAttestation(a, t),
+      validateTrustRoot: vi.fn(),
       verifyOvbBundle: vi.fn(),
       tamperOvbReceiptByte: vi.fn(),
-      validateTrustRoot: vi.fn(),
       dispose: vi.fn(),
     });
 

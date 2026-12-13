@@ -22,7 +22,7 @@ export const DEFAULT_WORKER_MAX_CRASHES = 3;
 /** Janela deslizante (em ms) para contagem de falhas consecutivas do worker (60s). */
 export const DEFAULT_WORKER_CRASH_WINDOW_MS = 60_000;
 
-/** Opções opcionais por pedido para `VerifyApi` (tempo limite, cancelamento e transferência). */
+/** Opções opcionais por pedido para `VerifyApi` (tempo limite, cancelamento, idioma e transferência). */
 export interface VerifyRequestOptions {
   /** Tempo máximo em milissegundos antes de cancelar o pedido e reiniciar o worker. */
   timeoutMs?: number;
@@ -33,7 +33,7 @@ export interface VerifyRequestOptions {
    * sem cópia estruturada (destacando o buffer no chamador). Padrão: `false`.
    */
   transfer?: boolean;
-  /** Optional BCP-47 locale forwarded to WASM for localized check diagnostics. */
+  /** Etiqueta BCP-47 opcional (ex.: `'en-US'`, `'pt-BR'`, `'pt-PT'`) para localizar o relatório WASM. */
   locale?: string;
 }
 
@@ -336,9 +336,10 @@ export function createWorkerVerifyApi(
           (id) => ({ type: 'verify', id, attestationJson, trustRootJson }),
           options,
         ),
-      verifyOvbBundle: (bundleBytes, trustRootJson, options) => {
-        const locale = typeof options === 'string' ? options : options?.locale;
-        const requestOptions = typeof options === 'string' ? undefined : options;
+      verifyOvbBundle: (bundleBytes, trustRootJson, optionsOrLocale) => {
+        const normalizedOptions: VerifyRequestOptions | undefined =
+          typeof optionsOrLocale === 'string' ? { locale: optionsOrLocale } : optionsOrLocale;
+        const locale = normalizedOptions?.locale?.trim();
         return sendRequest<OvbVerificationReport>(
           (resolve, reject, cleanup) => ({ kind: 'ovb', resolve, reject, cleanup }),
           (id) => ({
@@ -346,9 +347,9 @@ export function createWorkerVerifyApi(
             id,
             bundleBytes,
             ...(trustRootJson !== undefined ? { trustRootJson } : {}),
-            ...(locale !== undefined ? { locale } : {}),
+            ...(locale ? { locale } : {}),
           }),
-          requestOptions,
+          normalizedOptions,
         );
       },
       tamperOvbReceiptByte: (bundleBytes, receiptIndex, options) =>

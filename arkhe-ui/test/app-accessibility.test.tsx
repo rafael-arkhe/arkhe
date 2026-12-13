@@ -11,15 +11,26 @@ import type {
 } from '../src/app/gguf-adapter';
 import type {
   CheckForUpdateOptions,
+  UpdateInstallResult,
   UpdateCheck,
   UpdateDownloadProgress,
   UpdateInfo,
-  UpdateInstallResult,
 } from '../src/app/updater-adapter';
 import type { AttestationReport, VerifyApi } from '../src/app/verify-adapter';
 import { cleanupAll, click, render } from './render';
 
 const loadVerifyMock = vi.fn<() => Promise<VerifyApi>>();
+
+function makeVerifyApi(
+  overrides: Partial<VerifyApi> & Pick<VerifyApi, 'verifyAttestation' | 'dispose'>,
+): VerifyApi {
+  return {
+    validateTrustRoot: vi.fn(),
+    verifyOvbBundle: vi.fn(),
+    tamperOvbReceiptByte: vi.fn(),
+    ...overrides,
+  };
+}
 const nativeInspectionAvailableMock = vi.fn<() => boolean>();
 const inspectGgufModelMock =
   vi.fn<(path: string, options?: InspectGgufOptions) => Promise<InspectionResult>>();
@@ -65,15 +76,11 @@ import {
 } from '../src/app/DesktopApp';
 import { ErrorBoundary } from '../src/app/ErrorBoundary';
 
-function makeVerifyApi(overrides: Partial<VerifyApi> = {}): VerifyApi {
-  return {
-    verifyAttestation: vi.fn(),
-    verifyOvbBundle: vi.fn(),
-    tamperOvbReceiptByte: vi.fn(),
-    validateTrustRoot: vi.fn(),
-    dispose: vi.fn(),
-    ...overrides,
-  };
+function must<T>(value: T | null | undefined): T {
+  if (value == null) {
+    throw new Error('Expected non-null value in test');
+  }
+  return value;
 }
 
 function createDeferred<T>() {
@@ -111,13 +118,6 @@ async function flushMicrotasks(): Promise<void> {
     await Promise.resolve();
     await Promise.resolve();
   });
-}
-
-function must<T>(value: T | null | undefined): T {
-  if (value == null) {
-    throw new Error('Expected non-null value in test');
-  }
-  return value;
 }
 
 describe('App accessibility — live regions, aria-busy, capability gating, and focusable failure details', () => {
@@ -1652,7 +1652,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     const updateInfo: UpdateInfo = {
       version: '2.0.0',
       currentVersion: '1.0.0',
-      assetName: 'arkhe-ui.AppImage',
+      assetName: 'arkhe-ui-2.0.0.AppImage',
       assetKind: 'appimage',
       notes: 'Notas de lançamento',
       publishedAt: '2026-12-12T00:00:00Z',

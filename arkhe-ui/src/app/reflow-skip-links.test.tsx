@@ -16,7 +16,12 @@ const mockVerifyApi: VerifyApi = {
     quorum: true,
     error: null,
   })),
-  validateTrustRoot: vi.fn(async () => ({ ok: true, keyCount: 1, fingerprints: [], error: null })),
+  validateTrustRoot: vi.fn(async () => ({
+    ok: true,
+    keyCount: 1,
+    fingerprints: [],
+    error: null,
+  })),
   verifyOvbBundle: vi.fn(async () => ({
     ok: true,
     verdictKind: 'verified' as const,
@@ -28,10 +33,10 @@ const mockVerifyApi: VerifyApi = {
     receipts: [],
     metadata: {
       formatVersion: 2,
-      bundleId: '0000000000000000',
-      algorithm: 'ML-DSA-65 / BLAKE3',
-      mmrRoot: '0000000000000000',
-      computedMmrRoot: '0000000000000000',
+      bundleId: null,
+      algorithm: null,
+      mmrRoot: null,
+      computedMmrRoot: null,
       wasmDigest: null,
       policyDigest: null,
       receiptCount: 0,

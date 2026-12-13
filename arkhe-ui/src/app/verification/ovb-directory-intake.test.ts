@@ -11,7 +11,7 @@ import {
 
 function makeFileEntry(
   name: string,
-  bytes: Uint8Array = new Uint8Array([1, 2, 3]),
+  bytes: Uint8Array<ArrayBuffer> = new Uint8Array([1, 2, 3]),
 ): FileSystemFileEntryLike {
   const file = new File([Uint8Array.from(bytes)], name, { type: 'application/octet-stream' });
   return {

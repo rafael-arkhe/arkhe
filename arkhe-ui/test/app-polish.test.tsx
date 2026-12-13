@@ -70,9 +70,9 @@ describe('App polish — transições de estado, progresso, formatação pt-BR e
     verifyState.loadVerify.mockReset();
     verifyState.loadVerify.mockResolvedValue({
       verifyAttestation: (a, t) => verifyState.verifyAttestation(a, t),
+      validateTrustRoot: vi.fn(),
       verifyOvbBundle: vi.fn(),
       tamperOvbReceiptByte: vi.fn(),
-      validateTrustRoot: vi.fn(),
       dispose: vi.fn(),
     });
 
@@ -101,9 +101,9 @@ describe('App polish — transições de estado, progresso, formatação pt-BR e
     await act(async () => {
       resolveWasm({
         verifyAttestation: (a, t) => verifyState.verifyAttestation(a, t),
+        validateTrustRoot: vi.fn(),
         verifyOvbBundle: vi.fn(),
         tamperOvbReceiptByte: vi.fn(),
-        validateTrustRoot: vi.fn(),
         dispose: vi.fn(),
       });
       await Promise.resolve();

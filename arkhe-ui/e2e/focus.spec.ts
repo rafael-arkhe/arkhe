@@ -246,9 +246,7 @@ test.describe('Acessibilidade de foco e scroll-padding', () => {
     const toggleBox = await searchToggle.boundingBox();
     expect(modeBox).not.toBeNull();
     expect(toggleBox).not.toBeNull();
-    if (!modeBox || !toggleBox) {
-      throw new Error('Expected modeBox and toggleBox bounding boxes');
-    }
+    if (!modeBox || !toggleBox) throw new Error('Expected bounding boxes to be present');
     expect(modeBox.y).toBeLessThanOrEqual(toggleBox.y);
 
     await tabUntilFocused(page, modeBasic);
@@ -268,9 +266,7 @@ test.describe('Acessibilidade de foco e scroll-padding', () => {
       return { top: rect.top, bottom: rect.bottom };
     });
     expect(prevFocused).not.toBeNull();
-    if (!prevFocused) {
-      throw new Error('Expected previously focused element bounding rect');
-    }
+    if (!prevFocused) throw new Error('Expected previously focused element rect');
     expect(prevFocused.top).toBeGreaterThanOrEqual(0);
   });
 
