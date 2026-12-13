@@ -870,6 +870,33 @@ export function OvbVerifierPanel({
     () => entries.find((item) => item.id === selectedId) ?? entries[0] ?? null,
     [entries, selectedId],
   );
+  const summary = useMemo(() => {
+    let passed = 0;
+    let failed = 0;
+    let pending = 0;
+    let staleCount = 0;
+    let reverifiableCount = 0;
+    for (const entry of entries) {
+      if (entry.status === 'verified') passed += 1;
+      else if (entry.status === 'failed' || entry.status === 'error') failed += 1;
+      else if (entry.status === 'queued' || entry.status === 'verifying') pending += 1;
+      if (entry.stale) staleCount += 1;
+      if (entry.originalBytes !== null) reverifiableCount += 1;
+    }
+    return {
+      total: entries.length,
+      passed,
+      failed,
+      pending,
+      staleCount,
+      reverifiableCount,
+    };
+  }, [entries]);
+  const passedPct = summary.total > 0 ? Math.round((summary.passed / summary.total) * 100) : 0;
+  const failedPct = summary.total > 0 ? Math.round((summary.failed / summary.total) * 100) : 0;
+  const ovbReport = selectedEntry?.report ?? null;
+  const ovbVerifying =
+    selectedEntry?.status === 'verifying' || selectedEntry?.status === 'queued' || tamperRunning;
 
   const onSimulateTamper = useCallback(
     (receiptIndex: number) => {
