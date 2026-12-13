@@ -224,6 +224,12 @@ const TEXT_PAIRS: Pair[] = [
     bg: '--danger-strong',
     min: TEXT_MIN,
   },
+  {
+    label: 'texto primário / banner de aviso',
+    fg: '--text-primary',
+    bg: '--status-partial-bg',
+    min: TEXT_MIN,
+  },
 ];
 
 // Acentos semânticos usados como TEXTO (navegação, skills, sub-agentes, aviso, erro)
@@ -535,19 +541,37 @@ describe('contornos de controlo em repouso (SC 1.4.11)', () => {
     // Regras CSS de controles interativos em verifier.css e desktop.css
     const verifierCss = readRel('../src/app/verifier.css');
     const desktopCss = readRel('../src/app/desktop.css');
-    const extractRule = (css: string, selector: string) => {
-      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const match = css.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`, 'm'));
-      return match?.[1] ?? '';
+    const extractRule = (cssSource: string, selector: string) => {
+      const ruleBlock = parseBlocks(cssSource).find((block) =>
+        block.selector
+          .split(',')
+          .map((part) => part.trim())
+          .includes(selector),
+      );
+      return ruleBlock?.body ?? '';
     };
 
-    const secondaryBtnRest = extractRule(verifierCss, '.ovb-btn--secondary');
-    expect(secondaryBtnRest).toContain('var(--border-control)');
-    expect(secondaryBtnRest).not.toMatch(decorativeTokenRe);
+    const verifierRestSelectors = ['.ovb-btn--secondary'];
+    for (const selector of verifierRestSelectors) {
+      const ruleBody = extractRule(verifierCss, selector);
+      expect(ruleBody, `verifier.css ${selector} deve usar var(--border-control)`).toContain(
+        'var(--border-control)',
+      );
+      expect(ruleBody, `verifier.css ${selector} não deve usar tokens decorativos`).not.toMatch(
+        decorativeTokenRe,
+      );
+    }
 
-    const secondaryBtnHover = extractRule(verifierCss, '.ovb-btn--secondary:hover:not(:disabled)');
-    expect(secondaryBtnHover).toContain('var(--border-control-strong)');
-    expect(secondaryBtnHover).not.toMatch(decorativeTokenRe);
+    const verifierHoverSelectors = ['.ovb-btn--secondary:hover:not(:disabled)'];
+    for (const selector of verifierHoverSelectors) {
+      const ruleBody = extractRule(verifierCss, selector);
+      expect(ruleBody, `verifier.css ${selector} deve usar var(--border-control-strong)`).toContain(
+        'var(--border-control-strong)',
+      );
+      expect(ruleBody, `verifier.css ${selector} não deve usar tokens decorativos`).not.toMatch(
+        decorativeTokenRe,
+      );
+    }
 
     const ggufDropzone = extractRule(desktopCss, '.app-gguf-dropzone');
     expect(ggufDropzone).toContain('var(--border-control)');
@@ -569,30 +593,30 @@ describe('contornos de controlo em repouso (SC 1.4.11)', () => {
     expect(updateProgress).not.toMatch(/\bborder:\s*0\b/);
   });
 
-  it('garante que todos os tokens var(--*) em src/app/*.css existem em arkhe-tokens.css', () => {
-    const readRel = (relPath: string) =>
-      readFileSync(fileURLToPath(new URL(relPath, import.meta.url)), 'utf8');
-
-    const tokensCss = readRel('../src/tokens/arkhe-tokens.css');
-    const globalsCss = readRel('../src/styles/globals.css');
-    const definedTokens = new Set<string>([
-      ...Array.from(tokensCss.matchAll(/(--[a-z0-9-]+)\s*:/gi), (m) => m[1]),
-      ...Array.from(globalsCss.matchAll(/(--[a-z0-9-]+)\s*:/gi), (m) => m[1]),
-    ]);
-
-    for (const cssFile of ['../src/app/verifier.css', '../src/app/desktop.css']) {
-      const css = readRel(cssFile);
-      const localDefs = new Set(Array.from(css.matchAll(/(--[a-z0-9-]+)\s*:/gi), (m) => m[1]));
-      const undefinedTokens = new Set<string>();
-      for (const match of css.matchAll(/var\(\s*(--[a-z0-9-]+)/gi)) {
-        const token = match[1];
-        if (!definedTokens.has(token) && !localDefs.has(token)) {
-          undefinedTokens.add(token);
-        }
+  it('impede referências a tokens CSS indefinidos em verifier.css e desktop.css (Falha F24)', () => {
+    const definedTokens = new Set<string>();
+    for (const block of blocks) {
+      for (const name of Object.keys(parseDeclarations(block.body))) {
+        definedTokens.add(name);
       }
-      expect(Array.from(undefinedTokens), `${cssFile} referencia tokens CSS não definidos`).toEqual(
-        [],
-      );
+    }
+
+    const stylesheets = ['../src/app/verifier.css', '../src/app/desktop.css'];
+    for (const relPath of stylesheets) {
+      const source = readFileSync(fileURLToPath(new URL(relPath, import.meta.url)), 'utf8');
+      const withoutComments = source.replace(/\/\*[\s\S]*?\*\//g, '');
+      const referenced = new Set<string>();
+      for (const match of withoutComments.matchAll(/var\(\s*(--[\w-]+)/g)) {
+        referenced.add(match[1]);
+      }
+
+      expect(referenced.size, `${relPath} deve referenciar tokens CSS`).toBeGreaterThan(0);
+
+      const undefinedTokens = [...referenced].filter((token) => !definedTokens.has(token));
+      expect(
+        undefinedTokens,
+        `${relPath} referencia tokens CSS indefinidos: ${undefinedTokens.join(', ')}`,
+      ).toEqual([]);
     }
   });
 });
