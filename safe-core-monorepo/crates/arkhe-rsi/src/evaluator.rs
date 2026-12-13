@@ -1,10 +1,9 @@
-//! `Evaluator` — avalia um `Artifact` de código executando o toolchain real.
-//!
-//! Nada de heurística de "qualidade": o `Evaluator` só responde duas
-//! perguntas que dão para checar sem ambiguidade — compila? os testes
-//! passam? — e devolve isso como `EvaluationResult`. Ranquear candidatos por
-//! critérios mais subjetivos é trabalho de um `Selector`, que ainda não existe.
+//! `Evaluator` — avalia um `Artifact` de código executando o toolchain real
+//! exclusivamente dentro de um backend de sandbox (`OsSandboxEvaluator` ou
+//! `WasmSandboxEvaluator`).
 
+use crate::os_sandbox::OsSandboxEvaluator;
+use crate::wasm_sandbox::WasmSandboxEvaluator;
 use arkhe_rsi_core::{Artifact, EvaluationResult, RsiError};
 #[cfg(feature = "unsafe-host-evaluator")]
 use std::path::{Path, PathBuf};
@@ -193,5 +192,19 @@ mod tests {
 
         let untouched = std::fs::read_to_string(dir.path().join("src/lib.rs")).unwrap();
         assert_eq!(untouched, PLACEHOLDER);
+    }
+
+    #[test]
+    fn fails_closed_when_no_sandbox_backend_is_available() {
+        let dir = fixture_dir();
+        let evaluator = CargoTestEvaluator::without_sandbox_backends(dir.path(), "src/lib.rs");
+        let artifact = Artifact::new(
+            ArtifactKind::Code,
+            "pub fn add(a: i32, b: i32) -> i32 { a + b }\n",
+        );
+        let err = evaluator
+            .evaluate(&artifact)
+            .expect_err("CargoTestEvaluator must fail closed without a sandbox backend");
+        assert!(err.to_string().contains("nenhum backend de sandbox"));
     }
 }

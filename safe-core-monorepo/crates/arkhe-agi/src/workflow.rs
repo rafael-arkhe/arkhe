@@ -303,11 +303,7 @@ where
                             )
                             .await;
 
-                        if let ReflectionAction::TriggerReplan {
-                            ref reason,
-                            ref suggestions,
-                        } = report.action
-                        {
+                        if let ReflectionAction::TriggerReplan { ref reason, .. } = report.action {
                             if replans_used < cfg.max_replans {
                                 replans_used += 1;
                                 warn!(
@@ -316,12 +312,8 @@ where
                                     reason = %reason,
                                     "Reflection triggered bounded corrective replan"
                                 );
-                                let feedback = format!(
-                                    "Reflection score {:.2}: {} (suggestions: {})",
-                                    report.evaluation.overall_score,
-                                    reason,
-                                    suggestions.join("; ")
-                                );
+                                let feedback =
+                                    format!("Replan required ({reason}); generate a revised plan.");
                                 let completed_pairs: Vec<(String, String)> = all_outputs
                                     .iter()
                                     .map(|r| (r.node_id.clone(), r.output.clone()))

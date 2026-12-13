@@ -16,7 +16,7 @@ use crate::session::{RecordedToolTurn, RecordedTurn, SessionHistory};
 use crate::trajectory::TrajectoryStore;
 use crate::workflow::{WorkflowConfig, WorkflowOutput, WorkflowRuntime};
 use arkhe_core::{
-    AgentMemory, ArkheError, ArkheResult, MemoryEntry, MemoryLayer, SafetyVerdict, SafetyVerifier,
+    AgentMemory, ArkheError, ArkheResult, MemoryEntry, SafetyVerdict, SafetyVerifier,
 };
 use arkhe_evidence_client::EvidentialClient;
 use arkhe_geometric_verifier::{
@@ -44,8 +44,9 @@ pub struct AgiConfig {
     pub max_memory_chars: usize,
     /// Maximum number of tool-execution rounds permitted per `process()` call.
     pub max_tool_rounds: usize,
-    /// Whether [`AgiCoordinator::evaluate_session`] persists concerns and suggestions
-    /// into [`AgentMemory`] under [`MemoryLayer::Semantic`].
+    /// Legado: mantido desabilitado por padrão (`false`). Justificativas de
+    /// avaliação e sugestões do juiz são registradas apenas no log evidencial
+    /// fora de banda (`EvidentialClient`) e nunca na memória do agente.
     pub store_eval_feedback: bool,
     /// Thresholds and fail-closed settings for [`PromptGuard`].
     pub prompt_guard: PromptGuardConfig,
@@ -862,9 +863,10 @@ where
         }
     }
 
-    /// Avalia a sessão atual usando a trajetória gravada e, quando configurado
-    /// (`store_eval_feedback`), persiste preocupações e sugestões na memória
-    /// semântica ([`MemoryLayer::Semantic`]).
+    /// Avalia a sessão atual usando a trajetória gravada e registra o relatório
+    /// detalhado (incluindo justificativa do juiz e sugestões) exclusivamente no
+    /// log de auditoria fora de banda ([`EvidentialClient`]), nunca em
+    /// [`AgentMemory`] / [`MemoryLayer::Semantic`].
     pub async fn evaluate_session(&self) -> ArkheResult<EvaluationResult> {
         let trajectory = self.trajectory().await;
         let result = self.evaluator.evaluate(&trajectory).await;

@@ -1,4 +1,9 @@
+use arkhe_inference::{
+    FinishReason, InferenceEngine, InferenceError, InferenceRequest, InferenceResponse,
+    InferenceResult, ModelId, TokenUsage,
+};
 use arkhe_session_evaluator::*;
+use async_trait::async_trait;
 use chrono::Utc;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -29,11 +34,61 @@ fn turn(id: &str, role: TurnRole, content: &str) -> Turn {
     }
 }
 
+struct MockSessionJudge {
+    result: Result<JudgeVerdict, JudgeError>,
+}
+
+#[async_trait]
+impl SessionJudge for MockSessionJudge {
+    async fn judge(&self, _trajectory: &SanitizedTrajectory) -> Result<JudgeVerdict, JudgeError> {
+        self.result.clone()
+    }
+}
+
+struct ScriptedJudgeEngine {
+    model_id: ModelId,
+    response: Result<String, String>,
+    delay: Duration,
+}
+
+#[async_trait]
+impl InferenceEngine for ScriptedJudgeEngine {
+    fn model_id(&self) -> &ModelId {
+        &self.model_id
+    }
+
+    async fn complete(&self, request: InferenceRequest) -> InferenceResult<InferenceResponse> {
+        if !self.delay.is_zero() {
+            tokio::time::sleep(self.delay).await;
+        }
+        // Garante que o prompt de sistema do juiz é independente e está presente.
+        assert!(
+            request
+                .messages
+                .iter()
+                .any(|m| m.role == arkhe_inference::ChatRole::System),
+            "judge request must carry its own hidden system prompt"
+        );
+        match &self.response {
+            Ok(content) => Ok(InferenceResponse {
+                content: content.clone(),
+                tool_calls: Vec::new(),
+                usage: TokenUsage::new(20, 15),
+                finish_reason: FinishReason::Stop,
+                timestamp: Utc::now(),
+                metadata: HashMap::new(),
+            }),
+            Err(msg) => Err(InferenceError::InferenceFailed(msg.clone())),
+        }
+    }
+}
+
 #[tokio::test]
 async fn empty_session_baseline() {
     let r = SessionEvaluator::new().evaluate(&trajectory(vec![])).await;
     assert!((0.0..=1.0).contains(&r.overall_score));
     assert_eq!(r.dimensions.len(), 4);
+    assert!(r.judge_failed_closed);
 }
 
 #[tokio::test]
@@ -134,7 +189,7 @@ async fn artifact_quality_requires_verified_telemetry() {
     traj.artifacts.push(Artifact {
         id: "a1".into(),
         artifact_type: ArtifactType::Code,
-        content: "use std::io;\npub fn main() {}\n#[test]\nfn t() { assert!(true); }".into(),
+        content: "minimal".into(),
         metadata: HashMap::new(),
         compilable: Some(true),
         tests_passed: Some(true),

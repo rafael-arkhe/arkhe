@@ -6,6 +6,7 @@ pub mod agi_params;
 pub mod approval;
 pub mod checkpoint_store;
 pub mod evaluator;
+pub mod os_sandbox;
 mod process_timeout;
 pub mod registry;
 pub mod rollback;

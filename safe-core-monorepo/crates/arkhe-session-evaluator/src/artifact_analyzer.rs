@@ -1,7 +1,12 @@
 use crate::types::*;
 
-/// Struct `ArtifactAnalyzer`.
+/// Avaliador determinístico (Estágio 1) da telemetria de compilação e testes dos
+/// artefatos (`Artifact.compilable` e `Artifact.tests_passed`).
+///
+/// Não inspeciona substrings em `Artifact.content`, impedindo pontuação sem
+/// compilação ou execução real de testes.
 pub struct ArtifactAnalyzer;
+
 impl Default for ArtifactAnalyzer {
     fn default() -> Self {
         Self
@@ -9,7 +14,8 @@ impl Default for ArtifactAnalyzer {
 }
 
 impl ArtifactAnalyzer {
-    /// Method `score`.
+    /// Pontua artefatos de código exclusivamente a partir de `compilable == Some(true)`,
+    /// `tests_passed == Some(true)` e ausência de `errors`.
     pub async fn score(&self, trajectory: &SessionTrajectory) -> DimensionScore {
         let code: Vec<&Artifact> = trajectory
             .artifacts

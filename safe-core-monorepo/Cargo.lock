@@ -710,6 +710,8 @@ dependencies = [
 name = "arkhe-session-evaluator"
 version = "0.1.0"
 dependencies = [
+ "arkhe-inference",
+ "async-trait",
  "chrono",
  "serde",
  "serde_json",

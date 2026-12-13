@@ -2,7 +2,10 @@ use crate::types::*;
 use std::collections::HashSet;
 use tracing::debug;
 
-/// Struct `CausalConsistencyScorer`.
+/// Avaliador determinístico (Estágio 1) de elos causais estruturados (`Turn.causal_links`).
+///
+/// Não utiliza correspondência de substrings sobre `Turn.content` e retorna `0.0`
+/// quando não existem elos causais válidos registrados na trajetória.
 pub struct CausalConsistencyScorer;
 
 impl Default for CausalConsistencyScorer {
@@ -12,7 +15,8 @@ impl Default for CausalConsistencyScorer {
 }
 
 impl CausalConsistencyScorer {
-    /// Method `score`.
+    /// Calcula a cobertura causal determinística a partir dos `Turn.causal_links`
+    /// válidos registrados na trajetória.
     pub async fn score(&self, trajectory: &SessionTrajectory) -> DimensionScore {
         let turn_ids: HashSet<&str> = trajectory.turns.iter().map(|t| t.id.as_str()).collect();
 

@@ -53,12 +53,13 @@ pub(crate) fn tool_turn_outcome(turn: &Turn) -> Option<bool> {
 }
 
 impl ValidationDetector {
-    /// Associated function `new`.
+    /// Cria um novo [`ValidationDetector`].
     pub fn new() -> Self {
         Self
     }
 
-    /// Method `score`.
+    /// Calcula a fração de turnos do assistente que possuem telemetria
+    /// determinística em `Turn.validation`.
     pub async fn score(&self, trajectory: &SessionTrajectory) -> DimensionScore {
         let mut assistant_count = 0usize;
         let mut validated_count = 0usize;
