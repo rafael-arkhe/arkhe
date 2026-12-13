@@ -177,7 +177,6 @@ struct PersistenceWorker {
     signer: Arc<dyn EnclaveSigner>,
     clock: MonotonicEnclaveClock,
     records: Vec<EvidenceRecord>,
-    mmr: Blake3Mmr,
     latest_checkpoint: Option<SignedCheckpoint>,
     read_state: Arc<RwLock<ReadState>>,
     cmd_rx: mpsc::Receiver<PersistCommand>,
@@ -216,7 +215,6 @@ impl PersistenceWorker {
 
         // 1. Constrói todos os registros do lote em ordem estrita de cadeia de hashes
         //    e carimbos monotônicos internos do enclave.
-        let mut speculative_mmr = self.mmr.clone();
         let mut prev_hash = self.records.last().map(|r| r.hash).unwrap_or(GENESIS_HASH);
         let base_index = self.records.len() as u64;
 
@@ -231,28 +229,42 @@ impl PersistenceWorker {
             prev_hash = record.hash;
 
             let leaf_digest = record_leaf_digest(&record.mmr_leaf_bytes());
-            speculative_mmr.push_leaf(leaf_digest);
 
             built_records.push(record);
             leaf_digests.push(leaf_digest);
             reply_senders.push(item.reply_tx);
         }
 
-        let mmr_root = speculative_mmr.root();
-        let tree_size = speculative_mmr.len();
-        let mmr_root_hex = hex::encode(mmr_root);
+        // Calcula raiz especulativa, provas de inclusão e delta sobre o único MMR
+        // compartilhado em ReadState sob bloqueio de leitura curto, liberando-o antes
+        // de assinatura ML-DSA-65, E/S de WAL e ancoragem em quórum.
+        let (mmr_root, tree_size, inclusion_proofs, mmr_delta) = {
+            let guard = self.read_state.blocking_read();
+            let mut overlay = guard.mmr.begin_batch();
+            for &leaf_digest in &leaf_digests {
+                overlay.push_leaf(leaf_digest);
+            }
 
-        let mut inclusion_proofs = Vec::with_capacity(built_records.len());
-        for record in &built_records {
-            match speculative_mmr.inclusion_proof(record.index) {
-                Ok(proof) => inclusion_proofs.push(proof),
-                Err(e) => {
-                    let msg = format!("erro ao gerar prova de inclusão AKG-MMR-v2: {e}");
-                    reply_err_all(reply_senders, &msg);
-                    return;
+            let mmr_root = overlay.root();
+            let tree_size = overlay.len();
+
+            let mut inclusion_proofs = Vec::with_capacity(built_records.len());
+            for record in &built_records {
+                match overlay.inclusion_proof(record.index) {
+                    Ok(proof) => inclusion_proofs.push(proof),
+                    Err(e) => {
+                        let msg = format!("erro ao gerar prova de inclusão AKG-MMR-v2: {e}");
+                        drop(guard);
+                        reply_err_all(reply_senders, &msg);
+                        return;
+                    }
                 }
             }
-        }
+
+            let delta = overlay.into_delta();
+            (mmr_root, tree_size, inclusion_proofs, delta)
+        };
+        let mmr_root_hex = hex::encode(mmr_root);
 
         // 2. Assina o checkpoint do lote com ML-DSA-65 fora do executor Tokio.
         let last_record = match built_records.last() {
@@ -359,12 +371,22 @@ impl PersistenceWorker {
         let next_mmr_snapshot = self.mmr.clone();
         let old_mmr_snapshot = {
             let mut guard = self.read_state.blocking_write();
+            if let Err(e) = guard.mmr.apply_delta(mmr_delta) {
+                drop(guard);
+                self.rollback_wal(pre_batch_wal_len);
+                let msg = format!("erro ao aplicar delta AKG-MMR-v2 no estado de leitura: {e}");
+                reply_err_all(reply_senders, &msg);
+                return;
+            }
             guard.records.extend(built_records.iter().cloned());
             let prev_mmr = std::mem::replace(&mut guard.mmr, next_mmr_snapshot);
             guard.latest_checkpoint = Some(anchored_checkpoint.clone());
             prev_mmr
         };
         drop(old_mmr_snapshot);
+
+        self.records.extend(built_records.iter().cloned());
+        self.latest_checkpoint = Some(anchored_checkpoint.clone());
 
         // 6. Entrega recibos individuais verificáveis a todos os chamadores do lote.
         for (((record, leaf_digest), inclusion_proof), reply_tx) in built_records
@@ -559,7 +581,7 @@ impl TeeEvidentialService {
 
         let read_state = Arc::new(RwLock::new(ReadState {
             records: records.clone(),
-            mmr: mmr.clone(),
+            mmr,
             latest_checkpoint: latest_checkpoint.clone(),
         }));
 
@@ -579,7 +601,6 @@ impl TeeEvidentialService {
             signer: Arc::clone(&signer),
             clock,
             records,
-            mmr,
             latest_checkpoint,
             read_state: Arc::clone(&read_state),
             cmd_rx,
@@ -913,7 +934,13 @@ mod tests {
     use ed25519_dalek::SigningKey;
     use tempfile::TempDir;
 
-    async fn build_test_service(wal_path: &Path) -> Arc<TeeEvidentialService> {
+    async fn build_test_service_with_witnesses(
+        wal_path: &Path,
+    ) -> (
+        Arc<TeeEvidentialService>,
+        Arc<InMemoryWitness>,
+        Arc<InMemoryWitness>,
+    ) {
         let att_root_key = SigningKey::from_bytes(&[0x55u8; 32]);
         let signer = Arc::new(
             SealedEnclaveSigner::generate(
@@ -926,14 +953,22 @@ mod tests {
         let w1 = Arc::new(InMemoryWitness::from_seed("w1", [11u8; 32]));
         let w2 = Arc::new(InMemoryWitness::from_seed("w2", [12u8; 32]));
         let trust = signer.pinned_trust(vec![w1.trusted_descriptor(), w2.trusted_descriptor()], 2);
-        let witnesses: Vec<Arc<dyn RemoteWitness>> = vec![w1, w2];
+        let witnesses: Vec<Arc<dyn RemoteWitness>> = vec![
+            Arc::clone(&w1) as Arc<dyn RemoteWitness>,
+            Arc::clone(&w2) as Arc<dyn RemoteWitness>,
+        ];
         let quorum =
             Arc::new(WitnessQuorumAnchor::new(witnesses, 2, trust).expect("quorum anchor"));
-        Arc::new(
+        let service = Arc::new(
             TeeEvidentialService::open(wal_path, signer, quorum)
                 .await
                 .expect("open service"),
-        )
+        );
+        (service, w1, w2)
+    }
+
+    async fn build_test_service(wal_path: &Path) -> Arc<TeeEvidentialService> {
+        build_test_service_with_witnesses(wal_path).await.0
     }
 
     #[tokio::test]

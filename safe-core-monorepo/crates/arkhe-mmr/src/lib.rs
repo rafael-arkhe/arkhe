@@ -87,6 +87,11 @@ pub enum MmrError {
     RootMismatch,
     /// Integer arithmetic overflow prevented on untrusted input.
     IntegerOverflow,
+    /// Batch delta was computed against a different base MMR node count.
+    StaleDelta {
+        expected_base_nodes: usize,
+        actual_base_nodes: usize,
+    },
 }
 
 impl fmt::Display for MmrError {
@@ -137,6 +142,15 @@ impl fmt::Display for MmrError {
             }
             Self::RootMismatch => write!(f, "recomputed MMR root does not match expected root"),
             Self::IntegerOverflow => write!(f, "integer overflow in MMR proof bounds"),
+            Self::StaleDelta {
+                expected_base_nodes,
+                actual_base_nodes,
+            } => {
+                write!(
+                    f,
+                    "stale MMR batch delta: expected base node count {expected_base_nodes}, actual {actual_base_nodes}"
+                )
+            }
         }
     }
 }
@@ -732,73 +746,36 @@ impl Mmr {
         leaf_index: usize,
         peaks: &[[u8; 32]],
     ) -> Result<InclusionProof, MmrError> {
-        let target_idx = leaf_index as u64;
-        if target_idx >= self.leaf_count {
-            return Err(MmrError::IndexOutOfBounds {
-                index: target_idx,
-                len: self.leaf_count,
+        generate_proof_from_nodes(&self.mountains, self.leaf_count, leaf_index, peaks, |idx| {
+            self.nodes[idx]
+        })
+    }
+
+    /// Creates a read-only speculative batch overlay over this MMR.
+    ///
+    /// Appends and proof generation performed on the returned [`MmrBatchOverlay`]
+    /// do not clone `self.nodes` and do not mutate `self` until [`Mmr::apply_delta`]
+    /// is called with the resulting [`MmrBatchDelta`].
+    pub fn batch_overlay(&self) -> MmrBatchOverlay<'_> {
+        MmrBatchOverlay::new(self)
+    }
+
+    /// Commits a precomputed [`MmrBatchDelta`] onto this MMR in `O(B)` time without
+    /// re-hashing.
+    ///
+    /// Returns [`MmrError::StaleDelta`] without mutating `self` if `self.node_count()`
+    /// does not match the base node count recorded when the overlay was created.
+    pub fn apply_delta(&mut self, delta: MmrBatchDelta) -> Result<(), MmrError> {
+        if self.nodes.len() != delta.base_nodes_len {
+            return Err(MmrError::StaleDelta {
+                expected_base_nodes: delta.base_nodes_len,
+                actual_base_nodes: self.nodes.len(),
             });
         }
-
-        let mut leaf_start = 0u64;
-        let mut target_peak_idx = 0usize;
-        let mut target_mountain_offset = 0usize;
-        let mut target_height = 0u32;
-        let mut local_leaf_idx = 0u64;
-
-        for (i, &(node_offset, height)) in self.mountains.iter().enumerate() {
-            let mountain_leaves = 1u64 << height;
-            if target_idx >= leaf_start && target_idx - leaf_start < mountain_leaves {
-                target_peak_idx = i;
-                target_mountain_offset = node_offset;
-                target_height = height;
-                local_leaf_idx = target_idx - leaf_start;
-                break;
-            }
-            leaf_start += mountain_leaves;
-        }
-
-        // Navigate top-down through the post-order mountain to collect siblings in O(height),
-        // then reverse to produce bottom-up proof order.
-        let mut mountain_hashes = Vec::with_capacity(target_height as usize);
-        let mut mountain_dirs = Vec::with_capacity(target_height as usize);
-        let mut offset = target_mountain_offset;
-
-        for h in (1..=target_height).rev() {
-            let child_nodes = (1usize << h) - 1;
-            let go_right = ((local_leaf_idx >> (h - 1)) & 1) == 1;
-            if go_right {
-                let left_sibling_root = self.nodes[offset + child_nodes - 1];
-                mountain_hashes.push(left_sibling_root);
-                mountain_dirs.push("left".to_string());
-                offset += child_nodes;
-            } else {
-                let right_sibling_root = self.nodes[offset + 2 * child_nodes - 1];
-                mountain_hashes.push(right_sibling_root);
-                mountain_dirs.push("right".to_string());
-            }
-        }
-
-        mountain_hashes.reverse();
-        mountain_dirs.reverse();
-
-        let mut hashes = mountain_hashes;
-        let mut directions = mountain_dirs;
-
-        for (i, &peak) in peaks.iter().enumerate() {
-            if i != target_peak_idx {
-                hashes.push(peak);
-                directions.push(format!("bag_peak_{i}"));
-            }
-        }
-
-        Ok(InclusionProof {
-            profile: PROFILE_ID.to_string(),
-            leaf_index: target_idx,
-            total_leaves: self.leaf_count,
-            hashes,
-            directions,
-        })
+        self.nodes.extend_from_slice(&delta.delta_nodes);
+        self.mountains = delta.mountains;
+        self.leaf_count = delta.leaf_count;
+        Ok(())
     }
 
     /// Generates an O(log N) `AKG-MMR-v2` inclusion proof for `leaf_index`.
@@ -939,6 +916,279 @@ impl Mmr {
             right_siblings,
             new_peaks,
         })
+    }
+}
+
+fn generate_proof_from_nodes<F>(
+    mountains: &[(usize, u32)],
+    leaf_count: u64,
+    leaf_index: usize,
+    peaks: &[[u8; 32]],
+    node_at: F,
+) -> Result<InclusionProof, MmrError>
+where
+    F: Fn(usize) -> [u8; 32],
+{
+    let target_idx = leaf_index as u64;
+    if target_idx >= leaf_count {
+        return Err(MmrError::IndexOutOfBounds {
+            index: target_idx,
+            len: leaf_count,
+        });
+    }
+
+    let mut leaf_start = 0u64;
+    let mut target_peak_idx = 0usize;
+    let mut target_mountain_offset = 0usize;
+    let mut target_height = 0u32;
+    let mut local_leaf_idx = 0u64;
+
+    for (i, &(node_offset, height)) in mountains.iter().enumerate() {
+        let mountain_leaves = 1u64 << height;
+        if target_idx >= leaf_start && target_idx - leaf_start < mountain_leaves {
+            target_peak_idx = i;
+            target_mountain_offset = node_offset;
+            target_height = height;
+            local_leaf_idx = target_idx - leaf_start;
+            break;
+        }
+        leaf_start += mountain_leaves;
+    }
+
+    // Navigate top-down through the post-order mountain to collect siblings in O(height),
+    // then reverse to produce bottom-up proof order.
+    let mut mountain_hashes = Vec::with_capacity(target_height as usize);
+    let mut mountain_dirs = Vec::with_capacity(target_height as usize);
+    let mut offset = target_mountain_offset;
+
+    for h in (1..=target_height).rev() {
+        let child_nodes = (1usize << h) - 1;
+        let go_right = ((local_leaf_idx >> (h - 1)) & 1) == 1;
+        if go_right {
+            let left_sibling_root = node_at(offset + child_nodes - 1);
+            mountain_hashes.push(left_sibling_root);
+            mountain_dirs.push("left".to_string());
+            offset += child_nodes;
+        } else {
+            let right_sibling_root = node_at(offset + 2 * child_nodes - 1);
+            mountain_hashes.push(right_sibling_root);
+            mountain_dirs.push("right".to_string());
+        }
+    }
+
+    mountain_hashes.reverse();
+    mountain_dirs.reverse();
+
+    let mut hashes = mountain_hashes;
+    let mut directions = mountain_dirs;
+
+    for (i, &peak) in peaks.iter().enumerate() {
+        if i != target_peak_idx {
+            hashes.push(peak);
+            directions.push(format!("bag_peak_{i}"));
+        }
+    }
+
+    Ok(InclusionProof {
+        profile: PROFILE_ID.to_string(),
+        leaf_index: target_idx,
+        total_leaves: leaf_count,
+        hashes,
+        directions,
+    })
+}
+
+/// Precomputed append-only batch delta produced by [`MmrBatchOverlay::into_delta`].
+///
+/// Can be applied to the base [`Mmr`] via [`Mmr::apply_delta`] in `O(B)` time without
+/// re-running BLAKE3 hashing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MmrBatchDelta {
+    base_nodes_len: usize,
+    delta_nodes: Vec<[u8; 32]>,
+    mountains: Vec<(usize, u32)>,
+    leaf_count: u64,
+}
+
+impl MmrBatchDelta {
+    /// Returns the base MMR node count expected when applying this delta.
+    pub fn base_nodes_len(&self) -> usize {
+        self.base_nodes_len
+    }
+
+    /// Returns the number of newly computed post-order nodes in this delta.
+    pub fn delta_nodes_len(&self) -> usize {
+        self.delta_nodes.len()
+    }
+
+    /// Returns the resulting total leaf count after applying this delta.
+    pub fn leaf_count(&self) -> u64 {
+        self.leaf_count
+    }
+}
+
+/// Read-only speculative batch overlay over an immutable [`Mmr`].
+///
+/// Stores only the newly appended post-order nodes (`delta_nodes`) and updated
+/// mountain metadata (`mountains`, `leaf_count`), avoiding `O(N)` cloning of `base.nodes`.
+#[derive(Debug)]
+pub struct MmrBatchOverlay<'a> {
+    base: &'a Mmr,
+    base_nodes_len: usize,
+    delta_nodes: Vec<[u8; 32]>,
+    mountains: Vec<(usize, u32)>,
+    leaf_count: u64,
+}
+
+impl<'a> MmrBatchOverlay<'a> {
+    /// Creates a new speculative overlay anchored at `base`.
+    pub fn new(base: &'a Mmr) -> Self {
+        Self {
+            base,
+            base_nodes_len: base.nodes.len(),
+            delta_nodes: Vec::new(),
+            mountains: base.mountains.clone(),
+            leaf_count: base.leaf_count,
+        }
+    }
+
+    #[inline]
+    fn node_at(&self, idx: usize) -> [u8; 32] {
+        if idx < self.base_nodes_len {
+            self.base.nodes[idx]
+        } else {
+            self.delta_nodes[idx - self.base_nodes_len]
+        }
+    }
+
+    #[inline]
+    fn total_nodes(&self) -> usize {
+        self.base_nodes_len + self.delta_nodes.len()
+    }
+
+    /// Appends a 32-byte leaf to the speculative overlay and returns its zero-based index.
+    pub fn append(&mut self, leaf: [u8; 32]) -> u64 {
+        self.append_bytes(&leaf)
+    }
+
+    /// Appends an arbitrary byte-slice leaf (`LeafHash = BLAKE3(0x00 || leaf)`) to the
+    /// speculative overlay and returns its zero-based leaf index.
+    pub fn append_bytes(&mut self, leaf: &[u8]) -> u64 {
+        let leaf_idx = self.leaf_count;
+        let mut current = leaf_hash(leaf);
+        let mut start_offset = self.total_nodes();
+        let mut height = 0u32;
+
+        self.delta_nodes.push(current);
+
+        while let Some(&(left_start, left_height)) = self.mountains.last() {
+            if left_height != height {
+                break;
+            }
+            self.mountains.pop();
+            let left_root = self.node_at(start_offset - 1);
+            current = node_hash(&left_root, &current);
+            self.delta_nodes.push(current);
+            start_offset = left_start;
+            height += 1;
+        }
+
+        self.mountains.push((start_offset, height));
+        self.leaf_count += 1;
+        leaf_idx
+    }
+
+    /// Returns the speculative number of leaves.
+    pub fn len(&self) -> usize {
+        self.leaf_count as usize
+    }
+
+    /// Returns the speculative number of leaves as `u64`.
+    pub fn leaf_count(&self) -> u64 {
+        self.leaf_count
+    }
+
+    /// Returns `true` if the speculative MMR contains no leaves.
+    pub fn is_empty(&self) -> bool {
+        self.leaf_count == 0
+    }
+
+    /// Returns the speculative total number of post-order nodes.
+    pub fn node_count(&self) -> usize {
+        self.total_nodes()
+    }
+
+    /// Returns the current speculative mountain peaks ordered left-to-right.
+    pub fn peaks(&self) -> Vec<[u8; 32]> {
+        self.mountains
+            .iter()
+            .map(|&(start, height)| {
+                let subtree_nodes = (1usize << (height + 1)) - 1;
+                self.node_at(start + subtree_nodes - 1)
+            })
+            .collect()
+    }
+
+    /// Computes the speculative bagged `AKG-MMR-v2` root hash.
+    pub fn root(&self) -> [u8; 32] {
+        let peaks = self.peaks();
+        bag_peaks(self.leaf_count, &peaks)
+    }
+
+    /// Generates an O(log N) `AKG-MMR-v2` inclusion proof for `leaf_index` against the
+    /// speculative overlay state.
+    pub fn generate_proof(&self, leaf_index: usize) -> Result<InclusionProof, MmrError> {
+        let target_idx = leaf_index as u64;
+        if target_idx >= self.leaf_count {
+            return Err(MmrError::IndexOutOfBounds {
+                index: target_idx,
+                len: self.leaf_count,
+            });
+        }
+        let peaks = self.peaks();
+        generate_proof_from_nodes(
+            &self.mountains,
+            self.leaf_count,
+            leaf_index,
+            &peaks,
+            |idx| self.node_at(idx),
+        )
+    }
+
+    /// Computes both the speculative bagged root and an O(log N) inclusion proof for
+    /// `leaf_index` in a single peak extraction pass.
+    pub fn root_and_proof(
+        &self,
+        leaf_index: usize,
+    ) -> Result<([u8; 32], InclusionProof), MmrError> {
+        let target_idx = leaf_index as u64;
+        if target_idx >= self.leaf_count {
+            return Err(MmrError::IndexOutOfBounds {
+                index: target_idx,
+                len: self.leaf_count,
+            });
+        }
+        let peaks = self.peaks();
+        let root = bag_peaks(self.leaf_count, &peaks);
+        let proof = generate_proof_from_nodes(
+            &self.mountains,
+            self.leaf_count,
+            leaf_index,
+            &peaks,
+            |idx| self.node_at(idx),
+        )?;
+        Ok((root, proof))
+    }
+
+    /// Consumes this overlay and returns the [`MmrBatchDelta`] ready to be committed
+    /// onto the base [`Mmr`] via [`Mmr::apply_delta`].
+    pub fn into_delta(self) -> MmrBatchDelta {
+        MmrBatchDelta {
+            base_nodes_len: self.base_nodes_len,
+            delta_nodes: self.delta_nodes,
+            mountains: self.mountains,
+            leaf_count: self.leaf_count,
+        }
     }
 }
 
