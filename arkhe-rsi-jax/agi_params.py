@@ -22,6 +22,9 @@ SHARP_WARMUP_PERTURBATION_TOLERANCE: float = 0.5
 SMALL_ENSEMBLE_EXPLORE_PERTURBATION_TOLERANCE: float = 0.35
 RSI_DECAY_RATE: float = 0.5
 RSI_MAX_SCORE_DROP: float = 0.15
+KERNEL_CONTRACTION_FACTOR: float = 0.5
+KERNEL_MAX_SAFETY_DROP: float = 0.15
+KERNEL_MAX_UTILITY_DROP: float = 0.15
 PERTURBATION_BUDGET: float = 0.05
 MAX_WEIGHT_NORM: float = 25.0
 MIN_SECH2_ALIVE_FRAC: float = 0.05
@@ -56,6 +59,9 @@ AGI_PARAMS: dict[str, float] = {
     "small_ensemble_explore_perturbation_tolerance": 0.35,
     "rsi_decay_rate": 0.5,
     "rsi_max_score_drop": 0.15,
+    "kernel_contraction_factor": 0.5,
+    "kernel_max_safety_drop": 0.15,
+    "kernel_max_utility_drop": 0.15,
     "perturbation_budget": 0.05,
     "max_weight_norm": 25.0,
     "min_sech2_alive_frac": 0.05,
