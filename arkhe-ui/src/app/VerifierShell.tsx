@@ -1,6 +1,8 @@
 import { Button, Tab, TabList, Tabs, ThemeToggle, TopNav, useLocale } from '@arkhe/ui';
-import type { ReactNode } from 'react';
+import { KeyRound } from 'lucide-react';
+import type { ReactNode, RefObject } from 'react';
 import { DOCS_URLS } from './docs-links';
+import { useOptionalTrustRoots } from './TrustRootProvider';
 import styles from './VerifierShell.module.css';
 import { TechnicalDetails, TroubleshootingLink, type WasmState } from './verification/shared-ui';
 

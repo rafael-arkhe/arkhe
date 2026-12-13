@@ -41,6 +41,8 @@ export {
   classifyOvbFailure,
   DEFAULT_EPHEMERAL_TIMEOUT_MS,
   DEFAULT_VERIFY_TIMEOUT_MS,
+  extractTransferableBuffers,
+  type OvbBundleInput,
   type OvbCheckReport,
   type OvbFailureKind,
   type OvbMetadata,
@@ -52,11 +54,11 @@ export {
   parseOvbReport,
   parseReport,
   parseTrustRootValidation,
+  readOvbBundleBytes,
   type TrustRootValidation,
   VerifyWorkerError,
   type VerifyWorkerErrorCode,
 } from './verify-protocol';
-export type { WorkerLike } from './verify-worker-supervisor';
 export {
   type BatchItemOutcome,
   type BatchRunOptions,
@@ -81,6 +83,7 @@ export {
   type VerifyWorkerLifecycleEvent,
   type VerifyWorkerLifecycleListener,
   type WorkerFactory,
+  type WorkerLike,
   type WorkerSupervisorOptions,
 } from './verify-worker-supervisor';
 
@@ -271,7 +274,8 @@ export function createEphemeralVerifyApi(options: EphemeralVerifyApiOptions = {}
                 const message = makeMessage(requestId);
                 const transfer =
                   callOptions?.transfer === true &&
-                  (message.type === 'verify-ovb' || message.type === 'tamper-ovb')
+                  (message.type === 'verify-ovb' || message.type === 'tamper-ovb') &&
+                  message.bundleBytes instanceof Uint8Array
                     ? extractTransferableBuffers(message.bundleBytes)
                     : [];
                 if (transfer.length > 0) {

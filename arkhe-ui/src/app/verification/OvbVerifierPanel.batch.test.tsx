@@ -3,10 +3,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { cleanupAll, click, render } from '../../../test/render';
 import { LocaleProvider } from '../../i18n/LocaleProvider';
-import type {
-  OvbVerificationReport,
-  VerifyWorkerRequest,
-  VerifyWorkerResponse,
+import {
+  type OvbVerificationReport,
+  readOvbBundleBytes,
+  type VerifyWorkerRequest,
+  type VerifyWorkerResponse,
 } from '../verify-protocol';
 import type { VerifyApi, WorkerLike } from '../verify-worker-pool';
 import { OvbVerifierPanel } from './OvbVerifierPanel';
@@ -126,7 +127,7 @@ function makeVerifyApi(
       error: null,
     }),
     verifyOvbBundle,
-    tamperOvbReceiptByte: async (bytes) => bytes,
+    tamperOvbReceiptByte: async (bytes) => readOvbBundleBytes(bytes),
     dispose: () => undefined,
   };
 }

@@ -20,6 +20,7 @@ import {
   parseOvbReport,
   parseReport,
   parseTrustRootValidation,
+  readOvbBundleBytes,
   type VerifyWorkerRequest,
   type VerifyWorkerResponse,
 } from './verify-protocol';
@@ -96,20 +97,20 @@ export function createVerifyWorkerHandler(
       }
 
       if (request.type === 'verify-ovb') {
+        const bundleBytes = await readOvbBundleBytes(request.bundleBytes);
+        if (!initialized) {
+          return;
+        }
         const trimmedTrustRoot = request.trustRootJson?.trim() ?? '';
         const trimmedLocale = request.locale?.trim() ?? '';
         let reportJson: string;
         if (trimmedLocale.length > 0 && deps.verifyOvbBundleWithLocale) {
-          reportJson = deps.verifyOvbBundleWithLocale(
-            request.bundleBytes,
-            trimmedTrustRoot,
-            trimmedLocale,
-          );
+          reportJson = deps.verifyOvbBundleWithLocale(bundleBytes, trimmedTrustRoot, trimmedLocale);
         } else if (deps.verifyOvbBundleWithTrustRoot) {
-          reportJson = deps.verifyOvbBundleWithTrustRoot(request.bundleBytes, trimmedTrustRoot);
+          reportJson = deps.verifyOvbBundleWithTrustRoot(bundleBytes, trimmedTrustRoot);
         } else if (deps.verifyOvbBundleWithLocale) {
           reportJson = deps.verifyOvbBundleWithLocale(
-            request.bundleBytes,
+            bundleBytes,
             trimmedTrustRoot,
             trimmedLocale || 'pt-BR',
           );
@@ -129,7 +130,11 @@ export function createVerifyWorkerHandler(
         if (!deps.tamperOvbReceiptByte) {
           throw new Error('Simulador de adulteração .ovb não está configurado no worker.');
         }
-        const tampered = deps.tamperOvbReceiptByte(request.bundleBytes, request.receiptIndex);
+        const bundleBytes = await readOvbBundleBytes(request.bundleBytes);
+        if (!initialized) {
+          return;
+        }
+        const tampered = deps.tamperOvbReceiptByte(bundleBytes, request.receiptIndex);
         const transfer = extractTransferableBuffers(tampered);
         const response: VerifyWorkerResponse = {
           type: 'tamper-result',

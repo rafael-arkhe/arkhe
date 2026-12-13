@@ -9,6 +9,7 @@ import {
   type AttestationReport,
   DEFAULT_VERIFY_TIMEOUT_MS,
   extractTransferableBuffers,
+  type OvbBundleInput,
   type OvbVerificationReport,
   type TrustRootValidation,
   VerifyWorkerError,
@@ -92,14 +93,14 @@ export interface VerifyApi {
 
   /** Verifica um pacote `.ovb` (ZIP v2) fora da thread principal. */
   verifyOvbBundle(
-    bundleBytes: Uint8Array,
+    bundleBytes: OvbBundleInput,
     trustRootJson?: string,
     options?: VerifyRequestOptions | string,
   ): Promise<OvbVerificationReport>;
 
   /** Altera 1 byte num recibo `.ovb` em memória fora da thread principal. */
   tamperOvbReceiptByte(
-    bundleBytes: Uint8Array,
+    bundleBytes: OvbBundleInput,
     receiptIndex: number,
     options?: VerifyRequestOptions,
   ): Promise<Uint8Array>;
@@ -314,6 +315,15 @@ export function createWorkerVerifyApi(
       const crashError = new VerifyWorkerError('worker-crash', message);
       failAllPending(crashError);
 
+      if (workerFactory === null) {
+        disposed = true;
+        settleReadyWithError(crashError);
+        emitLifecycle({ kind: 'failed', reason: message, circuitOpen: true });
+        lifecycleListeners.clear();
+        supervisor.onDispose?.();
+        return;
+      }
+
       const now = supervisor.now();
       const cutoff = now - supervisor.crashWindowMs;
       while (crashTimestamps.length > 0 && crashTimestamps[0] < cutoff) {
@@ -321,7 +331,7 @@ export function createWorkerVerifyApi(
       }
       crashTimestamps.push(now);
 
-      if (crashTimestamps.length >= supervisor.maxCrashes || workerFactory === null) {
+      if (crashTimestamps.length >= supervisor.maxCrashes) {
         openCircuit(message);
         return;
       }
@@ -655,7 +665,8 @@ export function createWorkerVerifyApi(
             const message = makeMessage(id);
             const transfer =
               options?.transfer === true &&
-              (message.type === 'verify-ovb' || message.type === 'tamper-ovb')
+              (message.type === 'verify-ovb' || message.type === 'tamper-ovb') &&
+              message.bundleBytes instanceof Uint8Array
                 ? extractTransferableBuffers(message.bundleBytes)
                 : [];
             if (transfer.length > 0) {
@@ -712,7 +723,8 @@ let pendingVerify: Promise<VerifyApi> | null = null;
  */
 export function loadVerify(): Promise<VerifyApi> {
   if (pendingVerify === null) {
-    const promise = (async () => {
+    let promise: Promise<VerifyApi> | null = null;
+    promise = (async () => {
       if (typeof Worker === 'undefined') {
         throw new Error(
           'Web Workers não estão disponíveis neste ambiente; não é possível inicializar o verificador WASM.',
@@ -724,13 +736,13 @@ export function loadVerify(): Promise<VerifyApi> {
         });
       return createWorkerVerifyApi(createWorker, {
         onDispose: () => {
-          if (pendingVerify === promise) {
+          if (promise !== null && pendingVerify === promise) {
             pendingVerify = null;
           }
         },
       });
     })().catch((error: unknown) => {
-      if (pendingVerify === promise) {
+      if (promise !== null && pendingVerify === promise) {
         pendingVerify = null;
       }
       throw error;

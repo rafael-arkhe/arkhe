@@ -17,7 +17,13 @@ import {
   DEV_LOCAL_PRESET_ID,
   OFFICIAL_RELEASE_TRUST_ROOT_JSON,
 } from './trust-root-store';
-import { parseOvbReport, parseReport, parseTrustRootValidation } from './verify-protocol';
+import {
+  type OvbBundleInput,
+  parseOvbReport,
+  parseReport,
+  parseTrustRootValidation,
+  readOvbBundleBytes,
+} from './verify-protocol';
 
 const require = createRequire(import.meta.url);
 let wasmInitPromise: Promise<unknown> | null = null;
@@ -44,12 +50,15 @@ vi.mock('./verify-adapter', async (importOriginal) => {
           parseReport(verify_attestation(attestationJson, trustRootJson)),
         validateTrustRoot: async (trustRootJson: string) =>
           parseTrustRootValidation(validate_trust_root(trustRootJson)),
-        verifyOvbBundle: async (bundleBytes: Uint8Array, trustRootJson: string) => {
+        verifyOvbBundle: async (bundleInput: OvbBundleInput, trustRootJson = '') => {
+          const bundleBytes = await readOvbBundleBytes(bundleInput);
           observedTrustRoots.push(trustRootJson);
           return parseOvbReport(verify_ovb_bundle_with_trust_root(bundleBytes, trustRootJson));
         },
-        tamperOvbReceiptByte: async (bundleBytes: Uint8Array, receiptIndex: number) =>
-          tamper_ovb_receipt_byte(bundleBytes, receiptIndex),
+        tamperOvbReceiptByte: async (bundleInput: OvbBundleInput, receiptIndex: number) => {
+          const bundleBytes = await readOvbBundleBytes(bundleInput);
+          return tamper_ovb_receipt_byte(bundleBytes, receiptIndex);
+        },
         dispose: () => undefined,
       };
     }),
