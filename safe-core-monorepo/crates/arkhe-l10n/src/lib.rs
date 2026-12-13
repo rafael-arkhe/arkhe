@@ -1,4 +1,4 @@
-//! Shared compile-time i18n catalog for Arkhe (`pt-BR` default, optional `en-US`).
+//! Shared compile-time i18n catalog for Arkhe (`pt-BR` default, `pt-PT`, and `en-US`).
 //!
 //! Locale resolution precedence:
 //! 1. `ARKHE_LANG` environment variable
@@ -18,6 +18,8 @@ pub enum Locale {
     /// Brazilian Portuguese (`pt-BR`, default).
     #[default]
     PtBr,
+    /// European Portuguese (`pt-PT`).
+    PtPt,
     /// US English (`en-US`, opt-in).
     EnUs,
 }
@@ -27,11 +29,13 @@ impl Locale {
     pub const fn as_str(self) -> &'static str {
         match self {
             Locale::PtBr => "pt-BR",
+            Locale::PtPt => "pt-PT",
             Locale::EnUs => "en-US",
         }
     }
 
-    /// Parses a locale string (such as `pt-BR`, `pt_BR.UTF-8`, `en-US`, `en_US.UTF-8`).
+    /// Parses a locale string (such as `pt-BR`, `pt_BR.UTF-8`, `pt-PT`, `pt_PT.UTF-8`,
+    /// `en-US`, `en_US.UTF-8`).
     /// Returns `None` if the value is empty or not recognized.
     pub fn parse(raw: &str) -> Option<Self> {
         let trimmed = raw.trim();
@@ -41,7 +45,9 @@ impl Locale {
         let base = trimmed.split('.').next().unwrap_or(trimmed);
         let base = base.split('@').next().unwrap_or(base);
         let normalized = base.to_ascii_lowercase().replace('_', "-");
-        if normalized == "pt" || normalized.starts_with("pt-") {
+        if normalized == "pt-pt" || normalized.starts_with("pt-pt-") {
+            Some(Locale::PtPt)
+        } else if normalized == "pt" || normalized.starts_with("pt-") {
             Some(Locale::PtBr)
         } else if normalized == "en" || normalized.starts_with("en-") {
             Some(Locale::EnUs)
@@ -109,6 +115,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn locale_parse_distinguishes_pt_br_pt_pt_and_en() {
+        assert_eq!(Locale::parse("pt-BR"), Some(Locale::PtBr));
+        assert_eq!(Locale::parse("pt_BR.UTF-8"), Some(Locale::PtBr));
+        assert_eq!(Locale::parse("pt"), Some(Locale::PtBr));
+        assert_eq!(Locale::parse("pt-PT"), Some(Locale::PtPt));
+        assert_eq!(Locale::parse("pt_PT.UTF-8"), Some(Locale::PtPt));
+        assert_eq!(Locale::parse("PT-pt"), Some(Locale::PtPt));
+        assert_eq!(Locale::parse("en"), Some(Locale::EnUs));
+        assert_eq!(Locale::parse("en-US"), Some(Locale::EnUs));
+        assert_eq!(Locale::parse("en_GB.UTF-8"), Some(Locale::EnUs));
+        assert_eq!(Locale::parse("fr-FR"), None);
+        assert_eq!(Locale::parse(""), None);
+    }
+
+    #[test]
     fn locale_resolution_precedence() {
         assert_eq!(Locale::resolve_from(None, None), Locale::PtBr);
         assert_eq!(Locale::resolve_from(None, Some("C.UTF-8")), Locale::PtBr);
@@ -117,8 +138,16 @@ mod tests {
             Locale::EnUs
         );
         assert_eq!(
+            Locale::resolve_from(None, Some("pt_PT.UTF-8")),
+            Locale::PtPt
+        );
+        assert_eq!(
             Locale::resolve_from(Some("pt-BR"), Some("en_US.UTF-8")),
             Locale::PtBr
+        );
+        assert_eq!(
+            Locale::resolve_from(Some("pt-PT"), Some("pt_BR.UTF-8")),
+            Locale::PtPt
         );
         assert_eq!(
             Locale::resolve_from(Some("en-US"), Some("pt_BR.UTF-8")),
@@ -127,20 +156,27 @@ mod tests {
     }
 
     #[test]
-    fn all_catalog_keys_exist_in_both_locales() {
+    fn all_catalog_keys_exist_in_all_locales() {
         assert!(!CATALOG_KEYS.is_empty());
         for key in CATALOG_KEYS {
-            let pt = t_for(Locale::PtBr, key);
+            let pt_br = t_for(Locale::PtBr, key);
+            let pt_pt = t_for(Locale::PtPt, key);
             let en = t_for(Locale::EnUs, key);
-            assert!(!pt.is_empty(), "empty pt-BR translation for {key}");
+            assert!(!pt_br.is_empty(), "empty pt-BR translation for {key}");
+            assert!(!pt_pt.is_empty(), "empty pt-PT translation for {key}");
             assert!(!en.is_empty(), "empty en-US translation for {key}");
         }
     }
 
     #[test]
     fn template_formatting_replaces_placeholders() {
-        let msg_pt = t_fmt_for(
+        let msg_pt_br = t_fmt_for(
             Locale::PtBr,
+            "verify_error.wrong_length",
+            &[("expected", "32"), ("actual", "16")],
+        );
+        let msg_pt_pt = t_fmt_for(
+            Locale::PtPt,
             "verify_error.wrong_length",
             &[("expected", "32"), ("actual", "16")],
         );
@@ -149,8 +185,10 @@ mod tests {
             "verify_error.wrong_length",
             &[("expected", "32"), ("actual", "16")],
         );
-        assert!(msg_pt.contains("32") && msg_pt.contains("16"));
+        assert!(msg_pt_br.contains("32") && msg_pt_br.contains("16"));
+        assert!(msg_pt_pt.contains("32") && msg_pt_pt.contains("16"));
         assert!(msg_en.contains("32") && msg_en.contains("16"));
-        assert_ne!(msg_pt, msg_en);
+        assert_ne!(msg_pt_br, msg_en);
+        assert_ne!(msg_pt_pt, msg_en);
     }
 }

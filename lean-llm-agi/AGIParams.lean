@@ -32,6 +32,12 @@ def max_step_delta : ℝ := 0.1
 /-- Tolerância máxima de perturbação por passo em traços finitos (`perturbation_tolerance`). -/
 def perturbation_tolerance : ℝ := 0.25
 
+/-- Tolerância de perturbação durante warmup inicial do modo sharp (`sharp_warmup_perturbation_tolerance`). -/
+def sharp_warmup_perturbation_tolerance : ℝ := 0.5
+
+/-- Tolerância de perturbação para modo explore com ensemble pequeno (`small_ensemble_explore_perturbation_tolerance`). -/
+def small_ensemble_explore_perturbation_tolerance : ℝ := 0.35
+
 /-- Fator de contração por passo RSI (`rsi_decay_rate` ∈ (0, 1)). -/
 def rsi_decay_rate : ℝ := 0.5
 

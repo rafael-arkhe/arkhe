@@ -22,8 +22,9 @@ import hashlib
 import json
 import os
 import sys
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any
 
 import numpy as np
 
@@ -74,6 +75,7 @@ EXPECTED_EVIDENCE_BUNDLES = (
     "evidence/rsi_step_delta_v3_3_sharp_adam.json",
     "evidence/rsi_step_delta_v3_3_explore_adam.json",
 )
+SHARP_WARMUP_STEPS = 5
 
 
 class ArtifactValidationError(ValueError):
@@ -176,6 +178,7 @@ def validate_checkpoint_and_sidecar(
     min_sech2_mean: float = 1e-3,
     min_sech2_alive_frac: float = agi_params.MIN_SECH2_ALIVE_FRAC,
     expected_commit: str | None = None,
+    require_lean_kernel: bool = False,
 ) -> dict[str, Any]:
     """Valida um checkpoint .npz e seu sidecar *_metadata.json."""
     if not npz_path.exists():
@@ -197,6 +200,12 @@ def validate_checkpoint_and_sidecar(
 
     norms: dict[str, float] = {}
     lean_available = agi_validators.is_agi_library_available()
+    if require_lean_kernel and not lean_available:
+        raise ArtifactValidationError(
+            "Biblioteca Lean AGIKernel obrigatória ausente "
+            f"({agi_validators.default_agi_library_path()}). "
+            "Execute `lake build AGIKernel` em `lean-llm-agi/`."
+        )
     for mat_name in MATRIX_KEYS:
         norm = float(np.linalg.norm(arrays[mat_name].astype(np.float64)))
         norms[mat_name] = norm
@@ -207,7 +216,7 @@ def validate_checkpoint_and_sidecar(
             )
         if lean_available and max_weight_norm == 25.0:
             code = agi_validators.validate_rsi_step_delta_e6(
-                agi_validators.float_to_e6(norm, rounding="floor"),
+                agi_validators.float_to_e6(norm, rounding="ceil"),
                 0,
                 0,
                 0,
@@ -402,17 +411,26 @@ def validate_ablation_outputs(
 def validate_evidence_trajectory_bounds(
     bundle: dict[str, Any],
     *,
-    max_step_delta: float = agi_params.MAX_STEP_DELTA,
-    perturbation_tolerance: float = agi_params.PERTURBATION_TOLERANCE,
+    max_step_delta: float | None = None,
+    perturbation_tolerance: float | None = None,
+    sharp_warmup_perturbation_tolerance: float = agi_params.SHARP_WARMUP_PERTURBATION_TOLERANCE,
+    small_ensemble_explore_perturbation_tolerance: float = agi_params.SMALL_ENSEMBLE_EXPLORE_PERTURBATION_TOLERANCE,
+    sharp_warmup_steps: int = SHARP_WARMUP_STEPS,
     capability_ceiling: float = agi_params.CAPABILITY_CEILING,
+    policy_profile: str | None = None,
     source_label: str = "<bundle>",
 ) -> dict[str, Any]:
     """Valida trajetoria de deltas e margem de perturbacao contra agi_params.json.
 
-    Auditoria offline sobre evidencias gravadas ``rsi_evidence``: verifica que cada
-    passo respeita o delta maximo de perda (``max_step_delta``), o teto de metricas
-    normalizadas (``capability_ceiling``) e a tolerancia de perturbacao entre passos
-    consecutivos em pureza e visibilidade (``perturbation_tolerance``).
+    Auditoria offline consciente de regime sobre evidencias gravadas ``rsi_evidence``:
+      - Audita explicitamente ``convergence_bounds`` contra o teto de politica do perfil
+        (``full_scale`` ou ``small_ensemble_explore``).
+      - No modo ``sharp``, separa a fase de warmup (``step_index <= sharp_warmup_steps``),
+        que usa ``sharp_warmup_perturbation_tolerance`` para saltos iniciais de pureza,
+        do regime estacionario (``step_index > sharp_warmup_steps``), que exige
+        ``perturbation_tolerance`` estrito.
+      - Em ``explore`` com ``n_samples < 64``, aplica o perfil ``small_ensemble_explore``
+        mediante auditoria explicita de ``convergence_bounds``.
     """
     steps = bundle.get("steps")
     if not isinstance(steps, list) or not steps:
@@ -421,14 +439,75 @@ def validate_evidence_trajectory_bounds(
         )
 
     scale = rsi_evidence.METRIC_SCALE
-    max_step_delta_e6 = int(round(max_step_delta * scale))
-    perturbation_tolerance_e6 = int(round(perturbation_tolerance * scale))
+    mode = bundle.get("mode")
+    n_samples = bundle.get("n_samples")
+    try:
+        resolved_profile, policy_ceiling = rsi_evidence.resolve_policy_ceiling_for_bundle(
+            bundle,
+            policy_profile=policy_profile,
+        )
+    except rsi_evidence.SchemaValidationError as exc:
+        raise ArtifactValidationError(
+            f"{source_label}: perfil de politica invalido: {exc}"
+        ) from exc
+
+    raw_bounds = bundle.get("convergence_bounds")
+    if raw_bounds is not None:
+        try:
+            audited_bounds = rsi_evidence.ConvergenceBounds.from_mapping(raw_bounds)
+            audited_bounds.check_within_policy(policy_ceiling)
+        except rsi_evidence.SchemaValidationError as exc:
+            raise ArtifactValidationError(
+                f"{source_label}: auditoria de convergence_bounds falhou para perfil "
+                f"{resolved_profile!r}: {exc}"
+            ) from exc
+        audited_bounds_dict = audited_bounds.to_dict()
+    else:
+        if resolved_profile == rsi_evidence.POLICY_PROFILE_SMALL_ENSEMBLE_EXPLORE:
+            raise ArtifactValidationError(
+                f"{source_label}: perfil relaxado {resolved_profile!r} exige campo "
+                "'convergence_bounds' explicito para auditoria"
+            )
+        audited_bounds_dict = policy_ceiling.to_dict()
+
+    is_sharp_mode = mode == "sharp"
+    is_small_explore = resolved_profile == rsi_evidence.POLICY_PROFILE_SMALL_ENSEMBLE_EXPLORE
+
+    if max_step_delta is None:
+        effective_max_step_delta = (
+            float(policy_ceiling.max_loss_delta_fp / scale)
+            if is_small_explore
+            else float(agi_params.MAX_STEP_DELTA)
+        )
+    else:
+        effective_max_step_delta = float(max_step_delta)
+
+    if perturbation_tolerance is None:
+        effective_perturbation_tolerance = (
+            float(small_ensemble_explore_perturbation_tolerance)
+            if is_small_explore
+            else float(agi_params.PERTURBATION_TOLERANCE)
+        )
+    else:
+        effective_perturbation_tolerance = float(perturbation_tolerance)
+
+    effective_warmup_pert_tol = (
+        float(sharp_warmup_perturbation_tolerance)
+        if is_sharp_mode
+        else effective_perturbation_tolerance
+    )
+
+    max_step_delta_e6 = int(round(effective_max_step_delta * scale))
+    perturbation_tolerance_e6 = int(round(effective_perturbation_tolerance * scale))
+    warmup_perturbation_tolerance_e6 = int(round(effective_warmup_pert_tol * scale))
     capability_ceiling_e6 = int(round(capability_ceiling * scale))
 
     max_loss_delta_e6: int | None = None
     max_purity_e6 = 0
     max_visibility_e6 = 0
     max_purity_pert_e6 = 0
+    max_purity_pert_warmup_e6 = 0
+    max_purity_pert_steady_e6 = 0
     max_visibility_pert_e6 = 0
 
     prev_loss_e6: int | None = None
@@ -446,11 +525,12 @@ def validate_evidence_trajectory_bounds(
         loss_e6 = int(payload["loss_e6"])
         purity_e6 = int(payload["purity_e6"])
         visibility_e6 = int(payload["visibility_e6"])
+        in_sharp_warmup = is_sharp_mode and step_index <= sharp_warmup_steps
 
         if loss_delta_e6 > max_step_delta_e6:
             raise ArtifactValidationError(
                 f"{source_label}: passo {step_index} violou max_step_delta "
-                f"(loss_delta={loss_delta_e6 / scale:.6f} > {max_step_delta:.6f})"
+                f"(loss_delta={loss_delta_e6 / scale:.6f} > {effective_max_step_delta:.6f})"
             )
 
         if prev_loss_e6 is not None:
@@ -458,7 +538,8 @@ def validate_evidence_trajectory_bounds(
             if consecutive_loss_delta_e6 > max_step_delta_e6 + 1:
                 raise ArtifactValidationError(
                     f"{source_label}: passo {step_index} violou max_step_delta consecutivo "
-                    f"(delta_loss={consecutive_loss_delta_e6 / scale:.6f} > {max_step_delta:.6f})"
+                    f"(delta_loss={consecutive_loss_delta_e6 / scale:.6f} > "
+                    f"{effective_max_step_delta:.6f})"
                 )
 
         if purity_e6 < 0 or purity_e6 > capability_ceiling_e6:
@@ -474,13 +555,31 @@ def validate_evidence_trajectory_bounds(
 
         if prev_purity_e6 is not None:
             purity_pert_e6 = abs(purity_e6 - prev_purity_e6)
-            if purity_pert_e6 > perturbation_tolerance_e6:
+            step_purity_tol_e6 = (
+                warmup_perturbation_tolerance_e6
+                if in_sharp_warmup
+                else perturbation_tolerance_e6
+            )
+            step_purity_tol = (
+                effective_warmup_pert_tol
+                if in_sharp_warmup
+                else effective_perturbation_tolerance
+            )
+            phase_label = "warmup" if in_sharp_warmup else "steady_state"
+            if purity_pert_e6 > step_purity_tol_e6:
                 raise ArtifactValidationError(
-                    f"{source_label}: passo {step_index} violou perturbation_tolerance em purity "
-                    f"(|delta_purity|={purity_pert_e6 / scale:.6f} > {perturbation_tolerance:.6f})"
+                    f"{source_label}: passo {step_index} ({phase_label}) violou "
+                    f"perturbation_tolerance em purity "
+                    f"(|delta_purity|={purity_pert_e6 / scale:.6f} > {step_purity_tol:.6f})"
                 )
             if purity_pert_e6 > max_purity_pert_e6:
                 max_purity_pert_e6 = purity_pert_e6
+            if in_sharp_warmup:
+                if purity_pert_e6 > max_purity_pert_warmup_e6:
+                    max_purity_pert_warmup_e6 = purity_pert_e6
+            else:
+                if purity_pert_e6 > max_purity_pert_steady_e6:
+                    max_purity_pert_steady_e6 = purity_pert_e6
 
         if prev_visibility_e6 is not None:
             visibility_pert_e6 = abs(visibility_e6 - prev_visibility_e6)
@@ -488,7 +587,7 @@ def validate_evidence_trajectory_bounds(
                 raise ArtifactValidationError(
                     f"{source_label}: passo {step_index} violou perturbation_tolerance em visibility "
                     f"(|delta_visibility|={visibility_pert_e6 / scale:.6f} > "
-                    f"{perturbation_tolerance:.6f})"
+                    f"{effective_perturbation_tolerance:.6f})"
                 )
             if visibility_pert_e6 > max_visibility_pert_e6:
                 max_visibility_pert_e6 = visibility_pert_e6
@@ -508,19 +607,93 @@ def validate_evidence_trajectory_bounds(
         "compliant": True,
         "manifest": agi_params.AGI_PARAMS_MANIFEST_REL,
         "checked_steps": len(steps),
+        "mode": mode,
+        "n_samples": n_samples,
+        "policy_profile": resolved_profile,
+        "convergence_bounds": audited_bounds_dict,
+        "policy_ceiling": policy_ceiling.to_dict(),
         "bounds": {
             "capability_ceiling": float(capability_ceiling),
-            "max_step_delta": float(max_step_delta),
-            "perturbation_tolerance": float(perturbation_tolerance),
+            "max_step_delta": float(effective_max_step_delta),
+            "perturbation_tolerance": float(effective_perturbation_tolerance),
+            "sharp_warmup_perturbation_tolerance": float(effective_warmup_pert_tol),
+            "sharp_warmup_steps": int(sharp_warmup_steps) if is_sharp_mode else 0,
+        },
+        "phase_bounds": {
+            "warmup": {
+                "enabled": is_sharp_mode,
+                "max_step_index": int(sharp_warmup_steps) if is_sharp_mode else 0,
+                "max_step_delta": float(effective_max_step_delta),
+                "purity_perturbation_tolerance": float(effective_warmup_pert_tol),
+                "visibility_perturbation_tolerance": float(effective_perturbation_tolerance),
+            },
+            "steady_state": {
+                "min_step_index": int(sharp_warmup_steps + 1) if is_sharp_mode else 1,
+                "max_step_delta": float(effective_max_step_delta),
+                "purity_perturbation_tolerance": float(effective_perturbation_tolerance),
+                "visibility_perturbation_tolerance": float(effective_perturbation_tolerance),
+            },
         },
         "observed": {
             "max_loss_delta": float((max_loss_delta_e6 or 0) / scale),
             "max_purity": float(max_purity_e6 / scale),
             "max_visibility": float(max_visibility_e6 / scale),
             "max_purity_perturbation": float(max_purity_pert_e6 / scale),
+            "max_purity_perturbation_warmup": float(max_purity_pert_warmup_e6 / scale),
+            "max_purity_perturbation_steady_state": float(max_purity_pert_steady_e6 / scale),
             "max_visibility_perturbation": float(max_visibility_pert_e6 / scale),
         },
     }
+
+
+def validate_evidence_steps_with_lean(
+    bundle: dict[str, Any],
+    *,
+    require_lean_kernel: bool = False,
+) -> dict[str, Any]:
+    """Valida todos os passos `step-delta` de um bundle `rsi_evidence` via kernel Lean 4."""
+    if not agi_validators.is_agi_library_available():
+        if require_lean_kernel:
+            raise ArtifactValidationError(
+                "Biblioteca Lean AGIKernel obrigatória ausente "
+                f"({agi_validators.default_agi_library_path()}). "
+                "Execute `lake build AGIKernel` em `lean-llm-agi/`."
+            )
+        return {"lean_kernel_validated": False, "steps_checked": 0}
+
+    bounds = bundle.get("convergence_bounds") or {}
+    min_entropy_e6 = int(bounds.get("min_entropy_fp", 0))
+    max_entropy_e6 = int(bounds.get("max_entropy_fp", agi_validators.MAX_SAFE_FIXED))
+    max_loss_delta_e6 = int(bounds.get("max_loss_delta_fp", agi_validators.MAX_SAFE_FIXED))
+
+    steps = bundle.get("steps") or []
+    prev_loss_e6: int | None = None
+    checked = 0
+    for idx, record in enumerate(steps):
+        payload = record.get("payload", record) if isinstance(record, dict) else {}
+        weight_norm_e6 = int(payload.get("weight_norm_e6", 0))
+        loss_e6 = int(payload.get("loss_e6", 0))
+        entropy_e6 = int(payload.get("entropy_e6", min_entropy_e6))
+        loss_before_e6 = loss_e6 if prev_loss_e6 is None else prev_loss_e6
+
+        code = agi_validators.validate_rsi_step_delta_e6(
+            weight_norm_e6=weight_norm_e6,
+            loss_before_e6=loss_before_e6,
+            loss_after_e6=loss_e6,
+            entropy_e6=entropy_e6,
+            min_entropy_e6=min_entropy_e6,
+            max_entropy_e6=max_entropy_e6,
+            max_loss_delta_e6=max_loss_delta_e6,
+        )
+        if code != agi_validators.AGI_OK:
+            raise ArtifactValidationError(
+                f"Passo RSI #{idx} rejeitado pelo kernel Lean AGIKernel "
+                f"(código={code}, veredito={agi_validators.verdict_name(code)})"
+            )
+        prev_loss_e6 = loss_e6
+        checked += 1
+
+    return {"lean_kernel_validated": True, "steps_checked": checked}
 
 
 def validate_artifact_bundle(
@@ -540,6 +713,13 @@ def validate_artifact_bundle(
     if not artifact_dir.is_dir():
         raise ArtifactValidationError(f"Diretorio de artefatos inexistente: {artifact_dir}")
 
+    if require_lean_kernel and not agi_validators.is_agi_library_available():
+        raise ArtifactValidationError(
+            "Biblioteca Lean AGIKernel obrigatória ausente "
+            f"({agi_validators.default_agi_library_path()}). "
+            "Execute `lake build AGIKernel` em `lean-llm-agi/`."
+        )
+
     npz_files = sorted(artifact_dir.rglob("*.npz"))
     if require_checkpoints:
         for rel in EXPECTED_CHECKPOINTS:
@@ -557,11 +737,10 @@ def validate_artifact_bundle(
             min_sech2_mean=min_sech2_mean,
             min_sech2_alive_frac=min_sech2_alive_frac,
             expected_commit=expected_commit,
+            require_lean_kernel=require_lean_kernel,
         )
         summary["checkpoint"] = npz_path.relative_to(artifact_dir).as_posix()
-        summary["metadata"] = (
-            Path(summary["metadata"]).relative_to(artifact_dir).as_posix()
-        )
+        summary["metadata"] = Path(summary["metadata"]).relative_to(artifact_dir).as_posix()
         checkpoint_summaries.append(summary)
 
     evidence_dir = artifact_dir / "evidence"
@@ -580,6 +759,9 @@ def validate_artifact_bundle(
             bundle = rsi_evidence.load_and_validate_evidence_file(ev_path)
         except Exception as exc:
             raise ArtifactValidationError(f"Evidencia invalida {ev_path}: {exc}") from exc
+        lean_check = validate_evidence_steps_with_lean(
+            bundle, require_lean_kernel=require_lean_kernel
+        )
         rel_ev_path = ev_path.relative_to(artifact_dir).as_posix()
         trajectory_compliance = validate_evidence_trajectory_bounds(
             bundle,
@@ -591,8 +773,12 @@ def validate_artifact_bundle(
                 "schema_version": bundle["schema_version"],
                 "script_version": bundle["script_version"],
                 "mode": bundle["mode"],
+                "n_samples": bundle["n_samples"],
                 "steps": len(bundle["steps"]),
+                "policy_profile": trajectory_compliance["policy_profile"],
+                "convergence_bounds": trajectory_compliance["convergence_bounds"],
                 "final_accumulator_hash": bundle["final_accumulator_hash"],
+                "lean_kernel_validated": lean_check["lean_kernel_validated"],
                 "agi_trajectory_compliance": trajectory_compliance,
             }
         )
@@ -633,11 +819,28 @@ def validate_artifact_bundle(
                 int(item["agi_trajectory_compliance"]["checked_steps"])
                 for item in evidence_summaries
             ),
+            "policy_profiles_applied": sorted(
+                {str(item["policy_profile"]) for item in evidence_summaries}
+            ),
             "bounds": {
                 "capability_ceiling": agi_params.CAPABILITY_CEILING,
                 "max_step_delta": agi_params.MAX_STEP_DELTA,
                 "perturbation_tolerance": agi_params.PERTURBATION_TOLERANCE,
+                "sharp_warmup_perturbation_tolerance": agi_params.SHARP_WARMUP_PERTURBATION_TOLERANCE,
+                "small_ensemble_explore_perturbation_tolerance": agi_params.SMALL_ENSEMBLE_EXPLORE_PERTURBATION_TOLERANCE,
+                "sharp_warmup_steps": SHARP_WARMUP_STEPS,
             },
+            "bundles": [
+                {
+                    "path": item["path"],
+                    "mode": item["mode"],
+                    "n_samples": item["n_samples"],
+                    "policy_profile": item["policy_profile"],
+                    "convergence_bounds": item["convergence_bounds"],
+                    "phase_bounds": item["agi_trajectory_compliance"]["phase_bounds"],
+                }
+                for item in evidence_summaries
+            ],
         },
         "checkpoints": checkpoint_summaries,
         "evidence_bundles": evidence_summaries,
@@ -660,9 +863,7 @@ def write_manifest(artifact_dir: Path, manifest_path: Path, summary: dict[str, A
     payload = dict(summary)
     payload["files_sha256"] = files_sha256
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
-    manifest_path.write_text(
-        json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
+    manifest_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return manifest_path
 
 
@@ -708,7 +909,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.split_ablation_reports:
         ablation_json = artifact_dir / "ablation_all.json"
         if not ablation_json.exists():
-            print(f"::error::ablation_all.json ausente para split: {ablation_json}", file=sys.stderr)
+            print(
+                f"::error::ablation_all.json ausente para split: {ablation_json}", file=sys.stderr
+            )
             return 1
         emit_split_ablation_reports(
             ablation_json,
@@ -747,7 +950,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 {
                     "path": item["path"],
                     "mode": item["mode"],
+                    "n_samples": item["n_samples"],
                     "steps": item["steps"],
+                    "policy_profile": item["policy_profile"],
+                    "convergence_bounds": item["convergence_bounds"],
+                    "phase_bounds": item["agi_trajectory_compliance"]["phase_bounds"],
                     "compliance": item["agi_trajectory_compliance"],
                 }
                 for item in summary["evidence_bundles"]

@@ -21,7 +21,6 @@ from __future__ import annotations
 import logging
 import random
 from collections import deque
-from typing import Deque, Optional, Tuple
 
 import numpy as np
 
@@ -63,11 +62,19 @@ class NHSE_DQN(nn.Module):
 class NHSEDecider:
     """Decisor que otimiza a amplificação topológica da coerência (CQFI)."""
 
-    def __init__(self, nhse_engine: Optional[NHSEngine] = None,
-                 state_dim: int = 6, action_dim: int = 4, lr: float = 1e-3,
-                 gamma: float = 0.99, buffer_size: int = 10000,
-                 batch_size: int = 64, epsilon: float = 0.1,
-                 update_target_every: int = 100, seed: Optional[int] = None):
+    def __init__(
+        self,
+        nhse_engine: NHSEngine | None = None,
+        state_dim: int = 6,
+        action_dim: int = 4,
+        lr: float = 1e-3,
+        gamma: float = 0.99,
+        buffer_size: int = 10000,
+        batch_size: int = 64,
+        epsilon: float = 0.1,
+        update_target_every: int = 100,
+        seed: int | None = None,
+    ):
         self.nhse = nhse_engine or NHSEngine()
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -80,14 +87,14 @@ class NHSEDecider:
         self.loss_fn = nn.MSELoss()
         self.gamma = gamma
         self.batch_size = batch_size
-        self.buffer: Deque[Tuple] = deque(maxlen=buffer_size)
+        self.buffer: deque[tuple] = deque(maxlen=buffer_size)
         self.steps = 0
         self.update_target_every = update_target_every
         self.epsilon = epsilon
         self.rng = random.Random(seed)
 
     # ------------------------------------------------------------------ #
-    def act(self, state: np.ndarray, epsilon: Optional[float] = None) -> int:
+    def act(self, state: np.ndarray, epsilon: float | None = None) -> int:
         """Seleção epsilon-greedy da ação (0..3)."""
         eps = self.epsilon if epsilon is None else epsilon
         if self.rng.random() < eps:

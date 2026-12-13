@@ -19,11 +19,12 @@ use arkhe_agi_lean_bridge::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::cognition::{MeasuredMetrics, RsiProposalInput};
+use crate::attestation::MeasuredRsiDelta;
+use crate::cognition::MeasuredMetrics;
 use crate::error::DaemonError;
 
 /// Limites de política RSI fixados pelo daemon para verificação formal no kernel Lean 4.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub struct RsiPolicyBounds {
     /// Entropia mínima permitida pelo daemon.
     pub min_entropy: f64,
@@ -40,6 +41,32 @@ impl Default for RsiPolicyBounds {
             max_entropy: 1.50,
             max_loss_delta: 0.10,
         }
+    }
+}
+
+impl RsiPolicyBounds {
+    /// Valida que os limites constitucionais são finitos e consistentes.
+    pub fn validate(&self) -> Result<(), DaemonError> {
+        if !self.min_entropy.is_finite()
+            || !self.max_entropy.is_finite()
+            || !self.max_loss_delta.is_finite()
+        {
+            return Err(DaemonError::InvalidRequest(
+                "limites RSI fixados devem ser finitos".to_string(),
+            ));
+        }
+        if self.min_entropy < 0.0 || self.max_entropy < self.min_entropy {
+            return Err(DaemonError::InvalidRequest(
+                "limites RSI fixados inválidos: exigido 0.0 <= min_entropy <= max_entropy"
+                    .to_string(),
+            ));
+        }
+        if self.max_loss_delta < 0.0 {
+            return Err(DaemonError::InvalidRequest(
+                "limite RSI fixado max_loss_delta não pode ser negativo".to_string(),
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -124,14 +151,16 @@ impl FormalGate {
     /// constitucionais e limites padrão de política RSI do daemon.
     pub fn new(validator: Box<dyn FormalTransitionValidator>) -> Self {
         Self::with_rsi_bounds(validator, RsiPolicyBounds::default())
+            .expect("limites padrão RsiPolicyBounds são sempre válidos")
     }
 
     /// Cria o gate formal com limites explícitos de política RSI de propriedade do daemon.
     pub fn with_rsi_bounds(
         validator: Box<dyn FormalTransitionValidator>,
         rsi_bounds: RsiPolicyBounds,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, DaemonError> {
+        rsi_bounds.validate()?;
+        Ok(Self {
             validator,
             rsi_bounds,
             last_state: Mutex::new(TrackedState {
@@ -142,7 +171,7 @@ impl FormalGate {
                 },
                 violations: 0,
             }),
-        }
+        })
     }
 
     /// Retorna os limites de política RSI configurados neste daemon.
@@ -164,7 +193,7 @@ impl FormalGate {
     pub fn verify_transition(
         &self,
         measured: MeasuredMetrics,
-        rsi: Option<&RsiProposalInput>,
+        attested_rsi: Option<&MeasuredRsiDelta>,
     ) -> Result<FormalVerificationReceipt, DaemonError> {
         let next =
             AgiStateMetrics::from_floats(measured.safety, measured.utility, measured.capability)

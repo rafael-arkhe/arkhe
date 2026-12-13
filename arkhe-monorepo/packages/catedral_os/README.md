@@ -1,30 +1,30 @@
-# `catedral_os` — Unified Catedral OS Python Package
+# `catedral_os` — Pacote Python Unificado do Catedral OS
 
-Single canonical Python package replacing the duplicated `arkhe-monorepo/catedral_os_v*` Python trees and `arkhe-monorepo/catedral_shared/`.
+Pacote Python canônico único que substitui as árvores Python duplicadas `arkhe-monorepo/catedral_os_v*` e `arkhe-monorepo/catedral_shared/`.
 
-## Package Layout
+## Estrutura do Pacote
 
-- `catedral_os/veto/`: Canonical Anúbis hardware veto (`anubis_veto.py`, lazy `amaranth` import).
-- `catedral_os/persistence/`: Canonical append-only hash-chained `LocalLedger`, `IPFSLedger` (lazy `ipfshttpclient`), and `WormGraph`.
-- `catedral_os/validation/`: Canonical `_escape_prolog_atom`, `BaseLeanValidator`, `ConsolidationLeanValidator` (v280), `NHSELeanValidator` (v294), and `LeanRuntime` (v152).
-- `catedral_os/orchestration/`: Unified Prolog/HTTP orchestrators (`v87`, `v98`, `v145`), `NetworkOrchestrator`, and release runtimes (`v86`, `v100`, `v152`, `v280`, `v294`, `v304`).
-- `catedral_os/substrates/`: Version-scoped physics, RF, eSIM, and verification substrates.
-- `catedral_os/profiles/`: Thin declarative release profiles (`v86`, `v87`, `v98`, `v100`, `v145`, `v152`, `v280`, `v294`, `v304`).
-- `catedral_os/assets/`: Dashboards, shared JS, Prolog `.pl` knowledge bases, Lean invariants, and data files.
-- `formal/v304/lean/`: Lean 4 Lake package (`ProductionHardware.lean`).
+- `catedral_os/veto/`: Veto de hardware canônico Anúbis (`anubis_veto.py`, importação sob demanda de `amaranth`).
+- `catedral_os/persistence/`: `LocalLedger` canônico somente-acréscimo encadeado por hash, `IPFSLedger` (importação sob demanda de `ipfshttpclient`) e `WormGraph`.
+- `catedral_os/validation/`: `_escape_prolog_atom` canônico, `BaseLeanValidator`, `ConsolidationLeanValidator` (v280), `NHSELeanValidator` (v294) e `LeanRuntime` (v152).
+- `catedral_os/orchestration/`: Orquestradores unificados Prolog/HTTP (`v87`, `v98`, `v145`), `NetworkOrchestrator` e runtimes de release (`v86`, `v100`, `v152`, `v280`, `v294`, `v304`).
+- `catedral_os/substrates/`: Substratos versionados de física, RF, eSIM e verificação.
+- `catedral_os/profiles/`: Perfis declarativos enxutos de release (`v86`, `v87`, `v98`, `v100`, `v145`, `v152`, `v280`, `v294`, `v304`).
+- `catedral_os/assets/`: Painéis, JS compartilhado, bases de conhecimento Prolog `.pl`, invariantes Lean e arquivos de dados.
+- `formal/v304/lean/`: Pacote Lake Lean 4 (`ProductionHardware.lean`).
 
-## Installation & Usage
+## Instalação e Uso
 
 ```bash
 pip install -e arkhe-monorepo/packages/catedral_os
 
-# List all release profiles
+# Listar todos os perfis de release
 catedral-os --list-profiles
 
-# Describe a profile as JSON
+# Descrever um perfil em JSON
 catedral-os --profile v294 --describe-profile
 
-# Launch a specific release profile
+# Iniciar um perfil de release específico
 catedral-os --profile v98
 python3 -m catedral_os --profile v86 --cycles 5 --quiet
 ```

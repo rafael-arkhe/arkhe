@@ -13,7 +13,6 @@ import json
 import logging
 import os
 import sys
-from typing import Dict, Optional
 
 import torch
 from arkhe_zkagi_model import ZkAGI, ZkAGIConfig, create_validation_model, create_zkagi
@@ -26,17 +25,17 @@ logger = logging.getLogger(__name__)
 
 
 class TensorCommitmentVerifier:
-    def __init__(self, model: ZkAGI, expected_commitments: Optional[Dict[str, str]] = None):
+    def __init__(self, model: ZkAGI, expected_commitments: dict[str, str] | None = None):
         self.model = model
         self.expected = expected_commitments or {}
-        self.actual: Dict[str, str] = {}
-        self.results: Dict[str, bool] = {}
+        self.actual: dict[str, str] = {}
+        self.results: dict[str, bool] = {}
 
-    def compute_commitments(self) -> Dict[str, str]:
+    def compute_commitments(self) -> dict[str, str]:
         self.actual = self.model.get_tensor_commitments()
         return self.actual
 
-    def verify_all(self) -> Dict[str, bool]:
+    def verify_all(self) -> dict[str, bool]:
         if not self.actual:
             self.compute_commitments()
         if not self.expected:
@@ -52,7 +51,7 @@ class TensorCommitmentVerifier:
         expected = self.model._circuit_hash
         return computed == expected
 
-    def verify_theosis_consistency(self, input_ids: torch.Tensor) -> Dict:
+    def verify_theosis_consistency(self, input_ids: torch.Tensor) -> dict:
         self.model.eval()
         with torch.no_grad():
             out = self.model(input_ids, pantheon_active=True, retrocausal=False)
@@ -69,7 +68,7 @@ class TensorCommitmentVerifier:
             "logits_shape": list(out["logits"].shape),
         }
 
-    def commitment_proof(self) -> Dict:
+    def commitment_proof(self) -> dict:
         merkle_leaves = []
         commitments = self.actual if self.actual else self.compute_commitments()
         for name, h in sorted(commitments.items()):
@@ -90,11 +89,11 @@ class TensorCommitmentVerifier:
 
 
 def verify_model(
-    model_path: Optional[str] = None,
-    metadata_path: Optional[str] = None,
+    model_path: str | None = None,
+    metadata_path: str | None = None,
     validation_mode: bool = True,
     check_theosis: bool = True,
-) -> Dict:
+) -> dict:
     results = {"passed": 0, "failed": 0, "checks": []}
 
     if validation_mode:

@@ -14,8 +14,6 @@ import os
 import subprocess
 from dataclasses import dataclass, field
 from enum import Enum
-from pathlib import Path
-from typing import Dict, List, Optional, Tuple
 
 from catedral_os.assets import get_invariant_file
 
@@ -31,7 +29,7 @@ class InvariantStatus(Enum):
 
 @dataclass
 class VerificationReport:
-    checks: List[Tuple[str, InvariantStatus, str]] = field(default_factory=list)
+    checks: list[tuple[str, InvariantStatus, str]] = field(default_factory=list)
 
     @property
     def all_verified(self) -> bool:
@@ -41,7 +39,7 @@ class VerificationReport:
     def any_violated(self) -> bool:
         return any(s == InvariantStatus.VIOLATED for _, s, _ in self.checks)
 
-    def to_dict(self) -> Dict:
+    def to_dict(self) -> dict:
         return {
             label: {"status": status.value, "detail": detail}
             for label, status, detail in self.checks
@@ -56,7 +54,7 @@ class BaseLeanValidator:
 
     def verify_with_lean(
         self, timeout: int = 60, lean_bin: str = "lean"
-    ) -> Tuple[InvariantStatus, str]:
+    ) -> tuple[InvariantStatus, str]:
         """Checa o arquivo formal com o verificador Lean 4 (se instalado)."""
         path = self.theorem_file
         if not os.path.exists(path):
@@ -89,12 +87,12 @@ class ConsolidationLeanValidator(BaseLeanValidator):
     CPU_LIMIT_MB = 5.0
     MEM_LIMIT_MB = 100.0
 
-    def __init__(self, theorem_file: Optional[str] = None):
+    def __init__(self, theorem_file: str | None = None):
         default_path = str(get_invariant_file("v280", "ConsolidationInvariants.lean"))
         super().__init__(theorem_file if theorem_file is not None else default_path)
 
     # ------------------------------------------------------------------ #
-    def check_i238(self, history: List[float], tol: float = 1e-6) -> InvariantStatus:
+    def check_i238(self, history: list[float], tol: float = 1e-6) -> InvariantStatus:
         if len(history) < 2:
             return InvariantStatus.PENDING
         for i in range(len(history) - 1):
@@ -104,7 +102,7 @@ class ConsolidationLeanValidator(BaseLeanValidator):
 
     def check_i239(
         self,
-        history: List[float],
+        history: list[float],
         phi_star: float,
         window: int = CONV_WINDOW,
         tol: float = CONV_TOL,
@@ -162,7 +160,7 @@ class ConsolidationLeanValidator(BaseLeanValidator):
         return InvariantStatus.VIOLATED
 
     # ------------------------------------------------------------------ #
-    def verify(self, state: Dict[str, float]) -> VerificationReport:
+    def verify(self, state: dict[str, float]) -> VerificationReport:
         history = state.get("phi_history", [])
         phi_star = state.get("phi_star", 0.85)
         warp = state.get("warp", 0.0)
@@ -195,7 +193,7 @@ class NHSELeanValidator(BaseLeanValidator):
     CRAMER_RAO_LIMIT = 0.1
     MULTI_PARAMETER_THRESHOLD = 1.0
 
-    def __init__(self, theorem_file: Optional[str] = None):
+    def __init__(self, theorem_file: str | None = None):
         default_path = str(get_invariant_file("v294", "NHSEInvariants.lean"))
         super().__init__(theorem_file if theorem_file is not None else default_path)
 

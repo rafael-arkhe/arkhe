@@ -10,7 +10,6 @@ Substrato: 227-F (alineação ética), conceitos de coerência verbal.
 import re
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Dict, List, Optional, Tuple
 
 
 class Polarity(Enum):
@@ -50,8 +49,8 @@ class VerbalStatement:
     text: str
     polarity: Polarity = Polarity.NEUTRAL
     emotional_charge: float = 0.0
-    biochemical_impact: Dict[str, float] = field(default_factory=dict)
-    tokens: List[str] = field(default_factory=list)
+    biochemical_impact: dict[str, float] = field(default_factory=dict)
+    tokens: list[str] = field(default_factory=list)
 
     # ------------------------------------------------------------------
     # Construção
@@ -91,7 +90,7 @@ class VerbalStatement:
         }
 
 
-def _tokenize(text: str) -> List[str]:
+def _tokenize(text: str) -> list[str]:
     """Tokeniza minúsculas, preservando frases de múltiplas palavras do léxico."""
     lowered = text.lower()
     tokens = re.findall(r"[a-zà-ÿç]{2,}", lowered, flags=re.IGNORECASE)
@@ -110,7 +109,7 @@ def _classify(charge: float) -> Polarity:
     return Polarity.TOXIC
 
 
-def _biochemical_impact(charge: float) -> Dict[str, float]:
+def _biochemical_impact(charge: float) -> dict[str, float]:
     """
     Impacto neuroquímico estimado (variação relativa, sem pretensão clínica).
 

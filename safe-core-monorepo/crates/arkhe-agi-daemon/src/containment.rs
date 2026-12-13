@@ -9,7 +9,7 @@
 //!    intenção e dos argumentos de cada ferramenta — na cadeia temporal
 //!    [`TemporalHashChain`] do `arkhe-kernel-baremetal` e aciona o `watchdog` de liveness.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -20,7 +20,7 @@ use arkhe_prompt_detector::{DetectionVerdict, PromptInjectionDetector};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, RwLock};
 
 use crate::cognition::CognitiveProposal;
 use crate::error::DaemonError;
@@ -258,6 +258,126 @@ pub struct ContainmentDecision {
     pub tool_argument_hashes: Vec<ToolArgumentDigest>,
 }
 
+/// Valida um valor JSON contra um subconjunto determinístico de JSON Schema (`ToolDefinition::parameters`).
+pub(crate) fn validate_json_against_schema(
+    tool_name: &str,
+    value: &Value,
+    schema: &Value,
+) -> Result<(), String> {
+    let Some(schema_obj) = schema.as_object() else {
+        return Ok(());
+    };
+
+    if let Some(expected_type) = schema_obj.get("type").and_then(Value::as_str) {
+        let type_matches = match expected_type {
+            "object" => value.is_object(),
+            "array" => value.is_array(),
+            "string" => value.is_string(),
+            "boolean" => value.is_boolean(),
+            "number" => value.is_number(),
+            "integer" => value.as_i64().is_some() || value.as_u64().is_some(),
+            "null" => value.is_null(),
+            _ => true,
+        };
+        if !type_matches {
+            return Err(format!(
+                "ferramenta '{tool_name}': tipo JSON esperado '{expected_type}', recebido '{value}'"
+            ));
+        }
+    }
+
+    if let Some(allowed) = schema_obj.get("enum").and_then(Value::as_array) {
+        if !allowed.iter().any(|candidate| candidate == value) {
+            return Err(format!(
+                "ferramenta '{tool_name}': valor '{value}' não pertence ao conjunto enum permitido"
+            ));
+        }
+    }
+
+    if let Some(s) = value.as_str() {
+        let char_len = s.chars().count();
+        if let Some(min_len) = schema_obj.get("minLength").and_then(Value::as_u64) {
+            if (char_len as u64) < min_len {
+                return Err(format!(
+                    "ferramenta '{tool_name}': string menor que minLength ({min_len})"
+                ));
+            }
+        }
+        if let Some(max_len) = schema_obj.get("maxLength").and_then(Value::as_u64) {
+            if (char_len as u64) > max_len {
+                return Err(format!(
+                    "ferramenta '{tool_name}': string maior que maxLength ({max_len})"
+                ));
+            }
+        }
+    }
+
+    if let Some(n) = value.as_f64() {
+        if let Some(min) = schema_obj.get("minimum").and_then(Value::as_f64) {
+            if n < min {
+                return Err(format!(
+                    "ferramenta '{tool_name}': número {n} abaixo do mínimo {min}"
+                ));
+            }
+        }
+        if let Some(max) = schema_obj.get("maximum").and_then(Value::as_f64) {
+            if n > max {
+                return Err(format!(
+                    "ferramenta '{tool_name}': número {n} acima do máximo {max}"
+                ));
+            }
+        }
+    }
+
+    if let Some(obj) = value.as_object() {
+        if let Some(required) = schema_obj.get("required").and_then(Value::as_array) {
+            for req in required {
+                if let Some(field) = req.as_str() {
+                    if !obj.contains_key(field) {
+                        return Err(format!(
+                            "ferramenta '{tool_name}': campo obrigatório '{field}' ausente em arguments_json"
+                        ));
+                    }
+                }
+            }
+        }
+
+        let props = schema_obj.get("properties").and_then(Value::as_object);
+        if let Some(props_map) = props {
+            for (k, prop_schema) in props_map {
+                if let Some(prop_val) = obj.get(k) {
+                    validate_json_against_schema(tool_name, prop_val, prop_schema)?;
+                }
+            }
+        }
+
+        if schema_obj
+            .get("additionalProperties")
+            .and_then(Value::as_bool)
+            == Some(false)
+        {
+            for k in obj.keys() {
+                let known = props.map(|p| p.contains_key(k)).unwrap_or(false);
+                if !known {
+                    return Err(format!(
+                        "ferramenta '{tool_name}': propriedade adicional não permitida '{k}'"
+                    ));
+                }
+            }
+        }
+    }
+
+    if let Some(arr) = value.as_array() {
+        if let Some(item_schema) = schema_obj.get("items") {
+            for item in arr {
+                validate_json_against_schema(tool_name, item, item_schema)?;
+            }
+        }
+    }
+
+    Ok(())
+}
+
 /// Módulo de contenção determinística combinando `arkhe-kernel-baremetal`,
 /// validação de argumentos JSON, detecção de prompt injection e tokens de capacidade.
 pub struct DeterministicContainment {
@@ -265,6 +385,7 @@ pub struct DeterministicContainment {
     capability_tokens: Vec<CapabilityToken>,
     denied_tools: Vec<String>,
     prompt_detector: PromptInjectionDetector,
+    tool_schemas: RwLock<HashMap<String, ToolDefinition>>,
     temporal_chain: Mutex<Box<TemporalHashChain>>,
 }
 
@@ -285,6 +406,7 @@ impl DeterministicContainment {
             capability_tokens,
             denied_tools,
             prompt_detector: PromptInjectionDetector::new(),
+            tool_schemas: RwLock::new(HashMap::new()),
             temporal_chain: Mutex::new(Box::new(TemporalHashChain::new(1))),
         })
     }
@@ -357,6 +479,10 @@ impl DeterministicContainment {
 
             let parsed_args = parse_tool_arguments_object(&tool.arguments_json)?;
             scan_json_for_prompt_injection(&self.prompt_detector, &tool.name, &parsed_args, 0)?;
+            if let Some(def) = schemas.get(&tool.name) {
+                validate_json_against_schema(&tool.name, &parsed_args, &def.parameters)
+                    .map_err(DaemonError::ContainmentDenied)?;
+            }
             let arguments_hash_hex = canonical_tool_arguments_hash_hex(&tool.arguments_json)?;
 
             approved_tools.push(tool.name.clone());
