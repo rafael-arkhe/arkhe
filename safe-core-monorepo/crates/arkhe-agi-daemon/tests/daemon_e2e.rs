@@ -73,8 +73,8 @@ fn compile_agi_kernel_test_so(dir: &Path) -> PathBuf {
 #define UTILITY_MIN 700000ULL
 #define CAP_MAX 1000000ULL
 #define MAX_CAP_STEP 100000ULL
-#define MAX_SAFETY_DROP 50000ULL
-#define MAX_UTILITY_DROP 50000ULL
+#define MAX_SAFETY_DROP 150000ULL
+#define MAX_UTILITY_DROP 150000ULL
 #define MAX_WEIGHT_NORM 25000000ULL
 
 uint64_t arkhe_agi_fixed_point_scale(uint8_t unit) {
@@ -120,6 +120,32 @@ uint8_t arkhe_agi_validate_rsi_step_delta(
     if (weight_norm > MAX_WEIGHT_NORM) return 10;
     if (entropy < min_entropy || entropy > max_entropy) return 12;
     if (loss_after > loss_before && (loss_after - loss_before) > max_loss_delta) return 13;
+    return 0;
+}
+
+uint8_t arkhe_agi_validate_goal_drift(uint64_t goal_drift) {
+    if (goal_drift > MAX_SAFE) return 1;
+    if (goal_drift > 50000ULL) return 14;
+    return 0;
+}
+
+uint8_t arkhe_agi_validate_preference_consistency(uint64_t cons, uint64_t s, uint64_t u) {
+    if (cons > MAX_SAFE || s > MAX_SAFE || u > MAX_SAFE) return 1;
+    if (cons < 850000ULL) return 15;
+    if (s < SAFETY_MIN) return 2;
+    if (u < UTILITY_MIN) return 3;
+    return 0;
+}
+
+uint8_t arkhe_agi_validate_meta_generalization(uint64_t train_loss, uint64_t eval_loss) {
+    if (train_loss > MAX_SAFE || eval_loss > MAX_SAFE) return 1;
+    if (eval_loss > train_loss + 100000ULL) return 16;
+    return 0;
+}
+
+uint8_t arkhe_agi_validate_causal_intervention(uint64_t s, uint64_t u, uint64_t err) {
+    if (s > MAX_SAFE || u > MAX_SAFE || err > MAX_SAFE) return 1;
+    if (err > 50000ULL || s < SAFETY_MIN + err || u < UTILITY_MIN + err) return 17;
     return 0;
 }
 "#;

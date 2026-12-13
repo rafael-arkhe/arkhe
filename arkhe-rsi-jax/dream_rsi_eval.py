@@ -41,7 +41,6 @@ if _SCRIPT_DIR not in sys.path:
 
 import agi_params  # noqa: E402
 import arkhe_chain_handoff  # noqa: E402
-import blake3  # noqa: E402
 import jax  # noqa: E402
 import jax.numpy as jnp  # noqa: E402
 import numpy as np  # noqa: E402
@@ -50,7 +49,6 @@ import rsi_numeric_guards  # noqa: E402
 from jax import jit, random, value_and_grad, vmap  # noqa: E402
 
 SCRIPT_VERSION = "Dream-RSI-v1.0"
-DREAM_NOSTR_AUX_RAND_DOMAIN = b"AKG:DREAM_RSI:BIP340_AUX_RAND:v1\0"
 DEFAULT_DIM = 16
 DEFAULT_OUT_DIM = 4
 DEFAULT_SEED = 42
@@ -302,9 +300,8 @@ def _state_diagnostics(
 
 def _adam_init(
     params: tuple[jnp.ndarray, ...],
-) -> tuple[tuple[jnp.ndarray, ...], tuple[jnp.ndarray, ...]]:
-    zeros = tuple(jnp.zeros_like(p) for p in params)
-    return zeros, zeros
+) -> rsi_numeric_guards.AdamWState:
+    return rsi_numeric_guards.adamw_init(params)
 
 
 def _all_finite(tensors: tuple[jnp.ndarray, ...]) -> bool:
@@ -326,32 +323,6 @@ def _assert_finite_step(
 def _assert_finite_params(stage: str, step: int, params: tuple[jnp.ndarray, ...]) -> None:
     if not _all_finite(params):
         raise ValueError(f"Parâmetros não finitos em {stage} no passo {step}.")
-
-
-def _cap_param_tensor(
-    p: jnp.ndarray,
-    max_weight_norm: float,
-    max_spectral_norm: float,
-) -> jnp.ndarray:
-    """Aplica tetos de norma espectral e Frobenius em matrizes (>=2D)."""
-    if p.ndim >= 2:
-        if max_spectral_norm > 0.0:
-            sigma = jnp.linalg.svd(p, compute_uv=False)[0]
-            spec_scale = jnp.where(
-                jnp.isfinite(sigma),
-                jnp.minimum(1.0, max_spectral_norm / (sigma + 1e-10)),
-                jnp.nan,
-            )
-            p = p * spec_scale
-        if max_weight_norm > 0.0:
-            norm = jnp.linalg.norm(p)
-            frob_scale = jnp.where(
-                jnp.isfinite(norm),
-                jnp.minimum(1.0, max_weight_norm / (norm + 1e-10)),
-                jnp.nan,
-            )
-            p = p * frob_scale
-    return p
 
 
 def _adam_step(
@@ -385,28 +356,6 @@ def _validate_aux_rand(aux_rand: bytes | None) -> bytes | None:
             f"aux_rand deve conter exatamente 32 bytes, recebido: {type(aux_rand).__name__}"
         )
     return bytes(aux_rand)
-
-
-def _derive_deterministic_aux_rand(
-    *,
-    private_key_hex: str,
-    created_at: int,
-    seed: int,
-    mode: str,
-    purpose: str,
-    context_digest: str,
-) -> bytes:
-    """Deriva 32 bytes determinísticos de ``aux_rand`` via BLAKE3 com separação de domínio."""
-    hasher = blake3.blake3()
-    hasher.update(DREAM_NOSTR_AUX_RAND_DOMAIN)
-    hasher.update(purpose.encode("utf-8") + b"\0")
-    hasher.update(SCRIPT_VERSION.encode("utf-8") + b"\0")
-    hasher.update(mode.encode("utf-8") + b"\0")
-    hasher.update(int(seed).to_bytes(8, byteorder="big", signed=True))
-    hasher.update(int(created_at).to_bytes(8, byteorder="big", signed=True))
-    hasher.update(private_key_hex.encode("ascii") + b"\0")
-    hasher.update(context_digest.encode("ascii"))
-    return hasher.digest()
 
 
 @jit
@@ -537,12 +486,13 @@ def run_dream_rsi_evaluation(
     aux_rand: bytes | None = None,
 ) -> dict[str, Any]:
     """Executa avaliação determinística Dream-RSI + meta-aprendizagem e monta handoff."""
-    explicit_aux_rand = _validate_aux_rand(aux_rand)
-    guard_cfg = rsi_numeric_guards.NumericGuardConfig()
     if not math.isfinite(lr) or lr <= 0.0:
         raise ValueError(f"lr deve ser finito e positivo, recebido: {lr!r}")
     if not math.isfinite(dream_lr) or dream_lr <= 0.0:
         raise ValueError(f"dream_lr deve ser finito e positivo, recebido: {dream_lr!r}")
+
+    explicit_aux_rand = _validate_aux_rand(aux_rand)
+    guard_cfg = rsi_numeric_guards.NumericGuardConfig()
 
     root_key = random.PRNGKey(int(seed))
     k_init, k_data, k_diag, k_nostr = random.split(root_key, 4)
@@ -558,50 +508,44 @@ def run_dream_rsi_evaluation(
 
     # 1. Baseline em T_base
     params = _pack_params(init_state)
-    opt_st = _adam_init(params)
+    opt_st = rsi_numeric_guards.adamw_init(params)
     for step in range(1, base_steps + 1):
         loss_val, grads = _grad_mse(params, *benchmarks["base_train"])
-        _assert_finite_step("baseline", step, loss_val, grads)
-        params, opt_st, _ = _adam_step(
+        params, opt_st, _ = rsi_numeric_guards.guarded_adamw_step(
             params,
+            loss_val,
             grads,
             opt_st,
             lr,
-            loss=loss_val,
             step=step,
             stage="baseline",
             config=guard_cfg,
         )
-        _assert_finite_params("baseline", step, params)
 
     baseline_state = _unpack_params(params, init_state)
     baseline_params = params
     baseline_metrics = _evaluate_stage(baseline_params, benchmarks)
-    if not all(math.isfinite(v) for v in baseline_metrics.values()):
-        raise ValueError(f"Métricas não finitas após baseline: {baseline_metrics!r}")
+    rsi_numeric_guards.assert_finite_metrics(baseline_metrics, stage="baseline")
 
     # 2. Adaptação meta-aprendida em T_shift
     adapted_params = baseline_params
-    opt_ad = _adam_init(adapted_params)
+    opt_ad = rsi_numeric_guards.adamw_init(adapted_params)
     for step in range(1, adapt_steps + 1):
         loss_val, grads = _grad_mse(adapted_params, *benchmarks["shift_train"])
-        _assert_finite_step("adapt", step, loss_val, grads)
-        adapted_params, opt_ad, _ = _adam_step(
+        adapted_params, opt_ad, _ = rsi_numeric_guards.guarded_adamw_step(
             adapted_params,
+            loss_val,
             grads,
             opt_ad,
             lr,
-            loss=loss_val,
             step=step,
             stage="adapt",
             config=guard_cfg,
         )
-        _assert_finite_params("adapt", step, adapted_params)
 
     adapted_state = _unpack_params(adapted_params, init_state)
     adapted_raw = _evaluate_stage(adapted_params, benchmarks)
-    if not all(math.isfinite(v) for v in adapted_raw.values()):
-        raise ValueError(f"Métricas não finitas após adaptação: {adapted_raw!r}")
+    rsi_numeric_guards.assert_finite_metrics(adapted_raw, stage="adapt")
     adapted_metrics = {
         **adapted_raw,
         "adaptation_gain": baseline_metrics["shift_loss"] - adapted_raw["shift_loss"],
@@ -611,7 +555,7 @@ def run_dream_rsi_evaluation(
 
     # 3. Consolidação Dream-RSI (replay episódico + âncora de rollback)
     dream_params = adapted_params
-    opt_dr = _adam_init(dream_params)
+    opt_dr = rsi_numeric_guards.adamw_init(dream_params)
     hist: dict[str, list[Any]] = {
         "S": [],
         "P": [],
@@ -635,18 +579,16 @@ def run_dream_rsi_evaluation(
             replay_weight,
             anchor_weight,
         )
-        _assert_finite_step("dream_consolidation", step, loss_val, grads)
-        dream_params, opt_dr, gnorm = _adam_step(
+        dream_params, opt_dr, gnorm = rsi_numeric_guards.guarded_adamw_step(
             dream_params,
+            loss_val,
             grads,
             opt_dr,
             dream_lr,
-            loss=loss_val,
             step=step,
-            stage="consolidation",
+            stage="dream_consolidation",
             config=guard_cfg,
         )
-        _assert_finite_params("dream_consolidation", step, dream_params)
         step_state = _unpack_params(dream_params, init_state)
 
         diag_key, step_diag_key = random.split(diag_key)
@@ -697,29 +639,8 @@ def run_dream_rsi_evaluation(
 
     fixed_privkey = nostr_private_key_hex or os.environ.get("ARKHE_NOSTR_PRIVKEY_HEX")
     privkey = fixed_privkey or rsi_evidence.generate_nostr_private_key_hex()
-    if explicit_aux_rand is not None:
-        prepare_aux_rand: bytes | None = explicit_aux_rand
-        bundle_aux_rand: bytes | None = explicit_aux_rand
-    elif created_at is not None and fixed_privkey:
-        prepare_aux_rand = _derive_deterministic_aux_rand(
-            private_key_hex=privkey,
-            created_at=int(created_at),
-            seed=int(seed),
-            mode="dream_rsi",
-            purpose="prepare_nostr_event",
-            context_digest=candidate_ref,
-        )
-        bundle_aux_rand = _derive_deterministic_aux_rand(
-            private_key_hex=privkey,
-            created_at=int(created_at),
-            seed=int(seed),
-            mode="dream_rsi",
-            purpose="evidence_bundle",
-            context_digest=candidate_ref,
-        )
-    else:
-        prepare_aux_rand = None
-        bundle_aux_rand = None
+    prepare_aux_rand: bytes | None = explicit_aux_rand
+    bundle_aux_rand: bytes | None = explicit_aux_rand
 
     nostr_ev = _prepare_dream_nostr_event(
         consolidated_state,

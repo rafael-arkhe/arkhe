@@ -1,7 +1,8 @@
 import { Button, Tab, TabList, Tabs, ThemeToggle, TopNav, useLocale } from '@arkhe/ui';
 import type { ReactNode } from 'react';
-
-import { TechnicalDetails, type WasmState } from './verification/shared-ui';
+import { DOCS_URLS } from './docs-links';
+import styles from './VerifierShell.module.css';
+import { TechnicalDetails, TroubleshootingLink, type WasmState } from './verification/shared-ui';
 
 export interface VerifierShellTab<T extends string = string> {
   id: T;
@@ -53,19 +54,23 @@ export function VerifierShell<T extends string = string>({
         <TopNav
           skipToMainHref="#ovb-main"
           skipToMainLabel={skipToMainLabel ?? catalog.app.ovb.skipToMain}
+          docsHref={DOCS_URLS.index}
+          docsLabel={catalog.shell.topNav.docsLinkLabel}
           showModeToggle={false}
           showSearch={false}
           statusSlot={null}
           showLocaleSelector
           navigation={
-            <TabList className="ovb-tabs" aria-label={navAriaLabel}>
+            <TabList className={styles.tabList} aria-label={navAriaLabel}>
               {tabs.map((tab) => (
                 <Tab
                   key={tab.id}
                   value={tab.id}
                   disabled={tab.disabled}
                   data-testid={tab.testId ?? `nav-tab-${tab.id}`}
-                  className={`ovb-tabs__item ${activeTab === tab.id ? 'ovb-tabs__item--active' : ''}`}
+                  className={
+                    activeTab === tab.id ? `${styles.tab} ${styles.tabActive}` : styles.tab
+                  }
                 >
                   {tab.label}
                 </Tab>
@@ -90,10 +95,15 @@ export function VerifierShell<T extends string = string>({
               </div>
               <p className="ovb-text-muted">{wasm.error.summary}</p>
               <p className="ovb-text-muted">{wasm.error.hint}</p>
-              <TechnicalDetails
-                detail={wasm.error.rawDetail}
-                ariaLabel={catalog.app.wasmFailedCard.detailsAriaLabel}
-              />
+              <div className="ovb-error-meta">
+                {wasm.error.docsUrl && (
+                  <TroubleshootingLink href={wasm.error.docsUrl} testId="wasm-error-docs-link" />
+                )}
+                <TechnicalDetails
+                  detail={wasm.error.rawDetail}
+                  ariaLabel={catalog.app.wasmFailedCard.detailsAriaLabel}
+                />
+              </div>
             </section>
           )}
 

@@ -8,6 +8,7 @@ reexportações de módulo e trajetórias numéricas de ambos os scripts.
 import datetime
 import os
 import sys
+from dataclasses import dataclass
 from functools import partial
 from typing import Any, NamedTuple
 
@@ -20,6 +21,7 @@ _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 
+import agi_params  # noqa: E402
 import rsi_evidence  # noqa: E402
 import rsi_provenance  # noqa: E402
 
@@ -41,6 +43,10 @@ DEFAULT_MAX_WEIGHT_NORM = 25.0
 DEFAULT_MAX_SPECTRAL_NORM = 2.5
 DEFAULT_MAX_1D_RMS = 1.0
 DEFAULT_WARMUP_STEPS = 5
+DEFAULT_MAX_BACKTRACK_STEPS = 10
+HIGH_DIM_SHARP_WARMUP_THRESHOLD = 64
+HIGH_DIM_SHARP_MIN_WARMUP_STEPS = 10
+STEP_BOUND_MARGIN = 1e-4
 DEFAULT_EIG_JITTER = 0.0
 FIXED_ENSEMBLE_KEY = random.PRNGKey(2024)  # chave fixa p/ compatibilidade de testes
 
@@ -397,9 +403,174 @@ def _clip(grads, clip_norm):
     return jax.tree_util.tree_map(lambda g: g * coeff, grads), gnorm
 
 
+def _scheduled_step_lr(lr, step, warmup_steps, mode, dim):
+    """Cronograma de learning rate com warmup gradual para sharp em alta dimensão."""
+    if warmup_steps <= 0:
+        return lr
+    eff_warmup = warmup_steps
+    if mode == "sharp" and dim >= HIGH_DIM_SHARP_WARMUP_THRESHOLD:
+        eff_warmup = max(warmup_steps, HIGH_DIM_SHARP_MIN_WARMUP_STEPS)
+    if step >= eff_warmup:
+        return lr
+    frac = (step + 1) / eff_warmup
+    if mode == "sharp":
+        return lr * (frac * frac)
+    return lr * frac
+
+
+def _eval_ensemble_entropy_and_purity(
+    Lambda,
+    B,
+    W1,
+    b1,
+    W2,
+    b2,
+    key,
+    n_samples=DEFAULT_ENSEMBLE_N,
+    pert=DEFAULT_PERT,
+    eig_jitter=DEFAULT_EIG_JITTER,
+    density_matrix_fn=density_matrix,
+):
+    """Avalia S(rho) e P=Tr(rho^2) em uma única passagem (Gram dual quando N < dim)."""
+    dim = Lambda.shape[0]
+    if n_samples < dim:
+        mat = gram_matrix(Lambda, B, W1, b1, W2, b2, key, n_samples, pert)
+    else:
+        mat = density_matrix_fn(Lambda, B, W1, b1, W2, b2, key, n_samples, pert)
+    return von_neumann_entropy(mat, eig_jitter), purity(mat)
+
+
+# ==============================================================================
+# CONFIGURAÇÕES OPCIONAIS DE EWC E EXPERIENCE REPLAY (APRENDIZADO CONTÍNUO)
+# ==============================================================================
+
+
+@dataclass(frozen=True)
+class EWCConfig:
+    """Configuração opcional de Elastic Weight Consolidation (EWC) para `run_training_loop`."""
+
+    enabled: bool = False
+    ewc_lambda: float = 10.0
+    fisher_ema_decay: float = 0.9
+    anchor_params: tuple | None = None
+    fisher_diag: tuple | None = None
+
+
+@dataclass(frozen=True)
+class ReplayBufferConfig:
+    """Configuração opcional de buffer de experience replay para `run_training_loop`."""
+
+    enabled: bool = False
+    capacity: int = 32
+    batch_size: int = 4
+    replay_weight: float = 0.25
+
+
+def compute_diagonal_fisher(
+    params,
+    keys,
+    *,
+    loss_fn,
+    loss_extra_args=(),
+    value_and_grad_fn=value_and_grad,
+    n_samples=DEFAULT_ENSEMBLE_N,
+    pert=DEFAULT_PERT,
+):
+    """Estima a diagonal empírica de Fisher (média dos gradientes ao quadrado) sobre `keys`."""
+    if not keys:
+        return tuple(jnp.zeros_like(p) for p in params)
+    acc = tuple(jnp.zeros_like(p) for p in params)
+    for k in keys:
+        _loss, grads = value_and_grad_fn(loss_fn)(params, k, n_samples, pert, *loss_extra_args)
+        acc = tuple(a + g * g for a, g in zip(acc, grads))
+    denom = float(len(keys))
+    return tuple(a / denom for a in acc)
+
+
+def _ewc_quadratic_penalty(params, anchor_params, fisher_diag, ewc_lambda: float):
+    total = jnp.array(0.0)
+    for p, p_star, f in zip(params, anchor_params, fisher_diag):
+        diff = p - p_star
+        total = total + jnp.sum(f * diff * diff)
+    return 0.5 * float(ewc_lambda) * total
+
+
 # ==============================================================================
 # LOOP DE TREINO COMPARTILHADO
 # ==============================================================================
+
+
+def compute_ewc_penalty(params, reference_params, fisher_diag, ewc_lambda):
+    """Calcula a penalidade quadrática EWC e seu gradiente analítico sobre uma pytree de parâmetros."""
+    lam = float(ewc_lambda)
+    if lam <= 0.0 or reference_params is None or fisher_diag is None:
+        zeros = jax.tree_util.tree_map(jnp.zeros_like, params)
+        return jnp.array(0.0, dtype=jnp.float32), zeros
+
+    diffs = jax.tree_util.tree_map(lambda p, ref: p - ref, params, reference_params)
+    weighted_sq = jax.tree_util.tree_map(
+        lambda f, d: jnp.sum(jnp.maximum(f, 0.0) * (d * d)),
+        fisher_diag,
+        diffs,
+    )
+    penalty = 0.5 * lam * sum(jax.tree_util.tree_leaves(weighted_sq))
+    ewc_grads = jax.tree_util.tree_map(
+        lambda f, d: lam * jnp.maximum(f, 0.0) * d,
+        fisher_diag,
+        diffs,
+    )
+    return penalty, ewc_grads
+
+
+def build_ewc_metadata(
+    *,
+    ewc_lambda: float,
+    fisher_diag,
+    reference_params,
+    final_params,
+    ewc_penalties: list[float],
+    replay_active: bool,
+    replay_weight: float,
+    replay_buffer_size: int,
+    replay_capacity: int,
+) -> dict:
+    """Constrói metadados EWC/replay determinísticos para handoff ao MetacognitiveGate."""
+    if fisher_diag is not None:
+        fisher_trace = float(
+            sum(float(jnp.sum(jnp.maximum(f, 0.0))) for f in jax.tree_util.tree_leaves(fisher_diag))
+        )
+    else:
+        fisher_trace = 0.0
+
+    if reference_params is not None:
+        delta_sq = sum(
+            float(jnp.sum((p - r) * (p - r)))
+            for p, r in zip(
+                jax.tree_util.tree_leaves(final_params),
+                jax.tree_util.tree_leaves(reference_params),
+            )
+        )
+        parameter_delta_l2 = float(jnp.sqrt(delta_sq))
+    else:
+        parameter_delta_l2 = 0.0
+
+    mean_penalty = float(sum(ewc_penalties) / len(ewc_penalties)) if ewc_penalties else 0.0
+    max_penalty = float(max(ewc_penalties)) if ewc_penalties else 0.0
+
+    return {
+        "ewc_active": bool(
+            ewc_lambda > 0.0 and reference_params is not None and fisher_diag is not None
+        ),
+        "ewc_lambda": float(ewc_lambda),
+        "fisher_trace": fisher_trace,
+        "parameter_delta_l2": parameter_delta_l2,
+        "mean_ewc_penalty": mean_penalty,
+        "max_ewc_penalty": max_penalty,
+        "replay_active": bool(replay_active),
+        "replay_weight": float(replay_weight),
+        "replay_buffer_size": int(replay_buffer_size),
+        "replay_capacity": int(replay_capacity),
+    }
 
 
 def run_training_loop(
@@ -413,6 +584,7 @@ def run_training_loop(
     density_matrix_fn=density_matrix,
     steps=DEFAULT_STEPS,
     lr=DEFAULT_LR,
+    mode=DEFAULT_MODE,
     optimizer=DEFAULT_OPTIMIZER,
     n_samples=DEFAULT_ENSEMBLE_N,
     pert=DEFAULT_PERT,
@@ -423,17 +595,43 @@ def run_training_loop(
     max_spectral_norm=DEFAULT_MAX_SPECTRAL_NORM,
     max_1d_rms=DEFAULT_MAX_1D_RMS,
     warmup_steps=DEFAULT_WARMUP_STEPS,
+    max_backtrack_steps=DEFAULT_MAX_BACKTRACK_STEPS,
     eval_key=None,
+    eval_loss_fn=None,
     train_key_mode="stochastic",
     grad_norm_key="grad_norm",
     include_lambda_ratio=False,
     include_m_norm=False,
+    ewc_lambda=0.0,
+    ewc_reference_params=None,
+    ewc_fisher_diag=None,
+    replay_buffer=None,
+    replay_loss_fn=None,
+    replay_weight=0.0,
+    replay_capacity=0,
 ):
-    """Executa o loop de treino RSI com guardas de NaN, rollback, clipping e warmup."""
+    """Executa o loop de treino RSI com guardas de NaN, rollback, clipping,
+    warmup, backtracking e hooks opcionais de EWC/replay.
+    """
     params = (state.B, state.W1, state.b1, state.W2, state.b2, state.Lambda)
+    ewc_enabled = (
+        float(ewc_lambda) > 0.0 and ewc_reference_params is not None and ewc_fisher_diag is not None
+    )
+    replay_enabled = replay_loss_fn is not None and float(replay_weight) > 0.0
+    active_replay_buffer = list(replay_buffer) if replay_buffer is not None else []
+    if replay_capacity > 0 and len(active_replay_buffer) > replay_capacity:
+        active_replay_buffer = active_replay_buffer[-int(replay_capacity) :]
+
+    fisher_acc = jax.tree_util.tree_map(jnp.zeros_like, params)
+    fisher_steps = 0
 
     if eval_key is None:
         key, eval_key = random.split(key)
+
+    if eval_loss_fn is None:
+
+        def eval_loss_fn(s_val, p_val):
+            return float(s_val) if mode == "sharp" else float(p_val)
 
     if train_key_mode == "fixed":
         key, train_ensemble_key = random.split(key)
@@ -456,18 +654,50 @@ def run_training_loop(
     hist = {k: [] for k in metric_keys}
     hist["aborted"] = False
     hist["abort_reason"] = None
+    if ewc_enabled:
+        hist["ewc_penalty"] = []
+    if replay_enabled:
+        hist["replay_loss"] = []
+
+    max_purity_delta = agi_params.PERTURBATION_TOLERANCE - STEP_BOUND_MARGIN
+    max_loss_delta = agi_params.MAX_STEP_DELTA - STEP_BOUND_MARGIN
 
     for step in range(steps):
         if train_key_mode == "stochastic":
-            key, k_loss, k_pair = random.split(key, 3)
+            key, k_loss, k_pair, k_replay = random.split(key, 4)
             loss_key = k_loss
         else:
-            key, k_pair = random.split(key)
+            key, k_pair, k_replay = random.split(key, 3)
             loss_key = train_ensemble_key
 
         loss, grads = value_and_grad_fn(loss_fn)(
             params, loss_key, n_samples, pert, *loss_extra_args
         )
+
+        # Acumula estimativa diagonal de Fisher a partir dos gradientes da tarefa antes de EWC/replay.
+        if _all_finite(grads):
+            fisher_acc = jax.tree_util.tree_map(lambda acc, g: acc + g * g, fisher_acc, grads)
+            fisher_steps += 1
+
+        step_ewc_penalty = 0.0
+        if ewc_enabled:
+            ewc_pen, ewc_grads = compute_ewc_penalty(
+                params, ewc_reference_params, ewc_fisher_diag, ewc_lambda
+            )
+            step_ewc_penalty = float(ewc_pen)
+            loss = loss + ewc_pen
+            grads = jax.tree_util.tree_map(lambda g, eg: g + eg, grads, ewc_grads)
+
+        step_replay_loss = 0.0
+        if replay_enabled and len(active_replay_buffer) > 0:
+            r_loss, r_grads = value_and_grad_fn(replay_loss_fn)(
+                params, active_replay_buffer, k_replay
+            )
+            step_replay_loss = float(r_loss)
+            loss = loss + float(replay_weight) * r_loss
+            grads = jax.tree_util.tree_map(
+                lambda g, rg: g + float(replay_weight) * rg, grads, r_grads
+            )
 
         if not bool(jnp.isfinite(loss)):
             hist["aborted"] = True
@@ -481,37 +711,88 @@ def run_training_loop(
             break
 
         grads, gnorm = _clip(grads, clip_norm)
-        step_lr = lr * (step + 1) / warmup_steps if warmup_steps > 0 and step < warmup_steps else lr
-        cand_params, cand_opt_state = opt_update(
-            params,
-            grads,
-            opt_state,
-            step_lr,
-            weight_decay=weight_decay,
-            max_weight_norm=max_weight_norm,
-            max_spectral_norm=max_spectral_norm,
-            max_1d_rms=max_1d_rms,
-        )
+        step_lr = _scheduled_step_lr(lr, step, warmup_steps, mode, state.dim)
+        prev_P = hist["P"][-1] if hist["P"] else None
+        prev_loss = hist["loss"][-1] if hist["loss"] else None
 
-        if not _all_finite(cand_params):
-            hist["aborted"] = True
-            hist["abort_reason"] = f"non-finite params at step {step}"
-            print(f"    [!] Abortando treino: {hist['abort_reason']}")
+        cand_lr = step_lr
+        accepted = False
+        aborted_step = False
+        cand_params = params
+        cand_opt_state = opt_state
+        S_val = None
+        eval_loss = None
+
+        for _ in range(max_backtrack_steps + 1):
+            cand_params, cand_opt_state = opt_update(
+                params,
+                grads,
+                opt_state,
+                cand_lr,
+                weight_decay=weight_decay,
+                max_weight_norm=max_weight_norm,
+                max_spectral_norm=max_spectral_norm,
+                max_1d_rms=max_1d_rms,
+            )
+
+            if not _all_finite(cand_params):
+                hist["aborted"] = True
+                hist["abort_reason"] = f"non-finite params at step {step}"
+                print(f"    [!] Abortando treino: {hist['abort_reason']}")
+                aborted_step = True
+                break
+
+            B, W1, b1, W2, b2, Lambda = cand_params
+            # Métricas com chave held-out fixa -> dinâmica pura sem vazamento
+            S_val, P_val = _eval_ensemble_entropy_and_purity(
+                Lambda,
+                B,
+                W1,
+                b1,
+                W2,
+                b2,
+                eval_key,
+                n_samples,
+                pert,
+                eig_jitter,
+                density_matrix_fn=density_matrix_fn,
+            )
+            if not (bool(jnp.isfinite(S_val)) and bool(jnp.isfinite(P_val))):
+                hist["aborted"] = True
+                hist["abort_reason"] = f"non-finite S at step {step}"
+                print(f"    [!] Abortando treino: {hist['abort_reason']}")
+                aborted_step = True
+                break
+
+            eval_loss = float(eval_loss_fn(S_val, P_val))
+            if prev_P is None:
+                accepted = True
+                break
+
+            purity_ok = abs(float(P_val) - prev_P) <= max_purity_delta
+            loss_ok = (eval_loss - prev_loss) <= max_loss_delta
+            if purity_ok and loss_ok:
+                accepted = True
+                break
+
+            cand_lr *= 0.5
+
+        if aborted_step:
             break
 
-        B, W1, b1, W2, b2, Lambda = cand_params
-        # Métricas com chave held-out fixa -> dinâmica pura sem vazamento
-        S_val = entropy_from_ensemble(
-            Lambda, B, W1, b1, W2, b2, eval_key, n_samples, pert, eig_jitter
-        )
-        if not bool(jnp.isfinite(S_val)):
-            hist["aborted"] = True
-            hist["abort_reason"] = f"non-finite S at step {step}"
-            print(f"    [!] Abortando treino: {hist['abort_reason']}")
-            break
+        if not accepted:
+            cand_params, cand_opt_state = params, opt_state
+            S_val = hist["S"][-1]
+            eval_loss = prev_loss
 
         params, opt_state = cand_params, cand_opt_state
+        B, W1, b1, W2, b2, Lambda = params
         newI, newJ = sample_pair_fn(Lambda, k_pair, pert)
+        if replay_capacity > 0:
+            active_replay_buffer.append((newI, newJ))
+            if len(active_replay_buffer) > int(replay_capacity):
+                active_replay_buffer = active_replay_buffer[-int(replay_capacity) :]
+
         st = state.replace(
             B=B,
             W1=W1,
@@ -534,14 +815,38 @@ def run_training_loop(
         hist["eff_rank"].append(float(effective_rank(rho)))
         if include_m_norm:
             hist["M_norm"].append(float(jnp.linalg.norm(M)))
-        hist["loss"].append(float(loss))
+        hist["loss"].append(float(eval_loss))
         hist[grad_norm_key].append(float(gnorm))
         weight_norm = float(jnp.sqrt(jnp.sum(B * B) + jnp.sum(W1 * W1) + jnp.sum(W2 * W2)))
         hist["weight_norm"].append(weight_norm)
         hist["states"].append(st)
+        if ewc_enabled:
+            hist["ewc_penalty"].append(step_ewc_penalty)
+        if replay_enabled:
+            hist["replay_loss"].append(step_replay_loss)
 
     if len(hist["states"]) == 0:
         hist["states"].append(state)
+
+    if ewc_enabled or replay_enabled or replay_capacity > 0:
+        est_fisher = (
+            jax.tree_util.tree_map(lambda acc: acc / float(fisher_steps), fisher_acc)
+            if fisher_steps > 0
+            else fisher_acc
+        )
+        hist["fisher_diag"] = est_fisher
+        hist["replay_buffer"] = active_replay_buffer
+        hist["ewc_metadata"] = build_ewc_metadata(
+            ewc_lambda=float(ewc_lambda),
+            fisher_diag=ewc_fisher_diag if ewc_fisher_diag is not None else est_fisher,
+            reference_params=ewc_reference_params,
+            final_params=params,
+            ewc_penalties=hist.get("ewc_penalty", []),
+            replay_active=replay_enabled,
+            replay_weight=float(replay_weight),
+            replay_buffer_size=len(active_replay_buffer),
+            replay_capacity=int(replay_capacity),
+        )
 
     return hist
 

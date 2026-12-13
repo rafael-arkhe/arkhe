@@ -97,6 +97,8 @@ class ArkheBridge:
         # Sessão HTTP sem retries para fail-fast quando serviços estão offline
         retry = Retry(total=0, connect=0, read=0, status=0, redirect=0)
         self._http = requests.Session()
+        ca_bundle = os.environ.get("ARKHE_CA_BUNDLE", settings.ARKHE_CA_BUNDLE).strip()
+        self._http.verify = ca_bundle if ca_bundle else True
         adapter = HTTPAdapter(max_retries=retry, pool_connections=1, pool_maxsize=1)
         self._http.mount("http://", adapter)
         self._http.mount("https://", adapter)
@@ -148,11 +150,13 @@ class ArkheBridge:
             "sqc": self.sqc_api,
         }
 
+        health_headers = {
+            key: value for key, value in self.headers.items() if key.lower() != "authorization"
+        }
+
         for name, url in services.items():
             try:
-                response = self._http.get(
-                    f"{url}/health", headers=self.headers, timeout=1, verify=False
-                )
+                response = self._http.get(f"{url}/health", headers=health_headers, timeout=1)
                 if response.status_code == 200:
                     self.status[f"{name}_connected"] = True
                     logger.info(f"✅ {name.upper()} conectado: {url}")

@@ -15,9 +15,11 @@ Execute o verificador localmente antes de abrir um pull request:
 
 ```bash
 python3 tools/scripts/ptbr_guard.py --repo-root . --glossary governance/ptbr-glossary.v1.json --config .github/ptbr-guard.json --baseline .github/ptbr-baseline.json --fail-on-stale-baseline true
+python3 tools/scripts/check_pt_br_locale.py
+python3 tools/scripts/check_docs_hygiene.py
 ```
 
-Workflows de CI: `.github/workflows/ptbr-governance.yml` e hook local `ptbr-guard` em `.pre-commit-config.yaml`.
+Workflows de CI: `.github/workflows/ptbr-governance.yml`, `.github/workflows/docs-hygiene.yml` e hooks locais `ptbr-guard`, `pt-br-locale` e `docs-hygiene` em `.pre-commit-config.yaml`.
 
 ## Guarda de Permissões Mínimas em Workflows (`.github/workflows/`)
 
@@ -30,6 +32,18 @@ python3 tools/scripts/workflow_permissions_guard.py
 ```
 
 Workflows de CI: `.github/workflows/workflow-permissions-guard.yml` (chamador) e `.github/workflows/reusable-workflow-permissions-guard.yml` (reutilizável centralizado).
+
+## Validação Local de Workflows e Filtros de Caminhos Cargo (`.github/workflows/**`)
+
+O validador centralizado `tools/scripts/validate_workflows.py` verifica sintaxe YAML, `working-directory`, scripts locais, `actionlint`/`shellcheck`, paridade de fixtures entre `push.paths` e `pull_request.paths`, diretórios inexistentes e dependências transitivas locais de `Cargo.toml`.
+
+Workflows de CI: `.github/workflows/workflow-lint.yml` (job `workflow-lint`) e `.github/workflows/reusable-workflow-guard.yml`.
+
+Execute localmente na raiz do repositório após alterar `.github/workflows/**` ou `**/Cargo.toml`:
+
+```bash
+python3 tools/scripts/validate_workflows.py --repo-root . --baseline .github/workflow-lint-baseline.json
+```
 
 ## Workspaces Rust (`safe-core-monorepo`, `arkhe-monorepo`, raiz, `verification/arkhe-proof-release` e `arkhe-ui/src-tauri`)
 
@@ -76,14 +90,29 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 
 ## Guardrails de `pre-commit`
 
-Este repositório utiliza o framework [`pre-commit`](https://pre-commit.com/) configurado em `.pre-commit-config.yaml` (baseado no template canônico em `tools/scripts/pre-commit-config.template.yaml`, com revisões de hooks externos fixadas por SHA de commit de 40 caracteres) para executar verificações locais de higiene `pt-BR`, guarda de idioma `pt-BR` (`check_pt_br_locale.py`), higiene de documentação (`check_docs_hygiene.py`), Ruff, Biome, invariantes do `arkhe-monorepo` e `rustfmt`/`clippy` antes do commit.
+Este repositório utiliza o framework [`pre-commit`](https://pre-commit.com/) configurado em `.pre-commit-config.yaml` (baseado no template canônico em `tools/scripts/pre-commit-config.template.yaml`, com revisões de hooks externos fixadas por SHA de commit de 40 caracteres) para executar verificações locais de preflight unificado (`guardrail-preflight`), higiene `pt-BR`, guarda de idioma `pt-BR` (`tools/scripts/check_pt_br_locale.py`), higiene de documentação (`tools/scripts/check_docs_hygiene.py`), higiene de repositório (`tools/scripts/check_repo_hygiene.py`), higiene do workspace (`tools/scripts/check_workspace_hygiene.py`), uso assíncrono de `verify_async` (`tools/scripts/check_tee_verify_async.py`), Ruff, Biome, invariantes do `arkhe-monorepo` e `rustfmt`/`clippy` antes do commit.
 
 Workflows de CI:
 - Job `pre-commit-validate` em `.github/workflows/lint-guardrails.yml` (executa `pre-commit validate-config` e verifica fixação por SHA de 40 caracteres em hooks externos).
-- Job `guardrail-audit` em `.github/workflows/guardrail-audit.yml` (reutiliza `.github/workflows/reusable-guardrail-audit.yml` e `tools/scripts/audit_guardrails.py` para validar `.pre-commit-config.yaml`, fixação por SHA de 40 caracteres e referências de jobs em `AGENTS.md`).
+- Job `guardrail-audit` em `.github/workflows/guardrail-audit.yml` (reutiliza `.github/workflows/reusable-guardrail-audit.yml` e `tools/scripts/audit_guardrails.py` para validar `Cargo.toml`, `.pre-commit-config.yaml`, fixação por SHA de 40 caracteres, referências de jobs em `AGENTS.md` e paridade entre CI e guardrails locais).
+
+Execute o portão unificado de preflight localmente em um único comando antes de enviar um branch:
+
+```bash
+python3 tools/scripts/guardrail_preflight.py
+# Ou via hook local do pre-commit:
+pre-commit run guardrail-preflight --all-files
+```
+
+Para executar apenas a auditoria centralizada ou scripts rápidos individuais:
 
 ```bash
 python3 tools/scripts/audit_guardrails.py --repo-root .
+python3 tools/scripts/check_docs_hygiene.py
+python3 tools/scripts/check_pt_br_locale.py
+python3 tools/scripts/check_repo_hygiene.py
+python3 tools/scripts/check_tee_verify_async.py
+python3 tools/scripts/check_workspace_hygiene.py
 ```
 
 ```bash
@@ -485,4 +514,35 @@ Execute a verificação localmente na raiz do repositório:
 ```bash
 python3 tools/scripts/ci_supply_chain_guard.py --repo-root .
 zizmor --offline .github/workflows
+```
+
+## Detecção Dinâmica de Crates Cargo Afetados (`cargo-affected-changes`)
+
+Os workflows `.github/workflows/arkhe-ui-ci.yml` (jobs `changes` e `arkhe-ui-ci-gate`) e `.github/workflows/build-verify-wasm.yml` (jobs `changes` e `build-verify-wasm-gate`) utilizam a ação composta compartilhada `.github/actions/cargo-affected-changes` para resolver automaticamente dependências locais transitivas (`path` e `workspace = true`) a partir dos manifestos `Cargo.toml` com Python `tomllib`, sem listas manuais de caminhos em YAML.
+
+Antes de enviar alterações, execute o detector localmente na raiz do repositório para conferir quais crates são monitorados e se o diff atual aciona o workflow:
+
+```bash
+python3 .github/actions/cargo-affected-changes/cargo_affected_changes.py \
+  --manifest safe-core-monorepo/crates/arkhe-verify-wasm/Cargo.toml \
+  --manifest arkhe-ui/src-tauri/Cargo.toml \
+  --extra-path 'arkhe-ui/**' \
+  --extra-path 'toolchain-manifest.json' \
+  --extra-path '.github/workflows/arkhe-ui-ci.yml' \
+  --base-ref origin/main \
+  --head-ref HEAD
+
+python3 .github/actions/cargo-affected-changes/cargo_affected_changes.py \
+  --manifest verification/arkhe-proof-release/Cargo.toml \
+  --manifest verification/arkhe-proof-release/loader/Cargo.toml \
+  --extra-path 'verification/arkhe-proof-release/**' \
+  --extra-path '.github/workflows/build-verify-wasm.yml' \
+  --base-ref origin/main \
+  --head-ref HEAD
+```
+
+Para executar a suíte de testes unitários do detector:
+
+```bash
+python3 -m unittest tests/test_cargo_affected_changes.py -v
 ```

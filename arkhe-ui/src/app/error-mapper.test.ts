@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { EN } from '../i18n/en';
 import { PT_BR } from '../i18n/pt-BR';
 import { PT_PT } from '../i18n/pt-PT';
+import { ARKHE_REPO_URL, DOCS_URLS, ERROR_CATEGORY_DOCS_URLS, getErrorDocsUrl } from './docs-links';
 import {
   mapGgufError,
   mapOvbError,
@@ -10,7 +11,6 @@ import {
   mapVerificationError,
   mapWasmLoadError,
 } from './error-mapper';
-import { VerifyWorkerError } from './verify-protocol';
 
 describe('mapWasmLoadError', () => {
   it('classifica falhas de rede/transferência do módulo', () => {
@@ -311,5 +311,31 @@ describe('mapUpdateError', () => {
     expect(mapped.category).toBe('updater-unknown');
     expect(mapped.summary).toBe(PT_BR.errors.updater.unknown.summary);
     expect(mapped.rawDetail).toBe('IPC fora do ar');
+    expect(mapped.docsUrl).toBe(ERROR_CATEGORY_DOCS_URLS['updater-unknown']);
+  });
+});
+
+describe('docsUrl resolution for mapped errors', () => {
+  it('anexa docsUrl ancorado ao repositório em todos os mapeadores de erro', () => {
+    const samples = [
+      mapWasmLoadError(new Error('HTTP 404')),
+      mapVerificationError('Ed25519 signature invalid'),
+      mapOvbError(new Error('Invalid ZIP central directory')),
+      mapGgufError('[ARKHE_GGUF_INVALID_HEADER] magic inválido'),
+      mapUpdateError('relay timeout'),
+    ];
+
+    for (const mapped of samples) {
+      expect(mapped.docsUrl).toBe(ERROR_CATEGORY_DOCS_URLS[mapped.category]);
+      expect(mapped.docsUrl?.startsWith(`${ARKHE_REPO_URL}/blob/main/docs/`)).toBe(true);
+    }
+  });
+
+  it('mapeia categorias OVB para docs/specs/ovb-spec.md e usa docs/INDEX.md como fallback seguro', () => {
+    expect(mapOvbError('Invalid ZIP archive').docsUrl?.startsWith(DOCS_URLS.ovbSpec)).toBe(true);
+    expect(mapOvbError('Verification timed out').docsUrl?.startsWith(DOCS_URLS.ovbSpec)).toBe(true);
+    expect(getErrorDocsUrl('unknown-future-category')).toBe(DOCS_URLS.index);
+    expect(getErrorDocsUrl(undefined)).toBe(DOCS_URLS.index);
+    expect(getErrorDocsUrl(null)).toBe(DOCS_URLS.index);
   });
 });

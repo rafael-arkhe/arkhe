@@ -139,113 +139,11 @@ def _mse(params: Mapping[str, jnp.ndarray], x: jnp.ndarray, y: jnp.ndarray) -> j
     return jnp.mean((pred - y) ** 2)
 
 
-def _adam_init(
-    params: Mapping[str, jnp.ndarray],
-) -> tuple[dict[str, jnp.ndarray], dict[str, jnp.ndarray]]:
-    m = {k: jnp.zeros_like(v) for k, v in params.items()}
-    v = {k: jnp.zeros_like(v) for k, v in params.items()}
-    return m, v
-
-
-def _all_finite_mapping(tensors: Mapping[str, jnp.ndarray]) -> bool:
-    return all(bool(jnp.all(jnp.isfinite(v))) for v in tensors.values())
-
-
-def _assert_finite_step(
-    stage: str,
-    step_idx: int,
-    loss_val: jnp.ndarray,
-    grads: Mapping[str, jnp.ndarray],
-) -> None:
-    if not bool(jnp.isfinite(loss_val)):
-        raise ValueError(f"Non-finite loss in {stage} at step {step_idx}: {loss_val!r}")
-    if not _all_finite_mapping(grads):
-        raise ValueError(f"Non-finite gradients in {stage} at step {step_idx}")
-
-
-def _assert_finite_params(
-    stage: str,
-    step_idx: int,
-    params: Mapping[str, jnp.ndarray],
-) -> None:
-    if not _all_finite_mapping(params):
-        raise ValueError(f"Non-finite parameters in {stage} at step {step_idx}")
-
-
-def _cap_param_tensor(
-    p: jnp.ndarray,
-    max_weight_norm: float,
-    max_spectral_norm: float,
-) -> jnp.ndarray:
-    """Apply spectral and Frobenius norm caps to 2D weight matrices."""
-    if p.ndim >= 2:
-        if max_spectral_norm > 0.0:
-            sigma = jnp.linalg.svd(p, compute_uv=False)[0]
-            spec_scale = jnp.where(
-                jnp.isfinite(sigma),
-                jnp.minimum(1.0, max_spectral_norm / (sigma + 1e-10)),
-                jnp.nan,
-            )
-            p = p * spec_scale
-        if max_weight_norm > 0.0:
-            norm = jnp.linalg.norm(p)
-            frob_scale = jnp.where(
-                jnp.isfinite(norm),
-                jnp.minimum(1.0, max_weight_norm / (norm + 1e-10)),
-                jnp.nan,
-            )
-            p = p * frob_scale
-    return p
-
-
 def _compute_weight_norm(params: Mapping[str, jnp.ndarray]) -> float:
     sq_sum = sum(float(jnp.sum(v * v)) for v in params.values())
     if not math.isfinite(sq_sum):
         raise ValueError("Non-finite weight norm encountered")
     return math.sqrt(sq_sum)
-
-
-def _adam_step(
-    params: dict[str, jnp.ndarray],
-    grads: Mapping[str, jnp.ndarray],
-    m: dict[str, jnp.ndarray],
-    v: dict[str, jnp.ndarray],
-    step_idx: int,
-    lr: float,
-    clip_norm: float = DEFAULT_CLIP_NORM,
-    weight_decay: float = DEFAULT_WEIGHT_DECAY,
-    max_weight_norm: float = DEFAULT_MAX_WEIGHT_NORM,
-    max_spectral_norm: float = DEFAULT_MAX_SPECTRAL_NORM,
-) -> tuple[dict[str, jnp.ndarray], dict[str, jnp.ndarray], dict[str, jnp.ndarray]]:
-    gnorm = jnp.sqrt(sum(jnp.sum(grads[k] * grads[k]) for k in params) + 1e-12)
-    grad_scale = jnp.minimum(1.0, clip_norm / gnorm) if clip_norm > 0.0 else 1.0
-    decay_factor = min(float(lr) * float(weight_decay), 0.5) if weight_decay > 0.0 else 0.0
-
-    b1, b2, eps = 0.9, 0.999, 1e-8
-    new_params: dict[str, jnp.ndarray] = {}
-    new_m: dict[str, jnp.ndarray] = {}
-    new_v: dict[str, jnp.ndarray] = {}
-    t = float(step_idx)
-    for k in params:
-        g = grads[k] * grad_scale
-        mk = b1 * m[k] + (1.0 - b1) * g
-        vk = b2 * v[k] + (1.0 - b2) * (g * g)
-        m_hat = mk / (1.0 - b1**t)
-        v_hat = vk / (1.0 - b2**t)
-        p_new = params[k] - decay_factor * params[k] - lr * m_hat / (jnp.sqrt(v_hat) + eps)
-        new_params[k] = _cap_param_tensor(p_new, max_weight_norm, max_spectral_norm)
-        new_m[k] = mk
-        new_v[k] = vk
-
-    if max_weight_norm > 0.0:
-        total_norm = jnp.sqrt(sum(jnp.sum(p * p) for p in new_params.values()) + 1e-12)
-        global_scale = jnp.where(
-            jnp.isfinite(total_norm),
-            jnp.minimum(1.0, max_weight_norm / total_norm),
-            jnp.nan,
-        )
-        new_params = {k: p * global_scale for k, p in new_params.items()}
-    return new_params, new_m, new_v
 
 
 def _train_single_task(
@@ -264,7 +162,6 @@ def _train_single_task(
     opt_state = rsi_numeric_guards.adamw_init(cur)
     for step_idx in range(1, steps + 1):
         loss_val, grads = loss_and_grad(cur, x, y)
-        _assert_finite_step(stage, step_idx, loss_val, grads)
         cur, opt_state, _ = rsi_numeric_guards.guarded_adamw_step(
             cur,
             loss_val,
@@ -275,7 +172,6 @@ def _train_single_task(
             stage=stage,
             config=cfg,
         )
-        _assert_finite_params(stage, step_idx, cur)
     return cur
 
 
@@ -308,7 +204,6 @@ def _train_dream_consolidation(
     opt_state = rsi_numeric_guards.adamw_init(cur)
     for step_idx in range(1, steps + 1):
         loss_val, grads = loss_and_grad(cur)
-        _assert_finite_step("dream_consolidation", step_idx, loss_val, grads)
         cur, opt_state, _ = rsi_numeric_guards.guarded_adamw_step(
             cur,
             loss_val,
@@ -319,7 +214,6 @@ def _train_dream_consolidation(
             stage="dream_consolidation",
             config=cfg,
         )
-        _assert_finite_params("dream_consolidation", step_idx, cur)
     return cur
 
 
@@ -355,7 +249,15 @@ def run_dream_rsi_benchmark(
     guard_cfg = rsi_numeric_guards.NumericGuardConfig()
 
     # 1. Baseline training on Task A
-    baseline_params = _train_single_task(init_params, xa_tr, ya_tr, steps=steps, lr=lr)
+    baseline_params = _train_single_task(
+        init_params,
+        xa_tr,
+        ya_tr,
+        steps=steps,
+        lr=lr,
+        stage="baseline",
+        guard_config=guard_cfg,
+    )
     baseline_weight_norm = _compute_weight_norm(baseline_params)
     if baseline_weight_norm > DEFAULT_MAX_WEIGHT_NORM + 1e-4:
         raise ValueError(

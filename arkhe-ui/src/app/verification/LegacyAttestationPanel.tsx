@@ -1,4 +1,12 @@
-import { Badge, Button, FileDropzone, IconButton, Textarea, useLocale } from '@arkhe/ui';
+import {
+  Badge,
+  Button,
+  DiagnosticText,
+  FileDropzone,
+  IconButton,
+  Textarea,
+  useLocale,
+} from '@arkhe/ui';
 import { ChevronDown, ChevronRight, X } from 'lucide-react';
 import {
   type FormEvent,
@@ -24,7 +32,13 @@ import {
   VALID_SAMPLE_TRUST_ROOT_JSON,
 } from '../sample-fixtures';
 import type { AttestationReport, VerifyApi } from '../verify-adapter';
-import { IndeterminateProgress, Spinner, TechnicalDetails, type WasmState } from './shared-ui';
+import {
+  IndeterminateProgress,
+  Spinner,
+  TechnicalDetails,
+  TroubleshootingLink,
+  type WasmState,
+} from './shared-ui';
 
 export interface LegacyAttestationPanelProps {
   wasm: WasmState;
@@ -527,10 +541,15 @@ export function LegacyAttestationPanel({
           </div>
           <p className="app-result__cause">{failure.summary}</p>
           <p className="app-error-hint">{failure.hint}</p>
-          <TechnicalDetails
-            detail={failure.rawDetail}
-            ariaLabel={catalog.app.verificationFailureCard.detailsAriaLabel}
-          />
+          <div className="ovb-error-meta">
+            {failure.docsUrl && (
+              <TroubleshootingLink href={failure.docsUrl} testId="legacy-error-docs-link" />
+            )}
+            <TechnicalDetails
+              detail={failure.rawDetail}
+              ariaLabel={catalog.app.verificationFailureCard.detailsAriaLabel}
+            />
+          </div>
         </div>
       )}
 
@@ -568,7 +587,7 @@ export function LegacyAttestationPanel({
             <>
               <p className="app-result__cause">
                 <span className="app-result__cause-term">{catalog.app.reportCard.causeLabel}</span>{' '}
-                {report.error}
+                <DiagnosticText message={report.error} />
               </p>
               <TechnicalDetails
                 detail={report.error}

@@ -46,10 +46,6 @@ import rsi_core  # noqa: E402
 import rsi_evidence  # noqa: E402
 import rsi_provenance as rsi_provenance  # noqa: E402
 
-DEFAULT_MAX_BACKTRACK_STEPS = 10
-HIGH_DIM_SHARP_WARMUP_THRESHOLD = 64
-HIGH_DIM_SHARP_MIN_WARMUP_STEPS = 10
-
 warnings.filterwarnings("ignore", category=UserWarning, module="matplotlib")
 
 import jax  # noqa: E402, F401
@@ -62,6 +58,7 @@ from rsi_core import (  # noqa: E402, F401
     DEFAULT_ENSEMBLE_N,
     DEFAULT_LR,
     DEFAULT_MAX_1D_RMS,
+    DEFAULT_MAX_BACKTRACK_STEPS,
     DEFAULT_MAX_SPECTRAL_NORM,
     DEFAULT_MAX_WEIGHT_NORM,
     DEFAULT_MODE,
@@ -73,6 +70,9 @@ from rsi_core import (  # noqa: E402, F401
     DEFAULT_WARMUP_STEPS,
     DEFAULT_WEIGHT_DECAY,
     FIXED_ENSEMBLE_KEY,
+    HIGH_DIM_SHARP_MIN_WARMUP_STEPS,
+    HIGH_DIM_SHARP_WARMUP_THRESHOLD,
+    STEP_BOUND_MARGIN,
     AdamState,
     R_operator,
     RSIState,
@@ -80,10 +80,12 @@ from rsi_core import (  # noqa: E402, F401
     _all_finite,
     _cap_param_norm,
     _clip,
+    _eval_ensemble_entropy_and_purity,
     _get_git_commit,
     _global_norm,
     _normalized_membrane,
     _normalized_membrane_batch,
+    _scheduled_step_lr,
     adam_init,
     adam_update,
     density_matrix,
@@ -135,33 +137,6 @@ def _loss(params, key, n_samples, pert, sign):
     return sign * _entropy_from_params(params, key, n_samples, pert)
 
 
-def _scheduled_step_lr(lr, step, warmup_steps, mode, dim):
-    """Cronograma de learning rate com warmup gradual para sharp em alta dimensao."""
-    if warmup_steps <= 0:
-        return lr
-    eff_warmup = warmup_steps
-    if mode == "sharp" and dim >= HIGH_DIM_SHARP_WARMUP_THRESHOLD:
-        eff_warmup = max(warmup_steps, HIGH_DIM_SHARP_MIN_WARMUP_STEPS)
-    if step >= eff_warmup:
-        return lr
-    frac = (step + 1) / eff_warmup
-    if mode == "sharp":
-        return lr * (frac * frac)
-    return lr * frac
-
-
-def _eval_ensemble_entropy_and_purity(
-    Lambda, B, W1, b1, W2, b2, key, n_samples=DEFAULT_ENSEMBLE_N, pert=DEFAULT_PERT
-):
-    """Avalia S(rho) e P=Tr(rho^2) em uma unica passagem (Gram dual quando N < dim)."""
-    dim = Lambda.shape[0]
-    if n_samples < dim:
-        mat = gram_matrix(Lambda, B, W1, b1, W2, b2, key, n_samples, pert)
-    else:
-        mat = density_matrix(Lambda, B, W1, b1, W2, b2, key, n_samples, pert)
-    return von_neumann_entropy(mat), purity(mat)
-
-
 # ==============================================================================
 # TREINO
 # ==============================================================================
@@ -197,6 +172,7 @@ def train(
         density_matrix_fn=density_matrix,
         steps=steps,
         lr=lr,
+        mode=mode,
         optimizer=optimizer,
         n_samples=n_samples,
         pert=pert,
@@ -207,7 +183,9 @@ def train(
         max_spectral_norm=max_spectral_norm,
         max_1d_rms=max_1d_rms,
         warmup_steps=warmup_steps,
+        max_backtrack_steps=max_backtrack_steps,
         eval_key=eval_key,
+        eval_loss_fn=lambda s_val, _p_val: sign * float(s_val),
         train_key_mode="stochastic",
         grad_norm_key="global_norm",
         include_lambda_ratio=True,

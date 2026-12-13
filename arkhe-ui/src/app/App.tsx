@@ -1,23 +1,16 @@
-import {
-  Button,
-  LocaleSelector,
-  ThemeToggle,
-  TopNav,
-  useLiveAnnouncer,
-  useLocale,
-} from '@arkhe/ui';
-import { ArrowLeftRight, KeyRound } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { TabPanel, useLiveAnnouncer, useLocale } from '@arkhe/ui';
+import { useEffect, useMemo, useState } from 'react';
 
 import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
 import { TrustRootProvider, useOptionalTrustRoots, useTrustRoots } from './TrustRootProvider';
 import { TrustRootSelector } from './TrustRootSelector';
+import { TrustRootsView } from './TrustRootsView';
 import { VerifierShell, type VerifierShellTab } from './VerifierShell';
 import { LegacyAttestationPanel } from './verification/LegacyAttestationPanel';
 import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
 import { useWasmVerifier } from './verification/shared-ui';
 
-type VerifierMode = 'ovb' | 'legacy-json';
+type VerifierMode = 'ovb' | 'legacy-json' | 'trust-roots';
 
 function AppShell() {
   const { catalog } = useLocale();
@@ -28,148 +21,86 @@ function AppShell() {
 
   useEffect(() => {
     document.title =
-      mode === 'ovb' ? catalog.app.documentTitles.ovb : catalog.app.documentTitles.legacy;
+      mode === 'legacy-json' ? catalog.app.documentTitles.legacy : catalog.app.documentTitles.ovb;
   }, [mode, catalog]);
 
-  const onEnsureValidated = useCallback(
-    (trustRootJson: string) => {
-      if (wasm.kind !== 'ready' || typeof wasm.api.validateTrustRoot !== 'function') return;
-      if (inFlightValidationsRef.current.has(trustRootJson)) return;
-      inFlightValidationsRef.current.add(trustRootJson);
-      void wasm.api
-        .validateTrustRoot(trustRootJson)
-        .then((result) => {
-          setValidations((prev) =>
-            prev[trustRootJson] ? prev : { ...prev, [trustRootJson]: result },
-          );
-        })
-        .catch(() => undefined)
-        .finally(() => {
-          inFlightValidationsRef.current.delete(trustRootJson);
-        });
-    },
-    [wasm],
+  const tabs = useMemo<readonly VerifierShellTab<VerifierMode>[]>(
+    () => [
+      { id: 'ovb', label: catalog.app.ovb.navVerifier, testId: 'nav-tab-ovb' },
+      { id: 'legacy-json', label: catalog.app.ovb.navSwitchMode, testId: 'nav-tab-legacy-json' },
+      {
+        id: 'trust-roots',
+        label: catalog.app.workflows.trustRoots.navLabel,
+        testId: 'nav-tab-trust-roots',
+      },
+    ],
+    [
+      catalog.app.ovb.navSwitchMode,
+      catalog.app.ovb.navVerifier,
+      catalog.app.workflows.trustRoots.navLabel,
+    ],
   );
 
-  return (
-    <div className="ovb-app">
-      <a className="ovb-skip-link" href="#ovb-main">
-        {catalog.app.ovb.skipToMain}
-      </a>
+  const headerCopy = useMemo(() => {
+    switch (mode) {
+      case 'trust-roots':
+        return {
+          title: catalog.app.workflows.trustRoots.title,
+          subtitle: catalog.app.workflows.trustRoots.lede,
+        };
+      case 'legacy-json':
+        return {
+          title: catalog.app.workflows.verify.title,
+          subtitle: catalog.app.workflows.verify.lede,
+        };
+      default:
+        return {
+          title: catalog.app.ovb.title,
+          subtitle: catalog.app.ovb.subtitle,
+        };
+    }
+  }, [
+    mode,
+    catalog.app.ovb.subtitle,
+    catalog.app.ovb.title,
+    catalog.app.workflows.trustRoots.lede,
+    catalog.app.workflows.trustRoots.title,
+    catalog.app.workflows.verify.lede,
+    catalog.app.workflows.verify.title,
+  ]);
 
-      {/* Top Navigation Bar */}
-      <TopNav
-        skipToMainHref="#ovb-main"
-        skipToMainLabel={catalog.app.ovb.skipToMain}
-        showModeToggle={false}
-        showSearch={false}
-        statusSlot={null}
-        navigation={
-          <nav className="ovb-nav" aria-label={catalog.app.ovb.navAriaLabel}>
-            <button
-              type="button"
-              data-testid="nav-tab-ovb"
-              className={`ovb-nav__item ${mode === 'ovb' ? 'ovb-nav__item--active' : ''}`}
-              aria-current={mode === 'ovb' ? 'page' : undefined}
-              onClick={() => setMode('ovb')}
-            >
-              {catalog.app.ovb.navVerifier}
-            </button>
-            <button
-              type="button"
-              className={`ovb-nav__item ${mode === 'legacy-json' ? 'ovb-nav__item--active' : ''}`}
-              aria-current={mode === 'legacy-json' ? 'page' : undefined}
-              onClick={() => setMode(mode === 'ovb' ? 'legacy-json' : 'ovb')}
-            >
-              {catalog.app.ovb.navSwitchMode}
-            </button>
-          </nav>
-        }
-        actions={
-          <>
-            <LocaleSelector />
-            <button
-              ref={topbarTriggerRef}
-              type="button"
-              className="ovb-pill ovb-pill--brand ovb-topbar-trigger"
-              data-testid="trust-root-topbar-trigger"
-              aria-label={catalog.trustRoots.topbar.pillAriaLabel(activeProfile.name)}
-              aria-haspopup="dialog"
-              aria-expanded={drawerOpen}
-              onClick={() => setDrawerOpen(true)}
-            >
-              <KeyRound size={14} strokeWidth={1.75} aria-hidden="true" />
-              <span>{catalog.trustRoots.topbar.pillLabel(activeProfile.name)}</span>
-            </button>
-            <ThemeToggle />
-          </>
-        }
-      />
-
-      {/* Main Workspace */}
-      <main id="ovb-main" tabIndex={-1} className="ovb-main">
-        {/* Page Header */}
-        <section className="ovb-header">
-          <div className="ovb-header__row">
-            <div className="ovb-header__titles">
-              <h1 className="ovb-header__title">{catalog.app.ovb.title}</h1>
-              <p className="ovb-header__subtitle">{catalog.app.ovb.subtitle}</p>
-            </div>
-            <div className="ovb-header__badges" role="status" aria-live="polite">
-              <span
-                className={`ovb-pill ${
-                  wasm.kind === 'ready'
-                    ? 'ovb-pill--verified'
-                    : wasm.kind === 'failed'
-                      ? 'ovb-pill--error'
-                      : 'ovb-pill--pending'
-                }`}
-                data-testid="wasm-status-badge"
-              >
-                <span className="ovb-pill__dot" aria-hidden="true" />
-                {wasm.kind === 'ready'
-                  ? catalog.app.ovb.wasmReady
-                  : wasm.kind === 'failed'
-                    ? catalog.app.ovb.wasmFailed
-                    : wasm.kind === 'recovering'
-                      ? catalog.app.ovb.wasmRecovering
-                      : catalog.app.ovb.wasmLoading}
-              </span>
-              <span className="ovb-pill ovb-pill--brand">{catalog.app.ovb.pqcBadge}</span>
-            </div>
-          </div>
-
-          <div>
-            <button
-              type="button"
-              className="ovb-mode-link"
-              data-testid="toggle-legacy-mode"
-              onClick={() => setMode(mode === 'ovb' ? 'legacy-json' : 'ovb')}
-            >
-              <ArrowLeftRight size={14} strokeWidth={1.75} aria-hidden="true" />
-              <span>
-                {mode === 'ovb' ? catalog.app.ovb.switchToLegacy : catalog.app.ovb.switchToOvb}
-              </span>
-            </button>
-          </div>
-        </section>
-
-        {wasm.kind === 'failed' && (
-          <section className="ovb-card ovb-card--error" role="alert">
-            <div className="ovb-card__header">
-              <h2 className="ovb-card__title">{catalog.app.wasmFailedCard.title}</h2>
-              <Button type="button" variant="secondary" onClick={onRetryWasm}>
-                {catalog.app.wasmFailedCard.retryButton}
-              </Button>
-            </div>
-            <p className="ovb-text-muted">{wasm.error.summary}</p>
-            <p className="ovb-text-muted">{wasm.error.hint}</p>
-            <TechnicalDetails
-              detail={wasm.error.rawDetail}
-              ariaLabel={catalog.app.wasmFailedCard.detailsAriaLabel}
-            />
-          </section>
-        )}
+  const pageHeader = (
+    <section className="ovb-header">
+      <div className="ovb-header__row">
+        <div className="ovb-header__titles">
+          <h1 className="ovb-header__title">{headerCopy.title}</h1>
+          <p className="ovb-header__subtitle">{headerCopy.subtitle}</p>
+        </div>
+        <div className="ovb-header__badges" role="status" aria-live="polite">
+          <span
+            className={`ovb-pill ${
+              wasm.kind === 'ready'
+                ? 'ovb-pill--verified'
+                : wasm.kind === 'failed'
+                  ? 'ovb-pill--error'
+                  : 'ovb-pill--pending'
+            }`}
+            data-testid="wasm-status-badge"
+          >
+            <span className="ovb-pill__dot" aria-hidden="true" />
+            {wasm.kind === 'ready'
+              ? catalog.app.ovb.wasmReady
+              : wasm.kind === 'failed'
+                ? catalog.app.ovb.wasmFailed
+                : wasm.kind === 'recovering'
+                  ? catalog.app.ovb.wasmRecovering
+                  : catalog.app.ovb.wasmLoading}
+          </span>
+          <span className="ovb-pill ovb-pill--brand">{catalog.app.ovb.pqcBadge}</span>
+        </div>
+      </div>
+    </section>
+  );
 
   return (
     <VerifierShell
@@ -183,9 +114,10 @@ function AppShell() {
       wasm={wasm}
       onRetryWasm={onRetryWasm}
     >
-      <TabPanel value="ovb">
+      <TabPanel value="ovb" keepMounted={mode !== 'legacy-json'}>
         <OvbVerifierPanel
           wasm={wasm}
+          onOpenTrustRoots={() => setMode('trust-roots')}
           onRestartVerifier={onRestartVerifier}
           onAnnounceResult={announce}
         />
@@ -206,6 +138,10 @@ function AppShell() {
             }
           }}
         />
+      </TabPanel>
+
+      <TabPanel value="trust-roots">
+        <TrustRootsView verifyApi={wasm.kind === 'ready' ? wasm.api : null} />
       </TabPanel>
     </VerifierShell>
   );

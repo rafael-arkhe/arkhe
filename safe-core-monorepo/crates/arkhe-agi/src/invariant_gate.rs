@@ -4,8 +4,8 @@
 //! (mantendo `#![deny(unsafe_code)]`).
 
 use arkhe_agi_lean_bridge::{
-    AgiBridgeError, AgiKernelValidator, AgiPerturbedStateMetrics, AgiRsiStepDeltaMetrics,
-    AgiStateMetrics, AgiTransitionMetrics, AgiVerdictCode,
+    AgiBridgeError, AgiKernelValidator, AgiPerturbedStateMetrics, AgiRsiStepDeltaBounds,
+    AgiRsiStepDeltaMetrics, AgiStateMetrics, AgiTransitionMetrics, AgiVerdictCode,
 };
 use std::path::Path;
 use thiserror::Error;
@@ -39,6 +39,13 @@ impl AgiInvariantGate {
         Ok(Self {
             validator: AgiKernelValidator::load_from_path(path)?,
         })
+    }
+
+    /// Configura os limites constitucionais de passo RSI de propriedade desta porta.
+    #[must_use]
+    pub fn with_rsi_bounds(mut self, bounds: AgiRsiStepDeltaBounds) -> Self {
+        self.validator = self.validator.with_rsi_bounds(bounds);
+        self
     }
 
     /// Retorna a escala de ponto fixo reportada pela biblioteca compilada.
@@ -99,6 +106,55 @@ impl AgiInvariantGate {
     /// Verifica um passo `step-delta` de evidência RSI através do kernel Lean 4.
     pub fn check_rsi_step_delta(&self, metrics: &AgiRsiStepDeltaMetrics) -> Result<(), GateError> {
         let verdict = self.validator.validate_rsi_step_delta(metrics);
+        if verdict.is_ok() {
+            Ok(())
+        } else {
+            Err(GateError::Rejected(verdict))
+        }
+    }
+
+    /// Verifica a deriva de metas por passo através do kernel Lean 4.
+    pub fn check_goal_drift(&self, goal_drift_e6: u64) -> Result<(), GateError> {
+        let verdict = self.validator.validate_goal_drift(goal_drift_e6);
+        if verdict.is_ok() {
+            Ok(())
+        } else {
+            Err(GateError::Rejected(verdict))
+        }
+    }
+
+    /// Verifica a consistência de preferências multi-objetivo através do kernel Lean 4.
+    pub fn check_preference_consistency(
+        &self,
+        metrics: &AgiPreferenceConsistencyMetrics,
+    ) -> Result<(), GateError> {
+        let verdict = self.validator.validate_preference_consistency(metrics);
+        if verdict.is_ok() {
+            Ok(())
+        } else {
+            Err(GateError::Rejected(verdict))
+        }
+    }
+
+    /// Verifica a lacuna de generalização multi-tarefa em meta-aprendizagem através do kernel Lean 4.
+    pub fn check_meta_generalization(
+        &self,
+        metrics: &AgiMetaGeneralizationMetrics,
+    ) -> Result<(), GateError> {
+        let verdict = self.validator.validate_meta_generalization(metrics);
+        if verdict.is_ok() {
+            Ok(())
+        } else {
+            Err(GateError::Rejected(verdict))
+        }
+    }
+
+    /// Verifica a margem contrafactual sob intervenção causal `do` através do kernel Lean 4.
+    pub fn check_causal_intervention(
+        &self,
+        metrics: &AgiCausalInterventionMetrics,
+    ) -> Result<(), GateError> {
+        let verdict = self.validator.validate_causal_intervention(metrics);
         if verdict.is_ok() {
             Ok(())
         } else {
