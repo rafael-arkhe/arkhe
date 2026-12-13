@@ -10,12 +10,12 @@ import { ArrowLeftRight, KeyRound } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
-import { TrustRootDrawer } from './TrustRootDrawer';
 import { TrustRootProvider, useOptionalTrustRoots, useTrustRoots } from './TrustRootProvider';
+import { TrustRootSelector } from './TrustRootSelector';
+import { VerifierShell, type VerifierShellTab } from './VerifierShell';
 import { LegacyAttestationPanel } from './verification/LegacyAttestationPanel';
 import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
-import { TechnicalDetails, useWasmVerifier } from './verification/shared-ui';
-import type { TrustRootValidation } from './verify-adapter';
+import { useWasmVerifier } from './verification/shared-ui';
 
 type VerifierMode = 'ovb' | 'legacy-json';
 
@@ -25,10 +25,6 @@ function AppShell() {
   const { announce } = useLiveAnnouncer();
   const [mode, setMode] = useState<VerifierMode>('ovb');
   const { wasm, onRetryWasm, onRestartVerifier } = useWasmVerifier();
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [validations, setValidations] = useState<Record<string, TrustRootValidation>>({});
-  const topbarTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const inFlightValidationsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     document.title =
@@ -175,38 +171,43 @@ function AppShell() {
           </section>
         )}
 
-        {mode === 'ovb' ? (
-          <OvbVerifierPanel
-            wasm={wasm}
-            trustRootJson={activeProfile.trustRootJson}
-            onOpenTrustRoots={() => setDrawerOpen(true)}
-            onAnnounceResult={announce}
-          />
-        ) : (
-          <LegacyAttestationPanel
-            wasm={wasm}
-            initialAttestationJson={VALID_SAMPLE_ATTESTATION_JSON}
-            trustRootJson={activeProfile.trustRootJson}
-            defaultManualEditorOpen
-            onAnnounceResult={(message) => {
-              if (message) {
-                announce(message, 'polite');
-              }
-            }}
-          />
-        )}
-      </main>
+  return (
+    <VerifierShell
+      tabs={tabs}
+      activeTab={mode}
+      onTabChange={setMode}
+      idPrefix="web-shell"
+      navAriaLabel={catalog.app.ovb.navAriaLabel}
+      skipToMainLabel={catalog.app.ovb.skipToMain}
+      header={pageHeader}
+      wasm={wasm}
+      onRetryWasm={onRetryWasm}
+    >
+      <TabPanel value="ovb">
+        <OvbVerifierPanel
+          wasm={wasm}
+          onRestartVerifier={onRestartVerifier}
+          onAnnounceResult={announce}
+        />
+      </TabPanel>
 
-      <TrustRootDrawer
-        open={drawerOpen}
-        mode={mode}
-        verifyApi={wasm.kind === 'ready' ? wasm.api : null}
-        validations={validations}
-        onEnsureValidated={onEnsureValidated}
-        onClose={() => setDrawerOpen(false)}
-        returnFocusRef={topbarTriggerRef}
-      />
-    </div>
+      <TabPanel value="legacy-json">
+        <LegacyAttestationPanel
+          wasm={wasm}
+          initialAttestationJson={VALID_SAMPLE_ATTESTATION_JSON}
+          trustRootJson={activeProfile.trustRootJson}
+          trustRootProfilesSlot={
+            <TrustRootSelector verifyApi={wasm.kind === 'ready' ? wasm.api : null} />
+          }
+          defaultManualEditorOpen
+          onAnnounceResult={(message) => {
+            if (message) {
+              announce(message, 'polite');
+            }
+          }}
+        />
+      </TabPanel>
+    </VerifierShell>
   );
 }
 

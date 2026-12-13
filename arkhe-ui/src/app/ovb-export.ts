@@ -118,17 +118,17 @@ function toCliReceipt(receipt: OvbReceiptSummary): CliOvbReceiptSummary {
   };
 }
 
-function toCliMetadata(metadata: OvbMetadata): CliOvbMetadata {
+function toCliMetadata(metadata: OvbMetadata | null | undefined): CliOvbMetadata {
   return {
-    format_version: metadata.formatVersion,
-    bundle_id: metadata.bundleId,
-    algorithm: metadata.algorithm,
-    mmr_root: metadata.mmrRoot,
-    computed_mmr_root: metadata.computedMmrRoot,
-    wasm_digest: metadata.wasmDigest,
-    policy_digest: metadata.policyDigest,
-    receipt_count: metadata.receiptCount,
-    archive_bytes: metadata.archiveBytes,
+    format_version: metadata?.formatVersion ?? 0,
+    bundle_id: metadata?.bundleId ?? null,
+    algorithm: metadata?.algorithm ?? null,
+    mmr_root: metadata?.mmrRoot ?? null,
+    computed_mmr_root: metadata?.computedMmrRoot ?? null,
+    wasm_digest: metadata?.wasmDigest ?? null,
+    policy_digest: metadata?.policyDigest ?? null,
+    receipt_count: metadata?.receiptCount ?? 0,
+    archive_bytes: metadata?.archiveBytes ?? 0,
   };
 }
 

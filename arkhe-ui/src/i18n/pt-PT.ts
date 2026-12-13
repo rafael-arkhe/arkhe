@@ -456,7 +456,6 @@ export const PT_PT: MessageCatalog = {
       resultsTitle: 'Resultado da Verificação',
       reportLocaleLabel: (locale: string) => `Idioma do relatório: ${locale}`,
       verifyingLabel: 'A verificar pacote localmente…',
-      cancelButton: 'Cancelar',
       retryButton: 'Tentar novamente',
       restartVerifierButton: 'Reiniciar verificador',
       dismissErrorButton: 'Dispensar',
@@ -1074,6 +1073,11 @@ export const PT_PT: MessageCatalog = {
       emptyNameError: 'Indique um nome para o perfil.',
       dropzoneSavePrompt: (suggestedName: string) =>
         `Raiz de confiança carregada de "${suggestedName}". Guarde localmente para reutilizar entre sessões.`,
+      expandButton: 'Expandir',
+      collapseButton: 'Recolher',
+      activeKeysLabel: 'Chaves activas:',
+      scopeNote: 'Aplica-se aos signatários de pacotes .ovb e atestações JSON legadas.',
+      newProfileButton: 'Novo perfil',
     },
   },
   errors: {

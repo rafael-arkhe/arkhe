@@ -39,6 +39,7 @@ import {
   downloadBatchOvbReportJson,
 } from '../ovb-export';
 import { useOptionalTrustRoots } from '../TrustRootProvider';
+import { TrustRootSelector } from '../TrustRootSelector';
 import type { OvbVerificationReport, VerifyApi } from '../verify-adapter';
 import { DEFAULT_EPHEMERAL_TIMEOUT_MS } from '../verify-protocol';
 import type { WasmState } from './shared-ui';
@@ -250,7 +251,7 @@ export function OvbVerifierPanel({
         announce(message, 'polite');
       } else if (onAnnounceResultRef.current) {
         onAnnounceResultRef.current(message);
-      } else {
+      } else if (hasLiveAnnouncer) {
         announce(message, 'polite');
       }
     },
