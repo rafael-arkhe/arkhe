@@ -62,7 +62,7 @@ function buildReport(tamperedIndex: number | null): OvbVerificationReport {
     {
       number: 5,
       key: 'file_integrity',
-      label: '5. Integridade de ficheiros',
+      label: '5. Integridade de arquivos',
       ok: !isTampered,
       passedChecks: isTampered ? 3 : 4,
       totalChecks: 4,

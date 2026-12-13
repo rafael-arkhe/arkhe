@@ -111,7 +111,7 @@ function toCliMetadata(metadata: OvbMetadata): CliOvbMetadata {
 }
 
 /**
- * Converte o relatório camelCase da UI para o contrato snake_case canónico
+ * Converte o relatório camelCase da UI para o contrato snake_case canônico
  * produzido por `arkhe-cli verify-ovb --json`.
  */
 export function toCliOvbReport(report: OvbVerificationReport): CliOvbVerificationReport {
@@ -161,7 +161,7 @@ export function formatReceiptsCsv(receipts: readonly OvbReceiptSummary[]): strin
   return [header, ...rows].join('\r\n');
 }
 
-/** Deriva um nome de ficheiro limpo para exportação local a partir do nome do pacote. */
+/** Deriva um nome de arquivo limpo para exportação local a partir do nome do pacote. */
 export function buildExportFilename(bundleName: string, suffix: string, ext: string): string {
   const base = bundleName
     .replace(/\.(ovb|zip)$/i, '')
@@ -172,7 +172,7 @@ export function buildExportFilename(bundleName: string, suffix: string, ext: str
 }
 
 /**
- * Descarrega um ficheiro de texto localmente no navegador usando Blob + ObjectURL,
+ * Baixa um arquivo de texto localmente no navegador usando Blob + ObjectURL,
  * sem qualquer pedido de rede.
  */
 export function downloadTextFile(filename: string, content: string, mimeType: string): void {
