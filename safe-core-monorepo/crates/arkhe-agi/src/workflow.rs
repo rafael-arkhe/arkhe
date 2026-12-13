@@ -640,13 +640,13 @@ where
             let node = &nodes[idx];
             let (node_id, tool_name, tool_res) = item.expect("every spawned task returned");
             let now = Utc::now();
-            let response_text = match tool_res {
+            let (response_text, output_verified) = match tool_res {
                 Ok(out) => {
                     let (screened, allowed) = guard.screen_tool_output(&tool_name, &out);
                     if allowed {
-                        format!("[tool:{tool_name}] {screened}")
+                        (format!("[tool:{tool_name}] {screened}"), true)
                     } else {
-                        screened
+                        (screened, false)
                     }
                 }
                 Err(err) => {
@@ -666,7 +666,10 @@ where
                             reason: err.to_string(),
                         });
                     }
-                    format!("[tool:{tool_name}] [tool:{tool_name} failed] {err}")
+                    (
+                        format!("[tool:{tool_name}] [tool:{tool_name} failed] {err}"),
+                        false,
+                    )
                 }
             };
             let (coord_hex, geometric_ms) = self

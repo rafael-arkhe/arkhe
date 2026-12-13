@@ -15,7 +15,7 @@ use arkhe_agi_daemon::{
     default_unix_socket_path, spawn_tcp_server, spawn_unix_server, ArkheChainAdapter,
     AttestationVerifier, AttestationVerifierConfig, AuthPolicy, CapabilityToken, CognitiveStage,
     DeterministicContainment, EvidenceStage, ExecutionStage, FormalGate, HttpArkheChainAdapter,
-    LeanBridgeValidator, OrchestrationPipeline, PinnedEvaluatorKey, PinnedRsiBounds,
+    LeanBridgeValidator, OrchestrationPipeline, PinnedEvaluatorKey, RsiPolicyBounds,
     UnconfiguredArkheChainAdapter,
 };
 use arkhe_evidence_client::{MtlsClientConfig, PinnedEnclaveTrust, SpiffeIdentity};
@@ -228,7 +228,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(path) => LeanBridgeValidator::load_from_path(path)?,
         None => LeanBridgeValidator::load_default()?,
     };
-    let rsi_bounds = PinnedRsiBounds {
+    let rsi_bounds = RsiPolicyBounds {
         min_entropy: cli.rsi_min_entropy,
         max_entropy: cli.rsi_max_entropy,
         max_loss_delta: cli.rsi_max_loss_delta,
@@ -255,7 +255,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(ep) => Arc::new(HttpArkheChainAdapter::new(ep.clone())),
         None => Arc::new(UnconfiguredArkheChainAdapter),
     };
-    let execution = ExecutionStage::new(evidence_client, chain_adapter);
+    let execution = ExecutionStage::with_pinned_trust(
+        evidence_client,
+        chain_adapter,
+        evidence.pinned_trust().cloned(),
+    );
 
     let pipeline = Arc::new(OrchestrationPipeline::new(
         cognition,

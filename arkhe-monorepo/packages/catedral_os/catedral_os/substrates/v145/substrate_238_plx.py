@@ -8,7 +8,7 @@ HELIOS, LSP, ePLAS, Nautilus, USIM, HIGRAD, SPH) e orquestra o pipeline PJMIF
 executa códigos reais de plasmática, apenas modela o ciclo de vida.
 """
 
-from typing import Dict, List, Optional
+from typing import Optional
 
 
 class PLXSimulator:
@@ -33,27 +33,27 @@ class PLXSimulator:
         if active_solver not in self.solvers:
             raise ValueError(f"Solvers conhecidos: {list(self.solvers)}")
         self.active = active_solver
-        self.phases_run: List[Dict] = []
+        self.phases_run: list[dict] = []
 
-    def register_solver(self, name: str, solver_type: str) -> Dict:
+    def register_solver(self, name: str, solver_type: str) -> dict:
         self.solvers[name] = solver_type
         return {"status": "registered", "name": name, "type": solver_type}
 
-    def select_solver(self, name: str) -> Dict:
+    def select_solver(self, name: str) -> dict:
         if name not in self.solvers:
             return {"status": "error", "message": f"Solvers conhecidos: {list(self.solvers)}"}
         self.active = name
         return {"status": "ok", "name": name}
 
-    def list_solvers(self) -> List[Dict]:
+    def list_solvers(self) -> list[dict]:
         return [{"name": n, "type": t} for n, t in self.solvers.items()]
 
-    def _run_phase(self, phase: int, solver: str) -> Dict:
+    def _run_phase(self, phase: int, solver: str) -> dict:
         record = {"phase": phase, "solver": solver, "status": "completed"}
         self.phases_run.append(record)
         return record
 
-    def run_pjmif(self, solver: Optional[str] = None) -> Dict:
+    def run_pjmif(self, solver: Optional[str] = None) -> dict:
         """Executa o pipeline PJMIF de 3 fases sobre o solver ativo."""
         if solver is not None:
             if solver not in self.solvers:

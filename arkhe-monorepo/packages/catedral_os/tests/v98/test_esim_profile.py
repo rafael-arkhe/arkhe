@@ -62,7 +62,7 @@ class TestVirtualESIM(unittest.TestCase):
         self.assertEqual(m["iccid"], CANONICAL_ICCID)
         self.assertTrue(re.fullmatch(r"[0-9a-f]{64}", m["hash"]))
         expected = hashlib.sha256(
-            f"{CANONICAL_ICCID}:2026-08-28T12:00:00Z:a1b2c3d4".encode("utf-8")
+            f"{CANONICAL_ICCID}:2026-08-28T12:00:00Z:a1b2c3d4".encode()
         ).hexdigest()
         self.assertEqual(m["hash"], expected)
 

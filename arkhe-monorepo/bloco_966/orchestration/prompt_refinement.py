@@ -20,7 +20,7 @@ Invariantes tocados:
   `self.history` (append-only em memória).
 """
 
-from typing import Any, Callable, List
+from collections.abc import Callable
 
 
 class IterativeRefiner:
@@ -35,7 +35,7 @@ class IterativeRefiner:
     def __init__(self, generate: Callable[[str], str], max_iterations: int = 3) -> None:
         self.generate = generate  # Função REAL de geração (ex.: API OpenAI).
         self.max_iterations = max_iterations
-        self.history: List[dict] = []
+        self.history: list[dict] = []
 
     def refine(self, task_prompt: str) -> str:
         """Gera, avalia e refina iterativamente.

@@ -36,7 +36,7 @@ JOBS: dict = {}
 
 
 class RoquoHandler(BaseHTTPRequestHandler):
-    def _send(self, code: int, payload: dict, extra_headers: Optional[dict] = None) -> None:
+    def _send(self, code: int, payload: dict, extra_headers: dict | None = None) -> None:
         body = json.dumps(payload).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json")

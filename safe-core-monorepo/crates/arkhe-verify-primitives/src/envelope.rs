@@ -452,12 +452,11 @@ pub fn verify_receipt_envelope(
         SuiteId::Ed25519 => {
             #[cfg(feature = "ed25519-legacy")]
             {
-                let pk_arr: &[u8; crate::signature::ED25519_PUBLIC_KEY_LEN] =
-                    public_key.try_into().map_err(|_| {
-                        SignatureError::WrongPublicKeyLength {
-                            expected: crate::signature::ED25519_PUBLIC_KEY_LEN,
-                            actual: public_key.len(),
-                        }
+                let pk_arr: &[u8; crate::signature::ED25519_PUBLIC_KEY_LEN] = public_key
+                    .try_into()
+                    .map_err(|_| SignatureError::WrongPublicKeyLength {
+                        expected: crate::signature::ED25519_PUBLIC_KEY_LEN,
+                        actual: public_key.len(),
                     })?;
                 crate::signature::verify_ed25519_strict(&digest, &envelope.signature, pk_arr)?;
                 Ok(digest)
@@ -634,7 +633,8 @@ impl<'a> CborCursor<'a> {
     }
 
     fn read_bytes(&mut self) -> Result<&'a [u8], EnvelopeError> {
-        let len = usize::try_from(self.read_head(2)?).map_err(|_| EnvelopeError::MalformedEncoding)?;
+        let len =
+            usize::try_from(self.read_head(2)?).map_err(|_| EnvelopeError::MalformedEncoding)?;
         self.take(len)
     }
 }
@@ -743,7 +743,7 @@ mod tests {
         let mut env = ReceiptEnvelope {
             version: RECEIPT_ENVELOPE_VERSION_V1,
             suite: SuiteId::Ed25519,
-            context: Fips204Context::LegacyEmpty,
+            context: Fips204Context::ReceiptEnvelopeV1,
             payload_digest,
             mmr_proof: None,
             signature: Vec::new(),
@@ -761,7 +761,10 @@ mod tests {
 
         // Accepted only when explicit legacy policy permits Ed25519.
         let legacy_policy = SuitePolicy::mldsa65_only().with_ed25519_legacy();
-        assert_eq!(verify_receipt_envelope(&env, &pk, &legacy_policy), Ok(digest));
+        assert_eq!(
+            verify_receipt_envelope(&env, &pk, &legacy_policy),
+            Ok(digest)
+        );
     }
 
     #[test]
