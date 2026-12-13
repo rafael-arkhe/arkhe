@@ -7,6 +7,7 @@ sob uma única interface declarativa para gerar e validar:
   - ``lean-llm-agi/ZenoParams.lean``
   - ``lean-llm-agi/AGIParams.lean``
   - ``lean-llm-agi/AGIKernelParams.lean`` (sem dependência de Mathlib)
+  - ``lean-llm-agi/agi_validators.h`` (cabeçalho C dos validadores do kernel AGI)
   - ``arkhe-rsi-jax/agi_params.py``
   - ``safe-core-monorepo/crates/arkhe-rsi/src/agi_params.rs``
   - hashes SHA-256 em ``lean-llm-agi/build-manifest.json``
@@ -41,6 +42,7 @@ ROOT = Path(__file__).resolve().parents[2]
 LEAN_KERNEL_MODULE_REL = Path("lean-llm-agi/AGIKernelParams.lean")
 LEAN_KERNEL_AGI_REL = Path("lean-llm-agi/AGIKernel.lean")
 AGI_VALIDATORS_H_REL = sync_agi_params.C_HEADER_REL
+C_AGI_VALIDATORS_HEADER_REL = AGI_VALIDATORS_H_REL
 BUILD_MANIFEST_REL = Path("lean-llm-agi/build-manifest.json")
 OBSERVADOR_C_REL = Path("observador_primordial.c")
 

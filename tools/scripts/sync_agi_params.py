@@ -861,7 +861,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         print(
             "ok: lean-llm-agi/AGIParams.lean, lean-llm-agi/AGIKernelParams.lean, "
-            "arkhe-rsi-jax/agi_params.py e "
+            "lean-llm-agi/agi_validators.h, arkhe-rsi-jax/agi_params.py e "
             "safe-core-monorepo/crates/arkhe-rsi/src/agi_params.rs estão sincronizados com "
             "agi_params.json."
         )

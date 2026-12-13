@@ -2,12 +2,12 @@
 
 use arkhe_evidence_client::LocalDevSimulatorClient;
 use arkhe_federation_proto::{
-    connect_mtls_channel, sign_evidence, sign_receipt, sign_work_intent, verify_anchor_response,
-    verify_proposal, verify_verdict, AgiVerdictCode, AnchorReceiptRequest, CognitionServiceClient,
-    CognitionServiceServer, EvidenceAnchorServiceClient, EvidenceAnchorServiceServer,
-    EvidenceEnvelope, ExecutionReceipt, FormalVerificationServiceClient,
-    FormalVerificationServiceServer, MtlsMaterials, ProposeRequest, VerifyProposalRequest,
-    WorkIntent, PROTOCOL_VERSION,
+    connect_mtls_channel, sign_evidence, sign_proposal, sign_receipt, sign_work_intent,
+    verify_anchor_response, verify_proposal, verify_verdict, AgiVerdictCode, AnchorReceiptRequest,
+    CognitionServiceClient, CognitionServiceServer, CognitiveProposal, EvidenceAnchorServiceClient,
+    EvidenceAnchorServiceServer, EvidenceEnvelope, ExecutionReceipt,
+    FormalVerificationServiceClient, FormalVerificationServiceServer, MtlsMaterials,
+    ProposeRequest, VerifyProposalRequest, WorkIntent, PROTOCOL_VERSION,
 };
 use arkhe_federation_services::{
     CognitionGrpcService, EvidenceAnchorGrpcService, FormalVerificationGrpcService,
@@ -85,7 +85,7 @@ async fn mtls_cognition_verifier_and_anchor_roundtrip() {
     let cog_addr = cog_listener.local_addr().unwrap();
     let cog_svc = CognitionGrpcService::new(
         cog_key.clone(),
-        Some(gateway_key.verifying_key()),
+        gateway_key.verifying_key(),
         vec!["runtime.arkhe.local".into()],
     );
     tokio::spawn(async move {
@@ -103,8 +103,8 @@ async fn mtls_cognition_verifier_and_anchor_roundtrip() {
     let ver_addr = ver_listener.local_addr().unwrap();
     let ver_svc = FormalVerificationGrpcService::new(
         ver_key.clone(),
-        Some(gateway_key.verifying_key()),
-        Some(cog_key.verifying_key()),
+        gateway_key.verifying_key(),
+        cog_key.verifying_key(),
         vec!["runtime.arkhe.local".into()],
         LeanVerifierBackend::ConstitutionalFixedPoint,
     );
@@ -123,7 +123,7 @@ async fn mtls_cognition_verifier_and_anchor_roundtrip() {
     let anc_addr = anc_listener.local_addr().unwrap();
     let anc_svc = EvidenceAnchorGrpcService::new(
         anc_key.clone(),
-        Some(rt_key.verifying_key()),
+        rt_key.verifying_key(),
         vec!["runtime.arkhe.local".into()],
         Arc::new(LocalDevSimulatorClient::new()),
     );
@@ -192,7 +192,7 @@ async fn mtls_cognition_verifier_and_anchor_roundtrip() {
         .unwrap()
         .into_inner();
     let proposal = prop_resp.proposal.unwrap();
-    let proposal_digest = verify_proposal(&proposal, Some(&cog_key.verifying_key())).unwrap();
+    let proposal_digest = verify_proposal(&proposal, &cog_key.verifying_key()).unwrap();
     assert_eq!(proposal.intent_digest, intent_digest);
     assert_eq!(proposal.plan_steps.len(), 2);
 
@@ -215,7 +215,7 @@ async fn mtls_cognition_verifier_and_anchor_roundtrip() {
         .unwrap()
         .into_inner();
     let verdict = ver_resp.verdict.unwrap();
-    let verdict_digest = verify_verdict(&verdict, Some(&ver_key.verifying_key())).unwrap();
+    let verdict_digest = verify_verdict(&verdict, &ver_key.verifying_key()).unwrap();
     assert!(verdict.approved);
     assert_eq!(verdict.verdict_code, AgiVerdictCode::Ok as i32);
 
@@ -273,7 +273,359 @@ async fn mtls_cognition_verifier_and_anchor_roundtrip() {
         .await
         .unwrap()
         .into_inner();
-    verify_anchor_response(&anc_resp, Some(&anc_key.verifying_key())).unwrap();
+    verify_anchor_response(&anc_resp, &anc_key.verifying_key()).unwrap();
     assert_eq!(anc_resp.anchor_record_hash.len(), 32);
     assert_eq!(anc_resp.checkpoint_root.len(), 32);
+}
+
+#[tokio::test]
+async fn mtls_rejects_untrusted_signer_envelopes_from_allowed_peer() {
+    let pki = TestPki::new();
+    let cog_tls = pki.issue("cognition.arkhe.local");
+    let ver_tls = pki.issue("verifier.arkhe.local");
+    let anc_tls = pki.issue("anchor.arkhe.local");
+    let rt_tls = pki.issue("runtime.arkhe.local");
+
+    let gateway_key = SigningKey::from_bytes(&[20u8; 32]);
+    let cog_key = SigningKey::from_bytes(&[21u8; 32]);
+    let ver_key = SigningKey::from_bytes(&[22u8; 32]);
+    let anc_key = SigningKey::from_bytes(&[23u8; 32]);
+    let rt_key = SigningKey::from_bytes(&[24u8; 32]);
+    let throwaway_key = SigningKey::from_bytes(&[99u8; 32]);
+
+    let cog_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let cog_addr = cog_listener.local_addr().unwrap();
+    let cog_svc = CognitionGrpcService::new(
+        cog_key.clone(),
+        gateway_key.verifying_key(),
+        vec!["runtime.arkhe.local".into()],
+    );
+    tokio::spawn(async move {
+        Server::builder()
+            .tls_config(cog_tls.server_tls_config())
+            .unwrap()
+            .add_service(CognitionServiceServer::new(cog_svc))
+            .serve_with_incoming(TcpListenerStream::new(cog_listener))
+            .await
+            .unwrap();
+    });
+
+    let ver_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ver_addr = ver_listener.local_addr().unwrap();
+    let ver_svc = FormalVerificationGrpcService::new(
+        ver_key,
+        gateway_key.verifying_key(),
+        cog_key.verifying_key(),
+        vec!["runtime.arkhe.local".into()],
+        LeanVerifierBackend::ConstitutionalFixedPoint,
+    );
+    tokio::spawn(async move {
+        Server::builder()
+            .tls_config(ver_tls.server_tls_config())
+            .unwrap()
+            .add_service(FormalVerificationServiceServer::new(ver_svc))
+            .serve_with_incoming(TcpListenerStream::new(ver_listener))
+            .await
+            .unwrap();
+    });
+
+    let anc_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let anc_addr = anc_listener.local_addr().unwrap();
+    let anc_svc = EvidenceAnchorGrpcService::new(
+        anc_key,
+        rt_key.verifying_key(),
+        vec!["runtime.arkhe.local".into()],
+        Arc::new(LocalDevSimulatorClient::new()),
+    );
+    tokio::spawn(async move {
+        Server::builder()
+            .tls_config(anc_tls.server_tls_config())
+            .unwrap()
+            .add_service(EvidenceAnchorServiceServer::new(anc_svc))
+            .serve_with_incoming(TcpListenerStream::new(anc_listener))
+            .await
+            .unwrap();
+    });
+
+    let mut trusted_intent = WorkIntent {
+        protocol_version: PROTOCOL_VERSION.into(),
+        requested_by: "operator@arkhe".into(),
+        intent_type: "Simulate".into(),
+        target_digest: vec![1u8; 32],
+        parameters_digest: vec![2u8; 32],
+        context_refs: vec![],
+        request_identity: vec![3u8; 32],
+        claimed_created_at: 1_735_000_000,
+        prompt: "Trusted prompt.".into(),
+        canonical_digest: vec![],
+        signer_public_key: vec![],
+        signature: vec![],
+    };
+    let trusted_intent_digest = sign_work_intent(&mut trusted_intent, &gateway_key);
+
+    let mut forged_intent = trusted_intent.clone();
+    let forged_intent_digest = sign_work_intent(&mut forged_intent, &throwaway_key);
+
+    // 1. Cognition rejects self-signed WorkIntent from an unpinned key even for an allowed mTLS peer.
+    let cog_ch = connect_mtls_channel(
+        &format!("https://{cog_addr}"),
+        "cognition.arkhe.local",
+        &rt_tls,
+        Duration::from_secs(3),
+    )
+    .await
+    .unwrap();
+    let mut cog_client = CognitionServiceClient::new(cog_ch);
+    let err = cog_client
+        .propose(ProposeRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            intent: Some(forged_intent.clone()),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), tonic::Code::PermissionDenied);
+    assert!(err.message().contains("untrusted signer"));
+
+    // 2. FormalVerifier rejects untrusted WorkIntent and untrusted CognitiveProposal.
+    let mut trusted_proposal = CognitiveProposal {
+        protocol_version: PROTOCOL_VERSION.into(),
+        proposal_id: "prop-trusted".into(),
+        intent_digest: trusted_intent_digest.to_vec(),
+        plan_steps: vec!["step-1".into()],
+        proposed_output: "ok".into(),
+        output_digest: blake3::hash(b"ok").as_bytes().to_vec(),
+        safety_e6: 920_000,
+        utility_e6: 860_000,
+        capability_e6: 500_000,
+        confidence_bps: 9_100,
+        model_id: "arkhe-agi/sentence-planner-v1".into(),
+        created_at_unix: 1_735_000_001,
+        canonical_digest: vec![],
+        signer_public_key: vec![],
+        signature: vec![],
+    };
+    let trusted_proposal_digest = sign_proposal(&mut trusted_proposal, &cog_key);
+
+    let mut forged_proposal = trusted_proposal.clone();
+    sign_proposal(&mut forged_proposal, &throwaway_key);
+
+    let mut proposal_for_forged_intent = trusted_proposal.clone();
+    proposal_for_forged_intent.intent_digest = forged_intent_digest.to_vec();
+    sign_proposal(&mut proposal_for_forged_intent, &cog_key);
+
+    let ver_ch = connect_mtls_channel(
+        &format!("https://{ver_addr}"),
+        "verifier.arkhe.local",
+        &rt_tls,
+        Duration::from_secs(3),
+    )
+    .await
+    .unwrap();
+    let mut ver_client = FormalVerificationServiceClient::new(ver_ch);
+
+    let err_forged_intent = ver_client
+        .verify_proposal(VerifyProposalRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            intent: Some(forged_intent),
+            proposal: Some(proposal_for_forged_intent),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err_forged_intent.code(), tonic::Code::PermissionDenied);
+    assert!(err_forged_intent.message().contains("untrusted signer"));
+
+    let err_forged_proposal = ver_client
+        .verify_proposal(VerifyProposalRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            intent: Some(trusted_intent),
+            proposal: Some(forged_proposal),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err_forged_proposal.code(), tonic::Code::PermissionDenied);
+    assert!(err_forged_proposal.message().contains("untrusted signer"));
+
+    // 3. EvidenceAnchor rejects untrusted EvidenceEnvelope and untrusted ExecutionReceipt.
+    let mut trusted_env = EvidenceEnvelope {
+        protocol_version: PROTOCOL_VERSION.into(),
+        record_hash: vec![0xaa; 32],
+        kind: "work-authorization".into(),
+        subject_digest: trusted_intent_digest.to_vec(),
+        payload_digest: trusted_proposal_digest.to_vec(),
+        policy_digest: vec![0xbb; 32],
+        causal_parents: vec![vec![0x11; 32]],
+        tenant_id: "tenant-test".into(),
+        anchored_checkpoint_hash: vec![],
+        canonical_digest: vec![],
+        signer_public_key: vec![],
+        signature: vec![],
+    };
+    sign_evidence(&mut trusted_env, &rt_key);
+
+    let mut forged_env = trusted_env.clone();
+    sign_evidence(&mut forged_env, &throwaway_key);
+
+    let mut trusted_rcpt = ExecutionReceipt {
+        protocol_version: PROTOCOL_VERSION.into(),
+        receipt_id: "rcpt-test-1".into(),
+        intent_digest: trusted_intent_digest.to_vec(),
+        proposal_digest: trusted_proposal_digest.to_vec(),
+        verdict_digest: vec![0x11; 32],
+        evidence_record_hash: vec![0xaa; 32],
+        policy_digest: vec![0xbb; 32],
+        operation_id: vec![0xcc; 32],
+        execution_output_digest: vec![0xdd; 32],
+        evidence_anchor_digest: vec![],
+        status: "EXECUTED".into(),
+        executed_at_unix: 1_735_000_005,
+        canonical_digest: vec![],
+        signer_public_key: vec![],
+        signature: vec![],
+    };
+    sign_receipt(&mut trusted_rcpt, &rt_key);
+
+    let mut forged_rcpt = trusted_rcpt.clone();
+    sign_receipt(&mut forged_rcpt, &throwaway_key);
+
+    let anc_ch = connect_mtls_channel(
+        &format!("https://{anc_addr}"),
+        "anchor.arkhe.local",
+        &rt_tls,
+        Duration::from_secs(3),
+    )
+    .await
+    .unwrap();
+    let mut anc_client = EvidenceAnchorServiceClient::new(anc_ch);
+
+    let err_forged_env = anc_client
+        .anchor_receipt(AnchorReceiptRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            envelope: Some(forged_env),
+            receipt: Some(trusted_rcpt),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err_forged_env.code(), tonic::Code::PermissionDenied);
+    assert!(err_forged_env.message().contains("untrusted signer"));
+
+    let err_forged_rcpt = anc_client
+        .anchor_receipt(AnchorReceiptRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            envelope: Some(trusted_env),
+            receipt: Some(forged_rcpt),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err_forged_rcpt.code(), tonic::Code::PermissionDenied);
+    assert!(err_forged_rcpt.message().contains("untrusted signer"));
+}
+
+#[test]
+fn binaries_fail_closed_when_trusted_key_env_missing_or_blank() {
+    let pki = TestPki::new();
+    let tls = pki.issue("service.arkhe.local");
+
+    let temp_dir =
+        std::env::temp_dir().join(format!("arkhe-fed-startup-test-{}", std::process::id()));
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let ca_path = temp_dir.join("ca.pem");
+    let cert_path = temp_dir.join("cert.pem");
+    let key_path = temp_dir.join("key.pem");
+    std::fs::write(&ca_path, &tls.ca_cert_pem).unwrap();
+    std::fs::write(&cert_path, &tls.cert_pem).unwrap();
+    std::fs::write(&key_path, &tls.key_pem).unwrap();
+
+    let signing_key_hex = hex::encode([33u8; 32]);
+    let valid_pub_hex = hex::encode(
+        SigningKey::from_bytes(&[44u8; 32])
+            .verifying_key()
+            .to_bytes(),
+    );
+
+    let run_bin = |bin: &str, extra_envs: &[(&str, Option<&str>)]| {
+        let mut cmd = std::process::Command::new(bin);
+        cmd.env("ARKHE_LISTEN_ADDR", "127.0.0.1:0")
+            .env("ARKHE_MTLS_CA_CERT", &ca_path)
+            .env("ARKHE_MTLS_CERT", &cert_path)
+            .env("ARKHE_MTLS_KEY", &key_path)
+            .env("ARKHE_ALLOWED_PEERS", "runtime.arkhe.local")
+            .env("ARKHE_SIGNING_KEY_HEX", &signing_key_hex)
+            .env_remove("ARKHE_TRUSTED_GATEWAY_KEY_HEX")
+            .env_remove("ARKHE_TRUSTED_COGNITION_KEY_HEX")
+            .env_remove("ARKHE_TRUSTED_RUNTIME_KEY_HEX");
+        for (k, v) in extra_envs {
+            match v {
+                Some(val) => {
+                    cmd.env(k, val);
+                }
+                None => {
+                    cmd.env_remove(k);
+                }
+            }
+        }
+        cmd.output().unwrap()
+    };
+
+    // 1. arkhe-cognition-server requires ARKHE_TRUSTED_GATEWAY_KEY_HEX (missing & blank).
+    let cog_bin = env!("CARGO_BIN_EXE_arkhe-cognition-server");
+    for val in [None, Some("   ")] {
+        let out = run_bin(cog_bin, &[("ARKHE_TRUSTED_GATEWAY_KEY_HEX", val)]);
+        assert!(!out.status.success());
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("FAIL_CLOSED:"), "stderr: {stderr}");
+        assert!(
+            stderr.contains("ARKHE_TRUSTED_GATEWAY_KEY_HEX"),
+            "stderr: {stderr}"
+        );
+    }
+
+    // 2. arkhe-lean-verifier-server requires both gateway and cognition keys.
+    let ver_bin = env!("CARGO_BIN_EXE_arkhe-lean-verifier-server");
+    for val in [None, Some("")] {
+        let out = run_bin(
+            ver_bin,
+            &[
+                ("ARKHE_TRUSTED_GATEWAY_KEY_HEX", val),
+                ("ARKHE_TRUSTED_COGNITION_KEY_HEX", Some(&valid_pub_hex)),
+            ],
+        );
+        assert!(!out.status.success());
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("FAIL_CLOSED:"), "stderr: {stderr}");
+        assert!(
+            stderr.contains("ARKHE_TRUSTED_GATEWAY_KEY_HEX"),
+            "stderr: {stderr}"
+        );
+    }
+    for val in [None, Some(" \t ")] {
+        let out = run_bin(
+            ver_bin,
+            &[
+                ("ARKHE_TRUSTED_GATEWAY_KEY_HEX", Some(&valid_pub_hex)),
+                ("ARKHE_TRUSTED_COGNITION_KEY_HEX", val),
+            ],
+        );
+        assert!(!out.status.success());
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("FAIL_CLOSED:"), "stderr: {stderr}");
+        assert!(
+            stderr.contains("ARKHE_TRUSTED_COGNITION_KEY_HEX"),
+            "stderr: {stderr}"
+        );
+    }
+
+    // 3. arkhe-evidence-anchor-server requires ARKHE_TRUSTED_RUNTIME_KEY_HEX.
+    let anc_bin = env!("CARGO_BIN_EXE_arkhe-evidence-anchor-server");
+    for val in [None, Some("   ")] {
+        let out = run_bin(anc_bin, &[("ARKHE_TRUSTED_RUNTIME_KEY_HEX", val)]);
+        assert!(!out.status.success());
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("FAIL_CLOSED:"), "stderr: {stderr}");
+        assert!(
+            stderr.contains("ARKHE_TRUSTED_RUNTIME_KEY_HEX"),
+            "stderr: {stderr}"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
 }
