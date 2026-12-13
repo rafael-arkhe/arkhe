@@ -422,6 +422,7 @@ export const PT_BR: MessageCatalog = {
       subtitle: 'Verificação criptográfica local no seu dispositivo sem chamadas a servidores.',
       wasmReady: 'Verificador local: pronto',
       wasmLoading: 'Verificador local: carregando',
+      wasmRecovering: 'Verificador local: reiniciando…',
       wasmFailed: 'Verificador local: indisponível',
       pqcBadge: 'ML-DSA-65 + MMR',
       switchToLegacy: 'Atestação JSON legada',
@@ -443,7 +444,15 @@ export const PT_BR: MessageCatalog = {
       loadAnotherButton: 'Carregar outro .ovb',
       resultsTitle: 'Resultado da Verificação',
       verifyingLabel: 'Verificando pacote localmente…',
+      cancelButton: 'Cancelar',
+      retryButton: 'Tentar novamente',
+      restartVerifierButton: 'Reiniciar verificador',
+      dismissErrorButton: 'Dispensar',
       verificationFailedBadge: 'Verificação falhou',
+      verificationInterruptedBadge: 'Verificação interrompida',
+      verificationInterruptedTitle: 'A verificação não foi concluída',
+      verificationInterruptedDescription:
+        'Tente verificar novamente acima para executar todas as 10 fases criptográficas, incluindo verificações de assinatura ML-DSA-65 e provas de inclusão MMR.',
       checklistUnavailableTitle: 'Lista de verificação indisponível para este pacote',
       checklistUnavailableDescription:
         'Corrija o erro do pacote acima ou carregue outro arquivo .ovb para executar todas as 10 fases de verificação.',
@@ -929,6 +938,18 @@ export const PT_BR: MessageCatalog = {
       tamperFailed: {
         summary: 'Não foi possível simular a adulteração neste pacote .ovb.',
         hint: 'Verifique se o pacote contém recibos AFiR válidos ou restaure o pacote de demonstração para testar a detecção de adulteração.',
+      },
+      workerCrashed: {
+        summary: 'O verificador local falhou durante a verificação',
+        hint: 'O worker foi encerrado para proteger a sessão. Tente verificar novamente o pacote ou reinicie o verificador local para continuar.',
+      },
+      timeout: {
+        summary: 'A verificação do pacote .ovb excedeu o tempo limite',
+        hint: 'O worker travado foi encerrado automaticamente. Tente verificar novamente o pacote ou reinicie o verificador local.',
+      },
+      cancelled: {
+        summary: 'Verificação cancelada pelo usuário',
+        hint: 'A verificação em andamento foi interrompida com segurança. Clique em Tentar novamente ou carregue outro arquivo .ovb quando estiver pronto.',
       },
       unknown: {
         summary: 'Não foi possível verificar o pacote .ovb.',

@@ -403,6 +403,7 @@ export interface MessageCatalog {
       readonly subtitle: string;
       readonly wasmReady: string;
       readonly wasmLoading: string;
+      readonly wasmRecovering: string;
       readonly wasmFailed: string;
       readonly pqcBadge: string;
       readonly switchToLegacy: string;
@@ -422,7 +423,14 @@ export interface MessageCatalog {
       readonly loadAnotherButton: string;
       readonly resultsTitle: string;
       readonly verifyingLabel: string;
+      readonly cancelButton: string;
+      readonly retryButton: string;
+      readonly restartVerifierButton: string;
+      readonly dismissErrorButton: string;
       readonly verificationFailedBadge: string;
+      readonly verificationInterruptedBadge: string;
+      readonly verificationInterruptedTitle: string;
+      readonly verificationInterruptedDescription: string;
       readonly checklistUnavailableTitle: string;
       readonly checklistUnavailableDescription: string;
       readonly verdictPassed: (
@@ -808,6 +816,9 @@ export interface MessageCatalog {
       readonly invalidArchive: ErrorMessageEntry;
       readonly readFailed: ErrorMessageEntry;
       readonly tamperFailed: ErrorMessageEntry;
+      readonly workerCrashed: ErrorMessageEntry;
+      readonly timeout: ErrorMessageEntry;
+      readonly cancelled: ErrorMessageEntry;
       readonly unknown: ErrorMessageEntry;
     };
     readonly gguf: {

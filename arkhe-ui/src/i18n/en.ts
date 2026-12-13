@@ -419,6 +419,7 @@ export const EN: MessageCatalog = {
       subtitle: 'Local cryptographic verification on your device with zero server calls.',
       wasmReady: 'Local verifier: ready',
       wasmLoading: 'Local verifier: loading',
+      wasmRecovering: 'Local verifier: restarting…',
       wasmFailed: 'Local verifier: unavailable',
       pqcBadge: 'ML-DSA-65 + MMR',
       switchToLegacy: 'Legacy JSON attestation',
@@ -440,7 +441,15 @@ export const EN: MessageCatalog = {
       loadAnotherButton: 'Load another .ovb',
       resultsTitle: 'Verification Result',
       verifyingLabel: 'Verifying bundle locally…',
+      cancelButton: 'Cancel',
+      retryButton: 'Retry',
+      restartVerifierButton: 'Restart verifier',
+      dismissErrorButton: 'Dismiss',
       verificationFailedBadge: 'Verification failed',
+      verificationInterruptedBadge: 'Verification interrupted',
+      verificationInterruptedTitle: 'Verification did not complete',
+      verificationInterruptedDescription:
+        'Retry verification above to execute all 10 cryptographic phases, including ML-DSA-65 signature checks and MMR inclusion proofs.',
       checklistUnavailableTitle: 'Checklist unavailable for this bundle',
       checklistUnavailableDescription:
         'Fix the bundle error above or load another .ovb file to run all 10 verification phases.',
@@ -916,6 +925,18 @@ export const EN: MessageCatalog = {
       tamperFailed: {
         summary: 'Could not simulate tampering on this .ovb bundle.',
         hint: 'Ensure the bundle contains valid AFiR receipts, or restore the demo bundle to test tamper detection.',
+      },
+      workerCrashed: {
+        summary: 'Local verifier crashed during verification',
+        hint: 'The worker was stopped to protect the session. Retry the bundle or restart the local verifier to continue.',
+      },
+      timeout: {
+        summary: 'Bundle verification timed out',
+        hint: 'The stalled worker was terminated automatically. Retry the bundle or restart the local verifier to continue.',
+      },
+      cancelled: {
+        summary: 'Verification cancelled',
+        hint: 'The active verification was stopped safely. Click Retry or load another .ovb bundle when ready.',
       },
       unknown: {
         summary: 'Could not verify the .ovb bundle.',

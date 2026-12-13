@@ -10,6 +10,7 @@ import {
   mapVerificationError,
   mapWasmLoadError,
 } from './error-mapper';
+import { VerifyWorkerError } from './verify-protocol';
 
 describe('mapWasmLoadError', () => {
   it('classifica falhas de rede/transferência do módulo', () => {
@@ -130,6 +131,81 @@ describe('mapOvbError', () => {
     expect(mapped.category).toBe('ovb-tamper-failed');
     expect(mapped.summary).toBe(PT_BR.errors.ovb.tamperFailed.summary);
     expect(mapped.hint).toBe(PT_BR.errors.ovb.tamperFailed.hint);
+  });
+
+  it('classifica falha/crash do worker WASM em pt-BR, pt-PT e en', () => {
+    const typedErr = new VerifyWorkerError(
+      'worker-crash',
+      '[worker:wasm-verifier] Exit code 139 (SIGSEGV)',
+    );
+
+    const mappedPtBr = mapOvbError(typedErr, PT_BR);
+    expect(mappedPtBr.category).toBe('ovb-worker-crashed');
+    expect(mappedPtBr.summary).toBe(PT_BR.errors.ovb.workerCrashed.summary);
+    expect(mappedPtBr.hint).toBe(PT_BR.errors.ovb.workerCrashed.hint);
+    expect(mappedPtBr.rawDetail).toBe('[worker:wasm-verifier] Exit code 139 (SIGSEGV)');
+
+    const mappedPtPt = mapOvbError(
+      new VerifyWorkerError('worker-circuit-open', 'circuit open after 3 crashes'),
+      PT_PT,
+    );
+    expect(mappedPtPt.category).toBe('ovb-worker-crashed');
+    expect(mappedPtPt.summary).toBe(PT_PT.errors.ovb.workerCrashed.summary);
+    expect(mappedPtPt.hint).toBe(PT_PT.errors.ovb.workerCrashed.hint);
+
+    const mappedEn = mapOvbError(new Error('Web Worker crashed unexpectedly'), EN);
+    expect(mappedEn.category).toBe('ovb-worker-crashed');
+    expect(mappedEn.summary).toBe(EN.errors.ovb.workerCrashed.summary);
+    expect(mappedEn.hint).toBe(EN.errors.ovb.workerCrashed.hint);
+  });
+
+  it('classifica tempo limite (timeout) da verificação .ovb em pt-BR, pt-PT e en', () => {
+    const typedTimeout = new VerifyWorkerError(
+      'worker-timeout',
+      'A verificação excedeu o tempo limite de 30000 ms.',
+      { timeoutMs: 30_000 },
+    );
+
+    expect(mapOvbError(typedTimeout, PT_BR)).toMatchObject({
+      category: 'ovb-timeout',
+      summary: PT_BR.errors.ovb.timeout.summary,
+      hint: PT_BR.errors.ovb.timeout.hint,
+    });
+    expect(mapOvbError('request timed out after 30s', PT_PT)).toMatchObject({
+      category: 'ovb-timeout',
+      summary: PT_PT.errors.ovb.timeout.summary,
+      hint: PT_PT.errors.ovb.timeout.hint,
+    });
+    expect(mapOvbError(typedTimeout, EN)).toMatchObject({
+      category: 'ovb-timeout',
+      summary: EN.errors.ovb.timeout.summary,
+      hint: EN.errors.ovb.timeout.hint,
+    });
+  });
+
+  it('classifica cancelamento pelo usuário em pt-BR, pt-PT e en', () => {
+    const typedAbort = new VerifyWorkerError(
+      'worker-aborted',
+      'Verificação cancelada pelo usuário.',
+    );
+
+    expect(mapOvbError(typedAbort, PT_BR)).toMatchObject({
+      category: 'ovb-cancelled',
+      summary: PT_BR.errors.ovb.cancelled.summary,
+      hint: PT_BR.errors.ovb.cancelled.hint,
+    });
+    expect(mapOvbError(typedAbort, PT_PT)).toMatchObject({
+      category: 'ovb-cancelled',
+      summary: PT_PT.errors.ovb.cancelled.summary,
+      hint: PT_PT.errors.ovb.cancelled.hint,
+    });
+    const domAbort = new Error('The operation was aborted.');
+    domAbort.name = 'AbortError';
+    expect(mapOvbError(domAbort, EN)).toMatchObject({
+      category: 'ovb-cancelled',
+      summary: EN.errors.ovb.cancelled.summary,
+      hint: EN.errors.ovb.cancelled.hint,
+    });
   });
 
   it('usa fallbackDetail para valores vazios ou não-Error em mapOvbError', () => {

@@ -329,6 +329,32 @@ export function classifyOvbFailure(report: OvbVerificationReport): OvbFailureKin
   }
 }
 
+/** Tempo limite padrão por pedido de verificação no Web Worker (30s, alinhado com REQ-VER-05). */
+export const DEFAULT_VERIFY_TIMEOUT_MS = 30_000;
+
+/** Códigos estáveis para falhas de ciclo de vida, tempo limite e cancelamento do worker. */
+export type VerifyWorkerErrorCode =
+  | 'worker-crash'
+  | 'worker-timeout'
+  | 'worker-aborted'
+  | 'worker-circuit-open'
+  | 'worker-disposed';
+
+/** Erro tipado emitido pelo supervisor do Web Worker de verificação WASM. */
+export class VerifyWorkerError extends Error {
+  readonly code: VerifyWorkerErrorCode;
+  readonly timeoutMs?: number;
+
+  constructor(code: VerifyWorkerErrorCode, message: string, options?: { timeoutMs?: number }) {
+    super(message);
+    this.name = 'VerifyWorkerError';
+    this.code = code;
+    if (options?.timeoutMs !== undefined) {
+      this.timeoutMs = options.timeoutMs;
+    }
+  }
+}
+
 /** Converte um erro arbitrário numa mensagem legível para atravessar `postMessage`. */
 export function formatWorkerError(error: unknown): string {
   if (error instanceof Error) {
