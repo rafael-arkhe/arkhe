@@ -1,6 +1,6 @@
 import { Button, Tab, TabList, Tabs, ThemeToggle, TopNav, useLocale } from '@arkhe/ui';
 import type { ReactNode } from 'react';
-
+import styles from './VerifierShell.module.css';
 import { TechnicalDetails, type WasmState } from './verification/shared-ui';
 
 export interface VerifierShellTab<T extends string = string> {
@@ -58,14 +58,16 @@ export function VerifierShell<T extends string = string>({
           statusSlot={null}
           showLocaleSelector
           navigation={
-            <TabList className="ovb-tabs" aria-label={navAriaLabel}>
+            <TabList className={styles.tabList} aria-label={navAriaLabel}>
               {tabs.map((tab) => (
                 <Tab
                   key={tab.id}
                   value={tab.id}
                   disabled={tab.disabled}
                   data-testid={tab.testId ?? `nav-tab-${tab.id}`}
-                  className={`ovb-tabs__item ${activeTab === tab.id ? 'ovb-tabs__item--active' : ''}`}
+                  className={
+                    activeTab === tab.id ? `${styles.tab} ${styles.tabActive}` : styles.tab
+                  }
                 >
                   {tab.label}
                 </Tab>

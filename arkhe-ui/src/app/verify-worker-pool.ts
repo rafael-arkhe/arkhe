@@ -122,16 +122,22 @@ export function createWorkerVerifyApi(
                 (resolve, reject) => ({ kind: 'attestation', resolve, reject }),
                 (id) => ({ type: 'verify', id, attestationJson, trustRootJson }),
               ),
-            verifyOvbBundle: (bundleBytes, trustRootJson) =>
-              sendRequest<OvbVerificationReport>(
+            verifyOvbBundle: (bundleBytes, trustRootJson, optionsOrLocale) => {
+              const locale =
+                typeof optionsOrLocale === 'string'
+                  ? optionsOrLocale.trim()
+                  : optionsOrLocale?.locale?.trim();
+              return sendRequest<OvbVerificationReport>(
                 (resolve, reject) => ({ kind: 'ovb', resolve, reject }),
                 (id) => ({
                   type: 'verify-ovb',
                   id,
                   bundleBytes,
                   ...(trustRootJson !== undefined ? { trustRootJson } : {}),
+                  ...(locale ? { locale } : {}),
                 }),
-              ),
+              );
+            },
             tamperOvbReceiptByte: (bundleBytes, receiptIndex) =>
               sendRequest<Uint8Array>(
                 (resolve, reject) => ({ kind: 'tamper', resolve, reject }),

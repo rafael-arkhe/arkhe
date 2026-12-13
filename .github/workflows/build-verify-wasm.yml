@@ -2,19 +2,11 @@ name: Verified Arkhe WASM and policy release
 on:
   push:
     branches: ['main']
-    paths:
-      - 'verification/arkhe-proof-release/**'
-      - 'safe-core-monorepo/crates/arkhe-verify-primitives/**'
-      - '.github/workflows/build-verify-wasm.yml'
     tags:
       - 'v*'
       - 'wasm-v*'
   pull_request:
     branches: ['main']
-    paths:
-      - 'verification/arkhe-proof-release/**'
-      - 'safe-core-monorepo/crates/arkhe-verify-primitives/**'
-      - '.github/workflows/build-verify-wasm.yml'
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -22,7 +14,35 @@ concurrency:
 permissions:
   contents: read
 jobs:
+  changes:
+    name: Detect affected crates and paths
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      affected: ${{ steps.detect.outputs.affected }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve Cargo dependency graph and extra paths
+        id: detect
+        uses: ./.github/actions/cargo-affected-changes
+        with:
+          manifests: |
+            verification/arkhe-proof-release/Cargo.toml
+            verification/arkhe-proof-release/loader/Cargo.toml
+          extra-paths: |
+            verification/arkhe-proof-release/**
+            .github/workflows/build-verify-wasm.yml
+            .github/actions/cargo-affected-changes/**
+            .github/actions/setup-rust-ci/**
+
   build-and-test:
+    needs: changes
+    if: needs.changes.outputs.affected == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -172,3 +192,47 @@ jobs:
     with:
       artifact_pattern: arkhe-production-verified-wasm-${{ github.sha }}
       release_tag: ${{ github.ref_name }}
+
+  build-verify-wasm-gate:
+    name: Verified Arkhe WASM Gate
+    needs:
+      - changes
+      - build-and-test
+      - sign-and-verify
+      - publish-release
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    env:
+      RES_CHANGES: ${{ needs.changes.result }}
+      RES_BUILD: ${{ needs.build-and-test.result }}
+      RES_SIGN: ${{ needs.sign-and-verify.result }}
+      RES_PUBLISH: ${{ needs.publish-release.result }}
+    steps:
+      - name: Evaluate build-verify-wasm gate
+        run: |
+          set -euo pipefail
+          failed=0
+
+          if [[ "$RES_CHANGES" != "success" ]]; then
+            echo "::error::Required job 'changes' did not succeed (result=${RES_CHANGES})."
+            failed=1
+          fi
+
+          for pair in \
+            "build-and-test:${RES_BUILD}" \
+            "sign-and-verify:${RES_SIGN}" \
+            "publish-release:${RES_PUBLISH}"; do
+            name="${pair%%:*}"
+            result="${pair#*:}"
+            if [[ "$result" != "success" && "$result" != "skipped" ]]; then
+              echo "::error::Job '${name}' failed or was cancelled (result=${result})."
+              failed=1
+            fi
+          done
+
+          if [[ "$failed" -ne 0 ]]; then
+            exit 1
+          fi

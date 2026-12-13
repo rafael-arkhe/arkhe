@@ -4,7 +4,7 @@
 
 use arkhe_evidence_client::{EvidentialClient, FailClosedClient};
 use arkhe_federation_proto::EvidenceAnchorServiceServer;
-use arkhe_federation_services::config::{load_optional_verifying_key_env, ServiceRuntimeConfig};
+use arkhe_federation_services::config::{load_verifying_key_env, ServiceRuntimeConfig};
 use arkhe_federation_services::EvidenceAnchorGrpcService;
 use std::sync::Arc;
 use tonic::transport::Server;
@@ -27,7 +27,7 @@ fn build_evidential_client() -> Arc<dyn EvidentialClient> {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cfg = ServiceRuntimeConfig::from_env("0.0.0.0:50053")?;
-    let trusted_runtime_signer = load_optional_verifying_key_env("ARKHE_TRUSTED_RUNTIME_KEY_HEX")?;
+    let trusted_runtime_signer = load_verifying_key_env("ARKHE_TRUSTED_RUNTIME_KEY_HEX")?;
     let client = build_evidential_client();
 
     let svc = EvidenceAnchorGrpcService::new(

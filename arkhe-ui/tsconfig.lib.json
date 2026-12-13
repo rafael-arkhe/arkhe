@@ -1,0 +1,33 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "outDir": "./dist/types",
+    "rootDir": "./src",
+    "paths": {}
+  },
+  "include": [
+    "src/vite-env.d.ts",
+    "src/index.ts",
+    "src/components/primitives/**/*.ts",
+    "src/components/primitives/**/*.tsx",
+    "src/components/shell/**/*.ts",
+    "src/components/shell/**/*.tsx",
+    "src/surfaces/**/*.ts",
+    "src/cockpit/**/*.ts",
+    "src/cockpit/**/*.tsx",
+    "src/elements/**/*.ts",
+    "src/i18n/**/*.ts",
+    "src/i18n/**/*.tsx",
+    "src/lib/**/*.ts"
+  ],
+  "exclude": [
+    "src/**/*.test.ts",
+    "src/**/*.test.tsx",
+    "src/**/*.stories.ts",
+    "src/**/*.stories.tsx",
+    "src/app/**"
+  ]
+}
