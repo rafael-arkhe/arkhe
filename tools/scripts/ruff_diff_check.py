@@ -90,12 +90,16 @@ def get_changed_lines_for_file(repo_root: Path, base: str, head: str, rel_path: 
 
 
 def check_ruff_lint(
-    repo_root: Path, files: list[str], changed_lines: dict[str, set[int]]
+    repo_root: Path,
+    files: list[str],
+    changed_lines: dict[str, set[int]],
+    config_path: str | None = None,
 ) -> list[str]:
-    proc = run_cmd(
-        ["ruff", "check", "--output-format=json", "--", *files],
-        cwd=repo_root,
-    )
+    cmd = ["ruff", "check", "--output-format=json"]
+    if config_path:
+        cmd.extend(["--config", config_path])
+    cmd.extend(["--", *files])
+    proc = run_cmd(cmd, cwd=repo_root)
     if proc.returncode not in (0, 1):
         raise RuntimeError(
             f"ruff check failed with exit code {proc.returncode}: {proc.stderr.strip()}"
@@ -129,9 +133,16 @@ def check_ruff_lint(
 
 
 def check_ruff_format(
-    repo_root: Path, files: list[str], changed_lines: dict[str, set[int]]
+    repo_root: Path,
+    files: list[str],
+    changed_lines: dict[str, set[int]],
+    config_path: str | None = None,
 ) -> list[str]:
-    proc = run_cmd(["ruff", "format", "--diff", "--", *files], cwd=repo_root)
+    cmd = ["ruff", "format", "--diff"]
+    if config_path:
+        cmd.extend(["--config", config_path])
+    cmd.extend(["--", *files])
+    proc = run_cmd(cmd, cwd=repo_root)
     if proc.returncode not in (0, 1):
         raise RuntimeError(
             f"ruff format --diff failed with exit code {proc.returncode}: {proc.stderr.strip()}"
@@ -195,6 +206,11 @@ def main(argv: list[str] | None = None) -> int:
         default="HEAD",
         help="Head git ref/commit to diff (default: HEAD).",
     )
+    parser.add_argument(
+        "--config",
+        default=None,
+        help="Optional Ruff configuration file path passed via --config.",
+    )
     args = parser.parse_args(argv)
 
     repo_root = Path(args.repo_root).resolve()
@@ -213,8 +229,10 @@ def main(argv: list[str] | None = None) -> int:
         changed_lines[rel] = get_changed_lines_for_file(repo_root, args.base, args.head, rel)
 
     try:
-        lint_violations = check_ruff_lint(repo_root, files, changed_lines)
-        format_violations = check_ruff_format(repo_root, files, changed_lines)
+        lint_violations = check_ruff_lint(repo_root, files, changed_lines, config_path=args.config)
+        format_violations = check_ruff_format(
+            repo_root, files, changed_lines, config_path=args.config
+        )
     except RuntimeError as exc:
         print(f"::error::{exc}", file=sys.stderr)
         return 2
