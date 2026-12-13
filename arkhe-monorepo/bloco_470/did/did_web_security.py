@@ -7,13 +7,14 @@
 # =============================================================================
 from __future__ import annotations
 
-from dataclasses import dataclass
 import ipaddress
 import json
 import re
 import socket
 import sys
-from typing import Any, Dict, Optional, Sequence, Tuple
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any
 from urllib.parse import urlsplit
 
 import requests
@@ -23,7 +24,7 @@ from urllib3.connectionpool import HTTPSConnectionPool
 from urllib3.exceptions import ConnectTimeoutError, NewConnectionError
 
 MAX_DID_DOCUMENT_BYTES: int = 1 * 1024 * 1024  # 1 MiB
-DEFAULT_ALLOWED_PORTS: Tuple[int, ...] = (443,)
+DEFAULT_ALLOWED_PORTS: tuple[int, ...] = (443,)
 
 _DID_WEB_PREFIX = "did:web:"
 _FORBIDDEN_CHARS = frozenset("/\\?#@")
@@ -53,7 +54,7 @@ class ValidatedDIDTarget:
     port: int
     path: str
     url: str
-    resolved_ips: Tuple[str, ...]
+    resolved_ips: tuple[str, ...]
 
 
 def is_global_unicast_ip(ip_str: str) -> bool:
@@ -96,7 +97,7 @@ def parse_and_validate_did_web(
     did: str,
     *,
     allowed_ports: Sequence[int] = DEFAULT_ALLOWED_PORTS,
-) -> Tuple[str, int, str, str]:
+) -> tuple[str, int, str, str]:
     """Parse and validate a W3C ``did:web`` identifier without network I/O.
 
     Returns ``(hostname, port, path, url)`` or raises ``DIDTargetValidationError``.
@@ -198,7 +199,7 @@ def parse_and_validate_did_web(
     return hostname, port, path, url
 
 
-def resolve_and_validate_host_ips(hostname: str, port: int = 443) -> Tuple[str, ...]:
+def resolve_and_validate_host_ips(hostname: str, port: int = 443) -> tuple[str, ...]:
     """Resolve *hostname* via ``socket.getaddrinfo`` and verify all returned IPs are global."""
     try:
         addrinfo = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
@@ -256,7 +257,7 @@ class _BlockedHTTPAdapter(BaseAdapter):
 def _make_pinned_pool_cls(
     expected_hostname: str,
     expected_port: int,
-    pinned_ips: Tuple[str, ...],
+    pinned_ips: tuple[str, ...],
 ):
     """Build a urllib3 HTTPSConnectionPool subclass pinned to *pinned_ips*.
 
@@ -272,10 +273,10 @@ def _make_pinned_pool_cls(
                     f"Unexpected connection target {self.host}:{self.port}"
                 )
 
-            last_err: Optional[OSError] = None
+            last_err: OSError | None = None
             for ip_str in pinned_ips:
                 family = socket.AF_INET6 if ":" in ip_str else socket.AF_INET
-                sock: Optional[socket.socket] = None
+                sock: socket.socket | None = None
                 try:
                     sock = socket.socket(family, socket.SOCK_STREAM)
                     if self.socket_options:
@@ -319,7 +320,7 @@ class PinnedHTTPSAdapter(HTTPAdapter):
         self,
         expected_hostname: str,
         expected_port: int,
-        pinned_ips: Tuple[str, ...],
+        pinned_ips: tuple[str, ...],
         **kwargs: Any,
     ) -> None:
         self._expected_hostname = expected_hostname
@@ -336,7 +337,7 @@ class PinnedHTTPSAdapter(HTTPAdapter):
         raise DIDTargetValidationError("Proxies are not permitted for did:web resolution")
 
 
-def _read_bounded_json(response: requests.Response, max_bytes: int) -> Optional[Dict[str, Any]]:
+def _read_bounded_json(response: requests.Response, max_bytes: int) -> dict[str, Any] | None:
     """Read response body up to *max_bytes* and parse as a JSON object."""
     content_length = response.headers.get("Content-Length")
     if content_length is not None:
@@ -373,7 +374,7 @@ def fetch_did_document(
     *,
     timeout: float = 10.0,
     max_bytes: int = MAX_DID_DOCUMENT_BYTES,
-) -> Optional[Dict[str, Any]]:
+) -> dict[str, Any] | None:
     """Fetch a validated ``did:web`` document over pinned HTTPS without redirects."""
     adapter = PinnedHTTPSAdapter(target.hostname, target.port, target.resolved_ips)
     with requests.Session() as session:

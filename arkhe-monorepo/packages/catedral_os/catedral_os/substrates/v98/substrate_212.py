@@ -7,26 +7,30 @@ Substrato 212 — Certificate Gateway (Standalone v5.1)
 - Testes alinhados com a semântica canônica
 """
 
+import json
+import logging
 import os
 import sys
-import json
 import time
-import logging
+from dataclasses import asdict, dataclass
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from datetime import datetime, timezone, timedelta
-from typing import Optional, Dict, Any, List, Tuple
-from dataclasses import dataclass, asdict
-from decimal import Decimal, ROUND_HALF_EVEN
+from typing import Any, Optional
+
+import cryptography
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
-import cryptography
 
 # ---- Tenta importar o módulo canônico ANATEL ----
 # adiciona o diretório pai (monorepo/catedral_os_v98) ao sys.path para
 # resolver `anatel_band_guard` independentemente do CWD de execução.
 try:
-    from catedral_os.substrates.v98.anatel_band_guard import is_frequency_allowed, get_restriction_reason
+    from catedral_os.substrates.v98.anatel_band_guard import (
+        get_restriction_reason,
+        is_frequency_allowed,
+    )
+
     _ANATEL_IMPORTED = True
 except ImportError:  # pragma: no cover - caminho de fallback em ambientes sem o módulo
     # Fallback inline (mesma semântica do módulo canônico)
@@ -89,12 +93,18 @@ except ImportError:
     hvac = None
 
 try:
-    from cryptography import x509
-    from cryptography.x509.oid import NameOID
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import rsa
-    from cryptography.hazmat.primitives.serialization import Encoding, PrivateFormat, NoEncryption
-    from cryptography.x509 import Name, NameAttribute, CertificateBuilder, BasicConstraints, SubjectAlternativeName, DNSName
+    from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
+    from cryptography.x509 import (
+        BasicConstraints,
+        CertificateBuilder,
+        DNSName,
+        Name,
+        NameAttribute,
+        SubjectAlternativeName,
+    )
+    from cryptography.x509.oid import NameOID
 except ImportError as e:
     raise RuntimeError(f"cryptography não instalado: {e}")
 
@@ -146,7 +156,7 @@ class KeyManager:
         logger.info(f"Chave salva em {self.key_path}")
         return key
 
-    def sign_jwt(self, payload: Dict) -> str:
+    def sign_jwt(self, payload: dict) -> str:
         if "exp" not in payload:
             payload["exp"] = datetime.now(timezone.utc) + timedelta(hours=1)
         if "iat" not in payload:
@@ -155,16 +165,16 @@ class KeyManager:
             payload["iss"] = "cathedral://substrate-212"
         return jwt.encode(payload, self.private_key, algorithm="RS256")
 
-    def verify_jwt(self, token: str) -> Dict:
+    def verify_jwt(self, token: str) -> dict:
         return jwt.decode(
             token,
             self.public_key,
             algorithms=["RS256"],
             issuer="cathedral://substrate-212",
-            options={"require": ["exp", "iat", "iss"]}
+            options={"require": ["exp", "iat", "iss"]},
         )
 
-    def get_status(self) -> Dict:
+    def get_status(self) -> dict:
         return {
             "key_size": self.private_key.key_size,
             "key_path": str(self.key_path),
@@ -176,17 +186,20 @@ class KeyManager:
 # 2. CERTIFICADO X.509 (cryptography v44+)
 # =============================================================================
 
+
 def generate_self_signed_cert(
     private_key: rsa.RSAPrivateKey,
     common_name: str,
-    sans: Optional[List[str]] = None,
-    validity_days: int = 365
-) -> Tuple[bytes, bytes]:
-    subject = issuer = Name([
-        NameAttribute(NameOID.COUNTRY_NAME, "BR"),
-        NameAttribute(NameOID.ORGANIZATION_NAME, "Catedral Cognitiva"),
-        NameAttribute(NameOID.COMMON_NAME, common_name),
-    ])
+    sans: Optional[list[str]] = None,
+    validity_days: int = 365,
+) -> tuple[bytes, bytes]:
+    subject = issuer = Name(
+        [
+            NameAttribute(NameOID.COUNTRY_NAME, "BR"),
+            NameAttribute(NameOID.ORGANIZATION_NAME, "Catedral Cognitiva"),
+            NameAttribute(NameOID.COMMON_NAME, common_name),
+        ]
+    )
 
     now = datetime.now(timezone.utc)
     builder = (
@@ -249,7 +262,7 @@ class VaultClient:
         except Exception as e:
             logger.error(f"Erro Vault: {e}")
 
-    def read_secret(self, path: str) -> Optional[Dict]:
+    def read_secret(self, path: str) -> Optional[dict]:
         if not self._available:
             return None
         try:
@@ -258,7 +271,7 @@ class VaultClient:
             logger.error(f"Vault read error: {e}")
             return None
 
-    def write_secret(self, path: str, data: Dict) -> bool:
+    def write_secret(self, path: str, data: dict) -> bool:
         if not self._available:
             return False
         try:
@@ -276,13 +289,11 @@ class VaultClient:
 # 4. CT LOGS (crt.sh com retry)
 # =============================================================================
 
-def check_ct_logs(domain: str, limit: int = 10) -> Dict[str, Any]:
+
+def check_ct_logs(domain: str, limit: int = 10) -> dict[str, Any]:
     session = requests.Session()
     retries = Retry(
-        total=3,
-        backoff_factor=0.5,
-        status_forcelist=[500, 502, 503, 504],
-        allowed_methods=["GET"]
+        total=3, backoff_factor=0.5, status_forcelist=[500, 502, 503, 504], allowed_methods=["GET"]
     )
     session.mount("https://", HTTPAdapter(max_retries=retries))
 
@@ -336,20 +347,20 @@ class CertificateGateway:
         self._jwt_version = getattr(jwt, "__version__", "unknown")
         self._hvac_version = getattr(hvac, "__version__", "unknown") if hvac else "N/A"
 
-    def issue_jwt(self, subject: str, scope: str = "read", extra_claims: Optional[Dict] = None) -> str:
+    def issue_jwt(
+        self, subject: str, scope: str = "read", extra_claims: Optional[dict] = None
+    ) -> str:
         payload = {"sub": subject, "scope": scope}
         if extra_claims:
             payload.update(extra_claims)
         return self.key_manager.sign_jwt(payload)
 
-    def verify_jwt(self, token: str) -> Dict:
+    def verify_jwt(self, token: str) -> dict:
         return self.key_manager.verify_jwt(token)
 
-    def generate_certificate(self, common_name: str, sans: Optional[List[str]] = None) -> Dict:
+    def generate_certificate(self, common_name: str, sans: Optional[list[str]] = None) -> dict:
         cert_pem, key_pem = generate_self_signed_cert(
-            self.key_manager.private_key,
-            common_name,
-            sans
+            self.key_manager.private_key, common_name, sans
         )
         return {
             "certificate": cert_pem.decode(),
@@ -359,16 +370,16 @@ class CertificateGateway:
             "valid_days": 365,
         }
 
-    def check_ct_logs(self, domain: str) -> Dict:
+    def check_ct_logs(self, domain: str) -> dict:
         return check_ct_logs(domain)
 
-    def vault_read(self, path: str) -> Optional[Dict]:
+    def vault_read(self, path: str) -> Optional[dict]:
         return self.vault.read_secret(path)
 
-    def vault_write(self, path: str, data: Dict) -> bool:
+    def vault_write(self, path: str, data: dict) -> bool:
         return self.vault.write_secret(path, data)
 
-    def check_frequency(self, freq_mhz: float) -> Tuple[bool, str]:
+    def check_frequency(self, freq_mhz: float) -> tuple[bool, str]:
         allowed = is_frequency_allowed(freq_mhz)
         reason = get_restriction_reason(freq_mhz)
         return allowed, reason

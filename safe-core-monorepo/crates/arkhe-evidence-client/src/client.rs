@@ -419,10 +419,12 @@ impl EvidentialClient for MtlsEvidentialClient {
     }
 
     async fn latest_checkpoint(&self) -> Result<Option<SignedCheckpoint>, EvidenceClientError> {
+        let snapshot = self.anchor_state.snapshot();
         match self.rpc(DaemonRequest::LatestCheckpoint).await? {
             DaemonResponse::Checkpoint(Some(cp)) => {
                 cp.verify_pinned(&self.pinned_trust)?;
-                self.anchor_state.observe_readonly_checkpoint(&cp)?;
+                self.anchor_state
+                    .observe_readonly_checkpoint_with_snapshot(snapshot, &cp)?;
                 Ok(Some(cp))
             }
             DaemonResponse::Checkpoint(None) => Ok(None),
@@ -468,5 +470,108 @@ impl EvidentialClient for MtlsEvidentialClient {
                 "resposta inesperada para PublicKeyHex".to_string(),
             )),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::simulator::LocalDevSimulatorClient;
+    use crate::types::EvidentialReceipt;
+
+    async fn sample_receipt() -> (Vec<u8>, EvidentialReceipt, PinnedEnclaveTrust) {
+        let sim = LocalDevSimulatorClient::new();
+        let _ = sim.append(b"first-entry".to_vec()).await.expect("append 1");
+        let payload = b"second-entry-payload".to_vec();
+        let verified = sim.append(payload.clone()).await.expect("append 2");
+        (payload, verified.into_inner(), sim.pinned_trust().clone())
+    }
+
+    #[tokio::test]
+    async fn accepts_valid_append_receipt() {
+        let (payload, receipt, trust) = sample_receipt().await;
+        assert!(VerifiedReceipt::verify(receipt, &payload, &trust).is_ok());
+    }
+
+    #[tokio::test]
+    async fn rejects_tampered_payload() {
+        let (_payload, receipt, trust) = sample_receipt().await;
+        assert!(matches!(
+            VerifiedReceipt::verify(receipt, b"different-submitted-payload", &trust),
+            Err(EvidenceVerifyError::AnchorMismatch(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn rejects_mutated_record_hashes() {
+        let (payload, mut receipt, trust) = sample_receipt().await;
+        receipt.record.hash[0] ^= 0xFF;
+        assert!(matches!(
+            VerifiedReceipt::verify(receipt, &payload, &trust),
+            Err(EvidenceVerifyError::Chain(_))
+        ));
+
+        let (payload, mut receipt, trust) = sample_receipt().await;
+        receipt.record.record_hash[0] ^= 0xFF;
+        assert!(matches!(
+            VerifiedReceipt::verify(receipt, &payload, &trust),
+            Err(EvidenceVerifyError::Chain(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn rejects_mismatched_checkpoint_metadata() {
+        let (payload, mut receipt, trust) = sample_receipt().await;
+        receipt.tree_size += 1;
+        assert!(matches!(
+            VerifiedReceipt::verify(receipt, &payload, &trust),
+            Err(EvidenceVerifyError::AnchorMismatch(_))
+        ));
+
+        let (payload, mut receipt, trust) = sample_receipt().await;
+        receipt.mmr_root_hex = "00".repeat(32);
+        assert!(matches!(
+            VerifiedReceipt::verify(receipt, &payload, &trust),
+            Err(EvidenceVerifyError::AnchorMismatch(_))
+        ));
+
+        let (payload, mut receipt, trust) = sample_receipt().await;
+        receipt.inclusion_proof.leaf_index = 0;
+        assert!(matches!(
+            VerifiedReceipt::verify(receipt, &payload, &trust),
+            Err(EvidenceVerifyError::AnchorMismatch(_))
+        ));
+
+        let (payload, mut receipt, trust) = sample_receipt().await;
+        receipt.inclusion_proof.total_leaves += 1;
+        assert!(matches!(
+            VerifiedReceipt::verify(receipt, &payload, &trust),
+            Err(EvidenceVerifyError::AnchorMismatch(_))
+        ));
+
+        let (payload, mut receipt, trust) = sample_receipt().await;
+        receipt.leaf_digest_hex = "ff".repeat(32);
+        assert!(matches!(
+            VerifiedReceipt::verify(receipt, &payload, &trust),
+            Err(EvidenceVerifyError::AnchorMismatch(_))
+        ));
+
+        let (payload, mut receipt, trust) = sample_receipt().await;
+        receipt.mmr_profile = "AKG-MMR-v1".to_string();
+        assert!(matches!(
+            VerifiedReceipt::verify(receipt, &payload, &trust),
+            Err(EvidenceVerifyError::AnchorMismatch(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn rejects_invalid_inclusion_proof() {
+        let (payload, mut receipt, trust) = sample_receipt().await;
+        assert!(!receipt.inclusion_proof.hashes.is_empty());
+        receipt.inclusion_proof.hashes[0][0] ^= 0x01;
+        assert!(matches!(
+            VerifiedReceipt::verify(receipt, &payload, &trust),
+            Err(EvidenceVerifyError::AnchorMismatch(_))
+        ));
     }
 }

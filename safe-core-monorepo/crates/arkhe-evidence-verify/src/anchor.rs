@@ -167,6 +167,18 @@ impl MonotonicAnchorState {
         &self,
         checkpoint: &SignedCheckpoint,
     ) -> Result<(), EvidenceVerifyError> {
+        let snapshot = self.snapshot();
+        self.observe_readonly_checkpoint_with_snapshot(snapshot, checkpoint)
+    }
+
+    /// Valida monotonicidade de um [`SignedCheckpoint`] somente leitura relativo a
+    /// um `snapshot` capturado antes do envio da requisição RPC, permitindo leituras
+    /// concorrentes em voo com `append` sem falsos positivos de rollback.
+    pub fn observe_readonly_checkpoint_with_snapshot(
+        &self,
+        snapshot: AnchorSnapshot,
+        checkpoint: &SignedCheckpoint,
+    ) -> Result<(), EvidenceVerifyError> {
         let new_size = checkpoint.tree_size;
         let new_ts = checkpoint.timestamp;
         let new_root = decode_32(&checkpoint.mmr_root_hex)?;
@@ -176,16 +188,16 @@ impl MonotonicAnchorState {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
 
-        if new_size < guard.last_tree_size {
+        if new_size < snapshot.tree_size {
             return Err(EvidenceVerifyError::AnchorMismatch(format!(
                 "rollback detectado em checkpoint: tree_size {new_size} < último observado {}",
-                guard.last_tree_size
+                snapshot.tree_size
             )));
         }
-        if new_ts < guard.last_timestamp {
+        if new_ts < snapshot.timestamp {
             return Err(EvidenceVerifyError::AnchorMismatch(format!(
                 "rollback de carimbo detectado em checkpoint: timestamp {new_ts} < último observado {}",
-                guard.last_timestamp
+                snapshot.timestamp
             )));
         }
 

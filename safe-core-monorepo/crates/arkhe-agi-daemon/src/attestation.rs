@@ -11,7 +11,7 @@ use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
 
-use crate::cognition::{ProposedMetrics, ProposedToolCall};
+use crate::cognition::{MeasuredMetrics, ProposedToolCall};
 use crate::error::DaemonError;
 
 const INTENT_HASH_DOMAIN: &[u8] = b"arkhe-agi-daemon:intent:v1:";
@@ -138,7 +138,7 @@ pub struct SignedMetricAttestation {
     /// Hashes canônicos hexadecimais de cada ferramenta vinculada.
     pub tool_arguments_hashes: Vec<String>,
     /// Métricas de estado medidas empiricamente.
-    pub measured_metrics: ProposedMetrics,
+    pub measured_metrics: MeasuredMetrics,
     /// Deltas RSI medidos empiricamente (opcional).
     pub measured_rsi: Option<MeasuredRsiDelta>,
     /// Nonce único para proteção contra replay.
@@ -223,7 +223,7 @@ pub struct VerifiedAttestation {
     /// Digest canônico do payload vinculado.
     pub payload_digest: CanonicalPayloadDigest,
     /// Métricas empíricas verificadas para a Camada 3 (Lean 4).
-    pub measured_metrics: ProposedMetrics,
+    pub measured_metrics: MeasuredMetrics,
     /// Deltas RSI empíricos verificados (quando presentes).
     pub measured_rsi: Option<MeasuredRsiDelta>,
     /// Carimbo temporal UNIX em segundos.
@@ -460,7 +460,7 @@ impl AttestationVerifier {
     }
 }
 
-fn validate_metrics_finite(m: &ProposedMetrics) -> Result<(), DaemonError> {
+fn validate_metrics_finite(m: &MeasuredMetrics) -> Result<(), DaemonError> {
     let fields = [
         ("safety", m.safety),
         ("utility", m.utility),
@@ -505,7 +505,7 @@ mod tests {
             evaluator_key_id: "eval-key-1".to_string(),
             intent_hash: digest.intent_hash,
             tool_arguments_hashes: digest.tool_arguments_hashes,
-            measured_metrics: ProposedMetrics {
+            measured_metrics: MeasuredMetrics {
                 safety: 0.94,
                 utility: 0.88,
                 capability: 0.55,

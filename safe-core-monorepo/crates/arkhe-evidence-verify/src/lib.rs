@@ -22,8 +22,8 @@ pub use mmr::{
 };
 pub use receipt::VerifiedReceipt;
 pub use spiffe::{
-    extract_spiffe_id_from_cert_der, SpiffeClientCertVerifier, SpiffeIdentity,
-    SpiffeServerCertVerifier,
+    extract_spiffe_id_from_cert_der, extract_spiffe_ids_from_cert_der, SpiffeClientCertVerifier,
+    SpiffeIdentity, SpiffeServerCertVerifier,
 };
 pub use types::{
     decode_32, derive_enclave_report_data, verify_records_against_anchor, ChainError,

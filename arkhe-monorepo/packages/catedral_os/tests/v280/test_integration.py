@@ -22,7 +22,7 @@ def test_orchestrator_run_and_block(tmp_path):
 
     seal = osl.register_block(str(tmp_path / "bloco_0816.json"))
     block_path = tmp_path / "bloco_0816.json"
-    with open(block_path, "r", encoding="utf-8") as f:
+    with open(block_path, encoding="utf-8") as f:
         record = json.load(f)
 
     assert record["versao"] == "v280.0"

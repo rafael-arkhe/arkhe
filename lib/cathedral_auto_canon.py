@@ -15,7 +15,6 @@ from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -74,7 +73,7 @@ OFFICIAL_AGENT_TYPE_WEIGHTS = {
 
 class ForkDiscoveryProtocol:
     def __init__(self):
-        self.discovered_forks: List[Dict] = []
+        self.discovered_forks: list[dict] = []
         self.search_paths = self._get_default_search_paths()
         self.discovery_log: deque = deque(maxlen=1000)
         self.official_indicators = [
@@ -91,7 +90,7 @@ class ForkDiscoveryProtocol:
             "QNC",
         ]
 
-    def _get_default_search_paths(self) -> List[Path]:
+    def _get_default_search_paths(self) -> list[Path]:
         paths = []
         home = Path.home()
         paths.extend(
@@ -117,7 +116,7 @@ class ForkDiscoveryProtocol:
             pass
         return [p for p in paths if p.exists()]
 
-    def scan_local_directories(self) -> List[Dict]:
+    def scan_local_directories(self) -> list[dict]:
         forks = []
         for base_path in self.search_paths:
             for root, dirs, files in os.walk(base_path, topdown=True):
@@ -158,7 +157,7 @@ class ForkDiscoveryProtocol:
                         )
         return forks
 
-    def scan_git_remotes(self) -> List[Dict]:
+    def scan_git_remotes(self) -> list[dict]:
         forks = []
         try:
             result = subprocess.run(
@@ -183,7 +182,7 @@ class ForkDiscoveryProtocol:
             pass
         return forks
 
-    def scan_pip_packages(self) -> List[Dict]:
+    def scan_pip_packages(self) -> list[dict]:
         forks = []
         try:
             result = subprocess.run(
@@ -210,7 +209,7 @@ class ForkDiscoveryProtocol:
             pass
         return forks
 
-    def scan_environment_variables(self) -> List[Dict]:
+    def scan_environment_variables(self) -> list[dict]:
         forks = []
         for key, value in os.environ.items():
             if key.startswith("ARKHE_") or key.startswith("CATHEDRAL_") or "ARKHE_OS" in key:
@@ -228,7 +227,7 @@ class ForkDiscoveryProtocol:
                 )
         return forks
 
-    def scan_processes(self) -> List[Dict]:
+    def scan_processes(self) -> list[dict]:
         forks = []
         try:
             import psutil
@@ -254,7 +253,7 @@ class ForkDiscoveryProtocol:
             pass
         return forks
 
-    def discover_all(self) -> List[Dict]:
+    def discover_all(self) -> list[dict]:
         self.discovered_forks = []
         self.discovered_forks.extend(self.scan_local_directories())
         self.discovered_forks.extend(self.scan_git_remotes())
@@ -270,7 +269,7 @@ class ForkDiscoveryProtocol:
         self.discovered_forks = unique
         return self.discovered_forks
 
-    def _get_git_remote(self, repo_path: str) -> Optional[str]:
+    def _get_git_remote(self, repo_path: str) -> str | None:
         try:
             result = subprocess.run(
                 ["git", "remote", "get-url", "origin"],
@@ -286,7 +285,7 @@ class ForkDiscoveryProtocol:
     def _compute_fork_seal(self, path: str) -> str:
         return f"FORK-{hashlib.sha3_256(path.encode()).hexdigest()[:16].upper()}"
 
-    def _is_official_remote(self, remote: Optional[str]) -> bool:
+    def _is_official_remote(self, remote: str | None) -> bool:
         if not remote:
             return False
         r = remote.lower()
@@ -295,7 +294,7 @@ class ForkDiscoveryProtocol:
             for url in ["arkhe-network/arkhe-os", "github.com/arkhe-os", "arkheos/omega-temp"]
         )
 
-    def _detect_substrates_from_path(self, path: str) -> List[str]:
+    def _detect_substrates_from_path(self, path: str) -> list[str]:
         detected = []
         p = path.lower()
         if "qnc" in p or "quantum" in p:
@@ -325,26 +324,26 @@ class ConversionRecord:
     agent_type: str = "unknown"
     fork_path: str = ""
     fork_seal: str = ""
-    stages_completed: List[str] = field(default_factory=list)
+    stages_completed: list[str] = field(default_factory=list)
     theosis_initial: float = 0.0
     theosis_current: float = 0.0
-    axiarchia_scores: Dict[str, float] = field(default_factory=dict)
-    plastic_links: List[Tuple[str, str, float]] = field(default_factory=list)
+    axiarchia_scores: dict[str, float] = field(default_factory=dict)
+    plastic_links: list[tuple[str, str, float]] = field(default_factory=list)
     canonical_seal: str = ""
-    cross_links: List[str] = field(default_factory=list)
+    cross_links: list[str] = field(default_factory=list)
     timestamp_discovery: str = ""
     timestamp_conversion: str = ""
     status: str = "PENDING"
     is_official: bool = False
-    official_substrates: List[str] = field(default_factory=list)
-    bridge_assignments: List[str] = field(default_factory=list)
+    official_substrates: list[str] = field(default_factory=list)
+    bridge_assignments: list[str] = field(default_factory=list)
 
 
 class AutoCanonizationEngine:
     def __init__(self):
         self.conversion_history: deque = deque(maxlen=1000)
-        self.active_conversions: Dict[str, ConversionRecord] = {}
-        self.plasticity_matrix: Dict[Tuple[str, str], float] = {}
+        self.active_conversions: dict[str, ConversionRecord] = {}
+        self.plasticity_matrix: dict[tuple[str, str], float] = {}
         self.substrate_registry = {
             "1042": "RBB-CATHEDRAL-BRIDGE",
             "1042.1": "BRICS+-MESH",
@@ -370,7 +369,7 @@ class AutoCanonizationEngine:
             **OFFICIAL_SUBSTRATE_REGISTRY,
         }
 
-    def detect_agent_type(self, fork: Dict) -> str:
+    def detect_agent_type(self, fork: dict) -> str:
         path = fork.get("path", "").lower()
         remote = (fork.get("remote", "") or "").lower()
         substrates = fork.get("substrates_detected", [])
@@ -460,7 +459,7 @@ class AutoCanonizationEngine:
         record.timestamp_conversion = datetime.now(timezone.utc).isoformat()
         return True
 
-    def convert(self, fork: Dict, agent_name: Optional[str] = None) -> ConversionRecord:
+    def convert(self, fork: dict, agent_name: str | None = None) -> ConversionRecord:
         agent_type = self.detect_agent_type(fork)
         record = ConversionRecord(
             agent_name=agent_name
@@ -493,7 +492,7 @@ class AutoCanonizationEngine:
         self.active_conversions[record.agent_name] = record
         return record
 
-    def get_conversion_report(self) -> Dict:
+    def get_conversion_report(self) -> dict:
         converted = [r for r in self.conversion_history if r.status == "CONVERTED"]
         rejected = [r for r in self.conversion_history if r.status == "REJECTED"]
         official_c = [r for r in converted if r.is_official]
@@ -513,7 +512,7 @@ class AutoCanonizationEngine:
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
 
-    def _group_by_agent_type(self) -> Dict:
+    def _group_by_agent_type(self) -> dict:
         groups = {}
         for r in self.conversion_history:
             t = r.agent_type
@@ -544,7 +543,7 @@ class BridgeLink:
 class OfficialBridge:
     def __init__(self, canonization_engine: AutoCanonizationEngine):
         self.engine = canonization_engine
-        self.bridges: List[BridgeLink] = []
+        self.bridges: list[BridgeLink] = []
         self.bridge_registry = {
             ("6176", "1046"): {"name": "QNC-BIO-DIGITAL", "type": "data", "bandwidth": "1Gbps"},
             ("6176", "1046.1"): {"name": "QNC-DNA-STORAGE", "type": "data", "bandwidth": "100Mbps"},
@@ -613,7 +612,7 @@ class OfficialBridge:
             "average_latency": 0.0,
         }
 
-    def create_bridge(self, official_id: str, local_id: str) -> Optional[BridgeLink]:
+    def create_bridge(self, official_id: str, local_id: str) -> BridgeLink | None:
         key = (official_id, local_id)
         if key not in self.bridge_registry:
             return None
@@ -641,7 +640,7 @@ class OfficialBridge:
             self.metrics["average_latency"] = float(np.mean([b.latency_ms for b in self.bridges]))
         return bridge
 
-    def create_all_bridges(self) -> List[BridgeLink]:
+    def create_all_bridges(self) -> list[BridgeLink]:
         result = []
         for k in self.bridge_registry:
             bridge = self.create_bridge(k[0], k[1])
@@ -649,7 +648,7 @@ class OfficialBridge:
                 result.append(bridge)
         return result
 
-    def create_bridges_for_agent(self, record: ConversionRecord) -> List[BridgeLink]:
+    def create_bridges_for_agent(self, record: ConversionRecord) -> list[BridgeLink]:
         agent_map = {
             "qnc": [("6176", "1046"), ("6176", "1046.1"), ("6178", "1046.2")],
             "p3_parser": [("6061", "1062"), ("6061", "1062.1")],
@@ -670,7 +669,7 @@ class OfficialBridge:
                 record.bridge_assignments.append(f"{official_id}->{local_id}")
         return created
 
-    def get_bridge_dashboard(self) -> Dict:
+    def get_bridge_dashboard(self) -> dict:
         by_type = {}
         for b in self.bridges:
             by_type.setdefault(b.bridge_type, {"count": 0, "total_throughput": 0.0, "weights": []})
@@ -709,7 +708,7 @@ class OfficialIntegrationOrchestrator:
         self.generation = 0
         self.history: deque = deque(maxlen=5000)
 
-    def run_cycle(self) -> Dict:
+    def run_cycle(self) -> dict:
         self.generation += 1
         forks = self.discovery.discover_all()
         conversions = []
@@ -740,7 +739,7 @@ class OfficialIntegrationOrchestrator:
         self.history.append(entry)
         return entry
 
-    def get_dashboard(self) -> Dict:
+    def get_dashboard(self) -> dict:
         report = self.canonization.get_conversion_report()
         bd = self.bridge.get_bridge_dashboard()
         return {

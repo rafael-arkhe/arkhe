@@ -140,3 +140,118 @@ pub fn verify_records_against_anchor(
 pub fn decode_32(hex_str: &str) -> Result<[u8; 32], EvidenceClientError> {
     arkhe_evidence_verify::decode_32(hex_str).map_err(Into::into)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::client::EvidentialClient;
+    use crate::mmr::record_leaf_digest;
+    use crate::simulator::LocalDevSimulatorClient;
+
+    #[tokio::test]
+    async fn receipt_verify_accepts_valid_and_rejects_every_tampered_field() {
+        let sim = LocalDevSimulatorClient::new();
+        let trust = sim.pinned_trust().clone();
+        let payload = b"intent-payload-canonical-v1".to_vec();
+        let valid = sim
+            .append(payload.clone())
+            .await
+            .expect("append 1")
+            .into_inner();
+        VerifiedReceipt::verify(valid.clone(), &payload, &trust).expect("valid receipt");
+
+        // 1. Payload divergente do submetido
+        assert!(matches!(
+            VerifiedReceipt::verify(valid.clone(), b"other-payload", &trust),
+            Err(EvidenceVerifyError::AnchorMismatch(_))
+        ));
+
+        // 2. Mutação em record.payload
+        let mut tampered = valid.clone();
+        tampered.record.payload.push(0xFF);
+        let tampered_payload = tampered.record.payload.clone();
+        assert!(matches!(
+            VerifiedReceipt::verify(tampered, &tampered_payload, &trust),
+            Err(EvidenceVerifyError::Chain(_))
+        ));
+
+        // 3. Mutação em record.hash
+        let mut tampered = valid.clone();
+        tampered.record.hash[0] ^= 0x01;
+        assert!(matches!(
+            VerifiedReceipt::verify(tampered, &payload, &trust),
+            Err(EvidenceVerifyError::Chain(_))
+        ));
+
+        // 4. Mutação em record.record_hash
+        let mut tampered = valid.clone();
+        tampered.record.record_hash[0] ^= 0x01;
+        assert!(matches!(
+            VerifiedReceipt::verify(tampered, &payload, &trust),
+            Err(EvidenceVerifyError::Chain(_))
+        ));
+
+        // 5. Mutação em tree_size
+        let mut tampered = valid.clone();
+        tampered.tree_size += 1;
+        assert!(matches!(
+            VerifiedReceipt::verify(tampered, &payload, &trust),
+            Err(EvidenceVerifyError::AnchorMismatch(_))
+        ));
+
+        // 6. Mutação em mmr_root_hex
+        let mut tampered = valid.clone();
+        tampered.mmr_root_hex = hex::encode([0xAAu8; 32]);
+        assert!(matches!(
+            VerifiedReceipt::verify(tampered, &payload, &trust),
+            Err(EvidenceVerifyError::AnchorMismatch(_))
+        ));
+
+        // 7. Mutação em mmr_profile
+        let mut tampered = valid.clone();
+        tampered.mmr_profile = "AKG-MMR-v1".to_string();
+        assert!(matches!(
+            VerifiedReceipt::verify(tampered, &payload, &trust),
+            Err(EvidenceVerifyError::AnchorMismatch(_))
+        ));
+
+        // 8. Mutação em leaf_digest_hex
+        let mut tampered = valid.clone();
+        tampered.leaf_digest_hex = hex::encode([0xBBu8; 32]);
+        assert!(matches!(
+            VerifiedReceipt::verify(tampered, &payload, &trust),
+            Err(EvidenceVerifyError::AnchorMismatch(_))
+        ));
+
+        // 9. Mutação em inclusion_proof
+        let mut tampered = valid.clone();
+        tampered.inclusion_proof.leaf_index = 99;
+        assert!(matches!(
+            VerifiedReceipt::verify(tampered, &payload, &trust),
+            Err(EvidenceVerifyError::AnchorMismatch(_))
+        ));
+
+        // 10. Registro forjado autoconsistente pareado com checkpoint reaproveitado
+        let second_payload = b"second-valid-payload".to_vec();
+        let second = sim
+            .append(second_payload.clone())
+            .await
+            .expect("append 2")
+            .into_inner();
+        let forged_payload = b"forged-payload".to_vec();
+        let forged_record = EvidenceRecord::build(
+            second.record.index,
+            forged_payload.clone(),
+            second.record.timestamp,
+            second.record.prev_hash,
+        );
+        let mut replayed = second.clone();
+        replayed.record = forged_record;
+        replayed.leaf_digest_hex =
+            hex::encode(record_leaf_digest(&replayed.record.mmr_leaf_bytes()));
+        assert!(matches!(
+            VerifiedReceipt::verify(replayed, &forged_payload, &trust),
+            Err(EvidenceVerifyError::AnchorMismatch(_))
+        ));
+    }
+}

@@ -166,6 +166,14 @@ pub fn extract_spiffe_id_from_cert_der(der: &[u8]) -> Result<SpiffeIdentity, Evi
     }
 }
 
+/// Extrai a URI `spiffe://...` única de um certificado X.509-SVID DER, retornando
+/// vetor de 1 elemento quando válido ou vetor vazio em caso de violação SPIFFE.
+pub fn extract_spiffe_ids_from_cert_der(der: &[u8]) -> Vec<String> {
+    extract_spiffe_id_from_cert_der(der)
+        .map(|id| vec![id.as_str().to_string()])
+        .unwrap_or_default()
+}
+
 /// Adaptador `rustls` [`ServerCertVerifier`] que envolve [`WebPkiServerVerifier`]
 /// e exige conformidade SPIFFE X.509-SVID de URI única correspondente ao
 /// `expected_server_spiffe_id` durante o handshake TLS.

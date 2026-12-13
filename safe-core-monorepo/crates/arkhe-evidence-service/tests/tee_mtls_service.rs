@@ -434,3 +434,155 @@ async fn concurrent_32_appends_with_interleaved_reads_preserve_chain_and_amortiz
 
     handle.shutdown().await;
 }
+
+#[tokio::test]
+async fn mtls_client_append_fails_closed_on_tampered_mock_server_receipts() {
+    use arkhe_evidence_client::{DaemonRequest, DaemonResponse, EvidentialReceipt};
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::TcpListener;
+    use tokio_rustls::TlsAcceptor;
+
+    let server_id = "spiffe://arkhe.local/ns/evidence/sa/tee-log";
+    let client_id = "spiffe://arkhe.local/ns/ops/sa/arkhe-agi";
+    let rogue_id = "spiffe://arkhe.local/ns/untrusted/sa/rogue";
+    let pki = generate_test_pki(server_id, client_id, rogue_id);
+
+    // Gera recibo legítimo via serviço real para servir como base das mutações.
+    let att_root_key = SigningKey::from_bytes(&[0x55u8; 32]);
+    let signer = Arc::new(
+        SealedEnclaveSigner::generate(TeePlatform::IntelTdx, "tdx-mrtd-tamper-test", &att_root_key)
+            .expect("enclave signer"),
+    );
+    let w1 = Arc::new(InMemoryWitness::from_seed("w-tamper-1", [11u8; 32]));
+    let w2 = Arc::new(InMemoryWitness::from_seed("w-tamper-2", [12u8; 32]));
+    let trust: PinnedEnclaveTrust =
+        signer.pinned_trust(vec![w1.trusted_descriptor(), w2.trusted_descriptor()], 2);
+    let quorum =
+        Arc::new(WitnessQuorumAnchor::new(vec![w1, w2], 2, trust.clone()).expect("quorum"));
+    let tmp = TempDir::new().expect("tempdir");
+    let real_service = Arc::new(
+        TeeEvidentialService::open(&tmp.path().join("wal.jsonl"), signer, quorum)
+            .await
+            .expect("open service"),
+    );
+    let server_tls = MtlsServerConfig {
+        server_cert_chain_pem: pki.server_cert_pem.clone(),
+        server_private_key_pem: pki.server_key_pem.clone(),
+        client_ca_cert_pem: pki.ca_pem.clone(),
+        allowed_client_spiffe_ids: vec![SpiffeIdentity::parse(client_id).unwrap()],
+    };
+    let real_handle = spawn_mtls_service(
+        "127.0.0.1:0".parse().unwrap(),
+        server_tls.clone(),
+        real_service,
+    )
+    .await
+    .expect("spawn real service");
+
+    let real_client = MtlsEvidentialClient::new(MtlsClientConfig {
+        endpoint: real_handle.addr.to_string(),
+        server_name: "localhost".to_string(),
+        workload_spiffe_id: SpiffeIdentity::parse(client_id).unwrap(),
+        expected_server_spiffe_id: SpiffeIdentity::parse(server_id).unwrap(),
+        client_cert_pem: pki.client_cert_pem.clone(),
+        client_key_pem: pki.client_key_pem.clone(),
+        ca_bundle_pem: pki.ca_pem.clone(),
+        pinned_trust: trust.clone(),
+        connect_timeout: Duration::from_secs(5),
+        rpc_timeout: Duration::from_secs(5),
+    })
+    .expect("real client");
+
+    let payload = b"canonical-append-payload".to_vec();
+    let valid_receipt = real_client
+        .append(payload.clone())
+        .await
+        .expect("legitimate receipt")
+        .into_inner();
+    real_handle.shutdown().await;
+
+    // Prepara 6 mutações distintas exigidas pelos critérios de aceitação.
+    let mut mutated_payload = valid_receipt.clone();
+    mutated_payload.record.payload = b"altered-by-rogue-server".to_vec();
+
+    let mut mutated_hash = valid_receipt.clone();
+    mutated_hash.record.hash[0] ^= 0xFF;
+
+    let mut mutated_tree_size = valid_receipt.clone();
+    mutated_tree_size.tree_size += 1;
+
+    let mut mutated_root = valid_receipt.clone();
+    mutated_root.mmr_root_hex = hex::encode([0x44u8; 32]);
+
+    let mut mutated_leaf = valid_receipt.clone();
+    mutated_leaf.leaf_digest_hex = hex::encode([0x33u8; 32]);
+
+    let mut mutated_proof = valid_receipt.clone();
+    mutated_proof.inclusion_proof.total_leaves += 1;
+
+    let cases: Vec<(&str, EvidentialReceipt)> = vec![
+        ("record.payload", mutated_payload),
+        ("record.hash", mutated_hash),
+        ("tree_size", mutated_tree_size),
+        ("mmr_root_hex", mutated_root),
+        ("leaf_digest_hex", mutated_leaf),
+        ("inclusion_proof", mutated_proof),
+    ];
+
+    let rustls_cfg = server_tls.build_rustls_config().expect("server tls");
+    let acceptor = TlsAcceptor::from(rustls_cfg);
+
+    for (label, bad_receipt) in cases {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind mock");
+        let addr = listener.local_addr().expect("mock addr");
+        let acc = acceptor.clone();
+        let resp_receipt = bad_receipt.clone();
+        let mock_task = tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.expect("accept");
+            let tls = acc.accept(tcp).await.expect("tls accept");
+            let (read_half, mut write_half) = tokio::io::split(tls);
+            let mut reader = BufReader::new(read_half);
+            let mut line = String::new();
+            let _ = reader.read_line(&mut line).await.expect("read req");
+            let req: DaemonRequest = serde_json::from_str(line.trim()).expect("parse req");
+            assert!(matches!(req, DaemonRequest::Append { .. }));
+            let mut out = serde_json::to_string(&DaemonResponse::Receipt(Box::new(resp_receipt)))
+                .expect("encode resp");
+            out.push('\n');
+            write_half
+                .write_all(out.as_bytes())
+                .await
+                .expect("write resp");
+            write_half.flush().await.expect("flush resp");
+        });
+
+        let client = MtlsEvidentialClient::new(MtlsClientConfig {
+            endpoint: addr.to_string(),
+            server_name: "localhost".to_string(),
+            workload_spiffe_id: SpiffeIdentity::parse(client_id).unwrap(),
+            expected_server_spiffe_id: SpiffeIdentity::parse(server_id).unwrap(),
+            client_cert_pem: pki.client_cert_pem.clone(),
+            client_key_pem: pki.client_key_pem.clone(),
+            ca_bundle_pem: pki.ca_pem.clone(),
+            pinned_trust: trust.clone(),
+            connect_timeout: Duration::from_secs(5),
+            rpc_timeout: Duration::from_secs(5),
+        })
+        .expect("mock client");
+
+        let err = client
+            .append(payload.clone())
+            .await
+            .expect_err(&format!("expected client to reject mutated {label}"));
+        assert!(
+            matches!(
+                err,
+                EvidenceClientError::Crypto(_)
+                    | EvidenceClientError::AnchorMismatch(_)
+                    | EvidenceClientError::Chain(_)
+            ),
+            "expected verification error for mutated {label}, got {err:?}"
+        );
+        mock_task.await.expect("mock server task");
+    }
+}

@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Any, Deque, Dict, Optional
+from typing import Any
 
 
 @dataclass
@@ -30,14 +30,14 @@ class TGNParams:
 @dataclass
 class MiniCalibrator:
     params: TGNParams = field(default_factory=TGNParams)
-    history: Deque[float] = field(default_factory=lambda: deque(maxlen=1000))
+    history: deque[float] = field(default_factory=lambda: deque(maxlen=1000))
     calibration_step: int = 0
 
 
 @dataclass
 class MiniTGN:
     step_count: int = 0
-    replay_buffer: Deque[Any] = field(default_factory=lambda: deque(maxlen=500))
+    replay_buffer: deque[Any] = field(default_factory=lambda: deque(maxlen=500))
 
 
 class TGNStateManager:
@@ -46,7 +46,7 @@ class TGNStateManager:
     def __init__(self, filepath: str = "tgn_state.json") -> None:
         self.filepath = filepath
 
-    def snapshot(self, tgn: Any, calibrator: Any) -> Dict[str, Any]:
+    def snapshot(self, tgn: Any, calibrator: Any) -> dict[str, Any]:
         """Extrai estado (duck-typed, com defaults)."""
         return {
             "tgn": {
@@ -69,7 +69,7 @@ class TGNStateManager:
         with open(self.filepath, "w", encoding="utf-8") as fh:
             json.dump(self.snapshot(tgn, calibrator), fh, indent=2, default=str)
 
-    def restore(self, state: Dict[str, Any], tgn: Any, calibrator: Any) -> bool:
+    def restore(self, state: dict[str, Any], tgn: Any, calibrator: Any) -> bool:
         """Aplica o estado persistido em objetos existentes."""
         try:
             tgn.step_count = state["tgn"]["step_count"]
@@ -87,7 +87,7 @@ class TGNStateManager:
 
     def load_state(self, tgn: Any, calibrator: Any) -> bool:
         try:
-            with open(self.filepath, "r", encoding="utf-8") as fh:
+            with open(self.filepath, encoding="utf-8") as fh:
                 return self.restore(json.load(fh), tgn, calibrator)
         except (OSError, ValueError, json.JSONDecodeError) as exc:
             print(f"[TGN] estado ausente/corrompido: {exc}")

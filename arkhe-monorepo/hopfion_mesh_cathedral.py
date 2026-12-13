@@ -271,13 +271,14 @@ def temperature_report(material, t_target=320.0):
     gap = t_target - t_op
     return {
         "material_t_op": t_op,
-        "material_window_k": [lo if math.isfinite(lo) else None,
-                              hi if math.isfinite(hi) else None],
+        "material_window_k": [lo if math.isfinite(lo) else None, hi if math.isfinite(hi) else None],
         "target_tc": t_target,
         "gap_k": round(max(gap, 0.0), 1),
-        "strategy": ("Meta de sintese Tc>%.0f K via engenharia de interacoes "
-                     "concorrentes (troca ferromagnetica, DMI, frustracao). "
-                     "Nao observado em literatura." % t_target),
+        "strategy": (
+            f"Meta de sintese Tc>{t_target:.0f} K via engenharia de interacoes "
+            "concorrentes (troca ferromagnetica, DMI, frustracao). "
+            "Nao observado em literatura."
+        ),
     }
 
 
@@ -285,8 +286,9 @@ def temperature_report(material, t_target=320.0):
 # RELATORIO TEXTUAL
 # ============================================================
 
+
 def _kt(v):
-    return "aberta" if v is None else "%g K" % v
+    return "aberta" if v is None else f"{v:g} K"
 
 
 def report_text(mesh, plvr, material_name, material, temp):
@@ -294,29 +296,36 @@ def report_text(mesh, plvr, material_name, material, temp):
     L.append("=" * 62)
     L.append(" CATEDRAL — Malha NxN de Skyrmions/Hopfions (v8.6)")
     L.append("=" * 62)
-    L.append("\nMaterial: %s" % material_name)
+    L.append(f"\nMaterial: {material_name}")
     L.append("  " + material["notes"])
-    L.append("  Nucleacao: %s" % material["nucleation"])
-    L.append("  Janela med. (K): %s..%s  |  Tc meta: %.0f K (gap %.1f K)"
-             % (_kt(temp["material_window_k"][0]), _kt(temp["material_window_k"][1]),
-                temp["target_tc"], temp["gap_k"]))
+    L.append("  Nucleacao: {}".format(material["nucleation"]))
+    L.append(
+        "  Janela med. (K): {}..{}  |  Tc meta: {:.0f} K (gap {:.1f} K)".format(
+            _kt(temp["material_window_k"][0]),
+            _kt(temp["material_window_k"][1]),
+            temp["target_tc"],
+            temp["gap_k"],
+        )
+    )
 
     L.append("\n-- Topologia (contagem, ver AVISOS 1) --")
-    L.append("  N = %d  |  Q_max = %s  |  Q_total = N^2*Q_max = %g"
-             % (mesh.n, mesh.q_max, mesh.q_total))
+    L.append(
+        f"  N = {mesh.n:d}  |  Q_max = {mesh.q_max}  |  Q_total = N^2*Q_max = {mesh.q_total:g}"
+    )
 
     L.append("\n-- Coerencia de fase (campo correlacionado, aviso 4) --")
-    L.append("  Ordem <|exp(i*phi)|>         = %.4f" % mesh.order)
-    L.append("  Coerencia perimetro C        = %.4f" % mesh.coherence_perim)
+    L.append(f"  Ordem <|exp(i*phi)|>         = {mesh.order:.4f}")
+    L.append(f"  Coerencia perimetro C        = {mesh.coherence_perim:.4f}")
 
     L.append("\n-- Perturbacao metrica (LEI DE MODELO, aviso 2) --")
-    L.append("  h_zz_nominal (C=1) = (kappa/4*pi)*N^2*h1     = %.6g" % mesh.hzz_nominal())
-    L.append("  h_zz_model         = h_zz_nominal * C        = %.6g" % mesh.hzz)
+    L.append(f"  h_zz_nominal (C=1) = (kappa/4*pi)*N^2*h1     = {mesh.hzz_nominal():.6g}")
+    L.append(f"  h_zz_model         = h_zz_nominal * C        = {mesh.hzz:.6g}")
     L.append("  amplificacao N^2: %.0f x" % (mesh.n * mesh.n if mesh.n and mesh.n > 1 else 1))
 
     L.append("\n-- PLVR (controle de fase, aviso 3) --")
-    L.append("  phi_target = %.4f rad | tol < %.0e rad | janela %.0f ms"
-             % (plvr.phi_target, plvr.tol_rad, plvr.window_ms))
+    L.append(
+        f"  phi_target = {plvr.phi_target:.4f} rad | tol < {plvr.tol_rad:.0e} rad | janela {plvr.window_ms:.0f} ms"
+    )
     if plvr.veto:
         L.append("  STATUS: LOCK PERDIDO -> VETO_ANUBIS (decoerencia forcada do EVO) [narrativa]")
     elif plvr.locked:
@@ -326,8 +335,9 @@ def report_text(mesh, plvr, material_name, material, temp):
 
     L.append("\n-- Veredito de acoplamento --")
     if mesh.coherence_perim >= 0.9 and plvr.locked and not plvr.veto:
-        L.append("  ACOPLAMENTO COERENTE: Q_total=%g, C=%.3f, PLVR locked."
-                 % (mesh.q_total, mesh.coherence_perim))
+        L.append(
+            f"  ACOPLAMENTO COERENTE: Q_total={mesh.q_total:g}, C={mesh.coherence_perim:.3f}, PLVR locked."
+        )
     else:
         if plvr.veto:
             plvr_status = "VETO_ANUBIS"
@@ -335,8 +345,9 @@ def report_text(mesh, plvr, material_name, material, temp):
             plvr_status = "LOCKED"
         else:
             plvr_status = "NAO TRAVADO"
-        L.append("  ACOPLAMENTO DEGRADADO: coerencia C=%.3f; h_zz=%g; PLVR %s"
-                 % (mesh.coherence_perim, mesh.hzz, plvr_status))
+        L.append(
+            f"  ACOPLAMENTO DEGRADADO: coerencia C={mesh.coherence_perim:.3f}; h_zz={mesh.hzz:g}; PLVR {plvr_status}"
+        )
 
     L.append("\n-- Fronteira cientifica --")
     L.append("  Medido: Q_max, Hopfions a 300K, theta phase-locking (ver AVISOS).")
@@ -357,16 +368,22 @@ def make_plot(mesh, plvr, path):
     ax = axes[0]
     phi_arr = np.array(mesh.phi, dtype=float)
     im = ax.imshow(np.exp(1j * phi_arr).real, cmap="twilight", origin="lower")
-    ax.set_title("Campo de fase exp(i*phi) — malha %dx%d" % (mesh.n, mesh.n))
-    ax.set_xlabel("n_x"); ax.set_ylabel("n_y")
+    ax.set_title(f"Campo de fase exp(i*phi) — malha {mesh.n:d}x{mesh.n:d}")
+    ax.set_xlabel("n_x")
+    ax.set_ylabel("n_y")
     fig.colorbar(im, ax=ax)
     ax2 = axes[1]
-    ax2.plot([t["t_ms"] for t in plvr.trace], [t["error_rad"] for t in plvr.trace],
-             color="#1f77b4", lw=1.2)
+    ax2.plot(
+        [t["t_ms"] for t in plvr.trace],
+        [t["error_rad"] for t in plvr.trace],
+        color="#1f77b4",
+        lw=1.2,
+    )
     ax2.axhline(plvr.tol_rad, color="g", ls="--", lw=0.8, label="+tol")
     ax2.axhline(-plvr.tol_rad, color="g", ls="--", lw=0.8, label="-tol")
-    ax2.set_title("PLVR: erro de fase (lock=%s, veto=%s)" % (plvr.locked, plvr.veto))
-    ax2.set_xlabel("ms"); ax2.set_ylabel("rad")
+    ax2.set_title(f"PLVR: erro de fase (lock={plvr.locked}, veto={plvr.veto})")
+    ax2.set_xlabel("ms")
+    ax2.set_ylabel("rad")
     ax2.legend(loc="upper right", fontsize="small")
     fig.tight_layout()
     fig.savefig(path, dpi=120)
@@ -378,10 +395,14 @@ def make_plot(mesh, plvr, path):
 # CLI
 # ============================================================
 
+
 def validate_material(name, materials):
     if name not in materials:
-        sys.stderr.write("Material desconhecido: %s\nDisponiveis: %s\n"
-                         % (name, ", ".join(sorted(materials))))
+        sys.stderr.write(
+            "Material desconhecido: {}\nDisponiveis: {}\n".format(
+                name, ", ".join(sorted(materials))
+            )
+        )
         sys.exit(1)
     return materials[name]
 
@@ -418,14 +439,22 @@ def main(argv=None):
     material = validate_material(args.material, MATERIALS)
     q_max = args.Q if args.Q is not None else material["q_max"]
     if q_max is None:
-        sys.stderr.write("A liga '%s' nao publicou Q_max; informe --Q.\n" % args.material)
+        sys.stderr.write(f"A liga '{args.material}' nao publicou Q_max; informe --Q.\n")
         sys.exit(1)
 
-    mesh = HopfionMesh(n=args.N, q_max=q_max, kappa=args.kappa, h1=args.h1,
-                       sigma0=args.noise, coupling=args.coupling, seed=args.seed)
+    mesh = HopfionMesh(
+        n=args.N,
+        q_max=q_max,
+        kappa=args.kappa,
+        h1=args.h1,
+        sigma0=args.noise,
+        coupling=args.coupling,
+        seed=args.seed,
+    )
     mesh.run()
-    plvr = PLVR(phi_target=args.phi_target, tol_rad=args.tol,
-                window_ms=args.window_ms, seed=args.seed).run()
+    plvr = PLVR(
+        phi_target=args.phi_target, tol_rad=args.tol, window_ms=args.window_ms, seed=args.seed
+    ).run()
     temp = temperature_report(material, args.t_target)
 
     txt = report_text(mesh, plvr, args.material, material, temp)
@@ -450,12 +479,15 @@ def main(argv=None):
         }
         with open(args.json, "w", encoding="utf-8") as f:
             json.dump(out, f, indent=2, ensure_ascii=False)
-        print("\nJSON salvo em: %s" % args.json)
+        print(f"\nJSON salvo em: {args.json}")
 
     if args.plot:
         ok_plot = make_plot(mesh, plvr, args.plot)
-        print("Figura %s em: %s" % ("salva" if ok_plot else "NAO gerada (sem numpy/matplotlib)",
-                                    args.plot))
+        print(
+            "Figura {} em: {}".format(
+                "salva" if ok_plot else "NAO gerada (sem numpy/matplotlib)", args.plot
+            )
+        )
     return 0
 
 

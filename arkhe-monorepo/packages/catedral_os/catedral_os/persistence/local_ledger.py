@@ -16,14 +16,13 @@ import logging
 import os
 import threading
 import time
-from typing import Dict, List, Optional, Union
 
 logger = logging.getLogger(__name__)
 
 _JOURNAL_VERSION = 1
 
 
-def sha256_hex(payload: Union[str, bytes]) -> str:
+def sha256_hex(payload: str | bytes) -> str:
     if isinstance(payload, str):
         payload = payload.encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
@@ -37,7 +36,7 @@ class LocalLedger:
 
     def __init__(
         self,
-        path: Optional[str] = None,
+        path: str | None = None,
         persist: bool = True,
         ledger_name: str = DEFAULT_LEDGER_NAME,
     ):
@@ -45,7 +44,7 @@ class LocalLedger:
         self.path = path or "ledger_chain.jsonl"
         self.persist = persist
         self.ledger_name = ledger_name
-        self.chain: List[Dict[str, str]] = []
+        self.chain: list[dict[str, str]] = []
         self.last_hash: str = self.GENESIS
         self._chain_ok = True
         self.alive = False
@@ -54,7 +53,7 @@ class LocalLedger:
     # ------------------------------------------------------------------ #
     # Escrita
     # ------------------------------------------------------------------ #
-    def append(self, entry: Dict) -> str:
+    def append(self, entry: dict) -> str:
         """Assina, encadeia e anexa (append-only). Retorna o hash."""
         with self._lock:
             record = {
@@ -70,18 +69,18 @@ class LocalLedger:
             logger.debug("Entrada ancorada: %s", record["hash"][:12])
             return record["hash"]
 
-    def _hash_of(self, record: Dict) -> str:
+    def _hash_of(self, record: dict) -> str:
         body = {k: v for k, v in record.items() if k != "hash"}
         return sha256_hex(json.dumps(body, sort_keys=True, ensure_ascii=False))
 
-    def _header(self) -> Dict:
+    def _header(self) -> dict:
         return {
             "ledger": self.ledger_name,
             "version": _JOURNAL_VERSION,
             "last_hash": self.last_hash,
         }
 
-    def _append_line(self, record: Dict) -> None:
+    def _append_line(self, record: dict) -> None:
         if not self.persist:
             return
         try:
@@ -137,7 +136,7 @@ class LocalLedger:
         try:
             if not os.path.exists(self.path):
                 return
-            with open(self.path, "r", encoding="utf-8") as f:
+            with open(self.path, encoding="utf-8") as f:
                 lines = f.read().splitlines()
             if not lines:
                 return
@@ -156,7 +155,7 @@ class LocalLedger:
         except Exception as exc:  # pragma: no cover - caminho de erro
             logger.warning("Falha ao carregar ledger local: %s", exc)
 
-    def stats(self) -> Dict:
+    def stats(self) -> dict:
         with self._lock:
             return {
                 "entries": len(self.chain),
