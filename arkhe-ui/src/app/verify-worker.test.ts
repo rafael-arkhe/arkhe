@@ -1,26 +1,38 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { createWorkerVerifyApi, type WorkerLike } from './verify-adapter';
-import type { VerifyWorkerRequest, VerifyWorkerResponse } from './verify-protocol';
+import {
+  extractTransferableBuffers,
+  type VerifyWorkerRequest,
+  type VerifyWorkerResponse,
+} from './verify-protocol';
 import { createVerifyWorkerHandler } from './verify-worker';
 
 function createFakeWorker(): {
   worker: WorkerLike;
   posted: VerifyWorkerRequest[];
+  postCalls: Array<{ args: unknown[]; message: VerifyWorkerRequest; transfer?: Transferable[] }>;
   isTerminated: () => boolean;
   emitMessage: (data: VerifyWorkerResponse) => void;
   emitError: (message: string) => void;
   emitMessageError: () => void;
 } {
   const posted: VerifyWorkerRequest[] = [];
+  const postCalls: Array<{
+    args: unknown[];
+    message: VerifyWorkerRequest;
+    transfer?: Transferable[];
+  }> = [];
   let terminated = false;
   const messageListeners = new Set<(event: MessageEvent<VerifyWorkerResponse>) => void>();
   const errorListeners = new Set<(event: ErrorEvent) => void>();
   const messageErrorListeners = new Set<(event: MessageEvent) => void>();
 
   const worker: WorkerLike = {
-    postMessage(message) {
+    postMessage(...args: [VerifyWorkerRequest, Transferable?]) {
+      const [message, transfer] = args as [VerifyWorkerRequest, Transferable[] | undefined];
       posted.push(message);
+      postCalls.push({ args, message, transfer });
     },
     terminate() {
       terminated = true;
@@ -48,6 +60,7 @@ function createFakeWorker(): {
   return {
     worker,
     posted,
+    postCalls,
     isTerminated: () => terminated,
     emitMessage(data) {
       const event = { data } as MessageEvent<VerifyWorkerResponse>;
@@ -739,5 +752,132 @@ describe('verify-worker protocol', () => {
       id: 21,
       report: { ok: true, verdictKind: 'verified', locale: 'pt-PT' },
     });
+  });
+
+  it('extractTransferableBuffers returns [buffer] only for standalone non-empty ArrayBuffer views', () => {
+    const standalone = new Uint8Array([1, 2, 3, 4]);
+    expect(extractTransferableBuffers(standalone)).toEqual([standalone.buffer]);
+
+    const empty = new Uint8Array(0);
+    expect(extractTransferableBuffers(empty)).toEqual([]);
+
+    const parent = new Uint8Array([10, 20, 30, 40, 50]);
+    const offsetSlice = parent.subarray(1);
+    const lengthSlice = parent.subarray(0, 3);
+    const middleSlice = parent.subarray(1, 4);
+    expect(extractTransferableBuffers(offsetSlice)).toEqual([]);
+    expect(extractTransferableBuffers(lengthSlice)).toEqual([]);
+    expect(extractTransferableBuffers(middleSlice)).toEqual([]);
+
+    if (typeof SharedArrayBuffer !== 'undefined') {
+      const shared = new Uint8Array(new SharedArrayBuffer(8));
+      expect(extractTransferableBuffers(shared)).toEqual([]);
+    }
+  });
+
+  it('transfers [tampered.buffer] on tamper-result and omits transfer list for empty or subview results', async () => {
+    const postCalls: Array<{
+      args: unknown[];
+      message: VerifyWorkerResponse;
+      transfer?: Transferable[];
+    }> = [];
+    const expectedTampered = new Uint8Array([0xaa, 0xbb, 0xcc]);
+    const parentForSubview = new Uint8Array([1, 2, 3, 4]);
+    const subviewTampered = parentForSubview.subarray(1, 3);
+
+    let nextTampered: Uint8Array = expectedTampered;
+    const handler = createVerifyWorkerHandler({
+      initWasm: async () => undefined,
+      verifyAttestation: () => '{}',
+      tamperOvbReceiptByte: () => nextTampered,
+      postMessage: (...args) => {
+        const [message, transfer] = args;
+        postCalls.push({ args, message, transfer });
+      },
+    });
+
+    await handler({ type: 'init' });
+
+    // Standalone freshly allocated buffer MUST transfer [tampered.buffer]
+    await handler({
+      type: 'tamper-ovb',
+      id: 1,
+      bundleBytes: new Uint8Array([1, 2, 3]),
+      receiptIndex: 0,
+    });
+    expect(postCalls[1].args).toHaveLength(2);
+    expect(postCalls[1].message).toEqual({
+      type: 'tamper-result',
+      id: 1,
+      bundleBytes: expectedTampered,
+    });
+    expect(postCalls[1].transfer).toEqual([expectedTampered.buffer]);
+    expect(postCalls[1].transfer?.[0]).toBe(expectedTampered.buffer);
+
+    // Empty result (invalid input) MUST call postMessage with 1 argument
+    nextTampered = new Uint8Array(0);
+    await handler({
+      type: 'tamper-ovb',
+      id: 2,
+      bundleBytes: new Uint8Array([1, 2, 3]),
+      receiptIndex: 0,
+    });
+    expect(postCalls[2].args).toHaveLength(1);
+    expect(postCalls[2].transfer).toBeUndefined();
+
+    // Subview result MUST call postMessage with 1 argument so parent buffer is not detached
+    nextTampered = subviewTampered;
+    await handler({
+      type: 'tamper-ovb',
+      id: 3,
+      bundleBytes: new Uint8Array([1, 2, 3]),
+      receiptIndex: 0,
+    });
+    expect(postCalls[3].args).toHaveLength(1);
+    expect(postCalls[3].transfer).toBeUndefined();
+  });
+
+  it('defaults to structured clone and supports opt-in transfer in createWorkerVerifyApi with subview safety', async () => {
+    const fake = createFakeWorker();
+    const apiPromise = createWorkerVerifyApi(fake.worker);
+    fake.emitMessage({ type: 'ready' });
+    const api = await apiPromise;
+
+    // Default verifyOvbBundle and tamperOvbReceiptByte MUST NOT pass a transfer list
+    const retainedBytes = new Uint8Array([1, 2, 3, 4]);
+    const p1 = api.verifyOvbBundle(retainedBytes);
+    expect(fake.postCalls[1].args).toHaveLength(1);
+    expect(fake.postCalls[1].transfer).toBeUndefined();
+
+    const p2 = api.tamperOvbReceiptByte(retainedBytes, 0);
+    expect(fake.postCalls[2].args).toHaveLength(1);
+    expect(fake.postCalls[2].transfer).toBeUndefined();
+
+    // Opt-in transfer: true MUST pass [bytes.buffer] for standalone Uint8Array
+    const transferableVerifyBytes = new Uint8Array([5, 6, 7, 8]);
+    const p3 = api.verifyOvbBundle(transferableVerifyBytes, undefined, { transfer: true });
+    expect(fake.postCalls[3].args).toHaveLength(2);
+    expect(fake.postCalls[3].transfer).toEqual([transferableVerifyBytes.buffer]);
+    expect(fake.postCalls[3].transfer?.[0]).toBe(transferableVerifyBytes.buffer);
+
+    const transferableTamperBytes = new Uint8Array([9, 10, 11, 12]);
+    const p4 = api.tamperOvbReceiptByte(transferableTamperBytes, 2, { transfer: true });
+    expect(fake.postCalls[4].args).toHaveLength(2);
+    expect(fake.postCalls[4].transfer).toEqual([transferableTamperBytes.buffer]);
+    expect(fake.postCalls[4].transfer?.[0]).toBe(transferableTamperBytes.buffer);
+
+    // Subview and empty Uint8Array with transfer: true MUST omit transfer list
+    const subview = new Uint8Array([1, 2, 3, 4]).subarray(1, 3);
+    const p5 = api.verifyOvbBundle(subview, undefined, { transfer: true });
+    expect(fake.postCalls[5].args).toHaveLength(1);
+    expect(fake.postCalls[5].transfer).toBeUndefined();
+
+    const empty = new Uint8Array(0);
+    const p6 = api.tamperOvbReceiptByte(empty, 0, { transfer: true });
+    expect(fake.postCalls[6].args).toHaveLength(1);
+    expect(fake.postCalls[6].transfer).toBeUndefined();
+
+    api.dispose();
+    await Promise.allSettled([p1, p2, p3, p4, p5, p6]);
   });
 });

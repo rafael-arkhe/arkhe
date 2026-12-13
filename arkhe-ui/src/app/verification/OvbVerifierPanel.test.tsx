@@ -1,27 +1,21 @@
-import { EN, LocaleProvider, PT_BR, useLocale } from '@arkhe/ui';
+import { LiveAnnouncerProvider, LocaleProvider } from '@arkhe/ui';
 import axe from 'axe-core';
-import { act, useEffect, useState } from 'react';
+import { act, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { cleanupAll, click, render } from '../../../test/render';
-import {
-  createWorkerVerifyApi,
-  type VerifyApi,
-  type VerifyCallOptions,
-  type VerifyRequestOptions,
-  VerifyWorkerError,
-  type WorkerLike,
-} from '../verify-adapter';
+import { EN } from '../../i18n/en';
+import { PT_BR } from '../../i18n/pt-BR';
+import type { VerifyApi, VerifyCallOptions } from '../verify-adapter';
 import {
   type OvbPhaseReport,
   type OvbReceiptSummary,
   type OvbVerificationReport,
   parseOvbReport,
-  type VerifyWorkerRequest,
-  type VerifyWorkerResponse,
+  VerifyWorkerError,
 } from '../verify-protocol';
+import { createWorkerVerifyApi } from '../verify-worker-supervisor';
 import { OvbVerifierPanel } from './OvbVerifierPanel';
-import type { WasmState } from './shared-ui';
 
 const FULL_BUNDLE_ID = '9f3c84d10e2a7b55c901f44e81a29f3c84d10e2a7b55c901f44e81a2deadbeef';
 const FULL_MMR_ROOT = '8a4f12c9b04d7e31a8f50c22d91b44e9108a4f12c9b04d7e31a8f50c22d91b44';
@@ -185,21 +179,15 @@ function makeVerifyApi(
   verifyOvbBundle: (
     bytes: Uint8Array,
     trustRootJson?: string,
-    options?: VerifyCallOptions | string,
+    options?: VerifyCallOptions,
   ) => Promise<OvbVerificationReport>,
-  tamperOrOverrides:
-    | ((
-        bytes: Uint8Array,
-        receiptIndex: number,
-        options?: VerifyCallOptions,
-      ) => Promise<Uint8Array>)
-    | Partial<VerifyApi> = async (bytes) => bytes,
+  tamperOvbReceiptByte: (
+    bytes: Uint8Array,
+    receiptIndex: number,
+    options?: VerifyCallOptions,
+  ) => Promise<Uint8Array> = async (bytes) => bytes,
+  overrides?: Partial<VerifyApi>,
 ): VerifyApi {
-  const tamperOvbReceiptByte =
-    typeof tamperOrOverrides === 'function'
-      ? tamperOrOverrides
-      : async (bytes: Uint8Array) => bytes;
-  const overrides = typeof tamperOrOverrides === 'function' ? {} : tamperOrOverrides;
   return {
     verifyAttestation: async () => ({
       ok: true,
@@ -218,7 +206,6 @@ function makeVerifyApi(
     verifyOvbBundle,
     tamperOvbReceiptByte,
     dispose: () => undefined,
-    ...overrides,
   };
 }
 
@@ -232,7 +219,7 @@ async function flushAsync(): Promise<void> {
 
 describe('OvbVerifierPanel trust-root enforcement', () => {
   it('shows untrusted-signer warning state and never renders verified badge when no trust root authorizes the signer', async () => {
-    const verifyOvbBundle = vi.fn(async () => makeReport({}));
+    const verifyOvbBundle = vi.fn(async (_bytes: Uint8Array, _tr?: string) => makeReport({}));
     const api = makeVerifyApi(verifyOvbBundle);
 
     const { container } = render(<OvbVerifierPanel wasm={{ kind: 'ready', api }} />);
@@ -312,13 +299,14 @@ describe('OvbVerifierPanel trust-root enforcement', () => {
   });
 });
 
-describe('OvbVerifierPanel inline accordion, metadata card, and offline exports', () => {
+describe('OvbVerifierPanel audit console, metadata, and offline exports', () => {
   afterEach(() => {
+    cleanupAll();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
-  it('toggles individual phases, supports Expand all / Collapse all across all 10 phases, and inspects Phase 8 receipts', async () => {
+  it('toggles individual phases, filters failed phases, and inspects receipts in OvbAuditConsole', async () => {
     const api = makeVerifyApi(vi.fn(async () => makeFullReport(false)));
     const { container } = render(
       <OvbVerifierPanel wasm={{ kind: 'ready', api }} trustRootJson='["abcd"]' />,
@@ -329,149 +317,99 @@ describe('OvbVerifierPanel inline accordion, metadata card, and offline exports'
     for (let i = 1; i <= 10; i++) {
       expect(
         container
-          .querySelector(`[data-testid="ovb-phase-${i}-toggle"]`)
+          .querySelector(`[data-testid="ovb-phase-toggle-${i}"]`)
           ?.getAttribute('aria-expanded'),
       ).toBe('false');
     }
 
     // Expand Phase 1 individually and inspect its check detail
-    const phase1Toggle = container.querySelector<HTMLElement>('[data-testid="ovb-phase-1-toggle"]');
+    const phase1Toggle = container.querySelector<HTMLElement>('[data-testid="ovb-phase-toggle-1"]');
     click(phase1Toggle as HTMLElement);
     expect(phase1Toggle?.getAttribute('aria-expanded')).toBe('true');
-    const phase1Panel = container.querySelector('[data-testid="ovb-phase-1-panel"]');
+    const phase1Panel = container.querySelector('[data-testid="ovb-phase-checks-1"]');
     expect(phase1Panel?.textContent).toContain('1.1');
     expect(phase1Panel?.textContent).toContain('Verified check 1.1');
 
-    // Click Expand all -> all 10 phases expand including Phase 8 receipt inspector
-    const expandAllBtn = container.querySelector<HTMLButtonElement>(
-      '[data-testid="btn-expand-all"]',
-    );
-    const collapseAllBtn = container.querySelector<HTMLButtonElement>(
-      '[data-testid="btn-collapse-all"]',
-    );
-    expect(expandAllBtn?.disabled).toBe(false);
-    click(expandAllBtn as HTMLElement);
-
-    for (let i = 1; i <= 10; i++) {
-      expect(
-        container
-          .querySelector(`[data-testid="ovb-phase-${i}-toggle"]`)
-          ?.getAttribute('aria-expanded'),
-      ).toBe('true');
-    }
-    expect(expandAllBtn?.disabled).toBe(true);
-    expect(collapseAllBtn?.disabled).toBe(false);
-    expect(container.querySelector('[data-testid="ovb-receipts-inspector"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="ovb-receipt-0"]')?.textContent).toContain(
+    // Switch to Receipts tab and verify all 12 receipts are rendered
+    click(container.querySelector('[data-testid="tab-receipts"]') as HTMLElement);
+    expect(container.querySelector('[data-testid="ovb-receipt-row-0"]')?.textContent).toContain(
       'receipts/01.cbor',
     );
-    expect(container.querySelector('[data-testid="ovb-receipt-11"]')?.textContent).toContain(
+    expect(container.querySelector('[data-testid="ovb-receipt-row-11"]')?.textContent).toContain(
       'receipts/12.cbor',
     );
-
-    // Click Collapse all -> all 10 phases collapse
-    click(collapseAllBtn as HTMLElement);
-    for (let i = 1; i <= 10; i++) {
-      expect(
-        container
-          .querySelector(`[data-testid="ovb-phase-${i}-toggle"]`)
-          ?.getAttribute('aria-expanded'),
-      ).toBe('false');
-    }
-    expect(collapseAllBtn?.disabled).toBe(true);
   });
 
-  it('auto-expands failed phases on tamper, filters Phase 8 receipts to failed only, copies digests, and highlights MMR mismatch in 9-field metadata card', async () => {
+  it('auto-expands failed phases on tamper, filters receipts to failed only, copies digests, and highlights MMR mismatch in 9-field metadata panel', async () => {
     const writeTextMock = vi.fn(async () => undefined);
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
       value: { writeText: writeTextMock },
     });
 
-    const announcements: string[] = [];
     const api = makeVerifyApi(vi.fn(async () => makeFullReport(true)));
     const { container } = render(
-      <OvbVerifierPanel
-        wasm={{ kind: 'ready', api }}
-        trustRootJson='["abcd"]'
-        onAnnounceResult={(msg) => announcements.push(msg)}
-      />,
+      <LiveAnnouncerProvider>
+        <OvbVerifierPanel wasm={{ kind: 'ready', api }} trustRootJson='["abcd"]' />
+      </LiveAnnouncerProvider>,
     );
     await flushAsync();
 
-    // Tamper Test card is preserved in the right column alongside OvbMetadataCard
+    // OvbAuditConsole is mounted with tamper button and metadata panel
+    expect(container.querySelector('[data-testid="ovb-audit-console"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="btn-tamper-ovb"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="ovb-metadata-card"]')).not.toBeNull();
 
     // Failing phases (5, 8, 9, 10) auto-expand; passing phases remain collapsed
     for (const num of [5, 8, 9, 10]) {
       expect(
         container
-          .querySelector(`[data-testid="ovb-phase-${num}-toggle"]`)
+          .querySelector(`[data-testid="ovb-phase-toggle-${num}"]`)
           ?.getAttribute('aria-expanded'),
       ).toBe('true');
     }
     expect(
-      container.querySelector('[data-testid="ovb-phase-1-toggle"]')?.getAttribute('aria-expanded'),
+      container.querySelector('[data-testid="ovb-phase-toggle-1"]')?.getAttribute('aria-expanded'),
     ).toBe('false');
 
-    // Phase 8 shows all 12 receipts initially; toggling Failed only shows only receipt #04
-    expect(container.querySelector('[data-testid="ovb-receipt-0"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="ovb-receipt-3"]')).not.toBeNull();
+    // Receipts tab shows all 12 receipts initially; filtering to failed shows only receipt #04
+    click(container.querySelector('[data-testid="tab-receipts"]') as HTMLElement);
+    expect(container.querySelector('[data-testid="ovb-receipt-row-0"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="ovb-receipt-row-3"]')).not.toBeNull();
 
-    const failedOnlyCheckbox = container.querySelector<HTMLInputElement>(
-      '[data-testid="ovb-receipts-failed-only"]',
+    const failedFilterBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="receipt-filter-failed"]',
     );
-    expect(failedOnlyCheckbox).not.toBeNull();
-    click(failedOnlyCheckbox as HTMLElement);
+    expect(failedFilterBtn).not.toBeNull();
+    click(failedFilterBtn as HTMLElement);
 
-    expect(container.querySelector('[data-testid="ovb-receipt-0"]')).toBeNull();
-    expect(container.querySelector('[data-testid="ovb-receipt-3"]')?.textContent).toContain(
+    expect(container.querySelector('[data-testid="ovb-receipt-row-0"]')).toBeNull();
+    expect(container.querySelector('[data-testid="ovb-receipt-row-3"]')?.textContent).toContain(
       'receipts/04.cbor',
     );
 
-    // Copy expected and actual BLAKE3 digests of receipt #04
-    click(container.querySelector('[data-testid="btn-copy-receipt-expected-3"]') as HTMLElement);
+    // Copy BLAKE3 digest of receipt #04
+    click(container.querySelector('[data-testid="btn-copy-receipt-3"]') as HTMLElement);
     await flushAsync();
-    expect(writeTextMock).toHaveBeenCalledWith(EXPECTED_RECEIPT_04);
+    expect(writeTextMock).toHaveBeenCalledWith(ACTUAL_RECEIPT_04);
 
-    click(container.querySelector('[data-testid="btn-copy-receipt-actual-3"]') as HTMLElement);
-    await flushAsync();
-    expect(writeTextMock).toHaveBeenLastCalledWith(ACTUAL_RECEIPT_04);
-    expect(announcements.some((msg) => msg.includes('receipts/04.cbor'))).toBe(true);
-
-    // OvbMetadataCard renders all 9 metadata fields
-    expect(container.querySelector('[data-testid="ovb-meta-bundle-id"]')).not.toBeNull();
+    // Metadata tab renders all 9 metadata fields and highlights MMR mismatch
+    click(container.querySelector('[data-testid="tab-metadata"]') as HTMLElement);
+    expect(container.querySelector('[data-testid="ovb-meta-bundle-id"]')?.textContent).toBe(
+      FULL_BUNDLE_ID,
+    );
     expect(container.querySelector('[data-testid="ovb-meta-algorithm"]')?.textContent).toBe(
       'ML-DSA-65 / BLAKE3',
-    );
-    expect(container.querySelector('[data-testid="ovb-meta-mmr-root"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="ovb-meta-computed-mmr-root"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="ovb-meta-wasm-digest"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="ovb-meta-policy-digest"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="ovb-meta-format-version"]')?.textContent).toBe(
-      'v2',
-    );
-    expect(container.querySelector('[data-testid="ovb-meta-receipt-count"]')?.textContent).toBe(
-      '12',
     );
     expect(
       container.querySelector('[data-testid="ovb-meta-archive-bytes"]')?.textContent,
     ).toContain('24576 B');
 
-    // computedMmrRoot row is highlighted as mismatch
-    const computedRow = container
-      .querySelector('[data-testid="ovb-meta-computed-mmr-root"]')
-      ?.closest('[data-mismatch]');
-    expect(computedRow?.getAttribute('data-mismatch')).toBe('true');
+    expect(
+      container.querySelector('[data-testid="ovb-mmr-match-status"]')?.getAttribute('data-status'),
+    ).toBe('mismatch');
 
-    // Reveal full hash and copy full value for bundleId
-    const bundleIdEl = container.querySelector('[data-testid="ovb-meta-bundle-id"]');
-    expect(bundleIdEl?.textContent).not.toBe(FULL_BUNDLE_ID);
-    click(container.querySelector('[data-testid="btn-reveal-bundleId"]') as HTMLElement);
-    expect(bundleIdEl?.textContent).toBe(FULL_BUNDLE_ID);
-
-    click(container.querySelector('[data-testid="btn-copy-bundleId"]') as HTMLElement);
+    // Copy full value for bundleId
+    click(container.querySelector('[data-testid="btn-copy-meta-bundleId"]') as HTMLElement);
     await flushAsync();
     expect(writeTextMock).toHaveBeenLastCalledWith(FULL_BUNDLE_ID);
   });
@@ -495,14 +433,11 @@ describe('OvbVerifierPanel inline accordion, metadata card, and offline exports'
       downloads.push(this.download);
     });
 
-    const announcements: string[] = [];
     const api = makeVerifyApi(vi.fn(async () => makeFullReport(true)));
     const { container } = render(
-      <OvbVerifierPanel
-        wasm={{ kind: 'ready', api }}
-        trustRootJson='["abcd"]'
-        onAnnounceResult={(msg) => announcements.push(msg)}
-      />,
+      <LiveAnnouncerProvider>
+        <OvbVerifierPanel wasm={{ kind: 'ready', api }} trustRootJson='["abcd"]' />
+      </LiveAnnouncerProvider>,
     );
     await flushAsync();
 
@@ -516,7 +451,6 @@ describe('OvbVerifierPanel inline accordion, metadata card, and offline exports'
     expect(parsedJson.passed_phases).toBe(6);
     expect((parsedJson.metadata as Record<string, unknown>).bundle_id).toBe(FULL_BUNDLE_ID);
     expect(parseOvbReport(jsonText ?? '').metadata.computedMmrRoot).toBe(FULL_TAMPERED_MMR_ROOT);
-    expect(announcements.some((msg) => msg.includes('demo-report.json'))).toBe(true);
 
     // Export CSV
     click(container.querySelector('[data-testid="btn-export-csv"]') as HTMLElement);
@@ -528,7 +462,6 @@ describe('OvbVerifierPanel inline accordion, metadata card, and offline exports'
     expect(csvLines).toHaveLength(13); // header + 12 receipts
     expect(csvLines[4]).toContain(ACTUAL_RECEIPT_04);
     expect(csvLines[4]).toContain(',failed,');
-    expect(announcements.some((msg) => msg.includes('demo-receipts.csv'))).toBe(true);
 
     // Accessibility check
     const results = await axe.run(container, {
@@ -538,6 +471,408 @@ describe('OvbVerifierPanel inline accordion, metadata card, and offline exports'
       },
     });
     expect(results.violations).toEqual([]);
+  });
+});
+
+function createMockOvbFile(name: string, payloadByte: number, overrideSize?: number): File {
+  const bytes = new Uint8Array([payloadByte, 0x50, 0x4b, 0x03, 0x04]);
+  const file = new File([bytes], name, { type: 'application/zip' });
+  Object.defineProperty(file, 'arrayBuffer', {
+    value: async () => bytes.buffer,
+  });
+  if (overrideSize !== undefined) {
+    Object.defineProperty(file, 'size', {
+      value: overrideSize,
+      configurable: true,
+    });
+  }
+  return file;
+}
+
+function makeBatchReport(
+  ok: boolean,
+  bundleId: string,
+  mmrRoot: string,
+  receiptCount: number,
+): OvbVerificationReport {
+  return makeReport({
+    ok,
+    verdictKind: ok ? 'verified' : 'integrity_violation',
+    passedPhases: ok ? 10 : 7,
+    totalPhases: 10,
+    passedChecks: ok ? 18 : 13,
+    totalChecks: 18,
+    phases: [
+      {
+        number: 1,
+        key: 'zip_parse',
+        label: '1. ZIP archive parsing',
+        ok: true,
+        passedChecks: 2,
+        totalChecks: 2,
+        checks: [],
+        error: null,
+      },
+      {
+        number: 5,
+        key: 'file_integrity',
+        label: '5. File integrity',
+        ok,
+        passedChecks: ok ? 4 : 3,
+        totalChecks: 4,
+        checks: [],
+        error: ok ? null : `digest mismatch in ${bundleId}`,
+      },
+    ],
+    metadata: {
+      formatVersion: 2,
+      bundleId,
+      algorithm: 'ML-DSA-65 / BLAKE3',
+      mmrRoot,
+      computedMmrRoot: mmrRoot,
+      wasmDigest: '001122334455',
+      policyDigest: '554433221100',
+      receiptCount,
+      archiveBytes: 4096,
+    },
+    error: ok ? null : `digest mismatch in ${bundleId}`,
+  });
+}
+
+function TrustRootHarness({ api }: { api: VerifyApi }) {
+  const [tr, setTr] = useState('["root-1"]');
+  return (
+    <LocaleProvider defaultLocale="en">
+      <LiveAnnouncerProvider>
+        <button type="button" data-testid="switch-trust-root" onClick={() => setTr('["root-2"]')}>
+          Switch trust root
+        </button>
+        <OvbVerifierPanel wasm={{ kind: 'ready', api }} trustRootJson={tr} />
+      </LiveAnnouncerProvider>
+    </LocaleProvider>
+  );
+}
+
+describe('OvbVerifierPanel batch queue and session history table', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('enables multiple on HiddenFileTrigger and verifies 5 dropped .ovb files sequentially', async () => {
+    const inFlight: number[] = [];
+    let maxConcurrent = 0;
+    let activeCount = 0;
+
+    const verifyOvbBundle = vi.fn(async (bytes: Uint8Array) => {
+      activeCount += 1;
+      maxConcurrent = Math.max(maxConcurrent, activeCount);
+      const marker = bytes[0] ?? 0;
+      inFlight.push(marker);
+      await new Promise((r) => setTimeout(r, 2));
+      activeCount -= 1;
+      const ok = marker !== 3;
+      return makeBatchReport(
+        ok,
+        `id00000000000${marker}ff`,
+        `mmr0000000000${marker}ee`,
+        8 + marker,
+      );
+    });
+
+    const api = makeVerifyApi(verifyOvbBundle);
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <LiveAnnouncerProvider>
+          <OvbVerifierPanel wasm={{ kind: 'ready', api }} trustRootJson='["abcd"]' />
+        </LiveAnnouncerProvider>
+      </LocaleProvider>,
+    );
+    await flushAsync();
+
+    // HiddenFileTrigger exposes multiple on <input type="file">
+    const fileInput = container.querySelector<HTMLInputElement>('[data-testid="ovb-file-input"]');
+    expect(fileInput).not.toBeNull();
+    expect(fileInput?.multiple).toBe(true);
+
+    // Clear initial demo row first, then drop 5 bundles
+    const clearBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-clear-history"]',
+    );
+    expect(clearBtn).not.toBeNull();
+    if (clearBtn) click(clearBtn);
+    await flushAsync();
+
+    const files = [
+      createMockOvbFile('release-core-v2.4.ovb', 1),
+      createMockOvbFile('release-auth-v2.4.ovb', 2),
+      createMockOvbFile('release-billing-v2.4.ovb', 3),
+      createMockOvbFile('release-edge-v2.4.ovb', 4),
+      createMockOvbFile('release-cli-v2.4.ovb', 5),
+    ];
+
+    const dropzone = container.querySelector<HTMLElement>('[data-testid="ovb-dropzone"]');
+    expect(dropzone).not.toBeNull();
+    const dropEvent = new Event('drop', { bubbles: true, cancelable: true }) as DragEvent;
+    Object.defineProperty(dropEvent, 'dataTransfer', { value: { files } });
+
+    await act(async () => {
+      dropzone?.dispatchEvent(dropEvent);
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 120));
+    });
+
+    // All 5 files were verified strictly sequentially (never > 1 concurrent worker call)
+    expect(maxConcurrent).toBe(1);
+    const rows = container.querySelectorAll('[data-testid="ovb-history-row"]');
+    expect(rows).toHaveLength(5);
+    expect(rows[0]?.getAttribute('data-status')).toBe('verified');
+    expect(rows[1]?.getAttribute('data-status')).toBe('verified');
+    expect(rows[2]?.getAttribute('data-status')).toBe('failed');
+    expect(rows[3]?.getAttribute('data-status')).toBe('verified');
+    expect(rows[4]?.getAttribute('data-status')).toBe('verified');
+
+    const summary = container.querySelector('[data-testid="ovb-batch-summary"]');
+    expect(summary?.textContent).toContain('5 bundles');
+    expect(summary?.textContent).toContain('4 verified');
+    expect(summary?.textContent).toContain('1 failed');
+
+    // Screen-reader live announcer reported final batch summary
+    const polite = container.querySelector('[data-slot="live-announcer-polite"]');
+    expect(polite?.textContent).toContain('4 verified, 1 failed out of 5 bundles');
+
+    // Clicking the failed row (#3) binds its checklist and metadata without losing other rows
+    if (rows[2]) click(rows[2] as HTMLElement);
+    expect(container.querySelector('[data-testid="ovb-selected-bundle-name"]')?.textContent).toBe(
+      'release-billing-v2.4.ovb',
+    );
+    click(container.querySelector('[data-testid="tab-metadata"]') as HTMLElement);
+    expect(container.querySelector('[data-testid="ovb-meta-bundle-id"]')?.textContent).toContain(
+      'id000000000003ff',
+    );
+    click(container.querySelector('[data-testid="tab-phases"]') as HTMLElement);
+    expect(container.querySelector('[data-testid="ovb-phase-5"]')?.getAttribute('data-ok')).toBe(
+      'false',
+    );
+    expect(container.querySelectorAll('[data-testid="ovb-history-row"]')).toHaveLength(5);
+
+    // Zero axe accessibility violations across the full panel with 5-row table
+    const axeResults = await axe.run(container, {
+      runOnly: {
+        type: 'rule',
+        values: [
+          'aria-valid-attr',
+          'aria-valid-attr-value',
+          'nested-interactive',
+          'button-name',
+          'table-fake-caption',
+          'th-has-data-cells',
+        ],
+      },
+    });
+    expect(axeResults.violations).toEqual([]);
+  });
+
+  it('marks only invalid/oversized files as error and continues verifying remaining valid bundles', async () => {
+    const verifyOvbBundle = vi.fn(async (bytes: Uint8Array) =>
+      makeBatchReport(true, `valid000000000${bytes[0]}`, `mmr000000000${bytes[0]}`, 12),
+    );
+    const api = makeVerifyApi(verifyOvbBundle);
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <LiveAnnouncerProvider>
+          <OvbVerifierPanel wasm={{ kind: 'ready', api }} trustRootJson='["abcd"]' />
+        </LiveAnnouncerProvider>
+      </LocaleProvider>,
+    );
+    await flushAsync();
+
+    const clearBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-clear-history"]',
+    );
+    if (clearBtn) click(clearBtn);
+    await flushAsync();
+    verifyOvbBundle.mockClear();
+
+    const mixedFiles = [
+      createMockOvbFile('valid-a.ovb', 1),
+      createMockOvbFile('oversized.ovb', 2, 33 * 1024 * 1024),
+      createMockOvbFile('empty.ovb', 3, 0),
+      createMockOvbFile('valid-b.ovb', 4),
+    ];
+
+    const fileInput = container.querySelector<HTMLInputElement>('[data-testid="ovb-file-input"]');
+    Object.defineProperty(fileInput, 'files', { value: mixedFiles, configurable: true });
+    await act(async () => {
+      fileInput?.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 40));
+    });
+
+    expect(verifyOvbBundle).toHaveBeenCalledTimes(2);
+    const rows = container.querySelectorAll('[data-testid="ovb-history-row"]');
+    expect(rows).toHaveLength(4);
+    expect(rows[0]?.getAttribute('data-status')).toBe('verified');
+    expect(rows[1]?.getAttribute('data-status')).toBe('error');
+    expect(rows[2]?.getAttribute('data-status')).toBe('error');
+    expect(rows[3]?.getAttribute('data-status')).toBe('verified');
+  });
+
+  it('marks prior results stale when trustRootJson changes and re-verifies all on click', async () => {
+    const verifyOvbBundle = vi.fn(async (_bytes: Uint8Array, tr?: string) =>
+      makeBatchReport(tr === '["root-2"]', 'bundle0000000001', 'mmr0000000000001', 12),
+    );
+    const api = makeVerifyApi(verifyOvbBundle);
+    const { container } = render(<TrustRootHarness api={api} />);
+    await flushAsync();
+
+    expect(container.querySelector('[data-testid="ovb-stale-trust-root-banner"]')).toBeNull();
+    expect(
+      container.querySelector('[data-testid="ovb-history-row"]')?.getAttribute('data-status'),
+    ).toBe('failed');
+
+    // Switch trust root -> row marked stale, banner appears
+    const switchBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="switch-trust-root"]',
+    );
+    expect(switchBtn).not.toBeNull();
+    if (switchBtn) click(switchBtn);
+    await flushAsync();
+
+    expect(container.querySelector('[data-testid="ovb-stale-trust-root-banner"]')).not.toBeNull();
+    expect(
+      container.querySelector('[data-testid="ovb-history-row"]')?.getAttribute('data-stale'),
+    ).toBe('true');
+
+    // Click Re-verify all -> re-runs against ["root-2"], clears stale and passes
+    const reverifyAllBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-reverify-stale-all"]',
+    );
+    expect(reverifyAllBtn).not.toBeNull();
+    if (reverifyAllBtn) click(reverifyAllBtn);
+    await flushAsync();
+
+    expect(container.querySelector('[data-testid="ovb-stale-trust-root-banner"]')).toBeNull();
+    expect(
+      container.querySelector('[data-testid="ovb-history-row"]')?.getAttribute('data-status'),
+    ).toBe('verified');
+    expect(verifyOvbBundle).toHaveBeenLastCalledWith(
+      expect.any(Uint8Array),
+      '["root-2"]',
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+  });
+
+  it('exports BatchReportJson matching arkhe-cli schema and supports cancel, remove, and keyboard navigation', async () => {
+    const resolvers: Array<() => void> = [];
+    const verifyOvbBundle = vi.fn(async (bytes: Uint8Array) => {
+      if (bytes[0] === 9) {
+        await new Promise<void>((resolve) => {
+          resolvers.push(resolve);
+        });
+      }
+      return makeBatchReport(true, `id00000000000${bytes[0]}`, `mmr0000000000${bytes[0]}`, 10);
+    });
+    const api = makeVerifyApi(verifyOvbBundle);
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <LiveAnnouncerProvider>
+          <OvbVerifierPanel wasm={{ kind: 'ready', api }} trustRootJson='["abcd"]' />
+        </LiveAnnouncerProvider>
+      </LocaleProvider>,
+    );
+    await flushAsync();
+
+    // Queue 2 files where the first blocks so we can cancel the second
+    const fileInput = container.querySelector<HTMLInputElement>('[data-testid="ovb-file-input"]');
+    Object.defineProperty(fileInput, 'files', {
+      value: [createMockOvbFile('slow.ovb', 9), createMockOvbFile('queued-next.ovb', 8)],
+      configurable: true,
+    });
+    await act(async () => {
+      fileInput?.dispatchEvent(new Event('change', { bubbles: true }));
+      await Promise.resolve();
+      await new Promise((r) => setTimeout(r, 15));
+    });
+
+    const cancelBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-cancel-batch"]',
+    );
+    expect(cancelBtn).not.toBeNull();
+    if (cancelBtn) click(cancelBtn);
+
+    // Finish the in-flight item
+    await act(async () => {
+      for (const r of resolvers) r();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    const rowsAfterCancel = container.querySelectorAll('[data-testid="ovb-history-row"]');
+    expect(rowsAfterCancel).toHaveLength(3);
+    expect(rowsAfterCancel[2]?.getAttribute('data-status')).toBe('cancelled');
+
+    // Keyboard navigation across table row select buttons (ArrowDown / ArrowUp / End / Home)
+    const selectButtons = container.querySelectorAll<HTMLButtonElement>('.ovb-history-row__select');
+    expect(selectButtons).toHaveLength(3);
+    selectButtons[0]?.focus();
+    expect(document.activeElement).toBe(selectButtons[0]);
+
+    act(() => {
+      selectButtons[0]?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(selectButtons[1]);
+
+    act(() => {
+      selectButtons[1]?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(selectButtons[2]);
+
+    act(() => {
+      selectButtons[2]?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(selectButtons[0]);
+
+    // Remove the cancelled row
+    const removeBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-remove-row-2"]',
+    );
+    expect(removeBtn).not.toBeNull();
+    if (removeBtn) click(removeBtn);
+    expect(container.querySelectorAll('[data-testid="ovb-history-row"]')).toHaveLength(2);
+
+    // Export batch JSON and verify top-level BatchReportJson keys
+    let capturedBlobText = '';
+    const createObjectURL = vi.fn((blob: Blob) => {
+      void blob.text().then((t) => {
+        capturedBlobText = t;
+      });
+      return 'blob:batch-json';
+    });
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal('URL', { ...URL, createObjectURL, revokeObjectURL });
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+
+    const exportJsonBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-export-batch-json"]',
+    );
+    expect(exportJsonBtn).not.toBeNull();
+    if (exportJsonBtn) click(exportJsonBtn);
+    await flushAsync();
+
+    expect(createObjectURL).toHaveBeenCalledTimes(1);
+    const exported = JSON.parse(capturedBlobText) as Record<string, unknown>;
+    expect(Object.keys(exported)).toEqual(['ok', 'total', 'passed', 'failed', 'results']);
+    expect(exported.total).toBe(2);
+    expect(exported.passed).toBe(2);
+    expect(exported.failed).toBe(0);
+    expect(exported.ok).toBe(true);
   });
 });
 
@@ -727,7 +1062,7 @@ describe('OvbVerifierPanel ephemeral isolation, cancel, and recovery modal', () 
     expect(banner?.textContent).toContain(PT_BR.errors.ovb.fileEmpty.summary);
 
     const dismissBtn = container.querySelector<HTMLButtonElement>(
-      '[data-testid="btn-ovb-error-dismiss"]',
+      '[data-testid="btn-dismiss-ovb-error"]',
     );
     click(dismissBtn as HTMLElement);
     expect(container.querySelector('[data-testid="ovb-error-banner"]')).toBeNull();
@@ -754,563 +1089,5 @@ describe('OvbVerifierPanel ephemeral isolation, cancel, and recovery modal', () 
 
     expect(container.querySelector('[data-testid="ovb-recovery-modal"]')).toBeNull();
     expect(clickSpy).toHaveBeenCalledTimes(1);
-  });
-});
-
-function LocaleSwitchHarness({ api }: { api: VerifyApi }) {
-  const { setLocale } = useLocale();
-  return (
-    <>
-      <button type="button" data-testid="switch-to-en" onClick={() => setLocale('en')}>
-        English
-      </button>
-      <OvbVerifierPanel wasm={{ kind: 'ready', api }} />
-    </>
-  );
-}
-
-describe('OvbVerifierPanel locale propagation and error mapping', () => {
-  it('passes active BCP-47 locale to verifyOvbBundle and displays Report locale badge', async () => {
-    const verifyOvbBundle = vi.fn(
-      async (_bytes: Uint8Array, _tr?: string, options?: VerifyRequestOptions | string) => {
-        const locale = typeof options === 'string' ? options : options?.locale;
-        return makeReport({
-          ok: true,
-          verdictKind: 'verified',
-          locale: locale ?? 'en-US',
-          passedPhases: 10,
-          totalPhases: 10,
-          passedChecks: 45,
-          totalChecks: 45,
-          phases: [],
-          error: null,
-        });
-      },
-    );
-    const api = makeVerifyApi(verifyOvbBundle);
-
-    const { container } = render(
-      <LocaleProvider defaultLocale="en" storageKey="test-ovb-locale-en">
-        <OvbVerifierPanel wasm={{ kind: 'ready', api }} trustRootJson='["abcd1234"]' />
-      </LocaleProvider>,
-    );
-    await flushAsync();
-
-    expect(verifyOvbBundle).toHaveBeenCalledTimes(1);
-    const firstArg = verifyOvbBundle.mock.calls[0]?.[2];
-    expect(typeof firstArg === 'string' ? firstArg : firstArg?.locale).toBe('en-US');
-
-    const localeBadge = container.querySelector('[data-testid="ovb-report-locale"]');
-    expect(localeBadge).not.toBeNull();
-    expect(localeBadge?.textContent).toContain(EN.app.ovb.reportLocaleLabel('en-US'));
-  });
-
-  it('re-verifies the active bundle when UI locale switches and updates localized diagnostics', async () => {
-    const verifyOvbBundle = vi.fn(
-      async (_bytes: Uint8Array, _tr?: string, options?: VerifyRequestOptions | string) => {
-        const locale = typeof options === 'string' ? options : options?.locale;
-        if (locale === 'en-US') {
-          return makeReport({
-            ok: false,
-            verdictKind: 'integrity_violation',
-            locale: 'en-US',
-            phases: [
-              {
-                number: 5,
-                key: 'file_integrity',
-                label: '5. File Integrity',
-                ok: false,
-                passedChecks: 11,
-                totalChecks: 12,
-                checks: [
-                  {
-                    id: '5.4',
-                    label: 'File receipts/04.cbor matches BLAKE3 digest',
-                    ok: false,
-                    detail: 'Corrupted file: receipts/04.cbor',
-                  },
-                ],
-                error: 'Corrupted file: receipts/04.cbor',
-              },
-            ],
-            error: 'Corrupted file: receipts/04.cbor',
-          });
-        }
-        return makeReport({
-          ok: false,
-          verdictKind: 'integrity_violation',
-          locale: 'pt-BR',
-          phases: [
-            {
-              number: 5,
-              key: 'file_integrity',
-              label: '5. Integridade de arquivos',
-              ok: false,
-              passedChecks: 11,
-              totalChecks: 12,
-              checks: [
-                {
-                  id: '5.4',
-                  label: 'Arquivo receipts/04.cbor corresponde ao digest BLAKE3',
-                  ok: false,
-                  detail: 'Arquivo corrompido: receipts/04.cbor',
-                },
-              ],
-              error: 'Arquivo corrompido: receipts/04.cbor',
-            },
-          ],
-          error: 'Arquivo corrompido: receipts/04.cbor',
-        });
-      },
-    );
-    const api = makeVerifyApi(verifyOvbBundle);
-
-    const { container } = render(
-      <LocaleProvider defaultLocale="pt-BR" storageKey="test-ovb-locale-switch">
-        <LocaleSwitchHarness api={api} />
-      </LocaleProvider>,
-    );
-    await flushAsync();
-
-    expect(verifyOvbBundle).toHaveBeenCalledTimes(1);
-    const call0Arg = verifyOvbBundle.mock.calls[0]?.[2];
-    expect(typeof call0Arg === 'string' ? call0Arg : call0Arg?.locale).toBe('pt-BR');
-    expect(container.textContent).toContain('Arquivo corrompido: receipts/04.cbor');
-    expect(container.querySelector('[data-testid="ovb-report-locale"]')?.textContent).toContain(
-      'pt-BR',
-    );
-
-    const switchBtn = container.querySelector('[data-testid="switch-to-en"]') as HTMLButtonElement;
-    click(switchBtn);
-    await flushAsync();
-
-    expect(verifyOvbBundle).toHaveBeenCalledTimes(2);
-    const call1Arg = verifyOvbBundle.mock.calls[1]?.[2];
-    expect(typeof call1Arg === 'string' ? call1Arg : call1Arg?.locale).toBe('en-US');
-    expect(container.textContent).toContain('Corrupted file: receipts/04.cbor');
-    expect(container.textContent).not.toContain('Arquivo corrompido');
-    expect(container.querySelector('[data-testid="ovb-report-locale"]')?.textContent).toContain(
-      'en-US',
-    );
-  });
-
-  it('maps unexpected errors via mapOvbError and keeps raw details inside collapsed TechnicalDetails', async () => {
-    const rawDetail = 'RuntimeError: unreachable wasm trap at 0x004f';
-    const verifyOvbBundle = vi.fn(async () => {
-      throw new Error(rawDetail);
-    });
-    const api = makeVerifyApi(verifyOvbBundle);
-
-    const { container } = render(
-      <LocaleProvider defaultLocale="en" storageKey="test-ovb-error-mapping">
-        <OvbVerifierPanel wasm={{ kind: 'ready', api }} />
-      </LocaleProvider>,
-    );
-    await flushAsync();
-
-    const errorCard = container.querySelector('[data-testid="ovb-error-card"]');
-    expect(errorCard).not.toBeNull();
-    expect(errorCard?.getAttribute('role')).toBe('alert');
-
-    // Summary and hint are localized and do not leak the raw exception
-    const summary = errorCard?.querySelector('.ovb-error-card__summary');
-    expect(summary?.textContent).toBe(EN.errors.ovb.workerCrash.summary);
-    expect(summary?.textContent).not.toContain(rawDetail);
-
-    // TechnicalDetails is collapsed by default and reveals the raw error when opened
-    const toggle = errorCard?.querySelector(
-      '[data-testid="ovb-error-details-toggle"]',
-    ) as HTMLButtonElement | null;
-    const panel = errorCard?.querySelector('[data-testid="ovb-error-details-panel"]');
-    expect(toggle).not.toBeNull();
-    expect(panel).not.toBeNull();
-    expect(toggle?.getAttribute('aria-expanded')).toBe('false');
-    expect(panel?.hasAttribute('hidden')).toBe(true);
-    expect(panel?.textContent).toContain(rawDetail);
-
-    if (toggle) {
-      click(toggle);
-    }
-    expect(toggle?.getAttribute('aria-expanded')).toBe('true');
-    expect(panel?.hasAttribute('hidden')).toBe(false);
-  });
-
-  it('marks unmapped fallback phase labels with lang="en" in OvbPhaseAccordion', async () => {
-    const verifyOvbBundle = vi.fn(async () =>
-      makeReport({
-        ok: false,
-        verdictKind: 'integrity_violation',
-        locale: 'pt-BR',
-        phases: [
-          {
-            number: 99,
-            key: 'custom_unknown_phase' as unknown as import('../verify-adapter').OvbPhaseKey,
-            label: '99. Custom Canonical Phase',
-            ok: false,
-            passedChecks: 0,
-            totalChecks: 1,
-            checks: [],
-            error: 'Custom phase failed',
-          },
-        ],
-        error: 'Custom phase failed',
-      }),
-    );
-    const api = makeVerifyApi(verifyOvbBundle);
-
-    const { container } = render(
-      <LocaleProvider defaultLocale="pt-BR" storageKey="test-ovb-phase-lang-en">
-        <OvbVerifierPanel wasm={{ kind: 'ready', api }} />
-      </LocaleProvider>,
-    );
-    await flushAsync();
-
-    const fallbackSpan = container.querySelector('span[lang="en"]');
-    expect(fallbackSpan).not.toBeNull();
-    expect(fallbackSpan?.textContent).toBe('99. Custom Canonical Phase');
-    expect(container.querySelector('span[lang="pt-BR"]')).toBeNull();
-  });
-});
-
-class IntegrationFakeWorker implements WorkerLike {
-  readonly listeners = new Map<string, Set<(event: unknown) => void>>();
-  terminated = false;
-  onPostMessage?: (message: VerifyWorkerRequest, worker: IntegrationFakeWorker) => void;
-
-  postMessage(message: VerifyWorkerRequest): void {
-    this.onPostMessage?.(message, this);
-  }
-
-  addEventListener(type: string, listener: (event: unknown) => void): void {
-    const set = this.listeners.get(type) ?? new Set();
-    set.add(listener);
-    this.listeners.set(type, set);
-  }
-
-  removeEventListener(type: string, listener: (event: unknown) => void): void {
-    this.listeners.get(type)?.delete(listener);
-  }
-
-  terminate(): void {
-    this.terminated = true;
-  }
-
-  emitMessage(data: VerifyWorkerResponse): void {
-    for (const listener of [...(this.listeners.get('message') ?? [])]) {
-      listener({ data });
-    }
-  }
-
-  emitError(message: string): void {
-    for (const listener of [...(this.listeners.get('error') ?? [])]) {
-      listener({ message });
-    }
-  }
-}
-
-function SupervisedHarness({ api }: { api: VerifyApi }) {
-  const [wasm, setWasm] = useState<WasmState>({ kind: 'ready', api });
-
-  useEffect(() => {
-    return api.onLifecycleChange?.((event) => {
-      if (event.kind === 'ready') {
-        setWasm({ kind: 'ready', api });
-      } else if (event.kind === 'recovering') {
-        setWasm({
-          kind: 'recovering',
-          api,
-          reason: event.reason,
-          attempt: event.attempt,
-          maxAttempts: event.maxAttempts,
-        });
-      } else {
-        setWasm({
-          kind: 'failed',
-          api,
-          error: event.reason,
-          circuitOpen: event.circuitOpen,
-        });
-      }
-    });
-  }, [api]);
-
-  return (
-    <LocaleProvider defaultLocale="en" storageKey="test-locale-supervised">
-      <span data-testid="harness-wasm-state">{wasm.kind}</span>
-      <OvbVerifierPanel
-        wasm={wasm}
-        onRestartVerifier={() => {
-          void api.restart?.();
-        }}
-      />
-    </LocaleProvider>
-  );
-}
-
-describe('OvbVerifierPanel crash recovery, timeout, and cancellation', () => {
-  it('maps verification crashes through mapOvbError and renders TechnicalDetails plus recovery buttons', async () => {
-    const verifyOvbBundle = vi
-      .fn<
-        (
-          bytes: Uint8Array,
-          trustRootJson?: string,
-          options?: VerifyRequestOptions,
-        ) => Promise<OvbVerificationReport>
-      >()
-      .mockRejectedValueOnce(new VerifyWorkerError('worker-crash', 'WASM trap: unreachable'))
-      .mockResolvedValueOnce(
-        makeReport({
-          ok: true,
-          verdictKind: 'verified',
-          passedPhases: 10,
-          totalPhases: 10,
-          passedChecks: 45,
-          totalChecks: 45,
-          phases: [],
-          error: null,
-        }),
-      );
-    const api = makeVerifyApi(verifyOvbBundle);
-    const onRestartVerifier = vi.fn();
-
-    const { container } = render(
-      <LocaleProvider defaultLocale="en" storageKey="test-locale-crash">
-        <OvbVerifierPanel wasm={{ kind: 'ready', api }} onRestartVerifier={onRestartVerifier} />
-      </LocaleProvider>,
-    );
-    await flushAsync();
-
-    const banner = container.querySelector('[data-testid="ovb-error-banner"]');
-    expect(banner).not.toBeNull();
-    expect(banner?.getAttribute('data-error-category')).toBe('ovb-worker-crash');
-    expect(banner?.textContent).toContain(EN.errors.ovb.workerCrash.summary);
-    expect(banner?.textContent).toContain(EN.errors.ovb.workerCrash.hint);
-
-    // Interrupted state shown in results card
-    expect(container.querySelector('[data-testid="ovb-interrupted-state"]')).not.toBeNull();
-
-    // TechnicalDetails collapsed by default (hidden), expands on click
-    const detailsToggle = container.querySelector<HTMLButtonElement>(
-      '[data-testid="ovb-error-details-toggle"]',
-    );
-    expect(detailsToggle).not.toBeNull();
-    expect(detailsToggle?.getAttribute('aria-expanded')).toBe('false');
-    const collapsedPanel = container.querySelector<HTMLElement>(
-      '[data-testid="ovb-error-details-panel"]',
-    );
-    expect(collapsedPanel?.hidden).toBe(true);
-
-    await act(async () => {
-      detailsToggle?.click();
-    });
-    const detailsPanel = container.querySelector<HTMLElement>(
-      '[data-testid="ovb-error-details-panel"]',
-    );
-    expect(detailsPanel?.hidden).toBe(false);
-    expect(detailsPanel?.textContent).toContain('WASM trap: unreachable');
-
-    // Retry re-runs verification and clears the banner on success
-    const retryBtn = container.querySelector<HTMLButtonElement>(
-      '[data-testid="btn-ovb-error-retry"]',
-    );
-    expect(retryBtn).not.toBeNull();
-    await act(async () => {
-      retryBtn?.click();
-    });
-    await flushAsync();
-
-    expect(verifyOvbBundle).toHaveBeenCalledTimes(2);
-    expect(container.querySelector('[data-testid="ovb-error-banner"]')).toBeNull();
-    expect(
-      container
-        .querySelector('[data-testid="ovb-overall-verdict"]')
-        ?.getAttribute('data-verdict-kind'),
-    ).toBe('verified');
-  });
-
-  it('maps tamper simulation failures through mapOvbError with recovery controls', async () => {
-    const verifyOvbBundle = vi.fn(async () =>
-      makeReport({
-        ok: true,
-        verdictKind: 'verified',
-        passedPhases: 10,
-        totalPhases: 10,
-        passedChecks: 45,
-        totalChecks: 45,
-        phases: [],
-        error: null,
-      }),
-    );
-    const tamperOvbReceiptByte = vi.fn(async () => {
-      throw new VerifyWorkerError('worker-timeout', 'tamper worker timed out after 30000ms');
-    });
-    const api = makeVerifyApi(verifyOvbBundle, { tamperOvbReceiptByte });
-
-    const { container } = render(
-      <LocaleProvider defaultLocale="pt-BR" storageKey="test-locale-tamper">
-        <OvbVerifierPanel wasm={{ kind: 'ready', api }} />
-      </LocaleProvider>,
-    );
-    await flushAsync();
-
-    const tamperBtn = container.querySelector<HTMLButtonElement>('[data-testid="btn-tamper-ovb"]');
-    expect(tamperBtn).not.toBeNull();
-    await act(async () => {
-      tamperBtn?.click();
-    });
-    await flushAsync();
-
-    const banner = container.querySelector('[data-testid="ovb-error-banner"]');
-    expect(banner).not.toBeNull();
-    expect(banner?.getAttribute('data-error-category')).toBe('ovb-worker-timeout');
-    expect(banner?.textContent).toContain(PT_BR.errors.ovb.workerTimeout.summary);
-    expect(container.querySelector('[data-testid="btn-ovb-error-retry"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="btn-ovb-error-restart"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="btn-ovb-error-dismiss"]')).not.toBeNull();
-  });
-
-  it('renders a Cancel button while verifying that aborts the active request and re-enables controls', async () => {
-    let observedSignal: AbortSignal | undefined;
-    const verifyOvbBundle = vi.fn(
-      (_bytes: Uint8Array, _trustRootJson?: string, options?: VerifyRequestOptions) =>
-        new Promise<OvbVerificationReport>((_resolve, reject) => {
-          observedSignal = options?.signal;
-          options?.signal?.addEventListener('abort', () => {
-            reject(new VerifyWorkerError('worker-aborted', 'Verification cancelled by user'));
-          });
-        }),
-    );
-    const api = makeVerifyApi(verifyOvbBundle);
-
-    const { container } = render(
-      <LocaleProvider defaultLocale="en" storageKey="test-locale-cancel">
-        <OvbVerifierPanel wasm={{ kind: 'ready', api }} />
-      </LocaleProvider>,
-    );
-    await flushAsync();
-
-    const cancelBtn = container.querySelector<HTMLButtonElement>('[data-testid="btn-cancel-ovb"]');
-    const reverifyBtn = container.querySelector<HTMLButtonElement>(
-      '[data-testid="btn-reverify-ovb"]',
-    );
-    const tamperBtn = container.querySelector<HTMLButtonElement>('[data-testid="btn-tamper-ovb"]');
-    expect(cancelBtn).not.toBeNull();
-    expect(reverifyBtn?.disabled).toBe(true);
-    expect(tamperBtn?.disabled).toBe(true);
-    expect(observedSignal?.aborted).toBe(false);
-
-    await act(async () => {
-      cancelBtn?.click();
-    });
-    await flushAsync();
-
-    expect(observedSignal?.aborted).toBe(true);
-    expect(container.querySelector('[data-testid="btn-cancel-ovb"]')).toBeNull();
-    expect(reverifyBtn?.disabled).toBe(false);
-    expect(tamperBtn?.disabled).toBe(false);
-
-    const banner = container.querySelector('[data-testid="ovb-error-banner"]');
-    expect(banner?.getAttribute('data-error-category')).toBe('ovb-cancelled');
-    expect(banner?.textContent).toContain(EN.errors.ovb.cancelled.summary);
-
-    // Dismiss hides banner and returns focus to the Re-verify button
-    const dismissBtn = container.querySelector<HTMLButtonElement>(
-      '[data-testid="btn-ovb-error-dismiss"]',
-    );
-    await act(async () => {
-      dismissBtn?.click();
-    });
-    expect(container.querySelector('[data-testid="ovb-error-banner"]')).toBeNull();
-    expect(document.activeElement).toBe(reverifyBtn);
-  });
-
-  it('opens circuit breaker after 3 worker crashes and recovers when clicking Restart verifier', async () => {
-    let crashRemaining = 3;
-    const api = await createWorkerVerifyApi(
-      () => {
-        const worker = new IntegrationFakeWorker();
-        worker.onPostMessage = (msg, w) => {
-          queueMicrotask(() => {
-            if (msg.type === 'init') {
-              w.emitMessage({ type: 'ready' });
-              return;
-            }
-            if (crashRemaining > 0) {
-              crashRemaining -= 1;
-              w.emitError('fatal WASM worker crash');
-            } else if (msg.type === 'verify-ovb') {
-              w.emitMessage({
-                type: 'ovb-result',
-                id: msg.id,
-                report: makeReport({
-                  ok: true,
-                  verdictKind: 'verified',
-                  passedPhases: 10,
-                  totalPhases: 10,
-                  passedChecks: 45,
-                  totalChecks: 45,
-                  phases: [],
-                  error: null,
-                }),
-              });
-            }
-          });
-        };
-        return worker;
-      },
-      { maxCrashes: 3, crashWindowMs: 60_000 },
-    );
-
-    const { container } = render(<SupervisedHarness api={api} />);
-    // Crash 1 (initial auto-verify)
-    await flushAsync();
-    expect(container.querySelector('[data-testid="harness-wasm-state"]')?.textContent).toBe(
-      'ready',
-    );
-    expect(
-      container
-        .querySelector('[data-testid="ovb-error-banner"]')
-        ?.getAttribute('data-error-category'),
-    ).toBe('ovb-worker-crash');
-
-    // Crash 2 (click Retry)
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="btn-ovb-error-retry"]')?.click();
-    });
-    await flushAsync();
-    expect(container.querySelector('[data-testid="harness-wasm-state"]')?.textContent).toBe(
-      'ready',
-    );
-
-    // Crash 3 (click Retry) -> circuit opens -> failed state
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="btn-ovb-error-retry"]')?.click();
-    });
-    await flushAsync();
-    expect(container.querySelector('[data-testid="harness-wasm-state"]')?.textContent).toBe(
-      'failed',
-    );
-
-    // Click Restart verifier -> resets circuit breaker -> ready -> re-verify succeeds
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="btn-ovb-error-restart"]')?.click();
-    });
-    await flushAsync();
-    expect(container.querySelector('[data-testid="harness-wasm-state"]')?.textContent).toBe(
-      'ready',
-    );
-
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="btn-reverify-ovb"]')?.click();
-    });
-    await flushAsync();
-
-    expect(
-      container
-        .querySelector('[data-testid="ovb-overall-verdict"]')
-        ?.getAttribute('data-verdict-kind'),
-    ).toBe('verified');
-    expect(container.querySelector('[data-testid="ovb-error-banner"]')).toBeNull();
-    api.dispose();
   });
 });

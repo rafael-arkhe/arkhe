@@ -8,6 +8,7 @@
 import {
   type AttestationReport,
   DEFAULT_VERIFY_TIMEOUT_MS,
+  extractTransferableBuffers,
   type OvbVerificationReport,
   type TrustRootValidation,
   VerifyWorkerError,
@@ -21,7 +22,7 @@ export const DEFAULT_WORKER_MAX_CRASHES = 3;
 /** Janela deslizante (em ms) para contagem de falhas consecutivas do worker (60s). */
 export const DEFAULT_WORKER_CRASH_WINDOW_MS = 60_000;
 
-/** Opções opcionais por pedido para `VerifyApi` (tempo limite, cancelamento e idioma). */
+/** Opções opcionais por pedido para `VerifyApi` (tempo limite, cancelamento, idioma e transferência). */
 export interface VerifyRequestOptions {
   /** Tempo máximo em milissegundos antes de cancelar o pedido e reiniciar o worker. */
   timeoutMs?: number;
@@ -29,6 +30,11 @@ export interface VerifyRequestOptions {
   signal?: AbortSignal;
   /** Código BCP-47 usado pelo WASM para localizar diagnósticos `.ovb`. */
   locale?: string;
+  /**
+   * Quando `true`, transfere o `ArrayBuffer` exclusivo de `bundleBytes` para o worker
+   * sem cópia estruturada (destacando o buffer no chamador). Padrão: `false`.
+   */
+  transfer?: boolean;
 }
 
 /** Eventos de ciclo de vida emitidos pelo supervisor do Web Worker. */
@@ -42,7 +48,7 @@ export type VerifyWorkerLifecycleListener = (event: VerifyWorkerLifecycleEvent) 
 
 /** Interface mínima de Worker consumida por `createWorkerVerifyApi` (facilita testes). */
 export interface WorkerLike {
-  postMessage(message: VerifyWorkerRequest): void;
+  postMessage(message: VerifyWorkerRequest, transfer?: Transferable[]): void;
   terminate(): void;
   addEventListener(
     type: 'message',
@@ -651,7 +657,17 @@ export function createWorkerVerifyApi(
           pending.set(id, makeEntry(resolveOnce, rejectOnce, cleanup));
           postedToWorker = true;
           try {
-            activeWorker.postMessage(makeMessage(id));
+            const message = makeMessage(id);
+            const transfer =
+              options?.transfer === true &&
+              (message.type === 'verify-ovb' || message.type === 'tamper-ovb')
+                ? extractTransferableBuffers(message.bundleBytes)
+                : [];
+            if (transfer.length > 0) {
+              activeWorker.postMessage(message, transfer);
+            } else {
+              activeWorker.postMessage(message);
+            }
           } catch (error: unknown) {
             const message = error instanceof Error ? error.message : String(error);
             rejectOnce(new VerifyWorkerError('worker-crash', message));

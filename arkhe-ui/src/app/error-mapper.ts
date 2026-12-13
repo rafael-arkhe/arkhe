@@ -243,8 +243,8 @@ export function mapOvbError(
   if (
     workerCode === 'worker-timeout' ||
     lower.includes('[err_worker_timeout]') ||
-    lower.includes('timed out') ||
     lower.includes('timeout') ||
+    lower.includes('timed out') ||
     lower.includes('time limit') ||
     lower.includes('tempo limite') ||
     lower.includes('tempo esgotado')
@@ -264,12 +264,12 @@ export function mapOvbError(
     lower.includes('[err_worker_crash]') ||
     lower.includes('web worker') ||
     lower.includes('worker') ||
+    lower.includes('sigsegv') ||
+    lower.includes('crashed') ||
     lower.includes('wasm') ||
     lower.includes('webassembly') ||
     lower.includes('unreachable') ||
     lower.includes('out of memory') ||
-    lower.includes('sigsegv') ||
-    lower.includes('crashed') ||
     lower.includes('messageerror') ||
     lower.includes('desserializar') ||
     lower.includes('disjuntor') ||

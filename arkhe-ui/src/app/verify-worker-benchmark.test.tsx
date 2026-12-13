@@ -209,38 +209,49 @@ describe('Verify worker spawn benchmark (before vs after)', () => {
     expect(BenchmarkWorker.instances).toHaveLength(1);
     expect(container.querySelector('[data-testid="ovb-overall-verdict"]')).not.toBeNull();
 
-    const topbarTrigger = container.querySelector<HTMLButtonElement>(
-      '[data-testid="trust-root-topbar-trigger"]',
+    // Expand inline TrustRootSelector bar
+    const toggleBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="trust-root-toggle-btn"]',
     );
-    expect(topbarTrigger).not.toBeNull();
+    expect(toggleBtn).not.toBeNull();
+    click(toggleBtn as HTMLElement);
 
-    // 5 drawer opens with 2 built-in presets + 6 custom profiles (8 profiles total)
-    for (let open = 0; open < DRAWER_OPENS; open += 1) {
-      click(topbarTrigger as HTMLElement);
-      expect(container.querySelector('[data-testid="trust-root-drawer"]')).not.toBeNull();
-      await flushMicrotasks(12);
+    const profileSelect = container.querySelector<HTMLSelectElement>(
+      '[data-testid="trust-root-profile-select"]',
+    );
+    expect(profileSelect).not.toBeNull();
+    const profileIds = Array.from(profileSelect?.options ?? []).map((opt) => opt.value);
+    expect(profileIds).toHaveLength(PRESET_COUNT + CUSTOM_PROFILE_COUNT);
 
-      if (open < DRAWER_OPENS - 1) {
-        const closeBtn = container.querySelector<HTMLButtonElement>(
-          '[data-testid="trust-root-drawer-close"]',
-        );
-        expect(closeBtn).not.toBeNull();
-        click(closeBtn as HTMLElement);
-        expect(container.querySelector('[data-testid="trust-root-drawer"]')).toBeNull();
+    const selectSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
+
+    // 5 rounds cycling through all 8 profiles (2 presets + 6 custom)
+    for (let round = 0; round < DRAWER_OPENS; round += 1) {
+      for (const profileId of profileIds) {
+        act(() => {
+          selectSetter?.call(profileSelect, profileId);
+          profileSelect?.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+        await act(async () => {
+          vi.advanceTimersByTime(250);
+        });
+        await flushMicrotasks(8);
       }
     }
 
     // Caching check: only 1 validation per unique profile (2 presets + 6 custom = 8), NOT 5 * 8 = 40
-    const drawerValidateCalls = BenchmarkWorker.validateRequests;
-    expect(drawerValidateCalls).toBe(PRESET_COUNT + CUSTOM_PROFILE_COUNT);
+    const profileValidateCalls = BenchmarkWorker.validateRequests;
+    expect(profileValidateCalls).toBe(PRESET_COUNT + CUSTOM_PROFILE_COUNT);
 
-    // Open New Profile editor and type a 20-keystroke burst (20ms apart)
-    const newBtn = container.querySelector<HTMLButtonElement>('[data-testid="trust-root-new-btn"]');
-    expect(newBtn).not.toBeNull();
-    click(newBtn as HTMLElement);
+    // Open manual JSON editor and type a 20-keystroke burst (20ms apart)
+    const manualToggle = container.querySelector<HTMLButtonElement>(
+      '[data-testid="trust-root-manual-toggle"]',
+    );
+    expect(manualToggle).not.toBeNull();
+    click(manualToggle as HTMLElement);
 
     const jsonTextarea = container.querySelector<HTMLTextAreaElement>(
-      '[data-testid="trust-root-editor-json"]',
+      '[data-testid="trust-root-textarea"]',
     );
     expect(jsonTextarea).not.toBeNull();
     const textareaSetter = Object.getOwnPropertyDescriptor(
@@ -260,14 +271,14 @@ describe('Verify worker spawn benchmark (before vs after)', () => {
     }
 
     // Debounce check: zero live validation calls while typing within the 250ms window
-    expect(BenchmarkWorker.validateRequests).toBe(drawerValidateCalls);
+    expect(BenchmarkWorker.validateRequests).toBe(profileValidateCalls);
 
     // Advance past 250ms debounce window -> exactly 1 live validation call
     await act(async () => {
       vi.advanceTimersByTime(250);
     });
     await flushMicrotasks(10);
-    expect(BenchmarkWorker.validateRequests).toBe(drawerValidateCalls + 1);
+    expect(BenchmarkWorker.validateRequests).toBe(profileValidateCalls + 1);
 
     // Persistent worker reuse check: total worker spawns across the entire session === 1
     const afterSpawns = BenchmarkWorker.instances.length;
