@@ -179,7 +179,7 @@ jobs:
       - name: Generate and validate canonical RSI evidence and provenance envelopes
         working-directory: arkhe-rsi-jax
         run: |
-          mkdir -p /tmp/rsi-ci-evidence
+          mkdir -p /tmp/rsi-ci-evidence/evidence /tmp/rsi-ci-evidence/d127 /tmp/rsi-ci-evidence/explore
           python arkhe_rsi_v3_1.py \
             --mode sharp \
             --steps 6 \
@@ -200,6 +200,50 @@ jobs:
             --nostr \
             --output /tmp/rsi-ci-evidence \
             --evidence-out /tmp/rsi-ci-evidence/rsi_step_delta_v3_3_sharp.json
+          python arkhe_rsi_v3_1.py \
+            --mode sharp \
+            --steps 8 \
+            --dim 127 \
+            --ensemble 64 \
+            --seed 42 \
+            --no-plot \
+            --nostr \
+            --output /tmp/rsi-ci-evidence/d127 \
+            --evidence-out /tmp/rsi-ci-evidence/evidence/rsi_step_delta_v3_1_sharp_d127.json
+          python arkhe_rsi_v3_3.py \
+            --mode sharp \
+            --optimizer adam \
+            --steps 8 \
+            --dim 127 \
+            --ensemble 64 \
+            --seed 42 \
+            --no-plot \
+            --nostr \
+            --output /tmp/rsi-ci-evidence/d127 \
+            --evidence-out /tmp/rsi-ci-evidence/evidence/rsi_step_delta_v3_3_sharp_d127.json
+          python arkhe_rsi_v3_1.py \
+            --mode explore \
+            --steps 20 \
+            --dim 16 \
+            --ensemble 8 \
+            --seed 42 \
+            --no-plot \
+            --nostr \
+            --output /tmp/rsi-ci-evidence/explore \
+            --evidence-out /tmp/rsi-ci-evidence/evidence/rsi_step_delta_v3_1_explore_d16.json
+          python arkhe_rsi_v3_3.py \
+            --mode explore \
+            --optimizer adam \
+            --steps 20 \
+            --dim 16 \
+            --ensemble 8 \
+            --seed 42 \
+            --no-plot \
+            --nostr \
+            --output /tmp/rsi-ci-evidence/explore \
+            --evidence-out /tmp/rsi-ci-evidence/evidence/rsi_step_delta_v3_3_explore_d16.json
+          cp /tmp/rsi-ci-evidence/rsi_step_delta_v3_1_sharp.json /tmp/rsi-ci-evidence/evidence/
+          cp /tmp/rsi-ci-evidence/rsi_step_delta_v3_3_sharp.json /tmp/rsi-ci-evidence/evidence/
           python interference_transformer.py \
             --suite order-trend \
             --steps 2 \
@@ -217,7 +261,14 @@ jobs:
           python -m rsi_evidence validate \
             /tmp/rsi-ci-evidence/rsi_step_delta_v3_1_sharp.json \
             /tmp/rsi-ci-evidence/rsi_step_delta_v3_3_sharp.json \
+            /tmp/rsi-ci-evidence/evidence/rsi_step_delta_v3_1_sharp_d127.json \
+            /tmp/rsi-ci-evidence/evidence/rsi_step_delta_v3_3_sharp_d127.json \
+            /tmp/rsi-ci-evidence/evidence/rsi_step_delta_v3_1_explore_d16.json \
+            /tmp/rsi-ci-evidence/evidence/rsi_step_delta_v3_3_explore_d16.json \
             /tmp/rsi-ci-evidence/dream_rsi_step_delta.json
+          python validate_rsi_artifacts.py \
+            --artifact-dir /tmp/rsi-ci-evidence \
+            --compliance-out /tmp/rsi-ci-evidence/agi_trajectory_compliance.json
           python -c "import arkhe_chain_handoff; arkhe_chain_handoff.load_and_validate_worker_execution_record('/tmp/rsi-ci-evidence/dream_rsi_worker_record.json')"
           python -m rsi_evidence validate-provenance \
             /tmp/rsi-ci-evidence/arkhe_rsi_v3_1_sharp_state_metadata.json \
@@ -231,6 +282,11 @@ jobs:
           path: |
             /tmp/rsi-ci-evidence/rsi_step_delta_v3_1_sharp.json
             /tmp/rsi-ci-evidence/rsi_step_delta_v3_3_sharp.json
+            /tmp/rsi-ci-evidence/evidence/rsi_step_delta_v3_1_sharp_d127.json
+            /tmp/rsi-ci-evidence/evidence/rsi_step_delta_v3_3_sharp_d127.json
+            /tmp/rsi-ci-evidence/evidence/rsi_step_delta_v3_1_explore_d16.json
+            /tmp/rsi-ci-evidence/evidence/rsi_step_delta_v3_3_explore_d16.json
+            /tmp/rsi-ci-evidence/agi_trajectory_compliance.json
             /tmp/rsi-ci-evidence/dream_rsi_step_delta.json
             /tmp/rsi-ci-evidence/dream_rsi_worker_record.json
             /tmp/rsi-ci-evidence/dream_rsi_report.json
