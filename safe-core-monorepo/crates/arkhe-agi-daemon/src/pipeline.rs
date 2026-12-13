@@ -12,7 +12,7 @@ use std::sync::Arc;
 use arkhe_agi::Tool;
 use uuid::Uuid;
 
-use crate::cognition::{CognitiveStage, ProposedMetrics, ProposedToolCall, RsiProposalInput};
+use crate::cognition::{CognitiveStage, ProposedToolCall, RsiProposalInput};
 use crate::containment::DeterministicContainment;
 use crate::error::DaemonError;
 use crate::execution::{ExecutionStage, ExecutionTarget, ToolExecutionOutcome};
@@ -30,8 +30,6 @@ pub struct IntentRequest {
     pub intent: String,
     /// Ferramentas solicitadas pela intenção.
     pub requested_tools: Vec<ProposedToolCall>,
-    /// Métricas propostas para validação formal no kernel Lean 4.
-    pub proposed_metrics: ProposedMetrics,
     /// Alvo de execução da Camada 5.
     pub execution_target: ExecutionTarget,
     /// Proposta opcional de autoaperfeiçoamento RSI.
@@ -124,14 +122,15 @@ impl OrchestrationPipeline {
             req.subject.clone()
         };
 
-        // Camada 1 — Cognição (arkhe-agi + arkhe-rsi)
+        // Camada 1 — Cognição (arkhe-agi + arkhe-rsi + medição de métricas no servidor)
+        let current_violations = self.formal.violations();
         let proposal = self
             .cognition
             .propose(
                 &session_id,
                 &req.intent,
                 req.requested_tools,
-                req.proposed_metrics,
+                current_violations,
                 req.rsi_proposal.as_ref(),
             )
             .await?;
@@ -142,7 +141,7 @@ impl OrchestrationPipeline {
         // Camada 3 — Verificação formal Lean 4 (arkhe-agi-lean-bridge -> AgiVerdictCode::Ok)
         let formal = self
             .formal
-            .verify_transition(proposal.proposed_metrics, req.rsi_proposal.as_ref())?;
+            .verify_transition(proposal.measured_metrics, req.rsi_proposal.as_ref())?;
 
         // Camada 4 — Proveniência assinada em enclave TEE (arkhe-evidence-client, fail-closed)
         // IMPORTANTE: somente após este recibo assinado a Camada 5 pode ser invocada.
