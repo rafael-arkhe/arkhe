@@ -19,15 +19,13 @@ const mockVerifyApi: VerifyApi = {
     quorum: true,
     error: null,
   })),
-  validateTrustRoot: vi.fn(async () => ({ ok: true, keyCount: 1, fingerprints: [], error: null })),
+  validateTrustRoot: vi.fn(async () => ({ ok: true, keyCount: 1, error: null })),
   verifyOvbBundle: vi.fn(async () => ({
     ok: true,
-    verdictKind: 'verified' as const,
     passedPhases: 10,
     totalPhases: 10,
     passedChecks: 44,
     totalChecks: 44,
-    error: null,
     phases: [
       {
         number: 1,
@@ -36,31 +34,15 @@ const mockVerifyApi: VerifyApi = {
         ok: true,
         passedChecks: 4,
         totalChecks: 4,
-        checks: [],
         error: null,
       },
     ],
-    receipts: [
-      {
-        index: 3,
-        path: 'r3',
-        receiptId: 'r3',
-        blake3Hex: 'a1b2c3d4e5f60718293a4b5c',
-        expectedBlake3Hex: 'a1b2c3d4e5f60718293a4b5c',
-        ok: true,
-        error: null,
-      },
-    ],
+    receipts: [{ index: 3, blake3Hex: 'a1b2c3d4e5f60718293a4b5c' }],
     metadata: {
-      formatVersion: 2,
       bundleId: 'deadbeef0123456789abcdef',
       algorithm: 'ML-DSA-65 / BLAKE3',
       mmrRoot: 'cafebabe0123456789abcdef',
-      computedMmrRoot: 'cafebabe0123456789abcdef',
-      wasmDigest: null,
-      policyDigest: null,
       receiptCount: 12,
-      archiveBytes: 2048,
     },
   })),
   tamperOvbReceiptByte: vi.fn(async (bytes: Uint8Array) => bytes),
@@ -112,34 +94,52 @@ describe('App OVB accessibility remediation', () => {
     expect(focusables[0]).toBe(skipLink);
   });
 
-  it('exposes the TopNav trust root trigger as a keyboard-focusable button with dialog semantics', async () => {
+  it('exposes the shield status as a keyboard-focusable IconButton with accessible label and tooltip', async () => {
     const { container } = render(<App />);
     await flushMicrotasks();
 
     expect(container.querySelector('.ovb-topbar__icon')).toBeNull();
 
-    const triggerBtn = container.querySelector<HTMLButtonElement>(
-      '[data-testid="trust-root-topbar-trigger"]',
+    const shieldBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="ovb-shield-status"]',
     );
-    expect(triggerBtn).not.toBeNull();
-    expect(triggerBtn?.tagName).toBe('BUTTON');
-    expect(triggerBtn?.getAttribute('aria-haspopup')).toBe('dialog');
-    expect(triggerBtn?.getAttribute('aria-expanded')).toBe('false');
+    expect(shieldBtn).not.toBeNull();
+    expect(shieldBtn?.tagName).toBe('BUTTON');
+    expect(shieldBtn?.getAttribute('aria-label')).toBe('Verificação criptográfica offline');
+
+    const tooltipId = shieldBtn?.getAttribute('aria-describedby');
+    expect(tooltipId).toBeTruthy();
+    const tooltip = container.querySelector(`#${CSS.escape(tooltipId as string)}`);
+    expect(tooltip?.getAttribute('role')).toBe('tooltip');
+    expect(tooltip?.textContent).toBe('Verificação criptográfica offline');
+
+    // Escape dismisses the tooltip without throwing
+    act(() => {
+      shieldBtn?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(shieldBtn?.closest('.ovb-shield')?.classList.contains('ovb-shield--dismissed')).toBe(
+      true,
+    );
   });
 
-  it('excludes the OVB native file input from the tab order (no invisible tab stops)', async () => {
+  it('reuses shared FileDropzone for OVB upload with excluded native file input (no invisible tab stops)', async () => {
     const { container } = render(<App />);
     await flushMicrotasks();
 
     const dropzone = container.querySelector<HTMLElement>('[data-testid="ovb-dropzone"]');
     expect(dropzone).not.toBeNull();
+    expect(dropzone?.getAttribute('data-slot')).toBe('file-dropzone');
+    expect(dropzone?.getAttribute('role')).toBe('button');
+    expect(dropzone?.getAttribute('tabindex')).toBe('0');
 
     const fileInputs = Array.from(
       container.querySelectorAll<HTMLInputElement>('input[type="file"]'),
     );
     expect(fileInputs).toHaveLength(1);
+    expect(fileInputs[0].getAttribute('data-slot')).toBe('file-dropzone-input');
     expect(fileInputs[0].tabIndex).toBe(-1);
     expect(fileInputs[0].getAttribute('aria-hidden')).toBe('true');
+    expect(fileInputs[0].className).toContain('hidden');
 
     // Bundle summary and Re-verify button remain accessible
     expect(container.querySelector('[data-testid="ovb-bundle-summary"]')).not.toBeNull();
@@ -177,7 +177,7 @@ describe('App OVB accessibility remediation', () => {
     expect(results.violations).toEqual([]);
 
     // Also verify switching to legacy mode still works
-    const toggle = container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy"]');
+    const toggle = container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy-json"]');
     expect(toggle).not.toBeNull();
     click(toggle as HTMLElement);
     expect(container.querySelector('form.app-chamber__form')).not.toBeNull();

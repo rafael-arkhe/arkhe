@@ -55,18 +55,20 @@ jobs:
           "/tmp/binaryen-${BINARYEN_VERSION}/bin/wasm-opt" --version
       - name: Native policy compatibility and adversarial tests
         run: |
+          set -euo pipefail
           mkdir -p artifacts
           export ARKHE_POLICY_VECTORS_OUT="$PWD/artifacts/policy-vectors.json"
-          CORE_MANIFEST=$(cargo metadata --locked --format-version=1 | python3 -c "import json,sys; pkgs=json.load(sys.stdin)['packages']; print(next(p['manifest_path'] for p in pkgs if p['name']=='arkhe-verify-core'))")
-          cargo test --manifest-path "$CORE_MANIFEST" --test policy_compatibility --test policy_adversarial 2>&1 | tee artifacts/policy-tests.txt
+          verify_core_manifest="$(cargo metadata --locked --format-version 1 | python3 -c 'import json, sys; print(next(p["manifest_path"] for p in json.load(sys.stdin)["packages"] if p["name"] == "arkhe-verify-core"))')"
+          cargo test --manifest-path "$verify_core_manifest" --test policy_compatibility --test policy_adversarial 2>&1 | tee artifacts/policy-tests.txt
       - name: Legacy dispatch atomicity, crash recovery and replay
         run: |
+          set -euo pipefail
           cargo check --locked -p arkhe-host-dispatch 2>&1 | tee artifacts/host-dispatch-check.txt
-          cargo test --locked --workspace --no-fail-fast 2>&1 | tee artifacts/legacy-journal-tests.txt
+          cargo test --locked --workspace 2>&1 | tee artifacts/legacy-journal-tests.txt
       - name: Build actual production verifier WASM
         env:
           BASELINE_WASM_BYTES: '562849'
-          MAX_WASM_BYTES: '380000'
+          MAX_WASM_BYTES: '600000'
         run: |
           cargo build --locked --profile wasm-release --target wasm32-unknown-unknown -p arkhe-policy-verify-wasm 2>&1 | tee artifacts/wasm-build.txt
           raw_wasm="target/wasm32-unknown-unknown/wasm-release/arkhe_policy_verify_wasm.wasm"

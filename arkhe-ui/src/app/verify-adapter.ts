@@ -2,7 +2,7 @@
  * A fronteira com o WASM — juntamente com [`verify-worker.ts`](./verify-worker.ts),
  * os únicos dois módulos da app que sabem que existe um WebAssembly
  * (`crates/arkhe-verify-wasm`, alvo `web`) e onde ele vive no disco. O resto da
- * app fala só com `VerifyApi`.
+ * app fala só com `VerifyApi` e `VerifyWorkerPool`.
  *
  * Em runtime de navegador/Tauri (`loadVerify`), a inicialização e toda a
  * verificação criptográfica (`.ovb` com ML-DSA-65/BLAKE3/CBOR/MMR e atestações
@@ -21,6 +21,7 @@ import {
 import {
   type AttestationReport,
   DEFAULT_EPHEMERAL_TIMEOUT_MS,
+  extractTransferableBuffers,
   type OvbVerificationReport,
   parseOvbReport,
   parseReport,
@@ -29,10 +30,10 @@ import {
   type VerifyWorkerRequest,
   type VerifyWorkerResponse,
 } from './verify-protocol';
+import type { VerifyCallOptions } from './verify-worker-pool';
 import {
   loadVerify as loadSupervisedVerify,
   type VerifyApi,
-  type VerifyRequestOptions,
   type WorkerLike,
 } from './verify-worker-supervisor';
 
@@ -40,6 +41,7 @@ export {
   type AttestationReport,
   classifyOvbFailure,
   DEFAULT_EPHEMERAL_TIMEOUT_MS,
+  DEFAULT_VERIFY_TIMEOUT_MS,
   type OvbCheckReport,
   type OvbFailureKind,
   type OvbMetadata,
@@ -56,6 +58,21 @@ export {
   type VerifyWorkerErrorCode,
 } from './verify-protocol';
 export {
+  type BatchItemOutcome,
+  type BatchRunOptions,
+  type BatchRunSummary,
+  type BatchSkipReason,
+  type BatchWorkItem,
+  clampWorkerPoolConcurrency,
+  createVerifyWorkerPool,
+  defaultWorkerPoolConcurrency,
+  MAX_WORKER_POOL_SIZE,
+  runBatchWithVerifier,
+  type VerifyCallOptions,
+  VerifyWorkerPool,
+  type VerifyWorkerPoolOptions,
+} from './verify-worker-pool';
+export {
   createWorkerVerifyApi,
   DEFAULT_WORKER_CRASH_WINDOW_MS,
   DEFAULT_WORKER_MAX_CRASHES,
@@ -64,7 +81,6 @@ export {
   type VerifyWorkerLifecycleEvent,
   type VerifyWorkerLifecycleListener,
   type WorkerFactory,
-  type WorkerLike,
   type WorkerSupervisorOptions,
 } from './verify-worker-supervisor';
 
@@ -86,9 +102,6 @@ export interface SyncVerifyApi {
   /** Altera deterministicamente 1 byte no recibo indicado de um pacote `.ovb`. */
   tamperOvbReceiptByte(bundleBytes: Uint8Array, receiptIndex: number): Uint8Array;
 }
-
-/** Opções de execução por chamada no modo de worker efêmero. */
-export type VerifyCallOptions = VerifyRequestOptions;
 
 function syncApi(): SyncVerifyApi {
   return {
@@ -259,7 +272,17 @@ export function createEphemeralVerifyApi(options: EphemeralVerifyApiOptions = {}
             if (data.type === 'ready') {
               ready = true;
               try {
-                activeWorker.postMessage(makeMessage(requestId));
+                const message = makeMessage(requestId);
+                const transfer =
+                  callOptions?.transfer === true &&
+                  (message.type === 'verify-ovb' || message.type === 'tamper-ovb')
+                    ? extractTransferableBuffers(message.bundleBytes)
+                    : [];
+                if (transfer.length > 0) {
+                  activeWorker.postMessage(message, transfer);
+                } else {
+                  activeWorker.postMessage(message);
+                }
               } catch (error: unknown) {
                 finishReject(
                   new Error(
@@ -347,11 +370,8 @@ export function createEphemeralVerifyApi(options: EphemeralVerifyApiOptions = {}
         (id) => ({ type: 'verify', id, attestationJson, trustRootJson }),
         callOptions,
       ),
-    verifyOvbBundle: (bundleBytes, trustRootJson, optionsOrLocale, maybeOptions) => {
-      const locale =
-        typeof optionsOrLocale === 'string' ? optionsOrLocale : optionsOrLocale?.locale;
-      const callOptions = typeof optionsOrLocale === 'string' ? maybeOptions : optionsOrLocale;
-      return runInEphemeralWorker<OvbVerificationReport>(
+    verifyOvbBundle: (bundleBytes, trustRootJson, callOptions) =>
+      runInEphemeralWorker<OvbVerificationReport>(
         'ovb-result',
         (data) => (data.type === 'ovb-result' ? data.report : undefined),
         (id) => ({
@@ -359,11 +379,9 @@ export function createEphemeralVerifyApi(options: EphemeralVerifyApiOptions = {}
           id,
           bundleBytes,
           ...(trustRootJson !== undefined ? { trustRootJson } : {}),
-          ...(locale !== undefined ? { locale } : {}),
         }),
         callOptions,
-      );
-    },
+      ),
     tamperOvbReceiptByte: (bundleBytes, receiptIndex, callOptions) =>
       runInEphemeralWorker<Uint8Array>(
         'tamper-result',
@@ -387,6 +405,13 @@ export function createEphemeralVerifyApi(options: EphemeralVerifyApiOptions = {}
   };
 }
 
+/**
+ * Inicializa o verificador pelo caminho do navegador num Web Worker dedicado.
+ *
+ * Com `{ mode: 'ephemeral' }`, valida suporte a Web Workers e WebAssembly uma
+ * vez na inicialização e devolve uma fachada sem estado que cria e encerra um
+ * worker isolado por verificação.
+ */
 export function loadVerify(options?: LoadVerifyOptions): Promise<VerifyApi> {
   if (options?.mode === 'ephemeral') {
     try {

@@ -11,8 +11,8 @@ pub use arkhe_mmr::{
     bag_hash, bag_peaks, empty_root, leaf_hash, mountain_layout, node_hash,
     verify_consistency_proof, verify_consistency_proof_checked, verify_inclusion_proof,
     verify_inclusion_proof_bytes_checked, verify_inclusion_proof_checked, ConsistencyProof,
-    InclusionProof, Mmr, MmrError, MAX_CONSISTENCY_PROOF_VECTOR_LEN, MAX_INCLUSION_PROOF_HASHES,
-    PROFILE_DIGEST_HEX, PROFILE_ID, PROFILE_VERSION,
+    InclusionProof, Mmr, MmrError, PersistentHashVec, MAX_CONSISTENCY_PROOF_VECTOR_LEN,
+    MAX_INCLUSION_PROOF_HASHES, PROFILE_DIGEST_HEX, PROFILE_ID, PROFILE_VERSION,
 };
 
 pub const BLAKE3_LEN: usize = 32;
@@ -29,11 +29,24 @@ pub fn record_leaf_digest(leaf_bytes: &[u8]) -> [u8; BLAKE3_LEN] {
     *blake3::hash(leaf_bytes).as_bytes()
 }
 
+/// Ponto de restauração leve O(log N) para [`Blake3Mmr`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Blake3MmrCheckpoint {
+    inner: MmrCheckpoint,
+}
+
+impl Blake3MmrCheckpoint {
+    /// Retorna o número de folhas capturado neste ponto de restauração.
+    pub fn leaf_count(&self) -> u64 {
+        self.inner.leaf_count()
+    }
+}
+
 /// Acumulador append-only `AKG-MMR-v2` apoiado no crate canônico [`arkhe_mmr::Mmr`].
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Blake3Mmr {
     inner: Mmr,
-    leaves: Vec<[u8; BLAKE3_LEN]>,
+    leaves: PersistentHashVec,
 }
 
 impl Blake3Mmr {
@@ -47,6 +60,21 @@ impl Blake3Mmr {
 
     pub fn is_empty(&self) -> bool {
         self.inner.is_empty()
+    }
+
+    /// Captura um ponto de restauração leve O(log N) sem clonar nós ou folhas históricas.
+    pub fn checkpoint(&self) -> Blake3MmrCheckpoint {
+        Blake3MmrCheckpoint {
+            inner: self.inner.checkpoint(),
+        }
+    }
+
+    /// Reverte o acumulador para um [`Blake3MmrCheckpoint`] anterior em O(log N),
+    /// restaurando tanto `inner` quanto o vetor `leaves`.
+    pub fn rollback(&mut self, checkpoint: Blake3MmrCheckpoint) {
+        let leaf_count = checkpoint.inner.leaf_count();
+        self.inner.rollback(checkpoint.inner);
+        self.leaves.truncate(leaf_count as usize);
     }
 
     /// Compromete os bytes canônicos de um registro evidencial como uma folha
@@ -64,11 +92,9 @@ impl Blake3Mmr {
 
     /// Retorna os picos das montanhas (esquerda para a direita) no tamanho `size`.
     pub fn peaks_at(&self, size: u64) -> Vec<[u8; BLAKE3_LEN]> {
-        if size == self.len() {
-            return self.inner.peaks();
-        }
-        let prefix = Mmr::from_leaves(&self.leaves[..size as usize]);
-        prefix.peaks()
+        self.inner
+            .peaks_at(size)
+            .expect("tamanho de prefixo MMR fora dos limites")
     }
 
     /// Retorna a raiz `AKG-MMR-v2` atual.
@@ -78,11 +104,9 @@ impl Blake3Mmr {
 
     /// Retorna a raiz `AKG-MMR-v2` para o prefixo de tamanho `size`.
     pub fn root_at(&self, size: u64) -> [u8; BLAKE3_LEN] {
-        if size == self.len() {
-            return self.inner.root();
-        }
-        let prefix = Mmr::from_leaves(&self.leaves[..size as usize]);
-        prefix.root()
+        self.inner
+            .root_at(size)
+            .expect("tamanho de prefixo MMR fora dos limites")
     }
 
     /// Gera uma prova de inclusão `AKG-MMR-v2` O(log N) para `leaf_index`.
@@ -94,25 +118,31 @@ impl Blake3Mmr {
         self.inner.generate_proof(idx)
     }
 
+    /// Inicia um overlay especulativo somente leitura sobre este [`Blake3Mmr`]
+    /// para computar raízes e provas de inclusão em lote sem clonar os nós existentes.
+    pub fn begin_batch(&self) -> Blake3MmrBatch<'_> {
+        Blake3MmrBatch {
+            overlay: self.inner.batch_overlay(),
+            leaf_digests: Vec::new(),
+        }
+    }
+
+    /// Aplica um [`Blake3MmrDelta`] pré-computado em tempo `O(B)` sem recalcular
+    /// hashes BLAKE3, estendendo `inner` e `leaves` atomicamente em caso de sucesso.
+    pub fn apply_delta(&mut self, delta: Blake3MmrDelta) -> Result<(), MmrError> {
+        self.inner.apply_delta(delta.inner_delta)?;
+        self.leaves.extend_from_slice(&delta.leaf_digests);
+        Ok(())
+    }
+
     /// Gera uma prova de consistência M-para-N `AKG-MMR-v2` entre `first_size` e `second_size`.
     pub fn consistency_proof(
         &self,
         first_size: u64,
         second_size: u64,
     ) -> Result<ConsistencyProof, MmrError> {
-        if first_size > second_size || second_size > self.len() {
-            return Err(MmrError::InvalidConsistencyRange {
-                old_size: first_size,
-                new_size: second_size,
-            });
-        }
-        let old_size = usize::try_from(first_size).map_err(|_| MmrError::IntegerOverflow)?;
-        if second_size == self.len() {
-            return self.inner.generate_consistency_proof(old_size);
-        }
-        let end = usize::try_from(second_size).map_err(|_| MmrError::IntegerOverflow)?;
-        let prefix = Mmr::from_leaves(&self.leaves[..end]);
-        prefix.generate_consistency_proof(old_size)
+        self.inner
+            .generate_consistency_proof_between(first_size, second_size)
     }
 }
 
@@ -132,4 +162,266 @@ pub fn verify_mmr_consistency(
     proof: &ConsistencyProof,
 ) -> bool {
     verify_consistency_proof(old_root, new_root, proof)
+}
+
+/// Delta pré-computado de um lote append-only para [`Blake3Mmr::apply_delta`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Blake3MmrDelta {
+    inner_delta: MmrBatchDelta,
+    leaf_digests: Vec<[u8; BLAKE3_LEN]>,
+}
+
+impl Blake3MmrDelta {
+    /// Retorna a contagem de nós base esperada no MMR subjacente ao aplicar este delta.
+    pub fn base_nodes_len(&self) -> usize {
+        self.inner_delta.base_nodes_len()
+    }
+
+    /// Retorna o número de novos nós pós-ordem presentes neste delta.
+    pub fn delta_nodes_len(&self) -> usize {
+        self.inner_delta.delta_nodes_len()
+    }
+
+    /// Retorna o número de folhas adicionadas neste lote.
+    pub fn batch_len(&self) -> usize {
+        self.leaf_digests.len()
+    }
+
+    /// Retorna o tamanho total resultante da árvore após aplicar este delta.
+    pub fn tree_size(&self) -> u64 {
+        self.inner_delta.leaf_count()
+    }
+}
+
+/// Overlay especulativo somente leitura sobre [`Blake3Mmr`] para cálculo de lote
+/// sem clonar o vetor histórico de nós nem o vetor de folhas.
+#[derive(Debug)]
+pub struct Blake3MmrBatch<'a> {
+    overlay: MmrBatchOverlay<'a>,
+    leaf_digests: Vec<[u8; BLAKE3_LEN]>,
+}
+
+impl<'a> Blake3MmrBatch<'a> {
+    /// Retorna o número especulativo de folhas na árvore.
+    pub fn len(&self) -> u64 {
+        self.overlay.leaf_count()
+    }
+
+    /// Retorna `true` se o overlay especulativo não contiver folhas.
+    pub fn is_empty(&self) -> bool {
+        self.overlay.is_empty()
+    }
+
+    /// Compromete os bytes canônicos de um registro como folha de 32 bytes no overlay.
+    pub fn push(&mut self, leaf_bytes: &[u8]) -> u64 {
+        let digest = record_leaf_digest(leaf_bytes);
+        self.push_leaf(digest)
+    }
+
+    /// Insere diretamente uma folha de 32 bytes no overlay especulativo.
+    pub fn push_leaf(&mut self, leaf: [u8; BLAKE3_LEN]) -> u64 {
+        self.leaf_digests.push(leaf);
+        self.overlay.append(leaf)
+    }
+
+    /// Retorna a raiz `AKG-MMR-v2` especulativa atual.
+    pub fn root(&self) -> [u8; BLAKE3_LEN] {
+        self.overlay.root()
+    }
+
+    /// Gera uma prova de inclusão `AKG-MMR-v2` O(log N) para `leaf_index` no overlay.
+    pub fn inclusion_proof(&self, leaf_index: u64) -> Result<InclusionProof, MmrError> {
+        let idx = usize::try_from(leaf_index).map_err(|_| MmrError::IndexOutOfBounds {
+            index: leaf_index,
+            len: self.len(),
+        })?;
+        self.overlay.generate_proof(idx)
+    }
+
+    /// Consome o overlay e produz o [`Blake3MmrDelta`] pronto para confirmação em `O(B)`.
+    pub fn into_delta(self) -> Blake3MmrDelta {
+        Blake3MmrDelta {
+            inner_delta: self.overlay.into_delta(),
+            leaf_digests: self.leaf_digests,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blake3_mmr_batch_and_apply_delta_match_direct_push() {
+        let mut direct = Blake3Mmr::new();
+        let mut via_delta = Blake3Mmr::new();
+
+        for i in 0..17u64 {
+            let bytes = format!("base-record-{i}");
+            assert_eq!(
+                direct.push(bytes.as_bytes()),
+                via_delta.push(bytes.as_bytes())
+            );
+        }
+
+        let initial_size = direct.len();
+        let initial_root = direct.root();
+
+        let batch_items: Vec<[u8; 32]> = (0..13u64)
+            .map(|j| record_leaf_digest(format!("batch-record-{j}").as_bytes()))
+            .collect();
+
+        let mut overlay = via_delta.begin_batch();
+        for &digest in &batch_items {
+            assert_eq!(overlay.push_leaf(digest), direct.push_leaf(digest));
+        }
+
+        assert_eq!(overlay.len(), direct.len());
+        assert_eq!(overlay.root(), direct.root());
+
+        for idx in 0..direct.len() {
+            assert_eq!(
+                overlay.inclusion_proof(idx).unwrap(),
+                direct.inclusion_proof(idx).unwrap()
+            );
+        }
+
+        let delta = overlay.into_delta();
+        assert_eq!(delta.batch_len(), batch_items.len());
+        assert_eq!(delta.tree_size(), direct.len());
+
+        via_delta.apply_delta(delta).unwrap();
+        assert_eq!(via_delta.len(), direct.len());
+        assert_eq!(via_delta.root(), direct.root());
+        assert_eq!(via_delta.root_at(initial_size), initial_root);
+        assert_eq!(
+            via_delta
+                .consistency_proof(initial_size, via_delta.len())
+                .unwrap(),
+            direct
+                .consistency_proof(initial_size, direct.len())
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn blake3_mmr_apply_delta_rejects_stale_delta_without_mutating_leaves() {
+        let mut mmr = Blake3Mmr::new();
+        mmr.push(b"leaf-0");
+        mmr.push(b"leaf-1");
+
+        let mut overlay = mmr.begin_batch();
+        overlay.push(b"speculative-2");
+        let delta = overlay.into_delta();
+
+        mmr.push(b"concurrent-2");
+        let len_before = mmr.len();
+        let root_before = mmr.root();
+
+        let err = mmr.apply_delta(delta).unwrap_err();
+        assert!(matches!(err, MmrError::StaleDelta { .. }));
+        assert_eq!(mmr.len(), len_before);
+        assert_eq!(mmr.root(), root_before);
+        assert_eq!(mmr.leaves.len(), len_before as usize);
+    }
+
+    #[test]
+    #[ignore = "benchmark manual antes/depois em 10k e 50k registros"]
+    fn bench_overlay_vs_double_clone_10k_and_50k() {
+        use std::time::Instant;
+
+        const BATCH_SIZE: usize = 64;
+        const ITERS: usize = 50;
+
+        for &base_n in &[10_000usize, 50_000usize] {
+            let mut base = Blake3Mmr::new();
+            for i in 0..base_n {
+                base.push_leaf(*blake3::hash(&(i as u64).to_le_bytes()).as_bytes());
+            }
+
+            let batch: Vec<[u8; 32]> = (0..BATCH_SIZE)
+                .map(|j| *blake3::hash(&((base_n + j) as u64).to_le_bytes()).as_bytes())
+                .collect();
+
+            // Memória residente de uma instância Blake3Mmr: (nodes + leaves) * 32 bytes.
+            let single_mmr_bytes = (base.inner.node_count() + base.leaves.len()) * BLAKE3_LEN;
+            let legacy_resident_bytes = single_mmr_bytes * 2;
+            let overlay_resident_bytes = single_mmr_bytes;
+
+            // 1. Caminho legado (dois clones por lote + 2 cópias residentes).
+            let mut worker_mmr = base.clone();
+            let mut read_state_mmr = base.clone();
+            let mut legacy_step1_ns = 0u128;
+            let mut legacy_write_lock_ns = 0u128;
+
+            for iter in 0..ITERS {
+                let start_idx = base_n + iter * BATCH_SIZE;
+                let t0 = Instant::now();
+                let mut speculative = worker_mmr.clone();
+                for &leaf in &batch {
+                    speculative.push_leaf(leaf);
+                }
+                let _root = speculative.root();
+                for offset in 0..BATCH_SIZE {
+                    let _ = speculative
+                        .inclusion_proof((start_idx + offset) as u64)
+                        .unwrap();
+                }
+                legacy_step1_ns += t0.elapsed().as_nanos();
+
+                worker_mmr = speculative;
+                let t1 = Instant::now();
+                read_state_mmr = worker_mmr.clone();
+                legacy_write_lock_ns += t1.elapsed().as_nanos();
+            }
+            let legacy_last_root = read_state_mmr.root();
+
+            // 2. Caminho novo (overlay somente leitura + apply_delta O(B) em ReadState único).
+            let mut shared_mmr = base;
+            let mut overlay_step1_ns = 0u128;
+            let mut overlay_write_lock_ns = 0u128;
+            let mut delta_copied_bytes = 0usize;
+
+            for iter in 0..ITERS {
+                let start_idx = base_n + iter * BATCH_SIZE;
+                let t0 = Instant::now();
+                let mut overlay = shared_mmr.begin_batch();
+                for &leaf in &batch {
+                    overlay.push_leaf(leaf);
+                }
+                let _root = overlay.root();
+                for offset in 0..BATCH_SIZE {
+                    let _ = overlay
+                        .inclusion_proof((start_idx + offset) as u64)
+                        .unwrap();
+                }
+                let delta = overlay.into_delta();
+                overlay_step1_ns += t0.elapsed().as_nanos();
+
+                delta_copied_bytes = (delta.delta_nodes_len() + delta.batch_len()) * BLAKE3_LEN;
+
+                let t1 = Instant::now();
+                shared_mmr.apply_delta(delta).unwrap();
+                overlay_write_lock_ns += t1.elapsed().as_nanos();
+            }
+            let overlay_last_root = shared_mmr.root();
+
+            assert_eq!(legacy_last_root, overlay_last_root);
+            assert_eq!(shared_mmr.len(), (base_n + ITERS * BATCH_SIZE) as u64);
+
+            let legacy_step1_us = (legacy_step1_ns as f64) / (ITERS as f64) / 1_000.0;
+            let legacy_write_us = (legacy_write_lock_ns as f64) / (ITERS as f64) / 1_000.0;
+            let overlay_step1_us = (overlay_step1_ns as f64) / (ITERS as f64) / 1_000.0;
+            let overlay_write_us = (overlay_write_lock_ns as f64) / (ITERS as f64) / 1_000.0;
+
+            println!(
+                "N={base_n}, B={BATCH_SIZE}: \
+                 legacy_step1={legacy_step1_us:.2}us, legacy_write_lock={legacy_write_us:.2}us, \
+                 overlay_step1={overlay_step1_us:.2}us, overlay_write_lock={overlay_write_us:.2}us, \
+                 legacy_resident={legacy_resident_bytes}B, overlay_resident={overlay_resident_bytes}B, \
+                 legacy_batch_copy={}B, overlay_delta_copy={delta_copied_bytes}B",
+                single_mmr_bytes * 2
+            );
+        }
+    }
 }

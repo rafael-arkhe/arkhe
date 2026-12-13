@@ -127,7 +127,6 @@ async function uploadOvbFile(container: HTMLElement, file: File): Promise<void> 
 function makeSyntheticReport(receiptCount: number, ok = true): OvbVerificationReport {
   return {
     ok,
-    verdictKind: ok ? 'verified' : 'integrity_violation',
     passedPhases: ok ? 10 : 6,
     totalPhases: 10,
     passedChecks: ok ? 32 + receiptCount : 32 + Math.max(0, receiptCount - 1),
@@ -476,7 +475,9 @@ describe('App .ovb verifier workflow (real WASM)', () => {
     });
 
     const ovbTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-ovb"]');
-    const legacyTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-legacy"]');
+    const legacyTab = container.querySelector<HTMLButtonElement>(
+      '[data-testid="nav-tab-legacy-json"]',
+    );
     expect(ovbTab).not.toBeNull();
     expect(legacyTab).not.toBeNull();
     expect(ovbTab?.getAttribute('aria-current')).toBe('page');
@@ -659,7 +660,7 @@ describe('App .ovb verifier workflow (real WASM)', () => {
       return status?.textContent?.includes('pronto') ?? false;
     });
 
-    const tab = container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy"]');
+    const tab = container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy-json"]');
     click(tab as HTMLElement);
 
     const dropzoneInput = container.querySelector<HTMLInputElement>(
@@ -743,7 +744,7 @@ describe('App .ovb verifier workflow (real WASM)', () => {
       return status?.textContent?.includes('pronto') ?? false;
     });
 
-    const tab = container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy"]');
+    const tab = container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy-json"]');
     click(tab as HTMLElement);
 
     const form = container.querySelector<HTMLFormElement>('form.app-chamber__form');
@@ -834,7 +835,7 @@ describe('App .ovb verifier workflow (real WASM)', () => {
       return container.querySelector('[data-testid="ovb-overall-verdict"]') !== null;
     });
 
-    const tab = container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy"]');
+    const tab = container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy-json"]');
     click(tab as HTMLElement);
 
     const fileInput = container.querySelector<HTMLInputElement>(
@@ -890,7 +891,6 @@ describe('classifyOvbFailure', () => {
     ];
     return {
       ok,
-      verdictKind: ok ? 'verified' : 'integrity_violation',
       passedPhases: ok ? 10 : 10 - failedKeys.length,
       totalPhases: 10,
       passedChecks: ok ? 44 : 10,
@@ -903,7 +903,7 @@ describe('classifyOvbFailure', () => {
         passedChecks: failedKeys.includes(key) ? 0 : 1,
         totalChecks: 1,
         checks: [],
-        error: failedKeys.includes(key) ? 'integrity_violation' : null,
+        error: failedKeys.includes(key) ? 'failed' : null,
       })),
       metadata: {
         formatVersion: 2,
@@ -917,7 +917,7 @@ describe('classifyOvbFailure', () => {
         archiveBytes: 0,
       },
       receipts: [],
-      error: ok ? null : 'integrity_violation',
+      error: ok ? null : 'failed',
     };
   }
 

@@ -115,7 +115,7 @@ fn ligar_manifesto_aos_testes() {
     // alvo evita, ainda assim, escrever ficheiros no `OUT_DIR` de builds que não
     // os vão usar.
     let alvo = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
-    if alvo != "windows" && alvo != "android" {
+    if alvo != "windows" {
         return;
     }
 

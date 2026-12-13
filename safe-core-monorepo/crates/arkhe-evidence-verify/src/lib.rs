@@ -17,8 +17,9 @@ pub mod types;
 pub use anchor::{AnchorSnapshot, MonotonicAnchorState};
 pub use mmr::{
     record_leaf_digest, verify_consistency_proof_checked, verify_inclusion_proof_checked,
-    verify_mmr_consistency, verify_mmr_inclusion, Blake3Mmr, ConsistencyProof, InclusionProof,
-    MmrConsistencyProof, MmrError, MmrInclusionProof, BLAKE3_LEN, PROFILE_ID,
+    verify_mmr_consistency, verify_mmr_inclusion, Blake3Mmr, Blake3MmrBatch, Blake3MmrDelta,
+    ConsistencyProof, InclusionProof, MmrBatchDelta, MmrBatchOverlay, MmrConsistencyProof,
+    MmrError, MmrInclusionProof, BLAKE3_LEN, PROFILE_ID,
 };
 pub use receipt::VerifiedReceipt;
 pub use spiffe::{
