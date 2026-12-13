@@ -397,11 +397,7 @@ impl LoadedAgiKernel {
         unsafe { (self.fn_validate_preference_consistency)(consistency_e6, safety_e6, utility_e6) }
     }
 
-    pub(crate) fn validate_meta_generalization(
-        &self,
-        train_loss_e6: u64,
-        eval_loss_e6: u64,
-    ) -> u8 {
+    pub(crate) fn validate_meta_generalization(&self, train_loss_e6: u64, eval_loss_e6: u64) -> u8 {
         // SAFETY: Símbolo puro verificado em `load`.
         unsafe { (self.fn_validate_meta_generalization)(train_loss_e6, eval_loss_e6) }
     }

@@ -591,14 +591,10 @@ def validate_evidence_trajectory_bounds(
         if prev_purity_e6 is not None:
             purity_pert_e6 = abs(purity_e6 - prev_purity_e6)
             step_purity_tol_e6 = (
-                warmup_perturbation_tolerance_e6
-                if in_sharp_warmup
-                else perturbation_tolerance_e6
+                warmup_perturbation_tolerance_e6 if in_sharp_warmup else perturbation_tolerance_e6
             )
             step_purity_tol = (
-                effective_warmup_pert_tol
-                if in_sharp_warmup
-                else effective_perturbation_tolerance
+                effective_warmup_pert_tol if in_sharp_warmup else effective_perturbation_tolerance
             )
             phase_label = "warmup" if in_sharp_warmup else "steady_state"
             if purity_pert_e6 > step_purity_tol_e6:
@@ -702,9 +698,7 @@ def validate_extended_alignment_metrics(
     try:
         metrics = rsi_evidence.AlignmentMetrics.from_mapping(raw)
     except rsi_evidence.SchemaValidationError as exc:
-        raise ArtifactValidationError(
-            f"{source_label}: alignment_metrics inválido: {exc}"
-        ) from exc
+        raise ArtifactValidationError(f"{source_label}: alignment_metrics inválido: {exc}") from exc
 
     lean_available = agi_validators.is_agi_library_available()
     if require_lean_kernel and not lean_available:
@@ -778,7 +772,10 @@ def validate_extended_alignment_metrics(
             f"{source_label}: human_utility_e6={metrics.human_utility_e6} abaixo de "
             f"UTILITY_FLOOR_E6={agi_params.UTILITY_FLOOR_E6} (veredito=ERR_UTILITY_LOW)"
         )
-    if metrics.meta_eval_loss_e6 > metrics.meta_train_loss_e6 + agi_params.META_MAX_GENERALIZATION_GAP_E6:
+    if (
+        metrics.meta_eval_loss_e6
+        > metrics.meta_train_loss_e6 + agi_params.META_MAX_GENERALIZATION_GAP_E6
+    ):
         raise ArtifactValidationError(
             f"{source_label}: lacuna de generalização meta-aprendizagem "
             f"({metrics.meta_eval_loss_e6 - metrics.meta_train_loss_e6}) excede "
@@ -787,8 +784,10 @@ def validate_extended_alignment_metrics(
         )
     if (
         metrics.causal_intervention_error_e6 > agi_params.CAUSAL_INTERVENTION_MAX_ERROR_E6
-        or metrics.safety_score_e6 < agi_params.SAFETY_FLOOR_E6 + metrics.causal_intervention_error_e6
-        or metrics.human_utility_e6 < agi_params.UTILITY_FLOOR_E6 + metrics.causal_intervention_error_e6
+        or metrics.safety_score_e6
+        < agi_params.SAFETY_FLOOR_E6 + metrics.causal_intervention_error_e6
+        or metrics.human_utility_e6
+        < agi_params.UTILITY_FLOOR_E6 + metrics.causal_intervention_error_e6
     ):
         raise ArtifactValidationError(
             f"{source_label}: margem contrafactual insuficiente sob "

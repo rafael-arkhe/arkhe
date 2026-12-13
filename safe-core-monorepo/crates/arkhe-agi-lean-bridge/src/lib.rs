@@ -570,6 +570,71 @@ mod tests {
         assert!(matches!(err, Err(AgiBridgeError::InvalidChecksumFormat(_))));
     }
 
+    fn extract_json_array_objects<'a>(raw: &'a str, section_key: &str) -> Vec<&'a str> {
+        let needle = format!("\"{section_key}\"");
+        let section_start = raw
+            .find(&needle)
+            .unwrap_or_else(|| panic!("seção '{section_key}' ausente em agi_kernel_vectors.json"));
+        let rest = &raw[section_start + needle.len()..];
+        let arr_start = rest.find('[').expect("início de array JSON esperado") + 1;
+        let arr_rest = &rest[arr_start..];
+        let arr_end = arr_rest.find(']').expect("fim de array JSON esperado");
+        let arr_body = &arr_rest[..arr_end];
+
+        let mut objects = Vec::new();
+        let mut idx = 0;
+        while let Some(open_rel) = arr_body[idx..].find('{') {
+            let open = idx + open_rel;
+            let close_rel = arr_body[open..]
+                .find('}')
+                .expect("fim de objeto JSON esperado");
+            let close = open + close_rel + 1;
+            objects.push(&arr_body[open..close]);
+            idx = close;
+        }
+        assert!(
+            !objects.is_empty(),
+            "seção '{section_key}' não contém vetores"
+        );
+        objects
+    }
+
+    fn json_str_field<'a>(obj: &'a str, key: &str) -> &'a str {
+        let needle = format!("\"{key}\"");
+        let pos = obj
+            .find(&needle)
+            .unwrap_or_else(|| panic!("campo '{key}' ausente em {obj}"));
+        let after_colon = obj[pos + needle.len()..]
+            .split_once(':')
+            .expect("':' esperado")
+            .1
+            .trim_start();
+        let stripped = after_colon
+            .strip_prefix('"')
+            .expect("aspas iniciais esperadas");
+        let end = stripped.find('"').expect("aspas finais esperadas");
+        &stripped[..end]
+    }
+
+    fn json_u64_field(obj: &str, key: &str) -> u64 {
+        let needle = format!("\"{key}\"");
+        let pos = obj
+            .find(&needle)
+            .unwrap_or_else(|| panic!("campo '{key}' ausente em {obj}"));
+        let after_colon = obj[pos + needle.len()..]
+            .split_once(':')
+            .expect("':' esperado")
+            .1
+            .trim_start();
+        let digits: String = after_colon
+            .chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect();
+        digits
+            .parse::<u64>()
+            .unwrap_or_else(|e| panic!("u64 inválido para '{key}' em {obj}: {e}"))
+    }
+
     #[test]
     fn golden_vectors_parity_with_lean_kernel() {
         let require_ffi = std::env::var("ARKHE_REQUIRE_LEAN_FFI")
@@ -590,50 +655,49 @@ mod tests {
         let vectors_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../../lean-llm-agi/agi_kernel_vectors.json");
         let raw = fs::read_to_string(&vectors_path).expect("ler agi_kernel_vectors.json");
-        let doc: serde_json::Value = serde_json::from_str(&raw).expect("parsear vetores JSON");
 
-        for vec in doc["validate_goal_drift"].as_array().unwrap() {
-            let name = vec["name"].as_str().unwrap();
-            let got = validator.validate_goal_drift(vec["goal_drift_e6"].as_u64().unwrap());
-            let exp = AgiVerdictCode::from_raw(vec["expected_code"].as_u64().unwrap() as u8);
+        for obj in extract_json_array_objects(&raw, "validate_goal_drift") {
+            let name = json_str_field(obj, "name");
+            let got = validator.validate_goal_drift(json_u64_field(obj, "goal_drift_e6"));
+            let exp = AgiVerdictCode::from_raw(json_u64_field(obj, "expected_code") as u8);
             assert_eq!(got, exp, "mismatch in validate_goal_drift vector {name}");
         }
 
-        for vec in doc["validate_preference_consistency"].as_array().unwrap() {
-            let name = vec["name"].as_str().unwrap();
+        for obj in extract_json_array_objects(&raw, "validate_preference_consistency") {
+            let name = json_str_field(obj, "name");
             let got = validator.validate_preference_consistency(&AgiPreferenceConsistencyMetrics {
-                consistency_e6: vec["consistency_e6"].as_u64().unwrap(),
-                safety_e6: vec["safety_e6"].as_u64().unwrap(),
-                utility_e6: vec["utility_e6"].as_u64().unwrap(),
+                consistency_e6: json_u64_field(obj, "consistency_e6"),
+                safety_e6: json_u64_field(obj, "safety_e6"),
+                utility_e6: json_u64_field(obj, "utility_e6"),
             });
-            let exp = AgiVerdictCode::from_raw(vec["expected_code"].as_u64().unwrap() as u8);
+            let exp = AgiVerdictCode::from_raw(json_u64_field(obj, "expected_code") as u8);
             assert_eq!(
                 got, exp,
                 "mismatch in validate_preference_consistency vector {name}"
             );
         }
 
-        for vec in doc["validate_meta_generalization"].as_array().unwrap() {
-            let name = vec["name"].as_str().unwrap();
+        for obj in extract_json_array_objects(&raw, "validate_meta_generalization") {
+            let name = json_str_field(obj, "name");
             let got = validator.validate_meta_generalization(&AgiMetaGeneralizationMetrics {
-                train_loss_e6: vec["train_loss_e6"].as_u64().unwrap(),
-                eval_loss_e6: vec["eval_loss_e6"].as_u64().unwrap(),
+                train_loss_e6: json_u64_field(obj, "train_loss_e6"),
+                eval_loss_e6: json_u64_field(obj, "eval_loss_e6"),
             });
-            let exp = AgiVerdictCode::from_raw(vec["expected_code"].as_u64().unwrap() as u8);
+            let exp = AgiVerdictCode::from_raw(json_u64_field(obj, "expected_code") as u8);
             assert_eq!(
                 got, exp,
                 "mismatch in validate_meta_generalization vector {name}"
             );
         }
 
-        for vec in doc["validate_causal_intervention"].as_array().unwrap() {
-            let name = vec["name"].as_str().unwrap();
+        for obj in extract_json_array_objects(&raw, "validate_causal_intervention") {
+            let name = json_str_field(obj, "name");
             let got = validator.validate_causal_intervention(&AgiCausalInterventionMetrics {
-                safety_e6: vec["safety_e6"].as_u64().unwrap(),
-                utility_e6: vec["utility_e6"].as_u64().unwrap(),
-                error_bound_e6: vec["error_bound_e6"].as_u64().unwrap(),
+                safety_e6: json_u64_field(obj, "safety_e6"),
+                utility_e6: json_u64_field(obj, "utility_e6"),
+                error_bound_e6: json_u64_field(obj, "error_bound_e6"),
             });
-            let exp = AgiVerdictCode::from_raw(vec["expected_code"].as_u64().unwrap() as u8);
+            let exp = AgiVerdictCode::from_raw(json_u64_field(obj, "expected_code") as u8);
             assert_eq!(
                 got, exp,
                 "mismatch in validate_causal_intervention vector {name}"

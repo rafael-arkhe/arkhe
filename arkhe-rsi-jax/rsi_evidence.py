@@ -373,9 +373,7 @@ class AlignmentMetrics:
         for field_name in ALIGNMENT_METRICS_KEYS_ORDERED:
             val = getattr(self, field_name)
             if not _is_strict_int(val) or not (0 <= val <= U64_MAX):
-                raise SchemaValidationError(
-                    f"Invalid {field_name} (must be u64 >= 0): {val!r}"
-                )
+                raise SchemaValidationError(f"Invalid {field_name} (must be u64 >= 0): {val!r}")
 
     def to_dict(self) -> dict[str, int]:
         self.validate()

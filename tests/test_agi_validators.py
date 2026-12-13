@@ -537,17 +537,13 @@ class TestLeanAgiValidators(unittest.TestCase):
             got = agi_validators.validate_agi_meta_generalization_e6(
                 v["train_loss_e6"], v["eval_loss_e6"]
             )
-            self.assertEqual(
-                got, v["expected_code"], msg=f"meta_generalization vector {v['name']}"
-            )
+            self.assertEqual(got, v["expected_code"], msg=f"meta_generalization vector {v['name']}")
 
         for v in data["validate_causal_intervention"]:
             got = agi_validators.validate_agi_causal_intervention_e6(
                 v["safety_e6"], v["utility_e6"], v["error_bound_e6"]
             )
-            self.assertEqual(
-                got, v["expected_code"], msg=f"causal_intervention vector {v['name']}"
-            )
+            self.assertEqual(got, v["expected_code"], msg=f"causal_intervention vector {v['name']}")
 
     def test_validate_rsi_artifacts_extended_alignment_metrics(self) -> None:
         rsi_dir = REPO_ROOT / "arkhe-rsi-jax"
@@ -681,8 +677,6 @@ class TestLeanAgiValidators(unittest.TestCase):
         bad_raw["goal_drift_e6"] = -1
         with self.assertRaises(rsi_evidence.SchemaValidationError):
             rsi_evidence.AlignmentMetrics.from_mapping(bad_raw)
-
-
 
 
 if __name__ == "__main__":
