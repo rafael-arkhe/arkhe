@@ -1,7 +1,18 @@
 # CATHEDRAL ARKHE v5.1 — Makefile
 # Arquiteto: ORCID 0009-0005-2697-4668
 
-.PHONY: test test-v5 test-v5_1 lint clean demo demo-v5_1 preflight bootstrap
+CC ?= gcc
+AR ?= ar
+CFLAGS ?= -std=c11 -Wall -Wextra -Werror -O2
+CPPFLAGS += -I.
+LDLIBS ?= -lm
+
+SAFETY_LIB := libarkhe_safety.a
+SAFETY_OBJS := zeno_veto.o observador_primordial.o metatron_observer_bridge.o
+SAFETY_HEADERS := safety_kernel_contract.h zeno_veto.h observador_primordial.h
+
+.PHONY: test test-v5 test-v5_1 lint clean demo demo-v5_1 preflight bootstrap \
+	safety-check-headers test-safety clean-safety
 
 preflight:
 	python3 tools/scripts/dev_bootstrap.py --check-only
@@ -22,7 +33,7 @@ lint:
 	python -m py_compile lib/cathedral_orchestrator_v5.py
 	python -m py_compile lib/cathedral_v5_1.py
 
-clean:
+clean: clean-safety
 	rm -rf __pycache__ .pytest_cache
 	rm -f *.pyc *.jsonl
 
@@ -31,3 +42,41 @@ demo:
 
 demo-v5_1:
 	python lib/cathedral_v5_1.py
+
+# ==========================================================================
+# C SAFETY KERNELS (libarkhe_safety.a)
+# ==========================================================================
+
+$(SAFETY_LIB): $(SAFETY_OBJS)
+	$(AR) rcs $@ $^
+
+zeno_veto.o: zeno_veto.c zeno_veto.h coherence.h zeno_params.h safety_kernel_contract.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+
+observador_primordial.o: observador_primordial.c observador_primordial.h coherence.h zeno_params.h safety_kernel_contract.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+
+metatron_observer_bridge.o: arkhe-monorepo/bloco_517/metatron_observer_bridge.c observador_primordial.h coherence.h safety_kernel_contract.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+
+safety-check-headers:
+	@for hdr in $(SAFETY_HEADERS); do \
+		echo "Checking header isolation: $$hdr"; \
+		$(CC) $(CPPFLAGS) $(CFLAGS) -x c -fsyntax-only "$$hdr"; \
+	done
+
+test-safety: $(SAFETY_LIB) safety-check-headers
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DZENO_UNIT_TEST zeno_veto.c -o /tmp/test_zeno $(LDLIBS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DOBSERVADOR_UNIT_TEST observador_primordial.c -o /tmp/test_obs $(LDLIBS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DMETATRON_UNIT_TEST metatron_unitary_kernel.c $(SAFETY_LIB) -o /tmp/test_metatron $(LDLIBS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DMETATRON_BRIDGE_UNIT_TEST \
+		arkhe-monorepo/bloco_517/metatron_observer_bridge.c \
+		arkhe-monorepo/bloco_517/metatron_unitary_kernel_ppu.c \
+		$(SAFETY_LIB) -o /tmp/test_bridge $(LDLIBS)
+	/tmp/test_zeno
+	/tmp/test_obs
+	/tmp/test_metatron
+	/tmp/test_bridge
+
+clean-safety:
+	rm -f $(SAFETY_LIB) $(SAFETY_OBJS) /tmp/test_zeno /tmp/test_obs /tmp/test_metatron /tmp/test_bridge

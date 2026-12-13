@@ -6,7 +6,9 @@ Validates:
 2. Valid YAML syntax without duplicate mapping keys.
 3. Existence of `working-directory` targets (including static matrix values).
 4. Existence and non-emptiness of local script paths invoked in `run:` steps.
-5. `actionlint` (with `shellcheck`) diagnostics.
+5. Path-filter integrity: nonexistent watched path prefixes, `push`/`pull_request`
+   parity for fixture globs, and transitive local Cargo `path` dependencies.
+6. `actionlint` (with `shellcheck`) diagnostics.
 
 Supports per-repository baseline files for pre-existing unrelated warnings while
 enforcing strict mode (no baseline exemptions) on `--strict-files`.
@@ -15,6 +17,7 @@ enforcing strict mode (no baseline exemptions) on `--strict-files`.
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import json
 import re
 import shlex
@@ -25,6 +28,14 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+try:
+    import tomllib
+except ImportError:  # pragma: no cover - Python < 3.11 fallback
+    try:
+        import tomli as tomllib  # type: ignore[no-redef]
+    except ImportError:  # pragma: no cover
+        tomllib = None  # type: ignore[assignment]
 
 try:
     import yaml
@@ -58,6 +69,436 @@ ACTIONLINT_LINE_RE = re.compile(
     r"^(?P<file>[^:]+):(?P<line>\d+):(?P<col>\d+):\s*(?P<msg>.+?)\s*\[(?P<kind>[^\]]+)\]\s*$"
 )
 ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=.*$")
+CARGO_SKIP_DIRS = {
+    ".git",
+    "target",
+    "node_modules",
+    ".venv",
+    "venv",
+    "archive",
+    ".lake",
+    "dist",
+    "build",
+    ".workflow-guard-tools",
+    ".ptbr-guard-tools",
+}
+FIXTURE_PATH_TOKENS = (
+    "golden",
+    "fixture",
+    "fixtures",
+    "vectors",
+    "testdata",
+    "test-data",
+    "snapshots",
+)
+INDIRECT_RUST_MARKERS = (
+    "wasm-pack",
+    "build:wasm",
+    "build_verifier",
+    "ensure:wasm",
+    "ensure-wasm",
+    "maturin",
+    "kani",
+)
+CARGO_BUILD_SUBCOMMANDS = {
+    "build",
+    "check",
+    "test",
+    "clippy",
+    "run",
+    "nextest",
+    "bench",
+    "doc",
+    "kani",
+}
+
+
+@dataclass(frozen=True)
+class CargoGraph:
+    direct_deps: dict[str, set[str]]
+    transitive_deps: dict[str, set[str]]
+    name_to_dirs: dict[str, set[str]]
+
+
+def load_cargo_graph(repo_root: Path) -> CargoGraph:
+    """Parse Cargo.toml manifests and resolve transitive local path dependencies."""
+    if tomllib is None:
+        return CargoGraph(direct_deps={}, transitive_deps={}, name_to_dirs={})
+
+    resolved_root = repo_root.resolve()
+    parsed: dict[str, dict[str, Any]] = {}
+    workspaces: dict[str, dict[str, str]] = {}
+
+    for manifest in sorted(repo_root.rglob("Cargo.toml")):
+        rel_parts = manifest.relative_to(repo_root).parts
+        if any(part in CARGO_SKIP_DIRS for part in rel_parts):
+            continue
+        try:
+            data = tomllib.loads(manifest.read_text(encoding="utf-8"))
+        except (OSError, tomllib.TOMLDecodeError):
+            continue
+        if not isinstance(data, dict):
+            continue
+
+        rel_dir = manifest.parent.relative_to(repo_root).as_posix()
+        if rel_dir == ".":
+            rel_dir = ""
+        parsed[rel_dir] = data
+
+        ws = data.get("workspace")
+        if isinstance(ws, dict):
+            ws_deps: dict[str, str] = {}
+            raw_ws_deps = ws.get("dependencies")
+            if isinstance(raw_ws_deps, dict):
+                for dep_name, spec in raw_ws_deps.items():
+                    if isinstance(spec, dict) and isinstance(spec.get("path"), str):
+                        target = (manifest.parent / spec["path"]).resolve()
+                        if target.is_dir():
+                            try:
+                                t_rel = target.relative_to(resolved_root).as_posix()
+                                if t_rel == ".":
+                                    t_rel = ""
+                                ws_deps[dep_name] = t_rel
+                            except ValueError:
+                                pass
+            workspaces[rel_dir] = ws_deps
+
+    def find_workspace_deps(crate_dir: str) -> dict[str, str]:
+        cur = Path(crate_dir) if crate_dir else Path("")
+        while True:
+            key = cur.as_posix()
+            if key == ".":
+                key = ""
+            if key in workspaces:
+                return workspaces[key]
+            if not key:
+                break
+            cur = cur.parent
+        return {}
+
+    direct_deps: dict[str, set[str]] = {}
+    name_to_dirs: dict[str, set[str]] = {}
+
+    for rel_dir, data in parsed.items():
+        pkg = data.get("package")
+        if not isinstance(pkg, dict):
+            continue
+        pkg_name = pkg.get("name")
+        if isinstance(pkg_name, str) and pkg_name:
+            name_to_dirs.setdefault(pkg_name, set()).add(rel_dir)
+
+        ws_deps = find_workspace_deps(rel_dir)
+        deps: set[str] = set()
+        dep_tables: list[dict[str, Any]] = []
+        for section in ("dependencies", "dev-dependencies", "build-dependencies"):
+            tbl = data.get(section)
+            if isinstance(tbl, dict):
+                dep_tables.append(tbl)
+        target_map = data.get("target")
+        if isinstance(target_map, dict):
+            for target_cfg in target_map.values():
+                if not isinstance(target_cfg, dict):
+                    continue
+                for section in ("dependencies", "dev-dependencies", "build-dependencies"):
+                    tbl = target_cfg.get(section)
+                    if isinstance(tbl, dict):
+                        dep_tables.append(tbl)
+
+        base_dir = repo_root / rel_dir if rel_dir else repo_root
+        for tbl in dep_tables:
+            for dep_name, spec in tbl.items():
+                if not isinstance(spec, dict):
+                    continue
+                if isinstance(spec.get("path"), str):
+                    target = (base_dir / spec["path"]).resolve()
+                    if target.is_dir():
+                        try:
+                            t_rel = target.relative_to(resolved_root).as_posix()
+                            if t_rel == ".":
+                                t_rel = ""
+                            if t_rel != rel_dir:
+                                deps.add(t_rel)
+                        except ValueError:
+                            pass
+                elif spec.get("workspace") is True:
+                    ws_key = (
+                        spec.get("package") if isinstance(spec.get("package"), str) else dep_name
+                    )
+                    ws_target = ws_deps.get(ws_key)
+                    if ws_target is not None and ws_target != rel_dir:
+                        deps.add(ws_target)
+
+        direct_deps[rel_dir] = deps
+
+    transitive_deps: dict[str, set[str]] = {}
+    for crate_dir in direct_deps:
+        visited: set[str] = set()
+        stack = list(direct_deps[crate_dir])
+        while stack:
+            dep = stack.pop()
+            if dep in visited or dep == crate_dir:
+                continue
+            visited.add(dep)
+            for nxt in direct_deps.get(dep, ()):
+                if nxt not in visited:
+                    stack.append(nxt)
+        transitive_deps[crate_dir] = visited
+
+    return CargoGraph(
+        direct_deps=direct_deps,
+        transitive_deps=transitive_deps,
+        name_to_dirs=name_to_dirs,
+    )
+
+
+def _strip_dot_slash(pattern: str) -> str:
+    cleaned = pattern.strip()
+    while cleaned.startswith("./"):
+        cleaned = cleaned[2:]
+    return cleaned
+
+
+def _static_glob_prefix(pattern: str) -> str:
+    parts = _strip_dot_slash(pattern).split("/")
+    static_parts: list[str] = []
+    for part in parts:
+        if not part or any(ch in part for ch in "*?[]"):
+            break
+        static_parts.append(part)
+    return "/".join(static_parts)
+
+
+def _is_fixture_glob(pattern: str) -> bool:
+    if pattern.startswith("!"):
+        return False
+    normalized = _strip_dot_slash(pattern).lower()
+    parts = [p for p in re.split(r"[/._-]+", normalized) if p and p not in {"*", "**"}]
+    return any(tok in parts for tok in FIXTURE_PATH_TOKENS)
+
+
+def _crate_dir_covered_by_pattern(crate_dir: str, pattern: str) -> bool:
+    if pattern.startswith("!"):
+        return False
+    norm_pat = _strip_dot_slash(pattern)
+    if norm_pat == "**":
+        return True
+    if norm_pat.endswith("/**"):
+        prefix = norm_pat[:-3].rstrip("/")
+        return crate_dir == prefix or crate_dir.startswith(prefix + "/")
+    if fnmatch.fnmatch(crate_dir, norm_pat):
+        return True
+    if fnmatch.fnmatch(f"{crate_dir}/Cargo.toml", norm_pat):
+        return True
+    return False
+
+
+def _crate_dir_covered(crate_dir: str, patterns: list[str]) -> bool:
+    return any(_crate_dir_covered_by_pattern(crate_dir, p) for p in patterns)
+
+
+def _inspect_workflow_cargo_usage(
+    data: dict[str, Any],
+    cargo_graph: CargoGraph,
+) -> tuple[bool, bool, set[str]]:
+    """Return (uses_cargo_or_rust, explicit_packages_only, explicit_crate_dirs)."""
+    jobs = data.get("jobs")
+    if not isinstance(jobs, dict):
+        return False, False, set()
+
+    uses_rust = False
+    has_unscoped_or_indirect = False
+    explicit_crate_dirs: set[str] = set()
+
+    for job in jobs.values():
+        if not isinstance(job, dict):
+            continue
+        steps = job.get("steps")
+        if not isinstance(steps, list):
+            continue
+        for step in steps:
+            if not isinstance(step, dict):
+                continue
+            uses_val = step.get("uses")
+            if isinstance(uses_val, str):
+                lower_uses = uses_val.lower()
+                if any(
+                    marker in lower_uses
+                    for marker in ("rust-toolchain", "setup-rust", "kani-github-action")
+                ):
+                    uses_rust = True
+                if "kani-github-action" in lower_uses:
+                    has_unscoped_or_indirect = True
+
+            run_block = step.get("run")
+            if not isinstance(run_block, str):
+                continue
+            if any(marker in run_block for marker in INDIRECT_RUST_MARKERS):
+                uses_rust = True
+                has_unscoped_or_indirect = True
+
+            for logical_line in join_continuations(run_block):
+                for segment in split_shell_segments(logical_line):
+                    try:
+                        tokens = shlex.split(segment, comments=True)
+                    except ValueError:
+                        if "cargo " in segment:
+                            uses_rust = True
+                            has_unscoped_or_indirect = True
+                        continue
+                    idx = 0
+                    while idx < len(tokens) and ENV_ASSIGN_RE.match(tokens[idx]):
+                        idx += 1
+                    tokens = tokens[idx:]
+                    if not tokens or tokens[0] != "cargo":
+                        continue
+
+                    uses_rust = True
+                    # Skip optional +toolchain specifier
+                    sub_idx = 1
+                    if sub_idx < len(tokens) and tokens[sub_idx].startswith("+"):
+                        sub_idx += 1
+                    if sub_idx >= len(tokens):
+                        continue
+                    subcmd = tokens[sub_idx]
+                    if subcmd not in CARGO_BUILD_SUBCOMMANDS:
+                        continue
+
+                    cmd_pkgs: list[str] = []
+                    has_workspace_flag = False
+                    i = sub_idx + 1
+                    while i < len(tokens):
+                        tok = tokens[i]
+                        if tok == "--":
+                            break
+                        if tok in {"-p", "--package"} and i + 1 < len(tokens):
+                            cmd_pkgs.append(tokens[i + 1])
+                            i += 2
+                            continue
+                        if tok.startswith("--package="):
+                            cmd_pkgs.append(tok.split("=", 1)[1])
+                        elif tok in {"--workspace", "--all"}:
+                            has_workspace_flag = True
+                        i += 1
+
+                    if has_workspace_flag or not cmd_pkgs:
+                        has_unscoped_or_indirect = True
+                    else:
+                        for pkg in cmd_pkgs:
+                            explicit_crate_dirs.update(cargo_graph.name_to_dirs.get(pkg, ()))
+
+    explicit_only = uses_rust and not has_unscoped_or_indirect and bool(explicit_crate_dirs)
+    return uses_rust, explicit_only, explicit_crate_dirs
+
+
+def validate_path_filters(
+    repo_root: Path,
+    rel_file: str,
+    data: dict[str, Any],
+    cargo_graph: CargoGraph,
+) -> list[Finding]:
+    """Validate workflow push/pull_request path filters against the repo and Cargo graph."""
+    findings: list[Finding] = []
+    on_block = data.get("on") if "on" in data else data.get(True)
+    if not isinstance(on_block, dict):
+        return findings
+
+    trigger_paths: dict[str, list[str]] = {}
+    for trigger in ("push", "pull_request"):
+        cfg = on_block.get(trigger)
+        if isinstance(cfg, dict) and isinstance(cfg.get("paths"), list):
+            paths = [p for p in cfg["paths"] if isinstance(p, str)]
+            if paths:
+                trigger_paths[trigger] = paths
+
+    if not trigger_paths:
+        return findings
+
+    # 1. Reject nonexistent watched path prefixes (excluding .github/ and root dotfiles).
+    for trigger, paths in trigger_paths.items():
+        for pattern in paths:
+            if pattern.startswith("!"):
+                continue
+            prefix = _static_glob_prefix(pattern)
+            if not prefix:
+                continue
+            if prefix == ".github" or prefix.startswith(".github/") or prefix.startswith("."):
+                continue
+            if not (repo_root / prefix).exists():
+                findings.append(
+                    Finding(
+                        file=rel_file,
+                        rule="nonexistent-watched-path",
+                        message=(
+                            f"Trigger '{trigger}.paths' watches nonexistent path "
+                            f"'{pattern}' (missing '{prefix}')."
+                        ),
+                    )
+                )
+
+    # 2. Verify push.paths and pull_request.paths parity for fixture globs.
+    if "push" in trigger_paths and "pull_request" in trigger_paths:
+        push_fixtures = {p for p in trigger_paths["push"] if _is_fixture_glob(p)}
+        pr_fixtures = {p for p in trigger_paths["pull_request"] if _is_fixture_glob(p)}
+        for missing_in_pr in sorted(push_fixtures - pr_fixtures):
+            findings.append(
+                Finding(
+                    file=rel_file,
+                    rule="fixture-path-parity",
+                    message=(
+                        f"Fixture path '{missing_in_pr}' is watched in 'push.paths' "
+                        f"but missing from 'pull_request.paths'."
+                    ),
+                )
+            )
+        for missing_in_push in sorted(pr_fixtures - push_fixtures):
+            findings.append(
+                Finding(
+                    file=rel_file,
+                    rule="fixture-path-parity",
+                    message=(
+                        f"Fixture path '{missing_in_push}' is watched in 'pull_request.paths' "
+                        f"but missing from 'push.paths'."
+                    ),
+                )
+            )
+
+    # 3. Verify transitive local Cargo path dependencies for Cargo-invoking workflows.
+    uses_rust, explicit_only, explicit_crate_dirs = _inspect_workflow_cargo_usage(data, cargo_graph)
+    if not uses_rust or not cargo_graph.direct_deps:
+        return findings
+
+    for trigger, paths in trigger_paths.items():
+        covered_crates = {
+            crate_dir
+            for crate_dir in cargo_graph.direct_deps
+            if crate_dir and _crate_dir_covered(crate_dir, paths)
+        }
+        if not covered_crates:
+            continue
+
+        checked_crates = covered_crates & explicit_crate_dirs if explicit_only else covered_crates
+        missing_by_dep: dict[str, list[str]] = {}
+        for crate_dir in sorted(checked_crates):
+            for dep_dir in sorted(cargo_graph.transitive_deps.get(crate_dir, ())):
+                if not dep_dir:
+                    continue
+                if not _crate_dir_covered(dep_dir, paths):
+                    missing_by_dep.setdefault(dep_dir, []).append(crate_dir)
+
+        for dep_dir, dependents in sorted(missing_by_dep.items()):
+            dep_list = ", ".join(dependents)
+            findings.append(
+                Finding(
+                    file=rel_file,
+                    rule="missing-cargo-path-dependency",
+                    message=(
+                        f"Trigger '{trigger}.paths' omits local Cargo dependency "
+                        f"'{dep_dir}/**' (required by {dep_list})."
+                    ),
+                )
+            )
+
+    return findings
 
 
 @dataclass(frozen=True)
@@ -236,7 +677,11 @@ def extract_script_candidates(run_block: str) -> list[tuple[str | None, str]]:
     return results
 
 
-def validate_workflow_file(repo_root: Path, wf_path: Path) -> list[Finding]:
+def validate_workflow_file(
+    repo_root: Path,
+    wf_path: Path,
+    cargo_graph: CargoGraph | None = None,
+) -> list[Finding]:
     rel_file = wf_path.relative_to(repo_root).as_posix()
     findings: list[Finding] = []
 
@@ -417,6 +862,10 @@ def validate_workflow_file(repo_root: Path, wf_path: Path) -> list[Finding]:
                             )
                         )
 
+    if cargo_graph is None:
+        cargo_graph = load_cargo_graph(repo_root)
+    findings.extend(validate_path_filters(repo_root, rel_file, data, cargo_graph))
+
     return findings
 
 
@@ -565,9 +1014,10 @@ def main() -> int:
         p for p in workflows_dir.iterdir() if p.is_file() and p.suffix in WORKFLOW_SUFFIXES
     )
 
+    cargo_graph = load_cargo_graph(repo_root)
     all_findings: list[Finding] = []
     for wf in workflow_files:
-        all_findings.extend(validate_workflow_file(repo_root, wf))
+        all_findings.extend(validate_workflow_file(repo_root, wf, cargo_graph=cargo_graph))
 
     if not args.skip_actionlint:
         all_findings.extend(

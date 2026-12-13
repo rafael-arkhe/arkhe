@@ -1,4 +1,46 @@
+import { cva, type VariantProps } from 'class-variance-authority';
 import * as React from 'react';
+
+import { cn } from '../../lib/cn';
+
+export const tabListVariants = cva('inline-flex items-center', {
+  variants: {
+    variant: {
+      segmented: 'gap-1 rounded-lg border border-border-control bg-surface p-1',
+      underline: 'flex-wrap gap-6 border-b border-border-control bg-surface px-6',
+    },
+  },
+  defaultVariants: {
+    variant: 'segmented',
+  },
+});
+
+export const tabVariants = cva(
+  [
+    'inline-flex cursor-pointer items-center justify-center font-medium whitespace-nowrap',
+    'text-fg-muted transition-colors select-none',
+    'focus-ring',
+    'hover:text-fg',
+    'disabled:pointer-events-none disabled:opacity-50',
+  ],
+  {
+    variants: {
+      variant: {
+        segmented: [
+          'rounded-control border border-transparent px-3 py-1.5 text-sm leading-tight',
+          'aria-selected:border-border-control aria-selected:bg-control aria-selected:font-semibold aria-selected:text-fg',
+        ],
+        underline: [
+          'relative border-0 border-b-2 border-transparent bg-transparent py-3 text-sm',
+          'aria-selected:border-brand aria-selected:text-brand',
+        ],
+      },
+    },
+    defaultVariants: {
+      variant: 'segmented',
+    },
+  },
+);
 
 interface TabsContextValue {
   value: string;
@@ -91,9 +133,10 @@ export function Tabs<T extends string = string>({
   return <TabsContext.Provider value={contextValue}>{children}</TabsContext.Provider>;
 }
 
-export type TabListProps = React.ComponentPropsWithRef<'div'>;
+export type TabListProps = React.ComponentPropsWithRef<'div'> &
+  VariantProps<typeof tabListVariants>;
 
-export function TabList({ onKeyDown, ref, ...props }: TabListProps) {
+export function TabList({ className, variant, onKeyDown, ref, ...props }: TabListProps) {
   const { onValueChange } = useTabsContext('TabList');
   const innerRef = React.useRef<HTMLDivElement | null>(null);
 
@@ -156,16 +199,26 @@ export function TabList({ onKeyDown, ref, ...props }: TabListProps) {
   );
 
   return (
-    <div ref={assignRef} data-slot="tab-list" role="tablist" onKeyDown={handleKeyDown} {...props} />
+    <div
+      ref={assignRef}
+      data-slot="tab-list"
+      data-variant={variant ?? 'segmented'}
+      role="tablist"
+      className={cn(tabListVariants({ variant }), className)}
+      onKeyDown={handleKeyDown}
+      {...props}
+    />
   );
 }
 
-export interface TabProps extends Omit<React.ComponentPropsWithRef<'button'>, 'value'> {
+export interface TabProps
+  extends Omit<React.ComponentPropsWithRef<'button'>, 'value'>,
+    VariantProps<typeof tabVariants> {
   /** Valor único que identifica esta aba e seu `TabPanel` correspondente. */
   value: string;
 }
 
-export function Tab({ value, id, disabled, onClick, ...props }: TabProps) {
+export function Tab({ value, id, disabled, className, variant, onClick, ...props }: TabProps) {
   const { value: activeValue, onValueChange, getTabId, getPanelId } = useTabsContext('Tab');
   const isSelected = activeValue === value;
 
@@ -184,11 +237,13 @@ export function Tab({ value, id, disabled, onClick, ...props }: TabProps) {
       type="button"
       role="tab"
       data-slot="tab"
+      data-variant={variant ?? 'segmented'}
       data-tab-value={value}
       aria-selected={isSelected}
       aria-controls={getPanelId(value)}
       tabIndex={isSelected ? 0 : -1}
       disabled={disabled}
+      className={cn(tabVariants({ variant }), className)}
       onClick={handleClick}
       {...props}
     />
