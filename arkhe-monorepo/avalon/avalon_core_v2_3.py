@@ -29,11 +29,10 @@ STATUS: Executed and audited (ver UPGRADE_v2_3.md).
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
-from typing import Callable, Dict, List, Optional, Tuple
+from collections.abc import Callable
 
-import numpy as np
 import networkx as nx
+import numpy as np
 
 try:  # numba route
     from numba import jit, prange
@@ -78,7 +77,7 @@ class TopologyFactory:
         return nx.complete_graph(n)
 
     @staticmethod
-    def get_edges(topology: str, n: int, **kwargs) -> Tuple[np.ndarray, int]:
+    def get_edges(topology: str, n: int, **kwargs) -> tuple[np.ndarray, int]:
         """
         Retorna (edges, n_graph): lista de arestas como array (E, 2) e o
         numero REAL de nos do grafo construido.
@@ -156,7 +155,7 @@ def integrate_ensemble(
     dt: float,
     n_steps: int,
     seed: int = 42,
-) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
     Integra ensemble completo com Euler-Maruyama (Seifert medium entropy).
 
@@ -215,8 +214,8 @@ def run_ensemble(
     n_traj: int = 500,
     seed: int = 42,
     dft_assumption_verified: bool = False,  # INV-DFT-01
-    radius: Optional[int] = None,
-) -> Dict:
+    radius: int | None = None,
+) -> dict:
     """
     Executa ensemble acelerado (numba ou numpy).
 
@@ -301,22 +300,23 @@ def test_equilibrium_sigma(tolerance: float = 1.0e-3) -> bool:
 # 5. COMPARATIVE SWEEP
 # ============================================================
 
+
 def sweep_topologies(
-    topologies: List[str],
+    topologies: list[str],
     n_nodes: int = 24,
-    J_values: List[float] = [0.5, 1.0, 2.0],
+    J_values: list[float] = [0.5, 1.0, 2.0],
     n_traj: int = 200,
     seed: int = 42,
-) -> Dict:
+) -> dict:
     """
     Varre topologias e acoplamentos para comparar eps^2_TUT.
 
     Para honeycomb usa radius tal que o grafo tenha ~n_nodes nos.
     """
-    results: Dict = {}
+    results: dict = {}
     for topo in topologies:
         radius = None
-        if topo == 'honeycomb':
+        if topo == "honeycomb":
             radius = TopologyFactory.honeycomb_radius_for_n(n_nodes)
         for J in J_values:
             key = f"{topo}_{J}"
@@ -338,7 +338,7 @@ TopologyFactory.honeycomb_radius_for_n = staticmethod(
 
 
 def sweep_floquet_topologies(
-    topologies: List[str],
+    topologies: list[str],
     n_nodes: int = 24,
     n_traj: int = 300,
     seed: int = 42,
@@ -350,7 +350,7 @@ def sweep_floquet_topologies(
     horizon: float = 20.0,
     dt: float = 0.05,
     radius: int = 3,
-) -> List[Dict]:
+) -> list[dict]:
     """
     Varre topologias com a dinamica FLOQUET validada do v2.1.
 
@@ -368,14 +368,14 @@ def sweep_floquet_topologies(
         analyze_tut,
     )
 
-    results: List[Dict] = []
+    results: list[dict] = []
 
     for topo in topologies:
-        if topo == 'honeycomb':
+        if topo == "honeycomb":
             graph = TopologyFactory.honeycomb(radius)
-        elif topo == 'chain':
+        elif topo == "chain":
             graph = TopologyFactory.chain(n_nodes)
-        elif topo == 'complete':
+        elif topo == "complete":
             graph = TopologyFactory.complete(n_nodes)
         else:
             raise ValueError(f"Unknown topology: {topo}")
@@ -413,23 +413,25 @@ def sweep_floquet_topologies(
     return results
 
 
-def report_floquet_sweep(results: List[Dict]) -> str:
+def report_floquet_sweep(results: list[dict]) -> str:
     """Relatorio honesto da varredura Floquet (observacional, sem causalidade)."""
     lines = []
-    lines.append(f"{'Topology':>12} | {'N':>4} | {'E':>4} | {'eps^2_TUT':>10} | {'eps^2_obs':>10} | dist 1/phi")
+    lines.append(
+        f"{'Topology':>12} | {'N':>4} | {'E':>4} | {'eps^2_TUT':>10} | {'eps^2_obs':>10} | dist 1/phi"
+    )
     lines.append("-" * 70)
     for res in results:
-        e = res['eps_sq_tut']
+        e = res["eps_sq_tut"]
         lines.append(
             f"{res['topology']:>12} | {res['n_nodes']:>4} | {res['n_edges']:>4} | "
             f"{e:>10.6f} | {res['eps_sq_observed']:>10.6f} | {res['dist_to_1phi']:.6f}"
         )
 
-    finite = [r['eps_sq_tut'] for r in results if np.isfinite(r['eps_sq_tut'])]
+    finite = [r["eps_sq_tut"] for r in results if np.isfinite(r["eps_sq_tut"])]
     if finite:
         lines.append("-" * 70)
         lines.append(f"mean eps^2_TUT = {np.mean(finite):.6f}  (1/phi = {INV_PHI:.6f})")
-        nearby = [r['topology'] for r in results if abs(r['eps_sq_tut'] - INV_PHI) < 0.05]
+        nearby = [r["topology"] for r in results if abs(r["eps_sq_tut"] - INV_PHI) < 0.05]
         if nearby:
             lines.append(f"Topologias com |eps^2_TUT - 1/phi| < 0.05: {', '.join(nearby)}")
         lines.append(
@@ -440,7 +442,7 @@ def report_floquet_sweep(results: List[Dict]) -> str:
     return "\n".join(lines)
 
 
-def report_sweep(results: Dict) -> str:
+def report_sweep(results: dict) -> str:
     """Gera relatorio textual honesto (sem claims causais)."""
     lines = []
     lines.append(f"{'Topology':>12} | {'J':>4} | {'N':>3} | {'eps^2_TUT':>9} | dist to 1/phi")
@@ -488,10 +490,14 @@ if __name__ == "__main__":
     else:
         print("\n[single trajectory I6]: skipped")
 
-    print("\nSingle-ensemble check (honeycomb, J=1, n_traj=%d):" % args.n_traj)
+    print(f"\nSingle-ensemble check (honeycomb, J=1, n_traj={args.n_traj:d}):")
     single = run_ensemble(
-        'honeycomb', args.n_nodes, J=1.0, radius=2,
-        n_traj=args.n_traj, seed=args.seed,
+        "honeycomb",
+        args.n_nodes,
+        J=1.0,
+        radius=2,
+        n_traj=args.n_traj,
+        seed=args.seed,
     )
     for k, v in single.items():
         print(f"  {k:22s}: {v}")

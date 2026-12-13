@@ -11,7 +11,8 @@ use tokio_stream::wrappers::{TcpListenerStream, UnixListenerStream};
 use tonic::transport::{Server, ServerTlsConfig};
 use tonic::{Request, Response, Status};
 
-use crate::cognition::{ProposedToolCall, RsiProposalInput};
+use crate::attestation::{MeasuredRsiDelta, SignedMetricAttestation};
+use crate::cognition::{MeasuredMetrics, ProposedToolCall};
 use crate::error::DaemonError;
 use crate::execution::ExecutionTarget;
 use crate::pipeline::{IntentRequest, SharedPipeline};
@@ -133,37 +134,41 @@ impl AgiControlPlane for AgiControlPlaneService {
             })
             .collect();
 
-        #[allow(deprecated)]
-        if inner.proposed_metrics.is_some() {
-            tracing::warn!(
-                session_id = %inner.session_id,
-                subject = %inner.subject,
-                "campo descontinuado `proposed_metrics` ignorado no ingresso gRPC; métricas são calculadas no servidor"
-            );
-        }
-
         let execution_target = match ProtoExecutionTarget::try_from(inner.execution_target) {
             Ok(ProtoExecutionTarget::ExternalArkheChain) => ExecutionTarget::ExternalArkheChain,
             _ => ExecutionTarget::LocalAavm,
         };
 
-        let rsi_proposal = match inner.rsi_proposal {
-            Some(r) => {
-                #[allow(deprecated)]
-                let overrides_bounds =
-                    r.min_entropy != 0.0 || r.max_entropy != 0.0 || r.max_loss_delta != 0.0;
-                if overrides_bounds {
-                    return Err(Status::invalid_argument(
-                        "sobrescrita dos limites de política RSI (`min_entropy`, `max_entropy`, `max_loss_delta`) não é permitida pelo chamador",
-                    ));
-                }
-                Some(RsiProposalInput {
+        let metric_attestation = match inner.metric_attestation {
+            Some(att) => {
+                let measured = att.measured_metrics.ok_or_else(|| {
+                    Status::invalid_argument(
+                        "campo `measured_metrics` obrigatório em `metric_attestation`",
+                    )
+                })?;
+                let measured_rsi = att.measured_rsi.map(|r| MeasuredRsiDelta {
                     candidate_label: r.candidate_label,
                     score: r.score,
                     weight_norm: r.weight_norm,
                     loss_before: r.loss_before,
                     loss_after: r.loss_after,
                     entropy: r.entropy,
+                });
+                Some(SignedMetricAttestation {
+                    attestation_id: att.attestation_id,
+                    evaluator_key_id: att.evaluator_key_id,
+                    intent_hash: att.intent_hash,
+                    tool_arguments_hashes: att.tool_arguments_hashes,
+                    measured_metrics: MeasuredMetrics {
+                        safety: measured.safety,
+                        utility: measured.utility,
+                        capability: measured.capability,
+                        violations: measured.violations,
+                    },
+                    measured_rsi,
+                    nonce: att.nonce,
+                    issued_at: att.issued_at,
+                    signature: att.signature,
                 })
             }
             None => None,

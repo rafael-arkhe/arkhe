@@ -1,0 +1,158 @@
+"""Testes do executor unificado sync_params.py e da auditoria de matriz C no CI."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS_DIR = ROOT / "tools" / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import run_governance_c_matrix  # noqa: E402
+import sync_agi_params  # noqa: E402
+import sync_params  # noqa: E402
+import sync_zeno_params  # noqa: E402
+
+
+def _stage_full_workspace(tmp_path: Path) -> Path:
+    """Copia manifestos, artefatos gerados e consumidores declarados para um diretório temporário."""
+    rel_files = [
+        sync_zeno_params.MANIFEST_REL,
+        sync_zeno_params.C_HEADER_REL,
+        sync_zeno_params.LEAN_MODULE_REL,
+        sync_zeno_params.C_SOURCE_REL,
+        sync_params.OBSERVADOR_C_REL,
+        sync_zeno_params.LEAN_PERCOLATION_REL,
+        sync_agi_params.MANIFEST_REL,
+        sync_agi_params.LEAN_MODULE_REL,
+        sync_params.LEAN_KERNEL_MODULE_REL,
+        sync_agi_params.PYTHON_MODULE_REL,
+        sync_agi_params.RUST_MODULE_REL,
+        sync_agi_params.LEAN_AGI_REL,
+        sync_params.LEAN_KERNEL_AGI_REL,
+        sync_agi_params.LEAN_LAKEFILE_REL,
+        Path("lean-llm-agi/agi_validators.h"),
+        Path("lean-llm-agi/lean-toolchain"),
+        sync_params.BUILD_MANIFEST_REL,
+        sync_agi_params.PYTHON_VALIDATOR_REL,
+        sync_agi_params.RUST_LIB_REL,
+        sync_agi_params.RUST_VERIFIER_REL,
+        sync_agi_params.RUST_ROLLBACK_REL,
+    ]
+    for rel in rel_files:
+        dst = tmp_path / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / rel, dst)
+    return tmp_path
+
+
+def test_repo_unified_sync_and_wrappers_pass() -> None:
+    assert sync_params.main(["--check", "--root", str(ROOT)]) == 0
+    assert sync_zeno_params.main(["--check", "--root", str(ROOT)]) == 0
+    assert sync_agi_params.main(["--check", "--root", str(ROOT)]) == 0
+
+
+def test_generate_and_check_roundtrip_updates_build_manifest(tmp_path: Path) -> None:
+    ws = _stage_full_workspace(tmp_path)
+    agi_manifest = ws / sync_agi_params.MANIFEST_REL
+    data = json.loads(agi_manifest.read_text(encoding="utf-8"))
+    data["safety_floor"] = 0.85
+    agi_manifest.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+    assert sync_params.main(["--check", "--root", str(ws)]) == 1
+    assert sync_params.main(["--generate", "--root", str(ws)]) == 0
+    assert sync_params.main(["--check", "--root", str(ws)]) == 0
+
+
+@pytest.mark.parametrize(
+    "target_rel",
+    [
+        sync_zeno_params.C_HEADER_REL,
+        sync_zeno_params.LEAN_MODULE_REL,
+        sync_agi_params.LEAN_MODULE_REL,
+        sync_params.LEAN_KERNEL_MODULE_REL,
+        sync_agi_params.PYTHON_MODULE_REL,
+        sync_agi_params.RUST_MODULE_REL,
+    ],
+)
+def test_manual_edit_in_any_generated_artifact_fails_check(
+    tmp_path: Path, target_rel: Path
+) -> None:
+    ws = _stage_full_workspace(tmp_path)
+    target = ws / target_rel
+    target.write_text(target.read_text(encoding="utf-8") + "\n/* drift */\n", encoding="utf-8")
+    assert sync_params.main(["--check", "--root", str(ws)]) == 1
+
+
+def test_tampered_build_manifest_hash_fails_check(tmp_path: Path) -> None:
+    ws = _stage_full_workspace(tmp_path)
+    bm_path = ws / sync_params.BUILD_MANIFEST_REL
+    data = json.loads(bm_path.read_text(encoding="utf-8"))
+    data["sources"]["AGIKernelParams.lean"]["sha256"] = "0" * 64
+    bm_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    assert sync_params.main(["--check", "--root", str(ws)]) == 1
+
+
+@pytest.mark.parametrize(
+    ("consumer_rel", "needle"),
+    [
+        (sync_params.OBSERVADOR_C_REL, '#include "zeno_params.h"'),
+        (sync_zeno_params.C_SOURCE_REL, '#include "zeno_params.h"'),
+        (sync_zeno_params.LEAN_PERCOLATION_REL, "import ZenoParams"),
+        (sync_agi_params.LEAN_AGI_REL, "import AGIParams"),
+        (sync_params.LEAN_KERNEL_AGI_REL, "import AGIKernelParams"),
+        (sync_agi_params.LEAN_LAKEFILE_REL, 'name = "AGIKernelParams"'),
+        (sync_agi_params.PYTHON_VALIDATOR_REL, "import agi_params"),
+        (sync_agi_params.RUST_LIB_REL, "pub mod agi_params;"),
+    ],
+)
+def test_missing_wiring_fails_deterministically(
+    tmp_path: Path, consumer_rel: Path, needle: str
+) -> None:
+    ws = _stage_full_workspace(tmp_path)
+    consumer = ws / consumer_rel
+    content = consumer.read_text(encoding="utf-8")
+    assert needle in content
+    consumer.write_text(content.replace(needle, ""), encoding="utf-8")
+    assert sync_params.main(["--check", "--root", str(ws)]) == 1
+
+
+def test_governance_c_matrix_coverage_passes_and_detects_removed_kernel(tmp_path: Path) -> None:
+    assert run_governance_c_matrix.main(["--check-coverage", "--root", str(ROOT)]) == 0
+
+    # Monta cópia mínima da raiz para testar remoção intencional de kernel do manifesto/CI
+    manifest = run_governance_c_matrix.load_manifest(ROOT / run_governance_c_matrix.MANIFEST_REL)
+    files_to_copy = [
+        run_governance_c_matrix.MANIFEST_REL,
+        run_governance_c_matrix.WORKFLOW_REL,
+        *[Path(h) for h in manifest["common_headers"]],
+        *[Path(k["source"]) for k in manifest["kernels"]],
+    ]
+    for rel in files_to_copy:
+        dst = tmp_path / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / rel, dst)
+
+    assert run_governance_c_matrix.main(["--check-coverage", "--root", str(tmp_path)]) == 0
+
+    # 1. Remover um kernel do manifesto deve falhar deterministicamente
+    manifest_dst = tmp_path / run_governance_c_matrix.MANIFEST_REL
+    tampered = json.loads(manifest_dst.read_text(encoding="utf-8"))
+    tampered["kernels"] = [
+        k for k in tampered["kernels"] if k["source"] != "observador_primordial.c"
+    ]
+    manifest_dst.write_text(json.dumps(tampered, indent=2) + "\n", encoding="utf-8")
+    assert run_governance_c_matrix.main(["--check-coverage", "--root", str(tmp_path)]) == 1
+
+    # Restaura manifesto e remove caminho do workflow -> deve falhar deterministicamente
+    shutil.copy2(ROOT / run_governance_c_matrix.MANIFEST_REL, manifest_dst)
+    wf_dst = tmp_path / run_governance_c_matrix.WORKFLOW_REL
+    wf_text = wf_dst.read_text(encoding="utf-8").replace('      - "arpa_randcast.c"\n', "")
+    wf_dst.write_text(wf_text, encoding="utf-8")
+    assert run_governance_c_matrix.main(["--check-coverage", "--root", str(tmp_path)]) == 1

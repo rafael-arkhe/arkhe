@@ -94,12 +94,12 @@ class Publication:
     id: str
     title: str
     authors: list[dict[str, str]]
-    year: Optional[int]
-    doi: Optional[str]
-    url: Optional[str]
-    arxiv_id: Optional[str]
-    issn: Optional[str]
-    abstract: Optional[str]
+    year: int | None
+    doi: str | None
+    url: str | None
+    arxiv_id: str | None
+    issn: str | None
+    abstract: str | None
     relation: str
     component: str
     force: str
@@ -116,7 +116,7 @@ def sha256_hex(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest().upper()
 
 
-def _req(url: str, timeout: int = HTTP_TIMEOUT) -> tuple[Optional[Any], Optional[str]]:
+def _req(url: str, timeout: int = HTTP_TIMEOUT) -> tuple[Any | None, str | None]:
     """GET com user-agent; retorna (dados, erro). Nunca lança."""
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
@@ -141,7 +141,7 @@ def _req(url: str, timeout: int = HTTP_TIMEOUT) -> tuple[Optional[Any], Optional
     return body, None
 
 
-def http_probe(url: str, timeout: int = HTTP_TIMEOUT) -> tuple[Optional[int], Optional[str]]:
+def http_probe(url: str, timeout: int = HTTP_TIMEOUT) -> tuple[int | None, str | None]:
     """GET com Range bytes=0-0 (liveness); retorna (status_final, erro).
 
     Distingue estado real do conteúdo de bloqueios de verificação (403/405/
@@ -164,7 +164,7 @@ def http_probe(url: str, timeout: int = HTTP_TIMEOUT) -> tuple[Optional[int], Op
         return None, f"erro: {exc}"
 
 
-def probe_verdict(status: Optional[int], error: Optional[str]) -> tuple[str, str]:
+def probe_verdict(status: int | None, error: str | None) -> tuple[str, str]:
     """Classifica estado de link/DOI: ok/morto/bloqueado/nao_verificado."""
     if error is not None:
         return "nao_verificado", error
@@ -203,7 +203,7 @@ def lang_heuristic(text: str) -> str:
     return "outro_nao_detectado"
 
 
-def crossref_work(doi: str, evidence: list[Evidence]) -> Optional[dict]:
+def crossref_work(doi: str, evidence: list[Evidence]) -> dict | None:
     """Consulta Crossref (API real). Registra evidência."""
     url = f"https://api.crossref.org/works/{doi_clean(doi)}?mailto=architect@arkhe.os"
     data, error = _req(url)
@@ -215,7 +215,7 @@ def crossref_work(doi: str, evidence: list[Evidence]) -> Optional[dict]:
     return message if isinstance(message, dict) else None
 
 
-def openalex_work(doi: str, evidence: list[Evidence]) -> Optional[dict]:
+def openalex_work(doi: str, evidence: list[Evidence]) -> dict | None:
     """Consulta OpenAlex (API real). Registra evidência."""
     url = f"https://api.openalex.org/works/https://doi.org/{urllib.parse.quote(doi_clean(doi))}"
     data, error = _req(url)
@@ -226,7 +226,7 @@ def openalex_work(doi: str, evidence: list[Evidence]) -> Optional[dict]:
     return data if isinstance(data, dict) else None
 
 
-def _openalex_abstract(data: dict) -> Optional[str]:
+def _openalex_abstract(data: dict) -> str | None:
     """Reconstrói abstract do inverted_index do OpenAlex."""
     index = data.get("abstract_inverted_index")
     if not isinstance(index, dict) or not index:
@@ -238,11 +238,11 @@ def _openalex_abstract(data: dict) -> Optional[str]:
     return " ".join(positions.get(i, "") for i in sorted(positions))
 
 
-def _rename(value: Optional[str], default: str = "nao_verificado") -> str:
+def _rename(value: str | None, default: str = "nao_verificado") -> str:
     return value if value is not None else default
 
 
-def _crossref_type_to_peer(ctype: Optional[str]) -> str:
+def _crossref_type_to_peer(ctype: str | None) -> str:
     if ctype is None:
         return "nao_verificado"
     if ctype in {"journal-article", "proceedings-article", "book-chapter"}:
@@ -267,7 +267,9 @@ def check_link(pub: Publication, offline: bool, evidence: list[Evidence]) -> Che
     return CheckResult(1, "link_vivo", st, detail)
 
 
-def check_title(pub: Publication, cr: Optional[dict], oa: Optional[dict], evidence: list[Evidence]) -> CheckResult:
+def check_title(
+    pub: Publication, cr: dict | None, oa: dict | None, evidence: list[Evidence]
+) -> CheckResult:
     """Critério 2 — título confere."""
     live_title = None
     source = None
@@ -286,7 +288,9 @@ def check_title(pub: Publication, cr: Optional[dict], oa: Optional[dict], eviden
     return CheckResult(2, "titulo", "fail", f"divergente: '{pub.title}' vs '{live_title}'")
 
 
-def check_authors(pub: Publication, cr: Optional[dict], oa: Optional[dict], evidence: list[Evidence]) -> CheckResult:
+def check_authors(
+    pub: Publication, cr: dict | None, oa: dict | None, evidence: list[Evidence]
+) -> CheckResult:
     """Critério 3 — autores conferem (ORCID quando disponível)."""
     live = []
     if cr is not None and cr.get("author"):
@@ -312,7 +316,9 @@ def check_authors(pub: Publication, cr: Optional[dict], oa: Optional[dict], evid
     return CheckResult(3, "autores", "fail", "divergente")
 
 
-def check_year(pub: Publication, cr: Optional[dict], oa: Optional[dict], evidence: list[Evidence]) -> CheckResult:
+def check_year(
+    pub: Publication, cr: dict | None, oa: dict | None, evidence: list[Evidence]
+) -> CheckResult:
     """Critério 4 — ano confere."""
     live_year = None
     source = None
@@ -332,8 +338,9 @@ def check_year(pub: Publication, cr: Optional[dict], oa: Optional[dict], evidenc
     return CheckResult(4, "ano", "fail", f"{pub.year} vs {live_year}")
 
 
-def check_abstract(pub: Publication, cr: Optional[dict], oa: Optional[dict], threshold: float,
-                   evidence: list[Evidence]) -> CheckResult:
+def check_abstract(
+    pub: Publication, cr: dict | None, oa: dict | None, threshold: float, evidence: list[Evidence]
+) -> CheckResult:
     """Critério 5 — abstract corresponde (similaridade; requer modelo opcional)."""
     live_text = None
     source = None
@@ -374,7 +381,7 @@ def check_doi(pub: Publication, offline: bool, evidence: list[Evidence]) -> Chec
     return CheckResult(6, "doi", st, detail)
 
 
-def check_peer(cr: Optional[dict], oa: Optional[dict], evidence: list[Evidence]) -> CheckResult:
+def check_peer(cr: dict | None, oa: dict | None, evidence: list[Evidence]) -> CheckResult:
     """Critério 7 — peer-review por tipo de metadados."""
     ctype = None
     source = "crossref"
@@ -395,7 +402,7 @@ def check_peer(cr: Optional[dict], oa: Optional[dict], evidence: list[Evidence])
     return CheckResult(7, "peer_review", status, detail)
 
 
-def check_retraction(cr: Optional[dict], oa: Optional[dict], evidence: list[Evidence]) -> CheckResult:
+def check_retraction(cr: dict | None, oa: dict | None, evidence: list[Evidence]) -> CheckResult:
     """Critério 8 — retratação (Crossref update-to; OpenAlex is_retracted)."""
     if oa is not None and oa.get("is_retracted") is True:
         evidence.append(Evidence("openalex", "is_retracted", "true"))
@@ -414,13 +421,13 @@ def check_retraction(cr: Optional[dict], oa: Optional[dict], evidence: list[Evid
     return CheckResult(8, "retratacao", "nao_verificado", "sem fonte")
 
 
-def check_journal(issn: Optional[str], evidence: list[Evidence]) -> CheckResult:
+def check_journal(issn: str | None, evidence: list[Evidence]) -> CheckResult:
     """Critério 9 — journal predatório (DOAJ real; Beall apenas se arquivo local existir)."""
     if not issn:
         return CheckResult(9, "journal", "nao_verificado", "sem issn")
     beall_file = "tools/data/beall_issns.txt"
     try:
-        with open(beall_file, "r", encoding="utf-8") as handle:
+        with open(beall_file, encoding="utf-8") as handle:
             beall = {line.strip().lower() for line in handle if line.strip()}
     except OSError:
         beall = set()
@@ -439,7 +446,9 @@ def check_journal(issn: Optional[str], evidence: list[Evidence]) -> CheckResult:
     return CheckResult(9, "journal", "nao_verificado", "ausente_doaj_neq_predatorio")
 
 
-def check_version(cr: Optional[dict], oa: Optional[dict], pub: Publication, evidence: list[Evidence]) -> CheckResult:
+def check_version(
+    cr: dict | None, oa: dict | None, pub: Publication, evidence: list[Evidence]
+) -> CheckResult:
     """Critério 10 — versão canónica (preprint vs publicado)."""
     oa_type = oa.get("type") if oa is not None else None
     cr_type = cr.get("type") if cr is not None else None
@@ -454,7 +463,7 @@ def check_version(cr: Optional[dict], oa: Optional[dict], pub: Publication, evid
     return CheckResult(10, "versao", "nao_verificado", "sem fonte")
 
 
-def check_language(pub: Publication, oa: Optional[dict], evidence: list[Evidence]) -> CheckResult:
+def check_language(pub: Publication, oa: dict | None, evidence: list[Evidence]) -> CheckResult:
     """Critério 11 — idioma (OpenAlex language ou heurística de stopwords)."""
     if oa is not None and oa.get("language"):
         evidence.append(Evidence("openalex", "language", str(oa["language"])))
@@ -564,7 +573,7 @@ def audit_publication(pub: Publication, offline: bool, threshold: float) -> dict
 
 def parse_input(path: str) -> list[Publication]:
     """Parse de publicações (YAML via PyYAML se presente; senão JSON)."""
-    with open(path, "r", encoding="utf-8") as handle:
+    with open(path, encoding="utf-8") as handle:
         text = handle.read()
     try:
         import yaml  # type: ignore
@@ -724,10 +733,12 @@ def selfcheck() -> int:
     return 0 if not failures else 1
 
 
-def main(argv: Optional[list[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="audit_substrate.py", description=__doc__)
     parser.add_argument("--input", required=False, help="publications.yaml/json")
-    parser.add_argument("--output-dir", help="diretorio de saida (AUDIT-REPORT.md, discrepancies.md)")
+    parser.add_argument(
+        "--output-dir", help="diretorio de saida (AUDIT-REPORT.md, discrepancies.md)"
+    )
     parser.add_argument("--mode", choices=["online", "offline"], default="online")
     parser.add_argument("--similarity-threshold", type=float, default=DEFAULT_SIMILARITY_THRESHOLD)
     parser.add_argument("--hash-anterior", help="sha256 real do bloco anterior (p.ex. bloco 1074)")
@@ -739,7 +750,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     if not args.input:
         parser.error("--input obrigatorio (ou use --selfcheck)")
 
-    with open(args.input, "r", encoding="utf-8") as handle:
+    with open(args.input, encoding="utf-8") as handle:
         input_text = handle.read()
     publications = parse_input(args.input)
     if not publications:

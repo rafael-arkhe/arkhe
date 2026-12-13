@@ -24,9 +24,9 @@ use arkhe_verify::{
 };
 use arkhe_verify_primitives::signature::{
     verify_ml_dsa_65_with_context_bytes, Fips204Context, FIPS204_CTX_AFIR_V2,
-    FIPS204_CTX_C2PA_CLAIM_V1, FIPS204_CTX_EVIDENTIAL_V2, FIPS204_CTX_LEGACY_EMPTY,
-    FIPS204_CTX_RFC0002_V1, FIPS204_CTX_WORMGRAPH_V1, ML_DSA_65_PUBLIC_KEY_LEN,
-    ML_DSA_65_SIGNATURE_LEN,
+    FIPS204_CTX_C2PA_CLAIM_V1, FIPS204_CTX_EVIDENTIAL_V2, FIPS204_CTX_EVIDENTIAL_V3,
+    FIPS204_CTX_HYBRID_PQC_V1, FIPS204_CTX_RFC0002_V1, FIPS204_CTX_WORMGRAPH_V1,
+    ML_DSA_65_PUBLIC_KEY_LEN, ML_DSA_65_SIGNATURE_LEN,
 };
 use arkhe_pqc_core::keygen_ml_dsa_65_from_seed;
 use serde_json::Value;
@@ -79,17 +79,20 @@ fn sibling_golden_vectors_path() -> Option<PathBuf> {
 
 #[test]
 fn fips204_context_registry_covers_all_normative_domains() {
-    assert_eq!(Fips204Context::LegacyEmpty.as_bytes(), FIPS204_CTX_LEGACY_EMPTY);
     assert_eq!(Fips204Context::WormgraphV1.as_bytes(), FIPS204_CTX_WORMGRAPH_V1);
     assert_eq!(Fips204Context::EvidentialV2.as_bytes(), FIPS204_CTX_EVIDENTIAL_V2);
+    assert_eq!(Fips204Context::EvidentialV3.as_bytes(), FIPS204_CTX_EVIDENTIAL_V3);
+    assert_eq!(Fips204Context::HybridPqcV1.as_bytes(), FIPS204_CTX_HYBRID_PQC_V1);
     assert_eq!(Fips204Context::AfirV2.as_bytes(), FIPS204_CTX_AFIR_V2);
     assert_eq!(Fips204Context::Rfc0002V1.as_bytes(), FIPS204_CTX_RFC0002_V1);
     assert_eq!(Fips204Context::C2paClaimV1.as_bytes(), FIPS204_CTX_C2PA_CLAIM_V1);
 
     for ctx in Fips204Context::ALL {
+        assert!(!ctx.as_bytes().is_empty());
         assert!(Fips204Context::is_registered(ctx.as_bytes()));
         assert_eq!(Fips204Context::from_bytes(ctx.as_bytes()), Some(*ctx));
     }
+    assert!(!Fips204Context::is_registered(b""));
     assert!(!Fips204Context::is_registered(b"arkhe-unregistered-v99"));
 }
 
@@ -135,13 +138,23 @@ fn golden_v2_ml_dsa_65_contexts_and_tee_policies_hold_standalone() {
     );
     assert!(!tampered_report.ok, "payload adulterado deve falhar");
 
-    // 2. Contexto legado vazio continua aceito pela suíte V2Pqc durante a transição.
-    let legacy_sig = sk
-        .sign_deterministic(payload, FIPS204_CTX_LEGACY_EMPTY)
-        .expect("assinatura legada");
-    let legacy_report =
-        verify_signature_for_suite(CryptoSuite::V2Pqc, payload, &legacy_sig, &pk_hex, &trust);
-    assert!(legacy_report.ok, "legado v2-pqc: {:?}", legacy_report.error);
+    // 2. Suíte V2Pqc utiliza contexto não vazio FIPS204_CTX_HYBRID_PQC_V1 e rejeita contexto vazio.
+    let hybrid_sig = sk
+        .sign_deterministic(payload, FIPS204_CTX_HYBRID_PQC_V1)
+        .expect("assinatura híbrida PQC");
+    let hybrid_report =
+        verify_signature_for_suite(CryptoSuite::V2Pqc, payload, &hybrid_sig, &pk_hex, &trust);
+    assert!(hybrid_report.ok, "v2-pqc: {:?}", hybrid_report.error);
+
+    let empty_ctx_sig = sk
+        .sign_deterministic(payload, b"")
+        .expect("assinatura contexto vazio");
+    let empty_ctx_report =
+        verify_ml_dsa_65_with_context(payload, &empty_ctx_sig, &pk_hex, &trust, b"");
+    assert!(
+        !empty_ctx_report.ok,
+        "contexto FIPS 204 vazio deve ser rejeitado fail-closed"
+    );
 
     // 3. TEE: StaleCache falha fechado por padrão e exige AllowStaleDegraded explícito.
     let ttl = Duration::from_secs(3600);

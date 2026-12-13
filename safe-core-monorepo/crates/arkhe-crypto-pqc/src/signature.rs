@@ -15,9 +15,9 @@ use ed25519_dalek::{
 };
 use rand::rngs::OsRng;
 
-/// Empty domain-separation context imported from the canonical FIPS 204
-/// registry in `arkhe-verify-primitives` for transition compatibility.
-const ML_DSA_CONTEXT: &[u8] = arkhe_verify_primitives::signature::FIPS204_CTX_LEGACY_EMPTY;
+/// Contexto canônico não vazio de separação de domínio FIPS 204 para
+/// assinaturas PQC híbridas, importado de `arkhe-verify-primitives`.
+const ML_DSA_CONTEXT: &[u8] = arkhe_verify_primitives::signature::FIPS204_CTX_HYBRID_PQC_V1;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PqcSignatureError {

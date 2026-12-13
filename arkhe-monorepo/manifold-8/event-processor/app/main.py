@@ -15,11 +15,11 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from typing import Any, Dict, Optional
+from typing import Any
 
+from core.verbal_chemistry import VerbalStatement
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
-
 from simulators.http_security import (
     InvalidContentLengthError,
     PayloadTooLargeError,
@@ -27,13 +27,11 @@ from simulators.http_security import (
     parse_content_length,
     verify_bearer_token,
 )
-from src.config import settings
+from src.arkhe_bridge import ArkheBridge
 from src.logger import get_logger
 from src.metrics import metrics_manager
-from src.arkhe_bridge import ArkheBridge, ArkhePriority
-from core.verbal_chemistry import VerbalStatement
-from verbal_events_processor import VerbalEventProcessor
 from src.models import Event
+from verbal_events_processor import VerbalEventProcessor
 
 logger = get_logger("event_processor")
 
@@ -41,7 +39,7 @@ logger = get_logger("event_processor")
 class BodySizeLimitMiddleware:
     """ASGI middleware que valida Content-Length e limita tamanho do corpo."""
 
-    def __init__(self, app: Any, max_body_bytes: Optional[int] = None) -> None:
+    def __init__(self, app: Any, max_body_bytes: int | None = None) -> None:
         self.app = app
         self._max_body_bytes = max_body_bytes
 
@@ -60,7 +58,7 @@ class BodySizeLimitMiddleware:
         )
         await send({"type": "http.response.body", "body": body})
 
-    async def __call__(self, scope: Dict[str, Any], receive: Any, send: Any) -> None:
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
@@ -92,7 +90,7 @@ class BodySizeLimitMiddleware:
         body_too_large = False
         response_started = False
 
-        async def limited_receive() -> Dict[str, Any]:
+        async def limited_receive() -> dict[str, Any]:
             nonlocal bytes_received, body_too_large
             message = await receive()
             if message["type"] == "http.request":
@@ -103,7 +101,7 @@ class BodySizeLimitMiddleware:
                     raise PayloadTooLargeError("Request body too large")
             return message
 
-        async def tracked_send(message: Dict[str, Any]) -> None:
+        async def tracked_send(message: dict[str, Any]) -> None:
             nonlocal response_started
             if body_too_large:
                 return
@@ -120,7 +118,7 @@ class BodySizeLimitMiddleware:
             await self._send_json_error(send, 413, "Request body too large")
 
 
-def require_bearer_auth(authorization: Optional[str] = Header(default=None)) -> None:
+def require_bearer_auth(authorization: str | None = Header(default=None)) -> None:
     """Exige token Bearer válido configurado em ARKHE_API_KEY."""
     if not verify_bearer_token(authorization):
         raise HTTPException(
@@ -144,16 +142,16 @@ class AnalyzeRequest(BaseModel):
 class EventRequest(BaseModel):
     source: str = "client"
     event_type: str = "generic"
-    payload: Dict[str, Any] = Field(default_factory=dict)
+    payload: dict[str, Any] = Field(default_factory=dict)
 
 
 @app.get("/health")
-def health() -> Dict[str, Any]:
+def health() -> dict[str, Any]:
     return {"status": "ok"}
 
 
 @app.post("/verbal/analyze", dependencies=[Depends(require_bearer_auth)])
-def verbal_analyze(req: AnalyzeRequest) -> Dict[str, Any]:
+def verbal_analyze(req: AnalyzeRequest) -> dict[str, Any]:
     try:
         statement = VerbalStatement.from_text(req.text)
         result = statement.to_dict()
@@ -169,7 +167,7 @@ def verbal_analyze(req: AnalyzeRequest) -> Dict[str, Any]:
 
 
 @app.post("/events", dependencies=[Depends(require_bearer_auth)])
-def ingest_event(req: EventRequest) -> Dict[str, Any]:
+def ingest_event(req: EventRequest) -> dict[str, Any]:
     event = Event(
         source=req.source,
         event_type=req.event_type,
@@ -188,5 +186,5 @@ def prometheus_metrics() -> str:
 
 
 @app.get("/status", dependencies=[Depends(require_bearer_auth)])
-def system_status() -> Dict[str, Any]:
+def system_status() -> dict[str, Any]:
     return _bridge.get_status()

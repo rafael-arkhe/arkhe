@@ -15,11 +15,10 @@
 # Env:    REDIS_URL (default redis://localhost:6379/0)
 # =============================================================================
 import json
-import redis
-from typing import Optional, Dict
-from datetime import datetime, timedelta, timezone
-import hashlib
 import os
+from datetime import datetime, timezone
+
+import redis
 
 try:
     from .did_web_security import (
@@ -33,7 +32,6 @@ except ImportError:
     from did_web_security import (
         DIDResolutionError,
         DIDResponseSizeError,
-        DIDTargetValidationError,
         fetch_did_document,
         validate_did_web_target,
     )
@@ -57,7 +55,7 @@ class DIDCacheV15:
         self.key_prefix = "resolver:obj:"
         self._stats = {"hits": 0, "misses": 0}
 
-    def get(self, did: str) -> Optional[Dict]:
+    def get(self, did: str) -> dict | None:
         """Obtém DID do cache com validação de validUntil."""
         key = f"{self.key_prefix}{did}"
         data = self.redis.get(key)
@@ -91,7 +89,7 @@ class DIDCacheV15:
         self._stats["misses"] += 1
         return None
 
-    def set(self, did: str, document: Dict, ttl: int = None) -> None:
+    def set(self, did: str, document: dict, ttl: int = None) -> None:
         """Armazena DID no cache."""
         key = f"{self.key_prefix}{did}"
 
@@ -119,7 +117,7 @@ class DIDCacheV15:
         key = f"{self.key_prefix}{did}"
         self.redis.delete(key)
 
-    def get_stats(self) -> Dict:
+    def get_stats(self) -> dict:
         """Estatísticas do cache."""
         total = self._stats["hits"] + self._stats["misses"]
         return {
@@ -140,7 +138,7 @@ class DIDResolverWithCacheV15:
         """Registra resolvedor por método DID."""
         self._resolvers[method] = resolver_func
 
-    def resolve(self, did: str, force: bool = False) -> Optional[Dict]:
+    def resolve(self, did: str, force: bool = False) -> dict | None:
         """Resolve DID com cache."""
         # 1. Verifica cache (exceto se force)
         if not force:
@@ -162,7 +160,7 @@ class DIDResolverWithCacheV15:
 
         return document
 
-    def _resolve_generic(self, did: str) -> Optional[Dict]:
+    def _resolve_generic(self, did: str) -> dict | None:
         """Resolução genérica para DIDs."""
         if did.startswith("did:web:"):
             return self._resolve_did_web(did)
@@ -170,7 +168,7 @@ class DIDResolverWithCacheV15:
             return self._resolve_did_key(did)
         return None
 
-    def _resolve_did_web(self, did: str) -> Optional[Dict]:
+    def _resolve_did_web(self, did: str) -> dict | None:
         """Resolve did:web com validação de alvo outbound e HTTPS seguro."""
         try:
             target = validate_did_web_target(did)
@@ -182,7 +180,7 @@ class DIDResolverWithCacheV15:
         except (DIDResponseSizeError, Exception):
             return None
 
-    def _resolve_did_key(self, did: str) -> Dict:
+    def _resolve_did_key(self, did: str) -> dict:
         """Resolve did:key."""
         public_key = did.replace("did:key:", "")
         return {

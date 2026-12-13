@@ -20,7 +20,6 @@ SSH lattices", arXiv:2609.03421 (2026).
 from __future__ import annotations
 
 import logging
-from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -34,8 +33,14 @@ class NHSEngine:
     PHI_DEFAULT = 0.95  # coerência basal
     DISORDER_THRESHOLD = 0.1  # limiar de robustez (I321)
 
-    def __init__(self, N: int = 30, kappa: float = 0.5, gamma: float = GAMMA_DEFAULT,
-                 phi_0: float = PHI_DEFAULT, seed: Optional[int] = None):
+    def __init__(
+        self,
+        N: int = 30,
+        kappa: float = 0.5,
+        gamma: float = GAMMA_DEFAULT,
+        phi_0: float = PHI_DEFAULT,
+        seed: int | None = None,
+    ):
         if N < 2:
             raise ValueError("N deve ser >= 2")
         self.N = int(N)
@@ -149,7 +154,7 @@ class NHSEngine:
     # ------------------------------------------------------------------ #
     # I320 — Cramér-Rao
     # ------------------------------------------------------------------ #
-    def cramer_rao_bound(self, H: Optional[np.ndarray] = None) -> float:
+    def cramer_rao_bound(self, H: np.ndarray | None = None) -> float:
         """I320: σ >= 1/sqrt(F) — limite de Cramér-Rao do diagnóstico."""
         H = H if H is not None else self.build_hamiltonian("OBC")
         F = self.compute_cqfi(H)
@@ -180,7 +185,7 @@ class NHSEngine:
     # ------------------------------------------------------------------ #
     # I322 — Aprimoramento multi-parâmetros
     # ------------------------------------------------------------------ #
-    def compute_cqfi_matrix(self, params: List[float]) -> np.ndarray:
+    def compute_cqfi_matrix(self, params: list[float]) -> np.ndarray:
         """CQFI multi-paramétrica diagonal: diag(F_theta) por parâmetro.
 
         Modelagem mínima: cada parâmetro atua como uma 'linha' de
@@ -193,7 +198,7 @@ class NHSEngine:
             F_mat[i, i] = max(params[i], 0.0)
         return F_mat
 
-    def multi_parameter_enhanced(self, params: List[float]) -> bool:
+    def multi_parameter_enhanced(self, params: list[float]) -> bool:
         """I322: det(F) > 1 — aprimoramento multi-parâmetros."""
         F = self.compute_cqfi_matrix(params)
         return float(np.linalg.det(F)) > 1.0
@@ -213,7 +218,7 @@ class NHSEngine:
     # ------------------------------------------------------------------ #
     # Estado
     # ------------------------------------------------------------------ #
-    def snapshot(self) -> Dict[str, float]:
+    def snapshot(self) -> dict[str, float]:
         """Estado resumido para ancoragem no ledger (I319-I323)."""
         E = self.compute_enhancement()
         F_OBC = self.compute_cqfi(self.build_hamiltonian("OBC"))

@@ -17,12 +17,12 @@ NOTA DE HONESTIDADE (auditoria):
 Selo: CATEDRAL-OS-v86.0-SUBSTRATE-OBSERVATORY
 """
 
-import time
 import logging
 import math
-from typing import Any, Dict, List, Optional
+import time
 from collections import deque
 from dataclasses import dataclass, field
+from typing import Any, Optional
 
 logger = logging.getLogger("substrate.observatory")
 
@@ -33,7 +33,7 @@ class Observation:
     timestamp: float
     metric: str
     value: Any
-    context: Dict = field(default_factory=dict)
+    context: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -42,7 +42,7 @@ class Insight:
     timestamp: float
     content: str
     confidence: float
-    source_metrics: List[str] = field(default_factory=list)
+    source_metrics: list[str] = field(default_factory=list)
 
 
 class Observatory:
@@ -54,24 +54,21 @@ class Observatory:
     def __init__(self, window_size: int = 1000):
         self.window_size = window_size
         self.observations: deque = deque(maxlen=window_size)
-        self.metrics: Dict[str, deque] = {}
-        self.insights: List[Insight] = []
+        self.metrics: dict[str, deque] = {}
+        self.insights: list[Insight] = []
 
-    def record(self, metric: str, value: Any,
-               context: Optional[Dict] = None) -> None:
+    def record(self, metric: str, value: Any, context: Optional[dict] = None) -> None:
         """Registra uma observação."""
         if metric not in self.metrics:
             self.metrics[metric] = deque(maxlen=self.window_size)
         self.metrics[metric].append(value)
-        self.observations.append(
-            Observation(time.time(), metric, value, context or {})
-        )
+        self.observations.append(Observation(time.time(), metric, value, context or {}))
 
-    def get_statistics(self, metric: str) -> Dict:
+    def get_statistics(self, metric: str) -> dict:
         """Estatísticas descritivas de uma métrica."""
         vals = list(self.metrics.get(metric, []))
         if not vals:
-            return {'count': 0}
+            return {"count": 0}
 
         numeric = []
         for v in vals:
@@ -89,18 +86,18 @@ class Observatory:
         std = math.sqrt(variance)
 
         return {
-            'count': n,
-            'mean': mean,
-            'std': std,
-            'min': min(numeric),
-            'max': max(numeric),
-            'range': max(numeric) - min(numeric),
-            'recent': numeric[-1],
+            "count": n,
+            "mean": mean,
+            "std": std,
+            "min": min(numeric),
+            "max": max(numeric),
+            "range": max(numeric) - min(numeric),
+            "recent": numeric[-1],
         }
 
-    def detect_anomalies(self, metric: str,
-                          threshold: float = 2.0,
-                          min_samples: int = 10) -> List[Dict]:
+    def detect_anomalies(
+        self, metric: str, threshold: float = 2.0, min_samples: int = 10
+    ) -> list[dict]:
         """
         Detecta anomalias usando z-score.
         Retorna valores que excedem threshold desvios padrão da média.
@@ -168,8 +165,9 @@ class Observatory:
         else:
             return f"decrescente (slope={slope:.6f})"
 
-    def generate_insight(self, content: str, confidence: float = 0.5,
-                          source_metrics: Optional[List[str]] = None) -> Insight:
+    def generate_insight(
+        self, content: str, confidence: float = 0.5, source_metrics: Optional[list[str]] = None
+    ) -> Insight:
         """Gera um insight com confiança e métricas fonte."""
         insight = Insight(
             timestamp=time.time(),
@@ -180,27 +178,24 @@ class Observatory:
         self.insights.append(insight)
         return insight
 
-    def get_recent_insights(self, n: int = 10) -> List[Dict]:
+    def get_recent_insights(self, n: int = 10) -> list[dict]:
         """Retorna os últimos n insights."""
-        return [{
-            'content': i.content,
-            'confidence': i.confidence,
-            'source_metrics': i.source_metrics,
-            'timestamp': i.timestamp,
-        } for i in self.insights[-n:]]
+        return [
+            {
+                "content": i.content,
+                "confidence": i.confidence,
+                "source_metrics": i.source_metrics,
+                "timestamp": i.timestamp,
+            }
+            for i in self.insights[-n:]
+        ]
 
-    def get_dashboard(self) -> Dict:
+    def get_dashboard(self) -> dict:
         """Retorna um dashboard completo de todas as métricas."""
         return {
-            'total_observations': len(self.observations),
-            'total_insights': len(self.insights),
-            'metrics': {k: self.get_statistics(k) for k in self.metrics},
-            'anomalies': {
-                k: self.detect_anomalies(k)
-                for k in self.metrics
-            },
-            'trends': {
-                k: self.detect_trend(k)
-                for k in self.metrics
-            },
+            "total_observations": len(self.observations),
+            "total_insights": len(self.insights),
+            "metrics": {k: self.get_statistics(k) for k in self.metrics},
+            "anomalies": {k: self.detect_anomalies(k) for k in self.metrics},
+            "trends": {k: self.detect_trend(k) for k in self.metrics},
         }
