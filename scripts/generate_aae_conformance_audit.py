@@ -14,13 +14,13 @@ from __future__ import annotations
 
 import argparse
 import base64
-from datetime import datetime, timezone
 import json
 import os
-from pathlib import Path
 import platform
 import re
 import subprocess
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 from cryptography.hazmat.primitives import serialization
@@ -50,8 +50,7 @@ def resolve_git_head_sha(repo_root: Path = REPO_ROOT) -> str:
         ["git", "rev-parse", "HEAD"],
         cwd=repo_root,
         check=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
         text=True,
     )
     sha = proc.stdout.strip().lower()
@@ -93,9 +92,9 @@ def load_private_key_from_env() -> Ed25519PrivateKey:
 
 def canonical_signing_bytes(unsigned_envelope: dict[str, Any]) -> bytes:
     clone = {k: v for k, v in unsigned_envelope.items() if k != "signature"}
-    canonical = json.dumps(
-        clone, sort_keys=True, separators=(",", ":"), ensure_ascii=False
-    ).encode("utf-8")
+    canonical = json.dumps(clone, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode(
+        "utf-8"
+    )
     return SIGNING_DOMAIN_PREFIX + canonical
 
 
@@ -144,7 +143,9 @@ def build_aae_report(
     repo_root: Path = REPO_ROOT,
 ) -> dict[str, Any]:
     """Constrói o relatório `humanoid-conformance-report/v1` das invariantes `AAE-1..AAE-6`."""
-    host_dispatch = repo_root / "verification" / "arkhe-proof-release" / "host-dispatch" / "src" / "lib.rs"
+    host_dispatch = (
+        repo_root / "verification" / "arkhe-proof-release" / "host-dispatch" / "src" / "lib.rs"
+    )
     has_host_dispatch = host_dispatch.is_file()
     primary_files = (
         ["verification/arkhe-proof-release/host-dispatch/src/lib.rs"]
@@ -154,12 +155,36 @@ def build_aae_report(
 
     # Invariantes AAE-1..AAE-6 permanecem em FAIL até conclusão da integração de hardware da Onda 2.
     definitions = [
-        ("AAE-1", "Autorização assinada Ed25519 pré-atuação", "Toda atuação física exige token Ed25519 válido emitido pelo AuthorizedActionExecutor e verificado antes da aplicação de PWM."),
-        ("AAE-2", "Consumo transacional imediato de nonce", "Journal durável com consumo atômico de nonce por (caller, nonce) sem reutilização."),
-        ("AAE-3", "Replay idempotente e preservação de UNCERTAIN", "Falhas ou reinícios após início de efeito externo preservam UNCERTAIN sem redespacho duplicado."),
-        ("AAE-4", "Vinculação criptográfica intenção-política-parâmetros", "Qualquer adulteração em campo assinado, policy_digest ou parâmetros resulta em rejeição fail-closed."),
-        ("AAE-5", "Isolamento concorrente at-most-once", "Conexões concorrentes sobre o journal nunca consomem o mesmo nonce nem reservam o mesmo slot duas vezes."),
-        ("AAE-6", "Orçamento de latência do caminho crítico do broker (<= 100 us p99)", "Verificação de token e consumo de nonce no caminho crítico devem manter p99 <= 100 us."),
+        (
+            "AAE-1",
+            "Autorização assinada Ed25519 pré-atuação",
+            "Toda atuação física exige token Ed25519 válido emitido pelo AuthorizedActionExecutor e verificado antes da aplicação de PWM.",
+        ),
+        (
+            "AAE-2",
+            "Consumo transacional imediato de nonce",
+            "Journal durável com consumo atômico de nonce por (caller, nonce) sem reutilização.",
+        ),
+        (
+            "AAE-3",
+            "Replay idempotente e preservação de UNCERTAIN",
+            "Falhas ou reinícios após início de efeito externo preservam UNCERTAIN sem redespacho duplicado.",
+        ),
+        (
+            "AAE-4",
+            "Vinculação criptográfica intenção-política-parâmetros",
+            "Qualquer adulteração em campo assinado, policy_digest ou parâmetros resulta em rejeição fail-closed.",
+        ),
+        (
+            "AAE-5",
+            "Isolamento concorrente at-most-once",
+            "Conexões concorrentes sobre o journal nunca consomem o mesmo nonce nem reservam o mesmo slot duas vezes.",
+        ),
+        (
+            "AAE-6",
+            "Orçamento de latência do caminho crítico do broker (<= 100 us p99)",
+            "Verificação de token e consumo de nonce no caminho crítico devem manter p99 <= 100 us.",
+        ),
     ]
     invariants = [
         {
