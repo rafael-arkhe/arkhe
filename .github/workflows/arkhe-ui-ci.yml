@@ -190,6 +190,10 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Verificar alcançabilidade de módulos
+        working-directory: arkhe-ui
+        run: npm run check:reachability
+
       - name: Typecheck
         env:
           ARKHE_WASM_MANIFEST_PATH: ${{ github.workspace }}/wasm-artifact/manifest.json
