@@ -21,9 +21,11 @@ extern crate alloc;
 
 use alloc::format;
 use alloc::string::{String, ToString};
+use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
+use core::ops::Index;
 use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "wasm")]
@@ -291,17 +293,267 @@ impl ConsistencyProof {
     }
 }
 
+const RADIX_BITS: u32 = 5;
+const RADIX_SIZE: usize = 1 << RADIX_BITS;
+const RADIX_MASK: usize = RADIX_SIZE - 1;
+
+#[derive(Debug, Clone, Eq)]
+struct LeafChunk {
+    items: [[u8; 32]; RADIX_SIZE],
+    len: u8,
+}
+
+impl LeafChunk {
+    fn single(hash: [u8; 32]) -> Self {
+        let mut items = [[0u8; 32]; RADIX_SIZE];
+        items[0] = hash;
+        Self { items, len: 1 }
+    }
+}
+
+impl PartialEq for LeafChunk {
+    fn eq(&self, other: &Self) -> bool {
+        self.len == other.len
+            && self.items[..self.len as usize] == other.items[..other.len as usize]
+    }
+}
+
+#[derive(Debug, Clone, Eq)]
+struct BranchChunk {
+    children: [Option<Arc<HashNode>>; RADIX_SIZE],
+    len: u8,
+}
+
+impl BranchChunk {
+    fn empty() -> Self {
+        Self {
+            children: [const { None }; RADIX_SIZE],
+            len: 0,
+        }
+    }
+}
+
+impl PartialEq for BranchChunk {
+    fn eq(&self, other: &Self) -> bool {
+        if self.len != other.len {
+            return false;
+        }
+        for i in 0..(self.len as usize) {
+            match (&self.children[i], &other.children[i]) {
+                (Some(a), Some(b)) => {
+                    if !Arc::ptr_eq(a, b) && a != b {
+                        return false;
+                    }
+                }
+                (None, None) => {}
+                _ => return false,
+            }
+        }
+        true
+    }
+}
+
+// `HashNode` is always heap-allocated behind `Arc` and ~97% of nodes in a 32-way radix
+// tree are leaves; keeping `LeafChunk` inline avoids a second pointer dereference on `get()`.
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum HashNode {
+    Leaf(LeafChunk),
+    Branch(BranchChunk),
+}
+
+/// Persistent append-only vector of 32-byte hashes backed by a 32-way `Arc` radix tree.
+///
+/// - [`Clone::clone`] runs in `O(1)` time via a single `Arc` reference count increment.
+/// - [`PersistentHashVec::get`] runs in `O(log_32 N)` time with one dereference per tree level.
+/// - [`PersistentHashVec::push`] runs in `O(log_32 N)` copy-on-write time using
+///   [`alloc::sync::Arc::make_mut`], sharing all unmodified historical chunks across snapshots.
+#[derive(Debug, Clone, Default, Eq)]
+pub struct PersistentHashVec {
+    root: Option<Arc<HashNode>>,
+    len: usize,
+    shift: u32,
+}
+
+impl PartialEq for PersistentHashVec {
+    fn eq(&self, other: &Self) -> bool {
+        if self.len != other.len || self.shift != other.shift {
+            return false;
+        }
+        match (&self.root, &other.root) {
+            (None, None) => true,
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
+            _ => false,
+        }
+    }
+}
+
+impl PersistentHashVec {
+    /// Creates a new empty persistent hash vector with zero heap allocations.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Returns the number of stored 32-byte hashes.
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    /// Returns `true` if no hashes have been pushed.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// Returns a reference to the hash at `index` in `O(log_32 N)` time, or `None` if out of bounds.
+    #[inline]
+    pub fn get(&self, index: usize) -> Option<&[u8; 32]> {
+        if index >= self.len {
+            return None;
+        }
+        let mut node = self.root.as_deref()?;
+        let mut level = self.shift;
+        while level > 0 {
+            let slot = (index >> level) & RADIX_MASK;
+            match node {
+                HashNode::Branch(branch) => {
+                    node = branch.children[slot].as_deref()?;
+                }
+                HashNode::Leaf(_) => return None,
+            }
+            level -= RADIX_BITS;
+        }
+        match node {
+            HashNode::Leaf(leaf) => Some(&leaf.items[index & RADIX_MASK]),
+            HashNode::Branch(_) => None,
+        }
+    }
+
+    /// Appends `hash` using copy-on-write path copying (`O(log_32 N)`).
+    pub fn push(&mut self, hash: [u8; 32]) {
+        if self.len == 0 {
+            self.root = Some(Arc::new(HashNode::Leaf(LeafChunk::single(hash))));
+            self.len = 1;
+            self.shift = 0;
+            return;
+        }
+
+        // Overflow-safe check for both 32-bit WASM and 64-bit native targets:
+        // tree is full when `len == RADIX_SIZE << shift`.
+        if (self.len >> self.shift) >= RADIX_SIZE {
+            let old_root = self
+                .root
+                .take()
+                .expect("non-empty PersistentHashVec must have a root");
+            let mut new_root = BranchChunk::empty();
+            new_root.children[0] = Some(old_root);
+            new_root.children[1] = Some(Self::new_path(self.shift, hash));
+            new_root.len = 2;
+            self.root = Some(Arc::new(HashNode::Branch(new_root)));
+            self.shift += RADIX_BITS;
+            self.len += 1;
+            return;
+        }
+
+        let index = self.len;
+        let root = self
+            .root
+            .as_mut()
+            .expect("non-empty PersistentHashVec must have a root");
+        Self::push_into(root, self.shift, index, hash);
+        self.len += 1;
+    }
+
+    /// Appends all hashes from `slice` in order.
+    pub fn extend_from_slice(&mut self, slice: &[[u8; 32]]) {
+        for &hash in slice {
+            self.push(hash);
+        }
+    }
+
+    fn new_path(level: u32, hash: [u8; 32]) -> Arc<HashNode> {
+        let mut node = Arc::new(HashNode::Leaf(LeafChunk::single(hash)));
+        let mut cur_level = 0;
+        while cur_level < level {
+            let mut branch = BranchChunk::empty();
+            branch.children[0] = Some(node);
+            branch.len = 1;
+            node = Arc::new(HashNode::Branch(branch));
+            cur_level += RADIX_BITS;
+        }
+        node
+    }
+
+    fn push_into(node: &mut Arc<HashNode>, level: u32, index: usize, hash: [u8; 32]) {
+        if level == 0 {
+            match Arc::make_mut(node) {
+                HashNode::Leaf(leaf) => {
+                    let slot = index & RADIX_MASK;
+                    leaf.items[slot] = hash;
+                    leaf.len = (slot + 1) as u8;
+                }
+                HashNode::Branch(_) => unreachable!("leaf chunk expected at level 0"),
+            }
+            return;
+        }
+
+        let slot = (index >> level) & RADIX_MASK;
+        match Arc::make_mut(node) {
+            HashNode::Branch(branch) => {
+                if let Some(child) = branch.children[slot].as_mut() {
+                    Self::push_into(child, level - RADIX_BITS, index, hash);
+                } else {
+                    branch.children[slot] = Some(Self::new_path(level - RADIX_BITS, hash));
+                    branch.len = (slot + 1) as u8;
+                }
+            }
+            HashNode::Leaf(_) => unreachable!("branch chunk expected at level > 0"),
+        }
+    }
+
+    #[cfg(test)]
+    fn leaf_chunk_ptr(&self, index: usize) -> Option<*const HashNode> {
+        if index >= self.len {
+            return None;
+        }
+        let mut node = self.root.as_ref()?;
+        let mut level = self.shift;
+        while level > 0 {
+            let slot = (index >> level) & RADIX_MASK;
+            match node.as_ref() {
+                HashNode::Branch(branch) => {
+                    node = branch.children[slot].as_ref()?;
+                }
+                HashNode::Leaf(_) => return None,
+            }
+            level -= RADIX_BITS;
+        }
+        Some(Arc::as_ptr(node))
+    }
+}
+
+impl Index<usize> for PersistentHashVec {
+    type Output = [u8; 32];
+
+    #[inline]
+    fn index(&self, index: usize) -> &Self::Output {
+        self.get(index)
+            .expect("PersistentHashVec index out of bounds")
+    }
+}
+
 /// Append-only `AKG-MMR-v2` Merkle Mountain Range.
 ///
 /// Internally stores mountain subtrees in post-order for O(1) amortized append,
-/// O(log N) root computation, O(log N) inclusion proof generation, and O(log N)
-/// M-to-N consistency proof generation.
+/// O(1) persistent snapshot cloning, O(log N) root computation, O(log N)
+/// inclusion proof generation, and O(log N) M-to-N consistency proof generation.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Mmr {
-    /// Post-order node hashes across all mountains.
-    nodes: Vec<[u8; 32]>,
+    /// Post-order node hashes across all mountains stored in a persistent 32-way radix tree.
+    nodes: PersistentHashVec,
     /// Active mountains `(start_node_offset, height)` ordered left-to-right.
-    mountains: Vec<(usize, u32)>,
+    mountains: Arc<Vec<(usize, u32)>>,
     /// Total number of appended leaves.
     leaf_count: u64,
 }
@@ -345,11 +597,12 @@ impl Mmr {
 
         self.nodes.push(current);
 
-        while let Some(&(left_start, left_height)) = self.mountains.last() {
+        let mountains = Arc::make_mut(&mut self.mountains);
+        while let Some(&(left_start, left_height)) = mountains.last() {
             if left_height != height {
                 break;
             }
-            self.mountains.pop();
+            mountains.pop();
             let left_root = self.nodes[start_offset - 1];
             current = node_hash(&left_root, &current);
             self.nodes.push(current);
@@ -357,7 +610,7 @@ impl Mmr {
             height += 1;
         }
 
-        self.mountains.push((start_offset, height));
+        mountains.push((start_offset, height));
         self.leaf_count += 1;
         leaf_idx
     }
@@ -485,7 +738,7 @@ impl Mmr {
     /// Finds the enclosing mountain `(node_offset, height, mountain_leaf_start)` containing `leaf_idx`.
     fn enclosing_mountain(&self, leaf_idx: u64) -> (usize, u32, u64) {
         let mut leaf_start = 0u64;
-        for &(node_offset, height) in &self.mountains {
+        for &(node_offset, height) in self.mountains.iter() {
             let mountain_leaves = 1u64 << height;
             if leaf_idx >= leaf_start && leaf_idx - leaf_start < mountain_leaves {
                 return (node_offset, height, leaf_start);
@@ -527,7 +780,7 @@ impl Mmr {
             });
         }
         self.nodes.extend_from_slice(&delta.delta_nodes);
-        self.mountains = delta.mountains;
+        self.mountains = Arc::new(delta.mountains);
         self.leaf_count = delta.leaf_count;
         Ok(())
     }
@@ -801,7 +1054,7 @@ impl<'a> MmrBatchOverlay<'a> {
             base,
             base_nodes_len: base.nodes.len(),
             delta_nodes: Vec::new(),
-            mountains: base.mountains.clone(),
+            mountains: base.mountains.as_ref().clone(),
             leaf_count: base.leaf_count,
         }
     }
@@ -2065,5 +2318,290 @@ mod tests {
         assert_eq!(noop_delta.delta_nodes_len(), 0);
         base.apply_delta(noop_delta).unwrap();
         assert_eq!(base, snapshot);
+    }
+
+    #[test]
+    fn persistent_hash_vec_immutability_across_chunk_and_depth_boundaries() {
+        let mut rng = Rng(0xA1B2_C3D4_E5F6_0718u64);
+        let total = 32_800usize;
+        let expected: Vec<[u8; 32]> = (0..total).map(|_| rng.next_hash()).collect();
+
+        let boundaries = [0usize, 1, 31, 32, 33, 1_023, 1_024, 1_025, 32_767, 32_768];
+        let mut snapshots: Vec<(usize, PersistentHashVec)> = Vec::new();
+        let mut vec = PersistentHashVec::new();
+        assert!(vec.is_empty());
+        assert_eq!(vec.get(0), None);
+
+        for (i, &h) in expected.iter().enumerate() {
+            if boundaries.contains(&i) {
+                snapshots.push((i, vec.clone()));
+            }
+            vec.push(h);
+        }
+
+        assert_eq!(vec.len(), total);
+        assert_eq!(vec.get(total), None);
+
+        // Verify full vector matches all pushed hashes.
+        for (i, exp) in expected.iter().enumerate() {
+            assert_eq!(vec.get(i), Some(exp), "mismatch at index {i}");
+            assert_eq!(vec[i], *exp);
+        }
+
+        // Verify every historical snapshot taken across chunk/depth boundaries (32, 1_024, 32_768)
+        // remained completely immutable and shares unchanged historical chunks via Arc.
+        for (snap_len, snap) in &snapshots {
+            assert_eq!(snap.len(), *snap_len);
+            assert_eq!(snap.get(*snap_len), None);
+
+            // Spot-check start, boundaries, and tail of each snapshot.
+            let mut check_indices = Vec::new();
+            for &idx in &[0usize, 1, 31, 32, 33, 1_023, 1_024, 1_025, 32_767] {
+                if idx < *snap_len {
+                    check_indices.push(idx);
+                }
+            }
+            if *snap_len > 0 {
+                check_indices.push(snap_len - 1);
+            }
+            for idx in check_indices {
+                assert_eq!(
+                    snap.get(idx),
+                    Some(&expected[idx]),
+                    "snapshot len={snap_len} corrupted at idx={idx}"
+                );
+            }
+
+            // Full prefix chunks (aligned to 32) strictly before the last partial chunk
+            // must share identical Arc pointers with the mutated successor.
+            if *snap_len >= RADIX_SIZE {
+                assert_eq!(
+                    snap.leaf_chunk_ptr(0),
+                    vec.leaf_chunk_ptr(0),
+                    "first historical chunk should be shared via Arc at snap_len={snap_len}"
+                );
+            }
+            if *snap_len >= 1_024 {
+                assert_eq!(
+                    snap.leaf_chunk_ptr(992),
+                    vec.leaf_chunk_ptr(992),
+                    "depth-2 historical chunk should be shared via Arc at snap_len={snap_len}"
+                );
+            }
+            if *snap_len >= 32_768 {
+                assert_eq!(
+                    snap.leaf_chunk_ptr(32_736),
+                    vec.leaf_chunk_ptr(32_736),
+                    "depth-3 historical chunk should be shared via Arc at snap_len={snap_len}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn persistent_hash_vec_mid_chunk_divergence_and_equality() {
+        let mut rng = Rng(0x55AA_1234_9876_F00Du64);
+        let mut base = PersistentHashVec::new();
+        for _ in 0..1_050 {
+            base.push(rng.next_hash());
+        }
+
+        let mut branch_a = base.clone();
+        let mut branch_b = base.clone();
+        assert_eq!(base, branch_a);
+        assert_eq!(branch_a, branch_b);
+
+        let a_hashes: Vec<[u8; 32]> = (0..100).map(|_| rng.next_hash()).collect();
+        let b_hashes: Vec<[u8; 32]> = (0..100).map(|_| rng.next_hash()).collect();
+        for &h in &a_hashes {
+            branch_a.push(h);
+        }
+        for &h in &b_hashes {
+            branch_b.push(h);
+        }
+
+        assert_eq!(base.len(), 1_050);
+        assert_eq!(branch_a.len(), 1_150);
+        assert_eq!(branch_b.len(), 1_150);
+        assert_ne!(branch_a, branch_b);
+        assert_ne!(base, branch_a);
+
+        // Unmodified historical chunks remain shared across base, branch_a, and branch_b.
+        assert_eq!(base.leaf_chunk_ptr(0), branch_a.leaf_chunk_ptr(0));
+        assert_eq!(base.leaf_chunk_ptr(0), branch_b.leaf_chunk_ptr(0));
+        assert_eq!(base.leaf_chunk_ptr(1_000), branch_a.leaf_chunk_ptr(1_000));
+        assert_eq!(base.leaf_chunk_ptr(1_000), branch_b.leaf_chunk_ptr(1_000));
+
+        // Divergent suffixes do not contaminate each other or base.
+        for i in 0..100 {
+            assert_eq!(branch_a[1_050 + i], a_hashes[i]);
+            assert_eq!(branch_b[1_050 + i], b_hashes[i]);
+        }
+        assert_eq!(base.get(1_050), None);
+    }
+
+    #[test]
+    fn mmr_persistent_matches_baseline_vec_reference_bit_for_bit() {
+        /// Minimal flat-Vec baseline reference implementation of post-order AKG-MMR-v2.
+        struct BaselineVecMmr {
+            nodes: Vec<[u8; 32]>,
+            mountains: Vec<(usize, u32)>,
+            leaf_count: u64,
+        }
+
+        impl BaselineVecMmr {
+            fn new() -> Self {
+                Self {
+                    nodes: Vec::new(),
+                    mountains: Vec::new(),
+                    leaf_count: 0,
+                }
+            }
+
+            fn append(&mut self, leaf: [u8; 32]) {
+                let mut current = leaf_hash(&leaf);
+                let mut start_offset = self.nodes.len();
+                let mut height = 0u32;
+                self.nodes.push(current);
+                while let Some(&(left_start, left_height)) = self.mountains.last() {
+                    if left_height != height {
+                        break;
+                    }
+                    self.mountains.pop();
+                    let left_root = self.nodes[start_offset - 1];
+                    current = node_hash(&left_root, &current);
+                    self.nodes.push(current);
+                    start_offset = left_start;
+                    height += 1;
+                }
+                self.mountains.push((start_offset, height));
+                self.leaf_count += 1;
+            }
+
+            fn peaks(&self) -> Vec<[u8; 32]> {
+                self.mountains
+                    .iter()
+                    .map(|&(start, height)| {
+                        let subtree_nodes = (1usize << (height + 1)) - 1;
+                        self.nodes[start + subtree_nodes - 1]
+                    })
+                    .collect()
+            }
+
+            fn root(&self) -> [u8; 32] {
+                bag_peaks(self.leaf_count, &self.peaks())
+            }
+
+            fn generate_proof(&self, leaf_index: usize) -> InclusionProof {
+                let target_idx = leaf_index as u64;
+                let mut leaf_start = 0u64;
+                let mut target_peak_idx = 0usize;
+                let mut target_mountain_offset = 0usize;
+                let mut target_height = 0u32;
+                let mut local_leaf_idx = 0u64;
+
+                for (i, &(node_offset, height)) in self.mountains.iter().enumerate() {
+                    let mountain_leaves = 1u64 << height;
+                    if target_idx >= leaf_start && target_idx - leaf_start < mountain_leaves {
+                        target_peak_idx = i;
+                        target_mountain_offset = node_offset;
+                        target_height = height;
+                        local_leaf_idx = target_idx - leaf_start;
+                        break;
+                    }
+                    leaf_start += mountain_leaves;
+                }
+
+                let mut hashes = Vec::with_capacity(target_height as usize);
+                let mut directions = Vec::with_capacity(target_height as usize);
+                let mut offset = target_mountain_offset;
+                for h in (1..=target_height).rev() {
+                    let child_nodes = (1usize << h) - 1;
+                    let go_right = ((local_leaf_idx >> (h - 1)) & 1) == 1;
+                    if go_right {
+                        hashes.push(self.nodes[offset + child_nodes - 1]);
+                        directions.push("left".to_string());
+                        offset += child_nodes;
+                    } else {
+                        hashes.push(self.nodes[offset + 2 * child_nodes - 1]);
+                        directions.push("right".to_string());
+                    }
+                }
+                hashes.reverse();
+                directions.reverse();
+
+                for (i, &peak) in self.peaks().iter().enumerate() {
+                    if i != target_peak_idx {
+                        hashes.push(peak);
+                        directions.push(format!("bag_peak_{i}"));
+                    }
+                }
+
+                InclusionProof {
+                    profile: PROFILE_ID.to_string(),
+                    leaf_index: target_idx,
+                    total_leaves: self.leaf_count,
+                    hashes,
+                    directions,
+                }
+            }
+        }
+
+        let mut rng = Rng(0xC0FF_EE00_1234_5678u64);
+        let n = 1_100usize;
+        let leaves: Vec<[u8; 32]> = (0..n).map(|_| rng.next_hash()).collect();
+
+        let mut persistent = Mmr::new();
+        let mut baseline = BaselineVecMmr::new();
+        let mut snapshot_512: Option<(Mmr, [u8; 32])> = None;
+
+        for (i, &leaf) in leaves.iter().enumerate() {
+            persistent.append(leaf);
+            baseline.append(leaf);
+
+            let size = i + 1;
+            if matches!(
+                size,
+                1 | 2 | 3 | 15 | 16 | 17 | 31 | 32 | 33 | 512 | 1_023 | 1_024 | 1_025 | 1_100
+            ) {
+                assert_eq!(persistent.peaks(), baseline.peaks(), "peaks at size={size}");
+                assert_eq!(persistent.root(), baseline.root(), "root at size={size}");
+                for &idx in &[0usize, size / 2, size - 1] {
+                    assert_eq!(
+                        persistent.generate_proof(idx).unwrap(),
+                        baseline.generate_proof(idx),
+                        "inclusion proof mismatch at size={size}, idx={idx}"
+                    );
+                }
+            }
+            if size == 512 {
+                snapshot_512 = Some((persistent.clone(), baseline.root()));
+            }
+        }
+
+        // Snapshot taken at 512 must remain bit-for-bit identical after 588 more appends.
+        let (snap_mmr, snap_root) = snapshot_512.unwrap();
+        assert_eq!(snap_mmr.leaf_count(), 512);
+        assert_eq!(snap_mmr.root(), snap_root);
+        assert_eq!(persistent.root_at(512).unwrap(), snap_root);
+
+        // Consistency proofs across chunk/depth boundaries must verify cleanly.
+        for &(m, k) in &[
+            (0u64, 1_100u64),
+            (1, 33),
+            (32, 1_024),
+            (512, 1_100),
+            (1_023, 1_025),
+            (1_024, 1_100),
+        ] {
+            let cp = persistent.generate_consistency_proof_between(m, k).unwrap();
+            let old_r = persistent.root_at(m).unwrap();
+            let new_r = persistent.root_at(k).unwrap();
+            assert_eq!(
+                verify_consistency_proof_checked(&old_r, &new_r, &cp),
+                Ok(()),
+                "consistency proof failed for ({m}, {k})"
+            );
+        }
     }
 }

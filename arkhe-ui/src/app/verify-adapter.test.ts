@@ -377,14 +377,21 @@ describe('verify-adapter sobre o alvo `web` do arkhe-verify-wasm', () => {
 describe('createEphemeralVerifyApi — isolamento por verificação e encerramento garantido', () => {
   function createFakeWorker() {
     const posted: VerifyWorkerRequest[] = [];
+    const postCalls: Array<{
+      args: unknown[];
+      message: VerifyWorkerRequest;
+      transfer?: Transferable[];
+    }> = [];
     let terminated = false;
     const messageListeners = new Set<(event: MessageEvent<VerifyWorkerResponse>) => void>();
     const errorListeners = new Set<(event: ErrorEvent) => void>();
     const messageErrorListeners = new Set<(event: MessageEvent) => void>();
 
     const worker: WorkerLike = {
-      postMessage(message) {
+      postMessage(...args) {
+        const [message, transfer] = args;
         posted.push(message);
+        postCalls.push({ args, message, transfer });
       },
       terminate() {
         terminated = true;
@@ -412,6 +419,7 @@ describe('createEphemeralVerifyApi — isolamento por verificação e encerramen
     return {
       worker,
       posted,
+      postCalls,
       isTerminated: () => terminated,
       emitMessage(data: VerifyWorkerResponse) {
         const event = { data } as MessageEvent<VerifyWorkerResponse>;
@@ -524,5 +532,89 @@ describe('createEphemeralVerifyApi — isolamento por verificação e encerramen
     expect(workers[5].isTerminated()).toBe(true);
 
     expect(workers.every((w) => w.isTerminated())).toBe(true);
+  });
+
+  it('mantém structured clone por padrão e transfere ArrayBuffer exclusivo apenas com transfer: true', async () => {
+    const workers: ReturnType<typeof createFakeWorker>[] = [];
+    const api = createEphemeralVerifyApi({
+      createWorker: () => {
+        const w = createFakeWorker();
+        workers.push(w);
+        return w.worker;
+      },
+      defaultTimeoutMs: 5_000,
+    });
+
+    // 1. Default verifyOvbBundle MUST NOT pass a transfer list
+    const retained = new Uint8Array([1, 2, 3, 4]);
+    const pDefault = api.verifyOvbBundle(retained);
+    workers[0].emitMessage({ type: 'ready' });
+    expect(workers[0].postCalls[1].args).toHaveLength(1);
+    expect(workers[0].postCalls[1].transfer).toBeUndefined();
+    const req0 = workers[0].posted[1];
+    workers[0].emitMessage({
+      type: 'ovb-result',
+      id: req0 && 'id' in req0 ? req0.id : 1,
+      report: dummyReport,
+    });
+    await expect(pDefault).resolves.toEqual(dummyReport);
+
+    // 2. Opt-in verifyOvbBundle with transfer: true transfers [bytes.buffer]
+    const transferableVerify = new Uint8Array([5, 6, 7, 8]);
+    const pTransferVerify = api.verifyOvbBundle(transferableVerify, undefined, { transfer: true });
+    workers[1].emitMessage({ type: 'ready' });
+    expect(workers[1].postCalls[1].args).toHaveLength(2);
+    expect(workers[1].postCalls[1].transfer).toEqual([transferableVerify.buffer]);
+    expect(workers[1].postCalls[1].transfer?.[0]).toBe(transferableVerify.buffer);
+    const req1 = workers[1].posted[1];
+    workers[1].emitMessage({
+      type: 'ovb-result',
+      id: req1 && 'id' in req1 ? req1.id : 2,
+      report: dummyReport,
+    });
+    await expect(pTransferVerify).resolves.toEqual(dummyReport);
+
+    // 3. Opt-in tamperOvbReceiptByte with transfer: true transfers [bytes.buffer]
+    const transferableTamper = new Uint8Array([9, 10, 11, 12]);
+    const pTransferTamper = api.tamperOvbReceiptByte(transferableTamper, 1, { transfer: true });
+    workers[2].emitMessage({ type: 'ready' });
+    expect(workers[2].postCalls[1].args).toHaveLength(2);
+    expect(workers[2].postCalls[1].transfer).toEqual([transferableTamper.buffer]);
+    expect(workers[2].postCalls[1].transfer?.[0]).toBe(transferableTamper.buffer);
+    const req2 = workers[2].posted[1];
+    workers[2].emitMessage({
+      type: 'tamper-result',
+      id: req2 && 'id' in req2 ? req2.id : 3,
+      bundleBytes: new Uint8Array([99]),
+    });
+    await expect(pTransferTamper).resolves.toEqual(new Uint8Array([99]));
+
+    // 4. Subview with transfer: true MUST call postMessage with 1 argument
+    const subview = new Uint8Array([1, 2, 3, 4]).subarray(1, 3);
+    const pSubview = api.verifyOvbBundle(subview, undefined, { transfer: true });
+    workers[3].emitMessage({ type: 'ready' });
+    expect(workers[3].postCalls[1].args).toHaveLength(1);
+    expect(workers[3].postCalls[1].transfer).toBeUndefined();
+    const req3 = workers[3].posted[1];
+    workers[3].emitMessage({
+      type: 'ovb-result',
+      id: req3 && 'id' in req3 ? req3.id : 4,
+      report: dummyReport,
+    });
+    await expect(pSubview).resolves.toEqual(dummyReport);
+
+    // 5. Empty Uint8Array with transfer: true MUST call postMessage with 1 argument
+    const empty = new Uint8Array(0);
+    const pEmpty = api.tamperOvbReceiptByte(empty, 0, { transfer: true });
+    workers[4].emitMessage({ type: 'ready' });
+    expect(workers[4].postCalls[1].args).toHaveLength(1);
+    expect(workers[4].postCalls[1].transfer).toBeUndefined();
+    const req4 = workers[4].posted[1];
+    workers[4].emitMessage({
+      type: 'tamper-result',
+      id: req4 && 'id' in req4 ? req4.id : 5,
+      bundleBytes: new Uint8Array(0),
+    });
+    await expect(pEmpty).resolves.toEqual(new Uint8Array(0));
   });
 });

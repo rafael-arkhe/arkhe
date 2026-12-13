@@ -1,0 +1,782 @@
+import { HiddenFileTrigger, Input, Textarea, useLocale } from '@arkhe/ui';
+import {
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  Download,
+  KeyRound,
+  Plus,
+  Upload,
+} from 'lucide-react';
+import {
+  type ChangeEvent,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+
+import { useOptionalTrustRoots } from './TrustRootProvider';
+import {
+  buildExportFilename,
+  formatTrustRootForExport,
+  getBuiltInTrustRootPresets,
+  getDefaultPreset,
+  readTrustRootImportFile,
+  type TrustRootProfile,
+} from './trust-root-store';
+import type { TrustRootValidation, VerifyApi } from './verify-adapter';
+
+export interface PendingDropzoneTrustRoot {
+  json: string;
+  suggestedName: string;
+}
+
+export interface TrustRootSelectorProps {
+  builtInPresets?: readonly TrustRootProfile[];
+  customProfiles?: readonly TrustRootProfile[];
+  activeProfile?: TrustRootProfile;
+  trustRootJson?: string;
+  trustRootInputId?: string;
+  validation?: TrustRootValidation | null;
+  validating?: boolean;
+  storageNotice?: string | null;
+  pendingDropzoneProfile?: PendingDropzoneTrustRoot | null;
+  onSelectProfile?: (profileId: string) => void;
+  onTrustRootJsonChange?: (nextJson: string) => void;
+  onCreateProfile?: (name: string, json: string) => void;
+  onRenameProfile?: (profileId: string, nextName: string) => void;
+  onUpdateProfileJson?: (profileId: string, nextJson: string) => void;
+  onDeleteProfile?: (profileId: string) => void;
+  onSaveDropzoneProfile?: () => void;
+  onValidateImportJson?: (json: string) => Promise<TrustRootValidation>;
+  /** Optional WASM verifier API used to validate the active trust root and imports automatically. */
+  verifyApi?: VerifyApi | null;
+  /** When true, collapses details below the compact header bar by default. */
+  collapsible?: boolean;
+  /** Controlled expanded state when `collapsible` is true. */
+  expanded?: boolean;
+  /** Initial expanded state for uncontrolled collapsible mode (default: false). */
+  defaultExpanded?: boolean;
+  /** Callback invoked when expanded state changes. */
+  onExpandedChange?: (expanded: boolean) => void;
+  /** Optional ref forwarded to the profile `<select>` element for programmatic focus. */
+  selectRef?: RefObject<HTMLSelectElement | null>;
+}
+
+type InlineMode = 'none' | 'save-import' | 'save-manual' | 'create-new' | 'rename';
+
+function parseFallbackKeyFingerprints(json: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(json);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+      .map((hex) => {
+        const trimmed = hex.trim();
+        if (trimmed.length <= 12) return trimmed;
+        return `${trimmed.slice(0, 4)}…${trimmed.slice(-4)}`;
+      });
+  } catch {
+    return [];
+  }
+}
+
+export function TrustRootSelector({
+  builtInPresets: propBuiltInPresets,
+  customProfiles: propCustomProfiles,
+  activeProfile: propActiveProfile,
+  trustRootJson: propTrustRootJson,
+  trustRootInputId: propTrustRootInputId,
+  validation: propValidation,
+  validating: propValidating,
+  storageNotice: propStorageNotice,
+  pendingDropzoneProfile = null,
+  onSelectProfile: propOnSelectProfile,
+  onTrustRootJsonChange: propOnTrustRootJsonChange,
+  onCreateProfile: propOnCreateProfile,
+  onRenameProfile: propOnRenameProfile,
+  onUpdateProfileJson: propOnUpdateProfileJson,
+  onDeleteProfile: propOnDeleteProfile,
+  onSaveDropzoneProfile,
+  onValidateImportJson: propOnValidateImportJson,
+  verifyApi = null,
+  collapsible = false,
+  expanded: controlledExpanded,
+  defaultExpanded = false,
+  onExpandedChange,
+  selectRef,
+}: TrustRootSelectorProps) {
+  const { catalog } = useLocale();
+  const picker = catalog.trustRoots.picker;
+  const ctx = useOptionalTrustRoots();
+
+  const selectId = useId();
+  const nameInputId = useId();
+  const manualPanelId = useId();
+  const bodyPanelId = useId();
+  const fallbackTrustRootInputId = useId();
+  const trustRootInputId = propTrustRootInputId ?? fallbackTrustRootInputId;
+
+  const builtInPresets = propBuiltInPresets ?? ctx?.presets ?? getBuiltInTrustRootPresets(catalog);
+  const customProfiles = propCustomProfiles ?? ctx?.customProfiles ?? [];
+  const activeProfile = propActiveProfile ?? ctx?.activeProfile ?? getDefaultPreset(catalog);
+  const storageNotice = propStorageNotice !== undefined ? propStorageNotice : (ctx?.notice ?? null);
+
+  const [localDraftJson, setLocalDraftJson] = useState<string>(activeProfile.trustRootJson);
+  const prevProfileJsonRef = useRef<string>(activeProfile.trustRootJson);
+  useEffect(() => {
+    if (prevProfileJsonRef.current !== activeProfile.trustRootJson) {
+      prevProfileJsonRef.current = activeProfile.trustRootJson;
+      setLocalDraftJson(activeProfile.trustRootJson);
+    }
+  }, [activeProfile.trustRootJson]);
+
+  const trustRootJson = propTrustRootJson ?? localDraftJson;
+
+  const handleTrustRootJsonChange = useCallback(
+    (nextJson: string) => {
+      if (propOnTrustRootJsonChange) {
+        propOnTrustRootJsonChange(nextJson);
+      } else {
+        setLocalDraftJson(nextJson);
+      }
+    },
+    [propOnTrustRootJsonChange],
+  );
+
+  const onSelectProfile = useCallback(
+    (profileId: string) => {
+      if (propOnSelectProfile) {
+        propOnSelectProfile(profileId);
+      } else {
+        ctx?.selectProfile(profileId);
+      }
+    },
+    [propOnSelectProfile, ctx],
+  );
+
+  const onCreateProfile = useCallback(
+    (name: string, json: string) => {
+      if (propOnCreateProfile) {
+        propOnCreateProfile(name, json);
+      } else {
+        ctx?.createProfile(name, json, undefined, true);
+      }
+    },
+    [propOnCreateProfile, ctx],
+  );
+
+  const onRenameProfile = useCallback(
+    (profileId: string, nextName: string) => {
+      if (propOnRenameProfile) {
+        propOnRenameProfile(profileId, nextName);
+      } else {
+        ctx?.renameProfile(profileId, nextName);
+      }
+    },
+    [propOnRenameProfile, ctx],
+  );
+
+  const onUpdateProfileJson = useCallback(
+    (profileId: string, nextJson: string) => {
+      if (propOnUpdateProfileJson) {
+        propOnUpdateProfileJson(profileId, nextJson);
+      } else {
+        ctx?.updateProfileJson(profileId, nextJson);
+      }
+    },
+    [propOnUpdateProfileJson, ctx],
+  );
+
+  const onDeleteProfile = useCallback(
+    (profileId: string) => {
+      if (propOnDeleteProfile) {
+        propOnDeleteProfile(profileId);
+      } else {
+        ctx?.deleteProfile(profileId);
+      }
+    },
+    [propOnDeleteProfile, ctx],
+  );
+
+  const [uncontrolledExpanded, setUncontrolledExpanded] = useState(defaultExpanded);
+  const isExpanded = collapsible ? (controlledExpanded ?? uncontrolledExpanded) : true;
+
+  const setExpanded = useCallback(
+    (next: boolean) => {
+      if (controlledExpanded === undefined) {
+        setUncontrolledExpanded(next);
+      }
+      onExpandedChange?.(next);
+    },
+    [controlledExpanded, onExpandedChange],
+  );
+
+  // Automatic WASM validation when `verifyApi` is provided and `validation` prop is omitted.
+  const [autoValidation, setAutoValidation] = useState<TrustRootValidation | null>(null);
+  const [autoValidating, setAutoValidating] = useState(false);
+  const validationSeqRef = useRef(0);
+
+  useEffect(() => {
+    if (propValidation !== undefined) return;
+    if (!verifyApi || typeof verifyApi.validateTrustRoot !== 'function') {
+      setAutoValidation(null);
+      setAutoValidating(false);
+      return;
+    }
+    const seq = ++validationSeqRef.current;
+    setAutoValidating(true);
+    void verifyApi.validateTrustRoot(trustRootJson).then(
+      (result) => {
+        if (validationSeqRef.current !== seq) return;
+        setAutoValidation(result);
+        setAutoValidating(false);
+      },
+      (error: unknown) => {
+        if (validationSeqRef.current !== seq) return;
+        setAutoValidation({
+          ok: false,
+          keyCount: 0,
+          fingerprints: [],
+          error: error instanceof Error ? error.message : String(error),
+        });
+        setAutoValidating(false);
+      },
+    );
+  }, [propValidation, verifyApi, trustRootJson]);
+
+  const validation = propValidation !== undefined ? propValidation : autoValidation;
+  const validating = propValidating !== undefined ? propValidating : autoValidating;
+
+  const onValidateImportJson = useMemo(() => {
+    if (propOnValidateImportJson) return propOnValidateImportJson;
+    if (verifyApi && typeof verifyApi.validateTrustRoot === 'function') {
+      return (json: string) => verifyApi.validateTrustRoot(json);
+    }
+    return undefined;
+  }, [propOnValidateImportJson, verifyApi]);
+
+  const fallbackFingerprints = useMemo(
+    () => parseFallbackKeyFingerprints(trustRootJson),
+    [trustRootJson],
+  );
+
+  const [manualOpen, setManualOpen] = useState(false);
+  const [inlineMode, setInlineMode] = useState<InlineMode>('none');
+  const [draftName, setDraftName] = useState('');
+  const [pendingImportJson, setPendingImportJson] = useState<string | null>(null);
+  const [inlineError, setInlineError] = useState<string | null>(null);
+
+  const isDirty = trustRootJson !== activeProfile.trustRootJson;
+
+  const handleProfileChange = useCallback(
+    (event: ChangeEvent<HTMLSelectElement>) => {
+      setInlineMode('none');
+      setPendingImportJson(null);
+      setInlineError(null);
+      onSelectProfile(event.target.value);
+    },
+    [onSelectProfile],
+  );
+
+  const handleImportFileChange = useCallback(
+    async (event: ChangeEvent<HTMLInputElement>) => {
+      const file = event.target.files?.[0];
+      event.target.value = '';
+      if (!file) return;
+
+      setInlineError(null);
+      const readResult = await readTrustRootImportFile(file, catalog);
+      if (!readResult.ok) {
+        setInlineError(readResult.error);
+        if (collapsible) setExpanded(true);
+        return;
+      }
+
+      if (onValidateImportJson) {
+        try {
+          const check = await onValidateImportJson(readResult.text);
+          if (!check.ok) {
+            setInlineError(check.error || picker.importValidationFailed);
+            if (collapsible) setExpanded(true);
+            return;
+          }
+        } catch (error: unknown) {
+          setInlineError(error instanceof Error ? error.message : picker.importValidationFailed);
+          if (collapsible) setExpanded(true);
+          return;
+        }
+      }
+
+      if (collapsible) {
+        setExpanded(true);
+      }
+
+      setPendingImportJson(readResult.text);
+      setDraftName(readResult.suggestedName);
+      setInlineMode('save-import');
+      handleTrustRootJsonChange(readResult.text);
+    },
+    [
+      catalog,
+      collapsible,
+      handleTrustRootJsonChange,
+      onValidateImportJson,
+      picker.importValidationFailed,
+      setExpanded,
+    ],
+  );
+
+  const handleExport = useCallback(() => {
+    const content = formatTrustRootForExport(trustRootJson);
+    const filename = buildExportFilename(activeProfile.name);
+    const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    link.click();
+    URL.revokeObjectURL(url);
+  }, [activeProfile.name, trustRootJson]);
+
+  const openRenameForm = useCallback(() => {
+    if (activeProfile.readonly) return;
+    setInlineError(null);
+    setDraftName(activeProfile.name);
+    setInlineMode('rename');
+  }, [activeProfile.name, activeProfile.readonly]);
+
+  const openSaveManualForm = useCallback(() => {
+    setInlineError(null);
+    setPendingImportJson(null);
+    setDraftName(catalog.trustRoots.defaultImportedName);
+    setInlineMode('save-manual');
+  }, [catalog.trustRoots.defaultImportedName]);
+
+  const openNewProfileForm = useCallback(() => {
+    setInlineError(null);
+    setPendingImportJson(null);
+    setDraftName('');
+    setManualOpen(true);
+    setInlineMode('create-new');
+  }, []);
+
+  const handleCancelInline = useCallback(() => {
+    if (inlineMode === 'save-import') {
+      handleTrustRootJsonChange(activeProfile.trustRootJson);
+    }
+    setInlineMode('none');
+    setPendingImportJson(null);
+    setDraftName('');
+    setInlineError(null);
+  }, [activeProfile.trustRootJson, handleTrustRootJsonChange, inlineMode]);
+
+  const handleConfirmInline = useCallback(() => {
+    const trimmed = draftName.trim();
+    if (trimmed === '') {
+      setInlineError(picker.emptyNameError);
+      return;
+    }
+
+    if (inlineMode === 'rename') {
+      onRenameProfile(activeProfile.id, trimmed);
+    } else if (inlineMode === 'save-import') {
+      onCreateProfile(trimmed, pendingImportJson ?? trustRootJson);
+    } else if (inlineMode === 'save-manual' || inlineMode === 'create-new') {
+      onCreateProfile(trimmed, trustRootJson);
+    }
+
+    setInlineMode('none');
+    setPendingImportJson(null);
+    setDraftName('');
+    setInlineError(null);
+  }, [
+    activeProfile.id,
+    draftName,
+    inlineMode,
+    onCreateProfile,
+    onRenameProfile,
+    pendingImportJson,
+    picker.emptyNameError,
+    trustRootJson,
+  ]);
+
+  const handleDelete = useCallback(() => {
+    if (activeProfile.readonly) return;
+    setInlineMode('none');
+    setPendingImportJson(null);
+    setInlineError(null);
+    onDeleteProfile(activeProfile.id);
+  }, [activeProfile.id, activeProfile.readonly, onDeleteProfile]);
+
+  const fingerprints =
+    validation?.ok && Array.isArray(validation.fingerprints) && validation.fingerprints.length > 0
+      ? validation.fingerprints
+      : fallbackFingerprints;
+
+  const keyCountBadge = validating ? (
+    <span
+      className="ovb-pill ovb-pill--compact ovb-pill--pending"
+      data-testid="trust-root-validation-badge"
+    >
+      {picker.validatingKeys}
+    </span>
+  ) : validation ? (
+    <span
+      className={`ovb-pill ovb-pill--compact ${
+        validation.ok ? 'ovb-pill--verified' : 'ovb-pill--error'
+      }`}
+      data-testid="trust-root-validation-badge"
+    >
+      {validation.ok ? picker.validKeysCount(validation.keyCount) : picker.invalidTrustRoot}
+    </span>
+  ) : fallbackFingerprints.length > 0 ? (
+    <span
+      className="ovb-pill ovb-pill--compact ovb-pill--verified"
+      data-testid="trust-root-validation-badge"
+    >
+      {picker.validKeysCount(fallbackFingerprints.length)}
+    </span>
+  ) : null;
+
+  return (
+    <section
+      className={`app-trust-root${collapsible ? ' app-trust-root--card' : ''}`}
+      data-testid="trust-root-selector"
+      data-expanded={String(isExpanded)}
+    >
+      {/* Row 1: Compact Profile Selector + Key Count + Import/Export + Expand/Collapse */}
+      <div className="app-trust-root__bar">
+        <div className="app-trust-root__select-group">
+          <KeyRound
+            size={16}
+            strokeWidth={1.75}
+            className="app-trust-root__icon"
+            aria-hidden="true"
+          />
+          <label htmlFor={selectId} className="app-trust-root__label">
+            {picker.profileLabel}
+          </label>
+          <select
+            ref={selectRef}
+            id={selectId}
+            className="app-trust-root__select"
+            data-testid="trust-root-profile-select"
+            value={activeProfile.id}
+            onChange={handleProfileChange}
+          >
+            {builtInPresets.map((preset) => (
+              <option key={preset.id} value={preset.id}>
+                {preset.name}
+              </option>
+            ))}
+            {customProfiles.map((profile) => (
+              <option key={profile.id} value={profile.id}>
+                {profile.name}
+              </option>
+            ))}
+          </select>
+          {keyCountBadge}
+        </div>
+
+        <div className="app-trust-root__actions">
+          <HiddenFileTrigger
+            accept=".json,application/json"
+            inputTestId="trust-root-import-input"
+            onChange={(e) => {
+              void handleImportFileChange(e);
+            }}
+          >
+            {({ open }) => (
+              <button
+                type="button"
+                className="app-trust-root__action-btn"
+                data-testid="trust-root-import-btn"
+                onClick={open}
+              >
+                <Upload size={13} strokeWidth={1.75} aria-hidden="true" />
+                <span>{picker.importButton}</span>
+              </button>
+            )}
+          </HiddenFileTrigger>
+          <button
+            type="button"
+            className="app-trust-root__action-btn"
+            data-testid="trust-root-export-btn"
+            onClick={handleExport}
+          >
+            <Download size={13} strokeWidth={1.75} aria-hidden="true" />
+            <span>{picker.exportButton}</span>
+          </button>
+          {!collapsible && (
+            <>
+              <button
+                type="button"
+                className="app-trust-root__action-btn"
+                data-testid="trust-root-rename-btn"
+                disabled={activeProfile.readonly}
+                onClick={openRenameForm}
+              >
+                {picker.renameButton}
+              </button>
+              <button
+                type="button"
+                className="app-trust-root__action-btn app-trust-root__action-btn--danger"
+                data-testid="trust-root-delete-btn"
+                disabled={activeProfile.readonly}
+                onClick={handleDelete}
+              >
+                {picker.deleteButton}
+              </button>
+            </>
+          )}
+          {collapsible && (
+            <button
+              type="button"
+              className="app-trust-root__toggle-btn"
+              aria-expanded={isExpanded}
+              aria-controls={bodyPanelId}
+              data-testid="trust-root-toggle-btn"
+              onClick={() => setExpanded(!isExpanded)}
+            >
+              {isExpanded ? (
+                <ChevronUp size={15} strokeWidth={1.75} aria-hidden="true" />
+              ) : (
+                <ChevronDown size={15} strokeWidth={1.75} aria-hidden="true" />
+              )}
+              <span>{isExpanded ? picker.collapseButton : picker.expandButton}</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Inline errors or storage notices remain visible even when collapsed */}
+      {validation && !validation.ok && validation.error && (
+        <p className="app-trust-root__error" role="alert" data-testid="trust-root-validation-error">
+          {validation.error}
+        </p>
+      )}
+
+      {inlineError && (
+        <p className="app-trust-root__error" role="alert" data-testid="trust-root-inline-error">
+          {inlineError}
+        </p>
+      )}
+
+      {storageNotice && (
+        <p className="app-trust-root__notice" role="status" data-testid="trust-root-storage-notice">
+          {storageNotice}
+        </p>
+      )}
+
+      {/* Collapsible details body */}
+      <div
+        id={bodyPanelId}
+        hidden={!isExpanded}
+        className="app-trust-root__body"
+        data-testid="trust-root-expanded-body"
+      >
+        {/* Active Key Fingerprints & Scope Strip */}
+        <div className="app-trust-root__fingerprints-strip">
+          <div className="app-trust-root__keys-list">
+            <span className="app-trust-root__keys-label">{picker.activeKeysLabel}</span>
+            {fingerprints.length > 0 && (
+              <span
+                className="app-trust-root__fingerprints-line"
+                data-testid="trust-root-fingerprints"
+              >
+                {fingerprints.map((fp, idx) => (
+                  <span key={fp}>
+                    {idx > 0 ? ' · ' : ''}
+                    <code className="app-trust-root__fp-chip">{fp}</code>
+                  </span>
+                ))}
+              </span>
+            )}
+          </div>
+          <p className="app-trust-root__scope-note">{picker.scopeNote}</p>
+        </div>
+
+        {/* Inline Save / Rename form */}
+        {inlineMode !== 'none' && (
+          <div
+            className="app-trust-root__inline-form"
+            data-testid={
+              inlineMode === 'rename' ? 'trust-root-rename-form' : 'trust-root-save-form'
+            }
+          >
+            <label htmlFor={nameInputId} className="app__sr-only">
+              {picker.profileNameLabel}
+            </label>
+            <Input
+              id={nameInputId}
+              size="sm"
+              value={draftName}
+              onChange={(e) => {
+                setDraftName(e.target.value);
+                if (inlineError) setInlineError(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleConfirmInline();
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  handleCancelInline();
+                }
+              }}
+              placeholder={picker.profileNamePlaceholder}
+              data-testid="trust-root-name-input"
+            />
+            <button
+              type="button"
+              className="ovb-btn ovb-btn--primary app-trust-root__form-btn"
+              data-testid={
+                inlineMode === 'rename'
+                  ? 'trust-root-confirm-rename-btn'
+                  : 'trust-root-confirm-save-btn'
+              }
+              onClick={handleConfirmInline}
+            >
+              {picker.saveButton}
+            </button>
+            <button
+              type="button"
+              className="app-trust-root__action-btn"
+              data-testid="trust-root-cancel-btn"
+              onClick={handleCancelInline}
+            >
+              {picker.cancelButton}
+            </button>
+          </div>
+        )}
+
+        {/* One-click Save as profile prompt when trust root loaded via FileDropzone */}
+        {pendingDropzoneProfile !== null && inlineMode === 'none' && onSaveDropzoneProfile && (
+          <div className="app-trust-root__dropzone-banner" data-testid="trust-root-dropzone-banner">
+            <span className="app-trust-root__description">
+              {picker.dropzoneSavePrompt(pendingDropzoneProfile.suggestedName)}
+            </span>
+            <button
+              type="button"
+              className="ovb-btn ovb-btn--primary app-trust-root__form-btn"
+              data-testid="trust-root-dropzone-save-btn"
+              onClick={onSaveDropzoneProfile}
+            >
+              {picker.saveAsProfileButton}
+            </button>
+          </div>
+        )}
+
+        {/* Metadata Strip + Custom Profile Actions */}
+        <div className="app-trust-root__metadata-strip" data-testid="trust-root-metadata-strip">
+          <div className="app-trust-root__summary-left">
+            <span className="app-trust-root__description" data-testid="trust-root-description">
+              {activeProfile.description}
+            </span>
+            <span className="app-trust-root__kind-tag" data-testid="trust-root-kind-badge">
+              {activeProfile.readonly ? picker.builtInBadge : picker.customBadge}
+            </span>
+          </div>
+
+          {collapsible && (
+            <div className="app-trust-root__actions">
+              <button
+                type="button"
+                className="app-trust-root__action-btn"
+                data-testid="trust-root-new-btn"
+                onClick={openNewProfileForm}
+              >
+                <Plus size={13} strokeWidth={1.75} aria-hidden="true" />
+                <span>{picker.newProfileButton}</span>
+              </button>
+              <button
+                type="button"
+                className="app-trust-root__action-btn"
+                data-testid="trust-root-rename-btn"
+                disabled={activeProfile.readonly}
+                onClick={openRenameForm}
+              >
+                {picker.renameButton}
+              </button>
+              <button
+                type="button"
+                className="app-trust-root__action-btn app-trust-root__action-btn--danger"
+                data-testid="trust-root-delete-btn"
+                disabled={activeProfile.readonly}
+                onClick={handleDelete}
+              >
+                {picker.deleteButton}
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Collapsible "Edit JSON manually" disclosure */}
+        <div className="app-trust-root__disclosure">
+          <button
+            type="button"
+            className="app-trust-root__disclosure-btn"
+            aria-expanded={manualOpen}
+            aria-controls={manualPanelId}
+            data-testid="trust-root-manual-toggle"
+            onClick={() => setManualOpen((prev) => !prev)}
+          >
+            <ChevronRight
+              size={16}
+              strokeWidth={1.75}
+              className={`app-trust-root__chevron ${manualOpen ? 'app-trust-root__chevron--open' : ''}`}
+              aria-hidden="true"
+            />
+            <span>{catalog.app.attestationForm.manualEditorToggle}</span>
+          </button>
+
+          <div
+            id={manualPanelId}
+            hidden={!manualOpen}
+            className="app-trust-root__manual-panel"
+            data-testid="trust-root-manual-panel"
+          >
+            <label htmlFor={trustRootInputId} className="app__sr-only">
+              {catalog.app.attestationForm.trustRootLabel}
+            </label>
+            <Textarea
+              id={trustRootInputId}
+              rows={4}
+              value={trustRootJson}
+              onChange={(e) => handleTrustRootJsonChange(e.target.value)}
+              placeholder={catalog.app.attestationForm.trustRootPlaceholder}
+              data-testid="trust-root-textarea"
+            />
+            {isDirty && (
+              <div className="app-trust-root__manual-actions">
+                {!activeProfile.readonly && (
+                  <button
+                    type="button"
+                    className="app-trust-root__action-btn"
+                    data-testid="trust-root-update-btn"
+                    onClick={() => onUpdateProfileJson(activeProfile.id, trustRootJson)}
+                  >
+                    {picker.updateProfileButton}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="app-trust-root__action-btn"
+                  data-testid="trust-root-save-manual-btn"
+                  onClick={openSaveManualForm}
+                >
+                  {picker.saveAsProfileButton}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}

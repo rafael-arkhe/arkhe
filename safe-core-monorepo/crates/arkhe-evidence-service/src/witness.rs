@@ -464,14 +464,56 @@ impl WitnessQuorumAnchor {
         &self.trust
     }
 
+    /// Verifica se uma coassinatura recebida pertence a uma testemunha confiável fixada
+    /// em `self.trust` e possui assinatura Ed25519 válida sobre `witness_msg`.
+    fn is_valid_trusted_cosignature(&self, cosig: &WitnessCosignature, witness_msg: &[u8]) -> bool {
+        let Some(trusted) = self
+            .trust
+            .trusted_witnesses
+            .iter()
+            .find(|w| w.witness_id == cosig.witness_id)
+        else {
+            return false;
+        };
+        if cosig.public_key_hex != trusted.public_key_hex {
+            return false;
+        }
+        let Ok(pk_bytes) = decode_32(&trusted.public_key_hex) else {
+            return false;
+        };
+        let Ok(vk) = VerifyingKey::from_bytes(&pk_bytes) else {
+            return false;
+        };
+        let Ok(sig_bytes) = hex::decode(&cosig.signature_hex) else {
+            return false;
+        };
+        let Ok(sig_arr): Result<[u8; 64], _> = sig_bytes.try_into() else {
+            return false;
+        };
+        let sig = Ed25519Signature::from_bytes(&sig_arr);
+        vk.verify(witness_msg, &sig).is_ok()
+    }
+
     /// Ancora o checkpoint junto ao quórum remoto em paralelo, anexando as coassinaturas válidas.
     ///
-    /// Falha fechado (`WitnessQuorumFailed`) se menos de `quorum_threshold`
-    /// testemunhas distintas responderem com coassinaturas válidas.
+    /// Encerra antecipadamente e cancela as tarefas restantes assim que `quorum_threshold`
+    /// coassinaturas confiáveis válidas forem obtidas, ou falha fechado imediatamente
+    /// (`WitnessQuorumFailed`) quando o limiar se torna matematicamente inalcançável.
     pub async fn anchor(
         &self,
         checkpoint: &SignedCheckpoint,
     ) -> Result<SignedCheckpoint, EvidenceClientError> {
+        let mmr_root = decode_32(&checkpoint.mmr_root_hex)?;
+        let latest_hash = decode_32(&checkpoint.latest_record_hash_hex)?;
+        let cp_bytes = SignedCheckpoint::signing_bytes(
+            checkpoint.tree_size,
+            &mmr_root,
+            &latest_hash,
+            checkpoint.timestamp,
+        );
+        let att_digest = checkpoint.attestation.digest();
+        let witness_msg = WitnessCosignature::signing_bytes(&cp_bytes, &att_digest);
+
         let mut join_set = JoinSet::new();
         for witness in &self.witnesses {
             let witness = Arc::clone(witness);
@@ -485,9 +527,19 @@ impl WitnessQuorumAnchor {
 
         while let Some(res) = join_set.join_next().await {
             if let Ok(Ok(cosig)) = res {
-                if seen.insert(cosig.witness_id.clone()) {
+                if self.is_valid_trusted_cosignature(&cosig, &witness_msg)
+                    && seen.insert(cosig.witness_id.clone())
+                {
                     cosigs.push(cosig);
+                    if cosigs.len() >= self.quorum_threshold {
+                        join_set.abort_all();
+                        break;
+                    }
                 }
+            }
+            if cosigs.len() + join_set.len() < self.quorum_threshold {
+                join_set.abort_all();
+                break;
             }
         }
 
@@ -518,5 +570,260 @@ impl WitnessQuorumAnchor {
     /// Retorna o último checkpoint ancorado pelo quórum.
     pub async fn latest_checkpoint(&self) -> Result<Option<SignedCheckpoint>, EvidenceClientError> {
         Ok(self.latest.read().await.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::enclave::SealedEnclaveSigner;
+    use arkhe_evidence_client::TeePlatform;
+    use std::time::Instant;
+
+    /// Testemunha simulada com atraso configurável, falha imediata ou coassinatura adulterada.
+    struct MockWitness {
+        inner: InMemoryWitness,
+        delay: Duration,
+        corrupt_signature: bool,
+        override_witness_id: Option<String>,
+    }
+
+    impl MockWitness {
+        fn fast(witness_id: &str, seed: [u8; 32]) -> Self {
+            Self {
+                inner: InMemoryWitness::from_seed(witness_id, seed),
+                delay: Duration::ZERO,
+                corrupt_signature: false,
+                override_witness_id: None,
+            }
+        }
+
+        fn delayed(witness_id: &str, seed: [u8; 32], delay: Duration) -> Self {
+            Self {
+                inner: InMemoryWitness::from_seed(witness_id, seed),
+                delay,
+                corrupt_signature: false,
+                override_witness_id: None,
+            }
+        }
+
+        fn failing(witness_id: &str, seed: [u8; 32]) -> Self {
+            let inner = InMemoryWitness::from_seed(witness_id, seed);
+            inner.set_available(false);
+            Self {
+                inner,
+                delay: Duration::ZERO,
+                corrupt_signature: false,
+                override_witness_id: None,
+            }
+        }
+
+        fn corrupted(witness_id: &str, seed: [u8; 32]) -> Self {
+            Self {
+                inner: InMemoryWitness::from_seed(witness_id, seed),
+                delay: Duration::ZERO,
+                corrupt_signature: true,
+                override_witness_id: None,
+            }
+        }
+
+        fn untrusted(witness_id: &str, seed: [u8; 32], spoofed_id: &str) -> Self {
+            Self {
+                inner: InMemoryWitness::from_seed(witness_id, seed),
+                delay: Duration::ZERO,
+                corrupt_signature: false,
+                override_witness_id: Some(spoofed_id.to_string()),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl RemoteWitness for MockWitness {
+        fn witness_id(&self) -> &str {
+            self.inner.witness_id()
+        }
+
+        fn trusted_descriptor(&self) -> TrustedWitness {
+            self.inner.trusted_descriptor()
+        }
+
+        async fn cosign(
+            &self,
+            checkpoint: &SignedCheckpoint,
+            trust: &PinnedEnclaveTrust,
+        ) -> Result<WitnessCosignature, EvidenceClientError> {
+            if !self.delay.is_zero() {
+                tokio::time::sleep(self.delay).await;
+            }
+            let mut cosig = self.inner.cosign(checkpoint, trust).await?;
+            if let Some(ref spoofed) = self.override_witness_id {
+                cosig.witness_id = spoofed.clone();
+            }
+            if self.corrupt_signature {
+                cosig.signature_hex = hex::encode([0xFFu8; 64]);
+            }
+            Ok(cosig)
+        }
+    }
+
+    fn make_signer_and_checkpoint() -> (SealedEnclaveSigner, SignedCheckpoint) {
+        let att_root_key = SigningKey::from_bytes(&[0x42u8; 32]);
+        let signer = SealedEnclaveSigner::generate(
+            TeePlatform::IntelTdx,
+            "tdx-mrtd-00112233445566778899aabbccddeeff",
+            &att_root_key,
+        )
+        .expect("enclave signer");
+        let checkpoint = signer
+            .sign_checkpoint(1, &[0x11u8; 32], &[0x22u8; 32], 1_700_000_000)
+            .expect("sign checkpoint");
+        (signer, checkpoint)
+    }
+
+    #[tokio::test]
+    async fn quorum_short_circuits_with_slow_straggler() {
+        let (signer, checkpoint) = make_signer_and_checkpoint();
+        let w1 = Arc::new(MockWitness::fast("witness-1", [1u8; 32]));
+        let w2 = Arc::new(MockWitness::fast("witness-2", [2u8; 32]));
+        let w3 = Arc::new(MockWitness::delayed(
+            "witness-3",
+            [3u8; 32],
+            Duration::from_secs(3),
+        ));
+
+        let trust = signer.pinned_trust(
+            vec![
+                w1.trusted_descriptor(),
+                w2.trusted_descriptor(),
+                w3.trusted_descriptor(),
+            ],
+            2,
+        );
+        let anchor =
+            WitnessQuorumAnchor::new(vec![w1, w2, w3], 2, trust.clone()).expect("quorum anchor");
+
+        let start = Instant::now();
+        let anchored = anchor
+            .anchor(&checkpoint)
+            .await
+            .expect("quórum 2-de-3 deve concluir sem aguardar testemunha lenta");
+        let elapsed = start.elapsed();
+
+        assert!(anchored.witness_cosignatures.len() >= 2);
+        anchored
+            .verify_pinned(&trust)
+            .expect("checkpoint ancorado deve passar em verify_pinned");
+        assert!(
+            elapsed < Duration::from_millis(200),
+            "quórum deveria encerrar em < 200ms com 2 testemunhas rápidas, mas levou {:?}",
+            elapsed
+        );
+    }
+
+    #[tokio::test]
+    async fn quorum_fails_fast_when_threshold_impossible() {
+        let (signer, checkpoint) = make_signer_and_checkpoint();
+        let w1 = Arc::new(MockWitness::failing("witness-1", [1u8; 32]));
+        let w2 = Arc::new(MockWitness::failing("witness-2", [2u8; 32]));
+        let w3 = Arc::new(MockWitness::delayed(
+            "witness-3",
+            [3u8; 32],
+            Duration::from_secs(3),
+        ));
+
+        let trust = signer.pinned_trust(
+            vec![
+                w1.trusted_descriptor(),
+                w2.trusted_descriptor(),
+                w3.trusted_descriptor(),
+            ],
+            2,
+        );
+        let anchor = WitnessQuorumAnchor::new(vec![w1, w2, w3], 2, trust).expect("quorum anchor");
+
+        let start = Instant::now();
+        let err = anchor
+            .anchor(&checkpoint)
+            .await
+            .expect_err("quórum impossível deve falhar fechado imediatamente");
+        let elapsed = start.elapsed();
+
+        assert!(
+            matches!(err, EvidenceClientError::WitnessQuorumFailed(_)),
+            "esperado WitnessQuorumFailed, obtido: {err:?}"
+        );
+        assert!(
+            elapsed < Duration::from_millis(200),
+            "falha rápida de quórum deveria ocorrer em < 200ms, mas levou {:?}",
+            elapsed
+        );
+    }
+
+    #[tokio::test]
+    async fn quorum_ignores_untrusted_cosignature_and_waits_for_valid_quorum() {
+        let (signer, checkpoint) = make_signer_and_checkpoint();
+        let w1 = Arc::new(MockWitness::untrusted(
+            "witness-1",
+            [1u8; 32],
+            "untrusted-rogue",
+        ));
+        let w2 = Arc::new(MockWitness::fast("witness-2", [2u8; 32]));
+        let w3 = Arc::new(MockWitness::delayed(
+            "witness-3",
+            [3u8; 32],
+            Duration::from_millis(50),
+        ));
+
+        let trust = signer.pinned_trust(
+            vec![
+                w1.trusted_descriptor(),
+                w2.trusted_descriptor(),
+                w3.trusted_descriptor(),
+            ],
+            2,
+        );
+        let anchor =
+            WitnessQuorumAnchor::new(vec![w1, w2, w3], 2, trust.clone()).expect("quorum anchor");
+
+        let anchored = anchor
+            .anchor(&checkpoint)
+            .await
+            .expect("coassinatura não confiável não deve impedir quórum das duas válidas");
+        assert_eq!(anchored.witness_cosignatures.len(), 2);
+        anchored
+            .verify_pinned(&trust)
+            .expect("checkpoint ancorado deve passar em verify_pinned");
+    }
+
+    #[tokio::test]
+    async fn quorum_ignores_invalid_signature_and_waits_for_valid_quorum() {
+        let (signer, checkpoint) = make_signer_and_checkpoint();
+        let w1 = Arc::new(MockWitness::corrupted("witness-1", [1u8; 32]));
+        let w2 = Arc::new(MockWitness::fast("witness-2", [2u8; 32]));
+        let w3 = Arc::new(MockWitness::delayed(
+            "witness-3",
+            [3u8; 32],
+            Duration::from_millis(50),
+        ));
+
+        let trust = signer.pinned_trust(
+            vec![
+                w1.trusted_descriptor(),
+                w2.trusted_descriptor(),
+                w3.trusted_descriptor(),
+            ],
+            2,
+        );
+        let anchor =
+            WitnessQuorumAnchor::new(vec![w1, w2, w3], 2, trust.clone()).expect("quorum anchor");
+
+        let anchored = anchor
+            .anchor(&checkpoint)
+            .await
+            .expect("coassinatura inválida não deve provocar aborto precoce");
+        assert_eq!(anchored.witness_cosignatures.len(), 2);
+        anchored
+            .verify_pinned(&trust)
+            .expect("checkpoint ancorado deve passar em verify_pinned");
     }
 }
