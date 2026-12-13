@@ -17,6 +17,7 @@ use arkhe_agi_lean_bridge::{
     quantize_e6, AgiKernelValidator, AgiRsiStepDeltaMetrics, AgiStateMetrics, AgiTransitionMetrics,
     AgiVerdictCode,
 };
+use serde::{Deserialize, Serialize};
 
 use crate::cognition::{MeasuredMetrics, RsiProposalInput};
 use crate::error::DaemonError;
@@ -204,7 +205,7 @@ impl FormalGate {
             });
         }
 
-        if let Some(rsi_input) = rsi {
+        if let Some(rsi_delta) = attested_rsi {
             let contracting_verdict = self
                 .validator
                 .validate_contracting_step(guard.metrics.capability_e6, next.capability_e6);
@@ -217,13 +218,13 @@ impl FormalGate {
             }
 
             let rsi_metrics = AgiRsiStepDeltaMetrics {
-                weight_norm_e6: quantize_e6(rsi_input.weight_norm)
+                weight_norm_e6: quantize_e6(rsi_delta.weight_norm)
                     .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?,
-                loss_before_e6: quantize_e6(rsi_input.loss_before)
+                loss_before_e6: quantize_e6(rsi_delta.loss_before)
                     .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?,
-                loss_after_e6: quantize_e6(rsi_input.loss_after)
+                loss_after_e6: quantize_e6(rsi_delta.loss_after)
                     .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?,
-                entropy_e6: quantize_e6(rsi_input.entropy)
+                entropy_e6: quantize_e6(rsi_delta.entropy)
                     .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?,
                 min_entropy_e6: quantize_e6(self.rsi_bounds.min_entropy)
                     .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?,
@@ -237,7 +238,8 @@ impl FormalGate {
                 guard.violations = guard.violations.saturating_add(1);
                 return Err(DaemonError::FormalVerificationRejected {
                     verdict: rsi_verdict,
-                    detail: "step-delta RSI rejeitado pelo AGIKernel em Lean 4".to_string(),
+                    detail: "step-delta RSI rejeitado pelo AGIKernel em Lean 4 sob limites fixados"
+                        .to_string(),
                 });
             }
         }

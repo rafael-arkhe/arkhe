@@ -33,6 +33,15 @@ message StateMetricsProto {
   uint64 violations = 4;
 }
 
+message RsiDeltaProto {
+  string candidate_label = 1;
+  double score = 2;
+  double weight_norm = 3;
+  double loss_before = 4;
+  double loss_after = 5;
+  double entropy = 6;
+}
+
 message RsiProposalProto {
   string candidate_label = 1;
   double score = 2;
@@ -54,7 +63,8 @@ message ExecuteIntentRequest {
   // Campo legado: descontinuado; métricas de segurança são calculadas exclusivamente no servidor.
   StateMetricsProto proposed_metrics = 5 [deprecated = true];
   ExecutionTarget execution_target = 6;
-  RsiProposalProto rsi_proposal = 7;
+  RsiProposalProto rsi_proposal = 7 [deprecated = true];
+  MetricAttestation metric_attestation = 8;
 }
 
 message ExecutedToolOutput {

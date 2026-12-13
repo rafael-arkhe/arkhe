@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use arkhe_inference::ToolDefinition;
 use arkhe_kernel::temporal_chain::TemporalHashChain;
 use arkhe_kernel::watchdog;
 use arkhe_prompt_detector::{DetectionVerdict, PromptInjectionDetector};
@@ -204,6 +205,7 @@ impl ConstitutionalPolicy {
             "I-01: fail-closed em toda falha de contenção, verificação formal ou enclave TEE",
             "I-02: toda execução de ferramenta exige CapabilityToken válido e não expirado",
             "I-03: todo evento aprovado é encadeado na TemporalHashChain antes da execução",
+            "I-04: argumentos de ferramenta e atestação empírica são validados e vinculados ao hash",
         ];
         let seal = Self::compute_seal(version, &articles);
         Self {
@@ -287,6 +289,14 @@ impl DeterministicContainment {
         })
     }
 
+    /// Registra a definição de parâmetros de uma ferramenta para validação na Camada 2.
+    pub async fn register_tool_definition(&self, definition: ToolDefinition) {
+        self.tool_schemas
+            .write()
+            .await
+            .insert(definition.name.clone(), definition);
+    }
+
     /// Retorna a altura atual da `TemporalHashChain` do `arkhe-kernel`.
     pub async fn chain_height(&self) -> u64 {
         self.temporal_chain
@@ -306,6 +316,7 @@ impl DeterministicContainment {
         let now = Utc::now();
         self.constitution.verify()?;
         let active_version = self.constitution.version();
+        let schemas = self.tool_schemas.read().await;
 
         // Defesa em profundidade: inspeciona também a intenção na Camada 2.
         let intent_detection = self.prompt_detector.detect(&proposal.intent);
@@ -355,6 +366,7 @@ impl DeterministicContainment {
                 arguments_hash_hex,
             });
         }
+        drop(schemas);
 
         // Registra o selo determinístico no `arkhe-kernel` (TemporalHashChain + watchdog),
         // vinculando os digests canônicos da intenção e de todos os argumentos de ferramentas.
@@ -367,6 +379,12 @@ impl DeterministicContainment {
             &approved_tools,
             &tool_argument_hashes,
             active_version,
+            &proposal.attestation.attestation_id,
+            &proposal.attestation.evaluator_key_id,
+            &proposal.attestation.attestation_digest_hex,
+            &proposal.attestation.payload_digest.intent_hash,
+            &proposal.attestation.payload_digest.tool_arguments_hashes,
+            &proposal.attestation.payload_digest.payload_digest,
         ))
         .map_err(|e| {
             DaemonError::ContainmentDenied(format!("falha ao serializar evento de contenção: {e}"))

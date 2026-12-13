@@ -11,6 +11,10 @@ pub enum DaemonError {
     #[error("requisição inválida: {0}")]
     InvalidRequest(String),
 
+    /// Atestação empírica ausente, expirada, reutilizada (replay), adulterada ou com assinatura inválida.
+    #[error("atestação empírica inválida: {0}")]
+    InvalidAttestation(String),
+
     /// Falha na camada cognitiva (`arkhe-agi` / `arkhe-rsi`).
     #[error("falha na camada cognitiva: {0}")]
     Cognition(String),
@@ -53,6 +57,7 @@ impl From<DaemonError> for Status {
     fn from(err: DaemonError) -> Self {
         match err {
             DaemonError::InvalidRequest(msg) => Status::invalid_argument(msg),
+            DaemonError::InvalidAttestation(msg) => Status::permission_denied(msg),
             DaemonError::Cognition(msg) => Status::internal(msg),
             DaemonError::SafetyRejected(msg) => Status::permission_denied(msg),
             DaemonError::ContainmentDenied(msg) => Status::permission_denied(msg),

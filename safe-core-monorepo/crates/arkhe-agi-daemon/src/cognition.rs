@@ -1,4 +1,4 @@
-//! Camada 1 — Cognição e ciclo RSI (`arkhe-agi` + `arkhe-rsi`).
+//! Camada 1 — Cognição, verificação de atestação empírica, dry-run isolado e ciclo RSI.
 //!
 //! Conecta [`AgiCoordinator`] / [`TaskPlanner`] para propor planos cognitivos,
 //! [`PromptInjectionDetector`] para verificação de segurança fail-closed,
@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use arkhe_agent_vm::{AAVMManager, AgentPolicy, LifecycleState};
 use arkhe_agi::{AgiCoordinator, SentencePlanner, TaskPlanner};
 use arkhe_core::{InMemoryAgentMemory, SafetyVerdict, SafetyVerifier};
 use arkhe_evidence_client::{EvidentialClient, FailClosedClient};
@@ -20,9 +21,36 @@ use arkhe_session_evaluator::{SessionEvaluator, SessionTrajectory, Turn, TurnRol
 use async_trait::async_trait;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use tokio::sync::Mutex;
+use serde_json::Value;
+use tokio::sync::{Mutex, RwLock};
 
+use crate::attestation::{
+    compute_canonical_payload_digest, AttestationSource, AttestationVerifier,
+    CanonicalPayloadDigest, SignedMetricAttestation, VerifiedAttestation,
+};
+use crate::containment::validate_json_against_schema;
 use crate::error::DaemonError;
+use crate::execution::ExecutionTarget;
+
+const DRY_RUN_EVALUATOR_KEY_ID: &str = "local-aavm-dry-run";
+const DRY_RUN_FORBIDDEN_CAPABILITIES: &[&str] = &[
+    "net.egress",
+    "fs.write",
+    "hubble_relay",
+    "consensus",
+    "governance_vote",
+];
+const DRY_RUN_FORBIDDEN_RESOURCE_PREFIXES: &[&str] = &[
+    "http://",
+    "https://",
+    "ws://",
+    "wss://",
+    "net://",
+    "tcp://",
+    "udp://",
+    "fs-write://",
+    "db-write://",
+];
 
 /// Chamada de ferramenta proposta pela camada cognitiva.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -168,8 +196,6 @@ impl CognitiveStage {
         let memory = Arc::new(InMemoryAgentMemory::new());
         let inference = Arc::new(NullEngine::new(ModelId::new("arkhe", "daemon-planner")));
         let evaluator = Arc::new(SessionEvaluator::new());
-        // O estágio de proposta cognitiva não grava evidências diretamente;
-        // a persistência evidencial ocorre exclusivamente na Camada 4 (após Lean 4).
         let planning_evidence: Arc<dyn EvidentialClient> = Arc::new(FailClosedClient::new(
             "camada cognitiva não persiste evidências diretamente",
         ));
@@ -257,10 +283,11 @@ impl CognitiveStage {
         }
 
         let plan_summary = format!(
-            "sessao={} nos_dag={} passos={}",
+            "sessao={} nos_dag={} passos={} atestacao={}",
             session_id,
             graph.nodes.len(),
-            planned_steps.len()
+            planned_steps.len(),
+            attestation.attestation_id
         );
 
         // 4. Avalia a trajetória da intenção e do plano via `SessionEvaluator` e calcula

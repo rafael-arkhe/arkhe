@@ -92,12 +92,36 @@ impl AgiControlPlaneService {
 
 #[tonic::async_trait]
 impl AgiControlPlane for AgiControlPlaneService {
+    #[allow(deprecated)]
     async fn execute_intent(
         &self,
         request: Request<ExecuteIntentRequest>,
     ) -> Result<Response<ExecuteIntentResponse>, Status> {
         self.auth.authorize(&request)?;
         let inner = request.into_inner();
+
+        if inner.proposed_metrics.is_some() {
+            return Err(Status::invalid_argument(
+                "campo obsoleto `proposed_metrics` sem assinatura é rejeitado; envie `metric_attestation` assinada ou use dry-run em LocalAavm",
+            ));
+        }
+
+        if let Some(rsi) = &inner.rsi_proposal {
+            let has_caller_bounds = rsi.min_entropy != 0.0
+                || rsi.max_entropy != 0.0
+                || rsi.max_loss_delta != 0.0
+                || !rsi.min_entropy.is_finite()
+                || !rsi.max_entropy.is_finite()
+                || !rsi.max_loss_delta.is_finite();
+            if has_caller_bounds {
+                return Err(Status::invalid_argument(
+                    "limites RSI fornecidos pelo chamador em `rsi_proposal` são rejeitados; use limites constitucionais fixados no daemon via `metric_attestation.measured_rsi`",
+                ));
+            }
+            return Err(Status::invalid_argument(
+                "campo obsoleto `rsi_proposal` sem assinatura é rejeitado; forneça deltas RSI em `metric_attestation.measured_rsi`",
+            ));
+        }
 
         let requested_tools: Vec<ProposedToolCall> = inner
             .requested_tools
@@ -153,7 +177,7 @@ impl AgiControlPlane for AgiControlPlaneService {
                 intent: inner.intent,
                 requested_tools,
                 execution_target,
-                rsi_proposal,
+                metric_attestation,
             })
             .await?;
 

@@ -272,6 +272,7 @@ dependencies = [
  "blake3",
  "chrono",
  "clap",
+ "ed25519-dalek",
  "hex",
  "hyper-util",
  "prost",

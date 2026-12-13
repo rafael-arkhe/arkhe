@@ -17,6 +17,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use subtle::ConstantTimeEq;
 
+use crate::attestation::{
+    compute_canonical_payload_digest, compute_tool_arguments_hash, VerifiedAttestation,
+};
 use crate::cognition::ProposedToolCall;
 use crate::containment::canonical_tool_arguments_hash_hex;
 use crate::error::DaemonError;
@@ -269,8 +272,10 @@ impl ExecutionStage {
         intent_id: &str,
         session_id: &str,
         subject: &str,
+        intent: &str,
         target: ExecutionTarget,
         approved_tools: &[ProposedToolCall],
+        attestation: &VerifiedAttestation,
         receipt: &EvidentialReceipt,
     ) -> Result<(String, Vec<ToolExecutionOutcome>), DaemonError> {
         let attested =
@@ -311,6 +316,23 @@ impl ExecutionStage {
                 let mut outcomes = Vec::with_capacity(approved_tools.len());
                 let exec_result: Result<(), DaemonError> = async {
                     for (idx, tool) in approved_tools.iter().enumerate() {
+                        let expected_tool_hash = attestation
+                            .payload_digest
+                            .tool_arguments_hashes
+                            .get(idx)
+                            .ok_or_else(|| {
+                                DaemonError::Execution(format!(
+                                    "hash atestado ausente para ferramenta no índice {idx}"
+                                ))
+                            })?;
+                        let actual_tool_hash = compute_tool_arguments_hash(tool);
+                        if actual_tool_hash != *expected_tool_hash {
+                            return Err(DaemonError::Execution(format!(
+                                "hash de argumentos da ferramenta '{}' diverge do hash atestado",
+                                tool.name
+                            )));
+                        }
+
                         let cap = format!("tool:{}", tool.name);
                         if !policy.allows(&cap) {
                             return Err(DaemonError::Execution(format!(
