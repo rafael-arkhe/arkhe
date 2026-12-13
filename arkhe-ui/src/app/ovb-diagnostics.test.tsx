@@ -233,6 +233,72 @@ describe('OVB structured diagnostics and localization', () => {
     expect(ptPtText).toContain('5. Integridade de ficheiros');
   });
 
+  it('OvbPhaseAccordion localizes known diagnostics in pt-BR and wraps unmapped English fallbacks in <LangText lang="en">', () => {
+    const report: OvbVerificationReport = parseOvbReport(TAMPERED_RAW_JSON);
+    const reportWithUnmapped: OvbVerificationReport = {
+      ...report,
+      phases: [
+        ...report.phases,
+        {
+          number: 6,
+          key: 'wasm_digest',
+          label: '6. WASM Digest',
+          ok: false,
+          passedChecks: 0,
+          totalChecks: 1,
+          error: 'Unmapped raw WASM phase failure',
+          checks: [
+            {
+              id: '6.99',
+              label: 'Unmapped experimental check',
+              ok: false,
+              detail: 'Unmapped raw check detail',
+            },
+          ],
+        },
+      ],
+      receipts: [
+        ...report.receipts,
+        {
+          index: 4,
+          path: 'receipts/05.cbor',
+          receiptId: 'AFIR-05',
+          blake3Hex: 'c'.repeat(64),
+          expectedBlake3Hex: 'd'.repeat(64),
+          ok: false,
+          error: 'Unmapped raw receipt engine error',
+        },
+      ],
+    };
+
+    const { container } = render(
+      <OvbPhaseAccordion
+        phases={reportWithUnmapped.phases}
+        receipts={reportWithUnmapped.receipts}
+        receiptCount={reportWithUnmapped.metadata.receiptCount}
+        expandedPhases={new Set([5, 6, 8])}
+        failedOnlyReceipts={false}
+        copiedKey={null}
+        catalog={PT_BR}
+        onTogglePhase={vi.fn()}
+        onToggleFailedOnly={vi.fn()}
+        onCopy={vi.fn()}
+      />,
+    );
+
+    const text = container.textContent ?? '';
+    expect(text).toContain('Resumo BLAKE3 divergente em receipts/04.cbor');
+    expect(text).toContain('Assinatura ML-DSA-65 inválida no recibo AFIR-04');
+    expect(text).toContain('5. Integridade de arquivos');
+
+    const langSpans = Array.from(container.querySelectorAll('[data-slot="lang-text"][lang="en"]'));
+    const langTexts = langSpans.map((el) => el.textContent);
+    expect(langTexts).toContain('Unmapped raw WASM phase failure');
+    expect(langTexts).toContain('Unmapped experimental check');
+    expect(langTexts).toContain('Unmapped raw check detail');
+    expect(langTexts).toContain('Unmapped raw receipt engine error');
+  });
+
   it('OvbAuditConsole renders localized phase and receipt diagnostics with code pills', () => {
     const report: OvbVerificationReport = parseOvbReport(TAMPERED_RAW_JSON);
     const { container } = render(
