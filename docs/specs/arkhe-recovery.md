@@ -29,4 +29,4 @@ Define o protocolo de recuperação de contas (**Account Recovery**) baseado em 
 |---|---|
 | [`safe-core-monorepo/crates/arkhe-identity/`](../../safe-core-monorepo/crates/arkhe-identity/) | Gestão de identidades e chaves no `safe-core-monorepo` |
 | [`arkhe-monorepo/packages/arkhe-vss/`](../../arkhe-monorepo/packages/arkhe-vss/) | Compartilhamento verificável de segredos (VSS) |
-| [`safe-core-monorepo/crates/arkhe-governance/`](../../safe-core-monorepo/crates/arkhe-governance/) | Regras de quórum e governança |
+| [`arkhe-chain/governance/arkhe-governance/`](https://github.com/rafael-arkhe/arkhe-chain/tree/main/governance/arkhe-governance) | Regras de quórum e governança (consolidado em `rafael-arkhe/arkhe-chain`) |

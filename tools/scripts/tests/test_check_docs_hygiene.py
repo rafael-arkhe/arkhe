@@ -20,7 +20,7 @@ class TestCheckDocsHygiene(unittest.TestCase):
         self.assertNotIn("evidence-cli", binaries)
         self.assertIn("arkhe-cli", packages)
         self.assertIn("arkhe-verify", packages)
-        self.assertIn("arkhe-verify-core", packages)
+        self.assertIn("arkhe-verify-primitives", packages)
 
     def test_rejects_nonexistent_cli_binary_in_fenced_prompt(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -105,6 +105,26 @@ class TestCheckDocsHygiene(unittest.TestCase):
                 cargo_packages={"arkhe-cli", "arkhe-verify", "arkhe-verify-core"},
             )
             self.assertEqual(errors, [])
+
+    def test_ignores_backticked_paths_inside_external_markdown_links(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            doc = root / "README.md"
+            doc.write_text(
+                "# Demo\n\n"
+                "Ver [`formal/lean-llm-agi/`](https://github.com/rafael-arkhe/arkhe-chain/tree/main/formal/lean-llm-agi) "
+                "e [`evidence/`](https://github.com/rafael-arkhe/arkhe-chain/tree/main/evidence).\n"
+                "Caminho local quebrado: `missing/local/path/`.\n",
+                encoding="utf-8",
+            )
+            errors = cdh.check_document(
+                "README.md",
+                root,
+                {"README.md"},
+                cargo_binaries=set(),
+                cargo_packages=set(),
+            )
+            self.assertEqual(errors, [(4, "backtick-path", "missing/local/path/")])
 
 
 if __name__ == "__main__":
