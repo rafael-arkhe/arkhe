@@ -5,6 +5,9 @@ on:
     paths:
       - 'verification/arkhe-proof-release/**'
       - 'safe-core-monorepo/crates/arkhe-verify-primitives/**'
+      - 'safe-core-monorepo/crates/arkhe-pqc-core/**'
+      - 'safe-core-monorepo/crates/arkhe-mmr/**'
+      - 'safe-core-monorepo/crates/arkhe-l10n/**'
       - '.github/workflows/build-verify-wasm.yml'
     tags:
       - 'v*'
@@ -14,6 +17,9 @@ on:
     paths:
       - 'verification/arkhe-proof-release/**'
       - 'safe-core-monorepo/crates/arkhe-verify-primitives/**'
+      - 'safe-core-monorepo/crates/arkhe-pqc-core/**'
+      - 'safe-core-monorepo/crates/arkhe-mmr/**'
+      - 'safe-core-monorepo/crates/arkhe-l10n/**'
       - '.github/workflows/build-verify-wasm.yml'
   workflow_dispatch:
 concurrency:
