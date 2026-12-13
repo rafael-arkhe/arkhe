@@ -678,7 +678,7 @@ describe('OvbAuditConsole accessibility primitives (SC 4.1.2, 2.5.3, 2.1.1, 4.1.
     if (revealActualBtn) click(revealActualBtn);
     expect(revealActualBtn?.getAttribute('aria-pressed')).toBe('true');
     expect(actualCell?.textContent).toContain(actualHex);
-    expect(actualCell?.querySelector('.ovb-mono-code--expanded')).not.toBeNull();
+    expect(actualCell?.classList.contains('ovb-mono-code--expanded')).toBe(true);
 
     if (revealExpectedBtn) click(revealExpectedBtn);
     expect(revealExpectedBtn?.getAttribute('aria-pressed')).toBe('true');
@@ -686,12 +686,20 @@ describe('OvbAuditConsole accessibility primitives (SC 4.1.2, 2.5.3, 2.1.1, 4.1.
 
     const polite = container.querySelector('[data-slot="live-announcer-polite"]');
     if (copyActualBtn) click(copyActualBtn);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     expect(writeText).toHaveBeenCalledWith(actualHex);
     expect(polite?.textContent).toContain(
       PT_BR.app.ovb.copiedAnnouncement(`receipt-04 (${PT_BR.app.ovb.receiptActualLabel})`),
     );
 
     if (copyExpectedBtn) click(copyExpectedBtn);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     expect(writeText).toHaveBeenCalledWith(expectedHex);
     expect(polite?.textContent).toContain(
       PT_BR.app.ovb.copiedAnnouncement(`receipt-04 (${PT_BR.app.ovb.receiptExpectedLabel})`),

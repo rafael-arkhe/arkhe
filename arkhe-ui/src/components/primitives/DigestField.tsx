@@ -1,0 +1,296 @@
+import { Check, Copy, Eye, EyeOff } from 'lucide-react';
+import * as React from 'react';
+
+import { type MessageCatalog, useLocale } from '../../i18n';
+import { cn } from '../../lib/cn';
+import { useLiveAnnouncer } from './LiveAnnouncer';
+
+export type DigestFieldLayout = 'stacked' | 'compact' | 'bar';
+
+export interface DigestFieldProps {
+  /** Cryptographic digest or hash value. Renders `emptyText` without actions when null or empty. */
+  value: string | null | undefined;
+  /** Human-readable field label used for button `aria-label`s and polite copy announcements. */
+  label: string;
+  /** Visual layout variant: stacked metadata row, compact table cell, or full-width digest bar. */
+  layout?: DigestFieldLayout;
+  /** Optional algorithm prefix (e.g. `"blake3"`, `"mmr"`, `"sha256"`). */
+  prefix?: string;
+  /** Exact value written to the clipboard. Defaults to `value` (or `${prefix}:${value}` in bar layout). */
+  copyValue?: string;
+  /** Optional custom formatter for the collapsed value. */
+  formatCollapsed?: (value: string) => string;
+  /** Optional custom formatter for the expanded/full value. */
+  formatExpanded?: (value: string) => string;
+  /** Whether to render a keyboard-operable reveal toggle (`aria-pressed`). Defaults to `layout !== 'bar'`. */
+  revealable?: boolean;
+  /** Highlights the digest and action buttons as mismatched/invalid. */
+  mismatch?: boolean;
+  /** Visible text for the copy button (used in `'bar'` layout). */
+  copyButtonLabel?: string;
+  /** Visible text for the copy button after a successful copy (used in `'bar'` layout). */
+  copiedButtonLabel?: string;
+  /** Optional custom polite live-region announcement on copy success. */
+  announcement?: string;
+  /** Placeholder text when `value` is null or empty. Defaults to `'—'`. */
+  emptyText?: string;
+  /** Optional catalog override when rendered outside `<LocaleProvider>`. */
+  catalog?: MessageCatalog;
+  /** Optional `data-testid` applied to the digest value element. */
+  valueTestId?: string;
+  /** Optional `data-testid` applied to the reveal toggle button. */
+  revealButtonTestId?: string;
+  /** Optional `data-testid` applied to the copy button. */
+  copyButtonTestId?: string;
+  /** Optional extra CSS class on the root container. */
+  className?: string;
+  /** Optional callback invoked only after the clipboard write succeeds. */
+  onCopied?: (copiedText: string) => void;
+}
+
+const COPY_FEEDBACK_MS = 1500;
+
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+    return false;
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function defaultFormatCollapsed(value: string, prefix?: string): string {
+  if (prefix) {
+    if (value.length <= 12) return `${prefix}:${value}`;
+    return `${prefix}:${value.slice(0, 4)}…${value.slice(-4)}`;
+  }
+  if (value.length <= 14) return value;
+  return `${value.slice(0, 8)}…${value.slice(-4)}`;
+}
+
+/**
+ * Shared accessible cryptographic digest primitive (`@arkhe/ui`).
+ *
+ * Encodes keyboard-operable full-value reveal (`aria-pressed`), safe clipboard
+ * copying with fallback handling, and polite live-region announcements via
+ * `useLiveAnnouncer` without moving focus (WCAG 2.2 SC 2.1.1 G202, SC 4.1.3 ARIA22).
+ */
+export function DigestField({
+  value,
+  label,
+  layout = 'stacked',
+  prefix,
+  copyValue,
+  formatCollapsed,
+  formatExpanded,
+  revealable,
+  mismatch = false,
+  copyButtonLabel,
+  copiedButtonLabel,
+  announcement,
+  emptyText = '—',
+  catalog: catalogOverride,
+  valueTestId,
+  revealButtonTestId,
+  copyButtonTestId,
+  className,
+  onCopied,
+}: DigestFieldProps) {
+  const { catalog: contextCatalog } = useLocale();
+  const catalog = catalogOverride ?? contextCatalog;
+  const { announce } = useLiveAnnouncer();
+
+  const [isRevealed, setIsRevealed] = React.useState(false);
+  const [isCopied, setIsCopied] = React.useState(false);
+  const mountedRef = React.useRef(true);
+  const copyTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const normalizedValue = value && value.length > 0 ? value : null;
+  const canReveal = revealable ?? layout !== 'bar';
+  const showFull = !canReveal || isRevealed;
+
+  const displayValue = React.useMemo(() => {
+    if (!normalizedValue) return emptyText;
+    if (showFull) {
+      if (formatExpanded) return formatExpanded(normalizedValue);
+      if (layout === 'bar' && prefix) return `${prefix}:${normalizedValue}`;
+      return normalizedValue;
+    }
+    if (formatCollapsed) return formatCollapsed(normalizedValue);
+    return defaultFormatCollapsed(normalizedValue, prefix);
+  }, [normalizedValue, emptyText, showFull, formatExpanded, formatCollapsed, layout, prefix]);
+
+  const clipboardPayload = React.useMemo(() => {
+    if (!normalizedValue) return '';
+    if (copyValue !== undefined) return copyValue;
+    if (layout === 'bar' && prefix) return `${prefix}:${normalizedValue}`;
+    return normalizedValue;
+  }, [normalizedValue, copyValue, layout, prefix]);
+
+  const handleCopy = React.useCallback(() => {
+    if (!normalizedValue) return;
+    void copyTextToClipboard(clipboardPayload).then((ok) => {
+      if (!mountedRef.current || !ok) return;
+      setIsCopied(true);
+      announce(announcement ?? catalog.app.ovb.copiedAnnouncement(label), 'polite');
+      onCopied?.(clipboardPayload);
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = setTimeout(() => {
+        if (mountedRef.current) {
+          setIsCopied(false);
+        }
+      }, COPY_FEEDBACK_MS);
+    });
+  }, [normalizedValue, clipboardPayload, announce, announcement, catalog, label, onCopied]);
+
+  const toggleReveal = React.useCallback(() => {
+    setIsRevealed((prev) => !prev);
+  }, []);
+
+  const revealAriaLabel = isRevealed
+    ? catalog.app.ovb.hideFullValueAriaLabel(label)
+    : catalog.app.ovb.revealFullValueAriaLabel(label);
+  const copyAriaLabel = catalog.app.ovb.copyDigestAriaLabel(label);
+  const iconSize = layout === 'stacked' ? 15 : 14;
+
+  if (layout === 'bar') {
+    const visibleCopyText = isCopied
+      ? (copiedButtonLabel ?? catalog.app.ovb.copiedLabel)
+      : (copyButtonLabel ?? catalog.app.ovb.copyButton);
+
+    return (
+      <div
+        className={cn('gguf-digest-bar arkhe-digest-field arkhe-digest-field--bar', className)}
+        data-slot="digest-field"
+        data-layout="bar"
+        data-mismatch={mismatch ? 'true' : undefined}
+      >
+        <code
+          className={cn('gguf-digest-bar__value', mismatch && 'ovb-mono-code--danger')}
+          data-testid={valueTestId}
+          title={normalizedValue ? clipboardPayload : undefined}
+        >
+          {displayValue}
+        </code>
+        {normalizedValue && (
+          <div className="arkhe-digest-field__actions">
+            {canReveal && (
+              <button
+                type="button"
+                className={cn('ovb-icon-btn', mismatch && 'ovb-icon-btn--danger')}
+                aria-pressed={isRevealed}
+                aria-label={revealAriaLabel}
+                title={revealAriaLabel}
+                data-testid={revealButtonTestId}
+                onClick={toggleReveal}
+              >
+                {isRevealed ? (
+                  <EyeOff size={iconSize} strokeWidth={1.75} aria-hidden="true" />
+                ) : (
+                  <Eye size={iconSize} strokeWidth={1.75} aria-hidden="true" />
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              className="ovb-btn ovb-btn--compact ovb-btn--secondary"
+              data-testid={copyButtonTestId}
+              onClick={handleCopy}
+            >
+              {isCopied ? (
+                <Check size={iconSize} strokeWidth={2} aria-hidden="true" />
+              ) : (
+                <Copy size={iconSize} strokeWidth={1.75} aria-hidden="true" />
+              )}
+              <span>{visibleCopyText}</span>
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  const rootClassName =
+    layout === 'compact'
+      ? cn('arkhe-digest-field arkhe-digest-field--compact', className)
+      : cn('ovb-meta-list__value-row arkhe-digest-field arkhe-digest-field--stacked', className);
+
+  const valueClassName = cn(
+    'ovb-mono-code',
+    mismatch && 'ovb-mono-code--danger',
+    showFull ? 'ovb-mono-code--expanded' : 'ovb-mono-code--truncate',
+  );
+
+  return (
+    <div
+      className={rootClassName}
+      data-slot="digest-field"
+      data-layout={layout}
+      data-mismatch={mismatch ? 'true' : undefined}
+    >
+      <span
+        className={valueClassName}
+        data-testid={valueTestId}
+        title={normalizedValue ?? undefined}
+      >
+        {displayValue}
+      </span>
+      {normalizedValue && (
+        <div
+          className={
+            layout === 'stacked' ? 'ovb-meta-list__actions' : 'arkhe-digest-field__actions'
+          }
+        >
+          {canReveal && (
+            <button
+              type="button"
+              className={cn('ovb-icon-btn', mismatch && 'ovb-icon-btn--danger')}
+              aria-pressed={isRevealed}
+              aria-label={revealAriaLabel}
+              title={revealAriaLabel}
+              data-testid={revealButtonTestId}
+              onClick={toggleReveal}
+            >
+              {isRevealed ? (
+                <EyeOff size={iconSize} strokeWidth={1.75} aria-hidden="true" />
+              ) : (
+                <Eye size={iconSize} strokeWidth={1.75} aria-hidden="true" />
+              )}
+            </button>
+          )}
+          <button
+            type="button"
+            className={cn('ovb-icon-btn', mismatch && 'ovb-icon-btn--danger')}
+            aria-label={copyAriaLabel}
+            title={isCopied ? catalog.app.ovb.copiedLabel : copyAriaLabel}
+            data-testid={copyButtonTestId}
+            onClick={handleCopy}
+          >
+            {isCopied ? (
+              <Check size={iconSize} strokeWidth={2} aria-hidden="true" />
+            ) : (
+              <Copy size={iconSize} strokeWidth={1.75} aria-hidden="true" />
+            )}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+DigestField.displayName = 'DigestField';

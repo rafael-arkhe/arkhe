@@ -1,4 +1,4 @@
-import { HiddenFileTrigger, Input, LangText, Textarea, useLocale } from '@arkhe/ui';
+import { DiagnosticText, HiddenFileTrigger, Input, Textarea, useLocale } from '@arkhe/ui';
 import {
   ChevronDown,
   ChevronRight,
@@ -557,7 +557,7 @@ export function TrustRootSelector({
       {/* Inline errors or storage notices remain visible even when collapsed */}
       {validation && !validation.ok && validation.error && (
         <p className="app-trust-root__error" role="alert" data-testid="trust-root-validation-error">
-          <LangText lang="en">{validation.error}</LangText>
+          <DiagnosticText message={validation.error} />
         </p>
       )}
 

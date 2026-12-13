@@ -1,9 +1,11 @@
-import { LangText, Textarea, useLocale } from '@arkhe/ui';
-import { type ReactNode, useEffect, useState } from 'react';
+import { DiagnosticText, Textarea, useLocale } from '@arkhe/ui';
+import { useEffect, useState } from 'react';
 
 import { useTrustRoots } from './TrustRootProvider';
 import { TrustRootSelector } from './TrustRootSelector';
 import type { TrustRootValidation, VerifyApi } from './verify-adapter';
+
+const DIAG_SLOT_MARKER = '__ARKHE_DIAG_SLOT__';
 
 export interface TrustRootsViewProps {
   verifyApi: VerifyApi | null;
@@ -50,28 +52,17 @@ export function TrustRootsView({ verifyApi }: TrustRootsViewProps) {
     };
   }, [verifyApi, draftJson]);
 
-  const validationError: ReactNode = (() => {
-    if (!validation || validation.ok) return null;
-    if (validation.error === 'empty') {
-      return catalog.app.desktop.trustRootUi.emptyError;
-    }
-    const detail = validation.error?.trim() ?? '';
-    if (!detail) {
-      return catalog.app.desktop.trustRootUi.invalidError(null);
-    }
-    const sentinel = '\u0000';
-    const parts = catalog.app.desktop.trustRootUi.invalidError(sentinel).split(sentinel);
-    if (parts.length === 2) {
-      return (
-        <>
-          {parts[0]}
-          <LangText lang="en">{detail}</LangText>
-          {parts[1]}
-        </>
-      );
-    }
-    return <LangText lang="en">{detail}</LangText>;
-  })();
+  const hasValidationError = Boolean(validation && !validation.ok);
+  const isEmptyValidationError = Boolean(
+    validation && !validation.ok && validation.error === 'empty',
+  );
+  const rawValidationError =
+    validation && !validation.ok && validation.error && validation.error !== 'empty'
+      ? validation.error
+      : null;
+  const [invalidPrefix, invalidSuffix] = catalog.app.desktop.trustRootUi
+    .invalidError(DIAG_SLOT_MARKER)
+    .split(DIAG_SLOT_MARKER);
 
   return (
     <div className="ovb-stack" data-testid="trust-roots-view">
@@ -100,14 +91,24 @@ export function TrustRootsView({ verifyApi }: TrustRootsViewProps) {
               updateProfileJson(activeProfile.id, nextValue);
             }
           }}
-          aria-invalid={validationError !== null ? true : undefined}
-          aria-describedby={validationError !== null ? errorId : undefined}
+          aria-invalid={hasValidationError ? true : undefined}
+          aria-describedby={hasValidationError ? errorId : undefined}
           placeholder={catalog.app.attestationForm.trustRootPlaceholder}
         />
 
-        {validationError !== null && (
+        {hasValidationError && (
           <p id={errorId} className="app-form__error" role="alert">
-            {validationError}
+            {isEmptyValidationError ? (
+              catalog.app.desktop.trustRootUi.emptyError
+            ) : rawValidationError ? (
+              <DiagnosticText
+                message={rawValidationError}
+                prefix={invalidPrefix}
+                suffix={invalidSuffix}
+              />
+            ) : (
+              catalog.app.desktop.trustRootUi.invalidError(null)
+            )}
           </p>
         )}
       </section>

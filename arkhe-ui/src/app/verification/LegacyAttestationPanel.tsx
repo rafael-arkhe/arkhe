@@ -1,4 +1,12 @@
-import { Badge, Button, FileDropzone, IconButton, LangText, Textarea, useLocale } from '@arkhe/ui';
+import {
+  Badge,
+  Button,
+  DiagnosticText,
+  FileDropzone,
+  IconButton,
+  Textarea,
+  useLocale,
+} from '@arkhe/ui';
 import { ChevronDown, ChevronRight, X } from 'lucide-react';
 import {
   type FormEvent,
@@ -568,7 +576,7 @@ export function LegacyAttestationPanel({
             <>
               <p className="app-result__cause">
                 <span className="app-result__cause-term">{catalog.app.reportCard.causeLabel}</span>{' '}
-                <LangText lang="en">{report.error}</LangText>
+                <DiagnosticText message={report.error} />
               </p>
               <TechnicalDetails
                 detail={report.error}
