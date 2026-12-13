@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 cluster_client.py — Cliente da Cluster Protocol API (BLOCO 483 — v44)
 ================================================================================
@@ -31,7 +30,8 @@ import logging
 import os
 import re
 import time
-from typing import Any, Dict, Generator, List, Optional
+from collections.abc import Generator
+from typing import Any
 
 try:
     import requests
@@ -66,15 +66,15 @@ class ClusterConfig:
     def __init__(
         self,
         base_url: str = DEFAULT_BASE_URL,
-        api_key: Optional[str] = None,
+        api_key: str | None = None,
         default_model: str = DEFAULT_MODEL,
         default_provider: str = "venice",
         max_retries: int = 3,
         retry_delay: float = 1.0,
         timeout: int = 30,
         use_x402: bool = False,
-        private_key: Optional[str] = None,
-        x402_payment_header: Optional[str] = None,
+        private_key: str | None = None,
+        x402_payment_header: str | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key or os.environ.get("CLUSTER_API_KEY")
@@ -115,7 +115,7 @@ class ClusterClient:
     API Key (Bearer) ou x402 (pagamento por requisição com USDC na Base).
     """
 
-    def __init__(self, config: Optional[ClusterConfig] = None) -> None:
+    def __init__(self, config: ClusterConfig | None = None) -> None:
         self.config = config or ClusterConfig.from_env()
         self.session = requests.Session() if requests is not None else None
         self._cost_accumulator = {"requests": 0, "tokens": 0}
@@ -133,7 +133,7 @@ class ClusterClient:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _extract_content(response: Dict[str, Any]) -> str:
+    def _extract_content(response: dict[str, Any]) -> str:
         """Extrai o texto da resposta OpenAI-compatible sem lançar exceção."""
         if not isinstance(response, dict):
             return ""
@@ -144,7 +144,7 @@ class ClusterClient:
         return message.get("content") or ""
 
     @staticmethod
-    def _extract_usage(response: Dict[str, Any]) -> Dict[str, int]:
+    def _extract_usage(response: dict[str, Any]) -> dict[str, int]:
         usage = (response or {}).get("usage") or {}
         return {
             "prompt_tokens": int(usage.get("prompt_tokens", 0)),
@@ -153,7 +153,7 @@ class ClusterClient:
         }
 
     @classmethod
-    def validate_response(cls, response: Dict[str, Any], max_tokens: int) -> bool:
+    def validate_response(cls, response: dict[str, Any], max_tokens: int) -> bool:
         """Valida o contrato da resposta (conteúdo e limites de tokens) via Lean 4."""
         content = cls._extract_content(response)
         usage = cls._extract_usage(response)
@@ -165,7 +165,7 @@ class ClusterClient:
             bool(content),
         )
 
-    def _record_cost(self, response: Dict[str, Any]) -> None:
+    def _record_cost(self, response: dict[str, Any]) -> None:
         usage = self._extract_usage(response)
         self._cost_accumulator["requests"] += 1
         self._cost_accumulator["tokens"] += usage["total_tokens"]
@@ -193,13 +193,13 @@ class ClusterClient:
 
     def chat_completion(
         self,
-        messages: List[Dict[str, str]],
-        model: Optional[str] = None,
-        provider: Optional[str] = None,
+        messages: list[dict[str, str]],
+        model: str | None = None,
+        provider: str | None = None,
         temperature: float = 0.7,
         max_tokens: int = 256,
         stream: bool = False,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         Executa inferência de chat (formato OpenAI).
 
@@ -238,16 +238,16 @@ class ClusterClient:
 
     def _build_payload(
         self,
-        messages: List[Dict[str, str]],
-        model: Optional[str],
-        provider: Optional[str],
+        messages: list[dict[str, str]],
+        model: str | None,
+        provider: str | None,
         temperature: float,
         max_tokens: int,
         stream: bool,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         if provider and provider not in PROVIDERS:
             logger.warning(f"Provedor '{provider}' não está na lista canônica {PROVIDERS}.")
-        payload: Dict[str, Any] = {
+        payload: dict[str, Any] = {
             "model": model or self.config.default_model,
             "messages": messages,
             "temperature": temperature,
@@ -258,9 +258,9 @@ class ClusterClient:
             payload["provider"] = provider
         return payload
 
-    def _chat_with_api_key(self, payload: Dict[str, Any], url: str, stream: bool) -> Dict[str, Any]:
+    def _chat_with_api_key(self, payload: dict[str, Any], url: str, stream: bool) -> dict[str, Any]:
         """Chamada com API Key (Bearer); retries com backoff exponencial."""
-        last_error: Optional[str] = None
+        last_error: str | None = None
         for attempt in range(self.config.max_retries):
             try:
                 response = self.session.post(
@@ -291,7 +291,7 @@ class ClusterClient:
 
         raise ClusterError(599, f"MAX_RETRIES_EXCEEDED ({last_error or 'sem resposta'})")
 
-    def _chat_with_x402(self, payload: Dict[str, Any], url: str) -> Dict[str, Any]:
+    def _chat_with_x402(self, payload: dict[str, Any], url: str) -> dict[str, Any]:
         """
         Fluxo x402: sem auth -> HTTP 402 com 'payment-required' (base64 JSON)
         -> assina pagamento USDC na Base -> resubmete com X-PAYMENT.
@@ -329,7 +329,7 @@ class ClusterClient:
             return self._parse_json(response)
         return {"error": f"HTTP_{response.status_code}", "details": response.text[:400]}
 
-    def _sign_payment(self, payment_info: Dict[str, Any]) -> Optional[str]:
+    def _sign_payment(self, payment_info: dict[str, Any]) -> str | None:
         """
         Retorna o cabeçalho X-PAYMENT assinado ou None se impossível.
         Produção: exigir @x402/fetch (carteira Base). Teste: usar
@@ -345,7 +345,7 @@ class ClusterClient:
         return None
 
     @staticmethod
-    def _parse_json(response: Any) -> Dict[str, Any]:
+    def _parse_json(response: Any) -> dict[str, Any]:
         try:
             return response.json()
         except ValueError:
@@ -357,7 +357,7 @@ class ClusterClient:
     # ------------------------------------------------------------------
 
     def stream_chunks(
-        self, messages: List[Dict[str, str]], **kwargs: Any
+        self, messages: list[dict[str, str]], **kwargs: Any
     ) -> Generator[str, None, None]:
         """
         Streaming SSE: produz os deltas de conteúdo conforme chegam.
@@ -461,7 +461,7 @@ class ClusterClient:
     # ARKHE-JAX: FEEDBACK DE GOVERNANÇA
     # ------------------------------------------------------------------
 
-    def governance_feedback(self, phi_history: List[float]) -> str:
+    def governance_feedback(self, phi_history: list[float]) -> str:
         """
         Pede à LLM novos parâmetros de governança e devolve TEXTO cru no formato
         'chlave = valor' — compatível com LinguisticController.parse_llm_response
@@ -500,7 +500,7 @@ class ArkheJAXClusterBridge:
         self.arkhe = arkhe
         self.fallback_to_defaults = True
 
-    def run_iteration(self, t: float, phi_history: Optional[List[float]] = None) -> Dict[str, Any]:
+    def run_iteration(self, t: float, phi_history: list[float] | None = None) -> dict[str, Any]:
         """Um passo do RSI com feedback real da Cluster Protocol."""
         if phi_history is None:
             phi_history = [
@@ -518,8 +518,8 @@ class ArkheJAXClusterBridge:
         return self.arkhe.run_iteration(feedback, t)
 
     def run_loop(
-        self, t_values: List[float], phi_history: Optional[List[float]] = None
-    ) -> List[Dict[str, Any]]:
+        self, t_values: list[float], phi_history: list[float] | None = None
+    ) -> list[dict[str, Any]]:
         results = []
         history = list(phi_history) if phi_history else []
         for t in t_values:
