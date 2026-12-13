@@ -465,6 +465,13 @@ impl PersistentHashVec {
         self.len += 1;
     }
 
+    /// Appends all hashes from `hashes` in order using copy-on-write path copying.
+    pub fn extend_from_slice(&mut self, hashes: &[[u8; 32]]) {
+        for &hash in hashes {
+            self.push(hash);
+        }
+    }
+
     fn new_path(level: u32, hash: [u8; 32]) -> Arc<HashNode> {
         let mut node = Arc::new(HashNode::Leaf(LeafChunk::single(hash)));
         let mut cur_level = 0;
@@ -538,8 +545,9 @@ impl Index<usize> for PersistentHashVec {
 
 /// Lightweight O(1) rollback checkpoint for [`Mmr`].
 ///
-/// Captures a persistent handle to the radix-tree `nodes`, the post-order node
-/// count, active mountain descriptors, and leaf count without copying node chunks.
+/// Captures the persistent radix-tree snapshot (`nodes`), active mountain
+/// descriptors (at most 64 entries for `u64` leaf counts), and leaf count
+/// without copying the underlying post-order hash chunks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MmrCheckpoint {
     nodes: PersistentHashVec,
@@ -648,7 +656,7 @@ impl Mmr {
     }
 
     /// Captures a lightweight O(1) checkpoint of the current MMR state without
-    /// copying the underlying post-order `nodes` chunks.
+    /// copying the underlying post-order hash chunks.
     pub fn checkpoint(&self) -> MmrCheckpoint {
         MmrCheckpoint {
             nodes: self.nodes.clone(),
@@ -660,7 +668,8 @@ impl Mmr {
 
     /// Rolls back the MMR to a previously captured [`MmrCheckpoint`] in O(1) time.
     ///
-    /// Restores the persistent `nodes` snapshot, `self.mountains`, and `self.leaf_count`.
+    /// Restores `self.nodes`, `self.mountains`, and `self.leaf_count` from the
+    /// persistent snapshot captured in `checkpoint`.
     pub fn rollback(&mut self, checkpoint: MmrCheckpoint) {
         debug_assert!(
             checkpoint.nodes_len <= self.nodes.len(),
@@ -819,9 +828,7 @@ impl Mmr {
                 actual_base_nodes: self.nodes.len(),
             });
         }
-        for &hash in &delta.delta_nodes {
-            self.nodes.push(hash);
-        }
+        self.nodes.extend_from_slice(&delta.delta_nodes);
         self.mountains = Arc::new(delta.mountains);
         self.leaf_count = delta.leaf_count;
         Ok(())
