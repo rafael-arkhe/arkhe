@@ -21,17 +21,21 @@ import {
 import {
   type AttestationReport,
   DEFAULT_EPHEMERAL_TIMEOUT_MS,
+  extractTransferableBuffers,
   type OvbVerificationReport,
   parseOvbReport,
   parseReport,
   parseTrustRootValidation,
   type TrustRootValidation,
+  type VerifyWorkerRequest,
+  type VerifyWorkerResponse,
 } from './verify-protocol';
 
 export {
   type AttestationReport,
   classifyOvbFailure,
   DEFAULT_EPHEMERAL_TIMEOUT_MS,
+  extractTransferableBuffers,
   type OvbCheckReport,
   type OvbFailureKind,
   type OvbMetadata,
@@ -48,16 +52,12 @@ export {
   type VerifyWorkerErrorCode,
 } from './verify-protocol';
 export {
-  createWorkerVerifyApi,
   DEFAULT_WORKER_CRASH_WINDOW_MS,
   DEFAULT_WORKER_MAX_CRASHES,
-  loadVerify,
-  type VerifyApi,
   type VerifyRequestOptions,
   type VerifyWorkerLifecycleEvent,
   type VerifyWorkerLifecycleListener,
   type WorkerFactory,
-  type WorkerLike,
   type WorkerSupervisorOptions,
 } from './verify-worker-supervisor';
 
@@ -86,6 +86,11 @@ export interface VerifyCallOptions {
   timeoutMs?: number;
   /** Sinal de cancelamento que termina imediatamente o worker em execução. */
   signal?: AbortSignal;
+  /**
+   * Quando `true`, transfere o `ArrayBuffer` exclusivo de `bundleBytes` para o worker
+   * sem cópia estruturada (destacando o buffer no chamador). Padrão: `false`.
+   */
+  transfer?: boolean;
 }
 
 /** O que a app pode pedir ao verificador (executa num Web Worker dedicado). */
@@ -126,7 +131,7 @@ export interface VerifyApi {
 
 /** Interface mínima de Worker consumida por `createWorkerVerifyApi` (facilita testes). */
 export interface WorkerLike {
-  postMessage(message: VerifyWorkerRequest): void;
+  postMessage(message: VerifyWorkerRequest, transfer?: Transferable[]): void;
   terminate(): void;
   addEventListener(
     type: 'message',
@@ -249,6 +254,7 @@ export function createWorkerVerifyApi(
     const sendRequest = <T>(
       makeEntry: (resolve: (value: T) => void, reject: (error: Error) => void) => PendingRequest,
       makeMessage: (id: number) => VerifyWorkerRequest,
+      options?: VerifyCallOptions,
     ): Promise<T> => {
       if (disposed) {
         return Promise.reject(new Error('O verificador WASM foi encerrado.'));
@@ -257,7 +263,17 @@ export function createWorkerVerifyApi(
       return new Promise<T>((resolve, reject) => {
         pending.set(id, makeEntry(resolve, reject));
         try {
-          worker.postMessage(makeMessage(id));
+          const message = makeMessage(id);
+          const transfer =
+            options?.transfer === true &&
+            (message.type === 'verify-ovb' || message.type === 'tamper-ovb')
+              ? extractTransferableBuffers(message.bundleBytes)
+              : [];
+          if (transfer.length > 0) {
+            worker.postMessage(message, transfer);
+          } else {
+            worker.postMessage(message);
+          }
         } catch (error: unknown) {
           pending.delete(id);
           reject(error instanceof Error ? error : new Error(String(error)));
@@ -271,13 +287,16 @@ export function createWorkerVerifyApi(
         if (data.type === 'ready') {
           settledInit = true;
           resolveInit({
-            verifyAttestation: (attestationJson, trustRootJson) =>
+            verifyAttestation: (attestationJson, trustRootJson, options) =>
               sendRequest<AttestationReport>(
                 (resolve, reject) => ({ kind: 'attestation', resolve, reject }),
                 (id) => ({ type: 'verify', id, attestationJson, trustRootJson }),
+                options,
               ),
-            verifyOvbBundle: (bundleBytes, trustRootJson, locale) =>
-              sendRequest<OvbVerificationReport>(
+            verifyOvbBundle: (bundleBytes, trustRootJson, optionsOrLocale) => {
+              const locale = typeof optionsOrLocale === 'string' ? optionsOrLocale : undefined;
+              const options = typeof optionsOrLocale === 'string' ? undefined : optionsOrLocale;
+              return sendRequest<OvbVerificationReport>(
                 (resolve, reject) => ({ kind: 'ovb', resolve, reject }),
                 (id) => ({
                   type: 'verify-ovb',
@@ -286,16 +305,20 @@ export function createWorkerVerifyApi(
                   ...(trustRootJson !== undefined ? { trustRootJson } : {}),
                   ...(locale !== undefined ? { locale } : {}),
                 }),
-              ),
-            tamperOvbReceiptByte: (bundleBytes, receiptIndex) =>
+                options,
+              );
+            },
+            tamperOvbReceiptByte: (bundleBytes, receiptIndex, options) =>
               sendRequest<Uint8Array>(
                 (resolve, reject) => ({ kind: 'tamper', resolve, reject }),
                 (id) => ({ type: 'tamper-ovb', id, bundleBytes, receiptIndex }),
+                options,
               ),
-            validateTrustRoot: (trustRootJson) =>
+            validateTrustRoot: (trustRootJson, options) =>
               sendRequest<TrustRootValidation>(
                 (resolve, reject) => ({ kind: 'trust-root', resolve, reject }),
                 (id) => ({ type: 'validate-trust-root', id, trustRootJson }),
+                options,
               ),
             dispose,
           });
@@ -514,7 +537,17 @@ export function createEphemeralVerifyApi(options: EphemeralVerifyApiOptions = {}
             if (data.type === 'ready') {
               ready = true;
               try {
-                activeWorker.postMessage(makeMessage(requestId));
+                const message = makeMessage(requestId);
+                const transfer =
+                  callOptions?.transfer === true &&
+                  (message.type === 'verify-ovb' || message.type === 'tamper-ovb')
+                    ? extractTransferableBuffers(message.bundleBytes)
+                    : [];
+                if (transfer.length > 0) {
+                  activeWorker.postMessage(message, transfer);
+                } else {
+                  activeWorker.postMessage(message);
+                }
               } catch (error: unknown) {
                 finishReject(
                   new Error(
