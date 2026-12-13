@@ -22,6 +22,7 @@ _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 
+import agi_params  # noqa: E402
 import rsi_evidence  # noqa: E402
 import rsi_provenance  # noqa: E402
 
@@ -43,6 +44,10 @@ DEFAULT_MAX_WEIGHT_NORM = 25.0
 DEFAULT_MAX_SPECTRAL_NORM = 2.5
 DEFAULT_MAX_1D_RMS = 1.0
 DEFAULT_WARMUP_STEPS = 5
+DEFAULT_MAX_BACKTRACK_STEPS = 10
+HIGH_DIM_SHARP_WARMUP_THRESHOLD = 64
+HIGH_DIM_SHARP_MIN_WARMUP_STEPS = 10
+STEP_BOUND_MARGIN = 1e-4
 DEFAULT_EIG_JITTER = 0.0
 FIXED_ENSEMBLE_KEY = random.PRNGKey(2024)  # chave fixa p/ compatibilidade de testes
 
@@ -399,6 +404,43 @@ def _clip(grads, clip_norm):
     return jax.tree_util.tree_map(lambda g: g * coeff, grads), gnorm
 
 
+def _scheduled_step_lr(lr, step, warmup_steps, mode, dim):
+    """Cronograma de learning rate com warmup gradual para sharp em alta dimensão."""
+    if warmup_steps <= 0:
+        return lr
+    eff_warmup = warmup_steps
+    if mode == "sharp" and dim >= HIGH_DIM_SHARP_WARMUP_THRESHOLD:
+        eff_warmup = max(warmup_steps, HIGH_DIM_SHARP_MIN_WARMUP_STEPS)
+    if step >= eff_warmup:
+        return lr
+    frac = (step + 1) / eff_warmup
+    if mode == "sharp":
+        return lr * (frac * frac)
+    return lr * frac
+
+
+def _eval_ensemble_entropy_and_purity(
+    Lambda,
+    B,
+    W1,
+    b1,
+    W2,
+    b2,
+    key,
+    n_samples=DEFAULT_ENSEMBLE_N,
+    pert=DEFAULT_PERT,
+    eig_jitter=DEFAULT_EIG_JITTER,
+    density_matrix_fn=density_matrix,
+):
+    """Avalia S(rho) e P=Tr(rho^2) em uma única passagem (Gram dual quando N < dim)."""
+    dim = Lambda.shape[0]
+    if n_samples < dim:
+        mat = gram_matrix(Lambda, B, W1, b1, W2, b2, key, n_samples, pert)
+    else:
+        mat = density_matrix_fn(Lambda, B, W1, b1, W2, b2, key, n_samples, pert)
+    return von_neumann_entropy(mat, eig_jitter), purity(mat)
+
+
 # ==============================================================================
 # CONFIGURAÇÕES OPCIONAIS DE EWC E EXPERIENCE REPLAY (APRENDIZADO CONTÍNUO)
 # ==============================================================================
@@ -470,6 +512,7 @@ def run_training_loop(
     density_matrix_fn=density_matrix,
     steps=DEFAULT_STEPS,
     lr=DEFAULT_LR,
+    mode=DEFAULT_MODE,
     optimizer=DEFAULT_OPTIMIZER,
     n_samples=DEFAULT_ENSEMBLE_N,
     pert=DEFAULT_PERT,
@@ -480,7 +523,9 @@ def run_training_loop(
     max_spectral_norm=DEFAULT_MAX_SPECTRAL_NORM,
     max_1d_rms=DEFAULT_MAX_1D_RMS,
     warmup_steps=DEFAULT_WARMUP_STEPS,
+    max_backtrack_steps=DEFAULT_MAX_BACKTRACK_STEPS,
     eval_key=None,
+    eval_loss_fn=None,
     train_key_mode="stochastic",
     grad_norm_key="grad_norm",
     include_lambda_ratio=False,
@@ -488,7 +533,7 @@ def run_training_loop(
     ewc_config: EWCConfig | None = None,
     replay_config: ReplayBufferConfig | None = None,
 ):
-    """Executa o loop de treino RSI com guardas de NaN, rollback, clipping, warmup e EWC/replay opcionais."""
+    """Executa o loop de treino RSI com guardas de NaN, rollback, clipping, warmup, backtracking e EWC/replay opcionais."""
     params = (state.B, state.W1, state.b1, state.W2, state.b2, state.Lambda)
 
     ewc_active = ewc_config is not None and bool(ewc_config.enabled)
@@ -516,6 +561,11 @@ def run_training_loop(
     if eval_key is None:
         key, eval_key = random.split(key)
 
+    if eval_loss_fn is None:
+
+        def eval_loss_fn(s_val, p_val):
+            return float(s_val) if mode == "sharp" else float(p_val)
+
     if train_key_mode == "fixed":
         key, train_ensemble_key = random.split(key)
     else:
@@ -541,6 +591,9 @@ def run_training_loop(
     hist = {k: [] for k in metric_keys}
     hist["aborted"] = False
     hist["abort_reason"] = None
+
+    max_purity_delta = agi_params.PERTURBATION_TOLERANCE - STEP_BOUND_MARGIN
+    max_loss_delta = agi_params.MAX_STEP_DELTA - STEP_BOUND_MARGIN
 
     for step in range(steps):
         if train_key_mode == "stochastic":
@@ -612,36 +665,82 @@ def run_training_loop(
             break
 
         grads, gnorm = _clip(grads, clip_norm)
-        step_lr = lr * (step + 1) / warmup_steps if warmup_steps > 0 and step < warmup_steps else lr
-        cand_params, cand_opt_state = opt_update(
-            params,
-            grads,
-            opt_state,
-            step_lr,
-            weight_decay=weight_decay,
-            max_weight_norm=max_weight_norm,
-            max_spectral_norm=max_spectral_norm,
-            max_1d_rms=max_1d_rms,
-        )
+        step_lr = _scheduled_step_lr(lr, step, warmup_steps, mode, state.dim)
+        prev_P = hist["P"][-1] if hist["P"] else None
+        prev_loss = hist["loss"][-1] if hist["loss"] else None
 
-        if not _all_finite(cand_params):
-            hist["aborted"] = True
-            hist["abort_reason"] = f"non-finite params at step {step}"
-            print(f"    [!] Abortando treino: {hist['abort_reason']}")
+        cand_lr = step_lr
+        accepted = False
+        aborted_step = False
+        cand_params = params
+        cand_opt_state = opt_state
+        S_val = None
+        eval_loss = None
+
+        for _ in range(max_backtrack_steps + 1):
+            cand_params, cand_opt_state = opt_update(
+                params,
+                grads,
+                opt_state,
+                cand_lr,
+                weight_decay=weight_decay,
+                max_weight_norm=max_weight_norm,
+                max_spectral_norm=max_spectral_norm,
+                max_1d_rms=max_1d_rms,
+            )
+
+            if not _all_finite(cand_params):
+                hist["aborted"] = True
+                hist["abort_reason"] = f"non-finite params at step {step}"
+                print(f"    [!] Abortando treino: {hist['abort_reason']}")
+                aborted_step = True
+                break
+
+            B, W1, b1, W2, b2, Lambda = cand_params
+            # Métricas com chave held-out fixa -> dinâmica pura sem vazamento
+            S_val, P_val = _eval_ensemble_entropy_and_purity(
+                Lambda,
+                B,
+                W1,
+                b1,
+                W2,
+                b2,
+                eval_key,
+                n_samples,
+                pert,
+                eig_jitter,
+                density_matrix_fn=density_matrix_fn,
+            )
+            if not (bool(jnp.isfinite(S_val)) and bool(jnp.isfinite(P_val))):
+                hist["aborted"] = True
+                hist["abort_reason"] = f"non-finite S at step {step}"
+                print(f"    [!] Abortando treino: {hist['abort_reason']}")
+                aborted_step = True
+                break
+
+            eval_loss = float(eval_loss_fn(S_val, P_val))
+            if prev_P is None:
+                accepted = True
+                break
+
+            purity_ok = abs(float(P_val) - prev_P) <= max_purity_delta
+            loss_ok = (eval_loss - prev_loss) <= max_loss_delta
+            if purity_ok and loss_ok:
+                accepted = True
+                break
+
+            cand_lr *= 0.5
+
+        if aborted_step:
             break
 
-        B, W1, b1, W2, b2, Lambda = cand_params
-        # Métricas com chave held-out fixa -> dinâmica pura sem vazamento
-        S_val = entropy_from_ensemble(
-            Lambda, B, W1, b1, W2, b2, eval_key, n_samples, pert, eig_jitter
-        )
-        if not bool(jnp.isfinite(S_val)):
-            hist["aborted"] = True
-            hist["abort_reason"] = f"non-finite S at step {step}"
-            print(f"    [!] Abortando treino: {hist['abort_reason']}")
-            break
+        if not accepted:
+            cand_params, cand_opt_state = params, opt_state
+            S_val = hist["S"][-1]
+            eval_loss = prev_loss
 
         params, opt_state = cand_params, cand_opt_state
+        B, W1, b1, W2, b2, Lambda = params
         newI, newJ = sample_pair_fn(Lambda, k_pair, pert)
         st = state.replace(
             B=B,
@@ -665,7 +764,7 @@ def run_training_loop(
         hist["eff_rank"].append(float(effective_rank(rho)))
         if include_m_norm:
             hist["M_norm"].append(float(jnp.linalg.norm(M)))
-        hist["loss"].append(float(loss))
+        hist["loss"].append(float(eval_loss))
         hist[grad_norm_key].append(float(gnorm))
         weight_norm = float(jnp.sqrt(jnp.sum(B * B) + jnp.sum(W1 * W1) + jnp.sum(W2 * W2)))
         hist["weight_norm"].append(weight_norm)

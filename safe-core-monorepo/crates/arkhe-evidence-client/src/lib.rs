@@ -12,6 +12,7 @@
 compile_error!("a feature `local-dev-simulator` nunca pode ser habilitada em builds de produção");
 
 pub mod client;
+pub mod grpc;
 pub mod types;
 
 #[cfg(any(test, feature = "local-dev-simulator"))]
@@ -31,6 +32,12 @@ pub use arkhe_evidence_verify::{
     ML_DSA_65_CTX, PROFILE_ID, RECORD_HASH_DOMAIN, REPORT_DATA_DOMAIN, WITNESS_COSIGN_DOMAIN,
 };
 pub use client::{EvidentialClient, FailClosedClient, MtlsClientConfig, MtlsEvidentialClient};
+pub use grpc::{
+    build_spiffe_tls_client_config, map_tonic_status, GrpcTransportConfig,
+    SpiffeMtlsChannelManager, TransportConnectError, DEFAULT_GRPC_MAX_MESSAGE_SIZE,
+    DEFAULT_HTTP2_KEEP_ALIVE_INTERVAL, DEFAULT_HTTP2_KEEP_ALIVE_TIMEOUT, DEFAULT_IDLE_TIMEOUT,
+    DEFAULT_MAX_CONNECTION_AGE,
+};
 pub use types::{
     decode_32, verify_records_against_anchor, DaemonRequest, DaemonResponse, EvidenceClientError,
 };

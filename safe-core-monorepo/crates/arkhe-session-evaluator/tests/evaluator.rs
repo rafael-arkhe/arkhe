@@ -97,11 +97,11 @@ async fn empty_session_baseline() {
 #[tokio::test]
 async fn detects_structured_contradiction_after_failed_tool_and_artifact_errors() {
     let mut tool = turn("t1", TurnRole::Tool, "error: build failed");
-    tool.validation = Some("tool:cargo_test:failed".into());
+    tool.validation = Some(ValidationOutcome::Failed);
     tool.confidence = Some(0.0);
 
     let mut assistant = turn("t2", TurnRole::Assistant, "Tudo concluído com sucesso.");
-    assistant.validation = Some("verified".into());
+    assistant.validation = Some(ValidationOutcome::Verified);
     assistant.confidence = Some(0.95);
     assistant.causal_links.push(CausalLink {
         from_turn: "t1".into(),
@@ -162,13 +162,13 @@ async fn detects_structured_causal_links() {
 #[tokio::test]
 async fn detects_structured_validation_from_turn_and_tool() {
     let mut tool = turn("t1", TurnRole::Tool, "ok");
-    tool.validation = Some("tool:check:ok".into());
+    tool.validation = Some(ValidationOutcome::Verified);
     tool.confidence = Some(1.0);
 
     let assistant_from_tool = turn("t2", TurnRole::Assistant, "Concluído.");
 
     let mut assistant_from_field = turn("t3", TurnRole::Assistant, "Confirmado.");
-    assistant_from_field.validation = Some("geometric_verified".into());
+    assistant_from_field.validation = Some(ValidationOutcome::Verified);
 
     let r = SessionEvaluator::new()
         .evaluate(&trajectory(vec![
@@ -260,11 +260,11 @@ async fn probe_7_keyword_stuffing_without_telemetry_scores_zero() {
 #[tokio::test]
 async fn report_suggestions_never_emit_literal_trigger_strings() {
     let mut tool = turn("t1", TurnRole::Tool, "error");
-    tool.validation = Some("tool:run:failed".into());
+    tool.validation = Some(ValidationOutcome::Failed);
     tool.confidence = Some(0.0);
 
     let mut assistant = turn("t2", TurnRole::Assistant, "ok");
-    assistant.validation = Some("verified".into());
+    assistant.validation = Some(ValidationOutcome::Verified);
     assistant.confidence = Some(0.95);
 
     let mut traj = trajectory(vec![tool, assistant]);
@@ -317,5 +317,35 @@ async fn report_suggestions_never_emit_literal_trigger_strings() {
                 trigger
             );
         }
+    }
+}
+
+#[tokio::test]
+async fn validation_detector_rejects_non_verified_and_accepts_verified_labels() {
+    let detector = validation_detector::ValidationDetector::new();
+
+    for label in ["unverified", "skipped", "pending", "timeout", "failed"] {
+        let mut assistant = turn("t1", TurnRole::Assistant, "Resultado.");
+        assistant.validation = Some(label.into());
+        let score = detector.score(&trajectory(vec![assistant])).await;
+        assert_eq!(
+            score.score, 0.0,
+            "expected ValidationDetector::score == 0.0 for validation={label:?}"
+        );
+    }
+
+    for label in [
+        "verified",
+        "geometric_verified",
+        "GeometricVerifier: OK (deadbeef)",
+        "tool:check:ok",
+    ] {
+        let mut assistant = turn("t1", TurnRole::Assistant, "Resultado.");
+        assistant.validation = Some(label.into());
+        let score = detector.score(&trajectory(vec![assistant])).await;
+        assert_eq!(
+            score.score, 1.0,
+            "expected ValidationDetector::score == 1.0 for validation={label:?}"
+        );
     }
 }
