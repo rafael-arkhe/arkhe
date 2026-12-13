@@ -1,7 +1,11 @@
 import {
+  Button,
   DiagnosticText,
   DigestField,
+  Input,
   ScrollableRegion,
+  SegmentedControl,
+  SegmentedControlItem,
   Tab,
   TabList,
   TabPanel,
@@ -27,6 +31,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { MessageCatalog } from '../i18n/types';
+import tabStyles from './OvbAuditConsoleTabs.module.css';
 import { resolveOvbCheckLabel } from './ovb-diagnostics';
 import {
   buildExportFilename,
@@ -451,13 +456,13 @@ export function OvbAuditConsole({
       <Tabs value={activeTab} onValueChange={setActiveTab} idPrefix="ovb">
         <TabList
           variant="underline"
-          className="ovb-tabs"
+          className={tabStyles.tabList}
           aria-label={catalog.app.ovb.tabsAriaLabel}
         >
           <Tab
             variant="underline"
             value="phases"
-            className="ovb-tabs__tab"
+            className={tabStyles.tab}
             data-testid="tab-phases"
           >
             {catalog.app.ovb.tabPhases(report?.passedPhases ?? 0, report?.totalPhases ?? 10)}
@@ -466,7 +471,7 @@ export function OvbAuditConsole({
           <Tab
             variant="underline"
             value="receipts"
-            className="ovb-tabs__tab"
+            className={tabStyles.tab}
             data-testid="tab-receipts"
           >
             {catalog.app.ovb.tabReceipts(receiptCount)}
@@ -475,7 +480,7 @@ export function OvbAuditConsole({
           <Tab
             variant="underline"
             value="metadata"
-            className="ovb-tabs__tab"
+            className={tabStyles.tab}
             data-testid="tab-metadata"
           >
             {catalog.app.ovb.tabMetadata}
@@ -484,7 +489,7 @@ export function OvbAuditConsole({
           <Tab
             variant="underline"
             value="raw-json"
-            className="ovb-tabs__tab"
+            className={tabStyles.tab}
             data-testid="tab-raw-json"
           >
             {catalog.app.ovb.tabRawJson}

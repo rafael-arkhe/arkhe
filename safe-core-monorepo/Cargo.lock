@@ -385,6 +385,9 @@ dependencies = [
  "async-trait",
  "ed25519-dalek",
  "hex",
+ "hyper-util",
+ "prost",
+ "protoc-bin-vendored",
  "rcgen",
  "rustls",
  "rustls-pemfile",
@@ -394,6 +397,9 @@ dependencies = [
  "thiserror 1.0.69",
  "tokio",
  "tokio-rustls",
+ "tonic",
+ "tonic-build",
+ "tower 0.5.3",
 ]
 
 [[package]]
@@ -409,6 +415,7 @@ dependencies = [
  "blake3",
  "ed25519-dalek",
  "hex",
+ "prost",
  "rcgen",
  "rustls",
  "rustls-pemfile",
@@ -420,6 +427,8 @@ dependencies = [
  "thiserror 1.0.69",
  "tokio",
  "tokio-rustls",
+ "tokio-stream",
+ "tonic",
  "zeroize",
 ]
 
