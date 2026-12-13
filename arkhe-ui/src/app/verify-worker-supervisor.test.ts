@@ -18,14 +18,21 @@ type MessageErrorListener = (event: MessageEvent) => void;
 
 class FakeWorker implements WorkerLike {
   readonly posted: VerifyWorkerRequest[] = [];
+  readonly postCalls: Array<{
+    args: unknown[];
+    message: VerifyWorkerRequest;
+    transfer?: Transferable[];
+  }> = [];
   terminated = false;
 
   private messageListeners = new Set<MessageListener>();
   private errorListeners = new Set<ErrorListener>();
   private messageErrorListeners = new Set<MessageErrorListener>();
 
-  postMessage(message: VerifyWorkerRequest): void {
+  postMessage(...args: [VerifyWorkerRequest, Transferable[]?]): void {
+    const [message, transfer] = args;
     this.posted.push(message);
+    this.postCalls.push({ args, message, transfer });
   }
 
   terminate(): void {
@@ -324,6 +331,65 @@ describe('createWorkerVerifyApi supervisor', () => {
       workers[3].emitMessage({ type: 'ovb-result', id: posted.id, report: makeOvbReport() });
     }
     await expect(p4).resolves.toMatchObject({ ok: true });
+    api.dispose();
+  });
+
+  it('defaults to structured clone and supports opt-in transfer for verify-ovb and tamper-ovb with subview safety', async () => {
+    const workers: FakeWorker[] = [];
+    const initPromise = createWorkerVerifyApi(() => {
+      const worker = new FakeWorker();
+      workers.push(worker);
+      return worker;
+    });
+    workers[0].emitMessage({ type: 'ready' });
+    const api = await initPromise;
+
+    // 1. Default verifyOvbBundle and tamperOvbReceiptByte MUST call postMessage with 1 argument
+    const retained = new Uint8Array([1, 2, 3, 4]);
+    const pDefaultVerify = api.verifyOvbBundle(retained);
+    expect(workers[0].postCalls[1].args).toHaveLength(1);
+    expect(workers[0].postCalls[1].transfer).toBeUndefined();
+    workers[0].emitMessage({ type: 'ovb-result', id: 1, report: makeOvbReport() });
+    await expect(pDefaultVerify).resolves.toMatchObject({ ok: true });
+
+    const pDefaultTamper = api.tamperOvbReceiptByte(retained, 0);
+    expect(workers[0].postCalls[2].args).toHaveLength(1);
+    expect(workers[0].postCalls[2].transfer).toBeUndefined();
+    workers[0].emitMessage({ type: 'tamper-result', id: 2, bundleBytes: new Uint8Array([9]) });
+    await expect(pDefaultTamper).resolves.toEqual(new Uint8Array([9]));
+
+    // 2. Opt-in transfer: true transfers [bytes.buffer] for standalone Uint8Array
+    const transferableVerify = new Uint8Array([10, 20, 30, 40]);
+    const pTransferVerify = api.verifyOvbBundle(transferableVerify, undefined, { transfer: true });
+    expect(workers[0].postCalls[3].args).toHaveLength(2);
+    expect(workers[0].postCalls[3].transfer).toEqual([transferableVerify.buffer]);
+    expect(workers[0].postCalls[3].transfer?.[0]).toBe(transferableVerify.buffer);
+    workers[0].emitMessage({ type: 'ovb-result', id: 3, report: makeOvbReport() });
+    await expect(pTransferVerify).resolves.toMatchObject({ ok: true });
+
+    const transferableTamper = new Uint8Array([50, 60, 70, 80]);
+    const pTransferTamper = api.tamperOvbReceiptByte(transferableTamper, 2, { transfer: true });
+    expect(workers[0].postCalls[4].args).toHaveLength(2);
+    expect(workers[0].postCalls[4].transfer).toEqual([transferableTamper.buffer]);
+    expect(workers[0].postCalls[4].transfer?.[0]).toBe(transferableTamper.buffer);
+    workers[0].emitMessage({ type: 'tamper-result', id: 4, bundleBytes: new Uint8Array([8]) });
+    await expect(pTransferTamper).resolves.toEqual(new Uint8Array([8]));
+
+    // 3. Subview and empty Uint8Array with transfer: true MUST call postMessage with 1 argument
+    const subview = new Uint8Array([1, 2, 3, 4]).subarray(1, 3);
+    const pSubview = api.verifyOvbBundle(subview, undefined, { transfer: true });
+    expect(workers[0].postCalls[5].args).toHaveLength(1);
+    expect(workers[0].postCalls[5].transfer).toBeUndefined();
+    workers[0].emitMessage({ type: 'ovb-result', id: 5, report: makeOvbReport() });
+    await expect(pSubview).resolves.toMatchObject({ ok: true });
+
+    const empty = new Uint8Array(0);
+    const pEmpty = api.tamperOvbReceiptByte(empty, 0, { transfer: true });
+    expect(workers[0].postCalls[6].args).toHaveLength(1);
+    expect(workers[0].postCalls[6].transfer).toBeUndefined();
+    workers[0].emitMessage({ type: 'tamper-result', id: 6, bundleBytes: new Uint8Array(0) });
+    await expect(pEmpty).resolves.toEqual(new Uint8Array(0));
+
     api.dispose();
   });
 });

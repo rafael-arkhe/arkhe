@@ -131,8 +131,7 @@ jobs:
           path: adversarial-evidence
 
       - name: Verify verdict checksums
-        working-directory: adversarial-evidence
-        run: sha256sum --check --strict SHA256SUMS
+        run: (cd adversarial-evidence && sha256sum --check --strict SHA256SUMS)
 
       - name: Attest evaluation manifest and JSON verdict report
         id: attest

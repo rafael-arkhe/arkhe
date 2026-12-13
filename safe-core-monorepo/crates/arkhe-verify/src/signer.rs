@@ -287,7 +287,7 @@ impl OvbSigner for HybridSigningKey {
         let hybrid_sig = self
             .sign_with_context(
                 message,
-                arkhe_verify_primitives::signature::Fips204Context::LegacyEmpty,
+                arkhe_verify_primitives::signature::Fips204Context::HybridPqcV1,
             )
             .map_err(|_| VerifyError::InvalidSignature)?;
         Ok(hybrid_sig.ml_sig)

@@ -3,7 +3,7 @@ import { act } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { cleanupAll, click, render } from '../../test/render';
-import { VerifierShell } from './VerifierShell';
+import { VerifierShell, type VerifierShellTab } from './VerifierShell';
 
 function LiveAnnouncementProbe() {
   const { announce } = useLiveAnnouncer();
@@ -18,12 +18,23 @@ function LiveAnnouncementProbe() {
   );
 }
 
+const SAMPLE_TABS: readonly VerifierShellTab<'ovb' | 'legacy'>[] = [
+  { id: 'ovb', label: 'Verificador OVB', testId: 'nav-tab-ovb' },
+  { id: 'legacy', label: 'JSON legado', testId: 'nav-tab-legacy' },
+];
+
 describe('VerifierShell', () => {
-  it('renderiza o skip link apontando para <main id={mainId} tabIndex={-1}> sem SideNav', () => {
+  it('renderiza o skip link apontando para <main id="ovb-main" tabIndex={-1}> e alterna abas', () => {
+    const onTabChange = vi.fn();
     const { container } = render(
       <LocaleProvider>
         <ThemeProvider>
-          <VerifierShell className="ovb-app" mainId="ovb-main" mainClassName="ovb-main">
+          <VerifierShell
+            tabs={SAMPLE_TABS}
+            activeTab="ovb"
+            onTabChange={onTabChange}
+            navAriaLabel="Navegação principal"
+          >
             <h1>Verificador Web</h1>
           </VerifierShell>
         </ThemeProvider>
@@ -37,7 +48,6 @@ describe('VerifierShell', () => {
     expect(main).not.toBeNull();
     expect(skipLink?.getAttribute('href')).toBe('#ovb-main');
     expect(main?.getAttribute('tabindex')).toBe('-1');
-    expect(container.querySelector('[data-testid="topnav-menu-button"]')).toBeNull();
 
     // O alvo <main> aceita foco programático via tabIndex={-1}
     act(() => {
@@ -45,61 +55,10 @@ describe('VerifierShell', () => {
     });
     expect(document.activeElement).toBe(main);
 
-    cleanupAll();
-  });
-
-  it('gerencia o estado da gaveta móvel do SideNav, fecha com Escape e restaura o foco ao botão de menu', () => {
-    const onSelect = vi.fn();
-    const { container } = render(
-      <LocaleProvider>
-        <ThemeProvider>
-          <VerifierShell
-            className="app-shell"
-            dataSlot="desktop-app"
-            mainId="desktop-main"
-            mainClassName="app__main"
-            sideNav={{
-              className: 'app-shell__sidenav',
-              items: [
-                { id: 'verify', label: 'Verificar' },
-                { id: 'gguf', label: 'GGUF' },
-              ],
-              active: 'verify',
-              onSelect,
-            }}
-          >
-            <h1>Verificador Desktop</h1>
-          </VerifierShell>
-        </ThemeProvider>
-      </LocaleProvider>,
-    );
-
-    const skipLink = container.querySelector<HTMLAnchorElement>('[data-testid="topnav-skip-link"]');
-    const main = container.querySelector<HTMLElement>('main#desktop-main');
-    expect(skipLink?.getAttribute('href')).toBe('#desktop-main');
-    expect(main?.getAttribute('tabindex')).toBe('-1');
-
-    const menuButton = container.querySelector<HTMLButtonElement>(
-      '[data-testid="topnav-menu-trigger"]',
-    );
-    expect(menuButton).not.toBeNull();
-    expect(menuButton?.getAttribute('aria-expanded')).toBe('false');
-    const drawerId = menuButton?.getAttribute('aria-controls');
-    expect(drawerId).toBeTruthy();
-
-    // Abre a gaveta
-    click(menuButton as HTMLElement);
-    expect(menuButton?.getAttribute('aria-expanded')).toBe('true');
-    const drawer = document.getElementById(drawerId as string);
-    expect(drawer).not.toBeNull();
-    expect(drawer?.getAttribute('role')).toBe('dialog');
-
-    // Fecha com Escape e valida restauração de foco ao botão acionador
-    act(() => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    });
-    expect(menuButton?.getAttribute('aria-expanded')).toBe('false');
-    expect(document.activeElement).toBe(menuButton);
+    const legacyTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-legacy"]');
+    expect(legacyTab).not.toBeNull();
+    click(legacyTab as HTMLElement);
+    expect(onTabChange).toHaveBeenCalledWith('legacy');
 
     cleanupAll();
   });
@@ -109,7 +68,12 @@ describe('VerifierShell', () => {
       <LocaleProvider>
         <ThemeProvider>
           <LiveAnnouncerProvider>
-            <VerifierShell mainId="live-main">
+            <VerifierShell
+              tabs={SAMPLE_TABS}
+              activeTab="ovb"
+              onTabChange={vi.fn()}
+              navAriaLabel="Navegação principal"
+            >
               <LiveAnnouncementProbe />
             </VerifierShell>
           </LiveAnnouncerProvider>

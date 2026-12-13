@@ -199,14 +199,6 @@ jobs:
               esac
 
               case "$file" in
-                arkhe-rsi-jax/*|\
-                tests/test_arkhe_rsi_jax.py|\
-                .github/workflows/arkhe-rsi-jax-ci.yml)
-                  arkhe_rsi_jax=true
-                  ;;
-              esac
-
-              case "$file" in
                 pyproject.toml|\
                 tests/*|\
                 lib/*|\
