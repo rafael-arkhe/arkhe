@@ -80,6 +80,7 @@ export {
   type VerifyWorkerLifecycleEvent,
   type VerifyWorkerLifecycleListener,
   type WorkerFactory,
+  type WorkerLike,
   type WorkerSupervisorOptions,
 } from './verify-worker-supervisor';
 
