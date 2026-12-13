@@ -97,7 +97,7 @@ export const PT_BR: MessageCatalog = {
       trustRoots: {
         navLabel: 'Raízes de Confiança',
         title: 'Raízes de Confiança',
-        lede: 'Gerencie perfis locais de chaves públicas Ed25519 para verificação de atestações.',
+        lede: 'Gerencie perfis locais de chaves públicas ML-DSA-65 (.ovb) e Ed25519 (JSON legado) para verificação offline.',
       },
       updates: {
         navLabel: 'Atualizações',
@@ -154,12 +154,13 @@ export const PT_BR: MessageCatalog = {
       trustRootUi: {
         sectionLabel: 'Perfis de raiz de confiança',
         validKeysCount: (count: number) =>
-          count === 1 ? '1 chave Ed25519 válida' : `${count} chaves Ed25519 válidas`,
-        emptyError: 'A raiz de confiança está vazia. Informe ao menos uma chave pública Ed25519.',
+          count === 1 ? '1 chave válida' : `${count} chaves válidas`,
+        emptyError:
+          'A raiz de confiança está vazia. Informe ao menos uma chave pública ML-DSA-65 ou Ed25519.',
         invalidError: (detail: string | null) =>
           detail
-            ? `Raiz de confiança inválida (${detail}). Forneça um array JSON de chaves públicas Ed25519 de 32 bytes em hexadecimal.`
-            : 'Raiz de confiança inválida. Forneça um array JSON de chaves públicas Ed25519 de 32 bytes em hexadecimal.',
+            ? `Raiz de confiança inválida (${detail}). Forneça um array JSON de chaves públicas ML-DSA-65 (.ovb) ou Ed25519 de 32 bytes (JSON legado) em hexadecimal.`
+            : 'Raiz de confiança inválida. Forneça um array JSON de chaves públicas ML-DSA-65 (.ovb) ou Ed25519 de 32 bytes (JSON legado) em hexadecimal.',
         saveProfileButton: 'Salvar perfil',
         renameButton: 'Renomear',
         deleteButton: 'Excluir',
@@ -958,7 +959,8 @@ export const PT_BR: MessageCatalog = {
   trustRoots: {
     presets: {
       officialName: 'Arkhe Oficial (Lançamento)',
-      officialDescription: 'Chaves públicas Ed25519 oficiais de lançamento e testemunhas da Arkhe.',
+      officialDescription:
+        'Chaves públicas ML-DSA-65 e Ed25519 oficiais de lançamento e testemunhas da Arkhe.',
       devLocalName: 'Desenvolvimento local',
       devLocalDescription:
         'Chaves determinísticas locais (sementes 1–3) para o exemplo de verificação.',
@@ -989,7 +991,7 @@ export const PT_BR: MessageCatalog = {
     summaryBar: {
       label: 'Raiz de confiança ativa:',
       validKeys: (keyCount: number) =>
-        keyCount === 1 ? '1 chave Ed25519 válida' : `${keyCount} chaves Ed25519 válidas`,
+        keyCount === 1 ? '1 chave válida' : `${keyCount} chaves válidas`,
       invalidProfile: 'JSON de raiz de confiança inválido',
       validating: 'Validando chaves…',
       manageButton: 'Gerenciar perfis',
@@ -999,7 +1001,7 @@ export const PT_BR: MessageCatalog = {
       subtitle: 'Salvos localmente no seu navegador sem nenhuma chamada de rede.',
       closeAriaLabel: 'Fechar painel de perfis de raiz de confiança',
       ovbScopeNote:
-        'Pacotes .ovb offline usam raízes incorporadas ao próprio pacote. O perfil ativo abaixo aplica-se à verificação de atestações JSON legadas.',
+        'O perfil ativo de raiz de confiança aplica-se tanto a pacotes .ovb (ML-DSA-65) quanto à verificação de atestações JSON legadas (Ed25519).',
       importButton: 'Importar .json',
       importInputAriaLabel: 'Importar arquivo JSON de raiz de confiança',
       newProfileButton: 'Novo perfil',
@@ -1011,9 +1013,7 @@ export const PT_BR: MessageCatalog = {
         'Nenhum perfil personalizado salvo ainda. Importe um arquivo .json ou crie um novo perfil.',
       keyCount: (count: number) => (count === 1 ? '1 chave' : `${count} chaves`),
       activeWithKeys: (keyCount: number) =>
-        keyCount === 1
-          ? 'Ativo · 1 chave Ed25519 válida'
-          : `Ativo · ${keyCount} chaves Ed25519 válidas`,
+        keyCount === 1 ? 'Ativo · 1 chave válida' : `Ativo · ${keyCount} chaves válidas`,
       activeInvalid: 'Ativo · JSON inválido',
       activeValidating: 'Ativo · Validando…',
       useProfileButton: 'Usar perfil',
@@ -1021,7 +1021,7 @@ export const PT_BR: MessageCatalog = {
       renameButton: 'Renomear',
       exportButton: 'Exportar .json',
       deleteButton: 'Excluir',
-      fingerprintsLabel: 'Impressões digitais das chaves Ed25519',
+      fingerprintsLabel: 'Impressões digitais das chaves autorizadas (ML-DSA-65 / Ed25519)',
       noFingerprints: 'Nenhuma chave nesta raiz de confiança.',
       editor: {
         createTitle: 'Novo perfil personalizado',
@@ -1031,12 +1031,12 @@ export const PT_BR: MessageCatalog = {
         namePlaceholder: 'Ex.: Chaves da Equipe de Auditoria',
         descriptionLabel: 'Descrição (opcional)',
         descriptionPlaceholder: 'Nota breve sobre estas chaves de testemunhas',
-        jsonLabel: 'JSON da raiz de confiança (chaves públicas Ed25519 em hex)',
-        jsonPlaceholder: '["<chave pública Ed25519 de 64 caracteres hex>"]',
+        jsonLabel: 'JSON da raiz de confiança (chaves públicas ML-DSA-65 ou Ed25519 em hex)',
+        jsonPlaceholder: '["<chave pública ML-DSA-65 ou Ed25519 de 64 caracteres em hex>"]',
         validationPending: 'Validando com o verificador WASM local…',
         validationUnavailable: 'O verificador WASM local ainda não está pronto.',
         validationValid: (keyCount: number) =>
-          keyCount === 1 ? 'Válido · 1 chave Ed25519' : `Válido · ${keyCount} chaves Ed25519`,
+          keyCount === 1 ? 'Válido · 1 chave' : `Válido · ${keyCount} chaves`,
         validationInvalidPrefix: 'Erro de validação:',
         nameRequiredError: 'Informe um nome para o perfil antes de salvar.',
         saveButton: 'Salvar alterações',
@@ -1065,16 +1065,18 @@ export const PT_BR: MessageCatalog = {
       profileNamePlaceholder: 'Ex.: Chaves da Equipe de Auditoria',
       validatingKeys: 'Validando chaves…',
       validKeysCount: (count: number) =>
-        count === 1 ? '1 chave Ed25519 válida' : `${count} chaves Ed25519 válidas`,
+        count === 1 ? '1 chave válida' : `${count} chaves válidas`,
       invalidTrustRoot: 'Raiz de confiança inválida',
-      importValidationFailed: 'O arquivo importado não é uma raiz de confiança Ed25519 válida.',
+      importValidationFailed:
+        'O arquivo importado não é uma raiz de confiança ML-DSA-65 ou Ed25519 válida.',
       emptyNameError: 'Informe um nome para o perfil.',
       dropzoneSavePrompt: (suggestedName: string) =>
         `Raiz de confiança carregada de "${suggestedName}". Salve localmente para reutilizar entre sessões.`,
       expandButton: 'Expandir',
       collapseButton: 'Recolher',
       activeKeysLabel: 'Chaves ativas:',
-      scopeNote: 'Aplica-se aos signatários de pacotes .ovb e atestações JSON legadas.',
+      scopeNote:
+        'Aplica-se aos signatários de pacotes .ovb (ML-DSA-65) e atestações JSON legadas (Ed25519).',
       newProfileButton: 'Novo perfil',
     },
   },
