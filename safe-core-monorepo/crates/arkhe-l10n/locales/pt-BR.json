@@ -212,5 +212,23 @@
   "cli.out.unavailable": "indisponível",
   "cli.out.info_version": "Arkhe CLI v{version}",
   "cli.out.info_core": "Núcleo unificado: arkhe-verify (mesmo core Rust de arkhe-verify-wasm)",
-  "cli.out.info_primitives": "Primitivas: ML-DSA-65 (FIPS 204) · BLAKE3 · CBOR RFC 8949 §4.2 · MMR · OVB v2 · Ed25519/RFC 6962"
+  "cli.out.info_primitives": "Primitivas: ML-DSA-65 (FIPS 204) · BLAKE3 · CBOR RFC 8949 §4.2 · MMR · OVB v2 · Ed25519/RFC 6962",
+
+  "ovb.phase.zip_parse": "1. Leitura do arquivo ZIP",
+  "ovb.phase.manifest_cbor": "2. Manifesto CBOR",
+  "ovb.phase.mldsa65_signature": "3. Assinatura ML-DSA-65",
+  "ovb.phase.bundle_id": "4. Identificador do pacote (BLAKE3)",
+  "ovb.phase.file_integrity": "5. Integridade de arquivos",
+  "ovb.phase.wasm_digest": "6. Resumo fixado do verificador",
+  "ovb.phase.execution_policy": "7. Política de execução",
+  "ovb.phase.afir_receipts": "8. Recibos AFiR",
+  "ovb.phase.mmr_consistency": "9. Prova de consistência MMR",
+  "ovb.phase.final_verdict": "10. Veredito final",
+
+  "ovb.err.non_text_file_key": "chave de arquivo não textual em 'files'",
+  "ovb.err.manifest_cbor_decode_failed": "manifesto CBOR não pôde ser decodificado",
+  "ovb.check.manifest_cbor_decode": "Decodificação CBOR determinística (RFC 8949 §4.2)",
+  "ovb.check.canonical_signing_payload": "Payload canônico de assinatura com separação de domínio",
+  "ovb.check.canonical_bundle_id": "Cálculo canônico do Bundle ID (BLAKE3)",
+  "ovb.check.policy_cbor_decode": "Decodificação CBOR determinística de policy.cbor"
 }

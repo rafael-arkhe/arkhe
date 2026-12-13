@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { EN } from '../i18n/en';
+import { PT_BR } from '../i18n/pt-BR';
 import {
   buildOvbReportFilename,
   copyTextToClipboard,
@@ -37,7 +39,7 @@ function makeSampleReport(): OvbVerificationReport {
       {
         number: 5,
         key: 'file_integrity',
-        label: '5. Integridade de ficheiros',
+        label: '5. Integridade de arquivos',
         ok: false,
         passedChecks: 11,
         totalChecks: 12,
@@ -132,6 +134,63 @@ describe('ovb-report-export', () => {
     // Deterministic output across repeated calls (no timestamps or random fields)
     expect(serializeOvbReportToCliJson(report)).toBe(json);
     expect(toCliOvbReport(report)).toEqual(parsed);
+  });
+
+  it('localizes phase labels when a MessageCatalog is provided and preserves raw labels when omitted', () => {
+    const base = makeSampleReport();
+    const report: OvbVerificationReport = {
+      ...base,
+      phases: [
+        ...base.phases,
+        {
+          number: 8,
+          key: 'afir_receipts',
+          label: '8. AFiR Receipts',
+          ok: true,
+          passedChecks: 12,
+          totalChecks: 12,
+          checks: [],
+          error: null,
+        },
+        {
+          number: 99,
+          key: 'custom_unknown_phase',
+          label: '99. Custom fallback',
+          ok: true,
+          passedChecks: 1,
+          totalChecks: 1,
+          checks: [],
+          error: null,
+        },
+      ],
+    };
+
+    // Without catalog: preserves raw phase.label values.
+    const rawCli = toCliOvbReport(report);
+    expect(rawCli.phases.map((p) => p.label)).toEqual([
+      '1. Estrutura ZIP',
+      '5. Integridade de arquivos',
+      '8. AFiR Receipts',
+      '99. Custom fallback',
+    ]);
+
+    // With PT_BR catalog: resolves via resolveOvbPhaseLabel (including receiptCount for afir_receipts).
+    const ptCli = toCliOvbReport(report, PT_BR);
+    expect(ptCli.phases.map((p) => p.label)).toEqual([
+      PT_BR.app.ovb.phases.zip_parse,
+      PT_BR.app.ovb.phases.file_integrity,
+      PT_BR.app.ovb.phaseAfirReceipts(report.metadata.receiptCount),
+      '99. Custom fallback',
+    ]);
+
+    // With EN catalog via serializeOvbReportToCliJson.
+    const enParsed = parseOvbReport(serializeOvbReportToCliJson(report, EN));
+    expect(enParsed?.phases.map((p) => p.label)).toEqual([
+      EN.app.ovb.phases.zip_parse,
+      EN.app.ovb.phases.file_integrity,
+      EN.app.ovb.phaseAfirReceipts(report.metadata.receiptCount),
+      '99. Custom fallback',
+    ]);
   });
 
   it('builds clean deterministic report filenames', () => {

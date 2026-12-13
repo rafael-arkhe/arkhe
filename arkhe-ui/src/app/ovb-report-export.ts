@@ -6,6 +6,8 @@
  * das structs Rust em `safe-core-monorepo/crates/arkhe-verify-wasm/src/ovb.rs`,
  * sem fabricar timestamps nem campos não verificados.
  */
+import type { MessageCatalog } from '../i18n/types';
+import { resolveOvbPhaseLabel } from './ovb-phase-label';
 import type { OvbVerificationReport } from './verify-protocol';
 
 export interface CliOvbCheckReport {
@@ -63,8 +65,15 @@ export interface CliOvbVerificationReport {
 /**
  * Converte `OvbVerificationReport` para o esquema snake_case determinístico
  * emitido por `serde_json::to_string_pretty(&report)` no `arkhe-cli`.
+ *
+ * Quando `catalog` é fornecido, `phase.label` é localizado via
+ * `resolveOvbPhaseLabel()`. Sem `catalog`, preserva `phase.label` bruto para
+ * compatibilidade com chamadores existentes.
  */
-export function toCliOvbReport(report: OvbVerificationReport): CliOvbVerificationReport {
+export function toCliOvbReport(
+  report: OvbVerificationReport,
+  catalog?: MessageCatalog,
+): CliOvbVerificationReport {
   return {
     ok: report.ok,
     passed_phases: report.passedPhases,
@@ -74,7 +83,9 @@ export function toCliOvbReport(report: OvbVerificationReport): CliOvbVerificatio
     phases: report.phases.map((phase) => ({
       number: phase.number,
       key: phase.key,
-      label: phase.label,
+      label: catalog
+        ? resolveOvbPhaseLabel(phase, report.metadata.receiptCount, catalog).text
+        : phase.label,
       ok: phase.ok,
       passed_checks: phase.passedChecks,
       total_checks: phase.totalChecks,
@@ -114,12 +125,15 @@ export function toCliOvbReport(report: OvbVerificationReport): CliOvbVerificatio
  * Serializa o relatório `.ovb` em JSON formatado (indentação de 2 espaços)
  * idêntico ao comando `arkhe-cli verify-ovb --json`.
  */
-export function serializeOvbReportToCliJson(report: OvbVerificationReport): string {
-  return JSON.stringify(toCliOvbReport(report), null, 2);
+export function serializeOvbReportToCliJson(
+  report: OvbVerificationReport,
+  catalog?: MessageCatalog,
+): string {
+  return JSON.stringify(toCliOvbReport(report, catalog), null, 2);
 }
 
 /**
- * Constrói um nome de ficheiro determinístico para o relatório JSON exportado.
+ * Constrói um nome de arquivo determinístico para o relatório JSON exportado.
  */
 export function buildOvbReportFilename(bundleName: string): string {
   const trimmed = bundleName.trim();
@@ -129,14 +143,15 @@ export function buildOvbReportFilename(bundleName: string): string {
 }
 
 /**
- * Descarrega localmente o relatório `.ovb` como ficheiro `.json` sem chamadas
+ * Baixa localmente o relatório `.ovb` como arquivo `.json` sem chamadas
  * de rede.
  */
 export function downloadOvbReportJson(
   report: OvbVerificationReport,
   bundleName: string,
+  catalog?: MessageCatalog,
 ): { filename: string; json: string } {
-  const json = serializeOvbReportToCliJson(report);
+  const json = serializeOvbReportToCliJson(report, catalog);
   const filename = buildOvbReportFilename(bundleName);
   const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
   const url = URL.createObjectURL(blob);

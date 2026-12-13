@@ -1,3 +1,5 @@
+import type { MessageCatalog } from '../i18n/types';
+import { resolveOvbPhaseLabel } from './ovb-phase-label';
 import type {
   OvbCheckReport,
   OvbMetadata,
@@ -71,11 +73,15 @@ function toCliCheck(check: OvbCheckReport): CliOvbCheckReport {
   };
 }
 
-function toCliPhase(phase: OvbPhaseReport): CliOvbPhaseReport {
+function toCliPhase(
+  phase: OvbPhaseReport,
+  receiptCount: number,
+  catalog?: MessageCatalog,
+): CliOvbPhaseReport {
   return {
     number: phase.number,
     key: phase.key,
-    label: phase.label,
+    label: catalog ? resolveOvbPhaseLabel(phase, receiptCount, catalog).text : phase.label,
     ok: phase.ok,
     passed_checks: phase.passedChecks,
     total_checks: phase.totalChecks,
@@ -111,17 +117,24 @@ function toCliMetadata(metadata: OvbMetadata): CliOvbMetadata {
 }
 
 /**
- * Converte o relatório camelCase da UI para o contrato snake_case canónico
+ * Converte o relatório camelCase da UI para o contrato snake_case canônico
  * produzido por `arkhe-cli verify-ovb --json`.
+ *
+ * Quando `catalog` é fornecido, `phase.label` é localizado via
+ * `resolveOvbPhaseLabel()`. Sem `catalog`, preserva `phase.label` bruto para
+ * compatibilidade com chamadores existentes.
  */
-export function toCliOvbReport(report: OvbVerificationReport): CliOvbVerificationReport {
+export function toCliOvbReport(
+  report: OvbVerificationReport,
+  catalog?: MessageCatalog,
+): CliOvbVerificationReport {
   return {
     ok: report.ok,
     passed_phases: report.passedPhases,
     total_phases: report.totalPhases,
     passed_checks: report.passedChecks,
     total_checks: report.totalChecks,
-    phases: report.phases.map(toCliPhase),
+    phases: report.phases.map((phase) => toCliPhase(phase, report.metadata.receiptCount, catalog)),
     metadata: toCliMetadata(report.metadata),
     receipts: report.receipts.map(toCliReceipt),
     error: report.error,
@@ -129,8 +142,8 @@ export function toCliOvbReport(report: OvbVerificationReport): CliOvbVerificatio
 }
 
 /** Formata o relatório completo em JSON indentado compatível com o CLI. */
-export function formatCliOvbJson(report: OvbVerificationReport): string {
-  return JSON.stringify(toCliOvbReport(report), null, 2);
+export function formatCliOvbJson(report: OvbVerificationReport, catalog?: MessageCatalog): string {
+  return JSON.stringify(toCliOvbReport(report, catalog), null, 2);
 }
 
 function escapeCsvCell(value: string): string {
@@ -161,7 +174,7 @@ export function formatReceiptsCsv(receipts: readonly OvbReceiptSummary[]): strin
   return [header, ...rows].join('\r\n');
 }
 
-/** Deriva um nome de ficheiro limpo para exportação local a partir do nome do pacote. */
+/** Deriva um nome de arquivo limpo para exportação local a partir do nome do pacote. */
 export function buildExportFilename(bundleName: string, suffix: string, ext: string): string {
   const base = bundleName
     .replace(/\.(ovb|zip)$/i, '')
@@ -172,7 +185,7 @@ export function buildExportFilename(bundleName: string, suffix: string, ext: str
 }
 
 /**
- * Descarrega um ficheiro de texto localmente no navegador usando Blob + ObjectURL,
+ * Baixa um arquivo de texto localmente no navegador usando Blob + ObjectURL,
  * sem qualquer pedido de rede.
  */
 export function downloadTextFile(filename: string, content: string, mimeType: string): void {

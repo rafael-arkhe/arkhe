@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
+import { EN } from '../i18n/en';
+import { PT_BR } from '../i18n/pt-BR';
 import {
   buildExportFilename,
   formatCliOvbJson,
@@ -107,6 +109,60 @@ describe('ovb-export utilities', () => {
     const json = formatCliOvbJson(SAMPLE_REPORT);
     const reparsed = parseOvbReport(json);
     expect(reparsed).toEqual(SAMPLE_REPORT);
+  });
+
+  it('localizes phase labels when a MessageCatalog is passed to toCliOvbReport and formatCliOvbJson', () => {
+    const reportWithAfir: OvbVerificationReport = {
+      ...SAMPLE_REPORT,
+      phases: [
+        ...SAMPLE_REPORT.phases,
+        {
+          number: 8,
+          key: 'afir_receipts',
+          label: '8. AFiR Receipts',
+          ok: true,
+          passedChecks: 2,
+          totalChecks: 2,
+          checks: [],
+          error: null,
+        },
+        {
+          number: 99,
+          key: 'unknown_phase',
+          label: '99. Unknown phase',
+          ok: true,
+          passedChecks: 1,
+          totalChecks: 1,
+          checks: [],
+          error: null,
+        },
+      ],
+    };
+
+    // Without catalog: keeps raw phase.label.
+    expect(toCliOvbReport(reportWithAfir).phases.map((p) => p.label)).toEqual([
+      '1. Archive structure',
+      '5. File integrity',
+      '8. AFiR Receipts',
+      '99. Unknown phase',
+    ]);
+
+    // With PT_BR catalog: resolves localized phase labels.
+    expect(toCliOvbReport(reportWithAfir, PT_BR).phases.map((p) => p.label)).toEqual([
+      PT_BR.app.ovb.phases.zip_parse,
+      PT_BR.app.ovb.phases.file_integrity,
+      PT_BR.app.ovb.phaseAfirReceipts(reportWithAfir.metadata.receiptCount),
+      '99. Unknown phase',
+    ]);
+
+    // With EN catalog via formatCliOvbJson.
+    const enReparsed = parseOvbReport(formatCliOvbJson(reportWithAfir, EN));
+    expect(enReparsed?.phases.map((p) => p.label)).toEqual([
+      EN.app.ovb.phases.zip_parse,
+      EN.app.ovb.phases.file_integrity,
+      EN.app.ovb.phaseAfirReceipts(reportWithAfir.metadata.receiptCount),
+      '99. Unknown phase',
+    ]);
   });
 
   it('formats receipts as RFC 4180 CSV with headers and proper quoting', () => {
