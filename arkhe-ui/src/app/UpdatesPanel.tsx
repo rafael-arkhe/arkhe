@@ -13,6 +13,7 @@ import {
   updaterRuntimeAvailable,
 } from './updater-adapter';
 import { useGuardedAsync } from './useGuardedAsync';
+import { TroubleshootingLink } from './verification/shared-ui';
 
 export const UPDATE_CHECK_TIMEOUT_MS = 15_000;
 
@@ -375,14 +376,22 @@ export function UpdatesPanel() {
               <span>{updateResultCard.retryButton}</span>
             </Button>
           </div>
-          <TechnicalDetails
-            toggleLabel={technicalDetails.toggleLabel}
-            ariaLabel={updateResultCard.installFailedDetailsAriaLabel}
-            detail={mappedInstallError.rawDetail}
-            open={installDetailsOpen}
-            onToggle={() => setInstallDetailsOpen((prev) => !prev)}
-            testIdPrefix="install-error"
-          />
+          <div className="ovb-error-meta">
+            {mappedInstallError.docsUrl && (
+              <TroubleshootingLink
+                href={mappedInstallError.docsUrl}
+                testId="install-error-docs-link"
+              />
+            )}
+            <TechnicalDetails
+              toggleLabel={technicalDetails.toggleLabel}
+              ariaLabel={updateResultCard.installFailedDetailsAriaLabel}
+              detail={mappedInstallError.rawDetail}
+              open={installDetailsOpen}
+              onToggle={() => setInstallDetailsOpen((prev) => !prev)}
+              testIdPrefix="install-error"
+            />
+          </div>
         </div>
       </div>
     );
@@ -588,14 +597,22 @@ export function UpdatesPanel() {
                   </Button>
                 </div>
 
-                <TechnicalDetails
-                  toggleLabel={technicalDetails.toggleLabel}
-                  ariaLabel={updateResultCard.failedDetailsAriaLabel}
-                  detail={mappedError.rawDetail}
-                  open={checkDetailsOpen}
-                  onToggle={() => setCheckDetailsOpen((prev) => !prev)}
-                  testIdPrefix="check-error"
-                />
+                <div className="ovb-error-meta">
+                  {mappedError.docsUrl && (
+                    <TroubleshootingLink
+                      href={mappedError.docsUrl}
+                      testId="check-error-docs-link"
+                    />
+                  )}
+                  <TechnicalDetails
+                    toggleLabel={technicalDetails.toggleLabel}
+                    ariaLabel={updateResultCard.failedDetailsAriaLabel}
+                    detail={mappedError.rawDetail}
+                    open={checkDetailsOpen}
+                    onToggle={() => setCheckDetailsOpen((prev) => !prev)}
+                    testIdPrefix="check-error"
+                  />
+                </div>
               </div>
             </section>
           );

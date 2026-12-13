@@ -11,8 +11,13 @@ Todos os digests utilizam BLAKE3 (64 caracteres hexadecimais minúsculos), e o
 
 from __future__ import annotations
 
+import argparse
 import json
-from collections.abc import Mapping
+import os
+import sys
+import urllib.error
+import urllib.request
+from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -105,15 +110,16 @@ def _canonical_evidence_bundle_for_digest(bundle: Mapping[str, Any]) -> dict[str
 def compute_evidence_bundle_digest(
     bundle: Mapping[str, Any],
     *,
-    trusted_pubkeys: list[str] | tuple[str, ...] | set[str] | None = None,
+    trusted_pubkeys: Collection[str] | None = None,
 ) -> str:
     """Valida o bundle ``arkhe.rsi.step_delta.v2`` e retorna seu digest BLAKE3 determinístico.
 
-    O bundle completo (incluindo a assinatura BIP-340 em ``nostr_event.sig`` e os
-    metadados de relógio) é validado antes do cálculo. O digest BLAKE3 é calculado
-    sobre um payload canônico que exclui ``nostr_event.sig`` e campos voláteis de
-    relógio (``nostr_event.created_at``, ``nostr_event.id``, ``content.timestamp`` e
-    ``content.state_digest``), preservando determinismo sob ``aux_rand`` aleatório.
+    O bundle completo (incluindo a assinatura BIP-340 em ``nostr_event.sig`` contra
+    ``trusted_pubkeys`` e os metadados de relógio) é validado antes do cálculo.
+    O digest BLAKE3 é calculado sobre um payload canônico que exclui ``nostr_event.sig``
+    e campos voláteis de relógio (``nostr_event.created_at``, ``nostr_event.id``,
+    ``content.timestamp`` e ``content.state_digest``), preservando determinismo sob
+    ``aux_rand`` aleatório.
     """
     rsi_evidence.validate_evidence_bundle(bundle, trusted_pubkeys=trusted_pubkeys)
     canonical_payload = _canonical_evidence_bundle_for_digest(bundle)
@@ -241,3 +247,121 @@ def load_and_validate_worker_execution_record(path: str | Path) -> dict[str, Any
     raw = json.loads(Path(path).read_text(encoding="utf-8"))
     validate_worker_execution_record(raw)
     return raw
+
+
+class HandoffSubmissionError(RuntimeError):
+    """Erro disparado ao submeter ``WorkerExecutionRecord`` via HTTP ao ``arkhe-runtime``."""
+
+
+def submit_worker_execution_record(
+    record: Mapping[str, Any],
+    runtime_url: str,
+    *,
+    token: str | None = None,
+    timeout_secs: float = 15.0,
+) -> dict[str, Any]:
+    """Valida e envia um ``WorkerExecutionRecord`` para ``POST /v1/cognition/handoff``.
+
+    Opera em modo fail-closed: o registro é validado por
+    ``validate_worker_execution_record`` antes de qualquer chamada de rede.
+    """
+    validate_worker_execution_record(record)
+    base = runtime_url.strip().rstrip("/")
+    if not base:
+        raise HandoffSubmissionError("runtime_url deve ser uma URL HTTP(S) não vazia.")
+
+    endpoint = f"{base}/v1/cognition/handoff"
+    payload = rsi_evidence.canonical_json_bytes(record)
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
+    if token and token.strip():
+        headers["Authorization"] = f"Bearer {token.strip()}"
+
+    req = urllib.request.Request(endpoint, data=payload, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_secs) as resp:
+            status = getattr(resp, "status", 200)
+            body = resp.read().decode("utf-8")
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace") if exc.fp else str(exc)
+        raise HandoffSubmissionError(
+            f"arkhe-runtime rejeitou POST /v1/cognition/handoff (HTTP {exc.code}): {detail}"
+        ) from exc
+    except urllib.error.URLError as exc:
+        raise HandoffSubmissionError(
+            f"falha de transporte ao conectar em {endpoint}: {exc.reason}"
+        ) from exc
+
+    if not (200 <= status < 300):
+        raise HandoffSubmissionError(
+            f"arkhe-runtime retornou status inesperado HTTP {status}: {body}"
+        )
+
+    try:
+        parsed = json.loads(body)
+    except json.JSONDecodeError as exc:
+        raise HandoffSubmissionError(f"resposta JSON inválida de {endpoint}: {exc}") from exc
+
+    if not isinstance(parsed, dict):
+        raise HandoffSubmissionError("resposta do arkhe-runtime deve ser um objeto JSON.")
+    return parsed
+
+
+def submit_worker_execution_record_file(
+    path: str | Path,
+    runtime_url: str,
+    *,
+    token: str | None = None,
+    timeout_secs: float = 15.0,
+) -> dict[str, Any]:
+    """Carrega, valida e envia um arquivo JSON ``WorkerExecutionRecord`` ao ``arkhe-runtime``."""
+    record = load_and_validate_worker_execution_record(path)
+    return submit_worker_execution_record(
+        record,
+        runtime_url,
+        token=token,
+        timeout_secs=timeout_secs,
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Cliente CLI fino para submeter um ``WorkerExecutionRecord`` ao ``arkhe-runtime``."""
+    parser = argparse.ArgumentParser(
+        description="Envia um WorkerExecutionRecord validado para POST /v1/cognition/handoff."
+    )
+    parser.add_argument(
+        "--record",
+        required=True,
+        help="Caminho para o arquivo JSON contendo o WorkerExecutionRecord.",
+    )
+    parser.add_argument(
+        "--runtime-url",
+        default=os.environ.get("ARKHE_RUNTIME_URL", ""),
+        help="URL base do arkhe-runtime (ou variável ARKHE_RUNTIME_URL).",
+    )
+    parser.add_argument(
+        "--token",
+        default=os.environ.get("ARKHE_RUNTIME_TOKEN"),
+        help="Token Bearer opcional (ou variável ARKHE_RUNTIME_TOKEN).",
+    )
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=15.0,
+        help="Timeout HTTP em segundos (padrão: 15.0).",
+    )
+    args = parser.parse_args(argv)
+    result = submit_worker_execution_record_file(
+        args.record,
+        args.runtime_url,
+        token=args.token,
+        timeout_secs=args.timeout,
+    )
+    sys.stdout.write(json.dumps(result, ensure_ascii=False, sort_keys=True) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
