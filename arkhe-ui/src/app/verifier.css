@@ -1787,6 +1787,12 @@
   white-space: nowrap;
 }
 
+.ovb-history-table td {
+  padding: 0.75rem 1rem;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--border-default);
+}
+
 .ovb-history-table th:first-child,
 .ovb-history-table td:first-child {
   padding-left: 1.5rem;
@@ -1795,12 +1801,6 @@
 .ovb-history-table th:last-child,
 .ovb-history-table td:last-child {
   padding-right: 1.5rem;
-}
-
-.ovb-history-table td {
-  padding: 0.75rem 1rem;
-  vertical-align: middle;
-  border-bottom: 1px solid var(--border-default);
 }
 
 .ovb-history-table tbody tr:last-child td {
@@ -1887,6 +1887,16 @@
     border-color 150ms ease;
 }
 
+.ovb-row-action:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ovb-row-action:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
 .ovb-row-action:hover:not(:disabled) {
   color: var(--text-primary);
   background-color: var(--control-strong);
@@ -1904,16 +1914,6 @@
 .ovb-row-action--danger:hover:not(:disabled) {
   color: var(--status-error-fg);
   background-color: var(--status-error-bg);
-}
-
-.ovb-row-action:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.ovb-row-action:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
 }
 
 /* ----------------------------------------------------------------- resultado */
@@ -2580,6 +2580,7 @@
   border-bottom: 1px solid var(--border-default);
 }
 
+/* biome-ignore lint/style/noDescendingSpecificity: .ovb-table is distinct from .ovb-history-table */
 .ovb-table th {
   padding: 0.75rem 1rem;
   font-size: 0.6875rem;
@@ -2590,6 +2591,7 @@
   white-space: nowrap;
 }
 
+/* biome-ignore lint/style/noDescendingSpecificity: .ovb-table is distinct from .ovb-history-table */
 .ovb-table td {
   padding: 0.8125rem 1rem;
   border-bottom: 1px solid var(--border-default);
@@ -2598,11 +2600,13 @@
 }
 
 .ovb-table th:first-child,
+/* biome-ignore lint/style/noDescendingSpecificity: .ovb-table is distinct from .ovb-history-table */
 .ovb-table td:first-child {
   padding-left: 1.5rem;
 }
 
 .ovb-table th:last-child,
+/* biome-ignore lint/style/noDescendingSpecificity: .ovb-table is distinct from .ovb-history-table */
 .ovb-table td:last-child {
   padding-right: 1.5rem;
 }

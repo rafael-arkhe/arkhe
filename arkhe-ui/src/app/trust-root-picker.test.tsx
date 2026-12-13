@@ -54,6 +54,7 @@ function defaultMockValidateTrustRoot(json: string): Promise<TrustRootValidation
 
 const dummyOvbReport: OvbVerificationReport = {
   ok: true,
+  verdictKind: 'verified',
   passedPhases: 10,
   totalPhases: 10,
   passedChecks: 44,

@@ -1,7 +1,11 @@
 import {
+  Button,
   DiagnosticText,
   DigestField,
+  Input,
   ScrollableRegion,
+  SegmentedControl,
+  SegmentedControlItem,
   Tab,
   TabList,
   TabPanel,
