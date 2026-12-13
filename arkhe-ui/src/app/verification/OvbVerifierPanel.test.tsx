@@ -241,6 +241,44 @@ describe('OvbVerifierPanel trust-root enforcement', () => {
     expect(verdict?.className).toContain('ovb-pill--verified');
     expect(verdict?.getAttribute('data-verdict-kind')).toBe('verified');
     expect(container.querySelector('[data-testid="ovb-untrusted-signer-warning"]')).toBeNull();
+    cleanupAll();
+  });
+
+  it('renders an inline Manage profiles action in the untrusted-signer banner when onOpenTrustRoots is provided', async () => {
+    const verifyOvbBundle = vi.fn(async () => makeReport({}));
+    const api = makeVerifyApi(verifyOvbBundle);
+    const onOpenTrustRoots = vi.fn();
+
+    const { container } = render(
+      <OvbVerifierPanel wasm={{ kind: 'ready', api }} onOpenTrustRoots={onOpenTrustRoots} />,
+    );
+    await flushAsync();
+
+    const warning = container.querySelector('[data-testid="ovb-untrusted-signer-warning"]');
+    expect(warning).not.toBeNull();
+
+    const manageBtn = warning?.querySelector<HTMLButtonElement>(
+      '[data-testid="ovb-untrusted-manage-trust-roots-btn"]',
+    );
+    expect(manageBtn).not.toBeNull();
+    click(manageBtn as HTMLElement);
+    expect(onOpenTrustRoots).toHaveBeenCalledTimes(1);
+    cleanupAll();
+  });
+
+  it('omits the inline Manage profiles button when onOpenTrustRoots is not provided', async () => {
+    const verifyOvbBundle = vi.fn(async () => makeReport({}));
+    const api = makeVerifyApi(verifyOvbBundle);
+
+    const { container } = render(<OvbVerifierPanel wasm={{ kind: 'ready', api }} />);
+    await flushAsync();
+
+    const warning = container.querySelector('[data-testid="ovb-untrusted-signer-warning"]');
+    expect(warning).not.toBeNull();
+    expect(
+      warning?.querySelector('[data-testid="ovb-untrusted-manage-trust-roots-btn"]'),
+    ).toBeNull();
+    cleanupAll();
   });
 });
 

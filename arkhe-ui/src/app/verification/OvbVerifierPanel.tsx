@@ -559,11 +559,28 @@ export function OvbVerifierPanel({ wasm, trustRootJson, onAnnounceResult }: OvbV
               data-testid="ovb-untrusted-signer-warning"
               role="status"
             >
-              <AlertTriangle size={16} strokeWidth={1.75} aria-hidden="true" />
-              <div className="ovb-warning-banner__body">
-                <strong>{catalog.app.ovb.verdicts.untrusted_signer.title}</strong>
-                <p>{catalog.app.ovb.verdicts.untrusted_signer.description}</p>
+              <div className="ovb-warning-banner__content">
+                <AlertTriangle
+                  size={16}
+                  strokeWidth={1.75}
+                  className="ovb-warning-banner__icon"
+                  aria-hidden="true"
+                />
+                <div className="ovb-warning-banner__body">
+                  <strong>{catalog.app.ovb.verdicts.untrusted_signer.title}</strong>
+                  <p>{catalog.app.ovb.verdicts.untrusted_signer.description}</p>
+                </div>
               </div>
+              {onOpenTrustRoots && (
+                <button
+                  type="button"
+                  className="ovb-btn ovb-btn--secondary ovb-btn--compact ovb-warning-banner__action"
+                  data-testid="ovb-untrusted-manage-trust-roots-btn"
+                  onClick={onOpenTrustRoots}
+                >
+                  {catalog.trustRoots.summaryBar.manageButton}
+                </button>
+              )}
             </div>
           )}
 
