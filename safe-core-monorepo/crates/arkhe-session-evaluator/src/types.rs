@@ -91,6 +91,8 @@ impl ValidationOutcome {
                 | "passed"
                 | "pass"
                 | "valid"
+                | "succeeded"
+                | "success"
                 | "approved"
                 | "true"
         );

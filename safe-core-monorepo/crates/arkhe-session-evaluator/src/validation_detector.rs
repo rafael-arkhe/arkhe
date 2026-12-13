@@ -9,64 +9,6 @@ impl Default for ValidationDetector {
     }
 }
 
-/// Returns `true` if a structured `Turn.validation` value explicitly matches an
-/// allowlisted positive validation status and does not contain any failure marker.
-pub(crate) fn is_positive_validation(validation: &str) -> bool {
-    let normalized = validation.trim().to_ascii_lowercase();
-    if normalized.is_empty() || is_failure_marker(&normalized) {
-        return false;
-    }
-
-    const POSITIVE_PREFIXES: &[&str] = &["geometric_verified", "geometricverifier: ok"];
-    if POSITIVE_PREFIXES
-        .iter()
-        .any(|prefix| has_prefix_with_boundary(&normalized, prefix))
-    {
-        return true;
-    }
-
-    const POSITIVE_TOKENS: &[&str] = &[
-        "verified",
-        "ok",
-        "passed",
-        "pass",
-        "valid",
-        "succeeded",
-        "success",
-        "true",
-        "geometric_verified",
-    ];
-    normalized
-        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-        .any(|tok| POSITIVE_TOKENS.contains(&tok))
-}
-
-fn has_prefix_with_boundary(normalized: &str, prefix: &str) -> bool {
-    match normalized.strip_prefix(prefix) {
-        Some("") => true,
-        Some(rest) => rest
-            .chars()
-            .next()
-            .is_some_and(|c| !c.is_ascii_alphanumeric() && c != '_'),
-        None => false,
-    }
-}
-
-/// Returns `true` if a structured `Turn.validation` value explicitly indicates a failure.
-pub(crate) fn is_failed_validation(validation: &str) -> bool {
-    let normalized = validation.trim().to_ascii_lowercase();
-    !normalized.is_empty() && is_failure_marker(&normalized)
-}
-
-fn is_failure_marker(normalized: &str) -> bool {
-    const FAILURE_TOKENS: &[&str] = &[
-        "failed", "fail", "error", "rejected", "reject", "invalid", "denied", "false",
-    ];
-    normalized
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .any(|tok| FAILURE_TOKENS.contains(&tok))
-}
-
 /// Returns `Some(true)` if a `TurnRole::Tool` turn succeeded according to its
 /// structured telemetry, `Some(false)` if it explicitly failed or timed out,
 /// or `None` if no positive/failed outcome was recorded.
@@ -178,8 +120,9 @@ mod tests {
             "GeometricVerifier: OK (coord=deadbeef)",
             "tool:check:ok",
         ] {
-            assert!(
-                is_positive_validation(label),
+            assert_eq!(
+                ValidationOutcome::from_legacy_str(label),
+                ValidationOutcome::Verified,
                 "expected positive validation for {label:?}"
             );
         }
@@ -206,8 +149,9 @@ mod tests {
             "not_verified",
             "unknown",
         ] {
-            assert!(
-                !is_positive_validation(label),
+            assert_ne!(
+                ValidationOutcome::from_legacy_str(label),
+                ValidationOutcome::Verified,
                 "expected non-positive validation for {label:?}"
             );
         }
