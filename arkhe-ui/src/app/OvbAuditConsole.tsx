@@ -1,7 +1,11 @@
 import {
+  Button,
   DiagnosticText,
   DigestField,
+  Input,
   ScrollableRegion,
+  SegmentedControl,
+  SegmentedControlItem,
   Tab,
   TabList,
   TabPanel,
@@ -27,6 +31,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { MessageCatalog } from '../i18n/types';
+import tabStyles from './OvbAuditConsoleTabs.module.css';
 import { resolveOvbCheckLabel } from './ovb-diagnostics';
 import {
   buildExportFilename,
@@ -37,6 +42,7 @@ import {
   shortenReceiptDigest,
 } from './ovb-export';
 import { resolveOvbPhaseLabel } from './ovb-phase-label';
+import { formatOvbVerdict } from './ovb-verdict';
 import type { OvbVerificationReport } from './verify-protocol';
 
 export type AuditTab = 'phases' | 'receipts' | 'metadata' | 'raw-json';
@@ -320,42 +326,27 @@ export function OvbAuditConsole({
               {catalog.app.ovb.verifyingLabel}
             </span>
           ) : report ? (
-            <span
-              className={`ovb-pill ${
-                report.ok
-                  ? 'ovb-pill--verified'
-                  : report.verdictKind === 'untrusted_signer'
-                    ? 'ovb-pill--warning'
-                    : 'ovb-pill--error'
-              }`}
-              role={suppressVerdictLiveRegion ? undefined : 'status'}
-              aria-live={suppressVerdictLiveRegion ? undefined : 'polite'}
-              data-testid="ovb-overall-verdict"
-              data-verdict-kind={report.verdictKind}
-            >
-              {report.ok ? (
-                <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
-              ) : report.verdictKind === 'untrusted_signer' ? (
-                <AlertTriangle size={14} strokeWidth={2} aria-hidden="true" />
-              ) : (
-                <AlertCircle size={14} strokeWidth={2} aria-hidden="true" />
-              )}
-              <span>
-                {report.ok
-                  ? catalog.app.ovb.verdictPassed(
-                      report.passedPhases,
-                      report.totalPhases,
-                      report.passedChecks,
-                      report.totalChecks,
-                    )
-                  : catalog.app.ovb.verdictFailed(
-                      report.passedPhases,
-                      report.totalPhases,
-                      report.passedChecks,
-                      report.totalChecks,
-                    )}
-              </span>
-            </span>
+            (() => {
+              const formattedVerdict = formatOvbVerdict(report, catalog);
+              return (
+                <span
+                  className={`ovb-pill ${formattedVerdict.pillClass}`}
+                  role={suppressVerdictLiveRegion ? undefined : 'status'}
+                  aria-live={suppressVerdictLiveRegion ? undefined : 'polite'}
+                  data-testid="ovb-overall-verdict"
+                  data-verdict-kind={report.verdictKind}
+                >
+                  {formattedVerdict.tone === 'verified' ? (
+                    <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
+                  ) : formattedVerdict.tone === 'warning' ? (
+                    <AlertTriangle size={14} strokeWidth={2} aria-hidden="true" />
+                  ) : (
+                    <AlertCircle size={14} strokeWidth={2} aria-hidden="true" />
+                  )}
+                  <span>{formattedVerdict.label}</span>
+                </span>
+              );
+            })()
           ) : (
             <span className="ovb-pill ovb-pill--pending">
               {catalog.app.ovb.noReportPlaceholder}
@@ -451,13 +442,13 @@ export function OvbAuditConsole({
       <Tabs value={activeTab} onValueChange={setActiveTab} idPrefix="ovb">
         <TabList
           variant="underline"
-          className="ovb-tabs"
+          className={tabStyles.tabList}
           aria-label={catalog.app.ovb.tabsAriaLabel}
         >
           <Tab
             variant="underline"
             value="phases"
-            className="ovb-tabs__tab"
+            className={tabStyles.tab}
             data-testid="tab-phases"
           >
             {catalog.app.ovb.tabPhases(report?.passedPhases ?? 0, report?.totalPhases ?? 10)}
@@ -466,7 +457,7 @@ export function OvbAuditConsole({
           <Tab
             variant="underline"
             value="receipts"
-            className="ovb-tabs__tab"
+            className={tabStyles.tab}
             data-testid="tab-receipts"
           >
             {catalog.app.ovb.tabReceipts(receiptCount)}
@@ -475,7 +466,7 @@ export function OvbAuditConsole({
           <Tab
             variant="underline"
             value="metadata"
-            className="ovb-tabs__tab"
+            className={tabStyles.tab}
             data-testid="tab-metadata"
           >
             {catalog.app.ovb.tabMetadata}
@@ -484,7 +475,7 @@ export function OvbAuditConsole({
           <Tab
             variant="underline"
             value="raw-json"
-            className="ovb-tabs__tab"
+            className={tabStyles.tab}
             data-testid="tab-raw-json"
           >
             {catalog.app.ovb.tabRawJson}

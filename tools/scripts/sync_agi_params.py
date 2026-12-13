@@ -759,10 +759,23 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    scripts_dir = Path(__file__).resolve().parent
-    if str(scripts_dir) not in sys.path:
-        sys.path.insert(0, str(scripts_dir))
+    try:
+        params = load_manifest(root / MANIFEST_REL)
+    except (ValueError, json.JSONDecodeError) as exc:
+        print(f"::error::{exc}", file=sys.stderr)
+        return 1
+
+    scripts_dir = str(Path(__file__).resolve().parent)
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
     import sync_params
+
+    targets = [
+        (root / LEAN_MODULE_REL, LEAN_MODULE_REL, render_lean_module(params)),
+        (root / LEAN_KERNEL_MODULE_REL, LEAN_KERNEL_MODULE_REL, render_lean_kernel_module(params)),
+        (root / PYTHON_MODULE_REL, PYTHON_MODULE_REL, render_python_module(params)),
+        (root / RUST_MODULE_REL, RUST_MODULE_REL, render_rust_module(params)),
+    ]
 
     forwarded = ["--scope", "agi", "--root", str(args.root)]
     if args.check:

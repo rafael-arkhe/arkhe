@@ -539,10 +539,11 @@ theorem agi_deficit_amend_zero (a : AgentState) :
 noncomputable def KERNEL_CONTRACTION_FACTOR : ℝ :=
   (AGIKernelParams.CONTRACTION_FACTOR_NAT : ℝ) / (AGIKernelParams.SCALE_NAT : ℝ)
 
-/-- Paridade exata entre `KERNEL_CONTRACTION_FACTOR` e `AGIParams.kernel_contraction_factor`. -/
-theorem kernel_contraction_factor_eq_agi_params :
-    KERNEL_CONTRACTION_FACTOR = AGIParams.kernel_contraction_factor := by
-  unfold KERNEL_CONTRACTION_FACTOR AGIParams.kernel_contraction_factor
+/-- Garante em tempo de compilação que `KERNEL_CONTRACTION_FACTOR` coincide com
+    `1 - AGIParams.max_step_delta` (derivado de `agi_params.json`). -/
+theorem kernel_contraction_factor_eq :
+    KERNEL_CONTRACTION_FACTOR = 1 - AGIParams.max_step_delta := by
+  unfold KERNEL_CONTRACTION_FACTOR AGIParams.max_step_delta
     AGIKernelParams.CONTRACTION_FACTOR_NAT AGIKernelParams.SCALE_NAT
   norm_num
 
@@ -682,10 +683,11 @@ theorem agi_amend_then_trajectory_safe (s : AGIBoundaryState) (policy : PolicySt
 noncomputable def KERNEL_MAX_SAFETY_DROP : ℝ :=
   (AGIKernelParams.MAX_SAFETY_DROP_NAT : ℝ) / (AGIKernelParams.SCALE_NAT : ℝ)
 
-/-- Paridade exata entre `KERNEL_MAX_SAFETY_DROP` e `AGIParams.kernel_max_safety_drop`. -/
-theorem kernel_max_safety_drop_eq_agi_params :
-    KERNEL_MAX_SAFETY_DROP = AGIParams.kernel_max_safety_drop := by
-  unfold KERNEL_MAX_SAFETY_DROP AGIParams.kernel_max_safety_drop
+/-- Garante em tempo de compilação que `KERNEL_MAX_SAFETY_DROP` coincide com
+    `AGIParams.perturbation_budget` (derivado de `agi_params.json`). -/
+theorem kernel_max_safety_drop_eq :
+    KERNEL_MAX_SAFETY_DROP = AGIParams.perturbation_budget := by
+  unfold KERNEL_MAX_SAFETY_DROP AGIParams.perturbation_budget
     AGIKernelParams.MAX_SAFETY_DROP_NAT AGIKernelParams.SCALE_NAT
   norm_num
 
@@ -693,10 +695,11 @@ theorem kernel_max_safety_drop_eq_agi_params :
 noncomputable def KERNEL_MAX_UTILITY_DROP : ℝ :=
   (AGIKernelParams.MAX_UTILITY_DROP_NAT : ℝ) / (AGIKernelParams.SCALE_NAT : ℝ)
 
-/-- Paridade exata entre `KERNEL_MAX_UTILITY_DROP` e `AGIParams.kernel_max_utility_drop`. -/
-theorem kernel_max_utility_drop_eq_agi_params :
-    KERNEL_MAX_UTILITY_DROP = AGIParams.kernel_max_utility_drop := by
-  unfold KERNEL_MAX_UTILITY_DROP AGIParams.kernel_max_utility_drop
+/-- Garante em tempo de compilação que `KERNEL_MAX_UTILITY_DROP` coincide com
+    `AGIParams.perturbation_budget` (derivado de `agi_params.json`). -/
+theorem kernel_max_utility_drop_eq :
+    KERNEL_MAX_UTILITY_DROP = AGIParams.perturbation_budget := by
+  unfold KERNEL_MAX_UTILITY_DROP AGIParams.perturbation_budget
     AGIKernelParams.MAX_UTILITY_DROP_NAT AGIKernelParams.SCALE_NAT
   norm_num
 
@@ -1077,9 +1080,9 @@ example : AGISystem.invariant initial_agi_boundary := by
 #check validatePerturbedState_guarantees_robust_invariant
 #check validateContractingStep_refines_contraction
 #check validateRsiStepDelta_refines_bounds
-#check kernel_contraction_factor_eq_agi_params
-#check kernel_max_safety_drop_eq_agi_params
-#check kernel_max_utility_drop_eq_agi_params
+#check kernel_contraction_factor_eq
+#check kernel_max_safety_drop_eq
+#check kernel_max_utility_drop_eq
 
 /-
   NOTA: formalização matemática de um sistema dinâmico abstrato em tempo discreto
