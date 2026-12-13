@@ -34,7 +34,7 @@ import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
 
 function buildOvbReport(opts: {
   ok: boolean;
-  verdictKind?: 'verified' | 'untrusted_signer' | 'integrity_violation';
+  verdictKind?: OvbVerificationReport['verdictKind'];
 }): OvbVerificationReport {
   return {
     ok: opts.ok,

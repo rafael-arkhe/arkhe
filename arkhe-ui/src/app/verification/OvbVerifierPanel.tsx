@@ -282,6 +282,7 @@ export function OvbVerifierPanel({
   const prevTrustRootRef = useRef<string | undefined>(effectiveTrustRootJson);
   const rowButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const reverifyButtonRef = useRef<HTMLButtonElement | null>(null);
+  const trustRootSelectRef = useRef<HTMLSelectElement | null>(null);
   const openFilePickerRef = useRef<(() => void) | null>(null);
   const modalRef = useRef<HTMLDivElement | null>(null);
   const modalCloseBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -364,10 +365,41 @@ export function OvbVerifierPanel({
     [],
   );
 
-  // Mark prior verified/failed entries stale whenever the active trust root changes.
+  // Re-verify automatically when switching profiles in a single-bundle inline trust-root session,
+  // while preserving the stale-entry banner for multi-bundle sessions and controlled trustRootJson props.
+  const hasInlineTrustRoot = trustRootContext !== null && trustRootJson === undefined;
   useEffect(() => {
     if (prevTrustRootRef.current === effectiveTrustRootJson) return;
     prevTrustRootRef.current = effectiveTrustRootJson;
+
+    const current = entriesRef.current;
+    if (
+      hasInlineTrustRoot &&
+      current.length === 1 &&
+      current[0] &&
+      current[0].originalBytes !== null &&
+      current[0].status !== 'queued' &&
+      current[0].status !== 'verifying'
+    ) {
+      cancelRequestedRef.current = false;
+      setOvbError(null);
+      setRecoveryError(null);
+      updateEntries((prev) =>
+        prev.map((entry, idx) =>
+          idx === 0 && entry.originalBytes !== null
+            ? {
+                ...entry,
+                stale: false,
+                error: null,
+                status: 'queued',
+              }
+            : entry,
+        ),
+      );
+      setQueueTick((t) => t + 1);
+      return;
+    }
+
     updateEntries((prev) =>
       prev.map((entry) =>
         entry.report !== null && entry.verifiedTrustRootJson !== effectiveTrustRootJson
@@ -375,7 +407,7 @@ export function OvbVerifierPanel({
           : entry,
       ),
     );
-  }, [effectiveTrustRootJson, updateEntries]);
+  }, [effectiveTrustRootJson, hasInlineTrustRoot, updateEntries]);
 
   // Sequential queue runner: processes queued bundles one by one through VerifyApi.verifyOvbBundle.
   const drainQueue = useCallback(
@@ -1571,16 +1603,31 @@ export function OvbVerifierPanel({
           title={catalog.app.ovb.verdicts.untrusted_signer.title}
           description={catalog.app.ovb.verdicts.untrusted_signer.description}
           action={
-            onOpenTrustRoots ? (
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                data-testid="ovb-untrusted-manage-trust-roots-btn"
-                onClick={onOpenTrustRoots}
-              >
-                {catalog.trustRoots.summaryBar.manageButton}
-              </Button>
+            trustRootContext !== null || onOpenTrustRoots ? (
+              <div className="flex flex-wrap items-center gap-2">
+                {trustRootContext !== null && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    data-testid="ovb-configure-trust-root-btn"
+                    onClick={onConfigureTrustRoot}
+                  >
+                    {catalog.app.ovb.configureTrustRootButton}
+                  </Button>
+                )}
+                {onOpenTrustRoots && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    data-testid="ovb-untrusted-manage-trust-roots-btn"
+                    onClick={onOpenTrustRoots}
+                  >
+                    {catalog.trustRoots.summaryBar.manageButton}
+                  </Button>
+                )}
+              </div>
             ) : undefined
           }
         />

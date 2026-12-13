@@ -117,10 +117,11 @@ test('consolida artefatos de diretórios Windows e Android distintos ignorando m
 
     assert.equal(manifest.artifacts.length, 3);
     const verified = verifyManifestDir(releaseDir, ['.msi', '.exe', '.apk']);
-    assert.deepEqual(
-      verified.artifacts.map((item) => item.extension).sort(),
-      ['.apk', '.exe', '.msi'],
-    );
+    assert.deepEqual(verified.artifacts.map((item) => item.extension).sort(), [
+      '.apk',
+      '.exe',
+      '.msi',
+    ]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -43,7 +43,7 @@ import {
 } from './ovb-export';
 import { resolveOvbPhaseLabel } from './ovb-phase-label';
 import { formatOvbVerdict } from './ovb-verdict';
-import type { OvbVerificationReport } from './verify-protocol';
+import type { OvbVerdictKind, OvbVerificationReport } from './verify-protocol';
 
 export type AuditTab = 'phases' | 'receipts' | 'metadata' | 'raw-json';
 type PhaseFilter = 'all' | 'failed';
