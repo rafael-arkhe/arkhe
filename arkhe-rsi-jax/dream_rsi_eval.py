@@ -357,7 +357,9 @@ def _cap_param_tensor(
 def _adam_step(
     params: tuple[jnp.ndarray, ...],
     grads: tuple[jnp.ndarray, ...],
-    opt_state: rsi_numeric_guards.AdamWState,
+    m_state: tuple[jnp.ndarray, ...],
+    v_state: tuple[jnp.ndarray, ...],
+    step: int,
     lr: float,
     clip_norm: float = DEFAULT_CLIP_NORM,
     weight_decay: float = DEFAULT_WEIGHT_DECAY,
@@ -491,14 +493,13 @@ def _prepare_dream_nostr_event(
         ["d", f"arkhe-rsi:{SCRIPT_VERSION}:{mode}"],
         ["schema", rsi_evidence.SCHEMA_VERSION],
     ]
-    resolved_aux = _validate_aux_rand(aux_rand)
     return rsi_evidence.sign_nostr_event(
         content,
         private_key_hex,
         created_at=ts_unix,
         kind=rsi_evidence.NOSTR_KIND_RSI_EVIDENCE,
         tags=tags,
-        aux_rand=resolved_aux,
+        aux_rand=aux_rand,
     )
 
 
@@ -540,7 +541,7 @@ def run_dream_rsi_evaluation(
 
     # 1. Baseline em T_base
     params = _pack_params(init_state)
-    opt_st = _adam_init(params)
+    m_st, v_st = _adam_init(params)
     for step in range(1, base_steps + 1):
         loss_val, grads = _grad_mse(params, *benchmarks["base_train"])
         _assert_finite_step("baseline", step, loss_val, grads)
@@ -555,7 +556,7 @@ def run_dream_rsi_evaluation(
 
     # 2. Adaptação meta-aprendida em T_shift
     adapted_params = baseline_params
-    opt_ad = _adam_init(adapted_params)
+    m_ad, v_ad = _adam_init(adapted_params)
     for step in range(1, adapt_steps + 1):
         loss_val, grads = _grad_mse(adapted_params, *benchmarks["shift_train"])
         _assert_finite_step("adapt", step, loss_val, grads)
@@ -575,7 +576,7 @@ def run_dream_rsi_evaluation(
 
     # 3. Consolidação Dream-RSI (replay episódico + âncora de rollback)
     dream_params = adapted_params
-    opt_dr = _adam_init(dream_params)
+    m_dr, v_dr = _adam_init(dream_params)
     hist: dict[str, list[Any]] = {
         "S": [],
         "P": [],
@@ -642,42 +643,11 @@ def run_dream_rsi_evaluation(
     rsi_numeric_guards.assert_finite_metrics(consolidated_metrics, stage="consolidated")
 
     # 4. Evidência canônica assinada arkhe.rsi.step_delta.v2 (somente assinatura local)
-    baseline_ref = arkhe_chain_handoff.compute_checkpoint_digest(
-        baseline_state.as_checkpoint_dict()
+    privkey = (
+        nostr_private_key_hex
+        or os.environ.get("ARKHE_NOSTR_PRIVKEY_HEX")
+        or rsi_evidence.generate_nostr_private_key_hex()
     )
-    candidate_ref = arkhe_chain_handoff.compute_checkpoint_digest(
-        consolidated_state.as_checkpoint_dict()
-    )
-    rollback_ref = arkhe_chain_handoff.compute_rollback_checkpoint_digest(
-        baseline_state.as_checkpoint_dict()
-    )
-
-    fixed_privkey = nostr_private_key_hex or os.environ.get("ARKHE_NOSTR_PRIVKEY_HEX")
-    privkey = fixed_privkey or rsi_evidence.generate_nostr_private_key_hex()
-    if explicit_aux_rand is not None:
-        prepare_aux_rand: bytes | None = explicit_aux_rand
-        bundle_aux_rand: bytes | None = explicit_aux_rand
-    elif created_at is not None and fixed_privkey:
-        prepare_aux_rand = _derive_deterministic_aux_rand(
-            private_key_hex=privkey,
-            created_at=int(created_at),
-            seed=int(seed),
-            mode="dream_rsi",
-            purpose="prepare_nostr_event",
-            context_digest=candidate_ref,
-        )
-        bundle_aux_rand = _derive_deterministic_aux_rand(
-            private_key_hex=privkey,
-            created_at=int(created_at),
-            seed=int(seed),
-            mode="dream_rsi",
-            purpose="evidence_bundle",
-            context_digest=candidate_ref,
-        )
-    else:
-        prepare_aux_rand = None
-        bundle_aux_rand = None
-
     nostr_ev = _prepare_dream_nostr_event(
         consolidated_state,
         k_nostr,
@@ -685,7 +655,7 @@ def run_dream_rsi_evaluation(
         private_key_hex=privkey,
         created_at=created_at,
         n_samples=n_samples,
-        aux_rand=prepare_aux_rand,
+        aux_rand=aux_rand,
     )
     evidence_bundle = rsi_evidence.build_evidence_bundle(
         initial_state=adapted_state,
@@ -699,7 +669,7 @@ def run_dream_rsi_evaluation(
         nostr_event=nostr_ev,
         nostr_private_key_hex=privkey,
         created_at=created_at,
-        aux_rand=bundle_aux_rand,
+        aux_rand=aux_rand,
     )
 
     # 5. Handoff WorkerExecutionRecord para arkhe-chain
@@ -710,6 +680,9 @@ def run_dream_rsi_evaluation(
         consolidated_state.as_checkpoint_dict()
     )
     evaluation_ref = arkhe_chain_handoff.compute_evidence_bundle_digest(evidence_bundle)
+    rollback_ref = arkhe_chain_handoff.compute_rollback_checkpoint_digest(
+        baseline_state.as_checkpoint_dict()
+    )
     worker_record = arkhe_chain_handoff.build_worker_execution_record(
         baseline_ref=baseline_ref,
         candidate_ref=candidate_ref,

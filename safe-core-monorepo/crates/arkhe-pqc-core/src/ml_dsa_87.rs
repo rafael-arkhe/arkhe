@@ -20,8 +20,8 @@ pub struct MlDsa87PublicKey {
     inner: inner::PublicKey,
 }
 
-impl std::fmt::Debug for MlDsa87PublicKey {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for MlDsa87PublicKey {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("MlDsa87PublicKey")
             .field("len", &ML_DSA_87_PK_LEN)
             .finish()

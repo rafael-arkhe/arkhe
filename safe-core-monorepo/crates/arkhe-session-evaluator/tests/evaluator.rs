@@ -319,3 +319,33 @@ async fn report_suggestions_never_emit_literal_trigger_strings() {
         }
     }
 }
+
+#[tokio::test]
+async fn validation_detector_rejects_non_verified_and_accepts_verified_labels() {
+    let detector = validation_detector::ValidationDetector::new();
+
+    for label in ["unverified", "skipped", "pending", "timeout", "failed"] {
+        let mut assistant = turn("t1", TurnRole::Assistant, "Resultado.");
+        assistant.validation = Some(label.into());
+        let score = detector.score(&trajectory(vec![assistant])).await;
+        assert_eq!(
+            score.score, 0.0,
+            "expected ValidationDetector::score == 0.0 for validation={label:?}"
+        );
+    }
+
+    for label in [
+        "verified",
+        "geometric_verified",
+        "GeometricVerifier: OK (deadbeef)",
+        "tool:check:ok",
+    ] {
+        let mut assistant = turn("t1", TurnRole::Assistant, "Resultado.");
+        assistant.validation = Some(label.into());
+        let score = detector.score(&trajectory(vec![assistant])).await;
+        assert_eq!(
+            score.score, 1.0,
+            "expected ValidationDetector::score == 1.0 for validation={label:?}"
+        );
+    }
+}
