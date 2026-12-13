@@ -37,6 +37,9 @@ include = [
     "tests/**/*.py",
     "lib/**/*.py",
     "*.py",
+    # Wave 2: adversarial harness and onchain memory tooling
+    "tools/adversarial_harness/**/*.py",
+    "tools/onchain-memory/**/*.py",
 ]
 # Tracked future onboarding waves and isolated pre-existing syntax-error files:
 extend-exclude = [

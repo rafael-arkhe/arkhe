@@ -10,32 +10,10 @@ on:
   push:
     branches:
       - main
-    paths:
-      - 'arkhe-ui/**'
-      - 'safe-core-monorepo/crates/arkhe-verify-wasm/**'
-      - 'safe-core-monorepo/crates/arkhe-l10n/**'
-      - 'safe-core-monorepo/crates/arkhe-mmr/**'
-      - 'safe-core-monorepo/crates/arkhe-verify-primitives/**'
-      - 'safe-core-monorepo/crates/arkhe-verify/**'
-      - 'safe-core-monorepo/Cargo.toml'
-      - 'safe-core-monorepo/Cargo.lock'
-      - 'toolchain-manifest.json'
-      - '.github/workflows/arkhe-ui-ci.yml'
     tags:
       - 'arkhe-verify-wasm-v*'
       - 'v*'
   pull_request:
-    paths:
-      - 'arkhe-ui/**'
-      - 'safe-core-monorepo/crates/arkhe-verify-wasm/**'
-      - 'safe-core-monorepo/crates/arkhe-l10n/**'
-      - 'safe-core-monorepo/crates/arkhe-mmr/**'
-      - 'safe-core-monorepo/crates/arkhe-verify-primitives/**'
-      - 'safe-core-monorepo/crates/arkhe-verify/**'
-      - 'safe-core-monorepo/Cargo.toml'
-      - 'safe-core-monorepo/Cargo.lock'
-      - 'toolchain-manifest.json'
-      - '.github/workflows/arkhe-ui-ci.yml'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -45,8 +23,37 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Detectar crates e caminhos afetados
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      affected: ${{ steps.detect.outputs.affected }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolver grafo de dependências Cargo e caminhos extras
+        id: detect
+        uses: ./.github/actions/cargo-affected-changes
+        with:
+          manifests: |
+            safe-core-monorepo/crates/arkhe-verify-wasm/Cargo.toml
+            arkhe-ui/src-tauri/Cargo.toml
+          extra-paths: |
+            arkhe-ui/**
+            toolchain-manifest.json
+            .github/workflows/arkhe-ui-ci.yml
+            .github/actions/cargo-affected-changes/**
+            .github/actions/setup-rust-ci/**
+
   toolchain:
     name: Carregar manifesto de toolchain
+    needs: changes
+    if: needs.changes.outputs.affected == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -82,7 +89,8 @@ jobs:
 
   build-wasm:
     name: Build e empacotamento arkhe-verify-wasm
-    needs: toolchain
+    needs: [changes, toolchain]
+    if: needs.changes.outputs.affected == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -465,6 +473,8 @@ jobs:
 
   tauri-tests:
     name: Tauri Rust tests (arkhe-ui/src-tauri)
+    needs: changes
+    if: needs.changes.outputs.affected == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -498,3 +508,65 @@ jobs:
 
       - name: Executar testes Rust do casco Tauri
         run: cargo test --no-fail-fast
+
+  arkhe-ui-ci-gate:
+    name: arkhe-ui CI Gate
+    needs:
+      - changes
+      - toolchain
+      - build-wasm
+      - verify
+      - sign-and-attest-wasm
+      - publish-wasm-release
+      - chromatic
+      - prepare-wasm-prebuilt-release
+      - publish-wasm-prebuilt
+      - tauri-tests
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    env:
+      RES_CHANGES: ${{ needs.changes.result }}
+      RES_TOOLCHAIN: ${{ needs.toolchain.result }}
+      RES_BUILD_WASM: ${{ needs.build-wasm.result }}
+      RES_VERIFY: ${{ needs.verify.result }}
+      RES_SIGN: ${{ needs.sign-and-attest-wasm.result }}
+      RES_PUBLISH_WASM: ${{ needs.publish-wasm-release.result }}
+      RES_CHROMATIC: ${{ needs.chromatic.result }}
+      RES_PREPARE_PREBUILT: ${{ needs.prepare-wasm-prebuilt-release.result }}
+      RES_PUBLISH_PREBUILT: ${{ needs.publish-wasm-prebuilt.result }}
+      RES_TAURI: ${{ needs.tauri-tests.result }}
+    steps:
+      - name: Avaliar portão final do arkhe-ui CI
+        run: |
+          set -euo pipefail
+          failed=0
+
+          if [[ "$RES_CHANGES" != "success" ]]; then
+            echo "::error::Job obrigatório 'changes' não teve sucesso (result=${RES_CHANGES})."
+            failed=1
+          fi
+
+          for pair in \
+            "toolchain:${RES_TOOLCHAIN}" \
+            "build-wasm:${RES_BUILD_WASM}" \
+            "verify:${RES_VERIFY}" \
+            "sign-and-attest-wasm:${RES_SIGN}" \
+            "publish-wasm-release:${RES_PUBLISH_WASM}" \
+            "chromatic:${RES_CHROMATIC}" \
+            "prepare-wasm-prebuilt-release:${RES_PREPARE_PREBUILT}" \
+            "publish-wasm-prebuilt:${RES_PUBLISH_PREBUILT}" \
+            "tauri-tests:${RES_TAURI}"; do
+            name="${pair%%:*}"
+            result="${pair#*:}"
+            if [[ "$result" != "success" && "$result" != "skipped" ]]; then
+              echo "::error::Job '${name}' falhou ou foi cancelado (result=${result})."
+              failed=1
+            fi
+          done
+
+          if [[ "$failed" -ne 0 ]]; then
+            exit 1
+          fi
