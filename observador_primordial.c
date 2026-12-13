@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <math.h>
 #include "coherence.h"
+#include "zeno_params.h"
 
 #if !defined(__STDC_NO_ATOMICS__) && defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L)
 #include <stdatomic.h>
@@ -37,7 +38,7 @@ typedef volatile bool ObsProcessingFlag;
  * CONFIGURAÇÃO DO OBSERVADOR
  * ========================================================================== */
 
-#define OBSERVADOR_LIMIAR        0.618                    /* Limiar de coerência */
+/* ZENO_VETO_THRESHOLD (0.608 = ZENO_TARGET_RATIO - ZENO_TOLERANCE) vem de zeno_params.h */
 #define OBSERVADOR_MAX_HISTORY   1024                     /* Histórico circular */
 
 static const CoherenceState OBSERVADOR_FAIL_CLOSED_STATE = {
@@ -54,7 +55,7 @@ static bool ObservadorPrimordial_IsStateCoherent(const CoherenceState *state) {
            isfinite(state->ratio) &&
            isfinite(state->entropy) &&
            (state->phi_delta > 0.0) &&
-           (state->ratio > OBSERVADOR_LIMIAR) &&
+           (state->ratio >= ZENO_VETO_THRESHOLD) &&
            (state->ratio <= 1.0);
 }
 
@@ -512,6 +513,34 @@ void test_obs_strict_coherence_oob_and_truncation(void) {
     printf("✅ test_obs_strict_coherence_oob_and_truncation PASSED\n");
 }
 
+void test_obs_zeno_threshold_hysteresis_band(void) {
+    PrimordialState obs;
+    ObservadorPrimordial_Init(&obs);
+
+    /* Limite inferior inclusivo: ratio == 0.608 (ZENO_VETO_THRESHOLD) deve acordar */
+    CoherenceState at_min = { .phi_c = 0.608, .phi_delta = 1.00, .ratio = 0.608, .entropy = 0.392 };
+    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&at_min) == true);
+    CoherenceState out = ObservadorPrimordial_Cycle(&obs, at_min, 1.0, NULL);
+    OBS_TEST_CHECK(out.ratio == 0.608);
+    OBS_TEST_CHECK(obs.is_awake == true);
+
+    /* Limite alvo: ratio == 0.618 (ZENO_TARGET_RATIO) deve permanecer acordado */
+    CoherenceState at_target = { .phi_c = 0.618, .phi_delta = 1.00, .ratio = 0.618, .entropy = 0.382 };
+    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&at_target) == true);
+    out = ObservadorPrimordial_Cycle(&obs, at_target, 2.0, NULL);
+    OBS_TEST_CHECK(out.ratio == 0.618);
+    OBS_TEST_CHECK(obs.is_awake == true);
+
+    /* Abaixo do limiar: ratio == 0.6079 deve falhar fechado */
+    CoherenceState below_min = { .phi_c = 0.6079, .phi_delta = 1.00, .ratio = 0.6079, .entropy = 0.3921 };
+    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&below_min) == false);
+    out = ObservadorPrimordial_Cycle(&obs, below_min, 3.0, NULL);
+    OBS_TEST_CHECK(out.phi_c == 0.0 && out.phi_delta == 1.0 && out.ratio == 0.0 && out.entropy == 1.0);
+    OBS_TEST_CHECK(obs.is_awake == false);
+
+    printf("✅ test_obs_zeno_threshold_hysteresis_band PASSED\n");
+}
+
 int main(void) {
     printf("=== OBSERVADOR PRIMORDIAL UNIT TESTS ===\n");
     test_obs_init();
@@ -524,6 +553,7 @@ int main(void) {
     test_obs_nan_and_clock_rollback();
     test_obs_null_pointer_guards();
     test_obs_strict_coherence_oob_and_truncation();
+    test_obs_zeno_threshold_hysteresis_band();
     printf("=== ALL TESTS PASSED ===\n");
     return 0;
 }

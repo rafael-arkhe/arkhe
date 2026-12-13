@@ -83,6 +83,12 @@ static void arpa_bytes32_to_limbs(const uint8_t b[32], uint64_t out[4]) {
     }
 }
 
+static bool arpa_bytes_nonzero(const uint8_t b[32]) {
+    uint64_t limbs[4];
+    arpa_bytes32_to_limbs(b, limbs);
+    return (limbs[0] | limbs[1] | limbs[2] | limbs[3]) != 0;
+}
+
 static bool arpa_validate_fulfillment_contract(const uint8_t req_bytes[32],
                                              const uint8_t rnd_bytes[32]) {
     uint64_t req[4], rnd[4];
@@ -241,14 +247,13 @@ int arpa_poll_randomness(ARPAState *state, const char *request_id_hex) {
     if (!ok || !resp) return 0;
 
     /* extrai "data":"0x<64hex>[timestamp 64hex]" — bytes 0..31 = randomness */
-    char data[600];
     uint8_t req_bytes[32];
     memset(req_bytes, 0, sizeof(req_bytes));
     arpa_hex_to_bytes(topic, 32, req_bytes, sizeof(req_bytes));
-    state->has_randomness = false;
-    if (json_scan_string(resp, "data", data, sizeof(data))) {
-        if (arpa_hex_to_bytes(data, 32, state->randomness, sizeof(state->randomness)) == 32) {
-            state->has_randomness = arpa_validate_fulfillment_contract(req_bytes, state->randomness);
+    if (arpa_parse_randomness_log(state, resp)) {
+        state->has_randomness = arpa_validate_fulfillment_contract(req_bytes, state->randomness);
+        if (!state->has_randomness) {
+            memset(state->randomness, 0, sizeof(state->randomness));
         }
     }
 #ifdef ARPA_REAL_API
@@ -335,6 +340,12 @@ int main(void) {
     nz_req[31] = 1;
     assert(!arpa_validate_fulfillment_contract(nz_req, zero_rnd));
     assert(arpa_validate_fulfillment_contract(nz_req, st.randomness));
+    ARPAState zero_st;
+    ARPA_Init(&zero_st);
+    const char *zero_log =
+        "{\"result\":[{\"data\":\"0x0000000000000000000000000000000000000000000000000000000000000000\"}]}";
+    assert(arpa_parse_randomness_log(&zero_st, zero_log) == 0);
+    assert(zero_st.has_randomness == false);
 #ifndef ARKHE_BARE_METAL
     assert(arkhe_arpa_seed_bits(0xFFFFFFFFFFFFFFFFULL) == ((1ULL << 53) - 1ULL));
 #endif

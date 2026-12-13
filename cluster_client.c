@@ -27,6 +27,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <errno.h>
 #include <time.h>
 
 #ifdef _WIN32
@@ -78,12 +79,12 @@ typedef struct {
 } ChatRequest;
 
 typedef struct {
-    char   content[4096];
-    char   finish_reason[64];
-    int    prompt_tokens;
-    int    completion_tokens;
-    int    total_tokens;
-    bool   ok;                    /* parse e validação contratual bem-sucedidos */
+    char     content[4096];
+    char     finish_reason[64];
+    uint32_t prompt_tokens;
+    uint32_t completion_tokens;
+    uint32_t total_tokens;
+    bool     ok;                  /* parse e validação contratual bem-sucedidos */
 } ChatResponse;
 
 /* Estado local para o adaptador do Observador (reentrante) */
@@ -188,8 +189,9 @@ static int json_scan_uint32(const char *body, const char *key, uint32_t *out) {
                     size_t n = 0;
                     while (*sep && *sep >= '0' && *sep <= '9' && n + 1 < sizeof(tmp)) tmp[n++] = *sep++;
                     tmp[n] = '\0';
+                    errno = 0;
                     unsigned long val = strtoul(tmp, NULL, 10);
-                    if (val > UINT32_MAX) return 0;
+                    if (errno == ERANGE || val > UINT32_MAX) return -1;
                     *out = (uint32_t)val;
                     return 1;
                 }
@@ -224,11 +226,11 @@ static char *cluster_build_json(const ClusterConfig *config, const ChatRequest *
     size_t used = 0;
     used += (size_t)snprintf(buf + used, cap - used,
         "{\"model\":\"%s\",\"provider\":\"%s\",\"temperature\":%.2f,"
-        "\"max_tokens\":%d,\"stream\":%s,\"messages\":[",
+        "\"max_tokens\":%u,\"stream\":%s,\"messages\":[",
         model,
         provider,
         req->temperature,
-        req->max_tokens,
+        (unsigned)req->max_tokens,
         req->stream ? "true" : "false");
 
     for (size_t i = 0; i < req->count; i++) {
@@ -248,19 +250,15 @@ static char *cluster_build_json(const ClusterConfig *config, const ChatRequest *
  * PARSE DA RESPOSTA
  * ========================================================================== */
 
-static void cluster_parse_response_for_request(const char *body, int max_tokens, ChatResponse *resp) {
+static void cluster_parse_response(const char *body, uint32_t max_tokens, ChatResponse *resp) {
     if (!body || !resp) return;
     memset(resp, 0, sizeof(*resp));
     json_scan_string(body, "content", resp->content, sizeof(resp->content));
     json_scan_string(body, "finish_reason", resp->finish_reason, sizeof(resp->finish_reason));
-    json_scan_int(body, "prompt_tokens", &resp->prompt_tokens);
-    json_scan_int(body, "completion_tokens", &resp->completion_tokens);
-    json_scan_int(body, "total_tokens", &resp->total_tokens);
-    bool non_neg = (max_tokens >= 0) &&
-                   (resp->prompt_tokens >= 0) &&
-                   (resp->completion_tokens >= 0) &&
-                   (resp->total_tokens >= 0);
-    if (!non_neg) {
+    int p_rc = json_scan_uint32(body, "prompt_tokens", &resp->prompt_tokens);
+    int c_rc = json_scan_uint32(body, "completion_tokens", &resp->completion_tokens);
+    int t_rc = json_scan_uint32(body, "total_tokens", &resp->total_tokens);
+    if (p_rc < 0 || c_rc < 0 || t_rc < 0) {
         resp->ok = false;
         return;
     }
@@ -276,12 +274,12 @@ static void cluster_parse_response_for_request(const char *body, int max_tokens,
     resp->ok = (has_content != 0) &&
                (resp->completion_tokens <= resp->total_tokens) &&
                (resp->prompt_tokens <= resp->total_tokens) &&
-               (resp->total_tokens <= max_tokens + 100);
+               ((uint64_t)resp->total_tokens <= (uint64_t)max_tokens + 100ULL);
 #endif
 }
 
-static void cluster_parse_response(const char *body, ChatResponse *resp) {
-    cluster_parse_response_for_request(body, 4096, resp);
+static void cluster_parse_response_for_request(const char *body, uint32_t max_tokens, ChatResponse *resp) {
+    cluster_parse_response(body, max_tokens, resp);
 }
 
 /* ==========================================================================
@@ -506,6 +504,13 @@ static void test_parse_response_token_bounds(void) {
         "\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":64,\"total_tokens\":164}}";
     cluster_parse_response(at_limit, 64u, &resp);
     CHECK(resp.ok == true);
+
+    /* 4. Rejeita tokens negativos (fail-closed via json_scan_uint32) */
+    const char *neg_tokens =
+        "{\"choices\":[{\"message\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}],"
+        "\"usage\":{\"prompt_tokens\":-1,\"completion_tokens\":5,\"total_tokens\":4}}";
+    cluster_parse_response(neg_tokens, 64u, &resp);
+    CHECK(resp.ok == false);
 }
 
 static void test_chat_fake_transport(void) {

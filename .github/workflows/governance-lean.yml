@@ -14,9 +14,12 @@ on:
       - "tools/scripts/audit_lean_soundness.py"
       - "governance_validators.py"
       - "cluster_client.py"
+      - "arpa_randcast.c"
+      - "cluster_client.c"
+      - "likelihood_kernel.c"
+      - "thermodynamics_kernel.c"
       - "tests/governance/**"
       - "tests/test_governance_validators.py"
-      - "tools/scripts/audit_lean_soundness.py"
   pull_request:
     branches: [main]
     paths:
@@ -25,9 +28,12 @@ on:
       - "tools/scripts/audit_lean_soundness.py"
       - "governance_validators.py"
       - "cluster_client.py"
+      - "arpa_randcast.c"
+      - "cluster_client.c"
+      - "likelihood_kernel.c"
+      - "thermodynamics_kernel.c"
       - "tests/governance/**"
       - "tests/test_governance_validators.py"
-      - "tools/scripts/audit_lean_soundness.py"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
