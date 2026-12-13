@@ -19,8 +19,9 @@ class Settings:
     GLASS5D_API_URL: str = "http://localhost:8082"
     SQC_API_URL: str = "http://localhost:8083"
 
-    # Autenticação
+    # Autenticação / TLS
     ARKHE_API_KEY: str = ""
+    ARKHE_CA_BUNDLE: str = ""
 
     # Banco / infraestrutura
     POSTGRES_HOST: str = "localhost"
@@ -52,6 +53,7 @@ class Settings:
         s.GLASS5D_API_URL = cls._from_env("GLASS5D_API_URL", s.GLASS5D_API_URL)
         s.SQC_API_URL = cls._from_env("SQC_API_URL", s.SQC_API_URL)
         s.ARKHE_API_KEY = cls._from_env("ARKHE_API_KEY", s.ARKHE_API_KEY)
+        s.ARKHE_CA_BUNDLE = cls._from_env("ARKHE_CA_BUNDLE", s.ARKHE_CA_BUNDLE)
         s.POSTGRES_HOST = cls._from_env("POSTGRES_HOST", s.POSTGRES_HOST)
         s.POSTGRES_PORT = int(cls._from_env("POSTGRES_PORT", str(s.POSTGRES_PORT)))
         s.REDIS_HOST = cls._from_env("REDIS_HOST", s.REDIS_HOST)

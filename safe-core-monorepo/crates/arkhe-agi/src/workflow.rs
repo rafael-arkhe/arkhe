@@ -6,7 +6,7 @@ use crate::geometry::TurnRecord;
 use crate::memory::{ConsolidationCandidate, ConsolidationReport, MemoryOrchestrator};
 use crate::metrics::{MetricsRecorder, PhaseTimings};
 use crate::planner::{GraphPlanner, PlanGraph, PlanNode, PlanNodeKind, DEFAULT_MAX_PLAN_NODES};
-use crate::prompt_guard::{PromptGuard, PromptGuardConfig, ScreenOutcome};
+use crate::prompt_guard::{PromptGuard, ScreenOutcome};
 use crate::reflection::{ReflectionAction, ReflectionController, ReflectionReport};
 use crate::session::SessionHistory;
 use crate::trajectory::{build_node_artifact, NodeTurnRecord, TrajectoryStore};
@@ -15,10 +15,11 @@ use arkhe_evidence_client::EvidentialClient;
 use arkhe_geometric_verifier::GeometricVerifier;
 use arkhe_inference::{
     ChatMessage, FinishReason, InferenceEngine, InferenceRequest, SafePromptBuilder,
-    SamplingParams, TokenUsage, ToolCall,
+    SamplingParams, TokenUsage, ToolCall, TrustLevel,
 };
 use arkhe_orcid::OrcidVerification;
-use arkhe_session_evaluator::{CausalLink, CausalRelation, TurnRole};
+use arkhe_prompt_detector::PromptGuardPolicy;
+use arkhe_session_evaluator::{CausalLink, CausalRelation, TurnRole, ValidationOutcome};
 use chrono::{DateTime, Utc};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -47,8 +48,8 @@ pub struct WorkflowConfig {
     /// node so bounded replanning can recover. When `false`, tool errors are
     /// folded into the response without failing the node.
     pub strict_tool_errors: bool,
-    /// Thresholds and fail-closed settings for [`PromptGuard`].
-    pub prompt_guard: PromptGuardConfig,
+    /// Shared policy governing [`PromptGuard`] thresholds and fail-closed behavior.
+    pub prompt_guard: PromptGuardPolicy,
 }
 
 impl Default for WorkflowConfig {
@@ -62,7 +63,7 @@ impl Default for WorkflowConfig {
             enable_reflection: true,
             enable_consolidation: true,
             strict_tool_errors: true,
-            prompt_guard: PromptGuardConfig::default(),
+            prompt_guard: PromptGuardPolicy::default(),
         }
     }
 }
@@ -640,13 +641,13 @@ where
             let node = &nodes[idx];
             let (node_id, tool_name, tool_res) = item.expect("every spawned task returned");
             let now = Utc::now();
-            let (response_text, output_verified) = match tool_res {
+            let response_text = match tool_res {
                 Ok(out) => {
                     let (screened, allowed) = guard.screen_tool_output(&tool_name, &out);
                     if allowed {
-                        (format!("[tool:{tool_name}] {screened}"), true)
+                        format!("[tool:{tool_name}] {screened}")
                     } else {
-                        (screened, false)
+                        screened
                     }
                 }
                 Err(err) => {
@@ -666,10 +667,7 @@ where
                             reason: err.to_string(),
                         });
                     }
-                    (
-                        format!("[tool:{tool_name}] [tool:{tool_name} failed] {err}"),
-                        false,
-                    )
+                    format!("[tool:{tool_name}] [tool:{tool_name} failed] {err}")
                 }
             };
             let (coord_hex, geometric_ms) = self
@@ -702,7 +700,11 @@ where
                     content: response_text.clone(),
                     timestamp: now,
                     reasoning: Some(format!("Executed tool node `{node_id}` (`{tool_name}`)")),
-                    validation: Some(format!("GeometricVerifier: OK (coord={coord_hex})")),
+                    validation: Some(if output_verified {
+                        ValidationOutcome::Verified
+                    } else {
+                        ValidationOutcome::Failed
+                    }),
                     confidence: Some(0.92),
                     causal_links,
                     artifact: Some(artifact),
@@ -830,7 +832,7 @@ where
                     content: output.clone(),
                     timestamp: now,
                     reasoning: Some(format!("Retrieved layered memory for `{}`", node.prompt)),
-                    validation: Some(format!("GeometricVerifier: OK (coord={coord_hex})")),
+                    validation: Some(ValidationOutcome::Verified),
                     confidence: Some(if retrieved_entries.is_empty() {
                         0.6
                     } else {
@@ -872,10 +874,7 @@ where
 
         // 3. Build messages: trusted system prompt + delimited untrusted memory/DAG outputs + history + node prompt.
         let guard = PromptGuard::new(cfg.prompt_guard.clone());
-        let mut prompt_builder = SafePromptBuilder::new();
-        prompt_builder
-            .push_system(&self.system_prompt, TrustLevel::TrustedSystem)
-            .map_err(|e| NodeExecError::Fatal(ArkheError::PermissionDenied(e.to_string())))?;
+        let mut messages = vec![ChatMessage::system(&self.system_prompt)];
         if !retrieved_entries.is_empty() {
             let mut mem_lines = Vec::new();
             for entry in &retrieved_entries {
@@ -902,7 +901,9 @@ where
                 }
             }
             if !mem_lines.is_empty() {
-                prompt_builder.push_untrusted_memory(&mem_lines.join("\n"));
+                messages.push(ChatMessage::user(&PromptGuard::wrap_untrusted_memory(
+                    &mem_lines.join("\n"),
+                )));
             }
         }
 
@@ -933,15 +934,20 @@ where
                 }
             }
             if !dep_lines.is_empty() {
-                prompt_builder.push_untrusted_upstream(&dep_lines.join("\n"));
+                messages.push(ChatMessage::user(&PromptGuard::wrap_untrusted_upstream(
+                    &dep_lines.join("\n"),
+                )));
             }
         }
 
         {
             let h = history.read().await;
-            messages.extend(h.to_vec());
+            prompt_builder
+                .push_history(h.to_vec())
+                .map_err(|e| NodeExecError::Fatal(ArkheError::PermissionDenied(e.to_string())))?;
         }
-        messages.push(ChatMessage::user(&node.prompt));
+        prompt_builder.push_user(&node.prompt);
+        let mut messages = prompt_builder.build();
 
         // 4. Iterative inference + tool execution loop (up to max_tool_rounds).
         let phase_inf = std::time::Instant::now();
@@ -1169,7 +1175,7 @@ where
                     "Executed {:?} node `{}`: {}",
                     node.kind, node.id, node.prompt
                 )),
-                validation: Some(format!("GeometricVerifier: OK (coord={coord_hex})")),
+                validation: Some(ValidationOutcome::Verified),
                 confidence: Some(confidence),
                 causal_links,
                 artifact: Some(artifact),

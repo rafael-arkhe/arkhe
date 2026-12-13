@@ -1,15 +1,14 @@
 //! Erros tipados das operações pós-quânticas FIPS 204 (ML-DSA) e FIPS 203 (ML-KEM).
 
-use thiserror::Error;
+use core::fmt;
 
 /// Limite máximo de comprimento do contexto FIPS 204 (255 bytes).
 pub const MAX_FIPS204_CONTEXT_LEN: usize = 255;
 
 /// Erro retornado pelas operações criptográficas pós-quânticas do `arkhe-pqc-core`.
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PqcError {
     /// Comprimento de chave pública incompatível com o conjunto de parâmetros.
-    #[error("comprimento de chave pública inválido: esperado {expected} bytes, recebido {actual}")]
     InvalidPublicKeyLength {
         /// Comprimento exigido em bytes.
         expected: usize,
@@ -18,7 +17,6 @@ pub enum PqcError {
     },
 
     /// Comprimento de chave privada incompatível com o conjunto de parâmetros.
-    #[error("comprimento de chave privada inválido: esperado {expected} bytes, recebido {actual}")]
     InvalidSecretKeyLength {
         /// Comprimento exigido em bytes.
         expected: usize,
@@ -27,7 +25,6 @@ pub enum PqcError {
     },
 
     /// Comprimento de assinatura incompatível com o conjunto de parâmetros.
-    #[error("comprimento de assinatura inválido: esperado {expected} bytes, recebido {actual}")]
     InvalidSignatureLength {
         /// Comprimento exigido em bytes.
         expected: usize,
@@ -36,7 +33,6 @@ pub enum PqcError {
     },
 
     /// Comprimento de texto cifrado KEM incompatível com o conjunto de parâmetros.
-    #[error("comprimento de texto cifrado inválido: esperado {expected} bytes, recebido {actual}")]
     InvalidCiphertextLength {
         /// Comprimento exigido em bytes.
         expected: usize,
@@ -45,7 +41,6 @@ pub enum PqcError {
     },
 
     /// Comprimento de contexto FIPS 204 excede o limite de 255 bytes.
-    #[error("contexto FIPS 204 excede o limite de {max} bytes (recebido {actual})")]
     ContextTooLong {
         /// Comprimento máximo permitido.
         max: usize,
@@ -54,37 +49,67 @@ pub enum PqcError {
     },
 
     /// Bytes de chave pública não formam uma chave válida.
-    #[error("chave pública pós-quântica inválida")]
     InvalidPublicKey,
 
     /// Bytes de chave privada não formam uma chave válida.
-    #[error("chave privada pós-quântica inválida")]
     InvalidSecretKey,
 
     /// Bytes de texto cifrado KEM não formam um texto cifrado válido.
-    #[error("texto cifrado KEM inválido")]
     InvalidCiphertext,
 
     /// A assinatura não confere com a mensagem, contexto e chave pública.
-    #[error("assinatura pós-quântica inválida")]
     InvalidSignature,
 
     /// Falha na geração de par de chaves com CSPRNG do sistema.
-    #[error("falha na geração de chaves pós-quânticas")]
     KeygenFailed,
 
     /// Falha ao assinar mensagem com ML-DSA.
-    #[error("falha ao assinar com ML-DSA")]
     SigningFailed,
 
     /// Falha ao encapsular segredo compartilhado com ML-KEM.
-    #[error("falha no encapsulamento ML-KEM")]
     EncapsulationFailed,
 
     /// Falha ao desencapsular segredo compartilhado com ML-KEM.
-    #[error("falha no desencapsulamento ML-KEM")]
     DecapsulationFailed,
 }
+
+impl fmt::Display for PqcError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidPublicKeyLength { expected, actual } => write!(
+                f,
+                "comprimento de chave pública inválido: esperado {expected} bytes, recebido {actual}"
+            ),
+            Self::InvalidSecretKeyLength { expected, actual } => write!(
+                f,
+                "comprimento de chave privada inválido: esperado {expected} bytes, recebido {actual}"
+            ),
+            Self::InvalidSignatureLength { expected, actual } => write!(
+                f,
+                "comprimento de assinatura inválido: esperado {expected} bytes, recebido {actual}"
+            ),
+            Self::InvalidCiphertextLength { expected, actual } => write!(
+                f,
+                "comprimento de texto cifrado inválido: esperado {expected} bytes, recebido {actual}"
+            ),
+            Self::ContextTooLong { max, actual } => write!(
+                f,
+                "contexto FIPS 204 excede o limite de {max} bytes (recebido {actual})"
+            ),
+            Self::InvalidPublicKey => write!(f, "chave pública pós-quântica inválida"),
+            Self::InvalidSecretKey => write!(f, "chave privada pós-quântica inválida"),
+            Self::InvalidCiphertext => write!(f, "texto cifrado KEM inválido"),
+            Self::InvalidSignature => write!(f, "assinatura pós-quântica inválida"),
+            Self::KeygenFailed => write!(f, "falha na geração de chaves pós-quânticas"),
+            Self::SigningFailed => write!(f, "falha ao assinar com ML-DSA"),
+            Self::EncapsulationFailed => write!(f, "falha no encapsulamento ML-KEM"),
+            Self::DecapsulationFailed => write!(f, "falha no desencapsulamento ML-KEM"),
+        }
+    }
+}
+
+#[cfg(feature = "std")]
+impl std::error::Error for PqcError {}
 
 #[inline]
 pub(crate) fn validate_context(context: &[u8]) -> Result<(), PqcError> {

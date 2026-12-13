@@ -1,5 +1,5 @@
 use crate::types::*;
-use crate::validation_detector::{is_failed_validation, is_positive_validation, tool_turn_outcome};
+use crate::validation_detector::tool_turn_outcome;
 use std::collections::{HashMap, HashSet};
 
 /// Pluggable scorer for detecting contradictions in a [`SessionTrajectory`].
@@ -81,8 +81,10 @@ impl ContradictionScorer for ContradictionDetector {
         // 2. Turn-level structured contradictions.
         for (idx, turn) in trajectory.turns.iter().enumerate() {
             // Self-contradictory turn: explicitly failed validation with high confidence.
-            if turn.validation.as_deref().is_some_and(is_failed_validation)
-                && turn.confidence.is_some_and(|c| c >= 0.85)
+            if matches!(
+                turn.validation,
+                Some(ValidationOutcome::Failed | ValidationOutcome::TimedOut)
+            ) && turn.confidence.is_some_and(|c| c >= 0.85)
             {
                 let msg = format!(
                     "Turno {} possui validação falha com confiança elevada ({:.2})",
@@ -143,9 +145,7 @@ impl ContradictionScorer for ContradictionDetector {
 
             if !failed_tools.is_empty() && !has_correction_link {
                 let claims_high_confidence = turn.confidence.is_some_and(|c| c >= 0.85);
-                let claims_tool_validation = turn.validation.as_deref().is_some_and(|v| {
-                    is_positive_validation(v) && !v.trim().starts_with("geometric_verified")
-                });
+                let claims_tool_validation = turn.validation == Some(ValidationOutcome::Verified);
                 let claims_strong_validation_link = turn.causal_links.iter().any(|l| {
                     l.to_turn == turn.id
                         && l.relation == CausalRelation::Validation

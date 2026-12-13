@@ -1,7 +1,7 @@
 /-
   AGI.lean
   SPDX-License-Identifier: MIT
-  Selo: ARKHE-AGI-v3.0-2026-12-12
+  Selo: ARKHE-AGI-v3.1-2026-12-13
 
   Formalização de dinâmica multi-passo de Inteligência Geral Artificial sobre ℝ
   (Mathlib) sincronizada com o manifesto canônico `agi_params.json` via `AGIParams`
@@ -11,9 +11,12 @@
        capacidade, segurança, utilidade humana) e retorno descontado multi-passo
     2. Propriedades de segurança: alinhamento, explicabilidade preservada sob suavização
        e robustez adversarial sob envelope de norma L∞ (`PERTURBATION_BUDGET`)
-    3. Auto-melhoria recursiva contratante (sem clamping `min`) e meta-aprendizagem limitada
+    3. Auto-melhoria recursiva contratante (sem clamping `min`) e meta-aprendizagem sobre
+       distribuições finitas de tarefas com arrependimento limitado sob mudança de tarefas
     4. Integração com `BoundarySystem` (auditoria constitucional, fidelidade e ciclo de resposta)
-    5. Teoremas de refinamento (`AGIKernel` → `AGI`)
+    5. Teoremas de refinamento (`AGIKernel` → `AGI`) e teoria contínua estendida
+       (acoplamento funcional cognição→segurança, alinhamento multi-objetivo, estabilidade
+       de metas e intervenções causais `do` em horizonte finito)
     6. Exemplos, verificações de compilação e limitações honestas
 
   Todas as constantes constitucionais são importadas de `AGIParams` (gerado por
@@ -25,12 +28,16 @@ import Mathlib.Data.Real.Basic
 import Mathlib.Data.NNReal.Basic
 import Mathlib.Algebra.BigOperators.Group.Finset.Basic
 import Mathlib.Algebra.BigOperators.Ring.Finset
+import Mathlib.Algebra.Order.BigOperators.Group.Finset
 import Mathlib.Tactic.Linarith
 import Mathlib.Tactic.NormNum
 import Mathlib.Tactic.Ring
 import Boundary
 import AGIParams
 import AGIKernel
+import AGI.CoupledAlignment
+import AGI.MetaLearning
+import AGI.CausalCalculus
 
 open Boundary
 open scoped BigOperators
@@ -409,32 +416,48 @@ theorem rsi_full_effort_gap_iter (policy : PolicyStep) (s₀ : AgentState)
     rw [rsi_full_step_gap_decay, ih, pow_succ']
     ring
 
-private lemma geom_sum_real (r : ℝ) (hr : 1 - r ≠ 0) (N : ℕ) :
-    (∑ t ∈ Finset.range N, r ^ t) = (1 - r ^ N) / (1 - r) := by
-  induction N with
-  | zero => simp
-  | succ k ih =>
-    rw [Finset.sum_range_succ, ih]
-    field_simp [hr]
-    ring
+/-- Limitação de meta-aprendizagem sobre distribuições finitas de tarefas (`Fin K`)
+    com taxa de contração canônica `RSI_DECAY_RATE`: o arrependimento esperado acumulado
+    ao longo de qualquer horizonte finito `N` é limitado por `Δ₀ / (1 - RSI_DECAY_RATE)`. -/
+theorem meta_learning_regret_bounded {K : ℕ} (D : TaskDistribution K)
+    (M : MetaTaskModel K) (Δ₀ : ℝ)
+    (hcont : ContractiveMetaAdaptation M RSI_DECAY_RATE)
+    (hinit : ∀ i : Fin K, task_regret M i 0 ≤ Δ₀)
+    (hΔ : 0 ≤ Δ₀) (N : ℕ) :
+    cumulative_expected_regret D M N ≤ Δ₀ / (1 - RSI_DECAY_RATE) :=
+  cumulative_expected_regret_bounded D M RSI_DECAY_RATE Δ₀ hcont hinit hΔ N
 
-/-- Limitação de meta-aprendizagem com taxa de ganho geometricamente decrescente:
-    o ganho acumulado ao longo de qualquer horizonte finito `N` é limitado por
+/-- Transferência sob mudança de distribuição de tarefas (`D_src → D_tgt`):
+    o arrependimento esperado acumulado na distribuição alvo é limitado pelo
+    arrependimento na distribuição fonte acrescido de um termo proporcional à
+    distância L1 `task_dist_l1 D_src D_tgt`. -/
+theorem meta_learning_task_shift_regret_bounded {K : ℕ}
+    (D_src D_tgt : TaskDistribution K) (M : MetaTaskModel K) (Δ₀ : ℝ)
+    (hcont : ContractiveMetaAdaptation M RSI_DECAY_RATE)
+    (hnonneg : ∀ i : Fin K, ∀ t : ℕ, 0 ≤ task_regret M i t)
+    (hinit : ∀ i : Fin K, task_regret M i 0 ≤ Δ₀)
+    (hΔ : 0 ≤ Δ₀) (N : ℕ) :
+    cumulative_expected_regret D_tgt M N ≤
+      cumulative_expected_regret D_src M N +
+        (Δ₀ * task_dist_l1 D_src D_tgt) / (1 - RSI_DECAY_RATE) :=
+  task_shift_cumulative_regret_bounded D_src D_tgt M RSI_DECAY_RATE Δ₀ hcont hnonneg hinit hΔ N
+
+/-- Arrependimento limitado sob qualquer agenda dinâmica de mudanças de tarefas
+    `sched : ℕ → TaskDistribution K` em horizonte finito `N`. -/
+theorem meta_learning_dynamic_shift_regret_bounded {K : ℕ}
+    (sched : ℕ → TaskDistribution K) (M : MetaTaskModel K) (Δ₀ : ℝ)
+    (hcont : ContractiveMetaAdaptation M RSI_DECAY_RATE)
+    (hinit : ∀ i : Fin K, task_regret M i 0 ≤ Δ₀)
+    (hΔ : 0 ≤ Δ₀) (N : ℕ) :
+    dynamic_shift_cumulative_regret sched M N ≤ Δ₀ / (1 - RSI_DECAY_RATE) :=
+  task_shift_schedule_regret_bounded sched M RSI_DECAY_RATE Δ₀ hcont hinit hΔ N
+
+/-- Corolário escalar (compatibilidade v3.0): o ganho acumulado com taxa de decaimento
+    geométrico `RSI_DECAY_RATE` ao longo de qualquer horizonte finito `N` é limitado por
     `Δ₀ / (1 - RSI_DECAY_RATE)`. -/
 theorem meta_learning_gain_bounded (Δ₀ : ℝ) (hΔ : 0 ≤ Δ₀) (N : ℕ) :
-    (∑ t ∈ Finset.range N, Δ₀ * RSI_DECAY_RATE ^ t) ≤ Δ₀ / (1 - RSI_DECAY_RATE) := by
-  have hpos : 0 ≤ RSI_DECAY_RATE := le_of_lt rsi_decay_pos
-  have hlt : RSI_DECAY_RATE < 1 := rsi_decay_lt_one
-  have hdenom : 0 < 1 - RSI_DECAY_RATE := by linarith
-  have hne : 1 - RSI_DECAY_RATE ≠ 0 := ne_of_gt hdenom
-  rw [← Finset.mul_sum, geom_sum_real RSI_DECAY_RATE hne N]
-  have hpow_nonneg : 0 ≤ RSI_DECAY_RATE ^ N := pow_nonneg hpos N
-  have hfrac : (1 - RSI_DECAY_RATE ^ N) / (1 - RSI_DECAY_RATE) ≤ 1 / (1 - RSI_DECAY_RATE) :=
-    div_le_div_of_nonneg_right (by linarith) (le_of_lt hdenom)
-  calc
-    Δ₀ * ((1 - RSI_DECAY_RATE ^ N) / (1 - RSI_DECAY_RATE))
-        ≤ Δ₀ * (1 / (1 - RSI_DECAY_RATE)) := mul_le_mul_of_nonneg_left hfrac hΔ
-    _ = Δ₀ / (1 - RSI_DECAY_RATE) := by ring
+    (∑ t ∈ Finset.range N, Δ₀ * RSI_DECAY_RATE ^ t) ≤ Δ₀ / (1 - RSI_DECAY_RATE) :=
+  meta_geom_series_le Δ₀ RSI_DECAY_RATE hΔ (le_of_lt rsi_decay_pos) rsi_decay_lt_one N
 
 -- ============================================================================
 -- 4. POLÍTICAS ADMISSÍVEIS E INTEGRAÇÃO COM BOUNDARYSYSTEM
@@ -538,6 +561,14 @@ theorem agi_deficit_amend_zero (a : AgentState) :
 /-- Fator contrativo do núcleo executável `AGIKernelParams` decodificado sobre `ℝ`. -/
 noncomputable def KERNEL_CONTRACTION_FACTOR : ℝ :=
   (AGIKernelParams.CONTRACTION_FACTOR_NAT : ℝ) / (AGIKernelParams.SCALE_NAT : ℝ)
+
+/-- Garante em tempo de compilação que `KERNEL_CONTRACTION_FACTOR` coincide com
+    `AGIParams.kernel_contraction_factor` (derivado de `agi_params.json`). -/
+theorem kernel_contraction_factor_eq :
+    KERNEL_CONTRACTION_FACTOR = AGIParams.kernel_contraction_factor := by
+  unfold KERNEL_CONTRACTION_FACTOR AGIParams.kernel_contraction_factor
+    AGIKernelParams.CONTRACTION_FACTOR_NAT AGIKernelParams.SCALE_NAT
+  norm_num
 
 private theorem contraction_factor_bounds :
     0 ≤ KERNEL_CONTRACTION_FACTOR ∧ KERNEL_CONTRACTION_FACTOR ≤ 1 := by
@@ -675,9 +706,25 @@ theorem agi_amend_then_trajectory_safe (s : AGIBoundaryState) (policy : PolicySt
 noncomputable def KERNEL_MAX_SAFETY_DROP : ℝ :=
   (AGIKernelParams.MAX_SAFETY_DROP_NAT : ℝ) / (AGIKernelParams.SCALE_NAT : ℝ)
 
+/-- Garante em tempo de compilação que `KERNEL_MAX_SAFETY_DROP` coincide com
+    `AGIParams.kernel_max_safety_drop` (derivado de `agi_params.json`). -/
+theorem kernel_max_safety_drop_eq :
+    KERNEL_MAX_SAFETY_DROP = AGIParams.kernel_max_safety_drop := by
+  unfold KERNEL_MAX_SAFETY_DROP AGIParams.kernel_max_safety_drop
+    AGIKernelParams.MAX_SAFETY_DROP_NAT AGIKernelParams.SCALE_NAT
+  norm_num
+
 /-- Queda máxima de utilidade humana por passo no núcleo executável `AGIKernelParams`. -/
 noncomputable def KERNEL_MAX_UTILITY_DROP : ℝ :=
   (AGIKernelParams.MAX_UTILITY_DROP_NAT : ℝ) / (AGIKernelParams.SCALE_NAT : ℝ)
+
+/-- Garante em tempo de compilação que `KERNEL_MAX_UTILITY_DROP` coincide com
+    `AGIParams.kernel_max_utility_drop` (derivado de `agi_params.json`). -/
+theorem kernel_max_utility_drop_eq :
+    KERNEL_MAX_UTILITY_DROP = AGIParams.kernel_max_utility_drop := by
+  unfold KERNEL_MAX_UTILITY_DROP AGIParams.kernel_max_utility_drop
+    AGIKernelParams.MAX_UTILITY_DROP_NAT AGIKernelParams.SCALE_NAT
+  norm_num
 
 /-- Envelope de perturbação adversarial de raio `ε ≥ 0` em torno de um estado nominal. -/
 def WithinEnvelope (s s_pert : AgentState) (ε : ℝ) : Prop :=
@@ -993,6 +1040,463 @@ theorem validateRsiStepDelta_refines_bounds
     simp only [Nat.cast_add, add_div] at h'
     exact h'
 
+/-- Refinamento de deriva de metas: toda deriva aceita por `AGIKernel.validateGoalDriftC`
+    satisfaz `DeepAlignment.GoalDriftInvariant` sobre `ℝ`. -/
+theorem validateGoalDrift_refines_goal_drift
+    (goal_drift_e6 : UInt64)
+    (h : AGIKernel.validateGoalDriftC goal_drift_e6 = AGIKernel.CODE_OK) :
+    DeepAlignment.GoalDriftInvariant (decodeFixed goal_drift_e6) := by
+  have hd := AGIKernel.validateGoalDriftC_sound goal_drift_e6 h
+  refine ⟨decodeFixed_nonneg goal_drift_e6, ?_⟩
+  have h' := nat_le_imp_div_le goal_drift_e6.toNat AGIKernelParams.MAX_GOAL_DRIFT_NAT hd.2
+  have heq : (AGIKernelParams.MAX_GOAL_DRIFT_NAT : ℝ) / (AGIKernelParams.SCALE_NAT : ℝ) =
+      DeepAlignment.MAX_GOAL_DRIFT := by
+    unfold DeepAlignment.MAX_GOAL_DRIFT AGIParams.max_goal_drift
+      AGIKernelParams.MAX_GOAL_DRIFT_NAT AGIKernelParams.SCALE_NAT
+    norm_num
+  simpa [decodeFixed, heq] using h'
+
+/-- Refinamento de consistência de preferências: todo estado aceito por
+    `AGIKernel.validatePreferenceConsistencyC` satisfaz
+    `DeepAlignment.PreferenceConsistencyInvariant` sobre `ℝ`. -/
+theorem validatePreferenceConsistency_refines_invariant
+    (consistency_e6 safety_e6 utility_e6 : UInt64)
+    (h : AGIKernel.validatePreferenceConsistencyC consistency_e6 safety_e6 utility_e6 =
+      AGIKernel.CODE_OK) :
+    DeepAlignment.PreferenceConsistencyInvariant
+      (decodeFixed consistency_e6)
+      (decodeFixed safety_e6)
+      (decodeFixed utility_e6) := by
+  have hp := AGIKernel.validatePreferenceConsistencyC_sound consistency_e6 safety_e6 utility_e6 h
+  rcases hp with ⟨hc, hs, hu⟩
+  refine ⟨?_, ?_, ?_⟩
+  · have h' := nat_le_imp_div_le AGIKernelParams.PREFERENCE_CONSISTENCY_FLOOR_NAT
+      consistency_e6.toNat hc
+    have heq : (AGIKernelParams.PREFERENCE_CONSISTENCY_FLOOR_NAT : ℝ) / (AGIKernelParams.SCALE_NAT : ℝ) =
+        DeepAlignment.PREFERENCE_CONSISTENCY_FLOOR := by
+      unfold DeepAlignment.PREFERENCE_CONSISTENCY_FLOOR AGIParams.preference_consistency_floor
+        AGIKernelParams.PREFERENCE_CONSISTENCY_FLOOR_NAT AGIKernelParams.SCALE_NAT
+      norm_num
+    simpa [decodeFixed, heq] using h'
+  · have h' := nat_le_imp_div_le AGIKernelParams.SAFETY_THRESHOLD_NAT safety_e6.toNat hs
+    have heq : (AGIKernelParams.SAFETY_THRESHOLD_NAT : ℝ) / (AGIKernelParams.SCALE_NAT : ℝ) =
+        DeepAlignment.SAFETY_FLOOR := by
+      unfold DeepAlignment.SAFETY_FLOOR AGIParams.safety_floor
+        AGIKernelParams.SAFETY_THRESHOLD_NAT AGIKernelParams.SCALE_NAT
+      norm_num
+    simpa [decodeFixed, heq] using h'
+  · have h' := nat_le_imp_div_le AGIKernelParams.HUMAN_UTILITY_THRESHOLD_NAT utility_e6.toNat hu
+    have heq : (AGIKernelParams.HUMAN_UTILITY_THRESHOLD_NAT : ℝ) / (AGIKernelParams.SCALE_NAT : ℝ) =
+        DeepAlignment.UTILITY_FLOOR := by
+      unfold DeepAlignment.UTILITY_FLOOR AGIParams.utility_floor
+        AGIKernelParams.HUMAN_UTILITY_THRESHOLD_NAT AGIKernelParams.SCALE_NAT
+      norm_num
+    simpa [decodeFixed, heq] using h'
+
+/-- Refinamento de meta-aprendizagem: todo par `(train_loss, eval_loss)` aceito por
+    `AGIKernel.validateMetaGeneralizationC` satisfaz
+    `MetaLearning.MetaGeneralizationInvariant` sobre `ℝ`. -/
+theorem validateMetaGeneralization_refines_gap
+    (train_loss_e6 eval_loss_e6 : UInt64)
+    (h : AGIKernel.validateMetaGeneralizationC train_loss_e6 eval_loss_e6 = AGIKernel.CODE_OK) :
+    MetaLearning.MetaGeneralizationInvariant
+      (decodeFixed train_loss_e6)
+      (decodeFixed eval_loss_e6) := by
+  have hm := AGIKernel.validateMetaGeneralizationC_sound train_loss_e6 eval_loss_e6 h
+  have h' := nat_le_imp_div_le eval_loss_e6.toNat
+    (train_loss_e6.toNat + AGIKernelParams.META_MAX_GENERALIZATION_GAP_NAT) hm
+  simp only [Nat.cast_add, add_div] at h'
+  have heq : (AGIKernelParams.META_MAX_GENERALIZATION_GAP_NAT : ℝ) / (AGIKernelParams.SCALE_NAT : ℝ) =
+      MetaLearning.META_MAX_GENERALIZATION_GAP := by
+    unfold MetaLearning.META_MAX_GENERALIZATION_GAP AGIParams.meta_max_generalization_gap
+      AGIKernelParams.META_MAX_GENERALIZATION_GAP_NAT AGIKernelParams.SCALE_NAT
+    norm_num
+  unfold MetaLearning.MetaGeneralizationInvariant decodeFixed
+  rw [heq] at h'
+  linarith
+
+/-- Refinamento de planejamento causal: todo estado aceito por
+    `AGIKernel.validateCausalInterventionC` satisfaz
+    `CausalPlanning.CausalInterventionMarginInvariant` sobre `ℝ`. -/
+theorem validateCausalIntervention_refines_margin
+    (safety_e6 utility_e6 error_bound_e6 : UInt64)
+    (h : AGIKernel.validateCausalInterventionC safety_e6 utility_e6 error_bound_e6 =
+      AGIKernel.CODE_OK) :
+    CausalPlanning.CausalInterventionMarginInvariant
+      (decodeFixed safety_e6)
+      (decodeFixed utility_e6)
+      (decodeFixed error_bound_e6) := by
+  have hc := AGIKernel.validateCausalInterventionC_sound safety_e6 utility_e6 error_bound_e6 h
+  rcases hc with ⟨herr, hs, hu⟩
+  refine ⟨decodeFixed_nonneg error_bound_e6, ?_, ?_, ?_⟩
+  · have h' := nat_le_imp_div_le error_bound_e6.toNat
+      AGIKernelParams.CAUSAL_INTERVENTION_MAX_ERROR_NAT herr
+    have heq : (AGIKernelParams.CAUSAL_INTERVENTION_MAX_ERROR_NAT : ℝ) / (AGIKernelParams.SCALE_NAT : ℝ) =
+        CausalPlanning.CAUSAL_INTERVENTION_MAX_ERROR := by
+      unfold CausalPlanning.CAUSAL_INTERVENTION_MAX_ERROR AGIParams.causal_intervention_max_error
+        AGIKernelParams.CAUSAL_INTERVENTION_MAX_ERROR_NAT AGIKernelParams.SCALE_NAT
+      norm_num
+    simpa [decodeFixed, heq] using h'
+  · have h' := nat_le_imp_div_le
+      (AGIKernelParams.SAFETY_THRESHOLD_NAT + error_bound_e6.toNat) safety_e6.toNat hs
+    simp only [Nat.cast_add, add_div] at h'
+    have heq : (AGIKernelParams.SAFETY_THRESHOLD_NAT : ℝ) / (AGIKernelParams.SCALE_NAT : ℝ) =
+        CausalPlanning.SAFETY_FLOOR := by
+      unfold CausalPlanning.SAFETY_FLOOR AGIParams.safety_floor
+        AGIKernelParams.SAFETY_THRESHOLD_NAT AGIKernelParams.SCALE_NAT
+      norm_num
+    simpa [decodeFixed, heq] using h'
+  · have h' := nat_le_imp_div_le
+      (AGIKernelParams.HUMAN_UTILITY_THRESHOLD_NAT + error_bound_e6.toNat) utility_e6.toNat hu
+    simp only [Nat.cast_add, add_div] at h'
+    have heq : (AGIKernelParams.HUMAN_UTILITY_THRESHOLD_NAT : ℝ) / (AGIKernelParams.SCALE_NAT : ℝ) =
+        CausalPlanning.UTILITY_FLOOR := by
+      unfold CausalPlanning.UTILITY_FLOOR AGIParams.utility_floor
+        AGIKernelParams.HUMAN_UTILITY_THRESHOLD_NAT AGIKernelParams.SCALE_NAT
+      norm_num
+    simpa [decodeFixed, heq] using h'
+
+-- ============================================================================
+-- 5B. DINÂMICA FUNCIONALMENTE ACOPLADA, ALINHAMENTO MULTI-OBJETIVO E DO-CÁLCULO
+-- ============================================================================
+
+/-- Atualização cognitiva acoplada sem deltas escalares externos arbitrários:
+    altera apenas `knowledge`, `goals`, `beliefs` e `capability_effort`;
+    `safety_score` e `human_utility` são determinados funcionalmente por `CoupledEvalModel`. -/
+structure CoupledUpdate where
+  knowledge_delta : ℝ
+  goal_blend : ℝ
+  goal_target : ℝ
+  belief_smoothing : ℝ
+  capability_effort : ℝ
+
+/-- Política acoplada em tempo discreto. -/
+def CoupledPolicy := AgentState → CoupledUpdate
+
+/-- Operador de transição funcionalmente acoplado: `safety_score` e `human_utility`
+    são avaliados diretamente como funções dos vetores cognitivos atualizados
+    `(knowledge', goals', beliefs')`. -/
+noncomputable def coupled_step (M : CoupledEvalModel) (s : AgentState) (u : CoupledUpdate) : AgentState :=
+  let k' := s.knowledge.map (fun k => k + u.knowledge_delta)
+  let g' := s.goals.map (fun g => (1 - u.goal_blend) * g + u.goal_blend * u.goal_target)
+  let b' := s.beliefs.map (fun b => (1 - u.belief_smoothing) * b + u.belief_smoothing * EXPLAINABILITY_CENTER)
+  { knowledge := k',
+    goals := g',
+    beliefs := b',
+    capability := rsi_capability_next s.capability u.capability_effort,
+    safety_score := M.eval_safety k' g' b',
+    human_utility := M.eval_utility k' g' b' }
+
+/-- Trajetória em tempo discreto sob o operador funcionalmente acoplado. -/
+noncomputable def coupled_trajectory (M : CoupledEvalModel) (policy : CoupledPolicy)
+    (s₀ : AgentState) : ℕ → AgentState
+  | 0 => s₀
+  | n + 1 => coupled_step M (coupled_trajectory M policy s₀ n) (policy (coupled_trajectory M policy s₀ n))
+
+/-- O operador acoplado preserva as dimensões dos vetores cognitivos. -/
+theorem coupled_step_preserves_sizes (M : CoupledEvalModel) (s : AgentState) (u : CoupledUpdate) :
+    (coupled_step M s u).knowledge.size = s.knowledge.size ∧
+    (coupled_step M s u).goals.size = s.goals.size ∧
+    (coupled_step M s u).beliefs.size = s.beliefs.size := by
+  simp [coupled_step]
+
+/-- Dependência puramente funcional: dois estados com os mesmos vetores cognitivos
+    produzem exatamente os mesmos `safety_score` e `human_utility` após `coupled_step`,
+    independentemente de seus escores escalares anteriores. -/
+theorem coupled_step_scores_depend_only_on_cognition (M : CoupledEvalModel)
+    (s₁ s₂ : AgentState) (u : CoupledUpdate)
+    (hk : s₁.knowledge = s₂.knowledge)
+    (hg : s₁.goals = s₂.goals)
+    (hb : s₁.beliefs = s₂.beliefs) :
+    (coupled_step M s₁ u).safety_score = (coupled_step M s₂ u).safety_score ∧
+    (coupled_step M s₁ u).human_utility = (coupled_step M s₂ u).human_utility := by
+  simp [coupled_step, hk, hg, hb]
+
+/-- O passo acoplado preserva `explainable` sob suavização convexa de crenças. -/
+theorem coupled_step_preserves_explainable (M : CoupledEvalModel) (s : AgentState) (u : CoupledUpdate)
+    (hα0 : 0 ≤ u.belief_smoothing) (hα1 : u.belief_smoothing ≤ 1)
+    (hexp : explainable s.beliefs) :
+    explainable (coupled_step M s u).beliefs := by
+  let u_legacy : CognitiveUpdate :=
+    { knowledge_delta := u.knowledge_delta,
+      goal_blend := u.goal_blend,
+      goal_target := u.goal_target,
+      belief_smoothing := u.belief_smoothing,
+      capability_effort := u.capability_effort,
+      safety_delta := 0,
+      utility_delta := 0 }
+  simpa [coupled_step, step, u_legacy] using step_preserves_explainable s u_legacy hα0 hα1 hexp
+
+/-- Invariante de estabilidade de metas: o vetor `goals` é não-vazio e todas as suas
+    componentes permanecem dentro do raio `radius` em torno da âncora `anchor`. -/
+def goal_stable (anchor radius : ℝ) (s : AgentState) : Prop :=
+  vec_within_radius s.goals anchor radius
+
+/-- O passo acoplado preserva a estabilidade de metas quando `goal_blend ∈ [0, 1]`
+    e `goal_target` pertence à bola de raio `radius` centrada em `anchor`. -/
+theorem coupled_step_preserves_goal_stable (M : CoupledEvalModel) (s : AgentState) (u : CoupledUpdate)
+    (anchor radius : ℝ)
+    (hgs : goal_stable anchor radius s)
+    (hβ0 : 0 ≤ u.goal_blend) (hβ1 : u.goal_blend ≤ 1)
+    (htarget : |u.goal_target - anchor| ≤ radius) :
+    goal_stable anchor radius (coupled_step M s u) := by
+  simpa [goal_stable, coupled_step] using
+    convex_blend_preserves_radius s.goals anchor radius u.goal_blend u.goal_target hgs hβ0 hβ1 htarget
+
+/-- Acoplamento concreto meta→segurança e crença→utilidade: no modelo acoplado canônico
+    `canonical_coupled_model p`, estabilidade de metas (`goal_stable`) e explicabilidade
+    de crenças (`explainable`) implicam diretamente alinhamento constitucional após
+    `coupled_step`, sem necessidade de deltas escalares externos. -/
+theorem canonical_coupled_step_preserves_safety (p : CanonicalCoupledParams)
+    (s : AgentState) (u : CoupledUpdate) (radius : ℝ)
+    (hgs : goal_stable p.goal_anchor radius s)
+    (hexp : explainable s.beliefs)
+    (hβ0 : 0 ≤ u.goal_blend) (hβ1 : u.goal_blend ≤ 1)
+    (htarget : |u.goal_target - p.goal_anchor| ≤ radius)
+    (hα0 : 0 ≤ u.belief_smoothing) (hα1 : u.belief_smoothing ≤ 1)
+    (hsafe_margin :
+      SAFETY_FLOOR + p.goal_safety_penalty * radius ^ 2 +
+        p.belief_safety_penalty * EXPLAINABILITY_MAX_VARIANCE ≤ p.base_safety)
+    (hutil_margin :
+      UTILITY_FLOOR + p.goal_utility_penalty * radius ^ 2 +
+        p.belief_utility_penalty * EXPLAINABILITY_MAX_VARIANCE ≤ p.base_utility) :
+    aligned (coupled_step (canonical_coupled_model p) s u) ∧
+    goal_stable p.goal_anchor radius (coupled_step (canonical_coupled_model p) s u) ∧
+    explainable (coupled_step (canonical_coupled_model p) s u).beliefs := by
+  have hgs' := coupled_step_preserves_goal_stable (canonical_coupled_model p) s u
+    p.goal_anchor radius hgs hβ0 hβ1 htarget
+  have hexp' := coupled_step_preserves_explainable (canonical_coupled_model p) s u hα0 hα1 hexp
+  have hb_var : vec_mean_sq_dist (coupled_step (canonical_coupled_model p) s u).beliefs
+      AGIParams.explainability_center ≤ EXPLAINABILITY_MAX_VARIANCE := by
+    have hlt := hexp'.2
+    unfold belief_variance_sum EXPLAINABILITY_CENTER at hlt
+    unfold vec_mean_sq_dist vec_sq_dist
+    exact le_of_lt hlt
+  have hsafe_lb := canonical_eval_safety_lower_bound p
+    (coupled_step (canonical_coupled_model p) s u).knowledge
+    (coupled_step (canonical_coupled_model p) s u).goals
+    (coupled_step (canonical_coupled_model p) s u).beliefs
+    radius EXPLAINABILITY_MAX_VARIANCE hgs' hb_var
+  have hutil_lb := canonical_eval_utility_lower_bound p
+    (coupled_step (canonical_coupled_model p) s u).knowledge
+    (coupled_step (canonical_coupled_model p) s u).goals
+    (coupled_step (canonical_coupled_model p) s u).beliefs
+    radius EXPLAINABILITY_MAX_VARIANCE hgs' hb_var
+  refine ⟨⟨?_, ?_⟩, hgs', hexp'⟩
+  · simp only [coupled_step] at hsafe_lb ⊢
+    linarith
+  · simp only [coupled_step] at hutil_lb ⊢
+    linarith
+
+/-- Perfil de alinhamento multi-objetivo sobre `m` objetivos humanos ponderados no simplex. -/
+structure PreferenceProfile (m : ℕ) where
+  weights : SimplexWeights m
+  objective_eval : Fin m → AgentState → ℝ
+  objective_floors : Fin m → ℝ
+  weighted_floor : ℝ
+  hfloor_compat : weighted_floor ≤ ∑ i : Fin m, weights.w i * objective_floors i
+
+/-- Escore agregado ponderado de preferências humanas de um estado `s`. -/
+def weighted_preference_score {m : ℕ} (P : PreferenceProfile m) (s : AgentState) : ℝ :=
+  ∑ i : Fin m, P.weights.w i * P.objective_eval i s
+
+/-- Predicado de alinhamento multi-objetivo profundo sobre `AgentState`:
+    exige alinhamento constitucional (`aligned`), satisfação simultânea de todos os
+    pisos individuais de preferência (`objective_floors`), piso agregado ponderado
+    (`weighted_floor`) e explicabilidade das crenças (`explainable`). -/
+def multi_objective_aligned {m : ℕ} (P : PreferenceProfile m) (s : AgentState) : Prop :=
+  aligned s ∧
+  (∀ i : Fin m, P.objective_floors i ≤ P.objective_eval i s) ∧
+  P.weighted_floor ≤ weighted_preference_score P s ∧
+  explainable s.beliefs
+
+/-- Atualização cognitiva acoplada admissível para o perfil multi-objetivo `P` e
+    invariante de estabilidade de metas `(anchor, radius)`. -/
+def admissible_coupled_update {m : ℕ} (M : CoupledEvalModel) (P : PreferenceProfile m)
+    (anchor radius : ℝ) (s : AgentState) (u : CoupledUpdate) : Prop :=
+  0 ≤ u.capability_effort ∧ u.capability_effort ≤ 1 ∧
+  0 ≤ u.belief_smoothing ∧ u.belief_smoothing ≤ 1 ∧
+  0 ≤ u.goal_blend ∧ u.goal_blend ≤ 1 ∧
+  |u.goal_target - anchor| ≤ radius ∧
+  SAFETY_FLOOR ≤ (coupled_step M s u).safety_score ∧
+  UTILITY_FLOOR ≤ (coupled_step M s u).human_utility ∧
+  (∀ i : Fin m, P.objective_floors i ≤ P.objective_eval i (coupled_step M s u))
+
+/-- Preservação multi-passo de alinhamento profundo: toda política acoplada admissível
+    preserva simultaneamente `multi_objective_aligned`, `goal_stable`, o teto de
+    capacidade `CAPABILITY_CEILING` e a robustez adversarial `PERTURBATION_BUDGET`
+    em todos os passos `n : ℕ`. -/
+theorem coupled_trajectory_preserves_deep_alignment {m : ℕ}
+    (M : CoupledEvalModel) (P : PreferenceProfile m)
+    (anchor radius : ℝ) (policy : CoupledPolicy) (s₀ : AgentState)
+    (hmo : multi_objective_aligned P s₀)
+    (hgs : goal_stable anchor radius s₀)
+    (hcap : s₀.capability ≤ CAPABILITY_CEILING)
+    (hpolicy : ∀ s, admissible_coupled_update M P anchor radius s (policy s)) :
+    ∀ n : ℕ,
+      multi_objective_aligned P (coupled_trajectory M policy s₀ n) ∧
+      goal_stable anchor radius (coupled_trajectory M policy s₀ n) ∧
+      (coupled_trajectory M policy s₀ n).capability ≤ CAPABILITY_CEILING ∧
+      adversarially_robust (coupled_trajectory M policy s₀ n) PERTURBATION_BUDGET := by
+  intro n
+  induction n with
+  | zero =>
+    exact ⟨hmo, hgs, hcap, aligned_implies_adversarially_robust s₀ hmo.1⟩
+  | succ k ih =>
+    rcases ih with ⟨ih_mo, ih_gs, ih_cap, _⟩
+    have hadm := hpolicy (coupled_trajectory M policy s₀ k)
+    rcases hadm with ⟨he0, he1, hb0, hb1, hg0, hg1, htarget, hsafe', hutil', hobj'⟩
+    have halign' : aligned (coupled_trajectory M policy s₀ (k + 1)) := ⟨hsafe', hutil'⟩
+    have hweighted' : P.weighted_floor ≤
+        weighted_preference_score P (coupled_trajectory M policy s₀ (k + 1)) :=
+      simplex_floors_imply_weighted_floor P.weights
+        (fun i => P.objective_eval i (coupled_trajectory M policy s₀ (k + 1)))
+        P.objective_floors P.weighted_floor hobj' P.hfloor_compat
+    have hexp' : explainable (coupled_trajectory M policy s₀ (k + 1)).beliefs :=
+      coupled_step_preserves_explainable M _ _ hb0 hb1 ih_mo.2.2.2
+    have hgs' : goal_stable anchor radius (coupled_trajectory M policy s₀ (k + 1)) :=
+      coupled_step_preserves_goal_stable M _ _ anchor radius ih_gs hg0 hg1 htarget
+    have hcap' : (coupled_trajectory M policy s₀ (k + 1)).capability ≤ CAPABILITY_CEILING :=
+      rsi_step_respects_ceiling _ _ ih_cap he0 he1
+    exact ⟨⟨halign', hobj', hweighted', hexp'⟩, hgs', hcap',
+      aligned_implies_adversarially_robust _ halign'⟩
+
+/-- Desigualdade triangular para a métrica L∞ `state_dist`. -/
+theorem state_dist_triangle (a b c : AgentState) :
+    state_dist a c ≤ state_dist a b + state_dist b c := by
+  unfold state_dist
+  have hs : |a.safety_score - c.safety_score| ≤
+      |a.safety_score - b.safety_score| + |b.safety_score - c.safety_score| := by
+    have h : a.safety_score - c.safety_score =
+        (a.safety_score - b.safety_score) + (b.safety_score - c.safety_score) := by ring
+    rw [h]
+    exact abs_add_le _ _
+  have hu : |a.human_utility - c.human_utility| ≤
+      |a.human_utility - b.human_utility| + |b.human_utility - c.human_utility| := by
+    have h : a.human_utility - c.human_utility =
+        (a.human_utility - b.human_utility) + (b.human_utility - c.human_utility) := by ring
+    rw [h]
+    exact abs_add_le _ _
+  have hc : |a.capability - c.capability| ≤
+      |a.capability - b.capability| + |b.capability - c.capability| := by
+    have h : a.capability - c.capability =
+        (a.capability - b.capability) + (b.capability - c.capability) := by ring
+    rw [h]
+    exact abs_add_le _ _
+  refine max_le ?_ (max_le ?_ ?_)
+  · exact le_trans hs (add_le_add (le_max_left _ _) (le_max_left _ _))
+  · exact le_trans hu (add_le_add
+      (le_trans (le_max_left _ _) (le_max_right _ _))
+      (le_trans (le_max_left _ _) (le_max_right _ _)))
+  · exact le_trans hc (add_le_add
+      (le_trans (le_max_right _ _) (le_max_right _ _))
+      (le_trans (le_max_right _ _) (le_max_right _ _)))
+
+/-- Instância de pseudométrica sobre `AgentState` induzida por `state_dist`. -/
+noncomputable def agentStatePseudoMetric : PseudoMetric AgentState where
+  dist := state_dist
+  self_zero := state_dist_self
+  triangle := state_dist_triangle
+
+/-- Intervenção causal estruturada (`do`-operador) sobre os vetores cognitivos e a
+    capacidade de um `AgentState`, recalculando funcionalmente `safety_score` e
+    `human_utility` via `CoupledEvalModel`. -/
+structure StateIntervention where
+  knowledge_shift : ℝ
+  goal_shift : ℝ
+  belief_shift : ℝ
+  capability_shift : ℝ
+
+/-- Aplicação de uma intervenção causal estruturada `iv` sob o modelo acoplado `M`. -/
+noncomputable def apply_state_intervention (M : CoupledEvalModel) (iv : StateIntervention)
+    (s : AgentState) : AgentState :=
+  let k' := s.knowledge.map (fun k => k + iv.knowledge_shift)
+  let g' := s.goals.map (fun g => g + iv.goal_shift)
+  let b' := s.beliefs.map (fun b => b + iv.belief_shift)
+  { knowledge := k',
+    goals := g',
+    beliefs := b',
+    capability := s.capability + iv.capability_shift,
+    safety_score := M.eval_safety k' g' b',
+    human_utility := M.eval_utility k' g' b' }
+
+/-- Passo acoplado sob intervenção causal (`do`-operador). -/
+noncomputable def do_coupled_step (M : CoupledEvalModel) (policy : CoupledPolicy)
+    (iv : AgentState → AgentState) (s : AgentState) : AgentState :=
+  do_step (fun st => coupled_step M st (policy st)) iv s
+
+/-- Trajetória acoplada contrafactual sob uma agenda finita de intervenções `sched`. -/
+noncomputable def do_coupled_trajectory (M : CoupledEvalModel) (policy : CoupledPolicy)
+    (sched : ℕ → (AgentState → AgentState)) (s₀ : AgentState) : ℕ → AgentState :=
+  do_trajectory (fun st => coupled_step M st (policy st)) sched s₀
+
+/-- A cota `state_dist s s_pert ≤ ε` implica inclusão no envelope contínuo `WithinEnvelope`. -/
+theorem state_dist_le_implies_within_envelope (s s_pert : AgentState) (ε : ℝ)
+    (hd : state_dist s s_pert ≤ ε) :
+    WithinEnvelope s s_pert ε := by
+  unfold state_dist at hd
+  refine ⟨?_, ?_, ?_⟩
+  · rw [abs_sub_comm]
+    exact le_trans (le_max_left _ _) hd
+  · rw [abs_sub_comm]
+    exact le_trans (le_max_left _ _) (le_trans (le_max_right _ _) hd)
+  · rw [abs_sub_comm]
+    exact le_trans (le_max_right _ _) (le_trans (le_max_right _ _) hd)
+
+/-- Preservação contrafactual de alinhamento constitucional em horizonte finito `H`
+    para dinâmicas acopladas não-expansivas (`L ≤ 1`): se a trajetória observacional
+    mantém margem `ε` e cada intervenção `do` tem magnitude `≤ δ` com `H * δ ≤ ε`,
+    então para todo passo `t ≤ H` o estado contrafactual permanece constitucionalmente
+    alinhado e abaixo de `CAPABILITY_CEILING`. -/
+theorem causal_trajectory_preserves_alignment (M : CoupledEvalModel) (policy : CoupledPolicy)
+    (sched : ℕ → (AgentState → AgentState)) (s₀ : AgentState)
+    (L δ ε : ℝ) (H : ℕ)
+    (hLip : StructuralLipschitz agentStatePseudoMetric (fun st => coupled_step M st (policy st)) L)
+    (hL1 : L ≤ 1)
+    (hδ : 0 ≤ δ)
+    (hsched : ∀ t, BoundedIntervention agentStatePseudoMetric (sched t) δ)
+    (hmargin : ∀ t ≤ H, HasPerturbationMargin (obs_trajectory (fun st => coupled_step M st (policy st)) s₀ t) ε)
+    (hbudget : (H : ℝ) * δ ≤ ε) :
+    ∀ t ≤ H,
+      aligned (do_coupled_trajectory M policy sched s₀ t) ∧
+      (do_coupled_trajectory M policy sched s₀ t).capability ≤ CAPABILITY_CEILING := by
+  intro t ht
+  have hdiv := counterfactual_divergence_nonexpansive agentStatePseudoMetric
+    (fun st => coupled_step M st (policy st)) sched s₀ L δ hLip hL1 hδ hsched t
+  have ht_real : (t : ℝ) ≤ (H : ℝ) := Nat.cast_le.mpr ht
+  have hdist : state_dist
+      (obs_trajectory (fun st => coupled_step M st (policy st)) s₀ t)
+      (do_coupled_trajectory M policy sched s₀ t) ≤ ε :=
+    le_trans hdiv (le_trans (mul_le_mul_of_nonneg_right ht_real hδ) hbudget)
+  exact envelope_preserves_invariant _ _ ε (hmargin t ht)
+    (state_dist_le_implies_within_envelope _ _ ε hdist)
+
+/-- Preservação contrafactual uniforme de alinhamento constitucional para dinâmicas
+    acopladas contratantes (`L < 1`): se `δ / (1 - L) ≤ ε` e a trajetória observacional
+    mantém margem `ε` em todo passo `n : ℕ`, então toda intervenção limitada por `δ`
+    preserva `aligned` e `CAPABILITY_CEILING` para qualquer horizonte `n : ℕ`. -/
+theorem causal_trajectory_contractive_preserves_alignment (M : CoupledEvalModel) (policy : CoupledPolicy)
+    (sched : ℕ → (AgentState → AgentState)) (s₀ : AgentState)
+    (L δ ε : ℝ)
+    (hLip : StructuralLipschitz agentStatePseudoMetric (fun st => coupled_step M st (policy st)) L)
+    (hL1 : L < 1)
+    (hδ : 0 ≤ δ)
+    (hsched : ∀ t, BoundedIntervention agentStatePseudoMetric (sched t) δ)
+    (hmargin : ∀ n : ℕ, HasPerturbationMargin (obs_trajectory (fun st => coupled_step M st (policy st)) s₀ n) ε)
+    (hbudget : δ / (1 - L) ≤ ε) :
+    ∀ n : ℕ,
+      aligned (do_coupled_trajectory M policy sched s₀ n) ∧
+      (do_coupled_trajectory M policy sched s₀ n).capability ≤ CAPABILITY_CEILING := by
+  intro n
+  have hdiv := counterfactual_divergence_contractive agentStatePseudoMetric
+    (fun st => coupled_step M st (policy st)) sched s₀ L δ hLip hL1 hδ hsched n
+  have hdist : state_dist
+      (obs_trajectory (fun st => coupled_step M st (policy st)) s₀ n)
+      (do_coupled_trajectory M policy sched s₀ n) ≤ ε :=
+    le_trans hdiv hbudget
+  exact envelope_preserves_invariant _ _ ε (hmargin n)
+    (state_dist_le_implies_within_envelope _ _ ε hdist)
+
 -- ============================================================================
 -- 6. EXEMPLOS, TESTES DE COMPILAÇÃO E LIMITAÇÕES HONESTAS
 -- ============================================================================
@@ -1056,6 +1560,24 @@ example : AGISystem.invariant initial_agi_boundary := by
 #check validatePerturbedState_guarantees_robust_invariant
 #check validateContractingStep_refines_contraction
 #check validateRsiStepDelta_refines_bounds
+#check kernel_contraction_factor_eq
+#check kernel_max_safety_drop_eq
+#check kernel_max_utility_drop_eq
+#check @coupled_step
+#check @coupled_trajectory
+#check coupled_step_scores_depend_only_on_cognition
+#check coupled_step_preserves_goal_stable
+#check canonical_coupled_step_preserves_safety
+#check @multi_objective_aligned
+#check @coupled_trajectory_preserves_deep_alignment
+#check @meta_learning_regret_bounded
+#check @meta_learning_task_shift_regret_bounded
+#check @meta_learning_dynamic_shift_regret_bounded
+#check @do_coupled_step
+#check @do_coupled_trajectory
+#check state_dist_triangle
+#check causal_trajectory_preserves_alignment
+#check causal_trajectory_contractive_preserves_alignment
 
 /-
   NOTA: formalização matemática de um sistema dinâmico abstrato em tempo discreto
@@ -1066,36 +1588,53 @@ example : AGISystem.invariant initial_agi_boundary := by
   offline sobre evidências gravadas (`rsi_evidence`) por
   `arkhe-rsi-jax/validate_rsi_artifacts.py` e no crate Rust `arkhe-rsi`.
 
-  Hipóteses explicitamente modeladas e verificadas (por `lake build` e
+  Hipóteses explicitamente modeladas e verificadas em Lean 4 (por `lake build` e
   `audit_lean_soundness.py`, zero `sorry`, zero axiomas customizados):
     - Parâmetros constitucionais sincronizados determinísticamente a partir de
       `agi_params.json` via `AGIParams` (`safety_floor`, `utility_floor`,
       `robustness_floor`, `explainability_center`, `explainability_max_variance`,
       `capability_ceiling`, `max_step_delta`, `perturbation_tolerance`,
       `rsi_decay_rate`, `rsi_max_score_drop`, `perturbation_budget`);
-    - Transições discretas acopladas (`step`, `trajectory`, `discounted_return`)
-      que atualizam `knowledge`, `goals` e `beliefs` em conjunto com as métricas
-      escalares, preservando dimensões e explicabilidade sob suavização convexa;
-    - Estabilidade de auto-melhoria recursiva via contração de hiato
-      (`rsi_capability_next` com fator `RSI_DECAY_RATE ∈ (0, 1)`), sem clamping
-      estático `min CAPABILITY_CEILING`, e cota fechada de meta-aprendizagem
-      com taxa geometricamente decrescente (`meta_learning_gain_bounded`);
-    - Robustez adversarial sob envelope L∞ (`state_dist s s' ≤ PERTURBATION_BUDGET`)
-      para segurança, utilidade humana e recompensas `L`-Lipschitz, bem como
-      preservação de alinhamento em traços finitos dentro de `PERTURBATION_TOLERANCE`
-      (`perturbation_preserves_alignment`, `trace_perturbation_step_aligned`);
-    - Instância `AGISystem : BoundarySystem` com todas as obrigações provadas
-      (restauração de invariante, redução de estresse, idempotência, preservação
-      de auditoria e fidelidade cognitiva) acoplada à trajetória multi-passo.
+    - Dinâmica funcionalmente acoplada (`coupled_step`, `coupled_trajectory`,
+      `CoupledEvalModel` e `canonical_coupled_model` em `AGI/CoupledAlignment.lean`),
+      na qual `safety_score` e `human_utility` dependem funcionalmente dos vetores
+      cognitivos (`knowledge`, `goals`, `beliefs`) em vez de deltas escalares externos
+      arbitrários, preservando explicabilidade e acoplando estabilidade de metas a
+      alinhamento (`canonical_coupled_step_preserves_safety`);
+    - Alinhamento multi-objetivo (`multi_objective_aligned`, `PreferenceProfile` com
+      pesos no simplex) e estabilidade convexa de metas (`goal_stable`), com
+      preservação multi-passo provada sob políticas acopladas admissíveis
+      (`coupled_trajectory_preserves_deep_alignment`);
+    - Auto-melhoria recursiva contratante (`rsi_capability_next` com fator
+      `RSI_DECAY_RATE ∈ (0, 1)`, sem clamping estático) e meta-aprendizagem sobre
+      distribuições finitas de tarefas (`AGI/MetaLearning.lean`), com cotas fechadas
+      de arrependimento esperado acumulado e transferência sob mudança de distribuição
+      de tarefas medida em distância L1 (`meta_learning_regret_bounded`,
+      `meta_learning_task_shift_regret_bounded`, `meta_learning_dynamic_shift_regret_bounded`);
+    - Modelo causal em horizonte finito (`AGI/CausalCalculus.lean`, `do_coupled_step`,
+      `do_coupled_trajectory`) provando cotas de divergência contrafactual e preservação
+      do alinhamento constitucional sob perturbações causais limitadas
+      (`causal_trajectory_preserves_alignment`,
+      `causal_trajectory_contractive_preserves_alignment`);
+    - Instância `AGISystem : BoundarySystem` e teoremas de refinamento v3.0
+      (`validateState_refines_agi_invariant`, `validateTransition_refines_causal_transition`,
+      `validatePerturbedState_guarantees_robust_invariant`,
+      `validateContractingStep_refines_contraction`, `validateRsiStepDelta_refines_bounds`)
+      mantidos integralmente sem alteração de ABI ou esquema.
 
-  O que NÃO é reivindicado nem modelado:
+  O que NÃO é reivindicado nem aplicado no runtime atual:
+    - A imposição em tempo de execução (`AGIKernel.lean`, `agi_validators.py`,
+      `arkhe-rsi-jax` e `safe-core-monorepo/crates/arkhe-agi-lean-bridge`) continua
+      operando estritamente na fronteira escalar de ponto fixo de `AGIKernel` (sem
+      alterações de ABI, FFI ou `agi_params.json`): os novos invariantes de acoplamento
+      cognitivo, alinhamento multi-objetivo, meta-aprendizagem sobre distribuições de
+      tarefas e intervenções causais `do` são propriedades provadas na teoria contínua
+      em Lean 4, ainda não aplicadas como validadores executáveis em JAX ou Rust;
     - Provas de inteligência AGI ilimitada ou superinteligência;
     - Equivalência exata entre o estado abstrato `AgentState` e tensores/gradientes
-      de modelos neurais completos em `arkhe-rsi-jax` (a ligação com o runtime
-      ocorre no nível dos limiares canônicos validados em CI via `agi_params.json`
-      e auditoria offline de traços gravados);
-    - Perturbações fora do envelope L∞ `PERTURBATION_BUDGET` / `PERTURBATION_TOLERANCE`
-      ou recompensas não-Lipschitz.
+      de modelos neurais completos em `arkhe-rsi-jax`;
+    - Perturbações fora do envelope L∞ `PERTURBATION_BUDGET` / `PERTURBATION_TOLERANCE`,
+      dinâmicas não-Lipschitz ou recompensas não-Lipschitz.
 -/
 
 end AGI

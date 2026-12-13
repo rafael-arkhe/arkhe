@@ -214,7 +214,7 @@ describe('ensure-wasm prebuilt fallback and integrity verification', () => {
           });
 
           assert.notEqual(proc.status, 0);
-          assert.match(proc.stdout, /falling back to verified prebuilt pkg-web/);
+          assert.match(proc.stdout, /falling back to verified prebuilt @arkhe\/verify-wasm/);
           assert.match(proc.stderr, /SHA-256 integrity check failed/);
         },
       );

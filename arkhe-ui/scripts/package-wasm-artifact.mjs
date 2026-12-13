@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Deterministically packages `safe-core-monorepo/crates/arkhe-verify-wasm/pkg-web/`
+ * Deterministically packages `@arkhe/verify-wasm` (`arkhe-ui/packages/verify-wasm/dist/`)
  * into a `.tar.gz` bundle, computes SHA-256 digests for the archive and every
  * file inside it, and writes `manifest.json` + `SHA256SUMS`.
  *
@@ -8,7 +8,7 @@
  * `node:zlib`) for deterministic output across Linux, macOS, and Windows.
  *
  * Usage:
- *   node scripts/package-wasm-artifact.mjs [--out-dir <dir>] [--update-manifest]
+ *   node scripts/package-wasm-artifact.mjs [--in-dir <dir>] [--out-dir <dir>] [--update-manifest]
  */
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -16,15 +16,10 @@ import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 
 const SCRIPT_DIR = import.meta.dirname;
-const REPO_ROOT = path.resolve(SCRIPT_DIR, '..', '..');
+const UI_ROOT = path.resolve(SCRIPT_DIR, '..');
+const REPO_ROOT = path.resolve(UI_ROOT, '..');
 const TOOLCHAIN_MANIFEST_PATH = path.join(REPO_ROOT, 'toolchain-manifest.json');
-const PKG_WEB_DIR = path.join(
-  REPO_ROOT,
-  'safe-core-monorepo',
-  'crates',
-  'arkhe-verify-wasm',
-  'pkg-web',
-);
+const DEFAULT_DIST_DIR = path.join(UI_ROOT, 'packages', 'verify-wasm', 'dist');
 
 const BUNDLE_FILES = [
   'arkhe_verify_wasm.d.ts',
@@ -101,6 +96,7 @@ export function createDeterministicTarGz(entries) {
 }
 
 function parseArgs(argv) {
+  let inDir = DEFAULT_DIST_DIR;
   let outDir = path.join(
     REPO_ROOT,
     'safe-core-monorepo',
@@ -112,22 +108,24 @@ function parseArgs(argv) {
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === '--out-dir') {
+    if (arg === '--in-dir') {
+      inDir = path.resolve(argv[++i] ?? '');
+    } else if (arg === '--out-dir') {
       outDir = path.resolve(argv[++i] ?? '');
     } else if (arg === '--update-manifest') {
       updateManifest = true;
     } else if (arg === '--help' || arg === '-h') {
       console.log(
-        'Usage: node scripts/package-wasm-artifact.mjs [--out-dir <dir>] [--update-manifest]',
+        'Usage: node scripts/package-wasm-artifact.mjs [--in-dir <dir>] [--out-dir <dir>] [--update-manifest]',
       );
       process.exit(0);
     }
   }
-  return { outDir, updateManifest };
+  return { inDir, outDir, updateManifest };
 }
 
 function main() {
-  const { outDir, updateManifest } = parseArgs(process.argv.slice(2));
+  const { inDir, outDir, updateManifest } = parseArgs(process.argv.slice(2));
 
   if (!existsSync(TOOLCHAIN_MANIFEST_PATH)) {
     fail(`Missing toolchain manifest at ${TOOLCHAIN_MANIFEST_PATH}`);
@@ -138,7 +136,7 @@ function main() {
   const entries = [];
   const fileHashes = {};
   for (const name of [...BUNDLE_FILES].sort()) {
-    const filePath = path.join(PKG_WEB_DIR, name);
+    const filePath = path.join(inDir, name);
     if (!existsSync(filePath)) {
       fail(
         `Missing expected WASM bundle file: ${filePath}\nRun \`node scripts/ensure-wasm.mjs --local\` first.`,

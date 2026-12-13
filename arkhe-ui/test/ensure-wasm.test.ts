@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
+import { loadToolchainManifest } from '../scripts/ensure-wasm.mjs';
 import { createDeterministicTarGz } from '../scripts/package-wasm-artifact.mjs';
 
 const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -19,7 +20,7 @@ function sha256Hex(buf: Buffer): string {
 function makeFixtureBundle(tmpDir: string) {
   const files: Record<string, Buffer> = {
     'arkhe_verify_wasm.d.ts': Buffer.from(
-      'export function verify_ovb_bundle(b: Uint8Array): string;\n',
+      'export function verify_ovb_bundle_with_trust_root(b: Uint8Array, trustRootJson: string): string;\n',
     ),
     'arkhe_verify_wasm.js': Buffer.from('export default async function init() {}\n'),
     'arkhe_verify_wasm_bg.wasm': Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]),
@@ -126,7 +127,7 @@ describe('ensure-wasm.mjs prebuilt artifact verification & tamper detection', ()
       );
 
       expect(result.status).toBe(0);
-      expect(result.stdout).toContain('Verified and installed prebuilt pkg-web/');
+      expect(result.stdout).toContain('Verified and installed prebuilt @arkhe/verify-wasm');
       for (const [name, expected] of Object.entries(files)) {
         const installedPath = path.join(pkgDir, name);
         expect(existsSync(installedPath)).toBe(true);
@@ -216,6 +217,29 @@ describe('ensure-wasm.mjs prebuilt artifact verification & tamper detection', ()
     });
 
     expect(checkRes.status).not.toBe(0);
-    expect(checkRes.stderr).toContain('tampered artifact in pkg-web/');
+    expect(checkRes.stderr).toContain('tampered artifact in @arkhe/verify-wasm');
+  });
+
+  it('loads valid toolchain-manifest.json and rejects missing or malformed manifests', () => {
+    const tmpDir = makeTempDir();
+    const { manifestPath } = makeFixtureBundle(tmpDir);
+
+    const loaded = loadToolchainManifest(manifestPath);
+    expect(loaded.wasmBindgenCli.version).toBe('0.2.126');
+    expect(loaded.wasmArtifact.crate).toBe('arkhe-verify-wasm');
+
+    expect(() => loadToolchainManifest(path.join(tmpDir, 'nonexistent.json'))).toThrow(
+      /Toolchain manifest not found/,
+    );
+
+    const badJsonPath = path.join(tmpDir, 'bad.json');
+    writeFileSync(badJsonPath, '{ not valid json');
+    expect(() => loadToolchainManifest(badJsonPath)).toThrow(/Invalid JSON in toolchain manifest/);
+
+    const missingArtifactPath = path.join(tmpDir, 'missing-artifact.json');
+    writeFileSync(missingArtifactPath, JSON.stringify({ schemaVersion: 1 }));
+    expect(() => loadToolchainManifest(missingArtifactPath)).toThrow(
+      /missing wasmArtifact section/,
+    );
   });
 });

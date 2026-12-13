@@ -193,9 +193,14 @@ def test_validate_evidence_bundle_rejects_tampering_and_metadata_drift():
     )
     assert verified_hash == bundle["final_accumulator_hash"]
 
-    # 0. Empty trusted pubkeys fails closed
-    with pytest.raises(rsi_evidence.SchemaValidationError):
+    # 0. Missing or empty trusted pubkeys fails closed
+    with pytest.raises(rsi_evidence.SchemaValidationError) as exc_missing:
+        rsi_evidence.validate_evidence_bundle(bundle)
+    assert exc_missing.value.reason == "missing_trusted_pubkeys"
+
+    with pytest.raises(rsi_evidence.SchemaValidationError) as exc_empty:
         rsi_evidence.validate_evidence_bundle(bundle, trusted_pubkeys=[])
+    assert exc_empty.value.reason == "empty_trusted_pubkeys"
 
     # 0b. Untrusted publisher pubkey fails closed
     with pytest.raises(rsi_evidence.SchemaValidationError):
@@ -211,12 +216,14 @@ def test_validate_evidence_bundle_rejects_tampering_and_metadata_drift():
     bad_weight = copy.deepcopy(bundle)
     bad_weight["steps"][0]["payload"]["weight_norm_e6"] += 1
     with pytest.raises(rsi_evidence.SchemaValidationError):
-        rsi_evidence.validate_evidence_bundle(bad_weight)
+        rsi_evidence.validate_evidence_bundle(bad_weight, trusted_pubkeys=[TEST_NOSTR_PUBKEY_HEX])
 
     bad_loss_delta = copy.deepcopy(bundle)
     bad_loss_delta["steps"][1]["payload"]["loss_delta_e6"] += 1
     with pytest.raises(rsi_evidence.SchemaValidationError):
-        rsi_evidence.validate_evidence_bundle(bad_loss_delta)
+        rsi_evidence.validate_evidence_bundle(
+            bad_loss_delta, trusted_pubkeys=[TEST_NOSTR_PUBKEY_HEX]
+        )
 
     # 3. Tampered accumulator_hash
     bad_acc = copy.deepcopy(bundle)
@@ -234,17 +241,17 @@ def test_validate_evidence_bundle_rejects_tampering_and_metadata_drift():
     bad_seed = copy.deepcopy(bundle)
     bad_seed["seed"] = 999
     with pytest.raises(rsi_evidence.SchemaValidationError):
-        rsi_evidence.validate_evidence_bundle(bad_seed)
+        rsi_evidence.validate_evidence_bundle(bad_seed, trusted_pubkeys=[TEST_NOSTR_PUBKEY_HEX])
 
     bad_samples = copy.deepcopy(bundle)
     bad_samples["n_samples"] = 999
     with pytest.raises(rsi_evidence.SchemaValidationError):
-        rsi_evidence.validate_evidence_bundle(bad_samples)
+        rsi_evidence.validate_evidence_bundle(bad_samples, trusted_pubkeys=[TEST_NOSTR_PUBKEY_HEX])
 
     bad_dim = copy.deepcopy(bundle)
     bad_dim["dim"] = 32
     with pytest.raises(rsi_evidence.SchemaValidationError):
-        rsi_evidence.validate_evidence_bundle(bad_dim)
+        rsi_evidence.validate_evidence_bundle(bad_dim, trusted_pubkeys=[TEST_NOSTR_PUBKEY_HEX])
 
     # 5. Unsigned / legacy Nostr event (missing sig/id/pubkey) rejected
     legacy_nostr = copy.deepcopy(bundle)
@@ -253,7 +260,7 @@ def test_validate_evidence_bundle_rejects_tampering_and_metadata_drift():
         "content": json.loads(bundle["nostr_event"]["content"]),
     }
     with pytest.raises(rsi_evidence.SchemaValidationError):
-        rsi_evidence.validate_evidence_bundle(legacy_nostr)
+        rsi_evidence.validate_evidence_bundle(legacy_nostr, trusted_pubkeys=[TEST_NOSTR_PUBKEY_HEX])
 
     # 6. Untrusted pubkey rejected
     with pytest.raises(rsi_evidence.SchemaValidationError):
@@ -269,7 +276,7 @@ def test_validate_evidence_bundle_rejects_tampering_and_metadata_drift():
     empty_steps = copy.deepcopy(bundle)
     empty_steps["steps"] = []
     with pytest.raises(rsi_evidence.SchemaValidationError):
-        rsi_evidence.validate_evidence_bundle(empty_steps)
+        rsi_evidence.validate_evidence_bundle(empty_steps, trusted_pubkeys=[TEST_NOSTR_PUBKEY_HEX])
 
 
 def test_convergence_bounds_and_policy_ceiling_enforcement():
@@ -281,7 +288,10 @@ def test_convergence_bounds_and_policy_ceiling_enforcement():
         max_entropy_fp=50 * rsi_evidence.METRIC_SCALE,
     )
     bundle = _generate_sample_bundle(convergence_bounds=strict_bounds)
-    assert rsi_evidence.validate_evidence_bundle(bundle) == bundle["final_accumulator_hash"]
+    assert (
+        rsi_evidence.validate_evidence_bundle(bundle, trusted_pubkeys=[TEST_NOSTR_PUBKEY_HEX])
+        == bundle["final_accumulator_hash"]
+    )
 
     # Verifier with an even stricter policy ceiling rejects the bundle
     tighter_policy = rsi_evidence.ConvergenceBounds(
@@ -291,7 +301,11 @@ def test_convergence_bounds_and_policy_ceiling_enforcement():
         max_entropy_fp=50 * rsi_evidence.METRIC_SCALE,
     )
     with pytest.raises(rsi_evidence.SchemaValidationError, match="Policy ceiling exceeded"):
-        rsi_evidence.validate_evidence_bundle(bundle, policy_ceiling=tighter_policy)
+        rsi_evidence.validate_evidence_bundle(
+            bundle,
+            trusted_pubkeys=[TEST_NOSTR_PUBKEY_HEX],
+            policy_ceiling=tighter_policy,
+        )
 
     # Weakened committed bounds exceeding default policy ceiling fail closed
     weak_bounds = rsi_evidence.ConvergenceBounds(
@@ -302,7 +316,7 @@ def test_convergence_bounds_and_policy_ceiling_enforcement():
     )
     weak_bundle = _generate_sample_bundle(convergence_bounds=weak_bounds)
     with pytest.raises(rsi_evidence.SchemaValidationError, match="Policy ceiling exceeded"):
-        rsi_evidence.validate_evidence_bundle(weak_bundle)
+        rsi_evidence.validate_evidence_bundle(weak_bundle, trusted_pubkeys=[TEST_NOSTR_PUBKEY_HEX])
 
 
 def test_diverging_synthetic_metrics_fail_construction_and_validation():
@@ -355,7 +369,7 @@ def test_diverging_synthetic_metrics_fail_construction_and_validation():
     delta0 = rsi_evidence.canonical_json_bytes(payload0)
     forged["steps"][0]["delta_digest"] = rsi_evidence.blake3_hex(delta0)
     with pytest.raises(rsi_evidence.SchemaValidationError):
-        rsi_evidence.validate_evidence_bundle(forged)
+        rsi_evidence.validate_evidence_bundle(forged, trusted_pubkeys=[TEST_NOSTR_PUBKEY_HEX])
 
 
 def _rehash_and_resign_v2_bundle(bundle: dict) -> dict:
@@ -418,21 +432,21 @@ def test_validate_evidence_bundle_rejects_signed_diverging_and_unphysical_payloa
     p1["effective_rank_e6"] = -50 * rsi_evidence.METRIC_SCALE
     _rehash_and_resign_v2_bundle(diverging)
     with pytest.raises(rsi_evidence.SchemaValidationError):
-        rsi_evidence.validate_evidence_bundle(diverging)
+        rsi_evidence.validate_evidence_bundle(diverging, trusted_pubkeys=[TEST_NOSTR_PUBKEY_HEX])
 
     # 2. Isolated negative effective_rank (-50)
     bad_rank = copy.deepcopy(base)
     bad_rank["steps"][0]["payload"]["effective_rank_e6"] = -50 * rsi_evidence.METRIC_SCALE
     _rehash_and_resign_v2_bundle(bad_rank)
     with pytest.raises(rsi_evidence.SchemaValidationError, match="effective_rank_e6"):
-        rsi_evidence.validate_evidence_bundle(bad_rank)
+        rsi_evidence.validate_evidence_bundle(bad_rank, trusted_pubkeys=[TEST_NOSTR_PUBKEY_HEX])
 
     # 3. Isolated excessive gradient norm (1e9)
     bad_grad = copy.deepcopy(base)
     bad_grad["steps"][0]["payload"]["grad_norm_e6"] = 1_000_000_000 * rsi_evidence.METRIC_SCALE
     _rehash_and_resign_v2_bundle(bad_grad)
     with pytest.raises(rsi_evidence.SchemaValidationError, match="grad_norm_e6"):
-        rsi_evidence.validate_evidence_bundle(bad_grad)
+        rsi_evidence.validate_evidence_bundle(bad_grad, trusted_pubkeys=[TEST_NOSTR_PUBKEY_HEX])
 
     # 4. Isolated exploding consecutive loss_e6 (even if loss_delta_e6 is forged to 0)
     bad_loss = copy.deepcopy(base)
@@ -440,20 +454,20 @@ def test_validate_evidence_bundle_rejects_signed_diverging_and_unphysical_payloa
     bad_loss["steps"][1]["payload"]["loss_delta_e6"] = 0
     _rehash_and_resign_v2_bundle(bad_loss)
     with pytest.raises(rsi_evidence.SchemaValidationError, match="consecutive loss delta"):
-        rsi_evidence.validate_evidence_bundle(bad_loss)
+        rsi_evidence.validate_evidence_bundle(bad_loss, trusted_pubkeys=[TEST_NOSTR_PUBKEY_HEX])
 
     # 5. Out-of-range purity (> 1.0) and visibility (< 0.0)
     bad_purity = copy.deepcopy(base)
     bad_purity["steps"][0]["payload"]["purity_e6"] = rsi_evidence.METRIC_SCALE + 1
     _rehash_and_resign_v2_bundle(bad_purity)
     with pytest.raises(rsi_evidence.SchemaValidationError, match="purity_e6"):
-        rsi_evidence.validate_evidence_bundle(bad_purity)
+        rsi_evidence.validate_evidence_bundle(bad_purity, trusted_pubkeys=[TEST_NOSTR_PUBKEY_HEX])
 
     bad_vis = copy.deepcopy(base)
     bad_vis["steps"][0]["payload"]["visibility_e6"] = -1
     _rehash_and_resign_v2_bundle(bad_vis)
     with pytest.raises(rsi_evidence.SchemaValidationError, match="visibility_e6"):
-        rsi_evidence.validate_evidence_bundle(bad_vis)
+        rsi_evidence.validate_evidence_bundle(bad_vis, trusted_pubkeys=[TEST_NOSTR_PUBKEY_HEX])
 
 
 @pytest.mark.parametrize("mod", [v31, v33])
@@ -542,11 +556,14 @@ def test_pure_python_fallback_when_rust_unavailable(monkeypatch):
     monkeypatch.setattr(rsi_evidence, "_arkhe_ann_py", None)
     monkeypatch.delenv("ARKHE_REQUIRE_RUST_VERIFIER", raising=False)
     assert not rsi_evidence.has_rust_verifier()
-    assert rsi_evidence.validate_evidence_bundle(bundle) == bundle["final_accumulator_hash"]
+    assert (
+        rsi_evidence.validate_evidence_bundle(bundle, trusted_pubkeys=[TEST_NOSTR_PUBKEY_HEX])
+        == bundle["final_accumulator_hash"]
+    )
 
     monkeypatch.setenv("ARKHE_REQUIRE_RUST_VERIFIER", "1")
     with pytest.raises(rsi_evidence.SchemaValidationError) as exc_info:
-        rsi_evidence.validate_evidence_bundle(bundle)
+        rsi_evidence.validate_evidence_bundle(bundle, trusted_pubkeys=[TEST_NOSTR_PUBKEY_HEX])
     assert exc_info.value.reason == "rust_verifier_unavailable"
 
 
@@ -681,9 +698,16 @@ def test_rust_and_python_tamper_errors_match_step_index_and_reason(tamper_fn):
     expected_step, expected_reason = tamper_fn(bundle)
 
     with pytest.raises(rsi_evidence.SchemaValidationError) as py_exc:
-        rsi_evidence.validate_evidence_bundle(bundle, verify_with_rust=False)
+        rsi_evidence.validate_evidence_bundle(
+            bundle,
+            trusted_pubkeys={TEST_NOSTR_PUBKEY_HEX},
+            verify_with_rust=False,
+        )
     with pytest.raises(rsi_evidence.SchemaValidationError) as rs_exc:
-        rsi_evidence.validate_evidence_bundle_rust(bundle)
+        rsi_evidence.validate_evidence_bundle_rust(
+            bundle,
+            trusted_pubkeys={TEST_NOSTR_PUBKEY_HEX},
+        )
 
     assert py_exc.value.step_index == expected_step
     assert rs_exc.value.step_index == expected_step
@@ -734,12 +758,19 @@ def test_loss_delta_inconsistent_rejected_and_1_ulp_accepted():
         within["steps"][1]["payload"]["loss_delta_e6"] = exact_delta + offset
         _rehash_and_resign_v2_bundle(within)
         assert (
-            rsi_evidence.validate_evidence_bundle(within, verify_with_rust=False)
+            rsi_evidence.validate_evidence_bundle(
+                within,
+                trusted_pubkeys={TEST_NOSTR_PUBKEY_HEX},
+                verify_with_rust=False,
+            )
             == within["final_accumulator_hash"]
         )
         if rsi_evidence.has_rust_verifier():
             assert (
-                rsi_evidence.validate_evidence_bundle_rust(within)
+                rsi_evidence.validate_evidence_bundle_rust(
+                    within,
+                    trusted_pubkeys={TEST_NOSTR_PUBKEY_HEX},
+                )
                 == within["final_accumulator_hash"]
             )
 
@@ -749,13 +780,20 @@ def test_loss_delta_inconsistent_rejected_and_1_ulp_accepted():
         forged["steps"][1]["payload"]["loss_delta_e6"] = exact_delta + offset
         _rehash_and_resign_v2_bundle(forged)
         with pytest.raises(rsi_evidence.SchemaValidationError) as py_exc:
-            rsi_evidence.validate_evidence_bundle(forged, verify_with_rust=False)
+            rsi_evidence.validate_evidence_bundle(
+                forged,
+                trusted_pubkeys={TEST_NOSTR_PUBKEY_HEX},
+                verify_with_rust=False,
+            )
         assert py_exc.value.step_index == 2
         assert py_exc.value.reason == "loss_delta_inconsistent"
 
         if rsi_evidence.has_rust_verifier():
             with pytest.raises(rsi_evidence.SchemaValidationError) as rs_exc:
-                rsi_evidence.validate_evidence_bundle_rust(forged)
+                rsi_evidence.validate_evidence_bundle_rust(
+                    forged,
+                    trusted_pubkeys={TEST_NOSTR_PUBKEY_HEX},
+                )
             assert rs_exc.value.step_index == 2
             assert rs_exc.value.reason == "loss_delta_inconsistent"
 
@@ -823,23 +861,44 @@ def test_signed_evidence_envelope_verify_and_fail_closed(tmp_path):
     envelope = rsi_evidence.sign_evidence_envelope(bundle, seed_hex)
     assert tuple(sorted(envelope.keys())) == rsi_evidence.ENVELOPE_KEYS_ORDERED
     assert (
-        rsi_evidence.verify_evidence_envelope(envelope, trusted_ed25519_pubkeys=[pub_hex])
+        rsi_evidence.verify_evidence_envelope(
+            envelope,
+            trusted_ed25519_pubkeys=[pub_hex],
+            trusted_nostr_pubkeys=[TEST_NOSTR_PUBKEY_HEX],
+        )
         == bundle["final_accumulator_hash"]
     )
 
     env_path = tmp_path / "signed_envelope.json"
     rsi_evidence.write_signed_envelope(env_path, envelope)
-    loaded = rsi_evidence.load_and_verify_envelope_file(env_path, trusted_ed25519_pubkeys=[pub_hex])
+    loaded = rsi_evidence.load_and_verify_envelope_file(
+        env_path,
+        trusted_ed25519_pubkeys=[pub_hex],
+        trusted_nostr_pubkeys=[TEST_NOSTR_PUBKEY_HEX],
+    )
     assert loaded["envelope_digest"] == envelope["envelope_digest"]
+
+    # Missing trusted_nostr_pubkeys fails closed.
+    with pytest.raises(rsi_evidence.SchemaValidationError) as exc_missing_nostr:
+        rsi_evidence.verify_evidence_envelope(envelope, trusted_ed25519_pubkeys=[pub_hex])
+    assert exc_missing_nostr.value.reason == "missing_trusted_pubkeys"
 
     # Empty trusted key list fails closed.
     with pytest.raises(rsi_evidence.SchemaValidationError) as exc_empty:
-        rsi_evidence.load_and_verify_envelope_file(env_path, trusted_ed25519_pubkeys=[])
+        rsi_evidence.load_and_verify_envelope_file(
+            env_path,
+            trusted_ed25519_pubkeys=[],
+            trusted_nostr_pubkeys=[TEST_NOSTR_PUBKEY_HEX],
+        )
     assert exc_empty.value.reason == "empty_trusted_ed25519_pubkeys"
 
     # Untrusted signer key fails closed.
     with pytest.raises(rsi_evidence.SchemaValidationError) as exc_untrusted:
-        rsi_evidence.verify_evidence_envelope(envelope, trusted_ed25519_pubkeys=[other_pub_hex])
+        rsi_evidence.verify_evidence_envelope(
+            envelope,
+            trusted_ed25519_pubkeys=[other_pub_hex],
+            trusted_nostr_pubkeys=[TEST_NOSTR_PUBKEY_HEX],
+        )
     assert exc_untrusted.value.reason == "untrusted_ed25519_pubkey"
 
     # Corrupted Ed25519 signature fails closed.
@@ -847,12 +906,20 @@ def test_signed_evidence_envelope_verify_and_fail_closed(tmp_path):
     sig = bad_sig_env["attestation"]["signature_hex"]
     bad_sig_env["attestation"]["signature_hex"] = ("00" if sig[:2] != "00" else "ff") + sig[2:]
     with pytest.raises(rsi_evidence.SchemaValidationError) as exc_sig:
-        rsi_evidence.verify_evidence_envelope(bad_sig_env, trusted_ed25519_pubkeys=[pub_hex])
+        rsi_evidence.verify_evidence_envelope(
+            bad_sig_env,
+            trusted_ed25519_pubkeys=[pub_hex],
+            trusted_nostr_pubkeys=[TEST_NOSTR_PUBKEY_HEX],
+        )
     assert exc_sig.value.reason == "invalid_ed25519_signature"
 
     # Tampered inner bundle fails closed on envelope_digest mismatch.
     bad_bundle_env = copy.deepcopy(envelope)
     bad_bundle_env["bundle"]["seed"] = 9999
     with pytest.raises(rsi_evidence.SchemaValidationError) as exc_digest:
-        rsi_evidence.verify_evidence_envelope(bad_bundle_env, trusted_ed25519_pubkeys=[pub_hex])
+        rsi_evidence.verify_evidence_envelope(
+            bad_bundle_env,
+            trusted_ed25519_pubkeys=[pub_hex],
+            trusted_nostr_pubkeys=[TEST_NOSTR_PUBKEY_HEX],
+        )
     assert exc_digest.value.reason == "envelope_digest_mismatch"

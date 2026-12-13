@@ -16,12 +16,24 @@ on:
     paths:
       - 'safe-core-monorepo/crates/arkhe-web3-security/**'
       - 'safe-core-monorepo/crates/arkhe-crypto-pqc/**'
+      - 'safe-core-monorepo/crates/arkhe-evidence-client/**'
+      - 'safe-core-monorepo/crates/arkhe-evidence-verify/**'
+      - 'safe-core-monorepo/crates/arkhe-mmr/**'
+      - 'safe-core-monorepo/crates/arkhe-pqc-core/**'
+      - 'safe-core-monorepo/crates/arkhe-safe-core/**'
+      - 'safe-core-monorepo/crates/arkhe-verify-primitives/**'
       - '.github/workflows/web3-security.yml'
   pull_request:
     branches: [main]
     paths:
       - 'safe-core-monorepo/crates/arkhe-web3-security/**'
       - 'safe-core-monorepo/crates/arkhe-crypto-pqc/**'
+      - 'safe-core-monorepo/crates/arkhe-evidence-client/**'
+      - 'safe-core-monorepo/crates/arkhe-evidence-verify/**'
+      - 'safe-core-monorepo/crates/arkhe-mmr/**'
+      - 'safe-core-monorepo/crates/arkhe-pqc-core/**'
+      - 'safe-core-monorepo/crates/arkhe-safe-core/**'
+      - 'safe-core-monorepo/crates/arkhe-verify-primitives/**'
       - '.github/workflows/web3-security.yml'
 
 concurrency:

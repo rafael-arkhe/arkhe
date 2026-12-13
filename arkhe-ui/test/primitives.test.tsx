@@ -3,6 +3,8 @@ import { act, createRef } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  AlertBanner,
+  alertBannerVariants,
   Badge,
   Button,
   badgeVariants,
@@ -25,6 +27,12 @@ import {
   inputVariants,
   LangText,
   LiveAnnouncerProvider,
+  SegmentedControl,
+  SegmentedControlItem,
+  Select,
+  segmentedControlItemVariants,
+  segmentedControlVariants,
+  selectVariants,
   Textarea,
   textareaVariants,
   useLiveAnnouncer,
@@ -60,7 +68,7 @@ describe('Button', () => {
     const seen = new Set<string>();
     for (const variant of ['primary', 'secondary', 'ghost', 'destructive'] as const) {
       const { container } = render(<Button variant={variant}>x</Button>);
-      const cls = container.querySelector('[data-slot="button"]')?.className;
+      const cls = must(container.querySelector('[data-slot="button"]')).className;
       seen.add(cls);
       expect(cls).toBe(buttonVariants({ variant }));
     }
@@ -158,7 +166,7 @@ describe('Input', () => {
   it('cada tamanho produz exactamente uma padding horizontal (sem merges ambíguos)', () => {
     for (const size of ['sm', 'md', 'lg'] as const) {
       const { container } = render(<Input size={size} aria-label="x" />);
-      const cls = container.querySelector('[data-slot="input"]')?.className;
+      const cls = must(container.querySelector('[data-slot="input"]')).className;
       expect(cls.match(/\bpx-\d/g) ?? []).toHaveLength(1);
     }
   });
@@ -579,12 +587,13 @@ describe('FileDropzone', () => {
         )}
       />,
     );
-    const zone = container.querySelector('[data-slot="file-dropzone"]')!;
-    const actionsSlot = container.querySelector('[data-slot="file-dropzone-actions"]')!;
-    const uploadBtn = container.querySelector<HTMLButtonElement>(
-      '[data-testid="dropzone-upload"]',
-    )!;
-    const input = container.querySelector<HTMLInputElement>('[data-slot="file-dropzone-input"]')!;
+    const zone = container.querySelector('[data-slot="file-dropzone"]');
+    const actionsSlot = container.querySelector('[data-slot="file-dropzone-actions"]');
+    const uploadBtn = container.querySelector<HTMLButtonElement>('[data-testid="dropzone-upload"]');
+    const input = container.querySelector<HTMLInputElement>('[data-slot="file-dropzone-input"]');
+    if (!zone || !actionsSlot || !uploadBtn || !input) {
+      throw new Error('Expected FileDropzone elements to be rendered');
+    }
     const clickSpy = vi.spyOn(input, 'click');
 
     expect(container.querySelector('[data-testid="dropzone-label"]')?.textContent).toBe(
@@ -739,5 +748,98 @@ describe('LiveAnnouncerProvider', () => {
     expect(() => {
       if (politeBtn) click(politeBtn);
     }).not.toThrow();
+  });
+});
+
+describe('Select', () => {
+  it('renderiza com data-slot, borda de controle opaca e passa axe-core', async () => {
+    const ref = createRef<HTMLSelectElement>();
+    const { container } = render(
+      <Select ref={ref} aria-label="Perfil" size="sm" defaultValue="prod">
+        <option value="prod">Production</option>
+        <option value="staging">Staging</option>
+      </Select>,
+    );
+    const el = must(container.querySelector('[data-slot="select"]')) as HTMLSelectElement;
+    expect(el.tagName).toBe('SELECT');
+    expect(ref.current).toBe(el);
+    expect(el.getAttribute('data-variant')).toBe('default');
+    expect(el.getAttribute('data-size')).toBe('sm');
+    expect(el.className).toBe(cn(selectVariants({ variant: 'default', size: 'sm' })));
+    expect(el.className).toContain('border-border-control');
+    expect(el.className).toContain('focus-ring');
+
+    const results = await axe.run(container);
+    expect(results.violations).toEqual([]);
+  });
+});
+
+describe('SegmentedControl', () => {
+  it('expõe fieldset acessível, aria-pressed e borda de controle opaca', async () => {
+    const onSelect = vi.fn();
+    const { container } = render(
+      <SegmentedControl aria-label="Filtrar recibos">
+        <SegmentedControlItem pressed onClick={() => onSelect('all')}>
+          Todos (3)
+        </SegmentedControlItem>
+        <SegmentedControlItem pressed={false} onClick={() => onSelect('failed')}>
+          Falhos (1)
+        </SegmentedControlItem>
+      </SegmentedControl>,
+    );
+
+    const group = must(container.querySelector('[data-slot="segmented-control"]'));
+    expect(group.tagName).toBe('FIELDSET');
+    expect(group.className).toBe(cn(segmentedControlVariants()));
+    expect(group.className).toContain('border-border-control');
+
+    const items = container.querySelectorAll<HTMLButtonElement>(
+      '[data-slot="segmented-control-item"]',
+    );
+    expect(items).toHaveLength(2);
+    expect(items[0]?.getAttribute('aria-pressed')).toBe('true');
+    expect(items[0]?.getAttribute('data-state')).toBe('active');
+    expect(items[0]?.className).toBe(cn(segmentedControlItemVariants({ size: 'sm' })));
+    expect(items[1]?.getAttribute('aria-pressed')).toBe('false');
+    expect(items[1]?.getAttribute('data-state')).toBe('inactive');
+
+    click(must(items[1]));
+    expect(onSelect).toHaveBeenCalledWith('failed');
+
+    const results = await axe.run(container);
+    expect(results.violations).toEqual([]);
+  });
+});
+
+describe('AlertBanner', () => {
+  it('renderiza tons semânticos com role acessível, título, ação e passa axe-core', async () => {
+    const onAction = vi.fn();
+    const { container } = render(
+      <AlertBanner
+        tone="warning"
+        role="alert"
+        title="Assinante fora do Trust Root"
+        action={
+          <Button variant="secondary" size="sm" onClick={onAction}>
+            Gerir Trust Roots
+          </Button>
+        }
+      >
+        <p>Chave pública não autorizada no perfil atual.</p>
+      </AlertBanner>,
+    );
+
+    const banner = must(container.querySelector('[data-slot="alert-banner"]'));
+    expect(banner.getAttribute('role')).toBe('alert');
+    expect(banner.getAttribute('data-tone')).toBe('warning');
+    expect(banner.className).toBe(cn(alertBannerVariants({ tone: 'warning' })));
+    expect(banner.textContent).toContain('Assinante fora do Trust Root');
+
+    const actionBtn = must(banner.querySelector('button'));
+    click(actionBtn);
+    expect(onAction).toHaveBeenCalledTimes(1);
+
+    const results = await axe.run(container);
+    expect(results.violations).toEqual([]);
   });
 });
