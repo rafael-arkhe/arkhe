@@ -2,8 +2,6 @@
 //! exclusivamente dentro de um backend de sandbox (`OsSandboxEvaluator` ou
 //! `WasmSandboxEvaluator`).
 
-use crate::os_sandbox::OsSandboxEvaluator;
-use crate::wasm_sandbox::WasmSandboxEvaluator;
 use arkhe_rsi_core::{Artifact, EvaluationResult, RsiError};
 #[cfg(feature = "unsafe-host-evaluator")]
 use std::path::{Path, PathBuf};

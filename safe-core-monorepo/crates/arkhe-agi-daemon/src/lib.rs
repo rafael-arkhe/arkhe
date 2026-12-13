@@ -44,7 +44,12 @@ pub use attestation::{
     MeasuredRsiDelta, PinnedEvaluatorKey, SignedMetricAttestation, VerifiedAttestation,
 };
 pub use cognition::{
-    AttestedDryRunVerifier, CognitiveProposal, CognitiveStage, ProposedMetrics, ProposedToolCall,
+    AttestedDryRunVerifier, CognitiveProposal, CognitiveStage, MeasuredMetrics,
+    PromptSafetyVerifier, ProposedToolCall, RsiProposalInput,
+};
+pub use containment::{
+    canonical_intent_hash_hex, canonical_tool_arguments_hash_hex, CapabilityToken,
+    ContainmentDecision, DeterministicContainment, ToolArgumentDigest, MAX_TOOL_ARGUMENTS_BYTES,
 };
 pub use containment::{CapabilityToken, ContainmentDecision, DeterministicContainment};
 pub use error::DaemonError;

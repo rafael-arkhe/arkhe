@@ -11,11 +11,15 @@
     },
     {
       "path": "Cargo.lock",
-      "sha256": "f5f76158343a0bc102ea939ed9b4cce7f50acafdd3c575bcbd9d78f938d03b08"
+      "sha256": "bbc9a0b6432f62dba2277807c445592df55022a669e771fc37cb0be3cd4ddd55"
     },
     {
       "path": "Cargo.toml",
-      "sha256": "5e0010e4e2112d4f4e9f4fff55a440807970ff39c14a2500633b06601603cb0e"
+      "sha256": "7e5626432e4ccbcfefdf10d8cc84c372ef276a0f045907ae95920854651e8ac1"
+    },
+    {
+      "path": "README.md",
+      "sha256": "5f8a23c62e8f8fc1a59e1afdc37e766f3620bd85d4b1f857538055d809e573e4"
     },
     {
       "path": "cognition/arkhe-agent/Cargo.toml",
@@ -39,31 +43,19 @@
     },
     {
       "path": "cognition/arkhe-agent/src/license_pco.rs",
-      "sha256": "378a9ca9132d1b52417e0b4eb7b173d70d4af29e6c0fedadaaf1bc58b928829e"
+      "sha256": "daab51b79be46551bb0a3698163c7db058337f1a70a275e7a0f51f54e1e09a89"
     },
     {
       "path": "cognition/arkhe-cognition-sdk/Cargo.toml",
-      "sha256": "9e99dcae6184b9f14995930f8e10022310f6bd5f206902381ef2c044a0758556"
+      "sha256": "ec937314cfdbad30ce8ab5156768ae9f0042426c85429d5eb0b71bf5aab6a9cf"
     },
     {
       "path": "cognition/arkhe-cognition-sdk/src/lib.rs",
       "sha256": "53264e30d9cf716f5ea88729bb7588c04b078493ceca60267984469e4d53c1a1"
     },
     {
-      "path": "governance/arkhe-governance/Cargo.toml",
-      "sha256": "55ab4ce82e377b512fe8f6cb2171c308d06ba27b42857eef90c55404412e14f7"
-    },
-    {
-      "path": "governance/arkhe-governance/src/authenticated.rs",
-      "sha256": "aecb55ada1acaed1792d89d8316aea8ca5ccf385f176167c46b87889017ba13f"
-    },
-    {
-      "path": "governance/arkhe-governance/src/lib.rs",
-      "sha256": "1ee682f20354e3ad9d952107f9d71a2925abf805382af2aa88659fa1f95e577b"
-    },
-    {
       "path": "host-dispatch/Cargo.toml",
-      "sha256": "7f36d97d3b7779bc2f087b4eeedb0f8654bc516a94cc51fb693d824539347d9d"
+      "sha256": "aade5fdd6421aba8c33168db563740e42882f18ba3ed543b5ff7c605e0df3657"
     },
     {
       "path": "host-dispatch/src/lib.rs",
@@ -71,7 +63,7 @@
     },
     {
       "path": "integration/auth-md/Cargo.toml",
-      "sha256": "e8dcce11de5fbb0d4a661d3b40ebfc3ad8fb596476c229d2451a3a96787c3bac"
+      "sha256": "5651e3f66eab96ac682f21beb052b7e8668133234518a270a0186cafd1ced286"
     },
     {
       "path": "integration/auth-md/src/claims.rs",
@@ -94,96 +86,20 @@
       "sha256": "a3e9787652f9afa6ee2bd160d9b1b95afda0a34eda73ff2da211c0447b7e9272"
     },
     {
-      "path": "kernel/arkhe-core/Cargo.toml",
-      "sha256": "0401d7d516b88eebaa1627cbc0564d514a253c25007c97d8288f8c4ab4a9f773"
-    },
-    {
-      "path": "kernel/arkhe-core/src/canonical.rs",
-      "sha256": "668629c6c466a2707f93dabbeac8129bd3937de8753606a35aa33efae3a7f15d"
-    },
-    {
-      "path": "kernel/arkhe-core/src/digest.rs",
-      "sha256": "d338b847a10cd3e98ec98f86e5ef4c2eda72ee980f901e03cc238940694e491a"
-    },
-    {
-      "path": "kernel/arkhe-core/src/error.rs",
-      "sha256": "cc59eb3780b5c0f6df91c40b8f03e1c4104a38e2c770fa91940b00705bc059d2"
-    },
-    {
-      "path": "kernel/arkhe-core/src/evidence.rs",
-      "sha256": "62eb1ee0421d9e9cbb6224cd4e55b54bed5afc900a5d0b7ad3c30be87c526b78"
-    },
-    {
-      "path": "kernel/arkhe-core/src/formal_proof.rs",
-      "sha256": "9b3de8fc208baef17c8105f394f4901f933c3e8a44e767ff0e7d9786d0308596"
-    },
-    {
-      "path": "kernel/arkhe-core/src/lib.rs",
-      "sha256": "ede94a9b8bffef3da18568431911965f9c6fe6419840f1c9d2aaa791158479e3"
-    },
-    {
-      "path": "kernel/arkhe-core/src/output_proof.rs",
-      "sha256": "72ed9dfa1bc2fef19a458ec09b34b17cd2c068a72a0f7a4c035cbf1d382f32eb"
-    },
-    {
-      "path": "kernel/arkhe-core/src/review.rs",
-      "sha256": "8e3b2c9cafebd5876dd40dfa346e38a74cfc0ed03f5166a34ebd82a3771c06da"
-    },
-    {
-      "path": "kernel/arkhe-core/src/work.rs",
-      "sha256": "6df1dc7eada12c589b6bbccdd7d993af48a7147ba818f34f63bec2cf9500b27f"
-    },
-    {
-      "path": "kernel/arkhe-core/src/worker.rs",
-      "sha256": "7e679effa2fd942c89f11b6e58b280c8d7871dadda546fa690ae800e2645086c"
-    },
-    {
-      "path": "kernel/arkhe-kernel/Cargo.toml",
-      "sha256": "43dabc8759f801662c566dc8e373b62fa3102247992c21ed7aabcc6d41a5bf19"
-    },
-    {
-      "path": "kernel/arkhe-kernel/src/authenticated_transport.rs",
-      "sha256": "f5488054d8f39a23291b0474201aac3ca1bcb160d8fbe78f4767e75a0649e162"
-    },
-    {
-      "path": "kernel/arkhe-kernel/src/broker.rs",
-      "sha256": "6ff8252796971ccf4fde8bdd504f1644997a1a6b1b63ba4328a8055cb1c176c8"
-    },
-    {
-      "path": "kernel/arkhe-kernel/src/broker_sqlite.rs",
-      "sha256": "4bb7e1f4be021f2b2e7614b29f163456452dfaf3e35dc30f04a41ffa5d9e3ed3"
-    },
-    {
-      "path": "kernel/arkhe-kernel/src/lib.rs",
-      "sha256": "898cce4a9fe628f87ff0e89afa5158382042c93b11ca2da8164b459e856595e1"
-    },
-    {
-      "path": "kernel/arkhe-kernel/tests/action_broker.rs",
-      "sha256": "ea18db8dba8b6d0804b9e9490a09f33991de8cdfe77cc71066d9c878b4fe01cc"
-    },
-    {
-      "path": "kernel/arkhe-kernel/tests/authenticated_dispatch.rs",
-      "sha256": "d88afe2f3d7b0c6db5d273520efbd994419b81bdb5eab8e42beb529803ba66dd"
-    },
-    {
-      "path": "kernel/arkhe-kernel/tests/broker_durable.rs",
-      "sha256": "b2a37711f31d87d3915c3e1ca372b383af8f11764ae2b28fd5fbc0845d04389f"
-    },
-    {
       "path": "loader/.gitignore",
       "sha256": "306fd52e74fca6746e12acc750f232de15e71da917756a1270d74c91f5eb7368"
     },
     {
-      "path": "loader/build.rs",
-      "sha256": "97fd036e1609a1fda044cbc5a6ebec255e4ce4f7edbdd65dc7eb5680f8c5896f"
-    },
-    {
       "path": "loader/Cargo.lock",
-      "sha256": "c953244fa1a6c31b99d5d85c8643e642d26bc009d87c7fdffe839b5eecdef514"
+      "sha256": "3b99eaa3d9d85ddb7025664b913f142848a092525b900bc1b206d2190f9cee31"
     },
     {
       "path": "loader/Cargo.toml",
-      "sha256": "d7af307d9b10f5139f26d9a38174ec1c8f11151f62064be0a619168586e70c54"
+      "sha256": "080ec84f7a2a721eca385c0d24325572d22567ef0b4027f23f6a1e89789d991f"
+    },
+    {
+      "path": "loader/build.rs",
+      "sha256": "97fd036e1609a1fda044cbc5a6ebec255e4ce4f7edbdd65dc7eb5680f8c5896f"
     },
     {
       "path": "loader/fixtures/arkhe_verify.wasm",
@@ -202,16 +118,16 @@
       "sha256": "3cce9eee313693df3615f6fe046e19b82d440c45d5e63c7e488abec24a991f4b"
     },
     {
+      "path": "loader/fixtures/public-cosign/LICENSE",
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    },
+    {
       "path": "loader/fixtures/public-cosign/artifact.txt",
       "sha256": "e194b99df6639501325c5f44da79fe3a8efae6f239bd79443a19787e06fb1764"
     },
     {
       "path": "loader/fixtures/public-cosign/bundle.json",
       "sha256": "f7afd1c87706839b6ac19974ce23e47c4988c22807791e8257734202308923ec"
-    },
-    {
-      "path": "loader/fixtures/public-cosign/LICENSE",
-      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
     },
     {
       "path": "loader/fixtures/public-cosign/trusted_root.json",
@@ -231,7 +147,7 @@
     },
     {
       "path": "loader/src/bin/release.rs",
-      "sha256": "48cfee4ee285ce8521545c00ca8b0a4da8f30d0af8d571fb181970e47fa8aa78"
+      "sha256": "b8a846c1f9c68c1b520f207b8804ebe34ab19c239fcbecf30807a827fd484375"
     },
     {
       "path": "loader/src/lib.rs",
@@ -239,7 +155,7 @@
     },
     {
       "path": "loader/src/production.rs",
-      "sha256": "248c0e6cb601a363d51fa84968fecc7ab39241309346c98ca7d6d81ea920e1e1"
+      "sha256": "cc10da8c2accbb7c0799760e58edd11b90aee50bd79e9ea1b319d985e46a53ce"
     },
     {
       "path": "loader/tests/negative.rs",
@@ -254,144 +170,24 @@
       "sha256": "e29a633a3fc71d7e47b5bf4c342fbeb93354c6601fd9be918a131fa7a4e4664f"
     },
     {
-      "path": "README.md",
-      "sha256": "5ea06d5a4cf944414548811ad08e2ae4854282c1a0437942c95afade7226530d"
+      "path": "loader/tests/release_cli.rs",
+      "sha256": "b38faeb381225c2b5e631d37ae4c77363f835b3e1d1e2ad991441d69b82079a0"
+    },
+    {
+      "path": "loader/tests/release_cli_help.rs",
+      "sha256": "f5e3297ce5989faaa4f6b99e3ee28d1aa8504057a1c330608e76d3e8eaec5ca4"
     },
     {
       "path": "rust-toolchain.toml",
       "sha256": "dad73043643ef4285aca2153b3f6e50dd70ebace44c4f913bcd1be2d4403717b"
     },
     {
-      "path": "verification/crates/arkhe-verify-core/Cargo.toml",
-      "sha256": "337438f23d5f7ab1826f2e78e0f60a71db44b4356223aba017e7f4a041ea6db0"
-    },
-    {
-      "path": "verification/crates/arkhe-verify-core/src/action_proof.rs",
-      "sha256": "a0ef867c254a8bc91ce063f25bf2cf8aa0581b225634e31423c73e14c09dcc43"
-    },
-    {
-      "path": "verification/crates/arkhe-verify-core/src/c2pa/claim.rs",
-      "sha256": "cd79db5d23980b77e200d5a3f47915dceb5ab48ed6f9e3cdee36601cf05dfb92"
-    },
-    {
-      "path": "verification/crates/arkhe-verify-core/src/c2pa/mod.rs",
-      "sha256": "e77b8253e17a8a1e124ffcc6f7d6c9b8a8767c0a0d0d8b040e50a48fa91e0407"
-    },
-    {
-      "path": "verification/crates/arkhe-verify-core/src/c2pa/signature.rs",
-      "sha256": "e2d4f600301e6811f25f6d8ee5bdbf53cb58d6d8468f7ca7c1a5546679d6188f"
-    },
-    {
-      "path": "verification/crates/arkhe-verify-core/src/cbor/canonical.rs",
-      "sha256": "65e5791cc4087d3c6826bfd02bd21b94758bdae9de0c362aa163c4b07a36e35c"
-    },
-    {
-      "path": "verification/crates/arkhe-verify-core/src/cbor/domain.rs",
-      "sha256": "062c7d23610f4c45947371076cca384cd12e9787f7fe578e52b29520fcb22038"
-    },
-    {
-      "path": "verification/crates/arkhe-verify-core/src/cbor/mod.rs",
-      "sha256": "445ba38c3a5ec5f28df5436e2a1463908656c4a8cee6c236aea1836324139b2e"
-    },
-    {
-      "path": "verification/crates/arkhe-verify-core/src/error.rs",
-      "sha256": "aee703eeefac7e35352859493f382bbc7d36e7481b73cec842375b31b75aae4a"
-    },
-    {
-      "path": "verification/crates/arkhe-verify-core/src/gguf/canonical.rs",
-      "sha256": "5310dabc82084063c66e7948df74ac0650524b5f2a5d84ec2fef12e123f88545"
-    },
-    {
-      "path": "verification/crates/arkhe-verify-core/src/gguf/mod.rs",
-      "sha256": "246388cacc1a7f55ca285472913df3dec7cf565585dfbe3b3293eb51ddc14768"
-    },
-    {
-      "path": "verification/crates/arkhe-verify-core/src/gguf/supply_chain.rs",
-      "sha256": "47511a0dcd4667249687c0683258243e63bc32f01dff7c1d409c187b9c9c0460"
-    },
-    {
-      "path": "verification/crates/arkhe-verify-core/src/gov.rs",
-      "sha256": "73bfa97eeec882e2dbde865c10d57ea0bf58d52c8fb9d6177729256af86d81cf"
-    },
-    {
-      "path": "verification/crates/arkhe-verify-core/src/gov_lifecycle.rs",
-      "sha256": "25ba2ffbc488274566af711b78576ecf97a9189347945643f9c18c39618c8f4d"
-    },
-    {
-      "path": "verification/crates/arkhe-verify-core/src/hash.rs",
-      "sha256": "5d5de2e1bbf4896b8f27a45d4d39b5981d649e9b53c6c2a4e3509fa68933de0e"
-    },
-    {
-      "path": "verification/crates/arkhe-verify-core/src/lib.rs",
-      "sha256": "ab0a8e1b48f29f632d887ea86d3863ddaf1235625ebd61080c180374cd0f39ab"
-    },
-    {
-      "path": "verification/crates/arkhe-verify-core/src/license.rs",
-      "sha256": "57613f340e11d9cd692e8feb072ce2ab9e208d42c3a01d505fc1fe0126ddfd67"
-    },
-    {
-      "path": "verification/crates/arkhe-verify-core/src/memo_reconciliation.rs",
-      "sha256": "f665a3ec714f8af20d7e32466389cf0ec65c1ef51cd8dd7f4fe1b4937947d2a5"
-    },
-    {
-      "path": "verification/crates/arkhe-verify-core/src/mmr/inclusion.rs",
-      "sha256": "dda079e83737ca9ab924b293377781b4d82f814bcdba7e18a37bc9e071c89ac7"
-    },
-    {
-      "path": "verification/crates/arkhe-verify-core/src/mmr/mod.rs",
-      "sha256": "6f5ba4dea00aa43f45b21288071535786c4caca82da7fab8381be374ce31be11"
-    },
-    {
-      "path": "verification/crates/arkhe-verify-core/src/mmr/profile.rs",
-      "sha256": "e97846c8fa96af239dfbbb6e69f5e6d8242ca7c5f92dc0dfe5b7bd4a0d88c9d6"
-    },
-    {
-      "path": "verification/crates/arkhe-verify-core/src/output_proof.rs",
-      "sha256": "77c61654d948f25177a2c5722bc441cf8eb8a20d935d2ce4ba828d2a9b01d503"
-    },
-    {
-      "path": "verification/crates/arkhe-verify-core/src/payment.rs",
-      "sha256": "8b989e537df4fa56b7882a5399bb6a99c9429098d50a0378d826fbfb7b32fa70"
-    },
-    {
-      "path": "verification/crates/arkhe-verify-core/src/policy.rs",
-      "sha256": "71afcbe82151e9ac422c79b1ce5c3b22829344aa1f025949765809800540e41e"
-    },
-    {
-      "path": "verification/crates/arkhe-verify-core/src/reconciliation.rs",
-      "sha256": "0a9a9cd392268a7b339ba9a24c4b5a577a5fe3f612a5daace51cd234379798a7"
-    },
-    {
-      "path": "verification/crates/arkhe-verify-core/src/types.rs",
-      "sha256": "0812e9fbc8de2e90b4782c0583636091bc5cdafbc1ba8fc49aa1dcabf9fcb23b"
-    },
-    {
-      "path": "verification/crates/arkhe-verify-core/src/verification/artifact.rs",
-      "sha256": "6b074b27780bf7a831b15ad20ddc8bbce6d69837eb2d4972a99c468dcf1a1199"
-    },
-    {
-      "path": "verification/crates/arkhe-verify-core/src/verification/mod.rs",
-      "sha256": "4d82f38cbaf9b1d7c9d4a2c68be3df340ec19e6d5be46d16c7aced5eb679214b"
-    },
-    {
-      "path": "verification/crates/arkhe-verify-core/tests/policy_adversarial.rs",
-      "sha256": "3b29ddede4c116e155c082f3c67ce7362ec7ccd4631f137af904842b119511a4"
-    },
-    {
-      "path": "verification/crates/arkhe-verify-core/tests/policy_compatibility.rs",
-      "sha256": "cc6cb046bbf4a69ff5a72d7696032a0bf0bce9245bcfe2988555f2b628e243ca"
-    },
-    {
-      "path": "verification/crates/arkhe-verify-core/tests/support/policy_cases.rs",
-      "sha256": "2575d4a074631092681f7f138a817728048cd33fd9eabc4b1b8f139a39e3e92b"
-    },
-    {
       "path": "verification/crates/arkhe-policy-verify-wasm/Cargo.toml",
-      "sha256": "7f69c65183574ea0df4dcafdf6a8fa40d0a3404bec0663042331a4d6b9aebe08"
+      "sha256": "fe385deadac1ec8e73dcb1b124d45597f2495247e7e2db378ed711ae2047a8cb"
     },
     {
       "path": "verification/crates/arkhe-policy-verify-wasm/src/lib.rs",
-      "sha256": "091e2d63a909ed37c52e5c6faa0152966ac06a5d2757379f0f03acc850f6fe9f"
+      "sha256": "9acafca2f76735dc06a694ea00a8a4788299f805c210d26552f0dfec23d1cd48"
     }
   ]
 }

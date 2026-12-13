@@ -17,7 +17,7 @@ use tonic::transport::{Server, ServerTlsConfig};
 use tonic::{Request, Response, Status};
 
 use crate::attestation::{MeasuredRsiDelta, SignedMetricAttestation};
-use crate::cognition::{ProposedMetrics, ProposedToolCall};
+use crate::cognition::{MeasuredMetrics, ProposedToolCall};
 use crate::error::DaemonError;
 use crate::execution::ExecutionTarget;
 use crate::pipeline::{IntentRequest, SharedPipeline};
@@ -222,7 +222,7 @@ impl AgiControlPlane for AgiControlPlaneService {
                     evaluator_key_id: att.evaluator_key_id,
                     intent_hash: att.intent_hash,
                     tool_arguments_hashes: att.tool_arguments_hashes,
-                    measured_metrics: ProposedMetrics {
+                    measured_metrics: MeasuredMetrics {
                         safety: measured.safety,
                         utility: measured.utility,
                         capability: measured.capability,

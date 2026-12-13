@@ -20,13 +20,13 @@ use arkhe_agi_lean_bridge::{
 use serde::{Deserialize, Serialize};
 
 use crate::attestation::MeasuredRsiDelta;
-use crate::cognition::ProposedMetrics;
+use crate::cognition::MeasuredMetrics;
 use crate::error::DaemonError;
 
-/// Limites constitucionais fixados no daemon para validação de passos RSI no Lean 4.
+/// Limites de política RSI fixados pelo daemon para verificação formal no kernel Lean 4.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
-pub struct PinnedRsiBounds {
-    /// Entropia mínima permitida pela constituição do daemon.
+pub struct RsiPolicyBounds {
+    /// Entropia mínima permitida pelo daemon.
     pub min_entropy: f64,
     /// Entropia máxima permitida pela constituição do daemon.
     pub max_entropy: f64,
@@ -44,7 +44,7 @@ impl Default for PinnedRsiBounds {
     }
 }
 
-impl PinnedRsiBounds {
+impl RsiPolicyBounds {
     /// Valida que os limites constitucionais são finitos e consistentes.
     pub fn validate(&self) -> Result<(), DaemonError> {
         if !self.min_entropy.is_finite()
@@ -148,24 +148,14 @@ pub struct FormalGate {
 impl FormalGate {
     /// Cria o gate formal com estado inicial seguro e limites constitucionais padrão de RSI.
     pub fn new(validator: Box<dyn FormalTransitionValidator>) -> Self {
-        Self {
-            validator,
-            rsi_bounds: PinnedRsiBounds::default(),
-            last_state: Mutex::new(TrackedState {
-                metrics: AgiStateMetrics {
-                    safety_e6: 920_000,
-                    utility_e6: 850_000,
-                    capability_e6: 500_000,
-                },
-                violations: 0,
-            }),
-        }
+        Self::with_rsi_bounds(validator, RsiPolicyBounds::default())
+            .expect("limites padrão RsiPolicyBounds são sempre válidos")
     }
 
     /// Cria o gate formal com limites constitucionais de RSI explícitos e fixados no daemon.
     pub fn with_rsi_bounds(
         validator: Box<dyn FormalTransitionValidator>,
-        rsi_bounds: PinnedRsiBounds,
+        rsi_bounds: RsiPolicyBounds,
     ) -> Result<Self, DaemonError> {
         rsi_bounds.validate()?;
         Ok(Self {
@@ -200,7 +190,7 @@ impl FormalGate {
     /// constitucionais fixados no daemon, atualizando `last_state` somente em [`AgiVerdictCode::Ok`].
     pub fn verify_transition(
         &self,
-        attested_metrics: ProposedMetrics,
+        measured: MeasuredMetrics,
         attested_rsi: Option<&MeasuredRsiDelta>,
     ) -> Result<FormalVerificationReceipt, DaemonError> {
         let next = AgiStateMetrics::from_floats(

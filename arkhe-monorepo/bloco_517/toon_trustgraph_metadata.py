@@ -12,16 +12,16 @@ os dois hashes e compara — hermetica, sem rede.
 from __future__ import annotations
 
 import json
-from typing import Any, Dict
+from typing import Any
 
 from web3 import Web3
 
 
-def _canonical(data: Dict[str, Any]) -> str:
+def _canonical(data: dict[str, Any]) -> str:
     return json.dumps(data, sort_keys=True, separators=(",", ":"))
 
 
-def embed_trustgraph_proof(toon_meta: Dict[str, Any], proof: Dict[str, Any]) -> Dict[str, Any]:
+def embed_trustgraph_proof(toon_meta: dict[str, Any], proof: dict[str, Any]) -> dict[str, Any]:
     """Insere o bloco trustgraph_proof no metadata do TOON."""
     out = dict(toon_meta)
     payload = {k: v for k, v in toon_meta.items() if k != "trustgraph_proof"}
@@ -34,7 +34,7 @@ def embed_trustgraph_proof(toon_meta: Dict[str, Any], proof: Dict[str, Any]) -> 
     return out
 
 
-def verify_toon_metadata(toon_meta: Dict[str, Any]) -> bool:
+def verify_toon_metadata(toon_meta: dict[str, Any]) -> bool:
     """Recalcula data_hash sobre o payload (excluindo o proprio campo)."""
     proof_block = toon_meta.get("trustgraph_proof")
     if not proof_block or "data_hash" not in proof_block:
@@ -43,7 +43,7 @@ def verify_toon_metadata(toon_meta: Dict[str, Any]) -> bool:
     return _data_hash(payload) == proof_block["data_hash"]
 
 
-def _data_hash(payload: Dict[str, Any]) -> str:
+def _data_hash(payload: dict[str, Any]) -> str:
     return Web3.keccak(text=_canonical(payload)).hex()
 
 

@@ -1,5 +1,5 @@
 name = "llm_agi"
-defaultTargets = ["LLM", "AGI", "Percolation", "AGIKernel"]
+defaultTargets = ["LLM", "AGI", "Percolation", "AGIKernel", "generate_agi_vectors"]
 
 # Mathlib pinned to the release tag matching lean-toolchain (v4.32.0), so
 # `lake exe cache get` can fetch prebuilt oleans instead of building Mathlib

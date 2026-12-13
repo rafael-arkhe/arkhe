@@ -13,69 +13,78 @@ Aprimoramentos v3.0:
 7. Visualização avançada da paisagem emergente
 """
 
-import time
-import numpy as np
 import logging
-from typing import Dict, List, Optional, Tuple, Any
-from dataclasses import dataclass, field
-from scipy.linalg import svd, qr, solve, sqrtm, eigvals
-from scipy.optimize import minimize
-from scipy.integrate import simpson
-from scipy.stats import mannwhitneyu, norm, bootstrap
-from collections import deque
+import time
 import warnings
-warnings.filterwarnings('ignore', category=RuntimeWarning)
+from dataclasses import dataclass
+from typing import Optional
+
+import numpy as np
+from scipy.integrate import simpson
+from scipy.linalg import eigvals, qr, svd
+from scipy.stats import mannwhitneyu
+
+warnings.filterwarnings("ignore", category=RuntimeWarning)
 
 # Tentativa de importar CuPy para aceleração GPU
 try:
     import cupy as cp
+
     HAS_CUPY = True
-    logger_gpu = logging.getLogger('catedral.gpu')
+    logger_gpu = logging.getLogger("catedral.gpu")
     logger_gpu.info("CuPy disponível — aceleração GPU ativada")
 except ImportError:
     HAS_CUPY = False
     cp = np
 
-logger = logging.getLogger('catedral.substrate_256_v3')
+logger = logging.getLogger("catedral.substrate_256_v3")
 
 
 # ============================================================================
 # 1. ESTRUTURAS DE DADOS
 # ============================================================================
 
+
 @dataclass
 class VARModel:
     """Modelo Vetorial Autorregressivo."""
-    A: np.ndarray          # Coeficientes (p, n, n)
-    V: np.ndarray          # Covariância do ruído (n, n)
+
+    A: np.ndarray  # Coeficientes (p, n, n)
+    V: np.ndarray  # Covariância do ruído (n, n)
     p: int
     n: int
+
 
 @dataclass
 class StateSpaceModel:
     """Modelo de Espaço de Estados (forma companion)."""
-    A_ss: np.ndarray       # (r, r)
-    C: np.ndarray          # (n, r)
-    K: np.ndarray          # (r, n)
-    V_ss: np.ndarray       # (n, n)
+
+    A_ss: np.ndarray  # (r, r)
+    C: np.ndarray  # (n, r)
+    K: np.ndarray  # (r, n)
+    V_ss: np.ndarray  # (n, n)
     r: int
     n: int
+
 
 @dataclass
 class MacroSubspace:
     """n-macro otimizado."""
-    M: np.ndarray          # (n_macro, N) — ortonormal
+
+    M: np.ndarray  # (n_macro, N) — ortonormal
     n_dim: int
-    dd: float              # Dynamical Dependence
-    di: float              # Dynamical Independence
+    dd: float  # Dynamical Dependence
+    di: float  # Dynamical Independence
     source_weights: np.ndarray  # (N,) beta statistic
     convergence_iter: int
+
 
 @dataclass
 class EmergentLandscape:
     """Paisagem emergente para uma escala."""
+
     scale: int
-    macros: List[MacroSubspace]
+    macros: list[MacroSubspace]
     similarity_matrix: np.ndarray
     sf_index: float
     sf_threshold: float
@@ -196,7 +205,7 @@ class GrassmannOptimizer:
         self.r = ss_model.r
         self.Qk = self._compute_Qk()
 
-    def _compute_Qk(self) -> List[np.ndarray]:
+    def _compute_Qk(self) -> list[np.ndarray]:
         """Pré-computa Q_k = C * A_ss^k * K."""
         A, K, C = self.ss.A_ss, self.ss.K, self.ss.C
         Qk = []
@@ -333,7 +342,7 @@ class GrassmannOptimizer:
         P = M.T @ M
         return np.diag(P).copy()
 
-    def optimize(self) -> List[MacroSubspace]:
+    def optimize(self) -> list[MacroSubspace]:
         """Executa n_runs otimizações."""
         results = []
         for run in range(self.n_runs):
@@ -350,7 +359,7 @@ class StructureFragmentationAnalyzer:
     """Calcula SF index com threshold adaptativo."""
 
     @staticmethod
-    def compute_similarity_matrix(macros: List[MacroSubspace]) -> np.ndarray:
+    def compute_similarity_matrix(macros: list[MacroSubspace]) -> np.ndarray:
         """Matriz de similaridade via ângulos de Grassmann."""
         n = len(macros)
         sim = np.zeros((n, n))
@@ -368,8 +377,9 @@ class StructureFragmentationAnalyzer:
         return sim
 
     @staticmethod
-    def compute_sf_index(sim_matrix: np.ndarray,
-                         threshold: Optional[float] = None) -> Tuple[float, float]:
+    def compute_sf_index(
+        sim_matrix: np.ndarray, threshold: Optional[float] = None
+    ) -> tuple[float, float]:
         """
         SF = proporção de similaridades abaixo do threshold.
         Se threshold não fornecido, usa percentil 5 da distribuição.
@@ -393,9 +403,9 @@ class BootstrapAnalyzer:
     """Análise de bootstrap para DD e SF."""
 
     @staticmethod
-    def bootstrap_dd(macros: List[MacroSubspace],
-                     n_bootstrap: int = 1000,
-                     ci: float = 0.95) -> BootstrapResult:
+    def bootstrap_dd(
+        macros: list[MacroSubspace], n_bootstrap: int = 1000, ci: float = 0.95
+    ) -> BootstrapResult:
         """Bootstrap dos valores de DD."""
         dd_vals = np.array([m.dd for m in macros])
         n = len(dd_vals)
@@ -422,18 +432,18 @@ class BootstrapAnalyzer:
 # 6. SUBSTRATO 256 v3.0 COMPLETO
 # ============================================================================
 
+
 class Substrate256EmergentDynamicsV3:
     """
     Substrato 256 v3.0 — Emergent Dynamics Analyzer Advanced.
     """
 
-    def __init__(self, prolog_bridge=None, wormgraph=None,
-                 use_gpu: bool = False):
+    def __init__(self, prolog_bridge=None, wormgraph=None, use_gpu: bool = False):
         self.prolog = prolog_bridge
         self.wormgraph = wormgraph
         self.use_gpu = use_gpu and HAS_CUPY
-        self.var_fitter = VARFitter(max_lag=20, criterion='aic')
-        self.landscapes: Dict[int, EmergentLandscape] = {}
+        self.var_fitter = VARFitter(max_lag=20, criterion="aic")
+        self.landscapes: dict[int, EmergentLandscape] = {}
         self.current_sweet_spot: Optional[int] = None
         self.sweet_spot_score: float = 0.0
         self._init_prolog()
@@ -441,10 +451,13 @@ class Substrate256EmergentDynamicsV3:
     def _init_prolog(self):
         if self.prolog:
             self.prolog.assertz("substrate_256('Emergent Dynamics Analyzer v3.0')")
-            self.prolog.assertz("substrate_256_features([grassmann_optimization, spectral_dd, adaptive_sf, bootstrap])")
+            self.prolog.assertz(
+                "substrate_256_features([grassmann_optimization, spectral_dd, adaptive_sf, bootstrap])"
+            )
 
-    def analyze(self, data: np.ndarray, scales: List[int] = None,
-                n_runs: int = 30, max_iter: int = 500) -> Dict:
+    def analyze(
+        self, data: np.ndarray, scales: list[int] = None, n_runs: int = 30, max_iter: int = 500
+    ) -> dict:
         """Analisa dados de séries temporais."""
         if scales is None:
             scales = list(range(2, min(10, data.shape[1])))
@@ -533,9 +546,9 @@ class Substrate256EmergentDynamicsV3:
         if best_scale:
             logger.info(f"Sweet spot: n={best_scale} (score={best_score:.3f})")
 
-    def compare_conditions(self, wake_data: np.ndarray,
-                           anesth_data: np.ndarray,
-                           scales: List[int] = None) -> Dict:
+    def compare_conditions(
+        self, wake_data: np.ndarray, anesth_data: np.ndarray, scales: list[int] = None
+    ) -> dict:
         """Compara dois estados via Mann-Whitney U com bootstrap."""
         if scales is None:
             scales = list(range(2, min(8, min(wake_data.shape[1], anesth_data.shape[1]))))
@@ -578,7 +591,7 @@ class Substrate256EmergentDynamicsV3:
 
         return comparisons
 
-    def get_sweet_spot_report(self) -> Dict:
+    def get_sweet_spot_report(self) -> dict:
         """Relatório do sweet spot atual."""
         if self.current_sweet_spot is None:
             return {"status": "no_data"}

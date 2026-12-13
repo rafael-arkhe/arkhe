@@ -5,11 +5,11 @@ import random
 import sys
 import time
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 TESTS_PASSED = 0
 TESTS_FAILED = 0
-TEST_RESULTS: List[tuple] = []
+TEST_RESULTS: list[tuple] = []
 
 
 def test(name: str):
@@ -94,16 +94,16 @@ class QuantumPolaritonicNode:
     SWITCHING_ENERGY_FJ = 4.0
     COHERENCE_TIME_PS = 100.0
 
-    def __init__(self, node_id: str, config: QuantumPolaritonicConfig, position: Tuple[int, int]):
+    def __init__(self, node_id: str, config: QuantumPolaritonicConfig, position: tuple[int, int]):
         self.node_id = node_id
         self.config = config
         self.position = position
-        self.state: Optional[PolaritonicState] = None
-        self.entangled_links: List[EntanglementLink] = []
-        self.vote_history: List[OpticalConsensusVote] = []
+        self.state: PolaritonicState | None = None
+        self.entangled_links: list[EntanglementLink] = []
+        self.vote_history: list[OpticalConsensusVote] = []
         self._operation_count = 0
 
-    def initialize_state(self, seed: Optional[int] = None):
+    def initialize_state(self, seed: int | None = None):
         rng = random.Random(seed)
         rabi = rng.gauss(self.config.rabi_splitting_mean, self.config.rabi_splitting_std)
         detuning = rng.gauss(0, 10.0)
@@ -135,7 +135,7 @@ class QuantumPolaritonicNode:
         self._operation_count += 1
         return self.state.phi_c_local
 
-    def optical_switch(self, pump_power: float) -> Tuple[float, str]:
+    def optical_switch(self, pump_power: float) -> tuple[float, str]:
         if self.state is None:
             raise RuntimeError("Node not initialized")
         energy = self.SWITCHING_ENERGY_FJ * pump_power
@@ -154,8 +154,8 @@ class QuantumPolaritonicNode:
 class QuantumPolaritonicMesh:
     def __init__(self, config: QuantumPolaritonicConfig):
         self.config = config
-        self.nodes: Dict[str, QuantumPolaritonicNode] = {}
-        self.entanglement_links: Dict[str, EntanglementLink] = {}
+        self.nodes: dict[str, QuantumPolaritonicNode] = {}
+        self.entanglement_links: dict[str, EntanglementLink] = {}
         self._link_counter = 0
         self._build_mesh()
 
@@ -167,7 +167,7 @@ class QuantumPolaritonicMesh:
                 node.initialize_state(i * self.config.mesh_size + j)
                 self.nodes[node_id] = node
 
-    def create_entanglement(self, node_a_id: str, node_b_id: str) -> Optional[EntanglementLink]:
+    def create_entanglement(self, node_a_id: str, node_b_id: str) -> EntanglementLink | None:
         node_a = self.nodes.get(node_a_id)
         node_b = self.nodes.get(node_b_id)
         if not node_a or not node_b:
@@ -206,7 +206,7 @@ class QuantumPolaritonicMesh:
                     created += 1
         return created
 
-    def get_global_phi_c(self) -> Tuple[float, Dict[str, float]]:
+    def get_global_phi_c(self) -> tuple[float, dict[str, float]]:
         local = {
             node_id: node.state.phi_c_local for node_id, node in self.nodes.items() if node.state
         }
@@ -221,7 +221,7 @@ class QuantumPolaritonicMesh:
             )
         return min(1.0, sum(local.values()) / len(local) + bonus), local
 
-    def get_mesh_statistics(self) -> Dict[str, Any]:
+    def get_mesh_statistics(self) -> dict[str, Any]:
         global_phi, local = self.get_global_phi_c()
         return {
             "node_count": len(self.nodes),
@@ -284,7 +284,7 @@ class GlobalPhotonicMesh:
                 count += 1
         return count
 
-    def get_global_statistics(self) -> Dict[str, Any]:
+    def get_global_statistics(self) -> dict[str, Any]:
         stats = self.mesh.get_mesh_statistics()
         stats.update(
             {
@@ -301,17 +301,17 @@ class GlobalPhotonicMesh:
         )
         return stats
 
-    def get_node_by_position(self, i: int, j: int) -> Optional[QuantumPolaritonicNode]:
+    def get_node_by_position(self, i: int, j: int) -> QuantumPolaritonicNode | None:
         return self.mesh.nodes.get(f"QP-{i:02d}-{j:02d}")
 
-    def get_regional_hubs(self) -> List[str]:
+    def get_regional_hubs(self) -> list[str]:
         return [
             f"QP-{i:02d}-{j:02d}"
             for i in range(0, self.config.mesh_size, self.REGIONAL_HUB_STRIDE)
             for j in range(0, self.config.mesh_size, self.REGIONAL_HUB_STRIDE)
         ]
 
-    def get_backbone_nodes(self) -> List[str]:
+    def get_backbone_nodes(self) -> list[str]:
         return [
             f"QP-{i:02d}-{i:02d}"
             for i in range(0, self.config.mesh_size, self.GLOBAL_BACKBONE_STRIDE)
@@ -343,8 +343,8 @@ class ASIVerdict:
 
 class ASITribunal:
     def __init__(self):
-        self.cases: Dict[str, ASICase] = {}
-        self.verdicts: Dict[str, ASIVerdict] = {}
+        self.cases: dict[str, ASICase] = {}
+        self.verdicts: dict[str, ASIVerdict] = {}
         self._case_counter = 0
 
     def file_case(
@@ -382,16 +382,16 @@ class ASITPIPhotonicBridge:
     def __init__(self, mesh: GlobalPhotonicMesh, tribunal: ASITribunal):
         self.mesh = mesh
         self.tribunal = tribunal
-        self.jury_nodes: List[str] = []
-        self.verdicts_optical: List[Dict[str, Any]] = []
+        self.jury_nodes: list[str] = []
+        self.verdicts_optical: list[dict[str, Any]] = []
         self._select_jury_pool()
 
-    def _select_jury_pool(self) -> List[str]:
+    def _select_jury_pool(self) -> list[str]:
         all_nodes = list(self.mesh.mesh.nodes.keys())
         self.jury_nodes = random.sample(all_nodes, min(self.DEFAULT_JURY_SIZE, len(all_nodes)))
         return self.jury_nodes
 
-    def photonic_trial(self, case_id: str) -> Dict[str, Any]:
+    def photonic_trial(self, case_id: str) -> dict[str, Any]:
         case = self.tribunal.cases.get(case_id)
         if not case:
             return {"error": "case_not_found", "case_id": case_id}
@@ -450,7 +450,7 @@ class ASITPIPhotonicBridge:
             "avg_juror_phi_c": round(sum(v.amplitude for v in votes) / len(votes), 4),
         }
 
-    def get_jury_statistics(self) -> Dict[str, Any]:
+    def get_jury_statistics(self) -> dict[str, Any]:
         values = [
             self.mesh.mesh.nodes[node_id].state.phi_c_local
             for node_id in self.jury_nodes
@@ -465,7 +465,7 @@ class ASITPIPhotonicBridge:
             "total_mesh_nodes": len(self.mesh.mesh.nodes),
         }
 
-    def resample_jury(self) -> List[str]:
+    def resample_jury(self) -> list[str]:
         return self._select_jury_pool()
 
 

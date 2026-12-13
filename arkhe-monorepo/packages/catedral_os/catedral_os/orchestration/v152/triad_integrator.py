@@ -19,12 +19,11 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from typing import Dict, Optional
 
 import numpy as np
 
-from catedral_os.orchestration.v152.core.temporal_chain import TemporalChain, Handover
-from catedral_os.orchestration.v152.hardware.tcamera_pipeline import TCameraPipeline, FrameHandover
+from catedral_os.orchestration.v152.core.temporal_chain import Handover, TemporalChain
+from catedral_os.orchestration.v152.hardware.tcamera_pipeline import FrameHandover, TCameraPipeline
 from catedral_os.orchestration.v152.hardware.undulator import RangingDelta, UndulatorNode
 from catedral_os.orchestration.v152.hardware.z1t_bridge import Z1TBridge
 
@@ -50,10 +49,10 @@ class TriadIntegrator:
         self.running = False
         self._new_perception = threading.Event()
         self._new_inference = threading.Event()
-        self._latest_perception: Optional[Handover] = None
-        self._latest_inference: Optional[Handover] = None
+        self._latest_perception: Handover | None = None
+        self._latest_inference: Handover | None = None
 
-        self.stats: Dict[str, int] = {
+        self.stats: dict[str, int] = {
             "perception_count": 0,
             "inference_count": 0,
             "proof_count": 0,
@@ -186,7 +185,7 @@ class TriadIntegrator:
     # ------------------------------------------------------------------ #
     # Estado
     # ------------------------------------------------------------------ #
-    def get_stats(self) -> Dict:
+    def get_stats(self) -> dict:
         return {
             **self.stats,
             "achieved": self.chain._achieved,
