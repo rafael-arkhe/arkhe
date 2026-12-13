@@ -90,7 +90,7 @@ def test_generate_and_check_roundtrip_updates_build_manifest(tmp_path: Path) -> 
         sync_zeno_params.LEAN_MODULE_REL,
         sync_agi_params.LEAN_MODULE_REL,
         sync_params.LEAN_KERNEL_MODULE_REL,
-        sync_params.C_AGI_VALIDATORS_HEADER_REL,
+        sync_params.AGI_VALIDATORS_H_REL,
         sync_agi_params.PYTHON_MODULE_REL,
         sync_agi_params.RUST_MODULE_REL,
     ],
@@ -118,6 +118,36 @@ def test_tampered_build_manifest_hash_fails_check(tmp_path: Path, source_key: st
     bm_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     assert sync_params.main(["--check", "--root", str(ws)]) == 1
     assert sync_agi_params.main(["--check", "--root", str(ws)]) == 1
+
+
+def test_explicit_kernel_keys_tune_independently_of_perturbation_and_step_delta(
+    tmp_path: Path,
+) -> None:
+    ws = _stage_full_workspace(tmp_path)
+    agi_manifest = ws / sync_agi_params.MANIFEST_REL
+    data = json.loads(agi_manifest.read_text(encoding="utf-8"))
+    data["kernel_contraction_factor"] = 0.6
+    data["kernel_max_safety_drop"] = 0.12
+    data["kernel_max_utility_drop"] = 0.08
+    agi_manifest.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+    assert sync_params.main(["--check", "--root", str(ws)]) == 1
+    assert sync_params.main(["--generate", "--root", str(ws)]) == 0
+    assert sync_params.main(["--check", "--root", str(ws)]) == 0
+    assert sync_agi_params.main(["--check", "--root", str(ws)]) == 0
+
+    kernel_lean = (ws / sync_params.LEAN_KERNEL_MODULE_REL).read_text(encoding="utf-8")
+    assert "def CONTRACTION_FACTOR_NAT : Nat := 600000" in kernel_lean
+    assert "def MAX_SAFETY_DROP_NAT : Nat := 120000" in kernel_lean
+    assert "def MAX_UTILITY_DROP_NAT : Nat := 80000" in kernel_lean
+    assert "def MAX_PERTURBATION_RADIUS_NAT : Nat := 50000" in kernel_lean
+    assert "def MAX_CAPABILITY_STEP_NAT : Nat := 100000" in kernel_lean
+
+    c_header = (ws / sync_params.AGI_VALIDATORS_H_REL).read_text(encoding="utf-8")
+    assert "#define ARKHE_AGI_CONTRACTION_FACTOR_E6    600000ULL" in c_header
+    assert "#define ARKHE_AGI_MAX_SAFETY_DROP_E6       120000ULL" in c_header
+    assert "#define ARKHE_AGI_MAX_UTILITY_DROP_E6      80000ULL" in c_header
+    assert "#define ARKHE_AGI_MAX_PERTURBATION_RAD_E6  50000ULL" in c_header
 
 
 @pytest.mark.parametrize(
