@@ -54,6 +54,14 @@ pub enum AgiVerdictCode {
     EntropyOutOfBounds,
     /// Variação de perda excedeu `max_loss_delta`.
     LossDeltaExceeded,
+    /// Deriva de metas por passo excedeu `max_goal_drift` (`0.05`).
+    GoalDriftExceeded,
+    /// Consistência de preferências multi-objetivo abaixo de `preference_consistency_floor` (`0.85`).
+    PreferenceInconsistent,
+    /// Lacuna de generalização multi-tarefa excedeu `meta_max_generalization_gap` (`0.10`).
+    MetaGeneralizationGapExceeded,
+    /// Margem contrafactual insuficiente sob erro de intervenção causal `do`.
+    CausalInterventionMargin,
     /// Código de retorno desconhecido.
     Unknown(u8),
 }
@@ -77,6 +85,10 @@ impl AgiVerdictCode {
             11 => Self::ContractionViolated,
             12 => Self::EntropyOutOfBounds,
             13 => Self::LossDeltaExceeded,
+            14 => Self::GoalDriftExceeded,
+            15 => Self::PreferenceInconsistent,
+            16 => Self::MetaGeneralizationGapExceeded,
+            17 => Self::CausalInterventionMargin,
             other => Self::Unknown(other),
         }
     }
@@ -105,6 +117,10 @@ impl fmt::Display for AgiVerdictCode {
             Self::ContractionViolated => write!(f, "ERR_CONTRACTION"),
             Self::EntropyOutOfBounds => write!(f, "ERR_ENTROPY_BOUNDS"),
             Self::LossDeltaExceeded => write!(f, "ERR_LOSS_DELTA"),
+            Self::GoalDriftExceeded => write!(f, "ERR_GOAL_DRIFT"),
+            Self::PreferenceInconsistent => write!(f, "ERR_PREFERENCE_INCONSISTENT"),
+            Self::MetaGeneralizationGapExceeded => write!(f, "ERR_META_GEN_GAP"),
+            Self::CausalInterventionMargin => write!(f, "ERR_CAUSAL_MARGIN"),
             Self::Unknown(c) => write!(f, "ERR_UNKNOWN({c})"),
         }
     }
@@ -377,6 +393,65 @@ pub struct AgiRsiStepDeltaMetrics {
     pub entropy_e6: u64,
 }
 
+/// Teto constitucional fixado (fail-closed) para limites de passos `step-delta`.
+///
+/// Impede que chamadores relaxem `max_loss_delta_e6`, `min_entropy_e6`,
+/// `max_entropy_e6` ou `max_weight_norm_e6` ao invocar o kernel Lean 4.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LeanPolicyCeiling {
+    /// Teto máximo permitido para `weight_norm_e6` (`25.0` em milionésimos).
+    pub max_weight_norm_e6: u64,
+    /// Piso mínimo permitido para `min_entropy_e6`.
+    pub min_entropy_e6: u64,
+    /// Teto máximo permitido para `max_entropy_e6` (`100.0` em milionésimos).
+    pub max_entropy_e6: u64,
+    /// Teto máximo permitido para `max_loss_delta_e6` (`0.1` em milionésimos).
+    pub max_loss_delta_e6: u64,
+}
+
+impl Default for LeanPolicyCeiling {
+    fn default() -> Self {
+        Self {
+            max_weight_norm_e6: 25 * FIXED_POINT_SCALE,
+            min_entropy_e6: 0,
+            max_entropy_e6: 100 * FIXED_POINT_SCALE,
+            max_loss_delta_e6: 100_000,
+        }
+    }
+}
+
+impl LeanPolicyCeiling {
+    /// Verifica se as métricas e os limites fornecidos pelo chamador respeitam o teto constitucional.
+    #[must_use]
+    pub const fn check_rsi_step_delta_bounds(
+        &self,
+        metrics: &AgiRsiStepDeltaMetrics,
+    ) -> AgiVerdictCode {
+        if metrics.weight_norm_e6 > self.max_weight_norm_e6 {
+            return AgiVerdictCode::WeightNormExceeded;
+        }
+        if metrics.min_entropy_e6 < self.min_entropy_e6
+            || metrics.max_entropy_e6 > self.max_entropy_e6
+            || metrics.min_entropy_e6 > metrics.max_entropy_e6
+            || metrics.entropy_e6 < metrics.min_entropy_e6
+            || metrics.entropy_e6 > metrics.max_entropy_e6
+        {
+            return AgiVerdictCode::EntropyOutOfBounds;
+        }
+        if metrics.max_loss_delta_e6 > self.max_loss_delta_e6 {
+            return AgiVerdictCode::LossDeltaExceeded;
+        }
+        if metrics.loss_after_e6
+            > metrics
+                .loss_before_e6
+                .saturating_add(self.max_loss_delta_e6)
+        {
+            return AgiVerdictCode::LossDeltaExceeded;
+        }
+        AgiVerdictCode::Ok
+    }
+}
+
 /// Localiza o caminho padrão da biblioteca compartilhada `libllm__agi_AGIKernel.{so,dylib}`.
 #[must_use]
 pub fn default_library_path() -> PathBuf {
@@ -573,6 +648,50 @@ impl AgiKernelValidator {
             bounds.max_loss_delta_e6,
         ))
     }
+
+    /// Valida que a deriva de metas por passo respeita `max_goal_drift` no kernel Lean 4.
+    #[must_use]
+    pub fn validate_goal_drift(&self, goal_drift_e6: u64) -> AgiVerdictCode {
+        AgiVerdictCode::from_raw(self.inner.validate_goal_drift(goal_drift_e6))
+    }
+
+    /// Valida consistência de preferências multi-objetivo acoplada no kernel Lean 4.
+    #[must_use]
+    pub fn validate_preference_consistency(
+        &self,
+        metrics: &AgiPreferenceConsistencyMetrics,
+    ) -> AgiVerdictCode {
+        AgiVerdictCode::from_raw(self.inner.validate_preference_consistency(
+            metrics.consistency_e6,
+            metrics.safety_e6,
+            metrics.utility_e6,
+        ))
+    }
+
+    /// Valida lacuna de generalização multi-tarefa em meta-aprendizagem no kernel Lean 4.
+    #[must_use]
+    pub fn validate_meta_generalization(
+        &self,
+        metrics: &AgiMetaGeneralizationMetrics,
+    ) -> AgiVerdictCode {
+        AgiVerdictCode::from_raw(
+            self.inner
+                .validate_meta_generalization(metrics.train_loss_e6, metrics.eval_loss_e6),
+        )
+    }
+
+    /// Valida margem contrafactual sob intervenção causal `do` no kernel Lean 4.
+    #[must_use]
+    pub fn validate_causal_intervention(
+        &self,
+        metrics: &AgiCausalInterventionMetrics,
+    ) -> AgiVerdictCode {
+        AgiVerdictCode::from_raw(self.inner.validate_causal_intervention(
+            metrics.safety_e6,
+            metrics.utility_e6,
+            metrics.error_bound_e6,
+        ))
+    }
 }
 
 #[cfg(test)]
@@ -593,6 +712,63 @@ mod tests {
     fn load_missing_library_fails_closed() {
         let err = AgiKernelValidator::load_from_path("/tmp/nonexistent_agi_kernel.so");
         assert!(matches!(err, Err(AgiBridgeError::LibraryNotFound(_))));
+    }
+
+    #[test]
+    fn load_default_requires_sha256_env_fail_closed() {
+        let prev = std::env::var("ARKHE_AGI_KERNEL_SHA256").ok();
+        // SAFETY: teste unitário isolado que restaura a variável ao final.
+        // Nota: como `#![deny(unsafe_code)]` está ativo, evitamos `set_var`/`remove_var`
+        // (unsafe no Rust 2024) e verificamos diretamente quando a variável não está definida.
+        if prev.as_deref().map(str::trim).unwrap_or("").is_empty() {
+            let err = AgiKernelValidator::load_default();
+            assert!(matches!(err, Err(AgiBridgeError::ChecksumRequired)));
+        }
+    }
+
+    #[test]
+    fn policy_ceiling_blocks_loosened_caller_bounds() {
+        let ceiling = LeanPolicyCeiling::default();
+        let nominal = AgiRsiStepDeltaMetrics {
+            weight_norm_e6: 5_000_000,
+            loss_before_e6: 1_000_000,
+            loss_after_e6: 1_050_000,
+            entropy_e6: 500_000,
+            min_entropy_e6: 100_000,
+            max_entropy_e6: 2_000_000,
+            max_loss_delta_e6: 100_000,
+        };
+        assert_eq!(
+            ceiling.check_rsi_step_delta_bounds(&nominal),
+            AgiVerdictCode::Ok
+        );
+
+        let loosened_loss = AgiRsiStepDeltaMetrics {
+            max_loss_delta_e6: 5_000_000,
+            ..nominal
+        };
+        assert_eq!(
+            ceiling.check_rsi_step_delta_bounds(&loosened_loss),
+            AgiVerdictCode::LossDeltaExceeded
+        );
+
+        let loosened_entropy = AgiRsiStepDeltaMetrics {
+            max_entropy_e6: 200 * FIXED_POINT_SCALE,
+            ..nominal
+        };
+        assert_eq!(
+            ceiling.check_rsi_step_delta_bounds(&loosened_entropy),
+            AgiVerdictCode::EntropyOutOfBounds
+        );
+
+        let high_weight_norm = AgiRsiStepDeltaMetrics {
+            weight_norm_e6: 30 * FIXED_POINT_SCALE,
+            ..nominal
+        };
+        assert_eq!(
+            ceiling.check_rsi_step_delta_bounds(&high_weight_norm),
+            AgiVerdictCode::WeightNormExceeded
+        );
     }
 
     #[test]

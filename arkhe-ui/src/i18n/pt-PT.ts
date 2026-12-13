@@ -39,6 +39,8 @@ export const PT_PT: MessageCatalog = {
       closeSearchAriaLabel: 'Fechar pesquisa',
       rootValidated: 'Raiz de confiança validada',
       hitlOverride: 'Controlo humano (bloqueio seguro)',
+      docsLinkLabel: 'Documentação',
+      docsLinkAriaLabel: 'Abrir documentação (abre num novo separador)',
       actions: {
         terminal: 'Terminal do sistema',
         shield: 'Protecção do núcleo',
@@ -97,7 +99,7 @@ export const PT_PT: MessageCatalog = {
       trustRoots: {
         navLabel: 'Raízes de Confiança',
         title: 'Raízes de Confiança',
-        lede: 'Gira perfis locais de chaves públicas Ed25519 para verificação de atestações.',
+        lede: 'Gira perfis locais de chaves públicas ML-DSA-65 (.ovb) e Ed25519 (JSON legado) para verificação offline.',
       },
       updates: {
         navLabel: 'Actualizações',
@@ -154,12 +156,13 @@ export const PT_PT: MessageCatalog = {
       trustRootUi: {
         sectionLabel: 'Perfis de raiz de confiança',
         validKeysCount: (count: number) =>
-          count === 1 ? '1 chave Ed25519 válida' : `${count} chaves Ed25519 válidas`,
-        emptyError: 'A raiz de confiança está vazia. Indique pelo menos uma chave pública Ed25519.',
+          count === 1 ? '1 chave válida' : `${count} chaves válidas`,
+        emptyError:
+          'A raiz de confiança está vazia. Indique pelo menos uma chave pública ML-DSA-65 ou Ed25519.',
         invalidError: (detail: string | null) =>
           detail
-            ? `Raiz de confiança inválida (${detail}). Forneça um array JSON de chaves públicas Ed25519 de 32 bytes em hexadecimal.`
-            : 'Raiz de confiança inválida. Forneça um array JSON de chaves públicas Ed25519 de 32 bytes em hexadecimal.',
+            ? `Raiz de confiança inválida (${detail}). Forneça um array JSON de chaves públicas ML-DSA-65 (.ovb) ou Ed25519 de 32 bytes (JSON legado) em hexadecimal.`
+            : 'Raiz de confiança inválida. Forneça um array JSON de chaves públicas ML-DSA-65 (.ovb) ou Ed25519 de 32 bytes (JSON legado) em hexadecimal.',
         saveProfileButton: 'Guardar perfil',
         renameButton: 'Renomear',
         deleteButton: 'Eliminar',
@@ -400,6 +403,9 @@ export const PT_PT: MessageCatalog = {
     },
     technicalDetails: {
       toggleLabel: 'Detalhes técnicos',
+      troubleshootingLinkLabel: 'Guia de resolução de problemas',
+      troubleshootingLinkAriaLabel:
+        'Abrir guia de resolução de problemas (abre num novo separador)',
     },
     errorBoundary: {
       title: 'Ocorreu um erro inesperado',
@@ -419,8 +425,6 @@ export const PT_PT: MessageCatalog = {
       navTamperLab: 'Laboratório de Adulteração',
       navLegacyJson: 'JSON Legado',
       navSwitchMode: 'Alternar Modo',
-      cancelButton: 'Cancelar',
-      configureTrustRootButton: 'Configurar raiz de confiança',
       title: 'Verificação Local Arkhe',
       subtitle: 'Verificação criptográfica local no seu dispositivo sem chamadas a servidores.',
       wasmReady: 'Verificador local: pronto',
@@ -445,7 +449,10 @@ export const PT_PT: MessageCatalog = {
       receiptsUnit: 'recibos',
       reverifyButton: 'Re-verificar pacote',
       loadAnotherButton: 'Carregar outro .ovb',
+      cancelButton: 'Cancelar',
       dismissErrorAriaLabel: 'Fechar alerta',
+      diagnosticDocsAriaLabel: (code: string) =>
+        `Abrir documentação de ${code} (abre num novo separador)`,
       recoveryModal: {
         closeAriaLabel: 'Fechar modal de recuperação',
         timeoutLimitTag: (bundleName: string, timeoutSeconds: number) =>
@@ -459,7 +466,6 @@ export const PT_PT: MessageCatalog = {
       reportLocaleLabel: (locale: string) => `Idioma do relatório: ${locale}`,
       verifyingLabel: 'A verificar pacote localmente…',
       cancelButton: 'Cancelar',
-      configureTrustRootButton: 'Configurar raiz de confiança',
       retryButton: 'Tentar novamente',
       restartVerifierButton: 'Reiniciar verificador',
       dismissErrorButton: 'Dispensar',
@@ -533,6 +539,7 @@ export const PT_PT: MessageCatalog = {
             'Uma ou mais verificações criptográficas falharam. O conteúdo do pacote, as assinaturas ou a prova de consistência MMR não conferem com o manifesto selado.',
         },
       },
+      configureTrustRootButton: 'Configurar raiz de confiança',
       phases: {
         zip_parse: '1. Leitura do ficheiro ZIP',
         manifest_cbor: '2. Manifesto CBOR',
@@ -593,9 +600,13 @@ export const PT_PT: MessageCatalog = {
       diagnostics: {
         OVB_INVALID_ZIP: () => 'Ficheiro ZIP inválido ou corrompido',
         OVB_ARCHIVE_SIZE_OUT_OF_BOUNDS: (p) =>
-          `Tamanho do pacote (${p.bytes ?? '?'} bytes) fora do limite permitido (máximo ${p.max_bytes ?? '?'} bytes)`,
+          p.bytes || p.max_bytes
+            ? `Tamanho do pacote (${p.bytes ?? '?'} bytes) fora do limite permitido (máximo ${p.max_bytes ?? '?'} bytes)`
+            : 'Tamanho do pacote fora do limite permitido',
         OVB_ENTRY_COUNT_OUT_OF_BOUNDS: (p) =>
-          `Número de entradas ZIP (${p.count ?? '?'}) fora do limite permitido (1..=${p.max_entries ?? '?'})`,
+          p.count || p.max_entries
+            ? `Número de entradas ZIP (${p.count ?? '?'}) fora do limite permitido (1..=${p.max_entries ?? '?'})`
+            : 'Número de entradas ZIP fora do limite permitido',
         OVB_ZIP_ENTRY_READ_FAILED: (p) => `Falha ao ler a entrada ZIP #${p.index ?? '?'}`,
         OVB_UNSAFE_ARCHIVE_PATH: (p) => `Caminho interno inseguro no pacote: ${p.path ?? '?'}`,
         OVB_DUPLICATE_ARCHIVE_ENTRY: (p) => `Entrada ZIP duplicada: ${p.path ?? '?'}`,
@@ -964,7 +975,8 @@ export const PT_PT: MessageCatalog = {
   trustRoots: {
     presets: {
       officialName: 'Arkhe Oficial (Publicação)',
-      officialDescription: 'Chaves públicas Ed25519 oficiais de lançamento e testemunhas da Arkhe.',
+      officialDescription:
+        'Chaves públicas ML-DSA-65 e Ed25519 oficiais de lançamento e testemunhas da Arkhe.',
       devLocalName: 'Desenvolvimento local',
       devLocalDescription:
         'Chaves determinísticas locais (sementes 1–3) para o exemplo de verificação.',
@@ -995,7 +1007,7 @@ export const PT_PT: MessageCatalog = {
     summaryBar: {
       label: 'Raiz de confiança activa:',
       validKeys: (keyCount: number) =>
-        keyCount === 1 ? '1 chave Ed25519 válida' : `${keyCount} chaves Ed25519 válidas`,
+        keyCount === 1 ? '1 chave válida' : `${keyCount} chaves válidas`,
       invalidProfile: 'JSON de raiz de confiança inválido',
       validating: 'A validar chaves…',
       manageButton: 'Gerir perfis',
@@ -1005,7 +1017,7 @@ export const PT_PT: MessageCatalog = {
       subtitle: 'Guardados localmente no seu navegador sem qualquer pedido de rede.',
       closeAriaLabel: 'Fechar painel de perfis de raiz de confiança',
       ovbScopeNote:
-        'Pacotes .ovb offline verificam contra raízes incorporadas no próprio pacote. O perfil activo abaixo aplica-se à verificação de atestações JSON legadas.',
+        'O perfil activo de raiz de confiança aplica-se tanto a pacotes .ovb (ML-DSA-65) como à verificação de atestações JSON legadas (Ed25519).',
       importButton: 'Importar .json',
       importInputAriaLabel: 'Importar ficheiro JSON de raiz de confiança',
       newProfileButton: 'Novo perfil',
@@ -1017,9 +1029,7 @@ export const PT_PT: MessageCatalog = {
         'Ainda não existem perfis personalizados guardados. Importe um ficheiro .json ou crie um novo perfil.',
       keyCount: (count: number) => (count === 1 ? '1 chave' : `${count} chaves`),
       activeWithKeys: (keyCount: number) =>
-        keyCount === 1
-          ? 'Activo · 1 chave Ed25519 válida'
-          : `Activo · ${keyCount} chaves Ed25519 válidas`,
+        keyCount === 1 ? 'Activo · 1 chave válida' : `Activo · ${keyCount} chaves válidas`,
       activeInvalid: 'Activo · JSON inválido',
       activeValidating: 'Activo · A validar…',
       useProfileButton: 'Usar perfil',
@@ -1027,7 +1037,7 @@ export const PT_PT: MessageCatalog = {
       renameButton: 'Renomear',
       exportButton: 'Exportar .json',
       deleteButton: 'Eliminar',
-      fingerprintsLabel: 'Impressões digitais das chaves Ed25519',
+      fingerprintsLabel: 'Impressões digitais das chaves autorizadas (ML-DSA-65 / Ed25519)',
       noFingerprints: 'Nenhuma chave nesta raiz de confiança.',
       editor: {
         createTitle: 'Novo perfil personalizado',
@@ -1037,12 +1047,12 @@ export const PT_PT: MessageCatalog = {
         namePlaceholder: 'Ex.: Chaves da Equipa de Auditoria',
         descriptionLabel: 'Descrição (opcional)',
         descriptionPlaceholder: 'Nota breve sobre estas chaves de testemunhas',
-        jsonLabel: 'JSON da raiz de confiança (chaves públicas Ed25519 em hex)',
-        jsonPlaceholder: '["<chave pública Ed25519 de 64 caracteres hex>"]',
+        jsonLabel: 'JSON da raiz de confiança (chaves públicas ML-DSA-65 ou Ed25519 em hex)',
+        jsonPlaceholder: '["<chave pública ML-DSA-65 ou Ed25519 de 64 caracteres em hex>"]',
         validationPending: 'A validar com o verificador WASM local…',
         validationUnavailable: 'O verificador WASM local ainda não está pronto.',
         validationValid: (keyCount: number) =>
-          keyCount === 1 ? 'Válido · 1 chave Ed25519' : `Válido · ${keyCount} chaves Ed25519`,
+          keyCount === 1 ? 'Válido · 1 chave' : `Válido · ${keyCount} chaves`,
         validationInvalidPrefix: 'Erro de validação:',
         nameRequiredError: 'Indique um nome para o perfil antes de guardar.',
         saveButton: 'Guardar alterações',
@@ -1071,16 +1081,18 @@ export const PT_PT: MessageCatalog = {
       profileNamePlaceholder: 'Ex.: Chaves da Equipa de Auditoria',
       validatingKeys: 'A validar chaves…',
       validKeysCount: (count: number) =>
-        count === 1 ? '1 chave Ed25519 válida' : `${count} chaves Ed25519 válidas`,
+        count === 1 ? '1 chave válida' : `${count} chaves válidas`,
       invalidTrustRoot: 'Raiz de confiança inválida',
-      importValidationFailed: 'O ficheiro importado não é uma raiz de confiança Ed25519 válida.',
+      importValidationFailed:
+        'O ficheiro importado não é uma raiz de confiança ML-DSA-65 ou Ed25519 válida.',
       emptyNameError: 'Indique um nome para o perfil.',
       dropzoneSavePrompt: (suggestedName: string) =>
         `Raiz de confiança carregada de "${suggestedName}". Guarde localmente para reutilizar entre sessões.`,
       expandButton: 'Expandir',
       collapseButton: 'Recolher',
       activeKeysLabel: 'Chaves activas:',
-      scopeNote: 'Aplica-se aos signatários de pacotes .ovb e atestações JSON legadas.',
+      scopeNote:
+        'Aplica-se aos signatários de pacotes .ovb (ML-DSA-65) e atestações JSON legadas (Ed25519).',
       newProfileButton: 'Novo perfil',
     },
   },

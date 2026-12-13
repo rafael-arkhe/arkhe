@@ -53,6 +53,8 @@ export interface MessageCatalog {
       readonly closeSearchAriaLabel: string;
       readonly rootValidated: string;
       readonly hitlOverride: string;
+      readonly docsLinkLabel: string;
+      readonly docsLinkAriaLabel: string;
       readonly actions: {
         readonly terminal: string;
         readonly shield: string;
@@ -381,6 +383,8 @@ export interface MessageCatalog {
     };
     readonly technicalDetails: {
       readonly toggleLabel: string;
+      readonly troubleshootingLinkLabel: string;
+      readonly troubleshootingLinkAriaLabel: string;
     };
     readonly errorBoundary: {
       readonly title: string;
@@ -423,6 +427,7 @@ export interface MessageCatalog {
       readonly loadAnotherButton: string;
       readonly cancelButton: string;
       readonly dismissErrorAriaLabel: string;
+      readonly diagnosticDocsAriaLabel: (code: string) => string;
       readonly recoveryModal: {
         readonly closeAriaLabel: string;
         readonly timeoutLimitTag: (bundleName: string, timeoutSeconds: number) => string;
