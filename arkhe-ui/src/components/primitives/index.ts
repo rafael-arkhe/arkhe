@@ -26,6 +26,15 @@ export {
   useHeadingLevel,
 } from './Card';
 export {
+  DiagnosticText,
+  type DiagnosticTextProps,
+} from './DiagnosticText';
+export {
+  DigestField,
+  type DigestFieldLayout,
+  type DigestFieldProps,
+} from './DigestField';
+export {
   FileDropzone,
   type FileDropzoneProps,
   fileDropzoneVariants,
