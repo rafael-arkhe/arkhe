@@ -307,7 +307,6 @@ describe('OVB structured diagnostics and localization', () => {
         report={report}
         bundleName="demo.ovb"
         verifying={false}
-        isTampered={true}
         tamperedReceiptIndex={3}
         disabled={false}
         catalog={EN}

@@ -42,6 +42,7 @@ import {
   shortenReceiptDigest,
 } from './ovb-export';
 import { resolveOvbPhaseLabel } from './ovb-phase-label';
+import { formatOvbVerdict } from './ovb-verdict';
 import type { OvbVerificationReport } from './verify-protocol';
 
 export type AuditTab = 'phases' | 'receipts' | 'metadata' | 'raw-json';
@@ -325,42 +326,27 @@ export function OvbAuditConsole({
               {catalog.app.ovb.verifyingLabel}
             </span>
           ) : report ? (
-            <span
-              className={`ovb-pill ${
-                report.ok
-                  ? 'ovb-pill--verified'
-                  : report.verdictKind === 'untrusted_signer'
-                    ? 'ovb-pill--warning'
-                    : 'ovb-pill--error'
-              }`}
-              role={suppressVerdictLiveRegion ? undefined : 'status'}
-              aria-live={suppressVerdictLiveRegion ? undefined : 'polite'}
-              data-testid="ovb-overall-verdict"
-              data-verdict-kind={report.verdictKind}
-            >
-              {report.ok ? (
-                <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
-              ) : report.verdictKind === 'untrusted_signer' ? (
-                <AlertTriangle size={14} strokeWidth={2} aria-hidden="true" />
-              ) : (
-                <AlertCircle size={14} strokeWidth={2} aria-hidden="true" />
-              )}
-              <span>
-                {report.ok
-                  ? catalog.app.ovb.verdictPassed(
-                      report.passedPhases,
-                      report.totalPhases,
-                      report.passedChecks,
-                      report.totalChecks,
-                    )
-                  : catalog.app.ovb.verdictFailed(
-                      report.passedPhases,
-                      report.totalPhases,
-                      report.passedChecks,
-                      report.totalChecks,
-                    )}
-              </span>
-            </span>
+            (() => {
+              const formattedVerdict = formatOvbVerdict(report, catalog);
+              return (
+                <span
+                  className={`ovb-pill ${formattedVerdict.pillClass}`}
+                  role={suppressVerdictLiveRegion ? undefined : 'status'}
+                  aria-live={suppressVerdictLiveRegion ? undefined : 'polite'}
+                  data-testid="ovb-overall-verdict"
+                  data-verdict-kind={report.verdictKind}
+                >
+                  {formattedVerdict.tone === 'verified' ? (
+                    <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
+                  ) : formattedVerdict.tone === 'warning' ? (
+                    <AlertTriangle size={14} strokeWidth={2} aria-hidden="true" />
+                  ) : (
+                    <AlertCircle size={14} strokeWidth={2} aria-hidden="true" />
+                  )}
+                  <span>{formattedVerdict.label}</span>
+                </span>
+              );
+            })()
           ) : (
             <span className="ovb-pill ovb-pill--pending">
               {catalog.app.ovb.noReportPlaceholder}
