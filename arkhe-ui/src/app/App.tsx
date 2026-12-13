@@ -1,7 +1,8 @@
 import { TabPanel, useLiveAnnouncer, useLocale } from '@arkhe/ui';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
+import { TrustRootDrawer } from './TrustRootDrawer';
 import { TrustRootProvider, useOptionalTrustRoots, useTrustRoots } from './TrustRootProvider';
 import { TrustRootSelector } from './TrustRootSelector';
 import { TrustRootsView } from './TrustRootsView';
@@ -17,7 +18,17 @@ function AppShell() {
   const { activeProfile } = useTrustRoots();
   const { announce } = useLiveAnnouncer();
   const [mode, setMode] = useState<VerifierMode>('ovb');
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const topbarTriggerRef = useRef<HTMLButtonElement | null>(null);
   const { wasm, onRetryWasm, onRestartVerifier } = useWasmVerifier();
+
+  const openTrustRoots = useCallback(() => {
+    setDrawerOpen(true);
+  }, []);
+
+  const closeTrustRoots = useCallback(() => {
+    setDrawerOpen(false);
+  }, []);
 
   useEffect(() => {
     document.title =
@@ -123,18 +134,13 @@ function AppShell() {
         />
       </TabPanel>
 
-      <TabPanel value="legacy-json">
-        <LegacyAttestationPanel
-          wasm={wasm}
-          initialAttestationJson={VALID_SAMPLE_ATTESTATION_JSON}
-          trustRootJson={activeProfile.trustRootJson}
-          trustRootProfilesSlot={
-            <TrustRootSelector verifyApi={wasm.kind === 'ready' ? wasm.api : null} />
-          }
-          defaultManualEditorOpen
-          onAnnounceResult={(message) => {
-            if (message) {
-              announce(message, 'polite');
+        <TabPanel value="legacy-json">
+          <LegacyAttestationPanel
+            wasm={wasm}
+            initialAttestationJson={VALID_SAMPLE_ATTESTATION_JSON}
+            trustRootJson={activeProfile.trustRootJson}
+            trustRootProfilesSlot={
+              <TrustRootSelector verifyApi={wasm.kind === 'ready' ? wasm.api : null} />
             }
           }}
         />

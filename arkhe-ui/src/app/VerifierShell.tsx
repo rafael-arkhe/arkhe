@@ -21,6 +21,12 @@ export interface VerifierShellProps<T extends string = string> {
   header?: ReactNode;
   wasm?: WasmState;
   onRetryWasm?: () => void;
+  /** Whether the global TrustRootDrawer is currently open. */
+  trustRootDrawerOpen?: boolean;
+  /** Callback invoked when the user clicks the top-bar trust root pill. */
+  onOpenTrustRoots?: () => void;
+  /** Optional ref forwarded to the top-bar trust root pill for focus restoration. */
+  trustRootTriggerRef?: RefObject<HTMLButtonElement | null>;
   children: ReactNode;
   className?: string;
   dataTestId?: string;
@@ -30,7 +36,7 @@ export interface VerifierShellProps<T extends string = string> {
  * Shared top-level application shell used by both Web (`App.tsx`) and Desktop (`DesktopApp.tsx`).
  *
  * Guarantees a single `#ovb-main` skip link via `TopNav`, deterministic WAI-ARIA `Tabs`
- * navigation in the top bar, consistent theme/locale controls, and a single `<main id="ovb-main">`.
+ * navigation in the top bar, consistent theme/locale/trust-root controls, and a single `<main id="ovb-main">`.
  */
 export function VerifierShell<T extends string = string>({
   tabs,
@@ -42,11 +48,16 @@ export function VerifierShell<T extends string = string>({
   header,
   wasm,
   onRetryWasm,
+  trustRootDrawerOpen = false,
+  onOpenTrustRoots,
+  trustRootTriggerRef,
   children,
   className,
   dataTestId,
 }: VerifierShellProps<T>) {
   const { catalog } = useLocale();
+  const trustRootContext = useOptionalTrustRoots();
+  const activeProfileName = trustRootContext?.activeProfile.name ?? null;
 
   return (
     <div className={className ? `ovb-app ${className}` : 'ovb-app'} data-testid={dataTestId}>
@@ -77,7 +88,29 @@ export function VerifierShell<T extends string = string>({
               ))}
             </TabList>
           }
-          actions={<ThemeToggle />}
+          actions={
+            <>
+              {activeProfileName !== null && onOpenTrustRoots && (
+                <button
+                  ref={trustRootTriggerRef}
+                  type="button"
+                  className="ovb-pill ovb-pill--brand ovb-topbar-trigger"
+                  data-testid="trust-root-topbar-trigger"
+                  title={catalog.trustRoots.topbar.pillLabel(activeProfileName)}
+                  aria-label={catalog.trustRoots.topbar.pillAriaLabel(activeProfileName)}
+                  aria-haspopup="dialog"
+                  aria-expanded={trustRootDrawerOpen}
+                  onClick={onOpenTrustRoots}
+                >
+                  <KeyRound size={14} strokeWidth={1.75} aria-hidden="true" />
+                  <span className="ovb-topbar-trigger__label">
+                    {catalog.trustRoots.topbar.pillLabel(activeProfileName)}
+                  </span>
+                </button>
+              )}
+              <ThemeToggle />
+            </>
+          }
         />
 
         <main id="ovb-main" tabIndex={-1} className="ovb-main">

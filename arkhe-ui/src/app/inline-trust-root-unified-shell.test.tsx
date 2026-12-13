@@ -29,8 +29,6 @@ vi.mock('./verify-adapter', () => ({
 
 import { App } from './App';
 import { DesktopApp } from './DesktopApp';
-import { TrustRootProvider } from './TrustRootProvider';
-import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
 
 function buildOvbReport(opts: {
   ok: boolean;
@@ -240,10 +238,10 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
     expect(container.querySelectorAll('a[href="#ovb-main"]').length).toBe(1);
     expect(container.querySelectorAll('main#ovb-main').length).toBe(1);
 
-    // Retired legacy toggle and TrustRootDrawer are absent
+    // Retired legacy toggle is absent; topbar pill is present and drawer is closed by default
     expect(container.querySelector('[data-testid="toggle-legacy-mode"]')).toBeNull();
     expect(container.querySelector('[data-testid="trust-root-drawer"]')).toBeNull();
-    expect(container.querySelector('[data-testid="trust-root-topbar-trigger"]')).toBeNull();
+    expect(container.querySelector('[data-testid="trust-root-topbar-trigger"]')).not.toBeNull();
 
     // Deterministic @arkhe/ui Tabs in TopNav (3 tabs: OVB, Legacy JSON, Trust Roots)
     const ovbTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-ovb"]');
@@ -304,7 +302,7 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
     expect(container.querySelector('[data-testid="ovb-stale-trust-root-banner"]')).toBeNull();
     expect(container.querySelector('[data-testid="ovb-untrusted-signer-warning"]')).toBeNull();
 
-    // Keyboard ArrowRight switches deterministically to Legacy JSON tab
+    // Keyboard ArrowRight switches deterministically to Legacy JSON tab while keeping topbar pill visible
     ovbTab?.focus();
     act(() => {
       ovbTab?.dispatchEvent(
@@ -315,6 +313,7 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
 
     expect(legacyTab?.getAttribute('aria-selected')).toBe('true');
     expect(container.querySelector('form.app-chamber__form')).not.toBeNull();
+    expect(container.querySelector('[data-testid="trust-root-topbar-trigger"]')).not.toBeNull();
 
     const results = await axe.run(container);
     expect(results.violations).toEqual([]);
@@ -341,6 +340,25 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
     expect(container.querySelectorAll('a[href="#ovb-main"]').length).toBe(1);
     expect(container.querySelectorAll('main#ovb-main').length).toBe(1);
 
+    // Persistent top-bar trust root pill is visible on DesktopApp
+    const desktopTrigger = container.querySelector<HTMLButtonElement>(
+      '[data-testid="trust-root-topbar-trigger"]',
+    );
+    expect(desktopTrigger).not.toBeNull();
+    expect(desktopTrigger?.textContent).toContain(EN.trustRoots.presets.officialName);
+
+    // Open and close drawer on DesktopApp
+    click(desktopTrigger as HTMLElement);
+    await flushMicrotasks();
+    expect(container.querySelector('[data-testid="trust-root-drawer"]')).not.toBeNull();
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      );
+    });
+    await flushMicrotasks();
+    expect(container.querySelector('[data-testid="trust-root-drawer"]')).toBeNull();
+
     // All 5 tabs exist
     expect(container.querySelector('[data-testid="nav-tab-ovb"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="nav-tab-legacy-json"]')).not.toBeNull();
@@ -358,6 +376,7 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
     expect(untrustedManageBtn).not.toBeNull();
     click(untrustedManageBtn as HTMLButtonElement);
     await flushMicrotasks();
+    expect(container.querySelector('[data-testid="trust-root-topbar-trigger"]')).not.toBeNull();
 
     expect(trustRootsTab?.getAttribute('aria-selected')).toBe('true');
     expect(container.querySelector('[data-testid="trust-roots-view"]')).not.toBeNull();
@@ -390,6 +409,7 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
     click(container.querySelector('[data-testid="nav-tab-updates"]') as HTMLElement);
     await flushMicrotasks();
     expect(container.querySelector('[data-testid="updates-view"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="trust-root-topbar-trigger"]')).not.toBeNull();
 
     const results = await axe.run(container);
     expect(results.violations).toEqual([]);

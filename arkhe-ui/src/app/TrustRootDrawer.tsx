@@ -1,0 +1,849 @@
+import { HiddenFileTrigger, Input, Textarea, useLocale } from '@arkhe/ui';
+import { Download, Pencil, Plus, Trash2, Upload, X } from 'lucide-react';
+import {
+  type ChangeEvent,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+
+import { useTrustRoots } from './TrustRootProvider';
+import {
+  buildExportFilename,
+  formatTrustRootForExport,
+  readTrustRootImportFile,
+  type TrustRootProfile,
+} from './trust-root-store';
+import type { TrustRootValidation, VerifyApi } from './verify-adapter';
+
+export interface TrustRootDrawerProps {
+  open: boolean;
+  onClose: () => void;
+  verifyApi: VerifyApi | null;
+  /** Optional fallback element (e.g., top-bar pill) focused if the original invoker unmounts before close. */
+  fallbackFocusRef?: RefObject<HTMLElement | null>;
+}
+
+type EditorMode =
+  | { kind: 'create' }
+  | { kind: 'import' }
+  | { kind: 'edit'; profileId: string; profileName: string };
+
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(', ');
+
+function parseFallbackKeyFingerprints(json: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(json);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+      .map((hex) => {
+        const trimmed = hex.trim();
+        if (trimmed.length <= 12) return trimmed;
+        return `${trimmed.slice(0, 4)}…${trimmed.slice(-4)}`;
+      });
+  } catch {
+    return [];
+  }
+}
+
+export function TrustRootDrawer({
+  open,
+  onClose,
+  verifyApi,
+  fallbackFocusRef,
+}: TrustRootDrawerProps) {
+  const { catalog } = useLocale();
+  const drawerCopy = catalog.trustRoots.drawer;
+  const {
+    presets,
+    customProfiles,
+    activeProfile,
+    notice,
+    selectProfile,
+    createProfile,
+    renameProfile,
+    updateProfileJson,
+    deleteProfile,
+  } = useTrustRoots();
+
+  const titleId = useId();
+  const subtitleId = useId();
+  const editorNameId = useId();
+  const editorDescId = useId();
+  const editorJsonId = useId();
+  const editorErrorId = useId();
+  const renameInputId = useId();
+
+  const drawerRef = useRef<HTMLDivElement | null>(null);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const invokerRef = useRef<HTMLElement | null>(null);
+  const wasOpenRef = useRef(false);
+
+  const [activeValidation, setActiveValidation] = useState<TrustRootValidation | null>(null);
+  const [activeValidating, setActiveValidating] = useState(false);
+  const activeValidationSeqRef = useRef(0);
+
+  const [editorMode, setEditorMode] = useState<EditorMode | null>(null);
+  const [editorName, setEditorName] = useState('');
+  const [editorDescription, setEditorDescription] = useState('');
+  const [editorJson, setEditorJson] = useState('[]');
+  const [editorError, setEditorError] = useState<string | null>(null);
+  const [editorValidation, setEditorValidation] = useState<TrustRootValidation | null>(null);
+  const [editorValidating, setEditorValidating] = useState(false);
+  const editorValidationSeqRef = useRef(0);
+
+  const [importError, setImportError] = useState<string | null>(null);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+
+  // Capture invoking focus element when opening, and restore focus safely when closing.
+  useEffect(() => {
+    if (open && !wasOpenRef.current) {
+      wasOpenRef.current = true;
+      const activeEl =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      invokerRef.current = activeEl && activeEl !== document.body ? activeEl : null;
+      closeBtnRef.current?.focus();
+      return;
+    }
+
+    if (!open && wasOpenRef.current) {
+      wasOpenRef.current = false;
+      setEditorMode(null);
+      setEditorError(null);
+      setImportError(null);
+      setRenamingId(null);
+
+      const target = invokerRef.current;
+      invokerRef.current = null;
+      if (target?.isConnected) {
+        target.focus();
+      } else if (fallbackFocusRef?.current?.isConnected) {
+        fallbackFocusRef.current.focus();
+      }
+    }
+  }, [open, fallbackFocusRef]);
+
+  // Escape-to-close and Tab keyboard focus trap while open.
+  useEffect(() => {
+    if (!open) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onClose();
+        return;
+      }
+
+      if (event.key === 'Tab') {
+        const container = drawerRef.current;
+        if (!container) return;
+        const focusables = Array.from(
+          container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+        ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+
+        if (focusables.length === 0) {
+          event.preventDefault();
+          return;
+        }
+
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const current = document.activeElement;
+
+        if (event.shiftKey) {
+          if (current === first || !container.contains(current)) {
+            event.preventDefault();
+            last.focus();
+          }
+        } else if (current === last || !container.contains(current)) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [open, onClose]);
+
+  // Validate active profile with local WASM whenever drawer is open or activeProfile changes.
+  useEffect(() => {
+    if (!open) return;
+    if (!verifyApi || typeof verifyApi.validateTrustRoot !== 'function') {
+      setActiveValidation(null);
+      setActiveValidating(false);
+      return;
+    }
+
+    const seq = ++activeValidationSeqRef.current;
+    setActiveValidating(true);
+    void verifyApi.validateTrustRoot(activeProfile.trustRootJson).then(
+      (result) => {
+        if (activeValidationSeqRef.current !== seq) return;
+        setActiveValidation(result);
+        setActiveValidating(false);
+      },
+      (error: unknown) => {
+        if (activeValidationSeqRef.current !== seq) return;
+        setActiveValidation({
+          ok: false,
+          keyCount: 0,
+          fingerprints: [],
+          error: error instanceof Error ? error.message : String(error),
+        });
+        setActiveValidating(false);
+      },
+    );
+  }, [open, verifyApi, activeProfile.trustRootJson]);
+
+  // Validate editor JSON live via local WASM.
+  useEffect(() => {
+    if (!open || editorMode === null) return;
+    if (!verifyApi || typeof verifyApi.validateTrustRoot !== 'function') {
+      setEditorValidation(null);
+      setEditorValidating(false);
+      return;
+    }
+
+    const seq = ++editorValidationSeqRef.current;
+    setEditorValidating(true);
+    void verifyApi.validateTrustRoot(editorJson).then(
+      (result) => {
+        if (editorValidationSeqRef.current !== seq) return;
+        setEditorValidation(result);
+        setEditorValidating(false);
+      },
+      (error: unknown) => {
+        if (editorValidationSeqRef.current !== seq) return;
+        setEditorValidation({
+          ok: false,
+          keyCount: 0,
+          fingerprints: [],
+          error: error instanceof Error ? error.message : String(error),
+        });
+        setEditorValidating(false);
+      },
+    );
+  }, [open, editorMode, verifyApi, editorJson]);
+
+  const activeFallbackFingerprints = useMemo(
+    () => parseFallbackKeyFingerprints(activeProfile.trustRootJson),
+    [activeProfile.trustRootJson],
+  );
+
+  const activeFingerprints =
+    activeValidation?.ok && activeValidation.fingerprints.length > 0
+      ? activeValidation.fingerprints
+      : activeFallbackFingerprints;
+
+  const handleImportFileChange = useCallback(
+    async (event: ChangeEvent<HTMLInputElement>) => {
+      const file = event.target.files?.[0];
+      event.target.value = '';
+      if (!file) return;
+
+      setImportError(null);
+      const readResult = await readTrustRootImportFile(file, catalog);
+      if (!readResult.ok) {
+        setImportError(readResult.error);
+        return;
+      }
+
+      setEditorMode({ kind: 'import' });
+      setEditorName(readResult.suggestedName);
+      setEditorDescription('');
+      setEditorJson(readResult.text);
+      setEditorError(null);
+    },
+    [catalog],
+  );
+
+  const handleOpenNewProfile = useCallback(() => {
+    setImportError(null);
+    setRenamingId(null);
+    setEditorMode({ kind: 'create' });
+    setEditorName('');
+    setEditorDescription('');
+    setEditorJson('[\n  \n]');
+    setEditorError(null);
+  }, []);
+
+  const handleOpenEditJson = useCallback((profile: TrustRootProfile) => {
+    setImportError(null);
+    setRenamingId(null);
+    setEditorMode({ kind: 'edit', profileId: profile.id, profileName: profile.name });
+    setEditorName(profile.name);
+    setEditorDescription(profile.description);
+    setEditorJson(formatTrustRootForExport(profile.trustRootJson));
+    setEditorError(null);
+  }, []);
+
+  const handleExportProfile = useCallback((profile: TrustRootProfile) => {
+    const content = formatTrustRootForExport(profile.trustRootJson);
+    const filename = buildExportFilename(profile.name);
+    const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    link.click();
+    URL.revokeObjectURL(url);
+  }, []);
+
+  const handleSaveEditor = useCallback(async () => {
+    if (!editorMode) return;
+    const trimmedName = editorName.trim();
+    if (editorMode.kind !== 'edit' && trimmedName === '') {
+      setEditorError(drawerCopy.editor.nameRequiredError);
+      return;
+    }
+
+    if (verifyApi && typeof verifyApi.validateTrustRoot === 'function') {
+      try {
+        const result = await verifyApi.validateTrustRoot(editorJson);
+        setEditorValidation(result);
+        if (!result.ok) {
+          setEditorError(
+            `${drawerCopy.editor.validationInvalidPrefix} ${result.error ?? drawerCopy.activeInvalid}`,
+          );
+          return;
+        }
+      } catch (error: unknown) {
+        setEditorError(
+          `${drawerCopy.editor.validationInvalidPrefix} ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+        return;
+      }
+    }
+
+    if (editorMode.kind === 'edit') {
+      updateProfileJson(editorMode.profileId, editorJson);
+    } else {
+      createProfile(trimmedName, editorJson, editorDescription, true);
+    }
+
+    setEditorMode(null);
+    setEditorError(null);
+  }, [
+    createProfile,
+    drawerCopy.activeInvalid,
+    drawerCopy.editor.nameRequiredError,
+    drawerCopy.editor.validationInvalidPrefix,
+    editorDescription,
+    editorJson,
+    editorMode,
+    editorName,
+    updateProfileJson,
+    verifyApi,
+  ]);
+
+  const handleStartRename = useCallback((profile: TrustRootProfile) => {
+    setEditorMode(null);
+    setRenamingId(profile.id);
+    setRenameDraft(profile.name);
+  }, []);
+
+  const handleConfirmRename = useCallback(
+    (profileId: string) => {
+      const trimmed = renameDraft.trim();
+      if (trimmed !== '') {
+        renameProfile(profileId, trimmed);
+      }
+      setRenamingId(null);
+      setRenameDraft('');
+    },
+    [renameDraft, renameProfile],
+  );
+
+  if (!open) {
+    return null;
+  }
+
+  const renderActiveStatusBadge = () => {
+    if (activeValidating) {
+      return (
+        <span
+          className="ovb-pill ovb-pill--compact ovb-pill--pending"
+          data-testid="trust-root-drawer-active-status"
+        >
+          <span className="ovb-pill__dot" aria-hidden="true" />
+          {drawerCopy.activeValidating}
+        </span>
+      );
+    }
+    if (activeValidation && !activeValidation.ok) {
+      return (
+        <span
+          className="ovb-pill ovb-pill--compact ovb-pill--error"
+          data-testid="trust-root-drawer-active-status"
+        >
+          <span className="ovb-pill__dot" aria-hidden="true" />
+          {drawerCopy.activeInvalid}
+        </span>
+      );
+    }
+    const keyCount = activeValidation?.ok
+      ? activeValidation.keyCount
+      : activeFallbackFingerprints.length;
+    return (
+      <span
+        className="ovb-pill ovb-pill--compact ovb-pill--verified"
+        data-testid="trust-root-drawer-active-status"
+      >
+        <span className="ovb-pill__dot" aria-hidden="true" />
+        {drawerCopy.activeWithKeys(keyCount)}
+      </span>
+    );
+  };
+
+  return (
+    <div className="ovb-drawer-root" data-testid="trust-root-drawer-root">
+      <div className="ovb-drawer-backdrop" aria-hidden="true" onClick={onClose} />
+      <div
+        ref={drawerRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={subtitleId}
+        className="ovb-drawer"
+        data-testid="trust-root-drawer"
+      >
+        {/* Drawer Header */}
+        <div className="ovb-drawer__header">
+          <div className="ovb-drawer__titles">
+            <h2 id={titleId} className="ovb-drawer__title">
+              {drawerCopy.title}
+            </h2>
+            <p id={subtitleId} className="ovb-drawer__subtitle">
+              {drawerCopy.subtitle}
+            </p>
+          </div>
+          <button
+            ref={closeBtnRef}
+            type="button"
+            className="ovb-drawer__close-btn"
+            aria-label={drawerCopy.closeAriaLabel}
+            data-testid="trust-root-drawer-close"
+            onClick={onClose}
+          >
+            <X size={18} strokeWidth={1.75} aria-hidden="true" />
+          </button>
+        </div>
+
+        {/* Scrollable Body */}
+        <div className="ovb-drawer__body">
+          {notice && (
+            <p
+              className="app-trust-root__notice"
+              role="status"
+              data-testid="trust-root-drawer-notice"
+            >
+              {notice}
+            </p>
+          )}
+
+          {importError && (
+            <p
+              className="app-trust-root__error"
+              role="alert"
+              data-testid="trust-root-drawer-import-error"
+            >
+              {importError}
+            </p>
+          )}
+
+          {/* Action Bar: Import .json + New profile */}
+          <div className="ovb-drawer__actions">
+            <HiddenFileTrigger
+              accept=".json,application/json"
+              inputTestId="trust-root-drawer-import-input"
+              onChange={(event) => {
+                void handleImportFileChange(event);
+              }}
+            >
+              {({ open: openFilePicker }) => (
+                <button
+                  type="button"
+                  className="ovb-btn ovb-btn--secondary ovb-drawer__action-btn"
+                  data-testid="trust-root-drawer-import-btn"
+                  onClick={openFilePicker}
+                >
+                  <Upload size={15} strokeWidth={1.75} aria-hidden="true" />
+                  <span>{drawerCopy.importButton}</span>
+                </button>
+              )}
+            </HiddenFileTrigger>
+
+            <button
+              type="button"
+              className="ovb-btn ovb-btn--primary ovb-drawer__action-btn"
+              data-testid="trust-root-drawer-new-btn"
+              onClick={handleOpenNewProfile}
+            >
+              <Plus size={15} strokeWidth={1.75} aria-hidden="true" />
+              <span>{drawerCopy.newProfileButton}</span>
+            </button>
+          </div>
+
+          {/* Inline Editor Panel (Create / Import / Edit JSON) */}
+          {editorMode !== null && (
+            <section className="ovb-drawer-editor" data-testid="trust-root-drawer-editor">
+              <h3 className="ovb-drawer-editor__title">
+                {editorMode.kind === 'create'
+                  ? drawerCopy.editor.createTitle
+                  : editorMode.kind === 'import'
+                    ? drawerCopy.editor.importTitle
+                    : drawerCopy.editor.editTitle(editorMode.profileName)}
+              </h3>
+
+              {editorMode.kind !== 'edit' && (
+                <>
+                  <div className="ovb-drawer-editor__field">
+                    <label htmlFor={editorNameId} className="ovb-drawer-editor__label">
+                      {drawerCopy.editor.nameLabel}
+                    </label>
+                    <Input
+                      id={editorNameId}
+                      size="sm"
+                      value={editorName}
+                      onChange={(event) => {
+                        setEditorName(event.target.value);
+                        if (editorError) setEditorError(null);
+                      }}
+                      placeholder={drawerCopy.editor.namePlaceholder}
+                      data-testid="trust-root-drawer-editor-name"
+                    />
+                  </div>
+
+                  <div className="ovb-drawer-editor__field">
+                    <label htmlFor={editorDescId} className="ovb-drawer-editor__label">
+                      {drawerCopy.editor.descriptionLabel}
+                    </label>
+                    <Input
+                      id={editorDescId}
+                      size="sm"
+                      value={editorDescription}
+                      onChange={(event) => setEditorDescription(event.target.value)}
+                      placeholder={drawerCopy.editor.descriptionPlaceholder}
+                      data-testid="trust-root-drawer-editor-description"
+                    />
+                  </div>
+                </>
+              )}
+
+              <div className="ovb-drawer-editor__field">
+                <label htmlFor={editorJsonId} className="ovb-drawer-editor__label">
+                  {drawerCopy.editor.jsonLabel}
+                </label>
+                <Textarea
+                  id={editorJsonId}
+                  rows={5}
+                  value={editorJson}
+                  onChange={(event) => {
+                    setEditorJson(event.target.value);
+                    if (editorError) setEditorError(null);
+                  }}
+                  placeholder={drawerCopy.editor.jsonPlaceholder}
+                  aria-invalid={
+                    editorError !== null || (editorValidation !== null && !editorValidation.ok)
+                      ? true
+                      : undefined
+                  }
+                  aria-describedby={editorError !== null ? editorErrorId : undefined}
+                  data-testid="trust-root-drawer-editor-json"
+                />
+              </div>
+
+              <div className="ovb-drawer-editor__validation" role="status" aria-live="polite">
+                {!verifyApi ? (
+                  <span className="ovb-text-muted">{drawerCopy.editor.validationUnavailable}</span>
+                ) : editorValidating ? (
+                  <span className="ovb-pill ovb-pill--compact ovb-pill--pending">
+                    {drawerCopy.editor.validationPending}
+                  </span>
+                ) : editorValidation?.ok ? (
+                  <span className="ovb-pill ovb-pill--compact ovb-pill--verified">
+                    {drawerCopy.editor.validationValid(editorValidation.keyCount)}
+                  </span>
+                ) : editorValidation ? (
+                  <span className="ovb-pill ovb-pill--compact ovb-pill--error">
+                    {drawerCopy.editor.validationInvalidPrefix} {editorValidation.error}
+                  </span>
+                ) : null}
+              </div>
+
+              {editorError && (
+                <p
+                  id={editorErrorId}
+                  className="app-trust-root__error"
+                  role="alert"
+                  data-testid="trust-root-drawer-editor-error"
+                >
+                  {editorError}
+                </p>
+              )}
+
+              <div className="ovb-drawer-editor__actions">
+                <button
+                  type="button"
+                  className="ovb-btn ovb-btn--primary ovb-btn--compact"
+                  data-testid="trust-root-drawer-editor-save"
+                  onClick={() => {
+                    void handleSaveEditor();
+                  }}
+                >
+                  {editorMode.kind === 'edit'
+                    ? drawerCopy.editor.saveButton
+                    : drawerCopy.editor.saveAndActivateButton}
+                </button>
+                <button
+                  type="button"
+                  className="ovb-btn ovb-btn--secondary ovb-btn--compact"
+                  data-testid="trust-root-drawer-editor-cancel"
+                  onClick={() => {
+                    setEditorMode(null);
+                    setEditorError(null);
+                  }}
+                >
+                  {drawerCopy.editor.cancelButton}
+                </button>
+              </div>
+            </section>
+          )}
+
+          {/* Built-in Presets */}
+          <section className="ovb-drawer__section" aria-label={drawerCopy.builtInSectionTitle}>
+            <h3 className="ovb-drawer__section-title">{drawerCopy.builtInSectionTitle}</h3>
+            <div className="ovb-drawer__list">
+              {presets.map((preset) => {
+                const isActive = preset.id === activeProfile.id;
+                const fallbackCount = parseFallbackKeyFingerprints(preset.trustRootJson).length;
+                return (
+                  <article
+                    key={preset.id}
+                    className={`ovb-drawer-card ${isActive ? 'ovb-drawer-card--active' : ''}`}
+                    data-testid={`trust-root-card-${preset.id}`}
+                  >
+                    <div className="ovb-drawer-card__top">
+                      <div className="ovb-drawer-card__info">
+                        <div className="ovb-drawer-card__name">{preset.name}</div>
+                        {!isActive && (
+                          <div className="ovb-drawer-card__meta">
+                            {preset.description || drawerCopy.keyCount(fallbackCount)}
+                          </div>
+                        )}
+                      </div>
+                      {isActive ? (
+                        <span className="ovb-drawer-card__badge">{drawerCopy.readOnlyBadge}</span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="ovb-btn ovb-btn--secondary ovb-btn--compact"
+                          data-testid={`trust-root-use-${preset.id}`}
+                          onClick={() => selectProfile(preset.id)}
+                        >
+                          {drawerCopy.useProfileButton}
+                        </button>
+                      )}
+                    </div>
+
+                    {isActive && (
+                      <>
+                        <div className="ovb-drawer-card__status">{renderActiveStatusBadge()}</div>
+                        {activeFingerprints.length > 0 ? (
+                          <ul
+                            className="ovb-drawer-card__fps"
+                            aria-label={drawerCopy.fingerprintsLabel}
+                          >
+                            {activeFingerprints.map((fp) => (
+                              <li key={fp}>
+                                <code className="ovb-drawer-fp">{fp}</code>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <span className="ovb-text-muted">{drawerCopy.noFingerprints}</span>
+                        )}
+                      </>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Custom Profiles */}
+          <section className="ovb-drawer__section" aria-label={drawerCopy.customSectionTitle}>
+            <div className="ovb-drawer__section-header">
+              <h3 className="ovb-drawer__section-title">{drawerCopy.customSectionTitle}</h3>
+              {customProfiles.length > 0 && (
+                <span className="ovb-drawer__section-count">
+                  {drawerCopy.savedCount(customProfiles.length)}
+                </span>
+              )}
+            </div>
+
+            {customProfiles.length === 0 ? (
+              <p className="ovb-drawer__empty">{drawerCopy.emptyCustomMessage}</p>
+            ) : (
+              <div className="ovb-drawer__list">
+                {customProfiles.map((profile) => {
+                  const isActive = profile.id === activeProfile.id;
+                  const fps = parseFallbackKeyFingerprints(profile.trustRootJson);
+                  const isRenaming = renamingId === profile.id;
+
+                  return (
+                    <article
+                      key={profile.id}
+                      className={`ovb-drawer-card ${isActive ? 'ovb-drawer-card--active' : ''}`}
+                      data-testid={`trust-root-card-${profile.id}`}
+                    >
+                      <div className="ovb-drawer-card__top">
+                        <div className="ovb-drawer-card__info">
+                          {isRenaming ? (
+                            <div className="ovb-drawer-rename">
+                              <label htmlFor={renameInputId} className="app__sr-only">
+                                {drawerCopy.rename.inputAriaLabel}
+                              </label>
+                              <Input
+                                id={renameInputId}
+                                size="sm"
+                                value={renameDraft}
+                                onChange={(event) => setRenameDraft(event.target.value)}
+                                onKeyDown={(event) => {
+                                  if (event.key === 'Enter') {
+                                    event.preventDefault();
+                                    handleConfirmRename(profile.id);
+                                  }
+                                }}
+                                data-testid={`trust-root-rename-input-${profile.id}`}
+                              />
+                              <button
+                                type="button"
+                                className="ovb-btn ovb-btn--primary ovb-btn--compact"
+                                onClick={() => handleConfirmRename(profile.id)}
+                              >
+                                {drawerCopy.rename.saveButton}
+                              </button>
+                              <button
+                                type="button"
+                                className="ovb-btn ovb-btn--secondary ovb-btn--compact"
+                                onClick={() => setRenamingId(null)}
+                              >
+                                {drawerCopy.rename.cancelButton}
+                              </button>
+                            </div>
+                          ) : (
+                            <>
+                              <div className="ovb-drawer-card__name">{profile.name}</div>
+                              <div className="ovb-drawer-card__meta">
+                                {fps.length > 0 ? `${fps[0]} · ` : ''}
+                                {drawerCopy.keyCount(fps.length)}
+                              </div>
+                            </>
+                          )}
+                        </div>
+
+                        {!isActive && !isRenaming && (
+                          <button
+                            type="button"
+                            className="ovb-btn ovb-btn--secondary ovb-btn--compact ovb-drawer-card__use-btn"
+                            data-testid={`trust-root-use-${profile.id}`}
+                            onClick={() => selectProfile(profile.id)}
+                          >
+                            {drawerCopy.useProfileButton}
+                          </button>
+                        )}
+                      </div>
+
+                      {isActive && (
+                        <>
+                          <div className="ovb-drawer-card__status">{renderActiveStatusBadge()}</div>
+                          {activeFingerprints.length > 0 && (
+                            <ul
+                              className="ovb-drawer-card__fps"
+                              aria-label={drawerCopy.fingerprintsLabel}
+                            >
+                              {activeFingerprints.map((fp) => (
+                                <li key={fp}>
+                                  <code className="ovb-drawer-fp">{fp}</code>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </>
+                      )}
+
+                      <div className="ovb-drawer-card__footer">
+                        <div className="ovb-drawer-card__footer-left">
+                          <button
+                            type="button"
+                            className="ovb-drawer-card__link-btn"
+                            data-testid={`trust-root-edit-${profile.id}`}
+                            onClick={() => handleOpenEditJson(profile)}
+                          >
+                            {drawerCopy.editJsonButton}
+                          </button>
+                          <button
+                            type="button"
+                            className="ovb-drawer-card__link-btn"
+                            data-testid={`trust-root-rename-${profile.id}`}
+                            onClick={() => handleStartRename(profile)}
+                          >
+                            <Pencil size={12} strokeWidth={1.75} aria-hidden="true" />
+                            <span>{drawerCopy.renameButton}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="ovb-drawer-card__link-btn"
+                            data-testid={`trust-root-export-${profile.id}`}
+                            onClick={() => handleExportProfile(profile)}
+                          >
+                            <Download size={12} strokeWidth={1.75} aria-hidden="true" />
+                            <span>{drawerCopy.exportButton}</span>
+                          </button>
+                        </div>
+
+                        <button
+                          type="button"
+                          className="ovb-drawer-card__link-btn ovb-drawer-card__link-btn--danger"
+                          data-testid={`trust-root-delete-${profile.id}`}
+                          onClick={() => deleteProfile(profile.id)}
+                        >
+                          <Trash2 size={12} strokeWidth={1.75} aria-hidden="true" />
+                          <span>{drawerCopy.deleteButton}</span>
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </div>
+
+        {/* Drawer Footer */}
+        <div className="ovb-drawer__footer">
+          <p className="ovb-drawer__scope-note">{drawerCopy.ovbScopeNote}</p>
+        </div>
+      </div>
+    </div>
+  );
+}
