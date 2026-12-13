@@ -1065,32 +1065,6 @@ export function OvbVerifierPanel({
     announcePolite(catalogRef.current.app.ovb.jsonExportedAnnouncement(filename));
   }, [inspectedReport, inspectedBundleName, announcePolite]);
 
-  const onExportBatchJson = useCallback(() => {
-    if (isBatchMode) {
-      const completedItems = batchItemsRef.current.filter(
-        (item) => item.status === 'passed' || item.status === 'failed' || item.status === 'error',
-      );
-      if (completedItems.length === 0) return;
-      const { filename } = downloadBatchReportJson(
-        completedItems.map((item) => ({
-          path: item.path,
-          report: item.report,
-          error: item.error,
-        })),
-        batchRootName,
-      );
-      announcePolite(catalogRef.current.app.ovb.jsonExportedAnnouncement(filename));
-      return;
-    }
-
-    if (!ovbReport) return;
-    const { filename } = downloadBatchReportJson(
-      [{ path: bundleName, report: ovbReport, error: ovbError?.summary ?? null }],
-      bundleName,
-    );
-    announcePolite(catalogRef.current.app.ovb.jsonExportedAnnouncement(filename));
-  }, [isBatchMode, batchRootName, ovbReport, bundleName, ovbError, announcePolite]);
-
   // Derived batch counts
   const batchCounts = useMemo(() => {
     let passed = 0;
@@ -1132,80 +1106,8 @@ export function OvbVerifierPanel({
   const inspectedVerifying = isBatchMode
     ? itemReverifying || selectedBatchItem?.status === 'verifying'
     : ovbVerifying;
-  const inspectedIsTampered = isBatchMode ? Boolean(selectedBatchItem?.isTampered) : isTampered;
-
-  const mappedOvbError = ovbErrorRaw !== null ? mapOvbError(ovbErrorRaw, catalog) : null;
-  const recoveryError = recoveryErrorRaw !== null ? mapOvbError(recoveryErrorRaw, catalog) : null;
-
-  // Move focus into the recovery modal when it opens, and restore focus to the
-  // triggering control when it is dismissed.
-  useEffect(() => {
-    const isOpen = recoveryErrorRaw !== null;
-    if (isOpen && !wasRecoveryOpenRef.current) {
-      wasRecoveryOpenRef.current = true;
-      skipRestoreFocusRef.current = false;
-      previousFocusRef.current = document.activeElement as HTMLElement | null;
-      modalCloseBtnRef.current?.focus();
-    } else if (!isOpen && wasRecoveryOpenRef.current) {
-      wasRecoveryOpenRef.current = false;
-      const shouldRestore = !skipRestoreFocusRef.current;
-      skipRestoreFocusRef.current = false;
-      if (shouldRestore) {
-        const previous = previousFocusRef.current;
-        if (previous && document.contains(previous)) {
-          previous.focus();
-        } else {
-          reverifyButtonRef.current?.focus();
-        }
-      }
-      previousFocusRef.current = null;
-    }
-  }, [recoveryErrorRaw]);
-
-  // Trap keyboard focus inside the recovery modal and close it on Escape.
-  useEffect(() => {
-    if (recoveryErrorRaw === null) return;
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        dismissRecoveryModal();
-        return;
-      }
-
-      if (event.key !== 'Tab') return;
-      const container = modalRef.current;
-      if (!container) return;
-
-      const focusable = getFocusableElements(container);
-      if (focusable.length === 0) {
-        event.preventDefault();
-        return;
-      }
-
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      const active = document.activeElement as HTMLElement | null;
-
-      if (event.shiftKey) {
-        if (!active || active === first || !container.contains(active)) {
-          event.preventDefault();
-          last.focus();
-        }
-      } else if (!active || active === last || !container.contains(active)) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [recoveryErrorRaw, dismissRecoveryModal]);
-
   const isTampered = tamperedReceiptIndex !== null;
-  const targetReceiptNumber = (tamperedReceiptIndex ?? TARGET_TAMPER_RECEIPT_INDEX) + 1;
+  const inspectedIsTampered = isBatchMode ? Boolean(selectedBatchItem?.isTampered) : isTampered;
 
   const targetReceipt =
     inspectedReport?.receipts[TARGET_TAMPER_RECEIPT_INDEX] ?? inspectedReport?.receipts[0] ?? null;
@@ -1366,24 +1268,24 @@ export function OvbVerifierPanel({
 
   const renderTamperAndMetadataCards = () => (
     <>
-      {/* Top Card: Multi-File .ovb Drag-and-Drop Dropzone */}
-      <section className="ovb-card">
+      {/* Tamper Mode Card */}
+      <div className="ovb-card">
         <div className="ovb-card__header">
           <h2 className="ovb-card__title">{catalog.app.ovb.tamperTitle}</h2>
           <Bug size={18} strokeWidth={1.75} className="ovb-icon-danger" aria-hidden="true" />
         </div>
         <p className="ovb-text-muted">{catalog.app.ovb.tamperDescription(targetReceiptNumber)}</p>
 
-        <section
-          aria-label={catalog.app.ovb.batch.dropzoneTitle}
-          className={`ovb-dropzone ${isDraggingOvb ? 'ovb-dropzone--dragging' : ''}`}
-          data-testid="ovb-dropzone"
-          onDragOver={(e) => {
-            e.preventDefault();
-            setIsDraggingOvb(true);
-          }}
-          onDragLeave={() => setIsDraggingOvb(false)}
-          onDrop={onOvbDrop}
+        <button
+          type="button"
+          className="ovb-btn ovb-btn--danger"
+          data-testid="btn-tamper-ovb"
+          disabled={
+            wasm.kind !== 'ready' ||
+            inspectedVerifying ||
+            (isBatchMode && (!selectedBatchItem || selectedBatchItem.status === 'skipped'))
+          }
+          onClick={onSimulateTamper}
         >
           <AlertTriangle size={16} strokeWidth={1.75} aria-hidden="true" />
           <span>{catalog.app.ovb.tamperButton}</span>
@@ -1554,7 +1456,8 @@ export function OvbVerifierPanel({
               }}
             </HiddenFileTrigger>
           </div>
-        </div>
+        </section>
+      </div>
 
         {!canSelectDirectory && (
           <p
@@ -1637,12 +1540,12 @@ export function OvbVerifierPanel({
           </div>
         )}
 
-        {mappedOvbError !== null && (
+        {ovbError !== null && (
           <div
             className="ovb-error-banner"
             role="alert"
             data-testid="ovb-error-banner"
-            data-error-category={mappedOvbError.category}
+            data-error-category={ovbError.category}
           >
             <div className="ovb-error-banner__header">
               <div className="ovb-error-banner__copy">
@@ -1653,8 +1556,8 @@ export function OvbVerifierPanel({
                   aria-hidden="true"
                 />
                 <div className="ovb-error-banner__text">
-                  <strong className="ovb-error-banner__summary">{mappedOvbError.summary}</strong>
-                  <p className="ovb-error-banner__hint">{mappedOvbError.hint}</p>
+                  <strong className="ovb-error-banner__summary">{ovbError.summary}</strong>
+                  <p className="ovb-error-banner__hint">{ovbError.hint}</p>
                 </div>
               </div>
               <div className="ovb-error-banner__actions">
@@ -1671,19 +1574,18 @@ export function OvbVerifierPanel({
                   </button>
                 )}
                 <button
-                  key={filterKey}
                   type="button"
                   className="ovb-error-banner__dismiss"
                   data-testid="btn-dismiss-ovb-error"
                   aria-label={catalog.app.ovb.dismissErrorAriaLabel}
-                  onClick={() => setOvbErrorRaw(null)}
+                  onClick={() => setOvbError(null)}
                 >
                   <X size={15} strokeWidth={2} aria-hidden="true" />
                 </button>
               </div>
             </div>
             <TechnicalDetails
-              detail={mappedOvbError.rawDetail}
+              detail={ovbError.rawDetail}
               ariaLabel={catalog.app.ovb.errorDetailsAriaLabel}
             />
           </div>

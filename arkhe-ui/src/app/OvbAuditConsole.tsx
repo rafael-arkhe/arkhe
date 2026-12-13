@@ -8,6 +8,8 @@ import {
   ChevronRight,
   Copy,
   Download,
+  Eye,
+  EyeOff,
   FileCode2,
   FileSpreadsheet,
   Printer,
@@ -80,6 +82,7 @@ export function OvbAuditConsole({
   const [receiptSearch, setReceiptSearch] = useState('');
   const [receiptStatusFilter, setReceiptStatusFilter] = useState<ReceiptStatusFilter>('all');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [revealedDigests, setRevealedDigests] = useState<ReadonlySet<string>>(() => new Set());
 
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -95,6 +98,7 @@ export function OvbAuditConsole({
   useEffect(() => {
     if (!report) {
       setExpandedPhases(new Set());
+      setRevealedDigests(new Set());
       return;
     }
     const failedKeys = report.phases.filter((phase) => !phase.ok).map((phase) => phase.key);
@@ -135,6 +139,18 @@ export function OvbAuditConsole({
         next.delete(phaseKey);
       } else {
         next.add(phaseKey);
+      }
+      return next;
+    });
+  }, []);
+
+  const toggleRevealDigest = useCallback((digestKey: string) => {
+    setRevealedDigests((prev) => {
+      const next = new Set(prev);
+      if (next.has(digestKey)) {
+        next.delete(digestKey);
+      } else {
+        next.add(digestKey);
       }
       return next;
     });
@@ -518,7 +534,6 @@ export function OvbAuditConsole({
                         data-testid={`ovb-phase-toggle-${phase.number}`}
                         aria-expanded={isExpanded}
                         aria-controls={checksPanelId}
-                        aria-label={catalog.app.ovb.phaseExpandAriaLabel(resolvedLabel.text)}
                         onClick={() => togglePhase(phase.key)}
                       >
                         <span className="ovb-phase__title-group">
@@ -714,13 +729,10 @@ export function OvbAuditConsole({
             )}
           </div>
 
-          {/* biome-ignore lint/a11y/useSemanticElements: scrollable table wrapper keeps region role for axe scrollable-region-focusable */}
-          <div
+          <ScrollableRegion
+            as="div"
             className="ovb-table-wrap"
-            // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable table wrapper must be keyboard-focusable
-            tabIndex={0}
-            role="region"
-            aria-label={catalog.app.ovb.receiptsTableAriaLabel}
+            ariaLabel={catalog.app.ovb.receiptsTableAriaLabel}
           >
             {!report ? (
               <p className="ovb-empty-state">{catalog.app.ovb.noReportPlaceholder}</p>
@@ -793,17 +805,150 @@ export function OvbAuditConsole({
                         <td className="ovb-table__muted">{receipt.receiptId}</td>
                         <td
                           className={digestMismatch ? 'ovb-mono-code--danger' : 'ovb-table__muted'}
-                          title={receipt.blake3Hex}
                           data-testid={`ovb-receipt-actual-${receipt.index}`}
                         >
-                          {shortenReceiptDigest(receipt.blake3Hex)}
+                          {(() => {
+                            const digestKey = `receipt-actual-${receipt.index}`;
+                            const isRevealed = revealedDigests.has(digestKey);
+                            const isDigestCopied = copiedKey === digestKey;
+                            const digestLabel = `${receipt.receiptId || receipt.path} (${catalog.app.ovb.receiptActualLabel})`;
+                            return (
+                              <div className="ovb-table__digest-cell">
+                                <span
+                                  className={`ovb-table__digest-value ${
+                                    isRevealed ? 'ovb-mono-code--expanded' : ''
+                                  }`}
+                                  title={receipt.blake3Hex || undefined}
+                                >
+                                  {isRevealed
+                                    ? receipt.blake3Hex
+                                    : shortenReceiptDigest(receipt.blake3Hex)}
+                                </span>
+                                {receipt.blake3Hex && (
+                                  <div className="ovb-meta-list__actions">
+                                    <button
+                                      type="button"
+                                      className={`ovb-icon-btn ${digestMismatch ? 'ovb-icon-btn--danger' : ''}`}
+                                      aria-pressed={isRevealed}
+                                      aria-label={
+                                        isRevealed
+                                          ? catalog.app.ovb.hideFullValueAriaLabel(digestLabel)
+                                          : catalog.app.ovb.revealFullValueAriaLabel(digestLabel)
+                                      }
+                                      title={
+                                        isRevealed
+                                          ? catalog.app.ovb.hideFullValueAriaLabel(digestLabel)
+                                          : catalog.app.ovb.revealFullValueAriaLabel(digestLabel)
+                                      }
+                                      data-testid={`btn-reveal-receipt-actual-${receipt.index}`}
+                                      onClick={() => toggleRevealDigest(digestKey)}
+                                    >
+                                      {isRevealed ? (
+                                        <EyeOff size={14} strokeWidth={1.75} aria-hidden="true" />
+                                      ) : (
+                                        <Eye size={14} strokeWidth={1.75} aria-hidden="true" />
+                                      )}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className={`ovb-icon-btn ${digestMismatch ? 'ovb-icon-btn--danger' : ''}`}
+                                      aria-label={catalog.app.ovb.copyDigestAriaLabel(digestLabel)}
+                                      title={
+                                        isDigestCopied
+                                          ? catalog.app.ovb.copiedLabel
+                                          : catalog.app.ovb.copyDigestAriaLabel(digestLabel)
+                                      }
+                                      data-testid={`btn-copy-receipt-actual-${receipt.index}`}
+                                      onClick={() =>
+                                        copyToClipboard(digestKey, receipt.blake3Hex, digestLabel)
+                                      }
+                                    >
+                                      {isDigestCopied ? (
+                                        <Check size={14} strokeWidth={2} aria-hidden="true" />
+                                      ) : (
+                                        <Copy size={14} strokeWidth={1.75} aria-hidden="true" />
+                                      )}
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </td>
                         <td
                           className={digestMismatch ? 'ovb-mono-code--danger' : 'ovb-table__muted'}
-                          title={receipt.expectedBlake3Hex ?? undefined}
                           data-testid={`ovb-receipt-expected-${receipt.index}`}
                         >
-                          {shortenReceiptDigest(receipt.expectedBlake3Hex)}
+                          {(() => {
+                            const expectedHex = receipt.expectedBlake3Hex;
+                            const digestKey = `receipt-expected-${receipt.index}`;
+                            const isRevealed = revealedDigests.has(digestKey);
+                            const isDigestCopied = copiedKey === digestKey;
+                            const digestLabel = `${receipt.receiptId || receipt.path} (${catalog.app.ovb.receiptExpectedLabel})`;
+                            return (
+                              <div className="ovb-table__digest-cell">
+                                <span
+                                  className={`ovb-table__digest-value ${
+                                    isRevealed ? 'ovb-mono-code--expanded' : ''
+                                  }`}
+                                  title={expectedHex ?? undefined}
+                                >
+                                  {expectedHex
+                                    ? isRevealed
+                                      ? expectedHex
+                                      : shortenReceiptDigest(expectedHex)
+                                    : shortenReceiptDigest(null)}
+                                </span>
+                                {expectedHex && (
+                                  <div className="ovb-meta-list__actions">
+                                    <button
+                                      type="button"
+                                      className={`ovb-icon-btn ${digestMismatch ? 'ovb-icon-btn--danger' : ''}`}
+                                      aria-pressed={isRevealed}
+                                      aria-label={
+                                        isRevealed
+                                          ? catalog.app.ovb.hideFullValueAriaLabel(digestLabel)
+                                          : catalog.app.ovb.revealFullValueAriaLabel(digestLabel)
+                                      }
+                                      title={
+                                        isRevealed
+                                          ? catalog.app.ovb.hideFullValueAriaLabel(digestLabel)
+                                          : catalog.app.ovb.revealFullValueAriaLabel(digestLabel)
+                                      }
+                                      data-testid={`btn-reveal-receipt-expected-${receipt.index}`}
+                                      onClick={() => toggleRevealDigest(digestKey)}
+                                    >
+                                      {isRevealed ? (
+                                        <EyeOff size={14} strokeWidth={1.75} aria-hidden="true" />
+                                      ) : (
+                                        <Eye size={14} strokeWidth={1.75} aria-hidden="true" />
+                                      )}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className={`ovb-icon-btn ${digestMismatch ? 'ovb-icon-btn--danger' : ''}`}
+                                      aria-label={catalog.app.ovb.copyDigestAriaLabel(digestLabel)}
+                                      title={
+                                        isDigestCopied
+                                          ? catalog.app.ovb.copiedLabel
+                                          : catalog.app.ovb.copyDigestAriaLabel(digestLabel)
+                                      }
+                                      data-testid={`btn-copy-receipt-expected-${receipt.index}`}
+                                      onClick={() =>
+                                        copyToClipboard(digestKey, expectedHex, digestLabel)
+                                      }
+                                    >
+                                      {isDigestCopied ? (
+                                        <Check size={14} strokeWidth={2} aria-hidden="true" />
+                                      ) : (
+                                        <Copy size={14} strokeWidth={1.75} aria-hidden="true" />
+                                      )}
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </td>
                         <td>
                           <span
@@ -870,7 +1015,7 @@ export function OvbAuditConsole({
                 </tbody>
               </table>
             )}
-          </div>
+          </ScrollableRegion>
         </TabPanel>
 
         {/* Panel 3: Cryptographic Metadata */}

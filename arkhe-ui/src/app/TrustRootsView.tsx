@@ -1,5 +1,5 @@
-import { Textarea, useLocale } from '@arkhe/ui';
-import { useEffect, useState } from 'react';
+import { LangText, Textarea, useLocale } from '@arkhe/ui';
+import { type ReactNode, useEffect, useState } from 'react';
 
 import { useTrustRoots } from './TrustRootProvider';
 import { TrustRootSelector } from './TrustRootSelector';
@@ -50,12 +50,28 @@ export function TrustRootsView({ verifyApi }: TrustRootsViewProps) {
     };
   }, [verifyApi, draftJson]);
 
-  const validationError =
-    validation && !validation.ok
-      ? validation.error === 'empty'
-        ? catalog.app.desktop.trustRootUi.emptyError
-        : catalog.app.desktop.trustRootUi.invalidError(validation.error ?? '')
-      : null;
+  const validationError: ReactNode = (() => {
+    if (!validation || validation.ok) return null;
+    if (validation.error === 'empty') {
+      return catalog.app.desktop.trustRootUi.emptyError;
+    }
+    const detail = validation.error?.trim() ?? '';
+    if (!detail) {
+      return catalog.app.desktop.trustRootUi.invalidError(null);
+    }
+    const sentinel = '\u0000';
+    const parts = catalog.app.desktop.trustRootUi.invalidError(sentinel).split(sentinel);
+    if (parts.length === 2) {
+      return (
+        <>
+          {parts[0]}
+          <LangText lang="en">{detail}</LangText>
+          {parts[1]}
+        </>
+      );
+    }
+    return <LangText lang="en">{detail}</LangText>;
+  })();
 
   return (
     <div className="ovb-stack" data-testid="trust-roots-view">

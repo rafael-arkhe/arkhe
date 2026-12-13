@@ -2,6 +2,7 @@ import {
   Badge,
   Button,
   FileDropzone,
+  LangText,
   LiveAnnouncerContext,
   ScrollableRegion,
   StatusBadge,
@@ -32,7 +33,6 @@ import {
 } from 'lucide-react';
 import {
   type FormEvent,
-  type KeyboardEvent,
   useCallback,
   useContext,
   useEffect,
@@ -89,7 +89,6 @@ export interface GgufWorkbenchViewProps {
 }
 
 type DetailTab = 'overview' | 'metadata' | 'attestation';
-const DETAIL_TABS: readonly DetailTab[] = ['overview', 'metadata', 'attestation'];
 
 function fileNameFromPath(filePath: string): string {
   const normalized = filePath.replace(/\\/g, '/');
@@ -261,12 +260,13 @@ export function GgufWorkbenchView({
     void copyTextToClipboard(text).then((ok) => {
       if (!mountedRef.current || !ok) return;
       setCopiedDigest(true);
+      announce(catalog.app.ggufForm.copyDigestAnnouncement, 'polite');
       if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
       copyTimerRef.current = setTimeout(() => {
         if (mountedRef.current) setCopiedDigest(false);
       }, COPY_FEEDBACK_MS);
     });
-  }, [selectedModel]);
+  }, [selectedModel, announce, catalog.app.ggufForm.copyDigestAnnouncement]);
 
   const metadataEntries = selectedModel?.inspection.metadata_entries ?? [];
   const filteredMetadata = useMemo(() => {
@@ -601,7 +601,7 @@ export function GgufWorkbenchView({
                       <div className="ovb-error-banner__body">
                         <p className="ovb-error-banner__summary">{wb.overviewHeaderErrorTitle}</p>
                         <p className="ovb-error-banner__hint">
-                          {selectedModel.inspection.header.error}
+                          <LangText lang="en">{selectedModel.inspection.header.error}</LangText>
                         </p>
                       </div>
                     </div>
@@ -700,7 +700,26 @@ export function GgufWorkbenchView({
                       data-testid="gguf-kv-error-notice"
                     >
                       <AlertCircle size={16} strokeWidth={1.75} aria-hidden="true" />
-                      <span>{wb.metadataErrorNotice(selectedModel.inspection.metadata_error)}</span>
+                      <span>
+                        {(() => {
+                          const sentinel = '\u0000';
+                          const parts = wb.metadataErrorNotice(sentinel).split(sentinel);
+                          if (parts.length === 2) {
+                            return (
+                              <>
+                                {parts[0]}
+                                <LangText lang="en">
+                                  {selectedModel.inspection.metadata_error}
+                                </LangText>
+                                {parts[1]}
+                              </>
+                            );
+                          }
+                          return (
+                            <LangText lang="en">{selectedModel.inspection.metadata_error}</LangText>
+                          );
+                        })()}
+                      </span>
                     </div>
                   )}
 
@@ -919,7 +938,9 @@ export function GgufWorkbenchView({
                       </ol>
 
                       {selectedModel.attestationReport.error && (
-                        <p className="ovb-phase__error">{selectedModel.attestationReport.error}</p>
+                        <p className="ovb-phase__error">
+                          <LangText lang="en">{selectedModel.attestationReport.error}</LangText>
+                        </p>
                       )}
                     </div>
                   )}
