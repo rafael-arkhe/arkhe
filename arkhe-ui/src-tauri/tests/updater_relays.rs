@@ -1,3 +1,4 @@
+#![cfg(not(any(target_os = "android", target_os = "ios")))]
 //! Fase 4, verificação 5: a resolução passa mesmo a vir dos relays declarados?
 //!
 //! Os `htree install --check` das verificações 1–4 correm no CLI, e o CLI lê os

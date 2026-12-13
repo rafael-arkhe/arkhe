@@ -1,0 +1,161 @@
+# Empacotamento e Release — Android (`.apk`) e Windows (`.msi` / `.exe`)
+
+Este guia descreve como compilar, empacotar, assinar (opcionalmente) e verificar os instaladores do aplicativo Tauri v2 (`arkhe-ui/src-tauri/`) para **Windows** (`.msi` via WiX e `.exe` via NSIS) e **Android** (`.apk`).
+
+## Visão Geral da Configuração
+
+A configuração principal vive em `arkhe-ui/src-tauri/tauri.conf.json`:
+
+- **Windows Installer (`.msi` / WiX)** em `bundle.windows.wix`:
+  - Idiomas: `pt-BR` e `en-US`.
+  - `upgradeCode` determinístico (`c2643d28-2ce8-5d76-8279-d24d23eea356`) derivado de `org.arkhe-os.arkhe` para preservar atualizações limpas entre versões.
+  - `webviewInstallMode`: `downloadBootstrapper` em modo silencioso (`silent: true`).
+- **Executável Windows (`.exe` / NSIS)** em `bundle.windows.nsis`:
+  - `installMode`: `both` (permite instalação por usuário ou para toda a máquina).
+  - Idiomas: `PortugueseBR` e `English`, com seletor de idioma habilitado (`displayLanguageSelector: true`).
+  - Ícones de instalação e desinstalação apontando para `icons/icon.ico`, compressão `lzma` e pasta `Arkhe` no Menu Iniciar.
+- **Android (`.apk`)** em `bundle.android`:
+  - `minSdkVersion`: `24` (Android 7.0+).
+  - `versionCode`: `2003` (derivado da versão semântica `0.2.3`).
+  - `debugApplicationIdSuffix`: `".debug"` (permite instalar builds de depuração lado a lado com a versão de release).
+- **Compatibilidade multiplataforma**:
+  - Os plugins exclusivos de desktop (`tauri-plugin-hashtree-updater` e `tauri-plugin-process`) ficam isolados sob `[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]` no `Cargo.toml`, protegidos por `#[cfg(...)]` em `src/lib.rs` e declarados em `capabilities/desktop.json` (`platforms: ["linux", "macOS", "windows"]`).
+  - O manifesto de testes ComCtl32 v6 em `build.rs` é compilado exclusivamente quando `CARGO_CFG_TARGET_OS == "windows"`.
+  - A seção `plugins.hashtree-updater` permanece preservada integralmente para desktop conforme validado por `tests/updater_relays.rs`.
+
+## Pré-requisitos Locais
+
+### Comuns (Windows e Android)
+
+- Node.js e npm nas versões fixadas em `toolchain-manifest.json` na raiz do repositório.
+- Rust (via `rustup`) e Cargo.
+- Dependências instaladas em `arkhe-ui/`:
+
+```bash
+cd arkhe-ui
+npm ci
+```
+
+### Windows (`.msi` e `.exe`)
+
+- Windows 10/11 com Microsoft C++ Build Tools (MSVC) e WebView2 Runtime.
+- O Tauri CLI baixa automaticamente as ferramentas WiX Toolset e NSIS quando não estiverem instaladas no sistema.
+
+### Android (`.apk`)
+
+- JDK 17 (`JAVA_HOME`).
+- Android SDK (`ANDROID_HOME`) com `platform-tools`, `build-tools` e Android NDK (`NDK_HOME`).
+- Alvos Rust Android instalados via `rustup`:
+
+```bash
+rustup target add \
+  aarch64-linux-android \
+  armv7-linux-androideabi \
+  i686-linux-android \
+  x86_64-linux-android
+```
+
+## Comandos de Build Local
+
+Todos os comandos abaixo devem ser executados a partir do diretório `arkhe-ui/`.
+
+### Windows (`.msi` via WiX e `.exe` via NSIS)
+
+```bash
+npm run tauri:build:windows
+```
+
+Os instaladores gerados ficam em:
+- `arkhe-ui/src-tauri/target/release/bundle/msi/*.msi`
+- `arkhe-ui/src-tauri/target/release/bundle/nsis/*.exe`
+
+### Android (`.apk`)
+
+1. Inicialize o projeto Gradle Android (gera `arkhe-ui/src-tauri/gen/android/`, ignorado pelo Git):
+
+```bash
+npm run tauri:android:init
+```
+
+2. Opcionalmente, copie as regras de R8/ProGuard de `src-tauri/android/proguard-rules.pro` para o projeto gerado em `src-tauri/gen/android/app/proguard-rules.pro`.
+
+3. Compile o `.apk`:
+
+```bash
+npm run tauri:android:build
+```
+
+Para compilar apenas para uma arquitetura específica (por exemplo, dispositivos ARM64 modernos):
+
+```bash
+npm run tauri:android:build -- --target aarch64
+```
+
+Os arquivos `.apk` gerados ficam em:
+- `arkhe-ui/src-tauri/gen/android/app/build/outputs/apk/universal/release/*.apk`
+
+## Assinatura de Instaladores (Opcional)
+
+Nunca versione chaves privadas, keystores ou senhas no repositório.
+
+### Assinatura Android (Keystore)
+
+1. Gere uma keystore de release localmente (exemplo com `keytool`):
+
+```bash
+keytool -genkeypair -v \
+  -keystore arkhe-release.keystore \
+  -alias arkhe-release \
+  -keyalg RSA -keysize 4096 -validity 10000
+```
+
+2. Use o modelo `arkhe-ui/src-tauri/android/keystore.properties.example` como referência para criar `arkhe-ui/src-tauri/gen/android/keystore.properties` (fora do controle de versão) ou assine o `.apk` produzido com `zipalign` + `apksigner`.
+
+3. No GitHub Actions, configure os seguintes segredos de repositório (opcionais; sem eles o workflow produz um `.apk` de preview não assinado):
+   - `ANDROID_KEYSTORE_BASE64`: conteúdo da keystore codificado em Base64.
+   - `ANDROID_KEYSTORE_PASSWORD`: senha da keystore.
+   - `ANDROID_KEY_ALIAS`: alias da chave.
+   - `ANDROID_KEY_PASSWORD`: senha da chave privada.
+
+### Assinatura Windows (Certificado Authenticode)
+
+No GitHub Actions, configure opcionalmente os segredos abaixo para assinar `.msi` e `.exe` com `signtool.exe` (nunca expostos em pull requests):
+- `WINDOWS_CERTIFICATE_BASE64`: certificado `.pfx` / `.p12` em Base64.
+- `WINDOWS_CERTIFICATE_PASSWORD`: senha do certificado.
+- `WINDOWS_TIMESTAMP_URL` (opcional): URL de servidor de carimbo de tempo RFC 3161 (padrão `http://timestamp.digicert.com`).
+
+## Coleta e Verificação de Checksums (`SHA256SUMS` e `SHA256SUMS.json`)
+
+Use o script portável `arkhe-ui/scripts/package-installers.mjs` para coletar os instaladores, gerar `SHA256SUMS` e `SHA256SUMS.json` e validar a integridade em modo fail-closed:
+
+```bash
+# Coletar instaladores Windows (.msi e .exe) e exigir ambas as extensões
+node scripts/package-installers.mjs \
+  --input-dir src-tauri/target/release/bundle/msi \
+  --input-dir src-tauri/target/release/bundle/nsis \
+  --out-dir dist-installers/windows \
+  --require-extensions .msi,.exe
+
+# Coletar instalador Android (.apk)
+node scripts/package-installers.mjs \
+  --input-dir src-tauri/gen/android/app/build/outputs/apk \
+  --out-dir dist-installers/android \
+  --require-extensions .apk
+
+# Verificar integridade dos artefatos coletados
+node scripts/package-installers.mjs --verify dist-installers/windows --require-extensions .msi,.exe
+node scripts/package-installers.mjs --verify dist-installers/android --require-extensions .apk
+```
+
+Em ambientes Linux/macOS ou Git Bash, também é possível validar diretamente com `sha256sum`:
+
+```bash
+cd dist-installers/windows && sha256sum --check --strict SHA256SUMS
+```
+
+## Workflow de CI/CD e Release
+
+O workflow `.github/workflows/arkhe-ui-packaging.yml` automatiza todo o pipeline:
+
+- **Disparo manual (`workflow_dispatch`)**: gera artefatos `.msi`, `.exe` e `.apk` com `SHA256SUMS` e `SHA256SUMS.json`. Opcionalmente publica uma GitHub Release quando `publish_release: true` e `release_tag` forem informados.
+- **Tags de release (`arkhe-ui-v*`)**: compila Windows (`.msi` + `.exe`) e Android (`.apk`), gera checksums, atesta proveniência SLSA e publica a GitHub Release por meio de `.github/workflows/reusable-release-publish.yml`.
