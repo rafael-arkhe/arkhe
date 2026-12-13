@@ -406,6 +406,107 @@ class ConvergenceBounds:
 
 DEFAULT_CONVERGENCE_BOUNDS = ConvergenceBounds.default()
 
+SMALL_ENSEMBLE_THRESHOLD = 64
+POLICY_PROFILE_FULL_SCALE = "full_scale"
+POLICY_PROFILE_SMALL_ENSEMBLE_EXPLORE = "small_ensemble_explore"
+SMALL_ENSEMBLE_EXPLORE_MAX_LOSS_DELTA_FP = 2 * METRIC_SCALE  # +2.000000
+
+FULL_SCALE_CONVERGENCE_BOUNDS = DEFAULT_CONVERGENCE_BOUNDS
+SMALL_ENSEMBLE_EXPLORE_CONVERGENCE_BOUNDS = ConvergenceBounds(
+    max_weight_norm_fp=DEFAULT_CONVERGENCE_BOUNDS.max_weight_norm_fp,
+    max_loss_delta_fp=SMALL_ENSEMBLE_EXPLORE_MAX_LOSS_DELTA_FP,
+    min_entropy_fp=DEFAULT_CONVERGENCE_BOUNDS.min_entropy_fp,
+    max_entropy_fp=DEFAULT_CONVERGENCE_BOUNDS.max_entropy_fp,
+)
+
+CONVERGENCE_BOUNDS_PROFILES: dict[str, ConvergenceBounds] = {
+    POLICY_PROFILE_FULL_SCALE: FULL_SCALE_CONVERGENCE_BOUNDS,
+    POLICY_PROFILE_SMALL_ENSEMBLE_EXPLORE: SMALL_ENSEMBLE_EXPLORE_CONVERGENCE_BOUNDS,
+}
+
+
+def get_convergence_bounds_profile(profile: str) -> ConvergenceBounds:
+    """Return the canonical ``ConvergenceBounds`` for a named policy profile."""
+    if profile not in CONVERGENCE_BOUNDS_PROFILES:
+        raise SchemaValidationError(
+            f"Unknown convergence_bounds policy profile: {profile!r} "
+            f"(expected one of {tuple(sorted(CONVERGENCE_BOUNDS_PROFILES))})",
+            reason="unknown_policy_profile",
+        )
+    return CONVERGENCE_BOUNDS_PROFILES[profile]
+
+
+def is_small_ensemble_explore_regime(mode: str, n_samples: int) -> bool:
+    """Return True iff ``(mode, n_samples)`` qualifies for ``small_ensemble_explore``."""
+    return (
+        isinstance(mode, str)
+        and mode == "explore"
+        and _is_strict_int(n_samples)
+        and 0 < n_samples < SMALL_ENSEMBLE_THRESHOLD
+    )
+
+
+def select_convergence_bounds_profile(mode: str, n_samples: int) -> tuple[str, ConvergenceBounds]:
+    """Select the canonical named ``ConvergenceBounds`` profile for ``(mode, n_samples)``."""
+    if is_small_ensemble_explore_regime(mode, n_samples):
+        return (
+            POLICY_PROFILE_SMALL_ENSEMBLE_EXPLORE,
+            SMALL_ENSEMBLE_EXPLORE_CONVERGENCE_BOUNDS,
+        )
+    return (POLICY_PROFILE_FULL_SCALE, FULL_SCALE_CONVERGENCE_BOUNDS)
+
+
+def resolve_policy_ceiling_for_bundle(
+    bundle: Mapping[str, Any],
+    policy_ceiling: ConvergenceBounds | Mapping[str, Any] | None = None,
+    *,
+    policy_profile: str | None = None,
+) -> tuple[str, ConvergenceBounds]:
+    """Resolve the effective policy profile name and ceiling for an evidence bundle.
+
+    Enforces fail-closed regime eligibility: ``small_ensemble_explore`` is only allowed
+    when ``bundle['mode'] == 'explore'`` and ``bundle['n_samples'] < SMALL_ENSEMBLE_THRESHOLD``.
+    All other regimes default to ``full_scale`` without relaxing any bound.
+    """
+    mode = bundle.get("mode")
+    n_samples = bundle.get("n_samples")
+    eligible_small_explore = is_small_ensemble_explore_regime(mode, n_samples)
+
+    if policy_ceiling is not None:
+        coerced = ConvergenceBounds.coerce(policy_ceiling)
+        if policy_profile is not None:
+            expected_bounds = get_convergence_bounds_profile(policy_profile)
+            if (
+                policy_profile == POLICY_PROFILE_SMALL_ENSEMBLE_EXPLORE
+                and not eligible_small_explore
+            ):
+                raise SchemaValidationError(
+                    f"Policy profile {policy_profile!r} is only eligible for mode='explore' "
+                    f"with n_samples < {SMALL_ENSEMBLE_THRESHOLD} "
+                    f"(got mode={mode!r}, n_samples={n_samples!r})",
+                    reason="ineligible_policy_profile",
+                )
+            coerced.check_within_policy(expected_bounds)
+            return policy_profile, coerced
+        if coerced == FULL_SCALE_CONVERGENCE_BOUNDS:
+            return POLICY_PROFILE_FULL_SCALE, coerced
+        if coerced == SMALL_ENSEMBLE_EXPLORE_CONVERGENCE_BOUNDS and eligible_small_explore:
+            return POLICY_PROFILE_SMALL_ENSEMBLE_EXPLORE, coerced
+        return "custom", coerced
+
+    if policy_profile is not None:
+        ceiling = get_convergence_bounds_profile(policy_profile)
+        if policy_profile == POLICY_PROFILE_SMALL_ENSEMBLE_EXPLORE and not eligible_small_explore:
+            raise SchemaValidationError(
+                f"Policy profile {policy_profile!r} is only eligible for mode='explore' "
+                f"with n_samples < {SMALL_ENSEMBLE_THRESHOLD} "
+                f"(got mode={mode!r}, n_samples={n_samples!r})",
+                reason="ineligible_policy_profile",
+            )
+        return policy_profile, ceiling
+
+    return select_convergence_bounds_profile(mode, n_samples)
+
 
 def _validate_step_physical_bounds(
     payload: Mapping[str, Any],
@@ -1334,6 +1435,7 @@ def validate_evidence_bundle_rust(
     *,
     trusted_pubkeys: Collection[str] | None = None,
     policy_ceiling: ConvergenceBounds | Mapping[str, Any] | None = None,
+    policy_profile: str | None = None,
     max_grad_norm_fp: int = DEFAULT_MAX_GRAD_NORM_FP,
 ) -> str:
     """Validate an ``arkhe.rsi.step_delta.v2`` bundle through native Rust ``arkhe_ann_py``.
@@ -1352,15 +1454,17 @@ def validate_evidence_bundle_rust(
                 "trusted_pubkeys allowlist cannot be empty (fail closed)",
                 reason="empty_trusted_pubkeys",
             )
-    rust_ceiling = None
-    if policy_ceiling is not None:
-        coerced = ConvergenceBounds.coerce(policy_ceiling)
-        rust_ceiling = _arkhe_ann_py.ConvergenceBounds(
-            coerced.max_weight_norm_fp,
-            coerced.max_loss_delta_fp,
-            coerced.min_entropy_fp,
-            coerced.max_entropy_fp,
-        )
+    _, resolved_ceiling = resolve_policy_ceiling_for_bundle(
+        bundle,
+        policy_ceiling=policy_ceiling,
+        policy_profile=policy_profile,
+    )
+    rust_ceiling = _arkhe_ann_py.ConvergenceBounds(
+        resolved_ceiling.max_weight_norm_fp,
+        resolved_ceiling.max_loss_delta_fp,
+        resolved_ceiling.min_entropy_fp,
+        resolved_ceiling.max_entropy_fp,
+    )
     try:
         bundle_json = canonical_json_bytes(bundle).decode("utf-8")
     except (TypeError, ValueError) as exc:
@@ -1382,6 +1486,7 @@ def validate_evidence_bundle(
     *,
     trusted_pubkeys: Collection[str] | None = None,
     policy_ceiling: ConvergenceBounds | Mapping[str, Any] | None = None,
+    policy_profile: str | None = None,
     max_grad_norm_fp: int = DEFAULT_MAX_GRAD_NORM_FP,
     verify_with_rust: bool | None = None,
 ) -> str:
@@ -1433,7 +1538,11 @@ def validate_evidence_bundle(
         raise SchemaValidationError(f"Invalid max_grad_norm_fp: {max_grad_norm_fp!r}")
 
     bundle_bounds = ConvergenceBounds.from_mapping(bundle["convergence_bounds"])
-    ceiling = ConvergenceBounds.coerce(policy_ceiling)
+    _, ceiling = resolve_policy_ceiling_for_bundle(
+        bundle,
+        policy_ceiling=policy_ceiling,
+        policy_profile=policy_profile,
+    )
     bundle_bounds.check_within_policy(ceiling)
 
     steps = bundle["steps"]
@@ -1690,11 +1799,18 @@ def load_and_validate_evidence_file(
     path: str | Path,
     *,
     trusted_pubkeys: Collection[str] | None = None,
+    policy_ceiling: ConvergenceBounds | Mapping[str, Any] | None = None,
+    policy_profile: str | None = None,
 ) -> dict[str, Any]:
     """Load an evidence bundle JSON file, verify canonical formatting, and validate digests."""
     raw_text = Path(path).read_text(encoding="utf-8")
     data = json.loads(raw_text)
-    validate_evidence_bundle(data, trusted_pubkeys=trusted_pubkeys)
+    validate_evidence_bundle(
+        data,
+        trusted_pubkeys=trusted_pubkeys,
+        policy_ceiling=policy_ceiling,
+        policy_profile=policy_profile,
+    )
     return data
 
 
@@ -2013,6 +2129,12 @@ def _cli(argv: Sequence[str] | None = None) -> int:
         default=None,
         help="Allowlisted 64-char hex x-only secp256k1 publisher pubkey (repeatable)",
     )
+    val_p.add_argument(
+        "--policy-profile",
+        choices=sorted(CONVERGENCE_BOUNDS_PROFILES.keys()),
+        default=None,
+        help="Explicit ConvergenceBounds policy profile ceiling (default: auto-resolved from bundle mode/n_samples)",
+    )
     prov_p = sub.add_parser(
         "validate-provenance",
         help="Validate one or more arkhe.rsi.provenance.v1 JSON files",
@@ -2025,10 +2147,15 @@ def _cli(argv: Sequence[str] | None = None) -> int:
             bundle = load_and_validate_evidence_file(
                 file_path,
                 trusted_pubkeys=args.trusted_pubkey,
+                policy_profile=args.policy_profile,
+            )
+            profile_name, _ = resolve_policy_ceiling_for_bundle(
+                bundle,
+                policy_profile=args.policy_profile,
             )
             print(
                 f"OK: {file_path} "
-                f"(schema={bundle['schema_version']}, steps={len(bundle['steps'])}, "
+                f"(schema={bundle['schema_version']}, profile={profile_name}, steps={len(bundle['steps'])}, "
                 f"pubkey={bundle['nostr_event']['pubkey'][:16]}..., "
                 f"final_hash={bundle['final_accumulator_hash'][:16]}...)"
             )

@@ -320,3 +320,93 @@ def test_validator_rejects_capability_ceiling_breach_trace():
             bundle, source_label="synthetic_bad_ceiling.json"
         )
 
+
+def test_validator_allows_sharp_warmup_purity_collapse_and_rejects_post_warmup_jump():
+    import agi_params
+    import rsi_evidence
+
+    # Step indices 1..6: large purity jumps at steps 2 (+0.386697) and 3 (+0.431940)
+    # within the 5-step sharp warmup window are allowed, while steady-state stays <= 0.25.
+    sharp_ok = {
+        "mode": "sharp",
+        "n_samples": 64,
+        "convergence_bounds": rsi_evidence.FULL_SCALE_CONVERGENCE_BOUNDS.to_dict(),
+        "steps": [
+            {"payload": {"step_index": 1, "loss_e6": 3_000_000, "loss_delta_e6": 0, "purity_e6": 65_594, "visibility_e6": 999_000}},
+            {"payload": {"step_index": 2, "loss_e6": 2_000_000, "loss_delta_e6": -1_000_000, "purity_e6": 452_291, "visibility_e6": 999_000}},
+            {"payload": {"step_index": 3, "loss_e6": 1_000_000, "loss_delta_e6": -1_000_000, "purity_e6": 884_231, "visibility_e6": 999_000}},
+            {"payload": {"step_index": 4, "loss_e6": 500_000, "loss_delta_e6": -500_000, "purity_e6": 980_013, "visibility_e6": 999_000}},
+            {"payload": {"step_index": 5, "loss_e6": 100_000, "loss_delta_e6": -400_000, "purity_e6": 994_537, "visibility_e6": 999_000}},
+            {"payload": {"step_index": 6, "loss_e6": 50_000, "loss_delta_e6": -50_000, "purity_e6": 997_138, "visibility_e6": 999_000}},
+        ],
+    }
+    compliance = validator.validate_evidence_trajectory_bounds(
+        sharp_ok, source_label="synthetic_sharp_ok.json"
+    )
+    assert compliance["compliant"] is True
+    assert compliance["policy_profile"] == rsi_evidence.POLICY_PROFILE_FULL_SCALE
+    assert compliance["phase_bounds"]["warmup"]["enabled"] is True
+    assert compliance["phase_bounds"]["warmup"]["max_step_index"] == validator.SHARP_WARMUP_STEPS
+    assert (
+        compliance["phase_bounds"]["warmup"]["purity_perturbation_tolerance"]
+        == agi_params.SHARP_WARMUP_PERTURBATION_TOLERANCE
+    )
+    assert (
+        compliance["phase_bounds"]["steady_state"]["purity_perturbation_tolerance"]
+        == agi_params.PERTURBATION_TOLERANCE
+    )
+    assert compliance["observed"]["max_purity_perturbation_warmup"] == pytest.approx(0.43194)
+    assert compliance["observed"]["max_purity_perturbation_steady_state"] == pytest.approx(0.002601)
+
+    # Synthetic |delta_purity| > 0.25 OUTSIDE the warmup window (step 6) must still fail!
+    sharp_bad_post_warmup = {
+        "mode": "sharp",
+        "n_samples": 64,
+        "convergence_bounds": rsi_evidence.FULL_SCALE_CONVERGENCE_BOUNDS.to_dict(),
+        "steps": [
+            *sharp_ok["steps"][:5],
+            {"payload": {"step_index": 6, "loss_e6": 50_000, "loss_delta_e6": -50_000, "purity_e6": 700_000, "visibility_e6": 999_000}},
+        ],
+    }
+    with pytest.raises(validator.ArtifactValidationError, match="steady_state.*perturbation_tolerance"):
+        validator.validate_evidence_trajectory_bounds(
+            sharp_bad_post_warmup, source_label="synthetic_sharp_post_warmup_bad.json"
+        )
+
+
+def test_validator_audits_small_ensemble_explore_profile_and_convergence_bounds():
+    import rsi_evidence
+
+    small_explore_ok = {
+        "mode": "explore",
+        "n_samples": 8,
+        "convergence_bounds": rsi_evidence.SMALL_ENSEMBLE_EXPLORE_CONVERGENCE_BOUNDS.to_dict(),
+        "steps": [
+            {"payload": {"step_index": 1, "loss_e6": 1_000_000, "loss_delta_e6": 0, "purity_e6": 990_000, "visibility_e6": 900_000}},
+            {"payload": {"step_index": 2, "loss_e6": 2_528_643, "loss_delta_e6": 1_528_643, "purity_e6": 989_000, "visibility_e6": 910_000}},
+            {"payload": {"step_index": 9, "loss_e6": 2_400_000, "loss_delta_e6": -128_643, "purity_e6": 714_523, "visibility_e6": 950_000}},
+        ],
+    }
+    compliance = validator.validate_evidence_trajectory_bounds(
+        small_explore_ok, source_label="synthetic_small_explore.json"
+    )
+    assert compliance["compliant"] is True
+    assert compliance["policy_profile"] == rsi_evidence.POLICY_PROFILE_SMALL_ENSEMBLE_EXPLORE
+    assert compliance["convergence_bounds"] == rsi_evidence.SMALL_ENSEMBLE_EXPLORE_CONVERGENCE_BOUNDS.to_dict()
+
+    # Relaxed profile without explicit convergence_bounds must fail closed
+    missing_bounds = dict(small_explore_ok)
+    missing_bounds.pop("convergence_bounds")
+    with pytest.raises(validator.ArtifactValidationError, match="convergence_bounds"):
+        validator.validate_evidence_trajectory_bounds(
+            missing_bounds, source_label="synthetic_missing_bounds.json"
+        )
+
+    # Full-scale explore (n_samples=64) claiming small_ensemble_explore bounds must fail closed
+    forged_full_scale = dict(small_explore_ok, n_samples=64)
+    with pytest.raises(validator.ArtifactValidationError, match="auditoria de convergence_bounds"):
+        validator.validate_evidence_trajectory_bounds(
+            forged_full_scale, source_label="synthetic_forged_full_scale.json"
+        )
+
+

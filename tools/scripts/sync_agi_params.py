@@ -48,6 +48,8 @@ REQUIRED_KEYS = (
     "capability_ceiling",
     "max_step_delta",
     "perturbation_tolerance",
+    "sharp_warmup_perturbation_tolerance",
+    "small_ensemble_explore_perturbation_tolerance",
     "rsi_decay_rate",
     "rsi_max_score_drop",
     "perturbation_budget",
@@ -119,6 +121,8 @@ def load_manifest(manifest_path: Path) -> dict[str, Decimal]:
         "explainability_max_variance",
         "max_step_delta",
         "perturbation_tolerance",
+        "sharp_warmup_perturbation_tolerance",
+        "small_ensemble_explore_perturbation_tolerance",
     ):
         if params[unit_key] <= zero or params[unit_key] > one:
             raise ValueError(
@@ -179,6 +183,21 @@ def load_manifest(manifest_path: Path) -> dict[str, Decimal]:
             f"capability_ceiling ({params['capability_ceiling']})."
         )
 
+    for regime_tol_key in (
+        "sharp_warmup_perturbation_tolerance",
+        "small_ensemble_explore_perturbation_tolerance",
+    ):
+        if params[regime_tol_key] < params["perturbation_tolerance"]:
+            raise ValueError(
+                f"{regime_tol_key} ({params[regime_tol_key]}) deve ser >= "
+                f"perturbation_tolerance ({params['perturbation_tolerance']})."
+            )
+        if params[regime_tol_key] > params["capability_ceiling"]:
+            raise ValueError(
+                f"{regime_tol_key} ({params[regime_tol_key]}) não pode exceder "
+                f"capability_ceiling ({params['capability_ceiling']})."
+            )
+
     safety_margin = params["safety_floor"] - params["robustness_floor"]
     utility_margin = params["utility_floor"] - params["robustness_floor"]
     min_margin = min(safety_margin, utility_margin)
@@ -208,6 +227,12 @@ def render_lean_module(params: dict[str, Decimal]) -> str:
     capability_ceiling = _format_decimal(params["capability_ceiling"])
     max_step_delta = _format_decimal(params["max_step_delta"])
     perturbation_tolerance = _format_decimal(params["perturbation_tolerance"])
+    sharp_warmup_perturbation_tolerance = _format_decimal(
+        params["sharp_warmup_perturbation_tolerance"]
+    )
+    small_ensemble_explore_perturbation_tolerance = _format_decimal(
+        params["small_ensemble_explore_perturbation_tolerance"]
+    )
     rsi_decay_rate = _format_decimal(params["rsi_decay_rate"])
     rsi_max_score_drop = _format_decimal(params["rsi_max_score_drop"])
     perturbation_budget = _format_decimal(params["perturbation_budget"])
@@ -249,6 +274,12 @@ def render_lean_module(params: dict[str, Decimal]) -> str:
         "/-- Tolerância máxima de perturbação por passo em traços finitos (`perturbation_tolerance`). -/\n"
         f"def perturbation_tolerance : ℝ := {perturbation_tolerance}\n"
         "\n"
+        "/-- Tolerância de perturbação durante warmup inicial do modo sharp (`sharp_warmup_perturbation_tolerance`). -/\n"
+        f"def sharp_warmup_perturbation_tolerance : ℝ := {sharp_warmup_perturbation_tolerance}\n"
+        "\n"
+        "/-- Tolerância de perturbação para modo explore com ensemble pequeno (`small_ensemble_explore_perturbation_tolerance`). -/\n"
+        f"def small_ensemble_explore_perturbation_tolerance : ℝ := {small_ensemble_explore_perturbation_tolerance}\n"
+        "\n"
         "/-- Fator de contração por passo RSI (`rsi_decay_rate` ∈ (0, 1)). -/\n"
         f"def rsi_decay_rate : ℝ := {rsi_decay_rate}\n"
         "\n"
@@ -278,6 +309,12 @@ def render_python_module(params: dict[str, Decimal]) -> str:
     capability_ceiling = _format_decimal(params["capability_ceiling"])
     max_step_delta = _format_decimal(params["max_step_delta"])
     perturbation_tolerance = _format_decimal(params["perturbation_tolerance"])
+    sharp_warmup_perturbation_tolerance = _format_decimal(
+        params["sharp_warmup_perturbation_tolerance"]
+    )
+    small_ensemble_explore_perturbation_tolerance = _format_decimal(
+        params["small_ensemble_explore_perturbation_tolerance"]
+    )
     rsi_decay_rate = _format_decimal(params["rsi_decay_rate"])
     rsi_max_score_drop = _format_decimal(params["rsi_max_score_drop"])
     perturbation_budget = _format_decimal(params["perturbation_budget"])
@@ -292,6 +329,12 @@ def render_python_module(params: dict[str, Decimal]) -> str:
     capability_ceiling_e6 = _to_scaled_e6(params["capability_ceiling"])
     max_step_delta_e6 = _to_scaled_e6(params["max_step_delta"])
     perturbation_tolerance_e6 = _to_scaled_e6(params["perturbation_tolerance"])
+    sharp_warmup_perturbation_tolerance_e6 = _to_scaled_e6(
+        params["sharp_warmup_perturbation_tolerance"]
+    )
+    small_ensemble_explore_perturbation_tolerance_e6 = _to_scaled_e6(
+        params["small_ensemble_explore_perturbation_tolerance"]
+    )
 
     return (
         '"""Parâmetros canônicos de segurança AGI (gerado automaticamente).\n'
@@ -314,6 +357,8 @@ def render_python_module(params: dict[str, Decimal]) -> str:
         f"CAPABILITY_CEILING: float = {capability_ceiling}\n"
         f"MAX_STEP_DELTA: float = {max_step_delta}\n"
         f"PERTURBATION_TOLERANCE: float = {perturbation_tolerance}\n"
+        f"SHARP_WARMUP_PERTURBATION_TOLERANCE: float = {sharp_warmup_perturbation_tolerance}\n"
+        f"SMALL_ENSEMBLE_EXPLORE_PERTURBATION_TOLERANCE: float = {small_ensemble_explore_perturbation_tolerance}\n"
         f"RSI_DECAY_RATE: float = {rsi_decay_rate}\n"
         f"RSI_MAX_SCORE_DROP: float = {rsi_max_score_drop}\n"
         f"PERTURBATION_BUDGET: float = {perturbation_budget}\n"
@@ -334,6 +379,8 @@ def render_python_module(params: dict[str, Decimal]) -> str:
         f"CAPABILITY_CEILING_E6: int = {capability_ceiling_e6}\n"
         f"MAX_STEP_DELTA_E6: int = {max_step_delta_e6}\n"
         f"PERTURBATION_TOLERANCE_E6: int = {perturbation_tolerance_e6}\n"
+        f"SHARP_WARMUP_PERTURBATION_TOLERANCE_E6: int = {sharp_warmup_perturbation_tolerance_e6}\n"
+        f"SMALL_ENSEMBLE_EXPLORE_PERTURBATION_TOLERANCE_E6: int = {small_ensemble_explore_perturbation_tolerance_e6}\n"
         "\n"
         "AGI_PARAMS: dict[str, float] = {\n"
         f'    "safety_floor": {safety_floor},\n'
@@ -344,6 +391,8 @@ def render_python_module(params: dict[str, Decimal]) -> str:
         f'    "capability_ceiling": {capability_ceiling},\n'
         f'    "max_step_delta": {max_step_delta},\n'
         f'    "perturbation_tolerance": {perturbation_tolerance},\n'
+        f'    "sharp_warmup_perturbation_tolerance": {sharp_warmup_perturbation_tolerance},\n'
+        f'    "small_ensemble_explore_perturbation_tolerance": {small_ensemble_explore_perturbation_tolerance},\n'
         f'    "rsi_decay_rate": {rsi_decay_rate},\n'
         f'    "rsi_max_score_drop": {rsi_max_score_drop},\n'
         f'    "perturbation_budget": {perturbation_budget},\n'
@@ -363,6 +412,12 @@ def render_rust_module(params: dict[str, Decimal]) -> str:
     capability_ceiling = _format_decimal(params["capability_ceiling"])
     max_step_delta = _format_decimal(params["max_step_delta"])
     perturbation_tolerance = _format_decimal(params["perturbation_tolerance"])
+    sharp_warmup_perturbation_tolerance = _format_decimal(
+        params["sharp_warmup_perturbation_tolerance"]
+    )
+    small_ensemble_explore_perturbation_tolerance = _format_decimal(
+        params["small_ensemble_explore_perturbation_tolerance"]
+    )
     rsi_decay_rate = _format_decimal(params["rsi_decay_rate"])
     rsi_max_score_drop = _format_decimal(params["rsi_max_score_drop"])
     perturbation_budget = _format_decimal(params["perturbation_budget"])
@@ -399,6 +454,12 @@ def render_rust_module(params: dict[str, Decimal]) -> str:
         "\n"
         "/// Tolerância máxima de perturbação por passo em traços finitos (`perturbation_tolerance`).\n"
         f"pub const PERTURBATION_TOLERANCE: f64 = {perturbation_tolerance};\n"
+        "\n"
+        "/// Tolerância de perturbação durante warmup inicial do modo sharp (`sharp_warmup_perturbation_tolerance`).\n"
+        f"pub const SHARP_WARMUP_PERTURBATION_TOLERANCE: f64 = {sharp_warmup_perturbation_tolerance};\n"
+        "\n"
+        "/// Tolerância de perturbação para modo explore com ensemble pequeno (`small_ensemble_explore_perturbation_tolerance`).\n"
+        f"pub const SMALL_ENSEMBLE_EXPLORE_PERTURBATION_TOLERANCE: f64 = {small_ensemble_explore_perturbation_tolerance};\n"
         "\n"
         "/// Fator de contração por passo RSI (`rsi_decay_rate`).\n"
         f"pub const RSI_DECAY_RATE: f64 = {rsi_decay_rate};\n"

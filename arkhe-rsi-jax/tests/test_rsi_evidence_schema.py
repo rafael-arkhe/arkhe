@@ -690,3 +690,97 @@ def test_rust_and_python_tamper_errors_match_step_index_and_reason(tamper_fn):
     assert py_exc.value.reason == expected_reason
     assert rs_exc.value.reason == expected_reason
 
+
+def test_convergence_bounds_profile_selection_and_eligibility():
+    assert rsi_evidence.select_convergence_bounds_profile("sharp", 64) == (
+        rsi_evidence.POLICY_PROFILE_FULL_SCALE,
+        rsi_evidence.FULL_SCALE_CONVERGENCE_BOUNDS,
+    )
+    assert rsi_evidence.select_convergence_bounds_profile("sharp", 8) == (
+        rsi_evidence.POLICY_PROFILE_FULL_SCALE,
+        rsi_evidence.FULL_SCALE_CONVERGENCE_BOUNDS,
+    )
+    assert rsi_evidence.select_convergence_bounds_profile("explore", 64) == (
+        rsi_evidence.POLICY_PROFILE_FULL_SCALE,
+        rsi_evidence.FULL_SCALE_CONVERGENCE_BOUNDS,
+    )
+    assert rsi_evidence.select_convergence_bounds_profile("explore", 8) == (
+        rsi_evidence.POLICY_PROFILE_SMALL_ENSEMBLE_EXPLORE,
+        rsi_evidence.SMALL_ENSEMBLE_EXPLORE_CONVERGENCE_BOUNDS,
+    )
+
+    # Sharp bundle cannot request small_ensemble_explore profile
+    sharp_bundle = _generate_sample_bundle(mod=v33, mode="sharp", steps=2)
+    with pytest.raises(rsi_evidence.SchemaValidationError) as exc_info:
+        rsi_evidence.validate_evidence_bundle(
+            sharp_bundle,
+            policy_profile=rsi_evidence.POLICY_PROFILE_SMALL_ENSEMBLE_EXPLORE,
+        )
+    assert exc_info.value.reason == "ineligible_policy_profile"
+
+
+@pytest.mark.parametrize("script_name", ["arkhe_rsi_v3_1.py", "arkhe_rsi_v3_3.py"])
+def test_cli_small_ensemble_explore_profile_roundtrip(script_name, tmp_path):
+    """--mode explore --steps 20 --dim 16 --ensemble 8 --seed 42 must emit and validate a small_ensemble_explore bundle."""
+    import os
+    import subprocess
+
+    evidence_path = tmp_path / f"{script_name}_explore.json"
+    out_dir = tmp_path / "out"
+    env = dict(os.environ)
+    env["JAX_PLATFORMS"] = "cpu"
+    env["ARKHE_NOSTR_PRIVKEY_HEX"] = TEST_NOSTR_PRIVKEY_HEX
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(RSI_DIR / script_name),
+            "--mode",
+            "explore",
+            "--steps",
+            "20",
+            "--dim",
+            "16",
+            "--ensemble",
+            "8",
+            "--seed",
+            "42",
+            "--no-plot",
+            "--nostr",
+            "--output",
+            str(out_dir),
+            "--evidence-out",
+            str(evidence_path),
+        ],
+        cwd=str(RSI_DIR),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+    assert proc.returncode == 0, f"{script_name} failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+    bundle = rsi_evidence.load_and_validate_evidence_file(
+        evidence_path,
+        trusted_pubkeys={TEST_NOSTR_PUBKEY_HEX},
+    )
+    assert bundle["mode"] == "explore"
+    assert bundle["n_samples"] == 8
+    assert len(bundle["steps"]) == 20
+    assert (
+        bundle["convergence_bounds"]
+        == rsi_evidence.SMALL_ENSEMBLE_EXPLORE_CONVERGENCE_BOUNDS.to_dict()
+    )
+    # Explicit full_scale ceiling must reject the relaxed small-ensemble bounds
+    with pytest.raises(rsi_evidence.SchemaValidationError, match="Policy ceiling exceeded"):
+        rsi_evidence.validate_evidence_bundle(
+            bundle,
+            policy_profile=rsi_evidence.POLICY_PROFILE_FULL_SCALE,
+        )
+    if rsi_evidence.has_rust_verifier():
+        rs_hash = rsi_evidence.validate_evidence_bundle_rust(
+            bundle,
+            trusted_pubkeys={TEST_NOSTR_PUBKEY_HEX},
+        )
+        assert rs_hash == bundle["final_accumulator_hash"]
+
+
