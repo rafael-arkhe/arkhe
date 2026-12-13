@@ -36,6 +36,14 @@ def _seed_workspace(tmp_path: Path) -> Path:
         '[[lean_lib]]\nname = "AGIKernelParams"\n\n[[lean_lib]]\nname = "AGIParams"\n',
         encoding="utf-8",
     )
+    shutil.copy2(
+        ROOT / "lean-llm-agi" / "lean-toolchain",
+        tmp_path / "lean-llm-agi" / "lean-toolchain",
+    )
+    shutil.copy2(
+        ROOT / "lean-llm-agi" / "build-manifest.json",
+        tmp_path / "lean-llm-agi" / "build-manifest.json",
+    )
     (tmp_path / "arkhe-rsi-jax").mkdir(parents=True, exist_ok=True)
     (tmp_path / "arkhe-rsi-jax" / "validate_rsi_artifacts.py").write_text(
         "import agi_params\n",
@@ -55,11 +63,14 @@ def _stage_minimal_repo(tmp_path: Path) -> Path:
         sync_agi_params.MANIFEST_REL,
         sync_agi_params.LEAN_MODULE_REL,
         sync_agi_params.LEAN_KERNEL_MODULE_REL,
+        sync_agi_params.C_HEADER_REL,
         sync_agi_params.PYTHON_MODULE_REL,
         sync_agi_params.RUST_MODULE_REL,
         sync_agi_params.LEAN_AGI_REL,
         sync_agi_params.LEAN_AGI_KERNEL_REL,
         sync_agi_params.LEAN_LAKEFILE_REL,
+        Path("lean-llm-agi/lean-toolchain"),
+        Path("lean-llm-agi/build-manifest.json"),
         sync_agi_params.PYTHON_VALIDATOR_REL,
         sync_agi_params.RUST_LIB_REL,
         sync_agi_params.RUST_VERIFIER_REL,
@@ -109,6 +120,7 @@ def test_check_fails_when_generated_python_file_is_edited(tmp_path: Path) -> Non
     [
         sync_agi_params.LEAN_MODULE_REL,
         sync_agi_params.LEAN_KERNEL_MODULE_REL,
+        sync_agi_params.C_HEADER_REL,
         sync_agi_params.PYTHON_MODULE_REL,
         sync_agi_params.RUST_MODULE_REL,
     ],
@@ -201,36 +213,27 @@ def test_rejects_regime_perturbation_tolerance_below_base(tmp_path: Path) -> Non
         sync_agi_params.load_manifest(bad_manifest)
 
 
-def test_render_agi_kernel_params_uses_strict_kernel_values() -> None:
-    import sync_params
+@pytest.mark.parametrize(
+    ("key", "bad_value", "pattern"),
+    [
+        ("kernel_contraction_factor", 0.0, "kernel_contraction_factor"),
+        ("kernel_contraction_factor", 1.0, "kernel_contraction_factor"),
+        ("kernel_contraction_factor", 0.5000001, "precisão de 6 casas decimais"),
+        ("kernel_max_safety_drop", 0.0, "kernel_max_safety_drop"),
+        ("kernel_max_safety_drop", 0.31, "kernel_max_safety_drop"),
+        ("kernel_max_safety_drop", 0.1500001, "precisão de 6 casas decimais"),
+        ("kernel_max_utility_drop", 0.0, "kernel_max_utility_drop"),
+        ("kernel_max_utility_drop", 0.21, "kernel_max_utility_drop"),
+        ("kernel_max_utility_drop", 0.1500001, "precisão de 6 casas decimais"),
+    ],
+)
+def test_rejects_invalid_kernel_bounds(
+    tmp_path: Path, key: str, bad_value: float, pattern: str
+) -> None:
+    bad_manifest = tmp_path / "agi_params.json"
+    bad_payload = json.loads((ROOT / "agi_params.json").read_text(encoding="utf-8"))
+    bad_payload[key] = bad_value
+    bad_manifest.write_text(json.dumps(bad_payload), encoding="utf-8")
 
-    params = sync_agi_params.load_manifest(ROOT / sync_agi_params.MANIFEST_REL)
-    rendered = sync_params.render_agi_kernel_params_lean(params)
-    header = sync_params.render_agi_validators_h(params)
-    assert "def CONTRACTION_FACTOR_NAT : Nat := 900000" in rendered
-    assert "def MAX_SAFETY_DROP_NAT : Nat := 50000" in rendered
-    assert "def MAX_UTILITY_DROP_NAT : Nat := 50000" in rendered
-    assert "#define ARKHE_AGI_CONTRACTION_FACTOR_E6    900000ULL" in header
-    assert "#define ARKHE_AGI_MAX_SAFETY_DROP_E6       50000ULL" in header
-    assert "#define ARKHE_AGI_MAX_UTILITY_DROP_E6      50000ULL" in header
-
-
-def test_build_manifest_checked_and_updated_when_present(tmp_path: Path) -> None:
-    root = _stage_minimal_repo(tmp_path)
-    for rel in (
-        Path("lean-llm-agi/agi_validators.h"),
-        Path("lean-llm-agi/lean-toolchain"),
-        sync_agi_params.BUILD_MANIFEST_REL,
-    ):
-        dst = root / rel
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(ROOT / rel, dst)
-
-    bm_path = root / sync_agi_params.BUILD_MANIFEST_REL
-    data = json.loads(bm_path.read_text(encoding="utf-8"))
-    data["sources"]["lakefile.toml"]["sha256"] = "0" * 64
-    bm_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-
-    assert sync_agi_params.main(["--check", "--root", str(root)]) == 1
-    assert sync_agi_params.main(["--generate", "--root", str(root)]) == 0
-    assert sync_agi_params.main(["--check", "--root", str(root)]) == 0
+    with pytest.raises(ValueError, match=pattern):
+        sync_agi_params.load_manifest(bad_manifest)

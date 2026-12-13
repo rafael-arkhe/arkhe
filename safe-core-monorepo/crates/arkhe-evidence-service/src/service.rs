@@ -13,21 +13,26 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
+use arkhe_evidence_client::grpc::pb;
+use arkhe_evidence_client::grpc::pb::evidence_service_server::{
+    EvidenceService, EvidenceServiceServer,
+};
 use arkhe_evidence_client::{
-    extract_spiffe_id_from_cert_der, record_leaf_digest, Blake3Mmr, DaemonRequest, DaemonResponse,
-    EvidenceClientError, EvidenceRecord, EvidentialReceipt, InclusionProof, SignedCheckpoint,
-    SpiffeClientCertVerifier, SpiffeIdentity, GENESIS_HASH, PROFILE_ID,
+    extract_spiffe_id_from_cert_der, record_leaf_digest, Blake3Mmr, Blake3MmrDelta, DaemonRequest,
+    DaemonResponse, EvidenceClientError, EvidenceRecord, EvidentialReceipt, InclusionProof,
+    SignedCheckpoint, SpiffeClientCertVerifier, SpiffeIdentity, GENESIS_HASH, PROFILE_ID,
 };
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::server::WebPkiClientVerifier;
 use rustls::{RootCertStore, ServerConfig};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot, Mutex, RwLock};
-use tokio_rustls::TlsAcceptor;
+use tonic::{Request, Response, Status};
 
 use crate::enclave::{EnclaveSigner, MonotonicEnclaveClock};
+use crate::grpc_server::{build_grpc_server_builder, spawn_spiffe_tls_incoming};
 use crate::witness::WitnessQuorumAnchor;
 
 /// Capacidade padrão da fila limitada de comandos de persistência.
@@ -35,6 +40,36 @@ pub const DEFAULT_PERSIST_QUEUE_CAPACITY: usize = 256;
 
 /// Tamanho máximo padrão de lote para group-commit no worker de persistência.
 pub const DEFAULT_MAX_BATCH_SIZE: usize = 64;
+
+/// Tempo limite padrão de ociosidade para leitura em conexões mTLS keep-alive do servidor.
+pub const DEFAULT_SERVER_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Tempo de vida máximo padrão de uma conexão mTLS keep-alive no servidor (abaixo da janela de rotação SPIRE).
+pub const DEFAULT_SERVER_MAX_CONN_LIFETIME: Duration = Duration::from_secs(300);
+
+/// Limite máximo padrão de bytes aceito por linha NDJSON no servidor (16 MiB).
+pub const DEFAULT_SERVER_MAX_LINE_BYTES: usize = DEFAULT_MAX_NDJSON_LINE_BYTES;
+
+/// Configuração de keep-alive NDJSON para servidores mTLS (`arkhe-evidence-service` e `arkhe-witness-node`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MtlsKeepAliveConfig {
+    /// Tempo máximo de ociosidade aguardando a próxima linha NDJSON antes de encerrar o socket.
+    pub idle_timeout: Duration,
+    /// Tempo de vida máximo de uma conexão mTLS aceita antes de forçar encerramento limpo.
+    pub max_connection_lifetime: Duration,
+    /// Limite máximo de bytes permitido por linha NDJSON recebida.
+    pub max_line_bytes: usize,
+}
+
+impl Default for MtlsKeepAliveConfig {
+    fn default() -> Self {
+        Self {
+            idle_timeout: DEFAULT_SERVER_IDLE_TIMEOUT,
+            max_connection_lifetime: DEFAULT_SERVER_MAX_CONN_LIFETIME,
+            max_line_bytes: DEFAULT_SERVER_MAX_LINE_BYTES,
+        }
+    }
+}
 
 /// Configuração do pipeline de persistência com group-commit de [`TeeEvidentialService`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -164,17 +199,19 @@ struct PendingAppend {
 
 enum PersistCommand {
     Append(PendingAppend),
-    #[cfg(test)]
-    InspectWorkerMmr(oneshot::Sender<Blake3Mmr>),
 }
 
 struct PreparedBatch {
     built_records: Vec<EvidenceRecord>,
     leaf_digests: Vec<[u8; 32]>,
     inclusion_proofs: Vec<InclusionProof>,
+    mmr_delta: Blake3MmrDelta,
     mmr_root_hex: String,
     tree_size: u64,
+    pre_batch_wal_len: u64,
     anchored_checkpoint: SignedCheckpoint,
+    mmr_delta: Blake3MmrDelta,
+    pre_batch_wal_len: u64,
 }
 
 struct AnchorBatchRequest {
@@ -203,35 +240,18 @@ impl PersistenceWorker {
     fn run(mut self) {
         while let Some(first) = self.cmd_rx.blocking_recv() {
             let mut batch = Vec::with_capacity(self.max_batch_size);
-            #[cfg(test)]
-            let mut inspect_waiters = Vec::new();
             match first {
                 PersistCommand::Append(item) => batch.push(item),
-                #[cfg(test)]
-                PersistCommand::InspectWorkerMmr(reply_tx) => {
-                    let _ = reply_tx.send(self.mmr.clone());
-                    continue;
-                }
             }
-
             while batch.len() < self.max_batch_size {
                 match self.cmd_rx.try_recv() {
                     Ok(PersistCommand::Append(item)) => batch.push(item),
-                    #[cfg(test)]
-                    Ok(PersistCommand::InspectWorkerMmr(reply_tx)) => {
-                        inspect_waiters.push(reply_tx);
-                    }
                     Err(mpsc::error::TryRecvError::Empty)
                     | Err(mpsc::error::TryRecvError::Disconnected) => break,
                 }
             }
 
             self.process_batch(batch);
-
-            #[cfg(test)]
-            for reply_tx in inspect_waiters {
-                let _ = reply_tx.send(self.mmr.clone());
-            }
         }
     }
 
@@ -240,7 +260,6 @@ impl PersistenceWorker {
             return;
         }
 
-        let mmr_checkpoint = self.mmr.checkpoint();
         let mut payloads = Vec::with_capacity(batch.len());
         let mut reply_senders = Vec::with_capacity(batch.len());
         for item in batch {
@@ -251,25 +270,28 @@ impl PersistenceWorker {
         let prepared = match self.prepare_and_anchor_batch(payloads) {
             Ok(prepared) => prepared,
             Err(msg) => {
-                self.mmr.rollback(mmr_checkpoint);
                 reply_err_all(reply_senders, &msg);
                 return;
             }
         };
 
-        // 5. Confirma em memória e publica atualização incremental O(B) em ReadState
-        //    apenas após WAL sync_all + quórum.
-        self.records.extend(prepared.built_records.iter().cloned());
-        self.latest_checkpoint = Some(prepared.anchored_checkpoint.clone());
-
+        // 5. Publica o delta O(B) no único MMR compartilhado em ReadState e confirma
+        //    em memória apenas após WAL sync_all + quórum.
         {
             let mut guard = self.read_state.blocking_write();
-            guard.records.extend(prepared.built_records.iter().cloned());
-            for &digest in &prepared.leaf_digests {
-                guard.mmr.push_leaf(digest);
+            if let Err(e) = guard.mmr.apply_delta(prepared.mmr_delta) {
+                drop(guard);
+                self.rollback_wal(prepared.pre_batch_wal_len);
+                let msg = format!("erro ao aplicar delta AKG-MMR-v2 no estado de leitura: {e}");
+                reply_err_all(reply_senders, &msg);
+                return;
             }
+            guard.records.extend(prepared.built_records.iter().cloned());
             guard.latest_checkpoint = Some(prepared.anchored_checkpoint.clone());
         }
+
+        self.records.extend(prepared.built_records.iter().cloned());
+        self.latest_checkpoint = Some(prepared.anchored_checkpoint.clone());
 
         // 6. Entrega recibos individuais verificáveis a todos os chamadores do lote.
         for (((record, leaf_digest), inclusion_proof), reply_tx) in prepared
@@ -331,15 +353,10 @@ impl PersistenceWorker {
 
             let mut inclusion_proofs = Vec::with_capacity(built_records.len());
             for record in &built_records {
-                match overlay.inclusion_proof(record.index) {
-                    Ok(proof) => inclusion_proofs.push(proof),
-                    Err(e) => {
-                        let msg = format!("erro ao gerar prova de inclusão AKG-MMR-v2: {e}");
-                        drop(guard);
-                        reply_err_all(reply_senders, &msg);
-                        return;
-                    }
-                }
+                let proof = overlay
+                    .inclusion_proof(record.index)
+                    .map_err(|e| format!("erro ao gerar prova de inclusão AKG-MMR-v2: {e}"))?;
+                inclusion_proofs.push(proof);
             }
 
             let delta = overlay.into_delta();
@@ -418,49 +435,16 @@ impl PersistenceWorker {
             }
         };
 
-        // 5. Confirma em memória e publica snapshot em ReadState apenas após WAL sync_all + quórum.
-        self.records.extend(built_records.iter().cloned());
-        self.mmr = speculative_mmr;
-        self.latest_checkpoint = Some(anchored_checkpoint.clone());
-
-        let next_mmr_snapshot = self.mmr.clone();
-        let old_mmr_snapshot = {
-            let mut guard = self.read_state.blocking_write();
-            if let Err(e) = guard.mmr.apply_delta(mmr_delta) {
-                drop(guard);
-                self.rollback_wal(pre_batch_wal_len);
-                let msg = format!("erro ao aplicar delta AKG-MMR-v2 no estado de leitura: {e}");
-                reply_err_all(reply_senders, &msg);
-                return;
-            }
-            guard.records.extend(built_records.iter().cloned());
-            let prev_mmr = std::mem::replace(&mut guard.mmr, next_mmr_snapshot);
-            guard.latest_checkpoint = Some(anchored_checkpoint.clone());
-            prev_mmr
-        };
-        drop(old_mmr_snapshot);
-
-        self.records.extend(built_records.iter().cloned());
-        self.latest_checkpoint = Some(anchored_checkpoint.clone());
-
-        // 6. Entrega recibos individuais verificáveis a todos os chamadores do lote.
-        for (((record, leaf_digest), inclusion_proof), reply_tx) in built_records
-            .into_iter()
-            .zip(leaf_digests)
-            .zip(inclusion_proofs)
-            .zip(reply_senders)
-        {
-            let receipt = EvidentialReceipt {
-                record,
-                tree_size,
-                mmr_profile: PROFILE_ID.to_string(),
-                mmr_root_hex: mmr_root_hex.clone(),
-                leaf_digest_hex: hex::encode(leaf_digest),
-                inclusion_proof,
-                checkpoint: anchored_checkpoint.clone(),
-            };
-            let _ = reply_tx.send(DaemonResponse::Receipt(Box::new(receipt)));
-        }
+        Ok(PreparedBatch {
+            built_records,
+            leaf_digests,
+            inclusion_proofs,
+            mmr_delta,
+            mmr_root_hex,
+            tree_size,
+            pre_batch_wal_len,
+            anchored_checkpoint,
+        })
     }
 
     fn ensure_wal_open(&mut self) -> Result<&mut File, EvidenceClientError> {
@@ -842,22 +826,6 @@ impl TeeEvidentialService {
             ),
         }
     }
-
-    #[cfg(test)]
-    async fn inspect_worker_mmr(&self) -> Blake3Mmr {
-        let tx = self
-            .cmd_tx
-            .lock()
-            .expect("cmd_tx lock")
-            .as_ref()
-            .expect("cmd_tx active")
-            .clone();
-        let (reply_tx, reply_rx) = oneshot::channel();
-        tx.send(PersistCommand::InspectWorkerMmr(reply_tx))
-            .await
-            .expect("send inspect");
-        reply_rx.await.expect("recv worker mmr")
-    }
 }
 
 impl Drop for TeeEvidentialService {
@@ -876,22 +844,184 @@ impl Drop for TeeEvidentialService {
     }
 }
 
-/// Handle de controle do servidor mTLS remoto em execução.
+struct EvidenceGrpcService {
+    service: Arc<TeeEvidentialService>,
+}
+
+#[tonic::async_trait]
+impl EvidenceService for EvidenceGrpcService {
+    async fn append(
+        &self,
+        request: Request<pb::AppendRequest>,
+    ) -> Result<Response<pb::AppendResponse>, Status> {
+        let payload = request.into_inner().payload;
+        match self
+            .service
+            .handle_request(DaemonRequest::Append { payload })
+            .await
+        {
+            DaemonResponse::Receipt(receipt) => Ok(Response::new(pb::AppendResponse {
+                receipt: Some(pb::EvidentialReceipt::from(*receipt)),
+            })),
+            DaemonResponse::Err(msg) => Err(Status::failed_precondition(msg)),
+            _ => Err(Status::internal("resposta interna inesperada para Append")),
+        }
+    }
+
+    async fn len(
+        &self,
+        _request: Request<pb::LenRequest>,
+    ) -> Result<Response<pb::LenResponse>, Status> {
+        match self.service.handle_request(DaemonRequest::Len).await {
+            DaemonResponse::Len(n) => Ok(Response::new(pb::LenResponse { len: n as u64 })),
+            DaemonResponse::Err(msg) => Err(Status::failed_precondition(msg)),
+            _ => Err(Status::internal("resposta interna inesperada para Len")),
+        }
+    }
+
+    async fn record_at(
+        &self,
+        request: Request<pb::RecordAtRequest>,
+    ) -> Result<Response<pb::RecordAtResponse>, Status> {
+        let index = request.into_inner().index;
+        match self
+            .service
+            .handle_request(DaemonRequest::RecordAt { index })
+            .await
+        {
+            DaemonResponse::Record(rec) => Ok(Response::new(pb::RecordAtResponse {
+                record: rec.map(pb::EvidenceRecord::from),
+            })),
+            DaemonResponse::Err(msg) => Err(Status::failed_precondition(msg)),
+            _ => Err(Status::internal(
+                "resposta interna inesperada para RecordAt",
+            )),
+        }
+    }
+
+    async fn all_records(
+        &self,
+        _request: Request<pb::AllRecordsRequest>,
+    ) -> Result<Response<pb::AllRecordsResponse>, Status> {
+        match self.service.handle_request(DaemonRequest::AllRecords).await {
+            DaemonResponse::Records(records) => Ok(Response::new(pb::AllRecordsResponse {
+                records: records.into_iter().map(pb::EvidenceRecord::from).collect(),
+            })),
+            DaemonResponse::Err(msg) => Err(Status::failed_precondition(msg)),
+            _ => Err(Status::internal(
+                "resposta interna inesperada para AllRecords",
+            )),
+        }
+    }
+
+    async fn latest_hash(
+        &self,
+        _request: Request<pb::LatestHashRequest>,
+    ) -> Result<Response<pb::LatestHashResponse>, Status> {
+        match self.service.handle_request(DaemonRequest::LatestHash).await {
+            DaemonResponse::Hash(hash_hex) => {
+                Ok(Response::new(pb::LatestHashResponse { hash_hex }))
+            }
+            DaemonResponse::Err(msg) => Err(Status::failed_precondition(msg)),
+            _ => Err(Status::internal(
+                "resposta interna inesperada para LatestHash",
+            )),
+        }
+    }
+
+    async fn latest_checkpoint(
+        &self,
+        _request: Request<pb::LatestCheckpointRequest>,
+    ) -> Result<Response<pb::LatestCheckpointResponse>, Status> {
+        match self
+            .service
+            .handle_request(DaemonRequest::LatestCheckpoint)
+            .await
+        {
+            DaemonResponse::Checkpoint(cp) => Ok(Response::new(pb::LatestCheckpointResponse {
+                checkpoint: cp.map(pb::SignedCheckpoint::from),
+            })),
+            DaemonResponse::Err(msg) => Err(Status::failed_precondition(msg)),
+            _ => Err(Status::internal(
+                "resposta interna inesperada para LatestCheckpoint",
+            )),
+        }
+    }
+
+    async fn consistency_proof(
+        &self,
+        request: Request<pb::ConsistencyProofRequest>,
+    ) -> Result<Response<pb::ConsistencyProofResponse>, Status> {
+        let req = request.into_inner();
+        match self
+            .service
+            .handle_request(DaemonRequest::ConsistencyProof {
+                first_size: req.first_size,
+                second_size: req.second_size,
+            })
+            .await
+        {
+            DaemonResponse::ConsistencyProof(proof) => {
+                Ok(Response::new(pb::ConsistencyProofResponse {
+                    proof: Some(pb::ConsistencyProof::from(proof)),
+                }))
+            }
+            DaemonResponse::Err(msg) => Err(Status::failed_precondition(msg)),
+            _ => Err(Status::internal(
+                "resposta interna inesperada para ConsistencyProof",
+            )),
+        }
+    }
+
+    async fn public_key_hex(
+        &self,
+        _request: Request<pb::PublicKeyHexRequest>,
+    ) -> Result<Response<pb::PublicKeyHexResponse>, Status> {
+        match self
+            .service
+            .handle_request(DaemonRequest::PublicKeyHex)
+            .await
+        {
+            DaemonResponse::PublicKeyHex(public_key_hex) => {
+                Ok(Response::new(pb::PublicKeyHexResponse { public_key_hex }))
+            }
+            DaemonResponse::Err(msg) => Err(Status::failed_precondition(msg)),
+            _ => Err(Status::internal(
+                "resposta interna inesperada para PublicKeyHex",
+            )),
+        }
+    }
+}
+
+/// Handle de controle do servidor gRPC mTLS remoto em execução.
 pub struct MtlsServerHandle {
-    /// Endereço TCP local onde o servidor mTLS está escutando.
+    /// Endereço TCP local onde o servidor gRPC mTLS está escutando.
     pub addr: SocketAddr,
+    handshake_count: Arc<AtomicU64>,
     shutdown_tx: Option<oneshot::Sender<()>>,
     task: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl MtlsServerHandle {
-    /// Encerra graciosamente o servidor mTLS.
+    /// Retorna o número total de handshakes mTLS SPIFFE autorizados desde o início do servidor.
+    pub fn tls_handshake_count(&self) -> u64 {
+        self.handshake_count.load(Ordering::Relaxed)
+    }
+
+    /// Encerra graciosamente o servidor gRPC mTLS, abortando conexões persistentes
+    /// remanescentes após um prazo curto de drenagem para liberar o socket imediatamente.
     pub async fn shutdown(mut self) {
         if let Some(tx) = self.shutdown_tx.take() {
             let _ = tx.send(());
         }
-        if let Some(task) = self.task.take() {
-            let _ = task.await;
+        if let Some(mut task) = self.task.take() {
+            if tokio::time::timeout(std::time::Duration::from_secs(2), &mut task)
+                .await
+                .is_err()
+            {
+                task.abort();
+                let _ = task.await;
+            }
         }
     }
 }
@@ -904,14 +1034,30 @@ impl Drop for MtlsServerHandle {
     }
 }
 
-/// Inicia o servidor mTLS/SPIFFE do [`TeeEvidentialService`] escutando em `bind_addr`.
+/// Inicia o servidor gRPC mTLS/SPIFFE do [`TeeEvidentialService`] escutando em `bind_addr`
+/// usando a configuração padrão de transporte HTTP/2 ([`GrpcTransportConfig::default`]).
 pub async fn spawn_mtls_service(
     bind_addr: SocketAddr,
     tls_config: MtlsServerConfig,
     service: Arc<TeeEvidentialService>,
 ) -> Result<MtlsServerHandle, EvidenceClientError> {
-    let rustls_cfg = tls_config.build_rustls_config()?;
-    let acceptor = TlsAcceptor::from(rustls_cfg);
+    spawn_mtls_service_with_config(
+        bind_addr,
+        tls_config,
+        GrpcTransportConfig::default(),
+        service,
+    )
+    .await
+}
+
+/// Inicia o servidor gRPC mTLS/SPIFFE do [`TeeEvidentialService`] em `bind_addr` com
+/// parâmetros explícitos de keep-alive HTTP/2 e idade máxima de conexão.
+pub async fn spawn_mtls_service_with_config(
+    bind_addr: SocketAddr,
+    tls_config: MtlsServerConfig,
+    transport_config: GrpcTransportConfig,
+    service: Arc<TeeEvidentialService>,
+) -> Result<MtlsServerHandle, EvidenceClientError> {
     let listener = TcpListener::bind(bind_addr)
         .await
         .map_err(|e| EvidenceClientError::Io(format!("falha ao abrir porta TCP: {e}")))?;
@@ -919,78 +1065,49 @@ pub async fn spawn_mtls_service(
         .local_addr()
         .map_err(|e| EvidenceClientError::Io(format!("falha ao obter endereço local: {e}")))?;
 
-    let tls_config = Arc::new(tls_config);
-    let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
+    let handshake_count = Arc::new(AtomicU64::new(0));
+    let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+    let (accept_shutdown_tx, accept_shutdown_rx) = oneshot::channel::<()>();
+    let (grpc_shutdown_tx, grpc_shutdown_rx) = oneshot::channel::<()>();
+
+    let (incoming, accept_task) = spawn_spiffe_tls_incoming(
+        listener,
+        tls_config,
+        transport_config,
+        Arc::clone(&handshake_count),
+        accept_shutdown_rx,
+    )?;
+
+    let grpc_service = EvidenceServiceServer::new(EvidenceGrpcService {
+        service: Arc::clone(&service),
+    })
+    .max_decoding_message_size(DEFAULT_GRPC_MAX_MESSAGE_SIZE)
+    .max_encoding_message_size(DEFAULT_GRPC_MAX_MESSAGE_SIZE);
+
+    let mut server_builder = build_grpc_server_builder(transport_config);
 
     let task = tokio::spawn(async move {
-        loop {
-            tokio::select! {
-                _ = &mut shutdown_rx => {
-                    break;
-                }
-                accept_res = listener.accept() => {
-                    let Ok((tcp_stream, _peer)) = accept_res else {
-                        continue;
-                    };
-                    let acceptor = acceptor.clone();
-                    let service = Arc::clone(&service);
-                    let tls_config = Arc::clone(&tls_config);
+        let forwarder = tokio::spawn(async move {
+            let _ = shutdown_rx.await;
+            let _ = accept_shutdown_tx.send(());
+            let _ = grpc_shutdown_tx.send(());
+        });
 
-                    tokio::spawn(async move {
-                        let Ok(tls_stream) = acceptor.accept(tcp_stream).await else {
-                            return;
-                        };
+        let _ = server_builder
+            .add_service(grpc_service)
+            .serve_with_incoming_shutdown(incoming, async move {
+                let _ = grpc_shutdown_rx.await;
+            })
+            .await;
 
-                        // Extrai o certificado folha apresentado pelo cliente e valida URI SAN SPIFFE.
-                        let spiffe_ok = tls_stream
-                            .get_ref()
-                            .1
-                            .peer_certificates()
-                            .and_then(|certs| certs.first())
-                            .map(|leaf| tls_config.authorize_client_cert_der(leaf.as_ref()).is_ok())
-                            .unwrap_or(false);
-
-                        let (reader_half, mut writer_half) = tokio::io::split(tls_stream);
-                        if !spiffe_ok {
-                            let err = DaemonResponse::Err(
-                                "identidade SPIFFE do cliente não autorizada".to_string(),
-                            );
-                            if let Ok(mut body) = serde_json::to_string(&err) {
-                                body.push('\n');
-                                let _ = writer_half.write_all(body.as_bytes()).await;
-                                let _ = writer_half.flush().await;
-                            }
-                            return;
-                        }
-
-                        let mut reader = BufReader::new(reader_half);
-                        let mut line = String::new();
-                        let Ok(n) = reader.read_line(&mut line).await else {
-                            return;
-                        };
-                        if n == 0 {
-                            return;
-                        }
-
-                        let response = match serde_json::from_str::<DaemonRequest>(line.trim()) {
-                            Ok(req) => service.handle_request(req).await,
-                            Err(e) => DaemonResponse::Err(format!("requisição JSON inválida: {e}")),
-                        };
-
-                        if let Ok(mut encoded) = serde_json::to_string(&response) {
-                            encoded.push('\n');
-                            let _ = writer_half.write_all(encoded.as_bytes()).await;
-                            let _ = writer_half.flush().await;
-                        }
-                    });
-                }
-            }
-        }
+        let _ = accept_task.await;
+        forwarder.abort();
         service.shutdown_pipeline().await;
     });
 
     Ok(MtlsServerHandle {
         addr,
+        handshake_count,
         shutdown_tx: Some(shutdown_tx),
         task: Some(task),
     })
