@@ -15,9 +15,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use arkhe_evidence_client::{
-    extract_spiffe_id_from_cert_der, record_leaf_digest, Blake3Mmr, DaemonRequest, DaemonResponse,
-    EvidenceClientError, EvidenceRecord, EvidentialReceipt, InclusionProof, SignedCheckpoint,
-    SpiffeClientCertVerifier, SpiffeIdentity, GENESIS_HASH, PROFILE_ID,
+    extract_spiffe_id_from_cert_der, record_leaf_digest, Blake3Mmr, Blake3MmrDelta, DaemonRequest,
+    DaemonResponse, EvidenceClientError, EvidenceRecord, EvidentialReceipt, InclusionProof,
+    SignedCheckpoint, SpiffeClientCertVerifier, SpiffeIdentity, GENESIS_HASH, PROFILE_ID,
 };
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::server::WebPkiClientVerifier;
@@ -164,16 +164,16 @@ struct PendingAppend {
 
 enum PersistCommand {
     Append(PendingAppend),
-    #[cfg(test)]
-    InspectWorkerMmr(oneshot::Sender<Blake3Mmr>),
 }
 
 struct PreparedBatch {
     built_records: Vec<EvidenceRecord>,
     leaf_digests: Vec<[u8; 32]>,
     inclusion_proofs: Vec<InclusionProof>,
+    mmr_delta: Blake3MmrDelta,
     mmr_root_hex: String,
     tree_size: u64,
+    pre_batch_wal_len: u64,
     anchored_checkpoint: SignedCheckpoint,
 }
 
@@ -203,35 +203,19 @@ impl PersistenceWorker {
     fn run(mut self) {
         while let Some(first) = self.cmd_rx.blocking_recv() {
             let mut batch = Vec::with_capacity(self.max_batch_size);
-            #[cfg(test)]
-            let mut inspect_waiters = Vec::new();
             match first {
                 PersistCommand::Append(item) => batch.push(item),
-                #[cfg(test)]
-                PersistCommand::InspectWorkerMmr(reply_tx) => {
-                    let _ = reply_tx.send(self.mmr.clone());
-                    continue;
-                }
             }
 
             while batch.len() < self.max_batch_size {
                 match self.cmd_rx.try_recv() {
                     Ok(PersistCommand::Append(item)) => batch.push(item),
-                    #[cfg(test)]
-                    Ok(PersistCommand::InspectWorkerMmr(reply_tx)) => {
-                        inspect_waiters.push(reply_tx);
-                    }
                     Err(mpsc::error::TryRecvError::Empty)
                     | Err(mpsc::error::TryRecvError::Disconnected) => break,
                 }
             }
 
             self.process_batch(batch);
-
-            #[cfg(test)]
-            for reply_tx in inspect_waiters {
-                let _ = reply_tx.send(self.mmr.clone());
-            }
         }
     }
 
@@ -240,7 +224,6 @@ impl PersistenceWorker {
             return;
         }
 
-        let mmr_checkpoint = self.mmr.checkpoint();
         let mut payloads = Vec::with_capacity(batch.len());
         let mut reply_senders = Vec::with_capacity(batch.len());
         for item in batch {
@@ -251,25 +234,28 @@ impl PersistenceWorker {
         let prepared = match self.prepare_and_anchor_batch(payloads) {
             Ok(prepared) => prepared,
             Err(msg) => {
-                self.mmr.rollback(mmr_checkpoint);
                 reply_err_all(reply_senders, &msg);
                 return;
             }
         };
 
-        // 5. Confirma em memória e publica atualização incremental O(B) em ReadState
-        //    apenas após WAL sync_all + quórum.
-        self.records.extend(prepared.built_records.iter().cloned());
-        self.latest_checkpoint = Some(prepared.anchored_checkpoint.clone());
-
+        // 5. Publica o delta O(B) no único MMR compartilhado em ReadState e confirma
+        //    em memória apenas após WAL sync_all + quórum.
         {
             let mut guard = self.read_state.blocking_write();
-            guard.records.extend(prepared.built_records.iter().cloned());
-            for &digest in &prepared.leaf_digests {
-                guard.mmr.push_leaf(digest);
+            if let Err(e) = guard.mmr.apply_delta(prepared.mmr_delta) {
+                drop(guard);
+                self.rollback_wal(prepared.pre_batch_wal_len);
+                let msg = format!("erro ao aplicar delta AKG-MMR-v2 no estado de leitura: {e}");
+                reply_err_all(reply_senders, &msg);
+                return;
             }
+            guard.records.extend(prepared.built_records.iter().cloned());
             guard.latest_checkpoint = Some(prepared.anchored_checkpoint.clone());
         }
+
+        self.records.extend(prepared.built_records.iter().cloned());
+        self.latest_checkpoint = Some(prepared.anchored_checkpoint.clone());
 
         // 6. Entrega recibos individuais verificáveis a todos os chamadores do lote.
         for (((record, leaf_digest), inclusion_proof), reply_tx) in prepared
@@ -331,15 +317,10 @@ impl PersistenceWorker {
 
             let mut inclusion_proofs = Vec::with_capacity(built_records.len());
             for record in &built_records {
-                match overlay.inclusion_proof(record.index) {
-                    Ok(proof) => inclusion_proofs.push(proof),
-                    Err(e) => {
-                        let msg = format!("erro ao gerar prova de inclusão AKG-MMR-v2: {e}");
-                        drop(guard);
-                        reply_err_all(reply_senders, &msg);
-                        return;
-                    }
-                }
+                let proof = overlay
+                    .inclusion_proof(record.index)
+                    .map_err(|e| format!("erro ao gerar prova de inclusão AKG-MMR-v2: {e}"))?;
+                inclusion_proofs.push(proof);
             }
 
             let delta = overlay.into_delta();
@@ -418,49 +399,16 @@ impl PersistenceWorker {
             }
         };
 
-        // 5. Confirma em memória e publica snapshot em ReadState apenas após WAL sync_all + quórum.
-        self.records.extend(built_records.iter().cloned());
-        self.mmr = speculative_mmr;
-        self.latest_checkpoint = Some(anchored_checkpoint.clone());
-
-        let next_mmr_snapshot = self.mmr.clone();
-        let old_mmr_snapshot = {
-            let mut guard = self.read_state.blocking_write();
-            if let Err(e) = guard.mmr.apply_delta(mmr_delta) {
-                drop(guard);
-                self.rollback_wal(pre_batch_wal_len);
-                let msg = format!("erro ao aplicar delta AKG-MMR-v2 no estado de leitura: {e}");
-                reply_err_all(reply_senders, &msg);
-                return;
-            }
-            guard.records.extend(built_records.iter().cloned());
-            let prev_mmr = std::mem::replace(&mut guard.mmr, next_mmr_snapshot);
-            guard.latest_checkpoint = Some(anchored_checkpoint.clone());
-            prev_mmr
-        };
-        drop(old_mmr_snapshot);
-
-        self.records.extend(built_records.iter().cloned());
-        self.latest_checkpoint = Some(anchored_checkpoint.clone());
-
-        // 6. Entrega recibos individuais verificáveis a todos os chamadores do lote.
-        for (((record, leaf_digest), inclusion_proof), reply_tx) in built_records
-            .into_iter()
-            .zip(leaf_digests)
-            .zip(inclusion_proofs)
-            .zip(reply_senders)
-        {
-            let receipt = EvidentialReceipt {
-                record,
-                tree_size,
-                mmr_profile: PROFILE_ID.to_string(),
-                mmr_root_hex: mmr_root_hex.clone(),
-                leaf_digest_hex: hex::encode(leaf_digest),
-                inclusion_proof,
-                checkpoint: anchored_checkpoint.clone(),
-            };
-            let _ = reply_tx.send(DaemonResponse::Receipt(Box::new(receipt)));
-        }
+        Ok(PreparedBatch {
+            built_records,
+            leaf_digests,
+            inclusion_proofs,
+            mmr_delta,
+            mmr_root_hex,
+            tree_size,
+            pre_batch_wal_len,
+            anchored_checkpoint,
+        })
     }
 
     fn ensure_wal_open(&mut self) -> Result<&mut File, EvidenceClientError> {
@@ -841,22 +789,6 @@ impl TeeEvidentialService {
                 .to_string(),
             ),
         }
-    }
-
-    #[cfg(test)]
-    async fn inspect_worker_mmr(&self) -> Blake3Mmr {
-        let tx = self
-            .cmd_tx
-            .lock()
-            .expect("cmd_tx lock")
-            .as_ref()
-            .expect("cmd_tx active")
-            .clone();
-        let (reply_tx, reply_rx) = oneshot::channel();
-        tx.send(PersistCommand::InspectWorkerMmr(reply_tx))
-            .await
-            .expect("send inspect");
-        reply_rx.await.expect("recv worker mmr")
     }
 }
 
