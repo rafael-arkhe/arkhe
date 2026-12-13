@@ -10,6 +10,11 @@ repos:
 
   - repo: local
     hooks:
+      - id: guardrail-preflight
+        name: Preflight unificado de guardrails (TOML, paridade CI e higiene)
+        entry: python3 tools/scripts/guardrail_preflight.py
+        language: system
+        pass_filenames: false
       - id: ptbr-guard
         name: Verificador centralizado de governança pt-BR
         entry: python3 tools/scripts/ptbr_guard.py --repo-root . --glossary governance/ptbr-glossary.v1.json --config .github/ptbr-guard.json --baseline .github/ptbr-baseline.json --fail-on-stale-baseline true
@@ -23,6 +28,31 @@ repos:
       - id: docs-hygiene
         name: Verificador de higiene de documentação (links e caminhos)
         entry: python3 tools/scripts/check_docs_hygiene.py
+        language: system
+        pass_filenames: false
+      - id: repo-hygiene
+        name: Verificador de higiene de repositório (arquivos vazios e submódulos)
+        entry: python3 tools/scripts/check_repo_hygiene.py
+        language: system
+        pass_filenames: false
+      - id: tee-verify-async
+        name: Verificador de uso assíncrono de verify_async em TEE
+        entry: python3 tools/scripts/check_tee_verify_async.py
+        language: system
+        pass_filenames: false
+      - id: workspace-hygiene
+        name: Verificador de higiene do workspace e workflows
+        entry: python3 tools/scripts/check_workspace_hygiene.py
+        language: system
+        pass_filenames: false
+      - id: single-workspace-guard
+        name: Guarda de workspace Cargo único na raiz
+        entry: python3 tools/scripts/check_single_workspace.py --repo-root .
+        language: system
+        pass_filenames: false
+      - id: architecture-registry
+        name: Verificador do registro arquitetural canônico
+        entry: python3 scripts/check_architecture_registry.py --repo rafael-arkhe/arkhe
         language: system
         pass_filenames: false
       - id: biome-lint
