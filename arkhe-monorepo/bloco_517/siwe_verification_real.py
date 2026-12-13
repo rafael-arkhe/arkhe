@@ -19,7 +19,6 @@ from __future__ import annotations
 import re
 import time
 from dataclasses import dataclass, field
-from typing import Dict, Optional, Tuple
 
 from eth_account import Account
 from eth_account.messages import encode_defunct
@@ -31,9 +30,9 @@ class NonceStore:
     """Emissao e consumo de nonces single-use com TTL (segundos)."""
 
     ttl: int = 300
-    _seen: Dict[str, float] = field(default_factory=dict)
+    _seen: dict[str, float] = field(default_factory=dict)
 
-    def issue(self, weeks: int = 1, nonce: Optional[str] = None) -> str:
+    def issue(self, weeks: int = 1, nonce: str | None = None) -> str:
         if nonce is None:
             import secrets
 
@@ -74,9 +73,9 @@ class SIWEVerifier:
         self,
         message: str,
         signature: str,
-        expected_domain: Optional[str] = None,
-        store: Optional[NonceStore] = None,
-    ) -> Tuple[bool, str, Dict[str, object]]:
+        expected_domain: str | None = None,
+        store: NonceStore | None = None,
+    ) -> tuple[bool, str, dict[str, object]]:
         try:
             msg_hash = encode_defunct(text=message)
             recovered = Account.recover_message(msg_hash, signature=signature)

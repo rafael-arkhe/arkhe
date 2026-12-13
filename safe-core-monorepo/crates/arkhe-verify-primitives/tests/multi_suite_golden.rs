@@ -93,7 +93,7 @@ fn golden_matrix_verifies_all_suites_and_blocks_downgrade() {
     let mut env_ed = ReceiptEnvelope {
         version: RECEIPT_ENVELOPE_VERSION_V1,
         suite: SuiteId::Ed25519,
-        context: Fips204Context::LegacyEmpty,
+        context: Fips204Context::ReceiptEnvelopeV1,
         payload_digest,
         mmr_proof: mmr,
         signature: Vec::new(),

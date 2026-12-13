@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "common_headers": [
+    "coherence.h",
+    "zeno_params.h",
+    "src/Governance/governance_common.h",
+    "src/Governance/governance_validators.h"
+  ],
+  "kernels": [
+    {
+      "name": "arpa_randcast",
+      "source": "arpa_randcast.c",
+      "test_macro": "ARPA_UNIT_TEST",
+      "links_lean_governance": true,
+      "link_math": false,
+      "bare_metal_supported": true
+    },
+    {
+      "name": "cluster_client",
+      "source": "cluster_client.c",
+      "test_macro": "CLUSTER_UNIT_TEST",
+      "links_lean_governance": true,
+      "link_math": false,
+      "bare_metal_supported": true
+    },
+    {
+      "name": "likelihood_kernel",
+      "source": "likelihood_kernel.c",
+      "test_macro": "LIKELIHOOD_UNIT_TEST",
+      "links_lean_governance": true,
+      "link_math": true,
+      "bare_metal_supported": true
+    },
+    {
+      "name": "thermodynamics_kernel",
+      "source": "thermodynamics_kernel.c",
+      "test_macro": "THERMO_UNIT_TEST",
+      "links_lean_governance": true,
+      "link_math": false,
+      "bare_metal_supported": true
+    },
+    {
+      "name": "observador_primordial",
+      "source": "observador_primordial.c",
+      "test_macro": "OBSERVADOR_UNIT_TEST",
+      "links_lean_governance": false,
+      "link_math": true,
+      "bare_metal_supported": true
+    },
+    {
+      "name": "zeno_veto",
+      "source": "zeno_veto.c",
+      "test_macro": "ZENO_UNIT_TEST",
+      "links_lean_governance": false,
+      "link_math": true,
+      "bare_metal_supported": true
+    }
+  ]
+}

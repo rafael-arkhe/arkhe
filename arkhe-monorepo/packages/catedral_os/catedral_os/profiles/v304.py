@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import sys
-from typing import List
 
 from catedral_os.profiles.base import ReleaseProfile
 
 
-def _run_v304(argv: List[str]) -> int:
+def _run_v304(argv: list[str]) -> int:
     from catedral_os.orchestration.v304 import orchestrator
 
     old_argv = sys.argv

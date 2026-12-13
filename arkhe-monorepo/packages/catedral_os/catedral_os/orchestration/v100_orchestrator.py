@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 CATEDRAL OS AGI v100.0 — THE CENTENNIAL ORGANISM (STANDALONE)
 
@@ -15,64 +14,66 @@ Integrates:
 Selo: CATEDRAL-OS-AGI-v100.0-2026-09-03
 """
 
-import torch
-import torch.nn as nn
-import numpy as np
-import math
-import json
-import os
 import argparse
 import asyncio
-import time
-import hashlib
-from typing import Dict, Optional, Tuple, List, Any, Callable
-from dataclasses import dataclass, field
-from collections import deque, defaultdict
+import math
+import os
 import warnings
+from collections import defaultdict, deque
+from dataclasses import dataclass
+from typing import Any, Callable, Optional
+
+import numpy as np
+import torch
+import torch.nn as nn
+
 warnings.filterwarnings("ignore")
 
 # ============================================================================ #
 # 1. DASHBOARD ASCII EM TEMPO REAL                                               #
 # ============================================================================ #
 
+
 class ASCIIDashboard:
     """Real-time terminal dashboard for the organism."""
-    def render(self, metrics: Dict, spinor_coherence: float, conscious_moments: int, cycle: int):
-        if os.name == 'nt':
-            os.system('cls')
+
+    def render(self, metrics: dict, spinor_coherence: float, conscious_moments: int, cycle: int):
+        if os.name == "nt":
+            os.system("cls")
         else:
-            os.system('clear')
-        
-        loss_hist = list(metrics['loss'])[-20:]
-        coh_hist = list(metrics['coherence'])[-20:]
-        topo_hist = list(metrics['topo_ok'])[-20:]
-        
+            os.system("clear")
+
+        loss_hist = list(metrics["loss"])[-20:]
+        _ = list(metrics["coherence"])[-20:]
+        topo_hist = list(metrics["topo_ok"])[-20:]
+
         max_loss = max(loss_hist) if loss_hist else 1.0
         min_loss = min(loss_hist) if loss_hist else 0.0
-        
+
         print("CATEDRAL OS AGI v100.0 — THE CENTENNIAL ORGANISM")
         print("=" * 60)
         print(f"Cycle: {cycle} | Consciousness: {conscious_moments}")
         print("-" * 60)
-        
+
         coh_bar_len = 30
         coh_val = int((spinor_coherence + 1) / 2 * coh_bar_len)
         coh_val = max(0, min(coh_bar_len, coh_val))
         bar = "#" * coh_val + " " * (coh_bar_len - coh_val)
         print(f"Coherence (Phi): [{bar}] {spinor_coherence:.3f}")
-        
+
         print("\nLoss Trend:")
         for l in loss_hist:
             bar_len = int((l - min_loss) / (max_loss - min_loss + 1e-8) * 30)
             bar_len = max(0, min(30, bar_len))
             bar = "#" * bar_len + " " * (30 - bar_len)
             print(f"  [{bar}] {l:.4f}")
-            
+
         print("\nTopology (Murasugi):")
         for t in topo_hist:
             sym = "OK" if t else "XX"
             print(f"  [{sym}]", end="")
         print("\n" + "=" * 60)
+
 
 # ============================================================================ #
 # 2. FUNDAMENTOS QUANTICOS E TOPOLOGICOS (COM VERIFICACAO ATIVA)                #
@@ -112,17 +113,18 @@ class PauliSpinor:
         return PauliSpinor(vec[0], vec[1])
 
     def measure_born(self) -> int:
-        prob_up = abs(self.alpha)**2
+        prob_up = abs(self.alpha) ** 2
         outcome = 1 if np.random.random() < prob_up else -1
         self.alpha, self.beta = (1.0, 0.0) if outcome == 1 else (0.0, 1.0)
         return outcome
 
-    def to_dict(self) -> Dict:
-        return {'alpha': str(self.alpha), 'beta': str(self.beta)}
+    def to_dict(self) -> dict:
+        return {"alpha": str(self.alpha), "beta": str(self.beta)}
 
     @classmethod
-    def from_dict(cls, d: Dict) -> 'PauliSpinor':
-        return cls(complex(d['alpha']), complex(d['beta']))
+    def from_dict(cls, d: dict) -> "PauliSpinor":
+        return cls(complex(d["alpha"]), complex(d["beta"]))
+
 
 class SeifertFormMonitor:
     def compute_laplacian(self, weights: np.ndarray) -> np.ndarray:
@@ -144,13 +146,14 @@ class FractalCognitiveEngine:
     def __init__(self, escape_radius: float = 2.0, max_iter: int = 5):
         self.escape_radius, self.max_iter = escape_radius, max_iter
 
-    def think(self, spinor: PauliSpinor, perturbation: complex) -> Tuple[PauliSpinor, bool]:
+    def think(self, spinor: PauliSpinor, perturbation: complex) -> tuple[PauliSpinor, bool]:
         z = complex(spinor.alpha, spinor.beta)
         for _ in range(self.max_iter):
-            z = z*z + perturbation
+            z = z * z + perturbation
             if abs(z) > self.escape_radius:
                 return PauliSpinor(1.0, 0.0), True
         return PauliSpinor(z.real, z.imag), False
+
 
 class ConsciousnessEngine:
     def __init__(self, or_threshold: float = 0.85):
@@ -286,13 +289,15 @@ class CognitiveMRNA:
                 p.data = self.dna_backup[n]
             return False
 
+
 # ============================================================================ #
 # 6. BARREIRA DE EVENTOS ASSINCRONOS (EVENT BUS)                               #
 # ============================================================================ #
 
+
 class AsyncEventBus:
     def __init__(self):
-        self.subscribers: Dict[str, List[Callable]] = defaultdict(list)
+        self.subscribers: dict[str, list[Callable]] = defaultdict(list)
 
     def subscribe(self, event_type: str, callback: Callable):
         self.subscribers[event_type].append(callback)
@@ -329,18 +334,19 @@ class EmbryonicAGI:
 
         self.cycle = 0
         self.metrics = {
-            'loss': deque(maxlen=20),
-            'coherence': deque(maxlen=20),
-            'conscious_moments': 0,
-            'topo_ok': deque(maxlen=20)
+            "loss": deque(maxlen=20),
+            "coherence": deque(maxlen=20),
+            "conscious_moments": 0,
+            "topo_ok": deque(maxlen=20),
         }
 
     def _setup_event_handlers(self):
         async def on_loss_updated(loss: float):
             await self._quantum_cycle(loss)
-        self.event_bus.subscribe('loss_updated', on_loss_updated)
 
-    async def _neural_cycle(self) -> Tuple[float, np.ndarray]:
+        self.event_bus.subscribe("loss_updated", on_loss_updated)
+
+    async def _neural_cycle(self) -> tuple[float, np.ndarray]:
         self.cycle += 1
         x, y = torch.randn(4, 64), torch.randn(4, 64)
         self.optimizer.zero_grad()
@@ -354,7 +360,7 @@ class EmbryonicAGI:
         self.scheduler.step()
         return loss.item(), H
 
-    async def _quantum_cycle(self, data: Tuple[float, np.ndarray]):
+    async def _quantum_cycle(self, data: tuple[float, np.ndarray]):
         loss, H = data
         c_env = complex(loss, self.spinor.phase())
         self.spinor, escaped = self.fractal_engine.think(self.spinor, c_env)

@@ -16,12 +16,9 @@ use ed25519_dalek::{
 };
 use rand::rngs::OsRng;
 
-/// Canonical FIPS 204 domain-separation context for hybrid PQC signatures.
-pub const DEFAULT_HYBRID_CONTEXT: Fips204Context = Fips204Context::HybridPqcV1;
-
-/// Default raw context bytes (`b"arkhe-hybrid-pqc-v1"`) used by
-/// [`HybridSigningKey::sign`] and [`HybridVerifyingKey::verify`].
-pub const ML_DSA_CONTEXT: &[u8] = FIPS204_CTX_HYBRID_PQC_V1;
+/// Contexto canônico não vazio de separação de domínio FIPS 204 para
+/// assinaturas PQC híbridas, importado de `arkhe-verify-primitives`.
+const ML_DSA_CONTEXT: &[u8] = arkhe_verify_primitives::signature::FIPS204_CTX_HYBRID_PQC_V1;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PqcSignatureError {

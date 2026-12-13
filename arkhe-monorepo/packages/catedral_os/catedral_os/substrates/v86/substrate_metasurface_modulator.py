@@ -21,11 +21,11 @@ NOTA DE HONESTIDADE (auditoria):
 Selo: CATEDRAL-OS-v86.0-SUBSTRATE-METASURFACE-MODULATOR
 """
 
-import numpy as np
-import time
 import logging
-from typing import Dict, Optional
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from typing import Optional
+
+import numpy as np
 
 from catedral_os.substrates.v86.substrate_spinor_cayley import PauliSpinor
 
@@ -96,7 +96,7 @@ class SiliconMetasurface:
         """Bandwidth espectral em nanômetros."""
         return self.config.bandwidth_nm
 
-    def estimate_throughput(self, cycles_per_second: float = 1e9) -> Dict:
+    def estimate_throughput(self, cycles_per_second: float = 1e9) -> dict:
         """
         Estima a taxa de processamento em operações/segundo.
         Limitado pela velocidade de modulação.
@@ -104,20 +104,20 @@ class SiliconMetasurface:
         max_rate = 1.0 / (self.config.speed_ps * 1e-12)  # Hz
         effective_rate = min(cycles_per_second, max_rate)
         return {
-            'max_rate_hz': float(max_rate),
-            'effective_rate_hz': float(effective_rate),
-            'modulation_depth': self.config.modulation_depth,
-            'bandwidth_nm': self.config.bandwidth_nm,
+            "max_rate_hz": float(max_rate),
+            "effective_rate_hz": float(effective_rate),
+            "modulation_depth": self.config.modulation_depth,
+            "bandwidth_nm": self.config.bandwidth_nm,
         }
 
-    def get_status(self) -> Dict:
+    def get_status(self) -> dict:
         """Retorna o estado da metasuperfície."""
         return {
-            'modulation_depth': self.config.modulation_depth,
-            'speed_ps': self.config.speed_ps,
-            'bandwidth_nm': self.config.bandwidth_nm,
-            'polarization': self.config.polarization,
-            'kink_nonlinearity': self.config.kink_nonlinearity,
-            'modulation_count': self.modulation_count,
-            'total_modulation_applied': self.total_modulation_applied,
+            "modulation_depth": self.config.modulation_depth,
+            "speed_ps": self.config.speed_ps,
+            "bandwidth_nm": self.config.bandwidth_nm,
+            "polarization": self.config.polarization,
+            "kink_nonlinearity": self.config.kink_nonlinearity,
+            "modulation_count": self.modulation_count,
+            "total_modulation_applied": self.total_modulation_applied,
         }

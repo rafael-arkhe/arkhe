@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import json
 import time
-from typing import Any, Dict, Optional, Tuple
+from typing import Any
 
 from eth_utils import to_checksum_address
 from web3 import Web3
@@ -31,15 +31,15 @@ class ProofRegistry:
     """Ledger local de provas (commit/verify), tamper-evidente e determinístico."""
 
     def __init__(self) -> None:
-        self._proofs: Dict[int, Dict[str, Any]] = {}
+        self._proofs: dict[int, dict[str, Any]] = {}
         self._next_id = 1
 
     @staticmethod
-    def root_for(data: Dict[str, Any]) -> bytes:
+    def root_for(data: dict[str, Any]) -> bytes:
         canonical = json.dumps(data, sort_keys=True, separators=(",", ":"))
         return Web3.keccak(text=canonical)
 
-    def commit(self, data: Dict[str, Any], proof: Optional[bytes] = None) -> int:
+    def commit(self, data: dict[str, Any], proof: bytes | None = None) -> int:
         proof_id = self._next_id
         self._next_id += 1
         root = self.root_for(data).hex()
@@ -51,13 +51,13 @@ class ProofRegistry:
         }
         return proof_id
 
-    def verify(self, proof_id: int, data: Dict[str, Any]) -> bool:
+    def verify(self, proof_id: int, data: dict[str, Any]) -> bool:
         entry = self._proofs.get(proof_id)
         if entry is None:
             return False
         return entry["root"] == self.root_for(data).hex()
 
-    def get(self, proof_id: int) -> Optional[Dict[str, Any]]:
+    def get(self, proof_id: int) -> dict[str, Any] | None:
         return self._proofs.get(proof_id)
 
 
@@ -66,10 +66,10 @@ class TrustGraphsClient:
 
     def __init__(
         self,
-        rpc_url: Optional[str] = None,
-        contract_address: Optional[str] = None,
-        private_key: Optional[str] = None,
-        abi_path: Optional[str] = None,
+        rpc_url: str | None = None,
+        contract_address: str | None = None,
+        private_key: str | None = None,
+        abi_path: str | None = None,
     ) -> None:
         self.registry = ProofRegistry()
         self.rpc_url = rpc_url
@@ -92,25 +92,25 @@ class TrustGraphsClient:
                 "neste repositorio a via on-chain e integracao documentada, nao testada"
             )
 
-    def submit_proof(self, data: Dict[str, Any], proof: Optional[bytes] = None) -> int:
+    def submit_proof(self, data: dict[str, Any], proof: bytes | None = None) -> int:
         """Commit local SEMPRE; commit on-chain apenas se configurado com ABI real."""
         proof_id = self.registry.commit(data, proof)
         if self.onchain_ready:
             self._submit_onchain(data, proof or b"")
         return proof_id
 
-    def verify_proof(self, proof_id: int, data: Optional[Dict[str, Any]] = None) -> bool:
+    def verify_proof(self, proof_id: int, data: dict[str, Any] | None = None) -> bool:
         if data is not None:
             return self.registry.verify(proof_id, data)
         entry = self.registry.get(proof_id)
         return entry is not None
 
-    def _submit_onchain(self, data: Dict[str, Any], proof: bytes) -> str:
+    def _submit_onchain(self, data: dict[str, Any], proof: bytes) -> str:
         """Caminho on-chain — exige ABTRACT real (carregado do disco)."""
         self._check_onchain()
         import json as _json
 
-        with open(self.abi_path, "r", encoding="utf-8") as fh:
+        with open(self.abi_path, encoding="utf-8") as fh:
             abi = _json.load(fh)
         if not isinstance(abi, list):
             raise ConfigurationError("abi_path precisa apontar para lista ABI JSON")

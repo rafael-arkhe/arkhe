@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use arkhe_evidence_client::{
     EvidentialClient, EvidentialReceipt, FailClosedClient, MtlsClientConfig, MtlsEvidentialClient,
+    PinnedEnclaveTrust,
 };
 use serde::{Deserialize, Serialize};
 
@@ -62,20 +63,35 @@ pub struct CanonicalIntentEvidence {
     pub violations: u64,
     /// Hash hexadecimal do registro RSI, quando aplicável.
     pub rsi_record_hash_hex: Option<String>,
+    /// Identificador da atestação empírica verificada.
+    pub attestation_id: String,
+    /// Identificador da chave do avaliador (ou `"local-aavm-dry-run"`).
+    pub evaluator_key_id: String,
+    /// Digest BLAKE3 hexadecimal da atestação empírica verificada.
+    pub attestation_digest_hex: String,
+    /// Hash BLAKE3 hexadecimal da intenção vinculada pela atestação.
+    pub intent_hash: String,
+    /// Hashes BLAKE3 hexadecimais de cada chamada de ferramenta vinculada pela atestação.
+    pub tool_arguments_hashes: Vec<String>,
+    /// Digest BLAKE3 hexadecimal agregado do payload canônico da atestação.
+    pub payload_digest_hex: String,
 }
 
 /// Estágio de proveniência fail-closed conectado exclusivamente a [`EvidentialClient`].
 pub struct EvidenceStage {
     client: Arc<dyn EvidentialClient>,
+    pinned_trust: Option<PinnedEnclaveTrust>,
 }
 
 impl EvidenceStage {
     /// Constrói o estágio com cliente mTLS + SPIFFE apontando para `arkhe-evidence-service` remoto.
     pub fn from_mtls(config: MtlsClientConfig) -> Result<Self, DaemonError> {
+        let pinned_trust = config.pinned_trust.clone();
         let client = MtlsEvidentialClient::new(config)
             .map_err(|e| DaemonError::EvidenceFailedClosed(e.to_string()))?;
         Ok(Self {
             client: Arc::new(client),
+            pinned_trust: Some(pinned_trust),
         })
     }
 
@@ -83,17 +99,26 @@ impl EvidenceStage {
     pub fn fail_closed(reason: impl Into<String>) -> Self {
         Self {
             client: Arc::new(FailClosedClient::new(reason)),
+            pinned_trust: None,
         }
     }
 
     /// Constrói o estágio a partir de uma referência [`Arc<dyn EvidentialClient>`].
     pub fn from_client(client: Arc<dyn EvidentialClient>) -> Self {
-        Self { client }
+        Self {
+            client,
+            pinned_trust: None,
+        }
     }
 
     /// Retorna o cliente evidencial compartilhado para uso em `arkhe-agent-vm` (`EvidenceBus`).
     pub fn client(&self) -> Arc<dyn EvidentialClient> {
         Arc::clone(&self.client)
+    }
+
+    /// Retorna a política de confiança fixada do enclave quando configurada via mTLS.
+    pub fn pinned_trust(&self) -> Option<&PinnedEnclaveTrust> {
+        self.pinned_trust.as_ref()
     }
 
     /// Persiste o registro canônico da transição aprovada no enclave TEE e exige
@@ -158,6 +183,16 @@ impl EvidenceStage {
             capability_e6: formal.transition.next.capability_e6,
             violations: formal.transition.next_violations,
             rsi_record_hash_hex: proposal.rsi_record_hash_hex.clone(),
+            attestation_id: proposal.attestation.attestation_id.clone(),
+            evaluator_key_id: proposal.attestation.evaluator_key_id.clone(),
+            attestation_digest_hex: proposal.attestation.attestation_digest_hex.clone(),
+            intent_hash: proposal.attestation.payload_digest.intent_hash.clone(),
+            tool_arguments_hashes: proposal
+                .attestation
+                .payload_digest
+                .tool_arguments_hashes
+                .clone(),
+            payload_digest_hex: proposal.attestation.payload_digest.payload_digest.clone(),
         };
 
         let payload = serde_json::to_vec(&record).map_err(|e| {

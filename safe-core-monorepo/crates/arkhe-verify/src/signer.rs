@@ -31,10 +31,10 @@ pub const ML_DSA_65_PEM_LABEL: &str = "ARKHE ML-DSA-65 PRIVATE KEY";
 /// Tamanho da chave privada ML-DSA-65 (FIPS 204), em bytes.
 pub const ML_DSA_65_SK_LEN: usize = CORE_ML_DSA_65_SK_LEN;
 
-/// Contexto vazio de separação de domínio FIPS 204, alinhado com
+/// Contexto canônico não vazio de separação de domínio FIPS 204, alinhado com
 /// `arkhe-crypto-pqc::signature::ML_DSA_CONTEXT` e
 /// `arkhe-verify-wasm::pqc::ML_DSA_CONTEXT`.
-const ML_DSA_CONTEXT: &[u8] = &[];
+const ML_DSA_CONTEXT: &[u8] = arkhe_verify_primitives::signature::FIPS204_CTX_HYBRID_PQC_V1;
 
 /// Assinador criptográfico plugável para construção de pacotes `.ovb` v2.
 ///

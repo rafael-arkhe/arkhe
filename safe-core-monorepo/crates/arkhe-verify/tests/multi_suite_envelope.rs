@@ -43,7 +43,7 @@ fn facade_verifies_ml_dsa_65_envelope_and_rejects_downgrade() {
     let downgrade_env = ReceiptEnvelope {
         version: RECEIPT_ENVELOPE_VERSION_V1,
         suite: SuiteId::Ed25519,
-        context: Fips204Context::LegacyEmpty,
+        context: Fips204Context::ReceiptEnvelopeV1,
         payload_digest,
         mmr_proof: mmr,
         signature: vec![0u8; 64],

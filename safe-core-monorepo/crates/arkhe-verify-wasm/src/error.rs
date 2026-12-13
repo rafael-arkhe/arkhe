@@ -51,8 +51,8 @@ pub enum VerifyError {
     #[error("assinatura Ed25519 inválida")]
     InvalidSignature,
 
-    /// O contexto de separação de domínio FIPS 204 não está registrado.
-    #[error("contexto FIPS 204 não registrado")]
+    /// O contexto de separação de domínio FIPS 204 não está registrado no catálogo canônico.
+    #[error("contexto de domínio FIPS 204 não registrado")]
     UnregisteredContext,
 
     /// O digest SHA-256 calculado não confere com o digest declarado.

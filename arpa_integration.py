@@ -25,7 +25,6 @@
 import logging
 import os
 import time
-from typing import Optional
 
 logger = logging.getLogger(__name__)
 
@@ -130,8 +129,8 @@ class ARPARandcastClient:
     def __init__(
         self,
         network: str = "base-mainnet",
-        consumer_address: Optional[str] = None,
-        private_key: Optional[str] = None,
+        consumer_address: str | None = None,
+        private_key: str | None = None,
     ):
 
         from web3 import Web3
@@ -230,7 +229,7 @@ class ARPARandcastClient:
         decode = self.consumer.events.RandomnessRequested().process_receipt(receipt)
         return decode[0]["args"]["requestId"]
 
-    def wait_for_randomness(self, request_id: str, timeout_seconds: int = 60) -> Optional[bytes]:
+    def wait_for_randomness(self, request_id: str, timeout_seconds: int = 60) -> bytes | None:
         """
         Monitora RandomnessFulfilled(requestId, randomness, timestamp) e retorna
         os 32 bytes da aleatoriedade (uint256 → bytes). None em timeout.
@@ -271,7 +270,7 @@ class ARPARandomnessProvider:
         self.callback_address = client.consumer_address
         self.randomness_cache: dict[str, dict] = {}
 
-    def get_random_bytes32(self, purpose: str = "general") -> Optional[bytes]:
+    def get_random_bytes32(self, purpose: str = "general") -> bytes | None:
         cached = self.randomness_cache.get(purpose)
         if cached and time.time() - cached["ts"] < 300:
             return cached["value"]
@@ -282,13 +281,13 @@ class ARPARandomnessProvider:
             logger.info("aleatoriedade obtida p/ '%s': %s…", purpose, rnd.hex()[:16])
         return rnd
 
-    def get_random_float(self, purpose: str = "general") -> Optional[float]:
+    def get_random_float(self, purpose: str = "general") -> float | None:
         rnd = self.get_random_bytes32(purpose)
         if rnd is None:
             return None
         return int.from_bytes(rnd, "big") / (2**256 - 1)
 
-    def get_random_int(self, purpose: str, lo: int, hi: int) -> Optional[int]:
+    def get_random_int(self, purpose: str, lo: int, hi: int) -> int | None:
         rnd = self.get_random_bytes32(purpose)
         if rnd is None:
             return None
