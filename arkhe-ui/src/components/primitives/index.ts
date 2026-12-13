@@ -72,6 +72,16 @@ export {
   useLiveAnnouncer,
 } from './LiveAnnouncer';
 export {
+  ArkheErrorView,
+  type ArkheErrorViewProps,
+  ArkheLoadingSkeleton,
+  type ArkheLoadingSkeletonProps,
+  ArkheNotFoundView,
+  type ArkheNotFoundViewProps,
+  type ArkheRecoveryAction,
+  type ArkheRecoveryShortcut,
+} from './Recovery';
+export {
   ScrollableRegion,
   type ScrollableRegionProps,
 } from './ScrollableRegion';
@@ -93,6 +103,16 @@ export {
   type StatusBadgeProps,
   statusBadgeVariants,
 } from './StatusBadge';
+export {
+  Digest,
+  Empty,
+  LoadingCards,
+  Notice,
+  PageTitle,
+  PublicMain,
+  VerdictBadge,
+  type VerdictKind,
+} from './SurfacePrimitives';
 export {
   Tab,
   TabList,
