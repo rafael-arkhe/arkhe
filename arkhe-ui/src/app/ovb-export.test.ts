@@ -13,6 +13,7 @@ import { type OvbVerificationReport, parseOvbReport } from './verify-protocol';
 
 const SAMPLE_REPORT: OvbVerificationReport = {
   ok: false,
+  verdictKind: 'integrity_violation',
   passedPhases: 6,
   totalPhases: 10,
   passedChecks: 40,

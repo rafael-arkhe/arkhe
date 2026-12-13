@@ -7,6 +7,7 @@
   "verify_error.untrusted_key": "presented public key is not in the trust root",
   "verify_error.invalid_public_key": "invalid Ed25519 public key",
   "verify_error.invalid_signature": "invalid Ed25519 signature",
+  "verify_error.unregistered_context": "unregistered FIPS 204 domain context",
   "verify_error.digest_mismatch": "computed SHA-256 digest does not match declared digest",
   "verify_error.invalid_inclusion_proof": "invalid Merkle inclusion proof: {detail}",
   "verify_error.invalid_consistency_proof": "invalid consistency proof: {detail}",

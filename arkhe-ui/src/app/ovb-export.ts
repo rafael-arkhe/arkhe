@@ -5,6 +5,7 @@ import type {
   OvbMetadata,
   OvbPhaseReport,
   OvbReceiptSummary,
+  OvbVerdictKind,
   OvbVerificationReport,
 } from './verify-protocol';
 
@@ -54,6 +55,7 @@ export interface CliOvbMetadata {
 
 export interface CliOvbVerificationReport {
   ok: boolean;
+  verdict_kind: OvbVerdictKind;
   passed_phases: number;
   total_phases: number;
   passed_checks: number;
@@ -130,6 +132,7 @@ export function toCliOvbReport(
 ): CliOvbVerificationReport {
   return {
     ok: report.ok,
+    verdict_kind: report.verdictKind,
     passed_phases: report.passedPhases,
     total_phases: report.totalPhases,
     passed_checks: report.passedChecks,
