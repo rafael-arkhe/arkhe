@@ -14,8 +14,8 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use arkhe_agi_lean_bridge::{
-    quantize_e6, AgiKernelValidator, AgiRsiStepDeltaMetrics, AgiStateMetrics, AgiTransitionMetrics,
-    AgiVerdictCode,
+    quantize_e6, AgiKernelValidator, AgiRsiStepDeltaBounds, AgiRsiStepDeltaMetrics,
+    AgiStateMetrics, AgiTransitionMetrics, AgiVerdictCode,
 };
 use serde::{Deserialize, Serialize};
 
@@ -78,8 +78,12 @@ pub trait FormalTransitionValidator: Send + Sync {
     fn validate_transition(&self, transition: &AgiTransitionMetrics) -> AgiVerdictCode;
     /// Valida a dinâmica contrativa de capacidade em passos RSI.
     fn validate_contracting_step(&self, prev_cap_e6: u64, next_cap_e6: u64) -> AgiVerdictCode;
-    /// Valida um passo `step-delta` de RSI.
-    fn validate_rsi_step_delta(&self, metrics: &AgiRsiStepDeltaMetrics) -> AgiVerdictCode;
+    /// Valida um passo `step-delta` de RSI contra limites de propriedade do portão.
+    fn validate_rsi_step_delta(
+        &self,
+        metrics: &AgiRsiStepDeltaMetrics,
+        bounds: &AgiRsiStepDeltaBounds,
+    ) -> AgiVerdictCode;
 }
 
 /// Validador de produção respaldado diretamente pela biblioteca compartilhada
@@ -118,8 +122,13 @@ impl FormalTransitionValidator for LeanBridgeValidator {
             .validate_contracting_step(prev_cap_e6, next_cap_e6)
     }
 
-    fn validate_rsi_step_delta(&self, metrics: &AgiRsiStepDeltaMetrics) -> AgiVerdictCode {
-        self.inner.validate_rsi_step_delta(metrics)
+    fn validate_rsi_step_delta(
+        &self,
+        metrics: &AgiRsiStepDeltaMetrics,
+        bounds: &AgiRsiStepDeltaBounds,
+    ) -> AgiVerdictCode {
+        self.inner
+            .validate_rsi_step_delta_with_bounds(metrics, bounds)
     }
 }
 
@@ -255,6 +264,8 @@ impl FormalGate {
                     .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?,
                 entropy_e6: quantize_e6(rsi_delta.entropy)
                     .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?,
+            };
+            let rsi_bounds = AgiRsiStepDeltaBounds {
                 min_entropy_e6: quantize_e6(self.rsi_bounds.min_entropy)
                     .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?,
                 max_entropy_e6: quantize_e6(self.rsi_bounds.max_entropy)
@@ -262,7 +273,9 @@ impl FormalGate {
                 max_loss_delta_e6: quantize_e6(self.rsi_bounds.max_loss_delta)
                     .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?,
             };
-            let rsi_verdict = self.validator.validate_rsi_step_delta(&rsi_metrics);
+            let rsi_verdict = self
+                .validator
+                .validate_rsi_step_delta(&rsi_metrics, &rsi_bounds);
             if !rsi_verdict.is_ok() {
                 guard.violations = guard.violations.saturating_add(1);
                 return Err(DaemonError::FormalVerificationRejected {

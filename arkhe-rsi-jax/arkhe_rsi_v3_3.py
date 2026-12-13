@@ -35,6 +35,7 @@ _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 
+import neural_certificate  # noqa: E402
 import rsi_core  # noqa: E402
 import rsi_evidence  # noqa: E402
 import rsi_provenance as rsi_provenance  # noqa: E402
@@ -52,6 +53,7 @@ from rsi_core import (  # noqa: E402, F401
     DEFAULT_ENSEMBLE_N,
     DEFAULT_LR,
     DEFAULT_MAX_1D_RMS,
+    DEFAULT_MAX_BACKTRACK_STEPS,
     DEFAULT_MAX_SPECTRAL_NORM,
     DEFAULT_MAX_WEIGHT_NORM,
     DEFAULT_MODE,
@@ -63,6 +65,9 @@ from rsi_core import (  # noqa: E402, F401
     DEFAULT_WARMUP_STEPS,
     DEFAULT_WEIGHT_DECAY,
     FIXED_ENSEMBLE_KEY,
+    HIGH_DIM_SHARP_MIN_WARMUP_STEPS,
+    HIGH_DIM_SHARP_WARMUP_THRESHOLD,
+    STEP_BOUND_MARGIN,
     AdamState,
     R_operator,
     RSIState,
@@ -70,10 +75,12 @@ from rsi_core import (  # noqa: E402, F401
     _all_finite,
     _cap_param_norm,
     _clip,
+    _eval_ensemble_entropy_and_purity,
     _get_git_commit,
     _global_norm,
     _normalized_membrane,
     _normalized_membrane_batch,
+    _scheduled_step_lr,
     adam_init,
     adam_update,
     density_matrix,
@@ -126,42 +133,6 @@ def _loss(params, key, n_samples, pert, mode, eig_jitter):
     return purity(rho)
 
 
-def _scheduled_step_lr(lr, step, warmup_steps, mode, dim):
-    """Cronograma de learning rate com warmup gradual para sharp em alta dimensao."""
-    if warmup_steps <= 0:
-        return lr
-    eff_warmup = warmup_steps
-    if mode == "sharp" and dim >= HIGH_DIM_SHARP_WARMUP_THRESHOLD:
-        eff_warmup = max(warmup_steps, HIGH_DIM_SHARP_MIN_WARMUP_STEPS)
-    if step >= eff_warmup:
-        return lr
-    frac = (step + 1) / eff_warmup
-    if mode == "sharp":
-        return lr * (frac * frac)
-    return lr * frac
-
-
-def _eval_ensemble_entropy_and_purity(
-    Lambda,
-    B,
-    W1,
-    b1,
-    W2,
-    b2,
-    key,
-    n_samples=DEFAULT_ENSEMBLE_N,
-    pert=DEFAULT_PERT,
-    eig_jitter=DEFAULT_EIG_JITTER,
-):
-    """Avalia S(rho) e P=Tr(rho^2) em uma unica passagem (Gram dual quando N < dim)."""
-    dim = Lambda.shape[0]
-    if n_samples < dim:
-        mat = gram_matrix(Lambda, B, W1, b1, W2, b2, key, n_samples, pert)
-    else:
-        mat = density_matrix(Lambda, B, W1, b1, W2, b2, key, n_samples, pert)
-    return von_neumann_entropy(mat, eig_jitter), purity(mat)
-
-
 # ==============================================================================
 # TREINO
 # ==============================================================================
@@ -199,6 +170,7 @@ def train(
         density_matrix_fn=density_matrix,
         steps=steps,
         lr=lr,
+        mode=mode,
         optimizer=optimizer,
         n_samples=n_samples,
         pert=pert,
@@ -209,7 +181,9 @@ def train(
         max_spectral_norm=max_spectral_norm,
         max_1d_rms=max_1d_rms,
         warmup_steps=warmup_steps,
+        max_backtrack_steps=max_backtrack_steps,
         eval_key=eval_key,
+        eval_loss_fn=lambda s_val, p_val: float(s_val) if mode == "sharp" else float(p_val),
         train_key_mode=train_key_mode,
         grad_norm_key="grad_norm",
         include_lambda_ratio=False,
@@ -555,6 +529,14 @@ def main():
         print(f"     policy_profile         = {policy_profile}")
         print(f"     final_accumulator_hash = {bundle['final_accumulator_hash']}")
 
+    # Gera certificado quantizado de abstracao neural sem alterar a trajetoria numerica
+    neural_cert = neural_certificate.build_neural_certificate(
+        final,
+        initial_state=state,
+        mode=args.mode,
+        script_version=SCRIPT_VERSION,
+    )
+
     if args.envelope_out:
         key_seed = args.signing_key_hex or os.environ.get("ARKHE_RSI_ED25519_SEED_HEX")
         if key_seed is None and args.signing_key_file:
@@ -565,7 +547,11 @@ def main():
                 "Erro: --envelope-out requer --signing-key-hex, --signing-key-file "
                 "ou ARKHE_RSI_ED25519_SEED_HEX"
             )
-        envelope = rsi_evidence.sign_evidence_envelope(bundle, key_seed)
+        envelope = rsi_evidence.sign_evidence_envelope(
+            bundle,
+            key_seed,
+            neural_abstraction_certificate=neural_cert,
+        )
         env_path = rsi_evidence.write_signed_envelope(args.envelope_out, envelope)
         print(f"\n[3c] Envelope assinado (Ed25519) salvo em {env_path}")
         print(f"     envelope_digest = {envelope['envelope_digest']}")
@@ -599,8 +585,10 @@ def main():
              b2=np.asarray(final.b2), Lambda=np.asarray(final.Lambda),
              I=np.asarray(final.I), J=np.asarray(final.J), dim=final.dim)
     meta_path = write_metadata_sidecar(sp, build_metadata(args))
+    cert_path = neural_certificate.write_neural_certificate(sp, neural_cert)
     print(f"\n[5] Estado salvo em {sp}")
     print(f"    Metadados salvos em {meta_path}")
+    print(f"    Certificado neural salvo em {cert_path}")
     print("\n" + "=" * 70)
     print("ARKHE-RSI-v3.3 — COMPLETO")
     print("=" * 70)

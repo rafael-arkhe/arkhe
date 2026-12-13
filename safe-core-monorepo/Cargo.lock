@@ -382,6 +382,9 @@ dependencies = [
  "async-trait",
  "ed25519-dalek",
  "hex",
+ "hyper-util",
+ "prost",
+ "protoc-bin-vendored",
  "rcgen",
  "rustls",
  "rustls-pemfile",
@@ -391,6 +394,9 @@ dependencies = [
  "thiserror 1.0.69",
  "tokio",
  "tokio-rustls",
+ "tonic",
+ "tonic-build",
+ "tower 0.5.3",
 ]
 
 [[package]]
@@ -407,8 +413,7 @@ dependencies = [
  "dcap-qvl",
  "ed25519-dalek",
  "hex",
- "parity-scale-codec",
- "rand 0.8.6",
+ "prost",
  "rcgen",
  "rustls",
  "rustls-pemfile",
@@ -420,6 +425,8 @@ dependencies = [
  "thiserror 1.0.69",
  "tokio",
  "tokio-rustls",
+ "tokio-stream",
+ "tonic",
  "zeroize",
 ]
 
@@ -594,7 +601,7 @@ dependencies = [
 
 [[package]]
 name = "arkhe-mmr"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "blake3",
  "hex",
@@ -650,7 +657,6 @@ version = "0.1.0"
 dependencies = [
  "fips203",
  "fips204",
- "thiserror 1.0.69",
 ]
 
 [[package]]
@@ -662,6 +668,7 @@ dependencies = [
  "regex",
  "serde",
  "tokio",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -8824,6 +8831,15 @@ name = "unicode-ident"
 version = "1.0.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75"
+
+[[package]]
+name = "unicode-normalization"
+version = "0.1.26"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75cd3fb03d5288b3ba9a1ee103ac7e9cbb59f0b03d64f8ddfcc04dd42758a85d"
+dependencies = [
+ "tinyvec",
+]
 
 [[package]]
 name = "unicode-normalization-alignments"
