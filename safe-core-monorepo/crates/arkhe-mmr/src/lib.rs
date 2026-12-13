@@ -465,67 +465,10 @@ impl PersistentHashVec {
         self.len += 1;
     }
 
-    /// Appends all hashes from `hashes` in order.
+    /// Appends all hashes from `hashes` in order using copy-on-write path copying.
     pub fn extend_from_slice(&mut self, hashes: &[[u8; 32]]) {
         for &hash in hashes {
             self.push(hash);
-        }
-    }
-
-    /// Truncates the vector to `new_len` elements in `O(log_32 N)` copy-on-write time,
-    /// leaving any previously cloned snapshots intact.
-    pub fn truncate(&mut self, new_len: usize) {
-        if new_len >= self.len {
-            return;
-        }
-        if new_len == 0 {
-            self.root = None;
-            self.len = 0;
-            self.shift = 0;
-            return;
-        }
-
-        if let Some(root) = self.root.as_mut() {
-            Self::truncate_into(root, self.shift, new_len);
-        }
-
-        while self.shift > 0 && ((new_len - 1) >> self.shift) == 0 {
-            let next_root = match self.root.as_ref().map(Arc::as_ref) {
-                Some(HashNode::Branch(branch)) => branch.children[0].clone(),
-                _ => break,
-            };
-            self.root = next_root;
-            self.shift -= RADIX_BITS;
-        }
-
-        self.len = new_len;
-    }
-
-    fn truncate_into(node: &mut Arc<HashNode>, level: u32, new_len: usize) {
-        if level == 0 {
-            match Arc::make_mut(node) {
-                HashNode::Leaf(leaf) => {
-                    let keep = ((new_len - 1) & RADIX_MASK) + 1;
-                    leaf.items[keep..RADIX_SIZE].fill([0u8; 32]);
-                    leaf.len = keep as u8;
-                }
-                HashNode::Branch(_) => unreachable!("leaf chunk expected at level 0"),
-            }
-            return;
-        }
-
-        let last_slot = ((new_len - 1) >> level) & RADIX_MASK;
-        match Arc::make_mut(node) {
-            HashNode::Branch(branch) => {
-                for child in &mut branch.children[(last_slot + 1)..RADIX_SIZE] {
-                    *child = None;
-                }
-                branch.len = (last_slot + 1) as u8;
-                if let Some(child) = branch.children[last_slot].as_mut() {
-                    Self::truncate_into(child, level - RADIX_BITS, new_len);
-                }
-            }
-            HashNode::Leaf(_) => unreachable!("branch chunk expected at level > 0"),
         }
     }
 
@@ -600,23 +543,28 @@ impl Index<usize> for PersistentHashVec {
     }
 }
 
-/// Append-only `AKG-MMR-v2` Merkle Mountain Range.
+/// Lightweight O(1) rollback checkpoint for [`Mmr`].
 ///
-/// Lightweight O(log N) rollback checkpoint for [`Mmr`].
+/// Captures the persistent radix-tree snapshot (`nodes`), active mountain
+/// descriptors (at most 64 entries for `u64` leaf counts), and leaf count
+/// without copying the underlying post-order hash chunks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MmrCheckpoint {
+    nodes: PersistentHashVec,
     nodes_len: usize,
     mountains: Arc<Vec<(usize, u32)>>,
     leaf_count: u64,
 }
 
 impl MmrCheckpoint {
-    /// Returns the number of leaves captured by this checkpoint.
+    /// Returns the number of leaves captured in this checkpoint.
     pub fn leaf_count(&self) -> u64 {
         self.leaf_count
     }
 }
 
+/// Append-only `AKG-MMR-v2` Merkle Mountain Range.
+///
 /// Internally stores mountain subtrees in post-order for O(1) amortized append,
 /// O(1) persistent snapshot cloning, O(log N) root computation, O(log N)
 /// inclusion proof generation, and O(log N) M-to-N consistency proof generation.
@@ -707,20 +655,21 @@ impl Mmr {
         self.nodes.len()
     }
 
-    /// Captures a lightweight O(log N) checkpoint of the current MMR state without
-    /// copying the underlying post-order `nodes` vector.
+    /// Captures a lightweight O(1) checkpoint of the current MMR state without
+    /// copying the underlying post-order hash chunks.
     pub fn checkpoint(&self) -> MmrCheckpoint {
         MmrCheckpoint {
+            nodes: self.nodes.clone(),
             nodes_len: self.nodes.len(),
             mountains: self.mountains.clone(),
             leaf_count: self.leaf_count,
         }
     }
 
-    /// Rolls back the MMR to a previously captured [`MmrCheckpoint`] in O(log N) time.
+    /// Rolls back the MMR to a previously captured [`MmrCheckpoint`] in O(1) time.
     ///
-    /// Truncates `self.nodes` to `checkpoint.nodes_len` and restores `self.mountains`
-    /// and `self.leaf_count`.
+    /// Restores `self.nodes`, `self.mountains`, and `self.leaf_count` from the
+    /// persistent snapshot captured in `checkpoint`.
     pub fn rollback(&mut self, checkpoint: MmrCheckpoint) {
         debug_assert!(
             checkpoint.nodes_len <= self.nodes.len(),
@@ -730,7 +679,7 @@ impl Mmr {
             checkpoint.leaf_count <= self.leaf_count,
             "cannot rollback MMR to a checkpoint ahead of current leaf_count"
         );
-        self.nodes.truncate(checkpoint.nodes_len);
+        self.nodes = checkpoint.nodes;
         self.mountains = checkpoint.mountains;
         self.leaf_count = checkpoint.leaf_count;
     }
@@ -1154,7 +1103,7 @@ impl<'a> MmrBatchOverlay<'a> {
             base,
             base_nodes_len: base.nodes.len(),
             delta_nodes: Vec::new(),
-            mountains: (*base.mountains).clone(),
+            mountains: base.mountains.as_ref().clone(),
             leaf_count: base.leaf_count,
         }
     }

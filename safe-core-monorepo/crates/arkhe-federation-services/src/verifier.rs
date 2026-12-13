@@ -109,19 +109,19 @@ fn to_proto_verdict_code(code: BridgeVerdictCode) -> ProtoVerdictCode {
 /// Serviço gRPC isolado para verificação formal de propostas cognitivas.
 pub struct FormalVerificationGrpcService {
     signing_key: SigningKey,
-    trusted_intent_signer: Option<VerifyingKey>,
-    trusted_cognition_signer: Option<VerifyingKey>,
+    trusted_intent_signer: VerifyingKey,
+    trusted_cognition_signer: VerifyingKey,
     allowed_peers: Vec<String>,
     backend: LeanVerifierBackend,
 }
 
 impl FormalVerificationGrpcService {
-    /// Cria o servidor de verificação formal com chave Ed25519, chaves confiáveis e backend Lean.
+    /// Cria o servidor de verificação formal com chave Ed25519, chaves confiáveis fixadas e backend Lean.
     #[must_use]
     pub fn new(
         signing_key: SigningKey,
-        trusted_intent_signer: Option<VerifyingKey>,
-        trusted_cognition_signer: Option<VerifyingKey>,
+        trusted_intent_signer: VerifyingKey,
+        trusted_cognition_signer: VerifyingKey,
         allowed_peers: Vec<String>,
         backend: LeanVerifierBackend,
     ) -> Self {
@@ -168,9 +168,9 @@ impl FormalVerificationService for FormalVerificationGrpcService {
             .proposal
             .ok_or_else(|| Status::invalid_argument("FAIL_CLOSED: missing CognitiveProposal"))?;
 
-        let intent_digest = verify_work_intent(&intent, self.trusted_intent_signer.as_ref())
+        let intent_digest = verify_work_intent(&intent, &self.trusted_intent_signer)
             .map_err(|err| Status::permission_denied(format!("FAIL_CLOSED: {err}")))?;
-        let proposal_digest = verify_proposal(&proposal, self.trusted_cognition_signer.as_ref())
+        let proposal_digest = verify_proposal(&proposal, &self.trusted_cognition_signer)
             .map_err(|err| Status::permission_denied(format!("FAIL_CLOSED: {err}")))?;
 
         if proposal.intent_digest.as_slice() != intent_digest.as_slice() {

@@ -55,27 +55,26 @@ pub mod pqc {
     use alloc::{format, vec::Vec};
 
     use crate::error::IdentityError;
-    use libcrux_ml_dsa::ml_dsa_65;
+    use fips204::ml_dsa_65;
+    use fips204::traits::{KeyGen, SerDes, Signer, Verifier};
 
     pub fn ml_dsa_65_keypair_from_seed(
         seed: &[u8; 32],
     ) -> Result<(Vec<u8>, Vec<u8>), IdentityError> {
-        let keypair = ml_dsa_65::generate_key_pair(*seed);
-        Ok((
-            keypair.verification_key.as_ref().to_vec(),
-            keypair.signing_key.as_ref().to_vec(),
-        ))
+        let (pk, sk) = ml_dsa_65::KG::keygen_from_seed(seed);
+        Ok((pk.into_bytes().to_vec(), sk.into_bytes().to_vec()))
     }
 
     pub fn ml_dsa_65_sign(sk: &[u8], message: &[u8]) -> Result<Vec<u8>, IdentityError> {
         let sk_arr: [u8; 4032] = sk
             .try_into()
             .map_err(|_| IdentityError::Pqc("invalid sk length: expected 4032".into()))?;
-        let signing_key = ml_dsa_65::MLDSA65SigningKey::new(sk_arr);
-        let randomness = [0u8; 32];
-        let sig = ml_dsa_65::sign(&signing_key, message, b"", randomness)
-            .map_err(|e| IdentityError::Pqc(format!("sign failed: {:?}", e)))?;
-        Ok(sig.as_ref().to_vec())
+        let signing_key = ml_dsa_65::PrivateKey::try_from_bytes(sk_arr)
+            .map_err(|e| IdentityError::Pqc(format!("invalid sk: {}", e)))?;
+        let sig = signing_key
+            .try_sign_with_seed(&[0u8; 32], message, &[])
+            .map_err(|e| IdentityError::Pqc(format!("sign failed: {}", e)))?;
+        Ok(sig.to_vec())
     }
 
     pub fn ml_dsa_65_verify(
@@ -89,11 +88,9 @@ pub mod pqc {
         let sig_arr: [u8; 3309] = signature
             .try_into()
             .map_err(|_| IdentityError::Pqc("invalid sig length: expected 3309".into()))?;
-        let vk = ml_dsa_65::MLDSA65VerificationKey::new(pk_arr);
-        let sig = ml_dsa_65::MLDSA65Signature::new(sig_arr);
-        match ml_dsa_65::verify(&vk, message, b"", &sig) {
-            Ok(()) => Ok(true),
-            Err(_) => Ok(false),
-        }
+        let Ok(vk) = ml_dsa_65::PublicKey::try_from_bytes(pk_arr) else {
+            return Ok(false);
+        };
+        Ok(vk.verify(message, &sig_arr, &[]))
     }
 }
