@@ -15,6 +15,10 @@ pub enum DaemonError {
     #[error("falha na camada cognitiva: {0}")]
     Cognition(String),
 
+    /// Rejeição de segurança na camada cognitiva (ex.: prompt injection detectado).
+    #[error("rejeitado pela verificação de segurança cognitiva: {0}")]
+    SafetyRejected(String),
+
     /// Bloqueio determinístico na camada de contenção (`arkhe-kernel` / `arkhe-governance`).
     #[error("bloqueado pela contenção determinística: {0}")]
     ContainmentDenied(String),
@@ -50,6 +54,7 @@ impl From<DaemonError> for Status {
         match err {
             DaemonError::InvalidRequest(msg) => Status::invalid_argument(msg),
             DaemonError::Cognition(msg) => Status::internal(msg),
+            DaemonError::SafetyRejected(msg) => Status::permission_denied(msg),
             DaemonError::ContainmentDenied(msg) => Status::permission_denied(msg),
             DaemonError::FormalVerificationRejected { verdict, detail } => {
                 Status::failed_precondition(format!("veredito Lean 4 {verdict}: {detail}"))

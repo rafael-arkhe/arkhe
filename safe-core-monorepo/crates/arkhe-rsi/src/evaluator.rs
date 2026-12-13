@@ -5,88 +5,100 @@
 use crate::os_sandbox::OsSandboxEvaluator;
 use crate::wasm_sandbox::WasmSandboxEvaluator;
 use arkhe_rsi_core::{Artifact, EvaluationResult, RsiError};
-use std::path::PathBuf;
+#[cfg(feature = "unsafe-host-evaluator")]
+use std::path::{Path, PathBuf};
+#[cfg(feature = "unsafe-host-evaluator")]
+use std::time::{Duration, Instant};
 
 pub trait Evaluator {
     fn evaluate(&self, artifact: &Artifact) -> Result<EvaluationResult, RsiError>;
 }
 
-/// Avaliador legado mantido apenas por compatibilidade de API.
+/// **UNSAFE HOST OPT-IN (`feature = "unsafe-host-evaluator"`):**
+/// Copia `manifest_dir` para um diretório descartável, escreve o conteúdo do
+/// artefato em `target_file` (relativo à raiz copiada) e roda `cargo build` +
+/// `cargo test` diretamente no host. Use [`crate::WasmSandboxEvaluator`]
+/// (o [`crate::DefaultEvaluator`]) para avaliação isolada de candidatos.
 ///
-/// **Descontinuado**: a execução direta de `cargo build`/`cargo test` no host
-/// foi removida. `CargoTestEvaluator::evaluate` agora delega obrigatoriamente
-/// para [`OsSandboxEvaluator`] (ou [`WasmSandboxEvaluator`] como fallback) e
-/// falha fechado (`Err`) quando nenhum backend de sandbox está disponível.
-#[deprecated(
-    note = "Execução direta no host descontinuada; utilize OsSandboxEvaluator ou WasmSandboxEvaluator"
-)]
+/// Score: `1.0` apenas se compilar e executar pelo menos 1 teste com 0 falhas
+/// e 0 testes ignorados; `0.0` caso contrário.
+#[cfg(feature = "unsafe-host-evaluator")]
 pub struct CargoTestEvaluator {
     manifest_dir: PathBuf,
     target_file: PathBuf,
-    force_unavailable_sandbox: bool,
+    timeout: Duration,
 }
 
-#[allow(deprecated)]
+#[cfg(feature = "unsafe-host-evaluator")]
 impl CargoTestEvaluator {
     pub fn new(manifest_dir: impl Into<PathBuf>, target_file: impl Into<PathBuf>) -> Self {
         Self {
             manifest_dir: manifest_dir.into(),
             target_file: target_file.into(),
-            force_unavailable_sandbox: false,
+            timeout: Duration::from_secs(120),
         }
     }
 
-    #[cfg(test)]
-    fn without_sandbox_backends(
-        manifest_dir: impl Into<PathBuf>,
-        target_file: impl Into<PathBuf>,
-    ) -> Self {
-        Self {
-            manifest_dir: manifest_dir.into(),
-            target_file: target_file.into(),
-            force_unavailable_sandbox: true,
-        }
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
+
+    fn run_cargo(
+        &self,
+        workspace: &Path,
+        args: &[&str],
+    ) -> Result<(bool, String, Duration), RsiError> {
+        let start = Instant::now();
+        let (success, stdout, _stderr) = crate::process_timeout::run_with_timeout_env_removed(
+            "cargo",
+            args,
+            Some(workspace),
+            crate::workspace::CARGO_ENV_REMOVE,
+            self.timeout,
+        )?;
+        Ok((success, stdout, start.elapsed()))
     }
 }
 
-#[allow(deprecated)]
+#[cfg(feature = "unsafe-host-evaluator")]
 impl Evaluator for CargoTestEvaluator {
     fn evaluate(&self, artifact: &Artifact) -> Result<EvaluationResult, RsiError> {
-        if !self.force_unavailable_sandbox {
-            if let Ok(os_eval) = OsSandboxEvaluator::try_new(&self.manifest_dir, &self.target_file)
-            {
-                return os_eval.evaluate(artifact);
-            }
+        crate::workspace::validate_candidate_target_path(&self.target_file)?;
+        let workspace = crate::workspace::isolate(&self.manifest_dir)?;
 
-            if wasm_target_installed() {
-                let wasm_eval = WasmSandboxEvaluator::new(&self.manifest_dir, &self.target_file);
-                return wasm_eval.evaluate(artifact);
-            }
+        let target_path = workspace.path().join(&self.target_file);
+        std::fs::write(&target_path, &artifact.content).map_err(|e| {
+            RsiError::Backend(format!("failed to write {}: {e}", target_path.display()))
+        })?;
+
+        let (build_ok, _build_out, build_time) =
+            self.run_cargo(workspace.path(), &["build", "--quiet"])?;
+        if !build_ok {
+            return Ok(EvaluationResult::new(0.0)
+                .with_metric("build_ok", 0.0)
+                .with_metric("build_secs", build_time.as_secs_f64()));
         }
 
-        Err(RsiError::Backend(
-            "nenhum backend de sandbox (OsSandboxEvaluator ou WasmSandboxEvaluator) disponível; \
-             execução direta no host em CargoTestEvaluator foi descontinuada (falha fechada)"
-                .to_string(),
-        ))
+        let (tests_cmd_ok, test_stdout, test_time) =
+            self.run_cargo(workspace.path(), &["test", "--lib", "--quiet"])?;
+        let summary = crate::workspace::parse_libtest_summary(&test_stdout);
+        let exit_code = if tests_cmd_ok { 0 } else { 1 };
+        let tests_ok = crate::workspace::test_summary_passed_strictly(exit_code, &summary);
+
+        Ok(EvaluationResult::new(if tests_ok { 1.0 } else { 0.0 })
+            .with_metric("build_ok", 1.0)
+            .with_metric("build_secs", build_time.as_secs_f64())
+            .with_metric("tests_ok", if tests_ok { 1.0 } else { 0.0 })
+            .with_metric("tests_passed", summary.passed as f64)
+            .with_metric("tests_failed", summary.failed as f64)
+            .with_metric("tests_ignored", summary.ignored as f64)
+            .with_metric("test_secs", test_time.as_secs_f64()))
+        // `workspace` sai de escopo aqui e se apaga, tenha o build passado ou não.
     }
 }
 
-fn wasm_target_installed() -> bool {
-    std::process::Command::new("rustup")
-        .args(["target", "list", "--installed"])
-        .output()
-        .map(|out| {
-            out.status.success()
-                && String::from_utf8_lossy(&out.stdout)
-                    .lines()
-                    .any(|line| line.trim() == "wasm32-wasip1")
-        })
-        .unwrap_or(false)
-}
-
-#[cfg(test)]
-#[allow(deprecated)]
+#[cfg(all(test, feature = "unsafe-host-evaluator"))]
 mod tests {
     use super::*;
     use arkhe_rsi_core::ArtifactKind;
@@ -142,7 +154,7 @@ mod tests {
     }
 
     #[test]
-    fn code_that_compiles_but_fails_tests_scores_half() {
+    fn code_that_compiles_but_fails_tests_scores_zero() {
         let dir = fixture_dir();
         let evaluator = CargoTestEvaluator::new(dir.path(), "src/lib.rs");
         let artifact = Artifact::new(
@@ -159,7 +171,7 @@ mod tests {
 "#,
         );
         let result = evaluator.evaluate(&artifact).unwrap();
-        assert_eq!(result.score, 0.5);
+        assert_eq!(result.score, 0.0);
     }
 
     #[test]

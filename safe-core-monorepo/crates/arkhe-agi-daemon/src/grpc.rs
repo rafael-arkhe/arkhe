@@ -11,7 +11,7 @@ use tokio_stream::wrappers::{TcpListenerStream, UnixListenerStream};
 use tonic::transport::{Server, ServerTlsConfig};
 use tonic::{Request, Response, Status};
 
-use crate::cognition::{ProposedMetrics, ProposedToolCall, RsiProposalInput};
+use crate::cognition::{ProposedToolCall, RsiProposalInput};
 use crate::error::DaemonError;
 use crate::execution::ExecutionTarget;
 use crate::pipeline::{IntentRequest, SharedPipeline};
@@ -109,32 +109,41 @@ impl AgiControlPlane for AgiControlPlaneService {
             })
             .collect();
 
-        let proposed_metrics = inner
-            .proposed_metrics
-            .map(|m| ProposedMetrics {
-                safety: m.safety,
-                utility: m.utility,
-                capability: m.capability,
-                violations: m.violations,
-            })
-            .unwrap_or_default();
+        #[allow(deprecated)]
+        if inner.proposed_metrics.is_some() {
+            tracing::warn!(
+                session_id = %inner.session_id,
+                subject = %inner.subject,
+                "campo descontinuado `proposed_metrics` ignorado no ingresso gRPC; métricas são calculadas no servidor"
+            );
+        }
 
         let execution_target = match ProtoExecutionTarget::try_from(inner.execution_target) {
             Ok(ProtoExecutionTarget::ExternalArkheChain) => ExecutionTarget::ExternalArkheChain,
             _ => ExecutionTarget::LocalAavm,
         };
 
-        let rsi_proposal = inner.rsi_proposal.map(|r| RsiProposalInput {
-            candidate_label: r.candidate_label,
-            score: r.score,
-            weight_norm: r.weight_norm,
-            loss_before: r.loss_before,
-            loss_after: r.loss_after,
-            entropy: r.entropy,
-            min_entropy: r.min_entropy,
-            max_entropy: r.max_entropy,
-            max_loss_delta: r.max_loss_delta,
-        });
+        let rsi_proposal = match inner.rsi_proposal {
+            Some(r) => {
+                #[allow(deprecated)]
+                let overrides_bounds =
+                    r.min_entropy != 0.0 || r.max_entropy != 0.0 || r.max_loss_delta != 0.0;
+                if overrides_bounds {
+                    return Err(Status::invalid_argument(
+                        "sobrescrita dos limites de política RSI (`min_entropy`, `max_entropy`, `max_loss_delta`) não é permitida pelo chamador",
+                    ));
+                }
+                Some(RsiProposalInput {
+                    candidate_label: r.candidate_label,
+                    score: r.score,
+                    weight_norm: r.weight_norm,
+                    loss_before: r.loss_before,
+                    loss_after: r.loss_after,
+                    entropy: r.entropy,
+                })
+            }
+            None => None,
+        };
 
         let outcome = self
             .pipeline
@@ -143,7 +152,6 @@ impl AgiControlPlane for AgiControlPlaneService {
                 subject: inner.subject,
                 intent: inner.intent,
                 requested_tools,
-                proposed_metrics,
                 execution_target,
                 rsi_proposal,
             })

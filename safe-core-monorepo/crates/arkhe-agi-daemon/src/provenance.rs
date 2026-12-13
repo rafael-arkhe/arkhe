@@ -9,28 +9,59 @@ use std::sync::Arc;
 use arkhe_evidence_client::{
     EvidentialClient, EvidentialReceipt, FailClosedClient, MtlsClientConfig, MtlsEvidentialClient,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::cognition::CognitiveProposal;
-use crate::containment::ContainmentDecision;
+use crate::containment::{
+    canonical_intent_hash_hex, canonical_tool_arguments_hash_hex, ContainmentDecision,
+};
 use crate::error::DaemonError;
 use crate::formal::FormalVerificationReceipt;
 
-#[derive(Serialize)]
-struct CanonicalIntentEvidence<'a> {
-    intent_id: &'a str,
-    subject: &'a str,
-    session_id: &'a str,
-    plan_summary: &'a str,
-    approved_tools: &'a [String],
-    constitution_version: u64,
-    containment_block_hash_hex: &'a str,
-    lean_verdict: String,
-    safety_e6: u64,
-    utility_e6: u64,
-    capability_e6: u64,
-    violations: u64,
-    rsi_record_hash_hex: Option<&'a str>,
+/// Evidência canônica por ferramenta vinculando nome, recurso e digest BLAKE3 dos argumentos.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AttestedToolEvidence {
+    /// Nome da ferramenta aprovada.
+    pub tool_name: String,
+    /// Recurso alvo autorizado.
+    pub resource: String,
+    /// Hash BLAKE3 hexadecimal canônico de `arguments_json`.
+    pub arguments_hash_hex: String,
+}
+
+/// Registro canônico assinado pelo enclave TEE na Camada 4 e reverificado na Camada 5.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CanonicalIntentEvidence {
+    /// Identificador único da intenção.
+    pub intent_id: String,
+    /// Sujeito autenticado solicitante.
+    pub subject: String,
+    /// Identificador da sessão.
+    pub session_id: String,
+    /// Hash BLAKE3 hexadecimal canônico da intenção textual.
+    pub intent_hash_hex: String,
+    /// Resumo do plano cognitivo gerado na Camada 1.
+    pub plan_summary: String,
+    /// Lista de nomes de ferramentas aprovadas na Camada 2.
+    pub approved_tools: Vec<String>,
+    /// Lista detalhada de ferramentas com digests canônicos dos argumentos aprovados.
+    pub attested_tools: Vec<AttestedToolEvidence>,
+    /// Versão constitucional aplicada na Camada 2.
+    pub constitution_version: u64,
+    /// Hash hexadecimal do bloco gravado na `TemporalHashChain`.
+    pub containment_block_hash_hex: String,
+    /// Veredito textual retornado pelo kernel Lean 4 (`"OK"`).
+    pub lean_verdict: String,
+    /// Pontuação de segurança quantizada (`1e6`).
+    pub safety_e6: u64,
+    /// Utilidade humana quantizada (`1e6`).
+    pub utility_e6: u64,
+    /// Capacidade quantizada (`1e6`).
+    pub capability_e6: u64,
+    /// Contador monotônico de violações mantido pelo daemon.
+    pub violations: u64,
+    /// Hash hexadecimal do registro RSI, quando aplicável.
+    pub rsi_record_hash_hex: Option<String>,
 }
 
 /// Estágio de proveniência fail-closed conectado exclusivamente a [`EvidentialClient`].
@@ -75,20 +106,58 @@ impl EvidenceStage {
         containment: &ContainmentDecision,
         formal: &FormalVerificationReceipt,
     ) -> Result<EvidentialReceipt, DaemonError> {
+        let expected_intent_hash = canonical_intent_hash_hex(&proposal.intent);
+        if expected_intent_hash != containment.intent_hash_hex {
+            return Err(DaemonError::EvidenceFailedClosed(
+                "divergência entre digest da intenção da Camada 1 e da Camada 2".to_string(),
+            ));
+        }
+
+        if containment.tool_argument_hashes.len() != proposal.proposed_tools.len() {
+            return Err(DaemonError::EvidenceFailedClosed(
+                "divergência na quantidade de ferramentas entre Camada 1 e Camada 2".to_string(),
+            ));
+        }
+
+        let mut attested_tools = Vec::with_capacity(proposal.proposed_tools.len());
+        for (tool, digest) in proposal
+            .proposed_tools
+            .iter()
+            .zip(containment.tool_argument_hashes.iter())
+        {
+            let recomputed = canonical_tool_arguments_hash_hex(&tool.arguments_json)?;
+            if tool.name != digest.tool_name
+                || tool.resource != digest.resource
+                || recomputed != digest.arguments_hash_hex
+            {
+                return Err(DaemonError::EvidenceFailedClosed(format!(
+                    "divergência no digest dos argumentos da ferramenta '{}' antes do commit TEE",
+                    tool.name
+                )));
+            }
+            attested_tools.push(AttestedToolEvidence {
+                tool_name: digest.tool_name.clone(),
+                resource: digest.resource.clone(),
+                arguments_hash_hex: digest.arguments_hash_hex.clone(),
+            });
+        }
+
         let record = CanonicalIntentEvidence {
-            intent_id,
-            subject,
-            session_id: &proposal.session_id,
-            plan_summary: &proposal.plan_summary,
-            approved_tools: &containment.approved_tools,
+            intent_id: intent_id.to_string(),
+            subject: subject.to_string(),
+            session_id: proposal.session_id.clone(),
+            intent_hash_hex: containment.intent_hash_hex.clone(),
+            plan_summary: proposal.plan_summary.clone(),
+            approved_tools: containment.approved_tools.clone(),
+            attested_tools,
             constitution_version: containment.constitution_version,
-            containment_block_hash_hex: &containment.temporal_block_hash_hex,
+            containment_block_hash_hex: containment.temporal_block_hash_hex.clone(),
             lean_verdict: formal.verdict.to_string(),
             safety_e6: formal.transition.next.safety_e6,
             utility_e6: formal.transition.next.utility_e6,
             capability_e6: formal.transition.next.capability_e6,
             violations: formal.transition.next_violations,
-            rsi_record_hash_hex: proposal.rsi_record_hash_hex.as_deref(),
+            rsi_record_hash_hex: proposal.rsi_record_hash_hex.clone(),
         };
 
         let payload = serde_json::to_vec(&record).map_err(|e| {

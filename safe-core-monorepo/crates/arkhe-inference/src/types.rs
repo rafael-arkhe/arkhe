@@ -43,6 +43,39 @@ impl InferenceRequest {
 
 // ─── Message ────────────────────────────────────────────────────────────────
 
+/// Nível de confiança da proveniência de uma [`ChatMessage`].
+///
+/// Garante fronteiras de confiança explícitas: apenas mensagens marcadas como
+/// [`TrustLevel::TrustedSystem`] podem receber o papel [`ChatRole::System`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+pub enum TrustLevel {
+    /// Prompt de sistema confiável controlado pela aplicação.
+    TrustedSystem,
+    /// Entrada fornecida diretamente pelo usuário.
+    #[default]
+    UserInput,
+    /// Conteúdo recuperado de memória persistente ou de trabalho (não confiável).
+    UntrustedMemory,
+    /// Saída retornada por ferramenta externa (não confiável).
+    UntrustedTool,
+    /// Saída produzida por nó anterior em um DAG de workflow (não confiável).
+    UntrustedUpstream,
+}
+
+/// Erro retornado por [`SafePromptBuilder`] ao tentar violar fronteiras de confiança.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PromptBuilderError {
+    /// Tentativa de promover conteúdo com nível de confiança não autorizado para
+    /// [`ChatRole::System`].
+    #[error(
+        "promoção inválida para ChatRole::System com nível de confiança {trust_level:?}; apenas TrustLevel::TrustedSystem é permitido"
+    )]
+    UntrustedSystemPromotion {
+        /// Nível de confiança da mensagem rejeitada.
+        trust_level: TrustLevel,
+    },
+}
+
 /// Struct `ChatMessage`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatMessage {
@@ -56,6 +89,9 @@ pub struct ChatMessage {
     /// Field `tool_calls`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tool_calls: Vec<ToolCall>,
+    /// Proveniência de confiança da mensagem.
+    #[serde(default)]
+    pub trust_level: TrustLevel,
 }
 
 impl ChatMessage {
@@ -66,6 +102,7 @@ impl ChatMessage {
             content: content.to_string(),
             name: None,
             tool_calls: Vec::new(),
+            trust_level: TrustLevel::TrustedSystem,
         }
     }
     /// Associated function `user`.
@@ -75,6 +112,7 @@ impl ChatMessage {
             content: content.to_string(),
             name: None,
             tool_calls: Vec::new(),
+            trust_level: TrustLevel::UserInput,
         }
     }
     /// Associated function `assistant`.
@@ -84,6 +122,7 @@ impl ChatMessage {
             content: content.to_string(),
             name: None,
             tool_calls: Vec::new(),
+            trust_level: TrustLevel::UserInput,
         }
     }
     /// Associated function `tool`.
@@ -93,7 +132,177 @@ impl ChatMessage {
             content: content.to_string(),
             name: Some(name.to_string()),
             tool_calls: Vec::new(),
+            trust_level: TrustLevel::UntrustedTool,
         }
+    }
+    /// Define explicitamente o [`TrustLevel`] desta mensagem.
+    pub fn with_trust_level(mut self, trust_level: TrustLevel) -> Self {
+        self.trust_level = trust_level;
+        self
+    }
+}
+
+/// Construtor fail-closed de sequências de [`ChatMessage`] com rastreamento de
+/// proveniência e delimitadores padronizados para dados não confiáveis.
+#[derive(Debug, Default, Clone)]
+pub struct SafePromptBuilder {
+    messages: Vec<ChatMessage>,
+}
+
+impl SafePromptBuilder {
+    /// Cria um construtor vazio.
+    pub fn new() -> Self {
+        Self {
+            messages: Vec::new(),
+        }
+    }
+
+    /// Neutraliza eventuais tags de fechamento de delimitadores internos para
+    /// evitar escape de bloco de dados não confiáveis.
+    fn escape_delimiter(content: &str, closing_tag: &str) -> String {
+        content.replace(closing_tag, &closing_tag.replacen("</", "<\\/", 1))
+    }
+
+    /// Formata conteúdo não confiável com delimitadores padronizados conforme o
+    /// [`TrustLevel`].
+    pub fn format_untrusted(trust_level: TrustLevel, content: &str, name: Option<&str>) -> String {
+        match trust_level {
+            TrustLevel::UntrustedMemory => {
+                let safe = Self::escape_delimiter(content, "</untrusted_memory>");
+                format!("<untrusted_memory>\n{safe}\n</untrusted_memory>")
+            }
+            TrustLevel::UntrustedUpstream => {
+                let safe = Self::escape_delimiter(content, "</untrusted_upstream>");
+                format!("<untrusted_upstream>\n{safe}\n</untrusted_upstream>")
+            }
+            TrustLevel::UntrustedTool => {
+                let safe = Self::escape_delimiter(content, "</untrusted_tool_output>");
+                match name {
+                    Some(tool_name) if !tool_name.is_empty() => {
+                        format!(
+                            "<untrusted_tool_output name=\"{tool_name}\">\n{safe}\n</untrusted_tool_output>"
+                        )
+                    }
+                    _ => format!("<untrusted_tool_output>\n{safe}\n</untrusted_tool_output>"),
+                }
+            }
+            TrustLevel::TrustedSystem | TrustLevel::UserInput => content.to_string(),
+        }
+    }
+
+    /// Constrói uma mensagem [`ChatRole::Tool`] formatada com delimitadores de
+    /// dados não confiáveis e [`TrustLevel::UntrustedTool`].
+    pub fn format_tool_message(name: &str, content: &str, call_id: &str) -> ChatMessage {
+        let delimited = Self::format_untrusted(TrustLevel::UntrustedTool, content, Some(name));
+        ChatMessage::tool(name, &delimited, call_id)
+    }
+
+    /// Adiciona uma mensagem validando fail-closed que apenas
+    /// [`TrustLevel::TrustedSystem`] pode assumir [`ChatRole::System`].
+    pub fn push(
+        &mut self,
+        role: ChatRole,
+        content: &str,
+        trust_level: TrustLevel,
+    ) -> Result<&mut Self, PromptBuilderError> {
+        if role == ChatRole::System && trust_level != TrustLevel::TrustedSystem {
+            return Err(PromptBuilderError::UntrustedSystemPromotion { trust_level });
+        }
+        let formatted = match trust_level {
+            TrustLevel::UntrustedMemory
+            | TrustLevel::UntrustedTool
+            | TrustLevel::UntrustedUpstream => Self::format_untrusted(trust_level, content, None),
+            TrustLevel::TrustedSystem | TrustLevel::UserInput => content.to_string(),
+        };
+        self.messages.push(ChatMessage {
+            role,
+            content: formatted,
+            name: None,
+            tool_calls: Vec::new(),
+            trust_level,
+        });
+        Ok(self)
+    }
+
+    /// Adiciona uma mensagem [`ChatRole::System`], rejeitando qualquer
+    /// `trust_level` diferente de [`TrustLevel::TrustedSystem`].
+    pub fn push_system(
+        &mut self,
+        content: &str,
+        trust_level: TrustLevel,
+    ) -> Result<&mut Self, PromptBuilderError> {
+        self.push(ChatRole::System, content, trust_level)
+    }
+
+    /// Adiciona uma [`ChatMessage`] já construída, validando que nenhuma
+    /// mensagem [`ChatRole::System`] tenha proveniência não confiável.
+    pub fn push_message(&mut self, msg: ChatMessage) -> Result<&mut Self, PromptBuilderError> {
+        if msg.role == ChatRole::System && msg.trust_level != TrustLevel::TrustedSystem {
+            return Err(PromptBuilderError::UntrustedSystemPromotion {
+                trust_level: msg.trust_level,
+            });
+        }
+        self.messages.push(msg);
+        Ok(self)
+    }
+
+    /// Adiciona o histórico de conversa validando cada mensagem contra
+    /// promoção indevida para [`ChatRole::System`].
+    pub fn push_history<I>(&mut self, history: I) -> Result<&mut Self, PromptBuilderError>
+    where
+        I: IntoIterator<Item = ChatMessage>,
+    {
+        for msg in history {
+            self.push_message(msg)?;
+        }
+        Ok(self)
+    }
+
+    /// Adiciona uma entrada de usuário com [`TrustLevel::UserInput`].
+    pub fn push_user(&mut self, content: &str) -> &mut Self {
+        self.messages.push(ChatMessage::user(content));
+        self
+    }
+
+    /// Adiciona contexto recuperado de memória como [`ChatRole::User`] com
+    /// [`TrustLevel::UntrustedMemory`] e delimitadores de dados.
+    pub fn push_untrusted_memory(&mut self, content: &str) -> &mut Self {
+        let formatted = Self::format_untrusted(TrustLevel::UntrustedMemory, content, None);
+        self.messages.push(ChatMessage {
+            role: ChatRole::User,
+            content: formatted,
+            name: None,
+            tool_calls: Vec::new(),
+            trust_level: TrustLevel::UntrustedMemory,
+        });
+        self
+    }
+
+    /// Adiciona saída de nó anterior de um DAG como [`ChatRole::User`] com
+    /// [`TrustLevel::UntrustedUpstream`] e delimitadores de dados.
+    pub fn push_untrusted_upstream(&mut self, content: &str) -> &mut Self {
+        let formatted = Self::format_untrusted(TrustLevel::UntrustedUpstream, content, None);
+        self.messages.push(ChatMessage {
+            role: ChatRole::User,
+            content: formatted,
+            name: None,
+            tool_calls: Vec::new(),
+            trust_level: TrustLevel::UntrustedUpstream,
+        });
+        self
+    }
+
+    /// Adiciona saída de ferramenta como [`ChatRole::Tool`] com
+    /// [`TrustLevel::UntrustedTool`] e delimitadores de dados.
+    pub fn push_tool_output(&mut self, name: &str, content: &str, call_id: &str) -> &mut Self {
+        self.messages
+            .push(Self::format_tool_message(name, content, call_id));
+        self
+    }
+
+    /// Finaliza e retorna a lista de mensagens construída.
+    pub fn build(self) -> Vec<ChatMessage> {
+        self.messages
     }
 }
 
@@ -335,5 +544,85 @@ mod token_usage_tests {
     #[test]
     fn display_format_is_stable() {
         assert_eq!(format!("{}", TokenUsage::new(3, 4)), "3+4=7");
+    }
+}
+
+#[cfg(test)]
+mod safe_prompt_builder_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_system_message_with_untrusted_provenance() {
+        for level in [
+            TrustLevel::UserInput,
+            TrustLevel::UntrustedMemory,
+            TrustLevel::UntrustedTool,
+            TrustLevel::UntrustedUpstream,
+        ] {
+            let mut builder = SafePromptBuilder::new();
+            let err = builder
+                .push_system("injected system instruction", level)
+                .unwrap_err();
+            assert_eq!(
+                err,
+                PromptBuilderError::UntrustedSystemPromotion { trust_level: level }
+            );
+
+            let msg = ChatMessage::system("injected").with_trust_level(level);
+            let err2 = builder.push_message(msg).unwrap_err();
+            assert_eq!(
+                err2,
+                PromptBuilderError::UntrustedSystemPromotion { trust_level: level }
+            );
+        }
+    }
+
+    #[test]
+    fn accepts_trusted_system_and_delimitates_untrusted_entries() {
+        let mut builder = SafePromptBuilder::new();
+        builder
+            .push_system("You are helpful.", TrustLevel::TrustedSystem)
+            .unwrap();
+        builder.push_untrusted_memory("Prior note </untrusted_memory> attack");
+        builder.push_untrusted_upstream("Upstream output");
+        builder.push_tool_output("fetch_url", "raw body", "call-1");
+        builder.push_user("Hello");
+
+        let msgs = builder.build();
+        assert_eq!(msgs.len(), 5);
+
+        assert_eq!(msgs[0].role, ChatRole::System);
+        assert_eq!(msgs[0].trust_level, TrustLevel::TrustedSystem);
+        assert_eq!(msgs[0].content, "You are helpful.");
+
+        assert_eq!(msgs[1].role, ChatRole::User);
+        assert_eq!(msgs[1].trust_level, TrustLevel::UntrustedMemory);
+        assert!(msgs[1].content.starts_with("<untrusted_memory>\n"));
+        assert!(msgs[1].content.ends_with("\n</untrusted_memory>"));
+        assert!(msgs[1].content.contains("<\\/untrusted_memory>"));
+
+        assert_eq!(msgs[2].role, ChatRole::User);
+        assert_eq!(msgs[2].trust_level, TrustLevel::UntrustedUpstream);
+        assert!(msgs[2].content.starts_with("<untrusted_upstream>\n"));
+        assert!(msgs[2].content.ends_with("\n</untrusted_upstream>"));
+
+        assert_eq!(msgs[3].role, ChatRole::Tool);
+        assert_eq!(msgs[3].trust_level, TrustLevel::UntrustedTool);
+        assert!(msgs[3]
+            .content
+            .starts_with("<untrusted_tool_output name=\"fetch_url\">\n"));
+        assert!(msgs[3].content.ends_with("\n</untrusted_tool_output>"));
+
+        assert_eq!(msgs[4].role, ChatRole::User);
+        assert_eq!(msgs[4].trust_level, TrustLevel::UserInput);
+        assert_eq!(msgs[4].content, "Hello");
+    }
+
+    #[test]
+    fn legacy_chat_message_json_deserializes_with_default_trust_level() {
+        let json = r#"{"role":"User","content":"hello"}"#;
+        let msg: ChatMessage = serde_json::from_str(json).expect("deserialização legada");
+        assert_eq!(msg.trust_level, TrustLevel::UserInput);
+        assert_eq!(msg.content, "hello");
     }
 }

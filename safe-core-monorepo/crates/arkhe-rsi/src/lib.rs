@@ -18,16 +18,16 @@ mod workspace;
 
 pub use approval::{ApprovalWorkflow, Vote};
 pub use checkpoint_store::{Checkpoint, CheckpointStore};
-#[allow(deprecated)]
+#[cfg(feature = "unsafe-host-evaluator")]
 pub use evaluator::CargoTestEvaluator;
 pub use evaluator::Evaluator;
-pub use os_sandbox::{
-    parse_test_events, validate_target_file, OsSandboxConfig, OsSandboxEvaluator, OsSandboxRuntime,
-    TestEventSummary,
-};
 pub use registry::{InMemoryRegistryBackend, Registry, RegistryBackend};
 pub use rollback::RollbackManager;
 pub use sled_backend::SledRegistryBackend;
 pub use validator::{RustClippyValidator, StaticValidator};
 pub use verifier::Verifier;
 pub use wasm_sandbox::WasmSandboxEvaluator;
+
+/// Default [`Evaluator`] for `arkhe-rsi`: runs candidate tests inside the
+/// capability-restricted WASI sandbox runner (`WasmSandboxEvaluator`).
+pub type DefaultEvaluator = WasmSandboxEvaluator;
