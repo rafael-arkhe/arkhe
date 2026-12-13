@@ -73,7 +73,7 @@ impl Blake3Mmr {
     }
 
     /// Reverte o acumulador para um [`Blake3MmrCheckpoint`] anterior em O(1),
-    /// restaurando tanto `inner` quanto o vetor `leaves`.
+    /// restaurando tanto `inner` quanto o vetor persistente `leaves`.
     pub fn rollback(&mut self, checkpoint: Blake3MmrCheckpoint) {
         self.inner.rollback(checkpoint.inner);
         self.leaves = checkpoint.leaves;
