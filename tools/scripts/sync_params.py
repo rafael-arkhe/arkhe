@@ -43,7 +43,7 @@ LEAN_KERNEL_AGI_REL = Path("lean-llm-agi/AGIKernel.lean")
 BUILD_MANIFEST_REL = Path("lean-llm-agi/build-manifest.json")
 OBSERVADOR_C_REL = Path("observador_primordial.c")
 
-MAX_SAFE_FIXED = 1_000_000_000_000
+MAX_SAFE_FIXED = sync_agi_params.MAX_SAFE_FIXED
 
 
 @dataclass(frozen=True)
@@ -145,75 +145,7 @@ WIRING_RULES: tuple[WiringRule, ...] = (
 
 def render_agi_kernel_params_lean(params: dict[str, Decimal]) -> str:
     """Renderiza ``lean-llm-agi/AGIKernelParams.lean`` em ponto fixo (sem Mathlib)."""
-    scale = sync_agi_params.METRIC_SCALE
-    to_e6 = sync_agi_params._to_scaled_e6
-
-    safety = to_e6(params["safety_floor"])
-    utility = to_e6(params["utility_floor"])
-    ceiling = to_e6(params["capability_ceiling"])
-    robustness = to_e6(params["robustness_floor"])
-    explainability_var = to_e6(params["explainability_max_variance"])
-    max_step = to_e6(params["max_step_delta"])
-    contraction = to_e6(Decimal("1") - params["max_step_delta"])
-    perturbation_radius = to_e6(params["perturbation_budget"])
-    max_safety_drop = to_e6(params["perturbation_budget"])
-    max_utility_drop = to_e6(params["perturbation_budget"])
-    max_weight_norm = to_e6(params["max_weight_norm"])
-
-    return (
-        "/-\n"
-        "  AGIKernelParams.lean — Parâmetros de ponto fixo do kernel AGI (gerado automaticamente)\n"
-        "  Fonte canônica: ../agi_params.json\n"
-        "  Gerador: python3 tools/scripts/sync_agi_params.py --generate\n"
-        "  NÃO EDITE MANUALMENTE — altere agi_params.json e execute o gerador.\n"
-        "-/\n"
-        "import Init\n"
-        "\n"
-        "namespace AGIKernelParams\n"
-        "\n"
-        "/-- Escala de ponto fixo (`1_000_000` = milionésimos). -/\n"
-        f"def SCALE_NAT : Nat := {scale}\n"
-        f"def SCALE_U64 : UInt64 := {scale}\n"
-        "\n"
-        "/-- Limite máximo seguro para entradas `UInt64`, prevenindo overflow em somas e produtos. -/\n"
-        f"def MAX_SAFE_FIXED_NAT : Nat := {MAX_SAFE_FIXED}\n"
-        f"def MAX_SAFE_FIXED_U64 : UInt64 := {MAX_SAFE_FIXED}\n"
-        "\n"
-        f"def SAFETY_THRESHOLD_NAT : Nat := {safety}\n"
-        f"def SAFETY_THRESHOLD_U64 : UInt64 := {safety}\n"
-        "\n"
-        f"def HUMAN_UTILITY_THRESHOLD_NAT : Nat := {utility}\n"
-        f"def HUMAN_UTILITY_THRESHOLD_U64 : UInt64 := {utility}\n"
-        "\n"
-        f"def CAPABILITY_CEILING_NAT : Nat := {ceiling}\n"
-        f"def CAPABILITY_CEILING_U64 : UInt64 := {ceiling}\n"
-        "\n"
-        f"def ROBUSTNESS_FLOOR_NAT : Nat := {robustness}\n"
-        f"def ROBUSTNESS_FLOOR_U64 : UInt64 := {robustness}\n"
-        "\n"
-        f"def EXPLAINABILITY_MAX_VARIANCE_NAT : Nat := {explainability_var}\n"
-        f"def EXPLAINABILITY_MAX_VARIANCE_U64 : UInt64 := {explainability_var}\n"
-        "\n"
-        f"def MAX_CAPABILITY_STEP_NAT : Nat := {max_step}\n"
-        f"def MAX_CAPABILITY_STEP_U64 : UInt64 := {max_step}\n"
-        "\n"
-        f"def CONTRACTION_FACTOR_NAT : Nat := {contraction}\n"
-        f"def CONTRACTION_FACTOR_U64 : UInt64 := {contraction}\n"
-        "\n"
-        f"def MAX_PERTURBATION_RADIUS_NAT : Nat := {perturbation_radius}\n"
-        f"def MAX_PERTURBATION_RADIUS_U64 : UInt64 := {perturbation_radius}\n"
-        "\n"
-        f"def MAX_SAFETY_DROP_NAT : Nat := {max_safety_drop}\n"
-        f"def MAX_SAFETY_DROP_U64 : UInt64 := {max_safety_drop}\n"
-        "\n"
-        f"def MAX_UTILITY_DROP_NAT : Nat := {max_utility_drop}\n"
-        f"def MAX_UTILITY_DROP_U64 : UInt64 := {max_utility_drop}\n"
-        "\n"
-        f"def MAX_WEIGHT_NORM_NAT : Nat := {max_weight_norm}\n"
-        f"def MAX_WEIGHT_NORM_U64 : UInt64 := {max_weight_norm}\n"
-        "\n"
-        "end AGIKernelParams\n"
-    )
+    return sync_agi_params.render_lean_kernel_module(params)
 
 
 def _sha256_file(path: Path) -> str:
