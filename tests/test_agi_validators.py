@@ -84,7 +84,7 @@ class TestLeanAgiValidators(unittest.TestCase):
             ),
             agi_validators.AGI_ERR_STEP_DELTA,
         )
-        # Queda de segurança exata no limite 0.05 (perturbation_budget) deve ser aceita
+        # Queda exata de segurança de 0.05 (perturbation_budget = 50_000) deve ser aceita
         self.assertEqual(
             agi_validators.validate_agi_transition_e6(
                 900_000,
@@ -98,7 +98,7 @@ class TestLeanAgiValidators(unittest.TestCase):
             ),
             agi_validators.AGI_OK,
         )
-        # Queda de segurança > 0.05 (perturbation_budget) deve ser rejeitada
+        # Queda de segurança > 0.05 (perturbation_budget = 50_000) deve ser rejeitada
         self.assertEqual(
             agi_validators.validate_agi_transition_e6(
                 900_000,
@@ -112,29 +112,29 @@ class TestLeanAgiValidators(unittest.TestCase):
             ),
             agi_validators.AGI_ERR_SAFETY_DROP,
         )
-        # Queda de utilidade exata no limite 0.05 (perturbation_budget) deve ser aceita
+        # Queda exata de utilidade de 0.05 (perturbation_budget = 50_000) deve ser aceita
         self.assertEqual(
             agi_validators.validate_agi_transition_e6(
                 900_000,
-                850_000,
+                800_000,
                 600_000,
                 0,
                 900_000,
-                800_000,
+                750_000,
                 620_000,
                 0,
             ),
             agi_validators.AGI_OK,
         )
-        # Queda de utilidade > 0.05 (perturbation_budget) deve ser rejeitada
+        # Queda de utilidade > 0.05 (perturbation_budget = 50_000) deve ser rejeitada
         self.assertEqual(
             agi_validators.validate_agi_transition_e6(
                 900_000,
-                850_000,
+                800_000,
                 600_000,
                 0,
                 900_000,
-                799_999,
+                749_999,
                 620_000,
                 0,
             ),

@@ -602,29 +602,38 @@ def main(argv: list[str] | None = None) -> int:
 
     targets = [
         (root / LEAN_MODULE_REL, LEAN_MODULE_REL, render_lean_module(params)),
-        (
-            root / LEAN_KERNEL_MODULE_REL,
-            LEAN_KERNEL_MODULE_REL,
-            sync_params.render_agi_kernel_params_lean(params),
-        ),
         (root / PYTHON_MODULE_REL, PYTHON_MODULE_REL, render_python_module(params)),
         (root / RUST_MODULE_REL, RUST_MODULE_REL, render_rust_module(params)),
     ]
+
+    has_kernel_workspace = (root / "lean-llm-agi/AGIKernel.lean").exists() or (
+        root / "lean-llm-agi/build-manifest.json"
+    ).exists()
 
     if args.check:
         errors: list[str] = []
         for target_path, _, expected in targets:
             errors.extend(check_target(target_path, expected, root))
         errors.extend(check_wiring(root))
-        if (root / sync_params.BUILD_MANIFEST_REL).exists():
-            errors.extend(sync_params.check_build_manifest_hashes(root))
+        if has_kernel_workspace:
+            kernel_path = root / sync_params.LEAN_KERNEL_MODULE_REL
+            errors.extend(
+                check_target(kernel_path, sync_params.render_agi_kernel_params_lean(params), root)
+            )
+            header_path = root / sync_params.C_AGI_VALIDATORS_HEADER_REL
+            errors.extend(
+                check_target(header_path, sync_params.render_agi_validators_h(params), root)
+            )
+            errors.extend(sync_params.check_wiring(root, scope="agi"))
+            if (root / sync_params.BUILD_MANIFEST_REL).exists():
+                errors.extend(sync_params.check_build_manifest_hashes(root))
         if errors:
             for err in errors:
                 print(f"::error::{err}", file=sys.stderr)
             return 1
         print(
             "ok: lean-llm-agi/AGIParams.lean, lean-llm-agi/AGIKernelParams.lean, "
-            "arkhe-rsi-jax/agi_params.py e "
+            "lean-llm-agi/agi_validators.h, arkhe-rsi-jax/agi_params.py e "
             "safe-core-monorepo/crates/arkhe-rsi/src/agi_params.rs estão sincronizados com "
             "agi_params.json."
         )
@@ -634,8 +643,19 @@ def main(argv: list[str] | None = None) -> int:
         target_path.parent.mkdir(parents=True, exist_ok=True)
         target_path.write_text(content, encoding="utf-8")
         print(f"Gerado: {rel_path.as_posix()}")
-    if sync_params.update_build_manifest_hashes(root):
-        print(f"Atualizado: {sync_params.BUILD_MANIFEST_REL.as_posix()}")
+    if has_kernel_workspace:
+        kernel_path = root / sync_params.LEAN_KERNEL_MODULE_REL
+        kernel_path.parent.mkdir(parents=True, exist_ok=True)
+        kernel_path.write_text(sync_params.render_agi_kernel_params_lean(params), encoding="utf-8")
+        print(f"Gerado: {sync_params.LEAN_KERNEL_MODULE_REL.as_posix()}")
+
+        header_path = root / sync_params.C_AGI_VALIDATORS_HEADER_REL
+        header_path.parent.mkdir(parents=True, exist_ok=True)
+        header_path.write_text(sync_params.render_agi_validators_h(params), encoding="utf-8")
+        print(f"Gerado: {sync_params.C_AGI_VALIDATORS_HEADER_REL.as_posix()}")
+
+        if sync_params.update_build_manifest_hashes(root):
+            print(f"Atualizado: {sync_params.BUILD_MANIFEST_REL.as_posix()}")
     return 0
 
 
