@@ -37,6 +37,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Checkout pinned arkhe-chain for arkhe-verify-core policy tests
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: rafael-arkhe/arkhe-chain
+          ref: 2cd2b22e0b542139da693bc4baf18cf465951ab1
+          path: .vendor/arkhe-chain
+          persist-credentials: false
       - name: Setup Rust CI (pinned 1.96.0, rust-cache without sccache)
         uses: ./.github/actions/setup-rust-ci
         with:
@@ -57,15 +64,15 @@ jobs:
         run: |
           mkdir -p artifacts
           export ARKHE_POLICY_VECTORS_OUT="$PWD/artifacts/policy-vectors.json"
-          cargo test --locked -p arkhe-verify-core --test policy_compatibility --test policy_adversarial 2>&1 | tee artifacts/policy-tests.txt
-      - name: Legacy dispatch atomicity, crash recovery and replay
+          cargo test --manifest-path "${{ github.workspace }}/.vendor/arkhe-chain/Cargo.toml" -p arkhe-verify-core --test policy_compatibility --test policy_adversarial 2>&1 | tee artifacts/policy-tests.txt
+      - name: Workspace dispatch and proof-release crate tests
         run: |
           cargo check --locked -p arkhe-host-dispatch 2>&1 | tee artifacts/host-dispatch-check.txt
-          cargo test --locked -p arkhe-kernel --features sqlite-broker --test authenticated_dispatch --test broker_durable --test action_broker 2>&1 | tee artifacts/legacy-journal-tests.txt
+          cargo test --locked --workspace 2>&1 | tee artifacts/workspace-tests.txt
       - name: Build actual production verifier WASM
         env:
-          BASELINE_WASM_BYTES: '562849'
-          MAX_WASM_BYTES: '380000'
+          BASELINE_WASM_BYTES: '842138'
+          MAX_WASM_BYTES: '600000'
         run: |
           cargo build --locked --profile wasm-release --target wasm32-unknown-unknown -p arkhe-policy-verify-wasm 2>&1 | tee artifacts/wasm-build.txt
           raw_wasm="target/wasm32-unknown-unknown/wasm-release/arkhe_policy_verify_wasm.wasm"

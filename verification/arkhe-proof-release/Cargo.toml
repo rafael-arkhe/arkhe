@@ -27,3 +27,6 @@ lto = "fat"
 codegen-units = 1
 strip = "symbols"
 panic = "abort"
+
+[patch."https://github.com/rafael-arkhe/arkhe"]
+arkhe-verify-primitives = { path = "../../safe-core-monorepo/crates/arkhe-verify-primitives" }

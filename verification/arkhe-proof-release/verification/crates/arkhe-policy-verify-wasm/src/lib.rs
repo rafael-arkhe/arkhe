@@ -1,5 +1,13 @@
 use wasm_bindgen::prelude::*;
 
+#[cfg(target_arch = "wasm32")]
+fn wasm_getrandom_unsupported(_buf: &mut [u8]) -> Result<(), getrandom::Error> {
+    Err(getrandom::Error::UNSUPPORTED)
+}
+
+#[cfg(target_arch = "wasm32")]
+getrandom::register_custom_getrandom!(wasm_getrandom_unsupported);
+
 /// Native-host ABI for the same policy verifier used by the browser binding.
 /// Context is authoritative host input, not part of the agent's request.
 fn policy_check_bytes(request: &[u8], context: &[u8]) -> i32 {

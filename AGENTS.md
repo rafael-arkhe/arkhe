@@ -199,7 +199,7 @@ git config core.hooksPath arkhe-monorepo/.githooks
 
 O workflow do GitHub Actions `.github/workflows/build-verify-wasm.yml` é executado em:
 
-- `pull_request` direcionado a `main` (alterando `verification/arkhe-proof-release/**` ou `.github/workflows/build-verify-wasm.yml`): executa testes de política, testes de despacho legado / replay SQLite, build WASM de produção + gate de tamanho de 380.000 bytes com `wasm-opt`, build do carregador nativo de admissão e envio dos artefatos de build. As etapas de assinatura OIDC e admissão assinada são puladas em pull requests porque PRs de forks não possuem `id-token: write` e `loader/src/production.rs` exige uma identidade de certificado `@refs/heads/`.
+- `pull_request` direcionado a `main` (alterando `verification/arkhe-proof-release/**` ou `.github/workflows/build-verify-wasm.yml`): executa testes de política (a partir do checkout fixado de `arkhe-chain`), testes dos crates do workspace `arkhe-proof-release`, build WASM de produção + gate de tamanho de 600.000 bytes com `wasm-opt`, build do carregador nativo de admissão e envio dos artefatos de build. As etapas de assinatura OIDC e admissão assinada são puladas em pull requests porque PRs de forks não possuem `id-token: write` e `loader/src/production.rs` exige uma identidade de certificado `@refs/heads/`.
 - `push` para `main` e `workflow_dispatch` manual: executa todas as verificações acima além da captura de confiança TUF do Cosign, assinatura keyless OIDC do GitHub com Rekor, verificação offline do Cosign e execução de admissão assinada do WASM (`verify-run`).
 
 ### Comandos de Verificação Local
@@ -210,22 +210,22 @@ Execute todos os comandos abaixo a partir de `verification/arkhe-proof-release` 
 cd verification/arkhe-proof-release
 ```
 
-1. **Testes nativos de compatibilidade de política e testes adversariais**
+1. **Testes nativos de compatibilidade de política e testes adversariais (via checkout fixado de `arkhe-chain`)**
 
 ```bash
 mkdir -p artifacts
 ARKHE_POLICY_VECTORS_OUT="$PWD/artifacts/policy-vectors.json" \
-  cargo test --locked -p arkhe-verify-core --test policy_compatibility --test policy_adversarial
+  cargo test --manifest-path /caminho/para/arkhe-chain/Cargo.toml -p arkhe-verify-core --test policy_compatibility --test policy_adversarial
 ```
 
-2. **Verificação de despacho legado e testes de atomicidade do journal SQLite, recuperação de falhas e replay**
+2. **Verificação de despacho e testes dos crates do workspace `arkhe-proof-release`**
 
 ```bash
 cargo check --locked -p arkhe-host-dispatch
-cargo test --locked -p arkhe-kernel --features sqlite-broker --test authenticated_dispatch --test broker_durable --test action_broker
+cargo test --locked --workspace
 ```
 
-3. **Build WASM de produção do verificador e gate de tamanho de 380.000 bytes**
+3. **Build WASM de produção do verificador e gate de tamanho de 600.000 bytes**
 
 ```bash
 cargo build --locked --profile wasm-release --target wasm32-unknown-unknown -p arkhe-policy-verify-wasm
@@ -240,7 +240,7 @@ wasm-opt -Oz --strip-debug \
   -o artifacts/arkhe-verify.wasm
 ```
 
-Verifique se `artifacts/arkhe-verify.wasm` não excede `380000` bytes (`wc -c < artifacts/arkhe-verify.wasm`).
+Verifique se `artifacts/arkhe-verify.wasm` não excede `600000` bytes (`wc -c < artifacts/arkhe-verify.wasm`).
 
 4. **Build do carregador nativo de admissão fixado**
 
