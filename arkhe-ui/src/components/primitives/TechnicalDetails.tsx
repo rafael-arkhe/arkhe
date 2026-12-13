@@ -56,42 +56,36 @@ export function TechnicalDetails({
 
   return (
     <div
-      className="app-tech-details"
+      className="flex flex-col overflow-hidden rounded-control border border-border-control bg-surface"
       data-slot="technical-details"
       data-testid={testIdPrefix ? `${testIdPrefix}-details` : undefined}
     >
       <button
         type="button"
-        className="app-tech-details__trigger"
+        className="app-tech-details__trigger flex w-full cursor-pointer items-center gap-2 border-0 bg-panel px-3 py-2 text-left text-xs font-medium text-fg-muted transition-colors hover:bg-control hover:text-fg focus-ring"
         aria-expanded={isOpen}
         aria-controls={panelId}
         data-testid={testIdPrefix ? `${testIdPrefix}-details-toggle` : undefined}
         onClick={handleToggle}
       >
         {isOpen ? (
-          <ChevronDown
-            size={14}
-            strokeWidth={2}
-            className="app-tech-details__chevron"
-            aria-hidden="true"
-          />
+          <ChevronDown size={14} strokeWidth={2} className="shrink-0" aria-hidden="true" />
         ) : (
-          <ChevronRight
-            size={14}
-            strokeWidth={2}
-            className="app-tech-details__chevron"
-            aria-hidden="true"
-          />
+          <ChevronRight size={14} strokeWidth={2} className="shrink-0" aria-hidden="true" />
         )}
         <span>{resolvedToggleLabel}</span>
       </button>
       <div
         id={panelId}
-        className="app-tech-details__panel"
+        className="app-tech-details__panel border-t border-border-control bg-surface p-3"
         hidden={!isOpen}
         data-testid={testIdPrefix ? `${testIdPrefix}-details-panel` : undefined}
       >
-        <ScrollableRegion as="pre" className="app-failure__detail" ariaLabel={ariaLabel}>
+        <ScrollableRegion
+          as="pre"
+          className="app-failure__detail m-0 overflow-x-auto whitespace-pre-wrap font-mono text-xs text-fg"
+          ariaLabel={ariaLabel}
+        >
           {detail}
         </ScrollableRegion>
       </div>

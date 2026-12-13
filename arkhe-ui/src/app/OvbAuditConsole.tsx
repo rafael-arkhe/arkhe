@@ -1,4 +1,17 @@
-import { ScrollableRegion, Tab, TabList, TabPanel, Tabs, useLiveAnnouncer } from '@arkhe/ui';
+import {
+  Button,
+  DiagnosticText,
+  DigestField,
+  Input,
+  ScrollableRegion,
+  SegmentedControl,
+  SegmentedControlItem,
+  Tab,
+  TabList,
+  TabPanel,
+  Tabs,
+  useLiveAnnouncer,
+} from '@arkhe/ui';
 import {
   AlertCircle,
   AlertTriangle,
@@ -19,7 +32,8 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { MessageCatalog } from '../i18n/types';
-import { resolveOvbCheckLabel, resolveOvbDiagnostic } from './ovb-diagnostics';
+import { getOvbDiagnosticDocsUrl } from './docs-links';
+import { resolveOvbCheckLabel } from './ovb-diagnostics';
 import {
   buildExportFilename,
   downloadTextFile,
@@ -441,20 +455,44 @@ export function OvbAuditConsole({
 
       {/* WAI-ARIA 4-Tab Bar */}
       <Tabs value={activeTab} onValueChange={setActiveTab} idPrefix="ovb">
-        <TabList className="ovb-tabs" aria-label={catalog.app.ovb.tabsAriaLabel}>
-          <Tab value="phases" className="ovb-tabs__tab" data-testid="tab-phases">
+        <TabList
+          variant="underline"
+          className="ovb-tabs"
+          aria-label={catalog.app.ovb.tabsAriaLabel}
+        >
+          <Tab
+            variant="underline"
+            value="phases"
+            className="ovb-tabs__tab"
+            data-testid="tab-phases"
+          >
             {catalog.app.ovb.tabPhases(report?.passedPhases ?? 0, report?.totalPhases ?? 10)}
           </Tab>
 
-          <Tab value="receipts" className="ovb-tabs__tab" data-testid="tab-receipts">
+          <Tab
+            variant="underline"
+            value="receipts"
+            className="ovb-tabs__tab"
+            data-testid="tab-receipts"
+          >
             {catalog.app.ovb.tabReceipts(receiptCount)}
           </Tab>
 
-          <Tab value="metadata" className="ovb-tabs__tab" data-testid="tab-metadata">
+          <Tab
+            variant="underline"
+            value="metadata"
+            className="ovb-tabs__tab"
+            data-testid="tab-metadata"
+          >
             {catalog.app.ovb.tabMetadata}
           </Tab>
 
-          <Tab value="raw-json" className="ovb-tabs__tab" data-testid="tab-raw-json">
+          <Tab
+            variant="underline"
+            value="raw-json"
+            className="ovb-tabs__tab"
+            data-testid="tab-raw-json"
+          >
             {catalog.app.ovb.tabRawJson}
           </Tab>
         </TabList>
@@ -467,26 +505,22 @@ export function OvbAuditConsole({
           data-testid="panel-phases"
         >
           <div className="ovb-toolbar">
-            <fieldset className="ovb-segmented" aria-label={catalog.app.ovb.phaseFilterAriaLabel}>
-              <button
-                type="button"
-                className={`ovb-segmented__btn ${phaseFilter === 'all' ? 'ovb-segmented__btn--active' : ''}`}
+            <SegmentedControl aria-label={catalog.app.ovb.phaseFilterAriaLabel}>
+              <SegmentedControlItem
                 data-testid="phase-filter-all"
-                aria-pressed={phaseFilter === 'all'}
+                pressed={phaseFilter === 'all'}
                 onClick={() => setPhaseFilter('all')}
               >
                 {catalog.app.ovb.filterAll(phases.length)}
-              </button>
-              <button
-                type="button"
-                className={`ovb-segmented__btn ${phaseFilter === 'failed' ? 'ovb-segmented__btn--active' : ''}`}
+              </SegmentedControlItem>
+              <SegmentedControlItem
                 data-testid="phase-filter-failed"
-                aria-pressed={phaseFilter === 'failed'}
+                pressed={phaseFilter === 'failed'}
                 onClick={() => setPhaseFilter('failed')}
               >
                 {catalog.app.ovb.filterFailed(failedPhasesCount)}
-              </button>
-            </fieldset>
+              </SegmentedControlItem>
+            </SegmentedControl>
           </div>
 
           <div className="ovb-panel-body">
@@ -519,7 +553,6 @@ export function OvbAuditConsole({
                         data-testid={`ovb-phase-toggle-${phase.number}`}
                         aria-expanded={isExpanded}
                         aria-controls={checksPanelId}
-                        aria-label={catalog.app.ovb.phaseExpandAriaLabel(resolvedLabel.text)}
                         onClick={() => togglePhase(phase.key)}
                       >
                         <span className="ovb-phase__title-group">
@@ -557,43 +590,31 @@ export function OvbAuditConsole({
                         </span>
                       </button>
 
-                      {(() => {
-                        if (phase.ok) return null;
-                        const resolvedErr = resolveOvbDiagnostic(
-                          { code: phase.code, params: phase.params, message: phase.error },
-                          catalog,
-                        );
-                        if (!resolvedErr) return null;
-                        return (
-                          <div className="ovb-phase__error" role="status">
-                            <span className="ovb-phase__error-text">{resolvedErr.node}</span>
-                            {resolvedErr.code &&
-                              (resolvedErr.docsUrl ? (
-                                <a
-                                  href={resolvedErr.docsUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="ovb-diag-code ovb-diag-code--link"
-                                  data-testid={`ovb-phase-${phase.number}-code`}
-                                  aria-label={catalog.app.ovb.diagnosticDocsAriaLabel(
-                                    resolvedErr.code,
-                                  )}
-                                  title={catalog.app.ovb.diagnosticDocsAriaLabel(resolvedErr.code)}
-                                >
-                                  <code>{resolvedErr.code}</code>
-                                  <ExternalLink size={11} strokeWidth={2} aria-hidden="true" />
-                                </a>
-                              ) : (
-                                <code
-                                  className="ovb-diag-code"
-                                  data-testid={`ovb-phase-${phase.number}-code`}
-                                >
-                                  {resolvedErr.code}
-                                </code>
-                              ))}
-                          </div>
-                        );
-                      })()}
+                      {!phase.ok && (phase.error || phase.code) && (
+                        <div className="ovb-phase__error" role="status">
+                          <DiagnosticText
+                            code={phase.code}
+                            params={phase.params}
+                            message={phase.error}
+                            catalog={catalog}
+                            className="ovb-phase__error-text"
+                          />
+                          {phase.code && (
+                            <a
+                              href={getOvbDiagnosticDocsUrl(phase.code)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="ovb-diag-code ovb-diag-code--link"
+                              data-testid={`ovb-phase-${phase.number}-code`}
+                              aria-label={catalog.app.ovb.diagnosticDocsAriaLabel(phase.code)}
+                              title={catalog.app.ovb.diagnosticDocsAriaLabel(phase.code)}
+                            >
+                              <code>{phase.code}</code>
+                              <ExternalLink size={11} strokeWidth={2} aria-hidden="true" />
+                            </a>
+                          )}
+                        </div>
+                      )}
 
                       {isExpanded && (
                         <ul
@@ -606,10 +627,6 @@ export function OvbAuditConsole({
                           ) : (
                             (phase.checks ?? []).map((check) => {
                               const resolvedCheckLabel = resolveOvbCheckLabel(check, catalog);
-                              const resolvedDetail = resolveOvbDiagnostic(
-                                { code: check.code, params: check.params, message: check.detail },
-                                catalog,
-                              );
                               return (
                                 <li
                                   key={check.id}
@@ -640,35 +657,35 @@ export function OvbAuditConsole({
                                       {resolvedCheckLabel.node}
                                     </span>
                                   </div>
-                                  {resolvedDetail && (
+                                  {(check.detail || check.code) && (
                                     <p className="ovb-check__detail">
-                                      <span>{resolvedDetail.node}</span>
-                                      {resolvedDetail.code &&
-                                        (resolvedDetail.docsUrl ? (
-                                          <a
-                                            href={resolvedDetail.docsUrl}
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                            className="ovb-diag-code ovb-diag-code--link"
-                                            aria-label={catalog.app.ovb.diagnosticDocsAriaLabel(
-                                              resolvedDetail.code,
-                                            )}
-                                            title={catalog.app.ovb.diagnosticDocsAriaLabel(
-                                              resolvedDetail.code,
-                                            )}
-                                          >
-                                            <code>{resolvedDetail.code}</code>
-                                            <ExternalLink
-                                              size={11}
-                                              strokeWidth={2}
-                                              aria-hidden="true"
-                                            />
-                                          </a>
-                                        ) : (
-                                          <code className="ovb-diag-code">
-                                            {resolvedDetail.code}
-                                          </code>
-                                        ))}
+                                      <DiagnosticText
+                                        code={check.code}
+                                        params={check.params}
+                                        message={check.detail}
+                                        catalog={catalog}
+                                      />
+                                      {check.code && (
+                                        <a
+                                          href={getOvbDiagnosticDocsUrl(check.code)}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="ovb-diag-code ovb-diag-code--link"
+                                          aria-label={catalog.app.ovb.diagnosticDocsAriaLabel(
+                                            check.code,
+                                          )}
+                                          title={catalog.app.ovb.diagnosticDocsAriaLabel(
+                                            check.code,
+                                          )}
+                                        >
+                                          <code>{check.code}</code>
+                                          <ExternalLink
+                                            size={11}
+                                            strokeWidth={2}
+                                            aria-hidden="true"
+                                          />
+                                        </a>
+                                      )}
                                     </p>
                                   )}
                                 </li>
@@ -701,9 +718,9 @@ export function OvbAuditConsole({
                   className="ovb-search__icon"
                   aria-hidden="true"
                 />
-                <input
+                <Input
                   type="search"
-                  className="ovb-search__input"
+                  size="sm"
                   data-testid="receipt-search-input"
                   value={receiptSearch}
                   onChange={(e) => setReceiptSearch(e.target.value)}
@@ -712,38 +729,29 @@ export function OvbAuditConsole({
                 />
               </div>
 
-              <fieldset
-                className="ovb-segmented"
-                aria-label={catalog.app.ovb.receiptsFilterAriaLabel}
-              >
-                <button
-                  type="button"
-                  className={`ovb-segmented__btn ${receiptStatusFilter === 'all' ? 'ovb-segmented__btn--active' : ''}`}
+              <SegmentedControl aria-label={catalog.app.ovb.receiptsFilterAriaLabel}>
+                <SegmentedControlItem
                   data-testid="receipt-filter-all"
-                  aria-pressed={receiptStatusFilter === 'all'}
+                  pressed={receiptStatusFilter === 'all'}
                   onClick={() => setReceiptStatusFilter('all')}
                 >
                   {catalog.app.ovb.filterAll(receipts.length)}
-                </button>
-                <button
-                  type="button"
-                  className={`ovb-segmented__btn ${receiptStatusFilter === 'passed' ? 'ovb-segmented__btn--active' : ''}`}
+                </SegmentedControlItem>
+                <SegmentedControlItem
                   data-testid="receipt-filter-passed"
-                  aria-pressed={receiptStatusFilter === 'passed'}
+                  pressed={receiptStatusFilter === 'passed'}
                   onClick={() => setReceiptStatusFilter('passed')}
                 >
                   {catalog.app.ovb.filterPassed(passedReceiptsCount)}
-                </button>
-                <button
-                  type="button"
-                  className={`ovb-segmented__btn ${receiptStatusFilter === 'failed' ? 'ovb-segmented__btn--active' : ''}`}
+                </SegmentedControlItem>
+                <SegmentedControlItem
                   data-testid="receipt-filter-failed"
-                  aria-pressed={receiptStatusFilter === 'failed'}
+                  pressed={receiptStatusFilter === 'failed'}
                   onClick={() => setReceiptStatusFilter('failed')}
                 >
                   {catalog.app.ovb.filterFailed(failedReceiptsCount)}
-                </button>
-              </fieldset>
+                </SegmentedControlItem>
+              </SegmentedControl>
             </div>
 
             {mmrStatus === 'mismatch' && (
@@ -754,13 +762,10 @@ export function OvbAuditConsole({
             )}
           </div>
 
-          {/* biome-ignore lint/a11y/useSemanticElements: scrollable table wrapper keeps region role for axe scrollable-region-focusable */}
-          <div
+          <ScrollableRegion
+            as="div"
             className="ovb-table-wrap"
-            // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable table wrapper must be keyboard-focusable
-            tabIndex={0}
-            role="region"
-            aria-label={catalog.app.ovb.receiptsTableAriaLabel}
+            ariaLabel={catalog.app.ovb.receiptsTableAriaLabel}
           >
             {!report ? (
               <p className="ovb-empty-state">{catalog.app.ovb.noReportPlaceholder}</p>
@@ -810,57 +815,60 @@ export function OvbAuditConsole({
                         </td>
                         <td className="ovb-table__path">
                           <span>{receipt.path}</span>
-                          {(() => {
-                            const resolvedReceiptErr = resolveOvbDiagnostic(
-                              {
-                                code: receipt.code,
-                                params: receipt.params,
-                                message: receipt.error,
-                              },
-                              catalog,
-                            );
-                            if (!resolvedReceiptErr) return null;
-                            return (
-                              <span className="ovb-table__row-error">
-                                <span>{resolvedReceiptErr.node}</span>
-                                {resolvedReceiptErr.code &&
-                                  (resolvedReceiptErr.docsUrl ? (
-                                    <a
-                                      href={resolvedReceiptErr.docsUrl}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="ovb-diag-code ovb-diag-code--link"
-                                      aria-label={catalog.app.ovb.diagnosticDocsAriaLabel(
-                                        resolvedReceiptErr.code,
-                                      )}
-                                      title={catalog.app.ovb.diagnosticDocsAriaLabel(
-                                        resolvedReceiptErr.code,
-                                      )}
-                                    >
-                                      <code>{resolvedReceiptErr.code}</code>
-                                      <ExternalLink size={11} strokeWidth={2} aria-hidden="true" />
-                                    </a>
-                                  ) : (
-                                    <code className="ovb-diag-code">{resolvedReceiptErr.code}</code>
-                                  ))}
-                              </span>
-                            );
-                          })()}
+                          {(receipt.error || receipt.code) && (
+                            <span className="ovb-table__row-error">
+                              <DiagnosticText
+                                code={receipt.code}
+                                params={receipt.params}
+                                message={receipt.error}
+                                catalog={catalog}
+                              />
+                              {receipt.code && (
+                                <a
+                                  href={getOvbDiagnosticDocsUrl(receipt.code)}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="ovb-diag-code ovb-diag-code--link"
+                                  aria-label={catalog.app.ovb.diagnosticDocsAriaLabel(receipt.code)}
+                                  title={catalog.app.ovb.diagnosticDocsAriaLabel(receipt.code)}
+                                >
+                                  <code>{receipt.code}</code>
+                                  <ExternalLink size={11} strokeWidth={2} aria-hidden="true" />
+                                </a>
+                              )}
+                            </span>
+                          )}
                         </td>
                         <td className="ovb-table__muted">{receipt.receiptId}</td>
                         <td
                           className={digestMismatch ? 'ovb-mono-code--danger' : 'ovb-table__muted'}
-                          title={receipt.blake3Hex}
-                          data-testid={`ovb-receipt-actual-${receipt.index}`}
                         >
-                          {shortenReceiptDigest(receipt.blake3Hex)}
+                          <DigestField
+                            value={receipt.blake3Hex}
+                            label={`${receipt.receiptId || receipt.path} (${catalog.app.ovb.receiptActualLabel})`}
+                            layout="compact"
+                            formatCollapsed={shortenReceiptDigest}
+                            mismatch={digestMismatch}
+                            catalog={catalog}
+                            valueTestId={`ovb-receipt-actual-${receipt.index}`}
+                            revealButtonTestId={`btn-reveal-receipt-actual-${receipt.index}`}
+                            copyButtonTestId={`btn-copy-receipt-actual-${receipt.index}`}
+                          />
                         </td>
                         <td
                           className={digestMismatch ? 'ovb-mono-code--danger' : 'ovb-table__muted'}
-                          title={receipt.expectedBlake3Hex ?? undefined}
-                          data-testid={`ovb-receipt-expected-${receipt.index}`}
                         >
-                          {shortenReceiptDigest(receipt.expectedBlake3Hex)}
+                          <DigestField
+                            value={receipt.expectedBlake3Hex}
+                            label={`${receipt.receiptId || receipt.path} (${catalog.app.ovb.receiptExpectedLabel})`}
+                            layout="compact"
+                            formatCollapsed={shortenReceiptDigest}
+                            mismatch={digestMismatch}
+                            catalog={catalog}
+                            valueTestId={`ovb-receipt-expected-${receipt.index}`}
+                            revealButtonTestId={`btn-reveal-receipt-expected-${receipt.index}`}
+                            copyButtonTestId={`btn-copy-receipt-expected-${receipt.index}`}
+                          />
                         </td>
                         <td>
                           <span
@@ -908,16 +916,17 @@ export function OvbAuditConsole({
                                 {catalog.app.ovb.receiptTamperedBadge}
                               </span>
                             ) : (
-                              <button
+                              <Button
                                 type="button"
-                                className="ovb-btn-sm"
+                                variant="secondary"
+                                size="sm"
                                 data-testid={`btn-tamper-receipt-${receipt.index}`}
                                 disabled={disabled || verifying}
                                 aria-label={catalog.app.ovb.receiptTamperAriaLabel(receipt.path)}
                                 onClick={() => onSimulateTamper(receipt.index)}
                               >
                                 {catalog.app.ovb.receiptTamperAction}
-                              </button>
+                              </Button>
                             )}
                           </div>
                         </td>
@@ -927,7 +936,7 @@ export function OvbAuditConsole({
                 </tbody>
               </table>
             )}
-          </div>
+          </ScrollableRegion>
         </TabPanel>
 
         {/* Panel 3: Cryptographic Metadata */}
