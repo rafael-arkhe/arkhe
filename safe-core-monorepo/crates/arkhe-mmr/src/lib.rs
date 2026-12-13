@@ -465,6 +465,13 @@ impl PersistentHashVec {
         self.len += 1;
     }
 
+    /// Appends all hashes from `slice` using copy-on-write path copying.
+    pub fn extend_from_slice(&mut self, slice: &[[u8; 32]]) {
+        for &hash in slice {
+            self.push(hash);
+        }
+    }
+
     fn new_path(level: u32, hash: [u8; 32]) -> Arc<HashNode> {
         let mut node = Arc::new(HashNode::Leaf(LeafChunk::single(hash)));
         let mut cur_level = 0;
@@ -773,7 +780,7 @@ impl Mmr {
             });
         }
         self.nodes.extend_from_slice(&delta.delta_nodes);
-        self.mountains = delta.mountains;
+        self.mountains = Arc::new(delta.mountains);
         self.leaf_count = delta.leaf_count;
         Ok(())
     }
@@ -1047,7 +1054,7 @@ impl<'a> MmrBatchOverlay<'a> {
             base,
             base_nodes_len: base.nodes.len(),
             delta_nodes: Vec::new(),
-            mountains: base.mountains.clone(),
+            mountains: base.mountains.as_ref().clone(),
             leaf_count: base.leaf_count,
         }
     }
