@@ -481,6 +481,9 @@ export function DesktopApp() {
   const hasAnyDesktopCapability = hasNativeInspection || hasUpdaterRuntime;
 
   const [workflow, setWorkflow] = useState<DesktopWorkflow>('verify');
+  const [navDrawerOpen, setNavDrawerOpen] = useState(false);
+  const navDrawerId = useId();
+  const menuTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [verifyMode, setVerifyMode] = useState<VerifyMode>('attestation');
   const verifyTabRefs = useRef<Record<VerifyMode, HTMLButtonElement | null>>({
     attestation: null,
@@ -1077,7 +1080,7 @@ export function DesktopApp() {
           }
         />
 
-        <main className="app__main">
+        <main id="desktop-main" tabIndex={-1} className="app__main">
           {/* Three pre-mounted polite live regions for standalone renders without LiveAnnouncerProvider */}
           {!liveAnnouncerCtx && (
             <>
@@ -1392,7 +1395,11 @@ export function DesktopApp() {
                   </TabPanel>
 
                   <TabPanel value="ovb">
-                    <OvbVerifierPanel wasm={wasm} trustRootJson={trustRootJson} />
+                    <OvbVerifierPanel
+                      wasm={wasm}
+                      trustRootJson={trustRootJson}
+                      onRestartVerifier={onRetryWasm}
+                    />
                   </TabPanel>
                 </Tabs>
               </>

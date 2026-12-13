@@ -11,16 +11,16 @@ Integra:
 - WikiSkill (Substrato 262) para evolução guiada
 """
 
-import time
-import secrets
 import hashlib
 import logging
-import numpy as np
-from enum import Enum
-from typing import Dict, List, Optional, Tuple, Any
+import secrets
+import time
 from dataclasses import dataclass, field
-from scipy.signal import cheby1, filtfilt
+from enum import Enum
+
+import numpy as np
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from scipy.signal import cheby1, filtfilt
 
 try:
     from scipy.linalg import svd
@@ -77,7 +77,7 @@ class SSVEPProcessor:
         ]
         self._ref_signals = self._generate_reference_signals()
 
-    def _generate_reference_signals(self) -> Dict[float, np.ndarray]:
+    def _generate_reference_signals(self) -> dict[float, np.ndarray]:
         t = np.linspace(0, self.window_sec, self.n_samples, endpoint=False)
         refs = {}
         for freq in self.frequencies:
@@ -88,17 +88,21 @@ class SSVEPProcessor:
             refs[freq] = np.column_stack(harmonics)
         return refs
 
-    def _apply_filter_bank(self, signal: np.ndarray) -> List[np.ndarray]:
+    def _apply_filter_bank(self, signal: np.ndarray) -> list[np.ndarray]:
         filtered = []
         for bank in self.filter_banks:
-            b, a = cheby1(bank['order'], bank['ripple'],
-                          [bank['low'], bank['high']],
-                          fs=self.sampling_rate, btype='band')
+            b, a = cheby1(
+                bank["order"],
+                bank["ripple"],
+                [bank["low"], bank["high"]],
+                fs=self.sampling_rate,
+                btype="band",
+            )
             y = filtfilt(b, a, signal, axis=0)
             filtered.append(y)
         return filtered
 
-    def process_signal(self, raw_signal: np.ndarray) -> Dict:
+    def process_signal(self, raw_signal: np.ndarray) -> dict:
         # Filtragem Chebyshev
         filtered_bands = []
         for ch in range(raw_signal.shape[1]):
@@ -126,13 +130,13 @@ class SSVEPProcessor:
 
         command_map = {8.5: 0, 10.0: 1, 11.5: 2, 7.0: 3}
         return {
-            'detected_frequency': detected_freq,
-            'confidence': confidence,
-            'command': command_map.get(detected_freq, 0),
-            'sig_spec': sig_spec.tolist()
+            "detected_frequency": detected_freq,
+            "confidence": confidence,
+            "command": command_map.get(detected_freq, 0),
+            "sig_spec": sig_spec.tolist(),
         }
 
-    def _cca_classify(self, sig_spec: np.ndarray, freqs: np.ndarray) -> Tuple[float, float]:
+    def _cca_classify(self, sig_spec: np.ndarray, freqs: np.ndarray) -> tuple[float, float]:
         X = sig_spec.reshape(-1, 1)
         best_corr = -1
         best_freq = self.frequencies[0]
@@ -153,7 +157,7 @@ class SSVEPProcessor:
                 continue
         return best_freq, best_corr
 
-    def _peak_detect(self, sig_spec: np.ndarray, freqs: np.ndarray) -> Tuple[float, float]:
+    def _peak_detect(self, sig_spec: np.ndarray, freqs: np.ndarray) -> tuple[float, float]:
         peaks = {}
         for target_freq in self.frequencies:
             idx = np.argmin(np.abs(freqs - target_freq))
@@ -172,7 +176,7 @@ class STCMetasurface:
         self.subgrid_size = subgrid_size
         self.pin_diodes = np.zeros((grid_size, grid_size), dtype=np.uint8)
         self.led_frequencies = np.zeros((grid_size, grid_size), dtype=np.float32)
-        self.stc_matrices: Dict[str, STCMatrix] = {}
+        self.stc_matrices: dict[str, STCMatrix] = {}
         self._rsi_fitness_history = []
         self._mutation_strength = 0.05
 
@@ -187,7 +191,7 @@ class STCMetasurface:
         self.stc_matrices[matrix_id] = stc
         return stc
 
-    def set_leds(self, region: Tuple[int, int], freq: float):
+    def set_leds(self, region: tuple[int, int], freq: float):
         half = self.subgrid_size
         r_start, r_end = region[0] * half, (region[0] + 1) * half
         c_start, c_end = region[1] * half, (region[1] + 1) * half
@@ -195,15 +199,17 @@ class STCMetasurface:
             for c in range(c_start, c_end):
                 self.led_frequencies[r, c] = freq
 
-    def generate_harmonic_beam(self, harmonic: HarmonicChannel) -> Dict:
+    def generate_harmonic_beam(self, harmonic: HarmonicChannel) -> dict:
         angle_map = {
-            HarmonicChannel.FUNDAMENTAL: 0.0, HarmonicChannel.PLUS_1ST: -15.0,
-            HarmonicChannel.MINUS_1ST: 30.0, HarmonicChannel.PLUS_2ND: -45.0,
+            HarmonicChannel.FUNDAMENTAL: 0.0,
+            HarmonicChannel.PLUS_1ST: -15.0,
+            HarmonicChannel.MINUS_1ST: 30.0,
+            HarmonicChannel.PLUS_2ND: -45.0,
             HarmonicChannel.MINUS_2ND: 10.0,
         }
         return {"harmonic": harmonic.value, "angle_deg": angle_map.get(harmonic, 0)}
 
-    def rsi_optimize(self, validation_score: float) -> Dict:
+    def rsi_optimize(self, validation_score: float) -> dict:
         """RSI optimization: adjust STC matrices based on validation score."""
         self._rsi_fitness_history.append(validation_score)
         if len(self._rsi_fitness_history) < 3:
@@ -228,16 +234,17 @@ class STCMetasurface:
 class FSOBridge:
     """Ponte entre BSTCM (RF) e FSO (Óptico) para comunicação híbrida."""
 
-    def __init__(self, fso_state: Dict = None):
+    def __init__(self, fso_state: dict = None):
         self.fso_state = fso_state or {
             "wavelength_nm": 1550,
             "modulation": "4DPPM-DQPSK",
             "max_power_mw": 10,
-            "qkd_protocol": "BB84"
+            "qkd_protocol": "BB84",
         }
 
-    def hybrid_transmit(self, data: bytes, rf_channel: HarmonicChannel,
-                        optical_channel: Dict) -> Dict:
+    def hybrid_transmit(
+        self, data: bytes, rf_channel: HarmonicChannel, optical_channel: dict
+    ) -> dict:
         """
         Transmite via ambos os canais: RF (BSTCM) e Óptico (FSO).
         Dados são divididos: parte via RF, parte via FSO.
@@ -296,10 +303,9 @@ class Substrate257Unified:
         self.metasurface = STCMetasurface()
         self.fso = FSOBridge()
         self.secure = AESGCM(secrets.token_bytes(32))
-        self.history: List[Dict] = []
+        self.history: list[dict] = []
 
-    def process_and_evolve(self, raw_signal: np.ndarray,
-                           validation_score: float = None) -> Dict:
+    def process_and_evolve(self, raw_signal: np.ndarray, validation_score: float = None) -> dict:
         """
         Pipeline completo: SSVEP → Comando → STC → RSI → Registro.
         """

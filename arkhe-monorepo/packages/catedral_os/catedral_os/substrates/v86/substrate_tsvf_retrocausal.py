@@ -20,14 +20,20 @@ NOTA DE HONESTIDADE (auditoria):
 Selo: CATEDRAL-OS-v86.0-SUBSTRATE-TSVF-RETROCAUSAL
 """
 
-import numpy as np
 import hashlib
-import time
 import logging
-from typing import Dict, List, Optional, Tuple
+import time
 from dataclasses import dataclass, field
+from typing import Optional
 
-from catedral_os.substrates.v86.substrate_spinor_cayley import PauliSpinor, SIGMA_X, SIGMA_Y, SIGMA_Z, IDENTITY_2
+import numpy as np
+
+from catedral_os.substrates.v86.substrate_spinor_cayley import (
+    SIGMA_X,
+    SIGMA_Y,
+    SIGMA_Z,
+    PauliSpinor,
+)
 
 logger = logging.getLogger("substrate.tsvf_retrocausal")
 
@@ -62,8 +68,9 @@ class TwoStateVector:
         """Coerência como módulo da sobreposição: |⟨φ|ψ⟩|."""
         return float(abs(self.overlap()))
 
-    def is_weak_anomalous(self, operator: np.ndarray, eigenvalues: List[float],
-                          threshold: float = 1e-6) -> bool:
+    def is_weak_anomalous(
+        self, operator: np.ndarray, eigenvalues: list[float], threshold: float = 1e-6
+    ) -> bool:
         """
         Verifica se o valor fraco é anômalo (fora do espectro de autovalores).
         """
@@ -73,21 +80,22 @@ class TwoStateVector:
                 return False
         return True
 
-    def to_dict(self) -> Dict:
+    def to_dict(self) -> dict:
         return {
-            'forward': self.forward.to_dict(),
-            'backward': self.backward.to_dict(),
-            'overlap': str(self.overlap()),
-            'coherence': self.coherence(),
-            'timestamp': self.timestamp,
+            "forward": self.forward.to_dict(),
+            "backward": self.backward.to_dict(),
+            "overlap": str(self.overlap()),
+            "coherence": self.coherence(),
+            "timestamp": self.timestamp,
         }
 
 
 @dataclass
 class RetrocausalDecision:
     """Uma decisão futura que influencia o presente."""
+
     decision_id: str
-    data: Dict
+    data: dict
     executed: bool = False
     created_at: float = field(default_factory=time.time)
     executed_at: Optional[float] = None
@@ -100,8 +108,8 @@ class RetrocausalEngine:
     """
 
     def __init__(self):
-        self.history: List[TwoStateVector] = []
-        self.future_decisions: Dict[str, RetrocausalDecision] = {}
+        self.history: list[TwoStateVector] = []
+        self.future_decisions: dict[str, RetrocausalDecision] = {}
         self.current_state: Optional[TwoStateVector] = None
 
     def initialize(self, spinor: PauliSpinor) -> TwoStateVector:
@@ -114,7 +122,7 @@ class RetrocausalEngine:
         self.history.append(state)
         return state
 
-    def register_future_decision(self, decision_id: str, data: Dict) -> RetrocausalDecision:
+    def register_future_decision(self, decision_id: str, data: dict) -> RetrocausalDecision:
         """Registra uma decisão futura que influenciará o presente."""
         decision = RetrocausalDecision(decision_id=decision_id, data=data)
         self.future_decisions[decision_id] = decision
@@ -151,8 +159,7 @@ class RetrocausalEngine:
         decision.executed_at = time.time()
         return True
 
-    def too_late_choice_handover(self, spinor: PauliSpinor,
-                                  future_choice: Dict) -> Dict:
+    def too_late_choice_handover(self, spinor: PauliSpinor, future_choice: dict) -> dict:
         """
         Implementa o experimento Too-Late-Choice:
         1. Cria um TSVF com o spinor atual
@@ -190,8 +197,9 @@ class RetrocausalEngine:
         self.history.append(self.current_state)
         return result
 
-    def get_anomalous_weak_values(self, operator: np.ndarray,
-                                   eigenvalues: List[float]) -> List[Dict]:
+    def get_anomalous_weak_values(
+        self, operator: np.ndarray, eigenvalues: list[float]
+    ) -> list[dict]:
         """Coleta valores fracos anômalos de todo o histórico."""
         anomalies = []
         for state in self.history:

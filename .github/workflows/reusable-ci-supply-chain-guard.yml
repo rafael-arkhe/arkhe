@@ -91,8 +91,19 @@ jobs:
                 policies:
                   "*": hash-pin
           EOF
-          zizmor --offline --no-progress --config /tmp/zizmor-supply-chain.yml \
-            --format json .github/workflows > /tmp/zizmor-report.json || true
+          zizmor_targets=()
+          if [[ -d .github/workflows ]]; then
+            zizmor_targets+=(.github/workflows)
+          fi
+          if [[ -d .github/actions ]]; then
+            zizmor_targets+=(.github/actions)
+          fi
+          if [[ "${#zizmor_targets[@]}" -eq 0 ]]; then
+            echo '[]' > /tmp/zizmor-report.json
+          else
+            zizmor --offline --no-progress --config /tmp/zizmor-supply-chain.yml \
+              --format json "${zizmor_targets[@]}" > /tmp/zizmor-report.json || true
+          fi
           rm -f /tmp/zizmor-supply-chain.yml
           unpinned_count="$(jq '[.[] | select(.ident == "unpinned-uses")] | length' /tmp/zizmor-report.json)"
           echo "zizmor unpinned-uses findings: ${unpinned_count}"

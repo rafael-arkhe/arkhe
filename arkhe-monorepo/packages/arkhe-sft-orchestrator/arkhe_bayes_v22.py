@@ -27,14 +27,13 @@ Dependencias:
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
-from typing import Callable, Optional, Tuple
 
 import numpy as np
 from scipy.special import wofz
 from scipy.stats import norm
-
 
 # ---------------------------------------------------------------------------
 # CONSTANTES FISICAS
@@ -64,7 +63,7 @@ FF_SIGMA_BY_STATUS = {"verified": 0.01, "interpolated": 0.05, "extrapolated": 0.
 _FFa, _FFb = 0.031190, -0.000137
 
 
-def normalize_source_name(name: str) -> Optional[str]:
+def normalize_source_name(name: str) -> str | None:
     """Normaliza o nome da fonte para as chaves de VERIFIED_FF_DATA.
 
     Tenta, nesta ordem: (1) match exato, (2) substring, (3) match sem
@@ -89,10 +88,8 @@ def _ff_phenomenological(B_over_Bc: float) -> float:
 
 
 def get_f_FF(
-    B_gauss: float,
-    source_name: Optional[str] = None,
-    user_f_FF: Optional[float] = None
-) -> Tuple[float, str]:
+    B_gauss: float, source_name: str | None = None, user_f_FF: float | None = None
+) -> tuple[float, str]:
     """Retorna fator de correcao de campo finito f_FF.
 
     Hierarquia de prioridade:
@@ -129,10 +126,10 @@ def get_f_FF(
 
 def get_f_FF_with_uncertainty(
     B_gauss: float,
-    source_name: Optional[str] = None,
-    user_f_FF: Optional[float] = None,
-    user_sigma: Optional[float] = None
-) -> Tuple[float, float, str]:
+    source_name: str | None = None,
+    user_f_FF: float | None = None,
+    user_sigma: float | None = None,
+) -> tuple[float, float, str]:
     """f_FF com incerteza estimada (para propagacao Bayesiana).
 
     Retorna: (f_FF, sigma_f, status)
@@ -149,9 +146,9 @@ def get_f_FF_with_uncertainty(
 def apply_finite_field_correction(
     delta_n_weak_field: float,
     B_gauss: float,
-    source_name: Optional[str] = None,
-    user_f_FF: Optional[float] = None
-) -> Tuple[float, str]:
+    source_name: str | None = None,
+    user_f_FF: float | None = None,
+) -> tuple[float, str]:
     """Aplica correcao de campo finito."""
     f_FF, status = get_f_FF(B_gauss, source_name, user_f_FF)
     return delta_n_weak_field * f_FF, status
@@ -257,8 +254,8 @@ def build_priors(
     with_f_sigma: bool = True,
     e_res_lo: float = 1.0,
     e_res_hi: float = 15.0,
-    f_ff_ref: Optional[float] = None,
-    f_ff_sigma: Optional[float] = None,
+    f_ff_ref: float | None = None,
+    f_ff_sigma: float | None = None,
 ) -> dict[str, Prior]:
     """Priors para o modelo.
 
@@ -405,11 +402,16 @@ def make_loglikelihood(data: Dataset, with_resonance: bool, keys: list[str],
 # ---------------------------------------------------------------------------
 
 # Escala de Jeffreys (1961) em log10 (Kass & Raftery 1995)
-JEFFREYS_SCALE = [(1.0, "inconclusivo"), (2.5, "evidencia fraca"), (5.0, "evidencia substancial"),
-                  (10.0, "evidencia forte"), (float("inf"), "evidencia decisiva")]
+JEFFREYS_SCALE = [
+    (1.0, "inconclusivo"),
+    (2.5, "evidencia fraca"),
+    (5.0, "evidencia substancial"),
+    (10.0, "evidencia forte"),
+    (float("inf"), "evidencia decisiva"),
+]
 
 
-def interpret_bayes_factor(ln_bf: float) -> Tuple[str, float]:
+def interpret_bayes_factor(ln_bf: float) -> tuple[str, float]:
     """Classifica um ln(Fator de Bayes) na escala log10 de Jeffreys.
 
     Retorna: (rotulo, log10_BF)

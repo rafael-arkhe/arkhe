@@ -5,14 +5,18 @@ use std::path::Path;
 
 fn main() {
     println!("cargo:rerun-if-changed=locales/pt-BR.json");
+    println!("cargo:rerun-if-changed=locales/pt-PT.json");
     println!("cargo:rerun-if-changed=locales/en-US.json");
 
     let pt_br_raw = fs::read_to_string("locales/pt-BR.json")
         .expect("arkhe-l10n: failed to read locales/pt-BR.json");
+    let pt_pt_raw = fs::read_to_string("locales/pt-PT.json")
+        .expect("arkhe-l10n: failed to read locales/pt-PT.json");
     let en_us_raw = fs::read_to_string("locales/en-US.json")
         .expect("arkhe-l10n: failed to read locales/en-US.json");
 
     let pt_br = parse_json_string_map(&pt_br_raw, "locales/pt-BR.json");
+    let pt_pt = parse_json_string_map(&pt_pt_raw, "locales/pt-PT.json");
     let en_us = parse_json_string_map(&en_us_raw, "locales/en-US.json");
 
     for key in pt_br.keys() {
@@ -20,11 +24,29 @@ fn main() {
             en_us.contains_key(key),
             "arkhe-l10n: key '{key}' present in pt-BR.json but missing from en-US.json"
         );
+        assert!(
+            pt_pt.contains_key(key),
+            "arkhe-l10n: key '{key}' present in pt-BR.json but missing from pt-PT.json"
+        );
     }
     for key in en_us.keys() {
         assert!(
             pt_br.contains_key(key),
             "arkhe-l10n: key '{key}' present in en-US.json but missing from pt-BR.json"
+        );
+        assert!(
+            pt_pt.contains_key(key),
+            "arkhe-l10n: key '{key}' present in en-US.json but missing from pt-PT.json"
+        );
+    }
+    for key in pt_pt.keys() {
+        assert!(
+            pt_br.contains_key(key),
+            "arkhe-l10n: key '{key}' present in pt-PT.json but missing from pt-BR.json"
+        );
+        assert!(
+            en_us.contains_key(key),
+            "arkhe-l10n: key '{key}' present in pt-PT.json but missing from en-US.json"
         );
     }
 
@@ -42,6 +64,12 @@ fn main() {
     for (key, value) in &pt_br {
         generated.push_str(&format!(
             "        (Locale::PtBr, {:?}) => Some({:?}),\n",
+            key, value
+        ));
+    }
+    for (key, value) in &pt_pt {
+        generated.push_str(&format!(
+            "        (Locale::PtPt, {:?}) => Some({:?}),\n",
             key, value
         ));
     }

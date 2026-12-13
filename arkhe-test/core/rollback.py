@@ -2,7 +2,7 @@
 Rollback Engine for Arkhe-Test.
 """
 
-from typing import Any, Dict, List
+from typing import Any
 
 from .crypto import canonical_json_bytes, compute_chunk_hash
 from .mmr import MerkleMountainRange
@@ -13,19 +13,19 @@ class RollbackViolation(Exception):
 
 
 class SystemState:
-    def __init__(self, code_version: str, config: Dict[str, Any]):
+    def __init__(self, code_version: str, config: dict[str, Any]):
         self.code_version = code_version
         self.config = dict(config)
         self.mmr = MerkleMountainRange()
-        self.receipts: List[Dict[str, Any]] = []
-        self.checkpoints: List[Dict[str, Any]] = []
+        self.receipts: list[dict[str, Any]] = []
+        self.checkpoints: list[dict[str, Any]] = []
 
-    def record_receipt(self, receipt_data: Dict[str, Any]):
+    def record_receipt(self, receipt_data: dict[str, Any]):
         h = compute_chunk_hash(canonical_json_bytes(receipt_data))
         self.receipts.append(receipt_data)
         self.mmr.append(h)
 
-    def record_checkpoint(self, checkpoint_data: Dict[str, Any]):
+    def record_checkpoint(self, checkpoint_data: dict[str, Any]):
         self.checkpoints.append(checkpoint_data)
 
 
@@ -43,7 +43,7 @@ class RollbackManager:
     def execute_rollback(
         current_state: SystemState,
         target_code_version: str,
-        target_config: Dict[str, Any],
+        target_config: dict[str, Any],
         attempt_evidence_prune: bool = False,
     ) -> SystemState:
         if attempt_evidence_prune:

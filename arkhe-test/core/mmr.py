@@ -16,7 +16,7 @@ from __future__ import annotations
 import hashlib
 import struct
 import warnings
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 try:
     import blake3 as _blake3_ext  # type: ignore[import-not-found]
@@ -61,7 +61,7 @@ def _rotr32(x: int, n: int) -> int:
     return ((x >> n) | (x << (32 - n))) & _MASK32
 
 
-def _g(state: List[int], a: int, b: int, c: int, d: int, mx: int, my: int) -> None:
+def _g(state: list[int], a: int, b: int, c: int, d: int, mx: int, my: int) -> None:
     state[a] = (state[a] + state[b] + mx) & _MASK32
     state[d] = _rotr32(state[d] ^ state[a], 16)
     state[c] = (state[c] + state[d]) & _MASK32
@@ -72,7 +72,7 @@ def _g(state: List[int], a: int, b: int, c: int, d: int, mx: int, my: int) -> No
     state[b] = _rotr32(state[b] ^ state[c], 7)
 
 
-def _round(state: List[int], m: List[int]) -> None:
+def _round(state: list[int], m: list[int]) -> None:
     _g(state, 0, 4, 8, 12, m[0], m[1])
     _g(state, 1, 5, 9, 13, m[2], m[3])
     _g(state, 2, 6, 10, 14, m[4], m[5])
@@ -84,8 +84,8 @@ def _round(state: List[int], m: List[int]) -> None:
 
 
 def _compress(
-    cv: Tuple[int, ...], block: bytes, block_len: int, counter: int, flags: int
-) -> List[int]:
+    cv: tuple[int, ...], block: bytes, block_len: int, counter: int, flags: int
+) -> list[int]:
     m = list(struct.unpack("<16I", block.ljust(_BLOCK_LEN, b"\x00")))
     state = [
         cv[0],
@@ -115,11 +115,11 @@ def _compress(
     return state
 
 
-def _words_to_bytes(words: List[int]) -> bytes:
+def _words_to_bytes(words: list[int]) -> bytes:
     return struct.pack("<8I", *words[:8])
 
 
-def _chunk_cv(chunk: bytes, chunk_counter: int, is_root: bool) -> Tuple[int, ...]:
+def _chunk_cv(chunk: bytes, chunk_counter: int, is_root: bool) -> tuple[int, ...]:
     cv = _IV
     if not chunk:
         flags = _CHUNK_START | _CHUNK_END | (_ROOT if is_root else 0)
@@ -139,8 +139,8 @@ def _chunk_cv(chunk: bytes, chunk_counter: int, is_root: bool) -> Tuple[int, ...
 
 
 def _parent_cv(
-    left_cv: Tuple[int, ...], right_cv: Tuple[int, ...], is_root: bool
-) -> Tuple[int, ...]:
+    left_cv: tuple[int, ...], right_cv: tuple[int, ...], is_root: bool
+) -> tuple[int, ...]:
     block = struct.pack("<8I8I", *left_cv, *right_cv)
     flags = _PARENT | (_ROOT if is_root else 0)
     return tuple(_compress(_IV, block, _BLOCK_LEN, 0, flags)[:8])
@@ -152,7 +152,7 @@ def blake3_digest(data: bytes) -> bytes:
         return _blake3_ext.blake3(data).digest()
     if len(data) <= _CHUNK_LEN:
         return _words_to_bytes(list(_chunk_cv(data, 0, is_root=True)))
-    cv_stack: List[Tuple[int, ...]] = []
+    cv_stack: list[tuple[int, ...]] = []
     chunk_counter = 0
     offset = 0
     while offset < len(data):
@@ -220,7 +220,7 @@ def bag_hash(total_leaves: int, right_acc: str, left_peak: str) -> str:
     return blake3_hex(payload)
 
 
-def bag_peaks(total_leaves: int, peaks: List[str]) -> str:
+def bag_peaks(total_leaves: int, peaks: list[str]) -> str:
     """Bags peaks right-to-left per `AKG-MMR-v2`."""
     if not peaks:
         return blake3_hex(b"")
@@ -232,9 +232,9 @@ def bag_peaks(total_leaves: int, peaks: List[str]) -> str:
     return acc
 
 
-def mountain_layout(total_leaves: int) -> List[Tuple[int, int, int]]:
+def mountain_layout(total_leaves: int) -> list[tuple[int, int, int]]:
     """Decomposes `total_leaves` into `(start_leaf_index, leaf_count, height)` left-to-right."""
-    layout: List[Tuple[int, int, int]] = []
+    layout: list[tuple[int, int, int]] = []
     current_idx = 0
     remaining = total_leaves
     while remaining > 0:
@@ -246,7 +246,7 @@ def mountain_layout(total_leaves: int) -> List[Tuple[int, int, int]]:
     return layout
 
 
-def _validate_profile(profile: Optional[str], *, allow_legacy_sha256: bool) -> None:
+def _validate_profile(profile: str | None, *, allow_legacy_sha256: bool) -> None:
     if not isinstance(profile, str) or not profile:
         raise ValueError("MMR profile must be a non-empty string (expected 'AKG-MMR-v2')")
     if profile == PROFILE_V2:
@@ -277,7 +277,7 @@ def _is_valid_digest_hex(value: Any) -> bool:
         return False
 
 
-def _perfect_tree_root_v2(leaf_hashes: List[str]) -> str:
+def _perfect_tree_root_v2(leaf_hashes: list[str]) -> str:
     layer = list(leaf_hashes)
     while len(layer) > 1:
         next_layer = []
@@ -290,7 +290,7 @@ def _perfect_tree_root_v2(leaf_hashes: List[str]) -> str:
 class MerkleMountainRange:
     def __init__(
         self,
-        initial_leaves: Optional[List[str]] = None,
+        initial_leaves: list[str] | None = None,
         *,
         profile: str = PROFILE_V2,
         allow_legacy_sha256: bool = False,
@@ -298,8 +298,8 @@ class MerkleMountainRange:
         _validate_profile(profile, allow_legacy_sha256=allow_legacy_sha256)
         self.profile: str = profile
         self._allow_legacy_sha256: bool = allow_legacy_sha256
-        self.leaves: List[str] = []
-        self.nodes: List[str] = []
+        self.leaves: list[str] = []
+        self.nodes: list[str] = []
         if initial_leaves:
             for leaf in initial_leaves:
                 self.append(leaf)
@@ -310,15 +310,15 @@ class MerkleMountainRange:
         self.nodes.append(leaf_hash)
         return leaf_idx
 
-    def _leaf_hashes_v2(self) -> List[str]:
+    def _leaf_hashes_v2(self) -> list[str]:
         return [hash_leaf(bytes.fromhex(leaf), profile=PROFILE_V2) for leaf in self.leaves]
 
-    def get_peaks(self) -> List[str]:
+    def get_peaks(self) -> list[str]:
         if not self.leaves:
             return []
         leaf_count = len(self.leaves)
         layout = mountain_layout(leaf_count)
-        peaks: List[str] = []
+        peaks: list[str] = []
         if self.profile == PROFILE_V2:
             hashed = self._leaf_hashes_v2()
             for start, size, _ in layout:
@@ -331,7 +331,7 @@ class MerkleMountainRange:
             peaks.append(self._merkle_root_legacy_sha256(subtree_leaves))
         return peaks
 
-    def _merkle_root_legacy_sha256(self, leaves: List[str]) -> str:
+    def _merkle_root_legacy_sha256(self, leaves: list[str]) -> str:
         if not leaves:
             return hashlib.sha256(b"").hexdigest()
         layer = list(leaves)
@@ -372,7 +372,7 @@ class MerkleMountainRange:
             )
         return hashlib.sha256(bytes.fromhex(bag) + len(self.leaves).to_bytes(8, "big")).hexdigest()
 
-    def generate_inclusion_proof(self, leaf_index: int) -> Dict[str, Any]:
+    def generate_inclusion_proof(self, leaf_index: int) -> dict[str, Any]:
         if self.profile != PROFILE_V2:
             raise ValueError("Inclusion proof generation is only supported for AKG-MMR-v2")
         total = len(self.leaves)
@@ -395,8 +395,8 @@ class MerkleMountainRange:
 
         layer = hashed[m_start : m_start + m_size]
         pos = leaf_index - m_start
-        hashes: List[str] = []
-        directions: List[str] = []
+        hashes: list[str] = []
+        directions: list[str] = []
         while len(layer) > 1:
             if pos % 2 == 0:
                 hashes.append(layer[pos + 1])
@@ -423,7 +423,7 @@ class MerkleMountainRange:
             "directions": directions,
         }
 
-    def generate_consistency_proof(self, old_size: int) -> Dict[str, Any]:
+    def generate_consistency_proof(self, old_size: int) -> dict[str, Any]:
         if self.profile != PROFILE_V2:
             raise ValueError("Consistency proof generation is only supported for AKG-MMR-v2")
         new_size = len(self.leaves)
@@ -455,7 +455,7 @@ class MerkleMountainRange:
             common += 1
 
         old_peaks = list(all_new_peaks[:common])
-        right_siblings: List[str] = []
+        right_siblings: list[str] = []
 
         if common == len(old_layout):
             new_peaks = list(all_new_peaks[common:])
@@ -494,7 +494,7 @@ class MerkleMountainRange:
             "new_peaks": new_peaks,
         }
 
-    def verify_consistency(self, previous_snapshot_leaves: List[str]) -> Tuple[bool, str]:
+    def verify_consistency(self, previous_snapshot_leaves: list[str]) -> tuple[bool, str]:
         prev_len = len(previous_snapshot_leaves)
         curr_len = len(self.leaves)
         if curr_len < prev_len:
@@ -504,7 +504,7 @@ class MerkleMountainRange:
                 return False, f"Tamper detected at leaf index {i}: historical record rewritten"
         return True, "MMR is strictly append-only and consistent"
 
-    def clone(self) -> "MerkleMountainRange":
+    def clone(self) -> MerkleMountainRange:
         return MerkleMountainRange(
             list(self.leaves),
             profile=self.profile,
@@ -512,7 +512,7 @@ class MerkleMountainRange:
         )
 
 
-def verify_inclusion_proof(leaf_hex: str, proof: Dict[str, Any], expected_root_hex: str) -> bool:
+def verify_inclusion_proof(leaf_hex: str, proof: dict[str, Any], expected_root_hex: str) -> bool:
     """Strictly verifies an `AKG-MMR-v2` inclusion proof without raising on untrusted input."""
     if not isinstance(proof, dict):
         return False
@@ -571,7 +571,7 @@ def verify_inclusion_proof(leaf_hex: str, proof: Dict[str, Any], expected_root_h
         else:
             cur = hash_nodes(cur, sib, profile=PROFILE_V2)
 
-    peaks: List[Optional[str]] = [None] * peak_count
+    peaks: list[str | None] = [None] * peak_count
     peaks[target_peak_idx] = cur
 
     for step in range(target_height, expected_len):
@@ -592,7 +592,7 @@ def verify_inclusion_proof(leaf_hex: str, proof: Dict[str, Any], expected_root_h
     return recomputed == expected_root_hex.lower()
 
 
-def verify_consistency_proof(old_root_hex: str, new_root_hex: str, proof: Dict[str, Any]) -> bool:
+def verify_consistency_proof(old_root_hex: str, new_root_hex: str, proof: dict[str, Any]) -> bool:
     """Strictly verifies an `AKG-MMR-v2` M-to-N consistency proof without raising."""
     if not isinstance(proof, dict):
         return False

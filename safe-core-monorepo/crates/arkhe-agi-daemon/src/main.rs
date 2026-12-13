@@ -252,7 +252,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(ep) => Arc::new(HttpArkheChainAdapter::new(ep.clone())),
         None => Arc::new(UnconfiguredArkheChainAdapter),
     };
-    let execution = ExecutionStage::new(evidence_client, chain_adapter);
+    let execution = ExecutionStage::with_pinned_trust(
+        evidence_client,
+        chain_adapter,
+        evidence.pinned_trust().cloned(),
+    );
 
     let pipeline = Arc::new(OrchestrationPipeline::new(
         cognition,

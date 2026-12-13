@@ -16,8 +16,6 @@ members = [
     "packages/arkhe-neurogenesis",
     "packages/arkhe-recurrency",
     "packages/arkhe-recurrency-temporal",
-    # Desativado: ilha gRPC legada substituída por safe-core-monorepo/crates/arkhe-agi-daemon
-    # "packages/arkhe-recurrency-daemon",
     "packages/arkhe-thz-sensor",
     "packages/arkhe-buzz-bridge",
     "packages/arkhe-actuators",
@@ -26,9 +24,6 @@ members = [
     # Deep-space Delay/Disruption Tolerant Networking agent (BPv7 + CGR + RaptorQ)
     "packages/arkhe-ia-dtn",
     "packages/arkhe-buzz",
-    # Desativado: ilha gRPC legada substituída por safe-core-monorepo/crates/arkhe-agi-daemon
-    # "services/safe-core",
-    # "packages/arkhe-observability",
     # Phase-field XY/Kuramoto lattice models (Cathedral V8.6 NxN skyrmion mesh)
     "packages/arkhe-xy-simulator",
     # AVALON v2.3 — distributed AGC controller + Safe-Core evidence (Fase 2/3)
@@ -64,7 +59,7 @@ members = [
     "packages/arkhe-bitcoin",
     # ARKHE-FIELD-STABILITY — Estabilidade de campo, qualidade e stub MCP (reqwest).
     # Substitui o arkhe-mcp-client externo (ADR-001); renomeado de arkhe-safe-core
-    # para não colidir com services/safe-core (watchdog anti-alucinação 491-AGI-CORTEX).
+    # para não colidir com o antigo watchdog anti-alucinação 491-AGI-CORTEX.
     "packages/arkhe-field-stability",
     # ARKHE-FIRMWARE-CONSCIOUSNESS — Governança de consciência no_std para
     # dispositivos embarcados (C-01..C-04, Φ inteiro Gap-1, watchdog, CBOR).
@@ -164,10 +159,6 @@ members = [
     # lock; deps opcionais bdk_* (feature `bip322`). Selo:
     # ARKHE-CRYPTO-CODE-TESTABLE-2026-09-12.
     "packages/arkhe-crypto",
-    # ARKHE-CORE — transição pura (State/Event/apply) + ledger append-only com
-    # cadeia de hash BLAKE3 (layout canônico de 95 bytes, Ghost-1).
-    # Golden vectors fixados (2026-09-12) + workflow ledger-golden.yml.
-    "packages/arkhe-core",
     # ARKHE-ADVERSARIAL-CORPUS — corpus adversarial DECLARATIVO (somente dados)
     # que exercita os invariantes constitucionais I-17..I-20 de
     # packages/arkhe-safe-manifold. Fixtures JSON em tests/adversarial/cases/,
