@@ -241,3 +241,121 @@ def verify_bridge_with_arkhe_chain_rust(
         return verified
     finally:
         tmp_path.unlink(missing_ok=True)
+
+
+RSI_JAX_BASELINE_DOMAIN = b"AKG:RSI_JAX:BASELINE:v1\0"
+RSI_JAX_CANDIDATE_DOMAIN = b"AKG:RSI_JAX:CANDIDATE:v1\0"
+RSI_JAX_EVALUATION_DOMAIN = b"AKG:RSI_JAX:EVALUATION:v1\0"
+RSI_JAX_ROLLBACK_DOMAIN = b"AKG:RSI_JAX:ROLLBACK:v1\0"
+
+
+def _maybe_hex64(value: Any) -> str | None:
+    if (
+        isinstance(value, str)
+        and len(value) == 64
+        and all(c in "0123456789abcdef" for c in value)
+    ):
+        return value
+    return None
+
+
+def propose_from_telemetry(
+    telemetry: Mapping[str, Any],
+    *,
+    external_goal: str | None = None,
+    module_version: str = "0.1.0",
+) -> dict[str, Any]:
+    """Generate a bounded cognitive proposal from host telemetry using ``world_model_simulate``
+    and ``arkhe_chain_handoff.build_worker_execution_record`` without writing files to disk.
+    """
+    from arkhe_chain_handoff import build_worker_execution_record
+
+    cpu_usage = float(telemetry.get("cpu_usage", 0.0))
+    network_latency = float(telemetry.get("network_latency", 0.0))
+    active_connections = float(telemetry.get("active_connections", 0.0))
+    memory_usage = float(telemetry.get("memory_usage", 0.0))
+    scenario_id = telemetry.get("scenario_id")
+    scenario_metadata = telemetry.get("scenario_metadata")
+    if not isinstance(scenario_metadata, Mapping):
+        scenario_metadata = {}
+
+    scenario_payload = {
+        "cpu_usage": cpu_usage,
+        "network_latency": network_latency,
+        "active_connections": active_connections,
+        "memory_usage": memory_usage,
+        "external_goal": external_goal,
+        "scenario_id": scenario_id,
+        "scenario_metadata": dict(scenario_metadata),
+    }
+    scenario_bytes = json.dumps(
+        scenario_payload, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+
+    forecast, world_record = world_model_simulate(
+        scenario_bytes,
+        module_version=module_version,
+    )
+
+    baseline_ref = _maybe_hex64(scenario_metadata.get("baseline_ref")) or _domain_blake3_hex(
+        RSI_JAX_BASELINE_DOMAIN,
+        bytes.fromhex(forecast.scenario_digest),
+    )
+    candidate_ref = _maybe_hex64(scenario_metadata.get("candidate_ref")) or _domain_blake3_hex(
+        RSI_JAX_CANDIDATE_DOMAIN,
+        bytes.fromhex(forecast.forecast_digest),
+    )
+    evaluation_ref = _maybe_hex64(scenario_metadata.get("evaluation_ref")) or _domain_blake3_hex(
+        RSI_JAX_EVALUATION_DOMAIN,
+        scenario_bytes,
+    )
+    rollback_ref = _maybe_hex64(scenario_metadata.get("rollback_ref")) or _domain_blake3_hex(
+        RSI_JAX_ROLLBACK_DOMAIN,
+        bytes.fromhex(baseline_ref),
+    )
+
+    worker_record = build_worker_execution_record(
+        baseline_ref=baseline_ref,
+        candidate_ref=candidate_ref,
+        evaluation_ref=evaluation_ref,
+        rollback_ref=rollback_ref,
+        module_version=module_version,
+    )
+    validate_learning_record_policy(worker_record)
+
+    if cpu_usage > 85.0 or network_latency > 400.0:
+        anchor = "CRITICAL_STRESS"
+        action = "SHED_LIGHT_LOAD"
+        saturation = min(1.0, max(0.85, max(cpu_usage / 100.0, network_latency / 500.0)))
+        horizon = 1
+    elif cpu_usage < 15.0 and network_latency < 50.0:
+        anchor = "NOMINAL_IDLE"
+        action = "MAINTAIN_STEADY_STATE"
+        saturation = max(0.0, min(1.0, cpu_usage / 100.0))
+        horizon = 3
+    else:
+        anchor = "NOMINAL_ACTIVE"
+        action = "RSI_WORLD_MODEL_PROPOSE"
+        saturation = max(0.0, min(1.0, (cpu_usage + memory_usage) / 200.0))
+        horizon = 2
+
+    prediction_error = round(forecast.uncertainty_bps / 10_000.0, 6)
+    goal = external_goal.strip() if isinstance(external_goal, str) and external_goal.strip() else "VIABILITY"
+
+    return {
+        "anchor": anchor,
+        "action": action,
+        "saturation": saturation,
+        "goal": goal,
+        "prediction_error": prediction_error,
+        "horizon": horizon,
+        "backend": "rsi_jax",
+        "scenario_id": scenario_id,
+        "world_model_forecast": {
+            "scenario_digest": forecast.scenario_digest,
+            "forecast_digest": forecast.forecast_digest,
+            "uncertainty_bps": forecast.uncertainty_bps,
+        },
+        "world_model_record": world_record,
+        "worker_record": worker_record,
+    }
