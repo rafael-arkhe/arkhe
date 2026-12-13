@@ -306,64 +306,103 @@ jobs:
       - name: Generate and validate canonical RSI evidence and provenance envelopes
         working-directory: arkhe-rsi-jax
         run: |
-          mkdir -p /tmp/rsi-ci-evidence
+          OUT_DIR=/tmp/rsi-ci-evidence
+          mkdir -p "$OUT_DIR/results" "$OUT_DIR/results3" "$OUT_DIR/evidence"
           python arkhe_rsi_v3_1.py \
             --mode sharp \
-            --steps 6 \
+            --steps 10 \
+            --dim 127 \
+            --ensemble 64 \
+            --seed 42 \
+            --no-plot \
+            --nostr \
+            --output "$OUT_DIR/results" \
+            --evidence-out "$OUT_DIR/evidence/rsi_step_delta_v3_1_sharp.json"
+          python arkhe_rsi_v3_1.py \
+            --mode explore \
+            --steps 20 \
             --dim 16 \
             --ensemble 8 \
             --seed 42 \
             --no-plot \
             --nostr \
-            --output /tmp/rsi-ci-evidence \
-            --evidence-out /tmp/rsi-ci-evidence/rsi_step_delta_v3_1_sharp.json
+            --output "$OUT_DIR/results" \
+            --evidence-out "$OUT_DIR/evidence/rsi_step_delta_v3_1_explore.json"
           python arkhe_rsi_v3_3.py \
             --mode sharp \
-            --steps 6 \
+            --optimizer adam \
+            --steps 10 \
+            --dim 127 \
+            --ensemble 64 \
+            --seed 42 \
+            --no-plot \
+            --nostr \
+            --output "$OUT_DIR/results3" \
+            --evidence-out "$OUT_DIR/evidence/rsi_step_delta_v3_3_sharp_adam.json"
+          python arkhe_rsi_v3_3.py \
+            --mode explore \
+            --optimizer adam \
+            --steps 20 \
             --dim 16 \
             --ensemble 8 \
             --seed 42 \
             --no-plot \
             --nostr \
-            --output /tmp/rsi-ci-evidence \
-            --evidence-out /tmp/rsi-ci-evidence/rsi_step_delta_v3_3_sharp.json
+            --output "$OUT_DIR/results3" \
+            --evidence-out "$OUT_DIR/evidence/rsi_step_delta_v3_3_explore_adam.json"
           python interference_transformer.py \
             --suite order-trend \
             --steps 2 \
             --seeds 0..1 \
-            --json-out /tmp/rsi-ci-evidence/interference_order_trend.json
+            --json-out "$OUT_DIR/interference_order_trend.json"
           python dream_rsi_eval.py \
             --seed 42 \
             --dim 16 \
             --base-steps 20 \
             --adapt-steps 12 \
             --dream-steps 6 \
-            --evidence-out /tmp/rsi-ci-evidence/dream_rsi_step_delta.json \
-            --handoff-out /tmp/rsi-ci-evidence/dream_rsi_worker_record.json \
-            --report-out /tmp/rsi-ci-evidence/dream_rsi_report.json
+            --evidence-out "$OUT_DIR/dream_rsi_step_delta.json" \
+            --handoff-out "$OUT_DIR/dream_rsi_worker_record.json" \
+            --report-out "$OUT_DIR/dream_rsi_report.json"
           python -m rsi_evidence validate \
-            /tmp/rsi-ci-evidence/rsi_step_delta_v3_1_sharp.json \
-            /tmp/rsi-ci-evidence/rsi_step_delta_v3_3_sharp.json \
-            /tmp/rsi-ci-evidence/dream_rsi_step_delta.json
+            "$OUT_DIR/evidence/rsi_step_delta_v3_1_sharp.json" \
+            "$OUT_DIR/evidence/rsi_step_delta_v3_1_explore.json" \
+            "$OUT_DIR/evidence/rsi_step_delta_v3_3_sharp_adam.json" \
+            "$OUT_DIR/evidence/rsi_step_delta_v3_3_explore_adam.json" \
+            "$OUT_DIR/dream_rsi_step_delta.json"
           python -c "import arkhe_chain_handoff; arkhe_chain_handoff.load_and_validate_worker_execution_record('/tmp/rsi-ci-evidence/dream_rsi_worker_record.json')"
           python -m rsi_evidence validate-provenance \
-            /tmp/rsi-ci-evidence/arkhe_rsi_v3_1_sharp_state_metadata.json \
-            /tmp/rsi-ci-evidence/arkhe_rsi_v3_3_sharp_adam_state_metadata.json \
-            /tmp/rsi-ci-evidence/interference_order_trend.json
+            "$OUT_DIR/results/arkhe_rsi_v3_1_sharp_state_metadata.json" \
+            "$OUT_DIR/results/arkhe_rsi_v3_1_explore_state_metadata.json" \
+            "$OUT_DIR/results3/arkhe_rsi_v3_3_sharp_adam_state_metadata.json" \
+            "$OUT_DIR/results3/arkhe_rsi_v3_3_explore_adam_state_metadata.json" \
+            "$OUT_DIR/interference_order_trend.json"
+          python validate_rsi_artifacts.py \
+            --artifact-dir "$OUT_DIR" \
+            --require-checkpoints \
+            --require-evidence \
+            --write-manifest "$OUT_DIR/manifest.json" \
+            --compliance-out "$OUT_DIR/agi_trajectory_compliance.json"
 
       - name: Upload canonical evidence and provenance artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: arkhe-rsi-evidence-bundle
           path: |
-            /tmp/rsi-ci-evidence/rsi_step_delta_v3_1_sharp.json
-            /tmp/rsi-ci-evidence/rsi_step_delta_v3_3_sharp.json
+            /tmp/rsi-ci-evidence/evidence/rsi_step_delta_v3_1_sharp.json
+            /tmp/rsi-ci-evidence/evidence/rsi_step_delta_v3_1_explore.json
+            /tmp/rsi-ci-evidence/evidence/rsi_step_delta_v3_3_sharp_adam.json
+            /tmp/rsi-ci-evidence/evidence/rsi_step_delta_v3_3_explore_adam.json
             /tmp/rsi-ci-evidence/dream_rsi_step_delta.json
             /tmp/rsi-ci-evidence/dream_rsi_worker_record.json
             /tmp/rsi-ci-evidence/dream_rsi_report.json
-            /tmp/rsi-ci-evidence/arkhe_rsi_v3_1_sharp_state_metadata.json
-            /tmp/rsi-ci-evidence/arkhe_rsi_v3_3_sharp_adam_state_metadata.json
+            /tmp/rsi-ci-evidence/results/arkhe_rsi_v3_1_sharp_state_metadata.json
+            /tmp/rsi-ci-evidence/results/arkhe_rsi_v3_1_explore_state_metadata.json
+            /tmp/rsi-ci-evidence/results3/arkhe_rsi_v3_3_sharp_adam_state_metadata.json
+            /tmp/rsi-ci-evidence/results3/arkhe_rsi_v3_3_explore_adam_state_metadata.json
             /tmp/rsi-ci-evidence/interference_order_trend.json
+            /tmp/rsi-ci-evidence/manifest.json
+            /tmp/rsi-ci-evidence/agi_trajectory_compliance.json
           retention-days: 14
 
   rsi-interference-tests:

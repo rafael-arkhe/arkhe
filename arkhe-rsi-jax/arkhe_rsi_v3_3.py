@@ -487,7 +487,12 @@ def main():
         )
 
     bundle = None
+    policy_profile = None
+    convergence_bounds = None
     if args.evidence_out or args.envelope_out:
+        policy_profile, convergence_bounds = rsi_evidence.select_convergence_bounds_profile(
+            args.mode, args.ensemble
+        )
         bundle = rsi_evidence.build_evidence_bundle(
             initial_state=state,
             hist=hist,
@@ -498,13 +503,19 @@ def main():
             n_samples=args.ensemble,
             seed=args.seed,
             nostr_event=nostr_ev,
+            convergence_bounds=convergence_bounds,
             nostr_private_key_hex=nostr_privkey,
         )
         nostr_ev = bundle["nostr_event"]
 
     if args.evidence_out:
-        ev_path = rsi_evidence.write_evidence_bundle(args.evidence_out, bundle)
+        ev_path = rsi_evidence.write_evidence_bundle(
+            args.evidence_out,
+            bundle,
+            policy_ceiling=convergence_bounds,
+        )
         print(f"\n[3b] Evidencia canonica step-delta salva em {ev_path}")
+        print(f"     policy_profile         = {policy_profile}")
         print(f"     final_accumulator_hash = {bundle['final_accumulator_hash']}")
 
     if args.envelope_out:

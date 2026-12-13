@@ -189,3 +189,14 @@ def test_rejects_invalid_perturbation_budget(tmp_path: Path) -> None:
     data["perturbation_budget"] = 0.5
     manifest_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     assert sync_agi_params.main(["--check", "--root", str(root)]) == 1
+
+
+def test_rejects_regime_perturbation_tolerance_below_base(tmp_path: Path) -> None:
+    bad_manifest = tmp_path / "agi_params.json"
+    bad_payload = json.loads((ROOT / "agi_params.json").read_text(encoding="utf-8"))
+    bad_payload["sharp_warmup_perturbation_tolerance"] = 0.1
+    bad_manifest.write_text(json.dumps(bad_payload), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="sharp_warmup_perturbation_tolerance"):
+        sync_agi_params.load_manifest(bad_manifest)
+
