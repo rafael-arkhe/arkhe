@@ -1,3 +1,5 @@
+@import "@arkhe/design-system/tokens.css";
+
 /* =====================================================================
    Arkhe UI — arquitectura de tokens em DUAS CAMADAS
    =====================================================================
@@ -268,14 +270,20 @@
   --color-status-error-bg: var(--status-error-bg);
   --color-status-error-fg: var(--status-error-fg);
 
+  /* ponte com @arkhe/design-system (tokens semânticos partilhados entre repositórios) */
+  --color-arkhe-bg: var(--arkhe-bg);
+  --color-arkhe-surface: var(--arkhe-surface);
+  --color-arkhe-primary: var(--arkhe-primary);
+  --color-arkhe-border: var(--arkhe-border);
+  --color-arkhe-focus-ring: var(--arkhe-focus-ring);
+
   /* tipografia — Inter Variable empacotada localmente via @fontsource-variable/inter
-     para funcionar offline tanto na web como no Tauri sem pedidos de rede. */
-  --font-sans:
-    "Inter Variable", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
-    "Helvetica Neue", Arial, sans-serif;
-  --font-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Menlo, Consolas, monospace;
+     com fallback alinhado a @arkhe/design-system/tokens.css para funcionar offline. */
+  --font-sans: "Inter Variable", var(--arkhe-font-sans);
+  --font-display: var(--arkhe-font-display);
+  --font-mono: var(--arkhe-font-mono);
 
   /* raios */
-  --radius-control: 0.375rem;
-  --radius-panel: 0.75rem;
+  --radius-control: var(--arkhe-radius-sm, 0.375rem);
+  --radius-panel: var(--arkhe-radius-lg, 0.75rem);
 }
