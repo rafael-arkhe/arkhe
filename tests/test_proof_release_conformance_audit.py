@@ -35,10 +35,14 @@ class ProofReleaseConformanceAuditTests(unittest.TestCase):
             self.assertEqual(report["schema_version"], "humanoid-conformance-report/v1")
             self.assertEqual(report["target"]["component"], "ProofReleaseVerifier")
             self.assertEqual(report["target"]["repository"], "rafael-arkhe/arkhe")
-            self.assertEqual(report["target"]["commit_sha"], prv_gen.resolve_git_head_sha(REPO_ROOT))
+            self.assertEqual(
+                report["target"]["commit_sha"], prv_gen.resolve_git_head_sha(REPO_ROOT)
+            )
             self.assertEqual(report["overall_status"], "PASS")
             self.assertEqual(report["passed_invariants"], 3)
-            self.assertEqual([inv["id"] for inv in report["invariants"]], ["PRV-1", "PRV-2", "PRV-3"])
+            self.assertEqual(
+                [inv["id"] for inv in report["invariants"]], ["PRV-1", "PRV-2", "PRV-3"]
+            )
             self.assertTrue(
                 all(inv["verification_mode"] == "REAL_PIPELINE" for inv in report["invariants"])
             )

@@ -22,10 +22,11 @@ import platform
 import re
 import shutil
 import subprocess
-import tomllib
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+import tomllib
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = "rafael-arkhe/arkhe"
@@ -71,9 +72,7 @@ def collect_runner_environment() -> dict[str, Any]:
         "runner_arch": os.environ.get("RUNNER_ARCH", platform.machine()),
         "hardware_profile": os.environ.get(
             "ARKHE_HARDWARE_PROFILE",
-            "github-hosted-ubuntu"
-            if os.environ.get("GITHUB_ACTIONS") == "true"
-            else "local-dev",
+            "github-hosted-ubuntu" if os.environ.get("GITHUB_ACTIONS") == "true" else "local-dev",
         ),
         "hil_verified": False,
         "workflow": os.environ.get("GITHUB_WORKFLOW", "local"),
@@ -141,7 +140,9 @@ def build_proof_release_report(
 
     prv1_status = "PASS" if (members_ok and ok_workspace) else "FAIL"
     prv2_status = "PASS" if (members_ok and ok_policy_wasm) else "FAIL"
-    prv3_status = "PASS" if (manifest_valid and host_dispatch_lib.is_file() and ok_workspace) else "FAIL"
+    prv3_status = (
+        "PASS" if (manifest_valid and host_dispatch_lib.is_file() and ok_workspace) else "FAIL"
+    )
 
     primary_files = [
         "verification/arkhe-proof-release/Cargo.toml",
