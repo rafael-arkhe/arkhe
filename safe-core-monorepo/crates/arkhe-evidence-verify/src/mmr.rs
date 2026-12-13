@@ -29,8 +29,21 @@ pub fn record_leaf_digest(leaf_bytes: &[u8]) -> [u8; BLAKE3_LEN] {
     *blake3::hash(leaf_bytes).as_bytes()
 }
 
+/// Ponto de restauração leve O(log N) para [`Blake3Mmr`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Blake3MmrCheckpoint {
+    inner: MmrCheckpoint,
+}
+
+impl Blake3MmrCheckpoint {
+    /// Retorna o número de folhas capturado neste ponto de restauração.
+    pub fn leaf_count(&self) -> u64 {
+        self.inner.leaf_count()
+    }
+}
+
 /// Acumulador append-only `AKG-MMR-v2` apoiado no crate canônico [`arkhe_mmr::Mmr`].
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Blake3Mmr {
     inner: Mmr,
     leaves: PersistentHashVec,
@@ -47,6 +60,21 @@ impl Blake3Mmr {
 
     pub fn is_empty(&self) -> bool {
         self.inner.is_empty()
+    }
+
+    /// Captura um ponto de restauração leve O(log N) sem clonar nós ou folhas históricas.
+    pub fn checkpoint(&self) -> Blake3MmrCheckpoint {
+        Blake3MmrCheckpoint {
+            inner: self.inner.checkpoint(),
+        }
+    }
+
+    /// Reverte o acumulador para um [`Blake3MmrCheckpoint`] anterior em O(log N),
+    /// restaurando tanto `inner` quanto o vetor `leaves`.
+    pub fn rollback(&mut self, checkpoint: Blake3MmrCheckpoint) {
+        let leaf_count = checkpoint.inner.leaf_count();
+        self.inner.rollback(checkpoint.inner);
+        self.leaves.truncate(leaf_count as usize);
     }
 
     /// Compromete os bytes canônicos de um registro evidencial como uma folha
