@@ -18,7 +18,6 @@
   "verify_error.invalid_cbor": "invalid deterministic CBOR: {detail}",
   "verify_error.invalid_mmr": "invalid MMR consistency: {detail}",
   "verify_error.disallowed_mmr_profile": "MMR profile disallowed by policy: {detail}",
-  "verify_error.unregistered_context": "unregistered FIPS 204 domain context",
   "verify_error.invalid_ovb": "invalid .ovb bundle: {detail}",
 
   "verify.status.passed": "[ ok ]",

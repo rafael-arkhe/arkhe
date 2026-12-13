@@ -373,6 +373,7 @@ pub fn registar_comandos<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri
 /// os erros de rede/relay sobem, e só na chamada explícita.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
 
     let builder = registar_comandos(tauri::Builder::default()).plugin(tauri_plugin_dialog::init());
