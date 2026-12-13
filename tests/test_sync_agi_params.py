@@ -201,16 +201,18 @@ def test_rejects_regime_perturbation_tolerance_below_base(tmp_path: Path) -> Non
         sync_agi_params.load_manifest(bad_manifest)
 
 
-def test_render_lean_kernel_module_matches_sync_params_canonical_values() -> None:
+def test_render_agi_kernel_params_uses_strict_kernel_values() -> None:
     import sync_params
 
     params = sync_agi_params.load_manifest(ROOT / sync_agi_params.MANIFEST_REL)
-    canonical = sync_agi_params.render_lean_kernel_module(params)
-    delegated = sync_params.render_agi_kernel_params_lean(params)
-    assert delegated == canonical
-    assert "def CONTRACTION_FACTOR_NAT : Nat := 500000" in canonical
-    assert "def MAX_SAFETY_DROP_NAT : Nat := 150000" in canonical
-    assert "def MAX_UTILITY_DROP_NAT : Nat := 150000" in canonical
+    rendered = sync_params.render_agi_kernel_params_lean(params)
+    header = sync_params.render_agi_validators_h(params)
+    assert "def CONTRACTION_FACTOR_NAT : Nat := 900000" in rendered
+    assert "def MAX_SAFETY_DROP_NAT : Nat := 50000" in rendered
+    assert "def MAX_UTILITY_DROP_NAT : Nat := 50000" in rendered
+    assert "#define ARKHE_AGI_CONTRACTION_FACTOR_E6    900000ULL" in header
+    assert "#define ARKHE_AGI_MAX_SAFETY_DROP_E6       50000ULL" in header
+    assert "#define ARKHE_AGI_MAX_UTILITY_DROP_E6      50000ULL" in header
 
 
 def test_build_manifest_checked_and_updated_when_present(tmp_path: Path) -> None:

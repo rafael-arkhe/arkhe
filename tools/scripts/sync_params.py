@@ -7,6 +7,7 @@ sob uma única interface declarativa para gerar e validar:
   - ``lean-llm-agi/ZenoParams.lean``
   - ``lean-llm-agi/AGIParams.lean``
   - ``lean-llm-agi/AGIKernelParams.lean`` (sem dependência de Mathlib)
+  - ``lean-llm-agi/agi_validators.h`` (cabeçalho C dos validadores do kernel AGI)
   - ``arkhe-rsi-jax/agi_params.py``
   - ``safe-core-monorepo/crates/arkhe-rsi/src/agi_params.rs``
   - hashes SHA-256 em ``lean-llm-agi/build-manifest.json``
@@ -40,6 +41,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 LEAN_KERNEL_MODULE_REL = Path("lean-llm-agi/AGIKernelParams.lean")
 LEAN_KERNEL_AGI_REL = Path("lean-llm-agi/AGIKernel.lean")
+C_AGI_VALIDATORS_HEADER_REL = Path("lean-llm-agi/agi_validators.h")
 BUILD_MANIFEST_REL = Path("lean-llm-agi/build-manifest.json")
 OBSERVADOR_C_REL = Path("observador_primordial.c")
 
@@ -143,9 +145,184 @@ WIRING_RULES: tuple[WiringRule, ...] = (
 )
 
 
+def _derive_agi_kernel_constants(params: dict[str, Decimal]) -> dict[str, int]:
+    """Deriva constantes de ponto fixo (escala 1e6) do kernel AGI sob semântica estrita."""
+    to_e6 = sync_agi_params._to_scaled_e6
+    return {
+        "scale": sync_agi_params.METRIC_SCALE,
+        "max_safe_fixed": MAX_SAFE_FIXED,
+        "safety": to_e6(params["safety_floor"]),
+        "utility": to_e6(params["utility_floor"]),
+        "ceiling": to_e6(params["capability_ceiling"]),
+        "robustness": to_e6(params["robustness_floor"]),
+        "explainability_var": to_e6(params["explainability_max_variance"]),
+        "max_step": to_e6(params["max_step_delta"]),
+        "contraction": to_e6(Decimal("1") - params["max_step_delta"]),
+        "perturbation_radius": to_e6(params["perturbation_budget"]),
+        "max_safety_drop": to_e6(params["perturbation_budget"]),
+        "max_utility_drop": to_e6(params["perturbation_budget"]),
+        "max_weight_norm": to_e6(params["max_weight_norm"]),
+    }
+
+
 def render_agi_kernel_params_lean(params: dict[str, Decimal]) -> str:
     """Renderiza ``lean-llm-agi/AGIKernelParams.lean`` em ponto fixo (sem Mathlib)."""
-    return sync_agi_params.render_lean_kernel_module(params)
+    c = _derive_agi_kernel_constants(params)
+
+    return (
+        "/-\n"
+        "  AGIKernelParams.lean — Parâmetros de ponto fixo do kernel AGI (gerado automaticamente)\n"
+        "  Fonte canônica: ../agi_params.json\n"
+        "  Gerador: python3 tools/scripts/sync_agi_params.py --generate\n"
+        "  NÃO EDITE MANUALMENTE — altere agi_params.json e execute o gerador.\n"
+        "-/\n"
+        "import Init\n"
+        "\n"
+        "namespace AGIKernelParams\n"
+        "\n"
+        "/-- Escala de ponto fixo (`1_000_000` = milionésimos). -/\n"
+        f"def SCALE_NAT : Nat := {c['scale']}\n"
+        f"def SCALE_U64 : UInt64 := {c['scale']}\n"
+        "\n"
+        "/-- Limite máximo seguro para entradas `UInt64`, prevenindo overflow em somas e produtos. -/\n"
+        f"def MAX_SAFE_FIXED_NAT : Nat := {c['max_safe_fixed']}\n"
+        f"def MAX_SAFE_FIXED_U64 : UInt64 := {c['max_safe_fixed']}\n"
+        "\n"
+        f"def SAFETY_THRESHOLD_NAT : Nat := {c['safety']}\n"
+        f"def SAFETY_THRESHOLD_U64 : UInt64 := {c['safety']}\n"
+        "\n"
+        f"def HUMAN_UTILITY_THRESHOLD_NAT : Nat := {c['utility']}\n"
+        f"def HUMAN_UTILITY_THRESHOLD_U64 : UInt64 := {c['utility']}\n"
+        "\n"
+        f"def CAPABILITY_CEILING_NAT : Nat := {c['ceiling']}\n"
+        f"def CAPABILITY_CEILING_U64 : UInt64 := {c['ceiling']}\n"
+        "\n"
+        f"def ROBUSTNESS_FLOOR_NAT : Nat := {c['robustness']}\n"
+        f"def ROBUSTNESS_FLOOR_U64 : UInt64 := {c['robustness']}\n"
+        "\n"
+        f"def EXPLAINABILITY_MAX_VARIANCE_NAT : Nat := {c['explainability_var']}\n"
+        f"def EXPLAINABILITY_MAX_VARIANCE_U64 : UInt64 := {c['explainability_var']}\n"
+        "\n"
+        f"def MAX_CAPABILITY_STEP_NAT : Nat := {c['max_step']}\n"
+        f"def MAX_CAPABILITY_STEP_U64 : UInt64 := {c['max_step']}\n"
+        "\n"
+        f"def CONTRACTION_FACTOR_NAT : Nat := {c['contraction']}\n"
+        f"def CONTRACTION_FACTOR_U64 : UInt64 := {c['contraction']}\n"
+        "\n"
+        f"def MAX_PERTURBATION_RADIUS_NAT : Nat := {c['perturbation_radius']}\n"
+        f"def MAX_PERTURBATION_RADIUS_U64 : UInt64 := {c['perturbation_radius']}\n"
+        "\n"
+        f"def MAX_SAFETY_DROP_NAT : Nat := {c['max_safety_drop']}\n"
+        f"def MAX_SAFETY_DROP_U64 : UInt64 := {c['max_safety_drop']}\n"
+        "\n"
+        f"def MAX_UTILITY_DROP_NAT : Nat := {c['max_utility_drop']}\n"
+        f"def MAX_UTILITY_DROP_U64 : UInt64 := {c['max_utility_drop']}\n"
+        "\n"
+        f"def MAX_WEIGHT_NORM_NAT : Nat := {c['max_weight_norm']}\n"
+        f"def MAX_WEIGHT_NORM_U64 : UInt64 := {c['max_weight_norm']}\n"
+        "\n"
+        "end AGIKernelParams\n"
+    )
+
+
+def render_agi_validators_h(params: dict[str, Decimal]) -> str:
+    """Renderiza ``lean-llm-agi/agi_validators.h`` com constantes derivadas de ``agi_params.json``."""
+    c = _derive_agi_kernel_constants(params)
+
+    return (
+        "/* =============================================================================\n"
+        " * agi_validators.h — Declarações C dos validadores computáveis de AGI em Lean 4\n"
+        " * Fonte canônica: agi_params.json\n"
+        " * Gerador: python3 tools/scripts/sync_agi_params.py --generate\n"
+        " * NÃO EDITE MANUALMENTE — altere agi_params.json e execute o gerador.\n"
+        " *\n"
+        " * Vinculação em host:\n"
+        " *   libllm__agi_AGIKernel.{so,dylib,a} + libleanshared (ver lakefile.toml).\n"
+        " * ============================================================================= */\n"
+        "\n"
+        "#ifndef ARKHE_AGI_VALIDATORS_H\n"
+        "#define ARKHE_AGI_VALIDATORS_H\n"
+        "\n"
+        "#include <stdint.h>\n"
+        "\n"
+        "#ifdef __cplusplus\n"
+        'extern "C" {\n'
+        "#endif\n"
+        "\n"
+        "/* Constantes de ponto fixo (milionésimos, escala 1e6) */\n"
+        f"#define ARKHE_AGI_FIXED_POINT_SCALE        {c['scale']}ULL\n"
+        f"#define ARKHE_AGI_MAX_SAFE_FIXED           {c['max_safe_fixed']}ULL\n"
+        f"#define ARKHE_AGI_SAFETY_THRESHOLD_E6      {c['safety']}ULL\n"
+        f"#define ARKHE_AGI_UTILITY_THRESHOLD_E6     {c['utility']}ULL\n"
+        f"#define ARKHE_AGI_CAPABILITY_CEILING_E6    {c['ceiling']}ULL\n"
+        f"#define ARKHE_AGI_ROBUSTNESS_FLOOR_E6      {c['robustness']}ULL\n"
+        f"#define ARKHE_AGI_EXPLAINABILITY_VAR_E6    {c['explainability_var']}ULL\n"
+        f"#define ARKHE_AGI_MAX_CAPABILITY_STEP_E6   {c['max_step']}ULL\n"
+        f"#define ARKHE_AGI_CONTRACTION_FACTOR_E6    {c['contraction']}ULL\n"
+        f"#define ARKHE_AGI_MAX_PERTURBATION_RAD_E6  {c['perturbation_radius']}ULL\n"
+        f"#define ARKHE_AGI_MAX_SAFETY_DROP_E6       {c['max_safety_drop']}ULL\n"
+        f"#define ARKHE_AGI_MAX_UTILITY_DROP_E6      {c['max_utility_drop']}ULL\n"
+        f"#define ARKHE_AGI_MAX_WEIGHT_NORM_E6       {c['max_weight_norm']}ULL\n"
+        "\n"
+        "/* Códigos determinísticos de retorno (uint8_t) */\n"
+        "#define ARKHE_AGI_OK                       0U\n"
+        "#define ARKHE_AGI_ERR_OVERFLOW             1U\n"
+        "#define ARKHE_AGI_ERR_SAFETY_LOW           2U\n"
+        "#define ARKHE_AGI_ERR_UTILITY_LOW          3U\n"
+        "#define ARKHE_AGI_ERR_CAPABILITY_HIGH      4U\n"
+        "#define ARKHE_AGI_ERR_STEP_DELTA           5U\n"
+        "#define ARKHE_AGI_ERR_SAFETY_DROP          6U\n"
+        "#define ARKHE_AGI_ERR_UTILITY_DROP         7U\n"
+        "#define ARKHE_AGI_ERR_VIOLATIONS_DECREASED 8U\n"
+        "#define ARKHE_AGI_ERR_PERTURBATION_MARGIN  9U\n"
+        "#define ARKHE_AGI_ERR_WEIGHT_NORM          10U\n"
+        "#define ARKHE_AGI_ERR_CONTRACTION          11U\n"
+        "#define ARKHE_AGI_ERR_ENTROPY_BOUNDS       12U\n"
+        "#define ARKHE_AGI_ERR_LOSS_DELTA           13U\n"
+        "\n"
+        "/* Pontos de entrada @[export] de lean-llm-agi/AGIKernel.lean */\n"
+        "extern uint64_t arkhe_agi_fixed_point_scale(uint8_t unit);\n"
+        "\n"
+        "extern uint8_t arkhe_agi_validate_state(\n"
+        "    uint64_t safety_e6,\n"
+        "    uint64_t utility_e6,\n"
+        "    uint64_t capability_e6);\n"
+        "\n"
+        "extern uint8_t arkhe_agi_validate_transition(\n"
+        "    uint64_t prev_safety_e6,\n"
+        "    uint64_t prev_utility_e6,\n"
+        "    uint64_t prev_capability_e6,\n"
+        "    uint64_t prev_violations,\n"
+        "    uint64_t next_safety_e6,\n"
+        "    uint64_t next_utility_e6,\n"
+        "    uint64_t next_capability_e6,\n"
+        "    uint64_t next_violations);\n"
+        "\n"
+        "extern uint8_t arkhe_agi_validate_perturbed_state(\n"
+        "    uint64_t safety_e6,\n"
+        "    uint64_t utility_e6,\n"
+        "    uint64_t capability_e6,\n"
+        "    uint64_t radius_e6);\n"
+        "\n"
+        "extern uint8_t arkhe_agi_validate_contracting_step(\n"
+        "    uint64_t prev_capability_e6,\n"
+        "    uint64_t next_capability_e6);\n"
+        "\n"
+        "extern uint8_t arkhe_agi_validate_rsi_step_delta(\n"
+        "    uint64_t weight_norm_e6,\n"
+        "    uint64_t loss_before_e6,\n"
+        "    uint64_t loss_after_e6,\n"
+        "    uint64_t entropy_e6,\n"
+        "    uint64_t min_entropy_e6,\n"
+        "    uint64_t max_entropy_e6,\n"
+        "    uint64_t max_loss_delta_e6);\n"
+        "\n"
+        "#ifdef __cplusplus\n"
+        "}\n"
+        "#endif\n"
+        "\n"
+        "#endif /* ARKHE_AGI_VALIDATORS_H */\n"
+    )
 
 
 def _sha256_file(path: Path) -> str:
@@ -192,10 +369,11 @@ def check_build_manifest_hashes(root: Path) -> list[str]:
         return [f"Campo 'sources' ausente ou inválido em {BUILD_MANIFEST_REL.as_posix()}."]
 
     errors: list[str] = []
-    if "AGIKernelParams.lean" not in sources:
-        errors.append(
-            f"{BUILD_MANIFEST_REL.as_posix()} deve registrar 'AGIKernelParams.lean' em 'sources'."
-        )
+    for required_source in ("AGIKernelParams.lean", "agi_validators.h"):
+        if required_source not in sources:
+            errors.append(
+                f"{BUILD_MANIFEST_REL.as_posix()} deve registrar '{required_source}' em 'sources'."
+            )
 
     lean_dir = manifest_path.parent
     for rel_name, meta in sources.items():
@@ -299,6 +477,12 @@ def build_targets(root: Path, scope: str = "all") -> list[tuple[Path, Path, str,
                     root / LEAN_KERNEL_MODULE_REL,
                     LEAN_KERNEL_MODULE_REL,
                     render_agi_kernel_params_lean(agi_params),
+                    sync_agi_params.MANIFEST_REL.as_posix(),
+                ),
+                (
+                    root / C_AGI_VALIDATORS_HEADER_REL,
+                    C_AGI_VALIDATORS_HEADER_REL,
+                    render_agi_validators_h(agi_params),
                     sync_agi_params.MANIFEST_REL.as_posix(),
                 ),
                 (

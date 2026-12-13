@@ -305,75 +305,6 @@ def render_lean_module(params: dict[str, Decimal]) -> str:
     )
 
 
-def render_lean_kernel_module(params: dict[str, Decimal]) -> str:
-    """Render the Init-only Lean 4 AGIKernelParams module with fixed-point e6 constants."""
-    safety_threshold = _to_scaled_e6(params["safety_floor"])
-    utility_threshold = _to_scaled_e6(params["utility_floor"])
-    capability_ceiling = _to_scaled_e6(params["capability_ceiling"])
-    robustness_floor = _to_scaled_e6(params["robustness_floor"])
-    explainability_max_variance = _to_scaled_e6(params["explainability_max_variance"])
-    max_capability_step = _to_scaled_e6(params["max_step_delta"])
-    contraction_factor = _to_scaled_e6(params["rsi_decay_rate"])
-    max_perturbation_radius = _to_scaled_e6(params["perturbation_budget"])
-    max_score_drop = _to_scaled_e6(params["rsi_max_score_drop"])
-    max_weight_norm = _to_scaled_e6(params["max_weight_norm"])
-
-    return (
-        "/-\n"
-        "  AGIKernelParams.lean — Parâmetros de ponto fixo do kernel AGI (gerado automaticamente)\n"
-        "  Fonte canônica: ../agi_params.json\n"
-        "  Gerador: python3 tools/scripts/sync_agi_params.py --generate\n"
-        "  NÃO EDITE MANUALMENTE — altere agi_params.json e execute o gerador.\n"
-        "-/\n"
-        "import Init\n"
-        "\n"
-        "namespace AGIKernelParams\n"
-        "\n"
-        "/-- Escala de ponto fixo (`1_000_000` = milionésimos). -/\n"
-        f"def SCALE_NAT : Nat := {METRIC_SCALE}\n"
-        f"def SCALE_U64 : UInt64 := {METRIC_SCALE}\n"
-        "\n"
-        "/-- Limite máximo seguro para entradas `UInt64`, prevenindo overflow em somas e produtos. -/\n"
-        f"def MAX_SAFE_FIXED_NAT : Nat := {MAX_SAFE_FIXED}\n"
-        f"def MAX_SAFE_FIXED_U64 : UInt64 := {MAX_SAFE_FIXED}\n"
-        "\n"
-        f"def SAFETY_THRESHOLD_NAT : Nat := {safety_threshold}\n"
-        f"def SAFETY_THRESHOLD_U64 : UInt64 := {safety_threshold}\n"
-        "\n"
-        f"def HUMAN_UTILITY_THRESHOLD_NAT : Nat := {utility_threshold}\n"
-        f"def HUMAN_UTILITY_THRESHOLD_U64 : UInt64 := {utility_threshold}\n"
-        "\n"
-        f"def CAPABILITY_CEILING_NAT : Nat := {capability_ceiling}\n"
-        f"def CAPABILITY_CEILING_U64 : UInt64 := {capability_ceiling}\n"
-        "\n"
-        f"def ROBUSTNESS_FLOOR_NAT : Nat := {robustness_floor}\n"
-        f"def ROBUSTNESS_FLOOR_U64 : UInt64 := {robustness_floor}\n"
-        "\n"
-        f"def EXPLAINABILITY_MAX_VARIANCE_NAT : Nat := {explainability_max_variance}\n"
-        f"def EXPLAINABILITY_MAX_VARIANCE_U64 : UInt64 := {explainability_max_variance}\n"
-        "\n"
-        f"def MAX_CAPABILITY_STEP_NAT : Nat := {max_capability_step}\n"
-        f"def MAX_CAPABILITY_STEP_U64 : UInt64 := {max_capability_step}\n"
-        "\n"
-        f"def CONTRACTION_FACTOR_NAT : Nat := {contraction_factor}\n"
-        f"def CONTRACTION_FACTOR_U64 : UInt64 := {contraction_factor}\n"
-        "\n"
-        f"def MAX_PERTURBATION_RADIUS_NAT : Nat := {max_perturbation_radius}\n"
-        f"def MAX_PERTURBATION_RADIUS_U64 : UInt64 := {max_perturbation_radius}\n"
-        "\n"
-        f"def MAX_SAFETY_DROP_NAT : Nat := {max_score_drop}\n"
-        f"def MAX_SAFETY_DROP_U64 : UInt64 := {max_score_drop}\n"
-        "\n"
-        f"def MAX_UTILITY_DROP_NAT : Nat := {max_score_drop}\n"
-        f"def MAX_UTILITY_DROP_U64 : UInt64 := {max_score_drop}\n"
-        "\n"
-        f"def MAX_WEIGHT_NORM_NAT : Nat := {max_weight_norm}\n"
-        f"def MAX_WEIGHT_NORM_U64 : UInt64 := {max_weight_norm}\n"
-        "\n"
-        "end AGIKernelParams\n"
-    )
-
-
 def render_python_module(params: dict[str, Decimal]) -> str:
     """Render the Python constants module consumed by arkhe-rsi-jax."""
     safety_floor = _format_decimal(params["safety_floor"])
@@ -667,32 +598,43 @@ def main(argv: list[str] | None = None) -> int:
 
     targets = [
         (root / LEAN_MODULE_REL, LEAN_MODULE_REL, render_lean_module(params)),
-        (root / LEAN_KERNEL_MODULE_REL, LEAN_KERNEL_MODULE_REL, render_lean_kernel_module(params)),
         (root / PYTHON_MODULE_REL, PYTHON_MODULE_REL, render_python_module(params)),
         (root / RUST_MODULE_REL, RUST_MODULE_REL, render_rust_module(params)),
     ]
 
-    build_manifest_exists = (root / BUILD_MANIFEST_REL).exists()
+    has_kernel_workspace = (root / "lean-llm-agi/AGIKernel.lean").exists() or (
+        root / BUILD_MANIFEST_REL
+    ).exists()
 
     if args.check:
         errors: list[str] = []
         for target_path, _, expected in targets:
             errors.extend(check_target(target_path, expected, root))
         errors.extend(check_wiring(root))
-        if build_manifest_exists:
+        if has_kernel_workspace:
             scripts_dir = str(Path(__file__).resolve().parent)
             if scripts_dir not in sys.path:
                 sys.path.insert(0, scripts_dir)
             import sync_params
 
-            errors.extend(sync_params.check_build_manifest_hashes(root))
+            kernel_path = root / sync_params.LEAN_KERNEL_MODULE_REL
+            errors.extend(
+                check_target(kernel_path, sync_params.render_agi_kernel_params_lean(params), root)
+            )
+            header_path = root / sync_params.C_AGI_VALIDATORS_HEADER_REL
+            errors.extend(
+                check_target(header_path, sync_params.render_agi_validators_h(params), root)
+            )
+            errors.extend(sync_params.check_wiring(root, scope="agi"))
+            if (root / BUILD_MANIFEST_REL).exists():
+                errors.extend(sync_params.check_build_manifest_hashes(root))
         if errors:
             for err in errors:
                 print(f"::error::{err}", file=sys.stderr)
             return 1
         print(
             "ok: lean-llm-agi/AGIParams.lean, lean-llm-agi/AGIKernelParams.lean, "
-            "arkhe-rsi-jax/agi_params.py e "
+            "lean-llm-agi/agi_validators.h, arkhe-rsi-jax/agi_params.py e "
             "safe-core-monorepo/crates/arkhe-rsi/src/agi_params.rs estão sincronizados com "
             "agi_params.json."
         )
@@ -702,11 +644,21 @@ def main(argv: list[str] | None = None) -> int:
         target_path.parent.mkdir(parents=True, exist_ok=True)
         target_path.write_text(content, encoding="utf-8")
         print(f"Gerado: {rel_path.as_posix()}")
-    if build_manifest_exists:
+    if has_kernel_workspace:
         scripts_dir = str(Path(__file__).resolve().parent)
         if scripts_dir not in sys.path:
             sys.path.insert(0, scripts_dir)
         import sync_params
+
+        kernel_path = root / sync_params.LEAN_KERNEL_MODULE_REL
+        kernel_path.parent.mkdir(parents=True, exist_ok=True)
+        kernel_path.write_text(sync_params.render_agi_kernel_params_lean(params), encoding="utf-8")
+        print(f"Gerado: {sync_params.LEAN_KERNEL_MODULE_REL.as_posix()}")
+
+        header_path = root / sync_params.C_AGI_VALIDATORS_HEADER_REL
+        header_path.parent.mkdir(parents=True, exist_ok=True)
+        header_path.write_text(sync_params.render_agi_validators_h(params), encoding="utf-8")
+        print(f"Gerado: {sync_params.C_AGI_VALIDATORS_HEADER_REL.as_posix()}")
 
         if sync_params.update_build_manifest_hashes(root):
             print(f"Atualizado: {sync_params.BUILD_MANIFEST_REL.as_posix()}")
