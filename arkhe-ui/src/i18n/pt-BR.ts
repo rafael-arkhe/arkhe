@@ -545,6 +545,140 @@ export const PT_BR: MessageCatalog = {
       phaseFailed: 'falhou',
       phaseRejected: 'rejeitado',
       phaseAfirReceipts: (receiptCount: number) => `8. Recibos AFiR (${receiptCount})`,
+      checks: {
+        '1.1': 'Tamanho do arquivo dentro dos limites (<= 32 MiB)',
+        '1.2': 'Cabeçalho e diretório ZIP válidos',
+        '1.3': 'Quantidade de entradas ZIP dentro do limite',
+        '1.4': 'Caminhos internos seguros sem travessia nem duplicatas',
+        '1.5': 'Descompressão dentro dos limites de segurança',
+        '1.6': 'Arquivos obrigatórios presentes no pacote',
+        '2.1': 'Tamanho do manifesto CBOR dentro do limite',
+        '2.2': 'Decodificação CBOR determinística (RFC 8949 §4.2)',
+        '2.3': 'Esquema do manifesto v2 e campos obrigatórios',
+        '2.4': 'Todos os arquivos declarados no manifesto existem no ZIP',
+        '3.1': 'Algoritmo criptográfico declarado é ML-DSA-65 (FIPS 204)',
+        '3.2': 'Chave pública ML-DSA-65 válida (1952 bytes)',
+        '3.3': 'Tamanho válido da assinatura ML-DSA-65 (3309 bytes)',
+        '3.4': 'Carga de assinatura do manifesto com separação de domínio',
+        '3.5': 'Assinatura ML-DSA-65 do manifesto válida',
+        '3.6': 'Chave pública ML-DSA-65 autorizada na raiz de confiança',
+        '4.1': 'Recálculo determinístico do identificador BLAKE3 do pacote',
+        '4.2': 'Identificador calculado confere com o manifesto',
+        '5.1': 'Integridade BLAKE3 de policy.cbor',
+        '5.2': 'Integridade BLAKE3 do módulo de verificação',
+        '5.3': 'Recibos presentes e não vazios',
+        '5.4': 'Resumos BLAKE3 de todos os recibos conferem',
+        '5.5': 'Nenhum arquivo não declarado presente no pacote',
+        '5.6': 'Integridade geral da tabela de arquivos',
+        '6.1': 'Cabeçalho binário válido do módulo de verificação',
+        '6.2': 'Resumo BLAKE3 do módulo confere com o resumo fixado',
+        '7.1': 'Decodificação CBOR determinística de policy.cbor',
+        '7.2': 'Regras obrigatórias de política presentes',
+        '7.3': 'Resumo BLAKE3 de policy.cbor confere com o manifesto',
+        '7.4': 'Pacote atende a todas as restrições da política de execução',
+        '8.1_empty': 'Recibos AFiR presentes no pacote',
+        '9.1': 'Quantidade de folhas confere com o manifesto',
+        '9.2': 'Cálculo de picos MMR (BLAKE3)',
+        '9.3': 'Picos MMR calculados conferem com o manifesto',
+        '9.4': 'Raiz MMR calculada confere com o manifesto',
+        '10.1': 'Todas as 9 fases anteriores foram aprovadas',
+        '10.2': 'Integridade do pacote offline verificada',
+      },
+      receiptCheckLabel: (receiptId: string, path: string) =>
+        `Recibo ${receiptId} (${path}): CBOR + ML-DSA-65 + BLAKE3`,
+      diagnostics: {
+        OVB_INVALID_ZIP: () => 'Arquivo ZIP inválido ou corrompido',
+        OVB_ARCHIVE_SIZE_OUT_OF_BOUNDS: (p) =>
+          `Tamanho do pacote (${p.bytes ?? '?'} bytes) fora do limite permitido (máximo ${p.max_bytes ?? '?'} bytes)`,
+        OVB_ENTRY_COUNT_OUT_OF_BOUNDS: (p) =>
+          `Quantidade de entradas ZIP (${p.count ?? '?'}) fora do limite permitido (1..=${p.max_entries ?? '?'})`,
+        OVB_ZIP_ENTRY_READ_FAILED: (p) => `Falha ao ler a entrada ZIP #${p.index ?? '?'}`,
+        OVB_UNSAFE_ARCHIVE_PATH: (p) => `Caminho interno inseguro no pacote: ${p.path ?? '?'}`,
+        OVB_DUPLICATE_ARCHIVE_ENTRY: (p) => `Entrada ZIP duplicada: ${p.path ?? '?'}`,
+        OVB_ENTRY_DECOMPRESS_FAILED: (p) => `Falha ao descomprimir ${p.path ?? '?'}`,
+        OVB_ENTRY_TOO_LARGE: (p) =>
+          `A entrada ${p.path ?? '?'} excede o limite de ${p.max_bytes ?? '?'} bytes`,
+        OVB_TOTAL_UNCOMPRESSED_TOO_LARGE: (p) =>
+          `Tamanho total descomprimido excede o limite de ${p.max_bytes ?? '?'} bytes`,
+        OVB_ZIP_UNAVAILABLE: () => 'Arquivo ZIP indisponível',
+        OVB_MISSING_REQUIRED_ENTRIES: () =>
+          'Arquivos obrigatórios ausentes no pacote (manifesto, assinatura, política, módulo de verificação ou recibos)',
+        OVB_MANIFEST_SIZE_INVALID: () =>
+          'manifest.cbor está ausente, vazio ou excede o limite de tamanho',
+        OVB_MANIFEST_CBOR_INVALID: () => 'Manifesto CBOR inválido ou fora do padrão determinístico',
+        OVB_MANIFEST_MISSING: () => 'manifest.cbor está ausente',
+        OVB_MANIFEST_FIELD_MISSING: (p) =>
+          `Campo obrigatório ausente no manifesto: ${p.field ?? '?'}`,
+        OVB_UNSUPPORTED_MANIFEST_VERSION: (p) =>
+          `Versão de manifesto não suportada: ${p.version ?? '?'} (esperada ${p.expected ?? '2'})`,
+        OVB_MANIFEST_FIELD_INVALID: (p) => `Campo inválido no manifesto: ${p.field ?? '?'}`,
+        OVB_MANIFEST_FILES_KEY_INVALID: () =>
+          'Chave de arquivo inválida na tabela de arquivos do manifesto',
+        OVB_MANIFEST_FILE_DIGEST_INVALID: (p) =>
+          `Resumo BLAKE3 inválido para ${p.path ?? '?'} no manifesto`,
+        OVB_MANIFEST_MMR_PEAK_INVALID: (p) => `Pico MMR #${p.index ?? '?'} inválido no manifesto`,
+        OVB_MANIFEST_DECODE_UNAVAILABLE: () => 'Manifesto CBOR decodificado indisponível',
+        OVB_MANIFEST_FILES_MISSING_IN_ZIP: (p) =>
+          `Arquivos declarados no manifesto estão ausentes no ZIP: ${p.paths ?? '?'}`,
+        OVB_MANIFEST_UNAVAILABLE: () => 'Manifesto indisponível',
+        OVB_ALGORITHM_NOT_MLDSA65: () => 'Algoritmo declarado não é ML-DSA-65',
+        OVB_INVALID_PUBLIC_KEY: (p) =>
+          `Chave pública ML-DSA-65 inválida (esperados ${p.expected_bytes ?? '1952'} bytes)`,
+        OVB_INVALID_SIGNATURE_LENGTH: (p) =>
+          `manifest.sig ausente ou com tamanho inválido (esperados ${p.expected_bytes ?? '3309'} bytes)`,
+        OVB_MANIFEST_SIGNING_PAYLOAD_UNAVAILABLE: () =>
+          'manifest.cbor indisponível para verificação de assinatura',
+        OVB_MANIFEST_SIGNATURE_INVALID: () => 'Assinatura ML-DSA-65 do manifesto falhou',
+        OVB_UNTRUSTED_SIGNER: () =>
+          'Signatário não confiável: chave pública ML-DSA-65 ausente na raiz de confiança',
+        OVB_NO_TRUST_ROOT: () =>
+          'Signatário não confiável: nenhuma raiz de confiança fornecida para autorizar a chave pública ML-DSA-65',
+        OVB_BUNDLE_ID_UNAVAILABLE: () =>
+          'Manifesto indisponível para calcular o identificador do pacote',
+        OVB_BUNDLE_ID_MISMATCH: () => 'Identificador BLAKE3 calculado não confere com o manifesto',
+        OVB_FILE_UNDECLARED_IN_MANIFEST: (p) =>
+          `${p.path ?? '?'} não está declarado na tabela de arquivos do manifesto`,
+        OVB_FILE_MISSING_IN_ZIP: (p) => `${p.path ?? '?'} está ausente no arquivo ZIP`,
+        OVB_DIGEST_MISMATCH: (p) =>
+          p.path
+            ? `Resumo BLAKE3 divergente em ${p.path}`
+            : 'Divergência de resumo BLAKE3 detectada em arquivo do pacote',
+        OVB_NO_VALID_RECEIPTS: () => 'Nenhum recibo válido encontrado no pacote',
+        OVB_NO_RECEIPTS_TO_VALIDATE: () => 'Nenhum recibo disponível para validar',
+        OVB_UNDECLARED_FILES: (p) => `Arquivos não declarados no pacote: ${p.paths ?? '?'}`,
+        OVB_FILE_INTEGRITY_FAILED: () =>
+          'Adulteração ou inconsistência detectada nos arquivos do pacote',
+        OVB_WASM_HEADER_INVALID: () =>
+          'O módulo de verificação não possui um cabeçalho binário válido',
+        OVB_WASM_DIGEST_MISMATCH: () =>
+          'Resumo BLAKE3 do módulo de verificação não confere com o resumo fixado no manifesto',
+        OVB_POLICY_CBOR_INVALID: () => 'Política policy.cbor com CBOR inválido',
+        OVB_POLICY_MISSING: () => 'policy.cbor está ausente',
+        OVB_POLICY_RULES_MISSING: () =>
+          'policy.cbor não declara todas as regras obrigatórias da política',
+        OVB_POLICY_DIGEST_MISMATCH: () =>
+          'Resumo BLAKE3 de policy.cbor não confere com o manifesto',
+        OVB_POLICY_VIOLATION: () => 'Restrições da política de execução não foram satisfeitas',
+        OVB_NO_AFIR_RECEIPTS: () => 'Nenhum recibo AFiR encontrado no pacote',
+        OVB_RECEIPT_FIELD_MISSING: (p) =>
+          `Campo obrigatório ${p.field ?? '?'} ausente no recibo${p.path ? ` (${p.path})` : ''}`,
+        OVB_RECEIPT_PUBKEY_UNAVAILABLE: () => 'Chave pública do manifesto indisponível',
+        OVB_RECEIPT_TAMPERED: (p) =>
+          p.receipt_id
+            ? `Assinatura ML-DSA-65 inválida no recibo ${p.receipt_id}${p.path ? ` (${p.path})` : ''}`
+            : 'Assinatura ML-DSA-65 inválida no recibo',
+        OVB_RECEIPT_DIGEST_MISMATCH: (p) =>
+          p.receipt_id
+            ? `Resumo BLAKE3 do recibo ${p.receipt_id} não confere com o manifesto`
+            : 'Resumo BLAKE3 do recibo não confere com o manifesto',
+        OVB_RECEIPT_CBOR_INVALID: (p) => `CBOR inválido no recibo ${p.path ?? ''}`.trim(),
+        OVB_MMR_LEAF_COUNT_MISMATCH: () => 'Quantidade de recibos não confere com o manifesto',
+        OVB_MMR_NO_LEAVES: () => 'Sem folhas disponíveis para construir a MMR',
+        OVB_MMR_PEAKS_MISMATCH: () => 'Picos MMR calculados não conferem com o manifesto',
+        OVB_MMR_ROOT_MISMATCH: () => 'Raiz MMR calculada não confere com o manifesto',
+        OVB_PRIOR_PHASES_FAILED: () => 'Uma ou mais fases anteriores de verificação falharam',
+        OVB_BUNDLE_REJECTED: () => 'Pacote rejeitado: integridade ou assinatura inválida',
+      },
       tamperTitle: 'Teste de Adulteração',
       tamperCollapsedHint: 'Sandbox opcional · recolhido',
       tamperExpandedHint: 'Sandbox opcional · expandido',

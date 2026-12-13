@@ -512,6 +512,11 @@ export interface MessageCatalog {
       readonly phaseFailed: string;
       readonly phaseRejected: string;
       readonly phaseAfirReceipts: (receiptCount: number) => string;
+      readonly checks: Readonly<Record<string, string>>;
+      readonly receiptCheckLabel: (receiptId: string, path: string) => string;
+      readonly diagnostics: Readonly<
+        Record<string, (params: Readonly<Record<string, string>>) => string>
+      >;
       readonly tamperTitle: string;
       readonly tamperCollapsedHint: string;
       readonly tamperExpandedHint: string;

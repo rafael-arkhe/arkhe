@@ -1046,6 +1046,79 @@ export function OvbVerifierPanel({
     announcePolite(catalogRef.current.app.ovb.jsonExportedAnnouncement(filename));
   }, [ovbReport, bundleName, announcePolite]);
 
+  const mappedOvbError = ovbErrorRaw !== null ? mapOvbError(ovbErrorRaw, catalog) : null;
+  const recoveryError = recoveryErrorRaw !== null ? mapOvbError(recoveryErrorRaw, catalog) : null;
+
+  // Move focus into the recovery modal when it opens, and restore focus to the
+  // triggering control when it is dismissed.
+  useEffect(() => {
+    const isOpen = recoveryErrorRaw !== null;
+    if (isOpen && !wasRecoveryOpenRef.current) {
+      wasRecoveryOpenRef.current = true;
+      skipRestoreFocusRef.current = false;
+      previousFocusRef.current = document.activeElement as HTMLElement | null;
+      modalCloseBtnRef.current?.focus();
+    } else if (!isOpen && wasRecoveryOpenRef.current) {
+      wasRecoveryOpenRef.current = false;
+      const shouldRestore = !skipRestoreFocusRef.current;
+      skipRestoreFocusRef.current = false;
+      if (shouldRestore) {
+        const previous = previousFocusRef.current;
+        if (previous && document.contains(previous)) {
+          previous.focus();
+        } else {
+          reverifyButtonRef.current?.focus();
+        }
+      }
+      previousFocusRef.current = null;
+    }
+  }, [recoveryErrorRaw]);
+
+  // Trap keyboard focus inside the recovery modal and close it on Escape.
+  useEffect(() => {
+    if (recoveryErrorRaw === null) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        dismissRecoveryModal();
+        return;
+      }
+
+      if (event.key !== 'Tab') return;
+      const container = modalRef.current;
+      if (!container) return;
+
+      const focusable = getFocusableElements(container);
+      if (focusable.length === 0) {
+        event.preventDefault();
+        return;
+      }
+
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement as HTMLElement | null;
+
+      if (event.shiftKey) {
+        if (!active || active === first || !container.contains(active)) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (!active || active === last || !container.contains(active)) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [recoveryErrorRaw, dismissRecoveryModal]);
+
+  const isTampered = tamperedReceiptIndex !== null;
+  const targetReceiptNumber = (tamperedReceiptIndex ?? TARGET_TAMPER_RECEIPT_INDEX) + 1;
+
   const targetReceipt =
     ovbReport?.receipts[TARGET_TAMPER_RECEIPT_INDEX] ?? ovbReport?.receipts[0] ?? null;
   const receiptCount = ovbReport?.metadata.receiptCount ?? 12;
@@ -1159,27 +1232,54 @@ export function OvbVerifierPanel({
           </div>
         </section>
 
-        {ovbError !== null && (
-          <div className="ovb-error-banner" data-testid="ovb-error-banner" role="alert">
-            <AlertCircle
-              size={16}
-              strokeWidth={1.75}
-              className="ovb-error-banner__icon"
-              aria-hidden="true"
-            />
-            <div className="ovb-error-banner__content">
-              <strong className="ovb-error-banner__summary">{ovbError.summary}</strong>
-              <span className="ovb-error-banner__hint">{ovbError.hint}</span>
+        {mappedOvbError !== null && (
+          <div
+            className="ovb-error-banner"
+            role="alert"
+            data-testid="ovb-error-banner"
+            data-error-category={mappedOvbError.category}
+          >
+            <div className="ovb-error-banner__header">
+              <div className="ovb-error-banner__copy">
+                <AlertCircle
+                  size={16}
+                  strokeWidth={1.75}
+                  className="ovb-error-banner__icon"
+                  aria-hidden="true"
+                />
+                <div className="ovb-error-banner__text">
+                  <strong className="ovb-error-banner__summary">{mappedOvbError.summary}</strong>
+                  <p className="ovb-error-banner__hint">{mappedOvbError.hint}</p>
+                </div>
+              </div>
+              <div className="ovb-error-banner__actions">
+                {wasm.kind === 'ready' && (
+                  <button
+                    type="button"
+                    className="ovb-btn ovb-btn--secondary ovb-btn--compact"
+                    data-testid="btn-error-restore-ovb"
+                    disabled={ovbVerifying}
+                    onClick={onReverifyBundle}
+                  >
+                    <RotateCcw size={14} strokeWidth={1.75} aria-hidden="true" />
+                    <span>{catalog.app.ovb.restoreButton}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="ovb-error-banner__dismiss"
+                  data-testid="btn-dismiss-ovb-error"
+                  aria-label={catalog.app.ovb.dismissErrorAriaLabel}
+                  onClick={() => setOvbErrorRaw(null)}
+                >
+                  <X size={15} strokeWidth={2} aria-hidden="true" />
+                </button>
+              </div>
             </div>
-            <button
-              type="button"
-              className="ovb-error-banner__dismiss"
-              data-testid="btn-dismiss-ovb-error"
-              aria-label={catalog.app.ovb.dismissErrorAriaLabel}
-              onClick={() => setOvbError(null)}
-            >
-              <X size={15} strokeWidth={2} aria-hidden="true" />
-            </button>
+            <TechnicalDetails
+              detail={mappedOvbError.rawDetail}
+              ariaLabel={catalog.app.ovb.errorDetailsAriaLabel}
+            />
           </div>
         )}
       </section>

@@ -184,6 +184,7 @@ function makeVerifyApi(
     receiptIndex: number,
     options?: VerifyCallOptions,
   ) => Promise<Uint8Array> = async (bytes) => bytes,
+  overrides?: Partial<VerifyApi>,
 ): VerifyApi {
   return {
     verifyAttestation: async () => ({
