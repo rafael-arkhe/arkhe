@@ -32,7 +32,6 @@ import {
 } from 'lucide-react';
 import {
   type FormEvent,
-  type KeyboardEvent,
   useCallback,
   useContext,
   useEffect,
@@ -77,7 +76,6 @@ export interface GgufWorkbenchViewProps {
 }
 
 type DetailTab = 'overview' | 'metadata' | 'attestation';
-const DETAIL_TABS: readonly DetailTab[] = ['overview', 'metadata', 'attestation'];
 
 function fileNameFromPath(filePath: string): string {
   const normalized = filePath.replace(/\\/g, '/');

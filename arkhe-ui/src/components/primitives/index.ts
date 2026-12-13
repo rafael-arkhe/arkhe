@@ -1,4 +1,10 @@
 export {
+  AlertBanner,
+  type AlertBannerProps,
+  type AlertBannerVariant,
+  alertBannerVariants,
+} from './AlertBanner';
+export {
   Badge,
   type BadgeProps,
   badgeVariants,
@@ -67,14 +73,47 @@ export {
   useLiveAnnouncer,
 } from './LiveAnnouncer';
 export {
+  ArkheErrorView,
+  type ArkheErrorViewProps,
+  ArkheLoadingSkeleton,
+  type ArkheLoadingSkeletonProps,
+  ArkheNotFoundView,
+  type ArkheNotFoundViewProps,
+  type ArkheRecoveryAction,
+  type ArkheRecoveryShortcut,
+} from './Recovery';
+export {
   ScrollableRegion,
   type ScrollableRegionProps,
 } from './ScrollableRegion';
+export {
+  SegmentedControl,
+  SegmentedControlItem,
+  type SegmentedControlItemProps,
+  type SegmentedControlProps,
+  segmentedControlItemVariants,
+  segmentedControlVariants,
+} from './SegmentedControl';
+export {
+  Select,
+  type SelectProps,
+  selectVariants,
+} from './Select';
 export {
   StatusBadge,
   type StatusBadgeProps,
   statusBadgeVariants,
 } from './StatusBadge';
+export {
+  Digest,
+  Empty,
+  LoadingCards,
+  Notice,
+  PageTitle,
+  PublicMain,
+  VerdictBadge,
+  type VerdictKind,
+} from './SurfacePrimitives';
 export {
   Tab,
   TabList,
@@ -84,6 +123,8 @@ export {
   type TabProps,
   Tabs,
   type TabsProps,
+  tabListVariants,
+  tabVariants,
 } from './Tabs';
 export {
   TechnicalDetails,
