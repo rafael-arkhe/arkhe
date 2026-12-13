@@ -7,15 +7,21 @@ import { click, render } from './render';
 
 const MOCK_OVB_REPORT: OvbVerificationReport = {
   ok: true,
+  verdictKind: 'verified',
   passedPhases: 10,
   totalPhases: 10,
   passedChecks: 44,
   totalChecks: 44,
   metadata: {
+    formatVersion: 2,
     bundleId: 'abcdef0123456789abcdef0123456789',
     algorithm: 'ML-DSA-65 / BLAKE3',
     mmrRoot: '1234567890abcdef1234567890abcdef',
+    computedMmrRoot: '1234567890abcdef1234567890abcdef',
+    wasmDigest: null,
+    policyDigest: null,
     receiptCount: 12,
+    archiveBytes: 4096,
   },
   phases: [
     {
@@ -25,16 +31,22 @@ const MOCK_OVB_REPORT: OvbVerificationReport = {
       ok: true,
       passedChecks: 4,
       totalChecks: 4,
+      checks: [],
       error: null,
     },
   ],
   receipts: [
     {
       index: 3,
+      path: 'receipts/04.cbor',
+      receiptId: 'receipt-04',
       blake3Hex: 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4',
+      expectedBlake3Hex: 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4',
       ok: true,
+      error: null,
     },
   ],
+  error: null,
 };
 
 const loadVerifyMock = vi.fn<() => Promise<VerifyApi>>();
@@ -68,6 +80,7 @@ describe('App verifier shell, skip link, shield badge, and FileDropzone accessib
       validateTrustRoot: vi.fn(async () => ({
         ok: true,
         keyCount: 2,
+        fingerprints: [],
         error: null,
       })),
       verifyOvbBundle: vi.fn(async () => MOCK_OVB_REPORT),
