@@ -43,7 +43,7 @@ function readCssWithImports(filePath: string, seen = new Set<string>()): string 
 type TokenMap = Record<string, string>;
 
 function parseBlocks(css: string): Array<{ selector: string; body: string }> {
-  const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/@import\s+[^;]+;/g, '');
   const blocks: Array<{ selector: string; body: string }> = [];
   const re = /([^{}]+)\{([^{}]*)\}/g;
   let match = re.exec(withoutComments);
