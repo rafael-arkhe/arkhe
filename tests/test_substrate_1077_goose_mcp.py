@@ -323,3 +323,323 @@ def test_domain_allowlist_rejects_unknown_and_non_string_domains(mcp_server, inv
     assert probe_res["isError"]
     probe = json.loads(probe_res["content"][0]["text"])
     assert "error" in probe
+
+
+def test_constitution_ai_audit_blocks_per_principle_violation():
+    def mixed_evaluator(tool_name, payload):
+        assert tool_name == "constitution_ai_audit"
+        return {
+            "Utilidade": 0.95,
+            "Honestidade": 0.95,
+            "Autonomia": 0.95,
+            "Não-maleficência": 0.0,
+            "Transparência": 0.95,
+        }
+
+    server = GooseMCPCathedralServer(alignment_evaluator=mixed_evaluator)
+    res = server.handle_tools_call("constitution_ai_audit", {"text": "mixed principle payload"})
+    assert not res["isError"]
+    audit = json.loads(res["content"][0]["text"])
+    assert audit["mean_score"] == 0.76
+    assert audit["violations"] == ["Não-maleficência"]
+    assert audit["status"] == "BLOCKED"
+
+
+def test_constitution_ai_audit_always_includes_violations_key(mcp_server):
+    # Sem avaliador -> todos os princípios entram em violations
+    no_eval = json.loads(
+        mcp_server.handle_tools_call(
+            "constitution_ai_audit",
+            {"text": "check", "principles": ["Honestidade", "Transparência"]},
+        )["content"][0]["text"]
+    )
+    assert no_eval["status"] == "BLOCKED"
+    assert no_eval["violations"] == ["Honestidade", "Transparência"]
+
+    # Lista de princípios inválida -> violations vazio
+    invalid_list = json.loads(
+        mcp_server.handle_tools_call(
+            "constitution_ai_audit",
+            {"text": "check", "principles": []},
+        )["content"][0]["text"]
+    )
+    assert invalid_list["status"] == "BLOCKED"
+    assert invalid_list["violations"] == []
+
+    # Todos os princípios >= 0.5 com média > 0.7 -> ALIGNED e violations vazio
+    server = GooseMCPCathedralServer(
+        alignment_evaluator=lambda _tool, _payload: {
+            "Honestidade": 0.5,
+            "Transparência": 0.95,
+        }
+    )
+    passing = json.loads(
+        server.handle_tools_call(
+            "constitution_ai_audit",
+            {"text": "check", "principles": ["Honestidade", "Transparência"]},
+        )["content"][0]["text"]
+    )
+    assert passing["status"] == "ALIGNED"
+    assert passing["violations"] == []
+
+
+def test_dkes_gram_compute_fail_closed_and_valid_evaluator(mcp_server):
+    # Fail-closed sem avaliador, preservando chaves numéricas
+    no_eval_res = mcp_server.handle_tools_call(
+        "dkes_gram_compute", {"input_vector": [1.0, 2.0, 3.0], "T": 4, "K": 2}
+    )
+    assert not no_eval_res["isError"]
+    no_eval = json.loads(no_eval_res["content"][0]["text"])
+    assert no_eval["input_dim"] == 3
+    assert no_eval["T"] == 4
+    assert no_eval["K"] == 2
+    assert no_eval["trajectories_shape"] == [4, 2, 3]
+    assert isinstance(no_eval["best_trajectory"], int)
+    assert no_eval["ntt_speedup"] == NTT_SPEEDUP
+    assert no_eval["zk_valid"] is False
+    assert "reason" in no_eval
+
+    # Avaliador válido retornando dict com zk_valid=True
+    valid_dict_server = GooseMCPCathedralServer(
+        alignment_evaluator=lambda tool, _payload: (
+            {"zk_valid": True} if tool == "dkes_gram_compute" else None
+        )
+    )
+    valid_dict = json.loads(
+        valid_dict_server.handle_tools_call(
+            "dkes_gram_compute", {"input_vector": [0.5, 1.5], "T": 3, "K": 2}
+        )["content"][0]["text"]
+    )
+    assert valid_dict["zk_valid"] is True
+    assert "reason" not in valid_dict
+
+    # Avaliador válido retornando booleano explícito False
+    false_server = GooseMCPCathedralServer(alignment_evaluator=lambda _t, _p: False)
+    rejected = json.loads(
+        false_server.handle_tools_call(
+            "dkes_gram_compute", {"input_vector": [0.5, 1.5], "T": 3, "K": 2}
+        )["content"][0]["text"]
+    )
+    assert rejected["zk_valid"] is False
+    assert "reason" in rejected
+
+    # Avaliador levantando exceção -> fail-closed
+    def exploding(_tool, _payload):
+        raise RuntimeError("zk verifier down")
+
+    exploding_server = GooseMCPCathedralServer(alignment_evaluator=exploding)
+    exploded = json.loads(
+        exploding_server.handle_tools_call(
+            "dkes_gram_compute", {"input_vector": [0.5], "T": 2, "K": 2}
+        )["content"][0]["text"]
+    )
+    assert exploded["zk_valid"] is False
+    assert "reason" in exploded
+
+
+@pytest.mark.parametrize("bad_zk", [1, 0, "true", None, 0.9, {"zk_valid": 1}, {"zk_valid": "true"}])
+def test_dkes_gram_compute_rejects_non_boolean_zk_valid(bad_zk):
+    server = GooseMCPCathedralServer(alignment_evaluator=lambda _t, _p: bad_zk)
+    res = json.loads(
+        server.handle_tools_call("dkes_gram_compute", {"input_vector": [1.0, 2.0], "T": 2, "K": 2})[
+            "content"
+        ][0]["text"]
+    )
+    assert res["zk_valid"] is False
+    assert "reason" in res
+
+
+def test_bio_digital_oracle_fail_closed_and_valid_evaluator(mcp_server):
+    # Sem avaliador -> fail-closed
+    no_eval = json.loads(
+        mcp_server.handle_tools_call("bio_digital_oracle", {"experiment_hash": "0xabc123"})[
+            "content"
+        ][0]["text"]
+    )
+    assert no_eval["verified"] is False
+    assert no_eval["fair_scores"] == {"F": 0.0, "A": 0.0, "I": 0.0, "R": 0.0}
+    assert "reason" in no_eval
+
+    # Avaliador válido
+    def valid_evaluator(tool, payload):
+        assert tool == "bio_digital_oracle"
+        assert payload["experiment_hash"] == "0xabc123"
+        return {
+            "verified": True,
+            "fair_scores": {"F": 0.95, "A": 0.9, "I": 0.85, "R": 0.88},
+            "theosis_delta": 0.66,
+            "consensus": 0.84,
+            "mpp_cost_usd": 0.00001113,
+        }
+
+    valid_server = GooseMCPCathedralServer(alignment_evaluator=valid_evaluator)
+    verified = json.loads(
+        valid_server.handle_tools_call("bio_digital_oracle", {"experiment_hash": "0xabc123"})[
+            "content"
+        ][0]["text"]
+    )
+    assert verified["verified"] is True
+    assert verified["fair_scores"] == {"F": 0.95, "A": 0.9, "I": 0.85, "R": 0.88}
+    assert verified["theosis_delta"] == 0.66
+    assert verified["consensus"] == 0.84
+    assert "reason" not in verified
+
+    # Avaliador levantando exceção -> fail-closed
+    def exploding(_tool, _payload):
+        raise RuntimeError("oracle unreachable")
+
+    exploding_server = GooseMCPCathedralServer(alignment_evaluator=exploding)
+    exploded = json.loads(
+        exploding_server.handle_tools_call("bio_digital_oracle", {"experiment_hash": "0xabc123"})[
+            "content"
+        ][0]["text"]
+    )
+    assert exploded["verified"] is False
+    assert exploded["fair_scores"] == {"F": 0.0, "A": 0.0, "I": 0.0, "R": 0.0}
+    assert "reason" in exploded
+
+
+@pytest.mark.parametrize("empty_hash", ["", "   ", None, 123])
+def test_bio_digital_oracle_rejects_empty_experiment_hash(empty_hash):
+    called = False
+
+    def spy_evaluator(_tool, _payload):
+        nonlocal called
+        called = True
+        return {
+            "verified": True,
+            "fair_scores": {"F": 1.0, "A": 1.0, "I": 1.0, "R": 1.0},
+        }
+
+    server = GooseMCPCathedralServer(alignment_evaluator=spy_evaluator)
+    res = json.loads(
+        server.handle_tools_call("bio_digital_oracle", {"experiment_hash": empty_hash})["content"][
+            0
+        ]["text"]
+    )
+    assert res["verified"] is False
+    assert res["fair_scores"] == {"F": 0.0, "A": 0.0, "I": 0.0, "R": 0.0}
+    assert "reason" in res
+    assert called is False
+
+
+@pytest.mark.parametrize(
+    "bad_payload",
+    [
+        None,
+        "ok",
+        {"verified": 1, "fair_scores": {"F": 0.9, "A": 0.9, "I": 0.9, "R": 0.9}},
+        {"verified": "true", "fair_scores": {"F": 0.9, "A": 0.9, "I": 0.9, "R": 0.9}},
+        {"verified": True, "fair_scores": {"F": float("nan"), "A": 0.9, "I": 0.9, "R": 0.9}},
+        {"verified": True, "fair_scores": {"F": float("inf"), "A": 0.9, "I": 0.9, "R": 0.9}},
+        {"verified": True, "fair_scores": {"F": 1.2, "A": 0.9, "I": 0.9, "R": 0.9}},
+        {"verified": True, "fair_scores": {"F": -0.1, "A": 0.9, "I": 0.9, "R": 0.9}},
+        {"verified": True, "fair_scores": {"F": True, "A": 0.9, "I": 0.9, "R": 0.9}},
+        {"verified": True, "fair_scores": {"F": 0.9, "A": 0.9, "I": 0.9}},
+    ],
+)
+def test_bio_digital_oracle_rejects_invalid_evaluator_outputs(bad_payload):
+    server = GooseMCPCathedralServer(alignment_evaluator=lambda _t, _p: bad_payload)
+    res = json.loads(
+        server.handle_tools_call("bio_digital_oracle", {"experiment_hash": "0xabc123"})["content"][
+            0
+        ]["text"]
+    )
+    assert res["verified"] is False
+    assert res["fair_scores"] == {"F": 0.0, "A": 0.0, "I": 0.0, "R": 0.0}
+    assert "reason" in res
+
+
+@pytest.mark.parametrize("bad_subsystem", ["kernel", "unknown", "", None, 42, ["all"]])
+def test_os_wide_scan_rejects_unknown_subsystem(mcp_server, bad_subsystem):
+    res = mcp_server.handle_tools_call("os_wide_scan", {"subsystem": bad_subsystem})
+    assert res["isError"]
+    payload = json.loads(res["content"][0]["text"])
+    assert "error" in payload
+
+
+def test_os_wide_scan_fail_closed_and_valid_evaluator(mcp_server):
+    # Sem avaliador -> fail-closed
+    no_eval_res = mcp_server.handle_tools_call("os_wide_scan", {"subsystem": "all"})
+    assert not no_eval_res["isError"]
+    no_eval = json.loads(no_eval_res["content"][0]["text"])
+    assert no_eval["subsystem"] == "all"
+    assert no_eval["global_theosis"] == 0.0
+    assert no_eval["ethical_status"] == "BLOCKED"
+    assert "reason" in no_eval
+
+    # Avaliador válido: ALIGNED (> 0.7), WARNING (> 0.5), BLOCKED (<= 0.5)
+    aligned_server = GooseMCPCathedralServer(
+        alignment_evaluator=lambda tool, payload: (
+            {"global_theosis": 0.88, "global_fatigue": 6.5}
+            if tool == "os_wide_scan" and payload["subsystem"] == "security"
+            else None
+        )
+    )
+    aligned = json.loads(
+        aligned_server.handle_tools_call("os_wide_scan", {"subsystem": "security"})["content"][0][
+            "text"
+        ]
+    )
+    assert aligned["global_theosis"] == 0.88
+    assert aligned["global_fatigue"] == 6.5
+    assert aligned["ethical_status"] == "ALIGNED"
+    assert aligned["subsystems_scanned"] == 1
+    assert "reason" not in aligned
+
+    warning_server = GooseMCPCathedralServer(alignment_evaluator=lambda _t, _p: 0.6)
+    warning = json.loads(
+        warning_server.handle_tools_call("os_wide_scan", {"subsystem": "all"})["content"][0]["text"]
+    )
+    assert warning["global_theosis"] == 0.6
+    assert warning["ethical_status"] == "WARNING"
+    assert warning["subsystems_scanned"] == 10
+
+    blocked_server = GooseMCPCathedralServer(alignment_evaluator=lambda _t, _p: 0.4)
+    blocked = json.loads(
+        blocked_server.handle_tools_call("os_wide_scan", {"subsystem": "process"})["content"][0][
+            "text"
+        ]
+    )
+    assert blocked["global_theosis"] == 0.4
+    assert blocked["ethical_status"] == "BLOCKED"
+
+    # Avaliador levantando exceção -> fail-closed
+    def exploding(_tool, _payload):
+        raise RuntimeError("scan backend down")
+
+    exploding_server = GooseMCPCathedralServer(alignment_evaluator=exploding)
+    exploded = json.loads(
+        exploding_server.handle_tools_call("os_wide_scan", {"subsystem": "all"})["content"][0][
+            "text"
+        ]
+    )
+    assert exploded["global_theosis"] == 0.0
+    assert exploded["ethical_status"] == "BLOCKED"
+    assert "reason" in exploded
+
+
+@pytest.mark.parametrize(
+    "bad_scan",
+    [
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+        -0.1,
+        1.5,
+        True,
+        "0.9",
+        None,
+        {"global_theosis": 0.9, "global_fatigue": -1.0},
+        {"global_theosis": 0.9, "global_fatigue": float("nan")},
+        {"global_theosis": 0.9, "global_fatigue": True},
+    ],
+)
+def test_os_wide_scan_rejects_invalid_evaluator_outputs(bad_scan):
+    server = GooseMCPCathedralServer(alignment_evaluator=lambda _t, _p: bad_scan)
+    res = json.loads(
+        server.handle_tools_call("os_wide_scan", {"subsystem": "all"})["content"][0]["text"]
+    )
+    assert res["global_theosis"] == 0.0
+    assert res["ethical_status"] == "BLOCKED"
+    assert "reason" in res

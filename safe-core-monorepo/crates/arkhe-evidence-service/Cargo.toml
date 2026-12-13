@@ -43,10 +43,13 @@ subtle = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["sync", "net", "io-util", "fs", "rt", "rt-multi-thread", "macros", "time", "signal"] }
 tokio-rustls = "0.26"
+tokio-stream = "0.1"
+tonic = { version = "0.12", features = ["transport", "tls"] }
 zeroize = { workspace = true }
 
 [dev-dependencies]
 arkhe-evidence-service = { path = ".", features = ["local-dev-simulator"] }
+prost = "0.13"
 rcgen = "0.13"
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["full"] }
