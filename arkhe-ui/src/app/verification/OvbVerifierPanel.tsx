@@ -42,7 +42,7 @@ import { useOptionalTrustRoots } from '../TrustRootProvider';
 import { TrustRootSelector } from '../TrustRootSelector';
 import type { OvbVerificationReport, VerifyApi } from '../verify-adapter';
 import { DEFAULT_EPHEMERAL_TIMEOUT_MS } from '../verify-protocol';
-import type { WasmState } from './shared-ui';
+import { TroubleshootingLink, type WasmState } from './shared-ui';
 
 const MAX_UPLOAD_BYTES = 32 * 1024 * 1024;
 const MAX_SESSION_ENTRIES = 50;
@@ -1682,10 +1682,15 @@ export function OvbVerifierPanel({
                 </button>
               </div>
             </div>
-            <TechnicalDetails
-              detail={mappedOvbError.rawDetail}
-              ariaLabel={catalog.app.ovb.errorDetailsAriaLabel}
-            />
+            <div className="ovb-error-meta">
+              {mappedOvbError.docsUrl && (
+                <TroubleshootingLink href={mappedOvbError.docsUrl} testId="ovb-error-docs-link" />
+              )}
+              <TechnicalDetails
+                detail={mappedOvbError.rawDetail}
+                ariaLabel={catalog.app.ovb.errorDetailsAriaLabel}
+              />
+            </div>
           </div>
         )}
       </section>
@@ -2081,11 +2086,19 @@ export function OvbVerifierPanel({
               <p id={modalDescId} className="ovb-recovery-modal__hint">
                 {recoveryError.error.hint}
               </p>
-              <TechnicalDetails
-                detail={recoveryError.error.rawDetail}
-                ariaLabel={catalog.app.ovb.errorDetailsAriaLabel}
-                testIdPrefix="ovb-recovery-error"
-              />
+              <div className="ovb-error-meta">
+                {recoveryError.error.docsUrl && (
+                  <TroubleshootingLink
+                    href={recoveryError.error.docsUrl}
+                    testId="ovb-recovery-error-docs-link"
+                  />
+                )}
+                <TechnicalDetails
+                  detail={recoveryError.error.rawDetail}
+                  ariaLabel={catalog.app.ovb.errorDetailsAriaLabel}
+                  testIdPrefix="ovb-recovery-error"
+                />
+              </div>
             </div>
 
             <div className="ovb-recovery-modal__footer">

@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Copy,
   Download,
+  ExternalLink,
   FileCode2,
   FileSpreadsheet,
   Printer,
@@ -566,14 +567,30 @@ export function OvbAuditConsole({
                         return (
                           <div className="ovb-phase__error" role="status">
                             <span className="ovb-phase__error-text">{resolvedErr.node}</span>
-                            {resolvedErr.code && (
-                              <code
-                                className="ovb-diag-code"
-                                data-testid={`ovb-phase-${phase.number}-code`}
-                              >
-                                {resolvedErr.code}
-                              </code>
-                            )}
+                            {resolvedErr.code &&
+                              (resolvedErr.docsUrl ? (
+                                <a
+                                  href={resolvedErr.docsUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="ovb-diag-code ovb-diag-code--link"
+                                  data-testid={`ovb-phase-${phase.number}-code`}
+                                  aria-label={catalog.app.ovb.diagnosticDocsAriaLabel(
+                                    resolvedErr.code,
+                                  )}
+                                  title={catalog.app.ovb.diagnosticDocsAriaLabel(resolvedErr.code)}
+                                >
+                                  <code>{resolvedErr.code}</code>
+                                  <ExternalLink size={11} strokeWidth={2} aria-hidden="true" />
+                                </a>
+                              ) : (
+                                <code
+                                  className="ovb-diag-code"
+                                  data-testid={`ovb-phase-${phase.number}-code`}
+                                >
+                                  {resolvedErr.code}
+                                </code>
+                              ))}
                           </div>
                         );
                       })()}
@@ -626,9 +643,32 @@ export function OvbAuditConsole({
                                   {resolvedDetail && (
                                     <p className="ovb-check__detail">
                                       <span>{resolvedDetail.node}</span>
-                                      {resolvedDetail.code && (
-                                        <code className="ovb-diag-code">{resolvedDetail.code}</code>
-                                      )}
+                                      {resolvedDetail.code &&
+                                        (resolvedDetail.docsUrl ? (
+                                          <a
+                                            href={resolvedDetail.docsUrl}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="ovb-diag-code ovb-diag-code--link"
+                                            aria-label={catalog.app.ovb.diagnosticDocsAriaLabel(
+                                              resolvedDetail.code,
+                                            )}
+                                            title={catalog.app.ovb.diagnosticDocsAriaLabel(
+                                              resolvedDetail.code,
+                                            )}
+                                          >
+                                            <code>{resolvedDetail.code}</code>
+                                            <ExternalLink
+                                              size={11}
+                                              strokeWidth={2}
+                                              aria-hidden="true"
+                                            />
+                                          </a>
+                                        ) : (
+                                          <code className="ovb-diag-code">
+                                            {resolvedDetail.code}
+                                          </code>
+                                        ))}
                                     </p>
                                   )}
                                 </li>
@@ -783,9 +823,26 @@ export function OvbAuditConsole({
                             return (
                               <span className="ovb-table__row-error">
                                 <span>{resolvedReceiptErr.node}</span>
-                                {resolvedReceiptErr.code && (
-                                  <code className="ovb-diag-code">{resolvedReceiptErr.code}</code>
-                                )}
+                                {resolvedReceiptErr.code &&
+                                  (resolvedReceiptErr.docsUrl ? (
+                                    <a
+                                      href={resolvedReceiptErr.docsUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="ovb-diag-code ovb-diag-code--link"
+                                      aria-label={catalog.app.ovb.diagnosticDocsAriaLabel(
+                                        resolvedReceiptErr.code,
+                                      )}
+                                      title={catalog.app.ovb.diagnosticDocsAriaLabel(
+                                        resolvedReceiptErr.code,
+                                      )}
+                                    >
+                                      <code>{resolvedReceiptErr.code}</code>
+                                      <ExternalLink size={11} strokeWidth={2} aria-hidden="true" />
+                                    </a>
+                                  ) : (
+                                    <code className="ovb-diag-code">{resolvedReceiptErr.code}</code>
+                                  ))}
                               </span>
                             );
                           })()}
