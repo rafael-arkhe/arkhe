@@ -836,6 +836,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"::error::{exc}", file=sys.stderr)
         return 1
 
+    scripts_dir = str(Path(__file__).resolve().parent)
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import sync_params
+
     targets = [
         (root / LEAN_MODULE_REL, LEAN_MODULE_REL, render_lean_module(params)),
         (root / LEAN_KERNEL_MODULE_REL, LEAN_KERNEL_MODULE_REL, render_lean_kernel_module(params)),

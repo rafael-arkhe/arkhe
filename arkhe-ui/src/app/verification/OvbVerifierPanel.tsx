@@ -1412,11 +1412,11 @@ export function OvbVerifierPanel({
 
         {summary.staleCount > 0 && (
           <AlertBanner
-            tone="warning"
+            variant="warning"
+            role="status"
             className="ovb-stale-banner"
             data-testid="ovb-stale-trust-root-banner"
-            role="status"
-            icon={<AlertTriangle size={16} strokeWidth={1.75} aria-hidden="true" />}
+            description={catalog.app.ovb.batch.staleNotice}
             action={
               <Button
                 type="button"
@@ -1430,9 +1430,7 @@ export function OvbVerifierPanel({
                 <span>{catalog.app.ovb.batch.reverifyAllButton}</span>
               </Button>
             }
-          >
-            <p>{catalog.app.ovb.batch.staleNotice}</p>
-          </AlertBanner>
+          />
         )}
 
         {entries.length === 0 ? (
@@ -1599,11 +1597,11 @@ export function OvbVerifierPanel({
 
       {isUntrustedSigner && (
         <AlertBanner
-          tone="warning"
-          data-testid="ovb-untrusted-signer-warning"
+          variant="warning"
           role="status"
-          icon={<AlertTriangle size={16} strokeWidth={1.75} aria-hidden="true" />}
+          data-testid="ovb-untrusted-signer-warning"
           title={catalog.app.ovb.verdicts.untrusted_signer.title}
+          description={catalog.app.ovb.verdicts.untrusted_signer.description}
           action={
             onOpenTrustRoots ? (
               <Button
@@ -1617,9 +1615,7 @@ export function OvbVerifierPanel({
               </Button>
             ) : undefined
           }
-        >
-          <p>{catalog.app.ovb.verdicts.untrusted_signer.description}</p>
-        </AlertBanner>
+        />
       )}
 
       {selectedEntry && (

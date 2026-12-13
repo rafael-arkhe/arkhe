@@ -10,9 +10,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use arkhe_evidence_client::grpc::pb;
+use arkhe_evidence_client::grpc::pb::witness_service_client::WitnessServiceClient;
 use arkhe_evidence_client::{
-    decode_32, extract_spiffe_ids_from_cert_der, EvidenceClientError, PinnedEnclaveTrust,
-    SignedCheckpoint, SpiffeIdentity, TrustedWitness, WitnessCosignature,
+    build_spiffe_tls_client_config, decode_32, map_tonic_status, EvidenceClientError,
+    GrpcTransportConfig, PinnedEnclaveTrust, SignedCheckpoint, SpiffeIdentity,
+    SpiffeMtlsChannelManager, TrustedWitness, WitnessCosignature, DEFAULT_GRPC_MAX_MESSAGE_SIZE,
 };
 use async_trait::async_trait;
 use ed25519_dalek::{Signature as Ed25519Signature, Verifier as Ed25519Verifier, VerifyingKey};
@@ -20,13 +23,9 @@ use ed25519_dalek::{Signature as Ed25519Signature, Verifier as Ed25519Verifier, 
 use ed25519_dalek::{Signer as Ed25519Signer, SigningKey};
 use rustls::pki_types::ServerName;
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader as TokioBufReader};
-use tokio::net::TcpStream;
 use tokio::sync::RwLock;
 use tokio::task::JoinSet;
-use tokio_rustls::TlsConnector;
-
-use crate::kms::build_mtls_client_config;
+use tonic::transport::Channel;
 
 /// Tempo limite padrão para conexão TCP e handshake mTLS com uma testemunha remota.
 pub const DEFAULT_WITNESS_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
@@ -51,6 +50,76 @@ pub enum WitnessRpcResponse {
     Cosignature(WitnessCosignature),
     /// Erro ou rejeição (ex.: equivocação, regressão ou atestação inválida).
     Err(String),
+}
+
+impl From<WitnessRpcRequest> for pb::WitnessRpcRequestEnvelope {
+    fn from(req: WitnessRpcRequest) -> Self {
+        let variant = match req {
+            WitnessRpcRequest::Cosign { checkpoint } => {
+                pb::witness_rpc_request_envelope::Request::Cosign(pb::CosignRequest {
+                    checkpoint: Some(pb::SignedCheckpoint::from(checkpoint)),
+                })
+            }
+        };
+        Self {
+            request: Some(variant),
+        }
+    }
+}
+
+impl TryFrom<pb::WitnessRpcRequestEnvelope> for WitnessRpcRequest {
+    type Error = EvidenceClientError;
+
+    fn try_from(env: pb::WitnessRpcRequestEnvelope) -> Result<Self, Self::Error> {
+        let req = env.request.ok_or_else(|| {
+            EvidenceClientError::Serialization("WitnessRpcRequestEnvelope vazio".to_string())
+        })?;
+        match req {
+            pb::witness_rpc_request_envelope::Request::Cosign(r) => {
+                let cp = r
+                    .checkpoint
+                    .ok_or_else(|| {
+                        EvidenceClientError::Serialization(
+                            "campo obrigatório CosignRequest.checkpoint ausente".to_string(),
+                        )
+                    })?
+                    .try_into()?;
+                Ok(WitnessRpcRequest::Cosign { checkpoint: cp })
+            }
+        }
+    }
+}
+
+impl From<WitnessRpcResponse> for pb::WitnessRpcResponseEnvelope {
+    fn from(resp: WitnessRpcResponse) -> Self {
+        let variant = match resp {
+            WitnessRpcResponse::Cosignature(c) => {
+                pb::witness_rpc_response_envelope::Response::Cosignature(
+                    pb::WitnessCosignature::from(c),
+                )
+            }
+            WitnessRpcResponse::Err(msg) => pb::witness_rpc_response_envelope::Response::Error(msg),
+        };
+        Self {
+            response: Some(variant),
+        }
+    }
+}
+
+impl TryFrom<pb::WitnessRpcResponseEnvelope> for WitnessRpcResponse {
+    type Error = EvidenceClientError;
+
+    fn try_from(env: pb::WitnessRpcResponseEnvelope) -> Result<Self, Self::Error> {
+        let resp = env.response.ok_or_else(|| {
+            EvidenceClientError::Serialization("WitnessRpcResponseEnvelope vazio".to_string())
+        })?;
+        Ok(match resp {
+            pb::witness_rpc_response_envelope::Response::Cosignature(c) => {
+                WitnessRpcResponse::Cosignature(WitnessCosignature::from(c))
+            }
+            pb::witness_rpc_response_envelope::Response::Error(msg) => WitnessRpcResponse::Err(msg),
+        })
+    }
 }
 
 /// Testemunha remota independente que verifica atestação + assinatura do enclave
@@ -98,26 +167,33 @@ pub struct RemoteMtlsWitnessConfig {
     pub rpc_timeout: Duration,
 }
 
-/// Cliente remoto mTLS + SPIFFE para um processo independente `arkhe-witness-node`.
+/// Cliente remoto mTLS + SPIFFE sobre gRPC HTTP/2 para um processo independente `arkhe-witness-node`.
 ///
-/// Aplica timeouts explícitos de conexão e RPC, valida o SPIFFE ID do par remoto
-/// e verifica a assinatura Ed25519 retornada antes de aceitá-la no quórum.
+/// Mantém um canal HTTP/2 persistente multiplexado por testemunha com validação SPIFFE
+/// no handshake TLS, aplica timeouts explícitos de conexão e RPC e verifica a assinatura
+/// Ed25519 retornada antes de aceitá-la no quórum.
 pub struct RemoteMtlsWitness {
     witness_id: String,
     public_key_hex: String,
     verifying_key: VerifyingKey,
     endpoint: String,
-    server_name: ServerName<'static>,
-    expected_witness_spiffe_id: SpiffeIdentity,
-    connector: TlsConnector,
-    connect_timeout: Duration,
     rpc_timeout: Duration,
+    channel_manager: SpiffeMtlsChannelManager,
 }
 
 impl RemoteMtlsWitness {
     /// Constrói um cliente [`RemoteMtlsWitness`] validando chave pública Ed25519,
     /// certificados mTLS, SPIFFE ID local e parâmetros de timeout.
     pub fn new(cfg: RemoteMtlsWitnessConfig) -> Result<Self, EvidenceClientError> {
+        Self::with_transport_config(cfg, GrpcTransportConfig::default())
+    }
+
+    /// Constrói um cliente [`RemoteMtlsWitness`] com parâmetros explícitos de keep-alive
+    /// HTTP/2, ociosidade e idade máxima de conexão ([`GrpcTransportConfig`]).
+    pub fn with_transport_config(
+        cfg: RemoteMtlsWitnessConfig,
+        transport_config: GrpcTransportConfig,
+    ) -> Result<Self, EvidenceClientError> {
         if cfg.witness_id.trim().is_empty() {
             return Err(EvidenceClientError::Crypto(
                 "witness_id não pode ser vazio".to_string(),
@@ -136,26 +212,40 @@ impl RemoteMtlsWitness {
             ))
         })?;
 
-        let tls_config = build_mtls_client_config(
+        let tls_config = build_spiffe_tls_client_config(
             &cfg.ca_bundle_pem,
             &cfg.client_cert_pem,
             &cfg.client_key_pem,
             &cfg.workload_spiffe_id,
+            cfg.expected_witness_spiffe_id,
         )?;
         let server_name = ServerName::try_from(cfg.server_name.clone())
             .map_err(|e| EvidenceClientError::Crypto(format!("SNI da testemunha inválido: {e}")))?;
+
+        let channel_manager = SpiffeMtlsChannelManager::new(
+            cfg.endpoint.clone(),
+            server_name,
+            tls_config,
+            cfg.connect_timeout,
+            cfg.rpc_timeout,
+            transport_config,
+        )?;
 
         Ok(Self {
             witness_id: cfg.witness_id,
             public_key_hex: cfg.public_key_hex,
             verifying_key,
             endpoint: cfg.endpoint,
-            server_name,
-            expected_witness_spiffe_id: cfg.expected_witness_spiffe_id,
-            connector: TlsConnector::from(tls_config),
-            connect_timeout: cfg.connect_timeout,
             rpc_timeout: cfg.rpc_timeout,
+            channel_manager,
         })
+    }
+
+    fn grpc_client(&self) -> Result<WitnessServiceClient<Channel>, EvidenceClientError> {
+        let channel = self.channel_manager.channel()?;
+        Ok(WitnessServiceClient::new(channel)
+            .max_decoding_message_size(DEFAULT_GRPC_MAX_MESSAGE_SIZE)
+            .max_encoding_message_size(DEFAULT_GRPC_MAX_MESSAGE_SIZE))
     }
 }
 
@@ -177,117 +267,36 @@ impl RemoteWitness for RemoteMtlsWitness {
         checkpoint: &SignedCheckpoint,
         _trust: &PinnedEnclaveTrust,
     ) -> Result<WitnessCosignature, EvidenceClientError> {
-        let tcp = tokio::time::timeout(self.connect_timeout, TcpStream::connect(&self.endpoint))
-            .await
-            .map_err(|_| {
-                EvidenceClientError::Timeout(format!(
-                    "tempo limite ao conectar à testemunha '{}' ({})",
-                    self.witness_id, self.endpoint
-                ))
-            })?
-            .map_err(|e| {
-                EvidenceClientError::Unavailable(format!(
-                    "testemunha '{}' ({}) inacessível: {e}",
-                    self.witness_id, self.endpoint
-                ))
-            })?;
-
-        let tls_stream = tokio::time::timeout(
-            self.connect_timeout,
-            self.connector.connect(self.server_name.clone(), tcp),
+        let mut client = self.grpc_client()?;
+        let response = tokio::time::timeout(
+            self.rpc_timeout,
+            client.cosign(pb::CosignRequest {
+                checkpoint: Some(pb::SignedCheckpoint::from(checkpoint)),
+            }),
         )
         .await
         .map_err(|_| {
             EvidenceClientError::Timeout(format!(
-                "tempo limite no handshake mTLS com testemunha '{}' ({})",
+                "tempo limite excedido aguardando coassinatura da testemunha '{}' em `{}`",
                 self.witness_id, self.endpoint
             ))
         })?
-        .map_err(|e| {
-            EvidenceClientError::Unavailable(format!(
-                "falha no handshake mTLS com testemunha '{}': {e}",
+        .map_err(|status| match map_tonic_status(status, &self.endpoint) {
+            EvidenceClientError::Rejected(msg) => EvidenceClientError::Rejected(format!(
+                "testemunha '{}' rejeitou checkpoint: {msg}",
+                self.witness_id
+            )),
+            other => other,
+        })?
+        .into_inner();
+
+        let pb_cosig = response.cosignature.ok_or_else(|| {
+            EvidenceClientError::Rejected(format!(
+                "testemunha '{}' retornou resposta Cosign sem coassinatura",
                 self.witness_id
             ))
         })?;
-
-        let (_, conn) = tls_stream.get_ref();
-        let peer_certs = conn.peer_certificates().ok_or_else(|| {
-            EvidenceClientError::SpiffeIdentityMismatch(format!(
-                "testemunha '{}' não apresentou certificado TLS",
-                self.witness_id
-            ))
-        })?;
-        let leaf = peer_certs.first().ok_or_else(|| {
-            EvidenceClientError::SpiffeIdentityMismatch(format!(
-                "cadeia de certificados da testemunha '{}' vazia",
-                self.witness_id
-            ))
-        })?;
-        let peer_spiffe_ids = extract_spiffe_ids_from_cert_der(leaf.as_ref());
-        if !peer_spiffe_ids
-            .iter()
-            .any(|id| id == self.expected_witness_spiffe_id.as_str())
-        {
-            return Err(EvidenceClientError::SpiffeIdentityMismatch(format!(
-                "SPIFFE ID da testemunha '{}' divergente: esperado `{}`, obtido {:?}",
-                self.witness_id,
-                self.expected_witness_spiffe_id.as_str(),
-                peer_spiffe_ids
-            )));
-        }
-
-        let req = WitnessRpcRequest::Cosign {
-            checkpoint: checkpoint.clone(),
-        };
-        let mut payload = serde_json::to_string(&req)
-            .map_err(|e| EvidenceClientError::Serialization(e.to_string()))?;
-        payload.push('\n');
-
-        let (read_half, mut write_half) = tokio::io::split(tls_stream);
-        let rpc_fut = async {
-            write_half
-                .write_all(payload.as_bytes())
-                .await
-                .map_err(|e| EvidenceClientError::Unavailable(e.to_string()))?;
-            write_half
-                .flush()
-                .await
-                .map_err(|e| EvidenceClientError::Unavailable(e.to_string()))?;
-
-            let mut reader = TokioBufReader::new(read_half);
-            let mut line = String::new();
-            let n = reader
-                .read_line(&mut line)
-                .await
-                .map_err(|e| EvidenceClientError::Unavailable(e.to_string()))?;
-            if n == 0 {
-                return Err(EvidenceClientError::Unavailable(format!(
-                    "testemunha '{}' encerrou conexão sem resposta",
-                    self.witness_id
-                )));
-            }
-            serde_json::from_str::<WitnessRpcResponse>(line.trim())
-                .map_err(|e| EvidenceClientError::Serialization(e.to_string()))
-        };
-
-        let response = tokio::time::timeout(self.rpc_timeout, rpc_fut)
-            .await
-            .map_err(|_| {
-                EvidenceClientError::Timeout(format!(
-                    "tempo limite excedido aguardando coassinatura da testemunha '{}' ({})",
-                    self.witness_id, self.endpoint
-                ))
-            })??;
-
-        let cosig = match response {
-            WitnessRpcResponse::Cosignature(c) => c,
-            WitnessRpcResponse::Err(msg) => {
-                return Err(EvidenceClientError::Rejected(format!(
-                    "testemunha '{}' rejeitou checkpoint: {msg}",
-                    self.witness_id
-                )));
-            }
-        };
+        let cosig = WitnessCosignature::from(pb_cosig);
 
         if cosig.witness_id != self.witness_id || cosig.public_key_hex != self.public_key_hex {
             return Err(EvidenceClientError::WitnessQuorumFailed(format!(
@@ -825,5 +834,46 @@ mod tests {
         anchored
             .verify_pinned(&trust)
             .expect("checkpoint ancorado deve passar em verify_pinned");
+    }
+
+    #[test]
+    fn witness_rpc_protobuf_roundtrip_is_lossless() {
+        use prost::Message;
+
+        let (_signer, checkpoint) = make_signer_and_checkpoint();
+        let reqs = vec![WitnessRpcRequest::Cosign { checkpoint }];
+        for req in reqs {
+            let pb_env = pb::WitnessRpcRequestEnvelope::from(req.clone());
+            let mut bytes = Vec::new();
+            pb_env.encode(&mut bytes).expect("codificar req proto");
+            let decoded_env =
+                pb::WitnessRpcRequestEnvelope::decode(bytes.as_slice()).expect("decodificar req");
+            let decoded = WitnessRpcRequest::try_from(decoded_env).expect("converter req");
+            assert_eq!(
+                serde_json::to_string(&req).unwrap(),
+                serde_json::to_string(&decoded).unwrap()
+            );
+        }
+
+        let resps = vec![
+            WitnessRpcResponse::Cosignature(WitnessCosignature {
+                witness_id: "witness-alpha".to_string(),
+                public_key_hex: hex::encode([0x11u8; 32]),
+                signature_hex: hex::encode([0x22u8; 64]),
+            }),
+            WitnessRpcResponse::Err("equivocação detectada".to_string()),
+        ];
+        for resp in resps {
+            let pb_env = pb::WitnessRpcResponseEnvelope::from(resp.clone());
+            let mut bytes = Vec::new();
+            pb_env.encode(&mut bytes).expect("codificar resp proto");
+            let decoded_env =
+                pb::WitnessRpcResponseEnvelope::decode(bytes.as_slice()).expect("decodificar resp");
+            let decoded = WitnessRpcResponse::try_from(decoded_env).expect("converter resp");
+            assert_eq!(
+                serde_json::to_string(&resp).unwrap(),
+                serde_json::to_string(&decoded).unwrap()
+            );
+        }
     }
 }
