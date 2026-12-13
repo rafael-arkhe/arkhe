@@ -127,6 +127,7 @@ async function uploadOvbFile(container: HTMLElement, file: File): Promise<void> 
 function makeSyntheticReport(receiptCount: number, ok = true): OvbVerificationReport {
   return {
     ok,
+    verdictKind: ok ? 'verified' : 'integrity_violation',
     passedPhases: ok ? 10 : 6,
     totalPhases: 10,
     passedChecks: ok ? 32 + receiptCount : 32 + Math.max(0, receiptCount - 1),
@@ -891,6 +892,7 @@ describe('classifyOvbFailure', () => {
     ];
     return {
       ok,
+      verdictKind: ok ? 'verified' : 'integrity_violation',
       passedPhases: ok ? 10 : 10 - failedKeys.length,
       totalPhases: 10,
       passedChecks: ok ? 44 : 10,

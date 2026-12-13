@@ -418,6 +418,8 @@ export const PT_BR: MessageCatalog = {
       navTamperLab: 'Laboratório de Adulteração',
       navLegacyJson: 'JSON Legado',
       navSwitchMode: 'Alternar Modo',
+      cancelButton: 'Cancelar',
+      configureTrustRootButton: 'Configurar raiz de confiança',
       title: 'Verificação Offline Arkhe',
       subtitle: 'Verificação criptográfica local no seu dispositivo sem chamadas a servidores.',
       wasmReady: 'Verificador local: pronto',
@@ -455,6 +457,8 @@ export const PT_BR: MessageCatalog = {
       resultsTitle: 'Resultado da Verificação',
       reportLocaleLabel: (locale: string) => `Idioma do relatório: ${locale}`,
       verifyingLabel: 'Verificando pacote localmente…',
+      cancelButton: 'Cancelar',
+      configureTrustRootButton: 'Configurar raiz de confiança',
       retryButton: 'Tentar novamente',
       restartVerifierButton: 'Reiniciar verificador',
       dismissErrorButton: 'Dispensar',
@@ -588,9 +592,13 @@ export const PT_BR: MessageCatalog = {
       diagnostics: {
         OVB_INVALID_ZIP: () => 'Arquivo ZIP inválido ou corrompido',
         OVB_ARCHIVE_SIZE_OUT_OF_BOUNDS: (p) =>
-          `Tamanho do pacote (${p.bytes ?? '?'} bytes) fora do limite permitido (máximo ${p.max_bytes ?? '?'} bytes)`,
+          p.bytes || p.max_bytes
+            ? `Tamanho do pacote (${p.bytes ?? '?'} bytes) fora do limite permitido (máximo ${p.max_bytes ?? '?'} bytes)`
+            : 'Tamanho do pacote fora do limite permitido',
         OVB_ENTRY_COUNT_OUT_OF_BOUNDS: (p) =>
-          `Quantidade de entradas ZIP (${p.count ?? '?'}) fora do limite permitido (1..=${p.max_entries ?? '?'})`,
+          p.count || p.max_entries
+            ? `Quantidade de entradas ZIP (${p.count ?? '?'}) fora do limite permitido (1..=${p.max_entries ?? '?'})`
+            : 'Quantidade de entradas ZIP fora do limite permitido',
         OVB_ZIP_ENTRY_READ_FAILED: (p) => `Falha ao ler a entrada ZIP #${p.index ?? '?'}`,
         OVB_UNSAFE_ARCHIVE_PATH: (p) => `Caminho interno inseguro no pacote: ${p.path ?? '?'}`,
         OVB_DUPLICATE_ARCHIVE_ENTRY: (p) => `Entrada ZIP duplicada: ${p.path ?? '?'}`,

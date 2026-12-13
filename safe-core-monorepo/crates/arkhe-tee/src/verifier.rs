@@ -243,8 +243,8 @@ pub struct TdxVerifier {
 
 impl std::fmt::Debug for TdxVerifier {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let mut ds = f.debug_struct("TdxVerifier");
-        ds.field("pccs_url", &self.pccs_url)
+        let mut s = f.debug_struct("TdxVerifier");
+        s.field("pccs_url", &self.pccs_url)
             .field("cache_dir", &self.cache_dir)
             .field("collateral_ttl", &self.collateral_ttl)
             .field("network_timeout", &self.network_timeout)
@@ -256,9 +256,9 @@ impl std::fmt::Debug for TdxVerifier {
                 .lock()
                 .map(|guard| guard.is_some())
                 .unwrap_or(false);
-            ds.field("http_client_initialized", &initialized);
+            s.field("http_client_initialized", &initialized);
         }
-        ds.finish()
+        s.finish()
     }
 }
 

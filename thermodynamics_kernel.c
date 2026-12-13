@@ -45,11 +45,12 @@ typedef struct {
 /* 2ª lei: o corte de uma etapa nunca é menor que os bits apagados. */
 static void thermo_add(ThermoLedger *l, const char *label,
                        uint64_t energy_cut, uint64_t bits_erased) {
-    if (l->n < THERMO_MAX_STEPS) {
-        l->steps[l->n].label = label;
-        l->steps[l->n].energy_cut = energy_cut;
-        l->steps[l->n].bits_erased = bits_erased;
+    if (l == NULL || l->n >= THERMO_MAX_STEPS) {
+        return;
     }
+    l->steps[l->n].label = label;
+    l->steps[l->n].energy_cut = energy_cut;
+    l->steps[l->n].bits_erased = bits_erased;
     l->total_energy += energy_cut;
     l->total_bits += bits_erased;
 #ifndef ARKHE_BARE_METAL
@@ -66,6 +67,9 @@ static void thermo_add(ThermoLedger *l, const char *label,
 
 /* Ledger acumulado: nunca decresce (soma de u64 não-negativos). */
 static bool thermo_ledger_monotonic(const ThermoLedger *l) {
+    if (l == NULL || l->n > THERMO_MAX_STEPS) {
+        return false;
+    }
     uint64_t cum = 0;
     for (size_t i = 0; i < l->n; i++) {
 #ifndef ARKHE_BARE_METAL
@@ -74,8 +78,9 @@ static bool thermo_ledger_monotonic(const ThermoLedger *l) {
         }
         cum += l->steps[i].energy_cut;
 #else
-        cum += l->steps[i].energy_cut;
-        if (cum < l->steps[i].energy_cut && i > 0) return false; /* overflow */
+        uint64_t next = cum + l->steps[i].energy_cut;
+        if (next < cum) return false; /* overflow */
+        cum = next;
 #endif
     }
     return l->n > 0 && !l->landauer_breach;
@@ -94,7 +99,7 @@ static bool thermo_mean_div_le_self(uint64_t a, uint64_t b) {
     return arkhe_thermo_mean_div_le_self(a, b) != 0;
 #else
     uint64_t sum = a + b;
-    return sum / 2 <= sum;
+    return (a <= sum) && (sum / 2 <= sum);
 #endif
 }
 
@@ -121,6 +126,7 @@ int main(void) {
     assert(thermo_mean_div_le_self(7, 9));        /* 8 <= 16 */
     assert(thermo_mean_div_le_self(0, 0));        /* 0 <= 0  */
     assert(thermo_mean_div_le_self(((uint64_t)1) << 62, ((uint64_t)1) << 62));
+    assert(!thermo_mean_div_le_self(UINT64_MAX, 1)); /* overflow em a + b */
 
     /* violação de Landauer detectada e indexada */
     ThermoLedger v;
@@ -130,6 +136,24 @@ int main(void) {
     assert(v.landauer_breach == true);
     assert(v.breach_index == 1);
     assert(!thermo_ledger_monotonic(&v));
+
+    /* proteção de limites do ledger e ponteiro nulo */
+    thermo_add(NULL, "null_step", 10, 5);
+    assert(!thermo_ledger_monotonic(NULL));
+
+    ThermoLedger full;
+    memset(&full, 0, sizeof(full));
+    for (size_t i = 0; i < THERMO_MAX_STEPS + 8; i++) {
+        thermo_add(&full, "bounded_step", 10, 5);
+    }
+    assert(full.n == THERMO_MAX_STEPS);
+    assert(full.total_energy == (uint64_t)THERMO_MAX_STEPS * 10ULL);
+    assert(full.total_bits == (uint64_t)THERMO_MAX_STEPS * 5ULL);
+    assert(thermo_ledger_monotonic(&full));
+
+    /* n adulterado acima de THERMO_MAX_STEPS deve falhar fechado sem leitura fora dos limites */
+    full.n = THERMO_MAX_STEPS + 1;
+    assert(!thermo_ledger_monotonic(&full));
 
     printf("[TERMO] total_energy=%llu total_bits=%llu landauer=OK phi=OK\n",
            (unsigned long long)l.total_energy, (unsigned long long)l.total_bits);
