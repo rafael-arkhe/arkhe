@@ -351,11 +351,11 @@ describe('verify-worker protocol', () => {
       error: null,
     };
 
-    const receivedOvbArgs: Array<{ bytes: Uint8Array; trustRootJson: string }> = [];
+    const receivedOvbArgs: Array<{ bytes: Uint8Array; trustRootJson: string | undefined }> = [];
     const handler = createVerifyWorkerHandler({
       initWasm: async () => undefined,
       verifyAttestation: () => '{}',
-      verifyOvbBundle: (bytes, trustRootJson) => {
+      verifyOvbBundleWithTrustRoot: (bytes, trustRootJson) => {
         receivedOvbArgs.push({ bytes, trustRootJson });
         return JSON.stringify(rawRustOvbJson);
       },
@@ -606,40 +606,38 @@ describe('verify-worker protocol', () => {
     });
     await expect(verifyPromise).resolves.toMatchObject({ ok: true, verdictKind: 'verified' });
 
-    const verifyWithoutTrustRoot = vi.fn(() =>
-      JSON.stringify({
-        ok: false,
-        verdict_kind: 'untrusted_signer',
-        passed_phases: 8,
-        total_phases: 10,
-        passed_checks: 42,
-        total_checks: 45,
-        phases: [],
-        metadata: {},
-        receipts: [],
-        error: 'missing trust root',
-      }),
-    );
-    const verifyWithTrustRoot = vi.fn(() =>
-      JSON.stringify({
-        ok: true,
-        verdict_kind: 'verified',
-        passed_phases: 10,
-        total_phases: 10,
-        passed_checks: 45,
-        total_checks: 45,
-        phases: [],
-        metadata: {},
-        receipts: [],
-        error: null,
-      }),
+    const verifyWithTrustRoot = vi.fn((_bundleBytes: Uint8Array, trustRootJson: string) =>
+      trustRootJson.length > 0
+        ? JSON.stringify({
+            ok: true,
+            verdict_kind: 'verified',
+            passed_phases: 10,
+            total_phases: 10,
+            passed_checks: 45,
+            total_checks: 45,
+            phases: [],
+            metadata: {},
+            receipts: [],
+            error: null,
+          })
+        : JSON.stringify({
+            ok: false,
+            verdict_kind: 'untrusted_signer',
+            passed_phases: 8,
+            total_phases: 10,
+            passed_checks: 42,
+            total_checks: 45,
+            phases: [],
+            metadata: {},
+            receipts: [],
+            error: 'missing trust root',
+          }),
     );
 
     const responses: VerifyWorkerResponse[] = [];
     const handler = createVerifyWorkerHandler({
       initWasm: async () => undefined,
       verifyAttestation: () => '{}',
-      verifyOvbBundle: verifyWithoutTrustRoot,
       verifyOvbBundleWithTrustRoot: verifyWithTrustRoot,
       postMessage: (msg) => responses.push(msg),
     });
@@ -648,8 +646,9 @@ describe('verify-worker protocol', () => {
     await handler({ type: 'verify-ovb', id: 10, bundleBytes: bytes });
     await handler({ type: 'verify-ovb', id: 11, bundleBytes: bytes, trustRootJson: trustRoot });
 
-    expect(verifyWithoutTrustRoot).toHaveBeenCalledTimes(1);
-    expect(verifyWithTrustRoot).toHaveBeenCalledWith(bytes, trustRoot);
+    expect(verifyWithTrustRoot).toHaveBeenCalledTimes(2);
+    expect(verifyWithTrustRoot).toHaveBeenNthCalledWith(1, bytes, '');
+    expect(verifyWithTrustRoot).toHaveBeenNthCalledWith(2, bytes, trustRoot);
     expect(responses[1]).toMatchObject({
       type: 'ovb-result',
       id: 10,
