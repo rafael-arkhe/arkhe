@@ -24,7 +24,7 @@ import time
 from collections import deque
 from dataclasses import asdict, dataclass, field
 from enum import Enum
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 import numpy as np
 import torch
@@ -204,7 +204,7 @@ class HyperdimensionalManifold(nn.Module):
         )
         self.bundle_connection = nn.Linear(self.total_dim, self.total_dim)
 
-    def forward(self, base: torch.Tensor, fibers: Dict[str, torch.Tensor]) -> torch.Tensor:
+    def forward(self, base: torch.Tensor, fibers: dict[str, torch.Tensor]) -> torch.Tensor:
         base = self.base_projector(base)
         fiber_list = []
         for d in Domain:
@@ -234,7 +234,7 @@ class BinduConsciousnessCore(nn.Module):
         self.recursion_depth = nn.Parameter(torch.tensor(3.0))
         self.agency_gate = nn.Sequential(nn.Linear(dim, 1), nn.Sigmoid())
 
-    def forward(self, state_emb: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+    def forward(self, state_emb: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         B = state_emb.shape[0]
         pointer = self.self_pointer.unsqueeze(0).expand(B, -1)
         depth = int(torch.clamp(self.recursion_depth, 1, 7).item())
@@ -264,7 +264,7 @@ class SpikingWormholeEdge(nn.Module):
 
     def forward(
         self, x: torch.Tensor, mem: torch.Tensor, syn: torch.Tensor
-    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         syn = syn + self.dt * (-syn / self.tau_syn + x @ self.weight.T + self.bias)
         mem = mem + self.dt * (-mem / self.tau_mem + syn)
         spike = (mem >= self.threshold).float()
@@ -276,7 +276,7 @@ class NeuromorphicMesh(nn.Module):
     def __init__(self, config: WormGraphConfig):
         super().__init__()
         self.config = config
-        self.nodes: Dict[str, SpikingWormholeEdge] = nn.ModuleDict(
+        self.nodes: dict[str, SpikingWormholeEdge] = nn.ModuleDict(
             {
                 f"{s.value}_{t.value}": SpikingWormholeEdge(
                     config.dim, config.neuromorphic_dt, config.neuromorphic_threshold
@@ -286,8 +286,8 @@ class NeuromorphicMesh(nn.Module):
                 if s != t
             }
         )
-        self.mem_states: Dict[str, torch.Tensor] = {}
-        self.syn_states: Dict[str, torch.Tensor] = {}
+        self.mem_states: dict[str, torch.Tensor] = {}
+        self.syn_states: dict[str, torch.Tensor] = {}
 
     def forward(
         self, src_emb: torch.Tensor, tgt_emb: torch.Tensor, src: Domain, tgt: Domain
@@ -316,10 +316,10 @@ class NeuromorphicMesh(nn.Module):
 class MetaCompiler:
     def __init__(self, model: nn.Module):
         self.model = model
-        self.source_cache: Dict[str, str] = {}
+        self.source_cache: dict[str, str] = {}
         self.patch_history: deque = deque(maxlen=100)
 
-    def introspect_module(self, module_name: str) -> Dict[str, Any]:
+    def introspect_module(self, module_name: str) -> dict[str, Any]:
         module = getattr(self.model, module_name, None)
         if module is None:
             return {}
@@ -330,7 +330,7 @@ class MetaCompiler:
             "trainable": sum(p.numel() for p in module.parameters() if p.requires_grad),
         }
 
-    def suggest_patch(self, bottleneck: str) -> Optional[Dict]:
+    def suggest_patch(self, bottleneck: str) -> dict | None:
         if "attention" in bottleneck:
             patch = {
                 "target": "attention",
@@ -351,7 +351,7 @@ class MetaCompiler:
             self.patch_history.append({"t": time.time(), "patch": patch})
         return patch
 
-    def apply_patch(self, patch: Dict) -> bool:
+    def apply_patch(self, patch: dict) -> bool:
         logging.info(f"Meta-compiler applying patch: {patch}")
         return True
 
@@ -493,8 +493,8 @@ class OmniscientSolverV5(nn.Module):
         self.retrocausal_cache: deque = deque(maxlen=1000)
 
     def solve(
-        self, query_emb: torch.Tensor, domain_hint: Optional[str] = None
-    ) -> Tuple[torch.Tensor, str]:
+        self, query_emb: torch.Tensor, domain_hint: str | None = None
+    ) -> tuple[torch.Tensor, str]:
         B = query_emb.shape[0]
         if domain_hint and domain_hint in self.domain_specialists:
             route_logits = torch.zeros(B, len(self.domain_specialists), device=query_emb.device)
@@ -512,7 +512,7 @@ class OmniscientSolverV5(nn.Module):
         )
         return verified, domain_name
 
-    def retrocausal_retrieve(self, target_emb: torch.Tensor) -> Optional[torch.Tensor]:
+    def retrocausal_retrieve(self, target_emb: torch.Tensor) -> torch.Tensor | None:
         best = None
         best_sim = -1.0
         for entry in self.retrocausal_cache:
@@ -569,26 +569,26 @@ class LiquidAttention(nn.Module):
 
 @dataclass
 class ManifoldState:
-    embeddings: Dict[Domain, np.ndarray]
-    metric_tensor: Dict[Domain, np.ndarray]
-    attention_potential: Dict[Domain, float]
-    active_wormholes: Dict[Tuple[Domain, Domain], float]
+    embeddings: dict[Domain, np.ndarray]
+    metric_tensor: dict[Domain, np.ndarray]
+    attention_potential: dict[Domain, float]
+    active_wormholes: dict[tuple[Domain, Domain], float]
     theosis: float
     entropy: float
-    kv_cache: Optional[Any] = None
-    token_buffer: List[int] = field(default_factory=list)
+    kv_cache: Any | None = None
+    token_buffer: list[int] = field(default_factory=list)
     fhpc_encrypted: bool = False
     quantum_phase: float = 0.0
-    bci_signal: Optional[np.ndarray] = None
-    temporal_anchor: Optional[str] = None
-    multimodal_context: Dict[Modality, Any] = field(default_factory=dict)
-    tool_execution_log: List[Dict] = field(default_factory=list)
-    zk_proof: Optional[Dict] = None
-    liquid_membrane: Optional[np.ndarray] = None
+    bci_signal: np.ndarray | None = None
+    temporal_anchor: str | None = None
+    multimodal_context: dict[Modality, Any] = field(default_factory=dict)
+    tool_execution_log: list[dict] = field(default_factory=list)
+    zk_proof: dict | None = None
+    liquid_membrane: np.ndarray | None = None
     reality_layer: RealityLayer = RealityLayer.PHYSICAL
     economy_balance: float = 0.0
-    meta_patch_queue: List[Dict] = field(default_factory=list)
-    spike_membrane: Optional[Dict[str, torch.Tensor]] = None
+    meta_patch_queue: list[dict] = field(default_factory=list)
+    spike_membrane: dict[str, torch.Tensor] | None = None
 
 
 # =============================================================================
@@ -619,7 +619,7 @@ class WormGraph50(nn.Module):
                 for d in self.domains
             }
         )
-        self.wormholes: Dict[Tuple[Domain, Domain], nn.Module] = {}
+        self.wormholes: dict[tuple[Domain, Domain], nn.Module] = {}
         for src in self.domains:
             for tgt in self.domains:
                 if src == tgt:
@@ -645,12 +645,12 @@ class WormGraph50(nn.Module):
     def forward(
         self,
         state: ManifoldState,
-        tokens: Optional[torch.Tensor] = None,
-        images: Optional[torch.Tensor] = None,
-        audio: Optional[torch.Tensor] = None,
-        eeg: Optional[torch.Tensor] = None,
-        fmri: Optional[torch.Tensor] = None,
-        query: Optional[str] = None,
+        tokens: torch.Tensor | None = None,
+        images: torch.Tensor | None = None,
+        audio: torch.Tensor | None = None,
+        eeg: torch.Tensor | None = None,
+        fmri: torch.Tensor | None = None,
+        query: str | None = None,
         reality: RealityLayer = RealityLayer.PHYSICAL,
     ) -> ManifoldState:
         t0 = time.perf_counter()

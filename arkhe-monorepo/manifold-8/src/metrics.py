@@ -9,7 +9,7 @@ import threading
 import time
 from collections import defaultdict
 from datetime import datetime, timezone
-from typing import Dict, Any, List
+from typing import Any
 
 
 class MetricsManager:
@@ -17,10 +17,10 @@ class MetricsManager:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._db_operations: List[Dict[str, Any]] = []
-        self._events_processed: Dict[str, int] = defaultdict(int)
-        self._errors: Dict[str, int] = defaultdict(int)
-        self._counters: Dict[str, float] = defaultdict(float)
+        self._db_operations: list[dict[str, Any]] = []
+        self._events_processed: dict[str, int] = defaultdict(int)
+        self._errors: dict[str, int] = defaultdict(int)
+        self._counters: dict[str, float] = defaultdict(float)
         self._started_at = datetime.now(timezone.utc).isoformat()
 
     # ------------------------------------------------------------------
@@ -55,7 +55,7 @@ class MetricsManager:
     # Exportação
     # ------------------------------------------------------------------
 
-    def snapshot(self) -> Dict[str, Any]:
+    def snapshot(self) -> dict[str, Any]:
         with self._lock:
             return {
                 "started_at": self._started_at,
@@ -68,7 +68,7 @@ class MetricsManager:
 
     def prometheus_text(self) -> str:
         """Exporta métricas no formato text do Prometheus."""
-        lines: List[str] = [
+        lines: list[str] = [
             "# HELP arkhe_events_total Eventos processados pelo pipeline.",
             "# TYPE arkhe_events_total counter",
         ]

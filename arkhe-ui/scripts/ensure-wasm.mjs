@@ -55,12 +55,17 @@ const REQUIRED_OUTPUTS = [
   'arkhe_verify_wasm_bg.wasm',
   'arkhe_verify_wasm_bg.wasm.d.ts',
 ];
+const PREBUILT_REQUIRED_OUTPUTS = [
+  'arkhe_verify_wasm.js',
+  'arkhe_verify_wasm.d.ts',
+  'arkhe_verify_wasm_bg.wasm',
+];
 const BUILD_META_FILE = '.build-meta.json';
 const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
 
 const SCRIPT_DIR = import.meta.dirname;
 const UI_ROOT = path.resolve(SCRIPT_DIR, '..');
-const DEFAULT_MANIFEST_PATH = path.join(SCRIPT_DIR, 'wasm-prebuilt.json');
+const DEFAULT_PREBUILT_MANIFEST_PATH = path.join(SCRIPT_DIR, 'wasm-prebuilt.json');
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..', '..');
 const DEFAULT_MANIFEST_PATH = path.join(REPO_ROOT, 'toolchain-manifest.json');
 const MONOREPO_DIR = path.join(REPO_ROOT, 'safe-core-monorepo');
@@ -69,6 +74,9 @@ const WORKSPACE_CARGO_LOCK_PATH = path.join(MONOREPO_DIR, 'Cargo.lock');
 const CRATE_DIR = path.join(MONOREPO_DIR, 'crates', CRATE_NAME);
 const CARGO_TOML_PATH = path.join(CRATE_DIR, 'Cargo.toml');
 const CRATE_SRC_DIR = path.join(CRATE_DIR, 'src');
+const PKG_WEB_DIR = process.env.ARKHE_WASM_PKG_DIR
+  ? path.resolve(process.env.ARKHE_WASM_PKG_DIR)
+  : path.join(CRATE_DIR, 'pkg-web');
 const WORKSPACE_PKG_DIR = path.join(UI_ROOT, 'packages', 'verify-wasm');
 const WORKSPACE_PKG_JSON_PATH = path.join(WORKSPACE_PKG_DIR, 'package.json');
 const WORKSPACE_DIST_DIR = path.join(WORKSPACE_PKG_DIR, 'dist');
@@ -76,6 +84,122 @@ const WORKSPACE_DIST_DIR = path.join(WORKSPACE_PKG_DIR, 'dist');
 function fail(message) {
   console.error(`[build:wasm] ${message}`);
   process.exit(1);
+}
+
+export function sha256Hex(buffer) {
+  return createHash('sha256').update(buffer).digest('hex');
+}
+
+function digestsEqual(actualHex, expectedHex) {
+  if (typeof actualHex !== 'string' || typeof expectedHex !== 'string') {
+    return false;
+  }
+  const actual = actualHex.trim().toLowerCase();
+  const expected = expectedHex.trim().toLowerCase();
+  if (actual.length !== 64 || expected.length !== 64) {
+    return false;
+  }
+  return timingSafeEqual(Buffer.from(actual, 'utf8'), Buffer.from(expected, 'utf8'));
+}
+
+function parseArgs(argv) {
+  let local = process.env.ARKHE_WASM_LOCAL === '1' || process.env.ARKHE_WASM_LOCAL === 'true';
+  let prebuilt =
+    process.env.ARKHE_WASM_FORCE_PREBUILT === '1' ||
+    process.env.ARKHE_WASM_FORCE_PREBUILT === 'true' ||
+    Boolean(process.env.ARKHE_WASM_PREBUILT_MANIFEST);
+  let force = false;
+  let verifyOnly = false;
+  let artifactUrl = process.env.ARKHE_WASM_ARTIFACT_URL || null;
+  let manifestPath = process.env.ARKHE_WASM_MANIFEST_PATH || DEFAULT_MANIFEST_PATH;
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--local') {
+      local = true;
+    } else if (arg === '--prebuilt') {
+      prebuilt = true;
+    } else if (arg === '--force' || arg === '-f') {
+      force = true;
+    } else if (arg === '--verify-only') {
+      verifyOnly = true;
+    } else if (arg === '--artifact-url') {
+      artifactUrl = argv[++i] ?? null;
+    } else if (arg === '--manifest') {
+      manifestPath = path.resolve(argv[++i] ?? DEFAULT_MANIFEST_PATH);
+    } else if (arg === '--help' || arg === '-h') {
+      console.log(
+        'Usage: node scripts/ensure-wasm.mjs [--local] [--prebuilt] [--force] [--verify-only] [--artifact-url <url>] [--manifest <path>]',
+      );
+      process.exit(0);
+    }
+  }
+  return { local, prebuilt, force, verifyOnly, artifactUrl, manifestPath };
+}
+
+function loadManifest(manifestPath) {
+  if (!existsSync(manifestPath)) {
+    fail(`Missing toolchain manifest at ${manifestPath}`);
+  }
+  try {
+    return JSON.parse(readFileSync(manifestPath, 'utf8'));
+  } catch (error) {
+    fail(
+      `Invalid JSON in ${manifestPath}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+}
+
+function syncDirArtifacts(sourceDir, targetDir) {
+  if (path.resolve(sourceDir) === path.resolve(targetDir)) {
+    return;
+  }
+  mkdirSync(targetDir, { recursive: true });
+  for (const fileName of REQUIRED_OUTPUTS) {
+    const srcPath = path.join(sourceDir, fileName);
+    if (existsSync(srcPath)) {
+      copyFileSync(srcPath, path.join(targetDir, fileName));
+    }
+  }
+}
+
+function syncWorkspaceDistFromPkgWeb() {
+  if (process.env.ARKHE_WASM_PKG_DIR) {
+    return;
+  }
+  syncDirArtifacts(PKG_WEB_DIR, WORKSPACE_DIST_DIR);
+}
+
+function isWorkspaceDistUpToDate() {
+  let oldestOutput = Infinity;
+  for (const fileName of REQUIRED_OUTPUTS) {
+    const filePath = path.join(WORKSPACE_DIST_DIR, fileName);
+    if (!existsSync(filePath)) {
+      return false;
+    }
+    const stats = statSync(filePath);
+    if (!stats.isFile()) {
+      return false;
+    }
+    oldestOutput = Math.min(oldestOutput, stats.mtimeMs);
+  }
+
+  if (!existsSync(CARGO_TOML_PATH) || !existsSync(CRATE_SRC_DIR)) {
+    return false;
+  }
+
+  let newestInput = Math.max(
+    statSync(CARGO_TOML_PATH).mtimeMs,
+    statSync(WORKSPACE_PKG_JSON_PATH).mtimeMs,
+    newestMtimeInDir(CRATE_SRC_DIR),
+  );
+  for (const workspaceFile of [WORKSPACE_CARGO_TOML_PATH, WORKSPACE_CARGO_LOCK_PATH]) {
+    if (existsSync(workspaceFile)) {
+      newestInput = Math.max(newestInput, statSync(workspaceFile).mtimeMs);
+    }
+  }
+
+  return oldestOutput >= newestInput;
 }
 
 function validateWorkspacePackageManifest() {
@@ -326,6 +450,7 @@ async function ensurePrebuiltWasm(manifest, { force, verifyOnly, artifactUrl }) 
     if (meta && meta.mode === 'local' && meta.files) {
       const { missing, mismatches } = verifyDirectoryAgainstHashes(PKG_WEB_DIR, meta.files);
       if (missing.length === 0 && mismatches.length === 0) {
+        syncWorkspaceDistFromPkgWeb();
         console.log(
           '[build:wasm] Using verified local pkg-web/ build (pass --force to fetch prebuilt artifact).',
         );
@@ -353,6 +478,7 @@ async function ensurePrebuiltWasm(manifest, { force, verifyOnly, artifactUrl }) 
       );
     }
     if (missing.length === 0) {
+      syncWorkspaceDistFromPkgWeb();
       console.log('[build:wasm] pkg-web/ matches pinned SHA-256 digests — skipping download.');
       return;
     }
@@ -427,6 +553,7 @@ async function ensurePrebuiltWasm(manifest, { force, verifyOnly, artifactUrl }) 
       archiveSha256: artifact.sha256,
       files: expectedFiles,
     });
+    syncWorkspaceDistFromPkgWeb();
   } finally {
     rmSync(stagingDir, { recursive: true, force: true });
   }
@@ -766,12 +893,14 @@ export async function installPrebuiltWasm(options = {}) {
   }
 }
 
-function buildLocalWasm(manifest, { force }) {
+async function buildLocalWasm(manifest, { force, prebuilt: forcePrebuilt = false }) {
+  validateWorkspacePackageManifest();
+
   if (!existsSync(MONOREPO_DIR) || !existsSync(CRATE_DIR)) {
     fail(`Could not locate \`${CRATE_NAME}\` crate at ${CRATE_DIR}.`);
   }
 
-  if (!force && isWorkspaceDistUpToDate()) {
+  if (!force && isWorkspaceDistUpToDate() && isPkgWebUpToDate()) {
     console.log(
       `[build:wasm] ${WORKSPACE_PACKAGE_NAME} dist/ is up to date — skipping Cargo build.`,
     );
@@ -785,7 +914,15 @@ function buildLocalWasm(manifest, { force }) {
     console.log(`[build:wasm] ${reason} — falling back to verified prebuilt pkg-web/ artifact.`);
     try {
       await installPrebuiltWasm();
+      syncWorkspaceDistFromPkgWeb();
       return;
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      fail(
+        `Prebuilt WASM fallback failed: ${detail}\n` +
+          'To compile locally instead, install Rust via https://rustup.rs/ and run:\n' +
+          `  rustup target add ${TARGET_TRIPLE}`,
+      );
     }
   }
 
@@ -823,9 +960,50 @@ function buildLocalWasm(manifest, { force }) {
     }
   }
 
+  syncDirArtifacts(WORKSPACE_DIST_DIR, PKG_WEB_DIR);
+  const hashes = computePkgWebHashes();
+  writeBuildMeta({
+    mode: 'local',
+    wasmBindgenVersion: expectedVersion,
+    files: hashes,
+  });
+
   console.log(
     `[build:wasm] Built and validated ${WORKSPACE_PACKAGE_NAME} in ${WORKSPACE_DIST_DIR}.`,
   );
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+
+  if (args.prebuilt && !args.verifyOnly) {
+    const reason =
+      process.argv.includes('--prebuilt') || process.env.ARKHE_WASM_FORCE_PREBUILT === '1'
+        ? 'Prebuilt mode requested'
+        : 'Legacy prebuilt manifest configured';
+    console.log(`[build:wasm] ${reason} — falling back to verified prebuilt pkg-web/ artifact.`);
+    try {
+      await installPrebuiltWasm();
+      syncWorkspaceDistFromPkgWeb();
+      return;
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      fail(
+        `Prebuilt WASM fallback failed: ${detail}\n` +
+          'To compile locally instead, install Rust via https://rustup.rs/ and run:\n' +
+          `  rustup target add ${TARGET_TRIPLE}`,
+      );
+    }
+  }
+
+  const manifest = loadManifest(args.manifestPath);
+
+  if (args.local && !args.verifyOnly) {
+    await buildLocalWasm(manifest, args);
+    return;
+  }
+
+  await ensurePrebuiltWasm(manifest, args);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

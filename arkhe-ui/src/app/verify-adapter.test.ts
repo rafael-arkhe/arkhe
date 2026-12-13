@@ -27,7 +27,7 @@ import {
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { DEMO_OVB_TRUST_ROOT_JSON, getDemoOvbBytes } from './ovb-demo-fixture';
 import {
@@ -37,10 +37,9 @@ import {
 } from './sample-fixtures';
 import { OFFICIAL_RELEASE_TRUST_ROOT_JSON } from './trust-root-store';
 import {
-  createWorkerVerifyApi,
+  createEphemeralVerifyApi,
   initVerifyFromBytes,
-  VerifyWorkerError,
-  type VerifyWorkerLifecycleEvent,
+  type OvbVerificationReport,
   type WorkerLike,
 } from './verify-adapter';
 import type { VerifyWorkerRequest, VerifyWorkerResponse } from './verify-protocol';
@@ -375,116 +374,155 @@ describe('verify-adapter sobre o alvo `web` do arkhe-verify-wasm', () => {
   });
 });
 
-class MockSupervisedWorker implements WorkerLike {
-  readonly posted: VerifyWorkerRequest[] = [];
-  terminated = false;
-  private messageListeners = new Set<(event: MessageEvent<VerifyWorkerResponse>) => void>();
-  private errorListeners = new Set<(event: ErrorEvent) => void>();
-  private messageErrorListeners = new Set<(event: MessageEvent) => void>();
+describe('createEphemeralVerifyApi — isolamento por verificação e encerramento garantido', () => {
+  function createFakeWorker() {
+    const posted: VerifyWorkerRequest[] = [];
+    let terminated = false;
+    const messageListeners = new Set<(event: MessageEvent<VerifyWorkerResponse>) => void>();
+    const errorListeners = new Set<(event: ErrorEvent) => void>();
+    const messageErrorListeners = new Set<(event: MessageEvent) => void>();
 
-  postMessage(message: VerifyWorkerRequest): void {
-    this.posted.push(message);
-  }
-  terminate(): void {
-    this.terminated = true;
-  }
-  addEventListener(type: string, listener: unknown): void {
-    if (type === 'message')
-      this.messageListeners.add(listener as (event: MessageEvent<VerifyWorkerResponse>) => void);
-    if (type === 'error') this.errorListeners.add(listener as (event: ErrorEvent) => void);
-    if (type === 'messageerror')
-      this.messageErrorListeners.add(listener as (event: MessageEvent) => void);
-  }
-  removeEventListener(type: string, listener: unknown): void {
-    if (type === 'message')
-      this.messageListeners.delete(listener as (event: MessageEvent<VerifyWorkerResponse>) => void);
-    if (type === 'error') this.errorListeners.delete(listener as (event: ErrorEvent) => void);
-    if (type === 'messageerror')
-      this.messageErrorListeners.delete(listener as (event: MessageEvent) => void);
-  }
-  emitMessage(data: VerifyWorkerResponse): void {
-    const event = { data } as MessageEvent<VerifyWorkerResponse>;
-    for (const listener of [...this.messageListeners]) listener(event);
-  }
-  emitError(message: string): void {
-    const event = { message } as ErrorEvent;
-    for (const listener of [...this.errorListeners]) listener(event);
-  }
-}
-
-describe('createWorkerVerifyApi supervisão e recuperação automática', () => {
-  it('reinicia automaticamente após falha do worker e conclui a próxima verificação .ovb', async () => {
-    const workers: MockSupervisedWorker[] = [];
-    const init = createWorkerVerifyApi(() => {
-      const w = new MockSupervisedWorker();
-      workers.push(w);
-      return w;
-    });
-    workers[0].emitMessage({ type: 'ready' });
-    const api = await init;
-
-    const failed = api.verifyOvbBundle(getDemoOvbBytes(), DEMO_OVB_TRUST_ROOT_JSON);
-    workers[0].emitError('worker crash');
-    await expect(failed).rejects.toBeInstanceOf(VerifyWorkerError);
-    expect(workers[0].terminated).toBe(true);
-    expect(workers).toHaveLength(2);
-
-    workers[1].emitMessage({ type: 'ready' });
-    const recovered = api.verifyOvbBundle(getDemoOvbBytes(), DEMO_OVB_TRUST_ROOT_JSON);
-    const posted = workers[1].posted.find((m) => m.type === 'verify-ovb');
-    expect(posted).toBeDefined();
-    if (posted && posted.type === 'verify-ovb') {
-      const realReport = verify.verifyOvbBundle(getDemoOvbBytes(), DEMO_OVB_TRUST_ROOT_JSON);
-      workers[1].emitMessage({ type: 'ovb-result', id: posted.id, report: realReport });
-    }
-    await expect(recovered).resolves.toMatchObject({ ok: true, passedPhases: 10 });
-    api.dispose();
-  });
-
-  it('cancela por AbortSignal, abre disjuntor após 3 falhas em 60s e recupera via restart()', async () => {
-    let clock = 1_000;
-    const workers: MockSupervisedWorker[] = [];
-    const events: VerifyWorkerLifecycleEvent[] = [];
-    const init = createWorkerVerifyApi(
-      () => {
-        const w = new MockSupervisedWorker();
-        workers.push(w);
-        return w;
+    const worker: WorkerLike = {
+      postMessage(message) {
+        posted.push(message);
       },
-      { maxCrashes: 3, crashWindowMs: 60_000, now: () => clock },
-    );
-    workers[0].emitMessage({ type: 'ready' });
-    const api = await init;
-    api.onLifecycleChange?.((e) => events.push(e));
+      terminate() {
+        terminated = true;
+      },
+      addEventListener(type: string, listener: unknown) {
+        if (type === 'message') {
+          messageListeners.add(listener as (event: MessageEvent<VerifyWorkerResponse>) => void);
+        } else if (type === 'error') {
+          errorListeners.add(listener as (event: ErrorEvent) => void);
+        } else if (type === 'messageerror') {
+          messageErrorListeners.add(listener as (event: MessageEvent) => void);
+        }
+      },
+      removeEventListener(type: string, listener: unknown) {
+        if (type === 'message') {
+          messageListeners.delete(listener as (event: MessageEvent<VerifyWorkerResponse>) => void);
+        } else if (type === 'error') {
+          errorListeners.delete(listener as (event: ErrorEvent) => void);
+        } else if (type === 'messageerror') {
+          messageErrorListeners.delete(listener as (event: MessageEvent) => void);
+        }
+      },
+    };
 
-    const controller = new AbortController();
-    const aborted = api.verifyOvbBundle(getDemoOvbBytes(), undefined, {
-      signal: controller.signal,
+    return {
+      worker,
+      posted,
+      isTerminated: () => terminated,
+      emitMessage(data: VerifyWorkerResponse) {
+        const event = { data } as MessageEvent<VerifyWorkerResponse>;
+        for (const listener of [...messageListeners]) listener(event);
+      },
+      emitError(message: string) {
+        const event = { message } as ErrorEvent;
+        for (const listener of [...errorListeners]) listener(event);
+      },
+    };
+  }
+
+  const dummyReport: OvbVerificationReport = {
+    ok: true,
+    verdictKind: 'verified',
+    passedPhases: 10,
+    totalPhases: 10,
+    passedChecks: 45,
+    totalChecks: 45,
+    phases: [],
+    metadata: {
+      formatVersion: 2,
+      bundleId: 'abc',
+      algorithm: 'ML-DSA-65 / BLAKE3',
+      mmrRoot: 'def',
+      computedMmrRoot: 'def',
+      wasmDigest: null,
+      policyDigest: null,
+      receiptCount: 1,
+      archiveBytes: 4,
+    },
+    receipts: [],
+    error: null,
+  };
+
+  it('encerra o worker efêmero em sucesso, erro, crash, timeout, cancelamento e dispose sem órfãos', async () => {
+    const workers: ReturnType<typeof createFakeWorker>[] = [];
+    const api = createEphemeralVerifyApi({
+      createWorker: () => {
+        const w = createFakeWorker();
+        workers.push(w);
+        return w.worker;
+      },
+      defaultTimeoutMs: 5_000,
     });
-    controller.abort();
-    await expect(aborted).rejects.toMatchObject({ code: 'worker-aborted' });
-    workers[1].emitMessage({ type: 'ready' });
 
-    for (let i = 1; i <= 3; i += 1) {
-      clock += 5_000;
-      const active = workers[workers.length - 1];
-      const req = api.verifyOvbBundle(getDemoOvbBytes());
-      active.emitError(`crash-${i}`);
-      await expect(req).rejects.toMatchObject({ code: 'worker-crash' });
-      if (i < 3) {
-        workers[workers.length - 1].emitMessage({ type: 'ready' });
-      }
+    // 1. Sucesso
+    const p1 = api.verifyOvbBundle(new Uint8Array([1, 2]));
+    workers[0].emitMessage({ type: 'ready' });
+    const req1 = workers[0].posted[1];
+    workers[0].emitMessage({
+      type: 'ovb-result',
+      id: req1 && 'id' in req1 ? req1.id : 1,
+      report: dummyReport,
+    });
+    await expect(p1).resolves.toEqual(dummyReport);
+    expect(workers[0].isTerminated()).toBe(true);
+
+    // 2. Erro de execução no worker
+    const p2 = api.verifyOvbBundle(new Uint8Array([3, 4]));
+    workers[1].emitMessage({ type: 'ready' });
+    const req2 = workers[1].posted[1];
+    workers[1].emitMessage({
+      type: 'error',
+      id: req2 && 'id' in req2 ? req2.id : 2,
+      message: 'corrupted archive',
+    });
+    await expect(p2).rejects.toThrow('corrupted archive');
+    expect(workers[1].isTerminated()).toBe(true);
+
+    // 3. Crash fatal do worker
+    const p3 = api.tamperOvbReceiptByte(new Uint8Array([5]), 0);
+    workers[2].emitError('RuntimeError: unreachable');
+    await expect(p3).rejects.toThrow(/\[ERR_WORKER_CRASH\]/);
+    expect(workers[2].isTerminated()).toBe(true);
+
+    // 4. Timeout
+    vi.useFakeTimers();
+    try {
+      const p4 = api.verifyOvbBundle(new Uint8Array([6]), undefined, { timeoutMs: 25 });
+      vi.advanceTimersByTime(30);
+      await expect(p4).rejects.toThrow(/\[ERR_WORKER_TIMEOUT\]/);
+      expect(workers[3].isTerminated()).toBe(true);
+    } finally {
+      vi.useRealTimers();
     }
 
-    expect(events[events.length - 1]).toMatchObject({ kind: 'failed', circuitOpen: true });
-    await expect(api.verifyOvbBundle(getDemoOvbBytes())).rejects.toMatchObject({
-      code: 'worker-circuit-open',
+    // 5. AbortSignal
+    const abortController = new AbortController();
+    const p5 = api.verifyOvbBundle(new Uint8Array([7]), undefined, {
+      signal: abortController.signal,
     });
+    abortController.abort();
+    await expect(p5).rejects.toThrow(/\[ERR_WORKER_ABORTED\]/);
+    expect(workers[4].isTerminated()).toBe(true);
 
-    const restartPromise = api.restart?.();
-    workers[workers.length - 1].emitMessage({ type: 'ready' });
-    await restartPromise;
-    expect(events[events.length - 1]).toEqual({ kind: 'ready' });
+    // 6. AbortSignal pré-abortado não cria worker
+    const preAborted = new AbortController();
+    preAborted.abort();
+    await expect(
+      api.verifyOvbBundle(new Uint8Array([8]), undefined, { signal: preAborted.signal }),
+    ).rejects.toThrow(/\[ERR_WORKER_ABORTED\]/);
+    expect(workers).toHaveLength(5);
+
+    // 7. dispose() encerra workers em voo
+    const p6 = api.verifyOvbBundle(new Uint8Array([9]));
+    expect(workers[5].isTerminated()).toBe(false);
     api.dispose();
+    await expect(p6).rejects.toThrow(/\[ERR_WORKER_ABORTED\]/);
+    expect(workers[5].isTerminated()).toBe(true);
+
+    expect(workers.every((w) => w.isTerminated())).toBe(true);
   });
 });

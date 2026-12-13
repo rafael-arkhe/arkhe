@@ -22,17 +22,13 @@ from prometheus_client import (
 
 
 class CatedralMetrics:
-    def __init__(self, registry: Optional[CollectorRegistry] = None) -> None:
+    def __init__(self, registry: CollectorRegistry | None = None) -> None:
         self.reg = registry or CollectorRegistry()
-        self.phi_c = Gauge(
-            "catedral_phi_c", "Coerencia atual phi_c", registry=self.reg
-        )
+        self.phi_c = Gauge("catedral_phi_c", "Coerencia atual phi_c", registry=self.reg)
         self.handovers = Counter(
             "catedral_handovers_total", "Total de handovers", registry=self.reg
         )
-        self.aqec = Counter(
-            "catedral_aqec_total", "Total de correcoes AQEC", registry=self.reg
-        )
+        self.aqec = Counter("catedral_aqec_total", "Total de correcoes AQEC", registry=self.reg)
         self.recovery_success = Counter(
             "catedral_recovery_success", "Recuperacoes bem-sucedidas", registry=self.reg
         )
@@ -56,7 +52,7 @@ class CatedralMetrics:
         self.latency.observe(seconds)
 
 
-def start_monitoring(port: int = 8000, metrics: Optional[CatedralMetrics] = None) -> CatedralMetrics:
+def start_monitoring(port: int = 8000, metrics: CatedralMetrics | None = None) -> CatedralMetrics:
     """Sobe o endpoint /metrics. NAO invocada em selftests (hermetico)."""
     from prometheus_client import start_http_server
 

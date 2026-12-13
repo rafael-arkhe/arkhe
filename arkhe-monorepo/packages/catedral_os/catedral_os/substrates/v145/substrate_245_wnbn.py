@@ -14,7 +14,7 @@ sintéticos — nunca afirma telemetria real quando não há conexão.
 
 import json
 import time
-from typing import Dict, List, Optional
+from typing import Optional
 
 
 class WNBNConfig:
@@ -25,7 +25,7 @@ class WNBNConfig:
         self.server_url = server_url
         self.timeout_s = timeout_s
 
-    def to_dict(self) -> Dict:
+    def to_dict(self) -> dict:
         return {"server_url": self.server_url, "timeout_s": self.timeout_s}
 
 
@@ -34,20 +34,19 @@ class WNBNClient:
 
     def __init__(self, config: Optional[WNBNConfig] = None):
         self.config = config or WNBNConfig()
-        self.devices: Dict[str, Dict] = {
+        self.devices: dict[str, dict] = {
             "mouse_1": {"type": "optogenetic_implant", "status": "active"},
             "mouse_2": {"type": "optogenetic_implant", "status": "active"},
             "cage_1": {"type": "environmental_sensor", "status": "active"},
         }
-        self.command_log: List[Dict] = []
+        self.command_log: list[dict] = []
         self._network_available = False  # nunca assume rede viva sem verificação
 
-    def register_device(self, device_id: str, device_type: str) -> Dict:
+    def register_device(self, device_id: str, device_type: str) -> dict:
         self.devices[device_id] = {"type": device_type, "status": "active"}
         return {"status": "registered", "device": device_id, "type": device_type}
 
-    def send_command(self, device_id: str, command: str,
-                     params: Optional[Dict] = None) -> Dict:
+    def send_command(self, device_id: str, command: str, params: Optional[dict] = None) -> dict:
         """Envia um comando; sem rede, registra localmente como 'queued'."""
 
         if self._network_available:
@@ -65,7 +64,7 @@ class WNBNClient:
         self.command_log.append(entry)
         return entry
 
-    def read_all_sensors(self) -> Dict:
+    def read_all_sensors(self) -> dict:
         """Lê sensores. Sem rede, retorna valores simulados marcados como tal."""
         sensors = {}
         for dev, info in self.devices.items():
@@ -80,7 +79,7 @@ class WNBNClient:
                 sensors[dev] = {"implant_status": info["status"], "simulated": True}
         return sensors
 
-    def status(self) -> Dict:
+    def status(self) -> dict:
         return {
             "network_available": self._network_available,
             "server_url": self.config.server_url,
