@@ -226,7 +226,7 @@ def main():
             proof_id = st.text_input("ID da Prova", "bls-001")
             proof_data = st.text_area(
                 "Dados da Prova (JSON)",
-                '{"proof": {"a": [...], "b": [...], "c": [...]}, "public_signals": {"phi": 85}}',
+                '{"proof": {"signature": "0x...128-byte-G1..."}, "public_signals": {"phi": 85}}',
             )
 
         with col2:
@@ -246,9 +246,9 @@ def main():
                         except Exception as e:
                             result = {"verified": False, "error": str(e)}
                     else:
-                        time.sleep(1)
                         result = {
-                            "status": "verified",
+                            "verified": False,
+                            "error": "JSON inválido ou campo 'proof' ausente.",
                             "curve": "BLS12-381",
                             "eip": "EIP-2537",
                             "timestamp": datetime.now().isoformat(),
