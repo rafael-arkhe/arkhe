@@ -3,9 +3,12 @@
 
 from __future__ import annotations
 
+import json
 import pathlib
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
@@ -283,6 +286,106 @@ class TestLeanAgiValidators(unittest.TestCase):
             validate_rsi_artifacts.validate_evidence_steps_with_lean(
                 bad_bundle, require_lean_kernel=True
             )
+
+    def test_validate_rsi_artifacts_fail_closed_without_lean_library(self) -> None:
+        rsi_dir = REPO_ROOT / "arkhe-rsi-jax"
+        if str(rsi_dir) not in sys.path:
+            sys.path.insert(0, str(rsi_dir))
+        try:
+            import validate_rsi_artifacts
+        except ModuleNotFoundError:
+            self.skipTest("Dependências opcionais de arkhe-rsi-jax (numpy/blake3) não instaladas.")
+
+        bundle = {"steps": [{"payload": {"weight_norm_e6": 1_000_000, "loss_e6": 100_000}}]}
+        with mock.patch.object(agi_validators, "is_agi_library_available", return_value=False):
+            optional = validate_rsi_artifacts.validate_evidence_steps_with_lean(
+                bundle, require_lean_kernel=False
+            )
+            self.assertEqual(optional, {"lean_kernel_validated": False, "steps_checked": 0})
+
+            with self.assertRaises(validate_rsi_artifacts.ArtifactValidationError):
+                validate_rsi_artifacts.validate_evidence_steps_with_lean(
+                    bundle, require_lean_kernel=True
+                )
+
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                with self.assertRaises(validate_rsi_artifacts.ArtifactValidationError):
+                    validate_rsi_artifacts.validate_artifact_bundle(
+                        pathlib.Path(tmp_dir),
+                        require_checkpoints=False,
+                        require_evidence=False,
+                        require_ablation=False,
+                        require_lean_kernel=True,
+                    )
+
+    def test_validate_checkpoint_frobenius_norm_ceil_rounding_with_lean_kernel(self) -> None:
+        rsi_dir = REPO_ROOT / "arkhe-rsi-jax"
+        if str(rsi_dir) not in sys.path:
+            sys.path.insert(0, str(rsi_dir))
+        try:
+            import numpy as np
+            import validate_rsi_artifacts
+        except ModuleNotFoundError:
+            self.skipTest("Dependências opcionais de arkhe-rsi-jax (numpy/blake3) não instaladas.")
+
+        def _write_checkpoint(npz_path: pathlib.Path, norm_val: float) -> None:
+            dim = 8
+            b_mat = np.zeros((dim, dim), dtype=np.float64)
+            b_mat[0, 0] = norm_val
+            w_small = np.eye(dim, dtype=np.float64) * 0.01
+            np.savez(
+                npz_path,
+                B=b_mat,
+                W1=w_small,
+                b1=np.zeros((dim,), dtype=np.float64),
+                W2=w_small,
+                b2=np.zeros((dim,), dtype=np.float64),
+                Lambda=np.ones((dim,), dtype=np.float64) * 0.1,
+                I=np.ones((dim,), dtype=np.float64) * 0.5,
+                J=np.ones((dim,), dtype=np.float64) * 0.5,
+                dim=np.asarray(dim),
+            )
+            meta = {
+                "seed": 42,
+                "dim": dim,
+                "n_samples": 8,
+                "pert": 0.5,
+                "steps": 10,
+                "lr": 0.02,
+                "mode": "sharp",
+                "optimizer": "adam",
+                "clip_norm": 10.0,
+                "eig_jitter": 0.0,
+                "train_key_mode": "stochastic",
+                "script_version": "RSI-v3.3",
+                "git_commit": "a" * 40,
+                "timestamp_utc": "2026-12-13T00:00:00Z",
+                "versions": {
+                    "python": "3.12.0",
+                    "jax": "0.12.0",
+                    "jaxlib": "0.12.0",
+                    "numpy": "2.2.0",
+                },
+            }
+            meta_path = npz_path.with_name(f"{npz_path.stem}_metadata.json")
+            meta_path.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            exact_npz = pathlib.Path(tmp_dir) / "exact_25_state.npz"
+            _write_checkpoint(exact_npz, 25.0)
+            summary = validate_rsi_artifacts.validate_checkpoint_and_sidecar(
+                exact_npz, require_lean_kernel=True
+            )
+            self.assertAlmostEqual(summary["norms"]["B"], 25.0, places=9)
+
+            above_npz = pathlib.Path(tmp_dir) / "above_25_state.npz"
+            _write_checkpoint(above_npz, 25.0000004)
+            with self.assertRaisesRegex(
+                validate_rsi_artifacts.ArtifactValidationError, "ERR_WEIGHT_NORM"
+            ):
+                validate_rsi_artifacts.validate_checkpoint_and_sidecar(
+                    above_npz, require_lean_kernel=True
+                )
 
 
 if __name__ == "__main__":
