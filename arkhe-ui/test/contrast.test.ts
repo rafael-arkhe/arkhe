@@ -224,6 +224,12 @@ const TEXT_PAIRS: Pair[] = [
     bg: '--danger-strong',
     min: TEXT_MIN,
   },
+  {
+    label: 'texto primário / banner de aviso',
+    fg: '--text-primary',
+    bg: '--status-partial-bg',
+    min: TEXT_MIN,
+  },
 ];
 
 // Acentos semânticos usados como TEXTO (navegação, skills, sub-agentes, aviso, erro)
@@ -531,19 +537,68 @@ describe('contornos de controlo em repouso (SC 1.4.11)', () => {
     // Regras CSS de controles interativos em verifier.css e desktop.css
     const verifierCss = readRel('../src/app/verifier.css');
     const desktopCss = readRel('../src/app/desktop.css');
-    const extractRule = (css: string, selector: string) => {
-      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const match = css.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`, 'm'));
-      return match?.[1] ?? '';
+    const extractRule = (cssSource: string, selector: string) => {
+      const ruleBlock = parseBlocks(cssSource).find((block) =>
+        block.selector
+          .split(',')
+          .map((part) => part.trim())
+          .includes(selector),
+      );
+      return ruleBlock?.body ?? '';
     };
 
-    const secondaryBtnRest = extractRule(verifierCss, '.ovb-btn--secondary');
-    expect(secondaryBtnRest).toContain('var(--border-control)');
-    expect(secondaryBtnRest).not.toMatch(decorativeTokenRe);
+    const verifierRestSelectors = [
+      '.ovb-btn--secondary',
+      '.app-tech-details',
+      '.ovb-search__input',
+      '.ovb-segmented',
+      '.ovb-btn-sm',
+    ];
+    for (const selector of verifierRestSelectors) {
+      const ruleBody = extractRule(verifierCss, selector);
+      expect(ruleBody, `verifier.css ${selector} deve usar var(--border-control)`).toContain(
+        'var(--border-control)',
+      );
+      expect(ruleBody, `verifier.css ${selector} não deve usar tokens decorativos`).not.toMatch(
+        decorativeTokenRe,
+      );
+    }
 
-    const secondaryBtnHover = extractRule(verifierCss, '.ovb-btn--secondary:hover:not(:disabled)');
-    expect(secondaryBtnHover).toContain('var(--border-control-strong)');
-    expect(secondaryBtnHover).not.toMatch(decorativeTokenRe);
+    const verifierHoverSelectors = [
+      '.ovb-btn--secondary:hover:not(:disabled)',
+      '.ovb-btn-sm:hover:not(:disabled)',
+    ];
+    for (const selector of verifierHoverSelectors) {
+      const ruleBody = extractRule(verifierCss, selector);
+      expect(ruleBody, `verifier.css ${selector} deve usar var(--border-control-strong)`).toContain(
+        'var(--border-control-strong)',
+      );
+      expect(ruleBody, `verifier.css ${selector} não deve usar tokens decorativos`).not.toMatch(
+        decorativeTokenRe,
+      );
+    }
+
+    // Regras migradas para CSS Modules (TrustRootSelector)
+    const trustRootCss = readRel('../src/app/TrustRootSelector.module.css');
+    const trustRootSelect = extractRule(trustRootCss, '.select');
+    expect(
+      trustRootSelect,
+      'TrustRootSelector.module.css .select deve usar var(--border-control)',
+    ).toContain('var(--border-control)');
+    expect(
+      trustRootSelect,
+      'TrustRootSelector.module.css .select não deve usar tokens decorativos',
+    ).not.toMatch(decorativeTokenRe);
+
+    const trustRootSelectHover = extractRule(trustRootCss, '.select:hover');
+    expect(
+      trustRootSelectHover,
+      'TrustRootSelector.module.css .select:hover deve usar var(--border-control-strong)',
+    ).toContain('var(--border-control-strong)');
+    expect(
+      trustRootSelectHover,
+      'TrustRootSelector.module.css .select:hover não deve usar tokens decorativos',
+    ).not.toMatch(decorativeTokenRe);
 
     const ggufDropzone = extractRule(desktopCss, '.app-gguf-dropzone');
     expect(ggufDropzone).toContain('var(--border-control)');
@@ -563,5 +618,32 @@ describe('contornos de controlo em repouso (SC 1.4.11)', () => {
     expect(updateProgress).toContain('var(--border-control)');
     expect(updateProgress).not.toMatch(decorativeTokenRe);
     expect(updateProgress).not.toMatch(/\bborder:\s*0\b/);
+  });
+
+  it('impede referências a tokens CSS indefinidos em verifier.css e desktop.css (Falha F24)', () => {
+    const definedTokens = new Set<string>();
+    for (const block of blocks) {
+      for (const name of Object.keys(parseDeclarations(block.body))) {
+        definedTokens.add(name);
+      }
+    }
+
+    const stylesheets = ['../src/app/verifier.css', '../src/app/desktop.css'];
+    for (const relPath of stylesheets) {
+      const source = readFileSync(fileURLToPath(new URL(relPath, import.meta.url)), 'utf8');
+      const withoutComments = source.replace(/\/\*[\s\S]*?\*\//g, '');
+      const referenced = new Set<string>();
+      for (const match of withoutComments.matchAll(/var\(\s*(--[\w-]+)/g)) {
+        referenced.add(match[1]);
+      }
+
+      expect(referenced.size, `${relPath} deve referenciar tokens CSS`).toBeGreaterThan(0);
+
+      const undefinedTokens = [...referenced].filter((token) => !definedTokens.has(token));
+      expect(
+        undefinedTokens,
+        `${relPath} referencia tokens CSS indefinidos: ${undefinedTokens.join(', ')}`,
+      ).toEqual([]);
+    }
   });
 });
