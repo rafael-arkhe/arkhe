@@ -21,6 +21,7 @@ import {
 import {
   type AttestationReport,
   DEFAULT_EPHEMERAL_TIMEOUT_MS,
+  extractTransferableBuffers,
   type OvbVerificationReport,
   parseOvbReport,
   parseReport,
@@ -80,7 +81,6 @@ export {
   type VerifyWorkerLifecycleEvent,
   type VerifyWorkerLifecycleListener,
   type WorkerFactory,
-  type WorkerLike,
   type WorkerSupervisorOptions,
 } from './verify-worker-supervisor';
 
@@ -272,7 +272,17 @@ export function createEphemeralVerifyApi(options: EphemeralVerifyApiOptions = {}
             if (data.type === 'ready') {
               ready = true;
               try {
-                activeWorker.postMessage(makeMessage(requestId));
+                const message = makeMessage(requestId);
+                const transfer =
+                  callOptions?.transfer === true &&
+                  (message.type === 'verify-ovb' || message.type === 'tamper-ovb')
+                    ? extractTransferableBuffers(message.bundleBytes)
+                    : [];
+                if (transfer.length > 0) {
+                  activeWorker.postMessage(message, transfer);
+                } else {
+                  activeWorker.postMessage(message);
+                }
               } catch (error: unknown) {
                 finishReject(
                   new Error(
