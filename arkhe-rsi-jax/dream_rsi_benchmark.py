@@ -23,8 +23,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 os.environ.setdefault("JAX_PLATFORMS", "cpu")
 
@@ -131,7 +132,9 @@ def _mse(params: Mapping[str, jnp.ndarray], x: jnp.ndarray, y: jnp.ndarray) -> j
     return jnp.mean((pred - y) ** 2)
 
 
-def _adam_init(params: Mapping[str, jnp.ndarray]) -> tuple[dict[str, jnp.ndarray], dict[str, jnp.ndarray]]:
+def _adam_init(
+    params: Mapping[str, jnp.ndarray],
+) -> tuple[dict[str, jnp.ndarray], dict[str, jnp.ndarray]]:
     m = {k: jnp.zeros_like(v) for k, v in params.items()}
     v = {k: jnp.zeros_like(v) for k, v in params.items()}
     return m, v
