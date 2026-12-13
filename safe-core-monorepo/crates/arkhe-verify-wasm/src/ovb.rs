@@ -18,7 +18,7 @@ use crate::cbor::{decode_canonical, encode_canonical, CborValue, MAX_CBOR_PAYLOA
 use crate::encoding::{decode_fixed_hex, encode_hex, TrustRoot, ML_DSA_65_PK_LEN};
 use crate::error::VerifyError;
 use crate::hash::{blake3_bytes, blake3_domain, blake3_hex, ct_eq_digest, BLAKE3_LEN};
-use crate::mmr::{bag_mmr_peaks, compute_mmr_peaks, compute_mmr_root};
+use crate::mmr::{compute_mmr_peaks, compute_mmr_root};
 use crate::pqc::{
     deterministic_mldsa65_keypair, deterministic_mldsa65_sign, mldsa65_public_key_bytes,
     parse_mldsa65_private_key, parse_mldsa65_private_key_bytes_or_hex, parse_mldsa65_public_key,
@@ -1610,7 +1610,7 @@ pub fn verify_ovb_bundle_with_locale_inner(
     );
 
     let computed_peaks = compute_mmr_peaks(&leaf_digests);
-    let computed_root = bag_mmr_peaks(&computed_peaks);
+    let computed_root = arkhe_mmr::bag_peaks(leaf_digests.len() as u64, &computed_peaks);
     metadata.computed_mmr_root = Some(encode_hex(&computed_root));
     p9.push(
         "9.2",
@@ -2082,7 +2082,7 @@ where
     }
 
     let mmr_peaks = compute_mmr_peaks(&leaf_digests);
-    let mmr_root = bag_mmr_peaks(&mmr_peaks);
+    let mmr_root = arkhe_mmr::bag_peaks(leaf_digests.len() as u64, &mmr_peaks);
 
     let bundle_id = compute_bundle_id(
         OVB_FORMAT_VERSION,
