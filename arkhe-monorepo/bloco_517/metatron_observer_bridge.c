@@ -26,7 +26,7 @@
 double metatron_handover(const double complex psi[METATRON_N]); /* kernel */
 
 /*
- * Converte o estado do cubo no CoherenceState REAL e observa.
+ * Converte o estado do cubo no CoherenceState REAL e observa (fail-closed).
  * phi_c  = handover (|psi[0]|^2 / ||psi||^2) — alimenta Gap-1 (0.577350..0.999900);
  * phi_delta = 1.0 (denominador canonico de coherence.h);
  * ratio = handover (escala [0,1]);
@@ -71,6 +71,7 @@ int main(void) {
     PrimordialState obs;
     ObservadorPrimordial_Init(&obs);
     double complex psi[METATRON_N];
+    bool awake = false;
 
     /* NULL guards */
     for (int i = 0; i < METATRON_N; i++) psi[i] = (i == 0) ? (1.0 + 0.0 * I) : (0.0 + 0.0 * I);
@@ -80,11 +81,13 @@ int main(void) {
     /* Handover completo (~1.0): observador desperto -> retorna true */
     BRIDGE_CHECK(ObservadorPrimordial_UpdateFromMetatron(&obs, psi, 255.0, 1000.0) == true);
     BRIDGE_CHECK(ObservadorPrimordial_IsAwake(&obs) == true);
+    BRIDGE_CHECK(ObservadorPrimordial_TryIsAwake(&obs, &awake) == true && awake == true);
 
     /* Estado decoerente (handover 0.0): observacao falha -> retorna false */
     for (int i = 0; i < METATRON_N; i++) psi[i] = (i == 1) ? (1.0 + 0.0 * I) : (0.0 + 0.0 * I);
     BRIDGE_CHECK(ObservadorPrimordial_UpdateFromMetatron(&obs, psi, 255.0, 2000.0) == false);
     BRIDGE_CHECK(ObservadorPrimordial_IsAwake(&obs) == false);
+    BRIDGE_CHECK(ObservadorPrimordial_TryIsAwake(&obs, &awake) == true && awake == false);
 
     /* Handover nao-finito (INF/INF = NaN via overflow de norma): falha fechado sem mutar contador */
     uint32_t before_count = 0U;
@@ -94,6 +97,10 @@ int main(void) {
     uint32_t after_count = 0U;
     ObservadorPrimordial_GetStats(&obs, &after_count, NULL, NULL, NULL, NULL, NULL);
     BRIDGE_CHECK(after_count == before_count);
+
+    /* Entrada com NaN deve propagar false (fail-closed) */
+    for (int i = 0; i < METATRON_N; i++) psi[i] = (i == 0) ? (NAN + 0.0 * I) : (0.0 + 0.0 * I);
+    BRIDGE_CHECK(ObservadorPrimordial_UpdateFromMetatron(&obs, psi, 255.0, 3500.0) == false);
 
     /* Contencao de is_processing: retorna false */
     for (int i = 0; i < METATRON_N; i++) psi[i] = (i == 0) ? (1.0 + 0.0 * I) : (0.0 + 0.0 * I);
