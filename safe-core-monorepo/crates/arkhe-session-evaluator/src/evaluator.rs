@@ -1,6 +1,6 @@
 use crate::artifact_analyzer::ArtifactAnalyzer;
 use crate::causal_consistency::CausalConsistencyScorer;
-use crate::contradiction::ContradictionDetector;
+use crate::contradiction::{ContradictionDetector, ContradictionScorer};
 use crate::judge::{SanitizedTrajectory, SessionJudge, FAIL_CLOSED_SCORE_CAP};
 use crate::types::*;
 use crate::validation_detector::ValidationDetector;
@@ -21,7 +21,7 @@ const DEFAULT_MAX_TURN_CHARS: usize = 4_000;
 ///   `0.8` quando indisponível ou em timeout.
 pub struct SessionEvaluator {
     causal: CausalConsistencyScorer,
-    contradiction: ContradictionDetector,
+    contradiction: Arc<dyn ContradictionScorer>,
     validation: ValidationDetector,
     artifact: ArtifactAnalyzer,
     judge: Option<Arc<dyn SessionJudge>>,
@@ -34,7 +34,7 @@ impl SessionEvaluator {
     pub fn new() -> Self {
         Self {
             causal: CausalConsistencyScorer,
-            contradiction: ContradictionDetector,
+            contradiction: Arc::new(ContradictionDetector),
             validation: ValidationDetector::new(),
             artifact: ArtifactAnalyzer,
             judge: None,
@@ -50,12 +50,18 @@ impl SessionEvaluator {
         }
     }
 
+    /// Replaces the Stage 1 contradiction scorer with a custom [`ContradictionScorer`] implementation.
+    pub fn with_contradiction_scorer(mut self, scorer: Arc<dyn ContradictionScorer>) -> Self {
+        self.contradiction = scorer;
+        self
+    }
+
     /// Executa apenas o Estágio 1 (telemetria determinística), sem acionar o juiz.
     pub async fn evaluate_stage1(&self, trajectory: &SessionTrajectory) -> Stage1TelemetryScores {
         let causal = self.causal.score(trajectory).await;
         let validation = self.validation.score(trajectory).await;
         let artifact = self.artifact.score(trajectory).await;
-        let contradiction = self.contradiction.score(trajectory).await;
+        let contradiction = self.contradiction.score_contradictions(trajectory);
 
         let telemetry_weight = W_CAUSAL + W_VALID + W_ARTIF;
         let stage1_score =

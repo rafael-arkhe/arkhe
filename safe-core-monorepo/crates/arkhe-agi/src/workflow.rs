@@ -6,6 +6,7 @@ use crate::geometry::TurnRecord;
 use crate::memory::{ConsolidationCandidate, ConsolidationReport, MemoryOrchestrator};
 use crate::metrics::{MetricsRecorder, PhaseTimings};
 use crate::planner::{GraphPlanner, PlanGraph, PlanNode, PlanNodeKind, DEFAULT_MAX_PLAN_NODES};
+use crate::prompt_guard::{PromptGuard, PromptGuardConfig, ScreenOutcome};
 use crate::reflection::{ReflectionAction, ReflectionController, ReflectionReport};
 use crate::session::SessionHistory;
 use crate::trajectory::{build_node_artifact, NodeTurnRecord, TrajectoryStore};
@@ -46,6 +47,8 @@ pub struct WorkflowConfig {
     /// node so bounded replanning can recover. When `false`, tool errors are
     /// folded into the response without failing the node.
     pub strict_tool_errors: bool,
+    /// Thresholds and fail-closed settings for [`PromptGuard`].
+    pub prompt_guard: PromptGuardConfig,
 }
 
 impl Default for WorkflowConfig {
@@ -59,6 +62,7 @@ impl Default for WorkflowConfig {
             enable_reflection: true,
             enable_consolidation: true,
             strict_tool_errors: true,
+            prompt_guard: PromptGuardConfig::default(),
         }
     }
 }
@@ -556,6 +560,24 @@ where
                 warn!(session = %session_id, node = %node.id, reason = %reason, "Safety rejected tool node");
                 return Err(NodeExecError::Fatal(ArkheError::PermissionDenied(reason)));
             }
+            let tool_name = node.tool_name.as_deref().unwrap_or_default();
+            let args = node
+                .tool_arguments
+                .clone()
+                .unwrap_or_else(|| serde_json::json!({}));
+            let tool_payload = format!("{tool_name}:{args}");
+            if let SafetyVerdict::Rejected(reason) =
+                self.safety.verify("tool_execution", &tool_payload).await
+            {
+                warn!(
+                    session = %session_id,
+                    node = %node.id,
+                    tool = %tool_name,
+                    reason = %reason,
+                    "Tool call rejected by safety verifier"
+                );
+                return Err(NodeExecError::Fatal(ArkheError::PermissionDenied(reason)));
+            }
         }
         let safety_ms = phase_safety_start.elapsed().as_millis() as u64;
 
@@ -601,13 +623,21 @@ where
             }
         }
 
+        let guard = PromptGuard::new(cfg.prompt_guard.clone());
         let mut records = Vec::with_capacity(nodes.len());
         for (idx, item) in raw_results.into_iter().enumerate() {
             let node = &nodes[idx];
             let (node_id, tool_name, tool_res) = item.expect("every spawned task returned");
             let now = Utc::now();
-            let tool_output = match tool_res {
-                Ok(out) => out,
+            let response_text = match tool_res {
+                Ok(out) => {
+                    let (screened, allowed) = guard.screen_tool_output(&tool_name, &out);
+                    if allowed {
+                        format!("[tool:{tool_name}] {screened}")
+                    } else {
+                        screened
+                    }
+                }
                 Err(err) => {
                     self.trajectory
                         .record_tool_invocation(
@@ -625,11 +655,9 @@ where
                             reason: err.to_string(),
                         });
                     }
-                    format!("[tool:{tool_name} failed] {err}")
+                    format!("[tool:{tool_name}] [tool:{tool_name} failed] {err}")
                 }
             };
-
-            let response_text = format!("[tool:{tool_name}] {tool_output}");
             let (coord_hex, geometric_ms) = self
                 .verify_and_append_evidence(session_id, &node.prompt, &response_text, attestor)
                 .await?;
@@ -805,28 +833,72 @@ where
             });
         }
 
-        // 3. Build messages: system prompt + memory context + upstream DAG outputs + history + node prompt.
+        // 3. Build messages: trusted system prompt + delimited untrusted memory/DAG outputs + history + node prompt.
+        let guard = PromptGuard::new(cfg.prompt_guard.clone());
         let mut messages = vec![ChatMessage::system(&self.system_prompt)];
         if !retrieved_entries.is_empty() {
-            let mem_block = retrieved_entries
-                .iter()
-                .map(|e| format!("- [{:?}] ({:.2}) {}", e.layer, e.score, e.value))
-                .collect::<Vec<_>>()
-                .join("\n");
-            messages.push(ChatMessage::system(&format!(
-                "Relevant memory context:\n{mem_block}"
-            )));
+            let mut mem_lines = Vec::new();
+            for entry in &retrieved_entries {
+                match guard.screen(&entry.value) {
+                    ScreenOutcome::Allowed { sanitized, .. } => {
+                        let clean = sanitized.trim();
+                        if !clean.is_empty() {
+                            mem_lines.push(format!(
+                                "- [{:?}] ({:.2}) {}",
+                                entry.layer, entry.score, clean
+                            ));
+                        }
+                    }
+                    ScreenOutcome::Rejected { result } => {
+                        warn!(
+                            session = %session_id,
+                            node = %node.id,
+                            key = %entry.key,
+                            score = result.score,
+                            matches = ?result.matches,
+                            "Dropped poisoned retrieved memory entry in WorkflowRuntime"
+                        );
+                    }
+                }
+            }
+            if !mem_lines.is_empty() {
+                messages.push(ChatMessage::user(&PromptGuard::wrap_untrusted_memory(
+                    &mem_lines.join("\n"),
+                )));
+            }
         }
 
         let incoming = plan.incoming_edges(&node.id);
         if !incoming.is_empty() {
-            let mut dep_block = String::from("Upstream DAG node outputs:\n");
+            let mut dep_lines = Vec::new();
             for edge in &incoming {
                 if let Some(prev) = completed_map.get(&edge.from) {
-                    dep_block.push_str(&format!("- [{}]: {}\n", prev.node_id, prev.output));
+                    match guard.screen(&prev.output) {
+                        ScreenOutcome::Allowed { sanitized, .. } => {
+                            dep_lines.push(format!("- [{}]: {}", prev.node_id, sanitized.trim()));
+                        }
+                        ScreenOutcome::Rejected { result } => {
+                            warn!(
+                                session = %session_id,
+                                node = %node.id,
+                                upstream = %prev.node_id,
+                                score = result.score,
+                                matches = ?result.matches,
+                                "Redacted poisoned upstream DAG output in WorkflowRuntime"
+                            );
+                            dep_lines.push(format!(
+                                "- [{}]: [upstream:{} redacted] Upstream output blocked by prompt injection guard.",
+                                prev.node_id, prev.node_id
+                            ));
+                        }
+                    }
                 }
             }
-            messages.push(ChatMessage::system(&dep_block));
+            if !dep_lines.is_empty() {
+                messages.push(ChatMessage::user(&PromptGuard::wrap_untrusted_upstream(
+                    &dep_lines.join("\n"),
+                )));
+            }
         }
 
         {
@@ -869,25 +941,48 @@ where
                 break;
             }
 
-            // Dispatch tool_calls concurrently via JoinSet bounded by max_concurrency.
+            // Verify every tool call with safety.verify("tool_execution", ...) before
+            // dispatching allowed calls concurrently via JoinSet bounded by max_concurrency.
+            enum ToolDispatchOutcome {
+                Executed(Result<String, ToolError>),
+                SafetyRejected(String),
+            }
+
+            let mut results: Vec<Option<(ToolCall, ToolDispatchOutcome)>> =
+                (0..response.tool_calls.len()).map(|_| None).collect();
             let semaphore = Arc::new(Semaphore::new(cfg.max_concurrency.max(1)));
             let mut join_set: JoinSet<(usize, ToolCall, Result<String, ToolError>)> =
                 JoinSet::new();
             for (idx, call) in response.tool_calls.iter().cloned().enumerate() {
-                let tools = Arc::clone(&self.tools);
-                let sem = Arc::clone(&semaphore);
-                join_set.spawn(async move {
-                    let _permit = sem.acquire_owned().await;
-                    let res = tools.execute(&call).await;
-                    (idx, call, res)
-                });
+                let tool_payload = format!("{}:{}", call.name, call.arguments);
+                match self.safety.verify("tool_execution", &tool_payload).await {
+                    SafetyVerdict::Rejected(reason) => {
+                        warn!(
+                            session = %session_id,
+                            node = %node.id,
+                            tool = %call.name,
+                            reason = %reason,
+                            "Tool call rejected by safety verifier"
+                        );
+                        results[idx] = Some((call, ToolDispatchOutcome::SafetyRejected(reason)));
+                    }
+                    SafetyVerdict::Allowed => {
+                        let tools = Arc::clone(&self.tools);
+                        let sem = Arc::clone(&semaphore);
+                        join_set.spawn(async move {
+                            let _permit = sem.acquire_owned().await;
+                            let res = tools.execute(&call).await;
+                            (idx, call, res)
+                        });
+                    }
+                }
             }
 
-            let mut results: Vec<Option<(ToolCall, Result<String, ToolError>)>> =
-                (0..response.tool_calls.len()).map(|_| None).collect();
             while let Some(joined) = join_set.join_next().await {
                 match joined {
-                    Ok((idx, call, res)) => results[idx] = Some((call, res)),
+                    Ok((idx, call, res)) => {
+                        results[idx] = Some((call, ToolDispatchOutcome::Executed(res)));
+                    }
                     Err(e) => {
                         return Err(NodeExecError::Recoverable {
                             node_id: node.id.clone(),
@@ -904,11 +999,29 @@ where
 
             let mut folded_tool_lines = Vec::new();
             for (idx, item) in results.into_iter().enumerate() {
-                let (call, res) = item.expect("every tool task returned");
+                let (call, outcome) = item.expect("every tool task returned");
                 let now_tool = Utc::now();
-                match res {
-                    Ok(output) => {
-                        if !tools_used.contains(&call.name) {
+                match outcome {
+                    ToolDispatchOutcome::SafetyRejected(reason) => {
+                        let note =
+                            format!("[tool:{} failed] safety rejected: {}", call.name, reason);
+                        self.trajectory
+                            .record_tool_invocation(
+                                format!("{}:r{}:t{}", node.id, round, idx),
+                                &node.id,
+                                &call.name,
+                                &note,
+                                false,
+                                now_tool,
+                            )
+                            .await;
+                        messages.push(ChatMessage::tool(&call.name, &note, &call.id));
+                        folded_tool_lines.push(note);
+                    }
+                    ToolDispatchOutcome::Executed(Ok(output)) => {
+                        let (screened_output, allowed) =
+                            guard.screen_tool_output(&call.name, &output);
+                        if allowed && !tools_used.contains(&call.name) {
                             tools_used.push(call.name.clone());
                         }
                         self.trajectory
@@ -916,15 +1029,20 @@ where
                                 format!("{}:r{}:t{}", node.id, round, idx),
                                 &node.id,
                                 &call.name,
-                                &output,
-                                true,
+                                &screened_output,
+                                allowed,
                                 now_tool,
                             )
                             .await;
-                        messages.push(ChatMessage::tool(&call.name, &output, &call.id));
-                        folded_tool_lines.push(format!("[tool:{}] {}", call.name, output));
+                        messages.push(ChatMessage::tool(&call.name, &screened_output, &call.id));
+                        if allowed {
+                            folded_tool_lines
+                                .push(format!("[tool:{}] {}", call.name, screened_output));
+                        } else {
+                            folded_tool_lines.push(screened_output);
+                        }
                     }
-                    Err(err) => {
+                    ToolDispatchOutcome::Executed(Err(err)) => {
                         warn!(tool = %call.name, error = %err, "Tool execution failed");
                         self.trajectory
                             .record_tool_invocation(

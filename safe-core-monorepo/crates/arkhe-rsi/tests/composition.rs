@@ -3,7 +3,7 @@
 //! estrutural do que é escrito. As duas coisas não se sobrepõem.
 
 use arkhe_rsi::{
-    ApprovalWorkflow, Evaluator, InMemoryRegistryBackend, OsSandboxEvaluator, Registry,
+    ApprovalWorkflow, DefaultEvaluator, Evaluator, InMemoryRegistryBackend, Registry,
     RustClippyValidator, StaticValidator, Vote,
 };
 use arkhe_rsi_core::{Artifact, ArtifactKind, CheckpointStatus, EvaluationResult, IterationRecord};
@@ -66,7 +66,7 @@ fn static_validator_gates_the_evaluator() {
     std::fs::write(dir.path().join("src/lib.rs"), "// placeholder\n").unwrap();
 
     let validator = RustClippyValidator::new(dir.path(), "src/lib.rs");
-    let evaluator = OsSandboxEvaluator::new(dir.path(), "src/lib.rs");
+    let evaluator = DefaultEvaluator::new(dir.path(), "src/lib.rs");
 
     let broken = Artifact::new(
         ArtifactKind::Code,

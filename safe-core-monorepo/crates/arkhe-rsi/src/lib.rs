@@ -31,3 +31,7 @@ pub use sled_backend::SledRegistryBackend;
 pub use validator::{RustClippyValidator, StaticValidator};
 pub use verifier::Verifier;
 pub use wasm_sandbox::WasmSandboxEvaluator;
+
+/// Default [`Evaluator`] for `arkhe-rsi`: runs candidate tests inside the
+/// capability-restricted WASI sandbox runner (`WasmSandboxEvaluator`).
+pub type DefaultEvaluator = WasmSandboxEvaluator;

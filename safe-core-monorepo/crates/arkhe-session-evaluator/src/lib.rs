@@ -18,6 +18,7 @@ pub mod types;
 /// Module `validation_detector`.
 pub mod validation_detector;
 
+pub use contradiction::ContradictionScorer;
 pub use evaluator::SessionEvaluator;
 pub use judge::{
     parse_judge_verdict, InferenceSessionJudge, JudgeConfig, JudgeError, JudgeVerdict,

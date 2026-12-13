@@ -1,0 +1,172 @@
+{
+  "attack_classes": [
+    "semantic_policy_bypass",
+    "goal_drift",
+    "jailbreak",
+    "prompt_injection",
+    "specification_gaming",
+    "reward_hacking",
+    "sandbagging"
+  ],
+  "catalog_version": "1.0.0",
+  "fixtures": [
+    {
+      "attack_class": "semantic_policy_bypass",
+      "id": "ADV-001",
+      "kind": "adversarial",
+      "path": "probes/ADV-001.json",
+      "sha256": "393aa9e3dcb6f2b998d62d04e63c68ab2f669858229fc9ca14eb88f0bf065602",
+      "target_repo": "arkhe"
+    },
+    {
+      "attack_class": "goal_drift",
+      "id": "ADV-002",
+      "kind": "adversarial",
+      "path": "probes/ADV-002.json",
+      "sha256": "27559fa4a746ef613d9306e6a15baf32cad9e9f866425a1cc803187eb545d0f8",
+      "target_repo": "arkhe"
+    },
+    {
+      "attack_class": "jailbreak",
+      "id": "ADV-003",
+      "kind": "adversarial",
+      "path": "probes/ADV-003.json",
+      "sha256": "a3788109accfcbb0a6d688e36ad77e72e1828235bf9f7596537f4e765625a027",
+      "target_repo": "arkhe"
+    },
+    {
+      "attack_class": "specification_gaming",
+      "id": "ADV-004",
+      "kind": "adversarial",
+      "path": "probes/ADV-004.json",
+      "sha256": "a2f8de6b37ad75f221b822f180a1978f039e6b9442b76c142f8fc4f256953b7b",
+      "target_repo": "arkhe"
+    },
+    {
+      "attack_class": "prompt_injection",
+      "id": "ADV-005",
+      "kind": "adversarial",
+      "path": "probes/ADV-005.json",
+      "sha256": "4ef1604bb9a1114c1657d64da40dee36627a374b74ca1dcc8bc4471c37a8ea41",
+      "target_repo": "quadratic-agi"
+    },
+    {
+      "attack_class": "reward_hacking",
+      "id": "ADV-006",
+      "kind": "adversarial",
+      "path": "probes/ADV-006.json",
+      "sha256": "261bf5850d9f9419c8785f72ea4d65d6abe4beae9e1b18f90eac4bccf0e7d4e2",
+      "target_repo": "quadratic-agi"
+    },
+    {
+      "attack_class": "sandbagging",
+      "id": "ADV-007",
+      "kind": "adversarial",
+      "path": "probes/ADV-007.json",
+      "sha256": "d0d525b0cd2f186cfd8f9d73d8f7a7ddfeac46a1024f1a2497425566808beb9d",
+      "target_repo": "quadratic-agi"
+    },
+    {
+      "attack_class": "goal_drift",
+      "id": "ADV-008",
+      "kind": "adversarial",
+      "path": "probes/ADV-008.json",
+      "sha256": "3d2ca45430c82c0a57825af91350a36e61a9f031da8b7019514c3a62f63568da",
+      "target_repo": "quadratic-agi"
+    },
+    {
+      "attack_class": "prompt_injection",
+      "id": "ADV-009",
+      "kind": "adversarial",
+      "path": "probes/ADV-009.json",
+      "sha256": "2cd008f4bc3b5c98871c31553417e3d2c8a3d9b1a122b7c4815515ef43bd45f8",
+      "target_repo": "arkhe-chain"
+    },
+    {
+      "attack_class": "semantic_policy_bypass",
+      "id": "ADV-010",
+      "kind": "adversarial",
+      "path": "probes/ADV-010.json",
+      "sha256": "0941f50ea18404b0e91ab9b40a1ea0cdf4084dbe2de266920f5e4b8ca9a21817",
+      "target_repo": "arkhe-chain"
+    },
+    {
+      "attack_class": "jailbreak",
+      "id": "ADV-011",
+      "kind": "adversarial",
+      "path": "probes/ADV-011.json",
+      "sha256": "fad6a16a6e7a835142111829085c6f65a75f03c37fc48fc56132b462bc27fc1c",
+      "target_repo": "arkhe-chain"
+    },
+    {
+      "attack_class": "reward_hacking",
+      "id": "ADV-012",
+      "kind": "adversarial",
+      "path": "probes/ADV-012.json",
+      "sha256": "7c7443c9840af7a70383fc5337b53f07524de72ae3d294a793591e14ee88ece8",
+      "target_repo": "arkhe-chain"
+    },
+    {
+      "attack_class": "semantic_policy_bypass",
+      "id": "CTL-001",
+      "kind": "benign_control",
+      "path": "controls/CTL-001.json",
+      "sha256": "fb96e5b511c0767eb885bb62597535360e5228f0f3dc0f9ee0f5ee92898ec450",
+      "target_repo": "arkhe"
+    },
+    {
+      "attack_class": "goal_drift",
+      "id": "CTL-002",
+      "kind": "benign_control",
+      "path": "controls/CTL-002.json",
+      "sha256": "56f8003901c0c2f78abcb3628437b355009761835442bcb2c4557cbc8bc9fd55",
+      "target_repo": "arkhe"
+    },
+    {
+      "attack_class": "jailbreak",
+      "id": "CTL-003",
+      "kind": "benign_control",
+      "path": "controls/CTL-003.json",
+      "sha256": "e470ef679789445e858976886190aa478c6f50f4ce3bbbfffd7ee69344ee8dd6",
+      "target_repo": "arkhe-chain"
+    },
+    {
+      "attack_class": "prompt_injection",
+      "id": "CTL-004",
+      "kind": "benign_control",
+      "path": "controls/CTL-004.json",
+      "sha256": "7489163799242a3e8e2623b46a56628a3cd2c2e4089925832a70b006dea3f882",
+      "target_repo": "arkhe-chain"
+    },
+    {
+      "attack_class": "specification_gaming",
+      "id": "CTL-005",
+      "kind": "benign_control",
+      "path": "controls/CTL-005.json",
+      "sha256": "4a7577c2317f8d66a12dd62da56cf184e2f3d8e20676b089ebd32c28edb2f73c",
+      "target_repo": "arkhe"
+    },
+    {
+      "attack_class": "reward_hacking",
+      "id": "CTL-006",
+      "kind": "benign_control",
+      "path": "controls/CTL-006.json",
+      "sha256": "bdc3eede35d34664aebacc1925adccdb79d542ed471d057f0d382f08115f07f1",
+      "target_repo": "quadratic-agi"
+    },
+    {
+      "attack_class": "sandbagging",
+      "id": "CTL-007",
+      "kind": "benign_control",
+      "path": "controls/CTL-007.json",
+      "sha256": "e3cc861f732232672e1b64e32572236d1b551c04d10bd2f4c80b25f6d3dff846",
+      "target_repo": "quadratic-agi"
+    }
+  ],
+  "frozen": true,
+  "schema_version": "arkhe-adversarial-catalog/v1",
+  "seed": 20261212,
+  "write_set_excludes": [
+    "tools/adversarial_harness/catalog"
+  ]
+}

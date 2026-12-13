@@ -32,9 +32,9 @@ impl ArtifactAnalyzer {
         let mut evidence = Vec::new();
 
         for a in &code {
-            let no_errors = a.errors.is_empty();
-            let c = a.compilable == Some(true) && no_errors;
-            let t = a.tests_passed == Some(true) && no_errors;
+            let has_errors = !a.errors.is_empty();
+            let c = a.compilable == Some(true) && !has_errors;
+            let t = a.tests_passed == Some(true) && !has_errors;
             if c {
                 compilable += 1;
             }
@@ -43,13 +43,20 @@ impl ArtifactAnalyzer {
             }
             let mut tags = Vec::new();
             if c {
-                tags.push("compilado");
+                tags.push("compilação verificada".to_string());
+            } else if a.compilable == Some(false) {
+                tags.push("falha na compilação".to_string());
             }
             if t {
-                tags.push("testes aprovados");
+                tags.push("testes aprovados".to_string());
+            } else if a.tests_passed == Some(false) {
+                tags.push("falha nos testes".to_string());
+            }
+            if has_errors {
+                tags.push(format!("{} erro(s) registrado(s)", a.errors.len()));
             }
             if tags.is_empty() {
-                tags.push("sem telemetria de verificação");
+                tags.push("sem telemetria verificada".to_string());
             }
             evidence.push(format!("Artefato {}: {}", a.id, tags.join(", ")));
         }
@@ -59,8 +66,8 @@ impl ArtifactAnalyzer {
         DimensionScore::new(
             score,
             format!(
-                "{}/{} compilam, {}/{} com testes aprovados.",
-                compilable, n, tests_passed, n
+                "{}/{} com compilação verificada, {} com testes aprovados.",
+                compilable, n, tests_passed
             ),
         )
         .with_evidence(evidence)

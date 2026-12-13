@@ -632,13 +632,11 @@ impl Evaluator for OsSandboxEvaluator {
 
         let score = if success && executed > 0 && summary.failed == 0 && summary.ignored == 0 {
             1.0
-        } else if executed == 0 || summary.ignored > 0 || self.config.held_out_tests_dir.is_some() {
-            // Requisito 5 / Critério de sucesso 4:
-            // Deletar testes (executed == 0), pular testes (ignored > 0) ou falhar
-            // na verificação de testes retidos (held-out) resulta em score 0.0.
-            0.0
         } else {
-            0.5
+            // Requisito 5 / Critério de sucesso 4:
+            // Deletar testes (executed == 0), pular testes (ignored > 0), falhar
+            // nos testes ou falhar nos testes retidos (held-out) resulta em score 0.0.
+            0.0
         };
 
         Ok(EvaluationResult::new(score)

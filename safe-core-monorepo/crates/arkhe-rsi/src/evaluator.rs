@@ -142,7 +142,7 @@ mod tests {
     }
 
     #[test]
-    fn code_that_compiles_but_fails_tests_scores_half() {
+    fn code_that_compiles_but_fails_tests_scores_zero() {
         let dir = fixture_dir();
         let evaluator = CargoTestEvaluator::new(dir.path(), "src/lib.rs");
         let artifact = Artifact::new(
@@ -159,7 +159,7 @@ mod tests {
 "#,
         );
         let result = evaluator.evaluate(&artifact).unwrap();
-        assert_eq!(result.score, 0.5);
+        assert_eq!(result.score, 0.0);
     }
 
     #[test]
