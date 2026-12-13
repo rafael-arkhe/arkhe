@@ -415,6 +415,8 @@ export const EN: MessageCatalog = {
       navTamperLab: 'Tamper Lab',
       navLegacyJson: 'Legacy JSON',
       navSwitchMode: 'Switch Mode',
+      cancelButton: 'Cancel',
+      configureTrustRootButton: 'Configure trust root',
       title: 'Arkhe Offline Verification',
       subtitle: 'Local cryptographic verification on your device with zero server calls.',
       wasmReady: 'Local verifier: ready',

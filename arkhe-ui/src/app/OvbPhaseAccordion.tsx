@@ -1,12 +1,9 @@
+import { DiagnosticText } from '@arkhe/ui';
 import { Check, ChevronDown, ChevronRight, Copy, X } from 'lucide-react';
 import { useMemo } from 'react';
 
 import type { MessageCatalog } from '../i18n/types';
-import {
-  OvbDiagnosticCodeDisclosure,
-  resolveOvbCheckLabel,
-  resolveOvbDiagnostic,
-} from './ovb-diagnostics';
+import { resolveOvbCheckLabel } from './ovb-diagnostics';
 import { resolveOvbPhaseLabel } from './ovb-phase-label';
 import type { OvbPhaseReport, OvbReceiptSummary } from './verify-protocol';
 
@@ -121,41 +118,28 @@ export function OvbPhaseAccordion({
                 className="ovb-phase__panel"
                 data-testid={`ovb-phase-${phase.number}-panel`}
               >
-                {(() => {
-                  if (phase.ok) return null;
-                  const resolvedPhaseErr = resolveOvbDiagnostic(
-                    { code: phase.code, params: phase.params, message: phase.error },
-                    catalog,
-                  );
-                  if (!resolvedPhaseErr) return null;
-                  return (
-                    <div
-                      className={`ovb-phase__error ${
-                        failTone === 'warning' ? 'ovb-phase__error--warning' : ''
-                      }`}
-                      role="status"
-                    >
-                      <span className="ovb-phase__error-text">{resolvedPhaseErr.node}</span>
-                      {resolvedPhaseErr.code && (
-                        <OvbDiagnosticCodeDisclosure
-                          code={resolvedPhaseErr.code}
-                          catalog={catalog}
-                          codeTestId={`ovb-phase-${phase.number}-code`}
-                          testIdPrefix={`ovb-phase-${phase.number}`}
-                        />
-                      )}
-                    </div>
-                  );
-                })()}
+                {!phase.ok && (phase.error || phase.code) && (
+                  <p
+                    className={`ovb-phase__error ${
+                      failTone === 'warning' ? 'ovb-phase__error--warning' : ''
+                    }`}
+                    role="status"
+                  >
+                    <DiagnosticText
+                      code={phase.code}
+                      params={phase.params}
+                      message={phase.error}
+                      catalog={catalog}
+                      showCode
+                      codeTestId={`ovb-phase-${phase.number}-code`}
+                    />
+                  </p>
+                )}
 
                 {(phase.checks ?? []).length > 0 ? (
                   <ul className="ovb-checks-list" data-testid={`ovb-phase-${phase.number}-checks`}>
                     {(phase.checks ?? []).map((check) => {
                       const resolvedCheckLabel = resolveOvbCheckLabel(check, catalog);
-                      const resolvedDetail = resolveOvbDiagnostic(
-                        { code: check.code, params: check.params, message: check.detail },
-                        catalog,
-                      );
                       return (
                         <li
                           key={check.id}
@@ -178,17 +162,16 @@ export function OvbPhaseAccordion({
                               {check.ok ? catalog.app.ovb.checkPassed : catalog.app.ovb.checkFailed}
                             </span>
                           </div>
-                          {resolvedDetail && (
-                            <div className="ovb-check-row__detail">
-                              <span>{resolvedDetail.node}</span>
-                              {resolvedDetail.code && (
-                                <OvbDiagnosticCodeDisclosure
-                                  code={resolvedDetail.code}
-                                  catalog={catalog}
-                                  testIdPrefix={`ovb-check-${check.id}`}
-                                />
-                              )}
-                            </div>
+                          {(check.detail || check.code) && (
+                            <p className="ovb-check-row__detail">
+                              <DiagnosticText
+                                code={check.code}
+                                params={check.params}
+                                message={check.detail}
+                                catalog={catalog}
+                                showCode
+                              />
+                            </p>
                           )}
                         </li>
                       );
@@ -360,32 +343,20 @@ export function OvbPhaseAccordion({
                                 </div>
                               </div>
 
-                              {(() => {
-                                const resolvedReceiptErr = resolveOvbDiagnostic(
-                                  {
-                                    code: receipt.code,
-                                    params: receipt.params,
-                                    message: receipt.error,
-                                  },
-                                  catalog,
-                                );
-                                if (!resolvedReceiptErr) return null;
-                                return (
-                                  <div
-                                    className="ovb-receipt-row__error"
-                                    data-testid={`ovb-receipt-error-${receipt.index}`}
-                                  >
-                                    <span>{resolvedReceiptErr.node}</span>
-                                    {resolvedReceiptErr.code && (
-                                      <OvbDiagnosticCodeDisclosure
-                                        code={resolvedReceiptErr.code}
-                                        catalog={catalog}
-                                        testIdPrefix={`ovb-receipt-${receipt.index}`}
-                                      />
-                                    )}
-                                  </div>
-                                );
-                              })()}
+                              {(receipt.error || receipt.code) && (
+                                <p
+                                  className="ovb-receipt-row__error"
+                                  data-testid={`ovb-receipt-error-${receipt.index}`}
+                                >
+                                  <DiagnosticText
+                                    code={receipt.code}
+                                    params={receipt.params}
+                                    message={receipt.error}
+                                    catalog={catalog}
+                                    showCode
+                                  />
+                                </p>
+                              )}
                             </li>
                           );
                         })}

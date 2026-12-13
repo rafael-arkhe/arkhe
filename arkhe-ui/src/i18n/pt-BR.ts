@@ -418,6 +418,8 @@ export const PT_BR: MessageCatalog = {
       navTamperLab: 'Laboratório de Adulteração',
       navLegacyJson: 'JSON Legado',
       navSwitchMode: 'Alternar Modo',
+      cancelButton: 'Cancelar',
+      configureTrustRootButton: 'Configurar raiz de confiança',
       title: 'Verificação Offline Arkhe',
       subtitle: 'Verificação criptográfica local no seu dispositivo sem chamadas a servidores.',
       wasmReady: 'Verificador local: pronto',

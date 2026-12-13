@@ -1,4 +1,6 @@
 import {
+  AlertBanner,
+  Button,
   HiddenFileTrigger,
   LiveAnnouncerContext,
   TechnicalDetails,
@@ -42,6 +44,7 @@ import { formatOvbVerdict } from '../ovb-verdict';
 import { useOptionalTrustRoots } from '../TrustRootProvider';
 import type { OvbVerificationReport, VerifyApi } from '../verify-adapter';
 import { DEFAULT_EPHEMERAL_TIMEOUT_MS } from '../verify-protocol';
+import { defaultWorkerPoolConcurrency } from '../verify-worker-pool';
 import type { WasmState } from './shared-ui';
 
 const MAX_UPLOAD_BYTES = 32 * 1024 * 1024;
@@ -255,8 +258,6 @@ export function OvbVerifierPanel({
         announce(message, 'polite');
       } else if (onAnnounceResultRef.current) {
         onAnnounceResultRef.current(message);
-      } else {
-        announce(message, 'polite');
       }
     },
     [announce, hasLiveAnnouncer],
@@ -998,7 +999,30 @@ export function OvbVerifierPanel({
     [entries],
   );
 
-  const summary = useMemo(() => {
+  const handleExportJson = useCallback(() => {
+    if (!ovbReport) return;
+    const filename = buildExportFilename(bundleName, 'report', 'json');
+    downloadTextFile(
+      filename,
+      formatCliOvbJson(ovbReport, catalogRef.current),
+      'application/json;charset=utf-8',
+    );
+    announcePolite(catalogRef.current.app.ovb.jsonExportedAnnouncement(filename));
+  }, [inspectedReport, inspectedBundleName, announcePolite]);
+
+  const handleExportCsv = useCallback(() => {
+    if (!inspectedReport) return;
+    const filename = buildExportFilename(inspectedBundleName, 'receipts', 'csv');
+    downloadTextFile(
+      filename,
+      formatReceiptsCsv(inspectedReport.receipts),
+      'text/csv;charset=utf-8',
+    );
+    announcePolite(catalogRef.current.app.ovb.jsonExportedAnnouncement(filename));
+  }, [inspectedReport, inspectedBundleName, announcePolite]);
+
+  // Derived batch counts
+  const batchCounts = useMemo(() => {
     let passed = 0;
     let failed = 0;
     let pending = 0;
@@ -1011,22 +1035,91 @@ export function OvbVerifierPanel({
       if (entry.stale) staleCount += 1;
       if (entry.originalBytes !== null) reverifiableCount += 1;
     }
-    return {
-      total: entries.length,
-      passed,
-      failed,
-      pending,
-      staleCount,
-      reverifiableCount,
+    return batchItems.filter((item) => item.status === 'skipped');
+  }, [batchItems, batchFilter]);
+
+  const canExportBatch = isBatchMode ? batchCounts.completed > 0 : ovbReport !== null;
+
+  // Active inspector target (selected batch item in batch mode, or single-bundle state)
+  const inspectedError = isBatchMode ? (selectedBatchItem?.error ?? null) : null;
+  const inspectedVerifying = isBatchMode
+    ? itemReverifying || selectedBatchItem?.status === 'verifying'
+    : ovbVerifying;
+  const inspectedIsTampered = isBatchMode ? Boolean(selectedBatchItem?.isTampered) : isTampered;
+
+  const mappedOvbError = ovbErrorRaw !== null ? mapOvbError(ovbErrorRaw, catalog) : null;
+
+  // Move focus into the recovery modal when it opens, and restore focus to the
+  // triggering control when it is dismissed.
+  useEffect(() => {
+    const isOpen = recoveryErrorRaw !== null;
+    if (isOpen && !wasRecoveryOpenRef.current) {
+      wasRecoveryOpenRef.current = true;
+      skipRestoreFocusRef.current = false;
+      previousFocusRef.current = document.activeElement as HTMLElement | null;
+      modalCloseBtnRef.current?.focus();
+    } else if (!isOpen && wasRecoveryOpenRef.current) {
+      wasRecoveryOpenRef.current = false;
+      const shouldRestore = !skipRestoreFocusRef.current;
+      skipRestoreFocusRef.current = false;
+      if (shouldRestore) {
+        const previous = previousFocusRef.current;
+        if (previous && document.contains(previous)) {
+          previous.focus();
+        } else {
+          reverifyButtonRef.current?.focus();
+        }
+      }
+      previousFocusRef.current = null;
+    }
+  }, [recoveryErrorRaw]);
+
+  // Trap keyboard focus inside the recovery modal and close it on Escape.
+  useEffect(() => {
+    if (recoveryErrorRaw === null) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        dismissRecoveryModal();
+        return;
+      }
+
+      if (event.key !== 'Tab') return;
+      const container = modalRef.current;
+      if (!container) return;
+
+      const focusable = getFocusableElements(container);
+      if (focusable.length === 0) {
+        event.preventDefault();
+        return;
+      }
+
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement as HTMLElement | null;
+
+      if (event.shiftKey) {
+        if (!active || active === first || !container.contains(active)) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (!active || active === last || !container.contains(active)) {
+        event.preventDefault();
+        first.focus();
+      }
     };
   }, [entries]);
 
   const passedPct = summary.total > 0 ? Math.round((summary.passed / summary.total) * 100) : 0;
   const failedPct = summary.total > 0 ? Math.round((summary.failed / summary.total) * 100) : 0;
 
-  const ovbReport = selectedEntry?.report ?? null;
-  const ovbVerifying =
-    selectedEntry?.status === 'verifying' || selectedEntry?.status === 'queued' || tamperRunning;
+  const isTampered = tamperedReceiptIndex !== null;
+
+  const targetReceipt =
+    inspectedReport?.receipts[TARGET_TAMPER_RECEIPT_INDEX] ?? inspectedReport?.receipts[0] ?? null;
+  const receiptCount = inspectedReport?.metadata.receiptCount ?? 12;
+  const targetReceiptNumber = String((targetReceipt?.index ?? 3) + 1).padStart(2, '0');
   const isUntrustedSigner =
     ovbReport !== null && !ovbReport.ok && ovbReport.verdictKind === 'untrusted_signer';
 
@@ -1053,25 +1146,144 @@ export function OvbVerifierPanel({
     }
   };
 
-  return (
+  const verdictPillClass = inspectedReport
+    ? inspectedReport.ok
+      ? 'ovb-pill--verified'
+      : isUntrustedSigner
+        ? 'ovb-pill--warning'
+        : 'ovb-pill--error'
+    : 'ovb-pill--pending';
+
+  const verdictText = inspectedReport
+    ? inspectedReport.ok
+      ? catalog.app.ovb.verdictPassed(
+          inspectedReport.passedPhases,
+          inspectedReport.totalPhases,
+          inspectedReport.passedChecks,
+          inspectedReport.totalChecks,
+        )
+      : isUntrustedSigner
+        ? catalog.app.ovb.verdictUntrustedSigner(
+            inspectedReport.passedPhases,
+            inspectedReport.totalPhases,
+            inspectedReport.passedChecks,
+            inspectedReport.totalChecks,
+          )
+        : inspectedReport.verdictKind === 'invalid_format'
+          ? catalog.app.ovb.verdictInvalidFormat(
+              inspectedReport.passedPhases,
+              inspectedReport.totalPhases,
+              inspectedReport.passedChecks,
+              inspectedReport.totalChecks,
+            )
+          : inspectedReport.verdictKind === 'policy_violation'
+            ? catalog.app.ovb.verdictPolicyViolation(
+                inspectedReport.passedPhases,
+                inspectedReport.totalPhases,
+                inspectedReport.passedChecks,
+                inspectedReport.totalChecks,
+              )
+            : catalog.app.ovb.verdictFailed(
+                inspectedReport.passedPhases,
+                inspectedReport.totalPhases,
+                inspectedReport.passedChecks,
+                inspectedReport.totalChecks,
+              )
+    : null;
+
+  const inlineStatusProps =
+    onAnnounceResult !== undefined || hasLiveAnnouncer
+      ? {}
+      : { role: 'status' as const, 'aria-live': 'polite' as const, 'aria-atomic': 'true' as const };
+
+  const renderChecklistAndMetadata = () => (
+    <>
+      {isUntrustedSigner && (
+        <AlertBanner
+          variant="warning"
+          role="status"
+          data-testid="ovb-untrusted-signer-warning"
+          title={catalog.app.ovb.verdicts.untrusted_signer.title}
+          description={catalog.app.ovb.verdicts.untrusted_signer.description}
+          action={
+            onOpenTrustRoots ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                data-testid="ovb-untrusted-manage-trust-roots-btn"
+                onClick={onOpenTrustRoots}
+              >
+                {catalog.trustRoots.summaryBar.manageButton}
+              </Button>
+            ) : undefined
+          }
+        />
+      )}
+
+      {isBatchMode && selectedBatchItem?.status === 'skipped' && (
+        <div className="ovb-batch-placeholder" data-testid="batch-inspector-skipped">
+          <AlertCircle size={18} strokeWidth={1.75} aria-hidden="true" />
+          <div>
+            <strong>{catalog.app.ovb.batch.skippedInspectorTitle}</strong>
+            <p className="ovb-text-muted">
+              {selectedBatchItem.skipReason === 'cancelled'
+                ? catalog.app.ovb.batch.skippedCancelledDescription
+                : catalog.app.ovb.batch.skippedFailFastDescription}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {isBatchMode && selectedBatchItem?.status === 'queued' && (
+        <div className="ovb-batch-placeholder" data-testid="batch-inspector-queued">
+          <Layers size={18} strokeWidth={1.75} aria-hidden="true" />
+          <p className="ovb-text-muted">{catalog.app.ovb.batch.queuedInspectorDescription}</p>
+        </div>
+      )}
+
+      {isBatchMode && inspectedError !== null && (
+        <p className="ovb-error-banner" role="alert" data-testid="batch-inspector-error">
+          <AlertCircle size={16} strokeWidth={1.75} aria-hidden="true" />
+          <span>{inspectedError}</span>
+        </p>
+      )}
+
+      <OvbPhaseAccordion
+        phases={inspectedReport?.phases ?? []}
+        receipts={inspectedReport?.receipts ?? []}
+        receiptCount={receiptCount}
+        expandedPhases={expandedPhases}
+        failedOnlyReceipts={failedOnlyReceipts}
+        copiedKey={copiedKey}
+        catalog={catalog}
+        failTone={isUntrustedSigner ? 'warning' : 'error'}
+        onTogglePhase={handleTogglePhase}
+        onToggleFailedOnly={setFailedOnlyReceipts}
+        onCopy={handleCopy}
+      />
+    </>
+  );
+
+  const renderTamperAndMetadataCards = () => (
     <>
       {/* Top Card: Multi-File .ovb Drag-and-Drop Dropzone */}
-      <section className="ovb-card">
+      <div className="ovb-card">
         <div className="ovb-card__header">
           <h2 className="ovb-card__title">{catalog.app.ovb.bundleCardTitle}</h2>
           <span className="ovb-mono-muted">{catalog.app.ovb.bundleFormatTag}</span>
         </div>
 
-        <section
-          aria-label={catalog.app.ovb.batch.dropzoneTitle}
-          className={`ovb-dropzone ${isDraggingOvb ? 'ovb-dropzone--dragging' : ''}`}
-          data-testid="ovb-dropzone"
-          onDragOver={(e) => {
-            e.preventDefault();
-            setIsDraggingOvb(true);
-          }}
-          onDragLeave={() => setIsDraggingOvb(false)}
-          onDrop={onOvbDrop}
+        <button
+          type="button"
+          className="ovb-btn ovb-btn--danger ovb-btn--full"
+          data-testid="btn-tamper-ovb"
+          disabled={
+            wasm.kind !== 'ready' ||
+            inspectedVerifying ||
+            (isBatchMode && (!selectedBatchItem || selectedBatchItem.status === 'skipped'))
+          }
+          onClick={onSimulateTamper}
         >
           <div className="ovb-dropzone__info">
             <div className="ovb-dropzone__icon" aria-hidden="true">
@@ -1135,7 +1347,8 @@ export function OvbVerifierPanel({
               }}
             </HiddenFileTrigger>
           </div>
-        </section>
+          </section>
+        </div>
 
         {ovbError !== null && (
           <div className="ovb-error-banner" data-testid="ovb-error-banner" role="alert">
@@ -1156,8 +1369,70 @@ export function OvbVerifierPanel({
               aria-label={catalog.app.ovb.dismissErrorAriaLabel}
               onClick={() => setOvbError(null)}
             >
-              <X size={15} strokeWidth={2} aria-hidden="true" />
-            </button>
+              <div
+                className="ovb-batch-progress__seg ovb-batch-progress__seg--passed"
+                style={{ width: `${batchCounts.passedPct}%` }}
+              />
+              <div
+                className="ovb-batch-progress__seg ovb-batch-progress__seg--failed"
+                style={{ width: `${batchCounts.failedPct}%` }}
+              />
+              <div
+                className="ovb-batch-progress__seg ovb-batch-progress__seg--skipped"
+                style={{ width: `${batchCounts.skippedPct}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {ovbError !== null && (
+          <div
+            className="ovb-error-banner"
+            role="alert"
+            data-testid="ovb-error-banner"
+            data-error-category={ovbError.category}
+          >
+            <div className="ovb-error-banner__header">
+              <div className="ovb-error-banner__copy">
+                <AlertCircle
+                  size={16}
+                  strokeWidth={1.75}
+                  className="ovb-error-banner__icon"
+                  aria-hidden="true"
+                />
+                <div className="ovb-error-banner__text">
+                  <strong className="ovb-error-banner__summary">{ovbError.summary}</strong>
+                  <p className="ovb-error-banner__hint">{ovbError.hint}</p>
+                </div>
+              </div>
+              <div className="ovb-error-banner__actions">
+                {wasm.kind === 'ready' && (
+                  <button
+                    type="button"
+                    className="ovb-btn ovb-btn--secondary ovb-btn--compact"
+                    data-testid="btn-error-restore-ovb"
+                    disabled={ovbVerifying}
+                    onClick={onReverifyBundle}
+                  >
+                    <RotateCcw size={14} strokeWidth={1.75} aria-hidden="true" />
+                    <span>{catalog.app.ovb.restoreButton}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="ovb-error-banner__dismiss"
+                  data-testid="btn-dismiss-ovb-error"
+                  aria-label={catalog.app.ovb.dismissErrorAriaLabel}
+                  onClick={() => setOvbError(null)}
+                >
+                  <X size={15} strokeWidth={2} aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+            <TechnicalDetails
+              detail={ovbError.rawDetail}
+              ariaLabel={catalog.app.ovb.errorDetailsAriaLabel}
+            />
           </div>
         )}
       </section>
@@ -1272,26 +1547,26 @@ export function OvbVerifierPanel({
         )}
 
         {summary.staleCount > 0 && (
-          <div
-            className="ovb-warning-banner ovb-stale-banner"
-            data-testid="ovb-stale-trust-root-banner"
+          <AlertBanner
+            variant="warning"
             role="status"
-          >
-            <AlertTriangle size={16} strokeWidth={1.75} aria-hidden="true" />
-            <div className="ovb-warning-banner__body">
-              <p>{catalog.app.ovb.batch.staleNotice}</p>
-            </div>
-            <button
-              type="button"
-              className="ovb-btn ovb-btn--primary ovb-btn--compact"
-              data-testid="btn-reverify-stale-all"
-              disabled={wasm.kind !== 'ready' || summary.reverifiableCount === 0}
-              onClick={onReverifyAll}
-            >
-              <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" />
-              <span>{catalog.app.ovb.batch.reverifyAllButton}</span>
-            </button>
-          </div>
+            className="ovb-stale-banner"
+            data-testid="ovb-stale-trust-root-banner"
+            description={catalog.app.ovb.batch.staleNotice}
+            action={
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                data-testid="btn-reverify-stale-all"
+                disabled={wasm.kind !== 'ready' || summary.reverifiableCount === 0}
+                onClick={onReverifyAll}
+              >
+                <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" />
+                <span>{catalog.app.ovb.batch.reverifyAllButton}</span>
+              </Button>
+            }
+          />
         )}
 
         {entries.length === 0 ? (
@@ -1456,34 +1731,26 @@ export function OvbVerifierPanel({
       </section>
 
       {isUntrustedSigner && (
-        <div
-          className="ovb-warning-banner"
-          data-testid="ovb-untrusted-signer-warning"
+        <AlertBanner
+          variant="warning"
           role="status"
-        >
-          <div className="ovb-warning-banner__content">
-            <AlertTriangle
-              size={16}
-              strokeWidth={1.75}
-              className="ovb-warning-banner__icon"
-              aria-hidden="true"
-            />
-            <div className="ovb-warning-banner__body">
-              <strong>{catalog.app.ovb.verdicts.untrusted_signer.title}</strong>
-              <p>{catalog.app.ovb.verdicts.untrusted_signer.description}</p>
-            </div>
-          </div>
-          {onOpenTrustRoots && (
-            <button
-              type="button"
-              className="ovb-btn ovb-btn--secondary ovb-btn--compact ovb-warning-banner__action"
-              data-testid="ovb-untrusted-manage-trust-roots-btn"
-              onClick={onOpenTrustRoots}
-            >
-              {catalog.trustRoots.summaryBar.manageButton}
-            </button>
-          )}
-        </div>
+          data-testid="ovb-untrusted-signer-warning"
+          title={catalog.app.ovb.verdicts.untrusted_signer.title}
+          description={catalog.app.ovb.verdicts.untrusted_signer.description}
+          action={
+            onOpenTrustRoots ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                data-testid="ovb-untrusted-manage-trust-roots-btn"
+                onClick={onOpenTrustRoots}
+              >
+                {catalog.trustRoots.summaryBar.manageButton}
+              </Button>
+            ) : undefined
+          }
+        />
       )}
 
       {selectedEntry && (
