@@ -364,6 +364,7 @@ def check_document(
     errors: list[tuple[int, str, str]] = []
 
     for lineno, line in iter_non_fenced_lines(text):
+        external_link_spans: list[tuple[int, int]] = []
         # 1. Check relative Markdown links [text](target)
         external_link_spans: list[tuple[int, int]] = []
         for match in MD_LINK_RE.finditer(line):

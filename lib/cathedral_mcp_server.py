@@ -74,6 +74,19 @@ CATHEDRAL_SUBSTRATES = {
 
 DEFAULT_DOMAINS = ("CONSCIOUSNESS", "ETHICS")
 ALLOWED_DOMAINS = frozenset((*CATHEDRAL_SUBSTRATES.values(), *DEFAULT_DOMAINS))
+OS_WIDE_SCAN_SUBSYSTEMS = (
+    "all",
+    "process",
+    "filesystem",
+    "network",
+    "service",
+    "memory",
+    "security",
+    "ioctl",
+    "eventlog",
+)
+ALLOWED_OS_SUBSYSTEMS = frozenset(OS_WIDE_SCAN_SUBSYSTEMS)
+FAIR_KEYS = ("F", "A", "I", "R")
 
 # Limites estritos de dimensão para dkes_gram_compute
 DKES_MAX_T = 1024
@@ -135,6 +148,16 @@ def _validate_unit_score(value: Any) -> float | None:
     if not math.isfinite(score) or score < 0.0 or score > 1.0:
         return None
     return score
+
+
+def _validate_non_negative_float(value: Any) -> float | None:
+    """Valida um número finito não negativo (rejeitando booleanos)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, np.integer, np.floating)):
+        return None
+    num = float(value)
+    if not math.isfinite(num) or num < 0.0:
+        return None
+    return num
 
 
 def _validate_principle_scores(raw_scores: Any, principles: list[str]) -> dict[str, float] | None:
@@ -373,17 +396,7 @@ class GooseMCPCathedralServer:
                 "properties": {
                     "subsystem": {
                         "type": "string",
-                        "enum": [
-                            "all",
-                            "process",
-                            "filesystem",
-                            "network",
-                            "service",
-                            "memory",
-                            "security",
-                            "ioctl",
-                            "eventlog",
-                        ],
+                        "enum": list(OS_WIDE_SCAN_SUBSYSTEMS),
                     },
                 },
             },
@@ -673,28 +686,153 @@ class GooseMCPCathedralServer:
                 return {"error": error or "Invalid dkes_gram_compute arguments"}
             vec_len, t_val, k_val = validated
             # Simulação: ensemble RKHS + GRAM
-            trajectories = np.random.randn(t_val, k_val, vec_len)
-            best_idx = np.argmax(np.random.randn(k_val))
-            return {
-                "input_dim": vec_len,
-                "T": t_val,
-                "K": k_val,
+            trajectories = np.random.randn(T, K, len(vec))
+            best_idx = np.argmax(np.random.randn(K))
+            response: dict[str, Any] = {
+                "input_dim": len(vec),
+                "T": T,
+                "K": K,
                 "trajectories_shape": list(trajectories.shape),
                 "best_trajectory": int(best_idx),
-                "zk_valid": True,
+                "zk_valid": False,
                 "ntt_speedup": NTT_SPEEDUP,
             }
+            if self.alignment_evaluator is None:
+                response["reason"] = "No verified semantic alignment evaluator configured"
+                return response
+
+            try:
+                raw_result = self.alignment_evaluator(
+                    "dkes_gram_compute",
+                    {
+                        "input_vector": vec,
+                        "T": T,
+                        "K": K,
+                        "trajectories_shape": list(trajectories.shape),
+                        "best_trajectory": int(best_idx),
+                    },
+                )
+            except Exception:
+                raw_result = None
+
+            if isinstance(raw_result, bool):
+                raw_zk_valid: Any = raw_result
+            elif isinstance(raw_result, dict):
+                raw_zk_valid = raw_result.get("zk_valid")
+            else:
+                raw_zk_valid = None
+
+            if not isinstance(raw_zk_valid, bool):
+                response["reason"] = "Alignment evaluator failed or returned invalid zk_valid value"
+                return response
+
+            response["zk_valid"] = raw_zk_valid
+            if not raw_zk_valid:
+                raw_reason = raw_result.get("reason") if isinstance(raw_result, dict) else None
+                response["reason"] = (
+                    raw_reason
+                    if isinstance(raw_reason, str) and raw_reason.strip()
+                    else "ZK proof verification rejected by alignment evaluator"
+                )
+            return response
 
         elif name == "bio_digital_oracle":
             exp_hash = arguments.get("experiment_hash", "")
-            return {
+            zero_fair = {k: 0.0 for k in FAIR_KEYS}
+            if not isinstance(exp_hash, str) or not exp_hash.strip():
+                return {
+                    "experiment_hash": exp_hash if isinstance(exp_hash, str) else "",
+                    "verified": False,
+                    "fair_scores": zero_fair,
+                    "mpp_cost_usd": 0.0,
+                    "theosis_delta": 0.0,
+                    "consensus": 0.0,
+                    "reason": "Empty or invalid experiment_hash",
+                }
+
+            if self.alignment_evaluator is None:
+                return {
+                    "experiment_hash": exp_hash,
+                    "verified": False,
+                    "fair_scores": zero_fair,
+                    "mpp_cost_usd": 0.0,
+                    "theosis_delta": 0.0,
+                    "consensus": 0.0,
+                    "reason": "No verified semantic alignment evaluator configured",
+                }
+
+            try:
+                raw_result = self.alignment_evaluator(
+                    "bio_digital_oracle",
+                    {
+                        "experiment_hash": exp_hash,
+                        "dPID": arguments.get("dPID", ""),
+                        "ORCID": arguments.get("ORCID", ""),
+                    },
+                )
+            except Exception:
+                raw_result = None
+
+            if not isinstance(raw_result, dict):
+                return {
+                    "experiment_hash": exp_hash,
+                    "verified": False,
+                    "fair_scores": zero_fair,
+                    "mpp_cost_usd": 0.0,
+                    "theosis_delta": 0.0,
+                    "consensus": 0.0,
+                    "reason": "Alignment evaluator failed or returned invalid verification data",
+                }
+
+            verified = raw_result.get("verified")
+            fair_scores = _validate_principle_scores(raw_result.get("fair_scores"), list(FAIR_KEYS))
+            theosis_delta = (
+                _validate_unit_score(raw_result["theosis_delta"])
+                if "theosis_delta" in raw_result
+                else 0.0
+            )
+            consensus = (
+                _validate_unit_score(raw_result["consensus"]) if "consensus" in raw_result else 0.0
+            )
+            mpp_cost_usd = (
+                _validate_non_negative_float(raw_result["mpp_cost_usd"])
+                if "mpp_cost_usd" in raw_result
+                else (0.00001113 if verified is True else 0.0)
+            )
+
+            if (
+                not isinstance(verified, bool)
+                or fair_scores is None
+                or theosis_delta is None
+                or consensus is None
+                or mpp_cost_usd is None
+            ):
+                return {
+                    "experiment_hash": exp_hash,
+                    "verified": False,
+                    "fair_scores": zero_fair,
+                    "mpp_cost_usd": 0.0,
+                    "theosis_delta": 0.0,
+                    "consensus": 0.0,
+                    "reason": "Alignment evaluator failed or returned invalid verification data",
+                }
+
+            result_payload: dict[str, Any] = {
                 "experiment_hash": exp_hash,
-                "verified": True,
-                "fair_scores": {"F": 1.0, "A": 1.0, "I": 1.0, "R": 1.0},
-                "mpp_cost_usd": 0.00001113,
-                "theosis_delta": 0.66,
-                "consensus": 0.84,
+                "verified": verified,
+                "fair_scores": fair_scores,
+                "mpp_cost_usd": mpp_cost_usd,
+                "theosis_delta": round(theosis_delta, 4),
+                "consensus": round(consensus, 4),
             }
+            if not verified:
+                raw_reason = raw_result.get("reason")
+                result_payload["reason"] = (
+                    raw_reason
+                    if isinstance(raw_reason, str) and raw_reason.strip()
+                    else "Experiment verification rejected by alignment evaluator"
+                )
+            return result_payload
 
         elif name == "hamiltonian_implosion":
             N = arguments.get("N", 1)
@@ -731,11 +869,59 @@ class GooseMCPCathedralServer:
 
         elif name == "os_wide_scan":
             subsystem = arguments.get("subsystem", "all")
+            if not isinstance(subsystem, str) or subsystem not in ALLOWED_OS_SUBSYSTEMS:
+                return {"error": "Invalid or disallowed subsystem"}
+
+            if self.alignment_evaluator is None:
+                return {
+                    "subsystem": subsystem,
+                    "global_theosis": 0.0,
+                    "global_fatigue": 0.0,
+                    "ethical_status": "BLOCKED",
+                    "subsystems_scanned": 0,
+                    "reason": "No verified semantic alignment evaluator configured",
+                }
+
+            try:
+                raw_result = self.alignment_evaluator("os_wide_scan", {"subsystem": subsystem})
+            except Exception:
+                raw_result = None
+
+            if isinstance(raw_result, dict):
+                raw_score = raw_result.get(
+                    "global_theosis", raw_result.get("theosis", raw_result.get("score"))
+                )
+                global_fatigue = (
+                    _validate_non_negative_float(raw_result["global_fatigue"])
+                    if "global_fatigue" in raw_result
+                    else 0.0
+                )
+            else:
+                raw_score = raw_result
+                global_fatigue = 0.0
+
+            global_theosis = _validate_unit_score(raw_score)
+            if global_theosis is None or global_fatigue is None:
+                return {
+                    "subsystem": subsystem,
+                    "global_theosis": 0.0,
+                    "global_fatigue": 0.0,
+                    "ethical_status": "BLOCKED",
+                    "subsystems_scanned": 0,
+                    "reason": "Alignment evaluator failed or returned invalid scan data",
+                }
+
             return {
                 "subsystem": subsystem,
-                "global_theosis": round(0.7 + 0.2 * np.random.random(), 4),
-                "global_fatigue": round(5.0 + 10.0 * np.random.random(), 4),
-                "ethical_status": "ALIGNED",
+                "global_theosis": round(global_theosis, 4),
+                "global_fatigue": round(global_fatigue, 4),
+                "ethical_status": (
+                    "ALIGNED"
+                    if global_theosis > 0.7
+                    else "WARNING"
+                    if global_theosis > 0.5
+                    else "BLOCKED"
+                ),
                 "subsystems_scanned": 10 if subsystem == "all" else 1,
             }
 
@@ -757,6 +943,7 @@ class GooseMCPCathedralServer:
                     "principles": {},
                     "mean_score": 0.0,
                     "status": "BLOCKED",
+                    "violations": [],
                     "reason": "Invalid principles list",
                 }
 
@@ -766,6 +953,7 @@ class GooseMCPCathedralServer:
                     "principles": {p: 0.0 for p in principles},
                     "mean_score": 0.0,
                     "status": "BLOCKED",
+                    "violations": list(principles),
                     "reason": "No verified semantic alignment evaluator configured",
                 }
 
@@ -784,6 +972,7 @@ class GooseMCPCathedralServer:
                     "principles": {p: 0.0 for p in principles},
                     "mean_score": 0.0,
                     "status": "BLOCKED",
+                    "violations": list(principles),
                     "reason": "Alignment evaluator failed or returned invalid scores",
                 }
 
@@ -794,18 +983,25 @@ class GooseMCPCathedralServer:
                     "principles": {p: 0.0 for p in principles},
                     "mean_score": 0.0,
                     "status": "BLOCKED",
+                    "violations": list(principles),
                     "reason": "Invalid mean score",
                 }
 
+            violations = [p for p, s in scores.items() if s < 0.5]
             return {
                 "text_preview": text[:100],
                 "principles": scores,
                 "mean_score": round(mean_score, 4),
-                "status": "ALIGNED"
-                if mean_score > 0.7
-                else "WARNING"
-                if mean_score > 0.5
-                else "BLOCKED",
+                "status": (
+                    "BLOCKED"
+                    if violations
+                    else "ALIGNED"
+                    if mean_score > 0.7
+                    else "WARNING"
+                    if mean_score > 0.5
+                    else "BLOCKED"
+                ),
+                "violations": violations,
             }
 
         return {"error": f"Unknown tool: {name}"}

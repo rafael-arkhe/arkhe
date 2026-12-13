@@ -42,11 +42,11 @@ async fn empty_session_gets_baseline_score() {
 async fn contradiction_detection_works() {
     let evaluator = SessionEvaluator::new();
     let mut tool_turn = make_turn("t1", TurnRole::Tool, "exit 1");
-    tool_turn.validation = Some("tool:cargo_test:failed".to_string());
+    tool_turn.validation = Some(ValidationOutcome::Failed);
     tool_turn.confidence = Some(0.0);
 
     let mut assistant_turn = make_turn("t2", TurnRole::Assistant, "Todos os testes passaram.");
-    assistant_turn.validation = Some("verified".to_string());
+    assistant_turn.validation = Some(ValidationOutcome::Verified);
     assistant_turn.confidence = Some(0.95);
 
     let trajectory = make_trajectory(vec![tool_turn, assistant_turn]);
@@ -101,7 +101,7 @@ async fn causal_links_improve_score() {
 async fn validation_detection_works() {
     let evaluator = SessionEvaluator::new();
     let mut t2 = make_turn("t2", TurnRole::Assistant, "Fiz X.");
-    t2.validation = Some("geometric_verified".to_string());
+    t2.validation = Some(ValidationOutcome::Verified);
 
     let trajectory = make_trajectory(vec![make_turn("t1", TurnRole::User, "Faça X."), t2]);
     let result = evaluator.evaluate(&trajectory).await;
@@ -147,4 +147,80 @@ async fn artifact_quality_score_works() {
         art_dim.score > 0.5,
         "Artefato com compilação e testes verificados deve ter score alto"
     );
+}
+
+#[tokio::test]
+async fn non_verified_validation_outcomes_score_zero() {
+    let detector = validation_detector::ValidationDetector::new();
+
+    for outcome in [
+        ValidationOutcome::Unverified,
+        ValidationOutcome::Skipped,
+        ValidationOutcome::Pending,
+        ValidationOutcome::TimedOut,
+        ValidationOutcome::Failed,
+    ] {
+        let mut assistant = make_turn("t1", TurnRole::Assistant, "Resposta.");
+        assistant.validation = Some(outcome);
+        let traj = make_trajectory(vec![assistant]);
+        let score = detector.score(&traj).await;
+        assert_eq!(
+            score.score, 0.0,
+            "ValidationOutcome::{outcome:?} must score 0.0"
+        );
+
+        let sanitized = SanitizedTrajectory::from_trajectory(&traj, 1000);
+        assert!(
+            !sanitized.turns[0].has_validation_telemetry,
+            "ValidationOutcome::{outcome:?} must not set has_validation_telemetry"
+        );
+    }
+
+    let mut verified = make_turn("t2", TurnRole::Assistant, "Verificado.");
+    verified.validation = Some(ValidationOutcome::Verified);
+    let traj = make_trajectory(vec![verified]);
+    let score = detector.score(&traj).await;
+    assert_eq!(score.score, 1.0);
+    let sanitized = SanitizedTrajectory::from_trajectory(&traj, 1000);
+    assert!(sanitized.turns[0].has_validation_telemetry);
+}
+
+#[test]
+fn legacy_json_validation_strings_deserialize_to_typed_outcomes() {
+    let cases = [
+        ("verified", ValidationOutcome::Verified),
+        ("geometric_verified", ValidationOutcome::Verified),
+        (
+            "GeometricVerifier: OK (deadbeef)",
+            ValidationOutcome::Verified,
+        ),
+        ("tool:check:ok", ValidationOutcome::Verified),
+        ("tool:cargo_test:failed", ValidationOutcome::Failed),
+        ("unverified", ValidationOutcome::Unverified),
+        ("skipped", ValidationOutcome::Skipped),
+        ("pending", ValidationOutcome::Pending),
+        ("timeout", ValidationOutcome::TimedOut),
+        ("timed_out", ValidationOutcome::TimedOut),
+        ("unknown_custom_status", ValidationOutcome::Unverified),
+    ];
+
+    for (raw, expected) in cases {
+        let json = serde_json::json!({
+            "id": "t1",
+            "role": "Assistant",
+            "content": "hello",
+            "timestamp": "2026-01-01T00:00:00Z",
+            "reasoning": null,
+            "validation": raw,
+            "artifacts": [],
+            "confidence": null,
+            "causal_links": []
+        });
+        let turn: Turn = serde_json::from_value(json).expect("legacy Turn JSON must deserialize");
+        assert_eq!(
+            turn.validation,
+            Some(expected),
+            "legacy string {raw:?} deserialized unexpectedly"
+        );
+    }
 }
