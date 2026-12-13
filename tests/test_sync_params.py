@@ -65,6 +65,19 @@ def test_generate_and_check_roundtrip_updates_build_manifest(tmp_path: Path) -> 
     assert sync_params.main(["--check", "--root", str(ws)]) == 1
     assert sync_params.main(["--generate", "--root", str(ws)]) == 0
     assert sync_params.main(["--check", "--root", str(ws)]) == 0
+    assert sync_agi_params.main(["--check", "--root", str(ws)]) == 0
+
+    header_text = (ws / sync_params.C_AGI_VALIDATORS_HEADER_REL).read_text(encoding="utf-8")
+    assert "#define ARKHE_AGI_SAFETY_THRESHOLD_E6      850000ULL" in header_text
+
+    # Executar sync_agi_params.py --generate deve produzir exatamente os mesmos artefatos
+    expected_kernel = (ws / sync_params.LEAN_KERNEL_MODULE_REL).read_text(encoding="utf-8")
+    expected_manifest = (ws / sync_params.BUILD_MANIFEST_REL).read_text(encoding="utf-8")
+    assert sync_agi_params.main(["--generate", "--root", str(ws)]) == 0
+    assert (ws / sync_params.LEAN_KERNEL_MODULE_REL).read_text(encoding="utf-8") == expected_kernel
+    assert (ws / sync_params.C_AGI_VALIDATORS_HEADER_REL).read_text(encoding="utf-8") == header_text
+    assert (ws / sync_params.BUILD_MANIFEST_REL).read_text(encoding="utf-8") == expected_manifest
+    assert sync_params.main(["--check", "--root", str(ws)]) == 0
 
 
 @pytest.mark.parametrize(
@@ -73,6 +86,7 @@ def test_generate_and_check_roundtrip_updates_build_manifest(tmp_path: Path) -> 
         sync_zeno_params.LEAN_MODULE_REL,
         sync_agi_params.LEAN_MODULE_REL,
         sync_params.LEAN_KERNEL_MODULE_REL,
+        sync_params.C_AGI_VALIDATORS_HEADER_REL,
         sync_agi_params.PYTHON_MODULE_REL,
         sync_agi_params.RUST_MODULE_REL,
     ],
@@ -84,15 +98,22 @@ def test_manual_edit_in_any_generated_artifact_fails_check(
     target = ws / target_rel
     target.write_text(target.read_text(encoding="utf-8") + "\n/* drift */\n", encoding="utf-8")
     assert sync_params.main(["--check", "--root", str(ws)]) == 1
+    if target_rel == sync_params.C_AGI_VALIDATORS_HEADER_REL:
+        assert sync_agi_params.main(["--check", "--root", str(ws)]) == 1
 
 
-def test_tampered_build_manifest_hash_fails_check(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "source_key",
+    ["AGIKernelParams.lean", "agi_validators.h", "lakefile.toml"],
+)
+def test_tampered_build_manifest_hash_fails_check(tmp_path: Path, source_key: str) -> None:
     ws = _stage_full_workspace(tmp_path)
     bm_path = ws / sync_params.BUILD_MANIFEST_REL
     data = json.loads(bm_path.read_text(encoding="utf-8"))
-    data["sources"]["AGIKernelParams.lean"]["sha256"] = "0" * 64
+    data["sources"][source_key]["sha256"] = "0" * 64
     bm_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     assert sync_params.main(["--check", "--root", str(ws)]) == 1
+    assert sync_agi_params.main(["--check", "--root", str(ws)]) == 1
 
 
 @pytest.mark.parametrize(

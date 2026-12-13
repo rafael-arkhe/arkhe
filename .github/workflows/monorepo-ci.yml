@@ -216,7 +216,6 @@ jobs:
                 arkhe-saturon/*|\
                 arkhe-soc-tlm/*|\
                 arkhe-monorepo/arkhe-spectral/*|\
-                crates/*|\
                 .github/workflows/monorepo-ci.yml)
                   isolated_rust_workspaces=true
                   ;;
@@ -363,7 +362,6 @@ jobs:
           - arkhe-saturon
           - arkhe-soc-tlm
           - arkhe-monorepo/arkhe-spectral
-          - crates
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
