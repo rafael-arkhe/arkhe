@@ -789,7 +789,8 @@ pub fn verify_ovb_bundle_inner(bundle_bytes: &[u8]) -> OvbVerificationReport {
 
 /// Runs the complete 10-phase offline verification pipeline over raw `.ovb` ZIP
 /// bytes, optionally enforcing that the manifest's ML-DSA-65 public key is
-/// present in `trust_root` (fail-closed), using the environment locale.
+/// present in `trust_root` (fail-closed), returning canonical English labels and
+/// structured diagnostic codes.
 ///
 /// Never panics on untrusted or malformed input.
 #[must_use]
@@ -797,7 +798,7 @@ pub fn verify_ovb_bundle_with_trust_root_inner(
     bundle_bytes: &[u8],
     trust_root: Option<&TrustRoot>,
 ) -> OvbVerificationReport {
-    verify_ovb_bundle_with_locale_inner(bundle_bytes, trust_root, Locale::from_env())
+    verify_ovb_bundle_with_locale_inner(bundle_bytes, trust_root, Locale::EnUs)
 }
 
 fn localize_ovb_diag(
@@ -1032,6 +1033,22 @@ fn localize_ovb_diag(
     }
 }
 
+fn static_phase_l10n_key(phase_key: &str) -> Option<&'static str> {
+    match phase_key {
+        "zip_parse" => Some("ovb.phase.zip_parse"),
+        "manifest_cbor" => Some("ovb.phase.manifest_cbor"),
+        "mldsa65_signature" => Some("ovb.phase.mldsa65_signature"),
+        "bundle_id" => Some("ovb.phase.bundle_id"),
+        "file_integrity" => Some("ovb.phase.file_integrity"),
+        "wasm_digest" => Some("ovb.phase.wasm_digest"),
+        "execution_policy" => Some("ovb.phase.execution_policy"),
+        "afir_receipts" => Some("ovb.phase.afir_receipts"),
+        "mmr_consistency" => Some("ovb.phase.mmr_consistency"),
+        "final_verdict" => Some("ovb.phase.final_verdict"),
+        _ => None,
+    }
+}
+
 fn static_check_l10n_key(check_id: &str) -> Option<&'static str> {
     match check_id {
         "1.1" => Some("ovb.check.1_1.label"),
@@ -1082,7 +1099,6 @@ pub fn verify_ovb_bundle_with_locale_inner(
     trust_root: Option<&TrustRoot>,
     locale: Locale,
 ) -> OvbVerificationReport {
-    let locale = Locale::from_env();
     let mut metadata = OvbMetadata {
         archive_bytes: bundle_bytes.len(),
         ..OvbMetadata::default()
@@ -2213,13 +2229,59 @@ pub fn verify_ovb_bundle_with_locale_inner(
     let mut phases = earlier_phases;
     phases.push(phase10);
 
+    if locale != Locale::EnUs {
+        for receipt in &mut receipts_out {
+            let fallback_en = format!("receipt #{:02}", receipt.index + 1);
+            if receipt.receipt_id == fallback_en {
+                let idx_str = format!("{:02}", receipt.index + 1);
+                receipt.receipt_id =
+                    t_fmt_for(locale, "ovb.receipt.fallback_id", &[("index", &idx_str)]);
+            }
+            if let Some(code) = receipt.code.as_deref() {
+                if let Some(localized) = localize_ovb_diag(code, receipt.params.as_ref(), locale) {
+                    receipt.error = Some(localized);
+                }
+            }
+        }
+    }
+
     for phase in &mut phases {
         if let Some(key) = static_phase_l10n_key(&phase.key) {
             phase.label = t_for(locale, key).to_string();
         }
-        for check in &mut phase.checks {
-            if let Some(key) = static_check_l10n_key(&check.id) {
+        for (check_idx, check) in phase.checks.iter_mut().enumerate() {
+            if locale != Locale::EnUs && phase.number == 8 {
+                if receipts_out.is_empty() && check.id == "8.1" {
+                    check.label = t_for(locale, "ovb.check.8_1.label").to_string();
+                } else if let Some(receipt) = receipts_out.get(check_idx) {
+                    check.label = t_fmt_for(
+                        locale,
+                        "ovb.receipt.label",
+                        &[
+                            ("id", receipt.receipt_id.as_str()),
+                            ("path", receipt.path.as_str()),
+                        ],
+                    );
+                }
+            } else if let Some(key) = static_check_l10n_key(&check.id) {
                 check.label = t_for(locale, key).to_string();
+            }
+
+            if locale != Locale::EnUs {
+                if let Some(code) = check.code.as_deref() {
+                    if let Some(localized) = localize_ovb_diag(code, check.params.as_ref(), locale)
+                    {
+                        check.detail = Some(localized);
+                    }
+                }
+            }
+        }
+
+        if locale != Locale::EnUs {
+            if let Some(code) = phase.code.as_deref() {
+                if let Some(localized) = localize_ovb_diag(code, phase.params.as_ref(), locale) {
+                    phase.error = Some(localized);
+                }
             }
         }
     }
@@ -2231,9 +2293,16 @@ pub fn verify_ovb_bundle_with_locale_inner(
     let ok = passed_phases == total_phases && passed_checks == total_checks;
     let verdict_kind = derive_verdict_kind(ok, &phases);
     let first_failed_phase = phases.iter().find(|p| p.error.is_some());
-    let error = first_failed_phase.and_then(|p| p.error.clone());
+    let mut error = first_failed_phase.and_then(|p| p.error.clone());
     let code = first_failed_phase.and_then(|p| p.code.clone());
     let params = first_failed_phase.and_then(|p| p.params.clone());
+    if locale != Locale::EnUs {
+        if let Some(diag_code) = code.as_deref() {
+            if let Some(localized) = localize_ovb_diag(diag_code, params.as_ref(), locale) {
+                error = Some(localized);
+            }
+        }
+    }
 
     OvbVerificationReport {
         ok,
@@ -3206,18 +3275,18 @@ mod tests {
         assert_eq!(report.total_phases, 10);
         assert_eq!(report.passed_checks, 45);
         assert_eq!(report.total_checks, 45);
-        assert_eq!(report.phases[4].label, "5. Integridade de arquivos");
+        assert_eq!(report.phases[4].label, "5. File integrity");
         let expected_labels = [
-            ("zip_parse", "1. Leitura do arquivo ZIP"),
-            ("manifest_cbor", "2. Manifesto CBOR"),
-            ("mldsa65_signature", "3. Assinatura ML-DSA-65"),
-            ("bundle_id", "4. Identificador do pacote (BLAKE3)"),
-            ("file_integrity", "5. Integridade de arquivos"),
-            ("wasm_digest", "6. Resumo fixado do verificador"),
-            ("execution_policy", "7. Política de execução"),
-            ("afir_receipts", "8. Recibos AFiR"),
-            ("mmr_consistency", "9. Prova de consistência MMR"),
-            ("final_verdict", "10. Veredito final"),
+            ("zip_parse", "1. ZIP archive parsing"),
+            ("manifest_cbor", "2. CBOR manifest"),
+            ("mldsa65_signature", "3. ML-DSA-65 signature"),
+            ("bundle_id", "4. Bundle ID (BLAKE3)"),
+            ("file_integrity", "5. File integrity"),
+            ("wasm_digest", "6. Pinned runtime digest"),
+            ("execution_policy", "7. Execution policy"),
+            ("afir_receipts", "8. AFiR Receipts"),
+            ("mmr_consistency", "9. MMR consistency proof"),
+            ("final_verdict", "10. Final verdict"),
         ];
         for (phase, (expected_key, expected_label)) in
             report.phases.iter().zip(expected_labels.iter())
