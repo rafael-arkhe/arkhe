@@ -54,6 +54,7 @@ function defaultMockValidateTrustRoot(json: string): Promise<TrustRootValidation
 
 const dummyOvbReport: OvbVerificationReport = {
   ok: true,
+  verdictKind: 'verified',
   passedPhases: 10,
   totalPhases: 10,
   passedChecks: 44,
@@ -160,7 +161,7 @@ describe('Inline TrustRootSelector in legacy verifier form', () => {
     await waitForCondition(() =>
       (
         container.querySelector('[data-testid="trust-root-validation-badge"]')?.textContent ?? ''
-      ).includes('3 chaves Ed25519 válidas'),
+      ).includes('3 chaves válidas'),
     );
 
     const select = container.querySelector<HTMLSelectElement>(

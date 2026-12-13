@@ -7,6 +7,7 @@ import type { AttestationReport, OvbVerificationReport, VerifyApi } from './veri
 
 const VALID_OVB_REPORT: OvbVerificationReport = {
   ok: true,
+  verdictKind: 'verified',
   passedPhases: 10,
   totalPhases: 10,
   passedChecks: 44,

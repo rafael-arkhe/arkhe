@@ -17,7 +17,7 @@ import os
 import sys
 import urllib.error
 import urllib.request
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -107,16 +107,21 @@ def _canonical_evidence_bundle_for_digest(bundle: Mapping[str, Any]) -> dict[str
     return canonical_bundle
 
 
-def compute_evidence_bundle_digest(bundle: Mapping[str, Any]) -> str:
+def compute_evidence_bundle_digest(
+    bundle: Mapping[str, Any],
+    *,
+    trusted_pubkeys: Collection[str] | None = None,
+) -> str:
     """Valida o bundle ``arkhe.rsi.step_delta.v2`` e retorna seu digest BLAKE3 determinístico.
 
-    O bundle completo (incluindo a assinatura BIP-340 em ``nostr_event.sig`` e os
-    metadados de relógio) é validado antes do cálculo. O digest BLAKE3 é calculado
-    sobre um payload canônico que exclui ``nostr_event.sig`` e campos voláteis de
-    relógio (``nostr_event.created_at``, ``nostr_event.id``, ``content.timestamp`` e
-    ``content.state_digest``), preservando determinismo sob ``aux_rand`` aleatório.
+    O bundle completo (incluindo a assinatura BIP-340 em ``nostr_event.sig`` contra
+    ``trusted_pubkeys`` e os metadados de relógio) é validado antes do cálculo.
+    O digest BLAKE3 é calculado sobre um payload canônico que exclui ``nostr_event.sig``
+    e campos voláteis de relógio (``nostr_event.created_at``, ``nostr_event.id``,
+    ``content.timestamp`` e ``content.state_digest``), preservando determinismo sob
+    ``aux_rand`` aleatório.
     """
-    rsi_evidence.validate_evidence_bundle(bundle)
+    rsi_evidence.validate_evidence_bundle(bundle, trusted_pubkeys=trusted_pubkeys)
     canonical_payload = _canonical_evidence_bundle_for_digest(bundle)
     return rsi_evidence.blake3_hex(rsi_evidence.canonical_json_bytes(canonical_payload))
 
