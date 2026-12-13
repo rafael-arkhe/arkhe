@@ -220,8 +220,6 @@ export function TrustRootSelector({
         <div className="app-trust-root__actions">
           <HiddenFileTrigger
             accept=".json,application/json"
-            tabIndex={-1}
-            aria-hidden="true"
             className="hidden"
             aria-label={picker.importButton}
             data-testid="trust-root-import-input"

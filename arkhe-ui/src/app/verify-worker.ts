@@ -26,7 +26,7 @@ import {
 export interface VerifyWorkerDependencies {
   initWasm: () => Promise<unknown>;
   verifyAttestation: (attestationJson: string, trustRootJson: string) => string;
-  verifyOvbBundle?: (bundleBytes: Uint8Array) => string;
+  verifyOvbBundle?: (bundleBytes: Uint8Array, trustRootJson?: string) => string;
   verifyOvbBundleWithTrustRoot?: (bundleBytes: Uint8Array, trustRootJson: string) => string;
   tamperOvbReceiptByte?: (bundleBytes: Uint8Array, receiptIndex: number) => Uint8Array;
   validateTrustRoot?: (trustRootJson: string) => string;
@@ -96,7 +96,7 @@ export function createVerifyWorkerHandler(
         if (trimmedTrustRoot.length > 0 && deps.verifyOvbBundleWithTrustRoot) {
           reportJson = deps.verifyOvbBundleWithTrustRoot(request.bundleBytes, trimmedTrustRoot);
         } else if (deps.verifyOvbBundle) {
-          reportJson = deps.verifyOvbBundle(request.bundleBytes);
+          reportJson = deps.verifyOvbBundle(request.bundleBytes, request.trustRootJson);
         } else if (deps.verifyOvbBundleWithTrustRoot) {
           reportJson = deps.verifyOvbBundleWithTrustRoot(request.bundleBytes, trimmedTrustRoot);
         } else {

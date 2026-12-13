@@ -7,12 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
-import {
-  installPrebuiltWasm,
-  parseSha256Sums,
-  sha256Hex,
-  verifySha256,
-} from './ensure-wasm.mjs';
+import { installPrebuiltWasm, parseSha256Sums, sha256Hex, verifySha256 } from './ensure-wasm.mjs';
 
 const SCRIPT_DIR = import.meta.dirname;
 const ENSURE_WASM_PATH = path.join(SCRIPT_DIR, 'ensure-wasm.mjs');
@@ -219,7 +214,7 @@ describe('ensure-wasm prebuilt fallback and integrity verification', () => {
           });
 
           assert.notEqual(proc.status, 0);
-          assert.match(proc.stdout, /falling back to verified prebuilt pkg-web/);
+          assert.match(proc.stdout, /falling back to verified prebuilt @arkhe\/verify-wasm/);
           assert.match(proc.stderr, /SHA-256 integrity check failed/);
         },
       );

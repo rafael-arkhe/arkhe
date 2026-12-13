@@ -2,9 +2,15 @@ import {
   Badge,
   Button,
   FileDropzone,
+  LiveAnnouncerContext,
   ScrollableRegion,
   StatusBadge,
+  Tab,
+  TabList,
+  TabPanel,
+  Tabs,
   Textarea,
+  useLiveAnnouncer,
   useLocale,
 } from '@arkhe/ui';
 import {
@@ -71,7 +77,6 @@ export interface GgufWorkbenchViewProps {
 }
 
 type DetailTab = 'overview' | 'metadata' | 'attestation';
-const DETAIL_TABS: readonly DetailTab[] = ['overview', 'metadata', 'attestation'];
 
 function fileNameFromPath(filePath: string): string {
   const normalized = filePath.replace(/\\/g, '/');
@@ -148,37 +153,9 @@ export function GgufWorkbenchView({
 
   const mountedRef = useRef(true);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const tabRefs = useRef<Record<DetailTab, HTMLButtonElement | null>>({
-    overview: null,
-    metadata: null,
-    attestation: null,
-  });
-  const tabIdPrefix = useId();
   const searchInputId = useId();
   const attestationInputId = useId();
   const trustRootInputId = useId();
-
-  const handleTabKeyDown = useCallback(
-    (event: KeyboardEvent<HTMLButtonElement>, tab: DetailTab) => {
-      const idx = DETAIL_TABS.indexOf(tab);
-      let nextTab: DetailTab | null = null;
-      if (event.key === 'ArrowRight') {
-        nextTab = DETAIL_TABS[(idx + 1) % DETAIL_TABS.length] ?? null;
-      } else if (event.key === 'ArrowLeft') {
-        nextTab = DETAIL_TABS[(idx - 1 + DETAIL_TABS.length) % DETAIL_TABS.length] ?? null;
-      } else if (event.key === 'Home') {
-        nextTab = DETAIL_TABS[0] ?? null;
-      } else if (event.key === 'End') {
-        nextTab = DETAIL_TABS[DETAIL_TABS.length - 1] ?? null;
-      }
-      if (nextTab !== null) {
-        event.preventDefault();
-        setActiveTab(nextTab);
-        tabRefs.current[nextTab]?.focus();
-      }
-    },
-    [],
-  );
 
   useEffect(() => {
     mountedRef.current = true;

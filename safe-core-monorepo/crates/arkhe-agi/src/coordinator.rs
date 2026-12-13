@@ -16,7 +16,7 @@ use crate::session::{RecordedToolTurn, RecordedTurn, SessionHistory};
 use crate::trajectory::TrajectoryStore;
 use crate::workflow::{WorkflowConfig, WorkflowOutput, WorkflowRuntime};
 use arkhe_core::{
-    AgentMemory, ArkheError, ArkheResult, MemoryEntry, SafetyVerdict, SafetyVerifier,
+    AgentMemory, ArkheError, ArkheResult, MemoryEntry, MemoryLayer, SafetyVerdict, SafetyVerifier,
 };
 use arkhe_evidence_client::EvidentialClient;
 use arkhe_geometric_verifier::{
@@ -295,7 +295,7 @@ where
     /// `recent_history`, screens each entry through [`PromptGuard`], and formats
     /// an explicitly delimited untrusted `ChatMessage::user` block within
     /// `self.config.max_memory_chars`.
-    async fn build_recalled_memory_message(
+    async fn build_recalled_memory_block(
         &self,
         user_input: &str,
         recent_history: &[ChatMessage],
@@ -350,7 +350,7 @@ where
                 };
                 let truncated: String = sanitized.trim().chars().take(max_chars).collect();
                 if !truncated.is_empty() {
-                    return Some(ChatMessage::user(&truncated));
+                    return Some(truncated);
                 }
             }
             return None;
@@ -426,7 +426,7 @@ where
         }
 
         if added_any {
-            Some(ChatMessage::user(&format!("{opening}{body}{closing}")))
+            Some(format!("{opening}{body}{closing}"))
         } else {
             None
         }

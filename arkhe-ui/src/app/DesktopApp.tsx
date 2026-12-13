@@ -4,7 +4,6 @@ import {
   HiddenFileTrigger,
   Input,
   LiveAnnouncerContext,
-  SideNav,
   type SideNavItem,
   Tab,
   TabList,
@@ -12,7 +11,6 @@ import {
   Tabs,
   Textarea,
   ThemeToggle,
-  TopNav,
   useLocale,
 } from '@arkhe/ui';
 import {
@@ -30,11 +28,9 @@ import {
 import {
   type ChangeEvent,
   type FormEvent,
-  type KeyboardEvent,
   useCallback,
   useContext,
   useEffect,
-  useId,
   useMemo,
   useRef,
   useState,
@@ -78,6 +74,7 @@ import {
   updaterRuntimeAvailable,
 } from './updater-adapter';
 import { useGuardedAsync } from './useGuardedAsync';
+import { VerifierShell } from './VerifierShell';
 import { LegacyAttestationPanel } from './verification/LegacyAttestationPanel';
 import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
 import {
@@ -93,7 +90,6 @@ export const UPDATE_CHECK_TIMEOUT_MS = 15_000;
 
 type DesktopWorkflow = 'verify' | 'gguf' | 'trust-roots' | 'updates';
 type VerifyMode = 'attestation' | 'model-attestation' | 'ovb';
-const VERIFY_MODES: readonly VerifyMode[] = ['attestation', 'model-attestation', 'ovb'];
 
 type InstallState =
   | { kind: 'idle' }
@@ -482,11 +478,6 @@ export function DesktopApp() {
 
   const [workflow, setWorkflow] = useState<DesktopWorkflow>('verify');
   const [verifyMode, setVerifyMode] = useState<VerifyMode>('attestation');
-  const verifyTabRefs = useRef<Record<VerifyMode, HTMLButtonElement | null>>({
-    attestation: null,
-    'model-attestation': null,
-    ovb: null,
-  });
 
   // Shared attestation + trust root state
   const [attestationJson, setAttestationJson] = useState('');
@@ -1011,561 +1002,268 @@ export function DesktopApp() {
     />
   );
 
-  const handleVerifyTabKeyDown = useCallback(
-    (event: KeyboardEvent<HTMLButtonElement>, tab: VerifyMode) => {
-      const enabledTabs = hasNativeInspection
-        ? VERIFY_MODES
-        : VERIFY_MODES.filter((mode) => mode !== 'model-attestation');
-      const idx = enabledTabs.indexOf(tab);
-      if (idx < 0) return;
-      let nextTab: VerifyMode | null = null;
-      if (event.key === 'ArrowRight') {
-        nextTab = enabledTabs[(idx + 1) % enabledTabs.length] ?? null;
-      } else if (event.key === 'ArrowLeft') {
-        nextTab = enabledTabs[(idx - 1 + enabledTabs.length) % enabledTabs.length] ?? null;
-      } else if (event.key === 'Home') {
-        nextTab = enabledTabs[0] ?? null;
-      } else if (event.key === 'End') {
-        nextTab = enabledTabs[enabledTabs.length - 1] ?? null;
-      }
-      if (nextTab !== null) {
-        event.preventDefault();
-        setVerifyMode(nextTab);
-        verifyTabRefs.current[nextTab]?.focus();
-      }
-    },
-    [hasNativeInspection],
-  );
-
   const activeFingerprints = useMemo(
     () => parseTrustRootFingerprints(trustRootJson),
     [trustRootJson],
   );
 
   return (
-    <div className="app-shell" data-slot="desktop-app">
-      <TopNav
-        skipToMainHref="#desktop-main"
-        rootStatus={wasmBadgeStatus}
-        rootLabel={wasmBadgeLabel}
-        showLocaleSelector
-        menuExpanded={navDrawerOpen}
-        menuControlsId={navDrawerId}
-        menuTriggerRef={menuTriggerRef}
-        onMenuClick={() => setNavDrawerOpen((open) => !open)}
-        actions={<ThemeToggle />}
-      />
+    <VerifierShell
+      className="app-shell"
+      dataSlot="desktop-app"
+      mainId="desktop-main"
+      mainClassName="app__main"
+      bodyClassName="app-shell__body"
+      topNavProps={{
+        rootStatus: wasmBadgeStatus,
+        rootLabel: wasmBadgeLabel,
+        showLocaleSelector: true,
+        actions: <ThemeToggle />,
+      }}
+      sideNav={{
+        className: 'app-shell__sidenav',
+        items: navItems,
+        active: workflow,
+        onSelect: setWorkflow,
+        footer: (
+          <div className="app-shell__rail-footer">
+            <span className="app-shell__rail-brand">
+              {catalog.app.desktop.brandTitle} {catalog.app.desktop.versionLabel}
+            </span>
+            <span className="app-shell__rail-runtime">{catalog.app.desktop.railFooter}</span>
+          </div>
+        ),
+      }}
+    >
+      {/* Three pre-mounted polite live regions for standalone renders without LiveAnnouncerProvider */}
+      {!liveAnnouncerCtx && (
+        <>
+          <div
+            className="app__sr-only"
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+            data-testid="live-report"
+          >
+            {reportAnnouncement.text ? (
+              <span key={reportAnnouncement.seq}>{reportAnnouncement.text}</span>
+            ) : null}
+          </div>
+          <div
+            className="app__sr-only"
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+            data-testid="live-inspection"
+          >
+            {inspectionAnnouncement.text ? (
+              <span key={inspectionAnnouncement.seq}>{inspectionAnnouncement.text}</span>
+            ) : null}
+          </div>
+          <div
+            className="app__sr-only"
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+            data-testid="live-update"
+          >
+            {updateAnnouncement.text ? (
+              <span key={updateAnnouncement.seq}>{updateAnnouncement.text}</span>
+            ) : null}
+          </div>
+        </>
+      )}
 
-      <div className="app-shell__body">
-        <SideNav
-          className="app-shell__sidenav"
-          items={navItems}
-          active={workflow}
-          onSelect={setWorkflow}
-          drawerId={navDrawerId}
-          drawerOpen={navDrawerOpen}
-          onDrawerOpenChange={setNavDrawerOpen}
-          returnFocusRef={menuTriggerRef}
-          showMobileTrigger={false}
-          footer={
-            <div className="app-shell__rail-footer">
-              <span className="app-shell__rail-brand">
-                {catalog.app.desktop.brandTitle} {catalog.app.desktop.versionLabel}
-              </span>
-              <span className="app-shell__rail-runtime">{catalog.app.desktop.railFooter}</span>
-            </div>
-          }
-        />
-
-        <main className="app__main">
-          {/* Three pre-mounted polite live regions for standalone renders without LiveAnnouncerProvider */}
-          {!liveAnnouncerCtx && (
-            <>
-              <div
-                className="app__sr-only"
-                role="status"
-                aria-live="polite"
-                aria-atomic="true"
-                data-testid="live-report"
-              >
-                {reportAnnouncement.text ? (
-                  <span key={reportAnnouncement.seq}>{reportAnnouncement.text}</span>
-                ) : null}
+      <div className="app__workspace">
+        {/* ===================================================== VERIFY */}
+        {workflow === 'verify' && (
+          <>
+            <header className="app__view-header">
+              <h1 className="app__title">{catalog.app.workflows.verify.title}</h1>
+              <p className="app__lede">{catalog.app.workflows.verify.lede}</p>
+              <div className="app__badge-row" role="status" aria-live="polite" aria-atomic="true">
+                <Badge status={wasmBadgeStatus}>{wasmBadgeLabel}</Badge>
+                <Badge status={hasAnyDesktopCapability ? 'verified' : 'pending'}>
+                  {hasAnyDesktopCapability
+                    ? catalog.app.shell.runtimeDesktop
+                    : catalog.app.shell.runtimeBrowser}
+                </Badge>
               </div>
-              <div
-                className="app__sr-only"
-                role="status"
-                aria-live="polite"
-                aria-atomic="true"
-                data-testid="live-inspection"
-              >
-                {inspectionAnnouncement.text ? (
-                  <span key={inspectionAnnouncement.seq}>{inspectionAnnouncement.text}</span>
-                ) : null}
-              </div>
-              <div
-                className="app__sr-only"
-                role="status"
-                aria-live="polite"
-                aria-atomic="true"
-                data-testid="live-update"
-              >
-                {updateAnnouncement.text ? (
-                  <span key={updateAnnouncement.seq}>{updateAnnouncement.text}</span>
-                ) : null}
-              </div>
-            </>
-          )}
+              {!hasAnyDesktopCapability && (
+                <p className="app__capability-note" role="note">
+                  {catalog.app.shell.browserCapabilitiesNote}
+                </p>
+              )}
+            </header>
 
-          <div className="app__workspace">
-            {/* ===================================================== VERIFY */}
-            {workflow === 'verify' && (
-              <>
-                <header className="app__view-header">
-                  <h1 className="app__title">{catalog.app.workflows.verify.title}</h1>
-                  <p className="app__lede">{catalog.app.workflows.verify.lede}</p>
-                  <div
-                    className="app__badge-row"
-                    role="status"
-                    aria-live="polite"
-                    aria-atomic="true"
-                  >
-                    <Badge status={wasmBadgeStatus}>{wasmBadgeLabel}</Badge>
-                    <Badge status={hasAnyDesktopCapability ? 'verified' : 'pending'}>
-                      {hasAnyDesktopCapability
-                        ? catalog.app.shell.runtimeDesktop
-                        : catalog.app.shell.runtimeBrowser}
-                    </Badge>
-                  </div>
-                  {!hasAnyDesktopCapability && (
-                    <p className="app__capability-note" role="note">
-                      {catalog.app.shell.browserCapabilitiesNote}
-                    </p>
-                  )}
-                </header>
-
-                {wasm.kind === 'failed' && (
-                  <section className="ovb-card ovb-card--error app-failure-card" role="alert">
-                    <div className="ovb-card__header">
-                      <h2 className="ovb-card__title">{catalog.app.wasmFailedCard.title}</h2>
-                      <Button type="button" variant="secondary" onClick={onRetryWasm}>
-                        {catalog.app.wasmFailedCard.retryButton}
-                      </Button>
-                    </div>
-                    <p className="app-result__cause">{wasm.error.summary}</p>
-                    <p className="app-error-hint">{wasm.error.hint}</p>
-                    <TechnicalDetails
-                      detail={wasm.error.rawDetail}
-                      ariaLabel={catalog.app.wasmFailedCard.detailsAriaLabel}
-                    />
-                  </section>
-                )}
-
-                <Tabs value={verifyMode} onValueChange={setVerifyMode} idPrefix="">
-                  <TabList
-                    className="app-mode__tabs"
-                    aria-label={catalog.app.workflows.verify.title}
-                  >
-                    <Tab value="attestation" className="app-mode__tab">
-                      {catalog.app.desktop.verificationTabs.attestation}
-                    </Tab>
-                    <Tab
-                      value="model-attestation"
-                      className="app-mode__tab"
-                      disabled={!hasNativeInspection}
-                      aria-describedby={
-                        !hasNativeInspection ? 'model-attestation-unavailable-note' : undefined
-                      }
-                    >
-                      {catalog.app.desktop.verificationTabs.modelAttestation}
-                    </Tab>
-                    <Tab value="ovb" className="app-mode__tab">
-                      {catalog.app.desktop.verificationTabs.ovb}
-                    </Tab>
-                  </TabList>
-
-                  {!hasNativeInspection && (
-                    <p
-                      id="model-attestation-unavailable-note"
-                      className="app-mode__note"
-                      role="note"
-                    >
-                      {catalog.app.desktop.verificationTabs.modelAttestationUnavailableNote}
-                    </p>
-                  )}
-
-                  <TabPanel value="attestation">
-                    <LegacyAttestationPanel
-                      wasm={wasm}
-                      attestationJson={attestationJson}
-                      onAttestationJsonChange={setAttestationJson}
-                      trustRootJson={trustRootJson}
-                      onTrustRootJsonChange={setTrustRootJson}
-                      externalTrustRootError={externalTrustRootError}
-                      trustRootProfilesSlot={trustRootBarElement}
-                      onAnnounceResult={announceReport}
-                    />
-                  </TabPanel>
-
-                  <TabPanel value="model-attestation" className="ovb-legacy">
-                    <section className="ovb-card">
-                      <div className="ovb-card__header">
-                        <h2 className="ovb-card__title">
-                          {catalog.app.desktop.verificationTabs.modelAttestation}
-                        </h2>
-                        <Badge status={hasNativeInspection ? 'verified' : 'pending'}>
-                          {hasNativeInspection
-                            ? catalog.app.ggufForm.badgeAvailable
-                            : catalog.app.ggufForm.badgeUnavailable}
-                        </Badge>
-                      </div>
-
-                      <form
-                        className="app-chamber__form"
-                        aria-busy={modelAttestationRunning ? 'true' : 'false'}
-                        onSubmit={onSubmitModelAttestation}
-                      >
-                        <div className="app-form__field">
-                          <label htmlFor="attestation-model-path" className="app-form__label">
-                            {catalog.app.desktop.modelAttestation.pathLabel}
-                          </label>
-                          <div className="app-inspect__actions">
-                            <Input
-                              id="attestation-model-path"
-                              type="text"
-                              value={modelAttestationPath}
-                              placeholder={catalog.app.desktop.modelAttestation.pathPlaceholder}
-                              onChange={(e) => setModelAttestationPath(e.target.value)}
-                            />
-                            <Button
-                              type="button"
-                              variant="secondary"
-                              disabled={!hasNativeInspection || modelAttestationRunning}
-                              onClick={() => void onBrowseModelAttestation()}
-                            >
-                              <FolderOpen size={15} aria-hidden="true" />
-                              <span>{catalog.app.desktop.ggufPicker.browseButton}</span>
-                            </Button>
-                          </div>
-                        </div>
-
-                        {trustRootBarElement}
-
-                        <div className="app-form__field">
-                          <label htmlFor="attestation" className="app-form__label">
-                            {catalog.app.attestationForm.attestationLabel}
-                          </label>
-                          <Textarea
-                            id="attestation"
-                            rows={4}
-                            value={attestationJson}
-                            placeholder={catalog.app.attestationForm.attestationPlaceholder}
-                            onChange={(e) => setAttestationJson(e.target.value)}
-                          />
-                        </div>
-
-                        <div className="app-form__field">
-                          <label htmlFor="trust-root" className="app-form__label">
-                            {catalog.app.attestationForm.trustRootLabel}
-                          </label>
-                          <Textarea
-                            id="trust-root"
-                            rows={3}
-                            value={trustRootJson}
-                            placeholder={catalog.app.attestationForm.trustRootPlaceholder}
-                            onChange={(e) => setTrustRootJson(e.target.value)}
-                          />
-                        </div>
-
-                        <div className="app-chamber__footer-actions">
-                          <Button
-                            type="submit"
-                            disabled={
-                              !hasNativeInspection ||
-                              modelAttestationRunning ||
-                              modelAttestationPath.trim() === '' ||
-                              attestationJson.trim() === '' ||
-                              trustRootJson.trim() === ''
-                            }
-                          >
-                            {modelAttestationRunning && <Spinner />}
-                            <span>{catalog.app.attestationForm.submitButton}</span>
-                          </Button>
-                        </div>
-                      </form>
-                    </section>
-
-                    {modelAttestationResult?.kind === 'verified' &&
-                      (() => {
-                        const r = modelAttestationResult.report;
-                        const linkOk = r.link?.ok ?? r.payload_is_model;
-                        const anyPassed = r.header.ok || linkOk || r.attestation.ok;
-                        const verdictStatus: 'verified' | 'partial' | 'error' = r.ok
-                          ? 'verified'
-                          : anyPassed
-                            ? 'partial'
-                            : 'error';
-                        const verdictLabel = r.ok
-                          ? catalog.app.reportCard.verdicts.verified
-                          : anyPassed
-                            ? catalog.app.reportCard.verdicts.partial
-                            : catalog.app.reportCard.verdicts.error;
-                        return (
-                          <section className="ovb-card" data-testid="model-attestation-report">
-                            <div className="ovb-card__header ovb-card__header--bordered">
-                              <h2 className="ovb-card__title">
-                                {catalog.app.desktop.modelAttestation.reportTitle}
-                              </h2>
-                              <Badge status={verdictStatus}>{verdictLabel}</Badge>
-                            </div>
-                            <LinkedModelAttestationSummary report={r} />
-                            <dl className="app-inspect__facts">
-                              <div className="app-inspect__fact">
-                                <dt className="app-inspect__fact-term">
-                                  {catalog.app.inspectionCard.facts.digest}
-                                </dt>
-                                <dd className="app-inspect__fact-value">
-                                  <div className="app-inspect__digest-row">
-                                    <code className="app-inspect__digest-code">
-                                      {r.model_digest_hex}
-                                    </code>
-                                    <CopyDigestButton
-                                      value={r.model_digest_hex}
-                                      label={catalog.app.inspectionCard.facts.digest}
-                                    />
-                                  </div>
-                                </dd>
-                              </div>
-                              {r.declared_payload_digest_hex && (
-                                <div className="app-inspect__fact">
-                                  <dt className="app-inspect__fact-term">
-                                    {catalog.app.desktop.modelAttestation.declaredDigest}
-                                  </dt>
-                                  <dd className="app-inspect__fact-value">
-                                    <div className="app-inspect__digest-row">
-                                      <code className="app-inspect__digest-code">
-                                        {r.declared_payload_digest_hex}
-                                      </code>
-                                      <CopyDigestButton
-                                        value={r.declared_payload_digest_hex}
-                                        label={catalog.app.desktop.modelAttestation.declaredDigest}
-                                      />
-                                    </div>
-                                  </dd>
-                                </div>
-                              )}
-                            </dl>
-                          </section>
-                        );
-                      })()}
-
-                    {modelAttestationResult?.kind === 'failed' && (
-                      <section className="ovb-card ovb-card--error app-failure-card" role="alert">
-                        <div className="ovb-card__header">
-                          <h2 className="ovb-card__title">
-                            {catalog.app.desktop.modelAttestation.failedTitle}
-                          </h2>
-                        </div>
-                        <p className="app-result__cause">
-                          {mapGgufError(modelAttestationResult.message, catalog).summary}
-                        </p>
-                        <p className="app-error-hint">
-                          {mapGgufError(modelAttestationResult.message, catalog).hint}
-                        </p>
-                        <TechnicalDetails
-                          detail={modelAttestationResult.message}
-                          ariaLabel={catalog.app.inspectionCard.failedDetailsAriaLabel}
-                        />
-                      </section>
-                    )}
-
-                    {modelAttestationResult?.kind === 'unavailable' && (
-                      <section className="ovb-card" role="status">
-                        <h2 className="ovb-card__title">
-                          {catalog.app.desktop.modelAttestation.unavailableTitle}
-                        </h2>
-                        <p className="app__lede">
-                          {catalog.app.desktop.modelAttestation.unavailableDescription}
-                        </p>
-                      </section>
-                    )}
-                  </TabPanel>
-
-                  <TabPanel value="ovb">
-                    <OvbVerifierPanel wasm={wasm} trustRootJson={trustRootJson} />
-                  </TabPanel>
-                </Tabs>
-              </>
+            {wasm.kind === 'failed' && (
+              <section className="ovb-card ovb-card--error app-failure-card" role="alert">
+                <div className="ovb-card__header">
+                  <h2 className="ovb-card__title">{catalog.app.wasmFailedCard.title}</h2>
+                  <Button type="button" variant="secondary" onClick={onRetryWasm}>
+                    {catalog.app.wasmFailedCard.retryButton}
+                  </Button>
+                </div>
+                <p className="app-result__cause">{wasm.error.summary}</p>
+                <p className="app-error-hint">{wasm.error.hint}</p>
+                <TechnicalDetails
+                  detail={wasm.error.rawDetail}
+                  ariaLabel={catalog.app.wasmFailedCard.detailsAriaLabel}
+                />
+              </section>
             )}
 
-            {/* ===================================================== GGUF */}
-            {workflow === 'gguf' && (
-              <>
-                <header className="app__view-header">
-                  <h1 className="app__title">{catalog.app.workflows.gguf.title}</h1>
-                  <p className="app__lede">{catalog.app.workflows.gguf.lede}</p>
-                </header>
+            <Tabs value={verifyMode} onValueChange={setVerifyMode} idPrefix="">
+              <TabList className="app-mode__tabs" aria-label={catalog.app.workflows.verify.title}>
+                <Tab value="attestation" className="app-mode__tab">
+                  {catalog.app.desktop.verificationTabs.attestation}
+                </Tab>
+                <Tab
+                  value="model-attestation"
+                  className="app-mode__tab"
+                  disabled={!hasNativeInspection}
+                  aria-describedby={
+                    !hasNativeInspection ? 'model-attestation-unavailable-note' : undefined
+                  }
+                >
+                  {catalog.app.desktop.verificationTabs.modelAttestation}
+                </Tab>
+                <Tab value="ovb" className="app-mode__tab">
+                  {catalog.app.desktop.verificationTabs.ovb}
+                </Tab>
+              </TabList>
 
-                <div className="desktop-split">
-                  <div className="desktop-split__primary">
-                    <section className={`ovb-card ${ggufAsync.isRunning ? 'app-card--busy' : ''}`}>
-                      <div className="ovb-card__header">
-                        <h2 className="ovb-card__title">{catalog.app.ggufForm.title}</h2>
-                        <Badge status={hasNativeInspection ? 'verified' : 'pending'}>
-                          {hasNativeInspection
-                            ? catalog.app.ggufForm.badgeAvailable
-                            : catalog.app.ggufForm.badgeUnavailable}
-                        </Badge>
-                      </div>
-                      <p className="app__lede">{catalog.app.ggufForm.description}</p>
+              {!hasNativeInspection && (
+                <p id="model-attestation-unavailable-note" className="app-mode__note" role="note">
+                  {catalog.app.desktop.verificationTabs.modelAttestationUnavailableNote}
+                </p>
+              )}
 
-                      <div
-                        data-slot="gguf-dropzone"
-                        data-dragging={isDraggingGguf ? 'true' : 'false'}
-                        className={`app-gguf-dropzone ${
-                          isDraggingGguf ? 'app-gguf-dropzone--dragging' : ''
-                        } ${!hasNativeInspection ? 'app-gguf-dropzone--disabled' : ''}`}
-                      >
-                        <div className="app-gguf-dropzone__icon" aria-hidden="true">
-                          <Upload size={20} strokeWidth={1.75} />
-                        </div>
-                        <div className="app-gguf-dropzone__copy">
-                          <p className="app-gguf-dropzone__title">
-                            {isDraggingGguf
-                              ? catalog.app.desktop.ggufPicker.dropActive
-                              : catalog.app.desktop.ggufPicker.dropTitle}
-                          </p>
-                          <p className="app-gguf-dropzone__subtitle">
-                            {catalog.app.desktop.ggufPicker.dropSubtitle}
-                          </p>
-                        </div>
+              <TabPanel value="attestation">
+                <LegacyAttestationPanel
+                  wasm={wasm}
+                  attestationJson={attestationJson}
+                  onAttestationJsonChange={setAttestationJson}
+                  trustRootJson={trustRootJson}
+                  onTrustRootJsonChange={setTrustRootJson}
+                  externalTrustRootError={externalTrustRootError}
+                  trustRootProfilesSlot={trustRootBarElement}
+                  onAnnounceResult={announceReport}
+                />
+              </TabPanel>
+
+              <TabPanel value="model-attestation" className="ovb-legacy">
+                <section className="ovb-card">
+                  <div className="ovb-card__header">
+                    <h2 className="ovb-card__title">
+                      {catalog.app.desktop.verificationTabs.modelAttestation}
+                    </h2>
+                    <Badge status={hasNativeInspection ? 'verified' : 'pending'}>
+                      {hasNativeInspection
+                        ? catalog.app.ggufForm.badgeAvailable
+                        : catalog.app.ggufForm.badgeUnavailable}
+                    </Badge>
+                  </div>
+
+                  <form
+                    className="app-chamber__form"
+                    aria-busy={modelAttestationRunning ? 'true' : 'false'}
+                    onSubmit={onSubmitModelAttestation}
+                  >
+                    <div className="app-form__field">
+                      <label htmlFor="attestation-model-path" className="app-form__label">
+                        {catalog.app.desktop.modelAttestation.pathLabel}
+                      </label>
+                      <div className="app-inspect__actions">
+                        <Input
+                          id="attestation-model-path"
+                          type="text"
+                          value={modelAttestationPath}
+                          placeholder={catalog.app.desktop.modelAttestation.pathPlaceholder}
+                          onChange={(e) => setModelAttestationPath(e.target.value)}
+                        />
                         <Button
                           type="button"
                           variant="secondary"
-                          disabled={!hasNativeInspection || ggufAsync.isRunning}
-                          onClick={() => void onBrowseGguf()}
+                          disabled={!hasNativeInspection || modelAttestationRunning}
+                          onClick={() => void onBrowseModelAttestation()}
                         >
                           <FolderOpen size={15} aria-hidden="true" />
                           <span>{catalog.app.desktop.ggufPicker.browseButton}</span>
                         </Button>
                       </div>
+                    </div>
 
-                      {modelPath.trim() !== '' && (
-                        <div className="app-gguf-selected" data-slot="gguf-selected-file">
-                          <div className="app-gguf-selected__info">
-                            <FileBox
-                              size={16}
-                              className="app-gguf-selected__icon"
-                              aria-hidden="true"
-                            />
-                            <span className="app-gguf-selected__name">
-                              {extractFileName(modelPath.trim())}
-                            </span>
-                            {inspectionResult?.kind === 'inspected' &&
-                              inspectedPathSnapshot === modelPath.trim() && (
-                                <span className="app-gguf-selected__size">
-                                  {formatByteCount(inspectionResult.inspection.bytes, locale)}
-                                </span>
-                              )}
-                          </div>
-                          <Badge status="verified">
-                            {catalog.app.desktop.ggufPicker.selectedBadge}
-                          </Badge>
-                        </div>
-                      )}
+                    {trustRootBarElement}
 
-                      <form
-                        className="app-chamber__form"
-                        aria-busy={ggufAsync.isRunning ? 'true' : 'false'}
-                        onSubmit={onSubmitGguf}
+                    <div className="app-form__field">
+                      <label htmlFor="attestation" className="app-form__label">
+                        {catalog.app.attestationForm.attestationLabel}
+                      </label>
+                      <Textarea
+                        id="attestation"
+                        rows={4}
+                        value={attestationJson}
+                        placeholder={catalog.app.attestationForm.attestationPlaceholder}
+                        onChange={(e) => setAttestationJson(e.target.value)}
+                      />
+                    </div>
+
+                    <div className="app-form__field">
+                      <label htmlFor="trust-root" className="app-form__label">
+                        {catalog.app.attestationForm.trustRootLabel}
+                      </label>
+                      <Textarea
+                        id="trust-root"
+                        rows={3}
+                        value={trustRootJson}
+                        placeholder={catalog.app.attestationForm.trustRootPlaceholder}
+                        onChange={(e) => setTrustRootJson(e.target.value)}
+                      />
+                    </div>
+
+                    <div className="app-chamber__footer-actions">
+                      <Button
+                        type="submit"
+                        disabled={
+                          !hasNativeInspection ||
+                          modelAttestationRunning ||
+                          modelAttestationPath.trim() === '' ||
+                          attestationJson.trim() === '' ||
+                          trustRootJson.trim() === ''
+                        }
                       >
-                        <div className="app-form__field">
-                          <label htmlFor="model-path" className="app-form__label">
-                            {catalog.app.ggufForm.pathLabel}
-                          </label>
-                          <Input
-                            id="model-path"
-                            type="text"
-                            value={modelPath}
-                            placeholder={catalog.app.ggufForm.pathPlaceholder}
-                            disabled={!hasNativeInspection}
-                            onChange={(e) => setModelPath(e.target.value)}
-                          />
-                        </div>
+                        {modelAttestationRunning && <Spinner />}
+                        <span>{catalog.app.attestationForm.submitButton}</span>
+                      </Button>
+                    </div>
+                  </form>
+                </section>
 
-                        <div className="app-chamber__footer-actions">
-                          <Button
-                            type="submit"
-                            disabled={
-                              !hasNativeInspection || ggufAsync.isRunning || modelPath.trim() === ''
-                            }
-                            aria-busy={ggufAsync.isRunning ? 'true' : 'false'}
-                          >
-                            {ggufAsync.isRunning && <Spinner />}
-                            <span>{catalog.app.ggufForm.submitButton}</span>
-                          </Button>
-                          {ggufAsync.isRunning && (
-                            <Button
-                              type="button"
-                              variant="secondary"
-                              onClick={() => {
-                                ggufAsync.cancel();
-                                const cancelled: InspectionResult = { kind: 'cancelled' };
-                                setInspectionResult(cancelled);
-                                announceInspection(
-                                  buildInspectionAnnouncement(cancelled, catalogRef.current),
-                                );
-                              }}
-                            >
-                              {catalog.app.desktop.cancelButton}
-                            </Button>
-                          )}
-                          <span className="app__hint" role="status" aria-live="polite">
-                            {ggufAsync.isRunning
-                              ? catalog.app.ggufForm.inspectingHint
-                              : inspectionResult?.kind === 'cancelled'
-                                ? catalog.app.desktop.inspectionCancelled
-                                : ''}
-                          </span>
-                        </div>
-                      </form>
-
-                      {ggufAsync.isRunning && (
-                        <IndeterminateProgress label={catalog.app.ggufForm.inspectingHint} />
-                      )}
-                    </section>
-
-                    {inspectionResult?.kind === 'inspected' && (
-                      <section
-                        className={`ovb-card app-result-card ${
-                          isInspectionStale ? 'app-result-card--stale' : ''
-                        }`}
-                        data-testid="gguf-inspection-report"
-                        data-stale={isInspectionStale ? 'true' : undefined}
-                      >
+                {modelAttestationResult?.kind === 'verified' &&
+                  (() => {
+                    const r = modelAttestationResult.report;
+                    const linkOk = r.link?.ok ?? r.payload_is_model;
+                    const anyPassed = r.header.ok || linkOk || r.attestation.ok;
+                    const verdictStatus: 'verified' | 'partial' | 'error' = r.ok
+                      ? 'verified'
+                      : anyPassed
+                        ? 'partial'
+                        : 'error';
+                    const verdictLabel = r.ok
+                      ? catalog.app.reportCard.verdicts.verified
+                      : anyPassed
+                        ? catalog.app.reportCard.verdicts.partial
+                        : catalog.app.reportCard.verdicts.error;
+                    return (
+                      <section className="ovb-card" data-testid="model-attestation-report">
                         <div className="ovb-card__header ovb-card__header--bordered">
                           <h2 className="ovb-card__title">
-                            {catalog.app.inspectionCard.reportTitle}
+                            {catalog.app.desktop.modelAttestation.reportTitle}
                           </h2>
-                          <div className="app-result__badges">
-                            {isInspectionStale && (
-                              <Badge status="pending">{catalog.app.desktop.staleBadge}</Badge>
-                            )}
-                            <Badge
-                              status={inspectionResult.inspection.header.ok ? 'verified' : 'error'}
-                            >
-                              {inspectionResult.inspection.header.ok
-                                ? catalog.app.inspectionCard.headerValidBadge
-                                : catalog.app.inspectionCard.headerInvalidBadge}
-                            </Badge>
-                          </div>
+                          <Badge status={verdictStatus}>{verdictLabel}</Badge>
                         </div>
-
-                        <p className="app__lede">
-                          {catalog.app.inspectionCard.readFromPrefix}{' '}
-                          <code>{inspectionResult.inspection.path}</code>
-                        </p>
-
+                        <LinkedModelAttestationSummary report={r} />
                         <dl className="app-inspect__facts">
                           <div className="app-inspect__fact">
                             <dt className="app-inspect__fact-term">
@@ -1574,375 +1272,602 @@ export function DesktopApp() {
                             <dd className="app-inspect__fact-value">
                               <div className="app-inspect__digest-row">
                                 <code className="app-inspect__digest-code">
-                                  {inspectionResult.inspection.digest_hex}
+                                  {r.model_digest_hex}
                                 </code>
                                 <CopyDigestButton
-                                  value={inspectionResult.inspection.digest_hex}
+                                  value={r.model_digest_hex}
                                   label={catalog.app.inspectionCard.facts.digest}
                                 />
                               </div>
                             </dd>
                           </div>
-                          <div className="app-inspect__fact">
-                            <dt className="app-inspect__fact-term">
-                              {catalog.app.inspectionCard.facts.bytes}
-                            </dt>
-                            <dd className="app-inspect__fact-value">
-                              {formatByteCount(inspectionResult.inspection.bytes, locale)}
-                            </dd>
-                          </div>
-                          <div className="app-inspect__fact">
-                            <dt className="app-inspect__fact-term">
-                              {catalog.app.inspectionCard.facts.magic}
-                            </dt>
-                            <dd className="app-inspect__fact-value">
-                              {inspectionResult.inspection.header.magic_ok
-                                ? catalog.app.inspectionCard.facts.magicValid
-                                : catalog.app.inspectionCard.facts.magicInvalid}
-                            </dd>
-                          </div>
-                          <div className="app-inspect__fact">
-                            <dt className="app-inspect__fact-term">
-                              {catalog.app.inspectionCard.facts.version}
-                            </dt>
-                            <dd className="app-inspect__fact-value">
-                              {formatLocaleCount(
-                                inspectionResult.inspection.header.version,
-                                catalog.app.inspectionCard.absentValue,
-                                locale,
-                              )}
-                            </dd>
-                          </div>
-                          <div className="app-inspect__fact">
-                            <dt className="app-inspect__fact-term">
-                              {catalog.app.inspectionCard.facts.tensors}
-                            </dt>
-                            <dd className="app-inspect__fact-value">
-                              {formatLocaleCount(
-                                inspectionResult.inspection.header.tensor_count,
-                                catalog.app.inspectionCard.absentValue,
-                                locale,
-                              )}
-                            </dd>
-                          </div>
-                          <div className="app-inspect__fact">
-                            <dt className="app-inspect__fact-term">
-                              {catalog.app.inspectionCard.facts.metadataKv}
-                            </dt>
-                            <dd className="app-inspect__fact-value">
-                              {formatLocaleCount(
-                                inspectionResult.inspection.header.metadata_kv_count,
-                                catalog.app.inspectionCard.absentValue,
-                                locale,
-                              )}
-                            </dd>
-                          </div>
+                          {r.declared_payload_digest_hex && (
+                            <div className="app-inspect__fact">
+                              <dt className="app-inspect__fact-term">
+                                {catalog.app.desktop.modelAttestation.declaredDigest}
+                              </dt>
+                              <dd className="app-inspect__fact-value">
+                                <div className="app-inspect__digest-row">
+                                  <code className="app-inspect__digest-code">
+                                    {r.declared_payload_digest_hex}
+                                  </code>
+                                  <CopyDigestButton
+                                    value={r.declared_payload_digest_hex}
+                                    label={catalog.app.desktop.modelAttestation.declaredDigest}
+                                  />
+                                </div>
+                              </dd>
+                            </div>
+                          )}
                         </dl>
-
-                        {inspectionResult.inspection.header.error && (
-                          <>
-                            <p className="app-result__cause">
-                              <span className="app-result__cause-term">
-                                {catalog.app.inspectionCard.headerCauseLabel}
-                              </span>{' '}
-                              {inspectionResult.inspection.header.error}
-                            </p>
-                            <TechnicalDetails
-                              detail={inspectionResult.inspection.header.error}
-                              ariaLabel={catalog.app.inspectionCard.headerDetailsAriaLabel}
-                            />
-                          </>
-                        )}
-
-                        <div className="app-inspect__footer">
-                          <div className="app-inspect__actions">
-                            <Button
-                              type="button"
-                              variant="secondary"
-                              disabled={
-                                linkedVerificationRunning ||
-                                attestationJson.trim() === '' ||
-                                trustRootJson.trim() === ''
-                              }
-                              onClick={() => void onVerifyLinkedModel(inspectionResult.inspection)}
-                            >
-                              {linkedVerificationRunning && <Spinner />}
-                              <span>{catalog.app.desktop.modelAttestation.verifyLinkedButton}</span>
-                            </Button>
-                          </div>
-
-                          {linkedVerificationResult?.kind === 'verified' && (
-                            <LinkedModelAttestationSummary
-                              report={linkedVerificationResult.report}
-                            />
-                          )}
-                          {linkedVerificationResult?.kind === 'failed' && (
-                            <div className="app-linked" data-status="error" role="alert">
-                              <p className="app-result__cause">
-                                {mapGgufError(linkedVerificationResult.message, catalog).summary}
-                              </p>
-                            </div>
-                          )}
-                        </div>
                       </section>
-                    )}
+                    );
+                  })()}
 
-                    {inspectionResult?.kind === 'failed' && (
-                      <section className="ovb-card ovb-card--error app-failure-card" role="alert">
-                        <div className="ovb-card__header">
-                          <h2 className="ovb-card__title">
-                            {catalog.app.inspectionCard.failedTitle}
-                          </h2>
-                          <div className="app-failure__actions">
-                            <Button
-                              type="button"
-                              variant="secondary"
-                              disabled={ggufAsync.isRunning || modelPath.trim() === ''}
-                              onClick={() => void runGgufInspection(modelPath)}
-                            >
-                              {catalog.app.wasmFailedCard.retryButton}
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="secondary"
-                              onClick={() => setInspectionResult(null)}
-                            >
-                              {catalog.app.desktop.clearButton}
-                            </Button>
-                          </div>
-                        </div>
-                        <p className="app-result__cause">
-                          {mapGgufError(inspectionResult.message, catalog).summary}
-                        </p>
-                        <p className="app-error-hint">
-                          {mapGgufError(inspectionResult.message, catalog).hint}
-                        </p>
-                        <TechnicalDetails
-                          detail={inspectionResult.message}
-                          ariaLabel={catalog.app.inspectionCard.failedDetailsAriaLabel}
-                        />
-                      </section>
-                    )}
-
-                    {inspectionResult?.kind === 'unavailable' && (
-                      <section className="ovb-card" role="status">
-                        <h2 className="ovb-card__title">
-                          {catalog.app.inspectionCard.unavailableTitle}
-                        </h2>
-                        <p className="app__lede">
-                          {catalog.app.inspectionCard.unavailableDescription}
-                        </p>
-                      </section>
-                    )}
-                  </div>
-
-                  {/* Right context column (Stitch design 5/12) */}
-                  <aside className="desktop-split__context">
-                    <section className="ovb-card">
-                      <div className="ovb-card__header">
-                        <h3 className="ovb-card__eyebrow">
-                          {catalog.app.desktop.activeTrustRootEyebrow}
-                        </h3>
-                        <Badge status="verified">
-                          {catalog.app.desktop.trustRootUi.validKeysCount(
-                            trustRootValidation?.ok
-                              ? trustRootValidation.keyCount
-                              : activeFingerprints.length,
-                          )}
-                        </Badge>
-                      </div>
-                      <p className="ovb-mono-strong">{activeProfile.name}</p>
-                      <p className="app__lede">{activeProfile.description}</p>
-                      {activeFingerprints.length > 0 && (
-                        <div className="desktop-context-keys">
-                          {activeFingerprints.slice(0, 3).map((fp, idx) => (
-                            <div key={fp} className="desktop-context-keys__row">
-                              <span>#{String(idx + 1).padStart(2, '0')}</span>
-                              <code className="desktop-context-keys__fp">{fp}</code>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        onClick={() => setWorkflow('trust-roots')}
-                      >
-                        {catalog.app.desktop.switchProfileButton}
-                      </Button>
-                    </section>
-
-                    {hasUpdaterRuntime && (
-                      <section className="ovb-card">
-                        <div className="ovb-card__header">
-                          <h3 className="ovb-card__eyebrow">{catalog.app.updatesCard.title}</h3>
-                          <Badge
-                            status={
-                              updateCheck?.kind === 'available'
-                                ? 'partial'
-                                : updateCheck?.kind === 'failed'
-                                  ? 'error'
-                                  : 'verified'
-                            }
-                          >
-                            {updateCheck?.kind === 'available'
-                              ? catalog.app.updateResultCard.availableBadge(
-                                  updateCheck.update.version,
-                                )
-                              : updateCheck?.kind === 'current'
-                                ? catalog.app.updateResultCard.currentBadge
-                                : catalog.app.updatesCard.badgeAvailable}
-                          </Badge>
-                        </div>
-                        <p className="app__lede">{catalog.app.updatesCard.description}</p>
-                        <div className="app-inspect__actions">
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            disabled={updaterAsync.isRunning}
-                            onClick={() => void runUpdateCheck()}
-                          >
-                            <RefreshCw size={14} aria-hidden="true" />
-                            <span>{catalog.app.updatesCard.checkButton}</span>
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            onClick={() => setWorkflow('updates')}
-                          >
-                            {catalog.app.workflows.updates.navLabel}
-                          </Button>
-                        </div>
-                      </section>
-                    )}
-                  </aside>
-                </div>
-              </>
-            )}
-
-            {/* ===================================================== TRUST ROOTS */}
-            {workflow === 'trust-roots' && (
-              <>
-                <header className="app__view-header">
-                  <h1 className="app__title">{catalog.app.workflows.trustRoots.title}</h1>
-                  <p className="app__lede">{catalog.app.workflows.trustRoots.lede}</p>
-                </header>
-
-                <section className="ovb-card">
-                  {trustRootBarElement}
-
-                  <div className="app-form__field">
-                    <label htmlFor="trust-root-manager-json" className="app-form__label">
-                      {catalog.app.attestationForm.trustRootLabel}
-                    </label>
-                    <Textarea
-                      id="trust-root-manager-json"
-                      rows={5}
-                      value={trustRootJson}
-                      aria-invalid={externalTrustRootError ? 'true' : undefined}
-                      aria-describedby={
-                        externalTrustRootError ? 'trust-root-manager-json-error' : undefined
-                      }
-                      onChange={(e) => setTrustRootJson(e.target.value)}
-                      placeholder={catalog.app.attestationForm.trustRootPlaceholder}
+                {modelAttestationResult?.kind === 'failed' && (
+                  <section className="ovb-card ovb-card--error app-failure-card" role="alert">
+                    <div className="ovb-card__header">
+                      <h2 className="ovb-card__title">
+                        {catalog.app.desktop.modelAttestation.failedTitle}
+                      </h2>
+                    </div>
+                    <p className="app-result__cause">
+                      {mapGgufError(modelAttestationResult.message, catalog).summary}
+                    </p>
+                    <p className="app-error-hint">
+                      {mapGgufError(modelAttestationResult.message, catalog).hint}
+                    </p>
+                    <TechnicalDetails
+                      detail={modelAttestationResult.message}
+                      ariaLabel={catalog.app.inspectionCard.failedDetailsAriaLabel}
                     />
-                    {externalTrustRootError && (
-                      <p
-                        id="trust-root-manager-json-error"
-                        className="app-form__error"
-                        role="alert"
-                      >
-                        {externalTrustRootError}
-                      </p>
-                    )}
-                  </div>
-                </section>
-              </>
-            )}
+                  </section>
+                )}
 
-            {/* ===================================================== UPDATES */}
-            {workflow === 'updates' && (
-              <>
-                <header className="app__view-header">
-                  <h1 className="app__title">{catalog.app.workflows.updates.title}</h1>
-                  <p className="app__lede">{catalog.app.workflows.updates.lede}</p>
-                </header>
+                {modelAttestationResult?.kind === 'unavailable' && (
+                  <section className="ovb-card" role="status">
+                    <h2 className="ovb-card__title">
+                      {catalog.app.desktop.modelAttestation.unavailableTitle}
+                    </h2>
+                    <p className="app__lede">
+                      {catalog.app.desktop.modelAttestation.unavailableDescription}
+                    </p>
+                  </section>
+                )}
+              </TabPanel>
 
-                <section className={`ovb-card ${updaterAsync.isRunning ? 'app-card--busy' : ''}`}>
+              <TabPanel value="ovb">
+                <OvbVerifierPanel wasm={wasm} trustRootJson={trustRootJson} />
+              </TabPanel>
+            </Tabs>
+          </>
+        )}
+
+        {/* ===================================================== GGUF */}
+        {workflow === 'gguf' && (
+          <>
+            <header className="app__view-header">
+              <h1 className="app__title">{catalog.app.workflows.gguf.title}</h1>
+              <p className="app__lede">{catalog.app.workflows.gguf.lede}</p>
+            </header>
+
+            <div className="desktop-split">
+              <div className="desktop-split__primary">
+                <section className={`ovb-card ${ggufAsync.isRunning ? 'app-card--busy' : ''}`}>
                   <div className="ovb-card__header">
-                    <h2 className="ovb-card__title">{catalog.app.updatesCard.title}</h2>
-                    <Badge status={hasUpdaterRuntime ? 'verified' : 'pending'}>
-                      {hasUpdaterRuntime
-                        ? catalog.app.updatesCard.badgeAvailable
-                        : catalog.app.updatesCard.badgeUnavailable}
+                    <h2 className="ovb-card__title">{catalog.app.ggufForm.title}</h2>
+                    <Badge status={hasNativeInspection ? 'verified' : 'pending'}>
+                      {hasNativeInspection
+                        ? catalog.app.ggufForm.badgeAvailable
+                        : catalog.app.ggufForm.badgeUnavailable}
                     </Badge>
                   </div>
-                  <p className="app__lede">{catalog.app.updatesCard.description}</p>
+                  <p className="app__lede">{catalog.app.ggufForm.description}</p>
 
-                  <div className="app-chamber__footer-actions">
+                  <div
+                    data-slot="gguf-dropzone"
+                    data-dragging={isDraggingGguf ? 'true' : 'false'}
+                    className={`app-gguf-dropzone ${
+                      isDraggingGguf ? 'app-gguf-dropzone--dragging' : ''
+                    } ${!hasNativeInspection ? 'app-gguf-dropzone--disabled' : ''}`}
+                  >
+                    <div className="app-gguf-dropzone__icon" aria-hidden="true">
+                      <Upload size={20} strokeWidth={1.75} />
+                    </div>
+                    <div className="app-gguf-dropzone__copy">
+                      <p className="app-gguf-dropzone__title">
+                        {isDraggingGguf
+                          ? catalog.app.desktop.ggufPicker.dropActive
+                          : catalog.app.desktop.ggufPicker.dropTitle}
+                      </p>
+                      <p className="app-gguf-dropzone__subtitle">
+                        {catalog.app.desktop.ggufPicker.dropSubtitle}
+                      </p>
+                    </div>
                     <Button
                       type="button"
-                      disabled={
-                        !hasUpdaterRuntime ||
-                        updaterAsync.isRunning ||
-                        installState.kind === 'installing'
-                      }
-                      aria-busy={updaterAsync.isRunning ? 'true' : 'false'}
-                      onClick={() => void runUpdateCheck()}
+                      variant="secondary"
+                      disabled={!hasNativeInspection || ggufAsync.isRunning}
+                      onClick={() => void onBrowseGguf()}
                     >
-                      {updaterAsync.isRunning && <Spinner />}
-                      <span>{catalog.app.updatesCard.checkButton}</span>
+                      <FolderOpen size={15} aria-hidden="true" />
+                      <span>{catalog.app.desktop.ggufPicker.browseButton}</span>
                     </Button>
-                    {updaterAsync.isRunning && (
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        onClick={() => {
-                          updaterAsync.cancel();
-                          const cancelled: UpdateCheck = { kind: 'cancelled' };
-                          setUpdateCheck(cancelled);
-                          announceUpdate(buildUpdateAnnouncement(cancelled, catalogRef.current));
-                        }}
-                      >
-                        {catalog.app.desktop.cancelButton}
-                      </Button>
-                    )}
-                    <span className="app__hint" role="status" aria-live="polite">
-                      {updaterAsync.isRunning
-                        ? catalog.app.updatesCard.checkingHint
-                        : installState.kind === 'installing'
-                          ? catalog.app.updatesCard.installingHint
-                          : ''}
-                    </span>
                   </div>
 
-                  {updaterAsync.isRunning && (
-                    <IndeterminateProgress label={catalog.app.updatesCard.checkingHint} />
+                  {modelPath.trim() !== '' && (
+                    <div className="app-gguf-selected" data-slot="gguf-selected-file">
+                      <div className="app-gguf-selected__info">
+                        <FileBox size={16} className="app-gguf-selected__icon" aria-hidden="true" />
+                        <span className="app-gguf-selected__name">
+                          {extractFileName(modelPath.trim())}
+                        </span>
+                        {inspectionResult?.kind === 'inspected' &&
+                          inspectedPathSnapshot === modelPath.trim() && (
+                            <span className="app-gguf-selected__size">
+                              {formatByteCount(inspectionResult.inspection.bytes, locale)}
+                            </span>
+                          )}
+                      </div>
+                      <Badge status="verified">
+                        {catalog.app.desktop.ggufPicker.selectedBadge}
+                      </Badge>
+                    </div>
+                  )}
+
+                  <form
+                    className="app-chamber__form"
+                    aria-busy={ggufAsync.isRunning ? 'true' : 'false'}
+                    onSubmit={onSubmitGguf}
+                  >
+                    <div className="app-form__field">
+                      <label htmlFor="model-path" className="app-form__label">
+                        {catalog.app.ggufForm.pathLabel}
+                      </label>
+                      <Input
+                        id="model-path"
+                        type="text"
+                        value={modelPath}
+                        placeholder={catalog.app.ggufForm.pathPlaceholder}
+                        disabled={!hasNativeInspection}
+                        onChange={(e) => setModelPath(e.target.value)}
+                      />
+                    </div>
+
+                    <div className="app-chamber__footer-actions">
+                      <Button
+                        type="submit"
+                        disabled={
+                          !hasNativeInspection || ggufAsync.isRunning || modelPath.trim() === ''
+                        }
+                        aria-busy={ggufAsync.isRunning ? 'true' : 'false'}
+                      >
+                        {ggufAsync.isRunning && <Spinner />}
+                        <span>{catalog.app.ggufForm.submitButton}</span>
+                      </Button>
+                      {ggufAsync.isRunning && (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          onClick={() => {
+                            ggufAsync.cancel();
+                            const cancelled: InspectionResult = { kind: 'cancelled' };
+                            setInspectionResult(cancelled);
+                            announceInspection(
+                              buildInspectionAnnouncement(cancelled, catalogRef.current),
+                            );
+                          }}
+                        >
+                          {catalog.app.desktop.cancelButton}
+                        </Button>
+                      )}
+                      <span className="app__hint" role="status" aria-live="polite">
+                        {ggufAsync.isRunning
+                          ? catalog.app.ggufForm.inspectingHint
+                          : inspectionResult?.kind === 'cancelled'
+                            ? catalog.app.desktop.inspectionCancelled
+                            : ''}
+                      </span>
+                    </div>
+                  </form>
+
+                  {ggufAsync.isRunning && (
+                    <IndeterminateProgress label={catalog.app.ggufForm.inspectingHint} />
                   )}
                 </section>
 
-                {updateCheck && (
-                  <UpdateResultCard
-                    result={updateCheck}
-                    installState={installState}
-                    isStale={updaterAsync.isRunning}
-                    locale={locale}
-                    onRetry={() => void runUpdateCheck()}
-                    onClear={() => {
-                      setUpdateCheck(null);
-                      setInstallState({ kind: 'idle' });
-                    }}
-                    onRequestInstall={() => setInstallState({ kind: 'confirming' })}
-                    onCancelInstall={() => setInstallState({ kind: 'idle' })}
-                    onConfirmInstall={(info) => void runInstallUpdate(info)}
-                  />
+                {inspectionResult?.kind === 'inspected' && (
+                  <section
+                    className={`ovb-card app-result-card ${
+                      isInspectionStale ? 'app-result-card--stale' : ''
+                    }`}
+                    data-testid="gguf-inspection-report"
+                    data-stale={isInspectionStale ? 'true' : undefined}
+                  >
+                    <div className="ovb-card__header ovb-card__header--bordered">
+                      <h2 className="ovb-card__title">{catalog.app.inspectionCard.reportTitle}</h2>
+                      <div className="app-result__badges">
+                        {isInspectionStale && (
+                          <Badge status="pending">{catalog.app.desktop.staleBadge}</Badge>
+                        )}
+                        <Badge
+                          status={inspectionResult.inspection.header.ok ? 'verified' : 'error'}
+                        >
+                          {inspectionResult.inspection.header.ok
+                            ? catalog.app.inspectionCard.headerValidBadge
+                            : catalog.app.inspectionCard.headerInvalidBadge}
+                        </Badge>
+                      </div>
+                    </div>
+
+                    <p className="app__lede">
+                      {catalog.app.inspectionCard.readFromPrefix}{' '}
+                      <code>{inspectionResult.inspection.path}</code>
+                    </p>
+
+                    <dl className="app-inspect__facts">
+                      <div className="app-inspect__fact">
+                        <dt className="app-inspect__fact-term">
+                          {catalog.app.inspectionCard.facts.digest}
+                        </dt>
+                        <dd className="app-inspect__fact-value">
+                          <div className="app-inspect__digest-row">
+                            <code className="app-inspect__digest-code">
+                              {inspectionResult.inspection.digest_hex}
+                            </code>
+                            <CopyDigestButton
+                              value={inspectionResult.inspection.digest_hex}
+                              label={catalog.app.inspectionCard.facts.digest}
+                            />
+                          </div>
+                        </dd>
+                      </div>
+                      <div className="app-inspect__fact">
+                        <dt className="app-inspect__fact-term">
+                          {catalog.app.inspectionCard.facts.bytes}
+                        </dt>
+                        <dd className="app-inspect__fact-value">
+                          {formatByteCount(inspectionResult.inspection.bytes, locale)}
+                        </dd>
+                      </div>
+                      <div className="app-inspect__fact">
+                        <dt className="app-inspect__fact-term">
+                          {catalog.app.inspectionCard.facts.magic}
+                        </dt>
+                        <dd className="app-inspect__fact-value">
+                          {inspectionResult.inspection.header.magic_ok
+                            ? catalog.app.inspectionCard.facts.magicValid
+                            : catalog.app.inspectionCard.facts.magicInvalid}
+                        </dd>
+                      </div>
+                      <div className="app-inspect__fact">
+                        <dt className="app-inspect__fact-term">
+                          {catalog.app.inspectionCard.facts.version}
+                        </dt>
+                        <dd className="app-inspect__fact-value">
+                          {formatLocaleCount(
+                            inspectionResult.inspection.header.version,
+                            catalog.app.inspectionCard.absentValue,
+                            locale,
+                          )}
+                        </dd>
+                      </div>
+                      <div className="app-inspect__fact">
+                        <dt className="app-inspect__fact-term">
+                          {catalog.app.inspectionCard.facts.tensors}
+                        </dt>
+                        <dd className="app-inspect__fact-value">
+                          {formatLocaleCount(
+                            inspectionResult.inspection.header.tensor_count,
+                            catalog.app.inspectionCard.absentValue,
+                            locale,
+                          )}
+                        </dd>
+                      </div>
+                      <div className="app-inspect__fact">
+                        <dt className="app-inspect__fact-term">
+                          {catalog.app.inspectionCard.facts.metadataKv}
+                        </dt>
+                        <dd className="app-inspect__fact-value">
+                          {formatLocaleCount(
+                            inspectionResult.inspection.header.metadata_kv_count,
+                            catalog.app.inspectionCard.absentValue,
+                            locale,
+                          )}
+                        </dd>
+                      </div>
+                    </dl>
+
+                    {inspectionResult.inspection.header.error && (
+                      <>
+                        <p className="app-result__cause">
+                          <span className="app-result__cause-term">
+                            {catalog.app.inspectionCard.headerCauseLabel}
+                          </span>{' '}
+                          {inspectionResult.inspection.header.error}
+                        </p>
+                        <TechnicalDetails
+                          detail={inspectionResult.inspection.header.error}
+                          ariaLabel={catalog.app.inspectionCard.headerDetailsAriaLabel}
+                        />
+                      </>
+                    )}
+
+                    <div className="app-inspect__footer">
+                      <div className="app-inspect__actions">
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          disabled={
+                            linkedVerificationRunning ||
+                            attestationJson.trim() === '' ||
+                            trustRootJson.trim() === ''
+                          }
+                          onClick={() => void onVerifyLinkedModel(inspectionResult.inspection)}
+                        >
+                          {linkedVerificationRunning && <Spinner />}
+                          <span>{catalog.app.desktop.modelAttestation.verifyLinkedButton}</span>
+                        </Button>
+                      </div>
+
+                      {linkedVerificationResult?.kind === 'verified' && (
+                        <LinkedModelAttestationSummary report={linkedVerificationResult.report} />
+                      )}
+                      {linkedVerificationResult?.kind === 'failed' && (
+                        <div className="app-linked" data-status="error" role="alert">
+                          <p className="app-result__cause">
+                            {mapGgufError(linkedVerificationResult.message, catalog).summary}
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  </section>
                 )}
-              </>
+
+                {inspectionResult?.kind === 'failed' && (
+                  <section className="ovb-card ovb-card--error app-failure-card" role="alert">
+                    <div className="ovb-card__header">
+                      <h2 className="ovb-card__title">{catalog.app.inspectionCard.failedTitle}</h2>
+                      <div className="app-failure__actions">
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          disabled={ggufAsync.isRunning || modelPath.trim() === ''}
+                          onClick={() => void runGgufInspection(modelPath)}
+                        >
+                          {catalog.app.wasmFailedCard.retryButton}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          onClick={() => setInspectionResult(null)}
+                        >
+                          {catalog.app.desktop.clearButton}
+                        </Button>
+                      </div>
+                    </div>
+                    <p className="app-result__cause">
+                      {mapGgufError(inspectionResult.message, catalog).summary}
+                    </p>
+                    <p className="app-error-hint">
+                      {mapGgufError(inspectionResult.message, catalog).hint}
+                    </p>
+                    <TechnicalDetails
+                      detail={inspectionResult.message}
+                      ariaLabel={catalog.app.inspectionCard.failedDetailsAriaLabel}
+                    />
+                  </section>
+                )}
+
+                {inspectionResult?.kind === 'unavailable' && (
+                  <section className="ovb-card" role="status">
+                    <h2 className="ovb-card__title">
+                      {catalog.app.inspectionCard.unavailableTitle}
+                    </h2>
+                    <p className="app__lede">{catalog.app.inspectionCard.unavailableDescription}</p>
+                  </section>
+                )}
+              </div>
+
+              {/* Right context column (Stitch design 5/12) */}
+              <aside className="desktop-split__context">
+                <section className="ovb-card">
+                  <div className="ovb-card__header">
+                    <h3 className="ovb-card__eyebrow">
+                      {catalog.app.desktop.activeTrustRootEyebrow}
+                    </h3>
+                    <Badge status="verified">
+                      {catalog.app.desktop.trustRootUi.validKeysCount(
+                        trustRootValidation?.ok
+                          ? trustRootValidation.keyCount
+                          : activeFingerprints.length,
+                      )}
+                    </Badge>
+                  </div>
+                  <p className="ovb-mono-strong">{activeProfile.name}</p>
+                  <p className="app__lede">{activeProfile.description}</p>
+                  {activeFingerprints.length > 0 && (
+                    <div className="desktop-context-keys">
+                      {activeFingerprints.slice(0, 3).map((fp, idx) => (
+                        <div key={fp} className="desktop-context-keys__row">
+                          <span>#{String(idx + 1).padStart(2, '0')}</span>
+                          <code className="desktop-context-keys__fp">{fp}</code>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => setWorkflow('trust-roots')}
+                  >
+                    {catalog.app.desktop.switchProfileButton}
+                  </Button>
+                </section>
+
+                {hasUpdaterRuntime && (
+                  <section className="ovb-card">
+                    <div className="ovb-card__header">
+                      <h3 className="ovb-card__eyebrow">{catalog.app.updatesCard.title}</h3>
+                      <Badge
+                        status={
+                          updateCheck?.kind === 'available'
+                            ? 'partial'
+                            : updateCheck?.kind === 'failed'
+                              ? 'error'
+                              : 'verified'
+                        }
+                      >
+                        {updateCheck?.kind === 'available'
+                          ? catalog.app.updateResultCard.availableBadge(updateCheck.update.version)
+                          : updateCheck?.kind === 'current'
+                            ? catalog.app.updateResultCard.currentBadge
+                            : catalog.app.updatesCard.badgeAvailable}
+                      </Badge>
+                    </div>
+                    <p className="app__lede">{catalog.app.updatesCard.description}</p>
+                    <div className="app-inspect__actions">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        disabled={updaterAsync.isRunning}
+                        onClick={() => void runUpdateCheck()}
+                      >
+                        <RefreshCw size={14} aria-hidden="true" />
+                        <span>{catalog.app.updatesCard.checkButton}</span>
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        onClick={() => setWorkflow('updates')}
+                      >
+                        {catalog.app.workflows.updates.navLabel}
+                      </Button>
+                    </div>
+                  </section>
+                )}
+              </aside>
+            </div>
+          </>
+        )}
+
+        {/* ===================================================== TRUST ROOTS */}
+        {workflow === 'trust-roots' && (
+          <>
+            <header className="app__view-header">
+              <h1 className="app__title">{catalog.app.workflows.trustRoots.title}</h1>
+              <p className="app__lede">{catalog.app.workflows.trustRoots.lede}</p>
+            </header>
+
+            <section className="ovb-card">
+              {trustRootBarElement}
+
+              <div className="app-form__field">
+                <label htmlFor="trust-root-manager-json" className="app-form__label">
+                  {catalog.app.attestationForm.trustRootLabel}
+                </label>
+                <Textarea
+                  id="trust-root-manager-json"
+                  rows={5}
+                  value={trustRootJson}
+                  aria-invalid={externalTrustRootError ? 'true' : undefined}
+                  aria-describedby={
+                    externalTrustRootError ? 'trust-root-manager-json-error' : undefined
+                  }
+                  onChange={(e) => setTrustRootJson(e.target.value)}
+                  placeholder={catalog.app.attestationForm.trustRootPlaceholder}
+                />
+                {externalTrustRootError && (
+                  <p id="trust-root-manager-json-error" className="app-form__error" role="alert">
+                    {externalTrustRootError}
+                  </p>
+                )}
+              </div>
+            </section>
+          </>
+        )}
+
+        {/* ===================================================== UPDATES */}
+        {workflow === 'updates' && (
+          <>
+            <header className="app__view-header">
+              <h1 className="app__title">{catalog.app.workflows.updates.title}</h1>
+              <p className="app__lede">{catalog.app.workflows.updates.lede}</p>
+            </header>
+
+            <section className={`ovb-card ${updaterAsync.isRunning ? 'app-card--busy' : ''}`}>
+              <div className="ovb-card__header">
+                <h2 className="ovb-card__title">{catalog.app.updatesCard.title}</h2>
+                <Badge status={hasUpdaterRuntime ? 'verified' : 'pending'}>
+                  {hasUpdaterRuntime
+                    ? catalog.app.updatesCard.badgeAvailable
+                    : catalog.app.updatesCard.badgeUnavailable}
+                </Badge>
+              </div>
+              <p className="app__lede">{catalog.app.updatesCard.description}</p>
+
+              <div className="app-chamber__footer-actions">
+                <Button
+                  type="button"
+                  disabled={
+                    !hasUpdaterRuntime ||
+                    updaterAsync.isRunning ||
+                    installState.kind === 'installing'
+                  }
+                  aria-busy={updaterAsync.isRunning ? 'true' : 'false'}
+                  onClick={() => void runUpdateCheck()}
+                >
+                  {updaterAsync.isRunning && <Spinner />}
+                  <span>{catalog.app.updatesCard.checkButton}</span>
+                </Button>
+                {updaterAsync.isRunning && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => {
+                      updaterAsync.cancel();
+                      const cancelled: UpdateCheck = { kind: 'cancelled' };
+                      setUpdateCheck(cancelled);
+                      announceUpdate(buildUpdateAnnouncement(cancelled, catalogRef.current));
+                    }}
+                  >
+                    {catalog.app.desktop.cancelButton}
+                  </Button>
+                )}
+                <span className="app__hint" role="status" aria-live="polite">
+                  {updaterAsync.isRunning
+                    ? catalog.app.updatesCard.checkingHint
+                    : installState.kind === 'installing'
+                      ? catalog.app.updatesCard.installingHint
+                      : ''}
+                </span>
+              </div>
+
+              {updaterAsync.isRunning && (
+                <IndeterminateProgress label={catalog.app.updatesCard.checkingHint} />
+              )}
+            </section>
+
+            {updateCheck && (
+              <UpdateResultCard
+                result={updateCheck}
+                installState={installState}
+                isStale={updaterAsync.isRunning}
+                locale={locale}
+                onRetry={() => void runUpdateCheck()}
+                onClear={() => {
+                  setUpdateCheck(null);
+                  setInstallState({ kind: 'idle' });
+                }}
+                onRequestInstall={() => setInstallState({ kind: 'confirming' })}
+                onCancelInstall={() => setInstallState({ kind: 'idle' })}
+                onConfirmInstall={(info) => void runInstallUpdate(info)}
+              />
             )}
-          </div>
-        </main>
+          </>
+        )}
       </div>
-    </div>
+    </VerifierShell>
   );
 }
 

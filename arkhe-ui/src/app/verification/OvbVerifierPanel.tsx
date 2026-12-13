@@ -1,4 +1,4 @@
-import { HiddenFileTrigger, LangText, useLocale } from '@arkhe/ui';
+import { HiddenFileTrigger, LiveAnnouncerContext, useLiveAnnouncer, useLocale } from '@arkhe/ui';
 import {
   AlertCircle,
   AlertTriangle,
@@ -21,7 +21,7 @@ import {
   useState,
 } from 'react';
 
-import { DEMO_OVB_FILENAME, DEMO_OVB_TRUST_ROOT_JSON, getDemoOvbBytes } from '../ovb-demo-fixture';
+import { DEMO_OVB_FILENAME, getDemoOvbBytes } from '../ovb-demo-fixture';
 import { resolveOvbPhaseLabel } from '../ovb-phase-label';
 import { useOptionalTrustRoots } from '../TrustRootProvider';
 import type { OvbVerificationReport, VerifyApi } from '../verify-adapter';
@@ -51,17 +51,19 @@ function formatBundleSize(bytes: number): string {
 
 export interface OvbVerifierPanelProps {
   wasm: WasmState;
+  /** Trust root JSON ativo (quando omitido, utiliza o contexto `TrustRootProvider` se presente). */
+  trustRootJson?: string;
   /** Callback to announce OVB verification and tamper results in a polite live region. */
   onAnnounceResult?: (announcement: string) => void;
 }
 
-export function OvbVerifierPanel({ wasm, onAnnounceResult }: OvbVerifierPanelProps) {
+export function OvbVerifierPanel({ wasm, trustRootJson, onAnnounceResult }: OvbVerifierPanelProps) {
   const { catalog } = useLocale();
   const trustRootContext = useOptionalTrustRoots();
-  const effectiveTrustRootJson =
-    trustRootJson ?? trustRootContext?.activeProfile.trustRootJson ?? DEMO_OVB_TRUST_ROOT_JSON;
+  const effectiveTrustRootJson = trustRootJson ?? trustRootContext?.activeProfile.trustRootJson;
   const { announce } = useLiveAnnouncer();
   const hasLiveAnnouncer = useContext(LiveAnnouncerContext) !== null;
+  const usesExternalAnnouncer = hasLiveAnnouncer || Boolean(onAnnounceResult);
   const catalogRef = useRef(catalog);
   catalogRef.current = catalog;
   const onAnnounceResultRef = useRef(onAnnounceResult);
@@ -105,16 +107,20 @@ export function OvbVerifierPanel({ wasm, onAnnounceResult }: OvbVerifierPanelPro
             report.passedChecks,
             report.totalChecks,
           );
-      announce(verdict, 'polite');
+      if (onAnnounceResultRef.current) {
+        onAnnounceResultRef.current(verdict);
+      } else if (hasLiveAnnouncer) {
+        announce(verdict, 'polite');
+      }
     },
-    [announce],
+    [announce, hasLiveAnnouncer],
   );
 
   const runOvbVerification = useCallback(
-    (api: VerifyApi, bytes: Uint8Array, activeTrustRootJson: string) => {
+    (api: VerifyApi, bytes: Uint8Array, activeTrustRootJson: string | undefined) => {
       if (typeof api.verifyOvbBundle !== 'function') return;
       const seq = ++ovbVerifySeqRef.current;
-      lastVerifiedRef.current = { api, bytes, trustRootJson: activeTrustRootJson };
+      lastVerifiedTrustRootRef.current = activeTrustRootJson;
       setOvbVerifying(true);
       setOvbError(null);
       void api.verifyOvbBundle(bytes, activeTrustRootJson).then(
@@ -228,11 +234,7 @@ export function OvbVerifierPanel({ wasm, onAnnounceResult }: OvbVerifierPanelPro
           onAnnounceResultRef.current?.('');
           return;
         }
-        lastVerifiedRef.current = {
-          api: wasm.api,
-          bytes: tamperedBytes,
-          trustRootJson: effectiveTrustRootJson,
-        };
+        lastVerifiedTrustRootRef.current = effectiveTrustRootJson;
         setActiveBundleBytes(tamperedBytes);
         setIsTampered(true);
         return wasm.api.verifyOvbBundle(tamperedBytes, effectiveTrustRootJson).then((report) => {
@@ -331,20 +333,35 @@ export function OvbVerifierPanel({ wasm, onAnnounceResult }: OvbVerifierPanelPro
         <div className="ovb-card ovb-grid__main">
           <div className="ovb-card__header ovb-card__header--bordered">
             <h2 className="ovb-card__title">{catalog.app.ovb.resultsTitle}</h2>
-            <div
-              role={hasLiveAnnouncer ? undefined : 'status'}
-              aria-live={hasLiveAnnouncer ? undefined : 'polite'}
-              aria-atomic={hasLiveAnnouncer ? undefined : 'true'}
-            >
+            <div>
               {ovbVerifying ? (
-                <span className="ovb-pill ovb-pill--pending">{catalog.app.ovb.verifyingLabel}</span>
+                <span
+                  className="ovb-pill ovb-pill--pending"
+                  role={usesExternalAnnouncer ? undefined : 'status'}
+                  aria-live={usesExternalAnnouncer ? undefined : 'polite'}
+                  aria-atomic={usesExternalAnnouncer ? undefined : 'true'}
+                >
+                  {catalog.app.ovb.verifyingLabel}
+                </span>
               ) : ovbReport ? (
                 <span
-                  className={`ovb-pill ${ovbReport.ok ? 'ovb-pill--verified' : 'ovb-pill--error'}`}
+                  className={`ovb-pill ${
+                    ovbReport.ok
+                      ? 'ovb-pill--verified'
+                      : isUntrustedSigner
+                        ? 'ovb-pill--warning'
+                        : 'ovb-pill--error'
+                  }`}
                   data-testid="ovb-overall-verdict"
+                  data-verdict-kind={ovbReport.verdictKind}
+                  role={usesExternalAnnouncer ? undefined : 'status'}
+                  aria-live={usesExternalAnnouncer ? undefined : 'polite'}
+                  aria-atomic={usesExternalAnnouncer ? undefined : 'true'}
                 >
                   {ovbReport.ok ? (
                     <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
+                  ) : isUntrustedSigner ? (
+                    <AlertTriangle size={14} strokeWidth={2} aria-hidden="true" />
                   ) : (
                     <AlertCircle size={14} strokeWidth={2} aria-hidden="true" />
                   )}
@@ -488,7 +505,7 @@ export function OvbVerifierPanel({ wasm, onAnnounceResult }: OvbVerifierPanelPro
 
           {/* Cryptographic Metadata Card */}
           <div className="ovb-card">
-            <h3 className="ovb-card__eyebrow">{catalog.app.ovb.metadataTitle}</h3>
+            <h2 className="ovb-card__eyebrow">{catalog.app.ovb.metadataTitle}</h2>
             <dl className="ovb-meta-list">
               <div className="ovb-meta-list__row">
                 <dt className="ovb-text-muted">{catalog.app.ovb.metadataBundleId}</dt>

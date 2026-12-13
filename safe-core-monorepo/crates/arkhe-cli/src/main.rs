@@ -133,9 +133,6 @@ enum Commands {
         allow_untrusted_signer: bool,
         #[arg(long)]
         json: bool,
-        /// Arquivo JSON ou lista de chaves públicas ML-DSA-65 confiáveis (trust root)
-        #[arg(long = "trust-root")]
-        trust_root: Option<PathBuf>,
     },
     /// Gera um par de chaves ML-DSA-65 (FIPS 204) usando o CSPRNG do sistema
     #[command(hide = true)]
@@ -199,18 +196,6 @@ enum Commands {
         /// Semente determinística para geração das chaves e recibos no modo demo
         #[arg(long, default_value_t = 2026)]
         seed: u64,
-    },
-    /// Empacota artefatos reais em um pacote .ovb v2 assinado com ML-DSA-65
-    #[command(hide = true)]
-    PackOvb {
-        #[arg(long = "artifact", required = true)]
-        artifacts: Vec<PathBuf>,
-        #[arg(long = "signing-key")]
-        signing_key: PathBuf,
-        #[arg(long)]
-        policy: Option<PathBuf>,
-        #[arg(short, long)]
-        output: PathBuf,
     },
     #[command(hide = true)]
     TamperOvb {
@@ -291,8 +276,6 @@ enum VerifyCommands {
         allow_untrusted_signer: bool,
         #[arg(long)]
         json: bool,
-        #[arg(long = "trust-root")]
-        trust_root: Option<PathBuf>,
     },
     ExportOvb {
         #[arg(short, long)]
@@ -667,6 +650,7 @@ fn run(command: Commands, locale: Locale) -> Result<ExitCode> {
             bundle,
             json,
             trust_root,
+            allow_untrusted_signer: _,
         } => run_inspect_ovb(&bundle, json, trust_root.as_deref(), locale),
         Commands::Keygen {
             output_key,
@@ -950,6 +934,7 @@ fn run_verify(command: VerifyCommands, locale: Locale) -> Result<ExitCode> {
             bundle,
             json,
             trust_root,
+            allow_untrusted_signer: _,
         } => run_inspect_ovb(&bundle, json, trust_root.as_deref(), locale),
         VerifyCommands::ExportOvb {
             output,
@@ -1001,7 +986,7 @@ fn run_verify(command: VerifyCommands, locale: Locale) -> Result<ExitCode> {
                     "cli.out.ovb_tampered",
                     &[
                         ("path", &output.display().to_string()),
-                        ("receipt", &receipt_num),
+                        ("receipt", &receipt.to_string()),
                     ],
                 )
             );
@@ -1751,6 +1736,7 @@ fn run_verify_ovb_batch(
     let verbose = args.verbose || default_verbose;
 
     let trust_root = load_optional_trust_root(args.trust_root.as_deref(), locale)?;
+    let untrusted_signer = trust_root.is_none();
 
     let (targets, is_batch) = collect_ovb_paths(&args.bundles, locale)?;
 
@@ -2020,7 +2006,7 @@ fn run_inspect_ovb(
                 )],
             )
         );
-        if parsed_trust_root.is_none() {
+        if trust_root.is_none() {
             println!("AVISO: signatário NÃO autenticado (sem --trust-root); apenas integridade estrutural verificada.");
         }
         println!(
