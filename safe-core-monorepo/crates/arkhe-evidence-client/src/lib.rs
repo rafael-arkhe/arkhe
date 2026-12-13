@@ -28,9 +28,9 @@ pub use spiffe::{extract_spiffe_ids_from_cert_der, SpiffeIdentity};
 pub use types::{
     decode_32, derive_enclave_report_data, verify_records_against_anchor, ChainError,
     DaemonRequest, DaemonResponse, EvidenceClientError, EvidenceRecord, EvidentialReceipt,
-    PinnedEnclaveTrust, SignedCheckpoint, TeeAttestationEvidence, TeePlatform, TrustedWitness,
-    WitnessCosignature, ATTESTATION_CHAIN_DOMAIN, CHECKPOINT_DOMAIN, GENESIS_HASH, ML_DSA_65_CTX,
-    RECORD_HASH_DOMAIN, REPORT_DATA_DOMAIN, WITNESS_COSIGN_DOMAIN,
+    PinnedEnclaveTrust, SignedCheckpoint, TdxAttestationVerification, TeeAttestationEvidence,
+    TeePlatform, TrustedWitness, WitnessCosignature, ATTESTATION_CHAIN_DOMAIN, CHECKPOINT_DOMAIN,
+    GENESIS_HASH, ML_DSA_65_CTX, RECORD_HASH_DOMAIN, REPORT_DATA_DOMAIN, WITNESS_COSIGN_DOMAIN,
 };
 
 #[cfg(any(test, feature = "local-dev-simulator"))]

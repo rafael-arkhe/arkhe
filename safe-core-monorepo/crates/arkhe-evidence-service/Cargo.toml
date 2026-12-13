@@ -7,6 +7,11 @@ description = "Serviço evidencial remoto em enclave TEE/HSM com mTLS SPIFFE/SPI
 license.workspace = true
 repository.workspace = true
 
+[features]
+default = []
+# Simulador explícito apenas para desenvolvimento local e testes — proibido em builds de produção.
+local-dev-simulator = []
+
 [dependencies]
 arkhe-core = { package = "arkhe-safe-core", path = "../arkhe-safe-core", version = "0.1.0" }
 arkhe-evidence-client = { path = "../arkhe-evidence-client", version = "0.1.0" }
@@ -16,19 +21,28 @@ async-trait = { workspace = true }
 blake3 = { workspace = true }
 ed25519-dalek = { workspace = true }
 hex = { workspace = true }
+rand = { workspace = true }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-pemfile = "2"
 rustls-pki-types = "1"
 serde = { workspace = true }
 serde_json = { workspace = true }
+subtle = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["sync", "net", "io-util", "fs", "rt", "rt-multi-thread", "macros", "time", "signal"] }
 tokio-rustls = "0.26"
+zeroize = { workspace = true }
 
 [dev-dependencies]
+dcap-qvl = { version = "0.6.3", default-features = false, features = ["std", "rustcrypto", "default-x509"] }
 rcgen = "0.13"
+scale = { package = "parity-scale-codec", version = "3.7.5", features = ["std"] }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["full"] }
 
 [lints]
 workspace = true
+
+[[test]]
+name = "tee_mtls_service"
+required-features = ["local-dev-simulator"]

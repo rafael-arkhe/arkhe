@@ -17,9 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use subtle::ConstantTimeEq;
 
-use crate::attestation::{
-    compute_canonical_payload_digest, compute_tool_arguments_hash, VerifiedAttestation,
-};
+use crate::attestation::{compute_tool_arguments_hash, VerifiedAttestation};
 use crate::cognition::ProposedToolCall;
 use crate::containment::canonical_tool_arguments_hash_hex;
 use crate::error::DaemonError;
@@ -267,12 +265,13 @@ impl ExecutionStage {
 
     /// Executa ferramentas aprovadas exclusivamente após recibo evidencial assinado e
     /// verificação criptográfica dos digests atestados na Camada 4.
+    #[allow(clippy::too_many_arguments)]
     pub async fn execute_approved(
         &self,
         intent_id: &str,
         session_id: &str,
         subject: &str,
-        intent: &str,
+        _intent: &str,
         target: ExecutionTarget,
         approved_tools: &[ProposedToolCall],
         attestation: &VerifiedAttestation,

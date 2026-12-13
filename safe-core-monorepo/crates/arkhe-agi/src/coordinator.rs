@@ -350,7 +350,7 @@ where
                 };
                 let truncated: String = sanitized.trim().chars().take(max_chars).collect();
                 if !truncated.is_empty() {
-                    return Some(ChatMessage::user(&truncated));
+                    return Some(truncated);
                 }
             }
             return None;
@@ -426,7 +426,7 @@ where
         }
 
         if added_any {
-            Some(ChatMessage::user(&format!("{opening}{body}{closing}")))
+            Some(format!("{opening}{body}{closing}"))
         } else {
             None
         }
@@ -465,7 +465,7 @@ where
             h.to_vec()
         };
         let recalled_memory = self
-            .build_recalled_memory_block(user_input, &history_messages)
+            .build_recalled_memory_message(user_input, &history_messages)
             .await;
 
         let mut prompt_builder = SafePromptBuilder::new();
@@ -890,7 +890,7 @@ where
                 key: format!("{}:eval:{}", result.session_id, now.timestamp_millis()),
                 value: screened_feedback,
                 score: 0.85,
-                layer: MemoryLayer::Semantic,
+                layer: arkhe_core::MemoryLayer::Semantic,
                 timestamp: now,
                 tainted: false,
             };

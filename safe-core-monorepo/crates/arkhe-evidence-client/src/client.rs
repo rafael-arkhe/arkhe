@@ -317,7 +317,10 @@ impl EvidentialClient for MtlsEvidentialClient {
     async fn append(&self, payload: Vec<u8>) -> Result<EvidentialReceipt, EvidenceClientError> {
         match self.rpc(DaemonRequest::Append { payload }).await? {
             DaemonResponse::Receipt(receipt) => {
-                receipt.checkpoint.verify_pinned(&self.pinned_trust)?;
+                receipt
+                    .checkpoint
+                    .verify_pinned_async(&self.pinned_trust)
+                    .await?;
                 if receipt.record.timestamp == 0 {
                     return Err(EvidenceClientError::Crypto(
                         "enclave retornou carimbo de tempo nulo".to_string(),
@@ -375,7 +378,7 @@ impl EvidentialClient for MtlsEvidentialClient {
     async fn latest_checkpoint(&self) -> Result<Option<SignedCheckpoint>, EvidenceClientError> {
         match self.rpc(DaemonRequest::LatestCheckpoint).await? {
             DaemonResponse::Checkpoint(Some(cp)) => {
-                cp.verify_pinned(&self.pinned_trust)?;
+                cp.verify_pinned_async(&self.pinned_trust).await?;
                 Ok(Some(cp))
             }
             DaemonResponse::Checkpoint(None) => Ok(None),

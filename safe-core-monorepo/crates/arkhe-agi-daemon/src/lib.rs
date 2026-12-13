@@ -44,8 +44,7 @@ pub use attestation::{
     MeasuredRsiDelta, PinnedEvaluatorKey, SignedMetricAttestation, VerifiedAttestation,
 };
 pub use cognition::{
-    CognitiveProposal, CognitiveStage, MeasuredMetrics, PromptSafetyVerifier, ProposedToolCall,
-    RsiProposalInput,
+    AttestedDryRunVerifier, CognitiveProposal, CognitiveStage, ProposedMetrics, ProposedToolCall,
 };
 pub use containment::{
     canonical_intent_hash_hex, canonical_tool_arguments_hash_hex, CapabilityToken,
@@ -60,6 +59,8 @@ pub use formal::{
     FormalGate, FormalTransitionValidator, FormalVerificationReceipt, LeanBridgeValidator,
     RsiPolicyBounds,
 };
+#[cfg(unix)]
+pub use grpc::current_process_uid;
 pub use grpc::{
     spawn_tcp_server, spawn_unix_server, AgiControlPlaneService, AuthPolicy, ServerHandle,
 };

@@ -1,4 +1,5 @@
-//! Plano de controle gRPC sobre TCP autenticado (Bearer + TLS opcional) e Unix domain socket.
+//! Plano de controle gRPC sobre TCP autenticado (Bearer + TLS opcional) e Unix domain socket
+//! endurecido (`0o700` diretório, `0o600` socket, `SO_PEERCRED` UID + Bearer obrigatório).
 
 use std::net::SocketAddr;
 use std::path::Path;
@@ -8,10 +9,13 @@ use subtle::ConstantTimeEq;
 use tokio::net::{TcpListener, UnixListener};
 use tokio::sync::oneshot;
 use tokio_stream::wrappers::{TcpListenerStream, UnixListenerStream};
+#[cfg(unix)]
+use tonic::transport::server::UdsConnectInfo;
 use tonic::transport::{Server, ServerTlsConfig};
 use tonic::{Request, Response, Status};
 
-use crate::cognition::{ProposedToolCall, RsiProposalInput};
+use crate::attestation::{MeasuredRsiDelta, SignedMetricAttestation};
+use crate::cognition::{ProposedMetrics, ProposedToolCall};
 use crate::error::DaemonError;
 use crate::execution::ExecutionTarget;
 use crate::pipeline::{IntentRequest, SharedPipeline};
@@ -21,10 +25,23 @@ use crate::proto::{
     ExecutionTarget as ProtoExecutionTarget, HealthRequest, HealthResponse,
 };
 
-/// Política de autenticação do plano de controle gRPC.
+/// Retorna o UID efetivo do processo atual sem código `unsafe` via metadados de `/proc/self`.
+#[cfg(unix)]
+pub fn current_process_uid() -> Result<u32, DaemonError> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata("/proc/self")
+        .map(|m| m.uid())
+        .map_err(|e| DaemonError::Execution(format!("falha ao obter UID do processo atual: {e}")))
+}
+
+/// Política de autenticação obrigatória do plano de controle gRPC.
+///
+/// Exige sempre token Bearer em tempo constante e, para listeners Unix domain socket,
+/// valida também o UID do par via `SO_PEERCRED`.
 #[derive(Debug, Clone)]
 pub struct AuthPolicy {
-    bearer_token: Option<String>,
+    bearer_token: String,
+    allowed_peer_uids: Option<Vec<u32>>,
 }
 
 impl AuthPolicy {
@@ -33,38 +50,86 @@ impl AuthPolicy {
         let token = token.into();
         if token.trim().is_empty() {
             return Err(DaemonError::Unauthorized(
-                "token Bearer para o listener TCP não pode ser vazio".to_string(),
+                "token Bearer para o plano de controle não pode ser vazio".to_string(),
             ));
         }
         Ok(Self {
-            bearer_token: Some(token),
+            bearer_token: token,
+            allowed_peer_uids: None,
         })
     }
 
-    /// Política para Unix domain socket local (protegido por permissões do sistema de arquivos).
-    pub fn unix_socket_local() -> Self {
-        Self { bearer_token: None }
+    /// Política endurecida para Unix domain socket: exige token Bearer em tempo constante
+    /// **e** validação `SO_PEERCRED` contra a lista não vazia de UIDs autorizados.
+    pub fn require_unix_peer_and_bearer(
+        token: impl Into<String>,
+        allowed_peer_uids: Vec<u32>,
+    ) -> Result<Self, DaemonError> {
+        let token = token.into();
+        if token.trim().is_empty() {
+            return Err(DaemonError::Unauthorized(
+                "token Bearer obrigatório no Unix domain socket não pode ser vazio".to_string(),
+            ));
+        }
+        if allowed_peer_uids.is_empty() {
+            return Err(DaemonError::Unauthorized(
+                "lista de UIDs autorizados (`SO_PEERCRED`) para Unix domain socket não pode ser vazia"
+                    .to_string(),
+            ));
+        }
+        Ok(Self {
+            bearer_token: token,
+            allowed_peer_uids: Some(allowed_peer_uids),
+        })
     }
 
-    /// Valida os metadados da requisição gRPC antes de despachar ao pipeline.
+    /// Política endurecida para Unix domain socket autorizando apenas o UID efetivo
+    /// do processo atual (`SO_PEERCRED`) somado à autenticação Bearer obrigatória.
+    #[cfg(unix)]
+    pub fn require_unix_current_uid_and_bearer(
+        token: impl Into<String>,
+    ) -> Result<Self, DaemonError> {
+        let uid = current_process_uid()?;
+        Self::require_unix_peer_and_bearer(token, vec![uid])
+    }
+
+    /// Valida credenciais `SO_PEERCRED` (quando aplicável) e cabeçalho Bearer antes de
+    /// despachar ao pipeline.
     #[allow(clippy::result_large_err)]
     fn authorize<T>(&self, req: &Request<T>) -> Result<(), Status> {
-        let Some(expected) = &self.bearer_token else {
-            return Ok(());
-        };
+        #[cfg(unix)]
+        if let Some(allowed_uids) = &self.allowed_peer_uids {
+            let conn_info = req.extensions().get::<UdsConnectInfo>().ok_or_else(|| {
+                Status::permission_denied(
+                    "credenciais SO_PEERCRED ausentes na conexão Unix domain socket",
+                )
+            })?;
+            let peer_cred = conn_info.peer_cred.as_ref().ok_or_else(|| {
+                Status::permission_denied(
+                    "credenciais SO_PEERCRED ausentes na conexão Unix domain socket",
+                )
+            })?;
+            let peer_uid = peer_cred.uid();
+            if !allowed_uids.contains(&peer_uid) {
+                return Err(Status::permission_denied(format!(
+                    "UID do par Unix ({peer_uid}) não autorizado por SO_PEERCRED"
+                )));
+            }
+        }
+
         let header = req
             .metadata()
             .get("authorization")
             .and_then(|v| v.to_str().ok())
             .ok_or_else(|| {
                 Status::unauthenticated(
-                    "cabeçalho `authorization: Bearer <token>` obrigatório no plano de controle TCP",
+                    "cabeçalho `authorization: Bearer <token>` obrigatório no plano de controle",
                 )
             })?;
         let provided = header.strip_prefix("Bearer ").ok_or_else(|| {
             Status::unauthenticated("formato de autenticação inválido; esperado `Bearer <token>`")
         })?;
-        let eq = provided.as_bytes().ct_eq(expected.as_bytes());
+        let eq = provided.as_bytes().ct_eq(self.bearer_token.as_bytes());
         if !bool::from(eq) {
             return Err(Status::unauthenticated("token Bearer inválido"));
         }
@@ -133,37 +198,41 @@ impl AgiControlPlane for AgiControlPlaneService {
             })
             .collect();
 
-        #[allow(deprecated)]
-        if inner.proposed_metrics.is_some() {
-            tracing::warn!(
-                session_id = %inner.session_id,
-                subject = %inner.subject,
-                "campo descontinuado `proposed_metrics` ignorado no ingresso gRPC; métricas são calculadas no servidor"
-            );
-        }
-
         let execution_target = match ProtoExecutionTarget::try_from(inner.execution_target) {
             Ok(ProtoExecutionTarget::ExternalArkheChain) => ExecutionTarget::ExternalArkheChain,
             _ => ExecutionTarget::LocalAavm,
         };
 
-        let rsi_proposal = match inner.rsi_proposal {
-            Some(r) => {
-                #[allow(deprecated)]
-                let overrides_bounds =
-                    r.min_entropy != 0.0 || r.max_entropy != 0.0 || r.max_loss_delta != 0.0;
-                if overrides_bounds {
-                    return Err(Status::invalid_argument(
-                        "sobrescrita dos limites de política RSI (`min_entropy`, `max_entropy`, `max_loss_delta`) não é permitida pelo chamador",
-                    ));
-                }
-                Some(RsiProposalInput {
+        let metric_attestation = match inner.metric_attestation {
+            Some(att) => {
+                let measured = att.measured_metrics.ok_or_else(|| {
+                    Status::invalid_argument(
+                        "campo `measured_metrics` obrigatório em `metric_attestation`",
+                    )
+                })?;
+                let measured_rsi = att.measured_rsi.map(|r| MeasuredRsiDelta {
                     candidate_label: r.candidate_label,
                     score: r.score,
                     weight_norm: r.weight_norm,
                     loss_before: r.loss_before,
                     loss_after: r.loss_after,
                     entropy: r.entropy,
+                });
+                Some(SignedMetricAttestation {
+                    attestation_id: att.attestation_id,
+                    evaluator_key_id: att.evaluator_key_id,
+                    intent_hash: att.intent_hash,
+                    tool_arguments_hashes: att.tool_arguments_hashes,
+                    measured_metrics: ProposedMetrics {
+                        safety: measured.safety,
+                        utility: measured.utility,
+                        capability: measured.capability,
+                        violations: measured.violations,
+                    },
+                    measured_rsi,
+                    nonce: att.nonce,
+                    issued_at: att.issued_at,
+                    signature: att.signature,
                 })
             }
             None => None,
@@ -280,7 +349,10 @@ pub async fn spawn_tcp_server(
     ))
 }
 
-/// Inicia o servidor gRPC sobre Unix domain socket.
+/// Inicia o servidor gRPC sobre Unix domain socket endurecido:
+/// - Cria o diretório pai de execução com permissões restritivas `0o700`;
+/// - Vincula o socket e aplica permissões `0o600` no arquivo de socket;
+/// - Exige validação `SO_PEERCRED` de UID e token Bearer obrigatório via [`AuthPolicy`].
 pub async fn spawn_unix_server(
     socket_path: impl AsRef<Path>,
     pipeline: SharedPipeline,
@@ -298,6 +370,18 @@ pub async fn spawn_unix_server(
                     parent.display()
                 ))
             })?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700)).map_err(
+                    |e| {
+                        DaemonError::Execution(format!(
+                            "falha ao aplicar permissão 0o700 no diretório do Unix socket '{}': {e}",
+                            parent.display()
+                        ))
+                    },
+                )?;
+            }
         }
     }
 
@@ -307,6 +391,19 @@ pub async fn spawn_unix_server(
             path.display()
         ))
     })?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).map_err(|e| {
+            let _ = std::fs::remove_file(path);
+            DaemonError::Execution(format!(
+                "falha ao aplicar permissão 0o600 no Unix domain socket '{}': {e}",
+                path.display()
+            ))
+        })?;
+    }
+
     let incoming = UnixListenerStream::new(listener);
 
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();

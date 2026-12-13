@@ -1,8 +1,9 @@
 //! Binário isolado do serviço evidencial em enclave TEE (`arkhe-evidence-service`).
 //!
 //! Executa em processo separado do `arkhe-agi-daemon`, autenticando clientes via
-//! mTLS + SPIFFE/SPIRE e assinando recibos evidenciais com chave `ML-DSA-65`
-//! selada no enclave e quórum de testemunhas.
+//! mTLS + SPIFFE/SPIRE, gerando/desselando a chave `ML-DSA-65` dentro da memória
+//! Intel TDX com quote DCAP de hardware e ancorando checkpoints em um quórum
+//! remoto de nós `arkhe-witness-node` via mTLS + SPIFFE.
 
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
@@ -10,14 +11,15 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
-use arkhe_evidence_client::{PinnedEnclaveTrust, SpiffeIdentity, TeePlatform};
+use arkhe_evidence_client::{PinnedEnclaveTrust, SpiffeIdentity};
 use arkhe_evidence_service::{
-    spawn_mtls_service, InMemoryWitness, MtlsServerConfig, RemoteWitness, SealedEnclaveSigner,
+    spawn_mtls_service, EnclaveSigner, LinuxTdxQuoteProvider, MtlsServerConfig, RemoteMtlsWitness,
+    RemoteMtlsWitnessConfig, RemoteWitness, TdxEnclaveSigner, TdxHardwareSealingKeyProvider,
     TeeEvidentialService, WitnessQuorumAnchor,
 };
-use ed25519_dalek::SigningKey;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Serialize)]
 struct ReadyMetadata {
@@ -25,8 +27,163 @@ struct ReadyMetadata {
     pinned_trust: PinnedEnclaveTrust,
 }
 
+#[derive(Deserialize)]
+struct WitnessEndpointSpec {
+    witness_id: String,
+    public_key_hex: String,
+    endpoint: String,
+    #[serde(default = "default_server_name")]
+    server_name: String,
+    expected_spiffe_id: String,
+}
+
+fn default_server_name() -> String {
+    "localhost".to_string()
+}
+
 fn required_env(key: &str) -> Result<String, String> {
     std::env::var(key).map_err(|_| format!("variável de ambiente obrigatória ausente: {key}"))
+}
+
+#[cfg(feature = "local-dev-simulator")]
+fn init_dev_simulator_signer_and_quorum(quorum: usize) -> Result<SignerAndQuorum, String> {
+    use arkhe_evidence_client::TeePlatform;
+    use arkhe_evidence_service::{InMemoryWitness, SealedEnclaveSigner};
+    use ed25519_dalek::SigningKey;
+    use rand::RngCore;
+
+    let measurement = std::env::var("ARKHE_EVIDENCE_MEASUREMENT")
+        .unwrap_or_else(|_| "sim-dev-enclave-v1".to_string());
+
+    let mut att_seed = [0u8; 32];
+    rand::rngs::OsRng.fill_bytes(&mut att_seed);
+    let att_root_key = SigningKey::from_bytes(&att_seed);
+
+    let signer = Arc::new(
+        SealedEnclaveSigner::generate(TeePlatform::Simulated, &measurement, &att_root_key)
+            .map_err(|e| format!("falha ao inicializar assinador simulado: {e}"))?,
+    );
+
+    let mut w_seeds = [[0u8; 32]; 3];
+    for s in &mut w_seeds {
+        rand::rngs::OsRng.fill_bytes(s);
+    }
+    let w1 = Arc::new(InMemoryWitness::from_seed("sim-witness-alpha", w_seeds[0]));
+    let w2 = Arc::new(InMemoryWitness::from_seed("sim-witness-beta", w_seeds[1]));
+    let w3 = Arc::new(InMemoryWitness::from_seed("sim-witness-gamma", w_seeds[2]));
+
+    let trusted_witnesses = vec![
+        w1.trusted_descriptor(),
+        w2.trusted_descriptor(),
+        w3.trusted_descriptor(),
+    ];
+    let pinned_trust = signer.pinned_trust(trusted_witnesses, quorum);
+    let witnesses: Vec<Arc<dyn RemoteWitness>> = vec![w1, w2, w3];
+    let quorum_anchor = Arc::new(
+        WitnessQuorumAnchor::new(witnesses, quorum, pinned_trust.clone())
+            .map_err(|e| format!("falha ao configurar quórum simulado: {e}"))?,
+    );
+    Ok((signer, quorum_anchor, pinned_trust))
+}
+
+type SignerAndQuorum = (
+    Arc<dyn EnclaveSigner>,
+    Arc<WitnessQuorumAnchor>,
+    PinnedEnclaveTrust,
+);
+
+fn init_tdx_production_signer_and_quorum(
+    quorum: usize,
+    server_cert_pem: &[u8],
+    server_key_pem: &[u8],
+    client_ca_pem: &[u8],
+) -> Result<SignerAndQuorum, String> {
+    let quote_provider = LinuxTdxQuoteProvider;
+    let tdx_signer = if let Ok(sealed_path) = std::env::var("ARKHE_EVIDENCE_SEALED_KEY_PATH") {
+        let seal_secret_hex = required_env("ARKHE_EVIDENCE_HW_SEALING_KEY_HEX")?;
+        let seal_secret_bytes = hex::decode(seal_secret_hex.trim())
+            .map_err(|e| format!("ARKHE_EVIDENCE_HW_SEALING_KEY_HEX inválido: {e}"))?;
+        let seal_secret: [u8; 32] = seal_secret_bytes
+            .try_into()
+            .map_err(|_| "ARKHE_EVIDENCE_HW_SEALING_KEY_HEX deve ter 32 bytes".to_string())?;
+        let sealing_provider = TdxHardwareSealingKeyProvider::from_raw_key(seal_secret);
+        TdxEnclaveSigner::load_or_generate_sealed(
+            PathBuf::from(sealed_path).as_path(),
+            &quote_provider,
+            &sealing_provider,
+        )
+        .map_err(|e| format!("falha ao inicializar chave selada TDX: {e}"))?
+    } else {
+        TdxEnclaveSigner::generate_hardware()
+            .map_err(|e| format!("falha ao inicializar assinador Intel TDX de hardware: {e}"))?
+    };
+
+    let witnesses_json_path = required_env("ARKHE_EVIDENCE_WITNESSES_JSON")?;
+    let witnesses_raw = std::fs::read(&witnesses_json_path)
+        .map_err(|e| format!("falha ao ler arquivo de testemunhas '{witnesses_json_path}': {e}"))?;
+    let specs: Vec<WitnessEndpointSpec> = serde_json::from_slice(&witnesses_raw)
+        .map_err(|e| format!("JSON inválido em ARKHE_EVIDENCE_WITNESSES_JSON: {e}"))?;
+    if specs.len() < quorum {
+        return Err(format!(
+            "número insuficiente de testemunhas remotas ({}) para o quórum exigido ({quorum})",
+            specs.len()
+        ));
+    }
+
+    let enclave_spiffe_raw = required_env("ARKHE_EVIDENCE_ENCLAVE_SPIFFE_ID")?;
+    let workload_spiffe_id = SpiffeIdentity::parse(&enclave_spiffe_raw)
+        .map_err(|e| format!("ARKHE_EVIDENCE_ENCLAVE_SPIFFE_ID inválido: {e}"))?;
+
+    let mut witnesses: Vec<Arc<dyn RemoteWitness>> = Vec::with_capacity(specs.len());
+    let mut trusted_witnesses = Vec::with_capacity(specs.len());
+    for spec in specs {
+        let expected_witness_spiffe_id =
+            SpiffeIdentity::parse(&spec.expected_spiffe_id).map_err(|e| {
+                format!(
+                    "SPIFFE ID da testemunha '{}' inválido: {e}",
+                    spec.witness_id
+                )
+            })?;
+        let remote = RemoteMtlsWitness::new(RemoteMtlsWitnessConfig {
+            witness_id: spec.witness_id,
+            public_key_hex: spec.public_key_hex,
+            endpoint: spec.endpoint,
+            server_name: spec.server_name,
+            workload_spiffe_id: workload_spiffe_id.clone(),
+            expected_witness_spiffe_id,
+            client_cert_pem: server_cert_pem.to_vec(),
+            client_key_pem: server_key_pem.to_vec(),
+            ca_bundle_pem: client_ca_pem.to_vec(),
+            connect_timeout: Duration::from_secs(5),
+            rpc_timeout: Duration::from_secs(10),
+        })
+        .map_err(|e| format!("falha ao configurar testemunha mTLS remota: {e}"))?;
+        trusted_witnesses.push(remote.trusted_descriptor());
+        witnesses.push(Arc::new(remote));
+    }
+
+    let pccs_url = std::env::var("ARKHE_TDX_PCCS_URL").ok();
+    let cache_dir = std::env::var("ARKHE_TDX_COLLATERAL_CACHE_DIR").ok();
+    let ttl_secs = std::env::var("ARKHE_TDX_COLLATERAL_TTL_SECS")
+        .ok()
+        .and_then(|v| v.parse().ok());
+    let offline_cache_only = std::env::var("ARKHE_TDX_OFFLINE_CACHE_ONLY")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+
+    let pinned_trust = tdx_signer.pinned_trust(
+        trusted_witnesses,
+        quorum,
+        pccs_url,
+        cache_dir,
+        ttl_secs,
+        offline_cache_only,
+    );
+    let quorum_anchor = Arc::new(
+        WitnessQuorumAnchor::new(witnesses, quorum, pinned_trust.clone())
+            .map_err(|e| format!("falha ao configurar quórum remoto de testemunhas: {e}"))?,
+    );
+    Ok((Arc::new(tdx_signer), quorum_anchor, pinned_trust))
 }
 
 #[tokio::main]
@@ -61,34 +218,35 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("ARKHE_EVIDENCE_ALLOWED_SPIFFE_IDS deve conter ao menos um SPIFFE ID".into());
     }
 
-    let measurement = std::env::var("ARKHE_EVIDENCE_MEASUREMENT")
-        .unwrap_or_else(|_| "tdx-mrtd-arkhe-enclave-v1".to_string());
     let quorum: usize = std::env::var("ARKHE_EVIDENCE_QUORUM")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(2);
 
-    let att_root_key = SigningKey::from_bytes(&[0x42u8; 32]);
-    let signer = Arc::new(
-        SealedEnclaveSigner::generate(TeePlatform::IntelTdx, &measurement, &att_root_key)
-            .map_err(|e| format!("falha ao inicializar assinador do enclave: {e}"))?,
-    );
+    let use_dev_sim = std::env::var("ARKHE_EVIDENCE_DEV_SIMULATOR")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
 
-    let w1 = Arc::new(InMemoryWitness::from_seed("witness-alpha", [1u8; 32]));
-    let w2 = Arc::new(InMemoryWitness::from_seed("witness-beta", [2u8; 32]));
-    let w3 = Arc::new(InMemoryWitness::from_seed("witness-gamma", [3u8; 32]));
-
-    let trusted_witnesses = vec![
-        w1.trusted_descriptor(),
-        w2.trusted_descriptor(),
-        w3.trusted_descriptor(),
-    ];
-    let pinned_trust = signer.pinned_trust(trusted_witnesses, quorum);
-    let witnesses: Vec<Arc<dyn RemoteWitness>> = vec![w1, w2, w3];
-    let quorum_anchor = Arc::new(
-        WitnessQuorumAnchor::new(witnesses, quorum, pinned_trust.clone())
-            .map_err(|e| format!("falha ao configurar quórum de testemunhas: {e}"))?,
-    );
+    let (signer, quorum_anchor, pinned_trust) = if use_dev_sim {
+        #[cfg(feature = "local-dev-simulator")]
+        {
+            init_dev_simulator_signer_and_quorum(quorum)?
+        }
+        #[cfg(not(feature = "local-dev-simulator"))]
+        {
+            return Err(
+                "ARKHE_EVIDENCE_DEV_SIMULATOR=1 rejeitado: binário compilado sem a feature dev-only `local-dev-simulator`"
+                    .into(),
+            );
+        }
+    } else {
+        init_tdx_production_signer_and_quorum(
+            quorum,
+            &server_cert_pem,
+            &server_key_pem,
+            &client_ca_pem,
+        )?
+    };
 
     let service = Arc::new(
         TeeEvidentialService::open(&wal_path, signer, quorum_anchor)

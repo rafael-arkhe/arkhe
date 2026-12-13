@@ -13,14 +13,13 @@
 use std::path::Path;
 use std::sync::Mutex;
 
+use crate::attestation::MeasuredRsiDelta;
+use crate::cognition::ProposedMetrics;
+use crate::error::DaemonError;
 use arkhe_agi_lean_bridge::{
     quantize_e6, AgiKernelValidator, AgiRsiStepDeltaMetrics, AgiStateMetrics, AgiTransitionMetrics,
     AgiVerdictCode,
 };
-use serde::{Deserialize, Serialize};
-
-use crate::cognition::{MeasuredMetrics, RsiProposalInput};
-use crate::error::DaemonError;
 
 /// Limites de política RSI fixados pelo daemon para verificação formal no kernel Lean 4.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -163,8 +162,8 @@ impl FormalGate {
     /// incrementando o contador interno de violações em caso de rejeição.
     pub fn verify_transition(
         &self,
-        measured: MeasuredMetrics,
-        rsi: Option<&RsiProposalInput>,
+        measured: ProposedMetrics,
+        attested_rsi: Option<&MeasuredRsiDelta>,
     ) -> Result<FormalVerificationReceipt, DaemonError> {
         let next =
             AgiStateMetrics::from_floats(measured.safety, measured.utility, measured.capability)
