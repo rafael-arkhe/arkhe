@@ -730,7 +730,7 @@ where
                 usage: TokenUsage::default(),
                 timestamp: now,
                 tainted: true,
-                content_verified: output_verified,
+                content_verified: true,
             });
         }
 

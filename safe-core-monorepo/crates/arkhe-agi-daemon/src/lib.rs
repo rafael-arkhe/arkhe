@@ -51,6 +51,7 @@ pub use containment::{
     canonical_intent_hash_hex, canonical_tool_arguments_hash_hex, CapabilityToken,
     ContainmentDecision, DeterministicContainment, ToolArgumentDigest, MAX_TOOL_ARGUMENTS_BYTES,
 };
+pub use containment::{CapabilityToken, ContainmentDecision, DeterministicContainment};
 pub use error::DaemonError;
 pub use execution::{
     ArkheChainAdapter, ExecutionStage, ExecutionTarget, ExternalChainDispatch,
@@ -58,12 +59,13 @@ pub use execution::{
 };
 pub use formal::{
     FormalGate, FormalTransitionValidator, FormalVerificationReceipt, LeanBridgeValidator,
-    RsiPolicyBounds,
+    PinnedRsiBounds,
 };
 pub use grpc::{
-    spawn_tcp_server, spawn_unix_server, AgiControlPlaneService, AuthPolicy, ServerHandle,
+    current_effective_uid, default_unix_socket_path, spawn_tcp_server, spawn_unix_server,
+    AgiControlPlaneService, AuthPolicy, ServerHandle,
 };
 pub use pipeline::{
     IntentOutcome, IntentRequest, OrchestrationPipeline, PipelineHealth, SharedPipeline,
 };
-pub use provenance::{AttestedToolEvidence, CanonicalIntentEvidence, EvidenceStage};
+pub use provenance::{CanonicalIntentEvidence, EvidenceStage};
