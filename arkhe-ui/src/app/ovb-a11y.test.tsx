@@ -30,6 +30,7 @@ import { type OvbPhaseReport, readOvbBundleBytes } from './verify-protocol';
 function createOvbReport(ok: boolean): OvbVerificationReport {
   return {
     ok,
+    verdictKind: ok ? 'verified' : 'integrity_violation',
     passedPhases: ok ? 10 : 6,
     totalPhases: 10,
     passedChecks: ok ? 44 : 40,
@@ -418,6 +419,7 @@ function createAllTenPhasesReport(includeUnmapped = false): OvbVerificationRepor
   }
   return {
     ok: true,
+    verdictKind: 'verified',
     passedPhases: phases.length,
     totalPhases: phases.length,
     passedChecks: 21,

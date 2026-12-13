@@ -1,4 +1,6 @@
 import {
+  AlertBanner,
+  Button,
   HiddenFileTrigger,
   LiveAnnouncerContext,
   TechnicalDetails,
@@ -7,7 +9,6 @@ import {
 } from '@arkhe/ui';
 import {
   AlertCircle,
-  AlertTriangle,
   Download,
   Eye,
   Package,
@@ -38,6 +39,7 @@ import {
   downloadBatchOvbReportCsv,
   downloadBatchOvbReportJson,
 } from '../ovb-export';
+import { formatOvbVerdict } from '../ovb-verdict';
 import { useOptionalTrustRoots } from '../TrustRootProvider';
 import type { OvbVerificationReport, VerifyApi } from '../verify-adapter';
 import { DEFAULT_EPHEMERAL_TIMEOUT_MS } from '../verify-protocol';
@@ -183,6 +185,8 @@ export interface OvbVerifierPanelProps {
   timeoutMs?: number;
   /** Optional alias for per-request timeout in ms. */
   verifyTimeoutMs?: number;
+  /** Optional override for directory selection support detection (primarily for tests). */
+  directorySelectionSupported?: boolean;
 }
 
 export function OvbVerifierPanel({
@@ -194,13 +198,15 @@ export function OvbVerifierPanel({
   verifyTimeoutMs,
 }: OvbVerifierPanelProps) {
   const effectiveTimeoutMs = timeoutMs ?? verifyTimeoutMs ?? DEFAULT_EPHEMERAL_TIMEOUT_MS;
-  const { catalog } = useLocale();
+  const { catalog, locale } = useLocale();
   const trustRootContext = useOptionalTrustRoots();
   const effectiveTrustRootJson = trustRootJson ?? trustRootContext?.activeProfile.trustRootJson;
   const { announce } = useLiveAnnouncer();
   const hasLiveAnnouncer = useContext(LiveAnnouncerContext) !== null;
   const catalogRef = useRef(catalog);
   catalogRef.current = catalog;
+  const localeRef = useRef(locale);
+  localeRef.current = locale;
   const onAnnounceResultRef = useRef(onAnnounceResult);
   onAnnounceResultRef.current = onAnnounceResult;
   const effectiveTrustRootRef = useRef<string | undefined>(effectiveTrustRootJson);
@@ -323,47 +329,10 @@ export function OvbVerifierPanel({
     };
   }, [recoveryError, dismissRecoveryModal]);
 
-  const formatVerdictAnnouncement = useCallback((report: OvbVerificationReport): string => {
-    const c = catalogRef.current;
-    if (report.ok) {
-      return c.app.ovb.verdictPassed(
-        report.passedPhases,
-        report.totalPhases,
-        report.passedChecks,
-        report.totalChecks,
-      );
-    }
-    if (report.verdictKind === 'untrusted_signer') {
-      return c.app.ovb.verdictUntrustedSigner(
-        report.passedPhases,
-        report.totalPhases,
-        report.passedChecks,
-        report.totalChecks,
-      );
-    }
-    if (report.verdictKind === 'invalid_format') {
-      return c.app.ovb.verdictInvalidFormat(
-        report.passedPhases,
-        report.totalPhases,
-        report.passedChecks,
-        report.totalChecks,
-      );
-    }
-    if (report.verdictKind === 'policy_violation') {
-      return c.app.ovb.verdictPolicyViolation(
-        report.passedPhases,
-        report.totalPhases,
-        report.passedChecks,
-        report.totalChecks,
-      );
-    }
-    return c.app.ovb.verdictFailed(
-      report.passedPhases,
-      report.totalPhases,
-      report.passedChecks,
-      report.totalChecks,
-    );
-  }, []);
+  const formatVerdictAnnouncement = useCallback(
+    (report: OvbVerificationReport): string => formatOvbVerdict(report, catalogRef.current).label,
+    [],
+  );
 
   // Mark prior verified/failed entries stale whenever the active trust root changes.
   useEffect(() => {
@@ -449,6 +418,7 @@ export function OvbVerifierPanel({
             const report = await api.verifyOvbBundle(bundleToVerify, trustRootSnapshot, {
               timeoutMs: effectiveTimeoutMs,
               signal: controller.signal,
+              locale: localeRef.current,
             });
             if (activeAbortRef.current === controller) {
               activeAbortRef.current = null;
@@ -881,6 +851,7 @@ export function OvbVerifierPanel({
             .verifyOvbBundle(tamperedBlob, trustRootSnapshot, {
               timeoutMs: effectiveTimeoutMs,
               signal: controller.signal,
+              locale: localeRef.current,
             })
             .then((report) => {
               if (activeAbortRef.current === controller) {
@@ -1298,26 +1269,26 @@ export function OvbVerifierPanel({
         )}
 
         {summary.staleCount > 0 && (
-          <div
-            className="ovb-warning-banner ovb-stale-banner"
-            data-testid="ovb-stale-trust-root-banner"
+          <AlertBanner
+            variant="warning"
             role="status"
-          >
-            <AlertTriangle size={16} strokeWidth={1.75} aria-hidden="true" />
-            <div className="ovb-warning-banner__body">
-              <p>{catalog.app.ovb.batch.staleNotice}</p>
-            </div>
-            <button
-              type="button"
-              className="ovb-btn ovb-btn--primary ovb-btn--compact"
-              data-testid="btn-reverify-stale-all"
-              disabled={wasm.kind !== 'ready' || summary.reverifiableCount === 0}
-              onClick={onReverifyAll}
-            >
-              <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" />
-              <span>{catalog.app.ovb.batch.reverifyAllButton}</span>
-            </button>
-          </div>
+            className="ovb-stale-banner"
+            data-testid="ovb-stale-trust-root-banner"
+            description={catalog.app.ovb.batch.staleNotice}
+            action={
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                data-testid="btn-reverify-stale-all"
+                disabled={wasm.kind !== 'ready' || summary.reverifiableCount === 0}
+                onClick={onReverifyAll}
+              >
+                <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" />
+                <span>{catalog.app.ovb.batch.reverifyAllButton}</span>
+              </Button>
+            }
+          />
         )}
 
         {entries.length === 0 ? (
@@ -1482,34 +1453,26 @@ export function OvbVerifierPanel({
       </section>
 
       {isUntrustedSigner && (
-        <div
-          className="ovb-warning-banner"
-          data-testid="ovb-untrusted-signer-warning"
+        <AlertBanner
+          variant="warning"
           role="status"
-        >
-          <div className="ovb-warning-banner__content">
-            <AlertTriangle
-              size={16}
-              strokeWidth={1.75}
-              className="ovb-warning-banner__icon"
-              aria-hidden="true"
-            />
-            <div className="ovb-warning-banner__body">
-              <strong>{catalog.app.ovb.verdicts.untrusted_signer.title}</strong>
-              <p>{catalog.app.ovb.verdicts.untrusted_signer.description}</p>
-            </div>
-          </div>
-          {onOpenTrustRoots && (
-            <button
-              type="button"
-              className="ovb-btn ovb-btn--secondary ovb-btn--compact ovb-warning-banner__action"
-              data-testid="ovb-untrusted-manage-trust-roots-btn"
-              onClick={onOpenTrustRoots}
-            >
-              {catalog.trustRoots.summaryBar.manageButton}
-            </button>
-          )}
-        </div>
+          data-testid="ovb-untrusted-signer-warning"
+          title={catalog.app.ovb.verdicts.untrusted_signer.title}
+          description={catalog.app.ovb.verdicts.untrusted_signer.description}
+          action={
+            onOpenTrustRoots ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                data-testid="ovb-untrusted-manage-trust-roots-btn"
+                onClick={onOpenTrustRoots}
+              >
+                {catalog.trustRoots.summaryBar.manageButton}
+              </Button>
+            ) : undefined
+          }
+        />
       )}
 
       {selectedEntry && (

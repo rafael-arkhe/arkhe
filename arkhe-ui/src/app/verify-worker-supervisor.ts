@@ -23,19 +23,19 @@ export const DEFAULT_WORKER_MAX_CRASHES = 3;
 /** Janela deslizante (em ms) para contagem de falhas consecutivas do worker (60s). */
 export const DEFAULT_WORKER_CRASH_WINDOW_MS = 60_000;
 
-/** Opções opcionais por pedido para `VerifyApi` (tempo limite, cancelamento, locale e transferência). */
+/** Opções opcionais por pedido para `VerifyApi` (tempo limite, cancelamento, idioma e transferência). */
 export interface VerifyRequestOptions {
   /** Tempo máximo em milissegundos antes de cancelar o pedido e reiniciar o worker. */
   timeoutMs?: number;
   /** Sinal de cancelamento externo (`AbortController.signal`). */
   signal?: AbortSignal;
-  /** Locale BCP-47 para diagnósticos localizados emitidos pelo WASM. */
-  locale?: string;
   /**
    * Quando `true`, transfere o `ArrayBuffer` exclusivo de `bundleBytes` para o worker
    * sem cópia estruturada (destacando o buffer no chamador). Padrão: `false`.
    */
   transfer?: boolean;
+  /** Etiqueta BCP-47 opcional (ex.: `'en-US'`, `'pt-BR'`, `'pt-PT'`) para localizar o relatório WASM. */
+  locale?: string;
 }
 
 /** Eventos de ciclo de vida emitidos pelo supervisor do Web Worker. */
@@ -95,7 +95,7 @@ export interface VerifyApi {
   verifyOvbBundle(
     bundleBytes: OvbBundleInput,
     trustRootJson?: string,
-    optionsOrLocale?: VerifyRequestOptions | string,
+    options?: VerifyRequestOptions | string,
   ): Promise<OvbVerificationReport>;
 
   /** Altera 1 byte num recibo `.ovb` em memória fora da thread principal. */
@@ -347,9 +347,9 @@ export function createWorkerVerifyApi(
           options,
         ),
       verifyOvbBundle: (bundleBytes, trustRootJson, optionsOrLocale) => {
-        const options = typeof optionsOrLocale === 'string' ? undefined : optionsOrLocale;
-        const locale =
-          typeof optionsOrLocale === 'string' ? optionsOrLocale : optionsOrLocale?.locale;
+        const normalizedOptions: VerifyRequestOptions | undefined =
+          typeof optionsOrLocale === 'string' ? { locale: optionsOrLocale } : optionsOrLocale;
+        const locale = normalizedOptions?.locale?.trim();
         return sendRequest<OvbVerificationReport>(
           (resolve, reject, cleanup) => ({ kind: 'ovb', resolve, reject, cleanup }),
           (id) => ({
@@ -357,9 +357,9 @@ export function createWorkerVerifyApi(
             id,
             bundleBytes,
             ...(trustRootJson !== undefined ? { trustRootJson } : {}),
-            ...(locale !== undefined ? { locale } : {}),
+            ...(locale ? { locale } : {}),
           }),
-          options,
+          normalizedOptions,
         );
       },
       tamperOvbReceiptByte: (bundleBytes, receiptIndex, options) =>

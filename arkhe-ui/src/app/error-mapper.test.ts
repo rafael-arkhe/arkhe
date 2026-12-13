@@ -10,7 +10,6 @@ import {
   mapVerificationError,
   mapWasmLoadError,
 } from './error-mapper';
-import { VerifyWorkerError } from './verify-protocol';
 
 describe('mapWasmLoadError', () => {
   it('classifica falhas de rede/transferência do módulo', () => {
