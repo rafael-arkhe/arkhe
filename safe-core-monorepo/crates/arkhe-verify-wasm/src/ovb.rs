@@ -1082,6 +1082,7 @@ pub fn verify_ovb_bundle_with_locale_inner(
     trust_root: Option<&TrustRoot>,
     locale: Locale,
 ) -> OvbVerificationReport {
+    let locale = Locale::from_env();
     let mut metadata = OvbMetadata {
         archive_bytes: bundle_bytes.len(),
         ..OvbMetadata::default()
