@@ -364,13 +364,20 @@ def check_document(
     errors: list[tuple[int, str, str]] = []
 
     for lineno, line in iter_non_fenced_lines(text):
+        external_link_spans: list[tuple[int, int]] = []
         # 1. Check relative Markdown links [text](target)
         for match in MD_LINK_RE.finditer(line):
             raw = match.group(1).strip()
-            if not raw or raw.startswith("#") or raw.startswith(EXTERNAL_SCHEMES):
+            if not raw or raw.startswith("#"):
+                continue
+            if raw.startswith(EXTERNAL_SCHEMES):
+                external_link_spans.append((match.start(), match.end()))
                 continue
             target = strip_link_decorations(raw)
-            if not target or target.startswith(EXTERNAL_SCHEMES):
+            if not target:
+                continue
+            if target.startswith(EXTERNAL_SCHEMES):
+                external_link_spans.append((match.start(), match.end()))
                 continue
             if target.startswith("/"):
                 errors.append((lineno, "markdown-link", raw))
@@ -381,6 +388,10 @@ def check_document(
 
         # 2. Check backticked local file/directory paths
         for match in INLINE_CODE_RE.finditer(line):
+            if any(
+                start <= match.start() and match.end() <= end for start, end in external_link_spans
+            ):
+                continue
             token = match.group(1).strip()
             if not is_local_path_candidate(token):
                 continue
