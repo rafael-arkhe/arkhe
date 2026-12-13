@@ -221,7 +221,9 @@ def test_validate_evidence_bundle_rejects_tampering_and_metadata_drift():
     bad_loss_delta = copy.deepcopy(bundle)
     bad_loss_delta["steps"][1]["payload"]["loss_delta_e6"] += 1
     with pytest.raises(rsi_evidence.SchemaValidationError):
-        rsi_evidence.validate_evidence_bundle(bad_loss_delta, trusted_pubkeys=[TEST_NOSTR_PUBKEY_HEX])
+        rsi_evidence.validate_evidence_bundle(
+            bad_loss_delta, trusted_pubkeys=[TEST_NOSTR_PUBKEY_HEX]
+        )
 
     # 3. Tampered accumulator_hash
     bad_acc = copy.deepcopy(bundle)

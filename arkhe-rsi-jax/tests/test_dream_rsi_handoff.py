@@ -106,6 +106,7 @@ def test_dream_rsi_evaluation_metrics_and_signed_bundle():
 
 def test_dream_rsi_deterministic_replay():
     """Duas execuções com mesma seed, created_at e chave produzem digests e execution_id idênticos."""
+    fixed_ts = 1770000300
     kwargs = dict(
         seed=1337,
         dim=12,
