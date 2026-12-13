@@ -80,10 +80,40 @@ def compute_rollback_checkpoint_digest(params: Mapping[str, Any]) -> str:
     return blake3_domain_hex(ROLLBACK_CHECKPOINT_DOMAIN, _serialize_checkpoint_arrays(params))
 
 
+_VOLATILE_NOSTR_EVENT_KEYS = frozenset({"sig", "created_at", "id"})
+_VOLATILE_NOSTR_CONTENT_KEYS = frozenset({"timestamp", "state_digest"})
+
+
+def _canonical_evidence_bundle_for_digest(bundle: Mapping[str, Any]) -> dict[str, Any]:
+    """Constrói visão canônica do bundle sem assinatura aleatória nem metadados de relógio."""
+    canonical_bundle = {k: v for k, v in bundle.items() if k != "nostr_event"}
+    nostr_event = bundle["nostr_event"]
+    parsed_content = rsi_evidence.parse_nostr_content(nostr_event)
+    canonical_content = {
+        k: v for k, v in parsed_content.items() if k not in _VOLATILE_NOSTR_CONTENT_KEYS
+    }
+    canonical_nostr = {
+        k: v
+        for k, v in nostr_event.items()
+        if k not in _VOLATILE_NOSTR_EVENT_KEYS and k != "content"
+    }
+    canonical_nostr["content"] = canonical_content
+    canonical_bundle["nostr_event"] = canonical_nostr
+    return canonical_bundle
+
+
 def compute_evidence_bundle_digest(bundle: Mapping[str, Any]) -> str:
-    """Valida o bundle ``arkhe.rsi.step_delta.v2`` e retorna seu digest BLAKE3 canônico."""
+    """Valida o bundle ``arkhe.rsi.step_delta.v2`` e retorna seu digest BLAKE3 determinístico.
+
+    O bundle completo (incluindo a assinatura BIP-340 em ``nostr_event.sig`` e os
+    metadados de relógio) é validado antes do cálculo. O digest BLAKE3 é calculado
+    sobre um payload canônico que exclui ``nostr_event.sig`` e campos voláteis de
+    relógio (``nostr_event.created_at``, ``nostr_event.id``, ``content.timestamp`` e
+    ``content.state_digest``), preservando determinismo sob ``aux_rand`` aleatório.
+    """
     rsi_evidence.validate_evidence_bundle(bundle)
-    return rsi_evidence.blake3_hex(rsi_evidence.canonical_json_bytes(bundle))
+    canonical_payload = _canonical_evidence_bundle_for_digest(bundle)
+    return rsi_evidence.blake3_hex(rsi_evidence.canonical_json_bytes(canonical_payload))
 
 
 def compute_learning_proposal_digest(
