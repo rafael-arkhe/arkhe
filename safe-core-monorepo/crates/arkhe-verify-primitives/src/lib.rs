@@ -19,6 +19,7 @@ pub mod merkle;
 pub mod ml_dsa_44;
 #[cfg(feature = "ml-dsa-65")]
 pub mod ml_dsa_65;
+pub mod mmr_profile;
 pub mod signature;
 
 pub use envelope::{
@@ -44,6 +45,7 @@ pub use merkle::{
 pub use ml_dsa_44::{verify_ml_dsa_44_with_public_key, MlDsa44Error, MlDsa44PublicKey};
 #[cfg(feature = "ml-dsa-65")]
 pub use ml_dsa_65::{verify_ml_dsa_65_with_public_key, MlDsa65Error, MlDsa65PublicKey};
+pub use mmr_profile::{MmrProfile, MmrProfileError, MmrProfilePolicy};
 #[cfg(feature = "ml-dsa-44")]
 pub use signature::{
     parse_ml_dsa_44_public_key, verify_ml_dsa_44, verify_ml_dsa_44_with_context_bytes,
@@ -57,7 +59,7 @@ pub use signature::{
 pub use signature::{
     parse_verifying_key, verify_ed25519_strict, Fips204Context, SignatureError,
     ED25519_PUBLIC_KEY_LEN, ED25519_SIGNATURE_LEN, FIPS204_CTX_AFIR_V2, FIPS204_CTX_C2PA_CLAIM_V1,
-    FIPS204_CTX_CHAIN_MLDSA65_V1, FIPS204_CTX_EVIDENTIAL_V2, FIPS204_CTX_LEGACY_EMPTY,
-    FIPS204_CTX_RBB_ATTEST_V1, FIPS204_CTX_RBB_EVIDENCE_V3, FIPS204_CTX_RECEIPT_ENVELOPE_V1,
-    FIPS204_CTX_RFC0002_V1, FIPS204_CTX_WORMGRAPH_V1,
+    FIPS204_CTX_CHAIN_MLDSA65_V1, FIPS204_CTX_EVIDENTIAL_V2, FIPS204_CTX_EVIDENTIAL_V3,
+    FIPS204_CTX_HYBRID_PQC_V1, FIPS204_CTX_RBB_ATTEST_V1, FIPS204_CTX_RBB_EVIDENCE_V3,
+    FIPS204_CTX_RECEIPT_ENVELOPE_V1, FIPS204_CTX_RFC0002_V1, FIPS204_CTX_WORMGRAPH_V1,
 };

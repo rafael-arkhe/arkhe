@@ -88,8 +88,12 @@ pub trait EnclaveSigner: Send + Sync {
     fn sign_checkpoint_bytes(&self, message: &[u8]) -> Result<String, EvidenceClientError>;
 }
 
-/// Implementação selada de [`EnclaveSigner`] mantendo a chave privada `ML-DSA-65`
-/// encapsulada sem qualquer método de exportação, vinculada via `arkhe_tee::derive_report_data`.
+/// Implementação de [`EnclaveSigner`] mantendo a chave privada `ML-DSA-65`
+/// encapsulada sem método de exportação, vinculada via `arkhe_tee::derive_report_data`.
+///
+/// Em produção, deve ser construída exclusivamente via [`Self::from_provisioned_keys`]
+/// com chaves provisionadas externamente (`0o600`), ou substituída por [`crate::KmsEnclaveSigner`].
+/// A geração efêmera em memória (`Self::generate`) é restrita a testes e à feature `local-dev-simulator`.
 pub struct SealedEnclaveSigner {
     platform: TeePlatform,
     enclave_measurement_hex: String,

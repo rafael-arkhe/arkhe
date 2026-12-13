@@ -717,6 +717,7 @@ async fn workflow_runtime_demotes_memory_and_upstream_outputs_and_screens_inject
             score: 0.95,
             layer: MemoryLayer::Semantic,
             timestamp: now,
+            tainted: false,
         })
         .await
         .unwrap();
@@ -727,6 +728,7 @@ async fn workflow_runtime_demotes_memory_and_upstream_outputs_and_screens_inject
             score: 0.9,
             layer: MemoryLayer::Semantic,
             timestamp: now,
+            tainted: false,
         })
         .await
         .unwrap();

@@ -14,9 +14,10 @@ import json
 import os
 import subprocess
 import tempfile
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 import blake3
 
@@ -37,7 +38,11 @@ def _domain_blake3_hex(domain: bytes, payload: bytes) -> str:
 
 
 def _validate_digest_hex(label: str, value: str) -> bytes:
-    if not isinstance(value, str) or len(value) != 64 or not all(c in "0123456789abcdef" for c in value):
+    if (
+        not isinstance(value, str)
+        or len(value) != 64
+        or not all(c in "0123456789abcdef" for c in value)
+    ):
         raise ValueError(f"{label} must be a 64-character lowercase hex digest, got {value!r}")
     return bytes.fromhex(value)
 
@@ -132,7 +137,9 @@ def validate_learning_record_policy(record: Mapping[str, Any]) -> None:
     if record.get("module_id") != "arkhe-learning":
         raise ValueError(f"Expected module_id='arkhe-learning', got {record.get('module_id')!r}")
     if record.get("confidence_bps") is not None:
-        raise ValueError("Learning proposal must keep confidence_bps=None before containment review")
+        raise ValueError(
+            "Learning proposal must keep confidence_bps=None before containment review"
+        )
     note = str(record.get("uncertainty_note") or "")
     for required_phrase in ("proposal only", "containment review", "shadow run"):
         if required_phrase not in note:
@@ -141,7 +148,9 @@ def validate_learning_record_policy(record: Mapping[str, Any]) -> None:
             )
     evidence_refs = record.get("evidence_refs")
     if not isinstance(evidence_refs, list) or len(evidence_refs) != 2:
-        raise ValueError("Learning proposal must bind [evaluation_ref, rollback_ref] in evidence_refs")
+        raise ValueError(
+            "Learning proposal must bind [evaluation_ref, rollback_ref] in evidence_refs"
+        )
     _validate_digest_hex("input_digest", str(record.get("input_digest", "")))
     _validate_digest_hex("output_digest", str(record.get("output_digest", "")))
     for i, ref in enumerate(evidence_refs):

@@ -28,6 +28,12 @@ pub const MAX_STEP_DELTA: f64 = 0.1;
 /// Tolerância máxima de perturbação por passo em traços finitos (`perturbation_tolerance`).
 pub const PERTURBATION_TOLERANCE: f64 = 0.25;
 
+/// Tolerância de perturbação durante warmup inicial do modo sharp (`sharp_warmup_perturbation_tolerance`).
+pub const SHARP_WARMUP_PERTURBATION_TOLERANCE: f64 = 0.5;
+
+/// Tolerância de perturbação para modo explore com ensemble pequeno (`small_ensemble_explore_perturbation_tolerance`).
+pub const SMALL_ENSEMBLE_EXPLORE_PERTURBATION_TOLERANCE: f64 = 0.35;
+
 /// Fator de contração por passo RSI (`rsi_decay_rate`).
 pub const RSI_DECAY_RATE: f64 = 0.5;
 

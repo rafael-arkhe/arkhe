@@ -26,12 +26,12 @@ import random
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 # ============================================================================
 # Severidades (espelham problem_severity/2 do Prolog)
 # ============================================================================
-SEVERITY: Dict[str, int] = {
+SEVERITY: dict[str, int] = {
     # Estruturais
     "methodological_flaw": 10,
     "insufficient_data": 9,
@@ -68,9 +68,9 @@ def _has(text: str, *needles: str) -> bool:
     return any(n in t for n in needles)
 
 
-def detect_problems(abstract: str, text: str) -> List[str]:
+def detect_problems(abstract: str, text: str) -> list[str]:
     """Retorna a lista de problemas detectados por heurística de substring."""
-    problems: List[str] = []
+    problems: list[str] = []
 
     # Estruturais
     if not (_has(text, "metodologia") or _has(text, "método")):
@@ -101,7 +101,7 @@ def detect_problems(abstract: str, text: str) -> List[str]:
     # Estilo/Forma
     if _has(text, "jargão") or _has(text, "prolixo"):
         problems.append("style_issues")
-    if len((abstract or "")) < 50:
+    if len(abstract or "") < 50:
         problems.append("poor_title_abstract")
 
     # Éticos
@@ -113,7 +113,7 @@ def detect_problems(abstract: str, text: str) -> List[str]:
     return problems
 
 
-def compute_scores(problems: List[str]) -> Tuple[List[float], float, float]:
+def compute_scores(problems: list[str]) -> tuple[list[float], float, float]:
     """(scores, overall, weighted) — espelha compute_scores/4 do Prolog.
 
     CORREÇÃO (documentada na auditoria v58.0):
@@ -129,18 +129,16 @@ def compute_scores(problems: List[str]) -> Tuple[List[float], float, float]:
         return [0.0], 1.0, 1.0
     scores = [(10 - SEVERITY[p]) / 10 for p in problems]
     overall = sum(scores) / len(scores)
-    weighted_terms = [((10 - SEVERITY[p]) / 10) * (SEVERITY[p] / 10)
-                      for p in problems]
+    weighted_terms = [((10 - SEVERITY[p]) / 10) * (SEVERITY[p] / 10) for p in problems]
     weighted = sum(weighted_terms) / len(weighted_terms)
     return scores, overall, weighted
 
 
-def can_be_resubmitted(problems: List[str]) -> bool:
-    return ("methodological_flaw" not in problems
-            and "insufficient_data" not in problems)
+def can_be_resubmitted(problems: list[str]) -> bool:
+    return "methodological_flaw" not in problems and "insufficient_data" not in problems
 
 
-def recommend_decision(problems: List[str]) -> Tuple[str, str]:
+def recommend_decision(problems: list[str]) -> tuple[str, str]:
     """Espelha recommend_decision/3 do Prolog (árvore corrigida, 5 níveis).
 
     Usa `overall` (escala 0..1 corrigida) na escada de decisão, em vez do
@@ -180,11 +178,11 @@ class Manuscript:
     title: str
     abstract: str
     text: str
-    authors: List[str]
-    metadata: Dict[str, Any]
+    authors: list[str]
+    metadata: dict[str, Any]
     version: int = 1
 
-    def anonymize(self) -> "Manuscript":
+    def anonymize(self) -> Manuscript:
         meta = dict(self.metadata)
         meta["removed"] = "authors"
         return Manuscript(
@@ -206,8 +204,8 @@ class Review:
     id: str
     manuscript_id: str
     reviewer_id: str
-    scores: List[float]
-    problems: List[str]
+    scores: list[float]
+    problems: list[str]
     decision: str
     quality_overall: float
     timestamp: float
@@ -223,21 +221,23 @@ class Assignments:
 class PeerReviewEngine:
     """Implementação em Python do Substrato 264 v2."""
 
-    def __init__(self, seed: int = 42, synthetic_personas: Optional[Dict] = None):
+    def __init__(self, seed: int = 42, synthetic_personas: dict | None = None):
         self._rand = random.Random(seed)
-        self.manuscripts: Dict[str, Manuscript] = {}
-        self.reviewers: Dict[str, Reviewer] = {}
-        self.assignments: List[Assignments] = []
-        self.reviews: List[Review] = []
-        self.editor_decisions: Dict[str, Tuple[str, str, str]] = {}
-        self.ethics_log: List[Dict] = []
-        self.reviewer_stats: Dict[str, Dict[str, float]] = {}
+        self.manuscripts: dict[str, Manuscript] = {}
+        self.reviewers: dict[str, Reviewer] = {}
+        self.assignments: list[Assignments] = []
+        self.reviews: list[Review] = []
+        self.editor_decisions: dict[str, tuple[str, str, str]] = {}
+        self.ethics_log: list[dict] = []
+        self.reviewer_stats: dict[str, dict[str, float]] = {}
         # Integração conceitual com Substrato 263 (personas sintéticas)
-        self.personas: Dict[str, Dict[str, Any]] = synthetic_personas or {
-            "p_001": {"name": "Persona 001", "density": 0.6,
-                      "traits": ["metodológico", "quantitativo"]},
-            "p_002": {"name": "Persona 002", "density": 0.85,
-                      "traits": ["teórico", "qualitativo"]},
+        self.personas: dict[str, dict[str, Any]] = synthetic_personas or {
+            "p_001": {
+                "name": "Persona 001",
+                "density": 0.6,
+                "traits": ["metodológico", "quantitativo"],
+            },
+            "p_002": {"name": "Persona 002", "density": 0.85, "traits": ["teórico", "qualitativo"]},
         }
 
     # ---- geradores de id ----
@@ -258,10 +258,10 @@ class PeerReviewEngine:
         self.manuscripts[ms.id] = ms
         return ms
 
-    def list_manuscripts(self) -> List[str]:
+    def list_manuscripts(self) -> list[str]:
         return list(self.manuscripts.keys())
 
-    def update_manuscript(self, ms_id, new_text) -> Optional[Manuscript]:
+    def update_manuscript(self, ms_id, new_text) -> Manuscript | None:
         ms = self.manuscripts.get(ms_id)
         if not ms:
             return None
@@ -269,7 +269,7 @@ class PeerReviewEngine:
         ms.version += 1
         return ms
 
-    def anonymize(self, ms_id) -> Optional[Manuscript]:
+    def anonymize(self, ms_id) -> Manuscript | None:
         ms = self.manuscripts.get(ms_id)
         if not ms:
             return None
@@ -282,11 +282,14 @@ class PeerReviewEngine:
         rv = Reviewer(self._rvid(), name, expertise)
         self.reviewers[rv.id] = rv
         self.reviewer_stats[rv.id] = {
-            "total": 0, "avg_quality": 0.0, "avg_time_days": 0.0,
-            "acceptance_rate": 0.0}
+            "total": 0,
+            "avg_quality": 0.0,
+            "avg_time_days": 0.0,
+            "acceptance_rate": 0.0,
+        }
         return rv
 
-    def list_reviewers(self) -> List[str]:
+    def list_reviewers(self) -> list[str]:
         return [rid for rid, r in self.reviewers.items() if r.active]
 
     def assign_reviewer(self, ms_id, reviewer_id, due_date) -> bool:
@@ -296,7 +299,7 @@ class PeerReviewEngine:
         return True
 
     # ---- avaliação ----
-    def evaluate_manuscript(self, ms_id, reviewer_id) -> Optional[Dict]:
+    def evaluate_manuscript(self, ms_id, reviewer_id) -> dict | None:
         ms = self.manuscripts.get(ms_id)
         rv = self.reviewers.get(reviewer_id)
         if not ms or not rv:
@@ -345,7 +348,7 @@ class PeerReviewEngine:
             "timestamp": now,
         }
 
-    def _review_quality_dimensions(self) -> List[Tuple[str, float]]:
+    def _review_quality_dimensions(self) -> list[tuple[str, float]]:
         # matches Prolog compute_dimension_score/3 (summary uses history)
         n = sum(1 for r in self.reviews)
         if n > 0:
@@ -386,34 +389,41 @@ class PeerReviewEngine:
         s["avg_time_days"] = (old_d * old_t + days) / new_t
         s["acceptance_rate"] = (old_r * old_t + int(accepted)) / new_t
 
-    def reviewer_metrics(self, reviewer_id) -> Optional[Dict]:
+    def reviewer_metrics(self, reviewer_id) -> dict | None:
         s = self.reviewer_stats.get(reviewer_id)
         if not s:
             return None
         return {"reviewer_id": reviewer_id, **s}
 
-    def journal_metrics(self) -> Dict:
+    def journal_metrics(self) -> dict:
         n = len(self.reviews)
         if n > 0:
             acc = sum(1 for r in self.reviews if r.decision == "approve") / n
             rej = sum(1 for r in self.reviews if r.decision == "reject") / n
         else:
             acc = rej = 0.0
-        return {"total_submissions": len(self.manuscripts),
-                "total_reviews": n, "acceptance_rate": acc,
-                "rejection_rate": rej, "avg_time_to_decision": 30.0}
+        return {
+            "total_submissions": len(self.manuscripts),
+            "total_reviews": n,
+            "acceptance_rate": acc,
+            "rejection_rate": rej,
+            "avg_time_to_decision": 30.0,
+        }
 
-    def transparency_report(self, year: int) -> Dict:
+    def transparency_report(self, year: int) -> dict:
         m = self.journal_metrics()
-        return {"year": year, "submissions": m["total_submissions"],
-                "reviews": m["total_reviews"],
-                "acceptance_rate": m["acceptance_rate"],
-                "rejection_rate": m["rejection_rate"],
-                "avg_decision_days": m["avg_time_to_decision"],
-                "timestamp": time.time()}
+        return {
+            "year": year,
+            "submissions": m["total_submissions"],
+            "reviews": m["total_reviews"],
+            "acceptance_rate": m["acceptance_rate"],
+            "rejection_rate": m["rejection_rate"],
+            "avg_decision_days": m["avg_time_to_decision"],
+            "timestamp": time.time(),
+        }
 
     # ---- ética ----
-    def ethics_check(self, ms_id, reviewer_id) -> Dict:
+    def ethics_check(self, ms_id, reviewer_id) -> dict:
         ms = self.manuscripts.get(ms_id)
         if not ms:
             return {}
@@ -437,7 +447,7 @@ class PeerReviewEngine:
         return compliance
 
     # ---- integração 263 (personas sintéticas) ----
-    def synthetic_rework(self, ms_id, persona_id) -> Optional[Dict]:
+    def synthetic_rework(self, ms_id, persona_id) -> dict | None:
         persona = self.personas.get(persona_id)
         ms = self.manuscripts.get(ms_id)
         if not persona or not ms:
@@ -447,29 +457,33 @@ class PeerReviewEngine:
         noise = 0.1 * self._rand.random()
         score = max(0.0, min(1.0, base + noise))
         rec = "approve" if score > 0.7 else "minor_revision"
-        return {"persona": persona_id, "density": persona["density"],
-                "problems_found": problems, "score": score,
-                "recommendation": rec}
+        return {
+            "persona": persona_id,
+            "density": persona["density"],
+            "problems_found": problems,
+            "score": score,
+            "recommendation": rec,
+        }
 
     # ---- integração 262 (RSI) ----
     def rsi_optimize_criteria(self, ms_id) -> Any:
-        all_problems = [p for r in self.reviews
-                        if r.manuscript_id == ms_id for p in r.problems]
+        all_problems = [p for r in self.reviews if r.manuscript_id == ms_id for p in r.problems]
         if not all_problems:
             return "Nenhum ajuste necessário."
-        return [{"problem": p, "new_severity": min(10, SEVERITY[p] + 1)}
-                for p in all_problems]
+        return [{"problem": p, "new_severity": min(10, SEVERITY[p] + 1)} for p in all_problems]
 
-    def rsi_feedback_loop(self, ms_id) -> Dict:
-        return {"manuscript_id": ms_id,
-                "criteria_adjustments": self.rsi_optimize_criteria(ms_id),
-                "timestamp": time.time()}
+    def rsi_feedback_loop(self, ms_id) -> dict:
+        return {
+            "manuscript_id": ms_id,
+            "criteria_adjustments": self.rsi_optimize_criteria(ms_id),
+            "timestamp": time.time(),
+        }
 
 
 # ============================================================================
 # Relatório completo do fluxo (espelha run_peer_review_tests/0)
 # ============================================================================
-def run_demo_flow(seed: int = 42) -> Dict:
+def run_demo_flow(seed: int = 42) -> dict:
     """Executa o fluxo editorial completo e retorna um resumo estruturado."""
     engine = PeerReviewEngine(seed=seed)
 

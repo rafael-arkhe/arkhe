@@ -20,12 +20,12 @@ import json
 import logging
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import numpy as np
 
-from catedral_os.orchestration.v294.quantum.nhse_engine import NHSEngine
 from catedral_os.orchestration.v294.quantum.nhse_decider import NHSEDecider
+from catedral_os.orchestration.v294.quantum.nhse_engine import NHSEngine
 from catedral_os.persistence.ipfs_ledger import IPFSLedger
 from catedral_os.validation.lean_validator import NHSELeanValidator as MiniLeanValidator
 
@@ -38,19 +38,35 @@ logger = logging.getLogger("catedral_os_v294")
 class CatedralOSv294:
     """Sistema Catedral OS v294.0 integrado — NHSE + CQFI."""
 
-    def __init__(self, N: int = 30, kappa: float = 0.5, gamma: float = 0.3,
-                 phi_0: float = 0.95, state_dim: int = 6, action_dim: int = 4,
-                 lr: float = 1e-3, gamma_dqn: float = 0.99, seed: Optional[int] = None,
-                 ledger_path: Optional[str] = None, use_ipfs: bool = False):
+    def __init__(
+        self,
+        N: int = 30,
+        kappa: float = 0.5,
+        gamma: float = 0.3,
+        phi_0: float = 0.95,
+        state_dim: int = 6,
+        action_dim: int = 4,
+        lr: float = 1e-3,
+        gamma_dqn: float = 0.99,
+        seed: int | None = None,
+        ledger_path: str | None = None,
+        use_ipfs: bool = False,
+    ):
         self.nhse = NHSEngine(N=N, kappa=kappa, gamma=gamma, phi_0=phi_0, seed=seed)
         self.decider = NHSEDecider(
-            self.nhse, state_dim=state_dim, action_dim=action_dim,
-            lr=lr, gamma=gamma_dqn, seed=seed,
+            self.nhse,
+            state_dim=state_dim,
+            action_dim=action_dim,
+            lr=lr,
+            gamma=gamma_dqn,
+            seed=seed,
         )
-        self.ledger = IPFSLedger(use_ipfs=use_ipfs, local_path=ledger_path, ledger_name="catedral-os-v294")
+        self.ledger = IPFSLedger(
+            use_ipfs=use_ipfs, local_path=ledger_path, ledger_name="catedral-os-v294"
+        )
         self.validator = MiniLeanValidator()
         self.phi_0 = phi_0
-        self.state: Dict[str, Any] = {
+        self.state: dict[str, Any] = {
             "phi": phi_0,
             "warp": 0.5,
             "fidelity": 0.8,
@@ -58,13 +74,13 @@ class CatedralOSv294:
             "reward": 0.0,
             "step": 0,
         }
-        self.history: List[Dict[str, Any]] = []
+        self.history: list[dict[str, Any]] = []
         self.running = False
 
     # ------------------------------------------------------------------ #
     # Passo individual
     # ------------------------------------------------------------------ #
-    def step(self) -> Dict[str, Any]:
+    def step(self) -> dict[str, Any]:
         """Executa um passo do ciclo NHSE: detecta, decide, ancora, valida."""
         self.state["step"] += 1
 
@@ -136,7 +152,7 @@ class CatedralOSv294:
         return entry
 
     # ------------------------------------------------------------------ #
-    def _apply_action(self, state: Dict[str, Any], action: int) -> Dict[str, Any]:
+    def _apply_action(self, state: dict[str, Any], action: int) -> dict[str, Any]:
         """Aplica a ação do decisor ao estado do sistema."""
         new = dict(state)
         if action == 0:  # increase_kappa
@@ -152,7 +168,7 @@ class CatedralOSv294:
     # ------------------------------------------------------------------ #
     # Loop principal
     # ------------------------------------------------------------------ #
-    def run(self, steps: int = 500) -> List[Dict[str, Any]]:
+    def run(self, steps: int = 500) -> list[dict[str, Any]]:
         self.running = True
         logger.info(
             "Catedral OS v294.0 iniciada (N=%d, κ=%.3f, γ=%.3f)",
@@ -174,7 +190,7 @@ class CatedralOSv294:
     # ------------------------------------------------------------------ #
     # Validação (L3)
     # ------------------------------------------------------------------ #
-    def verify_invariants(self) -> Dict[str, bool]:
+    def verify_invariants(self) -> dict[str, bool]:
         """Verifica I319-I323 contra o estado corrente do NHSE engine."""
         snapshot = self.nhse.snapshot()
 
@@ -196,7 +212,7 @@ class CatedralOSv294:
     # ------------------------------------------------------------------ #
     # Resumo e registro
     # ------------------------------------------------------------------ #
-    def summary(self) -> Dict[str, Any]:
+    def summary(self) -> dict[str, Any]:
         """Resumo executivo do ciclo NHSE."""
         ledger_stats = self.ledger.stats()
         inv = self.verify_invariants()

@@ -20,11 +20,10 @@ NOTA DE HONESTIDADE (auditoria):
 Selo: CATEDRAL-OS-v86.0-SUBSTRATE-TEUKOLSKY-PROPAGATOR
 """
 
-import numpy as np
-import time
 import logging
-from typing import Dict, Optional, Tuple
 from dataclasses import dataclass
+
+import numpy as np
 
 logger = logging.getLogger("substrate.teukolsky_propagator")
 
@@ -107,8 +106,7 @@ class TeukolskyEngine:
             eta = -self.config.mass * omega / (2 * np.sqrt(omega + 1e-10))
             return np.exp(1j * omega * r) * (1 + 1j * eta / (omega * r + 1e-10))
 
-    def propagate_coherence(self, r_src: float, r_tgt: float,
-                             spinor_state: Dict) -> Dict:
+    def propagate_coherence(self, r_src: float, r_tgt: float, spinor_state: dict) -> dict:
         """
         Propaga a coerência de r_src para r_tgt.
         Retorna a razão de coerência e o desvio de fase.
@@ -123,48 +121,52 @@ class TeukolskyEngine:
         if abs(psi_src) < 1e-15:
             logger.warning(f"|ψ_src| < 1e-15 em r={r_src} — propagação degenerada")
             return {
-                'source_r': r_src, 'target_r': r_tgt,
-                'coherence_ratio': 0.0, 'phase_shift': 0.0,
-                'spin': s, 'frequency': omega,
+                "source_r": r_src,
+                "target_r": r_tgt,
+                "coherence_ratio": 0.0,
+                "phase_shift": 0.0,
+                "spin": s,
+                "frequency": omega,
             }
 
         ratio = abs(psi_tgt / psi_src)
         phase = np.angle(psi_tgt / psi_src)
 
         return {
-            'source_r': r_src,
-            'target_r': r_tgt,
-            'coherence_ratio': float(ratio),
-            'phase_shift': float(phase),
-            'spin': s,
-            'frequency': omega,
-            'psi_src': str(psi_src),
-            'psi_tgt': str(psi_tgt),
+            "source_r": r_src,
+            "target_r": r_tgt,
+            "coherence_ratio": float(ratio),
+            "phase_shift": float(phase),
+            "spin": s,
+            "frequency": omega,
+            "psi_src": str(psi_src),
+            "psi_tgt": str(psi_tgt),
         }
 
     def hawking_temperature(self) -> float:
         """Temperatura de Hawking: T_H = ħc³ / (8πGMk_B)."""
         kappa = np.sqrt(self.config.mass**2 - self.config.spin**2) / (
-            2 * self.config.mass * (self.config.mass + np.sqrt(
-                self.config.mass**2 - self.config.spin**2))
+            2
+            * self.config.mass
+            * (self.config.mass + np.sqrt(self.config.mass**2 - self.config.spin**2))
         )
         return float(kappa / (2 * np.pi))
 
     def ergosphere_radius(self, theta: float = np.pi / 2) -> float:
         """Raio da ergosfera em ângulo polar θ."""
         M, a = self.config.mass, self.config.spin
-        r_ergo = M + np.sqrt(M**2 - a**2 * np.cos(theta)**2)
+        r_ergo = M + np.sqrt(M**2 - a**2 * np.cos(theta) ** 2)
         return float(r_ergo)
 
-    def get_status(self) -> Dict:
+    def get_status(self) -> dict:
         """Retorna o estado do propagador."""
         return {
-            'mass': self.config.mass,
-            'spin': self.config.spin,
-            'r_plus': self.r_plus,
-            'r_minus': self.r_minus,
-            'hawking_temperature': self.hawking_temperature(),
-            'ergosphere_equatorial': self.ergosphere_radius(0.0),
-            'field_spin': self.config.field_spin,
-            'omega': self.config.omega,
+            "mass": self.config.mass,
+            "spin": self.config.spin,
+            "r_plus": self.r_plus,
+            "r_minus": self.r_minus,
+            "hawking_temperature": self.hawking_temperature(),
+            "ergosphere_equatorial": self.ergosphere_radius(0.0),
+            "field_spin": self.config.field_spin,
+            "omega": self.config.omega,
         }

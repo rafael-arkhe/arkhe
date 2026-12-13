@@ -8,7 +8,7 @@ import hashlib
 import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional
+from typing import Any
 
 try:
     from nacl.signing import SigningKey
@@ -23,7 +23,7 @@ class TemporalBlock:
     block_id: str
     timestamp: str
     previous_hash: str
-    data: Dict[str, Any]
+    data: dict[str, Any]
     seal: str = ""
     signature: str = ""
     signer_orcid: str = "0009-0005-2697-4668"
@@ -77,7 +77,7 @@ class TemporalChainAnchor:
     SUBSTRATE_ID = 923
     SEAL = "923-TEMPORAL-ANCHOR-7B8C9D0E1A2B3C4D"
 
-    def __init__(self, private_key_hex: Optional[str] = None):
+    def __init__(self, private_key_hex: str | None = None):
         self.chain = []
         self.anchors = {}
         if private_key_hex and NACL_AVAILABLE:
@@ -101,7 +101,7 @@ class TemporalChainAnchor:
             g.signature = self.signing_key.sign(g.compute_hash().encode()).signature.hex()
         self.chain.append(g)
 
-    def create_block(self, data: Dict[str, Any]) -> TemporalBlock:
+    def create_block(self, data: dict[str, Any]) -> TemporalBlock:
         prev = self.chain[-1]
         b = TemporalBlock(
             block_id=f"923-BLOCK-{len(self.chain):06d}",
@@ -115,7 +115,7 @@ class TemporalChainAnchor:
         self.chain.append(b)
         return b
 
-    def anchor_humanity_proof(self, proof_dict: Dict[str, Any]) -> HumanityAnchor:
+    def anchor_humanity_proof(self, proof_dict: dict[str, Any]) -> HumanityAnchor:
         proof_hash = hashlib.sha3_256(json.dumps(proof_dict, sort_keys=True).encode()).hexdigest()
         block = self.create_block(
             {
@@ -155,7 +155,7 @@ class TemporalChainAnchor:
         recomputed.compute_anchor()
         return recomputed.temporal_anchor == a.temporal_anchor
 
-    def get_chain_summary(self) -> Dict[str, Any]:
+    def get_chain_summary(self) -> dict[str, Any]:
         return {
             "length": len(self.chain),
             "latest_block": self.chain[-1].block_id,

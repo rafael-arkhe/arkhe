@@ -15,7 +15,6 @@ import math
 import struct
 import time
 from dataclasses import dataclass
-from typing import List, Optional
 
 from catedral_os.orchestration.v152.core.spectral import irreducible_coherence
 
@@ -39,7 +38,7 @@ class DecayRate:
     value: float
 
     @classmethod
-    def from_ranging(cls, ranging: RangingDelta) -> "DecayRate":
+    def from_ranging(cls, ranging: RangingDelta) -> DecayRate:
         tau = ranging.as_secs()
         return cls(1.0 / tau if tau > 0.0 else 1.0)
 
@@ -69,14 +68,16 @@ class AdaptiveParams:
 class UndulatorNode:
     """Nó Undulator com Zeno Veto (I194) e decaimento adaptativo (I198)."""
 
-    def __init__(self, ranging: RangingDelta,
-                 adaptive: Optional[AdaptiveParams] = None):
+    def __init__(self, ranging: RangingDelta, adaptive: AdaptiveParams | None = None):
         self.ranging = ranging
         self.adaptive = adaptive or AdaptiveParams()
-        self.decay_rate = DecayRate.from_ranging(ranging) if adaptive is None \
+        self.decay_rate = (
+            DecayRate.from_ranging(ranging)
+            if adaptive is None
             else DecayRate(self.adaptive.initial_decay)
+        )
         self._last_handover_ts = time.monotonic()
-        self._handover_times: List[float] = []
+        self._handover_times: list[float] = []
         self._count = 0
         self._phi_received = 0.0
         self._phi_accepted = 0.0
@@ -99,7 +100,7 @@ class UndulatorNode:
     # ------------------------------------------------------------------ #
     # Handover (I194)
     # ------------------------------------------------------------------ #
-    def receive_handover(self, phi: float, source: str = "Z1T") -> Optional[UndulatorHandover]:
+    def receive_handover(self, phi: float, source: str = "Z1T") -> UndulatorHandover | None:
         now = time.monotonic()
         dt = now - self._last_handover_ts
         dt_us = int(dt * 1e6)

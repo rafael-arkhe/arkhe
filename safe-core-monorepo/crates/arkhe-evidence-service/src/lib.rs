@@ -13,8 +13,10 @@ compile_error!("a feature `local-dev-simulator` nunca pode ser habilitada em bui
 pub mod chain;
 pub mod enclave;
 pub mod keys;
+pub mod kms;
 pub mod service;
 pub mod witness;
+pub mod witness_node;
 pub mod witness_socket;
 
 pub use chain::EvidenceChain;
@@ -23,13 +25,25 @@ pub use keys::{
     load_auth_token_file, load_ed25519_signing_key_file, load_ml_dsa_65_signing_key_file,
     load_secret_bytes_strict,
 };
+pub use kms::{
+    KmsEnclaveSigner, KmsSignRequest, KmsSignResponse, KmsSignerConfig,
+    DEFAULT_KMS_CONNECT_TIMEOUT, DEFAULT_KMS_RPC_TIMEOUT,
+};
 pub use service::{
     spawn_mtls_service, MtlsServerConfig, MtlsServerHandle, PersistWorkerConfig,
     TeeEvidentialService, DEFAULT_MAX_BATCH_SIZE, DEFAULT_PERSIST_QUEUE_CAPACITY,
 };
 #[cfg(any(test, feature = "local-dev-simulator"))]
 pub use witness::InMemoryWitness;
-pub use witness::{RemoteWitness, WitnessQuorumAnchor};
+pub use witness::{
+    RemoteMtlsWitness, RemoteMtlsWitnessConfig, RemoteWitness, WitnessQuorumAnchor,
+    WitnessRpcRequest, WitnessRpcResponse, DEFAULT_WITNESS_CONNECT_TIMEOUT,
+    DEFAULT_WITNESS_RPC_TIMEOUT,
+};
+pub use witness_node::{
+    load_ed25519_signing_key_from_path, spawn_witness_mtls_server, WitnessDiskState,
+    WitnessNodeServerHandle, WitnessNodeService,
+};
 pub use witness_socket::{
     current_process_uid, load_witness_state, spawn_witness_unix_server, RemoteSocketWitness,
     WitnessPersistedState, WitnessServerConfig, WitnessServerHandle, DEFAULT_WITNESS_IO_TIMEOUT,
