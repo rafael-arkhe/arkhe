@@ -12,8 +12,8 @@ import json
 import logging
 import os
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import Dict, Iterator, Optional
 
 import numpy as np
 import torch
@@ -41,7 +41,7 @@ class SyntheticDataset(IterableDataset):
         self.g = torch.Generator()
         self.g.manual_seed(seed)
 
-    def __iter__(self) -> Iterator[Dict[str, torch.Tensor]]:
+    def __iter__(self) -> Iterator[dict[str, torch.Tensor]]:
         for _ in range(self.num_samples):
             x = torch.randint(0, self.vocab_size, (self.seq_len,))
             yield {"input_ids": x, "labels": x.clone()}
@@ -73,9 +73,9 @@ class ZkDistillationLoss(nn.Module):
         student_logits: torch.Tensor,
         teacher_logits: torch.Tensor,
         labels: torch.Tensor,
-        student_theosis: Optional[torch.Tensor] = None,
-        teacher_theosis: Optional[torch.Tensor] = None,
-    ) -> Dict[str, torch.Tensor]:
+        student_theosis: torch.Tensor | None = None,
+        teacher_theosis: torch.Tensor | None = None,
+    ) -> dict[str, torch.Tensor]:
         B, T, V = student_logits.shape
 
         s_logits = student_logits.view(-1, V)
@@ -160,7 +160,7 @@ class ZkDistillationEngine:
 
         os.makedirs(config.output_dir, exist_ok=True)
 
-    def train_step(self, batch: Dict[str, torch.Tensor]) -> Dict[str, torch.Tensor]:
+    def train_step(self, batch: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
         x = batch["input_ids"].to(self.config.device)
         labels = batch["labels"].to(self.config.device)
 
@@ -187,7 +187,7 @@ class ZkDistillationEngine:
 
         return {k: v.item() if isinstance(v, torch.Tensor) else v for k, v in losses.items()}
 
-    def train(self, dataset: Dataset, num_epochs: Optional[int] = None) -> Dict:
+    def train(self, dataset: Dataset, num_epochs: int | None = None) -> dict:
         epochs = num_epochs or self.config.num_epochs
         loader = DataLoader(dataset, batch_size=self.config.batch_size)
         step = 0
@@ -216,7 +216,7 @@ class ZkDistillationEngine:
         return self.metrics
 
     @torch.no_grad()
-    def evaluate(self, dataset: Dataset) -> Dict:
+    def evaluate(self, dataset: Dataset) -> dict:
         self.student.eval()
         loader = DataLoader(dataset, batch_size=self.config.batch_size)
         total_loss = 0.0
@@ -243,7 +243,7 @@ class ZkDistillationEngine:
         torch.save(self.student.state_dict(), path)
         logger.info(f"Checkpoint saved: {path}")
 
-    def export_gguf_metadata(self) -> Dict:
+    def export_gguf_metadata(self) -> dict:
         return self.student.get_model_metadata()
 
 
@@ -341,7 +341,7 @@ def export_gguf_proto(model: ZkAGI, output_path: str = "zkAGI.gguf") -> str:
 # =============================================================================
 
 
-def run_distillation_pipeline(production: bool = False) -> Dict:
+def run_distillation_pipeline(production: bool = False) -> dict:
     results = {}
 
     if production:
