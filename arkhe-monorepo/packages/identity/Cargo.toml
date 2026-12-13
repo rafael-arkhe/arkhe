@@ -42,14 +42,13 @@ serde = { version = "1.0", default-features = false, features = ["derive"], opti
 serde_json = { version = "1.0", default-features = false, optional = true }
 rand = "0.8"
 bs58 = { version = "0.5", default-features = false, optional = true }
-libcrux-ml-dsa = "0.0.10"
+fips204 = { version = "=0.4.6", default-features = false, features = ["ml-dsa-65"] }
 qdrant-client = { version = "1.9", default-features = false, features = ["reqwest"], optional = true }
 tonic = { version = "0.11", default-features = false, optional = true }
 prost = { version = "0.12", default-features = false, optional = true }
 
 [dev-dependencies]
 bip39 = { version = "2.0", features = ["rand"] }
-libcrux-ml-dsa = "0.0.10"
 bs58 = "0.5"
 rand = "0.8"
 

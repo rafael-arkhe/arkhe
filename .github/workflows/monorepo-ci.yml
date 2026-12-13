@@ -216,6 +216,7 @@ jobs:
               fi
 
               case "$file" in
+                Makefile|\
                 crates/arkhe-safety-kernels-sys/*|\
                 zeno_params.json|\
                 tools/scripts/sync_zeno_params.py|\

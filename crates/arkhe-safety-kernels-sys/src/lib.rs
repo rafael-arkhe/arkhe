@@ -5,7 +5,7 @@
 
 #![allow(unsafe_code)]
 
-use std::ffi::c_char;
+use std::ffi::{c_char, c_void};
 
 /// Limiar alvo canônico de coerência (`ZENO_TARGET_RATIO`).
 pub const ZENO_TARGET_RATIO: f64 = 0.618;
@@ -69,7 +69,20 @@ pub struct ObservadorHistoryEntry {
     pub is_awake: bool,
 }
 
-/// Estado C bruto do Observador Primordial (`observador_primordial.c`).
+/// Contrato compartilhado de retorno de veto (`safety_kernel_contract.h`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SafetyVetoStatus {
+    OkNoAction = 0,
+    Recovered = 1,
+    Failed = 2,
+}
+
+/// Callback C de veto compartilhado (`SafetyVetoCallback` em `safety_kernel_contract.h`).
+pub type SafetyVetoCallback =
+    unsafe extern "C" fn(ctx: *mut c_void, state: *mut CoherenceState) -> SafetyVetoStatus;
+
+/// Estado C bruto do Observador Primordial (`observador_primordial.h`).
 #[repr(C)]
 pub struct PrimordialState {
     pub observation_count: u32,
@@ -81,6 +94,7 @@ pub struct PrimordialState {
     pub is_awake: bool,
     pub was_awake: bool,
     pub is_processing: u8,
+    pub seq: u32,
     pub history: [ObservadorHistoryEntry; OBSERVADOR_MAX_HISTORY],
     pub history_ptr: u32,
 }
@@ -119,6 +133,7 @@ pub mod ffi {
             coh: *mut CoherenceState,
         );
         pub fn Zeno_Measure(zeno: *mut ZenoState, coh: *mut CoherenceState, dt_us: u32) -> bool;
+        pub fn Zeno_EvaluateVeto(ctx: *mut c_void, coh: *mut CoherenceState) -> SafetyVetoStatus;
         pub fn Zeno_GetStabilizationRate(zeno: *const ZenoState) -> f64;
         pub fn Zeno_GetVetoRate(zeno: *const ZenoState, window_size: u32) -> f64;
         pub fn Zeno_RunCycles(
@@ -161,7 +176,8 @@ pub mod ffi {
             obs: *mut PrimordialState,
             state: CoherenceState,
             time_ms: f64,
-            zeno_veto_func: Option<unsafe extern "C" fn(*mut CoherenceState) -> bool>,
+            veto_cb: Option<SafetyVetoCallback>,
+            veto_ctx: *mut c_void,
         ) -> CoherenceState;
         pub fn ObservadorPrimordial_ExportToProtocol(
             obs: *const PrimordialState,
@@ -279,6 +295,7 @@ impl PrimordialObserver {
             is_awake: false,
             was_awake: false,
             is_processing: 0,
+            seq: 0,
             history: [ObservadorHistoryEntry {
                 time: 0.0,
                 phi_c: 0.0,
@@ -301,8 +318,15 @@ impl PrimordialObserver {
 
     /// Executa um ciclo completo de observação com política fail-closed (sem callback de veto).
     pub fn cycle(&mut self, state: CoherenceState, time_ms: f64) -> (CoherenceState, bool) {
-        let out =
-            unsafe { ffi::ObservadorPrimordial_Cycle(self.state.as_mut(), state, time_ms, None) };
+        let out = unsafe {
+            ffi::ObservadorPrimordial_Cycle(
+                self.state.as_mut(),
+                state,
+                time_ms,
+                None,
+                std::ptr::null_mut(),
+            )
+        };
         (out, self.is_awake())
     }
 

@@ -2,7 +2,10 @@
   "schema_version": 1,
   "common_headers": [
     "crates/arkhe-safety-kernels-sys/csrc/coherence.h",
+    "crates/arkhe-safety-kernels-sys/csrc/safety_kernel_contract.h",
     "crates/arkhe-safety-kernels-sys/csrc/zeno_params.h",
+    "crates/arkhe-safety-kernels-sys/csrc/zeno_veto.h",
+    "crates/arkhe-safety-kernels-sys/csrc/observador_primordial.h",
     "src/Governance/governance_common.h",
     "src/Governance/governance_validators.h"
   ],

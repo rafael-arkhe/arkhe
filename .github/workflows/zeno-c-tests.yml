@@ -5,8 +5,10 @@ on:
   push:
     branches: [main]
     paths:
+      - "Makefile"
       - "zeno_params.json"
       - "crates/arkhe-safety-kernels-sys/csrc/**"
+      - "arkhe-monorepo/bloco_517/metatron_observer_bridge.c"
       - "lean-llm-agi/ZenoParams.lean"
       - "lean-llm-agi/Percolation.lean"
       - "tools/scripts/sync_zeno_params.py"
@@ -14,8 +16,10 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - "Makefile"
       - "zeno_params.json"
       - "crates/arkhe-safety-kernels-sys/csrc/**"
+      - "arkhe-monorepo/bloco_517/metatron_observer_bridge.c"
       - "lean-llm-agi/ZenoParams.lean"
       - "lean-llm-agi/Percolation.lean"
       - "tools/scripts/sync_zeno_params.py"
@@ -45,8 +49,9 @@ jobs:
           set -euo pipefail
           python3 tools/scripts/sync_zeno_params.py --check
 
-      - name: Build and run zeno_veto.c unit tests (C99 strict)
+      - name: Build libarkhe_safety.a and run C safety kernel tests (C99 strict)
         run: |
           set -euo pipefail
-          gcc -std=c99 -Wall -Wextra -Werror -Icrates/arkhe-safety-kernels-sys/csrc -DZENO_UNIT_TEST crates/arkhe-safety-kernels-sys/csrc/zeno_veto.c -lm -o /tmp/zeno_veto_test
-          /tmp/zeno_veto_test
+          make clean-safety
+          make CFLAGS="-std=c99 -D__STDC_NO_ATOMICS__ -Wall -Wextra -Werror -O2" test-safety
+          make clean-safety

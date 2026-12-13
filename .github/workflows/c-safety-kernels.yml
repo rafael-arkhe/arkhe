@@ -22,41 +22,24 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Build and run unit tests with ASan and UBSan
+      - name: Build libarkhe_safety.a and run unit/link tests with ASan and UBSan
         run: |
           set -euo pipefail
-          CFLAGS=(-std=c11 -Wall -Wextra -Werror -O1 -g "-fsanitize=address,undefined" -fno-omit-frame-pointer -Icrates/arkhe-safety-kernels-sys/csrc)
-          gcc "${CFLAGS[@]}" -DZENO_UNIT_TEST crates/arkhe-safety-kernels-sys/csrc/zeno_veto.c -o /tmp/test_zeno_asan -lm
-          gcc "${CFLAGS[@]}" -DOBSERVADOR_UNIT_TEST crates/arkhe-safety-kernels-sys/csrc/observador_primordial.c -o /tmp/test_obs_asan -lm
-          gcc "${CFLAGS[@]}" -DMETATRON_UNIT_TEST crates/arkhe-safety-kernels-sys/csrc/metatron_unitary_kernel.c -o /tmp/test_metatron_asan -lm
-          /tmp/test_zeno_asan
-          /tmp/test_obs_asan
-          /tmp/test_metatron_asan
+          make clean-safety
+          make CFLAGS="-std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer" test-safety
 
-      - name: Build and run unit tests under -DNDEBUG
+      - name: Build libarkhe_safety.a and run unit/link tests under -DNDEBUG
         run: |
           set -euo pipefail
-          CFLAGS=(-std=c11 -Wall -Wextra -Werror -O2 -DNDEBUG -Icrates/arkhe-safety-kernels-sys/csrc)
-          gcc "${CFLAGS[@]}" -DZENO_UNIT_TEST crates/arkhe-safety-kernels-sys/csrc/zeno_veto.c -o /tmp/test_zeno_ndebug -lm
-          gcc "${CFLAGS[@]}" -DOBSERVADOR_UNIT_TEST crates/arkhe-safety-kernels-sys/csrc/observador_primordial.c -o /tmp/test_obs_ndebug -lm
-          gcc "${CFLAGS[@]}" -DMETATRON_UNIT_TEST crates/arkhe-safety-kernels-sys/csrc/metatron_unitary_kernel.c -o /tmp/test_metatron_ndebug -lm
-          /tmp/test_zeno_ndebug
-          /tmp/test_obs_ndebug
-          /tmp/test_metatron_ndebug
+          make clean-safety
+          make CFLAGS="-std=c11 -Wall -Wextra -Werror -O2 -DNDEBUG" test-safety
 
-      - name: Build and run embedded non-C11-atomics fallback and bridge check
+      - name: Build libarkhe_safety.a and run embedded non-C11-atomics fallback tests
         run: |
           set -euo pipefail
-          CFLAGS=(-std=c99 -D__STDC_NO_ATOMICS__ -Wall -Wextra -Werror -O2 -DNDEBUG -Icrates/arkhe-safety-kernels-sys/csrc)
-          gcc "${CFLAGS[@]}" -DZENO_UNIT_TEST crates/arkhe-safety-kernels-sys/csrc/zeno_veto.c -o /tmp/test_zeno_c99 -lm
-          gcc "${CFLAGS[@]}" -DOBSERVADOR_UNIT_TEST crates/arkhe-safety-kernels-sys/csrc/observador_primordial.c -o /tmp/test_obs_c99 -lm
-          gcc "${CFLAGS[@]}" -DMETATRON_UNIT_TEST crates/arkhe-safety-kernels-sys/csrc/metatron_unitary_kernel.c -o /tmp/test_metatron_c99 -lm
-          /tmp/test_zeno_c99
-          /tmp/test_obs_c99
-          /tmp/test_metatron_c99
-          gcc -std=c99 -Wall -Wextra -Werror -Icrates/arkhe-safety-kernels-sys/csrc -DMETATRON_BRIDGE_SHIM -c \
-            arkhe-monorepo/bloco_517/metatron_observer_bridge.c \
-            -o /tmp/metatron_observer_bridge.o
+          make clean-safety
+          make CFLAGS="-std=c99 -D__STDC_NO_ATOMICS__ -Wall -Wextra -Werror -O2 -DNDEBUG" test-safety
+          make clean-safety
 
       - name: Setup Rust toolchain for FFI tests
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable

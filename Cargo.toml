@@ -2,8 +2,6 @@
 resolver = "2"
 members = [
     # Crates raiz, FFI de segurança em C e proxy
-    "crates/crates/safe-core-crypto",
-    "crates/crates/safe-core-policy",
     "crates/arkhe-safety-kernels-sys",
     "projects/arkhe-sagemaker-proxy",
     "arkhe-potts",

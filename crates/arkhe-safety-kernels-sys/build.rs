@@ -7,7 +7,10 @@ fn main() {
 
     for file in [
         "coherence.h",
+        "safety_kernel_contract.h",
         "zeno_params.h",
+        "zeno_veto.h",
+        "observador_primordial.h",
         "zeno_veto.c",
         "observador_primordial.c",
         "metatron_unitary_kernel.c",
