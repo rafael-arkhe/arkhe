@@ -14,6 +14,7 @@ import hashlib
 import json
 import math
 import os
+import struct
 import subprocess
 import tempfile
 from collections.abc import Mapping, Sequence
