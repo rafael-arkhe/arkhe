@@ -294,8 +294,8 @@ impl ExecutionStage {
             },
         )?;
 
-        let attested: CanonicalIntentEvidence =
-            serde_json::from_slice(&rec.payload).map_err(|e| {
+        let committed: CanonicalIntentEvidence = serde_json::from_slice(&receipt.record.payload)
+            .map_err(|e| {
                 DaemonError::Execution(format!(
                     "payload do recibo TEE inválido na Camada 5 (fail-closed): {e}"
                 ))

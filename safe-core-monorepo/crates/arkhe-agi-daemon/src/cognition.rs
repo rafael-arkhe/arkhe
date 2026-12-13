@@ -325,7 +325,6 @@ impl SafetyVerifier for AttestedDryRunVerifier {
         }
         SafetyVerdict::Allowed
     }
-}
 
 /// Verificador da Camada 1 que combina proteção contra prompt injection, verificação de
 /// [`SignedMetricAttestation`] e dry-run determinístico isolado em `arkhe-agent-vm` para

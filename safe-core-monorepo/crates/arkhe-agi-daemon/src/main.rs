@@ -22,6 +22,18 @@ use arkhe_evidence_client::{MtlsClientConfig, PinnedEnclaveTrust, SpiffeIdentity
 use clap::Parser;
 use tonic::transport::{Identity, ServerTlsConfig};
 
+fn default_unix_socket_path() -> PathBuf {
+    if let Ok(runtime_dir) = std::env::var("XDG_RUNTIME_DIR") {
+        let trimmed = runtime_dir.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed)
+                .join("arkhe-agi-daemon")
+                .join("arkhe-agi-daemon.sock");
+        }
+    }
+    PathBuf::from("/run/arkhe-agi-daemon/arkhe-agi-daemon.sock")
+}
+
 /// Opções de linha de comando do `arkhe-agi-daemon`.
 #[derive(Debug, Parser)]
 #[command(

@@ -113,7 +113,8 @@ impl AuthPolicy {
         self.allowed_unix_uids.as_deref()
     }
 
-    /// Valida os metadados da requisição gRPC antes de despachar ao pipeline.
+    /// Valida `SO_PEERCRED` (quando exigido) e o cabeçalho `authorization: Bearer <token>`
+    /// antes de despachar a requisição ao pipeline.
     #[allow(clippy::result_large_err)]
     fn authorize<T>(&self, req: &Request<T>) -> Result<(), Status> {
         let header = req
@@ -399,6 +400,13 @@ pub async fn spawn_unix_server(
     pipeline: SharedPipeline,
     auth: AuthPolicy,
 ) -> Result<ServerHandle, DaemonError> {
+    if !auth.require_peer_cred {
+        return Err(DaemonError::Unauthorized(
+            "spawn_unix_server exige AuthPolicy::require_unix_peer_and_bearer_token (SO_PEERCRED + Bearer)"
+                .to_string(),
+        ));
+    }
+
     let path = socket_path.as_ref();
     let allowed_uids = match auth.allowed_unix_uids() {
         Some(uids) if !uids.is_empty() => uids.to_vec(),

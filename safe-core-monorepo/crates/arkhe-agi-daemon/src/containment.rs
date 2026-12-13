@@ -356,8 +356,7 @@ pub(crate) fn validate_json_against_schema(
     Ok(())
 }
 
-/// Módulo de contenção determinística combinando `arkhe-kernel-baremetal`,
-/// validação de argumentos JSON, detecção de prompt injection e tokens de capacidade.
+/// Módulo de contenção determinística combinando `arkhe-kernel-baremetal` e tokens de capacidade.
 pub struct DeterministicContainment {
     constitution: ConstitutionalPolicy,
     capability_tokens: Vec<CapabilityToken>,
