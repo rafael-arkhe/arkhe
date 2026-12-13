@@ -208,6 +208,16 @@ async fn spawn_mock_kms_server(
     }
 }
 
+fn write_secret_file(path: &Path, bytes: &[u8]) {
+    std::fs::write(path, bytes).expect("escrever arquivo secreto");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+            .expect("definir permissão 0600 no arquivo secreto");
+    }
+}
+
 fn wait_for_file(path: &Path, timeout: Duration) -> Vec<u8> {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
