@@ -10,7 +10,7 @@ use arkhe_pqc_core::{
     generate_ml_dsa_65_keypair, MlDsa65PrivateKey, MlDsa65PublicKey, ML_DSA_65_PK_LEN,
     ML_DSA_65_SIG_LEN,
 };
-use arkhe_verify_primitives::signature::Fips204Context;
+use arkhe_verify_primitives::signature::{Fips204Context, FIPS204_CTX_HYBRID_PQC_V1};
 use ed25519_dalek::{
     Signature as Ed25519Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey,
 };
@@ -18,7 +18,11 @@ use rand::rngs::OsRng;
 
 /// Contexto canônico não vazio de separação de domínio FIPS 204 para
 /// assinaturas PQC híbridas, importado de `arkhe-verify-primitives`.
-const DEFAULT_HYBRID_CONTEXT: Fips204Context = Fips204Context::HybridPqcV1;
+pub const DEFAULT_HYBRID_CONTEXT: Fips204Context = Fips204Context::HybridPqcV1;
+
+/// Bytes do contexto canônico FIPS 204 para assinaturas PQC híbridas.
+#[cfg_attr(not(test), allow(dead_code))]
+const ML_DSA_CONTEXT: &[u8] = FIPS204_CTX_HYBRID_PQC_V1;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PqcSignatureError {
@@ -281,25 +285,25 @@ mod tests {
             .verifying_key
             .verify_with_context(msg, &sig, Fips204Context::HybridPqcV1)
             .is_ok());
-        // Must not verify under LegacyEmpty or any other context.
-        assert!(kp
-            .verifying_key
-            .verify_with_context(msg, &sig, Fips204Context::LegacyEmpty)
-            .is_err());
+        // Must not verify under any other registered context.
         assert!(kp
             .verifying_key
             .verify_with_context(msg, &sig, Fips204Context::EvidentialV3)
             .is_err());
-
-        // Legacy empty-context signature must be rejected by default strict verify().
-        let legacy_sig = kp
-            .signing_key
-            .sign_with_context(msg, Fips204Context::LegacyEmpty)
-            .unwrap();
-        assert!(kp.verifying_key.verify(msg, &legacy_sig).is_err());
         assert!(kp
             .verifying_key
-            .verify_with_context(msg, &legacy_sig, Fips204Context::LegacyEmpty)
+            .verify_with_context(msg, &sig, Fips204Context::AfirV2)
+            .is_err());
+
+        // Signature produced under another context must be rejected by default strict verify().
+        let other_ctx_sig = kp
+            .signing_key
+            .sign_with_context(msg, Fips204Context::EvidentialV3)
+            .unwrap();
+        assert!(kp.verifying_key.verify(msg, &other_ctx_sig).is_err());
+        assert!(kp
+            .verifying_key
+            .verify_with_context(msg, &other_ctx_sig, Fips204Context::EvidentialV3)
             .is_ok());
     }
 }

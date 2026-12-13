@@ -375,12 +375,11 @@ dependencies = [
 name = "arkhe-evidence-client"
 version = "0.1.0"
 dependencies = [
- "arkhe-mmr",
+ "arkhe-evidence-verify",
  "arkhe-pqc-core",
  "arkhe-safe-core",
  "arkhe-tee",
  "async-trait",
- "blake3",
  "ed25519-dalek",
  "hex",
  "rcgen",
@@ -389,11 +388,9 @@ dependencies = [
  "rustls-pki-types",
  "serde",
  "serde_json",
- "subtle",
  "thiserror 1.0.69",
  "tokio",
  "tokio-rustls",
- "x509-cert",
 ]
 
 [[package]]
@@ -424,6 +421,25 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "zeroize",
+]
+
+[[package]]
+name = "arkhe-evidence-verify"
+version = "0.1.0"
+dependencies = [
+ "arkhe-mmr",
+ "arkhe-pqc-core",
+ "arkhe-tee",
+ "blake3",
+ "ed25519-dalek",
+ "hex",
+ "rcgen",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "subtle",
+ "thiserror 1.0.69",
+ "x509-cert 0.2.5",
 ]
 
 [[package]]
@@ -2458,7 +2474,7 @@ dependencies = [
  "tracing",
  "urlencoding",
  "wasm-bindgen-futures",
- "x509-cert",
+ "x509-cert 0.3.0",
 ]
 
 [[package]]
@@ -2501,7 +2517,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e7c1832837b905bbfb5101e07cc24c8deddf52f93225eee6ead5f4d63d53ddcb"
 dependencies = [
  "const-oid 0.9.6",
- "pem-rfc7468 0.7.0",
+ "der_derive 0.7.3",
+ "flagset",
+ "pem-rfc7468",
  "zeroize",
 ]
 
@@ -2512,9 +2530,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a878c850e9e421b20262e9b41f9c860e4785fa07541c266b62ff9d1ef998a80a"
 dependencies = [
  "const-oid 0.10.2",
- "der_derive",
+ "der_derive 0.8.0",
  "flagset",
- "pem-rfc7468 1.0.0",
  "zeroize",
 ]
 
@@ -2530,6 +2547,17 @@ dependencies = [
  "num-bigint",
  "num-traits",
  "rusticata-macros",
+]
+
+[[package]]
+name = "der_derive"
+version = "0.7.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8034092389675178f570469e6c3b0465d3d30b4505c294a6550db47f3c17ad18"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.118",
 ]
 
 [[package]]
@@ -5648,15 +5676,6 @@ name = "pem-rfc7468"
 version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "88b39c9bfcfc231068454382784bb460aae594343fb030d46e9f50a645418412"
-dependencies = [
- "base64ct",
-]
-
-[[package]]
-name = "pem-rfc7468"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a6305423e0e7738146434843d1694d621cce767262b2a86910beab705e4493d9"
 dependencies = [
  "base64ct",
 ]
@@ -10177,6 +10196,18 @@ dependencies = [
 
 [[package]]
 name = "x509-cert"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1301e935010a701ae5f8655edc0ad17c44bad3ac5ce8c39185f75453b720ae94"
+dependencies = [
+ "const-oid 0.9.6",
+ "der 0.7.10",
+ "spki 0.7.3",
+ "tls_codec",
+]
+
+[[package]]
+name = "x509-cert"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "105ef4642d9cb137ef83d623d0e4bf08b8adf69e9918ca904a174adb6d3d038b"
@@ -10184,7 +10215,6 @@ dependencies = [
  "const-oid 0.10.2",
  "der 0.8.2",
  "spki 0.8.0",
- "tls_codec",
 ]
 
 [[package]]

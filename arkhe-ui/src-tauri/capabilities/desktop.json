@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "desktop",
+  "description": "Permissões exclusivas das plataformas desktop (Windows, Linux e macOS): `hashtree-updater:default` habilita `allow-check` e `allow-download-and-install` do atualizador in-app e `process:allow-restart` permite reiniciar a aplicação após instalar uma atualização.",
+  "platforms": ["linux", "macOS", "windows"],
+  "windows": ["main"],
+  "permissions": [
+    "hashtree-updater:default",
+    "process:allow-restart"
+  ]
+}

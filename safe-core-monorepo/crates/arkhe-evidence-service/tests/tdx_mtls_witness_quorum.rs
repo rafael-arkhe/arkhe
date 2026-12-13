@@ -231,7 +231,10 @@ async fn tdx_enclave_signer_binds_quote_enforces_mrtd_rtmr_and_rejects_stale_pcc
         .await
         .expect_err("MRTD adulterado deve ser rejeitado");
     assert!(
-        matches!(err, EvidenceClientError::AttestationFailed(_)),
+        matches!(
+            err,
+            arkhe_evidence_client::EvidenceVerifyError::AttestationFailed(_)
+        ),
         "erro esperado AttestationFailed, obtido {err:?}"
     );
 
@@ -254,7 +257,10 @@ async fn tdx_enclave_signer_binds_quote_enforces_mrtd_rtmr_and_rejects_stale_pcc
         .verify_enclave_signature_pinned_async(&bad_pk_trust)
         .await
         .expect_err("chave pública divergente deve ser rejeitada");
-    assert!(matches!(err, EvidenceClientError::AttestationFailed(_)));
+    assert!(matches!(
+        err,
+        arkhe_evidence_client::EvidenceVerifyError::AttestationFailed(_)
+    ));
 
     // 4. Colateral PCCS expirado em cache offline deve falhar fechado (CollateralPolicy::FailClosedOnStale).
     let cache_dir = tmp.path().join("pccs-cache");
@@ -583,7 +589,10 @@ fn tdx_pinned_trust_rejects_missing_tdx_quote_bytes() {
         .attestation
         .verify(&trust)
         .expect_err("IntelTdx sem tdx_quote_bytes deve falhar fechado");
-    assert!(matches!(err, EvidenceClientError::AttestationFailed(_)));
+    assert!(matches!(
+        err,
+        arkhe_evidence_client::EvidenceVerifyError::AttestationFailed(_)
+    ));
 }
 
 #[cfg(feature = "local-dev-simulator")]
@@ -671,22 +680,26 @@ async fn three_node_mtls_witness_quorum_cosigns_persists_and_fails_closed() {
     let quorum = WitnessQuorumAnchor::new(remote_witnesses, 2, pinned_trust.clone())
         .expect("witness quorum anchor");
 
-    // 1. Com 3 de 3 testemunhas ativas, âncora obtém 3 coassinaturas mTLS válidas.
+    // 1. Com 3 de 3 testemunhas ativas e limiar 2, âncora obtém ao menos 2 coassinaturas mTLS válidas
+    //    (encerra antecipadamente ao atingir `quorum_threshold`).
     let cp1 = signer
         .sign_checkpoint(1, &[0x01u8; 32], &[0xAAu8; 32], 1_700_000_001)
         .expect("sign cp1");
     let anchored1 = quorum.anchor(&cp1).await.expect("quorum 3/3 deve suceder");
-    assert_eq!(anchored1.witness_cosignatures.len(), 3);
+    assert!(
+        anchored1.witness_cosignatures.len() >= 2,
+        "esperadas ao menos 2 coassinaturas válidas, obtidas {}",
+        anchored1.witness_cosignatures.len()
+    );
     anchored1
         .verify_pinned_async(&pinned_trust)
         .await
         .expect("checkpoint ancorado deve verificar com PinnedEnclaveTrust");
-    for path in &state_paths {
-        assert!(
-            path.is_file(),
-            "estado persistido da testemunha deve existir"
-        );
-    }
+    let persisted_count = state_paths.iter().filter(|path| path.is_file()).count();
+    assert!(
+        persisted_count >= 2,
+        "ao menos 2 testemunhas do quórum devem ter persistido estado em disco, obtido {persisted_count}"
+    );
 
     // 2. Derruba 1 testemunha -> quórum 2 de 3 ainda sucede.
     handles.pop().unwrap().shutdown().await;

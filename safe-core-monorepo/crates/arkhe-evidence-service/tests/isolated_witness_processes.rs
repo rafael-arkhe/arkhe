@@ -318,18 +318,31 @@ async fn isolated_witness_os_processes_cosign_and_persist_state() {
         .expect("append with 3 isolated witness processes");
     assert_eq!(receipt.record.index, 0);
     assert_eq!(receipt.tree_size, 1);
-    assert_eq!(receipt.checkpoint.witness_cosignatures.len(), 3);
+    assert!(
+        receipt.checkpoint.witness_cosignatures.len() >= meta.pinned_trust.witness_quorum_threshold,
+        "esperado ao menos {} coassinaturas, obtido {}",
+        meta.pinned_trust.witness_quorum_threshold,
+        receipt.checkpoint.witness_cosignatures.len()
+    );
     receipt
         .checkpoint
         .verify_pinned(&meta.pinned_trust)
         .expect("verify pinned receipt");
 
-    // Cada processo de testemunha persistiu seu estado (tree_size = 1, mmr_root_hex) em disco.
+    // Ao menos `quorum_threshold` processos de testemunha persistiram seu estado
+    // (tree_size = 1, mmr_root_hex) em disco.
+    let mut persisted_count = 0usize;
     for state_path in &state_paths {
-        let persisted = load_witness_state(state_path)
-            .expect("load witness state")
-            .expect("state persisted");
-        assert_eq!(persisted.tree_size, 1);
-        assert_eq!(persisted.mmr_root_hex, receipt.mmr_root_hex);
+        if let Some(persisted) = load_witness_state(state_path).expect("load witness state") {
+            assert_eq!(persisted.tree_size, 1);
+            assert_eq!(persisted.mmr_root_hex, receipt.mmr_root_hex);
+            persisted_count += 1;
+        }
     }
+    assert!(
+        persisted_count >= meta.pinned_trust.witness_quorum_threshold,
+        "esperado ao menos {} testemunhas persistidas, obtido {}",
+        meta.pinned_trust.witness_quorum_threshold,
+        persisted_count
+    );
 }

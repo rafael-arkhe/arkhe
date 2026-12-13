@@ -191,4 +191,53 @@ mod tests {
         assert_ne!(msg_pt_br, msg_en);
         assert_ne!(msg_pt_pt, msg_en);
     }
+
+    #[test]
+    fn ovb_keys_are_localized_in_pt_br_and_en_us() {
+        let ovb_keys = [
+            "ovb.phase.zip_parse",
+            "ovb.phase.manifest_cbor",
+            "ovb.phase.mldsa65_signature",
+            "ovb.phase.bundle_id",
+            "ovb.phase.file_integrity",
+            "ovb.phase.wasm_digest",
+            "ovb.phase.execution_policy",
+            "ovb.phase.afir_receipts",
+            "ovb.phase.mmr_consistency",
+            "ovb.phase.final_verdict",
+            "ovb.manifest.non_text_file_key",
+            "ovb.check.2_2.label",
+            "ovb.check.2_3.manifest_undecoded",
+            "ovb.check.3_4.label",
+            "ovb.check.4_1.label",
+            "ovb.check.7_1.label",
+        ];
+        for key in ovb_keys {
+            let pt = t_for(Locale::PtBr, key);
+            let pt_pt = t_for(Locale::PtPt, key);
+            let en = t_for(Locale::EnUs, key);
+            assert!(!pt.is_empty(), "missing pt-BR value for {key}");
+            assert!(!pt_pt.is_empty(), "missing pt-PT value for {key}");
+            assert!(!en.is_empty(), "missing en-US value for {key}");
+            assert_ne!(pt, en, "expected distinct pt-BR and en-US values for {key}");
+            for forbidden in ["ficheiro", "Descodificação", "descodificado", "canónico"] {
+                assert!(
+                    !pt.contains(forbidden),
+                    "pt-BR value for {key} contains pt-PT term '{forbidden}': {pt}"
+                );
+            }
+        }
+        assert_eq!(
+            t_for(Locale::PtBr, "ovb.phase.file_integrity"),
+            "5. Integridade de arquivos"
+        );
+        assert_eq!(
+            t_for(Locale::PtPt, "ovb.phase.file_integrity"),
+            "5. Integridade de ficheiros"
+        );
+        assert_eq!(
+            t_for(Locale::EnUs, "ovb.phase.file_integrity"),
+            "5. File integrity"
+        );
+    }
 }

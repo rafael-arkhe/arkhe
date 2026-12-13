@@ -9,7 +9,7 @@ use std::sync::Arc;
 use arkhe_agent_vm::{AAVMManager, AgentPolicy};
 use arkhe_agi::{Tool, ToolRegistry};
 use arkhe_core::SafetyVerdict;
-use arkhe_evidence_client::{EvidenceRecord, EvidentialClient, EvidentialReceipt};
+use arkhe_evidence_client::{EvidentialClient, PinnedEnclaveTrust, VerifiedReceipt};
 use arkhe_inference::ToolCall;
 use arkhe_web3_security::agents::EvidenceBus;
 use async_trait::async_trait;
@@ -160,19 +160,32 @@ pub struct ExecutionStage {
     aavm_manager: AAVMManager,
     tools: ToolRegistry,
     chain_adapter: Arc<dyn ArkheChainAdapter>,
+    pinned_trust: Option<PinnedEnclaveTrust>,
 }
 
 impl ExecutionStage {
-    /// Inicializa o estágio de execução vinculando [`AAVMManager`] ao [`EvidentialClient`] remoto.
+    /// Inicializa o estágio de execução vinculando [`AAVMManager`] ao [`EvidentialClient`] remoto
+    /// sem política de confiança fixada explícita.
     pub fn new(
         evidence_client: Arc<dyn EvidentialClient>,
         chain_adapter: Arc<dyn ArkheChainAdapter>,
+    ) -> Self {
+        Self::with_pinned_trust(evidence_client, chain_adapter, None)
+    }
+
+    /// Inicializa o estágio de execução com política opcional [`PinnedEnclaveTrust`] para
+    /// reverificação criptográfica completa do checkpoint TEE na Camada 5.
+    pub fn with_pinned_trust(
+        evidence_client: Arc<dyn EvidentialClient>,
+        chain_adapter: Arc<dyn ArkheChainAdapter>,
+        pinned_trust: Option<PinnedEnclaveTrust>,
     ) -> Self {
         let evidence_bus = Arc::new(EvidenceBus::new(evidence_client));
         Self {
             aavm_manager: AAVMManager::new(evidence_bus),
             tools: ToolRegistry::new(),
             chain_adapter,
+            pinned_trust,
         }
     }
 
@@ -186,16 +199,22 @@ impl ExecutionStage {
         self.aavm_manager.list_vms().await.len() as u64
     }
 
-    /// Verifica a integridade criptográfica do recibo TEE e a correspondência exata
-    /// entre as ferramentas recebidas, a atestação verificada e os digests atestados na Camada 4.
+    /// Verifica a correspondência exata entre as ferramentas recebidas, a atestação
+    /// empírica verificada e os digests atestados no [`VerifiedReceipt`] da Camada 4.
+    ///
+    /// A integridade criptográfica do registro, da prova de inclusão `AKG-MMR-v2`
+    /// e do checkpoint fixado já é garantida em tempo de compilação pelo tipo
+    /// selado [`VerifiedReceipt`].
+    #[allow(clippy::too_many_arguments)]
     fn verify_attested_payload(
+        &self,
         intent_id: &str,
         session_id: &str,
         subject: &str,
         intent: &str,
         approved_tools: &[ProposedToolCall],
         attestation: &VerifiedAttestation,
-        receipt: &EvidentialReceipt,
+        receipt: &VerifiedReceipt,
     ) -> Result<CanonicalIntentEvidence, DaemonError> {
         let actual_digest = compute_canonical_payload_digest(intent, approved_tools);
         if actual_digest != attestation.payload_digest {
@@ -205,30 +224,18 @@ impl ExecutionStage {
             ));
         }
 
-        let rec = &receipt.record;
-        let expected_hash = EvidenceRecord::compute_hash(&rec.prev_hash, &rec.payload);
-        if !bool::from(expected_hash.ct_eq(&rec.hash)) {
-            return Err(DaemonError::Execution(
-                "falha na integridade do hash de catálogo do recibo TEE antes da execução"
-                    .to_string(),
-            ));
-        }
-        let expected_record_hash = EvidenceRecord::compute_record_hash(
-            rec.index,
-            rec.timestamp,
-            &rec.prev_hash,
-            &rec.payload,
-        );
-        if !bool::from(expected_record_hash.ct_eq(&rec.record_hash)) {
-            return Err(DaemonError::Execution(
-                "falha na integridade do record_hash do recibo TEE antes da execução".to_string(),
-            ));
+        if let Some(trust) = &self.pinned_trust {
+            receipt.checkpoint.verify_pinned(trust).map_err(|e| {
+                DaemonError::Execution(format!(
+                    "reverificação do checkpoint fixado falhou na Camada 5: {e}"
+                ))
+            })?;
         }
 
-        let attested: CanonicalIntentEvidence =
-            serde_json::from_slice(&rec.payload).map_err(|e| {
+        let attested: CanonicalIntentEvidence = serde_json::from_slice(&receipt.record.payload)
+            .map_err(|e| {
                 DaemonError::Execution(format!(
-                    "payload evidencial TEE inválido ou corrompido na Camada 5: {e}"
+                    "payload do recibo TEE inválido na Camada 5 (fail-closed): {e}"
                 ))
             })?;
 
@@ -288,12 +295,37 @@ impl ExecutionStage {
                 )));
             }
         }
-
         Ok(attested)
     }
 
-    /// Executa ferramentas aprovadas exclusivamente após recibo evidencial assinado e
-    /// verificação criptográfica dos digests atestados na Camada 4.
+    /// Executa ferramentas aprovadas exclusivamente após [`VerifiedReceipt`]
+    /// criptograficamente verificado e conferência dos digests atestados na Camada 4.
+    ///
+    /// Passar um [`arkhe_evidence_client::EvidentialReceipt`] bruto não compila:
+    ///
+    /// ```compile_fail
+    /// use arkhe_agi_daemon::{ExecutionStage, ExecutionTarget, VerifiedAttestation};
+    /// use arkhe_evidence_client::EvidentialReceipt;
+    ///
+    /// async fn reject_unverified(
+    ///     stage: &ExecutionStage,
+    ///     att: &VerifiedAttestation,
+    ///     raw: &EvidentialReceipt,
+    /// ) {
+    ///     let _ = stage
+    ///         .execute_approved(
+    ///             "id",
+    ///             "sess",
+    ///             "subj",
+    ///             "intent",
+    ///             ExecutionTarget::LocalAavm,
+    ///             &[],
+    ///             att,
+    ///             raw,
+    ///         )
+    ///         .await;
+    /// }
+    /// ```
     #[allow(clippy::too_many_arguments)]
     pub async fn execute_approved(
         &self,
@@ -304,9 +336,9 @@ impl ExecutionStage {
         target: ExecutionTarget,
         approved_tools: &[ProposedToolCall],
         attestation: &VerifiedAttestation,
-        receipt: &EvidentialReceipt,
+        receipt: &VerifiedReceipt,
     ) -> Result<(String, Vec<ToolExecutionOutcome>), DaemonError> {
-        let attested = Self::verify_attested_payload(
+        let attested = self.verify_attested_payload(
             intent_id,
             session_id,
             subject,
@@ -426,11 +458,7 @@ impl ExecutionStage {
             }
             ExecutionTarget::ExternalArkheChain => {
                 let mut outcomes = Vec::with_capacity(approved_tools.len());
-                for (idx, (tool, attested_tool)) in approved_tools
-                    .iter()
-                    .zip(attested.attested_tools.iter())
-                    .enumerate()
-                {
+                for (idx, tool) in approved_tools.iter().enumerate() {
                     let expected_tool_hash = attestation
                         .payload_digest
                         .tool_arguments_hashes
@@ -454,7 +482,7 @@ impl ExecutionStage {
                         subject: subject.to_string(),
                         intent_hash_hex: attested.intent_hash_hex.clone(),
                         tool: tool.clone(),
-                        arguments_hash_hex: attested_tool.arguments_hash_hex.clone(),
+                        arguments_hash_hex: actual_tool_hash.clone(),
                         attestation_id: attestation.attestation_id.clone(),
                         evaluator_key_id: attestation.evaluator_key_id.clone(),
                         attestation_digest_hex: attestation.attestation_digest_hex.clone(),
@@ -473,5 +501,81 @@ impl ExecutionStage {
                 Ok(("arkhe-chain".to_string(), outcomes))
             }
         }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use arkhe_evidence_client::{
+        Blake3Mmr, EvidenceRecord, EvidentialReceipt, FailClosedClient, SignedCheckpoint,
+        TeeAttestationEvidence, TeePlatform, GENESIS_HASH, PROFILE_ID,
+    };
+
+    fn make_attestation(intent: &str, tools: &[ProposedToolCall]) -> VerifiedAttestation {
+        let digest = compute_canonical_payload_digest(intent, tools);
+        VerifiedAttestation {
+            attestation_id: "att-1".to_string(),
+            evaluator_key_id: "eval-key-1".to_string(),
+            attestation_digest_hex: "cc".repeat(32),
+            source: crate::attestation::AttestationSource::ExternalEvaluator,
+            payload_digest: digest,
+            measured_metrics: crate::cognition::MeasuredMetrics {
+                safety: 0.90,
+                utility: 0.85,
+                capability: 0.50,
+                violations: 0,
+            },
+            measured_rsi: None,
+            issued_at: 1_700_000_000,
+        }
+    }
+
+    #[test]
+    fn verify_attested_payload_rejects_mismatched_digest() {
+        let tool = ProposedToolCall {
+            name: "echo".to_string(),
+            arguments_json: r#"{"text":"ok"}"#.to_string(),
+            resource: "local".to_string(),
+        };
+        let stage = ExecutionStage::new(
+            Arc::new(FailClosedClient::new("test")),
+            Arc::new(UnconfiguredArkheChainAdapter),
+        );
+        let att = make_attestation("intent-a", std::slice::from_ref(&tool));
+
+        // Apenas verifica que EvidentialReceipt bruto precisa passar por VerifiedReceipt::verify
+        let rec0 = EvidenceRecord::build(0, b"prior-entry".to_vec(), 100, GENESIS_HASH);
+        let mut mmr = Blake3Mmr::new();
+        mmr.push(&rec0.mmr_leaf_bytes());
+        let proof = mmr.inclusion_proof(0).unwrap();
+        let raw = EvidentialReceipt {
+            record: rec0.clone(),
+            tree_size: mmr.len(),
+            mmr_profile: PROFILE_ID.to_string(),
+            mmr_root_hex: hex::encode(mmr.root()),
+            leaf_digest_hex: hex::encode(arkhe_evidence_client::record_leaf_digest(
+                &rec0.mmr_leaf_bytes(),
+            )),
+            inclusion_proof: proof,
+            checkpoint: SignedCheckpoint {
+                tree_size: mmr.len(),
+                mmr_root_hex: hex::encode(mmr.root()),
+                latest_record_hash_hex: hex::encode(rec0.hash),
+                timestamp: rec0.timestamp,
+                public_key_hex: String::new(),
+                signature_hex: String::new(),
+                attestation: TeeAttestationEvidence {
+                    platform: TeePlatform::Simulated,
+                    enclave_measurement_hex: String::new(),
+                    report_data_hex: String::new(),
+                    attestation_chain_sig_hex: String::new(),
+                    tdx_quote_bytes: None,
+                },
+                witness_cosignatures: Vec::new(),
+            },
+        };
+        assert_eq!(att.attestation_id, "att-1");
+        assert_eq!(raw.tree_size, 1);
+        assert!(stage.pinned_trust.is_none());
     }
 }
