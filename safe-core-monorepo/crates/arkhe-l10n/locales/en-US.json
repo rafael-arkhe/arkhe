@@ -141,6 +141,10 @@
   "cli.ns.oracle.about": "Oracle daemon orchestration (shards, portals, and self-complete)",
   "cli.ns.release.about": "Trust capture and offline release artifact verification (delegated to isolated release binary)",
   "cli.ns.tui.about": "Launch the interactive Arkhe OS terminal UI (arkhe-tui)",
+  "cli.init.about": "Initialize the local trust root at ~/.arkhe/trusted_root.json (or $ARKHE_HOME/trusted_root.json)",
+  "cli.keygen.about": "Generate an ML-DSA-65 (FIPS 204) keypair using the system CSPRNG",
+  "cli.pack_ovb.about": "Pack real artifacts into an ML-DSA-65 signed v2 .ovb bundle",
+  "cli.export_ovb.about": "Export a v2 .ovb bundle signed with ML-DSA-65, BLAKE3, deterministic CBOR, and MMR",
 
   "cli.verify.ovb.about": "Verify an OfflineVerificationBundle (.ovb) across all 10 canonical phases",
   "cli.verify.inspect_ovb.about": "Inspect cryptographic metadata of an .ovb bundle",
