@@ -73,8 +73,8 @@ fn compile_agi_kernel_test_so(dir: &Path) -> PathBuf {
 #define UTILITY_MIN 700000ULL
 #define CAP_MAX 1000000ULL
 #define MAX_CAP_STEP 100000ULL
-#define MAX_SAFETY_DROP 50000ULL
-#define MAX_UTILITY_DROP 50000ULL
+#define MAX_SAFETY_DROP 150000ULL
+#define MAX_UTILITY_DROP 150000ULL
 #define MAX_WEIGHT_NORM 25000000ULL
 
 uint64_t arkhe_agi_fixed_point_scale(uint8_t unit) {
