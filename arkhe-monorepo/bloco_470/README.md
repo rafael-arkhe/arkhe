@@ -67,7 +67,7 @@ bloco_470/
 |---|-----------|-----|-----|-----------|
 | D1 | DNSSEC Cloudflare/AWS | — | ✅ | `dnssec/*` |
 | R1 | Redis Cluster (K8s+Helm+Sentinel) | — | ✅ | `redis/*` |
-| S1 | stone-cli (STARKVerifier) | — | ⚠️ (manual; sem workflow GHA ativo) | `onchain/contracts/verifiers/STARKVerifier.sol`, `onchain/script/DeploySTARKVerifier.s.sol` |
+| S1 | stone-cli (STARKVerifier) | — | ✅ (artefato `bloco-470-stark-verifier` via `.github/workflows/bloco-470-stark.yml`; operadores devem implantar o artefato gerado, não o placeholder fail-closed do repositório) | `onchain/contracts/verifiers/STARKVerifier.sol`, `onchain/script/DeploySTARKVerifier.s.sol` |
 | B1 | BLS12-381 em Sepolia | — | ✅ | `onchain/contracts/verifiers/BLS12_381Verifier.sol`, `bls_verifier_v15.py` |
 | C1 | Cache Redis DID (validUntil) | — | ✅ | `did/did_cache_v15.py` |
 | M1 | Monitor DNSSEC | — | ✅ | `dnssec/dnssec_monitor_v15.py` |
@@ -124,9 +124,7 @@ streamlit run dashboard/dashboard_bls_v15.py
   Substitua pelo output de
   `snarkjs zkey export solidityverifier <zkey> Verifier.sol` para o circuito
   `governance_consensus`.
-- **stone-cli:** compilado de `starkware-libs/stone-cli`
-  (`cargo build --release`); gere o `STARKVerifier.sol` real via
-  `stone-cli serialize-proof --target evm`.
+- **stone-cli (`STARKVerifier.sol`):** o arquivo `onchain/contracts/verifiers/STARKVerifier.sol` versionado no repositório é um placeholder *fail-closed* (reverte incondicionalmente no construtor e em `verify`). Operadores **devem** substituir esse arquivo pelo artefato `STARKVerifier.sol` gerado pelo workflow `.github/workflows/bloco-470-stark.yml` (`bloco-470-stark-verifier`, produzido via `stone-cli serialize-proof --target evm`) antes de executar `DeploySTARKVerifier.s.sol`.
 - **DNSSEC:** após ativar o signing, registre os **DS records** no registrador
   do TLD e só então confirme via `verify_dnssec_chain.sh` (AD bit = OK).
 - **Redis:** o client v15 usa `REDIS_SENTINEL_HOSTS=host:port,...`; o master
