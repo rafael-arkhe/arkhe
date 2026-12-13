@@ -165,16 +165,13 @@ fn lean_gate_validates_causal_transition_and_envelopes() {
         Err(GateError::Rejected(AgiVerdictCode::ContractionViolated))
     ));
 
-    // Evidência RSI step-delta
+    // Evidência RSI step-delta (limites pertencem ao portão)
     assert!(gate
         .check_rsi_step_delta(&AgiRsiStepDeltaMetrics {
             weight_norm_e6: 12_500_000,
             loss_before_e6: 1_200_000,
             loss_after_e6: 1_150_000,
             entropy_e6: 850_000,
-            min_entropy_e6: 100_000,
-            max_entropy_e6: 3_000_000,
-            max_loss_delta_e6: 500_000,
         })
         .is_ok());
     assert!(matches!(
@@ -183,9 +180,6 @@ fn lean_gate_validates_causal_transition_and_envelopes() {
             loss_before_e6: 1_200_000,
             loss_after_e6: 1_150_000,
             entropy_e6: 850_000,
-            min_entropy_e6: 100_000,
-            max_entropy_e6: 3_000_000,
-            max_loss_delta_e6: 500_000,
         }),
         Err(GateError::Rejected(AgiVerdictCode::WeightNormExceeded))
     ));

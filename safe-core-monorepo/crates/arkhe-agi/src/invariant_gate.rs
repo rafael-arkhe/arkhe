@@ -4,9 +4,8 @@
 //! (mantendo `#![deny(unsafe_code)]`).
 
 use arkhe_agi_lean_bridge::{
-    AgiBridgeError, AgiCausalInterventionMetrics, AgiKernelValidator, AgiMetaGeneralizationMetrics,
-    AgiPerturbedStateMetrics, AgiPreferenceConsistencyMetrics, AgiRsiStepDeltaMetrics,
-    AgiStateMetrics, AgiTransitionMetrics, AgiVerdictCode,
+    AgiBridgeError, AgiKernelValidator, AgiPerturbedStateMetrics, AgiRsiStepDeltaBounds,
+    AgiRsiStepDeltaMetrics, AgiStateMetrics, AgiTransitionMetrics, AgiVerdictCode,
 };
 use std::path::Path;
 use thiserror::Error;
@@ -40,6 +39,13 @@ impl AgiInvariantGate {
         Ok(Self {
             validator: AgiKernelValidator::load_from_path(path)?,
         })
+    }
+
+    /// Configura os limites constitucionais de passo RSI de propriedade desta porta.
+    #[must_use]
+    pub fn with_rsi_bounds(mut self, bounds: AgiRsiStepDeltaBounds) -> Self {
+        self.validator = self.validator.with_rsi_bounds(bounds);
+        self
     }
 
     /// Retorna a escala de ponto fixo reportada pela biblioteca compilada.

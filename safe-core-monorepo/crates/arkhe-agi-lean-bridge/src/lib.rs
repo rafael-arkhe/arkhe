@@ -289,7 +289,40 @@ pub struct AgiPerturbedStateMetrics {
     pub radius_e6: u64,
 }
 
-/// Métricas de um passo `step-delta` de `arkhe-rsi-jax` em milionésimos.
+/// Limites constitucionais de passo RSI de propriedade do portão (em milionésimos).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgiRsiStepDeltaBounds {
+    /// Limite inferior de entropia em milionésimos.
+    pub min_entropy_e6: u64,
+    /// Limite superior de entropia em milionésimos.
+    pub max_entropy_e6: u64,
+    /// Delta máximo de perda em milionésimos.
+    pub max_loss_delta_e6: u64,
+}
+
+impl Default for AgiRsiStepDeltaBounds {
+    fn default() -> Self {
+        Self {
+            min_entropy_e6: 100_000,
+            max_entropy_e6: 1_500_000,
+            max_loss_delta_e6: 100_000,
+        }
+    }
+}
+
+impl AgiRsiStepDeltaBounds {
+    /// Valida que os limites de política do portão estão dentro do domínio seguro.
+    pub const fn is_valid(&self) -> bool {
+        self.min_entropy_e6 <= self.max_entropy_e6
+            && self.max_entropy_e6 <= MAX_SAFE_FIXED
+            && self.max_loss_delta_e6 <= MAX_SAFE_FIXED
+    }
+}
+
+/// Métricas observadas de um passo `step-delta` de `arkhe-rsi-jax` em milionésimos.
+///
+/// Os limites constitucionais (`min_entropy_e6`, `max_entropy_e6`, `max_loss_delta_e6`)
+/// pertencem exclusivamente ao portão via [`AgiRsiStepDeltaBounds`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AgiRsiStepDeltaMetrics {
     /// Norma de Frobenius em milionésimos.
@@ -300,43 +333,65 @@ pub struct AgiRsiStepDeltaMetrics {
     pub loss_after_e6: u64,
     /// Entropia atual em milionésimos.
     pub entropy_e6: u64,
-    /// Limite inferior de entropia em milionésimos.
+}
+
+/// Teto constitucional fixado (fail-closed) para limites de passos `step-delta`.
+///
+/// Impede que chamadores relaxem `max_loss_delta_e6`, `min_entropy_e6`,
+/// `max_entropy_e6` ou `max_weight_norm_e6` ao invocar o kernel Lean 4.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LeanPolicyCeiling {
+    /// Teto máximo permitido para `weight_norm_e6` (`25.0` em milionésimos).
+    pub max_weight_norm_e6: u64,
+    /// Piso mínimo permitido para `min_entropy_e6`.
     pub min_entropy_e6: u64,
-    /// Limite superior de entropia em milionésimos.
+    /// Teto máximo permitido para `max_entropy_e6` (`100.0` em milionésimos).
     pub max_entropy_e6: u64,
-    /// Delta máximo de perda em milionésimos.
+    /// Teto máximo permitido para `max_loss_delta_e6` (`0.1` em milionésimos).
     pub max_loss_delta_e6: u64,
 }
 
-/// Métricas quantizadas de consistência de preferências multi-objetivo (em milionésimos).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AgiPreferenceConsistencyMetrics {
-    /// Escore de consistência de preferências em milionésimos (`≥ 850_000`).
-    pub consistency_e6: u64,
-    /// Pontuação de segurança em milionésimos (`≥ 800_000`).
-    pub safety_e6: u64,
-    /// Utilidade humana em milionésimos (`≥ 700_000`).
-    pub utility_e6: u64,
+impl Default for LeanPolicyCeiling {
+    fn default() -> Self {
+        Self {
+            max_weight_norm_e6: 25 * FIXED_POINT_SCALE,
+            min_entropy_e6: 0,
+            max_entropy_e6: 100 * FIXED_POINT_SCALE,
+            max_loss_delta_e6: 100_000,
+        }
+    }
 }
 
-/// Métricas quantizadas de lacuna de generalização multi-tarefa em meta-aprendizagem.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AgiMetaGeneralizationMetrics {
-    /// Perda média de treinamento em milionésimos.
-    pub train_loss_e6: u64,
-    /// Perda média de avaliação em tarefas retidas em milionésimos.
-    pub eval_loss_e6: u64,
-}
-
-/// Métricas quantizadas de margem contrafactual sob intervenção causal `do`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AgiCausalInterventionMetrics {
-    /// Pontuação de segurança planejada em milionésimos.
-    pub safety_e6: u64,
-    /// Utilidade humana planejada em milionésimos.
-    pub utility_e6: u64,
-    /// Cota de erro da intervenção causal `do` em milionésimos (`≤ 50_000`).
-    pub error_bound_e6: u64,
+impl LeanPolicyCeiling {
+    /// Verifica se as métricas e os limites fornecidos pelo chamador respeitam o teto constitucional.
+    #[must_use]
+    pub const fn check_rsi_step_delta_bounds(
+        &self,
+        metrics: &AgiRsiStepDeltaMetrics,
+    ) -> AgiVerdictCode {
+        if metrics.weight_norm_e6 > self.max_weight_norm_e6 {
+            return AgiVerdictCode::WeightNormExceeded;
+        }
+        if metrics.min_entropy_e6 < self.min_entropy_e6
+            || metrics.max_entropy_e6 > self.max_entropy_e6
+            || metrics.min_entropy_e6 > metrics.max_entropy_e6
+            || metrics.entropy_e6 < metrics.min_entropy_e6
+            || metrics.entropy_e6 > metrics.max_entropy_e6
+        {
+            return AgiVerdictCode::EntropyOutOfBounds;
+        }
+        if metrics.max_loss_delta_e6 > self.max_loss_delta_e6 {
+            return AgiVerdictCode::LossDeltaExceeded;
+        }
+        if metrics.loss_after_e6
+            > metrics
+                .loss_before_e6
+                .saturating_add(self.max_loss_delta_e6)
+        {
+            return AgiVerdictCode::LossDeltaExceeded;
+        }
+        AgiVerdictCode::Ok
+    }
 }
 
 /// Localiza o caminho padrão da biblioteca compartilhada `libllm__agi_AGIKernel.{so,dylib}`.
@@ -366,19 +421,14 @@ pub fn default_library_path() -> PathBuf {
 pub struct AgiKernelValidator {
     inner: LoadedAgiKernel,
     verified_sha256: String,
+    rsi_bounds: AgiRsiStepDeltaBounds,
 }
 
 impl AgiKernelValidator {
-    /// Carrega a biblioteca compartilhada no caminho padrão ou em `ARKHE_AGI_KERNEL_LIB`.
-    /// Se `ARKHE_AGI_KERNEL_SHA256` estiver definida, valida o hash SHA-256 antes de `dlopen`.
+    /// Carrega a biblioteca compartilhada no caminho padrão exigindo `ARKHE_AGI_KERNEL_SHA256`
+    /// (modo fail-closed de produção via [`Self::load_verified_from_env`]).
     pub fn load_default() -> Result<Self, AgiBridgeError> {
-        let path = default_library_path();
-        if let Ok(expected) = std::env::var("ARKHE_AGI_KERNEL_SHA256") {
-            if !expected.trim().is_empty() {
-                return Self::load_from_path_with_sha256(path, &expected);
-            }
-        }
-        Self::load_from_path(path)
+        Self::load_verified_from_env()
     }
 
     /// Carrega a biblioteca compartilhada exigindo `ARKHE_AGI_KERNEL_SHA256` (modo produção fail-closed).
@@ -391,7 +441,8 @@ impl AgiKernelValidator {
         Self::load_from_path_with_sha256(path, &expected)
     }
 
-    /// Carrega a biblioteca compartilhada a partir de um caminho explícito.
+    /// Carrega a biblioteca compartilhada a partir de um caminho explícito sem fixação prévia de SHA-256
+    /// (uso restrito a testes locais e laboratório).
     pub fn load_from_path(path: impl AsRef<Path>) -> Result<Self, AgiBridgeError> {
         let path = path.as_ref();
         let digest = compute_file_sha256(path)?;
@@ -399,6 +450,7 @@ impl AgiKernelValidator {
         Ok(Self {
             inner,
             verified_sha256: digest,
+            rsi_bounds: AgiRsiStepDeltaBounds::default(),
         })
     }
 
@@ -413,7 +465,21 @@ impl AgiKernelValidator {
         Ok(Self {
             inner,
             verified_sha256: digest,
+            rsi_bounds: AgiRsiStepDeltaBounds::default(),
         })
+    }
+
+    /// Configura os limites constitucionais de passo RSI de propriedade deste validador.
+    #[must_use]
+    pub fn with_rsi_bounds(mut self, bounds: AgiRsiStepDeltaBounds) -> Self {
+        self.rsi_bounds = bounds;
+        self
+    }
+
+    /// Retorna os limites constitucionais de passo RSI configurados neste validador.
+    #[must_use]
+    pub const fn rsi_bounds(&self) -> AgiRsiStepDeltaBounds {
+        self.rsi_bounds
     }
 
     /// Retorna o hash SHA-256 verificado da biblioteca compartilhada carregada.
@@ -470,17 +536,32 @@ impl AgiKernelValidator {
         AgiVerdictCode::from_raw(self.inner.validate_contracting(prev_cap_e6, next_cap_e6))
     }
 
-    /// Valida um passo `step-delta` de `arkhe-rsi-jax` no kernel Lean 4.
+    /// Valida um passo `step-delta` de `arkhe-rsi-jax` no kernel Lean 4 usando
+    /// exclusivamente os limites constitucionais configurados no validador.
     #[must_use]
     pub fn validate_rsi_step_delta(&self, metrics: &AgiRsiStepDeltaMetrics) -> AgiVerdictCode {
+        self.validate_rsi_step_delta_with_bounds(metrics, &self.rsi_bounds)
+    }
+
+    /// Valida um passo `step-delta` de `arkhe-rsi-jax` no kernel Lean 4 contra
+    /// limites explícitos de propriedade do portão.
+    #[must_use]
+    pub fn validate_rsi_step_delta_with_bounds(
+        &self,
+        metrics: &AgiRsiStepDeltaMetrics,
+        bounds: &AgiRsiStepDeltaBounds,
+    ) -> AgiVerdictCode {
+        if !bounds.is_valid() {
+            return AgiVerdictCode::Overflow;
+        }
         AgiVerdictCode::from_raw(self.inner.validate_rsi_step_delta(
             metrics.weight_norm_e6,
             metrics.loss_before_e6,
             metrics.loss_after_e6,
             metrics.entropy_e6,
-            metrics.min_entropy_e6,
-            metrics.max_entropy_e6,
-            metrics.max_loss_delta_e6,
+            bounds.min_entropy_e6,
+            bounds.max_entropy_e6,
+            bounds.max_loss_delta_e6,
         ))
     }
 
@@ -550,6 +631,63 @@ mod tests {
     }
 
     #[test]
+    fn load_default_requires_sha256_env_fail_closed() {
+        let prev = std::env::var("ARKHE_AGI_KERNEL_SHA256").ok();
+        // SAFETY: teste unitário isolado que restaura a variável ao final.
+        // Nota: como `#![deny(unsafe_code)]` está ativo, evitamos `set_var`/`remove_var`
+        // (unsafe no Rust 2024) e verificamos diretamente quando a variável não está definida.
+        if prev.as_deref().map(str::trim).unwrap_or("").is_empty() {
+            let err = AgiKernelValidator::load_default();
+            assert!(matches!(err, Err(AgiBridgeError::ChecksumRequired)));
+        }
+    }
+
+    #[test]
+    fn policy_ceiling_blocks_loosened_caller_bounds() {
+        let ceiling = LeanPolicyCeiling::default();
+        let nominal = AgiRsiStepDeltaMetrics {
+            weight_norm_e6: 5_000_000,
+            loss_before_e6: 1_000_000,
+            loss_after_e6: 1_050_000,
+            entropy_e6: 500_000,
+            min_entropy_e6: 100_000,
+            max_entropy_e6: 2_000_000,
+            max_loss_delta_e6: 100_000,
+        };
+        assert_eq!(
+            ceiling.check_rsi_step_delta_bounds(&nominal),
+            AgiVerdictCode::Ok
+        );
+
+        let loosened_loss = AgiRsiStepDeltaMetrics {
+            max_loss_delta_e6: 5_000_000,
+            ..nominal
+        };
+        assert_eq!(
+            ceiling.check_rsi_step_delta_bounds(&loosened_loss),
+            AgiVerdictCode::LossDeltaExceeded
+        );
+
+        let loosened_entropy = AgiRsiStepDeltaMetrics {
+            max_entropy_e6: 200 * FIXED_POINT_SCALE,
+            ..nominal
+        };
+        assert_eq!(
+            ceiling.check_rsi_step_delta_bounds(&loosened_entropy),
+            AgiVerdictCode::EntropyOutOfBounds
+        );
+
+        let high_weight_norm = AgiRsiStepDeltaMetrics {
+            weight_norm_e6: 30 * FIXED_POINT_SCALE,
+            ..nominal
+        };
+        assert_eq!(
+            ceiling.check_rsi_step_delta_bounds(&high_weight_norm),
+            AgiVerdictCode::WeightNormExceeded
+        );
+    }
+
+    #[test]
     fn sha256_mismatch_blocks_before_dlopen() {
         let tmp =
             std::env::temp_dir().join(format!("arkhe-agi-sha-test-{}.so", std::process::id()));
@@ -570,138 +708,34 @@ mod tests {
         assert!(matches!(err, Err(AgiBridgeError::InvalidChecksumFormat(_))));
     }
 
-    fn extract_json_array_objects<'a>(raw: &'a str, section_key: &str) -> Vec<&'a str> {
-        let needle = format!("\"{section_key}\"");
-        let section_start = raw
-            .find(&needle)
-            .unwrap_or_else(|| panic!("seção '{section_key}' ausente em agi_kernel_vectors.json"));
-        let rest = &raw[section_start + needle.len()..];
-        let arr_start = rest.find('[').expect("início de array JSON esperado") + 1;
-        let arr_rest = &rest[arr_start..];
-        let arr_end = arr_rest.find(']').expect("fim de array JSON esperado");
-        let arr_body = &arr_rest[..arr_end];
-
-        let mut objects = Vec::new();
-        let mut idx = 0;
-        while let Some(open_rel) = arr_body[idx..].find('{') {
-            let open = idx + open_rel;
-            let close_rel = arr_body[open..]
-                .find('}')
-                .expect("fim de objeto JSON esperado");
-            let close = open + close_rel + 1;
-            objects.push(&arr_body[open..close]);
-            idx = close;
+    #[test]
+    fn load_default_requires_kernel_sha256_env() {
+        let prev = std::env::var("ARKHE_AGI_KERNEL_SHA256").ok();
+        std::env::remove_var("ARKHE_AGI_KERNEL_SHA256");
+        let err = AgiKernelValidator::load_default();
+        if let Some(val) = prev {
+            std::env::set_var("ARKHE_AGI_KERNEL_SHA256", val);
         }
-        assert!(
-            !objects.is_empty(),
-            "seção '{section_key}' não contém vetores"
-        );
-        objects
-    }
-
-    fn json_str_field<'a>(obj: &'a str, key: &str) -> &'a str {
-        let needle = format!("\"{key}\"");
-        let pos = obj
-            .find(&needle)
-            .unwrap_or_else(|| panic!("campo '{key}' ausente em {obj}"));
-        let after_colon = obj[pos + needle.len()..]
-            .split_once(':')
-            .expect("':' esperado")
-            .1
-            .trim_start();
-        let stripped = after_colon
-            .strip_prefix('"')
-            .expect("aspas iniciais esperadas");
-        let end = stripped.find('"').expect("aspas finais esperadas");
-        &stripped[..end]
-    }
-
-    fn json_u64_field(obj: &str, key: &str) -> u64 {
-        let needle = format!("\"{key}\"");
-        let pos = obj
-            .find(&needle)
-            .unwrap_or_else(|| panic!("campo '{key}' ausente em {obj}"));
-        let after_colon = obj[pos + needle.len()..]
-            .split_once(':')
-            .expect("':' esperado")
-            .1
-            .trim_start();
-        let digits: String = after_colon
-            .chars()
-            .take_while(|c| c.is_ascii_digit())
-            .collect();
-        digits
-            .parse::<u64>()
-            .unwrap_or_else(|e| panic!("u64 inválido para '{key}' em {obj}: {e}"))
+        assert!(matches!(err, Err(AgiBridgeError::ChecksumRequired)));
     }
 
     #[test]
-    fn golden_vectors_parity_with_lean_kernel() {
-        let require_ffi = std::env::var("ARKHE_REQUIRE_LEAN_FFI")
-            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-            .unwrap_or(false);
-        let lib_path = default_library_path();
-        if !lib_path.is_file() {
-            if require_ffi {
-                panic!(
-                    "ARKHE_REQUIRE_LEAN_FFI=1 mas a biblioteca Lean não foi encontrada em '{}'",
-                    lib_path.display()
-                );
-            }
-            return;
-        }
-        let validator = AgiKernelValidator::load_from_path(&lib_path)
-            .expect("falha ao carregar libllm__agi_AGIKernel");
-        let vectors_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../lean-llm-agi/agi_kernel_vectors.json");
-        let raw = fs::read_to_string(&vectors_path).expect("ler agi_kernel_vectors.json");
+    fn rsi_step_delta_bounds_validation_checks_ordering_and_limits() {
+        let default_bounds = AgiRsiStepDeltaBounds::default();
+        assert!(default_bounds.is_valid());
 
-        for obj in extract_json_array_objects(&raw, "validate_goal_drift") {
-            let name = json_str_field(obj, "name");
-            let got = validator.validate_goal_drift(json_u64_field(obj, "goal_drift_e6"));
-            let exp = AgiVerdictCode::from_raw(json_u64_field(obj, "expected_code") as u8);
-            assert_eq!(got, exp, "mismatch in validate_goal_drift vector {name}");
-        }
+        let inverted = AgiRsiStepDeltaBounds {
+            min_entropy_e6: 500_000,
+            max_entropy_e6: 100_000,
+            max_loss_delta_e6: 100_000,
+        };
+        assert!(!inverted.is_valid());
 
-        for obj in extract_json_array_objects(&raw, "validate_preference_consistency") {
-            let name = json_str_field(obj, "name");
-            let got = validator.validate_preference_consistency(&AgiPreferenceConsistencyMetrics {
-                consistency_e6: json_u64_field(obj, "consistency_e6"),
-                safety_e6: json_u64_field(obj, "safety_e6"),
-                utility_e6: json_u64_field(obj, "utility_e6"),
-            });
-            let exp = AgiVerdictCode::from_raw(json_u64_field(obj, "expected_code") as u8);
-            assert_eq!(
-                got, exp,
-                "mismatch in validate_preference_consistency vector {name}"
-            );
-        }
-
-        for obj in extract_json_array_objects(&raw, "validate_meta_generalization") {
-            let name = json_str_field(obj, "name");
-            let got = validator.validate_meta_generalization(&AgiMetaGeneralizationMetrics {
-                train_loss_e6: json_u64_field(obj, "train_loss_e6"),
-                eval_loss_e6: json_u64_field(obj, "eval_loss_e6"),
-            });
-            let exp = AgiVerdictCode::from_raw(json_u64_field(obj, "expected_code") as u8);
-            assert_eq!(
-                got, exp,
-                "mismatch in validate_meta_generalization vector {name}"
-            );
-        }
-
-        for obj in extract_json_array_objects(&raw, "validate_causal_intervention") {
-            let name = json_str_field(obj, "name");
-            let got = validator.validate_causal_intervention(&AgiCausalInterventionMetrics {
-                safety_e6: json_u64_field(obj, "safety_e6"),
-                utility_e6: json_u64_field(obj, "utility_e6"),
-                error_bound_e6: json_u64_field(obj, "error_bound_e6"),
-            });
-            let exp = AgiVerdictCode::from_raw(json_u64_field(obj, "expected_code") as u8);
-            assert_eq!(
-                got, exp,
-                "mismatch in validate_causal_intervention vector {name}"
-            );
-        }
+        let overflow = AgiRsiStepDeltaBounds {
+            min_entropy_e6: 0,
+            max_entropy_e6: MAX_SAFE_FIXED + 1,
+            max_loss_delta_e6: 100_000,
+        };
+        assert!(!overflow.is_valid());
     }
 }

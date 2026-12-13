@@ -351,7 +351,7 @@ describe('verify-worker protocol', () => {
       error: null,
     };
 
-    const receivedOvbArgs: Array<{ bytes: Uint8Array; trustRootJson: string }> = [];
+    const receivedOvbArgs: Array<{ bytes: Uint8Array; trustRootJson: string | undefined }> = [];
     const handler = createVerifyWorkerHandler({
       initWasm: async () => undefined,
       verifyAttestation: () => '{}',

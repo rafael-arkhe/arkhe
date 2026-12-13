@@ -87,11 +87,6 @@ pub enum MmrError {
     RootMismatch,
     /// Integer arithmetic overflow prevented on untrusted input.
     IntegerOverflow,
-    /// Batch delta was computed against a different base MMR node count.
-    StaleDelta {
-        expected_base_nodes: usize,
-        actual_base_nodes: usize,
-    },
 }
 
 impl fmt::Display for MmrError {
@@ -142,15 +137,6 @@ impl fmt::Display for MmrError {
             }
             Self::RootMismatch => write!(f, "recomputed MMR root does not match expected root"),
             Self::IntegerOverflow => write!(f, "integer overflow in MMR proof bounds"),
-            Self::StaleDelta {
-                expected_base_nodes,
-                actual_base_nodes,
-            } => {
-                write!(
-                    f,
-                    "stale MMR batch delta: expected base node count {expected_base_nodes}, actual {actual_base_nodes}"
-                )
-            }
         }
     }
 }
@@ -465,9 +451,9 @@ impl PersistentHashVec {
         self.len += 1;
     }
 
-    /// Appends all hashes from `hashes` in order using copy-on-write path copying.
-    pub fn extend_from_slice(&mut self, hashes: &[[u8; 32]]) {
-        for &hash in hashes {
+    /// Appends all 32-byte hashes from `slice` in order via [`Self::push`].
+    pub fn extend_from_slice(&mut self, slice: &[[u8; 32]]) {
+        for &hash in slice {
             self.push(hash);
         }
     }
@@ -509,13 +495,6 @@ impl PersistentHashVec {
                 }
             }
             HashNode::Leaf(_) => unreachable!("branch chunk expected at level > 0"),
-        }
-    }
-
-    /// Appends all hashes from `hashes` in order using copy-on-write path copying.
-    pub fn extend_from_slice(&mut self, hashes: &[[u8; 32]]) {
-        for &hash in hashes {
-            self.push(hash);
         }
     }
 
@@ -645,7 +624,6 @@ impl Index<usize> for PersistentHashVec {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MmrCheckpoint {
     nodes: PersistentHashVec,
-    nodes_len: usize,
     mountains: Arc<Vec<(usize, u32)>>,
     leaf_count: u64,
 }
@@ -754,7 +732,6 @@ impl Mmr {
     pub fn checkpoint(&self) -> MmrCheckpoint {
         MmrCheckpoint {
             nodes: self.nodes.clone(),
-            nodes_len: self.nodes.len(),
             mountains: self.mountains.clone(),
             leaf_count: self.leaf_count,
         }
@@ -766,7 +743,7 @@ impl Mmr {
     /// persistent snapshot captured in `checkpoint`.
     pub fn rollback(&mut self, checkpoint: MmrCheckpoint) {
         debug_assert!(
-            checkpoint.nodes_len <= self.nodes.len(),
+            checkpoint.nodes.len() <= self.nodes.len(),
             "cannot rollback MMR to a checkpoint ahead of current nodes_len"
         );
         debug_assert!(
@@ -2566,6 +2543,196 @@ mod tests {
                 "consistency proof failed for ({m}, {k})"
             );
         }
+    }
+
+    #[test]
+    fn persistent_hash_vec_truncate_across_depth_boundaries_and_repush() {
+        let mut rng = Rng(0x7777_8888_9999_AAAAu64);
+        let total = 32_800usize;
+        let expected: Vec<[u8; 32]> = (0..total).map(|_| rng.next_hash()).collect();
+
+        let mut vec = PersistentHashVec::new();
+        vec.extend_from_slice(&expected);
+        assert_eq!(vec.len(), total);
+
+        // No-op when new_len >= self.len.
+        let before_noop = vec.clone();
+        vec.truncate(total);
+        vec.truncate(total + 500);
+        assert_eq!(vec, before_noop);
+
+        // Truncate progressively across all 32-way height and chunk boundaries.
+        let targets = [32_768usize, 32_767, 1_025, 1_024, 1_023, 33, 32, 31, 1, 0];
+        for &target in &targets {
+            vec.truncate(target);
+            assert_eq!(vec.len(), target);
+            assert_eq!(vec.is_empty(), target == 0);
+            assert_eq!(vec.get(target), None);
+
+            // Structural equality with a freshly constructed vector verifies `shift`,
+            // `BranchChunk::len`, and `LeafChunk::len` match canonically.
+            let mut fresh = PersistentHashVec::new();
+            fresh.extend_from_slice(&expected[..target]);
+            assert_eq!(
+                vec, fresh,
+                "truncated PersistentHashVec diverged from fresh vector at len={target}"
+            );
+
+            if target > 0 {
+                assert_eq!(vec[0], expected[0]);
+                assert_eq!(vec[target - 1], expected[target - 1]);
+            }
+            if target == 0 {
+                assert_eq!(vec.shift, 0);
+                assert!(vec.root.is_none());
+            }
+        }
+
+        // Verify pushing and extend_from_slice after truncating back to 0 and mid-tree.
+        let extra: Vec<[u8; 32]> = (0..1_100).map(|_| rng.next_hash()).collect();
+        vec.extend_from_slice(&extra);
+        assert_eq!(vec.len(), 1_100);
+        vec.truncate(33);
+        vec.extend_from_slice(&extra[33..100]);
+        let mut fresh_after_repush = PersistentHashVec::new();
+        fresh_after_repush.extend_from_slice(&extra[..100]);
+        assert_eq!(vec, fresh_after_repush);
+    }
+
+    #[test]
+    fn persistent_hash_vec_truncate_preserves_cloned_snapshots() {
+        let mut rng = Rng(0xDEAD_BEEF_CAFE_0123u64);
+        let initial: Vec<[u8; 32]> = (0..1_100).map(|_| rng.next_hash()).collect();
+        let replacement: Vec<[u8; 32]> = (0..200).map(|_| rng.next_hash()).collect();
+
+        let mut vec = PersistentHashVec::new();
+        vec.extend_from_slice(&initial);
+        let full_snapshot = vec.clone();
+
+        // Truncate across depth-2 -> depth-1 boundary and overwrite suffix.
+        vec.truncate(40);
+        assert_eq!(vec.len(), 40);
+        assert_eq!(full_snapshot.len(), 1_100);
+        // Unmodified first leaf chunk remains shared via Arc.
+        assert_eq!(vec.leaf_chunk_ptr(0), full_snapshot.leaf_chunk_ptr(0));
+
+        vec.extend_from_slice(&replacement);
+        assert_eq!(vec.len(), 240);
+
+        // Full snapshot must remain completely intact.
+        for (i, exp) in initial.iter().enumerate() {
+            assert_eq!(
+                full_snapshot.get(i),
+                Some(exp),
+                "snapshot corrupted at index {i} after truncate + repush"
+            );
+        }
+
+        // Truncated + re-extended vector has the expected prefix and new suffix.
+        for (i, exp) in initial[..40].iter().enumerate() {
+            assert_eq!(vec[i], *exp);
+        }
+        for (i, exp) in replacement.iter().enumerate() {
+            assert_eq!(vec[40 + i], *exp);
+        }
+
+        // Truncating to 0 also leaves the snapshot untouched.
+        vec.truncate(0);
+        assert!(vec.is_empty());
+        assert_eq!(full_snapshot.len(), 1_100);
+        assert_eq!(full_snapshot[1_099], initial[1_099]);
+    }
+
+    #[test]
+    fn mmr_checkpoint_and_rollback_across_radix_boundaries() {
+        let mut rng = Rng(0x1357_2468_ABCD_EF01u64);
+        let leaves: Vec<[u8; 32]> = (0..600).map(|_| rng.next_hash()).collect();
+
+        let mut mmr = Mmr::new();
+        let cp_empty = mmr.checkpoint();
+        assert_eq!(cp_empty.leaf_count(), 0);
+
+        for &leaf in &leaves[..20] {
+            mmr.append(leaf);
+        }
+        let cp_20 = mmr.checkpoint();
+        let root_20 = mmr.root();
+        let expected_20 = mmr.clone();
+        assert_eq!(cp_20.leaf_count(), 20);
+
+        // Grow past multiple PersistentHashVec depth boundaries (600 leaves => ~1195 nodes > 1024).
+        for &leaf in &leaves[20..] {
+            mmr.append(leaf);
+        }
+        let snapshot_600 = mmr.clone();
+        let root_600 = mmr.root();
+        assert_eq!(mmr.leaf_count(), 600);
+        assert!(mmr.node_count() > 1_024);
+
+        // Rollback to 20 leaves and verify exact state equivalence and snapshot immutability.
+        mmr.rollback(cp_20);
+        assert_eq!(mmr.leaf_count(), 20);
+        assert_eq!(mmr.root(), root_20);
+        assert_eq!(mmr, expected_20);
+        assert_eq!(snapshot_600.leaf_count(), 600);
+        assert_eq!(snapshot_600.root(), root_600);
+
+        // Append divergent leaves after rollback and verify proofs.
+        let alt_leaves: Vec<[u8; 32]> = (0..50).map(|_| rng.next_hash()).collect();
+        for &leaf in &alt_leaves {
+            mmr.append(leaf);
+        }
+        let mut fresh_alt = Mmr::from_leaves(&leaves[..20]);
+        for &leaf in &alt_leaves {
+            fresh_alt.append(leaf);
+        }
+        assert_eq!(mmr, fresh_alt);
+        assert_eq!(mmr.root(), fresh_alt.root());
+        let proof = mmr.generate_proof(69).unwrap();
+        assert!(verify_inclusion_proof(&alt_leaves[49], &proof, &mmr.root()));
+
+        // Rollback all the way to empty.
+        mmr.rollback(cp_empty);
+        assert!(mmr.is_empty());
+        assert_eq!(mmr.node_count(), 0);
+        assert_eq!(mmr.root(), empty_root());
+        assert_eq!(mmr, Mmr::new());
+    }
+
+    #[test]
+    fn mmr_batch_overlay_and_apply_delta_match_direct_append() {
+        let mut rng = Rng(0xFACE_B00C_9001_0042u64);
+        let base_leaves: Vec<[u8; 32]> = (0..35).map(|_| rng.next_hash()).collect();
+        let batch_leaves: Vec<[u8; 32]> = (0..45).map(|_| rng.next_hash()).collect();
+
+        let mut direct = Mmr::from_leaves(&base_leaves);
+        let mut via_delta = Mmr::from_leaves(&base_leaves);
+
+        let mut overlay = via_delta.batch_overlay();
+        for &leaf in &batch_leaves {
+            assert_eq!(overlay.append(leaf), direct.append(leaf));
+        }
+
+        assert_eq!(overlay.leaf_count(), direct.leaf_count());
+        assert_eq!(overlay.node_count(), direct.node_count());
+        assert_eq!(overlay.root(), direct.root());
+
+        for idx in [0usize, 15, 34, 35, 63, 79] {
+            let (ov_root, ov_proof) = overlay.root_and_proof(idx).unwrap();
+            assert_eq!(ov_root, direct.root());
+            assert_eq!(ov_proof, direct.generate_proof(idx).unwrap());
+        }
+
+        let delta = overlay.into_delta();
+        assert_eq!(delta.leaf_count(), direct.leaf_count());
+        via_delta.apply_delta(delta.clone()).unwrap();
+        assert_eq!(via_delta, direct);
+        assert_eq!(via_delta.root(), direct.root());
+
+        // Re-applying the same delta is rejected as stale without mutating state.
+        let err = via_delta.apply_delta(delta).unwrap_err();
+        assert!(matches!(err, MmrError::StaleDelta { .. }));
+        assert_eq!(via_delta, direct);
     }
 
     #[test]
