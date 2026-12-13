@@ -72,7 +72,7 @@ export function OvbVerifierPanel({ wasm, trustRootJson, onAnnounceResult }: OvbV
     getDemoOvbBytes(),
   );
   const [activeBundleBytes, setActiveBundleBytes] = useState<Uint8Array>(() => getDemoOvbBytes());
-  const [isTampered, setIsTampered] = useState(false);
+  const [tamperedReceiptIndex, setTamperedReceiptIndex] = useState<number | null>(null);
   const [ovbVerifying, setOvbVerifying] = useState(false);
   const [ovbReport, setOvbReport] = useState<OvbVerificationReport | null>(null);
   const [ovbError, setOvbError] = useState<string | null>(null);
@@ -219,7 +219,7 @@ export function OvbVerifierPanel({ wasm, trustRootJson, onAnnounceResult }: OvbV
         setBundleName(file.name);
         setOriginalBundleBytes(bytes);
         setActiveBundleBytes(bytes);
-        setIsTampered(false);
+        setTamperedReceiptIndex(null);
         setOvbError(null);
         if (wasm.kind === 'ready') {
           runOvbVerification(wasm.api, bytes, effectiveTrustRootJson);
@@ -260,7 +260,7 @@ export function OvbVerifierPanel({ wasm, trustRootJson, onAnnounceResult }: OvbV
   const onReverifyBundle = useCallback(() => {
     if (wasm.kind !== 'ready' || ovbVerifying) return;
     setActiveBundleBytes(originalBundleBytes);
-    setIsTampered(false);
+    setTamperedReceiptIndex(null);
     runOvbVerification(wasm.api, originalBundleBytes, effectiveTrustRootJson);
   }, [wasm, ovbVerifying, originalBundleBytes, effectiveTrustRootJson, runOvbVerification]);
 
@@ -285,18 +285,31 @@ export function OvbVerifierPanel({ wasm, trustRootJson, onAnnounceResult }: OvbV
         setIsTampered(true);
         return wasm.api.verifyOvbBundle(tamperedBytes, effectiveTrustRootJson).then((report) => {
           if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
-          setOvbReport(report);
+          if (tamperedBytes.length === 0) {
+            setOvbError(catalogRef.current.app.ovb.tamperFailedError);
+            setOvbVerifying(false);
+            onAnnounceResultRef.current?.('');
+            return;
+          }
+          lastVerifiedTrustRootRef.current = effectiveTrustRootJson;
+          setActiveBundleBytes(tamperedBytes);
+          setTamperedReceiptIndex(receiptIndex);
+          return wasm.api.verifyOvbBundle(tamperedBytes, effectiveTrustRootJson).then((report) => {
+            if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
+            setOvbReport(report);
+            setOvbVerifying(false);
+            announceOvbReport(report);
+          });
+        })
+        .catch((error: unknown) => {
+          if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
+          setOvbError(error instanceof Error ? error.message : String(error));
           setOvbVerifying(false);
-          announceOvbReport(report);
+          onAnnounceResultRef.current?.('');
         });
-      })
-      .catch((error: unknown) => {
-        if (!mountedRef.current || ovbVerifySeqRef.current !== seq) return;
-        setOvbError(error instanceof Error ? error.message : String(error));
-        setOvbVerifying(false);
-        onAnnounceResultRef.current?.('');
-      });
-  }, [wasm, ovbVerifying, originalBundleBytes, effectiveTrustRootJson, announceOvbReport]);
+    },
+    [wasm, ovbVerifying, originalBundleBytes, effectiveTrustRootJson, announceOvbReport],
+  );
 
   const handleTogglePhase = useCallback((phaseNumber: number) => {
     setExpandedPhases((prev) => {
@@ -363,7 +376,6 @@ export function OvbVerifierPanel({ wasm, trustRootJson, onAnnounceResult }: OvbV
   const targetReceipt =
     ovbReport?.receipts[TARGET_TAMPER_RECEIPT_INDEX] ?? ovbReport?.receipts[0] ?? null;
   const receiptCount = ovbReport?.metadata.receiptCount ?? 12;
-  const targetReceiptNumber = String((targetReceipt?.index ?? 3) + 1).padStart(2, '0');
   const isUntrustedSigner =
     ovbReport !== null && !ovbReport.ok && ovbReport.verdictKind === 'untrusted_signer';
   const totalPhaseCount = ovbReport?.phases.length ?? 0;
@@ -598,6 +610,7 @@ export function OvbVerifierPanel({ wasm, trustRootJson, onAnnounceResult }: OvbV
             onCopy={handleCopy}
           />
         </div>
+      )}
 
         {/* Right Column: Tamper Mode + Cryptographic Metadata */}
         <div className="ovb-grid__side">
