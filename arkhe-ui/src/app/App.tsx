@@ -1,6 +1,6 @@
 import { Button, ThemeToggle, TopNav, useLiveAnnouncer, useLocale } from '@arkhe/ui';
 import { ArrowLeftRight, KeyRound } from 'lucide-react';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
 import { TrustRootDrawer } from './TrustRootDrawer';
@@ -12,6 +12,8 @@ import type { TrustRootValidation } from './verify-adapter';
 
 type VerifierMode = 'ovb' | 'legacy-json';
 
+const MAX_CONCURRENT_TRUST_ROOT_VALIDATIONS = 2;
+
 function AppShell() {
   const { catalog } = useLocale();
   const { activeProfile } = useTrustRoots();
@@ -21,26 +23,87 @@ function AppShell() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [validations, setValidations] = useState<Record<string, TrustRootValidation>>({});
   const topbarTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const validatedKeysRef = useRef<Set<string>>(new Set());
+  const queuedValidationsRef = useRef<string[]>([]);
+  const queuedSetRef = useRef<Set<string>>(new Set());
   const inFlightValidationsRef = useRef<Set<string>>(new Set());
+  const wasmRef = useRef(wasm);
+  wasmRef.current = wasm;
+  const mountedRef = useRef(true);
 
-  const onEnsureValidated = useCallback(
-    (trustRootJson: string) => {
-      if (wasm.kind !== 'ready' || typeof wasm.api.validateTrustRoot !== 'function') return;
-      if (inFlightValidationsRef.current.has(trustRootJson)) return;
-      inFlightValidationsRef.current.add(trustRootJson);
-      void wasm.api
-        .validateTrustRoot(trustRootJson)
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      queuedValidationsRef.current.length = 0;
+      queuedSetRef.current.clear();
+    };
+  }, []);
+
+  useEffect(() => {
+    for (const key of Object.keys(validations)) {
+      validatedKeysRef.current.add(key);
+    }
+  }, [validations]);
+
+  const drainValidationQueue = useCallback(() => {
+    if (!mountedRef.current) return;
+    const currentWasm = wasmRef.current;
+    if (currentWasm.kind !== 'ready' || typeof currentWasm.api.validateTrustRoot !== 'function') {
+      return;
+    }
+    const api = currentWasm.api;
+
+    while (
+      inFlightValidationsRef.current.size < MAX_CONCURRENT_TRUST_ROOT_VALIDATIONS &&
+      queuedValidationsRef.current.length > 0
+    ) {
+      const nextJson = queuedValidationsRef.current.shift();
+      if (nextJson === undefined) break;
+      queuedSetRef.current.delete(nextJson);
+
+      if (validatedKeysRef.current.has(nextJson) || inFlightValidationsRef.current.has(nextJson)) {
+        continue;
+      }
+
+      inFlightValidationsRef.current.add(nextJson);
+      void Promise.resolve(api.validateTrustRoot(nextJson))
         .then((result) => {
+          validatedKeysRef.current.add(nextJson);
+          if (!mountedRef.current) return;
           setValidations((prev) =>
-            prev[trustRootJson] ? prev : { ...prev, [trustRootJson]: result },
+            Object.hasOwn(prev, nextJson) ? prev : { ...prev, [nextJson]: result },
           );
         })
         .catch(() => undefined)
         .finally(() => {
-          inFlightValidationsRef.current.delete(trustRootJson);
+          inFlightValidationsRef.current.delete(nextJson);
+          drainValidationQueue();
         });
+    }
+  }, []);
+
+  useEffect(() => {
+    if (wasm.kind === 'ready') {
+      drainValidationQueue();
+    }
+  }, [wasm, drainValidationQueue]);
+
+  const onEnsureValidated = useCallback(
+    (trustRootJson: string) => {
+      if (wasm.kind !== 'ready' || typeof wasm.api.validateTrustRoot !== 'function') return;
+      if (
+        validatedKeysRef.current.has(trustRootJson) ||
+        inFlightValidationsRef.current.has(trustRootJson) ||
+        queuedSetRef.current.has(trustRootJson)
+      ) {
+        return;
+      }
+      queuedSetRef.current.add(trustRootJson);
+      queuedValidationsRef.current.push(trustRootJson);
+      drainValidationQueue();
     },
-    [wasm],
+    [wasm, drainValidationQueue],
   );
 
   return (

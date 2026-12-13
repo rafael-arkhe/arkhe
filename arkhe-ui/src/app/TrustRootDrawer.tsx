@@ -57,6 +57,18 @@ type EditorState =
       trustRootJson: string;
     };
 
+const TRUST_ROOT_VALIDATION_DEBOUNCE_MS = 250;
+
+function isAbortError(error: unknown): boolean {
+  return (
+    (error instanceof Error && error.name === 'AbortError') ||
+    (typeof error === 'object' &&
+      error !== null &&
+      'name' in error &&
+      (error as { name?: unknown }).name === 'AbortError')
+  );
+}
+
 const FOCUSABLE_SELECTOR = [
   'button:not([disabled])',
   'input:not([disabled])',
@@ -201,10 +213,10 @@ export function TrustRootDrawer({
     };
   }, [open, onClose]);
 
-  // Validação WASM ao vivo para o JSON em edição no editor do painel.
+  // Validação WASM ao vivo para o JSON em edição no editor do painel (debounce + cancelamento).
   const editorJson = editor?.trustRootJson ?? null;
   useEffect(() => {
-    if (editorJson === null) {
+    if (!open || editorJson === null) {
       setEditorValidation(null);
       setEditorValidating(false);
       return;
@@ -218,24 +230,43 @@ export function TrustRootDrawer({
     const seq = ++editorValidationSeqRef.current;
     setEditorValidating(true);
 
-    void verifyApi.validateTrustRoot(editorJson).then(
-      (result) => {
-        if (editorValidationSeqRef.current !== seq) return;
-        setEditorValidation(result);
-        setEditorValidating(false);
-      },
-      (error: unknown) => {
-        if (editorValidationSeqRef.current !== seq) return;
-        setEditorValidation({
-          ok: false,
-          keyCount: 0,
-          fingerprints: [],
-          error: error instanceof Error ? error.message : String(error),
-        });
-        setEditorValidating(false);
-      },
-    );
-  }, [editorJson, verifyApi]);
+    let activeController: AbortController | null = null;
+    const timerId = setTimeout(() => {
+      const controller = new AbortController();
+      activeController = controller;
+
+      void Promise.resolve(
+        verifyApi.validateTrustRoot(editorJson, { signal: controller.signal }),
+      ).then(
+        (result) => {
+          if (controller.signal.aborted || editorValidationSeqRef.current !== seq) return;
+          setEditorValidation(result);
+          setEditorValidating(false);
+        },
+        (error: unknown) => {
+          if (
+            controller.signal.aborted ||
+            isAbortError(error) ||
+            editorValidationSeqRef.current !== seq
+          ) {
+            return;
+          }
+          setEditorValidation({
+            ok: false,
+            keyCount: 0,
+            fingerprints: [],
+            error: error instanceof Error ? error.message : String(error),
+          });
+          setEditorValidating(false);
+        },
+      );
+    }, TRUST_ROOT_VALIDATION_DEBOUNCE_MS);
+
+    return () => {
+      clearTimeout(timerId);
+      activeController?.abort();
+    };
+  }, [open, editorJson, verifyApi]);
 
   const onOpenNewEditor = useCallback(() => {
     setImportError(null);
@@ -499,8 +530,6 @@ export function TrustRootDrawer({
                       className="ovb-trust-input"
                       data-testid="trust-root-editor-name"
                       value={editor.name}
-                      aria-invalid={editorNameError ? 'true' : undefined}
-                      aria-describedby={editorNameError ? editorNameErrorId : undefined}
                       placeholder={drawerText.editor.namePlaceholder}
                       aria-invalid={editorNameError ? 'true' : undefined}
                       aria-describedby={editorNameError ? editorNameErrorId : undefined}
@@ -542,16 +571,6 @@ export function TrustRootDrawer({
                   rows={5}
                   data-testid="trust-root-editor-json"
                   value={editor.trustRootJson}
-                  aria-invalid={
-                    verifyApi && !editorValidating && editorValidation && !editorValidation.ok
-                      ? 'true'
-                      : undefined
-                  }
-                  aria-describedby={
-                    verifyApi && !editorValidating && editorValidation && !editorValidation.ok
-                      ? editorJsonErrorId
-                      : undefined
-                  }
                   placeholder={drawerText.editor.jsonPlaceholder}
                   aria-invalid={
                     verifyApi && !editorValidating && editorValidation && !editorValidation.ok
