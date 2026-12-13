@@ -199,3 +199,24 @@ def test_rejects_regime_perturbation_tolerance_below_base(tmp_path: Path) -> Non
 
     with pytest.raises(ValueError, match="sharp_warmup_perturbation_tolerance"):
         sync_agi_params.load_manifest(bad_manifest)
+
+
+@pytest.mark.parametrize(
+    ("key", "bad_value"),
+    [
+        ("kernel_contraction_factor", 0.0),
+        ("kernel_contraction_factor", 1.0),
+        ("kernel_max_safety_drop", 0.0),
+        ("kernel_max_safety_drop", 0.35),
+        ("kernel_max_utility_drop", 0.0),
+        ("kernel_max_utility_drop", 0.25),
+    ],
+)
+def test_rejects_invalid_explicit_kernel_keys(tmp_path: Path, key: str, bad_value: float) -> None:
+    bad_manifest = tmp_path / "agi_params.json"
+    bad_payload = json.loads((ROOT / "agi_params.json").read_text(encoding="utf-8"))
+    bad_payload[key] = bad_value
+    bad_manifest.write_text(json.dumps(bad_payload), encoding="utf-8")
+
+    with pytest.raises(ValueError, match=key):
+        sync_agi_params.load_manifest(bad_manifest)

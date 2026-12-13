@@ -40,6 +40,15 @@ pub const RSI_DECAY_RATE: f64 = 0.5;
 /// Queda máxima tolerada de escore entre iterações RSI (`rsi_max_score_drop`).
 pub const RSI_MAX_SCORE_DROP: f64 = 0.15;
 
+/// Fator de contração explícito do kernel executável (`kernel_contraction_factor`).
+pub const KERNEL_CONTRACTION_FACTOR: f64 = 0.5;
+
+/// Queda máxima explícita de segurança por passo no kernel executável (`kernel_max_safety_drop`).
+pub const KERNEL_MAX_SAFETY_DROP: f64 = 0.15;
+
+/// Queda máxima explícita de utilidade por passo no kernel executável (`kernel_max_utility_drop`).
+pub const KERNEL_MAX_UTILITY_DROP: f64 = 0.15;
+
 /// Orçamento de perturbação adversarial L∞ (`perturbation_budget`).
 pub const PERTURBATION_BUDGET: f64 = 0.05;
 

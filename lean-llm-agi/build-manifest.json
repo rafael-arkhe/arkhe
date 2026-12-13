@@ -17,10 +17,10 @@
       "sha256": "cb3a9e582b5a95c897afc6324be667db0e14f63d61b50ebf30064f813df32717"
     },
     "AGIKernelParams.lean": {
-      "sha256": "0d40eca9399cea99234ff5ab324034e47efbe0fdd3158c6e7202f9e5f11cea59"
+      "sha256": "70f21051562955d1874862373732a329db060d5d2acd76a76315359a996f705d"
     },
     "agi_validators.h": {
-      "sha256": "e617f9110782d0b1020248100ceb045486c6ad99f826e7e63ff5c58b0c1fb1cd"
+      "sha256": "8addc79678e78ba1fa38c04cb025bbb7aaac2f769c9fdf79eda06b4d01737102"
     },
     "lakefile.toml": {
       "sha256": "0e72f4cf5236d445b460a674116b60e2c261889e2b5fad3a961a08325d05b6d2"
