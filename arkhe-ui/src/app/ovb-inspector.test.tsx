@@ -50,12 +50,12 @@ function makePhases(tampered: boolean): OvbPhaseReport[] {
     {
       number: 5,
       key: 'file_integrity',
-      label: '5. Integridade de ficheiros',
+      label: '5. Integridade de arquivos',
       total: 12,
       failWhenTampered: true,
     },
     { number: 6, key: 'wasm_policy', label: '6. Política e resumo WASM', total: 4 },
-    { number: 7, key: 'sequence_order', label: '7. Sequência monotónica', total: 3 },
+    { number: 7, key: 'sequence_order', label: '7. Sequência monotônica', total: 3 },
     {
       number: 8,
       key: 'afir_receipts',
