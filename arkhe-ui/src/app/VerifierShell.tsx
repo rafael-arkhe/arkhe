@@ -58,14 +58,14 @@ export function VerifierShell<T extends string = string>({
           statusSlot={null}
           showLocaleSelector
           navigation={
-            <TabList className="ovb-tabs" aria-label={navAriaLabel}>
+            <TabList className="ovb-shell-tabs" aria-label={navAriaLabel}>
               {tabs.map((tab) => (
                 <Tab
                   key={tab.id}
                   value={tab.id}
                   disabled={tab.disabled}
                   data-testid={tab.testId ?? `nav-tab-${tab.id}`}
-                  className={`ovb-tabs__item ${activeTab === tab.id ? 'ovb-tabs__item--active' : ''}`}
+                  className={`ovb-shell-tabs__item ${activeTab === tab.id ? 'ovb-shell-tabs__item--active' : ''}`}
                 >
                   {tab.label}
                 </Tab>
