@@ -31,6 +31,18 @@ python3 tools/scripts/workflow_permissions_guard.py
 
 Workflows de CI: `.github/workflows/workflow-permissions-guard.yml` (chamador) e `.github/workflows/reusable-workflow-permissions-guard.yml` (reutilizável centralizado).
 
+## Validação Local de Workflows e Filtros de Caminhos Cargo (`.github/workflows/**`)
+
+O validador centralizado `tools/scripts/validate_workflows.py` verifica sintaxe YAML, `working-directory`, scripts locais, `actionlint`/`shellcheck`, paridade de fixtures entre `push.paths` e `pull_request.paths`, diretórios inexistentes e dependências transitivas locais de `Cargo.toml`.
+
+Workflows de CI: `.github/workflows/workflow-lint.yml` (job `workflow-lint`) e `.github/workflows/reusable-workflow-guard.yml`.
+
+Execute localmente na raiz do repositório após alterar `.github/workflows/**` ou `**/Cargo.toml`:
+
+```bash
+python3 tools/scripts/validate_workflows.py --repo-root . --baseline .github/workflow-lint-baseline.json
+```
+
 ## Workspaces Rust (`safe-core-monorepo`, `arkhe-monorepo`, raiz, `verification/arkhe-proof-release` e `arkhe-ui/src-tauri`)
 
 Os workspaces `safe-core-monorepo` e `arkhe-monorepo` definem regras compartilhadas de formatação em `rustfmt.toml` e políticas de lint via `[workspace.lints]` no `Cargo.toml` raiz (herdadas por todos os membros via `[lints] workspace = true`).
