@@ -497,7 +497,11 @@ export function OvbVerifierPanel({ wasm, trustRootJson, onAnnounceResult }: OvbV
   const handleExportJson = useCallback(() => {
     if (!ovbReport) return;
     const filename = buildExportFilename(bundleName, 'report', 'json');
-    downloadTextFile(filename, formatCliOvbJson(ovbReport), 'application/json;charset=utf-8');
+    downloadTextFile(
+      filename,
+      formatCliOvbJson(ovbReport, catalogRef.current),
+      'application/json;charset=utf-8',
+    );
     announcePolite(catalogRef.current.app.ovb.jsonExportedAnnouncement(filename));
   }, [ovbReport, bundleName, announcePolite]);
 

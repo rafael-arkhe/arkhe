@@ -602,7 +602,9 @@ mod tests {
         let pk_hex = encode_hex(&pk_bytes);
         let root = TrustRoot::parse(&format!("[\"{pk_hex}\"]")).expect("parse pqc trust root");
         let message = b"arkhe-afir-mldsa65-test";
-        let sig = sk.sign_deterministic(message, b"").expect("sign");
+        let sig = sk
+            .sign_deterministic(message, arkhe_verify_primitives::FIPS204_CTX_HYBRID_PQC_V1)
+            .expect("sign");
 
         let ok_direct = verify_ml_dsa_65(message, &sig, &pk_hex, &root);
         assert!(ok_direct.ok, "erro: {:?}", ok_direct.error);
