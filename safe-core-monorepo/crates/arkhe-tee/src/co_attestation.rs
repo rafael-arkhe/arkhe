@@ -116,11 +116,8 @@ pub fn build_co_attestation_bundle(
     issued_at_secs: u64,
 ) -> TeeCoAttestationBundle {
     let proof_digest = envelope.proof_digest();
-    let rd = derive_co_attestation_report_data(
-        envelope.proof_scheme_id,
-        &action_digest,
-        &proof_digest,
-    );
+    let rd =
+        derive_co_attestation_report_data(envelope.proof_scheme_id, &action_digest, &proof_digest);
     TeeCoAttestationBundle {
         envelope,
         action_digest,
@@ -165,7 +162,8 @@ mod tests {
         let proof = Digest32::from([0x77u8; 32]);
 
         let bn = derive_co_attestation_report_data(ProofSchemeId::Bn254Groth16, &action, &proof);
-        let bls = derive_co_attestation_report_data(ProofSchemeId::Bls12381Groth16, &action, &proof);
+        let bls =
+            derive_co_attestation_report_data(ProofSchemeId::Bls12381Groth16, &action, &proof);
         let pq = derive_co_attestation_report_data(ProofSchemeId::PqHashStark, &action, &proof);
 
         assert_ne!(bn, bls);
