@@ -118,17 +118,17 @@ function toCliReceipt(receipt: OvbReceiptSummary): CliOvbReceiptSummary {
   };
 }
 
-function toCliMetadata(metadata: OvbMetadata): CliOvbMetadata {
+function toCliMetadata(metadata: OvbMetadata | null | undefined): CliOvbMetadata {
   return {
-    format_version: metadata.formatVersion,
-    bundle_id: metadata.bundleId,
-    algorithm: metadata.algorithm,
-    mmr_root: metadata.mmrRoot,
-    computed_mmr_root: metadata.computedMmrRoot,
-    wasm_digest: metadata.wasmDigest,
-    policy_digest: metadata.policyDigest,
-    receipt_count: metadata.receiptCount,
-    archive_bytes: metadata.archiveBytes,
+    format_version: metadata?.formatVersion ?? 0,
+    bundle_id: metadata?.bundleId ?? null,
+    algorithm: metadata?.algorithm ?? null,
+    mmr_root: metadata?.mmrRoot ?? null,
+    computed_mmr_root: metadata?.computedMmrRoot ?? null,
+    wasm_digest: metadata?.wasmDigest ?? null,
+    policy_digest: metadata?.policyDigest ?? null,
+    receipt_count: metadata?.receiptCount ?? 0,
+    archive_bytes: metadata?.archiveBytes ?? 0,
   };
 }
 
@@ -165,6 +165,99 @@ export function toCliOvbReport(
 /** Formata o relatório completo em JSON indentado compatível com o CLI. */
 export function formatCliOvbJson(report: OvbVerificationReport, catalog?: MessageCatalog): string {
   return JSON.stringify(toCliOvbReport(report, catalog), null, 2);
+}
+
+/**
+ * Entrada individual de `BatchReportJson`, espelhando `BatchItemJson` em
+ * `safe-core-monorepo/crates/arkhe-cli/src/main.rs`.
+ */
+export interface CliBatchItemJson {
+  path: string;
+  ok: boolean;
+  report?: CliOvbVerificationReport;
+  error?: string;
+}
+
+/**
+ * Relatório JSON em lote compatível com `arkhe-cli verify-ovb --format json`,
+ * espelhando `BatchReportJson` em `safe-core-monorepo/crates/arkhe-cli/src/main.rs`.
+ */
+export interface CliBatchReportJson {
+  ok: boolean;
+  total: number;
+  passed: number;
+  failed: number;
+  results: CliBatchItemJson[];
+}
+
+export interface BatchExportItemInput {
+  /** Caminho relativo de pasta (ou nome do arquivo) do pacote `.ovb`. */
+  path: string;
+  report: OvbVerificationReport | null;
+  error: string | null;
+}
+
+/**
+ * Converte uma lista de resultados em lote para `BatchReportJson` compatível com
+ * `arkhe-cli verify-ovb --format json`, preservando caminhos relativos em `path`.
+ */
+export function toCliBatchReport(items: readonly BatchExportItemInput[]): CliBatchReportJson {
+  const results: CliBatchItemJson[] = items.map((item) => {
+    const entry: CliBatchItemJson = {
+      path: item.path,
+      ok: item.report?.ok === true,
+    };
+    if (item.report !== null) {
+      entry.report = toCliOvbReport(item.report);
+    }
+    if (item.error !== null) {
+      entry.error = item.error;
+    }
+    return entry;
+  });
+
+  const total = results.length;
+  const passed = results.filter((entry) => entry.ok).length;
+  const failed = total - passed;
+
+  return {
+    ok: failed === 0 && total > 0,
+    total,
+    passed,
+    failed,
+    results,
+  };
+}
+
+/**
+ * Serializa o relatório em lote para JSON formatado (indentação de 2 espaços)
+ * compatível com `arkhe-cli verify-ovb --format json`.
+ */
+export function serializeBatchReportToCliJson(items: readonly BatchExportItemInput[]): string {
+  return JSON.stringify(toCliBatchReport(items), null, 2);
+}
+
+/**
+ * Constrói um nome de arquivo determinístico para o relatório em lote exportado.
+ */
+export function buildBatchReportFilename(rootName?: string | null): string {
+  const trimmed = rootName?.trim() ?? '';
+  const base = trimmed.length > 0 ? trimmed.replace(/[^a-zA-Z0-9._-]+/g, '-') : 'arkhe-batch';
+  const stripped = base.replace(/\.json$/i, '').replace(/^-+|-+$/g, '') || 'arkhe-batch';
+  return `${stripped}-batch-report.json`;
+}
+
+/**
+ * Baixa localmente o relatório em lote como arquivo `.json` sem chamadas de rede.
+ */
+export function downloadBatchReportJson(
+  items: readonly BatchExportItemInput[],
+  rootName?: string | null,
+): { filename: string; json: string } {
+  const json = serializeBatchReportToCliJson(items);
+  const filename = buildBatchReportFilename(rootName);
+  downloadTextFile(filename, json, 'application/json;charset=utf-8');
+  return { filename, json };
 }
 
 /** Regra SARIF v2.1.0 derivada de uma verificação ou fase com falha. */

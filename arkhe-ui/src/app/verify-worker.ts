@@ -16,6 +16,7 @@ import initVerifyGlue, {
   verify_ovb_bundle_with_trust_root,
 } from '@arkhe/verify-wasm';
 import {
+  extractTransferableBuffers,
   formatWorkerError,
   parseOvbReport,
   parseReport,
@@ -36,7 +37,7 @@ export interface VerifyWorkerDependencies {
   ) => string;
   tamperOvbReceiptByte?: (bundleBytes: Uint8Array, receiptIndex: number) => Uint8Array;
   validateTrustRoot?: (trustRootJson: string) => string;
-  postMessage: (message: VerifyWorkerResponse) => void;
+  postMessage: (message: VerifyWorkerResponse, transfer?: Transferable[]) => void;
 }
 
 /**
@@ -138,11 +139,17 @@ export function createVerifyWorkerHandler(
           throw new Error('Simulador de adulteração .ovb não está configurado no worker.');
         }
         const tampered = deps.tamperOvbReceiptByte(request.bundleBytes, request.receiptIndex);
-        deps.postMessage({
+        const transfer = extractTransferableBuffers(tampered);
+        const response: VerifyWorkerResponse = {
           type: 'tamper-result',
           id: request.id,
           bundleBytes: tampered,
-        });
+        };
+        if (transfer.length > 0) {
+          deps.postMessage(response, transfer);
+        } else {
+          deps.postMessage(response);
+        }
         return;
       }
 
@@ -168,7 +175,7 @@ export function createVerifyWorkerHandler(
 }
 
 interface DedicatedWorkerScopeLike {
-  postMessage(message: VerifyWorkerResponse): void;
+  postMessage(message: VerifyWorkerResponse, transfer?: Transferable[]): void;
   addEventListener(
     type: 'message',
     listener: (event: MessageEvent<VerifyWorkerRequest>) => void,
@@ -200,7 +207,13 @@ if (workerScope !== null) {
     verifyOvbBundleWithLocale: verify_ovb_bundle_with_locale,
     tamperOvbReceiptByte: tamper_ovb_receipt_byte,
     validateTrustRoot: validate_trust_root,
-    postMessage: (message) => workerScope.postMessage(message),
+    postMessage: (message, transfer) => {
+      if (transfer && transfer.length > 0) {
+        workerScope.postMessage(message, transfer);
+      } else {
+        workerScope.postMessage(message);
+      }
+    },
   });
 
   workerScope.addEventListener('message', (event: MessageEvent<VerifyWorkerRequest>) => {

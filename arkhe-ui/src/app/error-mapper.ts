@@ -259,6 +259,8 @@ export function mapOvbError(
     lower.includes('[err_worker_crash]') ||
     lower.includes('web worker') ||
     lower.includes('worker') ||
+    lower.includes('sigsegv') ||
+    lower.includes('crashed') ||
     lower.includes('wasm') ||
     lower.includes('webassembly') ||
     lower.includes('sigsegv') ||

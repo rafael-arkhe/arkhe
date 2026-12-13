@@ -59,12 +59,6 @@ describe('DesktopApp trustRootJson validation debounce and AbortSignal cancellat
   beforeEach(() => {
     vi.clearAllMocks();
     window.localStorage.clear();
-    // Guard against pre-existing undeclared variable in unmodified shared-ui.tsx
-    Object.defineProperty(globalThis, 'unsubscribeLifecycle', {
-      value: null,
-      writable: true,
-      configurable: true,
-    });
   });
 
   afterEach(() => {
@@ -73,7 +67,7 @@ describe('DesktopApp trustRootJson validation debounce and AbortSignal cancellat
     window.localStorage.clear();
   });
 
-  it('debounces rapid trustRootJson edits by 250ms, aborts superseded in-flight calls via AbortSignal, and ignores AbortError', async () => {
+  it('debounces rapid trustRootJson edits by 250ms, deduplicates TrustRootsView + TrustRootSelector, aborts superseded in-flight calls via AbortSignal, and ignores AbortError', async () => {
     vi.useFakeTimers();
 
     const signals: AbortSignal[] = [];
@@ -126,22 +120,17 @@ describe('DesktopApp trustRootJson validation debounce and AbortSignal cancellat
       await Promise.resolve();
     });
 
-    // Navigate to Trust Roots workflow to expose the trust root JSON textarea
-    const trustRootsNav = container.querySelector<HTMLElement>('[data-testid="nav-trust-roots"]');
-    if (trustRootsNav) {
-      click(trustRootsNav);
-    } else {
-      const buttons = Array.from(container.querySelectorAll<HTMLButtonElement>('button'));
-      const switchBtn = buttons.find((btn) =>
-        /trust root|switch profile|profile/i.test(btn.textContent ?? ''),
-      );
-      if (switchBtn) click(switchBtn);
-    }
+    // Navigate to Trust Roots tab (renders both TrustRootSelector and TrustRootsView)
+    const trustRootsTab = container.querySelector<HTMLElement>(
+      '[data-testid="nav-tab-trust-roots"]',
+    );
+    expect(trustRootsTab).not.toBeNull();
+    click(trustRootsTab as HTMLElement);
 
     // Initial validation should not fire before 250ms
     expect(mocks.validateTrustRoot).toHaveBeenCalledTimes(0);
 
-    // Advance 250ms so initial validation dispatches
+    // Advance 250ms -> single deduplicated call dispatches for both TrustRootSelector & TrustRootsView
     await act(async () => {
       vi.advanceTimersByTime(250);
       await Promise.resolve();
@@ -161,9 +150,9 @@ describe('DesktopApp trustRootJson validation debounce and AbortSignal cancellat
       await Promise.resolve();
     });
 
-    // Locate trust-root textarea in DesktopApp
+    // Locate trust-root manager textarea in TrustRootsView
     const textarea = container.querySelector<HTMLTextAreaElement>(
-      '#trust-root-manager-json, textarea[aria-describedby="trust-root-manager-json-error"], textarea',
+      '[data-testid="trust-root-manager-json"]',
     );
     expect(textarea).not.toBeNull();
 

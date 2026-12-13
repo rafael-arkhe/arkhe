@@ -452,7 +452,6 @@ export const EN: MessageCatalog = {
       resultsTitle: 'Verification Result',
       reportLocaleLabel: (locale: string) => `Report locale: ${locale}`,
       verifyingLabel: 'Verifying bundle locally…',
-      cancelButton: 'Cancel',
       retryButton: 'Retry',
       restartVerifierButton: 'Restart verifier',
       dismissErrorButton: 'Dismiss',
@@ -1055,6 +1054,11 @@ export const EN: MessageCatalog = {
       emptyNameError: 'Enter a name for the profile.',
       dropzoneSavePrompt: (suggestedName: string) =>
         `Trust root loaded from "${suggestedName}". Save it locally to reuse across sessions.`,
+      expandButton: 'Expand',
+      collapseButton: 'Collapse',
+      activeKeysLabel: 'Active keys:',
+      scopeNote: 'Applies to .ovb bundle signers and legacy JSON attestations.',
+      newProfileButton: 'New profile',
     },
   },
   errors: {

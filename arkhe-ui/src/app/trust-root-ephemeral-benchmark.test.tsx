@@ -1,13 +1,19 @@
-import { LocaleProvider } from '@arkhe/ui';
+import { LiveAnnouncerProvider, LocaleProvider } from '@arkhe/ui';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { cleanupAll, click, render } from '../../test/render';
 import {
   DEFAULT_PRESET_ID,
+  DEV_LOCAL_PRESET_ID,
   TRUST_ROOT_STORAGE_KEY,
   type TrustRootProfile,
 } from './trust-root-store';
+import {
+  MAX_CONCURRENT_TRUST_ROOT_VALIDATIONS,
+  TRUST_ROOT_VALIDATION_DEBOUNCE_MS,
+  validateTrustRootManaged,
+} from './trust-root-validation-cache';
 import type { TrustRootValidation, VerifyApi, VerifyRequestOptions } from './verify-adapter';
 
 interface EphemeralWorkerMetrics {
@@ -72,6 +78,14 @@ function setTextareaValue(el: HTMLTextAreaElement, value: string): void {
   });
 }
 
+function selectOption(select: HTMLSelectElement, value: string): void {
+  const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
+  act(() => {
+    setter?.call(select, value);
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+}
+
 function buildCustomProfiles(count: number): TrustRootProfile[] {
   return Array.from({ length: count }, (_, idx) => {
     const hexChar = ((idx % 15) + 1).toString(16);
@@ -81,7 +95,7 @@ function buildCustomProfiles(count: number): TrustRootProfile[] {
       name: `Benchmark Profile ${idx + 1}`,
       description: `Bench profile #${idx + 1}`,
       trustRootJson: JSON.stringify([key]),
-      builtIn: false,
+      readonly: false,
       createdAt: '2026-01-01T00:00:00.000Z',
     };
   });
@@ -140,7 +154,8 @@ function createTrackedEphemeralVerifyApi(latencyMs = 40): {
           const parsed: unknown = JSON.parse(trustRootJson);
           if (
             Array.isArray(parsed) &&
-            parsed.every((v) => typeof v === 'string' && v.length === 64)
+            parsed.length > 0 &&
+            parsed.every((v) => typeof v === 'string' && /^[0-9a-fA-F]{60,}$/.test(v))
           ) {
             resolve({
               ok: true,
@@ -176,13 +191,12 @@ function createTrackedEphemeralVerifyApi(latencyMs = 40): {
 
 /**
  * Simulates the pre-fix caller behavior (no debounce, no AbortSignal, no cache,
- * unbounded parallel fan-out on every drawer open) over the exact same workload:
- * 5 drawer opens with 6 custom profiles (+ 2 built-in presets = 8 profiles) +
- * 20-keystroke burst.
+ * unbounded parallel fan-out) over the workload:
+ * 5 profile-review cycles across 8 profiles + 20-keystroke burst.
  */
 async function runBaselineUnthrottledWorkload(
   profileCount: number,
-  drawerOpens: number,
+  cycles: number,
   keystrokeCount: number,
 ): Promise<EphemeralWorkerMetrics> {
   const { api, metrics } = createTrackedEphemeralVerifyApi(40);
@@ -191,8 +205,7 @@ async function runBaselineUnthrottledWorkload(
     (_, i) => `["${'a'.repeat(62)}${i.toString(16).padStart(2, '0')}"]`,
   );
 
-  // 5 drawer opens, each firing all profiles in parallel without cache
-  for (let openIdx = 0; openIdx < drawerOpens; openIdx++) {
+  for (let cycle = 0; cycle < cycles; cycle++) {
     const batch = profiles.map((json) => api.validateTrustRoot(json));
     await act(async () => {
       vi.advanceTimersByTime(40);
@@ -200,7 +213,6 @@ async function runBaselineUnthrottledWorkload(
     });
   }
 
-  // 20 rapid keystrokes, each firing immediately without debounce or abort
   const typingPromises: Promise<TrustRootValidation>[] = [];
   for (let k = 1; k <= keystrokeCount; k++) {
     typingPromises.push(api.validateTrustRoot(`["${'f'.repeat(k)}"]`));
@@ -217,12 +229,6 @@ describe('Ephemeral trust root worker benchmark and regression suite', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     window.localStorage.clear();
-    // Guard against pre-existing undeclared variable in unmodified shared-ui.tsx
-    Object.defineProperty(globalThis, 'unsubscribeLifecycle', {
-      value: null,
-      writable: true,
-      configurable: true,
-    });
   });
 
   afterEach(() => {
@@ -231,16 +237,16 @@ describe('Ephemeral trust root worker benchmark and regression suite', () => {
     window.localStorage.clear();
   });
 
-  it('drops total spawns from 60 to 9 and peak concurrent workers from 20 to 2 across 5 drawer opens (6 custom + 2 preset profiles) and a 20-keystroke burst', async () => {
+  it('drops total spawns from 60 to 9 and peak concurrent workers from 20 to <=2 across 5 profile review cycles (8 profiles) and a 20-keystroke burst', async () => {
     vi.useFakeTimers();
 
-    // 1) Baseline (before): 5 opens * 8 profiles + 20 rapid keystrokes = 60 spawns, peak concurrency 20
+    // 1) Baseline (before): 5 cycles * 8 profiles + 20 rapid keystrokes = 60 spawns, peak concurrency 20
     const before = await runBaselineUnthrottledWorkload(8, 5, 20);
     expect(before.totalSpawns).toBe(60);
     expect(before.peakConcurrentWorkers).toBe(20);
     expect(before.activeWorkers).toBe(0);
 
-    // 2) After (current App + TrustRootDrawer): 6 custom profiles + 2 built-in presets = 8 profiles
+    // 2) After (current App + TrustRootSelector + managed cache/queue): 6 custom + 2 built-in = 8 profiles
     const customProfiles = buildCustomProfiles(6);
     const storage = createMemoryStorage({
       [TRUST_ROOT_STORAGE_KEY]: JSON.stringify({
@@ -255,9 +261,11 @@ describe('Ephemeral trust root worker benchmark and regression suite', () => {
 
     const { container } = render(
       <LocaleProvider defaultLocale="en">
-        <TrustRootProvider storage={storage}>
-          <App />
-        </TrustRootProvider>
+        <LiveAnnouncerProvider>
+          <TrustRootProvider storage={storage}>
+            <App />
+          </TrustRootProvider>
+        </LiveAnnouncerProvider>
       </LocaleProvider>,
     );
 
@@ -267,44 +275,46 @@ describe('Ephemeral trust root worker benchmark and regression suite', () => {
       await Promise.resolve();
     });
 
-    const trigger = container.querySelector<HTMLButtonElement>(
-      '[data-testid="trust-root-topbar-trigger"]',
+    // Switch to Legacy JSON tab to display inline TrustRootSelector
+    const legacyTab = container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy-json"]');
+    expect(legacyTab).not.toBeNull();
+    click(legacyTab as HTMLElement);
+
+    const select = container.querySelector<HTMLSelectElement>(
+      '[data-testid="trust-root-profile-select"]',
     );
-    expect(trigger).not.toBeNull();
+    expect(select).not.toBeNull();
 
-    // 5 drawer open/close cycles with 8 profiles (2 built-in presets + 6 custom)
-    for (let openIdx = 0; openIdx < 5; openIdx++) {
-      click(trigger as HTMLElement);
-      expect(container.querySelector('[data-testid="trust-root-drawer"]')).not.toBeNull();
+    const allProfileIds = [
+      DEFAULT_PRESET_ID,
+      DEV_LOCAL_PRESET_ID,
+      ...customProfiles.map((p) => p.id),
+    ];
 
-      // Drain queued validations (4 batches of 2 * 40ms = 160ms on first open; 0 on reopens)
-      for (let step = 0; step < 5; step++) {
+    // 5 full cycles through all 8 profiles
+    for (let cycle = 0; cycle < 5; cycle++) {
+      for (const profileId of allProfileIds) {
+        selectOption(select as HTMLSelectElement, profileId);
         await act(async () => {
-          vi.advanceTimersByTime(40);
+          vi.advanceTimersByTime(TRUST_ROOT_VALIDATION_DEBOUNCE_MS + 40);
           await Promise.resolve();
         });
       }
-
-      if (openIdx < 4) {
-        const closeBtn = container.querySelector<HTMLElement>(
-          '[data-testid="trust-root-drawer-close"]',
-        );
-        click(closeBtn as HTMLElement);
-        expect(container.querySelector('[data-testid="trust-root-drawer"]')).toBeNull();
-      }
     }
 
-    // After 5 opens with 8 profiles: only 8 spawns total (all cached after open #1) and peak concurrency <= 2
+    // After 5 cycles through 8 profiles: only 8 spawns total (all cached after cycle #1)
     expect(after.totalSpawns).toBe(8);
-    expect(after.peakConcurrentWorkers).toBe(2);
+    expect(after.peakConcurrentWorkers).toBeLessThanOrEqual(MAX_CONCURRENT_TRUST_ROOT_VALIDATIONS);
 
-    // Open New Profile editor and deliver a 20-keystroke burst (10ms between keystrokes)
-    const newBtn = container.querySelector<HTMLElement>('[data-testid="trust-root-new-btn"]');
-    expect(newBtn).not.toBeNull();
-    click(newBtn as HTMLElement);
+    // Open manual JSON editor and deliver a 20-keystroke burst (10ms between keystrokes)
+    const manualToggle = container.querySelector<HTMLElement>(
+      '[data-testid="trust-root-manual-toggle"]',
+    );
+    expect(manualToggle).not.toBeNull();
+    click(manualToggle as HTMLElement);
 
     const jsonInput = container.querySelector<HTMLTextAreaElement>(
-      '[data-testid="trust-root-editor-json"]',
+      '[data-testid="trust-root-textarea"]',
     );
     expect(jsonInput).not.toBeNull();
 
@@ -320,7 +330,7 @@ describe('Ephemeral trust root worker benchmark and regression suite', () => {
 
     // Pause 250ms + 40ms worker latency -> exactly 1 debounced edit worker spawns and finishes
     await act(async () => {
-      vi.advanceTimersByTime(250);
+      vi.advanceTimersByTime(TRUST_ROOT_VALIDATION_DEBOUNCE_MS);
       await Promise.resolve();
     });
     expect(after.totalSpawns).toBe(9);
@@ -332,7 +342,7 @@ describe('Ephemeral trust root worker benchmark and regression suite', () => {
 
     // Final before-vs-after assertions
     expect(after.totalSpawns).toBe(9);
-    expect(after.peakConcurrentWorkers).toBe(2);
+    expect(after.peakConcurrentWorkers).toBeLessThanOrEqual(MAX_CONCURRENT_TRUST_ROOT_VALIDATIONS);
     expect(after.activeWorkers).toBe(0);
     expect(after.terminatedWorkers).toBe(after.totalSpawns);
 
@@ -350,9 +360,11 @@ describe('Ephemeral trust root worker benchmark and regression suite', () => {
     const storage = createMemoryStorage();
     const { container } = render(
       <LocaleProvider defaultLocale="en">
-        <TrustRootProvider storage={storage}>
-          <App />
-        </TrustRootProvider>
+        <LiveAnnouncerProvider>
+          <TrustRootProvider storage={storage}>
+            <App />
+          </TrustRootProvider>
+        </LiveAnnouncerProvider>
       </LocaleProvider>,
     );
 
@@ -361,23 +373,24 @@ describe('Ephemeral trust root worker benchmark and regression suite', () => {
       await Promise.resolve();
     });
 
-    click(container.querySelector('[data-testid="trust-root-topbar-trigger"]') as HTMLElement);
-    // Drain the 2 built-in presets
+    click(container.querySelector('[data-testid="nav-tab-legacy-json"]') as HTMLElement);
+    // Drain initial active profile validation
     await act(async () => {
-      vi.advanceTimersByTime(600);
+      vi.advanceTimersByTime(TRUST_ROOT_VALIDATION_DEBOUNCE_MS + 600);
       await Promise.resolve();
     });
 
     const spawnsBeforeEdit = metrics.totalSpawns;
-    click(container.querySelector('[data-testid="trust-root-new-btn"]') as HTMLElement);
+    click(container.querySelector('[data-testid="trust-root-manual-toggle"]') as HTMLElement);
     const jsonInput = container.querySelector<HTMLTextAreaElement>(
-      '[data-testid="trust-root-editor-json"]',
+      '[data-testid="trust-root-textarea"]',
     );
+    expect(jsonInput).not.toBeNull();
 
     // Type input A and wait 250ms so worker starts (in-flight for 500ms)
     setTextareaValue(jsonInput as HTMLTextAreaElement, '["in-flight-a"]');
     await act(async () => {
-      vi.advanceTimersByTime(250);
+      vi.advanceTimersByTime(TRUST_ROOT_VALIDATION_DEBOUNCE_MS);
       await Promise.resolve();
     });
     expect(metrics.totalSpawns).toBe(spawnsBeforeEdit + 1);
@@ -393,17 +406,17 @@ describe('Ephemeral trust root worker benchmark and regression suite', () => {
     expect(metrics.activeWorkers).toBe(0);
 
     // No error banner flashed from AbortError
-    expect(container.querySelector('[data-testid="trust-root-editor-error"]')).toBeNull();
+    expect(container.querySelector('[data-testid="trust-root-validation-error"]')).toBeNull();
 
-    // Advance 250ms + 500ms so worker B runs and completes
+    // Advance 250ms so worker B starts
     await act(async () => {
-      vi.advanceTimersByTime(250);
+      vi.advanceTimersByTime(TRUST_ROOT_VALIDATION_DEBOUNCE_MS);
       await Promise.resolve();
     });
     expect(metrics.activeWorkers).toBe(1);
 
-    // Close drawer while worker B is in-flight -> must immediately abort & terminate worker B
-    click(container.querySelector('[data-testid="trust-root-drawer-close"]') as HTMLElement);
+    // Switch back to OVB tab (unmounting TrustRootSelector) while worker B is in-flight -> must immediately abort
+    click(container.querySelector('[data-testid="nav-tab-ovb"]') as HTMLElement);
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();
@@ -413,7 +426,7 @@ describe('Ephemeral trust root worker benchmark and regression suite', () => {
     expect(metrics.terminatedWorkers).toBe(metrics.totalSpawns);
   });
 
-  it('regression: enforces strict FIFO order with max concurrency 2 on first open of 8 uncached profiles and 0 spawns on reopen', async () => {
+  it('regression: enforces strict FIFO order with max concurrency 2 across 8 uncached profiles and 0 spawns on cache hits', async () => {
     let activeCalls = 0;
     let peakActiveCalls = 0;
     const dispatchedOrder: string[] = [];
@@ -441,34 +454,16 @@ describe('Ephemeral trust root worker benchmark and regression suite', () => {
       }),
       dispose: vi.fn(),
     };
-    mocks.loadVerify.mockResolvedValue(api);
 
-    const customProfiles = buildCustomProfiles(6);
-    const storage = createMemoryStorage({
-      [TRUST_ROOT_STORAGE_KEY]: JSON.stringify({
-        version: 1,
-        activeProfileId: DEFAULT_PRESET_ID,
-        customProfiles,
-      }),
-    });
+    const customProfiles = buildCustomProfiles(8);
+    const jsons = customProfiles.map((p) => p.trustRootJson);
 
-    const { container } = render(
-      <LocaleProvider defaultLocale="en">
-        <TrustRootProvider storage={storage}>
-          <App />
-        </TrustRootProvider>
-      </LocaleProvider>,
-    );
-
-    await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-
-    const trigger = container.querySelector<HTMLElement>(
-      '[data-testid="trust-root-topbar-trigger"]',
-    );
-    click(trigger as HTMLElement);
+    // Dispatch all 8 simultaneously (plus duplicate callers for the first 2)
+    const pending = [
+      ...jsons.map((json) => validateTrustRootManaged(api, json)),
+      validateTrustRootManaged(api, jsons[0] as string),
+      validateTrustRootManaged(api, jsons[1] as string),
+    ];
 
     // Only 2 workers start immediately
     expect(activeCalls).toBe(2);
@@ -486,20 +481,16 @@ describe('Ephemeral trust root worker benchmark and regression suite', () => {
       expect(activeCalls).toBeLessThanOrEqual(2);
     }
 
-    expect(dispatchedOrder).toHaveLength(8);
+    const results = await Promise.all(pending);
+    expect(results).toHaveLength(10);
+    expect(dispatchedOrder).toEqual(jsons);
     expect(peakActiveCalls).toBe(2);
     expect(activeCalls).toBe(0);
-    // Custom profiles dispatched in FIFO order after the 2 built-in presets
-    expect(dispatchedOrder.slice(2)).toEqual(customProfiles.map((p) => p.trustRootJson));
 
-    // Close and reopen twice -> 0 additional calls
-    click(container.querySelector('[data-testid="trust-root-drawer-close"]') as HTMLElement);
-    click(trigger as HTMLElement);
-    click(container.querySelector('[data-testid="trust-root-drawer-close"]') as HTMLElement);
-    click(trigger as HTMLElement);
-    await act(async () => {
-      await Promise.resolve();
-    });
+    // Re-validating all 8 profiles twice -> 0 additional calls (cache hits)
+    for (let repeat = 0; repeat < 2; repeat++) {
+      await Promise.all(jsons.map((json) => validateTrustRootManaged(api, json)));
+    }
     expect(dispatchedOrder).toHaveLength(8);
   });
 });

@@ -56,8 +56,8 @@ function formatBundleSize(bytes: number): string {
 }
 
 function computeMmrMatchStatus(report: OvbVerificationReport | null): MmrMatchStatus {
-  const declared = report?.metadata.mmrRoot ?? null;
-  const computed = report?.metadata.computedMmrRoot ?? null;
+  const declared = report?.metadata?.mmrRoot ?? null;
+  const computed = report?.metadata?.computedMmrRoot ?? null;
   if (!declared || !computed) return 'unavailable';
   return declared === computed ? 'matched' : 'mismatch';
 }
@@ -143,7 +143,7 @@ export function OvbAuditConsole({
   const isTampered = tamperedReceiptIndex !== null;
   const receipts = report?.receipts ?? [];
   const phases = report?.phases ?? [];
-  const receiptCount = report?.metadata.receiptCount ?? receipts.length;
+  const receiptCount = report?.metadata?.receiptCount ?? receipts.length;
   const mmrStatus = computeMmrMatchStatus(report);
 
   const defaultTamperIndex = useMemo(() => {
@@ -223,7 +223,7 @@ export function OvbAuditConsole({
   }, [report]);
 
   const metadataRows = useMemo(() => {
-    if (!report) return [];
+    if (!report?.metadata) return [];
     const meta = report.metadata;
     return [
       {

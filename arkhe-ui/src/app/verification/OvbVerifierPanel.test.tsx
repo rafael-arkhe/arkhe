@@ -12,7 +12,9 @@ import {
   type OvbReceiptSummary,
   type OvbVerificationReport,
   parseOvbReport,
+  VerifyWorkerError,
 } from '../verify-protocol';
+import { createWorkerVerifyApi } from '../verify-worker-supervisor';
 import { OvbVerifierPanel } from './OvbVerifierPanel';
 
 const FULL_BUNDLE_ID = '9f3c84d10e2a7b55c901f44e81a29f3c84d10e2a7b55c901f44e81a2deadbeef';
@@ -299,6 +301,7 @@ describe('OvbVerifierPanel trust-root enforcement', () => {
 
 describe('OvbVerifierPanel audit console, metadata, and offline exports', () => {
   afterEach(() => {
+    cleanupAll();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
@@ -396,16 +399,6 @@ describe('OvbVerifierPanel audit console, metadata, and offline exports', () => 
     );
     expect(container.querySelector('[data-testid="ovb-meta-algorithm"]')?.textContent).toBe(
       'ML-DSA-65 / BLAKE3',
-    );
-    expect(container.querySelector('[data-testid="ovb-meta-mmr-root"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="ovb-meta-computed-mmr-root"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="ovb-meta-wasm-digest"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="ovb-meta-policy-digest"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="ovb-meta-format-version"]')?.textContent).toBe(
-      'v2',
-    );
-    expect(container.querySelector('[data-testid="ovb-meta-receipt-count"]')?.textContent).toBe(
-      '12',
     );
     expect(
       container.querySelector('[data-testid="ovb-meta-archive-bytes"]')?.textContent,

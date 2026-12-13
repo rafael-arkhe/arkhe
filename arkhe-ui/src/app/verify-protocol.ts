@@ -413,3 +413,23 @@ export function formatWorkerError(error: unknown): string {
   }
   return String(error);
 }
+
+/**
+ * Extrai a lista segura de `Transferable` para um `Uint8Array`.
+ *
+ * Devolve `[bytes.buffer]` apenas quando o buffer subjacente é um `ArrayBuffer`
+ * exclusivo (não `SharedArrayBuffer`), não vazio, sem deslocamento (`byteOffset === 0`)
+ * e com o mesmo comprimento da vista (`byteLength === buffer.byteLength`),
+ * evitando destacar buffers compartilhados por subvistas ou fatias.
+ */
+export function extractTransferableBuffers(bytes: Uint8Array): Transferable[] {
+  if (
+    bytes.byteLength > 0 &&
+    bytes.byteOffset === 0 &&
+    bytes.buffer instanceof ArrayBuffer &&
+    bytes.byteLength === bytes.buffer.byteLength
+  ) {
+    return [bytes.buffer];
+  }
+  return [];
+}
