@@ -68,6 +68,66 @@ def scan_cargo_manifests(repo_root: Path) -> list[tuple[str, str]]:
     return found
 
 
+def scan_cargo_workspaces(repo_root: Path) -> list[str]:
+    """Retorna lista ordenada de diretórios relativos com seção `[workspace]` em `Cargo.toml`."""
+    found: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(repo_root):
+        dirnames[:] = sorted(d for d in dirnames if d not in IGNORED_DIRS)
+        if "Cargo.toml" not in filenames:
+            continue
+        manifest_path = Path(dirpath) / "Cargo.toml"
+        try:
+            manifest = tomllib.loads(manifest_path.read_text(encoding="utf-8", errors="replace"))
+        except Exception:
+            continue
+        if isinstance(manifest.get("workspace"), dict):
+            rel_dir = Path(dirpath).relative_to(repo_root).as_posix()
+            found.append(rel_dir)
+    return sorted(found)
+
+
+def validate_workspaces(repo_root: Path, repo_name: str, registry: dict) -> list[str]:
+    """Valida que todos os `[workspace]` do repositório estão registrados e possuem CI dedicado."""
+    errors: list[str] = []
+    workspaces_cfg = registry.get("workspaces")
+    if not isinstance(workspaces_cfg, dict) or repo_name not in workspaces_cfg:
+        return errors
+
+    repo_ws_entry = workspaces_cfg[repo_name]
+    allowed_entries = repo_ws_entry.get("allowed", [])
+    allowed_by_path: dict[str, dict] = {}
+    for entry in allowed_entries:
+        ws_path = entry.get("path", "").strip()
+        ci_workflow = entry.get("ci_workflow", "").strip()
+        rationale = entry.get("rationale", "").strip()
+        if not ws_path or not ci_workflow or not rationale:
+            errors.append(
+                f"Entrada de workspace inválida em architecture-registry.toml para {repo_name}: {entry!r}"
+            )
+            continue
+        allowed_by_path[ws_path] = entry
+        if not (repo_root / ci_workflow).is_file():
+            errors.append(
+                f"Workflow de CI ausente para workspace {ws_path!r} em {repo_name}: {ci_workflow}"
+            )
+
+    discovered = set(scan_cargo_workspaces(repo_root))
+    allowed_paths = set(allowed_by_path.keys())
+
+    for extra in sorted(discovered - allowed_paths):
+        errors.append(
+            f"Workspace Cargo não registrado em {repo_name}: `{extra}/Cargo.toml`. "
+            "Consolide-o no workspace raiz ou registre a exceção com justificativa e workflow de CI em architecture-registry.toml."
+        )
+
+    for missing in sorted(allowed_paths - discovered):
+        errors.append(
+            f"Workspace Cargo registrado ausente em {repo_name}: `{missing}/Cargo.toml`."
+        )
+
+    return errors
+
+
 def validate_repository(repo_root: Path, repo_name: str, registry_path: Path) -> list[str]:
     """Executa a validação fail-closed do registro arquitetural."""
     errors: list[str] = []
@@ -100,6 +160,8 @@ def validate_repository(repo_root: Path, repo_name: str, registry_path: Path) ->
             errors.append(
                 f"Crate canônico {crate_name!r} ausente em {repo_name}:{spec['canonical_path']}/Cargo.toml"
             )
+
+    errors.extend(validate_workspaces(repo_root, repo_name, registry))
 
     return errors
 

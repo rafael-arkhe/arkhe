@@ -1,6 +1,10 @@
 [workspace]
-resolver="2"
-members=["integration/auth-md", "verification/crates/arkhe-policy-verify-wasm", "cognition/arkhe-agent", "cognition/arkhe-cognition-sdk", "host-dispatch"]
+resolver = "2"
+members = [
+    "integration/auth-md",
+    "verification/crates/arkhe-policy-verify-wasm",
+    "host-dispatch",
+]
 
 [workspace.package]
 edition = "2021"
@@ -8,6 +12,8 @@ license = "Apache-2.0 OR MIT"
 version = "0.1.0"
 
 [workspace.dependencies]
+arkhe-agent = { git = "https://github.com/rafael-arkhe/arkhe-chain.git", rev = "eff026695b741ff9c55e61bf6e117724ac427460" }
+arkhe-cognition-sdk = { git = "https://github.com/rafael-arkhe/arkhe-chain.git", rev = "eff026695b741ff9c55e61bf6e117724ac427460" }
 async-trait = "0.1"
 blake3 = "1.5"
 hex = "0.4"

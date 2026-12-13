@@ -6,10 +6,7 @@ on:
     branches: [main]
     paths:
       - "zeno_params.json"
-      - "zeno_params.h"
-      - "zeno_veto.c"
-      - "observador_primordial.c"
-      - "coherence.h"
+      - "crates/arkhe-safety-kernels-sys/csrc/**"
       - "lean-llm-agi/ZenoParams.lean"
       - "lean-llm-agi/Percolation.lean"
       - "tools/scripts/sync_zeno_params.py"
@@ -18,10 +15,7 @@ on:
     branches: [main]
     paths:
       - "zeno_params.json"
-      - "zeno_params.h"
-      - "zeno_veto.c"
-      - "observador_primordial.c"
-      - "coherence.h"
+      - "crates/arkhe-safety-kernels-sys/csrc/**"
       - "lean-llm-agi/ZenoParams.lean"
       - "lean-llm-agi/Percolation.lean"
       - "tools/scripts/sync_zeno_params.py"
@@ -54,5 +48,5 @@ jobs:
       - name: Build and run zeno_veto.c unit tests (C99 strict)
         run: |
           set -euo pipefail
-          gcc -std=c99 -Wall -Wextra -Werror -DZENO_UNIT_TEST zeno_veto.c -lm -o /tmp/zeno_veto_test
+          gcc -std=c99 -Wall -Wextra -Werror -Icrates/arkhe-safety-kernels-sys/csrc -DZENO_UNIT_TEST crates/arkhe-safety-kernels-sys/csrc/zeno_veto.c -lm -o /tmp/zeno_veto_test
           /tmp/zeno_veto_test

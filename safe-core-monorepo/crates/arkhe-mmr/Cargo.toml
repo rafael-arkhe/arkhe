@@ -19,3 +19,6 @@ hex = { version = "0.4", default-features = false, features = ["alloc"] }
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
 serde_json = { version = "1", optional = true }
 wasm-bindgen = { version = "0.2", optional = true }
+
+[lints]
+workspace = true

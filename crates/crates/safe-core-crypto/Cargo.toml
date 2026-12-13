@@ -15,3 +15,6 @@ hex = "0.4"
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread"] }
 # Kani is installed via `cargo install kani-verifier`, NOT as a Cargo dependency.
+
+[lints]
+workspace = true
