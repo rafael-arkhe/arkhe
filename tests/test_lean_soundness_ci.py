@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -11,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 AUDIT_SCRIPT = ROOT / "tools" / "scripts" / "audit_lean_soundness.py"
 COVERAGE_SCRIPT = ROOT / "tools" / "scripts" / "check_lean_ci_coverage.py"
 MANIFEST_PATH = ROOT / "tools" / "scripts" / "lean_standalone_manifest.json"
+LEAN_LLM_AGI_LAKEFILE = ROOT / "lean-llm-agi" / "lakefile.toml"
 
 
 def _run(cmd: list[str], cwd: Path = ROOT) -> subprocess.CompletedProcess[str]:
@@ -20,8 +22,26 @@ def _run(cmd: list[str], cwd: Path = ROOT) -> subprocess.CompletedProcess[str]:
 def test_coverage_passes_on_repository() -> None:
     proc = _run([sys.executable, str(COVERAGE_SCRIPT)])
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "all 13/13 Lake packages" in proc.stdout
-    assert "all 50 .lean files are accounted for" in proc.stdout
+    assert "all 24/24 Lake packages" in proc.stdout
+    assert "all 54 .lean files are accounted for" in proc.stdout
+    assert "(54 in Lake packages, 0 standalone: 0 migrate, 0 archive)" in proc.stdout
+
+
+def test_coverage_emit_matrix_emits_all_and_filtered_packages() -> None:
+    proc = _run([sys.executable, str(COVERAGE_SCRIPT), "--emit-matrix"])
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    payload = json.loads(proc.stdout)
+    include = payload["include"]
+    assert len(include) == 24
+    assert {"path": "lean-llm-agi", "mathlib": True} in include
+    assert {"path": "src/Governance", "mathlib": False} in include
+    assert "all 24/24 Lake packages" in proc.stderr
+
+    filtered = _run(
+        [sys.executable, str(COVERAGE_SCRIPT), "--emit-matrix", "--package", "lean-llm-agi"]
+    )
+    assert filtered.returncode == 0, filtered.stdout + filtered.stderr
+    assert json.loads(filtered.stdout) == {"include": [{"path": "lean-llm-agi", "mathlib": True}]}
 
 
 def test_migrate_standalone_files_pass_keyword_gate() -> None:
@@ -132,3 +152,65 @@ env:
     assert fail_proc.returncode == 1
     assert "Unclassified standalone .lean file(s)" in fail_proc.stdout
     assert "orphan.lean" in fail_proc.stdout
+
+
+def test_auditor_empty_manifest_and_empty_source_behavior(tmp_path: Path) -> None:
+    empty_manifest = tmp_path / "empty_manifest.json"
+    empty_manifest.write_text(json.dumps({"schema_version": 1, "files": []}), encoding="utf-8")
+    empty_pkg = tmp_path / "empty_pkg"
+    empty_pkg.mkdir()
+
+    # Empty manifest with --keywords-only passes with 0 files.
+    ok_proc = _run(
+        [
+            sys.executable,
+            str(AUDIT_SCRIPT),
+            "--root",
+            str(tmp_path),
+            "--keywords-only",
+            "--manifest",
+            str(empty_manifest),
+            "--status",
+            "migrate",
+        ]
+    )
+    assert ok_proc.returncode == 0, ok_proc.stdout + ok_proc.stderr
+    assert "OK: Syntax gate passed on 0 .lean file(s)" in ok_proc.stdout
+
+    # Empty selections without the manifest-only + keywords-only combination must fail.
+    error_cases = [
+        ["--root", str(tmp_path), "--manifest", str(empty_manifest)],
+        ["--root", str(tmp_path), "--keywords-only", "--package", str(empty_pkg)],
+        [
+            "--root",
+            str(tmp_path),
+            "--keywords-only",
+            "--package",
+            str(empty_pkg),
+            "--manifest",
+            str(empty_manifest),
+        ],
+        ["--root", str(tmp_path), "--keywords-only", "--files"],
+        [
+            "--root",
+            str(tmp_path),
+            "--keywords-only",
+            "--manifest",
+            str(empty_manifest),
+            "--files",
+        ],
+        ["--root", str(tmp_path), "--keywords-only"],
+    ]
+    for extra_args in error_cases:
+        fail_proc = _run([sys.executable, str(AUDIT_SCRIPT), *extra_args])
+        assert fail_proc.returncode == 1, f"Expected failure for {extra_args}"
+        assert "No .lean files selected for soundness audit." in fail_proc.stderr
+
+
+def test_lean_llm_agi_default_targets_include_generate_agi_vectors() -> None:
+    content = LEAN_LLM_AGI_LAKEFILE.read_text(encoding="utf-8")
+    match = re.search(r"^defaultTargets\s*=\s*(\[[^\]]*\])", content, re.MULTILINE)
+    assert match is not None, "defaultTargets not found in lean-llm-agi/lakefile.toml"
+    default_targets = json.loads(match.group(1))
+    assert "generate_agi_vectors" in default_targets
+    assert (ROOT / "lean-llm-agi" / "GenerateVectors.lean").exists()

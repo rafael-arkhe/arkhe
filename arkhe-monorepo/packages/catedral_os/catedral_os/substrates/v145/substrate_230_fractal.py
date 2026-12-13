@@ -8,16 +8,24 @@ mantendo o mesmo resultado) e calcula a entropia de Shannon da imagem resultante
 Orquestrador usa: render_fractal(...) e image_entropy(...).
 """
 
+from typing import Optional
+
 import numpy as np
-from typing import Dict, Optional
 
 
-def render_fractal(width: int = 800, height: int = 600,
-                   xmin: float = -2.0, xmax: float = 1.0,
-                   ymin: float = -1.5, ymax: float = 1.5,
-                   max_iter: int = 256, julia_c: Optional[complex] = None,
-                   center: Optional[complex] = None,
-                   zoom: float = 1.0, output_file: Optional[str] = None) -> np.ndarray:
+def render_fractal(
+    width: int = 800,
+    height: int = 600,
+    xmin: float = -2.0,
+    xmax: float = 1.0,
+    ymin: float = -1.5,
+    ymax: float = 1.5,
+    max_iter: int = 256,
+    julia_c: Optional[complex] = None,
+    center: Optional[complex] = None,
+    zoom: float = 1.0,
+    output_file: Optional[str] = None,
+) -> np.ndarray:
     """
     Renderiza o conjunto de Mandelbrot (ou Julia) em um array 2D de iterações.
 
@@ -89,7 +97,7 @@ def image_entropy(image: np.ndarray, bins: int = 256) -> float:
     return float(ent / np.log(bins))
 
 
-def fractal_summary(width: int = 400, height: int = 300) -> Dict:
+def fractal_summary(width: int = 400, height: int = 300) -> dict:
     """Produz um resumo do fractal Mandelbrot (usado pelo orquestrador)."""
     img = render_fractal(width, height, max_iter=128)
     return {

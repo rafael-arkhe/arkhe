@@ -77,7 +77,7 @@ def client(v84, monkeypatch):
 
 
 def _basic_header(user: str, password: str) -> dict:
-    raw = base64.b64encode(f"{user}:{password}".encode("utf-8")).decode("ascii")
+    raw = base64.b64encode(f"{user}:{password}".encode()).decode("ascii")
     return {"Authorization": f"Basic {raw}"}
 
 

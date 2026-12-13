@@ -18,7 +18,7 @@ import time
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable
 
 logger = logging.getLogger(__name__)
 
@@ -29,7 +29,7 @@ class Handover:
     phi: float
     source: str
     timestamp: float
-    metadata: Dict[str, Any] = field(default_factory=dict)
+    metadata: dict[str, Any] = field(default_factory=dict)
     hash: str = ""
 
     def __post_init__(self) -> None:
@@ -60,10 +60,10 @@ class TemporalChain:
         self.decay_rate = decay_rate
         self._lock = threading.RLock()
 
-        self.blocks: List[Handover] = []
-        self._origin_blocks: Dict[str, List[Handover]] = defaultdict(list)
-        self._coherence_history: List[float] = []
-        self._decayed_history: List[float] = []
+        self.blocks: list[Handover] = []
+        self._origin_blocks: dict[str, list[Handover]] = defaultdict(list)
+        self._coherence_history: list[float] = []
+        self._decayed_history: list[float] = []
         self._achieved = False
         self._total_coherence_decayed = 0.0
         self._last_update = time.time()
@@ -86,8 +86,9 @@ class TemporalChain:
     # ------------------------------------------------------------------ #
     # Escrita
     # ------------------------------------------------------------------ #
-    def add_block(self, handover: Handover,
-                  verify_fn: Optional[Callable[[Handover], bool]] = None) -> bool:
+    def add_block(
+        self, handover: Handover, verify_fn: Callable[[Handover], bool] | None = None
+    ) -> bool:
         """Adiciona um handover com verificacao opcional e decaimento (I190)."""
         if verify_fn is not None and not verify_fn(handover):
             logger.warning("Handover rejeitado (origem: %s)", handover.source)
@@ -126,7 +127,7 @@ class TemporalChain:
             dt = max(0.0, time.time() - self._last_update)
             return sum(h.phi for h in blocks) * max(0.0, 1.0 - self.decay_rate * dt)
 
-    def get_latest_from_origin(self, origin: str) -> Optional[Handover]:
+    def get_latest_from_origin(self, origin: str) -> Handover | None:
         with self._lock:
             blocks = self._origin_blocks.get(origin, [])
             return blocks[-1] if blocks else None
@@ -134,7 +135,7 @@ class TemporalChain:
     # ------------------------------------------------------------------ #
     # Prova (I190)
     # ------------------------------------------------------------------ #
-    def to_proof(self) -> Dict[str, Any]:
+    def to_proof(self) -> dict[str, Any]:
         with self._lock:
             self._apply_decay()
             perception = self.get_coherence_by_origin("TCameraS3")
@@ -155,7 +156,7 @@ class TemporalChain:
                 "decayed_total": self._total_coherence_decayed,
             }
 
-    def verify_proof(self, proof: Dict[str, Any]) -> bool:
+    def verify_proof(self, proof: dict[str, Any]) -> bool:
         return proof.get("total", 0.0) >= proof.get("target", self.target_phi)
 
     # ------------------------------------------------------------------ #
@@ -178,7 +179,7 @@ class TemporalChain:
 
     def load(self, path: str) -> bool:
         try:
-            with open(path, "r", encoding="utf-8") as f:
+            with open(path, encoding="utf-8") as f:
                 data = json.load(f)
         except Exception as exc:  # pragma: no cover - caminho de erro
             logger.error("Erro ao carregar: %s", exc)

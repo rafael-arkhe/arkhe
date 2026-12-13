@@ -14,10 +14,9 @@ VETAGEM:
 from __future__ import annotations
 
 import json
-from typing import Dict, List
 
 # serie histórica 2020–2024 (BRL milhões, deterministica, nao editavel por env)
-HISTORY_2020_2024: List[Dict[str, float]] = [
+HISTORY_2020_2024: list[dict[str, float]] = [
     {"year": 2020, "revenue": 620.0, "expense": 710.0},
     {"year": 2021, "revenue": 800.0, "expense": 690.0},
     {"year": 2022, "revenue": 910.0, "expense": 780.0},
@@ -37,9 +36,9 @@ def coherence_scaled(rev: float, exp: float, eps: float, scale: int = SCALE) -> 
     return int(round(abs(rev - exp) / denom * scale))
 
 
-def calibrate(history: List[Dict[str, float]], anchor: float = ANCHOR) -> Dict[str, float]:
+def calibrate(history: list[dict[str, float]], anchor: float = ANCHOR) -> dict[str, float]:
     """Grades determinísticas de eps para achar minima variancia; ancora a media."""
-    best: Dict[str, float] = {"eps": 1.0, "variance": float("inf"), "gain": 1.0, "offset": 0.0}
+    best: dict[str, float] = {"eps": 1.0, "variance": float("inf"), "gain": 1.0, "offset": 0.0}
     eps = 0.5
     while eps <= 12.0:
         seq = [coherence_scaled(r["revenue"], r["expense"], eps) / SCALE for r in history]
@@ -53,13 +52,13 @@ def calibrate(history: List[Dict[str, float]], anchor: float = ANCHOR) -> Dict[s
     return best
 
 
-def coherence_feed(rev: float, exp: float, params: Dict[str, float]) -> float:
+def coherence_feed(rev: float, exp: float, params: dict[str, float]) -> float:
     """Coerencia calibrada (escala mas, clamp em [0,1])."""
     phi = coherence_scaled(rev, exp, params["eps"]) / SCALE
     return max(0.0, min(1.0, params["gain"] * phi))
 
 
-def report(history: List[Dict[str, float]], params: Dict[str, float]) -> Dict[str, object]:
+def report(history: list[dict[str, float]], params: dict[str, float]) -> dict[str, object]:
     years = [r["year"] for r in history]
     scaled = [coherence_scaled(r["revenue"], r["expense"], params["eps"]) for r in history]
     feed = [round(coherence_feed(r["revenue"], r["expense"], params), 6) for r in history]

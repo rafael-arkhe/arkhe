@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import List, Tuple
 
 from catedral_os.orchestration.v152.core.entropy import constructive_entropy
 
@@ -21,7 +20,7 @@ class InvariantStatus(Enum):
 
 @dataclass
 class VerificationReport:
-    checks: List[Tuple[str, InvariantStatus, float]] = field(default_factory=list)
+    checks: list[tuple[str, InvariantStatus, float]] = field(default_factory=list)
 
     @property
     def all_verified(self) -> bool:
@@ -32,7 +31,7 @@ class LeanVerifier:
     """Checador de invariantes em tempo real (I200)."""
 
     def __init__(self) -> None:
-        self._violations: List[Tuple[str, float]] = []
+        self._violations: list[tuple[str, float]] = []
 
     # ------------------------------------------------------------------ #
     def check_i157(self, phi_irr: float) -> InvariantStatus:
@@ -53,8 +52,7 @@ class LeanVerifier:
             return InvariantStatus.VIOLATED
         return InvariantStatus.VERIFIED
 
-    def check_i167(self, spectrum: List[float], n_total: int,
-                   n_handovers: int) -> InvariantStatus:
+    def check_i167(self, spectrum: list[float], n_total: int, n_handovers: int) -> InvariantStatus:
         entropy = constructive_entropy(spectrum, n_total, n_handovers)
         if entropy < 0.0:
             self._violations.append(("I167", entropy))
@@ -83,11 +81,20 @@ class LeanVerifier:
         return InvariantStatus.VERIFIED
 
     # ------------------------------------------------------------------ #
-    def verify_all(self, spectrum: List[float], n_total: int, n_handovers: int,
-                   phi_irr: float, phi_crit: float, anti_flatness: float,
-                   dt_us: int, ranging_us: int,
-                   phi_local: float, phi_remote: float,
-                   energy: float = 1e-15) -> VerificationReport:
+    def verify_all(
+        self,
+        spectrum: list[float],
+        n_total: int,
+        n_handovers: int,
+        phi_irr: float,
+        phi_crit: float,
+        anti_flatness: float,
+        dt_us: int,
+        ranging_us: int,
+        phi_local: float,
+        phi_remote: float,
+        energy: float = 1e-15,
+    ) -> VerificationReport:
         checks = [
             ("I157", self.check_i157(phi_irr), 0.0),
             ("I158", self.check_i158(phi_crit), 0.0),
@@ -100,5 +107,5 @@ class LeanVerifier:
         return VerificationReport(checks=checks)
 
     @property
-    def violations(self) -> List[Tuple[str, float]]:
+    def violations(self) -> list[tuple[str, float]]:
         return list(self._violations)
