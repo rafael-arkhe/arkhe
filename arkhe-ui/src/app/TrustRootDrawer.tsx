@@ -57,6 +57,16 @@ type EditorState =
       trustRootJson: string;
     };
 
+export const TRUST_ROOT_VALIDATION_DEBOUNCE_MS = 250;
+
+function isAbortError(error: unknown): boolean {
+  if (error instanceof Error && error.name === 'AbortError') return true;
+  if (typeof error === 'object' && error !== null && 'code' in error) {
+    return (error as { code?: unknown }).code === 'worker-aborted';
+  }
+  return false;
+}
+
 const FOCUSABLE_SELECTOR = [
   'button:not([disabled])',
   'input:not([disabled])',
@@ -201,7 +211,7 @@ export function TrustRootDrawer({
     };
   }, [open, onClose]);
 
-  // Validação WASM ao vivo para o JSON em edição no editor do painel.
+  // Validação WASM ao vivo para o JSON em edição no editor do painel (debounce 250 ms + AbortController).
   const editorJson = editor?.trustRootJson ?? null;
   useEffect(() => {
     if (editorJson === null) {
@@ -216,25 +226,40 @@ export function TrustRootDrawer({
     }
 
     const seq = ++editorValidationSeqRef.current;
+    const controller = new AbortController();
     setEditorValidating(true);
 
-    void verifyApi.validateTrustRoot(editorJson).then(
-      (result) => {
-        if (editorValidationSeqRef.current !== seq) return;
-        setEditorValidation(result);
-        setEditorValidating(false);
-      },
-      (error: unknown) => {
-        if (editorValidationSeqRef.current !== seq) return;
-        setEditorValidation({
-          ok: false,
-          keyCount: 0,
-          fingerprints: [],
-          error: error instanceof Error ? error.message : String(error),
-        });
-        setEditorValidating(false);
-      },
-    );
+    const timerId = setTimeout(() => {
+      if (controller.signal.aborted || editorValidationSeqRef.current !== seq) return;
+      void verifyApi.validateTrustRoot(editorJson, { signal: controller.signal }).then(
+        (result) => {
+          if (controller.signal.aborted || editorValidationSeqRef.current !== seq) return;
+          setEditorValidation(result);
+          setEditorValidating(false);
+        },
+        (error: unknown) => {
+          if (
+            controller.signal.aborted ||
+            editorValidationSeqRef.current !== seq ||
+            isAbortError(error)
+          ) {
+            return;
+          }
+          setEditorValidation({
+            ok: false,
+            keyCount: 0,
+            fingerprints: [],
+            error: error instanceof Error ? error.message : String(error),
+          });
+          setEditorValidating(false);
+        },
+      );
+    }, TRUST_ROOT_VALIDATION_DEBOUNCE_MS);
+
+    return () => {
+      clearTimeout(timerId);
+      controller.abort();
+    };
   }, [editorJson, verifyApi]);
 
   const onOpenNewEditor = useCallback(() => {
@@ -502,8 +527,6 @@ export function TrustRootDrawer({
                       aria-invalid={editorNameError ? 'true' : undefined}
                       aria-describedby={editorNameError ? editorNameErrorId : undefined}
                       placeholder={drawerText.editor.namePlaceholder}
-                      aria-invalid={editorNameError ? 'true' : undefined}
-                      aria-describedby={editorNameError ? editorNameErrorId : undefined}
                       onChange={(e) => {
                         setEditorNameError(null);
                         setEditor({ ...editor, name: e.target.value });
@@ -553,16 +576,6 @@ export function TrustRootDrawer({
                       : undefined
                   }
                   placeholder={drawerText.editor.jsonPlaceholder}
-                  aria-invalid={
-                    verifyApi && !editorValidating && editorValidation && !editorValidation.ok
-                      ? 'true'
-                      : undefined
-                  }
-                  aria-describedby={
-                    verifyApi && !editorValidating && editorValidation && !editorValidation.ok
-                      ? editorJsonErrorId
-                      : undefined
-                  }
                   onChange={(e) => setEditor({ ...editor, trustRootJson: e.target.value })}
                 />
               </div>

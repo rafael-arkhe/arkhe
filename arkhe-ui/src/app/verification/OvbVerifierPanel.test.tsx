@@ -1,14 +1,24 @@
+import { EN, LocaleProvider, PT_BR, useLocale } from '@arkhe/ui';
 import axe from 'axe-core';
-import { act } from 'react';
+import { act, useEffect, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { click, render } from '../../../test/render';
-import type { VerifyApi } from '../verify-adapter';
+import { cleanupAll, click, render } from '../../../test/render';
+import {
+  createWorkerVerifyApi,
+  type VerifyApi,
+  type VerifyCallOptions,
+  type VerifyRequestOptions,
+  VerifyWorkerError,
+  type WorkerLike,
+} from '../verify-adapter';
 import {
   type OvbPhaseReport,
   type OvbReceiptSummary,
   type OvbVerificationReport,
   parseOvbReport,
+  type VerifyWorkerRequest,
+  type VerifyWorkerResponse,
 } from '../verify-protocol';
 import { OvbVerifierPanel } from './OvbVerifierPanel';
 import type { WasmState } from './shared-ui';
@@ -175,14 +185,21 @@ function makeVerifyApi(
   verifyOvbBundle: (
     bytes: Uint8Array,
     trustRootJson?: string,
-    options?: VerifyCallOptions,
+    options?: VerifyCallOptions | string,
   ) => Promise<OvbVerificationReport>,
-  tamperOvbReceiptByte: (
-    bytes: Uint8Array,
-    receiptIndex: number,
-    options?: VerifyCallOptions,
-  ) => Promise<Uint8Array> = async (bytes) => bytes,
+  tamperOrOverrides:
+    | ((
+        bytes: Uint8Array,
+        receiptIndex: number,
+        options?: VerifyCallOptions,
+      ) => Promise<Uint8Array>)
+    | Partial<VerifyApi> = async (bytes) => bytes,
 ): VerifyApi {
+  const tamperOvbReceiptByte =
+    typeof tamperOrOverrides === 'function'
+      ? tamperOrOverrides
+      : async (bytes: Uint8Array) => bytes;
+  const overrides = typeof tamperOrOverrides === 'function' ? {} : tamperOrOverrides;
   return {
     verifyAttestation: async () => ({
       ok: true,
@@ -710,7 +727,7 @@ describe('OvbVerifierPanel ephemeral isolation, cancel, and recovery modal', () 
     expect(banner?.textContent).toContain(PT_BR.errors.ovb.fileEmpty.summary);
 
     const dismissBtn = container.querySelector<HTMLButtonElement>(
-      '[data-testid="btn-dismiss-ovb-error"]',
+      '[data-testid="btn-ovb-error-dismiss"]',
     );
     click(dismissBtn as HTMLElement);
     expect(container.querySelector('[data-testid="ovb-error-banner"]')).toBeNull();
@@ -754,18 +771,21 @@ function LocaleSwitchHarness({ api }: { api: VerifyApi }) {
 
 describe('OvbVerifierPanel locale propagation and error mapping', () => {
   it('passes active BCP-47 locale to verifyOvbBundle and displays Report locale badge', async () => {
-    const verifyOvbBundle = vi.fn(async (_bytes: Uint8Array, _tr?: string, locale?: string) =>
-      makeReport({
-        ok: true,
-        verdictKind: 'verified',
-        locale: locale ?? 'en-US',
-        passedPhases: 10,
-        totalPhases: 10,
-        passedChecks: 45,
-        totalChecks: 45,
-        phases: [],
-        error: null,
-      }),
+    const verifyOvbBundle = vi.fn(
+      async (_bytes: Uint8Array, _tr?: string, options?: VerifyRequestOptions | string) => {
+        const locale = typeof options === 'string' ? options : options?.locale;
+        return makeReport({
+          ok: true,
+          verdictKind: 'verified',
+          locale: locale ?? 'en-US',
+          passedPhases: 10,
+          totalPhases: 10,
+          passedChecks: 45,
+          totalChecks: 45,
+          phases: [],
+          error: null,
+        });
+      },
     );
     const api = makeVerifyApi(verifyOvbBundle);
 
@@ -777,7 +797,8 @@ describe('OvbVerifierPanel locale propagation and error mapping', () => {
     await flushAsync();
 
     expect(verifyOvbBundle).toHaveBeenCalledTimes(1);
-    expect(verifyOvbBundle.mock.calls[0]?.[2]).toBe('en-US');
+    const firstArg = verifyOvbBundle.mock.calls[0]?.[2];
+    expect(typeof firstArg === 'string' ? firstArg : firstArg?.locale).toBe('en-US');
 
     const localeBadge = container.querySelector('[data-testid="ovb-report-locale"]');
     expect(localeBadge).not.toBeNull();
@@ -785,60 +806,63 @@ describe('OvbVerifierPanel locale propagation and error mapping', () => {
   });
 
   it('re-verifies the active bundle when UI locale switches and updates localized diagnostics', async () => {
-    const verifyOvbBundle = vi.fn(async (_bytes: Uint8Array, _tr?: string, locale?: string) => {
-      if (locale === 'en-US') {
+    const verifyOvbBundle = vi.fn(
+      async (_bytes: Uint8Array, _tr?: string, options?: VerifyRequestOptions | string) => {
+        const locale = typeof options === 'string' ? options : options?.locale;
+        if (locale === 'en-US') {
+          return makeReport({
+            ok: false,
+            verdictKind: 'integrity_violation',
+            locale: 'en-US',
+            phases: [
+              {
+                number: 5,
+                key: 'file_integrity',
+                label: '5. File Integrity',
+                ok: false,
+                passedChecks: 11,
+                totalChecks: 12,
+                checks: [
+                  {
+                    id: '5.4',
+                    label: 'File receipts/04.cbor matches BLAKE3 digest',
+                    ok: false,
+                    detail: 'Corrupted file: receipts/04.cbor',
+                  },
+                ],
+                error: 'Corrupted file: receipts/04.cbor',
+              },
+            ],
+            error: 'Corrupted file: receipts/04.cbor',
+          });
+        }
         return makeReport({
           ok: false,
           verdictKind: 'integrity_violation',
-          locale: 'en-US',
+          locale: 'pt-BR',
           phases: [
             {
               number: 5,
               key: 'file_integrity',
-              label: '5. File Integrity',
+              label: '5. Integridade de arquivos',
               ok: false,
               passedChecks: 11,
               totalChecks: 12,
               checks: [
                 {
                   id: '5.4',
-                  label: 'File receipts/04.cbor matches BLAKE3 digest',
+                  label: 'Arquivo receipts/04.cbor corresponde ao digest BLAKE3',
                   ok: false,
-                  detail: 'Corrupted file: receipts/04.cbor',
+                  detail: 'Arquivo corrompido: receipts/04.cbor',
                 },
               ],
-              error: 'Corrupted file: receipts/04.cbor',
+              error: 'Arquivo corrompido: receipts/04.cbor',
             },
           ],
-          error: 'Corrupted file: receipts/04.cbor',
+          error: 'Arquivo corrompido: receipts/04.cbor',
         });
-      }
-      return makeReport({
-        ok: false,
-        verdictKind: 'integrity_violation',
-        locale: 'pt-BR',
-        phases: [
-          {
-            number: 5,
-            key: 'file_integrity',
-            label: '5. Integridade de arquivos',
-            ok: false,
-            passedChecks: 11,
-            totalChecks: 12,
-            checks: [
-              {
-                id: '5.4',
-                label: 'Arquivo receipts/04.cbor corresponde ao digest BLAKE3',
-                ok: false,
-                detail: 'Arquivo corrompido: receipts/04.cbor',
-              },
-            ],
-            error: 'Arquivo corrompido: receipts/04.cbor',
-          },
-        ],
-        error: 'Arquivo corrompido: receipts/04.cbor',
-      });
-    });
+      },
+    );
     const api = makeVerifyApi(verifyOvbBundle);
 
     const { container } = render(
@@ -849,7 +873,8 @@ describe('OvbVerifierPanel locale propagation and error mapping', () => {
     await flushAsync();
 
     expect(verifyOvbBundle).toHaveBeenCalledTimes(1);
-    expect(verifyOvbBundle.mock.calls[0]?.[2]).toBe('pt-BR');
+    const call0Arg = verifyOvbBundle.mock.calls[0]?.[2];
+    expect(typeof call0Arg === 'string' ? call0Arg : call0Arg?.locale).toBe('pt-BR');
     expect(container.textContent).toContain('Arquivo corrompido: receipts/04.cbor');
     expect(container.querySelector('[data-testid="ovb-report-locale"]')?.textContent).toContain(
       'pt-BR',
@@ -860,7 +885,8 @@ describe('OvbVerifierPanel locale propagation and error mapping', () => {
     await flushAsync();
 
     expect(verifyOvbBundle).toHaveBeenCalledTimes(2);
-    expect(verifyOvbBundle.mock.calls[1]?.[2]).toBe('en-US');
+    const call1Arg = verifyOvbBundle.mock.calls[1]?.[2];
+    expect(typeof call1Arg === 'string' ? call1Arg : call1Arg?.locale).toBe('en-US');
     expect(container.textContent).toContain('Corrupted file: receipts/04.cbor');
     expect(container.textContent).not.toContain('Arquivo corrompido');
     expect(container.querySelector('[data-testid="ovb-report-locale"]')?.textContent).toContain(
@@ -888,7 +914,7 @@ describe('OvbVerifierPanel locale propagation and error mapping', () => {
 
     // Summary and hint are localized and do not leak the raw exception
     const summary = errorCard?.querySelector('.ovb-error-card__summary');
-    expect(summary?.textContent).toBe(EN.errors.ovb.unknown.summary);
+    expect(summary?.textContent).toBe(EN.errors.ovb.workerCrash.summary);
     expect(summary?.textContent).not.toContain(rawDetail);
 
     // TechnicalDetails is collapsed by default and reveals the raw error when opened
@@ -1056,9 +1082,9 @@ describe('OvbVerifierPanel crash recovery, timeout, and cancellation', () => {
 
     const banner = container.querySelector('[data-testid="ovb-error-banner"]');
     expect(banner).not.toBeNull();
-    expect(banner?.getAttribute('data-error-category')).toBe('ovb-worker-crashed');
-    expect(banner?.textContent).toContain(EN.errors.ovb.workerCrashed.summary);
-    expect(banner?.textContent).toContain(EN.errors.ovb.workerCrashed.hint);
+    expect(banner?.getAttribute('data-error-category')).toBe('ovb-worker-crash');
+    expect(banner?.textContent).toContain(EN.errors.ovb.workerCrash.summary);
+    expect(banner?.textContent).toContain(EN.errors.ovb.workerCrash.hint);
 
     // Interrupted state shown in results card
     expect(container.querySelector('[data-testid="ovb-interrupted-state"]')).not.toBeNull();
@@ -1136,8 +1162,8 @@ describe('OvbVerifierPanel crash recovery, timeout, and cancellation', () => {
 
     const banner = container.querySelector('[data-testid="ovb-error-banner"]');
     expect(banner).not.toBeNull();
-    expect(banner?.getAttribute('data-error-category')).toBe('ovb-timeout');
-    expect(banner?.textContent).toContain(PT_BR.errors.ovb.timeout.summary);
+    expect(banner?.getAttribute('data-error-category')).toBe('ovb-worker-timeout');
+    expect(banner?.textContent).toContain(PT_BR.errors.ovb.workerTimeout.summary);
     expect(container.querySelector('[data-testid="btn-ovb-error-retry"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="btn-ovb-error-restart"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="btn-ovb-error-dismiss"]')).not.toBeNull();
@@ -1245,7 +1271,7 @@ describe('OvbVerifierPanel crash recovery, timeout, and cancellation', () => {
       container
         .querySelector('[data-testid="ovb-error-banner"]')
         ?.getAttribute('data-error-category'),
-    ).toBe('ovb-worker-crashed');
+    ).toBe('ovb-worker-crash');
 
     // Crash 2 (click Retry)
     await act(async () => {

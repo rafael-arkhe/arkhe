@@ -593,27 +593,42 @@ export function DesktopApp() {
   const [installState, setInstallState] = useState<InstallState>({ kind: 'idle' });
   const updaterAsync = useGuardedAsync<UpdateCheck>(UPDATE_CHECK_TIMEOUT_MS);
 
-  // Validate trust root JSON via WASM whenever ready
+  // Validate trust root JSON via WASM whenever ready (debounced 250 ms + AbortController)
   useEffect(() => {
     if (wasm.kind !== 'ready' || typeof wasm.api.validateTrustRoot !== 'function') {
       setTrustRootValidation(null);
       return;
     }
     let cancelled = false;
-    void Promise.resolve(wasm.api.validateTrustRoot(trustRootJson)).then(
-      (result) => {
-        if (!cancelled) {
-          setTrustRootValidation(result);
-        }
-      },
-      () => {
-        if (!cancelled) {
+    const controller = new AbortController();
+    const timerId = setTimeout(() => {
+      if (cancelled || controller.signal.aborted) return;
+      void Promise.resolve(
+        wasm.api.validateTrustRoot(trustRootJson, { signal: controller.signal }),
+      ).then(
+        (result) => {
+          if (!cancelled && !controller.signal.aborted) {
+            setTrustRootValidation(result);
+          }
+        },
+        (error: unknown) => {
+          const isAborted =
+            (error instanceof Error && error.name === 'AbortError') ||
+            (typeof error === 'object' &&
+              error !== null &&
+              'code' in error &&
+              (error as { code?: unknown }).code === 'worker-aborted');
+          if (cancelled || controller.signal.aborted || isAborted) {
+            return;
+          }
           setTrustRootValidation(null);
-        }
-      },
-    );
+        },
+      );
+    }, 250);
     return () => {
       cancelled = true;
+      clearTimeout(timerId);
+      controller.abort();
     };
   }, [wasm, trustRootJson]);
 

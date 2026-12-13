@@ -3,7 +3,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { click, render } from '../../test/render';
 import { PT_BR } from '../i18n/pt-BR';
-import type { AttestationReport, OvbVerificationReport, VerifyApi } from './verify-adapter';
+import type {
+  AttestationReport,
+  OvbVerificationReport,
+  VerifyApi,
+  VerifyWorkerLifecycleListener,
+} from './verify-adapter';
 
 const VALID_OVB_REPORT: OvbVerificationReport = {
   ok: true,
@@ -52,6 +57,12 @@ const verifyAttestationMock =
   vi.fn<(attestationJson: string, trustRootJson: string) => Promise<AttestationReport>>();
 const tamperOvbReceiptByteMock =
   vi.fn<(bytes: Uint8Array, receiptIndex: number) => Promise<Uint8Array>>();
+const lifecycleListeners = new Set<VerifyWorkerLifecycleListener>();
+const restartMock = vi.fn(async () => {
+  for (const listener of [...lifecycleListeners]) {
+    listener({ kind: 'ready' });
+  }
+});
 
 vi.mock('./verify-adapter', () => ({
   loadVerify: vi.fn(
@@ -65,6 +76,13 @@ vi.mock('./verify-adapter', () => ({
         fingerprints: ['abcd'],
         error: null,
       })),
+      onLifecycleChange: (listener: VerifyWorkerLifecycleListener) => {
+        lifecycleListeners.add(listener);
+        return () => {
+          lifecycleListeners.delete(listener);
+        };
+      },
+      restart: restartMock,
       dispose: () => undefined,
     }),
   ),
@@ -274,6 +292,47 @@ describe('App error hints, technical details, and recovery actions', () => {
         container.querySelector('[data-testid="legacy-failure-card"]') === null &&
         container.querySelector('[data-testid="legacy-attestation-report"]') !== null
       );
+    });
+  });
+
+  it('tracks supervised worker lifecycle transitions (ready -> recovering -> failed -> manual restart)', async () => {
+    lifecycleListeners.clear();
+    restartMock.mockClear();
+
+    const { container } = render(<App />);
+
+    await waitForCondition(() => {
+      return container.querySelector('[data-testid="ovb-overall-verdict"]') !== null;
+    });
+
+    const badge = () => container.querySelector('[data-testid="wasm-status-badge"]');
+    expect(badge()?.textContent).toContain(PT_BR.app.ovb.wasmReady);
+
+    // Emit recovering lifecycle event
+    act(() => {
+      for (const listener of [...lifecycleListeners]) {
+        listener({ kind: 'recovering', reason: 'worker crashed', attempt: 1, maxAttempts: 3 });
+      }
+    });
+    expect(badge()?.textContent).toContain(PT_BR.app.ovb.wasmRecovering);
+
+    // Emit failed (circuit open) lifecycle event
+    act(() => {
+      for (const listener of [...lifecycleListeners]) {
+        listener({ kind: 'failed', reason: 'circuit breaker open', circuitOpen: true });
+      }
+    });
+    expect(badge()?.textContent).toContain(PT_BR.app.ovb.wasmFailed);
+
+    // Trigger manual restart via the failed card retry button or banner restart
+    const retryWasmBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
+      (btn) => btn.textContent?.includes(PT_BR.app.wasmFailedCard.retryButton),
+    );
+    expect(retryWasmBtn).toBeDefined();
+    click(retryWasmBtn as HTMLElement);
+
+    await waitForCondition(() => {
+      return (badge()?.textContent ?? '').includes(PT_BR.app.ovb.wasmReady);
     });
   });
 });

@@ -21,12 +21,14 @@ export const DEFAULT_WORKER_MAX_CRASHES = 3;
 /** Janela deslizante (em ms) para contagem de falhas consecutivas do worker (60s). */
 export const DEFAULT_WORKER_CRASH_WINDOW_MS = 60_000;
 
-/** Opções opcionais por pedido para `VerifyApi` (tempo limite e cancelamento). */
+/** Opções opcionais por pedido para `VerifyApi` (tempo limite, cancelamento e idioma). */
 export interface VerifyRequestOptions {
   /** Tempo máximo em milissegundos antes de cancelar o pedido e reiniciar o worker. */
   timeoutMs?: number;
   /** Sinal de cancelamento externo (`AbortController.signal`). */
   signal?: AbortSignal;
+  /** Código BCP-47 usado pelo WASM para localizar diagnósticos `.ovb`. */
+  locale?: string;
 }
 
 /** Eventos de ciclo de vida emitidos pelo supervisor do Web Worker. */
@@ -86,7 +88,7 @@ export interface VerifyApi {
   verifyOvbBundle(
     bundleBytes: Uint8Array,
     trustRootJson?: string,
-    options?: VerifyRequestOptions,
+    optionsOrLocale?: VerifyRequestOptions | string,
   ): Promise<OvbVerificationReport>;
 
   /** Altera 1 byte num recibo `.ovb` em memória fora da thread principal. */
@@ -263,6 +265,11 @@ export function createWorkerVerifyApi(
       failAllPending(error);
       settleReadyWithError(error);
       emitLifecycle({ kind: 'failed', reason: message, circuitOpen: true });
+      if (workerFactory === null && !disposed) {
+        disposed = true;
+        lifecycleListeners.clear();
+        supervisor.onDispose?.();
+      }
     };
 
     const respawnWorker = (
@@ -328,17 +335,22 @@ export function createWorkerVerifyApi(
           (id) => ({ type: 'verify', id, attestationJson, trustRootJson }),
           options,
         ),
-      verifyOvbBundle: (bundleBytes, trustRootJson, options) =>
-        sendRequest<OvbVerificationReport>(
+      verifyOvbBundle: (bundleBytes, trustRootJson, optionsOrLocale) => {
+        const options: VerifyRequestOptions | undefined =
+          typeof optionsOrLocale === 'string' ? { locale: optionsOrLocale } : optionsOrLocale;
+        const locale = options?.locale;
+        return sendRequest<OvbVerificationReport>(
           (resolve, reject, cleanup) => ({ kind: 'ovb', resolve, reject, cleanup }),
           (id) => ({
             type: 'verify-ovb',
             id,
             bundleBytes,
             ...(trustRootJson !== undefined ? { trustRootJson } : {}),
+            ...(locale !== undefined ? { locale } : {}),
           }),
           options,
-        ),
+        );
+      },
       tamperOvbReceiptByte: (bundleBytes, receiptIndex, options) =>
         sendRequest<Uint8Array>(
           (resolve, reject, cleanup) => ({ kind: 'tamper', resolve, reject, cleanup }),
@@ -689,7 +701,8 @@ let pendingVerify: Promise<VerifyApi> | null = null;
  */
 export function loadVerify(): Promise<VerifyApi> {
   if (pendingVerify === null) {
-    const promise = (async () => {
+    let promise: Promise<VerifyApi> | null = null;
+    promise = (async () => {
       if (typeof Worker === 'undefined') {
         throw new Error(
           'Web Workers não estão disponíveis neste ambiente; não é possível inicializar o verificador WASM.',

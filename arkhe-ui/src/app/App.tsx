@@ -20,17 +20,23 @@ function AppShell() {
   const { wasm, onRetryWasm, onRestartVerifier } = useWasmVerifier();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [validations, setValidations] = useState<Record<string, TrustRootValidation>>({});
+  const validationsRef = useRef<Record<string, TrustRootValidation>>(validations);
+  validationsRef.current = validations;
   const topbarTriggerRef = useRef<HTMLButtonElement | null>(null);
   const inFlightValidationsRef = useRef<Set<string>>(new Set());
 
   const onEnsureValidated = useCallback(
     (trustRootJson: string) => {
       if (wasm.kind !== 'ready' || typeof wasm.api.validateTrustRoot !== 'function') return;
+      if (validationsRef.current[trustRootJson]) return;
       if (inFlightValidationsRef.current.has(trustRootJson)) return;
       inFlightValidationsRef.current.add(trustRootJson);
       void wasm.api
         .validateTrustRoot(trustRootJson)
         .then((result) => {
+          if (!validationsRef.current[trustRootJson]) {
+            validationsRef.current = { ...validationsRef.current, [trustRootJson]: result };
+          }
           setValidations((prev) =>
             prev[trustRootJson] ? prev : { ...prev, [trustRootJson]: result },
           );
@@ -167,6 +173,7 @@ function AppShell() {
             wasm={wasm}
             trustRootJson={activeProfile.trustRootJson}
             onOpenTrustRoots={() => setDrawerOpen(true)}
+            onRestartVerifier={onRestartVerifier}
             onAnnounceResult={announce}
           />
         ) : (
