@@ -559,27 +559,6 @@ pub fn compute_mmr_peaks(leaf_digests: &[[u8; BLAKE3_LEN]]) -> Vec<[u8; BLAKE3_L
     mmr.peaks()
 }
 
-/// Domain prefix for OVB MMR peak bagging.
-const MMR_BAG_PREFIX: &[u8] = &[0x02];
-
-/// Bags the MMR peaks right-to-left into a single 32-byte MMR root.
-///
-/// For an empty MMR (0 peaks), returns `BLAKE3(b"arkhe-mmr-empty/v2")`.
-#[must_use]
-pub fn bag_mmr_peaks(peaks: &[[u8; BLAKE3_LEN]]) -> [u8; BLAKE3_LEN] {
-    let Some((&last, init)) = peaks.split_last() else {
-        return blake3_domain(b"arkhe-mmr-empty/v2", &[]);
-    };
-    let mut acc = last;
-    for peak in init.iter().rev() {
-        let mut buf = [0u8; BLAKE3_LEN * 2];
-        buf[..BLAKE3_LEN].copy_from_slice(peak);
-        buf[BLAKE3_LEN..].copy_from_slice(&acc);
-        acc = blake3_domain(MMR_BAG_PREFIX, &buf);
-    }
-    acc
-}
-
 /// Calcula a raiz canônica `AKG-MMR-v2` para `leaf_digests` delegando a [`arkhe_mmr::Mmr`].
 #[must_use]
 pub fn compute_mmr_root(leaf_digests: &[[u8; BLAKE3_LEN]]) -> [u8; BLAKE3_LEN] {
