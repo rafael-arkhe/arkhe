@@ -1,0 +1,15 @@
+{
+  "name": "@arkhe/verifier-app",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Aplicação web de verificação (WASM) e casco desktop Tauri desacoplados da biblioteca @arkhe/ui",
+  "type": "module",
+  "dependencies": {
+    "@arkhe/verify-wasm": "0.1.0",
+    "@tauri-apps/api": "2.11.1",
+    "@tauri-apps/plugin-dialog": "2.9.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.11.4"
+  }
+}

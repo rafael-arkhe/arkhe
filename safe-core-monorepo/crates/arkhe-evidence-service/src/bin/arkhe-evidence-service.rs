@@ -19,7 +19,8 @@ use std::time::Duration;
 
 use arkhe_evidence_client::{PinnedEnclaveTrust, SpiffeIdentity, TeeAttestationEvidence};
 use arkhe_evidence_service::{
-    spawn_mtls_service, KmsEnclaveSigner, KmsSignerConfig, MtlsServerConfig, RemoteMtlsWitness,
+    load_secret_bytes_strict, spawn_mtls_service_with_config, GrpcTransportConfig,
+    KmsEnclaveSigner, KmsSignerConfig, MtlsServerConfig, RemoteMtlsWitness,
     RemoteMtlsWitnessConfig, RemoteWitness, TeeEvidentialService, WitnessQuorumAnchor,
     DEFAULT_KMS_CONNECT_TIMEOUT, DEFAULT_KMS_RPC_TIMEOUT, DEFAULT_WITNESS_CONNECT_TIMEOUT,
     DEFAULT_WITNESS_RPC_TIMEOUT,
@@ -29,6 +30,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Serialize)]
 struct ReadyMetadata {
     addr: String,
+    transport: String,
     pinned_trust: PinnedEnclaveTrust,
 }
 
@@ -69,8 +71,60 @@ fn optional_duration_ms(key: &str, default: Duration) -> Result<Duration, String
     }
 }
 
+fn optional_opt_duration_ms(
+    key: &str,
+    default: Option<Duration>,
+) -> Result<Option<Duration>, String> {
+    match std::env::var(key) {
+        Ok(raw) if !raw.trim().is_empty() => {
+            let ms: u64 = raw
+                .trim()
+                .parse()
+                .map_err(|e| format!("valor inválido em {key} ('{raw}'): {e}"))?;
+            if ms == 0 {
+                return Err(format!("{key} deve ser maior que zero"));
+            }
+            Ok(Some(Duration::from_millis(ms)))
+        }
+        _ => Ok(default),
+    }
+}
+
+fn load_evidence_grpc_transport_config() -> Result<GrpcTransportConfig, String> {
+    let transport_mode = std::env::var("ARKHE_EVIDENCE_TRANSPORT")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| "grpc".to_string());
+    if !transport_mode.eq_ignore_ascii_case("grpc") {
+        return Err(format!(
+            "transporte não suportado em ARKHE_EVIDENCE_TRANSPORT ('{transport_mode}'): apenas 'grpc' sobre mTLS HTTP/2 é aceito"
+        ));
+    }
+
+    let defaults = GrpcTransportConfig::default();
+    Ok(GrpcTransportConfig {
+        http2_keep_alive_interval: optional_duration_ms(
+            "ARKHE_EVIDENCE_HTTP2_KEEPALIVE_INTERVAL_MS",
+            defaults.http2_keep_alive_interval,
+        )?,
+        http2_keep_alive_timeout: optional_duration_ms(
+            "ARKHE_EVIDENCE_HTTP2_KEEPALIVE_TIMEOUT_MS",
+            defaults.http2_keep_alive_timeout,
+        )?,
+        idle_timeout: optional_opt_duration_ms(
+            "ARKHE_EVIDENCE_IDLE_TIMEOUT_MS",
+            defaults.idle_timeout,
+        )?,
+        max_connection_age: optional_opt_duration_ms(
+            "ARKHE_EVIDENCE_MAX_CONNECTION_AGE_MS",
+            defaults.max_connection_age,
+        )?,
+    })
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let grpc_transport = load_evidence_grpc_transport_config()?;
     let bind_raw =
         std::env::var("ARKHE_EVIDENCE_BIND").unwrap_or_else(|_| "127.0.0.1:0".to_string());
     let bind_addr: SocketAddr = bind_raw
@@ -209,20 +263,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 )
             })?;
         let witness = Arc::new(
-            RemoteMtlsWitness::new(RemoteMtlsWitnessConfig {
-                witness_id: entry.witness_id,
-                public_key_hex: entry.public_key_hex,
-                endpoint: entry.endpoint,
-                server_name: entry.server_name,
-                workload_spiffe_id: workload_spiffe_id.clone(),
-                expected_witness_spiffe_id,
-                client_cert_pem: outbound_cert_pem.clone(),
-                client_key_pem: outbound_key_pem.clone(),
-                ca_bundle_pem: outbound_ca_pem.clone(),
-                connect_timeout: witness_connect_timeout,
-                rpc_timeout: witness_rpc_timeout,
-            })
-            .map_err(|e| format!("falha ao configurar testemunha mTLS: {e}"))?,
+            RemoteMtlsWitness::with_transport_config(
+                RemoteMtlsWitnessConfig {
+                    witness_id: entry.witness_id,
+                    public_key_hex: entry.public_key_hex,
+                    endpoint: entry.endpoint,
+                    server_name: entry.server_name,
+                    workload_spiffe_id: workload_spiffe_id.clone(),
+                    expected_witness_spiffe_id,
+                    client_cert_pem: outbound_cert_pem.clone(),
+                    client_key_pem: outbound_key_pem.clone(),
+                    ca_bundle_pem: outbound_ca_pem.clone(),
+                    connect_timeout: witness_connect_timeout,
+                    rpc_timeout: witness_rpc_timeout,
+                },
+                grpc_transport,
+            )
+            .map_err(|e| format!("falha ao configurar testemunha gRPC/mTLS: {e}"))?,
         );
         trusted_witnesses.push(witness.trusted_descriptor());
         witnesses.push(witness);
@@ -252,13 +309,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         allowed_client_spiffe_ids,
     };
 
-    let handle = spawn_mtls_service(bind_addr, server_tls, service)
+    let handle = spawn_mtls_service_with_config(bind_addr, server_tls, grpc_transport, service)
         .await
-        .map_err(|e| format!("falha ao iniciar servidor mTLS do enclave: {e}"))?;
+        .map_err(|e| format!("falha ao iniciar servidor gRPC/mTLS do enclave: {e}"))?;
 
     if let Ok(ready_path) = std::env::var("ARKHE_EVIDENCE_READY_FILE") {
         let meta = ReadyMetadata {
             addr: handle.addr.to_string(),
+            transport: "grpc".to_string(),
             pinned_trust,
         };
         let payload = serde_json::to_vec_pretty(&meta)?;
@@ -268,7 +326,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     eprintln!(
-        "arkhe-evidence-service escutando em {} (KMS/HSM + mTLS + SPIFFE)",
+        "arkhe-evidence-service escutando em {} (gRPC HTTP/2 + KMS/HSM + mTLS + SPIFFE)",
         handle.addr
     );
 
