@@ -21,7 +21,7 @@ const mocks = vi.hoisted(() => ({
   nativeInspectionAvailable: vi.fn<() => boolean>(() => false),
   inspectGgufModel: vi.fn(),
   pickGgufModelFile: vi.fn(),
-  subscribeGgufFileDrop: vi.fn(() => () => {}),
+  subscribeGgufFileDrop: vi.fn((..._args: unknown[]) => () => {}),
   verifyModelAttestation: vi.fn(),
   updaterAvailable: vi.fn<() => boolean>(() => false),
   checkForUpdate: vi.fn(),
@@ -57,6 +57,10 @@ vi.mock('./updater-adapter', async () => {
 import { App } from './App';
 import { DesktopApp } from './DesktopApp';
 import { type GgufSessionModel, GgufWorkbenchView } from './GgufWorkbenchView';
+import { TrustRootProvider } from './TrustRootProvider';
+import { TrustRootSelector } from './TrustRootSelector';
+import { TrustRootsView } from './TrustRootsView';
+import { LegacyAttestationPanel } from './verification/LegacyAttestationPanel';
 import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
 
 const ALL_PHASE_KEYS: readonly OvbPhaseKey[] = [
@@ -457,6 +461,208 @@ describe('Panel ARIA and key-only WASM phase contract', () => {
       if (tabOverview) pressKey(tabOverview, 'ArrowLeft');
       expect(document.activeElement).toBe(tabAttestation);
       expect(tabAttestation?.tabIndex).toBe(0);
+    });
+
+    it.each([
+      ['en', EN],
+      ['pt-BR', PT_BR],
+      ['pt-PT', PT_PT],
+    ] as const)(
+      'announces GGUF digest copy confirmation via LiveAnnouncer in %s while keeping focus on btn-copy-gguf-digest',
+      async (locale, catalog) => {
+        const writeText = vi.fn(async () => undefined);
+        Object.defineProperty(navigator, 'clipboard', {
+          value: { writeText },
+          configurable: true,
+        });
+
+        const { container } = render(
+          <LocaleProvider defaultLocale={locale}>
+            <LiveAnnouncerProvider>
+              <GgufWorkbenchView
+                models={[model]}
+                selectedModelId={model.id}
+                onAddOrUpdateModel={vi.fn()}
+                onSelectModel={vi.fn()}
+                defaultTrustRootJson="[]"
+                isNativeAvailable
+              />
+            </LiveAnnouncerProvider>
+          </LocaleProvider>,
+        );
+
+        const copyBtn = container.querySelector<HTMLButtonElement>(
+          '[data-testid="btn-copy-gguf-digest"]',
+        );
+        expect(copyBtn).not.toBeNull();
+        copyBtn?.focus();
+        expect(document.activeElement).toBe(copyBtn);
+
+        if (copyBtn) click(copyBtn);
+        await flushMicrotasks();
+
+        expect(writeText).toHaveBeenCalledWith(`sha256:${model.inspection.digest_hex}`);
+        expect(document.activeElement).toBe(copyBtn);
+        const polite = container.querySelector('[data-slot="live-announcer-polite"]');
+        expect(polite?.textContent).toBe(catalog.app.ggufForm.copyDigestAnnouncement);
+      },
+    );
+
+    it.each([
+      ['pt-BR', PT_BR],
+      ['pt-PT', PT_PT],
+    ] as const)(
+      'wraps raw English GGUF header, metadata, and attestation errors in <LangText lang="en"> while keeping %s framing outside',
+      (locale, catalog) => {
+        const baseAttestation = model.attestationReport;
+        if (!baseAttestation) throw new Error('expected base attestationReport');
+        const errorModel: GgufSessionModel = {
+          ...model,
+          inspection: {
+            ...model.inspection,
+            header: {
+              ...model.inspection.header,
+              ok: false,
+              error: 'Invalid GGUF magic bytes',
+            },
+            metadata_error: 'Unexpected EOF while reading KV pair 12',
+          },
+          attestationReport: {
+            ...baseAttestation,
+            ok: false,
+            error: 'Ed25519 signature verification failed',
+          },
+        };
+
+        const { container } = render(
+          <LocaleProvider defaultLocale={locale}>
+            <GgufWorkbenchView
+              models={[errorModel]}
+              selectedModelId={errorModel.id}
+              onAddOrUpdateModel={vi.fn()}
+              onSelectModel={vi.fn()}
+              defaultTrustRootJson="[]"
+              isNativeAvailable
+            />
+          </LocaleProvider>,
+        );
+
+        // Overview tab: header.error
+        const headerHint = container.querySelector('.ovb-error-banner__hint');
+        const headerLang = headerHint?.querySelector('[data-slot="lang-text"][lang="en"]');
+        expect(headerLang?.textContent).toBe('Invalid GGUF magic bytes');
+
+        // Metadata tab: metadata_error separated from localized prefix/suffix
+        const tabMetadata = container.querySelector<HTMLButtonElement>(
+          '[data-testid="gguf-tab-metadata"]',
+        );
+        if (tabMetadata) click(tabMetadata);
+        const metaNotice = container.querySelector('[data-testid="gguf-kv-error-notice"]');
+        const metaLang = metaNotice?.querySelector('[data-slot="lang-text"][lang="en"]');
+        expect(metaLang?.textContent).toBe('Unexpected EOF while reading KV pair 12');
+        expect(metaNotice?.textContent).toBe(
+          catalog.app.ggufWorkbench.metadataErrorNotice('Unexpected EOF while reading KV pair 12'),
+        );
+        expect(metaLang?.textContent).not.toContain('Leitura de metadados interrompida');
+
+        // Attestation tab: attestationReport.error
+        const tabAttestation = container.querySelector<HTMLButtonElement>(
+          '[data-testid="gguf-tab-attestation"]',
+        );
+        if (tabAttestation) click(tabAttestation);
+        const attError = container.querySelector('.ovb-phase__error');
+        const attLang = attError?.querySelector('[data-slot="lang-text"][lang="en"]');
+        expect(attLang?.textContent).toBe('Ed25519 signature verification failed');
+      },
+    );
+  });
+
+  describe('LangText lang="en" markup on TrustRootSelector, TrustRootsView, and LegacyAttestationPanel', () => {
+    it.each([
+      ['pt-BR', PT_BR],
+      ['pt-PT', PT_PT],
+    ] as const)(
+      'wraps raw English validation errors in TrustRootSelector and separates localized framing in TrustRootsView (%s)',
+      async (locale, catalog) => {
+        const api: VerifyApi = {
+          verifyOvbBundle: vi.fn(async () => buildAllPhasesReport(true)),
+          tamperOvbReceiptByte: vi.fn(async () => new Uint8Array([1])),
+          verifyAttestation: vi.fn(async () => createLegacyReport(true)),
+          validateTrustRoot: vi.fn(async () => ({
+            ok: false,
+            keyCount: 0,
+            fingerprints: [],
+            error: 'invalid hex key at index 0',
+          })),
+          dispose: vi.fn(),
+        };
+
+        const { container } = render(
+          <LocaleProvider defaultLocale={locale}>
+            <TrustRootProvider>
+              <TrustRootsView verifyApi={api} />
+            </TrustRootProvider>
+          </LocaleProvider>,
+        );
+
+        await flushMicrotasks();
+
+        // TrustRootSelector inline validation error
+        const selectorErr = container.querySelector('[data-testid="trust-root-validation-error"]');
+        const selectorLang = selectorErr?.querySelector('[data-slot="lang-text"][lang="en"]');
+        expect(selectorLang?.textContent).toBe('invalid hex key at index 0');
+
+        // TrustRootsView interpolated validation error keeps localized prefix/suffix outside lang="en"
+        const viewErr = container.querySelector('#trust-root-manager-json-error');
+        const viewLang = viewErr?.querySelector('[data-slot="lang-text"][lang="en"]');
+        expect(viewLang?.textContent).toBe('invalid hex key at index 0');
+        expect(viewErr?.textContent).toBe(
+          catalog.app.desktop.trustRootUi.invalidError('invalid hex key at index 0'),
+        );
+        expect(viewLang?.textContent).not.toContain('Raiz de confiança inválida');
+      },
+    );
+
+    it('wraps raw English report.error in <LangText lang="en"> in LegacyAttestationPanel', async () => {
+      const api: VerifyApi = {
+        verifyOvbBundle: vi.fn(async () => buildAllPhasesReport(true)),
+        tamperOvbReceiptByte: vi.fn(async () => new Uint8Array([1])),
+        verifyAttestation: vi.fn(async () => ({
+          ok: false,
+          sha256: true,
+          signature: false,
+          inclusion: true,
+          quorum: true,
+          error: 'ML-DSA-65 signature verification failed',
+        })),
+        validateTrustRoot: vi.fn(async () => VALID_TRUST_ROOT_VALIDATION),
+        dispose: vi.fn(),
+      };
+
+      const { container } = render(
+        <LocaleProvider defaultLocale="pt-BR">
+          <TrustRootProvider>
+            <LegacyAttestationPanel
+              wasm={{ kind: 'ready', api }}
+              initialAttestationJson="{}"
+              trustRootJson="[]"
+              trustRootProfilesSlot={<TrustRootSelector verifyApi={api} />}
+              defaultManualEditorOpen
+            />
+          </TrustRootProvider>
+        </LocaleProvider>,
+      );
+
+      const submitBtn = container.querySelector<HTMLButtonElement>('button[type="submit"]');
+      expect(submitBtn).not.toBeNull();
+      if (submitBtn) click(submitBtn);
+      await flushMicrotasks();
+
+      const cause = container.querySelector('.app-result__cause');
+      const langSpan = cause?.querySelector('[data-slot="lang-text"][lang="en"]');
+      expect(langSpan?.textContent).toBe('ML-DSA-65 signature verification failed');
+      expect(cause?.textContent).toContain(PT_BR.app.reportCard.causeLabel);
+      expect(langSpan?.textContent).not.toContain(PT_BR.app.reportCard.causeLabel);
     });
   });
 

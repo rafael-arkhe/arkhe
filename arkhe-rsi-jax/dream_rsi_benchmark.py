@@ -255,17 +255,15 @@ def _train_single_task(
     steps: int,
     lr: float,
     stage: str = "single_task",
-    guard_config: rsi_numeric_guards.NumericGuardConfig | None = None,
 ) -> dict[str, jnp.ndarray]:
     loss_and_grad = jit(value_and_grad(_mse))
-    cfg = guard_config or rsi_numeric_guards.NumericGuardConfig()
     cur = dict(params)
-    opt_state = rsi_numeric_guards.adamw_init(cur)
+    m, v = _adam_init(cur)
     for step_idx in range(1, steps + 1):
         loss_val, grads = loss_and_grad(cur, x, y)
-        _assert_finite_step("single_task", step_idx, loss_val, grads)
+        _assert_finite_step(stage, step_idx, loss_val, grads)
         cur, m, v = _adam_step(cur, grads, m, v, step_idx, lr)
-        _assert_finite_params("single_task", step_idx, cur)
+        _assert_finite_params(stage, step_idx, cur)
     return cur
 
 
@@ -280,7 +278,6 @@ def _train_dream_consolidation(
     lr: float,
     replay_weight: float = 1.0,
     anchor_weight: float = 0.01,
-    guard_config: rsi_numeric_guards.NumericGuardConfig | None = None,
 ) -> dict[str, jnp.ndarray]:
     """Dream-RSI consolidation: wake Task-B adaptation + episodic Task-A replay + anchor regularization."""
 
@@ -293,9 +290,8 @@ def _train_dream_consolidation(
         return 0.5 * (loss_b + replay_weight * loss_replay_a) + anchor_weight * anchor_pen
 
     loss_and_grad = jit(value_and_grad(_dream_loss))
-    cfg = guard_config or rsi_numeric_guards.NumericGuardConfig()
     cur = dict(baseline_params)
-    opt_state = rsi_numeric_guards.adamw_init(cur)
+    m, v = _adam_init(cur)
     for step_idx in range(1, steps + 1):
         loss_val, grads = loss_and_grad(cur)
         _assert_finite_step("dream_consolidation", step_idx, loss_val, grads)
@@ -360,7 +356,6 @@ def run_dream_rsi_benchmark(
         steps=steps,
         lr=lr,
         stage="naive_adapt",
-        guard_config=guard_cfg,
     )
     naive_metrics = {
         "task_a_mse": float(_mse(naive_params, xa_ev, ya_ev)),
@@ -379,7 +374,6 @@ def run_dream_rsi_benchmark(
         yb_tr,
         steps=steps,
         lr=lr,
-        guard_config=guard_cfg,
     )
     consolidated_weight_norm = _compute_weight_norm(consolidated_params)
     if consolidated_weight_norm > DEFAULT_MAX_WEIGHT_NORM + 1e-4:

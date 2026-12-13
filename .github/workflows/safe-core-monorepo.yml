@@ -24,11 +24,13 @@ on:
     branches: [main, develop]
     paths:
       - 'safe-core-monorepo/**'
+      - 'kernel/**'
       - '.github/workflows/safe-core-monorepo.yml'
   pull_request:
     branches: [main]
     paths:
       - 'safe-core-monorepo/**'
+      - 'kernel/**'
       - '.github/workflows/safe-core-monorepo.yml'
 
 concurrency:

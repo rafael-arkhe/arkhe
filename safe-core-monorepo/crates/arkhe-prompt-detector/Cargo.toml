@@ -10,6 +10,7 @@ arkhe-core = { package = "arkhe-safe-core", path = "../arkhe-safe-core" }
 async-trait = { workspace = true }
 serde = { workspace = true }
 regex = { workspace = true }
+unicode-normalization = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt"] }

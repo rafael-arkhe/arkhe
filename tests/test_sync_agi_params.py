@@ -36,6 +36,14 @@ def _seed_workspace(tmp_path: Path) -> Path:
         '[[lean_lib]]\nname = "AGIKernelParams"\n\n[[lean_lib]]\nname = "AGIParams"\n',
         encoding="utf-8",
     )
+    shutil.copy2(
+        ROOT / "lean-llm-agi" / "lean-toolchain",
+        tmp_path / "lean-llm-agi" / "lean-toolchain",
+    )
+    shutil.copy2(
+        ROOT / "lean-llm-agi" / "build-manifest.json",
+        tmp_path / "lean-llm-agi" / "build-manifest.json",
+    )
     (tmp_path / "arkhe-rsi-jax").mkdir(parents=True, exist_ok=True)
     (tmp_path / "arkhe-rsi-jax" / "validate_rsi_artifacts.py").write_text(
         "import agi_params\n",
@@ -55,11 +63,14 @@ def _stage_minimal_repo(tmp_path: Path) -> Path:
         sync_agi_params.MANIFEST_REL,
         sync_agi_params.LEAN_MODULE_REL,
         sync_agi_params.LEAN_KERNEL_MODULE_REL,
+        sync_agi_params.C_HEADER_REL,
         sync_agi_params.PYTHON_MODULE_REL,
         sync_agi_params.RUST_MODULE_REL,
         sync_agi_params.LEAN_AGI_REL,
         sync_agi_params.LEAN_AGI_KERNEL_REL,
         sync_agi_params.LEAN_LAKEFILE_REL,
+        Path("lean-llm-agi/lean-toolchain"),
+        Path("lean-llm-agi/build-manifest.json"),
         sync_agi_params.PYTHON_VALIDATOR_REL,
         sync_agi_params.RUST_LIB_REL,
         sync_agi_params.RUST_VERIFIER_REL,
@@ -109,6 +120,7 @@ def test_check_fails_when_generated_python_file_is_edited(tmp_path: Path) -> Non
     [
         sync_agi_params.LEAN_MODULE_REL,
         sync_agi_params.LEAN_KERNEL_MODULE_REL,
+        sync_agi_params.C_HEADER_REL,
         sync_agi_params.PYTHON_MODULE_REL,
         sync_agi_params.RUST_MODULE_REL,
     ],
@@ -200,3 +212,28 @@ def test_rejects_regime_perturbation_tolerance_below_base(tmp_path: Path) -> Non
     with pytest.raises(ValueError, match="sharp_warmup_perturbation_tolerance"):
         sync_agi_params.load_manifest(bad_manifest)
 
+
+@pytest.mark.parametrize(
+    ("key", "bad_value", "pattern"),
+    [
+        ("kernel_contraction_factor", 0.0, "kernel_contraction_factor"),
+        ("kernel_contraction_factor", 1.0, "kernel_contraction_factor"),
+        ("kernel_contraction_factor", 0.5000001, "precisão de 6 casas decimais"),
+        ("kernel_max_safety_drop", 0.0, "kernel_max_safety_drop"),
+        ("kernel_max_safety_drop", 0.31, "kernel_max_safety_drop"),
+        ("kernel_max_safety_drop", 0.1500001, "precisão de 6 casas decimais"),
+        ("kernel_max_utility_drop", 0.0, "kernel_max_utility_drop"),
+        ("kernel_max_utility_drop", 0.21, "kernel_max_utility_drop"),
+        ("kernel_max_utility_drop", 0.1500001, "precisão de 6 casas decimais"),
+    ],
+)
+def test_rejects_invalid_kernel_bounds(
+    tmp_path: Path, key: str, bad_value: float, pattern: str
+) -> None:
+    bad_manifest = tmp_path / "agi_params.json"
+    bad_payload = json.loads((ROOT / "agi_params.json").read_text(encoding="utf-8"))
+    bad_payload[key] = bad_value
+    bad_manifest.write_text(json.dumps(bad_payload), encoding="utf-8")
+
+    with pytest.raises(ValueError, match=pattern):
+        sync_agi_params.load_manifest(bad_manifest)

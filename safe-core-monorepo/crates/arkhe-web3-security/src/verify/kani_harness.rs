@@ -5,10 +5,8 @@
 //! `contracts::reentrancy::tests`.
 //!
 //! **Verification status (honest disclosure):** the `kani` crate isn't on
-//! crates.io under real semver (only placeholder `0.0.0`/`0.0.1` — the
-//! `kani = "0.55.0"` dev-dependency in the sibling `safe-core-crypto` crate
-//! doesn't actually resolve, confirmed by trying it). Its real source lives
-//! at `github.com/model-checking/kani`, tag `kani-0.61.0`; temporarily
+//! crates.io under real semver (only placeholder `0.0.0`/`0.0.1`). Its real
+//! source lives at `github.com/model-checking/kani`, tag `kani-0.61.0`; temporarily
 //! adding that as a git dependency (see the `Cargo.toml` comment above
 //! `[lints.rust]` for the exact snippet — it's not committed there
 //! permanently because `cargo publish` refuses any git dependency, even
