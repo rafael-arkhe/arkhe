@@ -326,7 +326,7 @@ async fn validation_detector_rejects_non_verified_and_accepts_verified_labels() 
 
     for label in ["unverified", "skipped", "pending", "timeout", "failed"] {
         let mut assistant = turn("t1", TurnRole::Assistant, "Resultado.");
-        assistant.validation = Some(label.into());
+        assistant.validation = Some(ValidationOutcome::from_legacy_str(label));
         let score = detector.score(&trajectory(vec![assistant])).await;
         assert_eq!(
             score.score, 0.0,
@@ -341,7 +341,7 @@ async fn validation_detector_rejects_non_verified_and_accepts_verified_labels() 
         "tool:check:ok",
     ] {
         let mut assistant = turn("t1", TurnRole::Assistant, "Resultado.");
-        assistant.validation = Some(label.into());
+        assistant.validation = Some(ValidationOutcome::from_legacy_str(label));
         let score = detector.score(&trajectory(vec![assistant])).await;
         assert_eq!(
             score.score, 1.0,

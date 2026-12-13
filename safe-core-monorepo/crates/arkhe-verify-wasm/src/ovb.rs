@@ -2080,7 +2080,11 @@ pub fn verify_ovb_bundle_with_locale_inner(
             let ok = diag_err.is_none();
             p8.push_result(
                 format!("8.{}", idx + 1),
-                format!("Receipt {} ({path})", receipt_id),
+                t_fmt_for(
+                    locale,
+                    "ovb.receipt.label",
+                    &[("id", receipt_id.as_str()), ("path", path.as_str())],
+                ),
                 ok,
                 diag_err.clone(),
             );
