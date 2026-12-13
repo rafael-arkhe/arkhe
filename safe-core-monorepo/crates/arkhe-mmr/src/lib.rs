@@ -87,6 +87,11 @@ pub enum MmrError {
     RootMismatch,
     /// Integer arithmetic overflow prevented on untrusted input.
     IntegerOverflow,
+    /// Batch delta was computed against a different base MMR node count.
+    StaleDelta {
+        expected_base_nodes: usize,
+        actual_base_nodes: usize,
+    },
 }
 
 impl fmt::Display for MmrError {
@@ -137,6 +142,15 @@ impl fmt::Display for MmrError {
             }
             Self::RootMismatch => write!(f, "recomputed MMR root does not match expected root"),
             Self::IntegerOverflow => write!(f, "integer overflow in MMR proof bounds"),
+            Self::StaleDelta {
+                expected_base_nodes,
+                actual_base_nodes,
+            } => {
+                write!(
+                    f,
+                    "stale MMR batch delta: expected base node count {expected_base_nodes}, actual {actual_base_nodes}"
+                )
+            }
         }
     }
 }
@@ -495,13 +509,6 @@ impl PersistentHashVec {
                 }
             }
             HashNode::Leaf(_) => unreachable!("branch chunk expected at level > 0"),
-        }
-    }
-
-    /// Appends all hashes from `hashes` in order using copy-on-write path copying.
-    pub fn extend_from_slice(&mut self, hashes: &[[u8; 32]]) {
-        for &hash in hashes {
-            self.push(hash);
         }
     }
 
