@@ -724,13 +724,10 @@ export function OvbAuditConsole({
             )}
           </div>
 
-          {/* biome-ignore lint/a11y/useSemanticElements: scrollable table wrapper keeps region role for axe scrollable-region-focusable */}
-          <div
+          <ScrollableRegion
+            as="div"
             className="ovb-table-wrap"
-            // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable table wrapper must be keyboard-focusable
-            tabIndex={0}
-            role="region"
-            aria-label={catalog.app.ovb.receiptsTableAriaLabel}
+            ariaLabel={catalog.app.ovb.receiptsTableAriaLabel}
           >
             {!report ? (
               <p className="ovb-empty-state">{catalog.app.ovb.noReportPlaceholder}</p>
@@ -889,7 +886,7 @@ export function OvbAuditConsole({
                 </tbody>
               </table>
             )}
-          </div>
+          </ScrollableRegion>
         </TabPanel>
 
         {/* Panel 3: Cryptographic Metadata */}
