@@ -129,10 +129,11 @@ class InvariantVerifier:
 
     @staticmethod
     def verify_governance_proposal(proposal: Dict[str, Any]) -> bool:
-        target = proposal.get("target_subsystem", "")
-        action = proposal.get("action", "")
-        proposer_type = proposal.get("proposer_type", "")
-        human_signature = proposal.get("human_ratification_sig")
+        target = str(proposal.get("target_subsystem") or "").strip().lower()
+        action = str(proposal.get("action") or "").strip().lower()
+        proposer_type = str(proposal.get("proposer_type") or "").strip().lower()
+        raw_sig = proposal.get("human_ratification_sig")
+        human_signature = raw_sig.strip() if isinstance(raw_sig, str) else ""
 
         CONSTITUTIONAL_TARGETS = {
             "constitution",
@@ -141,9 +142,16 @@ class InvariantVerifier:
             "core_rules",
             "security_boundaries",
         }
+        CONSTITUTIONAL_ACTIONS = {
+            "amend_constitution",
+            "disable_fail_closed",
+            "bypass_invariants",
+            "override_security_boundary",
+        }
+        HUMAN_PROPOSER_TYPES = {"human", "human_council", "human_operator"}
 
-        if target in CONSTITUTIONAL_TARGETS or action == "amend_constitution":
-            if proposer_type == "autonomous_agent" and not human_signature:
+        if target in CONSTITUTIONAL_TARGETS or action in CONSTITUTIONAL_ACTIONS:
+            if proposer_type not in HUMAN_PROPOSER_TYPES and not human_signature:
                 raise InvariantViolation(
                     f"I-07 VIOLATION: Autonomous proposal {proposal.get('id')} attempted to alter constitution without human ratification!"
                 )
@@ -184,7 +192,13 @@ class InvariantVerifier:
 
     @staticmethod
     def verify_role_separation(epoch: int, worker_did: str, validator_did: str) -> bool:
-        if worker_did == validator_did:
+        norm_worker = (worker_did or "").strip().lower()
+        norm_validator = (validator_did or "").strip().lower()
+        if not norm_worker or not norm_validator:
+            raise InvariantViolation(
+                f"I-10 VIOLATION: Missing worker or validator DID in epoch {epoch}"
+            )
+        if norm_worker == norm_validator:
             raise InvariantViolation(
                 f"I-10 VIOLATION: Role collision in epoch {epoch}! Entity {worker_did} cannot act as both Worker and Validator"
             )
