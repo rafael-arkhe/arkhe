@@ -11,47 +11,15 @@
     },
     {
       "path": "Cargo.lock",
-      "sha256": "bd960520cfa15a3f66dbfbb478acd2202ef43c90715eb8f5d70a23daaafa45dd"
+      "sha256": "4f9d715e16af96ef4c63cb38bd4f817232d81b24be7d7e93e14a24b96da8897a"
     },
     {
       "path": "Cargo.toml",
-      "sha256": "7e5626432e4ccbcfefdf10d8cc84c372ef276a0f045907ae95920854651e8ac1"
+      "sha256": "ee8776f1d245a82c5f3331f4b2a61bf7fe5ddccb4a5ae1d4f7bd58458696d669"
     },
     {
       "path": "README.md",
       "sha256": "cd06105d008be86b2d3139a08d76ed7d043ccc0e9cc9d8025d5ce399b2af3a94"
-    },
-    {
-      "path": "cognition/arkhe-agent/Cargo.toml",
-      "sha256": "020e5f86dbac50140f365fb07662cba6485b4b92987fa5f0ad1cb247629e6d58"
-    },
-    {
-      "path": "cognition/arkhe-agent/src/bin/arkhe-eval-worker.rs",
-      "sha256": "0c8634738577713641ea6064b87a24abccc2e415485d5203ee46b3611c155a87"
-    },
-    {
-      "path": "cognition/arkhe-agent/src/budget_pco.rs",
-      "sha256": "54049d9ddb73d2b9eb368a57e609bd33c803716a4d0df328d3c442ce2e35ffc9"
-    },
-    {
-      "path": "cognition/arkhe-agent/src/eval_learning.rs",
-      "sha256": "c0e9200b152412cc73dfc6d88d6efa3c2f2328d28fa29a46376347e26b382771"
-    },
-    {
-      "path": "cognition/arkhe-agent/src/lib.rs",
-      "sha256": "425d05ca3817f616ffa063b279cf444de6ef66a0621a0b135e3299c15f4971fe"
-    },
-    {
-      "path": "cognition/arkhe-agent/src/license_pco.rs",
-      "sha256": "daab51b79be46551bb0a3698163c7db058337f1a70a275e7a0f51f54e1e09a89"
-    },
-    {
-      "path": "cognition/arkhe-cognition-sdk/Cargo.toml",
-      "sha256": "ec937314cfdbad30ce8ab5156768ae9f0042426c85429d5eb0b71bf5aab6a9cf"
-    },
-    {
-      "path": "cognition/arkhe-cognition-sdk/src/lib.rs",
-      "sha256": "53264e30d9cf716f5ea88729bb7588c04b078493ceca60267984469e4d53c1a1"
     },
     {
       "path": "host-dispatch/Cargo.toml",

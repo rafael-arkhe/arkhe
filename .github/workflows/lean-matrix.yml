@@ -31,9 +31,6 @@ on:
       - "**/lake-manifest.json"
       - "**/*.lean"
       - "zeno_params.json"
-      - "zeno_params.h"
-      - "zeno_veto.c"
-      - "coherence.h"
       - "tools/scripts/sync_zeno_params.py"
       - "agi_params.json"
       - "tools/scripts/sync_agi_params.py"
@@ -52,9 +49,6 @@ on:
       - "**/lake-manifest.json"
       - "**/*.lean"
       - "zeno_params.json"
-      - "zeno_params.h"
-      - "zeno_veto.c"
-      - "coherence.h"
       - "tools/scripts/sync_zeno_params.py"
       - "agi_params.json"
       - "tools/scripts/sync_agi_params.py"
@@ -88,7 +82,6 @@ env:
       {"path": "arkhe-monorepo/bloco_517/src/Governance/Metatron", "mathlib": false},
       {"path": "arkhe-monorepo/bloco_966/lean", "mathlib": false},
       {"path": "arkhe-monorepo/bloco_997/evidencia", "mathlib": false},
-      {"path": "arkhe-monorepo/catedral_os_v287/invariants", "mathlib": false},
       {"path": "arkhe-monorepo/packages/arkhe-catedral-v152/formal/lean", "mathlib": true},
       {"path": "arkhe-monorepo/packages/arkhe-epistemic/formal/lean", "mathlib": false},
       {"path": "arkhe-monorepo/packages/arkhe-hypergraph/lean_specs", "mathlib": false},
@@ -99,6 +92,7 @@ env:
       {"path": "arkhe-monorepo/packages/arkhe-smeasure", "mathlib": true},
       {"path": "arkhe-monorepo/packages/arkhe-web3-bounty", "mathlib": true},
       {"path": "arkhe-monorepo/packages/catedral_os/catedral_os/assets/invariants/v280", "mathlib": false},
+      {"path": "arkhe-monorepo/packages/catedral_os/catedral_os/assets/invariants/v287", "mathlib": false},
       {"path": "arkhe-monorepo/packages/catedral_os/catedral_os/assets/invariants/v294", "mathlib": true},
       {"path": "arkhe-monorepo/packages/catedral_os/catedral_os/assets/invariants/v86", "mathlib": true},
       {"path": "arkhe-monorepo/packages/catedral_os/formal/v304/lean", "mathlib": false},

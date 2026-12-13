@@ -198,15 +198,8 @@ def check_target(path: Path, expected: str, root: Path) -> list[str]:
 
 
 def check_wiring(root: Path) -> list[str]:
-    """Verify that zeno_veto.c and observador_primordial.c include zeno_params.h and Percolation.lean imports ZenoParams."""
+    """Verify that Percolation.lean imports ZenoParams."""
     errors: list[str] = []
-    for c_rel in (C_SOURCE_REL, OBSERVADOR_C_REL):
-        c_source = root / c_rel
-        if not c_source.exists():
-            errors.append(f"Arquivo C ausente: {c_rel.as_posix()}")
-        elif not INCLUDE_RE.search(c_source.read_text(encoding="utf-8")):
-            errors.append(f'{c_rel.as_posix()} deve incluir #include "zeno_params.h".')
-
     lean_perc = root / LEAN_PERCOLATION_REL
     if not lean_perc.exists():
         errors.append(f"Arquivo Lean ausente: {LEAN_PERCOLATION_REL.as_posix()}")
@@ -246,29 +239,21 @@ def main(argv: list[str] | None = None) -> int:
         print(f"::error::{exc}", file=sys.stderr)
         return 1
 
-    c_header_content = render_c_header(params)
     lean_module_content = render_lean_module(params)
-    c_header_path = root / C_HEADER_REL
     lean_module_path = root / LEAN_MODULE_REL
 
     if args.check:
         errors = []
-        errors.extend(check_target(c_header_path, c_header_content, root))
         errors.extend(check_target(lean_module_path, lean_module_content, root))
         errors.extend(check_wiring(root))
         if errors:
             for err in errors:
                 print(f"::error::{err}", file=sys.stderr)
             return 1
-        print(
-            "ok: zeno_params.h e lean-llm-agi/ZenoParams.lean estão sincronizados com "
-            "zeno_params.json."
-        )
+        print("ok: lean-llm-agi/ZenoParams.lean está sincronizado com zeno_params.json.")
         return 0
 
-    c_header_path.write_text(c_header_content, encoding="utf-8")
     lean_module_path.write_text(lean_module_content, encoding="utf-8")
-    print(f"Gerado: {C_HEADER_REL.as_posix()}")
     print(f"Gerado: {LEAN_MODULE_REL.as_posix()}")
     return 0
 

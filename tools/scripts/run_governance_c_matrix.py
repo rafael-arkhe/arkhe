@@ -48,8 +48,8 @@ def load_manifest(manifest_path: Path) -> dict[str, Any]:
         raise ValueError("Manifesto deve conter objeto JSON com schema_version == 1.")
     kernels = data.get("kernels")
     headers = data.get("common_headers")
-    if not isinstance(kernels, list) or not kernels:
-        raise ValueError("Campo 'kernels' deve ser uma lista não vazia.")
+    if not isinstance(kernels, list):
+        raise ValueError("Campo 'kernels' deve ser uma lista.")
     if not isinstance(headers, list) or not headers:
         raise ValueError("Campo 'common_headers' deve ser uma lista não vazia.")
 
