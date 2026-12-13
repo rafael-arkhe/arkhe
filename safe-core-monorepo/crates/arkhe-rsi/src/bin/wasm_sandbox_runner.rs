@@ -41,6 +41,10 @@ fn main() {
         Ok(outcome) => {
             println!("exit_code={}", outcome.exit_code);
             println!("fuel_consumed={}", outcome.fuel_consumed);
+            println!("tests_passed={}", outcome.tests_passed);
+            println!("tests_failed={}", outcome.tests_failed);
+            println!("tests_ignored={}", outcome.tests_ignored);
+            println!("saw_test_summary={}", outcome.saw_test_summary);
         }
         Err(e) => {
             eprintln!("sandbox error: {e}");

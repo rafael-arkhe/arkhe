@@ -235,6 +235,7 @@ dependencies = [
  "arkhe-geometric-verifier",
  "arkhe-inference",
  "arkhe-orcid",
+ "arkhe-prompt-detector",
  "arkhe-safe-core",
  "arkhe-session-evaluator",
  "async-trait",
@@ -260,6 +261,7 @@ dependencies = [
  "arkhe-evidence-client",
  "arkhe-inference",
  "arkhe-kernel-baremetal",
+ "arkhe-prompt-detector",
  "arkhe-rsi",
  "arkhe-rsi-core",
  "arkhe-safe-core",
@@ -705,10 +707,8 @@ name = "arkhe-session-evaluator"
 version = "0.1.0"
 dependencies = [
  "chrono",
- "regex",
  "serde",
  "serde_json",
- "strsim 0.11.1",
  "tokio",
  "tracing",
 ]

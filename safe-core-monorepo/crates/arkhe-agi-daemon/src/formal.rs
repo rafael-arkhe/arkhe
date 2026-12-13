@@ -5,7 +5,8 @@
 //! antes do commit no enclave evidencial TEE.
 //!
 //! Os limites constitucionais de RSI (`min_entropy`, `max_entropy`, `max_loss_delta`)
-//! permanecem fixados dentro de [`FormalGate`] — nunca aceitos do chamador.
+//! e o contador monotônico de violações permanecem fixados dentro de [`FormalGate`] —
+//! nunca aceitos do chamador.
 //!
 //! Este módulo mantém `#![deny(unsafe_code)]`; toda chamada FFI permanece
 //! isolada dentro de `arkhe-agi-lean-bridge`.
@@ -20,7 +21,7 @@ use arkhe_agi_lean_bridge::{
 use serde::{Deserialize, Serialize};
 
 use crate::attestation::MeasuredRsiDelta;
-use crate::cognition::ProposedMetrics;
+use crate::cognition::MeasuredMetrics;
 use crate::error::DaemonError;
 
 /// Limites constitucionais fixados no daemon para validação de passos RSI no Lean 4.
@@ -33,6 +34,9 @@ pub struct PinnedRsiBounds {
     /// Delta máximo de perda permitido pela constituição do daemon.
     pub max_loss_delta: f64,
 }
+
+/// Alias compatível para os limites de política RSI fixados pelo daemon.
+pub type RsiPolicyBounds = PinnedRsiBounds;
 
 impl Default for PinnedRsiBounds {
     fn default() -> Self {
@@ -69,7 +73,6 @@ impl PinnedRsiBounds {
         Ok(())
     }
 }
-
 /// Contrato de validação formal para transições cognitivas e passos RSI.
 pub trait FormalTransitionValidator: Send + Sync {
     /// Valida o estado proposto no núcleo Lean 4.
@@ -138,7 +141,8 @@ struct TrackedState {
     violations: u64,
 }
 
-/// Gate formal com rastreamento monotônico do último estado aprovado e limites RSI fixados.
+/// Gate formal com rastreamento monotônico do último estado aprovado, contador
+/// interno de violações e limites constitucionais de RSI fixados no daemon.
 pub struct FormalGate {
     validator: Box<dyn FormalTransitionValidator>,
     rsi_bounds: PinnedRsiBounds,
@@ -146,7 +150,8 @@ pub struct FormalGate {
 }
 
 impl FormalGate {
-    /// Cria o gate formal com estado inicial seguro e limites constitucionais padrão de RSI.
+    /// Cria o gate formal com estado inicial seguro compatível com os invariantes
+    /// constitucionais e limites padrão de política RSI do daemon.
     pub fn new(validator: Box<dyn FormalTransitionValidator>) -> Self {
         Self {
             validator,
@@ -187,6 +192,19 @@ impl FormalGate {
         self.rsi_bounds
     }
 
+    /// Retorna os limites de política RSI configurados neste daemon.
+    pub fn rsi_bounds(&self) -> PinnedRsiBounds {
+        self.rsi_bounds
+    }
+
+    /// Retorna o contador monotônico de violações mantido internamente pelo daemon.
+    pub fn violations(&self) -> u64 {
+        self.last_state
+            .lock()
+            .expect("formal gate state mutex poisoned")
+            .violations
+    }
+
     /// Retorna o último estado aprovado (métricas quantizadas e violações acumuladas).
     pub fn last_approved_state(&self) -> (AgiStateMetrics, u64) {
         let guard = self
@@ -197,10 +215,11 @@ impl FormalGate {
     }
 
     /// Valida o estado e a transição empírica atestada no kernel Lean 4 contra os limites
-    /// constitucionais fixados no daemon, atualizando `last_state` somente em [`AgiVerdictCode::Ok`].
+    /// constitucionais fixados no daemon, atualizando `last_state.metrics` somente em
+    /// [`AgiVerdictCode::Ok`] e incrementando o contador interno de violações em rejeição.
     pub fn verify_transition(
         &self,
-        attested_metrics: ProposedMetrics,
+        attested_metrics: MeasuredMetrics,
         attested_rsi: Option<&MeasuredRsiDelta>,
     ) -> Result<FormalVerificationReceipt, DaemonError> {
         let next = AgiStateMetrics::from_floats(
@@ -210,8 +229,14 @@ impl FormalGate {
         )
         .map_err(|e| DaemonError::InvalidRequest(format!("métricas inválidas para Lean 4: {e}")))?;
 
+        let mut guard = self
+            .last_state
+            .lock()
+            .expect("formal gate state mutex poisoned");
+
         let state_verdict = self.validator.validate_state(&next);
         if !state_verdict.is_ok() {
+            guard.violations = guard.violations.saturating_add(1);
             return Err(DaemonError::FormalVerificationRejected {
                 verdict: state_verdict,
                 detail: "estado cognitivo violou invariante constitucional no AGIKernel"
@@ -219,19 +244,19 @@ impl FormalGate {
             });
         }
 
-        let mut guard = self
-            .last_state
-            .lock()
-            .expect("formal gate state mutex poisoned");
+        // O contador de violações é autoritativo e monotônico no daemon; nunca pode regredir.
+        let tracked_violations = guard.violations;
+        let next_violations = tracked_violations.max(attested_metrics.violations);
         let transition = AgiTransitionMetrics {
             prev: guard.metrics,
-            prev_violations: guard.violations,
+            prev_violations: tracked_violations,
             next,
-            next_violations: attested_metrics.violations,
+            next_violations,
         };
 
         let transition_verdict = self.validator.validate_transition(&transition);
         if !transition_verdict.is_ok() {
+            guard.violations = guard.violations.saturating_add(1);
             return Err(DaemonError::FormalVerificationRejected {
                 verdict: transition_verdict,
                 detail: "transição causal rejeitada pelo AGIKernel em Lean 4".to_string(),
@@ -243,6 +268,7 @@ impl FormalGate {
                 .validator
                 .validate_contracting_step(guard.metrics.capability_e6, next.capability_e6);
             if !contracting_verdict.is_ok() {
+                guard.violations = guard.violations.saturating_add(1);
                 return Err(DaemonError::FormalVerificationRejected {
                     verdict: contracting_verdict,
                     detail: "passo RSI violou dinâmica contrativa no AGIKernel".to_string(),
@@ -267,6 +293,7 @@ impl FormalGate {
             };
             let rsi_verdict = self.validator.validate_rsi_step_delta(&rsi_metrics);
             if !rsi_verdict.is_ok() {
+                guard.violations = guard.violations.saturating_add(1);
                 return Err(DaemonError::FormalVerificationRejected {
                     verdict: rsi_verdict,
                     detail: "step-delta RSI rejeitado pelo AGIKernel em Lean 4 sob limites fixados"
@@ -276,7 +303,7 @@ impl FormalGate {
         }
 
         guard.metrics = next;
-        guard.violations = attested_metrics.violations;
+        guard.violations = next_violations;
 
         Ok(FormalVerificationReceipt {
             verdict: AgiVerdictCode::Ok,

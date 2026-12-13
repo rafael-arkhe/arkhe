@@ -136,7 +136,8 @@ impl OrchestrationPipeline {
             req.subject.clone()
         };
 
-        // Camada 1 — Cognição + Atestação assinada / Dry-run isolado + RSI
+        // Camada 1 — Cognição + PromptSafetyVerifier + Atestação assinada / Dry-run isolado + RSI
+        let current_violations = self.formal.violations();
         let proposal = self
             .cognition
             .propose(
@@ -144,6 +145,7 @@ impl OrchestrationPipeline {
                 &req.intent,
                 req.requested_tools,
                 req.execution_target,
+                current_violations,
                 req.metric_attestation.as_ref(),
             )
             .await?;

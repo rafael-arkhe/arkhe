@@ -3,19 +3,21 @@
 //! Antes de liberar qualquer ferramenta proposta pela Camada 1:
 //! 1. Verifica a integridade da política constitucional vigente e os tokens de
 //!    capacidade ([`CapabilityToken`]), incluindo validade temporal (`expires_at`).
-//! 2. Valida `tool.arguments_json` contra a definição de parâmetros registrada
-//!    ([`ToolDefinition`]) em modo determinístico.
+//! 2. Valida `tool.arguments_json` quanto a limite de tamanho, estrutura JSON válida
+//!    (objeto), ausência de padrões de prompt injection e conformidade com a definição
+//!    de parâmetros registrada ([`ToolDefinition`]).
 //! 3. Registra deterministicamente o evento — incluindo digest da atestação e hashes
-//!    do payload canônico — na cadeia temporal [`TemporalHashChain`] do
-//!    `arkhe-kernel-baremetal` e aciona o `watchdog` de liveness.
+//!    BLAKE3 canônicos da intenção e dos argumentos — na cadeia temporal
+//!    [`TemporalHashChain`] do `arkhe-kernel-baremetal` e aciona o `watchdog` de liveness.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use arkhe_inference::ToolDefinition;
 use arkhe_kernel::temporal_chain::TemporalHashChain;
 use arkhe_kernel::watchdog;
+use arkhe_prompt_detector::{DetectionVerdict, PromptInjectionDetector};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -23,6 +25,147 @@ use tokio::sync::{Mutex, RwLock};
 
 use crate::cognition::CognitiveProposal;
 use crate::error::DaemonError;
+
+/// Limite padrão em bytes para `tool.arguments_json` aceito pela contenção determinística.
+pub const MAX_TOOL_ARGUMENTS_BYTES: usize = 16 * 1024;
+
+/// Profundidade máxima permitida ao inspecionar ou canonicalizar JSON de argumentos.
+const MAX_JSON_NESTING_DEPTH: usize = 32;
+
+const INTENT_HASH_DOMAIN: &[u8] = b"arkhe-agi-daemon:intent:v1:";
+const TOOL_ARGS_HASH_DOMAIN: &[u8] = b"arkhe-agi-daemon:tool-args:v1:";
+
+/// Calcula o hash BLAKE3 hexadecimal canônico da intenção textual.
+pub fn canonical_intent_hash_hex(intent: &str) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(INTENT_HASH_DOMAIN);
+    hasher.update(intent.trim().as_bytes());
+    hex::encode(hasher.finalize().as_bytes())
+}
+
+/// Faz o parse, valida a estrutura de objeto JSON e calcula o hash BLAKE3 hexadecimal
+/// canônico (com chaves ordenadas determinísticamente) de `arguments_json`.
+pub fn canonical_tool_arguments_hash_hex(arguments_json: &str) -> Result<String, DaemonError> {
+    let parsed = parse_tool_arguments_object(arguments_json)?;
+    let canonical_value = canonicalize_json_value(&parsed, 0)?;
+    let canonical_bytes = serde_json::to_vec(&canonical_value).map_err(|e| {
+        DaemonError::ContainmentDenied(format!(
+            "falha ao serializar JSON canônico de argumentos: {e}"
+        ))
+    })?;
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(TOOL_ARGS_HASH_DOMAIN);
+    hasher.update(&canonical_bytes);
+    Ok(hex::encode(hasher.finalize().as_bytes()))
+}
+
+/// Analisa `arguments_json` exigindo um objeto JSON válido (ou string vazia como `{}`).
+fn parse_tool_arguments_object(arguments_json: &str) -> Result<Value, DaemonError> {
+    if arguments_json.len() > MAX_TOOL_ARGUMENTS_BYTES {
+        return Err(DaemonError::ContainmentDenied(format!(
+            "argumentos JSON excedem o limite máximo de {} bytes (recebido {} bytes)",
+            MAX_TOOL_ARGUMENTS_BYTES,
+            arguments_json.len()
+        )));
+    }
+    let trimmed = arguments_json.trim();
+    if trimmed.is_empty() {
+        return Ok(Value::Object(serde_json::Map::new()));
+    }
+    let parsed: Value = serde_json::from_str(trimmed).map_err(|e| {
+        DaemonError::ContainmentDenied(format!("JSON de argumentos malformado: {e}"))
+    })?;
+    if !parsed.is_object() {
+        return Err(DaemonError::ContainmentDenied(
+            "argumentos de ferramenta devem ser um objeto JSON".to_string(),
+        ));
+    }
+    Ok(parsed)
+}
+
+fn canonicalize_json_value(value: &Value, depth: usize) -> Result<Value, DaemonError> {
+    if depth > MAX_JSON_NESTING_DEPTH {
+        return Err(DaemonError::ContainmentDenied(format!(
+            "profundidade de aninhamento JSON excede o limite de {MAX_JSON_NESTING_DEPTH}"
+        )));
+    }
+    match value {
+        Value::Object(map) => {
+            let mut sorted: BTreeMap<&str, Value> = BTreeMap::new();
+            for (k, v) in map {
+                sorted.insert(k.as_str(), canonicalize_json_value(v, depth + 1)?);
+            }
+            let mut out = serde_json::Map::with_capacity(sorted.len());
+            for (k, v) in sorted {
+                out.insert(k.to_string(), v);
+            }
+            Ok(Value::Object(out))
+        }
+        Value::Array(items) => {
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                out.push(canonicalize_json_value(item, depth + 1)?);
+            }
+            Ok(Value::Array(out))
+        }
+        other => Ok(other.clone()),
+    }
+}
+
+fn scan_json_for_prompt_injection(
+    detector: &PromptInjectionDetector,
+    tool_name: &str,
+    value: &Value,
+    depth: usize,
+) -> Result<(), DaemonError> {
+    if depth > MAX_JSON_NESTING_DEPTH {
+        return Err(DaemonError::ContainmentDenied(format!(
+            "argumentos da ferramenta '{tool_name}' excedem profundidade máxima JSON ({MAX_JSON_NESTING_DEPTH})"
+        )));
+    }
+    match value {
+        Value::String(s) => {
+            let detection = detector.detect(s);
+            if detection.verdict != DetectionVerdict::Clean {
+                return Err(DaemonError::ContainmentDenied(format!(
+                    "prompt injection detectado nos argumentos da ferramenta '{tool_name}' (score={:.2}): {}",
+                    detection.score,
+                    detection.matches.join(", ")
+                )));
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                scan_json_for_prompt_injection(detector, tool_name, item, depth + 1)?;
+            }
+        }
+        Value::Object(map) => {
+            for (k, v) in map {
+                let key_detection = detector.detect(k);
+                if key_detection.verdict != DetectionVerdict::Clean {
+                    return Err(DaemonError::ContainmentDenied(format!(
+                        "prompt injection detectado em chave de argumento da ferramenta '{tool_name}': {}",
+                        key_detection.matches.join(", ")
+                    )));
+                }
+                scan_json_for_prompt_injection(detector, tool_name, v, depth + 1)?;
+            }
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) => {}
+    }
+    Ok(())
+}
+
+/// Digest canônico dos argumentos de uma ferramenta aprovada na Camada 2.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ToolArgumentDigest {
+    /// Nome da ferramenta aprovada.
+    pub tool_name: String,
+    /// Recurso alvo autorizado.
+    pub resource: String,
+    /// Hash BLAKE3 hexadecimal canônico de `arguments_json`.
+    pub arguments_hash_hex: String,
+}
 
 /// Token de capacidade concedendo a um sujeito um conjunto de ações sobre recursos.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -114,6 +257,10 @@ pub struct ContainmentDecision {
     pub attestation_digest_hex: String,
     /// Digest hexadecimal do payload canônico gravado na cadeia temporal.
     pub payload_digest_hex: String,
+    /// Hash BLAKE3 hexadecimal canônico da intenção textual aprovada.
+    pub intent_hash_hex: String,
+    /// Digests canônicos dos argumentos de cada ferramenta aprovada.
+    pub tool_argument_hashes: Vec<ToolArgumentDigest>,
 }
 
 /// Valida um valor JSON contra um subconjunto determinístico de JSON Schema (`ToolDefinition::parameters`).
@@ -236,12 +383,14 @@ pub(crate) fn validate_json_against_schema(
     Ok(())
 }
 
-/// Módulo de contenção determinística combinando `arkhe-kernel-baremetal` e tokens de capacidade.
+/// Módulo de contenção determinística combinando `arkhe-kernel-baremetal`,
+/// validação de argumentos JSON, detecção de prompt injection e tokens de capacidade.
 pub struct DeterministicContainment {
     constitution: ConstitutionalPolicy,
     capability_tokens: Vec<CapabilityToken>,
     denied_tools: Vec<String>,
     tool_schemas: RwLock<HashMap<String, ToolDefinition>>,
+    prompt_detector: PromptInjectionDetector,
     temporal_chain: Mutex<Box<TemporalHashChain>>,
 }
 
@@ -262,6 +411,7 @@ impl DeterministicContainment {
             capability_tokens,
             denied_tools,
             tool_schemas: RwLock::new(HashMap::new()),
+            prompt_detector: PromptInjectionDetector::new(),
             temporal_chain: Mutex::new(Box::new(TemporalHashChain::new(1))),
         })
     }
@@ -295,8 +445,19 @@ impl DeterministicContainment {
         let active_version = self.constitution.version();
         let schemas = self.tool_schemas.read().await;
 
-        // Valida políticas de contenção e esquema de argumentos para cada ferramenta proposta.
+        // Defesa em profundidade: inspeciona também a intenção na Camada 2.
+        let intent_detection = self.prompt_detector.detect(&proposal.intent);
+        if intent_detection.verdict != DetectionVerdict::Clean {
+            return Err(DaemonError::ContainmentDenied(format!(
+                "prompt injection detectado na intenção na camada de contenção: {}",
+                intent_detection.matches.join(", ")
+            )));
+        }
+        let intent_hash_hex = canonical_intent_hash_hex(&proposal.intent);
+
+        // Valida políticas de contenção, tokens, schema e payload `arguments_json` de cada ferramenta.
         let mut approved_tools = Vec::with_capacity(proposal.proposed_tools.len());
+        let mut tool_argument_hashes = Vec::with_capacity(proposal.proposed_tools.len());
         for tool in &proposal.proposed_tools {
             if self.denied_tools.iter().any(|d| d == &tool.name) {
                 return Err(DaemonError::ContainmentDenied(format!(
@@ -321,42 +482,33 @@ impl DeterministicContainment {
                 )));
             }
 
-            // Valida JSON de argumentos contra a definição de parâmetros registrada.
-            let parsed_args: Value = if tool.arguments_json.trim().is_empty() {
-                Value::Object(serde_json::Map::new())
-            } else {
-                serde_json::from_str(&tool.arguments_json).map_err(|e| {
-                    DaemonError::ContainmentDenied(format!(
-                        "JSON de argumentos inválido para ferramenta '{}': {e}",
-                        tool.name
-                    ))
-                })?
-            };
-
-            if !parsed_args.is_object() {
-                return Err(DaemonError::ContainmentDenied(format!(
-                    "arguments_json da ferramenta '{}' deve ser um objeto JSON",
-                    tool.name
-                )));
-            }
-
+            let parsed_args = parse_tool_arguments_object(&tool.arguments_json)?;
+            scan_json_for_prompt_injection(&self.prompt_detector, &tool.name, &parsed_args, 0)?;
             if let Some(def) = schemas.get(&tool.name) {
                 validate_json_against_schema(&tool.name, &parsed_args, &def.parameters)
                     .map_err(DaemonError::ContainmentDenied)?;
             }
+            let arguments_hash_hex = canonical_tool_arguments_hash_hex(&tool.arguments_json)?;
 
             approved_tools.push(tool.name.clone());
+            tool_argument_hashes.push(ToolArgumentDigest {
+                tool_name: tool.name.clone(),
+                resource: tool.resource.clone(),
+                arguments_hash_hex,
+            });
         }
         drop(schemas);
 
         // Registra o selo determinístico no `arkhe-kernel` (TemporalHashChain + watchdog),
-        // vinculando o digest da atestação empírica e os hashes canônicos do payload.
+        // vinculando o digest da atestação empírica e os digests canônicos da intenção e ferramentas.
         watchdog::kick();
         let canonical = serde_json::to_vec(&(
             subject,
             &proposal.session_id,
+            &intent_hash_hex,
             &proposal.plan_summary,
             &approved_tools,
+            &tool_argument_hashes,
             active_version,
             &proposal.attestation.attestation_id,
             &proposal.attestation.evaluator_key_id,
@@ -383,6 +535,8 @@ impl DeterministicContainment {
             approved_tools,
             attestation_digest_hex: proposal.attestation.attestation_digest_hex.clone(),
             payload_digest_hex: proposal.attestation.payload_digest.payload_digest.clone(),
+            intent_hash_hex,
+            tool_argument_hashes,
         })
     }
 }
