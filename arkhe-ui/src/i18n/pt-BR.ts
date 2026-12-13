@@ -442,6 +442,7 @@ export const PT_BR: MessageCatalog = {
       reverifyButton: 'Reverificar pacote',
       loadAnotherButton: 'Carregar outro .ovb',
       resultsTitle: 'Resultado da Verificação',
+      reportLocaleLabel: (locale: string) => `Idioma do relatório: ${locale}`,
       verifyingLabel: 'Verificando pacote localmente…',
       verificationFailedBadge: 'Verificação falhou',
       checklistUnavailableTitle: 'Lista de verificação indisponível para este pacote',

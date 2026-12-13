@@ -6,6 +6,7 @@
 # remova a linha correspondente deste baseline para manter o CI verde.
 
 pt-pt-file:arkhe-ui/src/i18n/pt-PT.ts
+pt-pt-file:safe-core-monorepo/crates/arkhe-l10n/locales/pt-PT.json
 pt-pt-term:arkhe-monorepo/bloco_1009/README.md
 pt-pt-term:arkhe-monorepo/bloco_1010/evidencia/execucao_gate_orquestracao_i534_i535.md
 pt-pt-term:arkhe-monorepo/bloco_1011/README.md

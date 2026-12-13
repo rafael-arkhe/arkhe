@@ -403,7 +403,7 @@ function createAllTenPhasesReport(includeUnmapped = false): OvbVerificationRepor
     phases.push({
       number: 11,
       key: 'custom_wasm_phase',
-      label: '11. Fase experimental em português',
+      label: '11. Experimental custom phase',
       ok: true,
       passedChecks: 1,
       totalChecks: 1,
@@ -445,7 +445,7 @@ function createAllTenPhasesReport(includeUnmapped = false): OvbVerificationRepor
 }
 
 describe('OVB phase label resolver, LangText fallback, and OvbAuditConsole Tabs/status', () => {
-  it('renders all 10 OVB phases in English across OvbVerifierPanel, OvbAuditConsole, and OvbPhaseAccordion with LangText lang="pt-BR" fallback for unmapped keys', async () => {
+  it('renders all 10 OVB phases in English across OvbVerifierPanel, OvbAuditConsole, and OvbPhaseAccordion with LangText lang="en" fallback for unmapped keys', async () => {
     const report = createAllTenPhasesReport(true);
     const expectedEnglishLabels = [
       EN.app.ovb.phases.zip_parse,
@@ -462,12 +462,12 @@ describe('OVB phase label resolver, LangText fallback, and OvbAuditConsole Tabs/
 
     // Direct helper check
     const fallback = resolveOvbPhaseLabel(
-      { key: 'custom_wasm_phase', label: '11. Fase experimental em português' },
+      { key: 'custom_wasm_phase', label: '11. Experimental custom phase' },
       12,
       EN,
     );
     expect(fallback.isFallback).toBe(true);
-    expect(fallback.text).toBe('11. Fase experimental em português');
+    expect(fallback.text).toBe('11. Experimental custom phase');
 
     // 1) OvbVerifierPanel in English mode
     const verifierView = render(
@@ -494,9 +494,9 @@ describe('OVB phase label resolver, LangText fallback, and OvbAuditConsole Tabs/
       expect(verifierView.container.textContent).toContain(label);
     }
     const verifierFallbackLang = verifierView.container.querySelector(
-      '[data-testid="ovb-phase-11"] [data-slot="lang-text"][lang="pt-BR"]',
+      '[data-testid="ovb-phase-11"] [data-slot="lang-text"][lang="en"]',
     );
-    expect(verifierFallbackLang?.textContent).toBe('11. Fase experimental em português');
+    expect(verifierFallbackLang?.textContent).toBe('11. Experimental custom phase');
 
     // 2) OvbAuditConsole in English mode
     const consoleView = render(
@@ -516,9 +516,9 @@ describe('OVB phase label resolver, LangText fallback, and OvbAuditConsole Tabs/
       expect(consoleView.container.textContent).toContain(label);
     }
     const consoleFallbackLang = consoleView.container.querySelector(
-      '[data-testid="ovb-phase-11"] [data-slot="lang-text"][lang="pt-BR"]',
+      '[data-testid="ovb-phase-11"] [data-slot="lang-text"][lang="en"]',
     );
-    expect(consoleFallbackLang?.textContent).toBe('11. Fase experimental em português');
+    expect(consoleFallbackLang?.textContent).toBe('11. Experimental custom phase');
 
     // 3) OvbPhaseAccordion in English mode
     const accordionView = render(
@@ -540,9 +540,9 @@ describe('OVB phase label resolver, LangText fallback, and OvbAuditConsole Tabs/
       expect(accordionView.container.textContent).toContain(label);
     }
     const accordionFallbackLang = accordionView.container.querySelector(
-      '[data-testid="ovb-phase-11"] [data-slot="lang-text"][lang="pt-BR"]',
+      '[data-testid="ovb-phase-11"] [data-slot="lang-text"][lang="en"]',
     );
-    expect(accordionFallbackLang?.textContent).toBe('11. Fase experimental em português');
+    expect(accordionFallbackLang?.textContent).toBe('11. Experimental custom phase');
   });
 
   it('exposes role="status" live verdict bar and shared Tabs keyboard navigation in OvbAuditConsole', async () => {

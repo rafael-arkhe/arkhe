@@ -421,6 +421,7 @@ export interface MessageCatalog {
       readonly reverifyButton: string;
       readonly loadAnotherButton: string;
       readonly resultsTitle: string;
+      readonly reportLocaleLabel: (locale: string) => string;
       readonly verifyingLabel: string;
       readonly verificationFailedBadge: string;
       readonly checklistUnavailableTitle: string;

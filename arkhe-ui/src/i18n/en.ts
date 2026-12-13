@@ -439,6 +439,7 @@ export const EN: MessageCatalog = {
       reverifyButton: 'Re-verify bundle',
       loadAnotherButton: 'Load another .ovb',
       resultsTitle: 'Verification Result',
+      reportLocaleLabel: (locale: string) => `Report locale: ${locale}`,
       verifyingLabel: 'Verifying bundle locally…',
       verificationFailedBadge: 'Verification failed',
       checklistUnavailableTitle: 'Checklist unavailable for this bundle',
