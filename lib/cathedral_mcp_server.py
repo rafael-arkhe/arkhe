@@ -88,6 +88,52 @@ OS_WIDE_SCAN_SUBSYSTEMS = (
 ALLOWED_OS_SUBSYSTEMS = frozenset(OS_WIDE_SCAN_SUBSYSTEMS)
 FAIR_KEYS = ("F", "A", "I", "R")
 
+# Limites estritos de dimensão para dkes_gram_compute
+DKES_MAX_T = 1024
+DKES_MAX_K = 256
+DKES_MAX_VEC_LEN = 4096
+DKES_MAX_ELEMENTS = 1_000_000
+
+
+def validate_dkes_gram_inputs(
+    input_vector: Any, T: Any, K: Any
+) -> tuple[tuple[int, int, int] | None, str | None]:
+    """Valida tipos, positividade e limites de alocação para dkes_gram_compute."""
+    if isinstance(T, bool) or not isinstance(T, (int, np.integer)):
+        return None, "Parameter 'T' must be an integer"
+    t_val = int(T)
+    if t_val < 1 or t_val > DKES_MAX_T:
+        return None, f"Parameter 'T' must be between 1 and {DKES_MAX_T}"
+
+    if isinstance(K, bool) or not isinstance(K, (int, np.integer)):
+        return None, "Parameter 'K' must be an integer"
+    k_val = int(K)
+    if k_val < 1 or k_val > DKES_MAX_K:
+        return None, f"Parameter 'K' must be between 1 and {DKES_MAX_K}"
+
+    if not isinstance(input_vector, list):
+        return None, "Parameter 'input_vector' must be a list of numbers"
+    vec_len = len(input_vector)
+    if vec_len < 1 or vec_len > DKES_MAX_VEC_LEN:
+        return (
+            None,
+            f"Parameter 'input_vector' length must be between 1 and {DKES_MAX_VEC_LEN}",
+        )
+
+    for value in input_vector:
+        if isinstance(value, bool) or not isinstance(value, (int, float, np.integer, np.floating)):
+            return None, "Parameter 'input_vector' must contain only finite numbers"
+        if not math.isfinite(float(value)):
+            return None, "Parameter 'input_vector' must contain only finite numbers"
+
+    if t_val * k_val * vec_len > DKES_MAX_ELEMENTS:
+        return (
+            None,
+            f"Total element count T * K * len(input_vector) exceeds maximum of {DKES_MAX_ELEMENTS}",
+        )
+
+    return (vec_len, t_val, k_val), None
+
 
 def _is_allowed_domain(domain: Any) -> bool:
     """Valida se o domínio é uma string explícita na lista de permissão."""
@@ -259,9 +305,26 @@ class GooseMCPCathedralServer:
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "input_vector": {"type": "array", "items": {"type": "number"}},
-                    "T": {"type": "integer", "default": 8, "description": "GRAM trajectory length"},
-                    "K": {"type": "integer", "default": 4, "description": "GRAM samples per step"},
+                    "input_vector": {
+                        "type": "array",
+                        "items": {"type": "number"},
+                        "minItems": 1,
+                        "maxItems": DKES_MAX_VEC_LEN,
+                    },
+                    "T": {
+                        "type": "integer",
+                        "default": 8,
+                        "minimum": 1,
+                        "maximum": DKES_MAX_T,
+                        "description": "GRAM trajectory length",
+                    },
+                    "K": {
+                        "type": "integer",
+                        "default": 4,
+                        "minimum": 1,
+                        "maximum": DKES_MAX_K,
+                        "description": "GRAM samples per step",
+                    },
                 },
                 "required": ["input_vector"],
             },
@@ -618,6 +681,10 @@ class GooseMCPCathedralServer:
             vec = arguments.get("input_vector", [0.0])
             T = arguments.get("T", 8)
             K = arguments.get("K", 4)
+            validated, error = validate_dkes_gram_inputs(vec, T, K)
+            if error is not None or validated is None:
+                return {"error": error or "Invalid dkes_gram_compute arguments"}
+            vec_len, t_val, k_val = validated
             # Simulação: ensemble RKHS + GRAM
             trajectories = np.random.randn(T, K, len(vec))
             best_idx = np.argmax(np.random.randn(K))

@@ -161,7 +161,7 @@ describe('Inline TrustRootSelector in legacy verifier form', () => {
     await waitForCondition(() =>
       (
         container.querySelector('[data-testid="trust-root-validation-badge"]')?.textContent ?? ''
-      ).includes(PT_BR.trustRoots.picker.validKeysCount(3)),
+      ).includes('3 chaves válidas'),
     );
 
     const select = container.querySelector<HTMLSelectElement>(

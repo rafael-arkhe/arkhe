@@ -149,7 +149,7 @@ function DesktopAppShell() {
       onRetryWasm={onRetryWasm}
       dataTestId="desktop-app"
     >
-      <TabPanel value="ovb">
+      <TabPanel value="ovb" keepMounted={activeTab !== 'legacy-json'}>
         <OvbVerifierPanel
           wasm={wasm}
           onOpenTrustRoots={() => setActiveTab('trust-roots')}

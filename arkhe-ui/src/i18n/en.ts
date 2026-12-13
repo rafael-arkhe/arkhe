@@ -96,7 +96,7 @@ export const EN: MessageCatalog = {
       trustRoots: {
         navLabel: 'Trust Roots',
         title: 'Trust Roots',
-        lede: 'Manage local Ed25519 public key profiles for attestation verification.',
+        lede: 'Manage local ML-DSA-65 (.ovb) and Ed25519 (legacy JSON) public key profiles for offline verification.',
       },
       updates: {
         navLabel: 'Updates',
@@ -152,14 +152,12 @@ export const EN: MessageCatalog = {
       },
       trustRootUi: {
         sectionLabel: 'Trust root profiles',
-        validKeysCount: (count: number) =>
-          count === 1 ? '1 key verified' : `${count} keys verified`,
-        emptyError:
-          'Trust root is empty. Provide at least one ML-DSA-65 (.ovb) or Ed25519 (legacy JSON) public key.',
+        validKeysCount: (count: number) => (count === 1 ? '1 valid key' : `${count} valid keys`),
+        emptyError: 'Trust root is empty. Provide at least one ML-DSA-65 or Ed25519 public key.',
         invalidError: (detail: string | null) =>
           detail
-            ? `Invalid trust root (${detail}). Provide a JSON array of hex ML-DSA-65 (.ovb) or Ed25519 (legacy JSON) public keys.`
-            : 'Invalid trust root. Provide a JSON array of hex ML-DSA-65 (.ovb) or Ed25519 (legacy JSON) public keys.',
+            ? `Invalid trust root (${detail}). Provide a JSON array of hex ML-DSA-65 (.ovb) or 32-byte Ed25519 (legacy JSON) public keys.`
+            : 'Invalid trust root. Provide a JSON array of hex ML-DSA-65 (.ovb) or 32-byte Ed25519 (legacy JSON) public keys.',
         saveProfileButton: 'Save profile',
         renameButton: 'Rename',
         deleteButton: 'Delete',
@@ -454,7 +452,6 @@ export const EN: MessageCatalog = {
       reportLocaleLabel: (locale: string) => `Report locale: ${locale}`,
       verifyingLabel: 'Verifying bundle locally…',
       cancelButton: 'Cancel',
-      configureTrustRootButton: 'Configure trust root',
       retryButton: 'Retry',
       restartVerifierButton: 'Restart verifier',
       dismissErrorButton: 'Dismiss',
@@ -528,6 +525,7 @@ export const EN: MessageCatalog = {
             'One or more cryptographic checks failed. The bundle contents, signatures, or MMR consistency proof do not match the sealed manifest.',
         },
       },
+      configureTrustRootButton: 'Configure trust root',
       phases: {
         zip_parse: '1. ZIP archive parsing',
         manifest_cbor: '2. CBOR manifest',
@@ -952,7 +950,7 @@ export const EN: MessageCatalog = {
   trustRoots: {
     presets: {
       officialName: 'Arkhe Official (Release)',
-      officialDescription: 'Official Arkhe release and witness ML-DSA-65 / Ed25519 public keys.',
+      officialDescription: 'Official Arkhe release and witness ML-DSA-65 and Ed25519 public keys.',
       devLocalName: 'Local development',
       devLocalDescription: 'Local deterministic keys (seeds 1–3) for the verification sample.',
     },
@@ -990,7 +988,7 @@ export const EN: MessageCatalog = {
       subtitle: 'Stored locally in your browser with zero network calls.',
       closeAriaLabel: 'Close trust root profiles drawer',
       ovbScopeNote:
-        'The active profile authorizes ML-DSA-65 signers for offline .ovb bundles and Ed25519 keys for legacy JSON attestations.',
+        'The active trust root profile applies to both ML-DSA-65 (.ovb bundle signers) and Ed25519 (legacy JSON attestation) verification.',
       importButton: 'Import .json',
       importInputAriaLabel: 'Import trust root JSON file',
       newProfileButton: 'New profile',
@@ -1010,7 +1008,7 @@ export const EN: MessageCatalog = {
       renameButton: 'Rename',
       exportButton: 'Export .json',
       deleteButton: 'Delete',
-      fingerprintsLabel: 'Key fingerprints (ML-DSA-65 / Ed25519)',
+      fingerprintsLabel: 'Authorized key fingerprints (ML-DSA-65 / Ed25519)',
       noFingerprints: 'No keys in this trust root.',
       editor: {
         createTitle: 'New custom profile',
@@ -1020,8 +1018,8 @@ export const EN: MessageCatalog = {
         namePlaceholder: 'e.g. Audit Team Keys',
         descriptionLabel: 'Description (optional)',
         descriptionPlaceholder: 'Short note about these witness keys',
-        jsonLabel: 'Trust root JSON (ML-DSA-65 / Ed25519 hex public keys)',
-        jsonPlaceholder: '["<hex ML-DSA-65 or Ed25519 public key>"]',
+        jsonLabel: 'Trust root JSON (ML-DSA-65 or Ed25519 hex public keys)',
+        jsonPlaceholder: '["<hex ML-DSA-65 or 64-char Ed25519 public key>"]',
         validationPending: 'Validating with local WASM verifier…',
         validationUnavailable: 'Local WASM verifier is not ready yet.',
         validationValid: (keyCount: number) =>
@@ -1055,14 +1053,15 @@ export const EN: MessageCatalog = {
       validatingKeys: 'Validating keys…',
       validKeysCount: (count: number) => (count === 1 ? '1 valid key' : `${count} valid keys`),
       invalidTrustRoot: 'Invalid trust root',
-      importValidationFailed: 'The imported file is not a valid ML-DSA-65 / Ed25519 trust root.',
+      importValidationFailed: 'The imported file is not a valid ML-DSA-65 or Ed25519 trust root.',
       emptyNameError: 'Enter a name for the profile.',
       dropzoneSavePrompt: (suggestedName: string) =>
         `Trust root loaded from "${suggestedName}". Save it locally to reuse across sessions.`,
       expandButton: 'Expand',
       collapseButton: 'Collapse',
       activeKeysLabel: 'Active keys:',
-      scopeNote: 'Applies to ML-DSA-65 .ovb bundle signers and Ed25519 legacy JSON attestations.',
+      scopeNote:
+        'Applies to ML-DSA-65 (.ovb bundle signers) and Ed25519 (legacy JSON attestations).',
       newProfileButton: 'New profile',
     },
   },
