@@ -569,6 +569,26 @@ def run_training_loop(
     fisher_acc = jax.tree_util.tree_map(jnp.zeros_like, params)
     fisher_steps = 0
 
+    use_ewc = float(ewc_lambda) > 0.0
+    use_replay = int(replay_buffer_size) > 0
+    if use_ewc:
+        anchor_params = params if ewc_anchor_params is None else ewc_anchor_params
+        if ewc_fisher is not None:
+            fisher_diag = jax.tree_util.tree_map(lambda x: jnp.asarray(x), ewc_fisher)
+            fisher_acc = None
+            fisher_steps = 0
+        else:
+            fisher_diag = jax.tree_util.tree_map(jnp.zeros_like, params)
+            fisher_acc = jax.tree_util.tree_map(jnp.zeros_like, params)
+            fisher_steps = 0
+    else:
+        anchor_params = None
+        fisher_diag = None
+        fisher_acc = None
+        fisher_steps = 0
+
+    replay_buffer = [] if use_replay else None
+
     if eval_key is None:
         key, eval_key = random.split(key)
 
@@ -594,6 +614,10 @@ def run_training_loop(
     if include_m_norm:
         metric_keys.append("M_norm")
     metric_keys.extend(["loss", grad_norm_key, "weight_norm", "states"])
+    if use_ewc:
+        metric_keys.append("ewc_penalty")
+    if use_replay:
+        metric_keys.append("replay_loss")
 
     hist = {k: [] for k in metric_keys}
     hist["aborted"] = False
@@ -731,6 +755,9 @@ def run_training_loop(
 
         params, opt_state = cand_params, cand_opt_state
         B, W1, b1, W2, b2, Lambda = params
+        if use_ewc and fisher_acc is not None:
+            fisher_acc = jax.tree_util.tree_map(lambda a, g: a + g * g, fisher_acc, grads)
+            fisher_steps += 1
         newI, newJ = sample_pair_fn(Lambda, k_pair, pert)
         if replay_capacity > 0:
             active_replay_buffer.append((newI, newJ))

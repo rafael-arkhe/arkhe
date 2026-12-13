@@ -10,20 +10,26 @@ Never bypasses containment review or shadow-run policies enforced by ``arkhe-lea
 
 from __future__ import annotations
 
+import hashlib
 import json
+import math
 import os
 import subprocess
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import blake3
+import numpy as np
 
 WORLD_SCENARIO_DOMAIN = b"AKG:WORLD:SCENARIO:v0\0"
 WORLD_FORECAST_DOMAIN = b"AKG:WORLD:FORECAST:v0\0"
 LEARNING_PROPOSAL_DOMAIN = b"AKG:LEARNING:PROPOSAL:v0\0"
+CONTINUAL_TRANSITION_DOMAIN = b"AKG:CONTINUAL:TRANSITION:v0\0"
+
+FIXED_POINT_SCALE = 1_000_000
 
 WORLD_UNCERTAINTY_BPS = 5000
 WORLD_UNCERTAINTY_NOTE = "reference simulator; causal validity not demonstrated"

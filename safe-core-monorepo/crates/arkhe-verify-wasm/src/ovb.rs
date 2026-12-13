@@ -2237,6 +2237,13 @@ pub fn verify_ovb_bundle_with_locale_inner(
     let mut error = first_failed_phase.and_then(|p| p.error.clone());
     let code = first_failed_phase.and_then(|p| p.code.clone());
     let params = first_failed_phase.and_then(|p| p.params.clone());
+    if should_localize_diags {
+        if let Some(code_str) = code.as_deref() {
+            if let Some(localized) = localize_ovb_diag(code_str, params.as_ref(), locale) {
+                error = Some(localized);
+            }
+        }
+    }
 
     if locale != Locale::EnUs {
         for phase in &mut phases {
