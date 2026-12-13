@@ -13,6 +13,8 @@ export interface CliOvbCheckReport {
   label: string;
   ok: boolean;
   detail: string | null;
+  code?: string;
+  params?: Record<string, string>;
 }
 
 export interface CliOvbPhaseReport {
@@ -24,6 +26,8 @@ export interface CliOvbPhaseReport {
   total_checks: number;
   checks: CliOvbCheckReport[];
   error: string | null;
+  code?: string;
+  params?: Record<string, string>;
 }
 
 export interface CliOvbMetadata {
@@ -46,6 +50,8 @@ export interface CliOvbReceiptSummary {
   expected_blake3_hex: string | null;
   ok: boolean;
   error: string | null;
+  code?: string;
+  params?: Record<string, string>;
 }
 
 export interface CliOvbVerificationReport {
@@ -58,6 +64,8 @@ export interface CliOvbVerificationReport {
   metadata: CliOvbMetadata;
   receipts: CliOvbReceiptSummary[];
   error: string | null;
+  code?: string;
+  params?: Record<string, string>;
 }
 
 /**
@@ -83,8 +91,12 @@ export function toCliOvbReport(report: OvbVerificationReport): CliOvbVerificatio
         label: check.label,
         ok: check.ok,
         detail: check.detail,
+        ...(check.code ? { code: check.code } : {}),
+        ...(check.params ? { params: check.params } : {}),
       })),
       error: phase.error,
+      ...(phase.code ? { code: phase.code } : {}),
+      ...(phase.params ? { params: phase.params } : {}),
     })),
     metadata: {
       format_version: report.metadata.formatVersion,
@@ -105,8 +117,12 @@ export function toCliOvbReport(report: OvbVerificationReport): CliOvbVerificatio
       expected_blake3_hex: receipt.expectedBlake3Hex,
       ok: receipt.ok,
       error: receipt.error,
+      ...(receipt.code ? { code: receipt.code } : {}),
+      ...(receipt.params ? { params: receipt.params } : {}),
     })),
     error: report.error,
+    ...(report.code ? { code: report.code } : {}),
+    ...(report.params ? { params: report.params } : {}),
   };
 }
 

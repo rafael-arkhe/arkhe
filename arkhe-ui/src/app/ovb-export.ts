@@ -15,6 +15,8 @@ export interface CliOvbCheckReport {
   label: string;
   ok: boolean;
   detail: string | null;
+  code?: string;
+  params?: Record<string, string>;
 }
 
 export interface CliOvbPhaseReport {
@@ -26,6 +28,8 @@ export interface CliOvbPhaseReport {
   total_checks: number;
   checks: CliOvbCheckReport[];
   error: string | null;
+  code?: string;
+  params?: Record<string, string>;
 }
 
 export interface CliOvbReceiptSummary {
@@ -36,6 +40,8 @@ export interface CliOvbReceiptSummary {
   expected_blake3_hex: string | null;
   ok: boolean;
   error: string | null;
+  code?: string;
+  params?: Record<string, string>;
 }
 
 export interface CliOvbMetadata {
@@ -60,6 +66,8 @@ export interface CliOvbVerificationReport {
   metadata: CliOvbMetadata;
   receipts: CliOvbReceiptSummary[];
   error: string | null;
+  code?: string;
+  params?: Record<string, string>;
 }
 
 function toCliCheck(check: OvbCheckReport): CliOvbCheckReport {
@@ -68,6 +76,8 @@ function toCliCheck(check: OvbCheckReport): CliOvbCheckReport {
     label: check.label,
     ok: check.ok,
     detail: check.detail,
+    ...(check.code ? { code: check.code } : {}),
+    ...(check.params ? { params: check.params } : {}),
   };
 }
 
@@ -81,6 +91,8 @@ function toCliPhase(phase: OvbPhaseReport): CliOvbPhaseReport {
     total_checks: phase.totalChecks,
     checks: phase.checks.map(toCliCheck),
     error: phase.error,
+    ...(phase.code ? { code: phase.code } : {}),
+    ...(phase.params ? { params: phase.params } : {}),
   };
 }
 
@@ -93,6 +105,8 @@ function toCliReceipt(receipt: OvbReceiptSummary): CliOvbReceiptSummary {
     expected_blake3_hex: receipt.expectedBlake3Hex,
     ok: receipt.ok,
     error: receipt.error,
+    ...(receipt.code ? { code: receipt.code } : {}),
+    ...(receipt.params ? { params: receipt.params } : {}),
   };
 }
 
@@ -125,6 +139,8 @@ export function toCliOvbReport(report: OvbVerificationReport): CliOvbVerificatio
     metadata: toCliMetadata(report.metadata),
     receipts: report.receipts.map(toCliReceipt),
     error: report.error,
+    ...(report.code ? { code: report.code } : {}),
+    ...(report.params ? { params: report.params } : {}),
   };
 }
 

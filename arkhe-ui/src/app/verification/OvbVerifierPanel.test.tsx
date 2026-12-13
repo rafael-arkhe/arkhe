@@ -1,3 +1,4 @@
+import { LocaleProvider, useLocale } from '@arkhe/ui';
 import { act } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -143,5 +144,136 @@ describe('OvbVerifierPanel trust-root enforcement', () => {
     expect(verdict?.className).toContain('ovb-pill--verified');
     expect(verdict?.getAttribute('data-verdict-kind')).toBe('verified');
     expect(container.querySelector('[data-testid="ovb-untrusted-signer-warning"]')).toBeNull();
+  });
+});
+
+function LocaleSwitchHelper() {
+  const { setLocale } = useLocale();
+  return (
+    <div>
+      <button type="button" data-testid="set-en" onClick={() => setLocale('en')}>
+        EN
+      </button>
+      <button type="button" data-testid="set-pt-br" onClick={() => setLocale('pt-BR')}>
+        PT-BR
+      </button>
+      <button type="button" data-testid="set-pt-pt" onClick={() => setLocale('pt-PT')}>
+        PT-PT
+      </button>
+    </div>
+  );
+}
+
+describe('OvbVerifierPanel error mapping and live locale switching', () => {
+  it('maps verification errors through mapOvbError with collapsed TechnicalDetails and updates live on locale switch without re-running WASM', async () => {
+    const verifyOvbBundle = vi.fn(async () => {
+      throw new Error('corrupted zip central directory');
+    });
+    const api = makeVerifyApi(verifyOvbBundle);
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="en" storageKey="test-ovb-panel-error-locale">
+        <LocaleSwitchHelper />
+        <OvbVerifierPanel wasm={{ kind: 'ready', api }} />
+      </LocaleProvider>,
+    );
+    await flushAsync();
+
+    expect(verifyOvbBundle).toHaveBeenCalledTimes(1);
+
+    const banner = container.querySelector('[data-testid="ovb-error-banner"]');
+    expect(banner).not.toBeNull();
+    expect(banner?.getAttribute('data-error-category')).toBe('ovb-invalid-archive');
+    expect(banner?.textContent).toContain('.ovb');
+    expect(banner?.textContent).toContain('Technical details');
+
+    // TechnicalDetails should be collapsed by default (aria-expanded="false").
+    const toggleBtn = banner?.querySelector('button[aria-expanded]') as HTMLButtonElement | null;
+    expect(toggleBtn).not.toBeNull();
+    expect(toggleBtn?.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => {
+      toggleBtn?.click();
+    });
+    expect(toggleBtn?.getAttribute('aria-expanded')).toBe('true');
+    expect(banner?.textContent).toContain('corrupted zip central directory');
+
+    // Switch to pt-BR: banner updates immediately without re-calling verifyOvbBundle.
+    await act(async () => {
+      (container.querySelector('[data-testid="set-pt-br"]') as HTMLButtonElement).click();
+    });
+    expect(verifyOvbBundle).toHaveBeenCalledTimes(1);
+    expect(banner?.textContent).toContain('Detalhes técnicos');
+    expect(banner?.textContent).not.toContain('Technical details');
+
+    // Switch to pt-PT: European Portuguese wording appears without re-calling verifyOvbBundle.
+    await act(async () => {
+      (container.querySelector('[data-testid="set-pt-pt"]') as HTMLButtonElement).click();
+    });
+    expect(verifyOvbBundle).toHaveBeenCalledTimes(1);
+    expect(banner?.textContent).toContain('ficheiro');
+  });
+
+  it('localizes structured phase diagnostics and renders monospace code pill across locales without re-running WASM', async () => {
+    const verifyOvbBundle = vi.fn(async () =>
+      makeReport({
+        ok: false,
+        verdictKind: 'integrity_violation',
+        passedPhases: 6,
+        totalPhases: 10,
+        passedChecks: 40,
+        totalChecks: 45,
+        code: 'OVB_DIGEST_MISMATCH',
+        params: { path: 'receipts/04.cbor' },
+        error: 'BLAKE3 digest mismatch on receipts/04.cbor',
+        phases: [
+          {
+            number: 5,
+            key: 'file_integrity',
+            label: '5. File integrity',
+            ok: false,
+            passedChecks: 4,
+            totalChecks: 6,
+            checks: [],
+            code: 'OVB_DIGEST_MISMATCH',
+            params: { path: 'receipts/04.cbor' },
+            error: 'BLAKE3 digest mismatch on receipts/04.cbor',
+          },
+        ],
+      }),
+    );
+    const api = makeVerifyApi(verifyOvbBundle);
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="en" storageKey="test-ovb-panel-phase-locale">
+        <LocaleSwitchHelper />
+        <OvbVerifierPanel wasm={{ kind: 'ready', api }} />
+      </LocaleProvider>,
+    );
+    await flushAsync();
+
+    expect(verifyOvbBundle).toHaveBeenCalledTimes(1);
+    const phase5 = container.querySelector('[data-testid="ovb-phase-5"]');
+    expect(phase5?.textContent).toContain('BLAKE3 digest mismatch on receipts/04.cbor');
+    expect(container.querySelector('[data-testid="ovb-phase-5-code"]')?.textContent).toBe(
+      'OVB_DIGEST_MISMATCH',
+    );
+
+    // Switch to pt-BR without re-running WASM.
+    await act(async () => {
+      (container.querySelector('[data-testid="set-pt-br"]') as HTMLButtonElement).click();
+    });
+    expect(verifyOvbBundle).toHaveBeenCalledTimes(1);
+    expect(phase5?.textContent).toContain('Resumo BLAKE3 divergente em receipts/04.cbor');
+    expect(phase5?.textContent).toContain('5. Integridade de arquivos');
+    expect(container.querySelector('[data-testid="ovb-phase-5-code"]')?.textContent).toBe(
+      'OVB_DIGEST_MISMATCH',
+    );
+
+    // Switch to pt-PT without re-running WASM.
+    await act(async () => {
+      (container.querySelector('[data-testid="set-pt-pt"]') as HTMLButtonElement).click();
+    });
+    expect(verifyOvbBundle).toHaveBeenCalledTimes(1);
+    expect(phase5?.textContent).toContain('5. Integridade de ficheiros');
   });
 });
