@@ -6,7 +6,7 @@ import json
 import logging
 import sys
 from datetime import datetime, timezone
-from typing import Dict, Any, Optional
+from typing import Any
 
 _LOG_CONFIGURED = False
 
@@ -43,7 +43,7 @@ def get_logger(name: str) -> logging.Logger:
 
 def log_structured(name: str, event: str, **fields: Any) -> None:
     """Emite um log estruturado em JSON."""
-    payload: Dict[str, Any] = {
+    payload: dict[str, Any] = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "logger": name,
         "event": event,

@@ -132,6 +132,63 @@ describe('mapOvbError', () => {
     expect(mapped.hint).toBe(PT_BR.errors.ovb.tamperFailed.hint);
   });
 
+  it('classifica crash do worker isolado em pt-BR, pt-PT e en', () => {
+    const raw = '[ERR_WORKER_CRASH] RuntimeError: unreachable';
+    const br = mapOvbError(new Error(raw), PT_BR);
+    expect(br.category).toBe('ovb-worker-crash');
+    expect(br.summary).toBe(PT_BR.errors.ovb.workerCrash.summary);
+    expect(br.hint).toBe(PT_BR.errors.ovb.workerCrash.hint);
+    expect(br.rawDetail).toBe(raw);
+
+    const pt = mapOvbError(new Error('Erro inesperado no Web Worker de verificação WASM.'), PT_PT);
+    expect(pt.category).toBe('ovb-worker-crash');
+    expect(pt.summary).toBe(PT_PT.errors.ovb.workerCrash.summary);
+    expect(pt.hint).toBe(PT_PT.errors.ovb.workerCrash.hint);
+
+    const en = mapOvbError(new Error('WebAssembly out of memory'), EN);
+    expect(en.category).toBe('ovb-worker-crash');
+    expect(en.summary).toBe(EN.errors.ovb.workerCrash.summary);
+    expect(en.hint).toBe(EN.errors.ovb.workerCrash.hint);
+  });
+
+  it('classifica timeout do worker isolado em pt-BR, pt-PT e en', () => {
+    const raw =
+      '[ERR_WORKER_TIMEOUT] Isolated verification worker exceeded the 15000ms time limit.';
+    const br = mapOvbError(new Error(raw), PT_BR);
+    expect(br.category).toBe('ovb-worker-timeout');
+    expect(br.summary).toBe(PT_BR.errors.ovb.workerTimeout.summary);
+    expect(br.hint).toBe(PT_BR.errors.ovb.workerTimeout.hint);
+    expect(br.rawDetail).toBe(raw);
+
+    const pt = mapOvbError('tempo limite excedido', PT_PT);
+    expect(pt.category).toBe('ovb-worker-timeout');
+    expect(pt.summary).toBe(PT_PT.errors.ovb.workerTimeout.summary);
+
+    const en = mapOvbError(new Error('Verification timed out'), EN);
+    expect(en.category).toBe('ovb-worker-timeout');
+    expect(en.summary).toBe(EN.errors.ovb.workerTimeout.summary);
+    expect(en.hint).toBe(EN.errors.ovb.workerTimeout.hint);
+  });
+
+  it('classifica cancelamento pelo utilizador em pt-BR, pt-PT e en', () => {
+    const abortErr = new Error('[ERR_WORKER_ABORTED] Verificação cancelada pelo utilizador.');
+    abortErr.name = 'AbortError';
+
+    const br = mapOvbError(abortErr, PT_BR);
+    expect(br.category).toBe('ovb-cancelled');
+    expect(br.summary).toBe(PT_BR.errors.ovb.cancelled.summary);
+    expect(br.hint).toBe(PT_BR.errors.ovb.cancelled.hint);
+
+    const pt = mapOvbError(abortErr, PT_PT);
+    expect(pt.category).toBe('ovb-cancelled');
+    expect(pt.summary).toBe(PT_PT.errors.ovb.cancelled.summary);
+
+    const en = mapOvbError(new Error('Verification cancelled by the user.'), EN);
+    expect(en.category).toBe('ovb-cancelled');
+    expect(en.summary).toBe(EN.errors.ovb.cancelled.summary);
+    expect(en.hint).toBe(EN.errors.ovb.cancelled.hint);
+  });
+
   it('usa fallbackDetail para valores vazios ou não-Error em mapOvbError', () => {
     const empty = mapOvbError(new Error('   '));
     expect(empty.category).toBe('ovb-unknown');

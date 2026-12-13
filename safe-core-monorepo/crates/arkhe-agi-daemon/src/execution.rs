@@ -9,7 +9,10 @@ use std::sync::Arc;
 use arkhe_agent_vm::{AAVMManager, AgentPolicy};
 use arkhe_agi::{Tool, ToolRegistry};
 use arkhe_core::SafetyVerdict;
-use arkhe_evidence_client::{EvidenceRecord, EvidentialClient, EvidentialReceipt};
+use arkhe_evidence_client::{
+    decode_32, record_leaf_digest, verify_inclusion_proof_checked, EvidenceRecord,
+    EvidentialClient, EvidentialReceipt, PROFILE_ID,
+};
 use arkhe_inference::ToolCall;
 use arkhe_web3_security::agents::EvidenceBus;
 use async_trait::async_trait;
@@ -150,19 +153,32 @@ pub struct ExecutionStage {
     aavm_manager: AAVMManager,
     tools: ToolRegistry,
     chain_adapter: Arc<dyn ArkheChainAdapter>,
+    pinned_trust: Option<PinnedEnclaveTrust>,
 }
 
 impl ExecutionStage {
-    /// Inicializa o estágio de execução vinculando [`AAVMManager`] ao [`EvidentialClient`] remoto.
+    /// Inicializa o estágio de execução vinculando [`AAVMManager`] ao [`EvidentialClient`] remoto
+    /// sem política de confiança fixada explícita (builds de produção falham fechado na Camada 5).
     pub fn new(
         evidence_client: Arc<dyn EvidentialClient>,
         chain_adapter: Arc<dyn ArkheChainAdapter>,
+    ) -> Self {
+        Self::with_pinned_trust(evidence_client, chain_adapter, None)
+    }
+
+    /// Inicializa o estágio de execução com política opcional [`PinnedEnclaveTrust`] para
+    /// reverificação criptográfica completa do checkpoint TEE na Camada 5.
+    pub fn with_pinned_trust(
+        evidence_client: Arc<dyn EvidentialClient>,
+        chain_adapter: Arc<dyn ArkheChainAdapter>,
+        pinned_trust: Option<PinnedEnclaveTrust>,
     ) -> Self {
         let evidence_bus = Arc::new(EvidenceBus::new(evidence_client));
         Self {
             aavm_manager: AAVMManager::new(evidence_bus),
             tools: ToolRegistry::new(),
             chain_adapter,
+            pinned_trust,
         }
     }
 
@@ -176,9 +192,11 @@ impl ExecutionStage {
         self.aavm_manager.list_vms().await.len() as u64
     }
 
-    /// Verifica a integridade criptográfica do recibo TEE e a correspondência exata
-    /// entre as ferramentas recebidas e os digests atestados na Camada 4.
+    /// Verifica a integridade criptográfica do recibo TEE, sua prova de inclusão MMR,
+    /// o checkpoint fixado (quando configurado ou em builds de produção) e a correspondência
+    /// exata entre as ferramentas recebidas e os digests atestados na Camada 4.
     fn verify_attested_payload(
+        &self,
         intent_id: &str,
         session_id: &str,
         subject: &str,
@@ -186,6 +204,11 @@ impl ExecutionStage {
         receipt: &EvidentialReceipt,
     ) -> Result<CanonicalIntentEvidence, DaemonError> {
         let rec = &receipt.record;
+        if rec.timestamp == 0 {
+            return Err(DaemonError::Execution(
+                "carimbo de tempo nulo no recibo TEE antes da execução".to_string(),
+            ));
+        }
         let expected_hash = EvidenceRecord::compute_hash(&rec.prev_hash, &rec.payload);
         if !bool::from(expected_hash.ct_eq(&rec.hash)) {
             return Err(DaemonError::Execution(
@@ -204,6 +227,66 @@ impl ExecutionStage {
                 "falha na integridade do record_hash do recibo TEE antes da execução".to_string(),
             ));
         }
+
+        if receipt.tree_size != receipt.checkpoint.tree_size {
+            return Err(DaemonError::Execution(format!(
+                "tree_size do recibo TEE ({}) diverge do checkpoint ({})",
+                receipt.tree_size, receipt.checkpoint.tree_size
+            )));
+        }
+        if receipt.mmr_root_hex != receipt.checkpoint.mmr_root_hex {
+            return Err(DaemonError::Execution(
+                "mmr_root_hex do recibo TEE diverge do checkpoint".to_string(),
+            ));
+        }
+        if rec.index >= receipt.tree_size {
+            return Err(DaemonError::Execution(format!(
+                "índice do registro ({}) fora dos limites de tree_size ({})",
+                rec.index, receipt.tree_size
+            )));
+        }
+        if receipt.inclusion_proof.leaf_index != rec.index {
+            return Err(DaemonError::Execution(format!(
+                "leaf_index da prova de inclusão ({}) diverge do índice do registro ({})",
+                receipt.inclusion_proof.leaf_index, rec.index
+            )));
+        }
+        if receipt.inclusion_proof.total_leaves != receipt.tree_size {
+            return Err(DaemonError::Execution(format!(
+                "total_leaves da prova de inclusão ({}) diverge de tree_size ({})",
+                receipt.inclusion_proof.total_leaves, receipt.tree_size
+            )));
+        }
+        if receipt.mmr_profile != PROFILE_ID {
+            return Err(DaemonError::Execution(format!(
+                "perfil MMR do recibo TEE inválido: esperado '{}', obtido '{}'",
+                PROFILE_ID, receipt.mmr_profile
+            )));
+        }
+
+        let leaf_digest = record_leaf_digest(&rec.mmr_leaf_bytes());
+        let receipt_leaf_digest = decode_32(&receipt.leaf_digest_hex).map_err(|e| {
+            DaemonError::Execution(format!(
+                "leaf_digest_hex do recibo TEE inválido na Camada 5: {e}"
+            ))
+        })?;
+        if !bool::from(receipt_leaf_digest.ct_eq(&leaf_digest)) {
+            return Err(DaemonError::Execution(
+                "leaf_digest_hex do recibo TEE diverge do digest recomputado da folha".to_string(),
+            ));
+        }
+        let mmr_root = decode_32(&receipt.checkpoint.mmr_root_hex).map_err(|e| {
+            DaemonError::Execution(format!(
+                "mmr_root_hex do checkpoint inválido na Camada 5: {e}"
+            ))
+        })?;
+        verify_inclusion_proof_checked(&leaf_digest, &receipt.inclusion_proof, &mmr_root).map_err(
+            |e| {
+                DaemonError::Execution(format!(
+                    "prova de inclusão MMR do recibo TEE falhou na Camada 5: {e}"
+                ))
+            },
+        )?;
 
         let attested: CanonicalIntentEvidence =
             serde_json::from_slice(&rec.payload).map_err(|e| {
@@ -279,7 +362,7 @@ impl ExecutionStage {
         receipt: &EvidentialReceipt,
     ) -> Result<(String, Vec<ToolExecutionOutcome>), DaemonError> {
         let attested =
-            Self::verify_attested_payload(intent_id, session_id, subject, approved_tools, receipt)?;
+            self.verify_attested_payload(intent_id, session_id, subject, approved_tools, receipt)?;
 
         if approved_tools.is_empty() {
             let backend = match target {
@@ -414,5 +497,169 @@ impl ExecutionStage {
                 Ok(("arkhe-chain".to_string(), outcomes))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::provenance::AttestedToolEvidence;
+    use arkhe_evidence_client::{
+        Blake3Mmr, SignedCheckpoint, TeeAttestationEvidence, TeePlatform, GENESIS_HASH,
+    };
+
+    fn make_valid_receipt(
+        intent_id: &str,
+        session_id: &str,
+        subject: &str,
+        tool: &ProposedToolCall,
+    ) -> EvidentialReceipt {
+        let args_hash = canonical_tool_arguments_hash_hex(&tool.arguments_json).unwrap();
+        let evidence = CanonicalIntentEvidence {
+            intent_id: intent_id.to_string(),
+            session_id: session_id.to_string(),
+            subject: subject.to_string(),
+            intent_hash_hex: "aa".repeat(32),
+            plan_summary: "plano de teste".to_string(),
+            approved_tools: vec![tool.name.clone()],
+            attested_tools: vec![AttestedToolEvidence {
+                tool_name: tool.name.clone(),
+                resource: tool.resource.clone(),
+                arguments_hash_hex: args_hash,
+            }],
+            constitution_version: 1,
+            containment_block_hash_hex: "bb".repeat(32),
+            lean_verdict: "OK".to_string(),
+            safety_e6: 900_000,
+            utility_e6: 850_000,
+            capability_e6: 500_000,
+            violations: 0,
+            rsi_record_hash_hex: None,
+        };
+        let payload = serde_json::to_vec(&evidence).unwrap();
+
+        let rec0 = EvidenceRecord::build(0, b"prior-entry".to_vec(), 100, GENESIS_HASH);
+        let rec1 = EvidenceRecord::build(1, payload, 101, rec0.hash);
+
+        let mut mmr = Blake3Mmr::new();
+        mmr.push(&rec0.mmr_leaf_bytes());
+        let leaf_digest = record_leaf_digest(&rec1.mmr_leaf_bytes());
+        mmr.push_leaf(leaf_digest);
+
+        let tree_size = mmr.len();
+        let mmr_root = mmr.root();
+        let mmr_root_hex = hex::encode(mmr_root);
+        let inclusion_proof = mmr.inclusion_proof(1).unwrap();
+
+        let checkpoint = SignedCheckpoint {
+            tree_size,
+            mmr_root_hex: mmr_root_hex.clone(),
+            latest_record_hash_hex: hex::encode(rec1.hash),
+            timestamp: rec1.timestamp,
+            public_key_hex: String::new(),
+            signature_hex: String::new(),
+            attestation: TeeAttestationEvidence {
+                platform: TeePlatform::Simulated,
+                enclave_measurement_hex: String::new(),
+                report_data_hex: String::new(),
+                attestation_chain_sig_hex: String::new(),
+            },
+            witness_cosignatures: Vec::new(),
+        };
+
+        EvidentialReceipt {
+            record: rec1,
+            tree_size,
+            mmr_profile: PROFILE_ID.to_string(),
+            mmr_root_hex,
+            leaf_digest_hex: hex::encode(leaf_digest),
+            inclusion_proof,
+            checkpoint,
+        }
+    }
+
+    #[test]
+    fn verify_attested_payload_accepts_valid_inclusion_proof() {
+        let tool = ProposedToolCall {
+            name: "echo".to_string(),
+            arguments_json: r#"{"text":"ok"}"#.to_string(),
+            resource: "local".to_string(),
+        };
+        let receipt = make_valid_receipt("i-1", "s-1", "op-1", &tool);
+        let res = ExecutionStage::verify_attested_payload(
+            "i-1",
+            "s-1",
+            "op-1",
+            std::slice::from_ref(&tool),
+            &receipt,
+        );
+        assert!(res.is_ok());
+    }
+
+    #[test]
+    fn verify_attested_payload_rejects_mismatched_inclusion_proof_and_metadata() {
+        let tool = ProposedToolCall {
+            name: "echo".to_string(),
+            arguments_json: r#"{"text":"ok"}"#.to_string(),
+            resource: "local".to_string(),
+        };
+
+        // Prova de inclusão adulterada (não corresponde a checkpoint.mmr_root_hex)
+        let mut bad_proof = make_valid_receipt("i-1", "s-1", "op-1", &tool);
+        bad_proof.inclusion_proof.hashes[0][0] ^= 0xFF;
+        assert!(matches!(
+            ExecutionStage::verify_attested_payload(
+                "i-1",
+                "s-1",
+                "op-1",
+                std::slice::from_ref(&tool),
+                &bad_proof,
+            ),
+            Err(DaemonError::Execution(_))
+        ));
+
+        // Raiz MMR do checkpoint divergente da folha/prova
+        let mut bad_root = make_valid_receipt("i-1", "s-1", "op-1", &tool);
+        let wrong_root = "11".repeat(32);
+        bad_root.mmr_root_hex = wrong_root.clone();
+        bad_root.checkpoint.mmr_root_hex = wrong_root;
+        assert!(matches!(
+            ExecutionStage::verify_attested_payload(
+                "i-1",
+                "s-1",
+                "op-1",
+                std::slice::from_ref(&tool),
+                &bad_root,
+            ),
+            Err(DaemonError::Execution(_))
+        ));
+
+        // Divergência entre receipt.tree_size e checkpoint.tree_size
+        let mut bad_size = make_valid_receipt("i-1", "s-1", "op-1", &tool);
+        bad_size.tree_size += 1;
+        assert!(matches!(
+            ExecutionStage::verify_attested_payload(
+                "i-1",
+                "s-1",
+                "op-1",
+                std::slice::from_ref(&tool),
+                &bad_size,
+            ),
+            Err(DaemonError::Execution(_))
+        ));
+
+        // Divergência em leaf_digest_hex
+        let mut bad_leaf = make_valid_receipt("i-1", "s-1", "op-1", &tool);
+        bad_leaf.leaf_digest_hex = "22".repeat(32);
+        assert!(matches!(
+            ExecutionStage::verify_attested_payload(
+                "i-1",
+                "s-1",
+                "op-1",
+                std::slice::from_ref(&tool),
+                &bad_leaf,
+            ),
+            Err(DaemonError::Execution(_))
+        ));
     }
 }

@@ -13,9 +13,8 @@ VETAGEM:
 
 from __future__ import annotations
 
-from typing import Dict, Optional
 
-PHI_TARGET = 0.618       # Auric gap (Gap-1 familia: 0.577350..0.999900)
+PHI_TARGET = 0.618  # Auric gap (Gap-1 familia: 0.577350..0.999900)
 KLR_DEFAULT = 0.5
 LR_MAX = 1.0
 LR_MIN = 0.05
@@ -25,7 +24,7 @@ class _MemStore:
     """Fallback em memoria quando redis nao esta disponivel."""
 
     def __init__(self) -> None:
-        self._data: Dict[str, object] = {}
+        self._data: dict[str, object] = {}
 
     def set(self, k: str, v: object) -> None:
         self._data[k] = v
@@ -37,7 +36,7 @@ class _MemStore:
 class SelfCalibratorBridge:
     """Ajusta LR em funcao da coerencia e encaminha observacoes TGN."""
 
-    def __init__(self, redis_url: Optional[str] = None, klr: float = KLR_DEFAULT) -> None:
+    def __init__(self, redis_url: str | None = None, klr: float = KLR_DEFAULT) -> None:
         self.klr = klr
         self._store: object
         if redis_url:

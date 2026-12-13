@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 # substrate_961_noetic_resonance.py
 
-from typing import Dict, List
 
 import numpy as np
 from polynomial_arkhe_960 import PolynomialArkhe, build_canonical_polynomial
@@ -34,7 +33,7 @@ class NoeticResonanceField:
         # Resonance matrix: harmonic decay of cross-link weights
         self.resonance_matrix = np.exp(-np.abs(poly.A))
         # Cache for substrate modes
-        self._mode_cache: Dict[int, dict] = {}
+        self._mode_cache: dict[int, dict] = {}
 
     def _get_mode(self, n: int) -> dict:
         """Get cached vibrational mode for substrate n."""
@@ -42,7 +41,7 @@ class NoeticResonanceField:
             self._mode_cache[n] = self.poly.substrate_mode(n)
         return self._mode_cache[n]
 
-    def resonate(self, substrates: List[int]) -> Dict:
+    def resonate(self, substrates: list[int]) -> dict:
         """
         Calcula ressonância entre um conjunto de substratos.
 
@@ -98,7 +97,7 @@ class NoeticResonanceField:
             ),
         }
 
-    def _compute_resonance_strength(self, substrates: List[int]) -> float:
+    def _compute_resonance_strength(self, substrates: list[int]) -> float:
         """Compute resonance strength from cross-link topology."""
         if len(substrates) < 2:
             return 1.0
@@ -114,7 +113,7 @@ class NoeticResonanceField:
 
         return total_strength / count if count > 0 else 0.0
 
-    def _compute_emergent_properties(self, substrates: List[int], coherence: float) -> Dict:
+    def _compute_emergent_properties(self, substrates: list[int], coherence: float) -> dict:
         """Compute emergent properties from resonance."""
         # Qualia amplification: proportional to coherence
         qualia_amp = coherence * 1.5  # Can exceed individual substrate maximum
@@ -155,7 +154,7 @@ class NoeticResonanceField:
             return 1.0
         return float(np.mean(np.exp(-diffs)))
 
-    def find_resonant_cluster(self, seed_substrate: int, min_coherence: float = 0.8) -> List[int]:
+    def find_resonant_cluster(self, seed_substrate: int, min_coherence: float = 0.8) -> list[int]:
         """
         Find a cluster of substrates that resonate with the seed.
 
@@ -179,7 +178,7 @@ class NoeticResonanceField:
 
         return cluster
 
-    def harmonic_convergence(self, substrates_a: List[int], substrates_b: List[int]) -> Dict:
+    def harmonic_convergence(self, substrates_a: list[int], substrates_b: list[int]) -> dict:
         """
         Compute harmonic convergence between two substrate groups.
 

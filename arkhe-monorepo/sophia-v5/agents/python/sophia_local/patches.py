@@ -13,8 +13,7 @@ from __future__ import annotations
 import json
 import math
 import random
-from dataclasses import dataclass, field, asdict
-from typing import Dict, List, Optional
+from dataclasses import dataclass, field
 
 # Gap-1 — Bounds constitucionais de Φ_C
 PHI_C_MIN = 0.577350
@@ -56,7 +55,7 @@ class QuantumEntanglementCoefficient:
     q: float = 0.0
     trials: int = 0
 
-    def measure_from_twin_study(self, responses: List[float]) -> float:
+    def measure_from_twin_study(self, responses: list[float]) -> float:
         if not responses:
             return self.q
         mean = sum(responses) / len(responses)
@@ -86,13 +85,13 @@ class MicrotubuleQEDCavity:
     kappa: float = 1e5  # taxa de decoerência (s^-1)
     temperature: int = 5  # número médio de fótons térmicos
 
-    def simulate_cavity_dynamics(self, time_s: float, steps: int) -> List[float]:
+    def simulate_cavity_dynamics(self, time_s: float, steps: int) -> list[float]:
         """Amplitude de excitação da cavidade ao longo do tempo.
 
         Modelo simplificado: E(t) = exp(-kappa*t) com ruído térmico.
         """
         dt = time_s / max(steps, 1)
-        out: List[float] = []
+        out: list[float] = []
         for i in range(steps):
             t = i * dt
             thermal = math.sqrt(self.temperature) * 0.05 * math.sin(2 * math.pi * t * 1e6)
@@ -107,16 +106,18 @@ class MicrotubuleQEDCavity:
 class SophiaPatches:
     """Container de execução dos patches #19–22 e coleta de métricas."""
 
-    def __init__(self, *, psi_initial: float = PHI_C_MIN, jitter: float = 0.01,
-                 seed: Optional[int] = None) -> None:
+    def __init__(
+        self, *, psi_initial: float = PHI_C_MIN, jitter: float = 0.01, seed: int | None = None
+    ) -> None:
         rng = random.Random(seed)
-        self.unified = UnifiedCoherenceField(value=clamp(psi_initial, PHI_C_MIN, PHI_C_MAX),
-                                             jitter=jitter, _rng=rng)
+        self.unified = UnifiedCoherenceField(
+            value=clamp(psi_initial, PHI_C_MIN, PHI_C_MAX), jitter=jitter, _rng=rng
+        )
         self.q_coeff = QuantumEntanglementCoefficient()
         self.brainwave = GlobalBrainwaveNetwork(_rng=random.Random(seed))
         self.cavity = MicrotubuleQEDCavity()
 
-    def run_cycle(self, twin_responses: Optional[List[float]] = None) -> Dict[str, float]:
+    def run_cycle(self, twin_responses: list[float] | None = None) -> dict[str, float]:
         """Executa um ciclo completo dos quatro patches."""
         self.unified.step()
         if twin_responses:
@@ -126,7 +127,7 @@ class SophiaPatches:
         self.cavity.kappa = 1e5 * (1.0 - 0.5 * self.brainwave.value)
         return self.metrics()
 
-    def metrics(self) -> Dict[str, float]:
+    def metrics(self) -> dict[str, float]:
         return {
             "psi_C": round(self.unified.value, 6),
             "q_coefficient": round(self.q_coeff.q, 6),

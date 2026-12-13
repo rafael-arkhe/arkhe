@@ -4,12 +4,14 @@ on:
   pull_request:
     paths:
       - ".github/workflows/**"
+      - ".github/actions/**"
       - "tools/scripts/ci_supply_chain_guard.py"
   push:
     branches:
       - main
     paths:
       - ".github/workflows/**"
+      - ".github/actions/**"
       - "tools/scripts/ci_supply_chain_guard.py"
   workflow_dispatch:
 
