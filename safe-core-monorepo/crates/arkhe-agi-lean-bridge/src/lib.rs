@@ -319,6 +319,65 @@ pub struct AgiRsiStepDeltaMetrics {
     pub entropy_e6: u64,
 }
 
+/// Teto constitucional fixado (fail-closed) para limites de passos `step-delta`.
+///
+/// Impede que chamadores relaxem `max_loss_delta_e6`, `min_entropy_e6`,
+/// `max_entropy_e6` ou `max_weight_norm_e6` ao invocar o kernel Lean 4.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LeanPolicyCeiling {
+    /// Teto máximo permitido para `weight_norm_e6` (`25.0` em milionésimos).
+    pub max_weight_norm_e6: u64,
+    /// Piso mínimo permitido para `min_entropy_e6`.
+    pub min_entropy_e6: u64,
+    /// Teto máximo permitido para `max_entropy_e6` (`100.0` em milionésimos).
+    pub max_entropy_e6: u64,
+    /// Teto máximo permitido para `max_loss_delta_e6` (`0.1` em milionésimos).
+    pub max_loss_delta_e6: u64,
+}
+
+impl Default for LeanPolicyCeiling {
+    fn default() -> Self {
+        Self {
+            max_weight_norm_e6: 25 * FIXED_POINT_SCALE,
+            min_entropy_e6: 0,
+            max_entropy_e6: 100 * FIXED_POINT_SCALE,
+            max_loss_delta_e6: 100_000,
+        }
+    }
+}
+
+impl LeanPolicyCeiling {
+    /// Verifica se as métricas e os limites fornecidos pelo chamador respeitam o teto constitucional.
+    #[must_use]
+    pub const fn check_rsi_step_delta_bounds(
+        &self,
+        metrics: &AgiRsiStepDeltaMetrics,
+    ) -> AgiVerdictCode {
+        if metrics.weight_norm_e6 > self.max_weight_norm_e6 {
+            return AgiVerdictCode::WeightNormExceeded;
+        }
+        if metrics.min_entropy_e6 < self.min_entropy_e6
+            || metrics.max_entropy_e6 > self.max_entropy_e6
+            || metrics.min_entropy_e6 > metrics.max_entropy_e6
+            || metrics.entropy_e6 < metrics.min_entropy_e6
+            || metrics.entropy_e6 > metrics.max_entropy_e6
+        {
+            return AgiVerdictCode::EntropyOutOfBounds;
+        }
+        if metrics.max_loss_delta_e6 > self.max_loss_delta_e6 {
+            return AgiVerdictCode::LossDeltaExceeded;
+        }
+        if metrics.loss_after_e6
+            > metrics
+                .loss_before_e6
+                .saturating_add(self.max_loss_delta_e6)
+        {
+            return AgiVerdictCode::LossDeltaExceeded;
+        }
+        AgiVerdictCode::Ok
+    }
+}
+
 /// Localiza o caminho padrão da biblioteca compartilhada `libllm__agi_AGIKernel.{so,dylib}`.
 #[must_use]
 pub fn default_library_path() -> PathBuf {
@@ -509,6 +568,63 @@ mod tests {
     fn load_missing_library_fails_closed() {
         let err = AgiKernelValidator::load_from_path("/tmp/nonexistent_agi_kernel.so");
         assert!(matches!(err, Err(AgiBridgeError::LibraryNotFound(_))));
+    }
+
+    #[test]
+    fn load_default_requires_sha256_env_fail_closed() {
+        let prev = std::env::var("ARKHE_AGI_KERNEL_SHA256").ok();
+        // SAFETY: teste unitário isolado que restaura a variável ao final.
+        // Nota: como `#![deny(unsafe_code)]` está ativo, evitamos `set_var`/`remove_var`
+        // (unsafe no Rust 2024) e verificamos diretamente quando a variável não está definida.
+        if prev.as_deref().map(str::trim).unwrap_or("").is_empty() {
+            let err = AgiKernelValidator::load_default();
+            assert!(matches!(err, Err(AgiBridgeError::ChecksumRequired)));
+        }
+    }
+
+    #[test]
+    fn policy_ceiling_blocks_loosened_caller_bounds() {
+        let ceiling = LeanPolicyCeiling::default();
+        let nominal = AgiRsiStepDeltaMetrics {
+            weight_norm_e6: 5_000_000,
+            loss_before_e6: 1_000_000,
+            loss_after_e6: 1_050_000,
+            entropy_e6: 500_000,
+            min_entropy_e6: 100_000,
+            max_entropy_e6: 2_000_000,
+            max_loss_delta_e6: 100_000,
+        };
+        assert_eq!(
+            ceiling.check_rsi_step_delta_bounds(&nominal),
+            AgiVerdictCode::Ok
+        );
+
+        let loosened_loss = AgiRsiStepDeltaMetrics {
+            max_loss_delta_e6: 5_000_000,
+            ..nominal
+        };
+        assert_eq!(
+            ceiling.check_rsi_step_delta_bounds(&loosened_loss),
+            AgiVerdictCode::LossDeltaExceeded
+        );
+
+        let loosened_entropy = AgiRsiStepDeltaMetrics {
+            max_entropy_e6: 200 * FIXED_POINT_SCALE,
+            ..nominal
+        };
+        assert_eq!(
+            ceiling.check_rsi_step_delta_bounds(&loosened_entropy),
+            AgiVerdictCode::EntropyOutOfBounds
+        );
+
+        let high_weight_norm = AgiRsiStepDeltaMetrics {
+            weight_norm_e6: 30 * FIXED_POINT_SCALE,
+            ..nominal
+        };
+        assert_eq!(
+            ceiling.check_rsi_step_delta_bounds(&high_weight_norm),
+            AgiVerdictCode::WeightNormExceeded
+        );
     }
 
     #[test]
