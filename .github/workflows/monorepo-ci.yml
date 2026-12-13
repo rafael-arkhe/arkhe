@@ -378,6 +378,14 @@ jobs:
       # Dívida técnica temporária: excluir i18n/templates desativa também check_pt_pt_lexicon nos templates HTML até correção no motor central (ptbr_guard.py).
       exclude_paths: "i18n/glossary/ptbr-glossary.json,i18n/templates"
 
+  adversarial-harness:
+    name: Behavioral Adversarial Red-Teaming
+    uses: ./.github/workflows/reusable-adversarial-harness.yml
+    with:
+      target_repo: arkhe
+      artifact_name: adversarial-verdict-arkhe-${{ github.run_attempt }}
+      enable_attestation: false
+
   ci-gate:
     name: CI Gate
     runs-on: ubuntu-latest
@@ -387,6 +395,7 @@ jobs:
       - changes
       - workspace-hygiene
       - ptbr-governance
+      - adversarial-harness
       - arkhe-crypto
       - arkhe-monorepo-tests
       - arkhe-allo-foundry
@@ -405,6 +414,7 @@ jobs:
       RES_CHANGES: ${{ needs.changes.result }}
       RES_WORKSPACE_HYGIENE: ${{ needs.workspace-hygiene.result }}
       RES_PTBR_GOVERNANCE: ${{ needs.ptbr-governance.result }}
+      RES_ADVERSARIAL_HARNESS: ${{ needs.adversarial-harness.result }}
       RES_ARKHE_CRYPTO: ${{ needs.arkhe-crypto.result }}
       RES_ARKHE_MONOREPO_TESTS: ${{ needs.arkhe-monorepo-tests.result }}
       RES_ARKHE_ALLO_FOUNDRY: ${{ needs.arkhe-allo-foundry.result }}
@@ -450,6 +460,7 @@ jobs:
           check_required "changes" "$RES_CHANGES"
           check_required "workspace-hygiene" "$RES_WORKSPACE_HYGIENE"
           check_required "ptbr-governance" "$RES_PTBR_GOVERNANCE"
+          check_required "adversarial-harness" "$RES_ADVERSARIAL_HARNESS"
           check_optional "arkhe-crypto" "$RES_ARKHE_CRYPTO"
           check_optional "arkhe-monorepo-tests" "$RES_ARKHE_MONOREPO_TESTS"
           check_optional "arkhe-allo-foundry" "$RES_ARKHE_ALLO_FOUNDRY"
