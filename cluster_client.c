@@ -78,12 +78,12 @@ typedef struct {
 } ChatRequest;
 
 typedef struct {
-    char   content[4096];
-    char   finish_reason[64];
-    int    prompt_tokens;
-    int    completion_tokens;
-    int    total_tokens;
-    bool   ok;                    /* parse e validação contratual bem-sucedidos */
+    char     content[4096];
+    char     finish_reason[64];
+    uint32_t prompt_tokens;
+    uint32_t completion_tokens;
+    uint32_t total_tokens;
+    bool     ok;                  /* parse e validação contratual bem-sucedidos */
 } ChatResponse;
 
 /* Estado local para o adaptador do Observador (reentrante) */
@@ -224,7 +224,7 @@ static char *cluster_build_json(const ClusterConfig *config, const ChatRequest *
     size_t used = 0;
     used += (size_t)snprintf(buf + used, cap - used,
         "{\"model\":\"%s\",\"provider\":\"%s\",\"temperature\":%.2f,"
-        "\"max_tokens\":%d,\"stream\":%s,\"messages\":[",
+        "\"max_tokens\":%u,\"stream\":%s,\"messages\":[",
         model,
         provider,
         req->temperature,
@@ -248,19 +248,15 @@ static char *cluster_build_json(const ClusterConfig *config, const ChatRequest *
  * PARSE DA RESPOSTA
  * ========================================================================== */
 
-static void cluster_parse_response_for_request(const char *body, int max_tokens, ChatResponse *resp) {
+static void cluster_parse_response_for_request(const char *body, uint32_t max_tokens, ChatResponse *resp) {
     if (!body || !resp) return;
     memset(resp, 0, sizeof(*resp));
     json_scan_string(body, "content", resp->content, sizeof(resp->content));
     json_scan_string(body, "finish_reason", resp->finish_reason, sizeof(resp->finish_reason));
-    json_scan_int(body, "prompt_tokens", &resp->prompt_tokens);
-    json_scan_int(body, "completion_tokens", &resp->completion_tokens);
-    json_scan_int(body, "total_tokens", &resp->total_tokens);
-    bool non_neg = (max_tokens >= 0) &&
-                   (resp->prompt_tokens >= 0) &&
-                   (resp->completion_tokens >= 0) &&
-                   (resp->total_tokens >= 0);
-    if (!non_neg) {
+    int ok_p = json_scan_uint32(body, "prompt_tokens", &resp->prompt_tokens);
+    int ok_c = json_scan_uint32(body, "completion_tokens", &resp->completion_tokens);
+    int ok_t = json_scan_uint32(body, "total_tokens", &resp->total_tokens);
+    if (ok_p < 0 || ok_c < 0 || ok_t < 0) {
         resp->ok = false;
         return;
     }
@@ -276,12 +272,12 @@ static void cluster_parse_response_for_request(const char *body, int max_tokens,
     resp->ok = (has_content != 0) &&
                (resp->completion_tokens <= resp->total_tokens) &&
                (resp->prompt_tokens <= resp->total_tokens) &&
-               (resp->total_tokens <= max_tokens + 100);
+               ((uint64_t)resp->total_tokens <= (uint64_t)max_tokens + 100ULL);
 #endif
 }
 
-static void cluster_parse_response(const char *body, ChatResponse *resp) {
-    cluster_parse_response_for_request(body, 4096, resp);
+static void cluster_parse_response(const char *body, uint32_t max_tokens, ChatResponse *resp) {
+    cluster_parse_response_for_request(body, max_tokens, resp);
 }
 
 /* ==========================================================================

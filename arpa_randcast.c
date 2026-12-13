@@ -71,6 +71,12 @@ static size_t arpa_hex_to_bytes(const char *hex, size_t max_bytes,
     return n;
 }
 
+static bool arpa_bytes_nonzero(const uint8_t b[32]) {
+    uint8_t acc = 0;
+    for (int i = 0; i < 32; i++) acc |= b[i];
+    return acc != 0;
+}
+
 static uint64_t arpa_bytes_to_u64(const uint8_t b[8]) {
     uint64_t v = 0;
     for (int i = 0; i < 8; i++) v = (v << 8) | b[i];
@@ -240,15 +246,13 @@ int arpa_poll_randomness(ARPAState *state, const char *request_id_hex) {
     state->rpc_calls++;
     if (!ok || !resp) return 0;
 
-    /* extrai "data":"0x<64hex>[timestamp 64hex]" — bytes 0..31 = randomness */
-    char data[600];
     uint8_t req_bytes[32];
     memset(req_bytes, 0, sizeof(req_bytes));
     arpa_hex_to_bytes(topic, 32, req_bytes, sizeof(req_bytes));
-    state->has_randomness = false;
-    if (json_scan_string(resp, "data", data, sizeof(data))) {
-        if (arpa_hex_to_bytes(data, 32, state->randomness, sizeof(state->randomness)) == 32) {
-            state->has_randomness = arpa_validate_fulfillment_contract(req_bytes, state->randomness);
+    if (arpa_parse_randomness_log(state, resp)) {
+        state->has_randomness = arpa_validate_fulfillment_contract(req_bytes, state->randomness);
+        if (!state->has_randomness) {
+            memset(state->randomness, 0, sizeof(state->randomness));
         }
     }
 #ifdef ARPA_REAL_API
@@ -261,14 +265,18 @@ int arpa_poll_randomness(ARPAState *state, const char *request_id_hex) {
  * DERIVAÇÃO DE SEMENTES (Gap-1: nunca altera Φ_C)
  * ========================================================================== */
 
+static uint64_t arpa_seed_bits(const uint8_t randomness[32]) {
+    uint64_t top = arpa_bytes_to_u64(randomness);
+#ifndef ARKHE_BARE_METAL
+    return arkhe_arpa_seed_bits(top);
+#else
+    return top >> 11;
+#endif
+}
+
 double arpa_random_float(const ARPAState *state) {
     if (!state || !state->has_randomness) return -1.0;
-    uint64_t top = arpa_bytes_to_u64(state->randomness);
-#ifndef ARKHE_BARE_METAL
-    uint64_t seed53 = arkhe_arpa_seed_bits(top);
-#else
-    uint64_t seed53 = top >> 11;
-#endif
+    uint64_t seed53 = arpa_seed_bits(state->randomness);
     double f = (double)seed53 / 9007199254740992.0; /* 53 bits, [0,1) */
     if (f >= 1.0) f = 0.9999999999999999;
     return f;
