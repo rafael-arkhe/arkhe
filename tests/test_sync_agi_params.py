@@ -200,3 +200,35 @@ def test_rejects_regime_perturbation_tolerance_below_base(tmp_path: Path) -> Non
     with pytest.raises(ValueError, match="sharp_warmup_perturbation_tolerance"):
         sync_agi_params.load_manifest(bad_manifest)
 
+
+def test_render_lean_kernel_module_matches_sync_params_canonical_values() -> None:
+    import sync_params
+
+    params = sync_agi_params.load_manifest(ROOT / sync_agi_params.MANIFEST_REL)
+    canonical = sync_agi_params.render_lean_kernel_module(params)
+    delegated = sync_params.render_agi_kernel_params_lean(params)
+    assert delegated == canonical
+    assert "def CONTRACTION_FACTOR_NAT : Nat := 500000" in canonical
+    assert "def MAX_SAFETY_DROP_NAT : Nat := 150000" in canonical
+    assert "def MAX_UTILITY_DROP_NAT : Nat := 150000" in canonical
+
+
+def test_build_manifest_checked_and_updated_when_present(tmp_path: Path) -> None:
+    root = _stage_minimal_repo(tmp_path)
+    for rel in (
+        Path("lean-llm-agi/agi_validators.h"),
+        Path("lean-llm-agi/lean-toolchain"),
+        sync_agi_params.BUILD_MANIFEST_REL,
+    ):
+        dst = root / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / rel, dst)
+
+    bm_path = root / sync_agi_params.BUILD_MANIFEST_REL
+    data = json.loads(bm_path.read_text(encoding="utf-8"))
+    data["sources"]["lakefile.toml"]["sha256"] = "0" * 64
+    bm_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+    assert sync_agi_params.main(["--check", "--root", str(root)]) == 1
+    assert sync_agi_params.main(["--generate", "--root", str(root)]) == 0
+    assert sync_agi_params.main(["--check", "--root", str(root)]) == 0

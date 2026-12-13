@@ -34,6 +34,7 @@ RUST_MODULE_REL = Path("safe-core-monorepo/crates/arkhe-rsi/src/agi_params.rs")
 LEAN_AGI_REL = Path("lean-llm-agi/AGI.lean")
 LEAN_AGI_KERNEL_REL = Path("lean-llm-agi/AGIKernel.lean")
 LEAN_LAKEFILE_REL = Path("lean-llm-agi/lakefile.toml")
+BUILD_MANIFEST_REL = Path("lean-llm-agi/build-manifest.json")
 PYTHON_VALIDATOR_REL = Path("arkhe-rsi-jax/validate_rsi_artifacts.py")
 PY_VALIDATOR_REL = PYTHON_VALIDATOR_REL
 RUST_LIB_REL = Path("safe-core-monorepo/crates/arkhe-rsi/src/lib.rs")
@@ -590,9 +591,7 @@ def check_wiring(root: Path) -> list[str]:
     if not lean_agi_kernel.exists():
         errors.append(f"Arquivo Lean ausente: {LEAN_AGI_KERNEL_REL.as_posix()}")
     elif not LEAN_KERNEL_IMPORT_RE.search(lean_agi_kernel.read_text(encoding="utf-8")):
-        errors.append(
-            f"{LEAN_AGI_KERNEL_REL.as_posix()} deve importar `import AGIKernelParams`."
-        )
+        errors.append(f"{LEAN_AGI_KERNEL_REL.as_posix()} deve importar `import AGIKernelParams`.")
 
     lakefile = root / LEAN_LAKEFILE_REL
     if not lakefile.exists():
@@ -673,21 +672,19 @@ def main(argv: list[str] | None = None) -> int:
         (root / RUST_MODULE_REL, RUST_MODULE_REL, render_rust_module(params)),
     ]
 
+    build_manifest_exists = (root / BUILD_MANIFEST_REL).exists()
+
     if args.check:
         errors: list[str] = []
         for target_path, _, expected in targets:
             errors.extend(check_target(target_path, expected, root))
         errors.extend(check_wiring(root))
-        if (root / "lean-llm-agi/AGIKernel.lean").exists() or (
-            root / "lean-llm-agi/build-manifest.json"
-        ).exists():
+        if build_manifest_exists:
+            scripts_dir = str(Path(__file__).resolve().parent)
+            if scripts_dir not in sys.path:
+                sys.path.insert(0, scripts_dir)
             import sync_params
 
-            kernel_path = root / sync_params.LEAN_KERNEL_MODULE_REL
-            errors.extend(
-                check_target(kernel_path, sync_params.render_agi_kernel_params_lean(params), root)
-            )
-            errors.extend(sync_params.check_wiring(root, scope="agi"))
             errors.extend(sync_params.check_build_manifest_hashes(root))
         if errors:
             for err in errors:
@@ -705,15 +702,12 @@ def main(argv: list[str] | None = None) -> int:
         target_path.parent.mkdir(parents=True, exist_ok=True)
         target_path.write_text(content, encoding="utf-8")
         print(f"Gerado: {rel_path.as_posix()}")
-    if (root / "lean-llm-agi/AGIKernel.lean").exists() or (
-        root / "lean-llm-agi/build-manifest.json"
-    ).exists():
+    if build_manifest_exists:
+        scripts_dir = str(Path(__file__).resolve().parent)
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
         import sync_params
 
-        kernel_path = root / sync_params.LEAN_KERNEL_MODULE_REL
-        kernel_path.parent.mkdir(parents=True, exist_ok=True)
-        kernel_path.write_text(sync_params.render_agi_kernel_params_lean(params), encoding="utf-8")
-        print(f"Gerado: {sync_params.LEAN_KERNEL_MODULE_REL.as_posix()}")
         if sync_params.update_build_manifest_hashes(root):
             print(f"Atualizado: {sync_params.BUILD_MANIFEST_REL.as_posix()}")
     return 0

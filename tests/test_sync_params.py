@@ -58,6 +58,16 @@ def test_repo_unified_sync_and_wrappers_pass() -> None:
     assert sync_agi_params.main(["--check", "--root", str(ROOT)]) == 0
 
 
+def test_render_agi_kernel_params_lean_matches_canonical_renderer() -> None:
+    params = sync_agi_params.load_manifest(ROOT / sync_agi_params.MANIFEST_REL)
+    rendered = sync_params.render_agi_kernel_params_lean(params)
+    canonical = sync_agi_params.render_lean_kernel_module(params)
+    assert rendered == canonical
+    assert "def CONTRACTION_FACTOR_NAT : Nat := 500000" in rendered
+    assert "def MAX_SAFETY_DROP_NAT : Nat := 150000" in rendered
+    assert "def MAX_UTILITY_DROP_NAT : Nat := 150000" in rendered
+
+
 def test_generate_and_check_roundtrip_updates_build_manifest(tmp_path: Path) -> None:
     ws = _stage_full_workspace(tmp_path)
     agi_manifest = ws / sync_agi_params.MANIFEST_REL
