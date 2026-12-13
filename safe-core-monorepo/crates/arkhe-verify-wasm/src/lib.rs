@@ -76,9 +76,7 @@ pub use hash::{
 };
 pub use merkle::{merkle_root_from_leaves, verify_consistency_inner, verify_inclusion_inner};
 pub use mmr::{
-    bag_mmr_peaks, compute_mmr_peaks, compute_mmr_root, mmr_consistency_proof_from_leaves,
-    mmr_inclusion_proof_from_leaves, mmr_root_from_leaves, verify_mmr_consistency,
-    verify_mmr_consistency_inner, verify_mmr_consistency_v2_inner, verify_mmr_inclusion_inner,
+    compute_mmr_peaks, compute_mmr_root, verify_mmr_consistency, verify_mmr_consistency_v2_inner,
     verify_mmr_inclusion_v2_inner,
 };
 pub use ovb::{
