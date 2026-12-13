@@ -165,21 +165,23 @@ cd arkhe-ui/src-tauri
 cargo test
 ```
 
-## Guardrails de Python (`arkhe-test/`, `tools/scripts/`, `tests/`, `lib/`, `*.py`)
+## Guardrails de Python (`arkhe-test/`, `tools/scripts/`, `tests/`, `lib/`, `tools/adversarial_harness/`, `tools/onchain-memory/`, `*.py`)
 
-Workflow de CI: job `python-ruff` em `.github/workflows/lint-guardrails.yml`. A configuração do Ruff fica no `pyproject.toml` raiz (`[tool.ruff]` e `[tool.ruff.lint]`, mirando Python 3.10), com adesão faseada por diretórios (Onda 0: `arkhe-test/`, `tools/scripts/`; Onda 1: `tests/`, `lib/`, `*.py`; ondas futuras rastreadas em `extend-exclude` no `pyproject.toml`). Além da verificação completa na Onda 0 e na Onda 1, todo pull request executa Ruff com escopo de diff nas linhas modificadas de qualquer arquivo `.py` do repositório.
+Workflows de CI: job `python-ruff` em `.github/workflows/lint-guardrails.yml` (que reutiliza o workflow centralizado `.github/workflows/reusable-python-ruff.yml`). A configuração do Ruff fica no `pyproject.toml` raiz (`[tool.ruff]` e `[tool.ruff.lint]`, mirando Python 3.10), com adesão faseada por diretórios (Onda 0: `arkhe-test/`, `tools/scripts/`; Onda 1: `tests/`, `lib/`, `*.py`; Onda 2: `tools/adversarial_harness/`, `tools/onchain-memory/`; ondas futuras rastreadas em `extend-exclude` no `pyproject.toml`). Além da verificação completa nos diretórios em `strict_paths`, todo pull request e push executa `tools/scripts/ruff_diff_check.py` nas linhas modificadas de qualquer arquivo `.py` do repositório. Os hooks `ruff-check` e `ruff-format` em `.pre-commit-config.yaml` verificam todos os arquivos `.py` em stage (exceto arquivos malformados em quarentena).
 
 ```bash
 pip install ruff==0.17.6
-ruff check arkhe-test tools/scripts tests lib *.py
-ruff format --check arkhe-test tools/scripts tests lib *.py
+ruff check arkhe-test tools/scripts tests lib tools/adversarial_harness tools/onchain-memory *.py
+ruff format --check arkhe-test tools/scripts tests lib tools/adversarial_harness tools/onchain-memory *.py
 python3 tools/scripts/ruff_diff_check.py --base origin/main --head HEAD
+pre-commit validate-config
+pre-commit run ruff-check --all-files
 ```
 
-Para formatar automaticamente os arquivos Python no escopo:
+Para formatar automaticamente os arquivos Python no escopo estrito:
 
 ```bash
-ruff format arkhe-test tools/scripts tests lib *.py
+ruff format arkhe-test tools/scripts tests lib tools/adversarial_harness tools/onchain-memory *.py
 ```
 
 ## Auditoria de Namespace de Invariantes (`arkhe-monorepo`)

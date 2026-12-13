@@ -6,7 +6,7 @@ Derivação de identidade pós-quântica para o ARKHE — **BIP39 → ML-DSA-65 
 
 1. Um mnemônico BIP39 é expandido em uma seed de 64 bytes (padrão BIP39).
 2. `HKDF-SHA3-256(seed, info = "arkhe-v1-<agent_id>-mldsa65")` deriva uma seed ML-DSA-65 de 32 bytes.
-3. `libcrux-ml-dsa` (FIPS 204) transforma essa seed em um par de chaves ML-DSA-65.
+3. `fips204` (FIPS 204) transforma essa seed em um par de chaves ML-DSA-65.
 4. A impressão digital DID vincula a **chave pública** (não apenas a seed): `SHA3-256("arkhe-did-v1" + agent_id + pk)[0..16]`.
 
 Consequência: dois agentes compartilhando uma mesma seed derivam chaves diferentes e, portanto, DIDs diferentes — um DID identifica de forma única um par de chaves e um papel de agente.
