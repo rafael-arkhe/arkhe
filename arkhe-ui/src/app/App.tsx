@@ -1,5 +1,5 @@
-import { Button, LocaleSelector, ThemeToggle, useLiveAnnouncer, useLocale } from '@arkhe/ui';
-import { ArrowLeftRight, KeyRound, ShieldCheck } from 'lucide-react';
+import { Button, ThemeToggle, TopNav, useLiveAnnouncer, useLocale } from '@arkhe/ui';
+import { ArrowLeftRight } from 'lucide-react';
 import { useCallback, useRef, useState } from 'react';
 
 import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
