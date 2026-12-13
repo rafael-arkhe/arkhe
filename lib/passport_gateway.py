@@ -17,7 +17,7 @@ import re
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any
 from urllib.parse import quote
 
 import aiohttp
@@ -98,9 +98,9 @@ class StampCredential:
     """Credential verificada do Passport."""
 
     provider: str
-    issuance_date: Optional[str] = None
-    expiration_date: Optional[str] = None
-    metadata: Dict[str, Any] = field(default_factory=dict)
+    issuance_date: str | None = None
+    expiration_date: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -111,14 +111,14 @@ class HumanityProof:
     is_human: bool
     score: float  # 0.0 – 1.0
     raw_passport_score: float  # Score bruto do Passport
-    stamps: List[StampCredential]
+    stamps: list[StampCredential]
     orcid_verified: bool
-    orcid_id: Optional[str] = None
+    orcid_id: str | None = None
     sanctions_clear: bool = False  # Proof of Clean Hands (fail-closed)
     status: VerificationStatus = VerificationStatus.PENDING
     timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     seal: str = ""
-    temporal_anchor: Optional[str] = None  # Ref. TemporalChain (923)
+    temporal_anchor: str | None = None  # Ref. TemporalChain (923)
 
     def compute_seal(self) -> str:
         """Gera seal SHA3-256 canônico."""
@@ -134,7 +134,7 @@ class HumanityProof:
         self.seal = f"HP-{hashlib.sha3_256(json_str.encode()).hexdigest()[:16].upper()}"
         return self.seal
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
         d["status"] = self.status.value
         d["stamps"] = [asdict(s) for s in self.stamps]
@@ -159,13 +159,13 @@ class PassportGateway:
 
     def __init__(
         self,
-        api_key: Optional[str] = None,
-        scorer_id: Optional[str] = None,
-        orcid_client_id: Optional[str] = None,
-        orcid_client_secret: Optional[str] = None,
-        session: Optional[aiohttp.ClientSession] = None,
-        orcid_bindings: Optional[Dict[str, str]] = None,
-        clean_hands: Optional[Any] = None,
+        api_key: str | None = None,
+        scorer_id: str | None = None,
+        orcid_client_id: str | None = None,
+        orcid_client_secret: str | None = None,
+        session: aiohttp.ClientSession | None = None,
+        orcid_bindings: dict[str, str] | None = None,
+        clean_hands: Any | None = None,
     ):
         self.api_key = api_key if api_key is not None else PASSPORT_API_KEY
         self.scorer_id = scorer_id if scorer_id is not None else PASSPORT_SCORER_ID
@@ -175,7 +175,7 @@ class PassportGateway:
         )
         self._session = session
         self._owned_session = session is None
-        self._orcid_bindings: Dict[str, str] = {}
+        self._orcid_bindings: dict[str, str] = {}
         if orcid_bindings:
             for addr, bound_orcid in orcid_bindings.items():
                 self.register_orcid_binding(addr, bound_orcid)
@@ -215,7 +215,7 @@ class PassportGateway:
     # ───────────────────────────────────────────────────────────────
     # Gitcoin Passport — Scorer API
     # ───────────────────────────────────────────────────────────────
-    async def get_passport_score(self, address: str) -> Dict[str, Any]:
+    async def get_passport_score(self, address: str) -> dict[str, Any]:
         """Obtém score de humanidade via Passport Scorer API."""
         clean_address = _validate_evm_address(address)
         clean_scorer_id = _validate_scorer_id(self.scorer_id)
@@ -235,7 +235,7 @@ class PassportGateway:
             text = await resp.text()
             raise PassportGatewayError(f"Passport API HTTP {resp.status}: {text}")
 
-    async def get_passport_stamps(self, address: str) -> List[StampCredential]:
+    async def get_passport_stamps(self, address: str) -> list[StampCredential]:
         """Retorna stamps verificados de um endereço EVM."""
         clean_address = _validate_evm_address(address)
         _validate_scorer_id(self.scorer_id)
@@ -266,7 +266,7 @@ class PassportGateway:
             text = await resp.text()
             raise PassportGatewayError(f"Passport Stamps HTTP {resp.status}: {text}")
 
-    async def submit_passport(self, address: str) -> Dict[str, Any]:
+    async def submit_passport(self, address: str) -> dict[str, Any]:
         """Submete endereço para scoring (caso ainda não tenha score)."""
         clean_address = _validate_evm_address(address)
         clean_scorer_id = _validate_scorer_id(self.scorer_id)
@@ -289,7 +289,7 @@ class PassportGateway:
     # ───────────────────────────────────────────────────────────────
     # ORCID — Substrato 982
     # ───────────────────────────────────────────────────────────────
-    async def get_orcid_record(self, orcid_id: str) -> Dict[str, Any]:
+    async def get_orcid_record(self, orcid_id: str) -> dict[str, Any]:
         """Consulta registro público ORCID v3.0."""
         clean_orcid_id = _validate_orcid(orcid_id)
         encoded_orcid_id = quote(clean_orcid_id, safe="")
@@ -303,7 +303,7 @@ class PassportGateway:
             text = await resp.text()
             raise PassportGatewayError(f"ORCID HTTP {resp.status}: {text}")
 
-    async def verify_orcid_link(self, address: str, orcid_id: Optional[str] = None) -> bool:
+    async def verify_orcid_link(self, address: str, orcid_id: str | None = None) -> bool:
         """
         Verifica vínculo explícito e canônico entre endereço EVM e ORCID.
         Falha fechada: nunca aprova por prefixo de endereço nem pela mera
@@ -353,8 +353,8 @@ class PassportGateway:
     async def is_human(
         self,
         address: str,
-        min_score: Optional[float] = None,
-        orcid_id: Optional[str] = None,
+        min_score: float | None = None,
+        orcid_id: str | None = None,
     ) -> HumanityProof:
         """
         Verifica se endereço é humano via Passport + ORCID canônico.
@@ -363,7 +363,7 @@ class PassportGateway:
         """
         threshold = min_score if min_score is not None else MIN_HUMANITY_SCORE
         raw_score = 0.0
-        stamps: List[StampCredential] = []
+        stamps: list[StampCredential] = []
         status = VerificationStatus.PENDING
         passport_ok = False
 
@@ -421,7 +421,7 @@ class PassportGateway:
     # ───────────────────────────────────────────────────────────────
     # Integração DAO (979) — verificação de eleitor
     # ───────────────────────────────────────────────────────────────
-    async def verify_dao_voter(self, address: str, orcid_id: Optional[str] = None) -> bool:
+    async def verify_dao_voter(self, address: str, orcid_id: str | None = None) -> bool:
         """
         Um endereço pode votar na DAO se:
         - É considerado humano pelo Passport (score ≥ threshold)
@@ -434,14 +434,14 @@ class PassportGateway:
     # ───────────────────────────────────────────────────────────────
     # Integração Malha (972) — controle de acesso a nós
     # ───────────────────────────────────────────────────────────────
-    async def verify_node_access(self, address: str, orcid_id: Optional[str] = None) -> bool:
+    async def verify_node_access(self, address: str, orcid_id: str | None = None) -> bool:
         """Operador de nó deve ser humano verificado ou ter ORCID."""
         return await self.verify_dao_voter(address, orcid_id)
 
     # ───────────────────────────────────────────────────────────────
     # Integração Axiarchy (954) — validação ética
     # ───────────────────────────────────────────────────────────────
-    async def axiarchy_validate(self, address: str, action_type: str = "vote") -> Dict[str, Any]:
+    async def axiarchy_validate(self, address: str, action_type: str = "vote") -> dict[str, Any]:
         """
         Valida se ação do endereço passa no gate ético Axiarchy.
         action_type: vote | node_access | treasury | proposal
