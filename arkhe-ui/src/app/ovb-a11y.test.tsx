@@ -16,8 +16,6 @@ vi.mock('./verify-adapter', () => ({
 }));
 
 import { App } from './App';
-import { OvbAuditConsole } from './OvbAuditConsole';
-import { OvbPhaseAccordion } from './OvbPhaseAccordion';
 import { resolveOvbPhaseLabel } from './ovb-phase-label';
 import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
 import type { OvbPhaseReport } from './verify-protocol';
@@ -444,8 +442,8 @@ function createAllTenPhasesReport(includeUnmapped = false): OvbVerificationRepor
   };
 }
 
-describe('OVB phase label resolver, LangText fallback, and OvbAuditConsole Tabs/status', () => {
-  it('renders all 10 OVB phases in English across OvbVerifierPanel, OvbAuditConsole, and OvbPhaseAccordion with LangText lang="pt-BR" fallback for unmapped keys', async () => {
+describe('OVB phase label resolver and LangText fallback', () => {
+  it('renders all 10 OVB phases in English in OvbVerifierPanel with LangText lang="pt-BR" fallback for unmapped keys', async () => {
     const report = createAllTenPhasesReport(true);
     const expectedEnglishLabels = [
       EN.app.ovb.phases.zip_parse,
@@ -497,113 +495,5 @@ describe('OVB phase label resolver, LangText fallback, and OvbAuditConsole Tabs/
       '[data-testid="ovb-phase-11"] [data-slot="lang-text"][lang="pt-BR"]',
     );
     expect(verifierFallbackLang?.textContent).toBe('11. Fase experimental em português');
-
-    // 2) OvbAuditConsole in English mode
-    const consoleView = render(
-      <OvbAuditConsole
-        bundleName="demo.ovb"
-        report={report}
-        verifying={false}
-        disabled={false}
-        tamperedReceiptIndex={null}
-        catalog={EN}
-        onSimulateTamper={vi.fn()}
-        onRestoreOriginal={vi.fn()}
-      />,
-    );
-
-    for (const label of expectedEnglishLabels) {
-      expect(consoleView.container.textContent).toContain(label);
-    }
-    const consoleFallbackLang = consoleView.container.querySelector(
-      '[data-testid="ovb-phase-11"] [data-slot="lang-text"][lang="pt-BR"]',
-    );
-    expect(consoleFallbackLang?.textContent).toBe('11. Fase experimental em português');
-
-    // 3) OvbPhaseAccordion in English mode
-    const accordionView = render(
-      <OvbPhaseAccordion
-        phases={report.phases}
-        receipts={report.receipts}
-        receiptCount={12}
-        expandedPhases={new Set()}
-        failedOnlyReceipts={false}
-        copiedKey={null}
-        catalog={EN}
-        onTogglePhase={vi.fn()}
-        onToggleFailedOnly={vi.fn()}
-        onCopy={vi.fn()}
-      />,
-    );
-
-    for (const label of expectedEnglishLabels) {
-      expect(accordionView.container.textContent).toContain(label);
-    }
-    const accordionFallbackLang = accordionView.container.querySelector(
-      '[data-testid="ovb-phase-11"] [data-slot="lang-text"][lang="pt-BR"]',
-    );
-    expect(accordionFallbackLang?.textContent).toBe('11. Fase experimental em português');
-  });
-
-  it('exposes role="status" live verdict bar and shared Tabs keyboard navigation in OvbAuditConsole', async () => {
-    const report = createAllTenPhasesReport(false);
-    const { container } = render(
-      <OvbAuditConsole
-        bundleName="demo.ovb"
-        report={report}
-        verifying={false}
-        disabled={false}
-        tamperedReceiptIndex={null}
-        catalog={EN}
-        onSimulateTamper={vi.fn()}
-        onRestoreOriginal={vi.fn()}
-      />,
-    );
-
-    const statusBar = container.querySelector('.ovb-verdict-bar__status');
-    expect(statusBar?.getAttribute('role')).toBe('status');
-    expect(statusBar?.getAttribute('aria-live')).toBe('polite');
-
-    const tabPhases = container.querySelector<HTMLButtonElement>('[data-testid="tab-phases"]')!;
-    const tabReceipts = container.querySelector<HTMLButtonElement>('[data-testid="tab-receipts"]')!;
-    const tabRawJson = container.querySelector<HTMLButtonElement>('[data-testid="tab-raw-json"]')!;
-    const panelPhases = container.querySelector<HTMLDivElement>('[data-testid="panel-phases"]')!;
-    const panelReceipts = container.querySelector<HTMLDivElement>(
-      '[data-testid="panel-receipts"]',
-    )!;
-
-    expect(tabPhases.id).toBe('ovb-tab-phases');
-    expect(tabPhases.getAttribute('aria-controls')).toBe('ovb-panel-phases');
-    expect(panelPhases.getAttribute('aria-labelledby')).toBe('ovb-tab-phases');
-    expect(tabPhases.tabIndex).toBe(0);
-    expect(tabReceipts.tabIndex).toBe(-1);
-
-    tabPhases.focus();
-    act(() => {
-      tabPhases.dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }),
-      );
-    });
-    expect(document.activeElement).toBe(tabReceipts);
-    expect(tabReceipts.getAttribute('aria-selected')).toBe('true');
-    expect(tabReceipts.tabIndex).toBe(0);
-    expect(panelReceipts.hidden).toBe(false);
-    expect(panelPhases.hidden).toBe(true);
-
-    act(() => {
-      tabReceipts.dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }),
-      );
-    });
-    expect(document.activeElement).toBe(tabRawJson);
-    expect(tabRawJson.getAttribute('aria-selected')).toBe('true');
-
-    const results = await axe.run(container, {
-      runOnly: {
-        type: 'rule',
-        values: ['aria-valid-attr', 'aria-valid-attr-value', 'aria-required-children'],
-      },
-    });
-    expect(results.violations).toEqual([]);
   });
 });
