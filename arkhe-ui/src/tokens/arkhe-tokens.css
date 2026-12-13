@@ -1,2 +1,3 @@
 /* Arkhe UI — consome a fonte canônica @arkhe/tokens com ponte Tailwind v4 (@theme inline). */
+@import "./tokens.css";
 @import "@arkhe/tokens/tailwind-v4.css";
