@@ -434,7 +434,6 @@ export interface MessageCatalog {
       readonly resultsTitle: string;
       readonly reportLocaleLabel: (locale: string) => string;
       readonly verifyingLabel: string;
-      readonly cancelButton: string;
       readonly retryButton: string;
       readonly restartVerifierButton: string;
       readonly dismissErrorButton: string;
@@ -496,6 +495,7 @@ export interface MessageCatalog {
           readonly description: string;
         };
       };
+      readonly configureTrustRootButton: string;
       readonly phases: {
         readonly zip_parse: string;
         readonly manifest_cbor: string;
@@ -512,6 +512,11 @@ export interface MessageCatalog {
       readonly phaseFailed: string;
       readonly phaseRejected: string;
       readonly phaseAfirReceipts: (receiptCount: number) => string;
+      readonly checks: Readonly<Record<string, string>>;
+      readonly receiptCheckLabel: (receiptId: string, path: string) => string;
+      readonly diagnostics: Readonly<
+        Record<string, (params: Readonly<Record<string, string>>) => string>
+      >;
       readonly tamperTitle: string;
       readonly tamperCollapsedHint: string;
       readonly tamperExpandedHint: string;
@@ -609,6 +614,60 @@ export interface MessageCatalog {
       readonly rawJsonTitle: string;
       readonly rawJsonDescription: string;
       readonly noReportPlaceholder: string;
+      readonly batch: {
+        readonly dropzoneTitle: string;
+        readonly dropzoneSubtitle: string;
+        readonly reverifyAllButton: string;
+        readonly addFilesButton: string;
+        readonly historyTitle: string;
+        readonly historyTableAriaLabel: string;
+        readonly summaryCounts: (
+          total: number,
+          passed: number,
+          failed: number,
+          pending: number,
+        ) => string;
+        readonly progressLabel: (completed: number, total: number) => string;
+        readonly cancelQueueButton: string;
+        readonly clearHistoryButton: string;
+        readonly exportJsonButton: string;
+        readonly exportCsvButton: string;
+        readonly staleNotice: string;
+        readonly staleBadge: string;
+        readonly emptyHistory: string;
+        readonly colBundle: string;
+        readonly colSize: string;
+        readonly colReceipts: string;
+        readonly colVerdict: string;
+        readonly colPhases: string;
+        readonly colActions: string;
+        readonly statusQueued: string;
+        readonly statusVerifying: string;
+        readonly statusVerified: string;
+        readonly statusFailed: string;
+        readonly statusUntrustedSigner: string;
+        readonly statusError: string;
+        readonly statusCancelled: string;
+        readonly actionInspect: string;
+        readonly actionReverify: string;
+        readonly actionRemove: string;
+        readonly inspectAriaLabel: (name: string) => string;
+        readonly reverifyAriaLabel: (name: string) => string;
+        readonly removeAriaLabel: (name: string) => string;
+        readonly evictedBytesHint: string;
+        readonly announceBatchStart: (count: number) => string;
+        readonly announceItemComplete: (
+          index: number,
+          total: number,
+          name: string,
+          verdict: string,
+        ) => string;
+        readonly announceBatchComplete: (total: number, passed: number, failed: number) => string;
+        readonly announceQueueCancelled: (cancelledCount: number) => string;
+        readonly announceHistoryCleared: string;
+        readonly announceExportedJson: (filename: string) => string;
+        readonly announceExportedCsv: (filename: string) => string;
+      };
     };
     readonly ggufWorkbench: {
       readonly sidebarTitle: string;
@@ -797,6 +856,11 @@ export interface MessageCatalog {
       readonly importValidationFailed: string;
       readonly emptyNameError: string;
       readonly dropzoneSavePrompt: (suggestedName: string) => string;
+      readonly expandButton: string;
+      readonly collapseButton: string;
+      readonly activeKeysLabel: string;
+      readonly scopeNote: string;
+      readonly newProfileButton: string;
     };
   };
   readonly errors: {

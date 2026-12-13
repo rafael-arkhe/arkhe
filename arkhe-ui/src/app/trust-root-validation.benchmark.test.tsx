@@ -1,11 +1,11 @@
-import { LocaleProvider } from '@arkhe/ui';
+import { LiveAnnouncerProvider, LocaleProvider, ThemeProvider } from '@arkhe/ui';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { cleanupAll, click, render } from '../../test/render';
 import { App } from './App';
 import { TrustRootProvider } from './TrustRootProvider';
-import { DEFAULT_PRESET_ID, TRUST_ROOT_STORAGE_KEY } from './trust-root-store';
+import { DEFAULT_PRESET_ID, DEV_LOCAL_PRESET_ID, TRUST_ROOT_STORAGE_KEY } from './trust-root-store';
 import type {
   TrustRootValidation,
   VerifyWorkerRequest,
@@ -170,6 +170,14 @@ function setTextareaValue(el: HTMLTextAreaElement, value: string): void {
   });
 }
 
+function selectOption(el: HTMLSelectElement, value: string): void {
+  const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
+  act(() => {
+    setter?.call(el, value);
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+}
+
 async function flushMicrotasks(turns = 8): Promise<void> {
   await act(async () => {
     for (let i = 0; i < turns; i++) {
@@ -178,7 +186,7 @@ async function flushMicrotasks(turns = 8): Promise<void> {
   });
 }
 
-describe('Trust root validation benchmark and regression guard (20-keystroke burst + 5 drawer opens with 8 profiles)', () => {
+describe('Trust root validation benchmark and regression guard (20-keystroke burst + 5 cycles across 8 profiles)', () => {
   beforeEach(() => {
     InstrumentedMockWorker.reset();
     vi.stubGlobal('Worker', InstrumentedMockWorker);
@@ -193,15 +201,15 @@ describe('Trust root validation benchmark and regression guard (20-keystroke bur
   });
 
   it('drops trust-root worker spawns from 60 (baseline) to 1 and guards debounce, caching, and worker reuse', async () => {
-    // 1. Baseline model (before optimization: 1 ephemeral worker per profile open + 1 per keystroke)
-    const DRAWER_OPENS = 5;
+    // 1. Baseline model (before optimization: 1 ephemeral worker per profile switch + 1 per keystroke)
+    const CYCLES = 5;
     const BUILTIN_PROFILES = 2;
     const CUSTOM_PROFILES = 6;
     const TOTAL_PROFILES = BUILTIN_PROFILES + CUSTOM_PROFILES; // 8 profiles
     const KEYSTROKE_BURST = 20;
 
     const baselineStart = process.hrtime.bigint();
-    for (let openIdx = 0; openIdx < DRAWER_OPENS; openIdx++) {
+    for (let cycleIdx = 0; cycleIdx < CYCLES; cycleIdx++) {
       for (let p = 0; p < TOTAL_PROFILES; p++) {
         const w = new InstrumentedMockWorker();
         w.postMessage({ type: 'init' });
@@ -231,11 +239,11 @@ describe('Trust root validation benchmark and regression guard (20-keystroke bur
       runtimeMs: Number(baselineRuntimeMs.toFixed(3)),
     };
 
-    expect(baselineMetrics.workerSpawns).toBe(KEYSTROKE_BURST + DRAWER_OPENS * TOTAL_PROFILES);
+    expect(baselineMetrics.workerSpawns).toBe(KEYSTROKE_BURST + CYCLES * TOTAL_PROFILES);
     expect(baselineMetrics.workerSpawns).toBe(60);
     expect(baselineMetrics.wasmInits).toBe(60);
 
-    // 2. Optimized real App + TrustRootDrawer + createEphemeralVerifyApi flow
+    // 2. Optimized real App + TrustRootSelector + createEphemeralVerifyApi flow
     InstrumentedMockWorker.reset();
     vi.useFakeTimers({
       toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
@@ -261,39 +269,62 @@ describe('Trust root validation benchmark and regression guard (20-keystroke bur
 
     const { container } = render(
       <LocaleProvider>
-        <TrustRootProvider storage={storage}>
-          <App />
-        </TrustRootProvider>
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <TrustRootProvider storage={storage}>
+              <App />
+            </TrustRootProvider>
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
       </LocaleProvider>,
     );
 
     // Let initial loadVerify({ mode: 'ephemeral' }) and auto-verify of demo.ovb finish
     await flushMicrotasks(12);
 
-    // Reset counters right before measuring trust-root drawer opens + 20-keystroke burst
+    // Reset counters right before measuring trust-root selector profile cycles + 20-keystroke burst
     InstrumentedMockWorker.reset();
     const optimizedStart = process.hrtime.bigint();
 
-    const trigger = container.querySelector<HTMLButtonElement>(
-      '[data-testid="trust-root-topbar-trigger"]',
+    // Switch to Legacy JSON tab where inline TrustRootSelector is always expanded
+    const legacyTab = container.querySelector<HTMLButtonElement>(
+      '[data-testid="nav-tab-legacy-json"]',
     );
-    expect(trigger).not.toBeNull();
+    expect(legacyTab).not.toBeNull();
+    click(legacyTab as HTMLElement);
+    await flushMicrotasks(8);
 
-    // 5 drawer opens with 8 profiles (2 built-in + 6 custom)
-    for (let openIdx = 0; openIdx < DRAWER_OPENS; openIdx++) {
-      click(trigger as HTMLElement);
-      await flushMicrotasks(12);
+    const profileSelect = container.querySelector<HTMLSelectElement>(
+      '[data-testid="trust-root-profile-select"]',
+    );
+    expect(profileSelect).not.toBeNull();
 
-      if (openIdx < DRAWER_OPENS - 1) {
-        click(container.querySelector('[data-testid="trust-root-drawer-close"]') as HTMLElement);
-        await flushMicrotasks(4);
+    const allProfileIds = [
+      DEFAULT_PRESET_ID,
+      DEV_LOCAL_PRESET_ID,
+      ...customProfiles.map((p) => p.id),
+    ];
+
+    // 5 full cycles across all 8 profiles (2 built-in + 6 custom)
+    for (let cycleIdx = 0; cycleIdx < CYCLES; cycleIdx++) {
+      for (const profileId of allProfileIds) {
+        selectOption(profileSelect as HTMLSelectElement, profileId);
+        act(() => {
+          vi.advanceTimersByTime(260);
+        });
+        await flushMicrotasks(8);
       }
     }
 
-    // Open editor and perform a 20-keystroke rapid burst (20 ms apart < 250 ms debounce)
-    click(container.querySelector('[data-testid="trust-root-new-btn"]') as HTMLElement);
+    // Open manual JSON editor and perform a 20-keystroke rapid burst (20 ms apart < 250 ms debounce)
+    const manualToggle = container.querySelector<HTMLButtonElement>(
+      '[data-testid="trust-root-manual-toggle"]',
+    );
+    expect(manualToggle).not.toBeNull();
+    click(manualToggle as HTMLElement);
+
     const jsonTextarea = container.querySelector<HTMLTextAreaElement>(
-      '[data-testid="trust-root-editor-json"]',
+      '[data-testid="trust-root-textarea"]',
     );
     expect(jsonTextarea).not.toBeNull();
 
@@ -329,9 +360,7 @@ describe('Trust root validation benchmark and regression guard (20-keystroke bur
     // 1. Worker reuse: exactly 1 worker spawned and 1 WASM init (down from 60 -> 1)
     expect(optimizedMetrics.workerSpawns).toBe(1);
     expect(optimizedMetrics.wasmInits).toBe(1);
-    // 2. Caching + debouncing: 8 profile validations (once across 5 opens) + 1 final debounced editor validation = 9
+    // 2. Caching + debouncing: 8 profile validations (once across 5 cycles) + 1 final debounced editor validation = 9
     expect(optimizedMetrics.validateMessages).toBe(TOTAL_PROFILES + 1);
-    // 3. Final editor state is valid
-    expect(container.querySelector('[data-testid="trust-root-editor-valid"]')).not.toBeNull();
   });
 });

@@ -56,8 +56,7 @@ vi.mock('./updater-adapter', async () => {
 
 import { App } from './App';
 import { DesktopApp } from './DesktopApp';
-import { TrustRootDrawer } from './TrustRootDrawer';
-import { TrustRootProvider } from './TrustRootProvider';
+import { type GgufSessionModel, GgufWorkbenchView } from './GgufWorkbenchView';
 import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
 
 const ALL_PHASE_KEYS: readonly OvbPhaseKey[] = [
@@ -327,7 +326,7 @@ describe('Panel ARIA and key-only WASM phase contract', () => {
       expect(polite?.textContent).toContain(EN.app.ovb.verdictPassed(10, 10, 44, 44));
 
       const toggleBtn = container.querySelector<HTMLButtonElement>(
-        '[data-testid="toggle-legacy-mode"]',
+        '[data-testid="nav-tab-legacy-json"]',
       );
       expect(toggleBtn).not.toBeNull();
       if (toggleBtn) click(toggleBtn);
@@ -342,87 +341,122 @@ describe('Panel ARIA and key-only WASM phase contract', () => {
     });
   });
 
-  describe('TrustRootDrawer', () => {
-    it('links invalid name and JSON inputs to their role="alert" error IDs via aria-invalid and aria-describedby', async () => {
-      const api: VerifyApi = {
-        verifyOvbBundle: vi.fn(async () => buildAllPhasesReport(true)),
-        tamperOvbReceiptByte: vi.fn(async () => new Uint8Array([1])),
-        verifyAttestation: vi.fn(async () => createLegacyReport(true)),
-        validateTrustRoot: vi.fn(async (json: string): Promise<TrustRootValidation> => {
-          if (json.includes('bad')) {
-            return { ok: false, keyCount: 0, fingerprints: [], error: 'Malformed JSON' };
-          }
-          return VALID_TRUST_ROOT_VALIDATION;
-        }),
-        dispose: vi.fn(),
-      };
+  describe('GgufWorkbenchView', () => {
+    const model: GgufSessionModel = {
+      id: '/models/demo.gguf',
+      inspection: {
+        path: '/models/demo.gguf',
+        bytes: 64 * 1024 * 1024,
+        digest_hex: '11'.repeat(32),
+        header: {
+          ok: true,
+          magic_ok: true,
+          available_bytes: 64 * 1024 * 1024,
+          version: 3,
+          tensor_count: 42,
+          metadata_kv_count: 1,
+          error: null,
+        },
+        metadata_entries: [
+          { key: 'general.architecture', value_type: 'string', value: 'llama', truncated: false },
+        ],
+        metadata_truncated: false,
+        metadata_error: null,
+      },
+      attestationReport: {
+        ok: true,
+        header: {
+          ok: true,
+          magic_ok: true,
+          available_bytes: 64 * 1024 * 1024,
+          version: 3,
+          tensor_count: 42,
+          metadata_kv_count: 1,
+          error: null,
+        },
+        model_digest_hex: '11'.repeat(32),
+        declared_payload_digest_hex: '11'.repeat(32),
+        link: {
+          ok: true,
+          expected_hex: '11'.repeat(32),
+          computed_hex: '11'.repeat(32),
+          error: null,
+        },
+        payload_is_model: true,
+        binding_mode: 'full_payload',
+        attestation: {
+          ok: true,
+          sha256: true,
+          signature: true,
+          inclusion: true,
+          quorum: true,
+          error: null,
+        },
+        error: null,
+      },
+      attestationError: null,
+      attestationJson: '{}',
+      trustRootJson: '[]',
+    };
 
+    it('supports roving tabIndex, aria-controls/aria-labelledby, arrow/Home/End navigation, and live verdict', () => {
       const { container } = render(
         <LocaleProvider defaultLocale="en">
-          <TrustRootProvider>
-            <TrustRootDrawer
-              open
-              onClose={vi.fn()}
-              returnFocusRef={{ current: null }}
-              verifyApi={api}
-              validations={{}}
-              onEnsureValidated={vi.fn()}
-            />
-          </TrustRootProvider>
+          <GgufWorkbenchView
+            models={[model]}
+            selectedModelId={model.id}
+            onAddOrUpdateModel={vi.fn()}
+            onSelectModel={vi.fn()}
+            defaultTrustRootJson="[]"
+            isNativeAvailable
+          />
         </LocaleProvider>,
       );
 
-      await flushMicrotasks();
-
-      const createBtn = container.querySelector<HTMLButtonElement>(
-        '[data-testid="trust-root-new-btn"]',
+      const tabOverview = container.querySelector<HTMLButtonElement>(
+        '[data-testid="gguf-tab-overview"]',
       );
-      expect(createBtn).not.toBeNull();
-      if (createBtn) click(createBtn);
-      await flushMicrotasks();
-
-      // Trigger JSON validation error
-      const jsonInput = container.querySelector<HTMLTextAreaElement>(
-        '[data-testid="trust-root-editor-json"]',
+      const tabMetadata = container.querySelector<HTMLButtonElement>(
+        '[data-testid="gguf-tab-metadata"]',
       );
-      expect(jsonInput).not.toBeNull();
-      if (jsonInput) changeValue(jsonInput, '{bad');
-      await act(async () => {
-        await new Promise((r) => setTimeout(r, 275));
-      });
-      await flushMicrotasks();
-
-      const jsonError = container.querySelector('[data-testid="trust-root-editor-error"]');
-      expect(jsonError?.getAttribute('role')).toBe('alert');
-      expect(jsonError?.id).toBeTruthy();
-      expect(jsonInput?.getAttribute('aria-invalid')).toBe('true');
-      expect(jsonInput?.getAttribute('aria-describedby')).toBe(jsonError?.id);
-
-      // Make JSON valid so save button enables, then submit with empty name to trigger name error
-      if (jsonInput) changeValue(jsonInput, '["valid"]');
-      await act(async () => {
-        await new Promise((r) => setTimeout(r, 275));
-      });
-      await flushMicrotasks();
-
-      expect(jsonInput?.getAttribute('aria-invalid')).toBeNull();
-      expect(jsonInput?.getAttribute('aria-describedby')).toBeNull();
-
-      const saveBtn = container.querySelector<HTMLButtonElement>(
-        '[data-testid="trust-root-editor-save"]',
+      const tabAttestation = container.querySelector<HTMLButtonElement>(
+        '[data-testid="gguf-tab-attestation"]',
       );
-      expect(saveBtn?.disabled).toBe(false);
-      if (saveBtn) click(saveBtn);
-      await flushMicrotasks();
+      const panel = container.querySelector<HTMLElement>('[role="tabpanel"]');
 
-      const nameInput = container.querySelector<HTMLInputElement>(
-        '[data-testid="trust-root-editor-name"]',
-      );
-      const nameError = container.querySelector('.ovb-trust-editor__error');
-      expect(nameError?.getAttribute('role')).toBe('alert');
-      expect(nameError?.id).toBeTruthy();
-      expect(nameInput?.getAttribute('aria-invalid')).toBe('true');
-      expect(nameInput?.getAttribute('aria-describedby')).toBe(nameError?.id);
+      expect(tabOverview?.tabIndex).toBe(0);
+      expect(tabMetadata?.tabIndex).toBe(-1);
+      expect(tabAttestation?.tabIndex).toBe(-1);
+      expect(tabOverview?.getAttribute('aria-controls')).toBe(panel?.id);
+      expect(panel?.getAttribute('aria-labelledby')).toBe(tabOverview?.id);
+
+      // ArrowRight -> metadata
+      tabOverview?.focus();
+      if (tabOverview) pressKey(tabOverview, 'ArrowRight');
+      expect(document.activeElement).toBe(tabMetadata);
+      expect(tabMetadata?.tabIndex).toBe(0);
+      expect(tabOverview?.tabIndex).toBe(-1);
+      expect(panel?.getAttribute('aria-labelledby')).toBe(tabMetadata?.id);
+
+      // End -> attestation
+      if (tabMetadata) pressKey(tabMetadata, 'End');
+      expect(document.activeElement).toBe(tabAttestation);
+      expect(tabAttestation?.tabIndex).toBe(0);
+      expect(panel?.getAttribute('aria-labelledby')).toBe(tabAttestation?.id);
+
+      const verdict = container.querySelector('[data-testid="gguf-attestation-verdict"]');
+      expect(verdict?.getAttribute('role')).toBe('status');
+      expect(verdict?.getAttribute('aria-live')).toBe('polite');
+
+      // Home -> overview
+      if (tabAttestation) pressKey(tabAttestation, 'Home');
+      expect(document.activeElement).toBe(tabOverview);
+      expect(tabOverview?.tabIndex).toBe(0);
+
+      // ArrowLeft from overview wraps to attestation
+      if (tabOverview) pressKey(tabOverview, 'ArrowLeft');
+      expect(document.activeElement).toBe(tabAttestation);
+      expect(tabAttestation?.tabIndex).toBe(0);
     });
   });
 
@@ -489,6 +523,9 @@ describe('Panel ARIA and key-only WASM phase contract', () => {
       );
       expect(managerTextarea).not.toBeNull();
       if (managerTextarea) changeValue(managerTextarea, '{invalid');
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 275));
+      });
       await flushMicrotasks();
 
       const managerError = container.querySelector('#trust-root-manager-json-error');

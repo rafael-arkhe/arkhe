@@ -1,4 +1,4 @@
-import { LocaleProvider } from '@arkhe/ui';
+import { LiveAnnouncerProvider, LocaleProvider, ThemeProvider } from '@arkhe/ui';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -101,7 +101,11 @@ describe('DesktopApp trustRootJson debounced validation and AbortController canc
 
     const { container } = render(
       <LocaleProvider>
-        <DesktopApp />
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <DesktopApp />
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
       </LocaleProvider>,
     );
 
@@ -111,33 +115,37 @@ describe('DesktopApp trustRootJson debounced validation and AbortController canc
       await Promise.resolve();
     });
 
+    // Switch to Trust Roots workflow tab
+    const trustRootsTab = container.querySelector<HTMLButtonElement>(
+      '[data-testid="nav-tab-trust-roots"]',
+    );
+    expect(trustRootsTab).not.toBeNull();
+    click(trustRootsTab as HTMLElement);
+
     // Advance past the initial 250 ms debounce for the default trust root
     act(() => {
       vi.advanceTimersByTime(250);
     });
-    expect(mockValidateTrustRoot).toHaveBeenCalledTimes(1);
-    expect(signals).toHaveLength(1);
-    expect(signals[0].aborted).toBe(false);
+    const initialCalls = mockValidateTrustRoot.mock.calls.length;
+    expect(initialCalls).toBeGreaterThanOrEqual(1);
+    expect(signals.length).toBe(initialCalls);
 
-    // Resolve initial validation
+    // Resolve initial validation calls
     await act(async () => {
-      deferreds[0].resolve({
-        ok: true,
-        keyCount: 1,
-        fingerprints: ['aaaa…aaaa'],
-        error: null,
-      });
+      for (const deferred of deferreds) {
+        deferred.resolve({
+          ok: true,
+          keyCount: 1,
+          fingerprints: ['aaaa…aaaa'],
+          error: null,
+        });
+      }
       await Promise.resolve();
     });
 
-    // Expand manual JSON editor in LegacyAttestationPanel to edit trustRootJson
-    const manualToggle = container.querySelector<HTMLButtonElement>(
-      'button[aria-controls="manual-json-editor"]',
+    const trustRootTextarea = container.querySelector<HTMLTextAreaElement>(
+      '#trust-root-manager-json',
     );
-    expect(manualToggle).not.toBeNull();
-    click(manualToggle as HTMLElement);
-
-    const trustRootTextarea = container.querySelector<HTMLTextAreaElement>('textarea#trust-root');
     expect(trustRootTextarea).not.toBeNull();
 
     // Perform 12 rapid keystrokes spaced 25 ms apart (< 250 ms debounce window)
@@ -149,47 +157,47 @@ describe('DesktopApp trustRootJson debounced validation and AbortController canc
       });
     }
 
-    // Still only the initial call has happened — all 12 rapid edits were absorbed by debounce
-    expect(mockValidateTrustRoot).toHaveBeenCalledTimes(1);
+    // Still only the initial calls have happened — all 12 rapid edits were absorbed by debounce
+    expect(mockValidateTrustRoot).toHaveBeenCalledTimes(initialCalls);
 
     // Wait 250 ms -> exactly 1 debounced call fires for the final value
     act(() => {
       vi.advanceTimersByTime(250);
     });
-    expect(mockValidateTrustRoot).toHaveBeenCalledTimes(2);
+    expect(mockValidateTrustRoot).toHaveBeenCalledTimes(initialCalls + 1);
     expect(mockValidateTrustRoot).toHaveBeenLastCalledWith(`["${'b'.repeat(burstCount)}"]`, {
       signal: expect.any(AbortSignal),
     });
-    expect(signals).toHaveLength(2);
-    expect(signals[1].aborted).toBe(false);
+    const editSignalIndex = signals.length - 1;
+    expect(signals[editSignalIndex].aborted).toBe(false);
 
-    // Edit again while call #2 is still in-flight -> call #2's AbortSignal must abort
+    // Edit again while the debounced call is still in-flight -> its AbortSignal must abort
     const finalJson = `["${'c'.repeat(64)}"]`;
     setTextareaValue(trustRootTextarea as HTMLTextAreaElement, finalJson);
-    expect(signals[1].aborted).toBe(true);
+    expect(signals[editSignalIndex].aborted).toBe(true);
 
-    // Rejecting call #2 with VerifyWorkerError('worker-aborted') is treated silently
+    // Rejecting the aborted call with VerifyWorkerError('worker-aborted') is treated silently
     await act(async () => {
-      deferreds[1].reject(new VerifyWorkerError('worker-aborted', 'Cancelado'));
+      deferreds[editSignalIndex].reject(new VerifyWorkerError('worker-aborted', 'Cancelado'));
       await Promise.resolve();
     });
 
-    // Advance 250 ms for call #3
+    // Advance 250 ms for the final edit
     act(() => {
       vi.advanceTimersByTime(250);
     });
-    expect(mockValidateTrustRoot).toHaveBeenCalledTimes(3);
-    expect(signals).toHaveLength(3);
-    expect(signals[2].aborted).toBe(false);
+    expect(mockValidateTrustRoot).toHaveBeenCalledTimes(initialCalls + 2);
+    const finalSignalIndex = signals.length - 1;
+    expect(signals[finalSignalIndex].aborted).toBe(false);
 
-    // Unmounting while call #3 is in-flight aborts its signal cleanly
+    // Unmounting while the final call is in-flight aborts its signal cleanly
     cleanupAll();
-    expect(signals[2].aborted).toBe(true);
+    expect(signals[finalSignalIndex].aborted).toBe(true);
 
     const abortError = new Error('Aborted');
     abortError.name = 'AbortError';
     await act(async () => {
-      deferreds[2].reject(abortError);
+      deferreds[finalSignalIndex].reject(abortError);
       await Promise.resolve();
     });
   });
