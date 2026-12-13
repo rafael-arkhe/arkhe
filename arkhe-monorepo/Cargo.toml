@@ -16,8 +16,6 @@ members = [
     "packages/arkhe-neurogenesis",
     "packages/arkhe-recurrency",
     "packages/arkhe-recurrency-temporal",
-    # Desativado: ilha gRPC legada substituída por safe-core-monorepo/crates/arkhe-agi-daemon
-    # "packages/arkhe-recurrency-daemon",
     "packages/arkhe-thz-sensor",
     "packages/arkhe-buzz-bridge",
     "packages/arkhe-actuators",
@@ -26,9 +24,6 @@ members = [
     # Deep-space Delay/Disruption Tolerant Networking agent (BPv7 + CGR + RaptorQ)
     "packages/arkhe-ia-dtn",
     "packages/arkhe-buzz",
-    # Desativado: ilha gRPC legada substituída por safe-core-monorepo/crates/arkhe-agi-daemon
-    # "services/safe-core",
-    # "packages/arkhe-observability",
     # Phase-field XY/Kuramoto lattice models (Cathedral V8.6 NxN skyrmion mesh)
     "packages/arkhe-xy-simulator",
     # AVALON v2.3 — distributed AGC controller + Safe-Core evidence (Fase 2/3)
