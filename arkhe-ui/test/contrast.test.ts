@@ -14,11 +14,27 @@
  *   um URL `file:` e `fileURLToPath` rebentaria.
  */
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
 const TOKENS_PATH = fileURLToPath(new URL('../src/tokens/arkhe-tokens.css', import.meta.url));
+const requireFromTest = createRequire(import.meta.url);
+
+function readCssWithImports(filePath: string, seen = new Set<string>()): string {
+  const absPath = resolve(filePath);
+  if (seen.has(absPath)) return '';
+  seen.add(absPath);
+  const content = readFileSync(absPath, 'utf8');
+  return content.replace(/@import\s+["']([^"']+)["']\s*;/g, (_match, specifier: string) => {
+    const targetPath = specifier.startsWith('.')
+      ? resolve(dirname(absPath), specifier)
+      : requireFromTest.resolve(specifier);
+    return readCssWithImports(targetPath, seen);
+  });
+}
 
 // ---------------------------------------------------------------------------
 // Leitura e resolução dos tokens
@@ -50,7 +66,7 @@ function parseDeclarations(body: string): TokenMap {
   return out;
 }
 
-const css = readFileSync(TOKENS_PATH, 'utf8');
+const css = readCssWithImports(TOKENS_PATH);
 const blocks = parseBlocks(css);
 
 // Todos os blocos `:root` (primitivos + semânticos do tema escuro) fundem-se.
