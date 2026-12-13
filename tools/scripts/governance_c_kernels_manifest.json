@@ -40,6 +40,14 @@
       "bare_metal_supported": true
     },
     {
+      "name": "metatron_unitary_kernel",
+      "source": "metatron_unitary_kernel.c",
+      "test_macro": "METATRON_UNIT_TEST",
+      "links_lean_governance": true,
+      "link_math": true,
+      "bare_metal_supported": true
+    },
+    {
       "name": "observador_primordial",
       "source": "observador_primordial.c",
       "test_macro": "OBSERVADOR_UNIT_TEST",
