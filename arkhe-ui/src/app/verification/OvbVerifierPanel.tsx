@@ -1028,35 +1028,27 @@ export function OvbVerifierPanel({
     [entries],
   );
 
-  const summary = useMemo(() => {
-    let passed = 0;
-    let failed = 0;
-    let pending = 0;
-    let staleCount = 0;
-    let reverifiableCount = 0;
-    for (const entry of entries) {
-      if (entry.status === 'verified') passed += 1;
-      else if (entry.status === 'failed' || entry.status === 'error') failed += 1;
-      else if (entry.status === 'queued' || entry.status === 'verifying') pending += 1;
-      if (entry.stale) staleCount += 1;
-      if (entry.originalBytes !== null) reverifiableCount += 1;
-    }
-    return {
-      total: entries.length,
-      passed,
-      failed,
-      pending,
-      staleCount,
-      reverifiableCount,
-    };
-  }, [entries]);
+  const handleExportJson = useCallback(() => {
+    if (!ovbReport) return;
+    const filename = buildExportFilename(bundleName, 'report', 'json');
+    downloadTextFile(
+      filename,
+      formatCliOvbJson(ovbReport, catalogRef.current),
+      'application/json;charset=utf-8',
+    );
+    announcePolite(catalogRef.current.app.ovb.jsonExportedAnnouncement(filename));
+  }, [ovbReport, bundleName, announcePolite]);
 
-  const passedPct = summary.total > 0 ? Math.round((summary.passed / summary.total) * 100) : 0;
-  const failedPct = summary.total > 0 ? Math.round((summary.failed / summary.total) * 100) : 0;
+  const handleExportCsv = useCallback(() => {
+    if (!ovbReport) return;
+    const filename = buildExportFilename(bundleName, 'receipts', 'csv');
+    downloadTextFile(filename, formatReceiptsCsv(ovbReport.receipts), 'text/csv;charset=utf-8');
+    announcePolite(catalogRef.current.app.ovb.jsonExportedAnnouncement(filename));
+  }, [ovbReport, bundleName, announcePolite]);
 
-  const ovbReport = selectedEntry?.report ?? null;
-  const ovbVerifying =
-    selectedEntry?.status === 'verifying' || selectedEntry?.status === 'queued' || tamperRunning;
+  const targetReceipt =
+    ovbReport?.receipts[TARGET_TAMPER_RECEIPT_INDEX] ?? ovbReport?.receipts[0] ?? null;
+  const receiptCount = ovbReport?.metadata.receiptCount ?? 12;
   const isUntrustedSigner =
     ovbReport !== null && !ovbReport.ok && ovbReport.verdictKind === 'untrusted_signer';
 

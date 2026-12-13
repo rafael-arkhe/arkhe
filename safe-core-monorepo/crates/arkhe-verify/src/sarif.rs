@@ -265,8 +265,8 @@ mod tests {
 
         let ok_report = verify_ovb_bundle_with_trust_root(&valid_bytes, Some(&trusted_root));
         assert!(ok_report.ok);
-        let bad_report = verify_ovb_bundle(&tampered_bytes);
-        let untrusted_report = verify_ovb_bundle(&valid_bytes);
+        let bad_report = verify_ovb_bundle_with_trust_root(&tampered_bytes, Some(&trusted_root));
+        let untrusted_report = verify_ovb_bundle_with_trust_root(&valid_bytes, None);
         assert!(!untrusted_report.ok);
 
         let sarif = build_sarif_report(

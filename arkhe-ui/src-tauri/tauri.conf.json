@@ -27,7 +27,19 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": [
+      "msi",
+      "nsis",
+      "deb",
+      "rpm",
+      "appimage",
+      "app",
+      "dmg"
+    ],
+    "publisher": "Arkhe OS Architects",
+    "homepage": "https://github.com/rafael-arkhe/arkhe",
+    "copyright": "Copyright © Arkhe OS Architects",
+    "license": "MIT OR Apache-2.0",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -37,7 +49,41 @@
     ],
     "category": "DeveloperTool",
     "shortDescription": "Verificação de atestações do Arkhe OS",
-    "longDescription": "Verificação local (SHA-256, Ed25519 contra uma raiz de confiança, inclusão Merkle RFC 6962 e quórum de testemunhas) e inspeção de modelos GGUF pelo núcleo nativo arkhe-verify."
+    "longDescription": "Verificação local (SHA-256, Ed25519 contra uma raiz de confiança, inclusão Merkle RFC 6962 e quórum de testemunhas) e inspeção de modelos GGUF pelo núcleo nativo arkhe-verify.",
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      },
+      "allowDowngrades": true,
+      "wix": {
+        "language": [
+          "pt-BR",
+          "en-US"
+        ],
+        "upgradeCode": "c2643d28-2ce8-5d76-8279-d24d23eea356",
+        "enableElevatedUpdateTask": false,
+        "fipsCompliant": false
+      },
+      "nsis": {
+        "installMode": "both",
+        "languages": [
+          "PortugueseBR",
+          "English"
+        ],
+        "displayLanguageSelector": true,
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "compression": "lzma",
+        "startMenuFolder": "Arkhe"
+      }
+    },
+    "android": {
+      "minSdkVersion": 24,
+      "versionCode": 2003,
+      "autoIncrementVersionCode": false,
+      "debugApplicationIdSuffix": ".debug"
+    }
   },
   "plugins": {
     "hashtree-updater": {
