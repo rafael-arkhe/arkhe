@@ -1,0 +1,55 @@
+name: Humanoid AAE Conformance Attestation
+
+on:
+  pull_request:
+    paths:
+      - "scripts/generate_aae_conformance_audit.py"
+      - "tests/test_aae_conformance_audit.py"
+      - "verification/arkhe-proof-release/**"
+      - ".github/workflows/humanoid-aae-conformance.yml"
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  aae-conformance-attestation:
+    name: AAE-1..AAE-6 conformance audit & Ed25519 attestation
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install cryptography dependency
+        run: python3 -m pip install --quiet cryptography
+
+      - name: Run AAE conformance generator unit tests
+        run: python3 -B -m unittest discover -s tests -p "test_aae_conformance_audit.py" -v
+
+      - name: Generate and sign AAE-1..AAE-6 attestation on main push
+        if: github.event_name != 'pull_request'
+        env:
+          HUMANOID_CONFORMANCE_SIGNING_KEY_PEM: ${{ secrets.HUMANOID_CONFORMANCE_SIGNING_KEY_PEM }}
+          ARKHE_COMMIT_SHA: ${{ github.sha }}
+        run: |
+          mkdir -p /tmp/aae-attestation
+          python3 scripts/generate_aae_conformance_audit.py \
+            --output-dir /tmp/aae-attestation \
+            --key-id ci-arkhe-ed25519-v1
+
+      - name: Upload signed AAE attestation bundle
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: humanoid-attestations-arkhe-${{ github.sha }}
+          path: /tmp/aae-attestation/aae_conformance_report.attestation.json
+          if-no-files-found: error
