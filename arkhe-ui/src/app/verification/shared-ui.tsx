@@ -1,4 +1,5 @@
 import { useLocale } from '@arkhe/ui';
+import { ExternalLink } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { type MappedError, mapWasmLoadError } from '../error-mapper';
@@ -128,5 +129,28 @@ export function IndeterminateProgress({ label }: { label: string }) {
     <div className="app-progress-bar" role="progressbar" aria-label={label} aria-busy="true">
       <div className="app-progress-bar__indicator" />
     </div>
+  );
+}
+
+export function TroubleshootingLink({
+  href,
+  testId = 'troubleshooting-docs-link',
+}: {
+  href: string;
+  testId?: string;
+}) {
+  const { catalog } = useLocale();
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="ovb-docs-link"
+      data-testid={testId}
+      title={catalog.app.technicalDetails.troubleshootingLinkAriaLabel}
+    >
+      <span>{catalog.app.technicalDetails.troubleshootingLinkLabel}</span>
+      <ExternalLink size={13} strokeWidth={1.75} aria-hidden="true" />
+    </a>
   );
 }
