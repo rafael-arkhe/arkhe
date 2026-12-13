@@ -100,6 +100,7 @@ static bool thermo_mean_div_le_self(uint64_t a, uint64_t b) {
 
 #ifdef THERMO_UNIT_TEST
 
+#undef NDEBUG
 #include <assert.h>
 
 int main(void) {

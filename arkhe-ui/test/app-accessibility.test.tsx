@@ -1678,7 +1678,7 @@ describe('App accessibility — live regions, aria-busy, capability gating, and 
     const byteStats = container.querySelector<HTMLElement>('.app-update__progress-stats');
     expect(phaseStatus).not.toBeNull();
     expect(byteStats?.closest('[role="status"], [aria-live]')).toBeNull();
-    expect(phaseStatus?.textContent).toContain('Iniciando transferência');
+    expect(phaseStatus?.textContent).toContain('Iniciando download');
 
     // Múltiplos ticks de bytes na fase downloading não alteram o texto da região live
     act(() => {

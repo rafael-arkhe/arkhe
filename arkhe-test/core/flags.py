@@ -3,7 +3,7 @@ Feature Flag Policy Engine.
 """
 
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import tomllib
 
@@ -30,13 +30,13 @@ class FlagPolicyViolation(Exception):
 
 
 class FeatureFlagManager:
-    def __init__(self, policy_path: Optional[str] = None):
+    def __init__(self, policy_path: str | None = None):
         self.policy_path = policy_path or str(Path(__file__).parents[1] / "policies" / "flags.toml")
         self.policy = self._load_policy()
-        self.active_flags: Dict[str, bool] = {}
+        self.active_flags: dict[str, bool] = {}
         self._init_defaults()
 
-    def _load_policy(self) -> Dict[str, Any]:
+    def _load_policy(self) -> dict[str, Any]:
         with open(self.policy_path, "rb") as f:
             return tomllib.load(f)
 
@@ -54,7 +54,7 @@ class FeatureFlagManager:
             raise FlagPolicyViolation(f"Unregistered flag attempted: '{flag_name}'")
         self.active_flags[flag_name] = enabled
 
-    def audit_flags(self) -> List[str]:
+    def audit_flags(self) -> list[str]:
         violations = []
         flags_def = self.policy.get("flags", {})
         for name, cfg in flags_def.items():

@@ -15,7 +15,7 @@ import os
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 try:
     from dark_gateway import DarkConfig, DarkGateway
@@ -38,14 +38,14 @@ class DarkARKRecord:
     ark_id: str
     dark_pid: str
     target_url: str
-    external_pids: Dict[str, str] = field(default_factory=dict)
-    external_links: List[str] = field(default_factory=list)
+    external_pids: dict[str, str] = field(default_factory=dict)
+    external_links: list[str] = field(default_factory=list)
     metadata_hash: str = ""
     owner: str = ""
     status: ARKStatus = ARKStatus.MINTED
     timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     seal: str = ""
-    temporal_anchor: Optional[str] = None
+    temporal_anchor: str | None = None
 
     def compute_seal(self) -> str:
         p = {
@@ -62,12 +62,12 @@ class DarkARKRecord:
 @dataclass
 class DarkMintResult:
     success: bool
-    ark_id: Optional[str] = None
-    dark_pid: Optional[str] = None
-    transaction_hash: Optional[str] = None
-    block_number: Optional[int] = None
-    gas_used: Optional[int] = None
-    error: Optional[str] = None
+    ark_id: str | None = None
+    dark_pid: str | None = None
+    transaction_hash: str | None = None
+    block_number: int | None = None
+    gas_used: int | None = None
+    error: str | None = None
     seal: str = ""
 
     def compute_seal(self) -> str:
@@ -89,16 +89,16 @@ class DarkPIDAdapter:
 
     def __init__(
         self,
-        config_path: Optional[str] = None,
-        contracts_path: Optional[str] = None,
+        config_path: str | None = None,
+        contracts_path: str | None = None,
         temporal_anchor=None,
     ):
         self.config_path = config_path or self.DARK_CONFIG_PATH
         self.contracts_path = contracts_path or self.DARK_CONTRACTS_PATH
         self.temporal_anchor = temporal_anchor
         self.gateway = None
-        self.arks: Dict[str, DarkARKRecord] = {}
-        self.mint_history: List[DarkMintResult] = []
+        self.arks: dict[str, DarkARKRecord] = {}
+        self.mint_history: list[DarkMintResult] = []
         if DARK_GATEWAY_AVAILABLE:
             self._init_gateway()
 
@@ -111,9 +111,9 @@ class DarkPIDAdapter:
     async def mint_ark(
         self,
         target_url: str,
-        metadata: Dict[str, Any],
-        external_pids: Optional[Dict[str, str]] = None,
-        owner_address: Optional[str] = None,
+        metadata: dict[str, Any],
+        external_pids: dict[str, str] | None = None,
+        owner_address: str | None = None,
     ) -> DarkMintResult:
         if self.gateway:
             try:
@@ -150,7 +150,7 @@ class DarkPIDAdapter:
         return await self._mint_simulated(target_url, metadata, external_pids, owner_address)
 
     async def _mint_simulated(
-        self, target_url: str, metadata: Dict, external_pids: Optional[Dict], owner: Optional[str]
+        self, target_url: str, metadata: dict, external_pids: dict | None, owner: str | None
     ) -> DarkMintResult:
         seed = f"{target_url}{json.dumps(metadata, sort_keys=True)}{datetime.now(timezone.utc).isoformat()}"
         h = hashlib.sha3_256(seed.encode()).hexdigest()
@@ -195,7 +195,7 @@ class DarkPIDAdapter:
             a = self.temporal_anchor.anchor_humanity_proof(proof)
             record.temporal_anchor = a.temporal_anchor
 
-    async def resolve_ark(self, ark_id: str) -> Optional[DarkARKRecord]:
+    async def resolve_ark(self, ark_id: str) -> DarkARKRecord | None:
         if ark_id in self.arks:
             return self.arks[ark_id]
         if self.gateway:
@@ -224,8 +224,8 @@ class DarkPIDAdapter:
         title: str,
         description: str,
         ipfs_cid: str,
-        orcid_id: Optional[str] = None,
-        doi: Optional[str] = None,
+        orcid_id: str | None = None,
+        doi: str | None = None,
     ) -> DarkMintResult:
         metadata = {
             "title": title,
@@ -247,7 +247,7 @@ class DarkPIDAdapter:
             owner_address=orcid_id,
         )
 
-    async def harvest_la_referencia(self, repository_url: str) -> List[DarkARKRecord]:
+    async def harvest_la_referencia(self, repository_url: str) -> list[DarkARKRecord]:
         harvested = []
         for i in range(3):
             ro_id = f"la-ref-{i:04d}"

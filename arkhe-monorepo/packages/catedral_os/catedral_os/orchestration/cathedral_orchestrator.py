@@ -28,7 +28,7 @@ import time
 import urllib.parse
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from catedral_os.assets import DASHBOARDS_DIR, get_dashboard_dir, get_prolog_file
 from catedral_os.orchestration.network_orchestrator import (
@@ -70,7 +70,7 @@ def _get_secret_bytes() -> bytes:
     return str(SECRET_KEY).encode("utf-8")
 
 
-def _get_configured_credentials() -> Tuple[Optional[str], Optional[str]]:
+def _get_configured_credentials() -> tuple[str | None, str | None]:
     """Return configured operator credentials from environment, or (None, None) if unset."""
     admin_user = os.environ.get("CATHEDRAL_ADMIN")
     admin_pass = os.environ.get("CATHEDRAL_PASS")
@@ -91,23 +91,21 @@ def _verify_credentials(username: Any, password: Any) -> bool:
     return bool(user_ok & pass_ok)
 
 
-def _get_configured_admin_pass() -> Optional[str]:
+def _get_configured_admin_pass() -> str | None:
     return RAW_ADMIN_PASS if RAW_ADMIN_PASS is not None else os.getenv("CATHEDRAL_PASS")
 
 
-def _is_valid_admin_pass(password: Optional[str]) -> bool:
+def _is_valid_admin_pass(password: str | None) -> bool:
     return (
-        isinstance(password, str)
-        and len(password) >= MIN_ADMIN_PASS_LEN
-        and bool(password.strip())
+        isinstance(password, str) and len(password) >= MIN_ADMIN_PASS_LEN and bool(password.strip())
     )
 
 
-def _parse_cors_origins(raw: Optional[str]) -> Tuple[str, ...]:
+def _parse_cors_origins(raw: str | None) -> tuple[str, ...]:
     """Parse comma-separated explicit HTTP(S) CORS origins, rejecting wildcards and malformed entries."""
     if not raw:
         return ()
-    origins: List[str] = []
+    origins: list[str] = []
     seen = set()
     for entry in raw.split(","):
         trimmed = entry.strip()
@@ -151,7 +149,7 @@ def _parse_cors_origins(raw: Optional[str]) -> Tuple[str, ...]:
     return tuple(origins)
 
 
-def _get_allowed_cors_origins() -> Tuple[str, ...]:
+def _get_allowed_cors_origins() -> tuple[str, ...]:
     """Return configured explicit CORS allowlist from CATHEDRAL_CORS_ORIGINS."""
     return _parse_cors_origins(os.environ.get("CATHEDRAL_CORS_ORIGINS"))
 
@@ -168,7 +166,7 @@ def _find_web_shared_dir() -> str:
 STATIC_DIR = str(get_dashboard_dir("v98").resolve())
 SHARED_STATIC_DIR = str((DASHBOARDS_DIR / "shared").resolve())
 WEB_SHARED_STATIC_DIR = _find_web_shared_dir()
-ALLOWED_STATIC_FILES: Dict[str, str] = {
+ALLOWED_STATIC_FILES: dict[str, str] = {
     "/": "clareira_fractal.html",
     "/index.html": "clareira_fractal.html",
     "/clareira_fractal.html": "clareira_fractal.html",
@@ -187,8 +185,8 @@ SSL_KEY_FILE = os.environ.get("CATHEDRAL_SSL_KEY") or os.path.join(TLS_DIR, "ser
 
 
 def ensure_tls_certificates(
-    cert_file: Optional[str] = None, key_file: Optional[str] = None
-) -> Tuple[str, str]:
+    cert_file: str | None = None, key_file: str | None = None
+) -> tuple[str, str]:
     """Ensure self-signed TLS cert/key exist outside any served directory with 0600 key permissions."""
     cert_path = cert_file or SSL_CERT_FILE
     key_path = key_file or SSL_KEY_FILE
@@ -237,7 +235,7 @@ def ensure_tls_certificates(
 # ============================================================================
 class JWTManager:
     @staticmethod
-    def create_token(payload: Dict) -> str:
+    def create_token(payload: dict) -> str:
         header = {"alg": "HS256", "typ": "JWT"}
         header_b64 = JWTManager._base64_url_encode(json.dumps(header, separators=(",", ":")))
         payload_b64 = JWTManager._base64_url_encode(json.dumps(payload, separators=(",", ":")))
@@ -301,7 +299,7 @@ class JWTManager:
 class AuthManager:
     """Token de sessão assinado com HMAC-SHA256 (perfil v145)."""
 
-    def __init__(self, secret: Optional[bytes] = None):
+    def __init__(self, secret: bytes | None = None):
         self.secret = secret or secrets.token_bytes(32)
 
     def create_token(self, user: str, ttl_s: int = 3600) -> str:
@@ -332,7 +330,7 @@ class AuthManager:
 class SIMHarvester:
     """Harvester de ICCID a partir do perfil eSIM VIRTUAL (SGP.22)."""
 
-    def __init__(self, reader: Optional[str] = None, esim_file: Optional[str] = None):
+    def __init__(self, reader: str | None = None, esim_file: str | None = None):
         self.reader = reader
         self.esim_file = esim_file
 
@@ -350,14 +348,14 @@ class SIMHarvester:
             total += value
         return total % 10 == 0
 
-    def _validated(self, iccid: str, source: str) -> Dict[str, Any]:
+    def _validated(self, iccid: str, source: str) -> dict[str, Any]:
         if not iccid or not iccid.isdigit():
             return {"status": "error", "message": "ICCID inválido (não numérico)"}
         if not self.luhn_valid(iccid):
             return {"status": "invalid_luhn", "iccid": iccid, "source": source}
         return {"status": "success", "iccid": iccid, "source": source}
 
-    def harvest_iccid(self) -> Dict[str, Any]:
+    def harvest_iccid(self) -> dict[str, Any]:
         try:
             esim = VirtualESIM(self.esim_file)
             validate = esim.validate()
@@ -396,7 +394,7 @@ class SIMHarvester:
         except Exception as exc:
             return {"status": "error", "message": str(exc)}
 
-    def _extract_iccid_from_json(self, data: Dict) -> Optional[str]:
+    def _extract_iccid_from_json(self, data: dict) -> str | None:
         if "profile_info" in data:
             return data["profile_info"].get("iccid")
         if "iccid" in data:
@@ -415,7 +413,7 @@ class SIMHarvester:
 class BaseCathedralCore:
     """Shared Prolog bridge with safe atom escaping and lazy pyswip loading."""
 
-    def __init__(self, prolog_file: str, version: str, init_query: Optional[str] = "agi_init"):
+    def __init__(self, prolog_file: str, version: str, init_query: str | None = "agi_init"):
         self.version = version
         self.prolog_file = prolog_file
         self.prolog = None
@@ -436,7 +434,7 @@ class BaseCathedralCore:
             logger.warning("Prolog indisponível: %s", exc)
             self.prolog = None
 
-    def _query_prolog_think(self, context: str) -> Optional[Dict[str, Any]]:
+    def _query_prolog_think(self, context: str) -> dict[str, Any] | None:
         safe = _escape_prolog_atom(context)
         if self.prolog:
             try:
@@ -457,12 +455,12 @@ class BaseCathedralCore:
 class CathedralV87Core(BaseCathedralCore):
     """Interface com o núcleo lógico AGI.prolog v8.7 via PySWIP."""
 
-    def __init__(self, prolog_file: Optional[str] = None):
+    def __init__(self, prolog_file: str | None = None):
         resolved = prolog_file if prolog_file is not None else str(get_prolog_file("v87"))
         self.auth = AuthManager()
         super().__init__(resolved, version="8.7", init_query="agi_init")
 
-    def think(self, context: str) -> Dict[str, Any]:
+    def think(self, context: str) -> dict[str, Any]:
         res = self._query_prolog_think(context)
         if res is not None:
             return res
@@ -475,7 +473,7 @@ class CathedralV87Core(BaseCathedralCore):
             return {"output": f"⚠️ Escalate α={alpha:.2f}", "status": "requires_consent"}
         return {"output": f"✅ α={alpha:.2f} | Cognição estável", "status": "success"}
 
-    def get_vector_field(self, resolution: int = 25, alpha: float = 0.3) -> List[Dict]:
+    def get_vector_field(self, resolution: int = 25, alpha: float = 0.3) -> list[dict]:
         field_pts = []
         for i in range(resolution):
             for j in range(resolution):
@@ -487,7 +485,7 @@ class CathedralV87Core(BaseCathedralCore):
                 field_pts.append({"x": x, "y": y, "vx": vx, "vy": vy})
         return field_pts
 
-    def get_metrics(self) -> Dict:
+    def get_metrics(self) -> dict:
         if self.prolog:
             try:
                 results = list(self.prolog.query("get_metrics(M)"))
@@ -497,7 +495,7 @@ class CathedralV87Core(BaseCathedralCore):
                 pass
         return {"iterations": 0, "blocked": 0, "success": 0}
 
-    def manifest_eclipse(self) -> Dict:
+    def manifest_eclipse(self) -> dict:
         if self.prolog:
             try:
                 list(self.prolog.query("manifest_eclipse"))
@@ -507,13 +505,13 @@ class CathedralV87Core(BaseCathedralCore):
         return {"status": "simulated", "alpha": 0.96, "veto": "ACTIVADO"}
 
 
-V87_ALLOWED_STATIC_FILES: Dict[str, Tuple[str, str]] = {
+V87_ALLOWED_STATIC_FILES: dict[str, tuple[str, str]] = {
     "/": ("clareira_fractal.html", "text/html; charset=utf-8"),
     "/index.html": ("clareira_fractal.html", "text/html; charset=utf-8"),
     "/clareira_fractal.html": ("clareira_fractal.html", "text/html; charset=utf-8"),
 }
 
-V87_ALLOWED_SHARED_STATIC_FILES: Dict[str, Tuple[str, str]] = {
+V87_ALLOWED_SHARED_STATIC_FILES: dict[str, tuple[str, str]] = {
     "/shared/dashboard_tokens.css": (
         "dashboard_tokens.css",
         "text/css; charset=utf-8",
@@ -528,7 +526,7 @@ V87_ALLOWED_SHARED_STATIC_FILES: Dict[str, Tuple[str, str]] = {
     ),
 }
 
-V87_ALLOWED_CATEDRAL_SHARED_FILES: Dict[str, Tuple[str, str]] = {
+V87_ALLOWED_CATEDRAL_SHARED_FILES: dict[str, tuple[str, str]] = {
     "/shared/clareira_fractal.js": (
         "clareira_fractal.js",
         "application/javascript; charset=utf-8",
@@ -541,8 +539,8 @@ V87_ALLOWED_CATEDRAL_SHARED_FILES: Dict[str, Tuple[str, str]] = {
 
 
 class CathedralV87Handler(http.server.BaseHTTPRequestHandler):
-    core: Optional[CathedralV87Core] = None
-    wormgraph: Optional[WormGraph] = None
+    core: CathedralV87Core | None = None
+    wormgraph: WormGraph | None = None
 
     def _check_auth(self) -> bool:
         auth = self.headers.get("Authorization")
@@ -574,7 +572,7 @@ class CathedralV87Handler(http.server.BaseHTTPRequestHandler):
                 pass
         self._json_response({"error": "Unauthorized"}, 401)
 
-    def _read_json_body(self) -> Tuple[Optional[Dict[str, Any]], Optional[Tuple[int, str]]]:
+    def _read_json_body(self) -> tuple[dict[str, Any] | None, tuple[int, str] | None]:
         raw_length = self.headers.get("Content-Length")
         if raw_length is None:
             return {}, None
@@ -738,12 +736,12 @@ class CathedralV87Handler(http.server.BaseHTTPRequestHandler):
 class CathedralV98Core(BaseCathedralCore):
     """Catedral OS v9.8 core with eSIM ICCID harvesting and Prolog reasoning."""
 
-    def __init__(self, prolog_file: Optional[str] = None):
+    def __init__(self, prolog_file: str | None = None):
         resolved = prolog_file if prolog_file is not None else str(get_prolog_file("v98"))
         self.harvester = SIMHarvester()
         super().__init__(resolved, version="9.8", init_query="agi_init")
 
-    def think(self, context: str) -> Dict[str, Any]:
+    def think(self, context: str) -> dict[str, Any]:
         res = self._query_prolog_think(context)
         if res is not None:
             return res
@@ -752,7 +750,7 @@ class CathedralV98Core(BaseCathedralCore):
             return {"output": "🛑 Veto ATIVADO (α≥0.95)", "status": "blocked"}
         return {"output": f"✅ α={alpha:.2f} | Cognição estável", "status": "success"}
 
-    def manifest_iccid(self, iccid: Optional[str] = None) -> Dict[str, Any]:
+    def manifest_iccid(self, iccid: str | None = None) -> dict[str, Any]:
         if iccid is None:
             hw_data = self.harvester.harvest_iccid()
             if hw_data.get("status") == "success":
@@ -783,7 +781,7 @@ class CathedralV98Core(BaseCathedralCore):
 
         return {"iccid": iccid, "status": "invalid_luhn"}
 
-    def get_metrics(self) -> Dict:
+    def get_metrics(self) -> dict:
         if self.prolog:
             try:
                 results = list(self.prolog.query("get_metrics(M)"))
@@ -793,7 +791,7 @@ class CathedralV98Core(BaseCathedralCore):
                 pass
         return {"iterations": 0, "blocked": 0, "success": 0}
 
-    def manifest_eclipse(self) -> Dict:
+    def manifest_eclipse(self) -> dict:
         if self.prolog:
             try:
                 list(self.prolog.query("manifest_eclipse"))
@@ -804,9 +802,9 @@ class CathedralV98Core(BaseCathedralCore):
 
 
 class CathedralV98Handler(http.server.BaseHTTPRequestHandler):
-    core: Optional[CathedralV98Core] = None
-    wormgraph: Optional[WormGraph] = None
-    network: Optional[NetworkOrchestrator] = None
+    core: CathedralV98Core | None = None
+    wormgraph: WormGraph | None = None
+    network: NetworkOrchestrator | None = None
 
     def _check_auth(self) -> bool:
         auth = self.headers.get("Authorization")
@@ -820,7 +818,7 @@ class CathedralV98Handler(http.server.BaseHTTPRequestHandler):
     def _request_path(self) -> str:
         return urllib.parse.urlsplit(self.path).path
 
-    def _read_json_body(self) -> Tuple[Optional[Dict[str, Any]], Optional[Tuple[int, str]]]:
+    def _read_json_body(self) -> tuple[dict[str, Any] | None, tuple[int, str] | None]:
         raw_length = self.headers.get("Content-Length")
         if raw_length is None:
             return {}, None
@@ -843,7 +841,7 @@ class CathedralV98Handler(http.server.BaseHTTPRequestHandler):
             return None, (400, "Invalid JSON")
         return data, None
 
-    def _extract_basic_credentials(self) -> Tuple[Optional[str], Optional[str]]:
+    def _extract_basic_credentials(self) -> tuple[str | None, str | None]:
         auth = self.headers.get("Authorization")
         if not auth or not auth.startswith("Basic "):
             return None, None
@@ -1023,7 +1021,7 @@ class CathedralV98Handler(http.server.BaseHTTPRequestHandler):
         else:
             self._json_response({"error": "Not found"}, 404)
 
-    def _resolve_cors_origin(self) -> Optional[str]:
+    def _resolve_cors_origin(self) -> str | None:
         origin = self.headers.get("Origin") if self.headers else None
         if not origin:
             return None
@@ -1035,7 +1033,7 @@ class CathedralV98Handler(http.server.BaseHTTPRequestHandler):
         self,
         data: Any,
         code: int = 200,
-        extra_headers: Optional[Dict[str, str]] = None,
+        extra_headers: dict[str, str] | None = None,
     ):
         body = json.dumps(data, default=str).encode("utf-8")
         allowed_origin = self._resolve_cors_origin()
@@ -1071,7 +1069,7 @@ class CathedralV98Handler(http.server.BaseHTTPRequestHandler):
 class CathedralV145Core(BaseCathedralCore):
     """Catedral OS v14.5 unified core with lazy-loaded numeric substrates."""
 
-    def __init__(self, prolog_file: Optional[str] = None, wormgraph_file: str = "wormgraph.jsonl"):
+    def __init__(self, prolog_file: str | None = None, wormgraph_file: str = "wormgraph.jsonl"):
         resolved = prolog_file if prolog_file is not None else str(get_prolog_file("v145"))
         self.auth = AuthManager()
         self.wormgraph = WormGraph(db_file=wormgraph_file, chain_prev_hash=True)
@@ -1128,7 +1126,7 @@ class CathedralV145Core(BaseCathedralCore):
             )
         return self._wnbn
 
-    def think(self, context: str) -> Dict[str, Any]:
+    def think(self, context: str) -> dict[str, Any]:
         res = self._query_prolog_think(context)
         if res is not None:
             return res
@@ -1138,7 +1136,7 @@ class CathedralV145Core(BaseCathedralCore):
                 return {"output": "[BLOCKED] Veto de Anúbis", "status": "blocked"}
         return {"output": "✅ Cognição estável (fallback)", "status": "success"}
 
-    def rsi(self, action: str) -> Dict:
+    def rsi(self, action: str) -> dict:
         if self.prolog:
             try:
                 if action == "seed":
@@ -1154,7 +1152,7 @@ class CathedralV145Core(BaseCathedralCore):
                 return {"status": "error", "message": str(exc)}
         return {"status": "error", "message": "Prolog not available"}
 
-    def plasma_shot(self, params: Dict) -> Dict:
+    def plasma_shot(self, params: dict) -> dict:
         result = self.plasma.fire_shot(
             voltage=params.get("voltage", 10e3),
             capacitance=params.get("capacitance", 100e-6),
@@ -1163,12 +1161,12 @@ class CathedralV145Core(BaseCathedralCore):
         self.wormgraph.commit({"event": "plasma_shot", "result": result})
         return result
 
-    def plx_run(self, solver: str = "FLASH") -> Dict:
+    def plx_run(self, solver: str = "FLASH") -> dict:
         result = self.plx.run_pjmif(solver)
         self.wormgraph.commit({"event": "plx_pjmif", "solver": solver})
         return result
 
-    def magnet_pulse(self, params: Dict) -> Dict:
+    def magnet_pulse(self, params: dict) -> dict:
         result = self.magnet.generate_pulse(
             initial_field=params.get("initial_field", 10.0),
             compression_ratio=params.get("compression_ratio", 100.0),
@@ -1176,29 +1174,30 @@ class CathedralV145Core(BaseCathedralCore):
         self.wormgraph.commit({"event": "magnet_pulse", "result": result})
         return result
 
-    def qec_analyze(self, K: int = 32, S: int = 10**9, eps: float = 1e-3) -> Dict:
+    def qec_analyze(self, K: int = 32, S: int = 10**9, eps: float = 1e-3) -> dict:
         result = self.qec.analyze_memory(K, S, eps)
         self.wormgraph.commit({"event": "qec_analysis", "K": K, "S": S})
         return result
 
-    def wnbn_command(self, device_id: str, command: str) -> Dict:
+    def wnbn_command(self, device_id: str, command: str) -> dict:
         result = self.wnbn.send_command(device_id, command)
         self.wormgraph.commit({"event": "wnbn_command", "device": device_id})
         return result
 
-    def wnbn_sensors(self) -> Dict:
+    def wnbn_sensors(self) -> dict:
         return self.wnbn.read_all_sensors()
 
-    def dynamics_summary(self) -> Dict:
+    def dynamics_summary(self) -> dict:
         res = self.dynamics.simulate(steps=2000)
         lam = self.dynamics.lyapunov_estimate()
         return {"metrics": res["metrics"], "lyapunov_estimate": lam}
 
-    def fractal(self) -> Dict:
+    def fractal(self) -> dict:
         from catedral_os.substrates.v145.substrate_230_fractal import fractal_summary
+
         return fractal_summary()
 
-    def health(self) -> Dict:
+    def health(self) -> dict:
         return {
             "status": "online",
             "version": "14.5",
@@ -1209,7 +1208,7 @@ class CathedralV145Core(BaseCathedralCore):
 
 
 class CathedralV145Handler(http.server.BaseHTTPRequestHandler):
-    core: Optional[CathedralV145Core] = None
+    core: CathedralV145Core | None = None
 
     def _check_auth(self) -> bool:
         auth = self.headers.get("Authorization")
@@ -1225,7 +1224,7 @@ class CathedralV145Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _read_json_body(self) -> Tuple[Optional[Dict[str, Any]], Optional[Tuple[int, str]]]:
+    def _read_json_body(self) -> tuple[dict[str, Any] | None, tuple[int, str] | None]:
         raw_length = self.headers.get("Content-Length")
         if raw_length is None:
             return {}, None
@@ -1367,9 +1366,9 @@ class ThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
 # PROFILE LAUNCHERS
 # ============================================================================
 def run_v87(
-    host: Optional[str] = None,
-    port: Optional[int] = None,
-    prolog_file: Optional[str] = None,
+    host: str | None = None,
+    port: int | None = None,
+    prolog_file: str | None = None,
 ) -> None:
     configured_pass = _get_configured_admin_pass()
     if not _is_valid_admin_pass(configured_pass):
@@ -1405,7 +1404,7 @@ def run_v87(
             pass
 
 
-def run_v98(port: int = 8443, prolog_file: Optional[str] = None) -> None:
+def run_v98(port: int = 8443, prolog_file: str | None = None) -> None:
     core = CathedralV98Core(prolog_file=prolog_file)
     wormgraph = WormGraph()
     network = NetworkOrchestrator(NetworkConfig())
@@ -1434,9 +1433,9 @@ def run_v98(port: int = 8443, prolog_file: Optional[str] = None) -> None:
 
 
 def run_v145(
-    host: Optional[str] = None,
-    port: Optional[int] = None,
-    prolog_file: Optional[str] = None,
+    host: str | None = None,
+    port: int | None = None,
+    prolog_file: str | None = None,
 ) -> None:
     configured_pass = _get_configured_admin_pass()
     if not _is_valid_admin_pass(configured_pass):

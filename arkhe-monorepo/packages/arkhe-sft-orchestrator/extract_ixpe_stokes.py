@@ -20,7 +20,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-from typing import Dict, List, Tuple
 
 import astropy.io.fits as fits
 import numpy as np
@@ -36,8 +35,9 @@ def modulation_factor(energy_kev: np.ndarray) -> np.ndarray:
     return 0.55 * (1.0 - np.exp(-(energy_kev - 0.2) / 1.05))
 
 
-def load_events(data_dir: str, det: str, obsid: str = "04003801",
-                version: str = "v06") -> Dict[str, np.ndarray]:
+def load_events(
+    data_dir: str, det: str, obsid: str = "04003801", version: str = "v06"
+) -> dict[str, np.ndarray]:
     """Load PI/W_MOM/X/Y/Q/U columns for one detector unit."""
     path = os.path.join(data_dir, f"ixpe{obsid}_{det}_evt2_{version}.fits.gz")
     if not os.path.exists(path):
@@ -75,13 +75,22 @@ def extract_stokes(
     r_bkg_hi: float = 200.0,
     x0: float = 300.5,
     y0: float = 300.5,
-    dets: Tuple[str, ...] = ("det1", "det2", "det3"),
-) -> Dict[str, object]:
+    dets: tuple[str, ...] = ("det1", "det2", "det3"),
+) -> dict[str, object]:
     """Extract background-subtracted Stokes parameters over all DUs."""
-    agg = {"I": 0.0, "Q": 0.0, "U": 0.0, "n": 0,
-           "ss_I": 0.0, "ss_Q": 0.0, "ss_U": 0.0,
-           "wsum": 0.0, "w2sum": 0.0, "mu_wsum": 0.0}
-    per_du: List[Dict[str, object]] = []
+    agg = {
+        "I": 0.0,
+        "Q": 0.0,
+        "U": 0.0,
+        "n": 0,
+        "ss_I": 0.0,
+        "ss_Q": 0.0,
+        "ss_U": 0.0,
+        "wsum": 0.0,
+        "w2sum": 0.0,
+        "mu_wsum": 0.0,
+    }
+    per_du: list[dict[str, object]] = []
 
     for det in dets:
         ev = load_events(data_dir, det)
