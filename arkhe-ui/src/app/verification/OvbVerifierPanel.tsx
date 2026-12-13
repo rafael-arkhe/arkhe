@@ -1617,6 +1617,16 @@ export function OvbVerifierPanel({
               >
                 {catalog.trustRoots.summaryBar.manageButton}
               </Button>
+            ) : trustRootContext !== null ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                data-testid="ovb-configure-trust-root-btn"
+                onClick={onConfigureTrustRoot}
+              >
+                {catalog.app.ovb.configureTrustRootButton}
+              </Button>
             ) : undefined
           }
         />

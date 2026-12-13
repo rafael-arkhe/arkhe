@@ -29,6 +29,8 @@ export interface VerifyRequestOptions {
   timeoutMs?: number;
   /** Sinal de cancelamento externo (`AbortController.signal`). */
   signal?: AbortSignal;
+  /** Código BCP-47 usado pelo WASM para localizar diagnósticos `.ovb`. */
+  locale?: string;
   /**
    * Quando `true`, transfere o `ArrayBuffer` exclusivo de `bundleBytes` para o worker
    * sem cópia estruturada (destacando o buffer no chamador). Padrão: `false`.
@@ -272,6 +274,11 @@ export function createWorkerVerifyApi(
       failAllPending(error);
       settleReadyWithError(error);
       emitLifecycle({ kind: 'failed', reason: message, circuitOpen: true });
+      if (workerFactory === null && !disposed) {
+        disposed = true;
+        lifecycleListeners.clear();
+        supervisor.onDispose?.();
+      }
     };
 
     const respawnWorker = (

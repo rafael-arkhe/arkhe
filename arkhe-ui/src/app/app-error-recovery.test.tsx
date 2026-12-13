@@ -60,6 +60,12 @@ const verifyAttestationMock =
   vi.fn<(attestationJson: string, trustRootJson: string) => Promise<AttestationReport>>();
 const tamperOvbReceiptByteMock =
   vi.fn<(bytes: Uint8Array, receiptIndex: number) => Promise<Uint8Array>>();
+const lifecycleListeners = new Set<VerifyWorkerLifecycleListener>();
+const restartMock = vi.fn(async () => {
+  for (const listener of [...lifecycleListeners]) {
+    listener({ kind: 'ready' });
+  }
+});
 
 vi.mock('./verify-adapter', () => ({
   loadVerify: vi.fn(
@@ -75,6 +81,13 @@ vi.mock('./verify-adapter', () => ({
         fingerprints: ['abcd'],
         error: null,
       })),
+      onLifecycleChange: (listener: VerifyWorkerLifecycleListener) => {
+        lifecycleListeners.add(listener);
+        return () => {
+          lifecycleListeners.delete(listener);
+        };
+      },
+      restart: restartMock,
       dispose: () => undefined,
     }),
   ),

@@ -415,6 +415,10 @@ export function createEphemeralVerifyApi(options: EphemeralVerifyApiOptions = {}
 /**
  * Inicializa o verificador pelo caminho do navegador num Web Worker dedicado.
  *
+ * Por padrão (`'persistent'`), delega ao worker persistente supervisionado em
+ * `verify-worker-supervisor.ts` com reinício automático, tempo limite,
+ * cancelamento e disjuntor contra falhas repetidas.
+ *
  * Com `{ mode: 'ephemeral' }`, valida suporte a Web Workers e WebAssembly uma
  * vez na inicialização e devolve uma fachada sem estado que cria e encerra um
  * worker isolado por verificação.
