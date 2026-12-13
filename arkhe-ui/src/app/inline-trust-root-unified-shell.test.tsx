@@ -392,6 +392,9 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
         textarea.dispatchEvent(new Event('change', { bubbles: true }));
       }
     });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    });
     await flushMicrotasks();
 
     const errorEl = container.querySelector('#trust-root-manager-json-error');

@@ -38,6 +38,12 @@ import {
   readTrustRootImportFile,
   type TrustRootProfile,
 } from './trust-root-store';
+import {
+  getCachedTrustRootValidation,
+  isAbortError,
+  TRUST_ROOT_VALIDATION_DEBOUNCE_MS,
+  validateTrustRootManaged,
+} from './trust-root-validation-cache';
 import type { TrustRootValidation, VerifyApi } from './verify-adapter';
 
 export interface PendingDropzoneTrustRoot {
@@ -238,25 +244,53 @@ export function TrustRootSelector({
       setAutoValidating(false);
       return;
     }
+
+    const cached = getCachedTrustRootValidation(verifyApi, trustRootJson);
+    if (cached !== undefined) {
+      setAutoValidation(cached);
+      setAutoValidating(false);
+      return;
+    }
+
     const seq = ++validationSeqRef.current;
     setAutoValidating(true);
-    void verifyApi.validateTrustRoot(trustRootJson).then(
-      (result) => {
-        if (validationSeqRef.current !== seq) return;
-        setAutoValidation(result);
-        setAutoValidating(false);
-      },
-      (error: unknown) => {
-        if (validationSeqRef.current !== seq) return;
-        setAutoValidation({
-          ok: false,
-          keyCount: 0,
-          fingerprints: [],
-          error: error instanceof Error ? error.message : String(error),
-        });
-        setAutoValidating(false);
-      },
-    );
+    let cancelled = false;
+    let activeController: AbortController | null = null;
+    const timerId = setTimeout(() => {
+      if (cancelled || validationSeqRef.current !== seq) return;
+      const controller = new AbortController();
+      activeController = controller;
+      void validateTrustRootManaged(verifyApi, trustRootJson, { signal: controller.signal }).then(
+        (result) => {
+          if (cancelled || controller.signal.aborted || validationSeqRef.current !== seq) return;
+          setAutoValidation(result);
+          setAutoValidating(false);
+        },
+        (error: unknown) => {
+          if (
+            cancelled ||
+            controller.signal.aborted ||
+            isAbortError(error) ||
+            validationSeqRef.current !== seq
+          ) {
+            return;
+          }
+          setAutoValidation({
+            ok: false,
+            keyCount: 0,
+            fingerprints: [],
+            error: error instanceof Error ? error.message : String(error),
+          });
+          setAutoValidating(false);
+        },
+      );
+    }, TRUST_ROOT_VALIDATION_DEBOUNCE_MS);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timerId);
+      activeController?.abort();
+    };
   }, [propValidation, verifyApi, trustRootJson]);
 
   const validation = propValidation !== undefined ? propValidation : autoValidation;
@@ -265,7 +299,7 @@ export function TrustRootSelector({
   const onValidateImportJson = useMemo(() => {
     if (propOnValidateImportJson) return propOnValidateImportJson;
     if (verifyApi && typeof verifyApi.validateTrustRoot === 'function') {
-      return (json: string) => verifyApi.validateTrustRoot(json);
+      return (json: string) => validateTrustRootManaged(verifyApi, json);
     }
     return undefined;
   }, [propOnValidateImportJson, verifyApi]);

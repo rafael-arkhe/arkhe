@@ -2251,11 +2251,58 @@ pub fn verify_ovb_bundle_with_locale_inner(
     }
 
     if locale != Locale::EnUs {
+        for receipt in &mut receipts_out {
+            let fallback_en = format!("receipt #{:02}", receipt.index + 1);
+            if receipt.receipt_id == fallback_en {
+                let idx_str = format!("{:02}", receipt.index + 1);
+                receipt.receipt_id =
+                    t_fmt_for(locale, "ovb.receipt.fallback_id", &[("index", &idx_str)]);
+            }
+            if let Some(code) = receipt.code.as_deref() {
+                if let Some(localized) = localize_ovb_diag(code, receipt.params.as_ref(), locale) {
+                    receipt.error = Some(localized);
+                }
+            }
+        }
+
         for phase in &mut phases {
-            for check in &mut phase.checks {
-                if let Some(key) = static_check_l10n_key(&check.id) {
+            phase.label = canonical_phase_label(&phase.key, locale).to_string();
+            for (check_idx, check) in phase.checks.iter_mut().enumerate() {
+                if phase.number == 8 {
+                    if receipts_out.is_empty() && check.id == "8.1" {
+                        check.label = t_for(locale, "ovb.check.8_1.label").to_string();
+                    } else if let Some(receipt) = receipts_out.get(check_idx) {
+                        check.label = t_fmt_for(
+                            locale,
+                            "ovb.receipt.label",
+                            &[
+                                ("id", receipt.receipt_id.as_str()),
+                                ("path", receipt.path.as_str()),
+                            ],
+                        );
+                    }
+                } else if let Some(key) = static_check_l10n_key(&check.id) {
                     check.label = t_for(locale, key).to_string();
                 }
+
+                if let Some(code) = check.code.as_deref() {
+                    if let Some(localized) = localize_ovb_diag(code, check.params.as_ref(), locale)
+                    {
+                        check.detail = Some(localized);
+                    }
+                }
+            }
+
+            if let Some(code) = phase.code.as_deref() {
+                if let Some(localized) = localize_ovb_diag(code, phase.params.as_ref(), locale) {
+                    phase.error = Some(localized);
+                }
+            }
+        }
+
+        if let Some(code) = code.as_deref() {
+            if let Some(localized) = localize_ovb_diag(code, params.as_ref(), locale) {
+                error = Some(localized);
             }
         }
     }
