@@ -24,6 +24,6 @@ Define o bloco e os compromissos iniciais de **Genesis** do ecossistema Arkhe, e
 
 | Crate / Diretório | Papel atual |
 |---|---|
-| [`safe-core-monorepo/crates/arkhe-core/`](../../safe-core-monorepo/crates/arkhe-core/) | Tipos centrais e constantes de domínio do Arkhe OS |
+| [arkhe-core (arkhe-chain)](https://github.com/rafael-arkhe/arkhe-chain/tree/main/kernel/arkhe-core) | Tipos centrais e constantes de domínio do Arkhe OS |
 | [`arkhe-monorepo/packages/arkhe-block-registry/`](../../arkhe-monorepo/packages/arkhe-block-registry/) | Registro de blocos e referências de constituição |
 | [`arkhe-monorepo/packages/arkhe-invariant-registry/`](../../arkhe-monorepo/packages/arkhe-invariant-registry/) | Catálogo executável de invariantes do monorepo |

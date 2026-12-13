@@ -165,14 +165,14 @@ describe('OVB structured diagnostics and localization', () => {
       { code: 'OVB_DIGEST_MISMATCH', params: { path: 'receipts/04.cbor' } },
       PT_BR,
     );
-    const diagPt = resolveOvbDiagnostic(
+    const diagBrMissing = resolveOvbDiagnostic(
       { code: 'OVB_FILE_MISSING_IN_ZIP', params: { path: 'policy.cbor' } },
-      PT_PT,
+      PT_BR,
     );
     expect(diagEn?.text).toBe('BLAKE3 digest mismatch on receipts/04.cbor');
     expect(diagEn?.code).toBe('OVB_DIGEST_MISMATCH');
     expect(diagBr?.text).toBe('Resumo BLAKE3 divergente em receipts/04.cbor');
-    expect(diagPt?.text).toBe('policy.cbor está em falta no ficheiro ZIP');
+    expect(diagBrMissing?.text).toBe('policy.cbor está ausente no arquivo ZIP');
 
     // Unknown code falls back to canonical English wrapped in <LangText lang="en">.
     const fallback = resolveOvbDiagnostic(
@@ -187,7 +187,7 @@ describe('OVB structured diagnostics and localization', () => {
     );
   });
 
-  it('OvbPhaseAccordion renders localized checks, diagnostics, and code pills in EN and PT_PT', () => {
+  it('OvbPhaseAccordion renders localized checks, diagnostics, and code pills in EN and PT_BR', () => {
     const report: OvbVerificationReport = parseOvbReport(TAMPERED_RAW_JSON);
     const { container: enContainer } = render(
       <OvbPhaseAccordion
@@ -209,9 +209,9 @@ describe('OVB structured diagnostics and localization', () => {
     expect(enText).toContain('OVB_DIGEST_MISMATCH');
     expect(enText).toContain('Invalid ML-DSA-65 signature on receipt AFIR-04');
     expect(enText).toContain('OVB_RECEIPT_TAMPERED');
-    expect(enText).not.toMatch(/assinatura|recibo|divergente|ficheiro/i);
+    expect(enText).not.toMatch(/assinatura|recibo|divergente|arquivo/i);
 
-    const { container: ptPtContainer } = render(
+    const { container: ptBrContainer } = render(
       <OvbPhaseAccordion
         phases={report.phases}
         receipts={report.receipts}
@@ -219,17 +219,17 @@ describe('OVB structured diagnostics and localization', () => {
         expandedPhases={new Set([5, 8])}
         failedOnlyReceipts={false}
         copiedKey={null}
-        catalog={PT_PT}
+        catalog={PT_BR}
         onTogglePhase={vi.fn()}
         onToggleFailedOnly={vi.fn()}
         onCopy={vi.fn()}
       />,
     );
 
-    const ptPtText = ptPtContainer.textContent ?? '';
-    expect(ptPtText).toContain('Resumo BLAKE3 divergente em receipts/04.cbor');
-    expect(ptPtText).toContain('Assinatura ML-DSA-65 inválida no recibo AFIR-04');
-    expect(ptPtText).toContain('5. Integridade de ficheiros');
+    const ptBrText = ptBrContainer.textContent ?? '';
+    expect(ptBrText).toContain('Resumo BLAKE3 divergente em receipts/04.cbor');
+    expect(ptBrText).toContain('Assinatura ML-DSA-65 inválida no recibo AFIR-04');
+    expect(ptBrText).toContain('5. Integridade de arquivos');
   });
 
   it('OvbAuditConsole renders localized phase and receipt diagnostics with code pills', () => {

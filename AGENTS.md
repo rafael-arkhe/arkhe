@@ -15,9 +15,11 @@ Execute o verificador localmente antes de abrir um pull request:
 
 ```bash
 python3 tools/scripts/ptbr_guard.py --repo-root . --glossary governance/ptbr-glossary.v1.json --config .github/ptbr-guard.json --baseline .github/ptbr-baseline.json --fail-on-stale-baseline true
+python3 tools/scripts/check_pt_br_locale.py
+python3 tools/scripts/check_docs_hygiene.py
 ```
 
-Workflows de CI: `.github/workflows/ptbr-governance.yml` e hook local `ptbr-guard` em `.pre-commit-config.yaml`.
+Workflows de CI: `.github/workflows/ptbr-governance.yml`, `.github/workflows/docs-hygiene.yml` e hooks locais `ptbr-guard`, `pt-br-locale` e `docs-hygiene` em `.pre-commit-config.yaml`.
 
 ## Guarda de Permissões Mínimas em Workflows (`.github/workflows/`)
 

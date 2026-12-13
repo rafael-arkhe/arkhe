@@ -26,6 +26,6 @@ Define o grafo causal somente-acréscimo (**WormGraph**) apoiado em Merkle Mount
 
 | Crate / Diretório | Papel atual |
 |---|---|
-| [`safe-core-monorepo/crates/arkhe-wormgraph/`](../../safe-core-monorepo/crates/arkhe-wormgraph/) | Implementação do grafo causal WormGraph |
+| [arkhe-wormgraph (arkhe-chain)](https://github.com/rafael-arkhe/arkhe-chain/tree/main/evidence/arkhe-wormgraph) | Implementação do grafo causal WormGraph |
 | [`safe-core-monorepo/crates/arkhe-mmr/`](../../safe-core-monorepo/crates/arkhe-mmr/) | Estrutura MMR append-only e verificação de consistência |
-| [`verification/arkhe-proof-release/verification/crates/arkhe-verify-core/`](../../verification/arkhe-proof-release/verification/crates/arkhe-verify-core/) | Testes de produção da MMR (`mmr.rs`) e ancoragem Bitcoin (`btc_anchor.rs`) |
+| [arkhe-verify-core (arkhe-chain)](https://github.com/rafael-arkhe/arkhe-chain/tree/main/verification/crates/arkhe-verify-core) | Testes de produção da MMR (`mmr.rs`) e ancoragem Bitcoin (`btc_anchor.rs`) |
