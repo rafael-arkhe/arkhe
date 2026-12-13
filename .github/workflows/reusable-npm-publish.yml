@@ -1,0 +1,241 @@
+name: Reusable npm Pack, Checksum, Provenance & Publish
+
+on:
+  workflow_call:
+    inputs:
+      package_dir:
+        description: "Diretorio do pacote npm a empacotar (relativo ao artefato baixado ou ao repositorio)"
+        type: string
+        required: false
+        default: "."
+      artifact_name:
+        description: "Nome opcional do artefato pre-compilado contendo o diretorio do pacote"
+        type: string
+        required: false
+        default: ""
+      output_artifact_name:
+        description: "Nome do artefato enviado com o tarball .tgz e SHA256SUMS"
+        type: string
+        required: true
+      scope:
+        description: "Escopo npm configurado no registro (ex.: @arkhe)"
+        type: string
+        required: false
+        default: "@arkhe"
+      registry_url:
+        description: "URL do registro npm de destino"
+        type: string
+        required: false
+        default: "https://npm.pkg.github.com"
+      node_version:
+        description: "Versao do Node.js usada para empacotamento e publicacao"
+        type: string
+        required: false
+        default: "22"
+      checksum_filename:
+        description: "Nome do arquivo de checksums gerado para o tarball"
+        type: string
+        required: false
+        default: "SHA256SUMS"
+      retention_days:
+        description: "Dias de retencao do artefato enviado com o tarball"
+        type: number
+        required: false
+        default: 30
+
+concurrency:
+  group: reusable-npm-publish-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Pack, Checksum, Attest & Publish npm Package
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Reject pull_request execution (defense in depth)
+        if: github.event_name == 'pull_request' || github.event_name == 'pull_request_target'
+        shell: bash
+        run: |
+          echo "::error::Publicacao npm e atestacao OIDC sao proibidas em eventos pull_request."
+          exit 1
+
+      - name: Validate caller inputs
+        shell: bash
+        env:
+          PACKAGE_DIR: ${{ inputs.package_dir }}
+          ARTIFACT_NAME: ${{ inputs.artifact_name }}
+          OUTPUT_ARTIFACT_NAME: ${{ inputs.output_artifact_name }}
+          SCOPE: ${{ inputs.scope }}
+          REGISTRY_URL: ${{ inputs.registry_url }}
+          NODE_VERSION: ${{ inputs.node_version }}
+          CHECKSUM_FILENAME: ${{ inputs.checksum_filename }}
+          RETENTION_DAYS: ${{ inputs.retention_days }}
+        run: |
+          set -euo pipefail
+
+          if [[ -z "$PACKAGE_DIR" || "$PACKAGE_DIR" == /* || "$PACKAGE_DIR" == *".."* || ! "$PACKAGE_DIR" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+            echo "::error::package_dir invalido."
+            exit 1
+          fi
+
+          if [[ -n "$ARTIFACT_NAME" ]]; then
+            if [[ "$ARTIFACT_NAME" == *"/"* || "$ARTIFACT_NAME" == *".."* || "$ARTIFACT_NAME" == -* || ! "$ARTIFACT_NAME" =~ ^[A-Za-z0-9._-]+$ ]]; then
+              echo "::error::artifact_name invalido."
+              exit 1
+            fi
+          fi
+
+          if [[ -z "$OUTPUT_ARTIFACT_NAME" || "$OUTPUT_ARTIFACT_NAME" == *"/"* || "$OUTPUT_ARTIFACT_NAME" == *".."* || "$OUTPUT_ARTIFACT_NAME" == -* || ! "$OUTPUT_ARTIFACT_NAME" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "::error::output_artifact_name invalido."
+            exit 1
+          fi
+
+          if [[ -n "$SCOPE" && ! "$SCOPE" =~ ^@[a-z0-9][a-z0-9._-]*$ ]]; then
+            echo "::error::scope npm invalido."
+            exit 1
+          fi
+
+          if [[ ! "$REGISTRY_URL" =~ ^https://[A-Za-z0-9._:/-]+$ ]]; then
+            echo "::error::registry_url invalido (esperado https://...)."
+            exit 1
+          fi
+
+          if [[ ! "$NODE_VERSION" =~ ^[0-9]+(\.[0-9]+(\.[0-9]+)?)?$ ]]; then
+            echo "::error::node_version invalida."
+            exit 1
+          fi
+
+          if [[ -z "$CHECKSUM_FILENAME" || "$CHECKSUM_FILENAME" == *"/"* || "$CHECKSUM_FILENAME" == *".."* || "$CHECKSUM_FILENAME" == -* || ! "$CHECKSUM_FILENAME" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "::error::checksum_filename invalido."
+            exit 1
+          fi
+
+          if [[ ! "$RETENTION_DAYS" =~ ^[0-9]+$ ]] || (( RETENTION_DAYS < 1 || RETENTION_DAYS > 90 )); then
+            echo "::error::retention_days deve ser um inteiro entre 1 e 90."
+            exit 1
+          fi
+
+      - name: Download prebuilt package artifact
+        if: inputs.artifact_name != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.artifact_name }}
+          path: pkg-src
+
+      - name: Checkout repository
+        if: inputs.artifact_name == ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js for registry publication
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ inputs.node_version }}
+          registry-url: ${{ inputs.registry_url }}
+          scope: ${{ inputs.scope }}
+
+      - name: Pack npm tarball and generate verified SHA256SUMS
+        id: pack
+        shell: bash
+        env:
+          PACKAGE_DIR: ${{ inputs.package_dir }}
+          ARTIFACT_NAME: ${{ inputs.artifact_name }}
+          CHECKSUM_FILENAME: ${{ inputs.checksum_filename }}
+        run: |
+          set -euo pipefail
+
+          if [[ -n "$ARTIFACT_NAME" ]]; then
+            TARGET_DIR="pkg-src/${PACKAGE_DIR}"
+          else
+            TARGET_DIR="${PACKAGE_DIR}"
+          fi
+
+          if [[ ! -d "$TARGET_DIR" || ! -f "${TARGET_DIR}/package.json" ]]; then
+            echo "::error::Diretorio do pacote invalido ou package.json ausente: ${TARGET_DIR}"
+            exit 1
+          fi
+
+          rm -rf npm-dist
+          mkdir -p npm-dist
+          PACK_DEST="$(pwd)/npm-dist"
+
+          (
+            cd "$TARGET_DIR"
+            npm pack --pack-destination "$PACK_DEST"
+          )
+
+          cd npm-dist
+          mapfile -t TARBALLS < <(find . -maxdepth 1 -type f -name '*.tgz' | sed 's|^\./||' | LC_ALL=C sort)
+
+          if [[ "${#TARBALLS[@]}" -ne 1 ]]; then
+            echo "::error::Esperado exatamente 1 tarball .tgz de npm pack, encontrados: ${#TARBALLS[@]}"
+            exit 1
+          fi
+
+          TARBALL="${TARBALLS[0]}"
+          sha256sum "$TARBALL" > "$CHECKSUM_FILENAME"
+          sha256sum --check --strict "$CHECKSUM_FILENAME"
+          {
+            echo "tarball=${TARBALL}"
+            echo "tarball_path=npm-dist/${TARBALL}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Attest npm tarball and SHA256SUMS (SLSA build provenance)
+        id: attest_pkg
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            npm-dist/${{ steps.pack.outputs.tarball }}
+            npm-dist/${{ inputs.checksum_filename }}
+
+      - name: Upload checksummed npm tarball artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.output_artifact_name }}
+          path: npm-dist/
+          if-no-files-found: error
+          retention-days: ${{ inputs.retention_days }}
+
+      - name: Publish verified npm tarball to registry
+        shell: bash
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARBALL: ${{ steps.pack.outputs.tarball }}
+          CHECKSUM_FILENAME: ${{ inputs.checksum_filename }}
+          REGISTRY_URL: ${{ inputs.registry_url }}
+        run: |
+          set -euo pipefail
+          cd npm-dist
+          sha256sum --check --strict "$CHECKSUM_FILENAME"
+          npm publish "$TARBALL" --registry "$REGISTRY_URL"
+
+      - name: Write npm publication summary
+        shell: bash
+        env:
+          TARBALL: ${{ steps.pack.outputs.tarball }}
+          CHECKSUM_FILENAME: ${{ inputs.checksum_filename }}
+          REGISTRY_URL: ${{ inputs.registry_url }}
+          OUTPUT_ARTIFACT_NAME: ${{ inputs.output_artifact_name }}
+          ATTESTATION_URL: ${{ steps.attest_pkg.outputs.attestation-url }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## Pacote npm publicado (\`${TARBALL}\`)"
+            echo ""
+            echo "- Registro: \`${REGISTRY_URL}\`"
+            echo "- Artefato checksummed: \`${OUTPUT_ARTIFACT_NAME}\`"
+            echo "- Arquivo de checksums: \`${CHECKSUM_FILENAME}\`"
+            if [[ -n "$ATTESTATION_URL" ]]; then
+              echo "- Atestacao SLSA (tarball + checksums): ${ATTESTATION_URL}"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

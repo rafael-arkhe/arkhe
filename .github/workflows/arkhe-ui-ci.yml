@@ -319,18 +319,19 @@ jobs:
           path: wasm-release
 
       - name: Verificar SHA256SUMS antes da assinatura
-        working-directory: wasm-release
-        run: sha256sum --check --strict SHA256SUMS
+        run: |
+          cd wasm-release
+          sha256sum --check --strict SHA256SUMS
 
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
         with:
           cosign-release: 'v2.6.1'
 
       - name: Assinatura keyless OIDC com Cosign e Rekor
-        working-directory: wasm-release
         env:
           ARCHIVE: ${{ needs.toolchain.outputs.artifact-archive }}
         run: |
+          cd wasm-release
           cosign sign-blob --yes --new-bundle-format \
             --bundle "${ARCHIVE}.bundle.json" \
             --rekor-url https://rekor.sigstore.dev \
@@ -358,26 +359,15 @@ jobs:
     name: Publicar bundle WASM assinado no GitHub Release
     needs: [toolchain, sign-and-attest-wasm]
     if: github.event_name != 'pull_request' && startsWith(github.ref, 'refs/tags/arkhe-verify-wasm-v')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
     permissions:
       contents: write
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: arkhe-verify-wasm-signed-${{ needs.toolchain.outputs.artifact-version }}-${{ github.sha }}
-          path: release-wasm
-
-      - name: Publicar artefatos WASM assinados no GitHub Release
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
-        with:
-          generate_release_notes: true
-          fail_on_unmatched_files: true
-          files: |
-            release-wasm/${{ needs.toolchain.outputs.artifact-archive }}
-            release-wasm/${{ needs.toolchain.outputs.artifact-archive }}.bundle.json
-            release-wasm/manifest.json
-            release-wasm/SHA256SUMS
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/reusable-release-publish.yml
+    with:
+      artifact_pattern: arkhe-verify-wasm-signed-${{ needs.toolchain.outputs.artifact-version }}-${{ github.sha }}
+      release_tag: ${{ github.ref_name }}
+      generate_release_notes: true
 
   chromatic:
     name: visual (Chromatic)
@@ -430,48 +420,48 @@ jobs:
           CHROMATIC_PROJECT_TOKEN: ${{ secrets.CHROMATIC_TOKEN }}
         run: npx chromatic
 
-  publish-wasm-prebuilt:
-    name: publish prebuilt pkg-web (tarball + SHA256SUMS)
-    needs: verify
+  prepare-wasm-prebuilt-release:
+    name: Resolver metadados da release pkg-web
+    needs: [build-wasm, verify]
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     permissions:
-      contents: write
+      contents: read
+    outputs:
+      tag: ${{ steps.release-meta.outputs.tag }}
+      name: ${{ steps.release-meta.outputs.name }}
     steps:
-      - name: Baixar artefato pkg-web/ versionado
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: arkhe-verify-wasm-pkg-web-${{ github.sha }}
-          path: release-pkg-web
-
-      - name: Verificar integridade SHA256SUMS antes da publicação
-        working-directory: release-pkg-web
-        run: sha256sum --check --strict SHA256SUMS
-
-      - name: Resolver tag de release
+      - name: Resolver tag e título da release
         id: release-meta
-        working-directory: .
         run: |
+          set -euo pipefail
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
-            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
-            echo "name=Release ${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+            {
+              echo "tag=${GITHUB_REF_NAME}"
+              echo "name=Release ${GITHUB_REF_NAME}"
+            } >> "$GITHUB_OUTPUT"
           else
-            echo "tag=arkhe-verify-wasm-main" >> "$GITHUB_OUTPUT"
-            echo "name=Arkhe Verify WASM Prebuilt (main)" >> "$GITHUB_OUTPUT"
+            {
+              echo "tag=arkhe-verify-wasm-main"
+              echo "name=Arkhe Verify WASM Prebuilt (main)"
+            } >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Publicar tarball pkg-web/ e SHA256SUMS no GitHub Release
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
-        with:
-          tag_name: ${{ steps.release-meta.outputs.tag }}
-          name: ${{ steps.release-meta.outputs.name }}
-          generate_release_notes: true
-          fail_on_unmatched_files: true
-          files: |
-            release-pkg-web/arkhe-verify-wasm-pkg-web-*.tar.gz
-            release-pkg-web/arkhe-verify-wasm-pkg-web-*.tar.gz.sha256
-            release-pkg-web/SHA256SUMS
+  publish-wasm-prebuilt:
+    name: publish prebuilt pkg-web (tarball + SHA256SUMS + SLSA)
+    needs: [build-wasm, verify, prepare-wasm-prebuilt-release]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/reusable-release-publish.yml
+    with:
+      artifact_pattern: arkhe-verify-wasm-pkg-web-${{ github.sha }}
+      release_tag: ${{ needs.prepare-wasm-prebuilt-release.outputs.tag }}
+      release_name: ${{ needs.prepare-wasm-prebuilt-release.outputs.name }}
+      generate_release_notes: true
 
   tauri-tests:
     name: Tauri Rust tests (arkhe-ui/src-tauri)

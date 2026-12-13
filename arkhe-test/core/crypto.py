@@ -4,7 +4,7 @@ Arkhe Cryptographic Primitives & Canonical Serialization.
 
 import hashlib
 import json
-from typing import Any, Dict, Set
+from typing import Any
 
 try:
     import blake3 as _blake3_module
@@ -43,7 +43,7 @@ class NonceRegistry:
     """Tracks observed nonces to guarantee replay protection (I-03)."""
 
     def __init__(self):
-        self._used_nonces: Set[str] = set()
+        self._used_nonces: set[str] = set()
 
     def check_and_record(self, nonce: str) -> bool:
         if not nonce or nonce in self._used_nonces:
@@ -91,7 +91,7 @@ class AfirReceipt:
         "signature",
     }
 
-    def __init__(self, data: Dict[str, Any]):
+    def __init__(self, data: dict[str, Any]):
         self.data = dict(data)
         self.validate_schema()
 
