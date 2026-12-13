@@ -105,7 +105,7 @@ export type OvbVerdictKind =
   | 'policy_violation'
   | 'untrusted_signer';
 
-/** Relatório estruturado completo de `verify_ovb_bundle`. */
+/** Relatório estruturado completo de `verify_ovb_bundle_with_trust_root` e `verify_ovb_bundle_with_locale`. */
 export interface OvbVerificationReport {
   ok: boolean;
   verdictKind: OvbVerdictKind;
@@ -256,7 +256,7 @@ function parseDiagnosticParams(raw: unknown): Record<string, string> | null {
 }
 
 /**
- * Interpreta o relatório JSON estruturado de `verify_ovb_bundle`.
+ * Interpreta o relatório JSON estruturado de `verify_ovb_bundle_with_trust_root` e `verify_ovb_bundle_with_locale`.
  */
 export function parseOvbReport(reportJson: string): OvbVerificationReport {
   const raw = JSON.parse(reportJson) as Record<string, unknown>;
