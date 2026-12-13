@@ -20,7 +20,7 @@ function sha256Hex(buf: Buffer): string {
 function makeFixtureBundle(tmpDir: string) {
   const files: Record<string, Buffer> = {
     'arkhe_verify_wasm.d.ts': Buffer.from(
-      'export function verify_ovb_bundle(b: Uint8Array): string;\n',
+      'export function verify_ovb_bundle_with_trust_root(b: Uint8Array, trustRootJson: string): string;\n',
     ),
     'arkhe_verify_wasm.js': Buffer.from('export default async function init() {}\n'),
     'arkhe_verify_wasm_bg.wasm': Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]),
