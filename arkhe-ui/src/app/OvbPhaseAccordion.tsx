@@ -1,3 +1,4 @@
+import { DiagnosticText } from '@arkhe/ui';
 import { Check, ChevronDown, ChevronRight, Copy, X } from 'lucide-react';
 import { useMemo } from 'react';
 
@@ -133,7 +134,13 @@ export function OvbPhaseAccordion({
                         }`}
                         role="status"
                       >
-                        <span className="ovb-phase__error-text">{resolvedPhaseError.node}</span>
+                        <span className="ovb-phase__error-text">
+                          {resolvedPhaseError.isFallback ? (
+                            <DiagnosticText message={resolvedPhaseError.text} catalog={catalog} />
+                          ) : (
+                            resolvedPhaseError.node
+                          )}
+                        </span>
                         {resolvedPhaseError.code && (
                           <span className="ovb-diag-ref">
                             <code
@@ -189,7 +196,16 @@ export function OvbPhaseAccordion({
                               {(resolvedDetail || diagCode) && (
                                 <div className="ovb-check-row__detail-row">
                                   {resolvedDetail && (
-                                    <p className="ovb-check-row__detail">{resolvedDetail.node}</p>
+                                    <p className="ovb-check-row__detail">
+                                      {resolvedDetail.isFallback ? (
+                                        <DiagnosticText
+                                          message={resolvedDetail.text}
+                                          catalog={catalog}
+                                        />
+                                      ) : (
+                                        resolvedDetail.node
+                                      )}
+                                    </p>
                                   )}
                                   {diagCode && (
                                     <span className="ovb-diag-ref">
@@ -392,7 +408,14 @@ export function OvbPhaseAccordion({
                                           className="ovb-receipt-row__error"
                                           data-testid={`ovb-receipt-error-${receipt.index}`}
                                         >
-                                          {resolvedReceiptError.node}
+                                          {resolvedReceiptError.isFallback ? (
+                                            <DiagnosticText
+                                              message={resolvedReceiptError.text}
+                                              catalog={catalog}
+                                            />
+                                          ) : (
+                                            resolvedReceiptError.node
+                                          )}
                                         </p>
                                         {resolvedReceiptError.code && (
                                           <span className="ovb-diag-ref">

@@ -1,4 +1,13 @@
-import { ScrollableRegion, Tab, TabList, TabPanel, Tabs, useLiveAnnouncer } from '@arkhe/ui';
+import {
+  DiagnosticText,
+  DigestField,
+  ScrollableRegion,
+  Tab,
+  TabList,
+  TabPanel,
+  Tabs,
+  useLiveAnnouncer,
+} from '@arkhe/ui';
 import {
   AlertCircle,
   AlertTriangle,
@@ -611,7 +620,6 @@ export function OvbAuditConsole({
                         data-testid={`ovb-phase-toggle-${phase.number}`}
                         aria-expanded={isExpanded}
                         aria-controls={checksPanelId}
-                        aria-label={catalog.app.ovb.phaseExpandAriaLabel(resolvedLabel.text)}
                         onClick={() => togglePhase(phase.key)}
                       >
                         <span className="ovb-phase__title-group">
@@ -664,7 +672,11 @@ export function OvbAuditConsole({
                               className="ovb-phase__error-text"
                               data-testid={`ovb-phase-${phase.number}-error-text`}
                             >
-                              {resolvedErr.node}
+                              {resolvedErr.isFallback ? (
+                                <DiagnosticText message={resolvedErr.text} catalog={catalog} />
+                              ) : (
+                                resolvedErr.node
+                              )}
                             </span>
                             {resolvedErr.code && (
                               <div
@@ -767,7 +779,14 @@ export function OvbAuditConsole({
                                           className="ovb-check__detail"
                                           data-testid={`ovb-check-${check.id}-detail`}
                                         >
-                                          {resolvedDetail.node}
+                                          {resolvedDetail.isFallback ? (
+                                            <DiagnosticText
+                                              message={resolvedDetail.text}
+                                              catalog={catalog}
+                                            />
+                                          ) : (
+                                            resolvedDetail.node
+                                          )}
                                         </p>
                                       )}
                                     </div>
@@ -959,7 +978,14 @@ export function OvbAuditConsole({
                                   className="ovb-table__row-error"
                                   data-testid={`ovb-receipt-error-${receipt.index}`}
                                 >
-                                  {resolvedReceiptErr.node}
+                                  {resolvedReceiptErr.isFallback ? (
+                                    <DiagnosticText
+                                      message={resolvedReceiptErr.text}
+                                      catalog={catalog}
+                                    />
+                                  ) : (
+                                    resolvedReceiptErr.node
+                                  )}
                                 </span>
                                 {resolvedReceiptErr.code && (
                                   <div
@@ -981,17 +1007,33 @@ export function OvbAuditConsole({
                         <td className="ovb-table__muted">{receipt.receiptId}</td>
                         <td
                           className={digestMismatch ? 'ovb-mono-code--danger' : 'ovb-table__muted'}
-                          title={receipt.blake3Hex}
-                          data-testid={`ovb-receipt-actual-${receipt.index}`}
                         >
-                          {shortenReceiptDigest(receipt.blake3Hex)}
+                          <DigestField
+                            value={receipt.blake3Hex}
+                            label={`${receipt.receiptId || receipt.path} (${catalog.app.ovb.receiptActualLabel})`}
+                            layout="compact"
+                            formatCollapsed={shortenReceiptDigest}
+                            mismatch={digestMismatch}
+                            catalog={catalog}
+                            valueTestId={`ovb-receipt-actual-${receipt.index}`}
+                            revealButtonTestId={`btn-reveal-receipt-actual-${receipt.index}`}
+                            copyButtonTestId={`btn-copy-receipt-actual-${receipt.index}`}
+                          />
                         </td>
                         <td
                           className={digestMismatch ? 'ovb-mono-code--danger' : 'ovb-table__muted'}
-                          title={receipt.expectedBlake3Hex ?? undefined}
-                          data-testid={`ovb-receipt-expected-${receipt.index}`}
                         >
-                          {shortenReceiptDigest(receipt.expectedBlake3Hex)}
+                          <DigestField
+                            value={receipt.expectedBlake3Hex}
+                            label={`${receipt.receiptId || receipt.path} (${catalog.app.ovb.receiptExpectedLabel})`}
+                            layout="compact"
+                            formatCollapsed={shortenReceiptDigest}
+                            mismatch={digestMismatch}
+                            catalog={catalog}
+                            valueTestId={`ovb-receipt-expected-${receipt.index}`}
+                            revealButtonTestId={`btn-reveal-receipt-expected-${receipt.index}`}
+                            copyButtonTestId={`btn-copy-receipt-expected-${receipt.index}`}
+                          />
                         </td>
                         <td>
                           <span

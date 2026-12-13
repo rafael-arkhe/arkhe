@@ -1,5 +1,5 @@
-import { Check, Copy, Eye, EyeOff } from 'lucide-react';
-import { useCallback, useState } from 'react';
+import { DigestField } from '@arkhe/ui';
+import { Check, Copy } from 'lucide-react';
 
 import type { MessageCatalog } from '../i18n/types';
 import type { OvbMetadata } from './verify-protocol';
@@ -15,12 +15,6 @@ export interface OvbMetadataCardProps {
 
 type DigestFieldKey = 'bundleId' | 'mmrRoot' | 'computedMmrRoot' | 'wasmDigest' | 'policyDigest';
 
-function shortenDigest(hex: string | null, prefix: string): string {
-  if (!hex) return '—';
-  if (hex.length <= 12) return `${prefix}:${hex}`;
-  return `${prefix}:${hex.slice(0, 4)}…${hex.slice(-4)}`;
-}
-
 export function OvbMetadataCard({
   metadata,
   copiedKey,
@@ -29,22 +23,6 @@ export function OvbMetadataCard({
   onCopy,
   onOpenTamperLab,
 }: OvbMetadataCardProps) {
-  const [revealedFields, setRevealedFields] = useState<ReadonlySet<DigestFieldKey>>(
-    () => new Set(),
-  );
-
-  const toggleReveal = useCallback((key: DigestFieldKey) => {
-    setRevealedFields((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) {
-        next.delete(key);
-      } else {
-        next.add(key);
-      }
-      return next;
-    });
-  }, []);
-
   const mmrMismatch = Boolean(
     metadata?.mmrRoot && metadata?.computedMmrRoot && metadata.mmrRoot !== metadata.computedMmrRoot,
   );
@@ -58,9 +36,7 @@ export function OvbMetadataCard({
     mismatch?: boolean;
   }) => {
     const { fieldKey, label, value, prefix, testId, mismatch = false } = opts;
-    const isRevealed = revealedFields.has(fieldKey);
     const copyId = `meta-${fieldKey}`;
-    const displayValue = value ? (isRevealed ? value : shortenDigest(value, prefix)) : '—';
 
     return (
       <div
@@ -73,57 +49,19 @@ export function OvbMetadataCard({
           {label}
           {mismatch ? ` (${catalog.app.ovb.metadataComputedMmrMismatch})` : ''}
         </dt>
-        <dd className="ovb-meta-list__value-row">
-          <span
-            className={`ovb-mono-code ${mismatch ? 'ovb-mono-code--danger' : ''} ${
-              isRevealed ? 'ovb-mono-code--expanded' : 'ovb-mono-code--truncate'
-            }`}
-            data-testid={testId}
-            title={value ?? undefined}
-          >
-            {displayValue}
-          </span>
-          {value && (
-            <div className="ovb-meta-list__actions">
-              <button
-                type="button"
-                className={`ovb-icon-btn ${mismatch ? 'ovb-icon-btn--danger' : ''}`}
-                aria-pressed={isRevealed}
-                aria-label={
-                  isRevealed
-                    ? catalog.app.ovb.hideFullValueAriaLabel(label)
-                    : catalog.app.ovb.revealFullValueAriaLabel(label)
-                }
-                title={
-                  isRevealed
-                    ? catalog.app.ovb.hideFullValueAriaLabel(label)
-                    : catalog.app.ovb.revealFullValueAriaLabel(label)
-                }
-                data-testid={`btn-reveal-${fieldKey}`}
-                onClick={() => toggleReveal(fieldKey)}
-              >
-                {isRevealed ? (
-                  <EyeOff size={15} strokeWidth={1.75} aria-hidden="true" />
-                ) : (
-                  <Eye size={15} strokeWidth={1.75} aria-hidden="true" />
-                )}
-              </button>
-              <button
-                type="button"
-                className={`ovb-icon-btn ${mismatch ? 'ovb-icon-btn--danger' : ''}`}
-                aria-label={catalog.app.ovb.copyDigestAriaLabel(label)}
-                title={catalog.app.ovb.copyDigestAriaLabel(label)}
-                data-testid={`btn-copy-${fieldKey}`}
-                onClick={() => onCopy(copyId, value, label)}
-              >
-                {copiedKey === copyId ? (
-                  <Check size={15} strokeWidth={2} aria-hidden="true" />
-                ) : (
-                  <Copy size={15} strokeWidth={1.75} aria-hidden="true" />
-                )}
-              </button>
-            </div>
-          )}
+        <dd>
+          <DigestField
+            value={value}
+            label={label}
+            layout="stacked"
+            prefix={prefix}
+            mismatch={mismatch}
+            catalog={catalog}
+            valueTestId={testId}
+            revealButtonTestId={`btn-reveal-${fieldKey}`}
+            copyButtonTestId={`btn-copy-${fieldKey}`}
+            onCopied={(copiedValue) => onCopy(copyId, copiedValue, label)}
+          />
         </dd>
       </div>
     );
