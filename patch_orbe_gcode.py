@@ -59,7 +59,7 @@ BRIDGE_Z = 5.2  # Z do bloco de pontes
 # LEITURA E ESCRITA
 # -----------------------------------------------------------------------------
 def ler_gcode(caminho: str) -> list[str]:
-    with open(caminho, encoding="utf-8") as f:
+    with open(caminho, "r", encoding="utf-8") as f:
         return f.readlines()
 
 
