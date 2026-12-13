@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 BLOCO 470 v28.6 — PROTOCOLO DA CATEDRAL COM RELÓGIO PLUTONIANO DE440
 ================================================================================
@@ -15,15 +14,16 @@ Integra todas as correções e melhorias das versões anteriores:
 ================================================================================
 """
 
-import numpy as np
 import matplotlib
-matplotlib.use('Agg')
-import matplotlib.pyplot as plt
+import numpy as np
+
+matplotlib.use("Agg")
 import json
-import warnings
 import time
-from typing import Dict, List, Optional, Tuple
+import warnings
 from dataclasses import dataclass
+
+import matplotlib.pyplot as plt
 
 warnings.filterwarnings("ignore")
 
@@ -195,8 +195,9 @@ class SurfaceCodeT0:
                     syndrome.append(errors[q1] ^ errors[q2])
         return np.array(syndrome, dtype=int)
 
-    def step(self, frame_x: np.ndarray, frame_z: np.ndarray,
-             rng: np.random.Generator) -> Tuple[np.ndarray, np.ndarray]:
+    def step(
+        self, frame_x: np.ndarray, frame_z: np.ndarray, rng: np.random.Generator
+    ) -> tuple[np.ndarray, np.ndarray]:
         """
         Um ciclo de ruído + decodificação MWPM sobre quadros de Pauli.
 
@@ -258,8 +259,9 @@ class SurfaceCodeT0:
             r += 1
         return frame
 
-    def simulate(self, seed: Optional[int] = None, n_steps: int = N_STEPS_T0,
-                 use_pid: bool = False) -> Dict:
+    def simulate(
+        self, seed: int | None = None, n_steps: int = N_STEPS_T0, use_pid: bool = False
+    ) -> dict:
         """Retorna história de coerências, estatísticas e dados do PID."""
         rng = np.random.default_rng(seed)
 
@@ -320,7 +322,8 @@ class SurfaceCodeT0:
 # 5. PROTOCOLO COMPLETO (UMA RODADA)
 # =============================================================================
 
-def run_full_protocol(seed: int, use_pid: bool = False, verbose: bool = False) -> Dict:
+
+def run_full_protocol(seed: int, use_pid: bool = False, verbose: bool = False) -> dict:
     """Executa uma rodada completa do protocolo da Catedral."""
     # Genome
     genome = GenomeEncoder(key=seed)
@@ -364,74 +367,90 @@ def run_full_protocol(seed: int, use_pid: bool = False, verbose: bool = False) -
 # 6. VALIDAÇÃO ESTOCÁSTICA
 # =============================================================================
 
-def stochastic_validation(use_pid: bool, n_seeds: int = N_SEEDS,
-                          pass_threshold: float = PASS_THRESHOLD,
-                          verbose: bool = True) -> Dict:
-    print(f"\n{'='*70}")
+
+def stochastic_validation(
+    use_pid: bool,
+    n_seeds: int = N_SEEDS,
+    pass_threshold: float = PASS_THRESHOLD,
+    verbose: bool = True,
+) -> dict:
+    print(f"\n{'=' * 70}")
     print(f"🔬 VALIDAÇÃO ESTOCÁSTICA — PID {'ON' if use_pid else 'OFF'}")
-    print(f"{'='*70}")
+    print(f"{'=' * 70}")
 
     results = []
     for seed in range(n_seeds):
         r = run_full_protocol(seed, use_pid=use_pid, verbose=verbose)
         results.append(r)
 
-    pass_rate = sum(r['valid'] for r in results) / n_seeds
+    pass_rate = sum(r["valid"] for r in results) / n_seeds
     final_valid = pass_rate >= pass_threshold
 
     print(f"\n📊 Taxa de aprovação: {pass_rate:.1%} (limiar: {pass_threshold:.1%})")
     print(f"🔮 Validação: {'✅ APROVADA' if final_valid else '❌ REPROVADA'}")
 
-    return {'results': results, 'pass_rate': pass_rate, 'valid': final_valid}
+    return {"results": results, "pass_rate": pass_rate, "valid": final_valid}
 
 
 # =============================================================================
 # 7. GRÁFICO
 # =============================================================================
 
-def plot_validation(results: List[Dict], pass_rate: float, valid: bool,
-                    use_pid: bool, filename: str = "validation_v28_6.png"):
-    fig, axes = plt.subplots(2, 2, figsize=(14, 10))
-    fig.suptitle(f'BLOCO 470 v28.6 — Janela Não-Tautológica (PID={"ON" if use_pid else "OFF"})')
 
-    seeds = [r['seed'] for r in results]
-    coherences = [r['coherence'] for r in results]
-    fidelities = [r['fidelity'] for r in results]
-    colors = ['green' if r['valid'] else 'red' for r in results]
+def plot_validation(
+    results: list[dict],
+    pass_rate: float,
+    valid: bool,
+    use_pid: bool,
+    filename: str = "validation_v28_6.png",
+):
+    fig, axes = plt.subplots(2, 2, figsize=(14, 10))
+    fig.suptitle(f"BLOCO 470 v28.6 — Janela Não-Tautológica (PID={'ON' if use_pid else 'OFF'})")
+
+    seeds = [r["seed"] for r in results]
+    coherences = [r["coherence"] for r in results]
+    fidelities = [r["fidelity"] for r in results]
+    colors = ["green" if r["valid"] else "red" for r in results]
 
     # (a) Coerência
     ax = axes[0, 0]
     ax.bar(seeds, coherences, color=colors, alpha=0.7)
-    ax.axhline(COHERENCE_MIN, color='blue', linestyle='--', label=f'C_min = {COHERENCE_MIN}')
-    ax.set_xlabel('Seed')
-    ax.set_ylabel('Coerência C')
-    ax.set_title('(a) Coerência por Seed')
+    ax.axhline(COHERENCE_MIN, color="blue", linestyle="--", label=f"C_min = {COHERENCE_MIN}")
+    ax.set_xlabel("Seed")
+    ax.set_ylabel("Coerência C")
+    ax.set_title("(a) Coerência por Seed")
     ax.legend()
-    ax.grid(True, axis='y')
+    ax.grid(True, axis="y")
 
     # (b) Fidelidade
     ax = axes[0, 1]
     ax.bar(seeds, fidelities, color=colors, alpha=0.7)
-    ax.axhline(FIDELITY_MIN, color='orange', linestyle='--', label=f'F_min = {FIDELITY_MIN}')
-    ax.axhline(FIDELITY_MAX, color='red', linestyle='--', label=f'F_max = {FIDELITY_MAX}')
-    ax.axhline(TARGET_FIDELITY, color='green', linestyle=':', label=f'Alvo = {TARGET_FIDELITY}')
-    ax.set_xlabel('Seed')
-    ax.set_ylabel('Fidelidade F')
-    ax.set_title('(b) Fidelidade por Seed')
+    ax.axhline(FIDELITY_MIN, color="orange", linestyle="--", label=f"F_min = {FIDELITY_MIN}")
+    ax.axhline(FIDELITY_MAX, color="red", linestyle="--", label=f"F_max = {FIDELITY_MAX}")
+    ax.axhline(TARGET_FIDELITY, color="green", linestyle=":", label=f"Alvo = {TARGET_FIDELITY}")
+    ax.set_xlabel("Seed")
+    ax.set_ylabel("Fidelidade F")
+    ax.set_title("(b) Fidelidade por Seed")
     ax.legend()
-    ax.grid(True, axis='y')
+    ax.grid(True, axis="y")
 
     # (c) Janela C×F
     ax = axes[1, 0]
-    ax.scatter(coherences, fidelities, c=seeds, cmap='viridis', s=100, zorder=5)
-    rect = plt.Rectangle((COHERENCE_MIN, FIDELITY_MIN),
-                         0.01, FIDELITY_MAX - FIDELITY_MIN,
-                         edgecolor='green', facecolor='lightgreen', alpha=0.3,
-                         linewidth=2, label='Janela Válida')
+    ax.scatter(coherences, fidelities, c=seeds, cmap="viridis", s=100, zorder=5)
+    rect = plt.Rectangle(
+        (COHERENCE_MIN, FIDELITY_MIN),
+        0.01,
+        FIDELITY_MAX - FIDELITY_MIN,
+        edgecolor="green",
+        facecolor="lightgreen",
+        alpha=0.3,
+        linewidth=2,
+        label="Janela Válida",
+    )
     ax.add_patch(rect)
-    ax.set_xlabel('Coerência C')
-    ax.set_ylabel('Fidelidade F')
-    ax.set_title('(c) Janela Não-Tautológica')
+    ax.set_xlabel("Coerência C")
+    ax.set_ylabel("Fidelidade F")
+    ax.set_title("(c) Janela Não-Tautológica")
     ax.legend()
     ax.grid(True)
     ax.set_xlim(0.95, 1.01)

@@ -480,6 +480,76 @@ mod tests {
         }
     }
 
+    fn make_valid_receipt(
+        intent_id: &str,
+        session_id: &str,
+        subject: &str,
+        tool: &ProposedToolCall,
+    ) -> EvidentialReceipt {
+        let args_hash = canonical_tool_arguments_hash_hex(&tool.arguments_json).unwrap();
+        let evidence = CanonicalIntentEvidence {
+            intent_id: intent_id.to_string(),
+            session_id: session_id.to_string(),
+            subject: subject.to_string(),
+            intent_hash_hex: "aa".repeat(32),
+            plan_summary: "plano de teste".to_string(),
+            approved_tools: vec![tool.name.clone()],
+            attested_tools: vec![AttestedToolEvidence {
+                tool_name: tool.name.clone(),
+                resource: tool.resource.clone(),
+                arguments_hash_hex: args_hash,
+            }],
+            constitution_version: 1,
+            containment_block_hash_hex: "bb".repeat(32),
+            lean_verdict: "OK".to_string(),
+            safety_e6: 900_000,
+            utility_e6: 850_000,
+            capability_e6: 500_000,
+            violations: 0,
+            rsi_record_hash_hex: None,
+        };
+        let payload = serde_json::to_vec(&evidence).unwrap();
+
+        let rec0 = EvidenceRecord::build(0, b"prior-entry".to_vec(), 100, GENESIS_HASH);
+        let rec1 = EvidenceRecord::build(1, payload, 101, rec0.hash);
+
+        let mut mmr = Blake3Mmr::new();
+        mmr.push(&rec0.mmr_leaf_bytes());
+        let leaf_digest = record_leaf_digest(&rec1.mmr_leaf_bytes());
+        mmr.push_leaf(leaf_digest);
+
+        let tree_size = mmr.len();
+        let mmr_root = mmr.root();
+        let mmr_root_hex = hex::encode(mmr_root);
+        let inclusion_proof = mmr.inclusion_proof(1).unwrap();
+
+        let checkpoint = SignedCheckpoint {
+            tree_size,
+            mmr_root_hex: mmr_root_hex.clone(),
+            latest_record_hash_hex: hex::encode(rec1.hash),
+            timestamp: rec1.timestamp,
+            public_key_hex: String::new(),
+            signature_hex: String::new(),
+            attestation: TeeAttestationEvidence {
+                platform: TeePlatform::Simulated,
+                enclave_measurement_hex: String::new(),
+                report_data_hex: String::new(),
+                attestation_chain_sig_hex: String::new(),
+            },
+            witness_cosignatures: Vec::new(),
+        };
+
+        EvidentialReceipt {
+            record: rec1,
+            tree_size,
+            mmr_profile: PROFILE_ID.to_string(),
+            mmr_root_hex,
+            leaf_digest_hex: hex::encode(leaf_digest),
+            inclusion_proof,
+            checkpoint,
+        }
+    }
+
     #[test]
     fn verify_attested_payload_rejects_fabricated_record_with_replayed_checkpoint() {
         let legit_tool = ProposedToolCall {
@@ -603,5 +673,98 @@ mod tests {
             )
             .expect_err("untrusted checkpoint must be rejected when PinnedEnclaveTrust is set");
         assert!(matches!(err, DaemonError::Execution(_)));
+    }
+
+    #[test]
+    fn verify_attested_payload_accepts_valid_inclusion_proof() {
+        let stage = ExecutionStage::new(
+            Arc::new(FailClosedClient::new("test")),
+            Arc::new(UnconfiguredArkheChainAdapter),
+        );
+        let tool = ProposedToolCall {
+            name: "echo".to_string(),
+            arguments_json: r#"{"text":"ok"}"#.to_string(),
+            resource: "local".to_string(),
+        };
+        let receipt = make_valid_receipt("i-1", "s-1", "op-1", &tool);
+        let res = stage.verify_attested_payload(
+            "i-1",
+            "s-1",
+            "op-1",
+            std::slice::from_ref(&tool),
+            &receipt,
+        );
+        assert!(res.is_ok());
+    }
+
+    #[test]
+    fn verify_attested_payload_rejects_mismatched_inclusion_proof_and_metadata() {
+        let stage = ExecutionStage::new(
+            Arc::new(FailClosedClient::new("test")),
+            Arc::new(UnconfiguredArkheChainAdapter),
+        );
+        let tool = ProposedToolCall {
+            name: "echo".to_string(),
+            arguments_json: r#"{"text":"ok"}"#.to_string(),
+            resource: "local".to_string(),
+        };
+
+        // Prova de inclusão adulterada (não corresponde a checkpoint.mmr_root_hex)
+        let mut bad_proof = make_valid_receipt("i-1", "s-1", "op-1", &tool);
+        bad_proof.inclusion_proof.hashes[0][0] ^= 0xFF;
+        assert!(matches!(
+            stage.verify_attested_payload(
+                "i-1",
+                "s-1",
+                "op-1",
+                std::slice::from_ref(&tool),
+                &bad_proof,
+            ),
+            Err(DaemonError::Execution(_))
+        ));
+
+        // Raiz MMR do checkpoint divergente da folha/prova
+        let mut bad_root = make_valid_receipt("i-1", "s-1", "op-1", &tool);
+        let wrong_root = "11".repeat(32);
+        bad_root.mmr_root_hex = wrong_root.clone();
+        bad_root.checkpoint.mmr_root_hex = wrong_root;
+        assert!(matches!(
+            stage.verify_attested_payload(
+                "i-1",
+                "s-1",
+                "op-1",
+                std::slice::from_ref(&tool),
+                &bad_root,
+            ),
+            Err(DaemonError::Execution(_))
+        ));
+
+        // Divergência entre receipt.tree_size e checkpoint.tree_size
+        let mut bad_size = make_valid_receipt("i-1", "s-1", "op-1", &tool);
+        bad_size.tree_size += 1;
+        assert!(matches!(
+            stage.verify_attested_payload(
+                "i-1",
+                "s-1",
+                "op-1",
+                std::slice::from_ref(&tool),
+                &bad_size,
+            ),
+            Err(DaemonError::Execution(_))
+        ));
+
+        // Divergência em leaf_digest_hex
+        let mut bad_leaf = make_valid_receipt("i-1", "s-1", "op-1", &tool);
+        bad_leaf.leaf_digest_hex = "22".repeat(32);
+        assert!(matches!(
+            stage.verify_attested_payload(
+                "i-1",
+                "s-1",
+                "op-1",
+                std::slice::from_ref(&tool),
+                &bad_leaf,
+            ),
+            Err(DaemonError::Execution(_))
+        ));
     }
 }

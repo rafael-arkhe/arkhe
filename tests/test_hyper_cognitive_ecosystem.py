@@ -375,7 +375,7 @@ class TestDashboard:
         with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as f:
             path = eco.export_dashboard(f.name)
         try:
-            with open(path, "r") as f:
+            with open(path) as f:
                 data = json.load(f)
             assert data["substrate"] == "1073.8.1"
             assert data["num_agents"] == 3
@@ -389,7 +389,7 @@ class TestDashboard:
         with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as f:
             path = eco.export_dashboard(f.name)
         try:
-            with open(path, "r") as f:
+            with open(path) as f:
                 data = json.load(f)
             assert "plasticity" in data
             assert "mean_theosis" in data
@@ -403,7 +403,7 @@ class TestDashboard:
         with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as f:
             path = eco.export_dashboard(f.name)
         try:
-            with open(path, "r") as f:
+            with open(path) as f:
                 data = json.load(f)
             assert data["history"] == []
         finally:

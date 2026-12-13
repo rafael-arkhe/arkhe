@@ -80,8 +80,8 @@ runs:
       with:
         version: ${{ inputs.sccache-version }}
 
-    - name: Configure sccache environment
-      if: ${{ inputs.enable-sccache == 'true' }}
+    - name: Configure sccache environment (Unix)
+      if: ${{ inputs.enable-sccache == 'true' && runner.os != 'Windows' }}
       shell: bash
       run: |
         {
@@ -89,3 +89,13 @@ runs:
           echo "SCCACHE_GHA_ENABLED=true"
           echo "CARGO_INCREMENTAL=0"
         } >> "$GITHUB_ENV"
+
+    - name: Configure sccache environment (Windows)
+      if: ${{ inputs.enable-sccache == 'true' && runner.os == 'Windows' }}
+      shell: pwsh
+      run: |
+        @(
+          "RUSTC_WRAPPER=sccache"
+          "SCCACHE_GHA_ENABLED=true"
+          "CARGO_INCREMENTAL=0"
+        ) | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append

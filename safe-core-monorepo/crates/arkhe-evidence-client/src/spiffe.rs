@@ -208,19 +208,30 @@ mod tests {
     }
 
     #[test]
-    fn rejects_malformed_der_and_trailing_bytes() {
+    fn rejects_malformed_der_truncation_and_trailing_bytes() {
         assert!(extract_spiffe_ids_from_cert_der(&[]).is_empty());
         assert!(extract_spiffe_ids_from_cert_der(&[0x30, 0x03, 0x01, 0x02]).is_empty());
+        // Comprimento não canônico (forma longa 0x81 para comprimento < 128) e BER indefinido (0x80)
+        assert!(extract_spiffe_ids_from_cert_der(&[0x30, 0x81, 0x02, 0x05, 0x00]).is_empty());
+        assert!(extract_spiffe_ids_from_cert_der(&[0x30, 0x80, 0x00, 0x00]).is_empty());
 
         let spiffe = "spiffe://arkhe.local/ns/ops/sa/arkhe-agi";
-        let mut der = build_cert_der(vec![SanType::URI(spiffe.try_into().unwrap())], vec![]);
-        der.push(0x00);
-        assert!(extract_spiffe_id_from_cert_der(&der).is_err());
-        assert!(extract_spiffe_ids_from_cert_der(&der).is_empty());
+        let der = build_cert_der(vec![SanType::URI(spiffe.try_into().unwrap())], vec![]);
+
+        // Truncamento em todos os pontos sem pânico
+        for cut in 0..der.len() {
+            assert!(extract_spiffe_ids_from_cert_der(&der[..cut]).is_empty());
+        }
+
+        // Trailing garbage no nível raiz
+        let mut trailing = der;
+        trailing.push(0x00);
+        assert!(extract_spiffe_id_from_cert_der(&trailing).is_err());
+        assert!(extract_spiffe_ids_from_cert_der(&trailing).is_empty());
     }
 
     #[test]
-    fn rejects_spoofed_san_oid_bytes_in_non_san_extension() {
+    fn rejects_spoofed_san_oid_bytes_in_non_san_extension_and_subject_cn() {
         // Constrói exatamente a sequência TLV que o antigo scanner de bytes brutos aceitaria:
         // OID 2.5.29.17 (06 03 55 1d 11) + OCTET STRING + SEQUENCE + [6] IA5String("spiffe://...")
         let uri = b"spiffe://arkhe.local/ns/ops/sa/spoofed";
@@ -239,6 +250,16 @@ mod tests {
 
         assert!(extract_spiffe_id_from_cert_der(&der).is_err());
         assert!(extract_spiffe_ids_from_cert_der(&der).is_empty());
+
+        // Também rejeita URI SPIFFE embutida apenas no Subject CN sem extensão SAN.
+        let mut cn_params = CertificateParams::default();
+        cn_params
+            .distinguished_name
+            .push(DnType::CommonName, "spiffe://arkhe.local/ns/ops/sa/spoofed");
+        let key = KeyPair::generate().expect("keypair");
+        let cn_cert = cn_params.self_signed(&key).expect("self-signed cert");
+        assert!(extract_spiffe_id_from_cert_der(cn_cert.der().as_ref()).is_err());
+        assert!(extract_spiffe_ids_from_cert_der(cn_cert.der().as_ref()).is_empty());
     }
 
     #[test]

@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import shutil
 import subprocess
-from typing import Dict, Optional
 
 import numpy as np
 
@@ -25,7 +24,7 @@ class TesourorAdapter:
     def is_available(self) -> bool:
         return shutil.which(self.rscript) is not None
 
-    def fit(self, data: Dict[str, float]) -> Dict[str, float]:
+    def fit(self, data: dict[str, float]) -> dict[str, float]:
         """Ajuste de parametros de liquidez/tesouraria (deterministico)."""
         if self.is_available():
             return self._fit_r(data)
@@ -46,7 +45,7 @@ class TesourorAdapter:
         return self._transition_numpy(liquidity, delta)
 
     # ------------------------------------------------------------ fallback
-    def _fit_numpy(self, data: Dict[str, float]) -> Dict[str, float]:
+    def _fit_numpy(self, data: dict[str, float]) -> dict[str, float]:
         buf = data.get("liquidity", 100.0)
         reserve = data.get("reserve", 25.0)
         solvency = min(1.0, max(0.0, reserve / buf if buf else 0.0))
@@ -57,15 +56,20 @@ class TesourorAdapter:
         jitter = float(rng.uniform(-0.02, 0.02))
         return float(max(0.0, min(1.0, liquidity + delta + jitter)))
 
-    def _fit_r(self, data: Dict[str, float]) -> Dict[str, float]:
+    def _fit_r(self, data: dict[str, float]) -> dict[str, float]:
         script = (
-            'library(tesouror);'
-            'cat(as.numeric(tesouror::estrutura_contas('
-            f'list(liquidity={data.get("liquidity",100.0)}, reserve={data.get("reserve",25.0)}))))'
+            "library(tesouror);"
+            "cat(as.numeric(tesouror::estrutura_contas("
+            f"list(liquidity={data.get('liquidity', 100.0)}, reserve={data.get('reserve', 25.0)}))))"
         )
-        out = subprocess.run([self.rscript, "-e", script], capture_output=True, text=True, timeout=15)
+        out = subprocess.run(
+            [self.rscript, "-e", script], capture_output=True, text=True, timeout=15
+        )
         if out.returncode == 0 and out.stdout.strip():
-            return {"solvency": float(out.stdout.strip()), "buffer": float(data.get("liquidity", 100.0))}
+            return {
+                "solvency": float(out.stdout.strip()),
+                "buffer": float(data.get("liquidity", 100.0)),
+            }
         return self._fit_numpy(data)
 
 
