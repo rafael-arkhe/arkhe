@@ -3216,18 +3216,18 @@ mod tests {
         assert_eq!(report.total_phases, 10);
         assert_eq!(report.passed_checks, 45);
         assert_eq!(report.total_checks, 45);
-        assert_eq!(report.phases[4].label, "5. Integridade de arquivos");
+        assert_eq!(report.phases[4].label, "5. File integrity");
         let expected_labels = [
-            ("zip_parse", "1. Leitura do arquivo ZIP"),
-            ("manifest_cbor", "2. Manifesto CBOR"),
-            ("mldsa65_signature", "3. Assinatura ML-DSA-65"),
-            ("bundle_id", "4. Identificador do pacote (BLAKE3)"),
-            ("file_integrity", "5. Integridade de arquivos"),
-            ("wasm_digest", "6. Resumo fixado do verificador"),
-            ("execution_policy", "7. Política de execução"),
-            ("afir_receipts", "8. Recibos AFiR"),
-            ("mmr_consistency", "9. Prova de consistência MMR"),
-            ("final_verdict", "10. Veredito final"),
+            ("zip_parse", "1. ZIP archive parsing"),
+            ("manifest_cbor", "2. CBOR manifest"),
+            ("mldsa65_signature", "3. ML-DSA-65 signature"),
+            ("bundle_id", "4. Bundle ID (BLAKE3)"),
+            ("file_integrity", "5. File integrity"),
+            ("wasm_digest", "6. Pinned runtime digest"),
+            ("execution_policy", "7. Execution policy"),
+            ("afir_receipts", "8. AFiR Receipts"),
+            ("mmr_consistency", "9. MMR consistency proof"),
+            ("final_verdict", "10. Final verdict"),
         ];
         for (phase, (expected_key, expected_label)) in
             report.phases.iter().zip(expected_labels.iter())

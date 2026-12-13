@@ -17,6 +17,7 @@ import os
 import platform
 import re
 import secrets
+import socket
 import subprocess
 import sys
 import time
@@ -1686,6 +1687,200 @@ def validate_evidence_bundle_rust(
         )
     except Exception as exc:
         raise _schema_error_from_rust(exc) from exc
+
+
+GATE_LEASE_DOMAIN = b"ARKHE:GOVERNANCE:GATE_LEASE:v1:"
+
+
+def verify_gate_decision_lease(
+    lease: Mapping[str, Any],
+    pinned_sidecar_pubkey_hex: str,
+    *,
+    expected_checkpoint_digest: str | None = None,
+    now_unix: int | None = None,
+) -> dict[str, Any]:
+    """Verify an Ed25519-signed ``GateDecisionLease`` issued by the Rust ``governance-sidecar``."""
+    if not isinstance(lease, Mapping):
+        raise SchemaValidationError("GateDecisionLease must be a mapping", reason="invalid_lease")
+    if not _is_hex_digest(pinned_sidecar_pubkey_hex.strip().lower()):
+        raise SchemaValidationError(
+            "pinned_sidecar_pubkey_hex must be 64 lowercase hex characters",
+            reason="invalid_sidecar_pubkey",
+        )
+
+    now = int(time.time()) if now_unix is None else int(now_unix)
+
+    if _arkhe_ann_py is not None and hasattr(_arkhe_ann_py, "verify_gate_decision_lease"):
+        try:
+            _arkhe_ann_py.verify_gate_decision_lease(
+                json.dumps(dict(lease), sort_keys=True, separators=(",", ":"), allow_nan=False),
+                pinned_sidecar_pubkey_hex.strip().lower(),
+                expected_checkpoint_digest=expected_checkpoint_digest,
+                now_unix=now,
+            )
+            return dict(lease)
+        except Exception as exc:
+            raise SchemaValidationError(
+                f"Rust GateDecisionLease verification failed: {exc}",
+                reason="invalid_lease",
+            ) from exc
+
+    decision = lease.get("decision")
+    if not isinstance(decision, Mapping) or decision.get("allowed") is not True:
+        raise SchemaValidationError(
+            "GateDecisionLease denied by Rust governance authority",
+            reason="authority_denied",
+        )
+    checkpoint_digest = lease.get("checkpoint_digest")
+    if not isinstance(checkpoint_digest, str) or not checkpoint_digest:
+        raise SchemaValidationError(
+            "GateDecisionLease missing checkpoint_digest", reason="invalid_lease"
+        )
+    if expected_checkpoint_digest is not None and checkpoint_digest != expected_checkpoint_digest:
+        raise SchemaValidationError(
+            f"GateDecisionLease checkpoint_digest mismatch: expected={expected_checkpoint_digest}, got={checkpoint_digest}",
+            reason="checkpoint_digest_mismatch",
+        )
+    expires_at = lease.get("expires_at")
+    issued_at = lease.get("issued_at")
+    if not _is_strict_int(expires_at) or not _is_strict_int(issued_at):
+        raise SchemaValidationError(
+            "GateDecisionLease missing valid timestamps", reason="invalid_lease"
+        )
+    if now > expires_at:
+        raise SchemaValidationError(
+            f"GateDecisionLease expired at {expires_at} (now={now})",
+            reason="lease_expired",
+        )
+    sig_hex = lease.get("signature_hex")
+    if not isinstance(sig_hex, str) or not _is_hex_sig(sig_hex.strip().lower()):
+        raise SchemaValidationError(
+            "GateDecisionLease missing valid Ed25519 signature", reason="invalid_lease"
+        )
+
+    payload = {
+        "action": decision.get("action"),
+        "allowed": bool(decision.get("allowed")),
+        "checkpoint_digest": checkpoint_digest,
+        "evidence_hash": lease.get("evidence_hash"),
+        "expires_at": expires_at,
+        "issued_at": issued_at,
+        "lease_id": lease.get("lease_id"),
+        "ledger_entry_hash": lease.get("ledger_entry_hash"),
+        "runtime_id": lease.get("runtime_id"),
+    }
+    digest = blake3.blake3(GATE_LEASE_DOMAIN + canonical_json_bytes(payload)).digest()
+    try:
+        vk = Ed25519PublicKey.from_public_bytes(
+            bytes.fromhex(pinned_sidecar_pubkey_hex.strip().lower())
+        )
+        vk.verify(bytes.fromhex(sig_hex.strip().lower()), digest)
+    except (ValueError, InvalidSignature) as exc:
+        raise SchemaValidationError(
+            f"GateDecisionLease Ed25519 signature verification failed: {exc}",
+            reason="invalid_lease_signature",
+        ) from exc
+
+    return dict(lease)
+
+
+def verify_evidence_bundle_with_authority(
+    bundle: Mapping[str, Any] | None,
+    *,
+    socket_path: str | os.PathLike[str] | None = None,
+    pinned_sidecar_pubkey_hex: str | None = None,
+    runtime_id: str = "arkhe-rsi-jax",
+    checkpoint_digest: str | None = None,
+    timeout_secs: float = 10.0,
+) -> dict[str, Any]:
+    """Submit an RSI evidence bundle to the Rust ``governance-sidecar`` and verify its Ed25519 lease.
+
+    Fails closed with ``SchemaValidationError`` if the sidecar is unconfigured, unreachable,
+    denies the bundle, or returns a lease with an invalid or expired Ed25519 signature.
+    """
+    resolved_socket = (
+        os.fspath(socket_path)
+        if socket_path is not None
+        else os.environ.get("ARKHE_GOVERNANCE_SIDECAR_SOCKET")
+    )
+    resolved_pubkey = (
+        pinned_sidecar_pubkey_hex
+        if pinned_sidecar_pubkey_hex is not None
+        else os.environ.get("ARKHE_GOVERNANCE_SIDECAR_PUBKEY_HEX")
+    )
+    if not resolved_socket or not resolved_pubkey:
+        raise SchemaValidationError(
+            "Rust governance authority not configured (set socket_path and pinned_sidecar_pubkey_hex)",
+            reason="authority_unavailable",
+        )
+    if bundle is None or not isinstance(bundle, Mapping):
+        raise SchemaValidationError(
+            "Evidence bundle is required for Rust governance authority verification",
+            reason="missing_evidence_bundle",
+        )
+
+    cp_digest = checkpoint_digest or str(bundle.get("final_accumulator_hash") or "")
+    if not cp_digest:
+        raise SchemaValidationError(
+            "Missing checkpoint_digest / final_accumulator_hash",
+            reason="missing_checkpoint_digest",
+        )
+
+    req = {
+        "type": "verify_evidence_bundle",
+        "runtime_id": runtime_id,
+        "checkpoint_digest": cp_digest,
+        "evidence_bundle": dict(bundle),
+    }
+    encoded = canonical_json_bytes(req) + b"\n"
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(float(timeout_secs))
+            sock.connect(resolved_socket)
+            sock.sendall(encoded)
+            chunks: list[bytes] = []
+            while True:
+                buf = sock.recv(65536)
+                if not buf:
+                    break
+                chunks.append(buf)
+                if b"\n" in buf:
+                    break
+    except OSError as exc:
+        raise SchemaValidationError(
+            f"Rust governance authority unavailable at '{resolved_socket}': {exc}",
+            reason="authority_unavailable",
+        ) from exc
+
+    raw = b"".join(chunks).split(b"\n", 1)[0].strip()
+    if not raw:
+        raise SchemaValidationError(
+            "Rust governance authority closed connection without response",
+            reason="authority_unavailable",
+        )
+    try:
+        resp = json.loads(raw.decode("utf-8"))
+    except Exception as exc:
+        raise SchemaValidationError(
+            f"Malformed IPC response from Rust governance authority: {exc}",
+            reason="authority_protocol_error",
+        ) from exc
+
+    if (
+        not isinstance(resp, dict)
+        or resp.get("status") != "gate_lease"
+        or not isinstance(resp.get("lease"), Mapping)
+    ):
+        raise SchemaValidationError(
+            f"Rust governance authority rejected evidence bundle: {resp}",
+            reason="authority_denied",
+        )
+
+    return verify_gate_decision_lease(
+        resp["lease"],
+        resolved_pubkey,
+        expected_checkpoint_digest=cp_digest,
+    )
 
 
 def validate_evidence_bundle(
