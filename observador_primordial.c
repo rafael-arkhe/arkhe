@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <math.h>
 #include "coherence.h"
+#include "zeno_params.h"
 
 #if !defined(__STDC_NO_ATOMICS__) && defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L)
 #include <stdatomic.h>
@@ -37,7 +38,7 @@ typedef volatile bool ObsProcessingFlag;
  * CONFIGURAÇÃO DO OBSERVADOR
  * ========================================================================== */
 
-#define OBSERVADOR_LIMIAR        0.618                    /* Limiar de coerência */
+#define OBSERVADOR_LIMIAR        ZENO_VETO_THRESHOLD      /* Limiar efetivo de coerência (zeno_params.h) */
 #define OBSERVADOR_MAX_HISTORY   1024                     /* Histórico circular */
 
 static const CoherenceState OBSERVADOR_FAIL_CLOSED_STATE = {
@@ -54,7 +55,7 @@ static bool ObservadorPrimordial_IsStateCoherent(const CoherenceState *state) {
            isfinite(state->ratio) &&
            isfinite(state->entropy) &&
            (state->phi_delta > 0.0) &&
-           (state->ratio > OBSERVADOR_LIMIAR) &&
+           (state->ratio >= OBSERVADOR_LIMIAR) &&
            (state->ratio <= 1.0);
 }
 
@@ -512,6 +513,28 @@ void test_obs_strict_coherence_oob_and_truncation(void) {
     printf("✅ test_obs_strict_coherence_oob_and_truncation PASSED\n");
 }
 
+void test_obs_zeno_threshold_boundary_parity(void) {
+    PrimordialState obs;
+    ObservadorPrimordial_Init(&obs);
+
+    /* Paridade com Percolation.lean e zeno_veto.c nos pontos de fronteira */
+    CoherenceState below = { .phi_c = 0.6079, .phi_delta = 1.0, .ratio = 0.6079, .entropy = 0.3921 };
+    CoherenceState exact = { .phi_c = 0.608,  .phi_delta = 1.0, .ratio = 0.608,  .entropy = 0.392 };
+    CoherenceState target = { .phi_c = 0.618, .phi_delta = 1.0, .ratio = 0.618,  .entropy = 0.382 };
+    CoherenceState restore = { .phi_c = 0.70, .phi_delta = 1.0, .ratio = 0.70,   .entropy = 0.30 };
+
+    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&below) == false);
+    OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &below, 1.0) == false);
+    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&exact) == true);
+    OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &exact, 2.0) == true);
+    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&target) == true);
+    OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &target, 3.0) == true);
+    OBS_TEST_CHECK(ObservadorPrimordial_IsStateCoherent(&restore) == true);
+    OBS_TEST_CHECK(ObservadorPrimordial_Observe(&obs, &restore, 4.0) == true);
+
+    printf("✅ test_obs_zeno_threshold_boundary_parity PASSED\n");
+}
+
 int main(void) {
     printf("=== OBSERVADOR PRIMORDIAL UNIT TESTS ===\n");
     test_obs_init();
@@ -524,6 +547,7 @@ int main(void) {
     test_obs_nan_and_clock_rollback();
     test_obs_null_pointer_guards();
     test_obs_strict_coherence_oob_and_truncation();
+    test_obs_zeno_threshold_boundary_parity();
     printf("=== ALL TESTS PASSED ===\n");
     return 0;
 }
