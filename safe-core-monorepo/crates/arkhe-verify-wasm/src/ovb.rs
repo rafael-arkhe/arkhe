@@ -1031,6 +1031,22 @@ fn localize_ovb_diag(
     }
 }
 
+fn static_phase_l10n_key(phase_key: &str) -> Option<&'static str> {
+    match phase_key {
+        "zip_parse" => Some("ovb.phase.zip_parse"),
+        "manifest_cbor" => Some("ovb.phase.manifest_cbor"),
+        "mldsa65_signature" => Some("ovb.phase.mldsa65_signature"),
+        "bundle_id" => Some("ovb.phase.bundle_id"),
+        "file_integrity" => Some("ovb.phase.file_integrity"),
+        "wasm_digest" => Some("ovb.phase.wasm_digest"),
+        "execution_policy" => Some("ovb.phase.execution_policy"),
+        "afir_receipts" => Some("ovb.phase.afir_receipts"),
+        "mmr_consistency" => Some("ovb.phase.mmr_consistency"),
+        "final_verdict" => Some("ovb.phase.final_verdict"),
+        _ => None,
+    }
+}
+
 fn static_check_l10n_key(check_id: &str) -> Option<&'static str> {
     match check_id {
         "1.1" => Some("ovb.check.1_1.label"),
@@ -2221,60 +2237,20 @@ pub fn verify_ovb_bundle_with_locale_inner(
     let mut error = first_failed_phase.and_then(|p| p.error.clone());
     let code = first_failed_phase.and_then(|p| p.code.clone());
     let params = first_failed_phase.and_then(|p| p.params.clone());
-
-    if locale != Locale::EnUs {
-        for receipt in &mut receipts_out {
-            let fallback_en = format!("receipt #{:02}", receipt.index + 1);
-            if receipt.receipt_id == fallback_en {
-                let idx_str = format!("{:02}", receipt.index + 1);
-                receipt.receipt_id =
-                    t_fmt_for(locale, "ovb.receipt.fallback_id", &[("index", &idx_str)]);
-            }
-            if let Some(code) = receipt.code.as_deref() {
-                if let Some(localized) = localize_ovb_diag(code, receipt.params.as_ref(), locale) {
-                    receipt.error = Some(localized);
-                }
-            }
-        }
-
-        for phase in &mut phases {
-            phase.label = canonical_phase_label(&phase.key, locale).to_string();
-            for (check_idx, check) in phase.checks.iter_mut().enumerate() {
-                if phase.number == 8 {
-                    if receipts_out.is_empty() && check.id == "8.1" {
-                        check.label = t_for(locale, "ovb.check.8_1.label").to_string();
-                    } else if let Some(receipt) = receipts_out.get(check_idx) {
-                        check.label = t_fmt_for(
-                            locale,
-                            "ovb.receipt.label",
-                            &[
-                                ("id", receipt.receipt_id.as_str()),
-                                ("path", receipt.path.as_str()),
-                            ],
-                        );
-                    }
-                } else if let Some(key) = static_check_l10n_key(&check.id) {
-                    check.label = t_for(locale, key).to_string();
-                }
-
-                if let Some(code) = check.code.as_deref() {
-                    if let Some(localized) = localize_ovb_diag(code, check.params.as_ref(), locale)
-                    {
-                        check.detail = Some(localized);
-                    }
-                }
-            }
-
-            if let Some(code) = phase.code.as_deref() {
-                if let Some(localized) = localize_ovb_diag(code, phase.params.as_ref(), locale) {
-                    phase.error = Some(localized);
-                }
-            }
-        }
-
+    if should_localize_diags {
         if let Some(code_str) = code.as_deref() {
             if let Some(localized) = localize_ovb_diag(code_str, params.as_ref(), locale) {
                 error = Some(localized);
+            }
+        }
+    }
+
+    if locale != Locale::EnUs {
+        for phase in &mut phases {
+            for check in &mut phase.checks {
+                if let Some(key) = static_check_l10n_key(&check.id) {
+                    check.label = t_for(locale, key).to_string();
+                }
             }
         }
     }
@@ -3242,7 +3218,9 @@ mod tests {
             .contains("trust root"));
 
         // With matching trust root: passes all 10 phases and 45 checks.
-        let report = verify_ovb_bundle_with_trust_root_inner(&bundle, Some(&tr_demo));
+        let report = with_locale_env(None, None, || {
+            verify_ovb_bundle_with_locale_inner(&bundle, Some(&tr_demo), Locale::from_env())
+        });
 
         assert!(report.ok, "unexpected failure: {:?}", report.error);
         assert_eq!(report.verdict_kind, OvbVerdictKind::Verified);
