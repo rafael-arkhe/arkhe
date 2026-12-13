@@ -24,6 +24,13 @@ pub const WEIGHTS_DEFAULT: [f64; 3] = [WEIGHT_STABILITY, WEIGHT_SUCCESS_RATE, WE
 /// * `weights` — pesos `(w_Ω, w_Σ, w_Λ)` somando 1 (como [`WEIGHTS_DEFAULT`]).
 #[must_use]
 pub fn phi(components: [f64; 3], weights: [f64; 3]) -> f64 {
+    if components
+        .iter()
+        .chain(weights.iter())
+        .any(|v| !v.is_finite() || !(0.0..=1.0).contains(v))
+    {
+        return f64::NAN;
+    }
     let mut sum = 0.0;
     for (x, w) in components.iter().zip(weights.iter()) {
         sum += w * (1.0 - x).powi(2);
@@ -164,5 +171,43 @@ mod tests {
         assert!(v1 > inferior && v1 <= superior);
         assert!(v2 > inferior && v2 <= superior);
         assert!(v3 <= inferior, "V3 acima do piso constitucional");
+    }
+
+    #[test]
+    fn test_phi_rejects_non_finite_and_out_of_range_components() {
+        let invalid_components = [
+            [f64::NAN, 0.9, 0.9],
+            [0.9, f64::INFINITY, 0.9],
+            [0.9, 0.9, f64::NEG_INFINITY],
+            [-0.1, 0.9, 0.9],
+            [0.9, -0.001, 0.9],
+            [1.5, 0.9, 0.9],
+            [0.9, 1.0001, 0.9],
+            [1.5, 1.5, 1.5],
+        ];
+        for c in invalid_components {
+            assert!(
+                phi_default(c).is_nan(),
+                "componente inválido {c:?} deveria retornar NaN"
+            );
+        }
+    }
+
+    #[test]
+    fn test_phi_rejects_non_finite_and_out_of_range_weights() {
+        let valid = [0.9, 0.9, 0.9];
+        let invalid_weights = [
+            [f64::NAN, 0.4, 0.2],
+            [0.4, f64::INFINITY, 0.2],
+            [0.4, 0.4, f64::NEG_INFINITY],
+            [-0.1, 0.6, 0.5],
+            [1.2, 0.0, 0.0],
+        ];
+        for w in invalid_weights {
+            assert!(
+                phi(valid, w).is_nan(),
+                "peso inválido {w:?} deveria retornar NaN"
+            );
+        }
     }
 }
