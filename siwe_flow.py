@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """siwe_flow.py — SIWE (EIP-4361) com verificação real via eth_account.
 
 BLOCO 509 v69 (vetado) — C7/C8:

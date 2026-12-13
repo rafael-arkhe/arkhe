@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 cluster_client.py — Cliente da Cluster Protocol API (BLOCO 483 — v44)
 ================================================================================

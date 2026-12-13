@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """toon_ledger.py — Ledger de TOONs por cadeia de hashes (append-only, tamper-evidente).
 
 BLOCO 509 v69 (vetado) — C10/C11/C12:
@@ -92,7 +91,7 @@ class ToonLedger:
             json.dump({"chain": self.chain}, f)
 
     def load(self, path: str) -> "ToonLedger":
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             data = json.load(f)
         ledger = ToonLedger.__new__(ToonLedger)
         ledger.chain = data["chain"]

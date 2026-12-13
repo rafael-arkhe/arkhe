@@ -87,11 +87,11 @@ class EvaluationFailure(Exception):
         super().__init__(detail)
 
     @classmethod
-    def domain_error(cls, detail: str = "") -> "EvaluationFailure":
+    def domain_error(cls, detail: str = "") -> EvaluationFailure:
         return cls(1, detail)
 
     @classmethod
-    def internal_error(cls, detail: str = "") -> "EvaluationFailure":
+    def internal_error(cls, detail: str = "") -> EvaluationFailure:
         return cls(8, detail)
 
 

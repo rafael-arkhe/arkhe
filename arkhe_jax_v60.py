@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 arkhe_jax_v6.0.py — Camada de Controle Linguístico
 ================================================================================
@@ -297,7 +296,7 @@ class ArkheJAXv6:
         if not os.path.exists(self.state_file):
             return
         try:
-            with open(self.state_file, "r", encoding="utf-8") as f:
+            with open(self.state_file, encoding="utf-8") as f:
                 state = json.load(f)
             protocol_dict = state.get("protocol", {})
             for k, v in protocol_dict.items():

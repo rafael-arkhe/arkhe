@@ -504,7 +504,7 @@ class MerkleMountainRange:
                 return False, f"Tamper detected at leaf index {i}: historical record rewritten"
         return True, "MMR is strictly append-only and consistent"
 
-    def clone(self) -> "MerkleMountainRange":
+    def clone(self) -> MerkleMountainRange:
         return MerkleMountainRange(
             list(self.leaves),
             profile=self.profile,

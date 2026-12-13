@@ -85,7 +85,7 @@ def smooth_saturation(
 
 def load_json_if_exists(path: str, default: dict) -> dict:
     if os.path.exists(path):
-        with open(path, "r") as f:
+        with open(path) as f:
             return json.load(f)
     return default
 

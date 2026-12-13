@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """agi_validators.py — Camada Python `ctypes` para o kernel computável de AGI em Lean 4.
 
 Carrega `libllm__agi_AGIKernel.{so,dylib}` gerada por `lake build AGIKernel` em

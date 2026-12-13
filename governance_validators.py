@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """governance_validators.py — Camada Python `ctypes` para validadores compilados em Lean 4.
 
 Carrega `libgovernance__proofs_Governance.{so,dylib}` gerada por `lake build` em
