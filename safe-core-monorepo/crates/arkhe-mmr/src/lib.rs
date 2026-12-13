@@ -766,7 +766,7 @@ impl Mmr {
     /// persistent snapshot captured in `checkpoint`.
     pub fn rollback(&mut self, checkpoint: MmrCheckpoint) {
         debug_assert!(
-            checkpoint.nodes_len <= self.nodes.len(),
+            checkpoint.nodes.len() <= self.nodes.len(),
             "cannot rollback MMR to a checkpoint ahead of current nodes_len"
         );
         debug_assert!(
