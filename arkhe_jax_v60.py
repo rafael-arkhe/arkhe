@@ -21,7 +21,7 @@ import logging
 import os
 import re
 import time
-from typing import Any, Dict, List
+from typing import Any
 
 import numpy as np
 
@@ -42,7 +42,7 @@ class ProtocolV3:
     # Campos numéricos extraíveis do contrato LLM
     _NUMERIC_FIELDS = ["gamma_B", "E0", "omega", "eta", "kappa", "mu", "xi"]
 
-    def __init__(self, config: Dict[str, Any] = None):
+    def __init__(self, config: dict[str, Any] = None):
         self.config = config or {}
         self.gamma_B = self.config.get("gamma_B", 1.2)
         self.E0 = self.config.get("E0", 0.18)
@@ -54,9 +54,9 @@ class ProtocolV3:
         self.entropy_threshold = self.config.get("entropy_threshold", 1e-3)
         self.phase_tolerance = self.config.get("phase_tolerance", 1e-6)
         self.max_iterations = self.config.get("max_iterations", 100)
-        self.toon_chain: List[str] = []
+        self.toon_chain: list[str] = []
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "gamma_B": self.gamma_B,
             "E0": self.E0,
@@ -71,7 +71,7 @@ class ProtocolV3:
             "toon_chain": self.toon_chain,
         }
 
-    def toon(self, phase: float, entropy: float, alpha: List[float]) -> str:
+    def toon(self, phase: float, entropy: float, alpha: list[float]) -> str:
         # A3: valores convertidos a tipos básicos antes da serialização
         data = {
             "gamma_B": float(phase),
@@ -100,11 +100,11 @@ class LinguisticController:
         self.iterations = 0
         self.converged = False
         # A2: janela de variancia para convergência robusta
-        self._entropy_window: List[float] = []
+        self._entropy_window: list[float] = []
 
-    def parse_llm_response(self, response: str) -> Dict[str, Any]:
+    def parse_llm_response(self, response: str) -> dict[str, Any]:
         """A1: Extrai parâmetros via regex, independente de formato (linha/JSON/Markdown)."""
-        params: Dict[str, Any] = {}
+        params: dict[str, Any] = {}
         if not response:
             return params
 
@@ -121,7 +121,7 @@ class LinguisticController:
                     logger.warning(f"Valor inválido para {key}: {match.group(1)!r}")
         return params
 
-    def update_protocol(self, params: Dict[str, Any]) -> None:
+    def update_protocol(self, params: dict[str, Any]) -> None:
         for key, value in params.items():
             if hasattr(self.protocol, key):
                 setattr(self.protocol, key, value)
@@ -147,7 +147,7 @@ class LinguisticController:
         # Convergência confirmada se a variancia for pequena (estabilidade)
         return variance < 1e-4
 
-    def step(self, llm_response: str, co_verify_metrics: Dict[str, Any]) -> Dict[str, Any]:
+    def step(self, llm_response: str, co_verify_metrics: dict[str, Any]) -> dict[str, Any]:
         try:
             self.iterations += 1
             params = self.parse_llm_response(llm_response)
@@ -244,7 +244,7 @@ class ArkheJAXv6:
         self.state_file = state_file
         self.load_state()  # A4: carrega estado persistido
 
-    def run_iteration(self, llm_response: str, t: float) -> Dict[str, Any]:
+    def run_iteration(self, llm_response: str, t: float) -> dict[str, Any]:
         rho_initial = 1.0
         rho_evolved = self.surface.evolve(rho_initial, t)
         C_surface = float(rho_evolved)
@@ -312,7 +312,7 @@ class ArkheJAXv6:
         except Exception as e:
             logger.warning(f"Falha ao carregar estado: {e}. Iniciando do zero.")
 
-    def run_loop(self, t_values: List[float], llm_feedback: List[str]) -> List[Dict[str, Any]]:
+    def run_loop(self, t_values: list[float], llm_feedback: list[str]) -> list[dict[str, Any]]:
         results = []
         # Garantia de alinhamento de tamanho entre t_values e llm_feedback
         for t, feedback in zip(t_values, llm_feedback):

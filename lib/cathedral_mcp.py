@@ -32,8 +32,8 @@ import hashlib
 import json
 import time
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -101,7 +101,7 @@ CATHEDRAL_SUBSTRATES = {
 class AntigravityCathedralConfig:
     """Configuração unificada Antigravity + Cathedral."""
 
-    gemini_api_key: Optional[str] = None
+    gemini_api_key: str | None = None
     system_instructions: str = (
         "You are a Cathedral ARKHE agent. Govern all actions by constitutional principles P1-P7."
     )
@@ -111,7 +111,7 @@ class AntigravityCathedralConfig:
     enable_multimodal: bool = True
     theosis_threshold: float = 0.7
     axiarchia_strict: bool = True
-    cathedral_substrates: List[str] = field(
+    cathedral_substrates: list[str] = field(
         default_factory=lambda: list(CATHEDRAL_SUBSTRATES.keys())
     )
     trigger_interval_seconds: int = 60
@@ -193,7 +193,7 @@ class CathedralToolsForAntigravity:
         )
 
     @staticmethod
-    def dkes_gram_compute(input_vector: List[float], T: int = 8, K: int = 4) -> str:
+    def dkes_gram_compute(input_vector: list[float], T: int = 8, K: int = 4) -> str:
         """Runs DKES-GRAM ensemble (3 RKHS experts + GRAM sampling + ZK proof)."""
         np.random.randn(T, K, len(input_vector))
         best_idx = int(np.argmax(np.random.randn(K)))
@@ -312,7 +312,7 @@ class CathedralPolicies:
     """
 
     @staticmethod
-    def get_policies(strict: bool = True) -> List[Dict]:
+    def get_policies(strict: bool = True) -> list[dict]:
         """Gera lista de policies para Antigravity HookRunner."""
         policies = []
 
@@ -422,7 +422,7 @@ class CathedralTriggers:
         ctx.send(f"🔒 New seal generated: {seal}")
 
     @staticmethod
-    def get_triggers() -> List[Tuple[int, Callable]]:
+    def get_triggers() -> list[tuple[int, Callable]]:
         """Retorna lista de (interval_seconds, callback) para Antigravity."""
         return [
             (60, CathedralTriggers.check_theosis),
@@ -455,7 +455,7 @@ class AntigravityMCPCathedralServer:
         h = hashlib.sha3_256(b"antigravity-cathedral-1078").hexdigest()[:16]
         return f"ANTIGRAVITY-CATHEDRAL-1078-{h.upper()}"
 
-    def handle_request(self, request: Dict) -> Dict:
+    def handle_request(self, request: dict) -> dict:
         """Handle JSON-RPC request do protocolo MCP."""
         method = request.get("method", "")
         params = request.get("params", {})
@@ -552,7 +552,7 @@ class CathedralMultimodalAssets:
     """
 
     @staticmethod
-    def get_seal_image() -> Dict:
+    def get_seal_image() -> dict:
         """Retorna seal Cathedral como asset Image para Antigravity."""
         h = hashlib.sha3_256(str(time.time()).encode()).hexdigest()[:32]
         return {
@@ -563,7 +563,7 @@ class CathedralMultimodalAssets:
         }
 
     @staticmethod
-    def get_substrate_document(substrate_id: str) -> Dict:
+    def get_substrate_document(substrate_id: str) -> dict:
         """Retorna substrate como Document para Antigravity."""
         if substrate_id in CATHEDRAL_SUBSTRATES:
             return {
@@ -607,13 +607,13 @@ class AntigravityCathedralIntegration:
     ```
     """
 
-    def __init__(self, api_key: Optional[str] = None):
+    def __init__(self, api_key: str | None = None):
         self.config = AntigravityCathedralConfig(gemini_api_key=api_key)
         self.tools = CathedralToolsForAntigravity()
         self.policies = CathedralPolicies()
         self.triggers = CathedralTriggers()
 
-    def get_config(self) -> Dict:
+    def get_config(self) -> dict:
         """Gera configuração LocalAgentConfig para Antigravity."""
         return {
             "system_instructions": self.config.system_instructions,
@@ -641,7 +641,7 @@ class AntigravityCathedralIntegration:
             else [],
         }
 
-    def get_multimodal_prompt(self, task: str, substrate_id: str) -> List:
+    def get_multimodal_prompt(self, task: str, substrate_id: str) -> list:
         """Gera prompt multimodal com assets Cathedral."""
         assets = CathedralMultimodalAssets()
         return [
