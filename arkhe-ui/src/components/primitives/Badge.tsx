@@ -2,6 +2,7 @@ import { cva, type VariantProps } from 'class-variance-authority';
 import type * as React from 'react';
 
 import { cn } from '../../lib/cn';
+import { VerdictBadge, type VerdictKind } from './SurfacePrimitives';
 
 export const badgeVariants = cva(
   [
@@ -27,9 +28,15 @@ export const badgeVariants = cva(
   },
 );
 
-export type BadgeProps = React.ComponentPropsWithRef<'span'> & VariantProps<typeof badgeVariants>;
+export type BadgeProps = React.ComponentPropsWithRef<'span'> &
+  VariantProps<typeof badgeVariants> & {
+    verdict?: VerdictKind;
+  };
 
-export function Badge({ className, status, children, ...props }: BadgeProps) {
+export function Badge({ className, status, verdict, children, ...props }: BadgeProps) {
+  if (verdict) {
+    return <VerdictBadge verdict={verdict}>{children}</VerdictBadge>;
+  }
   return (
     <span
       data-slot="badge"

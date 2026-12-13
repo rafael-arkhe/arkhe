@@ -303,11 +303,10 @@ async fn workflow_runtime_runs_independent_tool_nodes_concurrently_and_synthesiz
     let synth_turn = traj.turns.iter().find(|t| t.id == "synth").unwrap();
     assert_eq!(synth_turn.causal_links.len(), 2);
     assert!(synth_turn.reasoning.is_some());
-    assert!(synth_turn
-        .validation
-        .as_deref()
-        .unwrap()
-        .contains("GeometricVerifier: OK"));
+    assert_eq!(
+        synth_turn.validation,
+        Some(arkhe_session_evaluator::ValidationOutcome::Verified)
+    );
     assert!(synth_turn.confidence.unwrap() > 0.5);
 }
 
@@ -788,7 +787,7 @@ async fn workflow_runtime_demotes_memory_and_upstream_outputs_and_screens_inject
     let upstream_msg = synth_req
         .messages
         .iter()
-        .find(|m| m.role == ChatRole::User && m.content.contains("<untrusted_upstream_output>"))
+        .find(|m| m.role == ChatRole::User && m.content.contains("<untrusted_upstream>"))
         .expect("upstream DAG outputs must be emitted as delimited user message");
     assert!(upstream_msg
         .content
