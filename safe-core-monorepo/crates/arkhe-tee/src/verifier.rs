@@ -254,8 +254,8 @@ impl std::fmt::Debug for TdxVerifier {
             let initialized = self
                 .http_client
                 .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .is_some();
+                .map(|guard| guard.is_some())
+                .unwrap_or(false);
             s.field("http_client_initialized", &initialized);
         }
         s.finish()

@@ -132,6 +132,7 @@ function makePhases(tampered: boolean): OvbPhaseReport[] {
 function makeReport(tampered: boolean): OvbVerificationReport {
   return {
     ok: !tampered,
+    verdictKind: tampered ? 'integrity_violation' : 'verified',
     passedPhases: tampered ? 6 : 10,
     totalPhases: 10,
     passedChecks: tampered ? 40 : 44,
