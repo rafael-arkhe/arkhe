@@ -8,6 +8,8 @@ reexportações de módulo e trajetórias numéricas de ambos os scripts.
 import datetime
 import os
 import sys
+from collections import deque
+from dataclasses import dataclass
 from functools import partial
 from typing import Any, NamedTuple
 
@@ -398,6 +400,61 @@ def _clip(grads, clip_norm):
 
 
 # ==============================================================================
+# CONFIGURAÇÕES OPCIONAIS DE EWC E EXPERIENCE REPLAY (APRENDIZADO CONTÍNUO)
+# ==============================================================================
+
+
+@dataclass(frozen=True)
+class EWCConfig:
+    """Configuração opcional de Elastic Weight Consolidation (EWC) para `run_training_loop`."""
+
+    enabled: bool = False
+    ewc_lambda: float = 10.0
+    fisher_ema_decay: float = 0.9
+    anchor_params: tuple | None = None
+    fisher_diag: tuple | None = None
+
+
+@dataclass(frozen=True)
+class ReplayBufferConfig:
+    """Configuração opcional de buffer de experience replay para `run_training_loop`."""
+
+    enabled: bool = False
+    capacity: int = 32
+    batch_size: int = 4
+    replay_weight: float = 0.25
+
+
+def compute_diagonal_fisher(
+    params,
+    keys,
+    *,
+    loss_fn,
+    loss_extra_args=(),
+    value_and_grad_fn=value_and_grad,
+    n_samples=DEFAULT_ENSEMBLE_N,
+    pert=DEFAULT_PERT,
+):
+    """Estima a diagonal empírica de Fisher (média dos gradientes ao quadrado) sobre `keys`."""
+    if not keys:
+        return tuple(jnp.zeros_like(p) for p in params)
+    acc = tuple(jnp.zeros_like(p) for p in params)
+    for k in keys:
+        _loss, grads = value_and_grad_fn(loss_fn)(params, k, n_samples, pert, *loss_extra_args)
+        acc = tuple(a + g * g for a, g in zip(acc, grads))
+    denom = float(len(keys))
+    return tuple(a / denom for a in acc)
+
+
+def _ewc_quadratic_penalty(params, anchor_params, fisher_diag, ewc_lambda: float):
+    total = jnp.array(0.0)
+    for p, p_star, f in zip(params, anchor_params, fisher_diag):
+        diff = p - p_star
+        total = total + jnp.sum(f * diff * diff)
+    return 0.5 * float(ewc_lambda) * total
+
+
+# ==============================================================================
 # LOOP DE TREINO COMPARTILHADO
 # ==============================================================================
 
@@ -428,9 +485,31 @@ def run_training_loop(
     grad_norm_key="grad_norm",
     include_lambda_ratio=False,
     include_m_norm=False,
+    ewc_config: EWCConfig | None = None,
+    replay_config: ReplayBufferConfig | None = None,
 ):
-    """Executa o loop de treino RSI com guardas de NaN, rollback, clipping e warmup."""
+    """Executa o loop de treino RSI com guardas de NaN, rollback, clipping, warmup e EWC/replay opcionais."""
     params = (state.B, state.W1, state.b1, state.W2, state.b2, state.Lambda)
+
+    ewc_active = ewc_config is not None and bool(ewc_config.enabled)
+    replay_active = replay_config is not None and bool(replay_config.enabled)
+
+    if ewc_active:
+        anchor_params = (
+            ewc_config.anchor_params
+            if ewc_config.anchor_params is not None
+            else tuple(jnp.array(p) for p in params)
+        )
+        fisher_diag = (
+            ewc_config.fisher_diag
+            if ewc_config.fisher_diag is not None
+            else tuple(jnp.zeros_like(p) for p in params)
+        )
+    else:
+        anchor_params = None
+        fisher_diag = None
+
+    replay_buffer: deque = deque(maxlen=replay_config.capacity) if replay_active else deque(maxlen=0)
 
     if eval_key is None:
         key, eval_key = random.split(key)
@@ -452,6 +531,10 @@ def run_training_loop(
     if include_m_norm:
         metric_keys.append("M_norm")
     metric_keys.extend(["loss", grad_norm_key, "weight_norm", "states"])
+    if ewc_active:
+        metric_keys.append("ewc_penalty")
+    if replay_active:
+        metric_keys.extend(["replay_loss", "replay_buffer_size"])
 
     hist = {k: [] for k in metric_keys}
     hist["aborted"] = False
@@ -465,9 +548,56 @@ def run_training_loop(
             key, k_pair = random.split(key)
             loss_key = train_ensemble_key
 
-        loss, grads = value_and_grad_fn(loss_fn)(
-            params, loss_key, n_samples, pert, *loss_extra_args
-        )
+        if not ewc_active and not replay_active:
+            loss, grads = value_and_grad_fn(loss_fn)(
+                params, loss_key, n_samples, pert, *loss_extra_args
+            )
+            step_ewc_penalty = 0.0
+            step_replay_loss = 0.0
+        else:
+            replay_keys = []
+            if replay_active and len(replay_buffer) > 0:
+                buf_list = list(replay_buffer)
+                batch_n = min(int(replay_config.batch_size), len(buf_list))
+                step_stride = max(1, len(buf_list) // batch_n)
+                replay_keys = buf_list[-batch_n * step_stride :: step_stride][:batch_n]
+
+            def _combined_loss(p):
+                base_l = loss_fn(p, loss_key, n_samples, pert, *loss_extra_args)
+                total_l = base_l
+                if replay_active and replay_keys:
+                    r_losses = [
+                        loss_fn(p, rk, n_samples, pert, *loss_extra_args) for rk in replay_keys
+                    ]
+                    r_mean = sum(r_losses) / float(len(r_losses))
+                    rw = float(replay_config.replay_weight)
+                    total_l = (1.0 - rw) * base_l + rw * r_mean
+                if ewc_active:
+                    total_l = total_l + _ewc_quadratic_penalty(
+                        p, anchor_params, fisher_diag, ewc_config.ewc_lambda
+                    )
+                return total_l
+
+            loss, grads = value_and_grad_fn(_combined_loss)(params)
+            step_ewc_penalty = (
+                float(
+                    _ewc_quadratic_penalty(
+                        params, anchor_params, fisher_diag, ewc_config.ewc_lambda
+                    )
+                )
+                if ewc_active
+                else 0.0
+            )
+            if replay_active and replay_keys:
+                step_replay_loss = float(
+                    sum(
+                        loss_fn(params, rk, n_samples, pert, *loss_extra_args)
+                        for rk in replay_keys
+                    )
+                    / float(len(replay_keys))
+                )
+            else:
+                step_replay_loss = 0.0
 
         if not bool(jnp.isfinite(loss)):
             hist["aborted"] = True
@@ -540,8 +670,23 @@ def run_training_loop(
         hist["weight_norm"].append(weight_norm)
         hist["states"].append(st)
 
+        if ewc_active:
+            decay = float(ewc_config.fisher_ema_decay)
+            fisher_diag = tuple(
+                decay * f + (1.0 - decay) * (g * g) for f, g in zip(fisher_diag, grads)
+            )
+            hist["ewc_penalty"].append(step_ewc_penalty)
+        if replay_active:
+            replay_buffer.append(loss_key)
+            hist["replay_loss"].append(step_replay_loss)
+            hist["replay_buffer_size"].append(len(replay_buffer))
+
     if len(hist["states"]) == 0:
         hist["states"].append(state)
+
+    if ewc_active:
+        hist["fisher_diag"] = fisher_diag
+        hist["anchor_params"] = anchor_params
 
     return hist
 
