@@ -575,6 +575,11 @@ class SIWEVerifier:
 # 5. TRUSTGRAPHS (CLIENTE ON-CHAIN) — CORREÇÃO C3
 # ====================================================================
 
+
+class TrustGraphsUnavailableError(RuntimeError):
+    """Erro lançado quando a verificação on-chain do TrustGraphs está indisponível."""
+
+
 class TrustGraphsClient:
     """
     Cliente on-chain para provas de TrustGraphs.
@@ -644,9 +649,19 @@ class TrustGraphsClient:
         return -1
 
     def verify_proof(self, proof_id: int) -> bool:
+        if isinstance(proof_id, bool) or not isinstance(proof_id, int) or proof_id <= 0:
+            return False
         if self.contract is None:
-            return proof_id > 0
-        return self.contract.functions.verifyProof(proof_id).call()
+            raise TrustGraphsUnavailableError(
+                "TrustGraphs on-chain verification unavailable: contract is not configured"
+            )
+        try:
+            return bool(self.contract.functions.verifyProof(proof_id).call())
+        except Exception as e:
+            logger.warning(f"Falha na verificação on-chain TrustGraphs (proof_id={proof_id}): {e}")
+            raise TrustGraphsUnavailableError(
+                "TrustGraphs on-chain verification unavailable"
+            ) from e
 
 
 # ====================================================================
@@ -1711,8 +1726,20 @@ if HAS_FLASK:
     def trustgraph_verify(proof_id):
         if agent is None:
             return jsonify({"error": "agent not initialized"}), 503
-        valid = agent.verify_trustgraph_proof(proof_id)
-        return jsonify({"valid": valid})
+        try:
+            valid = agent.verify_trustgraph_proof(proof_id)
+        except Exception as e:
+            logger.warning(f"Verificação TrustGraphs indisponível para proof_id={proof_id}: {e}")
+            return (
+                jsonify(
+                    {
+                        "valid": False,
+                        "error": "TrustGraphs on-chain verification unavailable",
+                    }
+                ),
+                503,
+            )
+        return jsonify({"valid": bool(valid)})
 
     @app.route("/percolation", methods=["GET"])
     @_require_auth
