@@ -8,18 +8,22 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+use arkhe_evidence_client::grpc::pb;
+use arkhe_evidence_client::grpc::pb::witness_service_server::{
+    WitnessService, WitnessServiceServer,
+};
 use arkhe_evidence_client::{
-    decode_32, read_bounded_line, BoundedLineRead, EvidenceClientError, PinnedEnclaveTrust,
-    SignedCheckpoint, TrustedWitness, WitnessCosignature,
+    decode_32, EvidenceClientError, GrpcTransportConfig, PinnedEnclaveTrust, SignedCheckpoint,
+    TrustedWitness, WitnessCosignature, DEFAULT_GRPC_MAX_MESSAGE_SIZE,
 };
 use ed25519_dalek::{Signer as Ed25519Signer, SigningKey};
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
-use tokio::sync::{mpsc, oneshot, watch, Mutex};
-use tokio_rustls::TlsAcceptor;
+use tokio::sync::{oneshot, Mutex};
+use tonic::{Request, Response, Status};
 
-use crate::service::{MtlsKeepAliveConfig, MtlsServerConfig};
+use crate::grpc_server::{build_grpc_server_builder, spawn_spiffe_tls_incoming};
+use crate::service::MtlsServerConfig;
 use crate::witness::{WitnessRpcRequest, WitnessRpcResponse};
 
 /// Estado durável persistido em disco por cada nó `arkhe-witness-node`.
@@ -236,28 +240,64 @@ impl WitnessNodeService {
     }
 }
 
-/// Handle de controle do servidor mTLS de um nó testemunha em execução.
+struct WitnessGrpcService {
+    node: Arc<WitnessNodeService>,
+}
+
+#[tonic::async_trait]
+impl WitnessService for WitnessGrpcService {
+    async fn cosign(
+        &self,
+        request: Request<pb::CosignRequest>,
+    ) -> Result<Response<pb::CosignResponse>, Status> {
+        let pb_cp = request
+            .into_inner()
+            .checkpoint
+            .ok_or_else(|| Status::invalid_argument("campo obrigatório checkpoint ausente"))?;
+        let checkpoint = SignedCheckpoint::try_from(pb_cp)
+            .map_err(|e| Status::invalid_argument(e.to_string()))?;
+        match self
+            .node
+            .handle_request(WitnessRpcRequest::Cosign { checkpoint })
+            .await
+        {
+            WitnessRpcResponse::Cosignature(cosig) => Ok(Response::new(pb::CosignResponse {
+                cosignature: Some(pb::WitnessCosignature::from(cosig)),
+            })),
+            WitnessRpcResponse::Err(msg) => Err(Status::failed_precondition(msg)),
+        }
+    }
+}
+
+/// Handle de controle do servidor gRPC mTLS de um nó testemunha em execução.
 pub struct WitnessNodeServerHandle {
     /// Endereço TCP local onde o nó testemunha está escutando.
     pub addr: SocketAddr,
-    accepted_handshakes: Arc<AtomicU64>,
+    handshake_count: Arc<AtomicU64>,
     shutdown_tx: Option<oneshot::Sender<()>>,
     task: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl WitnessNodeServerHandle {
-    /// Retorna o total acumulado de handshakes mTLS aceitos por este nó testemunha.
-    pub fn accepted_handshakes(&self) -> u64 {
-        self.accepted_handshakes.load(Ordering::Relaxed)
+    /// Retorna o número total de handshakes mTLS SPIFFE autorizados desde o início da testemunha.
+    pub fn tls_handshake_count(&self) -> u64 {
+        self.handshake_count.load(Ordering::Relaxed)
     }
 
-    /// Encerra graciosamente o servidor mTLS do nó testemunha.
+    /// Encerra graciosamente o servidor gRPC mTLS do nó testemunha, abortando conexões
+    /// persistentes remanescentes após prazo curto de drenagem.
     pub async fn shutdown(mut self) {
         if let Some(tx) = self.shutdown_tx.take() {
             let _ = tx.send(());
         }
-        if let Some(task) = self.task.take() {
-            let _ = task.await;
+        if let Some(mut task) = self.task.take() {
+            if tokio::time::timeout(std::time::Duration::from_secs(2), &mut task)
+                .await
+                .is_err()
+            {
+                task.abort();
+                let _ = task.await;
+            }
         }
     }
 }
@@ -270,8 +310,8 @@ impl Drop for WitnessNodeServerHandle {
     }
 }
 
-/// Inicia o servidor mTLS + SPIFFE do nó testemunha em `bind_addr`
-/// com a política padrão de keep-alive NDJSON ([`MtlsKeepAliveConfig::default`]).
+/// Inicia o servidor gRPC mTLS + SPIFFE do nó testemunha em `bind_addr` usando a
+/// configuração padrão de transporte HTTP/2 ([`GrpcTransportConfig::default`]).
 pub async fn spawn_witness_mtls_server(
     bind_addr: SocketAddr,
     tls_config: MtlsServerConfig,
@@ -280,22 +320,20 @@ pub async fn spawn_witness_mtls_server(
     spawn_witness_mtls_server_with_config(
         bind_addr,
         tls_config,
+        GrpcTransportConfig::default(),
         node,
-        MtlsKeepAliveConfig::default(),
     )
     .await
 }
 
-/// Inicia o servidor mTLS + SPIFFE do nó testemunha em `bind_addr`
-/// com política explícita de keep-alive NDJSON ([`MtlsKeepAliveConfig`]).
+/// Inicia o servidor gRPC mTLS + SPIFFE do nó testemunha em `bind_addr` com
+/// parâmetros explícitos de keep-alive HTTP/2 e idade máxima de conexão.
 pub async fn spawn_witness_mtls_server_with_config(
     bind_addr: SocketAddr,
     tls_config: MtlsServerConfig,
+    transport_config: GrpcTransportConfig,
     node: Arc<WitnessNodeService>,
-    keepalive: MtlsKeepAliveConfig,
 ) -> Result<WitnessNodeServerHandle, EvidenceClientError> {
-    let rustls_cfg = tls_config.build_rustls_config()?;
-    let acceptor = TlsAcceptor::from(rustls_cfg);
     let listener = TcpListener::bind(bind_addr).await.map_err(|e| {
         EvidenceClientError::Io(format!("falha ao abrir porta TCP da testemunha: {e}"))
     })?;
@@ -303,141 +341,46 @@ pub async fn spawn_witness_mtls_server_with_config(
         .local_addr()
         .map_err(|e| EvidenceClientError::Io(format!("falha ao obter endereço local: {e}")))?;
 
-    let tls_config = Arc::new(tls_config);
-    let accepted_handshakes = Arc::new(AtomicU64::new(0));
-    let accepted_handshakes_loop = Arc::clone(&accepted_handshakes);
-    let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
+    let handshake_count = Arc::new(AtomicU64::new(0));
+    let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+    let (accept_shutdown_tx, accept_shutdown_rx) = oneshot::channel::<()>();
+    let (grpc_shutdown_tx, grpc_shutdown_rx) = oneshot::channel::<()>();
+
+    let (incoming, accept_task) = spawn_spiffe_tls_incoming(
+        listener,
+        tls_config,
+        transport_config,
+        Arc::clone(&handshake_count),
+        accept_shutdown_rx,
+    )?;
+
+    let grpc_service = WitnessServiceServer::new(WitnessGrpcService { node })
+        .max_decoding_message_size(DEFAULT_GRPC_MAX_MESSAGE_SIZE)
+        .max_encoding_message_size(DEFAULT_GRPC_MAX_MESSAGE_SIZE);
+
+    let mut server_builder = build_grpc_server_builder(transport_config);
 
     let task = tokio::spawn(async move {
-        let (conn_shutdown_tx, conn_shutdown_rx) = watch::channel(false);
-        let (drain_tx, mut drain_rx) = mpsc::channel::<()>(1);
-        loop {
-            tokio::select! {
-                _ = &mut shutdown_rx => {
-                    break;
-                }
-                accept_res = listener.accept() => {
-                    let Ok((tcp_stream, _peer)) = accept_res else {
-                        continue;
-                    };
-                    let _ = tcp_stream.set_nodelay(true);
-                    let acceptor = acceptor.clone();
-                    let node = Arc::clone(&node);
-                    let tls_config = Arc::clone(&tls_config);
-                    let accepted_handshakes = Arc::clone(&accepted_handshakes_loop);
-                    let mut conn_shutdown = conn_shutdown_rx.clone();
-                    let _drain_guard = drain_tx.clone();
+        let forwarder = tokio::spawn(async move {
+            let _ = shutdown_rx.await;
+            let _ = accept_shutdown_tx.send(());
+            let _ = grpc_shutdown_tx.send(());
+        });
 
-                    tokio::spawn(async move {
-                        let _guard = _drain_guard;
-                        let Ok(tls_stream) = acceptor.accept(tcp_stream).await else {
-                            return;
-                        };
-                        accepted_handshakes.fetch_add(1, Ordering::Relaxed);
+        let _ = server_builder
+            .add_service(grpc_service)
+            .serve_with_incoming_shutdown(incoming, async move {
+                let _ = grpc_shutdown_rx.await;
+            })
+            .await;
 
-                        let spiffe_ok = tls_stream
-                            .get_ref()
-                            .1
-                            .peer_certificates()
-                            .and_then(|certs| certs.first())
-                            .map(|leaf| tls_config.authorize_client_cert_der(leaf.as_ref()).is_ok())
-                            .unwrap_or(false);
-
-                        let (reader_half, mut writer_half) = tokio::io::split(tls_stream);
-                        if !spiffe_ok {
-                            let err = WitnessRpcResponse::Err(
-                                "identidade SPIFFE do cliente não autorizada na testemunha"
-                                    .to_string(),
-                            );
-                            if let Ok(mut body) = serde_json::to_string(&err) {
-                                body.push('\n');
-                                let _ = writer_half.write_all(body.as_bytes()).await;
-                                let _ = writer_half.flush().await;
-                            }
-                            let _ = writer_half.shutdown().await;
-                            return;
-                        }
-
-                        let mut reader = BufReader::new(reader_half);
-                        let mut buf = Vec::new();
-                        let conn_deadline =
-                            tokio::time::Instant::now() + keepalive.max_connection_lifetime;
-
-                        loop {
-                            if *conn_shutdown.borrow() {
-                                break;
-                            }
-                            let now = tokio::time::Instant::now();
-                            if now >= conn_deadline {
-                                break;
-                            }
-                            let remaining = conn_deadline.saturating_duration_since(now);
-                            let read_timeout = keepalive.idle_timeout.min(remaining);
-
-                            let read_res = tokio::select! {
-                                _ = conn_shutdown.changed() => break,
-                                res = tokio::time::timeout(
-                                    read_timeout,
-                                    read_bounded_line(&mut reader, &mut buf, keepalive.max_line_bytes),
-                                ) => res,
-                            };
-
-                            match read_res {
-                                Ok(Ok(BoundedLineRead::Eof)) => break,
-                                Ok(Ok(BoundedLineRead::TooLong)) => {
-                                    let err = WitnessRpcResponse::Err(
-                                        "linha de requisição NDJSON excede o limite máximo permitido"
-                                            .to_string(),
-                                    );
-                                    if let Ok(mut encoded) = serde_json::to_string(&err) {
-                                        encoded.push('\n');
-                                        let _ = writer_half.write_all(encoded.as_bytes()).await;
-                                        let _ = writer_half.flush().await;
-                                    }
-                                    break;
-                                }
-                                Ok(Ok(BoundedLineRead::Line)) => {
-                                    let response = match std::str::from_utf8(&buf) {
-                                        Ok(line) => match serde_json::from_str::<WitnessRpcRequest>(
-                                            line.trim(),
-                                        ) {
-                                            Ok(req) => node.handle_request(req).await,
-                                            Err(e) => WitnessRpcResponse::Err(format!(
-                                                "requisição JSON inválida: {e}"
-                                            )),
-                                        },
-                                        Err(e) => WitnessRpcResponse::Err(format!(
-                                            "requisição UTF-8 inválida: {e}"
-                                        )),
-                                    };
-
-                                    let Ok(mut encoded) = serde_json::to_string(&response) else {
-                                        break;
-                                    };
-                                    encoded.push('\n');
-                                    if writer_half.write_all(encoded.as_bytes()).await.is_err()
-                                        || writer_half.flush().await.is_err()
-                                    {
-                                        break;
-                                    }
-                                }
-                                Ok(Err(_)) | Err(_) => break,
-                            }
-                        }
-
-                        let _ = writer_half.shutdown().await;
-                    });
-                }
-            }
-        }
-        let _ = conn_shutdown_tx.send(true);
-        drop(drain_tx);
-        let _ = drain_rx.recv().await;
+        let _ = accept_task.await;
+        forwarder.abort();
     });
 
     Ok(WitnessNodeServerHandle {
         addr,
-        accepted_handshakes,
+        handshake_count,
         shutdown_tx: Some(shutdown_tx),
         task: Some(task),
     })

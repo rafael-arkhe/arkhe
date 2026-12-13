@@ -1,30 +1,22 @@
-//! Cliente remoto assíncrono mTLS + SPIFFE/SPIRE para [`EvidentialClient`].
+//! Cliente remoto assíncrono mTLS + SPIFFE/SPIRE para [`EvidentialClient`] sobre gRPC HTTP/2.
 
-use std::collections::VecDeque;
-use std::io::Cursor;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use arkhe_core::ArkheHash;
-use arkhe_evidence_verify::{
-    extract_spiffe_id_from_cert_der, EvidenceVerifyError, MonotonicAnchorState, SpiffeIdentity,
-    SpiffeServerCertVerifier, VerifiedReceipt,
-};
+use arkhe_evidence_verify::{MonotonicAnchorState, SpiffeIdentity, VerifiedReceipt};
 use async_trait::async_trait;
-use rustls::client::WebPkiServerVerifier;
-use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
-use rustls::{ClientConfig, RootCertStore};
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader as TokioBufReader};
-use tokio::net::TcpStream;
-use tokio::sync::{Mutex as TokioMutex, OwnedSemaphorePermit, Semaphore};
-use tokio_rustls::client::TlsStream;
-use tokio_rustls::TlsConnector;
+use rustls::pki_types::ServerName;
+use tonic::transport::Channel;
 
+use crate::grpc::pb::evidence_service_client::EvidenceServiceClient;
+use crate::grpc::{
+    build_spiffe_tls_client_config, map_tonic_status, pb, GrpcTransportConfig,
+    SpiffeMtlsChannelManager, DEFAULT_GRPC_MAX_MESSAGE_SIZE,
+};
 use crate::mmr::MmrConsistencyProof;
 use crate::types::{
-    decode_32, DaemonRequest, DaemonResponse, EvidenceClientError, EvidenceRecord,
-    PinnedEnclaveTrust, SignedCheckpoint,
+    decode_32, EvidenceClientError, EvidenceRecord, EvidentialReceipt, PinnedEnclaveTrust,
+    SignedCheckpoint,
 };
 
 /// Número máximo padrão de conexões mTLS simultâneas no pool do cliente evidencial.
@@ -216,118 +208,50 @@ pub struct MtlsClientConfig {
     pub rpc_timeout: Duration,
 }
 
-struct PooledTlsConn {
-    stream: TokioBufReader<TlsStream<TcpStream>>,
-    created_at: Instant,
-    last_used: Instant,
-}
-
-/// Cliente remoto mTLS autenticado por certificados SPIFFE/SPIRE.
+/// Cliente remoto mTLS autenticado por certificados SPIFFE/SPIRE sobre gRPC HTTP/2.
 ///
-/// Valida a identidade SPIFFE X.509-SVID do servidor durante o handshake TLS,
-/// reutiliza conexões NDJSON persistentes em um pool limitado, constrói
-/// [`VerifiedReceipt`] via [`arkhe_evidence_verify`] e mantém estado monotônico
-/// de âncora ([`MonotonicAnchorState`]) contra replay e rollback.
+/// Mantém um canal HTTP/2 persistente multiplexado por endpoint com validação de
+/// identidade SPIFFE X.509-SVID no handshake TLS, constrói [`VerifiedReceipt`]
+/// via [`arkhe_evidence_verify`] e mantém estado monotônico de âncora
+/// ([`MonotonicAnchorState`]) contra replay e rollback.
 pub struct MtlsEvidentialClient {
     endpoint: String,
-    server_name: ServerName<'static>,
     pinned_trust: PinnedEnclaveTrust,
-    connector: TlsConnector,
-    connect_timeout: Duration,
-    rpc_timeout: Duration,
-    pool_config: MtlsPoolConfig,
-    pool_permits: Arc<Semaphore>,
-    idle_conns: TokioMutex<VecDeque<PooledTlsConn>>,
-    dial_count: AtomicU64,
-    reuse_count: AtomicU64,
+    channel_manager: SpiffeMtlsChannelManager,
     anchor_state: MonotonicAnchorState,
     verify_consistency_on_advance: bool,
 }
 
 impl MtlsEvidentialClient {
-    /// Constrói um cliente mTLS com política padrão de pool de conexões persistentes
-    /// ([`MtlsPoolConfig::default`]), validando o certificado SVID SPIFFE local,
-    /// a raiz CA configurada e instalando [`SpiffeServerCertVerifier`] no handshake TLS.
+    /// Constrói um cliente mTLS gRPC validando o certificado SVID SPIFFE local, a raiz
+    /// CA configurada e instalando [`crate::SpiffeServerCertVerifier`] no handshake TLS.
     pub fn new(cfg: MtlsClientConfig) -> Result<Self, EvidenceClientError> {
-        Self::with_pool_config(cfg, MtlsPoolConfig::default())
+        Self::with_transport_config(cfg, GrpcTransportConfig::default())
     }
 
-    /// Constrói um cliente mTLS com configuração explícita do pool de conexões persistentes.
-    pub fn with_pool_config(
+    /// Constrói um cliente mTLS gRPC com parâmetros explícitos de keep-alive HTTP/2,
+    /// ociosidade e idade máxima de conexão ([`GrpcTransportConfig`]).
+    pub fn with_transport_config(
         cfg: MtlsClientConfig,
-        pool_config: MtlsPoolConfig,
+        transport_config: GrpcTransportConfig,
     ) -> Result<Self, EvidenceClientError> {
-        let mut root_store = RootCertStore::empty();
-        let mut ca_cursor = Cursor::new(&cfg.ca_bundle_pem);
-        let ca_certs: Vec<CertificateDer<'static>> = rustls_pemfile::certs(&mut ca_cursor)
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| EvidenceClientError::Crypto(format!("pacote CA PEM inválido: {e}")))?;
-        if ca_certs.is_empty() {
-            return Err(EvidenceClientError::Crypto(
-                "pacote CA PEM sem certificados".to_string(),
-            ));
-        }
-        for cert in ca_certs {
-            root_store
-                .add(cert)
-                .map_err(|e| EvidenceClientError::Crypto(format!("erro ao adicionar CA: {e}")))?;
-        }
-
-        let mut cert_cursor = Cursor::new(&cfg.client_cert_pem);
-        let client_certs: Vec<CertificateDer<'static>> = rustls_pemfile::certs(&mut cert_cursor)
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| {
-                EvidenceClientError::Crypto(format!("certificado cliente PEM inválido: {e}"))
-            })?;
-        if client_certs.is_empty() {
-            return Err(EvidenceClientError::Crypto(
-                "certificado cliente PEM vazio".to_string(),
-            ));
-        }
-
-        let local_spiffe_id = extract_spiffe_id_from_cert_der(client_certs[0].as_ref())?;
-        if local_spiffe_id != cfg.workload_spiffe_id {
-            return Err(EvidenceClientError::SpiffeIdentityMismatch(format!(
-                "certificado local contém SPIFFE ID `{}` divergente do esperado `{}`",
-                local_spiffe_id.as_str(),
-                cfg.workload_spiffe_id.as_str()
-            )));
-        }
-
-        let mut key_cursor = Cursor::new(&cfg.client_key_pem);
-        let client_key: PrivateKeyDer<'static> = rustls_pemfile::private_key(&mut key_cursor)
-            .map_err(|e| {
-                EvidenceClientError::Crypto(format!("chave privada cliente PEM inválida: {e}"))
-            })?
-            .ok_or_else(|| {
-                EvidenceClientError::Crypto("chave privada cliente ausente no PEM".to_string())
-            })?;
-
-        #[allow(deprecated)]
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let webpki_verifier = WebPkiServerVerifier::builder_with_provider(
-            Arc::new(root_store),
-            Arc::clone(&provider),
-        )
-        .build()
-        .map_err(|e| {
-            EvidenceClientError::Crypto(format!("erro ao construir verificador WebPKI: {e}"))
-        })?;
-        let spiffe_verifier = Arc::new(SpiffeServerCertVerifier::new(
-            webpki_verifier,
+        let tls_config = build_spiffe_tls_client_config(
+            &cfg.ca_bundle_pem,
+            &cfg.client_cert_pem,
+            &cfg.client_key_pem,
+            &cfg.workload_spiffe_id,
             cfg.expected_server_spiffe_id,
-        ));
-
-        let tls_config = ClientConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
-            .map_err(|e| EvidenceClientError::Crypto(format!("erro TLS: {e}")))?
-            .dangerous()
-            .with_custom_certificate_verifier(spiffe_verifier)
-            .with_client_auth_cert(client_certs, client_key)
-            .map_err(|e| EvidenceClientError::Crypto(format!("erro mTLS cliente: {e}")))?;
-
+        )?;
         let server_name = ServerName::try_from(cfg.server_name.clone())
             .map_err(|e| EvidenceClientError::Crypto(format!("SNI inválido: {e}")))?;
+        let channel_manager = SpiffeMtlsChannelManager::new(
+            cfg.endpoint.clone(),
+            server_name,
+            tls_config,
+            cfg.connect_timeout,
+            cfg.rpc_timeout,
+            transport_config,
+        )?;
 
         let max_pool_size = pool_config.max_pool_size.max(1);
         let normalized_pool = MtlsPoolConfig {
@@ -337,16 +261,8 @@ impl MtlsEvidentialClient {
 
         Ok(Self {
             endpoint: cfg.endpoint,
-            server_name,
             pinned_trust: cfg.pinned_trust,
-            connector: TlsConnector::from(Arc::new(tls_config)),
-            connect_timeout: cfg.connect_timeout,
-            rpc_timeout: cfg.rpc_timeout,
-            pool_config: normalized_pool,
-            pool_permits: Arc::new(Semaphore::new(max_pool_size)),
-            idle_conns: TokioMutex::new(VecDeque::with_capacity(max_pool_size)),
-            dial_count: AtomicU64::new(0),
-            reuse_count: AtomicU64::new(0),
+            channel_manager,
             anchor_state: MonotonicAnchorState::new(),
             verify_consistency_on_advance: false,
         })
@@ -369,319 +285,108 @@ impl MtlsEvidentialClient {
         &self.anchor_state
     }
 
-    /// Retorna o total acumulado de conexões TCP + handshakes mTLS estabelecidos.
-    pub fn connection_dials(&self) -> u64 {
-        self.dial_count.load(Ordering::Relaxed)
+    fn grpc_client(&self) -> Result<EvidenceServiceClient<Channel>, EvidenceClientError> {
+        let channel = self.channel_manager.channel()?;
+        Ok(EvidenceServiceClient::new(channel)
+            .max_decoding_message_size(DEFAULT_GRPC_MAX_MESSAGE_SIZE)
+            .max_encoding_message_size(DEFAULT_GRPC_MAX_MESSAGE_SIZE))
     }
-
-    /// Retorna o total acumulado de chamadas RPC atendidas em conexões reutilizadas do pool.
-    pub fn connection_reuses(&self) -> u64 {
-        self.reuse_count.load(Ordering::Relaxed)
-    }
-
-    async fn dial_connection(&self) -> Result<PooledTlsConn, EvidenceClientError> {
-        let tcp = tokio::time::timeout(self.connect_timeout, TcpStream::connect(&self.endpoint))
-            .await
-            .map_err(|_| {
-                EvidenceClientError::Timeout(format!(
-                    "tempo limite ao conectar a `{}`",
-                    self.endpoint
-                ))
-            })?
-            .map_err(|e| {
-                EvidenceClientError::Unavailable(format!(
-                    "não foi possível conectar ao serviço evidencial `{}`: {e}",
-                    self.endpoint
-                ))
-            })?;
-        let _ = tcp.set_nodelay(true);
-
-        let tls_stream = tokio::time::timeout(
-            self.connect_timeout,
-            self.connector.connect(self.server_name.clone(), tcp),
-        )
-        .await
-        .map_err(|_| {
-            EvidenceClientError::Timeout(format!(
-                "tempo limite no handshake mTLS com `{}`",
-                self.endpoint
-            ))
-        })?
-        .map_err(map_tls_handshake_error)?;
-
-        self.dial_count.fetch_add(1, Ordering::Relaxed);
-        let now = Instant::now();
-        Ok(PooledTlsConn {
-            stream: TokioBufReader::new(tls_stream),
-            created_at: now,
-            last_used: now,
-        })
-    }
-
-    fn is_conn_expired(&self, conn: &PooledTlsConn, now: Instant) -> bool {
-        now.saturating_duration_since(conn.last_used) >= self.pool_config.idle_timeout
-            || now.saturating_duration_since(conn.created_at) >= self.pool_config.max_connection_age
-    }
-
-    async fn acquire_permit(&self) -> Result<OwnedSemaphorePermit, EvidenceClientError> {
-        tokio::time::timeout(
-            self.connect_timeout,
-            Arc::clone(&self.pool_permits).acquire_owned(),
-        )
-        .await
-        .map_err(|_| {
-            EvidenceClientError::Timeout(format!(
-                "tempo limite aguardando conexão disponível no pool mTLS para `{}`",
-                self.endpoint
-            ))
-        })?
-        .map_err(|_| {
-            EvidenceClientError::Unavailable(
-                "pool mTLS do cliente evidencial encerrado".to_string(),
-            )
-        })
-    }
-
-    async fn checkout_idle(&self) -> Option<PooledTlsConn> {
-        let now = Instant::now();
-        let mut guard = self.idle_conns.lock().await;
-        while let Some(conn) = guard.pop_back() {
-            if !self.is_conn_expired(&conn, now) {
-                return Some(conn);
-            }
-        }
-        None
-    }
-
-    async fn return_conn(&self, mut conn: PooledTlsConn) {
-        let now = Instant::now();
-        if self.pool_config.idle_timeout.is_zero()
-            || self.pool_config.max_connection_age.is_zero()
-            || now.saturating_duration_since(conn.created_at) >= self.pool_config.max_connection_age
-        {
-            return;
-        }
-        conn.last_used = now;
-        let mut guard = self.idle_conns.lock().await;
-        if guard.len() < self.pool_config.max_pool_size {
-            guard.push_back(conn);
-        }
-    }
-
-    async fn exchange_on_conn(
-        &self,
-        conn: &mut PooledTlsConn,
-        payload: &[u8],
-    ) -> Result<DaemonResponse, EvidenceClientError> {
-        let max_line_bytes = self.pool_config.max_line_bytes;
-        let rpc_fut = async {
-            conn.stream
-                .write_all(payload)
-                .await
-                .map_err(|e| EvidenceClientError::Unavailable(e.to_string()))?;
-            conn.stream
-                .flush()
-                .await
-                .map_err(|e| EvidenceClientError::Unavailable(e.to_string()))?;
-
-            let mut buf = Vec::new();
-            match read_bounded_line(&mut conn.stream, &mut buf, max_line_bytes)
-                .await
-                .map_err(|e| EvidenceClientError::Unavailable(e.to_string()))?
-            {
-                BoundedLineRead::Eof => Err(EvidenceClientError::Unavailable(
-                    "serviço evidencial encerrou a conexão sem resposta".to_string(),
-                )),
-                BoundedLineRead::TooLong => Err(EvidenceClientError::Serialization(
-                    "resposta NDJSON do serviço evidencial excedeu o limite máximo de bytes"
-                        .to_string(),
-                )),
-                BoundedLineRead::Line => {
-                    let line = std::str::from_utf8(&buf)
-                        .map_err(|e| EvidenceClientError::Serialization(e.to_string()))?;
-                    serde_json::from_str::<DaemonResponse>(line.trim())
-                        .map_err(|e| EvidenceClientError::Serialization(e.to_string()))
-                }
-            }
-        };
-
-        tokio::time::timeout(self.rpc_timeout, rpc_fut)
-            .await
-            .map_err(|_| {
-                EvidenceClientError::Timeout(format!(
-                    "tempo limite excedido aguardando resposta RPC de `{}`",
-                    self.endpoint
-                ))
-            })?
-    }
-
-    async fn rpc(&self, req: DaemonRequest) -> Result<DaemonResponse, EvidenceClientError> {
-        let idempotent = is_idempotent_request(&req);
-        let mut payload = serde_json::to_string(&req)
-            .map_err(|e| EvidenceClientError::Serialization(e.to_string()))?;
-        payload.push('\n');
-
-        let _permit = self.acquire_permit().await?;
-
-        let (mut conn, reused) = match self.checkout_idle().await {
-            Some(c) => {
-                self.reuse_count.fetch_add(1, Ordering::Relaxed);
-                (c, true)
-            }
-            None => (self.dial_connection().await?, false),
-        };
-
-        match self.exchange_on_conn(&mut conn, payload.as_bytes()).await {
-            Ok(resp) => {
-                self.return_conn(conn).await;
-                Ok(resp)
-            }
-            Err(err) => {
-                // Descarta a conexão com erro em vez de devolvê-la ao pool.
-                drop(conn);
-                let retryable = reused
-                    && idempotent
-                    && matches!(
-                        err,
-                        EvidenceClientError::Unavailable(_) | EvidenceClientError::Io(_)
-                    );
-                if retryable {
-                    let mut fresh = self.dial_connection().await?;
-                    match self.exchange_on_conn(&mut fresh, payload.as_bytes()).await {
-                        Ok(resp) => {
-                            self.return_conn(fresh).await;
-                            Ok(resp)
-                        }
-                        Err(retry_err) => {
-                            drop(fresh);
-                            Err(retry_err)
-                        }
-                    }
-                } else {
-                    Err(err)
-                }
-            }
-        }
-    }
-}
-
-fn is_idempotent_request(req: &DaemonRequest) -> bool {
-    !matches!(req, DaemonRequest::Append { .. })
-}
-
-fn map_tls_handshake_error(err: std::io::Error) -> EvidenceClientError {
-    let mut cur: Option<&(dyn std::error::Error + 'static)> = Some(&err);
-    while let Some(e) = cur {
-        if let Some(verify_err) = e.downcast_ref::<EvidenceVerifyError>() {
-            if matches!(verify_err, EvidenceVerifyError::SpiffeIdentityMismatch(_)) {
-                return EvidenceClientError::SpiffeIdentityMismatch(verify_err.to_string());
-            }
-        }
-        if let Some(rustls::Error::InvalidCertificate(rustls::CertificateError::Other(other))) =
-            e.downcast_ref::<rustls::Error>()
-        {
-            if let Some(verify_err) = other.0.downcast_ref::<EvidenceVerifyError>() {
-                if matches!(verify_err, EvidenceVerifyError::SpiffeIdentityMismatch(_)) {
-                    return EvidenceClientError::SpiffeIdentityMismatch(verify_err.to_string());
-                }
-            }
-        }
-        cur = e.source();
-    }
-    EvidenceClientError::Unavailable(format!("falha no handshake mTLS: {err}"))
 }
 
 #[async_trait]
 impl EvidentialClient for MtlsEvidentialClient {
     async fn append(&self, payload: Vec<u8>) -> Result<VerifiedReceipt, EvidenceClientError> {
         let snapshot = self.anchor_state.snapshot();
-        match self
-            .rpc(DaemonRequest::Append {
+        let mut client = self.grpc_client()?;
+        let response = client
+            .append(pb::AppendRequest {
                 payload: payload.clone(),
             })
-            .await?
+            .await
+            .map_err(|status| map_tonic_status(status, &self.endpoint))?
+            .into_inner();
+        let pb_receipt = response.receipt.ok_or_else(|| {
+            EvidenceClientError::Rejected("resposta Append sem recibo evidencial".to_string())
+        })?;
+        let receipt = EvidentialReceipt::try_from(pb_receipt)?;
+        let verified = VerifiedReceipt::verify(receipt, &payload, &self.pinned_trust)?;
+        let consistency_proof = if self.verify_consistency_on_advance
+            && snapshot.tree_size > 0
+            && verified.checkpoint.tree_size > snapshot.tree_size
         {
-            DaemonResponse::Receipt(receipt) => {
-                let verified = VerifiedReceipt::verify(*receipt, &payload, &self.pinned_trust)?;
-                let consistency_proof = if self.verify_consistency_on_advance
-                    && snapshot.tree_size > 0
-                    && verified.checkpoint.tree_size > snapshot.tree_size
-                {
-                    Some(
-                        self.consistency_proof(snapshot.tree_size, verified.checkpoint.tree_size)
-                            .await?,
-                    )
-                } else {
-                    None
-                };
-                self.anchor_state.observe_receipt(
-                    snapshot,
-                    &verified,
-                    consistency_proof.as_ref(),
-                )?;
-                Ok(verified)
-            }
-            DaemonResponse::Err(e) => Err(EvidenceClientError::Rejected(e)),
-            _ => Err(EvidenceClientError::Rejected(
-                "resposta inesperada para Append".to_string(),
-            )),
-        }
+            Some(
+                self.consistency_proof(snapshot.tree_size, verified.checkpoint.tree_size)
+                    .await?,
+            )
+        } else {
+            None
+        };
+        self.anchor_state
+            .observe_receipt(snapshot, &verified, consistency_proof.as_ref())?;
+        Ok(verified)
     }
 
     async fn len(&self) -> Result<usize, EvidenceClientError> {
-        match self.rpc(DaemonRequest::Len).await? {
-            DaemonResponse::Len(n) => Ok(n),
-            DaemonResponse::Err(e) => Err(EvidenceClientError::Rejected(e)),
-            _ => Err(EvidenceClientError::Rejected(
-                "resposta inesperada para Len".to_string(),
-            )),
-        }
+        let mut client = self.grpc_client()?;
+        let response = client
+            .len(pb::LenRequest {})
+            .await
+            .map_err(|status| map_tonic_status(status, &self.endpoint))?
+            .into_inner();
+        Ok(response.len as usize)
     }
 
     async fn record_at(&self, index: u64) -> Result<Option<EvidenceRecord>, EvidenceClientError> {
-        match self.rpc(DaemonRequest::RecordAt { index }).await? {
-            DaemonResponse::Record(r) => Ok(r),
-            DaemonResponse::Err(e) => Err(EvidenceClientError::Rejected(e)),
-            _ => Err(EvidenceClientError::Rejected(
-                "resposta inesperada para RecordAt".to_string(),
-            )),
-        }
+        let mut client = self.grpc_client()?;
+        let response = client
+            .record_at(pb::RecordAtRequest { index })
+            .await
+            .map_err(|status| map_tonic_status(status, &self.endpoint))?
+            .into_inner();
+        response.record.map(EvidenceRecord::try_from).transpose()
     }
 
     async fn all_records(&self) -> Result<Vec<EvidenceRecord>, EvidenceClientError> {
-        match self.rpc(DaemonRequest::AllRecords).await? {
-            DaemonResponse::Records(r) => Ok(r),
-            DaemonResponse::Err(e) => Err(EvidenceClientError::Rejected(e)),
-            _ => Err(EvidenceClientError::Rejected(
-                "resposta inesperada para AllRecords".to_string(),
-            )),
-        }
+        let mut client = self.grpc_client()?;
+        let response = client
+            .all_records(pb::AllRecordsRequest {})
+            .await
+            .map_err(|status| map_tonic_status(status, &self.endpoint))?
+            .into_inner();
+        response
+            .records
+            .into_iter()
+            .map(EvidenceRecord::try_from)
+            .collect()
     }
 
     async fn latest_hash(&self) -> Result<ArkheHash, EvidenceClientError> {
-        match self.rpc(DaemonRequest::LatestHash).await? {
-            DaemonResponse::Hash(h) => decode_32(&h),
-            DaemonResponse::Err(e) => Err(EvidenceClientError::Rejected(e)),
-            _ => Err(EvidenceClientError::Rejected(
-                "resposta inesperada para LatestHash".to_string(),
-            )),
-        }
+        let mut client = self.grpc_client()?;
+        let response = client
+            .latest_hash(pb::LatestHashRequest {})
+            .await
+            .map_err(|status| map_tonic_status(status, &self.endpoint))?
+            .into_inner();
+        decode_32(&response.hash_hex)
     }
 
     async fn latest_checkpoint(&self) -> Result<Option<SignedCheckpoint>, EvidenceClientError> {
         let snapshot = self.anchor_state.snapshot();
-        match self.rpc(DaemonRequest::LatestCheckpoint).await? {
-            DaemonResponse::Checkpoint(Some(cp)) => {
+        let mut client = self.grpc_client()?;
+        let response = client
+            .latest_checkpoint(pb::LatestCheckpointRequest {})
+            .await
+            .map_err(|status| map_tonic_status(status, &self.endpoint))?
+            .into_inner();
+        match response.checkpoint {
+            Some(pb_cp) => {
+                let cp = SignedCheckpoint::try_from(pb_cp)?;
                 cp.verify_pinned(&self.pinned_trust)?;
                 self.anchor_state
                     .observe_readonly_checkpoint_with_snapshot(snapshot, &cp)?;
                 Ok(Some(cp))
             }
-            DaemonResponse::Checkpoint(None) => Ok(None),
-            DaemonResponse::Err(e) => Err(EvidenceClientError::Rejected(e)),
-            _ => Err(EvidenceClientError::Rejected(
-                "resposta inesperada para LatestCheckpoint".to_string(),
-            )),
+            None => Ok(None),
         }
     }
 
@@ -690,36 +395,34 @@ impl EvidentialClient for MtlsEvidentialClient {
         first_size: u64,
         second_size: u64,
     ) -> Result<MmrConsistencyProof, EvidenceClientError> {
-        match self
-            .rpc(DaemonRequest::ConsistencyProof {
+        let mut client = self.grpc_client()?;
+        let response = client
+            .consistency_proof(pb::ConsistencyProofRequest {
                 first_size,
                 second_size,
             })
-            .await?
-        {
-            DaemonResponse::ConsistencyProof(p) => Ok(p),
-            DaemonResponse::Err(e) => Err(EvidenceClientError::Rejected(e)),
-            _ => Err(EvidenceClientError::Rejected(
-                "resposta inesperada para ConsistencyProof".to_string(),
-            )),
-        }
+            .await
+            .map_err(|status| map_tonic_status(status, &self.endpoint))?
+            .into_inner();
+        let pb_proof = response.proof.ok_or_else(|| {
+            EvidenceClientError::Rejected("resposta ConsistencyProof sem prova MMR".to_string())
+        })?;
+        MmrConsistencyProof::try_from(pb_proof)
     }
 
     async fn public_key_hex(&self) -> Result<String, EvidenceClientError> {
-        match self.rpc(DaemonRequest::PublicKeyHex).await? {
-            DaemonResponse::PublicKeyHex(pk) => {
-                if pk != self.pinned_trust.pinned_public_key_hex {
-                    return Err(EvidenceClientError::Crypto(
-                        "chave pública remota diverge da chave fixada do enclave".to_string(),
-                    ));
-                }
-                Ok(pk)
-            }
-            DaemonResponse::Err(e) => Err(EvidenceClientError::Rejected(e)),
-            _ => Err(EvidenceClientError::Rejected(
-                "resposta inesperada para PublicKeyHex".to_string(),
-            )),
+        let mut client = self.grpc_client()?;
+        let response = client
+            .public_key_hex(pb::PublicKeyHexRequest {})
+            .await
+            .map_err(|status| map_tonic_status(status, &self.endpoint))?
+            .into_inner();
+        if response.public_key_hex != self.pinned_trust.pinned_public_key_hex {
+            return Err(EvidenceClientError::Crypto(
+                "chave pública remota diverge da chave fixada do enclave".to_string(),
+            ));
         }
+        Ok(response.public_key_hex)
     }
 }
 
@@ -728,6 +431,7 @@ mod tests {
     use super::*;
     use crate::simulator::LocalDevSimulatorClient;
     use crate::types::EvidentialReceipt;
+    use arkhe_evidence_verify::EvidenceVerifyError;
 
     async fn sample_receipt() -> (Vec<u8>, EvidentialReceipt, PinnedEnclaveTrust) {
         let sim = LocalDevSimulatorClient::new();

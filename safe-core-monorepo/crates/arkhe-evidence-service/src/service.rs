@@ -15,21 +15,24 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use arkhe_evidence_client::grpc::pb;
+use arkhe_evidence_client::grpc::pb::evidence_service_server::{
+    EvidenceService, EvidenceServiceServer,
+};
 use arkhe_evidence_client::{
-    extract_spiffe_id_from_cert_der, read_bounded_line, record_leaf_digest, Blake3Mmr,
-    Blake3MmrDelta, BoundedLineRead, DaemonRequest, DaemonResponse, EvidenceClientError,
-    EvidenceRecord, EvidentialReceipt, InclusionProof, SignedCheckpoint, SpiffeClientCertVerifier,
-    SpiffeIdentity, DEFAULT_MAX_NDJSON_LINE_BYTES, GENESIS_HASH, PROFILE_ID,
+    extract_spiffe_id_from_cert_der, record_leaf_digest, Blake3Mmr, Blake3MmrDelta, DaemonRequest,
+    DaemonResponse, EvidenceClientError, EvidenceRecord, EvidentialReceipt, InclusionProof,
+    SignedCheckpoint, SpiffeClientCertVerifier, SpiffeIdentity, GENESIS_HASH, PROFILE_ID,
 };
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::server::WebPkiClientVerifier;
 use rustls::{RootCertStore, ServerConfig};
-use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
-use tokio::sync::{mpsc, oneshot, watch, Mutex, RwLock};
-use tokio_rustls::TlsAcceptor;
+use tokio::sync::{mpsc, oneshot, Mutex, RwLock};
+use tonic::{Request, Response, Status};
 
 use crate::enclave::{EnclaveSigner, MonotonicEnclaveClock};
+use crate::grpc_server::{build_grpc_server_builder, spawn_spiffe_tls_incoming};
 use crate::witness::WitnessQuorumAnchor;
 
 /// Capacidade padrão da fila limitada de comandos de persistência.
@@ -196,17 +199,16 @@ struct PendingAppend {
 
 enum PersistCommand {
     Append(PendingAppend),
-    #[cfg(test)]
-    #[allow(dead_code)]
-    InspectWorkerMmr(oneshot::Sender<Blake3Mmr>),
 }
 
 struct PreparedBatch {
     built_records: Vec<EvidenceRecord>,
     leaf_digests: Vec<[u8; 32]>,
     inclusion_proofs: Vec<InclusionProof>,
+    mmr_delta: Blake3MmrDelta,
     mmr_root_hex: String,
     tree_size: u64,
+    pre_batch_wal_len: u64,
     anchored_checkpoint: SignedCheckpoint,
     mmr_delta: Blake3MmrDelta,
     pre_batch_wal_len: u64,
@@ -238,35 +240,18 @@ impl PersistenceWorker {
     fn run(mut self) {
         while let Some(first) = self.cmd_rx.blocking_recv() {
             let mut batch = Vec::with_capacity(self.max_batch_size);
-            #[cfg(test)]
-            let mut inspect_waiters = Vec::new();
             match first {
                 PersistCommand::Append(item) => batch.push(item),
-                #[cfg(test)]
-                PersistCommand::InspectWorkerMmr(reply_tx) => {
-                    let _ = reply_tx.send(self.read_state.blocking_read().mmr.clone());
-                    continue;
-                }
             }
-
             while batch.len() < self.max_batch_size {
                 match self.cmd_rx.try_recv() {
                     Ok(PersistCommand::Append(item)) => batch.push(item),
-                    #[cfg(test)]
-                    Ok(PersistCommand::InspectWorkerMmr(reply_tx)) => {
-                        inspect_waiters.push(reply_tx);
-                    }
                     Err(mpsc::error::TryRecvError::Empty)
                     | Err(mpsc::error::TryRecvError::Disconnected) => break,
                 }
             }
 
             self.process_batch(batch);
-
-            #[cfg(test)]
-            for reply_tx in inspect_waiters {
-                let _ = reply_tx.send(self.read_state.blocking_read().mmr.clone());
-            }
         }
     }
 
@@ -290,8 +275,8 @@ impl PersistenceWorker {
             }
         };
 
-        // 5. Confirma em memória e publica atualização incremental O(B) em ReadState
-        //    apenas após WAL sync_all + quórum.
+        // 5. Publica o delta O(B) no único MMR compartilhado em ReadState e confirma
+        //    em memória apenas após WAL sync_all + quórum.
         {
             let mut guard = self.read_state.blocking_write();
             if let Err(e) = guard.mmr.apply_delta(prepared.mmr_delta) {
@@ -368,12 +353,10 @@ impl PersistenceWorker {
 
             let mut inclusion_proofs = Vec::with_capacity(built_records.len());
             for record in &built_records {
-                match overlay.inclusion_proof(record.index) {
-                    Ok(proof) => inclusion_proofs.push(proof),
-                    Err(e) => {
-                        return Err(format!("erro ao gerar prova de inclusão AKG-MMR-v2: {e}"));
-                    }
-                }
+                let proof = overlay
+                    .inclusion_proof(record.index)
+                    .map_err(|e| format!("erro ao gerar prova de inclusão AKG-MMR-v2: {e}"))?;
+                inclusion_proofs.push(proof);
             }
 
             let delta = overlay.into_delta();
@@ -456,11 +439,11 @@ impl PersistenceWorker {
             built_records,
             leaf_digests,
             inclusion_proofs,
+            mmr_delta,
             mmr_root_hex,
             tree_size,
-            anchored_checkpoint,
-            mmr_delta,
             pre_batch_wal_len,
+            anchored_checkpoint,
         })
     }
 
@@ -843,23 +826,6 @@ impl TeeEvidentialService {
             ),
         }
     }
-
-    #[cfg(test)]
-    #[allow(dead_code)]
-    async fn inspect_worker_mmr(&self) -> Blake3Mmr {
-        let tx = self
-            .cmd_tx
-            .lock()
-            .expect("cmd_tx lock")
-            .as_ref()
-            .expect("cmd_tx active")
-            .clone();
-        let (reply_tx, reply_rx) = oneshot::channel();
-        tx.send(PersistCommand::InspectWorkerMmr(reply_tx))
-            .await
-            .expect("send inspect");
-        reply_rx.await.expect("recv worker mmr")
-    }
 }
 
 impl Drop for TeeEvidentialService {
@@ -878,28 +844,184 @@ impl Drop for TeeEvidentialService {
     }
 }
 
-/// Handle de controle do servidor mTLS remoto em execução.
+struct EvidenceGrpcService {
+    service: Arc<TeeEvidentialService>,
+}
+
+#[tonic::async_trait]
+impl EvidenceService for EvidenceGrpcService {
+    async fn append(
+        &self,
+        request: Request<pb::AppendRequest>,
+    ) -> Result<Response<pb::AppendResponse>, Status> {
+        let payload = request.into_inner().payload;
+        match self
+            .service
+            .handle_request(DaemonRequest::Append { payload })
+            .await
+        {
+            DaemonResponse::Receipt(receipt) => Ok(Response::new(pb::AppendResponse {
+                receipt: Some(pb::EvidentialReceipt::from(*receipt)),
+            })),
+            DaemonResponse::Err(msg) => Err(Status::failed_precondition(msg)),
+            _ => Err(Status::internal("resposta interna inesperada para Append")),
+        }
+    }
+
+    async fn len(
+        &self,
+        _request: Request<pb::LenRequest>,
+    ) -> Result<Response<pb::LenResponse>, Status> {
+        match self.service.handle_request(DaemonRequest::Len).await {
+            DaemonResponse::Len(n) => Ok(Response::new(pb::LenResponse { len: n as u64 })),
+            DaemonResponse::Err(msg) => Err(Status::failed_precondition(msg)),
+            _ => Err(Status::internal("resposta interna inesperada para Len")),
+        }
+    }
+
+    async fn record_at(
+        &self,
+        request: Request<pb::RecordAtRequest>,
+    ) -> Result<Response<pb::RecordAtResponse>, Status> {
+        let index = request.into_inner().index;
+        match self
+            .service
+            .handle_request(DaemonRequest::RecordAt { index })
+            .await
+        {
+            DaemonResponse::Record(rec) => Ok(Response::new(pb::RecordAtResponse {
+                record: rec.map(pb::EvidenceRecord::from),
+            })),
+            DaemonResponse::Err(msg) => Err(Status::failed_precondition(msg)),
+            _ => Err(Status::internal(
+                "resposta interna inesperada para RecordAt",
+            )),
+        }
+    }
+
+    async fn all_records(
+        &self,
+        _request: Request<pb::AllRecordsRequest>,
+    ) -> Result<Response<pb::AllRecordsResponse>, Status> {
+        match self.service.handle_request(DaemonRequest::AllRecords).await {
+            DaemonResponse::Records(records) => Ok(Response::new(pb::AllRecordsResponse {
+                records: records.into_iter().map(pb::EvidenceRecord::from).collect(),
+            })),
+            DaemonResponse::Err(msg) => Err(Status::failed_precondition(msg)),
+            _ => Err(Status::internal(
+                "resposta interna inesperada para AllRecords",
+            )),
+        }
+    }
+
+    async fn latest_hash(
+        &self,
+        _request: Request<pb::LatestHashRequest>,
+    ) -> Result<Response<pb::LatestHashResponse>, Status> {
+        match self.service.handle_request(DaemonRequest::LatestHash).await {
+            DaemonResponse::Hash(hash_hex) => {
+                Ok(Response::new(pb::LatestHashResponse { hash_hex }))
+            }
+            DaemonResponse::Err(msg) => Err(Status::failed_precondition(msg)),
+            _ => Err(Status::internal(
+                "resposta interna inesperada para LatestHash",
+            )),
+        }
+    }
+
+    async fn latest_checkpoint(
+        &self,
+        _request: Request<pb::LatestCheckpointRequest>,
+    ) -> Result<Response<pb::LatestCheckpointResponse>, Status> {
+        match self
+            .service
+            .handle_request(DaemonRequest::LatestCheckpoint)
+            .await
+        {
+            DaemonResponse::Checkpoint(cp) => Ok(Response::new(pb::LatestCheckpointResponse {
+                checkpoint: cp.map(pb::SignedCheckpoint::from),
+            })),
+            DaemonResponse::Err(msg) => Err(Status::failed_precondition(msg)),
+            _ => Err(Status::internal(
+                "resposta interna inesperada para LatestCheckpoint",
+            )),
+        }
+    }
+
+    async fn consistency_proof(
+        &self,
+        request: Request<pb::ConsistencyProofRequest>,
+    ) -> Result<Response<pb::ConsistencyProofResponse>, Status> {
+        let req = request.into_inner();
+        match self
+            .service
+            .handle_request(DaemonRequest::ConsistencyProof {
+                first_size: req.first_size,
+                second_size: req.second_size,
+            })
+            .await
+        {
+            DaemonResponse::ConsistencyProof(proof) => {
+                Ok(Response::new(pb::ConsistencyProofResponse {
+                    proof: Some(pb::ConsistencyProof::from(proof)),
+                }))
+            }
+            DaemonResponse::Err(msg) => Err(Status::failed_precondition(msg)),
+            _ => Err(Status::internal(
+                "resposta interna inesperada para ConsistencyProof",
+            )),
+        }
+    }
+
+    async fn public_key_hex(
+        &self,
+        _request: Request<pb::PublicKeyHexRequest>,
+    ) -> Result<Response<pb::PublicKeyHexResponse>, Status> {
+        match self
+            .service
+            .handle_request(DaemonRequest::PublicKeyHex)
+            .await
+        {
+            DaemonResponse::PublicKeyHex(public_key_hex) => {
+                Ok(Response::new(pb::PublicKeyHexResponse { public_key_hex }))
+            }
+            DaemonResponse::Err(msg) => Err(Status::failed_precondition(msg)),
+            _ => Err(Status::internal(
+                "resposta interna inesperada para PublicKeyHex",
+            )),
+        }
+    }
+}
+
+/// Handle de controle do servidor gRPC mTLS remoto em execução.
 pub struct MtlsServerHandle {
-    /// Endereço TCP local onde o servidor mTLS está escutando.
+    /// Endereço TCP local onde o servidor gRPC mTLS está escutando.
     pub addr: SocketAddr,
-    accepted_handshakes: Arc<AtomicU64>,
+    handshake_count: Arc<AtomicU64>,
     shutdown_tx: Option<oneshot::Sender<()>>,
     task: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl MtlsServerHandle {
-    /// Retorna o total acumulado de handshakes mTLS aceitos por este servidor.
-    pub fn accepted_handshakes(&self) -> u64 {
-        self.accepted_handshakes.load(Ordering::Relaxed)
+    /// Retorna o número total de handshakes mTLS SPIFFE autorizados desde o início do servidor.
+    pub fn tls_handshake_count(&self) -> u64 {
+        self.handshake_count.load(Ordering::Relaxed)
     }
 
-    /// Encerra graciosamente o servidor mTLS.
+    /// Encerra graciosamente o servidor gRPC mTLS, abortando conexões persistentes
+    /// remanescentes após um prazo curto de drenagem para liberar o socket imediatamente.
     pub async fn shutdown(mut self) {
         if let Some(tx) = self.shutdown_tx.take() {
             let _ = tx.send(());
         }
-        if let Some(task) = self.task.take() {
-            let _ = task.await;
+        if let Some(mut task) = self.task.take() {
+            if tokio::time::timeout(std::time::Duration::from_secs(2), &mut task)
+                .await
+                .is_err()
+            {
+                task.abort();
+                let _ = task.await;
+            }
         }
     }
 }
@@ -912,8 +1034,8 @@ impl Drop for MtlsServerHandle {
     }
 }
 
-/// Inicia o servidor mTLS/SPIFFE do [`TeeEvidentialService`] escutando em `bind_addr`
-/// com a política padrão de keep-alive NDJSON ([`MtlsKeepAliveConfig::default`]).
+/// Inicia o servidor gRPC mTLS/SPIFFE do [`TeeEvidentialService`] escutando em `bind_addr`
+/// usando a configuração padrão de transporte HTTP/2 ([`GrpcTransportConfig::default`]).
 pub async fn spawn_mtls_service(
     bind_addr: SocketAddr,
     tls_config: MtlsServerConfig,
@@ -922,22 +1044,20 @@ pub async fn spawn_mtls_service(
     spawn_mtls_service_with_config(
         bind_addr,
         tls_config,
+        GrpcTransportConfig::default(),
         service,
-        MtlsKeepAliveConfig::default(),
     )
     .await
 }
 
-/// Inicia o servidor mTLS/SPIFFE do [`TeeEvidentialService`] escutando em `bind_addr`
-/// com política explícita de keep-alive NDJSON ([`MtlsKeepAliveConfig`]).
+/// Inicia o servidor gRPC mTLS/SPIFFE do [`TeeEvidentialService`] em `bind_addr` com
+/// parâmetros explícitos de keep-alive HTTP/2 e idade máxima de conexão.
 pub async fn spawn_mtls_service_with_config(
     bind_addr: SocketAddr,
     tls_config: MtlsServerConfig,
+    transport_config: GrpcTransportConfig,
     service: Arc<TeeEvidentialService>,
-    keepalive: MtlsKeepAliveConfig,
 ) -> Result<MtlsServerHandle, EvidenceClientError> {
-    let rustls_cfg = tls_config.build_rustls_config()?;
-    let acceptor = TlsAcceptor::from(rustls_cfg);
     let listener = TcpListener::bind(bind_addr)
         .await
         .map_err(|e| EvidenceClientError::Io(format!("falha ao abrir porta TCP: {e}")))?;
@@ -945,142 +1065,49 @@ pub async fn spawn_mtls_service_with_config(
         .local_addr()
         .map_err(|e| EvidenceClientError::Io(format!("falha ao obter endereço local: {e}")))?;
 
-    let tls_config = Arc::new(tls_config);
-    let accepted_handshakes = Arc::new(AtomicU64::new(0));
-    let accepted_handshakes_loop = Arc::clone(&accepted_handshakes);
-    let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
+    let handshake_count = Arc::new(AtomicU64::new(0));
+    let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+    let (accept_shutdown_tx, accept_shutdown_rx) = oneshot::channel::<()>();
+    let (grpc_shutdown_tx, grpc_shutdown_rx) = oneshot::channel::<()>();
+
+    let (incoming, accept_task) = spawn_spiffe_tls_incoming(
+        listener,
+        tls_config,
+        transport_config,
+        Arc::clone(&handshake_count),
+        accept_shutdown_rx,
+    )?;
+
+    let grpc_service = EvidenceServiceServer::new(EvidenceGrpcService {
+        service: Arc::clone(&service),
+    })
+    .max_decoding_message_size(DEFAULT_GRPC_MAX_MESSAGE_SIZE)
+    .max_encoding_message_size(DEFAULT_GRPC_MAX_MESSAGE_SIZE);
+
+    let mut server_builder = build_grpc_server_builder(transport_config);
 
     let task = tokio::spawn(async move {
-        let (conn_shutdown_tx, conn_shutdown_rx) = watch::channel(false);
-        let (drain_tx, mut drain_rx) = mpsc::channel::<()>(1);
-        loop {
-            tokio::select! {
-                _ = &mut shutdown_rx => {
-                    break;
-                }
-                accept_res = listener.accept() => {
-                    let Ok((tcp_stream, _peer)) = accept_res else {
-                        continue;
-                    };
-                    let _ = tcp_stream.set_nodelay(true);
-                    let acceptor = acceptor.clone();
-                    let service = Arc::clone(&service);
-                    let tls_config = Arc::clone(&tls_config);
-                    let accepted_handshakes = Arc::clone(&accepted_handshakes_loop);
-                    let mut conn_shutdown = conn_shutdown_rx.clone();
-                    let _drain_guard = drain_tx.clone();
+        let forwarder = tokio::spawn(async move {
+            let _ = shutdown_rx.await;
+            let _ = accept_shutdown_tx.send(());
+            let _ = grpc_shutdown_tx.send(());
+        });
 
-                    tokio::spawn(async move {
-                        let _guard = _drain_guard;
-                        let Ok(tls_stream) = acceptor.accept(tcp_stream).await else {
-                            return;
-                        };
-                        accepted_handshakes.fetch_add(1, Ordering::Relaxed);
+        let _ = server_builder
+            .add_service(grpc_service)
+            .serve_with_incoming_shutdown(incoming, async move {
+                let _ = grpc_shutdown_rx.await;
+            })
+            .await;
 
-                        // Extrai o certificado folha apresentado pelo cliente e valida URI SAN SPIFFE.
-                        let spiffe_ok = tls_stream
-                            .get_ref()
-                            .1
-                            .peer_certificates()
-                            .and_then(|certs| certs.first())
-                            .map(|leaf| tls_config.authorize_client_cert_der(leaf.as_ref()).is_ok())
-                            .unwrap_or(false);
-
-                        let (reader_half, mut writer_half) = tokio::io::split(tls_stream);
-                        if !spiffe_ok {
-                            let err = DaemonResponse::Err(
-                                "identidade SPIFFE do cliente não autorizada".to_string(),
-                            );
-                            if let Ok(mut body) = serde_json::to_string(&err) {
-                                body.push('\n');
-                                let _ = writer_half.write_all(body.as_bytes()).await;
-                                let _ = writer_half.flush().await;
-                            }
-                            let _ = writer_half.shutdown().await;
-                            return;
-                        }
-
-                        let mut reader = BufReader::new(reader_half);
-                        let mut buf = Vec::new();
-                        let conn_deadline =
-                            tokio::time::Instant::now() + keepalive.max_connection_lifetime;
-
-                        loop {
-                            if *conn_shutdown.borrow() {
-                                break;
-                            }
-                            let now = tokio::time::Instant::now();
-                            if now >= conn_deadline {
-                                break;
-                            }
-                            let remaining = conn_deadline.saturating_duration_since(now);
-                            let read_timeout = keepalive.idle_timeout.min(remaining);
-
-                            let read_res = tokio::select! {
-                                _ = conn_shutdown.changed() => break,
-                                res = tokio::time::timeout(
-                                    read_timeout,
-                                    read_bounded_line(&mut reader, &mut buf, keepalive.max_line_bytes),
-                                ) => res,
-                            };
-
-                            match read_res {
-                                Ok(Ok(BoundedLineRead::Eof)) => break,
-                                Ok(Ok(BoundedLineRead::TooLong)) => {
-                                    let err = DaemonResponse::Err(
-                                        "linha de requisição NDJSON excede o limite máximo permitido"
-                                            .to_string(),
-                                    );
-                                    if let Ok(mut encoded) = serde_json::to_string(&err) {
-                                        encoded.push('\n');
-                                        let _ = writer_half.write_all(encoded.as_bytes()).await;
-                                        let _ = writer_half.flush().await;
-                                    }
-                                    break;
-                                }
-                                Ok(Ok(BoundedLineRead::Line)) => {
-                                    let response = match std::str::from_utf8(&buf) {
-                                        Ok(line) => match serde_json::from_str::<DaemonRequest>(
-                                            line.trim(),
-                                        ) {
-                                            Ok(req) => service.handle_request(req).await,
-                                            Err(e) => DaemonResponse::Err(format!(
-                                                "requisição JSON inválida: {e}"
-                                            )),
-                                        },
-                                        Err(e) => DaemonResponse::Err(format!(
-                                            "requisição UTF-8 inválida: {e}"
-                                        )),
-                                    };
-
-                                    let Ok(mut encoded) = serde_json::to_string(&response) else {
-                                        break;
-                                    };
-                                    encoded.push('\n');
-                                    if writer_half.write_all(encoded.as_bytes()).await.is_err()
-                                        || writer_half.flush().await.is_err()
-                                    {
-                                        break;
-                                    }
-                                }
-                                Ok(Err(_)) | Err(_) => break,
-                            }
-                        }
-
-                        let _ = writer_half.shutdown().await;
-                    });
-                }
-            }
-        }
-        let _ = conn_shutdown_tx.send(true);
-        drop(drain_tx);
-        let _ = drain_rx.recv().await;
+        let _ = accept_task.await;
+        forwarder.abort();
         service.shutdown_pipeline().await;
     });
 
     Ok(MtlsServerHandle {
         addr,
-        accepted_handshakes,
+        handshake_count,
         shutdown_tx: Some(shutdown_tx),
         task: Some(task),
     })

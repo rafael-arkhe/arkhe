@@ -10,10 +10,11 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use arkhe_evidence_client::{PinnedEnclaveTrust, SpiffeIdentity};
 use arkhe_evidence_service::{
-    load_ed25519_signing_key_from_path, spawn_witness_mtls_server_with_config, MtlsKeepAliveConfig,
+    load_ed25519_signing_key_from_path, spawn_witness_mtls_server_with_config, GrpcTransportConfig,
     MtlsServerConfig, WitnessNodeService,
 };
 use serde::Serialize;
@@ -21,6 +22,7 @@ use serde::Serialize;
 #[derive(Serialize)]
 struct WitnessReadyMetadata {
     addr: String,
+    transport: String,
     witness_id: String,
     public_key_hex: String,
 }
@@ -30,6 +32,73 @@ fn required_env(key: &str) -> Result<String, String> {
         .ok()
         .filter(|v| !v.trim().is_empty())
         .ok_or_else(|| format!("variável de ambiente obrigatória ausente: {key}"))
+}
+
+fn optional_duration_ms(key: &str, default: Duration) -> Result<Duration, String> {
+    match std::env::var(key) {
+        Ok(raw) if !raw.trim().is_empty() => {
+            let ms: u64 = raw
+                .trim()
+                .parse()
+                .map_err(|e| format!("valor inválido em {key} ('{raw}'): {e}"))?;
+            if ms == 0 {
+                return Err(format!("{key} deve ser maior que zero"));
+            }
+            Ok(Duration::from_millis(ms))
+        }
+        _ => Ok(default),
+    }
+}
+
+fn optional_opt_duration_ms(
+    key: &str,
+    default: Option<Duration>,
+) -> Result<Option<Duration>, String> {
+    match std::env::var(key) {
+        Ok(raw) if !raw.trim().is_empty() => {
+            let ms: u64 = raw
+                .trim()
+                .parse()
+                .map_err(|e| format!("valor inválido em {key} ('{raw}'): {e}"))?;
+            if ms == 0 {
+                return Err(format!("{key} deve ser maior que zero"));
+            }
+            Ok(Some(Duration::from_millis(ms)))
+        }
+        _ => Ok(default),
+    }
+}
+
+fn load_witness_grpc_transport_config() -> Result<GrpcTransportConfig, String> {
+    let transport_mode = std::env::var("ARKHE_WITNESS_TRANSPORT")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| "grpc".to_string());
+    if !transport_mode.eq_ignore_ascii_case("grpc") {
+        return Err(format!(
+            "transporte não suportado em ARKHE_WITNESS_TRANSPORT ('{transport_mode}'): apenas 'grpc' sobre mTLS HTTP/2 é aceito"
+        ));
+    }
+
+    let defaults = GrpcTransportConfig::default();
+    Ok(GrpcTransportConfig {
+        http2_keep_alive_interval: optional_duration_ms(
+            "ARKHE_WITNESS_HTTP2_KEEPALIVE_INTERVAL_MS",
+            defaults.http2_keep_alive_interval,
+        )?,
+        http2_keep_alive_timeout: optional_duration_ms(
+            "ARKHE_WITNESS_HTTP2_KEEPALIVE_TIMEOUT_MS",
+            defaults.http2_keep_alive_timeout,
+        )?,
+        idle_timeout: optional_opt_duration_ms(
+            "ARKHE_WITNESS_IDLE_TIMEOUT_MS",
+            defaults.idle_timeout,
+        )?,
+        max_connection_age: optional_opt_duration_ms(
+            "ARKHE_WITNESS_MAX_CONNECTION_AGE_MS",
+            defaults.max_connection_age,
+        )?,
+    })
 }
 
 #[tokio::main]
@@ -92,18 +161,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         allowed_client_spiffe_ids,
     };
 
+    let grpc_transport = load_witness_grpc_transport_config()?;
     let handle = spawn_witness_mtls_server_with_config(
         bind_addr,
         server_tls,
+        grpc_transport,
         Arc::clone(&node),
-        MtlsKeepAliveConfig::default(),
     )
     .await
-    .map_err(|e| format!("falha ao iniciar servidor mTLS da testemunha: {e}"))?;
+    .map_err(|e| format!("falha ao iniciar servidor gRPC/mTLS da testemunha: {e}"))?;
 
     if let Ok(ready_path) = std::env::var("ARKHE_WITNESS_READY_FILE") {
         let meta = WitnessReadyMetadata {
             addr: handle.addr.to_string(),
+            transport: "grpc".to_string(),
             witness_id: node.witness_id().to_string(),
             public_key_hex: node.public_key_hex(),
         };
@@ -114,7 +185,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     eprintln!(
-        "arkhe-witness-node '{}' escutando em {} (mTLS + SPIFFE)",
+        "arkhe-witness-node '{}' escutando em {} (gRPC HTTP/2 + mTLS + SPIFFE)",
         node.witness_id(),
         handle.addr
     );

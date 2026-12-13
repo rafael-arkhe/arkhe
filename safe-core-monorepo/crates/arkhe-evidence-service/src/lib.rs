@@ -12,6 +12,7 @@ compile_error!("a feature `local-dev-simulator` nunca pode ser habilitada em bui
 
 pub mod chain;
 pub mod enclave;
+pub mod grpc_server;
 pub mod keys;
 pub mod kms;
 pub mod service;
@@ -19,10 +20,12 @@ pub mod witness;
 pub mod witness_node;
 pub mod witness_socket;
 
+pub use arkhe_evidence_client::GrpcTransportConfig;
 pub use chain::EvidenceChain;
 #[cfg(any(test, feature = "local-dev-simulator"))]
 pub use enclave::SealedEnclaveSigner;
 pub use enclave::{EnclaveSigner, MonotonicEnclaveClock};
+pub use grpc_server::{SpiffeConnectInfo, SpiffeTlsStream};
 pub use keys::{
     load_auth_token_file, load_ed25519_signing_key_file, load_ml_dsa_65_signing_key_file,
     load_secret_bytes_strict,
@@ -33,10 +36,9 @@ pub use kms::{
     DEFAULT_KMS_RPC_TIMEOUT,
 };
 pub use service::{
-    spawn_mtls_service, spawn_mtls_service_with_config, MtlsKeepAliveConfig, MtlsServerConfig,
-    MtlsServerHandle, PersistWorkerConfig, TeeEvidentialService, DEFAULT_MAX_BATCH_SIZE,
-    DEFAULT_PERSIST_QUEUE_CAPACITY, DEFAULT_SERVER_IDLE_TIMEOUT, DEFAULT_SERVER_MAX_CONN_LIFETIME,
-    DEFAULT_SERVER_MAX_LINE_BYTES,
+    spawn_mtls_service, spawn_mtls_service_with_config, MtlsServerConfig, MtlsServerHandle,
+    PersistWorkerConfig, TeeEvidentialService, DEFAULT_MAX_BATCH_SIZE,
+    DEFAULT_PERSIST_QUEUE_CAPACITY,
 };
 #[cfg(any(test, feature = "local-dev-simulator"))]
 pub use witness::InMemoryWitness;

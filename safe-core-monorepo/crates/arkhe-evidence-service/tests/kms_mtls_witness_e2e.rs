@@ -248,7 +248,12 @@ fn evidence_service_binary_refuses_startup_without_kms_or_witnesses() {
     let key_path = tmp.path().join("srv.key");
     std::fs::write(&ca_path, &pki.ca_pem).unwrap();
     std::fs::write(&cert_path, &srv_cert).unwrap();
-    write_secret_file(&key_path, &srv_key);
+    std::fs::write(&key_path, &srv_key).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
 
     // Tenta iniciar sem credenciais KMS nem lista de testemunhas: deve falhar fechado.
     let output = Command::new(bin)
@@ -301,7 +306,12 @@ async fn end_to_end_kms_and_three_witness_processes_over_mtls() {
     let srv_cert_path = tmp.path().join("srv.pem");
     let srv_key_path = tmp.path().join("srv.key");
     std::fs::write(&srv_cert_path, &srv_cert).unwrap();
-    write_secret_file(&srv_key_path, &srv_key);
+    std::fs::write(&srv_key_path, &srv_key).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&srv_key_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
 
     // 1. Provisiona chave ML-DSA-65 dentro do KMS remoto (nunca entregue ao evidence-service)
     //    e gera o pacote de atestação TeePlatform::HsmKms.
