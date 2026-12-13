@@ -172,6 +172,7 @@ struct PreparedBatch {
     built_records: Vec<EvidenceRecord>,
     leaf_digests: Vec<[u8; 32]>,
     inclusion_proofs: Vec<InclusionProof>,
+    speculative_mmr: Blake3Mmr,
     mmr_root_hex: String,
     tree_size: u64,
     anchored_checkpoint: SignedCheckpoint,
@@ -209,7 +210,8 @@ impl PersistenceWorker {
                 PersistCommand::Append(item) => batch.push(item),
                 #[cfg(test)]
                 PersistCommand::InspectWorkerMmr(reply_tx) => {
-                    let _ = reply_tx.send(self.mmr.clone());
+                    let mmr_snapshot = self.read_state.blocking_read().mmr.clone();
+                    let _ = reply_tx.send(mmr_snapshot);
                     continue;
                 }
             }
@@ -230,7 +232,8 @@ impl PersistenceWorker {
 
             #[cfg(test)]
             for reply_tx in inspect_waiters {
-                let _ = reply_tx.send(self.mmr.clone());
+                let mmr_snapshot = self.read_state.blocking_read().mmr.clone();
+                let _ = reply_tx.send(mmr_snapshot);
             }
         }
     }
@@ -240,7 +243,6 @@ impl PersistenceWorker {
             return;
         }
 
-        let mmr_checkpoint = self.mmr.checkpoint();
         let mut payloads = Vec::with_capacity(batch.len());
         let mut reply_senders = Vec::with_capacity(batch.len());
         for item in batch {
@@ -251,25 +253,25 @@ impl PersistenceWorker {
         let prepared = match self.prepare_and_anchor_batch(payloads) {
             Ok(prepared) => prepared,
             Err(msg) => {
-                self.mmr.rollback(mmr_checkpoint);
                 reply_err_all(reply_senders, &msg);
                 return;
             }
         };
 
-        // 5. Confirma em memória e publica atualização incremental O(B) em ReadState
-        //    apenas após WAL sync_all + quórum.
+        // 5. Confirma em memória e publica o novo snapshot persistente em ReadState
+        //    sob bloqueio de escrita curto apenas após WAL sync_all + quórum,
+        //    descartando o snapshot anterior fora do bloqueio.
         self.records.extend(prepared.built_records.iter().cloned());
         self.latest_checkpoint = Some(prepared.anchored_checkpoint.clone());
 
-        {
+        let old_mmr_snapshot = {
             let mut guard = self.read_state.blocking_write();
             guard.records.extend(prepared.built_records.iter().cloned());
-            for &digest in &prepared.leaf_digests {
-                guard.mmr.push_leaf(digest);
-            }
+            let prev_mmr = std::mem::replace(&mut guard.mmr, prepared.speculative_mmr);
             guard.latest_checkpoint = Some(prepared.anchored_checkpoint.clone());
-        }
+            prev_mmr
+        };
+        drop(old_mmr_snapshot);
 
         // 6. Entrega recibos individuais verificáveis a todos os chamadores do lote.
         for (((record, leaf_digest), inclusion_proof), reply_tx) in prepared
@@ -316,35 +318,27 @@ impl PersistenceWorker {
             leaf_digests.push(leaf_digest);
         }
 
-        // Calcula raiz especulativa, provas de inclusão e delta sobre o único MMR
-        // compartilhado em ReadState sob bloqueio de leitura curto, liberando-o antes
-        // de assinatura ML-DSA-65, E/S de WAL e ancoragem em quórum.
-        let (mmr_root, tree_size, inclusion_proofs, mmr_delta) = {
+        // Clona o snapshot persistente do MMR em O(1) sob bloqueio de leitura curto,
+        // liberando-o imediatamente antes de inserir folhas, gerar provas, assinar
+        // com ML-DSA-65, gravar no WAL e ancorar no quórum.
+        let mut speculative_mmr = {
             let guard = self.read_state.blocking_read();
-            let mut overlay = guard.mmr.begin_batch();
-            for &leaf_digest in &leaf_digests {
-                overlay.push_leaf(leaf_digest);
-            }
-
-            let mmr_root = overlay.root();
-            let tree_size = overlay.len();
-
-            let mut inclusion_proofs = Vec::with_capacity(built_records.len());
-            for record in &built_records {
-                match overlay.inclusion_proof(record.index) {
-                    Ok(proof) => inclusion_proofs.push(proof),
-                    Err(e) => {
-                        let msg = format!("erro ao gerar prova de inclusão AKG-MMR-v2: {e}");
-                        drop(guard);
-                        reply_err_all(reply_senders, &msg);
-                        return;
-                    }
-                }
-            }
-
-            let delta = overlay.into_delta();
-            (mmr_root, tree_size, inclusion_proofs, delta)
+            guard.mmr.clone()
         };
+        for &leaf_digest in &leaf_digests {
+            speculative_mmr.push_leaf(leaf_digest);
+        }
+
+        let mmr_root = speculative_mmr.root();
+        let tree_size = speculative_mmr.len();
+
+        let mut inclusion_proofs = Vec::with_capacity(built_records.len());
+        for record in &built_records {
+            let proof = speculative_mmr
+                .inclusion_proof(record.index)
+                .map_err(|e| format!("erro ao gerar prova de inclusão AKG-MMR-v2: {e}"))?;
+            inclusion_proofs.push(proof);
+        }
         let mmr_root_hex = hex::encode(mmr_root);
 
         // 2. Assina o checkpoint do lote com ML-DSA-65 fora do executor Tokio.
@@ -386,7 +380,8 @@ impl PersistenceWorker {
         let pre_batch_wal_len = self.write_wal_batch(&wal_buf).map_err(|e| e.to_string())?;
 
         // 4. Ancora no quórum distribuído de testemunhas ANTES de confirmar em memória
-        //    ou publicar em ReadState. Em caso de falha, desfaz o lote no WAL (fail-closed).
+        //    ou publicar em ReadState. Em caso de falha, desfaz o lote no WAL (fail-closed)
+        //    e descarta `speculative_mmr`.
         let (done_tx, done_rx) = oneshot::channel();
         if self
             .anchor_req_tx
@@ -418,49 +413,15 @@ impl PersistenceWorker {
             }
         };
 
-        // 5. Confirma em memória e publica snapshot em ReadState apenas após WAL sync_all + quórum.
-        self.records.extend(built_records.iter().cloned());
-        self.mmr = speculative_mmr;
-        self.latest_checkpoint = Some(anchored_checkpoint.clone());
-
-        let next_mmr_snapshot = self.mmr.clone();
-        let old_mmr_snapshot = {
-            let mut guard = self.read_state.blocking_write();
-            if let Err(e) = guard.mmr.apply_delta(mmr_delta) {
-                drop(guard);
-                self.rollback_wal(pre_batch_wal_len);
-                let msg = format!("erro ao aplicar delta AKG-MMR-v2 no estado de leitura: {e}");
-                reply_err_all(reply_senders, &msg);
-                return;
-            }
-            guard.records.extend(built_records.iter().cloned());
-            let prev_mmr = std::mem::replace(&mut guard.mmr, next_mmr_snapshot);
-            guard.latest_checkpoint = Some(anchored_checkpoint.clone());
-            prev_mmr
-        };
-        drop(old_mmr_snapshot);
-
-        self.records.extend(built_records.iter().cloned());
-        self.latest_checkpoint = Some(anchored_checkpoint.clone());
-
-        // 6. Entrega recibos individuais verificáveis a todos os chamadores do lote.
-        for (((record, leaf_digest), inclusion_proof), reply_tx) in built_records
-            .into_iter()
-            .zip(leaf_digests)
-            .zip(inclusion_proofs)
-            .zip(reply_senders)
-        {
-            let receipt = EvidentialReceipt {
-                record,
-                tree_size,
-                mmr_profile: PROFILE_ID.to_string(),
-                mmr_root_hex: mmr_root_hex.clone(),
-                leaf_digest_hex: hex::encode(leaf_digest),
-                inclusion_proof,
-                checkpoint: anchored_checkpoint.clone(),
-            };
-            let _ = reply_tx.send(DaemonResponse::Receipt(Box::new(receipt)));
-        }
+        Ok(PreparedBatch {
+            built_records,
+            leaf_digests,
+            inclusion_proofs,
+            speculative_mmr,
+            mmr_root_hex,
+            tree_size,
+            anchored_checkpoint,
+        })
     }
 
     fn ensure_wal_open(&mut self) -> Result<&mut File, EvidenceClientError> {
@@ -1205,6 +1166,9 @@ mod tests {
             assert_eq!(guard.mmr.len(), 4);
             assert_eq!(guard.mmr.root(), pre_abort_mmr_root);
         }
+        let worker_mmr = service.inspect_worker_mmr().await;
+        assert_eq!(worker_mmr.len(), 4);
+        assert_eq!(worker_mmr.root(), pre_abort_mmr_root);
 
         // 3. Restaura o quórum e confirma que novas anexações estendem o MMR intacto.
         w1.set_available(true);

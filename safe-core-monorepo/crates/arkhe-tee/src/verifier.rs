@@ -241,6 +241,27 @@ pub struct TdxVerifier {
     http_client: Arc<Mutex<Option<CollateralClient>>>,
 }
 
+impl std::fmt::Debug for TdxVerifier {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut ds = f.debug_struct("TdxVerifier");
+        ds.field("pccs_url", &self.pccs_url)
+            .field("cache_dir", &self.cache_dir)
+            .field("collateral_ttl", &self.collateral_ttl)
+            .field("network_timeout", &self.network_timeout)
+            .field("collateral_policy", &self.collateral_policy);
+        #[cfg(feature = "pccs")]
+        {
+            let initialized = self
+                .http_client
+                .lock()
+                .map(|guard| guard.is_some())
+                .unwrap_or(false);
+            ds.field("http_client_initialized", &initialized);
+        }
+        ds.finish()
+    }
+}
+
 impl TdxVerifier {
     /// Build a verifier.
     ///
