@@ -60,6 +60,8 @@ export interface OvbVerifierPanelProps {
   trustRootJson?: string;
   /** Optional wall-clock timeout (ms) enforced per ephemeral worker call. */
   timeoutMs?: number;
+  /** Optional callback to restart the supervised WASM worker. */
+  onRestartVerifier?: () => void;
   /** Optional callback to open an external Trust Roots manager (e.g. drawer or tab). */
   onOpenTrustRoots?: () => void;
   /** Callback to announce OVB verification and tamper results in a polite live region. */
@@ -70,6 +72,7 @@ export function OvbVerifierPanel({
   wasm,
   trustRootJson,
   timeoutMs = DEFAULT_EPHEMERAL_TIMEOUT_MS,
+  onRestartVerifier,
   onOpenTrustRoots,
   onAnnounceResult,
 }: OvbVerifierPanelProps) {
@@ -420,13 +423,23 @@ export function OvbVerifierPanel({
   const onRecoveryRetry = useCallback(() => {
     skipRestoreFocusRef.current = true;
     setRecoveryError(null);
-    if (wasm.kind !== 'ready') return;
+    if (wasm.kind !== 'ready') {
+      onRestartVerifier?.();
+      return;
+    }
     if (lastFailedOpRef.current === 'tamper') {
       onSimulateTamper(lastTamperIndexRef.current);
     } else {
       runOvbVerification(wasm.api, activeBundleBytes, effectiveTrustRootJson);
     }
-  }, [wasm, activeBundleBytes, effectiveTrustRootJson, onSimulateTamper, runOvbVerification]);
+  }, [
+    wasm,
+    activeBundleBytes,
+    effectiveTrustRootJson,
+    onRestartVerifier,
+    onSimulateTamper,
+    runOvbVerification,
+  ]);
 
   const onRecoveryLoadAnother = useCallback(() => {
     skipRestoreFocusRef.current = true;

@@ -21,7 +21,7 @@ function DesktopAppShell() {
   const { catalog } = useLocale();
   const { activeProfile } = useTrustRoots();
   const { announce } = useLiveAnnouncer();
-  const { wasm, onRetryWasm } = useWasmVerifier();
+  const { wasm, onRetryWasm, onRestartVerifier } = useWasmVerifier();
 
   const [activeTab, setActiveTab] = useState<DesktopTab>('ovb');
   const [ggufModels, setGgufModels] = useState<GgufSessionModel[]>([]);
@@ -126,7 +126,9 @@ function DesktopAppShell() {
               ? catalog.app.ovb.wasmReady
               : wasm.kind === 'failed'
                 ? catalog.app.ovb.wasmFailed
-                : catalog.app.ovb.wasmLoading}
+                : wasm.kind === 'recovering'
+                  ? catalog.app.ovb.wasmRecovering
+                  : catalog.app.ovb.wasmLoading}
           </span>
           <span className="ovb-pill ovb-pill--brand">{catalog.app.desktop.versionLabel}</span>
         </div>
@@ -148,7 +150,11 @@ function DesktopAppShell() {
       dataTestId="desktop-app"
     >
       <TabPanel value="ovb">
-        <OvbVerifierPanel wasm={wasm} onAnnounceResult={announce} />
+        <OvbVerifierPanel
+          wasm={wasm}
+          onRestartVerifier={onRestartVerifier}
+          onAnnounceResult={announce}
+        />
       </TabPanel>
 
       <TabPanel value="legacy-json">

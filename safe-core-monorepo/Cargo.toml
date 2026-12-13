@@ -28,6 +28,7 @@ members = [
     "crates/arkhe-crypto-pqc",
     "crates/arkhe-agent-vm",
     "crates/arkhe-evidence",
+    "crates/arkhe-evidence-verify",
     "crates/arkhe-evidence-client",
     "crates/arkhe-evidence-service",
     "crates/arkhe-network",

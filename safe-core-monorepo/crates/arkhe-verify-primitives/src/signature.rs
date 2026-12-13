@@ -3,12 +3,12 @@
 
 use std::fmt;
 
+#[cfg(any(feature = "ml-dsa-44", feature = "ml-dsa-65"))]
+use arkhe_pqc_core::PqcError;
 #[cfg(feature = "ml-dsa-44")]
 use arkhe_pqc_core::{MlDsa44PublicKey, ML_DSA_44_PK_LEN, ML_DSA_44_SIG_LEN};
 #[cfg(feature = "ml-dsa-65")]
 use arkhe_pqc_core::{MlDsa65PublicKey, ML_DSA_65_PK_LEN, ML_DSA_65_SIG_LEN};
-#[cfg(any(feature = "ml-dsa-44", feature = "ml-dsa-65"))]
-use arkhe_pqc_core::PqcError;
 use ed25519_dalek::{Signature, VerifyingKey};
 
 /// Length of an Ed25519 public key in bytes.
@@ -33,14 +33,10 @@ pub const ML_DSA_65_PUBLIC_KEY_LEN: usize = ML_DSA_65_PK_LEN;
 #[cfg(feature = "ml-dsa-65")]
 pub const ML_DSA_65_SIGNATURE_LEN: usize = ML_DSA_65_SIG_LEN;
 
-/// Legacy empty FIPS 204 context (`&[]`) retained during transition for
-/// signatures already emitted by `arkhe-crypto-pqc` and `arkhe-verify-wasm`.
-pub const FIPS204_CTX_LEGACY_EMPTY: &[u8] = b"";
-
 /// Canonical FIPS 204 context for `arkhe-wormgraph` signed nodes.
 pub const FIPS204_CTX_WORMGRAPH_V1: &[u8] = b"arkhe-wormgraph-v1";
 
-/// Canonical FIPS 204 context for `arkhe-evidence` signed MMR checkpoints.
+/// Canonical FIPS 204 context for `arkhe-evidence` signed MMR checkpoints (v2).
 pub const FIPS204_CTX_EVIDENTIAL_V2: &[u8] = b"arkhe-evidential-v2";
 
 /// Canonical FIPS 204 context for `arkhe-evidence-client` signed TEE MMR checkpoints.
@@ -67,15 +63,16 @@ pub const FIPS204_CTX_CHAIN_MLDSA65_V1: &[u8] = b"AKG:CHAIN:MLDSA65:v1";
 /// Canonical FIPS 204 context for versioned cross-repository receipt envelopes.
 pub const FIPS204_CTX_RECEIPT_ENVELOPE_V1: &[u8] = b"arkhe-receipt-envelope-v1";
 
+/// Canonical FIPS 204 context for `arkhe-crypto-pqc` hybrid Ed25519 + ML-DSA-65 signatures.
+pub const FIPS204_CTX_HYBRID_PQC_V1: &[u8] = b"arkhe-hybrid-pqc-v1";
+
 /// Canonical registry of NIST FIPS 204 domain-separation contexts accepted
 /// across Arkhe verification and signing crates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Fips204Context {
-    /// Legacy empty context (`b""`) for transition compatibility.
-    LegacyEmpty,
     /// `b"arkhe-wormgraph-v1"` — `arkhe-wormgraph` signed nodes.
     WormgraphV1,
-    /// `b"arkhe-evidential-v2"` — `arkhe-evidence` signed checkpoints.
+    /// `b"arkhe-evidential-v2"` — `arkhe-evidence` signed checkpoints (v2).
     EvidentialV2,
     /// `b"arkhe-evidential-v3"` — `arkhe-evidence-client` signed TEE checkpoints.
     EvidentialV3,
@@ -93,12 +90,13 @@ pub enum Fips204Context {
     ChainMldsa65V1,
     /// `b"arkhe-receipt-envelope-v1"` — Versioned multi-suite receipt envelopes.
     ReceiptEnvelopeV1,
+    /// `b"arkhe-hybrid-pqc-v1"` — `arkhe-crypto-pqc` hybrid Ed25519 + ML-DSA-65 signatures.
+    HybridPqcV1,
 }
 
 impl Fips204Context {
-    /// All registered FIPS 204 contexts in canonical order.
+    /// All registered non-empty FIPS 204 contexts in canonical order.
     pub const ALL: &'static [Self] = &[
-        Self::LegacyEmpty,
         Self::WormgraphV1,
         Self::EvidentialV2,
         Self::EvidentialV3,
@@ -109,12 +107,12 @@ impl Fips204Context {
         Self::RbbAttestV1,
         Self::ChainMldsa65V1,
         Self::ReceiptEnvelopeV1,
+        Self::HybridPqcV1,
     ];
 
     /// Raw context bytes passed to FIPS 204 `ML-DSA.Sign` / `ML-DSA.Verify`.
     pub const fn as_bytes(self) -> &'static [u8] {
         match self {
-            Self::LegacyEmpty => FIPS204_CTX_LEGACY_EMPTY,
             Self::WormgraphV1 => FIPS204_CTX_WORMGRAPH_V1,
             Self::EvidentialV2 => FIPS204_CTX_EVIDENTIAL_V2,
             Self::EvidentialV3 => FIPS204_CTX_EVIDENTIAL_V3,
@@ -125,13 +123,13 @@ impl Fips204Context {
             Self::RbbAttestV1 => FIPS204_CTX_RBB_ATTEST_V1,
             Self::ChainMldsa65V1 => FIPS204_CTX_CHAIN_MLDSA65_V1,
             Self::ReceiptEnvelopeV1 => FIPS204_CTX_RECEIPT_ENVELOPE_V1,
+            Self::HybridPqcV1 => FIPS204_CTX_HYBRID_PQC_V1,
         }
     }
 
     /// Stable human-readable label for the context.
     pub const fn name(self) -> &'static str {
         match self {
-            Self::LegacyEmpty => "legacy-empty",
             Self::WormgraphV1 => "arkhe-wormgraph-v1",
             Self::EvidentialV2 => "arkhe-evidential-v2",
             Self::EvidentialV3 => "arkhe-evidential-v3",
@@ -142,13 +140,13 @@ impl Fips204Context {
             Self::RbbAttestV1 => "ARKHE_RBB_ATTEST_V1",
             Self::ChainMldsa65V1 => "AKG:CHAIN:MLDSA65:v1",
             Self::ReceiptEnvelopeV1 => "arkhe-receipt-envelope-v1",
+            Self::HybridPqcV1 => "arkhe-hybrid-pqc-v1",
         }
     }
 
     /// Resolves raw context bytes against the canonical registry.
     pub fn from_bytes(ctx: &[u8]) -> Option<Self> {
         match ctx {
-            FIPS204_CTX_LEGACY_EMPTY => Some(Self::LegacyEmpty),
             FIPS204_CTX_WORMGRAPH_V1 => Some(Self::WormgraphV1),
             FIPS204_CTX_EVIDENTIAL_V2 => Some(Self::EvidentialV2),
             FIPS204_CTX_EVIDENTIAL_V3 => Some(Self::EvidentialV3),
@@ -159,6 +157,7 @@ impl Fips204Context {
             FIPS204_CTX_RBB_ATTEST_V1 => Some(Self::RbbAttestV1),
             FIPS204_CTX_CHAIN_MLDSA65_V1 => Some(Self::ChainMldsa65V1),
             FIPS204_CTX_RECEIPT_ENVELOPE_V1 => Some(Self::ReceiptEnvelopeV1),
+            FIPS204_CTX_HYBRID_PQC_V1 => Some(Self::HybridPqcV1),
             _ => None,
         }
     }
@@ -491,6 +490,7 @@ mod tests {
     fn fips204_context_registry_roundtrips_all_entries() {
         assert_eq!(Fips204Context::ALL.len(), 11);
         for &ctx in Fips204Context::ALL {
+            assert!(!ctx.as_bytes().is_empty());
             assert!(ctx.as_bytes().len() <= 255);
             assert!(Fips204Context::is_registered(ctx.as_bytes()));
             assert_eq!(Fips204Context::from_bytes(ctx.as_bytes()), Some(ctx));
@@ -500,5 +500,44 @@ mod tests {
             Some(Fips204Context::EvidentialV3)
         );
         assert!(!Fips204Context::is_registered(b"unknown-context"));
+    }
+
+    #[cfg(feature = "ml-dsa-65")]
+    #[test]
+    fn ml_dsa_65_verifies_evidential_v3_and_hybrid_pqc_v1() {
+        let (pk, sk) = keygen_ml_dsa_65_from_seed(&[0x77u8; 32]);
+        let pk_bytes = pk.to_bytes();
+
+        let checkpoint = b"arkhe-evidential-v3-checkpoint";
+        let ev_sig = sk
+            .sign_deterministic(checkpoint, FIPS204_CTX_EVIDENTIAL_V3)
+            .expect("sign evidential-v3");
+        assert_eq!(
+            verify_ml_dsa_65_with_context_bytes(
+                checkpoint,
+                &ev_sig,
+                &pk_bytes,
+                b"arkhe-evidential-v3"
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            verify_ml_dsa_65(checkpoint, &ev_sig, &pk_bytes, Fips204Context::EvidentialV2),
+            Err(SignatureError::InvalidSignature)
+        );
+
+        let hybrid_msg = b"arkhe-hybrid-pqc-payload";
+        let hyb_sig = sk
+            .sign_deterministic(hybrid_msg, FIPS204_CTX_HYBRID_PQC_V1)
+            .expect("sign hybrid-pqc-v1");
+        assert_eq!(
+            verify_ml_dsa_65_with_context_bytes(
+                hybrid_msg,
+                &hyb_sig,
+                &pk_bytes,
+                b"arkhe-hybrid-pqc-v1"
+            ),
+            Ok(())
+        );
     }
 }

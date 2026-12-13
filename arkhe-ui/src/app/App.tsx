@@ -16,7 +16,7 @@ function AppShell() {
   const { activeProfile } = useTrustRoots();
   const { announce } = useLiveAnnouncer();
   const [mode, setMode] = useState<VerifierMode>('ovb');
-  const { wasm, onRetryWasm } = useWasmVerifier();
+  const { wasm, onRetryWasm, onRestartVerifier } = useWasmVerifier();
 
   const tabs = useMemo<readonly VerifierShellTab<VerifierMode>[]>(
     () => [
@@ -49,7 +49,9 @@ function AppShell() {
               ? catalog.app.ovb.wasmReady
               : wasm.kind === 'failed'
                 ? catalog.app.ovb.wasmFailed
-                : catalog.app.ovb.wasmLoading}
+                : wasm.kind === 'recovering'
+                  ? catalog.app.ovb.wasmRecovering
+                  : catalog.app.ovb.wasmLoading}
           </span>
           <span className="ovb-pill ovb-pill--brand">{catalog.app.ovb.pqcBadge}</span>
         </div>
@@ -70,7 +72,11 @@ function AppShell() {
       onRetryWasm={onRetryWasm}
     >
       <TabPanel value="ovb">
-        <OvbVerifierPanel wasm={wasm} onAnnounceResult={announce} />
+        <OvbVerifierPanel
+          wasm={wasm}
+          onRestartVerifier={onRestartVerifier}
+          onAnnounceResult={announce}
+        />
       </TabPanel>
 
       <TabPanel value="legacy-json">

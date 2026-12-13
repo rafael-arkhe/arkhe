@@ -1,10 +1,12 @@
 # Especificação Compartilhada de Contextos FIPS 204 (ML-DSA-65)
 
-Este documento registra os contextos de separação de domínio (`ctx`) utilizados nas assinaturas pós-quânticas **ML-DSA-65 (NIST FIPS 204)** em toda a pilha Arkhe, garantindo interoperabilidade entre `arkhe` (`safe-core-monorepo` e `verification/arkhe-proof-release`) e os manifestos federados de conformidade em `quadratic-agi/tests/vectors/`.
+Este documento registra todos os contextos normativos **não vazios** de separação de domínio (`ctx`) utilizados nas assinaturas pós-quânticas **ML-DSA-65 (NIST FIPS 204)** em toda a pilha Arkhe, garantindo interoperabilidade entre `arkhe` (`safe-core-monorepo`), `arkhe-chain` e os manifestos federados de conformidade em `quadratic-agi/tests/vectors/`.
 
 ## 1. Contextos FIPS 204 Vigentes
 
-Todo vetor de teste ML-DSA-65 nos manifestos federados (`afir_mldsa65_v1.json` e `rfc0002_conformance_v1.json`) declara explicitamente o campo `fips204_context_hex` em hexadecimal minúsculo para eliminar qualquer ambiguidade entre pilhas.
+Todo assinador e verificador ativo na pilha Arkhe **DEVE** usar exclusivamente um dos contextos registrados abaixo. O contexto legado vazio (`b""`) foi removido da verificação ativa e é rejeitado em modo fail-closed (`SignatureError::UnregisteredContext`).
+
+Todo vetor de teste ML-DSA-65 nos manifestos federados (`afir_mldsa65_v1.json` e `rfc0002_conformance_v1.json`) declara explicitamente o campo `fips204_context_hex` não vazio em hexadecimal minúsculo para eliminar qualquer ambiguidade entre pilhas.
 
 | Domínio / Subsistemas | Constante Rust | Valor ASCII / Bytes | `fips204_context_hex` | Origem no Código |
 | :--- | :--- | :--- | :--- | :--- |
@@ -22,14 +24,15 @@ Todo vetor de teste ML-DSA-65 nos manifestos federados (`afir_mldsa65_v1.json` e
 
 ## 2. Regras Normativas de Verificação
 
-1. **Separação estrita de contexto**: uma assinatura gerada sob um contexto `ctx_a` DEVE ser rejeitada quando verificada sob qualquer contexto `ctx_b != ctx_a`, mesmo que a chave pública e a mensagem sejam idênticas.
-2. **Parâmetros ML-DSA-65 (FIPS 204)**:
+1. **Proibição de contexto vazio**: qualquer assinatura ou vetor que declare `ctx = &[]` (`fips204_context_hex = ""`) **DEVE** ser rejeitado fail-closed por todos os verificadores ativos.
+2. **Separação estrita de contexto**: uma assinatura gerada sob um contexto `ctx_a` DEVE ser rejeitada quando verificada sob qualquer contexto `ctx_b != ctx_a`, mesmo que a chave pública e a mensagem sejam idênticas.
+3. **Parâmetros ML-DSA-65 (FIPS 204)**:
    - Chave pública (`PK_LEN`): `1952` bytes (`3904` caracteres hex).
    - Assinatura (`SIG_LEN`): `3309` bytes (`6618` caracteres hex).
-   - Comprimento máximo de contexto FIPS 204: `255` bytes.
-3. **Adaptadores por pilha**:
+   - Comprimento de contexto FIPS 204: entre `1` e `255` bytes (somente contextos registrados em `Fips204Context::ALL`).
+4. **Adaptadores por pilha**:
    - `arkhe-verify` e `arkhe-mcp` delegam para `arkhe-verify-wasm` (`verify_ml_dsa_65`, `verify_ml_dsa_65_with_context`, `verify_signature_for_suite`).
-   - `arkhe-verify-core` e `arkhe-policy-verify-wasm` utilizam adaptador ML-DSA-65 local (`c2pa::mldsa65`), preservando `arkhe-verify-primitives` exclusivamente para Ed25519 sem dependência de `fips204`.
+   - `arkhe-verify-primitives` mantém o registro canônico `Fips204Context` compartilhado por toda a pilha.
 
 ## 3. Referência Cruzada de Vetores Federados
 

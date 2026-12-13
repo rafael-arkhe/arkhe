@@ -401,7 +401,7 @@ function createAllTenPhasesReport(includeUnmapped = false): OvbVerificationRepor
     phases.push({
       number: 11,
       key: 'custom_wasm_phase',
-      label: '11. Fase experimental em português',
+      label: '11. Experimental custom phase',
       ok: true,
       passedChecks: 1,
       totalChecks: 1,
@@ -460,12 +460,12 @@ describe('OVB phase label resolver and LangText fallback', () => {
 
     // Direct helper check
     const fallback = resolveOvbPhaseLabel(
-      { key: 'custom_wasm_phase', label: '11. Fase experimental em português' },
+      { key: 'custom_wasm_phase', label: '11. Experimental custom phase' },
       12,
       EN,
     );
     expect(fallback.isFallback).toBe(true);
-    expect(fallback.text).toBe('11. Fase experimental em português');
+    expect(fallback.text).toBe('11. Experimental custom phase');
 
     // 1) OvbVerifierPanel in English mode
     const verifierView = render(
@@ -492,7 +492,7 @@ describe('OVB phase label resolver and LangText fallback', () => {
       expect(verifierView.container.textContent).toContain(label);
     }
     const verifierFallbackLang = verifierView.container.querySelector(
-      '[data-testid="ovb-phase-11"] [data-slot="lang-text"][lang="pt-BR"]',
+      '[data-testid="ovb-phase-11"] [data-slot="lang-text"][lang="en"]',
     );
     expect(verifierFallbackLang?.textContent).toBe('11. Fase experimental em português');
   });

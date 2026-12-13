@@ -15,9 +15,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use arkhe_evidence_client::{
-    extract_spiffe_ids_from_cert_der, record_leaf_digest, Blake3Mmr, DaemonRequest, DaemonResponse,
-    EvidenceClientError, EvidenceRecord, EvidentialReceipt, SignedCheckpoint, SpiffeIdentity,
-    GENESIS_HASH, PROFILE_ID,
+    extract_spiffe_id_from_cert_der, record_leaf_digest, Blake3Mmr, DaemonRequest, DaemonResponse,
+    EvidenceClientError, EvidenceRecord, EvidentialReceipt, SignedCheckpoint,
+    SpiffeClientCertVerifier, SpiffeIdentity, GENESIS_HASH, PROFILE_ID,
 };
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::server::WebPkiClientVerifier;
@@ -111,7 +111,7 @@ impl MtlsServerConfig {
 
         #[allow(deprecated)]
         let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let client_verifier =
+        let webpki_verifier =
             WebPkiClientVerifier::builder_with_provider(Arc::new(root_store), provider.clone())
                 .build()
                 .map_err(|e| {
@@ -119,6 +119,10 @@ impl MtlsServerConfig {
                         "falha ao construir verificador mTLS de clientes: {e}"
                     ))
                 })?;
+        let client_verifier = Arc::new(SpiffeClientCertVerifier::new(
+            webpki_verifier,
+            self.allowed_client_spiffe_ids.clone(),
+        ));
 
         let config = ServerConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
@@ -132,18 +136,14 @@ impl MtlsServerConfig {
         Ok(Arc::new(config))
     }
 
-    /// Verifica se o certificado de cliente apresentado contém uma URI SAN SPIFFE autorizada.
+    /// Verifica se o certificado de cliente apresentado contém exatamente uma URI SAN SPIFFE autorizada.
     pub fn authorize_client_cert_der(
         &self,
         cert_der: &[u8],
     ) -> Result<SpiffeIdentity, EvidenceClientError> {
-        let spiffe_uris = extract_spiffe_ids_from_cert_der(cert_der);
-        for uri in spiffe_uris {
-            if let Ok(id) = SpiffeIdentity::parse(&uri) {
-                if self.allowed_client_spiffe_ids.contains(&id) {
-                    return Ok(id);
-                }
-            }
+        let id = extract_spiffe_id_from_cert_der(cert_der)?;
+        if self.allowed_client_spiffe_ids.contains(&id) {
+            return Ok(id);
         }
         Err(EvidenceClientError::SpiffeIdentityMismatch(
             "certificado mTLS do cliente não apresenta identidade SPIFFE autorizada".to_string(),
