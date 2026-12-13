@@ -67,6 +67,16 @@ export {
   statusBadgeVariants,
 } from './StatusBadge';
 export {
+  Tab,
+  TabList,
+  type TabListProps,
+  TabPanel,
+  type TabPanelProps,
+  type TabProps,
+  Tabs,
+  type TabsProps,
+} from './Tabs';
+export {
   TechnicalDetails,
   type TechnicalDetailsProps,
 } from './TechnicalDetails';

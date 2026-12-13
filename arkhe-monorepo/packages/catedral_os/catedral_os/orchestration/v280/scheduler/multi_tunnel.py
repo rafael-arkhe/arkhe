@@ -15,7 +15,6 @@ import logging
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from typing import Dict, List, Optional
 
 import numpy as np
 
@@ -56,10 +55,10 @@ class TunnelWorker:
 class MultiTunnelScheduler:
     """Gerencia N tuneis de coerencia em paralelo."""
 
-    def __init__(self, num_tunnels: int = 4, seed: Optional[int] = None):
+    def __init__(self, num_tunnels: int = 4, seed: int | None = None):
         self.num_tunnels = num_tunnels
-        self.workers: List[TunnelWorker] = []
-        self.executor: Optional[ThreadPoolExecutor] = None
+        self.workers: list[TunnelWorker] = []
+        self.executor: ThreadPoolExecutor | None = None
         self.seed = seed
 
     def add_worker(self, decider, initial_state) -> int:
@@ -99,10 +98,10 @@ class MultiTunnelScheduler:
                 worker.step_once()
 
     # ------------------------------------------------------------------ #
-    def get_states(self) -> List[Dict]:
+    def get_states(self) -> list[dict]:
         return [w.state for w in self.workers]
 
-    def get_summary(self) -> Dict:
+    def get_summary(self) -> dict:
         avg_phi = float(np.mean([w.state.phi_total for w in self.workers])) if self.workers else 0.0
         return {
             "num_tunnels": self.count,

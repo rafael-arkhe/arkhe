@@ -7,8 +7,9 @@ and standardized provenance/hyperparameter envelopes for ``arkhe_rsi_v3_1.py``,
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any
 
 import rsi_evidence
 

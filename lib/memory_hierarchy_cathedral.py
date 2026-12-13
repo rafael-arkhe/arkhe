@@ -8,7 +8,6 @@
 import random
 from dataclasses import dataclass
 from enum import Enum
-from typing import Dict, List
 
 
 class AccessPattern(Enum):
@@ -89,10 +88,10 @@ class MemoryHierarchyCathedral:
         self.numa_remote_latency = 200  # cycles
 
         # Cathedral substrate memory profiles
-        self.substrate_profiles: Dict[int, MemoryAccessPattern] = {}
+        self.substrate_profiles: dict[int, MemoryAccessPattern] = {}
 
         # Simulated cache state (simplified LRU per level)
-        self._cache_state: Dict[str, set] = {
+        self._cache_state: dict[str, set] = {
             "L1d": set(),
             "L2": set(),
             "L3": set(),
@@ -102,7 +101,7 @@ class MemoryHierarchyCathedral:
         """Register a substrate's memory access pattern."""
         self.substrate_profiles[substrate_id] = profile
 
-    def cache_footprint(self, substrate_id: int) -> Dict:
+    def cache_footprint(self, substrate_id: int) -> dict:
         """
         Calculate cache footprint for a substrate.
 
@@ -165,7 +164,7 @@ class MemoryHierarchyCathedral:
         hit_rate = base_hit_rate - pattern_penalty + locality_bonus - size_penalty
         return max(0.0, min(1.0, hit_rate))
 
-    def optimize_data_layout(self, substrate_id: int) -> Dict:
+    def optimize_data_layout(self, substrate_id: int) -> dict:
         """
         Suggest data layout optimizations for a substrate.
 
@@ -279,7 +278,7 @@ class MemoryHierarchyCathedral:
             "recommendations": recommendations,
         }
 
-    def simulate_access(self, substrate_id: int, num_accesses: int = 10000) -> Dict:
+    def simulate_access(self, substrate_id: int, num_accesses: int = 10000) -> dict:
         """
         Simulate memory accesses and report performance metrics.
         """
@@ -372,7 +371,7 @@ class MemoryHierarchyCathedral:
             "access_pattern": profile.access_pattern,
         }
 
-    def compare_substrates(self, substrate_ids: List[int]) -> Dict:
+    def compare_substrates(self, substrate_ids: list[int]) -> dict:
         """Compare memory performance across multiple substrates."""
         results = []
         for sid in substrate_ids:
@@ -442,7 +441,7 @@ class MemoryHierarchyCathedral:
 
         return "\n".join(report_lines)
 
-    def drepper_rules_summary(self) -> Dict:
+    def drepper_rules_summary(self) -> dict:
         """Return Drepper's key rules as Cathedral principles."""
         return {
             "principle_1": {

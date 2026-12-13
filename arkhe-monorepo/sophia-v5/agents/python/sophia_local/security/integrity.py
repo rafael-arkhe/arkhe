@@ -12,7 +12,6 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional
 
 
 @dataclass
@@ -21,8 +20,8 @@ class IntegrityMonitor:
 
     watch_dir: Path = field(default_factory=lambda: Path("."))
     baseline_path: Path = field(default_factory=lambda: Path("file_hashes.json"))
-    critical_files: List[Path] = field(default_factory=list)
-    alerts: List[str] = field(default_factory=list)
+    critical_files: list[Path] = field(default_factory=list)
+    alerts: list[str] = field(default_factory=list)
     interval_s: int = 60
 
     def __post_init__(self) -> None:
@@ -37,8 +36,8 @@ class IntegrityMonitor:
                 h.update(chunk)
         return h.hexdigest()
 
-    def _files(self) -> List[Path]:
-        files: List[Path] = [Path(f) for f in self.critical_files if Path(f).is_file()]
+    def _files(self) -> list[Path]:
+        files: list[Path] = [Path(f) for f in self.critical_files if Path(f).is_file()]
         root = Path(self.watch_dir)
         if root.is_dir():
             for p in sorted(root.rglob("*")):
@@ -46,15 +45,14 @@ class IntegrityMonitor:
                     files.append(p)
         return files
 
-    def build_baseline(self) -> Dict[str, str]:
+    def build_baseline(self) -> dict[str, str]:
         baseline = {str(f): self._sha256(f) for f in self._files()}
         self.baseline_path.parent.mkdir(parents=True, exist_ok=True)
-        self.baseline_path.write_text(json.dumps(baseline, indent=2, sort_keys=True),
-                                      encoding="utf-8")
+        self.baseline_path.write_text(json.dumps(baseline, indent=2, sort_keys=True), encoding="utf-8")
         return baseline
 
-    def check_integrity(self) -> List[str]:
-        new_alerts: List[str] = []
+    def check_integrity(self) -> list[str]:
+        new_alerts: list[str] = []
         try:
             baseline = json.loads(self.baseline_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
@@ -70,7 +68,7 @@ class IntegrityMonitor:
             self.alerts.extend(new_alerts)
         return new_alerts
 
-    def run_continuous(self, interval_s: Optional[int] = None) -> None:
+    def run_continuous(self, interval_s: int | None = None) -> None:
         self.running = True
 
         def monitor_loop() -> None:
@@ -83,7 +81,7 @@ class IntegrityMonitor:
     def stop(self) -> None:
         self.running = False
 
-    def recent_alerts(self, n: int = 10) -> List[str]:
+    def recent_alerts(self, n: int = 10) -> list[str]:
         with self._lock:
             return self.alerts[-n:]
 

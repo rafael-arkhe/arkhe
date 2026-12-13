@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Dict, List
-
 from . import v86, v87, v98, v100, v145, v152, v280, v294, v304
 from .base import ReleaseProfile
 
-PROFILES: Dict[str, ReleaseProfile] = {
+PROFILES: dict[str, ReleaseProfile] = {
     "v86": v86.PROFILE,
     "v87": v87.PROFILE,
     "v98": v98.PROFILE,
@@ -31,7 +29,7 @@ def get_profile(name: str) -> ReleaseProfile:
     return PROFILES[key]
 
 
-def list_profiles() -> List[str]:
+def list_profiles() -> list[str]:
     """Return all registered release profile names in release order."""
     return list(PROFILES.keys())
 

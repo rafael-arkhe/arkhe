@@ -14,16 +14,15 @@ Correções v5 (Auditoria de Física e CCA):
 - C4: Validação estrita de dimensões mantida.
 """
 
-import os
+import logging
 import secrets
 import time
-import numpy as np
-from scipy.signal import cheby1, filtfilt
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-import logging
+from dataclasses import dataclass
 from enum import Enum
-from typing import Dict, List, Optional, Tuple, Any
-from dataclasses import dataclass, field
+
+import numpy as np
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from scipy.signal import cheby1, filtfilt
 
 try:
     from scipy.linalg import svd
@@ -71,7 +70,7 @@ class SSVEPProcessor:
         ]
         self._ref_signals = self._generate_reference_signals()
 
-    def _generate_reference_signals(self) -> Dict[float, np.ndarray]:
+    def _generate_reference_signals(self) -> dict[float, np.ndarray]:
         """Referências seno/cosseno (fundamental + 2º harmônico) no tempo."""
         refs = {}
         t = np.linspace(0, self.window_sec, self.n_samples, endpoint=False)
@@ -83,7 +82,7 @@ class SSVEPProcessor:
             refs[freq] = np.column_stack([sin, cos, sin2, cos2])
         return refs
 
-    def _apply_filter_bank(self, signal: np.ndarray) -> List[np.ndarray]:
+    def _apply_filter_bank(self, signal: np.ndarray) -> list[np.ndarray]:
         """Filtros Chebyshev reais aplicados no domínio do tempo."""
         filtered = []
         for bank in self.filter_banks:
@@ -112,7 +111,7 @@ class SSVEPProcessor:
         # Correlação canônica no [0,1]
         return float(np.sqrt(np.clip(np.max(np.real(eigvals)), 0.0, 1.0)))
 
-    def _fbcca_classify(self, filtered_bands: List[np.ndarray]) -> Tuple[float, float]:
+    def _fbcca_classify(self, filtered_bands: list[np.ndarray]) -> tuple[float, float]:
         """
         Filter Bank CCA (FBCCA). Compara cada banda filtrada (tempo) com as
         referências (tempo), ponderando as bandas e somando.
@@ -139,7 +138,7 @@ class SSVEPProcessor:
 
         return best_freq, float(best_total_score)
 
-    def process_signal(self, raw_signal: np.ndarray) -> Dict:
+    def process_signal(self, raw_signal: np.ndarray) -> dict:
         """Processa o sinal EEG e classifica o comando SSVEP."""
         assert isinstance(raw_signal, np.ndarray), "Input must be numpy array"
         assert raw_signal.ndim == 2, "Signal must be 2D (samples, channels)"
@@ -226,7 +225,7 @@ class STCMetasurface:
         # Saturado em [-1, 1] para arcsin bem definido
         return float(np.clip(raw, -1.0, 1.0))
 
-    def generate_harmonic_beam(self, harmonic: HarmonicChannel) -> Dict:
+    def generate_harmonic_beam(self, harmonic: HarmonicChannel) -> dict:
         """
         Física STC corrigida: devolve o ângulo calculado a partir da relação
         sin(theta_m) = m*lambda/(d*N) usando o índice de modulação adimensional.
@@ -278,7 +277,7 @@ class HarmonicCipherSplit:
     """Criptografia AES-GCM com divisão do ciphertext em canais harmônicos."""
 
     @staticmethod
-    def encrypt(plaintext: bytes) -> Tuple[bytes, bytes, bytes]:
+    def encrypt(plaintext: bytes) -> tuple[bytes, bytes, bytes]:
         key = secrets.token_bytes(32)
         nonce = secrets.token_bytes(12)
         aesgcm = AESGCM(key)
@@ -291,7 +290,7 @@ class HarmonicCipherSplit:
         return aesgcm.decrypt(nonce, ciphertext, None)
 
     @staticmethod
-    def split_ciphertext(ciphertext: bytes) -> Tuple[bytes, bytes]:
+    def split_ciphertext(ciphertext: bytes) -> tuple[bytes, bytes]:
         mid = len(ciphertext) // 2
         return ciphertext[:mid], ciphertext[mid:]
 
@@ -304,27 +303,35 @@ class HarmonicCipherSplit:
 # 5. SUBSTRATO 257 v5 — COMPLETO
 # ============================================================================
 
+
 class Substrate257BSTCM:
     """
     Substrato 257 v5 — Brain Space-Time-Coding Metasurface.
     Pipeline: SSVEP(FBCCA) -> comando -> STC(beam) -> AES-GCM -> relatório.
     """
 
-    def __init__(self, sampling_rate: int = 512, window_sec: float = 4.0,
-                 confidence_threshold: float = 0.3, prolog_bridge=None,
-                 wormgraph=None):
+    def __init__(
+        self,
+        sampling_rate: int = 512,
+        window_sec: float = 4.0,
+        confidence_threshold: float = 0.3,
+        prolog_bridge=None,
+        wormgraph=None,
+    ):
         self.prolog = prolog_bridge
         self.wormgraph = wormgraph
-        self.ssvep = SSVEPProcessor(sampling_rate=sampling_rate,
-                                    window_sec=window_sec,
-                                    confidence_threshold=confidence_threshold)
+        self.ssvep = SSVEPProcessor(
+            sampling_rate=sampling_rate,
+            window_sec=window_sec,
+            confidence_threshold=confidence_threshold,
+        )
         self.metasurface = STCMetasurface()
-        self.history: List[Dict] = []
+        self.history: list[dict] = []
 
-    def process_signal(self, raw_signal: np.ndarray) -> Dict:
+    def process_signal(self, raw_signal: np.ndarray) -> dict:
         """Classifica o SSVEP e gera a diretriz de feixe STC."""
         result = self.ssvep.process_signal(raw_signal)
-        command = result['command']
+        command = result["command"]
 
         if command == -1:  # ruído rejeitado
             beam = None
@@ -355,7 +362,7 @@ class Substrate257BSTCM:
 
         return {"classification": result, "beam": beam}
 
-    def get_status(self) -> Dict:
+    def get_status(self) -> dict:
         return {
             "n_signals": len(self.history),
             "last": self.history[-1] if self.history else None,

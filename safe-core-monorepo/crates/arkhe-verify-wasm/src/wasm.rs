@@ -275,6 +275,44 @@ pub fn verify_mmr_consistency_v2(old_root_hex: &str, new_root_hex: &str, proof_j
     crate::mmr::verify_mmr_consistency_v2_inner(old_root_hex, new_root_hex, proof_json).is_ok()
 }
 
+/// Confere, em modo somente leitura, um checkpoint `arkhe-mmr@1` (emitido por
+/// `arkhe-wormgraph`) serializado em JSON (`ArkheMmrAt1Checkpoint`).
+///
+/// Valida `leaf_count`, `mmr_size`, `profile_digest_hex` (quando presente) e o
+/// bagging de picos com `mmr_size` em big-endian. Nunca entra em pânico nem
+/// lança exceção; devolve `false` para entradas inválidas.
+#[wasm_bindgen]
+pub fn verify_arkhe_mmr_at_1_checkpoint(checkpoint_json: &str) -> bool {
+    let Ok(checkpoint) = serde_json::from_str::<crate::mmr::ArkheMmrAt1Checkpoint>(checkpoint_json)
+    else {
+        return false;
+    };
+    crate::mmr::verify_arkhe_mmr_at_1_checkpoint_inner(&checkpoint, None).is_ok()
+}
+
+/// Confere um checkpoint `arkhe-mmr@1` regenerando picos e raiz a partir de um
+/// array JSON de `record_hashes` em hex (32 bytes cada).
+///
+/// Nunca entra em pânico nem lança exceção; devolve `false` para entradas inválidas.
+#[wasm_bindgen]
+pub fn verify_arkhe_mmr_at_1_records(checkpoint_json: &str, record_hashes_hex_json: &str) -> bool {
+    let Ok(checkpoint) = serde_json::from_str::<crate::mmr::ArkheMmrAt1Checkpoint>(checkpoint_json)
+    else {
+        return false;
+    };
+    let Ok(hashes_hex) = serde_json::from_str::<Vec<String>>(record_hashes_hex_json) else {
+        return false;
+    };
+    let mut records = Vec::with_capacity(hashes_hex.len());
+    for hash_hex in &hashes_hex {
+        let Ok(digest) = decode_fixed_hex::<32>(hash_hex) else {
+            return false;
+        };
+        records.push(digest);
+    }
+    crate::mmr::verify_arkhe_mmr_at_1_checkpoint_inner(&checkpoint, Some(&records)).is_ok()
+}
+
 /// §2.1 — confere que ao menos `threshold` witnesses **distintos** e
 /// confiáveis assinaram `subject`.
 ///
@@ -750,6 +788,7 @@ mod tests {
         let (pk, _) = crate::pqc::deterministic_mldsa65_keypair(4242);
         let trust_root_json = format!("[\"{}\"]", encode_hex(&pk));
 
+        #[allow(deprecated)]
         let unanchored: serde_json::Value =
             serde_json::from_str(&verify_ovb_bundle(&bundle)).expect("JSON válido");
         assert_eq!(unanchored["ok"], false);
@@ -771,59 +810,67 @@ mod tests {
     }
 
     #[test]
-    fn ovb_wasm_with_locale_localizes_reports_and_errors() {
-        let bundle = crate::ovb::build_demo_ovb_bundle(2, 4242).expect("build demo bundle");
-        let (pk, _) = crate::pqc::deterministic_mldsa65_keypair(4242);
-        let trust_root_json = format!("[\"{}\"]", encode_hex(&pk));
+    fn wasm_verifies_evidential_v3_and_arkhe_mmr_at_1_checkpoints() {
+        // 1. ML-DSA-65 sob contexto `arkhe-evidential-v3` via superfície WASM.
+        let (pk, sk) = arkhe_pqc_core::keygen_ml_dsa_65_from_seed(&[0x77u8; 32]);
+        let pk_hex = encode_hex(&pk.to_bytes());
+        let trust_root = format!("[\"{pk_hex}\"]");
+        let payload = b"arkhe-evidential/checkpoint/v3-tee-pqc:wasm";
+        let sig = sk
+            .sign_deterministic(payload, b"arkhe-evidential-v3")
+            .expect("sign");
+        let ctx_v3_hex = "61726b68652d65766964656e7469616c2d7633";
+        assert!(verify_ml_dsa_65_with_context(
+            payload,
+            &sig,
+            &pk_hex,
+            &trust_root,
+            ctx_v3_hex
+        ));
+        // Contexto não registrado retorna false sem pânico.
+        assert!(!verify_ml_dsa_65_with_context(
+            payload,
+            &sig,
+            &pk_hex,
+            &trust_root,
+            "756e72656769737465726564"
+        ));
 
-        let en_ok: serde_json::Value = serde_json::from_str(&verify_ovb_bundle_with_locale(
-            &bundle,
-            &trust_root_json,
-            "en-US",
-        ))
-        .expect("valid JSON");
-        assert_eq!(en_ok["ok"], true);
-        assert_eq!(en_ok["locale"], "en-US");
-        assert_eq!(
-            en_ok["phases"][0]["checks"][0]["label"],
-            "ZIP structure and archive size"
-        );
+        // 2. Checkpoint `arkhe-mmr@1` canônico de 7 folhas do `arkhe-wormgraph`.
+        let checkpoint_json = serde_json::json!({
+            "leaf_count": 7,
+            "mmr_size": 11,
+            "root_hex": "5b72738d4f0581752327a48be16dae227da624f7e0316b39f512f1f787fbdb64",
+            "peaks_hex": [
+                "ff55b1c86c203cbc5c84a79803d4f921e317a8e72c0645535db4c1cc2e7d5d94",
+                "3e405514d5bd48d670e457b92c484d3f6089cb692472e9c2ffc6a68415ba1543",
+                "fbb0dc973121b4536952de0370b3dfd5cc1eb45c432d8b7c33e8142cc9fb91ed"
+            ],
+            "profile_digest_hex": crate::mmr::ARKHE_MMR_AT_1_PROFILE_DIGEST_HEX
+        })
+        .to_string();
+        assert!(verify_arkhe_mmr_at_1_checkpoint(&checkpoint_json));
+        assert!(!verify_arkhe_mmr_at_1_checkpoint("not-json"));
 
-        let pt_pt_ok: serde_json::Value = serde_json::from_str(&verify_ovb_bundle_with_locale(
-            &bundle,
-            &trust_root_json,
-            "pt-PT",
-        ))
-        .expect("valid JSON");
-        assert_eq!(pt_pt_ok["ok"], true);
-        assert_eq!(pt_pt_ok["locale"], "pt-PT");
-        assert_eq!(
-            pt_pt_ok["phases"][0]["checks"][0]["label"],
-            "Estrutura ZIP e tamanho do ficheiro"
-        );
+        let record_hashes: Vec<String> = (1..=7u8)
+            .map(|v| {
+                let mut b = [0u8; 32];
+                b[31] = v;
+                encode_hex(&b)
+            })
+            .collect();
+        let records_json = serde_json::to_string(&record_hashes).expect("serializa");
+        assert!(verify_arkhe_mmr_at_1_records(
+            &checkpoint_json,
+            &records_json
+        ));
 
-        // Empty trust root returns localized untrusted_signer report.
-        let en_unanchored: serde_json::Value =
-            serde_json::from_str(&verify_ovb_bundle_with_locale(&bundle, "", "en"))
-                .expect("valid JSON");
-        assert_eq!(en_unanchored["ok"], false);
-        assert_eq!(en_unanchored["verdict_kind"], "untrusted_signer");
-        assert_eq!(en_unanchored["locale"], "en-US");
-        assert!(en_unanchored["error"]
-            .as_str()
-            .expect("error string")
-            .contains("untrusted signer"));
-
-        // Malformed trust root returns localized invalid trust root error.
-        let en_bad_tr: serde_json::Value =
-            serde_json::from_str(&verify_ovb_bundle_with_locale(&bundle, "not-json", "en-US"))
-                .expect("valid JSON");
-        assert_eq!(en_bad_tr["ok"], false);
-        assert_eq!(en_bad_tr["verdict_kind"], "untrusted_signer");
-        assert_eq!(en_bad_tr["locale"], "en-US");
-        assert!(en_bad_tr["error"]
-            .as_str()
-            .expect("error string")
-            .contains("invalid trust root"));
+        let mut bad_records = record_hashes;
+        bad_records[4] = "00".repeat(32);
+        let bad_records_json = serde_json::to_string(&bad_records).expect("serializa");
+        assert!(!verify_arkhe_mmr_at_1_records(
+            &checkpoint_json,
+            &bad_records_json
+        ));
     }
 }

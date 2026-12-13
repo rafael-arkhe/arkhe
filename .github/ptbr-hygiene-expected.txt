@@ -43,8 +43,6 @@ pt-pt-term:arkhe-ui/src/app/gguf-adapter.ts
 pt-pt-term:arkhe-ui/src/app/hashtree-updater-guest.ts
 pt-pt-term:arkhe-ui/src/app/intake-parser.test.ts
 pt-pt-term:arkhe-ui/src/app/intake-parser.ts
-pt-pt-term:arkhe-ui/src/app/ovb-app.test.tsx
-pt-pt-term:arkhe-ui/src/app/sample-fixture.ts
 pt-pt-term:arkhe-ui/src/app/trust-root-store.test.ts
 pt-pt-term:arkhe-ui/src/app/trust-root-store.ts
 pt-pt-term:arkhe-ui/src/app/updater-adapter.test.ts
