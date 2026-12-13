@@ -343,6 +343,22 @@ describe('verify-adapter sobre o alvo `web` do arkhe-verify-wasm', () => {
     const emptyRootReport = verify.verifyOvbBundle(demoBytes, '[]');
     expect(emptyRootReport.ok).toBe(false);
     expect(emptyRootReport.phases[2].ok).toBe(false);
+
+    // Trust root omitido ou string vazia falha fechado na Fase 3.6 (OVB_NO_TRUST_ROOT)
+    for (const omittedReport of [
+      verify.verifyOvbBundle(demoBytes),
+      verify.verifyOvbBundle(demoBytes, ''),
+    ]) {
+      expect(omittedReport.ok).toBe(false);
+      expect(omittedReport.verdictKind).toBe('untrusted_signer');
+      expect(omittedReport.phases[2].ok).toBe(false);
+      const omittedCheck36 = omittedReport.phases[2].checks.find((c) => c.id === '3.6');
+      expect(omittedCheck36).toBeDefined();
+      expect(omittedCheck36?.ok).toBe(false);
+      if (omittedCheck36?.code !== undefined) {
+        expect(omittedCheck36.code).toBe('OVB_NO_TRUST_ROOT');
+      }
+    }
   });
 
   it('NEGATIVO (.ovb tamper): alterar 1 byte no recibo #04 falha Integridade de ficheiros, Recibos AFiR e MMR', () => {
