@@ -804,9 +804,7 @@ def check_docs_language(
         if config is not None
         else GLOSSARY_SELF_FILES
     )
-    docs_ignore_globs = (
-        config.docs_language_ignore_globs if config is not None else ("docs/en/**",)
-    )
+    docs_ignore_globs = config.docs_language_ignore_globs if config is not None else ("docs/en/**",)
     doc_files = [
         f
         for f in files
