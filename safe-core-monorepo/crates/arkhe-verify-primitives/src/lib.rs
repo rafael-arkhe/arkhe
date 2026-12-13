@@ -19,6 +19,7 @@ pub mod merkle;
 pub mod ml_dsa_44;
 #[cfg(feature = "ml-dsa-65")]
 pub mod ml_dsa_65;
+pub mod mmr_profile;
 pub mod signature;
 
 pub use envelope::{
@@ -44,6 +45,7 @@ pub use merkle::{
 pub use ml_dsa_44::{verify_ml_dsa_44_with_public_key, MlDsa44Error, MlDsa44PublicKey};
 #[cfg(feature = "ml-dsa-65")]
 pub use ml_dsa_65::{verify_ml_dsa_65_with_public_key, MlDsa65Error, MlDsa65PublicKey};
+pub use mmr_profile::{MmrProfile, MmrProfileError, MmrProfilePolicy};
 #[cfg(feature = "ml-dsa-44")]
 pub use signature::{
     parse_ml_dsa_44_public_key, verify_ml_dsa_44, verify_ml_dsa_44_with_context_bytes,

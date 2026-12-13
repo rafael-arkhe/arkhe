@@ -720,16 +720,22 @@ mod tests {
         let (pk3, sk3) = keygen_ml_dsa_65_from_seed(&[13u8; 32]);
         let (pk_log, sk_log) = keygen_ml_dsa_65_from_seed(&[14u8; 32]);
 
-        let sig1 = sk1.sign_deterministic(&subject, &[]).expect("sig1");
-        let sig2 = sk2.sign_deterministic(&subject, &[]).expect("sig2");
-        let sig3 = sk3.sign_deterministic(&subject, &[]).expect("sig3");
+        let sig1 = sk1
+            .sign_deterministic(&subject, crate::pqc::ML_DSA_CONTEXT)
+            .expect("sig1");
+        let sig2 = sk2
+            .sign_deterministic(&subject, crate::pqc::ML_DSA_CONTEXT)
+            .expect("sig2");
+        let sig3 = sk3
+            .sign_deterministic(&subject, crate::pqc::ML_DSA_CONTEXT)
+            .expect("sig3");
 
         let payload_b64 = base64_encode(&payload);
         let set_payload =
             canonical_rekor_set_payload(&payload_b64, 1_700_000_050, "pqc-log", leaf_index)
                 .expect("set payload");
         let set_sig = sk_log
-            .sign_deterministic(&set_payload, &[])
+            .sign_deterministic(&set_payload, crate::pqc::ML_DSA_CONTEXT)
             .expect("set sig");
 
         let pk1_hex = encode_hex(&pk1.to_bytes());
@@ -1402,9 +1408,15 @@ mod tests {
         let (pk2, sk2) = keygen_ml_dsa_65_from_seed(&[22u8; 32]);
         let (pk3, sk3) = keygen_ml_dsa_65_from_seed(&[23u8; 32]);
 
-        let sig1 = sk1.sign_deterministic(&subject, &[]).expect("sig1");
-        let sig2 = sk2.sign_deterministic(&subject, &[]).expect("sig2");
-        let sig3 = sk3.sign_deterministic(&subject, &[]).expect("sig3");
+        let sig1 = sk1
+            .sign_deterministic(&subject, crate::pqc::ML_DSA_CONTEXT)
+            .expect("sig1");
+        let sig2 = sk2
+            .sign_deterministic(&subject, crate::pqc::ML_DSA_CONTEXT)
+            .expect("sig2");
+        let sig3 = sk3
+            .sign_deterministic(&subject, crate::pqc::ML_DSA_CONTEXT)
+            .expect("sig3");
 
         // Chave Ed25519 confiável assinando um SET `v1-classic` para o mesmo payload e índice.
         let classic_log_sk = signing_key(5);

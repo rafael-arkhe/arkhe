@@ -94,6 +94,10 @@ jobs:
         with:
           persist-credentials: false
 
+      # O arkhe-ui importa os bindings tipados do pacote local do workspace
+      # `@arkhe/verify-wasm` (`packages/verify-wasm/dist`), que é saída de build
+      # e não entra no git. Sem construí-lo e validá-lo primeiro, o typecheck
+      # falha na fronteira do pacote.
       - name: Setup Node (fixado pelo manifesto)
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -143,6 +147,10 @@ jobs:
           cargo fmt -p arkhe-verify-wasm -- --check
           cargo clippy -p arkhe-verify-wasm --all-targets -- -D warnings
           cargo test -p arkhe-verify-wasm --no-fail-fast
+
+      - name: Validar sintaxe do script ensure-wasm.mjs
+        working-directory: arkhe-ui
+        run: node --check scripts/ensure-wasm.mjs
 
       - name: Compilar arkhe-verify-wasm a partir do código-fonte (--local)
         working-directory: arkhe-ui
@@ -230,6 +238,9 @@ jobs:
           name: arkhe-verify-wasm-web-${{ needs.toolchain.outputs.artifact-version }}-${{ github.sha }}
           path: wasm-artifact
 
+      - name: Validar sintaxe do script ensure-wasm.mjs
+        run: node --check scripts/ensure-wasm.mjs
+
       - name: Instalar dependências
         run: npm ci
 
@@ -250,7 +261,12 @@ jobs:
           ARKHE_WASM_MANIFEST_PATH: ${{ github.workspace }}/wasm-artifact/manifest.json
         run: npm run typecheck
 
-      - name: Testes unitários + cobertura
+      - name: Testes unitários
+        env:
+          ARKHE_WASM_MANIFEST_PATH: ${{ github.workspace }}/wasm-artifact/manifest.json
+        run: npm test
+
+      - name: Cobertura de testes unitários
         env:
           ARKHE_WASM_MANIFEST_PATH: ${{ github.workspace }}/wasm-artifact/manifest.json
         run: npm run test:coverage

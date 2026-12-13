@@ -19,7 +19,85 @@ if str(RSI_DIR) not in sys.path:
 
 import arkhe_rsi_v3_1 as v31
 import arkhe_rsi_v3_3 as v33
+import rsi_core  # noqa: E402
 import rsi_evidence
+
+SHARED_CORE_SYMBOLS = (
+    "DEFAULT_DIM",
+    "DEFAULT_ENSEMBLE_N",
+    "DEFAULT_SEED",
+    "DEFAULT_PERT",
+    "DEFAULT_LR",
+    "DEFAULT_STEPS",
+    "DEFAULT_MODE",
+    "DEFAULT_OPTIMIZER",
+    "DEFAULT_OUTPUT_DIR",
+    "DEFAULT_CLIP_NORM",
+    "DEFAULT_WEIGHT_DECAY",
+    "DEFAULT_MAX_WEIGHT_NORM",
+    "DEFAULT_MAX_SPECTRAL_NORM",
+    "DEFAULT_MAX_1D_RMS",
+    "DEFAULT_WARMUP_STEPS",
+    "FIXED_ENSEMBLE_KEY",
+    "RSIState",
+    "R_operator",
+    "membrane",
+    "sample_pair",
+    "_normalized_membrane",
+    "_normalized_membrane_batch",
+    "density_matrix",
+    "gram_matrix",
+    "von_neumann_entropy",
+    "entropy_from_ensemble",
+    "purity",
+    "fidelity",
+    "visibility",
+    "effective_rank",
+    "AdamState",
+    "SgdState",
+    "adam_init",
+    "sgd_init",
+    "_cap_param_norm",
+    "adam_update",
+    "sgd_update",
+    "_all_finite",
+    "_global_norm",
+    "_clip",
+    "_get_git_commit",
+    "write_metadata_sidecar",
+)
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize("mod,grad_key", [(v31, "global_norm"), (v33, "grad_norm")])
+def test_shared_rsi_core_reexports_and_deterministic_trajectories(mod, grad_key):
+    """Both scripts must re-export shared rsi_core symbols and keep deterministic trajectories."""
+    for sym in SHARED_CORE_SYMBOLS:
+        assert hasattr(mod, sym), f"{mod.__name__} missing shared symbol {sym}"
+        assert getattr(mod, sym) is getattr(rsi_core, sym), (
+            f"{mod.__name__}.{sym} must be re-exported directly from rsi_core"
+        )
+
+    def _run():
+        root = random.PRNGKey(2025)
+        k_init, k_train, k_eval = random.split(root, 3)
+        st = mod.RSIState(dim=16, key=k_init)
+        return mod.train(
+            st,
+            k_train,
+            steps=5,
+            lr=0.02,
+            mode="sharp",
+            n_samples=8,
+            eval_key=k_eval,
+        )
+
+    h1 = _run()
+    h2 = _run()
+    assert h1["aborted"] is False
+    assert h2["aborted"] is False
+    for key in ("S", "P", "V", "F", "eff_rank", "loss", grad_key, "weight_norm"):
+        assert np.array_equal(np.asarray(h1[key]), np.asarray(h2[key]))
 
 
 @pytest.mark.fast

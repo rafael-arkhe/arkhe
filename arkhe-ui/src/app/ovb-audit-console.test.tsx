@@ -127,6 +127,7 @@ function buildReport(tamperedIndex: number | null): OvbVerificationReport {
 
   return {
     ok: !isTampered,
+    verdictKind: isTampered ? 'integrity_violation' : 'verified',
     passedPhases: isTampered ? 6 : 10,
     totalPhases: 10,
     passedChecks: isTampered ? 40 : 44,
@@ -362,7 +363,7 @@ describe('Tabbed OVB Audit Console', () => {
     );
   });
 
-  it('renders CLI-parity Raw JSON and triggers local JSON, CSV, and print exports', async () => {
+  it('renders CLI-parity Raw JSON and triggers local JSON, CSV, SARIF, and print exports', async () => {
     const createObjectURL = vi.fn(() => 'blob:local-test');
     const revokeObjectURL = vi.fn();
     Object.defineProperty(URL, 'createObjectURL', { value: createObjectURL, configurable: true });
@@ -385,14 +386,15 @@ describe('Tabbed OVB Audit Console', () => {
     expect(parsed.total_checks).toBe(44);
     expect((parsed.metadata as Record<string, unknown>).computed_mmr_root).toBe(FULL_MMR_ROOT);
 
-    // Export JSON + Export CSV + Print summary from verdict bar
+    // Export JSON + Export CSV + Export SARIF + Print summary from verdict bar
     click(container.querySelector('[data-testid="btn-export-json"]') as HTMLElement);
     click(container.querySelector('[data-testid="btn-export-csv"]') as HTMLElement);
+    click(container.querySelector('[data-testid="btn-export-sarif"]') as HTMLElement);
     click(container.querySelector('[data-testid="btn-print-summary"]') as HTMLElement);
 
-    expect(createObjectURL).toHaveBeenCalledTimes(2);
-    expect(revokeObjectURL).toHaveBeenCalledTimes(2);
-    expect(anchorClickSpy).toHaveBeenCalledTimes(2);
+    expect(createObjectURL).toHaveBeenCalledTimes(3);
+    expect(revokeObjectURL).toHaveBeenCalledTimes(3);
+    expect(anchorClickSpy).toHaveBeenCalledTimes(3);
     expect(printSpy).toHaveBeenCalledTimes(1);
   });
 

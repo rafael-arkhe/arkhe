@@ -85,6 +85,12 @@ static void arpa_bytes32_to_limbs(const uint8_t b[32], uint64_t out[4]) {
     }
 }
 
+static bool arpa_bytes_nonzero(const uint8_t b[32]) {
+    uint64_t limbs[4];
+    arpa_bytes32_to_limbs(b, limbs);
+    return (limbs[0] | limbs[1] | limbs[2] | limbs[3]) != 0;
+}
+
 static bool arpa_validate_fulfillment_contract(const uint8_t req_bytes[32],
                                              const uint8_t rnd_bytes[32]) {
     uint64_t req[4], rnd[4];
