@@ -153,13 +153,14 @@ def load_cargo_graph(repo_root: Path) -> CargoGraph:
                 for dep_name, spec in raw_ws_deps.items():
                     if isinstance(spec, dict) and isinstance(spec.get("path"), str):
                         target = (manifest.parent / spec["path"]).resolve()
-                        try:
-                            t_rel = target.relative_to(resolved_root).as_posix()
-                            if t_rel == ".":
-                                t_rel = ""
-                            ws_deps[dep_name] = t_rel
-                        except ValueError:
-                            pass
+                        if target.is_dir():
+                            try:
+                                t_rel = target.relative_to(resolved_root).as_posix()
+                                if t_rel == ".":
+                                    t_rel = ""
+                                ws_deps[dep_name] = t_rel
+                            except ValueError:
+                                pass
             workspaces[rel_dir] = ws_deps
 
     def find_workspace_deps(crate_dir: str) -> dict[str, str]:
@@ -210,14 +211,15 @@ def load_cargo_graph(repo_root: Path) -> CargoGraph:
                     continue
                 if isinstance(spec.get("path"), str):
                     target = (base_dir / spec["path"]).resolve()
-                    try:
-                        t_rel = target.relative_to(resolved_root).as_posix()
-                        if t_rel == ".":
-                            t_rel = ""
-                        if t_rel != rel_dir:
-                            deps.add(t_rel)
-                    except ValueError:
-                        pass
+                    if target.is_dir():
+                        try:
+                            t_rel = target.relative_to(resolved_root).as_posix()
+                            if t_rel == ".":
+                                t_rel = ""
+                            if t_rel != rel_dir:
+                                deps.add(t_rel)
+                        except ValueError:
+                            pass
                 elif spec.get("workspace") is True:
                     ws_key = (
                         spec.get("package") if isinstance(spec.get("package"), str) else dep_name
