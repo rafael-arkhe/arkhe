@@ -8,7 +8,6 @@ o bridge opera em modo simulação.
 
 import os
 from dataclasses import dataclass, field
-from typing import Dict
 
 
 @dataclass
@@ -65,7 +64,7 @@ class Settings:
         s.SIMULATION_MODE = cls._from_env("SIMULATION_MODE", "true").lower() == "true"
         return s
 
-    def to_dict(self) -> Dict:
+    def to_dict(self) -> dict:
         """Exports settings as dict (sem segredos)."""
         return {
             "roquo_api": self.ROQUO_API_URL,

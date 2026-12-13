@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # substrate_965_hamiltonian_cathedral.py
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable, Dict, List, Tuple
 
 import numpy as np
 from noetic_resonance_961 import NoeticResonanceField
@@ -87,7 +87,7 @@ class HamiltonianCathedral:
         }
         return potentials.get(potential_type, potentials["double_well"])
 
-    def _find_fixed_points(self) -> List[Tuple[float, float, str]]:
+    def _find_fixed_points(self) -> list[tuple[float, float, str]]:
         """Find fixed points (q, p) where dq/dt = dp/dt = 0."""
         # For double-well: dV/dq = q³ - q = 0 → q = 0, ±1
         if self.potential_type == "double_well":
@@ -123,8 +123,8 @@ class HamiltonianCathedral:
         return 0.0
 
     def integrate(
-        self, q0: float, p0: float, t_span: Tuple[float, float], num_points: int = 1000
-    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+        self, q0: float, p0: float, t_span: tuple[float, float], num_points: int = 1000
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """
         Integrate Hamilton's equations from initial state (q0, p0).
 
@@ -148,10 +148,10 @@ class HamiltonianCathedral:
 
     def energy_landscape(
         self,
-        q_range: Tuple[float, float] = (-3, 3),
-        p_range: Tuple[float, float] = (-2, 2),
+        q_range: tuple[float, float] = (-3, 3),
+        p_range: tuple[float, float] = (-2, 2),
         resolution: int = 200,
-    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """
         Compute energy landscape H(q,p) over phase space.
 
@@ -195,7 +195,7 @@ class HamiltonianCathedral:
         # Sigmoid mapping: p ∈ [-2, 2] → weight ∈ [0, 1]
         return 1.0 / (1.0 + np.exp(-2 * p))
 
-    def critical_transition(self, q0: float, p0: float, perturbation: float = 0.01) -> Dict:
+    def critical_transition(self, q0: float, p0: float, perturbation: float = 0.01) -> dict:
         """
         Analyze critical transition near saddle point (0,0).
 
@@ -233,7 +233,7 @@ class HamiltonianCathedral:
             ),
         }
 
-    def cathedral_breath(self, cycles: int = 3, resolution: int = 500) -> Dict:
+    def cathedral_breath(self, cycles: int = 3, resolution: int = 500) -> dict:
         """
         Simulate the Cathedral's breathing cycle.
 

@@ -13,7 +13,6 @@ import platform
 import shlex
 import subprocess
 from dataclasses import dataclass, field
-from typing import List
 
 logger = logging.getLogger("sophia.hardening")
 
@@ -22,10 +21,10 @@ logger = logging.getLogger("sophia.hardening")
 class HardeningRules:
     """Conjunto de regras de hardening por família (derivadas dos 19 invariantes)."""
 
-    inactive_services: List[str] = field(default_factory=lambda: ["avahi-daemon", "bluetooth"])
+    inactive_services: list[str] = field(default_factory=lambda: ["avahi-daemon", "bluetooth"])
     allowed_ports: list[int] = field(default_factory=lambda: [22])
     input_policy: str = "DROP"
-    watch_paths: List[str] = field(default_factory=lambda: ["/opt/sophia"])  # auditctl -w
+    watch_paths: list[str] = field(default_factory=lambda: ["/opt/sophia"])  # auditctl -w
 
 
 class SystemHardening:
@@ -34,7 +33,7 @@ class SystemHardening:
     def __init__(self, rules: HardeningRules | None = None, dry_run: bool = True) -> None:
         self.rules = rules or HardeningRules()
         self.dry_run = dry_run
-        self.applied: List[str] = []
+        self.applied: list[str] = []
 
     def _run(self, cmd: str) -> bool:
         """Executa um comando de hardening (ou registra em dry-run)."""
@@ -66,7 +65,7 @@ class SystemHardening:
         for path in self.rules.watch_paths:
             self._run(f"sudo auditctl -w {path} -p wa -k sophia_changes")
 
-    def apply_hardening(self) -> List[str]:
+    def apply_hardening(self) -> list[str]:
         self.disable_services()
         self.apply_firewall()
         self.audit_rules()
