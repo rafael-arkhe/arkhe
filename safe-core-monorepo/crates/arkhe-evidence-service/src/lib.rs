@@ -7,15 +7,36 @@
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 
+#[cfg(all(feature = "local-dev-simulator", not(debug_assertions), not(test)))]
+compile_error!("a feature `local-dev-simulator` nunca pode ser habilitada em builds de produção");
+
 pub mod chain;
 pub mod enclave;
+pub mod kms;
 pub mod service;
 pub mod witness;
+pub mod witness_node;
 
 pub use chain::EvidenceChain;
-pub use enclave::{EnclaveSigner, MonotonicEnclaveClock, SealedEnclaveSigner};
+#[cfg(any(test, feature = "local-dev-simulator"))]
+pub use enclave::SealedEnclaveSigner;
+pub use enclave::{EnclaveSigner, MonotonicEnclaveClock};
+pub use kms::{
+    KmsEnclaveSigner, KmsSignRequest, KmsSignResponse, KmsSignerConfig,
+    DEFAULT_KMS_CONNECT_TIMEOUT, DEFAULT_KMS_RPC_TIMEOUT,
+};
 pub use service::{
     spawn_mtls_service, MtlsServerConfig, MtlsServerHandle, PersistWorkerConfig,
     TeeEvidentialService, DEFAULT_MAX_BATCH_SIZE, DEFAULT_PERSIST_QUEUE_CAPACITY,
 };
-pub use witness::{InMemoryWitness, RemoteWitness, WitnessQuorumAnchor};
+#[cfg(any(test, feature = "local-dev-simulator"))]
+pub use witness::InMemoryWitness;
+pub use witness::{
+    RemoteMtlsWitness, RemoteMtlsWitnessConfig, RemoteWitness, WitnessQuorumAnchor,
+    WitnessRpcRequest, WitnessRpcResponse, DEFAULT_WITNESS_CONNECT_TIMEOUT,
+    DEFAULT_WITNESS_RPC_TIMEOUT,
+};
+pub use witness_node::{
+    load_ed25519_signing_key_from_path, spawn_witness_mtls_server, WitnessDiskState,
+    WitnessNodeServerHandle, WitnessNodeService,
+};

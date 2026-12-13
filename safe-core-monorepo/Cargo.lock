@@ -262,11 +262,12 @@ dependencies = [
  "arkhe-evidence-client",
  "arkhe-inference",
  "arkhe-kernel-baremetal",
- "arkhe-prompt-detector",
+ "arkhe-pqc-core",
  "arkhe-rsi",
  "arkhe-rsi-core",
  "arkhe-safe-core",
  "arkhe-session-evaluator",
+ "arkhe-tee",
  "arkhe-web3-security",
  "async-trait",
  "blake3",
@@ -279,12 +280,15 @@ dependencies = [
  "protoc-bin-vendored",
  "rcgen",
  "reqwest 0.13.4",
+ "rustls",
+ "rustls-pemfile",
  "serde",
  "serde_json",
  "subtle",
  "tempfile",
  "thiserror 1.0.69",
  "tokio",
+ "tokio-rustls",
  "tokio-stream",
  "tonic",
  "tonic-build",
@@ -375,13 +379,13 @@ dependencies = [
 name = "arkhe-evidence-client"
 version = "0.1.0"
 dependencies = [
- "arkhe-mmr",
+ "arkhe-evidence-verify",
  "arkhe-pqc-core",
  "arkhe-safe-core",
  "async-trait",
- "blake3",
  "ed25519-dalek",
  "hex",
+ "rcgen",
  "rustls",
  "rustls-pemfile",
  "rustls-pki-types",
@@ -397,6 +401,7 @@ name = "arkhe-evidence-service"
 version = "0.1.0"
 dependencies = [
  "arkhe-evidence-client",
+ "arkhe-evidence-service",
  "arkhe-pqc-core",
  "arkhe-safe-core",
  "arkhe-tee",
@@ -410,10 +415,30 @@ dependencies = [
  "rustls-pki-types",
  "serde",
  "serde_json",
+ "subtle",
  "tempfile",
  "thiserror 1.0.69",
  "tokio",
  "tokio-rustls",
+ "zeroize",
+]
+
+[[package]]
+name = "arkhe-evidence-verify"
+version = "0.1.0"
+dependencies = [
+ "arkhe-mmr",
+ "arkhe-pqc-core",
+ "blake3",
+ "ed25519-dalek",
+ "hex",
+ "rcgen",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "subtle",
+ "thiserror 1.0.69",
+ "x509-cert 0.2.5",
 ]
 
 [[package]]
@@ -2448,7 +2473,7 @@ dependencies = [
  "tracing",
  "urlencoding",
  "wasm-bindgen-futures",
- "x509-cert",
+ "x509-cert 0.3.0",
 ]
 
 [[package]]
@@ -2491,6 +2516,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e7c1832837b905bbfb5101e07cc24c8deddf52f93225eee6ead5f4d63d53ddcb"
 dependencies = [
  "const-oid 0.9.6",
+ "der_derive 0.7.3",
+ "flagset",
  "pem-rfc7468",
  "zeroize",
 ]
@@ -2502,7 +2529,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a878c850e9e421b20262e9b41f9c860e4785fa07541c266b62ff9d1ef998a80a"
 dependencies = [
  "const-oid 0.10.2",
- "der_derive",
+ "der_derive 0.8.0",
  "flagset",
  "zeroize",
 ]
@@ -2519,6 +2546,17 @@ dependencies = [
  "num-bigint",
  "num-traits",
  "rusticata-macros",
+]
+
+[[package]]
+name = "der_derive"
+version = "0.7.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8034092389675178f570469e6c3b0465d3d30b4505c294a6550db47f3c17ad18"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.118",
 ]
 
 [[package]]
@@ -8242,6 +8280,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1f3ccbac311fea05f86f61904b462b55fb3df8837a366dfc601a0161d0532f20"
 
 [[package]]
+name = "tls_codec"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0de2e01245e2bb89d6f05801c564fa27624dbd7b1846859876c7dad82e90bf6b"
+dependencies = [
+ "tls_codec_derive",
+ "zeroize",
+]
+
+[[package]]
+name = "tls_codec_derive"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2d2e76690929402faae40aebdda620a2c0e25dd6d3b9afe48867dfd95991f4bd"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.118",
+]
+
+[[package]]
 name = "tokenizers"
 version = "0.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10132,6 +10191,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "05f360fc0b24296329c78fda852a1e9ae82de9cf7b27dae4b7f62f118f77b9ed"
 dependencies = [
  "tap",
+]
+
+[[package]]
+name = "x509-cert"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1301e935010a701ae5f8655edc0ad17c44bad3ac5ce8c39185f75453b720ae94"
+dependencies = [
+ "const-oid 0.9.6",
+ "der 0.7.10",
+ "spki 0.7.3",
+ "tls_codec",
 ]
 
 [[package]]

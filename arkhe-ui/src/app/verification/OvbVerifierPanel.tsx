@@ -138,6 +138,8 @@ export interface OvbVerifierPanelProps {
   onOpenTrustRoots?: () => void;
   /** Callback to announce OVB verification and tamper results in a polite live region. */
   onAnnounceResult?: (announcement: string) => void;
+  /** Optional callback to restart the underlying WASM verifier worker. */
+  onRestartVerifier?: () => void;
   /** Optional externally managed worker pool (primarily for deterministic tests). */
   workerPool?: VerifyWorkerPool;
   /** Optional override for directory selection capability detection (for testing fallback). */
@@ -150,6 +152,7 @@ export function OvbVerifierPanel({
   timeoutMs = DEFAULT_EPHEMERAL_TIMEOUT_MS,
   onOpenTrustRoots,
   onAnnounceResult,
+  onRestartVerifier: _onRestartVerifier,
   workerPool,
   directorySelectionSupported,
 }: OvbVerifierPanelProps) {
@@ -840,14 +843,13 @@ export function OvbVerifierPanel({
             if (activeAbortRef.current === controller) {
               activeAbortRef.current = null;
             }
-            setOvbError(
-              mapOvbError(
-                new Error(catalogRef.current.app.ovb.tamperFailedError),
-                catalogRef.current,
-              ),
+            const mapped = mapOvbError(
+              new Error(catalogRef.current.app.ovb.tamperFailedError),
+              catalogRef.current,
             );
+            setOvbError(mapped);
             setOvbVerifying(false);
-            onAnnounceResultRef.current?.('');
+            announcePolite(mapped.summary);
             return;
           }
           lastVerifiedTrustRootRef.current = effectiveTrustRootJson;
@@ -938,6 +940,7 @@ export function OvbVerifierPanel({
     effectiveTrustRootJson,
     timeoutMs,
     announceOvbReport,
+    announcePolite,
     handleOvbCaughtError,
     selectedBatchItem,
     itemReverifying,

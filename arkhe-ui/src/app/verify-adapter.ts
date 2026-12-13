@@ -15,6 +15,7 @@ import {
   validate_trust_root,
   verify_attestation,
   verify_ovb_bundle,
+  verify_ovb_bundle_with_locale,
   verify_ovb_bundle_with_trust_root,
 } from '../../../safe-core-monorepo/crates/arkhe-verify-wasm/pkg-web/arkhe_verify_wasm.js';
 import {
@@ -28,17 +29,18 @@ import {
   type VerifyWorkerRequest,
   type VerifyWorkerResponse,
 } from './verify-protocol';
+import type { VerifyCallOptions } from './verify-worker-pool';
 import {
-  createWorkerVerifyApi,
+  loadVerify as loadSupervisedVerify,
   type VerifyApi,
-  type VerifyCallOptions,
   type WorkerLike,
-} from './verify-worker-pool';
+} from './verify-worker-supervisor';
 
 export {
   type AttestationReport,
   classifyOvbFailure,
   DEFAULT_EPHEMERAL_TIMEOUT_MS,
+  DEFAULT_VERIFY_TIMEOUT_MS,
   type OvbCheckReport,
   type OvbFailureKind,
   type OvbMetadata,
@@ -51,8 +53,9 @@ export {
   parseReport,
   parseTrustRootValidation,
   type TrustRootValidation,
+  VerifyWorkerError,
+  type VerifyWorkerErrorCode,
 } from './verify-protocol';
-
 export {
   type BatchItemOutcome,
   type BatchRunOptions,
@@ -61,16 +64,25 @@ export {
   type BatchWorkItem,
   clampWorkerPoolConcurrency,
   createVerifyWorkerPool,
-  createWorkerVerifyApi,
   defaultWorkerPoolConcurrency,
   MAX_WORKER_POOL_SIZE,
   runBatchWithVerifier,
-  type VerifyApi,
   type VerifyCallOptions,
   VerifyWorkerPool,
   type VerifyWorkerPoolOptions,
-  type WorkerLike,
 } from './verify-worker-pool';
+export {
+  createWorkerVerifyApi,
+  DEFAULT_WORKER_CRASH_WINDOW_MS,
+  DEFAULT_WORKER_MAX_CRASHES,
+  type VerifyApi,
+  type VerifyRequestOptions,
+  type VerifyWorkerLifecycleEvent,
+  type VerifyWorkerLifecycleListener,
+  type WorkerFactory,
+  type WorkerLike,
+  type WorkerSupervisorOptions,
+} from './verify-worker-supervisor';
 
 /** O que o verificador síncrono (`initVerifyFromBytes`, testes Node) expõe. */
 export interface SyncVerifyApi {
@@ -81,7 +93,11 @@ export interface SyncVerifyApi {
   validateTrustRoot(trustRootJson: string): TrustRootValidation;
 
   /** Verifica um pacote `.ovb` (ZIP v2) através das 10 fases canónicas. */
-  verifyOvbBundle(bundleBytes: Uint8Array, trustRootJson?: string): OvbVerificationReport;
+  verifyOvbBundle(
+    bundleBytes: Uint8Array,
+    trustRootJson?: string,
+    locale?: string,
+  ): OvbVerificationReport;
 
   /** Altera deterministicamente 1 byte no recibo indicado de um pacote `.ovb`. */
   tamperOvbReceiptByte(bundleBytes: Uint8Array, receiptIndex: number): Uint8Array;
@@ -93,8 +109,12 @@ function syncApi(): SyncVerifyApi {
       parseReport(verify_attestation(attestationJson, trustRootJson)),
     validateTrustRoot: (trustRootJson) =>
       parseTrustRootValidation(validate_trust_root(trustRootJson)),
-    verifyOvbBundle: (bundleBytes, trustRootJson) => {
+    verifyOvbBundle: (bundleBytes, trustRootJson, locale) => {
       const trimmed = trustRootJson?.trim() ?? '';
+      const trimmedLocale = locale?.trim() ?? '';
+      if (trimmedLocale.length > 0 && typeof verify_ovb_bundle_with_locale === 'function') {
+        return parseOvbReport(verify_ovb_bundle_with_locale(bundleBytes, trimmed, trimmedLocale));
+      }
       return parseOvbReport(
         trimmed.length > 0
           ? verify_ovb_bundle_with_trust_root(bundleBytes, trimmed)
@@ -375,8 +395,6 @@ export function createEphemeralVerifyApi(options: EphemeralVerifyApiOptions = {}
   };
 }
 
-let pendingVerify: Promise<VerifyApi> | null = null;
-
 /**
  * Inicializa o verificador pelo caminho do navegador num Web Worker dedicado.
  *
@@ -396,21 +414,5 @@ export function loadVerify(options?: LoadVerifyOptions): Promise<VerifyApi> {
     }
   }
 
-  if (pendingVerify === null) {
-    const promise = (async () => {
-      const worker = createDefaultModuleWorker();
-      return createWorkerVerifyApi(worker, () => {
-        if (pendingVerify === promise) {
-          pendingVerify = null;
-        }
-      });
-    })().catch((error: unknown) => {
-      if (pendingVerify === promise) {
-        pendingVerify = null;
-      }
-      throw error;
-    });
-    pendingVerify = promise;
-  }
-  return pendingVerify;
+  return loadSupervisedVerify();
 }

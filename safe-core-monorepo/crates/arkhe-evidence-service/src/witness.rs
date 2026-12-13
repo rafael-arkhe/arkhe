@@ -5,16 +5,55 @@
 //! de pelo menos `quorum_threshold` testemunhas externas independentes.
 
 use std::collections::HashSet;
+#[cfg(any(test, feature = "local-dev-simulator"))]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
+#[cfg(any(test, feature = "local-dev-simulator"))]
+use arkhe_evidence_client::decode_32;
 use arkhe_evidence_client::{
-    decode_32, EvidenceClientError, PinnedEnclaveTrust, SignedCheckpoint, TrustedWitness,
-    WitnessCosignature,
+    decode_32, extract_spiffe_ids_from_cert_der, EvidenceClientError, PinnedEnclaveTrust,
+    SignedCheckpoint, SpiffeIdentity, TrustedWitness, WitnessCosignature,
 };
 use async_trait::async_trait;
+use ed25519_dalek::{Signature as Ed25519Signature, Verifier as Ed25519Verifier, VerifyingKey};
+#[cfg(any(test, feature = "local-dev-simulator"))]
 use ed25519_dalek::{Signer as Ed25519Signer, SigningKey};
+use rustls::pki_types::ServerName;
+use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader as TokioBufReader};
+use tokio::net::TcpStream;
 use tokio::sync::RwLock;
+use tokio::task::JoinSet;
+use tokio_rustls::TlsConnector;
+
+use crate::kms::build_mtls_client_config;
+
+/// Tempo limite padrão para conexão TCP e handshake mTLS com uma testemunha remota.
+pub const DEFAULT_WITNESS_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// Tempo limite padrão para resposta RPC de coassinatura de uma testemunha remota.
+pub const DEFAULT_WITNESS_RPC_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Requisição RPC enviada pelo serviço evidencial a um nó `arkhe-witness-node` sobre mTLS.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum WitnessRpcRequest {
+    /// Solicita verificação de atestação/equivocação e coassinatura Ed25519 de um checkpoint.
+    Cosign {
+        /// Checkpoint assinado pelo enclave/KMS aguardando coassinatura.
+        checkpoint: SignedCheckpoint,
+    },
+}
+
+/// Resposta RPC emitida por um nó `arkhe-witness-node`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum WitnessRpcResponse {
+    /// Coassinatura Ed25519 emitida pela testemunha após persistir o novo estado em disco.
+    Cosignature(WitnessCosignature),
+    /// Erro ou rejeição (ex.: equivocação, regressão ou atestação inválida).
+    Err(String),
+}
 
 /// Testemunha remota independente que verifica atestação + assinatura do enclave
 /// e emite uma coassinatura Ed25519 sobre o checkpoint.
@@ -34,8 +73,266 @@ pub trait RemoteWitness: Send + Sync {
     ) -> Result<WitnessCosignature, EvidenceClientError>;
 }
 
+/// Configuração mTLS + SPIFFE para [`RemoteMtlsWitness`].
+#[derive(Debug, Clone)]
+pub struct RemoteMtlsWitnessConfig {
+    /// Identificador único da testemunha remota.
+    pub witness_id: String,
+    /// Chave pública Ed25519 fixada da testemunha em hexadecimal.
+    pub public_key_hex: String,
+    /// Endereço `host:porta` do nó `arkhe-witness-node`.
+    pub endpoint: String,
+    /// Nome DNS/SNI TLS esperado pelo nó testemunha.
+    pub server_name: String,
+    /// Identidade SPIFFE desta instância de `arkhe-evidence-service`.
+    pub workload_spiffe_id: SpiffeIdentity,
+    /// Identidade SPIFFE esperada do certificado apresentado pela testemunha remota.
+    pub expected_witness_spiffe_id: SpiffeIdentity,
+    /// Certificado cliente PEM mTLS (SVID SPIFFE).
+    pub client_cert_pem: Vec<u8>,
+    /// Chave privada cliente PEM mTLS.
+    pub client_key_pem: Vec<u8>,
+    /// Pacote CA PEM confiável para autenticar o nó testemunha.
+    pub ca_bundle_pem: Vec<u8>,
+    /// Tempo limite máximo para conexão TCP e handshake mTLS.
+    pub connect_timeout: Duration,
+    /// Tempo limite máximo para a chamada RPC de coassinatura.
+    pub rpc_timeout: Duration,
+}
+
+/// Cliente remoto mTLS + SPIFFE para um processo independente `arkhe-witness-node`.
+///
+/// Aplica timeouts explícitos de conexão e RPC, valida o SPIFFE ID do par remoto
+/// e verifica a assinatura Ed25519 retornada antes de aceitá-la no quórum.
+pub struct RemoteMtlsWitness {
+    witness_id: String,
+    public_key_hex: String,
+    verifying_key: VerifyingKey,
+    endpoint: String,
+    server_name: ServerName<'static>,
+    expected_witness_spiffe_id: SpiffeIdentity,
+    connector: TlsConnector,
+    connect_timeout: Duration,
+    rpc_timeout: Duration,
+}
+
+impl RemoteMtlsWitness {
+    /// Constrói um cliente [`RemoteMtlsWitness`] validando chave pública Ed25519,
+    /// certificados mTLS, SPIFFE ID local e parâmetros de timeout.
+    pub fn new(cfg: RemoteMtlsWitnessConfig) -> Result<Self, EvidenceClientError> {
+        if cfg.witness_id.trim().is_empty() {
+            return Err(EvidenceClientError::Crypto(
+                "witness_id não pode ser vazio".to_string(),
+            ));
+        }
+        if cfg.endpoint.trim().is_empty() {
+            return Err(EvidenceClientError::Unavailable(
+                "endpoint da testemunha remota não pode ser vazio".to_string(),
+            ));
+        }
+        let pk_bytes = decode_32(&cfg.public_key_hex)?;
+        let verifying_key = VerifyingKey::from_bytes(&pk_bytes).map_err(|e| {
+            EvidenceClientError::Crypto(format!(
+                "chave pública Ed25519 inválida para testemunha '{}': {e}",
+                cfg.witness_id
+            ))
+        })?;
+
+        let tls_config = build_mtls_client_config(
+            &cfg.ca_bundle_pem,
+            &cfg.client_cert_pem,
+            &cfg.client_key_pem,
+            &cfg.workload_spiffe_id,
+        )?;
+        let server_name = ServerName::try_from(cfg.server_name.clone())
+            .map_err(|e| EvidenceClientError::Crypto(format!("SNI da testemunha inválido: {e}")))?;
+
+        Ok(Self {
+            witness_id: cfg.witness_id,
+            public_key_hex: cfg.public_key_hex,
+            verifying_key,
+            endpoint: cfg.endpoint,
+            server_name,
+            expected_witness_spiffe_id: cfg.expected_witness_spiffe_id,
+            connector: TlsConnector::from(tls_config),
+            connect_timeout: cfg.connect_timeout,
+            rpc_timeout: cfg.rpc_timeout,
+        })
+    }
+}
+
+#[async_trait]
+impl RemoteWitness for RemoteMtlsWitness {
+    fn witness_id(&self) -> &str {
+        &self.witness_id
+    }
+
+    fn trusted_descriptor(&self) -> TrustedWitness {
+        TrustedWitness {
+            witness_id: self.witness_id.clone(),
+            public_key_hex: self.public_key_hex.clone(),
+        }
+    }
+
+    async fn cosign(
+        &self,
+        checkpoint: &SignedCheckpoint,
+        _trust: &PinnedEnclaveTrust,
+    ) -> Result<WitnessCosignature, EvidenceClientError> {
+        let tcp = tokio::time::timeout(self.connect_timeout, TcpStream::connect(&self.endpoint))
+            .await
+            .map_err(|_| {
+                EvidenceClientError::Timeout(format!(
+                    "tempo limite ao conectar à testemunha '{}' ({})",
+                    self.witness_id, self.endpoint
+                ))
+            })?
+            .map_err(|e| {
+                EvidenceClientError::Unavailable(format!(
+                    "testemunha '{}' ({}) inacessível: {e}",
+                    self.witness_id, self.endpoint
+                ))
+            })?;
+
+        let tls_stream = tokio::time::timeout(
+            self.connect_timeout,
+            self.connector.connect(self.server_name.clone(), tcp),
+        )
+        .await
+        .map_err(|_| {
+            EvidenceClientError::Timeout(format!(
+                "tempo limite no handshake mTLS com testemunha '{}' ({})",
+                self.witness_id, self.endpoint
+            ))
+        })?
+        .map_err(|e| {
+            EvidenceClientError::Unavailable(format!(
+                "falha no handshake mTLS com testemunha '{}': {e}",
+                self.witness_id
+            ))
+        })?;
+
+        let (_, conn) = tls_stream.get_ref();
+        let peer_certs = conn.peer_certificates().ok_or_else(|| {
+            EvidenceClientError::SpiffeIdentityMismatch(format!(
+                "testemunha '{}' não apresentou certificado TLS",
+                self.witness_id
+            ))
+        })?;
+        let leaf = peer_certs.first().ok_or_else(|| {
+            EvidenceClientError::SpiffeIdentityMismatch(format!(
+                "cadeia de certificados da testemunha '{}' vazia",
+                self.witness_id
+            ))
+        })?;
+        let peer_spiffe_ids = extract_spiffe_ids_from_cert_der(leaf.as_ref());
+        if !peer_spiffe_ids
+            .iter()
+            .any(|id| id == self.expected_witness_spiffe_id.as_str())
+        {
+            return Err(EvidenceClientError::SpiffeIdentityMismatch(format!(
+                "SPIFFE ID da testemunha '{}' divergente: esperado `{}`, obtido {:?}",
+                self.witness_id,
+                self.expected_witness_spiffe_id.as_str(),
+                peer_spiffe_ids
+            )));
+        }
+
+        let req = WitnessRpcRequest::Cosign {
+            checkpoint: checkpoint.clone(),
+        };
+        let mut payload = serde_json::to_string(&req)
+            .map_err(|e| EvidenceClientError::Serialization(e.to_string()))?;
+        payload.push('\n');
+
+        let (read_half, mut write_half) = tokio::io::split(tls_stream);
+        let rpc_fut = async {
+            write_half
+                .write_all(payload.as_bytes())
+                .await
+                .map_err(|e| EvidenceClientError::Unavailable(e.to_string()))?;
+            write_half
+                .flush()
+                .await
+                .map_err(|e| EvidenceClientError::Unavailable(e.to_string()))?;
+
+            let mut reader = TokioBufReader::new(read_half);
+            let mut line = String::new();
+            let n = reader
+                .read_line(&mut line)
+                .await
+                .map_err(|e| EvidenceClientError::Unavailable(e.to_string()))?;
+            if n == 0 {
+                return Err(EvidenceClientError::Unavailable(format!(
+                    "testemunha '{}' encerrou conexão sem resposta",
+                    self.witness_id
+                )));
+            }
+            serde_json::from_str::<WitnessRpcResponse>(line.trim())
+                .map_err(|e| EvidenceClientError::Serialization(e.to_string()))
+        };
+
+        let response = tokio::time::timeout(self.rpc_timeout, rpc_fut)
+            .await
+            .map_err(|_| {
+                EvidenceClientError::Timeout(format!(
+                    "tempo limite excedido aguardando coassinatura da testemunha '{}' ({})",
+                    self.witness_id, self.endpoint
+                ))
+            })??;
+
+        let cosig = match response {
+            WitnessRpcResponse::Cosignature(c) => c,
+            WitnessRpcResponse::Err(msg) => {
+                return Err(EvidenceClientError::Rejected(format!(
+                    "testemunha '{}' rejeitou checkpoint: {msg}",
+                    self.witness_id
+                )));
+            }
+        };
+
+        if cosig.witness_id != self.witness_id || cosig.public_key_hex != self.public_key_hex {
+            return Err(EvidenceClientError::WitnessQuorumFailed(format!(
+                "identidade ou chave retornada pela testemunha '{}' diverge da configuração fixada",
+                self.witness_id
+            )));
+        }
+
+        // Verifica localmente a coassinatura Ed25519 antes de retornar.
+        let mmr_root = decode_32(&checkpoint.mmr_root_hex)?;
+        let latest_hash = decode_32(&checkpoint.latest_record_hash_hex)?;
+        let cp_bytes = SignedCheckpoint::signing_bytes(
+            checkpoint.tree_size,
+            &mmr_root,
+            &latest_hash,
+            checkpoint.timestamp,
+        );
+        let att_digest = checkpoint.attestation.digest();
+        let witness_msg = WitnessCosignature::signing_bytes(&cp_bytes, &att_digest);
+        let sig_bytes = hex::decode(&cosig.signature_hex).map_err(|e| {
+            EvidenceClientError::Crypto(format!("coassinatura hexadecimal inválida: {e}"))
+        })?;
+        let sig_arr: [u8; 64] = sig_bytes.try_into().map_err(|_| {
+            EvidenceClientError::Crypto("esperada coassinatura Ed25519 de 64 bytes".to_string())
+        })?;
+        let sig = Ed25519Signature::from_bytes(&sig_arr);
+        self.verifying_key.verify(&witness_msg, &sig).map_err(|_| {
+            EvidenceClientError::WitnessQuorumFailed(format!(
+                "coassinatura Ed25519 inválida retornada pela testemunha '{}'",
+                self.witness_id
+            ))
+        })?;
+
+        Ok(cosig)
+    }
+}
+
 /// Testemunha em memória com chave Ed25519 independente e suporte a simulação
 /// de indisponibilidade para testes fail-closed de quórum.
+///
+/// Disponível exclusivamente em testes ou com a feature `local-dev-simulator`
+/// (bloqueada em builds de produção por `compile_error!`).
+#[cfg(any(test, feature = "local-dev-simulator"))]
 pub struct InMemoryWitness {
     witness_id: String,
     signing_key: SigningKey,
@@ -43,6 +340,7 @@ pub struct InMemoryWitness {
     last_tree_size: RwLock<u64>,
 }
 
+#[cfg(any(test, feature = "local-dev-simulator"))]
 impl InMemoryWitness {
     /// Cria uma testemunha a partir de uma chave Ed25519 fornecida.
     pub fn new(witness_id: impl Into<String>, signing_key: SigningKey) -> Self {
@@ -65,6 +363,7 @@ impl InMemoryWitness {
     }
 }
 
+#[cfg(any(test, feature = "local-dev-simulator"))]
 #[async_trait]
 impl RemoteWitness for InMemoryWitness {
     fn witness_id(&self) -> &str {
@@ -167,7 +466,7 @@ impl WitnessQuorumAnchor {
         &self.trust
     }
 
-    /// Ancora o checkpoint junto ao quórum remoto, anexando as coassinaturas válidas.
+    /// Ancora o checkpoint junto ao quórum remoto em paralelo, anexando as coassinaturas válidas.
     ///
     /// Falha fechado (`WitnessQuorumFailed`) se menos de `quorum_threshold`
     /// testemunhas distintas responderem com coassinaturas válidas.
@@ -175,11 +474,19 @@ impl WitnessQuorumAnchor {
         &self,
         checkpoint: &SignedCheckpoint,
     ) -> Result<SignedCheckpoint, EvidenceClientError> {
+        let mut join_set = JoinSet::new();
+        for witness in &self.witnesses {
+            let witness = Arc::clone(witness);
+            let cp = checkpoint.clone();
+            let trust = self.trust.clone();
+            join_set.spawn(async move { witness.cosign(&cp, &trust).await });
+        }
+
         let mut cosigs = Vec::new();
         let mut seen = HashSet::new();
 
-        for witness in &self.witnesses {
-            if let Ok(cosig) = witness.cosign(checkpoint, &self.trust).await {
+        while let Some(res) = join_set.join_next().await {
+            if let Ok(Ok(cosig)) = res {
                 if seen.insert(cosig.witness_id.clone()) {
                     cosigs.push(cosig);
                 }

@@ -12,68 +12,12 @@ import type {
   VerifyWorkerRequest,
   VerifyWorkerResponse,
 } from './verify-protocol';
+import type { VerifyApi, VerifyRequestOptions, WorkerLike } from './verify-worker-supervisor';
+
+export type { VerifyApi, WorkerLike };
 
 /** Opções de execução por chamada no modo de worker efêmero. */
-export interface VerifyCallOptions {
-  /** Tempo máximo de parede (ms) antes de encerrar o worker isolado. */
-  timeoutMs?: number;
-  /** Sinal de cancelamento que termina imediatamente o worker em execução. */
-  signal?: AbortSignal;
-}
-
-/** O que a app pode pedir ao verificador (executa num Web Worker dedicado). */
-export interface VerifyApi {
-  /** Confere uma atestação JSON legada fora da thread principal. */
-  verifyAttestation(
-    attestationJson: string,
-    trustRootJson: string,
-    options?: VerifyCallOptions,
-  ): Promise<AttestationReport>;
-
-  /** Verifica um pacote `.ovb` (ZIP v2) fora da thread principal. */
-  verifyOvbBundle(
-    bundleBytes: Uint8Array,
-    trustRootJson?: string,
-    options?: VerifyCallOptions,
-  ): Promise<OvbVerificationReport>;
-
-  /** Altera 1 byte num recibo `.ovb` em memória fora da thread principal. */
-  tamperOvbReceiptByte(
-    bundleBytes: Uint8Array,
-    receiptIndex: number,
-    options?: VerifyCallOptions,
-  ): Promise<Uint8Array>;
-
-  /** Valida um trust root JSON fora da thread principal. */
-  validateTrustRoot(
-    trustRootJson: string,
-    options?: VerifyCallOptions,
-  ): Promise<TrustRootValidation>;
-
-  /**
-   * Termina o(s) Web Worker(s) subjacente(s) e rejeita quaisquer pedidos ainda em voo.
-   * Idempotente: chamadas adicionais não têm efeito.
-   */
-  dispose(): void;
-}
-
-/** Interface mínima de Worker consumida por `createWorkerVerifyApi` (facilita testes). */
-export interface WorkerLike {
-  postMessage(message: VerifyWorkerRequest): void;
-  terminate(): void;
-  addEventListener(
-    type: 'message',
-    listener: (event: MessageEvent<VerifyWorkerResponse>) => void,
-  ): void;
-  addEventListener(type: 'error', listener: (event: ErrorEvent) => void): void;
-  addEventListener(type: 'messageerror', listener: (event: MessageEvent) => void): void;
-  removeEventListener(
-    type: 'message',
-    listener: (event: MessageEvent<VerifyWorkerResponse>) => void,
-  ): void;
-  removeEventListener(type: 'error', listener: (event: ErrorEvent) => void): void;
-  removeEventListener(type: 'messageerror', listener: (event: MessageEvent) => void): void;
-}
+export type VerifyCallOptions = VerifyRequestOptions;
 
 type PendingRequest =
   | {

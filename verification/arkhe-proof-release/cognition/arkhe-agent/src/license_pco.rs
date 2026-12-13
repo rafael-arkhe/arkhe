@@ -25,6 +25,7 @@ pub fn prove_license(
         intent_digest: intent.digest(),
         worker_digest: worker.digest(),
         output: propose_output(&input),
-        input,
+        input: Some(input),
+        zk_receipt: None,
     }))
 }
