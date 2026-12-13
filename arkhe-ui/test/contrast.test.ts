@@ -14,11 +14,27 @@
  *   um URL `file:` e `fileURLToPath` rebentaria.
  */
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
 const TOKENS_PATH = fileURLToPath(new URL('../src/tokens/arkhe-tokens.css', import.meta.url));
+const requireFromTest = createRequire(import.meta.url);
+
+function readCssWithImports(filePath: string, seen = new Set<string>()): string {
+  const absPath = resolve(filePath);
+  if (seen.has(absPath)) return '';
+  seen.add(absPath);
+  const content = readFileSync(absPath, 'utf8');
+  return content.replace(/@import\s+["']([^"']+)["']\s*;/g, (_match, specifier: string) => {
+    const targetPath = specifier.startsWith('.')
+      ? resolve(dirname(absPath), specifier)
+      : requireFromTest.resolve(specifier);
+    return readCssWithImports(targetPath, seen);
+  });
+}
 
 // ---------------------------------------------------------------------------
 // Leitura e resolução dos tokens
@@ -27,7 +43,7 @@ const TOKENS_PATH = fileURLToPath(new URL('../src/tokens/arkhe-tokens.css', impo
 type TokenMap = Record<string, string>;
 
 function parseBlocks(css: string): Array<{ selector: string; body: string }> {
-  const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/@import\s+[^;]+;/g, '');
   const blocks: Array<{ selector: string; body: string }> = [];
   const re = /([^{}]+)\{([^{}]*)\}/g;
   let match = re.exec(withoutComments);
@@ -50,7 +66,7 @@ function parseDeclarations(body: string): TokenMap {
   return out;
 }
 
-const css = readFileSync(TOKENS_PATH, 'utf8');
+const css = readCssWithImports(TOKENS_PATH);
 const blocks = parseBlocks(css);
 
 // Todos os blocos `:root` (primitivos + semânticos do tema escuro) fundem-se.
@@ -572,6 +588,28 @@ describe('contornos de controlo em repouso (SC 1.4.11)', () => {
         decorativeTokenRe,
       );
     }
+
+    // Regras migradas para CSS Modules (TrustRootSelector)
+    const trustRootCss = readRel('../src/app/TrustRootSelector.module.css');
+    const trustRootSelect = extractRule(trustRootCss, '.select');
+    expect(
+      trustRootSelect,
+      'TrustRootSelector.module.css .select deve usar var(--border-control)',
+    ).toContain('var(--border-control)');
+    expect(
+      trustRootSelect,
+      'TrustRootSelector.module.css .select não deve usar tokens decorativos',
+    ).not.toMatch(decorativeTokenRe);
+
+    const trustRootSelectHover = extractRule(trustRootCss, '.select:hover');
+    expect(
+      trustRootSelectHover,
+      'TrustRootSelector.module.css .select:hover deve usar var(--border-control-strong)',
+    ).toContain('var(--border-control-strong)');
+    expect(
+      trustRootSelectHover,
+      'TrustRootSelector.module.css .select:hover não deve usar tokens decorativos',
+    ).not.toMatch(decorativeTokenRe);
 
     const ggufDropzone = extractRule(desktopCss, '.app-gguf-dropzone');
     expect(ggufDropzone).toContain('var(--border-control)');

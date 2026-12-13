@@ -172,31 +172,11 @@ fn has_verified_evidence(trajectory: &SessionTrajectory) -> bool {
         if t.role != arkhe_session_evaluator::TurnRole::Tool {
             return false;
         }
-        if let Some(ref val) = t.validation {
-            let lower = val.trim().to_ascii_lowercase();
-            let failed = lower
-                .split(|c: char| !c.is_ascii_alphanumeric())
-                .any(|tok| {
-                    matches!(
-                        tok,
-                        "failed"
-                            | "fail"
-                            | "error"
-                            | "rejected"
-                            | "reject"
-                            | "invalid"
-                            | "denied"
-                            | "false"
-                    )
-                });
-            if !lower.is_empty() && !failed {
-                return true;
-            }
-            if failed {
-                return false;
-            }
+        match t.validation {
+            Some(arkhe_session_evaluator::ValidationOutcome::Verified) => true,
+            Some(_) => false,
+            None => t.confidence.is_some_and(|c| c >= 0.5),
         }
-        t.confidence.is_some_and(|c| c >= 0.5)
     });
 
     if has_verified_tool {
@@ -365,7 +345,7 @@ mod tests {
                 content: "cargo test ok".into(),
                 timestamp: Utc::now(),
                 reasoning: None,
-                validation: Some("tool:cargo_test:ok".into()),
+                validation: Some(arkhe_session_evaluator::ValidationOutcome::Verified),
                 confidence: Some(1.0),
                 causal_links: vec![arkhe_session_evaluator::CausalLink {
                     from_turn: u0.clone(),
@@ -383,7 +363,7 @@ mod tests {
                 content: "implemented".into(),
                 timestamp: Utc::now(),
                 reasoning: None,
-                validation: Some("geometric_verified".into()),
+                validation: Some(arkhe_session_evaluator::ValidationOutcome::Verified),
                 confidence: Some(0.95),
                 causal_links: vec![arkhe_session_evaluator::CausalLink {
                     from_turn: "t1".into(),
@@ -403,7 +383,26 @@ mod tests {
             })
             .await;
 
-        let controller = ReflectionController::new(Arc::new(SessionEvaluator::new()));
+        struct ApprovingJudge;
+        #[async_trait::async_trait]
+        impl arkhe_session_evaluator::SessionJudge for ApprovingJudge {
+            async fn judge(
+                &self,
+                _trajectory: &arkhe_session_evaluator::SanitizedTrajectory,
+            ) -> Result<arkhe_session_evaluator::JudgeVerdict, arkhe_session_evaluator::JudgeError>
+            {
+                Ok(arkhe_session_evaluator::JudgeVerdict {
+                    causal_coherence_score: 1.0,
+                    contradiction_free_score: 1.0,
+                    contradictions: Vec::new(),
+                    rationale: "verified trajectory".into(),
+                })
+            }
+        }
+
+        let controller = ReflectionController::new(Arc::new(SessionEvaluator::with_judge(
+            Arc::new(ApprovingJudge),
+        )));
         let traj = store.snapshot().await;
         let report = controller
             .reflect(&traj, &["mem-boost".into()], &orchestrator, 1)

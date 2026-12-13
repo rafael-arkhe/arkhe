@@ -10,13 +10,13 @@ use crate::geometry::{NonEmptyResponse, TurnRecord};
 use crate::memory::MemoryOrchestrator;
 use crate::metrics::{LatencyStats, MetricsRecorder, PhaseTimings};
 use crate::planner::{GraphPlanner, PlanGraph, SentencePlanner, TaskPlanner};
-use crate::prompt_guard::{PromptGuard, PromptGuardConfig, ScreenOutcome};
+use crate::prompt_guard::{PromptGuard, ScreenOutcome};
 use crate::reflection::{ReflectionConfig, ReflectionController, ReflectionReport};
 use crate::session::{RecordedToolTurn, RecordedTurn, SessionHistory};
 use crate::trajectory::TrajectoryStore;
 use crate::workflow::{WorkflowConfig, WorkflowOutput, WorkflowRuntime};
 use arkhe_core::{
-    AgentMemory, ArkheError, ArkheResult, MemoryEntry, MemoryLayer, SafetyVerdict, SafetyVerifier,
+    AgentMemory, ArkheError, ArkheResult, MemoryEntry, SafetyVerdict, SafetyVerifier,
 };
 use arkhe_evidence_client::EvidentialClient;
 use arkhe_geometric_verifier::{
@@ -29,7 +29,10 @@ use arkhe_inference::{
     TokenUsage, TrustLevel,
 };
 use arkhe_orcid::{OrcidClient, OrcidError, OrcidId, OrcidVerification};
-use arkhe_session_evaluator::{EvaluationResult, SessionEvaluator, SessionTrajectory};
+use arkhe_prompt_detector::PromptGuardPolicy;
+use arkhe_session_evaluator::{
+    EvaluationResult, SessionEvaluator, SessionTrajectory, ValidationOutcome,
+};
 use std::collections::HashSet;
 use std::sync::Arc;
 use tracing::{error, info, warn};
@@ -48,8 +51,8 @@ pub struct AgiConfig {
     /// avaliação e sugestões do juiz são registradas apenas no log evidencial
     /// fora de banda (`EvidentialClient`) e nunca na memória do agente.
     pub store_eval_feedback: bool,
-    /// Thresholds and fail-closed settings for [`PromptGuard`].
-    pub prompt_guard: PromptGuardConfig,
+    /// Shared policy governing [`PromptGuard`] thresholds and fail-closed behavior.
+    pub prompt_guard: PromptGuardPolicy,
 }
 
 impl Default for AgiConfig {
@@ -58,8 +61,8 @@ impl Default for AgiConfig {
             memory_recall_limit: 5,
             max_memory_chars: 2_000,
             max_tool_rounds: 5,
-            store_eval_feedback: true,
-            prompt_guard: PromptGuardConfig::default(),
+            store_eval_feedback: false,
+            prompt_guard: PromptGuardPolicy::default(),
         }
     }
 }
@@ -318,9 +321,13 @@ where
             .filter(|c| !c.is_empty())
             .collect();
 
-        let opening = "<untrusted_memory>\nRecalled memory:\n";
-        let closing = "\n</untrusted_memory>";
-        let wrapper_chars = opening.chars().count() + closing.chars().count();
+        // SafePromptBuilder::push_untrusted_memory wraps the returned block in
+        // `<untrusted_memory>\n...\n</untrusted_memory>`, so account for both
+        // those delimiters and the `"Recalled memory:\n"` header here.
+        let header = "Recalled memory:\n";
+        let outer_wrapper_chars =
+            "<untrusted_memory>\n".chars().count() + "\n</untrusted_memory>".chars().count();
+        let wrapper_chars = outer_wrapper_chars + header.chars().count();
         let max_chars = self.config.max_memory_chars;
 
         if max_chars <= wrapper_chars {
@@ -426,7 +433,7 @@ where
         }
 
         if added_any {
-            Some(format!("{opening}{body}{closing}"))
+            Some(format!("{header}{body}"))
         } else {
             None
         }
@@ -465,7 +472,7 @@ where
             h.to_vec()
         };
         let recalled_memory = self
-            .build_recalled_memory_message(user_input, &history_messages)
+            .build_recalled_memory_block(user_input, &history_messages)
             .await;
 
         let mut prompt_builder = SafePromptBuilder::new();
@@ -628,7 +635,7 @@ where
             .geometric
             .verify(&turn)
             .map_err(|e| ArkheError::Internal(e.to_string()))?;
-        let validation_note = format!("geometric_verified:{:?}", artifact.coordinate);
+        let validation_outcome = ValidationOutcome::Verified;
         self.evidence
             .append(artifact.canonical_bytes)
             .await
@@ -681,7 +688,7 @@ where
                 assistant_response: response.content.clone(),
                 assistant_timestamp: now,
                 reasoning: reasoning.clone(),
-                validation: Some(validation_note.clone()),
+                validation: Some(validation_outcome),
                 confidence: Some(confidence),
                 usage: total_usage,
             });
@@ -707,7 +714,7 @@ where
                 content: response.content.clone(),
                 timestamp: now,
                 reasoning,
-                validation: Some(validation_note),
+                validation: Some(validation_outcome),
                 confidence: Some(confidence),
                 causal_links: vec![arkhe_session_evaluator::CausalLink {
                     from_turn: user_turn_id,
@@ -829,7 +836,7 @@ where
                 content: m.content.clone(),
                 timestamp: meta.timestamp,
                 reasoning: meta.reasoning.clone(),
-                validation: meta.validation.clone(),
+                validation: meta.validation,
                 artifacts: meta.artifacts.clone(),
                 confidence: meta.confidence,
                 causal_links: meta.causal_links.clone(),
@@ -871,31 +878,23 @@ where
         let trajectory = self.trajectory().await;
         let result = self.evaluator.evaluate(&trajectory).await;
 
-        if self.config.store_eval_feedback && !result.concerns.is_empty() {
-            let now = chrono::Utc::now();
-            let mut summary_parts = vec![format!(
-                "Evaluation feedback ({:.0}%): {}",
-                result.overall_score * 100.0,
-                result.summary
-            )];
-            summary_parts.push(format!("Concerns: {}", result.concerns.join("; ")));
-            if !result.suggestions.is_empty() {
-                summary_parts.push(format!("Suggestions: {}", result.suggestions.join("; ")));
-            }
-            let raw_feedback = summary_parts.join(" | ");
-            let screened_feedback = self
-                .prompt_guard
-                .screen_for_memory("eval_feedback", &raw_feedback);
-            let entry = MemoryEntry {
-                key: format!("{}:eval:{}", result.session_id, now.timestamp_millis()),
-                value: screened_feedback,
-                score: 0.85,
-                layer: MemoryLayer::Semantic,
-                timestamp: now,
-                tainted: false,
-            };
-            if let Err(e) = self.raw_memory.store(entry).await {
-                warn!(error = %e, "Failed to store evaluation feedback in semantic memory");
+        let audit_payload = serde_json::json!({
+            "kind": "session_evaluation_audit",
+            "session_id": result.session_id,
+            "overall_score": result.overall_score,
+            "summary": result.summary,
+            "concerns": result.concerns,
+            "suggestions": result.suggestions,
+            "audit_rationale": result.audit_rationale.as_deref().unwrap_or(""),
+            "judge_failed_closed": result.judge_failed_closed,
+        });
+        if let Ok(bytes) = serde_json::to_vec(&audit_payload) {
+            if let Err(e) = self.evidence.append(bytes).await {
+                warn!(
+                    session = %result.session_id,
+                    error = %e,
+                    "Failed to append session evaluation audit record to EvidentialClient"
+                );
             }
         }
 
@@ -946,15 +945,21 @@ where
 /// Returns `true` when a recalled [`MemoryEntry`] is an evaluation feedback
 /// record that must never be injected into subsequent inference prompts.
 fn is_evaluation_memory_entry(entry: &MemoryEntry) -> bool {
-    if entry.key.contains(":eval:") || entry.key.starts_with("eval:") {
+    if entry.key.contains(":eval:")
+        || entry.key.starts_with("eval:")
+        || entry.key.starts_with("judge:")
+        || entry.key.contains(":judge:")
+    {
         return true;
     }
     let trimmed = entry.value.trim_start();
-    let prefix = "evaluation feedback";
-    trimmed.len() >= prefix.len()
-        && trimmed
-            .get(..prefix.len())
-            .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+    const FORBIDDEN_PREFIXES: &[&str] = &["evaluation feedback", "judge rationale"];
+    FORBIDDEN_PREFIXES.iter().any(|prefix| {
+        trimmed.len() >= prefix.len()
+            && trimmed
+                .get(..prefix.len())
+                .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+    })
 }
 
 /// Checks whether a recalled memory entry already duplicates recent messages in `SessionHistory`.
