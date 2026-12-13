@@ -8,6 +8,7 @@
 import {
   type AttestationReport,
   DEFAULT_VERIFY_TIMEOUT_MS,
+  extractTransferableBuffers,
   type OvbBundleInput,
   type OvbVerificationReport,
   type TrustRootValidation,
@@ -22,7 +23,7 @@ export const DEFAULT_WORKER_MAX_CRASHES = 3;
 /** Janela deslizante (em ms) para contagem de falhas consecutivas do worker (60s). */
 export const DEFAULT_WORKER_CRASH_WINDOW_MS = 60_000;
 
-/** Opções opcionais por pedido para `VerifyApi` (tempo limite, cancelamento e locale). */
+/** Opções opcionais por pedido para `VerifyApi` (tempo limite, cancelamento, locale e transferência). */
 export interface VerifyRequestOptions {
   /** Tempo máximo em milissegundos antes de cancelar o pedido e reiniciar o worker. */
   timeoutMs?: number;
@@ -30,6 +31,11 @@ export interface VerifyRequestOptions {
   signal?: AbortSignal;
   /** Locale BCP-47 para diagnósticos localizados emitidos pelo WASM. */
   locale?: string;
+  /**
+   * Quando `true`, transfere o `ArrayBuffer` exclusivo de `bundleBytes` para o worker
+   * sem cópia estruturada (destacando o buffer no chamador). Padrão: `false`.
+   */
+  transfer?: boolean;
 }
 
 /** Eventos de ciclo de vida emitidos pelo supervisor do Web Worker. */
@@ -656,7 +662,18 @@ export function createWorkerVerifyApi(
           pending.set(id, makeEntry(resolveOnce, rejectOnce, cleanup));
           postedToWorker = true;
           try {
-            activeWorker.postMessage(makeMessage(id));
+            const message = makeMessage(id);
+            const transfer =
+              options?.transfer === true &&
+              (message.type === 'verify-ovb' || message.type === 'tamper-ovb') &&
+              message.bundleBytes instanceof Uint8Array
+                ? extractTransferableBuffers(message.bundleBytes)
+                : [];
+            if (transfer.length > 0) {
+              activeWorker.postMessage(message, transfer);
+            } else {
+              activeWorker.postMessage(message);
+            }
           } catch (error: unknown) {
             const message = error instanceof Error ? error.message : String(error);
             rejectOnce(new VerifyWorkerError('worker-crash', message));
@@ -706,7 +723,8 @@ let pendingVerify: Promise<VerifyApi> | null = null;
  */
 export function loadVerify(): Promise<VerifyApi> {
   if (pendingVerify === null) {
-    const promise = (async () => {
+    let promise: Promise<VerifyApi> | null = null;
+    promise = (async () => {
       if (typeof Worker === 'undefined') {
         throw new Error(
           'Web Workers não estão disponíveis neste ambiente; não é possível inicializar o verificador WASM.',
@@ -718,13 +736,13 @@ export function loadVerify(): Promise<VerifyApi> {
         });
       return createWorkerVerifyApi(createWorker, {
         onDispose: () => {
-          if (pendingVerify === promise) {
+          if (promise !== null && pendingVerify === promise) {
             pendingVerify = null;
           }
         },
       });
     })().catch((error: unknown) => {
-      if (pendingVerify === promise) {
+      if (promise !== null && pendingVerify === promise) {
         pendingVerify = null;
       }
       throw error;

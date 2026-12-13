@@ -37,6 +37,8 @@ export interface OvbCheckReport {
   label: string;
   ok: boolean;
   detail: string | null;
+  code?: string | null;
+  params?: Record<string, string> | null;
 }
 
 /** Chaves estáveis das 10 fases canónicas de verificação `.ovb`. */
@@ -65,6 +67,8 @@ export interface OvbPhaseReport {
   totalChecks: number;
   checks: OvbCheckReport[];
   error: string | null;
+  code?: string | null;
+  params?: Record<string, string> | null;
 }
 
 /** Resumo de um recibo AFiR individual dentro do pacote `.ovb`. */
@@ -76,6 +80,8 @@ export interface OvbReceiptSummary {
   expectedBlake3Hex: string | null;
   ok: boolean;
   error: string | null;
+  code?: string | null;
+  params?: Record<string, string> | null;
 }
 
 /** Metadados criptográficos extraídos do pacote `.ovb`. */
@@ -111,6 +117,8 @@ export interface OvbVerificationReport {
   metadata: OvbMetadata;
   receipts: OvbReceiptSummary[];
   error: string | null;
+  code?: string | null;
+  params?: Record<string, string> | null;
   /** BCP-47 locale used by WASM to localize check labels and diagnostics. */
   locale?: string;
 }
@@ -235,6 +243,21 @@ function parseVerdictKind(rawKind: unknown, ok: boolean, phases: OvbPhaseReport[
   return 'integrity_violation';
 }
 
+function parseDiagnosticParams(raw: unknown): Record<string, string> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return null;
+  }
+  const entries: [string, string][] = [];
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof value === 'string') {
+      entries.push([key, value]);
+    } else if (typeof value === 'number' || typeof value === 'boolean') {
+      entries.push([key, String(value)]);
+    }
+  }
+  return entries.length > 0 ? Object.fromEntries(entries) : null;
+}
+
 /**
  * Interpreta o relatório JSON estruturado de `verify_ovb_bundle`.
  */
@@ -247,13 +270,19 @@ export function parseOvbReport(reportJson: string): OvbVerificationReport {
     const rawChecks = Array.isArray(p.checks) ? p.checks : [];
     const checks: OvbCheckReport[] = rawChecks.map((cItem) => {
       const c = (cItem ?? {}) as Record<string, unknown>;
+      const code = typeof c.code === 'string' && c.code.length > 0 ? c.code : null;
+      const params = parseDiagnosticParams(c.params);
       return {
         id: typeof c.id === 'string' ? c.id : '',
         label: typeof c.label === 'string' ? c.label : '',
         ok: c.ok === true,
         detail: typeof c.detail === 'string' ? c.detail : null,
+        ...(code !== null ? { code } : {}),
+        ...(params !== null ? { params } : {}),
       };
     });
+    const phaseCode = typeof p.code === 'string' && p.code.length > 0 ? p.code : null;
+    const phaseParams = parseDiagnosticParams(p.params);
     return {
       number: typeof p.number === 'number' ? p.number : 0,
       key: typeof p.key === 'string' ? p.key : '',
@@ -263,12 +292,16 @@ export function parseOvbReport(reportJson: string): OvbVerificationReport {
       totalChecks: typeof p.total_checks === 'number' ? p.total_checks : 0,
       checks,
       error: typeof p.error === 'string' ? p.error : null,
+      ...(phaseCode !== null ? { code: phaseCode } : {}),
+      ...(phaseParams !== null ? { params: phaseParams } : {}),
     };
   });
 
   const rawReceipts = Array.isArray(raw.receipts) ? raw.receipts : [];
   const receipts: OvbReceiptSummary[] = rawReceipts.map((item) => {
     const r = (item ?? {}) as Record<string, unknown>;
+    const receiptCode = typeof r.code === 'string' && r.code.length > 0 ? r.code : null;
+    const receiptParams = parseDiagnosticParams(r.params);
     return {
       index: typeof r.index === 'number' ? r.index : 0,
       path: typeof r.path === 'string' ? r.path : '',
@@ -277,6 +310,8 @@ export function parseOvbReport(reportJson: string): OvbVerificationReport {
       expectedBlake3Hex: typeof r.expected_blake3_hex === 'string' ? r.expected_blake3_hex : null,
       ok: r.ok === true,
       error: typeof r.error === 'string' ? r.error : null,
+      ...(receiptCode !== null ? { code: receiptCode } : {}),
+      ...(receiptParams !== null ? { params: receiptParams } : {}),
     };
   });
 
@@ -296,6 +331,8 @@ export function parseOvbReport(reportJson: string): OvbVerificationReport {
 
   const ok = raw.ok === true;
   const verdictKind = parseVerdictKind(raw.verdict_kind, ok, phases);
+  const reportCode = typeof raw.code === 'string' && raw.code.length > 0 ? raw.code : null;
+  const reportParams = parseDiagnosticParams(raw.params);
 
   return {
     ok,
@@ -308,6 +345,8 @@ export function parseOvbReport(reportJson: string): OvbVerificationReport {
     metadata,
     receipts,
     error: typeof raw.error === 'string' ? raw.error : null,
+    ...(reportCode !== null ? { code: reportCode } : {}),
+    ...(reportParams !== null ? { params: reportParams } : {}),
     ...(typeof raw.locale === 'string' && raw.locale.trim().length > 0
       ? { locale: raw.locale }
       : {}),
@@ -383,17 +422,15 @@ export function formatWorkerError(error: unknown): string {
  * apenas quando o `Uint8Array` representa uma vista completa, não vazia e não partilhada.
  */
 export function extractTransferableBuffers(bytes: Uint8Array): Transferable[] {
-  if (bytes.byteLength === 0) {
-    return [];
+  if (
+    bytes.byteLength > 0 &&
+    bytes.byteOffset === 0 &&
+    bytes.buffer instanceof ArrayBuffer &&
+    bytes.byteLength === bytes.buffer.byteLength
+  ) {
+    return [bytes.buffer];
   }
-  const buffer = bytes.buffer;
-  if (!(buffer instanceof ArrayBuffer)) {
-    return [];
-  }
-  if (bytes.byteOffset !== 0 || bytes.byteLength !== buffer.byteLength) {
-    return [];
-  }
-  return [buffer];
+  return [];
 }
 
 /**

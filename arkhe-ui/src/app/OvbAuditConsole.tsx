@@ -18,6 +18,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { MessageCatalog } from '../i18n/types';
+import { resolveOvbCheckLabel, resolveOvbDiagnostic } from './ovb-diagnostics';
 import {
   buildExportFilename,
   downloadTextFile,
@@ -55,8 +56,8 @@ function formatBundleSize(bytes: number): string {
 }
 
 function computeMmrMatchStatus(report: OvbVerificationReport | null): MmrMatchStatus {
-  const declared = report?.metadata.mmrRoot ?? null;
-  const computed = report?.metadata.computedMmrRoot ?? null;
+  const declared = report?.metadata?.mmrRoot ?? null;
+  const computed = report?.metadata?.computedMmrRoot ?? null;
   if (!declared || !computed) return 'unavailable';
   return declared === computed ? 'matched' : 'mismatch';
 }
@@ -142,7 +143,7 @@ export function OvbAuditConsole({
   const isTampered = tamperedReceiptIndex !== null;
   const receipts = report?.receipts ?? [];
   const phases = report?.phases ?? [];
-  const receiptCount = report?.metadata.receiptCount ?? receipts.length;
+  const receiptCount = report?.metadata?.receiptCount ?? receipts.length;
   const mmrStatus = computeMmrMatchStatus(report);
 
   const defaultTamperIndex = useMemo(() => {
@@ -222,7 +223,7 @@ export function OvbAuditConsole({
   }, [report]);
 
   const metadataRows = useMemo(() => {
-    if (!report) return [];
+    if (!report?.metadata) return [];
     const meta = report.metadata;
     return [
       {
@@ -555,11 +556,27 @@ export function OvbAuditConsole({
                         </span>
                       </button>
 
-                      {!phase.ok && phase.error && (
-                        <p className="ovb-phase__error" role="status">
-                          {phase.error}
-                        </p>
-                      )}
+                      {(() => {
+                        if (phase.ok) return null;
+                        const resolvedErr = resolveOvbDiagnostic(
+                          { code: phase.code, params: phase.params, message: phase.error },
+                          catalog,
+                        );
+                        if (!resolvedErr) return null;
+                        return (
+                          <div className="ovb-phase__error" role="status">
+                            <span className="ovb-phase__error-text">{resolvedErr.node}</span>
+                            {resolvedErr.code && (
+                              <code
+                                className="ovb-diag-code"
+                                data-testid={`ovb-phase-${phase.number}-code`}
+                              >
+                                {resolvedErr.code}
+                              </code>
+                            )}
+                          </div>
+                        );
+                      })()}
 
                       {isExpanded && (
                         <ul
@@ -570,39 +587,53 @@ export function OvbAuditConsole({
                           {(phase.checks ?? []).length === 0 ? (
                             <li className="ovb-checks__empty">{catalog.app.ovb.phaseNoChecks}</li>
                           ) : (
-                            (phase.checks ?? []).map((check) => (
-                              <li
-                                key={check.id}
-                                className={`ovb-check ${!check.ok ? 'ovb-check--failed' : ''}`}
-                                data-testid={`ovb-check-${check.id}`}
-                                data-ok={String(check.ok)}
-                              >
-                                <div className="ovb-check__header">
-                                  <span
-                                    role="img"
-                                    className={`ovb-check__icon ${
-                                      check.ok ? 'ovb-check__icon--ok' : 'ovb-check__icon--fail'
-                                    }`}
-                                    aria-label={
-                                      check.ok
-                                        ? catalog.app.ovb.checkPassed
-                                        : catalog.app.ovb.checkFailed
-                                    }
-                                  >
-                                    {check.ok ? (
-                                      <Check size={13} strokeWidth={2.25} aria-hidden="true" />
-                                    ) : (
-                                      <X size={13} strokeWidth={2.25} aria-hidden="true" />
-                                    )}
-                                  </span>
-                                  <code className="ovb-check__id">{check.id}</code>
-                                  <span className="ovb-check__label">{check.label}</span>
-                                </div>
-                                {check.detail && (
-                                  <p className="ovb-check__detail">{check.detail}</p>
-                                )}
-                              </li>
-                            ))
+                            (phase.checks ?? []).map((check) => {
+                              const resolvedCheckLabel = resolveOvbCheckLabel(check, catalog);
+                              const resolvedDetail = resolveOvbDiagnostic(
+                                { code: check.code, params: check.params, message: check.detail },
+                                catalog,
+                              );
+                              return (
+                                <li
+                                  key={check.id}
+                                  className={`ovb-check ${!check.ok ? 'ovb-check--failed' : ''}`}
+                                  data-testid={`ovb-check-${check.id}`}
+                                  data-ok={String(check.ok)}
+                                >
+                                  <div className="ovb-check__header">
+                                    <span
+                                      role="img"
+                                      className={`ovb-check__icon ${
+                                        check.ok ? 'ovb-check__icon--ok' : 'ovb-check__icon--fail'
+                                      }`}
+                                      aria-label={
+                                        check.ok
+                                          ? catalog.app.ovb.checkPassed
+                                          : catalog.app.ovb.checkFailed
+                                      }
+                                    >
+                                      {check.ok ? (
+                                        <Check size={13} strokeWidth={2.25} aria-hidden="true" />
+                                      ) : (
+                                        <X size={13} strokeWidth={2.25} aria-hidden="true" />
+                                      )}
+                                    </span>
+                                    <code className="ovb-check__id">{check.id}</code>
+                                    <span className="ovb-check__label">
+                                      {resolvedCheckLabel.node}
+                                    </span>
+                                  </div>
+                                  {resolvedDetail && (
+                                    <p className="ovb-check__detail">
+                                      <span>{resolvedDetail.node}</span>
+                                      {resolvedDetail.code && (
+                                        <code className="ovb-diag-code">{resolvedDetail.code}</code>
+                                      )}
+                                    </p>
+                                  )}
+                                </li>
+                              );
+                            })
                           )}
                         </ul>
                       )}
@@ -739,9 +770,25 @@ export function OvbAuditConsole({
                         </td>
                         <td className="ovb-table__path">
                           <span>{receipt.path}</span>
-                          {receipt.error && (
-                            <span className="ovb-table__row-error">{receipt.error}</span>
-                          )}
+                          {(() => {
+                            const resolvedReceiptErr = resolveOvbDiagnostic(
+                              {
+                                code: receipt.code,
+                                params: receipt.params,
+                                message: receipt.error,
+                              },
+                              catalog,
+                            );
+                            if (!resolvedReceiptErr) return null;
+                            return (
+                              <span className="ovb-table__row-error">
+                                <span>{resolvedReceiptErr.node}</span>
+                                {resolvedReceiptErr.code && (
+                                  <code className="ovb-diag-code">{resolvedReceiptErr.code}</code>
+                                )}
+                              </span>
+                            );
+                          })()}
                         </td>
                         <td className="ovb-table__muted">{receipt.receiptId}</td>
                         <td

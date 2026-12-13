@@ -155,7 +155,7 @@ describe('App accessibility — announcer, headings, dropzone errors, and docume
 
     // Alternar para modo legado e executar verificação
     const toggleBtn = container.querySelector<HTMLButtonElement>(
-      '[data-testid="toggle-legacy-mode"]',
+      '[data-testid="nav-tab-legacy-json"]',
     );
     expect(toggleBtn).not.toBeNull();
     if (toggleBtn) click(toggleBtn);
@@ -194,7 +194,7 @@ describe('App accessibility — announcer, headings, dropzone errors, and docume
     await flushMicrotasks();
 
     const toggleBtn = container.querySelector<HTMLButtonElement>(
-      '[data-testid="toggle-legacy-mode"]',
+      '[data-testid="nav-tab-legacy-json"]',
     );
     if (toggleBtn) click(toggleBtn);
 
@@ -276,7 +276,7 @@ describe('App accessibility — announcer, headings, dropzone errors, and docume
 
     // Alterna para modo legado e dispara erro de verificação para checar heading do cartão de falha
     const toggleBtn = container.querySelector<HTMLButtonElement>(
-      '[data-testid="toggle-legacy-mode"]',
+      '[data-testid="nav-tab-legacy-json"]',
     );
     if (toggleBtn) click(toggleBtn);
     expect(document.title).toBe(EN.app.documentTitles.legacy);

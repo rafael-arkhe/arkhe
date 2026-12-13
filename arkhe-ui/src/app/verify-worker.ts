@@ -145,21 +145,15 @@ export function createVerifyWorkerHandler(
         }
         const tampered = deps.tamperOvbReceiptByte(bundleBytes, request.receiptIndex);
         const transfer = extractTransferableBuffers(tampered);
+        const response: VerifyWorkerResponse = {
+          type: 'tamper-result',
+          id: request.id,
+          bundleBytes: tampered,
+        };
         if (transfer.length > 0) {
-          deps.postMessage(
-            {
-              type: 'tamper-result',
-              id: request.id,
-              bundleBytes: tampered,
-            },
-            transfer,
-          );
+          deps.postMessage(response, transfer);
         } else {
-          deps.postMessage({
-            type: 'tamper-result',
-            id: request.id,
-            bundleBytes: tampered,
-          });
+          deps.postMessage(response);
         }
         return;
       }

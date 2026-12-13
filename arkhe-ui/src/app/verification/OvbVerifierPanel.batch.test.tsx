@@ -1,0 +1,390 @@
+import { act } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { cleanupAll, click, render } from '../../../test/render';
+import { LocaleProvider } from '../../i18n/LocaleProvider';
+import {
+  type OvbVerificationReport,
+  readOvbBundleBytes,
+  type VerifyWorkerRequest,
+  type VerifyWorkerResponse,
+} from '../verify-protocol';
+import type { VerifyApi, WorkerLike } from '../verify-worker-pool';
+import { OvbVerifierPanel } from './OvbVerifierPanel';
+
+function makeReport(overrides: Partial<OvbVerificationReport> = {}): OvbVerificationReport {
+  return {
+    ok: true,
+    verdictKind: 'verified',
+    passedPhases: 10,
+    totalPhases: 10,
+    passedChecks: 45,
+    totalChecks: 45,
+    phases: [
+      {
+        number: 1,
+        key: 'zip_parse',
+        label: '1. Container format',
+        ok: true,
+        passedChecks: 2,
+        totalChecks: 2,
+        checks: [],
+        error: null,
+      },
+      {
+        number: 3,
+        key: 'mldsa65_signature',
+        label: '3. ML-DSA-65 signature',
+        ok: true,
+        passedChecks: 6,
+        totalChecks: 6,
+        checks: [],
+        error: null,
+      },
+    ],
+    metadata: {
+      formatVersion: 2,
+      bundleId: 'abcdef0123456789',
+      algorithm: 'ML-DSA-65 / BLAKE3',
+      mmrRoot: '9876543210fedcba',
+      computedMmrRoot: '9876543210fedcba',
+      wasmDigest: '001122334455',
+      policyDigest: '554433221100',
+      receiptCount: 12,
+      archiveBytes: 2048,
+    },
+    receipts: [
+      {
+        index: 0,
+        path: 'receipts/01.cbor',
+        receiptId: 'AFIR-01',
+        blake3Hex: '00112233445566778899aabbccddeeff',
+        expectedBlake3Hex: '00112233445566778899aabbccddeeff',
+        ok: true,
+        error: null,
+      },
+    ],
+    error: null,
+    ...overrides,
+  };
+}
+
+function makeUntrustedReport(): OvbVerificationReport {
+  return makeReport({
+    ok: false,
+    verdictKind: 'untrusted_signer',
+    passedPhases: 9,
+    passedChecks: 44,
+    phases: [
+      {
+        number: 1,
+        key: 'zip_parse',
+        label: '1. Container format',
+        ok: true,
+        passedChecks: 2,
+        totalChecks: 2,
+        checks: [],
+        error: null,
+      },
+      {
+        number: 3,
+        key: 'mldsa65_signature',
+        label: '3. ML-DSA-65 signature',
+        ok: false,
+        passedChecks: 5,
+        totalChecks: 6,
+        checks: [
+          {
+            id: '3.6',
+            label: 'ML-DSA-65 signer key authorized',
+            ok: false,
+            detail: 'ERR_UNTRUSTED_SIGNER',
+          },
+        ],
+        error: 'ERR_UNTRUSTED_SIGNER: key not in trust root',
+      },
+    ],
+    error: 'ERR_UNTRUSTED_SIGNER: key not in trust root',
+  });
+}
+
+function makeVerifyApi(
+  verifyOvbBundle: (bytes: Uint8Array, trustRootJson?: string) => Promise<OvbVerificationReport>,
+): VerifyApi {
+  return {
+    verifyAttestation: async () => ({
+      ok: true,
+      sha256: true,
+      signature: true,
+      inclusion: true,
+      quorum: true,
+      error: null,
+    }),
+    validateTrustRoot: async () => ({
+      ok: true,
+      keyCount: 1,
+      fingerprints: [],
+      error: null,
+    }),
+    verifyOvbBundle,
+    tamperOvbReceiptByte: async (bytes) => readOvbBundleBytes(bytes),
+    dispose: () => undefined,
+  };
+}
+
+function makeRelativeFile(name: string, relativePath: string, markerByte: number): File {
+  const file = new File([new Uint8Array([markerByte, 2, 3, 4])], name, {
+    type: 'application/octet-stream',
+  });
+  Object.defineProperty(file, 'webkitRelativePath', {
+    configurable: true,
+    value: relativePath,
+  });
+  return file;
+}
+
+async function flushAsync(ms = 25): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+    await new Promise((r) => setTimeout(r, ms));
+  });
+}
+
+function selectFilesOnInput(input: HTMLInputElement, files: File[]): void {
+  Object.defineProperty(input, 'files', {
+    configurable: true,
+    value: files,
+  });
+  act(() => {
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+}
+
+describe('OvbVerifierPanel parallel batch & folder drop', () => {
+  afterEach(() => {
+    cleanupAll();
+    vi.restoreAllMocks();
+  });
+
+  it('runs a folder batch with fail-fast, labels unstarted items as Skipped, filters results, and exports BatchReportJson', async () => {
+    // 10 bundles: bundle #2 (markerByte === 2) fails Phase 3 untrusted signer.
+    const verifyOvbBundle = vi.fn(async (bytes: Uint8Array) => {
+      await new Promise((r) => setTimeout(r, 15));
+      if (bytes[0] === 2) {
+        return makeUntrustedReport();
+      }
+      return makeReport();
+    });
+    const api = makeVerifyApi(verifyOvbBundle);
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <OvbVerifierPanel wasm={{ kind: 'ready', api }} directorySelectionSupported={true} />
+      </LocaleProvider>,
+    );
+    await flushAsync();
+
+    // Concurrency selector has options 1..4 only (hard cap)
+    const workersSelect = container.querySelector<HTMLSelectElement>(
+      '[data-testid="batch-workers-select"]',
+    );
+    expect(workersSelect).not.toBeNull();
+    expect(Array.from(workersSelect?.options ?? []).map((o) => o.value)).toEqual([
+      '1',
+      '2',
+      '3',
+      '4',
+    ]);
+
+    // Set concurrency to 2 and enable Fail-fast switch
+    act(() => {
+      if (workersSelect) {
+        workersSelect.value = '2';
+        workersSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
+
+    const failFastToggle = container.querySelector<HTMLButtonElement>(
+      '[data-testid="batch-fail-fast-toggle"]',
+    );
+    expect(failFastToggle?.getAttribute('role')).toBe('switch');
+    expect(failFastToggle?.getAttribute('aria-checked')).toBe('false');
+    if (failFastToggle) click(failFastToggle);
+    expect(failFastToggle?.getAttribute('aria-checked')).toBe('true');
+
+    // Select a nested release folder with 6 .ovb bundles + 1 non-.ovb file
+    const folderInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="ovb-folder-input"]',
+    );
+    expect(folderInput).not.toBeNull();
+    expect(folderInput?.tabIndex).toBe(-1);
+    expect(folderInput?.getAttribute('aria-hidden')).toBe('true');
+
+    const folderFiles = [
+      makeRelativeFile('01-api.ovb', 'release-2026.12/core/01-api.ovb', 1),
+      makeRelativeFile('02-billing.ovb', 'release-2026.12/core/02-billing.ovb', 2),
+      makeRelativeFile('03-auth.ovb', 'release-2026.12/core/03-auth.ovb', 3),
+      makeRelativeFile('04-proxy.ovb', 'release-2026.12/edge/04-proxy.ovb', 4),
+      makeRelativeFile('05-sync.ovb', 'release-2026.12/workers/05-sync.ovb', 5),
+      makeRelativeFile('06-export.ovb', 'release-2026.12/workers/06-export.ovb', 6),
+      makeRelativeFile('README.md', 'release-2026.12/README.md', 99),
+    ];
+
+    verifyOvbBundle.mockClear();
+    if (folderInput) selectFilesOnInput(folderInput, folderFiles);
+    await flushAsync(120);
+
+    // Split batch workspace is visible
+    expect(container.querySelector('[data-testid="batch-queue-panel"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="batch-inspector-panel"]')).not.toBeNull();
+
+    // Fail-fast should have halted after bundle 2 failed; unstarted bundles labeled Skipped
+    const skippedItems = container.querySelectorAll('[data-status="skipped"]');
+    expect(skippedItems.length).toBeGreaterThanOrEqual(2);
+    expect(container.textContent).toContain('Halted on failure');
+
+    // Failing bundle should be highlighted in the inspector with Phase 3 failure
+    expect(container.querySelector('[data-testid="ovb-untrusted-signer-warning"]')).not.toBeNull();
+
+    // Filter tabs work (Failed / Skipped / Passed / All)
+    const failedTab = container.querySelector<HTMLButtonElement>(
+      '[data-testid="batch-filter-failed"]',
+    );
+    expect(failedTab?.getAttribute('role')).toBe('tab');
+    if (failedTab) click(failedTab);
+    expect(failedTab?.getAttribute('aria-selected')).toBe('true');
+    expect(container.querySelectorAll('.ovb-batch-row')).toHaveLength(1);
+
+    const skippedTab = container.querySelector<HTMLButtonElement>(
+      '[data-testid="batch-filter-skipped"]',
+    );
+    if (skippedTab) click(skippedTab);
+    expect(container.querySelectorAll('.ovb-batch-row').length).toBe(skippedItems.length);
+
+    // Export Batch JSON produces CLI-compatible BatchReportJson with relative paths
+    let capturedBlobText = '';
+    const originalCreateObjectURL = URL.createObjectURL;
+    const originalRevokeObjectURL = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn((blob: Blob | MediaSource) => {
+      if (blob instanceof Blob) {
+        void blob.text().then((t) => {
+          capturedBlobText = t;
+        });
+      }
+      return 'blob:mock-batch';
+    });
+    URL.revokeObjectURL = vi.fn();
+
+    try {
+      const exportBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="btn-export-batch-json"]',
+      );
+      expect(exportBtn?.disabled).toBe(false);
+      if (exportBtn) click(exportBtn);
+      await flushAsync(20);
+
+      const parsed = JSON.parse(capturedBlobText) as {
+        ok: boolean;
+        total: number;
+        passed: number;
+        failed: number;
+        results: Array<{ path: string; ok: boolean }>;
+      };
+      expect(parsed.ok).toBe(false);
+      expect(parsed.failed).toBe(1);
+      expect(parsed.total).toBe(parsed.passed + parsed.failed);
+      expect(parsed.results.some((r) => r.path === 'release-2026.12/core/02-billing.ovb')).toBe(
+        true,
+      );
+    } finally {
+      URL.createObjectURL = originalCreateObjectURL;
+      URL.revokeObjectURL = originalRevokeObjectURL;
+    }
+  });
+
+  it('shows inline fallback notice and hides Select folder when webkitdirectory is unavailable', async () => {
+    const api = makeVerifyApi(async () => makeReport());
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <OvbVerifierPanel wasm={{ kind: 'ready', api }} directorySelectionSupported={false} />
+      </LocaleProvider>,
+    );
+    await flushAsync();
+
+    expect(container.querySelector('[data-testid="btn-select-folder"]')).toBeNull();
+    expect(
+      container.querySelector('[data-testid="batch-directory-fallback-notice"]'),
+    ).not.toBeNull();
+    // Multi-file selection remains enabled
+    const fileInput = container.querySelector<HTMLInputElement>('[data-testid="ovb-file-input"]');
+    expect(fileInput?.multiple).toBe(true);
+  });
+
+  it('terminates all spawned workers when the panel unmounts', async () => {
+    const terminatedFlags: boolean[] = [];
+
+    class StubWorker implements WorkerLike {
+      private idx: number;
+      private listeners = new Set<(event: MessageEvent<VerifyWorkerResponse>) => void>();
+
+      constructor() {
+        this.idx = terminatedFlags.length;
+        terminatedFlags.push(false);
+      }
+
+      postMessage(message: VerifyWorkerRequest): void {
+        if (message.type === 'init') {
+          queueMicrotask(() => {
+            for (const l of this.listeners) {
+              l({ data: { type: 'ready' } } as MessageEvent<VerifyWorkerResponse>);
+            }
+          });
+        }
+      }
+
+      terminate(): void {
+        terminatedFlags[this.idx] = true;
+      }
+
+      addEventListener(type: string, listener: unknown): void {
+        if (type === 'message') {
+          this.listeners.add(listener as (event: MessageEvent<VerifyWorkerResponse>) => void);
+        }
+      }
+
+      removeEventListener(type: string, listener: unknown): void {
+        if (type === 'message') {
+          this.listeners.delete(listener as (event: MessageEvent<VerifyWorkerResponse>) => void);
+        }
+      }
+    }
+
+    vi.stubGlobal('Worker', StubWorker);
+    try {
+      const api = makeVerifyApi(async () => makeReport());
+      const { container } = render(
+        <LocaleProvider defaultLocale="en">
+          <OvbVerifierPanel wasm={{ kind: 'ready', api }} directorySelectionSupported={true} />
+        </LocaleProvider>,
+      );
+      await flushAsync();
+
+      const folderInput = container.querySelector<HTMLInputElement>(
+        '[data-testid="ovb-folder-input"]',
+      );
+      const files = [
+        makeRelativeFile('a.ovb', 'rel/a.ovb', 1),
+        makeRelativeFile('b.ovb', 'rel/b.ovb', 2),
+      ];
+      if (folderInput) selectFilesOnInput(folderInput, files);
+      await flushAsync();
+
+      expect(terminatedFlags.length).toBeGreaterThan(0);
+      cleanupAll();
+      expect(terminatedFlags.every(Boolean)).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});

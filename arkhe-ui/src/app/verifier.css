@@ -781,12 +781,58 @@
 }
 
 .ovb-error-banner {
-  margin: 0;
-  padding: 0.75rem 1rem;
+  margin: 0.75rem 0 0;
+  padding: 0.875rem 1rem;
   border-radius: 0.5rem;
-  border: 1px solid var(--status-error-fg);
   background-color: var(--status-error-bg);
   color: var(--status-error-fg);
+  border: 1px solid color-mix(in srgb, var(--status-error-fg) 22%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  font-size: 0.8125rem;
+}
+
+.ovb-error-banner__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.ovb-error-banner__copy {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  min-width: 0;
+  flex: 1 1 16rem;
+}
+
+.ovb-error-banner__icon {
+  flex-shrink: 0;
+  margin-top: 0.125rem;
+}
+
+.ovb-error-banner__text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.ovb-error-banner__summary {
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.ovb-error-banner__hint {
+  margin: 0;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.ovb-error-banner__actions {
   display: flex;
   align-items: flex-start;
   gap: 0.625rem;
@@ -882,7 +928,6 @@
   width: 2.25rem;
   height: 2.25rem;
   border-radius: 0.5rem;
-  border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
   background-color: var(--status-error-bg);
   color: var(--status-error-fg);
   display: flex;
@@ -1240,9 +1285,35 @@
   border-radius: 0.375rem;
   background-color: var(--status-error-bg);
   color: var(--status-error-fg);
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
   overflow-wrap: anywhere;
+}
+
+.ovb-phase__error-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ovb-diag-code {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.125rem 0.4375rem;
+  border-radius: 0.25rem;
+  background-color: color-mix(in srgb, var(--status-error-fg) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--status-error-fg) 24%, transparent);
+  color: var(--status-error-fg);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .ovb-phase__error--warning {
@@ -1487,7 +1558,6 @@
   color: var(--status-error-fg);
   overflow-wrap: anywhere;
 }
-
 .ovb-icon-danger {
   color: var(--status-error-fg);
 }
@@ -2057,6 +2127,323 @@
     transform: none;
   }
 }
+
+/* ------------------------------------------- abas segmentadas do VerifierShell */
+.ovb-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  border-radius: 0.5rem;
+  background-color: var(--bg-subtle, #f1f5f9);
+  border: 1px solid var(--border-default);
+}
+
+.ovb-tabs__item {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.375rem 0.75rem;
+  border: 1px solid transparent;
+  border-radius: 0.375rem;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.25;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 150ms ease,
+    color 150ms ease,
+    border-color 150ms ease,
+    box-shadow 150ms ease;
+}
+
+.ovb-tabs__item:hover:not(:disabled) {
+  color: var(--text-primary);
+}
+
+.ovb-tabs__item--active {
+  background-color: var(--bg-surface, #ffffff);
+  color: var(--text-primary);
+  font-weight: 600;
+  border-color: var(--border-default);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+}
+
+.ovb-tabs__item:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.ovb-tabs__item:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* ------------------------------------------- barra inline recolhível de Trust Root */
+.app-trust-root--card {
+  padding: 0.75rem 1rem;
+  border-radius: 0.75rem;
+  border: 1px solid var(--border-default);
+  background-color: var(--bg-surface, #ffffff);
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.app-trust-root__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.app-trust-root__select-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--text-secondary);
+}
+
+.app-trust-root__icon {
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.app-trust-root__label {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.app-trust-root__actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.app-trust-root__select {
+  min-width: 13.5rem;
+  max-width: 22rem;
+  height: 2rem;
+  padding: 0 0.625rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--border-strong, var(--border-default));
+  background-color: var(--bg-surface, #ffffff);
+  color: var(--text-primary);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+
+.app-trust-root__select:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.app-trust-root__action-btn,
+.app-trust-root__toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  height: 2rem;
+  padding: 0 0.625rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--border-default);
+  background-color: var(--bg-surface, #ffffff);
+  color: var(--text-primary);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease;
+}
+
+.app-trust-root__action-btn:hover:not(:disabled),
+.app-trust-root__toggle-btn:hover:not(:disabled) {
+  background-color: var(--bg-subtle, #f1f5f9);
+  border-color: var(--border-strong, var(--border-default));
+}
+
+.app-trust-root__action-btn:focus-visible,
+.app-trust-root__toggle-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.app-trust-root__action-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.app-trust-root__toggle-btn {
+  border-color: transparent;
+  background-color: transparent;
+  color: var(--text-secondary);
+}
+
+.app-trust-root__body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border-default);
+}
+
+.app-trust-root__body[hidden] {
+  display: none;
+}
+
+.app-trust-root__fingerprints-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+
+.app-trust-root__keys-list {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.app-trust-root__keys-label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.app-trust-root__fingerprints-line {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+
+.app-trust-root__fp-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.125rem 0.5rem;
+  border-radius: 0.375rem;
+  border: 1px solid var(--border-default);
+  background-color: var(--bg-subtle, #f1f5f9);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--text-primary);
+}
+
+.app-trust-root__scope-note {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+
+.app-trust-root__metadata-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.app-trust-root__summary-left {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.app-trust-root__description {
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+}
+
+.app-trust-root__kind-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.125rem 0.5rem;
+  border-radius: 999px;
+  background-color: var(--bg-subtle, #f1f5f9);
+  border: 1px solid var(--border-default);
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.app-trust-root__error {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--error, #dc2626);
+}
+
+.app-trust-root__notice {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+}
+
+.app-trust-root__manual-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.25rem 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.app-trust-root__manual-toggle:hover {
+  color: var(--text-primary);
+}
+
+.app-trust-root__manual-toggle:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: 0.25rem;
+}
+
+/* ------------------------------------------- alerta de assinante não confiável */
+.ovb-warning-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.875rem;
+  padding: 0.875rem 1rem;
+  border-radius: 0.625rem;
+  border: 1px solid color-mix(in srgb, var(--warning, #d97706) 40%, var(--border-default));
+  background-color: color-mix(in srgb, var(--warning, #d97706) 10%, var(--bg-surface, #ffffff));
+  color: var(--text-primary);
+}
+
+.ovb-warning-banner__body {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.625rem;
+  flex: 1 1 18rem;
+}
+
+.ovb-warning-banner__action {
+  flex-shrink: 0;
+}
+
 /* =====================================================================
    Console de Auditoria .ovb com abas (Phases / Receipts / Metadata / Raw JSON)
    ===================================================================== */
@@ -2499,28 +2886,6 @@
   gap: 0.5rem;
 }
 
-.ovb-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.875rem;
-  height: 1.875rem;
-  border-radius: 0.375rem;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-  flex-shrink: 0;
-  transition:
-    background-color 150ms ease,
-    color 150ms ease;
-}
-
-.ovb-icon-btn:hover {
-  background-color: var(--control-strong);
-  color: var(--text-primary);
-}
-
 .ovb-btn-sm {
   display: inline-flex;
   align-items: center;
@@ -2683,4 +3048,381 @@
     border-top: 1px solid #d1d5db;
     padding-top: 0.5rem;
   }
+}
+
+/* =====================================================================
+   Batch Folder Audit & Parallel Worker Pool (Stitch design alignment)
+   ===================================================================== */
+.ovb-batch-toolbar-card {
+  gap: 0.875rem;
+  padding: 1rem 1.25rem;
+}
+
+.ovb-batch-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.875rem;
+}
+
+.ovb-dropzone--compact {
+  flex: 1 1 20rem;
+  padding: 0.625rem 0.875rem;
+  gap: 0.75rem;
+}
+
+.ovb-btn--compact {
+  padding: 0.4375rem 0.75rem;
+  font-size: 0.75rem;
+}
+
+.ovb-batch-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.625rem;
+}
+
+.ovb-worker-select-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4375rem;
+  padding: 0.375rem 0.625rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--border-control);
+  background-color: var(--surface);
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+
+.ovb-worker-select-label {
+  font-weight: 500;
+}
+
+.ovb-worker-select {
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  padding-right: 0.25rem;
+}
+
+.ovb-worker-select:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: 0.25rem;
+}
+
+.ovb-switch-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.375rem 0.5rem;
+  border-radius: 0.5rem;
+}
+
+.ovb-switch-label {
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.ovb-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 2.25rem;
+  height: 1.25rem;
+  padding: 0.125rem;
+  border-radius: 9999px;
+  border: 1px solid var(--border-control);
+  background-color: var(--control);
+  cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease;
+}
+
+.ovb-switch--on {
+  background-color: var(--brand);
+  border-color: var(--brand);
+}
+
+.ovb-switch:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.ovb-switch__thumb {
+  width: 0.875rem;
+  height: 0.875rem;
+  border-radius: 9999px;
+  background-color: var(--text-primary);
+  transform: translateX(0);
+  transition: transform 150ms ease;
+}
+
+.ovb-switch--on .ovb-switch__thumb {
+  background-color: var(--on-brand);
+  transform: translateX(1rem);
+}
+
+.ovb-intake-notice {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.5rem;
+  background-color: var(--surface);
+  border: 1px solid var(--border-default);
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.ovb-batch-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.ovb-batch-progress__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.ovb-batch-progress__meta strong {
+  color: var(--text-primary);
+}
+
+.ovb-batch-progress__workers {
+  color: var(--brand);
+}
+
+.ovb-batch-progress__halted {
+  color: var(--status-error-fg);
+}
+
+.ovb-batch-progress__track {
+  display: flex;
+  gap: 2px;
+  width: 100%;
+  height: 0.375rem;
+  border-radius: 9999px;
+  background-color: var(--surface);
+  overflow: hidden;
+}
+
+.ovb-batch-progress__seg {
+  height: 100%;
+  transition: width 180ms ease;
+}
+
+.ovb-batch-progress__seg--passed {
+  background-color: var(--status-verified-fg);
+}
+
+.ovb-batch-progress__seg--failed {
+  background-color: var(--status-error-fg);
+}
+
+.ovb-batch-progress__seg--skipped {
+  background-color: var(--border-control);
+}
+
+.ovb-batch-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.25rem;
+  align-items: start;
+}
+
+@media (min-width: 1024px) {
+  .ovb-batch-workspace {
+    grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
+  }
+}
+
+.ovb-batch-queue {
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+
+.ovb-batch-queue__header {
+  padding: 0.875rem 1rem;
+  border-bottom: 1px solid var(--border-default);
+}
+
+.ovb-batch-queue__title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--text-secondary);
+}
+
+.ovb-batch-filters {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--border-default);
+  background-color: var(--surface);
+  overflow-x: auto;
+}
+
+.ovb-batch-filter {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  padding: 0.25rem 0.5625rem;
+  border-radius: 0.375rem;
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    color 150ms ease;
+}
+
+.ovb-batch-filter:hover {
+  color: var(--text-primary);
+}
+
+.ovb-batch-filter--active {
+  background-color: var(--control);
+  border-color: var(--border-control);
+  color: var(--text-primary);
+}
+
+.ovb-batch-filter:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.ovb-batch-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 34rem;
+  overflow-y: auto;
+}
+
+.ovb-batch-list__empty {
+  padding: 1.25rem 1rem;
+}
+
+.ovb-batch-row {
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--border-default);
+  border-left: 3px solid transparent;
+  background: transparent;
+  padding: 0.75rem 1rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 150ms ease;
+}
+
+.ovb-batch-row:last-child {
+  border-bottom: 0;
+}
+
+.ovb-batch-row:hover {
+  background-color: var(--surface);
+}
+
+.ovb-batch-row--selected {
+  background-color: var(--control);
+  border-left-color: var(--brand);
+}
+
+.ovb-batch-row--selected.ovb-batch-row--failed {
+  border-left-color: var(--status-error-fg);
+}
+
+.ovb-batch-row:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.ovb-batch-row__path {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.ovb-batch-row .ovb-pill {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.ovb-batch-inspector-col {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  min-width: 0;
+}
+
+.ovb-batch-inspector__title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.ovb-batch-inspector__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.ovb-batch-inspector__bottom {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.25rem;
+}
+
+@media (min-width: 768px) {
+  .ovb-batch-inspector__bottom {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.ovb-batch-placeholder {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 1rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--border-default);
+  background-color: var(--surface);
+  color: var(--text-secondary);
+}
+
+.ovb-phase--failed {
+  padding-left: 0.75rem;
+  border-left: 2px solid var(--status-error-fg);
 }

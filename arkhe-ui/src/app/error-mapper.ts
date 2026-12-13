@@ -220,6 +220,7 @@ export function mapOvbError(
   if (
     workerCode === 'worker-aborted' ||
     (error instanceof Error && error.name === 'AbortError') ||
+    lower.includes('[err_worker_aborted]') ||
     lower.includes('aborterror') ||
     lower.includes('cancelada') ||
     lower.includes('cancelled') ||
@@ -258,6 +259,8 @@ export function mapOvbError(
     lower.includes('[err_worker_crash]') ||
     lower.includes('web worker') ||
     lower.includes('worker') ||
+    lower.includes('sigsegv') ||
+    lower.includes('crashed') ||
     lower.includes('wasm') ||
     lower.includes('webassembly') ||
     lower.includes('sigsegv') ||

@@ -181,7 +181,7 @@ describe('App OVB accessibility remediation', () => {
     expect(results.violations).toEqual([]);
 
     // Also verify switching to legacy mode still works
-    const toggle = container.querySelector<HTMLElement>('[data-testid="toggle-legacy-mode"]');
+    const toggle = container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy-json"]');
     expect(toggle).not.toBeNull();
     click(toggle as HTMLElement);
     expect(container.querySelector('form.app-chamber__form')).not.toBeNull();
