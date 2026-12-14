@@ -1,1 +1,0 @@
-"""Catedral OS subpackage."""
