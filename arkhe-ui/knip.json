@@ -10,6 +10,7 @@
         "src/**/*.stories.{ts,tsx}!"
       ],
       "project": ["src/**/*.{ts,tsx,css}!"],
+      "ignore": ["src/components/shell/ArkheTopbar.tsx", "src/components/shell/SideNav.tsx"],
       "ignoreDependencies": [
         "@arkhe/design-system",
         "@arkhe/verify-wasm",

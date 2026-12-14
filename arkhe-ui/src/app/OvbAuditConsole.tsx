@@ -17,8 +17,6 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
-  ChevronDown,
-  ChevronRight,
   Copy,
   Download,
   ExternalLink,
@@ -27,14 +25,15 @@ import {
   Printer,
   RotateCcw,
   Search,
-  X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { MessageCatalog } from '../i18n/types';
 import { getOvbDiagnosticDocsUrl } from './docs-links';
 import tabStyles from './OvbAuditConsoleTabs.module.css';
-import { resolveOvbCheckLabel, resolveOvbDiagnostic } from './ovb-diagnostics';
+import { OvbMetadataCard } from './OvbMetadataCard';
+import { OvbPhaseAccordion } from './OvbPhaseAccordion';
+import { resolveOvbDiagnostic } from './ovb-diagnostics';
 import {
   buildExportFilename,
   downloadTextFile,
@@ -43,7 +42,6 @@ import {
   formatReceiptsCsv,
   shortenReceiptDigest,
 } from './ovb-export';
-import { resolveOvbPhaseLabel } from './ovb-phase-label';
 import { formatOvbVerdict } from './ovb-verdict';
 import type { OvbVerdictKind, OvbVerificationReport } from './verify-protocol';
 
@@ -137,6 +135,7 @@ export interface OvbAuditConsoleProps {
   suppressVerdictLiveRegion?: boolean;
   onSimulateTamper: (receiptIndex: number) => void;
   onRestoreOriginal: () => void;
+  onOpenTamperLab?: () => void;
 }
 
 function formatBundleSize(bytes: number): string {
@@ -163,11 +162,13 @@ export function OvbAuditConsole({
   suppressVerdictLiveRegion = false,
   onSimulateTamper,
   onRestoreOriginal,
+  onOpenTamperLab,
 }: OvbAuditConsoleProps) {
   const { announce } = useLiveAnnouncer();
   const [activeTab, setActiveTab] = useState<AuditTab>('phases');
   const [phaseFilter, setPhaseFilter] = useState<PhaseFilter>('all');
-  const [expandedPhases, setExpandedPhases] = useState<ReadonlySet<string>>(() => new Set());
+  const [expandedPhases, setExpandedPhases] = useState<ReadonlySet<number>>(() => new Set());
+  const [failedOnlyReceipts, setFailedOnlyReceipts] = useState(false);
   const [receiptSearch, setReceiptSearch] = useState('');
   const [receiptStatusFilter, setReceiptStatusFilter] = useState<ReceiptStatusFilter>('all');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -188,12 +189,14 @@ export function OvbAuditConsole({
       setExpandedPhases(new Set());
       return;
     }
-    const failedKeys = report.phases.filter((phase) => !phase.ok).map((phase) => phase.key);
-    if (failedKeys.length > 0) {
+    const failedPhaseNumbers = report.phases
+      .filter((phase) => !phase.ok)
+      .map((phase) => phase.number);
+    if (failedPhaseNumbers.length > 0) {
       setExpandedPhases((prev) => {
         const next = new Set(prev);
-        for (const key of failedKeys) {
-          next.add(key);
+        for (const phaseNumber of failedPhaseNumbers) {
+          next.add(phaseNumber);
         }
         return next;
       });
@@ -219,13 +222,13 @@ export function OvbAuditConsole({
     [announce, catalog],
   );
 
-  const togglePhase = useCallback((phaseKey: string) => {
+  const togglePhase = useCallback((phaseNumber: number) => {
     setExpandedPhases((prev) => {
       const next = new Set(prev);
-      if (next.has(phaseKey)) {
-        next.delete(phaseKey);
+      if (next.has(phaseNumber)) {
+        next.delete(phaseNumber);
       } else {
-        next.add(phaseKey);
+        next.add(phaseNumber);
       }
       return next;
     });
@@ -317,85 +320,6 @@ export function OvbAuditConsole({
     window.print();
   }, [report]);
 
-  const metadataRows = useMemo(() => {
-    if (!report?.metadata) return [];
-    const meta = report.metadata;
-    return [
-      {
-        key: 'formatVersion',
-        testId: 'ovb-meta-format-version',
-        label: catalog.app.ovb.metadataFormatVersion,
-        value: meta.formatVersion !== null ? `v${meta.formatVersion}` : null,
-        copyValue: meta.formatVersion !== null ? String(meta.formatVersion) : null,
-        danger: false,
-      },
-      {
-        key: 'bundleId',
-        testId: 'ovb-meta-bundle-id',
-        label: catalog.app.ovb.metadataBundleId,
-        value: meta.bundleId,
-        copyValue: meta.bundleId,
-        danger: false,
-      },
-      {
-        key: 'algorithm',
-        testId: 'ovb-meta-algorithm',
-        label: catalog.app.ovb.metadataAlgorithm,
-        value: meta.algorithm,
-        copyValue: meta.algorithm,
-        danger: false,
-      },
-      {
-        key: 'mmrRoot',
-        testId: 'ovb-meta-mmr-root',
-        label: catalog.app.ovb.metadataMmrRoot,
-        value: meta.mmrRoot,
-        copyValue: meta.mmrRoot,
-        danger: mmrStatus === 'mismatch',
-      },
-      {
-        key: 'computedMmrRoot',
-        testId: 'ovb-meta-computed-mmr-root',
-        label: catalog.app.ovb.metadataComputedMmrRoot,
-        value: meta.computedMmrRoot,
-        copyValue: meta.computedMmrRoot,
-        danger: mmrStatus === 'mismatch',
-      },
-      {
-        key: 'wasmDigest',
-        testId: 'ovb-meta-wasm-digest',
-        label: catalog.app.ovb.metadataWasmDigest,
-        value: meta.wasmDigest,
-        copyValue: meta.wasmDigest,
-        danger: false,
-      },
-      {
-        key: 'policyDigest',
-        testId: 'ovb-meta-policy-digest',
-        label: catalog.app.ovb.metadataPolicyDigest,
-        value: meta.policyDigest,
-        copyValue: meta.policyDigest,
-        danger: false,
-      },
-      {
-        key: 'receiptCount',
-        testId: 'ovb-meta-receipt-count',
-        label: catalog.app.ovb.metadataReceiptCount,
-        value: String(meta.receiptCount),
-        copyValue: String(meta.receiptCount),
-        danger: false,
-      },
-      {
-        key: 'archiveBytes',
-        testId: 'ovb-meta-archive-bytes',
-        label: catalog.app.ovb.metadataArchiveBytes,
-        value: `${meta.archiveBytes} B (${formatBundleSize(meta.archiveBytes)})`,
-        copyValue: String(meta.archiveBytes),
-        danger: false,
-      },
-    ];
-  }, [report, catalog, mmrStatus]);
-
   return (
     <section className="ovb-console" data-testid="ovb-audit-console">
       {/* Unified Top Verdict Bar + Local Export Actions */}
@@ -415,6 +339,7 @@ export function OvbAuditConsole({
                   aria-live={suppressVerdictLiveRegion ? undefined : 'polite'}
                   data-testid="ovb-overall-verdict"
                   data-verdict-kind={report.verdictKind}
+                  data-verdict-tone={verdict?.tone}
                 >
                   {formattedVerdict.tone === 'verified' ? (
                     <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
@@ -539,9 +464,9 @@ export function OvbAuditConsole({
             )}
           </span>
           <div className="ovb-verdict-callout__body">
-            <h3 className="ovb-verdict-callout__title" data-testid="ovb-verdict-callout-title">
+            <p className="ovb-verdict-callout__title" data-testid="ovb-verdict-callout-title">
               {verdict.title}
-            </h3>
+            </p>
             <p
               className="ovb-verdict-callout__description"
               data-testid="ovb-verdict-callout-description"
@@ -630,266 +555,20 @@ export function OvbAuditConsole({
                 {catalog.app.ovb.phaseEmptyFailed}
               </p>
             ) : (
-              <ol className="ovb-phases" data-testid="ovb-phases-list">
-                {visiblePhases.map((phase) => {
-                  const failText =
-                    phase.key === 'final_verdict'
-                      ? catalog.app.ovb.phaseRejected
-                      : catalog.app.ovb.phaseFailed;
-                  const resolvedLabel = resolveOvbPhaseLabel(phase, receiptCount, catalog);
-                  const isExpanded = expandedPhases.has(phase.key);
-                  const checksPanelId = `ovb-phase-checks-${phase.number}`;
-                  return (
-                    <li
-                      key={phase.key}
-                      className={`ovb-phase ${!phase.ok ? 'ovb-phase--failed' : ''}`}
-                      data-testid={`ovb-phase-${phase.number}`}
-                      data-ok={String(phase.ok)}
-                    >
-                      <button
-                        type="button"
-                        className="ovb-phase__toggle"
-                        data-testid={`ovb-phase-toggle-${phase.number}`}
-                        aria-expanded={isExpanded}
-                        aria-controls={checksPanelId}
-                        onClick={() => togglePhase(phase.key)}
-                      >
-                        <span className="ovb-phase__title-group">
-                          <span className="ovb-phase__chevron" aria-hidden="true">
-                            {isExpanded ? (
-                              <ChevronDown size={16} strokeWidth={1.75} />
-                            ) : (
-                              <ChevronRight size={16} strokeWidth={1.75} />
-                            )}
-                          </span>
-                          <span
-                            className={`ovb-phase__label ${
-                              phase.key === 'final_verdict' ? 'ovb-phase__label--strong' : ''
-                            }`}
-                          >
-                            {resolvedLabel.node}
-                          </span>
-                        </span>
-                        <span className="ovb-phase__status">
-                          <span className="ovb-mono-muted">
-                            {phase.passedChecks}/{phase.totalChecks}
-                          </span>
-                          <span
-                            className={`ovb-pill ovb-pill--compact ${
-                              phase.ok ? 'ovb-pill--verified' : 'ovb-pill--error'
-                            }`}
-                          >
-                            {phase.ok ? (
-                              <Check size={12} strokeWidth={2.25} aria-hidden="true" />
-                            ) : (
-                              <X size={12} strokeWidth={2.25} aria-hidden="true" />
-                            )}
-                            <span>{phase.ok ? catalog.app.ovb.phasePassed : failText}</span>
-                          </span>
-                        </span>
-                      </button>
-
-                      {(() => {
-                        if (phase.ok) return null;
-                        const resolvedErr = resolveOvbDiagnostic(
-                          { code: phase.code, params: phase.params, message: phase.error },
-                          catalog,
-                        );
-                        if (!resolvedErr) return null;
-                        const phaseCodeCopyId = `phase-code-${phase.number}`;
-                        const isPhaseCodeCopied = copiedKey === phaseCodeCopyId;
-                        return (
-                          <div className="ovb-phase__error" role="status">
-                            <span
-                              className="ovb-phase__error-text"
-                              data-testid={`ovb-phase-${phase.number}-error-text`}
-                            >
-                              {resolvedErr.isFallback ? (
-                                <DiagnosticText message={resolvedErr.text} catalog={catalog} />
-                              ) : (
-                                resolvedErr.node
-                              )}
-                            </span>
-                            {resolvedErr.code && (
-                              <div
-                                className="ovb-diag-ref"
-                                data-testid={`ovb-phase-${phase.number}-ref`}
-                              >
-                                <a
-                                  href={
-                                    resolvedErr.docsUrl ?? getOvbDiagnosticDocsUrl(resolvedErr.code)
-                                  }
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="ovb-diag-code ovb-diag-code--link"
-                                  data-testid={`ovb-phase-${phase.number}-code`}
-                                  aria-label={catalog.app.ovb.diagnosticDocsAriaLabel(
-                                    resolvedErr.code,
-                                  )}
-                                  title={catalog.app.ovb.diagnosticDocsAriaLabel(resolvedErr.code)}
-                                >
-                                  <code>{resolvedErr.code}</code>
-                                  <ExternalLink size={11} strokeWidth={2} aria-hidden="true" />
-                                </a>
-                                <button
-                                  type="button"
-                                  className="ovb-icon-btn ovb-diag-ref__copy"
-                                  aria-label={catalog.app.ovb.copyFieldAriaLabel(resolvedErr.code)}
-                                  title={
-                                    isPhaseCodeCopied
-                                      ? catalog.app.ovb.copiedLabel
-                                      : catalog.app.ovb.copyButton
-                                  }
-                                  onClick={() =>
-                                    copyToClipboard(
-                                      phaseCodeCopyId,
-                                      resolvedErr.code ?? '',
-                                      resolvedErr.code ?? '',
-                                    )
-                                  }
-                                >
-                                  {isPhaseCodeCopied ? (
-                                    <Check size={13} strokeWidth={2} aria-hidden="true" />
-                                  ) : (
-                                    <Copy size={13} strokeWidth={1.75} aria-hidden="true" />
-                                  )}
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })()}
-
-                      {isExpanded && (
-                        <ul
-                          id={checksPanelId}
-                          className="ovb-checks"
-                          data-testid={`ovb-phase-checks-${phase.number}`}
-                        >
-                          {(phase.checks ?? []).length === 0 ? (
-                            <li className="ovb-checks__empty">{catalog.app.ovb.phaseNoChecks}</li>
-                          ) : (
-                            (phase.checks ?? []).map((check) => {
-                              const resolvedCheckLabel = resolveOvbCheckLabel(check, catalog);
-                              const resolvedDetail = resolveOvbDiagnostic(
-                                { code: check.code, params: check.params, message: check.detail },
-                                catalog,
-                              );
-                              const diagCode = resolvedDetail?.code ?? check.code ?? null;
-                              const checkCodeCopyId = `check-code-${check.id}`;
-                              const isCheckCodeCopied = copiedKey === checkCodeCopyId;
-                              return (
-                                <li
-                                  key={check.id}
-                                  className={`ovb-check ${!check.ok ? 'ovb-check--failed' : ''}`}
-                                  data-testid={`ovb-check-${check.id}`}
-                                  data-ok={String(check.ok)}
-                                >
-                                  <div className="ovb-check__row">
-                                    <div className="ovb-check__content">
-                                      <div className="ovb-check__header">
-                                        <span
-                                          role="img"
-                                          className={`ovb-check__icon ${
-                                            check.ok
-                                              ? 'ovb-check__icon--ok'
-                                              : 'ovb-check__icon--fail'
-                                          }`}
-                                          aria-label={
-                                            check.ok
-                                              ? catalog.app.ovb.checkPassed
-                                              : catalog.app.ovb.checkFailed
-                                          }
-                                        >
-                                          {check.ok ? (
-                                            <Check
-                                              size={13}
-                                              strokeWidth={2.25}
-                                              aria-hidden="true"
-                                            />
-                                          ) : (
-                                            <X size={13} strokeWidth={2.25} aria-hidden="true" />
-                                          )}
-                                        </span>
-                                        <code className="ovb-check__id">{check.id}</code>
-                                        <span className="ovb-check__label">
-                                          {resolvedCheckLabel.node}
-                                        </span>
-                                      </div>
-                                      {resolvedDetail && (
-                                        <p
-                                          className="ovb-check__detail"
-                                          data-testid={`ovb-check-${check.id}-detail`}
-                                        >
-                                          {resolvedDetail.isFallback ? (
-                                            <DiagnosticText
-                                              message={resolvedDetail.text}
-                                              catalog={catalog}
-                                            />
-                                          ) : (
-                                            resolvedDetail.node
-                                          )}
-                                        </p>
-                                      )}
-                                    </div>
-                                    {diagCode && (
-                                      <div
-                                        className="ovb-diag-ref"
-                                        data-testid={`ovb-check-${check.id}-ref`}
-                                      >
-                                        <a
-                                          href={
-                                            resolvedDetail?.docsUrl ??
-                                            getOvbDiagnosticDocsUrl(diagCode)
-                                          }
-                                          target="_blank"
-                                          rel="noopener noreferrer"
-                                          className="ovb-diag-code ovb-diag-code--link"
-                                          data-testid={`ovb-check-${check.id}-code`}
-                                          aria-label={catalog.app.ovb.diagnosticDocsAriaLabel(
-                                            diagCode,
-                                          )}
-                                          title={catalog.app.ovb.diagnosticDocsAriaLabel(diagCode)}
-                                        >
-                                          <code>{diagCode}</code>
-                                          <ExternalLink
-                                            size={11}
-                                            strokeWidth={2}
-                                            aria-hidden="true"
-                                          />
-                                        </a>
-                                        <button
-                                          type="button"
-                                          className="ovb-icon-btn ovb-diag-ref__copy"
-                                          aria-label={catalog.app.ovb.copyFieldAriaLabel(diagCode)}
-                                          title={
-                                            isCheckCodeCopied
-                                              ? catalog.app.ovb.copiedLabel
-                                              : catalog.app.ovb.copyButton
-                                          }
-                                          onClick={() =>
-                                            copyToClipboard(checkCodeCopyId, diagCode, diagCode)
-                                          }
-                                        >
-                                          {isCheckCodeCopied ? (
-                                            <Check size={13} strokeWidth={2} aria-hidden="true" />
-                                          ) : (
-                                            <Copy size={13} strokeWidth={1.75} aria-hidden="true" />
-                                          )}
-                                        </button>
-                                      </div>
-                                    )}
-                                  </div>
-                                </li>
-                              );
-                            })
-                          )}
-                        </ul>
-                      )}
-                    </li>
-                  );
-                })}
-              </ol>
+              <OvbPhaseAccordion
+                phases={visiblePhases}
+                receipts={receipts}
+                receiptCount={receiptCount}
+                expandedPhases={expandedPhases}
+                failedOnlyReceipts={failedOnlyReceipts}
+                copiedKey={copiedKey}
+                catalog={catalog}
+                failTone={verdict?.tone === 'warning' ? 'warning' : 'error'}
+                testIdStyle="console"
+                onTogglePhase={togglePhase}
+                onToggleFailedOnly={setFailedOnlyReceipts}
+                onCopy={copyToClipboard}
+              />
             )}
           </div>
         </TabPanel>
@@ -1202,46 +881,16 @@ export function OvbAuditConsole({
                   </span>
                 </div>
 
-                <dl className="ovb-meta-grid">
-                  {metadataRows.map((row) => {
-                    const copyId = `meta-${row.key}`;
-                    const isCopied = copiedKey === copyId;
-                    const copyValue = row.copyValue;
-                    return (
-                      <div key={row.key} className="ovb-meta-grid__row">
-                        <dt className="ovb-meta-grid__label">{row.label}</dt>
-                        <dd className="ovb-meta-grid__value-wrap">
-                          <code
-                            className={`ovb-mono-code ovb-meta-grid__value ${
-                              row.danger ? 'ovb-mono-code--danger' : ''
-                            }`}
-                            data-testid={row.testId}
-                          >
-                            {row.value ?? catalog.app.ovb.metadataUnavailable}
-                          </code>
-                          {copyValue !== null && (
-                            <button
-                              type="button"
-                              className="ovb-icon-btn"
-                              data-testid={`btn-copy-meta-${row.key}`}
-                              aria-label={catalog.app.ovb.copyFieldAriaLabel(row.label)}
-                              title={
-                                isCopied ? catalog.app.ovb.copiedLabel : catalog.app.ovb.copyButton
-                              }
-                              onClick={() => copyToClipboard(copyId, copyValue, row.label)}
-                            >
-                              {isCopied ? (
-                                <Check size={14} strokeWidth={2} aria-hidden="true" />
-                              ) : (
-                                <Copy size={14} strokeWidth={1.75} aria-hidden="true" />
-                              )}
-                            </button>
-                          )}
-                        </dd>
-                      </div>
-                    );
-                  })}
-                </dl>
+                <OvbMetadataCard
+                  metadata={report.metadata}
+                  copiedKey={copiedKey}
+                  catalog={catalog}
+                  formatBundleSize={formatBundleSize}
+                  defaultRevealed
+                  copyButtonTestIdPrefix="btn-copy-meta-"
+                  onCopy={copyToClipboard}
+                  onOpenTamperLab={onOpenTamperLab}
+                />
               </>
             )}
           </div>

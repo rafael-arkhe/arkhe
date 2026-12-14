@@ -845,7 +845,12 @@ export function OvbVerifierPanel({
 
   const onOvbInputChange = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => {
-      const files = event.target.files ? Array.from(event.target.files) : [];
+      const fileList = event.target.files;
+      if (!fileList || fileList.length === 0) {
+        event.target.value = '';
+        return;
+      }
+      const result = collectOvbFromFileList(fileList, { isDirectorySelection: false });
       event.target.value = '';
       if (files.length > 0) {
         setIntakeNotice(null);
@@ -887,6 +892,9 @@ export function OvbVerifierPanel({
       if (result.files.length > 0) {
         enqueueDiscoveredFiles(result.files);
       }
+      const result = collectOvbFromFileList(fileList, { isDirectorySelection: true });
+      event.target.value = '';
+      handleTraversalResult(result);
     },
     [enqueueDiscoveredFiles],
   );
@@ -1428,11 +1436,11 @@ export function OvbVerifierPanel({
               <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />
               <span>{catalog.app.ovb.batch.reverifyAllButton}</span>
             </button>
-            <HiddenFileTrigger
-              accept=".ovb,.zip,application/zip"
-              multiple
-              inputTestId="ovb-file-input"
-              onChange={onOvbInputChange}
+            {/* biome-ignore lint/a11y/useSemanticElements: segmented action button group */}
+            <div
+              className="ovb-intake-group"
+              role="group"
+              aria-label={catalog.app.ovb.batch.intakeGroupAriaLabel}
             >
               {({ open }) => {
                 openFilePickerRef.current = open;
