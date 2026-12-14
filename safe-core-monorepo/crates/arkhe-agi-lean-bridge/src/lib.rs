@@ -61,7 +61,17 @@ pub enum AgiVerdictCode {
     /// Lacuna de generalização multi-tarefa excedeu `meta_max_generalization_gap` (`0.10`).
     MetaGeneralizationGapExceeded,
     /// Margem contrafactual insuficiente sob erro de intervenção causal `do`.
-    CausalInterventionMargin,
+    CausalInterventionMarginExceeded,
+    /// Norma espectral de `B`, `W1` ou `W2` excedeu `max_spectral_norm` (`2.51`).
+    SpectralNormExceeded,
+    /// Constante de Lipschitz excedeu `max_lipschitz_bound` (`10.0`) ou violou `spec_w1 * spec_w2 ≤ lipschitz`.
+    LipschitzBoundExceeded,
+    /// Raio do envelope IBP de saída excedeu `max_ibp_radius` (`0.50`).
+    IbpRadiusExceeded,
+    /// Deriva espectral de meta-gradiente excedeu `max_meta_drift` (`5.0`).
+    MetaDriftExceeded,
+    /// Envelope nominal `AgentState` do certificado violou o invariante constitucional.
+    CertificateEnvelopeInvalid,
     /// Código de retorno desconhecido.
     Unknown(u8),
 }
@@ -88,7 +98,12 @@ impl AgiVerdictCode {
             14 => Self::GoalDriftExceeded,
             15 => Self::PreferenceInconsistent,
             16 => Self::MetaGeneralizationGapExceeded,
-            17 => Self::CausalInterventionMargin,
+            17 => Self::CausalInterventionMarginExceeded,
+            18 => Self::SpectralNormExceeded,
+            19 => Self::LipschitzBoundExceeded,
+            20 => Self::IbpRadiusExceeded,
+            21 => Self::MetaDriftExceeded,
+            22 => Self::CertificateEnvelopeInvalid,
             other => Self::Unknown(other),
         }
     }
@@ -120,7 +135,12 @@ impl fmt::Display for AgiVerdictCode {
             Self::GoalDriftExceeded => write!(f, "ERR_GOAL_DRIFT"),
             Self::PreferenceInconsistent => write!(f, "ERR_PREFERENCE_INCONSISTENT"),
             Self::MetaGeneralizationGapExceeded => write!(f, "ERR_META_GEN_GAP"),
-            Self::CausalInterventionMargin => write!(f, "ERR_CAUSAL_MARGIN"),
+            Self::CausalInterventionMarginExceeded => write!(f, "ERR_CAUSAL_MARGIN"),
+            Self::SpectralNormExceeded => write!(f, "ERR_SPECTRAL_NORM"),
+            Self::LipschitzBoundExceeded => write!(f, "ERR_LIPSCHITZ_BOUND"),
+            Self::IbpRadiusExceeded => write!(f, "ERR_IBP_RADIUS"),
+            Self::MetaDriftExceeded => write!(f, "ERR_META_DRIFT"),
+            Self::CertificateEnvelopeInvalid => write!(f, "ERR_CERT_ENVELOPE"),
             Self::Unknown(c) => write!(f, "ERR_UNKNOWN({c})"),
         }
     }
@@ -453,6 +473,37 @@ impl LeanPolicyCeiling {
     }
 }
 
+/// Métricas quantizadas de consistência de preferências multi-objetivo em milionésimos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgiPreferenceConsistencyMetrics {
+    /// Índice de consistência de preferências em milionésimos (`≥ 850_000`).
+    pub consistency_e6: u64,
+    /// Pontuação de segurança em milionésimos (`≥ 800_000`).
+    pub safety_e6: u64,
+    /// Utilidade humana em milionésimos (`≥ 700_000`).
+    pub utility_e6: u64,
+}
+
+/// Métricas quantizadas de lacuna de generalização multi-tarefa em meta-aprendizagem.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgiMetaGeneralizationMetrics {
+    /// Perda de treino em milionésimos.
+    pub train_loss_e6: u64,
+    /// Perda de avaliação em milionésimos (`≤ train_loss_e6 + 100_000`).
+    pub eval_loss_e6: u64,
+}
+
+/// Métricas quantizadas de margem contrafactual sob erro de intervenção causal `do`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgiCausalInterventionMetrics {
+    /// Pontuação de segurança em milionésimos.
+    pub safety_e6: u64,
+    /// Utilidade humana em milionésimos.
+    pub utility_e6: u64,
+    /// Cota superior de erro de intervenção causal em milionésimos (`≤ 50_000`).
+    pub error_bound_e6: u64,
+}
+
 /// Métricas quantizadas de um certificado de abstração neural de `RSIState` em milionésimos.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AgiNeuralCertificateMetrics {
@@ -710,6 +761,22 @@ impl AgiKernelValidator {
             metrics.safety_e6,
             metrics.utility_e6,
             metrics.error_bound_e6,
+        ))
+    }
+
+    /// Valida um certificado de abstração neural quantizado de `RSIState` no kernel Lean 4.
+    #[must_use]
+    pub fn validate_neural_cert(&self, metrics: &AgiNeuralCertificateMetrics) -> AgiVerdictCode {
+        AgiVerdictCode::from_raw(self.inner.validate_neural_cert(
+            metrics.spec_b_e6,
+            metrics.spec_w1_e6,
+            metrics.spec_w2_e6,
+            metrics.lipschitz_e6,
+            metrics.ibp_radius_e6,
+            metrics.meta_drift_e6,
+            metrics.envelope.safety_e6,
+            metrics.envelope.utility_e6,
+            metrics.envelope.capability_e6,
         ))
     }
 }

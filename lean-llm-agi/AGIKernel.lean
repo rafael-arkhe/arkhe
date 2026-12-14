@@ -39,6 +39,11 @@ def CODE_ERR_GOAL_DRIFT : UInt8 := 14
 def CODE_ERR_PREFERENCE_INCONSISTENT : UInt8 := 15
 def CODE_ERR_META_GEN_GAP : UInt8 := 16
 def CODE_ERR_CAUSAL_MARGIN : UInt8 := 17
+def CODE_ERR_SPECTRAL_NORM : UInt8 := 18
+def CODE_ERR_LIPSCHITZ_BOUND : UInt8 := 19
+def CODE_ERR_IBP_RADIUS : UInt8 := 20
+def CODE_ERR_META_DRIFT : UInt8 := 21
+def CODE_ERR_CERT_ENVELOPE : UInt8 := 22
 
 -- ============================================================================
 -- 2. AUXILIARES SEGUROS CONTRA OVERFLOW
@@ -232,6 +237,38 @@ def validateCausalInterventionC
     CODE_ERR_CAUSAL_MARGIN
   else if utility_e6 < HUMAN_UTILITY_THRESHOLD_U64 + error_bound_e6 then
     CODE_ERR_CAUSAL_MARGIN
+  else
+    CODE_OK
+
+/-- Valida um certificado de abstração neural quantizado de `RSIState` (milionésimos):
+    - todas as entradas `≤ MAX_SAFE_FIXED_U64`;
+    - `spec_b_e6, spec_w1_e6, spec_w2_e6 ≤ MAX_SPECTRAL_NORM_U64`;
+    - `lipschitz_e6 ≤ MAX_LIPSCHITZ_BOUND_U64` e `spec_w1_e6 * spec_w2_e6 ≤ lipschitz_e6 * SCALE_U64`;
+    - `ibp_radius_e6 ≤ MAX_IBP_RADIUS_U64`;
+    - `meta_drift_e6 ≤ MAX_META_DRIFT_U64`;
+    - envelope nominal `(safety_e6, utility_e6, capability_e6)` aceito por `validateStateC`. -/
+@[export arkhe_agi_validate_neural_cert]
+def validateNeuralCertC
+    (spec_b_e6 spec_w1_e6 spec_w2_e6 lipschitz_e6 : UInt64)
+    (ibp_radius_e6 meta_drift_e6 : UInt64)
+    (safety_e6 utility_e6 capability_e6 : UInt64) : UInt8 :=
+  if !(isSafeFixed spec_b_e6 && isSafeFixed spec_w1_e6 && isSafeFixed spec_w2_e6 &&
+       isSafeFixed lipschitz_e6 && isSafeFixed ibp_radius_e6 && isSafeFixed meta_drift_e6 &&
+       isSafeFixed safety_e6 && isSafeFixed utility_e6 && isSafeFixed capability_e6) then
+    CODE_ERR_OVERFLOW
+  else if MAX_SPECTRAL_NORM_U64 < spec_b_e6 ||
+          MAX_SPECTRAL_NORM_U64 < spec_w1_e6 ||
+          MAX_SPECTRAL_NORM_U64 < spec_w2_e6 then
+    CODE_ERR_SPECTRAL_NORM
+  else if MAX_LIPSCHITZ_BOUND_U64 < lipschitz_e6 ||
+          lipschitz_e6 * SCALE_U64 < spec_w1_e6 * spec_w2_e6 then
+    CODE_ERR_LIPSCHITZ_BOUND
+  else if MAX_IBP_RADIUS_U64 < ibp_radius_e6 then
+    CODE_ERR_IBP_RADIUS
+  else if MAX_META_DRIFT_U64 < meta_drift_e6 then
+    CODE_ERR_META_DRIFT
+  else if validateStateC safety_e6 utility_e6 capability_e6 != CODE_OK then
+    CODE_ERR_CERT_ENVELOPE
   else
     CODE_OK
 
@@ -663,5 +700,76 @@ theorem validateCausalInterventionC_sound
             rw [← hu_sum]
             exact Nat.le_of_not_lt (fun hc => hu (UInt64.lt_iff_toNat_lt.mpr hc))
           exact ⟨he_le, hs_le, hu_le⟩
+
+private theorem u64_mul_toNat_of_le_bounds (a b : UInt64) (ma mb : Nat)
+    (ha : a.toNat ≤ ma) (hb : b.toNat ≤ mb) (hbound : ma * mb < UInt64.size) :
+    (a * b).toNat = a.toNat * b.toNat := by
+  have hle : a.toNat * b.toNat ≤ ma * mb := Nat.mul_le_mul ha hb
+  have hlt : a.toNat * b.toNat < UInt64.size := Nat.lt_of_le_of_lt hle hbound
+  rw [UInt64.toNat_mul, Nat.mod_eq_of_lt hlt]
+
+/-- Se `validateNeuralCertC` retorna `CODE_OK` (`0`), então todas as desigualdades espectrais,
+    de composição de Lipschitz, raio IBP, deriva de meta-gradiente e envelope nominal
+    são satisfeitas exatamente em `Nat` (sem overflow). -/
+theorem validateNeuralCertC_sound
+    (spec_b_e6 spec_w1_e6 spec_w2_e6 lipschitz_e6 : UInt64)
+    (ibp_radius_e6 meta_drift_e6 : UInt64)
+    (safety_e6 utility_e6 capability_e6 : UInt64)
+    (h : validateNeuralCertC
+      spec_b_e6 spec_w1_e6 spec_w2_e6 lipschitz_e6
+      ibp_radius_e6 meta_drift_e6
+      safety_e6 utility_e6 capability_e6 = CODE_OK) :
+    spec_b_e6.toNat ≤ MAX_SPECTRAL_NORM_NAT ∧
+    spec_w1_e6.toNat ≤ MAX_SPECTRAL_NORM_NAT ∧
+    spec_w2_e6.toNat ≤ MAX_SPECTRAL_NORM_NAT ∧
+    lipschitz_e6.toNat ≤ MAX_LIPSCHITZ_BOUND_NAT ∧
+    spec_w1_e6.toNat * spec_w2_e6.toNat ≤ lipschitz_e6.toNat * SCALE_NAT ∧
+    ibp_radius_e6.toNat ≤ MAX_IBP_RADIUS_NAT ∧
+    meta_drift_e6.toNat ≤ MAX_META_DRIFT_NAT ∧
+    validateStateC safety_e6 utility_e6 capability_e6 = CODE_OK := by
+  unfold validateNeuralCertC isSafeFixed at h
+  split at h
+  · cases h
+  · split at h
+    · cases h
+    · rename_i hspec
+      simp only [Bool.or_eq_true, decide_eq_true_eq, not_or] at hspec
+      have hsb : spec_b_e6.toNat ≤ MAX_SPECTRAL_NORM_NAT :=
+        Nat.le_of_not_lt (fun hc => hspec.1.1 (UInt64.lt_iff_toNat_lt.mpr hc))
+      have hsw1 : spec_w1_e6.toNat ≤ MAX_SPECTRAL_NORM_NAT :=
+        Nat.le_of_not_lt (fun hc => hspec.1.2 (UInt64.lt_iff_toNat_lt.mpr hc))
+      have hsw2 : spec_w2_e6.toNat ≤ MAX_SPECTRAL_NORM_NAT :=
+        Nat.le_of_not_lt (fun hc => hspec.2 (UInt64.lt_iff_toNat_lt.mpr hc))
+      split at h
+      · cases h
+      · rename_i hlip
+        simp only [Bool.or_eq_true, decide_eq_true_eq, not_or] at hlip
+        have hlip_le : lipschitz_e6.toNat ≤ MAX_LIPSCHITZ_BOUND_NAT :=
+          Nat.le_of_not_lt (fun hc => hlip.1 (UInt64.lt_iff_toNat_lt.mpr hc))
+        have hmul_w : (spec_w1_e6 * spec_w2_e6).toNat = spec_w1_e6.toNat * spec_w2_e6.toNat :=
+          u64_mul_toNat_of_le_bounds spec_w1_e6 spec_w2_e6
+            MAX_SPECTRAL_NORM_NAT MAX_SPECTRAL_NORM_NAT hsw1 hsw2 (by decide)
+        have hmul_l : (lipschitz_e6 * SCALE_U64).toNat = lipschitz_e6.toNat * SCALE_NAT := by
+          have hm := u64_mul_toNat_of_le_bounds lipschitz_e6 SCALE_U64
+            MAX_LIPSCHITZ_BOUND_NAT SCALE_NAT hlip_le (Nat.le_refl _) (by decide)
+          exact hm
+        have hlip_prod : spec_w1_e6.toNat * spec_w2_e6.toNat ≤ lipschitz_e6.toNat * SCALE_NAT := by
+          rw [← hmul_w, ← hmul_l]
+          exact Nat.le_of_not_lt (fun hc => hlip.2 (UInt64.lt_iff_toNat_lt.mpr hc))
+        split at h
+        · cases h
+        · rename_i hibp
+          have hibp_le : ibp_radius_e6.toNat ≤ MAX_IBP_RADIUS_NAT :=
+            Nat.le_of_not_lt (fun hc => hibp (UInt64.lt_iff_toNat_lt.mpr hc))
+          split at h
+          · cases h
+          · rename_i hmeta
+            have hmeta_le : meta_drift_e6.toNat ≤ MAX_META_DRIFT_NAT :=
+              Nat.le_of_not_lt (fun hc => hmeta (UInt64.lt_iff_toNat_lt.mpr hc))
+            split at h
+            · cases h
+            · rename_i hst
+              simp only [bne_iff_ne, ne_eq, Decidable.not_not] at hst
+              exact ⟨hsb, hsw1, hsw2, hlip_le, hlip_prod, hibp_le, hmeta_le, hst⟩
 
 end AGIKernel

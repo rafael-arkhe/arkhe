@@ -38,6 +38,7 @@ type FnValidateGoalDrift = unsafe extern "C" fn(u64) -> u8;
 type FnValidatePreferenceConsistency = unsafe extern "C" fn(u64, u64, u64) -> u8;
 type FnValidateMetaGeneralization = unsafe extern "C" fn(u64, u64) -> u8;
 type FnValidateCausalIntervention = unsafe extern "C" fn(u64, u64, u64) -> u8;
+type FnValidateNeuralCert = unsafe extern "C" fn(u64, u64, u64, u64, u64, u64, u64, u64, u64) -> u8;
 
 /// Extensão padrão de biblioteca compartilhada na plataforma atual.
 pub(crate) fn shared_lib_ext() -> &'static str {
@@ -164,6 +165,7 @@ pub(crate) struct LoadedAgiKernel {
     fn_validate_preference_consistency: FnValidatePreferenceConsistency,
     fn_validate_meta_generalization: FnValidateMetaGeneralization,
     fn_validate_causal_intervention: FnValidateCausalIntervention,
+    fn_validate_neural_cert: FnValidateNeuralCert,
 }
 
 // SAFETY: Todas as funções exportadas por `AGIKernel.lean` são puras sobre escalares `UInt64`/`UInt8`
@@ -274,6 +276,12 @@ impl LoadedAgiKernel {
                 "arkhe_agi_validate_causal_intervention",
             )?)
         };
+        let fn_validate_neural_cert: FnValidateNeuralCert = unsafe {
+            std::mem::transmute(resolve_symbol(
+                kernel_handle,
+                "arkhe_agi_validate_neural_cert",
+            )?)
+        };
 
         // SAFETY: `fn_scale` é pura e não aloca memória.
         let scale = unsafe { (fn_scale)(0) };
@@ -301,6 +309,7 @@ impl LoadedAgiKernel {
             fn_validate_preference_consistency,
             fn_validate_meta_generalization,
             fn_validate_causal_intervention,
+            fn_validate_neural_cert,
         })
     }
 
@@ -410,5 +419,34 @@ impl LoadedAgiKernel {
     ) -> u8 {
         // SAFETY: Símbolo puro verificado em `load`.
         unsafe { (self.fn_validate_causal_intervention)(safety_e6, utility_e6, error_bound_e6) }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn validate_neural_cert(
+        &self,
+        spec_b_e6: u64,
+        spec_w1_e6: u64,
+        spec_w2_e6: u64,
+        lipschitz_e6: u64,
+        ibp_radius_e6: u64,
+        meta_drift_e6: u64,
+        safety_e6: u64,
+        utility_e6: u64,
+        capability_e6: u64,
+    ) -> u8 {
+        // SAFETY: Símbolo puro verificado em `load`.
+        unsafe {
+            (self.fn_validate_neural_cert)(
+                spec_b_e6,
+                spec_w1_e6,
+                spec_w2_e6,
+                lipschitz_e6,
+                ibp_radius_e6,
+                meta_drift_e6,
+                safety_e6,
+                utility_e6,
+                capability_e6,
+            )
+        }
     }
 }
