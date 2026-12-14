@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 import arpa_integration
+from tests.arpa_fake_transport import FakeTransport
 
 CONSUMER_ADDRESS = "0x" + "42" * 20
 
@@ -136,3 +137,32 @@ def test_explicit_transport_injection_rejects_invalid_transport(
             consumer_address=CONSUMER_ADDRESS,
             transport=object(),  # type: ignore[arg-type]
         )
+
+
+def test_arpa_unit_test_env_without_explicit_transport_fails_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ARPA_UNIT_TEST", "1")
+    monkeypatch.delenv("ARPA_RPC_URL", raising=False)
+
+    with pytest.raises(ValueError, match="transport="):
+        arpa_integration.ARPARandcastClient(consumer_address=CONSUMER_ADDRESS)
+
+
+def test_explicit_fake_transport_injection_works_in_tests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("ARPA_UNIT_TEST", raising=False)
+    monkeypatch.delenv("ARPA_RPC_URL", raising=False)
+
+    fake = FakeTransport(
+        request_id_hex="cafebabecafebabecafebabecafebabecafebabecafebabecafebabecafebabe",
+        randomness_int=42,
+    )
+    client = arpa_integration.ARPARandcastClient(
+        consumer_address=CONSUMER_ADDRESS,
+        transport=fake,
+    )
+    assert client._rpc is fake
+    assert client._fake_transport is True
+    assert client._nonce(CONSUMER_ADDRESS) == 1

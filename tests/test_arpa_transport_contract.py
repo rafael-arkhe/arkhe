@@ -10,6 +10,7 @@ from typing import Any, Protocol, runtime_checkable
 import pytest
 
 import arpa_integration
+from tests.arpa_fake_transport import FakeTransport
 
 CONSUMER_ADDRESS = "0x" + "42" * 20
 REQUEST_ID_HEX = "cafebabecafebabecafebabecafebabecafebabecafebabecafebabecafebabe"
@@ -73,12 +74,17 @@ def _ensure_web3_available(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "web3.middleware", middleware_mod)
 
 
+def test_fake_transport_is_restricted_to_test_scope() -> None:
+    assert not hasattr(arpa_integration, "FakeTransport")
+
+
 def test_fake_transport_conforms_to_transport_protocol() -> None:
-    transport = arpa_integration.FakeTransport(
+    transport = FakeTransport(
         request_id_hex=REQUEST_ID_HEX,
         randomness_int=SAMPLE_RANDOMNESS,
     )
     assert isinstance(transport, ARPATransportProtocol)
+    assert isinstance(transport, arpa_integration.RPCTransport)
     assert callable(transport.make_request)
 
     logs_resp = transport.make_request("eth_getLogs", [])
@@ -119,7 +125,7 @@ def test_real_transport_selection_binds_rpc_provider_satisfying_protocol(
     client = arpa_integration.ARPARandcastClient(consumer_address=CONSUMER_ADDRESS)
     assert client._fake_transport is False
     assert isinstance(client._rpc, ARPATransportProtocol)
-    assert not isinstance(client._rpc, arpa_integration.FakeTransport)
+    assert not isinstance(client._rpc, FakeTransport)
 
 
 def test_rpc_call_raises_runtime_error_on_jsonrpc_error_payload(

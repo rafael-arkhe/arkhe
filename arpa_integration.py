@@ -14,7 +14,8 @@
 #
 # Modos:
 #   Produção (default, fail-closed): transporte real via web3 (ARPA_RPC_URL obrigatório).
-#   Testes: injeção explícita via `transport=` em ARPARandcastClient (ou ARPA_UNIT_TEST=1).
+#   Testes: injeção explícita via `transport=` em ARPARandcastClient
+#     (FakeTransport reside exclusivamente em tests/arpa_fake_transport.py).
 #
 # Invariantes: Eth-2 (data minimization — nenhum payload sai além do necessário),
 # Loopseal-2 (eventos on-chain são o ledger da aleatoriedade), Provenance-1
@@ -82,45 +83,6 @@ def _is_hermetic() -> bool:
     return os.environ.get("ARPA_UNIT_TEST", "0") == "1"
 
 
-# ---------------------------------------------------------------------------
-# Transporte fake determinístico (sem rede) — padrão bloco_483.
-# ---------------------------------------------------------------------------
-class FakeTransport:
-    """Responde eth_sendRawTransaction e eth_getLogs com dados sintéticos."""
-
-    is_fake = True
-
-    def __init__(self, request_id_hex: str, randomness_int: int):
-        check = "0x" + request_id_hex.removeprefix("0x").lower().zfill(64)
-        rnd = f"{randomness_int:064x}"
-        ts = f"{1_752_540_000:064x}"
-        topic0 = "0x43bb0ea8184311848533a3793417198bab8a0c056ae1842abe24397adfc03b44"
-        self._logs = [
-            {
-                "address": "0x" + "42" * 20,
-                "topics": [topic0, check],
-                "data": "0x" + rnd + ts,
-                "blockNumber": "0x2d4b61",
-                "transactionHash": "0x" + "ab" * 32,
-                "transactionIndex": "0x0",
-                "logIndex": "0x5",
-                "blockHash": "0x" + "cd" * 32,
-                "removed": False,
-            }
-        ]
-
-    def make_request(self, method: str, params):  # noqa: ARG002
-        if method == "eth_getLogs":
-            return {"result": self._logs}
-        if method == "eth_sendRawTransaction":
-            return {"result": "0x" + "ab" * 32}
-        if method == "eth_getTransactionCount":
-            return {"result": "0x1"}
-        if method == "eth_gasPrice":
-            return {"result": "0x3b9aca00"}
-        raise NotImplementedError(method)
-
-
 class _RPCResponse(dict):
     @property
     def result(self):
@@ -131,8 +93,8 @@ class ARPARandcastClient:
     """
     Cliente para o CatedralRandcastConsumer (ARPA Randcast).
 
-    Modo hermenético: constrói e ASSINA a transação EIP-1559 real (eth_account),
-    decodifica eventos com o ABI real, mas a rede é fake. Zero dependência de RPC.
+    Produção (default, fail-closed): exige `ARPA_RPC_URL` e conecta via `Web3.HTTPProvider`.
+    Testes: injete explicitamente um `RPCTransport` via parâmetro `transport=`.
     """
 
     def __init__(
@@ -164,12 +126,10 @@ class ARPARandcastClient:
             self._rpc = transport
             self._fake_transport = bool(getattr(transport, "is_fake", False))
         elif _is_hermetic():
-            self._w3.middleware_onion.inject(ExtraDataToPOAMiddleware, layer=0)
-            self._rpc = FakeTransport(
-                request_id_hex="cafebabecafebabecafebabecafebabecafebabecafebabecafebabecafebabe",
-                randomness_int=7032342083477022982271402651651555127564410957179645516121180568454384,
+            raise ValueError(
+                "FakeTransport foi movido para escopo de testes; "
+                "injete 'transport=' explicitamente em ARPARandcastClient"
             )
-            self._fake_transport = True
         else:
             rpc_url = os.environ.get("ARPA_RPC_URL")
             if not rpc_url:
@@ -314,11 +274,6 @@ class ARPARandomnessProvider:
 # ---------------------------------------------------------------------------
 def _selftest(transport: RPCTransport | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    if transport is None and not os.environ.get("ARPA_RPC_URL"):
-        transport = FakeTransport(
-            request_id_hex="cafebabecafebabecafebabecafebabecafebabecafebabecafebabecafebabe",
-            randomness_int=7032342083477022982271402651651555127564410957179645516121180568454384,
-        )
     client = ARPARandcastClient(
         network="base-mainnet",
         consumer_address="0x" + "42" * 20,
