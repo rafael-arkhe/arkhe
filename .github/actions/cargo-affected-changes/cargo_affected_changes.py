@@ -21,12 +21,11 @@ import os
 import re
 import subprocess
 import sys
+import tomllib
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-
-import tomllib
 
 ZERO_SHA = "0" * 40
 ALWAYS_AFFECTED_EVENTS = frozenset({"workflow_dispatch", "schedule", "workflow_call"})
@@ -114,6 +113,22 @@ def _extract_patch_paths(manifest_data: dict[str, Any], base_dir: Path) -> dict[
     return patches
 
 
+def _expand_workspace_pattern(ws_dir: Path, raw_pattern: str) -> list[Path]:
+    """Expand a Cargo workspace `members`/`exclude` entry relative to `ws_dir`.
+
+    Python 3.12's `Path.glob(".")` / `Path.glob("./")` raises `IndexError` because
+    `PurePath(".").parts` is empty. Handle literal paths directly and only delegate
+    patterns containing glob metacharacters to `Path.glob`.
+    """
+    cleaned = raw_pattern.strip()
+    if not cleaned:
+        return []
+    if not any(ch in cleaned for ch in "*?["):
+        candidate = ws_dir / cleaned
+        return [candidate] if candidate.exists() else []
+    return sorted(ws_dir.glob(cleaned))
+
+
 def _expand_workspace_members(
     workspace_manifest: Path,
     workspace_data: dict[str, Any],
@@ -133,7 +148,7 @@ def _expand_workspace_members(
         for excl in excludes:
             if not isinstance(excl, str):
                 continue
-            for match in ws_dir.glob(excl):
+            for match in _expand_workspace_pattern(ws_dir, excl):
                 if match.is_dir():
                     excluded_dirs.add(match.resolve())
 
@@ -141,7 +156,7 @@ def _expand_workspace_members(
     for pattern in members:
         if not isinstance(pattern, str):
             continue
-        for match in sorted(ws_dir.glob(pattern)):
+        for match in _expand_workspace_pattern(ws_dir, pattern):
             resolved_dir = match.resolve()
             if not resolved_dir.is_dir():
                 continue
