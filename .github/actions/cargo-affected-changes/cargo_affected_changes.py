@@ -114,6 +114,19 @@ def _extract_patch_paths(manifest_data: dict[str, Any], base_dir: Path) -> dict[
     return patches
 
 
+def _expand_workspace_glob(ws_dir: Path, pattern: str) -> list[Path]:
+    stripped = pattern.strip().replace("\\", "/")
+    if not stripped:
+        return []
+    normalized = normalize_rel_path(stripped)
+    if normalized in ("", "."):
+        return [ws_dir]
+    if not any(ch in normalized for ch in "*?["):
+        candidate = ws_dir / normalized
+        return [candidate] if candidate.exists() else []
+    return sorted(ws_dir.glob(normalized))
+
+
 def _expand_workspace_members(
     workspace_manifest: Path,
     workspace_data: dict[str, Any],
@@ -133,7 +146,7 @@ def _expand_workspace_members(
         for excl in excludes:
             if not isinstance(excl, str):
                 continue
-            for match in ws_dir.glob(excl):
+            for match in _expand_workspace_glob(ws_dir, excl):
                 if match.is_dir():
                     excluded_dirs.add(match.resolve())
 
@@ -141,7 +154,7 @@ def _expand_workspace_members(
     for pattern in members:
         if not isinstance(pattern, str):
             continue
-        for match in sorted(ws_dir.glob(pattern)):
+        for match in _expand_workspace_glob(ws_dir, pattern):
             resolved_dir = match.resolve()
             if not resolved_dir.is_dir():
                 continue
