@@ -240,6 +240,13 @@ export const EN: MessageCatalog = {
       },
       causeLabel: 'Cause:',
       detailsAriaLabel: 'Technical details — verification result',
+      copyJsonButton: 'Copy JSON',
+      copiedJsonButton: 'Copied',
+      downloadJsonButton: 'Download JSON',
+      copyJsonSuccessAnnouncement: 'Verification report JSON copied to clipboard.',
+      copyJsonErrorAnnouncement: 'Could not copy verification report JSON to clipboard.',
+      downloadJsonAnnouncement: (filename: string) =>
+        `Verification report downloaded as ${filename}.`,
     },
     ggufForm: {
       title: 'GGUF model inspection',

@@ -1,5 +1,0 @@
-name = "catedral_os_v280_invariants"
-defaultTargets = ["ConsolidationInvariants"]
-
-[[lean_lib]]
-name = "ConsolidationInvariants"

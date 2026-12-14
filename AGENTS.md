@@ -171,7 +171,7 @@ cargo test --no-fail-fast
 
 ## Contratos Solidity (Foundry: `arkhe-allo`, `arkhe-web3-security` e `bloco_470/onchain`)
 
-Workflows de CI: `.github/workflows/arkhe-allo.yml` (job `foundry-tests`), `.github/workflows/arkhe-allo-foundry.yml` (job `foundry-tests`), `.github/workflows/web3-security.yml` (job `foundry-tests`) e `.github/workflows/bloco-470-onchain-foundry.yml` (job `foundry-format`). Todos executam `forge fmt --check` em modo estrito antes de `forge build` e `forge test`. Os hooks locais `forge-fmt-arkhe-allo`, `forge-fmt-web3-security` e `forge-fmt-bloco-470-onchain` em `.pre-commit-config.yaml` validam a formatação Solidity por caminho.
+Workflows de CI: `.github/workflows/arkhe-allo.yml` (acionado diretamente em `pull_request` e `push` para `main` quando `arkhe-allo/**`, `.github/workflows/arkhe-allo.yml` ou `.github/workflows/arkhe-allo-foundry.yml` mudam, delegando a execução para o workflow reutilizável `.github/workflows/arkhe-allo-foundry.yml`), `.github/workflows/monorepo-ci.yml` (executa o job `arkhe-allo-foundry` apenas em `schedule` noturno e `workflow_dispatch` manual com `run_all=true`), `.github/workflows/web3-security.yml` (job `foundry-tests`) e `.github/workflows/bloco-470-onchain-foundry.yml` (job `foundry-format`). Todos executam `forge fmt --check` em modo estrito antes de `forge build` e `forge test`. Os hooks locais `forge-fmt-arkhe-allo`, `forge-fmt-web3-security` e `forge-fmt-bloco-470-onchain` em `.pre-commit-config.yaml` validam a formatação Solidity por caminho. Como o `ci-gate` de `.github/workflows/monorepo-ci.yml` pula `arkhe-allo-foundry` em pull requests, a proteção de branch deve exigir separadamente o check `arkhe-allo Foundry CI` caso a equipe exija bloqueio de merge para contratos Solidity. Requer Foundry (`forge`) e, para `arkhe-allo`, os contratos OpenZeppelin 5.x em `arkhe-allo/lib/@openzeppelin/contracts` (mapeados em `arkhe-allo/foundry.toml`):
 
 ```bash
 # arkhe-allo (requer OpenZeppelin 5.x em arkhe-allo/lib/@openzeppelin/contracts)
@@ -193,6 +193,17 @@ forge fmt --check
 ```
 
 Para formatar automaticamente arquivos Solidity com drift antes de abrir um pull request, execute `forge fmt` no diretório do projeto Foundry correspondente.
+
+### Contratos Solidity de Segurança Web3 (`web3-security`)
+
+Workflow de CI: job `foundry-tests` em `.github/workflows/web3-security.yml` (`working-directory: safe-core-monorepo/crates/arkhe-web3-security/contracts`).
+
+```bash
+cd safe-core-monorepo/crates/arkhe-web3-security/contracts
+forge fmt --check
+forge build
+forge test -vvv
+```
 
 ### Testes Rust do Tauri (`arkhe-ui/src-tauri`)
 

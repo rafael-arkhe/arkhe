@@ -127,3 +127,36 @@ fn kat_verify_error_semantics() {
     bad_sig[0] ^= 0x01;
     assert!(!pqc::ml_dsa_65_verify(&pk, msg, &bad_sig).unwrap());
 }
+
+#[test]
+fn kat_named_context_and_legacy_empty_ctx_gating() {
+    let seed = [0xCDu8; 32];
+    let (pk, sk) = pqc::ml_dsa_65_keypair_from_seed(&seed).unwrap();
+    let msg = b"ARKHE-IDENTITY-CONTEXT-TEST";
+
+    // New signatures always use FIPS204_CTX_IDENTITY_V1.
+    let named_sig = pqc::ml_dsa_65_sign(&sk, msg).unwrap();
+    assert!(pqc::ml_dsa_65_verify(&pk, msg, &named_sig).unwrap());
+
+    // Simulate a legacy empty-context signature via arkhe-pqc-core directly.
+    let (_, raw_sk) = arkhe_pqc_core::keygen_ml_dsa_65_from_seed(&seed);
+    let legacy_sig = raw_sk.sign_deterministic(msg, &[]).unwrap();
+
+    #[cfg(not(feature = "legacy-empty-ctx-verify"))]
+    {
+        assert!(
+            !pqc::ml_dsa_65_verify(&pk, msg, &legacy_sig).unwrap(),
+            "legacy empty-context signature must be rejected when feature is disabled"
+        );
+    }
+
+    #[cfg(feature = "legacy-empty-ctx-verify")]
+    {
+        let before = pqc::legacy_empty_ctx_verify_count();
+        assert!(
+            pqc::ml_dsa_65_verify(&pk, msg, &legacy_sig).unwrap(),
+            "legacy empty-context signature must be accepted when dual-verify feature is enabled"
+        );
+        assert_eq!(pqc::legacy_empty_ctx_verify_count(), before + 1);
+    }
+}
