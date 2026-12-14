@@ -6,7 +6,7 @@
       "path": "archive/lean/NeuralAbstraction.lean",
       "status": "migrate",
       "owner": "@rafael-arkhe",
-      "rationale": "Relocated from lean-llm-agi/ pending restoration of AGIKernel.validateNeuralCertC and neural certificate parameters in agi_params.json and AGIKernel.lean."
+      "rationale": "Draft neural abstraction proof moved out of lean-llm-agi until its missing AGIParams/AGIKernelParams/AGIKernel declarations are implemented and wired into lean-llm-agi/lakefile.toml."
     }
   ]
 }

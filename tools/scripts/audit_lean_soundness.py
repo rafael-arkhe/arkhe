@@ -178,7 +178,7 @@ def audit_kernel_axioms(pkg_dir: Path, files: list[Path]) -> tuple[list[str], st
             planned_by_file = None
 
     modules: list[str] = []
-    missing_oleans: list[str] = []
+    missing_oleans: list[tuple[str, str, Path]] = []
     for lean_file in files:
         resolved_file = lean_file.resolve()
         rel_display = _display_path(resolved_file, pkg_root)
@@ -192,14 +192,22 @@ def audit_kernel_axioms(pkg_dir: Path, files: list[Path]) -> tuple[list[str], st
         if olean_path.exists():
             modules.append(mod_name)
         else:
-            expected_rel = _display_path(olean_path, pkg_root)
-            missing_oleans.append(
-                f"{rel_display}: missing built .olean artifact at {expected_rel} "
-                "(ensure the module is built by `lake build`)"
-            )
+            missing_oleans.append((mod_name, rel_display, olean_path))
 
     if missing_oleans:
-        return missing_oleans, ""
+        errors = [
+            f"{rel_display}: missing built .olean artifact for module '{mod_name}' "
+            f"(expected {olean_path}; ensure it is included in lakefile defaultTargets "
+            "or imported by a built target and run `lake build`)"
+            for mod_name, rel_display, olean_path in missing_oleans
+        ]
+        if not modules:
+            errors.insert(
+                0,
+                f"{pkg_dir}: no built .olean modules found under {olean_root} "
+                "(run `lake build` before auditing kernel axioms)",
+            )
+        return errors, ""
 
     if not modules:
         return [
