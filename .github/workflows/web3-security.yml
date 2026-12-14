@@ -71,17 +71,9 @@ jobs:
           working-directory: safe-core-monorepo/crates/arkhe-web3-security
 
   foundry-tests:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: safe-core-monorepo/crates/arkhe-web3-security/contracts
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
-      - run: forge install foundry-rs/forge-std@f3dae6e6ee381f25eb6a246f7da9b85c91a68219 --no-commit # v1.17.0
-      - run: forge fmt --check
-      - run: forge build
-      - run: forge test -vvv
+    name: Foundry lint, build & test (arkhe-web3-security)
+    uses: ./.github/workflows/reusable-foundry-lint-and-test.yml
+    with:
+      working_directory: safe-core-monorepo/crates/arkhe-web3-security/contracts
+      install_forge_std: true
+      forge_test_args: "-vvv"

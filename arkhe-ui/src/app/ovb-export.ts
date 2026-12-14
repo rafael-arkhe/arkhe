@@ -225,7 +225,25 @@ export interface SarifResult {
     phaseKey: string;
     phaseLabel: string;
     checkId?: string;
+    bundlePath?: string;
+    receiptPath?: string;
   };
+}
+
+/** Metadados de invocação SARIF v2.1.0 (pacote individual ou lote da sessão). */
+export interface SarifInvocationProperties {
+  ok: boolean;
+  verdictKind?: OvbVerificationReport['verdictKind'];
+  passedPhases?: number;
+  totalPhases?: number;
+  passedChecks?: number;
+  totalChecks?: number;
+  bundleId?: string | null;
+  mmrRoot?: string | null;
+  computedMmrRoot?: string | null;
+  total?: number;
+  passed?: number;
+  failed?: number;
 }
 
 /** Execução SARIF v2.1.0 do verificador offline de pacotes `.ovb`. */
@@ -240,17 +258,7 @@ export interface SarifRun {
   results: SarifResult[];
   invocations: Array<{
     executionSuccessful: boolean;
-    properties: {
-      ok: boolean;
-      verdictKind: OvbVerificationReport['verdictKind'];
-      passedPhases: number;
-      totalPhases: number;
-      passedChecks: number;
-      totalChecks: number;
-      bundleId: string | null;
-      mmrRoot: string | null;
-      computedMmrRoot: string | null;
-    };
+    properties: SarifInvocationProperties;
   }>;
 }
 
@@ -624,94 +632,72 @@ export function serializeBatchOvbReportToCsv(entries: readonly BatchOvbExportEnt
 }
 
 /**
- * Constrói um nome de arquivo determinístico para o relatório em lote exportado.
- */
-export function buildBatchOvbReportFilename(ext: 'json' | 'csv' | 'sarif'): string {
-  return `arkhe-ovb-batch-report.${ext}`;
-}
-
-/**
- * Agrega achados de todos os pacotes com falha ou erro da sessão em um único
- * documento SARIF v2.1.0, deduplicando regras e preservando o caminho relativo
- * de cada pacote em `physicalLocation.artifactLocation.uri`.
+ * Combina os achados SARIF de todos os pacotes da sessão em um único documento
+ * SARIF v2.1.0, preservando URIs relativos de pacote sem nenhuma chamada de rede.
  */
 export function toBatchOvbSarifLog(entries: readonly BatchOvbExportEntry[]): SarifLog {
   const rulesById = new Map<string, SarifReportingDescriptor>();
   const results: SarifResult[] = [];
-
-  let passedPhases = 0;
-  let totalPhases = 0;
-  let passedChecks = 0;
-  let totalChecks = 0;
-  let evaluatedCount = 0;
-  let failedCount = 0;
-  let hasUntrustedSigner = false;
-  let hasIntegrityOrOtherFailure = false;
+  let passed = 0;
+  let failed = 0;
 
   for (const entry of entries) {
     const artifactUri = entry.name.trim() || 'bundle.ovb';
 
     if (entry.report !== null) {
-      evaluatedCount += 1;
-      passedPhases += entry.report.passedPhases;
-      totalPhases += entry.report.totalPhases;
-      passedChecks += entry.report.passedChecks;
-      totalChecks += entry.report.totalChecks;
+      if (entry.report.ok) {
+        passed += 1;
+      } else {
+        failed += 1;
+      }
 
-      if (!entry.report.ok) {
-        failedCount += 1;
-        if (entry.report.verdictKind === 'untrusted_signer') {
-          hasUntrustedSigner = true;
-        } else {
-          hasIntegrityOrOtherFailure = true;
-        }
+      const singleLog = toOvbSarifLog(entry.report, artifactUri);
+      const singleRun = singleLog.runs[0];
+      if (!singleRun) continue;
 
-        const singleLog = toOvbSarifLog(entry.report, artifactUri);
-        const singleRun = singleLog.runs[0];
-        if (singleRun) {
-          for (const rule of singleRun.tool.driver.rules) {
-            if (!rulesById.has(rule.id)) {
-              rulesById.set(rule.id, rule);
-            }
-          }
-          for (const finding of singleRun.results) {
-            results.push({
-              ...finding,
-              locations: [
-                {
-                  physicalLocation: {
-                    artifactLocation: {
-                      uri: artifactUri,
-                    },
-                  },
-                },
-              ],
-            });
-          }
+      for (const rule of singleRun.tool.driver.rules) {
+        if (!rulesById.has(rule.id)) {
+          rulesById.set(rule.id, rule);
         }
+      }
+
+      for (const result of singleRun.results) {
+        const originalUri = result.locations[0]?.physicalLocation.artifactLocation.uri;
+        const receiptPath = originalUri && originalUri !== artifactUri ? originalUri : undefined;
+        results.push({
+          ...result,
+          locations: [
+            {
+              physicalLocation: {
+                artifactLocation: { uri: artifactUri },
+              },
+            },
+          ],
+          properties: {
+            ...result.properties,
+            bundlePath: artifactUri,
+            ...(receiptPath ? { receiptPath } : {}),
+          },
+        });
       }
       continue;
     }
 
-    if (entry.status === 'error' && entry.error !== null && entry.error.trim().length > 0) {
-      evaluatedCount += 1;
-      failedCount += 1;
-      hasIntegrityOrOtherFailure = true;
-
-      const ruleId = 'bundle.intake_error';
+    if (entry.status === 'error' || entry.status === 'failed') {
+      failed += 1;
+      const ruleId = 'bundle.error';
       if (!rulesById.has(ruleId)) {
         rulesById.set(ruleId, {
           id: ruleId,
-          name: 'bundle_intake_error',
-          shortDescription: { text: 'Bundle verification or intake error' },
+          name: 'bundle_error',
+          shortDescription: { text: 'Bundle verification error' },
           defaultConfiguration: { level: 'error' },
         });
       }
-
       results.push({
         ruleId,
         level: 'error',
-        message: { text: entry.error },
+        message: { text: entry.error?.trim() || 'Bundle verification error' },
         locations: [
           {
             physicalLocation: {
@@ -721,21 +707,15 @@ export function toBatchOvbSarifLog(entries: readonly BatchOvbExportEntry[]): Sar
         ],
         properties: {
           phaseNumber: 0,
-          phaseKey: 'bundle_intake',
-          phaseLabel: '0. Bundle intake',
+          phaseKey: 'bundle_error',
+          phaseLabel: 'Bundle verification error',
+          bundlePath: artifactUri,
         },
       });
     }
   }
 
-  const allOk = evaluatedCount > 0 && failedCount === 0;
-  const verdictKind: OvbVerificationReport['verdictKind'] = allOk
-    ? 'verified'
-    : hasIntegrityOrOtherFailure
-      ? 'integrity_violation'
-      : hasUntrustedSigner
-        ? 'untrusted_signer'
-        : 'invalid_format';
+  const total = entries.length;
 
   return {
     $schema: 'https://json.schemastore.org/sarif-2.1.0.json',
@@ -754,15 +734,10 @@ export function toBatchOvbSarifLog(entries: readonly BatchOvbExportEntry[]): Sar
           {
             executionSuccessful: true,
             properties: {
-              ok: allOk,
-              verdictKind,
-              passedPhases,
-              totalPhases,
-              passedChecks,
-              totalChecks,
-              bundleId: null,
-              mmrRoot: null,
-              computedMmrRoot: null,
+              ok: total > 0 && failed === 0 && passed === total,
+              total,
+              passed,
+              failed,
             },
           },
         ],
@@ -772,14 +747,22 @@ export function toBatchOvbSarifLog(entries: readonly BatchOvbExportEntry[]): Sar
 }
 
 /**
- * Serializa o relatório agregado em lote no formato SARIF v2.1.0 indentado.
+ * Serializa os achados combinados da sessão em JSON SARIF v2.1.0 indentado.
  */
 export function serializeBatchOvbReportToSarif(entries: readonly BatchOvbExportEntry[]): string {
   return JSON.stringify(toBatchOvbSarifLog(entries), null, 2);
 }
 
 /**
- * Baixa localmente o relatório em lote em formato SARIF v2.1.0 sem chamadas de rede.
+ * Constrói um nome de arquivo determinístico para o relatório em lote exportado.
+ */
+export function buildBatchOvbReportFilename(ext: 'json' | 'csv' | 'sarif'): string {
+  return `arkhe-ovb-batch-report.${ext}`;
+}
+
+/**
+ * Baixa localmente o relatório em lote em formato SARIF v2.1.0
+ * sem chamadas de rede.
  */
 export function downloadBatchOvbReportSarif(entries: readonly BatchOvbExportEntry[]): {
   filename: string;

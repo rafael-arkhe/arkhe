@@ -361,9 +361,7 @@ export async function collectOvbFromDataTransfer(
     await walkEntry(entry, '', 0);
   }
 
-  if (anyDirectory) {
-    discovered.sort((a, b) => a.path.localeCompare(b.path));
-  }
+  discovered.sort((a, b) => a.path.localeCompare(b.path));
 
   const rootName = anyDirectory
     ? (extractCommonRootName(discovered.map((item) => item.path)) ??

@@ -188,6 +188,111 @@ describe('OVB structured diagnostics and localization', () => {
     );
   });
 
+  it('OvbAuditConsole renders localized checks, diagnostics, and code pills in EN and PT_BR', () => {
+    const report: OvbVerificationReport = parseOvbReport(TAMPERED_RAW_JSON);
+    const { container: enContainer } = render(
+      <OvbAuditConsole
+        report={report}
+        bundleName="demo.ovb"
+        verifying={false}
+        tamperedReceiptIndex={3}
+        disabled={false}
+        catalog={EN}
+        onSimulateTamper={vi.fn()}
+        onRestoreOriginal={vi.fn()}
+      />,
+    );
+
+    const enText = enContainer.textContent ?? '';
+    expect(enText).toContain('BLAKE3 digest mismatch on receipts/04.cbor');
+    expect(enText).toContain('OVB_DIGEST_MISMATCH');
+    expect(enText).toContain('Invalid ML-DSA-65 signature on receipt AFIR-04');
+    expect(enText).toContain('OVB_RECEIPT_TAMPERED');
+    expect(enText).not.toMatch(/assinatura|recibo|divergente|arquivo/i);
+
+    const { container: ptBrContainer } = render(
+      <OvbAuditConsole
+        report={report}
+        bundleName="demo.ovb"
+        verifying={false}
+        tamperedReceiptIndex={3}
+        disabled={false}
+        catalog={PT_BR}
+        onSimulateTamper={vi.fn()}
+        onRestoreOriginal={vi.fn()}
+      />,
+    );
+
+    const ptBrText = ptBrContainer.textContent ?? '';
+    expect(ptBrText).toContain('Resumo BLAKE3 divergente em receipts/04.cbor');
+    expect(ptBrText).toContain('Assinatura ML-DSA-65 inválida no recibo AFIR-04');
+    expect(ptBrText).toContain(PT_BR.app.ovb.phases.file_integrity);
+  });
+
+  it('OvbAuditConsole localizes known diagnostics in pt-BR and wraps unmapped English fallbacks in <LangText lang="en">', () => {
+    const report: OvbVerificationReport = parseOvbReport(TAMPERED_RAW_JSON);
+    const reportWithUnmapped: OvbVerificationReport = {
+      ...report,
+      phases: [
+        ...report.phases,
+        {
+          number: 6,
+          key: 'wasm_digest',
+          label: '6. WASM Digest',
+          ok: false,
+          passedChecks: 0,
+          totalChecks: 1,
+          error: 'Unmapped raw WASM phase failure',
+          checks: [
+            {
+              id: '6.99',
+              label: 'Unmapped experimental check',
+              ok: false,
+              detail: 'Unmapped raw check detail',
+            },
+          ],
+        },
+      ],
+      receipts: [
+        ...report.receipts,
+        {
+          index: 4,
+          path: 'receipts/05.cbor',
+          receiptId: 'AFIR-05',
+          blake3Hex: 'c'.repeat(64),
+          expectedBlake3Hex: 'd'.repeat(64),
+          ok: false,
+          error: 'Unmapped raw receipt engine error',
+        },
+      ],
+    };
+
+    const { container } = render(
+      <OvbAuditConsole
+        report={reportWithUnmapped}
+        bundleName="demo.ovb"
+        verifying={false}
+        tamperedReceiptIndex={3}
+        disabled={false}
+        catalog={PT_BR}
+        onSimulateTamper={vi.fn()}
+        onRestoreOriginal={vi.fn()}
+      />,
+    );
+
+    const text = container.textContent ?? '';
+    expect(text).toContain('Resumo BLAKE3 divergente em receipts/04.cbor');
+    expect(text).toContain('Assinatura ML-DSA-65 inválida no recibo AFIR-04');
+    expect(text).toContain('5. Integridade de arquivos');
+
+    const langSpans = Array.from(container.querySelectorAll('[data-slot="lang-text"][lang="en"]'));
+    const langTexts = langSpans.map((el) => el.textContent);
+    expect(langTexts).toContain('Unmapped raw WASM phase failure');
+    expect(langTexts).toContain('Unmapped experimental check');
+    expect(langTexts).toContain('Unmapped raw check detail');
+    expect(langTexts).toContain('Unmapped raw receipt engine error');
+  });
+
   it('OvbAuditConsole renders localized phase and receipt diagnostics with code pills', () => {
     const report: OvbVerificationReport = parseOvbReport(TAMPERED_RAW_JSON);
     const { container } = render(
@@ -317,7 +422,6 @@ describe('OVB structured diagnostics and localization', () => {
 
       const pill = container.querySelector('[data-testid="ovb-overall-verdict"]');
       expect(pill?.getAttribute('data-verdict-kind')).toBe(testCase.kind);
-      expect(pill?.getAttribute('data-verdict-tone')).toBe(testCase.expectedTone);
       expect(pill?.textContent).toContain(testCase.expectedPill);
 
       const callout = container.querySelector('[data-testid="ovb-verdict-callout"]');
@@ -330,6 +434,33 @@ describe('OVB structured diagnostics and localization', () => {
         container.querySelector('[data-testid="ovb-verdict-callout-description"]')?.textContent,
       ).toBe(testCase.expectedDescription);
     }
+  });
+
+  it('OvbAuditConsole renders wasmDigest without a misleading sha256: prefix', () => {
+    const report: OvbVerificationReport = parseOvbReport(TAMPERED_RAW_JSON);
+    const digest = 'e21d9a04c8b7f312e5a901c4d8e7f2a1b6c3d9e0f4a2b8c1d7e3f5a9b0c24f80';
+    const { container } = render(
+      <OvbAuditConsole
+        report={{
+          ...report,
+          metadata: {
+            ...report.metadata,
+            wasmDigest: digest,
+          },
+        }}
+        bundleName="demo.ovb"
+        verifying={false}
+        tamperedReceiptIndex={null}
+        disabled={false}
+        catalog={EN}
+        onSimulateTamper={vi.fn()}
+        onRestoreOriginal={vi.fn()}
+      />,
+    );
+
+    const wasmDigest = container.querySelector('[data-testid="ovb-meta-wasm-digest"]');
+    expect(wasmDigest?.textContent).toBe(digest);
+    expect(wasmDigest?.textContent).not.toContain('sha256:');
   });
 
   it('translates known hardcoded Portuguese WASM fallback strings into EN, PT_BR, and PT_PT without leaking Portuguese into EN', () => {

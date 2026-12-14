@@ -32,6 +32,10 @@ def _seed_workspace(tmp_path: Path) -> Path:
         "import Init\nimport AGIKernelParams\n",
         encoding="utf-8",
     )
+    (tmp_path / "lean-llm-agi" / "NeuralAbstraction.lean").write_text(
+        "import AGIParams\n-- AGIKernelParams.MAX_SPECTRAL_NORM_NAT\n",
+        encoding="utf-8",
+    )
     (tmp_path / "lean-llm-agi" / "lakefile.toml").write_text(
         '[[lean_lib]]\nname = "AGIKernelParams"\n\n[[lean_lib]]\nname = "AGIParams"\n',
         encoding="utf-8",
@@ -47,6 +51,14 @@ def _seed_workspace(tmp_path: Path) -> Path:
     (tmp_path / "arkhe-rsi-jax").mkdir(parents=True, exist_ok=True)
     (tmp_path / "arkhe-rsi-jax" / "validate_rsi_artifacts.py").write_text(
         "import agi_params\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "arkhe-rsi-jax" / "smt_tanh_audit.py").write_text(
+        "import agi_params\n_ = agi_params.MAX_IBP_RADIUS\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "arkhe-rsi-jax" / "neural_certificate.py").write_text(
+        "import agi_params\n_ = agi_params.MAX_IBP_RADIUS_E6\n",
         encoding="utf-8",
     )
     rust_src = tmp_path / "safe-core-monorepo" / "crates" / "arkhe-rsi" / "src"
@@ -79,10 +91,24 @@ def _stage_minimal_repo(tmp_path: Path) -> Path:
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / rel, dst)
 
+    neural_dst = tmp_path / sync_agi_params.LEAN_NEURAL_ABSTRACTION_REL
+    if (ROOT / sync_agi_params.LEAN_NEURAL_ABSTRACTION_REL).exists():
+        shutil.copy2(ROOT / sync_agi_params.LEAN_NEURAL_ABSTRACTION_REL, neural_dst)
+    else:
+        neural_dst.write_text(
+            "import AGIParams\n-- AGIKernelParams.MAX_SPECTRAL_NORM_NAT\n",
+            encoding="utf-8",
+        )
+
     if (ROOT / sync_agi_params.PYTHON_VALIDATOR_REL).exists() and (
         ROOT / sync_agi_params.PYTHON_MODULE_REL
     ).exists():
-        for rel in (sync_agi_params.PYTHON_MODULE_REL, sync_agi_params.PYTHON_VALIDATOR_REL):
+        for rel in (
+            sync_agi_params.PYTHON_MODULE_REL,
+            sync_agi_params.PYTHON_VALIDATOR_REL,
+            sync_agi_params.PYTHON_SMT_AUDIT_REL,
+            sync_agi_params.PYTHON_NEURAL_CERT_REL,
+        ):
             dst = tmp_path / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / rel, dst)
@@ -96,6 +122,14 @@ def _stage_minimal_repo(tmp_path: Path) -> Path:
         )
         py_validator_dst = tmp_path / sync_agi_params.PYTHON_VALIDATOR_REL
         py_validator_dst.write_text("import agi_params  # noqa: E402\n", encoding="utf-8")
+        (tmp_path / sync_agi_params.PYTHON_SMT_AUDIT_REL).write_text(
+            "import agi_params\n_ = agi_params.MAX_IBP_RADIUS\n",
+            encoding="utf-8",
+        )
+        (tmp_path / sync_agi_params.PYTHON_NEURAL_CERT_REL).write_text(
+            "import agi_params\n_ = agi_params.MAX_IBP_RADIUS_E6\n",
+            encoding="utf-8",
+        )
     return tmp_path
 
 
@@ -253,6 +287,102 @@ def test_rejects_invalid_kernel_bounds(
 
     with pytest.raises(ValueError, match=pattern):
         sync_agi_params.load_manifest(bad_manifest)
+
+
+def test_declarative_registry_is_single_source_of_truth() -> None:
+    registry_keys = tuple(spec.key for spec in sync_agi_params.PARAM_REGISTRY)
+    assert len(registry_keys) == 26
+    assert len(set(registry_keys)) == len(registry_keys)
+    assert sync_agi_params.REQUIRED_KEYS == registry_keys
+    assert set(sync_agi_params.PARAM_SPECS_BY_KEY.keys()) == set(registry_keys)
+
+    for relation in sync_agi_params.PARAM_RELATIONS:
+        assert relation.keys, f"Relação '{relation.name}' deve declarar as chaves referenciadas."
+        for key in relation.keys:
+            assert key in sync_agi_params.PARAM_SPECS_BY_KEY, (
+                f"Chave '{key}' em PARAM_RELATIONS[{relation.name}] ausente de PARAM_REGISTRY."
+            )
+
+
+def test_rendered_artifacts_cover_every_declared_registry_key() -> None:
+    params = sync_agi_params.load_manifest(ROOT / sync_agi_params.MANIFEST_REL)
+    assert set(params.keys()) == set(sync_agi_params.REQUIRED_KEYS)
+
+    lean_text = sync_agi_params.render_lean_module(params)
+    kernel_text = sync_agi_params.render_lean_kernel_module(params)
+    c_header = sync_agi_params.render_c_header(params)
+    py_text = sync_agi_params.render_python_module(params)
+    rust_text = sync_agi_params.render_rust_module(params)
+
+    py_namespace: dict[str, object] = {}
+    exec(compile(py_text, "agi_params.py", "exec"), py_namespace)
+    py_dict = py_namespace["AGI_PARAMS"]
+    assert isinstance(py_dict, dict)
+    assert tuple(py_dict.keys()) == sync_agi_params.REQUIRED_KEYS
+
+    for spec in sync_agi_params.PARAM_REGISTRY:
+        assert f"def {spec.key} : ℝ :=" in lean_text
+        assert f"pub const {spec.rust_name}: f64 =" in rust_text
+        assert spec.python_name in py_namespace
+        assert isinstance(py_namespace[spec.python_name], float)
+        if spec.emit_py_e6:
+            assert f"{spec.python_name}_E6" in py_namespace
+            assert isinstance(py_namespace[f"{spec.python_name}_E6"], int)
+        if spec.lean_kernel_name is not None:
+            assert f"def {spec.lean_kernel_name}_NAT : Nat :=" in kernel_text
+            assert f"def {spec.lean_kernel_name}_U64 : UInt64 :=" in kernel_text
+        if spec.c_macro is not None:
+            assert f"#define {spec.c_macro}" in c_header
+
+    for err_macro, err_code in (
+        ("ARKHE_AGI_ERR_GOAL_DRIFT", "14U"),
+        ("ARKHE_AGI_ERR_PREF_INCONSISTENT", "15U"),
+        ("ARKHE_AGI_ERR_META_GEN_GAP", "16U"),
+        ("ARKHE_AGI_ERR_CAUSAL_MARGIN", "17U"),
+    ):
+        assert f"#define {err_macro}" in c_header
+        assert err_code in c_header
+
+
+@pytest.mark.parametrize(
+    ("key", "bad_value", "pattern"),
+    [
+        ("max_spectral_norm", 0.0, "max_spectral_norm"),
+        ("max_lipschitz_bound", 0.0, "max_lipschitz_bound"),
+        ("max_ibp_radius", 0.0, "max_ibp_radius"),
+        ("max_ibp_radius", 1.5, "max_ibp_radius"),
+        ("max_meta_drift", 0.0, "max_meta_drift"),
+        ("max_spectral_norm", 4.0, "max_lipschitz_bound"),
+    ],
+)
+def test_rejects_invalid_neural_cert_bounds(
+    tmp_path: Path, key: str, bad_value: float, pattern: str
+) -> None:
+    bad_manifest = tmp_path / "agi_params.json"
+    bad_payload = json.loads((ROOT / "agi_params.json").read_text(encoding="utf-8"))
+    bad_payload[key] = bad_value
+    bad_manifest.write_text(json.dumps(bad_payload), encoding="utf-8")
+
+    with pytest.raises(ValueError, match=pattern):
+        sync_agi_params.load_manifest(bad_manifest)
+
+
+def test_load_manifest_rejects_missing_or_extra_keys(tmp_path: Path) -> None:
+    base_payload = json.loads((ROOT / "agi_params.json").read_text(encoding="utf-8"))
+
+    missing_payload = dict(base_payload)
+    missing_payload.pop("max_ibp_radius")
+    missing_manifest = tmp_path / "missing.json"
+    missing_manifest.write_text(json.dumps(missing_payload), encoding="utf-8")
+    with pytest.raises(ValueError, match="Chaves obrigatórias ausentes"):
+        sync_agi_params.load_manifest(missing_manifest)
+
+    extra_payload = dict(base_payload)
+    extra_payload["undeclared_param"] = 0.5
+    extra_manifest = tmp_path / "extra.json"
+    extra_manifest.write_text(json.dumps(extra_payload), encoding="utf-8")
+    with pytest.raises(ValueError, match="Chaves desconhecidas"):
+        sync_agi_params.load_manifest(extra_manifest)
 
 
 def test_generated_modules_export_neural_certificate_constants() -> None:

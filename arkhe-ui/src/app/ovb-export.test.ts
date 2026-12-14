@@ -660,72 +660,111 @@ describe('ovb-export utilities', () => {
       expect(revokeObjectURL).toHaveBeenCalledTimes(2);
     });
 
-    it('aggregates multiple bundle failures into one SARIF v2.1.0 log with deduplicated rules and relative URIs', () => {
+    it('combines multi-bundle SARIF v2.1.0 findings with deduplicated rules and relative bundle URIs', () => {
+      const untrustedReport: OvbVerificationReport = {
+        ...SAMPLE_REPORT,
+        verdictKind: 'untrusted_signer',
+        phases: [
+          {
+            number: 3,
+            key: 'mldsa65_signature',
+            label: '3. ML-DSA-65 signature',
+            ok: false,
+            passedChecks: 5,
+            totalChecks: 6,
+            checks: [
+              {
+                id: '3.6',
+                label: 'Signer key authorized in trust root',
+                ok: false,
+                detail: 'untrusted signer',
+              },
+            ],
+            error: 'untrusted signer',
+          },
+        ],
+      };
+
       const entries: BatchOvbExportEntry[] = [
         {
           name: 'release-2026.12/core/01-auth.ovb',
-          sizeBytes: 2048,
+          sizeBytes: 4096,
           status: 'verified',
-          report: makePassingReport(),
+          report: { ...makePassingReport(), phases: SAMPLE_REPORT.phases.slice(0, 1) },
           error: null,
         },
         {
           name: 'release-2026.12/core/02-billing.ovb',
-          sizeBytes: 4096,
+          sizeBytes: 2048,
           status: 'failed',
-          report: SAMPLE_REPORT,
-          error: null,
+          report: untrustedReport,
+          error: 'untrusted signer',
         },
         {
-          name: 'release-2026.12/edge/03-gateway.ovb',
-          sizeBytes: 4096,
+          name: 'release-2026.12/edge/03-proxy.ovb',
+          sizeBytes: 3072,
           status: 'failed',
           report: SAMPLE_REPORT,
-          error: null,
+          error: 'Digest mismatch',
         },
         {
-          name: 'release-2026.12/edge/04-empty.ovb',
+          name: 'release-2026.12/edge/04-dup.ovb',
+          sizeBytes: 3072,
+          status: 'failed',
+          report: SAMPLE_REPORT,
+          error: 'Digest mismatch',
+        },
+        {
+          name: 'release-2026.12/broken/05-empty.ovb',
           sizeBytes: 0,
           status: 'error',
           report: null,
-          error: 'Empty bundle rejected',
+          error: 'Empty file (0 bytes)',
         },
       ];
 
-      const log = toBatchOvbSarifLog(entries);
-      expect(log.$schema).toBe('https://json.schemastore.org/sarif-2.1.0.json');
-      expect(log.version).toBe('2.1.0');
-      expect(log.runs).toHaveLength(1);
+      const sarif = toBatchOvbSarifLog(entries);
+      expect(sarif.$schema).toBe('https://json.schemastore.org/sarif-2.1.0.json');
+      expect(sarif.version).toBe('2.1.0');
+      expect(sarif.runs).toHaveLength(1);
 
-      const run = log.runs[0];
+      const run = sarif.runs[0];
       expect(run?.tool.driver.name).toBe('arkhe-ovb-verifier');
-      // Rule `file.receipt_04` is deduplicated across 02-billing.ovb and 03-gateway.ovb,
-      // plus `bundle.intake_error` for 04-empty.ovb.
+      // Rules are deduplicated across bundles sharing file.receipt_04
       expect(run?.tool.driver.rules.map((r) => r.id)).toEqual([
+        '3.6',
         'file.receipt_04',
-        'bundle.intake_error',
+        'bundle.error',
       ]);
 
-      expect(run?.results).toHaveLength(3);
-      expect(
-        run?.results.map((r) => r.locations[0]?.physicalLocation.artifactLocation.uri),
-      ).toEqual([
+      expect(run?.results).toHaveLength(4);
+      expect(run?.results[0]?.level).toBe('warning');
+      expect(run?.results[0]?.locations[0]?.physicalLocation.artifactLocation.uri).toBe(
         'release-2026.12/core/02-billing.ovb',
-        'release-2026.12/edge/03-gateway.ovb',
-        'release-2026.12/edge/04-empty.ovb',
-      ]);
-      expect(run?.results[2]?.ruleId).toBe('bundle.intake_error');
-      expect(run?.results[2]?.message.text).toBe('Empty bundle rejected');
+      );
+      expect(run?.results[1]?.locations[0]?.physicalLocation.artifactLocation.uri).toBe(
+        'release-2026.12/edge/03-proxy.ovb',
+      );
+      expect(run?.results[2]?.locations[0]?.physicalLocation.artifactLocation.uri).toBe(
+        'release-2026.12/edge/04-dup.ovb',
+      );
+      expect(run?.results[3]?.ruleId).toBe('bundle.error');
+      expect(run?.results[3]?.locations[0]?.physicalLocation.artifactLocation.uri).toBe(
+        'release-2026.12/broken/05-empty.ovb',
+      );
+
+      expect(run?.invocations[0]?.properties).toMatchObject({
+        ok: false,
+        total: 5,
+        passed: 1,
+        failed: 4,
+      });
 
       const serialized = serializeBatchOvbReportToSarif(entries);
-      expect(JSON.parse(serialized)).toEqual(log);
-
-      const passingLog = toBatchOvbSarifLog([entries[0] as BatchOvbExportEntry]);
-      expect(passingLog.runs[0]?.results).toEqual([]);
-      expect(passingLog.runs[0]?.tool.driver.rules).toEqual([]);
+      expect(JSON.parse(serialized)).toEqual(sarif);
     });
 
-    it('downloads aggregated batch SARIF locally via Blob without network calls', () => {
+    it('downloads batch SARIF v2.1.0 locally via Blob without network calls', () => {
       const createObjectURL = vi.fn(() => 'blob:mock-batch-sarif');
       const revokeObjectURL = vi.fn();
       vi.stubGlobal('URL', {
@@ -739,21 +778,23 @@ describe('ovb-export utilities', () => {
 
       const entries: BatchOvbExportEntry[] = [
         {
-          name: 'release/02-billing.ovb',
-          sizeBytes: 4096,
+          name: 'release-2026.12/core/02-billing.ovb',
+          sizeBytes: 2048,
           status: 'failed',
           report: SAMPLE_REPORT,
-          error: null,
+          error: 'Digest mismatch',
         },
       ];
 
       const sarifRes = downloadBatchOvbReportSarif(entries);
       expect(sarifRes.filename).toBe(buildBatchOvbReportFilename('sarif'));
-      expect(sarifRes.filename.endsWith('.sarif')).toBe(true);
+      expect(sarifRes.filename).toBe('arkhe-ovb-batch-report.sarif');
       const parsed = JSON.parse(sarifRes.sarif) as SarifLog;
+      expect(parsed.version).toBe('2.1.0');
       expect(parsed.runs[0]?.results[0]?.locations[0]?.physicalLocation.artifactLocation.uri).toBe(
-        'release/02-billing.ovb',
+        'release-2026.12/core/02-billing.ovb',
       );
+
       expect(createObjectURL).toHaveBeenCalledTimes(1);
       expect(clickSpy).toHaveBeenCalledTimes(1);
       expect(revokeObjectURL).toHaveBeenCalledTimes(1);

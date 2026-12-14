@@ -1,5 +1,6 @@
 import { LangText } from '@arkhe/ui';
-import type { ReactNode } from 'react';
+import { Check, ChevronDown, ChevronRight, Copy, ExternalLink } from 'lucide-react';
+import { type ReactNode, useId, useState } from 'react';
 
 import type { MessageCatalog } from '../i18n/types';
 import { getOvbDiagnosticDocsUrl } from './docs-links';
@@ -103,4 +104,103 @@ export function resolveOvbDiagnostic(
     node: <LangText lang="en">{fallback}</LangText>,
     docsUrl,
   };
+}
+
+export interface OvbDiagnosticCodeDisclosureProps {
+  /** Structured uppercase diagnostic code (e.g., OVB_DIGEST_MISMATCH). */
+  code: string;
+  /** Active UI message catalog for localized toggle label. */
+  catalog: MessageCatalog;
+  /** Optional documentation URL anchored to the OVB spec for this code. */
+  docsUrl?: string;
+  /** Optional `data-testid` applied to the rendered code link/element. */
+  codeTestId?: string;
+  /** Optional `data-testid` applied to the inner `.ovb-diag-ref` container. */
+  refTestId?: string;
+  /** Optional prefix for disclosure wrapper/toggle/panel `data-testid` attributes. */
+  testIdPrefix?: string;
+  /** Optional copy callback for the diagnostic code. */
+  onCopy?: () => void;
+  /** Whether the code was recently copied. */
+  copied?: boolean;
+}
+
+/**
+ * Collapsible technical details disclosure for raw OVB diagnostic codes.
+ *
+ * Keeps primary user-facing error sentences clean by default while allowing
+ * auditors and automated tests to inspect the structured code on demand.
+ */
+export function OvbDiagnosticCodeDisclosure({
+  code,
+  catalog,
+  docsUrl,
+  codeTestId,
+  refTestId,
+  testIdPrefix,
+  onCopy,
+  copied = false,
+}: OvbDiagnosticCodeDisclosureProps) {
+  const [open, setOpen] = useState(false);
+  const panelId = useId();
+  const resolvedDocsUrl = docsUrl ?? getOvbDiagnosticDocsUrl(code);
+
+  return (
+    <div
+      className="ovb-diag-disclosure"
+      data-testid={testIdPrefix ? `${testIdPrefix}-details` : undefined}
+    >
+      <button
+        type="button"
+        className="ovb-diag-disclosure__trigger"
+        aria-expanded={open}
+        aria-controls={panelId}
+        data-testid={testIdPrefix ? `${testIdPrefix}-details-toggle` : undefined}
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        {open ? (
+          <ChevronDown size={13} strokeWidth={2} aria-hidden="true" />
+        ) : (
+          <ChevronRight size={13} strokeWidth={2} aria-hidden="true" />
+        )}
+        <span>{catalog.app.technicalDetails.toggleLabel}</span>
+      </button>
+      <div
+        id={panelId}
+        className="ovb-diag-disclosure__panel"
+        hidden={!open}
+        data-testid={testIdPrefix ? `${testIdPrefix}-details-panel` : undefined}
+      >
+        <div className="ovb-diag-ref" data-testid={refTestId}>
+          <a
+            href={resolvedDocsUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="ovb-diag-code ovb-diag-code--link"
+            data-testid={codeTestId}
+            aria-label={catalog.app.ovb.diagnosticDocsAriaLabel(code)}
+            title={catalog.app.ovb.diagnosticDocsAriaLabel(code)}
+          >
+            <code>{code}</code>
+            <ExternalLink size={11} strokeWidth={2} aria-hidden="true" />
+          </a>
+          {onCopy && (
+            <button
+              type="button"
+              className="ovb-icon-btn ovb-diag-ref__copy"
+              aria-label={catalog.app.ovb.copyFieldAriaLabel(code)}
+              title={copied ? catalog.app.ovb.copiedLabel : catalog.app.ovb.copyButton}
+              onClick={onCopy}
+            >
+              {copied ? (
+                <Check size={13} strokeWidth={2} aria-hidden="true" />
+              ) : (
+                <Copy size={13} strokeWidth={1.75} aria-hidden="true" />
+              )}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
 }

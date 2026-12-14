@@ -456,7 +456,6 @@ export const PT_BR: MessageCatalog = {
       receiptsUnit: 'recibos',
       reverifyButton: 'Reverificar pacote',
       loadAnotherButton: 'Carregar outro .ovb',
-      cancelButton: 'Cancelar',
       dismissErrorAriaLabel: 'Fechar alerta',
       diagnosticDocsAriaLabel: (code: string) => `Abrir documentação de ${code} (abre em nova aba)`,
       recoveryModal: {
@@ -545,7 +544,6 @@ export const PT_BR: MessageCatalog = {
             'Uma ou mais verificações criptográficas falharam. O conteúdo do pacote, as assinaturas ou a prova de consistência MMR não conferem com o manifesto selado.',
         },
       },
-      configureTrustRootButton: 'Configurar raiz de confiança',
       phases: {
         zip_parse: '1. Leitura do arquivo ZIP',
         manifest_cbor: '2. Manifesto CBOR',
@@ -817,21 +815,9 @@ export const PT_BR: MessageCatalog = {
         reverifyAllButton: 'Reverificar todos',
         addFilesButton: 'Adicionar arquivos .ovb',
         selectFolderButton: 'Selecionar pasta',
-        directoryFallbackNotice:
-          'A seleção de pastas não está disponível neste navegador. Use Adicionar arquivos .ovb para selecionar vários pacotes.',
-        workersLabel: 'Processadores',
-        workersAriaLabel: 'Processadores paralelos de verificação',
-        failFastLabel: 'Parar na primeira falha',
-        haltedOnFailure: 'Interrompido por falha',
-        historyTitle: 'Fila de Lançamento',
-        historyTableAriaLabel: 'Fila de verificação de lançamento',
-        summaryCounts: (
-          total: number,
-          passed: number,
-          failed: number,
-          pending: number,
-          skipped = 0,
-        ) => {
+        historyTitle: 'Histórico de Verificação da Sessão',
+        historyTableAriaLabel: 'Histórico de verificação da sessão',
+        summaryCounts: (total: number, passed: number, failed: number, pending: number) => {
           const bundleLabel = total === 1 ? '1 pacote' : `${total} pacotes`;
           const parts = [bundleLabel, `${passed} verificados`, `${failed} com falha`];
           if (skipped > 0) {
@@ -849,22 +835,29 @@ export const PT_BR: MessageCatalog = {
         exportJsonButton: 'Exportar JSON',
         exportCsvButton: 'Exportar CSV',
         exportSarifButton: 'Exportar SARIF',
-        filtersAriaLabel: 'Filtrar fila de lançamento por situação',
+        filterTabsAriaLabel: 'Filtrar pacotes por estado',
         filterAll: (count: number) => `Todos (${count})`,
+        filterVerified: (count: number) => `Verificados (${count})`,
         filterFailed: (count: number) => `Com falha (${count})`,
-        filterPassed: (count: number) => `Aprovados (${count})`,
-        filterSkipped: (count: number) => `Ignorados (${count})`,
-        searchPlaceholder: 'Filtrar por caminho do pacote…',
-        searchAriaLabel: 'Filtrar fila por caminho do pacote',
-        emptyFiltered: 'Nenhum pacote corresponde ao filtro ou à busca atual.',
+        filterPending: (count: number) => `Pendentes (${count})`,
+        searchPlaceholder: 'Buscar pacotes por caminho…',
+        searchAriaLabel: 'Buscar pacotes por caminho',
+        noFilterMatches: 'Nenhum pacote corresponde ao filtro ou à busca atual.',
         intakeLoadedFromFolder: (count: number, rootName: string) =>
-          `${count === 1 ? '1 pacote .ovb carregado' : `${count} pacotes .ovb carregados`} de ${rootName}`,
-        intakeIgnoredNonOvb: (count: number) =>
-          count === 1 ? '1 arquivo não-.ovb ignorado' : `${count} arquivos não-.ovb ignorados`,
+          count === 1
+            ? `Carregado 1 pacote .ovb de ${rootName}`
+            : `Carregados ${count} pacotes .ovb de ${rootName}`,
+        intakeLoadedFiles: (count: number) =>
+          count === 1 ? 'Carregado 1 pacote .ovb' : `Carregados ${count} pacotes .ovb`,
+        intakeIgnoredFiles: (count: number) =>
+          count === 1
+            ? '1 arquivo que não é .ovb foi ignorado'
+            : `${count} arquivos que não são .ovb foram ignorados`,
         intakeTruncatedDepth: (maxDepth: number) =>
-          `Subpastas com mais de ${maxDepth} níveis foram ignoradas`,
+          `Subpastas com profundidade maior que ${maxDepth} níveis foram ignoradas`,
         intakeTruncatedCount: (maxFiles: number) =>
-          `Coleta limitada aos primeiros ${maxFiles} pacotes .ovb`,
+          `Limitado aos primeiros ${maxFiles} pacotes .ovb`,
+        intakeNoOvbFound: 'Nenhum pacote .ovb foi encontrado na pasta selecionada.',
         staleNotice:
           'A raiz de confiança ativa foi alterada. Os resultados anteriores estão desatualizados — reverifique todos os pacotes para avaliá-los com a raiz de confiança atual.',
         staleBadge: 'Desatualizado',
@@ -1135,6 +1128,12 @@ export const PT_BR: MessageCatalog = {
       scopeNote:
         'Aplica-se aos signatários de pacotes .ovb (ML-DSA-65) e atestações JSON legadas (Ed25519).',
       newProfileButton: 'Novo perfil',
+    },
+    view: {
+      readOnlyNotice:
+        'Esta predefinição integrada é somente leitura. Duplique-a para fazer alterações.',
+      duplicateButton: 'Duplicar como perfil personalizado',
+      duplicateProfileName: (profileName: string) => `${profileName} (Cópia)`,
     },
   },
   errors: {

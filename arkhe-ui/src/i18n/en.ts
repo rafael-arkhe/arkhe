@@ -449,7 +449,6 @@ export const EN: MessageCatalog = {
       receiptsUnit: 'receipts',
       reverifyButton: 'Re-verify bundle',
       loadAnotherButton: 'Load another .ovb',
-      cancelButton: 'Cancel',
       dismissErrorAriaLabel: 'Dismiss alert',
       diagnosticDocsAriaLabel: (code: string) =>
         `Open documentation for ${code} (opens in a new tab)`,
@@ -539,7 +538,6 @@ export const EN: MessageCatalog = {
             'One or more cryptographic checks failed. The bundle contents, signatures, or MMR consistency proof do not match the sealed manifest.',
         },
       },
-      configureTrustRootButton: 'Configure trust root',
       phases: {
         zip_parse: '1. ZIP archive parsing',
         manifest_cbor: '2. CBOR manifest',
@@ -803,21 +801,9 @@ export const EN: MessageCatalog = {
         reverifyAllButton: 'Re-verify all',
         addFilesButton: 'Add .ovb files',
         selectFolderButton: 'Select folder',
-        directoryFallbackNotice:
-          'Folder selection is not supported in this browser. Use Add .ovb files to select multiple bundles.',
-        workersLabel: 'Workers',
-        workersAriaLabel: 'Parallel verification workers',
-        failFastLabel: 'Fail-fast',
-        haltedOnFailure: 'Halted on failure',
-        historyTitle: 'Release Queue',
-        historyTableAriaLabel: 'Release verification queue',
-        summaryCounts: (
-          total: number,
-          passed: number,
-          failed: number,
-          pending: number,
-          skipped = 0,
-        ) => {
+        historyTitle: 'Session Verification History',
+        historyTableAriaLabel: 'Session verification history',
+        summaryCounts: (total: number, passed: number, failed: number, pending: number) => {
           const bundleLabel = total === 1 ? '1 bundle' : `${total} bundles`;
           const parts = [bundleLabel, `${passed} verified`, `${failed} failed`];
           if (skipped > 0) {
@@ -835,22 +821,26 @@ export const EN: MessageCatalog = {
         exportJsonButton: 'Export JSON',
         exportCsvButton: 'Export CSV',
         exportSarifButton: 'Export SARIF',
-        filtersAriaLabel: 'Filter release queue by status',
+        filterTabsAriaLabel: 'Filter bundles by status',
         filterAll: (count: number) => `All (${count})`,
+        filterVerified: (count: number) => `Verified (${count})`,
         filterFailed: (count: number) => `Failed (${count})`,
-        filterPassed: (count: number) => `Passed (${count})`,
-        filterSkipped: (count: number) => `Skipped (${count})`,
-        searchPlaceholder: 'Filter by bundle path…',
-        searchAriaLabel: 'Filter queue by bundle path',
-        emptyFiltered: 'No bundles match the active filter or search query.',
+        filterPending: (count: number) => `Pending (${count})`,
+        searchPlaceholder: 'Search bundles by path…',
+        searchAriaLabel: 'Search bundles by path',
+        noFilterMatches: 'No bundles match the current filter or search query.',
         intakeLoadedFromFolder: (count: number, rootName: string) =>
-          `Loaded ${count} .ovb ${count === 1 ? 'bundle' : 'bundles'} from ${rootName}`,
-        intakeIgnoredNonOvb: (count: number) =>
+          count === 1
+            ? `Loaded 1 .ovb bundle from ${rootName}`
+            : `Loaded ${count} .ovb bundles from ${rootName}`,
+        intakeLoadedFiles: (count: number) =>
+          count === 1 ? 'Loaded 1 .ovb bundle' : `Loaded ${count} .ovb bundles`,
+        intakeIgnoredFiles: (count: number) =>
           count === 1 ? '1 non-.ovb file ignored' : `${count} non-.ovb files ignored`,
         intakeTruncatedDepth: (maxDepth: number) =>
           `Subdirectories deeper than ${maxDepth} levels were skipped`,
-        intakeTruncatedCount: (maxFiles: number) =>
-          `Stopped after collecting ${maxFiles} .ovb bundles`,
+        intakeTruncatedCount: (maxFiles: number) => `Limited to the first ${maxFiles} .ovb bundles`,
+        intakeNoOvbFound: 'No .ovb bundles were found in the selected folder.',
         staleNotice:
           'The active trust root changed. Prior verification results are stale — re-verify all bundles to evaluate them against the current trust root.',
         staleBadge: 'Stale',
@@ -1112,6 +1102,11 @@ export const EN: MessageCatalog = {
       scopeNote:
         'Applies to ML-DSA-65 (.ovb bundle signers) and Ed25519 (legacy JSON attestations).',
       newProfileButton: 'New profile',
+    },
+    view: {
+      readOnlyNotice: 'This built-in preset is read-only. Duplicate it to make changes.',
+      duplicateButton: 'Duplicate as custom profile',
+      duplicateProfileName: (profileName: string) => `${profileName} (Copy)`,
     },
   },
   errors: {

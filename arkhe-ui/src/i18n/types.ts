@@ -632,11 +632,6 @@ export interface MessageCatalog {
         readonly reverifyAllButton: string;
         readonly addFilesButton: string;
         readonly selectFolderButton: string;
-        readonly directoryFallbackNotice: string;
-        readonly workersLabel: string;
-        readonly workersAriaLabel: string;
-        readonly failFastLabel: string;
-        readonly haltedOnFailure: string;
         readonly historyTitle: string;
         readonly historyTableAriaLabel: string;
         readonly summaryCounts: (
@@ -652,18 +647,20 @@ export interface MessageCatalog {
         readonly exportJsonButton: string;
         readonly exportCsvButton: string;
         readonly exportSarifButton: string;
-        readonly filtersAriaLabel: string;
+        readonly filterTabsAriaLabel: string;
         readonly filterAll: (count: number) => string;
+        readonly filterVerified: (count: number) => string;
         readonly filterFailed: (count: number) => string;
-        readonly filterPassed: (count: number) => string;
-        readonly filterSkipped: (count: number) => string;
+        readonly filterPending: (count: number) => string;
         readonly searchPlaceholder: string;
         readonly searchAriaLabel: string;
-        readonly emptyFiltered: string;
+        readonly noFilterMatches: string;
         readonly intakeLoadedFromFolder: (count: number, rootName: string) => string;
-        readonly intakeIgnoredNonOvb: (count: number) => string;
+        readonly intakeLoadedFiles: (count: number) => string;
+        readonly intakeIgnoredFiles: (count: number) => string;
         readonly intakeTruncatedDepth: (maxDepth: number) => string;
         readonly intakeTruncatedCount: (maxFiles: number) => string;
+        readonly intakeNoOvbFound: string;
         readonly staleNotice: string;
         readonly staleBadge: string;
         readonly emptyHistory: string;
@@ -895,6 +892,11 @@ export interface MessageCatalog {
       readonly activeKeysLabel: string;
       readonly scopeNote: string;
       readonly newProfileButton: string;
+    };
+    readonly view: {
+      readonly readOnlyNotice: string;
+      readonly duplicateButton: string;
+      readonly duplicateProfileName: (profileName: string) => string;
     };
   };
   readonly errors: {
