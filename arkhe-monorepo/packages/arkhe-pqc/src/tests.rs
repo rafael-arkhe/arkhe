@@ -136,3 +136,64 @@ fn three_way_handshake_converges_on_shared_secret() {
         "wrong secret must not confirm"
     );
 }
+
+#[test]
+fn mldsa65_enforces_parameter_sizes_and_rejects_empty_context() {
+    use crate::sign::{
+        quantum_sign_with_context, quantum_verify_with_context, SignatureError,
+        FIPS204_CTX_HYBRID_PQC_V1, ML_DSA_65_PUBLIC_KEY_LEN, ML_DSA_65_SIGNATURE_LEN,
+    };
+
+    let msg = b"arkhe-pqc-mldsa65-conformance";
+    let sig = quantum_sign(msg);
+    assert_eq!(sig.public.len(), ML_DSA_65_PUBLIC_KEY_LEN);
+    assert_eq!(sig.signature.len(), ML_DSA_65_SIGNATURE_LEN);
+
+    assert_eq!(
+        quantum_verify_with_context(&sig.public, msg, &sig.signature, FIPS204_CTX_HYBRID_PQC_V1),
+        Ok(())
+    );
+    assert_eq!(
+        quantum_verify_with_context(&sig.public, msg, &sig.signature, &[]),
+        Err(SignatureError::UnregisteredContext)
+    );
+    assert_eq!(
+        quantum_sign_with_context(msg, &[]).unwrap_err(),
+        SignatureError::UnregisteredContext
+    );
+}
+
+#[cfg(not(feature = "legacy-mldsa87-verify"))]
+#[test]
+fn legacy_mldsa87_is_rejected_when_feature_disabled() {
+    use crate::sign::SignatureError;
+
+    // 2592B PK / 4627B SIG are ML-DSA-87 sizes and must be rejected when feature is off.
+    let fake_mldsa87_pk = vec![0x11u8; 2592];
+    let fake_mldsa87_sig = vec![0x22u8; 4627];
+    assert_eq!(
+        quantum_verify(&fake_mldsa87_pk, b"legacy", &fake_mldsa87_sig),
+        Err(SignatureError::InvalidPublicKey)
+    );
+}
+
+#[cfg(feature = "legacy-mldsa87-verify")]
+#[test]
+fn legacy_mldsa87_verify_accepts_historical_signature_and_records_telemetry() {
+    use crate::sign::{legacy_mldsa87_verify_count, quantum_verify_legacy_mldsa87};
+    use arkhe_pqc_core::keygen_ml_dsa_87_from_seed;
+
+    let (pk, sk) = keygen_ml_dsa_87_from_seed(&[0x5Au8; 32]);
+    let msg = b"historical-mldsa87-event";
+    let sig = sk
+        .sign_deterministic(msg, &[])
+        .expect("legacy sign in test");
+
+    let before = legacy_mldsa87_verify_count();
+    quantum_verify_legacy_mldsa87(&pk.to_bytes(), msg, &sig).expect("legacy verify");
+    assert_eq!(legacy_mldsa87_verify_count(), before + 1);
+
+    // Fallback via quantum_verify also verifies historical ML-DSA-87 when feature is enabled.
+    quantum_verify(&pk.to_bytes(), msg, &sig).expect("dual verify fallback");
+    assert_eq!(legacy_mldsa87_verify_count(), before + 2);
+}

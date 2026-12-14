@@ -236,7 +236,6 @@ export function TrustRootSelector({
   // (cached per VerifyApi instance + debounced 250 ms with AbortController cleanup).
   const [autoValidation, setAutoValidation] = useState<TrustRootValidation | null>(null);
   const [autoValidating, setAutoValidating] = useState(false);
-  const validationSeqRef = useRef(0);
 
   useEffect(() => {
     if (propValidation !== undefined) return;
@@ -253,27 +252,21 @@ export function TrustRootSelector({
       return;
     }
 
-    const seq = ++validationSeqRef.current;
+    setAutoValidating(true);
     let cancelled = false;
     let activeController: AbortController | null = null;
-    setAutoValidating(true);
     const timerId = setTimeout(() => {
-      if (cancelled || validationSeqRef.current !== seq) return;
+      if (cancelled) return;
       const controller = new AbortController();
       activeController = controller;
       void validateTrustRootManaged(verifyApi, trustRootJson, { signal: controller.signal }).then(
         (result) => {
-          if (cancelled || controller.signal.aborted || validationSeqRef.current !== seq) return;
+          if (cancelled || controller.signal.aborted) return;
           setAutoValidation(result);
           setAutoValidating(false);
         },
         (error: unknown) => {
-          if (
-            cancelled ||
-            controller.signal.aborted ||
-            isAbortError(error) ||
-            validationSeqRef.current !== seq
-          ) {
+          if (cancelled || controller.signal.aborted || isAbortError(error)) {
             return;
           }
           setAutoValidation({
