@@ -187,7 +187,7 @@
     },
     {
       "path": "verification/crates/arkhe-policy-verify-wasm/src/lib.rs",
-      "sha256": "f0415444f6ecc3f21a8d623ddbd4fcfbec06529ed863a02e55661c9134b8daa6"
+      "sha256": "58403bfb668be6a68eb8f975948a5a4b5b59277df8a90dd849952d328ee3a6e3"
     }
   ]
 }
