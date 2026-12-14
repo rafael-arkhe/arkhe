@@ -37,7 +37,7 @@ permissions:
   contents: read
 
 env:
-  ARKHE_CHAIN_PIN: 1559e6cdd67b0763086e010afcb6ae5a09613548
+  ARKHE_CHAIN_PIN: 4a0e063c79feb92cb2a8c6598d83e5ea1424aa24
 
 jobs:
   rsi-fast-tests:
@@ -53,13 +53,13 @@ jobs:
         with:
           persist-credentials: false
 
-      # Note: arkhe-ann-py (and all L1-L4 P2P Rust crates) were consolidated from
-      # rafael-arkhe/quadratic-agi into rafael-arkhe/arkhe-chain/p2p/ in quadratic-agi PR #170.
+      # Note: arkhe-ann-spec and arkhe-ann-py are consolidated under
+      # rafael-arkhe/arkhe-chain/governance/ with direct arkhe-core (compat-l4) dependency.
       - name: Checkout pinned arkhe-chain for arkhe-ann-py & Dream-RSI bridge
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: rafael-arkhe/arkhe-chain
-          ref: 1559e6cdd67b0763086e010afcb6ae5a09613548
+          ref: 4a0e063c79feb92cb2a8c6598d83e5ea1424aa24
           path: .vendor/arkhe-chain
           persist-credentials: false
 
@@ -91,7 +91,7 @@ jobs:
           python -m pip install --upgrade pip "maturin>=1.7,<2.0"
           mkdir -p /tmp/arkhe-ann-py-dist
           maturin build --release \
-            --manifest-path .vendor/arkhe-chain/p2p/crates/l4-governance/arkhe-ann-py/Cargo.toml \
+            --manifest-path .vendor/arkhe-chain/governance/arkhe-ann-py/Cargo.toml \
             --out /tmp/arkhe-ann-py-dist
           python -m pip install --no-cache-dir --force-reinstall /tmp/arkhe-ann-py-dist/*.whl
 
@@ -178,7 +178,7 @@ jobs:
             echo "| Repository | Pinned SHA | Upstream HEAD | Commit Distance |"
             echo "| --- | --- | --- | --- |"
             echo "| \`rafael-arkhe/arkhe-chain\` | \`${ARKHE_CHAIN_PIN}\` | \`${CHAIN_HEAD}\` | \`${CHAIN_DISTANCE}\` |"
-            echo "| \`rafael-arkhe/quadratic-agi\` | consolidated into \`arkhe-chain/p2p/\` | \`${QAGI_HEAD}\` | \`0 (consolidated)\` |"
+            echo "| \`rafael-arkhe/quadratic-agi\` | consolidated into \`arkhe-chain/governance/\` | \`${QAGI_HEAD}\` | \`0 (consolidated)\` |"
           } | tee -a "${GITHUB_STEP_SUMMARY}"
 
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -216,7 +216,7 @@ jobs:
           python -m pip install --upgrade pip "maturin>=1.7,<2.0"
           mkdir -p /tmp/arkhe-ann-py-drift-dist
           maturin build --release \
-            --manifest-path .vendor/arkhe-chain/p2p/crates/l4-governance/arkhe-ann-py/Cargo.toml \
+            --manifest-path .vendor/arkhe-chain/governance/arkhe-ann-py/Cargo.toml \
             --out /tmp/arkhe-ann-py-drift-dist
           python -m pip install --no-cache-dir --force-reinstall /tmp/arkhe-ann-py-drift-dist/*.whl
 
