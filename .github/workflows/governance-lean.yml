@@ -19,6 +19,7 @@ on:
       - "lean-llm-agi/AGIKernelParams.lean"
       - "lean-llm-agi/build-manifest.json"
       - "tools/scripts/audit_lean_soundness.py"
+      - "tools/scripts/verify_lake_module_coverage.py"
       - "tools/scripts/governance_c_kernels_manifest.json"
       - "tools/scripts/run_governance_c_matrix.py"
       - "tools/scripts/sync_params.py"
@@ -42,6 +43,7 @@ on:
       - "lean-llm-agi/AGIKernelParams.lean"
       - "lean-llm-agi/build-manifest.json"
       - "tools/scripts/audit_lean_soundness.py"
+      - "tools/scripts/verify_lake_module_coverage.py"
       - "tools/scripts/governance_c_kernels_manifest.json"
       - "tools/scripts/run_governance_c_matrix.py"
       - "tools/scripts/sync_params.py"
@@ -90,6 +92,11 @@ jobs:
           test -f src/Governance/.lake/build/lib/libgovernance__proofs_Governance.a
           test -f src/Governance/.lake/build/lib/libgovernance__proofs_Governance.so
           echo "OK: Static and shared Lean validator libraries built."
+
+      - name: Verify Lake module coverage against defaultTargets
+        run: |
+          set -euo pipefail
+          python3 tools/scripts/verify_lake_module_coverage.py --package src/Governance
 
       - name: Audit theorem axioms via kernel check
         run: |

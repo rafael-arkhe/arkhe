@@ -1,4 +1,5 @@
 import { LiveAnnouncerProvider, LocaleProvider } from '@arkhe/ui';
+import axe from 'axe-core';
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -237,6 +238,58 @@ describe('Shared DigestField and DiagnosticText accessibility contracts', () => 
   );
 
   it.each(LOCALE_CASES)(
+    'OvbAuditConsole metadata tab renders digest rows with copy button and live announcements in %s',
+    async (locale: SupportedLocale, catalog) => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, 'clipboard', {
+        value: { writeText },
+        configurable: true,
+      });
+
+      const { container } = render(
+        <LocaleProvider defaultLocale={locale}>
+          <LiveAnnouncerProvider>
+            <OvbAuditConsole
+              bundleName="sample.ovb"
+              report={SAMPLE_OVB_REPORT}
+              verifying={false}
+              disabled={false}
+              tamperedReceiptIndex={null}
+              catalog={catalog}
+              onSimulateTamper={vi.fn()}
+              onRestoreOriginal={vi.fn()}
+            />
+          </LiveAnnouncerProvider>
+        </LocaleProvider>,
+      );
+
+      const metadataTab = container.querySelector<HTMLButtonElement>(
+        '[data-testid="tab-metadata"]',
+      );
+      if (metadataTab) click(metadataTab);
+
+      const bundleEl = container.querySelector('[data-testid="ovb-meta-bundle-id"]');
+      const copyBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="btn-copy-meta-bundleId"]',
+      );
+
+      expect(bundleEl?.textContent).toBe(FULL_BUNDLE_ID);
+      expect(copyBtn).not.toBeNull();
+
+      click(copyBtn as HTMLButtonElement);
+      await flushMicrotasks();
+
+      expect(writeText).toHaveBeenCalledWith(FULL_BUNDLE_ID);
+      expect(container.querySelector('[data-slot="live-announcer-polite"]')?.textContent).toBe(
+        catalog.app.ovb.copiedAnnouncement(catalog.app.ovb.metadataBundleId),
+      );
+
+      const results = await axe.run(container);
+      expect(results.violations).toEqual([]);
+    },
+  );
+
+  it.each(LOCALE_CASES)(
     'GgufWorkbenchView uses DigestField for SHA-256 bar with live copy announcement and DiagnosticText for engine errors in %s',
     async (locale: SupportedLocale, catalog) => {
       const writeText = vi.fn().mockResolvedValue(undefined);
@@ -309,7 +362,7 @@ describe('Shared DigestField and DiagnosticText accessibility contracts', () => 
   );
 
   it.each(LOCALE_CASES)(
-    'TrustRootSelector, TrustRootsView, and LegacyAttestationPanel render diagnostics through DiagnosticText in %s',
+    'TrustRootSelector, TrustRootsView, OvbAuditConsole, and LegacyAttestationPanel render diagnostics through DiagnosticText in %s',
     async (locale: SupportedLocale, catalog) => {
       const expectLangEn = locale !== 'en';
       const invalidApi: VerifyApi = {
@@ -339,6 +392,16 @@ describe('Shared DigestField and DiagnosticText accessibility contracts', () => 
               <div>
                 <TrustRootsView verifyApi={invalidApi} />
                 <TrustRootSelector verifyApi={invalidApi} />
+                <OvbAuditConsole
+                  bundleName="sample.ovb"
+                  report={SAMPLE_OVB_REPORT}
+                  verifying={false}
+                  disabled={false}
+                  tamperedReceiptIndex={null}
+                  catalog={catalog}
+                  onSimulateTamper={vi.fn()}
+                  onRestoreOriginal={vi.fn()}
+                />
                 <LegacyAttestationPanel
                   wasm={{ kind: 'ready', api: invalidApi }}
                   initialAttestationJson="{}"
@@ -369,6 +432,12 @@ describe('Shared DigestField and DiagnosticText accessibility contracts', () => 
       expect(selectorErrors.length).toBeGreaterThan(0);
       expect(selectorErrors[0]?.querySelector('[lang="en"]')?.textContent ?? null).toBe(
         expectLangEn ? 'Expected JSON array of hex keys' : null,
+      );
+
+      // OvbAuditConsole unmapped English check detail
+      const checkDetail = container.querySelector('.ovb-check__detail');
+      expect(checkDetail?.querySelector('[lang="en"]')?.textContent ?? null).toBe(
+        expectLangEn ? 'Raw canonical English check detail' : null,
       );
 
       // LegacyAttestationPanel report.error

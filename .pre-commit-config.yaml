@@ -60,6 +60,49 @@ repos:
         language: system
         files: ^arkhe-ui/
         pass_filenames: false
+      - id: arkhe-ui-typecheck
+        name: TypeScript typecheck (arkhe-ui)
+        entry: npm --prefix arkhe-ui run typecheck
+        language: system
+        files: '^arkhe-ui/.*\.(ts|tsx|json)$'
+        stages: [manual]
+        pass_filenames: false
+      - id: foundry-fmt-arkhe-allo
+        name: Foundry format check (arkhe-allo)
+        entry: bash -c 'cd arkhe-allo && forge fmt --check'
+        language: system
+        files: '^arkhe-allo/.*\.sol$'
+        pass_filenames: false
+      - id: solhint-arkhe-allo
+        name: Solhint static analysis (arkhe-allo)
+        entry: bash -c 'cd arkhe-allo && npx --yes solhint@6.2.5 --max-warnings 0 "src/**/*.sol" "test/**/*.sol" "script/**/*.sol"'
+        language: system
+        files: '^arkhe-allo/.*\.sol$'
+        pass_filenames: false
+      - id: foundry-fmt-web3-security
+        name: Foundry format check (arkhe-web3-security/contracts)
+        entry: bash -c 'cd safe-core-monorepo/crates/arkhe-web3-security/contracts && forge fmt --check'
+        language: system
+        files: '^safe-core-monorepo/crates/arkhe-web3-security/contracts/.*\.sol$'
+        pass_filenames: false
+      - id: solhint-web3-security
+        name: Solhint static analysis (arkhe-web3-security/contracts)
+        entry: bash -c 'cd safe-core-monorepo/crates/arkhe-web3-security/contracts && npx --yes solhint@6.2.5 --max-warnings 0 "src/**/*.sol" "test/**/*.sol"'
+        language: system
+        files: '^safe-core-monorepo/crates/arkhe-web3-security/contracts/.*\.sol$'
+        pass_filenames: false
+      - id: foundry-fmt-bloco-470-onchain
+        name: Foundry format check (arkhe-monorepo/bloco_470/onchain)
+        entry: bash -c 'cd arkhe-monorepo/bloco_470/onchain && forge fmt --check'
+        language: system
+        files: '^arkhe-monorepo/bloco_470/onchain/.*\.sol$'
+        pass_filenames: false
+      - id: solhint-bloco-470-onchain
+        name: Solhint static analysis (arkhe-monorepo/bloco_470/onchain)
+        entry: bash -c 'cd arkhe-monorepo/bloco_470/onchain && npx --yes solhint@6.2.5 --max-warnings 0 "contracts/**/*.sol" "test/**/*.sol" "script/**/*.sol"'
+        language: system
+        files: '^arkhe-monorepo/bloco_470/onchain/.*\.sol$'
+        pass_filenames: false
       - id: arkhe-monorepo-invariants
         name: Monorepo invariant namespace audit
         entry: bash arkhe-monorepo/tools/ci/check_invariants.sh
@@ -89,4 +132,22 @@ repos:
         entry: bash -c 'cd arkhe-monorepo && cargo clippy --workspace --all-targets -- -D warnings'
         language: system
         files: '^arkhe-monorepo/.*\.(rs|toml)$'
+        pass_filenames: false
+      - id: forge-fmt-arkhe-allo
+        name: forge fmt --check (arkhe-allo)
+        entry: bash -c 'cd arkhe-allo && forge fmt --check'
+        language: system
+        files: '^arkhe-allo/.*\.sol$'
+        pass_filenames: false
+      - id: forge-fmt-web3-security
+        name: forge fmt --check (safe-core-monorepo/crates/arkhe-web3-security/contracts)
+        entry: bash -c 'cd safe-core-monorepo/crates/arkhe-web3-security/contracts && forge fmt --check'
+        language: system
+        files: '^safe-core-monorepo/crates/arkhe-web3-security/contracts/.*\.sol$'
+        pass_filenames: false
+      - id: forge-fmt-bloco-470-onchain
+        name: forge fmt --check (arkhe-monorepo/bloco_470/onchain)
+        entry: bash -c 'cd arkhe-monorepo/bloco_470/onchain && forge fmt --check'
+        language: system
+        files: '^arkhe-monorepo/bloco_470/onchain/.*\.sol$'
         pass_filenames: false

@@ -60,7 +60,7 @@ export interface LegacyAttestationPanelProps {
   headerSlot?: ReactNode;
   /** Whether the manual JSON editor starts expanded (default: false). */
   defaultManualEditorOpen?: boolean;
-  /** Hide the raw trust root textarea when managed externally via TrustRootDrawer. */
+  /** Hide the raw trust root textarea when managed via the Trust Roots tab. */
   hideTrustRootEditor?: boolean;
   /** Callback to announce verification results in a polite live region. */
   onAnnounceResult?: (announcement: string) => void;

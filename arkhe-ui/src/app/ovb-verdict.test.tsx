@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { click, render } from '../../test/render';
+import { render } from '../../test/render';
 import { EN } from '../i18n/en';
 import { OvbAuditConsole } from './OvbAuditConsole';
 import { formatOvbVerdict } from './ovb-verdict';
@@ -178,7 +178,7 @@ describe('OVB unified verdicts, technical details disclosure, and metadata diges
     }
   });
 
-  it('OvbAuditConsole collapses machine diagnostic codes behind a Technical details disclosure toggle', () => {
+  it('OvbAuditConsole renders machine diagnostic codes with spec links and copy actions', () => {
     const report: OvbVerificationReport = parseOvbReport(SAMPLE_TAMPERED_JSON);
     const { container } = render(
       <OvbAuditConsole
@@ -193,19 +193,34 @@ describe('OVB unified verdicts, technical details disclosure, and metadata diges
       />,
     );
 
-    const toggles = container.querySelectorAll<HTMLButtonElement>('.ovb-diag-disclosure__trigger');
-    const panels = container.querySelectorAll<HTMLElement>('.ovb-diag-disclosure__panel');
-    expect(toggles.length).toBeGreaterThan(0);
-    expect(panels.length).toBe(toggles.length);
+    const codeLinks = container.querySelectorAll<HTMLAnchorElement>('.ovb-diag-code');
+    expect(codeLinks.length).toBeGreaterThan(0);
+    expect(
+      Array.from(codeLinks).some((el) => el.textContent?.includes('OVB_DIGEST_MISMATCH')),
+    ).toBe(true);
+    expect(codeLinks[0]?.getAttribute('rel')).toBe('noopener noreferrer');
 
-    // Collapsed by default, yet machine code remains accessible in the DOM
-    expect(toggles[0]?.getAttribute('aria-expanded')).toBe('false');
-    expect(panels[0]?.hidden).toBe(true);
-    expect(panels[0]?.textContent).toContain('OVB_DIGEST_MISMATCH');
+    const copyButtons = container.querySelectorAll<HTMLButtonElement>('.ovb-diag-ref__copy');
+    expect(copyButtons.length).toBeGreaterThan(0);
+  });
+  it('OvbAuditConsole renders wasmDigest without a misleading sha256: prefix', () => {
+    const report: OvbVerificationReport = parseOvbReport(SAMPLE_TAMPERED_JSON);
+    const { container } = render(
+      <OvbAuditConsole
+        report={report}
+        bundleName="sample.ovb"
+        verifying={false}
+        disabled={false}
+        tamperedReceiptIndex={null}
+        catalog={EN}
+        onSimulateTamper={vi.fn()}
+        onRestoreOriginal={vi.fn()}
+      />,
+    );
 
-    // Clicking toggle expands the panel
-    click(toggles[0] as HTMLElement);
-    expect(toggles[0]?.getAttribute('aria-expanded')).toBe('true');
-    expect(panels[0]?.hidden).toBe(false);
+    const wasmField = container.querySelector<HTMLElement>('[data-testid="ovb-meta-wasm-digest"]');
+    expect(wasmField).not.toBeNull();
+    expect(wasmField?.textContent).toBe(report.metadata.wasmDigest);
+    expect(wasmField?.textContent).not.toContain('sha256:');
   });
 });
