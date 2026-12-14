@@ -33,14 +33,12 @@ import {
   PageTitle,
   PublicMain,
 } from '../primitives';
+import { ArkheFooter, ArkheTopbar, userInitials } from './ArkheTopbar';
 import {
   AppLauncher,
-  ArkheFooter,
-  ArkheTopbar,
   resolveLauncherFocusIndex,
   resolveMenuKeyTransition,
   resolveTriggerKeyTransition,
-  userInitials,
 } from './index';
 
 let activeRoot: Root | null = null;
@@ -157,9 +155,8 @@ describe('cockpit fail-closed rules', () => {
   });
 });
 
-describe('AppLauncher, ArkheTopbar, ArkheFooter, and surface primitives', () => {
-  it('computes keyboard transitions and user initials', () => {
-    expect(userInitials('Maria Silva Santos')).toBe('MS');
+describe('AppLauncher and surface primitives', () => {
+  it('computes keyboard transitions for AppLauncher', () => {
     expect(resolveLauncherFocusIndex(0, 'ArrowDown', 3)).toBe(1);
     expect(resolveLauncherFocusIndex(0, 'ArrowUp', 3)).toBe(2);
     expect(resolveLauncherFocusIndex(1, 'Home', 3)).toBe(0);
@@ -172,12 +169,6 @@ describe('AppLauncher, ArkheTopbar, ArkheFooter, and surface primitives', () => 
     for (const theme of ['dark', 'light'] as const) {
       const container = mount(
         <div>
-          <ArkheTopbar
-            currentSurface="enterprise"
-            brandTitle="Arkhe Enterprise"
-            brandIcon={<span>A</span>}
-            navItems={[{ key: 'home', label: 'Início', href: '/', active: true }]}
-          />
           <PublicMain>
             <PageTitle eyebrow="GOVERNANÇA" title="Painel de evidências" />
             <Badge verdict="PASS">Verificado</Badge>
@@ -190,7 +181,6 @@ describe('AppLauncher, ArkheTopbar, ArkheFooter, and surface primitives', () => 
             <ArkheErrorView onRetry={() => undefined} />
             <ArkheLoadingSkeleton cards={2} />
           </PublicMain>
-          <ArkheFooter left="Arkhe" right="Offline" />
           <AppLauncher current="core" />
         </div>,
         theme,

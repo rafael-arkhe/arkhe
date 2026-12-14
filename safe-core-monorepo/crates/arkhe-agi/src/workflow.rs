@@ -667,7 +667,10 @@ where
                             reason: err.to_string(),
                         });
                     }
-                    (format!("[tool:{tool_name}] [tool:{tool_name} failed] {err}"), false)
+                    (
+                        format!("[tool:{tool_name}] [tool:{tool_name} failed] {err}"),
+                        false,
+                    )
                 }
             };
             let (coord_hex, geometric_ms) = self

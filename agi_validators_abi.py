@@ -63,14 +63,20 @@ VERDICT_NAMES: dict[int, str] = {
 # Mapa símbolo C ABI -> (tupla de tipos de entrada, tipo de retorno)
 ABI_EXPORTS: dict[str, tuple[tuple[str, ...], str]] = {
     "arkhe_agi_fixed_point_scale": (("u8",), "u64"),
-    "arkhe_agi_validate_state": (("u64", "u64", "u64",), "u8"),
-    "arkhe_agi_validate_transition": (("u64", "u64", "u64", "u64", "u64", "u64", "u64", "u64",), "u8"),
-    "arkhe_agi_validate_perturbed_state": (("u64", "u64", "u64", "u64",), "u8"),
-    "arkhe_agi_validate_contracting_step": (("u64", "u64",), "u8"),
-    "arkhe_agi_validate_rsi_step_delta": (("u64", "u64", "u64", "u64", "u64", "u64", "u64",), "u8"),
+    "arkhe_agi_validate_state": (("u64", "u64", "u64"), "u8"),
+    "arkhe_agi_validate_transition": (
+        ("u64", "u64", "u64", "u64", "u64", "u64", "u64", "u64"),
+        "u8",
+    ),
+    "arkhe_agi_validate_perturbed_state": (("u64", "u64", "u64", "u64"), "u8"),
+    "arkhe_agi_validate_contracting_step": (("u64", "u64"), "u8"),
+    "arkhe_agi_validate_rsi_step_delta": (("u64", "u64", "u64", "u64", "u64", "u64", "u64"), "u8"),
     "arkhe_agi_validate_goal_drift": (("u64",), "u8"),
-    "arkhe_agi_validate_preference_consistency": (("u64", "u64", "u64",), "u8"),
-    "arkhe_agi_validate_meta_generalization": (("u64", "u64",), "u8"),
-    "arkhe_agi_validate_causal_intervention": (("u64", "u64", "u64",), "u8"),
-    "arkhe_agi_validate_neural_cert": (("u64", "u64", "u64", "u64", "u64", "u64", "u64", "u64", "u64",), "u8"),
+    "arkhe_agi_validate_preference_consistency": (("u64", "u64", "u64"), "u8"),
+    "arkhe_agi_validate_meta_generalization": (("u64", "u64"), "u8"),
+    "arkhe_agi_validate_causal_intervention": (("u64", "u64", "u64"), "u8"),
+    "arkhe_agi_validate_neural_cert": (
+        ("u64", "u64", "u64", "u64", "u64", "u64", "u64", "u64", "u64"),
+        "u8",
+    ),
 }

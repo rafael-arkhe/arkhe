@@ -107,6 +107,18 @@ WIRING_RULES: tuple[WiringRule, ...] = (
     ),
     WiringRule(
         scope="agi",
+        consumer_rel=sync_agi_params.LEAN_NEURAL_ABSTRACTION_REL,
+        pattern=re.compile(r"^\s*import\s+AGIParams\s*$", re.MULTILINE),
+        description="importar `import AGIParams`",
+    ),
+    WiringRule(
+        scope="agi",
+        consumer_rel=sync_agi_params.LEAN_NEURAL_ABSTRACTION_REL,
+        pattern=re.compile(r"\bAGIKernelParams\.MAX_SPECTRAL_NORM_NAT\b"),
+        description="referenciar constantes de certificado neural em `AGIKernelParams`",
+    ),
+    WiringRule(
+        scope="agi",
         consumer_rel=sync_agi_params.LEAN_LAKEFILE_REL,
         pattern=re.compile(r'^\s*name\s*=\s*"AGIParams"\s*$', re.MULTILINE),
         description='declarar `[[lean_lib]] name = "AGIParams"`',
@@ -125,6 +137,36 @@ WIRING_RULES: tuple[WiringRule, ...] = (
             re.MULTILINE,
         ),
         description="importar `agi_params`",
+    ),
+    WiringRule(
+        scope="agi",
+        consumer_rel=sync_agi_params.PYTHON_SMT_AUDIT_REL,
+        pattern=re.compile(
+            r"^\s*(?:import\s+agi_params\b|from\s+agi_params\s+import\b)",
+            re.MULTILINE,
+        ),
+        description="importar `agi_params`",
+    ),
+    WiringRule(
+        scope="agi",
+        consumer_rel=sync_agi_params.PYTHON_SMT_AUDIT_REL,
+        pattern=re.compile(r"\bagi_params\.MAX_IBP_RADIUS\b"),
+        description="referenciar `agi_params.MAX_IBP_RADIUS`",
+    ),
+    WiringRule(
+        scope="agi",
+        consumer_rel=sync_agi_params.PYTHON_NEURAL_CERT_REL,
+        pattern=re.compile(
+            r"^\s*(?:import\s+agi_params\b|from\s+agi_params\s+import\b)",
+            re.MULTILINE,
+        ),
+        description="importar `agi_params`",
+    ),
+    WiringRule(
+        scope="agi",
+        consumer_rel=sync_agi_params.PYTHON_NEURAL_CERT_REL,
+        pattern=re.compile(r"\bagi_params\.MAX_IBP_RADIUS_E6\b"),
+        description="referenciar `agi_params.MAX_IBP_RADIUS_E6`",
     ),
     WiringRule(
         scope="agi",
@@ -202,9 +244,7 @@ def check_target(path: Path, expected: str, root: Path, manifest_name: str) -> l
     ]
 
 
-def check_build_manifest_hashes(
-    root: Path, abi: dict[str, object] | None = None
-) -> list[str]:
+def check_build_manifest_hashes(root: Path, abi: dict[str, object] | None = None) -> list[str]:
     """Valida todos os hashes SHA-256 e símbolos exportados em ``lean-llm-agi/build-manifest.json``."""
     manifest_path = root / BUILD_MANIFEST_REL
     if not manifest_path.exists():
@@ -259,9 +299,7 @@ def check_build_manifest_hashes(
     return errors
 
 
-def update_build_manifest_hashes(
-    root: Path, abi: dict[str, object] | None = None
-) -> bool:
+def update_build_manifest_hashes(root: Path, abi: dict[str, object] | None = None) -> bool:
     """Atualiza os hashes SHA-256 e ``exported_symbols`` em ``lean-llm-agi/build-manifest.json``."""
     manifest_path = root / BUILD_MANIFEST_REL
     if not manifest_path.exists():
@@ -293,13 +331,37 @@ def update_build_manifest_hashes(
     return changed
 
 
+PYTHON_RSI_CONSUMERS: frozenset[Path] = frozenset(
+    {
+        sync_agi_params.PYTHON_VALIDATOR_REL,
+        sync_agi_params.PYTHON_SMT_AUDIT_REL,
+        sync_agi_params.PYTHON_NEURAL_CERT_REL,
+    }
+)
+
+
+def _has_local_python_rsi_package(root: Path) -> bool:
+    """Indica se o pacote legado ``arkhe-rsi-jax`` está presente localmente."""
+    return (root / sync_agi_params.PYTHON_VALIDATOR_REL).exists() or (
+        root / sync_agi_params.PYTHON_MODULE_REL
+    ).exists()
+
+
 def check_wiring(root: Path, scope: str = "all") -> list[str]:
     """Executa todas as regras declarativas de wiring para o escopo escolhido."""
+    has_python_rsi = _has_local_python_rsi_package(root)
     errors: list[str] = []
     for rule in WIRING_RULES:
         if scope != "all" and rule.scope != scope:
             continue
+        if rule.consumer_rel in PYTHON_RSI_CONSUMERS and not has_python_rsi:
+            continue
         consumer_path = root / rule.consumer_rel
+        if (
+            rule.consumer_rel == sync_agi_params.LEAN_NEURAL_ABSTRACTION_REL
+            and not consumer_path.exists()
+        ):
+            continue
         if not consumer_path.exists():
             errors.append(f"Consumidor ausente: {rule.consumer_rel.as_posix()}")
             continue
@@ -336,32 +398,37 @@ def build_targets(root: Path, scope: str = "all") -> list[tuple[Path, Path, str,
         agi_params = sync_agi_params.load_manifest(root / sync_agi_params.MANIFEST_REL)
         abi_manifest = sync_agi_params.load_abi_manifest(root / sync_agi_params.ABI_MANIFEST_REL)
         abi_manifest_name = sync_agi_params.ABI_MANIFEST_REL.as_posix()
-        targets.extend(
-            [
-                (
-                    root / sync_agi_params.LEAN_MODULE_REL,
-                    sync_agi_params.LEAN_MODULE_REL,
-                    sync_agi_params.render_lean_module(agi_params),
-                    sync_agi_params.MANIFEST_REL.as_posix(),
-                ),
-                (
-                    root / LEAN_KERNEL_MODULE_REL,
-                    LEAN_KERNEL_MODULE_REL,
-                    render_agi_kernel_params_lean(agi_params),
-                    sync_agi_params.MANIFEST_REL.as_posix(),
-                ),
-                (
-                    root / AGI_C_HEADER_REL,
-                    AGI_C_HEADER_REL,
-                    render_agi_validators_h(agi_params, abi_manifest),
-                    f"{sync_agi_params.MANIFEST_REL.as_posix()} + {abi_manifest_name}",
-                ),
+        agi_targets: list[tuple[Path, Path, str, str]] = [
+            (
+                root / sync_agi_params.LEAN_MODULE_REL,
+                sync_agi_params.LEAN_MODULE_REL,
+                sync_agi_params.render_lean_module(agi_params),
+                sync_agi_params.MANIFEST_REL.as_posix(),
+            ),
+            (
+                root / LEAN_KERNEL_MODULE_REL,
+                LEAN_KERNEL_MODULE_REL,
+                render_agi_kernel_params_lean(agi_params),
+                sync_agi_params.MANIFEST_REL.as_posix(),
+            ),
+            (
+                root / AGI_C_HEADER_REL,
+                AGI_C_HEADER_REL,
+                render_agi_validators_h(agi_params, abi_manifest),
+                f"{sync_agi_params.MANIFEST_REL.as_posix()} + {abi_manifest_name}",
+            ),
+        ]
+        if _has_local_python_rsi_package(root):
+            agi_targets.append(
                 (
                     root / sync_agi_params.PYTHON_MODULE_REL,
                     sync_agi_params.PYTHON_MODULE_REL,
                     sync_agi_params.render_python_module(agi_params),
                     sync_agi_params.MANIFEST_REL.as_posix(),
-                ),
+                )
+            )
+        agi_targets.extend(
+            [
                 (
                     root / sync_agi_params.PYTHON_ABI_MODULE_REL,
                     sync_agi_params.PYTHON_ABI_MODULE_REL,
@@ -382,6 +449,7 @@ def build_targets(root: Path, scope: str = "all") -> list[tuple[Path, Path, str,
                 ),
             ]
         )
+        targets.extend(agi_targets)
 
     return targets
 

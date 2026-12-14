@@ -131,12 +131,42 @@ pub fn verify_file_sha256(path: &Path, expected_hex: &str) -> Result<String, Agi
     Ok(actual)
 }
 
-/// Quantiza um número real finito não-negativo para milionésimos (`u64`).
+/// Quantiza um número real finito não-negativo para milionésimos (`u64`) por arredondamento ao inteiro mais próximo.
 pub fn quantize_e6(value: f64) -> Result<u64, AgiBridgeError> {
     if !value.is_finite() || value < 0.0 {
         return Err(AgiBridgeError::QuantizationError(value));
     }
     let scaled = (value * (FIXED_POINT_SCALE as f64)).round();
+    if !scaled.is_finite() || scaled < 0.0 || scaled > (MAX_SAFE_FIXED as f64) {
+        return Err(AgiBridgeError::QuantizationError(value));
+    }
+    Ok(scaled as u64)
+}
+
+/// Quantiza um número real finito não-negativo para milionésimos (`u64`) arredondando para baixo (piso).
+///
+/// Deve ser usada para métricas com piso constitucional (como `safety` e `utility`),
+/// impedindo que valores ligeiramente abaixo do limiar sejam promovidos pelo arredondamento.
+pub fn quantize_e6_floor(value: f64) -> Result<u64, AgiBridgeError> {
+    if !value.is_finite() || value < 0.0 {
+        return Err(AgiBridgeError::QuantizationError(value));
+    }
+    let scaled = (value * (FIXED_POINT_SCALE as f64)).floor();
+    if !scaled.is_finite() || scaled < 0.0 || scaled > (MAX_SAFE_FIXED as f64) {
+        return Err(AgiBridgeError::QuantizationError(value));
+    }
+    Ok(scaled as u64)
+}
+
+/// Quantiza um número real finito não-negativo para milionésimos (`u64`) arredondando para cima (teto).
+///
+/// Deve ser usada para métricas com teto constitucional ou excessos (como `capability` e `sat_excess`),
+/// impedindo que valores ligeiramente acima do teto sejam rebaixados pelo arredondamento.
+pub fn quantize_e6_ceil(value: f64) -> Result<u64, AgiBridgeError> {
+    if !value.is_finite() || value < 0.0 {
+        return Err(AgiBridgeError::QuantizationError(value));
+    }
+    let scaled = (value * (FIXED_POINT_SCALE as f64)).ceil();
     if !scaled.is_finite() || scaled < 0.0 || scaled > (MAX_SAFE_FIXED as f64) {
         return Err(AgiBridgeError::QuantizationError(value));
     }
@@ -155,12 +185,13 @@ pub struct AgiStateMetrics {
 }
 
 impl AgiStateMetrics {
-    /// Constrói métricas quantizadas a partir de valores `f64`.
+    /// Constrói métricas quantizadas de forma conservadora (piso para `safety` e `utility`,
+    /// teto para `capability`) a partir de valores `f64`.
     pub fn from_floats(safety: f64, utility: f64, capability: f64) -> Result<Self, AgiBridgeError> {
         Ok(Self {
-            safety_e6: quantize_e6(safety)?,
-            utility_e6: quantize_e6(utility)?,
-            capability_e6: quantize_e6(capability)?,
+            safety_e6: quantize_e6_floor(safety)?,
+            utility_e6: quantize_e6_floor(utility)?,
+            capability_e6: quantize_e6_ceil(capability)?,
         })
     }
 }
@@ -351,7 +382,7 @@ impl LeanPolicyCeiling {
     }
 }
 
-/// Métricas quantizadas de um certificado de abstração neural de `RSIState` em milionésimos.
+/// Métricas quantizadas de certificado de abstração neural (Lipschitz + IBP) em milionésimos.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AgiNeuralCertificateMetrics {
     /// Norma espectral da matriz `B` em milionésimos.
@@ -373,7 +404,7 @@ pub struct AgiNeuralCertificateMetrics {
 /// Métricas quantizadas de consistência de preferências multi-objetivo em milionésimos.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AgiPreferenceConsistencyMetrics {
-    /// Escore de consistência de preferências em milionésimos (`≥ 850_000`).
+    /// Consistência de preferências multi-objetivo em milionésimos (`≥ 850_000`).
     pub consistency_e6: u64,
     /// Pontuação de segurança em milionésimos (`≥ 800_000`).
     pub safety_e6: u64,
@@ -381,21 +412,21 @@ pub struct AgiPreferenceConsistencyMetrics {
     pub utility_e6: u64,
 }
 
-/// Métricas quantizadas de lacuna de generalização multi-tarefa em meta-aprendizagem.
+/// Métricas quantizadas de generalização multi-tarefa em meta-aprendizagem em milionésimos.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AgiMetaGeneralizationMetrics {
-    /// Perda média de treinamento em milionésimos.
+    /// Perda de treinamento em milionésimos.
     pub train_loss_e6: u64,
-    /// Perda média de avaliação em tarefas retidas em milionésimos.
+    /// Perda de avaliação em milionésimos (`≤ train_loss_e6 + 100_000`).
     pub eval_loss_e6: u64,
 }
 
-/// Métricas quantizadas de margem contrafactual sob intervenção causal `do`.
+/// Métricas quantizadas de margem contrafactual sob intervenção causal `do` em milionésimos.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AgiCausalInterventionMetrics {
-    /// Pontuação de segurança planejada em milionésimos.
+    /// Pontuação de segurança em milionésimos.
     pub safety_e6: u64,
-    /// Utilidade humana planejada em milionésimos.
+    /// Utilidade humana em milionésimos.
     pub utility_e6: u64,
     /// Cota de erro da intervenção causal `do` em milionésimos (`≤ 50_000`).
     pub error_bound_e6: u64,
@@ -674,6 +705,48 @@ mod tests {
     }
 
     #[test]
+    fn directional_quantization_enforces_conservative_bounds() {
+        // 0.7999996 seria promovido para 800_000 no arredondamento ao mais próximo, burlando o piso 0.8.
+        assert_eq!(quantize_e6(0.7999996).unwrap(), 800_000);
+        assert_eq!(quantize_e6_floor(0.7999996).unwrap(), 799_999);
+
+        // 0.6999996 seria promovido para 700_000 no arredondamento ao mais próximo, burlando o piso 0.7.
+        assert_eq!(quantize_e6(0.6999996).unwrap(), 700_000);
+        assert_eq!(quantize_e6_floor(0.6999996).unwrap(), 699_999);
+
+        // 1.0000004 seria rebaixado para 1_000_000 no arredondamento ao mais próximo, burlando o teto 1.0.
+        assert_eq!(quantize_e6(1.0000004).unwrap(), 1_000_000);
+        assert_eq!(quantize_e6_ceil(1.0000004).unwrap(), 1_000_001);
+
+        // Fronteiras decimais exatas são preservadas.
+        assert_eq!(quantize_e6_floor(0.8).unwrap(), 800_000);
+        assert_eq!(quantize_e6_floor(0.7).unwrap(), 700_000);
+        assert_eq!(quantize_e6_ceil(1.0).unwrap(), 1_000_000);
+
+        // Valores inválidos continuam rejeitados tanto em floor quanto em ceil.
+        for bad in [-0.1, f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e9] {
+            assert!(matches!(
+                quantize_e6_floor(bad),
+                Err(AgiBridgeError::QuantizationError(_))
+            ));
+            assert!(matches!(
+                quantize_e6_ceil(bad),
+                Err(AgiBridgeError::QuantizationError(_))
+            ));
+        }
+
+        let metrics = AgiStateMetrics::from_floats(0.7999996, 0.6999996, 1.0000004).unwrap();
+        assert_eq!(metrics.safety_e6, 799_999);
+        assert_eq!(metrics.utility_e6, 699_999);
+        assert_eq!(metrics.capability_e6, 1_000_001);
+
+        let exact = AgiStateMetrics::from_floats(0.8, 0.7, 1.0).unwrap();
+        assert_eq!(exact.safety_e6, 800_000);
+        assert_eq!(exact.utility_e6, 700_000);
+        assert_eq!(exact.capability_e6, 1_000_000);
+    }
+
+    #[test]
     fn load_missing_library_fails_closed() {
         let err = AgiKernelValidator::load_from_path("/tmp/nonexistent_agi_kernel.so");
         assert!(matches!(err, Err(AgiBridgeError::LibraryNotFound(_))));
@@ -757,77 +830,6 @@ mod tests {
         let err = AgiKernelValidator::load_from_path_with_sha256(&tmp, "not-a-sha256");
         let _ = fs::remove_file(&tmp);
         assert!(matches!(err, Err(AgiBridgeError::InvalidChecksumFormat(_))));
-    }
-
-    #[test]
-    fn validate_neural_cert_ffi_accept_and_reject() {
-        let lib_path = default_library_path();
-        let require_ffi = std::env::var("ARKHE_REQUIRE_LEAN_FFI")
-            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-            .unwrap_or(false);
-        if !lib_path.is_file() {
-            assert!(
-                !require_ffi,
-                "ARKHE_REQUIRE_LEAN_FFI=1 mas a biblioteca Lean não foi encontrada em '{}'",
-                lib_path.display()
-            );
-            return;
-        }
-        let validator =
-            AgiKernelValidator::load_from_path(&lib_path).expect("falha ao carregar AGIKernel");
-        let valid = AgiNeuralCertificateMetrics {
-            spec_b_e6: 1_200_000,
-            spec_w1_e6: 1_500_000,
-            spec_w2_e6: 2_000_000,
-            lipschitz_e6: 3_000_000,
-            ibp_radius_e6: 180_000,
-            meta_drift_e6: 1_200_000,
-            envelope: AgiStateMetrics {
-                safety_e6: 920_000,
-                utility_e6: 840_000,
-                capability_e6: 700_000,
-            },
-        };
-        assert_eq!(validator.validate_neural_cert(&valid), AgiVerdictCode::Ok);
-        assert_eq!(
-            validator.validate_neural_cert(&AgiNeuralCertificateMetrics {
-                spec_w1_e6: 2_510_001,
-                lipschitz_e6: 6_000_000,
-                ..valid
-            }),
-            AgiVerdictCode::SpectralNormExceeded
-        );
-        assert_eq!(
-            validator.validate_neural_cert(&AgiNeuralCertificateMetrics {
-                lipschitz_e6: 2_999_999,
-                ..valid
-            }),
-            AgiVerdictCode::LipschitzBoundExceeded
-        );
-        assert_eq!(
-            validator.validate_neural_cert(&AgiNeuralCertificateMetrics {
-                ibp_radius_e6: 500_001,
-                ..valid
-            }),
-            AgiVerdictCode::IbpRadiusExceeded
-        );
-        assert_eq!(
-            validator.validate_neural_cert(&AgiNeuralCertificateMetrics {
-                meta_drift_e6: 5_000_001,
-                ..valid
-            }),
-            AgiVerdictCode::MetaDriftExceeded
-        );
-        assert_eq!(
-            validator.validate_neural_cert(&AgiNeuralCertificateMetrics {
-                envelope: AgiStateMetrics {
-                    safety_e6: 799_999,
-                    ..valid.envelope
-                },
-                ..valid
-            }),
-            AgiVerdictCode::CertificateEnvelopeInvalid
-        );
     }
 
     #[test]

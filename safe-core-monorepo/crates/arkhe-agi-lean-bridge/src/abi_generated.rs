@@ -144,7 +144,8 @@ pub(crate) const SYM_VALIDATE_RSI_STEP_DELTA: &str = "arkhe_agi_validate_rsi_ste
 /// Símbolo C ABI exportado por `AGIKernel.lean` (`validateGoalDriftC`).
 pub(crate) const SYM_VALIDATE_GOAL_DRIFT: &str = "arkhe_agi_validate_goal_drift";
 /// Símbolo C ABI exportado por `AGIKernel.lean` (`validatePreferenceConsistencyC`).
-pub(crate) const SYM_VALIDATE_PREFERENCE_CONSISTENCY: &str = "arkhe_agi_validate_preference_consistency";
+pub(crate) const SYM_VALIDATE_PREFERENCE_CONSISTENCY: &str =
+    "arkhe_agi_validate_preference_consistency";
 /// Símbolo C ABI exportado por `AGIKernel.lean` (`validateMetaGeneralizationC`).
 pub(crate) const SYM_VALIDATE_META_GENERALIZATION: &str = "arkhe_agi_validate_meta_generalization";
 /// Símbolo C ABI exportado por `AGIKernel.lean` (`validateCausalInterventionC`).

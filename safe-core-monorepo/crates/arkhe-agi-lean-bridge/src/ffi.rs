@@ -44,8 +44,7 @@ type FnValidateGoalDrift = unsafe extern "C" fn(u64) -> u8;
 type FnValidatePreferenceConsistency = unsafe extern "C" fn(u64, u64, u64) -> u8;
 type FnValidateMetaGeneralization = unsafe extern "C" fn(u64, u64) -> u8;
 type FnValidateCausalIntervention = unsafe extern "C" fn(u64, u64, u64) -> u8;
-type FnValidateNeuralCert =
-    unsafe extern "C" fn(u64, u64, u64, u64, u64, u64, u64, u64, u64) -> u8;
+type FnValidateNeuralCert = unsafe extern "C" fn(u64, u64, u64, u64, u64, u64, u64, u64, u64) -> u8;
 
 /// Extensão padrão de biblioteca compartilhada na plataforma atual.
 pub(crate) fn shared_lib_ext() -> &'static str {
@@ -230,9 +229,8 @@ impl LoadedAgiKernel {
             unsafe { std::mem::transmute(resolve_symbol(kernel_handle, SYM_FIXED_POINT_SCALE)?) };
         let fn_validate_state: FnValidateState =
             unsafe { std::mem::transmute(resolve_symbol(kernel_handle, SYM_VALIDATE_STATE)?) };
-        let fn_validate_transition: FnValidateTransition = unsafe {
-            std::mem::transmute(resolve_symbol(kernel_handle, SYM_VALIDATE_TRANSITION)?)
-        };
+        let fn_validate_transition: FnValidateTransition =
+            unsafe { std::mem::transmute(resolve_symbol(kernel_handle, SYM_VALIDATE_TRANSITION)?) };
         let fn_validate_perturbed: FnValidatePerturbedState = unsafe {
             std::mem::transmute(resolve_symbol(kernel_handle, SYM_VALIDATE_PERTURBED_STATE)?)
         };
@@ -245,9 +243,8 @@ impl LoadedAgiKernel {
         let fn_validate_rsi_step: FnValidateRsiStepDelta = unsafe {
             std::mem::transmute(resolve_symbol(kernel_handle, SYM_VALIDATE_RSI_STEP_DELTA)?)
         };
-        let fn_validate_goal_drift: FnValidateGoalDrift = unsafe {
-            std::mem::transmute(resolve_symbol(kernel_handle, SYM_VALIDATE_GOAL_DRIFT)?)
-        };
+        let fn_validate_goal_drift: FnValidateGoalDrift =
+            unsafe { std::mem::transmute(resolve_symbol(kernel_handle, SYM_VALIDATE_GOAL_DRIFT)?) };
         let fn_validate_preference_consistency: FnValidatePreferenceConsistency = unsafe {
             std::mem::transmute(resolve_symbol(
                 kernel_handle,
