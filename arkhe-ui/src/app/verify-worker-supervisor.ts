@@ -36,8 +36,6 @@ export interface VerifyRequestOptions {
    * sem cópia estruturada (destacando o buffer no chamador). Padrão: `false`.
    */
   transfer?: boolean;
-  /** Etiqueta BCP-47 opcional (ex.: `'en-US'`, `'pt-BR'`, `'pt-PT'`) para localizar o relatório WASM. */
-  locale?: string;
 }
 
 /** Eventos de ciclo de vida emitidos pelo supervisor do Web Worker. */

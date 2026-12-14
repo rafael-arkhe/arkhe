@@ -1,0 +1,42 @@
+name: Bloco 470 Onchain Foundry Format Check
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'arkhe-monorepo/bloco_470/onchain/**'
+      - '.github/workflows/bloco-470-onchain-foundry.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'arkhe-monorepo/bloco_470/onchain/**'
+      - '.github/workflows/bloco-470-onchain-foundry.yml'
+  workflow_call:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  foundry-format:
+    name: bloco_470/onchain (forge fmt --check)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: arkhe-monorepo/bloco_470/onchain
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Foundry toolchain
+        uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
+
+      - name: Check Solidity formatting
+        run: forge fmt --check

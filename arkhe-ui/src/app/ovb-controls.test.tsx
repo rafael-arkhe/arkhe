@@ -75,7 +75,6 @@ const mockReport: OvbVerificationReport = {
       error: null,
     },
   ],
-  error: null,
 };
 
 const verifyOvbBundleMock = vi.fn<(bytes: Uint8Array) => Promise<OvbVerificationReport>>();

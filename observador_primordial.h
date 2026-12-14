@@ -18,6 +18,9 @@
 #include <stdatomic.h>
 typedef _Atomic bool ObsProcessingFlag;
 typedef _Atomic uint32_t ObsSeqCounter;
+typedef _Atomic uint32_t ObsAtomicU32;
+typedef _Atomic double ObsAtomicDouble;
+typedef _Atomic bool ObsAtomicBool;
 #define OBS_PROCESSING_TRY_ACQUIRE(flag_ptr) \
     (!atomic_exchange_explicit((flag_ptr), true, memory_order_acquire))
 #define OBS_PROCESSING_RELEASE(flag_ptr) \
@@ -34,10 +37,27 @@ typedef _Atomic uint32_t ObsSeqCounter;
     atomic_fetch_add_explicit((seq_ptr), 1U, memory_order_release)
 #define OBS_SEQ_READ_FENCE() \
     atomic_thread_fence(memory_order_acquire)
+#define OBS_ATOMIC_INIT(ptr, val) \
+    atomic_init((ptr), (val))
+#define OBS_ATOMIC_LOAD_U32(ptr) \
+    atomic_load_explicit((ptr), memory_order_relaxed)
+#define OBS_ATOMIC_STORE_U32(ptr, val) \
+    atomic_store_explicit((ptr), (val), memory_order_relaxed)
+#define OBS_ATOMIC_LOAD_DOUBLE(ptr) \
+    atomic_load_explicit((ptr), memory_order_relaxed)
+#define OBS_ATOMIC_STORE_DOUBLE(ptr, val) \
+    atomic_store_explicit((ptr), (val), memory_order_relaxed)
+#define OBS_ATOMIC_LOAD_BOOL(ptr) \
+    atomic_load_explicit((ptr), memory_order_relaxed)
+#define OBS_ATOMIC_STORE_BOOL(ptr, val) \
+    atomic_store_explicit((ptr), (val), memory_order_relaxed)
 #else
 /* Fallback lock-free para toolchains embarcados sem <stdatomic.h> (ex.: AURIX) */
 typedef volatile bool ObsProcessingFlag;
 typedef volatile uint32_t ObsSeqCounter;
+typedef uint32_t ObsAtomicU32;
+typedef double ObsAtomicDouble;
+typedef bool ObsAtomicBool;
 #define OBS_PROCESSING_TRY_ACQUIRE(flag_ptr) \
     (!__atomic_test_and_set((flag_ptr), __ATOMIC_ACQUIRE))
 #define OBS_PROCESSING_RELEASE(flag_ptr) \
@@ -54,6 +74,44 @@ typedef volatile uint32_t ObsSeqCounter;
     __atomic_fetch_add((seq_ptr), 1U, __ATOMIC_RELEASE)
 #define OBS_SEQ_READ_FENCE() \
     __atomic_thread_fence(__ATOMIC_ACQUIRE)
+static inline uint32_t obs_atomic_load_u32_relaxed(const ObsAtomicU32 *ptr) {
+    uint32_t val;
+    __atomic_load(ptr, &val, __ATOMIC_RELAXED);
+    return val;
+}
+static inline void obs_atomic_store_u32_relaxed(ObsAtomicU32 *ptr, uint32_t val) {
+    __atomic_store(ptr, &val, __ATOMIC_RELAXED);
+}
+static inline double obs_atomic_load_double_relaxed(const ObsAtomicDouble *ptr) {
+    double val;
+    __atomic_load(ptr, &val, __ATOMIC_RELAXED);
+    return val;
+}
+static inline void obs_atomic_store_double_relaxed(ObsAtomicDouble *ptr, double val) {
+    __atomic_store(ptr, &val, __ATOMIC_RELAXED);
+}
+static inline bool obs_atomic_load_bool_relaxed(const ObsAtomicBool *ptr) {
+    bool val;
+    __atomic_load(ptr, &val, __ATOMIC_RELAXED);
+    return val;
+}
+static inline void obs_atomic_store_bool_relaxed(ObsAtomicBool *ptr, bool val) {
+    __atomic_store(ptr, &val, __ATOMIC_RELAXED);
+}
+#define OBS_ATOMIC_INIT(ptr, val) \
+    do { *(ptr) = (val); } while (0)
+#define OBS_ATOMIC_LOAD_U32(ptr) \
+    obs_atomic_load_u32_relaxed((ptr))
+#define OBS_ATOMIC_STORE_U32(ptr, val) \
+    obs_atomic_store_u32_relaxed((ptr), (val))
+#define OBS_ATOMIC_LOAD_DOUBLE(ptr) \
+    obs_atomic_load_double_relaxed((ptr))
+#define OBS_ATOMIC_STORE_DOUBLE(ptr, val) \
+    obs_atomic_store_double_relaxed((ptr), (val))
+#define OBS_ATOMIC_LOAD_BOOL(ptr) \
+    obs_atomic_load_bool_relaxed((ptr))
+#define OBS_ATOMIC_STORE_BOOL(ptr, val) \
+    obs_atomic_store_bool_relaxed((ptr), (val))
 #endif
 
 /* ==========================================================================
@@ -81,13 +139,13 @@ typedef enum {
  * ========================================================================== */
 
 typedef struct {
-    uint32_t observation_count;
-    uint32_t awake_count;
-    uint32_t asleep_count;
-    double total_awake_time;
-    double last_coherence;
+    ObsAtomicU32 observation_count;
+    ObsAtomicU32 awake_count;
+    ObsAtomicU32 asleep_count;
+    ObsAtomicDouble total_awake_time;
+    ObsAtomicDouble last_coherence;
     double last_awake_start;
-    bool is_awake;
+    ObsAtomicBool is_awake;
     bool was_awake;
     ObsProcessingFlag is_processing;     /* O2: Flag atômica anti-reentrância */
     ObsSeqCounter seq;                   /* Seqlock: par=estável, ímpar=escrita em curso */
@@ -97,9 +155,9 @@ typedef struct {
         double phi_c;
         double phi_delta;
         double ratio;
-        bool is_awake;
+        ObsAtomicBool is_awake;
     } history[OBSERVADOR_MAX_HISTORY];
-    uint32_t history_ptr;
+    ObsAtomicU32 history_ptr;
 } PrimordialState;
 
 /* ==========================================================================

@@ -50,7 +50,7 @@ contract PQCVerifierTest is Test {
         vm.expectRevert(PQCVerifier.UnauthorizedCaller.selector);
         verifier.registerAccount(alice, classicalSigner, commitment);
 
-        (, , bool registered) = verifier.accounts(alice);
+        (,, bool registered) = verifier.accounts(alice);
         assertFalse(registered);
     }
 

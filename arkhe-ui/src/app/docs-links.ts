@@ -2,8 +2,9 @@
  * Registro centralizado de links de documentação e solução de problemas da UI Arkhe.
  *
  * Todas as URLs são ancoradas na URL canônica do repositório (paridade com
- * `informationUri` em `ovb-export.ts`), apontando para `docs/INDEX.md` e
- * `docs/specs/ovb-spec.md`, com fallback seguro para códigos desconhecidos ou futuros.
+ * `informationUri` em `ovb-export.ts`), apontando para `docs/INDEX.md`,
+ * `docs/TROUBLESHOOTING.md` e `docs/specs/ovb-spec.md`, com fallback seguro
+ * para códigos desconhecidos ou futuros.
  */
 import type { ErrorCategory } from './error-mapper';
 
@@ -11,22 +12,23 @@ export const ARKHE_REPO_URL = 'https://github.com/rafael-arkhe/arkhe';
 
 export const DOCS_URLS = {
   index: `${ARKHE_REPO_URL}/blob/main/docs/INDEX.md`,
+  troubleshooting: `${ARKHE_REPO_URL}/blob/main/docs/TROUBLESHOOTING.md`,
   ovbSpec: `${ARKHE_REPO_URL}/blob/main/docs/specs/ovb-spec.md`,
 } as const;
 
 export const ERROR_CATEGORY_DOCS_URLS: Readonly<Record<ErrorCategory, string>> = {
   // WASM runtime loading
-  'wasm-fetch-failed': `${DOCS_URLS.index}#wasm-fetch-failed`,
-  'wasm-unsupported': `${DOCS_URLS.index}#wasm-unsupported`,
-  'wasm-unknown': `${DOCS_URLS.index}#wasm-troubleshooting`,
+  'wasm-fetch-failed': `${DOCS_URLS.troubleshooting}#wasm-fetch-failed`,
+  'wasm-unsupported': `${DOCS_URLS.troubleshooting}#wasm-unsupported`,
+  'wasm-unknown': `${DOCS_URLS.troubleshooting}#wasm-troubleshooting`,
 
   // Legacy JSON attestation verification
-  'verify-malformed-json': `${DOCS_URLS.index}#verify-malformed-json`,
-  'verify-sha256-mismatch': `${DOCS_URLS.index}#verify-sha256-mismatch`,
-  'verify-invalid-signature': `${DOCS_URLS.index}#verify-invalid-signature`,
-  'verify-invalid-inclusion': `${DOCS_URLS.index}#verify-invalid-inclusion`,
-  'verify-insufficient-quorum': `${DOCS_URLS.index}#verify-insufficient-quorum`,
-  'verify-unknown': `${DOCS_URLS.index}#verify-troubleshooting`,
+  'verify-malformed-json': `${DOCS_URLS.troubleshooting}#verify-malformed-json`,
+  'verify-sha256-mismatch': `${DOCS_URLS.troubleshooting}#verify-sha256-mismatch`,
+  'verify-invalid-signature': `${DOCS_URLS.troubleshooting}#verify-invalid-signature`,
+  'verify-invalid-inclusion': `${DOCS_URLS.troubleshooting}#verify-invalid-inclusion`,
+  'verify-insufficient-quorum': `${DOCS_URLS.troubleshooting}#verify-insufficient-quorum`,
+  'verify-unknown': `${DOCS_URLS.troubleshooting}#verify-troubleshooting`,
 
   // OVB bundle verification
   'ovb-file-empty': `${DOCS_URLS.ovbSpec}#i-ovb-01`,
@@ -40,21 +42,21 @@ export const ERROR_CATEGORY_DOCS_URLS: Readonly<Record<ErrorCategory, string>> =
   'ovb-unknown': `${DOCS_URLS.ovbSpec}#i-ovb-14`,
 
   // GGUF desktop inspection
-  'gguf-file-not-found': `${DOCS_URLS.index}#gguf-file-not-found`,
-  'gguf-permission-denied': `${DOCS_URLS.index}#gguf-permission-denied`,
-  'gguf-not-regular-file': `${DOCS_URLS.index}#gguf-not-regular-file`,
-  'gguf-file-too-large': `${DOCS_URLS.index}#gguf-file-too-large`,
-  'gguf-invalid-trust-root': `${DOCS_URLS.index}#gguf-invalid-trust-root`,
-  'gguf-invalid-header': `${DOCS_URLS.index}#gguf-invalid-header`,
-  'gguf-unexpected-shape': `${DOCS_URLS.index}#gguf-unexpected-shape`,
-  'gguf-unknown': `${DOCS_URLS.index}#gguf-troubleshooting`,
+  'gguf-file-not-found': `${DOCS_URLS.troubleshooting}#gguf-file-not-found`,
+  'gguf-permission-denied': `${DOCS_URLS.troubleshooting}#gguf-permission-denied`,
+  'gguf-not-regular-file': `${DOCS_URLS.troubleshooting}#gguf-not-regular-file`,
+  'gguf-file-too-large': `${DOCS_URLS.troubleshooting}#gguf-file-too-large`,
+  'gguf-invalid-trust-root': `${DOCS_URLS.troubleshooting}#gguf-invalid-trust-root`,
+  'gguf-invalid-header': `${DOCS_URLS.troubleshooting}#gguf-invalid-header`,
+  'gguf-unexpected-shape': `${DOCS_URLS.troubleshooting}#gguf-unexpected-shape`,
+  'gguf-unknown': `${DOCS_URLS.troubleshooting}#gguf-troubleshooting`,
 
   // Desktop updater
-  'updater-network-timeout': `${DOCS_URLS.index}#updater-network-timeout`,
-  'updater-unsupported-platform': `${DOCS_URLS.index}#updater-unsupported-platform`,
-  'updater-invalid-manifest': `${DOCS_URLS.index}#updater-invalid-manifest`,
-  'updater-unexpected-shape': `${DOCS_URLS.index}#updater-unexpected-shape`,
-  'updater-unknown': `${DOCS_URLS.index}#updater-troubleshooting`,
+  'updater-network-timeout': `${DOCS_URLS.troubleshooting}#updater-network-timeout`,
+  'updater-unsupported-platform': `${DOCS_URLS.troubleshooting}#updater-unsupported-platform`,
+  'updater-invalid-manifest': `${DOCS_URLS.troubleshooting}#updater-invalid-manifest`,
+  'updater-unexpected-shape': `${DOCS_URLS.troubleshooting}#updater-unexpected-shape`,
+  'updater-unknown': `${DOCS_URLS.troubleshooting}#updater-troubleshooting`,
 };
 
 export const OVB_DIAGNOSTIC_DOCS_URLS: Readonly<Record<string, string>> = {

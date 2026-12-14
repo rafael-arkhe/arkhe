@@ -183,7 +183,8 @@ jobs:
 
               case "$file" in
                 arkhe-allo/*|\
-                .github/workflows/arkhe-allo-foundry.yml)
+                .github/workflows/arkhe-allo-foundry.yml|\
+                .github/workflows/reusable-foundry-lint-and-test.yml)
                   arkhe_allo_foundry=true
                   ;;
               esac

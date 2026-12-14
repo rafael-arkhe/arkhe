@@ -25,10 +25,7 @@ contract FactRegistryTest {
     }
 
     function testConstructorSetsAuthorizedVerifier() public view {
-        require(
-            registry.authorizedVerifier() == AUTHORIZED_VERIFIER,
-            "authorizedVerifier mismatch"
-        );
+        require(registry.authorizedVerifier() == AUTHORIZED_VERIFIER, "authorizedVerifier mismatch");
         require(!registry.isFact(SAMPLE_FACT), "unregistered fact should be false");
         require(!registry.facts(SAMPLE_FACT), "unregistered mapping entry should be false");
     }
