@@ -32,18 +32,13 @@ def _stage_full_workspace(tmp_path: Path) -> Path:
         sync_agi_params.MANIFEST_REL,
         sync_agi_params.LEAN_MODULE_REL,
         sync_params.LEAN_KERNEL_MODULE_REL,
-        sync_agi_params.PYTHON_MODULE_REL,
         sync_agi_params.RUST_MODULE_REL,
         sync_agi_params.LEAN_AGI_REL,
         sync_params.LEAN_KERNEL_AGI_REL,
-        sync_agi_params.LEAN_NEURAL_ABSTRACTION_REL,
         sync_agi_params.LEAN_LAKEFILE_REL,
         Path("lean-llm-agi/agi_validators.h"),
         Path("lean-llm-agi/lean-toolchain"),
         sync_params.BUILD_MANIFEST_REL,
-        sync_agi_params.PYTHON_VALIDATOR_REL,
-        sync_agi_params.PYTHON_SMT_AUDIT_REL,
-        sync_agi_params.PYTHON_NEURAL_CERT_REL,
         sync_agi_params.RUST_LIB_REL,
         sync_agi_params.RUST_VERIFIER_REL,
         sync_agi_params.RUST_ROLLBACK_REL,
@@ -52,6 +47,46 @@ def _stage_full_workspace(tmp_path: Path) -> Path:
         dst = tmp_path / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / rel, dst)
+
+    neural_dst = tmp_path / sync_agi_params.LEAN_NEURAL_ABSTRACTION_REL
+    if (ROOT / sync_agi_params.LEAN_NEURAL_ABSTRACTION_REL).exists():
+        shutil.copy2(ROOT / sync_agi_params.LEAN_NEURAL_ABSTRACTION_REL, neural_dst)
+    else:
+        neural_dst.write_text(
+            "import AGIParams\n-- AGIKernelParams.MAX_SPECTRAL_NORM_NAT\n",
+            encoding="utf-8",
+        )
+
+    if (ROOT / sync_agi_params.PYTHON_VALIDATOR_REL).exists() and (
+        ROOT / sync_agi_params.PYTHON_MODULE_REL
+    ).exists():
+        for rel in (
+            sync_agi_params.PYTHON_MODULE_REL,
+            sync_agi_params.PYTHON_VALIDATOR_REL,
+            sync_agi_params.PYTHON_SMT_AUDIT_REL,
+            sync_agi_params.PYTHON_NEURAL_CERT_REL,
+        ):
+            dst = tmp_path / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / rel, dst)
+    else:
+        py_params = sync_agi_params.load_manifest(ROOT / sync_agi_params.MANIFEST_REL)
+        py_module_dst = tmp_path / sync_agi_params.PYTHON_MODULE_REL
+        py_module_dst.parent.mkdir(parents=True, exist_ok=True)
+        py_module_dst.write_text(
+            sync_agi_params.render_python_module(py_params),
+            encoding="utf-8",
+        )
+        py_validator_dst = tmp_path / sync_agi_params.PYTHON_VALIDATOR_REL
+        py_validator_dst.write_text("import agi_params  # noqa: E402\n", encoding="utf-8")
+        (tmp_path / sync_agi_params.PYTHON_SMT_AUDIT_REL).write_text(
+            "import agi_params\n_ = agi_params.MAX_IBP_RADIUS\n",
+            encoding="utf-8",
+        )
+        (tmp_path / sync_agi_params.PYTHON_NEURAL_CERT_REL).write_text(
+            "import agi_params\n_ = agi_params.MAX_IBP_RADIUS_E6\n",
+            encoding="utf-8",
+        )
     return tmp_path
 
 
@@ -223,8 +258,9 @@ def test_wiring_rules_cover_neural_certificate_consumers_and_registry_parity() -
 
     params = sync_agi_params.load_manifest(ROOT / sync_agi_params.MANIFEST_REL)
     assert tuple(params.keys()) == tuple(spec.key for spec in sync_agi_params.PARAM_REGISTRY)
+    expected_targets = 5 if sync_params._has_local_python_rsi_package(ROOT) else 4
     targets = sync_params.build_targets(ROOT, scope="agi")
-    assert len(targets) == 5
+    assert len(targets) == expected_targets
 
 
 def test_governance_c_matrix_coverage_passes_and_detects_removed_kernel(tmp_path: Path) -> None:

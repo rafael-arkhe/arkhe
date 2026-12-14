@@ -80,9 +80,6 @@ import { PT_BR } from '../i18n/pt-BR';
 import type { MessageCatalog } from '../i18n/types';
 import { check, type DownloadEvent, type Update } from './hashtree-updater-guest';
 
-/** Versão declarada em `src-tauri/tauri.conf.json` usada antes da primeira consulta. */
-export const DEFAULT_APP_VERSION = '0.2.3';
-
 /**
  * Os factos que a interface mostra, já estreitados — a forma declarada.
  *
