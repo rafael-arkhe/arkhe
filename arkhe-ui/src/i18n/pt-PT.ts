@@ -807,16 +807,32 @@ export const PT_PT: MessageCatalog = {
         'Relatório canónico em snake_case equivalente à saída JSON da linha de comandos local.',
       noReportPlaceholder: 'A aguardar relatório de verificação local…',
       batch: {
-        dropzoneTitle: 'Largue um ou mais pacotes .ovb aqui ou seleccione vários ficheiros',
+        dropzoneTitle: 'Largue ficheiros .ovb ou pastas de lançamento aqui',
         dropzoneSubtitle:
-          'Suporta verificação em lote de ficheiros CBOR/ZIP assinados totalmente em memória',
+          'Suporta auditoria recursiva de pastas e verificação em lote de ficheiros CBOR/ZIP assinados totalmente em memória',
         reverifyAllButton: 'Re-verificar todos',
         addFilesButton: 'Adicionar ficheiros .ovb',
-        historyTitle: 'Histórico de Verificação da Sessão',
-        historyTableAriaLabel: 'Histórico de verificação da sessão',
-        summaryCounts: (total: number, passed: number, failed: number, pending: number) => {
+        selectFolderButton: 'Seleccionar pasta',
+        directoryFallbackNotice:
+          'A selecção de pastas não é suportada neste navegador. Utilize Adicionar ficheiros .ovb para seleccionar vários pacotes.',
+        workersLabel: 'Processadores',
+        workersAriaLabel: 'Processadores paralelos de verificação',
+        failFastLabel: 'Parar na primeira falha',
+        haltedOnFailure: 'Interrompido por falha',
+        historyTitle: 'Fila de Lançamento',
+        historyTableAriaLabel: 'Fila de verificação de lançamento',
+        summaryCounts: (
+          total: number,
+          passed: number,
+          failed: number,
+          pending: number,
+          skipped = 0,
+        ) => {
           const bundleLabel = total === 1 ? '1 pacote' : `${total} pacotes`;
           const parts = [bundleLabel, `${passed} verificados`, `${failed} com falha`];
+          if (skipped > 0) {
+            parts.push(`${skipped} ignorados`);
+          }
           if (pending > 0) {
             parts.push(`${pending} pendentes`);
           }
@@ -828,6 +844,23 @@ export const PT_PT: MessageCatalog = {
         clearHistoryButton: 'Limpar histórico',
         exportJsonButton: 'Exportar JSON',
         exportCsvButton: 'Exportar CSV',
+        exportSarifButton: 'Exportar SARIF',
+        filtersAriaLabel: 'Filtrar fila de lançamento por estado',
+        filterAll: (count: number) => `Todos (${count})`,
+        filterFailed: (count: number) => `Com falha (${count})`,
+        filterPassed: (count: number) => `Aprovados (${count})`,
+        filterSkipped: (count: number) => `Ignorados (${count})`,
+        searchPlaceholder: 'Filtrar por caminho do pacote…',
+        searchAriaLabel: 'Filtrar fila por caminho do pacote',
+        emptyFiltered: 'Nenhum pacote corresponde ao filtro ou à pesquisa actual.',
+        intakeLoadedFromFolder: (count: number, rootName: string) =>
+          `${count === 1 ? '1 pacote .ovb carregado' : `${count} pacotes .ovb carregados`} de ${rootName}`,
+        intakeIgnoredNonOvb: (count: number) =>
+          count === 1 ? '1 ficheiro não-.ovb ignorado' : `${count} ficheiros não-.ovb ignorados`,
+        intakeTruncatedDepth: (maxDepth: number) =>
+          `Subpastas com mais de ${maxDepth} níveis foram ignoradas`,
+        intakeTruncatedCount: (maxFiles: number) =>
+          `Recolha limitada aos primeiros ${maxFiles} pacotes .ovb`,
         staleNotice:
           'A raiz de confiança activa foi alterada. Os resultados anteriores estão desactualizados — re-verifique todos os pacotes para os avaliar com a raiz de confiança actual.',
         staleBadge: 'Desactualizado',
@@ -846,6 +879,7 @@ export const PT_PT: MessageCatalog = {
         statusUntrustedSigner: 'Signatário não confiável',
         statusError: 'Ficheiro inválido',
         statusCancelled: 'Cancelado',
+        statusSkipped: 'Ignorado',
         actionInspect: 'Inspeccionar',
         actionReverify: 'Re-verificar',
         actionRemove: 'Remover',
@@ -870,6 +904,8 @@ export const PT_PT: MessageCatalog = {
         announceExportedJson: (filename: string) =>
           `Relatório JSON em lote exportado como ${filename}.`,
         announceExportedCsv: (filename: string) => `Resumo CSV em lote exportado como ${filename}.`,
+        announceExportedSarif: (filename: string) =>
+          `Relatório SARIF em lote exportado como ${filename}.`,
       },
     },
     ggufWorkbench: {

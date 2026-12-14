@@ -8,13 +8,16 @@ import {
   buildExportFilename,
   downloadBatchOvbReportCsv,
   downloadBatchOvbReportJson,
+  downloadBatchOvbReportSarif,
   formatCliOvbJson,
   formatOvbSarif,
   formatReceiptsCsv,
   type SarifLog,
   serializeBatchOvbReportToCliJson,
   serializeBatchOvbReportToCsv,
+  serializeBatchOvbReportToSarif,
   shortenReceiptDigest,
+  toBatchOvbSarifLog,
   toCliBatchOvbReport,
   toCliOvbReport,
 } from './ovb-export';
@@ -459,6 +462,105 @@ describe('ovb-export utilities', () => {
       expect(createObjectURL).toHaveBeenCalledTimes(2);
       expect(clickSpy).toHaveBeenCalledTimes(2);
       expect(revokeObjectURL).toHaveBeenCalledTimes(2);
+    });
+
+    it('aggregates multiple bundle failures into one SARIF v2.1.0 log with deduplicated rules and relative URIs', () => {
+      const entries: BatchOvbExportEntry[] = [
+        {
+          name: 'release-2026.12/core/01-auth.ovb',
+          sizeBytes: 2048,
+          status: 'verified',
+          report: makePassingReport(),
+          error: null,
+        },
+        {
+          name: 'release-2026.12/core/02-billing.ovb',
+          sizeBytes: 4096,
+          status: 'failed',
+          report: SAMPLE_REPORT,
+          error: null,
+        },
+        {
+          name: 'release-2026.12/edge/03-gateway.ovb',
+          sizeBytes: 4096,
+          status: 'failed',
+          report: SAMPLE_REPORT,
+          error: null,
+        },
+        {
+          name: 'release-2026.12/edge/04-empty.ovb',
+          sizeBytes: 0,
+          status: 'error',
+          report: null,
+          error: 'Empty bundle rejected',
+        },
+      ];
+
+      const log = toBatchOvbSarifLog(entries);
+      expect(log.$schema).toBe('https://json.schemastore.org/sarif-2.1.0.json');
+      expect(log.version).toBe('2.1.0');
+      expect(log.runs).toHaveLength(1);
+
+      const run = log.runs[0];
+      expect(run?.tool.driver.name).toBe('arkhe-ovb-verifier');
+      // Rule `file.receipt_04` is deduplicated across 02-billing.ovb and 03-gateway.ovb,
+      // plus `bundle.intake_error` for 04-empty.ovb.
+      expect(run?.tool.driver.rules.map((r) => r.id)).toEqual([
+        'file.receipt_04',
+        'bundle.intake_error',
+      ]);
+
+      expect(run?.results).toHaveLength(3);
+      expect(
+        run?.results.map((r) => r.locations[0]?.physicalLocation.artifactLocation.uri),
+      ).toEqual([
+        'release-2026.12/core/02-billing.ovb',
+        'release-2026.12/edge/03-gateway.ovb',
+        'release-2026.12/edge/04-empty.ovb',
+      ]);
+      expect(run?.results[2]?.ruleId).toBe('bundle.intake_error');
+      expect(run?.results[2]?.message.text).toBe('Empty bundle rejected');
+
+      const serialized = serializeBatchOvbReportToSarif(entries);
+      expect(JSON.parse(serialized)).toEqual(log);
+
+      const passingLog = toBatchOvbSarifLog([entries[0] as BatchOvbExportEntry]);
+      expect(passingLog.runs[0]?.results).toEqual([]);
+      expect(passingLog.runs[0]?.tool.driver.rules).toEqual([]);
+    });
+
+    it('downloads aggregated batch SARIF locally via Blob without network calls', () => {
+      const createObjectURL = vi.fn(() => 'blob:mock-batch-sarif');
+      const revokeObjectURL = vi.fn();
+      vi.stubGlobal('URL', {
+        ...URL,
+        createObjectURL,
+        revokeObjectURL,
+      });
+      const clickSpy = vi
+        .spyOn(HTMLAnchorElement.prototype, 'click')
+        .mockImplementation(() => undefined);
+
+      const entries: BatchOvbExportEntry[] = [
+        {
+          name: 'release/02-billing.ovb',
+          sizeBytes: 4096,
+          status: 'failed',
+          report: SAMPLE_REPORT,
+          error: null,
+        },
+      ];
+
+      const sarifRes = downloadBatchOvbReportSarif(entries);
+      expect(sarifRes.filename).toBe(buildBatchOvbReportFilename('sarif'));
+      expect(sarifRes.filename.endsWith('.sarif')).toBe(true);
+      const parsed = JSON.parse(sarifRes.sarif) as SarifLog;
+      expect(parsed.runs[0]?.results[0]?.locations[0]?.physicalLocation.artifactLocation.uri).toBe(
+        'release/02-billing.ovb',
+      );
+      expect(createObjectURL).toHaveBeenCalledTimes(1);
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+      expect(revokeObjectURL).toHaveBeenCalledTimes(1);
     });
   });
 });

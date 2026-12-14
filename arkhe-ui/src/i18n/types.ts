@@ -625,6 +625,12 @@ export interface MessageCatalog {
         readonly dropzoneSubtitle: string;
         readonly reverifyAllButton: string;
         readonly addFilesButton: string;
+        readonly selectFolderButton: string;
+        readonly directoryFallbackNotice: string;
+        readonly workersLabel: string;
+        readonly workersAriaLabel: string;
+        readonly failFastLabel: string;
+        readonly haltedOnFailure: string;
         readonly historyTitle: string;
         readonly historyTableAriaLabel: string;
         readonly summaryCounts: (
@@ -632,12 +638,26 @@ export interface MessageCatalog {
           passed: number,
           failed: number,
           pending: number,
+          skipped?: number,
         ) => string;
         readonly progressLabel: (completed: number, total: number) => string;
         readonly cancelQueueButton: string;
         readonly clearHistoryButton: string;
         readonly exportJsonButton: string;
         readonly exportCsvButton: string;
+        readonly exportSarifButton: string;
+        readonly filtersAriaLabel: string;
+        readonly filterAll: (count: number) => string;
+        readonly filterFailed: (count: number) => string;
+        readonly filterPassed: (count: number) => string;
+        readonly filterSkipped: (count: number) => string;
+        readonly searchPlaceholder: string;
+        readonly searchAriaLabel: string;
+        readonly emptyFiltered: string;
+        readonly intakeLoadedFromFolder: (count: number, rootName: string) => string;
+        readonly intakeIgnoredNonOvb: (count: number) => string;
+        readonly intakeTruncatedDepth: (maxDepth: number) => string;
+        readonly intakeTruncatedCount: (maxFiles: number) => string;
         readonly staleNotice: string;
         readonly staleBadge: string;
         readonly emptyHistory: string;
@@ -654,6 +674,7 @@ export interface MessageCatalog {
         readonly statusUntrustedSigner: string;
         readonly statusError: string;
         readonly statusCancelled: string;
+        readonly statusSkipped: string;
         readonly actionInspect: string;
         readonly actionReverify: string;
         readonly actionRemove: string;
@@ -673,6 +694,7 @@ export interface MessageCatalog {
         readonly announceHistoryCleared: string;
         readonly announceExportedJson: (filename: string) => string;
         readonly announceExportedCsv: (filename: string) => string;
+        readonly announceExportedSarif: (filename: string) => string;
       };
     };
     readonly ggufWorkbench: {

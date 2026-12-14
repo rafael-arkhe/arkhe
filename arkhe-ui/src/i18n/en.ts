@@ -792,16 +792,32 @@ export const EN: MessageCatalog = {
         'Canonical snake_case verification report matching the local CLI JSON output.',
       noReportPlaceholder: 'Waiting for local verification report…',
       batch: {
-        dropzoneTitle: 'Drop one or more .ovb bundles here or select multiple files',
+        dropzoneTitle: 'Drop .ovb files or release folders here',
         dropzoneSubtitle:
-          'Supports batch verification of signed CBOR/ZIP archives entirely in-memory',
+          'Supports recursive folder audit and batch verification of signed CBOR/ZIP archives offline',
         reverifyAllButton: 'Re-verify all',
         addFilesButton: 'Add .ovb files',
-        historyTitle: 'Session Verification History',
-        historyTableAriaLabel: 'Session verification history',
-        summaryCounts: (total: number, passed: number, failed: number, pending: number) => {
+        selectFolderButton: 'Select folder',
+        directoryFallbackNotice:
+          'Folder selection is not supported in this browser. Use Add .ovb files to select multiple bundles.',
+        workersLabel: 'Workers',
+        workersAriaLabel: 'Parallel verification workers',
+        failFastLabel: 'Fail-fast',
+        haltedOnFailure: 'Halted on failure',
+        historyTitle: 'Release Queue',
+        historyTableAriaLabel: 'Release verification queue',
+        summaryCounts: (
+          total: number,
+          passed: number,
+          failed: number,
+          pending: number,
+          skipped = 0,
+        ) => {
           const bundleLabel = total === 1 ? '1 bundle' : `${total} bundles`;
           const parts = [bundleLabel, `${passed} verified`, `${failed} failed`];
+          if (skipped > 0) {
+            parts.push(`${skipped} skipped`);
+          }
           if (pending > 0) {
             parts.push(`${pending} pending`);
           }
@@ -813,6 +829,23 @@ export const EN: MessageCatalog = {
         clearHistoryButton: 'Clear history',
         exportJsonButton: 'Export JSON',
         exportCsvButton: 'Export CSV',
+        exportSarifButton: 'Export SARIF',
+        filtersAriaLabel: 'Filter release queue by status',
+        filterAll: (count: number) => `All (${count})`,
+        filterFailed: (count: number) => `Failed (${count})`,
+        filterPassed: (count: number) => `Passed (${count})`,
+        filterSkipped: (count: number) => `Skipped (${count})`,
+        searchPlaceholder: 'Filter by bundle path…',
+        searchAriaLabel: 'Filter queue by bundle path',
+        emptyFiltered: 'No bundles match the active filter or search query.',
+        intakeLoadedFromFolder: (count: number, rootName: string) =>
+          `Loaded ${count} .ovb ${count === 1 ? 'bundle' : 'bundles'} from ${rootName}`,
+        intakeIgnoredNonOvb: (count: number) =>
+          count === 1 ? '1 non-.ovb file ignored' : `${count} non-.ovb files ignored`,
+        intakeTruncatedDepth: (maxDepth: number) =>
+          `Subdirectories deeper than ${maxDepth} levels were skipped`,
+        intakeTruncatedCount: (maxFiles: number) =>
+          `Stopped after collecting ${maxFiles} .ovb bundles`,
         staleNotice:
           'The active trust root changed. Prior verification results are stale — re-verify all bundles to evaluate them against the current trust root.',
         staleBadge: 'Stale',
@@ -830,6 +863,7 @@ export const EN: MessageCatalog = {
         statusUntrustedSigner: 'Untrusted signer',
         statusError: 'Invalid file',
         statusCancelled: 'Cancelled',
+        statusSkipped: 'Skipped',
         actionInspect: 'Inspect',
         actionReverify: 'Re-verify',
         actionRemove: 'Remove',
@@ -853,6 +887,7 @@ export const EN: MessageCatalog = {
         announceHistoryCleared: 'Session verification history cleared.',
         announceExportedJson: (filename: string) => `Exported batch JSON report as ${filename}.`,
         announceExportedCsv: (filename: string) => `Exported batch CSV summary as ${filename}.`,
+        announceExportedSarif: (filename: string) => `Exported batch SARIF report as ${filename}.`,
       },
     },
     ggufWorkbench: {

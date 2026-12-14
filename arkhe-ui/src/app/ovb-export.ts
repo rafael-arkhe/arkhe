@@ -664,8 +664,169 @@ export function serializeBatchOvbReportToCsv(entries: readonly BatchOvbExportEnt
 /**
  * Constrói um nome de arquivo determinístico para o relatório em lote exportado.
  */
-export function buildBatchOvbReportFilename(ext: 'json' | 'csv'): string {
+export function buildBatchOvbReportFilename(ext: 'json' | 'csv' | 'sarif'): string {
   return `arkhe-ovb-batch-report.${ext}`;
+}
+
+/**
+ * Agrega achados de todos os pacotes com falha ou erro da sessão em um único
+ * documento SARIF v2.1.0, deduplicando regras e preservando o caminho relativo
+ * de cada pacote em `physicalLocation.artifactLocation.uri`.
+ */
+export function toBatchOvbSarifLog(entries: readonly BatchOvbExportEntry[]): SarifLog {
+  const rulesById = new Map<string, SarifReportingDescriptor>();
+  const results: SarifResult[] = [];
+
+  let passedPhases = 0;
+  let totalPhases = 0;
+  let passedChecks = 0;
+  let totalChecks = 0;
+  let evaluatedCount = 0;
+  let failedCount = 0;
+  let hasUntrustedSigner = false;
+  let hasIntegrityOrOtherFailure = false;
+
+  for (const entry of entries) {
+    const artifactUri = entry.name.trim() || 'bundle.ovb';
+
+    if (entry.report !== null) {
+      evaluatedCount += 1;
+      passedPhases += entry.report.passedPhases;
+      totalPhases += entry.report.totalPhases;
+      passedChecks += entry.report.passedChecks;
+      totalChecks += entry.report.totalChecks;
+
+      if (!entry.report.ok) {
+        failedCount += 1;
+        if (entry.report.verdictKind === 'untrusted_signer') {
+          hasUntrustedSigner = true;
+        } else {
+          hasIntegrityOrOtherFailure = true;
+        }
+
+        const singleLog = toOvbSarifLog(entry.report, artifactUri);
+        const singleRun = singleLog.runs[0];
+        if (singleRun) {
+          for (const rule of singleRun.tool.driver.rules) {
+            if (!rulesById.has(rule.id)) {
+              rulesById.set(rule.id, rule);
+            }
+          }
+          for (const finding of singleRun.results) {
+            results.push({
+              ...finding,
+              locations: [
+                {
+                  physicalLocation: {
+                    artifactLocation: {
+                      uri: artifactUri,
+                    },
+                  },
+                },
+              ],
+            });
+          }
+        }
+      }
+      continue;
+    }
+
+    if (entry.status === 'error' && entry.error !== null && entry.error.trim().length > 0) {
+      evaluatedCount += 1;
+      failedCount += 1;
+      hasIntegrityOrOtherFailure = true;
+
+      const ruleId = 'bundle.intake_error';
+      if (!rulesById.has(ruleId)) {
+        rulesById.set(ruleId, {
+          id: ruleId,
+          name: 'bundle_intake_error',
+          shortDescription: { text: 'Bundle verification or intake error' },
+          defaultConfiguration: { level: 'error' },
+        });
+      }
+
+      results.push({
+        ruleId,
+        level: 'error',
+        message: { text: entry.error },
+        locations: [
+          {
+            physicalLocation: {
+              artifactLocation: { uri: artifactUri },
+            },
+          },
+        ],
+        properties: {
+          phaseNumber: 0,
+          phaseKey: 'bundle_intake',
+          phaseLabel: '0. Bundle intake',
+        },
+      });
+    }
+  }
+
+  const allOk = evaluatedCount > 0 && failedCount === 0;
+  const verdictKind: OvbVerificationReport['verdictKind'] = allOk
+    ? 'verified'
+    : hasIntegrityOrOtherFailure
+      ? 'integrity_violation'
+      : hasUntrustedSigner
+        ? 'untrusted_signer'
+        : 'invalid_format';
+
+  return {
+    $schema: 'https://json.schemastore.org/sarif-2.1.0.json',
+    version: '2.1.0',
+    runs: [
+      {
+        tool: {
+          driver: {
+            name: 'arkhe-ovb-verifier',
+            informationUri: 'https://github.com/rafael-arkhe/arkhe',
+            rules: Array.from(rulesById.values()),
+          },
+        },
+        results,
+        invocations: [
+          {
+            executionSuccessful: true,
+            properties: {
+              ok: allOk,
+              verdictKind,
+              passedPhases,
+              totalPhases,
+              passedChecks,
+              totalChecks,
+              bundleId: null,
+              mmrRoot: null,
+              computedMmrRoot: null,
+            },
+          },
+        ],
+      },
+    ],
+  };
+}
+
+/**
+ * Serializa o relatório agregado em lote no formato SARIF v2.1.0 indentado.
+ */
+export function serializeBatchOvbReportToSarif(entries: readonly BatchOvbExportEntry[]): string {
+  return JSON.stringify(toBatchOvbSarifLog(entries), null, 2);
+}
+
+/**
+ * Baixa localmente o relatório em lote em formato SARIF v2.1.0 sem chamadas de rede.
+ */
+export function downloadBatchOvbReportSarif(entries: readonly BatchOvbExportEntry[]): {
+  filename: string;
+  sarif: string;
+} {
+  const sarif = serializeBatchOvbReportToSarif(entries);
+  const filename = buildBatchOvbReportFilename('sarif');
+  downloadTextFile(filename, sarif, 'application/sarif+json;charset=utf-8');
+  return { filename, sarif };
 }
 
 /**
