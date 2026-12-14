@@ -22,7 +22,7 @@ import hashlib
 import json
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -899,6 +899,8 @@ def validate_artifact_bundle(
     require_lean_kernel: bool = False,
     require_certificates: bool = False,
     min_seeds: int = 10,
+    trusted_pubkeys: Collection[str] | None = None,
+    revoked_pubkeys: Collection[str] | None = None,
 ) -> dict[str, Any]:
     """Valida todos os artefatos presentes em ``artifact_dir`` e retorna resumo estruturado."""
     if not artifact_dir.is_dir():
@@ -952,7 +954,11 @@ def validate_artifact_bundle(
     evidence_summaries: list[dict[str, Any]] = []
     for ev_path in evidence_files:
         try:
-            bundle = rsi_evidence.load_and_validate_evidence_file(ev_path)
+            bundle = rsi_evidence.load_and_validate_evidence_file(
+                ev_path,
+                trusted_pubkeys=trusted_pubkeys,
+                revoked_pubkeys=revoked_pubkeys,
+            )
         except Exception as exc:
             raise ArtifactValidationError(f"Evidencia invalida {ev_path}: {exc}") from exc
         lean_check = validate_evidence_steps_with_lean(
@@ -1101,6 +1107,18 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--write-manifest", type=Path, default=None)
     parser.add_argument(
+        "--trusted-pubkey",
+        action="append",
+        default=None,
+        help="Chave publica x-only secp256k1 (64 hex chars) confiavel do publicador (repetivel).",
+    )
+    parser.add_argument(
+        "--revoked-pubkey",
+        action="append",
+        default=None,
+        help="Chave publica x-only secp256k1 (64 hex chars) revogada do publicador (repetivel).",
+    )
+    parser.add_argument(
         "--compliance-out",
         type=Path,
         default=None,
@@ -1139,6 +1157,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             require_lean_kernel=args.require_lean_kernel,
             require_certificates=args.require_certificates,
             min_seeds=args.min_seeds,
+            trusted_pubkeys=args.trusted_pubkey,
+            revoked_pubkeys=args.revoked_pubkey,
         )
     except ArtifactValidationError as exc:
         print(f"::error::validacao de artefatos RSI falhou: {exc}", file=sys.stderr)

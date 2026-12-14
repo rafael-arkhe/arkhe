@@ -306,8 +306,14 @@ jobs:
       - name: Generate and validate canonical RSI evidence and provenance envelopes
         working-directory: arkhe-rsi-jax
         run: |
+          set -euo pipefail
           OUT_DIR=/tmp/rsi-ci-evidence
           mkdir -p "$OUT_DIR/results" "$OUT_DIR/results3" "$OUT_DIR/evidence"
+          if [[ -z "${ARKHE_NOSTR_PRIVKEY_HEX:-}" ]]; then
+            ARKHE_NOSTR_PRIVKEY_HEX="$(python -c 'import rsi_evidence; print(rsi_evidence.generate_nostr_private_key_hex())')"
+          fi
+          export ARKHE_NOSTR_PRIVKEY_HEX
+          TRUSTED_PUBKEY="$(python -c 'import os, rsi_evidence; print(rsi_evidence.bip340_pubkey_from_seckey(os.environ["ARKHE_NOSTR_PRIVKEY_HEX"]))')"
           python arkhe_rsi_v3_1.py \
             --mode sharp \
             --steps 10 \
@@ -365,6 +371,7 @@ jobs:
             --handoff-out "$OUT_DIR/dream_rsi_worker_record.json" \
             --report-out "$OUT_DIR/dream_rsi_report.json"
           python -m rsi_evidence validate \
+            --trusted-pubkey "$TRUSTED_PUBKEY" \
             "$OUT_DIR/evidence/rsi_step_delta_v3_1_sharp.json" \
             "$OUT_DIR/evidence/rsi_step_delta_v3_1_explore.json" \
             "$OUT_DIR/evidence/rsi_step_delta_v3_3_sharp_adam.json" \
@@ -381,6 +388,7 @@ jobs:
             --artifact-dir "$OUT_DIR" \
             --require-checkpoints \
             --require-evidence \
+            --trusted-pubkey "$TRUSTED_PUBKEY" \
             --write-manifest "$OUT_DIR/manifest.json" \
             --compliance-out "$OUT_DIR/agi_trajectory_compliance.json"
 
@@ -459,10 +467,18 @@ jobs:
         run: python check_rsi_hygiene.py
 
       - name: Generate full 80-step v3.1 & v3.3 checkpoints, sidecars, and canonical evidence
+        id: gen-evidence
         working-directory: arkhe-rsi-jax
         run: |
+          set -euo pipefail
           OUT_DIR=/tmp/rsi-ci-artifacts
           mkdir -p "$OUT_DIR/results" "$OUT_DIR/results3" "$OUT_DIR/evidence"
+          if [[ -z "${ARKHE_NOSTR_PRIVKEY_HEX:-}" ]]; then
+            ARKHE_NOSTR_PRIVKEY_HEX="$(python -c 'import rsi_evidence; print(rsi_evidence.generate_nostr_private_key_hex())')"
+          fi
+          export ARKHE_NOSTR_PRIVKEY_HEX
+          TRUSTED_PUBKEY="$(python -c 'import os, rsi_evidence; print(rsi_evidence.bip340_pubkey_from_seckey(os.environ["ARKHE_NOSTR_PRIVKEY_HEX"]))')"
+          echo "trusted_pubkey=${TRUSTED_PUBKEY}" >> "$GITHUB_OUTPUT"
 
           python arkhe_rsi_v3_1.py \
             --mode sharp \
@@ -511,7 +527,10 @@ jobs:
 
       - name: Validate norms, tanh sech^2, metadata sidecars, evidence, and ablation reports
         working-directory: arkhe-rsi-jax
+        env:
+          TRUSTED_PUBKEY: ${{ steps.gen-evidence.outputs.trusted_pubkey }}
         run: |
+          set -euo pipefail
           OUT_DIR=/tmp/rsi-ci-artifacts
           python validate_rsi_artifacts.py \
             --artifact-dir "$OUT_DIR" \
@@ -520,6 +539,7 @@ jobs:
             --require-checkpoints \
             --require-evidence \
             --require-ablation \
+            --trusted-pubkey "$TRUSTED_PUBKEY" \
             --min-seeds 10 \
             --write-manifest "$OUT_DIR/manifest.json"
 

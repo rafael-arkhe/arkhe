@@ -159,7 +159,10 @@ def test_prepare_nostr_event_contains_valid_nip01_bip340_contract(mod):
         parsed, TEST_NOSTR_PRIVKEY_HEX, created_at=1770000100, tags=ev["tags"]
     )
     with pytest.raises(rsi_evidence.SchemaValidationError):
-        rsi_evidence.validate_nostr_event(resigned_ts)
+        rsi_evidence.validate_nostr_event(
+            resigned_ts,
+            trusted_pubkeys={TEST_NOSTR_PUBKEY_HEX},
+        )
 
     # Tampering lambda_ratio when present (v3.1) breaks state_digest
     if "lambda_ratio" in parsed:
@@ -169,13 +172,19 @@ def test_prepare_nostr_event_contains_valid_nip01_bip340_contract(mod):
             parsed_lr, TEST_NOSTR_PRIVKEY_HEX, created_at=1770000100, tags=ev["tags"]
         )
         with pytest.raises(rsi_evidence.SchemaValidationError):
-            rsi_evidence.validate_nostr_event(resigned_lr)
+            rsi_evidence.validate_nostr_event(
+                resigned_lr,
+                trusted_pubkeys={TEST_NOSTR_PUBKEY_HEX},
+            )
 
     # Corrupted BIP-340 signature rejected
     bad_sig = copy.deepcopy(ev)
     bad_sig["sig"] = ("0" if bad_sig["sig"][0] != "0" else "1") + bad_sig["sig"][1:]
     with pytest.raises(rsi_evidence.SchemaValidationError):
-        rsi_evidence.validate_nostr_event(bad_sig)
+        rsi_evidence.validate_nostr_event(
+            bad_sig,
+            trusted_pubkeys={TEST_NOSTR_PUBKEY_HEX},
+        )
 
 
 def test_validate_evidence_bundle_rejects_tampering_and_metadata_drift():
@@ -478,7 +487,10 @@ def test_prepare_nostr_event_header_digest_fallback_and_explicit(mod):
         private_key_hex=TEST_NOSTR_PRIVKEY_HEX,
         created_at=1770000100,
     )
-    c_default = rsi_evidence.validate_nostr_event(ev_default)
+    c_default = rsi_evidence.validate_nostr_event(
+        ev_default,
+        trusted_pubkeys={TEST_NOSTR_PUBKEY_HEX},
+    )
     assert c_default["bundle_header_digest"] == rsi_evidence.ZERO_DIGEST_HEX
 
     explicit_digest = "ab" * 32
@@ -491,7 +503,10 @@ def test_prepare_nostr_event_header_digest_fallback_and_explicit(mod):
         private_key_hex=TEST_NOSTR_PRIVKEY_HEX,
         created_at=1770000100,
     )
-    c_explicit = rsi_evidence.validate_nostr_event(ev_explicit)
+    c_explicit = rsi_evidence.validate_nostr_event(
+        ev_explicit,
+        trusted_pubkeys={TEST_NOSTR_PUBKEY_HEX},
+    )
     assert c_explicit["bundle_header_digest"] == explicit_digest
 
 

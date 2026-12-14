@@ -276,6 +276,8 @@ def test_dream_rsi_cli_end_to_end_and_validate(tmp_path):
         "8",
         "--dream-steps",
         "4",
+        "--nostr-privkey",
+        TEST_PRIVKEY_HEX,
         "--evidence-out",
         str(ev_path),
         "--handoff-out",
@@ -291,7 +293,15 @@ def test_dream_rsi_cli_end_to_end_and_validate(tmp_path):
 
     # Validação via CLI oficial python -m rsi_evidence validate
     val_res = subprocess.run(
-        [sys.executable, "-m", "rsi_evidence", "validate", str(ev_path)],
+        [
+            sys.executable,
+            "-m",
+            "rsi_evidence",
+            "validate",
+            "--trusted-pubkey",
+            TEST_PUBKEY_HEX,
+            str(ev_path),
+        ],
         cwd=str(RSI_DIR),
         capture_output=True,
         text=True,
@@ -355,3 +365,24 @@ def test_dream_rsi_cli_deterministic_replay_with_privkey_and_created_at(tmp_path
     assert rp1["worker_execution_id"] == rp2["worker_execution_id"]
     assert ho1 == ho2
     assert ev1["nostr_event"]["sig"] != ev2["nostr_event"]["sig"]
+
+
+def test_dream_rsi_evaluation_ephemeral_key(monkeypatch):
+    """dream_rsi_eval gera evidence_bundle, worker_record e report válidos com chave efêmera."""
+    monkeypatch.delenv("ARKHE_NOSTR_PRIVKEY_HEX", raising=False)
+    res = dream_rsi_eval.run_dream_rsi_evaluation(
+        seed=42,
+        dim=10,
+        out_dim=3,
+        base_steps=8,
+        adapt_steps=6,
+        dream_steps=3,
+        nostr_private_key_hex=None,
+    )
+    bundle = res["evidence_bundle"]
+    pubkey = bundle["nostr_event"]["pubkey"]
+    assert HEX64_RE.match(pubkey)
+    verified_hash = rsi_evidence.validate_evidence_bundle(bundle, trusted_pubkeys=[pubkey])
+    assert verified_hash == bundle["final_accumulator_hash"]
+    arkhe_chain_handoff.validate_worker_execution_record(res["worker_record"])
+    assert res["worker_record"]["execution_id"] == res["report"]["worker_execution_id"]

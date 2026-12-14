@@ -1647,6 +1647,7 @@ def validate_evidence_bundle_rust(
     bundle: Mapping[str, Any],
     *,
     trusted_pubkeys: Collection[str] | None = None,
+    revoked_pubkeys: Collection[str] | None = None,
     allow_untrusted_pubkeys: bool = False,
     policy_ceiling: ConvergenceBounds | Mapping[str, Any] | None = None,
     policy_profile: str | None = None,
@@ -1666,8 +1667,26 @@ def validate_evidence_bundle_rust(
                 reason="missing_trusted_pubkeys",
             )
         normalized_pubkeys: set[str] | None = None
+        revoked_set: set[str] = set()
+        if revoked_pubkeys is not None:
+            for pk in revoked_pubkeys:
+                if not _is_hex_digest(pk):
+                    raise SchemaValidationError(f"Invalid revoked publisher pubkey: {pk!r}")
+                revoked_set.add(pk)
     else:
-        normalized_pubkeys = _validate_trusted_pubkeys(trusted_pubkeys)
+        normalized_pubkeys, revoked_set = _validate_trusted_pubkeys(
+            trusted_pubkeys,
+            revoked_pubkeys=revoked_pubkeys,
+        )
+    if revoked_set and isinstance(bundle, Mapping):
+        nostr_event = bundle.get("nostr_event")
+        if isinstance(nostr_event, Mapping):
+            pubkey = nostr_event.get("pubkey")
+            if isinstance(pubkey, str) and pubkey in revoked_set:
+                raise SchemaValidationError(
+                    f"Revoked nostr_event publisher pubkey: {pubkey}",
+                    reason="revoked_nostr_pubkey",
+                )
     if _arkhe_ann_py is None:
         raise SchemaValidationError(
             "Native Rust verifier 'arkhe_ann_py' is not installed",
@@ -1926,8 +1945,12 @@ def validate_evidence_bundle(
                 reason="missing_trusted_pubkeys",
             )
         normalized_pubkeys: set[str] | None = None
+        revoked_set: set[str] | None = None
     else:
-        normalized_pubkeys = _validate_trusted_pubkeys(trusted_pubkeys)
+        normalized_pubkeys, revoked_set = _validate_trusted_pubkeys(
+            trusted_pubkeys,
+            revoked_pubkeys=revoked_pubkeys,
+        )
 
     if not isinstance(bundle, Mapping):
         raise SchemaValidationError("Evidence bundle must be a JSON object")
@@ -2199,6 +2222,7 @@ def validate_evidence_bundle(
         rust_hash = validate_evidence_bundle_rust(
             bundle,
             trusted_pubkeys=normalized_pubkeys,
+            revoked_pubkeys=revoked_set if revoked_set is not None else revoked_pubkeys,
             allow_untrusted_pubkeys=allow_untrusted_pubkeys,
             policy_ceiling=ceiling,
             max_grad_norm_fp=max_grad_norm_fp,

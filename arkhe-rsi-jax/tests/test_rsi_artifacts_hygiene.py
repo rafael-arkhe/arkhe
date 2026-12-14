@@ -395,7 +395,7 @@ def test_validate_artifact_bundle_require_lean_kernel_fail_closed_and_propagates
     monkeypatch.setattr(
         validator.rsi_evidence,
         "load_and_validate_evidence_file",
-        lambda _p: synthetic_bundle,
+        lambda _p, **_kwargs: synthetic_bundle,
     )
     monkeypatch.setattr(validator.agi_validators, "is_agi_library_available", lambda: True)
     calls: list[int] = []
