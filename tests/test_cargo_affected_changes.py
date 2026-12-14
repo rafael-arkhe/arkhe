@@ -259,16 +259,53 @@ version = "0.1.0"
         self.assertTrue(crate_res.affected)
         self.assertIn("crates/a/src/lib.rs", crate_res.matched_files)
 
+    def test_dot_workspace_members_do_not_crash(self) -> None:
+        self._write(
+            "verifier-workspace/Cargo.toml",
+            """
+[workspace]
+members = [".", "./"]
+exclude = ["./ignored"]
+
+[package]
+name = "verifier"
+version = "0.1.0"
+
+[dependencies]
+leaf = { path = "../crates/leaf" }
+""",
+        )
+        self._write(
+            "verifier-workspace/ignored/Cargo.toml",
+            '[package]\nname = "ignored"\nversion = "0.1.0"\n',
+        )
+        self._write(
+            "crates/leaf/Cargo.toml",
+            '[package]\nname = "leaf"\nversion = "0.1.0"\n',
+        )
+
+        watched = cac.resolve_cargo_watched_paths(self.root, ["verifier-workspace/Cargo.toml"])
+        self.assertIn("verifier-workspace/**", watched)
+        self.assertIn("verifier-workspace/Cargo.toml", watched)
+        self.assertIn("verifier-workspace/Cargo.lock", watched)
+        self.assertIn("crates/leaf/**", watched)
+
 
 class TestArkheRepoManifests(unittest.TestCase):
     def test_arkhe_ui_ci_includes_pqc_core(self) -> None:
         res = cac.detect_changes(
             REPO_ROOT,
             [
+                "safe-core-monorepo/verifier-workspace/Cargo.toml",
                 "safe-core-monorepo/crates/arkhe-verify-wasm/Cargo.toml",
                 "arkhe-ui/src-tauri/Cargo.toml",
             ],
-            ["arkhe-ui/**", "toolchain-manifest.json", ".github/workflows/arkhe-ui-ci.yml"],
+            [
+                "arkhe-ui/**",
+                "safe-core-monorepo/verifier-workspace/**",
+                "toolchain-manifest.json",
+                ".github/workflows/arkhe-ui-ci.yml",
+            ],
             changed_files=["safe-core-monorepo/crates/arkhe-pqc-core/src/lib.rs"],
         )
         self.assertTrue(res.affected)
