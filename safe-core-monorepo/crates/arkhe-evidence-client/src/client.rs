@@ -6,6 +6,7 @@ use arkhe_core::ArkheHash;
 use arkhe_evidence_verify::{MonotonicAnchorState, SpiffeIdentity, VerifiedReceipt};
 use async_trait::async_trait;
 use rustls::pki_types::ServerName;
+use tokio::io::{AsyncBufRead, AsyncBufReadExt};
 use tonic::transport::Channel;
 
 use crate::grpc::pb::evidence_service_client::EvidenceServiceClient;
@@ -252,12 +253,6 @@ impl MtlsEvidentialClient {
             cfg.rpc_timeout,
             transport_config,
         )?;
-
-        let max_pool_size = pool_config.max_pool_size.max(1);
-        let normalized_pool = MtlsPoolConfig {
-            max_pool_size,
-            ..pool_config
-        };
 
         Ok(Self {
             endpoint: cfg.endpoint,

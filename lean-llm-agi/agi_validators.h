@@ -35,6 +35,10 @@ extern "C" {
 #define ARKHE_AGI_PREF_CONSISTENCY_E6      850000ULL
 #define ARKHE_AGI_META_MAX_GEN_GAP_E6      100000ULL
 #define ARKHE_AGI_CAUSAL_MAX_ERROR_E6      50000ULL
+#define ARKHE_AGI_MAX_SPECTRAL_NORM_E6     2510000ULL
+#define ARKHE_AGI_MAX_LIPSCHITZ_BOUND_E6   10000000ULL
+#define ARKHE_AGI_MAX_IBP_RADIUS_E6        500000ULL
+#define ARKHE_AGI_MAX_META_DRIFT_E6        5000000ULL
 
 /* Códigos determinísticos de retorno (uint8_t) */
 #define ARKHE_AGI_OK                       0U
