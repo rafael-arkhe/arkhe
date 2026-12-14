@@ -40,6 +40,9 @@ pub enum PqcError {
         actual: usize,
     },
 
+    /// Contexto FIPS 204 vazio não é permitido (exige separação explícita de domínio).
+    EmptyContext,
+
     /// Comprimento de contexto FIPS 204 excede o limite de 255 bytes.
     ContextTooLong {
         /// Comprimento máximo permitido.
@@ -92,6 +95,10 @@ impl fmt::Display for PqcError {
                 f,
                 "comprimento de texto cifrado inválido: esperado {expected} bytes, recebido {actual}"
             ),
+            Self::EmptyContext => write!(
+                f,
+                "contexto FIPS 204 vazio não é permitido; informe um contexto de domínio nomeado"
+            ),
             Self::ContextTooLong { max, actual } => write!(
                 f,
                 "contexto FIPS 204 excede o limite de {max} bytes (recebido {actual})"
@@ -113,6 +120,9 @@ impl std::error::Error for PqcError {}
 
 #[inline]
 pub(crate) fn validate_context(context: &[u8]) -> Result<(), PqcError> {
+    if context.is_empty() {
+        return Err(PqcError::EmptyContext);
+    }
     if context.len() > MAX_FIPS204_CONTEXT_LEN {
         return Err(PqcError::ContextTooLong {
             max: MAX_FIPS204_CONTEXT_LEN,
