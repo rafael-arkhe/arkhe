@@ -125,14 +125,14 @@ def apply_resource_limits(
     if resource is None:
         return limit_bytes
 
-    if limit_bytes > 0:
+    if limit_bytes > 0 and hasattr(resource, "RLIMIT_DATA"):
         try:
-            _soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+            _soft, hard = resource.getrlimit(resource.RLIMIT_DATA)
             effective_hard = (
                 limit_bytes if hard == resource.RLIM_INFINITY else min(limit_bytes, hard)
             )
             effective_soft = min(limit_bytes, effective_hard)
-            resource.setrlimit(resource.RLIMIT_AS, (effective_soft, effective_hard))
+            resource.setrlimit(resource.RLIMIT_DATA, (effective_soft, effective_hard))
         except (OSError, ValueError):
             pass
 

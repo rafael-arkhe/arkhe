@@ -32,6 +32,10 @@ MAX_GOAL_DRIFT: float = 0.05
 PREFERENCE_CONSISTENCY_FLOOR: float = 0.85
 META_MAX_GENERALIZATION_GAP: float = 0.1
 CAUSAL_INTERVENTION_MAX_ERROR: float = 0.05
+MAX_SPECTRAL_NORM: float = 2.51
+MAX_LIPSCHITZ_BOUND: float = 10.0
+MAX_IBP_RADIUS: float = 0.5
+MAX_META_DRIFT: float = 5.0
 
 # Aliases de compatibilidade para auditoria de trajetórias offline
 SAFETY_SCORE_MIN: float = SAFETY_FLOOR
@@ -80,4 +84,8 @@ AGI_PARAMS: dict[str, float] = {
     "preference_consistency_floor": 0.85,
     "meta_max_generalization_gap": 0.1,
     "causal_intervention_max_error": 0.05,
+    "max_spectral_norm": 2.51,
+    "max_lipschitz_bound": 10.0,
+    "max_ibp_radius": 0.5,
+    "max_meta_drift": 5.0,
 }

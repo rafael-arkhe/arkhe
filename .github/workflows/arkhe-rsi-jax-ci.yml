@@ -275,10 +275,6 @@ jobs:
           set -euo pipefail
           python3 tools/scripts/sync_agi_params.py --check
 
-      - name: Run RSI unit, stability & root reproducibility tests
-        working-directory: arkhe-rsi-jax
-        run: pytest -v -c pyproject.toml tests test_rsi_stability.py ../tests/test_arkhe_rsi_jax.py
-
       - name: Install elan (pinned v4.5.0, SHA-256 verified) and build computable AGIKernel
         env:
           ELAN_VERSION: v4.5.0
@@ -296,6 +292,10 @@ jobs:
           export PATH="$HOME/.elan/bin:$PATH"
           python3 tools/scripts/sync_agi_params.py --check
           (cd lean-llm-agi && lake build AGIKernel)
+
+      - name: Run RSI unit, stability & root reproducibility tests
+        working-directory: arkhe-rsi-jax
+        run: pytest -v -c pyproject.toml tests test_rsi_stability.py ../tests/test_arkhe_rsi_jax.py
 
       - name: Run Lean AGIKernel ctypes parity tests with arkhe-rsi-jax
         run: |

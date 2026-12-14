@@ -67,6 +67,10 @@ REQUIRED_KEYS = (
     "preference_consistency_floor",
     "meta_max_generalization_gap",
     "causal_intervention_max_error",
+    "max_spectral_norm",
+    "max_lipschitz_bound",
+    "max_ibp_radius",
+    "max_meta_drift",
 )
 
 LEAN_IMPORT_RE = re.compile(r"^\s*import\s+AGIParams\s*$", re.MULTILINE)
@@ -645,6 +649,10 @@ def render_python_module(params: dict[str, Decimal]) -> str:
     preference_consistency_floor = _format_decimal(params["preference_consistency_floor"])
     meta_max_generalization_gap = _format_decimal(params["meta_max_generalization_gap"])
     causal_intervention_max_error = _format_decimal(params["causal_intervention_max_error"])
+    max_spectral_norm = _format_decimal(params["max_spectral_norm"])
+    max_lipschitz_bound = _format_decimal(params["max_lipschitz_bound"])
+    max_ibp_radius = _format_decimal(params["max_ibp_radius"])
+    max_meta_drift = _format_decimal(params["max_meta_drift"])
 
     safety_floor_e6 = _to_scaled_e6(params["safety_floor"])
     utility_floor_e6 = _to_scaled_e6(params["utility_floor"])
@@ -703,6 +711,10 @@ def render_python_module(params: dict[str, Decimal]) -> str:
         f"PREFERENCE_CONSISTENCY_FLOOR: float = {preference_consistency_floor}\n"
         f"META_MAX_GENERALIZATION_GAP: float = {meta_max_generalization_gap}\n"
         f"CAUSAL_INTERVENTION_MAX_ERROR: float = {causal_intervention_max_error}\n"
+        f"MAX_SPECTRAL_NORM: float = {max_spectral_norm}\n"
+        f"MAX_LIPSCHITZ_BOUND: float = {max_lipschitz_bound}\n"
+        f"MAX_IBP_RADIUS: float = {max_ibp_radius}\n"
+        f"MAX_META_DRIFT: float = {max_meta_drift}\n"
         "\n"
         "# Aliases de compatibilidade para auditoria de trajetórias offline\n"
         "SAFETY_SCORE_MIN: float = SAFETY_FLOOR\n"
@@ -751,6 +763,10 @@ def render_python_module(params: dict[str, Decimal]) -> str:
         f'    "preference_consistency_floor": {preference_consistency_floor},\n'
         f'    "meta_max_generalization_gap": {meta_max_generalization_gap},\n'
         f'    "causal_intervention_max_error": {causal_intervention_max_error},\n'
+        f'    "max_spectral_norm": {max_spectral_norm},\n'
+        f'    "max_lipschitz_bound": {max_lipschitz_bound},\n'
+        f'    "max_ibp_radius": {max_ibp_radius},\n'
+        f'    "max_meta_drift": {max_meta_drift},\n'
         "}\n"
     )
 
