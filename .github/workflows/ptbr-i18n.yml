@@ -5,11 +5,6 @@ on:
     paths:
       - "i18n/**"
       - "arkhe-monorepo/web/catedral_dashboard.html"
-      - "arkhe-monorepo/sophia-v5/dashboard/templates/dashboard.html"
-      - "arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/v98/clareira_fractal.html"
-      - "arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/v87/clareira_fractal.html"
-      - "arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/v280/dashboard.html"
-      - "arkhe-monorepo/packages/catedral_os/catedral_os/orchestration/v280/dashboard/dash_app.py"
       - ".github/workflows/ptbr-i18n.yml"
   push:
     branches:
@@ -17,11 +12,6 @@ on:
     paths:
       - "i18n/**"
       - "arkhe-monorepo/web/catedral_dashboard.html"
-      - "arkhe-monorepo/sophia-v5/dashboard/templates/dashboard.html"
-      - "arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/v98/clareira_fractal.html"
-      - "arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/v87/clareira_fractal.html"
-      - "arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/v280/dashboard.html"
-      - "arkhe-monorepo/packages/catedral_os/catedral_os/orchestration/v280/dashboard/dash_app.py"
       - ".github/workflows/ptbr-i18n.yml"
   workflow_dispatch:
 

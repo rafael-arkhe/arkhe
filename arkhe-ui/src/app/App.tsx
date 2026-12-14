@@ -1,10 +1,9 @@
 import { TabPanel, useLiveAnnouncer, useLocale } from '@arkhe/ui';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
+import { ActiveTrustRootStrip } from './ActiveTrustRootStrip';
 import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
-import { TrustRootDrawer } from './TrustRootDrawer';
 import { TrustRootProvider, useOptionalTrustRoots, useTrustRoots } from './TrustRootProvider';
-import { TrustRootSelector } from './TrustRootSelector';
 import { TrustRootsView } from './TrustRootsView';
 import { VerifierShell, type VerifierShellTab } from './VerifierShell';
 import { LegacyAttestationPanel } from './verification/LegacyAttestationPanel';
@@ -19,15 +18,18 @@ function AppShell() {
   const { announce } = useLiveAnnouncer();
   const [mode, setMode] = useState<VerifierMode>('ovb');
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [legacyTrustRootJson, setLegacyTrustRootJson] = useState(activeProfile.trustRootJson);
   const topbarTriggerRef = useRef<HTMLButtonElement | null>(null);
   const { wasm, onRetryWasm, onRestartVerifier } = useWasmVerifier();
 
-  const openTrustRoots = useCallback(() => {
-    setDrawerOpen(true);
-  }, []);
+  useEffect(() => {
+    if (activeProfile.id) {
+      setLegacyTrustRootJson(activeProfile.trustRootJson);
+    }
+  }, [activeProfile.id, activeProfile.trustRootJson]);
 
-  const closeTrustRoots = useCallback(() => {
-    setDrawerOpen(false);
+  const openTrustRoots = useCallback(() => {
+    setMode('trust-roots');
   }, []);
 
   useEffect(() => {
@@ -142,25 +144,43 @@ function AppShell() {
           <LegacyAttestationPanel
             wasm={wasm}
             initialAttestationJson={VALID_SAMPLE_ATTESTATION_JSON}
-            trustRootJson={activeProfile.trustRootJson}
+            trustRootJson={legacyTrustRootJson}
+            onTrustRootJsonChange={setLegacyTrustRootJson}
             trustRootProfilesSlot={
-              <TrustRootSelector verifyApi={wasm.kind === 'ready' ? wasm.api : null} />
+              <TrustRootSelector
+                verifyApi={wasm.kind === 'ready' ? wasm.api : null}
+                trustRootJson={legacyTrustRootJson}
+                onTrustRootJsonChange={setLegacyTrustRootJson}
+              />
             }
+            onAnnounceResult={(message) => {
+              if (message) {
+                announce(message, 'polite');
+              }
+            }}
           />
         </TabPanel>
 
-        <TabPanel value="trust-roots">
-          <TrustRootsView verifyApi={wasm.kind === 'ready' ? wasm.api : null} />
-        </TabPanel>
-      </VerifierShell>
+      <TabPanel value="legacy-json">
+        <LegacyAttestationPanel
+          wasm={wasm}
+          initialAttestationJson={VALID_SAMPLE_ATTESTATION_JSON}
+          trustRootJson={activeProfile.trustRootJson}
+          hideTrustRootEditor={true}
+          trustRootProfilesSlot={
+            <ActiveTrustRootStrip
+              verifyApi={wasm.kind === 'ready' ? wasm.api : null}
+              onOpenTrustRoots={openTrustRoots}
+              testIdPrefix="legacy"
+            />
+          }
+        />
+      </TabPanel>
 
-      <TrustRootDrawer
-        open={drawerOpen}
-        onClose={closeTrustRoots}
-        verifyApi={wasm.kind === 'ready' ? wasm.api : null}
-        fallbackFocusRef={topbarTriggerRef}
-      />
-    </>
+      <TabPanel value="trust-roots">
+        <TrustRootsView verifyApi={wasm.kind === 'ready' ? wasm.api : null} />
+      </TabPanel>
+    </VerifierShell>
   );
 }
 

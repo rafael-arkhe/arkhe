@@ -224,7 +224,10 @@ describe('ensure-wasm.mjs prebuilt artifact verification & tamper detection', ()
     const tmpDir = makeTempDir();
     const { manifestPath } = makeFixtureBundle(tmpDir);
 
-    const loaded = loadToolchainManifest(manifestPath);
+    const loaded = loadToolchainManifest(manifestPath) as {
+      wasmBindgenCli: { version: string };
+      wasmArtifact: { crate: string };
+    };
     expect(loaded.wasmBindgenCli.version).toBe('0.2.126');
     expect(loaded.wasmArtifact.crate).toBe('arkhe-verify-wasm');
 

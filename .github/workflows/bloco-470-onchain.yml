@@ -1,0 +1,32 @@
+name: Bloco 470 Onchain Foundry CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'arkhe-monorepo/bloco_470/onchain/**'
+      - '.github/workflows/bloco-470-onchain.yml'
+      - '.github/workflows/reusable-foundry-lint-and-test.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'arkhe-monorepo/bloco_470/onchain/**'
+      - '.github/workflows/bloco-470-onchain.yml'
+      - '.github/workflows/reusable-foundry-lint-and-test.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  foundry-tests:
+    name: bloco_470/onchain (fmt + solhint + build + test)
+    uses: ./.github/workflows/reusable-foundry-lint-and-test.yml
+    with:
+      working_directory: arkhe-monorepo/bloco_470/onchain
+      install_forge_std: true
+      forge_test_args: "-vvv"
