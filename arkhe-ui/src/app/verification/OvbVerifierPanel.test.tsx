@@ -1120,3 +1120,334 @@ describe('OvbVerifierPanel ephemeral isolation, cancel, and recovery modal', () 
     expect(tamperOptions).toMatchObject({ locale: 'en' });
   });
 });
+
+describe('OvbVerifierPanel folder intake, table filters, and batch SARIF export', () => {
+  afterEach(() => {
+    cleanupAll();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  function makeRelativeOvbFile(name: string, relativePath: string, markerByte: number): File {
+    const file = new File([new Uint8Array([markerByte, 0xaa, 0xbb, 0xcc])], name, {
+      type: 'application/octet-stream',
+    });
+    Object.defineProperty(file, 'webkitRelativePath', {
+      configurable: true,
+      value: relativePath,
+    });
+    return file;
+  }
+
+  it('renders folder picker only when directory selection is supported and queues nested folder files with relative paths and intake notice', async () => {
+    const verifyOvbBundle = vi.fn(async (bundle: OvbBundleInput) => {
+      const bytes = await readOvbBundleBytes(bundle);
+      const isFailed = bytes[0] === 2;
+      return makeFullReport(isFailed);
+    });
+    const api = makeVerifyApi(verifyOvbBundle);
+
+    // Hidden when directorySelectionSupported={false}
+    const hiddenRender = render(
+      <LocaleProvider defaultLocale="en" storageKey="test-ovb-folder-hidden">
+        <OvbVerifierPanel wasm={{ kind: 'ready', api }} directorySelectionSupported={false} />
+      </LocaleProvider>,
+    );
+    expect(hiddenRender.container.querySelector('[data-testid="ovb-folder-input"]')).toBeNull();
+    cleanupAll();
+
+    // Visible when directorySelectionSupported={true}
+    const { container } = render(
+      <LocaleProvider defaultLocale="en" storageKey="test-ovb-folder-intake">
+        <LiveAnnouncerProvider>
+          <OvbVerifierPanel wasm={{ kind: 'ready', api }} directorySelectionSupported={true} />
+        </LiveAnnouncerProvider>
+      </LocaleProvider>,
+    );
+    await flushAsync();
+
+    // Clear initial demo entry
+    click(container.querySelector('[data-testid="btn-clear-history"]') as HTMLElement);
+    await flushAsync();
+
+    const folderInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="ovb-folder-input"]',
+    );
+    expect(folderInput).not.toBeNull();
+    expect(folderInput?.getAttribute('webkitdirectory')).toBe('');
+    expect(folderInput?.tabIndex).toBe(-1);
+    expect(folderInput?.getAttribute('aria-hidden')).toBe('true');
+
+    const folderFiles = [
+      makeRelativeOvbFile('01-auth.ovb', 'release-2026.12/core/01-auth.ovb', 1),
+      makeRelativeOvbFile('02-billing.ovb', 'release-2026.12/core/02-billing.ovb', 2),
+      makeRelativeOvbFile('03-edge.ovb', 'release-2026.12/edge/03-edge.ovb', 3),
+      makeRelativeOvbFile('README.md', 'release-2026.12/README.md', 99),
+    ];
+
+    Object.defineProperty(folderInput, 'files', {
+      configurable: true,
+      value: folderFiles,
+    });
+    act(() => {
+      folderInput?.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await flushAsync();
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 80));
+    });
+
+    // Relative paths preserved in ovb-history-table
+    const rows = Array.from(container.querySelectorAll('[data-testid="ovb-history-row"]'));
+    expect(rows.map((r) => r.getAttribute('data-bundle-name'))).toEqual([
+      'release-2026.12/core/01-auth.ovb',
+      'release-2026.12/core/02-billing.ovb',
+      'release-2026.12/edge/03-edge.ovb',
+    ]);
+
+    // Intake notice mentions folder and ignored non-.ovb file
+    const notice = container.querySelector('[data-testid="ovb-intake-notice"]');
+    expect(notice).not.toBeNull();
+    expect(notice?.textContent).toContain('release-2026.12');
+    expect(notice?.textContent).toContain('1 non-.ovb file ignored');
+  });
+
+  it('recursively traverses dropped directory entries via webkitGetAsEntry', async () => {
+    const verifyOvbBundle = vi.fn(async () => makeFullReport(false));
+    const api = makeVerifyApi(verifyOvbBundle);
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="en" storageKey="test-ovb-folder-drop">
+        <LiveAnnouncerProvider>
+          <OvbVerifierPanel wasm={{ kind: 'ready', api }} directorySelectionSupported={true} />
+        </LiveAnnouncerProvider>
+      </LocaleProvider>,
+    );
+    await flushAsync();
+
+    click(container.querySelector('[data-testid="btn-clear-history"]') as HTMLElement);
+    await flushAsync();
+
+    const makeFileEntry = (name: string, byte: number) => ({
+      isFile: true as const,
+      isDirectory: false as const,
+      name,
+      file: (cb: (f: File) => void) => cb(new File([new Uint8Array([byte, 1, 2])], name)),
+    });
+    const makeDirEntry = (name: string, children: unknown[]) => ({
+      isFile: false as const,
+      isDirectory: true as const,
+      name,
+      createReader: () => {
+        let done = false;
+        return {
+          readEntries: (cb: (entries: unknown[]) => void) => {
+            if (done) {
+              cb([]);
+              return;
+            }
+            done = true;
+            cb(children);
+          },
+        };
+      },
+    });
+
+    const rootDir = makeDirEntry('release-drop', [
+      makeFileEntry('notes.txt', 9),
+      makeDirEntry('services', [makeFileEntry('api.ovb', 1), makeFileEntry('worker.ovb', 2)]),
+    ]);
+
+    const dropzone = container.querySelector<HTMLElement>('[data-testid="ovb-dropzone"]');
+    const dropEvent = new Event('drop', { bubbles: true, cancelable: true }) as DragEvent;
+    Object.defineProperty(dropEvent, 'dataTransfer', {
+      value: {
+        items: [{ kind: 'file', webkitGetAsEntry: () => rootDir }],
+        files: [],
+      },
+    });
+
+    await act(async () => {
+      dropzone?.dispatchEvent(dropEvent);
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 80));
+    });
+
+    const rows = Array.from(container.querySelectorAll('[data-testid="ovb-history-row"]'));
+    expect(rows.map((r) => r.getAttribute('data-bundle-name'))).toEqual([
+      'release-drop/services/api.ovb',
+      'release-drop/services/worker.ovb',
+    ]);
+    expect(container.querySelector('[data-testid="ovb-intake-notice"]')?.textContent).toContain(
+      '1 non-.ovb file ignored',
+    );
+  });
+
+  it('filters rows by status tab and path search, bounds arrow-key navigation to filtered rows, and exports batch SARIF', async () => {
+    const verifyOvbBundle = vi.fn(async (bundle: OvbBundleInput) => {
+      const bytes = await readOvbBundleBytes(bundle);
+      const isFailed = bytes[0] === 2 || bytes[0] === 4;
+      return makeFullReport(isFailed);
+    });
+    const api = makeVerifyApi(verifyOvbBundle);
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="en" storageKey="test-ovb-filter-sarif">
+        <LiveAnnouncerProvider>
+          <OvbVerifierPanel wasm={{ kind: 'ready', api }} directorySelectionSupported={true} />
+        </LiveAnnouncerProvider>
+      </LocaleProvider>,
+    );
+    await flushAsync();
+
+    click(container.querySelector('[data-testid="btn-clear-history"]') as HTMLElement);
+    await flushAsync();
+
+    const folderInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="ovb-folder-input"]',
+    );
+    const folderFiles = [
+      makeRelativeOvbFile('01-auth.ovb', 'release-2026.12/core/01-auth.ovb', 1),
+      makeRelativeOvbFile('02-billing.ovb', 'release-2026.12/core/02-billing.ovb', 2),
+      makeRelativeOvbFile('03-ledger.ovb', 'release-2026.12/core/03-ledger.ovb', 3),
+      makeRelativeOvbFile('04-payments.ovb', 'release-2026.12/edge/04-payments.ovb', 4),
+    ];
+
+    Object.defineProperty(folderInput, 'files', {
+      configurable: true,
+      value: folderFiles,
+    });
+    act(() => {
+      folderInput?.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 100));
+    });
+
+    // All 4 rows visible initially
+    expect(container.querySelectorAll('[data-testid="ovb-history-row"]')).toHaveLength(4);
+
+    // Filter to Failed (2 rows)
+    const failedTab = container.querySelector<HTMLButtonElement>(
+      '[data-testid="ovb-filter-tab-failed"]',
+    );
+    expect(failedTab?.textContent).toContain('Failed (2)');
+    if (failedTab) click(failedTab);
+    expect(failedTab?.getAttribute('aria-selected')).toBe('true');
+
+    const failedRows = Array.from(container.querySelectorAll('[data-testid="ovb-history-row"]'));
+    expect(failedRows.map((r) => r.getAttribute('data-bundle-name'))).toEqual([
+      'release-2026.12/core/02-billing.ovb',
+      'release-2026.12/edge/04-payments.ovb',
+    ]);
+
+    // Session summary still reflects all 4 bundles (not cleared)
+    expect(container.querySelector('[data-testid="ovb-batch-summary"]')?.textContent).toContain(
+      '4 bundles',
+    );
+
+    // Keyboard navigation operates on the 2 filtered rows (ArrowDown moves from 0 -> 1 and stops at 1)
+    const filteredButtons = container.querySelectorAll<HTMLButtonElement>(
+      '.ovb-history-row__select',
+    );
+    expect(filteredButtons).toHaveLength(2);
+    filteredButtons[0]?.focus();
+    act(() => {
+      filteredButtons[0]?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(filteredButtons[1]);
+
+    // ArrowDown at the end of filtered list stays on last filtered row
+    act(() => {
+      filteredButtons[1]?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(filteredButtons[1]);
+
+    // Home returns to first filtered row
+    act(() => {
+      filteredButtons[1]?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(filteredButtons[0]);
+
+    // Path search narrows further to 1 row
+    const searchInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="ovb-history-search"]',
+    );
+    expect(searchInput).not.toBeNull();
+    act(() => {
+      if (searchInput) {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+        setter?.call(searchInput, 'billing');
+        searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    });
+    const searchedRows = Array.from(container.querySelectorAll('[data-testid="ovb-history-row"]'));
+    expect(searchedRows.map((r) => r.getAttribute('data-bundle-name'))).toEqual([
+      'release-2026.12/core/02-billing.ovb',
+    ]);
+
+    // Non-matching search shows empty-filter message
+    act(() => {
+      if (searchInput) {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+        setter?.call(searchInput, 'nonexistent-service');
+        searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    });
+    expect(container.querySelector('[data-testid="ovb-history-no-matches"]')).not.toBeNull();
+
+    // Export SARIF button downloads a valid SARIF v2.1.0 report with relative bundle URIs
+    const capturedBlobs: Blob[] = [];
+    const createObjectURL = vi.fn((blob: Blob) => {
+      capturedBlobs.push(blob);
+      return 'blob:mock-sarif-batch';
+    });
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal('URL', {
+      ...URL,
+      createObjectURL,
+      revokeObjectURL,
+    });
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => undefined);
+
+    const exportSarifBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-export-batch-sarif"]',
+    );
+    expect(exportSarifBtn).not.toBeNull();
+    expect(exportSarifBtn?.disabled).toBe(false);
+    if (exportSarifBtn) click(exportSarifBtn);
+
+    expect(createObjectURL).toHaveBeenCalledTimes(1);
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    const sarifText = await capturedBlobs[0]?.text();
+    const parsedSarif = JSON.parse(sarifText ?? '{}') as {
+      version: string;
+      runs: Array<{
+        results: Array<{
+          locations: Array<{ physicalLocation: { artifactLocation: { uri: string } } }>;
+        }>;
+      }>;
+    };
+    expect(parsedSarif.version).toBe('2.1.0');
+    const uris = new Set(
+      parsedSarif.runs[0]?.results.map(
+        (r) => r.locations[0]?.physicalLocation.artifactLocation.uri,
+      ),
+    );
+    expect(uris.has('release-2026.12/core/02-billing.ovb')).toBe(true);
+    expect(uris.has('release-2026.12/edge/04-payments.ovb')).toBe(true);
+
+    const polite = container.querySelector('[data-slot="live-announcer-polite"]');
+    expect(polite?.textContent).toContain('arkhe-ovb-batch-report.sarif');
+  });
+});

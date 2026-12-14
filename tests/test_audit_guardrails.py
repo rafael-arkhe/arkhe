@@ -1,113 +1,138 @@
-"""Unit tests for tools/scripts/audit_guardrails.py."""
+"""Unit tests for tools/scripts/audit_guardrails.py lint coverage checks."""
 
 from __future__ import annotations
 
-import importlib.util
+import json
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-MODULE_PATH = Path(__file__).resolve().parents[1] / "tools" / "scripts" / "audit_guardrails.py"
-SPEC = importlib.util.spec_from_file_location("audit_guardrails", MODULE_PATH)
-assert SPEC is not None and SPEC.loader is not None
-audit_guardrails = importlib.util.module_from_spec(SPEC)
-sys.modules["audit_guardrails"] = audit_guardrails
-SPEC.loader.exec_module(audit_guardrails)
+SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "tools" / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import audit_guardrails  # noqa: E402
 
 
-def _write_minimal_passing_repo(root: Path) -> None:
-    (root / "Cargo.toml").write_text(
-        '[package]\nname = "demo"\nversion = "0.1.0"\nedition = "2021"\n',
-        encoding="utf-8",
-    )
-    (root / "scripts").mkdir(parents=True, exist_ok=True)
-    (root / "scripts" / "check_demo.py").write_text("print('ok')\n", encoding="utf-8")
-    (root / ".github" / "workflows").mkdir(parents=True, exist_ok=True)
-    (root / ".github" / "workflows" / "ci.yml").write_text(
-        "name: ci\n"
-        "on: [pull_request]\n"
-        "jobs:\n"
-        "  lint:\n"
-        "    runs-on: ubuntu-latest\n"
-        "    steps:\n"
-        "      - run: python3 scripts/check_demo.py\n",
-        encoding="utf-8",
-    )
-    (root / ".pre-commit-config.yaml").write_text(
-        "repos:\n"
-        "  - repo: local\n"
-        "    hooks:\n"
-        "      - id: demo-check\n"
-        "        name: Demo check\n"
-        "        entry: python3 scripts/check_demo.py\n"
-        "        language: system\n"
-        "        pass_filenames: false\n",
-        encoding="utf-8",
-    )
-    (root / "AGENTS.md").write_text(
-        "# AGENTS.md\n\n"
-        "Workflow: `.github/workflows/ci.yml` (job `lint`).\n\n"
-        "```bash\n"
-        "python3 scripts/check_demo.py\n"
-        "```\n",
-        encoding="utf-8",
-    )
+class TestAuditGuardrailsLintCoverage(unittest.TestCase):
+    def _write(self, root: Path, rel: str, content: str) -> None:
+        target = root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
 
-
-class AuditGuardrailsTests(unittest.TestCase):
-    def test_valid_repo_passes(self) -> None:
+    def test_passes_when_foundry_and_js_packages_are_wired(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            _write_minimal_passing_repo(root)
-            rc = audit_guardrails.main(["--repo-root", str(root)])
-            self.assertEqual(rc, 0)
+            self._write(root, "contracts/demo/foundry.toml", '[profile.default]\nsrc = "src"\n')
+            self._write(
+                root, "contracts/demo/.solhint.json", '{"extends": "solhint:recommended"}\n'
+            )
+            self._write(
+                root,
+                "web/package.json",
+                json.dumps(
+                    {
+                        "name": "@arkhe/web",
+                        "scripts": {
+                            "lint": "biome check --error-on-warnings .",
+                            "typecheck": "tsc --noEmit",
+                        },
+                    }
+                ),
+            )
+            self._write(
+                root,
+                ".github/workflows/foundry.yml",
+                (
+                    "jobs:\n"
+                    "  demo:\n"
+                    "    uses: ./.github/workflows/reusable-foundry-lint-and-test.yml\n"
+                    "    with:\n"
+                    "      working_directory: contracts/demo\n"
+                ),
+            )
+            self._write(
+                root,
+                ".github/workflows/js.yml",
+                (
+                    "jobs:\n"
+                    "  web:\n"
+                    "    uses: ./.github/workflows/reusable-js-lint.yml\n"
+                    "    with:\n"
+                    "      working_directory: web\n"
+                    "      lint_command: npm run lint\n"
+                    "      typecheck_command: npm run typecheck\n"
+                ),
+            )
+            self._write(
+                root,
+                ".pre-commit-config.yaml",
+                (
+                    "repos:\n"
+                    "  - repo: local\n"
+                    "    hooks:\n"
+                    "      - id: foundry-fmt-demo\n"
+                    "        name: fmt\n"
+                    "        entry: bash -c 'cd contracts/demo && forge fmt --check'\n"
+                    "        language: system\n"
+                    "      - id: solhint-demo\n"
+                    "        name: solhint\n"
+                    "        entry: bash -c 'cd contracts/demo && solhint \"src/**/*.sol\"'\n"
+                    "        language: system\n"
+                    "      - id: web-lint\n"
+                    "        name: web lint\n"
+                    "        entry: npm --prefix web run lint\n"
+                    "        language: system\n"
+                    "      - id: web-typecheck\n"
+                    "        name: web typecheck\n"
+                    "        entry: npm --prefix web run typecheck\n"
+                    "        language: system\n"
+                ),
+            )
 
-    def test_duplicate_cargo_toml_key_fails_with_file_and_line(self) -> None:
+            findings = audit_guardrails.validate_lint_coverage(
+                root, ".github/workflows", ".pre-commit-config.yaml"
+            )
+            self.assertEqual(findings, [])
+
+    def test_fails_when_foundry_toml_is_unwired(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            _write_minimal_passing_repo(root)
-            crate_dir = root / "crates" / "bad-crate"
-            crate_dir.mkdir(parents=True)
-            (crate_dir / "Cargo.toml").write_text(
-                "[package]\n"
-                'name = "bad-crate"\n'
-                'version = "0.1.0"\n'
-                "\n"
-                "[dependencies]\n"
-                'tracing = "0.1"\n'
-                'tracing = "0.1"\n',
-                encoding="utf-8",
-            )
-            findings = audit_guardrails.validate_cargo_toml_files(root)
-            self.assertEqual(len(findings), 1)
-            self.assertEqual(findings[0].category, "toml-preflight")
-            self.assertEqual(findings[0].file, "crates/bad-crate/Cargo.toml")
-            self.assertEqual(findings[0].line, 7)
-            self.assertEqual(audit_guardrails.main(["--repo-root", str(root)]), 1)
+            self._write(root, "contracts/unwired/foundry.toml", '[profile.default]\nsrc = "src"\n')
+            self._write(root, ".github/workflows/ci.yml", "name: CI\njobs: {}\n")
+            self._write(root, ".pre-commit-config.yaml", "repos: []\n")
 
-    def test_ci_parity_catches_missing_precommit_and_agents_entry(self) -> None:
+            findings = audit_guardrails.validate_lint_coverage(
+                root, ".github/workflows", ".pre-commit-config.yaml"
+            )
+            messages = "\n".join(f.message for f in findings)
+            self.assertIn("contracts/unwired", messages)
+            self.assertIn(".solhint.json", messages)
+            self.assertIn("reusable-foundry-lint-and-test.yml", messages)
+
+    def test_fails_when_package_json_lint_script_is_unwired(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            _write_minimal_passing_repo(root)
-            (root / "scripts" / "check_unmapped.py").write_text("print('ok')\n", encoding="utf-8")
-            (root / ".github" / "workflows" / "ci.yml").write_text(
-                "name: ci\n"
-                "on: [pull_request]\n"
-                "jobs:\n"
-                "  lint:\n"
-                "    runs-on: ubuntu-latest\n"
-                "    steps:\n"
-                "      - run: python3 scripts/check_demo.py\n"
-                "      - run: python3 scripts/check_unmapped.py\n",
-                encoding="utf-8",
+            self._write(
+                root,
+                "packages/unwired-ui/package.json",
+                json.dumps(
+                    {
+                        "name": "@arkhe/unwired-ui",
+                        "scripts": {"lint": "biome check --error-on-warnings ."},
+                    }
+                ),
             )
-            findings = audit_guardrails.validate_ci_local_parity(
-                root, ".github/workflows", ".pre-commit-config.yaml", "AGENTS.md"
+            self._write(root, ".github/workflows/ci.yml", "name: CI\njobs: {}\n")
+            self._write(root, ".pre-commit-config.yaml", "repos: []\n")
+
+            findings = audit_guardrails.validate_lint_coverage(
+                root, ".github/workflows", ".pre-commit-config.yaml"
             )
-            self.assertEqual(len(findings), 2)
-            self.assertTrue(all(f.category == "ci-parity" for f in findings))
-            self.assertEqual(audit_guardrails.main(["--repo-root", str(root)]), 1)
+            messages = "\n".join(f.message for f in findings)
+            self.assertIn("packages/unwired-ui/package.json", messages)
+            self.assertIn("reusable-js-lint.yml", messages)
 
 
 if __name__ == "__main__":
