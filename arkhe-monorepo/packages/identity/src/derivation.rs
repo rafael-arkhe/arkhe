@@ -71,11 +71,14 @@ pub mod pqc {
         Ok((pk_vec, sk_vec))
     }
 
+    /// Contexto FIPS 204 nomeado registrado em `arkhe-verify-primitives` (`Fips204Context::IdentityV1`).
+    pub const FIPS204_CTX_IDENTITY_V1: &[u8] = b"arkhe-identity-v1";
+
     pub fn ml_dsa_65_sign(sk: &[u8], message: &[u8]) -> Result<Vec<u8>, IdentityError> {
         let signing_key = MlDsa65PrivateKey::from_bytes(sk)
             .map_err(|e| IdentityError::Pqc(format!("invalid sk: {e}")))?;
         let sig = signing_key
-            .sign_deterministic(message, &[])
+            .sign_deterministic(message, FIPS204_CTX_IDENTITY_V1)
             .map_err(|e| IdentityError::Pqc(format!("sign failed: {e}")))?;
         Ok(sig.to_vec())
     }
@@ -85,7 +88,7 @@ pub mod pqc {
         message: &[u8],
         signature: &[u8],
     ) -> Result<bool, IdentityError> {
-        match verify_ml_dsa_65(pk, message, signature, &[]) {
+        match verify_ml_dsa_65(pk, message, signature, FIPS204_CTX_IDENTITY_V1) {
             Ok(()) => Ok(true),
             Err(PqcError::InvalidSignature | PqcError::InvalidPublicKey) => Ok(false),
             Err(e) => Err(IdentityError::Pqc(format!("{e}"))),
