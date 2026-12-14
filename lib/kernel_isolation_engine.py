@@ -259,6 +259,168 @@ class AnomalyRecord:
         return self.seal
 
 
+@dataclass
+class GlobalEStopStatus:
+    """Estado global de E-stop retornado pelo `arkhe-safety-gateway` via socket Unix."""
+
+    ok: bool
+    estop_active: bool
+    safety_state: str
+    code: str
+    watchdog_level: str = "UNKNOWN"
+    watchdog_stage: str | None = None
+    hardware_estop_active: bool = False
+    external_heartbeat_fresh: bool = False
+    external_heartbeat_ttl_remaining_secs: int | None = None
+    peer_uid: int | None = None
+    error: str | None = None
+    fail_closed: bool = False
+
+    @property
+    def is_nominal(self) -> bool:
+        """Retorna True somente quando o estado global está comprovadamente nominal."""
+        return (
+            self.ok
+            and not self.estop_active
+            and not self.fail_closed
+            and not self.hardware_estop_active
+            and self.external_heartbeat_fresh
+            and self.safety_state.lower() == "nominal"
+        )
+
+    @classmethod
+    def make_fail_closed(cls, reason: str, code: str = "FAIL_CLOSED") -> "GlobalEStopStatus":
+        return cls(
+            ok=False,
+            estop_active=True,
+            safety_state="fail_closed",
+            code=code,
+            watchdog_level="UNKNOWN",
+            watchdog_stage=None,
+            hardware_estop_active=False,
+            external_heartbeat_fresh=False,
+            external_heartbeat_ttl_remaining_secs=None,
+            peer_uid=None,
+            error=f"FAIL_CLOSED: {reason}",
+            fail_closed=True,
+        )
+
+
+class SafetyGatewayClient:
+    """
+    Cliente Unix-socket fail-closed (apenas stdlib) para o endpoint administrativo
+    autenticado via `SO_PEERCRED` do `arkhe-safety-gateway`.
+
+    Não realiza cache otimista de estado nominal: cada chamada consulta o gateway
+    ao vivo com timeout estrito e falha fechado em caso de indisponibilidade,
+    timeout, EOF abrupto ou resposta JSON inválida.
+    """
+
+    def __init__(
+        self,
+        socket_path: str | os.PathLike[str],
+        timeout_ms: int = DEFAULT_SAFETY_GATEWAY_TIMEOUT_MS,
+    ) -> None:
+        self.socket_path = os.fspath(socket_path)
+        self.timeout_secs = max(0.01, timeout_ms / 1000.0)
+
+    @classmethod
+    def from_env(cls) -> "SafetyGatewayClient | None":
+        raw_path = os.environ.get(SAFETY_GATEWAY_ADMIN_SOCKET_ENV, "").strip()
+        if not raw_path:
+            return None
+        raw_timeout = os.environ.get(SAFETY_GATEWAY_TIMEOUT_MS_ENV, "").strip()
+        try:
+            timeout_ms = int(raw_timeout) if raw_timeout else DEFAULT_SAFETY_GATEWAY_TIMEOUT_MS
+            if timeout_ms <= 0:
+                timeout_ms = DEFAULT_SAFETY_GATEWAY_TIMEOUT_MS
+        except ValueError:
+            timeout_ms = DEFAULT_SAFETY_GATEWAY_TIMEOUT_MS
+        return cls(raw_path, timeout_ms=timeout_ms)
+
+    def _send_command(self, payload: dict[str, Any]) -> GlobalEStopStatus:
+        encoded = (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                sock.settimeout(self.timeout_secs)
+                sock.connect(self.socket_path)
+                sock.sendall(encoded)
+                chunks: list[bytes] = []
+                total = 0
+                while True:
+                    chunk = sock.recv(4096)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > MAX_GATEWAY_ADMIN_LINE_BYTES:
+                        return GlobalEStopStatus.make_fail_closed(
+                            "resposta do gateway excedeu limite maximo de bytes"
+                        )
+                    chunks.append(chunk)
+                    if b"\n" in chunk:
+                        break
+        except OSError as exc:
+            return GlobalEStopStatus.make_fail_closed(
+                f"falha de comunicacao com arkhe-safety-gateway ({self.socket_path}): {exc}"
+            )
+
+        raw_line = b"".join(chunks).split(b"\n", 1)[0].strip()
+        if not raw_line:
+            return GlobalEStopStatus.make_fail_closed(
+                "gateway encerrou a conexao sem resposta (EOF)"
+            )
+
+        try:
+            data = json.loads(raw_line.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            return GlobalEStopStatus.make_fail_closed(f"JSON invalido do gateway: {exc}")
+
+        if not isinstance(data, dict):
+            return GlobalEStopStatus.make_fail_closed("resposta JSON do gateway nao e objeto")
+
+        try:
+            ok = bool(data["ok"])
+            estop_active = bool(data["estop_active"])
+            safety_state = str(data["safety_state"])
+            code = str(data["code"])
+        except KeyError as exc:
+            return GlobalEStopStatus.make_fail_closed(
+                f"campo obrigatorio ausente na resposta do gateway: {exc}"
+            )
+
+        ttl_raw = data.get("external_heartbeat_ttl_remaining_secs")
+        ttl_secs = int(ttl_raw) if isinstance(ttl_raw, int) else None
+        peer_uid_raw = data.get("peer_uid")
+        peer_uid = int(peer_uid_raw) if isinstance(peer_uid_raw, int) else None
+        error_raw = data.get("error")
+        error_str = str(error_raw) if error_raw is not None else None
+
+        return GlobalEStopStatus(
+            ok=ok,
+            estop_active=estop_active,
+            safety_state=safety_state,
+            code=code,
+            watchdog_level=str(data.get("watchdog_level", "UNKNOWN")),
+            watchdog_stage=(
+                str(data["watchdog_stage"]) if data.get("watchdog_stage") is not None else None
+            ),
+            hardware_estop_active=bool(data.get("hardware_estop_active", False)),
+            external_heartbeat_fresh=bool(data.get("external_heartbeat_fresh", False)),
+            external_heartbeat_ttl_remaining_secs=ttl_secs,
+            peer_uid=peer_uid,
+            error=error_str,
+            fail_closed=False,
+        )
+
+    def query_status(self) -> GlobalEStopStatus:
+        """Consulta ao vivo o estado global de E-stop no `arkhe-safety-gateway`."""
+        return self._send_command({"command": "status"})
+
+    def trigger_e_stop(self, reason: str) -> GlobalEStopStatus:
+        """Envia comando de parada emergencial (`trigger_e_stop`) ao gateway."""
+        return self._send_command({"command": "trigger_e_stop", "reason": reason})
+
+
 # ── Core Engine ─────────────────────────────────────────────────────
 
 
@@ -549,6 +711,53 @@ class KernelIsolationEngine:
     def get_active_anomalies(self) -> list[AnomalyRecord]:
         return [a for a in self.anomalies.values() if not a.resolved]
 
+    # ── Federated E-Stop Gateway ─────────────────────────────────
+
+    def query_global_estop_status(self) -> GlobalEStopStatus:
+        """
+        Consulta ao vivo o estado global de E-stop no `arkhe-safety-gateway`.
+        Falha fechado caso o cliente do gateway não esteja configurado ou inacessível.
+        """
+        if self.gateway_client is None:
+            return GlobalEStopStatus.make_fail_closed(
+                "gateway_client nao configurado para consulta de E-stop global"
+            )
+        return self.gateway_client.query_status()
+
+    def trigger_global_estop(
+        self, reason: str, triggered_by: str = "kernel_isolation_engine"
+    ) -> GlobalEStopStatus:
+        """
+        Aciona a parada emergencial global: trava todas as zonas locais em
+        `RegionStatus.LOCKED`, dispara todos os kill switches locais e envia
+        `trigger_e_stop` ao `arkhe-safety-gateway`.
+        """
+        for zone_id in list(self.zones.keys()):
+            self.update_zone_status(zone_id, RegionStatus.LOCKED, triggered_by=triggered_by)
+        for ks in self.kill_switches.values():
+            if not ks.triggered:
+                ks.armed = True
+                ks.trigger()
+
+        if self.gateway_client is None:
+            return GlobalEStopStatus.make_fail_closed(
+                f"gateway_client nao configurado ao acionar trigger_e_stop ({reason})"
+            )
+        return self.gateway_client.trigger_e_stop(reason)
+
+    def is_execution_allowed(self) -> bool:
+        """
+        Verifica se a execução está autorizada localmente (sem kill switch acionado
+        nem zona bloqueada) e globalmente no `arkhe-safety-gateway` (sem cache otimista).
+        """
+        if any(ks.triggered for ks in self.kill_switches.values()):
+            return False
+        if any(z.status == RegionStatus.LOCKED for z in self.zones.values()):
+            return False
+        if self.gateway_client is not None:
+            return self.gateway_client.query_status().is_nominal
+        return True
+
     # ── System Status ────────────────────────────────────────────
 
     def system_status(self) -> dict[str, Any]:
@@ -593,6 +802,10 @@ __all__ = [
     "SAFETY_DAEMON_SOCKET_ENV",
     "SafetyDaemonPropagationError",
     "KernelIsolationEngine",
+    "GlobalEStopStatus",
+    "SafetyGatewayClient",
+    "SAFETY_GATEWAY_ADMIN_SOCKET_ENV",
+    "SAFETY_GATEWAY_TIMEOUT_MS_ENV",
     "ZonePartition",
     "ZoneType",
     "RegionStatus",
