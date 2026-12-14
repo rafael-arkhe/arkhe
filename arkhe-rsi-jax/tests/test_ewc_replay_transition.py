@@ -7,6 +7,7 @@ import json
 import arkhe_chain_bridge
 import jax.numpy as jnp
 import numpy as np
+import pytest
 import rsi_core
 from jax import random
 
@@ -123,3 +124,75 @@ def test_training_loop_with_ewc_and_experience_replay_and_transition_export(tmp_
     assert loaded["fixed_point"]["delta_norm"] == bundle_a.delta_norm_fp
     assert loaded["continual_learning"]["ewc_lambda"] == 2.5
     assert loaded["continual_learning"]["replay_buffer_size"] == 3
+
+
+def test_run_training_loop_rejects_negative_and_ambiguous_ewc_replay_args():
+    st = rsi_core.RSIState(dim=4, key=random.PRNGKey(11))
+    key = random.PRNGKey(12)
+    params = _state_params(st)
+
+    for bad_kwargs in (
+        {"ewc_lambda": -0.1},
+        {"replay_buffer_size": -1},
+        {"replay_capacity": -1},
+        {"replay_weight": -0.5},
+        {"ewc_config": rsi_core.EWCConfig(enabled=True, ewc_lambda=-1.0)},
+        {"ewc_config": rsi_core.EWCConfig(enabled=True, fisher_ema_decay=1.5)},
+        {"replay_config": rsi_core.ReplayBufferConfig(enabled=True, capacity=-2)},
+        {"replay_config": rsi_core.ReplayBufferConfig(enabled=True, batch_size=-1)},
+        {"replay_config": rsi_core.ReplayBufferConfig(enabled=True, replay_weight=-0.1)},
+        {"ewc_config": rsi_core.EWCConfig(enabled=True, ewc_lambda=1.0), "ewc_lambda": 2.0},
+        {
+            "ewc_config": rsi_core.EWCConfig(enabled=True, ewc_lambda=1.0),
+            "ewc_reference_params": params,
+        },
+        {"ewc_reference_params": params, "ewc_anchor_params": params},
+        {"ewc_fisher_diag": params, "ewc_fisher": params},
+        {
+            "replay_config": rsi_core.ReplayBufferConfig(enabled=True, capacity=4),
+            "replay_buffer_size": 2,
+        },
+        {
+            "replay_config": rsi_core.ReplayBufferConfig(enabled=True, capacity=4),
+            "replay_weight": 0.2,
+        },
+        {"replay_buffer_size": 2, "replay_loss_fn": lambda p, buf, k: jnp.array(0.0)},
+    ):
+        with pytest.raises(ValueError):
+            rsi_core.run_training_loop(
+                st,
+                key,
+                loss_fn=_simple_loss,
+                steps=1,
+                lr=0.01,
+                n_samples=2,
+                **bad_kwargs,
+            )
+
+
+def test_disabled_ewc_and_replay_configs_match_default_bit_for_bit():
+    st = rsi_core.RSIState(dim=6, key=random.PRNGKey(21))
+    hist_default = rsi_core.run_training_loop(
+        st,
+        random.PRNGKey(22),
+        loss_fn=_simple_loss,
+        steps=3,
+        lr=0.01,
+        n_samples=4,
+    )
+    hist_disabled_cfg = rsi_core.run_training_loop(
+        st,
+        random.PRNGKey(22),
+        loss_fn=_simple_loss,
+        steps=3,
+        lr=0.01,
+        n_samples=4,
+        ewc_config=rsi_core.EWCConfig(enabled=False, ewc_lambda=10.0),
+        replay_config=rsi_core.ReplayBufferConfig(enabled=False, capacity=8),
+    )
+
+    assert set(hist_default.keys()) == set(hist_disabled_cfg.keys())
+    for metric in ("S", "P", "V", "F", "loss", "weight_norm"):
+        np.testing.assert_allclose(
+            hist_default[metric], hist_disabled_cfg[metric], rtol=0.0, atol=0.0
+        )
