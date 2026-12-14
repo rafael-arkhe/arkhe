@@ -14,7 +14,12 @@ use arkhe_agent_vm::{AAVMManager, AgentPolicy, LifecycleState};
 use arkhe_agi::{AgiCoordinator, SentencePlanner, TaskPlanner};
 use arkhe_core::{InMemoryAgentMemory, SafetyVerdict, SafetyVerifier};
 use arkhe_evidence_client::{EvidentialClient, FailClosedClient};
-use arkhe_inference::{ModelId, NullEngine, ToolDefinition};
+#[cfg(any(test, feature = "test-utils"))]
+use arkhe_inference::NullEngine;
+use arkhe_inference::{
+    InferenceEngine, InferenceError, InferenceRequest, InferenceResponse, InferenceResult, ModelId,
+    StreamChunk, ToolDefinition,
+};
 use arkhe_prompt_detector::{DetectionResult, DetectionVerdict, PromptInjectionDetector};
 use arkhe_rsi::{Registry, SledRegistryBackend};
 use arkhe_rsi_core::{CheckpointStatus, Digest, EvaluationResult, IterationRecord};
@@ -24,7 +29,7 @@ use async_trait::async_trait;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio::sync::{Mutex, RwLock};
+use tokio::sync::{mpsc, Mutex, RwLock};
 
 use crate::attestation::{
     compute_canonical_payload_digest, AttestationSource, AttestationVerifier,
@@ -417,10 +422,243 @@ pub fn default_rsi_registry_path() -> PathBuf {
     PathBuf::from("/var/lib/arkhe-agi-daemon/rsi-registry")
 }
 
+/// Configuração explícita do motor de inferência da camada cognitiva.
+///
+/// Em produção, a resolução é estritamente fail-closed: exige a feature
+/// `mistralrs-backend` habilitada em tempo de compilação e um caminho de pesos
+/// existente em disco (`ARKHE_INFERENCE_MODEL_PATH`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InferenceEngineConfig {
+    /// Identificador canônico do modelo (`familia/nome`).
+    pub model_id: ModelId,
+    /// Caminho para o arquivo ou diretório de pesos do modelo em disco.
+    pub model_path: Option<PathBuf>,
+}
+
+impl InferenceEngineConfig {
+    /// Retorna o [`ModelId`] padrão do planejador cognitivo do daemon.
+    pub fn default_model_id() -> ModelId {
+        ModelId::new("arkhe", "daemon-planner")
+    }
+
+    /// Converte uma string `familia/nome` (ou `nome`) em [`ModelId`],
+    /// rejeitando entradas vazias.
+    pub fn parse_model_id(raw: &str) -> Result<ModelId, DaemonError> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err(DaemonError::Cognition(
+                "ARKHE_INFERENCE_MODEL_ID não pode ser vazio".to_string(),
+            ));
+        }
+        if let Some((family, name)) = trimmed.split_once('/') {
+            let family = family.trim();
+            let name = name.trim();
+            if family.is_empty() || name.is_empty() {
+                return Err(DaemonError::Cognition(format!(
+                    "identificador de modelo inválido '{trimmed}': informe 'familia/nome' não vazios"
+                )));
+            }
+            Ok(ModelId::new(family, name))
+        } else {
+            Ok(ModelId::new("arkhe", trimmed))
+        }
+    }
+
+    /// Constrói a configuração a partir das variáveis de ambiente
+    /// `ARKHE_INFERENCE_MODEL_PATH` e `ARKHE_INFERENCE_MODEL_ID`.
+    pub fn from_env() -> Result<Self, DaemonError> {
+        let model_id = match std::env::var("ARKHE_INFERENCE_MODEL_ID") {
+            Ok(raw) if !raw.trim().is_empty() => Self::parse_model_id(&raw)?,
+            _ => Self::default_model_id(),
+        };
+        let model_path = std::env::var_os("ARKHE_INFERENCE_MODEL_PATH")
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from);
+        Ok(Self {
+            model_id,
+            model_path,
+        })
+    }
+
+    /// Cria uma configuração sem pesos informados (falha fechado na resolução).
+    pub fn unconfigured() -> Self {
+        Self {
+            model_id: Self::default_model_id(),
+            model_path: None,
+        }
+    }
+
+    /// Cria uma configuração apontando explicitamente para um caminho de pesos.
+    pub fn with_model_path(model_id: ModelId, model_path: impl Into<PathBuf>) -> Self {
+        Self {
+            model_id,
+            model_path: Some(model_path.into()),
+        }
+    }
+}
+
+/// Motor de inferência concreto selecionado pela camada cognitiva do daemon.
+///
+/// Substitui qualquer fallback silencioso para `NullEngine`: em produção,
+/// apenas o backend real (`MistralRsEngine` via `--features mistralrs-backend`
+/// com pesos válidos) pode ser resolvido via [`DaemonInferenceEngine::resolve`].
+pub enum DaemonInferenceEngine {
+    /// Backend real respaldado por `arkhe_inference::mistralrs_backend::MistralRsEngine`.
+    #[cfg(feature = "mistralrs-backend")]
+    MistralRs(arkhe_inference::mistralrs_backend::MistralRsEngine),
+    /// Variante determinística fail-closed que rejeita toda inferência quando
+    /// nenhum backend real está disponível.
+    FailClosed {
+        /// Identificador do modelo associado ao motor fail-closed.
+        model_id: ModelId,
+        /// Motivo explícito da indisponibilidade do motor real.
+        reason: String,
+    },
+    /// Motor nulo (`NullEngine`), restrito exclusivamente a builds de teste
+    /// (`#[cfg(any(test, feature = "test-utils"))]`).
+    #[cfg(any(test, feature = "test-utils"))]
+    Null(NullEngine),
+}
+
+impl DaemonInferenceEngine {
+    /// Resolve o motor de inferência real de forma estritamente fail-closed.
+    ///
+    /// Nunca recorre silenciosamente a `NullEngine`:
+    /// - Sem `--features mistralrs-backend`, falha imediatamente com erro explícito.
+    /// - Com `--features mistralrs-backend`, exige `model_path` preenchido e existente em disco.
+    pub fn resolve(config: &InferenceEngineConfig) -> Result<Self, DaemonError> {
+        #[cfg(feature = "mistralrs-backend")]
+        {
+            let Some(path) = &config.model_path else {
+                return Err(DaemonError::Cognition(
+                    "motor de inferência real não configurado (fail-closed): informe --inference-model-path ou ARKHE_INFERENCE_MODEL_PATH com pesos válidos".to_string(),
+                ));
+            };
+            if path.as_os_str().is_empty() {
+                return Err(DaemonError::Cognition(
+                    "caminho de pesos do modelo não pode ser vazio (fail-closed)".to_string(),
+                ));
+            }
+            if !path.exists() {
+                return Err(DaemonError::Cognition(format!(
+                    "caminho de pesos do modelo não encontrado em disco (fail-closed): '{}'",
+                    path.display()
+                )));
+            }
+            let engine = arkhe_inference::mistralrs_backend::MistralRsEngine::new(
+                config.model_id.clone(),
+                path.to_string_lossy().into_owned(),
+            );
+            Ok(Self::MistralRs(engine))
+        }
+
+        #[cfg(not(feature = "mistralrs-backend"))]
+        {
+            let _ = config;
+            Err(DaemonError::Cognition(
+                "motor de inferência real indisponível (fail-closed): recompile arkhe-agi-daemon com --features mistralrs-backend e configure --inference-model-path / ARKHE_INFERENCE_MODEL_PATH com pesos válidos".to_string(),
+            ))
+        }
+    }
+
+    /// Constrói explicitamente um motor determinístico fail-closed.
+    pub fn fail_closed(model_id: ModelId, reason: impl Into<String>) -> Self {
+        Self::FailClosed {
+            model_id,
+            reason: reason.into(),
+        }
+    }
+
+    /// Constrói explicitamente a costura de teste respaldada por [`NullEngine`].
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn null_for_test(model_id: ModelId) -> Self {
+        Self::Null(NullEngine::new(model_id))
+    }
+
+    /// Retorna o identificador textual da variante ativa do motor.
+    pub fn backend_kind(&self) -> &'static str {
+        match self {
+            #[cfg(feature = "mistralrs-backend")]
+            Self::MistralRs(_) => "mistralrs",
+            Self::FailClosed { .. } => "fail-closed",
+            #[cfg(any(test, feature = "test-utils"))]
+            Self::Null(_) => "null-test-only",
+        }
+    }
+}
+
+#[async_trait]
+impl InferenceEngine for DaemonInferenceEngine {
+    fn model_id(&self) -> &ModelId {
+        match self {
+            #[cfg(feature = "mistralrs-backend")]
+            Self::MistralRs(engine) => engine.model_id(),
+            Self::FailClosed { model_id, .. } => model_id,
+            #[cfg(any(test, feature = "test-utils"))]
+            Self::Null(engine) => engine.model_id(),
+        }
+    }
+
+    async fn complete(&self, request: InferenceRequest) -> InferenceResult<InferenceResponse> {
+        match self {
+            #[cfg(feature = "mistralrs-backend")]
+            Self::MistralRs(engine) => engine.complete(request).await,
+            Self::FailClosed { reason, .. } => {
+                let _ = request;
+                Err(InferenceError::BackendNotAvailable(
+                    reason.clone(),
+                    "mistralrs-backend".to_string(),
+                ))
+            }
+            #[cfg(any(test, feature = "test-utils"))]
+            Self::Null(engine) => engine.complete(request).await,
+        }
+    }
+
+    async fn stream(
+        &self,
+        request: InferenceRequest,
+    ) -> InferenceResult<mpsc::Receiver<StreamChunk>> {
+        match self {
+            #[cfg(feature = "mistralrs-backend")]
+            Self::MistralRs(engine) => engine.stream(request).await,
+            Self::FailClosed { reason, .. } => {
+                let _ = request;
+                Err(InferenceError::BackendNotAvailable(
+                    reason.clone(),
+                    "mistralrs-backend".to_string(),
+                ))
+            }
+            #[cfg(any(test, feature = "test-utils"))]
+            Self::Null(engine) => engine.stream(request).await,
+        }
+    }
+
+    fn is_ready(&self) -> bool {
+        match self {
+            #[cfg(feature = "mistralrs-backend")]
+            Self::MistralRs(engine) => engine.is_ready(),
+            Self::FailClosed { .. } => false,
+            #[cfg(any(test, feature = "test-utils"))]
+            Self::Null(engine) => engine.is_ready(),
+        }
+    }
+
+    fn max_context_tokens(&self) -> u32 {
+        match self {
+            #[cfg(feature = "mistralrs-backend")]
+            Self::MistralRs(engine) => engine.max_context_tokens(),
+            Self::FailClosed { .. } => 0,
+            #[cfg(any(test, feature = "test-utils"))]
+            Self::Null(engine) => engine.max_context_tokens(),
+        }
+    }
+}
+
 /// Estágio cognitivo integrando [`AgiCoordinator`], [`PromptSafetyVerifier`],
 /// [`AttestedDryRunVerifier`] e [`arkhe_rsi::Registry`].
 pub struct CognitiveStage {
-    coordinator: AgiCoordinator<AttestedDryRunVerifier, InMemoryAgentMemory, NullEngine>,
+    coordinator: AgiCoordinator<AttestedDryRunVerifier, InMemoryAgentMemory, DaemonInferenceEngine>,
     prompt_verifier: Arc<PromptSafetyVerifier>,
     verifier: Arc<AttestedDryRunVerifier>,
     tool_definitions: Arc<RwLock<HashMap<String, ToolDefinition>>>,
@@ -436,14 +674,18 @@ struct RsiState {
 }
 
 impl CognitiveStage {
-    /// Inicializa o estágio cognitivo com verificador de atestação vazio (apenas dry-run local).
+    /// Inicializa o estágio cognitivo com verificador de atestação vazio (apenas dry-run local)
+    /// e motor nulo restrito a builds de teste (`#[cfg(any(test, feature = "test-utils"))]`).
+    #[cfg(any(test, feature = "test-utils"))]
     pub fn new(session_id: &str) -> Self {
         Self::with_attestation_verifier(session_id, Arc::new(AttestationVerifier::empty()))
     }
 
     /// Inicializa o estágio cognitivo com um [`AttestationVerifier`] contendo chaves fixadas,
     /// utilizando [`SledRegistryBackend`] no caminho configurado em `ARKHE_RSI_REGISTRY_PATH`
-    /// (quando definido) ou em um diretório isolado por instância sob o diretório temporário.
+    /// (quando definido) ou em um diretório isolado por instância sob o diretório temporário,
+    /// usando explicitamente a costura de teste [`DaemonInferenceEngine::null_for_test`].
+    #[cfg(any(test, feature = "test-utils"))]
     pub fn with_attestation_verifier(
         session_id: &str,
         attestation_verifier: Arc<AttestationVerifier>,
@@ -454,21 +696,31 @@ impl CognitiveStage {
             .unwrap_or_else(|| {
                 std::env::temp_dir().join(format!("arkhe-agi-daemon-rsi-{}", uuid::Uuid::new_v4()))
             });
-        Self::with_attestation_verifier_and_registry_path(
-            session_id,
-            attestation_verifier,
-            registry_path,
-        )
-        .expect("falha ao inicializar SledRegistryBackend do CognitiveStage")
+        let inference =
+            DaemonInferenceEngine::null_for_test(InferenceEngineConfig::default_model_id());
+        Self::with_inference_engine(session_id, attestation_verifier, registry_path, inference)
+            .expect("falha ao inicializar SledRegistryBackend do CognitiveStage")
     }
 
-    /// Inicializa o estágio cognitivo com um [`AttestationVerifier`] e um
-    /// [`SledRegistryBackend`] persistente em `registry_path`, restaurando e
-    /// revalidando qualquer histórico RSI existente em disco.
-    pub fn with_attestation_verifier_and_registry_path(
+    /// Inicializa o estágio cognitivo de forma estritamente fail-closed a partir
+    /// da configuração de inferência fornecida, antes de abrir o registro RSI em disco.
+    pub fn with_config(
         session_id: &str,
         attestation_verifier: Arc<AttestationVerifier>,
         registry_path: impl AsRef<Path>,
+        inference_config: &InferenceEngineConfig,
+    ) -> Result<Self, DaemonError> {
+        let inference = DaemonInferenceEngine::resolve(inference_config)?;
+        Self::with_inference_engine(session_id, attestation_verifier, registry_path, inference)
+    }
+
+    /// Inicializa o estágio cognitivo com um [`DaemonInferenceEngine`] explícito
+    /// e um [`SledRegistryBackend`] persistente em `registry_path`.
+    pub fn with_inference_engine(
+        session_id: &str,
+        attestation_verifier: Arc<AttestationVerifier>,
+        registry_path: impl AsRef<Path>,
+        inference: DaemonInferenceEngine,
     ) -> Result<Self, DaemonError> {
         let backend = SledRegistryBackend::open(registry_path).map_err(|e| {
             DaemonError::Cognition(format!("falha ao abrir SledRegistryBackend: {e}"))
@@ -476,21 +728,36 @@ impl CognitiveStage {
         let registry = Registry::restore(Box::new(backend), 0.05).map_err(|e| {
             DaemonError::Cognition(format!("falha ao restaurar histórico RSI do sled: {e}"))
         })?;
-        Ok(Self::from_registry(
+        Ok(Self::from_registry_and_engine(
             session_id,
             attestation_verifier,
             registry,
+            inference,
         ))
     }
 
-    fn from_registry(
+    /// Inicializa o estágio cognitivo em modo de produção (fail-closed) com um
+    /// [`AttestationVerifier`] e um [`SledRegistryBackend`] persistente em
+    /// `registry_path`, resolvendo o motor de inferência a partir de
+    /// `ARKHE_INFERENCE_MODEL_PATH` / `ARKHE_INFERENCE_MODEL_ID`.
+    pub fn with_attestation_verifier_and_registry_path(
+        session_id: &str,
+        attestation_verifier: Arc<AttestationVerifier>,
+        registry_path: impl AsRef<Path>,
+    ) -> Result<Self, DaemonError> {
+        let config = InferenceEngineConfig::from_env()?;
+        Self::with_config(session_id, attestation_verifier, registry_path, &config)
+    }
+
+    fn from_registry_and_engine(
         session_id: &str,
         attestation_verifier: Arc<AttestationVerifier>,
         registry: Registry,
+        inference: DaemonInferenceEngine,
     ) -> Self {
         let prompt_verifier = Arc::new(PromptSafetyVerifier::new());
         let memory = Arc::new(InMemoryAgentMemory::new());
-        let inference = Arc::new(NullEngine::new(ModelId::new("arkhe", "daemon-planner")));
+        let inference = Arc::new(inference);
         let evaluator = Arc::new(SessionEvaluator::new());
         let planning_evidence: Arc<dyn EvidentialClient> = Arc::new(FailClosedClient::new(
             "camada cognitiva não persiste evidências diretamente",
@@ -730,10 +997,13 @@ mod tests {
         // 1. Primeira instância de CognitiveStage persiste a iteração 1 via SledRegistryBackend.
         let hash_1_hex = {
             let verifier = build_verifier(key_id, &signing_key);
-            let stage = CognitiveStage::with_attestation_verifier_and_registry_path(
+            let engine =
+                DaemonInferenceEngine::null_for_test(InferenceEngineConfig::default_model_id());
+            let stage = CognitiveStage::with_inference_engine(
                 "seam-session-1",
                 verifier,
                 dir.path(),
+                engine,
             )
             .expect("abertura inicial do CognitiveStage com SledRegistryBackend");
 
@@ -783,10 +1053,13 @@ mod tests {
         // 3. Segunda instância de CognitiveStage no mesmo caminho restaura o estado e encadeia a iteração 2.
         let hash_2_hex = {
             let verifier = build_verifier(key_id, &signing_key);
-            let stage = CognitiveStage::with_attestation_verifier_and_registry_path(
+            let engine =
+                DaemonInferenceEngine::null_for_test(InferenceEngineConfig::default_model_id());
+            let stage = CognitiveStage::with_inference_engine(
                 "seam-session-2",
                 verifier,
                 dir.path(),
+                engine,
             )
             .expect("reabertura do CognitiveStage no mesmo SledRegistryBackend");
 
@@ -833,5 +1106,29 @@ mod tests {
         let restored = Registry::restore(Box::new(reopened), 0.05)
             .expect("Registry::restore deve revalidar toda a cadeia após duas sessões");
         assert_eq!(restored.history().count(), 2);
+    }
+
+    #[test]
+    fn with_attestation_verifier_and_registry_path_fails_closed_without_real_engine() {
+        let dir = tempfile::tempdir().expect("tempdir para teste fail-closed");
+        let registry_path = dir.path().join("rsi-registry");
+        let verifier = Arc::new(AttestationVerifier::empty());
+
+        let err = match CognitiveStage::with_attestation_verifier_and_registry_path(
+            "prod-fail-closed-session",
+            verifier,
+            &registry_path,
+        ) {
+            Ok(_) => panic!(
+                "with_attestation_verifier_and_registry_path não pode recorrer silenciosamente a NullEngine"
+            ),
+            Err(err) => err,
+        };
+
+        assert!(matches!(err, DaemonError::Cognition(_)));
+        assert!(
+            !registry_path.exists(),
+            "falha fechada deve rejeitar inicialização antes de criar o diretório sled"
+        );
     }
 }

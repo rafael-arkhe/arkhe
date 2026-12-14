@@ -14,10 +14,18 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any
 
-SAFETY_GATEWAY_ADMIN_SOCKET_ENV = "ARKHE_SAFETY_GATEWAY_ADMIN_SOCKET"
-SAFETY_GATEWAY_TIMEOUT_MS_ENV = "ARKHE_SAFETY_GATEWAY_TIMEOUT_MS"
-DEFAULT_SAFETY_GATEWAY_TIMEOUT_MS = 500
-MAX_GATEWAY_ADMIN_LINE_BYTES = 16 * 1024
+from safety_epoch_lease import (
+    DEFAULT_MAX_CLOCK_SKEW_SECS,
+    DEFAULT_SAFETY_LEASE_BUS_PATH,
+    SAFETY_EPOCH_LEASE_DOMAIN,
+    SAFETY_EPOCH_LEASE_VERSION,
+    SAFETY_LEASE_BUS_PATH_ENV,
+    LeaseSignature,
+    SafetyEpochLease,
+    SafetyEpochLeaseVerifier,
+    SafetyLeaseError,
+    SharedMemoryLeaseBus,
+)
 
 # ── Enums ───────────────────────────────────────────────────────────
 
@@ -148,6 +156,12 @@ class KillSwitch:
     triggered_at: str | None = None
     auto_arm_on_breach: bool = True
     cooldown_seconds: int = 300
+    safety_client: CanonicalSafetyDaemonClient | None = field(
+        default=None, repr=False, compare=False
+    )
+    last_daemon_response: dict[str, Any] | None = field(
+        default=None, repr=False, compare=False
+    )
 
     def arm(self) -> bool:
         if self.triggered:
@@ -159,12 +173,15 @@ class KillSwitch:
         self.armed = False
         return True
 
-    def trigger(self) -> bool:
+    def trigger(self, reason: str | None = None) -> bool:
         if not self.armed:
             return False
         self.armed = False
         self.triggered = True
         self.triggered_at = datetime.now(timezone.utc).isoformat()
+        client = self.safety_client or CanonicalSafetyDaemonClient()
+        estop_reason = reason or f"kill_switch:{self.switch_id}:zone:{self.zone_id}"
+        self.last_daemon_response = client.trigger_e_stop(estop_reason)
         return True
 
     def seal(self) -> str:
@@ -411,7 +428,7 @@ class KernelIsolationEngine:
     SUBSTRATE_ID = "989.z"
     SEAL = "989.z-KERNEL-ISOLATION-ENGINE-F1A2B3C4D5E67890"
 
-    def __init__(self, gateway_client: SafetyGatewayClient | None = None):
+    def __init__(self, lease_verifier: SafetyEpochLeaseVerifier | None = None):
         self.zones: dict[str, ZonePartition] = {}
         self.memory_fences: dict[str, MemoryFence] = {}
         self.traffic_fences: dict[str, TrafficShapingFence] = {}
@@ -419,14 +436,48 @@ class KernelIsolationEngine:
         self.temporal_probes: dict[str, TemporalProbe] = {}
         self.witnesses: list[TransitionWitness] = []
         self.anomalies: dict[str, AnomalyRecord] = {}
-        self.gateway_client: SafetyGatewayClient | None = (
-            gateway_client if gateway_client is not None else SafetyGatewayClient.from_env()
-        )
+        self.lease_verifier: SafetyEpochLeaseVerifier | None = lease_verifier
         self._anomaly_counter = 0
         self._witness_counter = 0
         self._probe_counter = 0
         self._fence_counter = 0
         self._switch_counter = 0
+
+    def configure_safety_lease(self, verifier: SafetyEpochLeaseVerifier) -> None:
+        """Bind a fail-closed local SafetyEpochLeaseVerifier to this isolation engine."""
+        self.lease_verifier = verifier
+
+    def require_valid_safety_lease(self) -> SafetyEpochLease:
+        """Verify the latest signed SafetyEpochLease from local shared memory (fail-closed)."""
+        if self.lease_verifier is None:
+            raise SafetyLeaseError("UNCONFIGURED", "safety epoch lease verifier is not configured")
+        return self.lease_verifier.verify_from_bus()
+
+    def issue_safety_clearance(self, zone_id: str, action: str) -> dict[str, Any]:
+        """Issue a local SafetyClearance only when SafetyEpochLease and zone state are nominal."""
+        lease = self.require_valid_safety_lease()
+        zone = self.get_zone(zone_id)
+        if zone is None:
+            raise SafetyLeaseError("UNKNOWN_ZONE", f"Zone {zone_id} not found")
+        if not zone.is_operational:
+            raise SafetyLeaseError(
+                "ZONE_NOT_OPERATIONAL", f"Zone {zone_id} is in status {zone.status.value}"
+            )
+        if any(ks.triggered for ks in self.kill_switches.values() if ks.zone_id == zone_id):
+            raise SafetyLeaseError(
+                "KILL_SWITCH_TRIGGERED", f"Kill switch triggered for zone {zone_id}"
+            )
+        payload = {
+            "zone_id": zone_id,
+            "action": action,
+            "epoch_id": lease.epoch_id,
+            "juno_block_height": lease.juno_block_height,
+            "evm_proof_hash": lease.evm_proof_hash,
+            "issued_at": datetime.now(timezone.utc).isoformat(),
+        }
+        digest = hashlib.sha3_256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16].upper()
+        payload["clearance_seal"] = f"CLEAR-{digest}"
+        return payload
 
     def _next_id(self, prefix: str) -> str:
         c = getattr(self, f"_{prefix}_counter", 0) + 1
@@ -462,6 +513,13 @@ class KernelIsolationEngine:
         z = self.get_zone(zone_id)
         if not z:
             return None
+        # Emergency isolation/lockdown is always allowed; resuming nominal operation requires
+        # a valid SafetyEpochLease when a lease verifier is configured.
+        if self.lease_verifier is not None and status in {
+            RegionStatus.NOMINAL,
+            RegionStatus.RECOVERING,
+        }:
+            self.require_valid_safety_lease()
         old = z.status
         z.status = status
         z.isolation_history.append(
@@ -567,9 +625,25 @@ class KernelIsolationEngine:
             zone_id=zone_id,
             auto_arm_on_breach=auto_arm,
             cooldown_seconds=cooldown,
+            safety_client=self.safety_client,
         )
         self.kill_switches[ks.switch_id] = ks
         return ks
+
+    def trigger_kill_switch(
+        self, switch_id: str, reason: str | None = None
+    ) -> dict[str, Any] | None:
+        ks = self.kill_switches.get(switch_id)
+        if not ks:
+            raise KeyError(f"Kill switch {switch_id} not found")
+        if not ks.trigger(reason=reason):
+            return None
+        self.update_zone_status(
+            ks.zone_id,
+            RegionStatus.LOCKED,
+            triggered_by=f"kill_switch:{switch_id}",
+        )
+        return ks.last_daemon_response
 
     # ── Temporal Probes ──────────────────────────────────────────
 
@@ -723,6 +797,10 @@ class KernelIsolationEngine:
 
 
 __all__ = [
+    "CanonicalSafetyDaemonClient",
+    "DEFAULT_SAFETY_DAEMON_SOCKET",
+    "SAFETY_DAEMON_SOCKET_ENV",
+    "SafetyDaemonPropagationError",
     "KernelIsolationEngine",
     "GlobalEStopStatus",
     "SafetyGatewayClient",
@@ -739,4 +817,14 @@ __all__ = [
     "AnomalyRecord",
     "AnomalySeverity",
     "FenceType",
+    "SafetyEpochLease",
+    "LeaseSignature",
+    "SafetyLeaseError",
+    "SafetyEpochLeaseVerifier",
+    "SharedMemoryLeaseBus",
+    "SAFETY_EPOCH_LEASE_DOMAIN",
+    "SAFETY_EPOCH_LEASE_VERSION",
+    "DEFAULT_MAX_CLOCK_SKEW_SECS",
+    "DEFAULT_SAFETY_LEASE_BUS_PATH",
+    "SAFETY_LEASE_BUS_PATH_ENV",
 ]
