@@ -33,7 +33,7 @@ class ShellSelector:
             if not values:
                 continue
             entropy = constructive_entropy(values, n_total, n_handovers, alpha)
-            penalty = self.depth_decay ** level
+            penalty = self.depth_decay**level
             score = entropy * penalty
             if score > best_score:
                 best_score = score

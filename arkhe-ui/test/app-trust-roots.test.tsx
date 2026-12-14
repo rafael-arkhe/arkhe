@@ -8,7 +8,13 @@ import { cleanupAll, click, render } from './render';
 
 const verifyState = vi.hoisted(() => ({
   verifyAttestation: vi.fn<(a: string, t: string) => AttestationReport>(),
-  validateTrustRoot: vi.fn<(t: string) => TrustRootValidation>(),
+  validateTrustRoot:
+    vi.fn<
+      (
+        t: string,
+        options?: { signal?: AbortSignal },
+      ) => TrustRootValidation | Promise<TrustRootValidation>
+    >(),
   loadVerify: vi.fn<() => Promise<VerifyApi>>(),
 }));
 
@@ -90,11 +96,11 @@ function setFieldValue(field: HTMLInputElement | HTMLTextAreaElement, value: str
   });
 }
 
-async function flushAsync(): Promise<void> {
+async function flushAsync(delayMs = 280): Promise<void> {
   await act(async () => {
     await Promise.resolve();
     await Promise.resolve();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
   });
 }
 
@@ -306,5 +312,69 @@ describe('App — perfis locais de trust root, validação WASM e persistência'
       (b) => b.textContent === 'Arkhe Oficial (Lançamento)',
     ) as HTMLButtonElement;
     expect(officialBtn.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('debounces rapid trust root edits by 250ms and aborts in-flight validation on edit/unmount', async () => {
+    vi.useFakeTimers();
+    try {
+      const signals: AbortSignal[] = [];
+      verifyState.validateTrustRoot.mockImplementation((t, options) => {
+        if (options?.signal) {
+          signals.push(options.signal);
+        }
+        return realisticMockValidate(t);
+      });
+
+      const { container } = render(<DesktopApp />);
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(260);
+        await Promise.resolve();
+      });
+
+      verifyState.validateTrustRoot.mockClear();
+      signals.length = 0;
+
+      const trustRootField = container.querySelector('#trust-root') as HTMLTextAreaElement;
+      expect(trustRootField).not.toBeNull();
+
+      // Rapid 5-keystroke burst within 250ms should coalesce into 1 validateTrustRoot call
+      for (let i = 0; i < 5; i += 1) {
+        setFieldValue(trustRootField, `["${'a'.repeat(60 + i)}"]`);
+        await act(async () => {
+          vi.advanceTimersByTime(40);
+        });
+      }
+      expect(verifyState.validateTrustRoot).toHaveBeenCalledTimes(0);
+
+      // After 250ms settles, exactly 1 call runs with an AbortSignal
+      await act(async () => {
+        vi.advanceTimersByTime(250);
+        await Promise.resolve();
+      });
+      expect(verifyState.validateTrustRoot).toHaveBeenCalledTimes(1);
+      expect(signals).toHaveLength(1);
+      expect(signals[0].aborted).toBe(false);
+
+      // Editing again immediately aborts the previous signal
+      setFieldValue(trustRootField, `["${'b'.repeat(64)}"]`);
+      expect(signals[0].aborted).toBe(true);
+
+      await act(async () => {
+        vi.advanceTimersByTime(250);
+        await Promise.resolve();
+      });
+      expect(signals).toHaveLength(2);
+      expect(signals[1].aborted).toBe(false);
+
+      // Unmounting aborts the latest signal cleanly
+      cleanupAll();
+      expect(signals[1].aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -43,7 +43,7 @@ if __name__ == "__main__":
 
     sensor = TesourorSensor()
     fail = 0
-    for (rev, exp) in [(620.0, 710.0), (1240.0, 980.0), (0.0, 0.0)]:
+    for rev, exp in [(620.0, 710.0), (1240.0, 980.0), (0.0, 0.0)]:
         s = sensor.sample(rev, exp)
         phi = s["coherence_feed"]
         if not (0.0 <= phi <= 1.0):

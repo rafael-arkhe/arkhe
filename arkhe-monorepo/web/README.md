@@ -17,7 +17,7 @@ Artefato p5.js de visualização constitucional. Abre direto no browser
 ## Arquivos
 
 - `catedral_dashboard.html` — página: canvas p5 + sidebar DOM + header.
-- `catedral_sketch.js` — raiz: `state` global, `setup()`/`draw()`, registo de
+- `catedral_sketch.js` — raiz: `state` global, `setup()`/`draw()`, registro de
   `updateCatedralState()` no loop.
 - `catedral_ext.js` — camadas: gauge Φ_C (Gap-1), grade 19 invariantes,
   mini-ledger TemporalChain, healthcheck, rótulo de origem dos dados.

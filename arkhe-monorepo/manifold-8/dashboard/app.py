@@ -3,12 +3,12 @@ Dashboard integrado para monitoramento do ecossistema Arkhe 8.1.
 """
 
 import os
+from datetime import datetime, timezone
 
-import requests
 import pandas as pd
 import plotly.graph_objects as go
+import requests
 import streamlit as st
-from datetime import datetime, timezone
 
 # Configuração
 st.set_page_config(page_title="Arkhe Dashboard 8.1", page_icon="🌌", layout="wide")
@@ -52,7 +52,9 @@ col2.metric("💎 Glass5D Usado", "124.5 TB", "34.6%")
 col3.metric("🖥️ ROQUO Jobs", "156", "24 ativos")
 col4.metric("🔮 Sessão", "ARKHE-8.1", "Ativa")
 
-tab1, tab2, tab3, tab4 = st.tabs(["🧬 Verbal Chemistry", "💎 Glass5D Archive", "🖥️ ROQUO HPC", "🌌 Manifold Status"])
+tab1, tab2, tab3, tab4 = st.tabs(
+    ["🧬 Verbal Chemistry", "💎 Glass5D Archive", "🖥️ ROQUO HPC", "🌌 Manifold Status"]
+)
 
 with tab1:
     st.header("Análise Verbal em Tempo Real")
@@ -122,9 +124,24 @@ with tab2:
         except Exception:
             st.warning("Glass5D simulado — dados de exemplo")
             sample_data = [
-                {"dataset": "genesis_20260817", "record_id": "g5d:abc123", "bytes_written": 450.2e9, "created_at": "2026-08-17T00:00:00Z"},
-                {"dataset": "verbal_engram_20260816", "record_id": "g5d:def456", "bytes_written": 120.8e9, "created_at": "2026-08-16T12:30:00Z"},
-                {"dataset": "amazon_rhythm_20260815", "record_id": "g5d:ghi789", "bytes_written": 890.1e9, "created_at": "2026-08-15T06:15:00Z"},
+                {
+                    "dataset": "genesis_20260817",
+                    "record_id": "g5d:abc123",
+                    "bytes_written": 450.2e9,
+                    "created_at": "2026-08-17T00:00:00Z",
+                },
+                {
+                    "dataset": "verbal_engram_20260816",
+                    "record_id": "g5d:def456",
+                    "bytes_written": 120.8e9,
+                    "created_at": "2026-08-16T12:30:00Z",
+                },
+                {
+                    "dataset": "amazon_rhythm_20260815",
+                    "record_id": "g5d:ghi789",
+                    "bytes_written": 890.1e9,
+                    "created_at": "2026-08-15T06:15:00Z",
+                },
             ]
             st.dataframe(pd.DataFrame(sample_data))
 
@@ -147,7 +164,11 @@ with tab2:
                         {"range": [50, 80], "color": "#FFA15A"},
                         {"range": [80, 100], "color": "#EF553B"},
                     ],
-                    "threshold": {"line": {"color": "red", "width": 4}, "thickness": 0.75, "value": 90},
+                    "threshold": {
+                        "line": {"color": "red", "width": 4},
+                        "thickness": 0.75,
+                        "value": 90,
+                    },
                 },
             )
         )
@@ -168,7 +189,10 @@ with tab3:
             {"job_id": "JOB-003", "status": "queued", "progress": 0, "nodes": 8, "gpus": 32},
         ]
         for job in active_jobs:
-            st.progress(job["progress"] / 100, text=f"{job['job_id']} — {job['status']} ({job['progress']}%)")
+            st.progress(
+                job["progress"] / 100,
+                text=f"{job['job_id']} — {job['status']} ({job['progress']}%)",
+            )
     with col2:
         st.subheader("Recursos")
         st.metric("Nós Alocados", "14/64", "22%")

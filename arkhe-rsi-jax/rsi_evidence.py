@@ -1688,6 +1688,7 @@ def validate_evidence_bundle_rust(
         bundle_json = canonical_json_bytes(bundle).decode("utf-8")
     except (TypeError, ValueError) as exc:
         raise SchemaValidationError(f"Failed to serialize bundle JSON: {exc}") from exc
+    pubkeys_list = sorted(normalized_pubkeys) if normalized_pubkeys is not None else None
     try:
         return _arkhe_ann_py.verify_rsi_evidence_bundle_json(
             bundle_json,
@@ -2824,14 +2825,10 @@ def verify_evaluation_receipt(
             reason="missing_trusted_evaluator_pubkeys",
         )
     pinned = {
-        _parse_hex_bytes(k, 32, "trusted_evaluator_pubkey")
-        for k in trusted_evaluator_pubkeys
+        _parse_hex_bytes(k, 32, "trusted_evaluator_pubkey") for k in trusted_evaluator_pubkeys
     }
     revoked = (
-        {
-            _parse_hex_bytes(k, 32, "revoked_evaluator_pubkey")
-            for k in revoked_evaluator_pubkeys
-        }
+        {_parse_hex_bytes(k, 32, "revoked_evaluator_pubkey") for k in revoked_evaluator_pubkeys}
         if revoked_evaluator_pubkeys
         else set()
     )
@@ -2885,7 +2882,12 @@ def verify_evaluation_receipt(
     return hashlib.sha256(canonical_json_bytes(dict(receipt))).hexdigest()
 
 
-def write_signed_envelope(path: str | Path, envelope: Mapping[str, Any]) -> Path:
+def write_signed_envelope(
+    path: str | Path,
+    envelope: Mapping[str, Any],
+    *,
+    trusted_nostr_pubkeys: Collection[str] | None = None,
+) -> Path:
     """Validate envelope structure and write canonical JSON to disk."""
     if not isinstance(envelope, Mapping) or tuple(sorted(envelope.keys())) not in (
         ENVELOPE_KEYS_ORDERED,

@@ -2,7 +2,6 @@
 
 import numpy as np
 import pytest
-
 from arkhe_rf import TORCH_OK
 from arkhe_rf.autoencoder import anomaly_event
 
@@ -10,7 +9,6 @@ if not TORCH_OK:
     pytest.skip("PyTorch não disponível (extra 'ml')", allow_module_level=True)
 
 import torch  # noqa: E402
-
 from arkhe_rf.autoencoder import (  # noqa: E402
     MultiModalAutoencoder,
     ReconstructionAnomalyDetector,

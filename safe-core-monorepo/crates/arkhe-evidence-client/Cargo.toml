@@ -19,6 +19,7 @@ local-dev-simulator = []
 arkhe-core = { package = "arkhe-safe-core", path = "../arkhe-safe-core", version = "0.1.0" }
 arkhe-evidence-verify = { path = "../arkhe-evidence-verify", version = "0.1.0" }
 arkhe-pqc-core = { path = "../arkhe-pqc-core", default-features = false, features = ["sign", "ml-dsa-65"] }
+arkhe-tee = { path = "../arkhe-tee", version = "0.1.0" }
 async-trait = { workspace = true }
 ed25519-dalek = { workspace = true }
 hex = { workspace = true }

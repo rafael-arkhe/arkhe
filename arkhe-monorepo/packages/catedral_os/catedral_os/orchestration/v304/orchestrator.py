@@ -7,10 +7,9 @@ import asyncio
 import json
 import logging
 import signal
-import sys
 import time
 from collections.abc import Awaitable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
@@ -28,10 +27,10 @@ except ImportError:
 
 logging.basicConfig(
     level=logging.INFO,
-    format='%(asctime)s [%(levelname)s] %(message)s',
+    format="%(asctime)s [%(levelname)s] %(message)s",
     handlers=[
         logging.StreamHandler(),
-    ]
+    ],
 )
 logger = logging.getLogger(__name__)
 
@@ -39,7 +38,7 @@ try:
     Path("/var/log/catedral").mkdir(parents=True, exist_ok=True)
     _fh = logging.FileHandler("/var/log/catedral/orchestrator.log")
     _fh.setLevel(logging.INFO)
-    _fh.setFormatter(logging.Formatter('%(asctime)s [%(levelname)s] %(message)s'))
+    _fh.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s"))
     logger.addHandler(_fh)
 except (PermissionError, OSError):
     pass
@@ -95,14 +94,16 @@ class SystemdNotifier:
 
 
 if PROMETHEUS_AVAILABLE:
-    PHI_GAUGE = Gauge('catedral_phi', 'Current coherence Phi')
-    HANDOVER_COUNTER = Counter('catedral_handovers_total', 'Total handovers')
+    PHI_GAUGE = Gauge("catedral_phi", "Current coherence Phi")
+    HANDOVER_COUNTER = Counter("catedral_handovers_total", "Total handovers")
     LATENCY_HISTOGRAM = Histogram(
-        'catedral_handover_latency',
-        'Handover latency',
+        "catedral_handover_latency",
+        "Handover latency",
         buckets=[0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1.0],
     )
-    DAEMON_STATUS = Gauge('catedral_daemon_status', 'Daemon status (1=active, 0=inactive)', ['daemon'])
+    DAEMON_STATUS = Gauge(
+        "catedral_daemon_status", "Daemon status (1=active, 0=inactive)", ["daemon"]
+    )
 else:
     PHI_GAUGE = HANDOVER_COUNTER = LATENCY_HISTOGRAM = DAEMON_STATUS = None
     logger.warning("prometheus_client not available, metrics disabled")
@@ -127,14 +128,14 @@ class OrquestradorV304:
         self.running = False
         self._notifier = SystemdNotifier()
         self._reload_flag = False
-        self._health_interval = self.config.get('health_interval_seconds', 5)
-        self._watchdog_interval = self.config.get('watchdog_interval_seconds', 10)
+        self._health_interval = self.config.get("health_interval_seconds", 5)
+        self._watchdog_interval = self.config.get("watchdog_interval_seconds", 10)
 
         # Signal for hot-reload (POSIX only; ignored on Windows/no systemd)
         if hasattr(signal, "SIGHUP"):
             signal.signal(signal.SIGHUP, self._handle_reload)
 
-        metrics_port = self.config.get('metrics_port', 9090)
+        metrics_port = self.config.get("metrics_port", 9090)
         try:
             start_http_server(metrics_port)
             logger.info(f"Metrics available at :{metrics_port}/metrics")
@@ -218,8 +219,10 @@ class OrquestradorV304:
     async def _reload(self) -> None:
         logger.info("Reloading configuration...")
         self._reload_flag = False
-        self.config = self._load_config(self.config.get('config_path', '/opt/catedral-os/config/production.yaml'))
-        self._health_interval = self.config.get('health_interval_seconds', 5)
+        self.config = self._load_config(
+            self.config.get("config_path", "/opt/catedral-os/config/production.yaml")
+        )
+        self._health_interval = self.config.get("health_interval_seconds", 5)
         self._notifier.notify("Configuration reloaded")
 
     async def _restart(self, spec: DaemonSpec) -> None:
@@ -259,6 +262,7 @@ class OrquestradorV304:
 
 async def start_decisor():
     from catedral_os.orchestration.v304.daemons.decisor import DecisorDaemon
+
     daemon = DecisorDaemon()
     await daemon.start()
     return daemon
@@ -274,6 +278,7 @@ async def health_decisor(instance):
 
 async def start_zeno():
     from catedral_os.orchestration.v304.daemons.zeno import ZenoDaemon
+
     daemon = ZenoDaemon()
     await daemon.start()
     return daemon
@@ -289,6 +294,7 @@ async def health_zeno(instance):
 
 async def start_coherence():
     from catedral_os.orchestration.v304.daemons.coherence import CoherenceDaemon
+
     daemon = CoherenceDaemon()
     await daemon.start()
     return daemon
@@ -305,27 +311,33 @@ async def health_coherence(instance):
 async def main():
     orch = OrquestradorV304()
 
-    orch.register(DaemonSpec(
-        name="decisor",
-        priority=10,
-        start=start_decisor,
-        stop=stop_decisor,
-        health_check=health_decisor,
-    ))
-    orch.register(DaemonSpec(
-        name="zeno",
-        priority=20,
-        start=start_zeno,
-        stop=stop_zeno,
-        health_check=health_zeno,
-    ))
-    orch.register(DaemonSpec(
-        name="coherence",
-        priority=5,
-        start=start_coherence,
-        stop=stop_coherence,
-        health_check=health_coherence,
-    ))
+    orch.register(
+        DaemonSpec(
+            name="decisor",
+            priority=10,
+            start=start_decisor,
+            stop=stop_decisor,
+            health_check=health_decisor,
+        )
+    )
+    orch.register(
+        DaemonSpec(
+            name="zeno",
+            priority=20,
+            start=start_zeno,
+            stop=stop_zeno,
+            health_check=health_zeno,
+        )
+    )
+    orch.register(
+        DaemonSpec(
+            name="coherence",
+            priority=5,
+            start=start_coherence,
+            stop=stop_coherence,
+            health_check=health_coherence,
+        )
+    )
 
     try:
         await orch.start_all()
@@ -333,6 +345,7 @@ async def main():
         logger.info("Interrupted by user")
     finally:
         await orch.stop_all()
+
 
 if __name__ == "__main__":
     asyncio.run(main())

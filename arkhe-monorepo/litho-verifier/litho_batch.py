@@ -76,7 +76,7 @@ def process_file(file_path: Path, output_dir: Path, output_formats: list[str]) -
             warning=counts["WARNING"],
             error=counts["ERROR"],
             unverifiable=counts["UNVERIFIABLE"],
-            report_path=report_paths[0] if report_paths else None
+            report_path=report_paths[0] if report_paths else None,
         )
 
     except Exception as e:
@@ -90,7 +90,7 @@ def process_file(file_path: Path, output_dir: Path, output_formats: list[str]) -
             warning=0,
             error=1,
             unverifiable=0,
-            error_msg=str(e)
+            error_msg=str(e),
         )
 
 
@@ -119,8 +119,12 @@ def process_batch(
         for future in as_completed(futures):
             result = future.result()
             results.append(result)
-            emoji = "ok" if result.status == "ok" else "aviso" if result.status == "warning" else "erro"
-            logger.info(f"{emoji} {result.file} — C:{result.confirmed} W:{result.warning} E:{result.error}")
+            emoji = (
+                "ok" if result.status == "ok" else "aviso" if result.status == "warning" else "erro"
+            )
+            logger.info(
+                f"{emoji} {result.file} — C:{result.confirmed} W:{result.warning} E:{result.error}"
+            )
 
     return results
 
@@ -142,7 +146,7 @@ def generate_summary(results: list[BatchResult], output_dir: Path) -> None:
         "total_warnings": total_warning,
         "total_errors": total_error,
         "total_unverifiable": total_unverifiable,
-        "results": [asdict(r) for r in results]
+        "results": [asdict(r) for r in results],
     }
 
     summary_path = output_dir / "_batch_summary.json"
@@ -173,7 +177,9 @@ def generate_summary(results: list[BatchResult], output_dir: Path) -> None:
 
     for r in results:
         status_emoji = "OK" if r.status == "ok" else "AVISO" if r.status == "warning" else "ERRO"
-        md_lines.append(f"| {Path(r.file).name} | {status_emoji} | {r.confirmed} | {r.warning} | {r.error} | {r.unverifiable} |")
+        md_lines.append(
+            f"| {Path(r.file).name} | {status_emoji} | {r.confirmed} | {r.warning} | {r.error} | {r.unverifiable} |"
+        )
 
     md_lines.append("")
     md_lines.append("---")
@@ -192,7 +198,9 @@ def watch_mode(input_dir: Path, output_dir: Path, output_formats: list[str], int
 
     while True:
         extensions = {".md", ".txt", ".spec"}
-        current_files = {f for f in input_dir.iterdir() if f.is_file() and f.suffix.lower() in extensions}
+        current_files = {
+            f for f in input_dir.iterdir() if f.is_file() and f.suffix.lower() in extensions
+        }
         new_files = current_files - processed
 
         if new_files:
@@ -213,24 +221,27 @@ def notify_slack(webhook_url: str, results: list[BatchResult]) -> None:
     """Envia notificação para Slack."""
     try:
         import urllib.request
+
         total_error = sum(1 for r in results if r.status == "error")
         total_warning = sum(1 for r in results if r.status == "warning")
 
         color = "danger" if total_error > 0 else "warning" if total_warning > 0 else "good"
         payload = {
-            "attachments": [{
-                "color": color,
-                "title": "Litho Verifier — Processamento em Lote",
-                "text": f"{len(results)} arquivo(s) processado(s). {total_error} erro(s), {total_warning} aviso(s).",
-                "footer": "Litho Verifier v3.1.0",
-                "ts": int(datetime.now(timezone.utc).timestamp())
-            }]
+            "attachments": [
+                {
+                    "color": color,
+                    "title": "Litho Verifier — Processamento em Lote",
+                    "text": f"{len(results)} arquivo(s) processado(s). {total_error} erro(s), {total_warning} aviso(s).",
+                    "footer": "Litho Verifier v3.1.0",
+                    "ts": int(datetime.now(timezone.utc).timestamp()),
+                }
+            ]
         }
         req = urllib.request.Request(
             webhook_url,
             data=json.dumps(payload).encode("utf-8"),
             headers={"Content-Type": "application/json"},
-            method="POST"
+            method="POST",
         )
         urllib.request.urlopen(req, timeout=10)
         logger.info("Notificação Slack enviada.")
@@ -239,16 +250,28 @@ def notify_slack(webhook_url: str, results: list[BatchResult]) -> None:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Processamento em lote de especificações de litografia")
-    parser.add_argument("--input-dir", type=Path, required=True, help="Diretório com arquivos de especificação")
-    parser.add_argument("--output-dir", type=Path, default=Path("./reports"), help="Diretório de saída")
-    parser.add_argument("--format", type=str, default="json,markdown", help="Formatos de saída (json,markdown)")
+    parser = argparse.ArgumentParser(
+        description="Processamento em lote de especificações de litografia"
+    )
+    parser.add_argument(
+        "--input-dir", type=Path, required=True, help="Diretório com arquivos de especificação"
+    )
+    parser.add_argument(
+        "--output-dir", type=Path, default=Path("./reports"), help="Diretório de saída"
+    )
+    parser.add_argument(
+        "--format", type=str, default="json,markdown", help="Formatos de saída (json,markdown)"
+    )
     parser.add_argument("--workers", type=int, default=4, help="Número de workers paralelos")
     parser.add_argument("--watch", action="store_true", help="Modo daemon (observa diretório)")
-    parser.add_argument("--interval", type=int, default=30, help="Intervalo de polling no modo watch (segundos)")
+    parser.add_argument(
+        "--interval", type=int, default=30, help="Intervalo de polling no modo watch (segundos)"
+    )
     parser.add_argument("--fail-on-error", action="store_true", help="Exit code 1 se houver erros")
     parser.add_argument("--notify-slack", type=str, help="Webhook URL do Slack para notificações")
-    parser.add_argument("--equipment", type=Path, help="Arquivo JSON com equipamentos personalizados")
+    parser.add_argument(
+        "--equipment", type=Path, help="Arquivo JSON com equipamentos personalizados"
+    )
     args = parser.parse_args()
 
     if not args.input_dir.exists():
@@ -260,7 +283,9 @@ def main():
     if args.watch:
         watch_mode(args.input_dir, args.output_dir, output_formats, args.interval)
     else:
-        results = process_batch(args.input_dir, args.output_dir, output_formats, args.workers, args.equipment)
+        results = process_batch(
+            args.input_dir, args.output_dir, output_formats, args.workers, args.equipment
+        )
         generate_summary(results, args.output_dir)
 
         if args.notify_slack:

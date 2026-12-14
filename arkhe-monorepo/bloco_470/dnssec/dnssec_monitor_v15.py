@@ -24,6 +24,7 @@ from functools import wraps
 import dns.dnssec
 import dns.rdatatype
 import dns.resolver
+from flask import Flask, jsonify, request
 
 MIN_CHECK_INTERVAL = 60
 MAX_CHECK_INTERVAL = 86400
@@ -126,9 +127,7 @@ class DNSSECMonitor:
                 result = self.validate()
                 self._last_result = result
                 self._check_alerts(result)
-                logging.info(
-                    f"DNSSEC validation for {self.domain}: score={result.get('score', 0)}"
-                )
+                logging.info(f"DNSSEC validation for {self.domain}: score={result.get('score', 0)}")
             except Exception as e:
                 logging.error(f"DNSSEC validation error: {e}")
             if self._stop_event.wait(self.check_interval):
@@ -336,7 +335,6 @@ class DNSSECMonitor:
 # API para Monitoramento
 # ============================================================================
 
-from flask import Flask, jsonify, request
 
 app = Flask(__name__)
 monitors: dict[str, DNSSECMonitor] = {}
@@ -364,16 +362,18 @@ def _verify_bearer_auth():
 
 def require_auth(func):
     """Decorator enforcing Bearer token authentication on mutating endpoints."""
+
     @wraps(func)
     def wrapper(*args, **kwargs):
         auth_error = _verify_bearer_auth()
         if auth_error is not None:
             return auth_error
         return func(*args, **kwargs)
+
     return wrapper
 
 
-@app.route('/api/dnssec/monitor', methods=['POST'])
+@app.route("/api/dnssec/monitor", methods=["POST"])
 @require_auth
 def start_monitor():
     """Inicia monitoramento DNSSEC para um domínio."""
@@ -381,7 +381,7 @@ def start_monitor():
     if not isinstance(data, dict):
         return jsonify({"error": "JSON object body required"}), 400
 
-    raw_domain = data.get('domain')
+    raw_domain = data.get("domain")
     if not raw_domain:
         return jsonify({"error": "domain required"}), 400
 
@@ -390,7 +390,7 @@ def start_monitor():
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
-    raw_interval = data.get('interval', 3600)
+    raw_interval = data.get("interval", 3600)
     try:
         interval = validate_interval(raw_interval)
     except ValueError as exc:
@@ -409,7 +409,7 @@ def start_monitor():
     return jsonify({"status": "started", "domain": domain, "interval": interval})
 
 
-@app.route('/api/dnssec/status/<domain>', methods=['GET'])
+@app.route("/api/dnssec/status/<domain>", methods=["GET"])
 def get_dnssec_status(domain):
     """Obtém status DNSSEC de um domínio."""
     normalized = domain.lower()
@@ -420,7 +420,7 @@ def get_dnssec_status(domain):
     return jsonify(monitor.get_status())
 
 
-@app.route('/api/dnssec/validate', methods=['POST'])
+@app.route("/api/dnssec/validate", methods=["POST"])
 @require_auth
 def validate_dnssec():
     """Valida DNSSEC sob demanda."""
@@ -428,7 +428,7 @@ def validate_dnssec():
     if not isinstance(data, dict):
         return jsonify({"error": "JSON object body required"}), 400
 
-    raw_domain = data.get('domain')
+    raw_domain = data.get("domain")
     if not raw_domain:
         return jsonify({"error": "domain required"}), 400
 
@@ -442,7 +442,7 @@ def validate_dnssec():
     return jsonify(result)
 
 
-@app.route('/api/dnssec/stop/<domain>', methods=['POST'])
+@app.route("/api/dnssec/stop/<domain>", methods=["POST"])
 @require_auth
 def stop_monitor(domain):
     """Para o monitoramento de um domínio."""

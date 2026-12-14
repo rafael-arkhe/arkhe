@@ -31,12 +31,10 @@ Important:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional
 
-import numpy as np
 import networkx as nx
+import numpy as np
 from scipy.optimize import differential_evolution
-
 
 PHI = (1.0 + np.sqrt(5.0)) / 2.0
 INV_PHI = 1.0 / PHI
@@ -147,33 +145,23 @@ class FloquetHoneycombKuramoto:
     def protocol(self, time: float) -> float:
         """Periodic external control."""
 
-        return self.config.amplitude * np.sin(
-            self.config.omega * time
-        )
+        return self.config.amplitude * np.sin(self.config.omega * time)
 
     def drift(self, theta: np.ndarray, time: float) -> np.ndarray:
         """Deterministic phase drift."""
 
         phase_difference = theta[None, :] - theta[:, None]
 
-        coupling = (
-            self.config.J
-            * np.sum(
-                self.adj * np.sin(phase_difference),
-                axis=1,
-            )
+        coupling = self.config.J * np.sum(
+            self.adj * np.sin(phase_difference),
+            axis=1,
         )
 
         damping = -self.config.gamma * theta
 
         drive = self.protocol(time)
 
-        return (
-            self.config.omega
-            + coupling
-            + damping
-            + drive
-        )
+        return self.config.omega + coupling + damping + drive
 
     def potential(
         self,
@@ -190,30 +178,17 @@ class FloquetHoneycombKuramoto:
         interaction = 0.0
 
         for i, j in self.graph.edges():
-            interaction -= self.config.J * np.cos(
-                theta[j] - theta[i]
-            )
+            interaction -= self.config.J * np.cos(theta[j] - theta[i])
 
-        confinement = (
-            0.5
-            * self.config.gamma
-            * np.sum(theta ** 2)
-        )
+        confinement = 0.5 * self.config.gamma * np.sum(theta**2)
 
         drive = self.protocol(time)
 
         coupling_to_protocol = -drive * np.sum(theta)
 
-        intrinsic_frequency = (
-            self.config.omega * np.sum(theta)
-        )
+        intrinsic_frequency = self.config.omega * np.sum(theta)
 
-        return (
-            interaction
-            + confinement
-            + coupling_to_protocol
-            + intrinsic_frequency
-        )
+        return interaction + confinement + coupling_to_protocol + intrinsic_frequency
 
     def run_trajectory(
         self,
@@ -228,33 +203,26 @@ class FloquetHoneycombKuramoto:
             final energy.
         """
 
-        steps = int(
-            round(self.config.horizon / self.config.dt)
-        )
+        steps = int(round(self.config.horizon / self.config.dt))
 
         theta = np.array(theta0, dtype=float, copy=True)
         theta_unwrapped = theta.copy()  # Track unwrapped for Q
 
         work = 0.0
-        initial_energy = self.potential(theta, 0.0)
+        self.potential(theta, 0.0)
 
         previous_protocol = self.protocol(0.0)
 
         for step in range(steps):
             time = step * self.config.dt
 
-            current_protocol = self.protocol(time)
+            self.protocol(time)
 
             drift = self.drift(theta, time)
 
-            noise = (
-                np.sqrt(
-                    2.0
-                    * self.config.temperature
-                    * self.config.dt
-                )
-                * self.rng.standard_normal(self.n)
-            )
+            noise = np.sqrt(
+                2.0 * self.config.temperature * self.config.dt
+            ) * self.rng.standard_normal(self.n)
 
             dtheta = drift * self.config.dt + noise
             theta_new = theta + dtheta
@@ -298,16 +266,9 @@ class FloquetHoneycombKuramoto:
             size=(self.config.trajectories, self.n),
         )
 
-        initial_energy = np.mean(
-            [
-                self.potential(theta, 0.0)
-                for theta in initial_states
-            ]
-        )
+        initial_energy = np.mean([self.potential(theta, 0.0) for theta in initial_states])
 
-        final_energy_values = np.empty(
-            self.config.trajectories
-        )
+        final_energy_values = np.empty(self.config.trajectories)
 
         for index, theta0 in enumerate(initial_states):
             q, w, final_energy = self.run_trajectory(theta0)
@@ -316,17 +277,11 @@ class FloquetHoneycombKuramoto:
             work[index] = w
             final_energy_values[index] = final_energy
 
-        delta_free_energy = (
-            np.mean(final_energy_values)
-            - initial_energy
-        )
+        delta_free_energy = np.mean(final_energy_values) - initial_energy
 
         # Operational approximation: Sigma = beta * (W - DeltaF)
         # NOTE: Full physical certification requires partition-function DeltaF.
-        sigma[:] = (
-            self.config.beta
-            * (work - delta_free_energy)
-        )
+        sigma[:] = self.config.beta * (work - delta_free_energy)
 
         return EnsembleResult(
             sigma=sigma,
@@ -353,9 +308,7 @@ def tut_bound(sigma: np.ndarray) -> tuple[float, float]:
     if not np.all(np.isfinite(sigma)):
         raise ValueError("sigma contains non-finite values")
 
-    mean_tanh = float(
-        np.mean(np.tanh(sigma / 2.0))
-    )
+    mean_tanh = float(np.mean(np.tanh(sigma / 2.0)))
 
     if mean_tanh <= 0.0:
         return np.inf, mean_tanh
@@ -416,14 +369,9 @@ def analyze_tut(
     if abs(mean_q) < 1e-12:
         observed = np.inf
     else:
-        observed = (
-            np.var(ensemble.charge)
-            / mean_q ** 2
-        )
+        observed = np.var(ensemble.charge) / mean_q**2
 
-    ci_low, ci_high = bootstrap_ci(
-        ensemble.sigma
-    )
+    ci_low, ci_high = bootstrap_ci(ensemble.sigma)
 
     return TUTResult(
         eps_sq_tut=bound,
@@ -444,9 +392,7 @@ def run_config(
 
     rng = np.random.default_rng(config.seed)
 
-    graph = build_honeycomb(
-        config.honeycomb_radius
-    )
+    graph = build_honeycomb(config.honeycomb_radius)
 
     model = FloquetHoneycombKuramoto(
         graph,
@@ -553,9 +499,7 @@ def report(
     """Generate an explicitly non-teleological report."""
 
     if not np.isfinite(result.eps_sq_tut):
-        interpretation = (
-            "TUT bound undefined for this ensemble."
-        )
+        interpretation = "TUT bound undefined for this ensemble."
     elif np.isclose(
         result.eps_sq_tut,
         INV_PHI,
@@ -608,7 +552,6 @@ Full physical certification requires partition-function DeltaF.
 
 
 if __name__ == "__main__":
-
     config = SimulationConfig(
         J=1.0,
         omega=1.0,

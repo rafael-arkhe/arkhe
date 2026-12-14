@@ -3,6 +3,12 @@ import { useEffect, useState } from 'react';
 
 import { useTrustRoots } from './TrustRootProvider';
 import { TrustRootSelector } from './TrustRootSelector';
+import {
+  getCachedTrustRootValidation,
+  isAbortError,
+  TRUST_ROOT_VALIDATION_DEBOUNCE_MS,
+  validateTrustRootManaged,
+} from './trust-root-validation-cache';
 import type { TrustRootValidation, VerifyApi } from './verify-adapter';
 
 const DIAG_SLOT_MARKER = '__ARKHE_DIAG_SLOT__';
@@ -34,21 +40,38 @@ export function TrustRootsView({ verifyApi }: TrustRootsViewProps) {
       setValidation(null);
       return;
     }
+
+    const cached = getCachedTrustRootValidation(verifyApi, draftJson);
+    if (cached !== undefined) {
+      setValidation(cached);
+      return;
+    }
+
     let cancelled = false;
-    void verifyApi
-      .validateTrustRoot(draftJson)
-      .then((result) => {
-        if (!cancelled) {
-          setValidation(result);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
+    let activeController: AbortController | null = null;
+    const timerId = setTimeout(() => {
+      if (cancelled) return;
+      const controller = new AbortController();
+      activeController = controller;
+      void validateTrustRootManaged(verifyApi, draftJson, { signal: controller.signal }).then(
+        (result) => {
+          if (!cancelled && !controller.signal.aborted) {
+            setValidation(result);
+          }
+        },
+        (error: unknown) => {
+          if (cancelled || controller.signal.aborted || isAbortError(error)) {
+            return;
+          }
           setValidation(null);
-        }
-      });
+        },
+      );
+    }, TRUST_ROOT_VALIDATION_DEBOUNCE_MS);
+
     return () => {
       cancelled = true;
+      clearTimeout(timerId);
+      activeController?.abort();
     };
   }, [verifyApi, draftJson]);
 

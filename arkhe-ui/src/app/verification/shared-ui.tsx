@@ -31,7 +31,7 @@ export function useWasmVerifier(): {
     let cancelled = false;
     let activeApi: VerifyApi | null = null;
     let unsubscribeLifecycle: (() => void) | null = null;
-    loadVerify({ mode: 'ephemeral' }).then(
+    loadVerify().then(
       (api) => {
         if (cancelled) {
           api.dispose?.();

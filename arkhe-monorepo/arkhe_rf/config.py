@@ -12,7 +12,7 @@ import os
 # ============================== Física ==============================
 
 SPEED_OF_LIGHT_MS = 299792458.0
-GRAVITATIONAL_CONSTANT = 6.674e-11      # m³/(kg·s²)
+GRAVITATIONAL_CONSTANT = 6.674e-11  # m³/(kg·s²)
 EARTH_MASS_KG = 5.972e24
 EARTH_RADIUS_M = 6.371e6
 LEO_REF_ALTITUDE_KM = 550.0
@@ -24,36 +24,36 @@ LEO_REF_ALTITUDE_KM = 550.0
 STARLINK_DTC_TARGETS = [
     {
         "name": "UPLINK_PCS",
-        "freq": 1912.5e6,       # Centro de 1910–1915 MHz
+        "freq": 1912.5e6,  # Centro de 1910–1915 MHz
         "bw": 5e6,
         "source": "FCC DA 23-338",
     },
     {
         "name": "DOWNLINK_PCS",
-        "freq": 1992.5e6,       # Centro de 1990–1995 MHz
+        "freq": 1992.5e6,  # Centro de 1990–1995 MHz
         "bw": 5e6,
         "source": "FCC DA 23-338",
     },
 ]
 
 # Alias retrocompatível com o briefing original (alvo único).
-STARLINK_DTC_FREQ = 1910.0e6     # 1910 MHz (herdado)
-STARLINK_DTC_BW = 5.0e6          # 5 MHz (bloco padrão LTE)
+STARLINK_DTC_FREQ = 1910.0e6  # 1910 MHz (herdado)
+STARLINK_DTC_BW = 5.0e6  # 5 MHz (bloco padrão LTE)
 STARLINK_CAPTURE_DURATION = 1.0  # 1s por frame (necessário para ver rajadas TDD)
 
 # ============================ Doppler ================================
 
 # Janela de busca — cobre 50 kHz teórico E 250 kHz relatado (espírito Ku).
 DOPPLER_SEARCH_RANGE_HZ = int(os.environ.get("DOPPLER_SEARCH_RANGE_HZ", "300000"))
-DOPPLER_SLOPE_MIN_HZ_S = float(os.environ.get("DOPPLER_SLOPE_MIN_HZ_S", "500.0"))      # 0.5 kHz/s
-DOPPLER_SLOPE_MAX_HZ_S = float(os.environ.get("DOPPLER_SLOPE_MAX_HZ_S", "5000.0"))     # 5.0 kHz/s
+DOPPLER_SLOPE_MIN_HZ_S = float(os.environ.get("DOPPLER_SLOPE_MIN_HZ_S", "500.0"))  # 0.5 kHz/s
+DOPPLER_SLOPE_MAX_HZ_S = float(os.environ.get("DOPPLER_SLOPE_MAX_HZ_S", "5000.0"))  # 5.0 kHz/s
 DOPPLER_R_SQUARED_MIN = float(os.environ.get("DOPPLER_R_SQUARED_MIN", "0.7"))
 DOPPLER_TRACKER_WINDOW = int(os.environ.get("DOPPLER_TRACKER_WINDOW", "60"))
 
 # ============================ Captura ================================
 
-SAMPLE_RATE_DEFAULT = float(os.environ.get("ARKHE_RF_SAMPLE_RATE", "30e6"))   # 30 MSPS
-BANDWIDTH_DEFAULT_HZ = float(os.environ.get("ARKHE_RF_BANDWIDTH", "10e6"))    # 10 MHz de visão
+SAMPLE_RATE_DEFAULT = float(os.environ.get("ARKHE_RF_SAMPLE_RATE", "30e6"))  # 30 MSPS
+BANDWIDTH_DEFAULT_HZ = float(os.environ.get("ARKHE_RF_BANDWIDTH", "10e6"))  # 10 MHz de visão
 FFT_SIZE = int(os.environ.get("ARKHE_RF_FFT_SIZE", "4096"))
 
 # Driver SoapySDR. Formato depende do backend: "driver=ant,serial=<id>".
@@ -78,13 +78,13 @@ DWELL_TIME_PER_TARGET_S = float(os.environ.get("DWELL_TIME_PER_TARGET_S", "30.0"
 
 # Envelope de passagem LEO sintética (usado apenas em modo simulação).
 SIM_PASS_TOTAL_S = 360.0
-SIM_PASS_TAU_S = 50.0                              # escala temporal do S-curve
-SIM_PASS_DOPPLER_MAX_HZ = 50.0e3                   # Δf max no horizonte (~50 kHz)
+SIM_PASS_TAU_S = 50.0  # escala temporal do S-curve
+SIM_PASS_DOPPLER_MAX_HZ = 50.0e3  # Δf max no horizonte (~50 kHz)
 
 # Potências relativas (dBc simulado). O satélite domina sobre o ruído.
 SIM_NOISE_FLOOR_DBF = -118.0
 SIM_TERRESTRIAL_POWER_DBF = -102.0
-SIM_SATELLITE_POWER_DBF = -90.0   # tom central do cluster DTC
+SIM_SATELLITE_POWER_DBF = -90.0  # tom central do cluster DTC
 
 # ============================== Saída ================================
 
@@ -105,7 +105,7 @@ SCHUMANN_HARMONICS = SCHUMANN_EIGENMODES_HZ  # alias retrocompatível
 ELF_SAMPLE_RATE_HZ = float(os.environ.get("ELF_SAMPLE_RATE_HZ", "250"))
 ELF_BAND_HZ = (5.0, 35.0)
 ELF_DEFAULT_DURATION_S = 10.0
-ELF_PORT = os.environ.get("ELF_PORT", "")           # ex.: /dev/ttyUSB0 ou COM#
+ELF_PORT = os.environ.get("ELF_PORT", "")  # ex.: /dev/ttyUSB0 ou COM#
 ELF_BAUD = 115200
 
 # Dimensões do vetor de features ELF alimentando o autoencoder.
@@ -118,12 +118,12 @@ GPS_PPS_TOLERANCE_MS = 1.0
 
 # ========================== Autoencoder ===============================
 
-RF_FEATURE_DIM = 68          # = feature_vector_size() do modelo RF
+RF_FEATURE_DIM = 68  # = feature_vector_size() do modelo RF
 AE_LATENT_DIM = 32
-AE_HIDDEN_RF = 64            # encoder RF: 68 → 64 → 32
-AE_HIDDEN_ELF = 32           # encoder ELF: 20 → 32 → 16
+AE_HIDDEN_RF = 64  # encoder RF: 68 → 64 → 32
+AE_HIDDEN_ELF = 32  # encoder ELF: 20 → 32 → 16
 AE_DECODER_HIDDEN = 64
-AE_SIGMA_ANOMALY = 3.0       # limiar de anomalia = erro médio + k·σ
+AE_SIGMA_ANOMALY = 3.0  # limiar de anomalia = erro médio + k·σ
 AE_EPOCHS = 300
 AE_BATCH_SIZE = 32
 AE_LR = 1e-3

@@ -482,23 +482,23 @@ impl TdxVerifier {
             now_unix_us,
             self.collateral_policy,
         )
-            .map_err(|e| match e {
-                TeeError::NoCollateralAvailable { reason } => {
-                    let cache_status = match (&self.cache_dir, &cache_read_error) {
-                        (None, _) => "cache_dir=<none>".to_string(),
-                        (Some(dir), Some(err)) => {
-                            format!("cache_dir={} unreadable: {err}", dir.display())
-                        }
-                        (Some(dir), None) => {
-                            format!("cache_dir={} entry=absent", dir.display())
-                        }
-                    };
-                    TeeError::NoCollateralAvailable {
-                        reason: format!("{reason}; pccs_url={}; {cache_status}", self.pccs_url),
+        .map_err(|e| match e {
+            TeeError::NoCollateralAvailable { reason } => {
+                let cache_status = match (&self.cache_dir, &cache_read_error) {
+                    (None, _) => "cache_dir=<none>".to_string(),
+                    (Some(dir), Some(err)) => {
+                        format!("cache_dir={} unreadable: {err}", dir.display())
                     }
+                    (Some(dir), None) => {
+                        format!("cache_dir={} entry=absent", dir.display())
+                    }
+                };
+                TeeError::NoCollateralAvailable {
+                    reason: format!("{reason}; pccs_url={}; {cache_status}", self.pccs_url),
                 }
-                other => other,
-            })?;
+            }
+            other => other,
+        })?;
 
         if decision.cached.source.is_pccs() {
             if let Some(dir) = &self.cache_dir {

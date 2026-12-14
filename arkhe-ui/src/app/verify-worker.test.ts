@@ -774,6 +774,153 @@ describe('verify-worker protocol', () => {
     }
   });
 
+  it('reads Blob inputs off-thread in verify-ovb/tamper-ovb and transfers non-empty tamper-result buffers zero-copy', async () => {
+    const postedCalls: Array<{ message: VerifyWorkerResponse; transfer?: Transferable[] }> = [];
+    const seenVerifyBytes: Uint8Array[] = [];
+    const seenTamperBytes: Uint8Array[] = [];
+    const expectedTampered = new Uint8Array([0xaa, 0xbb, 0xcc]);
+
+    const handler = createVerifyWorkerHandler({
+      initWasm: async () => undefined,
+      verifyAttestation: () => '{}',
+      verifyOvbBundleWithTrustRoot: (bytes) => {
+        seenVerifyBytes.push(bytes);
+        return JSON.stringify({
+          ok: true,
+          verdict_kind: 'verified',
+          passed_phases: 10,
+          total_phases: 10,
+          passed_checks: 45,
+          total_checks: 45,
+          phases: [],
+          metadata: {},
+          receipts: [],
+          error: null,
+        });
+      },
+      tamperOvbReceiptByte: (bytes, receiptIndex) => {
+        seenTamperBytes.push(bytes);
+        if (receiptIndex === 99) {
+          return new Uint8Array(0);
+        }
+        return expectedTampered;
+      },
+      postMessage: (message, transfer) => {
+        postedCalls.push(transfer !== undefined ? { message, transfer } : { message });
+      },
+    });
+
+    await handler({ type: 'init' });
+
+    const blob = new Blob([new Uint8Array([10, 20, 30, 40])]);
+    await handler({ type: 'verify-ovb', id: 1, bundleBytes: blob });
+    expect(seenVerifyBytes).toEqual([new Uint8Array([10, 20, 30, 40])]);
+    expect(postedCalls[1]?.transfer).toBeUndefined();
+
+    // Non-empty tamper result transfers its ArrayBuffer zero-copy
+    await handler({ type: 'tamper-ovb', id: 2, bundleBytes: blob, receiptIndex: 3 });
+    expect(seenTamperBytes[0]).toEqual(new Uint8Array([10, 20, 30, 40]));
+    expect(postedCalls[2]?.message).toEqual({
+      type: 'tamper-result',
+      id: 2,
+      bundleBytes: expectedTampered,
+    });
+    expect(postedCalls[2]?.transfer).toEqual([expectedTampered.buffer]);
+
+    // Empty tamper result (byteLength === 0) must NOT pass an empty transfer list
+    await handler({ type: 'tamper-ovb', id: 3, bundleBytes: blob, receiptIndex: 99 });
+    expect(postedCalls[3]?.message).toEqual({
+      type: 'tamper-result',
+      id: 3,
+      bundleBytes: new Uint8Array(0),
+    });
+    expect('transfer' in (postedCalls[3] ?? {})).toBe(false);
+  });
+
+  it('reports per-request worker error when async Blob.arrayBuffer() fails', async () => {
+    const responses: VerifyWorkerResponse[] = [];
+    const handler = createVerifyWorkerHandler({
+      initWasm: async () => undefined,
+      verifyAttestation: () => '{}',
+      verifyOvbBundleWithTrustRoot: () => '{}',
+      postMessage: (msg) => responses.push(msg),
+    });
+
+    await handler({ type: 'init' });
+
+    const brokenBlob = new Blob([new Uint8Array([1, 2])]);
+    vi.spyOn(brokenBlob, 'arrayBuffer').mockRejectedValueOnce(new Error('disk read aborted'));
+
+    await handler({ type: 'verify-ovb', id: 42, bundleBytes: brokenBlob });
+    expect(responses[1]).toEqual({
+      type: 'error',
+      id: 42,
+      message: 'disk read aborted',
+    });
+  });
+
+  it('passes Blob directly to worker and survives retries with the same Blob after crash or timeout', async () => {
+    const workers: ReturnType<typeof createFakeWorker>[] = [];
+    const apiPromise = createWorkerVerifyApi(() => {
+      const w = createFakeWorker();
+      workers.push(w);
+      return w.worker;
+    });
+    workers[0].emitMessage({ type: 'ready' });
+    const api = await apiPromise;
+
+    const bundleBlob = new Blob([new Uint8Array([0x50, 0x4b, 0x03, 0x04])]);
+
+    // 1. Crash during first verify attempt
+    const firstAttempt = api.verifyOvbBundle(bundleBlob);
+    expect(workers[0].posted[1]).toMatchObject({
+      type: 'verify-ovb',
+      id: 1,
+    });
+    const firstReq = workers[0].posted[1];
+    expect(firstReq?.type === 'verify-ovb' && firstReq.bundleBytes).toBe(bundleBlob);
+
+    workers[0].emitError('worker OOM');
+    await expect(firstAttempt).rejects.toThrow('worker OOM');
+
+    // 2. Retry with the exact same Blob on the respawned worker succeeds
+    workers[1].emitMessage({ type: 'ready' });
+    const secondAttempt = api.verifyOvbBundle(bundleBlob);
+    const secondReq = workers[1].posted.find((m) => m.type === 'verify-ovb');
+    expect(secondReq?.type === 'verify-ovb' && secondReq.bundleBytes).toBe(bundleBlob);
+    if (secondReq && secondReq.type === 'verify-ovb') {
+      workers[1].emitMessage({
+        type: 'ovb-result',
+        id: secondReq.id,
+        report: {
+          ok: true,
+          verdictKind: 'verified',
+          passedPhases: 10,
+          totalPhases: 10,
+          passedChecks: 45,
+          totalChecks: 45,
+          phases: [],
+          metadata: {
+            formatVersion: 2,
+            bundleId: 'b1',
+            algorithm: 'ML-DSA-65 / BLAKE3',
+            mmrRoot: 'm1',
+            computedMmrRoot: 'm1',
+            wasmDigest: null,
+            policyDigest: null,
+            receiptCount: 1,
+            archiveBytes: 4,
+          },
+          receipts: [],
+          error: null,
+        },
+      });
+    }
+    await expect(secondAttempt).resolves.toMatchObject({ ok: true, verdictKind: 'verified' });
+    expect(bundleBlob.size).toBe(4);
+    api.dispose();
+  });
+
   it('transfers [tampered.buffer] on tamper-result and omits transfer list for empty or subview results', async () => {
     const postCalls: Array<{
       args: unknown[];

@@ -5,10 +5,12 @@ O eSIM é VIRTUAL (sem chip físico): o ICCID é lido do armazenamento do perfil
 (arquivo JSON), e NÃO de um leitor de cartão USB (pySim). O módulo espelha o
 Substrato 211 (agi_core.pl) para manter a consistência da cadeia soberana.
 """
+
 import hashlib
 import json
 import os
 import re
+import subprocess as _subprocess
 import time
 from pathlib import Path
 from typing import Any, Optional
@@ -158,8 +160,6 @@ def read_iccid_from_virtual_esim(profile_file: Optional[str] = None) -> Optional
 # com mensagem clara — nunca retornam sucesso falso.
 # ============================================================================
 
-import subprocess as _subprocess
-
 
 # Backends APDU suportados pelo lpac (selecionados via LPAC_APDU).
 LPAC_BACKENDS = ("pcsc", "qmi", "mbim", "at", "gbinder")
@@ -179,8 +179,7 @@ def _validate_backend(backend: Optional[str]) -> Optional[str]:
         return None
     if b not in LPAC_BACKENDS:
         raise LPACError(
-            f"Backend APDU desconhecido: {backend}. "
-            f"Válidos: {', '.join(LPAC_BACKENDS)}."
+            f"Backend APDU desconhecido: {backend}. Válidos: {', '.join(LPAC_BACKENDS)}."
         )
     return b
 
@@ -273,7 +272,9 @@ def read_iccid_from_lpac(
     return profiles[0].get("iccid")
 
 
-def enable_profile(iccid: str, refresh_flag: int = 1, runner=None, backend: Optional[str] = None) -> bool:
+def enable_profile(
+    iccid: str, refresh_flag: int = 1, runner=None, backend: Optional[str] = None
+) -> bool:
     """Ativa o perfil eUICC real: `lpac profile enable <iccid> [refreshFlag]`."""
     _run_lpac(
         ["profile", "enable", str(iccid), str(refresh_flag)],
@@ -283,7 +284,9 @@ def enable_profile(iccid: str, refresh_flag: int = 1, runner=None, backend: Opti
     return True
 
 
-def disable_profile(iccid: str, refresh_flag: int = 1, runner=None, backend: Optional[str] = None) -> bool:
+def disable_profile(
+    iccid: str, refresh_flag: int = 1, runner=None, backend: Optional[str] = None
+) -> bool:
     """Desativa o perfil eUICC real: `lpac profile disable <iccid> [refreshFlag]`."""
     _run_lpac(
         ["profile", "disable", str(iccid), str(refresh_flag)],

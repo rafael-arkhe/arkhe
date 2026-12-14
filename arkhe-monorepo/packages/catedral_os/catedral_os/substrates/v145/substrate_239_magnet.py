@@ -39,7 +39,7 @@ class KiloteslaMagnet:
 
         final_field = initial_field * compression_ratio
         # pressão magnética P = B^2 / (2 mu0), em Pa
-        pressure = (final_field ** 2) / (2.0 * MU0)
+        pressure = (final_field**2) / (2.0 * MU0)
 
         result = {
             "initial_field_T": float(initial_field),
@@ -63,5 +63,4 @@ class KiloteslaMagnet:
 if __name__ == "__main__":
     mg = KiloteslaMagnet()
     r = mg.generate_pulse()
-    print(f"Magnet: B={r['final_field_T']/1000:.2f} kT "
-          f"P={r['pressure_GPa']:.1f} GPa")
+    print(f"Magnet: B={r['final_field_T'] / 1000:.2f} kT P={r['pressure_GPa']:.1f} GPa")

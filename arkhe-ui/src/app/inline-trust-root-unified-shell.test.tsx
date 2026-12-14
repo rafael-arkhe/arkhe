@@ -12,13 +12,15 @@ import {
 } from './trust-root-store';
 import type {
   AttestationReport,
+  OvbBundleInput,
   OvbVerificationReport,
   TrustRootValidation,
   VerifyApi,
 } from './verify-adapter';
+import { readOvbBundleBytes } from './verify-protocol';
 
 const mockVerifyOvbBundle =
-  vi.fn<(bytes: Uint8Array, trustRootJson?: string) => Promise<OvbVerificationReport>>();
+  vi.fn<(bytes: OvbBundleInput, trustRootJson?: string) => Promise<OvbVerificationReport>>();
 const mockValidateTrustRoot = vi.fn<(json: string) => Promise<TrustRootValidation>>();
 const mockVerifyAttestation = vi.fn<(att: string, tr: string) => Promise<AttestationReport>>();
 const mockLoadVerify = vi.fn<() => Promise<VerifyApi>>();
@@ -81,7 +83,7 @@ function buildOvbReport(opts: {
 function makeMockApi(): VerifyApi {
   return {
     verifyOvbBundle: (bytes, trustRootJson) => mockVerifyOvbBundle(bytes, trustRootJson),
-    tamperOvbReceiptByte: async (bytes) => bytes,
+    tamperOvbReceiptByte: async (bytes) => readOvbBundleBytes(bytes),
     verifyAttestation: (att, tr) => mockVerifyAttestation(att, tr),
     validateTrustRoot: (json) => mockValidateTrustRoot(json),
     dispose: vi.fn(),
@@ -391,6 +393,9 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
         textarea.dispatchEvent(new Event('input', { bubbles: true }));
         textarea.dispatchEvent(new Event('change', { bubbles: true }));
       }
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
     });
     await flushMicrotasks();
 

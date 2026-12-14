@@ -64,7 +64,7 @@ class TemporalBridge:
         if not self.ledger_path.exists():
             return []
         lines = self.ledger_path.read_text(encoding="utf-8").strip().splitlines()
-        return [json.loads(l) for l in lines[-n:]]
+        return [json.loads(line) for line in lines[-n:]]
 
     def verify(self) -> tuple[bool, int]:
         """Verifica integridade da cadeia do gênese até o último bloco."""

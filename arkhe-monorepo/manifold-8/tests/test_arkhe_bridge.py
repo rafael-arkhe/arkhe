@@ -3,16 +3,15 @@ Testes de integração do ArkheBridge com o pipeline (modo simulação).
 Execução: pytest tests/ -v   (a partir da raiz manifold-8)
 """
 
-import sys
 import os
+import sys
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-import numpy as np
-import json
-import pytest
 from datetime import datetime, timezone
 
+import numpy as np
+import pytest
 from src.arkhe_bridge import ArkheBridge, ArkhePriority, TopologicalValidation
 from src.models import Event, ProcessedEvent
 
@@ -60,8 +59,13 @@ class TestArkheBridge:
         ]
 
     def test_roquo_job_submission(self):
-        payload = {"test_data": [1, 2, 3, 4, 5], "timestamp": datetime.now(timezone.utc).isoformat()}
-        result = self.bridge.submit_job_to_roquo(payload, priority=ArkhePriority.HIGH, timeout_seconds=60)
+        payload = {
+            "test_data": [1, 2, 3, 4, 5],
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
+        result = self.bridge.submit_job_to_roquo(
+            payload, priority=ArkhePriority.HIGH, timeout_seconds=60
+        )
         assert "job_id" in result
         assert len(result["job_id"]) > 0
 
@@ -71,7 +75,9 @@ class TestArkheBridge:
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "test_id": "integration_test_001",
         }
-        write_result = self.bridge.write_to_glass5d(data=test_data, dataset_name="integration_test", layer_count=1)
+        write_result = self.bridge.write_to_glass5d(
+            data=test_data, dataset_name="integration_test", layer_count=1
+        )
         assert "record_id" in write_result
         record_id = write_result["record_id"]
         read_result = self.bridge.read_from_glass5d(record_id)
@@ -175,7 +181,7 @@ if __name__ == "__main__":
             results.append((name, f"❌ FAILED: {e}"))
             print(f"  {name}: ❌ FAILED - {e}")
 
-    print(f"\n{'='*50}")
+    print(f"\n{'=' * 50}")
     print(f"TESTS: {sum(1 for _, r in results if 'PASSED' in r)}/{len(results)} passed")
 
     if all("PASSED" in r for _, r in results):

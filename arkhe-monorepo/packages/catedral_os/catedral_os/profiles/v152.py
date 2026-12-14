@@ -9,7 +9,9 @@ def _run_v152(argv: list[str]) -> int:
     from catedral_os.orchestration.v152.triad_integrator import TriadIntegrator
 
     integrator = TriadIntegrator()
-    status = integrator.run_cycle() if hasattr(integrator, "run_cycle") else {"status": "initialized"}
+    status = (
+        integrator.run_cycle() if hasattr(integrator, "run_cycle") else {"status": "initialized"}
+    )
     print(status)
     return 0
 

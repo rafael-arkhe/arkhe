@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import copy
-import datetime
 import json
 import re
 import subprocess
@@ -20,11 +19,9 @@ RSI_DIR = Path(__file__).resolve().parents[1]
 if str(RSI_DIR) not in sys.path:
     sys.path.insert(0, str(RSI_DIR))
 
-import agi_params  # noqa: E402
 import arkhe_chain_handoff  # noqa: E402
 import dream_rsi_eval  # noqa: E402
 import rsi_evidence  # noqa: E402
-import rsi_numeric_guards  # noqa: E402
 
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 TEST_PRIVKEY_HEX = "33" * 32
@@ -219,7 +216,6 @@ def test_dream_rsi_eval_stress_lr_bounds_weight_norm_and_finiteness_aborts():
             assert weight_norm <= 25.0 + 1e-4
 
     # Checagem direta de aborto fail-closed em NaN/Inf
-    import jax.numpy as jnp
 
     with pytest.raises(ValueError, match="não finita"):
         dream_rsi_eval._assert_finite_step(

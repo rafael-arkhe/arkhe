@@ -1,4 +1,5 @@
 """Testes do orquestrador local e da TemporalChain (append-only)."""
+
 import sys
 from pathlib import Path
 

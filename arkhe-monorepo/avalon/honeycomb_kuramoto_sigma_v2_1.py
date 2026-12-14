@@ -28,6 +28,7 @@ import numpy as np
 @dataclass
 class KuramotoResult:
     """Results from a single trajectory."""
+
     Q: float
     Sigma: float
     theta_final: np.ndarray
@@ -87,7 +88,7 @@ class HoneycombKuramotoSigma:
     def run_trajectory(
         self,
         theta0: np.ndarray,
-        t_max: float = 10.0,      # horizon (simulation time)
+        t_max: float = 10.0,  # horizon (simulation time)
         dt: float = 0.05,
         store_trajectory: bool = False,
     ) -> KuramotoResult:
@@ -225,9 +226,9 @@ def test_i6_equilibrium_entropy() -> bool:
     N = G.number_of_nodes()
     model = HoneycombKuramotoSigma(
         graph=G,
-        J=0.0,           # No coupling -> equilibrium
+        J=0.0,  # No coupling -> equilibrium
         temperature=1.0,
-        omega_std=0.0,   # No frequency disorder -> equilibrium
+        omega_std=0.0,  # No frequency disorder -> equilibrium
         seed=42,
     )
 
@@ -240,10 +241,10 @@ def test_i6_equilibrium_entropy() -> bool:
     print("=" * 60)
     print(f"Nodes (N):        {N}")
     print(f"Steps:            {int(10.0 / 0.05)}")
-    print(f"J:                0.0 (equilibrium)")
-    print(f"omega_std:        0.0 (equilibrium)")
+    print("J:                0.0 (equilibrium)")
+    print("omega_std:        0.0 (equilibrium)")
     print(f"Sigma computed:   {result.Sigma:.6f}")
-    print(f"Expected:         ~ 0 (equilibrium)")
+    print("Expected:         ~ 0 (equilibrium)")
 
     if abs(result.Sigma) < 1.0:
         print("I6 TEST PASSED - Equilibrium yields Sigma ~ 0")

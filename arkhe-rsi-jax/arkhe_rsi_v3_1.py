@@ -106,9 +106,11 @@ from rsi_core import (  # noqa: E402, F401
 
 try:
     import matplotlib
+
     matplotlib.use("Agg")  # padrao headless-safe; trocado sob --interactive
     import matplotlib.pyplot as plt
-    from matplotlib.widgets import Slider, Button
+    from matplotlib.widgets import Button, Slider
+
     _HAVE_MPL = True
 except Exception as _e:  # pragma: no cover - ambiente sem matplotlib
     _HAVE_MPL = False
@@ -215,23 +217,29 @@ def plot_static(hist, out_path, n_samples=DEFAULT_ENSEMBLE_N, pert=DEFAULT_PERT)
     fig, ax = plt.subplots(2, 2, figsize=(14, 12))
     x, y = _spiral_xy(_spiral_M(hist["states"][-1], n_samples, pert))
     ax[0, 0].plot(x, y, lw=0.8, color="#00d4ff")
-    ax[0, 0].set_title("Arkhe Spiral (final)"); ax[0, 0].axis("off")
+    ax[0, 0].set_title("Arkhe Spiral (final)")
+    ax[0, 0].axis("off")
     ax[0, 0].set_aspect("equal")
 
     ax[0, 1].plot(hist["S"], "o-", color="#ff6b6b", ms=3)
-    ax[0, 1].set_title("Entropia S(rho)"); ax[0, 1].grid(True, alpha=0.3)
-    ax[0, 1].set_xlabel("passo"); ax[0, 1].set_ylabel("S(rho)")
+    ax[0, 1].set_title("Entropia S(rho)")
+    ax[0, 1].grid(True, alpha=0.3)
+    ax[0, 1].set_xlabel("passo")
+    ax[0, 1].set_ylabel("S(rho)")
 
     ax[1, 0].plot(hist["P"], "o-", color="#4ecdc4", ms=3, label="P")
     ax[1, 0].plot(hist["V"], "s-", color="#ffe66d", ms=3, label="V")
-    ax[1, 0].set_title("Pureza P e Visibilidade V"); ax[1, 0].legend()
-    ax[1, 0].grid(True, alpha=0.3); ax[1, 0].set_xlabel("passo")
+    ax[1, 0].set_title("Pureza P e Visibilidade V")
+    ax[1, 0].legend()
+    ax[1, 0].grid(True, alpha=0.3)
+    ax[1, 0].set_xlabel("passo")
 
-    sc = ax[1, 1].scatter(hist["F"], hist["S"], c=range(steps),
-                          cmap="viridis", s=40)
+    sc = ax[1, 1].scatter(hist["F"], hist["S"], c=range(steps), cmap="viridis", s=40)
     ax[1, 1].set_title("Fidelidade vs Entropia")
-    ax[1, 1].set_xlabel("Fidelidade |<I|J>|^2"); ax[1, 1].set_ylabel("S(rho)")
-    ax[1, 1].grid(True, alpha=0.3); fig.colorbar(sc, ax=ax[1, 1], label="passo")
+    ax[1, 1].set_xlabel("Fidelidade |<I|J>|^2")
+    ax[1, 1].set_ylabel("S(rho)")
+    ax[1, 1].grid(True, alpha=0.3)
+    fig.colorbar(sc, ax=ax[1, 1], label="passo")
 
     plt.tight_layout()
     plt.savefig(out_path, dpi=150, bbox_inches="tight", facecolor="#0a0a0a")
@@ -245,6 +253,7 @@ def _try_gui_backend():
         try:
             matplotlib.use(backend, force=True)
             import matplotlib.pyplot as _p  # re-bind
+
             globals()["plt"] = _p
             return True
         except Exception:
@@ -252,14 +261,16 @@ def _try_gui_backend():
     return False
 
 
-def interactive_plot(hist, out_path=None, n_samples=DEFAULT_ENSEMBLE_N,
-                     pert=DEFAULT_PERT):
+def interactive_plot(hist, out_path=None, n_samples=DEFAULT_ENSEMBLE_N, pert=DEFAULT_PERT):
     steps = len(hist["S"])
     if steps == 0:
-        print("Sem dados para visualizar."); return
+        print("Sem dados para visualizar.")
+        return
     if not _try_gui_backend():
-        print("    [!] Nenhum backend GUI disponivel (headless); "
-              "gerando figura estatica em vez da interativa.")
+        print(
+            "    [!] Nenhum backend GUI disponivel (headless); "
+            "gerando figura estatica em vez da interativa."
+        )
         if out_path:
             plot_static(hist, out_path, n_samples, pert)
         return
@@ -269,36 +280,43 @@ def interactive_plot(hist, out_path=None, n_samples=DEFAULT_ENSEMBLE_N,
     ax_sp, ax_S, ax_P, ax_sc = axes[0, 0], axes[0, 1], axes[1, 0], axes[1, 1]
 
     ax_slider = plt.axes([0.15, 0.10, 0.65, 0.03])
-    slider = Slider(ax_slider, "Passo", 0, steps - 1, valinit=steps - 1,
-                    valfmt="%d", valstep=1)
+    slider = Slider(ax_slider, "Passo", 0, steps - 1, valinit=steps - 1, valfmt="%d", valstep=1)
 
     ax_S.plot(range(steps), hist["S"], "-", color="#ff6b6b", lw=1.5)
-    ax_S.set_title("Entropia S(rho)"); ax_S.grid(True, alpha=0.3)
+    ax_S.set_title("Entropia S(rho)")
+    ax_S.grid(True, alpha=0.3)
     ax_P.plot(range(steps), hist["P"], "-", color="#4ecdc4", lw=1.5, label="P")
     ax_P.plot(range(steps), hist["V"], "-", color="#ffe66d", lw=1.5, label="V")
-    ax_P.set_title("Pureza / Visibilidade"); ax_P.legend(); ax_P.grid(True, alpha=0.3)
+    ax_P.set_title("Pureza / Visibilidade")
+    ax_P.legend()
+    ax_P.grid(True, alpha=0.3)
     sc = ax_sc.scatter(hist["F"], hist["S"], c=range(steps), cmap="viridis", s=40)
-    ax_sc.set_title("Fidelidade vs Entropia"); ax_sc.grid(True, alpha=0.3)
+    ax_sc.set_title("Fidelidade vs Entropia")
+    ax_sc.grid(True, alpha=0.3)
     fig.colorbar(sc, ax=ax_sc, label="passo")
 
     vS = ax_S.axvline(steps - 1, color="gray", ls="--", alpha=0.5)
     vP = ax_P.axvline(steps - 1, color="gray", ls="--", alpha=0.5)
-    dS, = ax_S.plot([steps - 1], [hist["S"][-1]], "ro", ms=8)
-    dP, = ax_P.plot([steps - 1], [hist["P"][-1]], "ro", ms=8)
+    (dS,) = ax_S.plot([steps - 1], [hist["S"][-1]], "ro", ms=8)
+    (dP,) = ax_P.plot([steps - 1], [hist["P"][-1]], "ro", ms=8)
 
     x, y = _spiral_xy(_spiral_M(hist["states"][-1], n_samples, pert))
-    sp_line, = ax_sp.plot(x, y, lw=0.8, color="#00d4ff")
+    (sp_line,) = ax_sp.plot(x, y, lw=0.8, color="#00d4ff")
     ax_sp.set_title(f"Arkhe Spiral — S={hist['S'][-1]:.4f}")
-    ax_sp.set_aspect("equal"); ax_sp.axis("off")
+    ax_sp.set_aspect("equal")
+    ax_sp.axis("off")
 
     def update(_):
         i = int(slider.val)
         xx, yy = _spiral_xy(_spiral_M(hist["states"][i], n_samples, pert))
         sp_line.set_data(xx, yy)
         ax_sp.set_title(f"Arkhe Spiral — S={hist['S'][i]:.4f}")
-        dS.set_data([i], [hist["S"][i]]); dP.set_data([i], [hist["P"][i]])
-        vS.set_xdata([i]); vP.set_xdata([i])
-        sizes = np.full(steps, 30); sizes[i] = 140
+        dS.set_data([i], [hist["S"][i]])
+        dP.set_data([i], [hist["P"][i]])
+        vS.set_xdata([i])
+        vP.set_xdata([i])
+        sizes = np.full(steps, 30)
+        sizes[i] = 140
         sc.set_sizes(sizes)
         fig.canvas.draw_idle()
 
@@ -310,6 +328,7 @@ def interactive_plot(hist, out_path=None, n_samples=DEFAULT_ENSEMBLE_N,
         plt.savefig(out_path, dpi=150, bbox_inches="tight", facecolor="#0a0a0a")
         print(f"    figura salva em {out_path}")
     plt.show()
+
 
 # ==============================================================================
 # EVENTO NOSTR (kind 39000) — apenas montagem local; NAO publica nada
@@ -434,15 +453,21 @@ def main():
     noise_key = k_noise
     for _ in range(20):
         noise_key, k = random.split(noise_key)
-        noise.append(float(entropy_from_ensemble(
-            final.Lambda, final.B, final.W1, final.b1,
-            final.W2, final.b2, k, args.ensemble)))
+        noise.append(
+            float(
+                entropy_from_ensemble(
+                    final.Lambda, final.B, final.W1, final.b1, final.W2, final.b2, k, args.ensemble
+                )
+            )
+        )
     nstd = float(jnp.std(jnp.array(noise)))
     print(f"\n[2] Piso de ruido (params treinados): std(S) = {nstd:.4f}")
     if S0 is not None and Sf is not None:
         dom = abs(Sf - S0) > 3 * nstd
-        print(f"    => delta S {'DOMINA' if dom else 'e comparavel a'} "
-              f"o ruido (3*std = {3 * nstd:.4f})")
+        print(
+            f"    => delta S {'DOMINA' if dom else 'e comparavel a'} "
+            f"o ruido (3*std = {3 * nstd:.4f})"
+        )
 
     nostr_privkey = os.environ.get(args.nostr_privkey_env)
     if not nostr_privkey and args.nostr_privkey_file:
@@ -490,9 +515,10 @@ def main():
 
     if args.nostr:
         c = rsi_evidence.parse_nostr_content(nostr_ev)
-        print("\n[3] Evento Nostr (kind 39000, NIP-01/BIP-340) [montado localmente, NAO publicado]:")
-        for kk in ("s_measure", "purity", "visibility", "lambda_ratio",
-                   "effective_rank"):
+        print(
+            "\n[3] Evento Nostr (kind 39000, NIP-01/BIP-340) [montado localmente, NAO publicado]:"
+        )
+        for kk in ("s_measure", "purity", "visibility", "lambda_ratio", "effective_rank"):
             print(f"    {kk:14s}= {c[kk]:.6f}")
         print(f"    state_digest  = {c['state_digest']}")
         print(f"    timestamp     = {c['timestamp']}")
@@ -510,12 +536,19 @@ def main():
             print("\n[4] Figura estatica...")
             plot_static(hist, out_png, args.ensemble)
 
-    state_path = os.path.join(args.output,
-                              f"arkhe_rsi_v3_1_{args.mode}_state.npz")
-    np.savez(state_path, B=np.asarray(final.B), W1=np.asarray(final.W1),
-             b1=np.asarray(final.b1), W2=np.asarray(final.W2),
-             b2=np.asarray(final.b2), Lambda=np.asarray(final.Lambda),
-             I=np.asarray(final.I), J=np.asarray(final.J), dim=final.dim)
+    state_path = os.path.join(args.output, f"arkhe_rsi_v3_1_{args.mode}_state.npz")
+    np.savez(
+        state_path,
+        B=np.asarray(final.B),
+        W1=np.asarray(final.W1),
+        b1=np.asarray(final.b1),
+        W2=np.asarray(final.W2),
+        b2=np.asarray(final.b2),
+        Lambda=np.asarray(final.Lambda),
+        I=np.asarray(final.I),
+        J=np.asarray(final.J),
+        dim=final.dim,
+    )
     meta_path = write_metadata_sidecar(state_path, build_metadata(args))
     print(f"\n[5] Estado final salvo em {state_path}")
     print(f"    Metadados salvos em {meta_path}")

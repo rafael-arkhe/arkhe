@@ -62,8 +62,7 @@ class PrioritizedReplayBuffer:
         self._last_weights = weights
         return indices.astype(np.int64), samples, weights
 
-    def update_priorities(self, indices: np.ndarray,
-                          td_errors: np.ndarray) -> None:
+    def update_priorities(self, indices: np.ndarray, td_errors: np.ndarray) -> None:
         for idx, td in zip(indices, td_errors):
             idx = int(idx)
             if 0 <= idx < self._size:

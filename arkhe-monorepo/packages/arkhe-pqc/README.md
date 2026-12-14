@@ -1,31 +1,26 @@
 # arkhe-pqc
 
-Quantum-safe cryptography layer for the ARKHE runtime — **FIPS 203 ML-KEM** +
-**FIPS 204 ML-DSA** in pure Rust, built on the RustCrypto implementations
-(`ml-kem 0.3.2`, `ml-dsa 0.1.1`).
+Camada de criptografia pós-quântica para o runtime ARKHE — **FIPS 203 ML-KEM** + **FIPS 204 ML-DSA** em Rust puro, construída sobre as implementações RustCrypto (`ml-kem 0.3.2`, `ml-dsa 0.1.1`).
 
-> **Naming honesty:** this crate exists because the audit docs refer to
-> `dcrypt` / `pqc-std` / `libQ`, which do not exist on crates.io. The canonical
-> FIPS 203/204 implementations are RustCrypto's `ml-kem` and `ml-dsa`, and this
-> crate is the ARKHE layer around them.
+> **Honestidade de nomenclatura:** este crate existe porque documentos de auditoria mencionam `dcrypt` / `pqc-std` / `libQ`, que não existem no crates.io. As implementações canônicas FIPS 203/204 são `ml-kem` e `ml-dsa` do RustCrypto, e este crate é a camada ARKHE construída ao redor delas.
 
-## Modules
+## Módulos
 
-| Module | What it provides |
+| Módulo | O que fornece |
 |---|---|
 | `kem` | `generate_kem_keypair`, `quantum_encapsulate`, `quantum_decapsulate` |
 | `sign` | `quantum_sign`, `quantum_verify`, `QuantumSignature`, `QuantumSigner` |
-| `auth_kem` | authenticated KEM: `auth_encapsulate` / `auth_decapsulate`, `PqcIdentity`, `PqcKeyMaterial` |
-| `handshake` | three-step PQC handshake: `initiator_hello`, `responder_ack`, `confirm_ss`, `verify_confirm` |
+| `auth_kem` | KEM autenticado: `auth_encapsulate` / `auth_decapsulate`, `PqcIdentity`, `PqcKeyMaterial` |
+| `handshake` | handshake PQC em três etapas: `initiator_hello`, `responder_ack`, `confirm_ss`, `verify_confirm` |
 | `wallet` | `PqcWallet`, `WalletEntry`, `KeyStatus`, `identity_fingerprint` |
 
-## Guarantees
+## Garantias
 
-- `#![deny(unsafe_code)]` — zero unsafe in this crate.
-- Dependencies only: `ml-kem`, `ml-dsa`, `sha2`.
-- Post-quantum defaults for ARKHE identity, handshake and wallet flows.
+- `#![deny(unsafe_code)]` — zero código `unsafe` neste crate.
+- Apenas dependências: `ml-kem`, `ml-dsa`, `sha2`.
+- Padrões pós-quânticos para fluxos de identidade, handshake e carteira do ARKHE.
 
-## Example
+## Exemplo
 
 ```rust
 use arkhe_pqc::{generate_kem_keypair, quantum_encapsulate, quantum_decapsulate};
@@ -35,6 +30,6 @@ let (ct, ss) = quantum_encapsulate(&pk);
 assert_eq!(quantum_decapsulate(&ct, &sk).unwrap(), ss);
 ```
 
-## License
+## Licença
 
 MIT OR Apache-2.0

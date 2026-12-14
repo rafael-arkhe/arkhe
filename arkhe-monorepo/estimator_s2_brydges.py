@@ -5,9 +5,11 @@ Estimador de S2 (Rényi-2) via randomized Pauli measurements.
 Correção do roteiro v2.0 — P1 (Brydges et al. 2019, Elben et al. 2018)
 """
 
-import numpy as np
 from collections import defaultdict
 from itertools import combinations
+
+import numpy as np
+
 
 def estimate_purity_randomized(outcomes, bases, k):
     """
@@ -52,18 +54,19 @@ def estimate_purity_randomized(outcomes, bases, k):
 
     if total_pairs == 0:
         raise ValueError(
-            f"Nenhum par com mesma base encontrado. "
-            f"N_shadows={N}, grupos={len(groups)}. Aumente N."
+            f"Nenhum par com mesma base encontrado. N_shadows={N}, grupos={len(groups)}. Aumente N."
         )
 
     purity = purity_sum / total_pairs
     return purity, total_pairs
+
 
 def estimate_s2(outcomes, bases, k):
     """S2 = -log2(purity) com clipping para evitar log(<=0)."""
     purity, _ = estimate_purity_randomized(outcomes, bases, k)
     purity = np.clip(purity, 1e-12, 1.0)
     return -np.log2(purity)
+
 
 def bootstrap_s2(outcomes, bases, k, n_bootstrap=200, seed=42):
     """Bootstrap para estimar erro padrão de S2."""
@@ -73,14 +76,14 @@ def bootstrap_s2(outcomes, bases, k, n_bootstrap=200, seed=42):
     for _ in range(n_bootstrap):
         idx = rng.integers(0, N, size=N)
         try:
-            s2 = estimate_s2([outcomes[i] for i in idx],
-                             [bases[i] for i in idx], k)
+            s2 = estimate_s2([outcomes[i] for i in idx], [bases[i] for i in idx], k)
             s2_samples.append(s2)
         except ValueError:
             continue
     if len(s2_samples) < 10:
         raise ValueError("Bootstrap falhou: poucas amostras válidas.")
     return np.mean(s2_samples), np.std(s2_samples)
+
 
 # ===== Exemplo de uso =====
 if __name__ == "__main__":

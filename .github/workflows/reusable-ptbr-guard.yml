@@ -16,7 +16,7 @@ on:
         type: boolean
         default: true
       check_docs_language:
-        description: "Verificar idioma pt-BR na documentação raiz e em docs/"
+        description: "Verificar idioma pt-BR na documentação raiz, em docs/, spec/ e **/README.md"
         type: boolean
         default: true
       baseline_path:

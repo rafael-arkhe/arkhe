@@ -15,27 +15,29 @@ O script gera:
 """
 
 import math
+
 import numpy as np
 
 # ============================================================
 # PARAMETROS
 # ============================================================
-WL = 32          # Largura total em bits
-FWL = 24         # Bits fracionarios
-SCALE = 2**FWL   # Fator de escala Q8.24
+WL = 32  # Largura total em bits
+FWL = 24  # Bits fracionarios
+SCALE = 2**FWL  # Fator de escala Q8.24
 N_ENTRIES = 256  # Numero de entradas na LUT
-X_MIN = -8.0     # Limite inferior do dominio
-X_MAX = +8.0     # Limite superior do dominio
+X_MIN = -8.0  # Limite inferior do dominio
+X_MAX = +8.0  # Limite superior do dominio
 STEP = (X_MAX - X_MIN) / N_ENTRIES  # Passo: 16/256 = 0.0625
 
 # ============================================================
 # FUNCOES DE CONVERSAO
 # ============================================================
 
+
 def float_to_q824(x):
     """Converte float para Q8.24 com clamping."""
-    MAX_VAL = (2**(WL-1) - 1) / SCALE  # ~127.999
-    MIN_VAL = -(2**(WL-1)) / SCALE     # ~-128.0
+    MAX_VAL = (2 ** (WL - 1) - 1) / SCALE  # ~127.999
+    MIN_VAL = -(2 ** (WL - 1)) / SCALE  # ~-128.0
 
     x = max(MIN_VAL, min(MAX_VAL, x))
     return int(round(x * SCALE))
@@ -52,6 +54,7 @@ def q824_to_hex(val):
 # ============================================================
 # GERACAO DA LUT
 # ============================================================
+
 
 def generate_sigmoid_lut():
     """Gera a LUT de sigmoide completa."""
@@ -74,14 +77,16 @@ def generate_sigmoid_lut():
         err = abs(y_float - y_back)
         errors.append(err)
 
-        lut.append({
-            'index': i,
-            'x': x,
-            'y_float': y_float,
-            'y_q': y_q,
-            'hex': q824_to_hex(y_q),
-            'error': err
-        })
+        lut.append(
+            {
+                "index": i,
+                "x": x,
+                "y_float": y_float,
+                "y_q": y_q,
+                "hex": q824_to_hex(y_q),
+                "error": err,
+            }
+        )
 
     return lut, errors
 
@@ -89,6 +94,7 @@ def generate_sigmoid_lut():
 # ============================================================
 # GERACAO DE ARQUIVO VHDL
 # ============================================================
+
 
 def generate_vhdl_package(lut, filename):
     """Gera pacote VHDL com a LUT de sigmoide."""
@@ -101,8 +107,8 @@ def generate_vhdl_package(lut, filename):
     lines.append("-- Data: 2026-08-11")
     lines.append("-- Dominio: [-8.0, +8.0] -> indice [0, 255]")
     lines.append("-- Passo: 0.0625")
-    lines.append("-- Erro maximo: {:.10f}".format(max(e['error'] for e in lut)))
-    lines.append("-- Erro medio: {:.10f}".format(sum(e['error'] for e in lut)/len(lut)))
+    lines.append("-- Erro maximo: {:.10f}".format(max(e["error"] for e in lut)))
+    lines.append("-- Erro medio: {:.10f}".format(sum(e["error"] for e in lut) / len(lut)))
     lines.append("-- ============================================================")
     lines.append("")
     lines.append("library ieee;")
@@ -115,7 +121,9 @@ def generate_vhdl_package(lut, filename):
     lines.append("    constant SIGMOID_X_MAX    : real := +8.0;")
     lines.append("    constant SIGMOID_STEP     : real := 0.0625;")
     lines.append("")
-    lines.append("    type sigmoid_lut_t is array (0 to SIGMOID_LUT_SIZE-1) of std_logic_vector(31 downto 0);")
+    lines.append(
+        "    type sigmoid_lut_t is array (0 to SIGMOID_LUT_SIZE-1) of std_logic_vector(31 downto 0);"
+    )
     lines.append("")
     lines.append("    constant SIGMOID_LUT : sigmoid_lut_t := (")
 
@@ -125,7 +133,7 @@ def generate_vhdl_package(lut, filename):
         for j in range(4):
             if i + j < N_ENTRIES:
                 e = lut[i + j]
-                comment = f"  -- idx={i+j:3d}, x={e['x']:+.4f}, sigma={e['y_float']:.6f}"
+                comment = f"  -- idx={i + j:3d}, x={e['x']:+.4f}, sigma={e['y_float']:.6f}"
                 entries.append(f"        {e['hex']}{comment}")
 
         if i + 4 < N_ENTRIES:
@@ -148,9 +156,9 @@ def generate_vhdl_package(lut, filename):
     lines.append("        variable x_clamped : real;")
     lines.append("    begin")
     lines.append("        if x <= SIGMOID_X_MIN then")
-    lines.append("            return x\"00000001\";  -- Aproximadamente 0")
+    lines.append('            return x"00000001";  -- Aproximadamente 0')
     lines.append("        elsif x >= SIGMOID_X_MAX then")
-    lines.append("            return x\"01000000\";  -- 1.0 em Q8.24")
+    lines.append('            return x"01000000";  -- 1.0 em Q8.24')
     lines.append("        else")
     lines.append("            idx := integer((x - SIGMOID_X_MIN) / SIGMOID_STEP);")
     lines.append("            if idx < 0 then idx := 0; end if;")
@@ -169,8 +177,8 @@ def generate_vhdl_package(lut, filename):
     lines.append("")
     lines.append("end package body;")
 
-    with open(filename, 'w', encoding='utf-8') as f:
-        f.write('\n'.join(lines))
+    with open(filename, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines))
 
     return filename
 
@@ -178,6 +186,7 @@ def generate_vhdl_package(lut, filename):
 # ============================================================
 # GERACAO DE ARQUIVO C (PARA VALIDACAO)
 # ============================================================
+
 
 def generate_c_header(lut, filename):
     """Gera header C com a LUT para validacao embarcada."""
@@ -197,10 +206,10 @@ def generate_c_header(lut, filename):
     lines.append("#include <stdint.h>")
     lines.append("")
     lines.append(f"#define SIGMOID_LUT_SIZE {N_ENTRIES}")
-    lines.append(f"#define SIGMOID_X_MIN    (-8.0f)")
-    lines.append(f"#define SIGMOID_X_MAX    (+8.0f)")
-    lines.append(f"#define SIGMOID_STEP     (0.0625f)")
-    lines.append(f"#define Q824_SCALE       (16777216.0f)  /* 2^24 */")
+    lines.append("#define SIGMOID_X_MIN    (-8.0f)")
+    lines.append("#define SIGMOID_X_MAX    (+8.0f)")
+    lines.append("#define SIGMOID_STEP     (0.0625f)")
+    lines.append("#define Q824_SCALE       (16777216.0f)  /* 2^24 */")
     lines.append("")
     lines.append("static const int32_t SIGMOID_LUT[SIGMOID_LUT_SIZE] = {")
 
@@ -230,8 +239,8 @@ def generate_c_header(lut, filename):
     lines.append("")
     lines.append("#endif /* SIGMOID_LUT_H */")
 
-    with open(filename, 'w', encoding='utf-8') as f:
-        f.write('\n'.join(lines))
+    with open(filename, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines))
 
     return filename
 
@@ -239,6 +248,7 @@ def generate_c_header(lut, filename):
 # ============================================================
 # RELATORIO DE ERRO
 # ============================================================
+
 
 def generate_error_report(lut, errors):
     """Gera relatorio de erro de quantizacao."""
@@ -262,32 +272,38 @@ def generate_error_report(lut, errors):
     report.append(f"  Erro maximo:            {max_error:.10f} ({max_error * 100:.4f}%)")
     report.append(f"  Erro medio:             {mean_error:.10f} ({mean_error * 100:.4f}%)")
     report.append(f"  Erro maximo em idx:     {max_error_idx} (x={lut[max_error_idx]['x']:+.4f})")
-    report.append(f"  Erro RMS:               {np.sqrt(np.mean(np.array(errors)**2)):.10f}")
+    report.append(f"  Erro RMS:               {np.sqrt(np.mean(np.array(errors) ** 2)):.10f}")
     report.append("\nAmostras:")
-    report.append(f"  sigma(-8.0)  = {lut[0]['y_float']:.10f}  ->  {lut[0]['hex']}  (Q8.24 = {lut[0]['y_q']/SCALE:.10f})")
-    report.append(f"  sigma(0.0)   = {lut[128]['y_float']:.10f}  ->  {lut[128]['hex']}  (Q8.24 = {lut[128]['y_q']/SCALE:.10f})")
-    report.append(f"  sigma(+8.0)  = {lut[255]['y_float']:.10f}  ->  {lut[255]['hex']}  (Q8.24 = {lut[255]['y_q']/SCALE:.10f})")
+    report.append(
+        f"  sigma(-8.0)  = {lut[0]['y_float']:.10f}  ->  {lut[0]['hex']}  (Q8.24 = {lut[0]['y_q'] / SCALE:.10f})"
+    )
+    report.append(
+        f"  sigma(0.0)   = {lut[128]['y_float']:.10f}  ->  {lut[128]['hex']}  (Q8.24 = {lut[128]['y_q'] / SCALE:.10f})"
+    )
+    report.append(
+        f"  sigma(+8.0)  = {lut[255]['y_float']:.10f}  ->  {lut[255]['hex']}  (Q8.24 = {lut[255]['y_q'] / SCALE:.10f})"
+    )
     report.append("\nValidacao de monotonicidade:")
 
-    monotonic = all(lut[i]['y_q'] <= lut[i+1]['y_q'] for i in range(N_ENTRIES-1))
+    monotonic = all(lut[i]["y_q"] <= lut[i + 1]["y_q"] for i in range(N_ENTRIES - 1))
     report.append(f"  Monotonica crescente:   {'SIM' if monotonic else 'NAO'}")
 
     if not monotonic:
         violations = []
-        for i in range(N_ENTRIES-1):
-            if lut[i]['y_q'] > lut[i+1]['y_q']:
-                violations.append(f"    idx {i}: {lut[i]['y_q']} > {lut[i+1]['y_q']}")
+        for i in range(N_ENTRIES - 1):
+            if lut[i]["y_q"] > lut[i + 1]["y_q"]:
+                violations.append(f"    idx {i}: {lut[i]['y_q']} > {lut[i + 1]['y_q']}")
         report.extend(violations[:10])  # Mostrar primeiras 10 violacoes
 
     report.append("\n" + "=" * 60)
 
-    return '\n'.join(report)
+    return "\n".join(report)
 
 
 # ============================================================
 # MAIN
 # ============================================================
-if __name__ == '__main__':
+if __name__ == "__main__":
     print("=" * 60)
     print("GERACAO DA LUT SIGMOIDE (BLOCK 11 v2.2)")
     print("=" * 60)
@@ -299,20 +315,20 @@ if __name__ == '__main__':
 
     # Gerar VHDL
     print("\n[2/4] Gerando pacote VHDL...")
-    vhdl_file = generate_vhdl_package(lut, 'sigmoid_lut_pkg.vhd')
+    vhdl_file = generate_vhdl_package(lut, "sigmoid_lut_pkg.vhd")
     print(f"      Arquivo: {vhdl_file}")
 
     # Gerar C header
     print("\n[3/4] Gerando header C...")
-    c_file = generate_c_header(lut, 'sigmoid_lut.h')
+    c_file = generate_c_header(lut, "sigmoid_lut.h")
     print(f"      Arquivo: {c_file}")
 
     # Gerar relatorio
     print("\n[4/4] Gerando relatorio de erro...")
     report = generate_error_report(lut, errors)
-    with open('sigmoid_lut_report.txt', 'w') as f:
+    with open("sigmoid_lut_report.txt", "w") as f:
         f.write(report)
-    print(f"      Arquivo: sigmoid_lut_report.txt")
+    print("      Arquivo: sigmoid_lut_report.txt")
 
     # Imprimir relatorio
     print("\n" + report)

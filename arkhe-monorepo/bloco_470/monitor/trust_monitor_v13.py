@@ -40,6 +40,7 @@ class AlertChannel(Enum):
 @dataclass
 class Alert:
     """Alerta de monitoramento de trust."""
+
     id: str
     severity: AlertSeverity
     peer: str
@@ -56,10 +57,11 @@ class Alert:
 @dataclass
 class TrustThresholds:
     """Thresholds para alertas de trust."""
-    warning_threshold: float = 0.5   # Score < 0.5  -> Warning
+
+    warning_threshold: float = 0.5  # Score < 0.5  -> Warning
     critical_threshold: float = 0.3  # Score < 0.3  -> Critical
     recovery_threshold: float = 0.6  # Score > 0.6  -> Resolved
-    cooldown_seconds: int = 3600     # Intervalo mínimo entre alertas por peer
+    cooldown_seconds: int = 3600  # Intervalo mínimo entre alertas por peer
 
 
 class TrustMonitor:
@@ -173,9 +175,7 @@ class TrustMonitor:
             alert = existing
         else:
             now = datetime.now(timezone.utc)
-            alert_id = hashlib.sha256(
-                f"{peer}:{now.isoformat()}".encode()
-            ).hexdigest()[:8]
+            alert_id = hashlib.sha256(f"{peer}:{now.isoformat()}".encode()).hexdigest()[:8]
             alert = Alert(
                 id=alert_id,
                 severity=severity,
@@ -202,7 +202,12 @@ class TrustMonitor:
     def _send_alert(self, alert: Alert, message: str) -> None:
         """Envia um alerta através dos canais configurados."""
         if alert.severity == AlertSeverity.CRITICAL:
-            channels = [AlertChannel.PAGERDUTY, AlertChannel.SLACK, AlertChannel.EMAIL, AlertChannel.CONSOLE]
+            channels = [
+                AlertChannel.PAGERDUTY,
+                AlertChannel.SLACK,
+                AlertChannel.EMAIL,
+                AlertChannel.CONSOLE,
+            ]
         elif alert.severity == AlertSeverity.WARNING:
             channels = [AlertChannel.SLACK, AlertChannel.EMAIL, AlertChannel.CONSOLE]
         else:
@@ -251,6 +256,7 @@ class TrustMonitor:
 # HANDLERS PARA CANAIS DE ALERTA
 # ============================================================================
 
+
 class AlertHandlers:
     """Handlers para diferentes canais de alerta."""
 
@@ -295,6 +301,7 @@ Timestamp: {alert.timestamp.isoformat()}
     @staticmethod
     def webhook_handler(url: str) -> Callable:
         """Handler para webhook (Slack-compatible)."""
+
         def handler(alert: Alert, message: str) -> None:
             try:
                 data = {
@@ -318,6 +325,7 @@ Timestamp: {alert.timestamp.isoformat()}
 # ============================================================================
 class _StubPeer:
     """Peers mínimo para demo sem depender do federation_v12."""
+
     def __init__(self, name: str, trust_score: float = 0.5, active: bool = True):
         self.name = name
         self.trust_score = trust_score

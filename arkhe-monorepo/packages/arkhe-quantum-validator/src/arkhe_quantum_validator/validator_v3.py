@@ -5,9 +5,6 @@ Gera QASM (script corrigido ou ancilla), simula, certifica.   (v10.33)
 """
 
 import hashlib
-import subprocess
-import sys
-import tempfile
 from pathlib import Path
 
 try:
@@ -23,7 +20,9 @@ class QuantumResilienceValidatorV3:
     def __init__(self, use_ancilla: bool = False):
         self.use_ancilla = use_ancilla
         here = Path(__file__).parent
-        self.script_path = here.parent.parent.parent / "arkhe-grover" / "src" / "grover_corrected.py"
+        self.script_path = (
+            here.parent.parent.parent / "arkhe-grover" / "src" / "grover_corrected.py"
+        )
         self.ancilla_qasm = (
             here.parent.parent.parent / "arkhe-grover" / "src" / "grover_6_011001_ancilla.qasm"
         )
@@ -54,6 +53,7 @@ class QuantumResilienceValidatorV3:
 
         if self.use_ancilla:
             from qiskit.qasm2 import load as qasm2_load
+
             qc = qasm2_load(str(self.ancilla_qasm))
             # ancilla QASM ja e o circuito 6-qubit marcado 011001
             target = "011001"
@@ -73,6 +73,7 @@ class QuantumResilienceValidatorV3:
             qasm_src = self.ancilla_qasm.read_text()
         else:
             import qiskit.qasm2 as qasm2
+
             qasm_src = qasm2.dumps(qc_t)
 
         return {
@@ -90,7 +91,9 @@ class QuantumResilienceValidatorV3:
 if __name__ == "__main__":
     for anc in (False, True):
         r = QuantumResilienceValidatorV3(use_ancilla=anc).validate()
-        print(f"decomposition={r['decomposition']:7s} "
-              f"fidelity={r['fidelity']:.4f} "
-              f"resilient={r['is_resilient']} "
-              f"hash={r['circuit_hash']}")
+        print(
+            f"decomposition={r['decomposition']:7s} "
+            f"fidelity={r['fidelity']:.4f} "
+            f"resilient={r['is_resilient']} "
+            f"hash={r['circuit_hash']}"
+        )

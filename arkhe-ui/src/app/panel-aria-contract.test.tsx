@@ -729,6 +729,9 @@ describe('Panel ARIA and key-only WASM phase contract', () => {
       );
       expect(managerTextarea).not.toBeNull();
       if (managerTextarea) changeValue(managerTextarea, '{invalid');
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 275));
+      });
       await flushMicrotasks();
 
       const managerError = container.querySelector('#trust-root-manager-json-error');

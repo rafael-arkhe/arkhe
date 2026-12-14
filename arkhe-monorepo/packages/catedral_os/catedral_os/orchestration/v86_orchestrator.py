@@ -35,9 +35,9 @@ from catedral_os.substrates.v86.substrate_tsvf_retrocausal import RetrocausalEng
 
 logging.basicConfig(
     level=logging.INFO,
-    format='%(asctime)s [Catedral-OS-v86] %(levelname)s: %(message)s',
+    format="%(asctime)s [Catedral-OS-v86] %(levelname)s: %(message)s",
 )
-logger = logging.getLogger('catedral.v86')
+logger = logging.getLogger("catedral.v86")
 
 
 class CatedralOSv86:
@@ -78,44 +78,37 @@ class CatedralOSv86:
 
         # 1. Consciência (Orch-OR): cria superposição de estados
         states = [
-            PauliSpinor(np.cos(i * 0.5), np.sin(i * 0.5) * np.exp(1j * i * 0.1))
-            for i in range(5)
+            PauliSpinor(np.cos(i * 0.5), np.sin(i * 0.5) * np.exp(1j * i * 0.1)) for i in range(5)
         ]
         conscious_state = self.consciousness.conscious_cycle(states)
-        self.observatory.record('consciousness_coherence',
-                                conscious_state.coherence())
+        self.observatory.record("consciousness_coherence", conscious_state.coherence())
 
         # 2. Retrocausalidade (TSVF): aplica Too-Late-Choice
         future_choice = {
-            'retro_angle': 0.3 * np.sin(self.cycle_count * 0.1),
-            'retro_phase': 0.2 * np.cos(self.cycle_count * 0.15),
+            "retro_angle": 0.3 * np.sin(self.cycle_count * 0.1),
+            "retro_phase": 0.2 * np.cos(self.cycle_count * 0.15),
         }
-        handover = self.retrocausal.too_late_choice_handover(
-            conscious_state, future_choice
-        )
-        self.observatory.record(
-            'retroactive_effect', 1 if handover['retroactive_effect'] else 0
-        )
+        handover = self.retrocausal.too_late_choice_handover(conscious_state, future_choice)
+        self.observatory.record("retroactive_effect", 1 if handover["retroactive_effect"] else 0)
         self.handovers.append(handover)
 
         # 3. Férrons: emite handover como excitação coletiva
-        ferron_handover = self.ferronic.emit_handover(conscious_state)
-        self.observatory.record('ferron_mode', self.ferronic.active_mode)
+        self.ferronic.emit_handover(conscious_state)
+        self.observatory.record("ferron_mode", self.ferronic.active_mode)
 
         # 4. Teukolsky: propaga a coerência em geometria curva
         r_src = 2.0 + self.cycle_count * 0.01
         r_tgt = 5.0
         propagation = self.teukolsky.propagate_coherence(
-            r_src, r_tgt,
-            {'frequency': 1.0, 'angular_momentum': 1},
+            r_src,
+            r_tgt,
+            {"frequency": 1.0, "angular_momentum": 1},
         )
-        self.observatory.record('teukolsky_ratio',
-                                propagation['coherence_ratio'])
+        self.observatory.record("teukolsky_ratio", propagation["coherence_ratio"])
 
         # 5. Metasuperfície: modula a coerência
         modulated = self.metasurface.modulate(conscious_state)
-        self.observatory.record('modulation_depth',
-                                self.metasurface.modulation_depth)
+        self.observatory.record("modulation_depth", self.metasurface.modulation_depth)
 
         # 6. Atualiza o spinor base
         self.base_spinor = modulated
@@ -172,7 +165,7 @@ class CatedralOSv86:
                 )
 
             if i % 5 == 0 and i > 0:
-                modes = ['Q1', 'Q2', 'Q3']
+                modes = ["Q1", "Q2", "Q3"]
                 next_mode = modes[(i // 5) % 3]
                 self.ferronic.switch_mode(next_mode)
                 if verbose:
@@ -186,7 +179,7 @@ class CatedralOSv86:
         print(f"   Insights: {len(self.observatory.insights)}")
         print(f"   Crenças: {len(self.beliefs)}")
 
-        anomalies = self.observatory.detect_anomalies('consciousness_coherence')
+        anomalies = self.observatory.detect_anomalies("consciousness_coherence")
         if anomalies:
             print(f"   Anomalias detectadas: {len(anomalies)}")
 
@@ -233,8 +226,8 @@ def main():
     catedral.run(n_cycles=args.cycles, verbose=verbose)
 
     state = catedral.get_state()
-    save_path = args.save_state or 'catedral_os_v86_state.json'
-    with open(save_path, 'w') as f:
+    save_path = args.save_state or "catedral_os_v86_state.json"
+    with open(save_path, "w") as f:
         json.dump(state, f, indent=2, default=str)
     print(f"\nEstado final salvo em {save_path}")
 

@@ -3,7 +3,6 @@
 import math
 
 import pytest
-
 from arkhe_rf.gps_sync import GPSSync, pps_next_second
 
 
@@ -25,8 +24,8 @@ def test_get_pps_monotonic():
 def test_within_tolerance_rule():
     gps = GPSSync(tolerance_ms=1.0)
     t = 1_000_000_000.0
-    assert gps.within_tolerance(t, t)              # mesmo pulso
-    assert not gps.within_tolerance(t, t + 1.0)    # 1 s é muito fora da tol 1 ms
+    assert gps.within_tolerance(t, t)  # mesmo pulso
+    assert not gps.within_tolerance(t, t + 1.0)  # 1 s é muito fora da tol 1 ms
 
 
 def test_annotate_metadata():

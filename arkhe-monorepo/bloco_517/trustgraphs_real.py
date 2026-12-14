@@ -73,17 +73,13 @@ class TrustGraphsClient:
     ) -> None:
         self.registry = ProofRegistry()
         self.rpc_url = rpc_url
-        self.contract_address = (
-            to_checksum_address(contract_address) if contract_address else None
-        )
+        self.contract_address = to_checksum_address(contract_address) if contract_address else None
         self.private_key = private_key
         self.abi_path = abi_path
 
     @property
     def onchain_ready(self) -> bool:
-        return bool(
-            self.rpc_url and self.contract_address and self.private_key and self.abi_path
-        )
+        return bool(self.rpc_url and self.contract_address and self.private_key and self.abi_path)
 
     def _check_onchain(self) -> None:
         if not self.onchain_ready:
@@ -121,9 +117,7 @@ class TrustGraphsClient:
             root, int(data.get("significance", 0)), data.get("num_events", 0), proof
         )
         nonce = w3.eth.get_transaction_count(self.contract_address)
-        tx = fn.build_transaction(
-            {"from": self.contract_address, "nonce": nonce, "gas": 500000}
-        )
+        tx = fn.build_transaction({"from": self.contract_address, "nonce": nonce, "gas": 500000})
         return tx["data"].hex()
 
 
@@ -139,7 +133,9 @@ if __name__ == "__main__":
         fail += 1
         print("[TG ] FAIL: roundtrip commit/verify")
     else:
-        print(f"[TG ] roundtrip ok (proof_id={pid}, root={cli.registry.root_for(sample).hex()[:12]}...)")
+        print(
+            f"[TG ] roundtrip ok (proof_id={pid}, root={cli.registry.root_for(sample).hex()[:12]}...)"
+        )
 
     tampered = dict(sample)
     tampered["num_events"] = 43

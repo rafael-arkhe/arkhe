@@ -34,7 +34,7 @@ SOURCES = {
     "nanoscribe": {
         "quantum_x_shape": "https://www.nanoscribe.com/quantum-x-shape",
         "quantum_x_align": "https://www.nanoscribe.com/quantum-x-align",
-        "fallback": "https://web.archive.org/web/2025/https://www.nanoscribe.com/quantum-x-shape"
+        "fallback": "https://web.archive.org/web/2025/https://www.nanoscribe.com/quantum-x-shape",
     },
     "upnano": {
         "nanoone_1000": "https://www.upnano.com/nanoone-1000",
@@ -55,12 +55,13 @@ SOURCES = {
         "cris_biu_nanoscribe": "https://cris.biu.ac.il/en/publications/quantum-x-shape",
         "umd_nanocenter_upnano": "https://nanocenter.umd.edu/equipment/upnano-nanoone-1000/",
         "cambridge_cavendish_nanoscribe": "https://www.nanofab.phy.cam.ac.uk/equipment/nanoscribe",
-    }
+    },
 }
 
 # ============================================================
 # SCHEMA DO BANCO DE DADOS
 # ============================================================
+
 
 @dataclass
 class ParameterSpec:
@@ -88,7 +89,7 @@ class EquipmentSpec:
             "manufacturer": self.manufacturer,
             "technology": self.technology,
             "parameters": {k: v.to_dict() for k, v in self.parameters.items()},
-            "metadata": self.metadata
+            "metadata": self.metadata,
         }
 
     @classmethod
@@ -97,7 +98,7 @@ class EquipmentSpec:
             manufacturer=d.get("manufacturer", ""),
             technology=d.get("technology", ""),
             parameters={k: ParameterSpec.from_dict(v) for k, v in d.get("parameters", {}).items()},
-            metadata=d.get("metadata", {})
+            metadata=d.get("metadata", {}),
         )
 
 
@@ -105,25 +106,30 @@ class EquipmentSpec:
 # EXTRATORES DE DADOS (heurísticos — fallback para dados manuais)
 # ============================================================
 
+
 class SpecExtractor:
     """Extrai parâmetros de HTML usando heurísticas."""
 
     PATTERNS = {
-        "feature_size_xy": re.compile(r'feature\s*size.*xy[^0-9]*([0-9]+)\s*nm', re.I),
-        "feature_size_z": re.compile(r'feature\s*size.*z[^0-9]*([0-9]+)\s*nm', re.I),
-        "resolution": re.compile(r'resolution[^0-9]*([0-9]+)\s*nm', re.I),
-        "spot_size": re.compile(r'spot\s*size[^0-9]*([0-9]+)\s*nm', re.I),
-        "scan_speed": re.compile(r'scan\s*speed[^0-9]*([0-9]+\.?[0-9]*)\s*m/s', re.I),
-        "writing_speed": re.compile(r'writing\s*speed[^0-9]*([0-9]+\.?[0-9]*)\s*m/s', re.I),
-        "wavelength": re.compile(r'wavelength[^0-9]*([0-9]+)\s*nm', re.I),
-        "laser_power": re.compile(r'(?:laser\s*)?power[^0-9]*([0-9]+\.?[0-9]*)\s*(?:mW|W)', re.I),
-        "throughput": re.compile(r'throughput[^0-9]*([0-9]+)\s*mm³/h', re.I),
-        "overlay_accuracy": re.compile(r'overlay[^0-9]*([0-9]+)\s*nm', re.I),
-        "alignment_accuracy": re.compile(r'alignment[^0-9]*([0-9]+)\s*nm', re.I),
-        "stage_repeatability": re.compile(r'repeatability[^0-9]*([0-9]+)\s*nm', re.I),
-        "accelerating_voltage": re.compile(r'(?:accelerating\s*voltage|voltage)[^0-9]*([0-9]+)\s*kV', re.I),
-        "beam_current": re.compile(r'beam\s*current[^0-9]*([0-9]+)\s*nA', re.I),
-        "min_feature_size": re.compile(r'minimum\s*feature\s*size[^0-9]*([0-9]+\.?[0-9]*)\s*µm', re.I),
+        "feature_size_xy": re.compile(r"feature\s*size.*xy[^0-9]*([0-9]+)\s*nm", re.I),
+        "feature_size_z": re.compile(r"feature\s*size.*z[^0-9]*([0-9]+)\s*nm", re.I),
+        "resolution": re.compile(r"resolution[^0-9]*([0-9]+)\s*nm", re.I),
+        "spot_size": re.compile(r"spot\s*size[^0-9]*([0-9]+)\s*nm", re.I),
+        "scan_speed": re.compile(r"scan\s*speed[^0-9]*([0-9]+\.?[0-9]*)\s*m/s", re.I),
+        "writing_speed": re.compile(r"writing\s*speed[^0-9]*([0-9]+\.?[0-9]*)\s*m/s", re.I),
+        "wavelength": re.compile(r"wavelength[^0-9]*([0-9]+)\s*nm", re.I),
+        "laser_power": re.compile(r"(?:laser\s*)?power[^0-9]*([0-9]+\.?[0-9]*)\s*(?:mW|W)", re.I),
+        "throughput": re.compile(r"throughput[^0-9]*([0-9]+)\s*mm³/h", re.I),
+        "overlay_accuracy": re.compile(r"overlay[^0-9]*([0-9]+)\s*nm", re.I),
+        "alignment_accuracy": re.compile(r"alignment[^0-9]*([0-9]+)\s*nm", re.I),
+        "stage_repeatability": re.compile(r"repeatability[^0-9]*([0-9]+)\s*nm", re.I),
+        "accelerating_voltage": re.compile(
+            r"(?:accelerating\s*voltage|voltage)[^0-9]*([0-9]+)\s*kV", re.I
+        ),
+        "beam_current": re.compile(r"beam\s*current[^0-9]*([0-9]+)\s*nA", re.I),
+        "min_feature_size": re.compile(
+            r"minimum\s*feature\s*size[^0-9]*([0-9]+\.?[0-9]*)\s*µm", re.I
+        ),
     }
 
     UNIT_MAP = {
@@ -135,7 +141,7 @@ class SpecExtractor:
         "kV": (1e3, "V"),
         "nA": (1e-9, "A"),
         "m/s": (1.0, "m/s"),
-        "mm³/h": (1e-9/3600, "m³/s"),
+        "mm³/h": (1e-9 / 3600, "m³/s"),
     }
 
     @classmethod
@@ -149,9 +155,7 @@ class SpecExtractor:
                 unit_str = match.group(0).split()[-1] if len(match.group(0).split()) > 1 else "nm"
                 si_value, si_unit = cls._to_si(raw_value, unit_str)
                 params[param_name] = ParameterSpec(
-                    value=si_value,
-                    unit=si_unit,
-                    tolerance_pct=cls._infer_tolerance(param_name)
+                    value=si_value, unit=si_unit, tolerance_pct=cls._infer_tolerance(param_name)
                 )
         return params
 
@@ -165,12 +169,21 @@ class SpecExtractor:
     @classmethod
     def _infer_tolerance(cls, param_name: str) -> float:
         tolerances = {
-            "feature_size_xy": 10, "feature_size_z": 15, "resolution": 10,
-            "scan_speed": 10, "writing_speed": 10, "wavelength": 1,
-            "laser_power": 10, "throughput": 15, "overlay_accuracy": 10,
-            "alignment_accuracy": 10, "stage_repeatability": 10,
-            "accelerating_voltage": 5, "beam_current": 10,
-            "min_feature_size": 10, "spot_size": 20,
+            "feature_size_xy": 10,
+            "feature_size_z": 15,
+            "resolution": 10,
+            "scan_speed": 10,
+            "writing_speed": 10,
+            "wavelength": 1,
+            "laser_power": 10,
+            "throughput": 15,
+            "overlay_accuracy": 10,
+            "alignment_accuracy": 10,
+            "stage_repeatability": 10,
+            "accelerating_voltage": 5,
+            "beam_current": 10,
+            "min_feature_size": 10,
+            "spot_size": 20,
         }
         return tolerances.get(param_name, 10)
 
@@ -184,7 +197,7 @@ def fetch_url(url: str, timeout: int = 15) -> str | None:
                 "User-Agent": "Mozilla/5.0 (LithoVerifier/3.1.0; Research Bot)",
                 "Accept": "text/html,application/xhtml+xml",
                 "Accept-Language": "en-US,en;q=0.9",
-            }
+            },
         )
         with urllib.request.urlopen(req, timeout=timeout) as response:
             return response.read().decode("utf-8", errors="replace")
@@ -329,6 +342,7 @@ BASE_EQUIPMENT_DB: dict[str, EquipmentSpec] = {
 # LÓGICA PRINCIPAL
 # ============================================================
 
+
 class Updater:
     def __init__(self):
         self.current_db = BASE_EQUIPMENT_DB
@@ -344,7 +358,7 @@ class Updater:
         if params:
             logger.info(f"  Extraídos {len(params)} parâmetros")
         else:
-            logger.info(f"  Nenhum parâmetro extraído (página pode usar JS dinâmico)")
+            logger.info("  Nenhum parâmetro extraído (página pode usar JS dinâmico)")
         return params
 
     def check_all_sources(self) -> dict[str, dict[str, ParameterSpec]]:
@@ -389,17 +403,25 @@ class Updater:
             for param_name, proposed in proposed_params.items():
                 if param_name in current.parameters:
                     old = current.parameters[param_name]
-                    if abs(old.value - proposed.value) / max(abs(old.value), 1e-15) > 0.01:  # > 1% diff
+                    if (
+                        abs(old.value - proposed.value) / max(abs(old.value), 1e-15) > 0.01
+                    ):  # > 1% diff
                         has_changes = True
                         lines.append(f"### {param_name}")
                         lines.append(f"  - Atual:   {old.value} {old.unit} (±{old.tolerance_pct}%)")
-                        lines.append(f"  - Proposto: {proposed.value} {proposed.unit} (±{proposed.tolerance_pct}%)")
-                        lines.append(f"  - Variação: {abs(old.value - proposed.value)/max(abs(old.value),1e-15)*100:.1f}%")
+                        lines.append(
+                            f"  - Proposto: {proposed.value} {proposed.unit} (±{proposed.tolerance_pct}%)"
+                        )
+                        lines.append(
+                            f"  - Variação: {abs(old.value - proposed.value) / max(abs(old.value), 1e-15) * 100:.1f}%"
+                        )
                         self.proposed_changes.append((equip_name, param_name, old, proposed))
                 else:
                     has_changes = True
                     lines.append(f"### {param_name} (novo)")
-                    lines.append(f"  - Proposto: {proposed.value} {proposed.unit} (±{proposed.tolerance_pct}%)")
+                    lines.append(
+                        f"  - Proposto: {proposed.value} {proposed.unit} (±{proposed.tolerance_pct}%)"
+                    )
                     self.proposed_changes.append((equip_name, param_name, None, proposed))
 
             if not has_changes:
@@ -411,7 +433,9 @@ class Updater:
                 for param_name in current.parameters:
                     if param_name not in proposals[equip_name]:
                         lines.append(f"## {equip_name}.{param_name}")
-                        lines.append("Parâmetro presente no banco atual mas não encontrado na fonte.")
+                        lines.append(
+                            "Parâmetro presente no banco atual mas não encontrado na fonte."
+                        )
                         lines.append("")
 
         return "\n".join(lines)
@@ -431,7 +455,7 @@ class Updater:
                 for param_name, param_spec in params.items():
                     db[equip_name]["parameters"][param_name] = param_spec.to_dict()
 
-        with open(output_path, 'w', encoding='utf-8') as f:
+        with open(output_path, "w", encoding="utf-8") as f:
             json.dump(db, f, indent=2, ensure_ascii=False)
         logger.info(f"Banco salvo em: {output_path}")
 
@@ -442,13 +466,17 @@ class Updater:
         lines.append("")
         for equip, param, old, new in self.proposed_changes:
             if old is None:
-                lines.append(f"- **{equip}**: Adicionado parâmetro `{param}` = {new.value} {new.unit}")
+                lines.append(
+                    f"- **{equip}**: Adicionado parâmetro `{param}` = {new.value} {new.unit}"
+                )
             else:
-                lines.append(f"- **{equip}.{param}**: {old.value} {old.unit} → {new.value} {new.unit}")
+                lines.append(
+                    f"- **{equip}.{param}**: {old.value} {old.unit} → {new.value} {new.unit}"
+                )
         lines.append("")
         lines.append("---")
         lines.append("**REQUER REVISÃO HUMANA ANTES DO MERGE**")
-        with open(output_path, 'w', encoding='utf-8') as f:
+        with open(output_path, "w", encoding="utf-8") as f:
             f.write("\n".join(lines))
         logger.info(f"Changelog salvo em: {output_path}")
 
@@ -456,9 +484,16 @@ class Updater:
 def main():
     parser = argparse.ArgumentParser(description="Atualizador automático do banco de equipamentos")
     parser.add_argument("--check-all", action="store_true", help="Verifica todas as fontes")
-    parser.add_argument("--check", type=str, metavar="VENDOR", help="Verifica apenas um vendor (nanoscribe, upnano, heidelberg, raith)")
+    parser.add_argument(
+        "--check",
+        type=str,
+        metavar="VENDOR",
+        help="Verifica apenas um vendor (nanoscribe, upnano, heidelberg, raith)",
+    )
     parser.add_argument("--diff", action="store_true", help="Mostra diff vs banco atual")
-    parser.add_argument("--generate", action="store_true", help="Gera equipment_db.json e CHANGELOG.md")
+    parser.add_argument(
+        "--generate", action="store_true", help="Gera equipment_db.json e CHANGELOG.md"
+    )
     parser.add_argument("--output-dir", type=Path, default=Path("."), help="Diretório de saída")
     args = parser.parse_args()
 

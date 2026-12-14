@@ -5,12 +5,12 @@ Testes unitários para o Substrato Teukolsky.
 Executar: pytest tests/test_teukolsky.py -v
 """
 
-import sys
-import os
 import numpy as np
 
-
-from catedral_os.substrates.v86.substrate_teukolsky_propagator import TeukolskyEngine, TeukolskyConfig
+from catedral_os.substrates.v86.substrate_teukolsky_propagator import (
+    TeukolskyConfig,
+    TeukolskyEngine,
+)
 
 
 class TestTeukolskyEngine:
@@ -32,12 +32,13 @@ class TestTeukolskyEngine:
     def test_propagate_coherence(self):
         engine = TeukolskyEngine(mass=1.0, spin=0.5)
         result = engine.propagate_coherence(
-            r_src=3.0, r_tgt=5.0,
-            spinor_state={'frequency': 1.0, 'angular_momentum': 1},
+            r_src=3.0,
+            r_tgt=5.0,
+            spinor_state={"frequency": 1.0, "angular_momentum": 1},
         )
-        assert 'coherence_ratio' in result
-        assert 'phase_shift' in result
-        assert result['coherence_ratio'] >= 0
+        assert "coherence_ratio" in result
+        assert "phase_shift" in result
+        assert result["coherence_ratio"] >= 0
 
     def test_hawking_temperature(self):
         engine = TeukolskyEngine(mass=1.0, spin=0.0)
@@ -53,10 +54,10 @@ class TestTeukolskyEngine:
     def test_status(self):
         engine = TeukolskyEngine(mass=2.0, spin=0.8)
         status = engine.get_status()
-        assert status['mass'] == 2.0
-        assert status['spin'] == 0.8
-        assert 'r_plus' in status
-        assert 'hawking_temperature' in status
+        assert status["mass"] == 2.0
+        assert status["spin"] == 0.8
+        assert "r_plus" in status
+        assert "hawking_temperature" in status
 
     def test_config_validation(self):
         config = TeukolskyConfig(mass=1.0, spin=0.5)

@@ -6,7 +6,6 @@ import os
 import subprocess
 import sys
 
-import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -121,7 +120,9 @@ def test_summarize_paired_detects_consistent_per_seed_gain_despite_seed_variance
     assert summary_rev["baseline_wins"] == 10
 
     # Noise around zero -> TIE
-    noisy_interf = base + np.array([0.01, -0.01, 0.015, -0.015, 0.005, -0.005, 0.02, -0.02, 0.002, -0.002])
+    noisy_interf = base + np.array(
+        [0.01, -0.01, 0.015, -0.015, 0.005, -0.005, 0.02, -0.02, 0.002, -0.002]
+    )
     summary_tie = it.summarize_paired(base, noisy_interf)
     assert summary_tie["verdict"] == "TIE (not significant)"
     assert summary_tie["separated"] is False
@@ -236,7 +237,9 @@ def test_run_aborts_on_nan_loss_with_structured_diagnostic(monkeypatch):
     real_train_step = it.train_step
 
     def _nan_step(p, m, v, t, feats, y, lr, pe, interference, freeze_attn, max_grad_norm):
-        out = real_train_step(p, m, v, t, feats, y, lr, pe, interference, freeze_attn, max_grad_norm)
+        out = real_train_step(
+            p, m, v, t, feats, y, lr, pe, interference, freeze_attn, max_grad_norm
+        )
         if int(out[3]) == 2:
             return (*out[:4], jnp.asarray(jnp.nan), *out[5:])
         return out
@@ -266,7 +269,9 @@ def test_run_aborts_on_nan_grad_norm(monkeypatch):
     real_train_step = it.train_step
 
     def _nan_grad_step(p, m, v, t, feats, y, lr, pe, interference, freeze_attn, max_grad_norm):
-        out = real_train_step(p, m, v, t, feats, y, lr, pe, interference, freeze_attn, max_grad_norm)
+        out = real_train_step(
+            p, m, v, t, feats, y, lr, pe, interference, freeze_attn, max_grad_norm
+        )
         return (*out[:5], jnp.asarray(jnp.inf), *out[6:])
 
     monkeypatch.setattr(it, "train_step", _nan_grad_step)

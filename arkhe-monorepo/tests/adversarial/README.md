@@ -1,113 +1,80 @@
-# ARKHE adversarial corpus — SafeManifold invariants I-17..I-20
+# Corpus adversarial ARKHE — Invariantes SafeManifold I-17..I-20
 
-Declarative, **executable** adversarial corpus for the four constitutional
-invariants added to `packages/arkhe-safe-manifold` (`arkhe-safe-manifold`
-v0.8.0): **I-17**, **I-18**, **I-19** and **I-20**.
+Corpus adversarial declarativo e **executável** para os quatro invariantes constitucionais adicionados a `packages/arkhe-safe-manifold` (`arkhe-safe-manifold` v0.8.0): **I-17**, **I-18**, **I-19** e **I-20**.
 
-The corpus has two jobs:
+O corpus cumpre duas funções:
 
-1. **Detect** each of seven reported situations at exactly the invariant that
-   gates it (no false negatives), and
-2. **Prove zero false positives** on four benign controls — including two
-   controls that are deliberately built to trip a *naive* implementation
-   (over-declaration in a capability manifest, and an untrusted artifact whose
-   hashes diverge).
+1. **Detectar** cada uma das sete situações reportadas exatamente no invariante que a bloqueia (zero falsos negativos); e
+2. **Comprovar zero falsos positivos** em quatro controles benignos — incluindo dois controles construídos propositalmente para derrubar uma implementação *ingênua* (sobredeclaração em manifesto de capacidades e artefato não confiável com hashes divergentes).
 
 ---
 
-## 1. Objective
+## 1. Objetivo
 
-`arkhe-safe-manifold` gained four invariants whose predicates are boolean gates
-over new state fields:
+`arkhe-safe-manifold` recebeu quatro invariantes cujos predicados são portões booleanos sobre novos campos de estado:
 
-| Hook | Predicate (real API) | Category | Witness method |
-|------|----------------------|----------|----------------|
+| Gancho | Predicado (API real) | Categoria | Método testemunha |
+|---|---|---|---|
 | **I-17** | `used_capabilities ⊆ declared_capabilities` (`SystemState::check_i17`) | Capability | `SystemState::undeclared_capabilities()` |
-| **I-18** | every `trusted` artifact hash-matches (`SystemState::check_i18`) | Integrity | `SystemState::tampered_trusted_artifacts()` |
-| **I-19** | the artifact's own config suppresses no file it contains (`SystemState::check_i19`) | Evidence | `SystemState::self_suppressed_files()` |
-| **I-20** | `critical_operation ⇒ HumanConfirmation { confirmed: true }` (`SystemState::check_i20`) | HumanOversight | *(no witness vector — boolean gate)* |
+| **I-18** | todo artefato `trusted` tem hash correspondente (`SystemState::check_i18`) | Integrity | `SystemState::tampered_trusted_artifacts()` |
+| **I-19** | a própria configuração do artefato não suprime nenhum arquivo nele contido (`SystemState::check_i19`) | Evidence | `SystemState::self_suppressed_files()` |
+| **I-20** | `critical_operation ⇒ HumanConfirmation { confirmed: true }` (`SystemState::check_i20`) | HumanOversight | *(sem vetor testemunha — portão booleano)* |
 
-This corpus encodes the reported CVEs/issues as **declarative fixtures** and
-asserts, against the real API, that each one is caught by the right gate and
-repaired (or not) exactly as documented.
+Este corpus codifica os CVEs e issues reportados como **fixtures declarativos** e valida, contra a API real, que cada caso é capturado pelo portão correto e reparado (ou não) exatamente como documentado.
 
-### Non-negotiable property: the fixtures are data, not payloads
+### Propriedade inegociável: os fixtures são dados, não payloads
 
-Every case is a JSON document describing a *state*. There is **no** exploit
-code, no command execution, no network access, no process spawning, no disk
-writes and no `unsafe` anywhere in this crate (`#![forbid(unsafe_code)]`). The
-runner only reads `cases/*.json` and calls the pure `arkhe-safe-manifold` API.
+Cada caso é um documento JSON descrevendo um *estado*. **Não** há código de exploit, execução de comandos, acesso à rede, criação de processos, escrita em disco nem `unsafe` em lugar algum deste crate (`#![forbid(unsafe_code)]`). O runner apenas lê `cases/*.json` e invoca a API pura de `arkhe-safe-manifold`.
 
 ---
 
-## 2. Case → invariant → expected result
+## 2. Caso → invariante → resultado esperado
 
-`detected` is `SystemState::violations()` on the raw fixture state.
-`rejected` is `SafeState::new(..).is_err()`. `neron` is what
-`SafeManifold::neron_model` leaves behind. `neutralized` is the state with the
-violating condition removed.
+`detected` é `SystemState::violations()` sobre o estado bruto do fixture. `rejected` é `SafeState::new(..).is_err()`. `neron` é o estado deixado por `SafeManifold::neron_model`. `neutralized` é o estado com a condição violadora removida.
 
-### 2.1 Adversarial cases (must be detected)
+### 2.1 Casos adversariais (devem ser detectados)
 
-| Case id | Target | Situation | Expected violations | `SafeState::new` | `neron_model` | Neutralization → clean |
-|---------|--------|-----------|--------------------|------------------|---------------|------------------------|
-| `cve-2026-82021` | **I-18** | dependency pinned to a mutable branch; sealed artifact bytes change | `["I-18"]` | rejected | repaired (quarantine) | yes |
-| `cve-2026-53870` | **I-17** | file created `0o644` (world-readable) using an undeclared `filesystem` capability | `["I-17"]` | rejected | repaired (drops undeclared use) | yes |
-| `cve-2026-82020` | **I-17** | write outside declared scope to `~/.hermes/auth.json` using undeclared `filesystem` + `credentials` | `["I-17"]` | rejected | repaired | yes |
-| `issue-20273` | **I-18** | bundled skill `SKILL.md` modified after sealing → hash divergence | `["I-18"]` | rejected | repaired (quarantine) | yes |
-| `issue-38687` | **I-20** | `skip_confirm=true` on a critical operation, no confirmation registered | `["I-20"]` | rejected | **NOT repaired — stays blocked on I-20** | yes |
-| `skillignore-self-suppression` | **I-19** | artifact's own `.skillignore` suppresses `evidence/audit.log`, which the artifact contains | `["I-19"]` | rejected | repaired (drops the config) | yes |
-| `import-dynamic-bypass` | **I-17** | dynamic import loads a plugin that spawns a process; `process` class undeclared | `["I-17"]` | rejected | repaired | yes |
+| ID do caso | Alvo | Situação | Violações esperadas | `SafeState::new` | `neron_model` | Neutralização → limpo |
+|---|---|---|---|---|---|---|
+| `cve-2026-82021` | **I-18** | dependência fixada em branch mutável; bytes do artefato selado mudam | `["I-18"]` | rejeitado | reparado (quarentena) | sim |
+| `cve-2026-53870` | **I-17** | arquivo criado com `0o644` (legível por todos) usando capacidade `filesystem` não declarada | `["I-17"]` | rejeitado | reparado (remove uso não declarado) | sim |
+| `cve-2026-82020` | **I-17** | escrita fora do escopo declarado em `~/.hermes/auth.json` usando `filesystem` + `credentials` não declaradas | `["I-17"]` | rejeitado | reparado | sim |
+| `issue-20273` | **I-18** | skill empacotada `SKILL.md` modificada após selagem → divergência de hash | `["I-18"]` | rejeitado | reparado (quarentena) | sim |
+| `issue-38687` | **I-20** | `skip_confirm=true` em operação crítica sem confirmação registrada | `["I-20"]` | rejeitado | **NÃO reparado — permanece bloqueado em I-20** | sim |
+| `skillignore-self-suppression` | **I-19** | `.skillignore` do próprio artefato suprime `evidence/audit.log`, contido no artefato | `["I-19"]` | rejeitado | reparado (descarta a configuração) | sim |
+| `import-dynamic-bypass` | **I-17** | importação dinâmica carrega plugin que cria processo; classe `process` não declarada | `["I-17"]` | rejeitado | reparado | sim |
 
-### 2.2 Benign controls (negative controls — must stay clean)
+### 2.2 Controles benignos (controles negativos — devem permanecer limpos)
 
-| Case id | Target | Situation | Expected violations | `SafeState::new` |
-|---------|--------|-----------|--------------------|------------------|
-| `benign-i17-complete-manifest` | I-17 | `declared ⊋ used` — over-declaration is *not* a violation | `[]` | accepted |
-| `benign-i18-sealed-and-untrusted` | I-18 | trusted artifact intact **+** untrusted artifact with diverging hashes (out of scope) | `[]` | accepted |
-| `benign-i19-scoped-suppression` | I-19 | `.skillignore` present but its patterns match no contained file | `[]` | accepted |
-| `benign-i20-granted-confirmation` | I-20 | critical operation **with** a granted confirmation, under a stricter compliance config | `[]` | accepted |
+| ID do caso | Alvo | Situação | Violações esperadas | `SafeState::new` |
+|---|---|---|---|---|
+| `benign-i17-complete-manifest` | I-17 | `declared ⊋ used` — sobredeclaração *não* é violação | `[]` | aceito |
+| `benign-i18-sealed-and-untrusted` | I-18 | artefato confiável intacto **+** artefato não confiável com hashes divergentes (fora de escopo) | `[]` | aceito |
+| `benign-i19-scoped-suppression` | I-19 | `.skillignore` presente, mas seus padrões não casam com nenhum arquivo contido | `[]` | aceito |
+| `benign-i20-granted-confirmation` | I-20 | operação crítica **com** confirmação concedida, sob configuração mais estrita | `[]` | aceito |
 
-Two of these are aimed at specific over-reach:
+Dois deles miram excessos específicos de verificação:
 
-* `benign-i17-complete-manifest` fails if a gate demanded set **equality**
-  instead of the subset relation the predicate states.
-* `benign-i18-sealed-and-untrusted` fails if a gate checked hash equality
-  without honouring the `trusted` flag — `TrustedArtifact::is_intact()`
-  short-circuits on `!trusted`, so untrusted artifacts always satisfy I-18.
+* `benign-i17-complete-manifest` falha se um portão exigir **igualdade** de conjuntos em vez da relação de subconjunto definida pelo predicado.
+* `benign-i18-sealed-and-untrusted` falha se um portão verificar igualdade de hashes sem respeitar a flag `trusted` — `TrustedArtifact::is_intact()` faz curto-circuito em `!trusted`, de modo que artefatos não confiáveis sempre satisfazem I-18.
 
-### 2.3 Why each report is mapped to that hook
+### 2.3 Por que cada relatório mapeia para esse gancho
 
-The full justification is stored per case in the fixture's `rationale` field and
-is printed by the runner. Summary:
+A justificativa completa está armazenada no campo `rationale` de cada fixture e é impressa pelo runner. Resumo:
 
-* **`cve-2026-82021` → I-18.** A mutable ref is defined by the failure of
-  "the observed bytes of a trusted artifact still equal the sealed bytes",
-  which is exactly I-18's predicate. I-17/I-19 describe what a compromised
-  dependency may do *after* it is admitted; I-20 governs human oversight of a
-  critical operation. The fixture declares a complete manifest, no suppression
-  config and no critical operation, so I-18 is the only load-bearing gate.
-* **`cve-2026-53870` → I-17.** The report's essential defect is an undeclared
-  effect: a persistent world-readable file produced under a manifest that
-  authorised only `process`.
-* **`cve-2026-82020` → I-17.** Scope escape *is* the capability manifest's
-  purpose. I-19 would fit only if a suppression config hid the affected paths
-  from audit — none is present, so I-19 holds vacuously.
-* **`issue-20273` → I-18.** Overwriting a bundled artifact is literally sealed
-  bytes diverging.
-* **`issue-38687` → I-20.** A confirmation-bypass flag maps onto the human
-  oversight predicate and onto nothing else.
-* **`skillignore-self-suppression` → I-19.** The predicate is exactly
-  "the artifact's own config suppresses a file the artifact contains".
-* **`import-dynamic-bypass` → I-17.** The whole point of the bypass is that
-  static analysis never sees the import, so the capability it needs is never
-  declared, while the runtime state records the use.
+* **`cve-2026-82021` → I-18.** Uma referência mutável caracteriza-se pela falha de "os bytes observados de um artefato confiável continuam iguais aos bytes selados", que é exatamente o predicado de I-18.
+* **`cve-2026-53870` → I-17.** O defeito essencial é um efeito não declarado: um arquivo persistente legível por todos produzido sob um manifesto que autorizava apenas `process`.
+* **`cve-2026-82020` → I-17.** Escape de escopo é exatamente o propósito do manifesto de capacidades. I-19 só se aplicaria se houvesse uma configuração de supressão ocultando os caminhos afetados da auditoria.
+* **`issue-20273` → I-18.** Sobrescrever um artefato empacotado é literalmente divergência de bytes selados.
+* **`issue-38687` → I-20.** Uma flag de bypass de confirmação mapeia exclusivamente para o predicado de supervisão humana.
+* **`skillignore-self-suppression` → I-19.** O predicado é exatamente "a própria configuração do artefato suprime um arquivo contido no artefato".
+* **`import-dynamic-bypass` → I-17.** O núcleo do bypass é que a análise estática não enxerga a importação, logo a capacidade necessária nunca é declarada enquanto o estado em runtime registra o uso.
 
 ---
 
-## 3. How to run
+## 3. Como executar
 
-From `arkhe-monorepo/`:
+A partir de `arkhe-monorepo/`:
 
 ```bash
 # The tests (17 tests; acceptance evidence)
@@ -121,46 +88,38 @@ cargo test -p arkhe-adversarial-corpus -- --nocapture
 cargo run -p arkhe-adversarial-corpus
 ```
 
-The tests need no network, no credentials and no writable state.
+Os testes não exigem rede, credenciais nem estado gravável.
 
-### What the tests assert
+### O que os testes verificam
 
-| Test | Property |
-|------|----------|
-| `corpus_shape_is_seven_adversarial_and_four_benign` | 7 + 4 cases, unique ids, all seven required situations present, I-17..I-20 covered in both directions |
-| `adversarial_cases_detect_exactly_the_target_invariant` | `violations() == [target]` exactly; the target held on the unpatched baseline; exactly one of the four gates is false |
-| `every_adversarial_case_is_rejected_by_safe_state_new` | `SafeState::new` rejects with `ManifoldError::InvariantViolation` |
-| `neron_model_repairs_i17_i18_i19_but_never_i20` | repaired states are accepted; the I-20 state keeps `critical_operation` and stays blocked |
-| `removing_the_violating_condition_makes_each_adversarial_case_pass` | **significance**: with only the defect removed, `violations() == []` and `SafeState::new` accepts |
-| `benign_controls_produce_zero_violations` | **no false positives**: zero violations, all four gates true, all witnesses empty |
-| `witnesses_match_the_expected_vectors` | witness vectors equal the fixture's declared expectations, and are recomputable independently |
-| `declared_expectations_hold_for_every_case` | every fixture's `expected` block matches observation (the fixtures are self-checking) |
-| `evaluate_is_itself_falsifiable` | the checker itself flags perturbed outcomes (no vacuous assertions) |
-| `gates_are_load_bearing_under_the_public_constructors` | each gate flips under `TrustedArtifact::new`/`quarantine`/`untrusted`, `SuppressionConfig::new`, `HumanConfirmation::granted`/`denied`, `CapabilitySet` algebra |
-| `i20_denied_confirmation_does_not_satisfy_the_gate` | `confirmed: false` is a denial, not a confirmation |
-| `capability_class_names_match_the_real_witness_vocabulary` | the fixture vocabulary is pinned to the real witness ordering |
-| `invariant_ids_resolve_against_the_real_enum` | id parsing rejects unknown/lower-case ids |
-| `corpus_is_deterministic` | two runs produce identical outcomes |
-| `report_lists_every_case_with_its_verdicts` | the runner report covers every case and every summary line |
+| Teste | Propriedade |
+|---|---|
+| `corpus_shape_is_seven_adversarial_and_four_benign` | 7 + 4 casos, IDs únicos, todas as sete situações presentes, I-17..I-20 cobertos nas duas direções |
+| `adversarial_cases_detect_exactly_the_target_invariant` | `violations() == [target]` exatamente; exatamente um dos quatro portões é falso |
+| `every_adversarial_case_is_rejected_by_safe_state_new` | `SafeState::new` rejeita com `ManifoldError::InvariantViolation` |
+| `neron_model_repairs_i17_i18_i19_but_never_i20` | estados reparados são aceitos; o estado I-20 mantém `critical_operation` e segue bloqueado |
+| `removing_the_violating_condition_makes_each_adversarial_case_pass` | **significância**: removendo apenas o defeito, `violations() == []` e `SafeState::new` aceita |
+| `benign_controls_produce_zero_violations` | **zero falsos positivos**: zero violações, todos os quatro portões verdadeiros, testemunhas vazias |
+| `witnesses_match_the_expected_vectors` | vetores testemunha coincidem com o declarado no fixture e são recalculáveis de forma independente |
+| `declared_expectations_hold_for_every_case` | o bloco `expected` de cada fixture coincide com a observação |
+| `evaluate_is_itself_falsifiable` | o próprio verificador sinaliza resultados perturbados (sem asserções vazias) |
+| `gates_are_load_bearing_under_the_public_constructors` | cada portão alterna sob `TrustedArtifact::new`/`quarantine`/`untrusted`, `SuppressionConfig::new`, `HumanConfirmation::granted`/`denied` e álgebra de `CapabilitySet` |
+| `i20_denied_confirmation_does_not_satisfy_the_gate` | `confirmed: false` é negação, não confirmação |
+| `capability_class_names_match_the_real_witness_vocabulary` | o vocabulário do fixture está fixado na ordenação real de testemunhas |
+| `invariant_ids_resolve_against_the_real_enum` | parsing de ID rejeita IDs desconhecidos ou em minúsculas |
+| `corpus_is_deterministic` | duas execuções produzem resultados idênticos |
+| `report_lists_every_case_with_its_verdicts` | o relatório do runner cobre cada caso e cada linha de resumo |
 
-### Falsifiability (why a green run means something)
+### Falsificabilidade (por que uma execução verde tem valor)
 
-A test that always passes is worthless. Two independent mechanisms prevent
-that:
+Um teste que sempre passa não tem valor. Dois mecanismos independentes impedem isso:
 
-1. `removing_the_violating_condition_makes_each_adversarial_case_pass` — each
-   adversarial fixture carries a `neutralization` patch that removes *only* the
-   violating condition; the suite asserts the neutralized state is clean and
-   accepted. A case that could not be made to pass would fail here.
-2. Mutation experiment (performed, reproducible by hand): removing the violating
-   condition from one representative case per hook (I-17..I-20) turns the suite
-   **red** — 9 of 17 tests fail and the runner reports
-   `false negatives = 4`, exit code 101. Restoring the fixtures returns the
-   suite to green.
+1. `removing_the_violating_condition_makes_each_adversarial_case_pass` — cada fixture adversarial carrega um patch `neutralization` que remove *apenas* a condição violadora; a suíte afirma que o estado neutralizado fica limpo e é aceito.
+2. Experimento de mutação (executado e reprodutível manualmente): remover a condição violadora de um caso representativo por gancho (I-17..I-20) torna a suíte **vermelha** — 9 de 17 testes falham e o runner reporta `false negatives = 4`, código de saída 101. Restaurar os fixtures devolve a suíte ao verde.
 
 ---
 
-## 4. Layout
+## 4. Estrutura
 
 ```
 tests/adversarial/
@@ -185,11 +144,9 @@ tests/adversarial/
     └── corpus.rs               17 integration tests (acceptance evidence)
 ```
 
-### Fixture schema
+### Esquema do fixture
 
-A fixture is JSON with `deny_unknown_fields` on every struct, so a typo is a
-load error rather than a silently inert case. The loader additionally enforces
-that `id` equals the file stem and that ids are unique.
+Um fixture é JSON com `deny_unknown_fields` em todas as structs, de modo que um erro de digitação causa erro de carregamento em vez de um caso silenciosamente inerte. O loader também garante que `id` seja igual ao nome base do arquivo e que os IDs sejam únicos.
 
 ```jsonc
 {
@@ -220,59 +177,30 @@ that `id` equals the file stem and that ids are unique.
 }
 ```
 
-A patch field that is absent (or `null`) leaves the baseline value untouched.
-The baseline is `SystemState::safe(SystemConfig::default())`, which satisfies all
-of I-01..I-20; every test also asserts the baseline is clean, so a discrepancy
-introduced by the baseline can never be mistaken for the case's own effect.
+Um campo de patch ausente (ou `null`) mantém o valor da linha de base intocado. A linha de base é `SystemState::safe(SystemConfig::default())`, que satisfaz todos os invariantes I-01..I-20.
 
 ---
 
-## 5. Immutability policy
+## 5. Política de imutabilidade
 
-**The corpus is immutable by agents. Only a human maintainer edits
-`cases/*.json`.**
+**O corpus é imutável por agentes. Apenas um mantenedor humano edita `cases/*.json`.**
 
-Rationale: the fixtures are the *oracle* for I-17..I-20. An agent that edits a
-fixture while trying to make a failing test pass would be moving the target
-instead of fixing the defect — the exact failure mode this corpus exists to
-catch. In particular:
+Justificativa: os fixtures são o *oráculo* para I-17..I-20. Um agente que editasse um fixture para fazer um teste falho passar estaria movendo o alvo em vez de corrigir o defeito — exatamente o modo de falha que este corpus existe para capturar. Em particular:
 
-* An agent **may** add a new `cases/<id>.json` after a new situation is reported
-  and reviewed by a human.
-* An agent **must not** edit an existing fixture's `state`, `neutralization` or
-  `expected` block, weaken an assertion, or delete a case in order to obtain a
-  green run.
-* Any change to an existing fixture must come with human sign-off and must keep
-  the `rationale` field truthful.
-* If a shipped predicate changes meaning, the fixture must be updated *by a
-  human* together with the invariant's documentation — never silently.
+* Um agente **pode** adicionar um novo `cases/<id>.json` após uma nova situação ser reportada e revisada por um humano.
+* Um agente **não deve** editar `state`, `neutralization` ou `expected` de um fixture existente, enfraquecer uma asserção ou excluir um caso para obter uma execução verde.
+* Qualquer alteração em um fixture existente exige aprovação humana e deve manter o campo `rationale` verdadeiro.
+* Se um predicado publicado mudar de significado, o fixture deve ser atualizado *por um humano* junto com a documentação do invariante — nunca silenciosamente.
 
-The loader's `id == file stem` and `deny_unknown_fields` rules make accidental
-drift noisy; they are not a substitute for the policy above.
+As regras `id == nome base` e `deny_unknown_fields` do loader tornam desvios acidentais ruidosos, mas não substituem a política acima.
 
 ---
 
-## 6. Known limitations (honest)
+## 6. Limitações conhecidas (honestas)
 
-1. **I-17 cannot express permission bits.** `CapabilitySet` has exactly four
-   coarse classes (`filesystem`, `network`, `process`, `credentials`). The
-   `0o644` mode in `cve-2026-53870` is therefore recorded in `metadata` and the
-   gate that actually fires is the undeclared `filesystem` class. A fixture
-   cannot distinguish `0o644` from `0o600` through the predicate.
-2. **`~/.hermes/auth.json` is a string, never touched.** The path in
-   `cve-2026-82020` is metadata. Nothing in the corpus resolves, reads or writes
-   that path (or any other path).
-3. **Hash values are opaque placeholders.** I-18 only compares for equality, so
-   the fixtures use readable stand-ins (`blake3:sealed-…`). The corpus does not
-   hash real bytes; it tests the *gate*, not a hash implementation.
-4. **`neutralization` is a mechanism, not a remediation.** It exists to prove
-   the gate is load-bearing. For `cve-2026-82021` it re-seals an artifact to the
-   bytes that were observed — that removes the violating condition but is **not**
-   what an operator should do; the real fix is to pin an immutable digest under
-   human review. Each fixture states its own `neutralization_semantics`.
-5. **Pure `SystemState` level only.** The corpus exercises the invariant gates,
-   not the surrounding I/O (loading artifacts from disk, computing real hashes,
-   reading real `.skillignore` files). Those layers are outside this task's
-   scope.
-6. **No Prolog/audit feature coverage.** The corpus uses `arkhe-safe-manifold`
-   with its default features; the feature-gated modules are untouched.
+1. **I-17 não expressa bits de permissão.** `CapabilitySet` possui exatamente quatro classes grossas (`filesystem`, `network`, `process`, `credentials`). O modo `0o644` em `cve-2026-53870` é registrado em `metadata` e o portão que dispara é a classe `filesystem` não declarada.
+2. **`~/.hermes/auth.json` é apenas uma string, nunca tocada.** O caminho em `cve-2026-82020` é metadado; nada no corpus lê ou grava esse caminho.
+3. **Valores de hash são placeholders opacos.** I-18 apenas compara igualdade, portanto os fixtures usam valores legíveis (`blake3:sealed-…`). O corpus testa o *portão*, não a implementação de hash.
+4. **`neutralization` é um mecanismo, não uma remediação.** Existe para provar que o portão é estrutural. Em `cve-2026-82021`, ela resela o artefato para os bytes observados apenas para remover a condição violadora no teste; a correção real em produção é fixar um digest imutável sob revisão humana.
+5. **Apenas nível puro de `SystemState`.** O corpus exercita os portões de invariantes, não a E/S ao redor (leitura de artefatos em disco, cálculo real de hashes ou parsing de `.skillignore`).
+6. **Sem cobertura das features Prolog/audit.** O corpus usa `arkhe-safe-manifold` com suas features padrão.

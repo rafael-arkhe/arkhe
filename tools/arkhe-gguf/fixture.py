@@ -13,6 +13,7 @@ VERSION = 3
 TENSOR_COUNT = 0
 KV_COUNT = 0
 
+
 def generate_fixture() -> bytes:
     """Retorna os 24 bytes do header GGUF v3."""
     return (
@@ -21,6 +22,7 @@ def generate_fixture() -> bytes:
         + struct.pack("<Q", TENSOR_COUNT)
         + struct.pack("<Q", KV_COUNT)
     )
+
 
 def main():
     fixture = generate_fixture()
@@ -33,6 +35,7 @@ def main():
 
     try:
         import blake3
+
         b3 = blake3.blake3(fixture).hexdigest()
     except ImportError:
         b3 = "[instalar: pip install blake3]"
@@ -42,6 +45,7 @@ def main():
     print(f"Hex:       {fixture.hex()}")
     print(f"SHA-256:   {sha256}")
     print(f"BLAKE3:    {b3}")
+
 
 if __name__ == "__main__":
     main()

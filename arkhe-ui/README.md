@@ -180,7 +180,7 @@ estética — foi forçada pelo contraste medido.
 
 | Semântica    | Uso                        | Tema escuro | Tema claro | Razão (escuro)    | Razão (claro)    |
 | ------------ | -------------------------- | ----------- | ---------- | ----------------- | ---------------- |
-| `--brand`    | navegação / acção primária | `#22d3ee`   | `#0e7490`  | 11.01:1 s/ canvas | 5.13:1 s/ canvas |
+| `--brand`    | navegação / ação primária | `#22d3ee`   | `#0e7490`  | 11.01:1 s/ canvas | 5.13:1 s/ canvas |
 | `--skill`    | skills                     | `#2dd4bf`   | `#0f766e`  | 9.52:1 s/ painel  | 5.47:1 s/ painel |
 | `--subagent` | sub-agentes                | `#a78bfa`   | `#6d28d9`  | 6.51:1 s/ painel  | 7.10:1 s/ painel |
 | `--warning`  | aviso / parcial            | `#fbbf24`   | `#9a4a08`  | 10.61:1 s/ painel | 6.26:1 s/ painel |
@@ -195,7 +195,7 @@ Critério de escolha:
    falharia.
 3. **Correcção feita por medição:** `--text-muted` começou em `#71717a`, que
    dá **3.67:1** sobre `--panel` — abaixo de 4.5:1. Foi ajustado para
-   `#94949e` (5.90:1 sobre painel, 4.96:1 sobre controlo). Sem o teste de
+   `#94949e` (5.90:1 sobre painel, 4.96:1 sobre controle). Sem o teste de
    contraste isto teria passado despercebido.
 
 ### Independência do Tailwind
@@ -262,9 +262,9 @@ Falha se algum par ficar abaixo de:
   indicadores de estado)
 
 Pares verificados: **34 por tema × 2 temas = 68** (incluindo os contornos de
-controlo em repouso `--border-control` e `--border-control-strong` sobre
+controle em repouso `--border-control` e `--border-control-strong` sobre
 `--surface`, `--panel` e `--control`). O mínimo medido para texto é 4.95:1
-(badge `verified` no tema claro), os contornos de controlo medem ≥ 3.08:1 em
+(badge `verified` no tema claro), os contornos de controle medem ≥ 3.08:1 em
 ambos os temas e o anel de foco dá 11.01:1 no escuro.
 
 ### Esta é a cobertura, e o limite dela
@@ -281,12 +281,12 @@ O Storybook tem `@storybook/addon-a11y` com `test: 'error'` e três regras
 `axe-core` reais activadas (`color-contrast`, `focus-order-semantics`,
 `tabindex`).
 
-### Contornos de controlo em repouso (SC 1.4.11 — resolvido)
+### Contornos de controle em repouso (SC 1.4.11 — resolvido)
 
 Para cumprir WCAG 2.2 SC 1.4.11 (Non-text Contrast, ≥ 3:1) sem aumentar o
 ruído visual de cartões e divisores estruturais, a camada semântica separa
 **contornos decorativos** (`--border-default` / `--border-strong`, com alfa) de
-**contornos de controlo interactivo** (`--border-control` /
+**contornos de controle interactivo** (`--border-control` /
 `--border-control-strong`, hex opacos da escala neutra partilhada):
 
 | Token                     | Tema escuro                         | Tema claro                          | Razão mínima medida (s/ `--surface`, `--panel`, `--control`) |
@@ -294,7 +294,7 @@ ruído visual de cartões e divisores estruturais, a camada semântica separa
 | `--border-control`        | `#71717a` (`--palette-neutral-500`) | `#71717a` (`--palette-neutral-500`) | **3.08:1** (escuro) · **4.40:1** (claro)                     |
 | `--border-control-strong` | `#94949e` (`--palette-neutral-450`) | `#52525b` (`--palette-neutral-600`) | **4.96:1** (escuro) · **7.03:1** (claro)                     |
 
-- **Controlos interactivos** (`Input`, `Button` `secondary`, `IconButton`
+- **Controles interactivos** (`Input`, `Button` `secondary`, `IconButton`
   `secondary` e pesquisa da `TopNav`) usam `border-border-control` (ou
   `border-border-control-strong`).
 - **Fronteiras decorativas** (`Card`, `SideNav`, `Chamber` e divisor inferior

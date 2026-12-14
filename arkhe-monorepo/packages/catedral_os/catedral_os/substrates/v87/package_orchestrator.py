@@ -85,7 +85,9 @@ class PackageOrchestrator:
                 else:
                     print(f"   ⚠️  Falha: {name}")
                     if proc.stderr:
-                        print(f"      {proc.stderr.strip().splitlines()[-1] if proc.stderr.strip() else ''}")
+                        print(
+                            f"      {proc.stderr.strip().splitlines()[-1] if proc.stderr.strip() else ''}"
+                        )
                     results[category][name] = "failed"
         return results
 
@@ -99,17 +101,19 @@ class PackageOrchestrator:
                 if target.exists():
                     result = subprocess.run(
                         ["git", "-C", str(target), "rev-parse", "HEAD"],
-                        capture_output=True, text=True
+                        capture_output=True,
+                        text=True,
                     )
                     branch = subprocess.run(
                         ["git", "-C", str(target), "rev-parse", "--abbrev-ref", "HEAD"],
-                        capture_output=True, text=True
+                        capture_output=True,
+                        text=True,
                     )
                     manifest["repositories"][category][name] = {
                         "url": url,
                         "hash": result.stdout.strip(),
                         "branch": branch.stdout.strip() or "detached",
-                        "path": str(target)
+                        "path": str(target),
                     }
         return manifest
 
@@ -136,7 +140,9 @@ def main():
     ok = sum(1 for v in results.values() for s in v.values() if s == "ok")
     exists = sum(1 for v in results.values() for s in v.values() if s == "exists")
     failed = sum(1 for v in results.values() for s in v.values() if s == "failed")
-    print(f"\nResumo: {ok} clonados, {exists} já existentes, {failed} falhas (de {total} tentativas)")
+    print(
+        f"\nResumo: {ok} clonados, {exists} já existentes, {failed} falhas (de {total} tentativas)"
+    )
 
 
 if __name__ == "__main__":

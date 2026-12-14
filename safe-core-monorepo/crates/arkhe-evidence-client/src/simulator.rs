@@ -61,6 +61,7 @@ impl LocalDevSimulatorClient {
             enclave_measurement_hex: measurement_hex.clone(),
             report_data_hex,
             attestation_chain_sig_hex: hex::encode(att_sig.to_bytes()),
+            tdx_quote_bytes: None,
         };
 
         let witness_keys = vec![
@@ -88,6 +89,12 @@ impl LocalDevSimulatorClient {
             pinned_public_key_hex: pk_hex,
             trusted_witnesses,
             witness_quorum_threshold: 2,
+            expected_rtmr_hex: None,
+            tdx_pccs_url: None,
+            tdx_collateral_cache_dir: None,
+            tdx_collateral_ttl_secs: None,
+            tdx_offline_cache_only: false,
+            require_hardware_tdx_quote: false,
         };
 
         Self {

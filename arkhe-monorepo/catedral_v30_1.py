@@ -19,7 +19,6 @@ import json
 import warnings
 from collections import deque
 
-
 warnings.filterwarnings("ignore")
 
 # =============================================================================
@@ -50,6 +49,7 @@ FIDELITY_MAX = 0.999
 # =============================================================================
 # 1. MODELO QEC EM JAX (SUBSTITUI COMPLETAMENTE O PyMatching)
 # =============================================================================
+
 
 @jax.jit
 def qec_fidelity(p_error: jnp.ndarray) -> jnp.ndarray:
@@ -101,9 +101,11 @@ def jax_pid_update(
     p_current = jnp.clip(p_current, 0.01, 0.30)
     return p_current, new_integral, error
 
+
 # =============================================================================
 # 3. AGENTE COGNITIVO LLM (RLMF)
 # =============================================================================
+
 
 class CatedralLLMAgent:
     def __init__(self):
@@ -113,7 +115,7 @@ class CatedralLLMAgent:
         self.history = []
 
     def evaluate_metacognition(self, f_pred: float, f_gold: float) -> float:
-        z_g = 1.0 - (f_pred - f_gold)**2
+        z_g = 1.0 - (f_pred - f_gold) ** 2
         return float(np.clip(z_g, 0.0, 1.0))
 
     def adjust_pid_gains(self, z_g: float, current_coherence: float):
@@ -123,14 +125,16 @@ class CatedralLLMAgent:
         elif z_g < 0.5:
             self.kp = jnp.array(0.5)
             self.kd = jnp.array(0.05)
-        self.history.append({
-            'z_g': z_g, 'kp': float(self.kp), 'ki': float(self.ki), 'kd': float(self.kd)
-        })
+        self.history.append(
+            {"z_g": z_g, "kp": float(self.kp), "ki": float(self.ki), "kd": float(self.kd)}
+        )
         return self.kp, self.ki, self.kd
+
 
 # =============================================================================
 # 4. SIMULAÇÃO (PyMatching TOTALMENTE REMOVIDO)
 # =============================================================================
+
 
 def run_protocol_v30_1(seed: int, p_init: float, use_llm: bool = True, verbose=False):
     # Inicialização JAX
@@ -182,24 +186,33 @@ def run_protocol_v30_1(seed: int, p_init: float, use_llm: bool = True, verbose=F
 
     # Avaliação Final (Handover em JAX)
     # Coerência no regime estabelecido (segunda metade), após o PID convergir
-    settled = coherences[N_STEPS // 2:]
+    settled = coherences[N_STEPS // 2 :]
     coherence_mean = float(np.mean(settled))
-    fidelity_retro = float(jax_handover_fidelity(
-        jnp.array(coherence_mean), gamma_B, phase_2026, phase_2178
-    ))
+    fidelity_retro = float(
+        jax_handover_fidelity(jnp.array(coherence_mean), gamma_B, phase_2026, phase_2178)
+    )
 
-    valid = (coherence_mean > COHERENCE_MIN and FIDELITY_MIN < fidelity_retro < FIDELITY_MAX)
+    valid = coherence_mean > COHERENCE_MIN and FIDELITY_MIN < fidelity_retro < FIDELITY_MAX
 
     if verbose:
         status = "✅" if valid else "❌"
-        print(f"  Seed {seed:2d} (p_init={p_init:.2f}, LLM={'ON' if use_llm else 'OFF'}): "
-              f"C={coherence_mean:.6f} F={fidelity_retro:.6f} p_final={p_errors[-1]:.4f} -> {status}")
+        print(
+            f"  Seed {seed:2d} (p_init={p_init:.2f}, LLM={'ON' if use_llm else 'OFF'}): "
+            f"C={coherence_mean:.6f} F={fidelity_retro:.6f} p_final={p_errors[-1]:.4f} -> {status}"
+        )
 
     return {
-        'seed': seed, 'p_init': p_init, 'use_llm': use_llm,
-        'coherence': coherence_mean, 'fidelity': fidelity_retro, 'valid': valid,
-        'coherences': coherences, 'p_errors': p_errors, 'z_g_history': z_g_history
+        "seed": seed,
+        "p_init": p_init,
+        "use_llm": use_llm,
+        "coherence": coherence_mean,
+        "fidelity": fidelity_retro,
+        "valid": valid,
+        "coherences": coherences,
+        "p_errors": p_errors,
+        "z_g_history": z_g_history,
     }
+
 
 # =============================================================================
 # 5. EXPERIMENTO BIFURCADO
@@ -208,38 +221,46 @@ def run_protocol_v30_1(seed: int, p_init: float, use_llm: bool = True, verbose=F
 if __name__ == "__main__":
     print("🧬 BLOCO 470 v30.1 — QEC TOTALMENTE EM JAX (SEM PyMatching)")
     print("=" * 70)
-    print(f"   Modelo QEC: F = 0.965 + 0.035 * tanh(30 * (0.13 - p))")
-    print(f"   PyMatching removido: 100% JAX/NumPy")
-    print(f"   Aceleração estimada: 50x (sem chamadas C++/CPU)")
+    print("   Modelo QEC: F = 0.965 + 0.035 * tanh(30 * (0.13 - p))")
+    print("   PyMatching removido: 100% JAX/NumPy")
+    print("   Aceleração estimada: 50x (sem chamadas C++/CPU)")
 
-    scenarios = [('A: Tautologia', 0.05), ('B: Colapso', 0.25)]
+    scenarios = [("A: Tautologia", 0.05), ("B: Colapso", 0.25)]
     results_summary = {}
 
     for name, p_init in scenarios:
         print(f"\n🔬 CENÁRIO {name} (p_init={p_init})")
-        print(f"   Sem LLM (PID fixo):")
-        res_nopid = [run_protocol_v30_1(s, p_init, use_llm=False, verbose=True) for s in range(N_SEEDS)]
-        pass_nopid = sum(r['valid'] for r in res_nopid) / N_SEEDS
+        print("   Sem LLM (PID fixo):")
+        res_nopid = [
+            run_protocol_v30_1(s, p_init, use_llm=False, verbose=True) for s in range(N_SEEDS)
+        ]
+        pass_nopid = sum(r["valid"] for r in res_nopid) / N_SEEDS
 
-        print(f"   Com LLM (PID adaptativo por Z_g):")
-        res_llm = [run_protocol_v30_1(s, p_init, use_llm=True, verbose=True) for s in range(N_SEEDS)]
-        pass_llm = sum(r['valid'] for r in res_llm) / N_SEEDS
+        print("   Com LLM (PID adaptativo por Z_g):")
+        res_llm = [
+            run_protocol_v30_1(s, p_init, use_llm=True, verbose=True) for s in range(N_SEEDS)
+        ]
+        pass_llm = sum(r["valid"] for r in res_llm) / N_SEEDS
 
         decisive = "✅ LLM DECISIVO" if (pass_llm >= 0.8 and pass_nopid < 0.8) else "⚠️ Não decisivo"
         print(f"\n📊 {name}:")
         print(f"   Sem LLM: {pass_nopid:.0%} -> {'✅' if pass_nopid >= 0.8 else '❌'}")
         print(f"   Com LLM: {pass_llm:.0%} -> {'✅' if pass_llm >= 0.8 else '❌'}")
         print(f"   {decisive}")
-        results_summary[name] = {'no_llm': pass_nopid, 'with_llm': pass_llm}
+        results_summary[name] = {"no_llm": pass_nopid, "with_llm": pass_llm}
 
     # Salva relatório
-    with open('catedral_v30_1_results.json', 'w') as f:
-        json.dump({
-            'version': 'v30.1',
-            'qec_model': 'F = 0.965 + 0.035 * tanh(30 * (0.13 - p))',
-            'pymatching_removed': True,
-            'scenarios': results_summary
-        }, f, indent=2)
+    with open("catedral_v30_1_results.json", "w") as f:
+        json.dump(
+            {
+                "version": "v30.1",
+                "qec_model": "F = 0.965 + 0.035 * tanh(30 * (0.13 - p))",
+                "pymatching_removed": True,
+                "scenarios": results_summary,
+            },
+            f,
+            indent=2,
+        )
 
     print("\n📋 Relatório salvo em catedral_v30_1_results.json")
     print("\n" + "=" * 70)

@@ -26,10 +26,14 @@ import numpy as np
 class PlasmaRailgunSimulator:
     """Simulador de railgun de plasma (modelo snowplow escalar)."""
 
-    def __init__(self, inductance_per_m: float = 0.5e-6,
-                 rail_length_m: float = 1.0, efficiency: float = 0.5,
-                 plasma_mass_kg: float = 1e-3):
-        self.Lprime = inductance_per_m   # H/m
+    def __init__(
+        self,
+        inductance_per_m: float = 0.5e-6,
+        rail_length_m: float = 1.0,
+        efficiency: float = 0.5,
+        plasma_mass_kg: float = 1e-3,
+    ):
+        self.Lprime = inductance_per_m  # H/m
         self.rail_length = rail_length_m
         self.efficiency = efficiency
         self.mass = plasma_mass_kg
@@ -87,5 +91,7 @@ class PlasmaRailgunSimulator:
 if __name__ == "__main__":
     sim = PlasmaRailgunSimulator()
     r = sim.fire_shot()
-    print(f"Railgun: E={r['energy_J']:.1f}J I={r['peak_current_A']:.0f}A "
-          f"v={r['velocity_km_s']:.2f} km/s")
+    print(
+        f"Railgun: E={r['energy_J']:.1f}J I={r['peak_current_A']:.0f}A "
+        f"v={r['velocity_km_s']:.2f} km/s"
+    )

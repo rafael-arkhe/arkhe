@@ -8,6 +8,7 @@
 use crate::checkpoint_store::{Checkpoint, CheckpointStore};
 use crate::verifier::Verifier;
 use arkhe_rsi_core::{IterationRecord, RsiError};
+#[cfg(any(test, feature = "test-utils"))]
 use std::sync::Mutex;
 
 /// Backend de persistência do `Registry`.
@@ -16,18 +17,21 @@ pub trait RegistryBackend: Send + Sync {
     fn all(&self) -> Result<Vec<IterationRecord>, RsiError>;
 }
 
-/// Backend em memória — útil para testes e processos de vida curta.
+/// Backend em memória — restrito a testes (`#[cfg(test)]` ou feature `test-utils`).
+#[cfg(any(test, feature = "test-utils"))]
 #[derive(Default)]
 pub struct InMemoryRegistryBackend {
     records: Mutex<Vec<IterationRecord>>,
 }
 
+#[cfg(any(test, feature = "test-utils"))]
 impl InMemoryRegistryBackend {
     pub fn new() -> Self {
         Self::default()
     }
 }
 
+#[cfg(any(test, feature = "test-utils"))]
 impl RegistryBackend for InMemoryRegistryBackend {
     fn append(&self, record: &IterationRecord) -> Result<(), RsiError> {
         self.records

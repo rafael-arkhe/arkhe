@@ -4,7 +4,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { click, render } from '../../test/render';
 import { PT_BR } from '../i18n/pt-BR';
 import { DOCS_URLS, ERROR_CATEGORY_DOCS_URLS } from './docs-links';
-import type { AttestationReport, OvbVerificationReport, VerifyApi } from './verify-adapter';
+import type {
+  AttestationReport,
+  OvbBundleInput,
+  OvbVerificationReport,
+  VerifyApi,
+} from './verify-adapter';
+import { readOvbBundleBytes } from './verify-protocol';
 
 const VALID_OVB_REPORT: OvbVerificationReport = {
   ok: true,
@@ -54,19 +60,34 @@ const verifyAttestationMock =
   vi.fn<(attestationJson: string, trustRootJson: string) => Promise<AttestationReport>>();
 const tamperOvbReceiptByteMock =
   vi.fn<(bytes: Uint8Array, receiptIndex: number) => Promise<Uint8Array>>();
+const lifecycleListeners = new Set<VerifyWorkerLifecycleListener>();
+const restartMock = vi.fn(async () => {
+  for (const listener of [...lifecycleListeners]) {
+    listener({ kind: 'ready' });
+  }
+});
 
 vi.mock('./verify-adapter', () => ({
   loadVerify: vi.fn(
     async (): Promise<VerifyApi> => ({
-      verifyOvbBundle: verifyOvbBundleMock,
+      verifyOvbBundle: async (bundleInput: OvbBundleInput) =>
+        verifyOvbBundleMock(await readOvbBundleBytes(bundleInput)),
       verifyAttestation: verifyAttestationMock,
-      tamperOvbReceiptByte: tamperOvbReceiptByteMock,
+      tamperOvbReceiptByte: async (bundleInput: OvbBundleInput, receiptIndex: number) =>
+        tamperOvbReceiptByteMock(await readOvbBundleBytes(bundleInput), receiptIndex),
       validateTrustRoot: vi.fn(async () => ({
         ok: true,
         keyCount: 1,
         fingerprints: ['abcd'],
         error: null,
       })),
+      onLifecycleChange: (listener: VerifyWorkerLifecycleListener) => {
+        lifecycleListeners.add(listener);
+        return () => {
+          lifecycleListeners.delete(listener);
+        };
+      },
+      restart: restartMock,
       dispose: () => undefined,
     }),
   ),

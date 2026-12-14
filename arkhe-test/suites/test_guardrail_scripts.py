@@ -1,16 +1,14 @@
-"""Unit tests for centralized guardrail audit and diff-scoped Ruff scripts."""
+"""Unit tests for centralized guardrail audit scripts."""
 
 from __future__ import annotations
 
 import importlib.util
 import json
-import subprocess
 import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 AUDIT_SCRIPT = REPO_ROOT / "tools" / "scripts" / "audit_guardrails.py"
-RUFF_DIFF_SCRIPT = REPO_ROOT / "tools" / "scripts" / "ruff_diff_check.py"
 
 
 def _load_module(name: str, path: Path):
@@ -23,22 +21,11 @@ def _load_module(name: str, path: Path):
 
 
 audit_guardrails = _load_module("audit_guardrails", AUDIT_SCRIPT)
-ruff_diff_check = _load_module("ruff_diff_check", RUFF_DIFF_SCRIPT)
 
 
 def _write(path: Path, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content, encoding="utf-8")
-
-
-def _git(repo: Path, *args: str) -> None:
-    subprocess.run(
-        ["git", *args],
-        cwd=repo,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
 
 
 def test_audit_guardrails_passes_on_valid_repo(tmp_path: Path) -> None:
@@ -167,69 +154,3 @@ jobs:
 
     rc = audit_guardrails.main(["--repo-root", str(tmp_path)])
     assert rc == 1
-
-
-def test_ruff_diff_check_ignores_untouched_legacy_and_fails_new_violations(
-    tmp_path: Path,
-) -> None:
-    _git(tmp_path, "init")
-    _git(tmp_path, "config", "user.email", "test@arkhe.local")
-    _git(tmp_path, "config", "user.name", "Arkhe Test")
-
-    _write(
-        tmp_path / "pyproject.toml",
-        """[tool.ruff]
-target-version = "py310"
-line-length = 100
-
-[tool.ruff.lint]
-select = ["E", "F", "I", "W"]
-ignore = ["E501"]
-""",
-    )
-    # Legacy file with pre-existing unused import on line 1
-    _write(
-        tmp_path / "legacy.py",
-        "import os\n\n\ndef keep_one() -> int:\n    return 1\n",
-    )
-    _git(tmp_path, "add", ".")
-    _git(tmp_path, "commit", "-m", "initial legacy commit")
-
-    # Clean edit on new lines does not fail due to untouched legacy line 1
-    _write(
-        tmp_path / "legacy.py",
-        "import os\n\n\ndef keep_one() -> int:\n    return 1\n\n\ndef keep_two() -> int:\n    return 2\n",
-    )
-    _git(tmp_path, "add", "legacy.py")
-    _git(tmp_path, "commit", "-m", "clean addition")
-
-    assert (
-        ruff_diff_check.main(["--repo-root", str(tmp_path), "--base", "HEAD~1", "--head", "HEAD"])
-        == 0
-    )
-
-    # New lint violation (unused local variable F841) on changed line MUST fail
-    _write(
-        tmp_path / "legacy.py",
-        "import os\n\n\ndef keep_one() -> int:\n    return 1\n\n\ndef keep_two() -> int:\n    unused_var = 42\n    return 2\n",
-    )
-    _git(tmp_path, "add", "legacy.py")
-    _git(tmp_path, "commit", "-m", "introduce lint violation")
-
-    assert (
-        ruff_diff_check.main(["--repo-root", str(tmp_path), "--base", "HEAD~1", "--head", "HEAD"])
-        == 1
-    )
-
-    # New format violation on changed line MUST fail
-    _write(
-        tmp_path / "legacy.py",
-        "import os\n\n\ndef keep_one() -> int:\n    return 1\n\n\ndef keep_two() -> int:\n    return   2\n",
-    )
-    _git(tmp_path, "add", "legacy.py")
-    _git(tmp_path, "commit", "-m", "introduce format violation")
-
-    assert (
-        ruff_diff_check.main(["--repo-root", str(tmp_path), "--base", "HEAD~1", "--head", "HEAD"])
-        == 1
-    )

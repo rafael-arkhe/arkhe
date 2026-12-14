@@ -113,9 +113,7 @@ class Finding:
         vuln = self.vulnerability
         line = self.line if self.line is not None else 0
         target = json.dumps(self.target, ensure_ascii=False)
-        return (
-            f"ReportEntry.mk Vulnerability.{vuln} {target} {line}"
-        )
+        return f"ReportEntry.mk Vulnerability.{vuln} {target} {line}"
 
     def to_dict(self) -> dict[str, Any]:
         d: dict[str, Any] = {
@@ -391,9 +389,7 @@ def main(argv: list[str] | None = None) -> int:
         default=Path("reports"),
         help="output directory for findings",
     )
-    ap.add_argument(
-        "--timeout", type=int, default=900, help="per-explorer timeout (s)"
-    )
+    ap.add_argument("--timeout", type=int, default=900, help="per-explorer timeout (s)")
     args = ap.parse_args(argv)
 
     spec = load_spec(args.spec)

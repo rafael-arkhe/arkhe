@@ -2,4 +2,5 @@
 
 Focados em rodar em Raspberry Pi / MCU sem dependência de nuvem.
 """
+
 __all__ = []

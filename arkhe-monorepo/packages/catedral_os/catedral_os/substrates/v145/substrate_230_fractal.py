@@ -50,11 +50,11 @@ def render_fractal(
         C = np.full_like(C, julia_c)
 
     img = np.zeros(C.shape, dtype=np.float64)
-    escape = 2.0 ** 2  # critério clássico de divergência |Z|² > 4
+    escape = 2.0**2  # critério clássico de divergência |Z|² > 4
     for i in range(max_iter):
         mask_in = np.abs(Z) ** 2 <= escape  # pontos ainda não divergidos
         Zi = Z[mask_in]
-        Zi = Zi * Zi + C[mask_in]           # só evolui pontos não divergidos
+        Zi = Zi * Zi + C[mask_in]  # só evolui pontos não divergidos
         Z[mask_in] = Zi
         # marca iteração de fuga dos que passaram a divergir neste passo
         fled = mask_in & (np.abs(Z) * np.abs(Z) > escape)
@@ -68,9 +68,10 @@ def render_fractal(
         # Salva apenas se matplotlib estiver disponível; caso contrário, no-op.
         try:
             import matplotlib.pyplot as plt
-            plt.imshow(img, cmap='inferno', extent=[xmin, xmax, ymin, ymax])
-            plt.title('Mandelbrot' if julia_c is None else f'Julia c={julia_c}')
-            plt.savefig(output_file, dpi=120, bbox_inches='tight')
+
+            plt.imshow(img, cmap="inferno", extent=[xmin, xmax, ymin, ymax])
+            plt.title("Mandelbrot" if julia_c is None else f"Julia c={julia_c}")
+            plt.savefig(output_file, dpi=120, bbox_inches="tight")
             plt.close()
         except ImportError:
             pass
@@ -111,5 +112,7 @@ def fractal_summary(width: int = 400, height: int = 300) -> dict:
 
 if __name__ == "__main__":
     summary = fractal_summary()
-    print(f"Fractal Mandelbrot {summary['width']}x{summary['height']}: "
-          f"entropia={summary['entropy']:.3f}")
+    print(
+        f"Fractal Mandelbrot {summary['width']}x{summary['height']}: "
+        f"entropia={summary['entropy']:.3f}"
+    )

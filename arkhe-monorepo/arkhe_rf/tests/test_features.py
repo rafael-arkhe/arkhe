@@ -1,7 +1,6 @@
 """Testes de extração de features espectrais."""
 
 import numpy as np
-
 from arkhe_rf.features import (
     compute_spectrum,
     extract_features,
@@ -18,8 +17,9 @@ def test_extract_features_tone():
     n = int(sr * 0.01)
     tt = np.arange(n) / sr
     iq = 0.5 * np.exp(2j * np.pi * 250e3 * tt)
-    iq += 0.01 * (np.random.default_rng(3).standard_normal(n)
-                  + 1j * np.random.default_rng(4).standard_normal(n))
+    iq += 0.01 * (
+        np.random.default_rng(3).standard_normal(n) + 1j * np.random.default_rng(4).standard_normal(n)
+    )
 
     feat = extract_features(iq, sample_rate=sr, center_freq=1992.5e6)
 
@@ -29,12 +29,21 @@ def test_extract_features_tone():
     assert feat["num_peaks"] >= 1
     assert len(feat["all_peaks"]) == feat["num_peaks"]
     assert feat["feature_vector"].shape == (68,)
-    for key in ("snr_db", "peak_freq", "peak_freq_offset", "peak_power_db",
-                "noise_floor_db", "num_peaks", "all_peaks", "band_power",
-                "feature_vector", "psd_db", "freqs"):
+    for key in (
+        "snr_db",
+        "peak_freq",
+        "peak_freq_offset",
+        "peak_power_db",
+        "noise_floor_db",
+        "num_peaks",
+        "all_peaks",
+        "band_power",
+        "feature_vector",
+        "psd_db",
+        "freqs",
+    ):
         assert key in feat
-    assert set(feat["band_power"]) >= {"total_db", "subbands_db",
-                                       "band_flatness_db", "noise_floor_db"}
+    assert set(feat["band_power"]) >= {"total_db", "subbands_db", "band_flatness_db", "noise_floor_db"}
 
 
 def test_extract_features_noise_floor():

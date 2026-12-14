@@ -1,6 +1,6 @@
 import unittest
-from decimal import Decimal
-from catedral_os.substrates.v98.frequency_guard import FrequencyGuard, Classification
+
+from catedral_os.substrates.v98.frequency_guard import FrequencyGuard
 
 
 class TestFrequencyGuard(unittest.TestCase):
@@ -49,8 +49,8 @@ class TestFrequencyGuard(unittest.TestCase):
         self.assertTrue(self.guard.is_allowed(322.001))
 
     def test_5g_bands(self):
-        self.assertFalse(self.guard.is_allowed(2350.0))   # 2.3 GHz
-        self.assertFalse(self.guard.is_allowed(3500.0))   # 3.5 GHz
+        self.assertFalse(self.guard.is_allowed(2350.0))  # 2.3 GHz
+        self.assertFalse(self.guard.is_allowed(3500.0))  # 3.5 GHz
         self.assertTrue(self.guard.is_allowed(2299.999))
         self.assertTrue(self.guard.is_allowed(3800.001))
 
@@ -64,13 +64,14 @@ class TestFrequencyGuard(unittest.TestCase):
 
     def test_invalid_input(self):
         self.assertFalse(self.guard.is_allowed("nope"))
-        self.assertFalse(self.guard.is_allowed(float('nan')))
-        self.assertFalse(self.guard.is_allowed(float('inf')))
+        self.assertFalse(self.guard.is_allowed(float("nan")))
+        self.assertFalse(self.guard.is_allowed(float("inf")))
         self.assertEqual(self.guard.get_reason("nope"), "invalid_input")
 
     def test_csv_roundtrip(self):
         import tempfile
-        with tempfile.NamedTemporaryFile(mode='w', suffix='.csv', delete=False) as f:
+
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False) as f:
             self.guard.to_csv(f.name)
         loaded = FrequencyGuard.from_csv(f.name)
         self.assertEqual(len(loaded.bands), len(self.guard.bands))
