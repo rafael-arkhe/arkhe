@@ -131,7 +131,7 @@ jobs:
         env:
           EXPECTED_WB: ${{ needs.toolchain.outputs.wasm-bindgen-version }}
         run: |
-          WB=$(cargo tree --manifest-path verifier-workspace/Cargo.toml -p arkhe-verify-wasm -i wasm-bindgen \
+          WB=$(cargo tree --manifest-path verifier-workspace/Cargo.toml -p arkhe-safe-verify-wasm-standalone -i wasm-bindgen \
                  | sed -n 's/^wasm-bindgen v\([0-9.]*\).*/\1/p' | head -1)
           if [ -z "$WB" ]; then
             echo "::error::Failed to resolve wasm-bindgen version from cargo tree"
@@ -158,9 +158,9 @@ jobs:
       - name: Testes nativos e Clippy de arkhe-verify-wasm (workspace desacoplado)
         working-directory: safe-core-monorepo
         run: |
-          cargo fmt --manifest-path verifier-workspace/Cargo.toml -p arkhe-verify-wasm -- --check
-          cargo clippy --manifest-path verifier-workspace/Cargo.toml -p arkhe-verify-wasm --all-targets -- -D warnings
-          cargo test --manifest-path verifier-workspace/Cargo.toml -p arkhe-verify-wasm --no-fail-fast
+          cargo fmt --manifest-path verifier-workspace/Cargo.toml -p arkhe-safe-verify-wasm-standalone -- --check
+          cargo clippy --manifest-path verifier-workspace/Cargo.toml -p arkhe-safe-verify-wasm-standalone --all-targets -- -D warnings
+          cargo test --manifest-path verifier-workspace/Cargo.toml -p arkhe-safe-verify-wasm-standalone --no-fail-fast
 
       - name: Validar sintaxe do script ensure-wasm.mjs
         working-directory: arkhe-ui

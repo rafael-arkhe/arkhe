@@ -284,7 +284,7 @@ dependencies = [
 name = "arkhe-blink-bridge"
 version = "0.2.0"
 dependencies = [
- "arkhe-p2p",
+ "arkhe-cathedral-p2p",
  "sha3",
 ]
 
@@ -325,6 +325,16 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "arkhe-cathedral-p2p"
+version = "0.1.0"
+dependencies = [
+ "libp2p",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -569,16 +579,6 @@ version = "0.1.0"
 dependencies = [
  "arkhe-field-stability",
  "arkhe-lean-bridge",
-]
-
-[[package]]
-name = "arkhe-p2p"
-version = "0.1.0"
-dependencies = [
- "libp2p",
- "serde",
- "serde_json",
- "tokio",
 ]
 
 [[package]]

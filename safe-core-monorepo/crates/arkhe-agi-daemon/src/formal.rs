@@ -264,6 +264,7 @@ impl FormalGate {
                     .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?,
                 entropy_e6: quantize_e6(rsi_delta.entropy)
                     .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?,
+                ..AgiRsiStepDeltaMetrics::default()
             };
             let rsi_bounds = AgiRsiStepDeltaBounds {
                 min_entropy_e6: quantize_e6(self.rsi_bounds.min_entropy)
@@ -275,7 +276,7 @@ impl FormalGate {
             };
             let rsi_verdict = self
                 .validator
-                .validate_rsi_step_delta(&rsi_metrics, &rsi_bounds);
+                .validate_rsi_step_delta_with_bounds(&rsi_metrics, &rsi_bounds);
             if !rsi_verdict.is_ok() {
                 guard.violations = guard.violations.saturating_add(1);
                 return Err(DaemonError::FormalVerificationRejected {

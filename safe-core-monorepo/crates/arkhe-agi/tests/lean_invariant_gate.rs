@@ -172,6 +172,7 @@ fn lean_gate_validates_causal_transition_and_envelopes() {
             loss_before_e6: 1_200_000,
             loss_after_e6: 1_150_000,
             entropy_e6: 850_000,
+            ..AgiRsiStepDeltaMetrics::default()
         })
         .is_ok());
     assert!(matches!(
@@ -180,6 +181,7 @@ fn lean_gate_validates_causal_transition_and_envelopes() {
             loss_before_e6: 1_200_000,
             loss_after_e6: 1_150_000,
             entropy_e6: 850_000,
+            ..AgiRsiStepDeltaMetrics::default()
         }),
         Err(GateError::Rejected(AgiVerdictCode::WeightNormExceeded))
     ));
@@ -267,7 +269,7 @@ fn lean_gate_validates_deep_alignment_meta_learning_and_causal_planning() {
             error_bound_e6: 50_001,
         }),
         Err(GateError::Rejected(
-            AgiVerdictCode::CausalInterventionMarginExceeded
+            AgiVerdictCode::CausalInterventionMargin
         ))
     ));
     assert!(matches!(
@@ -277,7 +279,7 @@ fn lean_gate_validates_deep_alignment_meta_learning_and_causal_planning() {
             error_bound_e6: 50_000,
         }),
         Err(GateError::Rejected(
-            AgiVerdictCode::CausalInterventionMarginExceeded
+            AgiVerdictCode::CausalInterventionMargin
         ))
     ));
 }

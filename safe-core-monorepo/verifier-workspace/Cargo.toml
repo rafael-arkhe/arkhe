@@ -7,7 +7,7 @@ members = ["."]
 resolver = "2"
 
 [package]
-name = "arkhe-verify-wasm"
+name = "arkhe-safe-verify-wasm-standalone"
 version = "0.1.0"
 edition = "2021"
 authors = ["Arkhe OS Architects <arkhe@arkhe-os.org>"]
@@ -21,7 +21,7 @@ path = "../crates/arkhe-verify-wasm/src/lib.rs"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-arkhe-l10n = { path = "../crates/arkhe-l10n" }
+arkhe-l10n = { git = "https://github.com/rafael-arkhe/arkhe-chain.git", rev = "bb2dbf17abc099a6e82a0a4f540906187760393b" }
 arkhe-mmr = { path = "../crates/arkhe-mmr" }
 arkhe-pqc-core = { path = "../crates/arkhe-pqc-core", default-features = false, features = ["verify-only", "ml-dsa-65"] }
 arkhe-verify-primitives = { path = "../crates/arkhe-verify-primitives", features = ["ml-dsa-65"] }

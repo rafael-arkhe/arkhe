@@ -50,7 +50,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 
 const TARGET_TRIPLE = 'wasm32-unknown-unknown';
-const CRATE_NAME = 'arkhe-verify-wasm';
+const CRATE_NAME = 'arkhe-safe-verify-wasm-standalone';
+const CRATE_DIR_NAME = 'arkhe-verify-wasm';
 const WORKSPACE_PACKAGE_NAME = '@arkhe/verify-wasm';
 const REQUIRED_OUTPUTS = [
   'arkhe_verify_wasm.js',
@@ -75,7 +76,7 @@ const MONOREPO_DIR = path.join(REPO_ROOT, 'safe-core-monorepo');
 const VERIFIER_WORKSPACE_DIR = path.join(MONOREPO_DIR, 'verifier-workspace');
 const VERIFIER_CARGO_TOML_PATH = path.join(VERIFIER_WORKSPACE_DIR, 'Cargo.toml');
 const VERIFIER_CARGO_LOCK_PATH = path.join(VERIFIER_WORKSPACE_DIR, 'Cargo.lock');
-const CRATE_DIR = path.join(MONOREPO_DIR, 'crates', CRATE_NAME);
+const CRATE_DIR = path.join(MONOREPO_DIR, 'crates', CRATE_DIR_NAME);
 const CARGO_TOML_PATH = path.join(CRATE_DIR, 'Cargo.toml');
 const CRATE_SRC_DIR = path.join(CRATE_DIR, 'src');
 const WORKSPACE_PKG_DIR = path.join(UI_ROOT, 'packages', 'verify-wasm');

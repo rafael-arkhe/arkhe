@@ -313,7 +313,7 @@ cd arkhe-monorepo
 bash tools/ci/check_invariants.sh
 cargo test -p arkhe-invariant-registry
 cargo test -p arkhe-blink-bridge
-cargo clippy -p arkhe-invariant-registry -p arkhe-blink-bridge -p arkhe-p2p --all-targets -- -D warnings
+cargo clippy -p arkhe-invariant-registry -p arkhe-blink-bridge -p arkhe-cathedral-p2p --all-targets -- -D warnings
 ```
 
 ### 4. Verificação de Estabilidade de Campo (`field-stability`)

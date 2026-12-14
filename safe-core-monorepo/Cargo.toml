@@ -11,7 +11,6 @@ members = [
     "crates/arkhe-inference",
     "crates/arkhe-session-evaluator",
     "crates/arkhe-reflector-agent",
-    "crates/arkhe-agi-lean-bridge",
     "crates/arkhe-agi",
     "crates/arkhe-agi-daemon",
     "crates/arkhe-cli",
@@ -55,8 +54,6 @@ members = [
     # `verify_signature`, `verify_inclusion`, `verify_attestation`); nenhuma
     # verificação é reimplementada. Depende do SDK oficial `rmcp`.
     "crates/arkhe-mcp",
-    "crates/arkhe-l10n",
-    "crates/arkhe-federation-proto",
     "crates/arkhe-federation-services",
 ]
 resolver = "2"
@@ -107,6 +104,10 @@ zeroize = { version = "1.8" }
 subtle = "2.6"
 bs58 = "0.5"
 serde-big-array = "0.5"
+# Crates canônicos compartilhados consolidados em rafael-arkhe/arkhe-chain (fixados por SHA)
+arkhe-agi-lean-bridge = { git = "https://github.com/rafael-arkhe/arkhe-chain.git", rev = "bb2dbf17abc099a6e82a0a4f540906187760393b" }
+arkhe-l10n = { git = "https://github.com/rafael-arkhe/arkhe-chain.git", rev = "bb2dbf17abc099a6e82a0a4f540906187760393b" }
+arkhe-federation-proto = { git = "https://github.com/rafael-arkhe/arkhe-chain.git", rev = "bb2dbf17abc099a6e82a0a4f540906187760393b", default-features = false, features = ["ring"] }
 
 
 [workspace.lints.rust]

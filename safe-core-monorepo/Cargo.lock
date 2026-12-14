@@ -258,6 +258,7 @@ version = "0.1.0"
 dependencies = [
  "arkhe-agent-vm",
  "arkhe-agi",
+ "arkhe-agi-daemon",
  "arkhe-agi-lean-bridge",
  "arkhe-evidence-client",
  "arkhe-inference",
@@ -297,10 +298,12 @@ dependencies = [
 [[package]]
 name = "arkhe-agi-lean-bridge"
 version = "0.1.0"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain.git?rev=bb2dbf17abc099a6e82a0a4f540906187760393b#bb2dbf17abc099a6e82a0a4f540906187760393b"
 dependencies = [
+ "arkhe-core",
  "hex",
  "sha2 0.10.9",
- "thiserror 1.0.69",
+ "thiserror 2.0.18",
 ]
 
 [[package]]
@@ -308,7 +311,7 @@ name = "arkhe-blossom"
 version = "0.1.0"
 dependencies = [
  "arkhe-nostr-anchor",
- "arkhe-storage",
+ "arkhe-safe-storage",
  "sha2 0.10.9",
  "thiserror 1.0.69",
 ]
@@ -329,12 +332,24 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "arkhe-l10n",
+ "arkhe-safe-verify-wasm",
  "arkhe-verify",
- "arkhe-verify-wasm",
  "clap",
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "arkhe-core"
+version = "0.1.0"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain.git?rev=bb2dbf17abc099a6e82a0a4f540906187760393b#bb2dbf17abc099a6e82a0a4f540906187760393b"
+dependencies = [
+ "async-trait",
+ "blake3",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
 ]
 
 [[package]]
@@ -410,10 +425,11 @@ dependencies = [
  "arkhe-tee",
  "async-trait",
  "blake3",
- "dcap-qvl",
  "ed25519-dalek",
  "hex",
+ "parity-scale-codec",
  "prost",
+ "rand 0.8.6",
  "rcgen",
  "rustls",
  "rustls-pemfile",
@@ -452,12 +468,13 @@ dependencies = [
 [[package]]
 name = "arkhe-federation-proto"
 version = "0.1.0"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain.git?rev=bb2dbf17abc099a6e82a0a4f540906187760393b#bb2dbf17abc099a6e82a0a4f540906187760393b"
 dependencies = [
  "blake3",
  "ed25519-dalek",
  "prost",
  "rustls",
- "thiserror 1.0.69",
+ "thiserror 2.0.18",
  "tonic",
  "tonic-build",
  "x509-parser",
@@ -563,6 +580,7 @@ dependencies = [
 [[package]]
 name = "arkhe-l10n"
 version = "0.1.0"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain.git?rev=bb2dbf17abc099a6e82a0a4f540906187760393b#bb2dbf17abc099a6e82a0a4f540906187760393b"
 
 [[package]]
 name = "arkhe-lean-spec-derive"
@@ -592,14 +610,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "arkhe-memory"
-version = "0.1.0"
-dependencies = [
- "rmp-serde",
- "sled",
-]
-
-[[package]]
 name = "arkhe-mmr"
 version = "0.3.0"
 dependencies = [
@@ -608,17 +618,6 @@ dependencies = [
  "serde",
  "serde_json",
  "wasm-bindgen",
-]
-
-[[package]]
-name = "arkhe-network"
-version = "0.1.0"
-dependencies = [
- "arkhe-crypto-pqc",
- "arkhe-storage",
- "rustls",
- "thiserror 1.0.69",
- "tracing",
 ]
 
 [[package]]
@@ -709,6 +708,7 @@ dependencies = [
 name = "arkhe-rsi"
 version = "0.1.0"
 dependencies = [
+ "arkhe-rsi",
  "arkhe-rsi-core",
  "serde_json",
  "sled",
@@ -741,6 +741,56 @@ dependencies = [
 ]
 
 [[package]]
+name = "arkhe-safe-memory"
+version = "0.1.0"
+dependencies = [
+ "rmp-serde",
+ "sled",
+]
+
+[[package]]
+name = "arkhe-safe-network"
+version = "0.1.0"
+dependencies = [
+ "arkhe-crypto-pqc",
+ "arkhe-safe-storage",
+ "rustls",
+ "thiserror 1.0.69",
+ "tracing",
+]
+
+[[package]]
+name = "arkhe-safe-storage"
+version = "0.1.0"
+dependencies = [
+ "arkhe-crypto-pqc",
+ "chacha20poly1305",
+ "sha2 0.10.9",
+ "thiserror 1.0.69",
+]
+
+[[package]]
+name = "arkhe-safe-verify-wasm"
+version = "0.1.0"
+dependencies = [
+ "arkhe-l10n",
+ "arkhe-mmr",
+ "arkhe-pqc-core",
+ "arkhe-verify-primitives",
+ "base64 0.22.1",
+ "blake3",
+ "ed25519-dalek",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "subtle",
+ "thiserror 1.0.69",
+ "wasm-bindgen",
+ "zip",
+]
+
+[[package]]
 name = "arkhe-session-evaluator"
 version = "0.1.0"
 dependencies = [
@@ -752,16 +802,6 @@ dependencies = [
  "thiserror 1.0.69",
  "tokio",
  "tracing",
-]
-
-[[package]]
-name = "arkhe-storage"
-version = "0.1.0"
-dependencies = [
- "arkhe-crypto-pqc",
- "chacha20poly1305",
- "sha2 0.10.9",
- "thiserror 1.0.69",
 ]
 
 [[package]]
@@ -790,9 +830,9 @@ dependencies = [
  "arkhe-l10n",
  "arkhe-pqc-core",
  "arkhe-safe-core",
+ "arkhe-safe-verify-wasm",
  "arkhe-tee",
  "arkhe-verify-primitives",
- "arkhe-verify-wasm",
  "base64 0.22.1",
  "clap",
  "ed25519-dalek",
@@ -819,27 +859,6 @@ dependencies = [
  "hex",
  "serde_json",
  "sha2 0.10.9",
-]
-
-[[package]]
-name = "arkhe-verify-wasm"
-version = "0.1.0"
-dependencies = [
- "arkhe-l10n",
- "arkhe-mmr",
- "arkhe-pqc-core",
- "arkhe-verify-primitives",
- "base64 0.22.1",
- "blake3",
- "ed25519-dalek",
- "hex",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "subtle",
- "thiserror 1.0.69",
- "wasm-bindgen",
- "zip",
 ]
 
 [[package]]
