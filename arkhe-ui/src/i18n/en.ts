@@ -240,6 +240,13 @@ export const EN: MessageCatalog = {
       },
       causeLabel: 'Cause:',
       detailsAriaLabel: 'Technical details — verification result',
+      copyJsonButton: 'Copy JSON',
+      copiedJsonButton: 'Copied',
+      downloadJsonButton: 'Download JSON',
+      copyJsonSuccessAnnouncement: 'Verification report JSON copied to clipboard.',
+      copyJsonErrorAnnouncement: 'Could not copy verification report JSON to clipboard.',
+      downloadJsonAnnouncement: (filename: string) =>
+        `Verification report downloaded as ${filename}.`,
     },
     ggufForm: {
       title: 'GGUF model inspection',
@@ -455,11 +462,9 @@ export const EN: MessageCatalog = {
         loadAnotherButton: 'Load another .ovb',
         retryButton: 'Retry verification',
       },
-      configureTrustRootButton: 'Configure trust root',
       resultsTitle: 'Verification Result',
       reportLocaleLabel: (locale: string) => `Report locale: ${locale}`,
       verifyingLabel: 'Verifying bundle locally…',
-      cancelButton: 'Cancel',
       retryButton: 'Retry',
       restartVerifierButton: 'Restart verifier',
       dismissErrorButton: 'Dismiss',
@@ -1095,6 +1100,11 @@ export const EN: MessageCatalog = {
       scopeNote:
         'Applies to ML-DSA-65 (.ovb bundle signers) and Ed25519 (legacy JSON attestations).',
       newProfileButton: 'New profile',
+    },
+    view: {
+      readOnlyNotice: 'This built-in preset is read-only. Duplicate it to make changes.',
+      duplicateButton: 'Duplicate as custom profile',
+      duplicateProfileName: (profileName: string) => `${profileName} (Copy)`,
     },
   },
   errors: {

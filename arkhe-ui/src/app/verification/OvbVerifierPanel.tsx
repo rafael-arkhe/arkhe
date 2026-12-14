@@ -257,9 +257,6 @@ export function OvbVerifierPanel({
   const [ovbError, setOvbError] = useState<MappedError<OvbErrorCategory> | null>(null);
   const [recoveryError, setRecoveryError] = useState<RecoveryErrorState | null>(null);
   const [isDraggingOvb, setIsDraggingOvb] = useState(false);
-  const [intakeNotice, setIntakeNotice] = useState<string | null>(null);
-  const [statusFilter, setStatusFilter] = useState<HistoryStatusFilter>('all');
-  const [searchQuery, setSearchQuery] = useState('');
   const [queueTick, setQueueTick] = useState(0);
   const [batchProgress, setBatchProgress] = useState<{
     completed: number;

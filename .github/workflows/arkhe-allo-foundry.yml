@@ -38,6 +38,9 @@ jobs:
             git -C lib/@openzeppelin checkout --detach FETCH_HEAD
           fi
 
+      - name: Check Solidity formatting
+        run: forge fmt --check
+
       - name: Build contracts
         run: forge build
 

@@ -244,6 +244,12 @@ export interface MessageCatalog {
       };
       readonly causeLabel: string;
       readonly detailsAriaLabel: string;
+      readonly copyJsonButton: string;
+      readonly copiedJsonButton: string;
+      readonly downloadJsonButton: string;
+      readonly copyJsonSuccessAnnouncement: string;
+      readonly copyJsonErrorAnnouncement: string;
+      readonly downloadJsonAnnouncement: (filename: string) => string;
     };
     readonly ggufForm: {
       readonly title: string;
@@ -884,6 +890,11 @@ export interface MessageCatalog {
       readonly activeKeysLabel: string;
       readonly scopeNote: string;
       readonly newProfileButton: string;
+    };
+    readonly view: {
+      readonly readOnlyNotice: string;
+      readonly duplicateButton: string;
+      readonly duplicateProfileName: (profileName: string) => string;
     };
   };
   readonly errors: {

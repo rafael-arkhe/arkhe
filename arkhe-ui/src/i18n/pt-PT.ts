@@ -245,6 +245,15 @@ export const PT_PT: MessageCatalog = {
       },
       causeLabel: 'Causa:',
       detailsAriaLabel: 'Detalhes técnicos — resultado da verificação',
+      copyJsonButton: 'Copiar JSON',
+      copiedJsonButton: 'Copiado',
+      downloadJsonButton: 'Descarregar JSON',
+      copyJsonSuccessAnnouncement:
+        'Relatório de verificação em JSON copiado para a área de transferência.',
+      copyJsonErrorAnnouncement:
+        'Não foi possível copiar o relatório de verificação em JSON para a área de transferência.',
+      downloadJsonAnnouncement: (filename: string) =>
+        `Relatório de verificação descarregado como ${filename}.`,
     },
     ggufForm: {
       title: 'Inspecção de modelo GGUF',
@@ -462,11 +471,9 @@ export const PT_PT: MessageCatalog = {
         loadAnotherButton: 'Carregar outro .ovb',
         retryButton: 'Repetir verificação',
       },
-      configureTrustRootButton: 'Configurar raiz de confiança',
       resultsTitle: 'Resultado da Verificação',
       reportLocaleLabel: (locale: string) => `Idioma do relatório: ${locale}`,
       verifyingLabel: 'A verificar pacote localmente…',
-      cancelButton: 'Cancelar',
       retryButton: 'Tentar novamente',
       restartVerifierButton: 'Reiniciar verificador',
       dismissErrorButton: 'Dispensar',
@@ -1121,6 +1128,12 @@ export const PT_PT: MessageCatalog = {
       scopeNote:
         'Aplica-se aos signatários de pacotes .ovb (ML-DSA-65) e atestações JSON legadas (Ed25519).',
       newProfileButton: 'Novo perfil',
+    },
+    view: {
+      readOnlyNotice:
+        'Esta predefinição integrada é só de leitura. Duplique-a para fazer alterações.',
+      duplicateButton: 'Duplicar como perfil personalizado',
+      duplicateProfileName: (profileName: string) => `${profileName} (Cópia)`,
     },
   },
   errors: {
