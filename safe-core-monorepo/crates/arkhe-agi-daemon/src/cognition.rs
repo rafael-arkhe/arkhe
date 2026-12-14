@@ -7,6 +7,7 @@
 //! e [`arkhe_rsi::Registry`] para registrar propostas RSI atestadas antes da Camada 2.
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 
 use arkhe_agent_vm::{AAVMManager, AgentPolicy, LifecycleState};
@@ -15,7 +16,7 @@ use arkhe_core::{InMemoryAgentMemory, SafetyVerdict, SafetyVerifier};
 use arkhe_evidence_client::{EvidentialClient, FailClosedClient};
 use arkhe_inference::{ModelId, NullEngine, ToolDefinition};
 use arkhe_prompt_detector::{DetectionResult, DetectionVerdict, PromptInjectionDetector};
-use arkhe_rsi::{InMemoryRegistryBackend, Registry};
+use arkhe_rsi::{InMemoryRegistryBackend, Registry, SledRegistryBackend};
 use arkhe_rsi_core::{CheckpointStatus, Digest, EvaluationResult, IterationRecord};
 use arkhe_session_evaluator::SessionEvaluator;
 use arkhe_web3_security::agents::EvidenceBus;
@@ -428,6 +429,36 @@ impl CognitiveStage {
         session_id: &str,
         attestation_verifier: Arc<AttestationVerifier>,
     ) -> Self {
+        let registry = Registry::new(Box::new(InMemoryRegistryBackend::new()), 0.05);
+        Self::from_registry(session_id, attestation_verifier, registry)
+    }
+
+    /// Inicializa o estágio cognitivo com um [`AttestationVerifier`] e um
+    /// [`SledRegistryBackend`] persistente em `registry_path`, restaurando e
+    /// revalidando qualquer histórico RSI existente em disco.
+    pub fn with_attestation_verifier_and_registry_path(
+        session_id: &str,
+        attestation_verifier: Arc<AttestationVerifier>,
+        registry_path: impl AsRef<Path>,
+    ) -> Result<Self, DaemonError> {
+        let backend = SledRegistryBackend::open(registry_path).map_err(|e| {
+            DaemonError::Cognition(format!("falha ao abrir SledRegistryBackend: {e}"))
+        })?;
+        let registry = Registry::restore(Box::new(backend), 0.05).map_err(|e| {
+            DaemonError::Cognition(format!("falha ao restaurar histórico RSI do sled: {e}"))
+        })?;
+        Ok(Self::from_registry(
+            session_id,
+            attestation_verifier,
+            registry,
+        ))
+    }
+
+    fn from_registry(
+        session_id: &str,
+        attestation_verifier: Arc<AttestationVerifier>,
+        registry: Registry,
+    ) -> Self {
         let prompt_verifier = Arc::new(PromptSafetyVerifier::new());
         let memory = Arc::new(InMemoryAgentMemory::new());
         let inference = Arc::new(NullEngine::new(ModelId::new("arkhe", "daemon-planner")));
@@ -454,7 +485,10 @@ impl CognitiveStage {
         );
 
         let baseline_id: Digest = *blake3::hash(b"arkhe-agi-daemon:rsi:baseline:v1").as_bytes();
-        let registry = Registry::new(Box::new(InMemoryRegistryBackend::new()), 0.05);
+        let (next_iteration, last_hash) = match registry.history().last() {
+            Some(last) => (last.iteration + 1, Some(last.hash)),
+            None => (1, None),
+        };
 
         Self {
             coordinator,
@@ -464,8 +498,8 @@ impl CognitiveStage {
             task_planner: Arc::new(SentencePlanner),
             rsi_registry: Mutex::new(RsiState {
                 registry,
-                next_iteration: 1,
-                last_hash: None,
+                next_iteration,
+                last_hash,
                 baseline_id,
             }),
         }
@@ -595,5 +629,180 @@ impl CognitiveStage {
             attestation,
             rsi_record_hash_hex,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::attestation::{
+        AttestationVerifierConfig, MeasuredRsiDelta, PinnedEvaluatorKey, SignedMetricAttestation,
+    };
+    use arkhe_rsi::RegistryBackend;
+    use ed25519_dalek::SigningKey;
+
+    fn build_verifier(key_id: &str, signing_key: &SigningKey) -> Arc<AttestationVerifier> {
+        let pinned = PinnedEvaluatorKey {
+            key_id: key_id.to_string(),
+            public_key_hex: hex::encode(signing_key.verifying_key().as_bytes()),
+        };
+        Arc::new(
+            AttestationVerifier::new(vec![pinned], AttestationVerifierConfig::default())
+                .expect("verificador de atestação válido"),
+        )
+    }
+
+    fn build_signed_rsi_attestation(
+        key_id: &str,
+        signing_key: &SigningKey,
+        attestation_id: &str,
+        nonce: &str,
+        intent: &str,
+        candidate_label: &str,
+        score: f64,
+    ) -> SignedMetricAttestation {
+        let digest = compute_canonical_payload_digest(intent, &[]);
+        let now_secs = Utc::now().timestamp().max(0) as u64;
+        let mut att = SignedMetricAttestation {
+            attestation_id: attestation_id.to_string(),
+            evaluator_key_id: key_id.to_string(),
+            intent_hash: digest.intent_hash,
+            tool_arguments_hashes: digest.tool_arguments_hashes,
+            measured_metrics: MeasuredMetrics {
+                safety: 0.96,
+                utility: 0.90,
+                capability: 0.55,
+                violations: 0,
+            },
+            measured_rsi: Some(MeasuredRsiDelta {
+                candidate_label: candidate_label.to_string(),
+                score,
+                weight_norm: 1.0,
+                loss_before: 0.40,
+                loss_after: 0.35,
+                entropy: 0.50,
+            }),
+            nonce: nonce.to_string(),
+            issued_at: now_secs,
+            signature: Vec::new(),
+        };
+        att.sign_with_key(signing_key);
+        att
+    }
+
+    #[tokio::test]
+    async fn seam_cognitive_stage_persists_through_sled_backend() {
+        let dir = tempfile::tempdir().expect("tempdir para sled do CognitiveStage");
+        let signing_key = SigningKey::from_bytes(&[7u8; 32]);
+        let key_id = "seam-eval-ed25519-v1";
+        let intent_1 = "Avaliar proposta RSI inicial com persistência em sled.";
+        let intent_2 = "Avaliar segunda proposta RSI após reinício do CognitiveStage.";
+
+        // 1. Primeira instância de CognitiveStage persiste a iteração 1 via SledRegistryBackend.
+        let hash_1_hex = {
+            let verifier = build_verifier(key_id, &signing_key);
+            let stage = CognitiveStage::with_attestation_verifier_and_registry_path(
+                "seam-session-1",
+                verifier,
+                dir.path(),
+            )
+            .expect("abertura inicial do CognitiveStage com SledRegistryBackend");
+
+            let att_1 = build_signed_rsi_attestation(
+                key_id,
+                &signing_key,
+                "att-seam-1",
+                "nonce-seam-1",
+                intent_1,
+                "candidate-v1",
+                0.92,
+            );
+
+            let proposal_1 = stage
+                .propose(
+                    "seam-session-1",
+                    intent_1,
+                    Vec::new(),
+                    ExecutionTarget::LocalAavm,
+                    0,
+                    Some(&att_1),
+                )
+                .await
+                .expect("proposta RSI 1 deve suceder");
+
+            proposal_1
+                .rsi_record_hash_hex
+                .expect("proposta RSI 1 deve registrar hash no backend")
+        }; // drop fecha o sled antes da reabertura
+
+        // 2. Reabre SledRegistryBackend diretamente e confirma persistência da iteração 1.
+        {
+            let reopened = SledRegistryBackend::open(dir.path())
+                .expect("reabertura direta do SledRegistryBackend");
+            let persisted = reopened
+                .all()
+                .expect("leitura dos registros persistidos após drop");
+            assert_eq!(persisted.len(), 1);
+            assert_eq!(persisted[0].iteration, 1);
+            assert_eq!(hex::encode(persisted[0].hash), hash_1_hex);
+
+            let restored = Registry::restore(Box::new(reopened), 0.05)
+                .expect("Registry::restore deve revalidar registro persistido");
+            assert_eq!(restored.history().count(), 1);
+        }
+
+        // 3. Segunda instância de CognitiveStage no mesmo caminho restaura o estado e encadeia a iteração 2.
+        let hash_2_hex = {
+            let verifier = build_verifier(key_id, &signing_key);
+            let stage = CognitiveStage::with_attestation_verifier_and_registry_path(
+                "seam-session-2",
+                verifier,
+                dir.path(),
+            )
+            .expect("reabertura do CognitiveStage no mesmo SledRegistryBackend");
+
+            let att_2 = build_signed_rsi_attestation(
+                key_id,
+                &signing_key,
+                "att-seam-2",
+                "nonce-seam-2",
+                intent_2,
+                "candidate-v2",
+                0.94,
+            );
+
+            let proposal_2 = stage
+                .propose(
+                    "seam-session-2",
+                    intent_2,
+                    Vec::new(),
+                    ExecutionTarget::LocalAavm,
+                    0,
+                    Some(&att_2),
+                )
+                .await
+                .expect("proposta RSI 2 deve suceder após restauração");
+
+            proposal_2
+                .rsi_record_hash_hex
+                .expect("proposta RSI 2 deve registrar hash encadeado")
+        };
+
+        // 4. Reabre o sled e valida ambas as iterações e o encadeamento de hashes.
+        let reopened =
+            SledRegistryBackend::open(dir.path()).expect("reabertura final do SledRegistryBackend");
+        let records = reopened
+            .all()
+            .expect("leitura final dos registros persistidos");
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0].iteration, 1);
+        assert_eq!(hex::encode(records[0].hash), hash_1_hex);
+        assert_eq!(records[1].iteration, 2);
+        assert_eq!(hex::encode(records[1].hash), hash_2_hex);
+        assert_eq!(records[1].previous_hash, Some(records[0].hash));
+
+        let restored = Registry::restore(Box::new(reopened), 0.05)
+            .expect("Registry::restore deve revalidar toda a cadeia após duas sessões");
+        assert_eq!(restored.history().count(), 2);
     }
 }
