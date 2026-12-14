@@ -1,5 +1,12 @@
 {
   "schema_version": 1,
   "description": "Reviewed manifest of standalone .lean files outside registered Lake packages. New entries require explicit owner review; prefer placing new proofs inside a Lake package.",
-  "files": []
+  "files": [
+    {
+      "path": "archive/lean/NeuralAbstraction.lean",
+      "status": "migrate",
+      "owner": "@rafael-arkhe",
+      "rationale": "Relocated from lean-llm-agi/ pending restoration of AGIKernel.validateNeuralCertC and neural certificate parameters in agi_params.json and AGIKernel.lean."
+    }
+  ]
 }

@@ -42,6 +42,7 @@ on:
       - ".github/workflows/lean-matrix.yml"
       - "tools/scripts/check_lean_ci_coverage.py"
       - "tools/scripts/audit_lean_soundness.py"
+      - "tools/scripts/verify_lake_module_coverage.py"
       - "tools/scripts/lean_standalone_manifest.json"
   pull_request:
     branches: [main]
@@ -63,6 +64,7 @@ on:
       - ".github/workflows/lean-matrix.yml"
       - "tools/scripts/check_lean_ci_coverage.py"
       - "tools/scripts/audit_lean_soundness.py"
+      - "tools/scripts/verify_lake_module_coverage.py"
       - "tools/scripts/lean_standalone_manifest.json"
   workflow_dispatch:
     inputs:
@@ -206,6 +208,11 @@ jobs:
         run: |
           set -euo pipefail
           lake exe cache get
+
+      - name: Verify Lake module coverage against defaultTargets
+        run: |
+          set -euo pipefail
+          python3 "${GITHUB_WORKSPACE}/tools/scripts/verify_lake_module_coverage.py" --package .
 
       - name: Build Lean package
         run: |
