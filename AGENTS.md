@@ -171,7 +171,7 @@ cargo test --no-fail-fast
 
 ## Contratos Solidity (`arkhe-allo`)
 
-Workflows de CI: `.github/workflows/arkhe-allo.yml` (acionado diretamente em alterações de `arkhe-allo/**`) e `.github/workflows/arkhe-allo-foundry.yml` (despachado por `.github/workflows/monorepo-ci.yml`, incluindo verificação de `.gas-snapshot`). Requer Foundry (`forge`) e os contratos OpenZeppelin 5.x em `arkhe-allo/lib/@openzeppelin/contracts` (mapeados em `arkhe-allo/foundry.toml`):
+Workflow de CI: `.github/workflows/arkhe-allo-foundry.yml` (despachado por `.github/workflows/monorepo-ci.yml` em alterações de `arkhe-allo/**` e acionável manualmente via `workflow_dispatch`). Requer Foundry (`forge`) e os contratos OpenZeppelin 5.x em `arkhe-allo/lib/@openzeppelin/contracts` (mapeados em `arkhe-allo/foundry.toml`):
 
 ```bash
 cd arkhe-allo
