@@ -7,6 +7,7 @@ license = "MIT OR Apache-2.0"
 
 [dependencies]
 arkhe-pqc-core = { workspace = true, default-features = false, features = ["sign", "kem", "ml-dsa-87"] }
+arkhe-verify-primitives = { path = "../../../safe-core-monorepo/crates/arkhe-verify-primitives", default-features = false }
 sha2 = "0.10"
 
 [lints]

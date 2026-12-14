@@ -1,9 +1,10 @@
 //! FIPS 204 ML-DSA lattice digital signatures (formerly CRYSTALS-Dilithium).
 
 use arkhe_pqc_core::{generate_ml_dsa_87_keypair, verify_ml_dsa_87, MlDsa87PrivateKey, PqcError};
+use arkhe_verify_primitives::FIPS204_CTX_PQC_MLDSA87_V1;
 
-/// Contexto FIPS 204 vazio preservado para compatibilidade wire com `MlDsa87`.
-const ML_DSA_87_CONTEXT: &[u8] = &[];
+/// Contexto FIPS 204 canônico não vazio registrado para assinaturas ML-DSA-87 em `arkhe-pqc`.
+pub const ML_DSA_87_CONTEXT: &[u8] = FIPS204_CTX_PQC_MLDSA87_V1;
 
 #[derive(Debug)]
 pub enum SignatureError {
@@ -31,7 +32,7 @@ pub struct QuantumSignature {
 fn sign_with_key(sk: &MlDsa87PrivateKey, message: &[u8]) -> QuantumSignature {
     let sig = sk
         .sign(message, ML_DSA_87_CONTEXT)
-        .expect("ML-DSA-87 signing with empty context and OS CSPRNG");
+        .expect("ML-DSA-87 signing with registered FIPS 204 context and OS CSPRNG");
     QuantumSignature {
         public: sk.public_key().to_bytes().to_vec(),
         signature: sig.to_vec(),

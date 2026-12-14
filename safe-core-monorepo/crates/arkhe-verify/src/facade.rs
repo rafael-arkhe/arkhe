@@ -451,7 +451,9 @@ pub fn build_ovb_bundle(
     signer: &dyn crate::signer::OvbSigner,
 ) -> Result<Vec<u8>, VerifyError> {
     let pk = signer.public_key_bytes();
-    arkhe_verify_wasm::build_ovb_bundle_with_signer(spec, &pk, |msg| signer.sign(msg))
+    arkhe_verify_wasm::build_ovb_bundle_with_signer(spec, &pk, |msg, ctx| {
+        signer.sign_with_context(msg, ctx)
+    })
 }
 
 /// Altera deterministicamente 1 byte no recibo `receipt_index` de um pacote

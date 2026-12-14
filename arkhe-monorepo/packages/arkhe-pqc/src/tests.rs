@@ -35,6 +35,35 @@ fn mldsa_detects_corrupted_signature() {
 }
 
 #[test]
+fn mldsa87_uses_registered_context_and_rejects_empty_context() {
+    use arkhe_pqc_core::generate_ml_dsa_87_keypair;
+    use arkhe_verify_primitives::{Fips204Context, FIPS204_CTX_PQC_MLDSA87_V1};
+
+    assert_eq!(crate::sign::ML_DSA_87_CONTEXT, FIPS204_CTX_PQC_MLDSA87_V1);
+    assert!(!crate::sign::ML_DSA_87_CONTEXT.is_empty());
+    assert_eq!(
+        Fips204Context::from_bytes(crate::sign::ML_DSA_87_CONTEXT),
+        Some(Fips204Context::PqcMldsa87V1)
+    );
+
+    let (pk, sk) = generate_ml_dsa_87_keypair().expect("ML-DSA-87 keygen");
+    let pk_bytes = pk.to_bytes();
+    let msg = b"arkhe-pqc-domain-separation-test";
+
+    let valid_sig = sk
+        .sign(msg, FIPS204_CTX_PQC_MLDSA87_V1)
+        .expect("sign with registered context");
+    quantum_verify(&pk_bytes, msg, &valid_sig)
+        .expect("signature with registered context must verify");
+
+    let empty_ctx_sig = sk.sign(msg, &[]).expect("sign with empty context");
+    assert!(
+        quantum_verify(&pk_bytes, msg, &empty_ctx_sig).is_err(),
+        "empty-context ML-DSA-87 signature must be rejected"
+    );
+}
+
+#[test]
 fn mlkem_shared_secret_equality() {
     let kp = generate_kem_keypair();
     let (ct, ss_a) = quantum_encapsulate(&kp.encapsulation).expect("encapsulate");

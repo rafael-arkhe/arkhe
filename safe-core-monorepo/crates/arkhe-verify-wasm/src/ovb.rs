@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::io::{Cursor, Read, Write};
 
 use arkhe_l10n::{t_fmt_for, t_for, Locale};
+use arkhe_verify_primitives::signature::Fips204Context;
 use serde::{Deserialize, Serialize};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
@@ -42,6 +43,12 @@ pub const OVB_MANIFEST_DOMAIN: &[u8] = b"arkhe-ovb-manifest/v2";
 
 /// Domain separation prefix for ML-DSA-65 AFiR receipt signing.
 pub const OVB_RECEIPT_DOMAIN: &[u8] = b"arkhe-afirm-receipt/v2";
+
+/// Registered FIPS 204 context used for `.ovb` manifest signatures.
+pub const OVB_MANIFEST_CONTEXT: Fips204Context = Fips204Context::HybridPqcV1;
+
+/// Registered FIPS 204 context used for `.ovb` AFiR receipt signatures.
+pub const OVB_RECEIPT_CONTEXT: Fips204Context = Fips204Context::AfirV2;
 
 /// Domain separation prefix for canonical bundle ID calculation.
 pub const OVB_BUNDLE_ID_DOMAIN: &[u8] = b"arkhe-ovb-bundle-id/v2";
@@ -230,7 +237,7 @@ fn derive_verdict_kind(ok: bool, phases: &[OvbPhaseReport]) -> OvbVerdictKind {
 ///
 /// Localized phase title for a stable OVB phase key resolved via `arkhe-l10n`
 /// for the requested `locale` (`pt-BR` default, `pt-PT`, or `en-US`).
-fn canonical_phase_label(key: &str, locale: Locale) -> &str {
+fn canonical_phase_label(key: &str, _locale: Locale) -> &str {
     match key {
         "zip_parse" => "1. ZIP archive parsing",
         "manifest_cbor" => "2. CBOR manifest",
@@ -1097,7 +1104,6 @@ pub fn verify_ovb_bundle_with_locale_inner(
     trust_root: Option<&TrustRoot>,
     locale: Locale,
 ) -> OvbVerificationReport {
-    let locale = Locale::from_env();
     let mut metadata = OvbMetadata {
         archive_bytes: bundle_bytes.len(),
         ..OvbMetadata::default()
@@ -1458,7 +1464,9 @@ pub fn verify_ovb_bundle_with_locale_inner(
     );
 
     let sig_verified = match (&parsed_pk, sig_bytes, &manifest_msg) {
-        (Some(pk), Some(sig), Some(msg)) => verify_mldsa65_with_parsed_key(msg, sig, pk).is_ok(),
+        (Some(pk), Some(sig), Some(msg)) => {
+            verify_mldsa65_with_parsed_key(msg, sig, pk, OVB_MANIFEST_CONTEXT).is_ok()
+        }
         _ => false,
     };
     p3.push_result(
@@ -2044,13 +2052,14 @@ pub fn verify_ovb_bundle_with_locale_inner(
                             currency,
                             payload_blake3,
                         );
-                        verify_mldsa65_with_parsed_key(&msg, sig, pk).map_err(|_| {
-                            OvbDiag::with_params(
-                                "OVB_RECEIPT_TAMPERED",
-                                [("receipt_id", id.to_string()), ("path", path.clone())],
-                                format!("Invalid ML-DSA-65 signature on receipt {id} ({path})"),
-                            )
-                        })?;
+                        verify_mldsa65_with_parsed_key(&msg, sig, pk, OVB_RECEIPT_CONTEXT)
+                            .map_err(|_| {
+                                OvbDiag::with_params(
+                                    "OVB_RECEIPT_TAMPERED",
+                                    [("receipt_id", id.to_string()), ("path", path.clone())],
+                                    format!("Invalid ML-DSA-65 signature on receipt {id} ({path})"),
+                                )
+                            })?;
 
                         if let Some(exp) = expected_digest {
                             if !ct_eq_digest(&actual_digest, &exp) {
@@ -2242,7 +2251,7 @@ pub fn verify_ovb_bundle_with_locale_inner(
     let mut error = first_failed_phase.and_then(|p| p.error.clone());
     let code = first_failed_phase.and_then(|p| p.code.clone());
     let params = first_failed_phase.and_then(|p| p.params.clone());
-    if should_localize_diags {
+    if locale != Locale::EnUs {
         if let Some(code_str) = code.as_deref() {
             if let Some(localized) = localize_ovb_diag(code_str, params.as_ref(), locale) {
                 error = Some(localized);
@@ -2266,7 +2275,9 @@ pub fn verify_ovb_bundle_with_locale_inner(
         }
 
         for phase in &mut phases {
-            phase.label = canonical_phase_label(&phase.key, locale).to_string();
+            if let Some(key) = static_phase_l10n_key(&phase.key) {
+                phase.label = t_for(locale, key).to_string();
+            }
             for (check_idx, check) in phase.checks.iter_mut().enumerate() {
                 if phase.number == 8 {
                     if receipts_out.is_empty() && check.id == "8.1" {
@@ -2492,14 +2503,15 @@ pub fn build_custom_ovb_bundle(spec: &OvbCustomBundleSpec) -> Result<Vec<u8>, Ve
         artifacts: artifacts_out,
     };
 
-    build_ovb_bundle_with_signer(&bundle_spec, &pk_bytes, |msg| {
-        sign_mldsa65_with_private_key(&sk, msg)
+    build_ovb_bundle_with_signer(&bundle_spec, &pk_bytes, |msg, ctx| {
+        sign_mldsa65_with_private_key(&sk, msg, ctx)
     })
 }
 
 /// Monta um pacote `.ovb` v2 com CBOR determinístico, recibos AFiR, prova MMR
 /// e artefatos opcionais a partir de [`OvbBundleSpec`], delegando a assinatura
-/// criptográfica ML-DSA-65 ao chamador via `sign_fn`.
+/// criptográfica ML-DSA-65 ao chamador via `sign_fn` com [`Fips204Context`]
+/// explícito (`AfirV2` para recibos AFiR e `HybridPqcV1` para o manifesto).
 ///
 /// Respeita todos os limites de tamanho de ZIP e CBOR definidos neste módulo e
 /// não depende de sistema de arquivos, threads ou rede (compatível com
@@ -2510,7 +2522,7 @@ pub fn build_ovb_bundle_with_signer<F>(
     mut sign_fn: F,
 ) -> Result<Vec<u8>, VerifyError>
 where
-    F: FnMut(&[u8]) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError>,
+    F: FnMut(&[u8], Fips204Context) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError>,
 {
     if spec.receipts.is_empty() || spec.receipts.len() > 128 {
         return Err(VerifyError::InvalidOvb(
@@ -2637,7 +2649,7 @@ where
             &receipt.currency,
             &receipt.payload_blake3,
         );
-        let sig = sign_fn(&msg)?;
+        let sig = sign_fn(&msg, OVB_RECEIPT_CONTEXT)?;
 
         let receipt_cbor = encode_canonical(&CborValue::Map(vec![
             (
@@ -2765,7 +2777,10 @@ where
         )));
     }
 
-    let manifest_sig = sign_fn(&manifest_signing_message(&manifest_cbor))?;
+    let manifest_sig = sign_fn(
+        &manifest_signing_message(&manifest_cbor),
+        OVB_MANIFEST_CONTEXT,
+    )?;
 
     total_uncompressed = total_uncompressed
         .saturating_add(manifest_cbor.len())
@@ -2857,7 +2872,9 @@ pub fn build_demo_ovb_bundle(receipt_count: usize, seed: u64) -> Result<Vec<u8>,
         artifacts: Vec::new(),
     };
 
-    build_ovb_bundle_with_signer(&spec, &pk_bytes, |msg| deterministic_mldsa65_sign(&sk, msg))
+    build_ovb_bundle_with_signer(&spec, &pk_bytes, |msg, ctx| {
+        deterministic_mldsa65_sign(&sk, msg, ctx)
+    })
 }
 
 /// Monta e assina um pacote `.ovb` v2 válido em formato ZIP a partir de uma
@@ -2940,7 +2957,7 @@ pub fn pack_ovb_bundle_inner(
             currency,
             &payload_blake3,
         );
-        let sig = deterministic_mldsa65_sign(&sk, &msg)?;
+        let sig = deterministic_mldsa65_sign(&sk, &msg, OVB_RECEIPT_CONTEXT)?;
 
         let receipt_cbor = encode_canonical(&CborValue::Map(vec![
             (
@@ -3061,7 +3078,11 @@ pub fn pack_ovb_bundle_inner(
         ));
     }
 
-    let manifest_sig = deterministic_mldsa65_sign(&sk, &manifest_signing_message(&manifest_cbor))?;
+    let manifest_sig = deterministic_mldsa65_sign(
+        &sk,
+        &manifest_signing_message(&manifest_cbor),
+        OVB_MANIFEST_CONTEXT,
+    )?;
     total_uncompressed = total_uncompressed
         .saturating_add(manifest_cbor.len())
         .saturating_add(manifest_sig.len());
@@ -3270,9 +3291,7 @@ mod tests {
             .contains("trust root"));
 
         // With matching trust root: passes all 10 phases and 45 checks.
-        let report = with_locale_env(None, None, || {
-            verify_ovb_bundle_with_locale_inner(&bundle, Some(&tr_demo), Locale::from_env())
-        });
+        let report = verify_ovb_bundle_with_locale_inner(&bundle, Some(&tr_demo), Locale::PtBr);
 
         assert!(report.ok, "unexpected failure: {:?}", report.error);
         assert_eq!(report.verdict_kind, OvbVerdictKind::Verified);
@@ -3447,8 +3466,8 @@ mod tests {
             }],
         };
 
-        let bundle = build_ovb_bundle_with_signer(&spec, &pk_trusted, |msg| {
-            deterministic_mldsa65_sign(&sk_trusted, msg)
+        let bundle = build_ovb_bundle_with_signer(&spec, &pk_trusted, |msg, ctx| {
+            deterministic_mldsa65_sign(&sk_trusted, msg, ctx)
         })
         .expect("build custom bundle");
 
@@ -3528,8 +3547,8 @@ mod tests {
                 bytes: vec![1, 2, 3],
             }],
         };
-        assert!(build_ovb_bundle_with_signer(&bad_traversal, &pk, |m| {
-            deterministic_mldsa65_sign(&sk, m)
+        assert!(build_ovb_bundle_with_signer(&bad_traversal, &pk, |m, ctx| {
+            deterministic_mldsa65_sign(&sk, m, ctx)
         })
         .is_err());
 
@@ -3542,8 +3561,8 @@ mod tests {
                 bytes: vec![1, 2, 3],
             }],
         };
-        assert!(build_ovb_bundle_with_signer(&bad_reserved, &pk, |m| {
-            deterministic_mldsa65_sign(&sk, m)
+        assert!(build_ovb_bundle_with_signer(&bad_reserved, &pk, |m, ctx| {
+            deterministic_mldsa65_sign(&sk, m, ctx)
         })
         .is_err());
     }
@@ -3848,8 +3867,8 @@ mod tests {
             }],
             artifacts: vec![],
         };
-        let policy_bundle = build_ovb_bundle_with_signer(&policy_spec, &pk, |msg| {
-            deterministic_mldsa65_sign(&sk, msg)
+        let policy_bundle = build_ovb_bundle_with_signer(&policy_spec, &pk, |msg, ctx| {
+            deterministic_mldsa65_sign(&sk, msg, ctx)
         })
         .expect("build policy bundle");
         let policy_report =
@@ -4001,8 +4020,8 @@ mod tests {
             receipts,
             artifacts,
         };
-        let large_bundle = build_ovb_bundle_with_signer(&large_spec, &pk, |msg| {
-            deterministic_mldsa65_sign(&sk, msg)
+        let large_bundle = build_ovb_bundle_with_signer(&large_spec, &pk, |msg, ctx| {
+            deterministic_mldsa65_sign(&sk, msg, ctx)
         })
         .expect("build multi-megabyte bundle");
         let warm_large = verify_ovb_bundle_inner(&large_bundle);
@@ -4029,6 +4048,58 @@ mod tests {
             elapsed_large.as_secs_f64() * 1000.0 / f64::from(iters_large),
             iters_large,
             elapsed_large.as_secs_f64() * 1000.0,
+        );
+    }
+
+    #[test]
+    fn ovb_rejects_afir_receipt_signed_with_hybrid_pqc_context() {
+        let (pk, sk) = deterministic_mldsa65_keypair(204);
+        let tr = TrustRoot::parse(&format!("[\"{}\"]", encode_hex(&pk))).expect("parse tr");
+        let spec = OvbBundleSpec {
+            wasm_bytes: None,
+            policy: OvbPolicySpec::default(),
+            receipts: vec![OvbReceiptSpec {
+                id: "AFIR-CTX-01".to_string(),
+                sequence: 1,
+                event_type: "inference.attestation".to_string(),
+                amount_minor: 0,
+                currency: "USD".to_string(),
+                payload_blake3: blake3_bytes(b"afir-context-separation-test"),
+            }],
+            artifacts: Vec::new(),
+        };
+
+        // Valid bundle: receipts signed with AfirV2, manifest signed with HybridPqcV1.
+        let valid_bundle = build_ovb_bundle_with_signer(&spec, &pk, |msg, ctx| {
+            deterministic_mldsa65_sign(&sk, msg, ctx)
+        })
+        .expect("build valid bundle");
+        let valid_report = verify_ovb_bundle_with_trust_root_inner(&valid_bundle, Some(&tr));
+        assert!(
+            valid_report.ok,
+            "valid OVB bundle must pass: {:?}",
+            valid_report.error
+        );
+        assert_eq!(valid_report.passed_phases, 10);
+
+        // Misconfigured bundle: sign everything with HybridPqcV1 (violating AfirV2 for receipts).
+        let wrong_ctx_bundle = build_ovb_bundle_with_signer(&spec, &pk, |msg, _ctx| {
+            deterministic_mldsa65_sign(&sk, msg, Fips204Context::HybridPqcV1)
+        })
+        .expect("build wrong-context bundle");
+        let wrong_ctx_report =
+            verify_ovb_bundle_with_trust_root_inner(&wrong_ctx_bundle, Some(&tr));
+        assert!(
+            !wrong_ctx_report.ok,
+            "AFiR receipt signed with HybridPqcV1 must fail verification"
+        );
+        // Manifest phase (Phase 3) still passes because manifest uses HybridPqcV1.
+        assert!(wrong_ctx_report.phases[2].ok);
+        // Receipt phase (Phase 8) fails closed because receipt requires AfirV2.
+        assert!(!wrong_ctx_report.phases[7].ok);
+        assert_eq!(
+            wrong_ctx_report.phases[7].code.as_deref(),
+            Some("OVB_RECEIPT_TAMPERED")
         );
     }
 }
