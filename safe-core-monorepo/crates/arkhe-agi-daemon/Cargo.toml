@@ -11,6 +11,10 @@ description = "Daemon orquestrador canônico da AGI em safe-core-monorepo sobre 
 name = "arkhe-agi-daemon"
 path = "src/main.rs"
 
+[features]
+default = []
+mistralrs-backend = ["arkhe-inference/mistralrs-backend"]
+
 [dependencies]
 arkhe-agent-vm = { path = "../arkhe-agent-vm" }
 arkhe-agi = { path = "../arkhe-agi" }
