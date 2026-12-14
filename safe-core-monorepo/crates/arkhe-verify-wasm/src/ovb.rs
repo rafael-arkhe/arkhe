@@ -1031,22 +1031,6 @@ fn localize_ovb_diag(
     }
 }
 
-fn static_phase_l10n_key(phase_key: &str) -> Option<&'static str> {
-    match phase_key {
-        "zip_parse" => Some("ovb.phase.zip_parse"),
-        "manifest_cbor" => Some("ovb.phase.manifest_cbor"),
-        "mldsa65_signature" => Some("ovb.phase.mldsa65_signature"),
-        "bundle_id" => Some("ovb.phase.bundle_id"),
-        "file_integrity" => Some("ovb.phase.file_integrity"),
-        "wasm_digest" => Some("ovb.phase.wasm_digest"),
-        "execution_policy" => Some("ovb.phase.execution_policy"),
-        "afir_receipts" => Some("ovb.phase.afir_receipts"),
-        "mmr_consistency" => Some("ovb.phase.mmr_consistency"),
-        "final_verdict" => Some("ovb.phase.final_verdict"),
-        _ => None,
-    }
-}
-
 fn static_check_l10n_key(check_id: &str) -> Option<&'static str> {
     match check_id {
         "1.1" => Some("ovb.check.1_1.label"),
@@ -2241,14 +2225,6 @@ pub fn verify_ovb_bundle_with_locale_inner(
     let mut error = first_failed_phase.and_then(|p| p.error.clone());
     let code = first_failed_phase.and_then(|p| p.code.clone());
     let params = first_failed_phase.and_then(|p| p.params.clone());
-    let should_localize_diags = locale != Locale::EnUs;
-    if should_localize_diags {
-        if let Some(code_str) = code.as_deref() {
-            if let Some(localized) = localize_ovb_diag(code_str, params.as_ref(), locale) {
-                error = Some(localized);
-            }
-        }
-    }
 
     if locale != Locale::EnUs {
         for receipt in &mut receipts_out {
@@ -3270,9 +3246,7 @@ mod tests {
             .contains("trust root"));
 
         // With matching trust root: passes all 10 phases and 45 checks.
-        let report = with_locale_env(None, None, || {
-            verify_ovb_bundle_with_locale_inner(&bundle, Some(&tr_demo), Locale::from_env())
-        });
+        let report = verify_ovb_bundle_with_locale_inner(&bundle, Some(&tr_demo), Locale::PtBr);
 
         assert!(report.ok, "unexpected failure: {:?}", report.error);
         assert_eq!(report.verdict_kind, OvbVerdictKind::Verified);
