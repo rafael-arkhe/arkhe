@@ -4,7 +4,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { click, render } from '../../test/render';
 import { ModeToggle } from '../components/shell/ModeToggle';
-import { SideNav } from '../components/shell/SideNav';
 import { ThemeToggle } from '../components/shell/ThemeToggle';
 import { TopNav } from '../components/shell/TopNav';
 import { EN } from './en';
@@ -330,11 +329,10 @@ describe('LocaleProvider and useLocale', () => {
     }
   });
 
-  it('atualiza TopNav, SideNav, ModeToggle e ThemeToggle em tempo real ao trocar no LocaleSelector e passa axe', async () => {
+  it('atualiza TopNav, ModeToggle e ThemeToggle em tempo real ao trocar no LocaleSelector e passa axe', async () => {
     const { container } = render(
       <LocaleProvider>
         <TopNav />
-        <SideNav />
         <ModeToggle />
         <ThemeToggle />
       </LocaleProvider>,
@@ -357,8 +355,9 @@ describe('LocaleProvider and useLocale', () => {
       { value: 'pt-PT', lang: 'pt-PT' },
       { value: 'en', lang: 'en' },
     ]);
-    expect(container.querySelector('[data-testid="nav-artifacts"]')?.textContent).toBe('Artefatos');
-    expect(container.querySelector('[data-testid="nav-ledger"]')?.textContent).toBe('Registro');
+    expect(
+      container.querySelector<HTMLInputElement>('[data-testid="topnav-search"]')?.placeholder,
+    ).toBe(PT_BR.shell.topNav.searchPlaceholder);
 
     const switchLocale = (next: SupportedLocale) => {
       act(() => {
@@ -368,15 +367,15 @@ describe('LocaleProvider and useLocale', () => {
     };
 
     switchLocale('pt-PT');
-    expect(container.querySelector('[data-testid="nav-artifacts"]')?.textContent).toBe(
-      'Artefactos',
-    );
-    expect(container.querySelector('[data-testid="nav-ledger"]')?.textContent).toBe('Registo');
+    expect(
+      container.querySelector<HTMLInputElement>('[data-testid="topnav-search"]')?.placeholder,
+    ).toBe(PT_PT.shell.topNav.searchPlaceholder);
     expect(document.documentElement.lang).toBe('pt-PT');
 
     switchLocale('en');
-    expect(container.querySelector('[data-testid="nav-artifacts"]')?.textContent).toBe('Artifacts');
-    expect(container.querySelector('[data-testid="nav-ledger"]')?.textContent).toBe('Ledger');
+    expect(
+      container.querySelector<HTMLInputElement>('[data-testid="topnav-search"]')?.placeholder,
+    ).toBe(EN.shell.topNav.searchPlaceholder);
     expect(container.querySelector('[data-testid="mode-basic"]')?.textContent).toBe('Basic Mode');
     expect(container.querySelector('[data-testid="theme-dark"]')?.textContent).toBe('Dark');
     expect(document.documentElement.lang).toBe('en');

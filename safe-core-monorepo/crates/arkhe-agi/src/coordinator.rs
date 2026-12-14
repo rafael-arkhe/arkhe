@@ -472,7 +472,7 @@ where
             h.to_vec()
         };
         let recalled_memory = self
-            .build_recalled_memory_block(user_input, &history_messages)
+            .build_recalled_memory_message(user_input, &history_messages)
             .await;
 
         let mut prompt_builder = SafePromptBuilder::new();

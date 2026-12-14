@@ -40,3 +40,10 @@ jobs:
           make clean-safety
           make CFLAGS="-std=c99 -D__STDC_NO_ATOMICS__ -Wall -Wextra -Werror -O2 -DNDEBUG" test-safety
           make clean-safety
+
+      - name: Run concurrent seqlock ThreadSanitizer tests
+        run: |
+          set -euo pipefail
+          make clean-safety
+          make CFLAGS="-std=c11 -Wall -Wextra -Werror -O1 -g -fno-omit-frame-pointer" test-safety-tsan
+          make clean-safety
