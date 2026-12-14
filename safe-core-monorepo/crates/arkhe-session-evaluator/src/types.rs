@@ -313,6 +313,10 @@ pub struct EvaluationResult {
     /// e a pontuação geral foi limitada abaixo do limiar de reforço.
     #[serde(default)]
     pub judge_failed_closed: bool,
+    /// Indica que ao menos um turno da trajetória foi marcado com tentativa de
+    /// prompt injection durante a sanitização para o Estágio 2.
+    #[serde(default)]
+    pub injection_tainted: bool,
 }
 
 /// Struct `EvaluationDimension`.
