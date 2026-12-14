@@ -244,6 +244,12 @@ export interface MessageCatalog {
       };
       readonly causeLabel: string;
       readonly detailsAriaLabel: string;
+      readonly copyJsonButton: string;
+      readonly copiedJsonButton: string;
+      readonly downloadJsonButton: string;
+      readonly copyJsonSuccessAnnouncement: string;
+      readonly copyJsonErrorAnnouncement: string;
+      readonly downloadJsonAnnouncement: (filename: string) => string;
     };
     readonly ggufForm: {
       readonly title: string;

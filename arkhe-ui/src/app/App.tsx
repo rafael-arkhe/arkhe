@@ -17,7 +17,16 @@ function AppShell() {
   const { activeProfile } = useTrustRoots();
   const { announce } = useLiveAnnouncer();
   const [mode, setMode] = useState<VerifierMode>('ovb');
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [legacyTrustRootJson, setLegacyTrustRootJson] = useState(activeProfile.trustRootJson);
+  const topbarTriggerRef = useRef<HTMLButtonElement | null>(null);
   const { wasm, onRetryWasm, onRestartVerifier } = useWasmVerifier();
+
+  useEffect(() => {
+    if (activeProfile.id) {
+      setLegacyTrustRootJson(activeProfile.trustRootJson);
+    }
+  }, [activeProfile.id, activeProfile.trustRootJson]);
 
   const openTrustRoots = useCallback(() => {
     setMode('trust-roots');
@@ -107,26 +116,50 @@ function AppShell() {
   );
 
   return (
-    <VerifierShell
-      tabs={tabs}
-      activeTab={mode}
-      onTabChange={setMode}
-      idPrefix="web-shell"
-      navAriaLabel={catalog.app.ovb.navAriaLabel}
-      skipToMainLabel={catalog.app.ovb.skipToMain}
-      header={pageHeader}
-      wasm={wasm}
-      onRetryWasm={onRetryWasm}
-      onOpenTrustRoots={openTrustRoots}
-    >
-      <TabPanel value="ovb" keepMounted={mode !== 'legacy-json'}>
-        <OvbVerifierPanel
-          wasm={wasm}
-          onOpenTrustRoots={openTrustRoots}
-          onRestartVerifier={onRestartVerifier}
-          onAnnounceResult={announce}
-        />
-      </TabPanel>
+    <>
+      <VerifierShell
+        tabs={tabs}
+        activeTab={mode}
+        onTabChange={setMode}
+        idPrefix="web-shell"
+        navAriaLabel={catalog.app.ovb.navAriaLabel}
+        skipToMainLabel={catalog.app.ovb.skipToMain}
+        header={pageHeader}
+        wasm={wasm}
+        onRetryWasm={onRetryWasm}
+        trustRootDrawerOpen={drawerOpen}
+        onOpenTrustRoots={openTrustRoots}
+        trustRootTriggerRef={topbarTriggerRef}
+      >
+        <TabPanel value="ovb" keepMounted={mode !== 'legacy-json'}>
+          <OvbVerifierPanel
+            wasm={wasm}
+            onOpenTrustRoots={() => setMode('trust-roots')}
+            onRestartVerifier={onRestartVerifier}
+            onAnnounceResult={announce}
+          />
+        </TabPanel>
+
+        <TabPanel value="legacy-json">
+          <LegacyAttestationPanel
+            wasm={wasm}
+            initialAttestationJson={VALID_SAMPLE_ATTESTATION_JSON}
+            trustRootJson={legacyTrustRootJson}
+            onTrustRootJsonChange={setLegacyTrustRootJson}
+            trustRootProfilesSlot={
+              <TrustRootSelector
+                verifyApi={wasm.kind === 'ready' ? wasm.api : null}
+                trustRootJson={legacyTrustRootJson}
+                onTrustRootJsonChange={setLegacyTrustRootJson}
+              />
+            }
+            onAnnounceResult={(message) => {
+              if (message) {
+                announce(message, 'polite');
+              }
+            }}
+          />
+        </TabPanel>
 
       <TabPanel value="legacy-json">
         <LegacyAttestationPanel

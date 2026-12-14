@@ -237,8 +237,6 @@ export function OvbVerifierPanel({
   const [ovbError, setOvbError] = useState<MappedError<OvbErrorCategory> | null>(null);
   const [recoveryError, setRecoveryError] = useState<RecoveryErrorState | null>(null);
   const [isDraggingOvb, setIsDraggingOvb] = useState(false);
-  const [trustRootExpanded, setTrustRootExpanded] = useState(false);
-  const trustRootSelectRef = useRef<HTMLSelectElement | null>(null);
   const [queueTick, setQueueTick] = useState(0);
   const [batchProgress, setBatchProgress] = useState<{
     completed: number;
@@ -1616,16 +1614,6 @@ export function OvbVerifierPanel({
                 onClick={onOpenTrustRoots}
               >
                 {catalog.trustRoots.summaryBar.manageButton}
-              </Button>
-            ) : trustRootContext !== null ? (
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                data-testid="ovb-configure-trust-root-btn"
-                onClick={onConfigureTrustRoot}
-              >
-                {catalog.app.ovb.configureTrustRootButton}
               </Button>
             ) : undefined
           }
