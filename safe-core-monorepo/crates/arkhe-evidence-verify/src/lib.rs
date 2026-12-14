@@ -8,6 +8,15 @@
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 
+#[cfg(all(
+    feature = "dev-synthetic-attestation",
+    not(debug_assertions),
+    not(test)
+))]
+compile_error!(
+    "a feature `dev-synthetic-attestation` não pode ser habilitada em builds de release"
+);
+
 pub mod anchor;
 pub mod mmr;
 pub mod receipt;

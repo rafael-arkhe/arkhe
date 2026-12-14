@@ -258,6 +258,7 @@ version = "0.1.0"
 dependencies = [
  "arkhe-agent-vm",
  "arkhe-agi",
+ "arkhe-agi-daemon",
  "arkhe-agi-lean-bridge",
  "arkhe-evidence-client",
  "arkhe-inference",
@@ -410,10 +411,11 @@ dependencies = [
  "arkhe-tee",
  "async-trait",
  "blake3",
- "dcap-qvl",
  "ed25519-dalek",
  "hex",
+ "parity-scale-codec",
  "prost",
+ "rand 0.8.6",
  "rcgen",
  "rustls",
  "rustls-pemfile",
@@ -446,6 +448,7 @@ dependencies = [
  "serde",
  "subtle",
  "thiserror 1.0.69",
+ "tokio",
  "x509-cert 0.2.5",
 ]
 
@@ -709,6 +712,7 @@ dependencies = [
 name = "arkhe-rsi"
 version = "0.1.0"
 dependencies = [
+ "arkhe-rsi",
  "arkhe-rsi-core",
  "serde_json",
  "sled",

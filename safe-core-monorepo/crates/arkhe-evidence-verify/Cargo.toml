@@ -7,6 +7,12 @@ description = "Crate compartilhado de verificação criptográfica de recibos ev
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/rafael-arkhe/arkhe"
 
+[features]
+default = []
+# Habilita verificação de cadeia sintética Ed25519 apenas em builds de debug ou teste local.
+# Em builds de release (`not(debug_assertions)`), falha fechado ou impede compilação.
+dev-synthetic-attestation = []
+
 [dependencies]
 arkhe-mmr = { path = "../arkhe-mmr", version = "0.3.0" }
 arkhe-pqc-core = { path = "../arkhe-pqc-core", default-features = false, features = ["verify-only", "ml-dsa-65"] }
@@ -24,6 +30,7 @@ x509-cert = "0.2"
 [dev-dependencies]
 arkhe-pqc-core = { path = "../arkhe-pqc-core", default-features = false, features = ["sign", "ml-dsa-65"] }
 rcgen = "0.13"
+tokio = { workspace = true, features = ["macros", "rt"] }
 
 [lints]
 workspace = true
