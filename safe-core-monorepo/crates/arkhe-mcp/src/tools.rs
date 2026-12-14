@@ -242,12 +242,9 @@ pub fn verify_signature(args: SignatureArgs) -> ToolOutcome {
     };
 
     let result = match args.suite.trim() {
-        "" => arkhe_verify::verify_signature(
-            &message,
-            &signature,
-            &args.public_key_hex,
-            &trust_root,
-        ),
+        "" => {
+            arkhe_verify::verify_signature(&message, &signature, &args.public_key_hex, &trust_root)
+        }
         "v1-classic" => arkhe_verify::verify_signature_for_suite(
             CryptoSuite::V1Classic,
             &message,
@@ -265,7 +262,9 @@ pub fn verify_signature(args: SignatureArgs) -> ToolOutcome {
         other => {
             return invalid(
                 "suite",
-                &format!("suíte criptográfica não suportada: `{other}` (use `v1-classic` ou `v2-pqc`)"),
+                &format!(
+                    "suíte criptográfica não suportada: `{other}` (use `v1-classic` ou `v2-pqc`)"
+                ),
             );
         }
     };
@@ -689,7 +688,7 @@ mod tests {
         let pk_hex = encode_hex(&pk.to_bytes());
         let message = b"arkhe-mcp: ml-dsa-65 verification";
         let sig = sk
-            .sign_deterministic(message, &[])
+            .sign_deterministic(message, b"arkhe-hybrid-pqc-v1")
             .expect("assinatura ml-dsa-65");
 
         let outcome = verify_signature(SignatureArgs {
@@ -763,7 +762,9 @@ mod tests {
         let message = b"arkhe-mcp: ml-dsa-65 subject";
         let (pk, sk) = arkhe_pqc_core::keygen_ml_dsa_65_from_seed(&[19u8; 32]);
         let pk_hex = encode_hex(&pk.to_bytes());
-        let sig = sk.sign_deterministic(message, &[]).expect("sign");
+        let sig = sk
+            .sign_deterministic(message, b"arkhe-hybrid-pqc-v1")
+            .expect("sign");
         let sig_hex = encode_hex(&sig);
 
         let direct = verify_ml_dsa_65(MlDsa65SignatureArgs {
