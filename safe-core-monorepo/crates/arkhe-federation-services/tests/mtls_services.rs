@@ -192,7 +192,7 @@ async fn mtls_cognition_verifier_and_anchor_roundtrip() {
         .unwrap()
         .into_inner();
     let proposal = prop_resp.proposal.unwrap();
-    let proposal_digest = verify_proposal(&proposal, &cog_key.verifying_key()).unwrap();
+    let proposal_digest = verify_proposal(&proposal, Some(&cog_key.verifying_key())).unwrap();
     assert_eq!(proposal.intent_digest, intent_digest);
     assert_eq!(proposal.plan_steps.len(), 2);
 
@@ -215,7 +215,7 @@ async fn mtls_cognition_verifier_and_anchor_roundtrip() {
         .unwrap()
         .into_inner();
     let verdict = ver_resp.verdict.unwrap();
-    let verdict_digest = verify_verdict(&verdict, &ver_key.verifying_key()).unwrap();
+    let verdict_digest = verify_verdict(&verdict, Some(&ver_key.verifying_key())).unwrap();
     assert!(verdict.approved);
     assert_eq!(verdict.verdict_code, AgiVerdictCode::Ok as i32);
 
@@ -273,7 +273,7 @@ async fn mtls_cognition_verifier_and_anchor_roundtrip() {
         .await
         .unwrap()
         .into_inner();
-    verify_anchor_response(&anc_resp, &anc_key.verifying_key()).unwrap();
+    verify_anchor_response(&anc_resp, Some(&anc_key.verifying_key())).unwrap();
     assert_eq!(anc_resp.anchor_record_hash.len(), 32);
     assert_eq!(anc_resp.checkpoint_root.len(), 32);
 }

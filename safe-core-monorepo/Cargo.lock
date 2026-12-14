@@ -258,6 +258,7 @@ version = "0.1.0"
 dependencies = [
  "arkhe-agent-vm",
  "arkhe-agi",
+ "arkhe-agi-daemon",
  "arkhe-agi-lean-bridge",
  "arkhe-evidence-client",
  "arkhe-inference",
@@ -410,10 +411,11 @@ dependencies = [
  "arkhe-tee",
  "async-trait",
  "blake3",
- "dcap-qvl",
  "ed25519-dalek",
  "hex",
+ "parity-scale-codec",
  "prost",
+ "rand 0.8.6",
  "rcgen",
  "rustls",
  "rustls-pemfile",
@@ -452,12 +454,13 @@ dependencies = [
 [[package]]
 name = "arkhe-federation-proto"
 version = "0.1.0"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain.git?rev=c987e4efeb11b9947ac732d68aeb64458a8f2d84#c987e4efeb11b9947ac732d68aeb64458a8f2d84"
 dependencies = [
  "blake3",
  "ed25519-dalek",
  "prost",
  "rustls",
- "thiserror 1.0.69",
+ "thiserror 2.0.18",
  "tonic",
  "tonic-build",
  "x509-parser",
@@ -709,6 +712,7 @@ dependencies = [
 name = "arkhe-rsi"
 version = "0.1.0"
 dependencies = [
+ "arkhe-rsi",
  "arkhe-rsi-core",
  "serde_json",
  "sled",

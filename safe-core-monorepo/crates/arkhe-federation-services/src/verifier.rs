@@ -168,9 +168,9 @@ impl FormalVerificationService for FormalVerificationGrpcService {
             .proposal
             .ok_or_else(|| Status::invalid_argument("FAIL_CLOSED: missing CognitiveProposal"))?;
 
-        let intent_digest = verify_work_intent(&intent, &self.trusted_intent_signer)
+        let intent_digest = verify_work_intent(&intent, Some(&self.trusted_intent_signer))
             .map_err(|err| Status::permission_denied(format!("FAIL_CLOSED: {err}")))?;
-        let proposal_digest = verify_proposal(&proposal, &self.trusted_cognition_signer)
+        let proposal_digest = verify_proposal(&proposal, Some(&self.trusted_cognition_signer))
             .map_err(|err| Status::permission_denied(format!("FAIL_CLOSED: {err}")))?;
 
         if proposal.intent_digest.as_slice() != intent_digest.as_slice() {
