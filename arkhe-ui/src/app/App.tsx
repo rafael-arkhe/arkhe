@@ -1,10 +1,9 @@
 import { TabPanel, useLiveAnnouncer, useLocale } from '@arkhe/ui';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
+import { ActiveTrustRootStrip } from './ActiveTrustRootStrip';
 import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
-import { TrustRootDrawer } from './TrustRootDrawer';
 import { TrustRootProvider, useOptionalTrustRoots, useTrustRoots } from './TrustRootProvider';
-import { TrustRootSelector } from './TrustRootSelector';
 import { TrustRootsView } from './TrustRootsView';
 import { VerifierShell, type VerifierShellTab } from './VerifierShell';
 import { LegacyAttestationPanel } from './verification/LegacyAttestationPanel';
@@ -30,11 +29,7 @@ function AppShell() {
   }, [activeProfile.id, activeProfile.trustRootJson]);
 
   const openTrustRoots = useCallback(() => {
-    setDrawerOpen(true);
-  }, []);
-
-  const closeTrustRoots = useCallback(() => {
-    setDrawerOpen(false);
+    setMode('trust-roots');
   }, []);
 
   useEffect(() => {
@@ -166,18 +161,26 @@ function AppShell() {
           />
         </TabPanel>
 
-        <TabPanel value="trust-roots">
-          <TrustRootsView verifyApi={wasm.kind === 'ready' ? wasm.api : null} />
-        </TabPanel>
-      </VerifierShell>
+      <TabPanel value="legacy-json">
+        <LegacyAttestationPanel
+          wasm={wasm}
+          initialAttestationJson={VALID_SAMPLE_ATTESTATION_JSON}
+          trustRootJson={activeProfile.trustRootJson}
+          hideTrustRootEditor={true}
+          trustRootProfilesSlot={
+            <ActiveTrustRootStrip
+              verifyApi={wasm.kind === 'ready' ? wasm.api : null}
+              onOpenTrustRoots={openTrustRoots}
+              testIdPrefix="legacy"
+            />
+          }
+        />
+      </TabPanel>
 
-      <TrustRootDrawer
-        open={drawerOpen}
-        onClose={closeTrustRoots}
-        verifyApi={wasm.kind === 'ready' ? wasm.api : null}
-        fallbackFocusRef={topbarTriggerRef}
-      />
-    </>
+      <TabPanel value="trust-roots">
+        <TrustRootsView verifyApi={wasm.kind === 'ready' ? wasm.api : null} />
+      </TabPanel>
+    </VerifierShell>
   );
 }
 

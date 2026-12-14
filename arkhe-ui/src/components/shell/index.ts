@@ -7,14 +7,6 @@ export {
   resolveTriggerKeyTransition,
 } from './AppLauncher';
 export {
-  ArkheFooter,
-  type ArkheFooterProps,
-  ArkheTopbar,
-  type ArkheTopbarProps,
-  type TopbarNavItem,
-  userInitials,
-} from './ArkheTopbar';
-export {
   Chamber,
   type ChamberProps,
   chamberVariants,
@@ -23,14 +15,6 @@ export {
 } from './Chamber';
 export { LocaleSelector, type LocaleSelectorProps } from './LocaleSelector';
 export { type Mode, ModeToggle, type ModeToggleProps } from './ModeToggle';
-export {
-  getNavTabs,
-  NAV_TABS,
-  type NavTabId,
-  SideNav,
-  type SideNavItem,
-  type SideNavProps,
-} from './SideNav';
 export {
   type ResolvedTheme,
   THEME_STORAGE_KEY,

@@ -21,7 +21,8 @@ library Pairing {
     // Prime do corpo base da curva BN254 (alt_bn128)
     uint256 constant Q = 21888242871839275222246405745257275088696311157297823662689037894645226208583;
     // Ordem do corpo escalar da curva BN254 (alt_bn128)
-    uint256 internal constant SNARK_SCALAR_FIELD = 21888242871839275222246405745257275088548364400416034343698204186575808495617;
+    uint256 internal constant SNARK_SCALAR_FIELD =
+        21888242871839275222246405745257275088548364400416034343698204186575808495617;
 
     function negate(G1Point memory p) internal pure returns (G1Point memory) {
         if (p.X == 0 && p.Y == 0) return G1Point(0, 0);
@@ -58,10 +59,14 @@ library Pairing {
     /// @dev Produto de 4 pareamentos: e(a1,a2) * e(b1,b2) * e(c1,c2) * e(d1,d2) == 1
     ///      (formato Groth16). Input: 4 pares x 192 bytes = 768 bytes (0x300).
     function pairingProd4(
-        G1Point memory a1, G2Point memory a2,
-        G1Point memory b1, G2Point memory b2,
-        G1Point memory c1, G2Point memory c2,
-        G1Point memory d1, G2Point memory d2
+        G1Point memory a1,
+        G2Point memory a2,
+        G1Point memory b1,
+        G2Point memory b2,
+        G1Point memory c1,
+        G2Point memory c2,
+        G1Point memory d1,
+        G2Point memory d2
     ) internal view returns (bool) {
         uint256[24] memory input;
         // Cada par: G1 ocupa 2 palavras; G2 ocupa 4 palavras.
@@ -166,12 +171,11 @@ contract Groth16Verifier {
         );
     }
 
-    function verifyProof(
-        uint256[2] memory a,
-        uint256[2][2] memory b,
-        uint256[2] memory c,
-        uint256[1] memory input
-    ) public view returns (bool) {
+    function verifyProof(uint256[2] memory a, uint256[2][2] memory b, uint256[2] memory c, uint256[1] memory input)
+        public
+        view
+        returns (bool)
+    {
         Proof memory proof;
         proof.a = Pairing.G1Point(a[0], a[1]);
         proof.b = Pairing.G2Point([b[0][0], b[0][1]], [b[1][0], b[1][1]]);
@@ -192,11 +196,15 @@ contract Groth16Verifier {
 
         // e(pi_a, pi_b) * e(-vk_x, gamma2) * e(-pi_c, delta2) * e(-alpha1, beta2) == 1
         if (!Pairing.pairingProd4(
-            proof.a, proof.b,
-            Pairing.negate(vk_x), vk.gamma2,
-            Pairing.negate(proof.c), vk.delta2,
-            Pairing.negate(vk.alpha1), vk.beta2
-        )) return false;
+                proof.a,
+                proof.b,
+                Pairing.negate(vk_x),
+                vk.gamma2,
+                Pairing.negate(proof.c),
+                vk.delta2,
+                Pairing.negate(vk.alpha1),
+                vk.beta2
+            )) return false;
 
         return true;
     }
@@ -214,12 +222,10 @@ contract GovernanceVerifier is Groth16Verifier {
     }
 
     /// @dev Verifica uma prova de governança e emite evento.
-    function verifyGovernance(
-        uint256[2] memory a,
-        uint256[2][2] memory b,
-        uint256[2] memory c,
-        uint256[1] memory input
-    ) public returns (bool) {
+    function verifyGovernance(uint256[2] memory a, uint256[2][2] memory b, uint256[2] memory c, uint256[1] memory input)
+        public
+        returns (bool)
+    {
         if (input[0] > 100) return false;
         bool ok = verifyProof(a, b, c, input);
         emit Verified(msg.sender, ok, input[0]);
