@@ -1,30 +1,18 @@
 [project]
-name = "cathedral-arkhe"
-version = "5.1.0"
-description = "Cathedral ARKHE — ZK-Agentic Orchestrator with Garak Red-Teaming"
-requires-python = ">=3.10"
+name = "arkhe-python-consumer"
+version = "0.1.0"
+description = "Consumidor versionado da camada Python unificada (arkhe-ecosystem + arkhe-native) publicada por rafael-arkhe/arkhe-chain."
+requires-python = ">=3.11,<3.14"
 dependencies = [
-    "numpy>=1.24",
-    "pyyaml>=6.0",
+    "arkhe-ecosystem>=0.1.0,<0.2.0",
 ]
 
 [project.optional-dependencies]
-zkml = ["ezkl", "onnx", "onnxruntime"]
-lora = ["torch>=2.0", "transformers>=4.30", "peft>=0.5", "trl>=0.7", "datasets>=2.10"]
-garak = ["garak>=0.5"]
-full = [
-    "torch>=2.0", "transformers>=4.30", "peft>=0.5",
-    "ezkl", "garak>=0.5",
-]
+rsi-jax = ["arkhe-ecosystem[rsi-jax]>=0.1.0,<0.2.0"]
+dev = ["pytest>=8.0", "ruff>=0.4"]
 
-[project.urls]
-Source = "https://github.com/arkhe/cathedral-arkhe"
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-norecursedirs = ["quarantine"]
-python_files = ["test_*.py"]
-filterwarnings = ["ignore"]
+[tool.uv.sources]
+arkhe-ecosystem = { git = "https://github.com/rafael-arkhe/arkhe-chain.git", tag = "v0.1.0" }
 
 [tool.ruff]
 target-version = "py310"
@@ -33,7 +21,3 @@ line-length = 100
 [tool.ruff.lint]
 select = ["E", "F", "I", "W", "UP"]
 ignore = ["E501"]
-
-[build-system]
-requires = ["setuptools>=68"]
-build-backend = "setuptools.build_meta"

@@ -24,6 +24,8 @@ export interface DigestFieldProps {
   formatExpanded?: (value: string) => string;
   /** Whether to render a keyboard-operable reveal toggle (`aria-pressed`). Defaults to `layout !== 'bar'`. */
   revealable?: boolean;
+  /** Whether the full digest value starts revealed. Defaults to `false`. */
+  defaultRevealed?: boolean;
   /** Highlights the digest and action buttons as mismatched/invalid. */
   mismatch?: boolean;
   /** Visible text for the copy button (used in `'bar'` layout). */
@@ -87,6 +89,7 @@ export function DigestField({
   formatCollapsed,
   formatExpanded,
   revealable,
+  defaultRevealed = false,
   mismatch = false,
   copyButtonLabel,
   copiedButtonLabel,
@@ -103,7 +106,7 @@ export function DigestField({
   const catalog = catalogOverride ?? contextCatalog;
   const { announce } = useLiveAnnouncer();
 
-  const [isRevealed, setIsRevealed] = React.useState(false);
+  const [isRevealed, setIsRevealed] = React.useState(defaultRevealed);
   const [isCopied, setIsCopied] = React.useState(false);
   const mountedRef = React.useRef(true);
   const copyTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);

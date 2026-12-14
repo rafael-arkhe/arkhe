@@ -387,4 +387,96 @@ describe('OvbVerifierPanel parallel batch & folder drop', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('filters queue by relative path search, displays ignored non-.ovb notice, and exports aggregated SARIF', async () => {
+    const api = makeVerifyApi(async (bundle) => {
+      const bytes = await readOvbBundleBytes(bundle);
+      if (bytes[0] === 2) {
+        return makeUntrustedReport();
+      }
+      return makeReport();
+    });
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <OvbVerifierPanel wasm={{ kind: 'ready', api }} directorySelectionSupported={true} />
+      </LocaleProvider>,
+    );
+    await flushAsync();
+
+    const folderInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="ovb-folder-input"]',
+    );
+    const files = [
+      makeRelativeFile('01-auth.ovb', 'release-2026.12/core/01-auth.ovb', 1),
+      makeRelativeFile('02-billing.ovb', 'release-2026.12/core/02-billing.ovb', 2),
+      makeRelativeFile('README.md', 'release-2026.12/README.md', 3),
+    ];
+    if (folderInput) selectFilesOnInput(folderInput, files);
+    await flushAsync(20);
+
+    // Non-.ovb file triggers inline intake notice
+    const intakeNotice = container.querySelector('[data-testid="ovb-intake-notice"]');
+    expect(intakeNotice?.textContent).toContain('1 non-.ovb');
+
+    // Path search narrows visible queue rows
+    const searchInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="batch-path-search"]',
+    );
+    expect(searchInput).not.toBeNull();
+    if (searchInput) {
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+        setter?.call(searchInput, 'billing');
+        searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+        searchInput.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    }
+    const filteredRows = container.querySelectorAll('[data-testid="ovb-history-row"]');
+    expect(filteredRows.length).toBe(1);
+    expect(filteredRows[0]?.textContent).toContain('release-2026.12/core/02-billing.ovb');
+
+    // Export SARIF button writes valid SARIF v2.1.0 JSON with relative URI
+    let capturedSarif = '';
+    const originalCreateObjectURL = URL.createObjectURL;
+    const originalRevokeObjectURL = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn((blob: Blob | MediaSource) => {
+      if (blob instanceof Blob) {
+        void blob.text().then((text) => {
+          capturedSarif = text;
+        });
+      }
+      return 'blob:batch-sarif';
+    });
+    URL.revokeObjectURL = vi.fn();
+
+    try {
+      const sarifBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="btn-export-batch-sarif"]',
+      );
+      expect(sarifBtn?.disabled).toBe(false);
+      if (sarifBtn) click(sarifBtn);
+      await flushAsync(20);
+
+      const parsed = JSON.parse(capturedSarif) as {
+        version: string;
+        runs: Array<{
+          tool: { driver: { rules: Array<{ id: string }> } };
+          results: Array<{
+            ruleId: string;
+            locations: Array<{ physicalLocation: { artifactLocation: { uri: string } } }>;
+          }>;
+        }>;
+      };
+      expect(parsed.version).toBe('2.1.0');
+      expect(parsed.runs[0]?.results).toHaveLength(1);
+      expect(parsed.runs[0]?.results[0]?.ruleId).toBe('3.6');
+      expect(parsed.runs[0]?.results[0]?.locations[0]?.physicalLocation.artifactLocation.uri).toBe(
+        'release-2026.12/core/02-billing.ovb',
+      );
+    } finally {
+      URL.createObjectURL = originalCreateObjectURL;
+      URL.revokeObjectURL = originalRevokeObjectURL;
+    }
+  });
 });

@@ -757,6 +757,7 @@ dependencies = [
 name = "arkhe-verify-primitives"
 version = "0.1.0"
 dependencies = [
+ "arkhe-pqc-core",
  "blake3",
  "ed25519-dalek 2.2.0",
  "hex",

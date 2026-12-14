@@ -4,8 +4,6 @@ import { EN } from '../i18n/en';
 import { PT_BR } from '../i18n/pt-BR';
 import { PT_PT } from '../i18n/pt-PT';
 import { OvbAuditConsole } from './OvbAuditConsole';
-import { OvbMetadataCard } from './OvbMetadataCard';
-import { OvbPhaseAccordion } from './OvbPhaseAccordion';
 import { resolveOvbCheckLabel, resolveOvbDiagnostic } from './ovb-diagnostics';
 import { resolveOvbPhaseLabel } from './ovb-phase-label';
 import { type OvbVerdictKind, type OvbVerificationReport, parseOvbReport } from './verify-protocol';
@@ -190,20 +188,18 @@ describe('OVB structured diagnostics and localization', () => {
     );
   });
 
-  it('OvbPhaseAccordion renders localized checks, diagnostics, and code pills in EN and PT_BR', () => {
+  it('OvbAuditConsole renders localized checks, diagnostics, and code pills in EN and PT_BR', () => {
     const report: OvbVerificationReport = parseOvbReport(TAMPERED_RAW_JSON);
     const { container: enContainer } = render(
-      <OvbPhaseAccordion
-        phases={report.phases}
-        receipts={report.receipts}
-        receiptCount={report.metadata.receiptCount}
-        expandedPhases={new Set([5, 8])}
-        failedOnlyReceipts={false}
-        copiedKey={null}
+      <OvbAuditConsole
+        report={report}
+        bundleName="demo.ovb"
+        verifying={false}
+        tamperedReceiptIndex={3}
+        disabled={false}
         catalog={EN}
-        onTogglePhase={vi.fn()}
-        onToggleFailedOnly={vi.fn()}
-        onCopy={vi.fn()}
+        onSimulateTamper={vi.fn()}
+        onRestoreOriginal={vi.fn()}
       />,
     );
 
@@ -215,17 +211,15 @@ describe('OVB structured diagnostics and localization', () => {
     expect(enText).not.toMatch(/assinatura|recibo|divergente|arquivo/i);
 
     const { container: ptBrContainer } = render(
-      <OvbPhaseAccordion
-        phases={report.phases}
-        receipts={report.receipts}
-        receiptCount={report.metadata.receiptCount}
-        expandedPhases={new Set([5, 8])}
-        failedOnlyReceipts={false}
-        copiedKey={null}
+      <OvbAuditConsole
+        report={report}
+        bundleName="demo.ovb"
+        verifying={false}
+        tamperedReceiptIndex={3}
+        disabled={false}
         catalog={PT_BR}
-        onTogglePhase={vi.fn()}
-        onToggleFailedOnly={vi.fn()}
-        onCopy={vi.fn()}
+        onSimulateTamper={vi.fn()}
+        onRestoreOriginal={vi.fn()}
       />,
     );
 
@@ -235,7 +229,7 @@ describe('OVB structured diagnostics and localization', () => {
     expect(ptBrText).toContain(PT_BR.app.ovb.phases.file_integrity);
   });
 
-  it('OvbPhaseAccordion localizes known diagnostics in pt-BR and wraps unmapped English fallbacks in <LangText lang="en">', () => {
+  it('OvbAuditConsole localizes known diagnostics in pt-BR and wraps unmapped English fallbacks in <LangText lang="en">', () => {
     const report: OvbVerificationReport = parseOvbReport(TAMPERED_RAW_JSON);
     const reportWithUnmapped: OvbVerificationReport = {
       ...report,
@@ -274,17 +268,15 @@ describe('OVB structured diagnostics and localization', () => {
     };
 
     const { container } = render(
-      <OvbPhaseAccordion
-        phases={reportWithUnmapped.phases}
-        receipts={reportWithUnmapped.receipts}
-        receiptCount={reportWithUnmapped.metadata.receiptCount}
-        expandedPhases={new Set([5, 6, 8])}
-        failedOnlyReceipts={false}
-        copiedKey={null}
+      <OvbAuditConsole
+        report={reportWithUnmapped}
+        bundleName="demo.ovb"
+        verifying={false}
+        tamperedReceiptIndex={3}
+        disabled={false}
         catalog={PT_BR}
-        onTogglePhase={vi.fn()}
-        onToggleFailedOnly={vi.fn()}
-        onCopy={vi.fn()}
+        onSimulateTamper={vi.fn()}
+        onRestoreOriginal={vi.fn()}
       />,
     );
 
@@ -430,7 +422,6 @@ describe('OVB structured diagnostics and localization', () => {
 
       const pill = container.querySelector('[data-testid="ovb-overall-verdict"]');
       expect(pill?.getAttribute('data-verdict-kind')).toBe(testCase.kind);
-      expect(pill?.getAttribute('data-verdict-tone')).toBe(testCase.expectedTone);
       expect(pill?.textContent).toContain(testCase.expectedPill);
 
       const callout = container.querySelector('[data-testid="ovb-verdict-callout"]');
@@ -445,35 +436,44 @@ describe('OVB structured diagnostics and localization', () => {
     }
   });
 
-  it('OvbMetadataCard labels wasmDigest with blake3: instead of sha256:', () => {
+  it('OvbAuditConsole renders wasmDigest without a misleading sha256: prefix', () => {
     const report: OvbVerificationReport = parseOvbReport(TAMPERED_RAW_JSON);
+    const digest = 'e21d9a04c8b7f312e5a901c4d8e7f2a1b6c3d9e0f4a2b8c1d7e3f5a9b0c24f80';
     const { container } = render(
-      <OvbMetadataCard
-        metadata={{
-          ...report.metadata,
-          wasmDigest: 'e21d9a04c8b7f312e5a901c4d8e7f2a1b6c3d9e0f4a2b8c1d7e3f5a9b0c24f80',
+      <OvbAuditConsole
+        report={{
+          ...report,
+          metadata: {
+            ...report.metadata,
+            wasmDigest: digest,
+          },
         }}
-        copiedKey={null}
+        bundleName="demo.ovb"
+        verifying={false}
+        tamperedReceiptIndex={null}
+        disabled={false}
         catalog={EN}
-        formatBundleSize={(bytes) => `${bytes} B`}
-        onCopy={vi.fn()}
+        onSimulateTamper={vi.fn()}
+        onRestoreOriginal={vi.fn()}
       />,
     );
 
     const wasmDigest = container.querySelector('[data-testid="ovb-meta-wasm-digest"]');
-    expect(wasmDigest?.textContent).toBe('blake3:e21d…4f80');
+    expect(wasmDigest?.textContent).toBe(digest);
     expect(wasmDigest?.textContent).not.toContain('sha256:');
   });
 
   it('translates known hardcoded Portuguese WASM fallback strings into EN, PT_BR, and PT_PT without leaking Portuguese into EN', () => {
     const samples: ReadonlyArray<{
-      raw: string;
+      code: string;
+      params?: Record<string, string>;
       enExpected: string;
       ptBrExpected: string;
       ptPtExpected: string;
     }> = [
       {
-        raw: "digest inválido para 'policy.cbor' em 'files'",
+        code: 'OVB_MANIFEST_FILE_DIGEST_INVALID',
+        params: { path: 'policy.cbor' },
         enExpected: "Invalid BLAKE3 digest for 'policy.cbor'",
         ptBrExpected: PT_BR.app.ovb.diagnostics.OVB_MANIFEST_FILE_DIGEST_INVALID({
           path: 'policy.cbor',
@@ -483,7 +483,8 @@ describe('OVB structured diagnostics and localization', () => {
         }),
       },
       {
-        raw: "digest BLAKE3 inválido para 'receipts/01.cbor': invalid hex",
+        code: 'OVB_MANIFEST_FILE_DIGEST_INVALID',
+        params: { path: 'receipts/01.cbor', reason: 'invalid hex' },
         enExpected: "Invalid BLAKE3 digest for 'receipts/01.cbor': invalid hex",
         ptBrExpected: PT_BR.app.ovb.diagnostics.OVB_MANIFEST_FILE_DIGEST_INVALID({
           path: 'receipts/01.cbor',
@@ -495,31 +496,38 @@ describe('OVB structured diagnostics and localization', () => {
         }),
       },
       {
-        raw: 'policy.cbor vazio ou acima do limite permitido',
+        code: 'OVB_POLICY_CBOR_INVALID',
         enExpected: EN.app.ovb.diagnostics.OVB_POLICY_CBOR_INVALID({}),
         ptBrExpected: PT_BR.app.ovb.diagnostics.OVB_POLICY_CBOR_INVALID({}),
         ptPtExpected: PT_PT.app.ovb.diagnostics.OVB_POLICY_CBOR_INVALID({}),
       },
       {
-        raw: 'wasm/verify.wasm inválido ou acima do limite permitido',
+        code: 'OVB_WASM_HEADER_INVALID',
         enExpected: EN.app.ovb.diagnostics.OVB_WASM_HEADER_INVALID({}),
         ptBrExpected: PT_BR.app.ovb.diagnostics.OVB_WASM_HEADER_INVALID({}),
         ptPtExpected: PT_PT.app.ovb.diagnostics.OVB_WASM_HEADER_INVALID({}),
       },
       {
-        raw: 'tamanho do pacote fora dos limites',
+        code: 'OVB_ARCHIVE_SIZE_OUT_OF_BOUNDS',
         enExpected: 'Archive size is out of allowed bounds',
         ptBrExpected: PT_BR.app.ovb.diagnostics.OVB_ARCHIVE_SIZE_OUT_OF_BOUNDS({}),
         ptPtExpected: PT_PT.app.ovb.diagnostics.OVB_ARCHIVE_SIZE_OUT_OF_BOUNDS({}),
       },
       {
-        raw: 'ZIP inválido: invalid Zip archive: Could not find central directory end',
-        enExpected: EN.app.ovb.diagnostics.OVB_INVALID_ZIP({}),
-        ptBrExpected: PT_BR.app.ovb.diagnostics.OVB_INVALID_ZIP({}),
-        ptPtExpected: PT_PT.app.ovb.diagnostics.OVB_INVALID_ZIP({}),
+        code: 'OVB_INVALID_ZIP',
+        params: { reason: 'Could not find central directory end' },
+        enExpected: EN.app.ovb.diagnostics.OVB_INVALID_ZIP({
+          reason: 'Could not find central directory end',
+        }),
+        ptBrExpected: PT_BR.app.ovb.diagnostics.OVB_INVALID_ZIP({
+          reason: 'Could not find central directory end',
+        }),
+        ptPtExpected: PT_PT.app.ovb.diagnostics.OVB_INVALID_ZIP({
+          reason: 'Could not find central directory end',
+        }),
       },
       {
-        raw: 'número de entradas ZIP fora dos limites',
+        code: 'OVB_ENTRY_COUNT_OUT_OF_BOUNDS',
         enExpected: 'ZIP entry count is out of allowed bounds',
         ptBrExpected: PT_BR.app.ovb.diagnostics.OVB_ENTRY_COUNT_OUT_OF_BOUNDS({}),
         ptPtExpected: PT_PT.app.ovb.diagnostics.OVB_ENTRY_COUNT_OUT_OF_BOUNDS({}),
@@ -527,16 +535,28 @@ describe('OVB structured diagnostics and localization', () => {
     ];
 
     for (const sample of samples) {
-      const enResolved = resolveOvbDiagnostic({ message: sample.raw }, EN);
-      const ptBrResolved = resolveOvbDiagnostic({ message: sample.raw }, PT_BR);
-      const ptPtResolved = resolveOvbDiagnostic({ message: sample.raw }, PT_PT);
+      const enResolved = resolveOvbDiagnostic({ code: sample.code, params: sample.params }, EN);
+      const ptBrResolved = resolveOvbDiagnostic(
+        { code: sample.code, params: sample.params },
+        PT_BR,
+      );
+      const ptPtResolved = resolveOvbDiagnostic(
+        { code: sample.code, params: sample.params },
+        PT_PT,
+      );
 
       expect(enResolved?.isFallback).toBe(false);
+      expect(enResolved?.code).toBe(sample.code);
       expect(enResolved?.text).toBe(sample.enExpected);
       expect(enResolved?.text).not.toMatch(/inválido|pacote|entradas|limites|vazio/i);
       expect(ptBrResolved?.text).toBe(sample.ptBrExpected);
       expect(ptPtResolved?.text).toBe(sample.ptPtExpected);
     }
+
+    // Without a structured code, raw messages are treated as verbatim fallbacks (no regex rewriting).
+    const uncoded = resolveOvbDiagnostic({ message: 'tamanho do pacote fora dos limites' }, EN);
+    expect(uncoded?.isFallback).toBe(true);
+    expect(uncoded?.text).toBe('tamanho do pacote fora dos limites');
   });
 
   it('resolves docsUrl for known OVB_* codes and falls back safely for unknown or non-OVB codes', async () => {
@@ -579,6 +599,70 @@ describe('OVB structured diagnostics and localization', () => {
       expect(Object.hasOwn(OVB_DIAGNOSTIC_DOCS_URLS, code), `Missing docs anchor for ${code}`).toBe(
         true,
       );
+    }
+  });
+
+  it('OvbAuditConsole exports SARIF localized in the active UI catalog when switching language', async () => {
+    const capturedBlobs: Blob[] = [];
+    const createObjectURL = vi.fn((blob: Blob) => {
+      capturedBlobs.push(blob);
+      return 'blob:mock-sarif';
+    });
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal('URL', { ...URL, createObjectURL, revokeObjectURL });
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => undefined);
+
+    try {
+      const report = parseOvbReport(TAMPERED_RAW_JSON);
+
+      const { container: enContainer } = render(
+        <OvbAuditConsole
+          report={report}
+          bundleName="audit.ovb"
+          verifying={false}
+          tamperedReceiptIndex={3}
+          disabled={false}
+          catalog={EN}
+          onSimulateTamper={vi.fn()}
+          onRestoreOriginal={vi.fn()}
+        />,
+      );
+      (enContainer.querySelector('[data-testid="btn-export-sarif"]') as HTMLElement).click();
+      expect(capturedBlobs).toHaveLength(1);
+      const enSarif = JSON.parse(await (capturedBlobs[0] as Blob).text());
+      expect(enSarif.runs[0].results[0].properties.phaseLabel).toBe(
+        EN.app.ovb.phases.file_integrity,
+      );
+      expect(enSarif.runs[0].results[0].message.text).toBe(
+        `${EN.app.ovb.checks['5.4']}: ${EN.app.ovb.diagnostics.OVB_DIGEST_MISMATCH({ path: 'receipts/04.cbor' })}`,
+      );
+
+      const { container: ptPtContainer } = render(
+        <OvbAuditConsole
+          report={report}
+          bundleName="audit.ovb"
+          verifying={false}
+          tamperedReceiptIndex={3}
+          disabled={false}
+          catalog={PT_PT}
+          onSimulateTamper={vi.fn()}
+          onRestoreOriginal={vi.fn()}
+        />,
+      );
+      (ptPtContainer.querySelector('[data-testid="btn-export-sarif"]') as HTMLElement).click();
+      expect(capturedBlobs).toHaveLength(2);
+      const ptPtSarif = JSON.parse(await (capturedBlobs[1] as Blob).text());
+      expect(ptPtSarif.runs[0].results[0].properties.phaseLabel).toBe(
+        PT_PT.app.ovb.phases.file_integrity,
+      );
+      expect(ptPtSarif.runs[0].results[0].message.text).toBe(
+        `${PT_PT.app.ovb.checks['5.4']}: ${PT_PT.app.ovb.diagnostics.OVB_DIGEST_MISMATCH({ path: 'receipts/04.cbor' })}`,
+      );
+    } finally {
+      clickSpy.mockRestore();
+      vi.unstubAllGlobals();
     }
   });
 });

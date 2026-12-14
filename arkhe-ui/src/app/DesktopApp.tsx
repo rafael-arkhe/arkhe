@@ -1,11 +1,10 @@
 import { TabPanel, useLiveAnnouncer, useLocale } from '@arkhe/ui';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { ActiveTrustRootStrip } from './ActiveTrustRootStrip';
 import { type GgufSessionModel, GgufWorkbenchView } from './GgufWorkbenchView';
 import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
-import { TrustRootDrawer } from './TrustRootDrawer';
 import { TrustRootProvider, useOptionalTrustRoots, useTrustRoots } from './TrustRootProvider';
-import { TrustRootSelector } from './TrustRootSelector';
 import { TrustRootsView } from './TrustRootsView';
 import { UpdatesView } from './UpdatesView';
 import { VerifierShell, type VerifierShellTab } from './VerifierShell';
@@ -26,16 +25,19 @@ function DesktopAppShell() {
 
   const [activeTab, setActiveTab] = useState<DesktopTab>('ovb');
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [legacyTrustRootJson, setLegacyTrustRootJson] = useState(activeProfile.trustRootJson);
   const topbarTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [ggufModels, setGgufModels] = useState<GgufSessionModel[]>([]);
   const [selectedGgufModelId, setSelectedGgufModelId] = useState<string | null>(null);
 
-  const openTrustRoots = useCallback(() => {
-    setDrawerOpen(true);
-  }, []);
+  useEffect(() => {
+    if (activeProfile.id) {
+      setLegacyTrustRootJson(activeProfile.trustRootJson);
+    }
+  }, [activeProfile.id, activeProfile.trustRootJson]);
 
-  const closeTrustRoots = useCallback(() => {
-    setDrawerOpen(false);
+  const openTrustRoots = useCallback(() => {
+    setActiveTab('trust-roots');
   }, []);
 
   const handleAddOrUpdateGgufModel = useCallback((model: GgufSessionModel) => {
@@ -177,45 +179,39 @@ function DesktopAppShell() {
           <LegacyAttestationPanel
             wasm={wasm}
             initialAttestationJson={VALID_SAMPLE_ATTESTATION_JSON}
-            trustRootJson={activeProfile.trustRootJson}
+            trustRootJson={legacyTrustRootJson}
+            onTrustRootJsonChange={setLegacyTrustRootJson}
             trustRootProfilesSlot={
-              <TrustRootSelector verifyApi={wasm.kind === 'ready' ? wasm.api : null} />
+              <TrustRootSelector
+                verifyApi={wasm.kind === 'ready' ? wasm.api : null}
+                trustRootJson={legacyTrustRootJson}
+                onTrustRootJsonChange={setLegacyTrustRootJson}
+              />
             }
-            defaultManualEditorOpen
-            onAnnounceResult={(message) => {
-              if (message) {
-                announce(message, 'polite');
-              }
-            }}
-          />
-        </TabPanel>
+          }}
+        />
+      </TabPanel>
 
-        <TabPanel value="gguf">
-          <GgufWorkbenchView
-            models={ggufModels}
-            selectedModelId={selectedGgufModelId}
-            onAddOrUpdateModel={handleAddOrUpdateGgufModel}
-            onSelectModel={setSelectedGgufModelId}
-            defaultTrustRootJson={activeProfile.trustRootJson}
-          />
-        </TabPanel>
+      <TabPanel value="gguf">
+        <GgufWorkbenchView
+          models={ggufModels}
+          selectedModelId={selectedGgufModelId}
+          onAddOrUpdateModel={handleAddOrUpdateGgufModel}
+          onSelectModel={setSelectedGgufModelId}
+          defaultTrustRootJson={activeProfile.trustRootJson}
+          verifyApi={wasm.kind === 'ready' ? wasm.api : null}
+          onOpenTrustRoots={openTrustRoots}
+        />
+      </TabPanel>
 
-        <TabPanel value="trust-roots">
-          <TrustRootsView verifyApi={wasm.kind === 'ready' ? wasm.api : null} />
-        </TabPanel>
+      <TabPanel value="trust-roots">
+        <TrustRootsView verifyApi={wasm.kind === 'ready' ? wasm.api : null} />
+      </TabPanel>
 
-        <TabPanel value="updates">
-          <UpdatesView />
-        </TabPanel>
-      </VerifierShell>
-
-      <TrustRootDrawer
-        open={drawerOpen}
-        onClose={closeTrustRoots}
-        verifyApi={wasm.kind === 'ready' ? wasm.api : null}
-        fallbackFocusRef={topbarTriggerRef}
-      />
-    </>
+      <TabPanel value="updates">
+        <UpdatesView />
+      </TabPanel>
+    </VerifierShell>
   );
 }
 

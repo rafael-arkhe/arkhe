@@ -35,31 +35,42 @@ fn mldsa_detects_corrupted_signature() {
 }
 
 #[test]
-fn mldsa87_uses_registered_context_and_rejects_empty_context() {
-    use arkhe_pqc_core::generate_ml_dsa_87_keypair;
-    use arkhe_verify_primitives::{Fips204Context, FIPS204_CTX_PQC_MLDSA87_V1};
+fn mldsa65_uses_registered_context_and_rejects_empty_and_mismatched_context() {
+    use arkhe_pqc_core::generate_ml_dsa_65_keypair;
+    use arkhe_verify_primitives::{Fips204Context, FIPS204_CTX_ARKHE_PQC_V1};
 
-    assert_eq!(crate::sign::ML_DSA_87_CONTEXT, FIPS204_CTX_PQC_MLDSA87_V1);
-    assert!(!crate::sign::ML_DSA_87_CONTEXT.is_empty());
     assert_eq!(
-        Fips204Context::from_bytes(crate::sign::ML_DSA_87_CONTEXT),
-        Some(Fips204Context::PqcMldsa87V1)
+        crate::sign::DEFAULT_CONTEXT.as_bytes(),
+        FIPS204_CTX_ARKHE_PQC_V1
+    );
+    assert!(!crate::sign::DEFAULT_CONTEXT.as_bytes().is_empty());
+    assert_eq!(
+        Fips204Context::from_bytes(crate::sign::DEFAULT_CONTEXT.as_bytes()),
+        Some(Fips204Context::ArkhePqcV1)
     );
 
-    let (pk, sk) = generate_ml_dsa_87_keypair().expect("ML-DSA-87 keygen");
+    let (pk, sk) = generate_ml_dsa_65_keypair().expect("ML-DSA-65 keygen");
     let pk_bytes = pk.to_bytes();
     let msg = b"arkhe-pqc-domain-separation-test";
 
     let valid_sig = sk
-        .sign(msg, FIPS204_CTX_PQC_MLDSA87_V1)
+        .sign(msg, FIPS204_CTX_ARKHE_PQC_V1)
         .expect("sign with registered context");
     quantum_verify(&pk_bytes, msg, &valid_sig)
         .expect("signature with registered context must verify");
 
-    let empty_ctx_sig = sk.sign(msg, &[]).expect("sign with empty context");
+    assert_eq!(
+        sk.sign(msg, &[]),
+        Err(arkhe_pqc_core::PqcError::EmptyContext),
+        "empty-context ML-DSA-65 signing must fail closed"
+    );
+
+    let wrong_ctx_sig = sk
+        .sign(msg, arkhe_verify_primitives::FIPS204_CTX_HYBRID_PQC_V1)
+        .expect("sign with different registered context");
     assert!(
-        quantum_verify(&pk_bytes, msg, &empty_ctx_sig).is_err(),
-        "empty-context ML-DSA-87 signature must be rejected"
+        quantum_verify(&pk_bytes, msg, &wrong_ctx_sig).is_err(),
+        "cross-context ML-DSA-65 signature must be rejected"
     );
 }
 
@@ -163,5 +174,40 @@ fn three_way_handshake_converges_on_shared_secret() {
     assert!(
         !verify_confirm(b"wrong-secret", &c),
         "wrong secret must not confirm"
+    );
+}
+
+#[test]
+fn mldsa65_enforces_parameter_sizes_and_rejects_mismatched_context() {
+    use crate::sign::{
+        quantum_verify_with_context, Fips204Context, SignatureError, DEFAULT_CONTEXT,
+        ML_DSA_65_PUBLIC_KEY_LEN, ML_DSA_65_SIGNATURE_LEN,
+    };
+
+    let msg = b"arkhe-pqc-mldsa65-conformance";
+    let sig = quantum_sign(msg);
+    assert_eq!(sig.public.len(), ML_DSA_65_PUBLIC_KEY_LEN);
+    assert_eq!(sig.signature.len(), ML_DSA_65_SIGNATURE_LEN);
+
+    assert_eq!(
+        quantum_verify_with_context(&sig.public, msg, &sig.signature, DEFAULT_CONTEXT),
+        Ok(())
+    );
+    assert_eq!(
+        quantum_verify_with_context(
+            &sig.public,
+            msg,
+            &sig.signature,
+            Fips204Context::HybridPqcV1
+        ),
+        Err(SignatureError::Mismatch)
+    );
+
+    // 2592B PK / 4627B SIG are legacy ML-DSA-87 sizes and must be rejected.
+    let fake_mldsa87_pk = vec![0x11u8; 2592];
+    let fake_mldsa87_sig = vec![0x22u8; 4627];
+    assert_eq!(
+        quantum_verify(&fake_mldsa87_pk, b"legacy", &fake_mldsa87_sig),
+        Err(SignatureError::InvalidPublicKey)
     );
 }
