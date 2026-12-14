@@ -55,7 +55,9 @@ except Exception:  # pragma: no cover - fallback quando blake3/numpy não estão
     arkhe_chain_handoff = None  # type: ignore[assignment]
     _CHAIN_CONTRACTS_AVAILABLE = False
 
-DEFAULT_MAX_MEMORY_MB = 2048
+DEFAULT_MAX_MEMORY_MB = 4096
+MIN_JAX_MEMORY_MB = 4096
+DEFAULT_OMP_NUM_THREADS = "1"
 DEFAULT_CPU_LIMIT_SECS = 0  # 0 = sem teto cumulativo para daemon persistente
 ALLOWED_ENV_KEYS = frozenset(
     {
@@ -66,6 +68,8 @@ ALLOWED_ENV_KEYS = frozenset(
         "ARKHE_SIDECAR_MAX_MEMORY_MB",
         "ARKHE_SIDECAR_CPU_LIMIT_SECS",
         "JAX_PLATFORMS",
+        "XLA_FLAGS",
+        "OMP_NUM_THREADS",
         "XLA_PYTHON_CLIENT_PREALLOCATE",
         "XLA_PYTHON_CLIENT_MEM_FRACTION",
     }
@@ -101,6 +105,7 @@ def sanitize_environment(env: dict[str, str] | None = None) -> dict[str, str]:
             clean[key] = value
     clean.setdefault("JAX_PLATFORMS", "cpu")
     clean.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
+    clean.setdefault("OMP_NUM_THREADS", DEFAULT_OMP_NUM_THREADS)
     return clean
 
 
@@ -121,7 +126,8 @@ def apply_resource_limits(
 
     Retorna o limite de memória configurado em bytes.
     """
-    limit_bytes = max(64, int(max_memory_mb)) * 1024 * 1024
+    min_memory_mb = MIN_JAX_MEMORY_MB if _JAX_AVAILABLE else 64
+    limit_bytes = max(min_memory_mb, int(max_memory_mb)) * 1024 * 1024
     if resource is None:
         return limit_bytes
 
@@ -508,13 +514,16 @@ class SidecarSupervisor:
     def start_worker(self) -> subprocess.Popen[bytes]:
         """Inicia o processo filho do sidecar com ambiente estritamente limpo."""
         script_path = Path(__file__).resolve()
-        clean_env = sanitize_environment(
-            {
-                "PYTHONPATH": str(script_path.parent),
-                "PATH": os.environ.get("PATH", ""),
-                "ARKHE_SIDECAR_MAX_MEMORY_MB": str(self.max_memory_mb),
-            }
-        )
+        worker_env = {
+            "PYTHONPATH": str(script_path.parent),
+            "PATH": os.environ.get("PATH", ""),
+            "ARKHE_SIDECAR_MAX_MEMORY_MB": str(self.max_memory_mb),
+        }
+        for key in ("XLA_FLAGS", "OMP_NUM_THREADS"):
+            value = os.environ.get(key)
+            if value:
+                worker_env[key] = value
+        clean_env = sanitize_environment(worker_env)
         proc = subprocess.Popen(
             [
                 sys.executable,
