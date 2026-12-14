@@ -449,7 +449,6 @@ export const EN: MessageCatalog = {
       receiptsUnit: 'receipts',
       reverifyButton: 'Re-verify bundle',
       loadAnotherButton: 'Load another .ovb',
-      cancelButton: 'Cancel',
       dismissErrorAriaLabel: 'Dismiss alert',
       diagnosticDocsAriaLabel: (code: string) =>
         `Open documentation for ${code} (opens in a new tab)`,

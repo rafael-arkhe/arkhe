@@ -1,5 +1,4 @@
 import type { Meta, StoryObj } from '@storybook/react';
-import * as React from 'react';
 
 import { Badge } from '../primitives/Badge';
 import { Button } from '../primitives/Button';
@@ -14,21 +13,13 @@ import {
 import { IconButton } from '../primitives/IconButton';
 import { Input } from '../primitives/Input';
 import { Chamber } from './Chamber';
-import { type NavTabId, SideNav } from './SideNav';
 import { TopNav } from './TopNav';
 
 function ShellWorkspace() {
-  const [activeTab, setActiveTab] = React.useState<NavTabId>('overview');
-
   return (
     <div className="flex min-h-screen flex-col bg-surface text-fg">
       <TopNav rootStatus="verified" hitlStatus="pending" />
       <div className="flex min-w-0 flex-1 flex-col lg:flex-row">
-        <SideNav
-          active={activeTab}
-          onSelect={setActiveTab}
-          nodeSeal={<span className="font-mono text-xs">{'NODE // ARKHE-01'}</span>}
-        />
         <main className="flex min-w-0 flex-1 flex-col gap-4 p-4 lg:p-6">
           <Card>
             <CardHeader>

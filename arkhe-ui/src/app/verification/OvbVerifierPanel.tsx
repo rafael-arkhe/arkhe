@@ -35,6 +35,7 @@ import {
   useState,
 } from 'react';
 
+import type { MessageCatalog } from '../../i18n/types';
 import { type MappedError, mapOvbError, type OvbErrorCategory } from '../error-mapper';
 import { OvbAuditConsole } from '../OvbAuditConsole';
 import { DEMO_OVB_FILENAME, getDemoOvbBytes } from '../ovb-demo-fixture';
@@ -200,6 +201,46 @@ function countJsonTrustRootKeys(json: string): number | null {
   }
 }
 
+function formatFolderIntakeNotice(
+  result: DirectoryTraversalResult,
+  catalog: MessageCatalog,
+): string | null {
+  const shouldShow =
+    result.isDirectoryIntake ||
+    result.ignoredNonOvbCount > 0 ||
+    result.truncatedByDepth ||
+    result.truncatedByCount ||
+    result.usedFallback;
+
+  if (!shouldShow) {
+    return null;
+  }
+
+  const batch = catalog.app.ovb.batch;
+  const parts: string[] = [];
+
+  if (result.files.length > 0) {
+    parts.push(batch.folderIntakeLoaded(result.files.length, result.rootName));
+  } else if (result.isDirectoryIntake) {
+    parts.push(batch.folderIntakeEmpty(result.rootName));
+  }
+
+  if (result.ignoredNonOvbCount > 0) {
+    parts.push(batch.folderIntakeIgnored(result.ignoredNonOvbCount));
+  }
+  if (result.truncatedByDepth) {
+    parts.push(batch.folderIntakeTruncatedDepth(MAX_TRAVERSAL_DEPTH));
+  }
+  if (result.truncatedByCount) {
+    parts.push(batch.folderIntakeTruncatedCount(MAX_TRAVERSAL_FILES));
+  }
+  if (result.usedFallback) {
+    parts.push(batch.folderIntakeFallback);
+  }
+
+  return parts.length > 0 ? parts.join(' · ') : null;
+}
+
 export interface OvbVerifierPanelProps {
   wasm: WasmState;
   /** Optional trust root JSON override; falls back to active TrustRootProvider profile when present. */
@@ -255,6 +296,7 @@ export function OvbVerifierPanel({
   ]);
   const [selectedId, setSelectedId] = useState<string | null>('ovb-1');
   const [ovbError, setOvbError] = useState<MappedError<OvbErrorCategory> | null>(null);
+  const [folderIntakeNotice, setFolderIntakeNotice] = useState<string | null>(null);
   const [recoveryError, setRecoveryError] = useState<RecoveryErrorState | null>(null);
   const [isDraggingOvb, setIsDraggingOvb] = useState(false);
   const [queueTick, setQueueTick] = useState(0);
@@ -793,6 +835,15 @@ export function OvbVerifierPanel({
     [updateEntries],
   );
 
+  const enqueueFiles = useCallback(
+    (fileList: FileList | readonly File[] | null) => {
+      if (!fileList || fileList.length === 0) return;
+      const files = Array.from(fileList);
+      enqueueDiscoveredFiles(files.map((file) => ({ path: file.name, file })));
+    },
+    [enqueueDiscoveredFiles],
+  );
+
   const onOvbInputChange = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => {
       const files = event.target.files ? Array.from(event.target.files) : [];
@@ -821,6 +872,24 @@ export function OvbVerifierPanel({
       }
     },
     [buildIntakeNotice, enqueueDiscoveredFiles],
+  );
+
+  const onOvbFolderInputChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => {
+      const files = event.target.files ? Array.from(event.target.files) : [];
+      event.target.value = '';
+      if (files.length === 0) return;
+      const result = collectOvbFromFileList(files, {
+        isDirectorySelection: true,
+        maxDepth: MAX_TRAVERSAL_DEPTH,
+        maxFiles: MAX_TRAVERSAL_FILES,
+      });
+      setFolderIntakeNotice(formatFolderIntakeNotice(result, catalogRef.current));
+      if (result.files.length > 0) {
+        enqueueDiscoveredFiles(result.files);
+      }
+    },
+    [enqueueDiscoveredFiles],
   );
 
   const onOvbDrop = useCallback(
@@ -940,6 +1009,7 @@ export function OvbVerifierPanel({
     activeAbortRef.current = null;
     setBatchProgress(null);
     setOvbError(null);
+    setFolderIntakeNotice(null);
     setRecoveryError(null);
     setIntakeNotice(null);
     setStatusFilter('all');
