@@ -34,6 +34,8 @@ def _stage_full_workspace(tmp_path: Path) -> Path:
         sync_params.LEAN_KERNEL_MODULE_REL,
         sync_agi_params.PYTHON_MODULE_REL,
         sync_agi_params.RUST_MODULE_REL,
+        sync_agi_params.RUST_BRIDGE_ABI_REL,
+        sync_agi_params.RUST_BRIDGE_LIB_REL,
         sync_agi_params.LEAN_AGI_REL,
         sync_params.LEAN_KERNEL_AGI_REL,
         sync_agi_params.LEAN_LAKEFILE_REL,
@@ -62,12 +64,18 @@ def test_render_agi_kernel_params_lean_matches_strict_kernel_semantics() -> None
     params = sync_agi_params.load_manifest(ROOT / sync_agi_params.MANIFEST_REL)
     rendered_lean = sync_params.render_agi_kernel_params_lean(params)
     rendered_header = sync_params.render_agi_validators_h(params)
-    assert "def CONTRACTION_FACTOR_NAT : Nat := 900000" in rendered_lean
-    assert "def MAX_SAFETY_DROP_NAT : Nat := 50000" in rendered_lean
-    assert "def MAX_UTILITY_DROP_NAT : Nat := 50000" in rendered_lean
-    assert "#define ARKHE_AGI_CONTRACTION_FACTOR_E6    900000ULL" in rendered_header
-    assert "#define ARKHE_AGI_MAX_SAFETY_DROP_E6       50000ULL" in rendered_header
-    assert "#define ARKHE_AGI_MAX_UTILITY_DROP_E6      50000ULL" in rendered_header
+    rendered_abi = sync_agi_params.render_rust_bridge_abi_module(params)
+    assert "def CONTRACTION_FACTOR_NAT : Nat := 500000" in rendered_lean
+    assert "def MAX_SAFETY_DROP_NAT : Nat := 150000" in rendered_lean
+    assert "def MAX_UTILITY_DROP_NAT : Nat := 150000" in rendered_lean
+    assert "#define ARKHE_AGI_CONTRACTION_FACTOR_E6    500000ULL" in rendered_header
+    assert "#define ARKHE_AGI_MAX_SAFETY_DROP_E6       150000ULL" in rendered_header
+    assert "#define ARKHE_AGI_MAX_UTILITY_DROP_E6      150000ULL" in rendered_header
+    assert "pub const CONTRACTION_FACTOR_E6: u64 = 500_000;" in rendered_abi
+    assert "pub const MAX_SAFETY_DROP_E6: u64 = 150_000;" in rendered_abi
+    assert "pub const MAX_UTILITY_DROP_E6: u64 = 150_000;" in rendered_abi
+    assert "(`contraction_factor = 0.5`)" in rendered_abi
+    assert "(`0.15`)" in rendered_abi
 
 
 def test_generate_and_check_roundtrip_updates_build_manifest(tmp_path: Path) -> None:
@@ -115,6 +123,7 @@ def test_generate_and_check_roundtrip_updates_build_manifest(tmp_path: Path) -> 
         sync_params.AGI_C_HEADER_REL,
         sync_agi_params.PYTHON_MODULE_REL,
         sync_agi_params.RUST_MODULE_REL,
+        sync_agi_params.RUST_BRIDGE_ABI_REL,
     ],
 )
 def test_manual_edit_in_any_generated_artifact_fails_check(

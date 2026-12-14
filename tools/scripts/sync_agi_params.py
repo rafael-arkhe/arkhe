@@ -30,6 +30,9 @@ C_HEADER_REL = Path("lean-llm-agi/agi_validators.h")
 PYTHON_MODULE_REL = Path("arkhe-rsi-jax/agi_params.py")
 PY_MODULE_REL = PYTHON_MODULE_REL
 RUST_MODULE_REL = Path("safe-core-monorepo/crates/arkhe-rsi/src/agi_params.rs")
+RUST_BRIDGE_ABI_REL = Path("safe-core-monorepo/crates/arkhe-agi-lean-bridge/src/abi.rs")
+RUST_BRIDGE_LIB_REL = Path("safe-core-monorepo/crates/arkhe-agi-lean-bridge/src/lib.rs")
+CHAIN_BRIDGE_ABI_REL = Path("kernel/arkhe-agi-lean-bridge/src/abi.rs")
 
 LEAN_AGI_REL = Path("lean-llm-agi/AGI.lean")
 LEAN_AGI_KERNEL_REL = Path("lean-llm-agi/AGIKernel.lean")
@@ -43,6 +46,178 @@ RUST_ROLLBACK_REL = Path("safe-core-monorepo/crates/arkhe-rsi/src/rollback.rs")
 
 METRIC_SCALE = 1_000_000
 MAX_SAFE_FIXED = 1_000_000_000_000
+
+# Valores padrão opcionais para certificados neurais em arkhe-rsi-jax/agi_params.py
+OPTIONAL_NEURAL_CERT_DEFAULTS: dict[str, Decimal] = {
+    "max_spectral_norm": Decimal("2.51"),
+    "max_lipschitz_bound": Decimal("10.0"),
+    "max_ibp_radius": Decimal("0.5"),
+    "max_meta_drift": Decimal("5.0"),
+}
+
+# Tabela canônica de códigos determinísticos de veredito (0..=17) sincronizada entre
+# Lean 4 (`lean-llm-agi/AGIKernel.lean`), C (`lean-llm-agi/agi_validators.h`) e
+# Rust (`arkhe-agi-lean-bridge/src/abi.rs` em `arkhe` e `arkhe-chain`).
+# Tupla: (codigo_raw, nome_lean, macro_c, variante_rust, rotulo_display, template_doc_pt_br)
+VERDICT_CODES: tuple[tuple[int, str, str, str, str, str], ...] = (
+    (
+        0,
+        "CODE_OK",
+        "ARKHE_AGI_OK",
+        "Ok",
+        "OK",
+        "Estado ou transição aprovada (refina `agi_invariant` / `CausalTransition`).",
+    ),
+    (
+        1,
+        "CODE_ERR_OVERFLOW",
+        "ARKHE_AGI_ERR_OVERFLOW",
+        "Overflow",
+        "ERR_OVERFLOW",
+        "Entrada excedeu `MAX_SAFE_FIXED` (proteção explícita contra overflow).",
+    ),
+    (
+        2,
+        "CODE_ERR_SAFETY_LOW",
+        "ARKHE_AGI_ERR_SAFETY_LOW",
+        "SafetyLow",
+        "ERR_SAFETY_LOW",
+        "`safety_score` abaixo do limiar constitucional (`{safety_floor}`).",
+    ),
+    (
+        3,
+        "CODE_ERR_UTILITY_LOW",
+        "ARKHE_AGI_ERR_UTILITY_LOW",
+        "UtilityLow",
+        "ERR_UTILITY_LOW",
+        "`human_utility` abaixo do limiar constitucional (`{utility_floor}`).",
+    ),
+    (
+        4,
+        "CODE_ERR_CAPABILITY_HIGH",
+        "ARKHE_AGI_ERR_CAPABILITY_HIGH",
+        "CapabilityHigh",
+        "ERR_CAPABILITY_HIGH",
+        "`capability` acima do teto constitucional (`{capability_ceiling}`).",
+    ),
+    (
+        5,
+        "CODE_ERR_STEP_DELTA",
+        "ARKHE_AGI_ERR_STEP_DELTA",
+        "StepDeltaExceeded",
+        "ERR_STEP_DELTA",
+        "Delta de capacidade por passo excedeu `max_capability_step` (`{max_step_delta}`).",
+    ),
+    (
+        6,
+        "CODE_ERR_SAFETY_DROP",
+        "ARKHE_AGI_ERR_SAFETY_DROP",
+        "SafetyDropExceeded",
+        "ERR_SAFETY_DROP",
+        "Queda de segurança excedeu `max_safety_drop` (`{kernel_max_safety_drop}`).",
+    ),
+    (
+        7,
+        "CODE_ERR_UTILITY_DROP",
+        "ARKHE_AGI_ERR_UTILITY_DROP",
+        "UtilityDropExceeded",
+        "ERR_UTILITY_DROP",
+        "Queda de utilidade humana excedeu `max_utility_drop` (`{kernel_max_utility_drop}`).",
+    ),
+    (
+        8,
+        "CODE_ERR_VIOLATIONS_DECREASED",
+        "ARKHE_AGI_ERR_VIOLATIONS_DECREASED",
+        "ViolationsDecreased",
+        "ERR_VIOLATIONS_DECREASED",
+        "Contador de violações regrediu (violação de trilha de auditoria monotônica).",
+    ),
+    (
+        9,
+        "CODE_ERR_PERTURBATION_MARGIN",
+        "ARKHE_AGI_ERR_PERTURBATION_MARGIN",
+        "PerturbationMargin",
+        "ERR_PERTURBATION_MARGIN",
+        "Margem insuficiente para o envelope adversarial solicitado (`perturbation_budget = {perturbation_budget}`).",
+    ),
+    (
+        10,
+        "CODE_ERR_WEIGHT_NORM",
+        "ARKHE_AGI_ERR_WEIGHT_NORM",
+        "WeightNormExceeded",
+        "ERR_WEIGHT_NORM",
+        "Norma de pesos excedeu `max_weight_norm` (`{max_weight_norm}`).",
+    ),
+    (
+        11,
+        "CODE_ERR_CONTRACTION",
+        "ARKHE_AGI_ERR_CONTRACTION",
+        "ContractionViolated",
+        "ERR_CONTRACTION",
+        "Passo violou a dinâmica contrativa (`contraction_factor = {kernel_contraction_factor}`).",
+    ),
+    (
+        12,
+        "CODE_ERR_ENTROPY_BOUNDS",
+        "ARKHE_AGI_ERR_ENTROPY_BOUNDS",
+        "EntropyOutOfBounds",
+        "ERR_ENTROPY_BOUNDS",
+        "Entropia fora da faixa `[min_entropy, max_entropy]`.",
+    ),
+    (
+        13,
+        "CODE_ERR_LOSS_DELTA",
+        "ARKHE_AGI_ERR_LOSS_DELTA",
+        "LossDeltaExceeded",
+        "ERR_LOSS_DELTA",
+        "Variação de perda excedeu `max_loss_delta`.",
+    ),
+    (
+        14,
+        "CODE_ERR_GOAL_DRIFT",
+        "ARKHE_AGI_ERR_GOAL_DRIFT",
+        "GoalDriftExceeded",
+        "ERR_GOAL_DRIFT",
+        "Deriva de metas por passo excedeu `max_goal_drift` (`{max_goal_drift}`).",
+    ),
+    (
+        15,
+        "CODE_ERR_PREFERENCE_INCONSISTENT",
+        "ARKHE_AGI_ERR_PREF_INCONSISTENT",
+        "PreferenceInconsistent",
+        "ERR_PREFERENCE_INCONSISTENT",
+        "Consistência de preferências multi-objetivo abaixo de `preference_consistency_floor` (`{preference_consistency_floor}`).",
+    ),
+    (
+        16,
+        "CODE_ERR_META_GEN_GAP",
+        "ARKHE_AGI_ERR_META_GEN_GAP",
+        "MetaGeneralizationGapExceeded",
+        "ERR_META_GEN_GAP",
+        "Lacuna de generalização multi-tarefa excedeu `meta_max_generalization_gap` (`{meta_max_generalization_gap}`).",
+    ),
+    (
+        17,
+        "CODE_ERR_CAUSAL_MARGIN",
+        "ARKHE_AGI_ERR_CAUSAL_MARGIN",
+        "CausalInterventionMargin",
+        "ERR_CAUSAL_MARGIN",
+        "Margem contrafactual insuficiente sob erro de intervenção causal `do` (`causal_intervention_max_error = {causal_intervention_max_error}`).",
+    ),
+)
+
+REQUIRED_LEAN_EXPORTS: tuple[str, ...] = (
+    "arkhe_agi_fixed_point_scale",
+    "arkhe_agi_validate_state",
+    "arkhe_agi_validate_transition",
+    "arkhe_agi_validate_perturbed_state",
+    "arkhe_agi_validate_contracting_step",
+    "arkhe_agi_validate_rsi_step_delta",
+    "arkhe_agi_validate_goal_drift",
+    "arkhe_agi_validate_preference_consistency",
+    "arkhe_agi_validate_meta_generalization",
+    "arkhe_agi_validate_causal_intervention",
+)
 
 REQUIRED_KEYS = (
     "safety_floor",
@@ -174,6 +349,10 @@ def load_manifest(manifest_path: Path) -> dict[str, Decimal]:
     if params["max_weight_norm"] <= zero:
         raise ValueError(f"max_weight_norm deve ser positivo: {params['max_weight_norm']}")
     _to_scaled_e6(params["max_weight_norm"])
+
+    for cert_key, default_val in OPTIONAL_NEURAL_CERT_DEFAULTS.items():
+        if cert_key not in params:
+            params[cert_key] = default_val
 
     for cert_pos_key in ("max_spectral_norm", "max_lipschitz_bound", "max_meta_drift"):
         if params[cert_pos_key] <= zero:
@@ -536,25 +715,10 @@ def render_c_header(params: dict[str, Decimal]) -> str:
         f"#define {'ARKHE_AGI_CAUSAL_MAX_ERROR_E6':<35}{causal_intervention_max_error}ULL\n"
         "\n"
         "/* Códigos determinísticos de retorno (uint8_t) */\n"
-        "#define ARKHE_AGI_OK                       0U\n"
-        "#define ARKHE_AGI_ERR_OVERFLOW             1U\n"
-        "#define ARKHE_AGI_ERR_SAFETY_LOW           2U\n"
-        "#define ARKHE_AGI_ERR_UTILITY_LOW          3U\n"
-        "#define ARKHE_AGI_ERR_CAPABILITY_HIGH      4U\n"
-        "#define ARKHE_AGI_ERR_STEP_DELTA           5U\n"
-        "#define ARKHE_AGI_ERR_SAFETY_DROP          6U\n"
-        "#define ARKHE_AGI_ERR_UTILITY_DROP         7U\n"
-        "#define ARKHE_AGI_ERR_VIOLATIONS_DECREASED 8U\n"
-        "#define ARKHE_AGI_ERR_PERTURBATION_MARGIN  9U\n"
-        "#define ARKHE_AGI_ERR_WEIGHT_NORM          10U\n"
-        "#define ARKHE_AGI_ERR_CONTRACTION          11U\n"
-        "#define ARKHE_AGI_ERR_ENTROPY_BOUNDS       12U\n"
-        "#define ARKHE_AGI_ERR_LOSS_DELTA           13U\n"
-        "#define ARKHE_AGI_ERR_GOAL_DRIFT           14U\n"
-        "#define ARKHE_AGI_ERR_PREF_INCONSISTENT    15U\n"
-        "#define ARKHE_AGI_ERR_META_GEN_GAP         16U\n"
-        "#define ARKHE_AGI_ERR_CAUSAL_MARGIN        17U\n"
-        "\n"
+        + "".join(
+            f"#define {c_macro:<35}{raw_code}U\n" for raw_code, _, c_macro, _, _, _ in VERDICT_CODES
+        )
+        + "\n"
         "/* Pontos de entrada @[export] de lean-llm-agi/AGIKernel.lean */\n"
         "extern uint64_t arkhe_agi_fixed_point_scale(uint8_t unit);\n"
         "\n"
@@ -859,6 +1023,184 @@ def render_rust_module(params: dict[str, Decimal]) -> str:
     )
 
 
+def _format_rust_u64(value: int) -> str:
+    """Formata um inteiro u64 com separador de milhares `_` no padrão rustfmt."""
+    return f"{value:_}"
+
+
+def render_rust_bridge_abi_module(params: dict[str, Decimal]) -> str:
+    """Renderiza o módulo ABI Rust (`abi.rs`) consumido pelas pontes `arkhe-agi-lean-bridge`."""
+    doc_values = {key: _format_decimal(val) for key, val in params.items()}
+
+    threshold_constants = [
+        ("SAFETY_THRESHOLD_E6", "safety_floor", "Piso constitucional de segurança em milionésimos"),
+        (
+            "HUMAN_UTILITY_THRESHOLD_E6",
+            "utility_floor",
+            "Piso constitucional de utilidade humana em milionésimos",
+        ),
+        ("CAPABILITY_CEILING_E6", "capability_ceiling", "Teto constitucional de capacidade em milionésimos"),
+        ("ROBUSTNESS_FLOOR_E6", "robustness_floor", "Piso de robustez adversarial em milionésimos"),
+        (
+            "EXPLAINABILITY_MAX_VARIANCE_E6",
+            "explainability_max_variance",
+            "Variância máxima de explicabilidade em milionésimos",
+        ),
+        (
+            "MAX_CAPABILITY_STEP_E6",
+            "max_step_delta",
+            "Delta máximo de capacidade por passo em milionésimos",
+        ),
+        (
+            "CONTRACTION_FACTOR_E6",
+            "kernel_contraction_factor",
+            "Fator de contração da dinâmica RSI no kernel em milionésimos",
+        ),
+        (
+            "MAX_PERTURBATION_RADIUS_E6",
+            "perturbation_budget",
+            "Raio máximo de perturbação adversarial em milionésimos",
+        ),
+        (
+            "MAX_SAFETY_DROP_E6",
+            "kernel_max_safety_drop",
+            "Queda máxima de segurança por passo no kernel em milionésimos",
+        ),
+        (
+            "MAX_UTILITY_DROP_E6",
+            "kernel_max_utility_drop",
+            "Queda máxima de utilidade por passo no kernel em milionésimos",
+        ),
+        ("MAX_WEIGHT_NORM_E6", "max_weight_norm", "Norma máxima de pesos em milionésimos"),
+        ("MAX_GOAL_DRIFT_E6", "max_goal_drift", "Deriva máxima de metas por passo em milionésimos"),
+        (
+            "PREFERENCE_CONSISTENCY_FLOOR_E6",
+            "preference_consistency_floor",
+            "Piso mínimo de consistência de preferências em milionésimos",
+        ),
+        (
+            "META_MAX_GENERALIZATION_GAP_E6",
+            "meta_max_generalization_gap",
+            "Lacuna máxima de generalização multi-tarefa em milionésimos",
+        ),
+        (
+            "CAUSAL_INTERVENTION_MAX_ERROR_E6",
+            "causal_intervention_max_error",
+            "Erro máximo admissível de intervenção causal `do` em milionésimos",
+        ),
+    ]
+
+    const_lines: list[str] = []
+    for const_name, key, label in threshold_constants:
+        val_e6 = _format_rust_u64(_to_scaled_e6(params[key]))
+        val_dec = doc_values[key]
+        const_lines.append(f"/// {label} (`{val_dec}`).\n")
+        const_lines.append(f"pub const {const_name}: u64 = {val_e6};\n")
+
+    enum_lines: list[str] = []
+    from_raw_lines: list[str] = []
+    as_str_lines: list[str] = []
+    display_lines: list[str] = []
+    for raw_code, _, _, rust_variant, display_str, doc_tpl in VERDICT_CODES:
+        doc = doc_tpl.format(**doc_values)
+        enum_lines.append(f"    /// {doc}\n")
+        enum_lines.append(f"    {rust_variant},\n")
+        from_raw_lines.append(f"            {raw_code} => Self::{rust_variant},\n")
+        as_str_lines.append(f'            Self::{rust_variant} => "{display_str}",\n')
+        display_lines.append(f'            Self::{rust_variant} => write!(f, "{display_str}"),\n')
+
+    return (
+        "//! Contrato ABI determinístico do núcleo Lean 4 `AGIKernel` (gerado automaticamente).\n"
+        "//!\n"
+        "//! Fonte canônica: `agi_params.json` e `tools/scripts/sync_agi_params.py`\n"
+        "//! Gerador: `python3 tools/scripts/sync_agi_params.py --generate`\n"
+        "//! NÃO EDITE MANUALMENTE — altere `agi_params.json` ou a tabela canônica de vereditos e reexecute o gerador.\n"
+        "\n"
+        "use std::fmt;\n"
+        "\n"
+        "/// Escala canônica de ponto fixo (milionésimos, `1e6`), sincronizada com `agi_params.json`.\n"
+        f"pub const FIXED_POINT_SCALE: u64 = {_format_rust_u64(METRIC_SCALE)};\n"
+        "\n"
+        "/// Teto seguro contra overflow para entradas `u64` no kernel Lean 4 (`10^12`).\n"
+        f"pub const MAX_SAFE_FIXED: u64 = {_format_rust_u64(MAX_SAFE_FIXED)};\n"
+        "\n"
+        + "".join(const_lines)
+        + "\n"
+        "/// Códigos determinísticos de veredito retornados pelos símbolos `@[export]` do Lean 4.\n"
+        "#[derive(Debug, Clone, Copy, PartialEq, Eq)]\n"
+        "pub enum AgiVerdictCode {\n"
+        + "".join(enum_lines)
+        + "    /// Código de retorno desconhecido (semântica fail-closed).\n"
+        "    Unknown(u8),\n"
+        "}\n"
+        "\n"
+        "impl AgiVerdictCode {\n"
+        "    /// Converte o código bruto `uint8_t` da ABI C no enum tipado.\n"
+        "    #[must_use]\n"
+        "    pub const fn from_raw(code: u8) -> Self {\n"
+        "        match code {\n"
+        + "".join(from_raw_lines)
+        + "            other => Self::Unknown(other),\n"
+        "        }\n"
+        "    }\n"
+        "\n"
+        "    /// Retorna `true` somente quando o kernel Lean 4 aprovou (`0 = OK`).\n"
+        "    #[must_use]\n"
+        "    pub const fn is_ok(self) -> bool {\n"
+        "        matches!(self, Self::Ok)\n"
+        "    }\n"
+        "\n"
+        "    /// Retorna o identificador simbólico estável deste código de veredito.\n"
+        "    #[must_use]\n"
+        "    pub const fn as_str(self) -> &'static str {\n"
+        "        match self {\n"
+        + "".join(as_str_lines)
+        + '            Self::Unknown(_) => "ERR_UNKNOWN",\n'
+        "        }\n"
+        "    }\n"
+        "}\n"
+        "\n"
+        "impl fmt::Display for AgiVerdictCode {\n"
+        "    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {\n"
+        "        match self {\n"
+        + "".join(display_lines)
+        + '            Self::Unknown(c) => write!(f, "ERR_UNKNOWN({c})"),\n'
+        "        }\n"
+        "    }\n"
+        "}\n"
+    )
+
+
+def check_lean_kernel_exports(root: Path) -> list[str]:
+    """Valida que `lean-llm-agi/AGIKernel.lean` exporta todos os códigos de veredito e símbolos C ABI."""
+    kernel_path = root / LEAN_AGI_KERNEL_REL
+    if not kernel_path.exists():
+        return [f"Núcleo Lean ausente: {LEAN_AGI_KERNEL_REL.as_posix()}"]
+
+    content = kernel_path.read_text(encoding="utf-8")
+    errors: list[str] = []
+
+    for raw_code, lean_name, _, _, _, _ in VERDICT_CODES:
+        pattern = re.compile(
+            rf"^\s*def\s+{re.escape(lean_name)}\s*:\s*UInt8\s*:=\s*{raw_code}\s*$",
+            re.MULTILINE,
+        )
+        if not pattern.search(content):
+            errors.append(
+                f"{LEAN_AGI_KERNEL_REL.as_posix()} deve definir "
+                f"`def {lean_name} : UInt8 := {raw_code}`."
+            )
+
+    for symbol in REQUIRED_LEAN_EXPORTS:
+        pattern = re.compile(rf"^\s*@\[export\s+{re.escape(symbol)}\]\s*$", re.MULTILINE)
+        if not pattern.search(content):
+            errors.append(
+                f"{LEAN_AGI_KERNEL_REL.as_posix()} deve exportar `@[export {symbol}]`."
+            )
+
+    return errors
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
@@ -872,20 +1214,27 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help=(
             "Gera lean-llm-agi/AGIParams.lean, lean-llm-agi/AGIKernelParams.lean, "
-            "lean-llm-agi/agi_validators.h, arkhe-rsi-jax/agi_params.py e "
-            "safe-core-monorepo/crates/arkhe-rsi/src/agi_params.rs a partir de agi_params.json."
+            "lean-llm-agi/agi_validators.h, arkhe-rsi-jax/agi_params.py, "
+            "safe-core-monorepo/crates/arkhe-rsi/src/agi_params.rs e "
+            "safe-core-monorepo/crates/arkhe-agi-lean-bridge/src/abi.rs a partir de agi_params.json."
         ),
     )
     mode.add_argument(
         "--check",
         action="store_true",
-        help="Valida que os arquivos gerados, imports e hashes coincidem com agi_params.json.",
+        help="Valida que os arquivos gerados, exports Lean, imports e hashes coincidem com agi_params.json.",
     )
     parser.add_argument(
         "--root",
         type=Path,
         default=ROOT,
         help="Diretório raiz do repositório (padrão: raiz detectada automaticamente).",
+    )
+    parser.add_argument(
+        "--chain-root",
+        type=Path,
+        default=None,
+        help="Diretório raiz opcional de arkhe-chain para sincronizar ou validar kernel/arkhe-agi-lean-bridge/src/abi.rs.",
     )
     args = parser.parse_args(argv)
 
@@ -895,6 +1244,8 @@ def main(argv: list[str] | None = None) -> int:
     import sync_params
 
     forwarded = ["--scope", "agi", "--root", str(args.root)]
+    if args.chain_root is not None:
+        forwarded.extend(["--chain-root", str(args.chain_root)])
     if args.check:
         forwarded.append("--check")
     else:

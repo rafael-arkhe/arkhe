@@ -28,9 +28,9 @@ def _seed_workspace(tmp_path: Path) -> Path:
         "import Mathlib\nimport Boundary\nimport AGIParams\n",
         encoding="utf-8",
     )
-    (tmp_path / "lean-llm-agi" / "AGIKernel.lean").write_text(
-        "import Init\nimport AGIKernelParams\n",
-        encoding="utf-8",
+    shutil.copy2(
+        ROOT / "lean-llm-agi" / "AGIKernel.lean",
+        tmp_path / "lean-llm-agi" / "AGIKernel.lean",
     )
     (tmp_path / "lean-llm-agi" / "lakefile.toml").write_text(
         '[[lean_lib]]\nname = "AGIKernelParams"\n\n[[lean_lib]]\nname = "AGIParams"\n',
@@ -54,6 +54,9 @@ def _seed_workspace(tmp_path: Path) -> Path:
     (rust_src / "lib.rs").write_text("pub mod agi_params;\n", encoding="utf-8")
     (rust_src / "verifier.rs").write_text("let _ = agi_params::SAFETY_FLOOR;\n", encoding="utf-8")
     (rust_src / "rollback.rs").write_text("let _ = agi_params::SAFETY_FLOOR;\n", encoding="utf-8")
+    bridge_src = tmp_path / "safe-core-monorepo" / "crates" / "arkhe-agi-lean-bridge" / "src"
+    bridge_src.mkdir(parents=True, exist_ok=True)
+    (bridge_src / "lib.rs").write_text("mod abi;\n", encoding="utf-8")
     return tmp_path
 
 
@@ -66,6 +69,8 @@ def _stage_minimal_repo(tmp_path: Path) -> Path:
         sync_agi_params.C_HEADER_REL,
         sync_agi_params.PYTHON_MODULE_REL,
         sync_agi_params.RUST_MODULE_REL,
+        sync_agi_params.RUST_BRIDGE_ABI_REL,
+        sync_agi_params.RUST_BRIDGE_LIB_REL,
         sync_agi_params.LEAN_AGI_REL,
         sync_agi_params.LEAN_AGI_KERNEL_REL,
         sync_agi_params.LEAN_LAKEFILE_REL,
@@ -123,6 +128,7 @@ def test_check_fails_when_generated_python_file_is_edited(tmp_path: Path) -> Non
         sync_agi_params.C_HEADER_REL,
         sync_agi_params.PYTHON_MODULE_REL,
         sync_agi_params.RUST_MODULE_REL,
+        sync_agi_params.RUST_BRIDGE_ABI_REL,
     ],
 )
 def test_check_detects_manual_edit_drift(tmp_path: Path, target_rel: Path) -> None:
@@ -237,3 +243,21 @@ def test_rejects_invalid_kernel_bounds(
 
     with pytest.raises(ValueError, match=pattern):
         sync_agi_params.load_manifest(bad_manifest)
+
+
+def test_check_detects_missing_lean_verdict_code_or_export(tmp_path: Path) -> None:
+    root = _stage_minimal_repo(tmp_path)
+    agi_kernel = root / sync_agi_params.LEAN_AGI_KERNEL_REL
+    original = agi_kernel.read_text(encoding="utf-8")
+
+    agi_kernel.write_text(
+        original.replace("def CODE_ERR_CAUSAL_MARGIN : UInt8 := 17", "def CODE_ERR_CAUSAL_MARGIN : UInt8 := 99"),
+        encoding="utf-8",
+    )
+    assert sync_agi_params.main(["--check", "--root", str(root)]) == 1
+
+    agi_kernel.write_text(
+        original.replace("@[export arkhe_agi_validate_goal_drift]", ""),
+        encoding="utf-8",
+    )
+    assert sync_agi_params.main(["--check", "--root", str(root)]) == 1

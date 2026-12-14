@@ -102,6 +102,12 @@ fn to_proto_verdict_code(code: BridgeVerdictCode) -> ProtoVerdictCode {
         BridgeVerdictCode::ContractionViolated => ProtoVerdictCode::ContractionViolated,
         BridgeVerdictCode::EntropyOutOfBounds => ProtoVerdictCode::EntropyOutOfBounds,
         BridgeVerdictCode::LossDeltaExceeded => ProtoVerdictCode::LossDeltaExceeded,
+        BridgeVerdictCode::GoalDriftExceeded => ProtoVerdictCode::GoalDriftExceeded,
+        BridgeVerdictCode::PreferenceInconsistent => ProtoVerdictCode::PreferenceInconsistent,
+        BridgeVerdictCode::MetaGeneralizationGapExceeded => {
+            ProtoVerdictCode::MetaGeneralizationGapExceeded
+        }
+        BridgeVerdictCode::CausalInterventionMargin => ProtoVerdictCode::CausalInterventionMargin,
         BridgeVerdictCode::Unknown(_) => ProtoVerdictCode::Unknown,
     }
 }
@@ -220,5 +226,46 @@ impl FormalVerificationService for FormalVerificationGrpcService {
             protocol_version: PROTOCOL_VERSION.to_string(),
             verdict: Some(verdict),
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn to_proto_verdict_code_preserves_codes_14_through_17() {
+        assert_eq!(
+            to_proto_verdict_code(BridgeVerdictCode::GoalDriftExceeded),
+            ProtoVerdictCode::GoalDriftExceeded
+        );
+        assert_eq!(
+            to_proto_verdict_code(BridgeVerdictCode::PreferenceInconsistent),
+            ProtoVerdictCode::PreferenceInconsistent
+        );
+        assert_eq!(
+            to_proto_verdict_code(BridgeVerdictCode::MetaGeneralizationGapExceeded),
+            ProtoVerdictCode::MetaGeneralizationGapExceeded
+        );
+        assert_eq!(
+            to_proto_verdict_code(BridgeVerdictCode::CausalInterventionMargin),
+            ProtoVerdictCode::CausalInterventionMargin
+        );
+
+        for raw in 0u8..=17 {
+            let bridge = BridgeVerdictCode::from_raw(raw);
+            let proto = to_proto_verdict_code(bridge);
+            assert_ne!(
+                proto,
+                ProtoVerdictCode::Unknown,
+                "verdict code {raw} ({bridge}) must not fall back to Unknown"
+            );
+            assert_eq!(proto as i32, i32::from(raw));
+        }
+
+        assert_eq!(
+            to_proto_verdict_code(BridgeVerdictCode::from_raw(99)),
+            ProtoVerdictCode::Unknown
+        );
     }
 }

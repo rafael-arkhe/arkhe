@@ -144,6 +144,12 @@ WIRING_RULES: tuple[WiringRule, ...] = (
         pattern=re.compile(r"\bagi_params::", re.MULTILINE),
         description="referenciar constantes de `agi_params::`",
     ),
+    WiringRule(
+        scope="agi",
+        consumer_rel=sync_agi_params.RUST_BRIDGE_LIB_REL,
+        pattern=re.compile(r"^\s*(?:pub\s+)?mod\s+abi\s*;\s*$", re.MULTILINE),
+        description="declarar `mod abi;` para o contrato ABI gerado",
+    ),
 )
 
 
@@ -329,6 +335,12 @@ def build_targets(root: Path, scope: str = "all") -> list[tuple[Path, Path, str,
                     sync_agi_params.render_rust_module(agi_params),
                     sync_agi_params.MANIFEST_REL.as_posix(),
                 ),
+                (
+                    root / sync_agi_params.RUST_BRIDGE_ABI_REL,
+                    sync_agi_params.RUST_BRIDGE_ABI_REL,
+                    sync_agi_params.render_rust_bridge_abi_module(agi_params),
+                    sync_agi_params.MANIFEST_REL.as_posix(),
+                ),
             ]
         )
 
@@ -365,8 +377,15 @@ def main(argv: list[str] | None = None) -> int:
         default=ROOT,
         help="Diretório raiz do repositório (padrão: raiz detectada automaticamente).",
     )
+    parser.add_argument(
+        "--chain-root",
+        type=Path,
+        default=None,
+        help="Diretório raiz opcional de arkhe-chain para sincronizar ou validar kernel/arkhe-agi-lean-bridge/src/abi.rs.",
+    )
     args = parser.parse_args(argv)
     root = args.root.resolve()
+    chain_root = args.chain_root.resolve() if args.chain_root is not None else None
 
     try:
         targets = build_targets(root, scope=args.scope)
@@ -374,19 +393,38 @@ def main(argv: list[str] | None = None) -> int:
         print(f"::error::{exc}", file=sys.stderr)
         return 1
 
+    chain_abi_target: tuple[Path, str] | None = None
+    if chain_root is not None and args.scope in ("all", "agi"):
+        agi_params = sync_agi_params.load_manifest(root / sync_agi_params.MANIFEST_REL)
+        chain_abi_target = (
+            chain_root / sync_agi_params.CHAIN_BRIDGE_ABI_REL,
+            sync_agi_params.render_rust_bridge_abi_module(agi_params),
+        )
+
     if args.check:
         errors: list[str] = []
         for target_path, _, expected, manifest_name in targets:
             errors.extend(check_target(target_path, expected, root, manifest_name))
+        if chain_abi_target is not None:
+            chain_path, chain_expected = chain_abi_target
+            errors.extend(
+                check_target(
+                    chain_path,
+                    chain_expected,
+                    chain_root,
+                    sync_agi_params.MANIFEST_REL.as_posix(),
+                )
+            )
         errors.extend(check_wiring(root, scope=args.scope))
         if args.scope in ("all", "agi"):
+            errors.extend(sync_agi_params.check_lean_kernel_exports(root))
             errors.extend(check_build_manifest_hashes(root))
         if errors:
             for err in errors:
                 print(f"::error::{err}", file=sys.stderr)
             return 1
         print(
-            "ok: todos os parâmetros gerados, regras de wiring e hashes de build-manifest.json "
+            "ok: todos os parâmetros gerados, exports Lean, regras de wiring e hashes de build-manifest.json "
             f"estão sincronizados (escopo={args.scope})."
         )
         return 0
@@ -395,6 +433,12 @@ def main(argv: list[str] | None = None) -> int:
         target_path.parent.mkdir(parents=True, exist_ok=True)
         target_path.write_text(content, encoding="utf-8")
         print(f"Gerado: {rel_path.as_posix()}")
+
+    if chain_abi_target is not None:
+        chain_path, chain_expected = chain_abi_target
+        chain_path.parent.mkdir(parents=True, exist_ok=True)
+        chain_path.write_text(chain_expected, encoding="utf-8")
+        print(f"Gerado: {chain_path.as_posix()}")
 
     if args.scope in ("all", "agi") and update_build_manifest_hashes(root):
         print(f"Atualizado: {BUILD_MANIFEST_REL.as_posix()}")

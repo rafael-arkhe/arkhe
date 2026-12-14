@@ -14,8 +14,8 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use arkhe_agi_lean_bridge::{
-    quantize_e6, AgiKernelValidator, AgiRsiStepDeltaBounds, AgiRsiStepDeltaMetrics,
-    AgiStateMetrics, AgiTransitionMetrics, AgiVerdictCode,
+    quantize_e6_ceil, quantize_e6_floor, AgiKernelValidator, AgiRsiStepDeltaBounds,
+    AgiRsiStepDeltaMetrics, AgiStateMetrics, AgiTransitionMetrics, AgiVerdictCode,
 };
 use serde::{Deserialize, Serialize};
 
@@ -256,21 +256,21 @@ impl FormalGate {
             }
 
             let rsi_metrics = AgiRsiStepDeltaMetrics {
-                weight_norm_e6: quantize_e6(rsi_delta.weight_norm)
+                weight_norm_e6: quantize_e6_ceil(rsi_delta.weight_norm)
                     .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?,
-                loss_before_e6: quantize_e6(rsi_delta.loss_before)
+                loss_before_e6: quantize_e6_floor(rsi_delta.loss_before)
                     .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?,
-                loss_after_e6: quantize_e6(rsi_delta.loss_after)
+                loss_after_e6: quantize_e6_ceil(rsi_delta.loss_after)
                     .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?,
-                entropy_e6: quantize_e6(rsi_delta.entropy)
+                entropy_e6: quantize_e6_floor(rsi_delta.entropy)
                     .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?,
             };
             let rsi_bounds = AgiRsiStepDeltaBounds {
-                min_entropy_e6: quantize_e6(self.rsi_bounds.min_entropy)
+                min_entropy_e6: quantize_e6_ceil(self.rsi_bounds.min_entropy)
                     .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?,
-                max_entropy_e6: quantize_e6(self.rsi_bounds.max_entropy)
+                max_entropy_e6: quantize_e6_floor(self.rsi_bounds.max_entropy)
                     .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?,
-                max_loss_delta_e6: quantize_e6(self.rsi_bounds.max_loss_delta)
+                max_loss_delta_e6: quantize_e6_floor(self.rsi_bounds.max_loss_delta)
                     .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?,
             };
             let rsi_verdict = self
