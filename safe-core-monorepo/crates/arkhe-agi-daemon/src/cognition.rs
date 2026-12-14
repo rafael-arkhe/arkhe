@@ -7,7 +7,7 @@
 //! e [`arkhe_rsi::Registry`] para registrar propostas RSI atestadas antes da Camada 2.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use arkhe_agent_vm::{AAVMManager, AgentPolicy, LifecycleState};
@@ -16,7 +16,7 @@ use arkhe_core::{InMemoryAgentMemory, SafetyVerdict, SafetyVerifier};
 use arkhe_evidence_client::{EvidentialClient, FailClosedClient};
 use arkhe_inference::{ModelId, NullEngine, ToolDefinition};
 use arkhe_prompt_detector::{DetectionResult, DetectionVerdict, PromptInjectionDetector};
-use arkhe_rsi::{InMemoryRegistryBackend, Registry, SledRegistryBackend};
+use arkhe_rsi::{Registry, SledRegistryBackend};
 use arkhe_rsi_core::{CheckpointStatus, Digest, EvaluationResult, IterationRecord};
 use arkhe_session_evaluator::SessionEvaluator;
 use arkhe_web3_security::agents::EvidenceBus;
@@ -400,6 +400,23 @@ impl SafetyVerifier for AttestedDryRunVerifier {
     }
 }
 
+/// Retorna o caminho padrão persistente do banco `sled` do registro RSI,
+/// utilizando `$XDG_STATE_HOME/arkhe-agi-daemon/rsi-registry`, com fallback para
+/// `$XDG_RUNTIME_DIR/arkhe-agi-daemon/rsi-registry` ou
+/// `/var/lib/arkhe-agi-daemon/rsi-registry`.
+pub fn default_rsi_registry_path() -> PathBuf {
+    for var in ["XDG_STATE_HOME", "XDG_RUNTIME_DIR"] {
+        if let Some(base) = std::env::var_os(var) {
+            if !base.is_empty() {
+                return PathBuf::from(base)
+                    .join("arkhe-agi-daemon")
+                    .join("rsi-registry");
+            }
+        }
+    }
+    PathBuf::from("/var/lib/arkhe-agi-daemon/rsi-registry")
+}
+
 /// Estágio cognitivo integrando [`AgiCoordinator`], [`PromptSafetyVerifier`],
 /// [`AttestedDryRunVerifier`] e [`arkhe_rsi::Registry`].
 pub struct CognitiveStage {
@@ -424,13 +441,25 @@ impl CognitiveStage {
         Self::with_attestation_verifier(session_id, Arc::new(AttestationVerifier::empty()))
     }
 
-    /// Inicializa o estágio cognitivo com um [`AttestationVerifier`] contendo chaves fixadas.
+    /// Inicializa o estágio cognitivo com um [`AttestationVerifier`] contendo chaves fixadas,
+    /// utilizando [`SledRegistryBackend`] no caminho configurado em `ARKHE_RSI_REGISTRY_PATH`
+    /// (quando definido) ou em um diretório isolado por instância sob o diretório temporário.
     pub fn with_attestation_verifier(
         session_id: &str,
         attestation_verifier: Arc<AttestationVerifier>,
     ) -> Self {
-        let registry = Registry::new(Box::new(InMemoryRegistryBackend::new()), 0.05);
-        Self::from_registry(session_id, attestation_verifier, registry)
+        let registry_path = std::env::var_os("ARKHE_RSI_REGISTRY_PATH")
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                std::env::temp_dir().join(format!("arkhe-agi-daemon-rsi-{}", uuid::Uuid::new_v4()))
+            });
+        Self::with_attestation_verifier_and_registry_path(
+            session_id,
+            attestation_verifier,
+            registry_path,
+        )
+        .expect("falha ao inicializar SledRegistryBackend do CognitiveStage")
     }
 
     /// Inicializa o estágio cognitivo com um [`AttestationVerifier`] e um

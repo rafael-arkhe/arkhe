@@ -12,11 +12,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use arkhe_agi_daemon::{
-    default_unix_socket_path, spawn_tcp_server, spawn_unix_server, ArkheChainAdapter,
-    AttestationVerifier, AttestationVerifierConfig, AuthPolicy, CapabilityToken, CognitiveStage,
-    DeterministicContainment, EvidenceStage, ExecutionStage, FormalGate, HttpArkheChainAdapter,
-    LeanBridgeValidator, OrchestrationPipeline, PinnedEvaluatorKey, RsiPolicyBounds,
-    UnconfiguredArkheChainAdapter,
+    default_rsi_registry_path, default_unix_socket_path, spawn_tcp_server, spawn_unix_server,
+    ArkheChainAdapter, AttestationVerifier, AttestationVerifierConfig, AuthPolicy, CapabilityToken,
+    CognitiveStage, DeterministicContainment, EvidenceStage, ExecutionStage, FormalGate,
+    HttpArkheChainAdapter, LeanBridgeValidator, OrchestrationPipeline, PinnedEvaluatorKey,
+    RsiPolicyBounds, UnconfiguredArkheChainAdapter,
 };
 use arkhe_evidence_client::{MtlsClientConfig, PinnedEnclaveTrust, SpiffeIdentity};
 use clap::Parser;
@@ -127,6 +127,13 @@ struct Cli {
     /// Delta máximo de perda constitucional fixado no daemon para passos RSI.
     #[arg(long, env = "ARKHE_RSI_MAX_LOSS_DELTA", default_value_t = 0.10)]
     rsi_max_loss_delta: f64,
+
+    /// Caminho persistente do banco `sled` utilizado pelo registro RSI do estágio cognitivo
+    /// (padrão: `$XDG_STATE_HOME/arkhe-agi-daemon/rsi-registry`,
+    /// `$XDG_RUNTIME_DIR/arkhe-agi-daemon/rsi-registry` ou
+    /// `/var/lib/arkhe-agi-daemon/rsi-registry`).
+    #[arg(long, env = "ARKHE_RSI_REGISTRY_PATH")]
+    rsi_registry_path: Option<PathBuf>,
 }
 
 fn build_attestation_verifier(cli: &Cli) -> Result<Arc<AttestationVerifier>, String> {
@@ -239,8 +246,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let evidence_client = evidence.client();
 
     let attestation_verifier = build_attestation_verifier(&cli)?;
-    let cognition =
-        CognitiveStage::with_attestation_verifier("arkhe-agi-daemon", attestation_verifier);
+    let rsi_registry_path = cli
+        .rsi_registry_path
+        .clone()
+        .unwrap_or_else(default_rsi_registry_path);
+    let cognition = CognitiveStage::with_attestation_verifier_and_registry_path(
+        "arkhe-agi-daemon",
+        attestation_verifier,
+        &rsi_registry_path,
+    )?;
+    tracing::info!(
+        rsi_registry_path = %rsi_registry_path.display(),
+        "registro RSI persistente aberto com SledRegistryBackend"
+    );
     let default_tokens = vec![CapabilityToken {
         token_id: "cap-operator-default".to_string(),
         subject: "operator".to_string(),

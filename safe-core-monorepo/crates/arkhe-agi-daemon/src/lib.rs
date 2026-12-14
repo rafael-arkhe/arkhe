@@ -44,8 +44,8 @@ pub use attestation::{
     MeasuredRsiDelta, PinnedEvaluatorKey, SignedMetricAttestation, VerifiedAttestation,
 };
 pub use cognition::{
-    AttestedDryRunVerifier, CognitiveProposal, CognitiveStage, MeasuredMetrics,
-    PromptSafetyVerifier, ProposedToolCall, RsiProposalInput,
+    default_rsi_registry_path, AttestedDryRunVerifier, CognitiveProposal, CognitiveStage,
+    MeasuredMetrics, PromptSafetyVerifier, ProposedToolCall, RsiProposalInput,
 };
 pub use containment::{
     canonical_intent_hash_hex, canonical_tool_arguments_hash_hex, CapabilityToken,
