@@ -111,7 +111,13 @@ def test_summarize_paired_detects_consistent_per_seed_gain_despite_seed_variance
     assert summary["baseline_wins"] == 0
     assert summary["ties"] == 0
     assert summary["p_value"] < 0.001
-    assert summary["ci_95_low"] > 0.0
+    assert summary["stats_schema_version"] == it.STATS_SCHEMA_VERSION
+    assert "ci_95_low" not in summary and "ci_95_high" not in summary
+    assert summary["ci_nominal"]["level_pct"] == pytest.approx(95.0)
+    assert summary["ci_nominal"]["low"] > 0.0
+    assert summary["ci_adjusted"]["level_pct"] == pytest.approx(95.0)
+    assert summary["ci_adjusted"]["method"] == "bonferroni"
+    assert summary["ci_adjusted"]["low"] > 0.0
 
     # Symmetric case: baseline consistently better
     summary_rev = it.summarize_paired(interf, base)
@@ -144,9 +150,18 @@ def test_summarize_paired_bonferroni_adjustment():
     assert unadj["verdict"] == "interference BETTER"
 
     adj = it.summarize_paired(base, interf, alpha=0.05, n_comparisons=8)
+    assert adj["stats_schema_version"] == it.STATS_SCHEMA_VERSION
     assert adj["alpha"] == pytest.approx(0.05)
     assert adj["alpha_adjusted"] == pytest.approx(0.05 / 8)
     assert adj["n_comparisons"] == 8
+    assert adj["n_tests"] == 8
+    assert adj["family_size"] == 8
+    assert adj["ci_nominal"]["level_pct"] == pytest.approx(95.0)
+    assert adj["ci_adjusted"]["level_pct"] == pytest.approx(100.0 * (1.0 - 0.05 / 8))
+    assert adj["ci_adjusted"]["method"] == "bonferroni"
+    assert adj["ci_adjusted"]["low"] <= adj["ci_nominal"]["low"]
+    assert adj["ci_adjusted"]["high"] >= adj["ci_nominal"]["high"]
+    assert "ci_95_low" not in adj and "ci_95_high" not in adj
     assert adj["p_value_adjusted"] == pytest.approx(min(1.0, unadj["p_value"] * 8))
     assert adj["separated"] is False
     assert adj["verdict"] == "TIE (not significant)"
@@ -167,11 +182,22 @@ def test_holm_bonferroni_and_multi_regime_p_value_adjusted():
         {
             "id": f"R{i}",
             "paired": {
+                "stats_schema_version": it.STATS_SCHEMA_VERSION,
                 "n_seeds": 10,
                 "p_value": p,
                 "p_value_adjusted": min(1.0, p * len(raw)),
-                "ci_95_low": 0.01,
-                "ci_95_high": 0.05,
+                "ci_nominal": {
+                    "level_pct": 95.0,
+                    "low": 0.015,
+                    "high": 0.045,
+                    "method": "bootstrap_percentile",
+                },
+                "ci_adjusted": {
+                    "level_pct": 100.0 * (1.0 - 0.05 / len(raw)),
+                    "low": 0.01,
+                    "high": 0.05,
+                    "method": "bonferroni",
+                },
             },
         }
         for i, p in enumerate(raw)
@@ -183,6 +209,116 @@ def test_holm_bonferroni_and_multi_regime_p_value_adjusted():
         assert paired["p_value_raw"] == pytest.approx(p_raw)
         assert paired["p_value_holm"] == pytest.approx(p_expected)
         assert paired["p_value_adjusted"] == pytest.approx(p_expected)
+        assert paired["n_tests"] == len(raw)
+        assert paired["n_comparisons"] == len(raw)
+        assert paired["family_size"] == len(raw)
+        assert paired["ci_adjusted"]["level_pct"] == pytest.approx(100.0 * (1.0 - 0.05 / len(raw)))
+
+
+@pytest.mark.fast
+def test_parse_regimes_validation_and_canonical_order():
+    assert it.parse_regimes(["R0_ADD,R0"], suite="stress") == ["R0", "R0_ADD"]
+    assert it.parse_regimes(["Rc", "R0"], suite="stress") == ["R0", "Rc"]
+    assert it.parse_regimes(["4-way,2-way"], suite="order-trend") == ["2-way", "4-way"]
+    assert len(it.parse_regimes(None, suite="all")) == 11
+    with pytest.raises(ValueError, match="Unknown regime"):
+        it.parse_regimes(["2-way"], suite="stress")
+    with pytest.raises(ValueError, match="Duplicate regime"):
+        it.parse_regimes(["R0,R0"], suite="stress")
+
+
+@pytest.mark.fast
+def test_merge_ablation_reports_rejects_provenance_and_hyperparam_mismatch():
+    def _make_shard(regime_id, task, commit="a" * 40, seeds=(0, 1, 2), steps=10):
+        hp = it.rsi_provenance.build_interference_hyperparams(
+            steps=steps,
+            batch_size=it.BATCH,
+            eval_n=it.EVAL_N,
+            lr=it.LR,
+            max_grad_norm=it.DEFAULT_MAX_GRAD_NORM,
+            seq_len=it.SEQ_LEN,
+            alpha=it.DEFAULT_ALPHA,
+            alpha_adjusted=it.DEFAULT_ALPHA,
+            n_comparisons=1,
+            bootstrap_resamples=it.DEFAULT_BOOTSTRAP_RESAMPLES,
+            bootstrap_seed=it.DEFAULT_BOOTSTRAP_SEED,
+        )
+        base = [0.2, 0.22, 0.18][: len(seeds)]
+        interf = [0.1, 0.11, 0.09][: len(seeds)]
+        reg = {
+            "id": regime_id,
+            "label": regime_id,
+            "suite": "stress",
+            "task": task,
+            "dim": 8,
+            "seq_len": it.SEQ_LEN,
+            "n_mark": 2,
+            "freeze_attn": False,
+            "n_params": 100,
+            "seeds": list(seeds),
+            "baseline": {
+                "mse_per_seed": base,
+                "r2_per_seed": [0.8] * len(seeds),
+                "mse_mean": float(np.mean(base)),
+                "mse_std": float(np.std(base)),
+                "r2_mean": 0.8,
+                "r2_std": 0.0,
+                "max_raw_grad_norm": 1.0,
+                "max_clipped_grad_norm": 1.0,
+            },
+            "interference": {
+                "mse_per_seed": interf,
+                "r2_per_seed": [0.9] * len(seeds),
+                "mse_mean": float(np.mean(interf)),
+                "mse_std": float(np.std(interf)),
+                "r2_mean": 0.9,
+                "r2_std": 0.0,
+                "max_raw_grad_norm": 1.0,
+                "max_clipped_grad_norm": 1.0,
+            },
+            "paired": it.summarize_paired(base, interf, n_comparisons=1),
+            "non_finite_count": 0,
+        }
+        return it.rsi_provenance.build_interference_report(
+            status="ok",
+            suite="stress",
+            seeds=list(seeds),
+            hyperparams=hp,
+            suites={"stress": [reg]},
+            regimes=[reg],
+            non_finite_count=0,
+            stats_schema_version=it.STATS_SCHEMA_VERSION,
+            git_commit=commit,
+        )
+
+    s0 = _make_shard("R0", "mul", commit="a" * 40)
+    s1_bad_commit = _make_shard("R0_ADD", "add", commit="b" * 40)
+    with pytest.raises(ValueError, match="git_commit"):
+        it.merge_ablation_reports([s0, s1_bad_commit])
+
+    s1_bad_seeds = _make_shard("R0_ADD", "add", seeds=(0, 1))
+    with pytest.raises(ValueError, match="seeds"):
+        it.merge_ablation_reports([s0, s1_bad_seeds])
+
+    s1_bad_steps = _make_shard("R0_ADD", "add", steps=20)
+    with pytest.raises(ValueError, match="steps"):
+        it.merge_ablation_reports([s0, s1_bad_steps])
+
+    s1_dup = _make_shard("R0", "mul")
+    with pytest.raises(ValueError, match="Duplicate regime"):
+        it.merge_ablation_reports([s0, s1_dup])
+
+    s1_ok = _make_shard("R0_ADD", "add")
+    merged = it.merge_ablation_reports([s1_ok, s0])
+    assert [r["id"] for r in merged["regimes"]] == ["R0", "R0_ADD"]
+    assert merged["stats_schema_version"] == it.STATS_SCHEMA_VERSION
+    assert merged["hyperparams"]["n_comparisons"] == 2
+    for r in merged["regimes"]:
+        p = r["paired"]
+        assert p["n_comparisons"] == 2
+        assert p["n_tests"] == 2
+        assert p["family_size"] == 2
+        assert p["ci_adjusted"]["level_pct"] == pytest.approx(100.0 * (1.0 - 0.05 / 2))
 
 
 # ==============================================================================
@@ -378,6 +514,7 @@ def test_cli_all_suite_json_and_text_outputs(tmp_path):
     rsi_evidence.validate_provenance_envelope(report)
     assert report["schema_version"] == rsi_evidence.PROVENANCE_SCHEMA_VERSION
     assert report["artifact_kind"] == "interference_ablation_report"
+    assert report["stats_schema_version"] == it.STATS_SCHEMA_VERSION
     assert report["status"] == "ok"
     assert report["suite"] == "all"
     assert report["seeds"] == [0, 1]
@@ -405,12 +542,98 @@ def test_cli_all_suite_json_and_text_outputs(tmp_path):
         assert reg["interference"]["max_clipped_grad_norm"] <= 0.5 + 1e-4
         p = reg["paired"]
         assert len(p["deltas"]) == 2
-        assert "p_value" in p and "ci_95_low" in p and "ci_95_high" in p
+        assert p["stats_schema_version"] == it.STATS_SCHEMA_VERSION
+        assert "ci_95_low" not in p and "ci_95_high" not in p
+        assert p["ci_nominal"]["level_pct"] == pytest.approx(95.0)
+        assert p["ci_adjusted"]["level_pct"] == pytest.approx(100.0 * (1.0 - it.DEFAULT_ALPHA / 11))
+        assert p["ci_adjusted"]["method"] == "bonferroni"
+        assert "p_value" in p and "p_value_raw" in p
         assert p["p_value_adjusted"] == pytest.approx(p["p_value_holm"])
         assert p["n_comparisons"] == 11
+        assert p["n_tests"] == 11
+        assert p["family_size"] == 11
         assert p["alpha_adjusted"] == pytest.approx(it.DEFAULT_ALPHA / 11)
         assert "interference_wins" in p and "verdict" in p
+        assert "verdict_holm" in p and "verdict_bh" in p
         assert reg["non_finite_count"] == 0
+
+
+@pytest.mark.slow
+def test_cli_sharded_regimes_merge_matches_monolithic_stress(tmp_path):
+    script = os.path.join(os.path.dirname(__file__), "interference_transformer.py")
+    mono_json = tmp_path / "mono.json"
+    subprocess.run(
+        [
+            sys.executable,
+            script,
+            "--suite",
+            "stress",
+            "--steps",
+            "2",
+            "--seeds",
+            "0..1",
+            "--json-out",
+            str(mono_json),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    shard_specs = ["R0,R0_ADD", "Ra,Ra_ADD", "Rb,Rb_ADD", "Rc,Rc_ADD"]
+    shard_paths = []
+    for idx, regimes_arg in enumerate(shard_specs):
+        sp = tmp_path / f"shard_{idx}.json"
+        subprocess.run(
+            [
+                sys.executable,
+                script,
+                "--suite",
+                "stress",
+                "--regimes",
+                regimes_arg,
+                "--steps",
+                "2",
+                "--seeds",
+                "0..1",
+                "--json-out",
+                str(sp),
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        shard_paths.append(str(sp))
+
+    merged_json = tmp_path / "merged.json"
+    subprocess.run(
+        [
+            sys.executable,
+            script,
+            "--merge-reports",
+            *shard_paths,
+            "--json-out",
+            str(merged_json),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    mono = json.loads(mono_json.read_text(encoding="utf-8"))
+    merged = json.loads(merged_json.read_text(encoding="utf-8"))
+
+    assert merged["suite"] == mono["suite"] == "stress"
+    assert merged["seeds"] == mono["seeds"]
+    assert merged["stats_schema_version"] == mono["stats_schema_version"] == 2
+    assert merged["hyperparams"] == mono["hyperparams"]
+    assert len(merged["regimes"]) == len(mono["regimes"]) == 8
+
+    for m_reg, s_reg in zip(mono["regimes"], merged["regimes"]):
+        assert s_reg["id"] == m_reg["id"]
+        assert s_reg["baseline"] == m_reg["baseline"]
+        assert s_reg["interference"] == m_reg["interference"]
+        assert s_reg["paired"] == m_reg["paired"]
 
 
 @pytest.mark.slow

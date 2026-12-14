@@ -186,6 +186,7 @@ def build_interference_report(
     suites: Mapping[str, Any],
     regimes: Sequence[Mapping[str, Any]],
     non_finite_count: int,
+    stats_schema_version: int = 2,
     script_version: str = "interference-transformer-v1",
     error: Mapping[str, Any] | None = None,
     git_commit: str | None = None,
@@ -205,6 +206,7 @@ def build_interference_report(
         repo_dir=repo_dir,
     )
     payload_fields: dict[str, Any] = {
+        "stats_schema_version": int(stats_schema_version),
         "status": str(status),
         "suite": str(suite),
         "seeds": [int(s) for s in seeds],

@@ -193,6 +193,230 @@ def test_validator_rejects_ablation_without_add_control_or_insufficient_seeds(tm
         validator.validate_ablation_outputs(tmp_path, min_seeds=10)
 
 
+def _make_v2_stress_report(
+    *,
+    seeds: list[int] | None = None,
+    steps: int = 400,
+    rb_sig_holm: bool = True,
+    rb_mean_delta: float = 0.22,
+    r0_add_sig_holm: bool = False,
+    ra_add_sig_holm: bool = True,
+) -> dict:
+    """Build a synthetic schema v2 stress ablation report matching the 8 stress regimes."""
+    seeds_list = list(range(8)) if seeds is None else list(seeds)
+    n_tests = 8
+    alpha = 0.05
+    alpha_adj = alpha / n_tests
+    adj_lvl = 100.0 * (1.0 - alpha_adj)
+
+    specs = [
+        ("R0", "mul", 0.0385, False, "TIE (not significant)"),
+        (
+            "R0_ADD",
+            "add",
+            0.0009,
+            r0_add_sig_holm,
+            "interference BETTER" if r0_add_sig_holm else "TIE (not significant)",
+        ),
+        ("Ra", "mul", 0.0175, False, "TIE (not significant)"),
+        (
+            "Ra_ADD",
+            "add",
+            0.0131,
+            ra_add_sig_holm,
+            "interference BETTER" if ra_add_sig_holm else "TIE (not significant)",
+        ),
+        (
+            "Rb",
+            "mul",
+            rb_mean_delta,
+            rb_sig_holm,
+            "interference BETTER" if rb_sig_holm else "TIE (not significant)",
+        ),
+        ("Rb_ADD", "add", 0.0071, False, "TIE (not significant)"),
+        ("Rc", "mul", 0.1220, False, "TIE (not significant)"),
+        ("Rc_ADD", "add", -0.0005, False, "TIE (not significant)"),
+    ]
+    regimes = []
+    for rid, task, md, sig_holm, verdict_holm in specs:
+        p_holm = 0.01 if sig_holm else 0.4
+        regimes.append(
+            {
+                "id": rid,
+                "label": rid,
+                "suite": "stress",
+                "task": task,
+                "dim": 8 if rid.startswith("Rc") else 32,
+                "seq_len": 10,
+                "n_mark": 3 if rid.startswith("Rb") else 2,
+                "freeze_attn": rid.startswith("Ra"),
+                "n_params": 521 if rid.startswith("Rc") else 7457,
+                "seeds": seeds_list,
+                "baseline": {
+                    "mse_per_seed": [0.5] * len(seeds_list),
+                    "r2_per_seed": [0.8] * len(seeds_list),
+                    "mse_mean": 0.5,
+                    "mse_std": 0.05,
+                    "r2_mean": 0.8,
+                    "r2_std": 0.02,
+                    "max_raw_grad_norm": 1.0,
+                    "max_clipped_grad_norm": 1.0,
+                },
+                "interference": {
+                    "mse_per_seed": [0.5 - md] * len(seeds_list),
+                    "r2_per_seed": [0.9] * len(seeds_list),
+                    "mse_mean": 0.5 - md,
+                    "mse_std": 0.05,
+                    "r2_mean": 0.9,
+                    "r2_std": 0.02,
+                    "max_raw_grad_norm": 1.0,
+                    "max_clipped_grad_norm": 1.0,
+                },
+                "paired": {
+                    "stats_schema_version": 2,
+                    "n_seeds": len(seeds_list),
+                    "deltas": [md] * len(seeds_list),
+                    "mean_delta": md,
+                    "std_delta": 0.01,
+                    "rel_reduction_pct": 20.0,
+                    "t_stat": 3.0,
+                    "p_value": p_holm / n_tests,
+                    "p_value_raw": p_holm / n_tests,
+                    "p_value_bonferroni": p_holm,
+                    "p_value_adjusted": p_holm,
+                    "p_value_holm": p_holm,
+                    "p_value_bh": p_holm,
+                    "ci_nominal": {
+                        "level_pct": 95.0,
+                        "low": md - 0.01,
+                        "high": md + 0.01,
+                        "method": "bootstrap_percentile",
+                    },
+                    "ci_adjusted": {
+                        "level_pct": adj_lvl,
+                        "low": md - 0.02,
+                        "high": md + 0.02,
+                        "method": "bonferroni",
+                    },
+                    "interference_wins": len(seeds_list) if md > 0 else 0,
+                    "baseline_wins": 0 if md > 0 else len(seeds_list),
+                    "ties": 0,
+                    "alpha": alpha,
+                    "alpha_adjusted": alpha_adj,
+                    "family_size": n_tests,
+                    "n_comparisons": n_tests,
+                    "n_tests": n_tests,
+                    "verdict": verdict_holm,
+                    "separated": sig_holm,
+                    "significant_holm": sig_holm,
+                    "significant_bh": sig_holm,
+                    "verdict_holm": verdict_holm,
+                    "verdict_bh": verdict_holm,
+                },
+                "non_finite_count": 0,
+            }
+        )
+    return {
+        "stats_schema_version": 2,
+        "status": "ok",
+        "suite": "stress",
+        "seeds": seeds_list,
+        "non_finite_count": 0,
+        "hyperparams": {
+            "steps": steps,
+            "lr": 0.002,
+            "max_grad_norm": 1.0,
+            "alpha": alpha,
+            "alpha_adjusted": alpha_adj,
+            "n_comparisons": n_tests,
+        },
+        "suites": {"stress": regimes},
+        "regimes": regimes,
+    }
+
+
+def test_validator_enforces_stats_schema_v2_and_rejects_legacy_ci_keys(tmp_path):
+    baseline_path = RSI_DIR / "baselines" / "interference_stress_baseline.json"
+    assert baseline_path.exists()
+
+    good_report = _make_v2_stress_report()
+    json_path = tmp_path / "ablation_all.json"
+    json_path.write_text(json.dumps(good_report), encoding="utf-8")
+    validator.emit_split_ablation_reports(
+        json_path, tmp_path / "stress_results.txt", tmp_path / "order_trend.txt"
+    )
+    stress_text = (tmp_path / "stress_results.txt").read_text(encoding="utf-8")
+    assert "95.0% CI (nominal)" in stress_text
+    assert "99.38% CI (bonferroni)" in stress_text
+    assert "bonf=[" in stress_text and "holm=[" in stress_text and "bh=[" in stress_text
+
+    summary = validator.validate_ablation_outputs(
+        tmp_path, min_seeds=None, baseline_path=baseline_path
+    )
+    assert summary["stats_schema_version"] == 2
+    assert summary["family_size"] == 8
+    assert summary["baseline"]["significant_mul_regimes"] == ["Rb"]
+
+    # Reject legacy ci_95_low key
+    legacy = json.loads(json.dumps(good_report))
+    legacy["regimes"][0]["paired"]["ci_95_low"] = 0.01
+    json_path.write_text(json.dumps(legacy), encoding="utf-8")
+    with pytest.raises(validator.ArtifactValidationError, match="ci_95_low"):
+        validator.validate_ablation_outputs(tmp_path, min_seeds=None, baseline_path=baseline_path)
+
+    # Reject missing/wrong stats_schema_version
+    wrong_ver = json.loads(json.dumps(good_report))
+    wrong_ver["stats_schema_version"] = 1
+    json_path.write_text(json.dumps(wrong_ver), encoding="utf-8")
+    with pytest.raises(validator.ArtifactValidationError, match="stats_schema_version"):
+        validator.validate_ablation_outputs(tmp_path, min_seeds=None, baseline_path=baseline_path)
+
+    # Reject family_size / n_comparisons mismatch
+    bad_family = json.loads(json.dumps(good_report))
+    bad_family["regimes"][0]["paired"]["n_tests"] = 3
+    json_path.write_text(json.dumps(bad_family), encoding="utf-8")
+    with pytest.raises(validator.ArtifactValidationError, match="tamanho de familia"):
+        validator.validate_ablation_outputs(tmp_path, min_seeds=None, baseline_path=baseline_path)
+
+
+def test_validator_baseline_gate_fails_on_mul_regression_and_add_false_positive(tmp_path):
+    baseline_path = RSI_DIR / "baselines" / "interference_stress_baseline.json"
+    json_path = tmp_path / "ablation_all.json"
+
+    # 1. Synthetic MUL separation regression (0 significant MUL regimes < min 1)
+    mul_reg = _make_v2_stress_report(rb_sig_holm=False)
+    json_path.write_text(json.dumps(mul_reg), encoding="utf-8")
+    validator.emit_split_ablation_reports(
+        json_path, tmp_path / "stress_results.txt", tmp_path / "order_trend.txt"
+    )
+    with pytest.raises(validator.ArtifactValidationError, match="regressao de separacao MUL"):
+        validator.validate_ablation_outputs(tmp_path, min_seeds=None, baseline_path=baseline_path)
+
+    # 2. Synthetic MUL mean_delta regression below floor
+    delta_reg = _make_v2_stress_report(rb_sig_holm=True, rb_mean_delta=0.05)
+    json_path.write_text(json.dumps(delta_reg), encoding="utf-8")
+    with pytest.raises(validator.ArtifactValidationError, match="regressao em mean_delta"):
+        validator.validate_ablation_outputs(tmp_path, min_seeds=None, baseline_path=baseline_path)
+
+    # 3. Synthetic ADD false-positive leakage above ceiling (2 significant ADD controls > max 1)
+    add_leak = _make_v2_stress_report(r0_add_sig_holm=True, ra_add_sig_holm=True)
+    json_path.write_text(json.dumps(add_leak), encoding="utf-8")
+    with pytest.raises(validator.ArtifactValidationError, match="vazamento em controles ADD"):
+        validator.validate_ablation_outputs(tmp_path, min_seeds=None, baseline_path=baseline_path)
+
+    # 4. CLI exit code is non-zero when baseline is violated
+    rc = validator.main(
+        [
+            "--artifact-dir",
+            str(tmp_path),
+            "--require-ablation",
+            "--baseline",
+            str(baseline_path),
+        ]
+    )
+    assert rc == 1
+
+
 def test_validator_enforces_synced_agi_safety_metrics(tmp_path):
     import agi_params
 

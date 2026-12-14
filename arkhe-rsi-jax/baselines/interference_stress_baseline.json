@@ -1,0 +1,76 @@
+{
+  "schema_version": "arkhe.rsi.interference_stress_baseline.v1",
+  "stats_schema_version": 2,
+  "suite": "stress",
+  "description": "Contrato estatistico versionado para o gate bloqueante de CI da ablacao de interferencia (8 regimes de estresse em matriz paralela).",
+  "calibration": {
+    "steps": 400,
+    "seeds": [0, 1, 2, 3, 4, 5, 6, 7],
+    "alpha": 0.05,
+    "notes": "Calibrado em CPU (JAX_PLATFORMS=cpu) via execucao limpa de referencia em 4 shards paralelos de 2 regimes (~2.5 min de tempo de relogio por shard). Rb atinge separacao significativa via Holm (p_holm=0.0332, 8/8 vitorias); Ra_ADD (atencao congelada) e o unico controle ADD significativo observado na referencia (p_holm=0.0138), portanto o teto de falsos positivos em ADD e fixado em 1 para bloquear qualquer vazamento nos controles com atencao treinada (R0_ADD, Rb_ADD, Rc_ADD)."
+  },
+  "requirements": {
+    "min_seeds": 8,
+    "min_steps": 400,
+    "required_regimes": [
+      "R0",
+      "R0_ADD",
+      "Ra",
+      "Ra_ADD",
+      "Rb",
+      "Rb_ADD",
+      "Rc",
+      "Rc_ADD"
+    ],
+    "significance_method": "holm",
+    "min_significant_mul_regimes": 1,
+    "max_significant_add_controls": 1,
+    "mean_delta_regression_tolerance": 0.05
+  },
+  "regimes": {
+    "R0": {
+      "task": "mul",
+      "reference_mean_delta": 0.0385,
+      "min_mean_delta": 0.015,
+      "max_regression_delta": 0.025
+    },
+    "R0_ADD": {
+      "task": "add",
+      "reference_mean_delta": 0.0009,
+      "max_abs_mean_delta": 0.01
+    },
+    "Ra": {
+      "task": "mul",
+      "reference_mean_delta": 0.0175,
+      "min_mean_delta": -0.01,
+      "max_regression_delta": 0.03
+    },
+    "Ra_ADD": {
+      "task": "add",
+      "reference_mean_delta": 0.0131,
+      "max_abs_mean_delta": 0.03
+    },
+    "Rb": {
+      "task": "mul",
+      "reference_mean_delta": 0.22,
+      "min_mean_delta": 0.14,
+      "max_regression_delta": 0.08
+    },
+    "Rb_ADD": {
+      "task": "add",
+      "reference_mean_delta": 0.0071,
+      "max_abs_mean_delta": 0.025
+    },
+    "Rc": {
+      "task": "mul",
+      "reference_mean_delta": 0.122,
+      "min_mean_delta": 0.04,
+      "max_regression_delta": 0.085
+    },
+    "Rc_ADD": {
+      "task": "add",
+      "reference_mean_delta": -0.0005,
+      "max_abs_mean_delta": 0.015
+    }
+  }
+}

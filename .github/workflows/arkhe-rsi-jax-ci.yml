@@ -405,12 +405,58 @@ jobs:
             /tmp/rsi-ci-evidence/agi_trajectory_compliance.json
           retention-days: 14
 
+  rsi-interference-changes:
+    name: Detect arkhe-rsi-jax changes for interference matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run_matrix: ${{ steps.filter.outputs.run_matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check if arkhe-rsi-jax or workflow changed
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "${EVENT_NAME}" != "pull_request" ]]; then
+            echo "run_matrix=true" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          if git diff --name-only "${BASE_SHA}...${HEAD_SHA}" | grep -Eq '^(arkhe-rsi-jax/|\.github/workflows/arkhe-rsi-jax-ci\.yml$)'; then
+            echo "run_matrix=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "run_matrix=false" >> "${GITHUB_OUTPUT}"
+          fi
+
   rsi-interference-tests:
-    name: RSI interference transformer ablation tests (CPU)
+    name: RSI interference stress shard ${{ matrix.shard }} (${{ matrix.regimes }})
+    needs: [rsi-interference-changes]
+    if: ${{ needs.rsi-interference-changes.outputs.run_matrix == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: '0'
+            regimes: 'R0,R0_ADD'
+          - shard: '1'
+            regimes: 'Ra,Ra_ADD'
+          - shard: '2'
+            regimes: 'Rb,Rb_ADD'
+          - shard: '3'
+            regimes: 'Rc,Rc_ADD'
     env:
       JAX_PLATFORMS: cpu
+      SHARD_ID: ${{ matrix.shard }}
+      SHARD_REGIMES: ${{ matrix.regimes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -424,12 +470,104 @@ jobs:
 
       - name: Install pinned arkhe-rsi-jax CPU and dev dependencies
         run: |
+          set -euo pipefail
           python -m pip install --upgrade pip
           python -m pip install --no-cache-dir "./arkhe-rsi-jax[dev]"
 
+      - name: Run interference stress shard
+        working-directory: arkhe-rsi-jax
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/rsi-interference-shard
+          python interference_transformer.py \
+            --suite stress \
+            --regimes "${SHARD_REGIMES}" \
+            --steps 400 \
+            --seeds 0..7 \
+            --json-out "/tmp/rsi-interference-shard/shard_${SHARD_ID}.json"
+
+      - name: Upload interference shard report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rsi-interference-shard-${{ matrix.shard }}
+          path: /tmp/rsi-interference-shard/shard_${{ matrix.shard }}.json
+          retention-days: 7
+          if-no-files-found: error
+
+  rsi-interference-gate:
+    name: RSI interference aggregate FWER & baseline gate (CPU)
+    needs: [rsi-interference-changes, rsi-interference-tests]
+    if: ${{ needs.rsi-interference-changes.outputs.run_matrix == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      JAX_PLATFORMS: cpu
+      EXPECTED_COMMIT: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: 'arkhe-rsi-jax/pyproject.toml'
+
+      - name: Install pinned arkhe-rsi-jax CPU and dev dependencies
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install --no-cache-dir "./arkhe-rsi-jax[dev]"
+
+      - name: Download all 4 interference shard reports
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: rsi-interference-shard-*
+          path: /tmp/rsi-interference-shards
+          merge-multiple: true
+
+      - name: Verify arkhe-rsi-jax artifact hygiene
+        working-directory: arkhe-rsi-jax
+        run: |
+          set -euo pipefail
+          python check_rsi_hygiene.py
+
       - name: Run interference transformer pytest suite
         working-directory: arkhe-rsi-jax
-        run: pytest -v -c pyproject.toml test_interference_transformer.py
+        run: |
+          set -euo pipefail
+          pytest -v -c pyproject.toml test_interference_transformer.py
+
+      - name: Merge shards with global FWER and validate against versioned baseline
+        working-directory: arkhe-rsi-jax
+        run: |
+          set -euo pipefail
+          OUT_DIR=/tmp/rsi-interference-merged
+          mkdir -p "${OUT_DIR}"
+          python interference_transformer.py \
+            --merge-reports \
+            /tmp/rsi-interference-shards/shard_0.json \
+            /tmp/rsi-interference-shards/shard_1.json \
+            /tmp/rsi-interference-shards/shard_2.json \
+            /tmp/rsi-interference-shards/shard_3.json \
+            --json-out "${OUT_DIR}/ablation_all.json" \
+            --text-out "${OUT_DIR}/ablation_all.txt"
+          python validate_rsi_artifacts.py \
+            --artifact-dir "${OUT_DIR}" \
+            --expected-commit "${EXPECTED_COMMIT}" \
+            --split-ablation-reports \
+            --require-ablation \
+            --baseline baselines/interference_stress_baseline.json \
+            --write-manifest "${OUT_DIR}/manifest.json"
+
+      - name: Upload merged interference ablation report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rsi-interference-merged-report
+          path: /tmp/rsi-interference-merged
+          retention-days: 14
+          if-no-files-found: error
 
   publish-verified-rsi-artifacts:
     name: Publish verified full-scale RSI checkpoints & 10-seed ablation artifacts

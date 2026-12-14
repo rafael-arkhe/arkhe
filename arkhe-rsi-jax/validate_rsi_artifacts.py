@@ -20,6 +20,7 @@ import argparse
 import datetime
 import hashlib
 import json
+import math
 import os
 import sys
 from collections.abc import Sequence
@@ -367,20 +368,318 @@ def validate_checkpoint_and_sidecar(
     }
 
 
+def validate_ablation_stats_v2(
+    report: dict[str, Any],
+    *,
+    source: str = "ablation_all.json",
+) -> dict[str, Any]:
+    """Valida o contrato estatistico v2 (ci_nominal, ci_adjusted e family_size unificado)."""
+    schema_ver = report.get("stats_schema_version")
+    if schema_ver != interference_transformer.STATS_SCHEMA_VERSION:
+        raise ArtifactValidationError(
+            f"{source}: stats_schema_version={schema_ver!r} invalido "
+            f"(esperado {interference_transformer.STATS_SCHEMA_VERSION})"
+        )
+
+    regimes = report.get("regimes")
+    if not isinstance(regimes, list) or not regimes:
+        suites = report.get("suites")
+        if isinstance(suites, dict):
+            regimes = [
+                reg
+                for suite_regs in suites.values()
+                if isinstance(suite_regs, list)
+                for reg in suite_regs
+            ]
+        else:
+            regimes = []
+    if not regimes:
+        raise ArtifactValidationError(f"{source}: nenhum regime encontrado para validacao v2")
+
+    expected_family = len(regimes)
+    hp = report.get("hyperparams") if isinstance(report.get("hyperparams"), dict) else {}
+    hp_n_comp = hp.get("n_comparisons")
+    if hp_n_comp is not None and int(hp_n_comp) != expected_family:
+        raise ArtifactValidationError(
+            f"{source}: hyperparams.n_comparisons={hp_n_comp} diverge do total de regimes "
+            f"({expected_family})"
+        )
+
+    for idx, reg in enumerate(regimes):
+        rid = str(reg.get("id", f"regime[{idx}]"))
+        paired = reg.get("paired")
+        if not isinstance(paired, dict):
+            raise ArtifactValidationError(f"{source} ({rid}): bloco 'paired' ausente ou invalido")
+
+        if paired.get("stats_schema_version") != interference_transformer.STATS_SCHEMA_VERSION:
+            raise ArtifactValidationError(
+                f"{source} ({rid}): paired.stats_schema_version="
+                f"{paired.get('stats_schema_version')!r} != "
+                f"{interference_transformer.STATS_SCHEMA_VERSION}"
+            )
+
+        for legacy_key in ("ci_95_low", "ci_95_high"):
+            if legacy_key in paired:
+                raise ArtifactValidationError(
+                    f"{source} ({rid}): chave legada ambigua '{legacy_key}' proibida no esquema v2"
+                )
+
+        alpha = float(paired.get("alpha", interference_transformer.DEFAULT_ALPHA))
+        if not math.isfinite(alpha) or alpha <= 0.0 or alpha >= 1.0:
+            raise ArtifactValidationError(f"{source} ({rid}): alpha invalido ({alpha!r})")
+
+        n_comp = paired.get("n_comparisons")
+        n_tests = paired.get("n_tests")
+        family_size = paired.get("family_size", n_tests)
+        if (
+            not isinstance(n_comp, int)
+            or not isinstance(n_tests, int)
+            or not isinstance(family_size, int)
+            or n_comp != n_tests
+            or family_size != n_tests
+            or n_tests != expected_family
+        ):
+            raise ArtifactValidationError(
+                f"{source} ({rid}): tamanho de familia inconsistente "
+                f"(n_comparisons={n_comp!r}, n_tests={n_tests!r}, "
+                f"family_size={family_size!r}, esperado={expected_family})"
+            )
+
+        expected_nom_level = 100.0 * (1.0 - alpha)
+        expected_adj_level = 100.0 * (1.0 - alpha / n_tests)
+
+        ci_nom = paired.get("ci_nominal")
+        if not isinstance(ci_nom, dict):
+            raise ArtifactValidationError(f"{source} ({rid}): objeto 'ci_nominal' ausente")
+        for key in ("level_pct", "low", "high", "method"):
+            if key not in ci_nom:
+                raise ArtifactValidationError(
+                    f"{source} ({rid}): campo obrigatorio 'ci_nominal.{key}' ausente"
+                )
+        nom_lvl = float(ci_nom["level_pct"])
+        nom_lo = float(ci_nom["low"])
+        nom_hi = float(ci_nom["high"])
+        if not (math.isfinite(nom_lvl) and math.isfinite(nom_lo) and math.isfinite(nom_hi)):
+            raise ArtifactValidationError(
+                f"{source} ({rid}): 'ci_nominal' contem valores nao-finitos"
+            )
+        if abs(nom_lvl - expected_nom_level) > 1e-5:
+            raise ArtifactValidationError(
+                f"{source} ({rid}): ci_nominal.level_pct={nom_lvl} != {expected_nom_level}"
+            )
+        if nom_lo > nom_hi:
+            raise ArtifactValidationError(
+                f"{source} ({rid}): ci_nominal invalido (low={nom_lo} > high={nom_hi})"
+            )
+
+        ci_adj = paired.get("ci_adjusted")
+        if not isinstance(ci_adj, dict):
+            raise ArtifactValidationError(f"{source} ({rid}): objeto 'ci_adjusted' ausente")
+        for key in ("level_pct", "low", "high", "method"):
+            if key not in ci_adj:
+                raise ArtifactValidationError(
+                    f"{source} ({rid}): campo obrigatorio 'ci_adjusted.{key}' ausente"
+                )
+        adj_lvl = float(ci_adj["level_pct"])
+        adj_lo = float(ci_adj["low"])
+        adj_hi = float(ci_adj["high"])
+        if not (math.isfinite(adj_lvl) and math.isfinite(adj_lo) and math.isfinite(adj_hi)):
+            raise ArtifactValidationError(
+                f"{source} ({rid}): 'ci_adjusted' contem valores nao-finitos"
+            )
+        if ci_adj.get("method") != "bonferroni":
+            raise ArtifactValidationError(
+                f"{source} ({rid}): ci_adjusted.method={ci_adj.get('method')!r} != 'bonferroni'"
+            )
+        if abs(adj_lvl - expected_adj_level) > 1e-5:
+            raise ArtifactValidationError(
+                f"{source} ({rid}): ci_adjusted.level_pct={adj_lvl} != {expected_adj_level}"
+            )
+        if adj_lo > adj_hi:
+            raise ArtifactValidationError(
+                f"{source} ({rid}): ci_adjusted invalido (low={adj_lo} > high={adj_hi})"
+            )
+
+        for p_key in ("p_value", "p_value_raw", "p_value_holm", "p_value_bh", "p_value_adjusted"):
+            val = paired.get(p_key)
+            if val is None or not math.isfinite(float(val)) or not (0.0 <= float(val) <= 1.0):
+                raise ArtifactValidationError(
+                    f"{source} ({rid}): campo '{p_key}' invalido ({val!r})"
+                )
+
+        for v_key in ("verdict", "verdict_holm", "verdict_bh"):
+            if not isinstance(paired.get(v_key), str) or not paired[v_key].strip():
+                raise ArtifactValidationError(f"{source} ({rid}): campo '{v_key}' ausente ou vazio")
+
+    return {
+        "stats_schema_version": interference_transformer.STATS_SCHEMA_VERSION,
+        "family_size": expected_family,
+        "regimes_validated": expected_family,
+    }
+
+
+def validate_ablation_against_baseline(
+    report: dict[str, Any],
+    baseline_path: Path,
+    *,
+    source: str = "ablation_all.json",
+) -> dict[str, Any]:
+    """Valida o relatorio de ablacao agregado contra o baseline estatistico versionado."""
+    if not baseline_path.exists():
+        raise ArtifactValidationError(f"Arquivo de baseline nao encontrado: {baseline_path}")
+    try:
+        baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ArtifactValidationError(f"{baseline_path}: JSON de baseline invalido: {exc}") from exc
+
+    if baseline.get("schema_version") != "arkhe.rsi.interference_stress_baseline.v1":
+        raise ArtifactValidationError(
+            f"{baseline_path}: schema_version={baseline.get('schema_version')!r} nao suportado"
+        )
+    if baseline.get("stats_schema_version") != interference_transformer.STATS_SCHEMA_VERSION:
+        raise ArtifactValidationError(
+            f"{baseline_path}: stats_schema_version={baseline.get('stats_schema_version')!r} != "
+            f"{interference_transformer.STATS_SCHEMA_VERSION}"
+        )
+
+    req = baseline.get("requirements")
+    if not isinstance(req, dict):
+        raise ArtifactValidationError(f"{baseline_path}: bloco 'requirements' ausente")
+
+    seeds = report.get("seeds") or []
+    min_seeds = int(req.get("min_seeds", 1))
+    if len(seeds) < min_seeds:
+        raise ArtifactValidationError(
+            f"{source}: seeds={len(seeds)} abaixo do minimo do baseline ({min_seeds})"
+        )
+
+    hp = report.get("hyperparams") if isinstance(report.get("hyperparams"), dict) else {}
+    steps = int(hp.get("steps", 0))
+    min_steps = int(req.get("min_steps", 1))
+    if steps < min_steps:
+        raise ArtifactValidationError(
+            f"{source}: steps={steps} abaixo do minimo do baseline ({min_steps})"
+        )
+
+    suites = report.get("suites") if isinstance(report.get("suites"), dict) else {}
+    stress_regs = suites.get("stress")
+    if not isinstance(stress_regs, list) or not stress_regs:
+        raise ArtifactValidationError(
+            f"{source}: suite 'stress' obrigatoria ausente para validacao contra baseline"
+        )
+    by_id = {str(r.get("id")): r for r in stress_regs}
+
+    required_regimes = req.get("required_regimes") or []
+    missing_regimes = [rid for rid in required_regimes if rid not in by_id]
+    if missing_regimes:
+        raise ArtifactValidationError(
+            f"{source}: regimes obrigatorios ausentes para baseline: {missing_regimes}"
+        )
+
+    method = str(req.get("significance_method", "holm")).lower()
+    if method == "holm":
+        sig_key, verdict_key = "significant_holm", "verdict_holm"
+    elif method == "bh":
+        sig_key, verdict_key = "significant_bh", "verdict_bh"
+    elif method == "bonferroni":
+        sig_key, verdict_key = "separated", "verdict"
+    else:
+        raise ArtifactValidationError(f"{baseline_path}: significance_method invalido ({method!r})")
+
+    sig_mul_ids: list[str] = []
+    sig_add_ids: list[str] = []
+    for rid in required_regimes:
+        reg = by_id[rid]
+        p = reg["paired"]
+        is_sig = bool(p.get(sig_key, False))
+        verdict = str(p.get(verdict_key, ""))
+        task = reg.get("task")
+        if task == "mul" and is_sig and verdict == "interference BETTER":
+            sig_mul_ids.append(rid)
+        elif task == "add" and is_sig:
+            sig_add_ids.append(rid)
+
+    min_sig_mul = int(req.get("min_significant_mul_regimes", 0))
+    if len(sig_mul_ids) < min_sig_mul:
+        raise ArtifactValidationError(
+            f"{source}: regressao de separacao MUL: {len(sig_mul_ids)} regimes significativos "
+            f"({sig_mul_ids}) via '{method}' < minimo do baseline ({min_sig_mul})"
+        )
+
+    max_sig_add = int(req.get("max_significant_add_controls", 0))
+    if len(sig_add_ids) > max_sig_add:
+        raise ArtifactValidationError(
+            f"{source}: vazamento em controles ADD: {len(sig_add_ids)} controles significativos "
+            f"({sig_add_ids}) via '{method}' > teto do baseline ({max_sig_add})"
+        )
+
+    regime_thresholds = baseline.get("regimes") or {}
+    default_tol = float(req.get("mean_delta_regression_tolerance", 0.0))
+    for rid, spec in regime_thresholds.items():
+        if rid not in by_id:
+            raise ArtifactValidationError(
+                f"{source}: regime '{rid}' definido no baseline ausente no relatorio"
+            )
+        reg = by_id[rid]
+        p = reg["paired"]
+        mean_delta = float(p["mean_delta"])
+        task = str(spec.get("task", reg.get("task", "")))
+        if task == "mul":
+            if "min_mean_delta" in spec:
+                min_md = float(spec["min_mean_delta"])
+                if mean_delta < min_md:
+                    raise ArtifactValidationError(
+                        f"{source} ({rid}): regressao em mean_delta={mean_delta:+.4f} "
+                        f"< min_mean_delta={min_md:+.4f}"
+                    )
+            if "reference_mean_delta" in spec:
+                ref_md = float(spec["reference_mean_delta"])
+                max_reg = float(spec.get("max_regression_delta", default_tol))
+                floor_md = ref_md - max_reg
+                if mean_delta < floor_md:
+                    raise ArtifactValidationError(
+                        f"{source} ({rid}): regressao em mean_delta={mean_delta:+.4f} "
+                        f"< referencia ({ref_md:+.4f}) - tolerancia ({max_reg:.4f}) = {floor_md:+.4f}"
+                    )
+        elif task == "add":
+            if "max_abs_mean_delta" in spec:
+                max_abs = float(spec["max_abs_mean_delta"])
+                if abs(mean_delta) > max_abs:
+                    raise ArtifactValidationError(
+                        f"{source} ({rid}): controle ADD excedeu |mean_delta|="
+                        f"{abs(mean_delta):.4f} > max_abs_mean_delta={max_abs:.4f}"
+                    )
+
+    return {
+        "baseline_path": str(baseline_path),
+        "significance_method": method,
+        "significant_mul_regimes": sig_mul_ids,
+        "significant_add_controls": sig_add_ids,
+        "min_significant_mul_regimes": min_sig_mul,
+        "max_significant_add_controls": max_sig_add,
+        "steps": steps,
+        "n_seeds": len(seeds),
+    }
+
+
 def emit_split_ablation_reports(
     ablation_json_path: Path,
     stress_text_out: Path,
     order_trend_text_out: Path,
 ) -> None:
-    """Gera stress_results.txt e order_trend.txt a partir de ablation_all.json."""
+    """Gera stress_results.txt e order_trend.txt a partir de ablation_all.json (esquema v2)."""
     report = json.loads(ablation_json_path.read_text(encoding="utf-8"))
+    validate_ablation_stats_v2(report, source=str(ablation_json_path))
     suites = report.get("suites", {})
     hp = report.get("hyperparams", {})
     seeds = report.get("seeds", [])
 
     header_meta = (
+        f"stats_schema_version={report.get('stats_schema_version')} | "
         f"steps={hp.get('steps')} | lr={hp.get('lr')} | "
-        f"max_grad_norm={hp.get('max_grad_norm')} | seeds={seeds}"
+        f"max_grad_norm={hp.get('max_grad_norm')} | seeds={seeds} | "
+        f"family_size={hp.get('n_comparisons')} | alpha={hp.get('alpha')} | "
+        f"alpha_adjusted={hp.get('alpha_adjusted')}"
     )
 
     if "stress" in suites:
@@ -412,18 +711,18 @@ def emit_split_ablation_reports(
 def validate_ablation_outputs(
     artifact_dir: Path,
     *,
-    min_seeds: int = 10,
+    min_seeds: int | None = 10,
+    baseline_path: Path | None = None,
 ) -> dict[str, Any]:
-    """Valida relatorios JSON e texto da ablacao pareada."""
+    """Valida relatorios JSON e texto da ablacao pareada (esquema v2 + baseline opcional)."""
     json_path = artifact_dir / "ablation_all.json"
     stress_txt = artifact_dir / "stress_results.txt"
     order_txt = artifact_dir / "order_trend.txt"
 
-    for required_file in (json_path, stress_txt, order_txt):
-        if not required_file.exists() or required_file.stat().st_size == 0:
-            raise ArtifactValidationError(
-                f"Relatorio de ablacao obrigatorio ausente ou vazio: {required_file}"
-            )
+    if not json_path.exists() or json_path.stat().st_size == 0:
+        raise ArtifactValidationError(
+            f"Relatorio de ablacao obrigatorio ausente ou vazio: {json_path}"
+        )
 
     try:
         report = json.loads(json_path.read_text(encoding="utf-8"))
@@ -437,36 +736,86 @@ def validate_ablation_outputs(
     if non_finite != 0:
         raise ArtifactValidationError(f"{json_path}: non_finite_count={non_finite} != 0")
 
+    effective_min_seeds = min_seeds
+    required_suites: tuple[str, ...] = ("stress", "order-trend")
+    if baseline_path is not None:
+        if not baseline_path.exists():
+            raise ArtifactValidationError(f"Arquivo de baseline nao encontrado: {baseline_path}")
+        try:
+            baseline_preview = json.loads(baseline_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            raise ArtifactValidationError(
+                f"{baseline_path}: JSON de baseline invalido: {exc}"
+            ) from exc
+        b_suite = baseline_preview.get("suite", "stress")
+        if b_suite == "stress":
+            required_suites = ("stress",)
+        elif b_suite == "order-trend":
+            required_suites = ("order-trend",)
+        else:
+            required_suites = ("stress", "order-trend")
+        if effective_min_seeds is None:
+            effective_min_seeds = int(
+                (baseline_preview.get("requirements") or {}).get("min_seeds", 1)
+            )
+    elif effective_min_seeds is None:
+        effective_min_seeds = 10
+
     seeds = report.get("seeds")
-    if not isinstance(seeds, list) or len(seeds) < min_seeds:
+    if not isinstance(seeds, list) or len(seeds) < effective_min_seeds:
         raise ArtifactValidationError(
-            f"{json_path}: numero insuficiente de seeds ({len(seeds) if isinstance(seeds, list) else 0} < {min_seeds})"
+            f"{json_path}: numero insuficiente de seeds "
+            f"({len(seeds) if isinstance(seeds, list) else 0} < {effective_min_seeds})"
         )
 
     suites = report.get("suites")
     if not isinstance(suites, dict):
         raise ArtifactValidationError(f"{json_path}: campo 'suites' ausente ou invalido")
 
-    for required_suite in ("stress", "order-trend"):
+    for required_suite in required_suites:
         if required_suite not in suites or not suites[required_suite]:
             raise ArtifactValidationError(f"{json_path}: suite '{required_suite}' ausente ou vazia")
 
-    stress_tasks = {r.get("task") for r in suites["stress"]}
-    if "mul" not in stress_tasks or "add" not in stress_tasks:
-        raise ArtifactValidationError(
-            f"{json_path}: suite 'stress' deve conter regimes 'mul' e controles pareados 'add' "
-            f"(encontrado: {sorted(str(t) for t in stress_tasks)})"
+    if "stress" in suites:
+        if not stress_txt.exists() or stress_txt.stat().st_size == 0:
+            raise ArtifactValidationError(
+                f"Relatorio de ablacao obrigatorio ausente ou vazio: {stress_txt}"
+            )
+        stress_tasks = {r.get("task") for r in suites["stress"]}
+        if "mul" not in stress_tasks or "add" not in stress_tasks:
+            raise ArtifactValidationError(
+                f"{json_path}: suite 'stress' deve conter regimes 'mul' e controles pareados 'add' "
+                f"(encontrado: {sorted(str(t) for t in stress_tasks)})"
+            )
+
+    if "order-trend" in suites:
+        if not order_txt.exists() or order_txt.stat().st_size == 0:
+            raise ArtifactValidationError(
+                f"Relatorio de ablacao obrigatorio ausente ou vazio: {order_txt}"
+            )
+
+    schema_v2_summary = validate_ablation_stats_v2(report, source=str(json_path))
+
+    baseline_summary: dict[str, Any] | None = None
+    if baseline_path is not None:
+        baseline_summary = validate_ablation_against_baseline(
+            report, baseline_path, source=str(json_path)
         )
 
-    return {
+    result: dict[str, Any] = {
         "json_report": str(json_path),
-        "stress_text": str(stress_txt),
-        "order_trend_text": str(order_txt),
+        "stress_text": str(stress_txt) if stress_txt.exists() else None,
+        "order_trend_text": str(order_txt) if order_txt.exists() else None,
         "n_seeds": len(seeds),
-        "stress_regimes": len(suites["stress"]),
-        "order_trend_regimes": len(suites["order-trend"]),
+        "stress_regimes": len(suites.get("stress", [])),
+        "order_trend_regimes": len(suites.get("order-trend", [])),
         "non_finite_count": non_finite,
+        "stats_schema_version": schema_v2_summary["stats_schema_version"],
+        "family_size": schema_v2_summary["family_size"],
     }
+    if baseline_summary is not None:
+        result["baseline"] = baseline_summary
+    return result
 
 
 def validate_evidence_trajectory_bounds(
@@ -898,7 +1247,8 @@ def validate_artifact_bundle(
     require_ablation: bool = True,
     require_lean_kernel: bool = False,
     require_certificates: bool = False,
-    min_seeds: int = 10,
+    min_seeds: int | None = 10,
+    baseline_path: Path | None = None,
 ) -> dict[str, Any]:
     """Valida todos os artefatos presentes em ``artifact_dir`` e retorna resumo estruturado."""
     if not artifact_dir.is_dir():
@@ -986,10 +1336,21 @@ def validate_artifact_bundle(
         )
 
     ablation_summary: dict[str, Any] | None = None
-    if require_ablation or (artifact_dir / "ablation_all.json").exists():
-        ablation_summary = validate_ablation_outputs(artifact_dir, min_seeds=min_seeds)
+    if (
+        require_ablation
+        or baseline_path is not None
+        or (artifact_dir / "ablation_all.json").exists()
+    ):
+        ablation_summary = validate_ablation_outputs(
+            artifact_dir,
+            min_seeds=min_seeds,
+            baseline_path=baseline_path,
+        )
         for key in ("json_report", "stress_text", "order_trend_text"):
-            ablation_summary[key] = Path(ablation_summary[key]).relative_to(artifact_dir).as_posix()
+            if ablation_summary.get(key) is not None:
+                ablation_summary[key] = (
+                    Path(ablation_summary[key]).relative_to(artifact_dir).as_posix()
+                )
 
     return {
         "schema_version": "arkhe.rsi.artifact_manifest.v1",
@@ -1080,7 +1441,13 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--min-sech2-alive-frac", type=float, default=agi_params.MIN_SECH2_ALIVE_FRAC
     )
-    parser.add_argument("--min-seeds", type=int, default=10)
+    parser.add_argument("--min-seeds", type=int, default=None)
+    parser.add_argument(
+        "--baseline",
+        type=Path,
+        default=None,
+        help="Caminho opcional para baseline estatistico versionado (ex.: baselines/interference_stress_baseline.json).",
+    )
     parser.add_argument("--require-checkpoints", action="store_true")
     parser.add_argument("--require-evidence", action="store_true")
     parser.add_argument("--require-ablation", action="store_true")
@@ -1139,6 +1506,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             require_lean_kernel=args.require_lean_kernel,
             require_certificates=args.require_certificates,
             min_seeds=args.min_seeds,
+            baseline_path=args.baseline.resolve() if args.baseline is not None else None,
         )
     except ArtifactValidationError as exc:
         print(f"::error::validacao de artefatos RSI falhou: {exc}", file=sys.stderr)
