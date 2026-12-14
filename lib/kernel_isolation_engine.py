@@ -7,10 +7,106 @@ Deities: Proteus, Janus, Hecate, Morpheus
 
 import hashlib
 import json
+import os
+import socket
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any
+
+DEFAULT_SAFETY_DAEMON_SOCKET = "/run/arkhe/safety-plane.sock"
+SAFETY_DAEMON_SOCKET_ENV = "ARKHE_SAFETY_DAEMON_SOCKET"
+DEFAULT_SAFETY_DAEMON_TIMEOUT_S = 2.0
+MAX_SAFETY_IPC_LINE_BYTES = 1024 * 1024
+
+
+class SafetyDaemonPropagationError(RuntimeError):
+    """Erro fail-closed quando o kill-switch falha ao propagar trigger_e_stop ao arkhe-safety-daemon."""
+
+
+class CanonicalSafetyDaemonClient:
+    """Cliente IPC Unix domain socket (JSON delimitado por nova linha) para o arkhe-safety-daemon canônico."""
+
+    def __init__(
+        self,
+        socket_path: str | None = None,
+        timeout_s: float = DEFAULT_SAFETY_DAEMON_TIMEOUT_S,
+    ):
+        self._explicit_socket_path = socket_path
+        self.timeout_s = timeout_s
+
+    @property
+    def socket_path(self) -> str:
+        if self._explicit_socket_path:
+            return self._explicit_socket_path
+        env_path = os.environ.get(SAFETY_DAEMON_SOCKET_ENV, "").strip()
+        return env_path or DEFAULT_SAFETY_DAEMON_SOCKET
+
+    def send_command(self, payload: dict[str, Any]) -> dict[str, Any]:
+        sock_path = self.socket_path
+        wire = (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
+        if len(wire) > MAX_SAFETY_IPC_LINE_BYTES:
+            raise SafetyDaemonPropagationError(
+                f"FAIL_CLOSED: comando IPC excede limite de {MAX_SAFETY_IPC_LINE_BYTES} bytes"
+            )
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                sock.settimeout(self.timeout_s)
+                sock.connect(sock_path)
+                sock.sendall(wire)
+                buf = bytearray()
+                while True:
+                    chunk = sock.recv(4096)
+                    if not chunk:
+                        break
+                    buf.extend(chunk)
+                    if b"\n" in chunk:
+                        break
+                    if len(buf) > MAX_SAFETY_IPC_LINE_BYTES:
+                        raise SafetyDaemonPropagationError(
+                            "FAIL_CLOSED: resposta do arkhe-safety-daemon excede limite máximo"
+                        )
+        except SafetyDaemonPropagationError:
+            raise
+        except OSError as exc:
+            raise SafetyDaemonPropagationError(
+                f"FAIL_CLOSED: falha ao propagar comando ao arkhe-safety-daemon em '{sock_path}': {exc}"
+            ) from exc
+
+        line = bytes(buf).split(b"\n", 1)[0].strip()
+        if not line:
+            raise SafetyDaemonPropagationError(
+                f"FAIL_CLOSED: resposta vazia do arkhe-safety-daemon em '{sock_path}'"
+            )
+        try:
+            resp = json.loads(line.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise SafetyDaemonPropagationError(
+                f"FAIL_CLOSED: JSON inválido retornado pelo arkhe-safety-daemon: {exc}"
+            ) from exc
+        if not isinstance(resp, dict):
+            raise SafetyDaemonPropagationError(
+                "FAIL_CLOSED: resposta do arkhe-safety-daemon não é um objeto JSON"
+            )
+        return resp
+
+    def trigger_e_stop(self, reason: str) -> dict[str, Any]:
+        resp = self.send_command({"command": "trigger_e_stop", "reason": reason})
+        state = str(resp.get("safety_state", "")).upper()
+        estop_latched = (
+            state in {"ACTIVE_STOP", "STABLE_POSTURE", "DE_ENERGIZED"}
+            or bool(resp.get("hardware_estop_active"))
+            or bool(resp.get("sto_latched"))
+            or bool(resp.get("quick_stop_latched"))
+        )
+        if not resp.get("ok", False) and not estop_latched:
+            raise SafetyDaemonPropagationError(
+                f"FAIL_CLOSED: arkhe-safety-daemon recusou trigger_e_stop: {resp}"
+            )
+        return resp
+
+    def status(self) -> dict[str, Any]:
+        return self.send_command({"command": "status"})
 
 # ── Enums ───────────────────────────────────────────────────────────
 
@@ -141,6 +237,12 @@ class KillSwitch:
     triggered_at: str | None = None
     auto_arm_on_breach: bool = True
     cooldown_seconds: int = 300
+    safety_client: CanonicalSafetyDaemonClient | None = field(
+        default=None, repr=False, compare=False
+    )
+    last_daemon_response: dict[str, Any] | None = field(
+        default=None, repr=False, compare=False
+    )
 
     def arm(self) -> bool:
         if self.triggered:
@@ -152,12 +254,15 @@ class KillSwitch:
         self.armed = False
         return True
 
-    def trigger(self) -> bool:
+    def trigger(self, reason: str | None = None) -> bool:
         if not self.armed:
             return False
         self.armed = False
         self.triggered = True
         self.triggered_at = datetime.now(timezone.utc).isoformat()
+        client = self.safety_client or CanonicalSafetyDaemonClient()
+        estop_reason = reason or f"kill_switch:{self.switch_id}:zone:{self.zone_id}"
+        self.last_daemon_response = client.trigger_e_stop(estop_reason)
         return True
 
     def seal(self) -> str:
@@ -242,7 +347,15 @@ class KernelIsolationEngine:
     SUBSTRATE_ID = "989.z"
     SEAL = "989.z-KERNEL-ISOLATION-ENGINE-F1A2B3C4D5E67890"
 
-    def __init__(self):
+    def __init__(
+        self,
+        safety_daemon_socket: str | None = None,
+        safety_daemon_timeout_s: float = DEFAULT_SAFETY_DAEMON_TIMEOUT_S,
+    ):
+        self.safety_client = CanonicalSafetyDaemonClient(
+            socket_path=safety_daemon_socket,
+            timeout_s=safety_daemon_timeout_s,
+        )
         self.zones: dict[str, ZonePartition] = {}
         self.memory_fences: dict[str, MemoryFence] = {}
         self.traffic_fences: dict[str, TrafficShapingFence] = {}
@@ -395,9 +508,25 @@ class KernelIsolationEngine:
             zone_id=zone_id,
             auto_arm_on_breach=auto_arm,
             cooldown_seconds=cooldown,
+            safety_client=self.safety_client,
         )
         self.kill_switches[ks.switch_id] = ks
         return ks
+
+    def trigger_kill_switch(
+        self, switch_id: str, reason: str | None = None
+    ) -> dict[str, Any] | None:
+        ks = self.kill_switches.get(switch_id)
+        if not ks:
+            raise KeyError(f"Kill switch {switch_id} not found")
+        if not ks.trigger(reason=reason):
+            return None
+        self.update_zone_status(
+            ks.zone_id,
+            RegionStatus.LOCKED,
+            triggered_by=f"kill_switch:{switch_id}",
+        )
+        return ks.last_daemon_response
 
     # ── Temporal Probes ──────────────────────────────────────────
 
@@ -504,6 +633,10 @@ class KernelIsolationEngine:
 
 
 __all__ = [
+    "CanonicalSafetyDaemonClient",
+    "DEFAULT_SAFETY_DAEMON_SOCKET",
+    "SAFETY_DAEMON_SOCKET_ENV",
+    "SafetyDaemonPropagationError",
     "KernelIsolationEngine",
     "ZonePartition",
     "ZoneType",
