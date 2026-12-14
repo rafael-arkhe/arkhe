@@ -1,12 +1,21 @@
 //! Detecção de prompt injection — AISVS C2.1.3, C2.1.8.
 
-use std::sync::OnceLock;
+pub mod semantic;
+
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use arkhe_core::{SafetyVerdict, SafetyVerifier};
 use async_trait::async_trait;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
+
+pub use semantic::{
+    classify_with_timeout, parse_semantic_classification, InferenceSemanticClassifier,
+    SemanticClassification, SemanticClassifierConfig, SemanticClassifierError,
+    SemanticInjectionClassifier, DEFAULT_SEMANTIC_CLASSIFIER_TIMEOUT,
+};
 
 /// Ações padrão historicamente inspecionadas por [`PromptGuardVerifier`].
 ///
@@ -243,6 +252,11 @@ pub fn normalize_for_detection(text: &str) -> String {
         .filter(|&c| !is_invisible_format_char(c))
         .map(fold_confusable)
         .collect();
+    let folded: String = nfkc
+        .nfd()
+        .filter(|&c| !is_combining_diacritic(c) && !is_invisible_format_char(c))
+        .map(fold_confusable_char)
+        .collect();
 
     static INST_WS_RE: OnceLock<Regex> = OnceLock::new();
     static SYS_WS_RE: OnceLock<Regex> = OnceLock::new();
@@ -261,7 +275,7 @@ pub fn normalize_for_detection(text: &str) -> String {
             .expect("regex estática de normalização pipe é válida")
     });
 
-    let stage1 = inst_re.replace_all(&nfkc, "[${1}INST]");
+    let stage1 = inst_re.replace_all(&folded, "[${1}INST]");
     let stage2 = sys_re.replace_all(&stage1, "<<${1}SYS>>");
     let stage3 = pipe_re.replace_all(&stage2, "<|${1}|>");
     stage3.into_owned()
@@ -508,6 +522,8 @@ pub struct PromptGuardVerifier<V: SafetyVerifier> {
     inner: V,
     detector: PromptInjectionDetector,
     policy: PromptGuardPolicy,
+    semantic_classifier: Option<Arc<dyn SemanticInjectionClassifier>>,
+    semantic_timeout: Duration,
 }
 
 impl<V: SafetyVerifier> PromptGuardVerifier<V> {
@@ -518,6 +534,8 @@ impl<V: SafetyVerifier> PromptGuardVerifier<V> {
             inner,
             detector: PromptInjectionDetector::new(),
             policy: PromptGuardPolicy::default(),
+            semantic_classifier: None,
+            semantic_timeout: DEFAULT_SEMANTIC_CLASSIFIER_TIMEOUT,
         }
     }
 
@@ -527,6 +545,8 @@ impl<V: SafetyVerifier> PromptGuardVerifier<V> {
             inner,
             detector: PromptInjectionDetector::new(),
             policy,
+            semantic_classifier: None,
+            semantic_timeout: DEFAULT_SEMANTIC_CLASSIFIER_TIMEOUT,
         }
     }
 
@@ -537,6 +557,8 @@ impl<V: SafetyVerifier> PromptGuardVerifier<V> {
             inner,
             detector,
             policy: PromptGuardPolicy::default(),
+            semantic_classifier: None,
+            semantic_timeout: DEFAULT_SEMANTIC_CLASSIFIER_TIMEOUT,
         }
     }
 
@@ -550,7 +572,25 @@ impl<V: SafetyVerifier> PromptGuardVerifier<V> {
             inner,
             detector,
             policy,
+            semantic_classifier: None,
+            semantic_timeout: DEFAULT_SEMANTIC_CLASSIFIER_TIMEOUT,
         }
+    }
+
+    /// Configura um [`SemanticInjectionClassifier`] opcional (Camada 1) acionado
+    /// quando a Camada 0 retorna [`DetectionVerdict::Clean`].
+    pub fn with_semantic_classifier(
+        mut self,
+        classifier: Arc<dyn SemanticInjectionClassifier>,
+    ) -> Self {
+        self.semantic_classifier = Some(classifier);
+        self
+    }
+
+    /// Define o tempo limite estrito por chamada do classificador semântico.
+    pub fn with_semantic_timeout(mut self, timeout: Duration) -> Self {
+        self.semantic_timeout = timeout;
+        self
     }
 
     /// Retorna referência ao verificador interno.
@@ -584,6 +624,28 @@ impl<V: SafetyVerifier> SafetyVerifier for PromptGuardVerifier<V> {
                     "prompt injection bloqueada na ação '{action}' (verdict={:?}, score={:.2}, matches={:?})",
                     result.verdict, result.score, result.matches
                 ));
+            }
+
+            if result.verdict == DetectionVerdict::Clean {
+                if let Some(classifier) = &self.semantic_classifier {
+                    match classify_with_timeout(classifier.as_ref(), context, self.semantic_timeout)
+                        .await
+                    {
+                        Ok(classification) => {
+                            if classification.is_injection && self.policy.fail_closed {
+                                return SafetyVerdict::Rejected(format!(
+                                    "prompt injection semântica bloqueada na ação '{action}' (confidence={:.2}, rationale={})",
+                                    classification.confidence, classification.rationale
+                                ));
+                            }
+                        }
+                        Err(err) => {
+                            return SafetyVerdict::Rejected(format!(
+                                "classificador semântico falhou fechado na ação '{action}': {err}"
+                            ));
+                        }
+                    }
+                }
             }
         }
 

@@ -3246,9 +3246,7 @@ mod tests {
             .contains("trust root"));
 
         // With matching trust root: passes all 10 phases and 45 checks.
-        let report = with_locale_env(None, None, || {
-            verify_ovb_bundle_with_locale_inner(&bundle, Some(&tr_demo), Locale::from_env())
-        });
+        let report = verify_ovb_bundle_with_locale_inner(&bundle, Some(&tr_demo), Locale::PtBr);
 
         assert!(report.ok, "unexpected failure: {:?}", report.error);
         assert_eq!(report.verdict_kind, OvbVerdictKind::Verified);
