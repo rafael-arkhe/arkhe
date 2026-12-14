@@ -812,9 +812,9 @@ export const PT_PT: MessageCatalog = {
         'Relatório canónico em snake_case equivalente à saída JSON da linha de comandos local.',
       noReportPlaceholder: 'A aguardar relatório de verificação local…',
       batch: {
-        dropzoneTitle: 'Largue um ou mais pacotes .ovb aqui ou seleccione vários ficheiros',
+        dropzoneTitle: 'Largue ficheiros .ovb ou pastas de lançamento aqui',
         dropzoneSubtitle:
-          'Suporta verificação em lote de ficheiros CBOR/ZIP assinados totalmente em memória',
+          'Suporta auditoria recursiva de pastas e verificação em lote de ficheiros CBOR/ZIP assinados totalmente em memória',
         reverifyAllButton: 'Re-verificar todos',
         addFilesButton: 'Adicionar ficheiros .ovb',
         selectFolderButton: 'Seleccionar pasta',
@@ -823,6 +823,9 @@ export const PT_PT: MessageCatalog = {
         summaryCounts: (total: number, passed: number, failed: number, pending: number) => {
           const bundleLabel = total === 1 ? '1 pacote' : `${total} pacotes`;
           const parts = [bundleLabel, `${passed} verificados`, `${failed} com falha`];
+          if (skipped > 0) {
+            parts.push(`${skipped} ignorados`);
+          }
           if (pending > 0) {
             parts.push(`${pending} pendentes`);
           }
@@ -874,6 +877,7 @@ export const PT_PT: MessageCatalog = {
         statusUntrustedSigner: 'Signatário não confiável',
         statusError: 'Ficheiro inválido',
         statusCancelled: 'Cancelado',
+        statusSkipped: 'Ignorado',
         actionInspect: 'Inspeccionar',
         actionReverify: 'Re-verificar',
         actionRemove: 'Remover',

@@ -639,6 +639,7 @@ export interface MessageCatalog {
           passed: number,
           failed: number,
           pending: number,
+          skipped?: number,
         ) => string;
         readonly progressLabel: (completed: number, total: number) => string;
         readonly cancelQueueButton: string;
@@ -676,6 +677,7 @@ export interface MessageCatalog {
         readonly statusUntrustedSigner: string;
         readonly statusError: string;
         readonly statusCancelled: string;
+        readonly statusSkipped: string;
         readonly actionInspect: string;
         readonly actionReverify: string;
         readonly actionRemove: string;
