@@ -323,10 +323,9 @@ export function OvbVerifierPanel({
       return;
     }
     let cancelled = false;
-    void wasm.api
-      .validateTrustRoot(activeProfileJson)
+    void Promise.resolve(wasm.api.validateTrustRoot(activeProfileJson))
       .then((result) => {
-        if (!cancelled) {
+        if (!cancelled && result) {
           setTrustRootValidation(result);
         }
       })
