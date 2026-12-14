@@ -203,7 +203,6 @@ describe('OVB unified verdicts, technical details disclosure, and metadata diges
     const copyButtons = container.querySelectorAll<HTMLButtonElement>('.ovb-diag-ref__copy');
     expect(copyButtons.length).toBeGreaterThan(0);
   });
-
   it('OvbAuditConsole renders wasmDigest without a misleading sha256: prefix', () => {
     const report: OvbVerificationReport = parseOvbReport(SAMPLE_TAMPERED_JSON);
     const { container } = render(
