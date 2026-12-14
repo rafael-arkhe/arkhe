@@ -252,29 +252,21 @@ export function TrustRootSelector({
       return;
     }
 
-    const seq = ++validationSeqRef.current;
-    let cancelled = false;
-    let controller: AbortController | null = null;
     setAutoValidating(true);
     let cancelled = false;
     let activeController: AbortController | null = null;
     const timerId = setTimeout(() => {
-      if (cancelled || validationSeqRef.current !== seq) return;
+      if (cancelled) return;
       const controller = new AbortController();
       activeController = controller;
       void validateTrustRootManaged(verifyApi, trustRootJson, { signal: controller.signal }).then(
         (result) => {
-          if (cancelled || controller.signal.aborted || validationSeqRef.current !== seq) return;
+          if (cancelled || controller.signal.aborted) return;
           setAutoValidation(result);
           setAutoValidating(false);
         },
         (error: unknown) => {
-          if (
-            cancelled ||
-            controller.signal.aborted ||
-            isAbortError(error) ||
-            validationSeqRef.current !== seq
-          ) {
+          if (cancelled || controller.signal.aborted || isAbortError(error)) {
             return;
           }
           setAutoValidation({
