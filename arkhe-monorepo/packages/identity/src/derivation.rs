@@ -53,12 +53,29 @@ pub fn derive_master_identity(
 pub mod pqc {
     #[cfg(not(feature = "std"))]
     use alloc::{format, vec::Vec};
+    #[cfg(feature = "legacy-empty-ctx-verify")]
+    use core::sync::atomic::{AtomicU64, Ordering};
 
     use crate::error::IdentityError;
     use arkhe_pqc_core::{
         keygen_ml_dsa_65_from_seed, verify_ml_dsa_65, MlDsa65PrivateKey, PqcError,
     };
     use zeroize::Zeroize;
+
+    /// Contexto FIPS 204 nomeado para assinaturas de identidade Arkhe (`ML-DSA-65`).
+    pub const FIPS204_CTX_IDENTITY_V1: &[u8] = b"arkhe-identity-v1";
+
+    /// Data limite (UTC) para remoção definitiva da verificação dual de contexto vazio (`&[]`).
+    pub const LEGACY_EMPTY_CTX_SUNSET_UTC: &str = "2027-06-30T00:00:00Z";
+
+    #[cfg(feature = "legacy-empty-ctx-verify")]
+    static LEGACY_EMPTY_CTX_VERIFY_HITS: AtomicU64 = AtomicU64::new(0);
+
+    /// Retorna o total de verificações legadas com contexto vazio (`&[]`) aceitas nesta instância.
+    #[cfg(feature = "legacy-empty-ctx-verify")]
+    pub fn legacy_empty_ctx_verify_count() -> u64 {
+        LEGACY_EMPTY_CTX_VERIFY_HITS.load(Ordering::Relaxed)
+    }
 
     pub fn ml_dsa_65_keypair_from_seed(
         seed: &[u8; 32],
@@ -90,7 +107,23 @@ pub mod pqc {
     ) -> Result<bool, IdentityError> {
         match verify_ml_dsa_65(pk, message, signature, FIPS204_CTX_IDENTITY_V1) {
             Ok(()) => Ok(true),
-            Err(PqcError::InvalidSignature | PqcError::InvalidPublicKey) => Ok(false),
+            Err(PqcError::InvalidSignature) => {
+                #[cfg(feature = "legacy-empty-ctx-verify")]
+                {
+                    if verify_ml_dsa_65(pk, message, signature, &[]).is_ok() {
+                        let hits = LEGACY_EMPTY_CTX_VERIFY_HITS.fetch_add(1, Ordering::Relaxed) + 1;
+                        #[cfg(feature = "std")]
+                        eprintln!(
+                            "[DEPRECATION] arkhe-identity: verificação legada com contexto FIPS 204 vazio aceita (hits={hits}, sunset={LEGACY_EMPTY_CTX_SUNSET_UTC})"
+                        );
+                        #[cfg(not(feature = "std"))]
+                        let _ = hits;
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            }
+            Err(PqcError::InvalidPublicKey) => Ok(false),
             Err(e) => Err(IdentityError::Pqc(format!("{e}"))),
         }
     }
