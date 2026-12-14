@@ -37,7 +37,7 @@ def _find_lean_shared_library() -> pathlib.Path | None:
             lean_bin = str(elan_lean)
 
     if lean_bin is not None:
-        repo_root = pathlib.Path(__file__).resolve().parent
+        repo_root = pathlib.Path(__file__).resolve().parent.parent
         gov_dir = repo_root / "src" / "Governance"
         try:
             proc = subprocess.run(
@@ -77,7 +77,7 @@ def _default_library_path() -> pathlib.Path:
     if env_override:
         return pathlib.Path(env_override)
     ext = ".dylib" if sys.platform == "darwin" else ".so"
-    repo_root = pathlib.Path(__file__).resolve().parent
+    repo_root = pathlib.Path(__file__).resolve().parent.parent
     return (
         repo_root
         / "src"

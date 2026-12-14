@@ -7,7 +7,6 @@ reexportações de módulo e trajetórias numéricas de ambos os scripts.
 
 import datetime
 import os
-import sys
 from dataclasses import dataclass
 from functools import partial
 from typing import Any, NamedTuple
@@ -18,8 +17,6 @@ import numpy as np
 from jax import jit, random, value_and_grad, vmap
 
 _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-if _SCRIPT_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPT_DIR)
 
 import agi_params  # noqa: E402
 import rsi_evidence  # noqa: E402

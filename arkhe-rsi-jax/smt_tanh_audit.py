@@ -22,8 +22,6 @@ from typing import Any
 import numpy as np
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
-if str(_SCRIPT_DIR) not in sys.path:
-    sys.path.insert(0, str(_SCRIPT_DIR))
 
 import agi_params  # noqa: E402
 import neural_certificate  # noqa: E402

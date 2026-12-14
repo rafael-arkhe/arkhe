@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import copy
 import os
-import sys
 from pathlib import Path
 
 import jax.numpy as jnp
@@ -13,8 +12,6 @@ import pytest
 pytestmark = pytest.mark.fast
 
 RSI_DIR = Path(__file__).resolve().parents[1]
-if str(RSI_DIR) not in sys.path:
-    sys.path.insert(0, str(RSI_DIR))
 
 import arkhe_chain_bridge  # noqa: E402
 import dream_rsi_benchmark  # noqa: E402

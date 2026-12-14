@@ -40,8 +40,6 @@ from functools import partial
 from pathlib import Path
 
 _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-if _SCRIPT_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPT_DIR)
 
 import jax  # noqa: E402
 import jax.numpy as jnp  # noqa: E402

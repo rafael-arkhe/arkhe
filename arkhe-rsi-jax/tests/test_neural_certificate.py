@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import pathlib
-import sys
 import tempfile
 
 import numpy as np
@@ -12,9 +11,6 @@ import pytest
 
 RSI_DIR = pathlib.Path(__file__).resolve().parents[1]
 REPO_ROOT = RSI_DIR.parent
-for p in (str(RSI_DIR), str(REPO_ROOT)):
-    if p not in sys.path:
-        sys.path.insert(0, p)
 
 import neural_certificate as nc  # noqa: E402
 import rsi_evidence as re_mod  # noqa: E402

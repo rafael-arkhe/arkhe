@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-import sys
 from pathlib import Path
 
 import jax
@@ -14,8 +13,6 @@ from jax import random
 pytestmark = pytest.mark.fast
 
 RSI_DIR = Path(__file__).resolve().parents[1]
-if str(RSI_DIR) not in sys.path:
-    sys.path.insert(0, str(RSI_DIR))
 
 import arkhe_chain_handoff  # noqa: E402
 import rsi_core  # noqa: E402

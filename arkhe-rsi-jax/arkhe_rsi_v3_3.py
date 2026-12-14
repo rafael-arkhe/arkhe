@@ -28,12 +28,9 @@ Uso:
 
 import argparse
 import os
-import sys
 import warnings
 
 _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-if _SCRIPT_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPT_DIR)
 
 import neural_certificate  # noqa: E402
 import rsi_core  # noqa: E402

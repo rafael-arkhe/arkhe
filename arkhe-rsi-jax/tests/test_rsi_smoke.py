@@ -12,8 +12,6 @@ import pytest
 from jax import random
 
 RSI_DIR = Path(__file__).resolve().parents[1]
-if str(RSI_DIR) not in sys.path:
-    sys.path.insert(0, str(RSI_DIR))
 
 import arkhe_rsi_v3_1 as v31  # noqa: E402
 import arkhe_rsi_v3_3 as v33  # noqa: E402

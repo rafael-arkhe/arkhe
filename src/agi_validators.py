@@ -81,7 +81,7 @@ def _find_lean_shared_library() -> pathlib.Path | None:
             lean_bin = str(elan_lean)
 
     if lean_bin is not None:
-        repo_root = pathlib.Path(__file__).resolve().parent
+        repo_root = pathlib.Path(__file__).resolve().parent.parent
         agi_dir = repo_root / "lean-llm-agi"
         try:
             proc = subprocess.run(
@@ -126,7 +126,7 @@ def default_agi_library_path() -> pathlib.Path:
     if env_override:
         return pathlib.Path(env_override)
     ext = ".dylib" if sys.platform == "darwin" else ".so"
-    repo_root = pathlib.Path(__file__).resolve().parent
+    repo_root = pathlib.Path(__file__).resolve().parent.parent
     return repo_root / "lean-llm-agi" / ".lake" / "build" / "lib" / f"libllm__agi_AGIKernel{ext}"
 
 
