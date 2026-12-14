@@ -154,7 +154,7 @@ describe('App shell navigation, inline trust root CTA, and i18n scope parity', (
     expect(ovbTab?.getAttribute('aria-selected')).toBe('true');
   });
 
-  it('expands inline TrustRootSelector from untrusted-signer CTA and re-verifies on profile switch', async () => {
+  it('opens TrustRootDrawer from untrusted-signer CTA and re-verifies on profile switch', async () => {
     const { container } = render(
       <LocaleProvider defaultLocale="en">
         <ThemeProvider>
@@ -172,34 +172,26 @@ describe('App shell navigation, inline trust root CTA, and i18n scope parity', (
       () => container.querySelector('[data-testid="ovb-untrusted-signer-warning"]') !== null,
     );
     expect(mockVerifyOvbBundle).toHaveBeenCalledWith(
-      expect.any(Uint8Array),
+      expect.any(Blob),
       OFFICIAL_RELEASE_TRUST_ROOT_JSON,
     );
 
-    // Click inline "Configure trust root" CTA inside untrusted-signer warning
+    // Click inline "Manage profiles" CTA inside untrusted-signer warning
     const configureBtn = container.querySelector<HTMLButtonElement>(
-      '[data-testid="ovb-configure-trust-root-btn"]',
+      '[data-testid="ovb-untrusted-manage-trust-roots-btn"]',
     );
     expect(configureBtn).not.toBeNull();
-    expect(configureBtn?.textContent?.trim()).toBe(EN.app.ovb.configureTrustRootButton);
     click(configureBtn as HTMLElement);
 
-    const toggleBtn = container.querySelector<HTMLButtonElement>(
-      '[data-testid="trust-root-toggle-btn"]',
-    );
-    expect(toggleBtn?.getAttribute('aria-expanded')).toBe('true');
+    // TrustRootDrawer opens in-place without leaving the verification view
+    expect(container.querySelector('[data-testid="trust-root-drawer"]')).not.toBeNull();
 
-    // Switch active profile -> OvbVerifierPanel automatically re-verifies and clears warning
-    const select = container.querySelector<HTMLSelectElement>(
-      '[data-testid="trust-root-profile-select"]',
+    // Activate Dev Local preset -> OvbVerifierPanel automatically re-verifies and clears warning
+    const useDevBtn = container.querySelector<HTMLButtonElement>(
+      `[data-testid="trust-root-use-${DEV_LOCAL_PRESET_ID}"]`,
     );
-    expect(select).not.toBeNull();
-    act(() => {
-      if (select) {
-        select.value = DEV_LOCAL_PRESET_ID;
-        select.dispatchEvent(new Event('change', { bubbles: true }));
-      }
-    });
+    expect(useDevBtn).not.toBeNull();
+    click(useDevBtn as HTMLElement);
 
     await waitForCondition(
       () => container.querySelector('[data-testid="ovb-untrusted-signer-warning"]') === null,

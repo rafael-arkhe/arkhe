@@ -33,7 +33,6 @@ import {
   PageTitle,
   PublicMain,
 } from '../primitives';
-import { ArkheFooter, ArkheTopbar, userInitials } from './ArkheTopbar';
 import {
   AppLauncher,
   resolveLauncherFocusIndex,

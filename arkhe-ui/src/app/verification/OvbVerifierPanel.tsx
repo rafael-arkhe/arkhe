@@ -10,7 +10,6 @@ import {
 import {
   AlertCircle,
   Download,
-  Eye,
   FileCode2,
   FolderOpen,
   Info,
@@ -36,7 +35,6 @@ import {
   useState,
 } from 'react';
 
-import type { MessageCatalog } from '../../i18n/types';
 import { type MappedError, mapOvbError, type OvbErrorCategory } from '../error-mapper';
 import { OvbAuditConsole } from '../OvbAuditConsole';
 import { DEMO_OVB_FILENAME, getDemoOvbBytes } from '../ovb-demo-fixture';
@@ -49,7 +47,14 @@ import {
 import { formatOvbVerdict } from '../ovb-verdict';
 import { useOptionalTrustRoots } from '../TrustRootProvider';
 import type { OvbVerificationReport, TrustRootValidation, VerifyApi } from '../verify-adapter';
-import { DEFAULT_EPHEMERAL_TIMEOUT_MS } from '../verify-protocol';
+import { DEFAULT_EPHEMERAL_TIMEOUT_MS, readOvbBundleBytes } from '../verify-protocol';
+import {
+  type BatchWorkItem,
+  clampWorkerPoolConcurrency,
+  defaultWorkerPoolConcurrency,
+  runBatchWithVerifier,
+  VerifyWorkerPool,
+} from '../verify-worker-pool';
 import {
   collectOvbFromDataTransfer,
   collectOvbFromFileList,
@@ -75,14 +80,6 @@ export type SessionBundleStatus =
   | 'skipped';
 
 type BatchFilterTab = 'all' | 'failed' | 'passed' | 'skipped';
-
-interface IntakeNoticeState {
-  rootName: string | null;
-  loadedCount: number;
-  ignoredNonOvbCount: number;
-  truncatedByDepth: boolean;
-  truncatedByCount: boolean;
-}
 
 export type HistoryStatusFilter = 'all' | 'verified' | 'failed' | 'pending';
 
@@ -213,46 +210,6 @@ function countJsonTrustRootKeys(json: string): number | null {
   }
 }
 
-function formatFolderIntakeNotice(
-  result: DirectoryTraversalResult,
-  catalog: MessageCatalog,
-): string | null {
-  const shouldShow =
-    result.isDirectoryIntake ||
-    result.ignoredNonOvbCount > 0 ||
-    result.truncatedByDepth ||
-    result.truncatedByCount ||
-    result.usedFallback;
-
-  if (!shouldShow) {
-    return null;
-  }
-
-  const batch = catalog.app.ovb.batch;
-  const parts: string[] = [];
-
-  if (result.files.length > 0) {
-    parts.push(batch.folderIntakeLoaded(result.files.length, result.rootName));
-  } else if (result.isDirectoryIntake) {
-    parts.push(batch.folderIntakeEmpty(result.rootName));
-  }
-
-  if (result.ignoredNonOvbCount > 0) {
-    parts.push(batch.folderIntakeIgnored(result.ignoredNonOvbCount));
-  }
-  if (result.truncatedByDepth) {
-    parts.push(batch.folderIntakeTruncatedDepth(MAX_TRAVERSAL_DEPTH));
-  }
-  if (result.truncatedByCount) {
-    parts.push(batch.folderIntakeTruncatedCount(MAX_TRAVERSAL_FILES));
-  }
-  if (result.usedFallback) {
-    parts.push(batch.folderIntakeFallback);
-  }
-
-  return parts.length > 0 ? parts.join(' · ') : null;
-}
-
 export interface OvbVerifierPanelProps {
   wasm: WasmState;
   /** Optional trust root JSON override; falls back to active TrustRootProvider profile when present. */
@@ -301,8 +258,6 @@ export function OvbVerifierPanel({
 
   const modalTitleId = useId();
   const modalDescId = useId();
-  const workersSelectId = useId();
-  const failFastSwitchId = useId();
 
   const nextEntryIdRef = useRef(2);
   const [entries, setEntries] = useState<SessionBundleEntry[]>(() => [
@@ -310,15 +265,13 @@ export function OvbVerifierPanel({
   ]);
   const [selectedId, setSelectedId] = useState<string | null>('ovb-1');
   const [ovbError, setOvbError] = useState<MappedError<OvbErrorCategory> | null>(null);
-  const [folderIntakeNotice, setFolderIntakeNotice] = useState<string | null>(null);
   const [recoveryError, setRecoveryError] = useState<RecoveryErrorState | null>(null);
   const [isDraggingOvb, setIsDraggingOvb] = useState(false);
-  const [workerCount, setWorkerCount] = useState<number>(() =>
+  const [workerCount] = useState<number>(() =>
     typeof Worker !== 'undefined' ? defaultWorkerPoolConcurrency() : 1,
   );
-  const [failFast, setFailFast] = useState(false);
-  const [haltedByFailFast, setHaltedByFailFast] = useState(false);
-  const [intakeNotice, setIntakeNotice] = useState<IntakeNoticeState | null>(null);
+  const [failFast] = useState(false);
+  const [intakeNotice, setIntakeNotice] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<HistoryStatusFilter>('all');
   const [activeFilter, setActiveFilter] = useState<BatchFilterTab>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -540,7 +493,6 @@ export function OvbVerifierPanel({
       let failedInRun = 0;
 
       if (isBatchRun) {
-        setHaltedByFailFast(false);
         setBatchProgress({ completed: 0, total: totalInRun });
         announcePolite(catalogRef.current.app.ovb.batch.announceBatchStart(totalInRun));
       }
@@ -839,9 +791,7 @@ export function OvbVerifierPanel({
         }
         if (!mountedRef.current || batchRunSeqRef.current !== runSeq) return;
 
-        if (runResult.haltedByFailFast) {
-          setHaltedByFailFast(true);
-        }
+        void runResult.haltedByFailFast;
 
         if (!runResult.cancelled && !cancelRequestedRef.current && completedInRun > 0) {
           announcePolite(
@@ -921,7 +871,6 @@ export function OvbVerifierPanel({
     (discovered: readonly DiscoveredOvbFile[]) => {
       if (discovered.length === 0) return;
       cancelRequestedRef.current = false;
-      setHaltedByFailFast(false);
       setRecoveryError(null);
 
       const created: SessionBundleEntry[] = [];
@@ -997,15 +946,6 @@ export function OvbVerifierPanel({
       setQueueTick((t) => t + 1);
     },
     [updateEntries],
-  );
-
-  const enqueueFiles = useCallback(
-    (fileList: FileList | readonly File[] | null) => {
-      if (!fileList || fileList.length === 0) return;
-      const files = Array.from(fileList);
-      enqueueDiscoveredFiles(files.map((file) => ({ path: file.name, file })));
-    },
-    [enqueueDiscoveredFiles],
   );
 
   const onOvbInputChange = useCallback(
@@ -1165,16 +1105,12 @@ export function OvbVerifierPanel({
     batchAbortRef.current?.abort();
     batchAbortRef.current = null;
     setBatchProgress(null);
-    setHaltedByFailFast(false);
     setIntakeNotice(null);
     setActiveFilter('all');
     setSearchQuery('');
     setOvbError(null);
-    setFolderIntakeNotice(null);
     setRecoveryError(null);
-    setIntakeNotice(null);
     setStatusFilter('all');
-    setSearchQuery('');
     updateEntries(() => []);
     setSelectedId(null);
     announcePolite(catalogRef.current.app.ovb.batch.announceHistoryCleared);
@@ -1839,7 +1775,7 @@ export function OvbVerifierPanel({
           <div
             className="ovb-batch-filters"
             role="tablist"
-            aria-label={catalog.app.ovb.batch.filtersAriaLabel}
+            aria-label={catalog.app.ovb.batch.filterTabsAriaLabel}
           >
             <button
               type="button"
