@@ -107,6 +107,18 @@ WIRING_RULES: tuple[WiringRule, ...] = (
     ),
     WiringRule(
         scope="agi",
+        consumer_rel=sync_agi_params.LEAN_NEURAL_ABSTRACTION_REL,
+        pattern=re.compile(r"^\s*import\s+AGIParams\s*$", re.MULTILINE),
+        description="importar `import AGIParams`",
+    ),
+    WiringRule(
+        scope="agi",
+        consumer_rel=sync_agi_params.LEAN_NEURAL_ABSTRACTION_REL,
+        pattern=re.compile(r"\bAGIKernelParams\.MAX_SPECTRAL_NORM_NAT\b"),
+        description="referenciar constantes de certificado neural em `AGIKernelParams`",
+    ),
+    WiringRule(
+        scope="agi",
         consumer_rel=sync_agi_params.LEAN_LAKEFILE_REL,
         pattern=re.compile(r'^\s*name\s*=\s*"AGIParams"\s*$', re.MULTILINE),
         description='declarar `[[lean_lib]] name = "AGIParams"`',
@@ -125,6 +137,36 @@ WIRING_RULES: tuple[WiringRule, ...] = (
             re.MULTILINE,
         ),
         description="importar `agi_params`",
+    ),
+    WiringRule(
+        scope="agi",
+        consumer_rel=sync_agi_params.PYTHON_SMT_AUDIT_REL,
+        pattern=re.compile(
+            r"^\s*(?:import\s+agi_params\b|from\s+agi_params\s+import\b)",
+            re.MULTILINE,
+        ),
+        description="importar `agi_params`",
+    ),
+    WiringRule(
+        scope="agi",
+        consumer_rel=sync_agi_params.PYTHON_SMT_AUDIT_REL,
+        pattern=re.compile(r"\bagi_params\.MAX_IBP_RADIUS\b"),
+        description="referenciar `agi_params.MAX_IBP_RADIUS`",
+    ),
+    WiringRule(
+        scope="agi",
+        consumer_rel=sync_agi_params.PYTHON_NEURAL_CERT_REL,
+        pattern=re.compile(
+            r"^\s*(?:import\s+agi_params\b|from\s+agi_params\s+import\b)",
+            re.MULTILINE,
+        ),
+        description="importar `agi_params`",
+    ),
+    WiringRule(
+        scope="agi",
+        consumer_rel=sync_agi_params.PYTHON_NEURAL_CERT_REL,
+        pattern=re.compile(r"\bagi_params\.MAX_IBP_RADIUS_E6\b"),
+        description="referenciar `agi_params.MAX_IBP_RADIUS_E6`",
     ),
     WiringRule(
         scope="agi",
