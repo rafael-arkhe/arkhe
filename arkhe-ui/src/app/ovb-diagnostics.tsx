@@ -1,6 +1,5 @@
 import { LangText } from '@arkhe/ui';
-import { ChevronDown, ChevronRight } from 'lucide-react';
-import { type ReactNode, useId, useState } from 'react';
+import type { ReactNode } from 'react';
 
 import type { MessageCatalog } from '../i18n/types';
 import { getOvbDiagnosticDocsUrl } from './docs-links';
@@ -104,64 +103,4 @@ export function resolveOvbDiagnostic(
     node: <LangText lang="en">{fallback}</LangText>,
     docsUrl,
   };
-}
-
-export interface OvbDiagnosticCodeDisclosureProps {
-  /** Structured uppercase diagnostic code (e.g., OVB_DIGEST_MISMATCH). */
-  code: string;
-  /** Active UI message catalog for localized toggle label. */
-  catalog: MessageCatalog;
-  /** Optional `data-testid` applied to the rendered `<code>` element. */
-  codeTestId?: string;
-  /** Optional prefix for disclosure wrapper/toggle/panel `data-testid` attributes. */
-  testIdPrefix?: string;
-}
-
-/**
- * Collapsible technical details disclosure for raw OVB diagnostic codes.
- *
- * Keeps primary user-facing error sentences clean by default while allowing
- * auditors and automated tests to inspect the structured code on demand.
- */
-export function OvbDiagnosticCodeDisclosure({
-  code,
-  catalog,
-  codeTestId,
-  testIdPrefix,
-}: OvbDiagnosticCodeDisclosureProps) {
-  const [open, setOpen] = useState(false);
-  const panelId = useId();
-
-  return (
-    <div
-      className="ovb-diag-disclosure"
-      data-testid={testIdPrefix ? `${testIdPrefix}-details` : undefined}
-    >
-      <button
-        type="button"
-        className="ovb-diag-disclosure__trigger"
-        aria-expanded={open}
-        aria-controls={panelId}
-        data-testid={testIdPrefix ? `${testIdPrefix}-details-toggle` : undefined}
-        onClick={() => setOpen((prev) => !prev)}
-      >
-        {open ? (
-          <ChevronDown size={13} strokeWidth={2} aria-hidden="true" />
-        ) : (
-          <ChevronRight size={13} strokeWidth={2} aria-hidden="true" />
-        )}
-        <span>{catalog.app.technicalDetails.toggleLabel}</span>
-      </button>
-      <div
-        id={panelId}
-        className="ovb-diag-disclosure__panel"
-        hidden={!open}
-        data-testid={testIdPrefix ? `${testIdPrefix}-details-panel` : undefined}
-      >
-        <code className="ovb-diag-code" data-testid={codeTestId}>
-          {code}
-        </code>
-      </div>
-    </div>
-  );
 }

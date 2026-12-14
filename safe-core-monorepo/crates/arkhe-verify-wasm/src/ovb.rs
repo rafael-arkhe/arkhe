@@ -228,19 +228,26 @@ fn derive_verdict_kind(ok: bool, phases: &[OvbPhaseReport]) -> OvbVerdictKind {
 
 /// Localized phase title for a stable OVB phase key resolved via `arkhe-l10n`
 /// for the requested `locale` (`pt-BR` default, `pt-PT`, or `en-US`).
+/// Falls back to `key` if the phase key is unknown or missing from the catalog.
 fn canonical_phase_label(key: &str, locale: Locale) -> &str {
-    match key {
-        "zip_parse" => t_for(locale, "ovb.phase.zip_parse"),
-        "manifest_cbor" => t_for(locale, "ovb.phase.manifest_cbor"),
-        "mldsa65_signature" => t_for(locale, "ovb.phase.mldsa65_signature"),
-        "bundle_id" => t_for(locale, "ovb.phase.bundle_id"),
-        "file_integrity" => t_for(locale, "ovb.phase.file_integrity"),
-        "wasm_digest" => t_for(locale, "ovb.phase.wasm_digest"),
-        "execution_policy" => t_for(locale, "ovb.phase.execution_policy"),
-        "afir_receipts" => t_for(locale, "ovb.phase.afir_receipts"),
-        "mmr_consistency" => t_for(locale, "ovb.phase.mmr_consistency"),
-        "final_verdict" => t_for(locale, "ovb.phase.final_verdict"),
-        _ => key,
+    let l10n_key = match key {
+        "zip_parse" => "ovb.phase.zip_parse",
+        "manifest_cbor" => "ovb.phase.manifest_cbor",
+        "mldsa65_signature" => "ovb.phase.mldsa65_signature",
+        "bundle_id" => "ovb.phase.bundle_id",
+        "file_integrity" => "ovb.phase.file_integrity",
+        "wasm_digest" => "ovb.phase.wasm_digest",
+        "execution_policy" => "ovb.phase.execution_policy",
+        "afir_receipts" => "ovb.phase.afir_receipts",
+        "mmr_consistency" => "ovb.phase.mmr_consistency",
+        "final_verdict" => "ovb.phase.final_verdict",
+        _ => return key,
+    };
+    let localized = t_for(locale, l10n_key);
+    if localized.is_empty() {
+        key
+    } else {
+        localized
     }
 }
 
@@ -3852,10 +3859,25 @@ mod tests {
         assert_eq!(report_pt_br.locale, "pt-BR");
         assert_eq!(report_pt_pt.locale, "pt-PT");
 
-        // All 10 phase titles are localized via arkhe-l10n across locales.
-        assert_eq!(report_en.phases[0].label, "1. ZIP archive parsing");
-        assert_eq!(report_pt_br.phases[0].label, "1. Leitura do arquivo ZIP");
-        assert_eq!(report_pt_pt.phases[0].label, "1. Leitura do ficheiro ZIP");
+        // All 10 phase labels match arkhe-l10n translations for each locale.
+        for (report, locale) in [
+            (&report_en, Locale::EnUs),
+            (&report_pt_br, Locale::PtBr),
+            (&report_pt_pt, Locale::PtPt),
+        ] {
+            assert_eq!(report.phases.len(), 10);
+            for phase in &report.phases {
+                let l10n_key = format!("ovb.phase.{}", phase.key);
+                assert_eq!(
+                    phase.label,
+                    t_for(locale, &l10n_key),
+                    "phase {} ({}) label mismatch for {}",
+                    phase.number,
+                    phase.key,
+                    locale.as_str()
+                );
+            }
+        }
         assert_eq!(report_en.phases[4].label, "5. File integrity");
         assert_eq!(report_pt_br.phases[4].label, "5. Integridade de arquivos");
         assert_eq!(report_pt_pt.phases[4].label, "5. Integridade de ficheiros");
@@ -3874,8 +3896,22 @@ mod tests {
             "Recibo AFIR-02 (receipts/02.cbor)"
         );
 
-        // Structured codes and params are preserved across all locales while messages are localized.
+        // Structured codes and params are preserved identically across all locales while messages are localized.
         for report in [&report_en, &report_pt_br, &report_pt_pt] {
+            assert_eq!(report.code, report_en.code);
+            assert_eq!(report.params, report_en.params);
+            for (phase, phase_en) in report.phases.iter().zip(report_en.phases.iter()) {
+                assert_eq!(phase.code, phase_en.code);
+                assert_eq!(phase.params, phase_en.params);
+                for (check, check_en) in phase.checks.iter().zip(phase_en.checks.iter()) {
+                    assert_eq!(check.code, check_en.code);
+                    assert_eq!(check.params, check_en.params);
+                }
+            }
+            for (receipt, receipt_en) in report.receipts.iter().zip(report_en.receipts.iter()) {
+                assert_eq!(receipt.code, receipt_en.code);
+                assert_eq!(receipt.params, receipt_en.params);
+            }
             assert_eq!(
                 report.phases[4].code.as_deref(),
                 Some("OVB_DIGEST_MISMATCH")
@@ -3891,6 +3927,19 @@ mod tests {
             assert_eq!(
                 report.phases[8].checks[3].code.as_deref(),
                 Some("OVB_MMR_ROOT_MISMATCH")
+            );
+        }
+
+        // Default trust-root wrapper keeps canonical en-US output for CLI callers.
+        let report_default = verify_ovb_bundle_with_trust_root_inner(&tampered, Some(&tr_demo));
+        assert_eq!(report_default.locale, "en-US");
+        assert_eq!(report_default.phases[4].label, "5. File integrity");
+
+        // Unknown phase keys fall back safely to the raw key across all locales.
+        for locale in [Locale::EnUs, Locale::PtBr, Locale::PtPt] {
+            assert_eq!(
+                canonical_phase_label("unknown_phase_key", locale),
+                "unknown_phase_key"
             );
         }
 
