@@ -14,6 +14,7 @@ path = "src/main.rs"
 [features]
 default = []
 mistralrs-backend = ["arkhe-inference/mistralrs-backend"]
+test-utils = []
 
 [dependencies]
 arkhe-agent-vm = { path = "../arkhe-agent-vm" }
@@ -51,6 +52,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { workspace = true }
 
 [dev-dependencies]
+arkhe-agi-daemon = { path = ".", features = ["test-utils"] }
 # Mesmo em testes de integração, `arkhe-evidence-service` é executado como processo
 # separado — nunca como dependência de biblioteca do daemon.
 hyper-util = { version = "0.1", features = ["tokio"] }

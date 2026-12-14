@@ -14,9 +14,11 @@ use arkhe_agent_vm::{AAVMManager, AgentPolicy, LifecycleState};
 use arkhe_agi::{AgiCoordinator, SentencePlanner, TaskPlanner};
 use arkhe_core::{InMemoryAgentMemory, SafetyVerdict, SafetyVerifier};
 use arkhe_evidence_client::{EvidentialClient, FailClosedClient};
+#[cfg(any(test, feature = "test-utils"))]
+use arkhe_inference::NullEngine;
 use arkhe_inference::{
     InferenceEngine, InferenceError, InferenceRequest, InferenceResponse, InferenceResult, ModelId,
-    NullEngine, StreamChunk, ToolDefinition,
+    StreamChunk, ToolDefinition,
 };
 use arkhe_prompt_detector::{DetectionResult, DetectionVerdict, PromptInjectionDetector};
 use arkhe_rsi::{Registry, SledRegistryBackend};
@@ -512,7 +514,9 @@ pub enum DaemonInferenceEngine {
         /// Motivo explícito da indisponibilidade do motor real.
         reason: String,
     },
-    /// Motor nulo (`NullEngine`), mantido apenas como costura explícita de testes.
+    /// Motor nulo (`NullEngine`), restrito exclusivamente a builds de teste
+    /// (`#[cfg(any(test, feature = "test-utils"))]`).
+    #[cfg(any(test, feature = "test-utils"))]
     Null(NullEngine),
 }
 
@@ -566,6 +570,7 @@ impl DaemonInferenceEngine {
     }
 
     /// Constrói explicitamente a costura de teste respaldada por [`NullEngine`].
+    #[cfg(any(test, feature = "test-utils"))]
     pub fn null_for_test(model_id: ModelId) -> Self {
         Self::Null(NullEngine::new(model_id))
     }
@@ -576,6 +581,7 @@ impl DaemonInferenceEngine {
             #[cfg(feature = "mistralrs-backend")]
             Self::MistralRs(_) => "mistralrs",
             Self::FailClosed { .. } => "fail-closed",
+            #[cfg(any(test, feature = "test-utils"))]
             Self::Null(_) => "null-test-only",
         }
     }
@@ -588,6 +594,7 @@ impl InferenceEngine for DaemonInferenceEngine {
             #[cfg(feature = "mistralrs-backend")]
             Self::MistralRs(engine) => engine.model_id(),
             Self::FailClosed { model_id, .. } => model_id,
+            #[cfg(any(test, feature = "test-utils"))]
             Self::Null(engine) => engine.model_id(),
         }
     }
@@ -596,10 +603,14 @@ impl InferenceEngine for DaemonInferenceEngine {
         match self {
             #[cfg(feature = "mistralrs-backend")]
             Self::MistralRs(engine) => engine.complete(request).await,
-            Self::FailClosed { reason, .. } => Err(InferenceError::BackendNotAvailable(
-                reason.clone(),
-                "mistralrs-backend".to_string(),
-            )),
+            Self::FailClosed { reason, .. } => {
+                let _ = request;
+                Err(InferenceError::BackendNotAvailable(
+                    reason.clone(),
+                    "mistralrs-backend".to_string(),
+                ))
+            }
+            #[cfg(any(test, feature = "test-utils"))]
             Self::Null(engine) => engine.complete(request).await,
         }
     }
@@ -611,10 +622,14 @@ impl InferenceEngine for DaemonInferenceEngine {
         match self {
             #[cfg(feature = "mistralrs-backend")]
             Self::MistralRs(engine) => engine.stream(request).await,
-            Self::FailClosed { reason, .. } => Err(InferenceError::BackendNotAvailable(
-                reason.clone(),
-                "mistralrs-backend".to_string(),
-            )),
+            Self::FailClosed { reason, .. } => {
+                let _ = request;
+                Err(InferenceError::BackendNotAvailable(
+                    reason.clone(),
+                    "mistralrs-backend".to_string(),
+                ))
+            }
+            #[cfg(any(test, feature = "test-utils"))]
             Self::Null(engine) => engine.stream(request).await,
         }
     }
@@ -624,6 +639,7 @@ impl InferenceEngine for DaemonInferenceEngine {
             #[cfg(feature = "mistralrs-backend")]
             Self::MistralRs(engine) => engine.is_ready(),
             Self::FailClosed { .. } => false,
+            #[cfg(any(test, feature = "test-utils"))]
             Self::Null(engine) => engine.is_ready(),
         }
     }
@@ -633,6 +649,7 @@ impl InferenceEngine for DaemonInferenceEngine {
             #[cfg(feature = "mistralrs-backend")]
             Self::MistralRs(engine) => engine.max_context_tokens(),
             Self::FailClosed { .. } => 0,
+            #[cfg(any(test, feature = "test-utils"))]
             Self::Null(engine) => engine.max_context_tokens(),
         }
     }
@@ -657,7 +674,9 @@ struct RsiState {
 }
 
 impl CognitiveStage {
-    /// Inicializa o estágio cognitivo com verificador de atestação vazio (apenas dry-run local).
+    /// Inicializa o estágio cognitivo com verificador de atestação vazio (apenas dry-run local)
+    /// e motor nulo restrito a builds de teste (`#[cfg(any(test, feature = "test-utils"))]`).
+    #[cfg(any(test, feature = "test-utils"))]
     pub fn new(session_id: &str) -> Self {
         Self::with_attestation_verifier(session_id, Arc::new(AttestationVerifier::empty()))
     }
@@ -666,6 +685,7 @@ impl CognitiveStage {
     /// utilizando [`SledRegistryBackend`] no caminho configurado em `ARKHE_RSI_REGISTRY_PATH`
     /// (quando definido) ou em um diretório isolado por instância sob o diretório temporário,
     /// usando explicitamente a costura de teste [`DaemonInferenceEngine::null_for_test`].
+    #[cfg(any(test, feature = "test-utils"))]
     pub fn with_attestation_verifier(
         session_id: &str,
         attestation_verifier: Arc<AttestationVerifier>,
