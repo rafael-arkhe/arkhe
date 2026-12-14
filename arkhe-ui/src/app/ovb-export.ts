@@ -1,4 +1,5 @@
 import type { MessageCatalog } from '../i18n/types';
+import { resolveOvbCheckLabel, resolveOvbDiagnostic } from './ovb-diagnostics';
 import { resolveOvbPhaseLabel } from './ovb-phase-label';
 import type {
   OvbCheckReport,
@@ -74,12 +75,19 @@ export interface CliOvbVerificationReport {
   params?: Record<string, string>;
 }
 
-function toCliCheck(check: OvbCheckReport): CliOvbCheckReport {
+function toCliCheck(check: OvbCheckReport, catalog?: MessageCatalog): CliOvbCheckReport {
+  const label = catalog ? resolveOvbCheckLabel(check, catalog).text : check.label;
+  const detail = catalog
+    ? (resolveOvbDiagnostic(
+        { code: check.code, params: check.params, message: check.detail },
+        catalog,
+      )?.text ?? check.detail)
+    : check.detail;
   return {
     id: check.id,
-    label: check.label,
+    label,
     ok: check.ok,
-    detail: check.detail,
+    detail,
     ...(check.code ? { code: check.code } : {}),
     ...(check.params ? { params: check.params } : {}),
   };
@@ -90,6 +98,12 @@ function toCliPhase(
   receiptCount: number,
   catalog?: MessageCatalog,
 ): CliOvbPhaseReport {
+  const error = catalog
+    ? (resolveOvbDiagnostic(
+        { code: phase.code, params: phase.params, message: phase.error },
+        catalog,
+      )?.text ?? phase.error)
+    : phase.error;
   return {
     number: phase.number,
     key: phase.key,
@@ -97,14 +111,20 @@ function toCliPhase(
     ok: phase.ok,
     passed_checks: phase.passedChecks,
     total_checks: phase.totalChecks,
-    checks: (phase.checks ?? []).map(toCliCheck),
-    error: phase.error,
+    checks: (phase.checks ?? []).map((check) => toCliCheck(check, catalog)),
+    error,
     ...(phase.code ? { code: phase.code } : {}),
     ...(phase.params ? { params: phase.params } : {}),
   };
 }
 
-function toCliReceipt(receipt: OvbReceiptSummary): CliOvbReceiptSummary {
+function toCliReceipt(receipt: OvbReceiptSummary, catalog?: MessageCatalog): CliOvbReceiptSummary {
+  const error = catalog
+    ? (resolveOvbDiagnostic(
+        { code: receipt.code, params: receipt.params, message: receipt.error },
+        catalog,
+      )?.text ?? receipt.error)
+    : receipt.error;
   return {
     index: receipt.index,
     path: receipt.path,
@@ -112,7 +132,7 @@ function toCliReceipt(receipt: OvbReceiptSummary): CliOvbReceiptSummary {
     blake3_hex: receipt.blake3Hex,
     expected_blake3_hex: receipt.expectedBlake3Hex,
     ok: receipt.ok,
-    error: receipt.error,
+    error,
     ...(receipt.code ? { code: receipt.code } : {}),
     ...(receipt.params ? { params: receipt.params } : {}),
   };
@@ -136,14 +156,21 @@ function toCliMetadata(metadata: OvbMetadata | null | undefined): CliOvbMetadata
  * Converte o relatório camelCase da UI para o contrato snake_case canônico
  * produzido por `arkhe-cli verify-ovb --json`.
  *
- * Quando `catalog` é fornecido, `phase.label` é localizado via
- * `resolveOvbPhaseLabel()`. Sem `catalog`, preserva `phase.label` bruto para
- * compatibilidade com chamadores existentes.
+ * Quando `catalog` é fornecido, `phase.label`, `check.label`, `check.detail`,
+ * `phase.error`, `receipt.error` e `report.error` são localizados via catálogo
+ * da UI. Sem `catalog`, preserva os campos textuais brutos para compatibilidade
+ * com chamadores existentes.
  */
 export function toCliOvbReport(
   report: OvbVerificationReport,
   catalog?: MessageCatalog,
 ): CliOvbVerificationReport {
+  const error = catalog
+    ? (resolveOvbDiagnostic(
+        { code: report.code, params: report.params, message: report.error },
+        catalog,
+      )?.text ?? report.error)
+    : report.error;
   return {
     ok: report.ok,
     verdict_kind: report.verdictKind,
@@ -155,8 +182,8 @@ export function toCliOvbReport(
       toCliPhase(phase, report.metadata.receiptCount, catalog),
     ),
     metadata: toCliMetadata(report.metadata),
-    receipts: (report.receipts ?? []).map(toCliReceipt),
-    error: report.error,
+    receipts: (report.receipts ?? []).map((receipt) => toCliReceipt(receipt, catalog)),
+    error,
     ...(report.code ? { code: report.code } : {}),
     ...(report.params ? { params: report.params } : {}),
   };
@@ -165,99 +192,6 @@ export function toCliOvbReport(
 /** Formata o relatório completo em JSON indentado compatível com o CLI. */
 export function formatCliOvbJson(report: OvbVerificationReport, catalog?: MessageCatalog): string {
   return JSON.stringify(toCliOvbReport(report, catalog), null, 2);
-}
-
-/**
- * Entrada individual de `BatchReportJson`, espelhando `BatchItemJson` em
- * `safe-core-monorepo/crates/arkhe-cli/src/main.rs`.
- */
-export interface CliBatchItemJson {
-  path: string;
-  ok: boolean;
-  report?: CliOvbVerificationReport;
-  error?: string;
-}
-
-/**
- * Relatório JSON em lote compatível com `arkhe-cli verify-ovb --format json`,
- * espelhando `BatchReportJson` em `safe-core-monorepo/crates/arkhe-cli/src/main.rs`.
- */
-export interface CliBatchReportJson {
-  ok: boolean;
-  total: number;
-  passed: number;
-  failed: number;
-  results: CliBatchItemJson[];
-}
-
-export interface BatchExportItemInput {
-  /** Caminho relativo de pasta (ou nome do arquivo) do pacote `.ovb`. */
-  path: string;
-  report: OvbVerificationReport | null;
-  error: string | null;
-}
-
-/**
- * Converte uma lista de resultados em lote para `BatchReportJson` compatível com
- * `arkhe-cli verify-ovb --format json`, preservando caminhos relativos em `path`.
- */
-export function toCliBatchReport(items: readonly BatchExportItemInput[]): CliBatchReportJson {
-  const results: CliBatchItemJson[] = items.map((item) => {
-    const entry: CliBatchItemJson = {
-      path: item.path,
-      ok: item.report?.ok === true,
-    };
-    if (item.report !== null) {
-      entry.report = toCliOvbReport(item.report);
-    }
-    if (item.error !== null) {
-      entry.error = item.error;
-    }
-    return entry;
-  });
-
-  const total = results.length;
-  const passed = results.filter((entry) => entry.ok).length;
-  const failed = total - passed;
-
-  return {
-    ok: failed === 0 && total > 0,
-    total,
-    passed,
-    failed,
-    results,
-  };
-}
-
-/**
- * Serializa o relatório em lote para JSON formatado (indentação de 2 espaços)
- * compatível com `arkhe-cli verify-ovb --format json`.
- */
-export function serializeBatchReportToCliJson(items: readonly BatchExportItemInput[]): string {
-  return JSON.stringify(toCliBatchReport(items), null, 2);
-}
-
-/**
- * Constrói um nome de arquivo determinístico para o relatório em lote exportado.
- */
-export function buildBatchReportFilename(rootName?: string | null): string {
-  const trimmed = rootName?.trim() ?? '';
-  const base = trimmed.length > 0 ? trimmed.replace(/[^a-zA-Z0-9._-]+/g, '-') : 'arkhe-batch';
-  const stripped = base.replace(/\.json$/i, '').replace(/^-+|-+$/g, '') || 'arkhe-batch';
-  return `${stripped}-batch-report.json`;
-}
-
-/**
- * Baixa localmente o relatório em lote como arquivo `.json` sem chamadas de rede.
- */
-export function downloadBatchReportJson(
-  items: readonly BatchExportItemInput[],
-  rootName?: string | null,
-): { filename: string; json: string } {
-  const json = serializeBatchReportToCliJson(items);
-  const filename = buildBatchReportFilename(rootName);
-  downloadTextFile(filename, json, 'application/json;charset=utf-8');
-  return { filename, json };
 }
 
 /** Regra SARIF v2.1.0 derivada de uma verificação ou fase com falha. */
@@ -347,13 +281,24 @@ function resolveReceiptUriForCheck(
 /**
  * Converte o relatório de verificação `.ovb` em um objeto SARIF v2.1.0,
  * mapeando cada fase e verificação com falha sem nenhuma chamada de rede.
+ *
+ * Quando `catalog` é fornecido, `phase.label`, `check.label`, `check.detail` e
+ * `phase.error` são resolvidos no idioma ativo do catálogo da UI. Sem `catalog`,
+ * preserva as strings brutas do relatório.
  */
-export function toOvbSarifLog(report: OvbVerificationReport, bundleName = 'bundle.ovb'): SarifLog {
+export function toOvbSarifLog(
+  report: OvbVerificationReport,
+  bundleName = 'bundle.ovb',
+  catalog?: MessageCatalog,
+): SarifLog {
   const rulesById = new Map<string, SarifReportingDescriptor>();
   const results: SarifResult[] = [];
   const artifactUri = bundleName.trim() || 'bundle.ovb';
 
   for (const phase of report.phases ?? []) {
+    const phaseLabel = catalog
+      ? resolveOvbPhaseLabel(phase, report.metadata.receiptCount, catalog).text
+      : phase.label;
     const failedChecks = (phase.checks ?? []).filter((check) => !check.ok);
 
     if (failedChecks.length > 0) {
@@ -361,17 +306,24 @@ export function toOvbSarifLog(report: OvbVerificationReport, bundleName = 'bundl
         const ruleId = check.id.trim() || `phase.${phase.key || phase.number}`;
         const level: 'error' | 'warning' =
           report.verdictKind === 'untrusted_signer' && check.id === '3.6' ? 'warning' : 'error';
+        const checkLabel = catalog ? resolveOvbCheckLabel(check, catalog).text : check.label;
+        const checkDetail = catalog
+          ? (resolveOvbDiagnostic(
+              { code: check.code, params: check.params, message: check.detail },
+              catalog,
+            )?.text ?? check.detail)
+          : check.detail;
 
         if (!rulesById.has(ruleId)) {
           rulesById.set(ruleId, {
             id: ruleId,
             name: phase.key || `phase_${phase.number}`,
-            shortDescription: { text: check.label || phase.label },
+            shortDescription: { text: checkLabel || phaseLabel },
             defaultConfiguration: { level },
           });
         }
 
-        const messageText = check.detail ? `${check.label}: ${check.detail}` : check.label;
+        const messageText = checkDetail ? `${checkLabel}: ${checkDetail}` : checkLabel;
         const uri = resolveReceiptUriForCheck(report, check, artifactUri);
 
         results.push({
@@ -388,7 +340,7 @@ export function toOvbSarifLog(report: OvbVerificationReport, bundleName = 'bundl
           properties: {
             phaseNumber: phase.number,
             phaseKey: phase.key,
-            phaseLabel: phase.label,
+            phaseLabel,
             checkId: check.id,
           },
         });
@@ -402,12 +354,18 @@ export function toOvbSarifLog(report: OvbVerificationReport, bundleName = 'bundl
         report.verdictKind === 'untrusted_signer' && phase.key === 'mldsa65_signature'
           ? 'warning'
           : 'error';
+      const phaseError = catalog
+        ? (resolveOvbDiagnostic(
+            { code: phase.code, params: phase.params, message: phase.error },
+            catalog,
+          )?.text ?? phase.error)
+        : phase.error;
 
       if (!rulesById.has(ruleId)) {
         rulesById.set(ruleId, {
           id: ruleId,
           name: phase.key || `phase_${phase.number}`,
-          shortDescription: { text: phase.label },
+          shortDescription: { text: phaseLabel },
           defaultConfiguration: { level },
         });
       }
@@ -415,7 +373,7 @@ export function toOvbSarifLog(report: OvbVerificationReport, bundleName = 'bundl
       results.push({
         ruleId,
         level,
-        message: { text: phase.error ?? phase.label },
+        message: { text: phaseError ?? phaseLabel },
         locations: [
           {
             physicalLocation: {
@@ -426,7 +384,7 @@ export function toOvbSarifLog(report: OvbVerificationReport, bundleName = 'bundl
         properties: {
           phaseNumber: phase.number,
           phaseKey: phase.key,
-          phaseLabel: phase.label,
+          phaseLabel,
         },
       });
     }
@@ -467,8 +425,12 @@ export function toOvbSarifLog(report: OvbVerificationReport, bundleName = 'bundl
 }
 
 /** Formata falhas de fases e verificações `.ovb` em JSON SARIF v2.1.0 indentado. */
-export function formatOvbSarif(report: OvbVerificationReport, bundleName = 'bundle.ovb'): string {
-  return JSON.stringify(toOvbSarifLog(report, bundleName), null, 2);
+export function formatOvbSarif(
+  report: OvbVerificationReport,
+  bundleName = 'bundle.ovb',
+  catalog?: MessageCatalog,
+): string {
+  return JSON.stringify(toOvbSarifLog(report, bundleName, catalog), null, 2);
 }
 
 function escapeCsvCell(value: string): string {

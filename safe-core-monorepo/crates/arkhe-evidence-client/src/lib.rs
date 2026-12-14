@@ -22,14 +22,14 @@ pub use arkhe_evidence_verify::{anchor, mmr, receipt, spiffe};
 pub use arkhe_evidence_verify::{
     derive_enclave_report_data, extract_spiffe_id_from_cert_der, extract_spiffe_ids_from_cert_der,
     record_leaf_digest, verify_consistency_proof_checked, verify_inclusion_proof_checked,
-    verify_mmr_consistency, verify_mmr_inclusion, AnchorSnapshot, Blake3Mmr, Blake3MmrBatch,
-    Blake3MmrCheckpoint, Blake3MmrDelta, ChainError, ConsistencyProof, EvidenceRecord,
-    EvidenceVerifyError, EvidentialReceipt, InclusionProof, MmrBatchDelta, MmrBatchOverlay,
-    MmrCheckpoint, MmrConsistencyProof, MmrError, MmrInclusionProof, MonotonicAnchorState,
-    PinnedEnclaveTrust, SignedCheckpoint, SpiffeClientCertVerifier, SpiffeIdentity,
-    SpiffeServerCertVerifier, TeeAttestationEvidence, TeePlatform, TrustedWitness, VerifiedReceipt,
-    WitnessCosignature, ATTESTATION_CHAIN_DOMAIN, BLAKE3_LEN, CHECKPOINT_DOMAIN, GENESIS_HASH,
-    ML_DSA_65_CTX, PROFILE_ID, RECORD_HASH_DOMAIN, REPORT_DATA_DOMAIN, WITNESS_COSIGN_DOMAIN,
+    verify_mmr_consistency, verify_mmr_inclusion, AnchorSnapshot, Blake3Mmr, Blake3MmrCheckpoint,
+    ChainError, ConsistencyProof, EvidenceRecord, EvidenceVerifyError, EvidentialReceipt,
+    InclusionProof, MmrBatchDelta, MmrBatchOverlay, MmrCheckpoint, MmrConsistencyProof, MmrError,
+    MmrInclusionProof, MonotonicAnchorState, PinnedEnclaveTrust, SignedCheckpoint,
+    SpiffeClientCertVerifier, SpiffeIdentity, SpiffeServerCertVerifier, TeeAttestationEvidence,
+    TeePlatform, TrustedWitness, VerifiedReceipt, WitnessCosignature, ATTESTATION_CHAIN_DOMAIN,
+    BLAKE3_LEN, CHECKPOINT_DOMAIN, GENESIS_HASH, ML_DSA_65_CTX, PROFILE_ID, RECORD_HASH_DOMAIN,
+    REPORT_DATA_DOMAIN, WITNESS_COSIGN_DOMAIN,
 };
 pub use client::{EvidentialClient, FailClosedClient, MtlsClientConfig, MtlsEvidentialClient};
 pub use grpc::{

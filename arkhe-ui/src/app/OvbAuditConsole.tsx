@@ -306,7 +306,7 @@ export function OvbAuditConsole({
     if (!report) return;
     downloadTextFile(
       buildExportFilename(bundleName, 'report', 'sarif'),
-      formatOvbSarif(report, bundleName),
+      formatOvbSarif(report, bundleName, catalog),
       'application/sarif+json;charset=utf-8',
     );
     announce(catalog.app.ovb.exportSarifButton, 'polite');
