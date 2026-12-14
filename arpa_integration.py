@@ -13,9 +13,8 @@
 #     é *provada* aqui — ver ARPAVerifiable.lean (axiomas nomeados do BLS-TSS).
 #
 # Modos:
-#   ARPA_UNIT_TEST (default): transporte fake determinístico. A assinatura
-#     EIP-1559 e a decodificação de eventos são exercitadas DE VERDADE (sem rede).
-#   else: transporte real via web3 (rpc_url/adaptor/consumer/key via env).
+#   Produção (default, fail-closed): transporte real via web3 (ARPA_RPC_URL obrigatório).
+#   Testes: injeção explícita via `transport=` em ARPARandcastClient (ou ARPA_UNIT_TEST=1).
 #
 # Invariantes: Eth-2 (data minimization — nenhum payload sai além do necessário),
 # Loopseal-2 (eventos on-chain são o ledger da aleatoriedade), Provenance-1
@@ -25,6 +24,7 @@
 import logging
 import os
 import time
+from typing import Any, Protocol, runtime_checkable
 
 logger = logging.getLogger(__name__)
 
@@ -71,8 +71,15 @@ ARPA_ADAPTERS = {
 CHAIN_IDS = {"ethereum-mainnet": 1, "base-mainnet": 8453, "sepolia": 11155111}
 
 
+@runtime_checkable
+class RPCTransport(Protocol):
+    """Protocolo de transporte JSON-RPC consumido por ARPARandcastClient."""
+
+    def make_request(self, method: str, params: Any) -> dict[str, Any]: ...
+
+
 def _is_hermetic() -> bool:
-    return os.environ.get("ARPA_UNIT_TEST", "1") != "0"
+    return os.environ.get("ARPA_UNIT_TEST", "0") == "1"
 
 
 # ---------------------------------------------------------------------------
@@ -80,6 +87,8 @@ def _is_hermetic() -> bool:
 # ---------------------------------------------------------------------------
 class FakeTransport:
     """Responde eth_sendRawTransaction e eth_getLogs com dados sintéticos."""
+
+    is_fake = True
 
     def __init__(self, request_id_hex: str, randomness_int: int):
         check = "0x" + request_id_hex.removeprefix("0x").lower().zfill(64)
@@ -131,8 +140,8 @@ class ARPARandcastClient:
         network: str = "base-mainnet",
         consumer_address: str | None = None,
         private_key: str | None = None,
+        transport: RPCTransport | None = None,
     ):
-
         from web3 import Web3
         from web3.middleware import (  # type: ignore[attr-defined]
             ExtraDataToPOAMiddleware,
@@ -148,7 +157,13 @@ class ARPARandcastClient:
         self.private_key = private_key or os.environ.get("ARPA_PRIVATE_KEY")
 
         self._w3 = Web3()
-        if _is_hermetic():
+        if transport is not None:
+            if not isinstance(transport, RPCTransport) or not callable(transport.make_request):
+                raise TypeError("transport deve implementar make_request(method, params) -> dict")
+            self._w3.middleware_onion.inject(ExtraDataToPOAMiddleware, layer=0)
+            self._rpc = transport
+            self._fake_transport = bool(getattr(transport, "is_fake", False))
+        elif _is_hermetic():
             self._w3.middleware_onion.inject(ExtraDataToPOAMiddleware, layer=0)
             self._rpc = FakeTransport(
                 request_id_hex="cafebabecafebabecafebabecafebabecafebabecafebabecafebabecafebabe",
@@ -297,8 +312,13 @@ class ARPARandomnessProvider:
 # ---------------------------------------------------------------------------
 # Autoteste hermenético — GAP-1: semente nunca entra em Φ_C diretamente.
 # ---------------------------------------------------------------------------
-def _selftest() -> int:
+def _selftest(transport: RPCTransport | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    if transport is None and not os.environ.get("ARPA_RPC_URL"):
+        transport = FakeTransport(
+            request_id_hex="cafebabecafebabecafebabecafebabecafebabecafebabecafebabecafebabe",
+            randomness_int=7032342083477022982271402651651555127564410957179645516121180568454384,
+        )
     client = ARPARandcastClient(
         network="base-mainnet",
         consumer_address="0x" + "42" * 20,
@@ -306,6 +326,7 @@ def _selftest() -> int:
             "ARPA_PRIVATE_KEY",
             "0x1111111111111111111111111111111111111111111111111111111111111111",
         ),
+        transport=transport,
     )
     provider = ARPARandomnessProvider(client)
 
