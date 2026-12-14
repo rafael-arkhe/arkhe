@@ -246,6 +246,9 @@ jobs:
       - name: Verificar tokens e seletores CSS
         run: npm run check:css
 
+      - name: Verificar alcançabilidade de módulos
+        run: npm run check:reachability
+
       - name: Typecheck
         env:
           ARKHE_WASM_MANIFEST_PATH: ${{ github.workspace }}/wasm-artifact/manifest.json
