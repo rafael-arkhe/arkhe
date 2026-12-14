@@ -175,9 +175,21 @@ Workflows de CI: `.github/workflows/arkhe-allo.yml` (acionado diretamente em alt
 
 ```bash
 cd arkhe-allo
+forge fmt --check
 forge build
 forge test -vvv
 forge snapshot --check
+```
+
+### Contratos Solidity de Segurança Web3 (`web3-security`)
+
+Workflow de CI: job `foundry-tests` em `.github/workflows/web3-security.yml` (`working-directory: safe-core-monorepo/crates/arkhe-web3-security/contracts`).
+
+```bash
+cd safe-core-monorepo/crates/arkhe-web3-security/contracts
+forge fmt --check
+forge build
+forge test -vvv
 ```
 
 ### Testes Rust do Tauri (`arkhe-ui/src-tauri`)
@@ -390,6 +402,7 @@ Workflow de CI: `.github/workflows/arkhe-allo-foundry.yml` (`working-directory: 
 
 ```bash
 cd arkhe-allo
+forge fmt --check
 forge build
 forge test -vvv
 ```
@@ -472,6 +485,7 @@ Workflow de CI: `.github/workflows/arkhe-allo-foundry.yml` (`working-directory: 
 
 ```bash
 cd arkhe-allo
+forge fmt --check
 forge build
 forge test -vvv
 forge snapshot --check
