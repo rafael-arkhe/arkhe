@@ -14,6 +14,8 @@ export interface ActiveTrustRootStripProps {
   verifyApi?: VerifyApi | null;
   wasmLoading?: boolean;
   onOpenTrustRoots?: () => void;
+  /** Optional fallback trust root JSON when rendered outside `TrustRootProvider`. */
+  fallbackTrustRootJson?: string;
   testIdPrefix?: string;
 }
 
@@ -38,11 +40,14 @@ export function ActiveTrustRootStrip({
   verifyApi = null,
   wasmLoading = false,
   onOpenTrustRoots,
+  fallbackTrustRootJson,
   testIdPrefix = 'active-trust-root',
 }: ActiveTrustRootStripProps) {
   const { catalog } = useLocale();
   const trustRootContext = useOptionalTrustRoots();
-  const activeJson = trustRootContext?.activeProfile.trustRootJson ?? null;
+  const activeJson = trustRootContext?.activeProfile.trustRootJson ?? fallbackTrustRootJson ?? null;
+  const profileName =
+    trustRootContext?.activeProfile.name ?? catalog.trustRoots.presets.officialName;
 
   const [validation, setValidation] = useState<TrustRootValidation | null>(() =>
     verifyApi && activeJson !== null
@@ -89,7 +94,7 @@ export function ActiveTrustRootStrip({
     [activeJson],
   );
 
-  if (trustRootContext === null) {
+  if (trustRootContext === null && fallbackTrustRootJson === undefined) {
     return null;
   }
 
@@ -133,7 +138,7 @@ export function ActiveTrustRootStrip({
         <span className="ovb-trust-root-strip__text">
           {catalog.trustRoots.summaryBar.label}{' '}
           <strong className="ovb-trust-root-strip__name" data-testid={`${testIdPrefix}-name`}>
-            {trustRootContext.activeProfile.name}
+            {profileName}
           </strong>
         </span>
         {statusBadge}

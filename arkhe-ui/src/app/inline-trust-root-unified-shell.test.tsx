@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { cleanupAll, click, render } from '../../test/render';
 import { EN } from '../i18n/en';
+import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
 import {
   DEFAULT_PRESET_ID,
   DEV_LOCAL_PRESET_ID,
@@ -32,6 +33,7 @@ vi.mock('./verify-adapter', () => ({
 import { App } from './App';
 import { DesktopApp } from './DesktopApp';
 import { TrustRootProvider } from './TrustRootProvider';
+import { LegacyAttestationPanel } from './verification/LegacyAttestationPanel';
 import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
 
 function buildOvbReport(opts: {
@@ -341,15 +343,12 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
     expect(desktopTrigger).not.toBeNull();
     expect(desktopTrigger?.textContent).toContain(EN.trustRoots.presets.officialName);
 
-    // Open and close drawer on DesktopApp
+    // Clicking topbar pill on DesktopApp opens TrustRootDrawer
+    expect(desktopTrigger?.getAttribute('aria-haspopup')).toBe('dialog');
     click(desktopTrigger as HTMLElement);
     await flushMicrotasks();
     expect(container.querySelector('[data-testid="trust-root-drawer"]')).not.toBeNull();
-    act(() => {
-      document.dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
-      );
-    });
+    click(container.querySelector('[data-testid="trust-root-drawer-close"]') as HTMLElement);
     await flushMicrotasks();
     expect(container.querySelector('[data-testid="trust-root-drawer"]')).toBeNull();
 
@@ -381,6 +380,8 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
       '[data-testid="trust-root-drawer-editor-json"]',
     );
     expect(textarea).not.toBeNull();
+
+    // Verify WASM validation error linkage in TrustRootDrawer on editable custom profile
     const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
     act(() => {
       if (textarea) {
@@ -410,5 +411,314 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
 
     const results = await axe.run(container);
     expect(results.violations).toEqual([]);
+  });
+});
+
+describe('Legacy trust root draft state & report exports', () => {
+  const customTrustRootJson =
+    '["1111111111111111111111111111111111111111111111111111111111111111"]';
+
+  function setTextareaValue(textarea: HTMLTextAreaElement, value: string): void {
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+    act(() => {
+      setter?.call(textarea, value);
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+      textarea.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  }
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    mockVerifyOvbBundle.mockReset();
+    mockVerifyOvbBundle.mockResolvedValue(buildOvbReport({ ok: true }));
+    mockValidateTrustRoot.mockReset();
+    mockValidateTrustRoot.mockResolvedValue({
+      ok: true,
+      keyCount: 3,
+      fingerprints: ['8a88…6f5c', '8139…b394', 'ed49…37d1'],
+      error: null,
+    });
+    mockVerifyAttestation.mockReset();
+    mockVerifyAttestation.mockResolvedValue({
+      ok: true,
+      sha256: true,
+      signature: true,
+      inclusion: true,
+      quorum: true,
+      error: null,
+    });
+    mockLoadVerify.mockReset();
+    mockLoadVerify.mockResolvedValue(makeMockApi());
+  });
+
+  afterEach(() => {
+    cleanupAll();
+    vi.restoreAllMocks();
+  });
+
+  it('supports Legacy JSON verification, non-stale Load sample, and TrustRootDrawer profile switching on web App', async () => {
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <App />
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+
+    await flushMicrotasks();
+
+    // Switch to Legacy JSON tab
+    const legacyTab = container.querySelector<HTMLButtonElement>(
+      '[data-testid="nav-tab-legacy-json"]',
+    );
+    expect(legacyTab).not.toBeNull();
+    click(legacyTab as HTMLButtonElement);
+    await flushMicrotasks();
+
+    // Compact ActiveTrustRootStrip is shown and standalone #trust-root textarea is hidden
+    expect(container.querySelector('#trust-root')).toBeNull();
+    expect(
+      container.querySelector('[data-testid="legacy-active-trust-root-strip"]'),
+    ).not.toBeNull();
+
+    // Expand manual JSON editor and submit form -> verifyAttestation receives active profile trust root JSON
+    const manualToggle = container.querySelector<HTMLButtonElement>(
+      'button[aria-controls="manual-json-editor"]',
+    );
+    expect(manualToggle).not.toBeNull();
+    click(manualToggle as HTMLButtonElement);
+    await flushMicrotasks();
+
+    const submitBtn = container.querySelector<HTMLButtonElement>('button[type="submit"]');
+    expect(submitBtn).not.toBeNull();
+    click(submitBtn as HTMLButtonElement);
+    await flushMicrotasks();
+
+    expect(mockVerifyAttestation).toHaveBeenCalledWith(
+      VALID_SAMPLE_ATTESTATION_JSON,
+      OFFICIAL_RELEASE_TRUST_ROOT_JSON,
+    );
+    const reportCard = container.querySelector<HTMLElement>(
+      '[data-testid="legacy-attestation-report"]',
+    );
+    expect(reportCard).not.toBeNull();
+    expect(reportCard?.getAttribute('data-stale')).toBeNull();
+
+    // Switching active profile in TrustRootDrawer updates active profile and marks prior report stale
+    const manageBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="legacy-active-trust-root-manage-btn"]',
+    );
+    expect(manageBtn).not.toBeNull();
+    click(manageBtn as HTMLButtonElement);
+    await flushMicrotasks();
+
+    const drawer = container.querySelector<HTMLElement>('[data-testid="trust-root-drawer"]');
+    expect(drawer).not.toBeNull();
+    const drawerUseDevBtn = drawer?.querySelector<HTMLButtonElement>(
+      `[data-testid="trust-root-use-${DEV_LOCAL_PRESET_ID}"]`,
+    );
+    expect(drawerUseDevBtn).not.toBeNull();
+    click(drawerUseDevBtn as HTMLButtonElement);
+    await flushMicrotasks();
+
+    click(container.querySelector('[data-testid="trust-root-drawer-close"]') as HTMLElement);
+    await flushMicrotasks();
+
+    expect(reportCard?.getAttribute('data-stale')).toBe('true');
+
+    // Click Load valid sample -> produces a non-stale report
+    const loadSampleBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
+      (btn) => btn.textContent?.trim() === EN.app.attestationForm.loadSampleButton,
+    );
+    expect(loadSampleBtn).not.toBeNull();
+    click(loadSampleBtn as HTMLButtonElement);
+    await flushMicrotasks();
+
+    expect(reportCard?.getAttribute('data-stale')).toBeNull();
+
+    // Switching active profile back to official in TrustRootDrawer marks prior report stale
+    const topbarTrigger = container.querySelector<HTMLButtonElement>(
+      '[data-testid="trust-root-topbar-trigger"]',
+    );
+    expect(topbarTrigger).not.toBeNull();
+    click(topbarTrigger as HTMLButtonElement);
+    await flushMicrotasks();
+
+    const reopenedDrawer = container.querySelector<HTMLElement>(
+      '[data-testid="trust-root-drawer"]',
+    );
+    expect(reopenedDrawer).not.toBeNull();
+    const drawerUseOfficialBtn = reopenedDrawer?.querySelector<HTMLButtonElement>(
+      `[data-testid="trust-root-use-${DEFAULT_PRESET_ID}"]`,
+    );
+    expect(drawerUseOfficialBtn).not.toBeNull();
+    click(drawerUseOfficialBtn as HTMLButtonElement);
+    await flushMicrotasks();
+
+    expect(reportCard?.getAttribute('data-stale')).toBe('true');
+  });
+
+  it('supports non-stale Load sample and report JSON copy/download on DesktopApp', async () => {
+    const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+
+    const createdUrls: string[] = [];
+    const revokedUrls: string[] = [];
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => {
+      const url = 'blob:legacy-report-test';
+      createdUrls.push(url);
+      return url;
+    });
+    URL.revokeObjectURL = vi.fn((url: string) => {
+      revokedUrls.push(url);
+    });
+    const anchorClickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => undefined);
+
+    try {
+      const { container } = render(
+        <LocaleProvider defaultLocale="en">
+          <ThemeProvider>
+            <LiveAnnouncerProvider>
+              <DesktopApp />
+            </LiveAnnouncerProvider>
+          </ThemeProvider>
+        </LocaleProvider>,
+      );
+
+      await flushMicrotasks();
+
+      const legacyTab = container.querySelector<HTMLButtonElement>(
+        '[data-testid="nav-tab-legacy-json"]',
+      );
+      click(legacyTab as HTMLButtonElement);
+      await flushMicrotasks();
+
+      // DesktopApp opens manual editor by default, with standalone #trust-root hidden
+      expect(container.querySelector('#trust-root')).toBeNull();
+      expect(
+        container.querySelector('[data-testid="legacy-active-trust-root-strip"]'),
+      ).not.toBeNull();
+
+      // Load valid sample -> non-stale report
+      const loadSampleBtn = Array.from(
+        container.querySelectorAll<HTMLButtonElement>('button'),
+      ).find((btn) => btn.textContent?.trim() === EN.app.attestationForm.loadSampleButton);
+      click(loadSampleBtn as HTMLButtonElement);
+      await flushMicrotasks();
+
+      const reportCard = container.querySelector<HTMLElement>(
+        '[data-testid="legacy-attestation-report"]',
+      );
+      expect(reportCard).not.toBeNull();
+      expect(reportCard?.getAttribute('data-stale')).toBeNull();
+
+      // Copy JSON
+      const copyBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="btn-copy-legacy-report-json"]',
+      );
+      expect(copyBtn).not.toBeNull();
+      click(copyBtn as HTMLButtonElement);
+      await flushMicrotasks();
+
+      expect(writeText).toHaveBeenCalledTimes(1);
+      const copiedPayload = JSON.parse(writeText.mock.calls[0]?.[0] ?? '{}') as Record<
+        string,
+        unknown
+      >;
+      expect(copiedPayload).toEqual({
+        ok: true,
+        verdict: 'verified',
+        stale: false,
+        stages: {
+          sha256: true,
+          signature: true,
+          inclusion: true,
+          quorum: true,
+        },
+        error: null,
+      });
+      expect(copyBtn?.textContent).toContain(EN.app.reportCard.copiedJsonButton);
+      expect(
+        container.querySelector('[data-testid="legacy-report-export-status"]')?.textContent,
+      ).toBe(EN.app.reportCard.copyJsonSuccessAnnouncement);
+
+      // Download JSON
+      const downloadBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="btn-download-legacy-report-json"]',
+      );
+      expect(downloadBtn).not.toBeNull();
+      click(downloadBtn as HTMLButtonElement);
+      await flushMicrotasks();
+
+      expect(createdUrls).toEqual(['blob:legacy-report-test']);
+      expect(anchorClickSpy).toHaveBeenCalledTimes(1);
+      expect(revokedUrls).toEqual(['blob:legacy-report-test']);
+      expect(
+        container.querySelector('[data-testid="legacy-report-export-status"]')?.textContent,
+      ).toBe(EN.app.reportCard.downloadJsonAnnouncement('arkhe-attestation-report.json'));
+    } finally {
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+    }
+  });
+
+  it('guards uncontrolled fallback when onTrustRootJsonChange is omitted and handles missing clipboard gracefully', async () => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: undefined,
+      configurable: true,
+    });
+
+    const api = makeMockApi();
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <LegacyAttestationPanel
+          wasm={{ kind: 'ready', api }}
+          initialAttestationJson={VALID_SAMPLE_ATTESTATION_JSON}
+          trustRootJson={OFFICIAL_RELEASE_TRUST_ROOT_JSON}
+          defaultManualEditorOpen
+        />
+      </LocaleProvider>,
+    );
+
+    const trustRootTextarea = container.querySelector<HTMLTextAreaElement>('#trust-root');
+    expect(trustRootTextarea?.value).toBe(OFFICIAL_RELEASE_TRUST_ROOT_JSON);
+
+    // Editing works even without onTrustRootJsonChange
+    setTextareaValue(trustRootTextarea as HTMLTextAreaElement, customTrustRootJson);
+    await flushMicrotasks();
+    expect(trustRootTextarea?.value).toBe(customTrustRootJson);
+
+    // Load valid sample produces non-stale report
+    const loadSampleBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
+      (btn) => btn.textContent?.trim() === EN.app.attestationForm.loadSampleButton,
+    );
+    click(loadSampleBtn as HTMLButtonElement);
+    await flushMicrotasks();
+
+    const reportCard = container.querySelector<HTMLElement>(
+      '[data-testid="legacy-attestation-report"]',
+    );
+    expect(reportCard?.getAttribute('data-stale')).toBeNull();
+
+    // Copy JSON without navigator.clipboard does not throw and announces failure politely
+    const copyBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-copy-legacy-report-json"]',
+    );
+    expect(() => click(copyBtn as HTMLButtonElement)).not.toThrow();
+    await flushMicrotasks();
+
+    expect(copyBtn?.textContent).toContain(EN.app.reportCard.copyJsonButton);
+    expect(
+      container.querySelector('[data-testid="legacy-report-export-status"]')?.textContent,
+    ).toBe(EN.app.reportCard.copyJsonErrorAnnouncement);
   });
 });

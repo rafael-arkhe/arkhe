@@ -135,6 +135,11 @@ function AppShell() {
                 testIdPrefix="legacy-active-trust-root"
               />
             }
+            onAnnounceResult={(message) => {
+              if (message) {
+                announce(message, 'polite');
+              }
+            }}
           />
         </TabPanel>
       </VerifierShell>

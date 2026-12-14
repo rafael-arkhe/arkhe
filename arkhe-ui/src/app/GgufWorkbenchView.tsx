@@ -146,8 +146,8 @@ export function GgufWorkbenchView({
 }: GgufWorkbenchViewProps) {
   const { catalog } = useLocale();
   const { announce } = useLiveAnnouncer();
-  const hasLiveAnnouncer = useContext(LiveAnnouncerContext) !== null;
   const trustRootContext = useOptionalTrustRoots();
+  const hasLiveAnnouncer = useContext(LiveAnnouncerContext) !== null;
   const wb = catalog.app.ggufWorkbench;
   const nativeAvailable = isNativeAvailable ?? nativeInspectionAvailable();
 
@@ -785,6 +785,7 @@ export function GgufWorkbenchView({
                     <ActiveTrustRootStrip
                       verifyApi={verifyApi}
                       onOpenTrustRoots={onOpenTrustRoots}
+                      fallbackTrustRootJson={effectiveTrustRootJson}
                       testIdPrefix="gguf-active-trust-root"
                     />
 

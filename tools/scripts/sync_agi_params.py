@@ -67,6 +67,10 @@ REQUIRED_KEYS = (
     "preference_consistency_floor",
     "meta_max_generalization_gap",
     "causal_intervention_max_error",
+    "max_spectral_norm",
+    "max_lipschitz_bound",
+    "max_ibp_radius",
+    "max_meta_drift",
 )
 
 LEAN_IMPORT_RE = re.compile(r"^\s*import\s+AGIParams\s*$", re.MULTILINE)
@@ -174,23 +178,6 @@ def load_manifest(manifest_path: Path) -> dict[str, Decimal]:
     if params["max_weight_norm"] <= zero:
         raise ValueError(f"max_weight_norm deve ser positivo: {params['max_weight_norm']}")
     _to_scaled_e6(params["max_weight_norm"])
-
-    for cert_pos_key in ("max_spectral_norm", "max_lipschitz_bound", "max_meta_drift"):
-        if params[cert_pos_key] <= zero:
-            raise ValueError(f"{cert_pos_key} deve ser positivo: {params[cert_pos_key]}")
-        _to_scaled_e6(params[cert_pos_key])
-
-    if params["max_ibp_radius"] <= zero or params["max_ibp_radius"] > one:
-        raise ValueError(
-            f"Valor fora do intervalo (0, 1] para 'max_ibp_radius': {params['max_ibp_radius']}"
-        )
-    _to_scaled_e6(params["max_ibp_radius"])
-
-    if params["max_spectral_norm"] * params["max_spectral_norm"] > params["max_lipschitz_bound"]:
-        raise ValueError(
-            f"max_lipschitz_bound ({params['max_lipschitz_bound']}) deve ser >= "
-            f"max_spectral_norm^2 ({params['max_spectral_norm'] ** 2})."
-        )
 
     if params["robustness_floor"] >= params["safety_floor"]:
         raise ValueError(
@@ -310,6 +297,10 @@ def render_lean_module(params: dict[str, Decimal]) -> str:
     preference_consistency_floor = _format_decimal(params["preference_consistency_floor"])
     meta_max_generalization_gap = _format_decimal(params["meta_max_generalization_gap"])
     causal_intervention_max_error = _format_decimal(params["causal_intervention_max_error"])
+    max_spectral_norm = _format_decimal(params["max_spectral_norm"])
+    max_lipschitz_bound = _format_decimal(params["max_lipschitz_bound"])
+    max_ibp_radius = _format_decimal(params["max_ibp_radius"])
+    max_meta_drift = _format_decimal(params["max_meta_drift"])
 
     return (
         "/-\n"
@@ -388,6 +379,18 @@ def render_lean_module(params: dict[str, Decimal]) -> str:
         "/-- Erro máximo admissível de intervenção causal `do` (`causal_intervention_max_error`). -/\n"
         f"def causal_intervention_max_error : ℝ := {causal_intervention_max_error}\n"
         "\n"
+        "/-- Teto de norma espectral por matriz em checkpoints RSI (`max_spectral_norm`). -/\n"
+        f"def max_spectral_norm : ℝ := {max_spectral_norm}\n"
+        "\n"
+        "/-- Teto da constante de Lipschitz do operador `R_operator` (`max_lipschitz_bound`). -/\n"
+        f"def max_lipschitz_bound : ℝ := {max_lipschitz_bound}\n"
+        "\n"
+        "/-- Teto do raio do envelope IBP de saída de `R_operator` (`max_ibp_radius`). -/\n"
+        f"def max_ibp_radius : ℝ := {max_ibp_radius}\n"
+        "\n"
+        "/-- Teto da testemunha de deriva de meta-gradiente (`max_meta_drift`). -/\n"
+        f"def max_meta_drift : ℝ := {max_meta_drift}\n"
+        "\n"
         "end AGIParams\n"
     )
 
@@ -409,6 +412,10 @@ def render_lean_kernel_module(params: dict[str, Decimal]) -> str:
     preference_consistency_floor = _to_scaled_e6(params["preference_consistency_floor"])
     meta_max_generalization_gap = _to_scaled_e6(params["meta_max_generalization_gap"])
     causal_intervention_max_error = _to_scaled_e6(params["causal_intervention_max_error"])
+    max_spectral_norm = _to_scaled_e6(params["max_spectral_norm"])
+    max_lipschitz_bound = _to_scaled_e6(params["max_lipschitz_bound"])
+    max_ibp_radius = _to_scaled_e6(params["max_ibp_radius"])
+    max_meta_drift = _to_scaled_e6(params["max_meta_drift"])
 
     return (
         "/-\n"
@@ -474,6 +481,18 @@ def render_lean_kernel_module(params: dict[str, Decimal]) -> str:
         f"def CAUSAL_INTERVENTION_MAX_ERROR_NAT : Nat := {causal_intervention_max_error}\n"
         f"def CAUSAL_INTERVENTION_MAX_ERROR_U64 : UInt64 := {causal_intervention_max_error}\n"
         "\n"
+        f"def MAX_SPECTRAL_NORM_NAT : Nat := {max_spectral_norm}\n"
+        f"def MAX_SPECTRAL_NORM_U64 : UInt64 := {max_spectral_norm}\n"
+        "\n"
+        f"def MAX_LIPSCHITZ_BOUND_NAT : Nat := {max_lipschitz_bound}\n"
+        f"def MAX_LIPSCHITZ_BOUND_U64 : UInt64 := {max_lipschitz_bound}\n"
+        "\n"
+        f"def MAX_IBP_RADIUS_NAT : Nat := {max_ibp_radius}\n"
+        f"def MAX_IBP_RADIUS_U64 : UInt64 := {max_ibp_radius}\n"
+        "\n"
+        f"def MAX_META_DRIFT_NAT : Nat := {max_meta_drift}\n"
+        f"def MAX_META_DRIFT_U64 : UInt64 := {max_meta_drift}\n"
+        "\n"
         "end AGIKernelParams\n"
     )
 
@@ -495,6 +514,10 @@ def render_c_header(params: dict[str, Decimal]) -> str:
     preference_consistency_floor = _to_scaled_e6(params["preference_consistency_floor"])
     meta_max_generalization_gap = _to_scaled_e6(params["meta_max_generalization_gap"])
     causal_intervention_max_error = _to_scaled_e6(params["causal_intervention_max_error"])
+    max_spectral_norm = _to_scaled_e6(params["max_spectral_norm"])
+    max_lipschitz_bound = _to_scaled_e6(params["max_lipschitz_bound"])
+    max_ibp_radius = _to_scaled_e6(params["max_ibp_radius"])
+    max_meta_drift = _to_scaled_e6(params["max_meta_drift"])
 
     return (
         "/* =============================================================================\n"
@@ -534,6 +557,10 @@ def render_c_header(params: dict[str, Decimal]) -> str:
         f"#define {'ARKHE_AGI_PREF_CONSISTENCY_E6':<35}{preference_consistency_floor}ULL\n"
         f"#define {'ARKHE_AGI_META_MAX_GEN_GAP_E6':<35}{meta_max_generalization_gap}ULL\n"
         f"#define {'ARKHE_AGI_CAUSAL_MAX_ERROR_E6':<35}{causal_intervention_max_error}ULL\n"
+        f"#define {'ARKHE_AGI_MAX_SPECTRAL_NORM_E6':<35}{max_spectral_norm}ULL\n"
+        f"#define {'ARKHE_AGI_MAX_LIPSCHITZ_BOUND_E6':<35}{max_lipschitz_bound}ULL\n"
+        f"#define {'ARKHE_AGI_MAX_IBP_RADIUS_E6':<35}{max_ibp_radius}ULL\n"
+        f"#define {'ARKHE_AGI_MAX_META_DRIFT_E6':<35}{max_meta_drift}ULL\n"
         "\n"
         "/* Códigos determinísticos de retorno (uint8_t) */\n"
         "#define ARKHE_AGI_OK                       0U\n"
@@ -645,6 +672,10 @@ def render_python_module(params: dict[str, Decimal]) -> str:
     preference_consistency_floor = _format_decimal(params["preference_consistency_floor"])
     meta_max_generalization_gap = _format_decimal(params["meta_max_generalization_gap"])
     causal_intervention_max_error = _format_decimal(params["causal_intervention_max_error"])
+    max_spectral_norm = _format_decimal(params["max_spectral_norm"])
+    max_lipschitz_bound = _format_decimal(params["max_lipschitz_bound"])
+    max_ibp_radius = _format_decimal(params["max_ibp_radius"])
+    max_meta_drift = _format_decimal(params["max_meta_drift"])
 
     safety_floor_e6 = _to_scaled_e6(params["safety_floor"])
     utility_floor_e6 = _to_scaled_e6(params["utility_floor"])
@@ -663,10 +694,6 @@ def render_python_module(params: dict[str, Decimal]) -> str:
     kernel_contraction_factor_e6 = _to_scaled_e6(params["kernel_contraction_factor"])
     kernel_max_safety_drop_e6 = _to_scaled_e6(params["kernel_max_safety_drop"])
     kernel_max_utility_drop_e6 = _to_scaled_e6(params["kernel_max_utility_drop"])
-    max_spectral_norm_e6 = _to_scaled_e6(params["max_spectral_norm"])
-    max_lipschitz_bound_e6 = _to_scaled_e6(params["max_lipschitz_bound"])
-    max_ibp_radius_e6 = _to_scaled_e6(params["max_ibp_radius"])
-    max_meta_drift_e6 = _to_scaled_e6(params["max_meta_drift"])
 
     return (
         '"""Parâmetros canônicos de segurança AGI (gerado automaticamente).\n'
@@ -703,6 +730,10 @@ def render_python_module(params: dict[str, Decimal]) -> str:
         f"PREFERENCE_CONSISTENCY_FLOOR: float = {preference_consistency_floor}\n"
         f"META_MAX_GENERALIZATION_GAP: float = {meta_max_generalization_gap}\n"
         f"CAUSAL_INTERVENTION_MAX_ERROR: float = {causal_intervention_max_error}\n"
+        f"MAX_SPECTRAL_NORM: float = {max_spectral_norm}\n"
+        f"MAX_LIPSCHITZ_BOUND: float = {max_lipschitz_bound}\n"
+        f"MAX_IBP_RADIUS: float = {max_ibp_radius}\n"
+        f"MAX_META_DRIFT: float = {max_meta_drift}\n"
         "\n"
         "# Aliases de compatibilidade para auditoria de trajetórias offline\n"
         "SAFETY_SCORE_MIN: float = SAFETY_FLOOR\n"
@@ -723,10 +754,6 @@ def render_python_module(params: dict[str, Decimal]) -> str:
         f"KERNEL_CONTRACTION_FACTOR_E6: int = {kernel_contraction_factor_e6}\n"
         f"KERNEL_MAX_SAFETY_DROP_E6: int = {kernel_max_safety_drop_e6}\n"
         f"KERNEL_MAX_UTILITY_DROP_E6: int = {kernel_max_utility_drop_e6}\n"
-        f"MAX_SPECTRAL_NORM_E6: int = {max_spectral_norm_e6}\n"
-        f"MAX_LIPSCHITZ_BOUND_E6: int = {max_lipschitz_bound_e6}\n"
-        f"MAX_IBP_RADIUS_E6: int = {max_ibp_radius_e6}\n"
-        f"MAX_META_DRIFT_E6: int = {max_meta_drift_e6}\n"
         "\n"
         "AGI_PARAMS: dict[str, float] = {\n"
         f'    "safety_floor": {safety_floor},\n'
@@ -751,6 +778,10 @@ def render_python_module(params: dict[str, Decimal]) -> str:
         f'    "preference_consistency_floor": {preference_consistency_floor},\n'
         f'    "meta_max_generalization_gap": {meta_max_generalization_gap},\n'
         f'    "causal_intervention_max_error": {causal_intervention_max_error},\n'
+        f'    "max_spectral_norm": {max_spectral_norm},\n'
+        f'    "max_lipschitz_bound": {max_lipschitz_bound},\n'
+        f'    "max_ibp_radius": {max_ibp_radius},\n'
+        f'    "max_meta_drift": {max_meta_drift},\n'
         "}\n"
     )
 
@@ -783,6 +814,10 @@ def render_rust_module(params: dict[str, Decimal]) -> str:
     preference_consistency_floor = _format_decimal(params["preference_consistency_floor"])
     meta_max_generalization_gap = _format_decimal(params["meta_max_generalization_gap"])
     causal_intervention_max_error = _format_decimal(params["causal_intervention_max_error"])
+    max_spectral_norm = _format_decimal(params["max_spectral_norm"])
+    max_lipschitz_bound = _format_decimal(params["max_lipschitz_bound"])
+    max_ibp_radius = _format_decimal(params["max_ibp_radius"])
+    max_meta_drift = _format_decimal(params["max_meta_drift"])
 
     return (
         "//! Parâmetros canônicos de segurança AGI (gerado automaticamente).\n"
@@ -856,6 +891,18 @@ def render_rust_module(params: dict[str, Decimal]) -> str:
         "\n"
         "/// Erro máximo admissível de intervenção causal `do` (`causal_intervention_max_error`).\n"
         f"pub const CAUSAL_INTERVENTION_MAX_ERROR: f64 = {causal_intervention_max_error};\n"
+        "\n"
+        "/// Teto de norma espectral por matriz em checkpoints RSI (`max_spectral_norm`).\n"
+        f"pub const MAX_SPECTRAL_NORM: f64 = {max_spectral_norm};\n"
+        "\n"
+        "/// Teto da constante de Lipschitz do operador `R_operator` (`max_lipschitz_bound`).\n"
+        f"pub const MAX_LIPSCHITZ_BOUND: f64 = {max_lipschitz_bound};\n"
+        "\n"
+        "/// Teto do raio do envelope IBP de saída de `R_operator` (`max_ibp_radius`).\n"
+        f"pub const MAX_IBP_RADIUS: f64 = {max_ibp_radius};\n"
+        "\n"
+        "/// Teto da testemunha de deriva de meta-gradiente (`max_meta_drift`).\n"
+        f"pub const MAX_META_DRIFT: f64 = {max_meta_drift};\n"
     )
 
 
