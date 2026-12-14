@@ -74,13 +74,13 @@ def meta_max_generalization_gap : ℝ := 0.1
 /-- Erro máximo admissível de intervenção causal `do` (`causal_intervention_max_error`). -/
 def causal_intervention_max_error : ℝ := 0.05
 
-/-- Teto de norma espectral por matriz de certificado neural (`max_spectral_norm`). -/
+/-- Teto de norma espectral por matriz em checkpoints RSI (`max_spectral_norm`). -/
 def max_spectral_norm : ℝ := 2.51
 
 /-- Teto da constante de Lipschitz do operador `R_operator` (`max_lipschitz_bound`). -/
 def max_lipschitz_bound : ℝ := 10.0
 
-/-- Teto do raio do envelope IBP de saída (`max_ibp_radius`). -/
+/-- Teto do raio do envelope IBP de saída de `R_operator` (`max_ibp_radius`). -/
 def max_ibp_radius : ℝ := 0.5
 
 /-- Teto da testemunha de deriva de meta-gradiente (`max_meta_drift`). -/

@@ -1,5 +1,12 @@
 {
   "schema_version": 1,
   "description": "Reviewed manifest of standalone .lean files outside registered Lake packages. New entries require explicit owner review; prefer placing new proofs inside a Lake package.",
-  "files": []
+  "files": [
+    {
+      "path": "archive/lean/NeuralAbstraction.lean",
+      "status": "migrate",
+      "owner": "@rafael-arkhe",
+      "rationale": "Draft neural abstraction proof moved out of lean-llm-agi until its missing AGIParams/AGIKernelParams/AGIKernel declarations are implemented and wired into lean-llm-agi/lakefile.toml."
+    }
+  ]
 }

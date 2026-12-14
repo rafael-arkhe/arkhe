@@ -742,8 +742,22 @@
 }
 
 .app-update__notice--installed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
   border-color: var(--status-verified-fg);
   background-color: var(--status-verified-bg);
+}
+
+.app-update__actions--inline {
+  width: auto;
+  flex-shrink: 0;
+}
+
+.app-update__notice--restart-fallback {
+  border-color: var(--warning, var(--border-strong));
 }
 
 .app-update__notice--installed .app-update__progress-label {

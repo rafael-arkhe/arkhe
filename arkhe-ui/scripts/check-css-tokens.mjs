@@ -10,7 +10,8 @@
  *      are declared at most once, preventing cascade collisions such as
  *      duplicate `.ovb-tabs` or `.ovb-warning-banner` blocks.
  */
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -57,6 +58,82 @@ export function collectCssFiles(dir) {
  */
 export function stripCssComments(css) {
   return css.replace(/\/\*[\s\S]*?\*\//g, (match) => match.replace(/[^\n]/g, ' '));
+}
+
+/**
+ * Extracts `@import` specifiers from a CSS stylesheet (ignoring comments).
+ * Supports `@import "spec";`, `@import 'spec';`, and `@import url("spec");`.
+ * @param {string} css
+ * @returns {string[]}
+ */
+export function extractCssImports(css) {
+  const clean = stripCssComments(css);
+  const imports = [];
+  const importRe = /@import\s+(?:url\(\s*)?(?:"([^"]+)"|'([^']+)'|([^)\s;]+))(?:\s*\))?[^;]*;/g;
+  for (const match of clean.matchAll(importRe)) {
+    const specifier = (match[1] ?? match[2] ?? match[3] ?? '').trim();
+    if (specifier && !/^(?:https?:)?\/\//i.test(specifier) && !specifier.startsWith('data:')) {
+      imports.push(specifier);
+    }
+  }
+  return imports;
+}
+
+/**
+ * Resolves a local relative or package CSS `@import` specifier from `fromFile`.
+ * @param {string} specifier
+ * @param {string} fromFile
+ * @returns {string}
+ */
+export function resolveCssImport(specifier, fromFile) {
+  const fromDir = path.dirname(fromFile);
+  if (specifier.startsWith('./') || specifier.startsWith('../') || path.isAbsolute(specifier)) {
+    const candidate = path.resolve(fromDir, specifier);
+    if (existsSync(candidate)) {
+      return candidate;
+    }
+    throw new Error(`[check:css] Unresolved local @import "${specifier}" from ${fromFile}`);
+  }
+
+  const req = createRequire(fromFile);
+  try {
+    return req.resolve(specifier);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `[check:css] Unresolved package @import "${specifier}" from ${fromFile}: ${detail}`,
+    );
+  }
+}
+
+/**
+ * Recursively extracts all declared CSS custom properties from `entryFile`
+ * and every local or package stylesheet it `@import`s.
+ * @param {string} entryFile
+ * @param {Set<string>} [visited]
+ * @returns {Set<string>}
+ */
+export function extractDeclaredTokensFromFile(entryFile, visited = new Set()) {
+  const resolved = path.resolve(entryFile);
+  const declared = new Set();
+  if (visited.has(resolved)) {
+    return declared;
+  }
+  visited.add(resolved);
+
+  const css = readFileSync(resolved, 'utf8');
+  for (const token of extractDeclaredTokens(css)) {
+    declared.add(token);
+  }
+
+  for (const specifier of extractCssImports(css)) {
+    const targetFile = resolveCssImport(specifier, resolved);
+    for (const token of extractDeclaredTokensFromFile(targetFile, visited)) {
+      declared.add(token);
+    }
+  }
+
+  return declared;
 }
 
 /**
@@ -208,14 +285,18 @@ export function validateCssFiles(options = {}) {
   const verifierCssFile = options.verifierCssFile ?? VERIFIER_CSS_FILE;
   const runtimeTokens = options.runtimeTokens ?? RUNTIME_CUSTOM_PROPERTIES;
 
-  const declaredTokens = extractDeclaredTokens(readFileSync(tokensFile, 'utf8'));
+  const declaredTokens = extractDeclaredTokensFromFile(tokensFile);
   const allowedTokens = new Set([...declaredTokens, ...runtimeTokens]);
   const cssFiles = collectCssFiles(srcDir);
 
   const undefinedTokenErrors = [];
   for (const filePath of cssFiles) {
     const relPath = path.relative(rootDir, filePath).replaceAll('\\', '/');
-    const missing = findUndefinedTokenUsages(readFileSync(filePath, 'utf8'), allowedTokens);
+    const fileCss = readFileSync(filePath, 'utf8');
+    const localTokens = extractDeclaredTokens(fileCss);
+    const fileAllowedTokens =
+      localTokens.size > 0 ? new Set([...allowedTokens, ...localTokens]) : allowedTokens;
+    const missing = findUndefinedTokenUsages(fileCss, fileAllowedTokens);
     for (const item of missing) {
       undefinedTokenErrors.push({ file: relPath, token: item.token, line: item.line });
     }

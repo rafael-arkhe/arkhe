@@ -1,52 +1,45 @@
-# AAVM integration: identity, lifecycle, policy, and agent execution
+# Integração AAVM: identidade, ciclo de vida, política e execução de agentes
 
-**Scope note:** this describes what `arkhe-agent-vm` actually does today —
-not a target architecture. Where a prior document (a "Monorepo Completo"
-spec) described AAVM concepts that don't exist yet (`arkhe-cuda-guard`,
-`SectorLoop`/`SectorPolicy`, hardware-level `seccomp`/`landlock` execution,
-self-modifying agent policies), they're intentionally absent here — see
-"Explicitly out of scope" at the bottom for why each one isn't in this
-diagram, and [ADR-0001](../decisions/ADR-0001-two-pqc-crates.md) for the
-one architectural decision this crate has actually made so far.
+**Nota de escopo:** este documento descreve o que `arkhe-agent-vm` efetivamente faz hoje — não uma arquitetura-alvo. Onde um documento anterior (uma especificação "Monorepo Completo") descrevia conceitos de AAVM que ainda não existem (`arkhe-cuda-guard`, `SectorLoop`/`SectorPolicy`, execução em nível de hardware com `seccomp`/`landlock`, políticas auto-modificáveis de agentes), eles estão intencionalmente ausentes aqui — consulte "Explicitamente fora de escopo" no final para entender por que cada item não aparece neste diagrama, e [ADR-0001](../decisions/ADR-0001-two-pqc-crates.md) para a única decisão arquitetural efetivamente tomada neste crate até agora.
 
-## Component map
+## Mapa de componentes
 
 ```mermaid
 flowchart TB
-    subgraph identity["Identity (existing, pre-session)"]
+    subgraph identity["Identidade (existente, pré-sessão)"]
         GDID["arkhe-identity::Gdid"]
     end
-    subgraph pqc["PQC (existing, this session)"]
-        PQC["arkhe-crypto-pqc::HybridKeyPair<br/>(fips204/fips203, native ZeroizeOnDrop)"]
+    subgraph pqc["PQC (existente, esta sessão)"]
+        PQC["arkhe-crypto-pqc::HybridKeyPair<br/>(fips204/fips203, ZeroizeOnDrop nativo)"]
     end
-    subgraph evidence["Evidence (existing, this session)"]
+    subgraph evidence["Evidência (existente, esta sessão)"]
         EB["arkhe-web3-security::EvidenceBus<br/>(AuditEvidence: InvariantId + InvariantVerdict)"]
     end
-    subgraph agi["Agent loop (existing, pre-session)"]
+    subgraph agi["Loop de agente (existente, pré-sessão)"]
         AGI["arkhe-agi::AgiCoordinator<br/>safety-check -> inference -> memory-write -> history-update"]
     end
 
-    subgraph aavm["arkhe-agent-vm (this session)"]
+    subgraph aavm["arkhe-agent-vm (esta sessão)"]
         MGR["AAVMManager"]
-        LC["Lifecycle<br/>Creating -> Running -> Terminating -> Destroyed<br/>(any non-terminal -> SafeClosed -> Destroyed, FI-023)<br/>optional deadline: u64, FI-055"]
+        LC["Lifecycle<br/>Creating -> Running -> Terminating -> Destroyed<br/>(qualquer não terminal -> SafeClosed -> Destroyed, FI-023)<br/>prazo opcional: u64, FI-055"]
         POL["AgentPolicy<br/>max_lifetime_secs, allowed_capabilities"]
-        PV["PolicyVerifier<br/>implements arkhe_core::SafetyVerifier"]
+        PV["PolicyVerifier<br/>implementa arkhe_core::SafetyVerifier"]
     end
 
-    MGR -->|generates| PQC
-    MGR -->|derives Gdid from pubkey hash| GDID
-    MGR -->|issues GdidCertificate| GDID
-    MGR -->|owns, Arc-shared| LC
-    MGR -->|owns, Arc-shared| POL
-    MGR -->|records FI-A01,FI-A02,FI-A03,FI-A07,FI-A08| EB
-    MGR -->|spawn_agent_session builds| PV
-    PV -->|reads live| LC
-    PV -->|reads| POL
-    PV -->|records FI-A04| EB
-    MGR -->|constructs, PV as SafetyVerifier| AGI
+    MGR -->|gera| PQC
+    MGR -->|deriva Gdid do hash da chave pública| GDID
+    MGR -->|emite GdidCertificate| GDID
+    MGR -->|possui, compartilhado via Arc| LC
+    MGR -->|possui, compartilhado via Arc| POL
+    MGR -->|registra FI-A01,FI-A02,FI-A03,FI-A07,FI-A08| EB
+    MGR -->|spawn_agent_session constrói| PV
+    PV -->|lê em tempo real| LC
+    PV -->|lê| POL
+    PV -->|registra FI-A04| EB
+    MGR -->|constrói, PV como SafetyVerifier| AGI
 ```
 
-## Flow: `create_vm` → `spawn_agent_session` → `process` → `destroy_vm`
+## Fluxo: `create_vm` → `spawn_agent_session` → `process` → `destroy_vm`
 
 ```mermaid
 sequenceDiagram
@@ -64,7 +57,7 @@ sequenceDiagram
     Manager->>PQC: sign(CHALLENGE), verify(...)
     Manager->>Bus: store(FI-A01, verdict)
     Manager->>Bus: store(FI-A02, verdict)
-    Note over PQC: secret key dropped here<br/>(ZeroizeOnDrop)
+    Note over PQC: chave secreta descartada aqui<br/>(ZeroizeOnDrop)
     Manager-->>Caller: AavmSummary { id, state: Running, ... }
 
     Caller->>Manager: spawn_agent_session(id, memory, inference, ...)
@@ -73,14 +66,14 @@ sequenceDiagram
 
     Caller->>Coord: process("hello")
     Coord->>PV: verify("llm_inference", input)
-    PV->>PV: check lifecycle == Running
-    PV->>PV: check policy.allows("llm_inference")
+    PV->>PV: verifica lifecycle == Running
+    PV->>PV: verifica policy.allows("llm_inference")
     PV->>Bus: store(FI-A04, verdict)
-    alt allowed
+    alt permitido
         PV-->>Coord: SafetyVerdict::Allowed
-        Coord->>Coord: run inference, write memory, update history
-        Coord-->>Caller: response text
-    else rejected
+        Coord->>Coord: executa inferência, grava memória, atualiza histórico
+        Coord-->>Caller: texto de resposta
+    else rejeitado
         PV-->>Coord: SafetyVerdict::Rejected(reason)
         Coord-->>Caller: Err(PermissionDenied)
     end
@@ -88,64 +81,38 @@ sequenceDiagram
     Caller->>Manager: destroy_vm(id)
     Manager->>Manager: lifecycle.begin_terminate(), .destroy()
     Manager->>Bus: store(FI-A03, verdict)
-    Note over PV: PV's Arc<RwLock<Lifecycle>> is the<br/>SAME object Manager just mutated
+    Note over PV: O Arc<RwLock<Lifecycle>> de PV é o<br/>MESMO objeto que Manager acabou de alterar
 
-    Caller->>Coord: process("still holds the old handle")
+    Caller->>Coord: process("ainda mantém o handle antigo")
     Coord->>PV: verify("llm_inference", input)
-    PV->>PV: lifecycle state is now Destroyed
+    PV->>PV: estado do ciclo de vida agora é Destroyed
     PV-->>Coord: SafetyVerdict::Rejected("not Running")
     Coord-->>Caller: Err(PermissionDenied)
 ```
 
-The last two rows are the part that's actually tested end-to-end (not just
-diagrammed): `manager.rs::tests::destroying_the_vm_blocks_further_process_calls_on_an_already_spawned_session`
-builds a real `AgiCoordinator` + `NullEngine`, calls `process()` once
-successfully, destroys the VM, and asserts the *same* coordinator handle's
-next `process()` call fails — proving the shared `Arc<RwLock<Lifecycle>>`
-actually propagates the state change rather than each side holding its own
-snapshot.
+As duas últimas interações representam a parte efetivamente testada de ponta a ponta (não apenas diagramada): `manager.rs::tests::destroying_the_vm_blocks_further_process_calls_on_an_already_spawned_session` instancia um `AgiCoordinator` real + `NullEngine`, executa `process()` uma vez com sucesso, destrói a VM e afirma que a próxima chamada `process()` no *mesmo* handle de coordenador falha — provando que o `Arc<RwLock<Lifecycle>>` compartilhado propaga a mudança de estado em vez de cada lado manter seu próprio snapshot.
 
-## Invariants recorded to `EvidenceBus`
+## Invariantes registrados no `EvidenceBus`
 
-| ID | Checked in | What it means | Formalized |
+| ID | Verificado em | Significado | Formalizado |
 |---|---|---|---|
-| FI-A01 | `create_vm` | The VM's secret key can sign a message its own public key verifies (self-attestation) | Not yet — Rust-only |
-| FI-A02 | `create_vm` | `policy.max_lifetime_secs > 0` | Not yet — Rust-only |
-| FI-A03 | `destroy_vm` | Lifecycle transitioned `Running -> Terminating -> Destroyed` without error | Overlaps with the general transition-graph approach in `arkhe-web3-security/proofs/lean/Web3Invariants/Reentrancy.lean`, not separately proven for this crate's specific graph |
-| FI-A04 | `PolicyVerifier::verify` (every `process()` call) | Action allowed only if `policy.allows(action)` **and** `lifecycle == Running` | Yes — `crates/arkhe-agent-vm/proofs/lean/AgentVm/PolicyGate.lean`, **type-checked** (`lake build`, 5/5 jobs, see `docs/verification/lake-build-agent-vm-2026-07-11.txt`) |
-| FI-A05 | `AAVMManager::snapshot` | A captured snapshot passes its own integrity check; a tampered one fails it (given hash injectivity) | Yes — `crates/arkhe-agent-vm/proofs/lean/AgentVm/SnapshotIntegrity.lean`, **type-checked**. Does not prove anything about BLAKE3 itself — see that file's doc comment |
-| FI-A07 | `create_vm`, `destroy_vm` (every `Lifecycle` transition) | Every individual state transition (not just the FI-A01–FI-A03 summaries) generates evidence | Not yet — Rust-only |
-| FI-A08 | `create_vm` | The issued `GdidCertificate` (via `arkhe-identity`'s `CapabilityBitmap`, a separate vocabulary from `AgentPolicy`) self-verifies | Not yet — Rust-only |
-| FI-A09 | `fault_vm` | A VM forced out of `Running`/`Creating`/`Terminating` into `SafeClosed` (fail-closed, skipping `Terminating` on purpose) generates evidence, and a faulted VM's `PolicyVerifier` rejects further `process()` calls | Not yet — Rust-only |
-| FI-A10 | `sweep_timed_out` (FI-055) | Every `Running` VM whose `Lifecycle.deadline` is in the past gets `fault_vm`'d and generates its own summary evidence record in addition to FI-A09 | Not yet — Rust-only |
+| FI-A01 | `create_vm` | A chave secreta da VM assina uma mensagem verificada por sua própria chave pública (auto-atestado) | Ainda não — somente Rust |
+| FI-A02 | `create_vm` | `policy.max_lifetime_secs > 0` | Ainda não — somente Rust |
+| FI-A03 | `destroy_vm` | O ciclo de vida transitou `Running -> Terminating -> Destroyed` sem erros | Sobrepõe-se à abordagem geral de grafo de transições em `arkhe-web3-security/proofs/lean/Web3Invariants/Reentrancy.lean`, sem prova separada para o grafo específico deste crate |
+| FI-A04 | `PolicyVerifier::verify` (cada chamada `process()`) | Ação permitida somente se `policy.allows(action)` **e** `lifecycle == Running` | Sim — `crates/arkhe-agent-vm/proofs/lean/AgentVm/PolicyGate.lean`, **verificado por tipos** (`lake build`, 5/5 jobs, ver `docs/verification/lake-build-agent-vm-2026-07-11.txt`) |
+| FI-A05 | `AAVMManager::snapshot` | Um snapshot capturado passa em sua própria checagem de integridade; um snapshot adulterado falha (dada injetividade do hash) | Sim — `crates/arkhe-agent-vm/proofs/lean/AgentVm/SnapshotIntegrity.lean`, **verificado por tipos**. Não prova propriedades do BLAKE3 em si — ver comentário do arquivo |
+| FI-A07 | `create_vm`, `destroy_vm` (toda transição de `Lifecycle`) | Cada transição individual de estado (não apenas os resumos FI-A01–FI-A03) gera evidência | Ainda não — somente Rust |
+| FI-A08 | `create_vm` | O `GdidCertificate` emitido (via `CapabilityBitmap` de `arkhe-identity`, vocabulário separado de `AgentPolicy`) é autoverificável | Ainda não — somente Rust |
+| FI-A09 | `fault_vm` | Uma VM forçada a sair de `Running`/`Creating`/`Terminating` para `SafeClosed` (fail-closed, pulando `Terminating` intencionalmente) gera evidência, e seu `PolicyVerifier` rejeita chamadas futuras de `process()` | Ainda não — somente Rust |
+| FI-A10 | `sweep_timed_out` (FI-055) | Toda VM `Running` cujo `Lifecycle.deadline` expirou passa por `fault_vm` e gera registro resumo próprio além de FI-A09 | Ainda não — somente Rust |
 
-FI-032 (`arkhe-agent-vm::plan::evaluate_plan`) is deliberately **not** in
-this table — it is a pure function over a `Plan`/`PlanKind`/`&Lifecycle`,
-with no `EvidenceBus` write of its own. A caller that wants evidence for a
-plan's outcome records it the same way `arkhe-reasoning::PlanValidator`
-already expects callers to (see that crate's README): wrap the call and
-record the `PlanOutcome` itself.
+`FI-032` (`arkhe-agent-vm::plan::evaluate_plan`) está deliberadamente **fora** desta tabela — é uma função pura sobre `Plan`/`PlanKind`/`&Lifecycle`, sem escrita própria no `EvidenceBus`. Um chamador que deseje evidência do resultado de um plano registra-a da mesma forma que `arkhe-reasoning::PlanValidator` já espera dos chamadores (ver o README daquele crate): envolvendo a chamada e registrando o próprio `PlanOutcome`.
 
-FI-A06 is not listed: no definition of "RVM"/coherence domains was
-available in this codebase or session context to formalize against.
+`FI-A06` não está listado: nenhuma definição de "RVM"/domínios de coerência estava disponível nesta base de código ou no contexto desta sessão para formalização.
 
-## Explicitly out of scope (and why)
+## Explicitamente fora de escopo (e por quê)
 
-- **OS-level sandboxing / hardware execution / `seccomp`/`landlock`** — no
-  process isolation, resource limiting, or syscall filtering exists
-  anywhere in this workspace yet (`arkhe-tool-sandbox` has no source at
-  all; `arkhe-syscall-bridge` is a mapping table with no enforcement).
-  `PolicyVerifier` is in-process, type-system-level gating — it stops a
-  disallowed `process()` call from starting, not what an allowed call can
-  do once inference runs. Building real sandboxing is its own large,
-  security-critical project, not an incremental addition to this one.
-- **`SectorLoop` / `SectorPolicy`** — searched the whole
-  `safe-core-monorepo` workspace for `SectorLoop`, `SectorPolicy`,
-  `arkhe-sector`: zero matches. Nothing to integrate with yet.
-- **Coherence domains / "RVM" / proof-gated re-partitioning** — no
-  definition of "RVM" is available in this codebase or this session's
-  context. Not attempted rather than guessed at.
-- **Auto-evolution (agents mutating their own policy)** — a real, distinct
-  design question (how much can an agent loosen its own constraints, and
-  under what check) that deserves its own scoping conversation, not a
-  same-pass addition alongside everything else here.
+- **Sandboxing em nível de SO / execução em hardware / `seccomp`/`landlock`** — ainda não existe isolamento de processos, limitação de recursos ou filtragem de syscalls neste workspace (`arkhe-tool-sandbox` não possui código-fonte; `arkhe-syscall-bridge` é uma tabela de mapeamento sem enforcement). `PolicyVerifier` é um portão em processo no nível do sistema de tipos — impede que uma chamada `process()` proibida inicie, não o que uma chamada permitida faz após o início da inferência. Construir sandboxing real é um projeto grande e crítico de segurança à parte, não uma adição incremental a este módulo.
+- **`SectorLoop` / `SectorPolicy`** — todo o workspace `safe-core-monorepo` foi pesquisado por `SectorLoop`, `SectorPolicy` e `arkhe-sector`: zero ocorrências. Não há nada com que integrar ainda.
+- **Domínios de coerência / "RVM" / reparticionamento controlado por prova** — nenhuma definição de "RVM" existe nesta base de código ou no contexto desta sessão; não foi tentado em vez de adivinhado.
+- **Auto-evolução (agentes alterando sua própria política)** — trata-se de uma questão distinta de design (quanto um agente pode afrouxar suas próprias restrições e sob qual verificação) que exige uma discussão própria de escopo, não uma adição simultânea ao restante deste trabalho.
