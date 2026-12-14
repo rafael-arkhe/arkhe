@@ -38,6 +38,7 @@ permissions:
 
 env:
   ARKHE_CHAIN_PIN: 1559e6cdd67b0763086e010afcb6ae5a09613548
+  QUADRATIC_AGI_PIN: d10f58fc97b9bdedc91bf6326e46d88835109694
 
 jobs:
   rsi-fast-tests:
@@ -53,14 +54,20 @@ jobs:
         with:
           persist-credentials: false
 
-      # Note: arkhe-ann-py (and all L1-L4 P2P Rust crates) were consolidated from
-      # rafael-arkhe/quadratic-agi into rafael-arkhe/arkhe-chain/p2p/ in quadratic-agi PR #170.
-      - name: Checkout pinned arkhe-chain for arkhe-ann-py & Dream-RSI bridge
+      - name: Checkout pinned arkhe-chain for Dream-RSI bridge
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: rafael-arkhe/arkhe-chain
           ref: 1559e6cdd67b0763086e010afcb6ae5a09613548
           path: .vendor/arkhe-chain
+          persist-credentials: false
+
+      - name: Checkout pinned quadratic-agi for arkhe-ann-py
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: rafael-arkhe/quadratic-agi
+          ref: d10f58fc97b9bdedc91bf6326e46d88835109694
+          path: .vendor/quadratic-agi
           persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -80,8 +87,9 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             .vendor/arkhe-chain/target
+            .vendor/quadratic-agi/crates/arkhe-ann-py/target
             /tmp/arkhe-ann-py-dist
-          key: ${{ runner.os }}-rsi-rust-${{ hashFiles('.vendor/arkhe-chain/Cargo.lock') }}
+          key: ${{ runner.os }}-rsi-rust-${{ hashFiles('.vendor/arkhe-chain/Cargo.lock', '.vendor/quadratic-agi/crates/arkhe-ann-py/Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-rsi-rust-
 
@@ -91,7 +99,7 @@ jobs:
           python -m pip install --upgrade pip "maturin>=1.7,<2.0"
           mkdir -p /tmp/arkhe-ann-py-dist
           maturin build --release \
-            --manifest-path .vendor/arkhe-chain/p2p/crates/l4-governance/arkhe-ann-py/Cargo.toml \
+            --manifest-path .vendor/quadratic-agi/crates/arkhe-ann-py/Cargo.toml \
             --out /tmp/arkhe-ann-py-dist
           python -m pip install --no-cache-dir --force-reinstall /tmp/arkhe-ann-py-dist/*.whl
 
@@ -161,6 +169,7 @@ jobs:
           QAGI_HEAD="$(git -C .vendor/quadratic-agi rev-parse HEAD)"
           echo "Pinned arkhe-chain SHA: ${ARKHE_CHAIN_PIN}"
           echo "Upstream arkhe-chain HEAD: ${CHAIN_HEAD}"
+          echo "Pinned quadratic-agi SHA: ${QUADRATIC_AGI_PIN}"
           echo "Upstream quadratic-agi HEAD: ${QAGI_HEAD}"
           if git -C .vendor/arkhe-chain cat-file -e "${ARKHE_CHAIN_PIN}^{commit}" 2>/dev/null; then
             CHAIN_DISTANCE="$(git -C .vendor/arkhe-chain rev-list --count "${ARKHE_CHAIN_PIN}..HEAD")"
@@ -172,13 +181,23 @@ jobs:
             CHAIN_DISTANCE="diverged-or-unmerged"
             echo "::warning::Pinned commit ${ARKHE_CHAIN_PIN} not found in arkhe-chain history."
           fi
+          if git -C .vendor/quadratic-agi cat-file -e "${QUADRATIC_AGI_PIN}^{commit}" 2>/dev/null; then
+            QAGI_DISTANCE="$(git -C .vendor/quadratic-agi rev-list --count "${QUADRATIC_AGI_PIN}..HEAD")"
+            echo "quadratic-agi pin is ${QAGI_DISTANCE} commit(s) behind HEAD."
+            if [[ "${QAGI_DISTANCE}" -gt 0 ]]; then
+              echo "::warning::quadratic-agi pin (${QUADRATIC_AGI_PIN}) is ${QAGI_DISTANCE} commit(s) behind HEAD (${QAGI_HEAD})."
+            fi
+          else
+            QAGI_DISTANCE="diverged-or-unmerged"
+            echo "::warning::Pinned commit ${QUADRATIC_AGI_PIN} not found in quadratic-agi history."
+          fi
           {
             echo "### Upstream RSI Drift Check"
             echo ""
             echo "| Repository | Pinned SHA | Upstream HEAD | Commit Distance |"
             echo "| --- | --- | --- | --- |"
             echo "| \`rafael-arkhe/arkhe-chain\` | \`${ARKHE_CHAIN_PIN}\` | \`${CHAIN_HEAD}\` | \`${CHAIN_DISTANCE}\` |"
-            echo "| \`rafael-arkhe/quadratic-agi\` | consolidated into \`arkhe-chain/p2p/\` | \`${QAGI_HEAD}\` | \`0 (consolidated)\` |"
+            echo "| \`rafael-arkhe/quadratic-agi\` | \`${QUADRATIC_AGI_PIN}\` | \`${QAGI_HEAD}\` | \`${QAGI_DISTANCE}\` |"
           } | tee -a "${GITHUB_STEP_SUMMARY}"
 
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -198,8 +217,9 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             .vendor/arkhe-chain/target
+            .vendor/quadratic-agi/crates/arkhe-ann-py/target
             /tmp/arkhe-ann-py-drift-dist
-          key: ${{ runner.os }}-rsi-rust-drift-${{ hashFiles('.vendor/arkhe-chain/Cargo.lock') }}
+          key: ${{ runner.os }}-rsi-rust-drift-${{ hashFiles('.vendor/arkhe-chain/Cargo.lock', '.vendor/quadratic-agi/crates/arkhe-ann-py/Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-rsi-rust-drift-
             ${{ runner.os }}-rsi-rust-
@@ -210,13 +230,13 @@ jobs:
           cargo test --manifest-path .vendor/arkhe-chain/Cargo.toml -p arkhe-core
           cargo test --manifest-path .vendor/arkhe-chain/Cargo.toml -p arkhe-core --features compat-l4
 
-      - name: Build and install arkhe-ann-py wheel from arkhe-chain HEAD
+      - name: Build and install arkhe-ann-py wheel from quadratic-agi HEAD
         run: |
           set -euo pipefail
           python -m pip install --upgrade pip "maturin>=1.7,<2.0"
           mkdir -p /tmp/arkhe-ann-py-drift-dist
           maturin build --release \
-            --manifest-path .vendor/arkhe-chain/p2p/crates/l4-governance/arkhe-ann-py/Cargo.toml \
+            --manifest-path .vendor/quadratic-agi/crates/arkhe-ann-py/Cargo.toml \
             --out /tmp/arkhe-ann-py-drift-dist
           python -m pip install --no-cache-dir --force-reinstall /tmp/arkhe-ann-py-drift-dist/*.whl
 
