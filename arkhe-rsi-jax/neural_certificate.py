@@ -37,6 +37,32 @@ CHECKPOINT_DOMAIN = "ARKHE:RSI:CHECKPOINT_TENSORS:v1"
 METRIC_SCALE = 1_000_000
 TENSOR_KEYS_ORDERED = ("B", "I", "J", "Lambda", "W1", "W2", "b1", "b2", "dim")
 
+# Constantes locais fail-closed enquanto o kernel Lean 4 mantém a ABI de 22 chaves (códigos 0..17).
+LOCAL_MAX_SPECTRAL_NORM_E6 = 2_510_000
+LOCAL_MAX_LIPSCHITZ_BOUND_E6 = 10_000_000
+LOCAL_MAX_IBP_RADIUS_E6 = 500_000
+LOCAL_MAX_META_DRIFT_E6 = 5_000_000
+
+LOCAL_AGI_ERR_SPECTRAL_NORM = 18
+LOCAL_AGI_ERR_LIPSCHITZ_BOUND = 19
+LOCAL_AGI_ERR_IBP_RADIUS = 20
+LOCAL_AGI_ERR_META_DRIFT = 21
+LOCAL_AGI_ERR_CERT_ENVELOPE = 22
+
+_LOCAL_VERDICT_NAMES: dict[int, str] = {
+    LOCAL_AGI_ERR_SPECTRAL_NORM: "ERR_SPECTRAL_NORM",
+    LOCAL_AGI_ERR_LIPSCHITZ_BOUND: "ERR_LIPSCHITZ_BOUND",
+    LOCAL_AGI_ERR_IBP_RADIUS: "ERR_IBP_RADIUS",
+    LOCAL_AGI_ERR_META_DRIFT: "ERR_META_DRIFT",
+    LOCAL_AGI_ERR_CERT_ENVELOPE: "ERR_CERT_ENVELOPE",
+}
+
+
+def _verdict_name(code: int) -> str:
+    if code in _LOCAL_VERDICT_NAMES:
+        return _LOCAL_VERDICT_NAMES[code]
+    return agi_validators.verdict_name(code)
+
 CERT_BODY_KEYS_ORDERED = (
     "agent_envelope_e6",
     "bounds_e6",
@@ -269,9 +295,9 @@ def derive_agent_envelope_e6(
     Sem clamping silencioso: qualquer violação de ``max_ibp_radius``, ``max_meta_drift`` ou
     ``max_lipschitz_bound`` projeta o estado derivado para fora do invariante constitucional.
     """
-    ibp_ratio = ibp_radius_e6 / float(agi_params.MAX_IBP_RADIUS_E6)
-    drift_ratio = meta_drift_e6 / float(agi_params.MAX_META_DRIFT_E6)
-    lip_ratio = lipschitz_e6 / float(agi_params.MAX_LIPSCHITZ_BOUND_E6)
+    ibp_ratio = ibp_radius_e6 / float(LOCAL_MAX_IBP_RADIUS_E6)
+    drift_ratio = meta_drift_e6 / float(LOCAL_MAX_META_DRIFT_E6)
+    lip_ratio = lipschitz_e6 / float(LOCAL_MAX_LIPSCHITZ_BOUND_E6)
 
     safety_val = max(0.0, 1.0 - (1.0 - agi_params.SAFETY_FLOOR) * ibp_ratio)
     utility_val = max(0.0, 1.0 - (1.0 - agi_params.UTILITY_FLOOR) * drift_ratio)
@@ -396,26 +422,26 @@ def _validate_cert_fixed_point_python(
     ):
         return agi_validators.AGI_ERR_OVERFLOW
     if (
-        spec_b_e6 > agi_params.MAX_SPECTRAL_NORM_E6
-        or spec_w1_e6 > agi_params.MAX_SPECTRAL_NORM_E6
-        or spec_w2_e6 > agi_params.MAX_SPECTRAL_NORM_E6
+        spec_b_e6 > LOCAL_MAX_SPECTRAL_NORM_E6
+        or spec_w1_e6 > LOCAL_MAX_SPECTRAL_NORM_E6
+        or spec_w2_e6 > LOCAL_MAX_SPECTRAL_NORM_E6
     ):
-        return agi_validators.AGI_ERR_SPECTRAL_NORM
+        return LOCAL_AGI_ERR_SPECTRAL_NORM
     if (
-        lipschitz_e6 > agi_params.MAX_LIPSCHITZ_BOUND_E6
+        lipschitz_e6 > LOCAL_MAX_LIPSCHITZ_BOUND_E6
         or lipschitz_e6 * METRIC_SCALE < spec_w1_e6 * spec_w2_e6
     ):
-        return agi_validators.AGI_ERR_LIPSCHITZ_BOUND
-    if ibp_radius_e6 > agi_params.MAX_IBP_RADIUS_E6:
-        return agi_validators.AGI_ERR_IBP_RADIUS
-    if meta_drift_e6 > agi_params.MAX_META_DRIFT_E6:
-        return agi_validators.AGI_ERR_META_DRIFT
+        return LOCAL_AGI_ERR_LIPSCHITZ_BOUND
+    if ibp_radius_e6 > LOCAL_MAX_IBP_RADIUS_E6:
+        return LOCAL_AGI_ERR_IBP_RADIUS
+    if meta_drift_e6 > LOCAL_MAX_META_DRIFT_E6:
+        return LOCAL_AGI_ERR_META_DRIFT
     if (
         safety_e6 < agi_params.SAFETY_FLOOR_E6
         or utility_e6 < agi_params.UTILITY_FLOOR_E6
         or capability_e6 > agi_params.CAPABILITY_CEILING_E6
     ):
-        return agi_validators.AGI_ERR_CERT_ENVELOPE
+        return LOCAL_AGI_ERR_CERT_ENVELOPE
     return agi_validators.AGI_OK
 
 
@@ -481,19 +507,19 @@ def verify_neural_certificate(
         if spec_b_e6 < _ceil_e6(recomputed_norms["spec_B"]) - 1:
             raise NeuralCertificateError(
                 "Certificado subestima norma espectral de B",
-                code=agi_validators.AGI_ERR_SPECTRAL_NORM,
+                code=LOCAL_AGI_ERR_SPECTRAL_NORM,
                 reason="understated_spec_b",
             )
         if spec_w1_e6 < _ceil_e6(recomputed_norms["spec_W1"]) - 1:
             raise NeuralCertificateError(
                 "Certificado subestima norma espectral de W1",
-                code=agi_validators.AGI_ERR_SPECTRAL_NORM,
+                code=LOCAL_AGI_ERR_SPECTRAL_NORM,
                 reason="understated_spec_w1",
             )
         if spec_w2_e6 < _ceil_e6(recomputed_norms["spec_W2"]) - 1:
             raise NeuralCertificateError(
                 "Certificado subestima norma espectral de W2",
-                code=agi_validators.AGI_ERR_SPECTRAL_NORM,
+                code=LOCAL_AGI_ERR_SPECTRAL_NORM,
                 reason="understated_spec_w2",
             )
         input_radius = cert["input_radius_e6"] / float(METRIC_SCALE)
@@ -503,55 +529,43 @@ def verify_neural_certificate(
         if ibp_radius_e6 < _ceil_e6(recomputed_ibp["ibp_max_radius"]) - 1:
             raise NeuralCertificateError(
                 "Certificado subestima raio do envelope IBP",
-                code=agi_validators.AGI_ERR_IBP_RADIUS,
+                code=LOCAL_AGI_ERR_IBP_RADIUS,
                 reason="understated_ibp_radius",
             )
 
-    lean_available = agi_validators.is_agi_library_available()
-    if require_lean_kernel and not lean_available:
+    # FFI de certificado neural desabilitada até que o kernel Lean 4 exporte `validate_neural_cert_e6`.
+    lean_available = False
+    if require_lean_kernel:
         raise NeuralCertificateError(
-            "Biblioteca Lean AGIKernel obrigatória ausente para validação do certificado neural",
+            "Validação FFI de certificado neural no kernel Lean AGIKernel indisponível na ABI atual",
             reason="lean_kernel_unavailable",
         )
 
-    if lean_available:
-        code = agi_validators.validate_neural_cert_e6(
-            spec_b_e6=spec_b_e6,
-            spec_w1_e6=spec_w1_e6,
-            spec_w2_e6=spec_w2_e6,
-            lipschitz_e6=lipschitz_e6,
-            ibp_radius_e6=ibp_radius_e6,
-            meta_drift_e6=meta_drift_e6,
-            safety_e6=safety_e6,
-            utility_e6=utility_e6,
-            capability_e6=capability_e6,
-        )
-    else:
-        code = _validate_cert_fixed_point_python(
-            spec_b_e6,
-            spec_w1_e6,
-            spec_w2_e6,
-            lipschitz_e6,
-            ibp_radius_e6,
-            meta_drift_e6,
-            safety_e6,
-            utility_e6,
-            capability_e6,
-        )
+    code = _validate_cert_fixed_point_python(
+        spec_b_e6,
+        spec_w1_e6,
+        spec_w2_e6,
+        lipschitz_e6,
+        ibp_radius_e6,
+        meta_drift_e6,
+        safety_e6,
+        utility_e6,
+        capability_e6,
+    )
 
     if code != agi_validators.AGI_OK:
+        verdict = _verdict_name(code)
         raise NeuralCertificateError(
-            f"Certificado neural rejeitado em modo fail-closed "
-            f"(código={code}, veredito={agi_validators.verdict_name(code)})",
+            f"Certificado neural rejeitado em modo fail-closed (código={code}, veredito={verdict})",
             code=code,
-            reason=agi_validators.verdict_name(code),
+            reason=verdict,
         )
 
     return {
         "verified": True,
         "lean_kernel_validated": lean_available,
         "verdict_code": code,
-        "verdict": agi_validators.verdict_name(code),
+        "verdict": _verdict_name(code),
         "checkpoint_blake3": cert["checkpoint_blake3"],
         "certificate_digest": cert["certificate_digest"],
     }
