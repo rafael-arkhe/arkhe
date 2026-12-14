@@ -1073,6 +1073,11 @@ export const EN: MessageCatalog = {
         'Applies to ML-DSA-65 (.ovb bundle signers) and Ed25519 (legacy JSON attestations).',
       newProfileButton: 'New profile',
     },
+    view: {
+      readOnlyNotice: 'This built-in preset is read-only. Duplicate it to make changes.',
+      duplicateButton: 'Duplicate as custom profile',
+      duplicateProfileName: (profileName: string) => `${profileName} (Copy)`,
+    },
   },
   errors: {
     adapter: {

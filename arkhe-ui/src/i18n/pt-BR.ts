@@ -1093,6 +1093,12 @@ export const PT_BR: MessageCatalog = {
         'Aplica-se aos signatários de pacotes .ovb (ML-DSA-65) e atestações JSON legadas (Ed25519).',
       newProfileButton: 'Novo perfil',
     },
+    view: {
+      readOnlyNotice:
+        'Esta predefinição integrada é somente leitura. Duplique-a para fazer alterações.',
+      duplicateButton: 'Duplicar como perfil personalizado',
+      duplicateProfileName: (profileName: string) => `${profileName} (Cópia)`,
+    },
   },
   errors: {
     adapter: {

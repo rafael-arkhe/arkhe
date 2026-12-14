@@ -868,6 +868,11 @@ export interface MessageCatalog {
       readonly scopeNote: string;
       readonly newProfileButton: string;
     };
+    readonly view: {
+      readonly readOnlyNotice: string;
+      readonly duplicateButton: string;
+      readonly duplicateProfileName: (profileName: string) => string;
+    };
   };
   readonly errors: {
     readonly adapter: {
