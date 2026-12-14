@@ -21,12 +21,11 @@ import os
 import re
 import subprocess
 import sys
+import tomllib
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-
-import tomllib
 
 ZERO_SHA = "0" * 40
 ALWAYS_AFFECTED_EVENTS = frozenset({"workflow_dispatch", "schedule", "workflow_call"})
@@ -114,6 +113,30 @@ def _extract_patch_paths(manifest_data: dict[str, Any], base_dir: Path) -> dict[
     return patches
 
 
+def _expand_workspace_pattern(ws_dir: Path, raw_pattern: str) -> list[Path]:
+    """Expand a Cargo `[workspace]` member/exclude path or glob relative to `ws_dir`.
+
+    Python 3.12's `Path.glob(".")` raises `IndexError: tuple index out of range`
+    because `"."` normalizes to an empty pattern tuple. Handle `"."`, `"./"`,
+    and literal paths explicitly before delegating glob patterns to `Path.glob`.
+    """
+    pattern = normalize_rel_path(raw_pattern)
+    if pattern in ("", "."):
+        return [ws_dir]
+    if not any(ch in pattern for ch in "*?["):
+        candidate = ws_dir / pattern
+        return [candidate] if candidate.exists() else []
+
+    base_dir = ws_dir
+    parts = [part for part in pattern.split("/") if part not in ("", ".")]
+    while parts and parts[0] == "..":
+        base_dir = base_dir.parent
+        parts.pop(0)
+    if not parts:
+        return [base_dir]
+    return sorted(base_dir.glob("/".join(parts)))
+
+
 def _expand_workspace_members(
     workspace_manifest: Path,
     workspace_data: dict[str, Any],
@@ -133,7 +156,7 @@ def _expand_workspace_members(
         for excl in excludes:
             if not isinstance(excl, str):
                 continue
-            for match in ws_dir.glob(excl):
+            for match in _expand_workspace_pattern(ws_dir, excl):
                 if match.is_dir():
                     excluded_dirs.add(match.resolve())
 
@@ -141,7 +164,7 @@ def _expand_workspace_members(
     for pattern in members:
         if not isinstance(pattern, str):
             continue
-        for match in sorted(ws_dir.glob(pattern)):
+        for match in _expand_workspace_pattern(ws_dir, pattern):
             resolved_dir = match.resolve()
             if not resolved_dir.is_dir():
                 continue
