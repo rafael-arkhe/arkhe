@@ -259,16 +259,60 @@ version = "0.1.0"
         self.assertTrue(crate_res.affected)
         self.assertIn("crates/a/src/lib.rs", crate_res.matched_files)
 
+    def test_workspace_dot_member_and_relative_patterns(self) -> None:
+        self._write(
+            "ws/Cargo.toml",
+            """
+[workspace]
+members = [".", "../crates/*"]
+exclude = ["", "./ignored"]
+
+[package]
+name = "root-pkg"
+version = "0.1.0"
+
+[dependencies]
+dep = { path = "../crates/dep" }
+""",
+        )
+        self._write(
+            "crates/dep/Cargo.toml",
+            """
+[package]
+name = "dep"
+version = "0.1.0"
+""",
+        )
+        self._write(
+            "ws/ignored/Cargo.toml",
+            """
+[package]
+name = "ignored"
+version = "0.1.0"
+""",
+        )
+
+        watched = cac.resolve_cargo_watched_paths(self.root, ["ws/Cargo.toml"])
+        self.assertIn("ws/**", watched)
+        self.assertIn("crates/dep/**", watched)
+        self.assertNotIn("ws/ignored/**", watched)
+
 
 class TestArkheRepoManifests(unittest.TestCase):
     def test_arkhe_ui_ci_includes_pqc_core(self) -> None:
         res = cac.detect_changes(
             REPO_ROOT,
             [
+                "safe-core-monorepo/verifier-workspace/Cargo.toml",
                 "safe-core-monorepo/crates/arkhe-verify-wasm/Cargo.toml",
                 "arkhe-ui/src-tauri/Cargo.toml",
             ],
-            ["arkhe-ui/**", "toolchain-manifest.json", ".github/workflows/arkhe-ui-ci.yml"],
+            [
+                "arkhe-ui/**",
+                "safe-core-monorepo/verifier-workspace/**",
+                "toolchain-manifest.json",
+                ".github/workflows/arkhe-ui-ci.yml",
+            ],
             changed_files=["safe-core-monorepo/crates/arkhe-pqc-core/src/lib.rs"],
         )
         self.assertTrue(res.affected)

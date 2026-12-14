@@ -114,6 +114,30 @@ def _extract_patch_paths(manifest_data: dict[str, Any], base_dir: Path) -> dict[
     return patches
 
 
+def _expand_workspace_glob(ws_dir: Path, pattern: str) -> list[Path]:
+    """Expand a Cargo workspace member/exclude path or glob relative to ws_dir."""
+    cleaned = pattern.strip().replace("\\", "/")
+    if not cleaned:
+        return []
+    if cleaned in (".", "./"):
+        return [ws_dir]
+    if not any(ch in cleaned for ch in ("*", "?", "[")):
+        candidate = ws_dir / cleaned
+        return [candidate] if candidate.exists() else []
+    base = ws_dir
+    parts = [part for part in cleaned.split("/") if part and part != "."]
+    idx = 0
+    while idx < len(parts) and not any(ch in parts[idx] for ch in ("*", "?", "[")):
+        base = base / parts[idx]
+        idx += 1
+    if idx == len(parts):
+        return [base] if base.exists() else []
+    if not base.is_dir():
+        return []
+    rel_glob = "/".join(parts[idx:])
+    return sorted(base.glob(rel_glob))
+
+
 def _expand_workspace_members(
     workspace_manifest: Path,
     workspace_data: dict[str, Any],
@@ -133,7 +157,7 @@ def _expand_workspace_members(
         for excl in excludes:
             if not isinstance(excl, str):
                 continue
-            for match in ws_dir.glob(excl):
+            for match in _expand_workspace_glob(ws_dir, excl):
                 if match.is_dir():
                     excluded_dirs.add(match.resolve())
 
@@ -141,7 +165,7 @@ def _expand_workspace_members(
     for pattern in members:
         if not isinstance(pattern, str):
             continue
-        for match in sorted(ws_dir.glob(pattern)):
+        for match in _expand_workspace_glob(ws_dir, pattern):
             resolved_dir = match.resolve()
             if not resolved_dir.is_dir():
                 continue
