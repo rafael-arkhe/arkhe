@@ -82,5 +82,7 @@ jobs:
           persist-credentials: false
       - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
       - run: forge install foundry-rs/forge-std@f3dae6e6ee381f25eb6a246f7da9b85c91a68219 --no-commit # v1.17.0
+      - name: Check Solidity formatting
+        run: forge fmt --check
       - run: forge build
       - run: forge test -vvv
