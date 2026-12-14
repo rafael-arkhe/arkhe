@@ -123,7 +123,9 @@ def test_neural_certificate_rejects_tampering_and_loose_ibp() -> None:
     bad_state["W2"] = np.eye(16, dtype=np.float64) * 3.5
     bad_cert = nc.build_neural_certificate(bad_state, mode="sharp")
     with pytest.raises(nc.NeuralCertificateError):
-        nc.verify_neural_certificate(bad_cert, checkpoint_arrays=bad_state, require_lean_kernel=True)
+        nc.verify_neural_certificate(
+            bad_cert, checkpoint_arrays=bad_state, require_lean_kernel=True
+        )
 
 
 def test_certified_evidence_envelope_v3_roundtrip_and_tamper() -> None:

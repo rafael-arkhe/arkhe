@@ -244,7 +244,9 @@ def compute_ibp_enclosure(
     }
 
 
-def compute_meta_drift(initial_state_or_arrays: Any | None, final_arrays: Mapping[str, np.ndarray]) -> float:
+def compute_meta_drift(
+    initial_state_or_arrays: Any | None, final_arrays: Mapping[str, np.ndarray]
+) -> float:
     """Calcula a testemunha de deriva espectral máxima entre estado inicial e checkpoint final."""
     if initial_state_or_arrays is None:
         return 0.0
@@ -436,7 +438,9 @@ def verify_neural_certificate(
          biblioteca se ``require_lean_kernel=True``), sem fallback silencioso.
     """
     if not isinstance(cert, Mapping):
-        raise NeuralCertificateError("Certificado neural deve ser um objeto JSON", reason="invalid_type")
+        raise NeuralCertificateError(
+            "Certificado neural deve ser um objeto JSON", reason="invalid_type"
+        )
 
     if tuple(sorted(cert.keys())) != tuple(sorted(CERT_KEYS_ORDERED)):
         raise NeuralCertificateError(
