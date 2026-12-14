@@ -32,7 +32,6 @@ def _stage_full_workspace(tmp_path: Path) -> Path:
         sync_agi_params.MANIFEST_REL,
         sync_agi_params.LEAN_MODULE_REL,
         sync_params.LEAN_KERNEL_MODULE_REL,
-        sync_agi_params.PYTHON_MODULE_REL,
         sync_agi_params.RUST_MODULE_REL,
         sync_agi_params.LEAN_AGI_REL,
         sync_params.LEAN_KERNEL_AGI_REL,
@@ -40,7 +39,6 @@ def _stage_full_workspace(tmp_path: Path) -> Path:
         Path("lean-llm-agi/agi_validators.h"),
         Path("lean-llm-agi/lean-toolchain"),
         sync_params.BUILD_MANIFEST_REL,
-        sync_agi_params.PYTHON_VALIDATOR_REL,
         sync_agi_params.RUST_LIB_REL,
         sync_agi_params.RUST_VERIFIER_REL,
         sync_agi_params.RUST_ROLLBACK_REL,
@@ -49,6 +47,24 @@ def _stage_full_workspace(tmp_path: Path) -> Path:
         dst = tmp_path / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / rel, dst)
+
+    if (ROOT / sync_agi_params.PYTHON_VALIDATOR_REL).exists() and (
+        ROOT / sync_agi_params.PYTHON_MODULE_REL
+    ).exists():
+        for rel in (sync_agi_params.PYTHON_MODULE_REL, sync_agi_params.PYTHON_VALIDATOR_REL):
+            dst = tmp_path / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / rel, dst)
+    else:
+        py_params = sync_agi_params.load_manifest(ROOT / sync_agi_params.MANIFEST_REL)
+        py_module_dst = tmp_path / sync_agi_params.PYTHON_MODULE_REL
+        py_module_dst.parent.mkdir(parents=True, exist_ok=True)
+        py_module_dst.write_text(
+            sync_agi_params.render_python_module(py_params),
+            encoding="utf-8",
+        )
+        py_validator_dst = tmp_path / sync_agi_params.PYTHON_VALIDATOR_REL
+        py_validator_dst.write_text("import agi_params  # noqa: E402\n", encoding="utf-8")
     return tmp_path
 
 
