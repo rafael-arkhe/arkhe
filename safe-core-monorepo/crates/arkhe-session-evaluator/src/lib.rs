@@ -19,7 +19,7 @@ pub mod types;
 pub mod validation_detector;
 
 pub use contradiction::ContradictionScorer;
-pub use evaluator::SessionEvaluator;
+pub use evaluator::{SessionEvaluator, DEFAULT_MAX_CAUSAL_UPLIFT};
 pub use judge::{
     parse_judge_verdict, InferenceSessionJudge, JudgeConfig, JudgeError, JudgeVerdict,
     SanitizedArtifact, SanitizedTrajectory, SanitizedTurn, SessionJudge, FAIL_CLOSED_SCORE_CAP,

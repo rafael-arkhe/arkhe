@@ -252,6 +252,9 @@ jobs:
           npm run check:css
           node --test scripts/check-css-tokens.test.mjs
 
+      - name: Verificar alcançabilidade de módulos
+        run: npm run check:reachability
+
       - name: Typecheck
         env:
           ARKHE_WASM_MANIFEST_PATH: ${{ github.workspace }}/wasm-artifact/manifest.json
@@ -451,7 +454,7 @@ jobs:
 
   publish-wasm-prebuilt:
     name: publish prebuilt pkg-web (tarball + SHA256SUMS + SLSA)
-    needs: [build-wasm, verify, prepare-wasm-prebuilt-release]
+    needs: [toolchain, sign-and-attest-wasm, prepare-wasm-prebuilt-release]
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     permissions:
       contents: write
@@ -459,7 +462,7 @@ jobs:
       attestations: write
     uses: ./.github/workflows/reusable-release-publish.yml
     with:
-      artifact_pattern: arkhe-verify-wasm-pkg-web-${{ github.sha }}
+      artifact_pattern: arkhe-verify-wasm-signed-${{ needs.toolchain.outputs.artifact-version }}-${{ github.sha }}
       release_tag: ${{ needs.prepare-wasm-prebuilt-release.outputs.tag }}
       release_name: ${{ needs.prepare-wasm-prebuilt-release.outputs.name }}
       generate_release_notes: true
