@@ -13,11 +13,12 @@ Aprimoramentos v3.0:
 7. Visualização avançada da paisagem emergente
 """
 
+from __future__ import annotations
+
 import logging
 import time
 import warnings
 from dataclasses import dataclass
-from typing import Optional
 
 import numpy as np
 from scipy.integrate import simpson
@@ -390,7 +391,7 @@ class StructureFragmentationAnalyzer:
 
     @staticmethod
     def compute_sf_index(
-        sim_matrix: np.ndarray, threshold: Optional[float] = None
+        sim_matrix: np.ndarray, threshold: float | None = None
     ) -> tuple[float, float]:
         """
         SF = proporção de similaridades abaixo do threshold.
@@ -457,7 +458,7 @@ class Substrate256EmergentDynamicsV3:
         self.use_gpu = use_gpu and HAS_CUPY
         self.var_fitter = VARFitter(max_lag=20, criterion="aic")
         self.landscapes: dict[int, EmergentLandscape] = {}
-        self.current_sweet_spot: Optional[int] = None
+        self.current_sweet_spot: int | None = None
         self.sweet_spot_score: float = 0.0
         self._init_prolog()
 

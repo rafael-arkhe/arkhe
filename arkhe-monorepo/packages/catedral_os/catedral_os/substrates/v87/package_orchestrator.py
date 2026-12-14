@@ -5,11 +5,12 @@ Catedral OS — Orquestrador de Pacotes (Substrato 210)
 Gerencia clonagem, compilação e integração dos repositórios mapeados.
 """
 
+from __future__ import annotations
+
 import json
 import subprocess
 import sys
 from pathlib import Path
-from typing import Optional
 
 PACKAGE_MAP = {
     "prolog": {
@@ -58,7 +59,7 @@ class PackageOrchestrator:
         self.base_dir = Path(base_dir)
         self.base_dir.mkdir(exist_ok=True)
 
-    def clone_all(self, shallow: bool = True, only: Optional[list[str]] = None):
+    def clone_all(self, shallow: bool = True, only: list[str] | None = None):
         """Clona todos os repositórios do mapa."""
         results = {}
         for category, repos in PACKAGE_MAP.items():

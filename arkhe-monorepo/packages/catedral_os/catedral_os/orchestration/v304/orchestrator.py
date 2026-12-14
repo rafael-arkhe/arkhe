@@ -3,15 +3,17 @@
 Catedral OS v304.0 — Orquestrador com systemd Type=notify e SIGHUP reload
 """
 
+from __future__ import annotations
+
 import asyncio
 import json
 import logging
 import signal
 import time
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 try:
     import yaml

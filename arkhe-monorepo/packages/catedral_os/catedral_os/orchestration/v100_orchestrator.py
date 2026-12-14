@@ -14,14 +14,17 @@ Integrates:
 Selo: CATEDRAL-OS-AGI-v100.0-2026-09-03
 """
 
+from __future__ import annotations
+
 import argparse
 import asyncio
 import math
 import os
 import warnings
 from collections import defaultdict, deque
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Callable, Optional
+from typing import Any
 
 import numpy as np
 import torch
@@ -102,7 +105,7 @@ class PauliSpinor:
             return float(np.angle(self.alpha / self.beta))
         return 0.0
 
-    def cayley_step(self, H: np.ndarray, dt: float) -> "PauliSpinor":
+    def cayley_step(self, H: np.ndarray, dt: float) -> PauliSpinor:
         Y = 1j * (dt / 2) * H
         eye = np.eye(len(H))
         if abs(np.linalg.det(eye - Y)) < 1e-12:
@@ -123,7 +126,7 @@ class PauliSpinor:
         return {"alpha": str(self.alpha), "beta": str(self.beta)}
 
     @classmethod
-    def from_dict(cls, d: dict) -> "PauliSpinor":
+    def from_dict(cls, d: dict) -> PauliSpinor:
         return cls(complex(d["alpha"]), complex(d["beta"]))
 
 
@@ -328,7 +331,7 @@ class AsyncEventBus:
 
 
 class EmbryonicAGI:
-    def __init__(self, config: Optional[TrainingConfig] = None):
+    def __init__(self, config: TrainingConfig | None = None):
         self.config = config or TrainingConfig()
         self.seifert = SeifertFormMonitor()
         self.model = CognitiveModel()

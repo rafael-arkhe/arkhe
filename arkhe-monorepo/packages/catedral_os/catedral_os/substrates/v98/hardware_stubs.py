@@ -3,7 +3,7 @@ hardware_stubs.py — Stubs honestos para hardware de RF (SDR e LoRa).
 Todos os métodos que requerem hardware real levantam NotImplementedError.
 """
 
-from typing import Optional
+from __future__ import annotations
 
 
 class SDRHardware:
@@ -49,7 +49,7 @@ class LoRaHardware:
             f"Instale pyLoraRFM9x ou adafruit_rfm9x e conecte o módulo para operação real."
         )
 
-    def receive(self, timeout: float = 1.0) -> Optional[bytes]:
+    def receive(self, timeout: float = 1.0) -> bytes | None:
         raise NotImplementedError(
             "Recepção LoRa requer hardware RFM95/RFM96 configurado. "
             "Nenhuma recepção real disponível no stub."

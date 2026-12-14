@@ -26,9 +26,10 @@ precisam de rede (JWT, tiny_ca PKI local, validação) são testáveis offline.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from importlib import metadata
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 logger = logging.getLogger("cathedral.certificate")
 

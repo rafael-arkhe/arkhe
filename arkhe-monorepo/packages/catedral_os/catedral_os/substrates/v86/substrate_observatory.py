@@ -17,12 +17,14 @@ NOTA DE HONESTIDADE (auditoria):
 Selo: CATEDRAL-OS-v86.0-SUBSTRATE-OBSERVATORY
 """
 
+from __future__ import annotations
+
 import logging
 import math
 import time
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any
 
 logger = logging.getLogger("substrate.observatory")
 
@@ -59,7 +61,7 @@ class Observatory:
         self.metrics: dict[str, deque] = {}
         self.insights: list[Insight] = []
 
-    def record(self, metric: str, value: Any, context: Optional[dict] = None) -> None:
+    def record(self, metric: str, value: Any, context: dict | None = None) -> None:
         """Registra uma observação."""
         if metric not in self.metrics:
             self.metrics[metric] = deque(maxlen=self.window_size)
@@ -131,7 +133,7 @@ class Observatory:
                 )
         return anomalies
 
-    def detect_trend(self, metric: str, window: int = 50) -> Optional[str]:
+    def detect_trend(self, metric: str, window: int = 50) -> str | None:
         """
         Detecta tendências simples: crescente, decrescente, ou estável.
         Retorna string descritiva ou None se insuficientes dados.
@@ -170,7 +172,7 @@ class Observatory:
             return f"decrescente (slope={slope:.6f})"
 
     def generate_insight(
-        self, content: str, confidence: float = 0.5, source_metrics: Optional[list[str]] = None
+        self, content: str, confidence: float = 0.5, source_metrics: list[str] | None = None
     ) -> Insight:
         """Gera um insight com confiança e métricas fonte."""
         insight = Insight(

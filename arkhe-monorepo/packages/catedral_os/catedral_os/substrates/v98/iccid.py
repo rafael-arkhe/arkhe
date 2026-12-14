@@ -3,7 +3,7 @@
 iccid.py — Funções para validação e leitura de ICCID
 """
 
-from typing import Optional
+from __future__ import annotations
 
 
 def luhn_checksum(digits: str) -> bool:
@@ -21,7 +21,7 @@ def luhn_checksum(digits: str) -> bool:
     return total % 10 == 0
 
 
-def extract_iccid_from_json(data: dict) -> Optional[str]:
+def extract_iccid_from_json(data: dict) -> str | None:
     """Extrai ICCID de um dicionário JSON retornado pelo pySim-shell"""
     if "profile_info" in data:
         return data["profile_info"].get("iccid")

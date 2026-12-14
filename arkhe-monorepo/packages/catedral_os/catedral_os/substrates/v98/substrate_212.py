@@ -7,6 +7,8 @@ Substrato 212 — Certificate Gateway (Standalone v5.1)
 - Testes alinhados com a semântica canônica
 """
 
+from __future__ import annotations
+
 import json
 import logging
 import os
@@ -15,7 +17,7 @@ import time
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 import cryptography
 import requests
@@ -129,7 +131,7 @@ class KeyManager:
     Carrega de: 1) variável de ambiente, 2) arquivo, 3) gera e persiste.
     """
 
-    def __init__(self, key_path: Optional[str] = None):
+    def __init__(self, key_path: str | None = None):
         self.key_path = Path(key_path or "catedral_rsa_4096.pem")
         self.private_key = self._load_or_generate()
         self.public_key = self.private_key.public_key()
@@ -194,7 +196,7 @@ class KeyManager:
 def generate_self_signed_cert(
     private_key: rsa.RSAPrivateKey,
     common_name: str,
-    sans: Optional[list[str]] = None,
+    sans: list[str] | None = None,
     validity_days: int = 365,
 ) -> tuple[bytes, bytes]:
     subject = issuer = Name(
@@ -261,7 +263,7 @@ class VaultClient:
         except Exception as e:
             logger.error(f"Erro Vault: {e}")
 
-    def read_secret(self, path: str) -> Optional[dict]:
+    def read_secret(self, path: str) -> dict | None:
         if not self._available:
             return None
         try:
@@ -341,7 +343,7 @@ class GatewayStatus:
 
 
 class CertificateGateway:
-    def __init__(self, key_path: Optional[str] = None):
+    def __init__(self, key_path: str | None = None):
         self.key_manager = KeyManager(key_path)
         self.vault = VaultClient()
         # Correção: cryptography.__version__ (não x509.__version__)
@@ -349,9 +351,7 @@ class CertificateGateway:
         self._jwt_version = getattr(jwt, "__version__", "unknown")
         self._hvac_version = getattr(hvac, "__version__", "unknown") if hvac else "N/A"
 
-    def issue_jwt(
-        self, subject: str, scope: str = "read", extra_claims: Optional[dict] = None
-    ) -> str:
+    def issue_jwt(self, subject: str, scope: str = "read", extra_claims: dict | None = None) -> str:
         payload = {"sub": subject, "scope": scope}
         if extra_claims:
             payload.update(extra_claims)
@@ -360,7 +360,7 @@ class CertificateGateway:
     def verify_jwt(self, token: str) -> dict:
         return self.key_manager.verify_jwt(token)
 
-    def generate_certificate(self, common_name: str, sans: Optional[list[str]] = None) -> dict:
+    def generate_certificate(self, common_name: str, sans: list[str] | None = None) -> dict:
         cert_pem, key_pem = generate_self_signed_cert(
             self.key_manager.private_key, common_name, sans
         )
@@ -375,7 +375,7 @@ class CertificateGateway:
     def check_ct_logs(self, domain: str) -> dict:
         return check_ct_logs(domain)
 
-    def vault_read(self, path: str) -> Optional[dict]:
+    def vault_read(self, path: str) -> dict | None:
         return self.vault.read_secret(path)
 
     def vault_write(self, path: str, data: dict) -> bool:

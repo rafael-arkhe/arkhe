@@ -19,7 +19,7 @@ por métodos numéricos consolidados; serve para sinalizar comportamento caótic
 (>0), não para valor quantitativo absoluto de referência.
 """
 
-from typing import Optional
+from __future__ import annotations
 
 import numpy as np
 
@@ -52,7 +52,7 @@ class DynamicsEngine:
     def simulate(
         self,
         steps: int = 5000,
-        initial_state: Optional[np.ndarray] = None,
+        initial_state: np.ndarray | None = None,
         discard_transient: int = 1000,
     ) -> dict:
         """

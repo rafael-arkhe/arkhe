@@ -21,9 +21,10 @@ NOTA DE HONESTIDADE (auditoria):
 Selo: CATEDRAL-OS-v86.0-SUBSTRATE-METASURFACE-MODULATOR
 """
 
+from __future__ import annotations
+
 import logging
 from dataclasses import dataclass
-from typing import Optional
 
 import numpy as np
 
@@ -49,7 +50,7 @@ class SiliconMetasurface:
     Modula amplitude e fase do spinor de entrada.
     """
 
-    def __init__(self, config: Optional[MetasurfaceConfig] = None):
+    def __init__(self, config: MetasurfaceConfig | None = None):
         self.config = config or MetasurfaceConfig()
         self.modulation_count: int = 0
         self.total_modulation_applied: float = 0.0
@@ -65,8 +66,8 @@ class SiliconMetasurface:
     def modulate(
         self,
         spinor: PauliSpinor,
-        modulation: Optional[float] = None,
-        phase_shift: Optional[float] = None,
+        modulation: float | None = None,
+        phase_shift: float | None = None,
     ) -> PauliSpinor:
         """
         Modula a coerência usando a metasuperfície.
