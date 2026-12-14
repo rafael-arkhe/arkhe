@@ -7,6 +7,7 @@ import { formatByteCount, formatPublishedAt } from './formatters';
 import {
   checkForUpdate,
   installUpdate,
+  relaunchApp,
   type UpdateCheck,
   type UpdateDownloadProgress,
   type UpdateInfo,
@@ -21,7 +22,12 @@ type InstallState =
   | { kind: 'idle' }
   | { kind: 'confirming' }
   | { kind: 'installing'; progress: UpdateDownloadProgress | null }
-  | { kind: 'installed'; version: string }
+  | {
+      kind: 'installed';
+      version: string;
+      relaunchStatus: 'idle' | 'relaunching' | 'failed';
+      relaunchError?: string;
+    }
   | { kind: 'unavailable' }
   | { kind: 'failed'; message: string };
 
@@ -186,7 +192,11 @@ export function UpdatesPanel() {
     if (!mountedRef.current || installSeqRef.current !== seq) return;
 
     if (result.kind === 'installed') {
-      setInstallState({ kind: 'installed', version: result.update.version });
+      setInstallState({
+        kind: 'installed',
+        version: result.update.version,
+        relaunchStatus: 'idle',
+      });
       return;
     }
 
@@ -196,6 +206,31 @@ export function UpdatesPanel() {
     }
 
     setInstallState({ kind: 'failed', message: result.message });
+  }, []);
+
+  const handleRelaunch = useCallback(async () => {
+    setInstallState((prev) =>
+      prev.kind === 'installed'
+        ? { ...prev, relaunchStatus: 'relaunching', relaunchError: undefined }
+        : prev,
+    );
+
+    const result = await relaunchApp();
+    if (!mountedRef.current) return;
+
+    if (result.kind === 'relaunching') {
+      return;
+    }
+
+    setInstallState((prev) =>
+      prev.kind === 'installed'
+        ? {
+            ...prev,
+            relaunchStatus: 'failed',
+            relaunchError: result.kind === 'failed' ? result.message : undefined,
+          }
+        : prev,
+    );
   }, []);
 
   const { updatesCard, updateResultCard, technicalDetails } = catalog.app;
@@ -326,6 +361,9 @@ export function UpdatesPanel() {
     }
 
     if (installState.kind === 'installed') {
+      const isRelaunching = installState.relaunchStatus === 'relaunching';
+      const relaunchFailed = installState.relaunchStatus === 'failed';
+
       return (
         <div className="app-update__footer">
           <div
@@ -337,6 +375,41 @@ export function UpdatesPanel() {
             <span className="app-update__progress-label">
               {updateResultCard.installedRestartNotice(installState.version)}
             </span>
+          </div>
+
+          {relaunchFailed && (
+            <div
+              className="app-update__error"
+              role="alert"
+              data-testid="update-restart-failed-notice"
+            >
+              <p className="app-result__cause">{updateResultCard.restartFailedNotice}</p>
+            </div>
+          )}
+
+          <div className="app-update__actions">
+            <Button
+              type="button"
+              variant="primary"
+              data-testid="btn-restart-now"
+              aria-busy={isRelaunching ? 'true' : 'false'}
+              disabled={isRelaunching}
+              onClick={() => {
+                void handleRelaunch();
+              }}
+            >
+              <RotateCcw
+                size={15}
+                strokeWidth={1.75}
+                className={isRelaunching ? 'app-spinner' : undefined}
+                aria-hidden="true"
+              />
+              <span>
+                {isRelaunching
+                  ? updateResultCard.restartingLabel
+                  : updateResultCard.restartNowButton}
+              </span>
+            </Button>
           </div>
         </div>
       );

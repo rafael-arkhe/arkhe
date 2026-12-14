@@ -231,4 +231,18 @@ describe('TopNav and responsive SideNav drawer accessibility', () => {
     const results = await axe.run(container);
     expect(results.violations).toEqual([]);
   });
+
+  it('renders no non-interactive fallback action buttons in TopNav when actions prop is omitted', () => {
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <TopNav showSearch={false} showLocaleSelector={false} />
+      </LocaleProvider>,
+    );
+
+    expect(
+      container.querySelector(`[aria-label="${EN.shell.topNav.actions.terminal}"]`),
+    ).toBeNull();
+    expect(container.querySelector(`[aria-label="${EN.shell.topNav.actions.shield}"]`)).toBeNull();
+    expect(container.querySelector(`[aria-label="${EN.shell.topNav.actions.vault}"]`)).toBeNull();
+  });
 });

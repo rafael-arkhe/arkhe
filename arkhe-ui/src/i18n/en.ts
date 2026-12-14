@@ -797,6 +797,24 @@ export const EN: MessageCatalog = {
           'Supports batch verification of signed CBOR/ZIP archives entirely in-memory',
         reverifyAllButton: 'Re-verify all',
         addFilesButton: 'Add .ovb files',
+        selectFolderButton: 'Select folder',
+        intakeGroupAriaLabel: 'Add bundles or folder',
+        directoryFallbackNotice:
+          'Folder selection is not supported in this browser. Use “Add .ovb files” to select multiple bundles.',
+        directorySummaryFound: (count: number, rootName: string | null) => {
+          const bundleText = count === 1 ? '1 .ovb bundle' : `${count} .ovb bundles`;
+          return rootName ? `${rootName}/ (${bundleText})` : `${bundleText} found`;
+        },
+        directorySummaryIgnored: (count: number) =>
+          count === 1 ? '1 non-.ovb file ignored' : `${count} non-.ovb ignored`,
+        directorySummaryDepthLimit: (maxDepth: number) =>
+          `Subfolders deeper than ${maxDepth} levels were skipped`,
+        directorySummaryCountLimit: (maxFiles: number) => `Stopped after ${maxFiles} .ovb bundles`,
+        directorySummaryEmpty: (rootName: string | null) =>
+          rootName
+            ? `No .ovb bundles found in ${rootName}/.`
+            : 'No .ovb bundles found in the selected folder.',
+        dismissDirectorySummaryAriaLabel: 'Dismiss folder intake summary',
         historyTitle: 'Session Verification History',
         historyTableAriaLabel: 'Session verification history',
         summaryCounts: (total: number, passed: number, failed: number, pending: number) => {

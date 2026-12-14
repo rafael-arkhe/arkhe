@@ -1,4 +1,4 @@
-import { ExternalLink, Hexagon, Lock, Menu, Search, Shield, Terminal } from 'lucide-react';
+import { ExternalLink, Hexagon, Menu, Search } from 'lucide-react';
 import * as React from 'react';
 import { useLocale } from '../../i18n';
 import { cn } from '../../lib/cn';
@@ -47,7 +47,7 @@ export type TopNavProps = Omit<React.ComponentPropsWithRef<'header'>, 'onChange'
   statusSlot?: React.ReactNode;
   /** Ícone opcional da marca à esquerda do nome. */
   brandIcon?: React.ReactNode;
-  /** Acções de ícone à direita. Sem elas, desenham-se as três do blueprint. */
+  /** Acções opcionais à direita. Omitidas quando não fornecidas. */
   actions?: React.ReactNode;
   /** Exibe o seletor de idioma no cabeçalho. Por padrão `true`. */
   showLocaleSelector?: boolean;
@@ -396,28 +396,7 @@ export function TopNav({
             </a>
           )}
 
-          {actions ?? (
-            <div className="flex items-center gap-1">
-              <IconButton
-                aria-label={catalog.shell.topNav.actions.terminal}
-                title={catalog.shell.topNav.actions.terminal}
-              >
-                <Terminal strokeWidth={1.75} aria-hidden="true" />
-              </IconButton>
-              <IconButton
-                aria-label={catalog.shell.topNav.actions.shield}
-                title={catalog.shell.topNav.actions.shield}
-              >
-                <Shield strokeWidth={1.75} aria-hidden="true" />
-              </IconButton>
-              <IconButton
-                aria-label={catalog.shell.topNav.actions.vault}
-                title={catalog.shell.topNav.actions.vault}
-              >
-                <Lock strokeWidth={1.75} aria-hidden="true" />
-              </IconButton>
-            </div>
-          )}
+          {actions}
         </div>
       </div>
 

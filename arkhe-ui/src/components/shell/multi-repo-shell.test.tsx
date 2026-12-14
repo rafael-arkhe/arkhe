@@ -33,14 +33,12 @@ import {
   PageTitle,
   PublicMain,
 } from '../primitives';
+import { ArkheFooter, ArkheTopbar, userInitials } from './ArkheTopbar';
 import {
   AppLauncher,
-  ArkheFooter,
-  ArkheTopbar,
   resolveLauncherFocusIndex,
   resolveMenuKeyTransition,
   resolveTriggerKeyTransition,
-  userInitials,
 } from './index';
 
 let activeRoot: Root | null = null;

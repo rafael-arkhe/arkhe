@@ -1120,3 +1120,179 @@ describe('OvbVerifierPanel ephemeral isolation, cancel, and recovery modal', () 
     expect(tamperOptions).toMatchObject({ locale: 'en' });
   });
 });
+
+describe('OvbVerifierPanel directory intake', () => {
+  it('supports Select folder with relative paths and dismissible inline summary banner', async () => {
+    const verifyOvbBundle = vi.fn(async (bundle: OvbBundleInput) => {
+      const bytes = await readOvbBundleBytes(bundle);
+      return makeBatchReport(true, `dir0000000000${bytes[0]}`, `mmr0000000000${bytes[0]}`, 12);
+    });
+    const api = makeVerifyApi(verifyOvbBundle);
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <LiveAnnouncerProvider>
+          <OvbVerifierPanel
+            wasm={{ kind: 'ready', api }}
+            trustRootJson='["abcd"]'
+            directorySelectionSupported
+          />
+        </LiveAnnouncerProvider>
+      </LocaleProvider>,
+    );
+    await flushAsync();
+
+    const clearBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-clear-history"]',
+    );
+    if (clearBtn) click(clearBtn);
+    await flushAsync();
+
+    expect(container.querySelector('[data-testid="btn-upload-ovb"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="btn-select-folder"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="batch-directory-fallback-notice"]')).toBeNull();
+
+    const folderInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="ovb-folder-input"]',
+    );
+    expect(folderInput).not.toBeNull();
+    expect(folderInput?.hasAttribute('webkitdirectory')).toBe(true);
+
+    const mkRelFile = (name: string, relPath: string, seed: number) => {
+      const f = createMockOvbFile(name, seed);
+      Object.defineProperty(f, 'webkitRelativePath', { value: relPath, configurable: true });
+      return f;
+    };
+
+    const folderFiles = [
+      mkRelFile('billing.ovb', 'audit-2026/payments/billing.ovb', 1),
+      mkRelFile('README.md', 'audit-2026/README.md', 2),
+      mkRelFile('notes.txt', 'audit-2026/notes.txt', 3),
+      mkRelFile('api.ovb', 'audit-2026/core/api.ovb', 4),
+    ];
+
+    Object.defineProperty(folderInput, 'files', { value: folderFiles, configurable: true });
+    await act(async () => {
+      folderInput?.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 40));
+    });
+
+    const rows = container.querySelectorAll('[data-testid="ovb-history-row"]');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.getAttribute('data-bundle-name')).toBe('audit-2026/core/api.ovb');
+    expect(rows[1]?.getAttribute('data-bundle-name')).toBe('audit-2026/payments/billing.ovb');
+
+    const banner = container.querySelector('[data-testid="ovb-directory-intake-banner"]');
+    expect(banner).not.toBeNull();
+    expect(banner?.textContent).toContain('audit-2026/');
+    expect(banner?.textContent).toContain('2 .ovb bundles');
+    expect(banner?.textContent).toContain('2 non-.ovb ignored');
+
+    const dismissBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-dismiss-directory-banner"]',
+    );
+    expect(dismissBtn).not.toBeNull();
+    click(dismissBtn as HTMLElement);
+    expect(container.querySelector('[data-testid="ovb-directory-intake-banner"]')).toBeNull();
+  });
+
+  it('traverses dropped folders via webkitGetAsEntry and preserves relative paths', async () => {
+    const verifyOvbBundle = vi.fn(async (bundle: OvbBundleInput) => {
+      const bytes = await readOvbBundleBytes(bundle);
+      return makeBatchReport(true, `drop000000000${bytes[0]}`, `mmr000000000${bytes[0]}`, 12);
+    });
+    const api = makeVerifyApi(verifyOvbBundle);
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <LiveAnnouncerProvider>
+          <OvbVerifierPanel
+            wasm={{ kind: 'ready', api }}
+            trustRootJson='["abcd"]'
+            directorySelectionSupported
+          />
+        </LiveAnnouncerProvider>
+      </LocaleProvider>,
+    );
+    await flushAsync();
+
+    const clearBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-clear-history"]',
+    );
+    if (clearBtn) click(clearBtn);
+    await flushAsync();
+
+    const makeFileEntry = (name: string, seed: number) => {
+      const file = createMockOvbFile(name, seed);
+      return {
+        isFile: true,
+        isDirectory: false,
+        name,
+        file: (onSuccess: (f: File) => void) => onSuccess(file),
+      };
+    };
+    const makeDirEntry = (name: string, children: unknown[]) => ({
+      isFile: false,
+      isDirectory: true,
+      name,
+      createReader: () => {
+        let done = false;
+        return {
+          readEntries: (onSuccess: (entries: unknown[]) => void) => {
+            if (done) {
+              onSuccess([]);
+              return;
+            }
+            done = true;
+            onSuccess(children);
+          },
+        };
+      },
+    });
+
+    const droppedDir = makeDirEntry('release-q4', [
+      makeFileEntry('notes.txt', 1),
+      makeDirEntry('edge', [makeFileEntry('gateway.ovb', 2)]),
+    ]);
+
+    const dropzone = container.querySelector<HTMLElement>('[data-testid="ovb-dropzone"]');
+    const dropEvent = new Event('drop', { bubbles: true, cancelable: true }) as DragEvent;
+    Object.defineProperty(dropEvent, 'dataTransfer', {
+      value: {
+        items: [{ kind: 'file', webkitGetAsEntry: () => droppedDir }],
+        files: [],
+      },
+    });
+
+    await act(async () => {
+      dropzone?.dispatchEvent(dropEvent);
+      await new Promise((r) => setTimeout(r, 40));
+    });
+
+    const rows = container.querySelectorAll('[data-testid="ovb-history-row"]');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.getAttribute('data-bundle-name')).toBe('release-q4/edge/gateway.ovb');
+
+    const banner = container.querySelector('[data-testid="ovb-directory-intake-banner"]');
+    expect(banner).not.toBeNull();
+    expect(banner?.textContent).toContain('release-q4/');
+    expect(banner?.textContent).toContain('1 non-.ovb file ignored');
+  });
+
+  it('hides Select folder and shows inline fallback notice when directorySelectionSupported is false', async () => {
+    const api = makeVerifyApi(vi.fn(async () => makeFullReport(false)));
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <LiveAnnouncerProvider>
+          <OvbVerifierPanel wasm={{ kind: 'ready', api }} directorySelectionSupported={false} />
+        </LiveAnnouncerProvider>
+      </LocaleProvider>,
+    );
+    await flushAsync();
+
+    expect(container.querySelector('[data-testid="btn-upload-ovb"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="btn-select-folder"]')).toBeNull();
+    expect(container.querySelector('[data-testid="ovb-folder-input"]')).toBeNull();
+    const notice = container.querySelector('[data-testid="batch-directory-fallback-notice"]');
+    expect(notice).not.toBeNull();
+    expect(notice?.textContent).toContain(EN.app.ovb.batch.directoryFallbackNotice);
+  });
+});

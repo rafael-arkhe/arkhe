@@ -625,6 +625,15 @@ export interface MessageCatalog {
         readonly dropzoneSubtitle: string;
         readonly reverifyAllButton: string;
         readonly addFilesButton: string;
+        readonly selectFolderButton: string;
+        readonly intakeGroupAriaLabel: string;
+        readonly directoryFallbackNotice: string;
+        readonly directorySummaryFound: (count: number, rootName: string | null) => string;
+        readonly directorySummaryIgnored: (count: number) => string;
+        readonly directorySummaryDepthLimit: (maxDepth: number) => string;
+        readonly directorySummaryCountLimit: (maxFiles: number) => string;
+        readonly directorySummaryEmpty: (rootName: string | null) => string;
+        readonly dismissDirectorySummaryAriaLabel: string;
         readonly historyTitle: string;
         readonly historyTableAriaLabel: string;
         readonly summaryCounts: (

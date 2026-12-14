@@ -1,5 +1,5 @@
 import { LangText } from '@arkhe/ui';
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Copy, ExternalLink } from 'lucide-react';
 import { type ReactNode, useId, useState } from 'react';
 
 import type { MessageCatalog } from '../i18n/types';
@@ -183,10 +183,18 @@ export interface OvbDiagnosticCodeDisclosureProps {
   code: string;
   /** Active UI message catalog for localized toggle label. */
   catalog: MessageCatalog;
-  /** Optional `data-testid` applied to the rendered `<code>` element. */
+  /** Optional documentation URL anchored to the OVB spec for this code. */
+  docsUrl?: string;
+  /** Optional `data-testid` applied to the rendered code link/element. */
   codeTestId?: string;
+  /** Optional `data-testid` applied to the inner `.ovb-diag-ref` container. */
+  refTestId?: string;
   /** Optional prefix for disclosure wrapper/toggle/panel `data-testid` attributes. */
   testIdPrefix?: string;
+  /** Optional copy callback for the diagnostic code. */
+  onCopy?: () => void;
+  /** Whether the code was recently copied. */
+  copied?: boolean;
 }
 
 /**
@@ -198,11 +206,16 @@ export interface OvbDiagnosticCodeDisclosureProps {
 export function OvbDiagnosticCodeDisclosure({
   code,
   catalog,
+  docsUrl,
   codeTestId,
+  refTestId,
   testIdPrefix,
+  onCopy,
+  copied = false,
 }: OvbDiagnosticCodeDisclosureProps) {
   const [open, setOpen] = useState(false);
   const panelId = useId();
+  const resolvedDocsUrl = docsUrl ?? getOvbDiagnosticDocsUrl(code);
 
   return (
     <div
@@ -230,9 +243,35 @@ export function OvbDiagnosticCodeDisclosure({
         hidden={!open}
         data-testid={testIdPrefix ? `${testIdPrefix}-details-panel` : undefined}
       >
-        <code className="ovb-diag-code" data-testid={codeTestId}>
-          {code}
-        </code>
+        <div className="ovb-diag-ref" data-testid={refTestId}>
+          <a
+            href={resolvedDocsUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="ovb-diag-code ovb-diag-code--link"
+            data-testid={codeTestId}
+            aria-label={catalog.app.ovb.diagnosticDocsAriaLabel(code)}
+            title={catalog.app.ovb.diagnosticDocsAriaLabel(code)}
+          >
+            <code>{code}</code>
+            <ExternalLink size={11} strokeWidth={2} aria-hidden="true" />
+          </a>
+          {onCopy && (
+            <button
+              type="button"
+              className="ovb-icon-btn ovb-diag-ref__copy"
+              aria-label={catalog.app.ovb.copyFieldAriaLabel(code)}
+              title={copied ? catalog.app.ovb.copiedLabel : catalog.app.ovb.copyButton}
+              onClick={onCopy}
+            >
+              {copied ? (
+                <Check size={13} strokeWidth={2} aria-hidden="true" />
+              ) : (
+                <Copy size={13} strokeWidth={1.75} aria-hidden="true" />
+              )}
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

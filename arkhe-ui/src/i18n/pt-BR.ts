@@ -809,6 +809,27 @@ export const PT_BR: MessageCatalog = {
           'Suporta verificação em lote de arquivos CBOR/ZIP assinados totalmente em memória',
         reverifyAllButton: 'Reverificar todos',
         addFilesButton: 'Adicionar arquivos .ovb',
+        selectFolderButton: 'Selecionar pasta',
+        intakeGroupAriaLabel: 'Adicionar pacotes ou pasta',
+        directoryFallbackNotice:
+          'A seleção de pastas não é suportada neste navegador. Use “Adicionar arquivos .ovb” para selecionar vários pacotes.',
+        directorySummaryFound: (count: number, rootName: string | null) => {
+          const bundleText = count === 1 ? '1 pacote .ovb' : `${count} pacotes .ovb`;
+          return rootName ? `${rootName}/ (${bundleText})` : `${bundleText} encontrados`;
+        },
+        directorySummaryIgnored: (count: number) =>
+          count === 1
+            ? '1 arquivo que não é .ovb ignorado'
+            : `${count} arquivos que não são .ovb ignorados`,
+        directorySummaryDepthLimit: (maxDepth: number) =>
+          `Subpastas com mais de ${maxDepth} níveis foram ignoradas`,
+        directorySummaryCountLimit: (maxFiles: number) =>
+          `Interrompido após ${maxFiles} pacotes .ovb`,
+        directorySummaryEmpty: (rootName: string | null) =>
+          rootName
+            ? `Nenhum pacote .ovb encontrado em ${rootName}/.`
+            : 'Nenhum pacote .ovb encontrado na pasta selecionada.',
+        dismissDirectorySummaryAriaLabel: 'Dispensar resumo da pasta',
         historyTitle: 'Histórico de Verificação da Sessão',
         historyTableAriaLabel: 'Histórico de verificação da sessão',
         summaryCounts: (total: number, passed: number, failed: number, pending: number) => {
