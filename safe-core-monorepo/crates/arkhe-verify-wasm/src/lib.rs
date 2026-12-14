@@ -87,16 +87,20 @@ pub use mmr::{
     ARKHE_MMR_AT_1_PROFILE_VERSION,
 };
 pub use ovb::{
-    build_custom_ovb_bundle, build_demo_ovb_bundle, build_ovb_bundle_with_signer,
-    pack_ovb_bundle_inner, tamper_ovb_receipt_byte_inner, verify_ovb_bundle_inner,
-    verify_ovb_bundle_with_locale_inner, verify_ovb_bundle_with_trust_root_inner, OvbArtifactInput,
+    build_custom_ovb_bundle, build_demo_ovb_bundle, build_ovb_bundle_with_context_signer,
+    build_ovb_bundle_with_signer, pack_ovb_bundle_inner, tamper_ovb_receipt_byte_inner,
+    verify_ovb_bundle_inner, verify_ovb_bundle_with_locale_inner,
+    verify_ovb_bundle_with_policy_inner, verify_ovb_bundle_with_trust_root_inner, OvbArtifactInput,
     OvbArtifactSpec, OvbBundleSpec, OvbCheckReport, OvbCustomBundleSpec, OvbMetadata,
     OvbPhaseReport, OvbPolicySpec, OvbReceiptSpec, OvbReceiptSummary, OvbVerdictKind,
-    OvbVerificationReport,
+    OvbVerificationReport, OvbWarning, OVB_LEGACY_CONTEXT_USED,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use pqc::generate_mldsa65_keypair;
-pub use pqc::{verify_mldsa65_inner, ML_DSA_65_SIG_LEN, ML_DSA_65_SK_LEN};
+pub use pqc::{
+    verify_mldsa65_inner, verify_mldsa65_inner_with_context, ContextPolicy, ML_DSA_65_SIG_LEN,
+    ML_DSA_65_SK_LEN,
+};
 pub use quorum::{
     check_witness_quorum_count, count_valid_witnesses, count_valid_witnesses_for_suite,
     verify_witness_quorum_for_suite_inner, verify_witness_quorum_inner, QUORUM_MIN,

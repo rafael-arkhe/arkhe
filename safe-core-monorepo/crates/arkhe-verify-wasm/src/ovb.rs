@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::io::{Cursor, Read, Write};
 
 use arkhe_l10n::{t_fmt_for, t_for, Locale};
+use arkhe_verify_primitives::signature::Fips204Context;
 use serde::{Deserialize, Serialize};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
@@ -22,7 +23,8 @@ use crate::mmr::{compute_mmr_peaks, compute_mmr_root};
 use crate::pqc::{
     deterministic_mldsa65_keypair, deterministic_mldsa65_sign, mldsa65_public_key_bytes,
     parse_mldsa65_private_key, parse_mldsa65_private_key_bytes_or_hex, parse_mldsa65_public_key,
-    sign_mldsa65_with_private_key, verify_mldsa65_with_parsed_key, ML_DSA_65_SIG_LEN,
+    sign_mldsa65_with_private_key, verify_mldsa65_with_parsed_key, ContextPolicy,
+    ML_DSA_65_SIG_LEN,
 };
 
 /// Maximum total `.ovb` ZIP archive size accepted (32 MiB).
@@ -48,6 +50,29 @@ pub const OVB_BUNDLE_ID_DOMAIN: &[u8] = b"arkhe-ovb-bundle-id/v2";
 
 /// Supported `.ovb` manifest schema version.
 pub const OVB_FORMAT_VERSION: u64 = 2;
+
+/// Stable machine-readable diagnostic code emitted when legacy audit mode
+/// verifies a pre-cutover `.ovb` AFiR receipt signed under `FIPS204_CTX_HYBRID_PQC_V1`.
+pub const OVB_LEGACY_CONTEXT_USED: &str = "OVB_LEGACY_CONTEXT_USED";
+
+/// Planned sunset date for the opt-in `legacy-fips204-context-audit` feature.
+pub const LEGACY_AUDIT_SUNSET_DATE: &str = "2027-06-30";
+
+/// Removal tracking ticket for the opt-in `legacy-fips204-context-audit` feature.
+pub const LEGACY_AUDIT_REMOVAL_TICKET: &str = "ARKHE-FIPS204-LEGACY-SUNSET";
+
+/// Non-fatal structured warning diagnostic emitted during `.ovb` verification
+/// (for example, when opt-in legacy audit mode verifies a pre-cutover receipt).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OvbWarning {
+    /// Stable machine-readable warning code (e.g., `"OVB_LEGACY_CONTEXT_USED"`).
+    pub code: String,
+    /// Human-readable diagnostic description.
+    pub message: String,
+    /// Optional structured parameters for auditing and localization.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub params: Option<BTreeMap<String, String>>,
+}
 
 /// Status of an individual check within a verification phase.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -189,6 +214,9 @@ pub struct OvbVerificationReport {
     /// Structured parameters for the first fatal failure, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub params: Option<BTreeMap<String, String>>,
+    /// Non-fatal structured warnings emitted during verification (e.g. legacy audit deprecation diagnostics).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<OvbWarning>,
     /// BCP-47 locale used to localize check labels and diagnostic messages.
     #[serde(default)]
     pub locale: String,
@@ -232,16 +260,16 @@ fn derive_verdict_kind(ok: bool, phases: &[OvbPhaseReport]) -> OvbVerdictKind {
 /// for the requested `locale` (`pt-BR` default, `pt-PT`, or `en-US`).
 fn canonical_phase_label(key: &str, locale: Locale) -> &str {
     match key {
-        "zip_parse" => "1. ZIP archive parsing",
-        "manifest_cbor" => "2. CBOR manifest",
-        "mldsa65_signature" => "3. ML-DSA-65 signature",
-        "bundle_id" => "4. Bundle ID (BLAKE3)",
-        "file_integrity" => "5. File integrity",
-        "wasm_digest" => "6. Pinned runtime digest",
-        "execution_policy" => "7. Execution policy",
-        "afir_receipts" => "8. AFiR Receipts",
-        "mmr_consistency" => "9. MMR consistency proof",
-        "final_verdict" => "10. Final verdict",
+        "zip_parse" => t_for(locale, "ovb.phase.zip_parse"),
+        "manifest_cbor" => t_for(locale, "ovb.phase.manifest_cbor"),
+        "mldsa65_signature" => t_for(locale, "ovb.phase.mldsa65_signature"),
+        "bundle_id" => t_for(locale, "ovb.phase.bundle_id"),
+        "file_integrity" => t_for(locale, "ovb.phase.file_integrity"),
+        "wasm_digest" => t_for(locale, "ovb.phase.wasm_digest"),
+        "execution_policy" => t_for(locale, "ovb.phase.execution_policy"),
+        "afir_receipts" => t_for(locale, "ovb.phase.afir_receipts"),
+        "mmr_consistency" => t_for(locale, "ovb.phase.mmr_consistency"),
+        "final_verdict" => t_for(locale, "ovb.phase.final_verdict"),
         _ => key,
     }
 }
@@ -1031,6 +1059,7 @@ fn localize_ovb_diag(
     }
 }
 
+#[allow(dead_code)]
 fn static_phase_l10n_key(phase_key: &str) -> Option<&'static str> {
     match phase_key {
         "zip_parse" => Some("ovb.phase.zip_parse"),
@@ -1090,6 +1119,7 @@ fn static_check_l10n_key(check_id: &str) -> Option<&'static str> {
 /// bytes with an explicit [`Locale`] for localized phase and check labels while
 /// always preserving structured diagnostic `code` and `params`.
 ///
+/// Uses [`ContextPolicy::Strict`] (fail-closed) by default.
 /// Never panics on untrusted or malformed input.
 #[must_use]
 pub fn verify_ovb_bundle_with_locale_inner(
@@ -1097,7 +1127,29 @@ pub fn verify_ovb_bundle_with_locale_inner(
     trust_root: Option<&TrustRoot>,
     locale: Locale,
 ) -> OvbVerificationReport {
-    let locale = Locale::from_env();
+    verify_ovb_bundle_with_policy_inner(bundle_bytes, trust_root, locale, ContextPolicy::Strict)
+}
+
+/// Runs the complete 10-phase offline verification pipeline over raw `.ovb` ZIP
+/// bytes with an explicit [`Locale`] and [`ContextPolicy`].
+///
+/// Under [`ContextPolicy::Strict`] (default), AFiR receipts MUST be signed under
+/// [`Fips204Context::AfirV2`]. Under `ContextPolicy::LegacyAudit` (requires the
+/// opt-in `legacy-fips204-context-audit` Cargo feature), pre-cutover receipts
+/// signed under [`Fips204Context::HybridPqcV1`] are accepted with a structured
+/// [`OVB_LEGACY_CONTEXT_USED`] warning diagnostic.
+///
+/// Never panics on untrusted or malformed input.
+#[must_use]
+pub fn verify_ovb_bundle_with_policy_inner(
+    bundle_bytes: &[u8],
+    trust_root: Option<&TrustRoot>,
+    locale: Locale,
+    policy: ContextPolicy,
+) -> OvbVerificationReport {
+    let _ = policy;
+    #[allow(unused_mut)]
+    let mut warnings: Vec<OvbWarning> = Vec::new();
     let mut metadata = OvbMetadata {
         archive_bytes: bundle_bytes.len(),
         ..OvbMetadata::default()
@@ -1458,7 +1510,9 @@ pub fn verify_ovb_bundle_with_locale_inner(
     );
 
     let sig_verified = match (&parsed_pk, sig_bytes, &manifest_msg) {
-        (Some(pk), Some(sig), Some(msg)) => verify_mldsa65_with_parsed_key(msg, sig, pk).is_ok(),
+        (Some(pk), Some(sig), Some(msg)) => {
+            verify_mldsa65_with_parsed_key(msg, sig, pk, Fips204Context::HybridPqcV1).is_ok()
+        }
         _ => false,
     };
     p3.push_result(
@@ -2044,13 +2098,58 @@ pub fn verify_ovb_bundle_with_locale_inner(
                             currency,
                             payload_blake3,
                         );
-                        verify_mldsa65_with_parsed_key(&msg, sig, pk).map_err(|_| {
-                            OvbDiag::with_params(
+                        #[allow(unused_mut)]
+                        let mut receipt_sig_ok =
+                            verify_mldsa65_with_parsed_key(&msg, sig, pk, Fips204Context::AfirV2)
+                                .is_ok();
+                        #[cfg(feature = "legacy-fips204-context-audit")]
+                        if !receipt_sig_ok
+                            && policy == ContextPolicy::LegacyAudit
+                            && verify_mldsa65_with_parsed_key(
+                                &msg,
+                                sig,
+                                pk,
+                                Fips204Context::HybridPqcV1,
+                            )
+                            .is_ok()
+                        {
+                            receipt_sig_ok = true;
+                            let mut warn_params = BTreeMap::new();
+                            warn_params.insert("receipt_id".to_string(), id.to_string());
+                            warn_params.insert("path".to_string(), path.clone());
+                            warn_params.insert(
+                                "legacy_context".to_string(),
+                                Fips204Context::HybridPqcV1.name().to_string(),
+                            );
+                            warn_params.insert(
+                                "expected_context".to_string(),
+                                Fips204Context::AfirV2.name().to_string(),
+                            );
+                            warn_params.insert(
+                                "sunset_date".to_string(),
+                                LEGACY_AUDIT_SUNSET_DATE.to_string(),
+                            );
+                            warn_params.insert(
+                                "removal_ticket".to_string(),
+                                LEGACY_AUDIT_REMOVAL_TICKET.to_string(),
+                            );
+                            warnings.push(OvbWarning {
+                                code: OVB_LEGACY_CONTEXT_USED.to_string(),
+                                message: format!(
+                                    "Receipt {id} ({path}) verified using deprecated FIPS 204 context '{}' instead of '{}'; sunset {LEGACY_AUDIT_SUNSET_DATE} ({LEGACY_AUDIT_REMOVAL_TICKET})",
+                                    Fips204Context::HybridPqcV1.name(),
+                                    Fips204Context::AfirV2.name(),
+                                ),
+                                params: Some(warn_params),
+                            });
+                        }
+                        if !receipt_sig_ok {
+                            return Err(OvbDiag::with_params(
                                 "OVB_RECEIPT_TAMPERED",
                                 [("receipt_id", id.to_string()), ("path", path.clone())],
                                 format!("Invalid ML-DSA-65 signature on receipt {id} ({path})"),
-                            )
-                        })?;
+                            ));
+                        }
 
                         if let Some(exp) = expected_digest {
                             if !ct_eq_digest(&actual_digest, &exp) {
@@ -2242,6 +2341,7 @@ pub fn verify_ovb_bundle_with_locale_inner(
     let mut error = first_failed_phase.and_then(|p| p.error.clone());
     let code = first_failed_phase.and_then(|p| p.code.clone());
     let params = first_failed_phase.and_then(|p| p.params.clone());
+    let should_localize_diags = locale != Locale::EnUs;
     if should_localize_diags {
         if let Some(code_str) = code.as_deref() {
             if let Some(localized) = localize_ovb_diag(code_str, params.as_ref(), locale) {
@@ -2320,6 +2420,7 @@ pub fn verify_ovb_bundle_with_locale_inner(
         error,
         code,
         params,
+        warnings,
         locale: locale.as_str().to_string(),
     }
 }
@@ -2492,25 +2593,27 @@ pub fn build_custom_ovb_bundle(spec: &OvbCustomBundleSpec) -> Result<Vec<u8>, Ve
         artifacts: artifacts_out,
     };
 
-    build_ovb_bundle_with_signer(&bundle_spec, &pk_bytes, |msg| {
-        sign_mldsa65_with_private_key(&sk, msg)
+    build_ovb_bundle_with_context_signer(&bundle_spec, &pk_bytes, |msg, ctx| {
+        sign_mldsa65_with_private_key(&sk, msg, ctx)
     })
 }
 
 /// Monta um pacote `.ovb` v2 com CBOR determinístico, recibos AFiR, prova MMR
 /// e artefatos opcionais a partir de [`OvbBundleSpec`], delegando a assinatura
-/// criptográfica ML-DSA-65 ao chamador via `sign_fn`.
+/// criptográfica ML-DSA-65 ao chamador via `sign_fn` (recebendo o
+/// [`Fips204Context`] canônico de cada assinatura: [`Fips204Context::AfirV2`]
+/// para recibos AFiR e [`Fips204Context::HybridPqcV1`] para o manifesto).
 ///
 /// Respeita todos os limites de tamanho de ZIP e CBOR definidos neste módulo e
 /// não depende de sistema de arquivos, threads ou rede (compatível com
 /// `wasm32-unknown-unknown`).
-pub fn build_ovb_bundle_with_signer<F>(
+pub fn build_ovb_bundle_with_context_signer<F>(
     spec: &OvbBundleSpec,
     signer_public_key: &[u8],
     mut sign_fn: F,
 ) -> Result<Vec<u8>, VerifyError>
 where
-    F: FnMut(&[u8]) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError>,
+    F: FnMut(&[u8], Fips204Context) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError>,
 {
     if spec.receipts.is_empty() || spec.receipts.len() > 128 {
         return Err(VerifyError::InvalidOvb(
@@ -2637,7 +2740,7 @@ where
             &receipt.currency,
             &receipt.payload_blake3,
         );
-        let sig = sign_fn(&msg)?;
+        let sig = sign_fn(&msg, Fips204Context::AfirV2)?;
 
         let receipt_cbor = encode_canonical(&CborValue::Map(vec![
             (
@@ -2765,7 +2868,10 @@ where
         )));
     }
 
-    let manifest_sig = sign_fn(&manifest_signing_message(&manifest_cbor))?;
+    let manifest_sig = sign_fn(
+        &manifest_signing_message(&manifest_cbor),
+        Fips204Context::HybridPqcV1,
+    )?;
 
     total_uncompressed = total_uncompressed
         .saturating_add(manifest_cbor.len())
@@ -2857,7 +2963,22 @@ pub fn build_demo_ovb_bundle(receipt_count: usize, seed: u64) -> Result<Vec<u8>,
         artifacts: Vec::new(),
     };
 
-    build_ovb_bundle_with_signer(&spec, &pk_bytes, |msg| deterministic_mldsa65_sign(&sk, msg))
+    build_ovb_bundle_with_context_signer(&spec, &pk_bytes, |msg, ctx| {
+        deterministic_mldsa65_sign(&sk, msg, ctx)
+    })
+}
+
+/// Compatibilidade com chamadores existentes que passam um callback sem contexto explícito.
+/// Prefira [`build_ovb_bundle_with_context_signer`].
+pub fn build_ovb_bundle_with_signer<F>(
+    spec: &OvbBundleSpec,
+    signer_public_key: &[u8],
+    mut sign_fn: F,
+) -> Result<Vec<u8>, VerifyError>
+where
+    F: FnMut(&[u8]) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError>,
+{
+    build_ovb_bundle_with_context_signer(spec, signer_public_key, |msg, _ctx| sign_fn(msg))
 }
 
 /// Monta e assina um pacote `.ovb` v2 válido em formato ZIP a partir de uma
@@ -2940,7 +3061,7 @@ pub fn pack_ovb_bundle_inner(
             currency,
             &payload_blake3,
         );
-        let sig = deterministic_mldsa65_sign(&sk, &msg)?;
+        let sig = deterministic_mldsa65_sign(&sk, &msg, Fips204Context::AfirV2)?;
 
         let receipt_cbor = encode_canonical(&CborValue::Map(vec![
             (
@@ -3061,7 +3182,11 @@ pub fn pack_ovb_bundle_inner(
         ));
     }
 
-    let manifest_sig = deterministic_mldsa65_sign(&sk, &manifest_signing_message(&manifest_cbor))?;
+    let manifest_sig = deterministic_mldsa65_sign(
+        &sk,
+        &manifest_signing_message(&manifest_cbor),
+        Fips204Context::HybridPqcV1,
+    )?;
     total_uncompressed = total_uncompressed
         .saturating_add(manifest_cbor.len())
         .saturating_add(manifest_sig.len());
@@ -3234,6 +3359,44 @@ pub fn ovb_blake3_hex(data: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn with_locale_env<T>(
+        arkhe_lang: Option<&str>,
+        lang: Option<&str>,
+        f: impl FnOnce() -> T,
+    ) -> T {
+        static LOCALE_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = LOCALE_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let prev_arkhe_lang = std::env::var_os("ARKHE_LANG");
+        let prev_lang = std::env::var_os("LANG");
+
+        match arkhe_lang {
+            Some(v) => std::env::set_var("ARKHE_LANG", v),
+            None => std::env::remove_var("ARKHE_LANG"),
+        }
+        match lang {
+            Some(v) => std::env::set_var("LANG", v),
+            None => std::env::remove_var("LANG"),
+        }
+
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+
+        match prev_arkhe_lang {
+            Some(v) => std::env::set_var("ARKHE_LANG", v),
+            None => std::env::remove_var("ARKHE_LANG"),
+        }
+        match prev_lang {
+            Some(v) => std::env::set_var("LANG", v),
+            None => std::env::remove_var("LANG"),
+        }
+
+        match result {
+            Ok(val) => val,
+            Err(payload) => std::panic::resume_unwind(payload),
+        }
+    }
 
     #[test]
     fn valid_12_receipt_ovb_passes_all_10_phases_and_45_checks_with_trust_root() {
@@ -3447,8 +3610,8 @@ mod tests {
             }],
         };
 
-        let bundle = build_ovb_bundle_with_signer(&spec, &pk_trusted, |msg| {
-            deterministic_mldsa65_sign(&sk_trusted, msg)
+        let bundle = build_ovb_bundle_with_context_signer(&spec, &pk_trusted, |msg, ctx| {
+            deterministic_mldsa65_sign(&sk_trusted, msg, ctx)
         })
         .expect("build custom bundle");
 
@@ -3528,10 +3691,12 @@ mod tests {
                 bytes: vec![1, 2, 3],
             }],
         };
-        assert!(build_ovb_bundle_with_signer(&bad_traversal, &pk, |m| {
-            deterministic_mldsa65_sign(&sk, m)
-        })
-        .is_err());
+        assert!(
+            build_ovb_bundle_with_context_signer(&bad_traversal, &pk, |m, ctx| {
+                deterministic_mldsa65_sign(&sk, m, ctx)
+            })
+            .is_err()
+        );
 
         let bad_reserved = OvbBundleSpec {
             wasm_bytes: None,
@@ -3542,10 +3707,12 @@ mod tests {
                 bytes: vec![1, 2, 3],
             }],
         };
-        assert!(build_ovb_bundle_with_signer(&bad_reserved, &pk, |m| {
-            deterministic_mldsa65_sign(&sk, m)
-        })
-        .is_err());
+        assert!(
+            build_ovb_bundle_with_context_signer(&bad_reserved, &pk, |m, ctx| {
+                deterministic_mldsa65_sign(&sk, m, ctx)
+            })
+            .is_err()
+        );
     }
 
     fn rewrite_ovb_manifest(
@@ -3848,8 +4015,8 @@ mod tests {
             }],
             artifacts: vec![],
         };
-        let policy_bundle = build_ovb_bundle_with_signer(&policy_spec, &pk, |msg| {
-            deterministic_mldsa65_sign(&sk, msg)
+        let policy_bundle = build_ovb_bundle_with_context_signer(&policy_spec, &pk, |msg, ctx| {
+            deterministic_mldsa65_sign(&sk, msg, ctx)
         })
         .expect("build policy bundle");
         let policy_report =
@@ -4001,8 +4168,8 @@ mod tests {
             receipts,
             artifacts,
         };
-        let large_bundle = build_ovb_bundle_with_signer(&large_spec, &pk, |msg| {
-            deterministic_mldsa65_sign(&sk, msg)
+        let large_bundle = build_ovb_bundle_with_context_signer(&large_spec, &pk, |msg, ctx| {
+            deterministic_mldsa65_sign(&sk, msg, ctx)
         })
         .expect("build multi-megabyte bundle");
         let warm_large = verify_ovb_bundle_inner(&large_bundle);
@@ -4029,6 +4196,110 @@ mod tests {
             elapsed_large.as_secs_f64() * 1000.0 / f64::from(iters_large),
             iters_large,
             elapsed_large.as_secs_f64() * 1000.0,
+        );
+    }
+
+    #[test]
+    fn strict_rejects_legacy_hybrid_context_afir_receipts() {
+        let (pk, sk) = deterministic_mldsa65_keypair(2027);
+        let tr = TrustRoot::parse(&format!("[\"{}\"]", encode_hex(&pk))).expect("parse tr");
+        let spec = OvbBundleSpec {
+            wasm_bytes: None,
+            policy: OvbPolicySpec::default(),
+            receipts: vec![OvbReceiptSpec {
+                id: "AFIR-LEGACY-01".to_string(),
+                sequence: 1,
+                event_type: "inference.attestation".to_string(),
+                amount_minor: 500,
+                currency: "BRL".to_string(),
+                payload_blake3: blake3_bytes(b"pre-cutover-receipt"),
+            }],
+            artifacts: Vec::new(),
+        };
+
+        // Simulate a pre-cutover bundle whose receipts were signed with HybridPqcV1 instead of AfirV2.
+        let legacy_bundle = build_ovb_bundle_with_context_signer(&spec, &pk, |msg, _ctx| {
+            deterministic_mldsa65_sign(&sk, msg, Fips204Context::HybridPqcV1)
+        })
+        .expect("build legacy fixture");
+
+        // Default strict verification MUST reject fail-closed.
+        let strict_report = verify_ovb_bundle_with_trust_root_inner(&legacy_bundle, Some(&tr));
+        assert!(!strict_report.ok);
+        assert_eq!(
+            strict_report.verdict_kind,
+            OvbVerdictKind::IntegrityViolation
+        );
+        assert_eq!(
+            strict_report.phases[7].code.as_deref(),
+            Some("OVB_RECEIPT_TAMPERED")
+        );
+        assert!(strict_report.warnings.is_empty());
+    }
+
+    #[cfg(feature = "legacy-fips204-context-audit")]
+    #[test]
+    fn legacy_audit_mode_verifies_pre_cutover_receipts_with_warning() {
+        let (pk, sk) = deterministic_mldsa65_keypair(2028);
+        let tr = TrustRoot::parse(&format!("[\"{}\"]", encode_hex(&pk))).expect("parse tr");
+        let spec = OvbBundleSpec {
+            wasm_bytes: None,
+            policy: OvbPolicySpec::default(),
+            receipts: vec![OvbReceiptSpec {
+                id: "AFIR-LEGACY-02".to_string(),
+                sequence: 1,
+                event_type: "inference.attestation".to_string(),
+                amount_minor: 750,
+                currency: "BRL".to_string(),
+                payload_blake3: blake3_bytes(b"pre-cutover-receipt-audit"),
+            }],
+            artifacts: Vec::new(),
+        };
+
+        let legacy_bundle = build_ovb_bundle_with_context_signer(&spec, &pk, |msg, _ctx| {
+            deterministic_mldsa65_sign(&sk, msg, Fips204Context::HybridPqcV1)
+        })
+        .expect("build legacy fixture");
+
+        // Explicit Strict policy still rejects even when feature is compiled in.
+        let strict_report = verify_ovb_bundle_with_policy_inner(
+            &legacy_bundle,
+            Some(&tr),
+            Locale::EnUs,
+            ContextPolicy::Strict,
+        );
+        assert!(!strict_report.ok);
+        assert!(strict_report.warnings.is_empty());
+
+        // Opt-in LegacyAudit verifies and emits structured OVB_LEGACY_CONTEXT_USED warning.
+        let audit_report = verify_ovb_bundle_with_policy_inner(
+            &legacy_bundle,
+            Some(&tr),
+            Locale::EnUs,
+            ContextPolicy::LegacyAudit,
+        );
+        assert!(
+            audit_report.ok,
+            "unexpected error: {:?}",
+            audit_report.error
+        );
+        assert_eq!(audit_report.warnings.len(), 1);
+        assert_eq!(audit_report.warnings[0].code, OVB_LEGACY_CONTEXT_USED);
+        let params = audit_report.warnings[0]
+            .params
+            .as_ref()
+            .expect("warning params");
+        assert_eq!(
+            params.get("legacy_context").map(String::as_str),
+            Some("arkhe-hybrid-pqc-v1")
+        );
+        assert_eq!(
+            params.get("expected_context").map(String::as_str),
+            Some("arkhe-afir-v2")
+        );
+        assert_eq!(
+            params.get("sunset_date").map(String::as_str),
+            Some(LEGACY_AUDIT_SUNSET_DATE)
         );
     }
 }

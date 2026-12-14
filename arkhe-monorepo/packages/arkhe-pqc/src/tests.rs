@@ -136,3 +136,51 @@ fn three_way_handshake_converges_on_shared_secret() {
         "wrong secret must not confirm"
     );
 }
+
+#[test]
+fn mldsa87_strict_rejects_empty_context_signatures() {
+    use crate::sign::{quantum_verify_with_policy, ContextPolicy, SignatureError};
+
+    let (pk, sk) = arkhe_pqc_core::generate_ml_dsa_87_keypair().expect("keygen");
+    let msg = b"pre-cutover-mldsa87-payload";
+    let legacy_sig = sk.sign(msg, &[]).expect("legacy sign fixture");
+
+    assert_eq!(
+        quantum_verify(&pk.to_bytes(), msg, &legacy_sig),
+        Err(SignatureError::Mismatch)
+    );
+    assert_eq!(
+        quantum_verify_with_policy(&pk.to_bytes(), msg, &legacy_sig, ContextPolicy::Strict),
+        Err(SignatureError::Mismatch)
+    );
+}
+
+#[cfg(feature = "legacy-fips204-context-audit")]
+#[test]
+fn mldsa87_legacy_audit_verifies_empty_context_with_warning() {
+    use crate::sign::{
+        quantum_verify_with_policy, ContextPolicy, SignatureError, LEGACY_AUDIT_REMOVAL_TICKET,
+        LEGACY_AUDIT_SUNSET_DATE, PQC_MLDSA87_LEGACY_EMPTY_CONTEXT_USED,
+    };
+
+    let (pk, sk) = arkhe_pqc_core::generate_ml_dsa_87_keypair().expect("keygen");
+    let msg = b"pre-cutover-mldsa87-audit-payload";
+    let legacy_sig = sk.sign(msg, &[]).expect("legacy sign fixture");
+
+    // Strict mode still rejects.
+    assert_eq!(
+        quantum_verify_with_policy(&pk.to_bytes(), msg, &legacy_sig, ContextPolicy::Strict),
+        Err(SignatureError::Mismatch)
+    );
+
+    // LegacyAudit verifies and returns structured deprecation warning.
+    let warning =
+        quantum_verify_with_policy(&pk.to_bytes(), msg, &legacy_sig, ContextPolicy::LegacyAudit)
+            .expect("legacy audit should verify")
+            .expect("legacy audit must emit warning");
+    assert_eq!(warning.code, PQC_MLDSA87_LEGACY_EMPTY_CONTEXT_USED);
+    assert_eq!(warning.legacy_context_hex, "");
+    assert_eq!(warning.expected_context, "arkhe-pqc-mldsa87-v1");
+    assert_eq!(warning.sunset_date, LEGACY_AUDIT_SUNSET_DATE);
+    assert_eq!(warning.removal_ticket, LEGACY_AUDIT_REMOVAL_TICKET);
+}

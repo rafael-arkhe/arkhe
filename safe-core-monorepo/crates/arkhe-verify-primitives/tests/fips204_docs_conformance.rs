@@ -59,3 +59,42 @@ fn docs_fips204_contextos_matches_canonical_registry() {
         "docs/FIPS-204-CONTEXTOS.md drifted from Fips204Context::ALL"
     );
 }
+
+#[test]
+fn default_manifests_never_enable_legacy_fips204_context_audit() {
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let manifests = [
+        "safe-core-monorepo/crates/arkhe-verify-wasm/Cargo.toml",
+        "safe-core-monorepo/crates/arkhe-verify/Cargo.toml",
+        "safe-core-monorepo/crates/arkhe-verify-primitives/Cargo.toml",
+        "verification/arkhe-proof-release/verification/crates/arkhe-policy-verify-wasm/Cargo.toml",
+        "arkhe-monorepo/packages/arkhe-pqc/Cargo.toml",
+    ];
+
+    for rel in manifests {
+        let path = repo_root.join(rel);
+        let content = fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+        for line in content.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('#') {
+                continue;
+            }
+            if trimmed.starts_with("default") && trimmed.contains("legacy-fips204-context-audit") {
+                panic!(
+                    "{} must never enable `legacy-fips204-context-audit` in default features",
+                    path.display()
+                );
+            }
+            if trimmed.contains("arkhe-verify-wasm")
+                && trimmed.contains("legacy-fips204-context-audit")
+                && !trimmed.starts_with("legacy-fips204-context-audit")
+            {
+                panic!(
+                    "{} must never enable `legacy-fips204-context-audit` unconditionally on arkhe-verify-wasm",
+                    path.display()
+                );
+            }
+        }
+    }
+}
