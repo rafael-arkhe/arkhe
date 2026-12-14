@@ -22,11 +22,10 @@ import platform
 import re
 import shutil
 import subprocess
-from datetime import datetime, timezone
+import tomllib
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-
-import tomllib
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = "rafael-arkhe/arkhe"
@@ -44,7 +43,7 @@ EXPECTED_WORKSPACE_MEMBERS: tuple[str, ...] = (
 
 
 def utc_now_iso() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def resolve_git_head_sha(repo_root: Path = REPO_ROOT) -> str:

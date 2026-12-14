@@ -19,6 +19,7 @@ from __future__ import annotations
 import re
 import time
 from dataclasses import dataclass, field
+from datetime import UTC
 
 from eth_account import Account
 from eth_account.messages import encode_defunct
@@ -120,7 +121,7 @@ if __name__ == "__main__":
 
     fail = 0
     PK = "0x4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318"
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     acct = Account.from_key(PK)
 
@@ -132,7 +133,7 @@ if __name__ == "__main__":
         "https://catedral.arkhe/login",
         999,
         nonce,
-        datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        datetime.now(UTC).isoformat().replace("+00:00", "Z"),
     )
     sig = acct.sign_message(encode_defunct(text=msg)).signature.hex()
 
@@ -175,7 +176,7 @@ if __name__ == "__main__":
         "https://catedral.arkhe/login",
         999,
         n2,
-        datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        datetime.now(UTC).isoformat().replace("+00:00", "Z"),
     )
     s5 = acct.sign_message(encode_defunct(text=m5)).signature.hex()
     ok5, _, _ = SIWEVerifier().verify(m5, s5, expected_domain="catedral.arkhe", store=store2)

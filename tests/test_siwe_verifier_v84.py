@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -30,7 +30,7 @@ CatedralOSAgent = agent_mod.CatedralOSAgent
 
 
 def _iso(dt: datetime) -> str:
-    return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    return dt.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
 def _build_message(
@@ -43,7 +43,7 @@ def _build_message(
     not_before: str | None = None,
     chain_id: int = 999,
 ) -> str:
-    now_str = issued_at if issued_at is not None else _iso(datetime.now(timezone.utc))
+    now_str = issued_at if issued_at is not None else _iso(datetime.now(UTC))
     lines = [
         f"{domain} wants you to sign in with your Ethereum account:",
         address,
@@ -72,7 +72,7 @@ class TestSIWEVerifierEIP4361:
         verifier = SIWEVerifier(expected_domain="catedral.arkhe", nonce_ttl=300)
         acct = Account.create()
         nonce = verifier.issue_nonce()
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         msg = _build_message(
             domain="catedral.arkhe",
             address=acct.address,
@@ -145,7 +145,7 @@ class TestSIWEVerifierEIP4361:
         verifier = SIWEVerifier(expected_domain="catedral.arkhe", nonce_ttl=300)
         acct = Account.create()
         nonce = verifier.issue_nonce()
-        past = _iso(datetime.now(timezone.utc) - timedelta(seconds=10))
+        past = _iso(datetime.now(UTC) - timedelta(seconds=10))
         msg = _build_message(
             domain="catedral.arkhe",
             address=acct.address,
@@ -163,7 +163,7 @@ class TestSIWEVerifierEIP4361:
         verifier = SIWEVerifier(expected_domain="catedral.arkhe", nonce_ttl=300)
         acct = Account.create()
         nonce = verifier.issue_nonce()
-        future = _iso(datetime.now(timezone.utc) + timedelta(minutes=5))
+        future = _iso(datetime.now(UTC) + timedelta(minutes=5))
         msg = _build_message(
             domain="catedral.arkhe",
             address=acct.address,

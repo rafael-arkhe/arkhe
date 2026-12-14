@@ -4,7 +4,7 @@ Verbal Events Processor — transforma declarações verbais em eventos do pipel
 Conector entre `core.verbal_chemistry.VerbalStatement` e `src.models.Event`.
 """
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from core.verbal_chemistry import VerbalStatement
@@ -28,7 +28,7 @@ class VerbalEventProcessor:
                 "emotional_charge": statement.emotional_charge,
                 "biochemical_impact": statement.biochemical_impact,
             },
-            timestamp=datetime.now(timezone.utc),
+            timestamp=datetime.now(UTC),
         )
 
     def process_event(self, event: Event) -> ProcessedEvent:
@@ -42,7 +42,7 @@ class VerbalEventProcessor:
             polarity=payload.get("polarity"),
             emotional_charge=payload.get("emotional_charge"),
             biochemical_impact=payload.get("biochemical_impact"),
-            processed_at=datetime.now(timezone.utc),
+            processed_at=datetime.now(UTC),
         )
 
     def analyze_text(self, text: str) -> dict[str, Any]:

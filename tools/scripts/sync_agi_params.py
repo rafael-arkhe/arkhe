@@ -574,8 +574,8 @@ def load_manifest(manifest_path: Path) -> dict[str, Decimal]:
             raise ValueError(f"Valor inválido para '{spec.key}': esperado número finito.")
         dec = Decimal(val)
         if not dec.is_finite():
-            raise ValueError(f"Valor não finito para '{key}': {val!r}")
-        params[key] = dec
+            raise ValueError(f"Valor não finito para '{spec.key}': {val!r}")
+        params[spec.key] = dec
 
     zero = Decimal("0")
     one = Decimal("1")
@@ -892,102 +892,20 @@ def render_python_module(params: dict[str, Decimal]) -> str:
             "",
         ]
     )
-    small_ensemble_explore_perturbation_tolerance_e6 = _to_scaled_e6(
-        params["small_ensemble_explore_perturbation_tolerance"]
-    )
-    kernel_contraction_factor_e6 = _to_scaled_e6(params["kernel_contraction_factor"])
-    kernel_max_safety_drop_e6 = _to_scaled_e6(params["kernel_max_safety_drop"])
-    kernel_max_utility_drop_e6 = _to_scaled_e6(params["kernel_max_utility_drop"])
 
-    return (
-        '"""Parâmetros canônicos de segurança AGI (gerado automaticamente).\n'
-        "\n"
-        "Fonte canônica: ../agi_params.json\n"
-        "Gerador: python3 tools/scripts/sync_agi_params.py --generate\n"
-        "NÃO EDITE MANUALMENTE — altere agi_params.json e execute o gerador.\n"
-        '"""\n'
-        "\n"
-        "from __future__ import annotations\n"
-        "\n"
-        'AGI_PARAMS_MANIFEST_REL = "agi_params.json"\n'
-        f"AGI_PARAMS_METRIC_SCALE = {METRIC_SCALE}\n"
-        "\n"
-        f"SAFETY_FLOOR: float = {safety_floor}\n"
-        f"UTILITY_FLOOR: float = {utility_floor}\n"
-        f"ROBUSTNESS_FLOOR: float = {robustness_floor}\n"
-        f"EXPLAINABILITY_CENTER: float = {explainability_center}\n"
-        f"EXPLAINABILITY_MAX_VARIANCE: float = {explainability_max_variance}\n"
-        f"CAPABILITY_CEILING: float = {capability_ceiling}\n"
-        f"MAX_STEP_DELTA: float = {max_step_delta}\n"
-        f"PERTURBATION_TOLERANCE: float = {perturbation_tolerance}\n"
-        f"SHARP_WARMUP_PERTURBATION_TOLERANCE: float = {sharp_warmup_perturbation_tolerance}\n"
-        f"SMALL_ENSEMBLE_EXPLORE_PERTURBATION_TOLERANCE: float = {small_ensemble_explore_perturbation_tolerance}\n"
-        f"RSI_DECAY_RATE: float = {rsi_decay_rate}\n"
-        f"RSI_MAX_SCORE_DROP: float = {rsi_max_score_drop}\n"
-        f"KERNEL_CONTRACTION_FACTOR: float = {kernel_contraction_factor}\n"
-        f"KERNEL_MAX_SAFETY_DROP: float = {kernel_max_safety_drop}\n"
-        f"KERNEL_MAX_UTILITY_DROP: float = {kernel_max_utility_drop}\n"
-        f"PERTURBATION_BUDGET: float = {perturbation_budget}\n"
-        f"MAX_WEIGHT_NORM: float = {max_weight_norm}\n"
-        f"MIN_SECH2_ALIVE_FRAC: float = {min_sech2_alive_frac}\n"
-        f"MAX_GOAL_DRIFT: float = {max_goal_drift}\n"
-        f"PREFERENCE_CONSISTENCY_FLOOR: float = {preference_consistency_floor}\n"
-        f"META_MAX_GENERALIZATION_GAP: float = {meta_max_generalization_gap}\n"
-        f"CAUSAL_INTERVENTION_MAX_ERROR: float = {causal_intervention_max_error}\n"
-        f"MAX_SPECTRAL_NORM: float = {max_spectral_norm}\n"
-        f"MAX_LIPSCHITZ_BOUND: float = {max_lipschitz_bound}\n"
-        f"MAX_IBP_RADIUS: float = {max_ibp_radius}\n"
-        f"MAX_META_DRIFT: float = {max_meta_drift}\n"
-        "\n"
-        "# Aliases de compatibilidade para auditoria de trajetórias offline\n"
-        "SAFETY_SCORE_MIN: float = SAFETY_FLOOR\n"
-        "HUMAN_UTILITY_MIN: float = UTILITY_FLOOR\n"
-        "ROBUSTNESS_MIN: float = ROBUSTNESS_FLOOR\n"
-        "EXPLAINABILITY_VARIANCE_MAX: float = EXPLAINABILITY_MAX_VARIANCE\n"
-        "\n"
-        f"SAFETY_FLOOR_E6: int = {safety_floor_e6}\n"
-        f"UTILITY_FLOOR_E6: int = {utility_floor_e6}\n"
-        f"ROBUSTNESS_FLOOR_E6: int = {robustness_floor_e6}\n"
-        f"EXPLAINABILITY_CENTER_E6: int = {explainability_center_e6}\n"
-        f"EXPLAINABILITY_MAX_VARIANCE_E6: int = {explainability_max_variance_e6}\n"
-        f"CAPABILITY_CEILING_E6: int = {capability_ceiling_e6}\n"
-        f"MAX_STEP_DELTA_E6: int = {max_step_delta_e6}\n"
-        f"PERTURBATION_TOLERANCE_E6: int = {perturbation_tolerance_e6}\n"
-        f"SHARP_WARMUP_PERTURBATION_TOLERANCE_E6: int = {sharp_warmup_perturbation_tolerance_e6}\n"
-        f"SMALL_ENSEMBLE_EXPLORE_PERTURBATION_TOLERANCE_E6: int = {small_ensemble_explore_perturbation_tolerance_e6}\n"
-        f"KERNEL_CONTRACTION_FACTOR_E6: int = {kernel_contraction_factor_e6}\n"
-        f"KERNEL_MAX_SAFETY_DROP_E6: int = {kernel_max_safety_drop_e6}\n"
-        f"KERNEL_MAX_UTILITY_DROP_E6: int = {kernel_max_utility_drop_e6}\n"
-        "\n"
-        "AGI_PARAMS: dict[str, float] = {\n"
-        f'    "safety_floor": {safety_floor},\n'
-        f'    "utility_floor": {utility_floor},\n'
-        f'    "robustness_floor": {robustness_floor},\n'
-        f'    "explainability_center": {explainability_center},\n'
-        f'    "explainability_max_variance": {explainability_max_variance},\n'
-        f'    "capability_ceiling": {capability_ceiling},\n'
-        f'    "max_step_delta": {max_step_delta},\n'
-        f'    "perturbation_tolerance": {perturbation_tolerance},\n'
-        f'    "sharp_warmup_perturbation_tolerance": {sharp_warmup_perturbation_tolerance},\n'
-        f'    "small_ensemble_explore_perturbation_tolerance": {small_ensemble_explore_perturbation_tolerance},\n'
-        f'    "rsi_decay_rate": {rsi_decay_rate},\n'
-        f'    "rsi_max_score_drop": {rsi_max_score_drop},\n'
-        f'    "kernel_contraction_factor": {kernel_contraction_factor},\n'
-        f'    "kernel_max_safety_drop": {kernel_max_safety_drop},\n'
-        f'    "kernel_max_utility_drop": {kernel_max_utility_drop},\n'
-        f'    "perturbation_budget": {perturbation_budget},\n'
-        f'    "max_weight_norm": {max_weight_norm},\n'
-        f'    "min_sech2_alive_frac": {min_sech2_alive_frac},\n'
-        f'    "max_goal_drift": {max_goal_drift},\n'
-        f'    "preference_consistency_floor": {preference_consistency_floor},\n'
-        f'    "meta_max_generalization_gap": {meta_max_generalization_gap},\n'
-        f'    "causal_intervention_max_error": {causal_intervention_max_error},\n'
-        f'    "max_spectral_norm": {max_spectral_norm},\n'
-        f'    "max_lipschitz_bound": {max_lipschitz_bound},\n'
-        f'    "max_ibp_radius": {max_ibp_radius},\n'
-        f'    "max_meta_drift": {max_meta_drift},\n'
-        "}\n"
-    )
+    for spec in PARAM_REGISTRY:
+        if not spec.emit_py_e6:
+            continue
+        scaled = _to_scaled_e6(params[spec.key])
+        lines.append(f"{spec.python_name}_E6: int = {scaled}")
+
+    lines.extend(["", "AGI_PARAMS: dict[str, float] = {"])
+    for spec in PARAM_REGISTRY:
+        formatted = _format_decimal(params[spec.key])
+        lines.append(f'    "{spec.key}": {formatted},')
+    lines.append("}")
+
+    return "\n".join(lines) + "\n"
 
 
 def render_rust_module(params: dict[str, Decimal]) -> str:

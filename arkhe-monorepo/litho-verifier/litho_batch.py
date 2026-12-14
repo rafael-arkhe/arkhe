@@ -19,7 +19,7 @@ import sys
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 # Importar do litho_verifier
@@ -137,7 +137,7 @@ def generate_summary(results: list[BatchResult], output_dir: Path) -> None:
     total_unverifiable = sum(r.unverifiable for r in results)
 
     summary = {
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
         "total_files": len(results),
         "total_ok": sum(1 for r in results if r.status == "ok"),
         "total_warning": sum(1 for r in results if r.status == "warning"),
@@ -233,7 +233,7 @@ def notify_slack(webhook_url: str, results: list[BatchResult]) -> None:
                     "title": "Litho Verifier — Processamento em Lote",
                     "text": f"{len(results)} arquivo(s) processado(s). {total_error} erro(s), {total_warning} aviso(s).",
                     "footer": "Litho Verifier v3.1.0",
-                    "ts": int(datetime.now(timezone.utc).timestamp()),
+                    "ts": int(datetime.now(UTC).timestamp()),
                 }
             ]
         }

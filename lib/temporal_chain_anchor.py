@@ -7,7 +7,7 @@ Deities: Chronos, Mnemosyne, Hecate
 import hashlib
 import json
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 try:
@@ -92,7 +92,7 @@ class TemporalChainAnchor:
     def _create_genesis(self):
         g = TemporalBlock(
             block_id="923-GENESIS",
-            timestamp=datetime.now(timezone.utc).isoformat(),
+            timestamp=datetime.now(UTC).isoformat(),
             previous_hash="0" * 64,
             data={"type": "genesis", "substrate": 923},
         )
@@ -105,7 +105,7 @@ class TemporalChainAnchor:
         prev = self.chain[-1]
         b = TemporalBlock(
             block_id=f"923-BLOCK-{len(self.chain):06d}",
-            timestamp=datetime.now(timezone.utc).isoformat(),
+            timestamp=datetime.now(UTC).isoformat(),
             previous_hash=prev.compute_hash(),
             data=data,
         )
@@ -129,7 +129,7 @@ class TemporalChainAnchor:
             proof_hash=proof_hash,
             proof_seal=proof_dict.get("seal", "UNKNOWN"),
             block_id=block.block_id,
-            timestamp=datetime.now(timezone.utc).isoformat(),
+            timestamp=datetime.now(UTC).isoformat(),
         )
         if self.signing_key:
             a.orcid_signature = self.signing_key.sign(a.compute_anchor().encode()).signature.hex()

@@ -39,7 +39,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 FRAMEWORK_VERSION = "ARKHE-SUBSTRATO-AUDIT-V2.0"
@@ -707,7 +707,7 @@ def render_report(
     records: list[dict[str, Any]], args: argparse.Namespace, input_text: str, report_hash: str
 ) -> str:
     """Gera AUDIT-REPORT.md canónico."""
-    utc = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    utc = datetime.now(UTC).isoformat(timespec="seconds")
     counts = {"verified": 0, "partial": 0, "unverified": 0, "fabricated": 0}
     for rec in records:
         counts[rec["veredito"]] += 1

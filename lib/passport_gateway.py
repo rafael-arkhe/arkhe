@@ -9,13 +9,12 @@ Status: CANONIZED_PROVISIONAL
 Seal: 989-PASSPORT-GATEWAY-4B3CB68C02D21E5A
 """
 
-import asyncio
 import hashlib
 import json
 import os
 import re
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
 from typing import Any
 from urllib.parse import quote
@@ -116,7 +115,7 @@ class HumanityProof:
     orcid_id: str | None = None
     sanctions_clear: bool = False  # Proof of Clean Hands (fail-closed)
     status: VerificationStatus = VerificationStatus.PENDING
-    timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    timestamp: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
     seal: str = ""
     temporal_anchor: str | None = None  # Ref. TemporalChain (923)
 
@@ -373,13 +372,7 @@ class PassportGateway:
             stamps = await self.get_passport_stamps(address)
             passport_ok = True
             status = VerificationStatus.VERIFIED
-        except (
-            PassportGatewayError,
-            aiohttp.ClientError,
-            asyncio.TimeoutError,
-            TypeError,
-            ValueError,
-        ):
+        except (TimeoutError, PassportGatewayError, aiohttp.ClientError, TypeError, ValueError):
             raw_score = 0.0
             stamps = []
             passport_ok = False

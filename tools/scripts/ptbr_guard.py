@@ -21,7 +21,7 @@ import os
 import re
 import sys
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -1294,7 +1294,7 @@ def main(argv: list[str] | None = None) -> int:
         "schemaVersion": "1.0.0",
         "glossaryVersion": glossary["version"],
         "repository": args.repository_name or repo_root.name,
-        "generatedAt": datetime.now(timezone.utc).isoformat(),
+        "generatedAt": datetime.now(UTC).isoformat(),
         "summary": {
             "totalFindings": len(all_findings),
             "baselinedFindings": baselined_count,

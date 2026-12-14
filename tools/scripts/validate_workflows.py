@@ -25,7 +25,7 @@ import shutil
 import subprocess
 import sys
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -944,7 +944,7 @@ def write_baseline(baseline_path: Path, findings: list[Finding], repository_name
     payload = {
         "schema_version": 1,
         "repository": repository_name,
-        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "updated_at": datetime.now(UTC).isoformat(),
         "entries": fingerprints,
     }
     baseline_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", "utf-8")
@@ -1062,7 +1062,7 @@ def main() -> int:
 
     report = {
         "repository": repo_name,
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
         "workflows_checked": len(workflow_files),
         "strict_files": sorted(strict_set),
         "total_findings": len(unique_findings),

@@ -22,7 +22,7 @@ import os
 import time
 from collections import deque
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum, auto
 from typing import Any
 
@@ -747,7 +747,7 @@ class PlasticZkAGI_v5(nn.Module):
             "plasticity_events": int(self.plastic_layer.plasticity_events.item()),
             "temporal_phase": float(self.temporal_phase.detach().mean()),
             "seal": self.generate_seal(),
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
         }
 
     def generate_seal(self) -> str:

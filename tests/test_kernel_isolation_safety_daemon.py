@@ -123,7 +123,9 @@ def test_trigger_kill_switch_propagates_canonical_trigger_e_stop_and_locks_zone(
 
 def test_kill_switch_fails_closed_when_safety_daemon_socket_unavailable(tmp_path):
     missing_sock = tmp_path / "nonexistent-safety.sock"
-    engine = KernelIsolationEngine(safety_daemon_socket=str(missing_sock), safety_daemon_timeout_s=0.5)
+    engine = KernelIsolationEngine(
+        safety_daemon_socket=str(missing_sock), safety_daemon_timeout_s=0.5
+    )
     engine.add_zone("zone-core", ZoneType.CRITICAL, [989])
     ks = engine.create_kill_switch("zone-core")
     ks.arm()

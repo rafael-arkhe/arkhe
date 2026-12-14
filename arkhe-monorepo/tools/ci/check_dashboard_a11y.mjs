@@ -112,6 +112,16 @@ function startStaticServer(rootDir) {
 }
 
 async function run() {
+  const existingDashboards = DASHBOARDS.filter((dash) =>
+    fs.existsSync(path.join(MONOREPO_ROOT, dash.relPath)),
+  );
+  if (existingDashboards.length === 0) {
+    console.log(
+      'No standalone HTML dashboards present in arkhe-monorepo (migrated to rafael-arkhe/arkhe-chain); skipping WCAG 2.2 AA dashboard check.',
+    );
+    return;
+  }
+
   const screenshotDir = process.env.SCREENSHOT_DIR || '';
   if (screenshotDir) {
     fs.mkdirSync(screenshotDir, { recursive: true });
@@ -127,7 +137,7 @@ async function run() {
   let failures = 0;
 
   try {
-    for (const dash of DASHBOARDS) {
+    for (const dash of existingDashboards) {
       const url = `${baseUrl}/${dash.relPath}`;
       const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
       const page = await context.newPage();

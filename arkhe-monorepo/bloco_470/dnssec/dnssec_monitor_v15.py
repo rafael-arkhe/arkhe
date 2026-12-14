@@ -18,7 +18,7 @@ import os
 import re
 import threading
 from collections import deque
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from functools import wraps
 
 import dns.dnssec
@@ -140,7 +140,7 @@ class DNSSECMonitor:
         """
         result = {
             "domain": self.domain,
-            "checkedAt": datetime.now(timezone.utc).isoformat(),
+            "checkedAt": datetime.now(UTC).isoformat(),
             "dsAtParent": self._check_ds(),
             "dnskey": self._check_dnskey(),
             "rrsigCoverage": self._check_rrsig(),
@@ -305,7 +305,7 @@ class DNSSECMonitor:
         """Gera alertas baseados no resultado."""
         if result["score"] < 70:
             alert = {
-                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "timestamp": datetime.now(UTC).isoformat(),
                 "severity": "warning" if result["score"] >= 50 else "critical",
                 "domain": self.domain,
                 "score": result["score"],
