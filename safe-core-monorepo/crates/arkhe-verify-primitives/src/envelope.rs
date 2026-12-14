@@ -642,6 +642,7 @@ impl<'a> CborCursor<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "ml-dsa-65")]
     use crate::hash::blake3_bytes;
 
     #[test]
