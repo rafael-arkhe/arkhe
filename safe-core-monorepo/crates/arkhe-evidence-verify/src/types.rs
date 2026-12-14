@@ -7,8 +7,9 @@ use std::time::Duration;
 
 use arkhe_pqc_core::{verify_ml_dsa_65, PqcError};
 use arkhe_tee::{
-    parse_tdx_quote, CollateralPolicy, CollateralSource, CollateralValidity, QuoteVerification,
-    TdxVerifier, DEFAULT_COLLATERAL_TTL,
+    derive_report_data, parse_tdx_quote, verify_offline_hardware_quote, CollateralPolicy,
+    CollateralSource, CollateralValidity, QuoteVerification, TdxVerifier, TeeHardwareQuote,
+    TeeMeasurement, TeePlatform as HardwareTeePlatform, DEFAULT_COLLATERAL_TTL,
 };
 use ed25519_dalek::{Signature as Ed25519Signature, Verifier as Ed25519Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};
@@ -223,16 +224,25 @@ impl EvidenceRecord {
     }
 }
 
+/// Versão atual do esquema wire de [`TeeAttestationEvidence`].
+pub const TEE_ATTESTATION_SCHEMA_VERSION: u32 = 2;
+
+fn default_attestation_schema_version() -> u32 {
+    TEE_ATTESTATION_SCHEMA_VERSION
+}
+
 /// Plataforma de hardware TEE ou HSM que custodía a chave `ML-DSA-65` não exportável.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TeePlatform {
-    /// AWS Nitro Enclaves.
+    /// AWS Nitro Enclaves (rejeitado fail-closed até suporte de quote nativo).
     AwsNitroEnclave,
-    /// Intel Trust Domain Extensions (TDX).
+    /// Intel Trust Domain Extensions (TDX) DCAP v4/v5.
     IntelTdx,
-    /// HSM / KMS dedicado.
+    /// AMD SEV-SNP ABI v2.
+    AmdSevSnp,
+    /// HSM / KMS dedicado (rejeitado fail-closed na verificação de quote TEE).
     HsmKms,
-    /// Ambiente simulado apenas para desenvolvimento local e testes.
+    /// Ambiente simulado (rejeitado fail-closed em verificação de produção).
     Simulated,
 }
 
@@ -242,8 +252,20 @@ impl TeePlatform {
         match self {
             TeePlatform::AwsNitroEnclave => b"aws-nitro-enclave",
             TeePlatform::IntelTdx => b"intel-tdx",
+            TeePlatform::AmdSevSnp => b"amd-sev-snp",
             TeePlatform::HsmKms => b"hsm-kms",
             TeePlatform::Simulated => b"simulated-tee",
+        }
+    }
+
+    /// Converte para [`arkhe_tee::TeePlatform`], falhando fechado para plataformas não suportadas.
+    pub fn to_hardware_platform(self) -> Result<HardwareTeePlatform, EvidenceVerifyError> {
+        match self {
+            TeePlatform::IntelTdx => Ok(HardwareTeePlatform::IntelTdx),
+            TeePlatform::AmdSevSnp => Ok(HardwareTeePlatform::AmdSevSnp),
+            other => Err(EvidenceVerifyError::AttestationFailed(format!(
+                "plataforma TEE não suportada para verificação de quote de hardware: {other:?}"
+            ))),
         }
     }
 }
@@ -251,13 +273,7 @@ impl TeePlatform {
 /// Deriva o `report_data` de 64 bytes vinculando a chave pública `ML-DSA-65`:
 /// `BLAKE3("ARKHE-TEE" || pk_bytes)` preenchido com zeros até 64 bytes.
 pub fn derive_enclave_report_data(public_key_bytes: &[u8]) -> [u8; 64] {
-    let mut hasher = blake3::Hasher::new();
-    hasher.update(REPORT_DATA_DOMAIN);
-    hasher.update(public_key_bytes);
-    let digest = hasher.finalize();
-    let mut out = [0u8; 64];
-    out[..32].copy_from_slice(digest.as_bytes());
-    out
+    derive_report_data(public_key_bytes)
 }
 
 /// Resultado detalhado da verificação de uma atestação Intel TDX DCAP,
@@ -274,21 +290,31 @@ pub struct TdxAttestationVerification {
     pub collateral_validity: CollateralValidity,
 }
 
-/// Evidência de atestação remota de hardware vinculando medição do enclave (`MRTD`/`PCR0`)
-/// e a chave pública `ML-DSA-65` via `report_data`.
+/// Evidência de atestação remota de hardware vinculando medição de 48 bytes do enclave
+/// (`MRTD` Intel TDX ou `MEASUREMENT` AMD SEV-SNP) e a chave pública `ML-DSA-65` via `report_data`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TeeAttestationEvidence {
+    /// Versão do esquema wire da evidência TEE (`2` = hardware quote obrigatório).
+    #[serde(default = "default_attestation_schema_version")]
+    pub schema_version: u32,
     /// Plataforma de hardware TEE/HSM.
     pub platform: TeePlatform,
-    /// Medição do enclave em hexadecimal (`MRTD` ou `PCR0`).
+    /// Medição completa de 48 bytes do enclave em hexadecimal (`MRTD` ou `MEASUREMENT`).
     pub enclave_measurement_hex: String,
     /// `report_data` de 64 bytes em hexadecimal vinculando a chave pública `ML-DSA-65`.
     pub report_data_hex: String,
-    /// Assinatura da cadeia de atestação de hardware em hexadecimal.
+    /// Campo legado preservado apenas para compatibilidade de digest; não é usado como fallback de verificação.
+    #[serde(default)]
     pub attestation_chain_sig_hex: String,
-    /// Bytes brutos da quote Intel TDX DCAP v4/v5 gerada pelo hardware.
+    /// Bytes brutos da quote Intel TDX DCAP v4/v5 gerada pelo hardware (verificação online/cache PCCS).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tdx_quote_bytes: Option<Vec<u8>>,
+    /// Quote binária de hardware + cadeia X.509 de fornecedor para verificação offline pura (`arkhe-tee`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hardware_quote: Option<TeeHardwareQuote>,
+    /// Carimbo Unix em segundos de emissão da atestação para validação determinística da cadeia X.509.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issued_at: Option<u64>,
 }
 
 impl TeeAttestationEvidence {
@@ -323,6 +349,16 @@ impl TeeAttestationEvidence {
             hasher.update(&(quote.len() as u64).to_be_bytes());
             hasher.update(quote);
         }
+        if let Some(hw) = &self.hardware_quote {
+            hasher.update(b"hw-quote-v2");
+            hasher.update(&(hw.quote_bytes_hex.len() as u64).to_be_bytes());
+            hasher.update(hw.quote_bytes_hex.as_bytes());
+            hasher.update(&(hw.cert_chain_der_hex.len() as u64).to_be_bytes());
+            for cert in &hw.cert_chain_der_hex {
+                hasher.update(&(cert.len() as u64).to_be_bytes());
+                hasher.update(cert.as_bytes());
+            }
+        }
         *hasher.finalize().as_bytes()
     }
 
@@ -347,33 +383,48 @@ impl TeeAttestationEvidence {
             .with_collateral_policy(CollateralPolicy::FailClosedOnStale)
     }
 
-    /// Valida plataforma, medição, vínculo de `report_data` e pré-parse da quote TDX.
-    fn validate_common_and_parse_tdx(
+    /// Valida plataforma, medição completa de 48 bytes, vínculo de `report_data` e pré-parse da quote.
+    fn validate_common_and_parse(
         &self,
         trust: &PinnedEnclaveTrust,
-    ) -> Result<(Vec<u8>, Option<&[u8]>), EvidenceVerifyError> {
+    ) -> Result<(HardwareTeePlatform, TeeMeasurement, Vec<u8>, [u8; 64]), EvidenceVerifyError> {
         if self.platform != trust.expected_platform {
             return Err(EvidenceVerifyError::AttestationFailed(format!(
                 "plataforma TEE divergente: esperado {:?}, obtido {:?}",
                 trust.expected_platform, self.platform
             )));
         }
-        if !self
-            .enclave_measurement_hex
-            .eq_ignore_ascii_case(&trust.expected_measurement_hex)
-        {
+        let hw_platform = self.platform.to_hardware_platform()?;
+
+        let expected_measurement =
+            TeeMeasurement::from_hex_for_platform(hw_platform, &trust.expected_measurement_hex)
+                .map_err(|e| {
+                    EvidenceVerifyError::AttestationFailed(format!(
+                        "medição esperada inválida na política fixada: {e}"
+                    ))
+                })?;
+        let observed_measurement =
+            TeeMeasurement::from_hex_for_platform(hw_platform, &self.enclave_measurement_hex)
+                .map_err(|e| {
+                    EvidenceVerifyError::AttestationFailed(format!(
+                        "medição do enclave inválida: {e}"
+                    ))
+                })?;
+        if !expected_measurement.ct_eq_bytes(observed_measurement.as_bytes()) {
             return Err(EvidenceVerifyError::AttestationFailed(
-                "medição do enclave (MRTD/PCR0) não corresponde à medição fixada".to_string(),
+                "medição de 48 bytes do enclave (MRTD/MEASUREMENT) não corresponde à medição fixada"
+                    .to_string(),
             ));
         }
 
         let pinned_pk_bytes = hex::decode(&trust.pinned_public_key_hex).map_err(|e| {
             EvidenceVerifyError::AttestationFailed(format!("chave pública fixada inválida: {e}"))
         })?;
-        let expected_report_data = hex::encode(derive_enclave_report_data(&pinned_pk_bytes));
+        let expected_report_data = derive_enclave_report_data(&pinned_pk_bytes);
+        let expected_report_data_hex = hex::encode(expected_report_data);
         if !self
             .report_data_hex
-            .eq_ignore_ascii_case(&expected_report_data)
+            .eq_ignore_ascii_case(&expected_report_data_hex)
         {
             return Err(EvidenceVerifyError::AttestationFailed(
                 "report_data da atestação não vincula a chave pública ML-DSA-65 fixada".to_string(),
@@ -381,19 +432,21 @@ impl TeeAttestationEvidence {
         }
 
         if let Some(raw_quote) = self.tdx_quote_bytes.as_deref() {
+            if hw_platform != HardwareTeePlatform::IntelTdx {
+                return Err(EvidenceVerifyError::AttestationFailed(
+                    "tdx_quote_bytes é permitido apenas para TeePlatform::IntelTdx".to_string(),
+                ));
+            }
             let meta = parse_tdx_quote(raw_quote).map_err(|e| {
                 EvidenceVerifyError::AttestationFailed(format!(
                     "falha ao analisar quote Intel TDX DCAP: {e}"
                 ))
             })?;
-            if !meta
-                .mr_td_hex()
-                .eq_ignore_ascii_case(&trust.expected_measurement_hex)
-            {
+            if !expected_measurement.ct_eq_bytes(meta.mr_td.as_bytes()) {
                 return Err(EvidenceVerifyError::AttestationFailed(format!(
-                    "MRTD da quote TDX ({}) diverge da medição fixada ({})",
+                    "MRTD de 48 bytes da quote TDX ({}) diverge da medição fixada ({})",
                     meta.mr_td_hex(),
-                    trust.expected_measurement_hex
+                    expected_measurement.to_hex()
                 )));
             }
             if let Some(expected_rtmrs) = &trust.expected_rtmr_hex {
@@ -420,55 +473,30 @@ impl TeeAttestationEvidence {
                         .to_string(),
                 ));
             }
-            return Ok((pinned_pk_bytes, Some(raw_quote)));
         }
 
-        // Em produção (`not(debug_assertions)`) ou quando `require_hardware_tdx_quote` está ativo,
-        // Intel TDX jamais pode aceitar atestação sem quote DCAP de hardware.
-        if self.platform == TeePlatform::IntelTdx
-            && (trust.require_hardware_tdx_quote || !cfg!(debug_assertions))
-        {
-            return Err(EvidenceVerifyError::AttestationFailed(
-                "atestação Intel TDX exige bytes brutos da quote DCAP (`tdx_quote_bytes`)"
-                    .to_string(),
-            ));
-        }
-
-        Ok((pinned_pk_bytes, None))
+        Ok((
+            hw_platform,
+            expected_measurement,
+            pinned_pk_bytes,
+            expected_report_data,
+        ))
     }
 
-    fn verify_synthetic_chain(
-        &self,
-        trust: &PinnedEnclaveTrust,
-    ) -> Result<(), EvidenceVerifyError> {
-        let root_vk = decode_ed25519_vk(&trust.attestation_root_public_key_hex).map_err(|e| {
-            EvidenceVerifyError::AttestationFailed(format!("chave raiz de atestação inválida: {e}"))
-        })?;
-        let sig = decode_ed25519_sig(&self.attestation_chain_sig_hex).map_err(|e| {
-            EvidenceVerifyError::AttestationFailed(format!("assinatura de atestação inválida: {e}"))
-        })?;
-
-        let msg = Self::signing_bytes(
-            self.platform,
-            &self.enclave_measurement_hex,
-            &self.report_data_hex,
-        );
-        root_vk.verify(&msg, &sig).map_err(|_| {
-            EvidenceVerifyError::AttestationFailed(
-                "falha na verificação da assinatura da cadeia de atestação de hardware".to_string(),
-            )
-        })
-    }
-
-    /// Verifica de forma assíncrona a quote Intel TDX DCAP usando [`arkhe_tee::TdxVerifier`]
-    /// com [`CollateralPolicy::FailClosedOnStale`], retornando metadados explícitos de
-    /// degradação de cache quando aplicável.
+    /// Verifica de forma assíncrona a atestação de hardware TEE via [`arkhe_tee`].
+    ///
+    /// - Se `tdx_quote_bytes` está presente (Intel TDX), delega a [`arkhe_tee::TdxVerifier`]
+    ///   com [`CollateralPolicy::FailClosedOnStale`].
+    /// - Caso contrário, se `hardware_quote` está presente (Intel TDX ou AMD SEV-SNP),
+    ///   delega ao verificador offline puro [`arkhe_tee::verify_offline_hardware_quote`].
+    /// - Sem quote de hardware válida, falha fechado (zero fallback sintético Ed25519).
     pub async fn verify_async(
         &self,
         trust: &PinnedEnclaveTrust,
     ) -> Result<Option<TdxAttestationVerification>, EvidenceVerifyError> {
-        let (pinned_pk_bytes, raw_quote_opt) = self.validate_common_and_parse_tdx(trust)?;
-        if let Some(raw_quote) = raw_quote_opt {
+        let (hw_platform, expected_measurement, pinned_pk_bytes, expected_report_data) =
+            self.validate_common_and_parse(trust)?;
+        if let Some(raw_quote) = self.tdx_quote_bytes.as_deref() {
             let verifier = Self::build_tdx_verifier(trust);
             let qv = verifier
                 .verify_async_with_claim(raw_quote, &pinned_pk_bytes)
@@ -485,19 +513,36 @@ impl TeeAttestationEvidence {
                 quote_verification: qv,
             }));
         }
-        self.verify_synthetic_chain(trust)?;
-        Ok(None)
+        if let Some(hw_quote) = self.hardware_quote.as_ref() {
+            let eval_time = self.issued_at.ok_or_else(|| {
+                EvidenceVerifyError::AttestationFailed(
+                    "carimbo `issued_at` obrigatório para verificação offline da cadeia X.509 TEE"
+                        .to_string(),
+                )
+            })?;
+            verify_offline_hardware_quote(
+                hw_platform,
+                hw_quote,
+                &trust.pinned_vendor_root_certs_der_hex,
+                &expected_measurement,
+                &expected_report_data,
+                eval_time,
+            )
+            .map_err(|e| EvidenceVerifyError::AttestationFailed(e.to_string()))?;
+            return Ok(None);
+        }
+        Err(EvidenceVerifyError::AttestationFailed(
+            "atestação TEE exige quote de hardware (`tdx_quote_bytes` ou `hardware_quote`); fallback sintético Ed25519 removido"
+                .to_string(),
+        ))
     }
 
-    /// Verifica a cadeia de atestação contra [`PinnedEnclaveTrust`] e confirma o
-    /// vínculo do `report_data` com a chave pública `ML-DSA-65` fixada.
-    ///
-    /// Quando `tdx_quote_bytes` está presente, delega à verificação síncrona de
-    /// [`arkhe_tee::TdxVerifier`] com [`CollateralPolicy::FailClosedOnStale`].
-    /// Em contextos assíncronos Tokio, prefira [`Self::verify_async`].
+    /// Verifica de forma síncrona a atestação de hardware TEE via [`arkhe_tee`],
+    /// falhando fechado se não houver quote de hardware válida.
     pub fn verify(&self, trust: &PinnedEnclaveTrust) -> Result<(), EvidenceVerifyError> {
-        let (pinned_pk_bytes, raw_quote_opt) = self.validate_common_and_parse_tdx(trust)?;
-        if let Some(raw_quote) = raw_quote_opt {
+        let (hw_platform, expected_measurement, pinned_pk_bytes, expected_report_data) =
+            self.validate_common_and_parse(trust)?;
+        if let Some(raw_quote) = self.tdx_quote_bytes.as_deref() {
             let verifier = Self::build_tdx_verifier(trust);
             verifier
                 .verify_with_claim(raw_quote, &pinned_pk_bytes)
@@ -508,7 +553,28 @@ impl TeeAttestationEvidence {
                 })?;
             return Ok(());
         }
-        self.verify_synthetic_chain(trust)
+        if let Some(hw_quote) = self.hardware_quote.as_ref() {
+            let eval_time = self.issued_at.ok_or_else(|| {
+                EvidenceVerifyError::AttestationFailed(
+                    "carimbo `issued_at` obrigatório para verificação offline da cadeia X.509 TEE"
+                        .to_string(),
+                )
+            })?;
+            verify_offline_hardware_quote(
+                hw_platform,
+                hw_quote,
+                &trust.pinned_vendor_root_certs_der_hex,
+                &expected_measurement,
+                &expected_report_data,
+                eval_time,
+            )
+            .map_err(|e| EvidenceVerifyError::AttestationFailed(e.to_string()))?;
+            return Ok(());
+        }
+        Err(EvidenceVerifyError::AttestationFailed(
+            "atestação TEE exige quote de hardware (`tdx_quote_bytes` ou `hardware_quote`); fallback sintético Ed25519 removido"
+                .to_string(),
+        ))
     }
 }
 
@@ -583,6 +649,9 @@ pub struct PinnedEnclaveTrust {
     /// Quando `true`, exige quote DCAP de hardware em `tdx_quote_bytes` mesmo em ambientes de teste.
     #[serde(default)]
     pub require_hardware_tdx_quote: bool,
+    /// Certificados raiz CA X.509 de fornecedor fixados em DER hexadecimal (Intel SGX-TDX Root CA / AMD ARK).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pinned_vendor_root_certs_der_hex: Vec<String>,
 }
 
 /// Checkpoint MMR assinado por `ML-DSA-65` no enclave TEE, acompanhado de
@@ -872,4 +941,107 @@ fn decode_ed25519_sig(hex_str: &str) -> Result<Ed25519Signature, EvidenceVerifyE
         EvidenceVerifyError::Crypto("esperada assinatura Ed25519 de 64 bytes".to_string())
     })?;
     Ok(Ed25519Signature::from_bytes(&arr))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use arkhe_tee::test_fixtures::shared_vectors::{
+        tamper_last_16_bytes, valid_amd_sev_snp_vector, valid_intel_tdx_vector,
+    };
+
+    fn trust_from_vector(
+        platform: TeePlatform,
+        pk_bytes: &[u8],
+        measurement_hex: String,
+        pinned_root_hex: String,
+    ) -> PinnedEnclaveTrust {
+        PinnedEnclaveTrust {
+            expected_platform: platform,
+            expected_measurement_hex: measurement_hex,
+            attestation_root_public_key_hex: String::new(),
+            pinned_public_key_hex: hex::encode(pk_bytes),
+            trusted_witnesses: vec![],
+            witness_quorum_threshold: 0,
+            expected_rtmr_hex: None,
+            tdx_pccs_url: None,
+            tdx_collateral_cache_dir: None,
+            tdx_collateral_ttl_secs: None,
+            tdx_offline_cache_only: false,
+            require_hardware_tdx_quote: true,
+            pinned_vendor_root_certs_der_hex: vec![pinned_root_hex],
+        }
+    }
+
+    #[test]
+    fn shared_vector_verifies_intel_tdx_48_byte_mrtd_and_rejects_tampered_16_byte_suffix() {
+        let pk_bytes = [0x21u8; 32];
+        let report_data = derive_enclave_report_data(&pk_bytes);
+        let vec = valid_intel_tdx_vector(report_data);
+
+        let att = TeeAttestationEvidence {
+            schema_version: TEE_ATTESTATION_SCHEMA_VERSION,
+            platform: TeePlatform::IntelTdx,
+            enclave_measurement_hex: vec.measurement.to_hex(),
+            report_data_hex: hex::encode(report_data),
+            attestation_chain_sig_hex: String::new(),
+            tdx_quote_bytes: None,
+            hardware_quote: Some(vec.hardware_quote.clone()),
+            issued_at: Some(vec.evaluation_time_unix_secs),
+        };
+        let trust = trust_from_vector(
+            TeePlatform::IntelTdx,
+            &pk_bytes,
+            vec.measurement.to_hex(),
+            vec.pinned_root_cert_der_hex.clone(),
+        );
+        att.verify(&trust)
+            .expect("valid 48-byte Intel TDX hardware quote must verify");
+
+        // Tamper last 16 bytes of MRTD: must fail closed.
+        let tampered = tamper_last_16_bytes(&vec.measurement);
+        let mut bad_trust = trust.clone();
+        bad_trust.expected_measurement_hex = tampered.to_hex();
+        let mut bad_att = att.clone();
+        bad_att.enclave_measurement_hex = tampered.to_hex();
+        assert!(bad_att.verify(&bad_trust).is_err());
+
+        // Synthetic stub (no hardware quote): must fail closed.
+        let mut stub = att.clone();
+        stub.hardware_quote = None;
+        assert!(stub.verify(&trust).is_err());
+    }
+
+    #[test]
+    fn shared_vector_verifies_amd_sev_snp_48_byte_measurement_and_rejects_tampered_suffix() {
+        let pk_bytes = [0x33u8; 32];
+        let report_data = derive_enclave_report_data(&pk_bytes);
+        let vec = valid_amd_sev_snp_vector(report_data);
+
+        let att = TeeAttestationEvidence {
+            schema_version: TEE_ATTESTATION_SCHEMA_VERSION,
+            platform: TeePlatform::AmdSevSnp,
+            enclave_measurement_hex: vec.measurement.to_hex(),
+            report_data_hex: hex::encode(report_data),
+            attestation_chain_sig_hex: String::new(),
+            tdx_quote_bytes: None,
+            hardware_quote: Some(vec.hardware_quote.clone()),
+            issued_at: Some(vec.evaluation_time_unix_secs),
+        };
+        let trust = trust_from_vector(
+            TeePlatform::AmdSevSnp,
+            &pk_bytes,
+            vec.measurement.to_hex(),
+            vec.pinned_root_cert_der_hex.clone(),
+        );
+        att.verify(&trust)
+            .expect("valid 48-byte AMD SEV-SNP hardware quote must verify");
+
+        let tampered = tamper_last_16_bytes(&vec.measurement);
+        let mut bad_trust = trust.clone();
+        bad_trust.expected_measurement_hex = tampered.to_hex();
+        let mut bad_att = att.clone();
+        bad_att.enclave_measurement_hex = tampered.to_hex();
+        assert!(bad_att.verify(&bad_trust).is_err());
+    }
 }

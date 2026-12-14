@@ -208,6 +208,41 @@ pub enum TeeError {
     /// An internal invariant of this crate was violated.
     #[error("internal error: {0}")]
     Internal(String),
+
+    /// The requested TEE platform is not supported for hardware attestation verification.
+    #[error("unsupported TEE platform: {platform}")]
+    UnsupportedPlatform {
+        /// Platform identifier that was rejected fail-closed.
+        platform: String,
+    },
+
+    /// A hardware TEE quote is required and no synthetic fallback is permitted.
+    #[error("hardware TEE quote is required: {reason}")]
+    HardwareQuoteRequired {
+        /// Explanation of the missing hardware quote.
+        reason: String,
+    },
+
+    /// An enclave measurement is malformed, zero, or has the wrong byte length for its platform.
+    #[error("invalid enclave measurement: {reason}")]
+    InvalidMeasurement {
+        /// Reason the measurement was rejected.
+        reason: String,
+    },
+
+    /// Offline X.509 vendor certificate chain verification failed.
+    #[error("TEE vendor X.509 certificate chain verification failed: {reason}")]
+    CertificateChainInvalid {
+        /// Reason the X.509 chain was rejected.
+        reason: String,
+    },
+
+    /// Offline hardware quote parsing or cryptographic signature verification failed.
+    #[error("offline hardware quote verification failed: {reason}")]
+    OfflineQuoteInvalid {
+        /// Reason the hardware quote was rejected.
+        reason: String,
+    },
 }
 
 impl TeeError {

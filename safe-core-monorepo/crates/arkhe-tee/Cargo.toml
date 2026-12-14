@@ -27,7 +27,14 @@ blake3 = "1"
 sha2 = "0.10"
 hex = "0.4"
 chrono = { version = "0.4", features = ["serde"] }
+const-oid = "0.9.6"
+der = { version = "0.7.10", features = ["alloc", "oid"] }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "sha256"] }
+p384 = { version = "0.14", default-features = false, features = ["ecdsa", "sha384"] }
+spki = "0.7.3"
+subtle = "2.6"
 tokio = { version = "1", features = ["rt", "time", "net"] }
+x509-cert = { version = "0.2.5", default-features = false }
 
 [features]
 default = ["pccs"]
@@ -39,6 +46,9 @@ default = ["pccs"]
 # (`cargo check --target x86_64-unknown-linux-gnu --no-default-features`), while
 # quote verification itself stays fully available.
 pccs = ["dcap-qvl/report"]
+# Debug/test-only hardware quote and X.509 fixture builders + shared cross-repo vectors.
+# Intentionally fails to compile in release builds (`not(debug_assertions)`).
+test-fixtures = []
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"

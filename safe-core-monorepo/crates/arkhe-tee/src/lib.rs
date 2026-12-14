@@ -40,10 +40,14 @@ pub mod co_attestation;
 pub mod collateral_cache;
 pub mod error;
 pub mod invariant;
+pub mod measurement;
+pub mod offline_verifier;
 pub mod quote_gen;
 pub mod quote_meta;
 pub mod report_data;
 pub mod rtmr;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod test_fixtures;
 pub mod types;
 pub mod verifier;
 
@@ -58,6 +62,11 @@ pub use collateral_cache::{
 };
 pub use dcap_qvl::QuoteCollateralV3;
 pub use error::{TeeError, TeeResult};
+pub use measurement::{OfflineQuoteVerification, TeeHardwareQuote, TeeMeasurement, TeePlatform};
+pub use offline_verifier::{
+    verify_amd_sev_snp_offline_quote, verify_intel_tdx_offline_quote,
+    verify_offline_hardware_quote, verify_offline_x509_chain,
+};
 pub use quote_gen::{
     detect_quote_backend, generate_tdx_quote, generate_tdx_quote_via_tsm_dir, TdxGetQuoteReq,
     TdxQuoteBackend, MAX_TDX_QUOTE_BYTES, TDX_GET_QUOTE_IOCTL, TSM_REPORT_CONFIGFS_DIR,

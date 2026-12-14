@@ -39,22 +39,19 @@ impl FakeEnclave {
         let pk_bytes = pk.to_bytes();
         let pk_hex = hex::encode(pk_bytes);
 
-        let root_sk = SigningKey::from_bytes(&[0x33; 32]);
-        let root_pk_hex = hex::encode(root_sk.verifying_key().to_bytes());
-        let measurement_hex = hex::encode([0x77u8; 48]);
-        let report_data_hex = hex::encode(derive_enclave_report_data(&pk_bytes));
-        let att_msg = TeeAttestationEvidence::signing_bytes(
-            TeePlatform::Simulated,
-            &measurement_hex,
-            &report_data_hex,
-        );
-        let att_sig = root_sk.sign(&att_msg);
+        let report_data = derive_enclave_report_data(&pk_bytes);
+        let report_data_hex = hex::encode(report_data);
+        let vector = arkhe_tee::test_fixtures::shared_vectors::valid_intel_tdx_vector(report_data);
+        let measurement_hex = vector.measurement.to_hex();
         let attestation = TeeAttestationEvidence {
-            platform: TeePlatform::Simulated,
+            schema_version: arkhe_evidence_verify::TEE_ATTESTATION_SCHEMA_VERSION,
+            platform: TeePlatform::IntelTdx,
             enclave_measurement_hex: measurement_hex.clone(),
             report_data_hex,
-            attestation_chain_sig_hex: hex::encode(att_sig.to_bytes()),
+            attestation_chain_sig_hex: String::new(),
             tdx_quote_bytes: None,
+            hardware_quote: Some(vector.hardware_quote),
+            issued_at: Some(vector.evaluation_time_unix_secs),
         };
 
         let witness_keys = vec![
@@ -70,9 +67,9 @@ impl FakeEnclave {
             .collect();
 
         let trust = PinnedEnclaveTrust {
-            expected_platform: TeePlatform::Simulated,
+            expected_platform: TeePlatform::IntelTdx,
             expected_measurement_hex: measurement_hex,
-            attestation_root_public_key_hex: root_pk_hex,
+            attestation_root_public_key_hex: String::new(),
             pinned_public_key_hex: pk_hex,
             trusted_witnesses,
             witness_quorum_threshold: 2,
@@ -81,7 +78,8 @@ impl FakeEnclave {
             tdx_collateral_cache_dir: None,
             tdx_collateral_ttl_secs: None,
             tdx_offline_cache_only: false,
-            require_hardware_tdx_quote: false,
+            require_hardware_tdx_quote: true,
+            pinned_vendor_root_certs_der_hex: vec![vector.pinned_root_cert_der_hex],
         };
 
         Self {

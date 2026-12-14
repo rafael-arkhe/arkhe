@@ -31,5 +31,5 @@ pub use types::{
     EvidenceRecord, EvidenceVerifyError, EvidentialReceipt, PinnedEnclaveTrust, SignedCheckpoint,
     TdxAttestationVerification, TeeAttestationEvidence, TeePlatform, TrustedWitness,
     WitnessCosignature, ATTESTATION_CHAIN_DOMAIN, CHECKPOINT_DOMAIN, GENESIS_HASH, ML_DSA_65_CTX,
-    RECORD_HASH_DOMAIN, REPORT_DATA_DOMAIN, WITNESS_COSIGN_DOMAIN,
+    RECORD_HASH_DOMAIN, REPORT_DATA_DOMAIN, TEE_ATTESTATION_SCHEMA_VERSION, WITNESS_COSIGN_DOMAIN,
 };

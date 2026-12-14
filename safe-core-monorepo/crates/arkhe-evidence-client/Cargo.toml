@@ -13,7 +13,7 @@ default = []
 # Scheduled for removal on 2027-06-30.
 legacy-mmr-v1 = []
 # Simulador explícito apenas para desenvolvimento local e testes — proibido em builds de produção.
-local-dev-simulator = []
+local-dev-simulator = ["arkhe-tee/test-fixtures"]
 
 [dependencies]
 arkhe-core = { package = "arkhe-safe-core", path = "../arkhe-safe-core", version = "0.1.0" }
@@ -40,6 +40,7 @@ protoc-bin-vendored = "3"
 tonic-build = "0.12"
 
 [dev-dependencies]
+arkhe-tee = { path = "../arkhe-tee", version = "0.1.0", features = ["test-fixtures"] }
 rcgen = "0.13"
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["full"] }

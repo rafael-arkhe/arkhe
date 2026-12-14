@@ -23,6 +23,7 @@ x509-cert = "0.2"
 
 [dev-dependencies]
 arkhe-pqc-core = { path = "../arkhe-pqc-core", default-features = false, features = ["sign", "ml-dsa-65"] }
+arkhe-tee = { path = "../arkhe-tee", version = "0.1.0", features = ["test-fixtures"] }
 rcgen = "0.13"
 
 [lints]

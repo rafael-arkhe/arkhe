@@ -463,6 +463,7 @@ impl From<TeePlatform> for pb::TeePlatform {
         match value {
             TeePlatform::AwsNitroEnclave => pb::TeePlatform::AwsNitroEnclave,
             TeePlatform::IntelTdx => pb::TeePlatform::IntelTdx,
+            TeePlatform::AmdSevSnp => pb::TeePlatform::Unspecified,
             TeePlatform::HsmKms => pb::TeePlatform::HsmKms,
             TeePlatform::Simulated => pb::TeePlatform::Simulated,
         }
@@ -554,10 +555,14 @@ impl TryFrom<pb::TeeAttestationEvidence> for TeeAttestationEvidence {
 
     fn try_from(p: pb::TeeAttestationEvidence) -> Result<Self, Self::Error> {
         Ok(Self {
+            schema_version: arkhe_evidence_verify::TEE_ATTESTATION_SCHEMA_VERSION,
             platform: tee_platform_from_proto(p.platform)?,
             enclave_measurement_hex: p.enclave_measurement_hex,
             report_data_hex: p.report_data_hex,
             attestation_chain_sig_hex: p.attestation_chain_sig_hex,
+            tdx_quote_bytes: None,
+            hardware_quote: None,
+            issued_at: None,
         })
     }
 }

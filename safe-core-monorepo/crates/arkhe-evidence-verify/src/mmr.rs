@@ -129,6 +129,80 @@ impl Blake3Mmr {
         self.inner
             .generate_consistency_proof_between(first_size, second_size)
     }
+
+    /// Inicia um lote especulativo sobre o estado atual do MMR.
+    pub fn begin_batch(&self) -> Blake3MmrBatch<'_> {
+        Blake3MmrBatch {
+            overlay: self.inner.batch_overlay(),
+            batch_leaves: Vec::new(),
+        }
+    }
+
+    /// Aplica um delta produzido por [`Blake3MmrBatch::into_delta`] ao MMR.
+    pub fn apply_delta(&mut self, delta: Blake3MmrDelta) -> Result<(), MmrError> {
+        self.inner.apply_delta(delta.inner)?;
+        self.leaves.extend_from_slice(&delta.batch_leaves);
+        Ok(())
+    }
+}
+
+/// Overlay especulativo de lote sobre [`Blake3Mmr`].
+#[derive(Debug)]
+pub struct Blake3MmrBatch<'a> {
+    overlay: MmrBatchOverlay<'a>,
+    batch_leaves: Vec<[u8; BLAKE3_LEN]>,
+}
+
+impl<'a> Blake3MmrBatch<'a> {
+    pub fn push(&mut self, leaf_bytes: &[u8]) -> u64 {
+        let digest = record_leaf_digest(leaf_bytes);
+        self.push_leaf(digest)
+    }
+
+    pub fn push_leaf(&mut self, leaf: [u8; BLAKE3_LEN]) -> u64 {
+        self.batch_leaves.push(leaf);
+        self.overlay.append(leaf)
+    }
+
+    pub fn root(&self) -> [u8; BLAKE3_LEN] {
+        self.overlay.root()
+    }
+
+    pub fn inclusion_proof(&self, leaf_index: u64) -> Result<InclusionProof, MmrError> {
+        let idx = usize::try_from(leaf_index).map_err(|_| MmrError::IndexOutOfBounds {
+            index: leaf_index,
+            len: self.overlay.leaf_count(),
+        })?;
+        self.overlay.generate_proof(idx)
+    }
+
+    pub fn into_delta(self) -> Blake3MmrDelta {
+        Blake3MmrDelta {
+            inner: self.overlay.into_delta(),
+            batch_leaves: self.batch_leaves,
+        }
+    }
+}
+
+/// Delta consolidado de um lote especulativo para aplicação em [`Blake3Mmr::apply_delta`].
+#[derive(Debug, Clone)]
+pub struct Blake3MmrDelta {
+    inner: MmrBatchDelta,
+    batch_leaves: Vec<[u8; BLAKE3_LEN]>,
+}
+
+impl Blake3MmrDelta {
+    pub fn batch_len(&self) -> usize {
+        self.batch_leaves.len()
+    }
+
+    pub fn delta_nodes_len(&self) -> usize {
+        self.inner.delta_nodes_len()
+    }
+
+    pub fn tree_size(&self) -> u64 {
+        self.inner.leaf_count()
+    }
 }
 
 /// Verifica uma prova de inclusão `AKG-MMR-v2` para `leaf` contra `expected_root`.
@@ -171,8 +245,11 @@ mod tests {
             .collect();
 
         let mut speculative = base.clone();
+        let mut via_delta = base.clone();
+        let mut overlay = base.begin_batch();
         for &digest in &batch_items {
             assert_eq!(speculative.push_leaf(digest), direct.push_leaf(digest));
+            overlay.push_leaf(digest);
         }
 
         // O snapshot base permanece inalterado enquanto o lote especulativo diverge.
