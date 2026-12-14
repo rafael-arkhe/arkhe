@@ -41,10 +41,12 @@ jobs:
         uses: ./.github/actions/cargo-affected-changes
         with:
           manifests: |
+            safe-core-monorepo/verifier-workspace/Cargo.toml
             safe-core-monorepo/crates/arkhe-verify-wasm/Cargo.toml
             arkhe-ui/src-tauri/Cargo.toml
           extra-paths: |
             arkhe-ui/**
+            safe-core-monorepo/verifier-workspace/**
             toolchain-manifest.json
             .github/workflows/arkhe-ui-ci.yml
             .github/actions/cargo-affected-changes/**
@@ -158,8 +160,10 @@ jobs:
       - name: Testes nativos e Clippy de arkhe-verify-wasm (workspace desacoplado)
         working-directory: safe-core-monorepo
         run: |
+          cargo check --manifest-path verifier-workspace/Cargo.toml -p arkhe-verify-wasm
           cargo fmt --manifest-path verifier-workspace/Cargo.toml -p arkhe-verify-wasm -- --check
           cargo clippy --manifest-path verifier-workspace/Cargo.toml -p arkhe-verify-wasm --all-targets -- -D warnings
+          cargo test --manifest-path verifier-workspace/Cargo.toml -p arkhe-mmr --no-fail-fast
           cargo test --manifest-path verifier-workspace/Cargo.toml -p arkhe-verify-wasm --no-fail-fast
 
       - name: Validar sintaxe do script ensure-wasm.mjs
@@ -244,7 +248,9 @@ jobs:
         run: npm run format:check
 
       - name: Verificar tokens e seletores CSS
-        run: npm run check:css
+        run: |
+          npm run check:css
+          node --test scripts/check-css-tokens.test.mjs
 
       - name: Typecheck
         env:
@@ -515,6 +521,7 @@ jobs:
     permissions:
       contents: read
     env:
+      AFFECTED: ${{ needs.changes.outputs.affected }}
       RES_CHANGES: ${{ needs.changes.result }}
       RES_TOOLCHAIN: ${{ needs.toolchain.result }}
       RES_BUILD_WASM: ${{ needs.build-wasm.result }}
@@ -534,6 +541,19 @@ jobs:
           if [[ "$RES_CHANGES" != "success" ]]; then
             echo "::error::Job obrigatório 'changes' não teve sucesso (result=${RES_CHANGES})."
             failed=1
+          fi
+
+          if [[ "$AFFECTED" == "true" ]]; then
+            for required_pair in \
+              "build-wasm:${RES_BUILD_WASM}" \
+              "verify:${RES_VERIFY}"; do
+              req_name="${required_pair%%:*}"
+              req_result="${required_pair#*:}"
+              if [[ "$req_result" != "success" ]]; then
+                echo "::error::Job obrigatório '${req_name}' deve ter sucesso quando caminhos do verificador são afetados (result=${req_result})."
+                failed=1
+              fi
+            done
           fi
 
           for pair in \

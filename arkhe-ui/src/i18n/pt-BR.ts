@@ -463,7 +463,6 @@ export const PT_BR: MessageCatalog = {
       resultsTitle: 'Resultado da Verificação',
       reportLocaleLabel: (locale: string) => `Idioma do relatório: ${locale}`,
       verifyingLabel: 'Verificando pacote localmente…',
-      cancelButton: 'Cancelar',
       retryButton: 'Tentar novamente',
       restartVerifierButton: 'Reiniciar verificador',
       dismissErrorButton: 'Dispensar',
@@ -538,7 +537,6 @@ export const PT_BR: MessageCatalog = {
             'Uma ou mais verificações criptográficas falharam. O conteúdo do pacote, as assinaturas ou a prova de consistência MMR não conferem com o manifesto selado.',
         },
       },
-      configureTrustRootButton: 'Configurar raiz de confiança',
       phases: {
         zip_parse: '1. Leitura do arquivo ZIP',
         manifest_cbor: '2. Manifesto CBOR',

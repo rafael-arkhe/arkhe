@@ -459,7 +459,6 @@ export const EN: MessageCatalog = {
       resultsTitle: 'Verification Result',
       reportLocaleLabel: (locale: string) => `Report locale: ${locale}`,
       verifyingLabel: 'Verifying bundle locally…',
-      cancelButton: 'Cancel',
       retryButton: 'Retry',
       restartVerifierButton: 'Restart verifier',
       dismissErrorButton: 'Dismiss',
@@ -534,7 +533,6 @@ export const EN: MessageCatalog = {
             'One or more cryptographic checks failed. The bundle contents, signatures, or MMR consistency proof do not match the sealed manifest.',
         },
       },
-      configureTrustRootButton: 'Configure trust root',
       phases: {
         zip_parse: '1. ZIP archive parsing',
         manifest_cbor: '2. CBOR manifest',

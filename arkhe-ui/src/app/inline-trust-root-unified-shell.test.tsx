@@ -31,6 +31,8 @@ vi.mock('./verify-adapter', () => ({
 
 import { App } from './App';
 import { DesktopApp } from './DesktopApp';
+import { TrustRootProvider } from './TrustRootProvider';
+import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
 
 function buildOvbReport(opts: {
   ok: boolean;
