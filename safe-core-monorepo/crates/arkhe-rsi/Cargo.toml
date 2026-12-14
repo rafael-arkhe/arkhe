@@ -13,6 +13,7 @@ path = "src/bin/wasm_sandbox_runner.rs"
 
 [features]
 default = []
+test-utils = []
 unsafe-host-evaluator = []
 
 [dependencies]
@@ -22,6 +23,9 @@ serde_json = { workspace = true }
 tempfile = { workspace = true }
 wasmtime = { workspace = true }
 wasmtime-wasi = "36.0.15"
+
+[dev-dependencies]
+arkhe-rsi = { path = ".", features = ["test-utils"] }
 
 [lints]
 workspace = true
