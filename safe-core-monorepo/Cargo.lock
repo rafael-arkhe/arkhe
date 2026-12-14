@@ -662,10 +662,13 @@ dependencies = [
 name = "arkhe-prompt-detector"
 version = "0.1.0"
 dependencies = [
+ "arkhe-inference",
  "arkhe-safe-core",
  "async-trait",
  "regex",
  "serde",
+ "serde_json",
+ "thiserror 1.0.69",
  "tokio",
  "unicode-normalization",
 ]
@@ -795,6 +798,7 @@ name = "arkhe-session-evaluator"
 version = "0.1.0"
 dependencies = [
  "arkhe-inference",
+ "arkhe-prompt-detector",
  "async-trait",
  "chrono",
  "serde",
@@ -817,6 +821,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "sha3",
  "thiserror 1.0.69",
  "tokio",
 ]

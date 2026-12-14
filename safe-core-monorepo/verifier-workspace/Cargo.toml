@@ -20,6 +20,17 @@ name = "arkhe_verify_wasm"
 path = "../crates/arkhe-verify-wasm/src/lib.rs"
 crate-type = ["cdylib", "rlib"]
 
+[features]
+default = []
+# Invariantes constitucionais AGI e kill-switch em ponto fixo (sem alocação em heap).
+agi-invariants = []
+# Verificação offline fail-closed de declarações C2PA (Ed25519 e ML-DSA-65).
+c2pa = []
+# Avaliação fail-closed de políticas JSON no verificador WASM canônico.
+policy = []
+# Habilita todos os módulos opcionais do verificador WASM canônico.
+full = ["agi-invariants", "c2pa", "policy"]
+
 [dependencies]
 arkhe-l10n = { git = "https://github.com/rafael-arkhe/arkhe-chain.git", rev = "bb2dbf17abc099a6e82a0a4f540906187760393b" }
 arkhe-mmr = { path = "../crates/arkhe-mmr" }

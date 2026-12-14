@@ -351,7 +351,16 @@ async function ensurePrebuiltWasm(manifest, { force, verifyOnly, artifactUrl }) 
   const meta = readBuildMeta();
 
   if (verifyOnly) {
-    const { missing, mismatches } = verifyDirectoryAgainstHashes(WORKSPACE_DIST_DIR, expectedFiles);
+    const useLocalMeta =
+      Boolean(meta && meta.mode === 'local' && meta.files) &&
+      !process.env.ARKHE_WASM_MANIFEST_PATH &&
+      !artifactUrl &&
+      REQUIRED_OUTPUTS.every((fileName) => typeof meta.files[fileName] === 'string');
+    const verificationHashes = useLocalMeta ? meta.files : expectedFiles;
+    const { missing, mismatches } = verifyDirectoryAgainstHashes(
+      WORKSPACE_DIST_DIR,
+      verificationHashes,
+    );
     if (missing.length > 0) {
       fail(
         `WASM verification failed — missing files in ${WORKSPACE_PACKAGE_NAME}: ${missing.join(', ')}`,

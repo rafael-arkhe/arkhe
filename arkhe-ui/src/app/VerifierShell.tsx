@@ -1,6 +1,6 @@
 import { Button, Tab, TabList, Tabs, ThemeToggle, TopNav, useLocale } from '@arkhe/ui';
 import { KeyRound } from 'lucide-react';
-import type { ReactNode, RefObject } from 'react';
+import type { ReactNode } from 'react';
 import { DOCS_URLS } from './docs-links';
 import { useOptionalTrustRoots } from './TrustRootProvider';
 import styles from './VerifierShell.module.css';
@@ -23,12 +23,8 @@ export interface VerifierShellProps<T extends string = string> {
   header?: ReactNode;
   wasm?: WasmState;
   onRetryWasm?: () => void;
-  /** Whether the global TrustRootDrawer is currently open. */
-  trustRootDrawerOpen?: boolean;
-  /** Callback invoked when the user clicks the top-bar trust root pill. */
+  /** Callback invoked when the user clicks the top-bar trust root pill to open the Trust Roots tab. */
   onOpenTrustRoots?: () => void;
-  /** Optional ref forwarded to the top-bar trust root pill for focus restoration. */
-  trustRootTriggerRef?: RefObject<HTMLButtonElement | null>;
   children: ReactNode;
   className?: string;
   dataTestId?: string;
@@ -50,9 +46,7 @@ export function VerifierShell<T extends string = string>({
   header,
   wasm,
   onRetryWasm,
-  trustRootDrawerOpen = false,
   onOpenTrustRoots,
-  trustRootTriggerRef,
   children,
   className,
   dataTestId,
@@ -94,14 +88,11 @@ export function VerifierShell<T extends string = string>({
             <>
               {activeProfileName !== null && onOpenTrustRoots && (
                 <button
-                  ref={trustRootTriggerRef}
                   type="button"
                   className="ovb-pill ovb-pill--brand ovb-topbar-trigger"
                   data-testid="trust-root-topbar-trigger"
                   title={catalog.trustRoots.topbar.pillLabel(activeProfileName)}
                   aria-label={catalog.trustRoots.topbar.pillAriaLabel(activeProfileName)}
-                  aria-haspopup="dialog"
-                  aria-expanded={trustRootDrawerOpen}
                   onClick={onOpenTrustRoots}
                 >
                   <KeyRound size={14} strokeWidth={1.75} aria-hidden="true" />
