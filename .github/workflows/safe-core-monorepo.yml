@@ -10,6 +10,8 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'kernel/**'
+      - 'lean-llm-agi/AGIKernel.lean'
+      - 'tools/scripts/check_lean_bridge_verdict_parity.py'
       - '.github/workflows/safe-core-monorepo.yml'
   pull_request:
     branches: [main]
@@ -18,6 +20,8 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'kernel/**'
+      - 'lean-llm-agi/AGIKernel.lean'
+      - 'tools/scripts/check_lean_bridge_verdict_parity.py'
       - '.github/workflows/safe-core-monorepo.yml'
 
 concurrency:
@@ -69,6 +73,8 @@ jobs:
 
           print(f"ok: {len(members)} safe-core-monorepo crate directories match root [workspace].members")
           PY
+      - name: Verify Lean AGIKernel verdict code parity with Rust bridge
+        run: python3 ../tools/scripts/check_lean_bridge_verdict_parity.py
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
       - run: rustup target add wasm32-wasip1
       - name: Cache cargo

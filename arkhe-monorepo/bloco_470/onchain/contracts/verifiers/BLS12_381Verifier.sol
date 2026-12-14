@@ -39,28 +39,18 @@ contract BLS12_381Verifier {
     bytes32 public constant DOMAIN_SEPARATOR = keccak256("ARKHE_BLOCO470_BLS12_381_V15");
 
     // Módulo do corpo base Fp de BLS12-381 em 64 bytes big-endian (16 bytes zero + 48 bytes).
-    uint256 private constant BLS12_381_P_HI =
-        0x000000000000000000000000000000001a0111ea397fe69a4b1ba7b6434bacd7;
-    uint256 private constant BLS12_381_P_LO =
-        0x64774b84f38512bf6730d2a0f6b0f6241eabfffeb153ffffb9feffffffffaaab;
+    uint256 private constant BLS12_381_P_HI = 0x000000000000000000000000000000001a0111ea397fe69a4b1ba7b6434bacd7;
+    uint256 private constant BLS12_381_P_LO = 0x64774b84f38512bf6730d2a0f6b0f6241eabfffeb153ffffb9feffffffffaaab;
 
     // Negativo do gerador canônico G2 de BLS12-381 (-G2) no formato EIP-2537 (256 bytes).
-    bytes32 private constant NEG_G2_X0_HI =
-        0x00000000000000000000000000000000024aa2b2f08f0a91260805272dc51051;
-    bytes32 private constant NEG_G2_X0_LO =
-        0xc6e47ad4fa403b02b4510b647ae3d1770bac0326a805bbefd48056c8c121bdb8;
-    bytes32 private constant NEG_G2_X1_HI =
-        0x0000000000000000000000000000000013e02b6052719f607dacd3a088274f65;
-    bytes32 private constant NEG_G2_X1_LO =
-        0x596bd0d09920b61ab5da61bbdc7f5049334cf11213945d57e5ac7d055d042b7e;
-    bytes32 private constant NEG_G2_Y0_HI =
-        0x000000000000000000000000000000000d1b3cc2c7027888be51d9ef691d77bc;
-    bytes32 private constant NEG_G2_Y0_LO =
-        0xb679afda66c73f17f9ee3837a55024f78c71363275a75d75d86bab79f74782aa;
-    bytes32 private constant NEG_G2_Y1_HI =
-        0x0000000000000000000000000000000013fa4d4a0ad8b1ce186ed5061789213d;
-    bytes32 private constant NEG_G2_Y1_LO =
-        0x993923066dddaf1040bc3ff59f825c78df74f2d75467e25e0f55f8a00fa030ed;
+    bytes32 private constant NEG_G2_X0_HI = 0x00000000000000000000000000000000024aa2b2f08f0a91260805272dc51051;
+    bytes32 private constant NEG_G2_X0_LO = 0xc6e47ad4fa403b02b4510b647ae3d1770bac0326a805bbefd48056c8c121bdb8;
+    bytes32 private constant NEG_G2_X1_HI = 0x0000000000000000000000000000000013e02b6052719f607dacd3a088274f65;
+    bytes32 private constant NEG_G2_X1_LO = 0x596bd0d09920b61ab5da61bbdc7f5049334cf11213945d57e5ac7d055d042b7e;
+    bytes32 private constant NEG_G2_Y0_HI = 0x000000000000000000000000000000000d1b3cc2c7027888be51d9ef691d77bc;
+    bytes32 private constant NEG_G2_Y0_LO = 0xb679afda66c73f17f9ee3837a55024f78c71363275a75d75d86bab79f74782aa;
+    bytes32 private constant NEG_G2_Y1_HI = 0x0000000000000000000000000000000013fa4d4a0ad8b1ce186ed5061789213d;
+    bytes32 private constant NEG_G2_Y1_LO = 0x993923066dddaf1040bc3ff59f825c78df74f2d75467e25e0f55f8a00fa030ed;
 
     // Chave pública G2 confiável fixada em estado imutável (8 palavras = 256 bytes).
     bytes32 private immutable _vkX0Hi;
@@ -113,10 +103,7 @@ contract BLS12_381Verifier {
         }
 
         // Valida que cada coordenada Fp possui padding canônico (16 bytes zero) e valor < p.
-        if (
-            !_isValidFp(x0Hi, x0Lo) || !_isValidFp(x1Hi, x1Lo) || !_isValidFp(y0Hi, y0Lo)
-                || !_isValidFp(y1Hi, y1Lo)
-        ) {
+        if (!_isValidFp(x0Hi, x0Lo) || !_isValidFp(x1Hi, x1Lo) || !_isValidFp(y0Hi, y0Lo) || !_isValidFp(y1Hi, y1Lo)) {
             revert InvalidFieldElement();
         }
 
@@ -134,9 +121,7 @@ contract BLS12_381Verifier {
 
     /// @notice Retorna a chave pública G2 imutável fixada neste verificador (256 bytes).
     function verifyingKey() public view returns (bytes memory) {
-        return abi.encodePacked(
-            _vkX0Hi, _vkX0Lo, _vkX1Hi, _vkX1Lo, _vkY0Hi, _vkY0Lo, _vkY1Hi, _vkY1Lo
-        );
+        return abi.encodePacked(_vkX0Hi, _vkX0Lo, _vkX1Hi, _vkX1Lo, _vkY0Hi, _vkY0Lo, _vkY1Hi, _vkY1Lo);
     }
 
     /// @notice Deriva o ponto G1 correspondente a `message` via separação de domínio e precompile 0x10.
@@ -150,10 +135,7 @@ contract BLS12_381Verifier {
     /// @param signature Ponto G1 de assinatura (128 bytes EIP-2537, não-nulo).
     /// @param publicInput Entrada pública vinculada criptograficamente ao pareamento.
     /// @return ok Verdadeiro apenas se a assinatura for válida para `publicInput[0]` e `verifyingKey`.
-    function verify(bytes calldata signature, bytes32[1] memory publicInput)
-        external
-        returns (bool ok)
-    {
+    function verify(bytes calldata signature, bytes32[1] memory publicInput) external returns (bool ok) {
         ok = _verifySignature(signature, publicInput[0]);
         emit Verified(msg.sender, ok, publicInput[0]);
     }
@@ -162,16 +144,11 @@ contract BLS12_381Verifier {
     /// @dev Envia um par válido de pontos no infinito (384 bytes zerados): na EIP-2537,
     ///      e(O_G1, O_G2) == 1 retorna 32 bytes com valor 1; sem precompile retorna vazio.
     function isEip2537Active() public view returns (bool) {
-        (bool success, bytes memory out) =
-            BLS12_PAIRING_CHECK.staticcall(new bytes(PAIRING_PAIR_LENGTH));
+        (bool success, bytes memory out) = BLS12_PAIRING_CHECK.staticcall(new bytes(PAIRING_PAIR_LENGTH));
         return success && out.length == 32 && abi.decode(out, (uint256)) == 1;
     }
 
-    function _verifySignature(bytes calldata signature, bytes32 message)
-        private
-        view
-        returns (bool)
-    {
+    function _verifySignature(bytes calldata signature, bytes32 message) private view returns (bool) {
         if (signature.length != G1_POINT_LENGTH) {
             return false;
         }
@@ -190,9 +167,7 @@ contract BLS12_381Verifier {
         // Monta os 2 pares EIP-2537 (768 bytes):
         //   Par 1: (signature, -G2)
         //   Par 2: (H(publicInput[0]), verifyingKey)
-        bytes memory pairingInput = abi.encodePacked(
-            signature, _negG2(), messagePoint, verifyingKey()
-        );
+        bytes memory pairingInput = abi.encodePacked(signature, _negG2(), messagePoint, verifyingKey());
 
         // A precompile 0x0f executa verificação de pertencimento à curva e ao subgrupo primo.
         (bool success, bytes memory out) = BLS12_PAIRING_CHECK.staticcall(pairingInput);

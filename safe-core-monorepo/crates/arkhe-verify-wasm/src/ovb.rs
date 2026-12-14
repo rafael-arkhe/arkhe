@@ -226,23 +226,28 @@ fn derive_verdict_kind(ok: bool, phases: &[OvbPhaseReport]) -> OvbVerdictKind {
     }
 }
 
-/// Canonical English phase title for a stable OVB phase key.
-///
 /// Localized phase title for a stable OVB phase key resolved via `arkhe-l10n`
 /// for the requested `locale` (`pt-BR` default, `pt-PT`, or `en-US`).
+/// Falls back to `key` if the phase key is unknown or missing from the catalog.
 fn canonical_phase_label(key: &str, locale: Locale) -> &str {
-    match key {
-        "zip_parse" => t_for(locale, "ovb.phase.zip_parse"),
-        "manifest_cbor" => t_for(locale, "ovb.phase.manifest_cbor"),
-        "mldsa65_signature" => t_for(locale, "ovb.phase.mldsa65_signature"),
-        "bundle_id" => t_for(locale, "ovb.phase.bundle_id"),
-        "file_integrity" => t_for(locale, "ovb.phase.file_integrity"),
-        "wasm_digest" => t_for(locale, "ovb.phase.wasm_digest"),
-        "execution_policy" => t_for(locale, "ovb.phase.execution_policy"),
-        "afir_receipts" => t_for(locale, "ovb.phase.afir_receipts"),
-        "mmr_consistency" => t_for(locale, "ovb.phase.mmr_consistency"),
-        "final_verdict" => t_for(locale, "ovb.phase.final_verdict"),
-        _ => key,
+    let l10n_key = match key {
+        "zip_parse" => "ovb.phase.zip_parse",
+        "manifest_cbor" => "ovb.phase.manifest_cbor",
+        "mldsa65_signature" => "ovb.phase.mldsa65_signature",
+        "bundle_id" => "ovb.phase.bundle_id",
+        "file_integrity" => "ovb.phase.file_integrity",
+        "wasm_digest" => "ovb.phase.wasm_digest",
+        "execution_policy" => "ovb.phase.execution_policy",
+        "afir_receipts" => "ovb.phase.afir_receipts",
+        "mmr_consistency" => "ovb.phase.mmr_consistency",
+        "final_verdict" => "ovb.phase.final_verdict",
+        _ => return key,
+    };
+    let localized = t_for(locale, l10n_key);
+    if localized.is_empty() {
+        key
+    } else {
+        localized
     }
 }
 
@@ -3854,6 +3859,29 @@ mod tests {
         assert_eq!(report_pt_br.locale, "pt-BR");
         assert_eq!(report_pt_pt.locale, "pt-PT");
 
+        // All 10 phase labels match arkhe-l10n translations for each locale.
+        for (report, locale) in [
+            (&report_en, Locale::EnUs),
+            (&report_pt_br, Locale::PtBr),
+            (&report_pt_pt, Locale::PtPt),
+        ] {
+            assert_eq!(report.phases.len(), 10);
+            for phase in &report.phases {
+                let l10n_key = format!("ovb.phase.{}", phase.key);
+                assert_eq!(
+                    phase.label,
+                    t_for(locale, &l10n_key),
+                    "phase {} ({}) label mismatch for {}",
+                    phase.number,
+                    phase.key,
+                    locale.as_str()
+                );
+            }
+        }
+        assert_eq!(report_en.phases[4].label, "5. File integrity");
+        assert_eq!(report_pt_br.phases[4].label, "5. Integridade de arquivos");
+        assert_eq!(report_pt_pt.phases[4].label, "5. Integridade de ficheiros");
+
         // Phase 8 dynamic receipt labels are localized across locales.
         assert_eq!(
             report_en.phases[7].checks[1].label,
@@ -3868,8 +3896,22 @@ mod tests {
             "Recibo AFIR-02 (receipts/02.cbor)"
         );
 
-        // Structured codes and params are preserved across all locales while messages are localized.
+        // Structured codes and params are preserved identically across all locales while messages are localized.
         for report in [&report_en, &report_pt_br, &report_pt_pt] {
+            assert_eq!(report.code, report_en.code);
+            assert_eq!(report.params, report_en.params);
+            for (phase, phase_en) in report.phases.iter().zip(report_en.phases.iter()) {
+                assert_eq!(phase.code, phase_en.code);
+                assert_eq!(phase.params, phase_en.params);
+                for (check, check_en) in phase.checks.iter().zip(phase_en.checks.iter()) {
+                    assert_eq!(check.code, check_en.code);
+                    assert_eq!(check.params, check_en.params);
+                }
+            }
+            for (receipt, receipt_en) in report.receipts.iter().zip(report_en.receipts.iter()) {
+                assert_eq!(receipt.code, receipt_en.code);
+                assert_eq!(receipt.params, receipt_en.params);
+            }
             assert_eq!(
                 report.phases[4].code.as_deref(),
                 Some("OVB_DIGEST_MISMATCH")
@@ -3885,6 +3927,19 @@ mod tests {
             assert_eq!(
                 report.phases[8].checks[3].code.as_deref(),
                 Some("OVB_MMR_ROOT_MISMATCH")
+            );
+        }
+
+        // Default trust-root wrapper keeps canonical en-US output for CLI callers.
+        let report_default = verify_ovb_bundle_with_trust_root_inner(&tampered, Some(&tr_demo));
+        assert_eq!(report_default.locale, "en-US");
+        assert_eq!(report_default.phases[4].label, "5. File integrity");
+
+        // Unknown phase keys fall back safely to the raw key across all locales.
+        for locale in [Locale::EnUs, Locale::PtBr, Locale::PtPt] {
+            assert_eq!(
+                canonical_phase_label("unknown_phase_key", locale),
+                "unknown_phase_key"
             );
         }
 
@@ -3925,6 +3980,161 @@ mod tests {
                 .contains("at least 1 receipt is required"),
             "unexpected pack error: {pack_err}"
         );
+    }
+
+    #[test]
+    fn verify_ovb_bundle_with_locale_emits_structured_codes_for_all_legacy_fallback_errors() {
+        let make_zip = |entries: &[(&str, &[u8])]| -> Vec<u8> {
+            let mut cursor = Cursor::new(Vec::new());
+            {
+                let mut writer = ZipWriter::new(&mut cursor);
+                let opts =
+                    SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+                for (name, data) in entries {
+                    writer.start_file(*name, opts).expect("start zip entry");
+                    writer.write_all(data).expect("write zip entry");
+                }
+                writer.finish().expect("finish zip");
+            }
+            cursor.into_inner()
+        };
+
+        // 1. Archive size out of bounds (empty archive)
+        for locale in [Locale::EnUs, Locale::PtBr, Locale::PtPt] {
+            let report = verify_ovb_bundle_with_locale_inner(&[], None, locale);
+            assert_eq!(report.locale, locale.as_str());
+            assert_eq!(
+                report.code.as_deref(),
+                Some("OVB_ARCHIVE_SIZE_OUT_OF_BOUNDS")
+            );
+            assert_eq!(
+                report.phases[0].checks[0].code.as_deref(),
+                Some("OVB_ARCHIVE_SIZE_OUT_OF_BOUNDS")
+            );
+            assert!(report.phases[0].checks[0]
+                .params
+                .as_ref()
+                .is_some_and(|p| p.contains_key("bytes") && p.contains_key("max_bytes")));
+        }
+
+        // 2. Invalid ZIP
+        for locale in [Locale::EnUs, Locale::PtBr, Locale::PtPt] {
+            let report = verify_ovb_bundle_with_locale_inner(b"not-a-zip", None, locale);
+            assert_eq!(report.locale, locale.as_str());
+            assert_eq!(report.code.as_deref(), Some("OVB_INVALID_ZIP"));
+            assert_eq!(
+                report.phases[0].checks[0].code.as_deref(),
+                Some("OVB_INVALID_ZIP")
+            );
+            assert!(report.phases[0].checks[0]
+                .params
+                .as_ref()
+                .is_some_and(|p| p.contains_key("reason")));
+        }
+
+        // 3. Entry count out of bounds (empty ZIP with 0 entries)
+        let empty_zip = make_zip(&[]);
+        for locale in [Locale::EnUs, Locale::PtBr, Locale::PtPt] {
+            let report = verify_ovb_bundle_with_locale_inner(&empty_zip, None, locale);
+            assert_eq!(report.locale, locale.as_str());
+            assert_eq!(
+                report.code.as_deref(),
+                Some("OVB_ENTRY_COUNT_OUT_OF_BOUNDS")
+            );
+            assert_eq!(
+                report.phases[0].checks[1].code.as_deref(),
+                Some("OVB_ENTRY_COUNT_OUT_OF_BOUNDS")
+            );
+            assert!(report.phases[0].checks[1]
+                .params
+                .as_ref()
+                .is_some_and(|p| p.get("count").map(String::as_str) == Some("0")));
+        }
+
+        // 4. Invalid WASM header & invalid policy.cbor CBOR
+        let bad_wasm_and_policy = make_zip(&[
+            ("manifest.cbor", b"\xa0"),
+            ("manifest.sig", b"sig"),
+            ("policy.cbor", b""),
+            ("wasm/verify.wasm", b"not-wasm"),
+            ("receipts/01.cbor", b"\xa0"),
+        ]);
+        for locale in [Locale::EnUs, Locale::PtBr, Locale::PtPt] {
+            let report = verify_ovb_bundle_with_locale_inner(&bad_wasm_and_policy, None, locale);
+            assert_eq!(report.locale, locale.as_str());
+            assert_eq!(
+                report.phases[5].checks[0].code.as_deref(),
+                Some("OVB_WASM_HEADER_INVALID")
+            );
+            assert_eq!(
+                report.phases[6].checks[0].code.as_deref(),
+                Some("OVB_POLICY_CBOR_INVALID")
+            );
+        }
+
+        // 5. Manifest file digest invalid (both non-text and invalid hex)
+        let make_manifest_with_file_value = |file_val: CborValue| -> Vec<u8> {
+            let manifest = CborValue::Map(vec![
+                (CborValue::Text("version".into()), CborValue::Uint(2)),
+                (
+                    CborValue::Text("bundle_id".into()),
+                    CborValue::Text("aa".repeat(32)),
+                ),
+                (
+                    CborValue::Text("algorithm".into()),
+                    CborValue::Text("ML-DSA-65".into()),
+                ),
+                (
+                    CborValue::Text("signer_public_key".into()),
+                    CborValue::Bytes(vec![0xBB; 1952]),
+                ),
+                (
+                    CborValue::Text("files".into()),
+                    CborValue::Map(vec![(CborValue::Text("policy.cbor".into()), file_val)]),
+                ),
+            ]);
+            encode_canonical(&manifest)
+        };
+
+        let non_text_zip = make_zip(&[
+            (
+                "manifest.cbor",
+                &make_manifest_with_file_value(CborValue::Uint(42)),
+            ),
+            ("manifest.sig", b"sig"),
+            ("policy.cbor", b"\xa0"),
+            ("wasm/verify.wasm", b"\0asm\x01\x00\x00\x00"),
+            ("receipts/01.cbor", b"\xa0"),
+        ]);
+        let bad_hex_zip = make_zip(&[
+            (
+                "manifest.cbor",
+                &make_manifest_with_file_value(CborValue::Text("not-hex".into())),
+            ),
+            ("manifest.sig", b"sig"),
+            ("policy.cbor", b"\xa0"),
+            ("wasm/verify.wasm", b"\0asm\x01\x00\x00\x00"),
+            ("receipts/01.cbor", b"\xa0"),
+        ]);
+
+        for zip_bytes in [&non_text_zip, &bad_hex_zip] {
+            for locale in [Locale::EnUs, Locale::PtBr, Locale::PtPt] {
+                let report = verify_ovb_bundle_with_locale_inner(zip_bytes, None, locale);
+                assert_eq!(report.locale, locale.as_str());
+                assert_eq!(
+                    report.phases[1].checks[2].code.as_deref(),
+                    Some("OVB_MANIFEST_FILE_DIGEST_INVALID")
+                );
+                assert_eq!(
+                    report.phases[1].checks[2]
+                        .params
+                        .as_ref()
+                        .and_then(|p| p.get("path"))
+                        .map(String::as_str),
+                    Some("policy.cbor")
+                );
+            }
+        }
     }
 
     #[test]

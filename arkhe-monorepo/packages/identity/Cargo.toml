@@ -22,6 +22,9 @@ std = [
     "bs58?/std",
 ]
 no_std = []
+# Janela controlada de verificação dual para assinaturas legadas com contexto vazio (&[]).
+# Remoção planejada após 2027-06-30T00:00:00Z. Nunca expõe assinatura com contexto vazio.
+legacy-empty-ctx-verify = []
 flock = ["std", "dep:hex", "hex?/std", "dep:serde", "dep:serde_json", "serde_json?/std"]
 qdrant-resolver = [
     "std",

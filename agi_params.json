@@ -20,5 +20,9 @@
   "max_goal_drift": 0.05,
   "preference_consistency_floor": 0.85,
   "meta_max_generalization_gap": 0.1,
-  "causal_intervention_max_error": 0.05
+  "causal_intervention_max_error": 0.05,
+  "max_spectral_norm": 2.51,
+  "max_lipschitz_bound": 10.0,
+  "max_ibp_radius": 0.5,
+  "max_meta_drift": 5.0
 }

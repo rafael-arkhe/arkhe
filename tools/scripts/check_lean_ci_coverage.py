@@ -25,8 +25,11 @@ import json
 import re
 import subprocess
 import sys
+from collections import deque
 from pathlib import Path
 from typing import Any
+
+import tomllib
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -44,6 +47,10 @@ LAKEFILE_NAMES = {"lakefile.toml", "lakefile.lean"}
 RELATIVE_MATHLIB_RE = re.compile(r"\.lake/packages/mathlib")
 MATHLIB_REQUIRE_RE = re.compile(r'name\s*=\s*"mathlib"|require\s+mathlib\b')
 CONTINUE_ON_ERROR_RE = re.compile(r"^continue-on-error:\s*true\b")
+LEAN_IMPORT_RE = re.compile(
+    r"^\s*(?:(?:public|private|meta)\s+)*import\s+(?:all\s+)?([A-Za-z0-9_'.]+)",
+    re.MULTILINE,
+)
 
 
 def _normalize_pkg(raw: str) -> str:
@@ -85,13 +92,238 @@ def discover_lean_files(root: Path) -> set[str]:
     return lean_files
 
 
-def _is_inside_package(rel_path: str, packages: set[str]) -> bool:
+def find_enclosing_package(rel_path: str, packages: set[str]) -> str | None:
+    """Return the deepest enclosing Lake package for ``rel_path``, or ``None``."""
+    best: str | None = None
+    best_depth = -1
     for pkg in packages:
         if pkg == ".":
-            return True
-        if rel_path.startswith(pkg + "/"):
-            return True
-    return False
+            depth = 0
+        elif rel_path.startswith(pkg + "/"):
+            depth = len(Path(pkg).parts)
+        else:
+            continue
+        if depth > best_depth:
+            best = pkg
+            best_depth = depth
+    return best
+
+
+def _is_inside_package(rel_path: str, packages: set[str]) -> bool:
+    return find_enclosing_package(rel_path, packages) is not None
+
+
+def _strip_lean_comments_and_strings(src: str) -> str:
+    """Strip Lean line comments, nested block comments, and string literals."""
+    out: list[str] = []
+    i = 0
+    n = len(src)
+    block_depth = 0
+    in_string = False
+
+    while i < n:
+        if in_string:
+            if src[i] == "\\" and i + 1 < n:
+                if src[i + 1] == "\n":
+                    out.append("\n")
+                i += 2
+                continue
+            if src[i] == '"':
+                in_string = False
+                out.append(" ")
+            elif src[i] == "\n":
+                out.append("\n")
+            i += 1
+            continue
+
+        if block_depth > 0:
+            if src[i : i + 2] == "/-":
+                block_depth += 1
+                i += 2
+                continue
+            if src[i : i + 2] == "-/":
+                block_depth -= 1
+                i += 2
+                continue
+            if src[i] == "\n":
+                out.append("\n")
+            i += 1
+            continue
+
+        if src[i : i + 2] == "--":
+            while i < n and src[i] != "\n":
+                i += 1
+            continue
+
+        if src[i : i + 2] == "/-":
+            block_depth = 1
+            i += 2
+            continue
+
+        if src[i] == "'" and i + 2 < n and src[i + 1] == '"' and src[i + 2] == "'":
+            out.append("   ")
+            i += 3
+            continue
+
+        if src[i] == '"':
+            in_string = True
+            out.append(" ")
+            i += 1
+            continue
+
+        out.append(src[i])
+        i += 1
+
+    return "".join(out)
+
+
+def _extract_lean_imports(src: str) -> list[str]:
+    """Return imported Lean module names from ``src`` (ignoring comments/strings)."""
+    cleaned = _strip_lean_comments_and_strings(src)
+    return LEAN_IMPORT_RE.findall(cleaned)
+
+
+def _match_lake_glob(glob_pattern: str, modules: set[str]) -> set[str]:
+    """Expand a Lake module glob (``Mod``, ``Mod.*``, or ``Mod.+``) against ``modules``."""
+    if glob_pattern.endswith(".+"):
+        base = glob_pattern[:-2]
+        return {m for m in modules if m == base or m.startswith(base + ".")}
+    if glob_pattern.endswith(".*"):
+        base = glob_pattern[:-2]
+        return {m for m in modules if m.startswith(base + ".")}
+    return {glob_pattern} if glob_pattern in modules else set()
+
+
+def _normalize_src_dir(raw: Any) -> str:
+    val = str(raw or "").strip().strip("/")
+    return "" if val in ("", ".") else val
+
+
+def _build_module_map_for_src_dir(
+    pkg: str,
+    module_files: set[str],
+    src_dir: str,
+) -> dict[str, str]:
+    """Map Lean module names to repo-relative file paths for a given package ``srcDir``."""
+    mod_map: dict[str, str] = {}
+    src_prefix = Path(src_dir) if src_dir else None
+    for rel in module_files:
+        rel_in_pkg = Path(rel) if pkg == "." else Path(rel).relative_to(pkg)
+        if src_prefix is not None:
+            try:
+                rel_in_src = rel_in_pkg.relative_to(src_prefix)
+            except ValueError:
+                continue
+        else:
+            rel_in_src = rel_in_pkg
+        mod_name = ".".join(rel_in_src.with_suffix("").parts)
+        mod_map[mod_name] = rel
+    return mod_map
+
+
+def check_package_build_reachability(
+    root: Path,
+    pkg: str,
+    pkg_lean_files: set[str],
+) -> list[str]:
+    """Verify every ``.lean`` file in ``pkg`` is reachable from ``lakefile.toml`` ``defaultTargets``."""
+    module_files = {f for f in pkg_lean_files if Path(f).name != "lakefile.lean"}
+    if not module_files:
+        return []
+
+    pkg_dir = root if pkg == "." else root / pkg
+    lakefile_toml = pkg_dir / "lakefile.toml"
+    if not lakefile_toml.exists():
+        return [
+            f"Lake package '{pkg}' is missing lakefile.toml required for build reachability verification"
+        ]
+
+    try:
+        parsed = tomllib.loads(lakefile_toml.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as exc:
+        return [f"Failed to parse {pkg}/lakefile.toml: {exc}"]
+
+    errors: list[str] = []
+    pkg_src_dir = _normalize_src_dir(parsed.get("srcDir"))
+    raw_default_targets = parsed.get("defaultTargets", [])
+    if not isinstance(raw_default_targets, list):
+        return [f"{pkg}/lakefile.toml: 'defaultTargets' must be a list of target names"]
+    default_targets = [str(t) for t in raw_default_targets]
+
+    libs_by_name: dict[str, dict[str, Any]] = {}
+    for lib in parsed.get("lean_lib", []):
+        if isinstance(lib, dict) and "name" in lib:
+            libs_by_name[str(lib["name"])] = lib
+
+    exes_by_name: dict[str, dict[str, Any]] = {}
+    for exe in parsed.get("lean_exe", []):
+        if isinstance(exe, dict) and "name" in exe:
+            exes_by_name[str(exe["name"])] = exe
+
+    src_dirs: set[str] = {pkg_src_dir}
+    for target_cfg in (*libs_by_name.values(), *exes_by_name.values()):
+        src_dirs.add(_normalize_src_dir(target_cfg.get("srcDir", pkg_src_dir)))
+
+    src_dir_maps: dict[str, dict[str, str]] = {
+        sd: _build_module_map_for_src_dir(pkg, module_files, sd) for sd in src_dirs
+    }
+    all_mod_to_files: dict[str, set[str]] = {}
+    for mod_map in src_dir_maps.values():
+        for mod_name, rel_file in mod_map.items():
+            all_mod_to_files.setdefault(mod_name, set()).add(rel_file)
+
+    seed_files: set[str] = set()
+    for target_name in default_targets:
+        if target_name in libs_by_name:
+            lib = libs_by_name[target_name]
+            lib_src_dir = _normalize_src_dir(lib.get("srcDir", pkg_src_dir))
+            mod_map = src_dir_maps[lib_src_dir]
+            raw_roots = lib.get("roots")
+            roots = [str(r) for r in raw_roots] if isinstance(raw_roots, list) else [target_name]
+            for root_mod in roots:
+                if root_mod in mod_map:
+                    seed_files.add(mod_map[root_mod])
+            raw_globs = lib.get("globs")
+            if isinstance(raw_globs, list):
+                known_mods = set(mod_map)
+                for glob_pat in raw_globs:
+                    for matched_mod in _match_lake_glob(str(glob_pat), known_mods):
+                        seed_files.add(mod_map[matched_mod])
+        elif target_name in exes_by_name:
+            exe = exes_by_name[target_name]
+            exe_src_dir = _normalize_src_dir(exe.get("srcDir", pkg_src_dir))
+            mod_map = src_dir_maps[exe_src_dir]
+            exe_root = str(exe.get("root", target_name))
+            if exe_root in mod_map:
+                seed_files.add(mod_map[exe_root])
+        else:
+            errors.append(
+                f"{pkg}/lakefile.toml: defaultTargets references unknown target '{target_name}'"
+            )
+
+    visited: set[str] = set()
+    queue: deque[str] = deque(sorted(seed_files))
+    while queue:
+        rel_file = queue.popleft()
+        if rel_file in visited:
+            continue
+        visited.add(rel_file)
+        file_path = root / rel_file
+        if not file_path.exists():
+            continue
+        for imp in _extract_lean_imports(file_path.read_text(encoding="utf-8")):
+            for dep_file in all_mod_to_files.get(imp, ()):
+                if dep_file not in visited:
+                    queue.append(dep_file)
+
+    unbuilt = sorted(module_files - visited)
+    if unbuilt:
+        errors.append(
+            f"Unbuilt .lean file(s) in Lake package '{pkg}' "
+            "(not reachable from defaultTargets in lakefile.toml): " + ", ".join(unbuilt)
+        )
+
+    return errors
 
 
 def validate_standalone_manifest(
@@ -311,6 +543,15 @@ def main() -> int:
         root, all_lean_files, discovered
     )
     errors.extend(manifest_errors)
+
+    files_by_pkg: dict[str, set[str]] = {pkg: set() for pkg in discovered}
+    for rel_file in all_lean_files:
+        owner_pkg = find_enclosing_package(rel_file, discovered)
+        if owner_pkg is not None:
+            files_by_pkg[owner_pkg].add(rel_file)
+
+    for pkg in sorted(discovered):
+        errors.extend(check_package_build_reachability(root, pkg, files_by_pkg[pkg]))
 
     registered_set = set(registered_by_path)
     uncovered = sorted(discovered - registered_set)

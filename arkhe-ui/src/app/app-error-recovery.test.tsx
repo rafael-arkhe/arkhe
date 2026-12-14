@@ -9,6 +9,7 @@ import type {
   OvbBundleInput,
   OvbVerificationReport,
   VerifyApi,
+  VerifyWorkerLifecycleListener,
 } from './verify-adapter';
 import { readOvbBundleBytes } from './verify-protocol';
 

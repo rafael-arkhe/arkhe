@@ -101,7 +101,6 @@ describe('OVB navigation clarity and heading hierarchy', () => {
       totalChecks: 44,
       phases: [],
       receipts: [],
-      verdictKind: 'verified' as const,
       error: null,
       metadata: {
         formatVersion: 2,
@@ -114,7 +113,6 @@ describe('OVB navigation clarity and heading hierarchy', () => {
         receiptCount: 12,
         archiveBytes: 4096,
       },
-      error: null,
     }));
     loadVerifyMock.mockResolvedValue({
       verifyAttestation,
