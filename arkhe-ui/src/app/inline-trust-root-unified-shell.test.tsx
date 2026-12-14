@@ -352,17 +352,18 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
     expect(desktopTrigger).not.toBeNull();
     expect(desktopTrigger?.textContent).toContain(EN.trustRoots.presets.officialName);
 
-    // Open and close drawer on DesktopApp
+    // Clicking topbar pill on DesktopApp switches to the Trust Roots tab without opening a drawer
+    expect(desktopTrigger?.getAttribute('aria-haspopup')).toBeNull();
     click(desktopTrigger as HTMLElement);
     await flushMicrotasks();
-    expect(container.querySelector('[data-testid="trust-root-drawer"]')).not.toBeNull();
-    act(() => {
-      document.dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
-      );
-    });
-    await flushMicrotasks();
     expect(container.querySelector('[data-testid="trust-root-drawer"]')).toBeNull();
+    expect(
+      container.querySelector('[data-testid="nav-tab-trust-roots"]')?.getAttribute('aria-selected'),
+    ).toBe('true');
+
+    // Return to OVB tab to verify untrusted signer Manage button also routes to Trust Roots
+    click(container.querySelector('[data-testid="nav-tab-ovb"]') as HTMLElement);
+    await flushMicrotasks();
 
     // All 5 tabs exist
     expect(container.querySelector('[data-testid="nav-tab-ovb"]')).not.toBeNull();
@@ -386,9 +387,23 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
     expect(trustRootsTab?.getAttribute('aria-selected')).toBe('true');
     expect(container.querySelector('[data-testid="trust-roots-view"]')).not.toBeNull();
 
-    // Verify WASM validation error linkage in TrustRootsView
+    // Built-in preset locks #trust-root-manager-json until duplicated as a custom profile
     const textarea = container.querySelector<HTMLTextAreaElement>('#trust-root-manager-json');
     expect(textarea).not.toBeNull();
+    expect(textarea?.readOnly).toBe(true);
+    expect(container.querySelector('[data-testid="trust-root-readonly-banner"]')).not.toBeNull();
+
+    const duplicateBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="trust-root-duplicate-btn"]',
+    );
+    expect(duplicateBtn).not.toBeNull();
+    click(duplicateBtn as HTMLButtonElement);
+    await flushMicrotasks();
+
+    expect(textarea?.readOnly).toBe(false);
+    expect(container.querySelector('[data-testid="trust-root-readonly-banner"]')).toBeNull();
+
+    // Verify WASM validation error linkage in TrustRootsView on editable custom profile
     const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
     act(() => {
       if (textarea) {
@@ -407,11 +422,20 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
     expect(textarea?.getAttribute('aria-invalid')).toBe('true');
     expect(textarea?.getAttribute('aria-describedby')).toBe('trust-root-manager-json-error');
 
-    // Verify active profile select works back to default
+    // Verify active profile select switches back to default preset
     const select = container.querySelector<HTMLSelectElement>(
       '[data-testid="trust-root-profile-select"]',
     );
+    expect(select).not.toBeNull();
+    act(() => {
+      if (select) {
+        select.value = DEFAULT_PRESET_ID;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
+    await flushMicrotasks();
     expect(select?.value).toBe(DEFAULT_PRESET_ID);
+    expect(textarea?.readOnly).toBe(true);
 
     // Switch to Updates view
     click(container.querySelector('[data-testid="nav-tab-updates"]') as HTMLElement);
