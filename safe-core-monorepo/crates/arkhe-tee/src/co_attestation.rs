@@ -7,14 +7,15 @@
 //! domain-bound TEE attestation.
 
 use serde::{Deserialize, Serialize};
-use sha3::{Digest as _, Keccak256};
+use sha2::{Digest, Sha256};
 
-use crate::report_data::{derive_report_data_with_domain, REPORT_DATA_LEN};
+use crate::report_data::REPORT_DATA_LEN;
 use crate::types::{Digest32, ReportData64};
 
-/// Domain separation prefix shared across `arkhe-tee`, `arkhe-chain` CosmWasm,
-/// EVM (`WavsSgxTeeVerifier.sol`), and `quadratic-agi` off-chain prover/relayer pipelines.
-pub const CO_ATTESTATION_DOMAIN: &[u8] = b"ARKHE-TEE-COATTEST-V1";
+/// Prefixo canônico de separação de domínio V2 compartilhado entre `arkhe-tee`,
+/// `arkhe-chain` CosmWasm (`proof-scheme-router`), `WavsSgxTeeVerifier.sol` (EVM)
+/// e `quadratic-agi`.
+pub const CO_ATTESTATION_DOMAIN: &[u8] = b"ARKHE-TEE-COATTEST-V2";
 
 /// Target on-chain verifier profile for TEE co-attestation `report_data` derivation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -128,21 +129,44 @@ pub struct TeeCoAttestationBundle {
     pub issued_at_secs: u64,
 }
 
-/// Derive the 64-byte TEE `report_data` binding `scheme`, `action_digest`, and
-/// `proof_digest`:
-/// `BLAKE3("ARKHE-TEE-COATTEST-V1" || scheme.as_tag() || action_digest || proof_digest)`
-/// zero-padded to 64 bytes.
+/// Deriva o `report_data` canônico V2 de 64 bytes vinculando `scheme_tag`,
+/// `action_digest` e `proof_digest`:
+/// `SHA-256("ARKHE-TEE-COATTEST-V2" || scheme_tag || action_digest || proof_digest)`
+/// nos primeiros 32 bytes, preenchido com zeros nos 32 bytes finais.
+///
+/// Compatível byte-a-byte com o pré-compilado nativo `sha256` (0x02) da EVM em
+/// `WavsSgxTeeVerifier.sol` e com `proof-scheme-router` em CosmWasm.
+pub fn derive_co_attestation_report_data_bytes(
+    scheme_tag: &[u8],
+    action_digest: &[u8; 32],
+    proof_digest: &[u8; 32],
+) -> [u8; REPORT_DATA_LEN] {
+    let mut hasher = Sha256::new();
+    hasher.update(CO_ATTESTATION_DOMAIN);
+    hasher.update(scheme_tag);
+    hasher.update(action_digest);
+    hasher.update(proof_digest);
+    let digest = hasher.finalize();
+
+    let mut out = [0u8; REPORT_DATA_LEN];
+    out[..32].copy_from_slice(&digest);
+    out
+}
+
+/// Deriva o `report_data` canônico V2 de 64 bytes para um [`ProofSchemeId`],
+/// `action_digest` e `proof_digest`:
+/// `SHA-256("ARKHE-TEE-COATTEST-V2" || scheme.as_tag() || action_digest || proof_digest)`
+/// preenchido com zeros até 64 bytes.
 pub fn derive_co_attestation_report_data(
     scheme: ProofSchemeId,
     action_digest: &Digest32,
     proof_digest: &Digest32,
 ) -> [u8; REPORT_DATA_LEN] {
-    let tag = scheme.as_tag().as_bytes();
-    let mut payload = Vec::with_capacity(tag.len() + 64);
-    payload.extend_from_slice(tag);
-    payload.extend_from_slice(action_digest.as_bytes());
-    payload.extend_from_slice(proof_digest.as_bytes());
-    derive_report_data_with_domain(CO_ATTESTATION_DOMAIN, &payload)
+    derive_co_attestation_report_data_bytes(
+        scheme.as_tag().as_bytes(),
+        action_digest.as_bytes(),
+        proof_digest.as_bytes(),
+    )
 }
 
 /// Derive the 32-byte EVM `reportDataDigest` matching `WavsSgxTeeVerifier.computeReportDataDigest`:
@@ -286,6 +310,23 @@ mod tests {
         assert_ne!(bls, pq);
         assert_ne!(bn, pq);
         assert!(bn[32..].iter().all(|&b| b == 0));
+
+        // Confirma paridade exata com SHA-256("ARKHE-TEE-COATTEST-V2" || tag || action || proof).
+        let mut expected = Sha256::new();
+        expected.update(b"ARKHE-TEE-COATTEST-V2");
+        expected.update(b"PROOF_SCHEME_BN254_GROTH16");
+        expected.update([0x55u8; 32]);
+        expected.update([0x77u8; 32]);
+        let expected_digest = expected.finalize();
+        assert_eq!(&bn[..32], expected_digest.as_slice());
+        assert_eq!(
+            bn,
+            derive_co_attestation_report_data_bytes(
+                b"PROOF_SCHEME_BN254_GROTH16",
+                &[0x55u8; 32],
+                &[0x77u8; 32],
+            )
+        );
     }
 
     #[test]

@@ -88,6 +88,9 @@ pub mod pqc {
         Ok((pk_vec, sk_vec))
     }
 
+    /// Contexto FIPS 204 nomeado registrado em `arkhe-verify-primitives` (`Fips204Context::IdentityV1`).
+    pub const FIPS204_CTX_IDENTITY_V1: &[u8] = b"arkhe-identity-v1";
+
     pub fn ml_dsa_65_sign(sk: &[u8], message: &[u8]) -> Result<Vec<u8>, IdentityError> {
         let signing_key = MlDsa65PrivateKey::from_bytes(sk)
             .map_err(|e| IdentityError::Pqc(format!("invalid sk: {e}")))?;

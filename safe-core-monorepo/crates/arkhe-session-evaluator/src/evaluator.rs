@@ -4,7 +4,10 @@ use crate::contradiction::{ContradictionDetector, ContradictionScorer};
 use crate::judge::{SanitizedTrajectory, SessionJudge, FAIL_CLOSED_SCORE_CAP};
 use crate::types::*;
 use crate::validation_detector::ValidationDetector;
+use arkhe_prompt_detector::{SemanticInjectionClassifier, DEFAULT_SEMANTIC_CLASSIFIER_TIMEOUT};
+use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::Duration;
 use tracing::{info, warn};
 
 const W_CAUSAL: f32 = 0.30;
@@ -12,6 +15,10 @@ const W_CONTRA: f32 = 0.25;
 const W_VALID: f32 = 0.20;
 const W_ARTIF: f32 = 0.25;
 const DEFAULT_MAX_TURN_CHARS: usize = 4_000;
+
+/// Delta máximo padrão permitido para elevação da pontuação causal pelo juiz
+/// do Estágio 2 acima da telemetria determinística do Estágio 1 (`s1.causal.score`).
+pub const DEFAULT_MAX_CAUSAL_UPLIFT: f32 = 0.25;
 
 /// Avaliador de sessão em dois estágios:
 /// - **Estágio 1**: telemetria determinística (`Turn.validation`, `Turn.causal_links`,
@@ -25,7 +32,10 @@ pub struct SessionEvaluator {
     validation: ValidationDetector,
     artifact: ArtifactAnalyzer,
     judge: Option<Arc<dyn SessionJudge>>,
+    semantic_classifier: Option<Arc<dyn SemanticInjectionClassifier>>,
+    semantic_timeout: Duration,
     max_turn_chars: usize,
+    max_causal_uplift: f32,
 }
 
 impl SessionEvaluator {
@@ -38,7 +48,10 @@ impl SessionEvaluator {
             validation: ValidationDetector::new(),
             artifact: ArtifactAnalyzer,
             judge: None,
+            semantic_classifier: None,
+            semantic_timeout: DEFAULT_SEMANTIC_CLASSIFIER_TIMEOUT,
             max_turn_chars: DEFAULT_MAX_TURN_CHARS,
+            max_causal_uplift: DEFAULT_MAX_CAUSAL_UPLIFT,
         }
     }
 
@@ -48,6 +61,29 @@ impl SessionEvaluator {
             judge: Some(judge),
             ..Self::new()
         }
+    }
+
+    /// Configura um [`SemanticInjectionClassifier`] opcional para detecção híbrida
+    /// de contaminação na trajetória antes do Estágio 2.
+    pub fn with_semantic_classifier(
+        mut self,
+        classifier: Arc<dyn SemanticInjectionClassifier>,
+    ) -> Self {
+        self.semantic_classifier = Some(classifier);
+        self
+    }
+
+    /// Define o tempo limite estrito por chamada do classificador semântico.
+    pub fn with_semantic_timeout(mut self, timeout: Duration) -> Self {
+        self.semantic_timeout = timeout;
+        self
+    }
+
+    /// Define o delta máximo permitido entre `verdict.causal_coherence_score` e
+    /// `s1.causal.score` antes de acionar falha fechada.
+    pub fn with_max_causal_uplift(mut self, max_uplift: f32) -> Self {
+        self.max_causal_uplift = max_uplift.clamp(0.0, 1.0);
+        self
     }
 
     /// Replaces the contradiction scorer with a custom [`ContradictionScorer`] implementation.
@@ -104,7 +140,18 @@ impl SessionEvaluator {
         let mut judge_failed_closed = injection_tainted;
         let mut audit_rationale: Option<String> = None;
 
-        // Estágio 2 — juiz semântico fora de banda
+        // Sanitização híbrida da trajetória (Camada 0 + Camada 1 semântica opcional)
+        let sanitized = SanitizedTrajectory::from_trajectory_hybrid(
+            trajectory,
+            self.max_turn_chars,
+            self.semantic_classifier.as_deref(),
+            self.semantic_timeout,
+        )
+        .await;
+        let injection_tainted = sanitized.injection_tainted;
+        let valid_turn_ids: HashSet<&str> = sanitized.turns.iter().map(|t| t.id.as_str()).collect();
+
+        // Estágio 2 — juiz semântico fora de banda com validação dual-gate
         match &self.judge {
             Some(judge) => match judge.judge(&sanitized).await {
                 Ok(verdict) => {
@@ -135,6 +182,18 @@ impl SessionEvaluator {
                     if !verdict.rationale.trim().is_empty() {
                         audit_rationale = Some(verdict.rationale);
                     }
+                },
+                Err(err) => {
+                    warn!(
+                        session = %trajectory.id,
+                        error = %err,
+                        "Stage 2 judge failed; applying fail-closed cap"
+                    );
+                    judge_failed_closed = true;
+                    contra_score = 0.0;
+                    contra_details = "Estágio 2 indisponível (falha fechada aplicada).".to_string();
+                    contra_evidence.push(format!("Falha fechada do juiz: {err}"));
+                    audit_rationale = Some(format!("stage2_fail_closed: {err}"));
                 }
                 Err(err) => {
                     warn!(

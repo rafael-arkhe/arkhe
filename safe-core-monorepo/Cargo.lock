@@ -665,10 +665,13 @@ dependencies = [
 name = "arkhe-prompt-detector"
 version = "0.1.0"
 dependencies = [
+ "arkhe-inference",
  "arkhe-safe-core",
  "async-trait",
  "regex",
  "serde",
+ "serde_json",
+ "thiserror 1.0.69",
  "tokio",
  "unicode-normalization",
 ]
