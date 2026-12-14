@@ -20,12 +20,11 @@ NOTA DE AUDITORIA (honestidade):
 
 from __future__ import annotations
 
-import hashlib
 import json
 import random
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 # ============================================================================
@@ -54,8 +53,7 @@ SEVERITY: dict[str, int] = {
     "fabricated_data": 10,
 }
 
-DECISION_TYPE = ["approve", "minor_revision", "major_revision",
-                 "reject_resubmit", "reject"]
+DECISION_TYPE = ["approve", "minor_revision", "major_revision", "reject_resubmit", "reject"]
 
 REVIEW_DIMENSIONS = ["summary", "qualities", "insufficiencies", "potentialities"]
 
@@ -156,15 +154,18 @@ def recommend_decision(problems: list[str]) -> tuple[str, str]:
     if overall >= 0.85:
         return "approve", "Manuscrito com alta qualidade e contribuição clara."
     if overall >= 0.70:
-        return "minor_revision", ("Manuscrito com qualidades, mas com pequenos "
-                                  "ajustes de forma ou argumentação.")
+        return "minor_revision", (
+            "Manuscrito com qualidades, mas com pequenos ajustes de forma ou argumentação."
+        )
     if overall >= 0.50:
-        return "major_revision", ("Manuscrito com potencial, mas requer revisões "
-                                  "substantivas na estrutura ou análise.")
+        return "major_revision", (
+            "Manuscrito com potencial, mas requer revisões substantivas na estrutura ou análise."
+        )
     if overall >= 0.30:
         if can_be_resubmitted(problems):
-            return "reject_resubmit", ("Manuscrito com problemas estruturais, mas "
-                                       "com potencial para ressubmissão.")
+            return "reject_resubmit", (
+                "Manuscrito com problemas estruturais, mas com potencial para ressubmissão."
+            )
         return "reject", "Dados insuficientes para suportar as conclusões; rejeitado."
     return "reject", "Manuscrito não atende aos padrões mínimos de qualidade e contribuição."
 
@@ -187,8 +188,13 @@ class Manuscript:
         meta["removed"] = "authors"
         return Manuscript(
             id=f"ANON-{uuid.uuid4().hex[:6]}",
-            title=self.title, abstract=self.abstract, text=self.text,
-            authors=[], metadata=meta, version=self.version)
+            title=self.title,
+            abstract=self.abstract,
+            text=self.text,
+            authors=[],
+            metadata=meta,
+            version=self.version,
+        )
 
 
 @dataclass
@@ -242,19 +248,17 @@ class PeerReviewEngine:
 
     # ---- geradores de id ----
     def _msid(self) -> str:
-        return f"MS-{int(time.time()*1000)}-{self._rand.randint(1000,9999)}"
+        return f"MS-{int(time.time() * 1000)}-{self._rand.randint(1000, 9999)}"
 
     def _rvid(self) -> str:
-        return f"RV-{int(time.time()*1000)}-{self._rand.randint(1000,9999)}"
+        return f"RV-{int(time.time() * 1000)}-{self._rand.randint(1000, 9999)}"
 
     def _revid(self) -> str:
-        return f"REV-{int(time.time()*1000)}-{self._rand.randint(1000,9999)}"
+        return f"REV-{int(time.time() * 1000)}-{self._rand.randint(1000, 9999)}"
 
     # ---- manuscritos ----
-    def create_manuscript(self, title, abstract, text, authors,
-                          metadata) -> Manuscript:
-        ms = Manuscript(self._msid(), title, abstract, text, list(authors),
-                        dict(metadata))
+    def create_manuscript(self, title, abstract, text, authors, metadata) -> Manuscript:
+        ms = Manuscript(self._msid(), title, abstract, text, list(authors), dict(metadata))
         self.manuscripts[ms.id] = ms
         return ms
 
@@ -311,11 +315,15 @@ class PeerReviewEngine:
 
         # 4 elementos do parecer (espelha generate_structured_review/5)
         summary = {
-            "title": ms.title, "abstract": ms.abstract,
+            "title": ms.title,
+            "abstract": ms.abstract,
             "length": len(ms.text),
-            "main_argument": ("main argument identified" if (
-                _has(ms.text, "argumento") or _has(ms.text, "conclusão"))
-                else "not explicitly stated")}
+            "main_argument": (
+                "main argument identified"
+                if (_has(ms.text, "argumento") or _has(ms.text, "conclusão"))
+                else "not explicitly stated"
+            ),
+        }
         qualities = [p for p in problems if SEVERITY[p] <= 3]
         insufficiencies = [p for p in problems if SEVERITY[p] >= 6]
         potentials = [p for p in problems if 4 <= SEVERITY[p] < 6]
@@ -323,28 +331,40 @@ class PeerReviewEngine:
         # qualidade do parecer (4 dimensões, aleatoriedade com seed)
         qdims = self._review_quality_dimensions()
         qoverall = sum(s for _, s in qdims) / len(qdims)
-        qstatus = ("excellent" if qoverall >= 0.7 else
-                   "adequate" if qoverall >= 0.5 else "needs_improvement")
+        qstatus = (
+            "excellent"
+            if qoverall >= 0.7
+            else "adequate"
+            if qoverall >= 0.5
+            else "needs_improvement"
+        )
 
         now = time.time()
-        review = Review(self._revid(), ms_id, reviewer_id, scores, problems,
-                        decision, qoverall, now)
+        review = Review(
+            self._revid(), ms_id, reviewer_id, scores, problems, decision, qoverall, now
+        )
         self.reviews.append(review)
 
         # atualiza estatísticas do parecerista (simulação de aceite)
-        self._update_reviewer_stats(reviewer_id, qoverall, 14.0,
-                                    decision == "approve")
+        self._update_reviewer_stats(reviewer_id, qoverall, 14.0, decision == "approve")
 
         return {
-            "manuscript_id": ms_id, "reviewer_id": reviewer_id,
-            "reviewer_name": rv.name, "title": ms.title, "version": ms.version,
-            "summary": summary, "qualities": qualities,
-            "insufficiencies": insufficiencies, "potentials": potentials,
-            "problems": problems, "scores": scores, "overall": overall,
-            "weighted_score": weighted, "decision": decision,
+            "manuscript_id": ms_id,
+            "reviewer_id": reviewer_id,
+            "reviewer_name": rv.name,
+            "title": ms.title,
+            "version": ms.version,
+            "summary": summary,
+            "qualities": qualities,
+            "insufficiencies": insufficiencies,
+            "potentials": potentials,
+            "problems": problems,
+            "scores": scores,
+            "overall": overall,
+            "weighted_score": weighted,
+            "decision": decision,
             "justification": justification,
-            "review_quality": {"dimensions": qdims, "overall": qoverall,
-                               "status": qstatus},
+            "review_quality": {"dimensions": qdims, "overall": qoverall, "status": qstatus},
             "timestamp": now,
         }
 
@@ -358,8 +378,12 @@ class PeerReviewEngine:
         q_dim = 0.6 + 0.4 * self._rand.random()
         i_dim = 0.5 + 0.5 * self._rand.random()
         p_dim = 0.5 + 0.5 * self._rand.random()
-        return [("summary", s_dim), ("qualities", q_dim),
-                ("insufficiencies", i_dim), ("potentialities", p_dim)]
+        return [
+            ("summary", s_dim),
+            ("qualities", q_dim),
+            ("insufficiencies", i_dim),
+            ("potentialities", p_dim),
+        ]
 
     # ---- editor ----
     def editor_decision(self, ms_id, decision, justification, editor_id):
@@ -367,22 +391,25 @@ class PeerReviewEngine:
         return self.editor_decisions[ms_id]
 
     def resolve_conflict(self, ms_id, editor_id) -> str:
-        decisions = [r.decision for r in self.reviews
-                     if r.manuscript_id == ms_id]
+        decisions = [r.decision for r in self.reviews if r.manuscript_id == ms_id]
         unique = sorted(set(decisions))
         if len(unique) > 1:
             final = unique[0]
-            self.editor_decision(ms_id, final,
-                                 "Decisão editorial para resolver conflito",
-                                 editor_id)
+            self.editor_decision(
+                ms_id, final, "Decisão editorial para resolver conflito", editor_id
+            )
             return f"Conflito resolvido pelo editor. Decisão final: {final}"
         return "Nenhum conflito detectado."
 
     # ---- métricas ----
     def _update_reviewer_stats(self, reviewer_id, qscore, days, accepted):
         s = self.reviewer_stats[reviewer_id]
-        old_t, old_q, old_d, old_r = s["total"], s["avg_quality"], \
-            s["avg_time_days"], s["acceptance_rate"]
+        old_t, old_q, old_d, old_r = (
+            s["total"],
+            s["avg_quality"],
+            s["avg_time_days"],
+            s["acceptance_rate"],
+        )
         new_t = old_t + 1
         s["total"] = new_t
         s["avg_quality"] = (old_q * old_t + qscore) / new_t
@@ -428,8 +455,7 @@ class PeerReviewEngine:
         if not ms:
             return {}
         meta = ms.metadata
-        coi = not any(rv == reviewer_id
-                      for rv in meta.get("excluded_reviewers", []))
+        coi = not any(rv == reviewer_id for rv in meta.get("excluded_reviewers", []))
         ai = meta.get("ai_used", "no") == "yes"
         gdpr = meta.get("gdpr", "compliant") == "compliant"
         cope = "plagiarism" not in detect_problems(ms.abstract, ms.text)
@@ -437,13 +463,22 @@ class PeerReviewEngine:
         icc = meta.get("icc_esomar", "yes") == "yes"
         overall = bool(coi and ai and gdpr)
         compliance = {
-            "conflict_of_interest_ok": coi, "ai_disclosed": ai,
-            "gdpr_compliant": gdpr, "cope_guidelines": cope,
-            "fapesp_code": fapesp, "icc_esomar": icc, "overall": overall}
-        self.ethics_log.append({"manuscript_id": ms_id,
-                                "reviewer_id": reviewer_id,
-                                "compliance": compliance,
-                                "timestamp": time.time()})
+            "conflict_of_interest_ok": coi,
+            "ai_disclosed": ai,
+            "gdpr_compliant": gdpr,
+            "cope_guidelines": cope,
+            "fapesp_code": fapesp,
+            "icc_esomar": icc,
+            "overall": overall,
+        }
+        self.ethics_log.append(
+            {
+                "manuscript_id": ms_id,
+                "reviewer_id": reviewer_id,
+                "compliance": compliance,
+                "timestamp": time.time(),
+            }
+        )
         return compliance
 
     # ---- integração 263 (personas sintéticas) ----
@@ -487,31 +522,43 @@ def run_demo_flow(seed: int = 42) -> dict:
     """Executa o fluxo editorial completo e retorna um resumo estruturado."""
     engine = PeerReviewEngine(seed=seed)
 
-    good_text = ("Apresentamos metodologia detalhada, dados empíricos robustos, "
-                 "análise estatística, contexto histórico e teoria; o framework "
-                 "empregado está bem fundamentado na bibliografia com muitas "
-                 "referências. Objetivo e pergunta de pesquisa são claros, e a "
-                 "narrativa é coerente, sem as lacunas típicas de manuscritos "
-                 "prematuros, com discussão substancial dos resultados.")
-    good_abs = ("Este artigo investiga o impacto da IA na avaliação acadêmica, "
-                "apresenta metodologia, dados e análise, define objetivos claros "
-                "e contribui para o avanço do campo de revisão por pares.")
+    good_text = (
+        "Apresentamos metodologia detalhada, dados empíricos robustos, "
+        "análise estatística, contexto histórico e teoria; o framework "
+        "empregado está bem fundamentado na bibliografia com muitas "
+        "referências. Objetivo e pergunta de pesquisa são claros, e a "
+        "narrativa é coerente, sem as lacunas típicas de manuscritos "
+        "prematuros, com discussão substancial dos resultados."
+    )
+    good_abs = (
+        "Este artigo investiga o impacto da IA na avaliação acadêmica, "
+        "apresenta metodologia, dados e análise, define objetivos claros "
+        "e contribui para o avanço do campo de revisão por pares."
+    )
 
     ms = engine.create_manuscript(
-        "O impacto da IA na avaliação acadêmica", good_abs, good_text,
+        "O impacto da IA na avaliação acadêmica",
+        good_abs,
+        good_text,
         ["Autor A", "Autor B"],
-        {"excluded_reviewers": [], "ai_used": "yes", "gdpr": "compliant",
-         "fapesp_compliant": "yes", "icc_esomar": "yes"})
+        {
+            "excluded_reviewers": [],
+            "ai_used": "yes",
+            "gdpr": "compliant",
+            "fapesp_compliant": "yes",
+            "icc_esomar": "yes",
+        },
+    )
 
     rv1 = engine.create_reviewer("Prof. Carlos Silva", "Metodologia")
-    rv2 = engine.create_reviewer("Dra. Ana Oliveira", "Teoria Política")
+    engine.create_reviewer("Dra. Ana Oliveira", "Teoria Política")
 
     engine.assign_reviewer(ms.id, rv1.id, "2026-12-01")
     report = engine.evaluate_manuscript(ms.id, rv1.id)
     ethics = engine.ethics_check(ms.id, rv1.id)
-    engine.editor_decision(ms.id, "minor_revision",
-                           "Revisões menores sugeridas pelo parecerista",
-                           "Editor-Chefe")
+    engine.editor_decision(
+        ms.id, "minor_revision", "Revisões menores sugeridas pelo parecerista", "Editor-Chefe"
+    )
     transp = engine.transparency_report(2026)
     synth = engine.synthetic_rework(ms.id, "p_001")
     rsi = engine.rsi_feedback_loop(ms.id)

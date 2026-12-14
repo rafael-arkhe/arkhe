@@ -1,18 +1,15 @@
 """Testes do QPE com ruído de frequência de plasma (DPDM)."""
 
-import numpy as np
 import pytest
-
 from arkhe_rf import QISKIT_OK
-
 from arkhe_rf.qpe_estimator import (  # noqa: E402
     add_plasma_phase_noise,
     run_qpe,
     run_qpe_with_plasma_noise,
 )
 
-
 # ------------------------- modelo de ruído (numpy puro) -------------------
+
 
 def test_noise_is_zero_for_uniform_plasma():
     n = add_plasma_phase_noise(0.25, density_perturb=0.0, n_est=6)
@@ -34,6 +31,7 @@ def test_k_noisy_stays_in_register_range():
 
 
 # ------------------------- circuito QPE (qiskit opcional) -----------------
+
 
 @pytest.mark.skipif(not QISKIT_OK, reason="Qiskit não disponível (extra 'quantum')")
 def test_run_qpe_recovers_well_aligned_phase():

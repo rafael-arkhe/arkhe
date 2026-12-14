@@ -136,9 +136,7 @@ def run_qpe_with_plasma_noise(
     result = run_qpe(unitary_phase, n_est, shots, seed)
 
     if float(density_perturb) > 0.0:
-        noise = add_plasma_phase_noise(
-            result["phi_estimated"], float(density_perturb), n_est
-        )
+        noise = add_plasma_phase_noise(result["phi_estimated"], float(density_perturb), n_est)
         result["phi_estimated"] = noise["phi_noisy"]
         result["k_decimal"] = noise["k_noisy"]
         result["confidence"] *= noise["confidence"]

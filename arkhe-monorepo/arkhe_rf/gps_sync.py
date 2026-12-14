@@ -57,16 +57,14 @@ class GPSSync:
     # ------------------------------------------------------------------
     def _open_gps(self, required: bool = False) -> bool:
         try:
-            from gps import gps, WATCH_ENABLE  # type: ignore
+            from gps import WATCH_ENABLE, gps  # type: ignore
 
             self._session = gps(mode=WATCH_ENABLE)
             self.mode = "gpsd"
             return True
         except Exception as exc:  # noqa: BLE001 — backend opcional
             if required:
-                raise RuntimeError(
-                    f"GPSd indisponível ({exc}). Use sim_mode=True ou instale 'gps'."
-                ) from exc
+                raise RuntimeError(f"GPSd indisponível ({exc}). Use sim_mode=True ou instale 'gps'.") from exc
             return False
 
     # ------------------------------------------------------------------
@@ -152,5 +150,4 @@ if __name__ == "__main__":
     print("backend:", gps.describe())
     p1 = gps.get_pps_timestamp()
     p2 = gps.get_pps_timestamp()
-    print("PPS:", p1, "→", p2, "| coerente:",
-          gps.within_tolerance(p1, p2), "| skew_ms:", gps.skew_ms())
+    print("PPS:", p1, "→", p2, "| coerente:", gps.within_tolerance(p1, p2), "| skew_ms:", gps.skew_ms())

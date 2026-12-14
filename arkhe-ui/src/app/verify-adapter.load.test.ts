@@ -300,4 +300,50 @@ describe('loadVerify memoization and worker lifecycle', () => {
 
     await expect(loadVerify({ mode: 'ephemeral' })).rejects.toThrow(/WebAssembly/i);
   });
+
+  it('default loadVerify() returns a single supervised persistent worker with onLifecycleChange and restart()', async () => {
+    const { loadVerify } = await import('./verify-adapter');
+
+    const first = loadVerify();
+    const worker1 = MockWorker.instances[0];
+    expect(MockWorker.instances).toHaveLength(1);
+    worker1.emitMessage({ type: 'ready' });
+    const api = await first;
+
+    expect(typeof api.onLifecycleChange).toBe('function');
+    expect(typeof api.restart).toBe('function');
+
+    const events: string[] = [];
+    const unsub = api.onLifecycleChange?.((ev) => events.push(ev.kind));
+
+    // Reuses the same single persistent worker across multiple calls
+    const p1 = api.validateTrustRoot('[]');
+    const p2 = api.validateTrustRoot('[]');
+    expect(MockWorker.instances).toHaveLength(1);
+    const req1 = worker1.posted[1];
+    const req2 = worker1.posted[2];
+    worker1.emitMessage({
+      type: 'trust-root-result',
+      id: req1 && 'id' in req1 ? req1.id : 1,
+      validation: { ok: true, keyCount: 0, fingerprints: [], error: null },
+    });
+    worker1.emitMessage({
+      type: 'trust-root-result',
+      id: req2 && 'id' in req2 ? req2.id : 2,
+      validation: { ok: true, keyCount: 0, fingerprints: [], error: null },
+    });
+    await Promise.all([p1, p2]);
+
+    // Manual restart terminates old worker and spawns a fresh one
+    const restartPromise = api.restart?.();
+    expect(worker1.terminated).toBe(true);
+    expect(MockWorker.instances).toHaveLength(2);
+    const worker2 = MockWorker.instances[1];
+    worker2.emitMessage({ type: 'ready' });
+    await restartPromise;
+    expect(events).toContain('ready');
+
+    unsub?.();
+    api.dispose();
+  });
 });

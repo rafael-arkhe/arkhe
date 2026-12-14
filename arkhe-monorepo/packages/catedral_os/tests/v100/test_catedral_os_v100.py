@@ -16,31 +16,40 @@ Validates:
 - EmbryonicAGI end-to-end (5-step ontogeny loop)
 """
 
-import asyncio
 import numpy as np
 import pytest
-torch = pytest.importorskip('torch')
-import torch.nn as nn
-import pytest
-import sys
-import os
 
-from catedral_os.orchestration.v100_orchestrator import (
-    PauliSpinor, SeifertFormMonitor, FractalCognitiveEngine,
-    ConsciousnessEngine, TrainingConfig, MuonOptimizer, UBAScheduler,
-    CognitiveModel, TopologicalSparseTrainer, CognitiveMRNA,
-    AsyncEventBus, EmbryonicAGI, SIGMA_X, SIGMA_Z, ASCIIDashboard,
+torch = pytest.importorskip("torch")
+
+import torch.nn as nn  # noqa: E402
+
+from catedral_os.orchestration.v100_orchestrator import (  # noqa: E402
+    SIGMA_X,
+    SIGMA_Z,
+    ASCIIDashboard,
+    AsyncEventBus,
+    CognitiveModel,
+    CognitiveMRNA,
+    ConsciousnessEngine,
+    EmbryonicAGI,
+    FractalCognitiveEngine,
+    MuonOptimizer,
+    PauliSpinor,
+    SeifertFormMonitor,
+    TopologicalSparseTrainer,
+    TrainingConfig,
+    UBAScheduler,
 )
-
 
 # ============================================================================ #
 # PAULI SPINOR                                                                  #
 # ============================================================================ #
 
+
 class TestPauliSpinor:
     def test_initial_state_normalization(self):
         s = PauliSpinor(3.0, 4.0)
-        assert abs(abs(s.alpha)**2 + abs(s.beta)**2 - 1.0) < 1e-10
+        assert abs(abs(s.alpha) ** 2 + abs(s.beta) ** 2 - 1.0) < 1e-10
 
     def test_coherence_up(self):
         s = PauliSpinor(1.0, 0.0)
@@ -51,14 +60,14 @@ class TestPauliSpinor:
         assert abs(s.coherence() - (-1.0)) < 1e-10
 
     def test_coherence_superposition(self):
-        s = PauliSpinor(1/np.sqrt(2), 1/np.sqrt(2))
+        s = PauliSpinor(1 / np.sqrt(2), 1 / np.sqrt(2))
         assert abs(s.coherence()) < 1e-10
 
     def test_cayley_unitarity(self):
         s = PauliSpinor(0.8, 0.6)
         H = SIGMA_Z * 0.1 + SIGMA_X * 0.05
         s2 = s.cayley_step(H, dt=0.05)
-        assert abs(abs(s2.alpha)**2 + abs(s2.beta)**2 - 1.0) < 1e-8
+        assert abs(abs(s2.alpha) ** 2 + abs(s2.beta) ** 2 - 1.0) < 1e-8
 
     def test_cayley_singular_raises(self):
         s = PauliSpinor(1.0, 0.0)
@@ -84,13 +93,14 @@ class TestPauliSpinor:
         assert abs(s.beta - s2.beta) < 1e-12
 
     def test_phase(self):
-        s = PauliSpinor(complex(np.cos(np.pi/4), np.sin(np.pi/4)), 1.0)
-        assert abs(s.phase() - np.pi/4) < 1e-8
+        s = PauliSpinor(complex(np.cos(np.pi / 4), np.sin(np.pi / 4)), 1.0)
+        assert abs(s.phase() - np.pi / 4) < 1e-8
 
 
 # ============================================================================ #
 # SEIFERT / MURASUGI                                                            #
 # ============================================================================ #
+
 
 class TestSeifertFormMonitor:
     def test_connected_graph_passes(self):
@@ -116,6 +126,7 @@ class TestSeifertFormMonitor:
 # FRACTAL COGNITIVE ENGINE                                                      #
 # ============================================================================ #
 
+
 class TestFractalCognitiveEngine:
     def test_small_perturbation_no_escape(self):
         engine = FractalCognitiveEngine(escape_radius=2.0, max_iter=5)
@@ -128,12 +139,13 @@ class TestFractalCognitiveEngine:
         s = PauliSpinor(0.5, 0.5)
         s2, escaped = engine.think(s, complex(10.0, 10.0))
         assert escaped
-        assert abs(abs(s2.alpha)**2 + abs(s2.beta)**2 - 1.0) < 1e-10
+        assert abs(abs(s2.alpha) ** 2 + abs(s2.beta) ** 2 - 1.0) < 1e-10
 
 
 # ============================================================================ #
 # CONSCIOUSNESS ENGINE                                                          #
 # ============================================================================ #
+
 
 class TestConsciousnessEngine:
     def test_high_coherence_triggers(self):
@@ -144,7 +156,7 @@ class TestConsciousnessEngine:
 
     def test_low_coherence_no_trigger(self):
         ce = ConsciousnessEngine(or_threshold=0.9)
-        s = PauliSpinor(1/np.sqrt(2), 1/np.sqrt(2))
+        s = PauliSpinor(1 / np.sqrt(2), 1 / np.sqrt(2))
         assert ce.check_collapse(s) is False
         assert ce.moments == 0
 
@@ -152,6 +164,7 @@ class TestConsciousnessEngine:
 # ============================================================================ #
 # MUON OPTIMIZER                                                                #
 # ============================================================================ #
+
 
 class TestMuonOptimizer:
     def test_step_reduces_loss(self):
@@ -173,6 +186,7 @@ class TestMuonOptimizer:
 # UBA SCHEDULER                                                                 #
 # ============================================================================ #
 
+
 class TestUBAScheduler:
     def test_monotonic_decay(self):
         model = nn.Linear(10, 10)
@@ -183,12 +197,13 @@ class TestUBAScheduler:
             sched.step()
             lrs.append(sched.get_last_lr()[0])
         for i in range(1, len(lrs)):
-            assert lrs[i] <= lrs[i-1] + 1e-10
+            assert lrs[i] <= lrs[i - 1] + 1e-10
 
 
 # ============================================================================ #
 # COGNITIVE MODEL                                                                #
 # ============================================================================ #
+
 
 class TestCognitiveModel:
     def test_forward_shape(self):
@@ -206,6 +221,7 @@ class TestCognitiveModel:
 # ============================================================================ #
 # TOPOLOGICAL SPARSE TRAINER                                                    #
 # ============================================================================ #
+
 
 class TestTopologicalSparseTrainer:
     def test_masks_created(self):
@@ -227,6 +243,7 @@ class TestTopologicalSparseTrainer:
 # ============================================================================ #
 # COGNITIVE mRNA                                                                 #
 # ============================================================================ #
+
 
 class TestCognitiveMRNA:
     def test_transcribe_and_revert(self):
@@ -253,26 +270,30 @@ class TestCognitiveMRNA:
 # ASYNC EVENT BUS                                                               #
 # ============================================================================ #
 
+
 class TestAsyncEventBus:
     @pytest.mark.asyncio
     async def test_publish_subscribe(self):
         bus = AsyncEventBus()
         results = []
+
         async def handler(data):
             results.append(data)
-        bus.subscribe('test', handler)
-        await bus.publish('test', 42)
+
+        bus.subscribe("test", handler)
+        await bus.publish("test", 42)
         assert results == [42]
 
     @pytest.mark.asyncio
     async def test_no_subscribers(self):
         bus = AsyncEventBus()
-        await bus.publish('nonexistent', None)
+        await bus.publish("nonexistent", None)
 
 
 # ============================================================================ #
 # EMBRYONIC AGI — END-TO-END                                                    #
 # ============================================================================ #
+
 
 class TestEmbryonicAGI:
     @pytest.mark.asyncio
@@ -281,22 +302,22 @@ class TestEmbryonicAGI:
         agi = EmbryonicAGI(config=cfg)
         await agi.ontogeny_loop(steps=5, render=False)
         assert agi.cycle == 5
-        assert len(agi.metrics['loss']) == 5
-        assert len(agi.metrics['topo_ok']) == 5
+        assert len(agi.metrics["loss"]) == 5
+        assert len(agi.metrics["topo_ok"]) == 5
 
     @pytest.mark.asyncio
     async def test_consciousness_accumulates(self):
         cfg = TrainingConfig(total_steps=100)
         agi = EmbryonicAGI(config=cfg)
         await agi.ontogeny_loop(steps=10, render=False)
-        assert agi.metrics['conscious_moments'] >= 0
+        assert agi.metrics["conscious_moments"] >= 0
 
     @pytest.mark.asyncio
     async def test_coherence_recorded(self):
         cfg = TrainingConfig(total_steps=100)
         agi = EmbryonicAGI(config=cfg)
         await agi.ontogeny_loop(steps=5, render=False)
-        for c in agi.metrics['coherence']:
+        for c in agi.metrics["coherence"]:
             assert -1.0 <= c <= 1.0
 
 
@@ -304,13 +325,14 @@ class TestEmbryonicAGI:
 # DASHBOARD (smoke)                                                             #
 # ============================================================================ #
 
+
 class TestASCIIDashboard:
     def test_render_no_crash(self):
         dash = ASCIIDashboard()
         metrics = {
-            'loss': [0.5, 0.4, 0.3],
-            'coherence': [0.8, 0.7, 0.6],
-            'topo_ok': [1, 1, 0],
-            'conscious_moments': 3,
+            "loss": [0.5, 0.4, 0.3],
+            "coherence": [0.8, 0.7, 0.6],
+            "topo_ok": [1, 1, 0],
+            "conscious_moments": 3,
         }
         dash.render(metrics, 0.75, 3, 10)

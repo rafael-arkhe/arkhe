@@ -459,6 +459,7 @@ export const PT_BR: MessageCatalog = {
         loadAnotherButton: 'Carregar outro .ovb',
         retryButton: 'Tentar verificação novamente',
       },
+      configureTrustRootButton: 'Configurar raiz de confiança',
       resultsTitle: 'Resultado da Verificação',
       reportLocaleLabel: (locale: string) => `Idioma do relatório: ${locale}`,
       verifyingLabel: 'Verificando pacote localmente…',
@@ -524,6 +525,7 @@ export const PT_BR: MessageCatalog = {
           title: 'Signatário não confiável (sem raiz de confiança autorizada)',
           description:
             'A integridade interna do pacote foi verificada, mas a chave pública ML-DSA-65 do signatário não está autorizada por nenhuma raiz de confiança ativa. Configure uma raiz de confiança antes de confiar neste pacote.',
+          configureTrustRootButton: 'Configurar raiz de confiança',
         },
         policy_violation: {
           title: 'Violação de política de execução',

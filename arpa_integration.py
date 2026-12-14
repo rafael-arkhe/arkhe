@@ -13,9 +13,9 @@
 #     é *provada* aqui — ver ARPAVerifiable.lean (axiomas nomeados do BLS-TSS).
 #
 # Modos:
-#   ARPA_UNIT_TEST (default): transporte fake determinístico. A assinatura
-#     EIP-1559 e a decodificação de eventos são exercitadas DE VERDADE (sem rede).
-#   else: transporte real via web3 (rpc_url/adaptor/consumer/key via env).
+#   Produção (default, fail-closed): transporte real via web3 (ARPA_RPC_URL obrigatório).
+#   Testes: injeção explícita via `transport=` em ARPARandcastClient
+#     (FakeTransport reside exclusivamente em tests/arpa_fake_transport.py).
 #
 # Invariantes: Eth-2 (data minimization — nenhum payload sai além do necessário),
 # Loopseal-2 (eventos on-chain são o ledger da aleatoriedade), Provenance-1
@@ -25,6 +25,7 @@
 import logging
 import os
 import time
+from typing import Any, Protocol, runtime_checkable
 
 logger = logging.getLogger(__name__)
 
@@ -71,45 +72,15 @@ ARPA_ADAPTERS = {
 CHAIN_IDS = {"ethereum-mainnet": 1, "base-mainnet": 8453, "sepolia": 11155111}
 
 
+@runtime_checkable
+class RPCTransport(Protocol):
+    """Protocolo de transporte JSON-RPC consumido por ARPARandcastClient."""
+
+    def make_request(self, method: str, params: Any) -> dict[str, Any]: ...
+
+
 def _is_hermetic() -> bool:
-    return os.environ.get("ARPA_UNIT_TEST", "1") != "0"
-
-
-# ---------------------------------------------------------------------------
-# Transporte fake determinístico (sem rede) — padrão bloco_483.
-# ---------------------------------------------------------------------------
-class FakeTransport:
-    """Responde eth_sendRawTransaction e eth_getLogs com dados sintéticos."""
-
-    def __init__(self, request_id_hex: str, randomness_int: int):
-        check = "0x" + request_id_hex.removeprefix("0x").lower().zfill(64)
-        rnd = f"{randomness_int:064x}"
-        ts = f"{1_752_540_000:064x}"
-        topic0 = "0x43bb0ea8184311848533a3793417198bab8a0c056ae1842abe24397adfc03b44"
-        self._logs = [
-            {
-                "address": "0x" + "42" * 20,
-                "topics": [topic0, check],
-                "data": "0x" + rnd + ts,
-                "blockNumber": "0x2d4b61",
-                "transactionHash": "0x" + "ab" * 32,
-                "transactionIndex": "0x0",
-                "logIndex": "0x5",
-                "blockHash": "0x" + "cd" * 32,
-                "removed": False,
-            }
-        ]
-
-    def make_request(self, method: str, params):  # noqa: ARG002
-        if method == "eth_getLogs":
-            return {"result": self._logs}
-        if method == "eth_sendRawTransaction":
-            return {"result": "0x" + "ab" * 32}
-        if method == "eth_getTransactionCount":
-            return {"result": "0x1"}
-        if method == "eth_gasPrice":
-            return {"result": "0x3b9aca00"}
-        raise NotImplementedError(method)
+    return os.environ.get("ARPA_UNIT_TEST", "0") == "1"
 
 
 class _RPCResponse(dict):
@@ -122,8 +93,8 @@ class ARPARandcastClient:
     """
     Cliente para o CatedralRandcastConsumer (ARPA Randcast).
 
-    Modo hermenético: constrói e ASSINA a transação EIP-1559 real (eth_account),
-    decodifica eventos com o ABI real, mas a rede é fake. Zero dependência de RPC.
+    Produção (default, fail-closed): exige `ARPA_RPC_URL` e conecta via `Web3.HTTPProvider`.
+    Testes: injete explicitamente um `RPCTransport` via parâmetro `transport=`.
     """
 
     def __init__(
@@ -131,8 +102,8 @@ class ARPARandcastClient:
         network: str = "base-mainnet",
         consumer_address: str | None = None,
         private_key: str | None = None,
+        transport: RPCTransport | None = None,
     ):
-
         from web3 import Web3
         from web3.middleware import (  # type: ignore[attr-defined]
             ExtraDataToPOAMiddleware,
@@ -148,13 +119,17 @@ class ARPARandcastClient:
         self.private_key = private_key or os.environ.get("ARPA_PRIVATE_KEY")
 
         self._w3 = Web3()
-        if _is_hermetic():
+        if transport is not None:
+            if not isinstance(transport, RPCTransport) or not callable(transport.make_request):
+                raise TypeError("transport deve implementar make_request(method, params) -> dict")
             self._w3.middleware_onion.inject(ExtraDataToPOAMiddleware, layer=0)
-            self._rpc = FakeTransport(
-                request_id_hex="cafebabecafebabecafebabecafebabecafebabecafebabecafebabecafebabe",
-                randomness_int=7032342083477022982271402651651555127564410957179645516121180568454384,
+            self._rpc = transport
+            self._fake_transport = bool(getattr(transport, "is_fake", False))
+        elif _is_hermetic():
+            raise ValueError(
+                "FakeTransport foi movido para escopo de testes; "
+                "injete 'transport=' explicitamente em ARPARandcastClient"
             )
-            self._fake_transport = True
         else:
             rpc_url = os.environ.get("ARPA_RPC_URL")
             if not rpc_url:
@@ -297,7 +272,7 @@ class ARPARandomnessProvider:
 # ---------------------------------------------------------------------------
 # Autoteste hermenético — GAP-1: semente nunca entra em Φ_C diretamente.
 # ---------------------------------------------------------------------------
-def _selftest() -> int:
+def _selftest(transport: RPCTransport | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     client = ARPARandcastClient(
         network="base-mainnet",
@@ -306,6 +281,7 @@ def _selftest() -> int:
             "ARPA_PRIVATE_KEY",
             "0x1111111111111111111111111111111111111111111111111111111111111111",
         ),
+        transport=transport,
     )
     provider = ARPARandomnessProvider(client)
 

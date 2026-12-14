@@ -107,7 +107,7 @@ class FrequencyGuard:
 
     def to_csv(self, csv_path: Union[str, Path]) -> None:
         """Exporta as faixas atuais para um arquivo CSV."""
-        with open(csv_path, 'w', encoding='utf-8') as f:
+        with open(csv_path, "w", encoding="utf-8") as f:
             writer = csv.writer(f)
             writer.writerow(["low_freq", "high_freq", "reason"])
             for low, high, reason in self.bands:

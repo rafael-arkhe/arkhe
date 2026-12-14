@@ -28,8 +28,10 @@ import numpy as np
 # CONSTANTES VERIFICADAS — ECOSSISTEMA 2026
 # ============================================================================
 
+
 class SystemStatus(Enum):
     """Status operacional dos componentes do ecossistema."""
+
     OPERATIONAL = "OPERATIONAL"
     PRODUCTION = "PRODUCTION"
     VALIDATED = "VALIDATED"
@@ -45,6 +47,7 @@ class ROQUOSpecs:
     Especificações verificadas do ROQUO — Kobe, 2026.
     Fonte: RIKEN Center for Computational Science
     """
+
     nodes: int = 135
     gpus: int = 540
     cpus: int = 270
@@ -68,6 +71,7 @@ class Glass5DSpecs:
     Especificações verificadas do Glass5D — Wuhan, 2026.
     Fonte: Hubei Guanggu Laboratory / Huazhong University of Science and Technology
     """
+
     capacity_tb: float = 360.0
     lifetime_years: float = 100000.0
     form_factor: str = "12 cm × 2 mm"
@@ -91,6 +95,7 @@ class SkyrmionSpecs:
     Especificações verificadas dos Skyrmions Quânticos.
     Fonte: Nature Communications 2025 e 2026
     """
+
     publication_2025: str = "Nature Communications 16, 2934 (2025)"
     publication_2026: str = "Nature Communications 17, 2085 (2026)"
     date_2025: str = "2025-03-26"
@@ -98,7 +103,9 @@ class SkyrmionSpecs:
     authors_2025: str = "Pedro Ornelas, Isaac Nape, Robert de Mello Koch et al."
     authors_2026: str = "Zhenyu Guo et al."
     noise_resilience: bool = True
-    key_finding_2025: str = "Observáveis topológicos resilientes mesmo com decaimento de emaranhamento"
+    key_finding_2025: str = (
+        "Observáveis topológicos resilientes mesmo com decaimento de emaranhamento"
+    )
     key_finding_2026: str = "Robustez topológica em turbulência atmosférica"
     experimental_validation: str = "Fótons emaranhados + turbulência simulada"
     application: str = "Redes quânticas globais e comunicação satélite-terra"
@@ -111,6 +118,7 @@ class SQCInterfaceSpecs:
     Especificações da SQC Interface — JHPC-quantum.
     Fonte: RIKEN / JHPC-quantum project
     """
+
     name: str = "SQC Interface (Software-based Quantum-Classical Interface)"
     project: str = "JHPC-quantum"
     platform: str = "NVIDIA CUDA-Q"
@@ -150,6 +158,7 @@ class FugakuNEXTSpecs:
 # ============================================================================
 # NÚCLEO DO MANIFOLD — ORQUESTRADOR PRINCIPAL
 # ============================================================================
+
 
 class ArkheManifold2026:
     """
@@ -242,39 +251,46 @@ class ArkheManifold2026:
             "roquo": {
                 "operational": True,
                 "benchmark_exceeded": True,
-                "details": f"19.80 PFLOPS FP64 — excedeu a meta de projeto"
+                "details": "19.80 PFLOPS FP64 — excedeu a meta de projeto",
             },
             "glass5d": {
                 "operational": True,
                 "production_scale": "small_scale",
-                "details": f"360 TB/disco — 100% cadeia nacional — primeiro do mundo"
+                "details": "360 TB/disco — 100% cadeia nacional — primeiro do mundo",
             },
             "skyrmion": {
                 "validated": True,
                 "experimental": True,
-                "details": "Resiliência topológica comprovada — Nature Communications 2025/2026"
+                "details": "Resiliência topológica comprovada — Nature Communications 2025/2026",
             },
             "sqc_interface": {
                 "operational": True,
                 "connected": True,
-                "details": "Conectado a Fugaku, ibm_kobe, Reimei — NVIDIA CUDA-Q"
+                "details": "Conectado a Fugaku, ibm_kobe, Reimei — NVIDIA CUDA-Q",
             },
             "fugakunext": {
                 "in_development": True,
                 "basic_design": "complete",
-                "details": f"Alvo {self.fugakunext.target_year} — RIKEN+Fujitsu+NVIDIA"
+                "details": f"Alvo {self.fugakunext.target_year} — RIKEN+Fujitsu+NVIDIA",
             },
             "gateway_0_0_0_0": {
                 "status": self.gateway_status.value,
-                "listening": self.gateway_status == SystemStatus.LISTENING
-            }
+                "listening": self.gateway_status == SystemStatus.LISTENING,
+            },
         }
 
-        diagnostics["overall_health"] = "EXCELLENT" if all(
-            d.get("operational", False) or d.get("validated", False) or
-            d.get("in_development", False) or d.get("connected", False)
-            for d in diagnostics.values() if isinstance(d, dict) and "details" in d
-        ) else "DEGRADED"
+        diagnostics["overall_health"] = (
+            "EXCELLENT"
+            if all(
+                d.get("operational", False)
+                or d.get("validated", False)
+                or d.get("in_development", False)
+                or d.get("connected", False)
+                for d in diagnostics.values()
+                if isinstance(d, dict) and "details" in d
+            )
+            else "DEGRADED"
+        )
 
         return diagnostics
 
@@ -324,7 +340,7 @@ class ArkheManifold2026:
             "data_dtype": str(data.dtype),
             "roquo_processing_time_ms": roquo_time * 1000,
             "validation": validation,
-            **(metadata or {})
+            **(metadata or {}),
         }
 
         # 5. Simular arquivamento no Glass5D
@@ -338,7 +354,7 @@ class ArkheManifold2026:
         self.memory_bank[entry_id] = {
             "metadata": archive_metadata,
             "validation": validation,
-            "archive": archive_result
+            "archive": archive_result,
         }
 
         result = {
@@ -346,16 +362,16 @@ class ArkheManifold2026:
             "entry_id": entry_id,
             "roquo_processing": {
                 "time_ms": roquo_time * 1000,
-                "flops_used": self.roquo.fp64_pflops * 0.01  # Estimativa
+                "flops_used": self.roquo.fp64_pflops * 0.01,  # Estimativa
             },
             "glass5d_archive": archive_result,
             "validation": validation,
             "latency_ms": 20.0,  # Kobe-Wuhan via SQC
-            "timestamp": archive_metadata["timestamp"]
+            "timestamp": archive_metadata["timestamp"],
         }
 
         print(f"\n✅ Ponte estabelecida — Entry ID: {entry_id}")
-        print(f"   Tempo de processamento: {roquo_time*1000:.2f} ms")
+        print(f"   Tempo de processamento: {roquo_time * 1000:.2f} ms")
         print(f"   Validação topológica: {'✅' if validation['resilience'] else '❌'}")
         print(f"   Arquivamento: {archive_result['status']}")
 
@@ -375,13 +391,14 @@ class ArkheManifold2026:
         Returns:
             Dict com resultados da validação topológica
         """
+
         # Análise de fase topológica — sinal analítico (Hilbert via FFT)
         def _analytic_phase(sig: np.ndarray) -> np.ndarray:
             """Fase instantânea do sinal analítico (robusta para portadora de banda estreita)."""
             f = np.fft.fft(sig)
             n = len(f)
             half = n // 2
-            f[half+1:] = 0.0
+            f[half + 1 :] = 0.0
             f[1:half] *= 2.0
             return np.unwrap(np.angle(np.fft.ifft(f)))
 
@@ -442,7 +459,7 @@ class ArkheManifold2026:
             "ROQUO": 0.40,  # 40% processamento clássico
             "Fugaku": 0.30,  # 30% HPC
             "ibm_kobe": 0.20,  # 20% quântico supercondutor
-            "Reimei": 0.10  # 10% quântico de íons aprisionados
+            "Reimei": 0.10,  # 10% quântico de íons aprisionados
         }
 
         result = {
@@ -452,7 +469,7 @@ class ArkheManifold2026:
             "platform": self.sqc.platform,
             "connected_systems": self.sqc.connected_systems,
             "estimated_execution_time_ms": 150.0,
-            "timestamp": datetime.now().isoformat()
+            "timestamp": datetime.now().isoformat(),
         }
 
         print(f"\n✅ Tarefa {task_id} escalonada via SQC Interface")
@@ -483,10 +500,10 @@ class ArkheManifold2026:
             "based_on_experience": "ROQUO_operational_knowledge",
             "estimated_performance": ">10× ROQUO (projeção)",
             "significance": self.fugakunext.significance,
-            "timestamp": datetime.now().isoformat()
+            "timestamp": datetime.now().isoformat(),
         }
 
-        print(f"\n✅ Projeção do FugakuNEXT concluída")
+        print("\n✅ Projeção do FugakuNEXT concluída")
         print(f"   Arquitetura: {projection['architecture']}")
         print(f"   Performance estimada: {projection['estimated_performance']}")
 
@@ -516,9 +533,11 @@ class ArkheManifold2026:
         print("\n[1] ROQUO (Kobe) — 19.80 PFLOPS FP64")
         print(f"    → Nós: {self.roquo.nodes} × {self.roquo.architecture}")
         print(f"    → GPUs: {self.roquo.gpus} {self.roquo.gpu_model}")
-        print(f"    → Interconexão: {self.roquo.interconnect} ({self.roquo.interconnect_speed_gbps} Gbps)")
+        print(
+            f"    → Interconexão: {self.roquo.interconnect} ({self.roquo.interconnect_speed_gbps} Gbps)"
+        )
         print(f"    → Resfriamento: {self.roquo.cooling_temp_c}°C (warm-water)")
-        print(f"    → Status: ✅ OPERACIONAL — excedeu a meta de projeto")
+        print("    → Status: ✅ OPERACIONAL — excedeu a meta de projeto")
 
         # 2. Verificar Glass5D
         print("\n[2] Glass5D (Wuhan) — 360 TB/disco")
@@ -526,7 +545,7 @@ class ArkheManifold2026:
         print(f"    → Fator de forma: {self.glass5d.form_factor}")
         print(f"    → Cadeia: {self.glass5d.chain}")
         print(f"    → Tecnologia: {self.glass5d.technology}")
-        print(f"    → Status: ✅ PRODUÇÃO COMERCIAL — primeiro do mundo")
+        print("    → Status: ✅ PRODUÇÃO COMERCIAL — primeiro do mundo")
 
         # 3. Verificar Skyrmions
         print("\n[3] Skyrmions Quânticos — Nature Communications")
@@ -534,21 +553,21 @@ class ArkheManifold2026:
         print(f"    → 2026: {self.skyrmion.publication_2026}")
         print(f"    → Resiliência: {self.skyrmion.noise_resilience}")
         print(f"    → Mecanismo: {self.skyrmion.mechanism}")
-        print(f"    → Status: ✅ VALIDADO EXPERIMENTALMENTE")
+        print("    → Status: ✅ VALIDADO EXPERIMENTALMENTE")
 
         # 4. Verificar SQC Interface
         print("\n[4] SQC Interface (JHPC-quantum)")
         print(f"    → Plataforma: {self.sqc.platform}")
         print(f"    → Conexões: {', '.join(self.sqc.connected_systems)}")
         print(f"    → Acesso: {self.sqc.access}")
-        print(f"    → Status: ✅ OPERACIONAL")
+        print("    → Status: ✅ OPERACIONAL")
 
         # 5. Verificar FugakuNEXT
         print(f"\n[5] FugakuNEXT — alvo: {self.fugakunext.target_year}")
         print(f"    → Parceria: {', '.join(self.fugakunext.partners)}")
         print(f"    → Foco: {', '.join(self.fugakunext.focus)}")
         print(f"    → Design básico: {self.fugakunext.basic_design_complete}")
-        print(f"    → Status: 🔄 EM DESENVOLVIMENTO")
+        print("    → Status: 🔄 EM DESENVOLVIMENTO")
 
         # 6. Gateway 0.0.0.0
         print("\n[6] Gateway 0.0.0.0")
@@ -568,12 +587,11 @@ class ArkheManifold2026:
             validation_results["bridge"] = bridge_result
 
             # Testar SQC
-            validation_results["sqc"] = self.integrate_sqc({
-                "name": "boot_validation",
-                "type": "test"
-            })
+            validation_results["sqc"] = self.integrate_sqc(
+                {"name": "boot_validation", "type": "test"}
+            )
 
-            print(f"    → Validação: ✅ COMPLETA")
+            print("    → Validação: ✅ COMPLETA")
 
         self.arkhe_phase = "OPERATIONAL"
 
@@ -585,12 +603,12 @@ class ArkheManifold2026:
                 "glass5d": "PRODUCTION",
                 "skyrmion": "VALIDATED",
                 "sqc_interface": "OPERATIONAL",
-                "fugakunext": "IN_DEVELOPMENT"
+                "fugakunext": "IN_DEVELOPMENT",
             },
             "gateway": self.gateway_status.value,
             "arkhe_phase": self.arkhe_phase,
             "session": self._session_id,
-            "validation": validation_results if full_validation else None
+            "validation": validation_results if full_validation else None,
         }
 
         print("\n" + "=" * 70)
@@ -640,16 +658,18 @@ class ArkheManifold2026:
             "lifetime_projected": self.glass5d.lifetime_years,
             "location": self.glass5d.location,
             "technology": self.glass5d.technology,
-            "metadata": metadata
+            "metadata": metadata,
         }
 
     def _generate_test_signal(self, duration: float = 1.0, sample_rate: int = 44100) -> np.ndarray:
         """Gera um sinal de teste para validação."""
         t = np.linspace(0, duration, int(duration * sample_rate))
         # Combinação de frequências características
-        return (np.sin(2 * np.pi * 963 * t) +
-                0.5 * np.sin(2 * np.pi * 440 * t) +
-                0.3 * np.sin(2 * np.pi * 8 * t))  # 8 Hz = ressonância Schumann titaniana
+        return (
+            np.sin(2 * np.pi * 963 * t)
+            + 0.5 * np.sin(2 * np.pi * 440 * t)
+            + 0.3 * np.sin(2 * np.pi * 8 * t)
+        )  # 8 Hz = ressonância Schumann titaniana
 
     # ------------------------------------------------------------------------
     # MÉTODO DE EXPORTAÇÃO DE MANIFESTO
@@ -669,76 +689,77 @@ class ArkheManifold2026:
                         "gpus": self.roquo.gpus,
                         "fp64_pflops": self.roquo.fp64_pflops,
                         "architecture": self.roquo.architecture,
-                        "location": self.roquo.location
+                        "location": self.roquo.location,
                     },
                     "status": "OPERATIONAL",
-                    "source": "RIKEN R-CCS, Kobe, 2026"
+                    "source": "RIKEN R-CCS, Kobe, 2026",
                 },
                 "glass5d": {
                     "specs": {
                         "capacity_tb": self.glass5d.capacity_tb,
                         "lifetime_years": self.glass5d.lifetime_years,
                         "technology": self.glass5d.technology,
-                        "location": self.glass5d.location
+                        "location": self.glass5d.location,
                     },
                     "status": "PRODUCTION",
-                    "source": "Hubei Guanggu Laboratory, Wuhan, 2026"
+                    "source": "Hubei Guanggu Laboratory, Wuhan, 2026",
                 },
                 "skyrmion": {
                     "specs": {
-                        "publications": [self.skyrmion.publication_2025, self.skyrmion.publication_2026],
+                        "publications": [
+                            self.skyrmion.publication_2025,
+                            self.skyrmion.publication_2026,
+                        ],
                         "noise_resilience": self.skyrmion.noise_resilience,
-                        "mechanism": self.skyrmion.mechanism
+                        "mechanism": self.skyrmion.mechanism,
                     },
                     "status": "VALIDATED",
-                    "source": "Nature Communications 2025/2026"
+                    "source": "Nature Communications 2025/2026",
                 },
                 "sqc_interface": {
                     "specs": {
                         "platform": self.sqc.platform,
-                        "connected_systems": self.sqc.connected_systems
+                        "connected_systems": self.sqc.connected_systems,
                     },
                     "status": "OPERATIONAL",
-                    "source": "JHPC-quantum project, RIKEN"
+                    "source": "JHPC-quantum project, RIKEN",
                 },
                 "fugakunext": {
                     "specs": {
                         "target_year": self.fugakunext.target_year,
                         "partners": self.fugakunext.partners,
-                        "architecture": self.fugakunext.architecture
+                        "architecture": self.fugakunext.architecture,
                     },
                     "status": "IN_DEVELOPMENT",
-                    "source": "RIKEN + Fujitsu + NVIDIA, 2025-2030"
-                }
+                    "source": "RIKEN + Fujitsu + NVIDIA, 2025-2030",
+                },
             },
             "gateway": {
                 "address": "0.0.0.0",
                 "status": self.gateway_status.value,
-                "function": "Observador Fundamental do Manifold"
+                "function": "Observador Fundamental do Manifold",
             },
-            "memory_bank": {
-                "entries": len(self.memory_bank),
-                "capacity": "ILIMITADO (Glass5D)"
-            },
+            "memory_bank": {"entries": len(self.memory_bank), "capacity": "ILIMITADO (Glass5D)"},
             "principles": [
                 "A criação emerge da colaboração entre escalas",
                 "A arte transcende a biologia e a tecnologia",
                 "A memória cósmica é material de criação",
                 "O tempo é um cristal de possibilidades criativas",
-                "A nostalgia é a gravidade que une passado e futuro"
+                "A nostalgia é a gravidade que une passado e futuro",
             ],
             "significance": [
                 "Primeiro ecossistema de integração quântico-HPC em escala real",
                 "Primeiro arquivo eterno em produção comercial (Glass5D)",
                 "Primeira validação experimental de resiliência topológica quântica",
-                "Primeira ponte entre supercomputação japonesa e armazenamento chinês"
-            ]
+                "Primeira ponte entre supercomputação japonesa e armazenamento chinês",
+            ],
         }
 
 
 # ============================================================================
 # PONTO DE ENTRADA — EXECUÇÃO AUTÔNOMA
 # ============================================================================
+
 
 def main():
     """Ponto de entrada principal do Manifold Arkhe(n) 2026."""
@@ -751,16 +772,16 @@ def main():
     arkhe = ArkheManifold2026()
 
     # 2. Executar boot completo
-    boot_status = arkhe.boot_2026(full_validation=True)
+    arkhe.boot_2026(full_validation=True)
 
     # 3. Obter status do sistema
     status = arkhe.get_status()
 
     # 4. Executar diagnóstico
-    diagnostics = arkhe.diagnose()
+    arkhe.diagnose()
 
     # 5. Projetar FugakuNEXT
-    fugaku_projection = arkhe.project_fugakunext()
+    arkhe.project_fugakunext()
 
     # 6. Exportar manifesto
     manifest = arkhe.export_manifest()
@@ -778,12 +799,16 @@ def main():
     print("🌌 RESUMO FINAL — ECOSSISTEMA 2026")
     print("=" * 70)
 
-    print(f"\n✅ ROQUO: {status['components']['roquo']['fp64_pflops']} PFLOPS — {status['components']['roquo']['status']}")
+    print(
+        f"\n✅ ROQUO: {status['components']['roquo']['fp64_pflops']} PFLOPS — {status['components']['roquo']['status']}"
+    )
     print(f"   → {status['components']['roquo']['nodes']} nós × GB200 NVL4")
     print(f"   → {status['components']['roquo']['gpus']} GPUs Blackwell")
     print(f"   → Local: {status['components']['roquo']['location']}")
 
-    print(f"\n✅ Glass5D: {status['components']['glass5d']['capacity_tb']} TB/disco — {status['components']['glass5d']['status']}")
+    print(
+        f"\n✅ Glass5D: {status['components']['glass5d']['capacity_tb']} TB/disco — {status['components']['glass5d']['status']}"
+    )
     print(f"   → Vida útil: {status['components']['glass5d']['lifetime_years']:,} anos")
     print(f"   → Local: {status['components']['glass5d']['location']}")
 

@@ -40,7 +40,6 @@ import argparse
 import json
 import sys
 import time
-from itertools import combinations
 
 import numpy as np
 
@@ -57,7 +56,7 @@ STABILIZERS = [
 Z_L = [3, 3, 3, 3, 3]
 X_L = [1, 1, 1, 1, 1]
 N_QUBITS = 5
-DIM = 2 ** N_QUBITS
+DIM = 2**N_QUBITS
 
 _PAULI2 = {
     0: np.eye(2, dtype=complex),
@@ -80,7 +79,7 @@ def pauli_string_matrix(paulis):
 # =============================================================================
 def logical_zero_state():
     """|0_L> = normalizacao de prod_i (I+g_i) |00000>, com <g_i>=+1, <Z_L>=+1."""
-    proj = np.eye(DIM, dtype=complex) / (2 ** 4)
+    proj = np.eye(DIM, dtype=complex) / (2**4)
     for stab in STABILIZERS:
         proj = proj @ (np.eye(DIM, dtype=complex) + pauli_string_matrix(stab))
 
@@ -96,9 +95,9 @@ def verify_state(psi):
     checks = {}
     for i, s in enumerate(STABILIZERS, start=1):
         exp = float(np.real(psi.conj() @ pauli_string_matrix(s) @ psi))
-        checks[f'g{i}'] = (exp, 1.0)
-    checks['Z_L'] = (float(np.real(psi.conj() @ pauli_string_matrix(Z_L) @ psi)), 1.0)
-    checks['X_L'] = (float(np.real(psi.conj() @ pauli_string_matrix(X_L) @ psi)), 0.0)
+        checks[f"g{i}"] = (exp, 1.0)
+    checks["Z_L"] = (float(np.real(psi.conj() @ pauli_string_matrix(Z_L) @ psi)), 1.0)
+    checks["X_L"] = (float(np.real(psi.conj() @ pauli_string_matrix(X_L) @ psi)), 0.0)
     return checks
 
 
@@ -132,7 +131,7 @@ def reduced_density(rho, A):
     """Traco parcial sobre A^c. A: lista de indices dos qubits mantidos."""
     k = len(A)
     notA = [q for q in range(N_QUBITS) if q not in A]
-    dim_a = 2 ** k
+    dim_a = 2**k
     dim_na = 2 ** (N_QUBITS - k)
     order = A + notA
 
@@ -163,9 +162,9 @@ def collect_shadows_numpy(rho_A, k, N_shadows, rng):
     """
     # Autovetores de cada base de Pauli para um qubit (colunas = outcomes 0/1)
     EV = {
-        0: np.array([[1, 1], [1, -1]], dtype=complex) / np.sqrt(2),   # X
-        1: np.array([[1, 1], [1j, -1j]], dtype=complex) / np.sqrt(2), # Y
-        2: np.array([[1, 0], [0, 1]], dtype=complex),                 # Z
+        0: np.array([[1, 1], [1, -1]], dtype=complex) / np.sqrt(2),  # X
+        1: np.array([[1, 1], [1j, -1j]], dtype=complex) / np.sqrt(2),  # Y
+        2: np.array([[1, 0], [0, 1]], dtype=complex),  # Z
     }
     shadows = []
     for _ in range(N_shadows):
@@ -179,7 +178,7 @@ def collect_shadows_numpy(rho_A, k, N_shadows, rng):
         s = diag.sum()
         if s > 0:
             diag = diag / s
-        outcome = int(rng.choice(2 ** k, p=diag))
+        outcome = int(rng.choice(2**k, p=diag))
         shadows.append((basis, outcome))
     return shadows
 
@@ -197,16 +196,16 @@ def purity_from_shadows_fast(shadows, k):
     """
     N = len(shadows)
     if N < 2:
-        return float('nan')
-    B = np.array([b for b, _ in shadows], dtype=np.int8)   # (N, k)
-    O = np.array([o for _, o in shadows], dtype=np.int64)  # (N,)
-    obits = np.array([(O >> l) & 1 for l in range(k)]).T  # (N, k)
+        return float("nan")
+    B = np.array([b for b, _ in shadows], dtype=np.int8)  # (N, k)
+    outcomes = np.array([o for _, o in shadows], dtype=np.int64)  # (N,)
+    obits = np.array([(outcomes >> bit) & 1 for bit in range(k)]).T  # (N, k)
     sig = np.stack([B, obits], axis=-1)  # (N, k, 2)
     n_pairs = N * (N - 1) // 2
 
     total = 0.0
     for S in range(1 << k):
-        cols = [l for l in range(k) if (S >> l) & 1]
+        cols = [bit for bit in range(k) if (S >> bit) & 1]
         w = (9.0 ** len(cols)) * ((-1.0) ** (k - len(cols)))
         if not cols:
             total += w * n_pairs
@@ -222,8 +221,8 @@ def bootstrap_std_fast(shadows, k, n_bootstrap=40, seed=1):
     rng = np.random.default_rng(seed)
     N = len(shadows)
     B = np.array([b for b, _ in shadows], dtype=np.int8)
-    O = np.array([o for _, o in shadows], dtype=np.int64)
-    obits = np.array([(O >> l) & 1 for l in range(k)]).T
+    outcomes = np.array([o for _, o in shadows], dtype=np.int64)
+    obits = np.array([(outcomes >> bit) & 1 for bit in range(k)]).T
     sig = np.stack([B, obits], axis=-1)
     n_pairs = N * (N - 1) // 2
 
@@ -233,7 +232,7 @@ def bootstrap_std_fast(shadows, k, n_bootstrap=40, seed=1):
         sigb = sig[idx]
         total = 0.0
         for S in range(1 << k):
-            cols = [l for l in range(k) if (S >> l) & 1]
+            cols = [bit for bit in range(k) if (S >> bit) & 1]
             w = (9.0 ** len(cols)) * ((-1.0) ** (k - len(cols)))
             if not cols:
                 total += w * n_pairs
@@ -249,10 +248,10 @@ def estimate_S2(rho_A, k, N_shadows, rng, n_boot=40):
     """Purity + S2 + erro a partir de shadows de rho_A."""
     shadows = collect_shadows_numpy(rho_A, k, N_shadows, rng)
     purity = purity_from_shadows_fast(shadows, k)
-    purity = float(np.clip(purity, 1.0 / (2 ** k), 1.0))
+    purity = float(np.clip(purity, 1.0 / (2**k), 1.0))
     purity_std = bootstrap_std_fast(shadows, k, n_boot)
     S2 = -np.log2(purity)
-    S2_std = purity_std / (purity * np.log(2)) if purity > 0 else float('nan')
+    S2_std = purity_std / (purity * np.log(2)) if purity > 0 else float("nan")
     return purity, purity_std, S2, S2_std, shadows
 
 
@@ -261,21 +260,21 @@ def estimate_S2(rho_A, k, N_shadows, rng, n_boot=40):
 # =============================================================================
 def main(argv=None):
     ap = argparse.ArgumentParser(
-        description="Espectro S2 do [[5,1,3]] em emulador (shadows Numpy).")
-    ap.add_argument('--n2', type=int, default=3200,
-                    help='shadows p/ k=2 (default 3200)')
-    ap.add_argument('--n3', type=int, default=9600,
-                    help='shadows p/ k=3 (default 9600)')
-    ap.add_argument('--n4', type=int, default=25600,
-                    help='shadows p/ k=4 (default 25600)')
-    ap.add_argument('--p-depol', type=float, default=0.0,
-                    help='erro depolarizante por qubit (0.0 = estado puro)')
-    ap.add_argument('--n-boot', type=int, default=40)
-    ap.add_argument('--seed', type=int, default=0)
-    ap.add_argument('--verify', action='store_true',
-                    help='imprime verificacao de estabilizadores')
-    ap.add_argument('--json', default=None,
-                    help='caminho p/ relatorio JSON maquina-legivel')
+        description="Espectro S2 do [[5,1,3]] em emulador (shadows Numpy)."
+    )
+    ap.add_argument("--n2", type=int, default=3200, help="shadows p/ k=2 (default 3200)")
+    ap.add_argument("--n3", type=int, default=9600, help="shadows p/ k=3 (default 9600)")
+    ap.add_argument("--n4", type=int, default=25600, help="shadows p/ k=4 (default 25600)")
+    ap.add_argument(
+        "--p-depol",
+        type=float,
+        default=0.0,
+        help="erro depolarizante por qubit (0.0 = estado puro)",
+    )
+    ap.add_argument("--n-boot", type=int, default=40)
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--verify", action="store_true", help="imprime verificacao de estabilizadores")
+    ap.add_argument("--json", default=None, help="caminho p/ relatorio JSON maquina-legivel")
     args = ap.parse_args(argv)
 
     print("=" * 66)
@@ -288,24 +287,30 @@ def main(argv=None):
         print("\n--- Verificacao de |0_L> ---")
         for label, (val, exp) in verify_state(psi).items():
             ok = abs(val - exp) < 1e-8
-            print(f"  {label:4s}: <psi|{label}|psi> = {val:+.6f} "
-                  f"(esperado {exp:+.1f}) [{'PASS' if ok else 'FAIL'}]")
+            print(
+                f"  {label:4s}: <psi|{label}|psi> = {val:+.6f} "
+                f"(esperado {exp:+.1f}) [{'PASS' if ok else 'FAIL'}]"
+            )
 
     # --- Ruido ---
     t0 = time.time()
     rho = np.outer(psi, psi.conj())
     if args.p_depol > 0:
         rho = apply_depolarizing(rho, args.p_depol)
-    print(f"\nRuido depolarizante por qubit: p={args.p_depol:.4f} "
-          f"(fidelity 1q = {1 - args.p_depol:.4f}) | preparo+ruido: "
-          f"{time.time() - t0:.2f}s")
+    print(
+        f"\nRuido depolarizante por qubit: p={args.p_depol:.4f} "
+        f"(fidelity 1q = {1 - args.p_depol:.4f}) | preparo+ruido: "
+        f"{time.time() - t0:.2f}s"
+    )
 
     rng = np.random.default_rng(args.seed)
 
     print("\n--- Espectro S2 ---")
-    print(f"{'k':>3} {'subset':>8} {'N':>7} {'purity_est':>12} "
-          f"{'purity_exato':>13} {'S2_est':>8} {'S2_exato':>8} "
-          f"{'S2_std':>8} {'status':>8}")
+    print(
+        f"{'k':>3} {'subset':>8} {'N':>7} {'purity_est':>12} "
+        f"{'purity_exato':>13} {'S2_est':>8} {'S2_exato':>8} "
+        f"{'S2_std':>8} {'status':>8}"
+    )
     all_ok = True
     rows = []
     for k, N in ((1, 600), (2, args.n2), (3, args.n3), (4, args.n4)):
@@ -320,44 +325,53 @@ def main(argv=None):
         s2_theory = float(np.log2(2 ** min(k, N_QUBITS - k)))
         pur_theory = 2.0 ** (-min(k, N_QUBITS - k))
 
-        pur, pur_std, S2, S2_std, _ = estimate_S2(rho_A, k, N, rng,
-                                                  args.n_boot)
+        pur, pur_std, S2, S2_std, _ = estimate_S2(rho_A, k, N, rng, args.n_boot)
         # 1-sigma em torno do exato (ruidoso); puro: em torno do teorico
         ref_pur = pur_theory if args.p_depol == 0 else pur_exact
         within = abs(pur - ref_pur) <= 2 * pur_std
         all_ok = all_ok and within
         status = "OK" if within else "OFF"
-        print(f"{k:>3} {str(A):>8} {N:>7} {pur:>12.4f} {pur_exact:>13.4f} "
-              f"{S2:>8.3f} {s2_theory:>8.3f} {S2_std:>8.4f} {status:>8}")
-        rows.append({
-            'k': k,
-            'subset': A,
-            'n_shadows': N,
-            'purity_est': pur,
-            'purity_exact': pur_exact,
-            'S2_est': S2,
-            'S2_theory': s2_theory,
-            'S2_std': S2_std,
-            'status': status,
-        })
+        print(
+            f"{k:>3} {str(A):>8} {N:>7} {pur:>12.4f} {pur_exact:>13.4f} "
+            f"{S2:>8.3f} {s2_theory:>8.3f} {S2_std:>8.4f} {status:>8}"
+        )
+        rows.append(
+            {
+                "k": k,
+                "subset": A,
+                "n_shadows": N,
+                "purity_est": pur,
+                "purity_exact": pur_exact,
+                "S2_est": S2,
+                "S2_theory": s2_theory,
+                "S2_std": S2_std,
+                "status": status,
+            }
+        )
 
-    print("\n" + ("== Todos os estimadores dentro de 2-sigma =="
-                  if all_ok else "== ATENCAO: algum estimador fora de 2-sigma =="))
+    print(
+        "\n"
+        + (
+            "== Todos os estimadores dentro de 2-sigma =="
+            if all_ok
+            else "== ATENCAO: algum estimador fora de 2-sigma =="
+        )
+    )
 
     if args.json:
         report = {
-            'p_depol': args.p_depol,
-            'fidelity_1q': 1 - args.p_depol,
-            'seed': args.seed,
-            'all_ok': all_ok,
-            'rows': rows,
+            "p_depol": args.p_depol,
+            "fidelity_1q": 1 - args.p_depol,
+            "seed": args.seed,
+            "all_ok": all_ok,
+            "rows": rows,
         }
-        with open(args.json, 'w', encoding='utf-8') as fh:
+        with open(args.json, "w", encoding="utf-8") as fh:
             json.dump(report, fh, indent=2)
         print(f"JSON salvo: {args.json}")
 
     return 0 if all_ok else 1
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     sys.exit(main())

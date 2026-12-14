@@ -12,11 +12,11 @@ NOTA DE AUDITORIA (Arquiteto-Fisico, v10.33):
   basis_gates). Esta eh a arquitetura que deu 8161/8192.
 """
 
+import qiskit.qasm2 as qasm2
 from qiskit import QuantumCircuit
 from qiskit.circuit.library import GroverOperator
 from qiskit.transpiler.preset_passmanagers import generate_preset_pass_manager
 from qiskit_aer import AerSimulator
-import qiskit.qasm2 as qasm2
 
 N = 6
 MARKED = "011001"
@@ -67,4 +67,5 @@ print(f"\nQASM salvo: {_QASM_PATH} ({len(qasm_str)} caracteres)")
 
 if __name__ == "__main__":
     import sys
+
     sys.exit(0 if counts.get(MARKED, 0) > SHOTS * 0.9 else 1)

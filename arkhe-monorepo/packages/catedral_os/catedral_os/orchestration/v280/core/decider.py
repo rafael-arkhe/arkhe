@@ -51,8 +51,10 @@ class AttentionHead:
         positions = np.arange(size, dtype=np.float64)
         div = np.power(10000.0, np.arange(0, context_dim) / context_dim)
         self.positions = np.stack(
-            [np.sin(positions / d) if i % 2 == 0 else np.cos(positions / d)
-             for i, d in enumerate(div)],
+            [
+                np.sin(positions / d) if i % 2 == 0 else np.cos(positions / d)
+                for i, d in enumerate(div)
+            ],
             axis=1,
         )  # (size, context_dim)
         self.q_proj = rng.standard_normal((context_dim, GRID_FLAT + SCALAR_DIM)) * 0.05
@@ -93,17 +95,20 @@ class Decider:
 
         obs_dim = GRID_FLAT + CONTEXT_DIM + SCALAR_DIM
         self.agent = DoubleDQNAgent(
-            obs_dim=obs_dim, act_dim=ACTION_DIM, hidden=32, lr=3e-3,
-            batch_size=16, buffer_capacity=5000, seed=seed,
+            obs_dim=obs_dim,
+            act_dim=ACTION_DIM,
+            hidden=32,
+            lr=3e-3,
+            batch_size=16,
+            buffer_capacity=5000,
+            seed=seed,
         )
         self.attention = AttentionHead(GRID_FLAT, seed=(seed or 0))
 
     # ------------------------------------------------------------------ #
     def _observe(self, state: SystemState) -> np.ndarray:
         grid_flat = state.tunnel.grid.flatten()
-        scalars = np.asarray(
-            [state.phi_total, state.phi_star, state.warp], dtype=np.float64
-        )
+        scalars = np.asarray([state.phi_total, state.phi_star, state.warp], dtype=np.float64)
         context, _ = self.attention.forward(grid_flat, scalars)
         return np.concatenate([grid_flat, context, scalars])
 

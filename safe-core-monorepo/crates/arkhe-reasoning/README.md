@@ -1,72 +1,22 @@
 # arkhe-reasoning
 
-FI-031 — acyclic execution plans: a plan whose action dependency graph
-contains a cycle is rejected before execution, detected via Kahn's algorithm
-(topological sort). FI-032 — `PlanKind` distinguishes bounded plans from
-persistent ones. FI-037 — causal graphs: acyclic *and* temporally
-consistent claims of the form "node N was caused by node C"; see below.
+FI-031 — planos de execução acíclicos: um plano cujo grafo de dependências de ações contenha um ciclo é rejeitado antes da execução, detectado pelo algoritmo de Kahn (ordenação topológica). FI-032 — `PlanKind` distingue planos limitados de planos persistentes. FI-037 — grafos causais: afirmações acíclicas *e* temporalmente consistentes da forma "o nó N foi causado pelo nó C"; veja abaixo.
 
 ## Status
 
-17/17 tests pass. Verified: `../docs/verification/README.md` (run from
-`safe-core-monorepo/`).
+17/17 testes aprovados. Verificado em: `../docs/verification/README.md` (executado a partir de `safe-core-monorepo/`).
 
-## What's actually here
+## O que realmente existe aqui
 
-- **`validator.rs`** — `Action { id, name, depends_on }`, `Plan { actions }`,
-  `PlanValidator::validate(&self, plan: &Plan) -> Result<Vec<ActionId>, PlanError>`.
-  A plan is acyclic iff Kahn's algorithm can process every action (i.e. the
-  returned topological order has the same length as the input). `PlanError`
-  distinguishes `Cyclic(Vec<ActionId>)` (the leftover, unprocessable action
-  IDs) from `UnknownDependency { action, missing_dependency }` (a dependency
-  that doesn't name any action actually in the plan). Pure, synchronous,
-  side-effect-free — no `EvidenceBus`/async runtime dependency, so a caller
-  wires evidence recording and actual execution around it.
-- **`plan_kind.rs`** (FI-032) — `PlanKind::{Execution, Service}`, a plain
-  `Copy` enum with no reference to `arkhe-agent-vm::Lifecycle` or
-  `arkhe-health-check`, keeping this crate dependency-free. The actual
-  outcome evaluation against a live `Lifecycle` (deadline-based for
-  `Execution`, health-check-based for `Service`) lives in
-  `arkhe-agent-vm::plan`, which depends on this crate — not the other way
-  around.
+- **`validator.rs`** — `Action { id, name, depends_on }`, `Plan { actions }`, `PlanValidator::validate(&self, plan: &Plan) -> Result<Vec<ActionId>, PlanError>`. Um plano é acíclico se, e somente se, o algoritmo de Kahn consegue processar todas as ações (isto é, a ordenação topológica retornada tem o mesmo comprimento que a entrada). `PlanError` distingue `Cyclic(Vec<ActionId>)` (os IDs de ação remanescentes não processáveis) de `UnknownDependency { action, missing_dependency }` (uma dependência que não nomeia nenhuma ação presente no plano). Puro, síncrono, sem efeitos colaterais — sem dependência de `EvidenceBus` ou runtime assíncrono, permitindo que o chamador conecte o registro de evidências e a execução real ao redor dele.
+- **`plan_kind.rs`** (FI-032) — `PlanKind::{Execution, Service}`, um enum `Copy` simples sem referência a `arkhe-agent-vm::Lifecycle` ou `arkhe-health-check`, mantendo este crate livre de dependências. A avaliação real de resultado contra um `Lifecycle` ativo (baseada em prazo para `Execution` e em health-check para `Service`) vive em `arkhe-agent-vm::plan`, que depende deste crate — e não o contrário.
+- **`causal_graph.rs`** (FI-037, novo — não havia definição prévia deste invariante na base de código; trata-se de uma interpretação proposta e explicitamente declarada, não de uma especificação recuperada) — `CausalNode { id, timestamp_secs, caused_by }`, `CausalGraph { nodes }`, `CausalGraphValidator::validate(&self, graph: &CausalGraph) -> Result<Vec<NodeId>, CausalError>`. Reutiliza a checagem de aciclicidade por algoritmo de Kahn de `validator.rs` (um grafo causal precisa ser acíclico — nada pode ser causa de si mesmo, mesmo transitivamente), mas adiciona uma verificação que planos FI-031 não têm base para fazer: cada nó carrega um timestamp real, de modo que `CausalGraphValidator` também rejeita qualquer causa alegada com timestamp *posterior* ao efeito supostamente produzido (`CausalError::EffectPrecedesCause`) — uma verificação que só faz sentido porque nós causais descrevem eventos já ocorridos, ao contrário das ações ainda não executadas de um plano. Deliberadamente genérico sobre `NodeId`/timestamps em vez de acoplado a um tipo específico de registro (`arkhe-rsi-core::IterationRecord`, `arkhe-evidence::EvidenceRecord`, ...) — o chamador mapeia seus próprios registros encadeados por hash para `CausalNode`s.
 
-- **`causal_graph.rs`** (FI-037, new — no prior definition of this
-  invariant existed anywhere in this codebase; this is a proposed, disclosed
-  interpretation, not a recovered spec) — `CausalNode { id, timestamp_secs,
-  caused_by }`, `CausalGraph { nodes }`,
-  `CausalGraphValidator::validate(&self, graph: &CausalGraph) ->
-  Result<Vec<NodeId>, CausalError>`. Reuses `validator.rs`'s Kahn's-algorithm
-  acyclicity check (a causal graph must be acyclic — nothing can be its own
-  cause, even transitively) but adds a check FI-031's plans have no basis
-  for: every node carries a real timestamp, so `CausalGraphValidator`
-  additionally rejects any claimed cause timestamped *after* the effect it
-  supposedly produced (`CausalError::EffectPrecedesCause`) — a check that
-  only makes sense because causal nodes describe things that already
-  happened, unlike a plan's not-yet-executed actions. Deliberately generic
-  over `NodeId`/timestamps rather than coupled to any specific record type
-  (`arkhe-rsi-core::IterationRecord`, `arkhe-evidence::EvidenceRecord`,
-  ...) — a caller maps its own already-hash-chained records into
-  `CausalNode`s.
+## Um bug real corrigido em relação a um rascunho anterior
 
-## A real bug fixed relative to an earlier draft
+Um esboço anterior deste validador usava `plan.dependencies.get(&id).unwrap_or(&vec![])` para consultar os dependentes de uma ação. Isso não compila: `&vec![]` empresta um `Vec` temporário descartado ao fim da instrução (`E0716`, "temporary value dropped while borrowed"). A implementação real constrói `dependents: HashMap<ActionId, Vec<ActionId>>` uma única vez, antecipadamente, e empresta desse armazenamento próprio via `.get()` — sem temporário envolvido. Confirmado com `cargo test -p arkhe-reasoning` compilando e passando os 7 testes unitários originais (cadeias lineares, ciclos diretos e longos, grafos diamante, planos vazios, rejeição de dependência desconhecida e autodependência como ciclo).
 
-An earlier sketch of this validator used
-`plan.dependencies.get(&id).unwrap_or(&vec![])` to look up an action's
-dependents. This does not compile: `&vec![]` borrows a temporary `Vec` that
-is dropped at the end of the statement (`E0716`, "temporary value dropped
-while borrowed"). The real implementation instead builds a
-`dependents: HashMap<ActionId, Vec<ActionId>>` once, up front, and borrows
-against that owned storage via `.get()` — no temporary involved. Confirmed
-via `cargo test -p arkhe-reasoning` actually compiling and the 7 unit tests
-passing (linear chains, direct + longer cycles, diamond graphs, empty plans,
-unknown-dependency rejection, self-dependency-as-cycle).
+## O que explicitamente não está aqui
 
-## What's explicitly not here
-
-- **No plan execution.** This validates and orders a plan; it does not run
-  anything.
-- **No `EvidenceBus` integration.** A caller that wants FI-031 evidence
-  records wraps `PlanValidator::validate` and records the `Ok`/`Err` result
-  itself (matching the `AuditEvidence { invariant_id, verdict }` pattern used
-  elsewhere in this workspace) — not built into this crate, to keep it
-  testable without pulling in `arkhe-web3-security`/`tokio`.
+- **Sem execução de planos.** Este crate valida e ordena um plano; não executa nada.
+- **Sem integração com `EvidenceBus`.** Um chamador que deseje registros de evidência FI-031 envolve `PlanValidator::validate` e registra o resultado `Ok`/`Err` por conta própria (seguindo o padrão `AuditEvidence { invariant_id, verdict }` usado no restante do workspace) — não embutido aqui para manter o crate testável sem puxar `arkhe-web3-security`/`tokio`.

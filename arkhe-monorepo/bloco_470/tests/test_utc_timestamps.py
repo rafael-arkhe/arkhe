@@ -7,7 +7,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -77,7 +77,9 @@ class TestDIDCacheTimestamps:
         [
             lambda now: (now + timedelta(minutes=10)).replace(tzinfo=None).isoformat(),
             lambda now: (now + timedelta(minutes=10)).isoformat(),
-            lambda now: (now + timedelta(minutes=10)).astimezone(timezone(timedelta(hours=2))).isoformat(),
+            lambda now: (
+                (now + timedelta(minutes=10)).astimezone(timezone(timedelta(hours=2))).isoformat()
+            ),
         ],
         ids=["naive_utc", "aware_utc", "aware_plus_0200"],
     )
@@ -102,7 +104,9 @@ class TestDIDCacheTimestamps:
         [
             lambda now: (now - timedelta(minutes=5)).replace(tzinfo=None).isoformat(),
             lambda now: (now - timedelta(minutes=5)).isoformat(),
-            lambda now: (now - timedelta(minutes=5)).astimezone(timezone(timedelta(hours=-3))).isoformat(),
+            lambda now: (
+                (now - timedelta(minutes=5)).astimezone(timezone(timedelta(hours=-3))).isoformat()
+            ),
         ],
         ids=["naive_expired", "aware_utc_expired", "aware_minus_0300_expired"],
     )
@@ -184,7 +188,9 @@ class TestTrustMonitorTimestamps:
         )
 
         # Past cooldown -> refreshes existing alert with UTC-aware timestamp
-        expired_ts = datetime.now(timezone.utc) - timedelta(seconds=monitor.thresholds.cooldown_seconds + 5)
+        expired_ts = datetime.now(timezone.utc) - timedelta(
+            seconds=monitor.thresholds.cooldown_seconds + 5
+        )
         existing.timestamp = expired_ts.replace(tzinfo=None) if naive else expired_ts
 
         refreshed = monitor._create_alert(
@@ -211,7 +217,9 @@ class TestTrustMonitorTimestamps:
         assert active.resolved_at.tzinfo == timezone.utc
 
         with patch("trust_monitor_v13.requests.post") as mock_post:
-            handler = trust_monitor_v13.AlertHandlers.webhook_handler("https://hooks.example.com/alert")
+            handler = trust_monitor_v13.AlertHandlers.webhook_handler(
+                "https://hooks.example.com/alert"
+            )
             handler(active, "recovered")
             mock_post.assert_called_once()
             payload = mock_post.call_args.kwargs["json"]
@@ -226,12 +234,23 @@ class TestISOTimestampsAcrossOtherModules:
             patch.object(
                 monitor,
                 "_check_dnskey",
-                return_value={"found": False, "keySigningKeys": [], "zoneSigningKeys": [], "issues": []},
+                return_value={
+                    "found": False,
+                    "keySigningKeys": [],
+                    "zoneSigningKeys": [],
+                    "issues": [],
+                },
             ),
             patch.object(
                 monitor,
                 "_check_rrsig",
-                return_value={"checked": [], "signed": [], "unsigned": [], "details": [], "issues": []},
+                return_value={
+                    "checked": [],
+                    "signed": [],
+                    "unsigned": [],
+                    "details": [],
+                    "issues": [],
+                },
             ),
             patch.object(monitor, "_check_ad_bit", return_value={"supported": False, "issues": []}),
         ):
@@ -264,7 +283,10 @@ class TestISOTimestampsAcrossOtherModules:
             patch.object(
                 stark_prover_v13.StarkProver,
                 "compile_cairo",
-                return_value={"sierra": tmp_path / "p.sierra.json", "casm": tmp_path / "p.casm.json"},
+                return_value={
+                    "sierra": tmp_path / "p.sierra.json",
+                    "casm": tmp_path / "p.casm.json",
+                },
             ),
             patch("stark_prover_v13.subprocess.run", side_effect=fake_subprocess_run),
         ):

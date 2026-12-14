@@ -2,15 +2,18 @@
 """
 Testes automatizados para Substrato 212 (pytest) — alinhados com o v5.1.
 """
-import pytest
-import jwt
+
 import time
 from pathlib import Path
+
+import jwt
+import pytest
+
 from catedral_os.substrates.v98.substrate_212 import (
-    KeyManager,
     CertificateGateway,
-    is_frequency_allowed,
+    KeyManager,
     get_restriction_reason,
+    is_frequency_allowed,
 )
 
 
@@ -59,21 +62,21 @@ def test_certificate_generation(gateway):
 
 def test_anatel_frequencies():
     # Alinhado com a semântica do módulo canônico
-    assert is_frequency_allowed(100.0) is False      # FM (87.8-108)
-    assert is_frequency_allowed(120.0) is False     # Aviação
-    assert is_frequency_allowed(121.5) is False     # Emergência
-    assert is_frequency_allowed(433.05) is True     # ISM (exceção)
-    assert is_frequency_allowed(915.0) is True      # ISM
-    assert is_frequency_allowed(406.05) is False    # COSPAS
-    assert is_frequency_allowed(1559.0) is False    # GNSS
-    assert is_frequency_allowed(2400.0) is True     # ISM
+    assert is_frequency_allowed(100.0) is False  # FM (87.8-108)
+    assert is_frequency_allowed(120.0) is False  # Aviação
+    assert is_frequency_allowed(121.5) is False  # Emergência
+    assert is_frequency_allowed(433.05) is True  # ISM (exceção)
+    assert is_frequency_allowed(915.0) is True  # ISM
+    assert is_frequency_allowed(406.05) is False  # COSPAS
+    assert is_frequency_allowed(1559.0) is False  # GNSS
+    assert is_frequency_allowed(2400.0) is True  # ISM
 
 
 def test_anatel_reason():
     # Alinhado com as mensagens canônicas (case-insensitive: o módulo canônico
     # devolve "Frequência de emergência" em minúsculas).
     assert "emergência" in get_restriction_reason(121.5).lower()
-    assert "Aviação" in get_restriction_reason(120.0)   # antes era "VHF aeronáutico"
+    assert "Aviação" in get_restriction_reason(120.0)  # antes era "VHF aeronáutico"
     assert "COSPAS-SARSAT" in get_restriction_reason(406.05)
     assert get_restriction_reason(915.0) == ""
 

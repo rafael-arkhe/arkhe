@@ -66,12 +66,18 @@ class StarkProver:
         trace_path = cls.PROOF_DIR / f"{program_name}_trace.bin"
 
         cmd = [
-            "stone-cli", "prove",
-            "--program", str(compiled["casm"]),
-            "--program-input", str(input_file),
-            "--output", str(proof_path),
-            "--public-output", str(public_path),
-            "--trace", str(trace_path),
+            "stone-cli",
+            "prove",
+            "--program",
+            str(compiled["casm"]),
+            "--program-input",
+            str(input_file),
+            "--output",
+            str(proof_path),
+            "--public-output",
+            str(public_path),
+            "--trace",
+            str(trace_path),
         ]
 
         result = subprocess.run(cmd, capture_output=True, text=True)
@@ -100,9 +106,12 @@ class StarkProver:
         proof_path.write_text(json.dumps(proof_data.get("proof")))
 
         cmd = [
-            "stone-cli", "verify",
-            "--proof", str(proof_path),
-            "--public-output", str(proof_path),
+            "stone-cli",
+            "verify",
+            "--proof",
+            str(proof_path),
+            "--public-output",
+            str(proof_path),
         ]
 
         result = subprocess.run(cmd, capture_output=True, text=True)

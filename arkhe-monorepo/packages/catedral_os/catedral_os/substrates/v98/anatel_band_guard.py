@@ -20,40 +20,32 @@ from pathlib import Path
 
 RESTRICTED_BANDS = [
     # ---- Aviação (intocáveis) ----
-    (108.0, 118.0),      # Radionavegação (VOR/ILS)
-    (118.0, 137.0),      # Comunicação ar-solo VHF
-    (121.5, 121.5),      # Frequência de emergência (ponto)
-
+    (108.0, 118.0),  # Radionavegação (VOR/ILS)
+    (118.0, 137.0),  # Comunicação ar-solo VHF
+    (121.5, 121.5),  # Frequência de emergência (ponto)
     # ---- Busca e Salvamento (406 MHz) ----
-    (406.0, 406.1),      # Satélite de busca e salvamento (COSPAS-SARSAT)
-
+    (406.0, 406.1),  # Satélite de busca e salvamento (COSPAS-SARSAT)
     # ---- Radioamador (faixas secundárias com restrições) ----
-    (144.0, 146.0),      # VHF (secundário em algumas regiões)
-    (430.0, 440.0),      # UHF (secundário)
-    (1240.0, 1300.0),    # 23 cm (secundário)
-
+    (144.0, 146.0),  # VHF (secundário em algumas regiões)
+    (430.0, 440.0),  # UHF (secundário)
+    (1240.0, 1300.0),  # 23 cm (secundário)
     # ---- Radiodifusão AM/FM ----
-    (0.526, 1.605),      # Ondas médias (AM)
-    (87.8, 108.0),       # FM (88-108 MHz, com 87.8-88 MHz marginal)
-
+    (0.526, 1.605),  # Ondas médias (AM)
+    (87.8, 108.0),  # FM (88-108 MHz, com 87.8-88 MHz marginal)
     # ---- Serviço Móvel (faixas restritas) ----
-    (150.0, 174.0),      # VHF Móvel (compartilhado)
-    (450.0, 470.0),      # UHF Móvel (compartilhado)
-
+    (150.0, 174.0),  # VHF Móvel (compartilhado)
+    (450.0, 470.0),  # UHF Móvel (compartilhado)
     # ---- Satélite (downlink) ----
-    (1525.0, 1559.0),    # Satélite (MSS)
-    (1626.5, 1660.5),    # Satélite (MSS uplink)
-
+    (1525.0, 1559.0),  # Satélite (MSS)
+    (1626.5, 1660.5),  # Satélite (MSS uplink)
     # ---- Serviço de Radiolocalização ----
-    (290.0, 310.0),      # Radiolocalização
-
+    (290.0, 310.0),  # Radiolocalização
     # ---- Astronomia (faixas protegidas) ----
-    (1400.0, 1427.0),    # Astronomia rádio (protegida)
-
+    (1400.0, 1427.0),  # Astronomia rádio (protegida)
     # ---- Serviço Amador (faixas primárias) ----
-    (50.0, 54.0),        # 6 m (primário)
-    (70.0, 70.5),        # 4 m (secundário)
-    (146.0, 148.0),      # 2 m (primário)
+    (50.0, 54.0),  # 6 m (primário)
+    (70.0, 70.5),  # 4 m (secundário)
+    (146.0, 148.0),  # 2 m (primário)
 ]
 
 # ============================================================================
@@ -66,14 +58,16 @@ RESTRICTED_BANDS = [
 # ============================================================================
 
 ISM_EXEMPT_BANDS = [
-    (433.0, 434.79),     # ISM/SRD 433 MHz (secundário) — LoRa/telemetria
+    (433.0, 434.79),  # ISM/SRD 433 MHz (secundário) — LoRa/telemetria
 ]
+
 
 def _exempt(freq_mhz: float) -> bool:
     for low, high in ISM_EXEMPT_BANDS:
         if low <= freq_mhz <= high:
             return True
     return False
+
 
 def is_frequency_allowed(freq_mhz: float) -> bool:
     """
@@ -86,6 +80,7 @@ def is_frequency_allowed(freq_mhz: float) -> bool:
         if low <= freq_mhz <= high:
             return False
     return True
+
 
 def get_restriction_reason(freq_mhz: float) -> str:
     """
@@ -152,14 +147,17 @@ def load_bands_from_anatel_pdff() -> list[tuple[float, float]]:
         return load_bands_from_csv(csv_file)
     return RESTRICTED_BANDS
 
+
 # ============================================================================
 # 3. Stubs honestos para SDR e LoRa
 # ============================================================================
+
 
 class SDRHardwareStub:
     """
     Stub honesto para SDR (HackRF/USRP). Não executa transmissão real.
     """
+
     def __init__(self, device_type: str = "hackrf"):
         self.device_type = device_type
         self.is_connected = False
@@ -180,10 +178,12 @@ class SDRHardwareStub:
             f"Nenhuma transmissão real pode ser realizada neste stub."
         )
 
+
 class LoRaHardwareStub:
     """
     Stub honesto para LoRa (RFM95/RFM96). Não executa transmissão real.
     """
+
     def __init__(self, spi_channel: int = 0, cs_pin: int = 1):
         self.spi_channel = spi_channel
         self.cs_pin = cs_pin
@@ -201,9 +201,10 @@ class LoRaHardwareStub:
 
     def receive(self, timeout: float = 1.0) -> bytes | None:
         raise NotImplementedError(
-            f"Recepção LoRa requer hardware RFM95/RFM96 configurado. "
-            f"Nenhuma recepção real disponível no stub."
+            "Recepção LoRa requer hardware RFM95/RFM96 configurado. "
+            "Nenhuma recepção real disponível no stub."
         )
+
 
 # ============================================================================
 # 4. Integração com pysim (leitura de ICCID via subprocesso)
@@ -224,12 +225,7 @@ def read_iccid_from_pysim(reader: str | None = None) -> str | None:
         if reader:
             cmd.extend(["-p", reader])
 
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=10
-        )
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
 
         if result.returncode != 0:
             print(f"[pySim] Erro: {result.stderr}")
@@ -238,6 +234,7 @@ def read_iccid_from_pysim(reader: str | None = None) -> str | None:
         try:
             data = json.loads(result.stdout)
             from catedral_os.substrates.v98.iccid import extract_iccid_from_json
+
             return extract_iccid_from_json(data)
         except json.JSONDecodeError:
             match = re.search(r'ICCID["\s:]+([0-9]{18,22})', result.stdout)
@@ -256,9 +253,11 @@ def read_iccid_from_pysim(reader: str | None = None) -> str | None:
         print(f"[pySim] Erro inesperado: {e}")
         return None
 
+
 # ============================================================================
 # 5. Documentação de referência (Res. 772/2025)
 # ============================================================================
+
 
 def print_reference():
     """
@@ -281,6 +280,7 @@ estão no array ISM_EXEMPT_BANDS.
 
 Consulte o PDFF completo em: https://www.gov.br/anatel
 """)
+
 
 if __name__ == "__main__":
     print_reference()

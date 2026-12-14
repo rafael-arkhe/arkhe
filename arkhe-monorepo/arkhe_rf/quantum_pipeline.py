@@ -42,7 +42,7 @@ try:
 except ImportError:  # pragma: no cover
     QISKIT_AVAILABLE = False
 
-_FEATURE_MAX = np.pi / 2.0   # mapeia embeddings para (-π/2, π/2)
+_FEATURE_MAX = np.pi / 2.0  # mapeia embeddings para (-π/2, π/2)
 
 
 def _wrap_transform(emb: np.ndarray) -> np.ndarray:
@@ -67,21 +67,14 @@ class QuantumKernel:
         self.n_qubits = int(n_qubits)
         self.reps = int(reps)
         # API funcional Qiskit 2.x (a classe ZZFeatureMap é deprecada).
-        self.feature_map = zz_feature_map(
-            feature_dimension=self.n_qubits, reps=self.reps
-        )
+        self.feature_map = zz_feature_map(feature_dimension=self.n_qubits, reps=self.reps)
         self._data_params = list(self.feature_map.parameters)
 
     def _state(self, x: np.ndarray) -> "Statevector":
         params = np.asarray(x, dtype=float).reshape(-1)
         if params.size != self.n_qubits:
-            raise ValueError(
-                f"embedding precisa de {self.n_qubits} coordenadas, "
-                f"recebeu {params.size}"
-            )
-        qc = self.feature_map.assign_parameters(
-            dict(zip(self._data_params, params.tolist()))
-        )
+            raise ValueError(f"embedding precisa de {self.n_qubits} coordenadas, recebeu {params.size}")
+        qc = self.feature_map.assign_parameters(dict(zip(self._data_params, params.tolist())))
         return Statevector(qc)
 
     def kernel(self, X: np.ndarray) -> np.ndarray:
@@ -151,9 +144,7 @@ class QuantumSVMPipeline:
         if self.train_emb_ is None:
             raise RuntimeError("chame .fit() antes de predict()")
         emb = self._embed(np.atleast_2d(X))
-        K_test = np.array(
-            [self.kernel_obj.kernel_row(row, self.train_emb_) for row in emb]
-        )
+        K_test = np.array([self.kernel_obj.kernel_row(row, self.train_emb_) for row in emb])
         return self.svc.predict(K_test)
 
     def score(self, X: np.ndarray, y: np.ndarray) -> float:
@@ -265,9 +256,7 @@ def compare_quantum_classical(
 
     X = np.atleast_2d(np.asarray(X, float))
     y = np.asarray(y)
-    X_tr, X_te, y_tr, y_te = train_test_split(
-        X, y, test_size=test_size, random_state=seed, stratify=y
-    )
+    X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=test_size, random_state=seed, stratify=y)
 
     # Pipeline quântico.
     qpipe = QuantumSVMPipeline(n_qubits=n_qubits, seed=seed)
@@ -277,8 +266,9 @@ def compare_quantum_classical(
     # Baseline clássico no mesmo espaço de features.
     from sklearn.pipeline import make_pipeline
 
-    rbf = make_pipeline(StandardScaler(), PCA(n_components=n_qubits, random_state=seed),
-                        SVC(kernel="rbf", C=1.0))
+    rbf = make_pipeline(
+        StandardScaler(), PCA(n_components=n_qubits, random_state=seed), SVC(kernel="rbf", C=1.0)
+    )
     rbf.fit(X_tr, y_tr)
     acc_c = float(accuracy_score(y_te, rbf.predict(X_te)))
 
@@ -309,8 +299,7 @@ if QISKIT_AVAILABLE:
         q.fit(X, y)
         acc = q.score(X, y)
         K = q.kernel_obj.kernel(q.train_emb_)
-        return {"acc_train": acc, "kernel_shape": K.shape,
-                "kernel_symmetric": bool(np.allclose(K, K.T))}
+        return {"acc_train": acc, "kernel_shape": K.shape, "kernel_symmetric": bool(np.allclose(K, K.T))}
 
 
 if __name__ == "__main__":

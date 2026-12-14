@@ -1,71 +1,23 @@
 # arkhe-network
 
-FI-071 (authenticated messages) / FI-075 (unique nonces) / FI-077 (no
-message causes a panic) / FI-078 (TLS 1.3+) — a deliberately **minimal**
-slice, not a full P2P/transport stack.
+FI-071 (mensagens autenticadas) / FI-075 (nonces únicos) / FI-077 (nenhuma mensagem causa panic) / FI-078 (TLS 1.3+) — uma fatia deliberadamente **mínima**, não uma pilha completa de P2P/transporte.
 
 ## Status
 
-21/21 tests pass (up from 14 — `chunk_share.rs`/FI-032 added this pass).
-Verified: `../docs/verification/README.md` (run from `safe-core-monorepo/`).
+21/21 testes aprovados (acima dos 14 anteriores — `chunk_share.rs`/FI-032 adicionado nesta etapa). Verificado em: `../docs/verification/README.md` (executado a partir de `safe-core-monorepo/`).
 
-## What's actually here
+## O que realmente existe aqui
 
-- **`message.rs`** (FI-071 + FI-077, parsing level) — `Message`/`SignedMessage`,
-  signed via `arkhe-crypto-pqc`'s hybrid signatures. `Message::decode` never
-  panics on malformed input — every slicing operation is preceded by an
-  explicit bounds check, confirmed (not just claimed) by
-  `decode_never_panics_on_arbitrary_bytes`, which runs 8 malformed byte
-  sequences through `std::panic::catch_unwind`.
-- **`handler.rs`** (FI-077, dispatch level) — `MessageHandler` trait +
-  `dispatch()`, which runs a handler inside `catch_unwind` and converts a
-  panic into `Err(DispatchError::Panic)` instead of letting it propagate.
-  `message.rs` already covers panic-safety in *parsing*; this covers
-  whatever a handler actually *does* with an already-decoded message —
-  arbitrary caller code, which can panic for reasons parsing-level
-  hardening can't prevent (an internal `unwrap()`, an index out of bounds
-  in handler-specific logic, ...). `panicking_handler_does_not_abort_dispatch`
-  confirms this directly: it wraps the whole `dispatch()` call in its own
-  `catch_unwind` and asserts *that* doesn't panic either.
-- **`nonce.rs`** (FI-075) — `MessageNonceTracker`, the same
-  strictly-monotonic-per-sender pattern as FI-007
-  (`arkhe-web3-security::wallets::signature::NonceTracker`, formally proven
-  in Lean), reimplemented locally rather than depending on
-  `arkhe-web3-security` — a generic networking primitive depending on a
-  Web3-specific invariants crate would be backwards layering for ~15 lines
-  of logic.
-- **`tls.rs`** (FI-078) — `tls_1_3_only_client_config`, a real
-  `rustls::ClientConfig` built via
-  `ClientConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])`
-  — TLS 1.2 and earlier are refused at the protocol-negotiation level, not
-  merely deprioritized.
+- **`message.rs`** (FI-071 + FI-077, nível de parsing) — `Message`/`SignedMessage`, assinadas com as assinaturas híbridas de `arkhe-crypto-pqc`. `Message::decode` nunca entra em panic com entrada malformada — toda operação de fatiamento é precedida por verificação explícita de limites, confirmada (não apenas afirmada) por `decode_never_panics_on_arbitrary_bytes`, que executa 8 sequências malformadas dentro de `std::panic::catch_unwind`.
+- **`handler.rs`** (FI-077, nível de despacho) — trait `MessageHandler` + `dispatch()`, que executa um handler dentro de `catch_unwind` e converte qualquer panic em `Err(DispatchError::Panic)` em vez de deixá-lo propagar. `message.rs` já cobre segurança contra panic no *parsing*; isso cobre o que um handler efetivamente *faz* com uma mensagem já decodificada — código arbitrário do chamador, que pode entrar em panic por motivos que o endurecimento de parsing não evita (um `unwrap()` interno, índice fora dos limites em lógica específica do handler etc.). `panicking_handler_does_not_abort_dispatch` confirma isso diretamente: envolve toda a chamada `dispatch()` em seu próprio `catch_unwind` e afirma que ela tampouco entra em panic.
+- **`nonce.rs`** (FI-075) — `MessageNonceTracker`, o mesmo padrão estritamente monotônico por remetente de FI-007 (`arkhe-web3-security::wallets::signature::NonceTracker`, provado formalmente em Lean), reimplementado localmente em vez de depender de `arkhe-web3-security` — uma primitiva genérica de rede depender de um crate específico de invariantes Web3 inverteria as camadas por ~15 linhas de lógica.
+- **`tls.rs`** (FI-078) — `tls_1_3_only_client_config`, um `rustls::ClientConfig` real construído via `ClientConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])` — TLS 1.2 e anteriores são recusados no nível de negociação do protocolo, não apenas despriorizados.
+- **`chunk_share.rs`** (FI-032, novo) — protocolo de compartilhamento de chunks entre agentes, construído inteiramente sobre o que já existe neste crate em vez de inventar um novo subsistema: `ChunkRequest`/`ChunkResponse` trafegam como payload de `Message` (autenticadas via `sign_message`/`verify_message` de FI-071), e `ChunkShareHandler` (servindo a partir de um `arkhe_storage::ChunkStore`) é despachado via `dispatch()` de FI-077 — um `ChunkStore::get` que entra em panic é contido exatamente como qualquer outro panic de handler (`a_panicking_store_does_not_abort_dispatch` prova isso diretamente, não apenas por inspeção). "FIPS P2P" aqui significa que as mensagens de requisição/resposta são autenticadas com as assinaturas híbridas padronizadas FIPS deste workspace (ML-DSA-65 é FIPS 204, ML-KEM-1024 é FIPS 203) — não um significado novo e separado do termo.
 
-- **`chunk_share.rs`** (FI-032, new) — a chunk-sharing protocol between
-  agents, layered entirely on what's already in this crate rather than
-  inventing a new subsystem: `ChunkRequest`/`ChunkResponse` travel as a
-  `Message` payload (authenticated via FI-071's `sign_message`/
-  `verify_message`), and `ChunkShareHandler` (serving from an
-  `arkhe_storage::ChunkStore`) is dispatched through FI-077's `dispatch()`
-  — a panicking `ChunkStore::get` is contained exactly like any other
-  handler-side panic (`a_panicking_store_does_not_abort_dispatch` proves
-  this directly, not just by inspection). "FIPS P2P" here means: the
-  request/response messages are authenticated via this workspace's
-  FIPS-standardized hybrid signatures (ML-DSA-65 is FIPS 204, ML-KEM-1024
-  is FIPS 203) — not a new, separate meaning of the term.
+## O que explicitamente não está aqui
 
-## What's explicitly not here
+- **Sem código de socket/conexão.** Este crate constrói tipos de mensagem e uma *configuração* TLS, não um listener ou dialer. Nenhum byte real atravessa uma rede aqui.
+- **Sem configuração TLS do lado servidor.** `rustls::ServerConfig::with_single_cert` requer material real de certificado/chave, que esta etapa não fabrica. Integrar isso exige um fluxo de provisionamento de certificados (por exemplo, `rcgen` para certificados de dev/teste e certificado emitido por CA real para produção) — um trabalho distinto.
+- **Sem descoberta de pares, sem transporte, sem enxame P2P.** "arkhe-network" é um nome sugestivo para o que pode crescer aqui, não uma afirmação de que já existe uma camada de rede.
 
-- **No socket/connection code.** This builds message types and a TLS
-  *config*, not a listener/dialer. No actual bytes cross a network in this
-  crate.
-- **No server-side TLS config.** `rustls::ServerConfig::with_single_cert`
-  needs real certificate/key material, which this pass doesn't fabricate.
-  Wiring that up needs a certificate provisioning story (e.g. `rcgen` for
-  dev/test certs, a real CA-issued cert for production) — a distinct piece
-  of work.
-- **No peer discovery, no transport, no P2P swarm.** "arkhe-network" is a
-  suggestive name for what could grow here, not a claim that a network
-  layer exists yet.
-
-If a real transport/P2P layer is wanted, that's a substantially larger,
-separate piece of work than this pass.
+Se uma camada real de transporte/P2P for desejada, trata-se de uma frente substancialmente maior e separada desta etapa.

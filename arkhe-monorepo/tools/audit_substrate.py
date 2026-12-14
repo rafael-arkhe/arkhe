@@ -40,7 +40,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any
 
 FRAMEWORK_VERSION = "ARKHE-SUBSTRATO-AUDIT-V2.0"
 DEFAULT_SIMILARITY_THRESHOLD = 0.85
@@ -49,14 +49,67 @@ HTTP_TIMEOUT = 15
 STATUS_DONE = {"ok", "warn", "fail", "nao_verificado", "skip"}
 
 EN_STOP = {
-    "the", "of", "and", "for", "with", "in", "on", "a", "an", "is", "are",
-    "was", "were", "to", "that", "this", "we", "our", "as", "by", "from",
-    "than", "at", "it", "its", "not", "or", "but",
+    "the",
+    "of",
+    "and",
+    "for",
+    "with",
+    "in",
+    "on",
+    "a",
+    "an",
+    "is",
+    "are",
+    "was",
+    "were",
+    "to",
+    "that",
+    "this",
+    "we",
+    "our",
+    "as",
+    "by",
+    "from",
+    "than",
+    "at",
+    "it",
+    "its",
+    "not",
+    "or",
+    "but",
 }
 PT_STOP = {
-    "o", "a", "os", "as", "de", "do", "da", "dos", "das", "em", "no", "na",
-    "com", "por", "para", "e", "ou", "que", "um", "uma", "é", "são", "foi",
-    "ser", "como", "mais", "entre", "este", "esta", "não", "neste",
+    "o",
+    "a",
+    "os",
+    "as",
+    "de",
+    "do",
+    "da",
+    "dos",
+    "das",
+    "em",
+    "no",
+    "na",
+    "com",
+    "por",
+    "para",
+    "e",
+    "ou",
+    "que",
+    "um",
+    "uma",
+    "é",
+    "são",
+    "foi",
+    "ser",
+    "como",
+    "mais",
+    "entre",
+    "este",
+    "esta",
+    "não",
+    "neste",
 }
 AI_MARKERS = (
     "as an ai language model",
@@ -349,11 +402,14 @@ def check_abstract(
     elif cr is not None and cr.get("abstract"):
         live_text, source = cr["abstract"], "crossref"
     if not pub.abstract or not live_text:
-        return CheckResult(5, "abstract", "nao_verificado", "abstract indisponivel em entrada ou metadados")
+        return CheckResult(
+            5, "abstract", "nao_verificado", "abstract indisponivel em entrada ou metadados"
+        )
     try:
-        from sentence_transformers import SentenceTransformer  # type: ignore
-        from numpy.linalg import norm  # type: ignore
         import numpy as np  # type: ignore
+        from numpy.linalg import norm  # type: ignore
+        from sentence_transformers import SentenceTransformer  # type: ignore
+
         model = SentenceTransformer("all-MiniLM-L6-v2")
     except Exception as exc:  # noqa: BLE001 — dependência opcional
         return CheckResult(5, "abstract", "nao_verificado", f"modelo indisponivel: {exc}")
@@ -390,7 +446,7 @@ def check_peer(cr: dict | None, oa: dict | None, evidence: list[Evidence]) -> Ch
     elif oa is not None:
         ctype = oa.get("type")
         source = "openalex"
-    verdict = _crossref_type_to_peer(ctype)
+    _crossref_type_to_peer(ctype)
     evidence.append(Evidence(source, "type", str(ctype or "ausente")))
     detail = str(ctype or "nao_verificado")
     if ctype in {"journal-article", "proceedings-article", "book-chapter"}:
@@ -457,7 +513,10 @@ def check_version(
         if has_arxiv or not (oa_type == "article"):
             evidence.append(Evidence("openalex", "type", "preprint"))
             return CheckResult(10, "versao", "warn", "preprint")
-    if oa_type in {"article", "journal-article"} or cr_type in {"journal-article", "proceedings-article"}:
+    if oa_type in {"article", "journal-article"} or cr_type in {
+        "journal-article",
+        "proceedings-article",
+    }:
         evidence.append(Evidence("openalex", "type", "published"))
         return CheckResult(10, "versao", "ok", "published")
     return CheckResult(10, "versao", "nao_verificado", "sem fonte")
@@ -536,13 +595,15 @@ def audit_publication(pub: Publication, offline: bool, threshold: float) -> dict
             check.status = "skip"
             check.detail = "critério omitido na entrada"
         count[check.status] += 1
-        results.append({
-            "criterio": check.criterion,
-            "nome": check.name,
-            "status": check.status,
-            "detalhe": check.detail,
-            "evidencia": [e.outcome for e in check.evidence],
-        })
+        results.append(
+            {
+                "criterio": check.criterion,
+                "nome": check.name,
+                "status": check.status,
+                "detalhe": check.detail,
+                "evidencia": [e.outcome for e in check.evidence],
+            }
+        )
     if count["fail"]:
         verdict = "fabricated"
     elif count["skip"] == len(checks):
@@ -589,79 +650,101 @@ def parse_input(path: str) -> list[Publication]:
         if not item.get("id"):
             raise SystemExit(f"publicacao sem id em {path}")
         skip = [int(x) for x in item.get("skip", [])]
-        pubs.append(Publication(
-            id=str(item["id"]),
-            title=str(item.get("title", "")),
-            authors=[dict(a) for a in item.get("authors", [])],
-            year=int(item["year"]) if item.get("year") is not None else None,
-            doi=str(item["doi"]) if item.get("doi") else None,
-            url=str(item["url"] if item.get("url") else "") or None,
-            arxiv_id=str(item["arxiv_id"]) if item.get("arxiv_id") else None,
-            issn=str(item["issn"]) if item.get("issn") else None,
-            abstract=str(item.get("abstract", "")) or None,
-            relation=str(item.get("relation", "fundamentacao")),
-            component=str(item.get("component", "")),
-            force=str(item.get("force", "direta")),
-            skip=skip,
-        ))
+        pubs.append(
+            Publication(
+                id=str(item["id"]),
+                title=str(item.get("title", "")),
+                authors=[dict(a) for a in item.get("authors", [])],
+                year=int(item["year"]) if item.get("year") is not None else None,
+                doi=str(item["doi"]) if item.get("doi") else None,
+                url=str(item["url"] if item.get("url") else "") or None,
+                arxiv_id=str(item["arxiv_id"]) if item.get("arxiv_id") else None,
+                issn=str(item["issn"]) if item.get("issn") else None,
+                abstract=str(item.get("abstract", "")) or None,
+                relation=str(item.get("relation", "fundamentacao")),
+                component=str(item.get("component", "")),
+                force=str(item.get("force", "direta")),
+                skip=skip,
+            )
+        )
     return pubs
 
 
 def render_table(records: list[dict[str, Any]]) -> str:
     """Tabela consolidada dos vereditos por critério."""
-    header = (f"| ID | Veredito | L1 link | L2 titulo | L3 autores | L4 ano | L5 abs | "
-              f"L6 doi | L7 peer | L8 retr | L9 journal | L10 versao | L11 idio | L12 ai |")
+    header = (
+        "| ID | Veredito | L1 link | L2 titulo | L3 autores | L4 ano | L5 abs | "
+        "L6 doi | L7 peer | L8 retr | L9 journal | L10 versao | L11 idio | L12 ai |"
+    )
     sep = "|" + "---|" * 15
     rows = [header, sep]
     short = {"ok": "ok", "fail": "FAIL", "warn": "~", "nao_verificado": "?", "skip": "-"}
     for rec in records:
         cell = {c["nome"]: c["status"] for c in rec["criterios"]}
         ordered = [
-            cell.get("link_vivo", "?"), cell.get("titulo", "?"), cell.get("autores", "?"),
-            cell.get("ano", "?"), cell.get("abstract", "?"), cell.get("doi", "?"),
-            cell.get("peer_review", "?"), cell.get("retratacao", "?"), cell.get("journal", "?"),
-            cell.get("versao", "?"), cell.get("idioma", "?"), cell.get("ai_generated", "?"),
+            cell.get("link_vivo", "?"),
+            cell.get("titulo", "?"),
+            cell.get("autores", "?"),
+            cell.get("ano", "?"),
+            cell.get("abstract", "?"),
+            cell.get("doi", "?"),
+            cell.get("peer_review", "?"),
+            cell.get("retratacao", "?"),
+            cell.get("journal", "?"),
+            cell.get("versao", "?"),
+            cell.get("idioma", "?"),
+            cell.get("ai_generated", "?"),
         ]
-        rows.append("| {} | {} | {}".format(
-            rec["id"], rec["veredito"], " | ".join(short.get(s, s) for s in ordered)
-        ))
+        rows.append(
+            "| {} | {} | {}".format(
+                rec["id"], rec["veredito"], " | ".join(short.get(s, s) for s in ordered)
+            )
+        )
     return "\n".join(rows)
 
 
-def render_report(records: list[dict[str, Any]], args: argparse.Namespace, input_text: str,
-                  report_hash: str) -> str:
+def render_report(
+    records: list[dict[str, Any]], args: argparse.Namespace, input_text: str, report_hash: str
+) -> str:
     """Gera AUDIT-REPORT.md canónico."""
     utc = datetime.now(timezone.utc).isoformat(timespec="seconds")
     counts = {"verified": 0, "partial": 0, "unverified": 0, "fabricated": 0}
     for rec in records:
         counts[rec["veredito"]] += 1
-    lines = [
-        "# AUDIT-REPORT — Substrato bibliográfico",
-        "",
-        f"- Framework: {FRAMEWORK_VERSION}",
-        f"- Data UTC: {utc}",
-        f"- Modo: {args.mode}",
-        f"- Input: {args.input} (sha256 entrada = {sha256_hex(input_text)})",
-        f"- Threshold similaridade: {args.similarity_threshold}",
-        f"- Publicações: {len(records)}",
-        "",
-        "## Resumo de vereditos",
-        "",
-        "| Veredito | Quantidade |",
-        "|---|--:|",
-    ] + [f"| {name} | {counts[name]} |" for name in ("verified", "partial", "unverified", "fabricated")] + [
-        "",
-        "> Honestidade: resultados `ok`/`fail` derivam exclusivamente de respostas"
-        " vivas registadas em `evidencia_bruta`. `nao_verificado` indica ausência"
-        " de fonte/modelo — nunca valor fabricado.",
-        "",
-        "## Tabela de critérios",
-        "",
-        render_table(records),
-        "",
-        "## Registo canónico (hash por publicação)",
-        "",
-    ]
+    lines = (
+        [
+            "# AUDIT-REPORT — Substrato bibliográfico",
+            "",
+            f"- Framework: {FRAMEWORK_VERSION}",
+            f"- Data UTC: {utc}",
+            f"- Modo: {args.mode}",
+            f"- Input: {args.input} (sha256 entrada = {sha256_hex(input_text)})",
+            f"- Threshold similaridade: {args.similarity_threshold}",
+            f"- Publicações: {len(records)}",
+            "",
+            "## Resumo de vereditos",
+            "",
+            "| Veredito | Quantidade |",
+            "|---|--:|",
+        ]
+        + [
+            f"| {name} | {counts[name]} |"
+            for name in ("verified", "partial", "unverified", "fabricated")
+        ]
+        + [
+            "",
+            "> Honestidade: resultados `ok`/`fail` derivam exclusivamente de respostas"
+            " vivas registadas em `evidencia_bruta`. `nao_verificado` indica ausência"
+            " de fonte/modelo — nunca valor fabricado.",
+            "",
+            "## Tabela de critérios",
+            "",
+            render_table(records),
+            "",
+            "## Registo canónico (hash por publicação)",
+            "",
+        ]
+    )
     for rec in records:
         lines.append(f"- {rec['id']}: {rec['veredito']} — `{rec['hash_registo']}`")
     lines += [
@@ -699,9 +782,11 @@ def render_discrepancies(records: list[dict[str, Any]]) -> str:
         for crit in rec["criterios"]:
             if crit["status"] in {"fail", "warn"}:
                 n += 1
-                lines.append(f"- **{rec['id']}** critério {crit['criterio']} `{crit['nome']}`"
-                             f" = `{crit['status']}` — {crit['detalhe']}"
-                             f" (evidência: {', '.join(crit['evidencia']) or 'nenhuma'})")
+                lines.append(
+                    f"- **{rec['id']}** critério {crit['criterio']} `{crit['nome']}`"
+                    f" = `{crit['status']}` — {crit['detalhe']}"
+                    f" (evidência: {', '.join(crit['evidencia']) or 'nenhuma'})"
+                )
     if n == 0:
         lines.append("Nenhuma discrepância registada.")
     return "\n".join(lines)
@@ -710,17 +795,38 @@ def render_discrepancies(records: list[dict[str, Any]]) -> str:
 def selfcheck() -> int:
     """Checagem honesta da lógica de vereditos (nunca garante integridade)."""
     failures = []
-    offender = Publication(id="X", title="T", authors=[{}], year=None, doi=None,
-                           url="https://example.invalid/", arxiv_id=None, issn=None,
-                           abstract=None, relation="fundamentacao", component="c", force="direta")
+    offender = Publication(
+        id="X",
+        title="T",
+        authors=[{}],
+        year=None,
+        doi=None,
+        url="https://example.invalid/",
+        arxiv_id=None,
+        issn=None,
+        abstract=None,
+        relation="fundamentacao",
+        component="c",
+        force="direta",
+    )
     records = audit_publication(offender, offline=True, threshold=DEFAULT_SIMILARITY_THRESHOLD)
     if records["veredito"] == "verified":
         failures.append("publicacao sem nenhuma fonte viva nao pode ser 'verified'")
-    divergent = Publication(id="Y", title="Título Diferente", authors=[{"name": "Alguém"}], year=1999,
-                            doi="10.1145/legit", url="https://example.invalid/", arxiv_id=None,
-                            issn="0000-0000", abstract="resumo",
-                            relation="fundamentacao", component="c", force="direta",
-                            skip=list(range(1, 13)))
+    divergent = Publication(
+        id="Y",
+        title="Título Diferente",
+        authors=[{"name": "Alguém"}],
+        year=1999,
+        doi="10.1145/legit",
+        url="https://example.invalid/",
+        arxiv_id=None,
+        issn="0000-0000",
+        abstract="resumo",
+        relation="fundamentacao",
+        component="c",
+        force="direta",
+        skip=list(range(1, 13)),
+    )
     rec2 = audit_publication(divergent, offline=True, threshold=DEFAULT_SIMILARITY_THRESHOLD)
     if rec2["veredito"] not in {"unverified"}:
         failures.append("skip total deve produzir 'unverified' (offline, sem fonte)")
@@ -758,8 +864,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     offline = args.mode == "offline"
-    records = [audit_publication(pub, offline=offline, threshold=args.similarity_threshold)
-               for pub in publications]
+    records = [
+        audit_publication(pub, offline=offline, threshold=args.similarity_threshold)
+        for pub in publications
+    ]
     canonical_text = json.dumps(records, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     report_hash = sha256_hex(canonical_text)
     report = render_report(records, args, input_text, report_hash)
@@ -767,6 +875,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.output_dir:
         import os
+
         os.makedirs(args.output_dir, exist_ok=True)
         report_path = os.path.join(args.output_dir, "AUDIT-REPORT.md")
         disc_path = os.path.join(args.output_dir, "discrepancies.md")

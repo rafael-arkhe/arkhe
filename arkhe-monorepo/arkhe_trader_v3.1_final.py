@@ -2,47 +2,54 @@
 # Código completo com todas as correções (exponential map, distância hiperbólica, custos, decaimento)
 # Salve e execute. Os resultados serão a verdade empírica.
 
+import warnings
+from datetime import datetime, timedelta
+
 import numpy as np
+import pandas as pd
 import yfinance as yf
 from scipy.stats import ttest_1samp
-import pandas as pd
-from datetime import datetime, timedelta
-import warnings
-warnings.filterwarnings('ignore')
+
+warnings.filterwarnings("ignore")
+
 
 # ------------------------------------------------------------
 # 1. GEOMETRIA HIPERBÓLICA CORRIGIDA
 # ------------------------------------------------------------
 def poincare_dist(z1: complex, z2: complex) -> float:
-    num = abs(z1 - z2)**2
-    den = (1 - abs(z1)**2) * (1 - abs(z2)**2)
+    num = abs(z1 - z2) ** 2
+    den = (1 - abs(z1) ** 2) * (1 - abs(z2) ** 2)
     val = 1 + 2 * num / (den + 1e-12)
     return np.arccosh(np.clip(val, 1.0, 1e12))
 
+
 def mobius_add(x: np.ndarray, y: np.ndarray) -> np.ndarray:
-    x_norm = np.linalg.norm(x)**2
-    y_norm = np.linalg.norm(y)**2
+    x_norm = np.linalg.norm(x) ** 2
+    y_norm = np.linalg.norm(y) ** 2
     xy_dot = np.dot(x, y)
-    num = (1 + 2*xy_dot + y_norm) * x + (1 - x_norm) * y
-    den = 1 + 2*xy_dot + x_norm * y_norm
+    num = (1 + 2 * xy_dot + y_norm) * x + (1 - x_norm) * y
+    den = 1 + 2 * xy_dot + x_norm * y_norm
     return num / den
+
 
 def exponential_map(x: np.ndarray, v: np.ndarray) -> np.ndarray:
     v_norm = np.linalg.norm(v)
     if v_norm < 1e-8:
         return x
-    lambda_x = 2 / (1 - np.linalg.norm(x)**2)
+    lambda_x = 2 / (1 - np.linalg.norm(x) ** 2)
     direction = v / v_norm
     move_scale = np.tanh((lambda_x * v_norm) / 2)
     move = move_scale * direction
     return mobius_add(x, move)
 
+
 def hyperbolic_gradient(potential_fn, z: complex, eps: float = 1e-6) -> complex:
-    dV_dx = (potential_fn(z + eps) - potential_fn(z - eps)) / (2*eps)
-    dV_dy = (potential_fn(z + eps*1j) - potential_fn(z - eps*1j)) / (2*eps)
+    dV_dx = (potential_fn(z + eps) - potential_fn(z - eps)) / (2 * eps)
+    dV_dy = (potential_fn(z + eps * 1j) - potential_fn(z - eps * 1j)) / (2 * eps)
     grad_e = complex(dV_dx, dV_dy)
-    scale = ((1 - abs(z)**2) ** 2) / 4
+    scale = ((1 - abs(z) ** 2) ** 2) / 4
     return scale * grad_e
+
 
 def step_flow(z: complex, potential_fn, step_size: float = 0.05) -> complex:
     grad = hyperbolic_gradient(potential_fn, z)
@@ -56,14 +63,16 @@ def step_flow(z: complex, potential_fn, step_size: float = 0.05) -> complex:
         new_x = new_x / norm * 0.98
     return complex(new_x[0], new_x[1])
 
+
 # ------------------------------------------------------------
 # 2. MARKET MAPPER (HEURÍSTICO, SEM FISHER-RAO)
 # ------------------------------------------------------------
 class MarketMapper:
     def __init__(self, lookback=20):
         self.lookback = lookback
+
     def map_asset(self, prices: np.ndarray, all_vols: list = None) -> complex:
-        returns = np.diff(np.log(prices))[-self.lookback:]
+        returns = np.diff(np.log(prices))[-self.lookback :]
         if len(returns) < 5:
             return complex(0.0, 0.0)
         vol = np.std(returns)
@@ -74,11 +83,12 @@ class MarketMapper:
             r = np.tanh(vol / (np.median(all_vols) * 2)) if all_vols else 0.1
         r = np.clip(r, 0.01, 0.98)
         x = np.arange(self.lookback)
-        slope, _ = np.polyfit(x, prices[-self.lookback:], 1)
-        daily_return_approx = slope / np.mean(prices[-self.lookback:])
+        slope, _ = np.polyfit(x, prices[-self.lookback :], 1)
+        daily_return_approx = slope / np.mean(prices[-self.lookback :])
         norm_slope = daily_return_approx / (vol + 1e-6)
         theta = np.arctan(np.clip(norm_slope, -5, 5)) % (2 * np.pi)
         return complex(r * np.cos(theta), r * np.sin(theta))
+
 
 # ------------------------------------------------------------
 # 3. GEOMETRIA ADAPTATIVA (COM DECAIMENTO E DISTÂNCIA HIPERBÓLICA)
@@ -95,10 +105,16 @@ class AdaptiveGeometry:
     def update(self, z: complex, recent_pnl: list):
         self.step += 1
         t = self.step
-        self.zeros = [(z0, w * np.exp(-self.decay * (t - ts)), ts)
-                      for z0, w, ts in self.zeros if w * np.exp(-self.decay * (t - ts)) > 0.01]
-        self.poles = [(p, w * np.exp(-self.decay * (t - ts)), ts)
-                      for p, w, ts in self.poles if w * np.exp(-self.decay * (t - ts)) > 0.01]
+        self.zeros = [
+            (z0, w * np.exp(-self.decay * (t - ts)), ts)
+            for z0, w, ts in self.zeros
+            if w * np.exp(-self.decay * (t - ts)) > 0.01
+        ]
+        self.poles = [
+            (p, w * np.exp(-self.decay * (t - ts)), ts)
+            for p, w, ts in self.poles
+            if w * np.exp(-self.decay * (t - ts)) > 0.01
+        ]
         if len(recent_pnl) >= 20:
             t_stat, p_val = ttest_1samp(recent_pnl, 0)
             mean_pnl = np.mean(recent_pnl)
@@ -110,8 +126,8 @@ class AdaptiveGeometry:
                 weight = min(abs(mean_pnl) * 10, 0.5)
                 if not any(poincare_dist(z, p0) < 0.15 for p0, _, _ in self.poles):
                     self.poles.append((z, weight, t))
-        self.zeros = sorted(self.zeros, key=lambda x: x[1], reverse=True)[:self.max_points]
-        self.poles = sorted(self.poles, key=lambda x: x[1], reverse=True)[:self.max_points]
+        self.zeros = sorted(self.zeros, key=lambda x: x[1], reverse=True)[: self.max_points]
+        self.poles = sorted(self.poles, key=lambda x: x[1], reverse=True)[: self.max_points]
 
     def potential(self, z: complex) -> float:
         val = 0.0
@@ -123,14 +139,17 @@ class AdaptiveGeometry:
             val += w * np.log(d + 0.01)
         return val
 
+
 class RiskManager:
     def __init__(self, max_drawdown=0.12):
         self.peak = 1.0
         self.max_dd = max_drawdown
+
     def check(self, equity: float) -> str:
         self.peak = max(self.peak, equity)
         dd = (self.peak - equity) / self.peak
         return "EMERGENCY_LIQUIDATION" if dd > self.max_dd else "NORMAL"
+
 
 # ------------------------------------------------------------
 # 4. TRADER PRINCIPAL
@@ -148,7 +167,7 @@ class ArkheTrader:
         self.risk = RiskManager(max_drawdown)
 
         self.positions = {s: 0.0 for s in symbols}
-        self.states = {s: complex(0,0) for s in symbols}
+        self.states = {s: complex(0, 0) for s in symbols}
         self.equity = 1.0
         self.history = []
         self.pnl_history = {s: [] for s in symbols}
@@ -160,7 +179,7 @@ class ArkheTrader:
         all_vols = []
         for sym, prices in prices_dict.items():
             if len(prices) >= self.lookback:
-                returns = np.diff(np.log(prices))[-self.lookback:]
+                returns = np.diff(np.log(prices))[-self.lookback :]
                 all_vols.append(np.std(returns))
                 # Armazena o retorno acumulado para o warmup
                 self.recent_returns[sym] = np.mean(returns) * self.lookback
@@ -176,7 +195,11 @@ class ArkheTrader:
         if self.warmup_counter < self.warmup_days:
             for sym in self.symbols:
                 # Momentum simples: retorno acumulado / volatilidade
-                vol = np.std(self.pnl_history[sym][-20:]) if len(self.pnl_history[sym]) >= 10 else 0.02
+                vol = (
+                    np.std(self.pnl_history[sym][-20:])
+                    if len(self.pnl_history[sym]) >= 10
+                    else 0.02
+                )
                 raw_weight = self.recent_returns[sym] / (vol + 1e-6)
                 weight = np.clip(raw_weight * 0.15, -0.3, 0.3)
                 new_positions[sym] = weight
@@ -212,7 +235,7 @@ class ArkheTrader:
         net_pnl = gross_pnl - cost
 
         # 3. Atualiza equity
-        self.equity *= (1 + net_pnl)
+        self.equity *= 1 + net_pnl
 
         # 4. ARMAZENA PnL por ativo ANTES de atualizar posições (corrige o bug)
         for s in self.symbols:
@@ -232,25 +255,28 @@ class ArkheTrader:
 
         self.history.append(self.equity)
 
+
 # ------------------------------------------------------------
 # 5. EXECUÇÃO DO BACKTEST
 # ------------------------------------------------------------
 if __name__ == "__main__":
-    symbols = ['AAPL', 'MSFT', 'GOOG', 'AMZN', 'TSLA']
+    symbols = ["AAPL", "MSFT", "GOOG", "AMZN", "TSLA"]
     end = datetime.now()
-    start = end - timedelta(days=3*365)
+    start = end - timedelta(days=3 * 365)
     print("Downloading data...")
-    data = yf.download(symbols, start=start, end=end, interval='1d', auto_adjust=False, progress=False)['Adj Close'].dropna()
+    data = yf.download(
+        symbols, start=start, end=end, interval="1d", auto_adjust=False, progress=False
+    )["Adj Close"].dropna()
     if len(data) < 62:
         raise RuntimeError(f"Poucos dados baixados: {len(data)} linhas")
     trader = ArkheTrader(symbols, lookback=20, risk_limit=0.8, max_drawdown=0.12)
     dates = data.index
     print("Running backtest...")
     for i in range(60, len(dates) - 1):
-        current_prices = {s: data[s].iloc[:i+1].values for s in symbols}
+        current_prices = {s: data[s].iloc[: i + 1].values for s in symbols}
         trader.update_data(current_prices)
         decisions = trader.decide()
-        next_prices = {s: data[s].iloc[i+1] for s in symbols}
+        next_prices = {s: data[s].iloc[i + 1] for s in symbols}
         curr_prices = {s: data[s].iloc[i] for s in symbols}
         returns = {s: (next_prices[s] - curr_prices[s]) / curr_prices[s] for s in symbols}
         trader.update_equity(returns, decisions)
@@ -258,21 +284,21 @@ if __name__ == "__main__":
             print(f"KaliYuga em {dates[i].date()}")
             break
     # Métricas
-    eq = pd.Series(trader.history, index=dates[60:len(trader.history)+60])
+    eq = pd.Series(trader.history, index=dates[60 : len(trader.history) + 60])
     rets = eq.pct_change().dropna()
     ann_ret = rets.mean() * 252
     ann_vol = rets.std() * np.sqrt(252)
     sharpe = ann_ret / ann_vol if ann_vol > 0 else 0
     max_dd = (eq / eq.expanding().max() - 1).min()
-    print("\n" + "="*50)
+    print("\n" + "=" * 50)
     print("ARKHE TRADER v3.1 - RELATORIO FINAL")
-    print("="*50)
+    print("=" * 50)
     print(f"Periodo: {dates[60].date()} a {dates[-1].date()}")
-    print(f"Retorno Anualizado: {ann_ret*100:.2f}%")
-    print(f"Volatilidade Anual:  {ann_vol*100:.2f}%")
+    print(f"Retorno Anualizado: {ann_ret * 100:.2f}%")
+    print(f"Volatilidade Anual:  {ann_vol * 100:.2f}%")
     print(f"Sharpe Ratio:        {sharpe:.2f}")
-    print(f"Max Drawdown:        {max_dd*100:.2f}%")
+    print(f"Max Drawdown:        {max_dd * 100:.2f}%")
     print(f"Equity Final:        {eq.iloc[-1]:.4f}")
     print(f"Zeros Ativos:        {len(trader.geometry.zeros)}")
     print(f"Polos Ativos:        {len(trader.geometry.poles)}")
-    print("="*50)
+    print("=" * 50)

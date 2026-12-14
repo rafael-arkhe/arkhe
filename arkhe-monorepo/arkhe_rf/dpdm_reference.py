@@ -78,9 +78,9 @@ class DPDMReference:
         base = np.sin(2 * np.pi * self.frequency_hz * t)
 
         harmonics = np.zeros(n)
-        for h in range(2, 6):
-            eff = self.conversion_efficiency(density_perturb) / h
-            harmonics += eff * np.sin(2 * np.pi * self.frequency_hz * h * t)
+        for harmonic in range(2, 6):
+            eff = self.conversion_efficiency(density_perturb) / harmonic
+            harmonics += eff * np.sin(2 * np.pi * self.frequency_hz * harmonic * t)
 
         signal = base + harmonics
         peak = float(np.max(np.abs(signal)))

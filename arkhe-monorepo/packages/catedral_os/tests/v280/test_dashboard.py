@@ -229,7 +229,8 @@ def test_build_app_accessibility_structure():
 
     # SC 1.4.10: wrapping Flexbox layout instead of fixed 20%/78% inline-block
     flex_containers = [
-        c for c in components
+        c
+        for c in components
         if isinstance(getattr(c, "style", None), dict)
         and c.style.get("display") == "flex"
         and c.style.get("flexWrap") == "wrap"
@@ -287,7 +288,9 @@ def test_build_app_accessibility_structure():
 
 def test_compute_update_controls_state():
     # Toggle pauses interval
-    paused = compute_update_controls_state("updates-toggle-btn", 1000, {"paused": False, "interval_ms": 1000})
+    paused = compute_update_controls_state(
+        "updates-toggle-btn", 1000, {"paused": False, "interval_ms": 1000}
+    )
     assert paused["paused"] is True
     assert paused["interval_disabled"] is True
     assert paused["aria_pressed"] == "true"
@@ -295,7 +298,9 @@ def test_compute_update_controls_state():
     assert "pausadas" in paused["status_text"]
 
     # Toggle again resumes with previous interval
-    resumed = compute_update_controls_state("updates-toggle-btn", 0, {"paused": True, "interval_ms": 5000})
+    resumed = compute_update_controls_state(
+        "updates-toggle-btn", 0, {"paused": True, "interval_ms": 5000}
+    )
     assert resumed["paused"] is False
     assert resumed["interval_disabled"] is False
     assert resumed["interval_ms"] == 5000
@@ -303,14 +308,18 @@ def test_compute_update_controls_state():
     assert resumed["dropdown_value"] == 5000
 
     # Dropdown changes interval and resumes
-    changed = compute_update_controls_state("interval-select", 2000, {"paused": True, "interval_ms": 1000})
+    changed = compute_update_controls_state(
+        "interval-select", 2000, {"paused": True, "interval_ms": 1000}
+    )
     assert changed["paused"] is False
     assert changed["interval_disabled"] is False
     assert changed["interval_ms"] == 2000
     assert "2s" in changed["status_text"]
 
     # Dropdown selecting 0 (Pausado) disables interval
-    dd_paused = compute_update_controls_state("interval-select", 0, {"paused": False, "interval_ms": 2000})
+    dd_paused = compute_update_controls_state(
+        "interval-select", 0, {"paused": False, "interval_ms": 2000}
+    )
     assert dd_paused["paused"] is True
     assert dd_paused["interval_disabled"] is True
     assert dd_paused["interval_ms"] == 2000

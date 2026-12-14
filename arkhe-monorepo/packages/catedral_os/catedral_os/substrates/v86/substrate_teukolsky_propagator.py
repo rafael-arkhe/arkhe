@@ -31,11 +31,12 @@ logger = logging.getLogger("substrate.teukolsky_propagator")
 @dataclass
 class TeukolskyConfig:
     """Configuração do propagador de Teukolsky."""
-    mass: float = 1.0       # Massa do buraco negro (unidades geométricas)
-    spin: float = 0.5       # Parâmetro de spin a/M (|a| ≤ M)
-    field_spin: int = 1     # Spin do campo: 1 = fóton
-    omega: float = 1.0      # Frequência angular do campo
-    l: int = 1              # Número harmônico azimutal
+
+    mass: float = 1.0  # Massa do buraco negro (unidades geométricas)
+    spin: float = 0.5  # Parâmetro de spin a/M (|a| ≤ M)
+    field_spin: int = 1  # Spin do campo: 1 = fóton
+    omega: float = 1.0  # Frequência angular do campo
+    ell: int = 1  # Número harmônico azimutal
 
     def validate(self) -> bool:
         """Valida parâmetros físicos."""
@@ -71,8 +72,9 @@ class TeukolskyEngine:
         """Raio do horizonte de eventos interno."""
         return float(self._r_minus)
 
-    def radial_function(self, r: float, s: int = None, omega: float = None,
-                         l: int = None) -> complex:
+    def radial_function(
+        self, r: float, s: int = None, omega: float = None, ell: int = None
+    ) -> complex:
         """
         Função radial da equação de Teukolsky (solução aproximada).
         Regime de baixa frequência: expansão hipergeométrica.
@@ -82,24 +84,34 @@ class TeukolskyEngine:
             s = self.config.field_spin
         if omega is None:
             omega = self.config.omega
-        if l is None:
-            l = self.config.l
+        if ell is None:
+            ell = self.config.ell
 
         eps = 2 * self.config.mass * omega
 
         if eps < 0.1:
             # Regime de baixa frequência: hipergeométrica
-            alpha_hg = 0.5 * (1 + 2 * s + 2 * l)
-            beta_hg = 0.5 * (1 + 2 * s - 2 * l)
+            alpha_hg = 0.5 * (1 + 2 * s + 2 * ell)
+            beta_hg = 0.5 * (1 + 2 * s - 2 * ell)
             gamma_hg = 1 + 2 * s
             z = (r - self._r_plus) / (r - self._r_minus + 1e-10)
 
-            F = (1.0
-                 + (alpha_hg * beta_hg / gamma_hg) * z
-                 + (alpha_hg * (alpha_hg + 1) * beta_hg * (beta_hg + 1)
-                    / (gamma_hg * (gamma_hg + 1))) * z**2 / 2.0)
-            norm = ((r - self._r_plus)**(0.5 * (1 + 2 * s))
-                    * (r - self._r_minus)**(0.5 * (1 - 2 * s)))
+            F = (
+                1.0
+                + (alpha_hg * beta_hg / gamma_hg) * z
+                + (
+                    alpha_hg
+                    * (alpha_hg + 1)
+                    * beta_hg
+                    * (beta_hg + 1)
+                    / (gamma_hg * (gamma_hg + 1))
+                )
+                * z**2
+                / 2.0
+            )
+            norm = (r - self._r_plus) ** (0.5 * (1 + 2 * s)) * (r - self._r_minus) ** (
+                0.5 * (1 - 2 * s)
+            )
             return norm * F * np.exp(1j * omega * r)
         else:
             # Regime de alta frequência: Coulomb
@@ -111,12 +123,12 @@ class TeukolskyEngine:
         Propaga a coerência de r_src para r_tgt.
         Retorna a razão de coerência e o desvio de fase.
         """
-        s = spinor_state.get('spin', self.config.field_spin)
-        omega = spinor_state.get('frequency', self.config.omega)
-        l = spinor_state.get('angular_momentum', self.config.l)
+        s = spinor_state.get("spin", self.config.field_spin)
+        omega = spinor_state.get("frequency", self.config.omega)
+        ell = spinor_state.get("angular_momentum", self.config.ell)
 
-        psi_src = self.radial_function(r_src, s, omega, l)
-        psi_tgt = self.radial_function(r_tgt, s, omega, l)
+        psi_src = self.radial_function(r_src, s, omega, ell)
+        psi_tgt = self.radial_function(r_tgt, s, omega, ell)
 
         if abs(psi_src) < 1e-15:
             logger.warning(f"|ψ_src| < 1e-15 em r={r_src} — propagação degenerada")

@@ -3,10 +3,11 @@
 
 import os
 
-import pytest
-
-from catedral_os.validation.lean_validator import (InvariantStatus, MiniLeanValidator,
-                                       VerificationReport)
+from catedral_os.validation.lean_validator import (
+    InvariantStatus,
+    MiniLeanValidator,
+    VerificationReport,
+)
 
 
 def make_state(**kw):

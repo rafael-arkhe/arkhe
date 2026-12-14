@@ -3,6 +3,7 @@
 Integra os patches da Sophia (ψ_C, Q) para calibrar a simulação de evolução
 fonética e gera relatório local (JSON) consumido pelo dashboard.
 """
+
 from __future__ import annotations
 
 import json

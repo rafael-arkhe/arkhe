@@ -5,13 +5,11 @@ Testes unitários para o Substrato Metasuperfície.
 Executar: pytest tests/test_metasurface.py -v
 """
 
-import sys
-import os
-import numpy as np
-
-
+from catedral_os.substrates.v86.substrate_metasurface_modulator import (
+    MetasurfaceConfig,
+    SiliconMetasurface,
+)
 from catedral_os.substrates.v86.substrate_spinor_cayley import PauliSpinor
-from catedral_os.substrates.v86.substrate_metasurface_modulator import SiliconMetasurface, MetasurfaceConfig
 
 
 class TestSiliconMetasurface:
@@ -25,7 +23,7 @@ class TestSiliconMetasurface:
         s = PauliSpinor(1.0, 0.0)
         modulated = ms.modulate(s)
         assert modulated is not None
-        norm = abs(modulated.alpha)**2 + abs(modulated.beta)**2
+        norm = abs(modulated.alpha) ** 2 + abs(modulated.beta) ** 2
         assert abs(norm - 1.0) < 1e-8
 
     def test_modulate_with_override(self):
@@ -38,7 +36,7 @@ class TestSiliconMetasurface:
         ms = SiliconMetasurface()
         s = PauliSpinor(1.0, 0.0)
         modulated = ms.modulate(s, phase_shift=0.5)
-        norm = abs(modulated.alpha)**2 + abs(modulated.beta)**2
+        norm = abs(modulated.alpha) ** 2 + abs(modulated.beta) ** 2
         assert abs(norm - 1.0) < 1e-8
 
     def test_modulation_count(self):
@@ -51,15 +49,15 @@ class TestSiliconMetasurface:
     def test_throughput(self):
         ms = SiliconMetasurface()
         tp = ms.estimate_throughput()
-        assert tp['max_rate_hz'] > 0
-        assert tp['modulation_depth'] == 0.28
+        assert tp["max_rate_hz"] > 0
+        assert tp["modulation_depth"] == 0.28
 
     def test_status(self):
         ms = SiliconMetasurface()
         status = ms.get_status()
-        assert 'modulation_depth' in status
-        assert 'speed_ps' in status
-        assert 'bandwidth_nm' in status
+        assert "modulation_depth" in status
+        assert "speed_ps" in status
+        assert "bandwidth_nm" in status
 
     def test_custom_config(self):
         config = MetasurfaceConfig(modulation_depth=0.5, speed_ps=10.0)

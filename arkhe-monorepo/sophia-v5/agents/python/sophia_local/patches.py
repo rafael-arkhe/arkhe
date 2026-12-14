@@ -8,6 +8,7 @@
 Todos os modelos são determinísticos quando `seed > 0`, auditáveis e sem
 dependência externa.
 """
+
 from __future__ import annotations
 
 import json

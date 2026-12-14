@@ -22,10 +22,9 @@ import numpy as np
 from . import config as _config
 from .features import extract_features as _extract_features
 
-
-_LEO_SAT_TONE_OFFSETS_HZ = (0.0, +38.0e3, -52.0e3)   # cluster OFDM-like
-_LEO_SAT_TONE_DB = (-90.0, -100.0, -100.0)             # centro domina
-_LEO_TERR_TONE_OFFSETS_HZ = (+120.0e3, -180.0e3)       # interferência fixa
+_LEO_SAT_TONE_OFFSETS_HZ = (0.0, +38.0e3, -52.0e3)  # cluster OFDM-like
+_LEO_SAT_TONE_DB = (-90.0, -100.0, -100.0)  # centro domina
+_LEO_TERR_TONE_OFFSETS_HZ = (+120.0e3, -180.0e3)  # interferência fixa
 
 
 def _amp_for_peak_db(peak_db: float, fft_size: int) -> float:
@@ -49,17 +48,12 @@ class _SimLeoPass:
         # Início num ponto do S-curve com slope mensurável (~0.85 kHz/s):
         # entra na rampa ascendente logo antes do zênite. Para demo confiável.
         if pass_offset_s is None:
-            pass_offset_s = (
-                _config.SIM_PASS_TOTAL_S / 2.0 - 0.4 * _config.SIM_PASS_TAU_S
-            )
+            pass_offset_s = _config.SIM_PASS_TOTAL_S / 2.0 - 0.4 * _config.SIM_PASS_TAU_S
         self.pass_offset_s = float(pass_offset_s)
 
-        self.sat_amps = [
-            _amp_for_peak_db(db, fft_size) for db in _LEO_SAT_TONE_DB
-        ]
+        self.sat_amps = [_amp_for_peak_db(db, fft_size) for db in _LEO_SAT_TONE_DB]
         self.terr_amps = [
-            _amp_for_peak_db(_config.SIM_TERRESTRIAL_POWER_DBF, fft_size)
-            for _ in _LEO_TERR_TONE_OFFSETS_HZ
+            _amp_for_peak_db(_config.SIM_TERRESTRIAL_POWER_DBF, fft_size) for _ in _LEO_TERR_TONE_OFFSETS_HZ
         ]
         self.noise_std = float(10 ** (_config.SIM_NOISE_FLOOR_DBF / 20.0))
 
@@ -88,9 +82,7 @@ class _SimLeoPass:
             phase = self.rng.uniform(0, 2 * np.pi)
             iq += amp * np.exp(1j * (2 * np.pi * off * tt + phase))
 
-        iq += self.noise_std * (
-            self.rng.standard_normal(n) + 1j * self.rng.standard_normal(n)
-        )
+        iq += self.noise_std * (self.rng.standard_normal(n) + 1j * self.rng.standard_normal(n))
         return iq.astype(np.complex64)[: int(n_samples)]
 
     @property
@@ -119,12 +111,8 @@ class AntSDRCapture:
         sim_pass_offset_s: float | None = None,
     ):
         self.center_freq = float(center_freq)
-        self.sample_rate = float(
-            sample_rate if sample_rate is not None else _config.SAMPLE_RATE_DEFAULT
-        )
-        self.bandwidth = float(
-            bandwidth if bandwidth is not None else self.sample_rate
-        )
+        self.sample_rate = float(sample_rate if sample_rate is not None else _config.SAMPLE_RATE_DEFAULT)
+        self.bandwidth = float(bandwidth if bandwidth is not None else self.sample_rate)
         self.duration = float(duration)
         self.driver = driver or _config.SOAPY_DRIVER
         self.seed = seed
@@ -150,7 +138,7 @@ class AntSDRCapture:
     # ------------------------------------------------------------------
     def _open_soapy(self, required: bool = False) -> bool:
         try:
-            from SoapySDR import Device, DeviceError  # type: ignore
+            from SoapySDR import Device  # type: ignore
 
             args = self.driver.split(",")
             kwargs = dict(a.split("=", 1) for a in args if "=" in a)
@@ -162,9 +150,7 @@ class AntSDRCapture:
             return True
         except Exception as exc:  # noqa: BLE001 — driver opcional
             if required:
-                raise RuntimeError(
-                    f"SoapySDR indisponível com driver '{self.driver}': {exc}"
-                ) from exc
+                raise RuntimeError(f"SoapySDR indisponível com driver '{self.driver}': {exc}") from exc
             return False
 
     # ------------------------------------------------------------------
@@ -273,6 +259,6 @@ if __name__ == "__main__":
         feat = sdr.capture_features()
         print(
             f"SNR={feat['snr_db']:.1f} dB  peaks={feat['num_peaks']} "
-            f"offset_rel={feat['peak_freq_offset']/1e3:+.1f} kHz  "
-            f"abs={feat['peak_freq']/1e6:.3f} MHz"
+            f"offset_rel={feat['peak_freq_offset'] / 1e3:+.1f} kHz  "
+            f"abs={feat['peak_freq'] / 1e6:.3f} MHz"
         )

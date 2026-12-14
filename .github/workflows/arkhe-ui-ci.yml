@@ -111,6 +111,12 @@ jobs:
         with:
           node-version: ${{ needs.toolchain.outputs.node-version }}
 
+      - name: Verificar sintaxe dos scripts de build WASM
+        working-directory: arkhe-ui
+        run: |
+          node --check scripts/ensure-wasm.mjs
+          node --check scripts/package-wasm-artifact.mjs
+
       - name: Setup Rust CI (versão fixada em toolchain-manifest.json)
         uses: ./.github/actions/setup-rust-ci
         with:
@@ -164,7 +170,7 @@ jobs:
         working-directory: arkhe-ui
         run: node scripts/ensure-wasm.mjs --local --force
 
-      - name: Empacotar bundle web versionado e gerar SHA256SUMS
+      - name: Empacotar bundle web versionado (@arkhe/verify-wasm) e gerar SHA256SUMS
         working-directory: arkhe-ui
         run: |
           node scripts/package-wasm-artifact.mjs --out-dir ../safe-core-monorepo/crates/arkhe-verify-wasm/dist-wasm
@@ -246,13 +252,15 @@ jobs:
           name: arkhe-verify-wasm-web-${{ needs.toolchain.outputs.artifact-version }}-${{ github.sha }}
           path: wasm-artifact
 
-      - name: Validar sintaxe do script ensure-wasm.mjs
-        run: node --check scripts/ensure-wasm.mjs
-
       - name: Instalar dependências
         run: npm ci
 
-      - name: Validar e extrair bundle WASM via SHA-256 (sem Cargo)
+      - name: Verificar sintaxe e testes do script ensure-wasm.mjs
+        run: |
+          node --check scripts/ensure-wasm.mjs
+          node --test scripts/ensure-wasm.test.mjs
+
+      - name: Validar e extrair bundle WASM via SHA-256 em @arkhe/verify-wasm (sem Cargo)
         env:
           ARKHE_WASM_ARTIFACT_URL: file://${{ github.workspace }}/wasm-artifact/${{ needs.toolchain.outputs.artifact-archive }}
           ARKHE_WASM_MANIFEST_PATH: ${{ github.workspace }}/wasm-artifact/manifest.json
@@ -286,6 +294,11 @@ jobs:
         env:
           ARKHE_WASM_MANIFEST_PATH: ${{ github.workspace }}/wasm-artifact/manifest.json
         run: npm run build:app
+
+      - name: Build de produção da aplicação desktop
+        env:
+          ARKHE_WASM_MANIFEST_PATH: ${{ github.workspace }}/wasm-artifact/manifest.json
+        run: npm run build:desktop
 
       # Testes de stories via @storybook/addon-vitest — BLOQUEADO.
       # `@storybook/addon-vitest@10.6.0` declara peer `vitest: ^3.0.0 || ^4.0.0`,

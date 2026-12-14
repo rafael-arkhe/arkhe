@@ -49,7 +49,7 @@
   - `I530C` — decaído ≤ 1.0: `c,k ≤ 10⁴ ⟹ decayed ≤ 10⁴`.
   - `I530D` — teto preservado: `c,k ≤ 9999 ⟹ decayed ≤ 9998 < 9999`.
   - `I530E/F` — monotonia do decaimento em `c` e em `k` (análogo estrutural
-    do clamp monotónico I524-C do núcleo da ponte Lean).
+    do clamp monotônico I524-C do núcleo da ponte Lean).
   - `I530G` — pior caso `(9999·9999)/10⁴ = 9998 < 9999` (margem constitucional estrita).
   - `I530_decay_bounded` — enunciado principal conjunto (banda [0,1] + teto).
 

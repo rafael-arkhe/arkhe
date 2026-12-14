@@ -6,7 +6,6 @@ Em modo container as métricas são expostas em formato Prometheus.
 """
 
 import threading
-import time
 from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Any
@@ -29,11 +28,13 @@ class MetricsManager:
 
     def record_database_operation(self, operation: str, duration: float) -> None:
         with self._lock:
-            self._db_operations.append({
-                "operation": operation,
-                "duration_s": float(duration),
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-            })
+            self._db_operations.append(
+                {
+                    "operation": operation,
+                    "duration_s": float(duration),
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                }
+            )
             self._counters[f"db_operation_{operation}"] += 1
 
     def record_event_processed(self, event_type: str, status: str, duration: float) -> None:
@@ -45,7 +46,7 @@ class MetricsManager:
     def record_error(self, error_type: str, category: str) -> None:
         with self._lock:
             self._errors[f"{category}:{error_type}"] += 1
-            self._counters[f"errors_total"] += 1
+            self._counters["errors_total"] += 1
 
     def increment(self, metric: str, value: float = 1.0) -> None:
         with self._lock:
@@ -81,9 +82,7 @@ class MetricsManager:
         lines.append("# HELP arkhe_db_operations_total Operações de banco/armazenamento.")
         lines.append("# TYPE arkhe_db_operations_total counter")
         for entry in self._db_operations:
-            lines.append(
-                f'arkhe_db_operations_total{{operation="{entry["operation"]}"}} 1'
-            )
+            lines.append(f'arkhe_db_operations_total{{operation="{entry["operation"]}"}} 1')
         return "\n".join(lines)
 
 

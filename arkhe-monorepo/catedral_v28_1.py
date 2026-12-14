@@ -29,9 +29,9 @@ warnings.filterwarnings("ignore")
 # CONSTANTES
 # =============================================================================
 
-L = 7                          # Lattice 7x7 (49 qubits) – rápido para teste
+L = 7  # Lattice 7x7 (49 qubits) – rápido para teste
 P_ERROR_BASE = 0.01
-N_STEPS_T0 = 500               # Ciclos reduzidos para velocidade
+N_STEPS_T0 = 500  # Ciclos reduzidos para velocidade
 BUFFER_DEPTH_T0 = 3300
 
 # Relógio Plutoniano
@@ -44,10 +44,12 @@ T0_PLUTO = -325.5 * 365.25 * 24 * 3600.0
 # RELÓGIO PLUTONIANO
 # =============================================================================
 
+
 class PlutonianClock:
     def __init__(self, t0=T0_PLUTO):
         self.t0 = t0
         self.omega = OMEGA_PLUTO
+
     def phase(self, t):
         return self.omega * (t - self.t0)
 
@@ -56,12 +58,14 @@ class PlutonianClock:
 # SURFACE CODE COM PYMATCHING REAL
 # =============================================================================
 
+
 class SurfaceCodeT0:
     """
     Surface code com decodificação MWPM real via PyMatching.
     Erros X (bit‑flip) e Z (phase‑flip) tratados separadamente,
     cada um com seu próprio matcher.
     """
+
     def __init__(self, L: int = 7, p_error: float = 0.02, use_pymatching: bool = True):
         self.L = L
         self.p_error = p_error
@@ -94,6 +98,7 @@ class SurfaceCodeT0:
 
         if self.use_pymatching:
             import pymatching
+
             self.matcher_x = pymatching.Matching.from_check_matrix(self.faults_x)
             self.matcher_z = pymatching.Matching.from_check_matrix(self.faults_z)
         else:
@@ -101,11 +106,9 @@ class SurfaceCodeT0:
 
     @staticmethod
     def _check_pymatching() -> bool:
-        try:
-            import pymatching
-            return True
-        except ImportError:
-            return False
+        import importlib.util
+
+        return importlib.util.find_spec("pymatching") is not None
 
     def _syndrome(self, frame: np.ndarray, plaq: list[tuple[int, int]]) -> np.ndarray:
         """Síndrome dos estabilizadores (paridade do quadro sobre cada placa)."""
@@ -187,22 +190,23 @@ class SurfaceCodeT0:
             coherences.append(1.0 - residual / (2.0 * self.n_qubits))
 
         return {
-            'mean': float(np.mean(coherences)),
-            'std': float(np.std(coherences)),
-            'min': float(np.min(coherences)),
-            'max': float(np.max(coherences)),
-            'history': np.array(coherences),
-            'L': self.L,
-            'p_error': float(self.p_error),
-            'use_pymatching': self.use_pymatching,
-            'final_fidelity': float(coherences[-1]),
-            'decay_rate': float((coherences[0] - coherences[-1]) / n_steps) if n_steps > 0 else 0.0
+            "mean": float(np.mean(coherences)),
+            "std": float(np.std(coherences)),
+            "min": float(np.min(coherences)),
+            "max": float(np.max(coherences)),
+            "history": np.array(coherences),
+            "L": self.L,
+            "p_error": float(self.p_error),
+            "use_pymatching": self.use_pymatching,
+            "final_fidelity": float(coherences[-1]),
+            "decay_rate": float((coherences[0] - coherences[-1]) / n_steps) if n_steps > 0 else 0.0,
         }
 
 
 # =============================================================================
 # GENOME ENCODER
 # =============================================================================
+
 
 class GenomeEncoder:
     def __init__(self, n_snps: int = 1000, dim: int = 32, key: int = 42):
@@ -221,7 +225,7 @@ class GenomeEncoder:
             r, c = divmod(i, self.dim)
             C[r, c] = snps[i] * np.exp(1j * phases[i])
 
-        norm = np.sqrt(np.sum(np.abs(C)**2))
+        norm = np.sqrt(np.sum(np.abs(C) ** 2))
         if norm > 0:
             C /= norm
 
@@ -233,6 +237,7 @@ class GenomeEncoder:
 # =============================================================================
 # HANDOVER VETORIAL (Estado de Bloch)
 # =============================================================================
+
 
 @dataclass
 class VectorHandover:
@@ -270,13 +275,21 @@ class VectorHandover:
 # PID NOISE EXPLORER (intra‑simulação)
 # =============================================================================
 
+
 class PIDNoiseExplorer:
     """
     PID que ajusta p_error DENTRO da simulação, a cada N ciclos.
     """
-    def __init__(self, target_f: float = 0.965, kp: float = 0.01,
-                 ki: float = 0.0005, kd: float = 0.001,
-                 p_min: float = 0.001, p_max: float = 0.05):
+
+    def __init__(
+        self,
+        target_f: float = 0.965,
+        kp: float = 0.01,
+        ki: float = 0.0005,
+        kd: float = 0.001,
+        p_min: float = 0.001,
+        p_max: float = 0.05,
+    ):
         self.target = target_f
         self.kp = kp
         self.ki = ki
@@ -300,12 +313,9 @@ class PIDNoiseExplorer:
         self.p_current = max(self.p_min, min(self.p_max, self.p_current))
 
         self.prev_error = error
-        self.history.append({
-            'step': step,
-            'fidelity': current_f,
-            'error': error,
-            'p_error': self.p_current
-        })
+        self.history.append(
+            {"step": step, "fidelity": current_f, "error": error, "p_error": self.p_current}
+        )
 
         return self.p_current
 
@@ -387,21 +397,23 @@ def run_protocol_with_pid(
     valid = window.is_valid(coherence_mean, fidelity_retro)
 
     if verbose:
-        print(f"  Seed {seed}: C={coherence_mean:.6f}, F={fidelity_retro:.6f}, "
-              f"p_avg={np.mean(p_errors):.4f} → {'✅' if valid else '❌'}")
+        print(
+            f"  Seed {seed}: C={coherence_mean:.6f}, F={fidelity_retro:.6f}, "
+            f"p_avg={np.mean(p_errors):.4f} → {'✅' if valid else '❌'}"
+        )
 
     return {
-        'seed': seed,
-        'coherence': coherence_mean,
-        'fidelity': fidelity_retro,
-        'gamma_B': gamma_B,
-        'theta': h2026.theta,
-        'valid': valid,
-        'coherence_history': coherences,
-        'p_error_history': p_errors,
-        'pid_history': pid.history if use_pid else [],
-        'final_p_error': pid.p_current if use_pid else P_ERROR_BASE,
-        'use_pid': use_pid
+        "seed": seed,
+        "coherence": coherence_mean,
+        "fidelity": fidelity_retro,
+        "gamma_B": gamma_B,
+        "theta": h2026.theta,
+        "valid": valid,
+        "coherence_history": coherences,
+        "p_error_history": p_errors,
+        "pid_history": pid.history if use_pid else [],
+        "final_p_error": pid.p_current if use_pid else P_ERROR_BASE,
+        "use_pid": use_pid,
     }
 
 
@@ -409,8 +421,10 @@ def run_protocol_with_pid(
 # VALIDADOR ESTOCÁSTICO
 # =============================================================================
 
-def run_stochastic_validation(n_seeds: int = 10, pass_threshold: float = 0.8,
-                              use_pid: bool = True, verbose: bool = True):
+
+def run_stochastic_validation(
+    n_seeds: int = 10, pass_threshold: float = 0.8, use_pid: bool = True, verbose: bool = True
+):
     """Executa validação estocástica multi‑seed."""
     print(f"\n🧬 BLOCO 470 v28.1 — VALIDAÇÃO ESTOCÁSTICA (PID={'ON' if use_pid else 'OFF'})")
     print("=" * 70)
@@ -420,7 +434,7 @@ def run_stochastic_validation(n_seeds: int = 10, pass_threshold: float = 0.8,
         r = run_protocol_with_pid(seed=seed, use_pid=use_pid, verbose=verbose)
         results.append(r)
 
-    pass_rate = sum(r['valid'] for r in results) / n_seeds
+    pass_rate = sum(r["valid"] for r in results) / n_seeds
     final_valid = pass_rate >= pass_threshold
 
     print(f"\n📊 Taxa de aprovação: {pass_rate:.1%} (limiar: {pass_threshold:.1%})")
@@ -488,26 +502,27 @@ def plot_results(results: list[dict], pass_rate: float, valid: bool):
 
     # (d) Evolução do p_error pelo PID (seed 0)
     ax = axes[1, 1]
-    if results[0]['pid_history']:
-        steps = [h['step'] for h in results[0]['pid_history']]
-        p_vals = [h['p_error'] for h in results[0]['pid_history']]
-        ax.plot(steps, p_vals, 'b-', linewidth=2)
-        ax.set_xlabel('Step')
-        ax.set_ylabel('p_error')
-        ax.set_title('(d) PID: Ajuste de p_error (Seed 0)')
+    if results[0]["pid_history"]:
+        steps = [h["step"] for h in results[0]["pid_history"]]
+        p_vals = [h["p_error"] for h in results[0]["pid_history"]]
+        ax.plot(steps, p_vals, "b-", linewidth=2)
+        ax.set_xlabel("Step")
+        ax.set_ylabel("p_error")
+        ax.set_title("(d) PID: Ajuste de p_error (Seed 0)")
         ax.grid(True)
     else:
-        ax.text(0.5, 0.5, 'PID desativado', ha='center', va='center', transform=ax.transAxes)
+        ax.text(0.5, 0.5, "PID desativado", ha="center", va="center", transform=ax.transAxes)
 
     plt.tight_layout()
-    plt.savefig('catedral_v28_1_validation.png', dpi=150)
+    plt.savefig("catedral_v28_1_validation.png", dpi=150)
     plt.close(fig)
-    print(f"\n📊 Gráfico salvo: catedral_v28_1_validation.png")
+    print("\n📊 Gráfico salvo: catedral_v28_1_validation.png")
 
 
 # =============================================================================
 # JSON SERIALIZATION
 # =============================================================================
+
 
 def _json_safe(obj):
     if isinstance(obj, dict):
@@ -516,7 +531,11 @@ def _json_safe(obj):
         return [_json_safe(v) for v in obj]
     elif isinstance(obj, np.ndarray):
         if np.iscomplexobj(obj):
-            return {'_complex': True, 'real': _json_safe(np.real(obj)), 'imag': _json_safe(np.imag(obj))}
+            return {
+                "_complex": True,
+                "real": _json_safe(np.real(obj)),
+                "imag": _json_safe(np.imag(obj)),
+            }
         return obj.tolist()
     elif isinstance(obj, (np.bool_, bool)):
         return bool(obj)
@@ -525,7 +544,7 @@ def _json_safe(obj):
     elif isinstance(obj, (np.floating, float)):
         return float(obj)
     elif isinstance(obj, complex):
-        return {'_complex': True, 'real': float(obj.real), 'imag': float(obj.imag)}
+        return {"_complex": True, "real": float(obj.real), "imag": float(obj.imag)}
     else:
         return obj
 
@@ -535,10 +554,11 @@ def _json_safe(obj):
 # =============================================================================
 
 if __name__ == "__main__":
-    try:
-        import pymatching
+    import importlib.util
+
+    if importlib.util.find_spec("pymatching") is not None:
         print("✅ PyMatching disponível")
-    except ImportError:
+    else:
         print("❌ PyMatching não encontrado — instale: pip install pymatching")
         exit(1)
 
@@ -559,39 +579,45 @@ if __name__ == "__main__":
 
     # Salva resultados
     output = {
-        'version': 'v28.1',
-        'with_pid': {
-            'pass_rate': float(pass_rate_pid),
-            'valid': bool(valid_pid),
-            'results': [
+        "version": "v28.1",
+        "with_pid": {
+            "pass_rate": float(pass_rate_pid),
+            "valid": bool(valid_pid),
+            "results": [
                 {
-                    'seed': r['seed'],
-                    'coherence': r['coherence'],
-                    'fidelity': r['fidelity'],
-                    'valid': r['valid']
-                } for r in results_pid
-            ]
+                    "seed": r["seed"],
+                    "coherence": r["coherence"],
+                    "fidelity": r["fidelity"],
+                    "valid": r["valid"],
+                }
+                for r in results_pid
+            ],
         },
-        'without_pid': {
-            'pass_rate': float(pass_rate_nopid),
-            'valid': bool(valid_nopid),
-            'results': [
+        "without_pid": {
+            "pass_rate": float(pass_rate_nopid),
+            "valid": bool(valid_nopid),
+            "results": [
                 {
-                    'seed': r['seed'],
-                    'coherence': r['coherence'],
-                    'fidelity': r['fidelity'],
-                    'valid': r['valid']
-                } for r in results_nopid
-            ]
-        }
+                    "seed": r["seed"],
+                    "coherence": r["coherence"],
+                    "fidelity": r["fidelity"],
+                    "valid": r["valid"],
+                }
+                for r in results_nopid
+            ],
+        },
     }
 
-    with open('catedral_v28_1_results.json', 'w') as f:
+    with open("catedral_v28_1_results.json", "w") as f:
         json.dump(_json_safe(output), f, indent=2)
 
-    print(f"\n📋 Resultados salvos: catedral_v28_1_results.json")
-    print(f"\n{'='*70}")
-    print(f"VEREDITO FINAL v28.1")
-    print(f"{'='*70}")
-    print(f"  Com PID:    Pass rate = {pass_rate_pid:.1%} → {'✅ VÁLIDO' if valid_pid else '❌ INVÁLIDO'}")
-    print(f"  Sem PID:    Pass rate = {pass_rate_nopid:.1%} → {'✅ VÁLIDO' if valid_nopid else '❌ INVÁLIDO'}")
+    print("\n📋 Resultados salvos: catedral_v28_1_results.json")
+    print(f"\n{'=' * 70}")
+    print("VEREDITO FINAL v28.1")
+    print(f"{'=' * 70}")
+    print(
+        f"  Com PID:    Pass rate = {pass_rate_pid:.1%} → {'✅ VÁLIDO' if valid_pid else '❌ INVÁLIDO'}"
+    )
+    print(
+        f"  Sem PID:    Pass rate = {pass_rate_nopid:.1%} → {'✅ VÁLIDO' if valid_nopid else '❌ INVÁLIDO'}"
+    )

@@ -114,25 +114,29 @@ function AppShell() {
   );
 
   return (
-    <VerifierShell
-      tabs={tabs}
-      activeTab={mode}
-      onTabChange={setMode}
-      idPrefix="web-shell"
-      navAriaLabel={catalog.app.ovb.navAriaLabel}
-      skipToMainLabel={catalog.app.ovb.skipToMain}
-      header={pageHeader}
-      wasm={wasm}
-      onRetryWasm={onRetryWasm}
-    >
-      <TabPanel value="ovb" keepMounted={mode !== 'legacy-json'}>
-        <OvbVerifierPanel
-          wasm={wasm}
-          onOpenTrustRoots={() => setMode('trust-roots')}
-          onRestartVerifier={onRestartVerifier}
-          onAnnounceResult={announce}
-        />
-      </TabPanel>
+    <>
+      <VerifierShell
+        tabs={tabs}
+        activeTab={mode}
+        onTabChange={setMode}
+        idPrefix="web-shell"
+        navAriaLabel={catalog.app.ovb.navAriaLabel}
+        skipToMainLabel={catalog.app.ovb.skipToMain}
+        header={pageHeader}
+        wasm={wasm}
+        onRetryWasm={onRetryWasm}
+        trustRootDrawerOpen={drawerOpen}
+        onOpenTrustRoots={openTrustRoots}
+        trustRootTriggerRef={topbarTriggerRef}
+      >
+        <TabPanel value="ovb" keepMounted={mode !== 'legacy-json'}>
+          <OvbVerifierPanel
+            wasm={wasm}
+            onOpenTrustRoots={() => setMode('trust-roots')}
+            onRestartVerifier={onRestartVerifier}
+            onAnnounceResult={announce}
+          />
+        </TabPanel>
 
         <TabPanel value="legacy-json">
           <LegacyAttestationPanel
@@ -142,14 +146,21 @@ function AppShell() {
             trustRootProfilesSlot={
               <TrustRootSelector verifyApi={wasm.kind === 'ready' ? wasm.api : null} />
             }
-          }}
-        />
-      </TabPanel>
+          />
+        </TabPanel>
 
-      <TabPanel value="trust-roots">
-        <TrustRootsView verifyApi={wasm.kind === 'ready' ? wasm.api : null} />
-      </TabPanel>
-    </VerifierShell>
+        <TabPanel value="trust-roots">
+          <TrustRootsView verifyApi={wasm.kind === 'ready' ? wasm.api : null} />
+        </TabPanel>
+      </VerifierShell>
+
+      <TrustRootDrawer
+        open={drawerOpen}
+        onClose={closeTrustRoots}
+        verifyApi={wasm.kind === 'ready' ? wasm.api : null}
+        fallbackFocusRef={topbarTriggerRef}
+      />
+    </>
   );
 }
 

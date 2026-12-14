@@ -42,8 +42,7 @@ logger = logging.getLogger(__name__)
 class NHSE_DQN(nn.Module):
     """Rede Q com gate de atenção sobre o estado NHSE."""
 
-    def __init__(self, state_dim: int = 6, hidden_dim: int = 64,
-                 output_dim: int = 4):
+    def __init__(self, state_dim: int = 6, hidden_dim: int = 64, output_dim: int = 4):
         super().__init__()
         self.net = nn.Sequential(
             nn.Linear(state_dim, hidden_dim),
@@ -99,16 +98,24 @@ class NHSEDecider:
         eps = self.epsilon if epsilon is None else epsilon
         if self.rng.random() < eps:
             return self.rng.randrange(0, 4)
-        state_t = torch.FloatTensor(np.asarray(state, dtype=np.float32)).unsqueeze(0).to(self.device)
+        state_t = (
+            torch.FloatTensor(np.asarray(state, dtype=np.float32)).unsqueeze(0).to(self.device)
+        )
         with torch.no_grad():
             q_values = self.q_net(state_t)
         return int(q_values.argmax(dim=1).item())
 
-    def remember(self, state: np.ndarray, action: int, reward: float,
-                 next_state: np.ndarray, done: bool) -> None:
+    def remember(
+        self, state: np.ndarray, action: int, reward: float, next_state: np.ndarray, done: bool
+    ) -> None:
         self.buffer.append(
-            (np.asarray(state, dtype=np.float32), int(action), float(reward),
-             np.asarray(next_state, dtype=np.float32), bool(done))
+            (
+                np.asarray(state, dtype=np.float32),
+                int(action),
+                float(reward),
+                np.asarray(next_state, dtype=np.float32),
+                bool(done),
+            )
         )
 
     def learn(self) -> float:

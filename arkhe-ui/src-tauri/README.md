@@ -19,7 +19,7 @@ e o entrega ao núcleo de verificação nativo.
 ## Como correr
 
 A partir de `arkhe-ui/` (é onde vive o `package.json`; o `tauri` CLI corre o
-`beforeDevCommand`/`beforeBuildCommand` nesse directório):
+`beforeDevCommand`/`beforeBuildCommand` nesse diretório):
 
 ```text
 npm run tauri:dev           # janela com HMR do Vite
@@ -64,7 +64,7 @@ Duas notas que valem mais do que a assinatura:
 Leitura não confiável: o `path` vem do frontend. Ver a nota de segurança no
 doc-comment de `inspect_gguf_model` em `src/lib.rs` — hoje é aceitável porque o
 frontend é o `dist-app/` embutido (sem conteúdo remoto), e deixa de ser se a app
-passar a carregar JS de terceiros.
+passar carregando JS de terceiros.
 
 ## Identificador
 
@@ -323,7 +323,7 @@ Error: failed to resolve update root: Network error: Failed to get events from
 configured relays: wss://relay.iris.to: recv message response timeout
 ```
 
-Esse controlo negativo faz dois trabalhos ao mesmo tempo: prova que o comando
+Esse controle negativo faz dois trabalhos ao mesmo tempo: prova que o comando
 estava mesmo a ler o `config.toml` (senão não falhava), e prova pelo próprio
 caminho de código do resolvedor que o `relay.iris.to` não serve. O
 `config.toml` foi restaurado ao estado original; nada nele ficou alterado.
@@ -340,6 +340,6 @@ a razão completa está no doc-comment dele.
 O `Cargo.toml` da raiz deste repositório declara um `[workspace]` (o do
 `kernel`) que **não** inclui `arkhe-ui/src-tauri`. O cargo sobe a árvore,
 encontra esse workspace e recusaria este pacote como membro implícito. A tabela
-`[workspace]` (vazia) no `Cargo.toml` deste directório faz dele a raiz do seu
+`[workspace]` (vazia) no `Cargo.toml` deste diretório faz dele a raiz do seu
 próprio workspace — que é o que uma app Tauri é — e mantém o `Cargo.lock` da app
 separado do lock da raiz.

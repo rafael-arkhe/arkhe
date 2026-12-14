@@ -15,7 +15,6 @@ from catedral_os.orchestration import cathedral_orchestrator as co
 from catedral_os.persistence import WormGraph
 from catedral_os.validation import _escape_prolog_atom
 
-
 INERT_INJECTION_INPUT = "marker\\', _O, _S), Output=injected_marker, Status=ok %"
 DOUBLE_BACKSLASH_INPUT = "marker\\\\', _O, _S), Output=injected_marker, Status=ok %"
 
@@ -229,7 +228,9 @@ class TestCatedralPrologAtomEscaping(unittest.TestCase):
             elif version == "v98":
                 _IsolatedHandler.wormgraph = WormGraph()
                 _IsolatedHandler.network = None
-                token = co.JWTManager.create_token({"user": "tester", "exp": int(time.time()) + 300})
+                token = co.JWTManager.create_token(
+                    {"user": "tester", "exp": int(time.time()) + 300}
+                )
             elif version == "v87":
                 _IsolatedHandler.wormgraph = WormGraph()
                 token = core.auth.create_token("tester")
@@ -254,9 +255,7 @@ class TestCatedralPrologAtomEscaping(unittest.TestCase):
                         self.assertEqual(status, 200)
                         self.assertEqual(body["status"], "success")
                         self.assertEqual(len(mock_prolog.queries), 1)
-                        decoded, remainder = scan_first_single_quoted_atom(
-                            mock_prolog.queries[0]
-                        )
+                        decoded, remainder = scan_first_single_quoted_atom(mock_prolog.queries[0])
                         self.assertEqual(remainder, ", Output, Status)")
                         self.assertEqual(decoded, payload)
 

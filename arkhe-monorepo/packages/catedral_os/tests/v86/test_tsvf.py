@@ -5,13 +5,10 @@ Testes unitários para o Substrato TSVF-Retrocausal.
 Executar: pytest tests/test_tsvf.py -v
 """
 
-import sys
-import os
 import numpy as np
 
-
-from catedral_os.substrates.v86.substrate_spinor_cayley import PauliSpinor, SIGMA_Z, SIGMA_X
-from catedral_os.substrates.v86.substrate_tsvf_retrocausal import TwoStateVector, RetrocausalEngine
+from catedral_os.substrates.v86.substrate_spinor_cayley import SIGMA_Z, PauliSpinor
+from catedral_os.substrates.v86.substrate_tsvf_retrocausal import RetrocausalEngine, TwoStateVector
 
 
 class TestTwoStateVector:
@@ -59,55 +56,47 @@ class TestRetrocausalEngine:
     def test_register_decision(self):
         engine = RetrocausalEngine()
         engine.initialize(PauliSpinor(1.0, 0.0))
-        decision = engine.register_future_decision('d1', {'retro_angle': 0.5})
-        assert decision.decision_id == 'd1'
+        decision = engine.register_future_decision("d1", {"retro_angle": 0.5})
+        assert decision.decision_id == "d1"
         assert not decision.executed
 
     def test_apply_retroactive(self):
         engine = RetrocausalEngine()
         engine.initialize(PauliSpinor(1.0, 0.0))
-        engine.register_future_decision('d1', {
-            'retro_angle': 0.3, 'retro_phase': 0.1
-        })
-        applied = engine.apply_retroactive_effect('d1')
+        engine.register_future_decision("d1", {"retro_angle": 0.3, "retro_phase": 0.1})
+        applied = engine.apply_retroactive_effect("d1")
         assert applied
-        assert engine.future_decisions['d1'].executed
+        assert engine.future_decisions["d1"].executed
 
     def test_apply_nonexistent(self):
         engine = RetrocausalEngine()
         engine.initialize(PauliSpinor(1.0, 0.0))
-        applied = engine.apply_retroactive_effect('nonexistent')
+        applied = engine.apply_retroactive_effect("nonexistent")
         assert not applied
 
     def test_apply_idempotent(self):
         engine = RetrocausalEngine()
         engine.initialize(PauliSpinor(1.0, 0.0))
-        engine.register_future_decision('d1', {
-            'retro_angle': 0.3, 'retro_phase': 0.1
-        })
-        engine.apply_retroactive_effect('d1')
-        applied2 = engine.apply_retroactive_effect('d1')
+        engine.register_future_decision("d1", {"retro_angle": 0.3, "retro_phase": 0.1})
+        engine.apply_retroactive_effect("d1")
+        applied2 = engine.apply_retroactive_effect("d1")
         assert not applied2
 
     def test_too_late_choice(self):
         engine = RetrocausalEngine()
         result = engine.too_late_choice_handover(
-            PauliSpinor(1.0, 0.0),
-            {'retro_angle': 0.5, 'retro_phase': 0.2}
+            PauliSpinor(1.0, 0.0), {"retro_angle": 0.5, "retro_phase": 0.2}
         )
-        assert 'handover_id' in result
-        assert result['retroactive_effect']
-        assert 'weak_values' in result
+        assert "handover_id" in result
+        assert result["retroactive_effect"]
+        assert "weak_values" in result
         assert len(engine.history) >= 1
 
     def test_anomalous_weak_values(self):
         engine = RetrocausalEngine()
         engine.initialize(PauliSpinor(1 / np.sqrt(2), 1 / np.sqrt(2)))
         engine.too_late_choice_handover(
-            PauliSpinor(1 / np.sqrt(2), 1 / np.sqrt(2)),
-            {'retro_angle': 0.8, 'retro_phase': 0.0}
+            PauliSpinor(1 / np.sqrt(2), 1 / np.sqrt(2)), {"retro_angle": 0.8, "retro_phase": 0.0}
         )
-        anomalies = engine.get_anomalous_weak_values(
-            SIGMA_Z, eigenvalues=[1.0, -1.0]
-        )
+        anomalies = engine.get_anomalous_weak_values(SIGMA_Z, eigenvalues=[1.0, -1.0])
         assert isinstance(anomalies, list)

@@ -7,5 +7,9 @@ description = "Shared compile-time i18n catalog (pt-BR default, optional en-US) 
 
 [dependencies]
 
-[lints]
-workspace = true
+[lints.rust]
+unsafe_code = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

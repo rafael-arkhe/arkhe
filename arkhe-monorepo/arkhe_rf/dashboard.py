@@ -66,9 +66,7 @@ def run_cli(
         frame = 0
         while time.time() - start < dwell_s:
             iq = sdr.capture()
-            feat = extract_features(
-                iq, sample_rate=sdr.sample_rate, center_freq=sdr.center_freq
-            )
+            feat = extract_features(iq, sample_rate=sdr.sample_rate, center_freq=sdr.center_freq)
             state = tracker.update(feat["peak_freq"] - sdr.center_freq, frame)
             frame += 1
             print(_row(frame, feat, state), flush=True)
@@ -80,8 +78,7 @@ def run_streamlit(**kwargs) -> None:
         import streamlit as st  # type: ignore
     except ImportError:
         raise ImportError(
-            "Streamlit não instalado. Use `pip install streamlit` ou "
-            "mode CLI (sem --streamlit)."
+            "Streamlit não instalado. Use `pip install streamlit` ou mode CLI (sem --streamlit)."
         ) from None
 
     st.set_page_config(page_title="ARKHE RF/ELF", layout="wide")
@@ -93,15 +90,20 @@ def run_streamlit(**kwargs) -> None:
     snr_h, offset_h, sch_h, err_h = [], [], [], []
     chart_ph = st.empty()
     if st.button("Iniciar vigilância") or True:
-        with AntSDRCapture(
-            center_freq=center * 1e6,
-            sample_rate=sr * 1e6,
-            bandwidth=min(_config.BANDWIDTH_DEFAULT_HZ, sr * 1e6),
-            duration=dur,
-        ) as sdr, ELFLoop(seed=0) as elf, GPSSync() as gps:
+        with (
+            AntSDRCapture(
+                center_freq=center * 1e6,
+                sample_rate=sr * 1e6,
+                bandwidth=min(_config.BANDWIDTH_DEFAULT_HZ, sr * 1e6),
+                duration=dur,
+            ) as sdr,
+            ELFLoop(seed=0) as elf,
+            GPSSync() as gps,
+        ):
             for idx in range(10_000):
                 feat = extract_features(
-                    sdr.capture(), sample_rate=sdr.sample_rate,
+                    sdr.capture(),
+                    sample_rate=sdr.sample_rate,
                     center_freq=sdr.center_freq,
                 )
                 gps_time = gps.get_pps_timestamp()
@@ -115,7 +117,8 @@ def run_streamlit(**kwargs) -> None:
                         f"frame {idx}: RF SNR={feat['snr_db']:.1f} dB "
                         f"offset={offset_h[-1]:+.2f} kHz | "
                         f"ELF 7.83Hz amp={sfeat['amp_fundamental']:.3f} "
-                        f"f_est={sfeat['frequency_est_hz']:.2f} Hz")
+                        f"f_est={sfeat['frequency_est_hz']:.2f} Hz"
+                    )
                     st.line_chart({"SNR": snr_h[-100:]})
                     st.line_chart({"Doppler": offset_h[-100:]})
                     st.line_chart({"Schumann_7.83": sch_h[-100:]})
@@ -139,13 +142,16 @@ def run_multimodal_cli(
     print("grupo | RF SNR | picos | ELF 7.83 | f_est      | coerência | err AE")
     print("-" * 78)
 
-    with AntSDRCapture(
-        center_freq=center_freq,
-        sample_rate=sample_rate,
-        bandwidth=min(_config.BANDWIDTH_DEFAULT_HZ, sample_rate),
-        duration=duration,
-        sim_mode=sim_mode,
-    ) as sdr, ELFLoop(seed=0) as elf:
+    with (
+        AntSDRCapture(
+            center_freq=center_freq,
+            sample_rate=sample_rate,
+            bandwidth=min(_config.BANDWIDTH_DEFAULT_HZ, sample_rate),
+            duration=duration,
+            sim_mode=sim_mode,
+        ) as sdr,
+        ELFLoop(seed=0) as elf,
+    ):
         start = time.time()
         frame = 0
         while time.time() - start < dwell_s:
@@ -154,7 +160,8 @@ def run_multimodal_cli(
                 continue
             gps_time = gps.get_pps_timestamp()
             rfeat = extract_features(
-                sdr.capture(), sample_rate=sdr.sample_rate,
+                sdr.capture(),
+                sample_rate=sdr.sample_rate,
                 center_freq=sdr.center_freq,
             )
             esig = elf.capture(duration=duration, gps_time=gps_time)
@@ -198,16 +205,16 @@ def _build_demo_detector(normal_n=240, epochs=160, seed=0):
 def main(argv=None) -> int:
     """Entry point: `python -m arkhe_rf.dashboard`."""
     ap = argparse.ArgumentParser(prog="arkhe_rf.dashboard", description=__doc__)
-    ap.add_argument("--target", choices=[t["name"] for t in _config.STARLINK_DTC_TARGETS],
-                    default="DOWNLINK_PCS")
+    ap.add_argument(
+        "--target", choices=[t["name"] for t in _config.STARLINK_DTC_TARGETS], default="DOWNLINK_PCS"
+    )
     ap.add_argument("--sample-rate", type=float, default=_config.SAMPLE_RATE_DEFAULT)
     ap.add_argument("--duration", type=float, default=0.5)
     ap.add_argument("--dwell", type=float, default=_config.DWELL_TIME_PER_TARGET_S)
     ap.add_argument("--real", action="store_true", help="força backend SoapySDR real")
     ap.add_argument("--sim", dest="sim", action="store_true")
     ap.add_argument("--streamlit", action="store_true")
-    ap.add_argument("--elf", action="store_true",
-                    help="modo multi-modal: RF + ELF + autoencoder")
+    ap.add_argument("--elf", action="store_true", help="modo multi-modal: RF + ELF + autoencoder")
     args = ap.parse_args(argv)
 
     target = next(t for t in _config.STARLINK_DTC_TARGETS if t["name"] == args.target)

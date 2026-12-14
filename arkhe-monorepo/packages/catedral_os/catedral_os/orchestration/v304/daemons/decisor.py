@@ -4,7 +4,6 @@ Decisor Daemon — I288 (Observer as fixed point)
 
 import asyncio
 import logging
-import time
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +32,7 @@ class DecisorDaemon:
         return PHI_LOWER < self.phi < PHI_UPPER
 
     def make_decision(self, options):
-        best = max(options, key=lambda o: o.get('phi', 0))
+        best = max(options, key=lambda o: o.get("phi", 0))
         self.decision_count += 1
         return best
 

@@ -102,11 +102,15 @@ class SIWEVerifier:
                 return False, recovered, {"error": "nonce reusado ou expirado"}
 
             issued_m = re.search(r"Issued At: (\S+)", message)
-            return True, recovered, {
-                "domain": domain,
-                "issued_at": issued_m.group(1) if issued_m else "",
-                "valid": True,
-            }
+            return (
+                True,
+                recovered,
+                {
+                    "domain": domain,
+                    "issued_at": issued_m.group(1) if issued_m else "",
+                    "valid": True,
+                },
+            )
         except Exception as exc:  # assinatura malformada etc.
             return False, "", {"error": str(exc)}
 
@@ -123,8 +127,12 @@ if __name__ == "__main__":
     store = NonceStore(ttl=300)
     nonce = store.issue()
     msg = build_siwe_message(
-        "catedral.arkhe", acct.address, "https://catedral.arkhe/login",
-        999, nonce, datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "catedral.arkhe",
+        acct.address,
+        "https://catedral.arkhe/login",
+        999,
+        nonce,
+        datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
     )
     sig = acct.sign_message(encode_defunct(text=msg)).signature.hex()
 
@@ -162,8 +170,12 @@ if __name__ == "__main__":
     store2 = NonceStore(ttl=-1)  # TTL vencido
     n2 = store2.issue()
     m5 = build_siwe_message(
-        "catedral.arkhe", acct.address, "https://catedral.arkhe/login",
-        999, n2, datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "catedral.arkhe",
+        acct.address,
+        "https://catedral.arkhe/login",
+        999,
+        n2,
+        datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
     )
     s5 = acct.sign_message(encode_defunct(text=m5)).signature.hex()
     ok5, _, _ = SIWEVerifier().verify(m5, s5, expected_domain="catedral.arkhe", store=store2)

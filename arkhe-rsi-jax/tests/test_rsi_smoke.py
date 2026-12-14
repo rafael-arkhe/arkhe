@@ -3,24 +3,22 @@
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
 
-import jax.numpy as jnp
-from jax import random
 import numpy as np
 import pytest
+from jax import random
 
 RSI_DIR = Path(__file__).resolve().parents[1]
 if str(RSI_DIR) not in sys.path:
     sys.path.insert(0, str(RSI_DIR))
 
-import arkhe_rsi_v3_1 as v31
-import arkhe_rsi_v3_3 as v33
+import arkhe_rsi_v3_1 as v31  # noqa: E402
+import arkhe_rsi_v3_3 as v33  # noqa: E402
 import rsi_core  # noqa: E402
-import rsi_evidence
+import rsi_evidence  # noqa: E402
 
 SHARED_CORE_SYMBOLS = (
     "DEFAULT_DIM",
@@ -158,6 +156,7 @@ def test_short_step_smoke_finite_metrics_and_trends(mod, grad_key, mode):
 @pytest.mark.parametrize("mode", ["sharp", "explore"])
 def test_v3_3_deterministic_replay(mode):
     """Repeated runs with the same seed must produce bit-identical trajectories."""
+
     def _run():
         root = random.PRNGKey(1337)
         k_init, k_train, k_eval = random.split(root, 3)

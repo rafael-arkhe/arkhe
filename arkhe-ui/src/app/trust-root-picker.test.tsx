@@ -217,6 +217,7 @@ describe('Inline TrustRootSelector in legacy verifier form', () => {
       ).includes('8a88…6f5c'),
     );
 
+    await waitForCondition(() => mockValidateTrustRoot.mock.calls.length > 0);
     expect(mockValidateTrustRoot).toHaveBeenCalled();
 
     // Simulate reload by unmounting and mounting a fresh App
@@ -466,5 +467,144 @@ describe('TrustRootSelector hidden file input focus exclusion', () => {
 
     const results = await axe.run(container);
     expect(results.violations).toEqual([]);
+  });
+});
+
+describe('TrustRootSelector debouncing, AbortSignal cancellation, and validation caching', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    cleanupAll();
+  });
+
+  it('debounces K rapid keystrokes into 1 validateTrustRoot call after 250 ms, aborts in-flight signals on new input/unmount, and caches repeated profiles', async () => {
+    vi.useFakeTimers();
+
+    const signals: AbortSignal[] = [];
+    const deferreds: Array<{
+      resolve: (value: TrustRootValidation) => void;
+      reject: (error: unknown) => void;
+    }> = [];
+
+    const validateTrustRoot = vi.fn((_json: string, options?: { signal?: AbortSignal }) => {
+      if (options?.signal) {
+        signals.push(options.signal);
+      }
+      return new Promise<TrustRootValidation>((resolve, reject) => {
+        deferreds.push({ resolve, reject });
+      });
+    });
+
+    const verifyApi = {
+      verifyAttestation: vi.fn(),
+      verifyOvbBundle: vi.fn(),
+      tamperOvbReceiptByte: vi.fn(),
+      validateTrustRoot,
+      dispose: vi.fn(),
+    };
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="pt-BR">
+        <TrustRootSelector verifyApi={verifyApi} />
+      </LocaleProvider>,
+    );
+
+    // Initial validation fires after 250 ms debounce
+    expect(validateTrustRoot).toHaveBeenCalledTimes(0);
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
+    expect(validateTrustRoot).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      deferreds[0].resolve({
+        ok: true,
+        keyCount: 1,
+        fingerprints: ['43a7…fd3c'],
+        error: null,
+      });
+      await Promise.resolve();
+    });
+
+    // Open manual JSON editor
+    const toggle = container.querySelector<HTMLButtonElement>(
+      '[data-testid="trust-root-manual-toggle"]',
+    );
+    expect(toggle).not.toBeNull();
+    click(toggle as HTMLElement);
+
+    const textarea = container.querySelector<HTMLTextAreaElement>(
+      '[data-testid="trust-root-textarea"]',
+    );
+    expect(textarea).not.toBeNull();
+
+    // K = 10 rapid keystrokes spaced 20 ms apart (< 250 ms)
+    const K = 10;
+    for (let i = 1; i <= K; i++) {
+      setInputValue(textarea as HTMLTextAreaElement, `["${'a'.repeat(i)}"]`);
+      act(() => {
+        vi.advanceTimersByTime(20);
+      });
+    }
+    expect(validateTrustRoot).toHaveBeenCalledTimes(1);
+
+    // After 250 ms pause -> exactly 1 debounced call
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
+    expect(validateTrustRoot).toHaveBeenCalledTimes(2);
+    expect(validateTrustRoot).toHaveBeenLastCalledWith(`["${'a'.repeat(K)}"]`, {
+      signal: expect.any(AbortSignal),
+    });
+    expect(signals[1].aborted).toBe(false);
+
+    // Editing while call #2 is in-flight aborts its signal
+    setInputValue(textarea as HTMLTextAreaElement, `["${'b'.repeat(64)}"]`);
+    expect(signals[1].aborted).toBe(true);
+
+    // Rejecting aborted call with AbortError does not flash an invalid badge
+    const abortError = new Error('Aborted');
+    abortError.name = 'AbortError';
+    await act(async () => {
+      deferreds[1].reject(abortError);
+      await Promise.resolve();
+    });
+    expect(
+      container.querySelector('[data-testid="trust-root-validation-badge"]')?.textContent,
+    ).not.toContain(PT_BR.trustRoots.picker.invalidTrustRoot);
+
+    // Advance 250 ms for call #3 and resolve it
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
+    expect(validateTrustRoot).toHaveBeenCalledTimes(3);
+    await act(async () => {
+      deferreds[2].resolve({
+        ok: true,
+        keyCount: 1,
+        fingerprints: ['bbbb…bbbb'],
+        error: null,
+      });
+      await Promise.resolve();
+    });
+
+    // Switching back to the already-validated default JSON hits the cache (0 additional calls)
+    setInputValue(textarea as HTMLTextAreaElement, OFFICIAL_RELEASE_TRUST_ROOT_JSON);
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(validateTrustRoot).toHaveBeenCalledTimes(3);
+
+    // Triggering a new call and unmounting aborts its signal cleanly
+    setInputValue(textarea as HTMLTextAreaElement, `["${'c'.repeat(64)}"]`);
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
+    expect(validateTrustRoot).toHaveBeenCalledTimes(4);
+    expect(signals[3].aborted).toBe(false);
+    cleanupAll();
+    expect(signals[3].aborted).toBe(true);
   });
 });

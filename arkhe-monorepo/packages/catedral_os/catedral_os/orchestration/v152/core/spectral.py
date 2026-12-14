@@ -99,6 +99,7 @@ def organize_in_shells(spectrum: list[float]) -> dict[int, list[float]]:
 @dataclass
 class SpectralHandover:
     """Handover espectral completo (I157.I160)."""
+
     phi_irr: float
     phi_crit: float
     anti_flatness: float
