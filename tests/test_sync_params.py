@@ -62,12 +62,12 @@ def test_render_agi_kernel_params_lean_matches_strict_kernel_semantics() -> None
     params = sync_agi_params.load_manifest(ROOT / sync_agi_params.MANIFEST_REL)
     rendered_lean = sync_params.render_agi_kernel_params_lean(params)
     rendered_header = sync_params.render_agi_validators_h(params)
-    assert "def CONTRACTION_FACTOR_NAT : Nat := 900000" in rendered_lean
-    assert "def MAX_SAFETY_DROP_NAT : Nat := 50000" in rendered_lean
-    assert "def MAX_UTILITY_DROP_NAT : Nat := 50000" in rendered_lean
-    assert "#define ARKHE_AGI_CONTRACTION_FACTOR_E6    900000ULL" in rendered_header
-    assert "#define ARKHE_AGI_MAX_SAFETY_DROP_E6       50000ULL" in rendered_header
-    assert "#define ARKHE_AGI_MAX_UTILITY_DROP_E6      50000ULL" in rendered_header
+    assert "def CONTRACTION_FACTOR_NAT : Nat := 500000" in rendered_lean
+    assert "def MAX_SAFETY_DROP_NAT : Nat := 150000" in rendered_lean
+    assert "def MAX_UTILITY_DROP_NAT : Nat := 150000" in rendered_lean
+    assert "#define ARKHE_AGI_CONTRACTION_FACTOR_E6    500000ULL" in rendered_header
+    assert "#define ARKHE_AGI_MAX_SAFETY_DROP_E6       150000ULL" in rendered_header
+    assert "#define ARKHE_AGI_MAX_UTILITY_DROP_E6      150000ULL" in rendered_header
 
 
 def test_generate_and_check_roundtrip_updates_build_manifest(tmp_path: Path) -> None:

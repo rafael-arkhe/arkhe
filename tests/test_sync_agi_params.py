@@ -237,3 +237,35 @@ def test_rejects_invalid_kernel_bounds(
 
     with pytest.raises(ValueError, match=pattern):
         sync_agi_params.load_manifest(bad_manifest)
+
+
+def test_generated_modules_export_neural_certificate_constants() -> None:
+    py_content = (ROOT / sync_agi_params.PYTHON_MODULE_REL).read_text(encoding="utf-8")
+    for expected in (
+        "MAX_SPECTRAL_NORM: float = 2.51",
+        "MAX_LIPSCHITZ_BOUND: float = 10.0",
+        "MAX_IBP_RADIUS: float = 0.5",
+        "MAX_META_DRIFT: float = 5.0",
+        "MAX_SPECTRAL_NORM_E6: int = 2510000",
+        "MAX_LIPSCHITZ_BOUND_E6: int = 10000000",
+        "MAX_IBP_RADIUS_E6: int = 500000",
+        "MAX_META_DRIFT_E6: int = 5000000",
+        '"max_spectral_norm": 2.51,',
+        '"max_lipschitz_bound": 10.0,',
+        '"max_ibp_radius": 0.5,',
+        '"max_meta_drift": 5.0,',
+    ):
+        assert expected in py_content
+
+    kernel_content = (ROOT / sync_agi_params.LEAN_KERNEL_MODULE_REL).read_text(encoding="utf-8")
+    for expected in (
+        "def MAX_SPECTRAL_NORM_NAT : Nat := 2510000",
+        "def MAX_SPECTRAL_NORM_U64 : UInt64 := 2510000",
+        "def MAX_LIPSCHITZ_BOUND_NAT : Nat := 10000000",
+        "def MAX_LIPSCHITZ_BOUND_U64 : UInt64 := 10000000",
+        "def MAX_IBP_RADIUS_NAT : Nat := 500000",
+        "def MAX_IBP_RADIUS_U64 : UInt64 := 500000",
+        "def MAX_META_DRIFT_NAT : Nat := 5000000",
+        "def MAX_META_DRIFT_U64 : UInt64 := 5000000",
+    ):
+        assert expected in kernel_content
