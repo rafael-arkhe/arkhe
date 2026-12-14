@@ -1,21 +1,16 @@
-# RISC0 zkVM integration — attempted, blocked by a real upstream toolchain issue
+# Integração RISC0 zkVM — tentada, bloqueada por problema real de toolchain upstream
 
-## What was tried
+## O que foi tentado
 
 ```sh
 cargo install cargo-risczero --locked
 ```
 
-The intent: install `cargo-risczero`, then `rzup install` the
-`riscv32im-risc0-zkvm-elf` guest toolchain, then write a minimal real guest
-program (proving something concrete, e.g. a hash preimage or a plan
-validation) plus a host program that generates and verifies a receipt.
+A intenção era instalar `cargo-risczero`, executar `rzup install` para a toolchain guest `riscv32im-risc0-zkvm-elf` e escrever um programa guest mínimo real (provando algo concreto, como pré-imagem de hash ou validação de plano) junto de um programa host que gera e verifica um recibo.
 
-## What happened
+## O que aconteceu
 
-The install fails during compilation of a transitive C++ FFI dependency,
-`risc0-circuit-keccak-sys` (pulled in by `risc0-sys` 1.5.0, itself pulled
-in by `cargo-risczero` 3.0.5):
+A instalação falha durante a compilação de uma dependência C++ FFI transitiva, `risc0-circuit-keccak-sys` (trazida por `risc0-sys` 1.5.0, por sua vez trazida por `cargo-risczero` 3.0.5):
 
 ```
 risc0-circuit-keccak-sys-4.0.2\kernels\cxx\layout.cpp.inc(75): error C7555:
@@ -27,38 +22,10 @@ error occurred in cc-rs: command did not execute successfully
 error: failed to compile `cargo-risczero v3.0.5`
 ```
 
-`risc0-circuit-keccak-sys`'s C++ source (`kernels/cxx/layout.cpp.inc`) uses
-C++20 designated initializers (`.field = value` struct init syntax), but
-its `build.rs` (via the `cc` crate) invokes `cl.exe` with `/std:c++17`
-hardcoded — a real incompatibility between what this crate's C++ code
-requires and what its own build script asks the compiler to accept, on
-MSVC specifically. This is not a flag this workspace's `Cargo.toml` or
-this session's environment setup controls; it would require either a
-patched/newer `risc0-circuit-keccak-sys` that raises its own `/std:` flag
-on MSVC, or building on a different toolchain (GCC/Clang via WSL/Linux)
-where this crate's `cc` invocation may pick a compiler with saner C++20
-defaults.
+O código C++ de `risc0-circuit-keccak-sys` (`kernels/cxx/layout.cpp.inc`) utiliza inicializadores designados do C++20 (sintaxe `.field = value` para structs), mas seu `build.rs` (via crate `cc`) invoca `cl.exe` com `/std:c++17` fixo no código — uma incompatibilidade real entre o que o código C++ do crate exige e o que seu próprio script de build instrui o compilador a aceitar, especificamente no MSVC. Essa flag não é controlada pelo `Cargo.toml` deste workspace nem pela configuração desta sessão; seria necessário um `risc0-circuit-keccak-sys` corrigido/mais novo elevando a flag `/std:` no MSVC, ou compilar em outra toolchain (GCC/Clang via WSL/Linux) em que a invocação `cc` utilize padrões compatíveis com C++20.
 
-`risc0-zkvm` (the crate actual guest/host programs would depend on
-directly, rather than `cargo-risczero`, which is just the toolchain
-installer CLI) pulls in the same STARK circuit crates
-(`risc0-circuit-keccak-sys` and siblings) for its host-side prover, so
-there is no reasonable expectation that depending on `risc0-zkvm` directly
-in a new crate would avoid this exact failure — not independently
-re-attempted, since the failure's root cause (an MSVC C++ standard version
-mismatch inside a specific upstream crate's build script) is orthogonal to
-which RISC0 crate is the entry point.
+`risc0-zkvm` (o crate do qual programas guest/host reais dependeriam diretamente, em vez da CLI instaladora `cargo-risczero`) traz os mesmos crates de circuito STARK (`risc0-circuit-keccak-sys` e irmãos) para o provador no host, portanto não há expectativa razoável de que depender diretamente de `risc0-zkvm` em um novo crate evite essa falha — não foi tentado separadamente porque a causa raiz (incompatibilidade de padrão C++ no MSVC dentro do script de build de um crate upstream) é ortogonal ao ponto de entrada RISC0 escolhido.
 
-## Disposition
+## Disposição
 
-Not pursued further in this pass. This is a genuine, reproduced toolchain
-incompatibility (Windows + this MSVC Build Tools version + this
-`risc0-circuit-keccak-sys` version), consistent with this session's
-established practice of disclosing real environment/toolchain limits
-(compare the Kani model-checker situation, blocked on an exact nightly
-toolchain pin, documented in `docs/verification/README.md`) rather than
-fabricating a result. A real attempt at RISC0 integration would need
-either: a Linux/WSL2 build environment, a `risc0-circuit-keccak-sys`
-release that fixes its MSVC `/std:` flag, or building with a different C++
-toolchain (e.g. `clang-cl`) that defaults to C++20 regardless of the
-crate's requested flag.
+Não prosseguido nesta rodada. Trata-se de uma incompatibilidade real e reproduzida de toolchain (Windows + esta versão do MSVC Build Tools + esta versão de `risc0-circuit-keccak-sys`), consistente com a prática estabelecida de divulgar limites reais de ambiente/toolchain (compare com a situação do verificador de modelo Kani, bloqueado em um pin específico de toolchain nightly, documentado em `docs/verification/README.md`) em vez de fabricar resultados. Uma tentativa real de integração RISC0 exigirá um ambiente de build Linux/WSL2, uma versão de `risc0-circuit-keccak-sys` que corrija sua flag `/std:` no MSVC, ou uma toolchain C++ alternativa (como `clang-cl`) que adote C++20 por padrão independentemente da flag solicitada pelo crate.

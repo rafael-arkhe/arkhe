@@ -10,8 +10,6 @@ import { PT_PT } from '../i18n/pt-PT';
 import type { SupportedLocale } from '../i18n/types';
 import { type GgufSessionModel, GgufWorkbenchView } from './GgufWorkbenchView';
 import { OvbAuditConsole } from './OvbAuditConsole';
-import { OvbMetadataCard } from './OvbMetadataCard';
-import { OvbPhaseAccordion } from './OvbPhaseAccordion';
 import { TrustRootProvider } from './TrustRootProvider';
 import { TrustRootSelector } from './TrustRootSelector';
 import { TrustRootsView } from './TrustRootsView';
@@ -240,54 +238,48 @@ describe('Shared DigestField and DiagnosticText accessibility contracts', () => 
   );
 
   it.each(LOCALE_CASES)(
-    'OvbMetadataCard delegates digest rows to DigestField without regressing testids or announcements in %s',
+    'OvbAuditConsole metadata tab renders digest rows with copy button and live announcements in %s',
     async (locale: SupportedLocale, catalog) => {
       const writeText = vi.fn().mockResolvedValue(undefined);
       Object.defineProperty(navigator, 'clipboard', {
         value: { writeText },
         configurable: true,
       });
-      const onCopy = vi.fn();
 
       const { container } = render(
         <LocaleProvider defaultLocale={locale}>
           <LiveAnnouncerProvider>
-            <OvbMetadataCard
-              metadata={SAMPLE_OVB_REPORT.metadata}
-              copiedKey={null}
+            <OvbAuditConsole
+              bundleName="sample.ovb"
+              report={SAMPLE_OVB_REPORT}
+              verifying={false}
+              disabled={false}
+              tamperedReceiptIndex={null}
               catalog={catalog}
-              formatBundleSize={(bytes) => `${bytes} B`}
-              onCopy={onCopy}
+              onSimulateTamper={vi.fn()}
+              onRestoreOriginal={vi.fn()}
             />
           </LiveAnnouncerProvider>
         </LocaleProvider>,
       );
 
+      const metadataTab = container.querySelector<HTMLButtonElement>(
+        '[data-testid="tab-metadata"]',
+      );
+      if (metadataTab) click(metadataTab);
+
       const bundleEl = container.querySelector('[data-testid="ovb-meta-bundle-id"]');
-      expect(bundleEl?.closest('[data-slot="digest-field"]')?.getAttribute('data-layout')).toBe(
-        'stacked',
-      );
-      const revealBtn = container.querySelector<HTMLButtonElement>(
-        '[data-testid="btn-reveal-bundleId"]',
-      );
       const copyBtn = container.querySelector<HTMLButtonElement>(
-        '[data-testid="btn-copy-bundleId"]',
+        '[data-testid="btn-copy-meta-bundleId"]',
       );
 
-      expect(bundleEl?.textContent).not.toBe(FULL_BUNDLE_ID);
-      click(revealBtn as HTMLButtonElement);
       expect(bundleEl?.textContent).toBe(FULL_BUNDLE_ID);
-      expect(revealBtn?.getAttribute('aria-pressed')).toBe('true');
+      expect(copyBtn).not.toBeNull();
 
       click(copyBtn as HTMLButtonElement);
       await flushMicrotasks();
 
       expect(writeText).toHaveBeenCalledWith(FULL_BUNDLE_ID);
-      expect(onCopy).toHaveBeenCalledWith(
-        'meta-bundleId',
-        FULL_BUNDLE_ID,
-        catalog.app.ovb.metadataBundleId,
-      );
       expect(container.querySelector('[data-slot="live-announcer-polite"]')?.textContent).toBe(
         catalog.app.ovb.copiedAnnouncement(catalog.app.ovb.metadataBundleId),
       );
@@ -370,7 +362,7 @@ describe('Shared DigestField and DiagnosticText accessibility contracts', () => 
   );
 
   it.each(LOCALE_CASES)(
-    'TrustRootSelector, TrustRootsView, OvbPhaseAccordion, and LegacyAttestationPanel render diagnostics through DiagnosticText in %s',
+    'TrustRootSelector, TrustRootsView, OvbAuditConsole, and LegacyAttestationPanel render diagnostics through DiagnosticText in %s',
     async (locale: SupportedLocale, catalog) => {
       const expectLangEn = locale !== 'en';
       const invalidApi: VerifyApi = {
@@ -400,17 +392,15 @@ describe('Shared DigestField and DiagnosticText accessibility contracts', () => 
               <div>
                 <TrustRootsView verifyApi={invalidApi} />
                 <TrustRootSelector verifyApi={invalidApi} />
-                <OvbPhaseAccordion
-                  phases={SAMPLE_OVB_REPORT.phases}
-                  receipts={SAMPLE_OVB_REPORT.receipts}
-                  receiptCount={1}
-                  expandedPhases={new Set([5])}
-                  failedOnlyReceipts={false}
-                  copiedKey={null}
+                <OvbAuditConsole
+                  bundleName="sample.ovb"
+                  report={SAMPLE_OVB_REPORT}
+                  verifying={false}
+                  disabled={false}
+                  tamperedReceiptIndex={null}
                   catalog={catalog}
-                  onTogglePhase={vi.fn()}
-                  onToggleFailedOnly={vi.fn()}
-                  onCopy={vi.fn()}
+                  onSimulateTamper={vi.fn()}
+                  onRestoreOriginal={vi.fn()}
                 />
                 <LegacyAttestationPanel
                   wasm={{ kind: 'ready', api: invalidApi }}
@@ -444,8 +434,8 @@ describe('Shared DigestField and DiagnosticText accessibility contracts', () => 
         expectLangEn ? 'Expected JSON array of hex keys' : null,
       );
 
-      // OvbPhaseAccordion unmapped English check detail
-      const checkDetail = container.querySelector('.ovb-check-row__detail');
+      // OvbAuditConsole unmapped English check detail
+      const checkDetail = container.querySelector('.ovb-check__detail');
       expect(checkDetail?.querySelector('[lang="en"]')?.textContent ?? null).toBe(
         expectLangEn ? 'Raw canonical English check detail' : null,
       );

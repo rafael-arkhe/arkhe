@@ -21,7 +21,7 @@ import os
 import re
 import sys
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -71,6 +71,7 @@ GLOSSARY_SELF_FILES = HUB_GLOSSARY_SELF_FILES | {
 }
 
 SEMVER_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
+SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 SOURCE_EXT_RE = re.compile(r"^\.[A-Za-z0-9]+$")
 WILDCARD_CHARS = set("*?[")
 
@@ -94,6 +95,7 @@ STRIP_HTML_BLOCKS_RE = re.compile(
 )
 HTML_ANY_TAG_RE = re.compile(r"<[^>]+>")
 MD_FENCE_RE = re.compile(r"^```.*?^```", re.MULTILINE | re.DOTALL)
+MD_HEADING_SPLIT_RE = re.compile(r"(?m)^#{1,6}\s+")
 MD_INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
 URL_RE = re.compile(r"https?://\S+")
 WORD_RE = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿ]{2,}")
@@ -193,7 +195,6 @@ EN_STOPWORDS = {
 
 PT_DIACRITIC_RE = re.compile(r"[áàâãéêíóôõúçÁÀÂÃÉÊÍÓÔÕÚÇ]")
 SHA256_MANIFEST_LINE_RE = re.compile(r"^([0-9a-fA-F]{64})\s+\*?(.+)$")
-SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 
 
 @dataclass(frozen=True)
@@ -212,6 +213,8 @@ class GuardConfig:
     html_lang_ignore_globs: tuple[str, ...] = ()
     html_lang_allowed_placeholders: tuple[str, ...] = ()
     docs_language_ignore_globs: tuple[str, ...] = ()
+    governed_doc_globs: tuple[str, ...] = ()
+    sealed_manifest_paths: tuple[str, ...] = ()
     lexicon_source_extensions: tuple[str, ...] = ()
     lexicon_ignore_globs: tuple[str, ...] = ()
     include_tests_in_lexicon: bool = False
@@ -282,6 +285,8 @@ def validate_guard_config(
         "htmlLangIgnoreGlobs",
         "htmlLangAllowedPlaceholders",
         "docsLanguageIgnoreGlobs",
+        "governedDocGlobs",
+        "sealedManifestPaths",
         "lexiconSourceExtensions",
         "lexiconIgnoreGlobs",
         "includeTestsInLexicon",
@@ -327,19 +332,26 @@ def validate_guard_config(
             items.append(item)
         return items
 
-    glossary_files = _validate_string_list("glossaryFiles")
-    if glossary_files is not None:
-        for item in glossary_files:
+    for path_field in ("glossaryFiles", "sealedManifestPaths"):
+        rel_paths = _validate_string_list(path_field)
+        if rel_paths is None:
+            continue
+        for item in rel_paths:
             if item.startswith("/") or ".." in item.replace("\\", "/").split("/"):
                 errors.append(
-                    f"Caminho inválido em 'glossaryFiles': '{item}' deve ser relativo à raiz."
+                    f"Caminho inválido em '{path_field}': '{item}' deve ser relativo à raiz."
                 )
             elif any(ch in WILDCARD_CHARS for ch in item):
                 errors.append(
-                    f"Caminho inválido em 'glossaryFiles': '{item}' não pode conter coringas."
+                    f"Caminho inválido em '{path_field}': '{item}' não pode conter coringas."
                 )
 
-    for glob_field in ("htmlLangIgnoreGlobs", "docsLanguageIgnoreGlobs", "lexiconIgnoreGlobs"):
+    for glob_field in (
+        "htmlLangIgnoreGlobs",
+        "docsLanguageIgnoreGlobs",
+        "governedDocGlobs",
+        "lexiconIgnoreGlobs",
+    ):
         globs = _validate_string_list(glob_field)
         if globs is None:
             continue
@@ -411,6 +423,12 @@ def load_guard_config(
             ),
             docs_language_ignore_globs=tuple(
                 _normalize_rel_pattern(p) for p in raw.get("docsLanguageIgnoreGlobs", [])
+            ),
+            governed_doc_globs=tuple(
+                _normalize_rel_pattern(p) for p in raw.get("governedDocGlobs", [])
+            ),
+            sealed_manifest_paths=tuple(
+                _normalize_rel_pattern(p) for p in raw.get("sealedManifestPaths", [])
             ),
             lexicon_source_extensions=tuple(
                 p.strip().lower() for p in raw.get("lexiconSourceExtensions", [])
@@ -573,13 +591,19 @@ def _is_test_file(name: str) -> bool:
     return ".test." in lower or ".spec." in lower or lower.startswith("test_")
 
 
-def _is_governed_doc(rel: str, name: str) -> bool:
+def _is_governed_doc(
+    rel: str,
+    name: str,
+    governed_doc_globs: tuple[str, ...] = (),
+) -> bool:
     if name in DEFAULT_EXCLUDED_DOC_NAMES:
         return False
     parts = rel.split("/")
     if any(part in DEFAULT_IGNORED_DIRS for part in parts[:-1]):
         return False
-    return rel.lower().endswith(".md")
+    return rel.lower().endswith(".md") or (
+        bool(governed_doc_globs) and _matches_any_glob(rel, governed_doc_globs)
+    )
 
 
 def _file_matches_sha256(path: Path, expected_digest: str) -> bool:
@@ -958,13 +982,9 @@ def check_i18n_catalogs(
     return findings, metrics
 
 
-def _is_portuguese_doc(text: str, preserved_terms: list[str]) -> bool:
-    cleaned = _strip_markdown_preserving_lines(text)
-    cleaned = _mask_preserved_terms(cleaned, preserved_terms)
-    words = [w.lower() for w in WORD_RE.findall(cleaned)]
-    if len(words) < 20:
-        return True
-
+def _is_english_segment(words: list[str], min_words: int, min_en_hits: int) -> bool:
+    if len(words) < min_words:
+        return False
     pt_hits = sum(1 for w in words if w in PT_STOPWORDS)
     en_hits = sum(1 for w in words if w in EN_STOPWORDS)
     diacritic_words = sum(1 for w in words if PT_DIACRITIC_RE.search(w))
@@ -972,12 +992,193 @@ def _is_portuguese_doc(text: str, preserved_terms: list[str]) -> bool:
     pt_score = pt_hits + (diacritic_words * 0.75)
     en_score = float(en_hits)
     en_density = en_score / len(words)
+    return en_score >= min_en_hits and en_score > pt_score * 1.35 and en_density >= 0.06
 
-    if en_score >= 5 and en_score > pt_score * 1.35 and en_density >= 0.06:
+
+def _is_portuguese_doc(text: str, preserved_terms: list[str]) -> bool:
+    cleaned = _strip_markdown_preserving_lines(text)
+    cleaned = _mask_preserved_terms(cleaned, preserved_terms)
+    words = [w.lower() for w in WORD_RE.findall(cleaned)]
+    if len(words) < 20:
+        return True
+
+    if _is_english_segment(words, min_words=20, min_en_hits=5):
         return False
+
+    pt_hits = sum(1 for w in words if w in PT_STOPWORDS)
+    en_hits = sum(1 for w in words if w in EN_STOPWORDS)
+    en_density = en_hits / len(words)
     if en_hits >= 25 and en_hits > pt_hits and en_density >= 0.045:
         return False
+
+    sections = MD_HEADING_SPLIT_RE.split(cleaned)
+    evaluated_sections = 0
+    english_sections = 0
+    evaluated_words = 0
+    english_section_words = 0
+    for section in sections:
+        sec_words = [w.lower() for w in WORD_RE.findall(section)]
+        if len(sec_words) < 20:
+            continue
+        evaluated_sections += 1
+        evaluated_words += len(sec_words)
+        if _is_english_segment(sec_words, min_words=20, min_en_hits=4):
+            english_sections += 1
+            english_section_words += len(sec_words)
+
+    if evaluated_sections >= 3 and english_sections >= 2:
+        section_ratio = english_sections / evaluated_sections
+        word_ratio = english_section_words / max(evaluated_words, 1)
+        if section_ratio >= 0.25 or word_ratio >= 0.25:
+            return False
     return True
+
+
+def _load_sealed_manifests(
+    repo_root: Path,
+    manifest_paths: tuple[str, ...],
+) -> tuple[dict[str, tuple[str, str]], list[Finding]]:
+    """Carrega manifestos SHA-256 (MANIFEST.sha256 e T0.json) e mapeia caminhos selados."""
+    sealed_hashes: dict[str, tuple[str, str]] = {}
+    findings: list[Finding] = []
+    repo_root_resolved = repo_root.resolve()
+
+    for manifest_rel in manifest_paths:
+        manifest_path = (repo_root_resolved / manifest_rel).resolve()
+        if not manifest_path.is_file():
+            findings.append(
+                Finding(
+                    rule="sealed-manifest",
+                    file=manifest_rel,
+                    line=1,
+                    message=f'Manifesto selado "{manifest_rel}" não encontrado.',
+                    fingerprint=f"sealed-manifest:{manifest_rel}",
+                )
+            )
+            continue
+
+        raw_text = _read_text_safe(manifest_path)
+        if raw_text is None:
+            findings.append(
+                Finding(
+                    rule="sealed-manifest",
+                    file=manifest_rel,
+                    line=1,
+                    message=f'Não foi possível ler o manifesto selado "{manifest_rel}".',
+                    fingerprint=f"sealed-manifest:{manifest_rel}",
+                )
+            )
+            continue
+
+        entries: list[tuple[int, str, str]] = []
+        if manifest_path.suffix.lower() == ".json":
+            try:
+                data = json.loads(raw_text)
+            except json.JSONDecodeError as exc:
+                findings.append(
+                    Finding(
+                        rule="sealed-manifest",
+                        file=manifest_rel,
+                        line=1,
+                        message=f'Manifesto selado "{manifest_rel}" contém JSON inválido: {exc}.',
+                        fingerprint=f"sealed-manifest:{manifest_rel}",
+                    )
+                )
+                continue
+            artifacts = data.get("artifacts") if isinstance(data, dict) else None
+            if not isinstance(artifacts, list) or not artifacts:
+                findings.append(
+                    Finding(
+                        rule="sealed-manifest",
+                        file=manifest_rel,
+                        line=1,
+                        message=(
+                            f'Manifesto selado "{manifest_rel}" deve conter lista não vazia '
+                            'em "artifacts".'
+                        ),
+                        fingerprint=f"sealed-manifest:{manifest_rel}",
+                    )
+                )
+                continue
+            for idx, art in enumerate(artifacts, start=1):
+                if not isinstance(art, dict):
+                    findings.append(
+                        Finding(
+                            rule="sealed-manifest",
+                            file=manifest_rel,
+                            line=1,
+                            message=f'Entrada inválida em "{manifest_rel}" (artifacts[{idx - 1}]).',
+                            fingerprint=f"sealed-manifest:{manifest_rel}:artifact-{idx}",
+                        )
+                    )
+                    continue
+                rel_target = str(art.get("path", "")).strip()
+                digest = str(art.get("sha256", "")).strip().lower()
+                if not rel_target or not SHA256_HEX_RE.match(digest):
+                    findings.append(
+                        Finding(
+                            rule="sealed-manifest",
+                            file=manifest_rel,
+                            line=1,
+                            message=(
+                                f'Entrada inválida em "{manifest_rel}" para "{rel_target}": '
+                                "esperado hash SHA-256 de 64 caracteres hexadecimais."
+                            ),
+                            fingerprint=f"sealed-manifest:{manifest_rel}:artifact-{idx}",
+                        )
+                    )
+                    continue
+                entries.append((1, digest, rel_target))
+        else:
+            for lineno, line in enumerate(raw_text.splitlines(), start=1):
+                stripped = line.strip()
+                if not stripped or stripped.startswith("#"):
+                    continue
+                parts = stripped.split(None, 1)
+                if len(parts) != 2 or not SHA256_HEX_RE.match(parts[0]):
+                    findings.append(
+                        Finding(
+                            rule="sealed-manifest",
+                            file=manifest_rel,
+                            line=lineno,
+                            message=(
+                                f'Linha malformada no manifesto selado "{manifest_rel}:{lineno}".'
+                            ),
+                            fingerprint=f"sealed-manifest:{manifest_rel}:{lineno}",
+                        )
+                    )
+                    continue
+                digest = parts[0].lower()
+                rel_target = parts[1].strip()
+                if rel_target.startswith("*"):
+                    rel_target = rel_target[1:].strip()
+                entries.append((lineno, digest, rel_target))
+
+        for lineno, digest, rel_target in entries:
+            target_path = (manifest_path.parent / rel_target).resolve()
+            try:
+                target_rel = target_path.relative_to(repo_root_resolved).as_posix()
+            except ValueError:
+                findings.append(
+                    Finding(
+                        rule="sealed-manifest",
+                        file=manifest_rel,
+                        line=lineno,
+                        message=(
+                            f'Caminho selado "{rel_target}" em "{manifest_rel}" '
+                            "escapa a raiz do repositório."
+                        ),
+                        fingerprint=f"sealed-manifest:{manifest_rel}:{rel_target}",
+                    )
+                )
+                continue
+            sealed_hashes[target_rel] = (digest, manifest_rel)
+
+    return sealed_hashes, findings
+
+
+def _sha256_file(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def check_docs_language(
@@ -993,22 +1194,26 @@ def check_docs_language(
         else GLOSSARY_SELF_FILES
     )
     docs_ignore_globs = config.docs_language_ignore_globs if config is not None else ("docs/en/**",)
-    sealed_files = _discover_sealed_files(files, repo_root)
+    auto_sealed_files = _discover_sealed_files(files, repo_root)
     i18n_mirror_files = _discover_i18n_mirrors(repo_root)
+    governed_doc_globs = config.governed_doc_globs if config is not None else ()
+    sealed_manifest_paths = config.sealed_manifest_paths if config is not None else ()
+    sealed_hashes, findings = _load_sealed_manifests(repo_root, sealed_manifest_paths)
+
     doc_files = [
         f
         for f in files
         if f.suffix.lower() == ".md"
         and f.name not in DEFAULT_EXCLUDED_DOC_NAMES
         and _rel_posix(f, repo_root) not in glossary_files
-        and _rel_posix(f, repo_root) not in sealed_files
         and _rel_posix(f, repo_root) not in i18n_mirror_files
         and not _matches_any_glob(_rel_posix(f, repo_root), docs_ignore_globs)
-        and _is_governed_doc(_rel_posix(f, repo_root), f.name)
+        and _is_governed_doc(_rel_posix(f, repo_root), f.name, governed_doc_globs)
     ]
 
-    findings: list[Finding] = []
     pt_docs = 0
+    sealed_docs = 0
+    evaluated_docs = 0
 
     for fpath in doc_files:
         text = _read_text_safe(fpath)
@@ -1016,26 +1221,55 @@ def check_docs_language(
             continue
         rel = _rel_posix(fpath, repo_root)
         if _is_portuguese_doc(text, preserved):
+            evaluated_docs += 1
             pt_docs += 1
-        else:
+            continue
+
+        if rel in sealed_hashes:
+            expected_sha256, manifest_rel = sealed_hashes[rel]
+            actual_sha256 = _sha256_file(fpath)
+            if actual_sha256 == expected_sha256:
+                sealed_docs += 1
+                continue
+            evaluated_docs += 1
             findings.append(
                 Finding(
-                    rule="docs-language",
+                    rule="sealed-manifest",
                     file=rel,
                     line=1,
                     message=(
-                        f'Documento "{rel}" parece redigido majoritariamente fora de pt-BR; '
-                        "padronize ou registre na linha de base (.github/ptbr-baseline.json)."
+                        f'Selo SHA-256 inválido para "{rel}" (manifesto "{manifest_rel}"); '
+                        f"esperado {expected_sha256}, encontrado {actual_sha256}."
                     ),
-                    fingerprint=f"docs-language:{rel}",
+                    fingerprint=f"sealed-manifest:{rel}",
                 )
             )
+            continue
 
-    total = len(doc_files)
+        if rel in auto_sealed_files:
+            sealed_docs += 1
+            continue
+
+        evaluated_docs += 1
+        findings.append(
+            Finding(
+                rule="docs-language",
+                file=rel,
+                line=1,
+                message=(
+                    f'Documento "{rel}" parece redigido majoritariamente fora de pt-BR; '
+                    "padronize ou registre na linha de base (.github/ptbr-baseline.json)."
+                ),
+                fingerprint=f"docs-language:{rel}",
+            )
+        )
+
+    total = evaluated_docs
     pct = round((pt_docs / total) * 100.0, 2) if total > 0 else 100.0
     metrics = {
         "totalDocs": total,
         "portugueseDocs": pt_docs,
+        "sealedDocs": sealed_docs,
         "portuguesePct": pct,
     }
     return findings, metrics
@@ -1183,7 +1417,7 @@ def main(argv: list[str] | None = None) -> int:
         "schemaVersion": "1.0.0",
         "glossaryVersion": glossary["version"],
         "repository": args.repository_name or repo_root.name,
-        "generatedAt": datetime.now(timezone.utc).isoformat(),
+        "generatedAt": datetime.now(UTC).isoformat(),
         "summary": {
             "totalFindings": len(all_findings),
             "baselinedFindings": baselined_count,
