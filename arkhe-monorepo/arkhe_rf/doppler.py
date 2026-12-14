@@ -14,9 +14,10 @@ Física:
 Constantes usadas nos cálculos independentes (não dependem do documento).
 """
 
-import numpy as np
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+
+import numpy as np
 
 from . import config as _config
 
@@ -44,9 +45,9 @@ class DopplerTracker:
     def __init__(
         self,
         window_size: int = 60,
-        slope_min_hz: float = 500.0,    # 0.5 kHz/s — mínimo para LEO
-        slope_max_hz: float = 3000.0,   # 3.0 kHz/s — máximo esperado
-        r_squared_min: float = 0.7,     # ajuste linear mínimo
+        slope_min_hz: float = 500.0,  # 0.5 kHz/s — mínimo para LEO
+        slope_max_hz: float = 3000.0,  # 3.0 kHz/s — máximo esperado
+        r_squared_min: float = 0.7,  # ajuste linear mínimo
     ):
         self.window_size = window_size
         self.slope_min = slope_min_hz
@@ -169,10 +170,10 @@ def estimate_leo_doppler_max(
     Returns:
         Dict com parâmetros Doppler estimados
     """
-    G = _config.GRAVITATIONAL_CONSTANT     # m³/(kg·s²)
-    M_earth = _config.EARTH_MASS_KG        # kg
-    R_earth = _config.EARTH_RADIUS_M       # m
-    c = _config.SPEED_OF_LIGHT_MS          # m/s
+    G = _config.GRAVITATIONAL_CONSTANT  # m³/(kg·s²)
+    M_earth = _config.EARTH_MASS_KG  # kg
+    R_earth = _config.EARTH_RADIUS_M  # m
+    c = _config.SPEED_OF_LIGHT_MS  # m/s
 
     r = R_earth + altitude_km * 1e3
     v_orbital = np.sqrt(G * M_earth / r)
@@ -183,7 +184,7 @@ def estimate_leo_doppler_max(
 
     # Taxa de variação: d(Δf)/dt ≈ v² / (r × c) × f
     # Ordem de grandeza: alguns kHz/s
-    doppler_rate = (v_orbital ** 2 / (r * c)) * freq_hz
+    doppler_rate = (v_orbital**2 / (r * c)) * freq_hz
 
     return {
         "altitude_km": altitude_km,

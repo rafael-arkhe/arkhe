@@ -1,53 +1,36 @@
 # arkhe-potts
 
-A small, honest Potts-model core in `std`-only Rust: **energy**, exact
-**Boltzmann statistics**, and **MAP inference** over discrete configurations.
+Núcleo enxuto e honesto de modelo de Potts em Rust usando apenas `std`: **energia**, **estatística de Boltzmann** exata e **inferência MAP** sobre configurações discretas.
 
-This is the piece the *EffieDes* section of the "Arkhe + Protein Design"
-document gestured at but never actually built. That Lean sketch had a fatal
-bug — its `potts_energy` never referenced the configuration `σ`, so the energy
-of a sequence did not depend on the sequence, and the MAP/probability code on
-top of it was meaningless. Here the energy genuinely depends on every position,
-and correctness is **verified against a ground-truth oracle** rather than
-asserted.
+Esta é a peça que a seção *EffieDes* do documento "Arkhe + Protein Design" sugeria, mas nunca implementou de fato. Aquele esboço em Lean tinha um bug fatal — seu `potts_energy` nunca referenciava a configuração `σ`, de modo que a energia de uma sequência não dependia da sequência, tornando sem sentido o código de MAP/probabilidade acima dele. Aqui a energia depende genuinamente de cada posição, e a corretude é **verificada contra um oráculo de verdade fundamental**, não apenas afirmada.
 
-## Energy convention
+## Convenção de energia
 
-For `σ = (σ_0, …, σ_{n-1})`, each `σ_i ∈ {0, …, q-1}`:
+Para `σ = (σ_0, …, σ_{n-1})`, cada `σ_i ∈ {0, …, q-1}`:
 
 ```
 E(σ) = - Σ_i h_i(σ_i)  -  Σ_{i<j} J_{ij}(σ_i, σ_j)
 ```
 
-`P(σ) = exp(-β E(σ)) / Z`. Lower energy ⇒ higher probability, so MAP inference
-is `argmin_σ E(σ)`.
+`P(σ) = exp(-β E(σ)) / Z`. Menor energia ⇒ maior probabilidade, portanto a inferência MAP é `argmin_σ E(σ)`.
 
-## What's real here
+## O que é real aqui
 
-| Method | What it does | How it's trusted |
+| Método | O que faz | Como é verificado |
 | --- | --- | --- |
-| `energy` | Fields + pairwise couplings for the actual `σ` | Hand-computed on a 2×2 model |
-| `partition_function` / `probability` | Exact `Z` and `P(σ)` by enumeration | Probabilities sum to 1; `Z` matches a manual sum |
-| `map_exact` / `map_exact_constrained` | Exhaustive `argmin E`, the ground-truth oracle | Cross-checked against an independent enumeration |
-| `map_icm` / `map_icm_restarts` | Iterated Conditional Modes — scalable heuristic | Monotone descent; recovers `map_exact` over 50 random instances |
-| `Constraint::{Fixed,Equal,NotEqual}` | Hard constraints (e.g. symmetry `σ_0 == σ_3`) | Feasibility + infeasible-set detection tested |
+| `energy` | Campos + acoplamentos em pares para o `σ` real | Calculado manualmente em um modelo 2×2 |
+| `partition_function` / `probability` | `Z` e `P(σ)` exatos por enumeração | Probabilidades somam 1; `Z` coincide com soma manual |
+| `map_exact` / `map_exact_constrained` | `argmin E` exaustivo, o oráculo de verdade fundamental | Validado contra enumeração independente |
+| `map_icm` / `map_icm_restarts` | Iterated Conditional Modes — heurística escalável | Descida monótona; recupera `map_exact` em 50 instâncias aleatórias |
+| `Constraint::{Fixed,Equal,NotEqual}` | Restrições rígidas (ex.: simetria `σ_0 == σ_3`) | Viabilidade e detecção de conjunto inviável testadas |
 
-Exhaustive methods refuse to run above `q^n = 50_000_000` (returning
-`StateSpaceTooLarge`) instead of hanging; the heuristic still runs at any size.
-The heuristic's randomness is a seeded SplitMix64 generator, so
-`map_icm_restarts(seed, restarts)` is fully deterministic — no `rand`
-dependency.
+Métodos exaustivos recusam execução acima de `q^n = 50_000_000` (retornando `StateSpaceTooLarge`) em vez de travar; a heurística continua executando em qualquer tamanho. A aleatoriedade da heurística usa um gerador SplitMix64 com seed, tornando `map_icm_restarts(seed, restarts)` totalmente determinístico — sem dependência de `rand`.
 
-## What it is *not*
+## O que *não* é
 
-No amino-acid alphabet, no `toulbar2` binding, no BLOSUM62, no secretion
-numbers. Those were placeholders in the source document (hardcoded constants
-dressed as results). This crate is the honest mathematical core they all
-assumed: a correct Potts energy and a MAP solver you can trust because a
-brute-force oracle checks it. Wiring a real sequence alphabet or an external
-weighted-CSP solver on top is a separate, later step.
+Sem alfabeto de aminoácidos, sem binding `toulbar2`, sem BLOSUM62, sem números de secreção. Esses eram placeholders no documento original (constantes fixas disfarçadas de resultados). Este crate é o núcleo matemático honesto que todos assumiam: uma energia de Potts correta e um solver MAP confiável porque um oráculo de força bruta o verifica. Conectar um alfabeto real de sequências ou um solver externo de CSP ponderado é uma etapa posterior separada.
 
-## Run
+## Execução
 
 ```bash
 cargo test

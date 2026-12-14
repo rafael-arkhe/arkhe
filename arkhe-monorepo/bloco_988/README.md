@@ -108,7 +108,7 @@ O crate **`arkhe-field-stability`** é **APROVADO E INTEGRADO**. O bloco 988
 registra a aceitação formal, repara os placeholders da proposta de registro
 (hash/assinatura/timestamp) pelo mecanismo nativo do ledger, e fixa o cronograma
 de continuidade v375.2: **bloco 989 = definição formal de Φ** em
-`docs/coherence_metric.md`, a aguardar spec do Arquiteto para então
+`docs/coherence_metric.md`, aguardando spec do Arquiteto para então
 implementarmos o `IterativeRefiner` (fase 2).
 
 ```text

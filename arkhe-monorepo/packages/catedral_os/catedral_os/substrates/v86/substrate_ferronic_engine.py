@@ -21,7 +21,7 @@ Selo: CATEDRAL-OS-v86.0-SUBSTRATE-FERRONIC-ENGINE
 
 import logging
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Optional
 
 import numpy as np
@@ -34,6 +34,7 @@ logger = logging.getLogger("substrate.ferronic_engine")
 @dataclass
 class FerronMode:
     """Modo ferrônico: excitação coletiva da coerência."""
+
     name: str
     frequency_thz: float
     quality_factor: float
@@ -156,7 +157,7 @@ class FerronicEngine:
         O spinor de entrada é modulado pela dinâmica do modo ativo.
         """
         if not self.active_mode:
-            return {'error': 'Nenhum modo ferrônico ativo'}
+            return {"error": "Nenhum modo ferrônico ativo"}
 
         mode = self.modes[self.active_mode]
         coherence = spinor.coherence()

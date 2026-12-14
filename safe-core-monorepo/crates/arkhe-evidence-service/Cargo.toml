@@ -6,6 +6,8 @@ authors.workspace = true
 description = "Serviço evidencial remoto em enclave TEE/HSM com mTLS SPIFFE/SPIRE, chave ML-DSA-65 não exportável e ancoragem em quórum de testemunhas"
 license.workspace = true
 repository.workspace = true
+autobins = false
+autotests = false
 
 [features]
 default = []
@@ -21,6 +23,14 @@ name = "arkhe-witness-node"
 path = "src/bin/arkhe-witness-node.rs"
 
 [[test]]
+name = "kms_mtls_witness_e2e"
+path = "tests/kms_mtls_witness_e2e.rs"
+
+[[test]]
+name = "tdx_mtls_witness_quorum"
+path = "tests/tdx_mtls_witness_quorum.rs"
+
+[[test]]
 name = "tee_mtls_service"
 path = "tests/tee_mtls_service.rs"
 required-features = ["local-dev-simulator"]
@@ -34,6 +44,7 @@ async-trait = { workspace = true }
 blake3 = { workspace = true }
 ed25519-dalek = { workspace = true }
 hex = { workspace = true }
+rand = { workspace = true }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-pemfile = "2"
 rustls-pki-types = "1"
@@ -51,6 +62,7 @@ zeroize = { workspace = true }
 arkhe-evidence-service = { path = ".", features = ["local-dev-simulator"] }
 prost = "0.13"
 rcgen = "0.13"
+scale = { package = "parity-scale-codec", version = "3.7.5", features = ["std"] }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["full"] }
 

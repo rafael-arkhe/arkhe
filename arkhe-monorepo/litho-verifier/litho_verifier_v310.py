@@ -133,23 +133,35 @@ def _metric_prefix(value: float, unit: str) -> tuple[float, str]:
     if not unit:
         return value, ""
     if unit in ("Hz",):
-        if value >= 1e9: return value / 1e9, "G"
-        elif value >= 1e6: return value / 1e6, "M"
-        elif value >= 1e3: return value / 1e3, "k"
+        if value >= 1e9:
+            return value / 1e9, "G"
+        elif value >= 1e6:
+            return value / 1e6, "M"
+        elif value >= 1e3:
+            return value / 1e3, "k"
         return value, ""
     if unit in ("W",):
-        if value >= 1e3: return value / 1e3, "k"
-        elif value >= 1: return value, ""
-        elif value >= 1e-3: return value * 1e3, "m"
-        elif value >= 1e-6: return value * 1e6, "µ"
+        if value >= 1e3:
+            return value / 1e3, "k"
+        elif value >= 1:
+            return value, ""
+        elif value >= 1e-3:
+            return value * 1e3, "m"
+        elif value >= 1e-6:
+            return value * 1e6, "µ"
         return value * 1e9, "n"
     base = unit.replace("/s", "").replace("/min", "").replace("/h", "")
     if base in ("m", "mm", "µm", "nm", "cm", "km"):
-        if value >= 1e3: return value / 1e3, "k"
-        elif value >= 1: return value, ""
-        elif value >= 1e-3: return value * 1e3, "m"
-        elif value >= 1e-6: return value * 1e6, "µ"
-        elif value >= 1e-9: return value * 1e9, "n"
+        if value >= 1e3:
+            return value / 1e3, "k"
+        elif value >= 1:
+            return value, ""
+        elif value >= 1e-3:
+            return value * 1e3, "m"
+        elif value >= 1e-6:
+            return value * 1e6, "µ"
+        elif value >= 1e-9:
+            return value * 1e9, "n"
         return value * 1e12, "p"
     return value, ""
 
@@ -168,11 +180,15 @@ def format_value_si(value: float, original_unit: str | None = None) -> str:
             pass
     abs_val = abs(value)
     if abs_val >= 1e-2:
-        if abs_val >= 1e3: return f"{value/1e3:.3g} km"
+        if abs_val >= 1e3:
+            return f"{value / 1e3:.3g} km"
         return f"{value:.3g} m"
-    elif abs_val >= 1e-5: return f"{value*1e3:.3g} mm"
-    elif abs_val >= 1e-8: return f"{value*1e6:.3g} µm"
-    else: return f"{value*1e9:.3g} nm"
+    elif abs_val >= 1e-5:
+        return f"{value * 1e3:.3g} mm"
+    elif abs_val >= 1e-8:
+        return f"{value * 1e6:.3g} µm"
+    else:
+        return f"{value * 1e9:.3g} nm"
 
 
 # ============================================================
@@ -344,7 +360,7 @@ def load_equipment_db(path: Path | None = None) -> dict[str, dict[str, Any]]:
                 logger.info(f"Carregados {len(data)} equipamentos de {path}")
                 return data
             else:
-                logger.warning(f"JSON de equipamentos inválido (schema). Usando defaults.")
+                logger.warning("JSON de equipamentos inválido (schema). Usando defaults.")
         except (OSError, json.JSONDecodeError, UnicodeDecodeError) as e:
             logger.warning(f"Erro ao carregar {path}: {e}. Usando defaults.")
     return DEFAULT_EQUIPMENT_DB
@@ -366,6 +382,7 @@ def load_tolerances(path: Path | None = None) -> dict[str, dict[str, Any]]:
 # ============================================================
 # MODELOS DE DADOS
 # ============================================================
+
 
 @dataclass
 class EquipmentProfile:
@@ -392,7 +409,7 @@ class EquipmentProfile:
             manufacturer=data.get("manufacturer", "Desconhecido"),
             technology=data.get("technology", "Desconhecida"),
             parameters=params,
-            metadata=data.get("metadata", {})
+            metadata=data.get("metadata", {}),
         )
 
 
@@ -489,7 +506,11 @@ def cross_validate_parameters(
     for param_name, declared_val, declared_unit in declared:
         matched_name = None
         for p in profile.parameters.keys():
-            if p == param_name or p.replace('_', ' ') == param_name or p == param_name.replace('_', ' '):
+            if (
+                p == param_name
+                or p.replace("_", " ") == param_name
+                or p == param_name.replace("_", " ")
+            ):
                 matched_name = p
                 break
         if matched_name is None:
@@ -502,18 +523,20 @@ def cross_validate_parameters(
         try:
             declared_si = normalize_to_si(declared_val, declared_unit)
         except ValueError as e:
-            results.append(CrossValidationResult(
-                param_name=matched_name,
-                declared_value=declared_val,
-                declared_unit=declared_unit,
-                declared_si=float('nan'),
-                expected_value=expected_si,
-                expected_unit=expected_unit,
-                expected_si=expected_si,
-                tolerance_pct=tol_pct,
-                status="ERROR",
-                detail=f"Unidade inválida: {e}"
-            ))
+            results.append(
+                CrossValidationResult(
+                    param_name=matched_name,
+                    declared_value=declared_val,
+                    declared_unit=declared_unit,
+                    declared_si=float("nan"),
+                    expected_value=expected_si,
+                    expected_unit=expected_unit,
+                    expected_si=expected_si,
+                    tolerance_pct=tol_pct,
+                    status="ERROR",
+                    detail=f"Unidade inválida: {e}",
+                )
+            )
             continue
 
         if math.isnan(declared_si) or math.isinf(declared_si):
@@ -521,29 +544,35 @@ def cross_validate_parameters(
             detail = "Valor declarado inválido (NaN ou Inf)"
         else:
             # NP7: arredondar diff_pct para evitar erro de ponto flutuante
-            diff_pct = round(abs(declared_si - expected_si) / max(abs(expected_si), 1e-15) * 100, 10)
+            diff_pct = round(
+                abs(declared_si - expected_si) / max(abs(expected_si), 1e-15) * 100, 10
+            )
             if diff_pct <= tol_pct:
                 status = "CONFIRMED"
                 detail = f"Diferença de {diff_pct:.1f}% (tolerância ±{tol_pct}%)"
             elif diff_pct <= tol_pct * 2:
                 status = "WARNING"
-                detail = f"Diferença de {diff_pct:.1f}% (tolerância ±{tol_pct}%) — fora da especificação"
+                detail = (
+                    f"Diferença de {diff_pct:.1f}% (tolerância ±{tol_pct}%) — fora da especificação"
+                )
             else:
                 status = "ERROR"
                 detail = f"Diferença de {diff_pct:.1f}% (tolerância ±{tol_pct}%) — significativamente fora"
 
-        results.append(CrossValidationResult(
-            param_name=matched_name,
-            declared_value=declared_val,
-            declared_unit=declared_unit,
-            declared_si=declared_si,
-            expected_value=expected_si,
-            expected_unit=expected_unit,
-            expected_si=expected_si,
-            tolerance_pct=tol_pct,
-            status=status,
-            detail=detail
-        ))
+        results.append(
+            CrossValidationResult(
+                param_name=matched_name,
+                declared_value=declared_val,
+                declared_unit=declared_unit,
+                declared_si=declared_si,
+                expected_value=expected_si,
+                expected_unit=expected_unit,
+                expected_si=expected_si,
+                tolerance_pct=tol_pct,
+                status=status,
+                detail=detail,
+            )
+        )
     return results
 
 
@@ -551,7 +580,7 @@ def cross_validate_parameters(
 # DIVISÃO DE AFIRMAÇÕES (NP5)
 # ============================================================
 
-_UNIT_PATTERN = '|'.join(re.escape(u) for u in sorted(UNIT_ALIASES.keys(), key=len, reverse=True))
+_UNIT_PATTERN = "|".join(re.escape(u) for u in sorted(UNIT_ALIASES.keys(), key=len, reverse=True))
 _SPEC_PATTERN = re.compile(rf"[:=<>≤≥]\s*[\d.eE+-]+\s*(?:{_UNIT_PATTERN})", re.IGNORECASE)
 _UNIT_VALUE_PATTERN = re.compile(rf"[\d.eE+-]+\s*(?:{_UNIT_PATTERN})", re.IGNORECASE)
 
@@ -632,38 +661,46 @@ def run(
 
         if not equipment:
             for p, v, u in params:
-                validation_results.append({
-                    "idx": idx,
-                    "claim": claim,
-                    "equipment": None,
-                    "param_name": p,
-                    "extracted_value": v,
-                    "extracted_unit": u,
-                    "status": "UNVERIFIABLE",
-                    "detail": "Equipamento não identificado",
-                    "rationale": "Não foi possível identificar o equipamento."
-                })
+                validation_results.append(
+                    {
+                        "idx": idx,
+                        "claim": claim,
+                        "equipment": None,
+                        "param_name": p,
+                        "extracted_value": v,
+                        "extracted_unit": u,
+                        "status": "UNVERIFIABLE",
+                        "detail": "Equipamento não identificado",
+                        "rationale": "Não foi possível identificar o equipamento.",
+                    }
+                )
             continue
 
         profile = EquipmentProfile.from_dict(equipment, equipment_db[equipment])
         cross_results = cross_validate_parameters(params, profile, tolerance_config)
 
         for cr in cross_results:
-            declared_str = format_value_si(cr.declared_si, cr.declared_unit) if cr.declared_unit else f"{cr.declared_value}"
+            declared_str = (
+                format_value_si(cr.declared_si, cr.declared_unit)
+                if cr.declared_unit
+                else f"{cr.declared_value}"
+            )
             expected_str = format_value_si(cr.expected_si, cr.expected_unit)
-            validation_results.append({
-                "idx": idx,
-                "claim": claim,
-                "equipment": equipment,
-                "param_name": cr.param_name,
-                "extracted_value": cr.declared_value,
-                "extracted_unit": cr.declared_unit,
-                "expected_value": cr.expected_si,
-                "expected_unit": cr.expected_unit,
-                "status": cr.status,
-                "detail": cr.detail,
-                "rationale": f"Declarado: {declared_str}, Esperado: {expected_str} (±{cr.tolerance_pct}%)"
-            })
+            validation_results.append(
+                {
+                    "idx": idx,
+                    "claim": claim,
+                    "equipment": equipment,
+                    "param_name": cr.param_name,
+                    "extracted_value": cr.declared_value,
+                    "extracted_unit": cr.declared_unit,
+                    "expected_value": cr.expected_si,
+                    "expected_unit": cr.expected_unit,
+                    "status": cr.status,
+                    "detail": cr.detail,
+                    "rationale": f"Declarado: {declared_str}, Esperado: {expected_str} (±{cr.tolerance_pct}%)",
+                }
+            )
 
     status_counts = {"CONFIRMED": 0, "WARNING": 0, "ERROR": 0, "UNVERIFIABLE": 0}
     for r in validation_results:
@@ -697,13 +734,17 @@ def to_markdown(report: dict[str, Any]) -> str:
     lines.append("\n## Detalhamento")
     for r in report["validation_results"]:
         emoji = emojis.get(r["status"], "❓")
-        equip_str = "[" + r['equipment'] + "]" if r["equipment"] else "[N/I]"
-        lines.append("\n### " + emoji + " " + equip_str + " `" + r['param_name'] + "` — " + r['status'])
-        lines.append("> " + r['claim'])
+        equip_str = "[" + r["equipment"] + "]" if r["equipment"] else "[N/I]"
+        lines.append(
+            "\n### " + emoji + " " + equip_str + " `" + r["param_name"] + "` — " + r["status"]
+        )
+        lines.append("> " + r["claim"])
         if r["extracted_value"] is not None:
-            lines.append("  - Extraído: " + str(r['extracted_value']) + " " + str(r['extracted_unit'] or ''))
-        lines.append("  - " + r['detail'])
-        lines.append("  - " + r['rationale'])
+            lines.append(
+                "  - Extraído: " + str(r["extracted_value"]) + " " + str(r["extracted_unit"] or "")
+            )
+        lines.append("  - " + r["detail"])
+        lines.append("  - " + r["rationale"])
     lines.append("\n## Limitações")
     for lim in report["limitations"]:
         lines.append("- " + lim)
@@ -714,8 +755,8 @@ def to_markdown(report: dict[str, Any]) -> str:
 # TESTES UNITÁRIOS
 # ============================================================
 
-class TestLithoVerifier(unittest.TestCase):
 
+class TestLithoVerifier(unittest.TestCase):
     def test_normalize_to_si(self):
         self.assertAlmostEqual(normalize_to_si(200, "nm"), 200e-9)
         self.assertAlmostEqual(normalize_to_si(1.5, "µm"), 1.5e-6)
@@ -789,18 +830,26 @@ class TestLithoVerifier(unittest.TestCase):
     def test_nearest_equipment(self):
         text = "Equipamento: Nanoscribe Quantum X Shape\nfeature_size_xy: 100 nm\nEquipamento: UpNano NanoOne 1000\nfeature_size_xy: 170 nm"
         db = DEFAULT_EQUIPMENT_DB
-        self.assertEqual(_nearest_equipment(text, text.find("feature_size_xy: 100 nm"), db), "Quantum X Shape")
-        self.assertEqual(_nearest_equipment(text, text.find("feature_size_xy: 170 nm"), db), "NanoOne 1000")
+        self.assertEqual(
+            _nearest_equipment(text, text.find("feature_size_xy: 100 nm"), db), "Quantum X Shape"
+        )
+        self.assertEqual(
+            _nearest_equipment(text, text.find("feature_size_xy: 170 nm"), db), "NanoOne 1000"
+        )
 
     def test_cross_validate_confirmed(self):
-        profile = EquipmentProfile.from_dict("Quantum X Shape", DEFAULT_EQUIPMENT_DB["Quantum X Shape"])
+        profile = EquipmentProfile.from_dict(
+            "Quantum X Shape", DEFAULT_EQUIPMENT_DB["Quantum X Shape"]
+        )
         declared = [("feature_size_xy", 100, "nm")]
         results = cross_validate_parameters(declared, profile)
         self.assertEqual(len(results), 1)
         self.assertEqual(results[0].status, "CONFIRMED")
 
     def test_cross_validate_warning(self):
-        profile = EquipmentProfile.from_dict("Quantum X Shape", DEFAULT_EQUIPMENT_DB["Quantum X Shape"])
+        profile = EquipmentProfile.from_dict(
+            "Quantum X Shape", DEFAULT_EQUIPMENT_DB["Quantum X Shape"]
+        )
         # 120 nm está a 20% de 100 nm; tolerância 10% → WARNING (20% <= 2×10%)
         declared = [("feature_size_xy", 120, "nm")]
         results = cross_validate_parameters(declared, profile)
@@ -808,7 +857,9 @@ class TestLithoVerifier(unittest.TestCase):
         self.assertEqual(results[0].status, "WARNING")
 
     def test_cross_validate_error(self):
-        profile = EquipmentProfile.from_dict("Quantum X Shape", DEFAULT_EQUIPMENT_DB["Quantum X Shape"])
+        profile = EquipmentProfile.from_dict(
+            "Quantum X Shape", DEFAULT_EQUIPMENT_DB["Quantum X Shape"]
+        )
         # 150 nm está a 50% de 100 nm; tolerância 10% → ERROR (> 20%)
         declared = [("feature_size_xy", 150, "nm")]
         results = cross_validate_parameters(declared, profile)
@@ -832,7 +883,9 @@ class TestLithoVerifier(unittest.TestCase):
         self.assertEqual(results[0].status, "CONFIRMED")
 
     def test_cross_validate_external_tolerance(self):
-        profile = EquipmentProfile.from_dict("Quantum X Shape", DEFAULT_EQUIPMENT_DB["Quantum X Shape"])
+        profile = EquipmentProfile.from_dict(
+            "Quantum X Shape", DEFAULT_EQUIPMENT_DB["Quantum X Shape"]
+        )
         declared = [("feature_size_xy", 120, "nm")]
         tolerance_config = {"feature_size_xy": {"tolerance_pct": 25}}
         results = cross_validate_parameters(declared, profile, tolerance_config)
@@ -849,7 +902,9 @@ class TestLithoVerifier(unittest.TestCase):
         self.assertIn("Esta frase tem quatro palavras", claims[2])
 
     def test_region_equipment_assignment(self):
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".md", delete=False, encoding="utf-8") as f:
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".md", delete=False, encoding="utf-8"
+        ) as f:
             f.write("Equipamento: Nanoscribe Quantum X Shape\n")
             f.write("feature_size_xy: 100 nm\n")
             f.write("Equipamento: UpNano NanoOne 1000\n")
@@ -878,11 +933,7 @@ class TestLithoVerifier(unittest.TestCase):
         self.assertEqual(format_value_si(0.4, "W"), "400 mW")
 
     def test_from_dict_conversion(self):
-        data = {
-            "parameters": {
-                "throughput": {"value": 450, "unit": "mm³/h", "tolerance_pct": 15}
-            }
-        }
+        data = {"parameters": {"throughput": {"value": 450, "unit": "mm³/h", "tolerance_pct": 15}}}
         profile = EquipmentProfile.from_dict("Test", data)
         si_val, unit, tol = profile.parameters["throughput"]
         self.assertAlmostEqual(si_val, 450 * 1e-9 / 3600)
@@ -896,17 +947,21 @@ class TestLithoVerifier(unittest.TestCase):
             "Equipamento Y": {
                 "manufacturer": "Test",
                 "technology": "T",
-                "parameters": {
-                    "p1": {"value": 1.0, "unit": "m", "tolerance_pct": 5}
-                }
+                "parameters": {"p1": {"value": 1.0, "unit": "m", "tolerance_pct": 5}},
             }
         }
         self.assertTrue(_validate_equipment_schema(good_data))
 
     def test_equipment_db_updated(self):
         self.assertIn("Raith EBPG 5200 Plus", DEFAULT_EQUIPMENT_DB)
-        self.assertEqual(DEFAULT_EQUIPMENT_DB["Raith EBPG 5200 Plus"]["parameters"]["beam_current_max"]["value"], 350e-9)
-        self.assertEqual(DEFAULT_EQUIPMENT_DB["Heidelberg MLA150"]["parameters"]["min_feature_size"]["value"], 0.45e-6)
+        self.assertEqual(
+            DEFAULT_EQUIPMENT_DB["Raith EBPG 5200 Plus"]["parameters"]["beam_current_max"]["value"],
+            350e-9,
+        )
+        self.assertEqual(
+            DEFAULT_EQUIPMENT_DB["Heidelberg MLA150"]["parameters"]["min_feature_size"]["value"],
+            0.45e-6,
+        )
 
     def test_loaders_handle_non_utf8_files(self):
         with tempfile.NamedTemporaryFile(mode="wb", suffix=".json", delete=False) as f:
@@ -930,6 +985,7 @@ def run_tests():
 # MAIN
 # ============================================================
 
+
 def main():
     parser = argparse.ArgumentParser(
         description="Validador de especificações para litografia 3D v3.1.0"
@@ -937,8 +993,12 @@ def main():
     parser.add_argument("path", type=Path, nargs="?", help="Arquivo .md/.txt com especificações")
     parser.add_argument("--json-out", type=Path, help="Salvar relatório em JSON")
     parser.add_argument("--md-out", type=Path, help="Salvar relatório em Markdown")
-    parser.add_argument("--equipment", type=Path, help="Arquivo JSON com equipamentos personalizados")
-    parser.add_argument("--tolerances", type=Path, help="Arquivo JSON com tolerâncias personalizadas")
+    parser.add_argument(
+        "--equipment", type=Path, help="Arquivo JSON com equipamentos personalizados"
+    )
+    parser.add_argument(
+        "--tolerances", type=Path, help="Arquivo JSON com tolerâncias personalizadas"
+    )
     parser.add_argument("--test", action="store_true", help="Executar testes unitários")
     parser.add_argument("--verbose", "-v", action="store_true", help="Modo verbose (logging DEBUG)")
     args = parser.parse_args()

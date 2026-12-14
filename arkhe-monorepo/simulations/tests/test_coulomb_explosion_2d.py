@@ -2,7 +2,6 @@
 
 import numpy as np
 import pytest
-
 from coulomb_explosion_2d import CoulombExplosion2D_DPDM
 
 

@@ -57,7 +57,9 @@ class Settings:
         s.POSTGRES_HOST = cls._from_env("POSTGRES_HOST", s.POSTGRES_HOST)
         s.POSTGRES_PORT = int(cls._from_env("POSTGRES_PORT", str(s.POSTGRES_PORT)))
         s.REDIS_HOST = cls._from_env("REDIS_HOST", s.REDIS_HOST)
-        s.KAFKA_BOOTSTRAP_SERVERS = cls._from_env("KAFKA_BOOTSTRAP_SERVERS", s.KAFKA_BOOTSTRAP_SERVERS)
+        s.KAFKA_BOOTSTRAP_SERVERS = cls._from_env(
+            "KAFKA_BOOTSTRAP_SERVERS", s.KAFKA_BOOTSTRAP_SERVERS
+        )
         s.KAFKA_TOPIC = cls._from_env("KAFKA_TOPIC", s.KAFKA_TOPIC)
         s.S3_ENDPOINT_URL = cls._from_env("S3_ENDPOINT_URL", s.S3_ENDPOINT_URL)
         s.METRICS_PORT = int(cls._from_env("METRICS_PORT", str(s.METRICS_PORT)))

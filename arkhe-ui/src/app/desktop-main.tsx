@@ -15,7 +15,7 @@ if (container === null) {
   throw new Error('desktop.html não tem <div id="root"> — a app não tem onde montar.');
 }
 
-void loadVerify({ mode: 'ephemeral' }).catch(() => undefined);
+void loadVerify().catch(() => undefined);
 
 createRoot(container).render(
   <StrictMode>

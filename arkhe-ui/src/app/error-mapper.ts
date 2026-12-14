@@ -213,6 +213,11 @@ export function mapOvbError(
     (error instanceof Error && error.name === 'AbortError') ||
     lower.includes('[err_worker_aborted]') ||
     lower.includes('aborterror') ||
+    lower.includes('verificação cancelada') ||
+    lower.includes('verification cancelled') ||
+    lower.includes('verification canceled') ||
+    lower.includes('cancelled by the user') ||
+    lower.includes('canceled by the user') ||
     lower.includes('cancelada') ||
     lower.includes('cancelled') ||
     lower.includes('canceled') ||
@@ -244,8 +249,6 @@ export function mapOvbError(
     lower.includes('crashed') ||
     lower.includes('wasm') ||
     lower.includes('webassembly') ||
-    lower.includes('sigsegv') ||
-    lower.includes('crashed') ||
     lower.includes('unreachable') ||
     lower.includes('out of memory') ||
     lower.includes('messageerror') ||

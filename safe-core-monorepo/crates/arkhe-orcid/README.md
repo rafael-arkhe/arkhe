@@ -1,64 +1,46 @@
 # arkhe-orcid
 
-ORCID iD parsing, checksum validation, and verification against the ORCID
-public API — used by `arkhe-agi`'s `AgiCoordinator` to attest each turn's
-provenance record to a verified researcher identity.
+Parsing de ORCID iD, validação de dígito verificador e verificação contra a API pública do ORCID — usado pelo `AgiCoordinator` de `arkhe-agi` para atestar o registro de proveniência de cada turno a uma identidade de pesquisador verificada.
 
-## Two halves
+## Duas metades
 
-`OrcidId` is pure and offline: `OrcidId::parse` validates the shape
-(`XXXX-XXXX-XXXX-XXXX`, hyphens optional on input) *and* the ISO 7064 mod
-11-2 check character, so a value of that type is a value that could be a real
-ORCID iD. The canonical spelling is what `Display` emits, and what serde
-writes — parsing `0000000218250097` yields `"0000-0002-1825-0097"` on the wire
-in both directions.
+`OrcidId` é puro e offline: `OrcidId::parse` valida o formato (`XXXX-XXXX-XXXX-XXXX`, hifens opcionais na entrada) **e** o caractere verificador ISO 7064 mod 11-2, garantindo que um valor desse tipo possa corresponder a um ORCID iD real. A grafia canônica é o que `Display` emite e o que `serde` escreve — analisar `0000000218250097` produz `"0000-0002-1825-0097"` em wire nos dois sentidos.
 
-`OrcidClient` is the network half. `OrcidClient::new()` targets
-`https://pub.orcid.org/v3.0`; `OrcidClient::with_base_url(..)` points it
-somewhere else (tests, mirrors, proxies). `verify` issues
+`OrcidClient` é a metade de rede. `OrcidClient::new()` aponta para `https://pub.orcid.org/v3.0`; `OrcidClient::with_base_url(..)` redireciona para outro endereço (testes, espelhos, proxies). `verify` emite:
 
 ```
 GET {base_url}/{orcid}/person
 Accept: application/json
 ```
 
-and turns the person record into an `OrcidVerification`
-(`display_name`, `id`, plus the raw `given_names`/`family_name`) — the shape
-ORCID's `/person` endpoint actually returns:
+e converte o registro de pessoa em um `OrcidVerification` (`display_name`, `id`, além de `given_names`/`family_name` brutos) — exatamente o formato que o endpoint `/person` do ORCID retorna:
 
 ```json
 {"name":{"given-names":{"value":"Josiah"},"family-name":{"value":"Carberry"}}}
 ```
 
-A `2xx` whose body has no name at all is an `OrcidError::UnexpectedResponse`
-rather than a verification with a blank name: attesting turns to nobody while
-reporting success would be worse than an error.
+Uma resposta `2xx` cujo corpo não contenha nome algum resulta em `OrcidError::UnexpectedResponse` em vez de uma verificação com nome em branco: atestar turnos a ninguém enquanto reporta sucesso seria pior do que retornar erro.
 
-## Status mapping
+## Mapeamento de status
 
-| Response | Error |
+| Resposta | Erro |
 |---|---|
-| `2xx` | parsed; bad JSON or no name → `UnexpectedResponse` |
+| `2xx` | analisada; JSON inválido ou sem nome → `UnexpectedResponse` |
 | `404` | `NotFound { orcid }` |
 | `429` | `RateLimited` |
 | `5xx` | `Provider { status }` |
-| other non-`2xx` | `UnexpectedResponse { reason }` |
-| no response (DNS/TLS/timeout) | `Transport(String)` |
+| outro não-`2xx` | `UnexpectedResponse { reason }` |
+| sem resposta (DNS/TLS/timeout) | `Transport(String)` |
 
-The provider's error *body* is deliberately not carried in `Provider` — ORCID
-error pages are large and unparsed, and `Display` would become unreadable.
+O *corpo* de erro do provedor é deliberadamente omitido em `Provider` — páginas de erro do ORCID são grandes e não estruturadas, tornando `Display` ilegível.
 
-## Tests
+## Testes
 
 ```
 cargo test -p arkhe-orcid
 ```
 
-16 unit tests (checksum algorithm, canonicalisation, serde, request URL,
-display-name joining), 10 integration tests against a real local HTTP server
-via `mockito` (path and `Accept` header asserted, every status branch, JSON
-without a name, an unreachable port), and 4 doctests. One further test is
-`#[ignore]`d because it hits the live ORCID API:
+16 testes unitários (algoritmo do dígito verificador, canonização, serde, URL da requisição, composição de `display_name`), 10 testes de integração contra um servidor HTTP local real via `mockito` (caminho e cabeçalho `Accept` verificados, cada ramo de status, JSON sem nome, porta inacessível) e 4 doctests. Um teste adicional está marcado com `#[ignore]` porque consulta a API real do ORCID:
 
 ```
 cargo test -p arkhe-orcid -- --ignored

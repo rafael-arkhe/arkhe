@@ -21,7 +21,9 @@ pub use checkpoint_store::{Checkpoint, CheckpointStore};
 #[cfg(feature = "unsafe-host-evaluator")]
 pub use evaluator::CargoTestEvaluator;
 pub use evaluator::Evaluator;
-pub use registry::{InMemoryRegistryBackend, Registry, RegistryBackend};
+#[cfg(any(test, feature = "test-utils"))]
+pub use registry::InMemoryRegistryBackend;
+pub use registry::{Registry, RegistryBackend};
 pub use rollback::RollbackManager;
 pub use sled_backend::SledRegistryBackend;
 pub use validator::{RustClippyValidator, StaticValidator};

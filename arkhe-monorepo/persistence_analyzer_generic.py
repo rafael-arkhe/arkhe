@@ -32,20 +32,20 @@ import sys
 
 import numpy as np
 
-
 # ============================================================
 # CARREGAMENTO DE DADOS
 # ============================================================
 
+
 def load_data(path, sep=None):
     """Carrega valores numericos de um arquivo (aceita cabecalho/linhas #)."""
     rows = []
-    with open(path, 'r', encoding='utf-8', errors='ignore') as fh:
+    with open(path, encoding="utf-8", errors="ignore") as fh:
         for line in fh:
             line = line.strip()
-            if not line or line.startswith('#') or line.startswith('//'):
+            if not line or line.startswith("#") or line.startswith("//"):
                 continue
-            parts = line.split(sep) if sep else line.replace(',', ' ').split()
+            parts = line.split(sep) if sep else line.replace(",", " ").split()
             try:
                 rows.append([float(p) for p in parts])
             except ValueError:
@@ -80,6 +80,7 @@ def takens_embed(series, dim, delay):
 # ============================================================
 # PERSISTENCIA H0
 # ============================================================
+
 
 def _uf_find(parent, x):
     while parent[x] != x:
@@ -136,12 +137,12 @@ def sublevel_h0_bars(values):
 def rips_h0_bars(points):
     """Barras H0 de Vietoris-Rips 0-esqueleto (union-find)."""
     from scipy.spatial.distance import pdist, squareform
+
     n = points.shape[0]
     if n < 2:
         return []
     D = squareform(pdist(points))
-    edges = np.array([(D[i, j], i, j) for i in range(n) for j in range(i + 1, n)],
-                     dtype=float)
+    edges = np.array([(D[i, j], i, j) for i in range(n) for j in range(i + 1, n)], dtype=float)
     edges = edges[np.argsort(edges[:, 0])]
     parent = list(range(n))
     bars = []
@@ -168,34 +169,40 @@ def compute_bars(series, cloud, embed, delay):
 # METRICAS DE PERSISTENCIA
 # ============================================================
 
-METRICS = ('entropy_norm', 'entropy', 'total_lifetime', 'max_lifetime', 'n_bars')
+METRICS = ("entropy_norm", "entropy", "total_lifetime", "max_lifetime", "n_bars")
 
 
 def persistence_metrics(bars):
     """Metricas de persistencia a partir das barras H0 finitas."""
     lengths = np.array([d - b for b, d in bars], dtype=float)
     lengths = lengths[lengths > 0]
-    out = {'n_bars': int(lengths.size), 'total_lifetime': 0.0,
-           'max_lifetime': 0.0, 'entropy': 0.0, 'entropy_norm': 0.0}
+    out = {
+        "n_bars": int(lengths.size),
+        "total_lifetime": 0.0,
+        "max_lifetime": 0.0,
+        "entropy": 0.0,
+        "entropy_norm": 0.0,
+    }
     if lengths.size == 0:
         return out
     total = float(lengths.sum())
-    out['total_lifetime'] = total
-    out['max_lifetime'] = float(lengths.max())
+    out["total_lifetime"] = total
+    out["max_lifetime"] = float(lengths.max())
     if lengths.size > 1:
         p = lengths / total
         ent = float(-np.sum(p * np.log(p)))
-        out['entropy'] = ent
-        out['entropy_norm'] = ent / np.log(lengths.size)
+        out["entropy"] = ent
+        out["entropy_norm"] = ent / np.log(lengths.size)
     elif lengths.size == 1:
-        out['entropy'] = 0.0
-        out['entropy_norm'] = 0.0
+        out["entropy"] = 0.0
+        out["entropy_norm"] = 0.0
     return out
 
 
 # ============================================================
 # JANELAMENTO + DETECCAO DE COLAPSO
 # ============================================================
+
 
 def sliding_windows(n, window, step):
     """Gerador de (inicio, fim) para janelas deslizantes sobrepostas."""
@@ -212,7 +219,7 @@ def detect_collapses(metric_vals, zscore, warmup=5, lookback=None):
     """Janelas com queda de metrica > zscore*std em relacao ao historico."""
     flags = []
     for t in range(warmup, len(metric_vals)):
-        base = metric_vals[max(0, t - lookback):t] if lookback else metric_vals[:t]
+        base = metric_vals[max(0, t - lookback) : t] if lookback else metric_vals[:t]
         mu = float(np.mean(base)) if len(base) else np.nan
         sd = float(np.std(base)) if len(base) > 1 else 0.0
         if not np.isnan(mu) and sd > 1e-12 and metric_vals[t] < mu - zscore * sd:
@@ -224,9 +231,10 @@ def detect_collapses(metric_vals, zscore, warmup=5, lookback=None):
 # SAIDA / PLOT
 # ============================================================
 
+
 def write_csv(out_path, rows, metric, window):
-    header = ("window_start,window_end,midpoint,metric_name,metric_value\n")
-    with open(out_path, 'w', encoding='utf-8') as fh:
+    header = "window_start,window_end,midpoint,metric_name,metric_value\n"
+    with open(out_path, "w", encoding="utf-8") as fh:
         fh.write(header)
         for r in rows:
             fh.write(f"{r['start']},{r['end']},{r['mid']},{metric},{r['value']:.6f}\n")
@@ -234,25 +242,31 @@ def write_csv(out_path, rows, metric, window):
 
 def make_plot(data_x, data_y, rows, metric, flags, out_plot):
     import matplotlib
-    matplotlib.use('Agg')
+
+    matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
     fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(10, 7), sharex=False)
 
-    ax1.plot(np.arange(len(data_y)), data_y, lw=0.8, color='#444')
-    ax1.set_title('Dados de entrada')
-    ax1.set_ylabel('valor')
+    ax1.plot(np.arange(len(data_y)), data_y, lw=0.8, color="#444")
+    ax1.set_title("Dados de entrada")
+    ax1.set_ylabel("valor")
 
-    ax2.plot([r['mid'] for r in rows], [r['value'] for r in rows],
-             lw=1.4, color='#0b62a4', marker='o', ms=3)
+    ax2.plot(
+        [r["mid"] for r in rows],
+        [r["value"] for r in rows],
+        lw=1.4,
+        color="#0b62a4",
+        marker="o",
+        ms=3,
+    )
     if flags:
-        fx = [rows[f]['mid'] for f in flags]
-        fy = [rows[f]['value'] for f in flags]
-        ax2.scatter(fx, fy, s=70, marker='x', color='red',
-                    label=f'{len(flags)} colapso(s)')
+        fx = [rows[f]["mid"] for f in flags]
+        fy = [rows[f]["value"] for f in flags]
+        ax2.scatter(fx, fy, s=70, marker="x", color="red", label=f"{len(flags)} colapso(s)")
         ax2.legend()
-    ax2.set_title(f'Evolucao da metrica de persistencia ({metric})')
-    ax2.set_xlabel('meio da janela (indice)')
+    ax2.set_title(f"Evolucao da metrica de persistencia ({metric})")
+    ax2.set_xlabel("meio da janela (indice)")
     ax2.set_ylabel(metric)
     ax2.grid(True, alpha=0.3)
 
@@ -265,35 +279,37 @@ def make_plot(data_x, data_y, rows, metric, flags, out_plot):
 # MAIN
 # ============================================================
 
+
 def main(argv=None):
-    ap = argparse.ArgumentParser(
-        description="Analise de persistencia com janelamento temporal.")
-    ap.add_argument('--data', required=True, help='arquivo de dados numericos')
-    ap.add_argument('--window', type=int, default=None,
-                    help='tamanho da janela deslizante')
-    ap.add_argument('--step', type=int, default=None,
-                    help='passo entre janelas (default = window)')
-    ap.add_argument('--column', type=int, default=None,
-                    help='coluna a usar quando ha multiplas colunas')
-    ap.add_argument('--sep', default=None, help='separador de colunas')
-    ap.add_argument('--embed', type=int, default=None,
-                    help='dimensao do embedding de Takens (serie 1D)')
-    ap.add_argument('--delay', type=int, default=1,
-                    help='delay do embedding de Takens')
-    ap.add_argument('--metric', default='entropy_norm',
-                    choices=list(METRICS), help='metrica de persistencia')
-    ap.add_argument('--zscore', type=float, default=2.0,
-                    help='limiar de deteccao de colapso')
-    ap.add_argument('--lookback', type=int, default=None,
-                    help='janela de historico para deteccao (default: tudo)')
-    ap.add_argument('--out', default=None, help='CSV de saida')
-    ap.add_argument('--plot', default=None, help='PNG de saida (--plot gera)')
-    ap.add_argument('--warmup', type=int, default=5,
-                    help='janelas iniciais ignoradas na deteccao')
+    ap = argparse.ArgumentParser(description="Analise de persistencia com janelamento temporal.")
+    ap.add_argument("--data", required=True, help="arquivo de dados numericos")
+    ap.add_argument("--window", type=int, default=None, help="tamanho da janela deslizante")
+    ap.add_argument("--step", type=int, default=None, help="passo entre janelas (default = window)")
+    ap.add_argument(
+        "--column", type=int, default=None, help="coluna a usar quando ha multiplas colunas"
+    )
+    ap.add_argument("--sep", default=None, help="separador de colunas")
+    ap.add_argument(
+        "--embed", type=int, default=None, help="dimensao do embedding de Takens (serie 1D)"
+    )
+    ap.add_argument("--delay", type=int, default=1, help="delay do embedding de Takens")
+    ap.add_argument(
+        "--metric", default="entropy_norm", choices=list(METRICS), help="metrica de persistencia"
+    )
+    ap.add_argument("--zscore", type=float, default=2.0, help="limiar de deteccao de colapso")
+    ap.add_argument(
+        "--lookback",
+        type=int,
+        default=None,
+        help="janela de historico para deteccao (default: tudo)",
+    )
+    ap.add_argument("--out", default=None, help="CSV de saida")
+    ap.add_argument("--plot", default=None, help="PNG de saida (--plot gera)")
+    ap.add_argument("--warmup", type=int, default=5, help="janelas iniciais ignoradas na deteccao")
     args = ap.parse_args(argv)
 
     if args.plot is None and args.out is None:
-        args.plot = os.path.splitext(args.data)[0] + '_persistence.png'
+        args.plot = os.path.splitext(args.data)[0] + "_persistence.png"
 
     arr = load_data(args.data, args.sep)
     series, cloud = select_series(arr, args.column)
@@ -307,38 +323,51 @@ def main(argv=None):
         else:
             bars = rips_h0_bars(arr[start:end])
         m = persistence_metrics(bars)
-        rows.append({'start': start, 'end': end, 'mid': (start + end) / 2.0,
-                     'value': m[args.metric]})
+        rows.append(
+            {"start": start, "end": end, "mid": (start + end) / 2.0, "value": m[args.metric]}
+        )
 
     if args.out:
         write_csv(args.out, rows, args.metric, args.window)
 
-    print(f"Dados: {arr.shape[0]} linhas x {arr.shape[1]} colunas | "
-          f"janela={args.window or 'tudo'} passo={step}")
-    print(f"Pipeline: {'Rips-H0 (nuvem)' if cloud is not None else
-                      (f'Takens(d={args.embed}) Rips-H0' if (series is not None and args.embed)
-                       else 'merge-tree H0 (serie 1D)')}")
+    print(
+        f"Dados: {arr.shape[0]} linhas x {arr.shape[1]} colunas | "
+        f"janela={args.window or 'tudo'} passo={step}"
+    )
+    pipeline_label = (
+        "Rips-H0 (nuvem)"
+        if cloud is not None
+        else (
+            f"Takens(d={args.embed}) Rips-H0"
+            if (series is not None and args.embed)
+            else "merge-tree H0 (serie 1D)"
+        )
+    )
+    print(f"Pipeline: {pipeline_label}")
     print(f"Metrica: {args.metric} | janelas: {len(rows)}")
 
-    vals = np.array([r['value'] for r in rows])
+    vals = np.array([r["value"] for r in rows])
     if len(vals):
-        print(f"  min={vals.min():.5f}  max={vals.max():.5f}  "
-              f"media={vals.mean():.5f}  std={vals.std():.5f}")
+        print(
+            f"  min={vals.min():.5f}  max={vals.max():.5f}  "
+            f"media={vals.mean():.5f}  std={vals.std():.5f}"
+        )
 
     flags = detect_collapses(vals, args.zscore, args.warmup, args.lookback)
     if flags:
-        print(f"Colapsos detectados ({len(flags)}): janelas iniciando em "
-              + ", ".join(str(rows[f]['start']) for f in flags))
+        print(
+            f"Colapsos detectados ({len(flags)}): janelas iniciando em "
+            + ", ".join(str(rows[f]["start"]) for f in flags)
+        )
     else:
         print("Nenhum colapso detectado.")
 
     if args.plot:
         data_y = series if series is not None else arr[:, 0]
-        make_plot(np.arange(data_y.size), data_y, rows, args.metric,
-                  flags, args.plot)
+        make_plot(np.arange(data_y.size), data_y, rows, args.metric, flags, args.plot)
 
     return 0
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     sys.exit(main())

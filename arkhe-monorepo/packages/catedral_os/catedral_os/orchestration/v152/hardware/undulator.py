@@ -22,6 +22,7 @@ from catedral_os.orchestration.v152.core.spectral import irreducible_coherence
 @dataclass(frozen=True)
 class RangingDelta:
     """I195: ranging da linha em microssegundos."""
+
     us: int
 
     def as_secs(self) -> float:
@@ -35,6 +36,7 @@ class RangingDelta:
 @dataclass(frozen=True)
 class DecayRate:
     """I196: taxa de decaimento (1/tau)."""
+
     value: float
 
     @classmethod
@@ -59,6 +61,7 @@ class UndulatorHandover:
 @dataclass
 class AdaptiveParams:
     """I198: parametros de adaptacao do decaimento."""
+
     initial_decay: float = 0.001
     adaptation_rate: float = 0.0005
     min_decay: float = 0.0001
@@ -92,10 +95,8 @@ class UndulatorNode:
         window = 10.0  # segundos
         self._handover_times = [t for t in self._handover_times if t >= now - window]
         freq = len(self._handover_times) / window
-        raw = (self.adaptive.initial_decay
-               + self.adaptive.adaptation_rate * (1.0 - min(freq, 1.0)))
-        self.decay_rate = DecayRate(
-            max(self.adaptive.min_decay, min(self.adaptive.max_decay, raw)))
+        raw = self.adaptive.initial_decay + self.adaptive.adaptation_rate * (1.0 - min(freq, 1.0))
+        self.decay_rate = DecayRate(max(self.adaptive.min_decay, min(self.adaptive.max_decay, raw)))
 
     # ------------------------------------------------------------------ #
     # Handover (I194)
@@ -136,8 +137,9 @@ class UndulatorNode:
             "handover_count": self._count,
             "total_phi_received": self._phi_received,
             "total_phi_accepted": self._phi_accepted,
-            "acceptance_rate": (self._phi_accepted / self._phi_received
-                                if self._phi_received > 0 else 0.0),
+            "acceptance_rate": (
+                self._phi_accepted / self._phi_received if self._phi_received > 0 else 0.0
+            ),
             "ranging_us": self.ranging.us,
             "decay_rate": self.decay_rate.value,
         }

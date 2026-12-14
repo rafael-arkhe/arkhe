@@ -214,7 +214,13 @@ def test_server_end_to_end_auth_static_allowlist_and_loopback_bind(tmp_path):
         _wait_for_port("127.0.0.1", port, proc)
 
         # 1. Unauthenticated GET /api/* routes return 401
-        for path in ("/api/metrics", "/api/vector_field", "/api/ledger", "/api/health", "/api/eclipse"):
+        for path in (
+            "/api/metrics",
+            "/api/vector_field",
+            "/api/ledger",
+            "/api/health",
+            "/api/eclipse",
+        ):
             conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
             conn.request("GET", path)
             resp = conn.getresponse()
@@ -261,13 +267,21 @@ def test_server_end_to_end_auth_static_allowlist_and_loopback_bind(tmp_path):
         auth_headers = {"Authorization": f"Bearer {token}"}
 
         # 5. Authenticated GET /api/* routes return 200 without wildcard CORS
-        for path in ("/api/metrics", "/api/vector_field", "/api/ledger", "/api/health", "/api/eclipse"):
+        for path in (
+            "/api/metrics",
+            "/api/vector_field",
+            "/api/ledger",
+            "/api/health",
+            "/api/eclipse",
+        ):
             conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
             conn.request("GET", path, headers=auth_headers)
             resp = conn.getresponse()
             raw = resp.read()
             conn.close()
-            assert resp.status == 200, f"Expected 200 for authenticated GET {path}, got {resp.status}"
+            assert resp.status == 200, (
+                f"Expected 200 for authenticated GET {path}, got {resp.status}"
+            )
             assert resp.getheader("Access-Control-Allow-Origin") is None
             json.loads(raw.decode("utf-8"))
 

@@ -1,81 +1,44 @@
 # arkhe-evidence
 
-FI-011/FI-017 — hash-chained, tamper-evident evidence log.
+FI-011/FI-017 — log de evidências encadeado por hash e resistente a adulteração.
 
-Each `EvidenceRecord` carries **two** BLAKE3 hashes (via `arkhe-core::hash`):
+Cada `EvidenceRecord` carrega **dois** hashes BLAKE3 (via `arkhe-core::hash`):
 
-| field | formula | what it is |
+| campo | fórmula | o que é |
 |:---|:---|:---|
-| `hash` | `hash(prev_hash ∥ len(payload) ∥ payload)` | the catalog's exact formula (FI-011/FI-017) |
-| `record_hash` | `BLAKE3(domain ∥ index ∥ timestamp ∥ prev_hash ∥ len(payload) ∥ payload)` | additive binding over the whole record, domain tag `arkhe-evidence/record-hash/v1` |
+| `hash` | `hash(prev_hash ∥ len(payload) ∥ payload)` | fórmula exata do catálogo (FI-011/FI-017) |
+| `record_hash` | `BLAKE3(domain ∥ index ∥ timestamp ∥ prev_hash ∥ len(payload) ∥ payload)` | vinculação aditiva sobre todo o registro, tag de domínio `arkhe-evidence/record-hash/v1` |
 
 ## Status
 
-17/17 tests pass. Verified: `../docs/verification/README.md` (run from
-`safe-core-monorepo/`).
+17/17 testes aprovados. Verificado em: `../docs/verification/README.md` (executado a partir de `safe-core-monorepo/`).
 
-## Why two hashes, and why they are not one
+## Por que dois hashes e por que não são apenas um
 
-The catalog formula is *specified and registered*: it is what FI-011/FI-017
-asks for, and it cannot be rewritten without ceasing to implement those items.
-But it covers only `(prev_hash, payload)` — `index` and `timestamp` are outside
-its scope, so a record whose timestamp (or index) was edited after the fact
-still has a matching catalog `hash`.
+A fórmula do catálogo é *especificada e registrada*: é exatamente o que FI-011/FI-017 exige e não pode ser reescrita sem deixar de implementar esses itens. Porém, ela cobre apenas `(prev_hash, payload)` — `index` e `timestamp` ficam fora de seu escopo, de modo que um registro cujo timestamp (ou índice) foi editado posteriormente ainda teria o mesmo `hash` de catálogo.
 
-That gap is closed **additively**, the same practice the catalog documents
-elsewhere ("built additively instead"): a second hash, `record_hash`, over the
-record's own four fields. The first hash is left byte-for-byte as specified;
-the second is added alongside it. The two live under distinct domain tags, so
-no `record_hash` can ever equal a catalog `hash` and the two checks cannot be
-confused.
+Essa lacuna é fechada **de forma aditiva**, seguindo a mesma prática documentada em outras partes do catálogo ("construído aditivamente"): um segundo hash, `record_hash`, cobre os quatro campos do registro. O primeiro hash permanece byte a byte como especificado; o segundo é adicionado ao lado dele. Os dois vivem sob tags de domínio distintas, de modo que nenhum `record_hash` pode jamais coincidir com um `hash` de catálogo e as duas verificações nunca se confundem.
 
-**A chain is intact only when both match.** `EvidenceChain::verify_chain`
-runs both checks and reports which one failed:
+**Uma cadeia só está íntegra quando ambos conferem.** `EvidenceChain::verify_chain` executa ambas as verificações e informa exatamente qual falhou:
 
-- catalog `hash` mismatch → `ChainError::HashMismatch` (payload edited);
-- `prev_hash` disagrees with the actual predecessor → `ChainError::LinkBroken`
-  (records swapped, or one removed from the middle);
-- `record_hash` mismatch → `ChainError::RecordHashMismatch` (`index` or
-  `timestamp` edited, or the stored `record_hash` itself).
+- divergência no `hash` de catálogo → `ChainError::HashMismatch` (payload editado);
+- `prev_hash` diverge do predecessor real → `ChainError::LinkBroken` (registros trocados de posição ou removidos do meio);
+- divergência no `record_hash` → `ChainError::RecordHashMismatch` (`index` ou `timestamp` editados, ou o próprio `record_hash` armazenado).
 
-`EvidenceChain::verify_catalog_chain` runs the catalog check **alone** — for
-validating a chain against the FI-011/FI-017 contract exactly as registered,
-without the metadata binding. Exposing it separately is the point: a caller
-says which of the two verifications it wants.
+`EvidenceChain::verify_catalog_chain` executa **apenas** a verificação de catálogo — para validar uma cadeia contra o contrato FI-011/FI-017 exatamente como registrado, sem a vinculação de metadados. Expor isso separadamente é proposital: o chamador escolhe qual das duas verificações deseja.
 
-## How this differs from the existing EvidenceBus
+## Como isso difere do EvidenceBus existente
 
-`arkhe-web3-security::agents::evidence_bus::EvidenceBus` already exists and
-is real — it records `AuditEvidence { invariant_id, verdict }` for FI-W##
-and FI-A## invariant checks. It's a flat `Vec`, with no linking between
-entries: nothing detects a record being silently removed, reordered, or
-edited after the fact. That's fine for what it's for (a live audit trail
-you're actively appending to and reading), but it's not what FI-011/FI-017
-ask for.
+`arkhe-web3-security::agents::evidence_bus::EvidenceBus` já existe e é real — ele registra `AuditEvidence { invariant_id, verdict }` para verificações de invariantes FI-W## e FI-A##. Trata-se de um `Vec` plano, sem encadeamento entre entradas: nada detecta se um registro foi removido silenciosamente, reordenado ou editado depois. Isso é adequado para seu propósito (uma trilha de auditoria ativa sendo gravada e lida), mas não é o que FI-011/FI-017 pede.
 
-`EvidenceChain` here is the tamper-evident structure: each
-`chain::EvidenceRecord` carries `prev_hash` plus its own `hash` and
-`record_hash`, so `chain::EvidenceChain::verify_chain` can detect:
-- a record's `payload` being edited after the fact (catalog hash mismatch),
-- two records being swapped or reordered (a caught real bug during
-  development — see below),
-- a record being deleted from the middle (the following record's
-  `prev_hash` would no longer match),
-- a record's `timestamp` or `index` being edited after the fact
-  (`record_hash` mismatch).
+`EvidenceChain` aqui é a estrutura resistente a adulteração: cada `chain::EvidenceRecord` carrega `prev_hash` mais seus próprios `hash` e `record_hash`, permitindo que `chain::EvidenceChain::verify_chain` detecte:
+- edição posterior do `payload` de um registro (divergência do hash de catálogo);
+- troca ou reordenação de dois registros (um bug real capturado durante o desenvolvimento — veja abaixo);
+- remoção de um registro no meio da cadeia (o `prev_hash` do registro seguinte deixa de conferir);
+- edição posterior de `timestamp` ou `index` de um registro (divergência de `record_hash`).
 
-`chain::EvidenceChain::verify_at` verifies only a prefix (both checks within
-it), satisfying FI-017's "hash chain é verificável em qualquer ponto" without
-needing the whole chain to be present or valid yet.
+`chain::EvidenceChain::verify_at` verifica apenas um prefixo (ambas as checagens dentro dele), satisfazendo o requisito de FI-017 ("hash chain é verificável em qualquer ponto") sem precisar que toda a cadeia esteja presente ou válida ainda.
 
-## A real bug caught by the tests
+## Um bug real capturado pelos testes
 
-The first version of the prefix check reported which record was broken using
-`record.index` — the record's own self-reported field, set once at
-`append` time. After a reorder attack (two records swapped), the record
-now sitting at position 0 still carries its *original* `index` field
-(`1`), so the error reported the wrong location — exactly backwards, since
-a stale self-reported index is precisely the kind of thing this function
-exists to catch, not something it can trust for reporting where the break
-is. Fixed by using `.enumerate()` over the actual slice position instead.
-See `swapping_two_records_breaks_the_link` in `chain.rs`'s tests.
+A primeira versão da verificação de prefixo reportava qual registro estava quebrado usando `record.index` — o campo autodeclarado do próprio registro, definido uma vez no `append`. Após um ataque de reordenação (dois registros trocados), o registro agora na posição 0 ainda carregava seu campo `index` *original* (`1`), fazendo o erro apontar o local errado — exatamente ao contrário, já que um índice autodeclarado incorreto é justamente o tipo de adulteração que a função existe para detectar, não algo em que confiar para indicar o ponto de ruptura. Corrigido usando `.enumerate()` sobre a posição real na fatia. Veja `swapping_two_records_breaks_the_link` nos testes de `chain.rs`.

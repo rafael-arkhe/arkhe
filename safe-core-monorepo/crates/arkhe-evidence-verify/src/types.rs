@@ -2,8 +2,14 @@
 //! verificação de checkpoint com chave fixada e quórum de testemunhas.
 
 use std::collections::HashSet;
+use std::path::PathBuf;
+use std::time::Duration;
 
 use arkhe_pqc_core::{verify_ml_dsa_65, PqcError};
+use arkhe_tee::{
+    parse_tdx_quote, CollateralPolicy, CollateralSource, CollateralValidity, QuoteVerification,
+    TdxVerifier, DEFAULT_COLLATERAL_TTL,
+};
 use ed25519_dalek::{Signature as Ed25519Signature, Verifier as Ed25519Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
@@ -254,6 +260,20 @@ pub fn derive_enclave_report_data(public_key_bytes: &[u8]) -> [u8; 64] {
     out
 }
 
+/// Resultado detalhado da verificação de uma atestação Intel TDX DCAP,
+/// expondo explicitamente uso de cache local degradado (`degraded`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TdxAttestationVerification {
+    /// Resultado completo retornado por [`arkhe_tee::TdxVerifier`].
+    pub quote_verification: QuoteVerification,
+    /// `true` quando o colateral não veio de consulta PCCS ao vivo (fallback de cache local).
+    pub degraded: bool,
+    /// Origem do colateral TCB utilizado na verificação.
+    pub collateral_source: CollateralSource,
+    /// Classificação de frescor do colateral utilizado.
+    pub collateral_validity: CollateralValidity,
+}
+
 /// Evidência de atestação remota de hardware vinculando medição do enclave (`MRTD`/`PCR0`)
 /// e a chave pública `ML-DSA-65` via `report_data`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -266,6 +286,9 @@ pub struct TeeAttestationEvidence {
     pub report_data_hex: String,
     /// Assinatura da cadeia de atestação de hardware em hexadecimal.
     pub attestation_chain_sig_hex: String,
+    /// Bytes brutos da quote Intel TDX DCAP v4/v5 gerada pelo hardware.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tdx_quote_bytes: Option<Vec<u8>>,
 }
 
 impl TeeAttestationEvidence {
@@ -295,19 +318,50 @@ impl TeeAttestationEvidence {
             &self.report_data_hex,
         ));
         hasher.update(self.attestation_chain_sig_hex.as_bytes());
+        if let Some(quote) = &self.tdx_quote_bytes {
+            hasher.update(b"tdx-quote-v1");
+            hasher.update(&(quote.len() as u64).to_be_bytes());
+            hasher.update(quote);
+        }
         *hasher.finalize().as_bytes()
     }
 
-    /// Verifica a cadeia de atestação contra [`PinnedEnclaveTrust`] e confirma o
-    /// vínculo do `report_data` com a chave pública `ML-DSA-65` fixada.
-    pub fn verify(&self, trust: &PinnedEnclaveTrust) -> Result<(), EvidenceVerifyError> {
+    /// Constrói o [`TdxVerifier`] configurado com [`CollateralPolicy::FailClosedOnStale`]
+    /// a partir dos parâmetros em [`PinnedEnclaveTrust`].
+    pub fn build_tdx_verifier(trust: &PinnedEnclaveTrust) -> TdxVerifier {
+        let pccs_url = trust
+            .tdx_pccs_url
+            .as_deref()
+            .unwrap_or(arkhe_tee::verifier::DEFAULT_PCCS_URL);
+        let cache_dir = trust.tdx_collateral_cache_dir.as_ref().map(PathBuf::from);
+        let ttl = trust
+            .tdx_collateral_ttl_secs
+            .map(Duration::from_secs)
+            .unwrap_or(DEFAULT_COLLATERAL_TTL);
+        let timeout = if trust.tdx_offline_cache_only {
+            Duration::ZERO
+        } else {
+            arkhe_tee::verifier::DEFAULT_NETWORK_TIMEOUT
+        };
+        TdxVerifier::new(pccs_url, cache_dir, ttl, timeout)
+            .with_collateral_policy(CollateralPolicy::FailClosedOnStale)
+    }
+
+    /// Valida plataforma, medição, vínculo de `report_data` e pré-parse da quote TDX.
+    fn validate_common_and_parse_tdx(
+        &self,
+        trust: &PinnedEnclaveTrust,
+    ) -> Result<(Vec<u8>, Option<&[u8]>), EvidenceVerifyError> {
         if self.platform != trust.expected_platform {
             return Err(EvidenceVerifyError::AttestationFailed(format!(
                 "plataforma TEE divergente: esperado {:?}, obtido {:?}",
                 trust.expected_platform, self.platform
             )));
         }
-        if self.enclave_measurement_hex != trust.expected_measurement_hex {
+        if !self
+            .enclave_measurement_hex
+            .eq_ignore_ascii_case(&trust.expected_measurement_hex)
+        {
             return Err(EvidenceVerifyError::AttestationFailed(
                 "medição do enclave (MRTD/PCR0) não corresponde à medição fixada".to_string(),
             ));
@@ -317,12 +371,76 @@ impl TeeAttestationEvidence {
             EvidenceVerifyError::AttestationFailed(format!("chave pública fixada inválida: {e}"))
         })?;
         let expected_report_data = hex::encode(derive_enclave_report_data(&pinned_pk_bytes));
-        if self.report_data_hex != expected_report_data {
+        if !self
+            .report_data_hex
+            .eq_ignore_ascii_case(&expected_report_data)
+        {
             return Err(EvidenceVerifyError::AttestationFailed(
                 "report_data da atestação não vincula a chave pública ML-DSA-65 fixada".to_string(),
             ));
         }
 
+        if let Some(raw_quote) = self.tdx_quote_bytes.as_deref() {
+            let meta = parse_tdx_quote(raw_quote).map_err(|e| {
+                EvidenceVerifyError::AttestationFailed(format!(
+                    "falha ao analisar quote Intel TDX DCAP: {e}"
+                ))
+            })?;
+            if !meta
+                .mr_td_hex()
+                .eq_ignore_ascii_case(&trust.expected_measurement_hex)
+            {
+                return Err(EvidenceVerifyError::AttestationFailed(format!(
+                    "MRTD da quote TDX ({}) diverge da medição fixada ({})",
+                    meta.mr_td_hex(),
+                    trust.expected_measurement_hex
+                )));
+            }
+            if let Some(expected_rtmrs) = &trust.expected_rtmr_hex {
+                for (idx, expected_rtmr) in expected_rtmrs.iter().enumerate() {
+                    if expected_rtmr.is_empty() {
+                        continue;
+                    }
+                    let observed = meta.rtmr(idx as u32).ok_or_else(|| {
+                        EvidenceVerifyError::AttestationFailed(format!(
+                            "índice RTMR inválido na política fixada: {idx}"
+                        ))
+                    })?;
+                    if !observed.to_hex().eq_ignore_ascii_case(expected_rtmr) {
+                        return Err(EvidenceVerifyError::AttestationFailed(format!(
+                            "RTMR{idx} da quote TDX ({}) diverge do valor fixado ({expected_rtmr})",
+                            observed.to_hex()
+                        )));
+                    }
+                }
+            }
+            if !meta.report_data_matches(&pinned_pk_bytes) {
+                return Err(EvidenceVerifyError::AttestationFailed(
+                    "report_data interno da quote TDX não vincula a chave pública ML-DSA-65 fixada"
+                        .to_string(),
+                ));
+            }
+            return Ok((pinned_pk_bytes, Some(raw_quote)));
+        }
+
+        // Em produção (`not(debug_assertions)`) ou quando `require_hardware_tdx_quote` está ativo,
+        // Intel TDX jamais pode aceitar atestação sem quote DCAP de hardware.
+        if self.platform == TeePlatform::IntelTdx
+            && (trust.require_hardware_tdx_quote || !cfg!(debug_assertions))
+        {
+            return Err(EvidenceVerifyError::AttestationFailed(
+                "atestação Intel TDX exige bytes brutos da quote DCAP (`tdx_quote_bytes`)"
+                    .to_string(),
+            ));
+        }
+
+        Ok((pinned_pk_bytes, None))
+    }
+
+    fn verify_synthetic_chain(
+        &self,
+        trust: &PinnedEnclaveTrust,
+    ) -> Result<(), EvidenceVerifyError> {
         let root_vk = decode_ed25519_vk(&trust.attestation_root_public_key_hex).map_err(|e| {
             EvidenceVerifyError::AttestationFailed(format!("chave raiz de atestação inválida: {e}"))
         })?;
@@ -340,6 +458,57 @@ impl TeeAttestationEvidence {
                 "falha na verificação da assinatura da cadeia de atestação de hardware".to_string(),
             )
         })
+    }
+
+    /// Verifica de forma assíncrona a quote Intel TDX DCAP usando [`arkhe_tee::TdxVerifier`]
+    /// com [`CollateralPolicy::FailClosedOnStale`], retornando metadados explícitos de
+    /// degradação de cache quando aplicável.
+    pub async fn verify_async(
+        &self,
+        trust: &PinnedEnclaveTrust,
+    ) -> Result<Option<TdxAttestationVerification>, EvidenceVerifyError> {
+        let (pinned_pk_bytes, raw_quote_opt) = self.validate_common_and_parse_tdx(trust)?;
+        if let Some(raw_quote) = raw_quote_opt {
+            let verifier = Self::build_tdx_verifier(trust);
+            let qv = verifier
+                .verify_async_with_claim(raw_quote, &pinned_pk_bytes)
+                .await
+                .map_err(|e| {
+                    EvidenceVerifyError::AttestationFailed(format!(
+                        "verificação DCAP TDX falhou (CollateralPolicy::FailClosedOnStale): {e}"
+                    ))
+                })?;
+            return Ok(Some(TdxAttestationVerification {
+                degraded: qv.degraded,
+                collateral_source: qv.collateral_source.clone(),
+                collateral_validity: qv.collateral_validity,
+                quote_verification: qv,
+            }));
+        }
+        self.verify_synthetic_chain(trust)?;
+        Ok(None)
+    }
+
+    /// Verifica a cadeia de atestação contra [`PinnedEnclaveTrust`] e confirma o
+    /// vínculo do `report_data` com a chave pública `ML-DSA-65` fixada.
+    ///
+    /// Quando `tdx_quote_bytes` está presente, delega à verificação síncrona de
+    /// [`arkhe_tee::TdxVerifier`] com [`CollateralPolicy::FailClosedOnStale`].
+    /// Em contextos assíncronos Tokio, prefira [`Self::verify_async`].
+    pub fn verify(&self, trust: &PinnedEnclaveTrust) -> Result<(), EvidenceVerifyError> {
+        let (pinned_pk_bytes, raw_quote_opt) = self.validate_common_and_parse_tdx(trust)?;
+        if let Some(raw_quote) = raw_quote_opt {
+            let verifier = Self::build_tdx_verifier(trust);
+            verifier
+                .verify_with_claim(raw_quote, &pinned_pk_bytes)
+                .map_err(|e| {
+                    EvidenceVerifyError::AttestationFailed(format!(
+                        "verificação DCAP TDX falhou (CollateralPolicy::FailClosedOnStale): {e}"
+                    ))
+                })?;
+            return Ok(());
+        }
+        self.verify_synthetic_chain(trust)
     }
 }
 
@@ -387,7 +556,8 @@ pub struct PinnedEnclaveTrust {
     pub expected_platform: TeePlatform,
     /// Medição esperada do enclave (`MRTD`/`PCR0`).
     pub expected_measurement_hex: String,
-    /// Chave pública raiz Ed25519 da cadeia de atestação de hardware.
+    /// Chave pública raiz Ed25519 da cadeia de atestação (usada apenas fora de TDX DCAP nativo).
+    #[serde(default)]
     pub attestation_root_public_key_hex: String,
     /// Chave pública `ML-DSA-65` fixada e atestada pelo hardware.
     pub pinned_public_key_hex: String,
@@ -395,6 +565,24 @@ pub struct PinnedEnclaveTrust {
     pub trusted_witnesses: Vec<TrustedWitness>,
     /// Quórum mínimo de testemunhas distintas exigido.
     pub witness_quorum_threshold: usize,
+    /// Medições opcionais `RTMR0..RTMR3` esperadas para quotes Intel TDX.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_rtmr_hex: Option<Vec<String>>,
+    /// URL opcional do servidor PCCS para busca de colateral Intel TDX DCAP.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tdx_pccs_url: Option<String>,
+    /// Diretório opcional de cache local de colateral TCB Intel TDX.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tdx_collateral_cache_dir: Option<String>,
+    /// TTL opcional em segundos para frescor do colateral TCB em cache.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tdx_collateral_ttl_secs: Option<u64>,
+    /// Quando `true`, desabilita a busca PCCS em rede e exige cache local válido (fail-closed se expirado).
+    #[serde(default)]
+    pub tdx_offline_cache_only: bool,
+    /// Quando `true`, exige quote DCAP de hardware em `tdx_quote_bytes` mesmo em ambientes de teste.
+    #[serde(default)]
+    pub require_hardware_tdx_quote: bool,
 }
 
 /// Checkpoint MMR assinado por `ML-DSA-65` no enclave TEE, acompanhado de
@@ -436,20 +624,11 @@ impl SignedCheckpoint {
         buf
     }
 
-    /// Verifica a atestação de hardware e a assinatura `ML-DSA-65` contra a chave
-    /// pública fixada em `trust`, antes da etapa de coassinatura pelas testemunhas.
-    pub fn verify_enclave_signature_pinned(
+    /// Verifica a assinatura `ML-DSA-65` contra a chave fixada (após a validação de atestação).
+    fn verify_ml_dsa_signature_only(
         &self,
         trust: &PinnedEnclaveTrust,
     ) -> Result<Vec<u8>, EvidenceVerifyError> {
-        if self.timestamp == 0 {
-            return Err(EvidenceVerifyError::Crypto(
-                "o carimbo de tempo do checkpoint deve ser estritamente positivo".to_string(),
-            ));
-        }
-
-        self.attestation.verify(trust)?;
-
         if self.public_key_hex != trust.pinned_public_key_hex {
             return Err(EvidenceVerifyError::Crypto(
                 "public_key_hex do checkpoint não corresponde à chave ML-DSA-65 fixada".to_string(),
@@ -484,13 +663,46 @@ impl SignedCheckpoint {
         Ok(msg)
     }
 
-    /// Verificação completa fixada:
-    /// 1. Cadeia de atestação de hardware TEE + medição + `report_data`.
-    /// 2. Assinatura `ML-DSA-65` contra `trust.pinned_public_key_hex`.
-    /// 3. Quórum de testemunhas externas (`>= trust.witness_quorum_threshold`).
-    pub fn verify_pinned(&self, trust: &PinnedEnclaveTrust) -> Result<(), EvidenceVerifyError> {
-        let msg = self.verify_enclave_signature_pinned(trust)?;
+    /// Verifica a atestação de hardware e a assinatura `ML-DSA-65` contra a chave
+    /// pública fixada em `trust`, antes da etapa de coassinatura pelas testemunhas.
+    pub fn verify_enclave_signature_pinned(
+        &self,
+        trust: &PinnedEnclaveTrust,
+    ) -> Result<Vec<u8>, EvidenceVerifyError> {
+        if self.timestamp == 0 {
+            return Err(EvidenceVerifyError::Crypto(
+                "o carimbo de tempo do checkpoint deve ser estritamente positivo".to_string(),
+            ));
+        }
 
+        self.attestation.verify(trust)?;
+        self.verify_ml_dsa_signature_only(trust)
+    }
+
+    /// Versão assíncrona de [`Self::verify_enclave_signature_pinned`], utilizando
+    /// [`TeeAttestationEvidence::verify_async`] para verificação Intel TDX DCAP
+    /// sem criar runtimes Tokio aninhados.
+    pub async fn verify_enclave_signature_pinned_async(
+        &self,
+        trust: &PinnedEnclaveTrust,
+    ) -> Result<(Vec<u8>, Option<TdxAttestationVerification>), EvidenceVerifyError> {
+        if self.timestamp == 0 {
+            return Err(EvidenceVerifyError::Crypto(
+                "o carimbo de tempo do checkpoint deve ser estritamente positivo".to_string(),
+            ));
+        }
+
+        // arkhe-tee:allow-verify-async: TeeAttestationEvidence::verify_async delega a TdxVerifier::verify_async_with_claim com CollateralPolicy::FailClosedOnStale
+        let tdx_ver = self.attestation.verify_async(trust).await?;
+        let msg = self.verify_ml_dsa_signature_only(trust)?;
+        Ok((msg, tdx_ver))
+    }
+
+    fn verify_witness_cosignatures(
+        &self,
+        msg: &[u8],
+        trust: &PinnedEnclaveTrust,
+    ) -> Result<(), EvidenceVerifyError> {
         if trust.witness_quorum_threshold == 0 {
             return Err(EvidenceVerifyError::WitnessQuorumFailed(
                 "witness_quorum_threshold deve ser >= 1".to_string(),
@@ -498,7 +710,7 @@ impl SignedCheckpoint {
         }
 
         let attestation_digest = self.attestation.digest();
-        let witness_msg = WitnessCosignature::signing_bytes(&msg, &attestation_digest);
+        let witness_msg = WitnessCosignature::signing_bytes(msg, &attestation_digest);
 
         let mut verified = HashSet::new();
         for cosig in &self.witness_cosignatures {
@@ -532,6 +744,26 @@ impl SignedCheckpoint {
         }
 
         Ok(())
+    }
+
+    /// Verificação completa fixada:
+    /// 1. Cadeia de atestação de hardware TEE + medição + `report_data`.
+    /// 2. Assinatura `ML-DSA-65` contra `trust.pinned_public_key_hex`.
+    /// 3. Quórum de testemunhas externas (`>= trust.witness_quorum_threshold`).
+    pub fn verify_pinned(&self, trust: &PinnedEnclaveTrust) -> Result<(), EvidenceVerifyError> {
+        let msg = self.verify_enclave_signature_pinned(trust)?;
+        self.verify_witness_cosignatures(&msg, trust)
+    }
+
+    /// Versão assíncrona de [`Self::verify_pinned`], retornando metadados explícitos
+    /// da verificação TDX DCAP quando aplicável.
+    pub async fn verify_pinned_async(
+        &self,
+        trust: &PinnedEnclaveTrust,
+    ) -> Result<Option<TdxAttestationVerification>, EvidenceVerifyError> {
+        let (msg, tdx_ver) = self.verify_enclave_signature_pinned_async(trust).await?;
+        self.verify_witness_cosignatures(&msg, trust)?;
+        Ok(tdx_ver)
     }
 }
 

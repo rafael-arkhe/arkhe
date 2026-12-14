@@ -641,13 +641,13 @@ where
             let node = &nodes[idx];
             let (node_id, tool_name, tool_res) = item.expect("every spawned task returned");
             let now = Utc::now();
-            let (response_text, output_verified) = match tool_res {
+            let response_text = match tool_res {
                 Ok(out) => {
                     let (screened, allowed) = guard.screen_tool_output(&tool_name, &out);
                     if allowed {
-                        (format!("[tool:{tool_name}] {screened}"), true)
+                        format!("[tool:{tool_name}] {screened}")
                     } else {
-                        (screened, false)
+                        screened
                     }
                 }
                 Err(err) => {
@@ -667,10 +667,7 @@ where
                             reason: err.to_string(),
                         });
                     }
-                    (
-                        format!("[tool:{tool_name}] [tool:{tool_name} failed] {err}"),
-                        false,
-                    )
+                    format!("[tool:{tool_name}] [tool:{tool_name} failed] {err}")
                 }
             };
             let (coord_hex, geometric_ms) = self
@@ -877,10 +874,7 @@ where
 
         // 3. Build messages: trusted system prompt + delimited untrusted memory/DAG outputs + history + node prompt.
         let guard = PromptGuard::new(cfg.prompt_guard.clone());
-        let mut prompt_builder = SafePromptBuilder::new();
-        prompt_builder
-            .push_system(&self.system_prompt, TrustLevel::TrustedSystem)
-            .map_err(|e| NodeExecError::Fatal(ArkheError::PermissionDenied(e.to_string())))?;
+        let mut messages = vec![ChatMessage::system(&self.system_prompt)];
         if !retrieved_entries.is_empty() {
             let mut mem_lines = Vec::new();
             for entry in &retrieved_entries {
@@ -907,7 +901,9 @@ where
                 }
             }
             if !mem_lines.is_empty() {
-                prompt_builder.push_untrusted_memory(&mem_lines.join("\n"));
+                messages.push(ChatMessage::user(&PromptGuard::wrap_untrusted_memory(
+                    &mem_lines.join("\n"),
+                )));
             }
         }
 
@@ -938,7 +934,9 @@ where
                 }
             }
             if !dep_lines.is_empty() {
-                prompt_builder.push_untrusted_upstream(&dep_lines.join("\n"));
+                messages.push(ChatMessage::user(&PromptGuard::wrap_untrusted_upstream(
+                    &dep_lines.join("\n"),
+                )));
             }
         }
 

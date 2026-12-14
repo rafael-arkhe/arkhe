@@ -1,5 +1,5 @@
-import pytest
-from wegman_carter import WegmanCarterMAC, derive_keys, GF2_128, universal_hash_gf128
+from wegman_carter import GF2_128, WegmanCarterMAC, derive_keys
+
 
 def test_derive_keys():
     qkd_key = b"secret_qkd_key_1234567890"
@@ -8,12 +8,14 @@ def test_derive_keys():
     assert len(k_otp) == 32
     assert k_hash != k_otp
 
+
 def test_gf2_128_mul():
     # Simple test for GF2_128 multiplication
     a = 2
     b = 3
     result = GF2_128.mul(a, b)
-    assert result == 6 # Since 2 * 3 = 6 (in polynomial basis: x * (x + 1) = x^2 + x)
+    assert result == 6  # Since 2 * 3 = 6 (in polynomial basis: x * (x + 1) = x^2 + x)
+
 
 def test_wegman_carter_mac_sign_verify():
     mac = WegmanCarterMAC()
@@ -33,7 +35,8 @@ def test_wegman_carter_mac_sign_verify():
 
     # Verify message
     is_valid = mac.verify(signer_id, peer_id, message, mac_val, key_idx)
-    assert is_valid == True
+    assert is_valid
+
 
 def test_wegman_carter_mac_invalid_verification():
     mac = WegmanCarterMAC()
@@ -51,4 +54,4 @@ def test_wegman_carter_mac_invalid_verification():
     # Verify with different message
     wrong_message = b"Hello, this is a tampered message."
     is_valid = mac.verify(signer_id, peer_id, wrong_message, mac_val, key_idx)
-    assert is_valid == False
+    assert not is_valid

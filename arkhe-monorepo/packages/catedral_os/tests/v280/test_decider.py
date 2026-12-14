@@ -1,9 +1,14 @@
-﻿# catedral_os_v280/tests/test_decider.py
+# catedral_os_v280/tests/test_decider.py
 """Testes do decisor (Double DQN + Atencao) integrado com L1-L3."""
 
 import numpy as np
 
-from catedral_os.orchestration.v280.core.decider import ACTION_DIM, AttentionHead, Decider, GRID_FLAT
+from catedral_os.orchestration.v280.core.decider import (
+    ACTION_DIM,
+    GRID_FLAT,
+    AttentionHead,
+    Decider,
+)
 from catedral_os.orchestration.v280.core.state import SystemState
 from catedral_os.orchestration.v280.core.tunnel import CoherenceTunnel
 from catedral_os.persistence.ipfs_ledger import IPFSLedger
@@ -33,8 +38,7 @@ def test_decider_step_anchors_and_validates():
     tunnel = CoherenceTunnel(seed=1)
     ledger = IPFSLedger(use_ipfs=False, persist=False)
     validator = MiniLeanValidator()
-    d = Decider(tunnel=tunnel, ledger=ledger, validator=validator,
-                phi_star=0.85, seed=3)
+    d = Decider(tunnel=tunnel, ledger=ledger, validator=validator, phi_star=0.85, seed=3)
     state = SystemState(phi_star=0.85)
     state = d.step(state)
 
@@ -59,9 +63,7 @@ def test_decider_learns_over_steps():
     assert state.replay_size > 0
     assert ledger.stats()["entries"] == 40
     assert ledger.verify_chain()
-    assert not any(
-        v["status"] == "violated" for v in state.validation.values()
-    )
+    assert not any(v["status"] == "violated" for v in state.validation.values())
 
 
 def test_decider_action_space():

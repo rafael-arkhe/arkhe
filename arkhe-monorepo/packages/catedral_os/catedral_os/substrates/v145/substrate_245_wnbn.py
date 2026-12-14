@@ -12,7 +12,6 @@ back-end HTTP opcional; sem back-end, opera em modo simulado com dados locais
 sintéticos — nunca afirma telemetria real quando não há conexão.
 """
 
-import json
 import time
 from typing import Optional
 
@@ -20,8 +19,7 @@ from typing import Optional
 class WNBNConfig:
     """Configuração do cliente WNBN."""
 
-    def __init__(self, server_url: str = "http://localhost:5000",
-                 timeout_s: float = 5.0):
+    def __init__(self, server_url: str = "http://localhost:5000", timeout_s: float = 5.0):
         self.server_url = server_url
         self.timeout_s = timeout_s
 

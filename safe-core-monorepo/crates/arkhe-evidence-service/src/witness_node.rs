@@ -180,17 +180,9 @@ impl WitnessNodeService {
         &self,
         checkpoint: &SignedCheckpoint,
     ) -> Result<WitnessCosignature, EvidenceClientError> {
-        let cp_clone = checkpoint.clone();
-        let trust_clone = self.enclave_trust.clone();
-        let cp_bytes = tokio::task::spawn_blocking(move || {
-            cp_clone.verify_enclave_signature_pinned(&trust_clone)
-        })
-        .await
-        .map_err(|e| {
-            EvidenceClientError::Unavailable(format!(
-                "falha na tarefa bloqueante de verificação da testemunha: {e}"
-            ))
-        })??;
+        let (cp_bytes, _tdx_verification) = checkpoint
+            .verify_enclave_signature_pinned_async(&self.enclave_trust)
+            .await?;
 
         let mut state_guard = self.state.lock().await;
         if state_guard.last_tree_size > 0 {

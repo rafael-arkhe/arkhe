@@ -17,7 +17,6 @@ import re
 import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
 
 import dns.rdatatype
 import dns.resolver
@@ -128,7 +127,9 @@ def _apply_api_cors_headers(response):
 # CONFIGURAÇÃO
 # ============================================================================
 
-DID_DOCUMENTS_DIR = os.environ.get("DID_DOCUMENTS_DIR", os.path.join(os.path.dirname(__file__), "documents"))
+DID_DOCUMENTS_DIR = os.environ.get(
+    "DID_DOCUMENTS_DIR", os.path.join(os.path.dirname(__file__), "documents")
+)
 DOMAIN = os.environ.get("DID_DOMAIN", "catedral.os")
 DNS_SERVER = os.environ.get("DNS_SERVER", "8.8.8.8")
 
@@ -219,6 +220,7 @@ def _verify_admin_auth():
 # GERENCIAMENTO DE DID DOCUMENTS
 # ============================================================================
 
+
 class DIDWebManager:
     """
     Gerenciador de DIDs did:web com suporte a DNS e DNSSEC.
@@ -231,12 +233,14 @@ class DIDWebManager:
         return {
             "@context": "https://www.w3.org/ns/did/v1",
             "id": did,
-            "verification_method": [{
-                "id": f"{did}#key-1",
-                "type": "Ed25519VerificationKey2020",
-                "controller": did,
-                "publicKeyMultibase": public_key,
-            }],
+            "verification_method": [
+                {
+                    "id": f"{did}#key-1",
+                    "type": "Ed25519VerificationKey2020",
+                    "controller": did,
+                    "publicKeyMultibase": public_key,
+                }
+            ],
             "authentication": [f"{did}#key-1"],
             "assertionMethod": [f"{did}#key-1"],
             "service": services or [],
@@ -311,7 +315,9 @@ class DIDWebManager:
             resolver = dns.resolver.Resolver()
             resolver.nameservers = [DNS_SERVER]
 
-            answers = resolver.resolve(f"_did.{hostname}", dns.rdatatype.TXT, raise_on_no_answer=False)
+            answers = resolver.resolve(
+                f"_did.{hostname}", dns.rdatatype.TXT, raise_on_no_answer=False
+            )
             if answers:
                 for answer in answers:
                     for string in answer.strings:
@@ -341,7 +347,8 @@ class DIDWebManager:
 # ENDPOINTS PARA DID WEB
 # ============================================================================
 
-@app.route('/.well-known/did.json', methods=['GET'])
+
+@app.route("/.well-known/did.json", methods=["GET"])
 def serve_did_json():
     """Serve o documento DID para o domínio raiz."""
     try:
@@ -354,7 +361,7 @@ def serve_did_json():
         return jsonify({"error": "DID document not found"}), 404
 
 
-@app.route('/<path:path>/did.json', methods=['GET'])
+@app.route("/<path:path>/did.json", methods=["GET"])
 def serve_did_path(path):
     """Serve o documento DID para um path específico."""
     try:
@@ -367,7 +374,7 @@ def serve_did_path(path):
         return jsonify({"error": "DID document not found"}), 404
 
 
-@app.route('/api/did/web/create', methods=['POST'])
+@app.route("/api/did/web/create", methods=["POST"])
 def create_did_web():
     """Cria e hospeda um novo DID web."""
     auth_error = _verify_admin_auth()
@@ -378,9 +385,9 @@ def create_did_web():
     if not isinstance(data, dict):
         return jsonify({"error": "Invalid JSON payload"}), 400
 
-    domain = data.get('domain', DOMAIN)
-    public_key = data.get('public_key')
-    raw_path = data.get('path')
+    domain = data.get("domain", DOMAIN)
+    public_key = data.get("public_key")
+    raw_path = data.get("path")
 
     if not public_key:
         return jsonify({"error": "public_key required"}), 400
@@ -394,24 +401,29 @@ def create_did_web():
     if segments:
         did = f"{did}:{':'.join(segments)}"
 
-    document = DIDWebManager.create_did_document(did, public_key, data.get('services'))
+    document = DIDWebManager.create_did_document(did, public_key, data.get("services"))
     try:
         DIDWebManager.host_did(domain, document, "/".join(segments) if segments else None)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
-    url = f"https://{domain}/{'/'.join(segments)}/did.json" \
-        if segments else f"https://{domain}/.well-known/did.json"
+    url = (
+        f"https://{domain}/{'/'.join(segments)}/did.json"
+        if segments
+        else f"https://{domain}/.well-known/did.json"
+    )
 
-    return jsonify({
-        "did": did,
-        "document": document,
-        "url": url,
-        "sha256": DIDWebManager.did_hash(did),
-    })
+    return jsonify(
+        {
+            "did": did,
+            "document": document,
+            "url": url,
+            "sha256": DIDWebManager.did_hash(did),
+        }
+    )
 
 
-@app.route('/api/did/web/resolve/<path:did>', methods=['GET'])
+@app.route("/api/did/web/resolve/<path:did>", methods=["GET"])
 def resolve_did_web(did):
     """Resolve um DID web."""
     if not did.startswith("did:web:"):
@@ -427,13 +439,15 @@ def resolve_did_web(did):
     return jsonify({"error": "DID not found"}), 404
 
 
-@app.route('/api/did/web/dnssec/<domain>', methods=['GET'])
+@app.route("/api/did/web/dnssec/<domain>", methods=["GET"])
 def did_dnssec_status(domain):
     """Verifica o estado DNSSEC do domínio que publica o DID."""
-    return jsonify({
-        "domain": domain,
-        "ad_bit": DIDWebManager.check_dnssec(domain),
-    })
+    return jsonify(
+        {
+            "domain": domain,
+            "ad_bit": DIDWebManager.check_dnssec(domain),
+        }
+    )
 
 
 if __name__ == "__main__":

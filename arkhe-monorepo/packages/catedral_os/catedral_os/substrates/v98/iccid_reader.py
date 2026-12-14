@@ -8,9 +8,10 @@ virtual e a física).
 Via física (legada, opcional): pySim-shell (Osmocom) — somente quando um
 reader (leitor de cartão) for explicitamente solicitado.
 """
-import subprocess
+
 import json
 import re
+import subprocess
 from typing import Optional
 
 
@@ -29,6 +30,7 @@ def read_iccid(reader: Optional[str] = None) -> Optional[str]:
 
     # Via virtual (padrão, sem hardware)
     from cathedral_orchestrator import SIMHarvester
+
     result = SIMHarvester().harvest_iccid()
     if result.get("status") == "success":
         return result.get("iccid")

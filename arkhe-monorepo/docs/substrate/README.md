@@ -3,7 +3,7 @@
 **Framework:** `ARKHE-SUBSTRATO-AUDIT-V2.0`
 **Ferramenta:** `tools/audit_substrate.py`
 **Entrada:** `docs/substrate/publications.yaml`
-**Saídas:** `AUDIT-REPORT.md`, `discrepancies.md` (hash SHA-256 do conteúdo canónico)
+**Saídas:** `AUDIT-REPORT.md`, `discrepancies.md` (hash SHA-256 do conteúdo canônico)
 **Data de adoção:** 2026-09-11 — **Ancoragem no ledger:** bloco real seguinte (1075)
 
 ---
@@ -11,7 +11,7 @@
 ## 1. Princípio de integridade (invariante central)
 
 Todo veredito `ok`/`fail` deriva **exclusivamente** de uma resposta viva de
-uma API real (Crossref/OpenAlex/DOAJ/doi.org), registada no campo
+uma API real (Crossref/OpenAlex/DOAJ/doi.org), registrada no campo
 `evidencia_bruta` de cada publicação. Ausência de fonte ou de modelo produz o
 status literal `nao_verificado` com o motivo — **nunca** um valor inventado
 (precedente I461/I462, bloco 990; bloco 1072).
@@ -32,7 +32,7 @@ DOI ou abstract é fabricado.
 | 7 | Peer-review | tipo Crossref/OpenAlex (journal-article / preprint) | ok / warn / nao_verificado |
 | 8 | Retratação | Crossref `update-to` + OpenAlex `is_retracted` | ok clean / fail retratado |
 | 9 | Journal predatório | DOAJ (API real); Beall só via `tools/data/beall_issns.txt` local | ok doaj / fail beall / nao_verificado |
-| 10 | Versão canónica | preprint vs. publicado (Crossref/OpenAlex) | ok published / warn preprint |
+| 10 | Versão canônica | preprint vs. publicado (Crossref/OpenAlex) | ok published / warn preprint |
 | 11 | Idioma | OpenAlex `language` ou heurística de stopwords (EN/PT) | ok / warn heurística |
 | 12 | AI-generated | heurística de marcadores; default honesto `sem_marcadores` | ok / warn suspeito |
 
@@ -53,13 +53,13 @@ Critérios listados em `skip:` na entrada não contam (status `skip`).
 |:--|:--|
 | G1 retratação | critério 8 (Crossref `update-to`, OpenAlex `is_retracted`) |
 | G2 journal predatório | critério 9 (DOAJ real + Beall local, sem fabricar lista) |
-| G3 threshold 0.85 arbitrário | configurável por CLI; modelo pinado e registado na evidência |
+| G3 threshold 0.85 arbitrário | configurável por CLI; modelo pinado e registrado na evidência |
 | G4 versões preprint/published | critério 10 |
 | G5 multilingual | critério 11 |
 | G6 ORCID | critério 3 (compare ORCID quando presente) |
 | G7 reprodutibilidade | `reproducibility.yaml` + rerun_command determinístico (offline) |
-| G8 integração com ledger real | fragmento JSON no report com `hash_conteudo` SHA-256; ancoragem no **bloco 1075** (cadeia canónica QC-0892), **não** no "bloco 10" do ledger paralelo 'clareira' |
-| G9 hash de integridade | SHA-256 por publicação e do conteúdo canónico (Ghost-1/Ghost-2) |
+| G8 integração com ledger real | fragmento JSON no report com `hash_conteudo` SHA-256; ancoragem no **bloco 1075** (cadeia canônica QC-0892), **não** no "bloco 10" do ledger paralelo 'clareira' |
+| G9 hash de integridade | SHA-256 por publicação e do conteúdo canônico (Ghost-1/Ghost-2) |
 | G10 política de staleness | tabela abaixo |
 | G11 AI-generated | critério 12 (heurística, default honesto) |
 | G12 figuras/dados | **não implementado** — forensics de imagem fica **aberta** (sem substrato; ver §7) |

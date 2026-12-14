@@ -69,16 +69,25 @@ def run_bayes_stage(
     phi = np.zeros_like(E)
 
     m1 = fit_m1(E, profile["PD"], profile["PD_err"])
-    pd_base = lambda E_arr: m1_model(np.asarray(E_arr), m1["A"], m1["alpha"], m1["beta"]) / 100.0
+
+    def pd_base(E_arr):
+        return m1_model(np.asarray(E_arr), m1["A"], m1["alpha"], m1["beta"]) / 100.0
 
     data = bayes.Dataset(E=E, phi=phi, PD_obs=pd, PD_err=pd_err, pd_base_fn=pd_base)
 
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
         bf = bayes.bayes_factor_analysis(
-            data, CALIB_PLACEHOLDER, nlive=nlive, dlogz=dlogz,
-            e_res_lo=e_res_lo, e_res_hi=e_res_hi, seed=seed,
-            f_ff_ref=f_ff_ref, f_ff_sigma=f_ff_sigma)
+            data,
+            CALIB_PLACEHOLDER,
+            nlive=nlive,
+            dlogz=dlogz,
+            e_res_lo=e_res_lo,
+            e_res_hi=e_res_hi,
+            seed=seed,
+            f_ff_ref=f_ff_ref,
+            f_ff_sigma=f_ff_sigma,
+        )
     return {
         "skipped": False,
         "nlive": nlive,
@@ -101,19 +110,28 @@ def build_figure(result: dict[str, object], out_path: str) -> None:
     E = np.array(prof["E"])
     pd = np.array(prof["PD"])
     pd_err = np.array(prof["PD_err"])
-    ax1.errorbar(E, pd, yerr=pd_err, fmt="o", color="tab:blue", capsize=3,
-                 label="IXPE measured PD(E)")
+    ax1.errorbar(
+        E, pd, yerr=pd_err, fmt="o", color="tab:blue", capsize=3, label="IXPE measured PD(E)"
+    )
     if m1 is not None:
         Es = np.linspace(E.min() - 0.2, E.max() + 0.2, 200)
-        ax1.plot(Es, m1_model(Es, m1["A"], m1["alpha"], m1["beta"]),
-                 color="tab:red", ls="--",
-                 label=f'M1 fit: A={m1["A"]:.1f}%, alpha={m1["alpha"]:.3f}, '
-                       f'beta={m1["beta"]:.3f}')
-    ax1.axhline(PAPER["PD"], color="tab:green", ls=":", lw=1.2,
-                label=f'paper {PAPER["PD"]}% (2-6 keV)')
-    ax1.fill_between([2.0, 6.0], PAPER["PD"] - PAPER["PD_err"],
-                     PAPER["PD"] + PAPER["PD_err"], color="tab:green",
-                     alpha=0.15)
+        ax1.plot(
+            Es,
+            m1_model(Es, m1["A"], m1["alpha"], m1["beta"]),
+            color="tab:red",
+            ls="--",
+            label=f"M1 fit: A={m1['A']:.1f}%, alpha={m1['alpha']:.3f}, beta={m1['beta']:.3f}",
+        )
+    ax1.axhline(
+        PAPER["PD"], color="tab:green", ls=":", lw=1.2, label=f"paper {PAPER['PD']}% (2-6 keV)"
+    )
+    ax1.fill_between(
+        [2.0, 6.0],
+        PAPER["PD"] - PAPER["PD_err"],
+        PAPER["PD"] + PAPER["PD_err"],
+        color="tab:green",
+        alpha=0.15,
+    )
     ax1.axvspan(2.0, 6.0, color="gray", alpha=0.08)
     ax1.set_xlabel("Energy [keV]")
     ax1.set_ylabel("PD [%]")
@@ -123,15 +141,18 @@ def build_figure(result: dict[str, object], out_path: str) -> None:
 
     n = result["null"]["n_sims"]
     samples = np.asarray(result["null_samples"])
-    ax2.hist(samples, bins=60, color="tab:gray",
-             alpha=0.8, density=True, label="H0 (PD=0) simulations")
-    ax2.axvline(obs["PD"], color="tab:red", lw=2,
-                label=f'observed PD={obs["PD"]:.1f}% '
-                      f'(z={result["null"]["z_score"]:.1f} sigma)')
+    ax2.hist(
+        samples, bins=60, color="tab:gray", alpha=0.8, density=True, label="H0 (PD=0) simulations"
+    )
+    ax2.axvline(
+        obs["PD"],
+        color="tab:red",
+        lw=2,
+        label=f"observed PD={obs['PD']:.1f}% (z={result['null']['z_score']:.1f} sigma)",
+    )
     ax2.set_xlabel("PD [%]")
     ax2.set_ylabel("density")
-    ax2.set_title(f"Null-hypothesis test ({n} sims, "
-                  f"p={result['null']['p_value']:.3g})")
+    ax2.set_title(f"Null-hypothesis test ({n} sims, p={result['null']['p_value']:.3g})")
     ax2.legend(fontsize=8)
     ax2.grid(alpha=0.3)
 
@@ -140,12 +161,20 @@ def build_figure(result: dict[str, object], out_path: str) -> None:
     if "bayes" in result and not result["bayes"].get("skipped"):
         btxt = []
         for mode, r in result["bayes"]["results"].items():
-            btxt.append(f'{mode}: ln BF(H2/H1)={r["ln_BF_H2_H1"]:+.1f} '
-                        f'-> {r["interpretation_H2_H1"]}')
-        ax1.text(0.02, 0.03, "\n".join(btxt), transform=ax1.transAxes,
-                 fontsize=8, va="bottom", ha="left",
-                 bbox=dict(boxstyle="round", fc="white", alpha=0.85),
-                 color="tab:red")
+            btxt.append(
+                f"{mode}: ln BF(H2/H1)={r['ln_BF_H2_H1']:+.1f} -> {r['interpretation_H2_H1']}"
+            )
+        ax1.text(
+            0.02,
+            0.03,
+            "\n".join(btxt),
+            transform=ax1.transAxes,
+            fontsize=8,
+            va="bottom",
+            ha="left",
+            bbox=dict(boxstyle="round", fc="white", alpha=0.85),
+            color="tab:red",
+        )
 
     fig.tight_layout(rect=[0, 0, 1, 0.94])
     fig.savefig(out_path, dpi=150)
@@ -202,30 +231,41 @@ def main() -> None:
 
     SOURCE["name"] = args.source_name
     SOURCE["B_gauss"] = args.b_gauss
-    PAPER.update({
-        "PD": args.paper_pd, "PD_err": args.paper_pd_err,
-        "PA": args.paper_pa, "band": args.paper_band,
-        "ref": args.paper_ref,
-    })
+    PAPER.update(
+        {
+            "PD": args.paper_pd,
+            "PD_err": args.paper_pd_err,
+            "PA": args.paper_pa,
+            "band": args.paper_band,
+            "ref": args.paper_ref,
+        }
+    )
 
     os.makedirs(args.out_dir, exist_ok=True)
 
-    result = run_null_test(args.data_dir, args.n_sims, args.seed,
-                           pi_lo=args.pi_lo, pi_hi=args.pi_hi)
+    result = run_null_test(
+        args.data_dir, args.n_sims, args.seed, pi_lo=args.pi_lo, pi_hi=args.pi_hi
+    )
 
     if args.no_bayes:
         result["bayes"] = {"skipped": True, "reason": "disabled by --no-bayes"}
     else:
-        ff, ff_sigma, ff_status = bayes.get_f_FF_with_uncertainty(
-            SOURCE["B_gauss"], SOURCE["name"])
-        print(f"[pipeline] running Bayesian resonance search (dynesty) with "
-              f"f_FF={ff:.2f}+-{ff_sigma:.2f} ({ff_status})...")
+        ff, ff_sigma, ff_status = bayes.get_f_FF_with_uncertainty(SOURCE["B_gauss"], SOURCE["name"])
+        print(
+            f"[pipeline] running Bayesian resonance search (dynesty) with "
+            f"f_FF={ff:.2f}+-{ff_sigma:.2f} ({ff_status})..."
+        )
         result["bayes"] = run_bayes_stage(
-            result["profile"], nlive=args.nlive, dlogz=args.dlogz,
-            e_res_lo=args.e_res_lo, e_res_hi=args.e_res_hi,
-            seed=args.seed, f_ff_ref=ff, f_ff_sigma=ff_sigma)
-        result["bayes"]["f_FF"] = {"value": ff, "sigma": ff_sigma,
-                                   "status": ff_status}
+            result["profile"],
+            nlive=args.nlive,
+            dlogz=args.dlogz,
+            e_res_lo=args.e_res_lo,
+            e_res_hi=args.e_res_hi,
+            seed=args.seed,
+            f_ff_ref=ff,
+            f_ff_sigma=ff_sigma,
+        )
+        result["bayes"]["f_FF"] = {"value": ff, "sigma": ff_sigma, "status": ff_status}
 
     result["validation"] = validate(result)
     result["paper"] = PAPER
@@ -245,25 +285,31 @@ def main() -> None:
 
     print(f"[pipeline] figure  -> {fig_path}")
     print(f"[pipeline] report  -> {out_json}")
-    print(f"[pipeline] PD={result['observed']['PD']:.1f}% +/- "
-          f"{result['observed']['PD_err']:.1f}%  "
-          f"(paper {PAPER['PD']}% +/- {PAPER['PD_err']}%)")
-    print(f"[pipeline] PA={result['observed']['PA_deg']:.1f} deg "
-          f"(paper {PAPER['PA']} deg)")
-    print(f"[pipeline] null test: p={result['null']['p_value']:.3g}, "
-          f"z={result['null']['z_score']:.1f} sigma, "
-          f"n_sims={result['null']['n_sims']}")
+    print(
+        f"[pipeline] PD={result['observed']['PD']:.1f}% +/- "
+        f"{result['observed']['PD_err']:.1f}%  "
+        f"(paper {PAPER['PD']}% +/- {PAPER['PD_err']}%)"
+    )
+    print(f"[pipeline] PA={result['observed']['PA_deg']:.1f} deg (paper {PAPER['PA']} deg)")
+    print(
+        f"[pipeline] null test: p={result['null']['p_value']:.3g}, "
+        f"z={result['null']['z_score']:.1f} sigma, "
+        f"n_sims={result['null']['n_sims']}"
+    )
     if "bayes" in result and not result["bayes"].get("skipped"):
         ff = result["bayes"].get("f_FF", {})
-        print(f"[pipeline] bayes f_FF={ff.get('value', 1.0)} +- "
-              f"{ff.get('sigma', 0.05)} ({ff.get('status', 'n/a')})")
+        print(
+            f"[pipeline] bayes f_FF={ff.get('value', 1.0)} +- "
+            f"{ff.get('sigma', 0.05)} ({ff.get('status', 'n/a')})"
+        )
         for mode, r in result["bayes"]["results"].items():
-            print(f"[pipeline] bayes [{mode}]: ln BF(H2/H1)="
-                  f"{r['ln_BF_H2_H1']:+.2f} "
-                  f"({r['interpretation_H2_H1']}); "
-                  f"ln BF(H2/H1.5)={r['ln_BF_H2_H1.5']:+.2f}")
-    print(f"[pipeline] validation all_pass = "
-          f"{result['validation']['all_pass']}")
+            print(
+                f"[pipeline] bayes [{mode}]: ln BF(H2/H1)="
+                f"{r['ln_BF_H2_H1']:+.2f} "
+                f"({r['interpretation_H2_H1']}); "
+                f"ln BF(H2/H1.5)={r['ln_BF_H2_H1.5']:+.2f}"
+            )
+    print(f"[pipeline] validation all_pass = {result['validation']['all_pass']}")
     if not result["validation"]["all_pass"]:
         for k, v in result["validation"].items():
             if k != "summary" and not v:

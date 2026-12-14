@@ -21,11 +21,10 @@ Alvos (FCC DA 23-338):
 > no `arkhe_rf/config.py`.
 """
 
-import json
-import sys
-import time
-from datetime import datetime, timezone
-from pathlib import Path
+import sys  # noqa: E402
+import time  # noqa: E402
+from datetime import datetime, timezone  # noqa: E402
+from pathlib import Path  # noqa: E402
 
 # Resolve a raiz do monorepo independentemente de onde o notebook roda.
 for _base in (Path.cwd(), Path.cwd().parent, Path.cwd().parents[1]):
@@ -38,23 +37,19 @@ for _base in (Path.cwd(), Path.cwd().parent, Path.cwd().parents[1]):
 else:
     ROOT = Path.cwd()
 
-import numpy as np
 
-import arkhe_rf
-from arkhe_rf.config import (
+from arkhe_rf.config import (  # noqa: E402
     DETECTION,
+    DOPPLER_R_SQUARED_MIN,
     DOPPLER_SLOPE_MAX_HZ_S,
     DOPPLER_SLOPE_MIN_HZ_S,
-    DOPPLER_R_SQUARED_MIN,
     DWELL_TIME_PER_TARGET_S,
     STARLINK_DTC_TARGETS,
 )
-
-
-from arkhe_rf.doppler import estimate_leo_doppler_max, validate_doppler_claim
+from arkhe_rf.doppler import estimate_leo_doppler_max, validate_doppler_claim  # noqa: E402
 
 est = estimate_leo_doppler_max(1992.5e6)
-print(f"Doppler LEO teórico (downlink PCS): ")
+print("Doppler LEO teórico (downlink PCS): ")
 for k, v in est.items():
     print(f"  {k}: {v}")
 
@@ -64,13 +59,13 @@ print(f"\n254,6 kHz @ 1,99 GHz → {val_pcs['verdict']}")
 print(f"254,6 kHz @ 10 GHz (Ku) → {val_ku['verdict']}")
 
 
-from arkhe_rf.capture import AntSDRCapture
-from arkhe_rf.doppler import DopplerTracker
-from arkhe_rf.features import extract_features
+from arkhe_rf.capture import AntSDRCapture  # noqa: E402
+from arkhe_rf.doppler import DopplerTracker  # noqa: E402
+from arkhe_rf.features import extract_features  # noqa: E402
 
 CONFIG = {
-    "sample_rate": 20e6,          # 20 MSPS (A/C — laptop-friendly)
-    "capture_duration": 0.5,      # 0,5 s por frame (rajadas TDD visíveis)
+    "sample_rate": 20e6,  # 20 MSPS (A/C — laptop-friendly)
+    "capture_duration": 0.5,  # 0,5 s por frame (rajadas TDD visíveis)
     "dwell_time_per_target": float(DWELL_TIME_PER_TARGET_S),
 }
 
@@ -100,8 +95,7 @@ def hunt_target(sdr, target, duration):
 
     while time.time() - start < duration:
         iq = sdr.capture()
-        feat = extract_features(iq, sample_rate=sdr.sample_rate,
-                                center_freq=sdr.center_freq)
+        feat = extract_features(iq, sample_rate=sdr.sample_rate, center_freq=sdr.center_freq)
         offset = feat["peak_freq"] - target["freq"]
         state = tracker.update(offset, time.time() - start)
         frame += 1
@@ -113,14 +107,18 @@ def hunt_target(sdr, target, duration):
         hist["r2"].append(state.r_squared)
 
         if frame % 5 == 0:
-            print(f"    [{frame:3d}] SNR={feat['snr_db']:5.1f} dB | "
-                  f"picos={feat['num_peaks']:2d} | "
-                  f"slope={state.slope_khz_per_s:+6.2f} kHz/s | "
-                  f"R²={state.r_squared:.3f} | {state.confidence}")
+            print(
+                f"    [{frame:3d}] SNR={feat['snr_db']:5.1f} dB | "
+                f"picos={feat['num_peaks']:2d} | "
+                f"slope={state.slope_khz_per_s:+6.2f} kHz/s | "
+                f"R²={state.r_squared:.3f} | {state.confidence}"
+            )
 
-        if (feat["snr_db"] > DET["snr_threshold"]
-                and feat["num_peaks"] >= DET["min_peaks"]
-                and state.is_satellite):
+        if (
+            feat["snr_db"] > DET["snr_threshold"]
+            and feat["num_peaks"] >= DET["min_peaks"]
+            and state.is_satellite
+        ):
             consecutive += 1
         else:
             consecutive = max(0, consecutive - 1)
@@ -139,10 +137,12 @@ def hunt_target(sdr, target, duration):
                 "theoretical_doppler_khz": est["delta_f_max_khz"],
             }
             print(f"\n    *** DETECÇÃO CONFIRMADA [{target['name']}] ***")
-            print(f"    SNR={candidate['snr_db']:.1f} dB | "
-                  f"slope={candidate['slope_khz_per_s']:+.2f} kHz/s | "
-                  f"R²={candidate['r_squared']:.4f} | "
-                  f"{candidate['confidence']}")
+            print(
+                f"    SNR={candidate['snr_db']:.1f} dB | "
+                f"slope={candidate['slope_khz_per_s']:+.2f} kHz/s | "
+                f"R²={candidate['r_squared']:.4f} | "
+                f"{candidate['confidence']}"
+            )
             return candidate, hist, iq
 
     return best, hist, None
@@ -152,9 +152,11 @@ def run_hunt():
     """Loop de caça com rotação entre alvos PCS."""
     print("=" * 62)
     print("ARKHE — PROTOCOLO DE CAÇA STARLINK DTC (Fase 1)")
-    print(f"Janela Doppler: {DET['slope_min_hz']/1e3:.1f}–"
-          f"{DET['slope_max_hz']/1e3:.1f} kHz/s | "
-          f"R²>={DET['r_squared_min']}")
+    print(
+        f"Janela Doppler: {DET['slope_min_hz'] / 1e3:.1f}–"
+        f"{DET['slope_max_hz'] / 1e3:.1f} kHz/s | "
+        f"R²>={DET['r_squared_min']}"
+    )
     print("=" * 62)
 
     detections = []
@@ -168,12 +170,10 @@ def run_hunt():
             cycle = 0
             while True:
                 cycle += 1
-                print(f"\nCICLO {cycle} — "
-                      f"{datetime.now().strftime('%H:%M:%S')}")
+                print(f"\nCICLO {cycle} — {datetime.now().strftime('%H:%M:%S')}")
                 for target in STARLINK_DTC_TARGETS:
                     sdr.center_freq = target["freq"]
-                    candidate, hist, iq = hunt_target(
-                        sdr, target, CONFIG["dwell_time_per_target"])
+                    candidate, hist, iq = hunt_target(sdr, target, CONFIG["dwell_time_per_target"])
                     if candidate is not None:
                         detections.append(candidate)
                         sdr.snapshot(iq, candidate, candidate["target"])
@@ -186,7 +186,7 @@ def run_hunt():
 detections, last_hist = run_hunt()
 
 
-import matplotlib.pyplot as plt
+import matplotlib.pyplot as plt  # noqa: E402
 
 if last_hist is not None and len(last_hist["t"]) > 1:
     fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(12, 6), sharex=True)

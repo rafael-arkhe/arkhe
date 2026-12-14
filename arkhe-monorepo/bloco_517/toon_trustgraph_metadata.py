@@ -49,10 +49,15 @@ def _data_hash(payload: dict[str, Any]) -> str:
 
 if __name__ == "__main__":
     import sys
+
     from trustgraphs_real import ProofRegistry
 
     fail = 0
-    base = {"toon": "CATEDRAL-517", "from": "0xdbc69a52278b9deeed1d6cf099a583dd9d9708fd", "nonce": 7}
+    base = {
+        "toon": "CATEDRAL-517",
+        "from": "0xdbc69a52278b9deeed1d6cf099a583dd9d9708fd",
+        "nonce": 7,
+    }
     reg = ProofRegistry()
     pid = reg.commit(base)
     entry = reg.get(pid)

@@ -27,9 +27,9 @@ from qiskit import QuantumCircuit
 from qiskit.qasm2 import dumps as qasm2_dumps
 from qiskit.synthesis import synth_circuit_from_stabilizers
 
-STABILIZERS = ['XZZXI', 'IXZZX', 'XIXZZ', 'ZXIXZ']
-Z_LOGICAL = 'ZZZZZ'
-X_LOGICAL = 'XXXXX'
+STABILIZERS = ["XZZXI", "IXZZX", "XIXZZ", "ZXIXZ"]
+Z_LOGICAL = "ZZZZZ"
+X_LOGICAL = "XXXXX"
 
 
 def build_513_encoding_verified():
@@ -70,24 +70,24 @@ def verify_513_stabilizers(qc):
     Returns:
         dict {label: {'expectation': float, 'expected': float, 'pass': bool}}
     """
-    from qiskit.quantum_info import Statevector, Pauli
+    from qiskit.quantum_info import Pauli, Statevector
 
     state = Statevector.from_instruction(qc)
 
     checks = {}
     for i, s in enumerate(STABILIZERS, start=1):
-        checks[f'g{i}_{s}'] = Pauli(s)
-    checks['Z_L'] = Pauli(Z_LOGICAL)
-    checks['X_L'] = Pauli(X_LOGICAL)
+        checks[f"g{i}_{s}"] = Pauli(s)
+    checks["Z_L"] = Pauli(Z_LOGICAL)
+    checks["X_L"] = Pauli(X_LOGICAL)
 
     results = {}
     for label, op in checks.items():
         exp_val = state.expectation_value(op).real
-        expected = 0.0 if label == 'X_L' else 1.0
+        expected = 0.0 if label == "X_L" else 1.0
         results[label] = {
-            'expectation': exp_val,
-            'expected': expected,
-            'pass': abs(exp_val - expected) < 1e-8,
+            "expectation": exp_val,
+            "expected": expected,
+            "pass": abs(exp_val - expected) < 1e-8,
         }
     return results
 
@@ -99,22 +99,22 @@ def build_513_smoke_test_stabilizers():
     """
     circuits = []
     paulis = {
-        'g1_XZZXI': ['x', 'z', 'z', 'x', 'i'],
-        'g2_IXZZX': ['i', 'x', 'z', 'z', 'x'],
-        'g3_XIXZZ': ['x', 'i', 'x', 'z', 'z'],
-        'g4_ZXIXZ': ['z', 'x', 'i', 'x', 'z'],
+        "g1_XZZXI": ["x", "z", "z", "x", "i"],
+        "g2_IXZZX": ["i", "x", "z", "z", "x"],
+        "g3_XIXZZ": ["x", "i", "x", "z", "z"],
+        "g4_ZXIXZ": ["z", "x", "i", "x", "z"],
     }
     for name, basis in paulis.items():
         qc = QuantumCircuit(5, 4, name=f"stab_meas_{name}")
         qc.compose(build_513_encoding_verified(), inplace=True)
         idx = 0
         for q, p in enumerate(basis):
-            if p == 'x':
+            if p == "x":
                 qc.h(q)
-            elif p == 'y':
+            elif p == "y":
                 qc.sdg(q)
                 qc.h(q)
-            if p != 'i':
+            if p != "i":
                 qc.measure(q, idx)
                 idx += 1
         circuits.append((name, qc))
@@ -124,40 +124,52 @@ def build_513_smoke_test_stabilizers():
 # ============================================================
 # VERIFICACAO DO CIRCUITO
 # ============================================================
-if __name__ == '__main__':
+if __name__ == "__main__":
     print("=" * 60)
     print("VERIFICACAO DO CIRCUITO [[5,1,3]] (v2.2)")
     print("=" * 60)
 
     qc = build_513_encoding_verified()
     print("\n--- Circuito de Encoding (sintese de Clifford) ---")
-    print(qc.draw(output='text'))
+    print(qc.draw(output="text"))
 
     print("\n--- Verificacao de Estabilizadores ---")
     results = verify_513_stabilizers(qc)
     all_pass = True
     for label, res in results.items():
-        status = "PASS" if res['pass'] else "FAIL"
-        all_pass = all_pass and res['pass']
-        print(f"  {label:10s}: <psi|{label}|psi> = {res['expectation']:+.6f} "
-              f"(esperado {res['expected']:+.1f}) [{status}]")
+        status = "PASS" if res["pass"] else "FAIL"
+        all_pass = all_pass and res["pass"]
+        print(
+            f"  {label:10s}: <psi|{label}|psi> = {res['expectation']:+.6f} "
+            f"(esperado {res['expected']:+.1f}) [{status}]"
+        )
 
-    print("\n" + ("V   Todos os estabilizadores verificados: o estado e |0_L>."
-                  if all_pass else "X   FALHOU."))
+    print(
+        "\n"
+        + (
+            "V   Todos os estabilizadores verificados: o estado e |0_L>."
+            if all_pass
+            else "X   FALHOU."
+        )
+    )
 
     qasm_str = qasm2_dumps(qc)
-    with open('circuit_513_encoding.qasm', 'w', encoding='utf-8') as f:
+    with open("circuit_513_encoding.qasm", "w", encoding="utf-8") as f:
         f.write(qasm_str)
     print("\nArquivo 'circuit_513_encoding.qasm' gerado.")
 
     print("\n--- Estado |1_L> (aplicando X_L) ---")
     qc1 = build_513_logical_state(logical_bit=1)
     res1 = verify_513_stabilizers(qc1)
-    ok = (all(abs(res1[l]['expectation'] - 1.0) < 1e-8 for l in res1 if l.startswith('g'))
-          and abs(res1['Z_L']['expectation'] + 1.0) < 1e-8
-          and abs(res1['X_L']['expectation']) < 1e-8)
+    ok = (
+        all(abs(res1[label]["expectation"] - 1.0) < 1e-8 for label in res1 if label.startswith("g"))
+        and abs(res1["Z_L"]["expectation"] + 1.0) < 1e-8
+        and abs(res1["X_L"]["expectation"]) < 1e-8
+    )
     print(f"  <Z_L> = {res1['Z_L']['expectation']:+.6f} (esperado -1 para |1_L>)")
-    print(f"  <X_L> = {res1['X_L']['expectation']:+.6f} (esperado 0)  -> {'PASS' if ok else 'FAIL'}")
+    print(
+        f"  <X_L> = {res1['X_L']['expectation']:+.6f} (esperado 0)  -> {'PASS' if ok else 'FAIL'}"
+    )
 
     print("\n--- Smoke Test: Medicao de Estabilizadores ---")
     for name, qc_s in build_513_smoke_test_stabilizers():

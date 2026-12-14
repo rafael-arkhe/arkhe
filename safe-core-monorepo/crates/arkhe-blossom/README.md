@@ -1,70 +1,24 @@
 # arkhe-blossom
 
-Blossom protocol (BUD-01) support: SHA-256-addressed blob storage and
-Nostr-event-based authorization (kind `24242`), layered on
-`arkhe-storage::ChunkStore` and `arkhe-nostr-anchor`.
+Suporte ao protocolo Blossom (BUD-01): armazenamento de blobs endereçados por SHA-256 e autorização baseada em eventos Nostr (`kind 24242`), construído sobre `arkhe-storage::ChunkStore` e `arkhe-nostr-anchor`.
 
 ## Status
 
-9/9 tests pass. Verified: `../docs/verification/README.md` (run from
-`safe-core-monorepo/`).
+9/9 testes aprovados. Verificado em: `../docs/verification/README.md` (executado a partir de `safe-core-monorepo/`).
 
-## Provenance
+## Proveniência
 
-Nothing resembling a real Blossom implementation existed anywhere in this
-monorepo before this crate — confirmed by a dedicated research pass before
-writing any code: zero matches for "Blossom" in any code, doc, or catalog
-across the whole tree. This is new work built against the BUD-01 spec's
-data model, not a port of anything.
+Nada semelhante a uma implementação real de Blossom existia neste monorepo antes deste crate — confirmado por uma pesquisa dedicada antes de escrever qualquer código: zero ocorrências de "Blossom" em código, documentação ou catálogo em toda a árvore. Trata-se de trabalho novo construído diretamente sobre o modelo de dados da especificação BUD-01, não um porte de código anterior.
 
-## What's actually here
+## O que realmente existe aqui
 
-- **`BlossomStore<S: ChunkStore>`** — plain SHA-256-addressed blob storage.
-  Deliberately **not** built on `arkhe_storage::chk`'s convergent CHK
-  encoding: Blossom blobs are addressed by the hash of their own plaintext
-  bytes, no encryption layer — that's what makes them fetchable by anyone
-  who knows the hash, matching BUD-01's public-blob-hosting model.
-  `ChunkStore::put`'s existing address/hash validation
-  (`sha256(bytes) == address`) already enforces exactly this invariant, so
-  `BlossomStore` is a thin wrapper, not new storage logic — confirmed by
-  `blossom_store_address_is_the_real_sha256_of_the_blob`.
-- **`build_authorization` / `verify_authorization`** — real kind-`24242`
-  Nostr events: real NIP-01 event ids, real BIP-340 signatures (via
-  `arkhe-nostr-anchor`, not placeholders), carrying `t` (verb),
-  `expiration`, and optional `x` (blob-hash scope) tags per BUD-01.
-  `verify_authorization` checks, in order: signature/id validity
-  (`arkhe_nostr_anchor::verify_event`), event kind, verb match, expiration,
-  and — if the authorization is scoped to specific blobs via `x` tags —
-  that the requested blob is actually covered. An authorization with no
-  `x` tags at all is unscoped and covers any blob for its verb (BUD-01's
-  model for whole-account operations like `list`), confirmed by
-  `unscoped_authorization_covers_any_blob`.
+- **`BlossomStore<S: ChunkStore>`** — armazenamento simples de blobs endereçados por SHA-256. Deliberadamente **não** construído sobre a codificação convergente CHK de `arkhe_storage::chk`: blobs Blossom são endereçados pelo hash de seus próprios bytes em texto claro, sem camada de criptografia — é isso que os torna recuperáveis por qualquer pessoa que conheça o hash, conforme o modelo de hospedagem pública do BUD-01. A validação existente de endereço/hash em `ChunkStore::put` (`sha256(bytes) == address`) já garante exatamente esse invariante, portanto `BlossomStore` é um invólucro fino, não uma nova lógica de armazenamento — confirmado por `blossom_store_address_is_the_real_sha256_of_the_blob`.
+- **`build_authorization` / `verify_authorization`** — eventos Nostr reais de tipo `24242`: IDs de evento NIP-01 reais e assinaturas BIP-340 reais (via `arkhe-nostr-anchor`, sem placeholders), carregando tags `t` (verbo), `expiration` e opcionalmente `x` (escopo de hash de blob) conforme BUD-01. `verify_authorization` verifica, em ordem: validade da assinatura/ID (`arkhe_nostr_anchor::verify_event`), tipo do evento, correspondência do verbo, expiração e — caso a autorização restrinja blobs específicos via tags `x` — se o blob solicitado está coberto. Uma autorização sem tags `x` não tem escopo restrito e cobre qualquer blob para seu verbo (modelo do BUD-01 para operações de conta inteira como `list`), confirmado por `unscoped_authorization_covers_any_blob`.
 
-Building this required a small, real addition to `arkhe-nostr-anchor`:
-that crate previously only exposed identity-root event signing
-(`root_identity`, GDID-specific); Blossom authorization events needed
-general-purpose event signing under the same identity, so
-`NostrIdentity::sign_event(created_at, kind, tags, content)` was added,
-and `root_identity` refactored to be a thin wrapper around it (no
-duplicated signing logic). `arkhe_nostr_anchor::verify_root_event` was
-already fully generic — nothing in it assumed an identity-root event's
-shape — so it's reused directly (via the `verify_event` alias, added for
-readability at call sites outside the identity-root context).
+Construir isso exigiu uma adição pequena e real em `arkhe-nostr-anchor`: aquele crate antes expunha apenas assinatura de eventos de raiz de identidade (`root_identity`, específica de GDID); eventos de autorização Blossom precisavam de assinatura genérica de eventos sob a mesma identidade, então foi adicionado `NostrIdentity::sign_event(created_at, kind, tags, content)` e `root_identity` foi refatorado como um invólucro fino ao redor dele (sem lógica de assinatura duplicada). `arkhe_nostr_anchor::verify_root_event` já era totalmente genérico — nada nele assumia o formato de um evento de raiz de identidade — portanto é reutilizado diretamente (por meio do alias `verify_event`, adicionado para clareza nos pontos de chamada fora do contexto de raiz de identidade).
 
-## What's explicitly not here
+## O que explicitamente não está aqui
 
-- **No HTTP server or client.** BUD-01 is fundamentally an HTTP API
-  (`GET`/`HEAD`/`PUT`/`DELETE` on a Blossom server, with the authorization
-  event carried in an `Authorization` header). This crate builds the
-  protocol/data-model layer that would sit under such a server or client —
-  not the transport itself — matching this session's established
-  precedent (`arkhe-network` doesn't open sockets either; see its README).
-- **No relay-side blob discovery/mirroring** (BUD-03/BUD-04-style
-  multi-server redundancy) — single-store scope only.
-- **No integration with `arkhe-storage`'s CHK encryption or ML-KEM key
-  encapsulation.** Blossom's addressing model (plaintext, publicly
-  fetchable by hash) and CHK's (convergent-encrypted, key required to
-  decrypt) are two different, deliberately separate storage models in this
-  workspace — combining them (e.g. "upload CHK ciphertext to a Blossom
-  server, share the key via `arkhe-storage::encapsulation`") is a real,
-  plausible next step, not attempted here.
+- **Sem servidor ou cliente HTTP.** BUD-01 é fundamentalmente uma API HTTP (`GET`/`HEAD`/`PUT`/`DELETE` em um servidor Blossom, com o evento de autorização transportado no cabeçalho `Authorization`). Este crate implementa a camada de protocolo/modelo de dados subjacente a tal servidor ou cliente — não o transporte em si — seguindo o precedente estabelecido (`arkhe-network` também não abre sockets; veja seu README).
+- **Sem descoberta/espelhamento de blobs em relays** (redundância multisservidor no estilo BUD-03/BUD-04) — escopo de armazenamento único.
+- **Sem integração com a criptografia CHK ou encapsulamento de chaves ML-KEM de `arkhe-storage`.** O modelo de endereçamento do Blossom (texto claro, recuperável publicamente por hash) e o do CHK (criptografado de forma convergente, exigindo chave para decifrar) são dois modelos deliberadamente separados neste workspace — combiná-los (ex.: enviar texto cifrado CHK a um servidor Blossom e compartilhar a chave via `arkhe-storage::encapsulation`) é um próximo passo plausível, não tentado aqui.

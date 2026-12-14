@@ -4,6 +4,7 @@ Executa os patches #19–22 em loop (thread), faz a ancoragem na TemporalChain,
 aciona o agente linguístico e expõe um snapshot de estado consumido pelo
 dashboard via socket local.
 """
+
 from __future__ import annotations
 
 import json
@@ -49,9 +50,9 @@ class LocalOrchestrator:
 
         seen = sorted({d for d in (detections or []) if d})
         if seen:
-            self.linguistic.run_iteration(psi_c=self.metrics["psi_C"],
-                                          q=self.metrics["q_coefficient"],
-                                          detections=seen)
+            self.linguistic.run_iteration(
+                psi_c=self.metrics["psi_C"], q=self.metrics["q_coefficient"], detections=seen
+            )
 
         seal = ""
         if anchor:
@@ -62,13 +63,19 @@ class LocalOrchestrator:
 
     def _write_state(self) -> None:
         with self._lock:
-            self.state_path.write_text(json.dumps({
-                "metrics": self.metrics,
-                "last_cycle_seal": self.last_cycle_seal,
-                "ledger_entries": self.bridge.count(),
-                "ledger_verified": self.bridge.verify()[0],
-                "ts": time.time(),
-            }, sort_keys=True), encoding="utf-8")
+            self.state_path.write_text(
+                json.dumps(
+                    {
+                        "metrics": self.metrics,
+                        "last_cycle_seal": self.last_cycle_seal,
+                        "ledger_entries": self.bridge.count(),
+                        "ledger_verified": self.bridge.verify()[0],
+                        "ts": time.time(),
+                    },
+                    sort_keys=True,
+                ),
+                encoding="utf-8",
+            )
 
     def start(self) -> None:
         if self.running:

@@ -17,7 +17,6 @@ VETAGEM:
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 
 import numpy as np
@@ -26,8 +25,8 @@ import numpy as np
 class TPRBridgeReal:
     """TPR Bridge: projeta hidden-state via W_transform e deriva coerencia."""
 
-    HIDDEN_DIM = 16          # dimensao de projecao local (hermetico)
-    DIM_DISCOVER = 2880      # dimensao histórica citada na proposta
+    HIDDEN_DIM = 16  # dimensao de projecao local (hermetico)
+    DIM_DISCOVER = 2880  # dimensao histórica citada na proposta
 
     def __init__(
         self,
@@ -141,9 +140,7 @@ if __name__ == "__main__":
         print("[TPR] FAIL: determinismo quebrado")
 
     ok = all(
-        0.0 <= v <= 1.0
-        for k, v in a.items()
-        if k in ("phi_c", "phi_delta", "ratio", "entropy")
+        0.0 <= v <= 1.0 for k, v in a.items() if k in ("phi_c", "phi_delta", "ratio", "entropy")
     )
     if not ok:
         fail += 1

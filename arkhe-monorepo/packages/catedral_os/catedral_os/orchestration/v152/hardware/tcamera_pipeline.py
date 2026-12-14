@@ -22,6 +22,7 @@ from catedral_os.orchestration.v152.core.spectral import SpectralHandover
 @dataclass
 class FrameHandover:
     """Handover de percepcao saído da camera."""
+
     phi: float
     timestamp: float
     spectral: SpectralHandover

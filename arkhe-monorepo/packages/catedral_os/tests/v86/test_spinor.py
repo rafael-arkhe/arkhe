@@ -5,14 +5,16 @@ Testes unitários para o Substrato Spinor-Cayley.
 Executar: pytest tests/test_spinor.py -v
 """
 
-import sys
-import os
 import numpy as np
 
-
 from catedral_os.substrates.v86.substrate_spinor_cayley import (
-    PauliSpinor, SIGMA_X, SIGMA_Y, SIGMA_Z, IDENTITY_2,
-    cayley_propagator, random_pauli_hamiltonian,
+    IDENTITY_2,
+    SIGMA_X,
+    SIGMA_Y,
+    SIGMA_Z,
+    PauliSpinor,
+    cayley_propagator,
+    random_pauli_hamiltonian,
 )
 
 
@@ -24,7 +26,7 @@ class TestPauliSpinor:
 
     def test_normalization(self):
         s = PauliSpinor(3.0, 4.0)
-        norm = abs(s.alpha)**2 + abs(s.beta)**2
+        norm = abs(s.alpha) ** 2 + abs(s.beta) ** 2
         assert abs(norm - 1.0) < 1e-10
 
     def test_coherence(self):
@@ -69,13 +71,13 @@ class TestPauliSpinor:
 
     def test_measure_z_deterministic(self):
         s = PauliSpinor(1.0, 0.0)
-        result, new_s = s.measure('z', u=0.0)
+        result, new_s = s.measure("z", u=0.0)
         assert result == 1
         assert abs(new_s.coherence() - 1.0) < 1e-10
 
     def test_measure_z_other(self):
         s = PauliSpinor(0.0, 1.0)
-        result, new_s = s.measure('z', u=0.99)
+        result, new_s = s.measure("z", u=0.99)
         assert result == -1
 
     def test_cayley_identity(self):
@@ -89,7 +91,7 @@ class TestPauliSpinor:
         H = 0.5 * SIGMA_Z
         s = PauliSpinor(0.6, 0.8)
         s_new = s.cayley_step(H, dt=0.01)
-        norm = abs(s_new.alpha)**2 + abs(s_new.beta)**2
+        norm = abs(s_new.alpha) ** 2 + abs(s_new.beta) ** 2
         assert abs(norm - 1.0) < 1e-8
 
     def test_cayley_unitary_property(self):
@@ -101,7 +103,7 @@ class TestPauliSpinor:
 
     def test_apply_pauli_x(self):
         s = PauliSpinor(1.0, 0.0)
-        s_x = s.apply_pauli('x')
+        s_x = s.apply_pauli("x")
         assert abs(s_x.coherence() - (-1.0)) < 1e-10
 
     def test_to_dict_roundtrip(self):

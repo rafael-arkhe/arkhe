@@ -1,24 +1,20 @@
 # signature-audit
 
-Signature-consistency auditing via pseudo-inverse for the ARKHE runtime:
-given a matrix of signatures `sigs` and a message vector `msgs`, decide
-whether the system is **consistent** (the equations `sigs·x = msgs` admit a
-solution) within a residual threshold.
+Auditoria de consistência de assinaturas via pseudoinversa para o runtime ARKHE: dada uma matriz de assinaturas `sigs` e um vetor de mensagens `msgs`, decide se o sistema é **consistente** (as equações `sigs·x = msgs` admitem solução) dentro de um limiar residual.
 
-## What it provides
+## O que fornece
 
-`audit_signature_consistency(sigs, msgs, threshold)` returns an `AuditResult`:
+`audit_signature_consistency(sigs, msgs, threshold)` retorna um `AuditResult`:
 
-| Field | Meaning |
+| Campo | Significado |
 |---|---|
-| `residual` | `‖sigs·x − msgs‖` for the least-squares solution `x` (or `∞` if the SVD solve fails) |
-| `condition_number` | `s_max / s_min` of `sigs` (`∞` if `s_min ≤ 1e-12`) |
+| `residual` | `‖sigs·x − msgs‖` para a solução de mínimos quadrados `x` (ou `∞` se a resolução SVD falhar) |
+| `condition_number` | `s_max / s_min` de `sigs` (`∞` se `s_min ≤ 1e-12`) |
 | `consistent` | `residual < threshold` |
 
-The pseudo-inverse solve is done through `nalgebra`'s `SVD::solve` with a
-`1e-10` tolerance.
+A resolução por pseudoinversa é feita via `SVD::solve` de `nalgebra` com tolerância `1e-10`.
 
-## Example
+## Exemplo
 
 ```rust
 use nalgebra::{DMatrix, DVector};
@@ -34,17 +30,14 @@ assert!(r.residual < 1e-12);
 println!("condition number: {}", r.condition_number);
 ```
 
-The consistency test drives the ARKHE audit trail check: if a claimed
-signature/state relationship is not reproducible within the threshold, the
-entry is flagged rather than silently trusted.
+O teste de consistência orienta a verificação da trilha de auditoria do ARKHE: se uma relação declarada entre assinatura e estado não for reprodutível dentro do limiar, a entrada é sinalizada em vez de aceita silenciosamente.
 
-## Guarantees
+## Garantias
 
-- Depends only on `nalgebra` (+ `approx` in dev).
-- No `unsafe` blocks.
-- Degenerate (`singular`) systems are reported as **inconsistent** with
-  `condition_number = ∞` — never silently "consistent".
+- Depende apenas de `nalgebra` (+ `approx` em desenvolvimento).
+- Sem blocos `unsafe`.
+- Sistemas degenerados (`singular`) são reportados como **inconsistentes** com `condition_number = ∞` — nunca silenciosamente "consistentes".
 
-## License
+## Licença
 
 MIT OR Apache-2.0

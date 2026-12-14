@@ -3,10 +3,8 @@ repos:
     rev: 9026c9127e153371d7a78dfcb0c45ae2046a3d10 # v0.17.6
     hooks:
       - id: ruff-check
-        exclude: ^(arkhe-monorepo/persistence_analyzer_generic\.py|arkhe-monorepo/arkhe_rf/notebooks/0[234]_.*\.ipynb)$
       - id: ruff-format
         args: [--check]
-        exclude: ^(arkhe-monorepo/persistence_analyzer_generic\.py|arkhe-monorepo/arkhe_rf/notebooks/0[234]_.*\.ipynb)$
 
   - repo: local
     hooks:

@@ -8,6 +8,7 @@ import { LocaleProvider } from '../i18n/LocaleProvider';
 import { PT_BR } from '../i18n/pt-BR';
 import { DEFAULT_LOCALE, LOCALE_STORAGE_KEY } from '../i18n/types';
 import type { AttestationReport, OvbVerificationReport, VerifyApi } from './verify-adapter';
+import { readOvbBundleBytes } from './verify-protocol';
 
 const loadVerifyMock = vi.fn<() => Promise<VerifyApi>>();
 
@@ -129,7 +130,7 @@ describe('App accessibility — errors, live status regions, headings, and local
       verifyAttestation: async () => makeLegacyReport(true),
       validateTrustRoot: async () => VALID_TRUST_ROOT_RESULT,
       verifyOvbBundle: () => ovbDeferred.promise,
-      tamperOvbReceiptByte: async (bytes) => bytes,
+      tamperOvbReceiptByte: async (bytes) => readOvbBundleBytes(bytes),
       dispose: vi.fn(),
     });
 
@@ -182,7 +183,7 @@ describe('App accessibility — errors, live status regions, headings, and local
       verifyAttestation,
       validateTrustRoot: async () => VALID_TRUST_ROOT_RESULT,
       verifyOvbBundle: async () => makeOvbReport(true),
-      tamperOvbReceiptByte: async (bytes) => bytes,
+      tamperOvbReceiptByte: async (bytes) => readOvbBundleBytes(bytes),
       dispose: vi.fn(),
     });
 
@@ -264,7 +265,7 @@ describe('App accessibility — errors, live status regions, headings, and local
       verifyAttestation: async () => makeLegacyReport(true),
       validateTrustRoot: async () => VALID_TRUST_ROOT_RESULT,
       verifyOvbBundle: async () => makeOvbReport(true),
-      tamperOvbReceiptByte: async (bytes) => bytes,
+      tamperOvbReceiptByte: async (bytes) => readOvbBundleBytes(bytes),
       dispose: vi.fn(),
     });
 

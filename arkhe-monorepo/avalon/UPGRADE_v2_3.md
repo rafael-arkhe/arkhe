@@ -56,7 +56,7 @@ O código proposto (e o rascunho inicial dos kernels v2.3) avaliava `divF` em `t
 
 ```python
 # divF pre-update (coerência Itô)
-divF = divergence_kuramoto(theta, adj, J)   # mesmo theta de F
+divF = divergence_kuramoto(theta, adj, J)  # mesmo theta de F
 dtheta = F * dt + noise
 Sigma += (F * dtheta - 0.5 * divF * dt) / T_bath
 theta = theta + dtheta

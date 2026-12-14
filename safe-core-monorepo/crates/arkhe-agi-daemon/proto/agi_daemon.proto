@@ -49,6 +49,7 @@ message RsiProposalProto {
   double loss_before = 4;
   double loss_after = 5;
   double entropy = 6;
+  // Campos legados de limites RSI: descontinuados; o daemon impõe limites próprios.
   double min_entropy = 7 [deprecated = true];
   double max_entropy = 8 [deprecated = true];
   double max_loss_delta = 9 [deprecated = true];
@@ -71,6 +72,7 @@ message ExecuteIntentRequest {
   string subject = 2;
   string intent = 3;
   repeated ToolInvocation requested_tools = 4;
+  // Campo legado: descontinuado; métricas de segurança são calculadas exclusivamente no servidor.
   StateMetricsProto proposed_metrics = 5 [deprecated = true];
   ExecutionTarget execution_target = 6;
   RsiProposalProto rsi_proposal = 7 [deprecated = true];

@@ -11,16 +11,16 @@ Run (requires a simulator + cocotb, NOT available in the authoring env):
     # or Verilator:
     make SIM=verilator
 """
-import math
+
 import os
 import sys
 
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import RisingEdge, Timer
+from cocotb.triggers import RisingEdge
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "model"))
-from cordic_ref import smith_pipeline, Q_IN_FRAC, Q_OUT_FRAC  # noqa: E402
+from cordic_ref import Q_IN_FRAC, Q_OUT_FRAC, smith_pipeline  # noqa: E402
 
 ONE_IN = 1 << Q_IN_FRAC
 ONE_OUT = 1 << Q_OUT_FRAC
@@ -36,8 +36,7 @@ async def _reset(dut):
     dut.adc_valid.value = 0
     dut.adc_i.value = 0
     dut.adc_q.value = 0
-    for sig in ("s_axi_awvalid", "s_axi_wvalid", "s_axi_bready",
-                "s_axi_arvalid", "s_axi_rready"):
+    for sig in ("s_axi_awvalid", "s_axi_wvalid", "s_axi_bready", "s_axi_arvalid", "s_axi_rready"):
         getattr(dut, sig).value = 0
     for _ in range(5):
         await RisingEdge(dut.clk)
@@ -108,24 +107,25 @@ async def test_four_quadrants(dut):
 
     # 8 test vectors: +,+ / -,+ / -,- / +,- / axes
     pts = [
-        (int(0.6 * ONE_IN),  int(0.3 * ONE_IN)),
+        (int(0.6 * ONE_IN), int(0.3 * ONE_IN)),
         (int(-0.5 * ONE_IN), int(0.4 * ONE_IN)),
         (int(-0.7 * ONE_IN), int(-0.2 * ONE_IN)),
-        (int(0.2 * ONE_IN),  int(-0.6 * ONE_IN)),
+        (int(0.2 * ONE_IN), int(-0.6 * ONE_IN)),
         (ONE_IN - 1, 0),
         (0, ONE_IN - 1),
         (0, 0),
         (int(-0.35 * ONE_IN), int(-0.35 * ONE_IN)),
     ]
-    for (i_val, q_val) in pts:
+    for i_val, q_val in pts:
         await _feed_channel(dut, i_val, q_val)
 
     rw = len(dut.adc_i)
     for ch, (i_val, q_val) in enumerate(pts):
         data, resp = await _axi_read(dut, ADDR_D_BASE + 4 * ch)
         assert resp == 0, f"ch{ch} read RRESP={resp}"
-        exp = smith_pipeline(_to_signed(i_val & ((1 << rw) - 1), rw),
-                             _to_signed(q_val & ((1 << rw) - 1), rw))
+        exp = smith_pipeline(
+            _to_signed(i_val & ((1 << rw) - 1), rw), _to_signed(q_val & ((1 << rw) - 1), rw)
+        )
         err = abs(data - exp)
         dut._log.info(f"ch{ch} ({i_val},{q_val}) rtl={data} model={exp} err={err}")
         assert err <= COUP_TOL, f"ch{ch}: coupling {data} vs model {exp} (err {err})"
@@ -141,8 +141,8 @@ async def test_axi_protocol(dut):
     assert resp == 0
     assert status & 0x1, "idle bit should be set after reset"
 
-    bresp = await _axi_write(dut, ADDR_CTRL, 0x1)     # clear 'done'
+    bresp = await _axi_write(dut, ADDR_CTRL, 0x1)  # clear 'done'
     assert bresp == 0, f"CTRL write BRESP={bresp}"
 
-    _, rresp = await _axi_read(dut, 0xFC)             # unmapped -> DECERR
+    _, rresp = await _axi_read(dut, 0xFC)  # unmapped -> DECERR
     assert rresp == 0b11, f"expected DECERR on bad addr, got {rresp}"

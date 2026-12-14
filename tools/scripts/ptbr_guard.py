@@ -570,6 +570,15 @@ def _is_test_file(name: str) -> bool:
     return ".test." in lower or ".spec." in lower or lower.startswith("test_")
 
 
+def _is_governed_doc(rel: str, name: str) -> bool:
+    return (
+        rel.count("/") == 0
+        or rel.startswith("docs/")
+        or rel.startswith("spec/")
+        or name == "README.md"
+    )
+
+
 def check_pt_pt_lexicon(
     files: list[Path],
     repo_root: Path,
@@ -629,7 +638,7 @@ def check_pt_pt_lexicon(
         suffix = fpath.suffix.lower()
         in_docs = (
             suffix == ".md"
-            and (rel.count("/") == 0 or rel.startswith("docs/"))
+            and _is_governed_doc(rel, fpath.name)
             and not rel.startswith("docs/en/")
             and fpath.name not in DEFAULT_EXCLUDED_DOC_NAMES
         )
@@ -850,8 +859,9 @@ def _is_portuguese_doc(text: str, preserved_terms: list[str]) -> bool:
 
     pt_score = pt_hits + (diacritic_words * 0.75)
     en_score = float(en_hits)
+    en_density = en_score / len(words)
 
-    if en_score >= 5 and en_score > pt_score * 1.35:
+    if en_score >= 5 and en_score > pt_score * 1.35 and en_density >= 0.06:
         return False
     return True
 
@@ -876,9 +886,7 @@ def check_docs_language(
         and f.name not in DEFAULT_EXCLUDED_DOC_NAMES
         and _rel_posix(f, repo_root) not in glossary_files
         and not _matches_any_glob(_rel_posix(f, repo_root), docs_ignore_globs)
-        and (
-            _rel_posix(f, repo_root).count("/") == 0 or _rel_posix(f, repo_root).startswith("docs/")
-        )
+        and _is_governed_doc(_rel_posix(f, repo_root), f.name)
     ]
 
     findings: list[Finding] = []

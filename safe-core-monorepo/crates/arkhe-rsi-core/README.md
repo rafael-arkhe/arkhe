@@ -1,41 +1,18 @@
 # arkhe-rsi-core
 
-FI-050 — foundational, storage-agnostic types for a recursive
-self-improvement (RSI) loop: `Artifact`, `EvaluationResult`,
-`CheckpointStatus`, and the hash-chained `IterationRecord`. No policy
-(approval, rollback, verification) lives here — see `arkhe-rsi` for that.
+FI-050 — tipos fundamentais e agnósticos de armazenamento para um laço de autoaperfeiçoamento recursivo (RSI): `Artifact`, `EvaluationResult`, `CheckpointStatus` e o `IterationRecord` encadeado por hash. Nenhuma política (aprovação, rollback, verificação) vive aqui — consulte `arkhe-rsi` para isso.
 
 ## Status
 
-3/3 tests pass. Verified: `../docs/verification/README.md` (run from
-`safe-core-monorepo/`).
+3/3 testes aprovados. Verificado em: `../docs/verification/README.md` (executado a partir de `safe-core-monorepo/`).
 
-## What's actually here
+## O que realmente existe aqui
 
-- **`Artifact`** — `id` is BLAKE3 of `content`, so identical content always
-  produces the same id (content-addressed, deduplicating, verifiable
-  independent of any counter or timestamp).
-- **`IterationRecord`** — an immutable record of one RSI iteration:
-  `baseline_id`/`candidate_id`/`applied_id` (content ids, not full
-  `Artifact`s — the record never needed the content itself, only its id,
-  which is also what makes rollback possible without reconstructing the
-  original artifact), `final_score`, `was_applied` (reflects only whether
-  something was actually applied — **not** gated by score; that decision
-  belongs to `arkhe-rsi::Verifier`, not this type), `checkpoint_status`,
-  and a `previous_hash`/`hash` pair forming a BLAKE3 hash chain.
-  `verify_chain` checks one link; `arkhe-rsi::Verifier` checks the whole
-  history. `with_rollback` exists because `rollback_id` participates in
-  the hash — setting it after `new()` requires recomputing, or the record
-  would carry a hash that doesn't match its own content.
-- **`EvaluationResult`** — a score plus an open `metrics` map (see
-  `arkhe-rsi::CargoTestEvaluator` for a real evaluator: 1.0 if the
-  candidate compiles and its tests pass, 0.5 if it compiles but tests
-  fail, 0.0 if it doesn't compile).
+- **`Artifact`** — `id` é o BLAKE3 de `content`, de modo que conteúdo idêntico sempre produz o mesmo id (endereçado por conteúdo, deduplicável e verificável independentemente de contadores ou timestamps).
+- **`IterationRecord`** — registro imutável de uma iteração de RSI: `baseline_id`/`candidate_id`/`applied_id` (IDs de conteúdo, não `Artifact`s completos — o registro nunca precisou do conteúdo em si, apenas de seu id, o que também viabiliza rollback sem reconstruir o artefato original), `final_score`, `was_applied` (reflete apenas se algo foi realmente aplicado — **não** condicionado à pontuação; essa decisão pertence a `arkhe-rsi::Verifier`, não a este tipo), `checkpoint_status` e o par `previous_hash`/`hash` formando uma cadeia BLAKE3. `verify_chain` valida um elo; `arkhe-rsi::Verifier` valida todo o histórico. `with_rollback` existe porque `rollback_id` participa do hash — defini-lo após `new()` exige recalcular o hash para não deixar o registro inconsistente com o próprio conteúdo.
+- **`EvaluationResult`** — uma pontuação mais um mapa aberto `metrics` (veja `arkhe-rsi::CargoTestEvaluator` para um avaliador real: 1.0 se o candidato compila e seus testes passam, 0.5 se compila mas os testes falham, 0.0 se não compila).
 
-## What's explicitly not here
+## O que explicitamente não está aqui
 
-- **No approval, rollback, or verification policy.** This crate only
-  defines what a record *is*; `arkhe-rsi` defines what makes a *sequence*
-  of records valid and what to do when one shouldn't have been applied.
-- **No storage backend.** `IterationRecord` is `Serialize`/`Deserialize`
-  (`serde`) but persisting it is `arkhe-rsi::RegistryBackend`'s job.
+- **Sem política de aprovação, rollback ou verificação.** Este crate apenas define o que *é* um registro; `arkhe-rsi` define o que torna válida uma *sequência* de registros e o que fazer quando um deles não deveria ter sido aplicado.
+- **Sem backend de armazenamento.** `IterationRecord` implementa `Serialize`/`Deserialize` (`serde`), mas persisti-lo é responsabilidade de `arkhe-rsi::RegistryBackend`.

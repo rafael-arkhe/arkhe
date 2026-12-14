@@ -1,6 +1,6 @@
+import sys
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
-import sys
 from pathlib import Path
 
 import pytest
@@ -10,7 +10,6 @@ if str(DNSSEC_DIR) not in sys.path:
     sys.path.insert(0, str(DNSSEC_DIR))
 
 import dnssec_monitor_v15 as monitor_mod  # noqa: E402
-
 
 TEST_API_TOKEN = "test-dnssec-monitor-secret-token"
 
@@ -23,9 +22,27 @@ def _fake_validate(self):
     return {
         "domain": self.domain,
         "checkedAt": "2026-01-01T00:00:00",
-        "dsAtParent": {"found": True, "parentDomain": self.domain, "recordCount": 1, "records": [], "issues": []},
-        "dnskey": {"found": True, "keyCount": 1, "keySigningKeys": [{"keyTag": "1", "algorithm": "13"}], "zoneSigningKeys": [], "issues": []},
-        "rrsigCoverage": {"checked": ["A"], "signed": ["A"], "unsigned": [], "details": [], "issues": []},
+        "dsAtParent": {
+            "found": True,
+            "parentDomain": self.domain,
+            "recordCount": 1,
+            "records": [],
+            "issues": [],
+        },
+        "dnskey": {
+            "found": True,
+            "keyCount": 1,
+            "keySigningKeys": [{"keyTag": "1", "algorithm": "13"}],
+            "zoneSigningKeys": [],
+            "issues": [],
+        },
+        "rrsigCoverage": {
+            "checked": ["A"],
+            "signed": ["A"],
+            "unsigned": [],
+            "details": [],
+            "issues": [],
+        },
         "adBitCheck": {"supported": True, "issues": []},
         "score": 100,
         "grade": "A",
@@ -63,7 +80,9 @@ class TestAuthentication:
             ("post", "/api/dnssec/stop/example.com", None),
         ],
     )
-    def test_fails_closed_with_503_when_token_unconfigured(self, client, monkeypatch, method, path, payload):
+    def test_fails_closed_with_503_when_token_unconfigured(
+        self, client, monkeypatch, method, path, payload
+    ):
         monkeypatch.delenv("DNSSEC_API_TOKEN", raising=False)
         resp = getattr(client, method)(path, json=payload)
         assert resp.status_code == 503
@@ -176,7 +195,7 @@ class TestInputValidation:
     def test_accepts_max_length_253_fqdn(self, client):
         # 4 labels of 61 chars + 3 dots = 247, plus ".com" (4) = 251 <= 253;
         # craft exact 253-char FQDN: 63 + 1 + 63 + 1 + 63 + 1 + 57 + 1 + 3 = 253
-        domain_253 = f"{'a'*63}.{'b'*63}.{'c'*63}.{'d'*57}.com"
+        domain_253 = f"{'a' * 63}.{'b' * 63}.{'c' * 63}.{'d' * 57}.com"
         assert len(domain_253) == 253
 
         resp = client.post(
@@ -316,11 +335,13 @@ class TestBoundedAlerts:
         assert monitor._alerts.maxlen == 100
 
         for i in range(150):
-            monitor._check_alerts({
-                "score": 40,
-                "grade": "F",
-                "issues": [f"issue-{i}"],
-            })
+            monitor._check_alerts(
+                {
+                    "score": 40,
+                    "grade": "F",
+                    "issues": [f"issue-{i}"],
+                }
+            )
 
         assert len(monitor._alerts) == 100
         status = monitor.get_status()

@@ -5,10 +5,10 @@ Suporta dois modos:
 - `--dry-run`: apenas imprime o que seria feito (padrão, seguro).
 Tudo é logado de forma auditável no hardening log.
 """
+
 from __future__ import annotations
 
 import logging
-import os
 import platform
 import shlex
 import subprocess
@@ -42,8 +42,7 @@ class SystemHardening:
         if self.dry_run:
             return True
         try:
-            proc = subprocess.run(shlex.split(cmd), capture_output=True, text=True,
-                                  timeout=30)
+            proc = subprocess.run(shlex.split(cmd), capture_output=True, text=True, timeout=30)
             if proc.returncode != 0:
                 logger.warning("comando falhou (%s): %s", cmd, proc.stderr.strip())
             return proc.returncode == 0
@@ -74,6 +73,7 @@ class SystemHardening:
 
 def run_cli() -> None:
     import argparse
+
     parser = argparse.ArgumentParser(prog="sophia_hardening")
     parser.add_argument("--apply", action="store_true", help="aplica de fato (requer root)")
     args = parser.parse_args()
