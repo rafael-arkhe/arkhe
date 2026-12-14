@@ -12,9 +12,11 @@ import {
   Download,
   Eye,
   FolderOpen,
+  Info,
   KeyRound,
   Package,
   RefreshCw,
+  Search,
   Trash2,
   Upload,
   X,
@@ -33,6 +35,7 @@ import {
   useState,
 } from 'react';
 
+import type { MessageCatalog } from '../../i18n/types';
 import { type MappedError, mapOvbError, type OvbErrorCategory } from '../error-mapper';
 import { OvbAuditConsole } from '../OvbAuditConsole';
 import { DEMO_OVB_FILENAME, getDemoOvbBytes } from '../ovb-demo-fixture';
@@ -40,6 +43,7 @@ import {
   type BatchOvbExportEntry,
   downloadBatchOvbReportCsv,
   downloadBatchOvbReportJson,
+  downloadBatchOvbReportSarif,
 } from '../ovb-export';
 import { formatOvbVerdict } from '../ovb-verdict';
 import { useOptionalTrustRoots } from '../TrustRootProvider';
@@ -67,6 +71,8 @@ export type SessionBundleStatus =
   | 'failed'
   | 'error'
   | 'cancelled';
+
+export type HistoryStatusFilter = 'all' | 'verified' | 'failed' | 'pending';
 
 export interface SessionBundleEntry {
   id: string;
@@ -195,6 +201,46 @@ function countJsonTrustRootKeys(json: string): number | null {
   }
 }
 
+function formatFolderIntakeNotice(
+  result: DirectoryTraversalResult,
+  catalog: MessageCatalog,
+): string | null {
+  const shouldShow =
+    result.isDirectoryIntake ||
+    result.ignoredNonOvbCount > 0 ||
+    result.truncatedByDepth ||
+    result.truncatedByCount ||
+    result.usedFallback;
+
+  if (!shouldShow) {
+    return null;
+  }
+
+  const batch = catalog.app.ovb.batch;
+  const parts: string[] = [];
+
+  if (result.files.length > 0) {
+    parts.push(batch.folderIntakeLoaded(result.files.length, result.rootName));
+  } else if (result.isDirectoryIntake) {
+    parts.push(batch.folderIntakeEmpty(result.rootName));
+  }
+
+  if (result.ignoredNonOvbCount > 0) {
+    parts.push(batch.folderIntakeIgnored(result.ignoredNonOvbCount));
+  }
+  if (result.truncatedByDepth) {
+    parts.push(batch.folderIntakeTruncatedDepth(MAX_TRAVERSAL_DEPTH));
+  }
+  if (result.truncatedByCount) {
+    parts.push(batch.folderIntakeTruncatedCount(MAX_TRAVERSAL_FILES));
+  }
+  if (result.usedFallback) {
+    parts.push(batch.folderIntakeFallback);
+  }
+
+  return parts.length > 0 ? parts.join(' · ') : null;
+}
+
 export interface OvbVerifierPanelProps {
   wasm: WasmState;
   /** Optional trust root JSON override; falls back to active TrustRootProvider profile when present. */
@@ -250,8 +296,7 @@ export function OvbVerifierPanel({
   ]);
   const [selectedId, setSelectedId] = useState<string | null>('ovb-1');
   const [ovbError, setOvbError] = useState<MappedError<OvbErrorCategory> | null>(null);
-  const [directoryIntakeSummary, setDirectoryIntakeSummary] =
-    useState<DirectoryTraversalResult | null>(null);
+  const [folderIntakeNotice, setFolderIntakeNotice] = useState<string | null>(null);
   const [recoveryError, setRecoveryError] = useState<RecoveryErrorState | null>(null);
   const [isDraggingOvb, setIsDraggingOvb] = useState(false);
   const [queueTick, setQueueTick] = useState(0);
@@ -278,13 +323,9 @@ export function OvbVerifierPanel({
       return;
     }
     let cancelled = false;
-    const maybePromise = wasm.api.validateTrustRoot(activeProfileJson);
-    if (!maybePromise || typeof maybePromise.then !== 'function') {
-      return;
-    }
-    void maybePromise
+    void Promise.resolve(wasm.api.validateTrustRoot(activeProfileJson))
       .then((result) => {
-        if (!cancelled) {
+        if (!cancelled && result) {
           setTrustRootValidation(result);
         }
       })
@@ -674,16 +715,54 @@ export function OvbVerifierPanel({
     }
   }, [wasm, queueTick, drainQueue]);
 
+  const buildIntakeNotice = useCallback((result: DirectoryTraversalResult): string | null => {
+    const b = catalogRef.current.app.ovb.batch;
+    const parts: string[] = [];
+
+    if (result.files.length === 0) {
+      if (result.isDirectoryIntake || result.ignoredNonOvbCount > 0) {
+        parts.push(b.intakeNoOvbFound);
+      } else {
+        return null;
+      }
+    } else if (
+      result.isDirectoryIntake ||
+      result.ignoredNonOvbCount > 0 ||
+      result.truncatedByDepth ||
+      result.truncatedByCount
+    ) {
+      parts.push(
+        result.rootName
+          ? b.intakeLoadedFromFolder(result.files.length, result.rootName)
+          : b.intakeLoadedFiles(result.files.length),
+      );
+    } else {
+      return null;
+    }
+
+    if (result.ignoredNonOvbCount > 0) {
+      parts.push(b.intakeIgnoredFiles(result.ignoredNonOvbCount));
+    }
+    if (result.truncatedByDepth) {
+      parts.push(b.intakeTruncatedDepth(MAX_TRAVERSAL_DEPTH));
+    }
+    if (result.truncatedByCount) {
+      parts.push(b.intakeTruncatedCount(MAX_TRAVERSAL_FILES));
+    }
+
+    return parts.join(' · ');
+  }, []);
+
   const enqueueDiscoveredFiles = useCallback(
-    (items: readonly DiscoveredOvbFile[]) => {
-      if (items.length === 0) return;
+    (discovered: readonly DiscoveredOvbFile[]) => {
+      if (discovered.length === 0) return;
       cancelRequestedRef.current = false;
       setRecoveryError(null);
 
       const created: SessionBundleEntry[] = [];
       let lastValidationError: MappedError<OvbErrorCategory> | null = null;
 
-      for (const { file, path } of items) {
+      for (const { path, file } of discovered) {
         const displayName = path || file.name;
         const id = `ovb-${nextEntryIdRef.current++}`;
         if (file.size === 0) {
@@ -755,23 +834,13 @@ export function OvbVerifierPanel({
     [updateEntries],
   );
 
-  const handleTraversalResult = useCallback(
-    (result: DirectoryTraversalResult) => {
-      const shouldShowBanner =
-        result.isDirectoryIntake ||
-        result.ignoredNonOvbCount > 0 ||
-        result.truncatedByDepth ||
-        result.truncatedByCount;
-
-      setDirectoryIntakeSummary(shouldShowBanner ? result : null);
-
-      if (result.files.length > 0) {
-        enqueueDiscoveredFiles(result.files);
-      } else if (shouldShowBanner) {
-        announcePolite(catalogRef.current.app.ovb.batch.directorySummaryEmpty(result.rootName));
-      }
+  const enqueueFiles = useCallback(
+    (fileList: FileList | readonly File[] | null) => {
+      if (!fileList || fileList.length === 0) return;
+      const files = Array.from(fileList);
+      enqueueDiscoveredFiles(files.map((file) => ({ path: file.name, file })));
     },
-    [announcePolite, enqueueDiscoveredFiles],
+    [enqueueDiscoveredFiles],
   );
 
   const onOvbInputChange = useCallback(
@@ -783,35 +852,68 @@ export function OvbVerifierPanel({
       }
       const result = collectOvbFromFileList(fileList, { isDirectorySelection: false });
       event.target.value = '';
-      handleTraversalResult(result);
+      if (files.length > 0) {
+        setIntakeNotice(null);
+        enqueueDiscoveredFiles(files.map((file) => ({ path: file.name, file })));
+      }
     },
-    [handleTraversalResult],
+    [enqueueDiscoveredFiles],
   );
 
-  const onOvbFolderChange = useCallback(
+  const onOvbFolderInputChange = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => {
-      const fileList = event.target.files;
-      if (!fileList || fileList.length === 0) {
-        event.target.value = '';
-        return;
+      const files = event.target.files ? Array.from(event.target.files) : [];
+      event.target.value = '';
+      if (files.length === 0) return;
+      const result = collectOvbFromFileList(files, {
+        isDirectorySelection: true,
+        maxDepth: MAX_TRAVERSAL_DEPTH,
+        maxFiles: MAX_TRAVERSAL_FILES,
+      });
+      setIntakeNotice(buildIntakeNotice(result));
+      if (result.files.length > 0) {
+        enqueueDiscoveredFiles(result.files);
+      }
+    },
+    [buildIntakeNotice, enqueueDiscoveredFiles],
+  );
+
+  const onOvbFolderInputChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => {
+      const files = event.target.files ? Array.from(event.target.files) : [];
+      event.target.value = '';
+      if (files.length === 0) return;
+      const result = collectOvbFromFileList(files, {
+        isDirectorySelection: true,
+        maxDepth: MAX_TRAVERSAL_DEPTH,
+        maxFiles: MAX_TRAVERSAL_FILES,
+      });
+      setFolderIntakeNotice(formatFolderIntakeNotice(result, catalogRef.current));
+      if (result.files.length > 0) {
+        enqueueDiscoveredFiles(result.files);
       }
       const result = collectOvbFromFileList(fileList, { isDirectorySelection: true });
       event.target.value = '';
       handleTraversalResult(result);
     },
-    [handleTraversalResult],
+    [enqueueDiscoveredFiles],
   );
 
   const onOvbDrop = useCallback(
-    (event: DragEvent<HTMLElement>) => {
+    async (event: DragEvent<HTMLElement>) => {
       event.preventDefault();
       setIsDraggingOvb(false);
-      void collectOvbFromDataTransfer(event.dataTransfer).then((result) => {
-        if (!mountedRef.current) return;
-        handleTraversalResult(result);
+      const result = await collectOvbFromDataTransfer(event.dataTransfer, {
+        maxDepth: MAX_TRAVERSAL_DEPTH,
+        maxFiles: MAX_TRAVERSAL_FILES,
       });
+      if (!mountedRef.current) return;
+      setIntakeNotice(buildIntakeNotice(result));
+      if (result.files.length > 0) {
+        enqueueDiscoveredFiles(result.files);
+      }
     },
-    [handleTraversalResult],
+    [buildIntakeNotice, enqueueDiscoveredFiles],
   );
 
   const onReverifyEntry = useCallback(
@@ -914,8 +1016,11 @@ export function OvbVerifierPanel({
     activeAbortRef.current = null;
     setBatchProgress(null);
     setOvbError(null);
-    setDirectoryIntakeSummary(null);
+    setFolderIntakeNotice(null);
     setRecoveryError(null);
+    setIntakeNotice(null);
+    setStatusFilter('all');
+    setSearchQuery('');
     updateEntries(() => []);
     setSelectedId(null);
     announcePolite(catalogRef.current.app.ovb.batch.announceHistoryCleared);
@@ -1109,26 +1214,50 @@ export function OvbVerifierPanel({
     announcePolite(catalogRef.current.app.ovb.batch.announceExportedCsv(filename));
   }, [entries.length, toExportEntries, announcePolite]);
 
+  const onExportBatchSarif = useCallback(() => {
+    if (entries.length === 0) return;
+    const { filename } = downloadBatchOvbReportSarif(toExportEntries());
+    announcePolite(catalogRef.current.app.ovb.batch.announceExportedSarif(filename));
+  }, [entries.length, toExportEntries, announcePolite]);
+
+  const normalizedSearch = searchQuery.trim().toLowerCase();
+  const filteredEntries = useMemo(() => {
+    return entries.filter((entry) => {
+      if (statusFilter === 'verified' && entry.status !== 'verified') return false;
+      if (statusFilter === 'failed' && entry.status !== 'failed' && entry.status !== 'error') {
+        return false;
+      }
+      if (statusFilter === 'pending' && entry.status !== 'queued' && entry.status !== 'verifying') {
+        return false;
+      }
+      if (normalizedSearch && !entry.name.toLowerCase().includes(normalizedSearch)) {
+        return false;
+      }
+      return true;
+    });
+  }, [entries, statusFilter, normalizedSearch]);
+
   const handleRowKeyDown = useCallback(
     (event: KeyboardEvent<HTMLButtonElement>, rowIndex: number) => {
+      if (filteredEntries.length === 0) return;
       let targetIndex: number | null = null;
       if (event.key === 'ArrowDown') {
-        targetIndex = Math.min(entries.length - 1, rowIndex + 1);
+        targetIndex = Math.min(filteredEntries.length - 1, rowIndex + 1);
       } else if (event.key === 'ArrowUp') {
         targetIndex = Math.max(0, rowIndex - 1);
       } else if (event.key === 'Home') {
         targetIndex = 0;
       } else if (event.key === 'End') {
-        targetIndex = entries.length - 1;
+        targetIndex = filteredEntries.length - 1;
       }
       if (targetIndex === null || targetIndex === rowIndex) return;
       event.preventDefault();
-      const targetEntry = entries[targetIndex];
+      const targetEntry = filteredEntries[targetIndex];
       if (targetEntry) {
         rowButtonRefs.current.get(targetEntry.id)?.focus();
       }
     },
-    [entries],
+    [filteredEntries],
   );
 
   const summary = useMemo(() => {
@@ -1313,115 +1442,54 @@ export function OvbVerifierPanel({
               role="group"
               aria-label={catalog.app.ovb.batch.intakeGroupAriaLabel}
             >
+              {({ open }) => {
+                openFilePickerRef.current = open;
+                return (
+                  <button
+                    type="button"
+                    className="ovb-btn ovb-btn--secondary"
+                    data-testid="btn-upload-ovb"
+                    onClick={open}
+                  >
+                    <Upload size={16} strokeWidth={1.75} aria-hidden="true" />
+                    <span>{catalog.app.ovb.batch.addFilesButton}</span>
+                  </button>
+                );
+              }}
+            </HiddenFileTrigger>
+            {canSelectDirectory && (
               <HiddenFileTrigger
-                accept=".ovb,.zip,application/zip"
-                multiple
-                inputTestId="ovb-file-input"
-                onChange={onOvbInputChange}
+                directory
+                inputTestId="ovb-folder-input"
+                onChange={onOvbFolderInputChange}
               >
-                {({ open }) => {
-                  openFilePickerRef.current = open;
-                  return (
-                    <button
-                      type="button"
-                      className="ovb-btn ovb-btn--secondary"
-                      data-testid="btn-upload-ovb"
-                      onClick={open}
-                    >
-                      <Upload size={16} strokeWidth={1.75} aria-hidden="true" />
-                      <span>{catalog.app.ovb.batch.addFilesButton}</span>
-                    </button>
-                  );
-                }}
+                {({ open }) => (
+                  <button
+                    type="button"
+                    className="ovb-btn ovb-btn--secondary"
+                    data-testid="btn-upload-ovb-folder"
+                    onClick={open}
+                  >
+                    <FolderOpen size={16} strokeWidth={1.75} aria-hidden="true" />
+                    <span>{catalog.app.ovb.batch.selectFolderButton}</span>
+                  </button>
+                )}
               </HiddenFileTrigger>
-              {canSelectDirectory && (
-                <HiddenFileTrigger
-                  directory
-                  multiple
-                  inputTestId="ovb-folder-input"
-                  onChange={onOvbFolderChange}
-                >
-                  {({ open }) => (
-                    <button
-                      type="button"
-                      className="ovb-btn ovb-btn--secondary"
-                      data-testid="btn-select-folder"
-                      onClick={open}
-                    >
-                      <FolderOpen size={16} strokeWidth={1.75} aria-hidden="true" />
-                      <span>{catalog.app.ovb.batch.selectFolderButton}</span>
-                    </button>
-                  )}
-                </HiddenFileTrigger>
-              )}
-            </div>
+            )}
           </div>
         </section>
 
-        {!canSelectDirectory && (
-          <p
-            className="ovb-directory-fallback-notice"
-            data-testid="batch-directory-fallback-notice"
-          >
-            {catalog.app.ovb.batch.directoryFallbackNotice}
-          </p>
+        {intakeNotice !== null && (
+          <div className="ovb-dropzone-notice" data-testid="ovb-intake-notice" role="status">
+            <Info
+              size={15}
+              strokeWidth={1.75}
+              className="ovb-dropzone-notice__icon"
+              aria-hidden="true"
+            />
+            <span>{intakeNotice}</span>
+          </div>
         )}
-
-        {directoryIntakeSummary !== null &&
-          (() => {
-            const b = catalog.app.ovb.batch;
-            const summaryParts: string[] = [
-              directoryIntakeSummary.files.length === 0
-                ? b.directorySummaryEmpty(directoryIntakeSummary.rootName)
-                : b.directorySummaryFound(
-                    directoryIntakeSummary.files.length,
-                    directoryIntakeSummary.rootName,
-                  ),
-            ];
-            if (directoryIntakeSummary.ignoredNonOvbCount > 0) {
-              summaryParts.push(
-                b.directorySummaryIgnored(directoryIntakeSummary.ignoredNonOvbCount),
-              );
-            }
-            if (directoryIntakeSummary.truncatedByDepth) {
-              summaryParts.push(b.directorySummaryDepthLimit(MAX_TRAVERSAL_DEPTH));
-            }
-            if (directoryIntakeSummary.truncatedByCount) {
-              summaryParts.push(b.directorySummaryCountLimit(MAX_TRAVERSAL_FILES));
-            }
-            const isWarning =
-              directoryIntakeSummary.files.length === 0 ||
-              directoryIntakeSummary.truncatedByDepth ||
-              directoryIntakeSummary.truncatedByCount;
-
-            return (
-              <div
-                className={`ovb-directory-banner ${isWarning ? 'ovb-directory-banner--warning' : ''}`}
-                data-testid="ovb-directory-intake-banner"
-                role="status"
-                aria-live="polite"
-              >
-                <div className="ovb-directory-banner__content">
-                  <FolderOpen
-                    size={15}
-                    strokeWidth={1.75}
-                    className="ovb-directory-banner__icon"
-                    aria-hidden="true"
-                  />
-                  <span className="ovb-directory-banner__text">{summaryParts.join(' · ')}</span>
-                </div>
-                <button
-                  type="button"
-                  className="ovb-error-banner__dismiss"
-                  data-testid="btn-dismiss-directory-banner"
-                  aria-label={b.dismissDirectorySummaryAriaLabel}
-                  onClick={() => setDirectoryIntakeSummary(null)}
-                >
-                  <X size={15} strokeWidth={2} aria-hidden="true" />
-                </button>
-              </div>
-            );
-          })()}
 
         {ovbError !== null && (
           <div className="ovb-error-banner" data-testid="ovb-error-banner" role="alert">
@@ -1521,6 +1589,16 @@ export function OvbVerifierPanel({
             <button
               type="button"
               className="ovb-btn ovb-btn--secondary ovb-btn--compact"
+              data-testid="btn-export-batch-sarif"
+              disabled={entries.length === 0}
+              onClick={onExportBatchSarif}
+            >
+              <Download size={14} strokeWidth={1.75} aria-hidden="true" />
+              <span>{catalog.app.ovb.batch.exportSarifButton}</span>
+            </button>
+            <button
+              type="button"
+              className="ovb-btn ovb-btn--secondary ovb-btn--compact"
               data-testid="btn-clear-history"
               disabled={entries.length === 0}
               onClick={onClearHistory}
@@ -1585,9 +1663,77 @@ export function OvbVerifierPanel({
           />
         )}
 
+        {entries.length > 0 && (
+          <div className="ovb-history-triage" data-testid="ovb-history-triage">
+            <div
+              className="ovb-filter-tabs"
+              role="tablist"
+              aria-label={catalog.app.ovb.batch.filterTabsAriaLabel}
+            >
+              {(
+                [
+                  {
+                    key: 'all' as const,
+                    label: catalog.app.ovb.batch.filterAll(summary.total),
+                  },
+                  {
+                    key: 'verified' as const,
+                    label: catalog.app.ovb.batch.filterVerified(summary.passed),
+                  },
+                  {
+                    key: 'failed' as const,
+                    label: catalog.app.ovb.batch.filterFailed(summary.failed),
+                  },
+                  {
+                    key: 'pending' as const,
+                    label: catalog.app.ovb.batch.filterPending(summary.pending),
+                  },
+                ] as const
+              ).map((tab) => {
+                const isActive = statusFilter === tab.key;
+                return (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    className={`ovb-filter-tab ${isActive ? 'ovb-filter-tab--active' : ''}`}
+                    data-testid={`ovb-filter-tab-${tab.key}`}
+                    onClick={() => setStatusFilter(tab.key)}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="ovb-history-search">
+              <Search
+                size={15}
+                strokeWidth={1.75}
+                className="ovb-history-search__icon"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                className="ovb-history-search__input"
+                data-testid="ovb-history-search"
+                aria-label={catalog.app.ovb.batch.searchAriaLabel}
+                placeholder={catalog.app.ovb.batch.searchPlaceholder}
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+            </div>
+          </div>
+        )}
+
         {entries.length === 0 ? (
           <p className="ovb-text-muted ovb-history-empty" data-testid="ovb-history-empty">
             {catalog.app.ovb.batch.emptyHistory}
+          </p>
+        ) : filteredEntries.length === 0 ? (
+          <p className="ovb-text-muted ovb-history-empty" data-testid="ovb-history-no-matches">
+            {catalog.app.ovb.batch.noFilterMatches}
           </p>
         ) : (
           <div className="ovb-table-wrap">
@@ -1609,7 +1755,7 @@ export function OvbVerifierPanel({
                 </tr>
               </thead>
               <tbody>
-                {entries.map((entry, rowIndex) => {
+                {filteredEntries.map((entry, rowIndex) => {
                   const isSelected = selectedEntry?.id === entry.id;
                   const verdict = getRowVerdictDisplay(entry);
                   const phasesText = entry.report

@@ -47,7 +47,7 @@ export type TopNavProps = Omit<React.ComponentPropsWithRef<'header'>, 'onChange'
   statusSlot?: React.ReactNode;
   /** Ícone opcional da marca à esquerda do nome. */
   brandIcon?: React.ReactNode;
-  /** Acções opcionais à direita. Omitidas quando não fornecidas. */
+  /** Acções de ícone à direita. Quando omitido, nenhum botão é renderizado. */
   actions?: React.ReactNode;
   /** Exibe o seletor de idioma no cabeçalho. Por padrão `true`. */
   showLocaleSelector?: boolean;
@@ -396,7 +396,7 @@ export function TopNav({
             </a>
           )}
 
-          {actions}
+          {actions ?? null}
         </div>
       </div>
 

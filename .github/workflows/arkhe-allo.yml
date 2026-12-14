@@ -6,12 +6,12 @@ on:
     paths:
       - 'arkhe-allo/**'
       - '.github/workflows/arkhe-allo.yml'
-      - '.github/workflows/arkhe-allo-foundry.yml'
+      - '.github/workflows/reusable-foundry-lint-and-test.yml'
   pull_request:
     paths:
       - 'arkhe-allo/**'
       - '.github/workflows/arkhe-allo.yml'
-      - '.github/workflows/arkhe-allo-foundry.yml'
+      - '.github/workflows/reusable-foundry-lint-and-test.yml'
   workflow_dispatch:
 
 concurrency:
@@ -23,5 +23,9 @@ permissions:
 
 jobs:
   foundry-tests:
-    name: arkhe-allo (forge build + test)
-    uses: ./.github/workflows/arkhe-allo-foundry.yml
+    name: arkhe-allo (fmt + solhint + build + test)
+    uses: ./.github/workflows/reusable-foundry-lint-and-test.yml
+    with:
+      working_directory: arkhe-allo
+      install_openzeppelin: true
+      forge_test_args: "-vvv"

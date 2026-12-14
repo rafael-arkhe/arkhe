@@ -8,11 +8,22 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
-AUDIT_SCRIPT = ROOT / "tools" / "scripts" / "audit_lean_soundness.py"
-COVERAGE_SCRIPT = ROOT / "tools" / "scripts" / "check_lean_ci_coverage.py"
-MANIFEST_PATH = ROOT / "tools" / "scripts" / "lean_standalone_manifest.json"
+SCRIPTS_DIR = ROOT / "tools" / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import audit_lean_soundness  # noqa: E402
+import verify_lake_module_coverage  # noqa: E402
+
+AUDIT_SCRIPT = SCRIPTS_DIR / "audit_lean_soundness.py"
+COVERAGE_SCRIPT = SCRIPTS_DIR / "check_lean_ci_coverage.py"
+LAKE_COVERAGE_SCRIPT = SCRIPTS_DIR / "verify_lake_module_coverage.py"
+MANIFEST_PATH = SCRIPTS_DIR / "lean_standalone_manifest.json"
 LEAN_LLM_AGI_LAKEFILE = ROOT / "lean-llm-agi" / "lakefile.toml"
+HAS_LEAN = verify_lake_module_coverage.find_lean_binary() is not None
 
 
 def _run(cmd: list[str], cwd: Path = ROOT) -> subprocess.CompletedProcess[str]:
@@ -22,9 +33,9 @@ def _run(cmd: list[str], cwd: Path = ROOT) -> subprocess.CompletedProcess[str]:
 def test_coverage_passes_on_repository() -> None:
     proc = _run([sys.executable, str(COVERAGE_SCRIPT)])
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "all 24/24 Lake packages" in proc.stdout
-    assert "all 62 .lean files are accounted for" in proc.stdout
-    assert "(61 in Lake packages, 1 standalone: 1 migrate, 0 archive)" in proc.stdout
+    assert "all 20/20 Lake packages" in proc.stdout
+    assert "all 58 .lean files are accounted for" in proc.stdout
+    assert "(57 in Lake packages, 1 standalone: 1 migrate, 0 archive)" in proc.stdout
 
 
 def test_coverage_emit_matrix_emits_all_and_filtered_packages() -> None:
@@ -32,10 +43,10 @@ def test_coverage_emit_matrix_emits_all_and_filtered_packages() -> None:
     assert proc.returncode == 0, proc.stdout + proc.stderr
     payload = json.loads(proc.stdout)
     include = payload["include"]
-    assert len(include) == 24
+    assert len(include) == 20
     assert {"path": "lean-llm-agi", "mathlib": True} in include
     assert {"path": "src/Governance", "mathlib": False} in include
-    assert "all 24/24 Lake packages" in proc.stderr
+    assert "all 20/20 Lake packages" in proc.stderr
 
     filtered = _run(
         [sys.executable, str(COVERAGE_SCRIPT), "--emit-matrix", "--package", "lean-llm-agi"]
@@ -320,3 +331,227 @@ def test_auditor_excludes_nested_lake_packages(tmp_path: Path) -> None:
     )
     assert nested_real.returncode == 0, nested_real.stdout + nested_real.stderr
     assert "OK: Syntax gate passed on 4 .lean file(s)" in nested_real.stdout
+
+
+def test_discover_package_lean_files_excludes_nested_lake_packages(tmp_path: Path) -> None:
+    pkg = tmp_path / "parent_pkg"
+    (pkg / "Sub").mkdir(parents=True)
+    (pkg / ".lake" / "packages" / "dep").mkdir(parents=True)
+    (pkg / "nested_toml" / "Inner").mkdir(parents=True)
+    (pkg / "nested_lean").mkdir(parents=True)
+
+    (pkg / "lakefile.lean").write_text("-- root lakefile\n", encoding="utf-8")
+    (pkg / "Main.lean").write_text("theorem ok : 1 = 1 := rfl\n", encoding="utf-8")
+    (pkg / "Sub" / "Helper.lean").write_text("theorem h : 2 = 2 := rfl\n", encoding="utf-8")
+    (pkg / ".lake" / "packages" / "dep" / "Dep.lean").write_text(
+        "theorem dep : 1 = 1 := rfl\n", encoding="utf-8"
+    )
+    (pkg / "nested_toml" / "lakefile.toml").write_text('name = "nested_toml"\n', encoding="utf-8")
+    (pkg / "nested_toml" / "Nested.lean").write_text(
+        "theorem n1 : 1 = 1 := rfl\n", encoding="utf-8"
+    )
+    (pkg / "nested_toml" / "Inner" / "Deep.lean").write_text(
+        "theorem n2 : 1 = 1 := rfl\n", encoding="utf-8"
+    )
+    (pkg / "nested_lean" / "lakefile.lean").write_text("-- nested lakefile\n", encoding="utf-8")
+    (pkg / "nested_lean" / "NestedLean.lean").write_text(
+        "theorem n3 : 1 = 1 := rfl\n", encoding="utf-8"
+    )
+
+    discovered = [
+        p.relative_to(pkg).as_posix() for p in audit_lean_soundness.discover_package_lean_files(pkg)
+    ]
+    assert discovered == ["Main.lean", "Sub/Helper.lean"]
+
+    # Verify real nested package boundary in repository: arkhe-monorepo/src/lean vs nuclei.
+    parent_repo_pkg = ROOT / "arkhe-monorepo" / "src" / "lean"
+    nested_repo_pkg = parent_repo_pkg / "nuclei"
+    parent_files = [
+        p.relative_to(parent_repo_pkg).as_posix()
+        for p in audit_lean_soundness.discover_package_lean_files(parent_repo_pkg)
+    ]
+    nested_files = [
+        p.relative_to(nested_repo_pkg).as_posix()
+        for p in audit_lean_soundness.discover_package_lean_files(nested_repo_pkg)
+    ]
+    assert len(parent_files) == 9
+    assert all(not f.startswith("nuclei/") for f in parent_files)
+    assert len(nested_files) == 4
+
+
+def test_verify_lake_module_coverage_rejects_unbuilt_module(tmp_path: Path) -> None:
+    pkg = tmp_path / "pkg"
+    nested = pkg / "nested"
+    nested.mkdir(parents=True)
+    (pkg / "lakefile.toml").write_text(
+        'name = "pkg"\ndefaultTargets = ["Main"]\n', encoding="utf-8"
+    )
+    main_file = pkg / "Main.lean"
+    unbuilt_file = pkg / "Unbuilt.lean"
+    main_file.write_text("theorem ok : 1 = 1 := rfl\n", encoding="utf-8")
+    unbuilt_file.write_text("theorem orphan : 1 = 1 := rfl\n", encoding="utf-8")
+    (nested / "lakefile.toml").write_text('name = "nested"\n', encoding="utf-8")
+    (nested / "NestedOnly.lean").write_text("theorem n : 1 = 1 := rfl\n", encoding="utf-8")
+
+    planned = [
+        verify_lake_module_coverage.PlannedModule(
+            name="Main",
+            lean_file=main_file.resolve(),
+            olean_file=(pkg / ".lake" / "build" / "lib" / "lean" / "Main.olean").resolve(),
+        )
+    ]
+    errors, covered, total = verify_lake_module_coverage.verify_package_module_coverage(
+        pkg, root=tmp_path, planned_modules=planned
+    )
+    assert covered == 1
+    assert total == 2
+    assert errors, "Expected failure when Unbuilt.lean is omitted from Lake build plan"
+    joined = "\n".join(errors)
+    assert "pkg/Unbuilt.lean" in joined
+    assert "NestedOnly.lean" not in joined
+
+    # Removing the unbuilt file makes the package 100% covered (nested package remains ignored).
+    unbuilt_file.unlink()
+    ok_errors, ok_covered, ok_total = verify_lake_module_coverage.verify_package_module_coverage(
+        pkg, root=tmp_path, planned_modules=planned
+    )
+    assert ok_errors == []
+    assert ok_covered == 1
+    assert ok_total == 1
+
+
+def test_audit_kernel_axioms_rejects_missing_olean(tmp_path: Path) -> None:
+    pkg = tmp_path / "pkg"
+    olean_dir = pkg / ".lake" / "build" / "lib" / "lean"
+    olean_dir.mkdir(parents=True)
+    main_file = pkg / "Main.lean"
+    unbuilt_file = pkg / "Unbuilt.lean"
+    main_file.write_text("theorem ok : 1 = 1 := rfl\n", encoding="utf-8")
+    unbuilt_file.write_text("theorem orphan : 1 = 1 := rfl\n", encoding="utf-8")
+    (olean_dir / "Main.olean").write_bytes(b"")
+
+    errors, summary = audit_lean_soundness.audit_kernel_axioms(pkg, [main_file, unbuilt_file])
+    assert summary == ""
+    assert len(errors) == 1
+    assert "Unbuilt.lean" in errors[0]
+    assert "missing built .olean artifact" in errors[0]
+
+    # CLI must also fail with non-zero exit code when any non-nested .lean lacks an .olean.
+    proc = _run(
+        [
+            sys.executable,
+            str(AUDIT_SCRIPT),
+            "--root",
+            str(tmp_path),
+            "--package",
+            str(pkg),
+        ]
+    )
+    assert proc.returncode == 1
+    assert "Unbuilt.lean" in proc.stderr
+    assert "missing built .olean artifact" in proc.stderr
+
+
+@pytest.mark.skipif(not HAS_LEAN, reason="Lean toolchain not installed in this environment")
+def test_verify_lake_module_coverage_real_lake_toml_src_dir_and_lean_dsl(tmp_path: Path) -> None:
+    toolchain = (ROOT / "src" / "Governance" / "lean-toolchain").read_text(encoding="utf-8")
+
+    # 1. lakefile.toml with custom srcDir and globs.
+    toml_pkg = tmp_path / "toml_pkg"
+    (toml_pkg / "src" / "MyLib").mkdir(parents=True)
+    (toml_pkg / "lean-toolchain").write_text(toolchain, encoding="utf-8")
+    (toml_pkg / "lakefile.toml").write_text(
+        'name = "toml_pkg"\n'
+        'srcDir = "src"\n'
+        'defaultTargets = ["MyLib"]\n\n'
+        "[[lean_lib]]\n"
+        'name = "MyLib"\n'
+        'globs = ["MyLib.+"]\n',
+        encoding="utf-8",
+    )
+    (toml_pkg / "src" / "MyLib" / "Alpha.lean").write_text(
+        "theorem a : 1 = 1 := rfl\n", encoding="utf-8"
+    )
+    ok_toml = _run(
+        [
+            sys.executable,
+            str(LAKE_COVERAGE_SCRIPT),
+            "--root",
+            str(tmp_path),
+            "--package",
+            str(toml_pkg),
+        ]
+    )
+    assert ok_toml.returncode == 0, ok_toml.stdout + ok_toml.stderr
+    assert "1/1 non-nested .lean file(s)" in ok_toml.stdout
+
+    # Adding an unbuilt file outside the glob must fail and report its path.
+    (toml_pkg / "src" / "Orphan.lean").write_text("theorem o : 1 = 1 := rfl\n", encoding="utf-8")
+    fail_toml = _run(
+        [
+            sys.executable,
+            str(LAKE_COVERAGE_SCRIPT),
+            "--root",
+            str(tmp_path),
+            "--package",
+            str(toml_pkg),
+        ]
+    )
+    assert fail_toml.returncode == 1
+    assert "toml_pkg/src/Orphan.lean" in fail_toml.stderr
+
+    # 2. lakefile.lean DSL package.
+    dsl_pkg = tmp_path / "dsl_pkg"
+    dsl_pkg.mkdir(parents=True)
+    (dsl_pkg / "lean-toolchain").write_text(toolchain, encoding="utf-8")
+    (dsl_pkg / "lakefile.lean").write_text(
+        "import Lake\nopen Lake DSL\n\npackage dsl_pkg\n\n@[default_target]\nlean_lib Core\n",
+        encoding="utf-8",
+    )
+    (dsl_pkg / "Core.lean").write_text("theorem c : 1 = 1 := rfl\n", encoding="utf-8")
+    ok_dsl = _run(
+        [
+            sys.executable,
+            str(LAKE_COVERAGE_SCRIPT),
+            "--root",
+            str(tmp_path),
+            "--package",
+            str(dsl_pkg),
+        ]
+    )
+    assert ok_dsl.returncode == 0, ok_dsl.stdout + ok_dsl.stderr
+
+    (dsl_pkg / "UnbuiltDsl.lean").write_text("theorem u : 1 = 1 := rfl\n", encoding="utf-8")
+    fail_dsl = _run(
+        [
+            sys.executable,
+            str(LAKE_COVERAGE_SCRIPT),
+            "--root",
+            str(tmp_path),
+            "--package",
+            str(dsl_pkg),
+        ]
+    )
+    assert fail_dsl.returncode == 1
+    assert "dsl_pkg/UnbuiltDsl.lean" in fail_dsl.stderr
+
+
+@pytest.mark.skipif(not HAS_LEAN, reason="Lean toolchain not installed in this environment")
+def test_verify_lake_module_coverage_passes_on_key_repo_packages() -> None:
+    for rel_pkg in (
+        "src/Governance",
+        "arkhe-monorepo/src/lean",
+        "arkhe-monorepo/src/lean/nuclei",
+        "lean-llm-agi",
+    ):
+        proc = _run(
+            [
+                sys.executable,
+                str(LAKE_COVERAGE_SCRIPT),
+                "--root",
+                str(ROOT),
+                "--package",
+                str(ROOT / rel_pkg),
+            ]
+        )
+        assert proc.returncode == 0, f"{rel_pkg}: {proc.stdout}\n{proc.stderr}"

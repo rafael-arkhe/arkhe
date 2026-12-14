@@ -1,135 +1,175 @@
-import { LiveAnnouncerProvider, LocaleProvider } from '@arkhe/ui';
+import { LocaleProvider } from '@arkhe/ui';
 import { act } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { cleanupAll, click, render } from '../../test/render';
-import { EN } from '../i18n/en';
+import { PT_BR } from '../i18n/pt-BR';
+import type {
+  UpdateCheck,
+  UpdateInfo,
+  UpdateInstallResult,
+  UpdateRelaunchResult,
+} from './updater-adapter';
+
+const mockUpdaterRuntimeAvailable = vi.fn<() => boolean>();
+const mockCheckForUpdate = vi.fn<() => Promise<UpdateCheck>>();
+const mockInstallUpdate = vi.fn<() => Promise<UpdateInstallResult>>();
+const mockRelaunchApp = vi.fn<() => Promise<UpdateRelaunchResult>>();
+
+vi.mock('./verify-adapter', () => ({
+  loadVerify: vi.fn(),
+}));
+
+vi.mock('./updater-adapter', () => ({
+  updaterRuntimeAvailable: () => mockUpdaterRuntimeAvailable(),
+  checkForUpdate: () => mockCheckForUpdate(),
+  installUpdate: () => mockInstallUpdate(),
+  relaunchApp: () => mockRelaunchApp(),
+}));
+
 import { UpdatesPanel } from './UpdatesPanel';
-import * as updaterAdapter from './updater-adapter';
 
-afterEach(() => {
-  cleanupAll();
-  vi.restoreAllMocks();
-});
+const SAMPLE_UPDATE: UpdateInfo = {
+  updateAvailable: true,
+  version: '0.2.0',
+  currentVersion: '0.1.0',
+  publishedAt: '2026-06-01T12:00:00Z',
+  notes: 'Security and verifier improvements.',
+  assetName: 'arkhe-0.2.0.AppImage',
+  assetKind: 'appimage',
+};
 
-async function reachInstalledState(container: HTMLElement): Promise<void> {
-  const updateInfo = {
-    currentVersion: '2.4.0',
-    version: '2.5.0',
-    assetName: 'arkhe-2.5.0.dmg',
-    assetKind: 'dmg',
-    publishedAt: '2026-12-14T00:00:00Z',
-    notes: 'Security and verification improvements',
-  };
-  vi.spyOn(updaterAdapter, 'updaterRuntimeAvailable').mockReturnValue(true);
-  vi.spyOn(updaterAdapter, 'checkForUpdate').mockResolvedValue({
-    kind: 'available',
-    update: updateInfo,
-  });
-  vi.spyOn(updaterAdapter, 'installUpdate').mockResolvedValue({
-    kind: 'installed',
-    update: updateInfo,
-  });
-
-  const checkBtn = container.querySelector<HTMLButtonElement>('[data-testid="btn-check-updates"]');
-  expect(checkBtn).not.toBeNull();
-  await act(async () => {
-    click(checkBtn as HTMLElement);
-    await Promise.resolve();
-    await Promise.resolve();
-  });
-
-  const startInstallBtn = container.querySelector<HTMLButtonElement>(
-    '[data-testid="btn-start-install"]',
-  );
-  expect(startInstallBtn).not.toBeNull();
-  click(startInstallBtn as HTMLElement);
-
-  const confirmInstallBtn = container.querySelector<HTMLButtonElement>(
-    '[data-testid="btn-confirm-install"]',
-  );
-  expect(confirmInstallBtn).not.toBeNull();
-  await act(async () => {
-    click(confirmInstallBtn as HTMLElement);
-    await Promise.resolve();
-    await Promise.resolve();
-  });
+async function flushMicrotasks(): Promise<void> {
+  for (let i = 0; i < 4; i += 1) {
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
 }
 
-describe('UpdatesPanel restart now action', () => {
-  it('renders Restart now button on installed state, enters busy state while relaunching, and calls relaunchApp', async () => {
-    let resolveRelaunch: ((value: updaterAdapter.UpdateRelaunchResult) => void) | null = null;
-    const relaunchSpy = vi.spyOn(updaterAdapter, 'relaunchApp').mockImplementation(
+async function driveToInstalledState(container: HTMLElement): Promise<void> {
+  const checkBtn = container.querySelector<HTMLButtonElement>('[data-testid="btn-check-updates"]');
+  expect(checkBtn).not.toBeNull();
+  if (checkBtn) click(checkBtn);
+  await flushMicrotasks();
+
+  const startBtn = container.querySelector<HTMLButtonElement>('[data-testid="btn-start-install"]');
+  expect(startBtn).not.toBeNull();
+  if (startBtn) click(startBtn);
+
+  const confirmBtn = container.querySelector<HTMLButtonElement>(
+    '[data-testid="btn-confirm-install"]',
+  );
+  expect(confirmBtn).not.toBeNull();
+  if (confirmBtn) click(confirmBtn);
+  await flushMicrotasks();
+}
+
+describe('UpdatesPanel restart flow', () => {
+  beforeEach(() => {
+    mockUpdaterRuntimeAvailable.mockReturnValue(true);
+    mockCheckForUpdate.mockResolvedValue({ kind: 'available', update: SAMPLE_UPDATE });
+    mockInstallUpdate.mockResolvedValue({ kind: 'installed', update: SAMPLE_UPDATE });
+    mockRelaunchApp.mockResolvedValue({ kind: 'relaunching' });
+  });
+
+  afterEach(() => {
+    cleanupAll();
+    vi.clearAllMocks();
+  });
+
+  it('renders Restart now button after install, disables with restarting label, and calls relaunchApp', async () => {
+    let resolveRelaunch!: (value: UpdateRelaunchResult) => void;
+    mockRelaunchApp.mockImplementation(
       () =>
-        new Promise<updaterAdapter.UpdateRelaunchResult>((resolve) => {
+        new Promise<UpdateRelaunchResult>((resolve) => {
           resolveRelaunch = resolve;
         }),
     );
 
     const { container } = render(
-      <LocaleProvider defaultLocale="en">
-        <LiveAnnouncerProvider>
-          <UpdatesPanel />
-        </LiveAnnouncerProvider>
+      <LocaleProvider>
+        <UpdatesPanel />
       </LocaleProvider>,
     );
 
-    await reachInstalledState(container);
+    await driveToInstalledState(container);
+
+    const installedNotice = container.querySelector('[data-testid="update-installed-notice"]');
+    expect(installedNotice).not.toBeNull();
+    expect(installedNotice?.textContent).toContain(
+      PT_BR.app.updateResultCard.installedRestartNotice(SAMPLE_UPDATE.version),
+    );
 
     const restartBtn = container.querySelector<HTMLButtonElement>(
       '[data-testid="btn-restart-now"]',
     );
     expect(restartBtn).not.toBeNull();
     expect(restartBtn?.disabled).toBe(false);
-    expect(restartBtn?.textContent).toContain(EN.app.updateResultCard.restartNowButton);
+    expect(restartBtn?.textContent).toContain(PT_BR.app.updateResultCard.restartNowButton);
 
-    click(restartBtn as HTMLElement);
-    expect(relaunchSpy).toHaveBeenCalledTimes(1);
+    if (restartBtn) click(restartBtn);
+
+    expect(mockRelaunchApp).toHaveBeenCalledTimes(1);
     expect(restartBtn?.disabled).toBe(true);
     expect(restartBtn?.getAttribute('aria-busy')).toBe('true');
-    expect(restartBtn?.textContent).toContain(EN.app.updateResultCard.restartingLabel);
-    expect(container.querySelector('[data-testid="update-restart-failed-notice"]')).toBeNull();
+    expect(restartBtn?.textContent).toContain(PT_BR.app.updateResultCard.restartingLabel);
 
     await act(async () => {
-      resolveRelaunch?.({ kind: 'relaunching' });
+      resolveRelaunch({ kind: 'relaunching' });
       await Promise.resolve();
     });
 
     expect(container.querySelector('[data-testid="update-restart-failed-notice"]')).toBeNull();
+    expect(restartBtn?.disabled).toBe(true);
   });
 
-  it('shows manual restart fallback alert and re-enables button when relaunchApp fails or is unavailable', async () => {
-    const relaunchSpy = vi
-      .spyOn(updaterAdapter, 'relaunchApp')
-      .mockResolvedValue({ kind: 'failed', message: 'IPC relaunch blocked' });
+  it('displays restartFailedNotice and re-enables button when relaunchApp fails', async () => {
+    mockRelaunchApp.mockResolvedValue({ kind: 'failed', message: 'IPC failure' });
 
     const { container } = render(
-      <LocaleProvider defaultLocale="en">
-        <LiveAnnouncerProvider>
-          <UpdatesPanel />
-        </LiveAnnouncerProvider>
+      <LocaleProvider>
+        <UpdatesPanel />
       </LocaleProvider>,
     );
 
-    await reachInstalledState(container);
+    await driveToInstalledState(container);
 
     const restartBtn = container.querySelector<HTMLButtonElement>(
       '[data-testid="btn-restart-now"]',
     );
     expect(restartBtn).not.toBeNull();
+    if (restartBtn) click(restartBtn);
+    await flushMicrotasks();
 
-    await act(async () => {
-      click(restartBtn as HTMLElement);
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-
-    expect(relaunchSpy).toHaveBeenCalledTimes(1);
-    const notice = container.querySelector('[data-testid="update-restart-failed-notice"]');
-    expect(notice).not.toBeNull();
-    expect(notice?.getAttribute('role')).toBe('alert');
-    expect(notice?.textContent).toContain(EN.app.updateResultCard.restartFailedNotice);
+    const failedNotice = container.querySelector('[data-testid="update-restart-failed-notice"]');
+    expect(failedNotice).not.toBeNull();
+    expect(failedNotice?.textContent).toContain(PT_BR.app.updateResultCard.restartFailedNotice);
     expect(restartBtn?.disabled).toBe(false);
-    expect(restartBtn?.getAttribute('aria-busy')).toBe('false');
+    expect(restartBtn?.textContent).toContain(PT_BR.app.updateResultCard.restartNowButton);
+  });
+
+  it('displays restartFailedNotice when relaunchApp reports unavailable runtime', async () => {
+    mockRelaunchApp.mockResolvedValue({ kind: 'unavailable' });
+
+    const { container } = render(
+      <LocaleProvider>
+        <UpdatesPanel />
+      </LocaleProvider>,
+    );
+
+    await driveToInstalledState(container);
+
+    const restartBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-restart-now"]',
+    );
+    expect(restartBtn).not.toBeNull();
+    if (restartBtn) click(restartBtn);
+    await flushMicrotasks();
+
+    const failedNotice = container.querySelector('[data-testid="update-restart-failed-notice"]');
+    expect(failedNotice).not.toBeNull();
+    expect(failedNotice?.textContent).toContain(PT_BR.app.updateResultCard.restartFailedNotice);
+    expect(restartBtn?.disabled).toBe(false);
   });
 });

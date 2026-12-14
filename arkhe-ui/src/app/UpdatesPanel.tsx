@@ -118,6 +118,7 @@ export function UpdatesPanel() {
 
   const [checkResult, setCheckResult] = useState<UpdateCheck | null>(null);
   const [installState, setInstallState] = useState<InstallState>({ kind: 'idle' });
+  const [relaunchState, setRelaunchState] = useState<'idle' | 'restarting' | 'failed'>('idle');
   const [checkDetailsOpen, setCheckDetailsOpen] = useState(false);
   const [installDetailsOpen, setInstallDetailsOpen] = useState(false);
 
@@ -139,6 +140,7 @@ export function UpdatesPanel() {
     setCheckDetailsOpen(false);
     setInstallDetailsOpen(false);
     setInstallState({ kind: 'idle' });
+    setRelaunchState('idle');
     installSeqRef.current += 1;
 
     if (!updaterRuntimeAvailable()) {
@@ -178,6 +180,7 @@ export function UpdatesPanel() {
   const handleRunInstall = useCallback(async (update: UpdateInfo) => {
     const seq = ++installSeqRef.current;
     setInstallDetailsOpen(false);
+    setRelaunchState('idle');
     setInstallState({ kind: 'installing', progress: null });
 
     const result = await installUpdate(
@@ -209,29 +212,14 @@ export function UpdatesPanel() {
   }, []);
 
   const handleRelaunch = useCallback(async () => {
-    setInstallState((prev) =>
-      prev.kind === 'installed'
-        ? { ...prev, relaunchStatus: 'relaunching', relaunchError: undefined }
-        : prev,
-    );
-
+    if (relaunchState === 'restarting') return;
+    setRelaunchState('restarting');
     const result = await relaunchApp();
     if (!mountedRef.current) return;
-
-    if (result.kind === 'relaunching') {
-      return;
+    if (result.kind !== 'relaunching') {
+      setRelaunchState('failed');
     }
-
-    setInstallState((prev) =>
-      prev.kind === 'installed'
-        ? {
-            ...prev,
-            relaunchStatus: 'failed',
-            relaunchError: result.kind === 'failed' ? result.message : undefined,
-          }
-        : prev,
-    );
-  }, []);
+  }, [relaunchState]);
 
   const { updatesCard, updateResultCard, technicalDetails } = catalog.app;
 
@@ -361,9 +349,7 @@ export function UpdatesPanel() {
     }
 
     if (installState.kind === 'installed') {
-      const isRelaunching = installState.relaunchStatus === 'relaunching';
-      const relaunchFailed = installState.relaunchStatus === 'failed';
-
+      const isRestarting = relaunchState === 'restarting';
       return (
         <div className="app-update__footer">
           <div
@@ -375,42 +361,40 @@ export function UpdatesPanel() {
             <span className="app-update__progress-label">
               {updateResultCard.installedRestartNotice(installState.version)}
             </span>
+            <div className="app-update__actions app-update__actions--inline">
+              <Button
+                type="button"
+                variant="primary"
+                data-testid="btn-restart-now"
+                disabled={isRestarting}
+                aria-busy={isRestarting ? 'true' : undefined}
+                onClick={() => {
+                  void handleRelaunch();
+                }}
+              >
+                <RotateCcw
+                  size={15}
+                  strokeWidth={1.75}
+                  className={isRestarting ? 'app-spinner' : undefined}
+                  aria-hidden="true"
+                />
+                <span>
+                  {isRestarting
+                    ? updateResultCard.restartingLabel
+                    : updateResultCard.restartNowButton}
+                </span>
+              </Button>
+            </div>
           </div>
-
-          {relaunchFailed && (
+          {relaunchState === 'failed' && (
             <div
-              className="app-update__error"
+              className="app-update__notice app-update__notice--restart-fallback"
               role="alert"
               data-testid="update-restart-failed-notice"
             >
-              <p className="app-result__cause">{updateResultCard.restartFailedNotice}</p>
+              <p className="ovb-text-muted">{updateResultCard.restartFailedNotice}</p>
             </div>
           )}
-
-          <div className="app-update__actions">
-            <Button
-              type="button"
-              variant="primary"
-              data-testid="btn-restart-now"
-              aria-busy={isRelaunching ? 'true' : 'false'}
-              disabled={isRelaunching}
-              onClick={() => {
-                void handleRelaunch();
-              }}
-            >
-              <RotateCcw
-                size={15}
-                strokeWidth={1.75}
-                className={isRelaunching ? 'app-spinner' : undefined}
-                aria-hidden="true"
-              />
-              <span>
-                {isRelaunching
-                  ? updateResultCard.restartingLabel
-                  : updateResultCard.restartNowButton}
-              </span>
-            </Button>
-          </div>
         </div>
       );
     }

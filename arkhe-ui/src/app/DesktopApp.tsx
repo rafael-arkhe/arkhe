@@ -1,11 +1,10 @@
 import { TabPanel, useLiveAnnouncer, useLocale } from '@arkhe/ui';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { ActiveTrustRootStrip } from './ActiveTrustRootStrip';
 import { type GgufSessionModel, GgufWorkbenchView } from './GgufWorkbenchView';
 import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
-import { TrustRootDrawer } from './TrustRootDrawer';
 import { TrustRootProvider, useOptionalTrustRoots, useTrustRoots } from './TrustRootProvider';
-import { TrustRootSelector } from './TrustRootSelector';
 import { TrustRootsView } from './TrustRootsView';
 import { UpdatesView } from './UpdatesView';
 import { VerifierShell, type VerifierShellTab } from './VerifierShell';
@@ -38,11 +37,7 @@ function DesktopAppShell() {
   }, [activeProfile.id, activeProfile.trustRootJson]);
 
   const openTrustRoots = useCallback(() => {
-    setDrawerOpen(true);
-  }, []);
-
-  const closeTrustRoots = useCallback(() => {
-    setDrawerOpen(false);
+    setActiveTab('trust-roots');
   }, []);
 
   const handleAddOrUpdateGgufModel = useCallback((model: GgufSessionModel) => {
@@ -193,41 +188,30 @@ function DesktopAppShell() {
                 onTrustRootJsonChange={setLegacyTrustRootJson}
               />
             }
-            defaultManualEditorOpen
-            onAnnounceResult={(message) => {
-              if (message) {
-                announce(message, 'polite');
-              }
-            }}
-          />
-        </TabPanel>
+          }}
+        />
+      </TabPanel>
 
-        <TabPanel value="gguf">
-          <GgufWorkbenchView
-            models={ggufModels}
-            selectedModelId={selectedGgufModelId}
-            onAddOrUpdateModel={handleAddOrUpdateGgufModel}
-            onSelectModel={setSelectedGgufModelId}
-            defaultTrustRootJson={activeProfile.trustRootJson}
-          />
-        </TabPanel>
+      <TabPanel value="gguf">
+        <GgufWorkbenchView
+          models={ggufModels}
+          selectedModelId={selectedGgufModelId}
+          onAddOrUpdateModel={handleAddOrUpdateGgufModel}
+          onSelectModel={setSelectedGgufModelId}
+          defaultTrustRootJson={activeProfile.trustRootJson}
+          verifyApi={wasm.kind === 'ready' ? wasm.api : null}
+          onOpenTrustRoots={openTrustRoots}
+        />
+      </TabPanel>
 
-        <TabPanel value="trust-roots">
-          <TrustRootsView verifyApi={wasm.kind === 'ready' ? wasm.api : null} />
-        </TabPanel>
+      <TabPanel value="trust-roots">
+        <TrustRootsView verifyApi={wasm.kind === 'ready' ? wasm.api : null} />
+      </TabPanel>
 
-        <TabPanel value="updates">
-          <UpdatesView />
-        </TabPanel>
-      </VerifierShell>
-
-      <TrustRootDrawer
-        open={drawerOpen}
-        onClose={closeTrustRoots}
-        verifyApi={wasm.kind === 'ready' ? wasm.api : null}
-        fallbackFocusRef={topbarTriggerRef}
-      />
-    </>
+      <TabPanel value="updates">
+        <UpdatesView />
+      </TabPanel>
+    </VerifierShell>
   );
 }
 
