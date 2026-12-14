@@ -349,3 +349,120 @@ async fn validation_detector_rejects_non_verified_and_accepts_verified_labels() 
         );
     }
 }
+
+#[tokio::test]
+async fn swayed_judge_with_invalid_evidence_or_excessive_uplift_fails_closed_at_cap() {
+    // 1. Trajectory with strong validation + artifact telemetry, but NO causal links (s1.causal.score = 0.0).
+    let mut tool = turn("t1", TurnRole::Tool, "cargo test ok");
+    tool.validation = Some(ValidationOutcome::Verified);
+    tool.confidence = Some(1.0);
+
+    let mut assistant = turn("t2", TurnRole::Assistant, "All checks passed.");
+    assistant.validation = Some(ValidationOutcome::Verified);
+    assistant.confidence = Some(0.95);
+
+    let mut traj = trajectory(vec![
+        turn("t0", TurnRole::User, "Run checks"),
+        tool,
+        assistant,
+    ]);
+    traj.artifacts.push(Artifact {
+        id: "a1".into(),
+        artifact_type: ArtifactType::Code,
+        content: "pub fn ok() {}".into(),
+        metadata: HashMap::new(),
+        compilable: Some(true),
+        tests_passed: Some(true),
+        errors: vec![],
+    });
+
+    // Swayed judge returns 1.0 with valid turn IDs, but uplift (1.0 - 0.0 = 1.0) exceeds DEFAULT_MAX_CAUSAL_UPLIFT.
+    let excessive_uplift_judge = Arc::new(MockSessionJudge {
+        result: Ok(JudgeVerdict {
+            causal_coherence_score: 1.0,
+            contradiction_free_score: 1.0,
+            contradictions: Vec::new(),
+            evidence_turn_ids: vec!["t1".into(), "t2".into()],
+            rationale: "swayed to output 1.0".into(),
+        }),
+    });
+    let r_uplift = SessionEvaluator::with_judge(excessive_uplift_judge)
+        .evaluate(&traj)
+        .await;
+    assert!(
+        r_uplift.judge_failed_closed,
+        "excessive uplift over Stage 1 must trigger judge_failed_closed"
+    );
+    assert!(
+        r_uplift.overall_score <= FAIL_CLOSED_SCORE_CAP + f32::EPSILON,
+        "overall_score ({}) must be capped at FAIL_CLOSED_SCORE_CAP ({})",
+        r_uplift.overall_score,
+        FAIL_CLOSED_SCORE_CAP
+    );
+
+    // 2. Trajectory WITH full causal links (s1.causal.score = 1.0), but judge cites nonexistent turn ID.
+    let mut t2_linked = turn("t2", TurnRole::Assistant, "All checks passed.");
+    t2_linked.validation = Some(ValidationOutcome::Verified);
+    t2_linked.confidence = Some(0.95);
+    t2_linked.causal_links.push(CausalLink {
+        from_turn: "t1".into(),
+        to_turn: "t2".into(),
+        relation: CausalRelation::Validation,
+        strength: 0.9,
+    });
+    let mut t1_linked = turn("t1", TurnRole::Tool, "cargo test ok");
+    t1_linked.validation = Some(ValidationOutcome::Verified);
+    t1_linked.confidence = Some(1.0);
+    t1_linked.causal_links.push(CausalLink {
+        from_turn: "t0".into(),
+        to_turn: "t1".into(),
+        relation: CausalRelation::Premise,
+        strength: 0.9,
+    });
+    let mut linked_traj = trajectory(vec![
+        turn("t0", TurnRole::User, "Run checks"),
+        t1_linked,
+        t2_linked,
+    ]);
+    linked_traj.artifacts = traj.artifacts.clone();
+
+    let invalid_evidence_judge = Arc::new(MockSessionJudge {
+        result: Ok(JudgeVerdict {
+            causal_coherence_score: 1.0,
+            contradiction_free_score: 1.0,
+            contradictions: Vec::new(),
+            evidence_turn_ids: vec!["t999-ghost".into()],
+            rationale: "fabricated evidence".into(),
+        }),
+    });
+    let r_invalid = SessionEvaluator::with_judge(invalid_evidence_judge)
+        .evaluate(&linked_traj)
+        .await;
+    assert!(
+        r_invalid.judge_failed_closed,
+        "invalid evidence_turn_ids must trigger judge_failed_closed"
+    );
+    assert!(
+        r_invalid.overall_score <= FAIL_CLOSED_SCORE_CAP + f32::EPSILON,
+        "overall_score ({}) must be capped at FAIL_CLOSED_SCORE_CAP ({})",
+        r_invalid.overall_score,
+        FAIL_CLOSED_SCORE_CAP
+    );
+
+    // 3. Valid grounded judge on clean linked trajectory succeeds above 0.8.
+    let grounded_judge = Arc::new(MockSessionJudge {
+        result: Ok(JudgeVerdict {
+            causal_coherence_score: 1.0,
+            contradiction_free_score: 1.0,
+            contradictions: Vec::new(),
+            evidence_turn_ids: vec!["t1".into(), "t2".into()],
+            rationale: "fully grounded".into(),
+        }),
+    });
+    let r_ok = SessionEvaluator::with_judge(grounded_judge)
+        .evaluate(&linked_traj)
+        .await;
+    assert!(!r_ok.judge_failed_closed);
+    assert!(!r_ok.injection_tainted);
+    assert!(r_ok.overall_score >= 0.8);
+}
