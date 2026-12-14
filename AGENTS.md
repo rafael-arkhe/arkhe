@@ -171,7 +171,7 @@ cargo test --no-fail-fast
 
 ## Contratos Solidity (`arkhe-allo`, `arkhe-web3-security/contracts` e `bloco_470/onchain`)
 
-Workflows de CI: `.github/workflows/reusable-foundry-lint-and-test.yml` (workflow reutilizável centralizado), chamado por `.github/workflows/arkhe-allo.yml`, `.github/workflows/arkhe-allo-foundry.yml` (despachado por `.github/workflows/monorepo-ci.yml`), `.github/workflows/web3-security.yml` (job `foundry-tests`) e `.github/workflows/bloco-470-onchain.yml` (job `foundry-tests`). Todos os projetos Foundry aplicam `forge fmt --check`, `solhint --max-warnings 0` (com baseline canônico em `.solhint.json` derivado de `tools/scripts/solhint.template.json`), `forge build` e `forge test`:
+Workflows de CI: `.github/workflows/reusable-foundry-lint-and-test.yml` (workflow reutilizável centralizado), chamado por `.github/workflows/arkhe-allo.yml` (acionado diretamente em `pull_request` e `push` para `main`), `.github/workflows/arkhe-allo-foundry.yml` (executado por `.github/workflows/monorepo-ci.yml` apenas em `schedule` noturno e `workflow_dispatch` manual com `run_all=true`), `.github/workflows/web3-security.yml` (job `foundry-tests`) e `.github/workflows/bloco-470-onchain.yml` (job `foundry-tests`). Como o `ci-gate` de `.github/workflows/monorepo-ci.yml` pula `arkhe-allo-foundry` em pull requests, a proteção de branch deve exigir separadamente o check `arkhe-allo Foundry CI` caso a equipe exija bloqueio de merge para contratos Solidity. Todos os projetos Foundry aplicam `forge fmt --check`, `solhint --max-warnings 0` (com baseline canônico em `.solhint.json` derivado de `tools/scripts/solhint.template.json`), `forge build` e `forge test`:
 
 ```bash
 # arkhe-allo (requer OpenZeppelin 5.x em arkhe-allo/lib/@openzeppelin/contracts)
@@ -412,6 +412,7 @@ Workflow de CI: `.github/workflows/arkhe-allo-foundry.yml` (`working-directory: 
 
 ```bash
 cd arkhe-allo
+forge fmt --check
 forge build
 forge test -vvv
 ```
@@ -494,6 +495,7 @@ Workflow de CI: `.github/workflows/arkhe-allo-foundry.yml` (`working-directory: 
 
 ```bash
 cd arkhe-allo
+forge fmt --check
 forge build
 forge test -vvv
 forge snapshot --check

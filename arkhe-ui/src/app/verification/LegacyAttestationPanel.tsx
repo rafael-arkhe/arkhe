@@ -7,7 +7,7 @@ import {
   Textarea,
   useLocale,
 } from '@arkhe/ui';
-import { ChevronDown, ChevronRight, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Copy, Download, X } from 'lucide-react';
 import {
   type FormEvent,
   type ReactNode,
@@ -85,11 +85,32 @@ export function LegacyAttestationPanel({
   const catalogRef = useRef(catalog);
   catalogRef.current = catalog;
 
-  const [uncontrolledAttestation, setUncontrolledAttestation] = useState(initialAttestationJson);
-  const [uncontrolledTrustRoot, setUncontrolledTrustRoot] = useState(initialTrustRootJson);
+  const isAttestationControlled =
+    controlledAttestation !== undefined && onAttestationJsonChange !== undefined;
+  const isTrustRootControlled =
+    controlledTrustRoot !== undefined && onTrustRootJsonChange !== undefined;
 
-  const attestationJson = controlledAttestation ?? uncontrolledAttestation;
-  const trustRootJson = controlledTrustRoot ?? uncontrolledTrustRoot;
+  const [uncontrolledAttestation, setUncontrolledAttestation] = useState(
+    controlledAttestation ?? initialAttestationJson,
+  );
+  const [uncontrolledTrustRoot, setUncontrolledTrustRoot] = useState(
+    controlledTrustRoot ?? initialTrustRootJson,
+  );
+
+  useEffect(() => {
+    if (!isAttestationControlled && controlledAttestation !== undefined) {
+      setUncontrolledAttestation(controlledAttestation);
+    }
+  }, [isAttestationControlled, controlledAttestation]);
+
+  useEffect(() => {
+    if (!isTrustRootControlled && controlledTrustRoot !== undefined) {
+      setUncontrolledTrustRoot(controlledTrustRoot);
+    }
+  }, [isTrustRootControlled, controlledTrustRoot]);
+
+  const attestationJson = isAttestationControlled ? controlledAttestation : uncontrolledAttestation;
+  const trustRootJson = isTrustRootControlled ? controlledTrustRoot : uncontrolledTrustRoot;
 
   const setAttestationJson = useCallback(
     (next: string) => {
@@ -124,17 +145,24 @@ export function LegacyAttestationPanel({
     trustRoot: string;
   } | null>(null);
   const [failure, setFailure] = useState<MappedError | null>(null);
+  const [copiedReport, setCopiedReport] = useState(false);
+  const [exportAnnouncement, setExportAnnouncement] = useState('');
 
   const [attestationTouched, setAttestationTouched] = useState(false);
   const [trustRootTouched, setTrustRootTouched] = useState(false);
 
   const mountedRef = useRef(true);
   const seqRef = useRef(0);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -202,6 +230,12 @@ export function LegacyAttestationPanel({
           attestation: nextAttestation,
           trustRoot: nextTrustRoot,
         });
+        setCopiedReport(false);
+        setExportAnnouncement('');
+        if (copyTimerRef.current !== null) {
+          clearTimeout(copyTimerRef.current);
+          copyTimerRef.current = null;
+        }
         setFailure(null);
         setVerifying(false);
 
@@ -230,6 +264,12 @@ export function LegacyAttestationPanel({
         if (!mountedRef.current || seqRef.current !== seq) return;
         setReport(null);
         setReportInputsSnapshot(null);
+        setCopiedReport(false);
+        setExportAnnouncement('');
+        if (copyTimerRef.current !== null) {
+          clearTimeout(copyTimerRef.current);
+          copyTimerRef.current = null;
+        }
         setFailure(mapVerificationError(error, catalogRef.current));
         setVerifying(false);
         onAnnounceResult?.('');
@@ -370,6 +410,85 @@ export function LegacyAttestationPanel({
       ? { status: 'error' as const, label: catalog.app.reportCard.verdicts.error }
       : { status: 'partial' as const, label: catalog.app.reportCard.verdicts.partial };
   }, [report, catalog]);
+
+  const serializeReportJson = useCallback(() => {
+    if (!report || !reportVerdict) return null;
+    return JSON.stringify(
+      {
+        ok: report.ok,
+        verdict: reportVerdict.status,
+        stale: isReportStale,
+        stages: {
+          sha256: report.sha256,
+          signature: report.signature,
+          inclusion: report.inclusion,
+          quorum: report.quorum,
+        },
+        error: report.error,
+      },
+      null,
+      2,
+    );
+  }, [report, reportVerdict, isReportStale]);
+
+  const onCopyReportJson = useCallback(() => {
+    const serialized = serializeReportJson();
+    if (!serialized) return;
+
+    const announceFailure = () => {
+      if (!mountedRef.current) return;
+      setCopiedReport(false);
+      const message = catalogRef.current.app.reportCard.copyJsonErrorAnnouncement;
+      setExportAnnouncement(message);
+      onAnnounceResult?.(message);
+    };
+
+    const announceSuccess = () => {
+      if (!mountedRef.current) return;
+      setCopiedReport(true);
+      const message = catalogRef.current.app.reportCard.copyJsonSuccessAnnouncement;
+      setExportAnnouncement(message);
+      onAnnounceResult?.(message);
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = setTimeout(() => {
+        if (mountedRef.current) {
+          setCopiedReport(false);
+        }
+      }, 1500);
+    };
+
+    if (typeof navigator === 'undefined' || typeof navigator.clipboard?.writeText !== 'function') {
+      announceFailure();
+      return;
+    }
+
+    try {
+      void Promise.resolve(navigator.clipboard.writeText(serialized)).then(
+        announceSuccess,
+        announceFailure,
+      );
+    } catch {
+      announceFailure();
+    }
+  }, [serializeReportJson, onAnnounceResult]);
+
+  const onDownloadReportJson = useCallback(() => {
+    const serialized = serializeReportJson();
+    if (!serialized) return;
+    const filename = 'arkhe-attestation-report.json';
+    const blob = new Blob([serialized], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    link.click();
+    URL.revokeObjectURL(url);
+    const message = catalogRef.current.app.reportCard.downloadJsonAnnouncement(filename);
+    setExportAnnouncement(message);
+    onAnnounceResult?.(message);
+  }, [serializeReportJson, onAnnounceResult]);
 
   return (
     <section className="ovb-legacy">
@@ -590,9 +709,44 @@ export function LegacyAttestationPanel({
           <div className="ovb-card__header ovb-card__header--bordered">
             <h2 className="ovb-card__title">{catalog.app.reportCard.title}</h2>
             <div className="app-result__badges">
+              <button
+                type="button"
+                className="ovb-btn ovb-btn--secondary ovb-btn--compact"
+                data-testid="btn-copy-legacy-report-json"
+                onClick={onCopyReportJson}
+              >
+                {copiedReport ? (
+                  <Check size={14} strokeWidth={1.75} aria-hidden="true" />
+                ) : (
+                  <Copy size={14} strokeWidth={1.75} aria-hidden="true" />
+                )}
+                <span>
+                  {copiedReport
+                    ? catalog.app.reportCard.copiedJsonButton
+                    : catalog.app.reportCard.copyJsonButton}
+                </span>
+              </button>
+              <button
+                type="button"
+                className="ovb-btn ovb-btn--secondary ovb-btn--compact"
+                data-testid="btn-download-legacy-report-json"
+                onClick={onDownloadReportJson}
+              >
+                <Download size={14} strokeWidth={1.75} aria-hidden="true" />
+                <span>{catalog.app.reportCard.downloadJsonButton}</span>
+              </button>
               {isReportStale && <Badge status="pending">{catalog.app.desktop.staleBadge}</Badge>}
               <Badge status={reportVerdict.status}>{reportVerdict.label}</Badge>
             </div>
+            <span
+              className="sr-only"
+              data-testid="legacy-report-export-status"
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+            >
+              {exportAnnouncement}
+            </span>
           </div>
           <ol className="ovb-phases">
             {legacyStages.map((stage) => {

@@ -8,7 +8,6 @@ on:
       - '.github/workflows/arkhe-allo.yml'
       - '.github/workflows/reusable-foundry-lint-and-test.yml'
   pull_request:
-    branches: [main]
     paths:
       - 'arkhe-allo/**'
       - '.github/workflows/arkhe-allo.yml'
