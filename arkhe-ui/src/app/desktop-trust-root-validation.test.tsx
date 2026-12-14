@@ -150,11 +150,19 @@ describe('DesktopApp trustRootJson validation debounce and AbortSignal cancellat
       await Promise.resolve();
     });
 
-    // Locate trust-root manager textarea in TrustRootsView
+    // Built-in preset is read-only; duplicate as custom profile to unlock editing
     const textarea = container.querySelector<HTMLTextAreaElement>(
       '[data-testid="trust-root-manager-json"]',
     );
     expect(textarea).not.toBeNull();
+    expect(textarea?.readOnly).toBe(true);
+
+    const duplicateBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="trust-root-duplicate-btn"]',
+    );
+    expect(duplicateBtn).not.toBeNull();
+    click(duplicateBtn as HTMLButtonElement);
+    expect(textarea?.readOnly).toBe(false);
 
     // Type 10 rapid keystrokes within < 250ms intervals
     for (let i = 1; i <= 10; i++) {
