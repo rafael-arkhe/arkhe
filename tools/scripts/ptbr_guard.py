@@ -15,6 +15,7 @@ Uso:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -191,6 +192,8 @@ EN_STOPWORDS = {
 }
 
 PT_DIACRITIC_RE = re.compile(r"[áàâãéêíóôõúçÁÀÂÃÉÊÍÓÔÕÚÇ]")
+SHA256_MANIFEST_LINE_RE = re.compile(r"^([0-9a-fA-F]{64})\s+\*?(.+)$")
+SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 
 
 @dataclass(frozen=True)
@@ -571,12 +574,121 @@ def _is_test_file(name: str) -> bool:
 
 
 def _is_governed_doc(rel: str, name: str) -> bool:
-    return (
-        rel.count("/") == 0
-        or rel.startswith("docs/")
-        or rel.startswith("spec/")
-        or name == "README.md"
-    )
+    if name in DEFAULT_EXCLUDED_DOC_NAMES:
+        return False
+    parts = rel.split("/")
+    if any(part in DEFAULT_IGNORED_DIRS for part in parts[:-1]):
+        return False
+    return rel.lower().endswith(".md")
+
+
+def _file_matches_sha256(path: Path, expected_digest: str) -> bool:
+    try:
+        actual = hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return False
+    return actual == expected_digest.lower()
+
+
+def _discover_sealed_files(files: list[Path], repo_root: Path) -> set[str]:
+    """Descobre arquivos selados por MANIFEST.sha256 ou T0.json com verificação SHA-256."""
+    sealed: set[str] = set()
+    resolved_root = repo_root.resolve()
+
+    for fpath in files:
+        if fpath.name == "MANIFEST.sha256":
+            text = _read_text_safe(fpath)
+            if text is None:
+                continue
+            for raw_line in text.splitlines():
+                line = raw_line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                match = SHA256_MANIFEST_LINE_RE.match(line)
+                if not match:
+                    continue
+                digest, rel_entry = match.group(1), match.group(2).strip()
+                target = (fpath.parent / rel_entry).resolve()
+                if not target.is_file() or not target.is_relative_to(resolved_root):
+                    continue
+                if _file_matches_sha256(target, digest):
+                    sealed.add(target.relative_to(resolved_root).as_posix())
+        elif fpath.name == "T0.json":
+            text = _read_text_safe(fpath)
+            if text is None:
+                continue
+            try:
+                data = json.loads(text)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(data, dict):
+                continue
+            artifacts = data.get("artifacts")
+            if not isinstance(artifacts, list):
+                continue
+            for artifact in artifacts:
+                if not isinstance(artifact, dict):
+                    continue
+                rel_entry = artifact.get("path")
+                digest = artifact.get("sha256")
+                if (
+                    not isinstance(rel_entry, str)
+                    or not rel_entry.strip()
+                    or not isinstance(digest, str)
+                    or not SHA256_HEX_RE.match(digest.strip())
+                ):
+                    continue
+                target = (fpath.parent / rel_entry.strip()).resolve()
+                if not target.is_file() or not target.is_relative_to(resolved_root):
+                    continue
+                if _file_matches_sha256(target, digest.strip()):
+                    sealed.add(target.relative_to(resolved_root).as_posix())
+
+    return sealed
+
+
+def _discover_i18n_mirrors(repo_root: Path) -> set[str]:
+    """Lê docs/i18n-manifest.json e isenta espelhos cujo par canônico em pt-BR exista."""
+    manifest_path = repo_root / "docs" / "i18n-manifest.json"
+    if not manifest_path.is_file():
+        return set()
+    text = _read_text_safe(manifest_path)
+    if text is None:
+        return set()
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        return set()
+    if not isinstance(data, dict):
+        return set()
+    pairs = data.get("pairs")
+    if not isinstance(pairs, list):
+        return set()
+
+    resolved_root = repo_root.resolve()
+    mirrors: set[str] = set()
+    for pair in pairs:
+        if not isinstance(pair, dict):
+            continue
+        canonical = pair.get("canonical")
+        mirror = pair.get("mirror")
+        if not isinstance(canonical, str) or not isinstance(mirror, str):
+            continue
+        canonical_rel = _normalize_rel_pattern(canonical)
+        mirror_rel = _normalize_rel_pattern(mirror)
+        if not canonical_rel or not mirror_rel:
+            continue
+        canonical_path = (resolved_root / canonical_rel).resolve()
+        mirror_path = (resolved_root / mirror_rel).resolve()
+        if (
+            canonical_path.is_file()
+            and canonical_path.is_relative_to(resolved_root)
+            and mirror_path.is_file()
+            and mirror_path.is_relative_to(resolved_root)
+        ):
+            mirrors.add(mirror_path.relative_to(resolved_root).as_posix())
+
+    return mirrors
 
 
 def check_pt_pt_lexicon(
@@ -863,6 +975,8 @@ def _is_portuguese_doc(text: str, preserved_terms: list[str]) -> bool:
 
     if en_score >= 5 and en_score > pt_score * 1.35 and en_density >= 0.06:
         return False
+    if en_hits >= 25 and en_hits > pt_hits and en_density >= 0.045:
+        return False
     return True
 
 
@@ -879,12 +993,16 @@ def check_docs_language(
         else GLOSSARY_SELF_FILES
     )
     docs_ignore_globs = config.docs_language_ignore_globs if config is not None else ("docs/en/**",)
+    sealed_files = _discover_sealed_files(files, repo_root)
+    i18n_mirror_files = _discover_i18n_mirrors(repo_root)
     doc_files = [
         f
         for f in files
         if f.suffix.lower() == ".md"
         and f.name not in DEFAULT_EXCLUDED_DOC_NAMES
         and _rel_posix(f, repo_root) not in glossary_files
+        and _rel_posix(f, repo_root) not in sealed_files
+        and _rel_posix(f, repo_root) not in i18n_mirror_files
         and not _matches_any_glob(_rel_posix(f, repo_root), docs_ignore_globs)
         and _is_governed_doc(_rel_posix(f, repo_root), f.name)
     ]
