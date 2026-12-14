@@ -193,6 +193,133 @@ def test_validator_rejects_ablation_without_add_control_or_insufficient_seeds(tm
         validator.validate_ablation_outputs(tmp_path, min_seeds=10)
 
 
+def _make_synthetic_ablation_regime(
+    reg_id: str,
+    *,
+    task: str,
+    n_family: int,
+    significant_holm: bool = False,
+) -> dict:
+    alpha = 0.05
+    alpha_adj = alpha / n_family
+    verdict = "interference BETTER" if significant_holm else "TIE (not significant)"
+    p_val = 0.001 if significant_holm else 0.4
+    p_holm = 0.005 if significant_holm else 0.8
+    p_bh = 0.005 if significant_holm else 0.8
+    ci_95_low = 0.02 if significant_holm else -0.02
+    ci_95_high = 0.08 if significant_holm else 0.02
+    return {
+        "id": reg_id,
+        "label": f"{reg_id} {task.upper()}",
+        "task": task,
+        "dim": 32,
+        "n_mark": 2,
+        "freeze_attn": False,
+        "n_params": 1000,
+        "baseline": {"mse_mean": 0.5, "mse_std": 0.05, "r2_mean": 0.5, "r2_std": 0.05},
+        "interference": {"mse_mean": 0.45, "mse_std": 0.05, "r2_mean": 0.55, "r2_std": 0.05},
+        "paired": {
+            "n_seeds": 10,
+            "mean_delta": 0.05 if significant_holm else 0.0,
+            "rel_reduction_pct": 10.0 if significant_holm else 0.0,
+            "p_value": p_val,
+            "p_value_holm": p_holm,
+            "p_value_bh": p_bh,
+            "p_value_adjusted": p_holm,
+            "alpha": alpha,
+            "alpha_adjusted": alpha_adj,
+            "n_comparisons": n_family,
+            "n_tests": n_family,
+            "ci_95_low": ci_95_low,
+            "ci_95_high": ci_95_high,
+            "ci_adjusted_low": ci_95_low - 0.01,
+            "ci_adjusted_high": ci_95_high + 0.01,
+            "ci_adjusted_level_pct": 100.0 * (1.0 - alpha_adj),
+            "interference_wins": 9 if significant_holm else 5,
+            "baseline_wins": 1 if significant_holm else 5,
+            "ties": 0,
+            "verdict": verdict,
+            "separated": significant_holm,
+            "verdict_holm": verdict,
+            "verdict_bh": verdict,
+            "significant_holm": significant_holm,
+            "significant_bh": significant_holm,
+            "verdict_bonferroni": verdict,
+            "significant_bonferroni": significant_holm,
+        },
+    }
+
+
+def test_validator_ablation_statistical_invariants_and_counts(tmp_path):
+    report = {
+        "status": "ok",
+        "non_finite_count": 0,
+        "seeds": list(range(10)),
+        "hyperparams": {
+            "steps": 1500,
+            "lr": 2e-3,
+            "max_grad_norm": 1.0,
+            "mtc_scope": "per-suite",
+        },
+        "suites": {
+            "stress": [
+                _make_synthetic_ablation_regime(
+                    "R0", task="mul", n_family=2, significant_holm=True
+                ),
+                _make_synthetic_ablation_regime(
+                    "R0_ADD", task="add", n_family=2, significant_holm=True
+                ),
+            ],
+            "order-trend": [
+                _make_synthetic_ablation_regime(
+                    "2-way", task="mul", n_family=1, significant_holm=False
+                ),
+            ],
+        },
+    }
+    json_path = tmp_path / "ablation_all.json"
+    stress_txt = tmp_path / "stress_results.txt"
+    order_txt = tmp_path / "order_trend.txt"
+    json_path.write_text(json.dumps(report), encoding="utf-8")
+
+    validator.emit_split_ablation_reports(json_path, stress_txt, order_txt)
+    stress_content = stress_txt.read_text(encoding="utf-8")
+    order_content = order_txt.read_text(encoding="utf-8")
+    assert "mtc_scope=per-suite" in stress_content
+    assert "adj 97.50% CI" in stress_content
+    assert "[Holm: interference BETTER]" in stress_content
+    assert "separated? (Holm)" in order_content
+
+    summary = validator.validate_ablation_outputs(tmp_path, min_seeds=10)
+    assert summary["mtc_scope"] == "per-suite"
+    assert summary["mul_regimes_total"] == 1
+    assert summary["mul_significant_holm"] == 1
+    assert summary["add_controls_total"] == 1
+    assert summary["add_false_positives_holm"] == 1
+    assert summary["add_false_positive_ids"] == ["R0_ADD"]
+
+    # Violate n_comparisons == n_tests
+    bad_n = json.loads(json.dumps(report))
+    bad_n["suites"]["stress"][0]["paired"]["n_tests"] = 99
+    json_path.write_text(json.dumps(bad_n), encoding="utf-8")
+    with pytest.raises(validator.ArtifactValidationError, match="n_comparisons==n_tests"):
+        validator.validate_ablation_outputs(tmp_path, min_seeds=10)
+
+    # Violate ci_adjusted_level_pct consistency
+    bad_ci = json.loads(json.dumps(report))
+    bad_ci["suites"]["stress"][0]["paired"]["ci_adjusted_level_pct"] = 95.0
+    json_path.write_text(json.dumps(bad_ci), encoding="utf-8")
+    with pytest.raises(validator.ArtifactValidationError, match="ci_adjusted_level_pct"):
+        validator.validate_ablation_outputs(tmp_path, min_seeds=10)
+
+    # Violate mtc_scope missing
+    bad_scope = json.loads(json.dumps(report))
+    del bad_scope["hyperparams"]["mtc_scope"]
+    json_path.write_text(json.dumps(bad_scope), encoding="utf-8")
+    with pytest.raises(validator.ArtifactValidationError, match="mtc_scope"):
+        validator.validate_ablation_outputs(tmp_path, min_seeds=10)
+
+
 def test_validator_enforces_synced_agi_safety_metrics(tmp_path):
     import agi_params
 

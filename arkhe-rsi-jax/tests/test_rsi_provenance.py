@@ -73,9 +73,41 @@ def test_build_interference_report_embeds_provenance_and_validates(tmp_path):
         repo_dir=tmp_path,
     )
     rsi_evidence.validate_provenance_envelope(ok_report)
+    assert ok_report["hyperparams"]["mtc_scope"] == "per-suite"
     assert ok_report["provenance"]["git_commit"] == ok_report["git_commit"]
     assert ok_report["provenance"]["timestamp_utc"] == ok_report["timestamp_utc"]
     assert ok_report["provenance"]["versions"] == ok_report["versions"]
+
+    hp_global = rsi_provenance.build_interference_hyperparams(
+        steps=2,
+        batch_size=256,
+        eval_n=4096,
+        lr=2e-3,
+        max_grad_norm=1.0,
+        seq_len=10,
+        alpha=0.05,
+        alpha_adjusted=0.05 / 11,
+        n_comparisons=11,
+        bootstrap_resamples=100,
+        bootstrap_seed=0,
+        mtc_scope="global",
+    )
+    assert hp_global["mtc_scope"] == "global"
+    with pytest.raises(ValueError, match="mtc_scope"):
+        rsi_provenance.build_interference_hyperparams(
+            steps=2,
+            batch_size=256,
+            eval_n=4096,
+            lr=2e-3,
+            max_grad_norm=1.0,
+            seq_len=10,
+            alpha=0.05,
+            alpha_adjusted=0.05 / 3,
+            n_comparisons=3,
+            bootstrap_resamples=100,
+            bootstrap_seed=0,
+            mtc_scope="invalid",
+        )
 
     fail_report = rsi_provenance.build_interference_report(
         status="failed",

@@ -150,12 +150,15 @@ def build_interference_hyperparams(
     n_comparisons: int,
     bootstrap_resamples: int,
     bootstrap_seed: int,
+    mtc_scope: str = "per-suite",
     weight_decay: float = 0.0,
     max_weight_norm: float = 0.0,
     warmup_steps: int = 0,
     extra: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build a standardized hyperparameter record for interference_transformer.py."""
+    if mtc_scope not in ("per-suite", "global"):
+        raise ValueError(f"mtc_scope must be 'per-suite' or 'global', got {mtc_scope!r}")
     record: dict[str, Any] = {
         "steps": int(steps),
         "batch_size": int(batch_size),
@@ -168,6 +171,7 @@ def build_interference_hyperparams(
         "n_comparisons": int(n_comparisons),
         "bootstrap_resamples": int(bootstrap_resamples),
         "bootstrap_seed": int(bootstrap_seed),
+        "mtc_scope": str(mtc_scope),
         "weight_decay": float(weight_decay),
         "max_weight_norm": float(max_weight_norm),
         "warmup_steps": int(warmup_steps),

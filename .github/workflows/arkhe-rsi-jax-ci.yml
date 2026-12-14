@@ -14,6 +14,7 @@ on:
       - 'lean-llm-agi/AGIKernelParams.lean'
       - '.github/workflows/arkhe-rsi-jax-ci.yml'
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - 'agi_params.json'
       - 'tools/scripts/sync_agi_params.py'
@@ -431,9 +432,141 @@ jobs:
         working-directory: arkhe-rsi-jax
         run: pytest -v -c pyproject.toml test_interference_transformer.py
 
+      - name: Run intermediate PR stress suite (300 steps, 3 seeds)
+        working-directory: arkhe-rsi-jax
+        run: |
+          set -euo pipefail
+          OUT_DIR=/tmp/rsi-pr-stress
+          mkdir -p "$OUT_DIR"
+          python interference_transformer.py \
+            --suite stress \
+            --steps 300 \
+            --seeds 0..2 \
+            --text-out "$OUT_DIR/stress_300.txt" \
+            --json-out "$OUT_DIR/stress_300.json"
+
+      - name: Audit stress telemetry invariants and publish step summary
+        working-directory: arkhe-rsi-jax
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json
+          import math
+          import os
+          from pathlib import Path
+
+          import rsi_evidence
+
+          json_path = Path("/tmp/rsi-pr-stress/stress_300.json")
+          report = json.loads(json_path.read_text(encoding="utf-8"))
+          rsi_evidence.validate_provenance_envelope(report)
+
+          if report.get("status") != "ok":
+              raise SystemExit(f"Stress report status != 'ok': {report.get('status')!r}")
+          if int(report.get("non_finite_count", -1)) != 0:
+              raise SystemExit(f"Non-finite values detected: {report.get('non_finite_count')}")
+
+          hp = report.get("hyperparams", {})
+          mtc_scope = hp.get("mtc_scope")
+          if mtc_scope not in ("per-suite", "global"):
+              raise SystemExit(f"Invalid mtc_scope: {mtc_scope!r}")
+
+          stress_regimes = report.get("suites", {}).get("stress", [])
+          if len(stress_regimes) != 8:
+              raise SystemExit(f"Expected 8 stress regimes, got {len(stress_regimes)}")
+
+          mul_total = 0
+          mul_sig = 0
+          add_total = 0
+          add_fp_ids = []
+
+          rows = [
+              "### RSI Interference PR Stress Telemetry (`--suite stress --steps 300 --seeds 0..2`)",
+              "",
+              f"- **MTC scope**: `{mtc_scope}` | **non_finite_count**: `{report['non_finite_count']}` | **seeds**: `{report['seeds']}`",
+              "",
+              "| Regime | Task | Mean Delta | 95% CI | Adjusted CI | p_raw | p_holm | p_bh | Holm Verdict |",
+              "| --- | --- | ---: | --- | --- | ---: | ---: | ---: | --- |",
+          ]
+
+          for reg in stress_regimes:
+              p = reg["paired"]
+              if int(p["n_comparisons"]) != int(p["n_tests"]) or int(p["n_comparisons"]) != 8:
+                  raise SystemExit(
+                      f"Regime {reg['id']}: n_comparisons={p['n_comparisons']} != n_tests={p['n_tests']} (expected 8)"
+                  )
+              expected_level = 100.0 * (1.0 - float(p["alpha_adjusted"]))
+              adj_level = float(p["ci_adjusted_level_pct"])
+              if not math.isfinite(adj_level) or abs(adj_level - expected_level) > 1e-6:
+                  raise SystemExit(
+                      f"Regime {reg['id']}: ci_adjusted_level_pct={adj_level} != {expected_level}"
+                  )
+              sig_holm = bool(p["significant_holm"])
+              if reg["task"] == "mul":
+                  mul_total += 1
+                  if sig_holm:
+                      mul_sig += 1
+              elif reg["task"] == "add":
+                  add_total += 1
+                  if sig_holm:
+                      add_fp_ids.append(reg["id"])
+
+              ci95 = f"[{p['ci_95_low']:+.4f}, {p['ci_95_high']:+.4f}]"
+              ci_adj = f"{adj_level:.2f}% [{p['ci_adjusted_low']:+.4f}, {p['ci_adjusted_high']:+.4f}]"
+              rows.append(
+                  f"| `{reg['id']}` | `{reg['task'].upper()}` | {p['mean_delta']:+.4f} | "
+                  f"`{ci95}` | `{ci_adj}` | {p['p_value']:.4g} | {p['p_value_holm']:.4g} | "
+                  f"{p['p_value_bh']:.4g} | `{p['verdict_holm']}` |"
+              )
+
+          rows.append("")
+          rows.append(
+              f"- **MUL significant (Holm)**: `{mul_sig}/{mul_total}` | "
+              f"**ADD controls significant (false positives)**: `{len(add_fp_ids)}/{add_total}`"
+          )
+
+          if mul_sig == 0:
+              msg = (
+                  f"PR stress telemetry advisory: 0/{mul_total} MUL regimes reached Holm significance "
+                  f"at 300 steps / 3 seeds."
+              )
+              print(f"::warning::{msg}")
+              rows.append(f"- :warning: {msg}")
+
+          if add_fp_ids:
+              msg = (
+                  f"PR stress telemetry advisory: ADD control false positive(s) reached Holm "
+                  f"significance at 300 steps / 3 seeds: {', '.join(add_fp_ids)}."
+              )
+              print(f"::warning::{msg}")
+              rows.append(f"- :warning: {msg}")
+
+          summary_md = "\n".join(rows) + "\n"
+          print(summary_md)
+          step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if step_summary:
+              with open(step_summary, "a", encoding="utf-8") as fh:
+                  fh.write(summary_md)
+          PY
+
+      - name: Upload PR stress telemetry artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: arkhe-rsi-pr-stress-telemetry
+          path: |
+            /tmp/rsi-pr-stress/stress_300.json
+            /tmp/rsi-pr-stress/stress_300.txt
+          retention-days: 14
+          if-no-files-found: error
+
   publish-verified-rsi-artifacts:
     name: Publish verified full-scale RSI checkpoints & 10-seed ablation artifacts
-    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+    if: >-
+      ${{
+        github.event_name == 'schedule' ||
+        github.event_name == 'workflow_dispatch' ||
+        (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-full-stress'))
+      }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:

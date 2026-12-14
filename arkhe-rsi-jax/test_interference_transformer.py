@@ -140,16 +140,124 @@ def test_summarize_paired_bonferroni_adjustment():
     assert unadj["alpha"] == pytest.approx(0.05)
     assert unadj["alpha_adjusted"] == pytest.approx(0.05)
     assert unadj["n_comparisons"] == 1
+    assert unadj["ci_adjusted_level_pct"] == pytest.approx(95.0)
+    assert unadj["ci_adjusted_low"] == pytest.approx(unadj["ci_95_low"])
+    assert unadj["ci_adjusted_high"] == pytest.approx(unadj["ci_95_high"])
     assert unadj["separated"] is True
     assert unadj["verdict"] == "interference BETTER"
+    assert unadj["verdict_bonferroni"] == "interference BETTER"
+    assert unadj["significant_bonferroni"] is True
 
     adj = it.summarize_paired(base, interf, alpha=0.05, n_comparisons=8)
+    expected_adj_lo, expected_adj_hi = it.bootstrap_ci(deltas, alpha=0.05 / 8)
     assert adj["alpha"] == pytest.approx(0.05)
     assert adj["alpha_adjusted"] == pytest.approx(0.05 / 8)
     assert adj["n_comparisons"] == 8
+    assert adj["p_value_bonferroni"] == pytest.approx(min(1.0, unadj["p_value"] * 8))
     assert adj["p_value_adjusted"] == pytest.approx(min(1.0, unadj["p_value"] * 8))
+    # Nominal 95% CI must stay unadjusted regardless of n_comparisons
+    assert adj["ci_95_low"] == pytest.approx(unadj["ci_95_low"])
+    assert adj["ci_95_high"] == pytest.approx(unadj["ci_95_high"])
+    # Adjusted CI uses alpha / n_comparisons with explicit level percentage
+    assert adj["ci_adjusted_low"] == pytest.approx(expected_adj_lo)
+    assert adj["ci_adjusted_high"] == pytest.approx(expected_adj_hi)
+    assert adj["ci_adjusted_level_pct"] == pytest.approx(100.0 * (1.0 - 0.05 / 8))
+    assert adj["ci_adjusted_low"] <= adj["ci_95_low"]
+    assert adj["ci_adjusted_high"] >= adj["ci_95_high"]
     assert adj["separated"] is False
     assert adj["verdict"] == "TIE (not significant)"
+    assert adj["verdict_bonferroni"] == "TIE (not significant)"
+    assert adj["significant_bonferroni"] is False
+
+
+@pytest.mark.fast
+def test_holm_bh_verdicts_use_nominal_ci_and_formatters_label_levels():
+    # Construct a regime where nominal 95% CI > 0 and p_holm < 0.05,
+    # while the conservative Bonferroni-adjusted 99.38% CI crosses 0.
+    paired_sig = {
+        "n_seeds": 10,
+        "mean_delta": 0.05,
+        "rel_reduction_pct": 12.5,
+        "p_value": 0.004,
+        "p_value_bonferroni": 0.032,
+        "p_value_adjusted": 0.032,
+        "ci_95_low": 0.01,
+        "ci_95_high": 0.09,
+        "ci_adjusted_low": -0.005,
+        "ci_adjusted_high": 0.105,
+        "ci_adjusted_level_pct": 100.0 * (1.0 - 0.05 / 8),
+        "alpha": 0.05,
+        "alpha_adjusted": 0.05 / 8,
+        "n_comparisons": 8,
+        "interference_wins": 9,
+        "baseline_wins": 1,
+        "ties": 0,
+        "verdict": "TIE (not significant)",
+        "separated": False,
+        "verdict_bonferroni": "TIE (not significant)",
+        "significant_bonferroni": False,
+    }
+    paired_ns = {
+        **paired_sig,
+        "mean_delta": 0.001,
+        "p_value": 0.50,
+        "p_value_bonferroni": 1.0,
+        "p_value_adjusted": 1.0,
+        "ci_95_low": -0.02,
+        "ci_95_high": 0.02,
+    }
+    dummy_variant = {"mse_mean": 0.4, "mse_std": 0.05, "r2_mean": 0.6, "r2_std": 0.04}
+    regimes = [
+        {
+            "id": "R0",
+            "label": "R0 MUL",
+            "task": "mul",
+            "dim": 32,
+            "n_mark": 2,
+            "freeze_attn": False,
+            "n_params": 1000,
+            "baseline": dummy_variant,
+            "interference": dummy_variant,
+            "paired": paired_sig,
+        },
+        {
+            "id": "R0_ADD",
+            "label": "R0_ADD ADD",
+            "task": "add",
+            "dim": 32,
+            "n_mark": 2,
+            "freeze_attn": False,
+            "n_params": 1000,
+            "baseline": dummy_variant,
+            "interference": dummy_variant,
+            "paired": paired_ns,
+        },
+    ]
+
+    it.apply_multiple_testing_corrections(regimes, alpha=0.05)
+    p0 = regimes[0]["paired"]
+    assert p0["p_value_holm"] == pytest.approx(0.008)
+    assert p0["verdict_holm"] == "interference BETTER"
+    assert p0["significant_holm"] is True
+    assert p0["verdict_bh"] == "interference BETTER"
+    assert p0["significant_bh"] is True
+    assert p0["verdict"] == "interference BETTER"
+    assert p0["separated"] is True
+    # Bonferroni verdict remains accessible in structured data
+    assert p0["verdict_bonferroni"] == "TIE (not significant)"
+    assert p0["significant_bonferroni"] is False
+
+    stress_text = it.format_stress_regime(regimes[0])
+    assert "95% CI [+0.0100, +0.0900]" in stress_text
+    assert "adj 99.38% CI [-0.0050, +0.1050]" in stress_text
+    assert "[Holm: interference BETTER]" in stress_text
+
+    table_text = it.format_order_trend_table(regimes)
+    assert "paired delta (95% CI)" in table_text
+    assert "adj 99.38% CI" in table_text
+    assert "separated? (Holm)" in table_text
+    assert "yes (interference BETTER)" in table_text
+    assert "no (TIE (not significant))" in table_text
 
 
 def test_get_git_commit_degrades_gracefully_outside_repo(tmp_path):
@@ -373,6 +481,10 @@ def test_cli_all_suite_json_and_text_outputs(tmp_path):
     assert "2-way" in text_out and "3-way" in text_out and "4-way" in text_out
     assert "paired delta" in text_out
     assert text_out.strip() == proc.stdout.strip()
+    assert "adj 99.38% CI" in text_out
+    assert "adj 98.33% CI" in text_out
+    assert "[Holm:" in text_out
+    assert "separated? (Holm)" in text_out
 
     report = json.loads(json_path.read_text(encoding="utf-8"))
     rsi_evidence.validate_provenance_envelope(report)
@@ -383,6 +495,7 @@ def test_cli_all_suite_json_and_text_outputs(tmp_path):
     assert report["seeds"] == [0, 1]
     assert report["non_finite_count"] == 0
     assert report["hyperparams"]["max_grad_norm"] == 0.5
+    assert report["hyperparams"]["mtc_scope"] == "per-suite"
     assert report["hyperparams"]["n_comparisons"] == 11
     assert report["hyperparams"]["alpha_adjusted"] == pytest.approx(it.DEFAULT_ALPHA / 11)
     assert isinstance(report["git_commit"], str) and len(report["git_commit"]) > 0
@@ -404,13 +517,64 @@ def test_cli_all_suite_json_and_text_outputs(tmp_path):
         assert reg["baseline"]["max_clipped_grad_norm"] <= 0.5 + 1e-4
         assert reg["interference"]["max_clipped_grad_norm"] <= 0.5 + 1e-4
         p = reg["paired"]
+        expected_n = 8 if reg["suite"] == "stress" else 3
         assert len(p["deltas"]) == 2
         assert "p_value" in p and "ci_95_low" in p and "ci_95_high" in p
+        assert "ci_adjusted_low" in p and "ci_adjusted_high" in p
+        assert p["ci_adjusted_level_pct"] == pytest.approx(
+            100.0 * (1.0 - it.DEFAULT_ALPHA / expected_n)
+        )
         assert p["p_value_adjusted"] == pytest.approx(p["p_value_holm"])
-        assert p["n_comparisons"] == 11
-        assert p["alpha_adjusted"] == pytest.approx(it.DEFAULT_ALPHA / 11)
+        assert p["n_comparisons"] == expected_n
+        assert p["n_tests"] == expected_n
+        assert p["alpha_adjusted"] == pytest.approx(it.DEFAULT_ALPHA / expected_n)
         assert "interference_wins" in p and "verdict" in p
+        assert p["verdict"] == p["verdict_holm"]
+        assert "verdict_bonferroni" in p
         assert reg["non_finite_count"] == 0
+
+
+@pytest.mark.slow
+def test_cli_all_suite_global_mtc_scope(tmp_path):
+    json_path = tmp_path / "report_global.json"
+    text_path = tmp_path / "report_global.txt"
+    script = os.path.join(os.path.dirname(__file__), "interference_transformer.py")
+
+    subprocess.run(
+        [
+            sys.executable,
+            script,
+            "--suite",
+            "all",
+            "--mtc-scope",
+            "global",
+            "--steps",
+            "2",
+            "--seeds",
+            "0..1",
+            "--json-out",
+            str(json_path),
+            "--text-out",
+            str(text_path),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    text_out = text_path.read_text(encoding="utf-8")
+    assert "adj 99.55% CI" in text_out
+
+    report = json.loads(json_path.read_text(encoding="utf-8"))
+    rsi_evidence.validate_provenance_envelope(report)
+    assert report["hyperparams"]["mtc_scope"] == "global"
+    assert len(report["regimes"]) == 11
+    for reg in report["regimes"]:
+        p = reg["paired"]
+        assert p["n_comparisons"] == 11
+        assert p["n_tests"] == 11
+        assert p["alpha_adjusted"] == pytest.approx(it.DEFAULT_ALPHA / 11)
+        assert p["ci_adjusted_level_pct"] == pytest.approx(100.0 * (1.0 - it.DEFAULT_ALPHA / 11))
 
 
 @pytest.mark.slow

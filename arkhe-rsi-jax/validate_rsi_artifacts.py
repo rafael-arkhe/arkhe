@@ -20,6 +20,7 @@ import argparse
 import datetime
 import hashlib
 import json
+import math
 import os
 import sys
 from collections.abc import Sequence
@@ -380,7 +381,8 @@ def emit_split_ablation_reports(
 
     header_meta = (
         f"steps={hp.get('steps')} | lr={hp.get('lr')} | "
-        f"max_grad_norm={hp.get('max_grad_norm')} | seeds={seeds}"
+        f"max_grad_norm={hp.get('max_grad_norm')} | "
+        f"mtc_scope={hp.get('mtc_scope', 'per-suite')} | seeds={seeds}"
     )
 
     if "stress" in suites:
@@ -414,7 +416,7 @@ def validate_ablation_outputs(
     *,
     min_seeds: int = 10,
 ) -> dict[str, Any]:
-    """Valida relatorios JSON e texto da ablacao pareada."""
+    """Valida relatorios JSON e texto da ablacao pareada e invariantes estatisticos."""
     json_path = artifact_dir / "ablation_all.json"
     stress_txt = artifact_dir / "stress_results.txt"
     order_txt = artifact_dir / "order_trend.txt"
@@ -458,14 +460,99 @@ def validate_ablation_outputs(
             f"(encontrado: {sorted(str(t) for t in stress_tasks)})"
         )
 
+    hyperparams = report.get("hyperparams")
+    if not isinstance(hyperparams, dict):
+        raise ArtifactValidationError(f"{json_path}: campo 'hyperparams' ausente ou invalido")
+    mtc_scope = hyperparams.get("mtc_scope")
+    if mtc_scope not in ("per-suite", "global"):
+        raise ArtifactValidationError(
+            f"{json_path}: hyperparams.mtc_scope ausente ou invalido ({mtc_scope!r}; "
+            f"esperado 'per-suite' ou 'global')"
+        )
+
+    total_regimes = len(suites["stress"]) + len(suites["order-trend"])
+    required_paired_keys = (
+        "n_comparisons",
+        "n_tests",
+        "alpha",
+        "alpha_adjusted",
+        "ci_95_low",
+        "ci_95_high",
+        "ci_adjusted_low",
+        "ci_adjusted_high",
+        "ci_adjusted_level_pct",
+        "p_value",
+        "p_value_holm",
+        "p_value_bh",
+        "significant_holm",
+        "significant_bh",
+        "verdict_holm",
+        "verdict_bh",
+    )
+
+    for suite_name in ("stress", "order-trend"):
+        expected_family_size = total_regimes if mtc_scope == "global" else len(suites[suite_name])
+        for reg in suites[suite_name]:
+            reg_id = reg.get("id", "<unknown>")
+            paired = reg.get("paired")
+            if not isinstance(paired, dict):
+                raise ArtifactValidationError(
+                    f"{json_path}: regime '{reg_id}' sem bloco 'paired' valido"
+                )
+            missing = [k for k in required_paired_keys if k not in paired]
+            if missing:
+                raise ArtifactValidationError(
+                    f"{json_path}: regime '{reg_id}' com campos estatisticos obrigatorios ausentes: "
+                    f"{missing}"
+                )
+            n_comp = int(paired["n_comparisons"])
+            n_tests = int(paired["n_tests"])
+            if n_comp != n_tests:
+                raise ArtifactValidationError(
+                    f"{json_path}: regime '{reg_id}' viola invariante n_comparisons==n_tests "
+                    f"({n_comp} != {n_tests})"
+                )
+            if n_comp != expected_family_size:
+                raise ArtifactValidationError(
+                    f"{json_path}: regime '{reg_id}' em suite '{suite_name}' com mtc_scope={mtc_scope!r} "
+                    f"tem n_comparisons={n_comp}, esperado {expected_family_size}"
+                )
+            alpha_adj = float(paired["alpha_adjusted"])
+            expected_level = 100.0 * (1.0 - alpha_adj)
+            ci_level = float(paired["ci_adjusted_level_pct"])
+            if not math.isfinite(ci_level) or abs(ci_level - expected_level) > 1e-6:
+                raise ArtifactValidationError(
+                    f"{json_path}: regime '{reg_id}' ci_adjusted_level_pct={ci_level!r} "
+                    f"diverge de 100*(1-alpha_adjusted)={expected_level:.6f}"
+                )
+            for p_key in ("p_value", "p_value_holm", "p_value_bh"):
+                p_val = float(paired[p_key])
+                if not math.isfinite(p_val) or p_val < 0.0 or p_val > 1.0:
+                    raise ArtifactValidationError(
+                        f"{json_path}: regime '{reg_id}' {p_key}={p_val!r} fora de [0, 1]"
+                    )
+
+    mul_regimes = [r for r in suites["stress"] if r.get("task") == "mul"]
+    add_regimes = [r for r in suites["stress"] if r.get("task") == "add"]
+    mul_significant_holm = sum(1 for r in mul_regimes if bool(r["paired"]["significant_holm"]))
+    add_false_positive_ids = [
+        str(r.get("id", "<unknown>")) for r in add_regimes if bool(r["paired"]["significant_holm"])
+    ]
+
     return {
         "json_report": str(json_path),
         "stress_text": str(stress_txt),
         "order_trend_text": str(order_txt),
         "n_seeds": len(seeds),
+        "mtc_scope": mtc_scope,
         "stress_regimes": len(suites["stress"]),
         "order_trend_regimes": len(suites["order-trend"]),
         "non_finite_count": non_finite,
+        "mul_regimes_total": len(mul_regimes),
+        "mul_significant_holm": mul_significant_holm,
+        "add_controls_total": len(add_regimes),
+        "add_false_positives_holm": len(add_false_positive_ids),
+        "add_false_positive_ids": add_false_positive_ids,
     }
 
 
