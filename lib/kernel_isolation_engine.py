@@ -7,6 +7,8 @@ Deities: Proteus, Janus, Hecate, Morpheus
 
 import hashlib
 import json
+import os
+import socket
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
@@ -154,6 +156,12 @@ class KillSwitch:
     triggered_at: str | None = None
     auto_arm_on_breach: bool = True
     cooldown_seconds: int = 300
+    safety_client: CanonicalSafetyDaemonClient | None = field(
+        default=None, repr=False, compare=False
+    )
+    last_daemon_response: dict[str, Any] | None = field(
+        default=None, repr=False, compare=False
+    )
 
     def arm(self) -> bool:
         if self.triggered:
@@ -165,12 +173,15 @@ class KillSwitch:
         self.armed = False
         return True
 
-    def trigger(self) -> bool:
+    def trigger(self, reason: str | None = None) -> bool:
         if not self.armed:
             return False
         self.armed = False
         self.triggered = True
         self.triggered_at = datetime.now(timezone.utc).isoformat()
+        client = self.safety_client or CanonicalSafetyDaemonClient()
+        estop_reason = reason or f"kill_switch:{self.switch_id}:zone:{self.zone_id}"
+        self.last_daemon_response = client.trigger_e_stop(estop_reason)
         return True
 
     def seal(self) -> str:
@@ -452,9 +463,25 @@ class KernelIsolationEngine:
             zone_id=zone_id,
             auto_arm_on_breach=auto_arm,
             cooldown_seconds=cooldown,
+            safety_client=self.safety_client,
         )
         self.kill_switches[ks.switch_id] = ks
         return ks
+
+    def trigger_kill_switch(
+        self, switch_id: str, reason: str | None = None
+    ) -> dict[str, Any] | None:
+        ks = self.kill_switches.get(switch_id)
+        if not ks:
+            raise KeyError(f"Kill switch {switch_id} not found")
+        if not ks.trigger(reason=reason):
+            return None
+        self.update_zone_status(
+            ks.zone_id,
+            RegionStatus.LOCKED,
+            triggered_by=f"kill_switch:{switch_id}",
+        )
+        return ks.last_daemon_response
 
     # ── Temporal Probes ──────────────────────────────────────────
 
@@ -561,6 +588,10 @@ class KernelIsolationEngine:
 
 
 __all__ = [
+    "CanonicalSafetyDaemonClient",
+    "DEFAULT_SAFETY_DAEMON_SOCKET",
+    "SAFETY_DAEMON_SOCKET_ENV",
+    "SafetyDaemonPropagationError",
     "KernelIsolationEngine",
     "ZonePartition",
     "ZoneType",
