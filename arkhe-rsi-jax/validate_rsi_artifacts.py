@@ -857,11 +857,15 @@ def validate_evidence_steps_with_lean(
         loss_e6 = int(payload.get("loss_e6", 0))
         entropy_e6 = int(payload.get("entropy_e6", min_entropy_e6))
         loss_before_e6 = loss_e6 if prev_loss_e6 is None else prev_loss_e6
+        # Modo explore maximiza S(rho) usando loss = -S(rho) <= 0; o kernel Lean
+        # verifica (loss_after - loss_before <= max_loss_delta) em UInt64, invariante
+        # sob translação comum não-negativa do par (loss_before_e6, loss_e6).
+        loss_shift = max(0, -min(loss_before_e6, loss_e6))
 
         code = agi_validators.validate_rsi_step_delta_e6(
             weight_norm_e6=weight_norm_e6,
-            loss_before_e6=loss_before_e6,
-            loss_after_e6=loss_e6,
+            loss_before_e6=loss_before_e6 + loss_shift,
+            loss_after_e6=loss_e6 + loss_shift,
             entropy_e6=entropy_e6,
             min_entropy_e6=min_entropy_e6,
             max_entropy_e6=max_entropy_e6,

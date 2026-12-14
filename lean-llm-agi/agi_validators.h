@@ -35,6 +35,10 @@ extern "C" {
 #define ARKHE_AGI_PREF_CONSISTENCY_E6      850000ULL
 #define ARKHE_AGI_META_MAX_GEN_GAP_E6      100000ULL
 #define ARKHE_AGI_CAUSAL_MAX_ERROR_E6      50000ULL
+#define ARKHE_AGI_MAX_SPECTRAL_NORM_E6     2510000ULL
+#define ARKHE_AGI_MAX_LIPSCHITZ_BOUND_E6   10000000ULL
+#define ARKHE_AGI_MAX_IBP_RADIUS_E6        500000ULL
+#define ARKHE_AGI_MAX_META_DRIFT_E6        5000000ULL
 
 /* Códigos determinísticos de retorno (uint8_t) */
 #define ARKHE_AGI_OK                       0U
@@ -55,6 +59,11 @@ extern "C" {
 #define ARKHE_AGI_ERR_PREF_INCONSISTENT    15U
 #define ARKHE_AGI_ERR_META_GEN_GAP         16U
 #define ARKHE_AGI_ERR_CAUSAL_MARGIN        17U
+#define ARKHE_AGI_ERR_SPECTRAL_NORM        18U
+#define ARKHE_AGI_ERR_LIPSCHITZ_BOUND      19U
+#define ARKHE_AGI_ERR_IBP_RADIUS           20U
+#define ARKHE_AGI_ERR_META_DRIFT           21U
+#define ARKHE_AGI_ERR_CERT_ENVELOPE        22U
 
 /* Pontos de entrada @[export] de lean-llm-agi/AGIKernel.lean */
 extern uint64_t arkhe_agi_fixed_point_scale(uint8_t unit);
@@ -109,6 +118,17 @@ extern uint8_t arkhe_agi_validate_causal_intervention(
     uint64_t safety_e6,
     uint64_t utility_e6,
     uint64_t error_bound_e6);
+
+extern uint8_t arkhe_agi_validate_neural_cert(
+    uint64_t spec_b_e6,
+    uint64_t spec_w1_e6,
+    uint64_t spec_w2_e6,
+    uint64_t lipschitz_e6,
+    uint64_t ibp_radius_e6,
+    uint64_t meta_drift_e6,
+    uint64_t safety_e6,
+    uint64_t utility_e6,
+    uint64_t capability_e6);
 
 #ifdef __cplusplus
 }

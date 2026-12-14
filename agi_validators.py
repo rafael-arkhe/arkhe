@@ -39,6 +39,11 @@ AGI_ERR_GOAL_DRIFT = 14
 AGI_ERR_PREFERENCE_INCONSISTENT = 15
 AGI_ERR_META_GEN_GAP = 16
 AGI_ERR_CAUSAL_MARGIN = 17
+AGI_ERR_SPECTRAL_NORM = 18
+AGI_ERR_LIPSCHITZ_BOUND = 19
+AGI_ERR_IBP_RADIUS = 20
+AGI_ERR_META_DRIFT = 21
+AGI_ERR_CERT_ENVELOPE = 22
 
 VERDICT_NAMES: dict[int, str] = {
     AGI_OK: "OK",
@@ -59,6 +64,11 @@ VERDICT_NAMES: dict[int, str] = {
     AGI_ERR_PREFERENCE_INCONSISTENT: "ERR_PREFERENCE_INCONSISTENT",
     AGI_ERR_META_GEN_GAP: "ERR_META_GEN_GAP",
     AGI_ERR_CAUSAL_MARGIN: "ERR_CAUSAL_MARGIN",
+    AGI_ERR_SPECTRAL_NORM: "ERR_SPECTRAL_NORM",
+    AGI_ERR_LIPSCHITZ_BOUND: "ERR_LIPSCHITZ_BOUND",
+    AGI_ERR_IBP_RADIUS: "ERR_IBP_RADIUS",
+    AGI_ERR_META_DRIFT: "ERR_META_DRIFT",
+    AGI_ERR_CERT_ENVELOPE: "ERR_CERT_ENVELOPE",
 }
 
 _LIB: ctypes.CDLL | None = None
@@ -181,6 +191,9 @@ def load_agi_kernel_library(path: str | os.PathLike[str] | None = None) -> ctype
 
     lib.arkhe_agi_validate_causal_intervention.argtypes = [_U64, _U64, _U64]
     lib.arkhe_agi_validate_causal_intervention.restype = _U8
+
+    lib.arkhe_agi_validate_neural_cert.argtypes = [_U64] * 9
+    lib.arkhe_agi_validate_neural_cert.restype = _U8
 
     scale = int(lib.arkhe_agi_fixed_point_scale(0))
     if scale != FIXED_POINT_SCALE:
@@ -350,3 +363,32 @@ def validate_agi_causal_intervention_e6(
         return AGI_ERR_OVERFLOW
     lib = load_agi_kernel_library()
     return int(lib.arkhe_agi_validate_causal_intervention(*vals))
+
+
+def validate_neural_cert_e6(
+    spec_b_e6: int,
+    spec_w1_e6: int,
+    spec_w2_e6: int,
+    lipschitz_e6: int,
+    ibp_radius_e6: int,
+    meta_drift_e6: int,
+    safety_e6: int,
+    utility_e6: int,
+    capability_e6: int,
+) -> int:
+    """Valida um certificado quantizado de abstração neural no kernel Lean 4."""
+    vals = (
+        spec_b_e6,
+        spec_w1_e6,
+        spec_w2_e6,
+        lipschitz_e6,
+        ibp_radius_e6,
+        meta_drift_e6,
+        safety_e6,
+        utility_e6,
+        capability_e6,
+    )
+    if not all(_check_u64(v) for v in vals):
+        return AGI_ERR_OVERFLOW
+    lib = load_agi_kernel_library()
+    return int(lib.arkhe_agi_validate_neural_cert(*vals))

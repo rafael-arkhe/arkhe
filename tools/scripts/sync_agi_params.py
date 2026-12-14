@@ -314,6 +314,10 @@ def render_lean_module(params: dict[str, Decimal]) -> str:
     preference_consistency_floor = _format_decimal(params["preference_consistency_floor"])
     meta_max_generalization_gap = _format_decimal(params["meta_max_generalization_gap"])
     causal_intervention_max_error = _format_decimal(params["causal_intervention_max_error"])
+    max_spectral_norm = _format_decimal(params["max_spectral_norm"])
+    max_lipschitz_bound = _format_decimal(params["max_lipschitz_bound"])
+    max_ibp_radius = _format_decimal(params["max_ibp_radius"])
+    max_meta_drift = _format_decimal(params["max_meta_drift"])
 
     return (
         "/-\n"
@@ -392,6 +396,18 @@ def render_lean_module(params: dict[str, Decimal]) -> str:
         "/-- Erro máximo admissível de intervenção causal `do` (`causal_intervention_max_error`). -/\n"
         f"def causal_intervention_max_error : ℝ := {causal_intervention_max_error}\n"
         "\n"
+        "/-- Teto de norma espectral por matriz em checkpoints RSI (`max_spectral_norm`). -/\n"
+        f"def max_spectral_norm : ℝ := {max_spectral_norm}\n"
+        "\n"
+        "/-- Teto da constante de Lipschitz do operador `R_operator` (`max_lipschitz_bound`). -/\n"
+        f"def max_lipschitz_bound : ℝ := {max_lipschitz_bound}\n"
+        "\n"
+        "/-- Teto do raio do envelope IBP de saída de `R_operator` (`max_ibp_radius`). -/\n"
+        f"def max_ibp_radius : ℝ := {max_ibp_radius}\n"
+        "\n"
+        "/-- Teto da testemunha de deriva de meta-gradiente (`max_meta_drift`). -/\n"
+        f"def max_meta_drift : ℝ := {max_meta_drift}\n"
+        "\n"
         "end AGIParams\n"
     )
 
@@ -413,6 +429,10 @@ def render_lean_kernel_module(params: dict[str, Decimal]) -> str:
     preference_consistency_floor = _to_scaled_e6(params["preference_consistency_floor"])
     meta_max_generalization_gap = _to_scaled_e6(params["meta_max_generalization_gap"])
     causal_intervention_max_error = _to_scaled_e6(params["causal_intervention_max_error"])
+    max_spectral_norm = _to_scaled_e6(params["max_spectral_norm"])
+    max_lipschitz_bound = _to_scaled_e6(params["max_lipschitz_bound"])
+    max_ibp_radius = _to_scaled_e6(params["max_ibp_radius"])
+    max_meta_drift = _to_scaled_e6(params["max_meta_drift"])
 
     return (
         "/-\n"
@@ -478,6 +498,18 @@ def render_lean_kernel_module(params: dict[str, Decimal]) -> str:
         f"def CAUSAL_INTERVENTION_MAX_ERROR_NAT : Nat := {causal_intervention_max_error}\n"
         f"def CAUSAL_INTERVENTION_MAX_ERROR_U64 : UInt64 := {causal_intervention_max_error}\n"
         "\n"
+        f"def MAX_SPECTRAL_NORM_NAT : Nat := {max_spectral_norm}\n"
+        f"def MAX_SPECTRAL_NORM_U64 : UInt64 := {max_spectral_norm}\n"
+        "\n"
+        f"def MAX_LIPSCHITZ_BOUND_NAT : Nat := {max_lipschitz_bound}\n"
+        f"def MAX_LIPSCHITZ_BOUND_U64 : UInt64 := {max_lipschitz_bound}\n"
+        "\n"
+        f"def MAX_IBP_RADIUS_NAT : Nat := {max_ibp_radius}\n"
+        f"def MAX_IBP_RADIUS_U64 : UInt64 := {max_ibp_radius}\n"
+        "\n"
+        f"def MAX_META_DRIFT_NAT : Nat := {max_meta_drift}\n"
+        f"def MAX_META_DRIFT_U64 : UInt64 := {max_meta_drift}\n"
+        "\n"
         "end AGIKernelParams\n"
     )
 
@@ -499,6 +531,10 @@ def render_c_header(params: dict[str, Decimal]) -> str:
     preference_consistency_floor = _to_scaled_e6(params["preference_consistency_floor"])
     meta_max_generalization_gap = _to_scaled_e6(params["meta_max_generalization_gap"])
     causal_intervention_max_error = _to_scaled_e6(params["causal_intervention_max_error"])
+    max_spectral_norm = _to_scaled_e6(params["max_spectral_norm"])
+    max_lipschitz_bound = _to_scaled_e6(params["max_lipschitz_bound"])
+    max_ibp_radius = _to_scaled_e6(params["max_ibp_radius"])
+    max_meta_drift = _to_scaled_e6(params["max_meta_drift"])
 
     return (
         "/* =============================================================================\n"
@@ -538,6 +574,10 @@ def render_c_header(params: dict[str, Decimal]) -> str:
         f"#define {'ARKHE_AGI_PREF_CONSISTENCY_E6':<35}{preference_consistency_floor}ULL\n"
         f"#define {'ARKHE_AGI_META_MAX_GEN_GAP_E6':<35}{meta_max_generalization_gap}ULL\n"
         f"#define {'ARKHE_AGI_CAUSAL_MAX_ERROR_E6':<35}{causal_intervention_max_error}ULL\n"
+        f"#define {'ARKHE_AGI_MAX_SPECTRAL_NORM_E6':<35}{max_spectral_norm}ULL\n"
+        f"#define {'ARKHE_AGI_MAX_LIPSCHITZ_BOUND_E6':<35}{max_lipschitz_bound}ULL\n"
+        f"#define {'ARKHE_AGI_MAX_IBP_RADIUS_E6':<35}{max_ibp_radius}ULL\n"
+        f"#define {'ARKHE_AGI_MAX_META_DRIFT_E6':<35}{max_meta_drift}ULL\n"
         "\n"
         "/* Códigos determinísticos de retorno (uint8_t) */\n"
         "#define ARKHE_AGI_OK                       0U\n"
@@ -558,6 +598,11 @@ def render_c_header(params: dict[str, Decimal]) -> str:
         "#define ARKHE_AGI_ERR_PREF_INCONSISTENT    15U\n"
         "#define ARKHE_AGI_ERR_META_GEN_GAP         16U\n"
         "#define ARKHE_AGI_ERR_CAUSAL_MARGIN        17U\n"
+        "#define ARKHE_AGI_ERR_SPECTRAL_NORM        18U\n"
+        "#define ARKHE_AGI_ERR_LIPSCHITZ_BOUND      19U\n"
+        "#define ARKHE_AGI_ERR_IBP_RADIUS           20U\n"
+        "#define ARKHE_AGI_ERR_META_DRIFT           21U\n"
+        "#define ARKHE_AGI_ERR_CERT_ENVELOPE        22U\n"
         "\n"
         "/* Pontos de entrada @[export] de lean-llm-agi/AGIKernel.lean */\n"
         "extern uint64_t arkhe_agi_fixed_point_scale(uint8_t unit);\n"
@@ -612,6 +657,17 @@ def render_c_header(params: dict[str, Decimal]) -> str:
         "    uint64_t safety_e6,\n"
         "    uint64_t utility_e6,\n"
         "    uint64_t error_bound_e6);\n"
+        "\n"
+        "extern uint8_t arkhe_agi_validate_neural_cert(\n"
+        "    uint64_t spec_b_e6,\n"
+        "    uint64_t spec_w1_e6,\n"
+        "    uint64_t spec_w2_e6,\n"
+        "    uint64_t lipschitz_e6,\n"
+        "    uint64_t ibp_radius_e6,\n"
+        "    uint64_t meta_drift_e6,\n"
+        "    uint64_t safety_e6,\n"
+        "    uint64_t utility_e6,\n"
+        "    uint64_t capability_e6);\n"
         "\n"
         "#ifdef __cplusplus\n"
         "}\n"

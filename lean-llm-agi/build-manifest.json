@@ -14,13 +14,13 @@
   "no_sorry": true,
   "sources": {
     "AGIKernel.lean": {
-      "sha256": "cb3a9e582b5a95c897afc6324be667db0e14f63d61b50ebf30064f813df32717"
+      "sha256": "29da3cc3a82ad263e3f6bd2c3ed762961f1cc79e75ceaa0a20cca71fdae3b7c7"
     },
     "AGIKernelParams.lean": {
-      "sha256": "70f21051562955d1874862373732a329db060d5d2acd76a76315359a996f705d"
+      "sha256": "851a9eb67158d6c42e9f10900b70f9b6b194a2bef797cef006ab1aa199d38348"
     },
     "agi_validators.h": {
-      "sha256": "8addc79678e78ba1fa38c04cb025bbb7aaac2f769c9fdf79eda06b4d01737102"
+      "sha256": "777f92abf39a9b49d1de0569f0d7f9421209c82c6efba4202c70d2454b7d9bab"
     },
     "lakefile.toml": {
       "sha256": "0e72f4cf5236d445b460a674116b60e2c261889e2b5fad3a961a08325d05b6d2"
@@ -39,7 +39,8 @@
     "arkhe_agi_validate_goal_drift",
     "arkhe_agi_validate_preference_consistency",
     "arkhe_agi_validate_meta_generalization",
-    "arkhe_agi_validate_causal_intervention"
+    "arkhe_agi_validate_causal_intervention",
+    "arkhe_agi_validate_neural_cert"
   ],
   "targets": {
     "linux-x86_64": {

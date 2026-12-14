@@ -155,6 +155,8 @@ def test_certified_evidence_envelope_v3_roundtrip_and_tamper() -> None:
         "weight_norm": [2.0, 2.05],
         "states": [state0, state1],
     }
+    nostr_priv_hex = "11" * 32
+    nostr_pub_hex = re_mod.bip340_pubkey_from_seckey(nostr_priv_hex)
     bundle = re_mod.build_evidence_bundle(
         initial_state=state0,
         hist=hist,
@@ -175,7 +177,7 @@ def test_certified_evidence_envelope_v3_roundtrip_and_tamper() -> None:
                 "visibility": 0.52,
             }
         },
-        nostr_private_key_hex="11" * 32,
+        nostr_private_key_hex=nostr_priv_hex,
         created_at=1_700_000_000,
     )
 
@@ -194,6 +196,7 @@ def test_certified_evidence_envelope_v3_roundtrip_and_tamper() -> None:
     final_hash = re_mod.verify_evidence_envelope(
         env,
         trusted_ed25519_pubkeys=[pub_hex],
+        trusted_nostr_pubkeys=[nostr_pub_hex],
         require_neural_certificate=True,
         require_lean_kernel=True,
     )
@@ -206,6 +209,7 @@ def test_certified_evidence_envelope_v3_roundtrip_and_tamper() -> None:
         re_mod.verify_evidence_envelope(
             bad_env,
             trusted_ed25519_pubkeys=[pub_hex],
+            trusted_nostr_pubkeys=[nostr_pub_hex],
             require_neural_certificate=True,
             require_lean_kernel=True,
         )
