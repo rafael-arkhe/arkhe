@@ -267,7 +267,7 @@ fn lean_gate_validates_deep_alignment_meta_learning_and_causal_planning() {
             error_bound_e6: 50_001,
         }),
         Err(GateError::Rejected(
-            AgiVerdictCode::CausalInterventionMarginExceeded
+            AgiVerdictCode::CausalInterventionMargin
         ))
     ));
     assert!(matches!(
@@ -277,7 +277,7 @@ fn lean_gate_validates_deep_alignment_meta_learning_and_causal_planning() {
             error_bound_e6: 50_000,
         }),
         Err(GateError::Rejected(
-            AgiVerdictCode::CausalInterventionMarginExceeded
+            AgiVerdictCode::CausalInterventionMargin
         ))
     ));
 }

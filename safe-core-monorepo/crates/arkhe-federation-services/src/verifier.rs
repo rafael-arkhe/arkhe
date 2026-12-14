@@ -102,6 +102,12 @@ fn to_proto_verdict_code(code: BridgeVerdictCode) -> ProtoVerdictCode {
         BridgeVerdictCode::ContractionViolated => ProtoVerdictCode::ContractionViolated,
         BridgeVerdictCode::EntropyOutOfBounds => ProtoVerdictCode::EntropyOutOfBounds,
         BridgeVerdictCode::LossDeltaExceeded => ProtoVerdictCode::LossDeltaExceeded,
+        BridgeVerdictCode::GoalDriftExceeded => ProtoVerdictCode::GoalDriftExceeded,
+        BridgeVerdictCode::PreferenceInconsistent => ProtoVerdictCode::PreferenceInconsistent,
+        BridgeVerdictCode::MetaGeneralizationGapExceeded => {
+            ProtoVerdictCode::MetaGeneralizationFailed
+        }
+        BridgeVerdictCode::CausalInterventionMargin => ProtoVerdictCode::CausalInterventionMargin,
         BridgeVerdictCode::Unknown(_) => ProtoVerdictCode::Unknown,
     }
 }

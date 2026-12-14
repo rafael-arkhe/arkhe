@@ -160,6 +160,10 @@ uint8_t arkhe_agi_validate_causal_intervention(uint64_t s, uint64_t u, uint64_t 
         .status()
         .expect("invoke gcc for test AGIKernel shared lib");
     assert!(status.success(), "gcc failed to build test AGIKernel .so");
+    let sha256 = arkhe_agi_lean_bridge::compute_file_sha256(&so_path)
+        .expect("compute SHA-256 for test AGIKernel .so");
+    let sha_path = dir.join("libllm__agi_AGIKernel.so.sha256");
+    std::fs::write(&sha_path, format!("{sha256}\n")).expect("write companion .sha256 sidecar");
     so_path
 }
 

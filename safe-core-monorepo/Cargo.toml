@@ -1,7 +1,8 @@
 # Nota de arquitetura: o binário canônico de produção da AGI está consolidado em
-# `arkhe-chain/orchestration/arkhe-runtime`. Este workspace mantém as ferramentas
-# offline de verificação (`arkhe-cli`, `arkhe-mcp`, `arkhe-verify`) e a ponte
-# formal Lean 4 (`arkhe-agi-lean-bridge`).
+# `arkhe-chain/orchestration/arkhe-runtime`, e a ponte formal Lean 4 canônica
+# (`arkhe-agi-lean-bridge`) é consumida via revisão Git imutável de `arkhe-chain`.
+# Este workspace mantém as ferramentas offline de verificação (`arkhe-cli`,
+# `arkhe-mcp`, `arkhe-verify`) e os serviços de federação/coordenação AGI.
 [workspace]
 members = [
     "crates/arkhe-safe-core",
@@ -11,7 +12,6 @@ members = [
     "crates/arkhe-inference",
     "crates/arkhe-session-evaluator",
     "crates/arkhe-reflector-agent",
-    "crates/arkhe-agi-lean-bridge",
     "crates/arkhe-agi",
     "crates/arkhe-agi-daemon",
     "crates/arkhe-cli",
@@ -107,6 +107,8 @@ zeroize = { version = "1.8" }
 subtle = "2.6"
 bs58 = "0.5"
 serde-big-array = "0.5"
+# Ponte formal Lean 4 canônica consolidada em `rafael-arkhe/arkhe-chain`.
+arkhe-agi-lean-bridge = { git = "https://github.com/rafael-arkhe/arkhe-chain.git", rev = "c17cca146b737fc09afea03b8b087ca861c49e51" }
 
 
 [workspace.lints.rust]

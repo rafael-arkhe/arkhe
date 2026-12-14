@@ -244,5 +244,5 @@ jobs:
           RUSTFLAGS: "-D warnings"
         run: |
           set -euo pipefail
-          cargo test -p arkhe-agi-lean-bridge --no-fail-fast
+          sha256sum ../lean-llm-agi/.lake/build/lib/libllm__agi_AGIKernel.so | awk '{print $1}' > ../lean-llm-agi/.lake/build/lib/libllm__agi_AGIKernel.so.sha256
           cargo test -p arkhe-agi --test lean_invariant_gate --no-fail-fast

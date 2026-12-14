@@ -20,7 +20,8 @@ use arkhe_agi_daemon::{
     UnconfiguredArkheChainAdapter,
 };
 use arkhe_agi_lean_bridge::{
-    AgiRsiStepDeltaMetrics, AgiStateMetrics, AgiTransitionMetrics, AgiVerdictCode,
+    AgiRsiStepDeltaBounds, AgiRsiStepDeltaMetrics, AgiStateMetrics, AgiTransitionMetrics,
+    AgiVerdictCode,
 };
 use hyper_util::rt::TokioIo;
 use tempfile::TempDir;
@@ -45,7 +46,11 @@ impl FormalTransitionValidator for AlwaysOkValidator {
         AgiVerdictCode::Ok
     }
 
-    fn validate_rsi_step_delta(&self, _rsi: &AgiRsiStepDeltaMetrics) -> AgiVerdictCode {
+    fn validate_rsi_step_delta(
+        &self,
+        _rsi: &AgiRsiStepDeltaMetrics,
+        _bounds: &AgiRsiStepDeltaBounds,
+    ) -> AgiVerdictCode {
         AgiVerdictCode::Ok
     }
 }
