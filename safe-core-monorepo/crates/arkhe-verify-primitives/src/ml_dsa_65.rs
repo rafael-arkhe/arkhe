@@ -75,14 +75,19 @@ pub fn parse_ml_dsa_65_public_key(key_bytes: &[u8]) -> Result<MlDsa65PublicKey, 
     })
 }
 
-/// Verifies an ML-DSA-65 signature over `message` with an explicit FIPS 204
-/// `context` slice using an already-parsed [`MlDsa65PublicKey`].
+/// Verifies an ML-DSA-65 signature over `message` with an explicit non-empty
+/// FIPS 204 `context` slice using an already-parsed [`MlDsa65PublicKey`].
+///
+/// An empty `context` (`&[]`) is rejected fail-closed.
 pub fn verify_ml_dsa_65_with_public_key(
     public_key: &MlDsa65PublicKey,
     message: &[u8],
     signature: &[u8],
     context: &[u8],
 ) -> Result<(), MlDsa65Error> {
+    if context.is_empty() {
+        return Err(MlDsa65Error::InvalidSignature);
+    }
     public_key
         .verify(message, signature, context)
         .map_err(|err| match err {
@@ -94,7 +99,7 @@ pub fn verify_ml_dsa_65_with_public_key(
 }
 
 /// Parses `public_key_bytes` and verifies an ML-DSA-65 signature over
-/// `message` with an explicit FIPS 204 `context` slice.
+/// `message` with an explicit non-empty FIPS 204 `context` slice.
 pub fn verify_ml_dsa_65(
     message: &[u8],
     signature: &[u8],
@@ -135,10 +140,20 @@ mod tests {
         let (pk, sk) = deterministic_keypair(7);
         let msg = b"arkhe-verify-primitives-mldsa65";
 
-        for ctx in [&[][..], b"arkhe-wormgraph-v1", b"arkhe-evidential-v2"] {
+        for ctx in [
+            b"arkhe-wormgraph-v1".as_slice(),
+            b"arkhe-evidential-v2".as_slice(),
+        ] {
             let sig = deterministic_sign(&sk, msg, ctx);
             assert_eq!(verify_ml_dsa_65(msg, &sig, &pk, ctx), Ok(()));
         }
+
+        // Empty FIPS 204 context (&[]) must be rejected fail-closed even for a matching signature.
+        let empty_ctx_sig = deterministic_sign(&sk, msg, &[]);
+        assert_eq!(
+            verify_ml_dsa_65(msg, &empty_ctx_sig, &pk, &[]),
+            Err(MlDsa65Error::InvalidSignature)
+        );
     }
 
     #[test]
@@ -185,7 +200,8 @@ mod tests {
     fn rejects_wrong_key_and_signature_lengths() {
         let (pk, sk) = deterministic_keypair(17);
         let msg = b"length-check";
-        let sig = deterministic_sign(&sk, msg, &[]);
+        let ctx = b"arkhe-wormgraph-v1";
+        let sig = deterministic_sign(&sk, msg, ctx);
 
         assert_eq!(
             parse_ml_dsa_65_public_key(&pk[..ML_DSA_65_PUBLIC_KEY_LEN - 1]).err(),
@@ -195,14 +211,14 @@ mod tests {
             })
         );
         assert_eq!(
-            verify_ml_dsa_65(msg, &sig, &pk[..10], &[]),
+            verify_ml_dsa_65(msg, &sig, &pk[..10], ctx),
             Err(MlDsa65Error::WrongPublicKeyLength {
                 expected: ML_DSA_65_PUBLIC_KEY_LEN,
                 actual: 10,
             })
         );
         assert_eq!(
-            verify_ml_dsa_65(msg, &sig[..ML_DSA_65_SIGNATURE_LEN - 1], &pk, &[]),
+            verify_ml_dsa_65(msg, &sig[..ML_DSA_65_SIGNATURE_LEN - 1], &pk, ctx),
             Err(MlDsa65Error::WrongSignatureLength {
                 expected: ML_DSA_65_SIGNATURE_LEN,
                 actual: ML_DSA_65_SIGNATURE_LEN - 1,
@@ -214,18 +230,19 @@ mod tests {
     fn rejects_wrong_or_corrupted_public_key_bytes() {
         let (pk, sk) = deterministic_keypair(19);
         let msg = b"key-corruption";
-        let sig = deterministic_sign(&sk, msg, &[]);
+        let ctx = b"arkhe-wormgraph-v1";
+        let sig = deterministic_sign(&sk, msg, ctx);
 
         let mut corrupted_pk = pk;
         corrupted_pk[0] ^= 0xFF;
-        let res = verify_ml_dsa_65(msg, &sig, &corrupted_pk, &[]);
+        let res = verify_ml_dsa_65(msg, &sig, &corrupted_pk, ctx);
         assert!(matches!(
             res,
             Err(MlDsa65Error::InvalidPublicKey | MlDsa65Error::InvalidSignature)
         ));
 
         let all_ff = [0xFFu8; ML_DSA_65_PUBLIC_KEY_LEN];
-        let res_ff = verify_ml_dsa_65(msg, &sig, &all_ff, &[]);
+        let res_ff = verify_ml_dsa_65(msg, &sig, &all_ff, ctx);
         assert!(matches!(
             res_ff,
             Err(MlDsa65Error::InvalidPublicKey | MlDsa65Error::InvalidSignature)

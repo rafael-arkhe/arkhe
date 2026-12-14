@@ -35,6 +35,17 @@ fn mldsa_detects_corrupted_signature() {
 }
 
 #[test]
+fn mldsa_uses_non_empty_fips204_context() {
+    assert!(!crate::sign::ML_DSA_87_CONTEXT.is_empty());
+    let sig = quantum_sign(b"domain-bound mldsa87 message");
+    quantum_verify_sig(&sig).expect("signature must verify under ML_DSA_87_CONTEXT");
+    assert!(
+        arkhe_pqc_core::verify_ml_dsa_87(&sig.public, &sig.message, &sig.signature, &[]).is_err(),
+        "signature bound to non-empty ML_DSA_87_CONTEXT must not verify under empty context"
+    );
+}
+
+#[test]
 fn mlkem_shared_secret_equality() {
     let kp = generate_kem_keypair();
     let (ct, ss_a) = quantum_encapsulate(&kp.encapsulation).expect("encapsulate");

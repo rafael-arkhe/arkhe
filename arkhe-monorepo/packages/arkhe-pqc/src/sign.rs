@@ -2,8 +2,8 @@
 
 use arkhe_pqc_core::{generate_ml_dsa_87_keypair, verify_ml_dsa_87, MlDsa87PrivateKey, PqcError};
 
-/// Contexto FIPS 204 vazio preservado para compatibilidade wire com `MlDsa87`.
-const ML_DSA_87_CONTEXT: &[u8] = &[];
+/// Contexto canônico não vazio de separação de domínio FIPS 204 para assinaturas `MlDsa87`.
+pub const ML_DSA_87_CONTEXT: &[u8] = b"arkhe-pqc-mldsa87-v1";
 
 #[derive(Debug)]
 pub enum SignatureError {
@@ -31,7 +31,7 @@ pub struct QuantumSignature {
 fn sign_with_key(sk: &MlDsa87PrivateKey, message: &[u8]) -> QuantumSignature {
     let sig = sk
         .sign(message, ML_DSA_87_CONTEXT)
-        .expect("ML-DSA-87 signing with empty context and OS CSPRNG");
+        .expect("ML-DSA-87 signing with domain context and OS CSPRNG");
     QuantumSignature {
         public: sk.public_key().to_bytes().to_vec(),
         signature: sig.to_vec(),
