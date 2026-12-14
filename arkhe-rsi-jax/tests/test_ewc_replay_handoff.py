@@ -66,13 +66,19 @@ def test_ewc_and_experience_replay_hooks_execute_and_constrain_drift() -> None:
         lr=0.05,
         n_samples=8,
         warmup_steps=0,
-        ewc_lambda=25.0,
-        ewc_reference_params=ref_params,
-        ewc_fisher_diag=fisher_ones,
-        replay_buffer=[(state.I, state.J)],
-        replay_loss_fn=_simple_replay_loss,
-        replay_weight=0.5,
-        replay_capacity=4,
+        ewc_config=rsi_core.EWCConfig(
+            enabled=True,
+            ewc_lambda=25.0,
+            anchor_params=ref_params,
+            fisher_diag=fisher_ones,
+        ),
+        replay_config=rsi_core.ReplayBufferConfig(
+            enabled=True,
+            capacity=4,
+            replay_weight=0.5,
+            initial_buffer=[(state.I, state.J)],
+            replay_loss_fn=_simple_replay_loss,
+        ),
     )
     assert not hist_ewc["aborted"]
     assert len(hist_ewc["ewc_penalty"]) == 6
@@ -131,10 +137,17 @@ def test_handoff_exports_and_validates_ewc_metadata(tmp_path: Path) -> None:
         lr=0.02,
         n_samples=8,
         warmup_steps=0,
-        ewc_lambda=10.0,
-        ewc_reference_params=ref_params,
-        ewc_fisher_diag=fisher_ones,
-        replay_capacity=3,
+        ewc_config=rsi_core.EWCConfig(
+            enabled=True,
+            ewc_lambda=10.0,
+            anchor_params=ref_params,
+            fisher_diag=fisher_ones,
+        ),
+        replay_config=rsi_core.ReplayBufferConfig(
+            enabled=True,
+            capacity=3,
+            replay_weight=0.0,
+        ),
     )
     final_st = hist["states"][-1]
 

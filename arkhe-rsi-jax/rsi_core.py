@@ -6,6 +6,7 @@ reexportações de módulo e trajetórias numéricas de ambos os scripts.
 """
 
 import datetime
+import math
 import os
 import sys
 from dataclasses import dataclass
@@ -48,9 +49,6 @@ HIGH_DIM_SHARP_WARMUP_THRESHOLD = 64
 HIGH_DIM_SHARP_MIN_WARMUP_STEPS = 10
 STEP_BOUND_MARGIN = 1e-4
 DEFAULT_EIG_JITTER = 0.0
-DEFAULT_MAX_BACKTRACK_STEPS = 10
-HIGH_DIM_SHARP_WARMUP_THRESHOLD = 64
-HIGH_DIM_SHARP_MIN_WARMUP_STEPS = 10
 FIXED_ENSEMBLE_KEY = random.PRNGKey(2024)  # chave fixa p/ compatibilidade de testes
 
 
@@ -458,6 +456,27 @@ class EWCConfig:
     anchor_params: tuple | None = None
     fisher_diag: tuple | None = None
 
+    def __post_init__(self) -> None:
+        if not isinstance(self.enabled, bool):
+            raise ValueError(f"EWCConfig.enabled deve ser booleano, recebido {self.enabled!r}")
+        if (
+            isinstance(self.ewc_lambda, bool)
+            or not math.isfinite(float(self.ewc_lambda))
+            or float(self.ewc_lambda) < 0.0
+        ):
+            raise ValueError(
+                f"EWCConfig.ewc_lambda deve ser finito e não negativo, recebido {self.ewc_lambda!r}"
+            )
+        if (
+            isinstance(self.fisher_ema_decay, bool)
+            or not math.isfinite(float(self.fisher_ema_decay))
+            or not (0.0 <= float(self.fisher_ema_decay) <= 1.0)
+        ):
+            raise ValueError(
+                "EWCConfig.fisher_ema_decay deve estar no intervalo [0.0, 1.0], "
+                f"recebido {self.fisher_ema_decay!r}"
+            )
+
 
 @dataclass(frozen=True)
 class ReplayBufferConfig:
@@ -467,6 +486,41 @@ class ReplayBufferConfig:
     capacity: int = 32
     batch_size: int = 4
     replay_weight: float = 0.25
+    initial_buffer: tuple | list | None = None
+    replay_loss_fn: Any = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.enabled, bool):
+            raise ValueError(
+                f"ReplayBufferConfig.enabled deve ser booleano, recebido {self.enabled!r}"
+            )
+        if (
+            isinstance(self.capacity, bool)
+            or not isinstance(self.capacity, int)
+            or self.capacity < 0
+        ):
+            raise ValueError(
+                "ReplayBufferConfig.capacity deve ser inteiro não negativo, "
+                f"recebido {self.capacity!r}"
+            )
+        if (
+            isinstance(self.batch_size, bool)
+            or not isinstance(self.batch_size, int)
+            or self.batch_size < 0
+        ):
+            raise ValueError(
+                "ReplayBufferConfig.batch_size deve ser inteiro não negativo, "
+                f"recebido {self.batch_size!r}"
+            )
+        if (
+            isinstance(self.replay_weight, bool)
+            or not math.isfinite(float(self.replay_weight))
+            or float(self.replay_weight) < 0.0
+        ):
+            raise ValueError(
+                "ReplayBufferConfig.replay_weight deve ser finito e não negativo, "
+                f"recebido {self.replay_weight!r}"
+            )
 
 
 def compute_diagonal_fisher(
@@ -488,14 +542,6 @@ def compute_diagonal_fisher(
         acc = tuple(a + g * g for a, g in zip(acc, grads))
     denom = float(len(keys))
     return tuple(a / denom for a in acc)
-
-
-def _ewc_quadratic_penalty(params, anchor_params, fisher_diag, ewc_lambda: float):
-    total = jnp.array(0.0)
-    for p, p_star, f in zip(params, anchor_params, fisher_diag):
-        diff = p - p_star
-        total = total + jnp.sum(f * diff * diff)
-    return 0.5 * float(ewc_lambda) * total
 
 
 # ==============================================================================
@@ -605,28 +651,54 @@ def run_training_loop(
     grad_norm_key="grad_norm",
     include_lambda_ratio=False,
     include_m_norm=False,
-    ewc_lambda=0.0,
-    ewc_reference_params=None,
-    ewc_fisher_diag=None,
-    replay_buffer=None,
-    replay_loss_fn=None,
-    replay_weight=0.0,
-    replay_capacity=0,
+    ewc_config: EWCConfig | None = None,
+    replay_config: ReplayBufferConfig | None = None,
 ):
     """Executa o loop de treino RSI com guardas de NaN, rollback, clipping,
-    warmup, backtracking e hooks opcionais de EWC/replay.
+    warmup, backtracking e hooks opcionais de EWC/replay via dataclasses.
     """
     params = (state.B, state.W1, state.b1, state.W2, state.b2, state.Lambda)
-    ewc_enabled = (
-        float(ewc_lambda) > 0.0 and ewc_reference_params is not None and ewc_fisher_diag is not None
-    )
-    replay_enabled = replay_loss_fn is not None and float(replay_weight) > 0.0
-    active_replay_buffer = list(replay_buffer) if replay_buffer is not None else []
-    if replay_capacity > 0 and len(active_replay_buffer) > replay_capacity:
-        active_replay_buffer = active_replay_buffer[-int(replay_capacity) :]
 
-    fisher_acc = jax.tree_util.tree_map(jnp.zeros_like, params)
-    fisher_steps = 0
+    ewc_active = ewc_config is not None and bool(ewc_config.enabled)
+    replay_active = replay_config is not None and bool(replay_config.enabled)
+
+    if ewc_active:
+        ewc_lambda = float(ewc_config.ewc_lambda)
+        anchor_params = (
+            ewc_config.anchor_params
+            if ewc_config.anchor_params is not None
+            else tuple(jnp.array(p) for p in params)
+        )
+        prior_fisher_diag = ewc_config.fisher_diag
+        fisher_diag = (
+            prior_fisher_diag
+            if prior_fisher_diag is not None
+            else tuple(jnp.zeros_like(p) for p in params)
+        )
+    else:
+        ewc_lambda = 0.0
+        anchor_params = None
+        prior_fisher_diag = None
+        fisher_diag = None
+
+    if replay_active:
+        replay_capacity = int(replay_config.capacity)
+        replay_batch_size = int(replay_config.batch_size)
+        replay_weight = float(replay_config.replay_weight)
+        replay_loss_fn = replay_config.replay_loss_fn
+        active_replay_buffer = (
+            list(replay_config.initial_buffer) if replay_config.initial_buffer is not None else []
+        )
+        if replay_capacity > 0 and len(active_replay_buffer) > replay_capacity:
+            active_replay_buffer = active_replay_buffer[-replay_capacity:]
+        elif replay_capacity == 0:
+            active_replay_buffer = []
+    else:
+        replay_capacity = 0
+        replay_batch_size = 0
+        replay_weight = 0.0
+        replay_loss_fn = None
+        active_replay_buffer = []
 
     if eval_key is None:
         key, eval_key = random.split(key)
@@ -657,10 +729,11 @@ def run_training_loop(
     hist = {k: [] for k in metric_keys}
     hist["aborted"] = False
     hist["abort_reason"] = None
-    if ewc_enabled:
+    if ewc_active:
         hist["ewc_penalty"] = []
-    if replay_enabled:
+    if replay_active:
         hist["replay_loss"] = []
+        hist["replay_buffer_size"] = []
 
     max_purity_delta = agi_params.PERTURBATION_TOLERANCE - STEP_BOUND_MARGIN
     max_loss_delta = agi_params.MAX_STEP_DELTA - STEP_BOUND_MARGIN
@@ -676,31 +749,50 @@ def run_training_loop(
         loss, grads = value_and_grad_fn(loss_fn)(
             params, loss_key, n_samples, pert, *loss_extra_args
         )
+        task_grads = grads
 
-        # Acumula estimativa diagonal de Fisher a partir dos gradientes da tarefa antes de EWC/replay.
-        if _all_finite(grads):
-            fisher_acc = jax.tree_util.tree_map(lambda acc, g: acc + g * g, fisher_acc, grads)
-            fisher_steps += 1
+        step_replay_loss = 0.0
+        if replay_active and len(active_replay_buffer) > 0 and replay_weight > 0.0:
+            if replay_loss_fn is not None:
+                r_loss, r_grads = value_and_grad_fn(replay_loss_fn)(
+                    params, active_replay_buffer, k_replay
+                )
+                step_replay_loss = float(r_loss)
+                loss = loss + replay_weight * r_loss
+                grads = jax.tree_util.tree_map(lambda g, rg: g + replay_weight * rg, grads, r_grads)
+            elif replay_batch_size > 0:
+                batch_n = min(replay_batch_size, len(active_replay_buffer))
+                step_stride = max(1, len(active_replay_buffer) // batch_n)
+                replay_keys = active_replay_buffer[-batch_n * step_stride :: step_stride][:batch_n]
+                r_loss_acc = jnp.array(0.0, dtype=jnp.float32)
+                r_grads_acc = jax.tree_util.tree_map(jnp.zeros_like, params)
+                for rk in replay_keys:
+                    rl, rg = value_and_grad_fn(loss_fn)(
+                        params, rk, n_samples, pert, *loss_extra_args
+                    )
+                    r_loss_acc = r_loss_acc + rl
+                    r_grads_acc = jax.tree_util.tree_map(lambda a, b: a + b, r_grads_acc, rg)
+                r_mean_loss = r_loss_acc / float(len(replay_keys))
+                r_mean_grads = jax.tree_util.tree_map(
+                    lambda g: g / float(len(replay_keys)), r_grads_acc
+                )
+                step_replay_loss = float(r_mean_loss)
+                loss = (1.0 - replay_weight) * loss + replay_weight * r_mean_loss
+                grads = jax.tree_util.tree_map(
+                    lambda g, rg: (1.0 - replay_weight) * g + replay_weight * rg,
+                    grads,
+                    r_mean_grads,
+                )
 
         step_ewc_penalty = 0.0
-        if ewc_enabled:
+        if ewc_active:
+            penalty_fisher = prior_fisher_diag if prior_fisher_diag is not None else fisher_diag
             ewc_pen, ewc_grads = compute_ewc_penalty(
-                params, ewc_reference_params, ewc_fisher_diag, ewc_lambda
+                params, anchor_params, penalty_fisher, ewc_lambda
             )
             step_ewc_penalty = float(ewc_pen)
             loss = loss + ewc_pen
             grads = jax.tree_util.tree_map(lambda g, eg: g + eg, grads, ewc_grads)
-
-        step_replay_loss = 0.0
-        if replay_enabled and len(active_replay_buffer) > 0:
-            r_loss, r_grads = value_and_grad_fn(replay_loss_fn)(
-                params, active_replay_buffer, k_replay
-            )
-            step_replay_loss = float(r_loss)
-            loss = loss + float(replay_weight) * r_loss
-            grads = jax.tree_util.tree_map(
-                lambda g, rg: g + float(replay_weight) * rg, grads, r_grads
-            )
 
         if not bool(jnp.isfinite(loss)):
             hist["aborted"] = True
@@ -791,10 +883,11 @@ def run_training_loop(
         params, opt_state = cand_params, cand_opt_state
         B, W1, b1, W2, b2, Lambda = params
         newI, newJ = sample_pair_fn(Lambda, k_pair, pert)
-        if replay_capacity > 0:
-            active_replay_buffer.append((newI, newJ))
-            if len(active_replay_buffer) > int(replay_capacity):
-                active_replay_buffer = active_replay_buffer[-int(replay_capacity) :]
+        if replay_active and replay_capacity > 0:
+            replay_item = (newI, newJ) if replay_loss_fn is not None else loss_key
+            active_replay_buffer.append(replay_item)
+            if len(active_replay_buffer) > replay_capacity:
+                active_replay_buffer = active_replay_buffer[-replay_capacity:]
 
         st = state.replace(
             B=B,
@@ -823,32 +916,36 @@ def run_training_loop(
         weight_norm = float(jnp.sqrt(jnp.sum(B * B) + jnp.sum(W1 * W1) + jnp.sum(W2 * W2)))
         hist["weight_norm"].append(weight_norm)
         hist["states"].append(st)
-        if ewc_enabled:
+        if ewc_active:
+            decay = float(ewc_config.fisher_ema_decay)
+            if _all_finite(task_grads):
+                fisher_diag = tuple(
+                    decay * f + (1.0 - decay) * (g * g) for f, g in zip(fisher_diag, task_grads)
+                )
             hist["ewc_penalty"].append(step_ewc_penalty)
-        if replay_enabled:
+        if replay_active:
             hist["replay_loss"].append(step_replay_loss)
+            hist["replay_buffer_size"].append(len(active_replay_buffer))
 
     if len(hist["states"]) == 0:
         hist["states"].append(state)
 
-    if ewc_enabled or replay_enabled or replay_capacity > 0:
-        est_fisher = (
-            jax.tree_util.tree_map(lambda acc: acc / float(fisher_steps), fisher_acc)
-            if fisher_steps > 0
-            else fisher_acc
-        )
-        hist["fisher_diag"] = est_fisher
+    if ewc_active:
+        hist["fisher_diag"] = fisher_diag
+        hist["anchor_params"] = anchor_params
+    if replay_active:
         hist["replay_buffer"] = active_replay_buffer
+    if ewc_active or replay_active:
         hist["ewc_metadata"] = build_ewc_metadata(
-            ewc_lambda=float(ewc_lambda),
-            fisher_diag=ewc_fisher_diag if ewc_fisher_diag is not None else est_fisher,
-            reference_params=ewc_reference_params,
+            ewc_lambda=ewc_lambda,
+            fisher_diag=prior_fisher_diag if prior_fisher_diag is not None else fisher_diag,
+            reference_params=anchor_params,
             final_params=params,
             ewc_penalties=hist.get("ewc_penalty", []),
-            replay_active=replay_enabled,
-            replay_weight=float(replay_weight),
+            replay_active=replay_active,
+            replay_weight=replay_weight,
             replay_buffer_size=len(active_replay_buffer),
-            replay_capacity=int(replay_capacity),
+            replay_capacity=replay_capacity,
         )
 
     return hist

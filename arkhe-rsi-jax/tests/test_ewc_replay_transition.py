@@ -7,6 +7,7 @@ import json
 import arkhe_chain_bridge
 import jax.numpy as jnp
 import numpy as np
+import pytest
 import rsi_core
 from jax import random
 
@@ -19,6 +20,21 @@ def _simple_loss(params, key, n_samples, pert):
 
 def _state_params(st):
     return (st.B, st.W1, st.b1, st.W2, st.b2, st.Lambda)
+
+
+def test_ewc_and_replay_config_reject_negative_values():
+    with pytest.raises(ValueError):
+        rsi_core.EWCConfig(enabled=True, ewc_lambda=-1.0)
+    with pytest.raises(ValueError):
+        rsi_core.EWCConfig(enabled=True, fisher_ema_decay=-0.1)
+    with pytest.raises(ValueError):
+        rsi_core.EWCConfig(enabled=True, fisher_ema_decay=1.1)
+    with pytest.raises(ValueError):
+        rsi_core.ReplayBufferConfig(enabled=True, capacity=-1)
+    with pytest.raises(ValueError):
+        rsi_core.ReplayBufferConfig(enabled=True, batch_size=-1)
+    with pytest.raises(ValueError):
+        rsi_core.ReplayBufferConfig(enabled=True, replay_weight=-0.25)
 
 
 def test_default_training_loop_unchanged_when_ewc_and_replay_disabled():
@@ -40,15 +56,15 @@ def test_default_training_loop_unchanged_when_ewc_and_replay_disabled():
         steps=4,
         lr=0.01,
         n_samples=4,
-        ewc_lambda=0.0,
-        replay_buffer_size=0,
-        replay_weight=0.0,
+        ewc_config=rsi_core.EWCConfig(enabled=False),
+        replay_config=rsi_core.ReplayBufferConfig(enabled=False),
     )
 
     assert set(hist_default.keys()) == set(hist_explicit_off.keys())
     assert "ewc_penalty" not in hist_default
     assert "replay_loss" not in hist_default
-    assert "ewc_fisher_final" not in hist_default
+    assert "fisher_diag" not in hist_default
+    assert "ewc_metadata" not in hist_default
     for metric in ("S", "P", "V", "F", "loss", "weight_norm"):
         np.testing.assert_allclose(
             hist_default[metric], hist_explicit_off[metric], rtol=0.0, atol=0.0
@@ -66,19 +82,23 @@ def test_training_loop_with_ewc_and_experience_replay_and_transition_export(tmp_
         steps=5,
         lr=0.01,
         n_samples=4,
-        ewc_lambda=2.5,
-        replay_buffer_size=3,
-        replay_weight=0.25,
+        ewc_config=rsi_core.EWCConfig(enabled=True, ewc_lambda=2.5),
+        replay_config=rsi_core.ReplayBufferConfig(
+            enabled=True,
+            capacity=3,
+            batch_size=2,
+            replay_weight=0.25,
+        ),
     )
 
     assert hist["aborted"] is False
     assert len(hist["states"]) == 5
     assert len(hist["ewc_penalty"]) == 5
     assert len(hist["replay_loss"]) == 5
-    assert "ewc_fisher_final" in hist
+    assert "fisher_diag" in hist
     assert all(np.isfinite(v) and v >= 0.0 for v in hist["ewc_penalty"])
     assert all(np.isfinite(v) for v in hist["replay_loss"])
-    assert any(float(jnp.sum(f)) > 0.0 for f in hist["ewc_fisher_final"])
+    assert any(float(jnp.sum(f)) > 0.0 for f in hist["fisher_diag"])
 
     params_after = _state_params(hist["states"][-1])
     bundle_a = arkhe_chain_bridge.build_transition_bundle(
