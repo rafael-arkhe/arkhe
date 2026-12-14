@@ -13,7 +13,6 @@ sintéticos — nunca afirma telemetria real quando não há conexão.
 """
 
 import time
-from typing import Optional
 
 
 class WNBNConfig:
@@ -30,7 +29,7 @@ class WNBNConfig:
 class WNBNClient:
     """Cliente WNBN com fallback simulado (sem rede)."""
 
-    def __init__(self, config: Optional[WNBNConfig] = None):
+    def __init__(self, config: WNBNConfig | None = None):
         self.config = config or WNBNConfig()
         self.devices: dict[str, dict] = {
             "mouse_1": {"type": "optogenetic_implant", "status": "active"},
@@ -44,7 +43,7 @@ class WNBNClient:
         self.devices[device_id] = {"type": device_type, "status": "active"}
         return {"status": "registered", "device": device_id, "type": device_type}
 
-    def send_command(self, device_id: str, command: str, params: Optional[dict] = None) -> dict:
+    def send_command(self, device_id: str, command: str, params: dict | None = None) -> dict:
         """Envia um comando; sem rede, registra localmente como 'queued'."""
 
         if self._network_available:

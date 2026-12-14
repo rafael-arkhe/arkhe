@@ -20,8 +20,9 @@ import math
 import os
 import warnings
 from collections import defaultdict, deque
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Callable, Optional
+from typing import Any
 
 import numpy as np
 import torch
@@ -328,7 +329,7 @@ class AsyncEventBus:
 
 
 class EmbryonicAGI:
-    def __init__(self, config: Optional[TrainingConfig] = None):
+    def __init__(self, config: TrainingConfig | None = None):
         self.config = config or TrainingConfig()
         self.seifert = SeifertFormMonitor()
         self.model = CognitiveModel()

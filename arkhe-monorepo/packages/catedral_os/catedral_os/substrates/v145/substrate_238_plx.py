@@ -8,8 +8,6 @@ HELIOS, LSP, ePLAS, Nautilus, USIM, HIGRAD, SPH) e orquestra o pipeline PJMIF
 executa códigos reais de plasmática, apenas modela o ciclo de vida.
 """
 
-from typing import Optional
-
 
 class PLXSimulator:
     """Gerenciador de solvers PLX + pipeline PJMIF."""
@@ -53,7 +51,7 @@ class PLXSimulator:
         self.phases_run.append(record)
         return record
 
-    def run_pjmif(self, solver: Optional[str] = None) -> dict:
+    def run_pjmif(self, solver: str | None = None) -> dict:
         """Executa o pipeline PJMIF de 3 fases sobre o solver ativo."""
         if solver is not None:
             if solver not in self.solvers:

@@ -12,10 +12,9 @@ reader (leitor de cartão) for explicitamente solicitado.
 import json
 import re
 import subprocess
-from typing import Optional
 
 
-def read_iccid(reader: Optional[str] = None) -> Optional[str]:
+def read_iccid(reader: str | None = None) -> str | None:
     """
     Lê o ICCID.
 
@@ -37,7 +36,7 @@ def read_iccid(reader: Optional[str] = None) -> Optional[str]:
     return None
 
 
-def read_iccid_from_pysim(reader: Optional[str] = None) -> Optional[str]:
+def read_iccid_from_pysim(reader: str | None = None) -> str | None:
     """
     Leitura FÍSICA legada via pySim-shell (Osmocom), apenas para hardware.
 
@@ -81,7 +80,7 @@ def read_iccid_from_pysim(reader: Optional[str] = None) -> Optional[str]:
         return None
 
 
-def _extract_iccid_from_json(data: dict) -> Optional[str]:
+def _extract_iccid_from_json(data: dict) -> str | None:
     """Extrai ICCID de um dicionário JSON."""
     if "profile_info" in data:
         return data["profile_info"].get("iccid")

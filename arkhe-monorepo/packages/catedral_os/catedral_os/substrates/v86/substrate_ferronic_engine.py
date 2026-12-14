@@ -22,7 +22,6 @@ Selo: CATEDRAL-OS-v86.0-SUBSTRATE-FERRONIC-ENGINE
 import logging
 import time
 from dataclasses import dataclass
-from typing import Optional
 
 import numpy as np
 
@@ -90,7 +89,7 @@ class FerronicEngine:
 
     def __init__(self):
         self.modes: dict[str, FerronMode] = {}
-        self.active_mode: Optional[str] = None
+        self.active_mode: str | None = None
         self.polarization_state: float = 0.0
         self.emission_log: list[FerronEmission] = []
         self._initialize_modes()

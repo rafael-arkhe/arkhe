@@ -13,7 +13,7 @@ import re
 import subprocess as _subprocess
 import time
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from catedral_os.assets import get_data_file
 
@@ -64,7 +64,7 @@ class VirtualESIM:
     O ICCID é lido do perfil armazenado (JSON), nunca de um leitor de cartão.
     """
 
-    def __init__(self, profile_file: Optional[str] = None):
+    def __init__(self, profile_file: str | None = None):
         self.profile_file = profile_file or DEFAULT_PROFILE_FILE
 
     def _load(self) -> dict[str, Any]:
@@ -76,7 +76,7 @@ class VirtualESIM:
         return data
 
     @staticmethod
-    def _extract_iccid(data: dict[str, Any]) -> Optional[str]:
+    def _extract_iccid(data: dict[str, Any]) -> str | None:
         if isinstance(data, dict):
             for key in ("iccid", "ICCID"):
                 if key in data:
@@ -87,7 +87,7 @@ class VirtualESIM:
                     return found
         return None
 
-    def read_iccid(self) -> Optional[str]:
+    def read_iccid(self) -> str | None:
         """Lê o ICCID do perfil eSIM virtual armazenado (sem hardware físico)."""
         return self._extract_iccid(self._load())
 
@@ -118,7 +118,7 @@ class VirtualESIM:
         }
 
     def manifest_profile(
-        self, timestamp: Optional[str] = None, nonce: Optional[str] = None
+        self, timestamp: str | None = None, nonce: str | None = None
     ) -> dict[str, Any]:
         """
         Gera a âncora soberana do perfil (equivalente a iccid_register/2).
@@ -144,7 +144,7 @@ class VirtualESIM:
         }
 
 
-def read_iccid_from_virtual_esim(profile_file: Optional[str] = None) -> Optional[str]:
+def read_iccid_from_virtual_esim(profile_file: str | None = None) -> str | None:
     """Conveniência: lê o ICCID do perfil eSIM virtual."""
     return VirtualESIM(profile_file).read_iccid()
 
@@ -170,7 +170,7 @@ class LPACError(RuntimeError):
     """Erro ao operar o lpac/eUICC físico (binário ausente, falha ou sem perfil)."""
 
 
-def _validate_backend(backend: Optional[str]) -> Optional[str]:
+def _validate_backend(backend: str | None) -> str | None:
     """Normaliza e valida o backend APDU. Levanta LPACError se desconhecido."""
     if backend is None:
         return None
@@ -203,7 +203,7 @@ def _parse_lpac_payload(raw: str) -> dict[str, Any]:
     return payload.get("data")
 
 
-def _run_lpac(args, runner=None, backend: Optional[str] = None) -> dict[str, Any]:
+def _run_lpac(args, runner=None, backend: str | None = None) -> dict[str, Any]:
     """
     Executa o binário `lpac` com os argumentos e retorna payload.data.
 
@@ -228,7 +228,7 @@ def _run_lpac(args, runner=None, backend: Optional[str] = None) -> dict[str, Any
     return _parse_lpac_payload(result.stdout or "")
 
 
-def list_profiles_lpac(runner=None, backend: Optional[str] = None) -> list:
+def list_profiles_lpac(runner=None, backend: str | None = None) -> list:
     """Lista os perfis eUICC reais ({iccid, profileState, ...}) via `lpac profile list`."""
     data = _run_lpac(["profile", "list", "--json"], runner=runner, backend=backend)
     profiles = data if isinstance(data, list) else []
@@ -237,10 +237,10 @@ def list_profiles_lpac(runner=None, backend: Optional[str] = None) -> list:
 
 def read_iccid_from_lpac(
     active_only: bool = True,
-    match: Optional[str] = None,
+    match: str | None = None,
     runner=None,
-    backend: Optional[str] = None,
-) -> Optional[str]:
+    backend: str | None = None,
+) -> str | None:
     """
     Lê o ICCID REAL de um perfil eUICC via `lpac profile list --json`.
 
@@ -273,7 +273,7 @@ def read_iccid_from_lpac(
 
 
 def enable_profile(
-    iccid: str, refresh_flag: int = 1, runner=None, backend: Optional[str] = None
+    iccid: str, refresh_flag: int = 1, runner=None, backend: str | None = None
 ) -> bool:
     """Ativa o perfil eUICC real: `lpac profile enable <iccid> [refreshFlag]`."""
     _run_lpac(
@@ -285,7 +285,7 @@ def enable_profile(
 
 
 def disable_profile(
-    iccid: str, refresh_flag: int = 1, runner=None, backend: Optional[str] = None
+    iccid: str, refresh_flag: int = 1, runner=None, backend: str | None = None
 ) -> bool:
     """Desativa o perfil eUICC real: `lpac profile disable <iccid> [refreshFlag]`."""
     _run_lpac(
@@ -296,13 +296,13 @@ def disable_profile(
     return True
 
 
-def delete_profile(iccid: str, runner=None, backend: Optional[str] = None) -> bool:
+def delete_profile(iccid: str, runner=None, backend: str | None = None) -> bool:
     """Remove o perfil eUICC real: `lpac profile delete <iccid>`."""
     _run_lpac(["profile", "delete", str(iccid)], runner=runner, backend=backend)
     return True
 
 
-def read_iccid_from_at_cimi(port: str, baudrate: int = 115200, runner=None) -> Optional[str]:
+def read_iccid_from_at_cimi(port: str, baudrate: int = 115200, runner=None) -> str | None:
     """
     Alternativa via comando AT: lê o ICCID real pelo AT+CIMI sobre serial.
 

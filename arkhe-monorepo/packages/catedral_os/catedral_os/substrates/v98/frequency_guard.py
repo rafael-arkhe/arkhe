@@ -8,7 +8,6 @@ import csv
 from dataclasses import dataclass
 from decimal import ROUND_HALF_EVEN, Decimal
 from pathlib import Path
-from typing import Optional, Union
 
 
 @dataclass
@@ -45,7 +44,7 @@ class FrequencyGuard:
         (Decimal("3300.000"), Decimal("3800.000"), "5g_3300_3800"),  # 3.5 GHz (n78)
     ]
 
-    def __init__(self, bands: Optional[list[tuple[Decimal, Decimal, str]]] = None):
+    def __init__(self, bands: list[tuple[Decimal, Decimal, str]] | None = None):
         """
         Inicializa o guardião com uma lista de faixas.
         Se bands for None, usa DEFAULT_BANDS.
@@ -53,7 +52,7 @@ class FrequencyGuard:
         self.bands = bands if bands is not None else self.DEFAULT_BANDS
 
     @staticmethod
-    def _to_quantized_mhz(value: Union[int, float, str, Decimal]) -> Optional[Decimal]:
+    def _to_quantized_mhz(value: int | float | str | Decimal) -> Decimal | None:
         """Converte para Decimal e arredonda a 0.001 MHz (1 kHz)."""
         try:
             dec = Decimal(str(value))
@@ -63,7 +62,7 @@ class FrequencyGuard:
             return None
         return dec.quantize(Decimal("0.001"), rounding=ROUND_HALF_EVEN)
 
-    def classify(self, value: Union[int, float, str, Decimal]) -> Classification:
+    def classify(self, value: int | float | str | Decimal) -> Classification:
         """Classifica uma frequência, retornando se é permitida e a razão."""
         freq = self._to_quantized_mhz(value)
         if freq is None:
@@ -76,16 +75,16 @@ class FrequencyGuard:
 
         return Classification(True, "allowed")
 
-    def is_allowed(self, value: Union[int, float, str, Decimal]) -> bool:
+    def is_allowed(self, value: int | float | str | Decimal) -> bool:
         """Retorna True se a frequência não estiver em nenhuma faixa restrita."""
         return self.classify(value).allowed
 
-    def get_reason(self, value: Union[int, float, str, Decimal]) -> str:
+    def get_reason(self, value: int | float | str | Decimal) -> str:
         """Retorna a razão da restrição, se houver."""
         return self.classify(value).reason
 
     @classmethod
-    def from_csv(cls, csv_path: Union[str, Path]) -> "FrequencyGuard":
+    def from_csv(cls, csv_path: str | Path) -> "FrequencyGuard":
         """
         Carrega faixas de um arquivo CSV no formato:
         low_freq,high_freq,reason
@@ -105,7 +104,7 @@ class FrequencyGuard:
                         continue
         return cls(bands)
 
-    def to_csv(self, csv_path: Union[str, Path]) -> None:
+    def to_csv(self, csv_path: str | Path) -> None:
         """Exporta as faixas atuais para um arquivo CSV."""
         with open(csv_path, "w", encoding="utf-8") as f:
             writer = csv.writer(f)

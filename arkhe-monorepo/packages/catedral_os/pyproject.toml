@@ -7,7 +7,7 @@ name = "catedral-os"
 version = "0.1.0"
 description = "Unified Catedral OS Python package with domain subpackages and explicit release profiles (v86-v304)."
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 license = { text = "MIT OR Apache-2.0" }
 dependencies = []
 
@@ -41,7 +41,7 @@ testpaths = ["tests"]
 addopts = ["--import-mode=importlib"]
 
 [tool.ruff]
-target-version = "py39"
+target-version = "py310"
 line-length = 100
 
 [tool.ruff.lint]

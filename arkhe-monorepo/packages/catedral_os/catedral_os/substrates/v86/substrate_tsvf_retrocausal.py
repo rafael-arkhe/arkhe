@@ -24,7 +24,6 @@ import hashlib
 import logging
 import time
 from dataclasses import dataclass, field
-from typing import Optional
 
 import numpy as np
 
@@ -99,7 +98,7 @@ class RetrocausalDecision:
     data: dict
     executed: bool = False
     created_at: float = field(default_factory=time.time)
-    executed_at: Optional[float] = None
+    executed_at: float | None = None
 
 
 class RetrocausalEngine:
@@ -111,7 +110,7 @@ class RetrocausalEngine:
     def __init__(self):
         self.history: list[TwoStateVector] = []
         self.future_decisions: dict[str, RetrocausalDecision] = {}
-        self.current_state: Optional[TwoStateVector] = None
+        self.current_state: TwoStateVector | None = None
 
     def initialize(self, spinor: PauliSpinor) -> TwoStateVector:
         """Inicializa o TSVF com um spinor base (forward = backward = spinor)."""
