@@ -238,11 +238,21 @@ def update_build_manifest_hashes(root: Path) -> bool:
     return changed
 
 
+def _has_local_python_rsi_package(root: Path) -> bool:
+    """Indica se o pacote legado ``arkhe-rsi-jax`` está presente localmente."""
+    return (root / sync_agi_params.PYTHON_VALIDATOR_REL).exists() or (
+        root / sync_agi_params.PYTHON_MODULE_REL
+    ).exists()
+
+
 def check_wiring(root: Path, scope: str = "all") -> list[str]:
     """Executa todas as regras declarativas de wiring para o escopo escolhido."""
+    has_python_rsi = _has_local_python_rsi_package(root)
     errors: list[str] = []
     for rule in WIRING_RULES:
         if scope != "all" and rule.scope != scope:
+            continue
+        if rule.consumer_rel == sync_agi_params.PYTHON_VALIDATOR_REL and not has_python_rsi:
             continue
         consumer_path = root / rule.consumer_rel
         if not consumer_path.exists():
@@ -273,40 +283,44 @@ def build_targets(root: Path, scope: str = "all") -> list[tuple[Path, Path, str,
 
     if scope in ("all", "agi"):
         agi_params = sync_agi_params.load_manifest(root / sync_agi_params.MANIFEST_REL)
-        targets.extend(
-            [
-                (
-                    root / sync_agi_params.LEAN_MODULE_REL,
-                    sync_agi_params.LEAN_MODULE_REL,
-                    sync_agi_params.render_lean_module(agi_params),
-                    sync_agi_params.MANIFEST_REL.as_posix(),
-                ),
-                (
-                    root / LEAN_KERNEL_MODULE_REL,
-                    LEAN_KERNEL_MODULE_REL,
-                    render_agi_kernel_params_lean(agi_params),
-                    sync_agi_params.MANIFEST_REL.as_posix(),
-                ),
-                (
-                    root / AGI_C_HEADER_REL,
-                    AGI_C_HEADER_REL,
-                    render_agi_validators_h(agi_params),
-                    sync_agi_params.MANIFEST_REL.as_posix(),
-                ),
+        agi_targets: list[tuple[Path, Path, str, str]] = [
+            (
+                root / sync_agi_params.LEAN_MODULE_REL,
+                sync_agi_params.LEAN_MODULE_REL,
+                sync_agi_params.render_lean_module(agi_params),
+                sync_agi_params.MANIFEST_REL.as_posix(),
+            ),
+            (
+                root / LEAN_KERNEL_MODULE_REL,
+                LEAN_KERNEL_MODULE_REL,
+                render_agi_kernel_params_lean(agi_params),
+                sync_agi_params.MANIFEST_REL.as_posix(),
+            ),
+            (
+                root / AGI_C_HEADER_REL,
+                AGI_C_HEADER_REL,
+                render_agi_validators_h(agi_params),
+                sync_agi_params.MANIFEST_REL.as_posix(),
+            ),
+        ]
+        if _has_local_python_rsi_package(root):
+            agi_targets.append(
                 (
                     root / sync_agi_params.PYTHON_MODULE_REL,
                     sync_agi_params.PYTHON_MODULE_REL,
                     sync_agi_params.render_python_module(agi_params),
                     sync_agi_params.MANIFEST_REL.as_posix(),
-                ),
-                (
-                    root / sync_agi_params.RUST_MODULE_REL,
-                    sync_agi_params.RUST_MODULE_REL,
-                    sync_agi_params.render_rust_module(agi_params),
-                    sync_agi_params.MANIFEST_REL.as_posix(),
-                ),
-            ]
+                )
+            )
+        agi_targets.append(
+            (
+                root / sync_agi_params.RUST_MODULE_REL,
+                sync_agi_params.RUST_MODULE_REL,
+                sync_agi_params.render_rust_module(agi_params),
+                sync_agi_params.MANIFEST_REL.as_posix(),
+            )
         )
+        targets.extend(agi_targets)
 
     return targets
 
