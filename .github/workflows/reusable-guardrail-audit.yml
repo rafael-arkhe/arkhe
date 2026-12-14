@@ -16,7 +16,11 @@ on:
         type: boolean
         default: true
       validate_toml:
-        description: "Validar sintaxe TOML e chaves duplicadas em todos os Cargo.toml rastreados"
+        description: "Validar sintaxe TOML, chaves duplicadas, membros de workspace, dependências de features e marcadores de conflito"
+        type: boolean
+        default: true
+      validate_cargo_metadata:
+        description: "Executar cargo metadata --no-deps --format-version 1 quando houver Cargo.toml na raiz"
         type: boolean
         default: true
       validate_ci_parity:
@@ -128,6 +132,17 @@ jobs:
             --validate-toml "${VALIDATE_TOML:-true}" \
             --validate-ci-parity "${VALIDATE_CI_PARITY:-true}" \
             --report-out "guardrail-audit-report.json"
+
+      - name: Validate Cargo workspace metadata
+        if: ${{ inputs.validate_cargo_metadata != false }}
+        run: |
+          set -euo pipefail
+          if [[ -f "Cargo.toml" ]]; then
+            cargo metadata --no-deps --format-version 1 > /dev/null
+            echo "ok: cargo metadata --no-deps --format-version 1 passed."
+          else
+            echo "skip: no root Cargo.toml found."
+          fi
 
       - name: Upload guardrail audit report
         if: always()

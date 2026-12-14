@@ -953,12 +953,53 @@ from kernel_isolation_engine import (  # noqa: E402
 
 
 @pytest.fixture
-def engine():
-    e = KernelIsolationEngine()
-    e.add_zone("zone-core", ZoneType.CRITICAL, [989, 954, 923], resilience=5)
-    e.add_zone("zone-mesh", ZoneType.RESILIENT, [972, 972.4], parent="zone-core")
-    e.add_zone("zone-edge", ZoneType.ISOLATED, [958, 957])
-    return e
+def engine(tmp_path):
+    import json as _json
+    import socket as _socket
+    import threading as _threading
+
+    sock_path = str(tmp_path / "safety-plane.sock")
+    server = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
+    server.bind(sock_path)
+    server.listen(8)
+    server.settimeout(0.1)
+    stop_event = _threading.Event()
+
+    def _serve():
+        while not stop_event.is_set():
+            try:
+                conn, _ = server.accept()
+            except OSError:
+                continue
+            with conn:
+                data = conn.recv(4096)
+                if not data:
+                    continue
+                req = _json.loads(data.decode("utf-8").splitlines()[0])
+                is_estop = req.get("command") == "trigger_e_stop"
+                resp = {
+                    "ok": True,
+                    "allowed": not is_estop,
+                    "code": "ESTOP_TRIGGERED" if is_estop else "OK",
+                    "safety_state": "ACTIVE_STOP" if is_estop else "NOMINAL",
+                    "hardware_estop_active": is_estop,
+                    "sto_latched": is_estop,
+                    "quick_stop_latched": is_estop,
+                }
+                conn.sendall((_json.dumps(resp) + "\n").encode("utf-8"))
+
+    thread = _threading.Thread(target=_serve, daemon=True)
+    thread.start()
+    try:
+        e = KernelIsolationEngine(safety_daemon_socket=sock_path)
+        e.add_zone("zone-core", ZoneType.CRITICAL, [989, 954, 923], resilience=5)
+        e.add_zone("zone-mesh", ZoneType.RESILIENT, [972, 972.4], parent="zone-core")
+        e.add_zone("zone-edge", ZoneType.ISOLATED, [958, 957])
+        yield e
+    finally:
+        stop_event.set()
+        server.close()
+        thread.join(timeout=1.0)
 
 
 class TestKernelIsolationEngine:

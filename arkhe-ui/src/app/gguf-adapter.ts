@@ -121,24 +121,6 @@ export interface Sha256Report {
 }
 
 /**
- * Espelho de `ModelAttestation` em `src-tauri/src/lib.rs` (que achata
- * `arkhe_verify::gguf::GgufAttestationReport`).
- */
-export interface ModelAttestation {
-  path: string;
-  bytes: number;
-  ok: boolean;
-  header: GgufHeaderReport;
-  model_digest_hex: string;
-  declared_payload_digest_hex: string | null;
-  link: Sha256Report | null;
-  payload_is_model: boolean;
-  binding_mode?: GgufBindingMode;
-  attestation: AttestationReport;
-  error: string | null;
-}
-
-/**
  * O que pode acontecer ao pedir uma inspecção — quatro casos.
  */
 export type InspectionResult =
@@ -339,64 +321,6 @@ export function parseInspection(value: unknown): ModelInspection | null {
     result.metadata_error = parsedMetadataError.value;
   }
 
-  return result;
-}
-
-/**
- * Estreita a resposta do IPC de `verify_gguf_attestation` para a forma
- * declarada — ou devolve `null` se qualquer campo obrigatório ou estruturado
- * divergir do contrato.
- */
-export function parseModelAttestation(value: unknown): ModelAttestation | null {
-  if (typeof value !== 'object' || value === null) return null;
-
-  const raw = value as Record<string, unknown>;
-  const path = typeof raw.path === 'string' ? raw.path : null;
-  const bytes = numberOrNull(raw.bytes);
-  const ok = typeof raw.ok === 'boolean' ? raw.ok : null;
-  const header = parseHeader(raw.header);
-  const modelDigestHex = typeof raw.model_digest_hex === 'string' ? raw.model_digest_hex : null;
-  const payloadIsModel = typeof raw.payload_is_model === 'boolean' ? raw.payload_is_model : null;
-  const attestation = parseAttestationReportStrict(raw.attestation);
-
-  if (
-    path === null ||
-    bytes === null ||
-    ok === null ||
-    header === null ||
-    modelDigestHex === null ||
-    payloadIsModel === null ||
-    attestation === null
-  ) {
-    return null;
-  }
-
-  const parsedDeclared = parseOptionalString(raw.declared_payload_digest_hex);
-  const parsedError = parseOptionalString(raw.error);
-  const parsedBindingMode = parseOptionalBindingMode(raw.binding_mode);
-  if (!parsedDeclared.ok || !parsedError.ok || !parsedBindingMode.ok) return null;
-
-  let link: Sha256Report | null = null;
-  if (raw.link !== null && raw.link !== undefined) {
-    link = parseSha256Report(raw.link);
-    if (link === null) return null;
-  }
-
-  const result: ModelAttestation = {
-    path,
-    bytes,
-    ok,
-    header,
-    model_digest_hex: modelDigestHex,
-    declared_payload_digest_hex: parsedDeclared.value,
-    link,
-    payload_is_model: payloadIsModel,
-    attestation,
-    error: parsedError.value,
-  };
-  if (parsedBindingMode.value !== undefined) {
-    result.binding_mode = parsedBindingMode.value;
-  }
   return result;
 }
 
