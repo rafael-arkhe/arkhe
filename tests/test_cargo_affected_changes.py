@@ -154,6 +154,51 @@ a = { path = "../a" }
         watched = cac.resolve_cargo_watched_paths(self.root, ["crates/a/Cargo.toml"])
         self.assertEqual(watched, ["crates/a/**", "crates/b/**"])
 
+    def test_workspace_dot_member_and_transitive_patch_override(self) -> None:
+        self._write(
+            "standalone/Cargo.toml",
+            """
+[workspace]
+members = ["."]
+
+[package]
+name = "standalone"
+version = "0.1.0"
+
+[dependencies]
+remote-crate = { git = "https://example.com/repo.git", rev = "0123456789abcdef0123456789abcdef01234567" }
+
+[patch."https://example.com/local"]
+patched-local = { path = "../crates/patched-local" }
+""",
+        )
+        self._write(
+            "crates/patched-local/Cargo.toml",
+            """
+[package]
+name = "patched-local"
+version = "0.1.0"
+
+[dev-dependencies]
+leaf = { path = "../leaf" }
+""",
+        )
+        self._write(
+            "crates/leaf/Cargo.toml",
+            """
+[package]
+name = "leaf"
+version = "0.1.0"
+""",
+        )
+
+        watched = cac.resolve_cargo_watched_paths(self.root, ["standalone/Cargo.toml"])
+        self.assertIn("standalone/**", watched)
+        self.assertIn("standalone/Cargo.toml", watched)
+        self.assertIn("standalone/Cargo.lock", watched)
+        self.assertIn("crates/patched-local/**", watched)
+        self.assertIn("crates/leaf/**", watched)
+
     def test_fail_open_events_and_invalid_base_sha(self) -> None:
         self._write(
             "crates/a/Cargo.toml",
