@@ -7,13 +7,43 @@
 //! domain-bound TEE attestation.
 
 use serde::{Deserialize, Serialize};
+use sha3::{Digest as _, Keccak256};
 
 use crate::report_data::{derive_report_data_with_domain, REPORT_DATA_LEN};
 use crate::types::{Digest32, ReportData64};
 
 /// Domain separation prefix shared across `arkhe-tee`, `arkhe-chain` CosmWasm,
-/// and `quadratic-agi` off-chain prover/relayer pipelines.
+/// EVM (`WavsSgxTeeVerifier.sol`), and `quadratic-agi` off-chain prover/relayer pipelines.
 pub const CO_ATTESTATION_DOMAIN: &[u8] = b"ARKHE-TEE-COATTEST-V1";
+
+/// Target on-chain verifier profile for TEE co-attestation `report_data` derivation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CoAttestationProfile {
+    /// CosmWasm `proof-scheme-router` V1 profile:
+    /// `BLAKE3("ARKHE-TEE-COATTEST-V1" || scheme.as_tag() || action_digest || proof_digest)`
+    /// zero-padded to 64 bytes.
+    CosmWasmBlake3V1,
+    /// EVM `WavsSgxTeeVerifier.sol` profile:
+    /// `keccak256(abi.encode(keccak256("ARKHE-TEE-COATTEST-V1"), keccak256(scheme.as_tag()), action_digest, proof_digest))`
+    /// zero-padded to 64 bytes.
+    EvmKeccak256V1,
+}
+
+impl CoAttestationProfile {
+    /// Canonical string identifier for conformance vectors and telemetry.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::CosmWasmBlake3V1 => "cosmwasm-blake3-v1",
+            Self::EvmKeccak256V1 => "evm-keccak256-v1",
+        }
+    }
+}
+
+/// Compute `keccak256("ARKHE-TEE-COATTEST-V1")`, matching `WavsSgxTeeVerifier.TEE_CO_ATTESTATION_DOMAIN`.
+pub fn evm_co_attestation_domain_hash() -> Digest32 {
+    let digest: [u8; 32] = Keccak256::digest(CO_ATTESTATION_DOMAIN).into();
+    Digest32::from(digest)
+}
 
 /// Canonical proof scheme identifiers for staged cryptographic migration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -41,6 +71,13 @@ impl ProofSchemeId {
     /// co-attestation (always `true` for BN254 due to its ~68-bit margin).
     pub const fn requires_tee_co_attestation_immutable(self) -> bool {
         matches!(self, Self::Bn254Groth16)
+    }
+
+    /// EVM `bytes32` scheme identifier (`keccak256(self.as_tag())`), matching
+    /// `ReasonCodes.PROOF_SCHEME_*` in `WavsSgxTeeVerifier.sol`.
+    pub fn evm_scheme_id(self) -> Digest32 {
+        let digest: [u8; 32] = Keccak256::digest(self.as_tag().as_bytes()).into();
+        Digest32::from(digest)
     }
 }
 
@@ -108,16 +145,85 @@ pub fn derive_co_attestation_report_data(
     derive_report_data_with_domain(CO_ATTESTATION_DOMAIN, &payload)
 }
 
-/// Build a [`TeeCoAttestationBundle`] with domain-bound `report_data`.
+/// Derive the 32-byte EVM `reportDataDigest` matching `WavsSgxTeeVerifier.computeReportDataDigest`:
+/// `keccak256(abi.encode(keccak256("ARKHE-TEE-COATTEST-V1"), keccak256(scheme.as_tag()), action_digest, proof_digest))`.
+pub fn derive_evm_report_data_digest(
+    scheme: ProofSchemeId,
+    action_digest: &Digest32,
+    proof_digest: &Digest32,
+) -> Digest32 {
+    let domain_hash = evm_co_attestation_domain_hash();
+    let scheme_hash = scheme.evm_scheme_id();
+    let mut encoded = [0u8; 128];
+    encoded[0..32].copy_from_slice(domain_hash.as_bytes());
+    encoded[32..64].copy_from_slice(scheme_hash.as_bytes());
+    encoded[64..96].copy_from_slice(action_digest.as_bytes());
+    encoded[96..128].copy_from_slice(proof_digest.as_bytes());
+    let digest: [u8; 32] = Keccak256::digest(encoded).into();
+    Digest32::from(digest)
+}
+
+/// Derive the 64-byte TEE `report_data` for the EVM (`WavsSgxTeeVerifier.sol`) profile:
+/// 32-byte `derive_evm_report_data_digest(...)` zero-padded to 64 bytes.
+pub fn derive_co_attestation_report_data_evm(
+    scheme: ProofSchemeId,
+    action_digest: &Digest32,
+    proof_digest: &Digest32,
+) -> [u8; REPORT_DATA_LEN] {
+    let digest = derive_evm_report_data_digest(scheme, action_digest, proof_digest);
+    let mut out = [0u8; REPORT_DATA_LEN];
+    out[..32].copy_from_slice(digest.as_bytes());
+    out
+}
+
+/// Derive the 64-byte TEE `report_data` according to an explicit [`CoAttestationProfile`].
+pub fn derive_co_attestation_report_data_for_profile(
+    profile: CoAttestationProfile,
+    scheme: ProofSchemeId,
+    action_digest: &Digest32,
+    proof_digest: &Digest32,
+) -> [u8; REPORT_DATA_LEN] {
+    match profile {
+        CoAttestationProfile::CosmWasmBlake3V1 => {
+            derive_co_attestation_report_data(scheme, action_digest, proof_digest)
+        }
+        CoAttestationProfile::EvmKeccak256V1 => {
+            derive_co_attestation_report_data_evm(scheme, action_digest, proof_digest)
+        }
+    }
+}
+
+/// Build a [`TeeCoAttestationBundle`] with domain-bound `report_data` for the CosmWasm BLAKE3 profile.
 pub fn build_co_attestation_bundle(
     envelope: SchemeProofEnvelope,
     action_digest: Digest32,
     enclave_measurement_hex: String,
     issued_at_secs: u64,
 ) -> TeeCoAttestationBundle {
+    build_co_attestation_bundle_for_profile(
+        CoAttestationProfile::CosmWasmBlake3V1,
+        envelope,
+        action_digest,
+        enclave_measurement_hex,
+        issued_at_secs,
+    )
+}
+
+/// Build a [`TeeCoAttestationBundle`] with domain-bound `report_data` for an explicit [`CoAttestationProfile`].
+pub fn build_co_attestation_bundle_for_profile(
+    profile: CoAttestationProfile,
+    envelope: SchemeProofEnvelope,
+    action_digest: Digest32,
+    enclave_measurement_hex: String,
+    issued_at_secs: u64,
+) -> TeeCoAttestationBundle {
     let proof_digest = envelope.proof_digest();
-    let rd =
-        derive_co_attestation_report_data(envelope.proof_scheme_id, &action_digest, &proof_digest);
+    let rd = derive_co_attestation_report_data_for_profile(
+        profile,
+        envelope.proof_scheme_id,
+        &action_digest,
+        &proof_digest,
+    );
     TeeCoAttestationBundle {
         envelope,
         action_digest,
@@ -128,8 +234,17 @@ pub fn build_co_attestation_bundle(
 }
 
 /// Verify that a [`TeeCoAttestationBundle`]'s `report_data` matches its
-/// `proof_scheme_id`, `action_digest`, and `envelope.proof_bytes`.
+/// `proof_scheme_id`, `action_digest`, and `envelope.proof_bytes` under the CosmWasm BLAKE3 profile.
 pub fn verify_co_attestation_binding(bundle: &TeeCoAttestationBundle) -> bool {
+    verify_co_attestation_binding_for_profile(CoAttestationProfile::CosmWasmBlake3V1, bundle)
+}
+
+/// Verify that a [`TeeCoAttestationBundle`]'s `report_data` matches its
+/// `proof_scheme_id`, `action_digest`, and `envelope.proof_bytes` under an explicit [`CoAttestationProfile`].
+pub fn verify_co_attestation_binding_for_profile(
+    profile: CoAttestationProfile,
+    bundle: &TeeCoAttestationBundle,
+) -> bool {
     if bundle.envelope.proof_bytes.is_empty()
         || bundle.envelope.image_id == Digest32::from([0u8; 32])
         || bundle.enclave_measurement_hex.trim().is_empty()
@@ -137,7 +252,8 @@ pub fn verify_co_attestation_binding(bundle: &TeeCoAttestationBundle) -> bool {
     {
         return false;
     }
-    let expected = derive_co_attestation_report_data(
+    let expected = derive_co_attestation_report_data_for_profile(
+        profile,
         bundle.envelope.proof_scheme_id,
         &bundle.action_digest,
         &bundle.envelope.proof_digest(),
@@ -170,6 +286,49 @@ mod tests {
         assert_ne!(bls, pq);
         assert_ne!(bn, pq);
         assert!(bn[32..].iter().all(|&b| b == 0));
+    }
+
+    #[test]
+    fn evm_profile_report_data_matches_solidity_abi_encode_keccak256() {
+        let action = Digest32::from([0x55u8; 32]);
+        let proof = Digest32::from([0x77u8; 32]);
+
+        let cw_rd = derive_co_attestation_report_data_for_profile(
+            CoAttestationProfile::CosmWasmBlake3V1,
+            ProofSchemeId::Bn254Groth16,
+            &action,
+            &proof,
+        );
+        let evm_rd = derive_co_attestation_report_data_for_profile(
+            CoAttestationProfile::EvmKeccak256V1,
+            ProofSchemeId::Bn254Groth16,
+            &action,
+            &proof,
+        );
+        assert_ne!(cw_rd, evm_rd);
+        assert!(evm_rd[32..].iter().all(|&b| b == 0));
+
+        let env = SchemeProofEnvelope {
+            proof_scheme_id: ProofSchemeId::Bn254Groth16,
+            image_id: Digest32::from([0x22u8; 32]),
+            proof_bytes: vec![0xcd; 128],
+            public_inputs: vec![Digest32::from([0x01u8; 32])],
+        };
+        let evm_bundle = build_co_attestation_bundle_for_profile(
+            CoAttestationProfile::EvmKeccak256V1,
+            env,
+            action,
+            "bb".repeat(32),
+            1_800_000_000,
+        );
+        assert!(verify_co_attestation_binding_for_profile(
+            CoAttestationProfile::EvmKeccak256V1,
+            &evm_bundle
+        ));
+        assert!(!verify_co_attestation_binding_for_profile(
+            CoAttestationProfile::CosmWasmBlake3V1,
+            &evm_bundle
+        ));
     }
 
     #[test]

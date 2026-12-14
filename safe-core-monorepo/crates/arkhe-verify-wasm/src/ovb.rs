@@ -231,6 +231,11 @@ fn derive_verdict_kind(ok: bool, phases: &[OvbPhaseReport]) -> OvbVerdictKind {
 /// Localized phase title for a stable OVB phase key resolved via `arkhe-l10n`
 /// for the requested `locale` (`pt-BR` default, `pt-PT`, or `en-US`).
 fn canonical_phase_label(key: &str, locale: Locale) -> &str {
+    if locale != Locale::EnUs {
+        if let Some(l10n_key) = static_phase_l10n_key(key) {
+            return t_for(locale, l10n_key);
+        }
+    }
     match key {
         "zip_parse" => "1. ZIP archive parsing",
         "manifest_cbor" => "2. CBOR manifest",
@@ -1097,7 +1102,6 @@ pub fn verify_ovb_bundle_with_locale_inner(
     trust_root: Option<&TrustRoot>,
     locale: Locale,
 ) -> OvbVerificationReport {
-    let locale = Locale::from_env();
     let mut metadata = OvbMetadata {
         archive_bytes: bundle_bytes.len(),
         ..OvbMetadata::default()
@@ -2242,6 +2246,7 @@ pub fn verify_ovb_bundle_with_locale_inner(
     let mut error = first_failed_phase.and_then(|p| p.error.clone());
     let code = first_failed_phase.and_then(|p| p.code.clone());
     let params = first_failed_phase.and_then(|p| p.params.clone());
+    let should_localize_diags = locale != Locale::EnUs;
     if should_localize_diags {
         if let Some(code_str) = code.as_deref() {
             if let Some(localized) = localize_ovb_diag(code_str, params.as_ref(), locale) {
@@ -3234,6 +3239,36 @@ pub fn ovb_blake3_hex(data: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn with_locale_env<T>(
+        arkhe_lang: Option<&str>,
+        lang: Option<&str>,
+        f: impl FnOnce() -> T,
+    ) -> T {
+        use std::sync::Mutex;
+        static ENV_LOCK: Mutex<()> = Mutex::new(());
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let prev_arkhe_lang = std::env::var_os("ARKHE_LANG");
+        let prev_lang = std::env::var_os("LANG");
+        match arkhe_lang {
+            Some(v) => std::env::set_var("ARKHE_LANG", v),
+            None => std::env::remove_var("ARKHE_LANG"),
+        }
+        match lang {
+            Some(v) => std::env::set_var("LANG", v),
+            None => std::env::remove_var("LANG"),
+        }
+        let result = f();
+        match prev_arkhe_lang {
+            Some(v) => std::env::set_var("ARKHE_LANG", v),
+            None => std::env::remove_var("ARKHE_LANG"),
+        }
+        match prev_lang {
+            Some(v) => std::env::set_var("LANG", v),
+            None => std::env::remove_var("LANG"),
+        }
+        result
+    }
 
     #[test]
     fn valid_12_receipt_ovb_passes_all_10_phases_and_45_checks_with_trust_root() {

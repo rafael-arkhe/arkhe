@@ -49,9 +49,12 @@ pub mod verifier;
 
 pub use binding::ProvenanceBinding;
 pub use co_attestation::{
-    build_co_attestation_bundle, derive_co_attestation_report_data, verify_co_attestation_binding,
-    ProofSchemeId, ProofSchemeStatus, SchemeProofEnvelope, TeeCoAttestationBundle,
-    CO_ATTESTATION_DOMAIN,
+    build_co_attestation_bundle, build_co_attestation_bundle_for_profile,
+    derive_co_attestation_report_data, derive_co_attestation_report_data_evm,
+    derive_co_attestation_report_data_for_profile, derive_evm_report_data_digest,
+    evm_co_attestation_domain_hash, verify_co_attestation_binding,
+    verify_co_attestation_binding_for_profile, CoAttestationProfile, ProofSchemeId,
+    ProofSchemeStatus, SchemeProofEnvelope, TeeCoAttestationBundle, CO_ATTESTATION_DOMAIN,
 };
 pub use collateral_cache::{
     load_newest, CachedCollateral, CollateralSource, CollateralValidity, DEFAULT_COLLATERAL_TTL,
