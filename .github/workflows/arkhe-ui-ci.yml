@@ -252,7 +252,7 @@ jobs:
           npm run check:css
           node --test scripts/check-css-tokens.test.mjs
 
-      - name: Verificar alcançabilidade de módulos
+      - name: Verificar alcançabilidade e código morto (Knip)
         run: npm run check:reachability
 
       - name: Typecheck

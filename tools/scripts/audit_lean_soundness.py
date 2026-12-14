@@ -207,8 +207,9 @@ def audit_kernel_axioms(pkg_dir: Path, files: list[Path]) -> tuple[list[str], st
 
     if not modules:
         return [
-            f"{pkg_dir}: no built .olean modules found under {olean_root} "
-            "(run `lake build` before auditing kernel axioms)"
+            f"{pkg_dir}: missing built .olean artifact for module '{mod}' ({rel.as_posix()}); "
+            "ensure the file is reachable from lakefile.toml defaultTargets and run `lake build`"
+            for mod, rel in missing_oleans
         ], ""
 
     import_lines = ["import Lean"] + [f"import {mod}" for mod in modules]

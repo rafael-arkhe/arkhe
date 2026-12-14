@@ -133,7 +133,10 @@ env:
         encoding="utf-8",
     )
     (tmp_path / "pkg").mkdir()
-    (tmp_path / "pkg" / "lakefile.toml").write_text('name = "pkg"\n', encoding="utf-8")
+    (tmp_path / "pkg" / "lakefile.toml").write_text(
+        'name = "pkg"\ndefaultTargets = ["Main"]\n\n[[lean_lib]]\nname = "Main"\n',
+        encoding="utf-8",
+    )
     (tmp_path / "pkg" / "Main.lean").write_text("theorem t : 1 = 1 := rfl\n", encoding="utf-8")
 
     scripts_dir = tmp_path / "tools" / "scripts"

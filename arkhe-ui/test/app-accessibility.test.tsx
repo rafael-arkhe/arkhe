@@ -76,13 +76,6 @@ import {
 } from '../src/app/DesktopApp';
 import { ErrorBoundary } from '../src/app/ErrorBoundary';
 
-function must<T>(value: T | null | undefined): T {
-  if (value == null) {
-    throw new Error('Expected non-null value in test');
-  }
-  return value;
-}
-
 function createDeferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (reason?: unknown) => void;
