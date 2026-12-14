@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanupAll, click, render } from '../../../test/render';
 import { EN, LocaleProvider, PT_BR, PT_PT } from '../../i18n';
 import { LOCALE_STORAGE_KEY } from '../../i18n/types';
+import { TopNav } from './TopNav';
 
 vi.mock('../../app/verify-adapter', () => ({
   loadVerify: vi.fn(async () => ({
@@ -118,5 +119,19 @@ describe('TopNav and DesktopApp navigation accessibility', () => {
 
     const results = await axe.run(container);
     expect(results.violations).toEqual([]);
+  });
+
+  it('renders no non-interactive fallback action buttons in TopNav when actions prop is omitted', () => {
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <TopNav showSearch={false} showLocaleSelector={false} />
+      </LocaleProvider>,
+    );
+
+    expect(
+      container.querySelector(`[aria-label="${EN.shell.topNav.actions.terminal}"]`),
+    ).toBeNull();
+    expect(container.querySelector(`[aria-label="${EN.shell.topNav.actions.shield}"]`)).toBeNull();
+    expect(container.querySelector(`[aria-label="${EN.shell.topNav.actions.vault}"]`)).toBeNull();
   });
 });

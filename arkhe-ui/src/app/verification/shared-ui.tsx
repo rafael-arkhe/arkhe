@@ -3,7 +3,7 @@ import { ExternalLink } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { type MappedError, mapWasmLoadError } from '../error-mapper';
-import { loadVerify, type VerifyApi } from '../verify-adapter';
+import type { VerifyApi } from '../verify-adapter';
 
 export { TechnicalDetails } from '@arkhe/ui';
 
@@ -31,47 +31,49 @@ export function useWasmVerifier(): {
     let cancelled = false;
     let activeApi: VerifyApi | null = null;
     let unsubscribeLifecycle: (() => void) | null = null;
-    loadVerify().then(
-      (api) => {
-        if (cancelled) {
-          api.dispose?.();
-          return;
-        }
-        activeApi = api;
-        activeApiRef.current = api;
-        setWasm({ kind: 'ready', api });
+    import('../verify-adapter')
+      .then(({ loadVerify }) => loadVerify())
+      .then(
+        (api) => {
+          if (cancelled) {
+            api.dispose?.();
+            return;
+          }
+          activeApi = api;
+          activeApiRef.current = api;
+          setWasm({ kind: 'ready', api });
 
-        unsubscribeLifecycle =
-          api.onLifecycleChange?.((event) => {
-            if (cancelled) return;
-            if (event.kind === 'ready') {
-              setWasm({ kind: 'ready', api });
-              return;
-            }
-            if (event.kind === 'recovering') {
+          unsubscribeLifecycle =
+            api.onLifecycleChange?.((event) => {
+              if (cancelled) return;
+              if (event.kind === 'ready') {
+                setWasm({ kind: 'ready', api });
+                return;
+              }
+              if (event.kind === 'recovering') {
+                setWasm({
+                  kind: 'recovering',
+                  api,
+                  attempt: event.attempt,
+                  maxAttempts: event.maxAttempts,
+                  reason: event.reason,
+                });
+                return;
+              }
               setWasm({
-                kind: 'recovering',
+                kind: 'failed',
                 api,
-                attempt: event.attempt,
-                maxAttempts: event.maxAttempts,
-                reason: event.reason,
+                error: mapWasmLoadError(new Error(event.reason), catalogRef.current),
               });
-              return;
-            }
-            setWasm({
-              kind: 'failed',
-              api,
-              error: mapWasmLoadError(new Error(event.reason), catalogRef.current),
-            });
-          }) ?? null;
-      },
-      (error: unknown) => {
-        if (!cancelled) {
-          activeApiRef.current = null;
-          setWasm({ kind: 'failed', error: mapWasmLoadError(error, catalogRef.current) });
-        }
-      },
-    );
+            }) ?? null;
+        },
+        (error: unknown) => {
+          if (!cancelled) {
+            activeApiRef.current = null;
+            setWasm({ kind: 'failed', error: mapWasmLoadError(error, catalogRef.current) });
+          }
+        },
+      );
     return () => {
       cancelled = true;
       unsubscribeLifecycle?.();

@@ -795,17 +795,26 @@ export const EN: MessageCatalog = {
         'Canonical snake_case verification report matching the local CLI JSON output.',
       noReportPlaceholder: 'Waiting for local verification report…',
       batch: {
-        dropzoneTitle: 'Drop one or more .ovb bundles here or select multiple files',
+        dropzoneTitle: 'Drop .ovb files or release folders here',
         dropzoneSubtitle:
-          'Supports batch verification of signed CBOR/ZIP archives entirely in-memory',
+          'Supports recursive folder audit and batch verification of signed CBOR/ZIP archives offline',
         reverifyAllButton: 'Re-verify all',
         addFilesButton: 'Add .ovb files',
         selectFolderButton: 'Select folder',
         historyTitle: 'Session Verification History',
         historyTableAriaLabel: 'Session verification history',
-        summaryCounts: (total: number, passed: number, failed: number, pending: number) => {
+        summaryCounts: (
+          total: number,
+          passed: number,
+          failed: number,
+          pending: number,
+          skipped = 0,
+        ) => {
           const bundleLabel = total === 1 ? '1 bundle' : `${total} bundles`;
           const parts = [bundleLabel, `${passed} verified`, `${failed} failed`];
+          if (skipped > 0) {
+            parts.push(`${skipped} skipped`);
+          }
           if (pending > 0) {
             parts.push(`${pending} pending`);
           }
@@ -855,6 +864,7 @@ export const EN: MessageCatalog = {
         statusUntrustedSigner: 'Untrusted signer',
         statusError: 'Invalid file',
         statusCancelled: 'Cancelled',
+        statusSkipped: 'Skipped',
         actionInspect: 'Inspect',
         actionReverify: 'Re-verify',
         actionRemove: 'Remove',

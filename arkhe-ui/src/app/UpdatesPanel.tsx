@@ -22,7 +22,12 @@ type InstallState =
   | { kind: 'idle' }
   | { kind: 'confirming' }
   | { kind: 'installing'; progress: UpdateDownloadProgress | null }
-  | { kind: 'installed'; version: string }
+  | {
+      kind: 'installed';
+      version: string;
+      relaunchStatus: 'idle' | 'relaunching' | 'failed';
+      relaunchError?: string;
+    }
   | { kind: 'unavailable' }
   | { kind: 'failed'; message: string };
 
@@ -190,7 +195,11 @@ export function UpdatesPanel() {
     if (!mountedRef.current || installSeqRef.current !== seq) return;
 
     if (result.kind === 'installed') {
-      setInstallState({ kind: 'installed', version: result.update.version });
+      setInstallState({
+        kind: 'installed',
+        version: result.update.version,
+        relaunchStatus: 'idle',
+      });
       return;
     }
 

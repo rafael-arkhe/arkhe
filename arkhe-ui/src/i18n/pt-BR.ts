@@ -809,17 +809,26 @@ export const PT_BR: MessageCatalog = {
         'Relatório canônico em snake_case equivalente à saída JSON da linha de comando local.',
       noReportPlaceholder: 'Aguardando relatório de verificação local…',
       batch: {
-        dropzoneTitle: 'Solte um ou mais pacotes .ovb aqui ou selecione vários arquivos',
+        dropzoneTitle: 'Solte arquivos .ovb ou pastas de lançamento aqui',
         dropzoneSubtitle:
-          'Suporta verificação em lote de arquivos CBOR/ZIP assinados totalmente em memória',
+          'Suporta auditoria recursiva de pastas e verificação em lote de arquivos CBOR/ZIP assinados totalmente em memória',
         reverifyAllButton: 'Reverificar todos',
         addFilesButton: 'Adicionar arquivos .ovb',
         selectFolderButton: 'Selecionar pasta',
         historyTitle: 'Histórico de Verificação da Sessão',
         historyTableAriaLabel: 'Histórico de verificação da sessão',
-        summaryCounts: (total: number, passed: number, failed: number, pending: number) => {
+        summaryCounts: (
+          total: number,
+          passed: number,
+          failed: number,
+          pending: number,
+          skipped = 0,
+        ) => {
           const bundleLabel = total === 1 ? '1 pacote' : `${total} pacotes`;
           const parts = [bundleLabel, `${passed} verificados`, `${failed} com falha`];
+          if (skipped > 0) {
+            parts.push(`${skipped} ignorados`);
+          }
           if (pending > 0) {
             parts.push(`${pending} pendentes`);
           }
@@ -873,6 +882,7 @@ export const PT_BR: MessageCatalog = {
         statusUntrustedSigner: 'Signatário não confiável',
         statusError: 'Arquivo inválido',
         statusCancelled: 'Cancelado',
+        statusSkipped: 'Ignorado',
         actionInspect: 'Inspecionar',
         actionReverify: 'Reverificar',
         actionRemove: 'Remover',
