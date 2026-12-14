@@ -21,12 +21,11 @@ import os
 import re
 import subprocess
 import sys
+import tomllib
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-
-import tomllib
 
 ZERO_SHA = "0" * 40
 ALWAYS_AFFECTED_EVENTS = frozenset({"workflow_dispatch", "schedule", "workflow_call"})
@@ -114,6 +113,19 @@ def _extract_patch_paths(manifest_data: dict[str, Any], base_dir: Path) -> dict[
     return patches
 
 
+def _glob_workspace_paths(ws_dir: Path, pattern: str) -> list[Path]:
+    """Expand a Cargo workspace member/exclude pattern safely across Python versions."""
+    stripped = pattern.strip().replace("\\", "/")
+    if not stripped:
+        return []
+    if not Path(stripped).parts:
+        return [ws_dir]
+    if not any(ch in stripped for ch in ("*", "?", "[")):
+        candidate = ws_dir / stripped
+        return [candidate] if candidate.exists() else []
+    return sorted(ws_dir.glob(stripped))
+
+
 def _expand_workspace_members(
     workspace_manifest: Path,
     workspace_data: dict[str, Any],
@@ -133,7 +145,7 @@ def _expand_workspace_members(
         for excl in excludes:
             if not isinstance(excl, str):
                 continue
-            for match in ws_dir.glob(excl):
+            for match in _glob_workspace_paths(ws_dir, excl):
                 if match.is_dir():
                     excluded_dirs.add(match.resolve())
 
@@ -141,7 +153,7 @@ def _expand_workspace_members(
     for pattern in members:
         if not isinstance(pattern, str):
             continue
-        for match in sorted(ws_dir.glob(pattern)):
+        for match in _glob_workspace_paths(ws_dir, pattern):
             resolved_dir = match.resolve()
             if not resolved_dir.is_dir():
                 continue
