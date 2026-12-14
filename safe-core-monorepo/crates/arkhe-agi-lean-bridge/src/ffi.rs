@@ -5,6 +5,12 @@
 
 #![allow(unsafe_code)]
 
+use crate::abi_generated::{
+    SYM_FIXED_POINT_SCALE, SYM_VALIDATE_CAUSAL_INTERVENTION, SYM_VALIDATE_CONTRACTING_STEP,
+    SYM_VALIDATE_GOAL_DRIFT, SYM_VALIDATE_META_GENERALIZATION, SYM_VALIDATE_NEURAL_CERT,
+    SYM_VALIDATE_PERTURBED_STATE, SYM_VALIDATE_PREFERENCE_CONSISTENCY, SYM_VALIDATE_RSI_STEP_DELTA,
+    SYM_VALIDATE_STATE, SYM_VALIDATE_TRANSITION,
+};
 use crate::{AgiBridgeError, FIXED_POINT_SCALE};
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int, c_void};
@@ -38,6 +44,8 @@ type FnValidateGoalDrift = unsafe extern "C" fn(u64) -> u8;
 type FnValidatePreferenceConsistency = unsafe extern "C" fn(u64, u64, u64) -> u8;
 type FnValidateMetaGeneralization = unsafe extern "C" fn(u64, u64) -> u8;
 type FnValidateCausalIntervention = unsafe extern "C" fn(u64, u64, u64) -> u8;
+type FnValidateNeuralCert =
+    unsafe extern "C" fn(u64, u64, u64, u64, u64, u64, u64, u64, u64) -> u8;
 
 /// Extensão padrão de biblioteca compartilhada na plataforma atual.
 pub(crate) fn shared_lib_ext() -> &'static str {
@@ -164,6 +172,7 @@ pub(crate) struct LoadedAgiKernel {
     fn_validate_preference_consistency: FnValidatePreferenceConsistency,
     fn_validate_meta_generalization: FnValidateMetaGeneralization,
     fn_validate_causal_intervention: FnValidateCausalIntervention,
+    fn_validate_neural_cert: FnValidateNeuralCert,
 }
 
 // SAFETY: Todas as funções exportadas por `AGIKernel.lean` são puras sobre escalares `UInt64`/`UInt8`
@@ -217,62 +226,48 @@ impl LoadedAgiKernel {
 
         // SAFETY: Os tipos das funções correspondem exatamente às assinaturas em
         // `lean-llm-agi/agi_validators.h` e aos `@[export]` em `lean-llm-agi/AGIKernel.lean`.
-        let fn_scale: FnFixedPointScale = unsafe {
-            std::mem::transmute(resolve_symbol(
-                kernel_handle,
-                "arkhe_agi_fixed_point_scale",
-            )?)
-        };
-        let fn_validate_state: FnValidateState = unsafe {
-            std::mem::transmute(resolve_symbol(kernel_handle, "arkhe_agi_validate_state")?)
-        };
+        let fn_scale: FnFixedPointScale =
+            unsafe { std::mem::transmute(resolve_symbol(kernel_handle, SYM_FIXED_POINT_SCALE)?) };
+        let fn_validate_state: FnValidateState =
+            unsafe { std::mem::transmute(resolve_symbol(kernel_handle, SYM_VALIDATE_STATE)?) };
         let fn_validate_transition: FnValidateTransition = unsafe {
-            std::mem::transmute(resolve_symbol(
-                kernel_handle,
-                "arkhe_agi_validate_transition",
-            )?)
+            std::mem::transmute(resolve_symbol(kernel_handle, SYM_VALIDATE_TRANSITION)?)
         };
         let fn_validate_perturbed: FnValidatePerturbedState = unsafe {
-            std::mem::transmute(resolve_symbol(
-                kernel_handle,
-                "arkhe_agi_validate_perturbed_state",
-            )?)
+            std::mem::transmute(resolve_symbol(kernel_handle, SYM_VALIDATE_PERTURBED_STATE)?)
         };
         let fn_validate_contracting: FnValidateContractingStep = unsafe {
             std::mem::transmute(resolve_symbol(
                 kernel_handle,
-                "arkhe_agi_validate_contracting_step",
+                SYM_VALIDATE_CONTRACTING_STEP,
             )?)
         };
         let fn_validate_rsi_step: FnValidateRsiStepDelta = unsafe {
-            std::mem::transmute(resolve_symbol(
-                kernel_handle,
-                "arkhe_agi_validate_rsi_step_delta",
-            )?)
+            std::mem::transmute(resolve_symbol(kernel_handle, SYM_VALIDATE_RSI_STEP_DELTA)?)
         };
         let fn_validate_goal_drift: FnValidateGoalDrift = unsafe {
-            std::mem::transmute(resolve_symbol(
-                kernel_handle,
-                "arkhe_agi_validate_goal_drift",
-            )?)
+            std::mem::transmute(resolve_symbol(kernel_handle, SYM_VALIDATE_GOAL_DRIFT)?)
         };
         let fn_validate_preference_consistency: FnValidatePreferenceConsistency = unsafe {
             std::mem::transmute(resolve_symbol(
                 kernel_handle,
-                "arkhe_agi_validate_preference_consistency",
+                SYM_VALIDATE_PREFERENCE_CONSISTENCY,
             )?)
         };
         let fn_validate_meta_generalization: FnValidateMetaGeneralization = unsafe {
             std::mem::transmute(resolve_symbol(
                 kernel_handle,
-                "arkhe_agi_validate_meta_generalization",
+                SYM_VALIDATE_META_GENERALIZATION,
             )?)
         };
         let fn_validate_causal_intervention: FnValidateCausalIntervention = unsafe {
             std::mem::transmute(resolve_symbol(
                 kernel_handle,
-                "arkhe_agi_validate_causal_intervention",
+                SYM_VALIDATE_CAUSAL_INTERVENTION,
             )?)
+        };
+        let fn_validate_neural_cert: FnValidateNeuralCert = unsafe {
+            std::mem::transmute(resolve_symbol(kernel_handle, SYM_VALIDATE_NEURAL_CERT)?)
         };
 
         // SAFETY: `fn_scale` é pura e não aloca memória.
@@ -301,6 +296,7 @@ impl LoadedAgiKernel {
             fn_validate_preference_consistency,
             fn_validate_meta_generalization,
             fn_validate_causal_intervention,
+            fn_validate_neural_cert,
         })
     }
 
@@ -410,5 +406,34 @@ impl LoadedAgiKernel {
     ) -> u8 {
         // SAFETY: Símbolo puro verificado em `load`.
         unsafe { (self.fn_validate_causal_intervention)(safety_e6, utility_e6, error_bound_e6) }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn validate_neural_cert(
+        &self,
+        spec_b_e6: u64,
+        spec_w1_e6: u64,
+        spec_w2_e6: u64,
+        lipschitz_e6: u64,
+        ibp_radius_e6: u64,
+        meta_drift_e6: u64,
+        safety_e6: u64,
+        utility_e6: u64,
+        capability_e6: u64,
+    ) -> u8 {
+        // SAFETY: Símbolo puro verificado em `load`.
+        unsafe {
+            (self.fn_validate_neural_cert)(
+                spec_b_e6,
+                spec_w1_e6,
+                spec_w2_e6,
+                lipschitz_e6,
+                ibp_radius_e6,
+                meta_drift_e6,
+                safety_e6,
+                utility_e6,
+                capability_e6,
+            )
+        }
     }
 }
