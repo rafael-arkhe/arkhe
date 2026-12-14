@@ -265,14 +265,50 @@ class TestArkheRepoManifests(unittest.TestCase):
         res = cac.detect_changes(
             REPO_ROOT,
             [
+                "safe-core-monorepo/verifier-workspace/Cargo.toml",
                 "safe-core-monorepo/crates/arkhe-verify-wasm/Cargo.toml",
                 "arkhe-ui/src-tauri/Cargo.toml",
             ],
-            ["arkhe-ui/**", "toolchain-manifest.json", ".github/workflows/arkhe-ui-ci.yml"],
+            [
+                "arkhe-ui/**",
+                "safe-core-monorepo/verifier-workspace/**",
+                "toolchain-manifest.json",
+                ".github/workflows/arkhe-ui-ci.yml",
+            ],
             changed_files=["safe-core-monorepo/crates/arkhe-pqc-core/src/lib.rs"],
         )
         self.assertTrue(res.affected)
         self.assertEqual(res.matched_files, ["safe-core-monorepo/crates/arkhe-pqc-core/src/lib.rs"])
+
+    def test_workspace_dot_member_does_not_crash(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            ws_dir = root / "isolated-ws"
+            ws_dir.mkdir(parents=True)
+            (ws_dir / "Cargo.toml").write_text(
+                """
+[workspace]
+members = ["."]
+
+[package]
+name = "isolated-pkg"
+version = "0.1.0"
+
+[dependencies]
+dep = { path = "../dep" }
+""",
+                encoding="utf-8",
+            )
+            dep_dir = root / "dep"
+            dep_dir.mkdir(parents=True)
+            (dep_dir / "Cargo.toml").write_text(
+                '[package]\nname = "dep"\nversion = "0.1.0"\n',
+                encoding="utf-8",
+            )
+
+            watched = cac.resolve_cargo_watched_paths(root, ["isolated-ws/Cargo.toml"])
+            self.assertIn("isolated-ws/**", watched)
+            self.assertIn("dep/**", watched)
 
     def test_build_verify_wasm_includes_transitive_pqc_core_and_mmr(self) -> None:
         for changed in (

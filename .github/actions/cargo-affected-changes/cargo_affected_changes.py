@@ -21,12 +21,11 @@ import os
 import re
 import subprocess
 import sys
+import tomllib
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-
-import tomllib
 
 ZERO_SHA = "0" * 40
 ALWAYS_AFFECTED_EVENTS = frozenset({"workflow_dispatch", "schedule", "workflow_call"})
@@ -114,6 +113,38 @@ def _extract_patch_paths(manifest_data: dict[str, Any], base_dir: Path) -> dict[
     return patches
 
 
+_GLOB_MAGIC = frozenset("*?[")
+
+
+def _expand_workspace_pattern(ws_dir: Path, pattern: str) -> list[Path]:
+    """Expand a Cargo workspace member/exclude pattern into resolved directories.
+
+    Handles literal paths (including ``"."``, ``"./"``, and ``"../..."``) directly,
+    since ``Path.glob(".")`` raises ``IndexError`` on Python 3.12+, and resolves
+    leading ``.`` / ``..`` segments before calling ``Path.glob`` for glob patterns.
+    """
+    normalized = pattern.strip().replace("\\", "/")
+    if not normalized:
+        return []
+
+    if not any(ch in _GLOB_MAGIC for ch in normalized):
+        candidate = (ws_dir / normalized).resolve()
+        return [candidate] if candidate.is_dir() else []
+
+    base = ws_dir
+    parts = [part for part in normalized.split("/") if part and part != "."]
+    while parts and parts[0] == "..":
+        base = base.parent
+        parts.pop(0)
+
+    if not parts:
+        resolved = base.resolve()
+        return [resolved] if resolved.is_dir() else []
+
+    glob_pat = "/".join(parts)
+    return sorted({match.resolve() for match in base.glob(glob_pat) if match.is_dir()})
+
+
 def _expand_workspace_members(
     workspace_manifest: Path,
     workspace_data: dict[str, Any],
@@ -133,18 +164,13 @@ def _expand_workspace_members(
         for excl in excludes:
             if not isinstance(excl, str):
                 continue
-            for match in ws_dir.glob(excl):
-                if match.is_dir():
-                    excluded_dirs.add(match.resolve())
+            excluded_dirs.update(_expand_workspace_pattern(ws_dir, excl))
 
     member_manifests: list[Path] = []
     for pattern in members:
         if not isinstance(pattern, str):
             continue
-        for match in sorted(ws_dir.glob(pattern)):
-            resolved_dir = match.resolve()
-            if not resolved_dir.is_dir():
-                continue
+        for resolved_dir in _expand_workspace_pattern(ws_dir, pattern):
             if any(resolved_dir == ex or _is_within(resolved_dir, ex) for ex in excluded_dirs):
                 continue
             member_manifest = resolved_dir / "Cargo.toml"
