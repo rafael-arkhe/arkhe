@@ -291,7 +291,25 @@ export interface SarifResult {
     phaseKey: string;
     phaseLabel: string;
     checkId?: string;
+    bundlePath?: string;
+    receiptPath?: string;
   };
+}
+
+/** Metadados de invocação SARIF v2.1.0 (pacote individual ou lote da sessão). */
+export interface SarifInvocationProperties {
+  ok: boolean;
+  verdictKind?: OvbVerificationReport['verdictKind'];
+  passedPhases?: number;
+  totalPhases?: number;
+  passedChecks?: number;
+  totalChecks?: number;
+  bundleId?: string | null;
+  mmrRoot?: string | null;
+  computedMmrRoot?: string | null;
+  total?: number;
+  passed?: number;
+  failed?: number;
 }
 
 /** Execução SARIF v2.1.0 do verificador offline de pacotes `.ovb`. */
@@ -306,17 +324,7 @@ export interface SarifRun {
   results: SarifResult[];
   invocations: Array<{
     executionSuccessful: boolean;
-    properties: {
-      ok: boolean;
-      verdictKind: OvbVerificationReport['verdictKind'];
-      passedPhases: number;
-      totalPhases: number;
-      passedChecks: number;
-      totalChecks: number;
-      bundleId: string | null;
-      mmrRoot: string | null;
-      computedMmrRoot: string | null;
-    };
+    properties: SarifInvocationProperties;
   }>;
 }
 
@@ -662,10 +670,146 @@ export function serializeBatchOvbReportToCsv(entries: readonly BatchOvbExportEnt
 }
 
 /**
+ * Combina os achados SARIF de todos os pacotes da sessão em um único documento
+ * SARIF v2.1.0, preservando URIs relativos de pacote sem nenhuma chamada de rede.
+ */
+export function toBatchOvbSarifLog(entries: readonly BatchOvbExportEntry[]): SarifLog {
+  const rulesById = new Map<string, SarifReportingDescriptor>();
+  const results: SarifResult[] = [];
+  let passed = 0;
+  let failed = 0;
+
+  for (const entry of entries) {
+    const artifactUri = entry.name.trim() || 'bundle.ovb';
+
+    if (entry.report !== null) {
+      if (entry.report.ok) {
+        passed += 1;
+      } else {
+        failed += 1;
+      }
+
+      const singleLog = toOvbSarifLog(entry.report, artifactUri);
+      const singleRun = singleLog.runs[0];
+      if (!singleRun) continue;
+
+      for (const rule of singleRun.tool.driver.rules) {
+        if (!rulesById.has(rule.id)) {
+          rulesById.set(rule.id, rule);
+        }
+      }
+
+      for (const result of singleRun.results) {
+        const originalUri = result.locations[0]?.physicalLocation.artifactLocation.uri;
+        const receiptPath = originalUri && originalUri !== artifactUri ? originalUri : undefined;
+        results.push({
+          ...result,
+          locations: [
+            {
+              physicalLocation: {
+                artifactLocation: { uri: artifactUri },
+              },
+            },
+          ],
+          properties: {
+            ...result.properties,
+            bundlePath: artifactUri,
+            ...(receiptPath ? { receiptPath } : {}),
+          },
+        });
+      }
+      continue;
+    }
+
+    if (entry.status === 'error' || entry.status === 'failed') {
+      failed += 1;
+      const ruleId = 'bundle.error';
+      if (!rulesById.has(ruleId)) {
+        rulesById.set(ruleId, {
+          id: ruleId,
+          name: 'bundle_error',
+          shortDescription: { text: 'Bundle verification error' },
+          defaultConfiguration: { level: 'error' },
+        });
+      }
+      results.push({
+        ruleId,
+        level: 'error',
+        message: { text: entry.error?.trim() || 'Bundle verification error' },
+        locations: [
+          {
+            physicalLocation: {
+              artifactLocation: { uri: artifactUri },
+            },
+          },
+        ],
+        properties: {
+          phaseNumber: 0,
+          phaseKey: 'bundle_error',
+          phaseLabel: 'Bundle verification error',
+          bundlePath: artifactUri,
+        },
+      });
+    }
+  }
+
+  const total = entries.length;
+
+  return {
+    $schema: 'https://json.schemastore.org/sarif-2.1.0.json',
+    version: '2.1.0',
+    runs: [
+      {
+        tool: {
+          driver: {
+            name: 'arkhe-ovb-verifier',
+            informationUri: 'https://github.com/rafael-arkhe/arkhe',
+            rules: Array.from(rulesById.values()),
+          },
+        },
+        results,
+        invocations: [
+          {
+            executionSuccessful: true,
+            properties: {
+              ok: total > 0 && failed === 0 && passed === total,
+              total,
+              passed,
+              failed,
+            },
+          },
+        ],
+      },
+    ],
+  };
+}
+
+/**
+ * Serializa os achados combinados da sessão em JSON SARIF v2.1.0 indentado.
+ */
+export function serializeBatchOvbReportToSarif(entries: readonly BatchOvbExportEntry[]): string {
+  return JSON.stringify(toBatchOvbSarifLog(entries), null, 2);
+}
+
+/**
  * Constrói um nome de arquivo determinístico para o relatório em lote exportado.
  */
-export function buildBatchOvbReportFilename(ext: 'json' | 'csv'): string {
+export function buildBatchOvbReportFilename(ext: 'json' | 'csv' | 'sarif'): string {
   return `arkhe-ovb-batch-report.${ext}`;
+}
+
+/**
+ * Baixa localmente o relatório em lote em formato SARIF v2.1.0
+ * sem chamadas de rede.
+ */
+export function downloadBatchOvbReportSarif(entries: readonly BatchOvbExportEntry[]): {
+  filename: string;
+  sarif: string;
+} {
+  const sarif = serializeBatchOvbReportToSarif(entries);
+  const filename = buildBatchOvbReportFilename('sarif');
+  downloadTextFile(filename, sarif, 'application/sarif+json;charset=utf-8');
+  return { filename, sarif };
 }
 
 /**

@@ -809,6 +809,7 @@ export const PT_BR: MessageCatalog = {
           'Suporta verificação em lote de arquivos CBOR/ZIP assinados totalmente em memória',
         reverifyAllButton: 'Reverificar todos',
         addFilesButton: 'Adicionar arquivos .ovb',
+        selectFolderButton: 'Selecionar pasta',
         historyTitle: 'Histórico de Verificação da Sessão',
         historyTableAriaLabel: 'Histórico de verificação da sessão',
         summaryCounts: (total: number, passed: number, failed: number, pending: number) => {
@@ -825,6 +826,30 @@ export const PT_BR: MessageCatalog = {
         clearHistoryButton: 'Limpar histórico',
         exportJsonButton: 'Exportar JSON',
         exportCsvButton: 'Exportar CSV',
+        exportSarifButton: 'Exportar SARIF',
+        filterTabsAriaLabel: 'Filtrar pacotes por estado',
+        filterAll: (count: number) => `Todos (${count})`,
+        filterVerified: (count: number) => `Verificados (${count})`,
+        filterFailed: (count: number) => `Com falha (${count})`,
+        filterPending: (count: number) => `Pendentes (${count})`,
+        searchPlaceholder: 'Buscar pacotes por caminho…',
+        searchAriaLabel: 'Buscar pacotes por caminho',
+        noFilterMatches: 'Nenhum pacote corresponde ao filtro ou à busca atual.',
+        intakeLoadedFromFolder: (count: number, rootName: string) =>
+          count === 1
+            ? `Carregado 1 pacote .ovb de ${rootName}`
+            : `Carregados ${count} pacotes .ovb de ${rootName}`,
+        intakeLoadedFiles: (count: number) =>
+          count === 1 ? 'Carregado 1 pacote .ovb' : `Carregados ${count} pacotes .ovb`,
+        intakeIgnoredFiles: (count: number) =>
+          count === 1
+            ? '1 arquivo que não é .ovb foi ignorado'
+            : `${count} arquivos que não são .ovb foram ignorados`,
+        intakeTruncatedDepth: (maxDepth: number) =>
+          `Subpastas com profundidade maior que ${maxDepth} níveis foram ignoradas`,
+        intakeTruncatedCount: (maxFiles: number) =>
+          `Limitado aos primeiros ${maxFiles} pacotes .ovb`,
+        intakeNoOvbFound: 'Nenhum pacote .ovb foi encontrado na pasta selecionada.',
         staleNotice:
           'A raiz de confiança ativa foi alterada. Os resultados anteriores estão desatualizados — reverifique todos os pacotes para avaliá-los com a raiz de confiança atual.',
         staleBadge: 'Desatualizado',
@@ -867,6 +892,8 @@ export const PT_BR: MessageCatalog = {
         announceExportedJson: (filename: string) =>
           `Relatório JSON em lote exportado como ${filename}.`,
         announceExportedCsv: (filename: string) => `Resumo CSV em lote exportado como ${filename}.`,
+        announceExportedSarif: (filename: string) =>
+          `Relatório SARIF em lote exportado como ${filename}.`,
       },
     },
     ggufWorkbench: {
