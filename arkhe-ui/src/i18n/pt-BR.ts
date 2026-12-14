@@ -245,6 +245,15 @@ export const PT_BR: MessageCatalog = {
       },
       causeLabel: 'Causa:',
       detailsAriaLabel: 'Detalhes técnicos — resultado da verificação',
+      copyJsonButton: 'Copiar JSON',
+      copiedJsonButton: 'Copiado',
+      downloadJsonButton: 'Baixar JSON',
+      copyJsonSuccessAnnouncement:
+        'Relatório de verificação em JSON copiado para a área de transferência.',
+      copyJsonErrorAnnouncement:
+        'Não foi possível copiar o relatório de verificação em JSON para a área de transferência.',
+      downloadJsonAnnouncement: (filename: string) =>
+        `Relatório de verificação baixado como ${filename}.`,
     },
     ggufForm: {
       title: 'Inspeção de modelo GGUF',
