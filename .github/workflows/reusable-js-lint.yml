@@ -1,0 +1,120 @@
+name: Reusable JS/TS Lint & Typecheck
+
+on:
+  workflow_call:
+    inputs:
+      working_directory:
+        description: "Diretório de trabalho do pacote JS/TS relativo à raiz do repositório"
+        type: string
+        default: "."
+      package_manager:
+        description: "Gerenciador de pacotes ('npm', 'pnpm' ou 'yarn')"
+        type: string
+        default: "npm"
+      node_version:
+        description: "Versão do Node.js instalada via actions/setup-node"
+        type: string
+        default: "22"
+      pnpm_version:
+        description: "Versão do pnpm quando package_manager == 'pnpm'"
+        type: string
+        default: "11.25.0"
+      install_command:
+        description: "Comando opcional de instalação de dependências (sobrescreve o padrão do gerenciador)"
+        type: string
+        default: ""
+      lint_command:
+        description: "Comando de lint executado em modo estrito (vazio para pular)"
+        type: string
+        default: ""
+      format_check_command:
+        description: "Comando opcional de verificação de formatação"
+        type: string
+        default: ""
+      typecheck_command:
+        description: "Comando opcional de verificação de tipos (ex.: tsc --noEmit)"
+        type: string
+        default: ""
+      timeout_minutes:
+        description: "Tempo limite em minutos para o job JS/TS"
+        type: number
+        default: 15
+  workflow_dispatch:
+
+concurrency:
+  group: reusable-js-lint-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  js-lint:
+    name: JS/TS Lint (${{ inputs.working_directory }})
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout_minutes }}
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        if: inputs.package_manager == 'pnpm'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: ${{ inputs.pnpm_version }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ inputs.node_version }}
+
+      - name: Install dependencies
+        working-directory: ${{ inputs.working_directory }}
+        env:
+          PKG_MANAGER: ${{ inputs.package_manager }}
+          INSTALL_CMD: ${{ inputs.install_command }}
+          NODE_AUTH_TOKEN: ""
+        run: |
+          set -euo pipefail
+          if [[ -n "${INSTALL_CMD}" ]]; then
+            bash -lc "${INSTALL_CMD}"
+          elif [[ "${PKG_MANAGER}" == "pnpm" ]]; then
+            pnpm install --frozen-lockfile
+          elif [[ "${PKG_MANAGER}" == "yarn" ]]; then
+            yarn install --frozen-lockfile
+          elif [[ -f package-lock.json ]]; then
+            npm ci
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: Run lint
+        if: inputs.lint_command != ''
+        working-directory: ${{ inputs.working_directory }}
+        env:
+          LINT_CMD: ${{ inputs.lint_command }}
+        run: |
+          set -euo pipefail
+          bash -lc "${LINT_CMD}"
+
+      - name: Run format check
+        if: inputs.format_check_command != ''
+        working-directory: ${{ inputs.working_directory }}
+        env:
+          FORMAT_CMD: ${{ inputs.format_check_command }}
+        run: |
+          set -euo pipefail
+          bash -lc "${FORMAT_CMD}"
+
+      - name: Run typecheck
+        if: inputs.typecheck_command != ''
+        working-directory: ${{ inputs.working_directory }}
+        env:
+          TYPECHECK_CMD: ${{ inputs.typecheck_command }}
+        run: |
+          set -euo pipefail
+          bash -lc "${TYPECHECK_CMD}"

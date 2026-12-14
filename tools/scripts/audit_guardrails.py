@@ -1008,6 +1008,245 @@ def validate_ci_local_parity(
     return findings
 
 
+def _extract_precommit_hooks_text(precommit_path: Path) -> str:
+    if not precommit_path.is_file():
+        return ""
+    return precommit_path.read_text(encoding="utf-8")
+
+
+def _discover_foundry_dirs(repo_root: Path) -> list[str]:
+    dirs: list[str] = []
+    for path in sorted(repo_root.rglob("foundry.toml")):
+        rel_parts = path.relative_to(repo_root).parts
+        if any(part in IGNORED_LINT_SCAN_DIRS for part in rel_parts):
+            continue
+        if path.is_file():
+            rel_dir = path.parent.relative_to(repo_root).as_posix()
+            dirs.append(rel_dir)
+    return sorted(set(dirs))
+
+
+def _discover_js_lint_packages(repo_root: Path) -> list[tuple[str, str, str, list[str]]]:
+    """Return list of (rel_pkg_json, rel_dir, pkg_name, required_scripts)."""
+    packages: list[tuple[str, str, str, list[str]]] = []
+    for path in sorted(repo_root.rglob("package.json")):
+        rel_parts = path.relative_to(repo_root).parts
+        if any(part in IGNORED_LINT_SCAN_DIRS for part in rel_parts):
+            continue
+        if not path.is_file():
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        scripts = data.get("scripts")
+        if not isinstance(scripts, dict):
+            continue
+        required = [
+            k
+            for k in ("lint", "typecheck")
+            if isinstance(scripts.get(k), str) and scripts[k].strip()
+        ]
+        if not required:
+            continue
+        rel_pkg = path.relative_to(repo_root).as_posix()
+        rel_dir = path.parent.relative_to(repo_root).as_posix()
+        pkg_name = str(data.get("name", "")).strip()
+        packages.append((rel_pkg, rel_dir, pkg_name, required))
+    return packages
+
+
+def validate_lint_coverage(
+    repo_root: Path,
+    workflows_rel: str,
+    precommit_rel: str,
+) -> list[Finding]:
+    """Verify every foundry.toml directory and package.json lint/typecheck script has CI and pre-commit coverage."""
+    findings: list[Finding] = []
+    workflows_dir = repo_root / workflows_rel
+    workflow_texts: dict[str, str] = {}
+    if workflows_dir.is_dir():
+        for wf_path in sorted(workflows_dir.glob("*.y*ml")):
+            if wf_path.suffix not in {".yml", ".yaml"}:
+                continue
+            workflow_texts[wf_path.relative_to(repo_root).as_posix()] = wf_path.read_text(
+                encoding="utf-8"
+            )
+
+    precommit_text = _extract_precommit_hooks_text(repo_root / precommit_rel)
+    precommit_entries = _extract_precommit_entries(repo_root / precommit_rel)
+
+    # 1. Foundry projects
+    for foundry_dir in _discover_foundry_dirs(repo_root):
+        foundry_file = "foundry.toml" if foundry_dir == "." else f"{foundry_dir}/foundry.toml"
+        solhint_path = (
+            repo_root / ".solhint.json"
+            if foundry_dir == "."
+            else repo_root / foundry_dir / ".solhint.json"
+        )
+        if not solhint_path.is_file():
+            findings.append(
+                Finding(
+                    category="lint-coverage",
+                    file=foundry_file,
+                    line=1,
+                    message=(
+                        f"Projeto Foundry '{foundry_dir}' não possui '.solhint.json'. "
+                        "Copie o baseline canônico de tools/scripts/solhint.template.json."
+                    ),
+                )
+            )
+
+        covered_in_ci = False
+        for wf_rel, text in workflow_texts.items():
+            if wf_rel.endswith("reusable-foundry-lint-and-test.yml"):
+                continue
+            uses_reusable = (
+                "reusable-foundry-lint-and-test.yml" in text or "reusable-foundry-ci.yml" in text
+            )
+            if not uses_reusable:
+                continue
+            if foundry_dir == "." or foundry_dir in text:
+                covered_in_ci = True
+                break
+
+        if not covered_in_ci:
+            findings.append(
+                Finding(
+                    category="lint-coverage",
+                    file=foundry_file,
+                    line=1,
+                    message=(
+                        f"Projeto Foundry '{foundry_dir}' não está conectado ao workflow reutilizável "
+                        "'reusable-foundry-lint-and-test.yml' em "
+                        f"'{workflows_rel}'. Registre '{foundry_dir}' na matriz/workflow de CI."
+                    ),
+                )
+            )
+
+        has_fmt_hook = any(
+            "forge fmt" in entry and (foundry_dir == "." or foundry_dir in entry)
+            for entry in precommit_entries
+        )
+        has_solhint_hook = any(
+            "solhint" in entry and (foundry_dir == "." or foundry_dir in entry)
+            for entry in precommit_entries
+        )
+        if not has_fmt_hook or not has_solhint_hook:
+            missing_tools = []
+            if not has_fmt_hook:
+                missing_tools.append("forge fmt --check")
+            if not has_solhint_hook:
+                missing_tools.append("solhint")
+            findings.append(
+                Finding(
+                    category="lint-coverage",
+                    file=foundry_file,
+                    line=1,
+                    message=(
+                        f"Projeto Foundry '{foundry_dir}' não possui hooks ({', '.join(missing_tools)}) "
+                        f"em '{precommit_rel}'."
+                    ),
+                )
+            )
+
+    # 2. JS/TS packages with lint or typecheck scripts
+    for rel_pkg, rel_dir, pkg_name, required_scripts in _discover_js_lint_packages(repo_root):
+        tokens = [rel_dir] if rel_dir != "." else ['"."', "'.'", "working_directory: ."]
+        if pkg_name:
+            tokens.append(pkg_name)
+
+        for script_name in required_scripts:
+            covered_in_ci = False
+            for wf_rel, text in workflow_texts.items():
+                if wf_rel.endswith("reusable-js-lint.yml"):
+                    continue
+                mentions_pkg = any(tok in text for tok in tokens)
+                if not mentions_pkg:
+                    continue
+                if script_name == "lint":
+                    runs_script = any(
+                        kw in text
+                        for kw in (
+                            "reusable-js-lint.yml",
+                            "run lint",
+                            " lint",
+                            "biome ",
+                            "ng lint",
+                        )
+                    )
+                else:
+                    runs_script = any(
+                        kw in text
+                        for kw in (
+                            "reusable-js-lint.yml",
+                            "typecheck",
+                            "tsc --noEmit",
+                        )
+                    )
+                if runs_script:
+                    covered_in_ci = True
+                    break
+
+            if not covered_in_ci:
+                findings.append(
+                    Finding(
+                        category="lint-coverage",
+                        file=rel_pkg,
+                        line=1,
+                        message=(
+                            f"Script '{script_name}' em '{rel_pkg}' não possui cobertura em "
+                            f"'{workflows_rel}'. Registre '{rel_dir}' no workflow reutilizável "
+                            "'reusable-js-lint.yml' (ou job de CI equivalente)."
+                        ),
+                    )
+                )
+
+            if rel_dir == ".":
+                has_precommit = any(
+                    (
+                        (
+                            "biome" in entry
+                            or f" {script_name}" in entry
+                            or f"run {script_name}" in entry
+                        )
+                        and "--prefix " not in entry
+                        and "--filter " not in entry
+                    )
+                    for entry in precommit_entries
+                )
+            else:
+                has_precommit = (
+                    rel_dir in precommit_text or (bool(pkg_name) and pkg_name in precommit_text)
+                ) and any(
+                    (
+                        (rel_dir in entry or (bool(pkg_name) and pkg_name in entry))
+                        and (
+                            script_name in entry
+                            or ("biome" in entry and script_name == "lint")
+                            or ("ng lint" in entry and script_name == "lint")
+                            or ("tsc" in entry and script_name == "typecheck")
+                        )
+                    )
+                    for entry in precommit_entries
+                )
+
+            if not has_precommit:
+                findings.append(
+                    Finding(
+                        category="lint-coverage",
+                        file=rel_pkg,
+                        line=1,
+                        message=(
+                            f"Script '{script_name}' em '{rel_pkg}' não está registrado em "
+                            f"'{precommit_rel}'."
+                        ),
+                    )
+                )
+
+    return findings
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
@@ -1025,6 +1264,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--validate-toml", default="true")
     parser.add_argument("--validate-conflict-markers", default="true")
     parser.add_argument("--validate-ci-parity", default="true")
+    parser.add_argument("--validate-lint-coverage", default="true")
     parser.add_argument("--report-out", default="")
     parser.add_argument("--repository-name", default="")
     args = parser.parse_args(argv)
@@ -1036,6 +1276,7 @@ def main(argv: list[str] | None = None) -> int:
     do_toml = _parse_bool(args.validate_toml)
     do_conflict_markers = _parse_bool(args.validate_conflict_markers)
     do_ci_parity = _parse_bool(args.validate_ci_parity)
+    do_lint_coverage = _parse_bool(args.validate_lint_coverage)
 
     findings: list[Finding] = []
     if do_toml:
@@ -1056,6 +1297,10 @@ def main(argv: list[str] | None = None) -> int:
                 repo_root, args.workflows_dir, args.precommit_config, args.agents_path
             )
         )
+    if do_lint_coverage:
+        findings.extend(
+            validate_lint_coverage(repo_root, args.workflows_dir, args.precommit_config)
+        )
 
     report = {
         "repository": args.repository_name or repo_root.name,
@@ -1066,6 +1311,7 @@ def main(argv: list[str] | None = None) -> int:
             "enforce_sha_pins": do_sha_pins,
             "validate_agents_jobs": do_agents_jobs,
             "validate_ci_parity": do_ci_parity,
+            "validate_lint_coverage": do_lint_coverage,
         },
         "status": "pass" if not findings else "fail",
         "finding_count": len(findings),

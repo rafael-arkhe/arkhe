@@ -177,6 +177,7 @@ Workflows de CI: `.github/workflows/arkhe-allo.yml` (acionado diretamente em `pu
 # arkhe-allo (requer OpenZeppelin 5.x em arkhe-allo/lib/@openzeppelin/contracts)
 cd arkhe-allo
 forge fmt --check
+npx --yes solhint@6.2.5 --max-warnings 0 "src/**/*.sol" "test/**/*.sol" "script/**/*.sol"
 forge build
 forge test -vvv
 forge snapshot --check
@@ -198,12 +199,25 @@ Para formatar automaticamente arquivos Solidity com drift antes de abrir um pull
 
 Workflow de CI: job `foundry-tests` em `.github/workflows/web3-security.yml` (`working-directory: safe-core-monorepo/crates/arkhe-web3-security/contracts`).
 
-```bash
+# safe-core-monorepo/crates/arkhe-web3-security/contracts
 cd safe-core-monorepo/crates/arkhe-web3-security/contracts
 forge fmt --check
+npx --yes solhint@6.2.5 --max-warnings 0 "src/**/*.sol" "test/**/*.sol"
+forge build
+forge test -vvv
+
+# arkhe-monorepo/bloco_470/onchain
+cd arkhe-monorepo/bloco_470/onchain
+forge fmt --check
+npx --yes solhint@6.2.5 --max-warnings 0 "contracts/**/*.sol" "test/**/*.sol" "script/**/*.sol"
 forge build
 forge test -vvv
 ```
+
+### Workflows Reutilizáveis de Lint JS/TS e Auditoria de Cobertura
+
+- `.github/workflows/reusable-js-lint.yml` (job `js-lint`): workflow reutilizável para padronizar `biome check --error-on-warnings .` nos pacotes JS/TS não-Angular (`arkhe-ui`, `arkhe-chain/site`, raiz e `frontend` de `arkhe-solana`), preservar `ng lint` nos aplicativos Angular (`melodic-lab` e `preflight`) e executar `tsc --noEmit` nos aplicativos TypeScript.
+- `.github/workflows/reusable-guardrail-audit.yml` (job `guardrail-audit`): executa `tools/scripts/audit_guardrails.py --validate-lint-coverage true`, falhando o CI se qualquer `foundry.toml` ou `package.json` com scripts `lint`/`typecheck` estiver sem cobertura em CI ou em `.pre-commit-config.yaml`.
 
 ### Testes Rust do Tauri (`arkhe-ui/src-tauri`)
 
