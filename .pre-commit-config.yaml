@@ -85,3 +85,21 @@ repos:
         language: system
         files: '^arkhe-monorepo/.*\.(rs|toml)$'
         pass_filenames: false
+      - id: forge-fmt-arkhe-allo
+        name: forge fmt --check (arkhe-allo)
+        entry: bash -c 'cd arkhe-allo && forge fmt --check'
+        language: system
+        files: '^arkhe-allo/.*\.sol$'
+        pass_filenames: false
+      - id: forge-fmt-web3-security
+        name: forge fmt --check (safe-core-monorepo/crates/arkhe-web3-security/contracts)
+        entry: bash -c 'cd safe-core-monorepo/crates/arkhe-web3-security/contracts && forge fmt --check'
+        language: system
+        files: '^safe-core-monorepo/crates/arkhe-web3-security/contracts/.*\.sol$'
+        pass_filenames: false
+      - id: forge-fmt-bloco-470-onchain
+        name: forge fmt --check (arkhe-monorepo/bloco_470/onchain)
+        entry: bash -c 'cd arkhe-monorepo/bloco_470/onchain && forge fmt --check'
+        language: system
+        files: '^arkhe-monorepo/bloco_470/onchain/.*\.sol$'
+        pass_filenames: false
