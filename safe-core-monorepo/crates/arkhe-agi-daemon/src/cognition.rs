@@ -664,7 +664,8 @@ impl CognitiveStage {
 
     /// Inicializa o estágio cognitivo com um [`AttestationVerifier`] contendo chaves fixadas,
     /// utilizando [`SledRegistryBackend`] no caminho configurado em `ARKHE_RSI_REGISTRY_PATH`
-    /// (quando definido) ou em um diretório isolado por instância sob o diretório temporário.
+    /// (quando definido) ou em um diretório isolado por instância sob o diretório temporário,
+    /// usando explicitamente a costura de teste [`DaemonInferenceEngine::null_for_test`].
     pub fn with_attestation_verifier(
         session_id: &str,
         attestation_verifier: Arc<AttestationVerifier>,
@@ -675,12 +676,10 @@ impl CognitiveStage {
             .unwrap_or_else(|| {
                 std::env::temp_dir().join(format!("arkhe-agi-daemon-rsi-{}", uuid::Uuid::new_v4()))
             });
-        Self::with_attestation_verifier_and_registry_path(
-            session_id,
-            attestation_verifier,
-            registry_path,
-        )
-        .expect("falha ao inicializar SledRegistryBackend do CognitiveStage")
+        let inference =
+            DaemonInferenceEngine::null_for_test(InferenceEngineConfig::default_model_id());
+        Self::with_inference_engine(session_id, attestation_verifier, registry_path, inference)
+            .expect("falha ao inicializar SledRegistryBackend do CognitiveStage")
     }
 
     /// Inicializa o estágio cognitivo de forma estritamente fail-closed a partir
@@ -717,17 +716,17 @@ impl CognitiveStage {
         ))
     }
 
-    /// Inicializa o estágio cognitivo com um [`AttestationVerifier`] e um
-    /// [`SledRegistryBackend`] persistente em `registry_path`, restaurando e
-    /// revalidando qualquer histórico RSI existente em disco.
+    /// Inicializa o estágio cognitivo em modo de produção (fail-closed) com um
+    /// [`AttestationVerifier`] e um [`SledRegistryBackend`] persistente em
+    /// `registry_path`, resolvendo o motor de inferência a partir de
+    /// `ARKHE_INFERENCE_MODEL_PATH` / `ARKHE_INFERENCE_MODEL_ID`.
     pub fn with_attestation_verifier_and_registry_path(
         session_id: &str,
         attestation_verifier: Arc<AttestationVerifier>,
         registry_path: impl AsRef<Path>,
     ) -> Result<Self, DaemonError> {
-        let inference =
-            DaemonInferenceEngine::null_for_test(InferenceEngineConfig::default_model_id());
-        Self::with_inference_engine(session_id, attestation_verifier, registry_path, inference)
+        let config = InferenceEngineConfig::from_env()?;
+        Self::with_config(session_id, attestation_verifier, registry_path, &config)
     }
 
     fn from_registry_and_engine(
@@ -978,10 +977,13 @@ mod tests {
         // 1. Primeira instância de CognitiveStage persiste a iteração 1 via SledRegistryBackend.
         let hash_1_hex = {
             let verifier = build_verifier(key_id, &signing_key);
-            let stage = CognitiveStage::with_attestation_verifier_and_registry_path(
+            let engine =
+                DaemonInferenceEngine::null_for_test(InferenceEngineConfig::default_model_id());
+            let stage = CognitiveStage::with_inference_engine(
                 "seam-session-1",
                 verifier,
                 dir.path(),
+                engine,
             )
             .expect("abertura inicial do CognitiveStage com SledRegistryBackend");
 
@@ -1031,10 +1033,13 @@ mod tests {
         // 3. Segunda instância de CognitiveStage no mesmo caminho restaura o estado e encadeia a iteração 2.
         let hash_2_hex = {
             let verifier = build_verifier(key_id, &signing_key);
-            let stage = CognitiveStage::with_attestation_verifier_and_registry_path(
+            let engine =
+                DaemonInferenceEngine::null_for_test(InferenceEngineConfig::default_model_id());
+            let stage = CognitiveStage::with_inference_engine(
                 "seam-session-2",
                 verifier,
                 dir.path(),
+                engine,
             )
             .expect("reabertura do CognitiveStage no mesmo SledRegistryBackend");
 
@@ -1081,5 +1086,29 @@ mod tests {
         let restored = Registry::restore(Box::new(reopened), 0.05)
             .expect("Registry::restore deve revalidar toda a cadeia após duas sessões");
         assert_eq!(restored.history().count(), 2);
+    }
+
+    #[test]
+    fn with_attestation_verifier_and_registry_path_fails_closed_without_real_engine() {
+        let dir = tempfile::tempdir().expect("tempdir para teste fail-closed");
+        let registry_path = dir.path().join("rsi-registry");
+        let verifier = Arc::new(AttestationVerifier::empty());
+
+        let err = match CognitiveStage::with_attestation_verifier_and_registry_path(
+            "prod-fail-closed-session",
+            verifier,
+            &registry_path,
+        ) {
+            Ok(_) => panic!(
+                "with_attestation_verifier_and_registry_path não pode recorrer silenciosamente a NullEngine"
+            ),
+            Err(err) => err,
+        };
+
+        assert!(matches!(err, DaemonError::Cognition(_)));
+        assert!(
+            !registry_path.exists(),
+            "falha fechada deve rejeitar inicialização antes de criar o diretório sled"
+        );
     }
 }
