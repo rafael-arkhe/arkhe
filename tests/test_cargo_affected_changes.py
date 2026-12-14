@@ -154,6 +154,81 @@ a = { path = "../a" }
         watched = cac.resolve_cargo_watched_paths(self.root, ["crates/a/Cargo.toml"])
         self.assertEqual(watched, ["crates/a/**", "crates/b/**"])
 
+    def test_workspace_dot_member_does_not_crash(self) -> None:
+        self._write(
+            "isolated/Cargo.toml",
+            """
+[workspace]
+members = ["."]
+exclude = ["./ignored"]
+resolver = "2"
+
+[package]
+name = "isolated-root"
+version = "0.1.0"
+
+[dependencies]
+dep = { path = "../crates/dep" }
+""",
+        )
+        self._write(
+            "crates/dep/Cargo.toml",
+            """
+[package]
+name = "dep"
+version = "0.1.0"
+""",
+        )
+        watched = cac.resolve_cargo_watched_paths(self.root, ["isolated/Cargo.toml"])
+        self.assertIn("isolated/**", watched)
+        self.assertIn("crates/dep/**", watched)
+
+    def test_patch_path_overrides_watched_for_remote_deps(self) -> None:
+        self._write(
+            "release/Cargo.toml",
+            """
+[package]
+name = "release"
+version = "0.1.0"
+
+[workspace]
+resolver = "2"
+
+[dependencies]
+remote-crate = { git = "https://example.com/repo.git", rev = "0123456789abcdef" }
+
+[patch."https://example.com/other"]
+patched-local = { path = "../crates/patched-local" }
+""",
+        )
+        self._write(
+            "crates/patched-local/Cargo.toml",
+            """
+[package]
+name = "patched-local"
+version = "0.1.0"
+
+[dev-dependencies]
+leaf = { path = "../leaf" }
+""",
+        )
+        self._write(
+            "crates/leaf/Cargo.toml",
+            """
+[package]
+name = "leaf"
+version = "0.1.0"
+""",
+        )
+        res = cac.detect_changes(
+            self.root,
+            ["release/Cargo.toml"],
+            [],
+            changed_files=["crates/leaf/src/lib.rs"],
+        )
+        self.assertTrue(res.affected)
+        self.assertEqual(res.matched_files, ["crates/leaf/src/lib.rs"])
+
     def test_fail_open_events_and_invalid_base_sha(self) -> None:
         self._write(
             "crates/a/Cargo.toml",

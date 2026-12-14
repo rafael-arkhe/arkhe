@@ -114,6 +114,19 @@ def _extract_patch_paths(manifest_data: dict[str, Any], base_dir: Path) -> dict[
     return patches
 
 
+def _glob_workspace_paths(ws_dir: Path, pattern: str) -> list[Path]:
+    """Expand a Cargo workspace member/exclude path or glob safely on Python 3.12+."""
+    cleaned = pattern.strip().replace("\\", "/")
+    if not cleaned:
+        return []
+    # Path.glob(".") / Path.glob("./") raises IndexError in Python 3.12 because
+    # PurePath(".").parts is empty. Resolve non-glob paths directly.
+    if not any(ch in cleaned for ch in ("*", "?", "[")):
+        candidate = ws_dir / cleaned
+        return [candidate] if candidate.exists() else []
+    return sorted(ws_dir.glob(cleaned))
+
+
 def _expand_workspace_members(
     workspace_manifest: Path,
     workspace_data: dict[str, Any],
@@ -133,7 +146,7 @@ def _expand_workspace_members(
         for excl in excludes:
             if not isinstance(excl, str):
                 continue
-            for match in ws_dir.glob(excl):
+            for match in _glob_workspace_paths(ws_dir, excl):
                 if match.is_dir():
                     excluded_dirs.add(match.resolve())
 
@@ -141,7 +154,7 @@ def _expand_workspace_members(
     for pattern in members:
         if not isinstance(pattern, str):
             continue
-        for match in sorted(ws_dir.glob(pattern)):
+        for match in _glob_workspace_paths(ws_dir, pattern):
             resolved_dir = match.resolve()
             if not resolved_dir.is_dir():
                 continue
@@ -230,6 +243,16 @@ def resolve_cargo_watched_paths(
                 ws_deps = ws_table["dependencies"]
             for name, patched_manifest in _extract_patch_paths(ws_data, ws_dir).items():
                 patch_paths.setdefault(name, patched_manifest)
+
+        # Any local `[patch.*]` override can affect remote/git transitive dependencies
+        # that are not traversed directly from local manifests, so watch them too.
+        for patched_manifest in patch_paths.values():
+            if (
+                patched_manifest.is_file()
+                and _is_within(patched_manifest, root)
+                and patched_manifest not in visited
+            ):
+                queue.append(patched_manifest)
 
         # Traverse all dependency tables
         for dep_table in _iter_dependency_tables(data):
