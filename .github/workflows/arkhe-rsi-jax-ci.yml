@@ -307,7 +307,12 @@ jobs:
         working-directory: arkhe-rsi-jax
         run: |
           OUT_DIR=/tmp/rsi-ci-evidence
+          TRUST_STORE_PATH=/tmp/rsi-ci-evidence-trust-store.json
           mkdir -p "$OUT_DIR/results" "$OUT_DIR/results3" "$OUT_DIR/evidence"
+          ARKHE_NOSTR_PRIVKEY_HEX="$(python -c 'import rsi_evidence; print(rsi_evidence.generate_nostr_private_key_hex())')"
+          export ARKHE_NOSTR_PRIVKEY_HEX
+          export ARKHE_TRUST_STORE_PATH="$TRUST_STORE_PATH"
+          python -c 'import os, rsi_evidence; pk = rsi_evidence.bip340_pubkey_from_seckey(os.environ["ARKHE_NOSTR_PRIVKEY_HEX"]); rsi_evidence.write_trust_store(os.environ["ARKHE_TRUST_STORE_PATH"], trusted_pubkeys=[pk], description="CI ephemeral rsi-core-and-evidence trust store")'
           python arkhe_rsi_v3_1.py \
             --mode sharp \
             --steps 10 \
@@ -462,7 +467,12 @@ jobs:
         working-directory: arkhe-rsi-jax
         run: |
           OUT_DIR=/tmp/rsi-ci-artifacts
+          TRUST_STORE_PATH=/tmp/rsi-ci-artifacts-trust-store.json
           mkdir -p "$OUT_DIR/results" "$OUT_DIR/results3" "$OUT_DIR/evidence"
+          ARKHE_NOSTR_PRIVKEY_HEX="$(python -c 'import rsi_evidence; print(rsi_evidence.generate_nostr_private_key_hex())')"
+          export ARKHE_NOSTR_PRIVKEY_HEX
+          python -c 'import os, rsi_evidence; pk = rsi_evidence.bip340_pubkey_from_seckey(os.environ["ARKHE_NOSTR_PRIVKEY_HEX"]); rsi_evidence.write_trust_store("/tmp/rsi-ci-artifacts-trust-store.json", trusted_pubkeys=[pk], description="CI ephemeral publish-verified-rsi-artifacts trust store")'
+          echo "ARKHE_TRUST_STORE_PATH=$TRUST_STORE_PATH" >> "$GITHUB_ENV"
 
           python arkhe_rsi_v3_1.py \
             --mode sharp \

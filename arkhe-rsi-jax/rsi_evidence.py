@@ -48,6 +48,12 @@ ENVELOPE_CERTIFIED_DOMAIN = "ARKHE:RSI:EVIDENCE_BUNDLE:CERTIFIED:v3"
 EVAL_RECEIPT_SCHEMA_VERSION = "arkhe.eval.receipt.v1"
 EVAL_RECEIPT_DOMAIN = b"ARKHE:EVAL:RECEIPT:v1\x00"
 PROVENANCE_SCHEMA_VERSION = "arkhe.rsi.provenance.v1"
+TRUST_STORE_SCHEMA_VERSION = "arkhe.rsi.trust_store.v1"
+ENV_TRUST_STORE_PATH = "ARKHE_TRUST_STORE_PATH"
+ENV_TRUSTED_PUBKEYS = "ARKHE_TRUSTED_PUBKEYS"
+TRUST_STORE_ALLOWED_KEYS = frozenset(
+    {"schema_version", "trusted_pubkeys", "revoked_pubkeys", "description", "created_at"}
+)
 DEFAULT_QUASI_PERIODIC_MODULUS = 1000
 ZERO_DIGEST_HEX = "00" * 32
 METRIC_SCALE = 1_000_000
@@ -1447,6 +1453,26 @@ def build_evidence_bundle(
     return bundle
 
 
+def _validate_revoked_pubkeys(
+    revoked_pubkeys: Collection[str] | None = None,
+) -> set[str]:
+    revoked: set[str] = set()
+    if revoked_pubkeys is not None:
+        if isinstance(revoked_pubkeys, (str, bytes)):
+            raise SchemaValidationError(
+                f"Invalid revoked publisher pubkey collection: {revoked_pubkeys!r}",
+                reason="invalid_nostr_pubkey",
+            )
+        for pk in revoked_pubkeys:
+            if not _is_hex_digest(pk):
+                raise SchemaValidationError(
+                    f"Invalid revoked publisher pubkey: {pk!r}",
+                    reason="invalid_nostr_pubkey",
+                )
+            revoked.add(pk)
+    return revoked
+
+
 def _validate_trusted_pubkeys(
     trusted_pubkeys: Collection[str] | None,
     *,
@@ -1456,6 +1482,11 @@ def _validate_trusted_pubkeys(
         raise SchemaValidationError(
             "trusted_pubkeys allowlist is required (fail closed)",
             reason="missing_trusted_pubkeys",
+        )
+    if isinstance(trusted_pubkeys, (str, bytes)):
+        raise SchemaValidationError(
+            f"Invalid trusted publisher pubkey collection: {trusted_pubkeys!r}",
+            reason="invalid_nostr_pubkey",
         )
     if len(trusted_pubkeys) == 0:
         raise SchemaValidationError(
@@ -1470,13 +1501,259 @@ def _validate_trusted_pubkeys(
                 reason="invalid_nostr_pubkey",
             )
         normalized.add(pk)
-    revoked: set[str] = set()
-    if revoked_pubkeys is not None:
-        for pk in revoked_pubkeys:
-            if not _is_hex_digest(pk):
-                raise SchemaValidationError(f"Invalid revoked publisher pubkey: {pk!r}")
-            revoked.add(pk)
+    revoked = _validate_revoked_pubkeys(revoked_pubkeys)
     return normalized, revoked
+
+
+@dataclass(frozen=True)
+class TrustPolicy:
+    """Política centralizada de chaves confiáveis e revogadas para evidências RSI."""
+
+    trusted_pubkeys: frozenset[str] | None
+    revoked_pubkeys: frozenset[str] = frozenset()
+    allow_untrusted_pubkeys: bool = False
+    source: str = "explicit"
+
+
+def load_trust_store(path: str | Path) -> tuple[frozenset[str], frozenset[str]]:
+    """Carrega e valida estritamente um arquivo JSON de trust-store versionado."""
+    store_path = Path(path)
+    if not store_path.is_file():
+        raise SchemaValidationError(
+            f"Arquivo de trust-store não encontrado: {store_path}",
+            reason="invalid_trust_store",
+        )
+    try:
+        raw_data = json.loads(store_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise SchemaValidationError(
+            f"Falha ao ler arquivo JSON de trust-store {store_path}: {exc}",
+            reason="invalid_trust_store",
+        ) from exc
+
+    if not isinstance(raw_data, Mapping):
+        raise SchemaValidationError(
+            "Arquivo de trust-store deve ser um objeto JSON",
+            reason="invalid_trust_store",
+        )
+
+    unknown_keys = set(raw_data.keys()) - TRUST_STORE_ALLOWED_KEYS
+    if unknown_keys:
+        raise SchemaValidationError(
+            f"Campos desconhecidos no trust-store: {sorted(unknown_keys)}",
+            reason="invalid_trust_store",
+        )
+
+    schema_version = raw_data.get("schema_version")
+    if schema_version != TRUST_STORE_SCHEMA_VERSION:
+        raise SchemaValidationError(
+            f"Unsupported trust-store schema_version: {schema_version!r} "
+            f"(expected {TRUST_STORE_SCHEMA_VERSION!r})",
+            reason="unsupported_trust_store_schema_version",
+        )
+
+    if "trusted_pubkeys" not in raw_data or not isinstance(raw_data["trusted_pubkeys"], list):
+        raise SchemaValidationError(
+            "trust-store deve conter uma lista 'trusted_pubkeys'",
+            reason="invalid_trust_store",
+        )
+
+    raw_revoked = raw_data.get("revoked_pubkeys", [])
+    if not isinstance(raw_revoked, list):
+        raise SchemaValidationError(
+            "trust-store 'revoked_pubkeys' deve ser uma lista",
+            reason="invalid_trust_store",
+        )
+
+    trusted, revoked = _validate_trusted_pubkeys(
+        raw_data["trusted_pubkeys"],
+        revoked_pubkeys=raw_revoked,
+    )
+    return frozenset(trusted), frozenset(revoked)
+
+
+def write_trust_store(
+    path: str | Path,
+    *,
+    trusted_pubkeys: Collection[str],
+    revoked_pubkeys: Collection[str] = (),
+    description: str | None = None,
+) -> Path:
+    """Valida e grava um arquivo JSON canônico de trust-store versionado."""
+    trusted, revoked = _validate_trusted_pubkeys(
+        trusted_pubkeys,
+        revoked_pubkeys=revoked_pubkeys,
+    )
+    payload: dict[str, Any] = {
+        "schema_version": TRUST_STORE_SCHEMA_VERSION,
+        "trusted_pubkeys": sorted(trusted),
+        "revoked_pubkeys": sorted(revoked),
+    }
+    if description is not None:
+        payload["description"] = str(description)
+    out_path = Path(path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return out_path
+
+
+def _parse_trusted_pubkeys_env(raw_value: str) -> frozenset[str]:
+    if not raw_value.strip():
+        raise SchemaValidationError(
+            f"{ENV_TRUSTED_PUBKEYS} está vazia (fail closed)",
+            reason="empty_trusted_pubkeys",
+        )
+    parts = [part.strip() for part in raw_value.split(",")]
+    if any(not part for part in parts):
+        raise SchemaValidationError(
+            f"{ENV_TRUSTED_PUBKEYS} contém entrada vazia ou malformada: {raw_value!r}",
+            reason="invalid_nostr_pubkey",
+        )
+    normalized, _ = _validate_trusted_pubkeys(parts)
+    return frozenset(normalized)
+
+
+def resolve_trust_policy(
+    *,
+    trusted_pubkeys: Collection[str] | None = None,
+    revoked_pubkeys: Collection[str] | None = None,
+    trust_store: str | Path | None = None,
+    allow_untrusted_pubkeys: bool = False,
+    env: Mapping[str, str] | None = None,
+) -> TrustPolicy:
+    """Resolve ``TrustPolicy`` com precedência determinística e padrão fail-closed.
+
+    Ordem de precedência:
+    1. Argumentos explícitos (``trusted_pubkeys``)
+    2. Arquivo JSON de trust-store (``trust_store`` ou ``ARKHE_TRUST_STORE_PATH``)
+    3. Variável de ambiente ``ARKHE_TRUSTED_PUBKEYS``
+    4. Perfil explícito de laboratório (``allow_untrusted_pubkeys=True``)
+    """
+    env_map = os.environ if env is None else env
+    explicit_revoked = frozenset(_validate_revoked_pubkeys(revoked_pubkeys))
+
+    if trusted_pubkeys is not None:
+        normalized, _ = _validate_trusted_pubkeys(trusted_pubkeys)
+        return TrustPolicy(
+            trusted_pubkeys=frozenset(normalized),
+            revoked_pubkeys=explicit_revoked,
+            allow_untrusted_pubkeys=allow_untrusted_pubkeys,
+            source="explicit",
+        )
+
+    if trust_store is not None:
+        if not str(trust_store).strip():
+            raise SchemaValidationError(
+                "Caminho de --trust-store não pode ser vazio (fail closed)",
+                reason="invalid_trust_store",
+            )
+        store_trusted, store_revoked = load_trust_store(trust_store)
+        return TrustPolicy(
+            trusted_pubkeys=store_trusted,
+            revoked_pubkeys=store_revoked | explicit_revoked,
+            allow_untrusted_pubkeys=allow_untrusted_pubkeys,
+            source="trust_store_arg",
+        )
+
+    if ENV_TRUST_STORE_PATH in env_map:
+        raw_store_path = env_map[ENV_TRUST_STORE_PATH].strip()
+        if not raw_store_path:
+            raise SchemaValidationError(
+                f"{ENV_TRUST_STORE_PATH} está vazia (fail closed)",
+                reason="invalid_trust_store",
+            )
+        store_trusted, store_revoked = load_trust_store(raw_store_path)
+        return TrustPolicy(
+            trusted_pubkeys=store_trusted,
+            revoked_pubkeys=store_revoked | explicit_revoked,
+            allow_untrusted_pubkeys=allow_untrusted_pubkeys,
+            source="trust_store_env",
+        )
+
+    if ENV_TRUSTED_PUBKEYS in env_map:
+        env_trusted = _parse_trusted_pubkeys_env(env_map[ENV_TRUSTED_PUBKEYS])
+        return TrustPolicy(
+            trusted_pubkeys=env_trusted,
+            revoked_pubkeys=explicit_revoked,
+            allow_untrusted_pubkeys=allow_untrusted_pubkeys,
+            source="trusted_pubkeys_env",
+        )
+
+    if allow_untrusted_pubkeys:
+        return TrustPolicy(
+            trusted_pubkeys=None,
+            revoked_pubkeys=explicit_revoked,
+            allow_untrusted_pubkeys=True,
+            source="allow_untrusted_lab",
+        )
+
+    raise SchemaValidationError(
+        "trusted_pubkeys allowlist is required (fail closed)",
+        reason="missing_trusted_pubkeys",
+    )
+
+
+def add_trust_policy_args(parser: argparse.ArgumentParser) -> None:
+    """Adiciona argumentos CLI padronizados de política de confiança e perfil de laboratório."""
+    parser.add_argument(
+        "--trusted-pubkey",
+        action="append",
+        default=None,
+        help="Chave pública x-only secp256k1 (64 hex) confiável do publicador (repetível).",
+    )
+    parser.add_argument(
+        "--revoked-pubkey",
+        action="append",
+        default=None,
+        help="Chave pública x-only secp256k1 (64 hex) revogada do publicador (repetível).",
+    )
+    parser.add_argument(
+        "--trust-store",
+        type=Path,
+        default=None,
+        help=(
+            f"Caminho para arquivo JSON de trust-store ({TRUST_STORE_SCHEMA_VERSION}); "
+            f"tem precedência sobre {ENV_TRUST_STORE_PATH} e {ENV_TRUSTED_PUBKEYS}."
+        ),
+    )
+    parser.add_argument(
+        "--allow-untrusted-pubkeys",
+        action="store_true",
+        default=False,
+        help=(
+            "Perfil explícito de laboratório: permite inspecionar evidências sem fixar "
+            "chaves confiáveis (emite aviso; nunca usar em CI ou produção)."
+        ),
+    )
+
+
+def warn_if_untrusted_lab_profile(policy: TrustPolicy, *, stream: Any = None) -> None:
+    """Emite aviso explícito quando o perfil de laboratório sem chaves fixadas está ativo."""
+    if policy.allow_untrusted_pubkeys and policy.trusted_pubkeys is None:
+        out = sys.stderr if stream is None else stream
+        print(
+            "AVISO [perfil-laboratorio]: validação executada com --allow-untrusted-pubkeys; "
+            "a confiança do publicador não está fixada.",
+            file=out,
+        )
+
+
+def resolve_trust_policy_from_args(
+    args: argparse.Namespace,
+    *,
+    env: Mapping[str, str] | None = None,
+    warn_stream: Any = None,
+) -> TrustPolicy:
+    """Resolve ``TrustPolicy`` a partir de argumentos CLI criados por ``add_trust_policy_args``."""
+    policy = resolve_trust_policy(
+        trusted_pubkeys=getattr(args, "trusted_pubkey", None),
+        revoked_pubkeys=getattr(args, "revoked_pubkey", None),
+        trust_store=getattr(args, "trust_store", None),
+        allow_untrusted_pubkeys=bool(getattr(args, "allow_untrusted_pubkeys", False)),
+        env=env,
+    )
+    warn_if_untrusted_lab_profile(policy, stream=warn_stream)
+    return policy
 
 
 def validate_nostr_event(
@@ -1541,6 +1818,13 @@ def validate_nostr_event(
             raise SchemaValidationError(
                 f"Untrusted nostr_event publisher pubkey: {pubkey}",
                 reason="untrusted_nostr_pubkey",
+            )
+    elif revoked_pubkeys is not None:
+        revoked_set = _validate_revoked_pubkeys(revoked_pubkeys)
+        if pubkey in revoked_set:
+            raise SchemaValidationError(
+                f"Revoked nostr_event publisher pubkey: {pubkey}",
+                reason="revoked_nostr_pubkey",
             )
 
     event_id = event.get("id")
@@ -1647,6 +1931,7 @@ def validate_evidence_bundle_rust(
     bundle: Mapping[str, Any],
     *,
     trusted_pubkeys: Collection[str] | None = None,
+    revoked_pubkeys: Collection[str] | None = None,
     allow_untrusted_pubkeys: bool = False,
     policy_ceiling: ConvergenceBounds | Mapping[str, Any] | None = None,
     policy_profile: str | None = None,
@@ -1666,8 +1951,23 @@ def validate_evidence_bundle_rust(
                 reason="missing_trusted_pubkeys",
             )
         normalized_pubkeys: set[str] | None = None
+        revoked_set = _validate_revoked_pubkeys(revoked_pubkeys)
     else:
-        normalized_pubkeys = _validate_trusted_pubkeys(trusted_pubkeys)
+        normalized_pubkeys, revoked_set = _validate_trusted_pubkeys(
+            trusted_pubkeys,
+            revoked_pubkeys=revoked_pubkeys,
+        )
+
+    if isinstance(bundle, Mapping):
+        nostr_event = bundle.get("nostr_event")
+        if isinstance(nostr_event, Mapping):
+            pubkey = nostr_event.get("pubkey")
+            if isinstance(pubkey, str) and pubkey in revoked_set:
+                raise SchemaValidationError(
+                    f"Revoked nostr_event publisher pubkey: {pubkey}",
+                    reason="revoked_nostr_pubkey",
+                )
+
     if _arkhe_ann_py is None:
         raise SchemaValidationError(
             "Native Rust verifier 'arkhe_ann_py' is not installed",
@@ -1688,7 +1988,9 @@ def validate_evidence_bundle_rust(
         bundle_json = canonical_json_bytes(bundle).decode("utf-8")
     except (TypeError, ValueError) as exc:
         raise SchemaValidationError(f"Failed to serialize bundle JSON: {exc}") from exc
-    pubkeys_list = sorted(normalized_pubkeys) if normalized_pubkeys is not None else None
+    pubkeys_list = (
+        sorted(normalized_pubkeys - revoked_set) if normalized_pubkeys is not None else None
+    )
     try:
         return _arkhe_ann_py.verify_rsi_evidence_bundle_json(
             bundle_json,
@@ -1926,8 +2228,12 @@ def validate_evidence_bundle(
                 reason="missing_trusted_pubkeys",
             )
         normalized_pubkeys: set[str] | None = None
+        normalized_revoked = _validate_revoked_pubkeys(revoked_pubkeys)
     else:
-        normalized_pubkeys = _validate_trusted_pubkeys(trusted_pubkeys)
+        normalized_pubkeys, normalized_revoked = _validate_trusted_pubkeys(
+            trusted_pubkeys,
+            revoked_pubkeys=revoked_pubkeys,
+        )
 
     if not isinstance(bundle, Mapping):
         raise SchemaValidationError("Evidence bundle must be a JSON object")
@@ -2199,6 +2505,7 @@ def validate_evidence_bundle(
         rust_hash = validate_evidence_bundle_rust(
             bundle,
             trusted_pubkeys=normalized_pubkeys,
+            revoked_pubkeys=normalized_revoked,
             allow_untrusted_pubkeys=allow_untrusted_pubkeys,
             policy_ceiling=ceiling,
             max_grad_norm_fp=max_grad_norm_fp,
@@ -2252,17 +2559,26 @@ def load_and_validate_evidence_file(
     trusted_pubkeys: Collection[str] | None = None,
     revoked_pubkeys: Collection[str] | None = None,
     allow_untrusted_pubkeys: bool = False,
+    trust_policy: TrustPolicy | None = None,
     policy_ceiling: ConvergenceBounds | Mapping[str, Any] | None = None,
     policy_profile: str | None = None,
 ) -> dict[str, Any]:
     """Load an evidence bundle JSON file, verify canonical formatting, and validate digests."""
     raw_text = Path(path).read_text(encoding="utf-8")
     data = json.loads(raw_text)
+    if trust_policy is not None:
+        effective_trusted: Collection[str] | None = trust_policy.trusted_pubkeys
+        effective_revoked: Collection[str] | None = trust_policy.revoked_pubkeys
+        effective_allow_untrusted = trust_policy.allow_untrusted_pubkeys
+    else:
+        effective_trusted = trusted_pubkeys
+        effective_revoked = revoked_pubkeys
+        effective_allow_untrusted = allow_untrusted_pubkeys
     validate_evidence_bundle(
         data,
-        trusted_pubkeys=trusted_pubkeys,
-        revoked_pubkeys=revoked_pubkeys,
-        allow_untrusted_pubkeys=allow_untrusted_pubkeys,
+        trusted_pubkeys=effective_trusted,
+        revoked_pubkeys=effective_revoked,
+        allow_untrusted_pubkeys=effective_allow_untrusted,
         policy_ceiling=policy_ceiling,
         policy_profile=policy_profile,
     )
@@ -2627,9 +2943,7 @@ def sign_evidence_envelope(
                 f"Invalid neural_abstraction_certificate: {exc}",
                 reason=exc.reason,
             ) from exc
-        envelope_digest = compute_certified_envelope_digest(
-            bundle, neural_abstraction_certificate
-        )
+        envelope_digest = compute_certified_envelope_digest(bundle, neural_abstraction_certificate)
         signature = priv_key.sign(bytes.fromhex(envelope_digest))
         return {
             "attestation": {
@@ -2696,13 +3010,10 @@ def verify_evidence_envelope(
             )
         if env_keys != ENVELOPE_KEYS_ORDERED:
             raise SchemaValidationError(
-                f"Envelope keys mismatch: expected {ENVELOPE_KEYS_ORDERED}, "
-                f"got {env_keys}"
+                f"Envelope keys mismatch: expected {ENVELOPE_KEYS_ORDERED}, got {env_keys}"
             )
         if schema_version != ENVELOPE_SCHEMA_VERSION:
-            raise SchemaValidationError(
-                f"Unsupported envelope schema_version: {schema_version!r}"
-            )
+            raise SchemaValidationError(f"Unsupported envelope schema_version: {schema_version!r}")
     if not trusted_ed25519_pubkeys:
         raise SchemaValidationError(
             "Trusted Ed25519 public key list cannot be empty (fail closed)",
@@ -2937,12 +3248,7 @@ def _cli(argv: Sequence[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     val_p = sub.add_parser("validate", help="Validate one or more step-delta evidence JSON files")
     val_p.add_argument("files", nargs="+", help="Paths to evidence JSON files")
-    val_p.add_argument(
-        "--trusted-pubkey",
-        action="append",
-        default=None,
-        help="Allowlisted 64-char hex x-only secp256k1 publisher pubkey (repeatable)",
-    )
+    add_trust_policy_args(val_p)
     val_p.add_argument(
         "--policy-profile",
         choices=sorted(CONVERGENCE_BOUNDS_PROFILES.keys()),
@@ -2957,12 +3263,24 @@ def _cli(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "validate":
+        try:
+            trust_policy = resolve_trust_policy_from_args(args)
+        except SchemaValidationError as exc:
+            print(f"ERRO: política de confiança inválida ({exc.reason}): {exc}", file=sys.stderr)
+            return 1
         for file_path in args.files:
-            bundle = load_and_validate_evidence_file(
-                file_path,
-                trusted_pubkeys=args.trusted_pubkey,
-                policy_profile=args.policy_profile,
-            )
+            try:
+                bundle = load_and_validate_evidence_file(
+                    file_path,
+                    trust_policy=trust_policy,
+                    policy_profile=args.policy_profile,
+                )
+            except SchemaValidationError as exc:
+                print(
+                    f"ERRO: validação falhou para {file_path} ({exc.reason}): {exc}",
+                    file=sys.stderr,
+                )
+                return 1
             profile_name, _ = resolve_policy_ceiling_for_bundle(
                 bundle,
                 policy_profile=args.policy_profile,

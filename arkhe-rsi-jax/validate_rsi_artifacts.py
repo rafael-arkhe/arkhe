@@ -22,7 +22,7 @@ import hashlib
 import json
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -899,6 +899,11 @@ def validate_artifact_bundle(
     require_lean_kernel: bool = False,
     require_certificates: bool = False,
     min_seeds: int = 10,
+    trusted_pubkeys: Collection[str] | None = None,
+    revoked_pubkeys: Collection[str] | None = None,
+    trust_store: str | Path | None = None,
+    allow_untrusted_pubkeys: bool = False,
+    trust_policy: rsi_evidence.TrustPolicy | None = None,
 ) -> dict[str, Any]:
     """Valida todos os artefatos presentes em ``artifact_dir`` e retorna resumo estruturado."""
     if not artifact_dir.is_dir():
@@ -949,10 +954,37 @@ def validate_artifact_bundle(
                     f"Bundle canonico rsi_evidence esperado ausente: {expected_path}"
                 )
 
+    has_trust_config = (
+        trust_policy is not None
+        or trusted_pubkeys is not None
+        or revoked_pubkeys is not None
+        or trust_store is not None
+        or allow_untrusted_pubkeys
+        or rsi_evidence.ENV_TRUST_STORE_PATH in os.environ
+        or rsi_evidence.ENV_TRUSTED_PUBKEYS in os.environ
+    )
+    resolved_trust_policy: rsi_evidence.TrustPolicy | None = trust_policy
+    if evidence_files and resolved_trust_policy is None and has_trust_config:
+        try:
+            resolved_trust_policy = rsi_evidence.resolve_trust_policy(
+                trusted_pubkeys=trusted_pubkeys,
+                revoked_pubkeys=revoked_pubkeys,
+                trust_store=trust_store,
+                allow_untrusted_pubkeys=allow_untrusted_pubkeys,
+            )
+        except rsi_evidence.SchemaValidationError as exc:
+            raise ArtifactValidationError(f"Política de confiança inválida: {exc}") from exc
+
     evidence_summaries: list[dict[str, Any]] = []
     for ev_path in evidence_files:
         try:
-            bundle = rsi_evidence.load_and_validate_evidence_file(ev_path)
+            if resolved_trust_policy is not None:
+                bundle = rsi_evidence.load_and_validate_evidence_file(
+                    ev_path,
+                    trust_policy=resolved_trust_policy,
+                )
+            else:
+                bundle = rsi_evidence.load_and_validate_evidence_file(ev_path)
         except Exception as exc:
             raise ArtifactValidationError(f"Evidencia invalida {ev_path}: {exc}") from exc
         lean_check = validate_evidence_steps_with_lean(
@@ -1106,6 +1138,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default=None,
         help="Grava resumo legivel por maquina da conformidade de trajetoria AGI em JSON.",
     )
+    rsi_evidence.add_trust_policy_args(parser)
     return parser
 
 
@@ -1126,6 +1159,25 @@ def main(argv: Sequence[str] | None = None) -> int:
             artifact_dir / "order_trend.txt",
         )
 
+    trust_policy: rsi_evidence.TrustPolicy | None = None
+    has_cli_or_env_trust = (
+        args.trusted_pubkey is not None
+        or args.revoked_pubkey is not None
+        or args.trust_store is not None
+        or args.allow_untrusted_pubkeys
+        or rsi_evidence.ENV_TRUST_STORE_PATH in os.environ
+        or rsi_evidence.ENV_TRUSTED_PUBKEYS in os.environ
+    )
+    if has_cli_or_env_trust:
+        try:
+            trust_policy = rsi_evidence.resolve_trust_policy_from_args(args)
+        except rsi_evidence.SchemaValidationError as exc:
+            print(
+                f"::error::política de confiança inválida ({exc.reason}): {exc}",
+                file=sys.stderr,
+            )
+            return 1
+
     try:
         summary = validate_artifact_bundle(
             artifact_dir,
@@ -1139,6 +1191,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             require_lean_kernel=args.require_lean_kernel,
             require_certificates=args.require_certificates,
             min_seeds=args.min_seeds,
+            trust_policy=trust_policy,
         )
     except ArtifactValidationError as exc:
         print(f"::error::validacao de artefatos RSI falhou: {exc}", file=sys.stderr)

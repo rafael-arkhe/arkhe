@@ -276,6 +276,8 @@ def test_dream_rsi_cli_end_to_end_and_validate(tmp_path):
         "8",
         "--dream-steps",
         "4",
+        "--nostr-privkey",
+        TEST_PRIVKEY_HEX,
         "--evidence-out",
         str(ev_path),
         "--handoff-out",
@@ -289,9 +291,17 @@ def test_dream_rsi_cli_end_to_end_and_validate(tmp_path):
     assert handoff_path.exists()
     assert report_path.exists()
 
-    # Validação via CLI oficial python -m rsi_evidence validate
+    # Validação via CLI oficial python -m rsi_evidence validate com chave confiável fixada
     val_res = subprocess.run(
-        [sys.executable, "-m", "rsi_evidence", "validate", str(ev_path)],
+        [
+            sys.executable,
+            "-m",
+            "rsi_evidence",
+            "validate",
+            "--trusted-pubkey",
+            TEST_PUBKEY_HEX,
+            str(ev_path),
+        ],
         cwd=str(RSI_DIR),
         capture_output=True,
         text=True,
