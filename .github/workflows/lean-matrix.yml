@@ -222,6 +222,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 "${GITHUB_WORKSPACE}/tools/scripts/sync_agi_params.py" --check
+          python3 "${GITHUB_WORKSPACE}/tools/scripts/check_lean_bridge_verdict_parity.py"
           test -f .lake/build/lib/libllm__agi_AGIKernel.a
           test -f .lake/build/lib/libllm__agi_AGIKernel.so
 
