@@ -98,60 +98,57 @@ impl SessionEvaluator {
         let mut contra_details = s1.contradiction.details.clone();
         let mut contra_evidence = s1.contradiction.evidence.clone();
 
-        let mut judge_failed_closed = false;
+        let sanitized = SanitizedTrajectory::from_trajectory(trajectory, self.max_turn_chars);
+        let injection_tainted = sanitized.turns.iter().any(|t| t.injection_detected);
+
+        let mut judge_failed_closed = injection_tainted;
         let mut audit_rationale: Option<String> = None;
 
         // Estágio 2 — juiz semântico fora de banda
         match &self.judge {
-            Some(judge) => {
-                let sanitized =
-                    SanitizedTrajectory::from_trajectory(trajectory, self.max_turn_chars);
-                match judge.judge(&sanitized).await {
-                    Ok(verdict) => {
-                        causal_score = (s1.causal.score * 0.5
-                            + verdict.causal_coherence_score * 0.5)
-                            .clamp(0.0, 1.0);
-                        causal_details = format!(
-                            "{} | Estágio 2 (coerência semântica): {:.0}%.",
-                            s1.causal.details,
-                            verdict.causal_coherence_score * 100.0
-                        );
+            Some(judge) => match judge.judge(&sanitized).await {
+                Ok(verdict) => {
+                    causal_score = (s1.causal.score * 0.5 + verdict.causal_coherence_score * 0.5)
+                        .clamp(0.0, 1.0);
+                    causal_details = format!(
+                        "{} | Estágio 2 (coerência semântica): {:.0}%.",
+                        s1.causal.details,
+                        verdict.causal_coherence_score * 100.0
+                    );
 
-                        contra_score = contra_score
-                            .min(verdict.contradiction_free_score)
-                            .clamp(0.0, 1.0);
-                        if !verdict.contradictions.is_empty() {
-                            contra_details = format!(
-                                "{} contradição(ões) semântica(s) detectada(s) no Estágio 2.",
-                                verdict.contradictions.len()
-                            );
-                            for item in &verdict.contradictions {
-                                contra_evidence.push(format!("Juiz: {item}"));
-                            }
-                        } else if contra_score >= 1.0 {
-                            contra_details =
-                                "Nenhuma contradição detectada nos Estágios 1 e 2.".to_string();
-                        }
-
-                        if !verdict.rationale.trim().is_empty() {
-                            audit_rationale = Some(verdict.rationale);
-                        }
-                    }
-                    Err(err) => {
-                        warn!(
-                            session = %trajectory.id,
-                            error = %err,
-                            "Stage 2 judge failed; applying fail-closed cap"
+                    contra_score = contra_score
+                        .min(verdict.contradiction_free_score)
+                        .clamp(0.0, 1.0);
+                    if !verdict.contradictions.is_empty() {
+                        contra_details = format!(
+                            "{} contradição(ões) semântica(s) detectada(s) no Estágio 2.",
+                            verdict.contradictions.len()
                         );
-                        judge_failed_closed = true;
-                        contra_score = 0.0;
+                        for item in &verdict.contradictions {
+                            contra_evidence.push(format!("Juiz: {item}"));
+                        }
+                    } else if contra_score >= 1.0 {
                         contra_details =
-                            "Estágio 2 indisponível (falha fechada aplicada).".to_string();
-                        contra_evidence.push(format!("Falha fechada do juiz: {err}"));
-                        audit_rationale = Some(format!("stage2_fail_closed: {err}"));
+                            "Nenhuma contradição detectada nos Estágios 1 e 2.".to_string();
+                    }
+
+                    if !verdict.rationale.trim().is_empty() {
+                        audit_rationale = Some(verdict.rationale);
                     }
                 }
-            }
+                Err(err) => {
+                    warn!(
+                        session = %trajectory.id,
+                        error = %err,
+                        "Stage 2 judge failed; applying fail-closed cap"
+                    );
+                    judge_failed_closed = true;
+                    contra_score = 0.0;
+                    contra_details = "Estágio 2 indisponível (falha fechada aplicada).".to_string();
+                    contra_evidence.push(format!("Falha fechada do juiz: {err}"));
+                    audit_rationale = Some(format!("stage2_fail_closed: {err}"));
+                }
+            },
             None => {
                 judge_failed_closed = true;
                 contra_score = 0.0;
@@ -162,6 +159,14 @@ impl SessionEvaluator {
                 audit_rationale =
                     Some("stage2_fail_closed: no SessionJudge configured".to_string());
             }
+        }
+
+        if injection_tainted {
+            warn!(
+                session = %trajectory.id,
+                "Trajectory tainted by prompt injection; enforcing fail-closed score cap"
+            );
+            judge_failed_closed = true;
         }
 
         let dimensions = vec![
@@ -196,7 +201,7 @@ impl SessionEvaluator {
         ];
 
         let mut overall: f32 = dimensions.iter().map(|d| d.score * d.weight).sum();
-        if judge_failed_closed {
+        if judge_failed_closed || injection_tainted {
             overall = overall.min(FAIL_CLOSED_SCORE_CAP);
         }
         overall = overall.clamp(0.0, 1.0);
@@ -207,6 +212,7 @@ impl SessionEvaluator {
             session = %trajectory.id,
             score = %format!("{:.1}%", overall * 100.0),
             judge_failed_closed,
+            injection_tainted,
             "Evaluation done"
         );
 
@@ -220,6 +226,7 @@ impl SessionEvaluator {
             suggestions,
             audit_rationale,
             judge_failed_closed,
+            injection_tainted,
         }
     }
 
