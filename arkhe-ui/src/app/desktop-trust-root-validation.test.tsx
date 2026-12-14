@@ -120,26 +120,22 @@ describe('DesktopApp trustRootJson validation debounce and AbortSignal cancellat
       await Promise.resolve();
     });
 
-    // Navigate to Trust Roots tab (renders both TrustRootSelector and TrustRootsView)
-    const trustRootsTab = container.querySelector<HTMLElement>(
-      '[data-testid="nav-tab-trust-roots"]',
+    // Open TrustRootDrawer via the top-bar pill
+    const topbarTrigger = container.querySelector<HTMLElement>(
+      '[data-testid="trust-root-topbar-trigger"]',
     );
-    expect(trustRootsTab).not.toBeNull();
-    click(trustRootsTab as HTMLElement);
+    expect(topbarTrigger).not.toBeNull();
+    click(topbarTrigger as HTMLElement);
 
-    // Initial validation should not fire before 250ms
-    expect(mocks.validateTrustRoot).toHaveBeenCalledTimes(0);
-
-    // Advance 250ms -> single deduplicated call dispatches for both TrustRootSelector & TrustRootsView
+    // Active profile validation dispatches once when drawer opens
     await act(async () => {
-      vi.advanceTimersByTime(250);
       await Promise.resolve();
     });
     expect(mocks.validateTrustRoot).toHaveBeenCalledTimes(1);
     expect(signals).toHaveLength(1);
     expect(signals[0]?.aborted).toBe(false);
 
-    // Resolve initial validation
+    // Resolve active profile validation
     await act(async () => {
       deferredResolvers[0]?.resolve({
         ok: true,
@@ -150,9 +146,15 @@ describe('DesktopApp trustRootJson validation debounce and AbortSignal cancellat
       await Promise.resolve();
     });
 
-    // Locate trust-root manager textarea in TrustRootsView
+    // Open New profile editor inside TrustRootDrawer
+    const newProfileBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="trust-root-drawer-new-btn"]',
+    );
+    expect(newProfileBtn).not.toBeNull();
+    click(newProfileBtn as HTMLButtonElement);
+
     const textarea = container.querySelector<HTMLTextAreaElement>(
-      '[data-testid="trust-root-manager-json"]',
+      '[data-testid="trust-root-drawer-editor-json"]',
     );
     expect(textarea).not.toBeNull();
 
@@ -164,7 +166,7 @@ describe('DesktopApp trustRootJson validation debounce and AbortSignal cancellat
       });
     }
 
-    // Still only the initial call because debounce kept resetting
+    // Still only the initial active validation call because debounce kept resetting
     expect(mocks.validateTrustRoot).toHaveBeenCalledTimes(1);
 
     // Pause 250ms -> single debounced call fires for the final value
@@ -190,7 +192,9 @@ describe('DesktopApp trustRootJson validation debounce and AbortSignal cancellat
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(container.querySelector('#trust-root-manager-json-error')).toBeNull();
+    expect(
+      container.querySelector('[data-testid="trust-root-drawer-editor-validation-error"]'),
+    ).toBeNull();
 
     // Advance 250ms -> call #3 dispatches
     await act(async () => {

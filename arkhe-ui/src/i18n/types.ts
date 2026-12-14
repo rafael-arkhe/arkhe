@@ -803,6 +803,12 @@ export interface MessageCatalog {
       readonly newProfileButton: string;
       readonly builtInSectionTitle: string;
       readonly readOnlyBadge: string;
+      readonly inspectJsonButton: string;
+      readonly hideJsonButton: string;
+      readonly readOnlyNotice: string;
+      readonly readOnlyJsonLabel: (profileName: string) => string;
+      readonly duplicateAsCustomButton: string;
+      readonly duplicateProfileName: (sourceName: string) => string;
       readonly customSectionTitle: string;
       readonly savedCount: (count: number) => string;
       readonly emptyCustomMessage: string;

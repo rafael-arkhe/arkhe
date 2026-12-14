@@ -31,6 +31,8 @@ vi.mock('./verify-adapter', () => ({
 
 import { App } from './App';
 import { DesktopApp } from './DesktopApp';
+import { TrustRootProvider } from './TrustRootProvider';
+import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
 
 function buildOvbReport(opts: {
   ok: boolean;
@@ -217,7 +219,7 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
     expect(onOpenTrustRoots).toHaveBeenCalledTimes(1);
   });
 
-  it('renders App via VerifierShell with 3 tabs including Trust Roots, switches from untrusted warning to TrustRootsView, marks stale on return, and passes axe', async () => {
+  it('renders App via VerifierShell with 2 tabs (no Trust Roots tab), opens TrustRootDrawer from untrusted warning, marks stale on profile switch, and passes axe', async () => {
     mockVerifyOvbBundle.mockImplementation(async (_bytes, trustRootJson) =>
       trustRootJson === OFFICIAL_RELEASE_TRUST_ROOT_JSON
         ? buildOvbReport({ ok: false, verdictKind: 'untrusted_signer' })
@@ -240,26 +242,23 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
     expect(container.querySelectorAll('a[href="#ovb-main"]').length).toBe(1);
     expect(container.querySelectorAll('main#ovb-main').length).toBe(1);
 
-    // Retired legacy toggle is absent; topbar pill is present and drawer is closed by default
+    // Retired legacy toggle and trust-roots tab are absent; topbar pill is present and drawer is closed by default
     expect(container.querySelector('[data-testid="toggle-legacy-mode"]')).toBeNull();
+    expect(container.querySelector('[data-testid="nav-tab-trust-roots"]')).toBeNull();
     expect(container.querySelector('[data-testid="trust-root-drawer"]')).toBeNull();
     expect(container.querySelector('[data-testid="trust-root-topbar-trigger"]')).not.toBeNull();
 
-    // Deterministic @arkhe/ui Tabs in TopNav (3 tabs: OVB, Legacy JSON, Trust Roots)
+    // Deterministic @arkhe/ui Tabs in TopNav (2 tabs: OVB, Legacy JSON)
     const ovbTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-ovb"]');
     const legacyTab = container.querySelector<HTMLButtonElement>(
       '[data-testid="nav-tab-legacy-json"]',
     );
-    const trustRootsTab = container.querySelector<HTMLButtonElement>(
-      '[data-testid="nav-tab-trust-roots"]',
-    );
     expect(ovbTab?.getAttribute('role')).toBe('tab');
     expect(ovbTab?.getAttribute('aria-selected')).toBe('true');
     expect(legacyTab?.getAttribute('role')).toBe('tab');
-    expect(trustRootsTab?.getAttribute('role')).toBe('tab');
-    expect(trustRootsTab?.getAttribute('aria-selected')).toBe('false');
+    expect(legacyTab?.getAttribute('aria-selected')).toBe('false');
 
-    // Clicking Manage profiles in the untrusted signer warning opens the Trust Roots tab
+    // Clicking Manage profiles in the untrusted signer warning opens TrustRootDrawer over the current screen
     const untrustedManageBtn = container.querySelector<HTMLButtonElement>(
       '[data-testid="ovb-untrusted-manage-trust-roots-btn"]',
     );
@@ -267,40 +266,29 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
     click(untrustedManageBtn as HTMLButtonElement);
     await flushMicrotasks();
 
-    expect(trustRootsTab?.getAttribute('aria-selected')).toBe('true');
-    expect(container.querySelector('[data-testid="trust-roots-view"]')).not.toBeNull();
-
-    // Switch profile in TrustRootsView to dev-local
-    const select = container.querySelector<HTMLSelectElement>(
-      '[data-testid="trust-root-profile-select"]',
-    );
-    expect(select).not.toBeNull();
-    act(() => {
-      if (select) {
-        select.value = DEV_LOCAL_PRESET_ID;
-        select.dispatchEvent(new Event('change', { bubbles: true }));
-      }
-    });
-    await flushMicrotasks();
-
-    // Return to .ovb tab -> stale banner is shown and Re-verify all updates verdict
-    click(ovbTab as HTMLButtonElement);
-    await flushMicrotasks();
-
+    expect(container.querySelector('[data-testid="trust-root-drawer"]')).not.toBeNull();
     expect(ovbTab?.getAttribute('aria-selected')).toBe('true');
+
+    // Switch profile in TrustRootDrawer to dev-local
+    const useDevLocalBtn = container.querySelector<HTMLButtonElement>(
+      `[data-testid="trust-root-use-${DEV_LOCAL_PRESET_ID}"]`,
+    );
+    expect(useDevLocalBtn).not.toBeNull();
+    click(useDevLocalBtn as HTMLButtonElement);
+    await flushMicrotasks();
+
+    // Close drawer -> active profile updates and single-bundle auto re-verification clears untrusted warning
+    const closeBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="trust-root-drawer-close"]',
+    );
+    expect(closeBtn).not.toBeNull();
+    click(closeBtn as HTMLButtonElement);
+    await flushMicrotasks();
+
+    expect(container.querySelector('[data-testid="trust-root-drawer"]')).toBeNull();
     expect(container.querySelector('[data-testid="ovb-active-trust-root-name"]')?.textContent).toBe(
       EN.trustRoots.presets.devLocalName,
     );
-    const staleBanner = container.querySelector('[data-testid="ovb-stale-trust-root-banner"]');
-    expect(staleBanner).not.toBeNull();
-
-    const reverifyStaleBtn = container.querySelector<HTMLButtonElement>(
-      '[data-testid="btn-reverify-stale-all"]',
-    );
-    expect(reverifyStaleBtn).not.toBeNull();
-    click(reverifyStaleBtn as HTMLButtonElement);
-    await flushMicrotasks();
-
     expect(container.querySelector('[data-testid="ovb-stale-trust-root-banner"]')).toBeNull();
     expect(container.querySelector('[data-testid="ovb-untrusted-signer-warning"]')).toBeNull();
 
@@ -315,13 +303,17 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
 
     expect(legacyTab?.getAttribute('aria-selected')).toBe('true');
     expect(container.querySelector('form.app-chamber__form')).not.toBeNull();
+    expect(container.querySelector('#trust-root')).toBeNull();
+    expect(
+      container.querySelector('[data-testid="legacy-active-trust-root-strip"]'),
+    ).not.toBeNull();
     expect(container.querySelector('[data-testid="trust-root-topbar-trigger"]')).not.toBeNull();
 
     const results = await axe.run(container);
     expect(results.violations).toEqual([]);
   });
 
-  it('renders DesktopApp via VerifierShell with 5 workflow tabs, wires onOpenTrustRoots to TrustRootsView, validates JSON, and passes axe', async () => {
+  it('renders DesktopApp via VerifierShell with 4 workflow tabs (no Trust Roots tab), opens TrustRootDrawer, validates JSON with DiagnosticText, and passes axe', async () => {
     mockVerifyOvbBundle.mockResolvedValue(
       buildOvbReport({ ok: false, verdictKind: 'untrusted_signer' }),
     );
@@ -361,30 +353,33 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
     await flushMicrotasks();
     expect(container.querySelector('[data-testid="trust-root-drawer"]')).toBeNull();
 
-    // All 5 tabs exist
+    // 4 workflow tabs exist; trust-roots tab is removed
     expect(container.querySelector('[data-testid="nav-tab-ovb"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="nav-tab-legacy-json"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="nav-tab-gguf"]')).not.toBeNull();
-    const trustRootsTab = container.querySelector<HTMLButtonElement>(
-      '[data-testid="nav-tab-trust-roots"]',
-    );
-    expect(trustRootsTab).not.toBeNull();
+    expect(container.querySelector('[data-testid="nav-tab-trust-roots"]')).toBeNull();
     expect(container.querySelector('[data-testid="nav-tab-updates"]')).not.toBeNull();
 
-    // Clicking Manage profiles in the untrusted signer warning opens Trust Roots tab
+    // Clicking Manage profiles in the untrusted signer warning opens TrustRootDrawer
     const untrustedManageBtn = container.querySelector<HTMLButtonElement>(
       '[data-testid="ovb-untrusted-manage-trust-roots-btn"]',
     );
     expect(untrustedManageBtn).not.toBeNull();
     click(untrustedManageBtn as HTMLButtonElement);
     await flushMicrotasks();
-    expect(container.querySelector('[data-testid="trust-root-topbar-trigger"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="trust-root-drawer"]')).not.toBeNull();
 
-    expect(trustRootsTab?.getAttribute('aria-selected')).toBe('true');
-    expect(container.querySelector('[data-testid="trust-roots-view"]')).not.toBeNull();
+    // Duplicate read-only preset into an editable custom profile and validate invalid JSON via DiagnosticText
+    const duplicateBtn = container.querySelector<HTMLButtonElement>(
+      `[data-testid="trust-root-duplicate-${DEFAULT_PRESET_ID}"]`,
+    );
+    expect(duplicateBtn).not.toBeNull();
+    click(duplicateBtn as HTMLButtonElement);
+    await flushMicrotasks();
 
-    // Verify WASM validation error linkage in TrustRootsView
-    const textarea = container.querySelector<HTMLTextAreaElement>('#trust-root-manager-json');
+    const textarea = container.querySelector<HTMLTextAreaElement>(
+      '[data-testid="trust-root-drawer-editor-json"]',
+    );
     expect(textarea).not.toBeNull();
     const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
     act(() => {
@@ -399,18 +394,15 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
     });
     await flushMicrotasks();
 
-    const errorEl = container.querySelector('#trust-root-manager-json-error');
+    const errorEl = container.querySelector(
+      '[data-testid="trust-root-drawer-editor-validation-error"]',
+    );
     expect(errorEl?.getAttribute('role')).toBe('alert');
     expect(textarea?.getAttribute('aria-invalid')).toBe('true');
-    expect(textarea?.getAttribute('aria-describedby')).toBe('trust-root-manager-json-error');
 
-    // Verify active profile select works back to default
-    const select = container.querySelector<HTMLSelectElement>(
-      '[data-testid="trust-root-profile-select"]',
-    );
-    expect(select?.value).toBe(DEFAULT_PRESET_ID);
-
-    // Switch to Updates view
+    // Close drawer and switch to Updates view
+    click(container.querySelector('[data-testid="trust-root-drawer-close"]') as HTMLElement);
+    await flushMicrotasks();
     click(container.querySelector('[data-testid="nav-tab-updates"]') as HTMLElement);
     await flushMicrotasks();
     expect(container.querySelector('[data-testid="updates-view"]')).not.toBeNull();

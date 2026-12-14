@@ -41,6 +41,7 @@ import {
   useState,
 } from 'react';
 
+import { ActiveTrustRootStrip } from './ActiveTrustRootStrip';
 import {
   type GgufAttestationReport,
   type GgufMetadataEntry,
@@ -52,6 +53,8 @@ import {
   verifyModelAttestation,
 } from './gguf-adapter';
 import { parseIntakeFiles } from './intake-parser';
+import { useOptionalTrustRoots } from './TrustRootProvider';
+import type { VerifyApi } from './verify-adapter';
 
 const STREAMING_THRESHOLD_BYTES = 256 * 1024 * 1024;
 const DIAG_SLOT_MARKER = '__ARKHE_DIAG_SLOT__';
@@ -71,6 +74,10 @@ export interface GgufWorkbenchViewProps {
   onAddOrUpdateModel: (model: GgufSessionModel) => void;
   onSelectModel: (id: string) => void;
   defaultTrustRootJson: string;
+  /** Optional WASM verifier API for validating the active trust root profile in the summary strip. */
+  verifyApi?: VerifyApi | null;
+  /** Callback to open the global TrustRootDrawer. */
+  onOpenTrustRoots?: () => void;
   /** Permite sobrescrever a detecção nativa em testes unitários. */
   isNativeAvailable?: boolean;
 }
@@ -133,11 +140,14 @@ export function GgufWorkbenchView({
   onAddOrUpdateModel,
   onSelectModel,
   defaultTrustRootJson,
+  verifyApi = null,
+  onOpenTrustRoots,
   isNativeAvailable,
 }: GgufWorkbenchViewProps) {
   const { catalog } = useLocale();
   const { announce } = useLiveAnnouncer();
   const hasLiveAnnouncer = useContext(LiveAnnouncerContext) !== null;
+  const trustRootContext = useOptionalTrustRoots();
   const wb = catalog.app.ggufWorkbench;
   const nativeAvailable = isNativeAvailable ?? nativeInspectionAvailable();
 
@@ -152,7 +162,6 @@ export function GgufWorkbenchView({
   const mountedRef = useRef(true);
   const searchInputId = useId();
   const attestationInputId = useId();
-  const trustRootInputId = useId();
 
   useEffect(() => {
     mountedRef.current = true;
@@ -165,6 +174,11 @@ export function GgufWorkbenchView({
     () => models.find((m) => m.id === selectedModelId) ?? models[0] ?? null,
     [models, selectedModelId],
   );
+
+  const effectiveTrustRootJson =
+    trustRootContext?.activeProfile.trustRootJson ??
+    selectedModel?.trustRootJson ??
+    defaultTrustRootJson;
 
   // Reset search query when switching between models via event handler
   const handleSelectModel = useCallback(
@@ -289,7 +303,7 @@ export function GgufWorkbenchView({
       const result = await verifyModelAttestation(
         selectedModel.inspection.path,
         selectedModel.attestationJson,
-        selectedModel.trustRootJson,
+        effectiveTrustRootJson,
         catalog,
       );
       if (!mountedRef.current) return;
@@ -315,6 +329,7 @@ export function GgufWorkbenchView({
     },
     [
       selectedModel,
+      effectiveTrustRootJson,
       nativeAvailable,
       verifyingAttestation,
       catalog,
@@ -767,19 +782,11 @@ export function GgufWorkbenchView({
                       />
                     </div>
 
-                    <div className="app-form__field">
-                      <label htmlFor={trustRootInputId} className="ovb-text-muted">
-                        {wb.attestationTrustRootLabel}
-                      </label>
-                      <Textarea
-                        id={trustRootInputId}
-                        rows={2}
-                        data-testid="gguf-trust-root-json"
-                        value={selectedModel.trustRootJson}
-                        onChange={(e) => updateSelectedFields({ trustRootJson: e.target.value })}
-                        placeholder={wb.attestationTrustRootPlaceholder}
-                      />
-                    </div>
+                    <ActiveTrustRootStrip
+                      verifyApi={verifyApi}
+                      onOpenTrustRoots={onOpenTrustRoots}
+                      testIdPrefix="gguf-active-trust-root"
+                    />
 
                     <div className="gguf-attestation__actions">
                       <Button
@@ -790,7 +797,7 @@ export function GgufWorkbenchView({
                           !nativeAvailable ||
                           verifyingAttestation ||
                           selectedModel.attestationJson.trim() === '' ||
-                          selectedModel.trustRootJson.trim() === ''
+                          effectiveTrustRootJson.trim() === ''
                         }
                       >
                         <ShieldCheck size={16} strokeWidth={1.75} aria-hidden="true" />

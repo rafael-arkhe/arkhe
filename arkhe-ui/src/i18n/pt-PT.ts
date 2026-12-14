@@ -1025,6 +1025,13 @@ export const PT_PT: MessageCatalog = {
       newProfileButton: 'Novo perfil',
       builtInSectionTitle: 'Predefinições integradas',
       readOnlyBadge: 'Só de leitura',
+      inspectJsonButton: 'Inspeccionar JSON',
+      hideJsonButton: 'Ocultar JSON',
+      readOnlyNotice: 'As predefinições integradas não podem ser editadas directamente.',
+      readOnlyJsonLabel: (profileName: string) =>
+        `JSON só de leitura da raiz de confiança de ${profileName}`,
+      duplicateAsCustomButton: 'Duplicar como perfil personalizado',
+      duplicateProfileName: (sourceName: string) => `${sourceName} (Personalizado)`,
       customSectionTitle: 'Perfis personalizados',
       savedCount: (count: number) => (count === 1 ? '1 guardado' : `${count} guardados`),
       emptyCustomMessage:

@@ -1003,6 +1003,12 @@ export const EN: MessageCatalog = {
       newProfileButton: 'New profile',
       builtInSectionTitle: 'Built-in presets',
       readOnlyBadge: 'Read-only',
+      inspectJsonButton: 'Inspect JSON',
+      hideJsonButton: 'Hide JSON',
+      readOnlyNotice: 'Built-in presets cannot be edited directly.',
+      readOnlyJsonLabel: (profileName: string) => `Read-only trust root JSON for ${profileName}`,
+      duplicateAsCustomButton: 'Duplicate as custom profile',
+      duplicateProfileName: (sourceName: string) => `${sourceName} (Custom)`,
       customSectionTitle: 'Custom profiles',
       savedCount: (count: number) => `${count} saved`,
       emptyCustomMessage:
