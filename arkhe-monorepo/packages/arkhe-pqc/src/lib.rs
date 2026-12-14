@@ -16,9 +16,10 @@ pub use handshake::{
 };
 pub use kem::{generate_kem_keypair, quantum_decapsulate, quantum_encapsulate};
 pub use sign::{
-    quantum_sign, quantum_verify, quantum_verify_with_policy, ContextPolicy, LegacyContextWarning,
-    QuantumSignature, QuantumSigner, LEGACY_AUDIT_REMOVAL_TICKET, LEGACY_AUDIT_SUNSET_DATE,
-    ML_DSA_87_CONTEXT, PQC_MLDSA87_LEGACY_EMPTY_CONTEXT_USED,
+    quantum_sign, quantum_sign_with_context, quantum_verify, quantum_verify_sig,
+    quantum_verify_with_context, quantum_verify_with_policy, ContextPolicy, Fips204Context,
+    LegacyContextWarning, QuantumSignature, QuantumSigner, DEFAULT_CONTEXT,
+    LEGACY_AUDIT_REMOVAL_TICKET, LEGACY_AUDIT_SUNSET_DATE, PQC_LEGACY_CONTEXT_USED,
 };
 pub use wallet::{identity_fingerprint, KeyStatus, PqcWallet, WalletEntry};
 

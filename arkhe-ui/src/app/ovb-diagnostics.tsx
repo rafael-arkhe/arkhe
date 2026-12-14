@@ -1,5 +1,5 @@
 import { LangText } from '@arkhe/ui';
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Copy, ExternalLink } from 'lucide-react';
 import { type ReactNode, useId, useState } from 'react';
 
 import type { MessageCatalog } from '../i18n/types';
@@ -67,79 +67,12 @@ export function resolveOvbCheckLabel(
   };
 }
 
-interface WasmFallbackRule {
-  pattern: RegExp;
-  code: string;
-  extractParams?: (match: RegExpExecArray) => Record<string, string>;
-}
-
-/**
- * Known hardcoded Portuguese error strings emitted by `arkhe-verify-wasm/src/ovb.rs`
- * when structured diagnostic codes are absent. Mapped to catalog diagnostic keys
- * so the UI renders localized copy in the active locale without rebuilding WASM.
- */
-const WASM_PORTUGUESE_FALLBACK_RULES: readonly WasmFallbackRule[] = [
-  {
-    pattern: /^digest inválido para '(.+)' em 'files'$/,
-    code: 'OVB_MANIFEST_FILE_DIGEST_INVALID',
-    extractParams: (match) => ({ path: match[1] ?? '?' }),
-  },
-  {
-    pattern: /^digest BLAKE3 inválido para '(.+)':\s*(.+)$/,
-    code: 'OVB_MANIFEST_FILE_DIGEST_INVALID',
-    extractParams: (match) => ({ path: match[1] ?? '?', reason: match[2] ?? '' }),
-  },
-  {
-    pattern: /^policy\.cbor vazio ou acima do limite permitido$/,
-    code: 'OVB_POLICY_CBOR_INVALID',
-  },
-  {
-    pattern: /^wasm\/verify\.wasm inválido ou acima do limite permitido$/,
-    code: 'OVB_WASM_HEADER_INVALID',
-  },
-  {
-    pattern: /^tamanho do pacote fora dos limites$/,
-    code: 'OVB_ARCHIVE_SIZE_OUT_OF_BOUNDS',
-  },
-  {
-    pattern: /^ZIP inválido(?::\s*(.+))?$/,
-    code: 'OVB_INVALID_ZIP',
-  },
-  {
-    pattern: /^número de entradas ZIP fora dos limites$/,
-    code: 'OVB_ENTRY_COUNT_OUT_OF_BOUNDS',
-  },
-];
-
-function resolveKnownWasmFallback(
-  message: string,
-  catalog: MessageCatalog,
-  explicitCode: string | null,
-): ResolvedOvbText | null {
-  for (const rule of WASM_PORTUGUESE_FALLBACK_RULES) {
-    const match = rule.pattern.exec(message);
-    if (!match) continue;
-    const resolver = catalog.app.ovb.diagnostics[rule.code];
-    if (!resolver) continue;
-    const params = rule.extractParams ? rule.extractParams(match) : {};
-    const text = resolver(params);
-    return {
-      text,
-      code: explicitCode,
-      isFallback: false,
-      node: text,
-    };
-  }
-  return null;
-}
-
 /**
  * Resolves a localized diagnostic message from an OVB structured code and params
  * (phase error, check detail, receipt error, or top-level report error).
  *
- * Translates known hardcoded Portuguese WASM fallback strings via the UI catalog
- * when structured codes are absent, and wraps any unrecognized fallback message
- * in `<LangText lang="en">` per WCAG 2.2 SC 3.1.2.
+ * Wraps any unrecognized fallback message in `<LangText lang="en">` per
+ * WCAG 2.2 SC 3.1.2.
  */
 export function resolveOvbDiagnostic(
   input: {
@@ -164,11 +97,6 @@ export function resolveOvbDiagnostic(
     return null;
   }
 
-  const mappedFallback = resolveKnownWasmFallback(fallback, catalog, code);
-  if (mappedFallback) {
-    return mappedFallback;
-  }
-
   return {
     text: fallback,
     code,
@@ -183,10 +111,18 @@ export interface OvbDiagnosticCodeDisclosureProps {
   code: string;
   /** Active UI message catalog for localized toggle label. */
   catalog: MessageCatalog;
-  /** Optional `data-testid` applied to the rendered `<code>` element. */
+  /** Optional documentation URL anchored to the OVB spec for this code. */
+  docsUrl?: string;
+  /** Optional `data-testid` applied to the rendered code link/element. */
   codeTestId?: string;
+  /** Optional `data-testid` applied to the inner `.ovb-diag-ref` container. */
+  refTestId?: string;
   /** Optional prefix for disclosure wrapper/toggle/panel `data-testid` attributes. */
   testIdPrefix?: string;
+  /** Optional copy callback for the diagnostic code. */
+  onCopy?: () => void;
+  /** Whether the code was recently copied. */
+  copied?: boolean;
 }
 
 /**
@@ -198,11 +134,16 @@ export interface OvbDiagnosticCodeDisclosureProps {
 export function OvbDiagnosticCodeDisclosure({
   code,
   catalog,
+  docsUrl,
   codeTestId,
+  refTestId,
   testIdPrefix,
+  onCopy,
+  copied = false,
 }: OvbDiagnosticCodeDisclosureProps) {
   const [open, setOpen] = useState(false);
   const panelId = useId();
+  const resolvedDocsUrl = docsUrl ?? getOvbDiagnosticDocsUrl(code);
 
   return (
     <div
@@ -230,9 +171,35 @@ export function OvbDiagnosticCodeDisclosure({
         hidden={!open}
         data-testid={testIdPrefix ? `${testIdPrefix}-details-panel` : undefined}
       >
-        <code className="ovb-diag-code" data-testid={codeTestId}>
-          {code}
-        </code>
+        <div className="ovb-diag-ref" data-testid={refTestId}>
+          <a
+            href={resolvedDocsUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="ovb-diag-code ovb-diag-code--link"
+            data-testid={codeTestId}
+            aria-label={catalog.app.ovb.diagnosticDocsAriaLabel(code)}
+            title={catalog.app.ovb.diagnosticDocsAriaLabel(code)}
+          >
+            <code>{code}</code>
+            <ExternalLink size={11} strokeWidth={2} aria-hidden="true" />
+          </a>
+          {onCopy && (
+            <button
+              type="button"
+              className="ovb-icon-btn ovb-diag-ref__copy"
+              aria-label={catalog.app.ovb.copyFieldAriaLabel(code)}
+              title={copied ? catalog.app.ovb.copiedLabel : catalog.app.ovb.copyButton}
+              onClick={onCopy}
+            >
+              {copied ? (
+                <Check size={13} strokeWidth={2} aria-hidden="true" />
+              ) : (
+                <Copy size={13} strokeWidth={1.75} aria-hidden="true" />
+              )}
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

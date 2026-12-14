@@ -17,12 +17,7 @@ contract MockGeneratedSTARKVerifier is ISTARKVerifier {
     bytes32 private constant EXPECTED_PROOF_HASH = keccak256(hex"deadbeef");
     bytes32 private constant EXPECTED_INPUTS_HASH = keccak256(hex"cafebabe");
 
-    function verify(bytes calldata proof, bytes calldata publicInputs)
-        external
-        pure
-        override
-        returns (bool)
-    {
+    function verify(bytes calldata proof, bytes calldata publicInputs) external pure override returns (bool) {
         if (proof.length == 0) {
             return false;
         }
@@ -32,12 +27,7 @@ contract MockGeneratedSTARKVerifier is ISTARKVerifier {
 
 /// @notice Simula um verificador fail-open (comportamento vulnerável anterior).
 contract MockFailOpenSTARKVerifier is ISTARKVerifier {
-    function verify(bytes calldata proof, bytes calldata)
-        external
-        pure
-        override
-        returns (bool)
-    {
+    function verify(bytes calldata proof, bytes calldata) external pure override returns (bool) {
         return proof.length > 0;
     }
 }
@@ -46,24 +36,14 @@ contract MockFailOpenSTARKVerifier is ISTARKVerifier {
 contract MockFlaggedPlaceholderVerifier is ISTARKVerifier {
     bool public constant IS_PLACEHOLDER = true;
 
-    function verify(bytes calldata, bytes calldata)
-        external
-        pure
-        override
-        returns (bool)
-    {
+    function verify(bytes calldata, bytes calldata) external pure override returns (bool) {
         return false;
     }
 }
 
 /// @notice Simula um verificador gerado que reverte em provas inválidas (fail-closed).
 contract MockRevertingGeneratedVerifier is ISTARKVerifier {
-    function verify(bytes calldata, bytes calldata)
-        external
-        pure
-        override
-        returns (bool)
-    {
+    function verify(bytes calldata, bytes calldata) external pure override returns (bool) {
         revert("invalid STARK proof");
     }
 }
@@ -71,9 +51,8 @@ contract MockRevertingGeneratedVerifier is ISTARKVerifier {
 /// @notice Espelha a validação de implantação de DeploySTARKVerifier sem depender de forge-std.
 contract DeploymentGuardHarness {
     function validateVerifier(address verifier) external view {
-        (bool hasPlaceholderFlag, bytes memory flagData) = verifier.staticcall(
-            abi.encodeWithSignature("IS_PLACEHOLDER()")
-        );
+        (bool hasPlaceholderFlag, bytes memory flagData) =
+            verifier.staticcall(abi.encodeWithSignature("IS_PLACEHOLDER()"));
         if (hasPlaceholderFlag && flagData.length >= 32 && abi.decode(flagData, (bool))) {
             revert("DeploySTARKVerifier: refusing to deploy placeholder STARKVerifier");
         }

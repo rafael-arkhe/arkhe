@@ -19,6 +19,14 @@ default = []
 # NUNCA habilitar em builds de produção ou bundles WASM padrão.
 # Data de encerramento (sunset): 2027-06-30 (ticket: ARKHE-FIPS204-LEGACY-SUNSET).
 legacy-fips204-context-audit = []
+# Invariantes constitucionais AGI e kill-switch em ponto fixo (sem alocação em heap).
+agi-invariants = []
+# Verificação offline fail-closed de declarações C2PA (Ed25519 e ML-DSA-65).
+c2pa = []
+# Avaliação fail-closed de políticas JSON no verificador WASM canônico.
+policy = []
+# Habilita todos os módulos opcionais do verificador WASM canônico.
+full = ["agi-invariants", "c2pa", "policy"]
 
 [dependencies]
 arkhe-l10n = { path = "../arkhe-l10n" }

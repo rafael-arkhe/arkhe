@@ -47,7 +47,11 @@
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 
+#[cfg(feature = "agi-invariants")]
+pub mod agi_invariants;
 pub mod attestation;
+#[cfg(feature = "c2pa")]
+pub mod c2pa;
 pub mod cbor;
 pub mod encoding;
 pub mod error;
@@ -55,18 +59,32 @@ pub mod hash;
 pub mod merkle;
 pub mod mmr;
 pub mod ovb;
+#[cfg(feature = "policy")]
+pub mod policy;
 pub mod pqc;
 pub mod quorum;
 pub mod set;
 pub mod signature;
 pub mod wasm;
 
+#[cfg(feature = "agi-invariants")]
+pub use agi_invariants::{
+    fixed_point_scale, kill_switch_allows_actuation, kill_switch_decide_reserve,
+    validate_contracting_step, validate_perturbed_state, validate_rsi_step_delta, validate_state,
+    validate_transition, verdict_label,
+};
 pub use arkhe_mmr::{ConsistencyProof as MmrConsistencyProof, InclusionProof as MmrInclusionProof};
 pub use arkhe_verify_primitives::{MmrProfile, MmrProfilePolicy};
 pub use attestation::{
     attestation_subject, attestation_subject_for_suite, verify_parsed_attestation_inner,
     Attestation, AttestationConsistencyProof, AttestationReport, ATTESTATION_DOMAIN,
     ATTESTATION_DOMAIN_V2_PQC,
+};
+#[cfg(feature = "c2pa")]
+pub use c2pa::{
+    build_c2pa_signing_payload, canonicalize_c2pa_claim, verify_c2pa_claim_signature_inner,
+    C2paEnvelope, C2paSigner, C2paTrustRootEntry, C2paTrustRoots, C2paVerificationReport,
+    C2PA_DOMAIN, C2PA_PROFILE,
 };
 pub use encoding::{TrustRoot, WitnessJson};
 pub use error::VerifyError;
@@ -95,6 +113,8 @@ pub use ovb::{
     OvbPhaseReport, OvbPolicySpec, OvbReceiptSpec, OvbReceiptSummary, OvbVerdictKind,
     OvbVerificationReport, OvbWarning, OVB_LEGACY_CONTEXT_USED,
 };
+#[cfg(feature = "policy")]
+pub use policy::{evaluate_policy_bytes, PolicyRequest, TrustedPolicyContext};
 #[cfg(not(target_arch = "wasm32"))]
 pub use pqc::generate_mldsa65_keypair;
 pub use pqc::{

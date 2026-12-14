@@ -7,13 +7,14 @@ license = "MIT OR Apache-2.0"
 
 [features]
 default = []
-# Opt-in archival audit mode for pre-cutover ML-DSA-87 signatures signed under `&[]`.
-# Never enable in production builds.
-# Sunset date: 2027-06-30 (removal ticket: ARKHE-FIPS204-LEGACY-SUNSET).
+# Modo de auditoria opt-in para assinaturas ML-DSA-65 pré-migração geradas sob `&[]`.
+# Nunca habilitar em builds de produção.
+# Data de encerramento (sunset): 2027-06-30 (ticket: ARKHE-FIPS204-LEGACY-SUNSET).
 legacy-fips204-context-audit = []
 
 [dependencies]
-arkhe-pqc-core = { workspace = true, default-features = false, features = ["sign", "kem", "ml-dsa-87"] }
+arkhe-pqc-core = { workspace = true, default-features = false, features = ["sign", "kem", "ml-dsa-65"] }
+arkhe-verify-primitives = { workspace = true, features = ["ml-dsa-65"] }
 sha2 = "0.10"
 
 [lints]

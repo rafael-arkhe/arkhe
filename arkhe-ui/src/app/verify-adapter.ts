@@ -33,88 +33,23 @@ import {
 import type { VerifyCallOptions } from './verify-worker-pool';
 import {
   createWorkerVerifyApi,
-  DEFAULT_WORKER_CRASH_WINDOW_MS,
-  DEFAULT_WORKER_MAX_CRASHES,
   loadVerify as loadSupervisedVerify,
   type VerifyApi,
   type VerifyRequestOptions,
-  type VerifyWorkerLifecycleEvent,
-  type VerifyWorkerLifecycleListener,
   type WorkerFactory,
   type WorkerLike,
-  type WorkerSupervisorOptions,
 } from './verify-worker-supervisor';
 
-export {
-  type AttestationReport,
-  classifyOvbFailure,
-  DEFAULT_EPHEMERAL_TIMEOUT_MS,
-  DEFAULT_VERIFY_TIMEOUT_MS,
-  extractTransferableBuffers,
-  type OvbBundleInput,
-  type OvbCheckReport,
-  type OvbFailureKind,
-  type OvbMetadata,
-  type OvbPhaseKey,
-  type OvbPhaseReport,
-  type OvbReceiptSummary,
-  type OvbVerdictKind,
-  type OvbVerificationReport,
-  parseOvbReport,
-  parseReport,
-  parseTrustRootValidation,
-  readOvbBundleBytes,
-  type TrustRootValidation,
-  VerifyWorkerError,
-  type VerifyWorkerErrorCode,
+export type {
+  AttestationReport,
+  OvbBundleInput,
+  OvbPhaseKey,
+  OvbPhaseReport,
+  OvbVerificationReport,
+  TrustRootValidation,
 } from './verify-protocol';
-export {
-  type BatchItemOutcome,
-  type BatchRunOptions,
-  type BatchRunSummary,
-  type BatchSkipReason,
-  type BatchWorkItem,
-  clampWorkerPoolConcurrency,
-  createVerifyWorkerPool,
-  defaultWorkerPoolConcurrency,
-  MAX_WORKER_POOL_SIZE,
-  runBatchWithVerifier,
-  type VerifyCallOptions,
-  VerifyWorkerPool,
-  type VerifyWorkerPoolOptions,
-} from './verify-worker-pool';
-export {
-  createWorkerVerifyApi,
-  DEFAULT_WORKER_CRASH_WINDOW_MS,
-  DEFAULT_WORKER_MAX_CRASHES,
-  type VerifyApi,
-  type VerifyRequestOptions,
-  type VerifyWorkerLifecycleEvent,
-  type VerifyWorkerLifecycleListener,
-  type WorkerFactory,
-  type WorkerLike,
-  type WorkerSupervisorOptions,
-};
-
-/** Intervalo padrão de debounce (ms) para validação ao vivo de trust root JSON. */
-export const TRUST_ROOT_VALIDATION_DEBOUNCE_MS = 250;
-
-/** Identifica erros de cancelamento silencioso (`AbortError` ou `worker-aborted`). */
-export function isValidationAbortError(error: unknown): boolean {
-  if (error instanceof VerifyWorkerError && error.code === 'worker-aborted') {
-    return true;
-  }
-  if (error instanceof Error && error.name === 'AbortError') {
-    return true;
-  }
-  if (typeof error === 'object' && error !== null) {
-    const candidate = error as { code?: unknown; name?: unknown };
-    if (candidate.code === 'worker-aborted' || candidate.name === 'AbortError') {
-      return true;
-    }
-  }
-  return false;
-}
+export type { VerifyCallOptions } from './verify-worker-pool';
+export { createWorkerVerifyApi, type VerifyApi, type VerifyRequestOptions, type WorkerLike };
 
 /** O que o verificador síncrono (`initVerifyFromBytes`, testes Node) expõe. */
 export interface SyncVerifyApi {

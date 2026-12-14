@@ -11,9 +11,12 @@ import {
   AlertCircle,
   Download,
   Eye,
+  FolderOpen,
+  Info,
   KeyRound,
   Package,
   RefreshCw,
+  Search,
   Trash2,
   Upload,
   X,
@@ -32,6 +35,7 @@ import {
   useState,
 } from 'react';
 
+import type { MessageCatalog } from '../../i18n/types';
 import { type MappedError, mapOvbError, type OvbErrorCategory } from '../error-mapper';
 import { OvbAuditConsole } from '../OvbAuditConsole';
 import { DEMO_OVB_FILENAME, getDemoOvbBytes } from '../ovb-demo-fixture';
@@ -39,15 +43,25 @@ import {
   type BatchOvbExportEntry,
   downloadBatchOvbReportCsv,
   downloadBatchOvbReportJson,
+  downloadBatchOvbReportSarif,
 } from '../ovb-export';
 import { formatOvbVerdict } from '../ovb-verdict';
 import { useOptionalTrustRoots } from '../TrustRootProvider';
 import type { OvbVerificationReport, TrustRootValidation, VerifyApi } from '../verify-adapter';
 import { DEFAULT_EPHEMERAL_TIMEOUT_MS } from '../verify-protocol';
+import {
+  collectOvbFromDataTransfer,
+  collectOvbFromFileList,
+  type DirectoryTraversalResult,
+  type DiscoveredOvbFile,
+  MAX_TRAVERSAL_DEPTH,
+  MAX_TRAVERSAL_FILES,
+  supportsDirectorySelection,
+} from './ovb-directory-intake';
 import { TroubleshootingLink, type WasmState } from './shared-ui';
 
 const MAX_UPLOAD_BYTES = 32 * 1024 * 1024;
-const MAX_SESSION_ENTRIES = 50;
+const MAX_SESSION_ENTRIES = MAX_TRAVERSAL_FILES;
 const MAX_RETAINED_BYTES = 128 * 1024 * 1024;
 
 export type SessionBundleStatus =
@@ -56,7 +70,20 @@ export type SessionBundleStatus =
   | 'verified'
   | 'failed'
   | 'error'
-  | 'cancelled';
+  | 'cancelled'
+  | 'skipped';
+
+type BatchFilterTab = 'all' | 'failed' | 'passed' | 'skipped';
+
+interface IntakeNoticeState {
+  rootName: string | null;
+  loadedCount: number;
+  ignoredNonOvbCount: number;
+  truncatedByDepth: boolean;
+  truncatedByCount: boolean;
+}
+
+export type HistoryStatusFilter = 'all' | 'verified' | 'failed' | 'pending';
 
 export interface SessionBundleEntry {
   id: string;
@@ -185,6 +212,46 @@ function countJsonTrustRootKeys(json: string): number | null {
   }
 }
 
+function formatFolderIntakeNotice(
+  result: DirectoryTraversalResult,
+  catalog: MessageCatalog,
+): string | null {
+  const shouldShow =
+    result.isDirectoryIntake ||
+    result.ignoredNonOvbCount > 0 ||
+    result.truncatedByDepth ||
+    result.truncatedByCount ||
+    result.usedFallback;
+
+  if (!shouldShow) {
+    return null;
+  }
+
+  const batch = catalog.app.ovb.batch;
+  const parts: string[] = [];
+
+  if (result.files.length > 0) {
+    parts.push(batch.folderIntakeLoaded(result.files.length, result.rootName));
+  } else if (result.isDirectoryIntake) {
+    parts.push(batch.folderIntakeEmpty(result.rootName));
+  }
+
+  if (result.ignoredNonOvbCount > 0) {
+    parts.push(batch.folderIntakeIgnored(result.ignoredNonOvbCount));
+  }
+  if (result.truncatedByDepth) {
+    parts.push(batch.folderIntakeTruncatedDepth(MAX_TRAVERSAL_DEPTH));
+  }
+  if (result.truncatedByCount) {
+    parts.push(batch.folderIntakeTruncatedCount(MAX_TRAVERSAL_FILES));
+  }
+  if (result.usedFallback) {
+    parts.push(batch.folderIntakeFallback);
+  }
+
+  return parts.length > 0 ? parts.join(' · ') : null;
+}
+
 export interface OvbVerifierPanelProps {
   wasm: WasmState;
   /** Optional trust root JSON override; falls back to active TrustRootProvider profile when present. */
@@ -210,8 +277,13 @@ export function OvbVerifierPanel({
   onAnnounceResult,
   timeoutMs,
   verifyTimeoutMs,
+  directorySelectionSupported,
 }: OvbVerifierPanelProps) {
   const effectiveTimeoutMs = timeoutMs ?? verifyTimeoutMs ?? DEFAULT_EPHEMERAL_TIMEOUT_MS;
+  const canSelectDirectory = useMemo(
+    () => directorySelectionSupported ?? supportsDirectorySelection(),
+    [directorySelectionSupported],
+  );
   const { catalog, locale } = useLocale();
   const trustRootContext = useOptionalTrustRoots();
   const effectiveTrustRootJson = trustRootJson ?? trustRootContext?.activeProfile.trustRootJson;
@@ -228,6 +300,8 @@ export function OvbVerifierPanel({
 
   const modalTitleId = useId();
   const modalDescId = useId();
+  const workersSelectId = useId();
+  const failFastSwitchId = useId();
 
   const nextEntryIdRef = useRef(2);
   const [entries, setEntries] = useState<SessionBundleEntry[]>(() => [
@@ -235,10 +309,17 @@ export function OvbVerifierPanel({
   ]);
   const [selectedId, setSelectedId] = useState<string | null>('ovb-1');
   const [ovbError, setOvbError] = useState<MappedError<OvbErrorCategory> | null>(null);
+  const [folderIntakeNotice, setFolderIntakeNotice] = useState<string | null>(null);
   const [recoveryError, setRecoveryError] = useState<RecoveryErrorState | null>(null);
   const [isDraggingOvb, setIsDraggingOvb] = useState(false);
-  const [trustRootExpanded, setTrustRootExpanded] = useState(false);
-  const trustRootSelectRef = useRef<HTMLSelectElement | null>(null);
+  const [workerCount, setWorkerCount] = useState<number>(() =>
+    typeof Worker !== 'undefined' ? defaultWorkerPoolConcurrency() : 1,
+  );
+  const [failFast, setFailFast] = useState(false);
+  const [haltedByFailFast, setHaltedByFailFast] = useState(false);
+  const [intakeNotice, setIntakeNotice] = useState<IntakeNoticeState | null>(null);
+  const [activeFilter, setActiveFilter] = useState<BatchFilterTab>('all');
+  const [searchQuery, setSearchQuery] = useState('');
   const [queueTick, setQueueTick] = useState(0);
   const [batchProgress, setBatchProgress] = useState<{
     completed: number;
@@ -263,10 +344,9 @@ export function OvbVerifierPanel({
       return;
     }
     let cancelled = false;
-    void wasm.api
-      .validateTrustRoot(activeProfileJson)
+    void Promise.resolve(wasm.api.validateTrustRoot(activeProfileJson))
       .then((result) => {
-        if (!cancelled) {
+        if (!cancelled && result) {
           setTrustRootValidation(result);
         }
       })
@@ -297,6 +377,12 @@ export function OvbVerifierPanel({
   const batchRunSeqRef = useRef(0);
   const tamperSeqRef = useRef(0);
   const activeAbortRef = useRef<AbortController | null>(null);
+  const batchAbortRef = useRef<AbortController | null>(null);
+  const workerPoolRef = useRef<VerifyWorkerPool | null>(null);
+  const workerCountRef = useRef(workerCount);
+  workerCountRef.current = workerCount;
+  const failFastRef = useRef(failFast);
+  failFastRef.current = failFast;
   const prevTrustRootRef = useRef<string | undefined>(effectiveTrustRootJson);
   const rowButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const reverifyButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -311,6 +397,10 @@ export function OvbVerifierPanel({
       mountedRef.current = false;
       activeAbortRef.current?.abort();
       activeAbortRef.current = null;
+      batchAbortRef.current?.abort();
+      batchAbortRef.current = null;
+      workerPoolRef.current?.dispose();
+      workerPoolRef.current = null;
     };
   }, []);
 
@@ -428,7 +518,8 @@ export function OvbVerifierPanel({
     );
   }, [effectiveTrustRootJson, hasInlineTrustRoot, updateEntries]);
 
-  // Sequential queue runner: processes queued bundles one by one through VerifyApi.verifyOvbBundle.
+  // Queue runner: single bundles run directly via VerifyApi; multi-bundle batches run
+  // through VerifyWorkerPool (when Web Workers are available) or runBatchWithVerifier.
   const drainQueue = useCallback(
     async (api: VerifyApi) => {
       if (typeof api.verifyOvbBundle !== 'function') return;
@@ -441,29 +532,21 @@ export function OvbVerifierPanel({
       cancelRequestedRef.current = false;
       const runSeq = ++batchRunSeqRef.current;
       const isBatchRun = initialQueued.length > 1;
-      let totalInRun = initialQueued.length;
+      const totalInRun = initialQueued.length;
       let completedInRun = 0;
       let passedInRun = 0;
       let failedInRun = 0;
 
       if (isBatchRun) {
+        setHaltedByFailFast(false);
         setBatchProgress({ completed: 0, total: totalInRun });
         announcePolite(catalogRef.current.app.ovb.batch.announceBatchStart(totalInRun));
       }
 
       try {
-        while (
-          mountedRef.current &&
-          !cancelRequestedRef.current &&
-          batchRunSeqRef.current === runSeq
-        ) {
-          const nextEntry = entriesRef.current.find((item) => item.status === 'queued');
-          if (!nextEntry) break;
-
-          const remainingQueued = entriesRef.current.filter(
-            (item) => item.status === 'queued',
-          ).length;
-          totalInRun = Math.max(totalInRun, completedInRun + remainingQueued);
+        if (!isBatchRun) {
+          const nextEntry = initialQueued[0];
+          if (!nextEntry) return;
 
           const bundleToVerify = nextEntry.activeBundle ?? nextEntry.originalBundle;
           if (!bundleToVerify) {
@@ -478,9 +561,7 @@ export function OvbVerifierPanel({
                   : item,
               ),
             );
-            completedInRun += 1;
-            failedInRun += 1;
-            continue;
+            return;
           }
 
           updateEntries((prev) =>
@@ -507,7 +588,7 @@ export function OvbVerifierPanel({
             if (!mountedRef.current || batchRunSeqRef.current !== runSeq) return;
 
             const stillExists = entriesRef.current.some((item) => item.id === nextEntry.id);
-            if (!stillExists) continue;
+            if (!stillExists) return;
 
             const nextStatus: SessionBundleStatus = report.ok ? 'verified' : 'failed';
             updateEntries((prev) =>
@@ -524,32 +605,7 @@ export function OvbVerifierPanel({
                   : item,
               ),
             );
-
-            completedInRun += 1;
-            if (report.ok) {
-              passedInRun += 1;
-            } else {
-              failedInRun += 1;
-            }
-
-            if (isBatchRun || totalInRun > 1) {
-              setBatchProgress({ completed: completedInRun, total: totalInRun });
-              const shortVerdict = report.ok
-                ? catalogRef.current.app.ovb.batch.statusVerified
-                : report.verdictKind === 'untrusted_signer'
-                  ? catalogRef.current.app.ovb.batch.statusUntrustedSigner
-                  : catalogRef.current.app.ovb.batch.statusFailed;
-              announcePolite(
-                catalogRef.current.app.ovb.batch.announceItemComplete(
-                  completedInRun,
-                  totalInRun,
-                  nextEntry.name,
-                  shortVerdict,
-                ),
-              );
-            } else {
-              announcePolite(formatVerdictAnnouncement(report));
-            }
+            announcePolite(formatVerdictAnnouncement(report));
           } catch (error: unknown) {
             if (activeAbortRef.current === controller) {
               activeAbortRef.current = null;
@@ -564,7 +620,7 @@ export function OvbVerifierPanel({
                 ),
               );
               announcePolite(mapped.summary);
-              break;
+              return;
             }
 
             const message = error instanceof Error ? error.message : String(error);
@@ -597,30 +653,195 @@ export function OvbVerifierPanel({
             } else {
               setOvbError(mapped);
             }
+          }
+          return;
+        }
 
-            completedInRun += 1;
-            failedInRun += 1;
-            if (isBatchRun || totalInRun > 1) {
+        const trustRootSnapshot = effectiveTrustRootRef.current;
+        const batchController = new AbortController();
+        batchAbortRef.current = batchController;
+        const concurrency = clampWorkerPoolConcurrency(workerCountRef.current);
+        const useFailFast = failFastRef.current;
+        let autoSelectedFailure = false;
+
+        const workItems: BatchWorkItem[] = initialQueued.map((entry) => ({
+          path: entry.name,
+          loadBytes: async () => {
+            const blob = entry.activeBundle ?? entry.originalBundle;
+            if (!blob) {
+              throw new Error(catalogRef.current.app.ovb.batch.evictedBytesHint);
+            }
+            return readOvbBundleBytes(blob);
+          },
+        }));
+
+        const batchOptions = {
+          concurrency,
+          failFast: useFailFast,
+          trustRootJson: trustRootSnapshot,
+          signal: batchController.signal,
+          onItemStart: (index: number) => {
+            if (!mountedRef.current || batchRunSeqRef.current !== runSeq) return;
+            const target = initialQueued[index];
+            if (!target) return;
+            updateEntries((prev) =>
+              prev.map((item) =>
+                item.id === target.id
+                  ? { ...item, status: 'verifying', error: null, stale: false }
+                  : item,
+              ),
+            );
+          },
+          onItemComplete: (outcome: {
+            index: number;
+            path: string;
+            status: 'passed' | 'failed' | 'error' | 'skipped';
+            report: OvbVerificationReport | null;
+            error: string | null;
+            skipReason?: 'fail-fast' | 'cancelled';
+          }) => {
+            if (!mountedRef.current || batchRunSeqRef.current !== runSeq) return;
+            const target = initialQueued[outcome.index];
+            if (!target) return;
+
+            if (outcome.status === 'skipped') {
+              const skippedStatus: SessionBundleStatus =
+                outcome.skipReason === 'cancelled' ? 'cancelled' : 'skipped';
+              updateEntries((prev) =>
+                prev.map((item) =>
+                  item.id === target.id ? { ...item, status: skippedStatus, error: null } : item,
+                ),
+              );
+              return;
+            }
+
+            if (outcome.status === 'passed' && outcome.report) {
+              const report = outcome.report;
+              updateEntries((prev) =>
+                prev.map((item) =>
+                  item.id === target.id
+                    ? {
+                        ...item,
+                        status: 'verified',
+                        report,
+                        error: report.error,
+                        verifiedTrustRootJson: trustRootSnapshot,
+                        stale: effectiveTrustRootRef.current !== trustRootSnapshot,
+                      }
+                    : item,
+                ),
+              );
+              completedInRun += 1;
+              passedInRun += 1;
               setBatchProgress({ completed: completedInRun, total: totalInRun });
               announcePolite(
                 catalogRef.current.app.ovb.batch.announceItemComplete(
                   completedInRun,
                   totalInRun,
-                  nextEntry.name,
-                  catalogRef.current.app.ovb.batch.statusError,
+                  target.name,
+                  catalogRef.current.app.ovb.batch.statusVerified,
                 ),
               );
+              return;
             }
+
+            if (outcome.status === 'failed' && outcome.report) {
+              const report = outcome.report;
+              updateEntries((prev) =>
+                prev.map((item) =>
+                  item.id === target.id
+                    ? {
+                        ...item,
+                        status: 'failed',
+                        report,
+                        error: report.error,
+                        verifiedTrustRootJson: trustRootSnapshot,
+                        stale: effectiveTrustRootRef.current !== trustRootSnapshot,
+                      }
+                    : item,
+                ),
+              );
+              if (!autoSelectedFailure && useFailFast) {
+                autoSelectedFailure = true;
+                setSelectedId(target.id);
+              }
+              completedInRun += 1;
+              failedInRun += 1;
+              setBatchProgress({ completed: completedInRun, total: totalInRun });
+              const shortVerdict =
+                report.verdictKind === 'untrusted_signer'
+                  ? catalogRef.current.app.ovb.batch.statusUntrustedSigner
+                  : catalogRef.current.app.ovb.batch.statusFailed;
+              announcePolite(
+                catalogRef.current.app.ovb.batch.announceItemComplete(
+                  completedInRun,
+                  totalInRun,
+                  target.name,
+                  shortVerdict,
+                ),
+              );
+              return;
+            }
+
+            const errorMessage = outcome.error ?? catalogRef.current.app.ovb.batch.statusError;
+            updateEntries((prev) =>
+              prev.map((item) =>
+                item.id === target.id
+                  ? {
+                      ...item,
+                      status: 'error',
+                      report: null,
+                      error: errorMessage,
+                      verifiedTrustRootJson: trustRootSnapshot,
+                      stale: false,
+                    }
+                  : item,
+              ),
+            );
+            completedInRun += 1;
+            failedInRun += 1;
+            setBatchProgress({ completed: completedInRun, total: totalInRun });
+            announcePolite(
+              catalogRef.current.app.ovb.batch.announceItemComplete(
+                completedInRun,
+                totalInRun,
+                target.name,
+                catalogRef.current.app.ovb.batch.statusError,
+              ),
+            );
+          },
+        };
+
+        let runResult: { haltedByFailFast: boolean; cancelled: boolean };
+        if (typeof Worker !== 'undefined') {
+          if (!workerPoolRef.current || workerPoolRef.current.disposed) {
+            workerPoolRef.current = new VerifyWorkerPool({ concurrency });
+          } else {
+            workerPoolRef.current.setConcurrency(concurrency);
           }
+          runResult = await workerPoolRef.current.runBatch(workItems, batchOptions);
+        } else {
+          runResult = await runBatchWithVerifier(
+            workItems,
+            (bytes, tr) =>
+              api.verifyOvbBundle(bytes, tr, {
+                timeoutMs: effectiveTimeoutMs,
+                locale: localeRef.current,
+              }),
+            batchOptions,
+          );
         }
 
-        if (
-          mountedRef.current &&
-          batchRunSeqRef.current === runSeq &&
-          !cancelRequestedRef.current &&
-          (isBatchRun || totalInRun > 1) &&
-          completedInRun > 0
-        ) {
+        if (batchAbortRef.current === batchController) {
+          batchAbortRef.current = null;
+        }
+        if (!mountedRef.current || batchRunSeqRef.current !== runSeq) return;
+
+        if (runResult.haltedByFailFast) {
+          setHaltedByFailFast(true);
+        }
+
+        if (!runResult.cancelled && !cancelRequestedRef.current && completedInRun > 0) {
           announcePolite(
             catalogRef.current.app.ovb.batch.announceBatchComplete(
               completedInRun,
@@ -656,27 +877,66 @@ export function OvbVerifierPanel({
     }
   }, [wasm, queueTick, drainQueue]);
 
-  const enqueueFiles = useCallback(
-    (fileList: FileList | readonly File[] | null) => {
-      if (!fileList || fileList.length === 0) return;
-      const files = Array.from(fileList);
+  const buildIntakeNotice = useCallback((result: DirectoryTraversalResult): string | null => {
+    const b = catalogRef.current.app.ovb.batch;
+    const parts: string[] = [];
+
+    if (result.files.length === 0) {
+      if (result.isDirectoryIntake || result.ignoredNonOvbCount > 0) {
+        parts.push(b.intakeNoOvbFound);
+      } else {
+        return null;
+      }
+    } else if (
+      result.isDirectoryIntake ||
+      result.ignoredNonOvbCount > 0 ||
+      result.truncatedByDepth ||
+      result.truncatedByCount
+    ) {
+      parts.push(
+        result.rootName
+          ? b.intakeLoadedFromFolder(result.files.length, result.rootName)
+          : b.intakeLoadedFiles(result.files.length),
+      );
+    } else {
+      return null;
+    }
+
+    if (result.ignoredNonOvbCount > 0) {
+      parts.push(b.intakeIgnoredFiles(result.ignoredNonOvbCount));
+    }
+    if (result.truncatedByDepth) {
+      parts.push(b.intakeTruncatedDepth(MAX_TRAVERSAL_DEPTH));
+    }
+    if (result.truncatedByCount) {
+      parts.push(b.intakeTruncatedCount(MAX_TRAVERSAL_FILES));
+    }
+
+    return parts.join(' · ');
+  }, []);
+
+  const enqueueDiscoveredFiles = useCallback(
+    (discovered: readonly DiscoveredOvbFile[]) => {
+      if (discovered.length === 0) return;
       cancelRequestedRef.current = false;
+      setHaltedByFailFast(false);
       setRecoveryError(null);
 
       const created: SessionBundleEntry[] = [];
       let lastValidationError: MappedError<OvbErrorCategory> | null = null;
 
-      for (const file of files) {
+      for (const { path, file } of discovered) {
+        const displayName = path || file.name;
         const id = `ovb-${nextEntryIdRef.current++}`;
         if (file.size === 0) {
           const mapped = mapOvbError(
-            new Error(`Empty file: ${file.name} (0 bytes)`),
+            new Error(`Empty file: ${displayName} (0 bytes)`),
             catalogRef.current,
           );
           lastValidationError = mapped;
           created.push({
             id,
-            name: file.name,
+            name: displayName,
             sizeBytes: file.size,
             status: 'error',
             report: null,
@@ -691,13 +951,13 @@ export function OvbVerifierPanel({
         }
         if (file.size > MAX_UPLOAD_BYTES) {
           const mapped = mapOvbError(
-            new Error(`File too large: ${file.name} (${formatBundleSize(file.size)}, max 32 MB)`),
+            new Error(`File too large: ${displayName} (${formatBundleSize(file.size)}, max 32 MB)`),
             catalogRef.current,
           );
           lastValidationError = mapped;
           created.push({
             id,
-            name: file.name,
+            name: displayName,
             sizeBytes: file.size,
             status: 'error',
             report: null,
@@ -713,7 +973,7 @@ export function OvbVerifierPanel({
 
         created.push({
           id,
-          name: file.name,
+          name: displayName,
           sizeBytes: file.size,
           status: 'queued',
           report: null,
@@ -737,27 +997,86 @@ export function OvbVerifierPanel({
     [updateEntries],
   );
 
+  const enqueueFiles = useCallback(
+    (fileList: FileList | readonly File[] | null) => {
+      if (!fileList || fileList.length === 0) return;
+      const files = Array.from(fileList);
+      enqueueDiscoveredFiles(files.map((file) => ({ path: file.name, file })));
+    },
+    [enqueueDiscoveredFiles],
+  );
+
   const onOvbInputChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => {
+      const fileList = event.target.files;
+      if (!fileList || fileList.length === 0) {
+        event.target.value = '';
+        return;
+      }
+      const result = collectOvbFromFileList(fileList, { isDirectorySelection: false });
+      event.target.value = '';
+      if (files.length > 0) {
+        setIntakeNotice(null);
+        enqueueDiscoveredFiles(files.map((file) => ({ path: file.name, file })));
+      }
+    },
+    [enqueueDiscoveredFiles],
+  );
+
+  const onOvbFolderInputChange = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => {
       const files = event.target.files ? Array.from(event.target.files) : [];
       event.target.value = '';
-      if (files.length > 0) {
-        enqueueFiles(files);
+      if (files.length === 0) return;
+      const result = collectOvbFromFileList(files, {
+        isDirectorySelection: true,
+        maxDepth: MAX_TRAVERSAL_DEPTH,
+        maxFiles: MAX_TRAVERSAL_FILES,
+      });
+      setIntakeNotice(buildIntakeNotice(result));
+      if (result.files.length > 0) {
+        enqueueDiscoveredFiles(result.files);
       }
     },
-    [enqueueFiles],
+    [buildIntakeNotice, enqueueDiscoveredFiles],
+  );
+
+  const onOvbFolderInputChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => {
+      const files = event.target.files ? Array.from(event.target.files) : [];
+      event.target.value = '';
+      if (files.length === 0) return;
+      const result = collectOvbFromFileList(files, {
+        isDirectorySelection: true,
+        maxDepth: MAX_TRAVERSAL_DEPTH,
+        maxFiles: MAX_TRAVERSAL_FILES,
+      });
+      setFolderIntakeNotice(formatFolderIntakeNotice(result, catalogRef.current));
+      if (result.files.length > 0) {
+        enqueueDiscoveredFiles(result.files);
+      }
+      const result = collectOvbFromFileList(fileList, { isDirectorySelection: true });
+      event.target.value = '';
+      handleTraversalResult(result);
+    },
+    [enqueueDiscoveredFiles],
   );
 
   const onOvbDrop = useCallback(
-    (event: DragEvent<HTMLElement>) => {
+    async (event: DragEvent<HTMLElement>) => {
       event.preventDefault();
       setIsDraggingOvb(false);
-      const files = event.dataTransfer.files ? Array.from(event.dataTransfer.files) : [];
-      if (files.length > 0) {
-        enqueueFiles(files);
+      const result = await collectOvbFromDataTransfer(event.dataTransfer, {
+        maxDepth: MAX_TRAVERSAL_DEPTH,
+        maxFiles: MAX_TRAVERSAL_FILES,
+      });
+      if (!mountedRef.current) return;
+      setIntakeNotice(buildIntakeNotice(result));
+      if (result.files.length > 0) {
+        enqueueDiscoveredFiles(result.files);
       }
     },
-    [enqueueFiles],
+    [buildIntakeNotice, enqueueDiscoveredFiles],
   );
 
   const onReverifyEntry = useCallback(
@@ -811,6 +1130,8 @@ export function OvbVerifierPanel({
   const onCancelQueue = useCallback(() => {
     cancelRequestedRef.current = true;
     const queuedCount = entriesRef.current.filter((item) => item.status === 'queued').length;
+    batchAbortRef.current?.abort();
+    batchAbortRef.current = null;
     updateEntries((prev) =>
       prev.map((item) => (item.status === 'queued' ? { ...item, status: 'cancelled' } : item)),
     );
@@ -827,6 +1148,8 @@ export function OvbVerifierPanel({
     const controller = activeAbortRef.current;
     activeAbortRef.current = null;
     controller?.abort();
+    batchAbortRef.current?.abort();
+    batchAbortRef.current = null;
     setTamperRunning(false);
     setBatchProgress(null);
     updateEntries((prev) =>
@@ -858,9 +1181,19 @@ export function OvbVerifierPanel({
     queueRunningRef.current = false;
     activeAbortRef.current?.abort();
     activeAbortRef.current = null;
+    batchAbortRef.current?.abort();
+    batchAbortRef.current = null;
     setBatchProgress(null);
+    setHaltedByFailFast(false);
+    setIntakeNotice(null);
+    setActiveFilter('all');
+    setSearchQuery('');
     setOvbError(null);
+    setFolderIntakeNotice(null);
     setRecoveryError(null);
+    setIntakeNotice(null);
+    setStatusFilter('all');
+    setSearchQuery('');
     updateEntries(() => []);
     setSelectedId(null);
     announcePolite(catalogRef.current.app.ovb.batch.announceHistoryCleared);
@@ -870,33 +1203,6 @@ export function OvbVerifierPanel({
     () => entries.find((item) => item.id === selectedId) ?? entries[0] ?? null,
     [entries, selectedId],
   );
-  const summary = useMemo(() => {
-    let passed = 0;
-    let failed = 0;
-    let pending = 0;
-    let staleCount = 0;
-    let reverifiableCount = 0;
-    for (const entry of entries) {
-      if (entry.status === 'verified') passed += 1;
-      else if (entry.status === 'failed' || entry.status === 'error') failed += 1;
-      else if (entry.status === 'queued' || entry.status === 'verifying') pending += 1;
-      if (entry.stale) staleCount += 1;
-      if (entry.originalBytes !== null) reverifiableCount += 1;
-    }
-    return {
-      total: entries.length,
-      passed,
-      failed,
-      pending,
-      staleCount,
-      reverifiableCount,
-    };
-  }, [entries]);
-  const passedPct = summary.total > 0 ? Math.round((summary.passed / summary.total) * 100) : 0;
-  const failedPct = summary.total > 0 ? Math.round((summary.failed / summary.total) * 100) : 0;
-  const ovbReport = selectedEntry?.report ?? null;
-  const ovbVerifying =
-    selectedEntry?.status === 'verifying' || selectedEntry?.status === 'queued' || tamperRunning;
 
   const onSimulateTamper = useCallback(
     (receiptIndex: number) => {
@@ -1059,13 +1365,15 @@ export function OvbVerifierPanel({
 
   const toExportEntries = useCallback(
     (): BatchOvbExportEntry[] =>
-      entries.map((entry) => ({
-        name: entry.name,
-        sizeBytes: entry.sizeBytes,
-        status: entry.status,
-        report: entry.report,
-        error: entry.error,
-      })),
+      entries
+        .filter((entry) => entry.status !== 'skipped')
+        .map((entry) => ({
+          name: entry.name,
+          sizeBytes: entry.sizeBytes,
+          status: entry.status,
+          report: entry.report,
+          error: entry.error,
+        })),
     [entries],
   );
 
@@ -1081,38 +1389,64 @@ export function OvbVerifierPanel({
     announcePolite(catalogRef.current.app.ovb.batch.announceExportedCsv(filename));
   }, [entries.length, toExportEntries, announcePolite]);
 
+  const onExportBatchSarif = useCallback(() => {
+    if (entries.length === 0) return;
+    const { filename } = downloadBatchOvbReportSarif(toExportEntries());
+    announcePolite(catalogRef.current.app.ovb.batch.announceExportedSarif(filename));
+  }, [entries.length, toExportEntries, announcePolite]);
+
+  const normalizedSearch = searchQuery.trim().toLowerCase();
+  const filteredEntries = useMemo(() => {
+    return entries.filter((entry) => {
+      if (statusFilter === 'verified' && entry.status !== 'verified') return false;
+      if (statusFilter === 'failed' && entry.status !== 'failed' && entry.status !== 'error') {
+        return false;
+      }
+      if (statusFilter === 'pending' && entry.status !== 'queued' && entry.status !== 'verifying') {
+        return false;
+      }
+      if (normalizedSearch && !entry.name.toLowerCase().includes(normalizedSearch)) {
+        return false;
+      }
+      return true;
+    });
+  }, [entries, statusFilter, normalizedSearch]);
+
   const handleRowKeyDown = useCallback(
     (event: KeyboardEvent<HTMLButtonElement>, rowIndex: number) => {
+      if (filteredEntries.length === 0) return;
       let targetIndex: number | null = null;
       if (event.key === 'ArrowDown') {
-        targetIndex = Math.min(entries.length - 1, rowIndex + 1);
+        targetIndex = Math.min(filteredEntries.length - 1, rowIndex + 1);
       } else if (event.key === 'ArrowUp') {
         targetIndex = Math.max(0, rowIndex - 1);
       } else if (event.key === 'Home') {
         targetIndex = 0;
       } else if (event.key === 'End') {
-        targetIndex = entries.length - 1;
+        targetIndex = filteredEntries.length - 1;
       }
       if (targetIndex === null || targetIndex === rowIndex) return;
       event.preventDefault();
-      const targetEntry = entries[targetIndex];
+      const targetEntry = filteredEntries[targetIndex];
       if (targetEntry) {
         rowButtonRefs.current.get(targetEntry.id)?.focus();
       }
     },
-    [entries],
+    [filteredEntries],
   );
 
   const summary = useMemo(() => {
     let passed = 0;
     let failed = 0;
     let pending = 0;
+    let skipped = 0;
     let staleCount = 0;
     let reverifiableCount = 0;
     for (const entry of entries) {
       if (entry.status === 'verified') passed += 1;
       else if (entry.status === 'failed' || entry.status === 'error') failed += 1;
       else if (entry.status === 'queued' || entry.status === 'verifying') pending += 1;
+      else if (entry.status === 'skipped' || entry.status === 'cancelled') skipped += 1;
       if (entry.stale) staleCount += 1;
       if (entry.originalBundle !== null) reverifiableCount += 1;
     }
@@ -1121,6 +1455,7 @@ export function OvbVerifierPanel({
       passed,
       failed,
       pending,
+      skipped,
       staleCount,
       reverifiableCount,
     };
@@ -1155,6 +1490,8 @@ export function OvbVerifierPanel({
         return { label: b.statusError, pillClass: 'ovb-pill--error' };
       case 'cancelled':
         return { label: b.statusCancelled, pillClass: 'ovb-pill--pending' };
+      case 'skipped':
+        return { label: b.statusSkipped, pillClass: 'ovb-pill--pending' };
     }
   };
 
@@ -1221,8 +1558,8 @@ export function OvbVerifierPanel({
         </div>
       )}
 
-      {/* Top Card: Multi-File .ovb Drag-and-Drop Dropzone */}
-      <section className="ovb-card">
+      {/* Top Card: Folder & Multi-File .ovb Dropzone + Worker Pool Controls */}
+      <section className="ovb-card ovb-batch-toolbar-card">
         <div className="ovb-card__header">
           <h2 className="ovb-card__title">{catalog.app.ovb.bundleCardTitle}</h2>
           <span className="ovb-mono-muted">{catalog.app.ovb.bundleFormatTag}</span>
@@ -1279,11 +1616,11 @@ export function OvbVerifierPanel({
               <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />
               <span>{catalog.app.ovb.batch.reverifyAllButton}</span>
             </button>
-            <HiddenFileTrigger
-              accept=".ovb,.zip,application/zip"
-              multiple
-              inputTestId="ovb-file-input"
-              onChange={onOvbInputChange}
+            {/* biome-ignore lint/a11y/useSemanticElements: segmented action button group */}
+            <div
+              className="ovb-intake-group"
+              role="group"
+              aria-label={catalog.app.ovb.batch.intakeGroupAriaLabel}
             >
               {({ open }) => {
                 openFilePickerRef.current = open;
@@ -1300,8 +1637,39 @@ export function OvbVerifierPanel({
                 );
               }}
             </HiddenFileTrigger>
+            {canSelectDirectory && (
+              <HiddenFileTrigger
+                directory
+                inputTestId="ovb-folder-input"
+                onChange={onOvbFolderInputChange}
+              >
+                {({ open }) => (
+                  <button
+                    type="button"
+                    className="ovb-btn ovb-btn--secondary"
+                    data-testid="btn-upload-ovb-folder"
+                    onClick={open}
+                  >
+                    <FolderOpen size={16} strokeWidth={1.75} aria-hidden="true" />
+                    <span>{catalog.app.ovb.batch.selectFolderButton}</span>
+                  </button>
+                )}
+              </HiddenFileTrigger>
+            )}
           </div>
         </section>
+
+        {intakeNotice !== null && (
+          <div className="ovb-dropzone-notice" data-testid="ovb-intake-notice" role="status">
+            <Info
+              size={15}
+              strokeWidth={1.75}
+              className="ovb-dropzone-notice__icon"
+              aria-hidden="true"
+            />
+            <span>{intakeNotice}</span>
+          </div>
+        )}
 
         {ovbError !== null && (
           <div className="ovb-error-banner" data-testid="ovb-error-banner" role="alert">
@@ -1333,70 +1701,204 @@ export function OvbVerifierPanel({
         )}
       </section>
 
-      {/* Middle Card: Session Verification History */}
-      <section className="ovb-card ovb-history-card" data-testid="ovb-session-history">
-        <div className="ovb-history-card__header">
-          <div className="ovb-history-card__title-group">
-            <h2 className="ovb-card__title">{catalog.app.ovb.batch.historyTitle}</h2>
-            <div className="ovb-batch-summary" data-testid="ovb-batch-summary">
-              <span className="ovb-mono-muted ovb-tabular-nums">
-                {catalog.app.ovb.batch.summaryCounts(
-                  summary.total,
-                  summary.passed,
-                  summary.failed,
-                  summary.pending,
-                )}
-              </span>
-              {summary.total > 0 && (
-                <div className="ovb-batch-bar" aria-hidden="true">
-                  {passedPct > 0 && (
-                    <div
-                      className="ovb-batch-bar__segment ovb-batch-bar__segment--verified"
-                      style={{ width: `${passedPct}%` }}
-                    />
-                  )}
-                  {failedPct > 0 && (
-                    <div
-                      className="ovb-batch-bar__segment ovb-batch-bar__segment--error"
-                      style={{ width: `${failedPct}%` }}
-                    />
+      {/* Split Triage Workspace: Left Release Queue + Right Audit Inspector */}
+      <div className="ovb-batch-workspace" data-testid="ovb-batch-workspace">
+        <section
+          className="ovb-card ovb-batch-queue"
+          data-testid="batch-queue-panel"
+          aria-label={catalog.app.ovb.batch.historyTableAriaLabel}
+        >
+          <div className="ovb-batch-queue__header">
+            <div className="ovb-history-card__header">
+              <div className="ovb-history-card__title-group">
+                <h2 className="ovb-card__title">{catalog.app.ovb.batch.historyTitle}</h2>
+                <div className="ovb-batch-summary" data-testid="ovb-batch-summary">
+                  <span className="ovb-mono-muted ovb-tabular-nums">
+                    {catalog.app.ovb.batch.summaryCounts(
+                      summary.total,
+                      summary.passed,
+                      summary.failed,
+                      summary.pending,
+                      summary.skipped,
+                    )}
+                  </span>
+                  {summary.total > 0 && (
+                    <div className="ovb-batch-bar" aria-hidden="true">
+                      {passedPct > 0 && (
+                        <div
+                          className="ovb-batch-bar__segment ovb-batch-bar__segment--verified"
+                          style={{ width: `${passedPct}%` }}
+                        />
+                      )}
+                      {failedPct > 0 && (
+                        <div
+                          className="ovb-batch-bar__segment ovb-batch-bar__segment--error"
+                          style={{ width: `${failedPct}%` }}
+                        />
+                      )}
+                    </div>
                   )}
                 </div>
-              )}
+              </div>
+
+              <div className="ovb-history-card__actions">
+                {summary.pending > 0 && (
+                  <button
+                    type="button"
+                    className="ovb-btn ovb-btn--secondary ovb-btn--compact"
+                    data-testid="btn-cancel-batch"
+                    onClick={onCancelQueue}
+                  >
+                    <XCircle size={14} strokeWidth={1.75} aria-hidden="true" />
+                    <span>{catalog.app.ovb.batch.cancelQueueButton}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="ovb-btn ovb-btn--secondary ovb-btn--compact"
+                  data-testid="btn-export-batch-json"
+                  disabled={entries.length === 0}
+                  onClick={onExportBatchJson}
+                >
+                  <Download size={14} strokeWidth={1.75} aria-hidden="true" />
+                  <span>{catalog.app.ovb.batch.exportJsonButton}</span>
+                </button>
+                <button
+                  type="button"
+                  className="ovb-btn ovb-btn--secondary ovb-btn--compact"
+                  data-testid="btn-export-batch-csv"
+                  disabled={entries.length === 0}
+                  onClick={onExportBatchCsv}
+                >
+                  <Download size={14} strokeWidth={1.75} aria-hidden="true" />
+                  <span>{catalog.app.ovb.batch.exportCsvButton}</span>
+                </button>
+                <button
+                  type="button"
+                  className="ovb-btn ovb-btn--secondary ovb-btn--compact"
+                  data-testid="btn-export-batch-sarif"
+                  disabled={entries.length === 0}
+                  onClick={onExportBatchSarif}
+                >
+                  <FileCode2 size={14} strokeWidth={1.75} aria-hidden="true" />
+                  <span>{catalog.app.ovb.batch.exportSarifButton}</span>
+                </button>
+                <button
+                  type="button"
+                  className="ovb-btn ovb-btn--secondary ovb-btn--compact"
+                  data-testid="btn-clear-history"
+                  disabled={entries.length === 0}
+                  onClick={onClearHistory}
+                >
+                  <Trash2 size={14} strokeWidth={1.75} aria-hidden="true" />
+                  <span>{catalog.app.ovb.batch.clearHistoryButton}</span>
+                </button>
+              </div>
             </div>
+
+            {batchProgress !== null && (
+              <div
+                className="ovb-batch-progress"
+                data-testid="ovb-batch-progress"
+                role="progressbar"
+                aria-label={catalog.app.ovb.batch.progressLabel(
+                  batchProgress.completed,
+                  batchProgress.total,
+                )}
+                aria-valuemin={0}
+                aria-valuemax={batchProgress.total}
+                aria-valuenow={batchProgress.completed}
+              >
+                <span className="ovb-mono-muted ovb-tabular-nums">
+                  {catalog.app.ovb.batch.progressLabel(
+                    batchProgress.completed,
+                    batchProgress.total,
+                  )}
+                </span>
+                <div className="ovb-batch-progress__track" aria-hidden="true">
+                  <div
+                    className="ovb-batch-progress__fill"
+                    style={{
+                      width: `${
+                        batchProgress.total > 0
+                          ? Math.round((batchProgress.completed / batchProgress.total) * 100)
+                          : 0
+                      }%`,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {summary.staleCount > 0 && (
+              <AlertBanner
+                variant="warning"
+                role="status"
+                className="ovb-stale-banner"
+                data-testid="ovb-stale-trust-root-banner"
+                description={catalog.app.ovb.batch.staleNotice}
+                action={
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    data-testid="btn-reverify-stale-all"
+                    disabled={wasm.kind !== 'ready' || summary.reverifiableCount === 0}
+                    onClick={onReverifyAll}
+                  >
+                    <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" />
+                    <span>{catalog.app.ovb.batch.reverifyAllButton}</span>
+                  </Button>
+                }
+              />
+            )}
           </div>
 
-          <div className="ovb-history-card__actions">
-            {summary.pending > 0 && (
-              <button
-                type="button"
-                className="ovb-btn ovb-btn--secondary ovb-btn--compact"
-                data-testid="btn-cancel-batch"
-                onClick={onCancelQueue}
-              >
-                <XCircle size={14} strokeWidth={1.75} aria-hidden="true" />
-                <span>{catalog.app.ovb.batch.cancelQueueButton}</span>
-              </button>
-            )}
+          {/* Filter Tabs (All / Failed / Passed / Skipped) */}
+          <div
+            className="ovb-batch-filters"
+            role="tablist"
+            aria-label={catalog.app.ovb.batch.filtersAriaLabel}
+          >
             <button
               type="button"
-              className="ovb-btn ovb-btn--secondary ovb-btn--compact"
-              data-testid="btn-export-batch-json"
-              disabled={entries.length === 0}
-              onClick={onExportBatchJson}
+              role="tab"
+              aria-selected={activeFilter === 'all'}
+              data-testid="batch-filter-all"
+              className={`ovb-batch-filter ${activeFilter === 'all' ? 'ovb-batch-filter--active' : ''}`}
+              onClick={() => setActiveFilter('all')}
             >
-              <Download size={14} strokeWidth={1.75} aria-hidden="true" />
-              <span>{catalog.app.ovb.batch.exportJsonButton}</span>
+              {catalog.app.ovb.batch.filterAll(summary.total)}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeFilter === 'failed'}
+              data-testid="batch-filter-failed"
+              className={`ovb-batch-filter ${activeFilter === 'failed' ? 'ovb-batch-filter--active' : ''}`}
+              onClick={() => setActiveFilter('failed')}
+            >
+              {catalog.app.ovb.batch.filterFailed(summary.failed)}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeFilter === 'passed'}
+              data-testid="batch-filter-passed"
+              className={`ovb-batch-filter ${activeFilter === 'passed' ? 'ovb-batch-filter--active' : ''}`}
+              onClick={() => setActiveFilter('passed')}
+            >
+              {catalog.app.ovb.batch.filterPassed(summary.passed)}
             </button>
             <button
               type="button"
               className="ovb-btn ovb-btn--secondary ovb-btn--compact"
-              data-testid="btn-export-batch-csv"
+              data-testid="btn-export-batch-sarif"
               disabled={entries.length === 0}
-              onClick={onExportBatchCsv}
+              onClick={onExportBatchSarif}
             >
               <Download size={14} strokeWidth={1.75} aria-hidden="true" />
-              <span>{catalog.app.ovb.batch.exportCsvButton}</span>
+              <span>{catalog.app.ovb.batch.exportSarifButton}</span>
             </button>
             <button
               type="button"
@@ -1405,69 +1907,100 @@ export function OvbVerifierPanel({
               disabled={entries.length === 0}
               onClick={onClearHistory}
             >
-              <Trash2 size={14} strokeWidth={1.75} aria-hidden="true" />
-              <span>{catalog.app.ovb.batch.clearHistoryButton}</span>
+              {catalog.app.ovb.batch.filterSkipped(summary.skipped)}
             </button>
           </div>
-        </div>
 
-        {batchProgress !== null && (
-          <div
-            className="ovb-batch-progress"
-            data-testid="ovb-batch-progress"
-            role="progressbar"
-            aria-label={catalog.app.ovb.batch.progressLabel(
-              batchProgress.completed,
-              batchProgress.total,
-            )}
-            aria-valuemin={0}
-            aria-valuemax={batchProgress.total}
-            aria-valuenow={batchProgress.completed}
-          >
-            <span className="ovb-mono-muted ovb-tabular-nums">
-              {catalog.app.ovb.batch.progressLabel(batchProgress.completed, batchProgress.total)}
-            </span>
-            <div className="ovb-batch-progress__track" aria-hidden="true">
-              <div
-                className="ovb-batch-progress__fill"
-                style={{
-                  width: `${
-                    batchProgress.total > 0
-                      ? Math.round((batchProgress.completed / batchProgress.total) * 100)
-                      : 0
-                  }%`,
-                }}
+          {/* Path Search Input */}
+          <div className="ovb-batch-search">
+            <Search
+              size={14}
+              strokeWidth={1.75}
+              className="ovb-batch-search__icon"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              className="ovb-batch-search__input"
+              data-testid="batch-path-search"
+              aria-label={catalog.app.ovb.batch.searchAriaLabel}
+              placeholder={catalog.app.ovb.batch.searchPlaceholder}
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+          </div>
+
+        {entries.length > 0 && (
+          <div className="ovb-history-triage" data-testid="ovb-history-triage">
+            <div
+              className="ovb-filter-tabs"
+              role="tablist"
+              aria-label={catalog.app.ovb.batch.filterTabsAriaLabel}
+            >
+              {(
+                [
+                  {
+                    key: 'all' as const,
+                    label: catalog.app.ovb.batch.filterAll(summary.total),
+                  },
+                  {
+                    key: 'verified' as const,
+                    label: catalog.app.ovb.batch.filterVerified(summary.passed),
+                  },
+                  {
+                    key: 'failed' as const,
+                    label: catalog.app.ovb.batch.filterFailed(summary.failed),
+                  },
+                  {
+                    key: 'pending' as const,
+                    label: catalog.app.ovb.batch.filterPending(summary.pending),
+                  },
+                ] as const
+              ).map((tab) => {
+                const isActive = statusFilter === tab.key;
+                return (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    className={`ovb-filter-tab ${isActive ? 'ovb-filter-tab--active' : ''}`}
+                    data-testid={`ovb-filter-tab-${tab.key}`}
+                    onClick={() => setStatusFilter(tab.key)}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="ovb-history-search">
+              <Search
+                size={15}
+                strokeWidth={1.75}
+                className="ovb-history-search__icon"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                className="ovb-history-search__input"
+                data-testid="ovb-history-search"
+                aria-label={catalog.app.ovb.batch.searchAriaLabel}
+                placeholder={catalog.app.ovb.batch.searchPlaceholder}
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
               />
             </div>
           </div>
         )}
 
-        {summary.staleCount > 0 && (
-          <AlertBanner
-            variant="warning"
-            role="status"
-            className="ovb-stale-banner"
-            data-testid="ovb-stale-trust-root-banner"
-            description={catalog.app.ovb.batch.staleNotice}
-            action={
-              <Button
-                type="button"
-                variant="primary"
-                size="sm"
-                data-testid="btn-reverify-stale-all"
-                disabled={wasm.kind !== 'ready' || summary.reverifiableCount === 0}
-                onClick={onReverifyAll}
-              >
-                <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" />
-                <span>{catalog.app.ovb.batch.reverifyAllButton}</span>
-              </Button>
-            }
-          />
-        )}
-
         {entries.length === 0 ? (
           <p className="ovb-text-muted ovb-history-empty" data-testid="ovb-history-empty">
             {catalog.app.ovb.batch.emptyHistory}
+          </p>
+        ) : filteredEntries.length === 0 ? (
+          <p className="ovb-text-muted ovb-history-empty" data-testid="ovb-history-no-matches">
+            {catalog.app.ovb.batch.noFilterMatches}
           </p>
         ) : (
           <div className="ovb-table-wrap">
@@ -1489,7 +2022,7 @@ export function OvbVerifierPanel({
                 </tr>
               </thead>
               <tbody>
-                {entries.map((entry, rowIndex) => {
+                {filteredEntries.map((entry, rowIndex) => {
                   const isSelected = selectedEntry?.id === entry.id;
                   const verdict = getRowVerdictDisplay(entry);
                   const phasesText = entry.report
@@ -1504,182 +2037,149 @@ export function OvbVerifierPanel({
                     entry.status !== 'verifying' &&
                     entry.status !== 'queued';
 
-                  return (
-                    <tr
-                      key={entry.id}
-                      className={`ovb-history-row ${isSelected ? 'ovb-history-row--selected' : ''}`}
-                      data-testid="ovb-history-row"
-                      data-bundle-name={entry.name}
-                      data-status={entry.status}
-                      data-selected={isSelected ? 'true' : 'false'}
-                      data-stale={entry.stale ? 'true' : 'false'}
-                      onClick={() => setSelectedId(entry.id)}
+                return (
+                  // biome-ignore lint/a11y/noStaticElementInteractions: inner button provides full keyboard and screen-reader semantics; row delegates pointer clicks on padding
+                  // biome-ignore lint/a11y/useKeyWithClickEvents: inner button handles keyboard activation and ArrowUp/ArrowDown navigation
+                  <div
+                    key={entry.id}
+                    className={`ovb-batch-row ${isSelected ? 'ovb-batch-row--selected' : ''} ${isFailed ? 'ovb-batch-row--failed' : ''}`}
+                    data-testid="ovb-history-row"
+                    data-bundle-name={entry.name}
+                    data-status={entry.status}
+                    data-selected={isSelected ? 'true' : 'false'}
+                    data-stale={entry.stale ? 'true' : 'false'}
+                    onClick={() => setSelectedId(entry.id)}
+                  >
+                    <button
+                      ref={(node) => {
+                        if (node) {
+                          rowButtonRefs.current.set(entry.id, node);
+                        } else {
+                          rowButtonRefs.current.delete(entry.id);
+                        }
+                      }}
+                      type="button"
+                      className="ovb-history-row__select ovb-batch-row__main"
+                      aria-pressed={isSelected}
+                      aria-label={catalog.app.ovb.batch.inspectAriaLabel(entry.name)}
+                      onKeyDown={(e) => handleRowKeyDown(e, rowIndex)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedId(entry.id);
+                      }}
                     >
-                      <td>
-                        <button
-                          ref={(node) => {
-                            if (node) {
-                              rowButtonRefs.current.set(entry.id, node);
-                            } else {
-                              rowButtonRefs.current.delete(entry.id);
-                            }
-                          }}
-                          type="button"
-                          className="ovb-history-row__select"
-                          aria-pressed={isSelected}
-                          aria-label={catalog.app.ovb.batch.inspectAriaLabel(entry.name)}
-                          onKeyDown={(e) => handleRowKeyDown(e, rowIndex)}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setSelectedId(entry.id);
-                          }}
-                        >
-                          <span className="ovb-mono-strong">{entry.name}</span>
-                        </button>
+                      <span className="ovb-batch-row__meta">
+                        <span className="ovb-batch-row__path" title={entry.name}>
+                          {entry.name}
+                        </span>
                         {entry.status === 'error' && entry.error && (
                           <span className="ovb-history-row__inline-error">{entry.error}</span>
                         )}
-                      </td>
-                      <td className="ovb-mono-muted ovb-tabular-nums">
-                        {formatBundleSize(entry.sizeBytes)}
-                      </td>
-                      <td className="ovb-mono-muted ovb-tabular-nums">{receiptsText}</td>
-                      <td>
-                        <div className="ovb-history-row__verdicts">
-                          <span className={`ovb-pill ovb-pill--compact ${verdict.pillClass}`}>
-                            {verdict.label}
+                      </span>
+                      <span className="ovb-batch-row__verdicts">
+                        <span className={`ovb-pill ovb-pill--compact ${verdict.pillClass}`}>
+                          {verdict.label}
+                        </span>
+                        {entry.stale && (
+                          <span
+                            className="ovb-pill ovb-pill--compact ovb-pill--warning"
+                            data-testid="ovb-row-stale-badge"
+                          >
+                            {catalog.app.ovb.batch.staleBadge}
                           </span>
-                          {entry.stale && (
-                            <span
-                              className="ovb-pill ovb-pill--compact ovb-pill--warning"
-                              data-testid="ovb-row-stale-badge"
-                            >
-                              {catalog.app.ovb.batch.staleBadge}
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                      <td
-                        className={`ovb-mono-muted ovb-tabular-nums ${
-                          entry.status === 'failed' || entry.status === 'error'
-                            ? 'ovb-mono-code--danger'
-                            : ''
-                        }`}
+                        )}
+                      </span>
+                    </button>
+
+                    <div className="ovb-batch-row__actions">
+                      <button
+                        type="button"
+                        className="ovb-batch-row__icon-btn"
+                        data-testid={`btn-reverify-row-${rowIndex}`}
+                        aria-label={catalog.app.ovb.batch.reverifyAriaLabel(entry.name)}
+                        title={
+                          entry.originalBundle === null
+                            ? catalog.app.ovb.batch.evictedBytesHint
+                            : catalog.app.ovb.batch.actionReverify
+                        }
+                        disabled={!canReverify}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onReverifyEntry(entry.id);
+                        }}
                       >
-                        {phasesText}
-                      </td>
-                      <td className="ovb-history-table__actions-col">
-                        <div className="ovb-history-row__actions">
-                          <button
-                            type="button"
-                            className="ovb-row-action"
-                            data-testid={`btn-inspect-row-${rowIndex}`}
-                            aria-label={catalog.app.ovb.batch.inspectAriaLabel(entry.name)}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSelectedId(entry.id);
-                            }}
-                          >
-                            <Eye size={13} strokeWidth={1.75} aria-hidden="true" />
-                            <span>{catalog.app.ovb.batch.actionInspect}</span>
-                          </button>
-                          <button
-                            type="button"
-                            className="ovb-row-action ovb-row-action--primary"
-                            data-testid={`btn-reverify-row-${rowIndex}`}
-                            aria-label={catalog.app.ovb.batch.reverifyAriaLabel(entry.name)}
-                            title={
-                              entry.originalBundle === null
-                                ? catalog.app.ovb.batch.evictedBytesHint
-                                : undefined
-                            }
-                            disabled={!canReverify}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onReverifyEntry(entry.id);
-                            }}
-                          >
-                            <RefreshCw size={13} strokeWidth={1.75} aria-hidden="true" />
-                            <span>{catalog.app.ovb.batch.actionReverify}</span>
-                          </button>
-                          <button
-                            type="button"
-                            className="ovb-row-action ovb-row-action--danger"
-                            data-testid={`btn-remove-row-${rowIndex}`}
-                            aria-label={catalog.app.ovb.batch.removeAriaLabel(entry.name)}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onRemoveEntry(entry.id);
-                            }}
-                          >
-                            <Trash2 size={13} strokeWidth={1.75} aria-hidden="true" />
-                            <span>{catalog.app.ovb.batch.actionRemove}</span>
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+                        <RefreshCw size={13} strokeWidth={1.75} aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        className="ovb-batch-row__icon-btn"
+                        data-testid={`btn-remove-row-${rowIndex}`}
+                        aria-label={catalog.app.ovb.batch.removeAriaLabel(entry.name)}
+                        title={catalog.app.ovb.batch.actionRemove}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onRemoveEntry(entry.id);
+                        }}
+                      >
+                        <Trash2 size={13} strokeWidth={1.75} aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
 
-      {isUntrustedSigner && (
-        <AlertBanner
-          variant="warning"
-          role="status"
-          data-testid="ovb-untrusted-signer-warning"
-          title={catalog.app.ovb.verdicts.untrusted_signer.title}
-          description={catalog.app.ovb.verdicts.untrusted_signer.description}
-          action={
-            onOpenTrustRoots ? (
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                data-testid="ovb-untrusted-manage-trust-roots-btn"
-                onClick={onOpenTrustRoots}
-              >
-                {catalog.trustRoots.summaryBar.manageButton}
-              </Button>
-            ) : trustRootContext !== null ? (
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                data-testid="ovb-configure-trust-root-btn"
-                onClick={onConfigureTrustRoot}
-              >
-                {catalog.app.ovb.configureTrustRootButton}
-              </Button>
-            ) : undefined
-          }
-        />
-      )}
+        <div className="ovb-batch-inspector-col" data-testid="batch-inspector-panel">
+          {isUntrustedSigner && (
+            <AlertBanner
+              variant="warning"
+              role="status"
+              data-testid="ovb-untrusted-signer-warning"
+              title={catalog.app.ovb.verdicts.untrusted_signer.title}
+              description={catalog.app.ovb.verdicts.untrusted_signer.description}
+              action={
+                onOpenTrustRoots ? (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    data-testid="ovb-untrusted-manage-trust-roots-btn"
+                    onClick={onOpenTrustRoots}
+                  >
+                    {catalog.trustRoots.summaryBar.manageButton}
+                  </Button>
+                ) : undefined
+              }
+            />
+          )}
 
-      {selectedEntry && (
-        <div className="ovb-card__title-stack">
-          <h2 className="ovb-card__title">{catalog.app.ovb.resultsTitle}</h2>
-          <span className="ovb-mono-muted" data-testid="ovb-selected-bundle-name">
-            {selectedEntry.name}
-          </span>
+          {selectedEntry && (
+            <div className="ovb-card__title-stack">
+              <h2 className="ovb-card__title">{catalog.app.ovb.resultsTitle}</h2>
+              <span className="ovb-mono-muted" data-testid="ovb-selected-bundle-name">
+                {selectedEntry.name}
+              </span>
+            </div>
+          )}
+
+          {/* Audit Console bound to the selected session entry */}
+          <OvbAuditConsole
+            bundleName={selectedEntry?.name ?? DEMO_OVB_FILENAME}
+            report={ovbReport}
+            verifying={ovbVerifying}
+            disabled={
+              wasm.kind !== 'ready' || !selectedEntry || selectedEntry.originalBundle === null
+            }
+            tamperedReceiptIndex={selectedEntry?.tamperedReceiptIndex ?? null}
+            catalog={catalog}
+            suppressVerdictLiveRegion={hasLiveAnnouncer}
+            onSimulateTamper={onSimulateTamper}
+            onRestoreOriginal={onRestoreSelected}
+          />
         </div>
-      )}
-
-      {/* Full-Width 4-Tab Audit Console bound to the selected session entry */}
-      <OvbAuditConsole
-        bundleName={selectedEntry?.name ?? DEMO_OVB_FILENAME}
-        report={ovbReport}
-        verifying={ovbVerifying}
-        disabled={wasm.kind !== 'ready' || !selectedEntry || selectedEntry.originalBundle === null}
-        tamperedReceiptIndex={selectedEntry?.tamperedReceiptIndex ?? null}
-        catalog={catalog}
-        suppressVerdictLiveRegion={hasLiveAnnouncer}
-        onSimulateTamper={onSimulateTamper}
-        onRestoreOriginal={onRestoreSelected}
-      />
+      </div>
 
       {recoveryError !== null && (
         <div

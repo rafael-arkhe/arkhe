@@ -10,6 +10,8 @@ use arkhe_pqc_core::{
     MlDsa65PublicKey as CoreMlDsa65PublicKey, PqcError, ML_DSA_65_PK_LEN, ML_DSA_65_SIG_LEN,
 };
 
+use crate::signature::Fips204Context;
+
 /// Length of an ML-DSA-65 (NIST FIPS 204) public key in bytes.
 pub const ML_DSA_65_PUBLIC_KEY_LEN: usize = ML_DSA_65_PK_LEN;
 
@@ -38,7 +40,7 @@ pub enum MlDsa65Error {
         /// Actual byte length received.
         actual: usize,
     },
-    /// The supplied FIPS 204 context is not present in [`crate::signature::Fips204Context`].
+    /// The supplied FIPS 204 context is empty or not registered in [`Fips204Context`].
     UnregisteredContext,
     /// The signature failed ML-DSA-65 verification.
     InvalidSignature,
@@ -60,7 +62,7 @@ impl fmt::Display for MlDsa65Error {
                     "expected {expected} ML-DSA-65 signature bytes, got {actual}"
                 )
             }
-            Self::UnregisteredContext => write!(f, "unregistered FIPS 204 domain context"),
+            Self::UnregisteredContext => write!(f, "unregistered or empty FIPS 204 domain context"),
             Self::InvalidSignature => write!(f, "invalid ML-DSA-65 signature"),
         }
     }
@@ -78,8 +80,8 @@ pub fn parse_ml_dsa_65_public_key(key_bytes: &[u8]) -> Result<MlDsa65PublicKey, 
     })
 }
 
-/// Verifies an ML-DSA-65 signature over `message` with an explicit registered
-/// FIPS 204 `context` slice using an already-parsed [`MlDsa65PublicKey`].
+/// Verifies an ML-DSA-65 signature over `message` with a registered FIPS 204
+/// `context` slice using an already-parsed [`MlDsa65PublicKey`].
 ///
 /// Rejects empty (`&[]`) and unregistered contexts fail-closed with
 /// [`MlDsa65Error::UnregisteredContext`].
@@ -89,8 +91,8 @@ pub fn verify_ml_dsa_65_with_public_key(
     signature: &[u8],
     context: &[u8],
 ) -> Result<(), MlDsa65Error> {
-    let registered = crate::signature::Fips204Context::from_bytes(context)
-        .ok_or(MlDsa65Error::UnregisteredContext)?;
+    let registered =
+        Fips204Context::from_bytes(context).ok_or(MlDsa65Error::UnregisteredContext)?;
     public_key
         .verify(message, signature, registered.as_bytes())
         .map_err(|err| match err {
@@ -144,18 +146,19 @@ mod tests {
         let msg = b"arkhe-verify-primitives-mldsa65";
 
         for ctx in [
-            b"arkhe-wormgraph-v1".as_slice(),
-            b"arkhe-evidential-v2".as_slice(),
-            b"arkhe-afir-v2".as_slice(),
+            Fips204Context::WormgraphV1.as_bytes(),
+            Fips204Context::EvidentialV2.as_bytes(),
+            Fips204Context::AfirV2.as_bytes(),
+            Fips204Context::ArkhePqcV1.as_bytes(),
         ] {
             let sig = deterministic_sign(&sk, msg, ctx);
             assert_eq!(verify_ml_dsa_65(msg, &sig, &pk, ctx), Ok(()));
         }
 
         // Empty context &[] and arbitrary unregistered contexts must fail closed.
-        let empty_sig = deterministic_sign(&sk, msg, &[]);
+        let valid_sig = deterministic_sign(&sk, msg, Fips204Context::ArkhePqcV1.as_bytes());
         assert_eq!(
-            verify_ml_dsa_65(msg, &empty_sig, &pk, &[]),
+            verify_ml_dsa_65(msg, &valid_sig, &pk, &[]),
             Err(MlDsa65Error::UnregisteredContext)
         );
         let custom_sig = deterministic_sign(&sk, msg, b"unregistered-custom-ctx");
@@ -209,7 +212,7 @@ mod tests {
     fn rejects_wrong_key_and_signature_lengths() {
         let (pk, sk) = deterministic_keypair(17);
         let msg = b"length-check";
-        let ctx = b"arkhe-evidential-v2";
+        let ctx = Fips204Context::ArkhePqcV1.as_bytes();
         let sig = deterministic_sign(&sk, msg, ctx);
 
         assert_eq!(
@@ -239,7 +242,7 @@ mod tests {
     fn rejects_wrong_or_corrupted_public_key_bytes() {
         let (pk, sk) = deterministic_keypair(19);
         let msg = b"key-corruption";
-        let ctx = b"arkhe-evidential-v2";
+        let ctx = Fips204Context::ArkhePqcV1.as_bytes();
         let sig = deterministic_sign(&sk, msg, ctx);
 
         let mut corrupted_pk = pk;

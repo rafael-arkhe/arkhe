@@ -1,161 +1,161 @@
-# Avalon Architecture v2.1
-## Foundational Map with Rigor Matrix — Upgrade
+# Arquitetura Avalon v2.1
+## Mapa Fundacional com Matriz de Rigor — Atualização
 
-**Date:** 2026-08-16
-**Status:** OPERATIONAL — Post-Audit
-**Classification:** Architecture Document — Honest Physics
-**Supersedes:** v2.0 (2026-08-16)
-
----
-
-## 1. Executive Summary
-
-Avalon is a computational architecture inspired by physical principles, not governed by them. This v2.1 document applies corrections from the Arquiteto-Ψ audit:
-
-- **CRITICAL FIX:** Entropy production formula in `honeycomb_kuramoto_sigma.py` corrected from noise-quadratic artifact to Seifert medium entropy production.
-- **LINTER FIX:** `validate_tut_consistency` now distinguishes scalar deterministic curve from ensemble bound.
-- **RIGOR MATRIX FIX:** Several "Formalized" entries reclassified as "Heuristic" or "Inspired" to prevent overclaim.
-- **UNIFICATION:** TUTLinter (directory scanner) merged with `tut_linter.py` (AST-based) into single CI module.
-
-The golden ratio φ remains a design principle, not a physical constant. The Thermodynamic Uncertainty Theorem (TUT) remains a rigorous bound on precision, not a mechanism that selects φ.
+**Data:** 2026-08-16
+**Status:** OPERACIONAL — Pós-Auditoria
+**Classificação:** Documento de Arquitetura — Física Honesta
+**Substitui:** v2.0 (2026-08-16)
 
 ---
 
-## 2. The Rigor Matrix (v2.1 Corrections Applied)
+## 1. Resumo Executivo
 
-| Law | Rigor Class | Implementation Tier | Status | Notes |
-|-----|-------------|---------------------|--------|-------|
-| 1st Law of Thermodynamics | Formalized | Implemented | ✅ | Energy conservation in network simulator |
-| Entropy (S = k_B ln Ω) | Formalized | Mapped | ⚠️ | Valid formula; S_opt = k_B ln 3 is FALSE and blocked by linter |
-| Euler's Identity | Inspired | Inspired | ✅ | e^(iπ/2) = i maps 90° twist as group action |
-| Heisenberg Uncertainty | Heuristic | Mapped | ⚠️ | Structural analogy to TUT via generalized uncertainty inequalities |
-| E = mc² | Aspirational | Inspired | ❌ | η = 1−1/φ² is a design choice, not thermodynamic prediction |
-| Schrödinger Equation | Heuristic | Mapped | ⚠️ | v2.1: Reclassified from Formalized. Network state analogy only; not QFT. |
-| Faraday's Law | Heuristic | Implemented | ⚠️ | Coherence induction metaphor; not Maxwell's equations |
-| Einstein Field Equations | Aspirational | Inspired | ❌ | Graph Laplacian spectral geometry ≠ Einstein tensor |
-| Newton's Laws (3) | Heuristic | Mapped | ⚠️ | Node inertia, sphericon torque, Hodge duality as analogies |
-| Newton's Gravitation | Aspirational | Inspired | ❌ | Casimir ∝ 1/d⁴ ≠ gravity ∝ 1/r² |
-| Normal Distribution | Formalized | Mapped | ✅ | Entropy production statistics in NESS |
-| π | Inspired | Implemented | ✅ | Honeycomb and sphericon geometry |
-| Quantum Superposition | Heuristic | Implemented | ⚠️ | v2.1: Reclassified. Network state |Ψ⟩ = Σ c_i |Φ_i⟩ is naming analogy, not Hilbert space. |
-| Lorentz Factor | Aspirational | Inspired | ❌ | Phase velocity analogy; v_g is bounded, not v_φ |
-| Gauss's Law (Magnetism) | Heuristic | Implemented | ⚠️ | v2.1: Reclassified. Closed flux surfaces in honeycomb graph are discrete analog, not Maxwell. |
-| Ampère's Law | Heuristic | Mapped | ⚠️ | Coherence currents as operational metaphor |
+Avalon é uma arquitetura computacional inspirada em princípios físicos, não governada por eles. Este documento v2.1 aplica as correções da auditoria Arquiteto-Ψ:
 
-### Legend
-- **Formalized:** Mathematical derivation exists; code implements the derivation.
-- **Heuristic:** Structural analogy; useful for intuition, not predictive.
-- **Aspirational:** Vision/metaphor; may guide research but does not constrain implementation.
+- **CORREÇÃO CRÍTICA:** A fórmula de produção de entropia em `honeycomb_kuramoto_sigma.py` foi corrigida de artefato quadrático de ruído para a produção de entropia do meio de Seifert.
+- **CORREÇÃO DO LINTER:** `validate_tut_consistency` agora distingue a curva escalar determinística do limite de ensemble.
+- **CORREÇÃO DA MATRIZ DE RIGOR:** Diversas entradas marcadas como "Formalizado" foram reclassificadas como "Heurístico" ou "Inspirado" para evitar reivindicações excessivas.
+- **UNIFICAÇÃO:** `TUTLinter` (varredor de diretórios) foi mesclado com `tut_linter.py` (baseado em AST) em um único módulo de CI.
+
+A razão áurea φ permanece um princípio de design, não uma constante física. O Teorema da Incerteza Termodinâmica (TUT) permanece um limite rigoroso de precisão, não um mecanismo que seleciona φ.
 
 ---
 
-## 3. The TUT as Operational Bound
+## 2. Matriz de Rigor (Correções v2.1 Aplicadas)
 
-### Correct Formula
+| Lei | Classe de Rigor | Camada de Implementação | Status | Notas |
+|-----|-----------------|-------------------------|--------|-------|
+| 1ª Lei da Termodinâmica | Formalizado | Implementado | ✅ | Conservação de energia no simulador de rede |
+| Entropia (S = k_B ln Ω) | Formalizado | Mapeado | ⚠️ | Fórmula válida; `S_opt = k_B ln 3` é FALSA e bloqueada pelo linter |
+| Identidade de Euler | Inspirado | Inspirado | ✅ | `e^(iπ/2) = i` mapeia rotação de 90° como ação de grupo |
+| Incerteza de Heisenberg | Heurístico | Mapeado | ⚠️ | Analogia estrutural ao TUT via desigualdades generalizadas de incerteza |
+| E = mc² | Aspiracional | Inspirado | ❌ | `η = 1−1/φ²` é uma escolha de design, não previsão termodinâmica |
+| Equação de Schrödinger | Heurístico | Mapeado | ⚠️ | v2.1: Reclassificada de Formalizado. Apenas analogia de estado de rede; não é QFT. |
+| Lei de Faraday | Heurístico | Implementado | ⚠️ | Metáfora de indução de coerência; não são as equações de Maxwell |
+| Equações de Campo de Einstein | Aspiracional | Inspirado | ❌ | Geometria espectral do Laplaciano de grafo ≠ tensor de Einstein |
+| Leis de Newton (3) | Heurístico | Mapeado | ⚠️ | Inércia de nó, torque esfericon e dualidade de Hodge como analogias |
+| Gravitação de Newton | Aspiracional | Inspirado | ❌ | Casimir ∝ 1/d⁴ ≠ gravidade ∝ 1/r² |
+| Distribuição Normal | Formalizado | Mapeado | ✅ | Estatística de produção de entropia em NESS |
+| π | Inspirado | Implementado | ✅ | Geometria colmeia e esfericon |
+| Superposição Quântica | Heurístico | Implementado | ⚠️ | v2.1: Reclassificada. Estado de rede `|Ψ⟩ = Σ c_i |Φ_i⟩` é analogia de nomenclatura, não espaço de Hilbert. |
+| Fator de Lorentz | Aspiracional | Inspirado | ❌ | Analogia de velocidade de fase; `v_g` é limitado, não `v_φ` |
+| Lei de Gauss (Magnetismo) | Heurístico | Implementado | ⚠️ | v2.1: Reclassificada. Superfícies fechadas de fluxo no grafo colmeia são análogo discreto, não Maxwell. |
+| Lei de Ampère | Heurístico | Mapeado | ⚠️ | Correntes de coerência como metáfora operacional |
 
-For any time-antisymmetric charge Q in a stochastic process satisfying the Detailed Fluctuation Theorem:
+### Legenda
+- **Formalizado:** Existe derivação matemática e o código implementa a derivação.
+- **Heurístico:** Analogia estrutural; útil para intuição, não preditiva.
+- **Aspiracional:** Visão ou metáfora; pode orientar pesquisa, mas não restringe a implementação.
+
+---
+
+## 3. O TUT como Limite Operacional
+
+### Fórmula Correta
+
+Para qualquer carga antissimétrica no tempo `Q` em um processo estocástico que satisfaz o Teorema de Flutuação Detalhada (DFT):
 
 ```
 ε²_Q ≡ ⟨Q⟩² / Var(Q) ≥ 1 / ⟨tanh(Σ/2)⟩ − 1
 ```
 
-where Σ is the medium entropy production (Seifert):
+onde `Σ` é a produção de entropia do meio (Seifert):
 
 ```
 dΣ_med = (1/T) Σ_i F_i(θ) ∘ dθ_i   [Stratonovich]
 ```
 
-NOT the noise quadratic variation Σ noise²/(2T·dt), which grows as N·t and makes the bound vacuous.
+NÃO a variação quadrática do ruído `Σ noise²/(2T·dt)`, que cresce como `N·t` e torna o limite vácuo.
 
-### Implementation in Avalon
+### Implementação no Avalon
 
-- **Input:** Ensemble of trajectories from the honeycomb Kuramoto network
-- **Computation:** `eps_sq_tut = 1.0 / np.mean(np.tanh(Sigma / 2)) - 1.0`
-- **Usage:** Bound on precision of any network observable (phase coherence, detection confidence, consensus latency)
-- **Constraint:** ε²_observed ≥ ε²_TUT must hold for all operational modes
+- **Entrada:** Ensemble de trajetórias da rede Kuramoto em colmeia.
+- **Cálculo:** `eps_sq_tut = 1.0 / np.mean(np.tanh(Sigma / 2)) - 1.0`.
+- **Uso:** Limite de precisão de qualquer observável da rede (coerência de fase, confiança de detecção, latência de consenso).
+- **Restrição:** `ε²_observed ≥ ε²_TUT` deve valer para todos os modos operacionais.
 
-### What the TUT Does NOT Do
+### O que o TUT NÃO faz
 
-- It does **NOT** select φ as optimal.
-- It does **NOT** provide a mechanism for "eversion" or "gauge transformation."
-- It does **NOT** replace optimization; it bounds what optimization can achieve.
-- It does **NOT** apply automatically to any stochastic process without DFT verification.
-
----
-
-## 4. φ as Design Principle
-
-**Statement:** The golden ratio φ ≈ 1.618 is used in Avalon as an aesthetic and architectural organizing principle, not as a physical law. It governs:
-
-- Honeycomb cell aspect ratios
-- UI/UX proportions
-- Default parameter ratios in the absence of physical constraints
-- Naming conventions and version numbering
-
-**What This Means:**
-
-- If a simulation shows that the TUT bound for a specific protocol is ε² = 0.42, the system does NOT force it toward 0.618.
-- If future research discovers a protocol where ε²_TUT naturally approaches 1/φ, that will be recorded as an emergent discovery, not an axiomatic truth.
-- The optimization objective is min ε²_TUT, NOT min |ε²_TUT − 1/φ|.
+- Ele **NÃO** seleciona `φ` como ótimo.
+- Ele **NÃO** fornece um mecanismo de "eversão" ou "transformação de gauge".
+- Ele **NÃO** substitui a otimização; apenas limita o que a otimização pode alcançar.
+- Ele **NÃO** se aplica automaticamente a qualquer processo estocástico sem verificação da hipótese DFT.
 
 ---
 
-## 5. Operational Invariants (v2.1)
+## 4. φ como Princípio de Design
 
-| ID | Invariant |
+**Declaração:** A razão áurea `φ ≈ 1,618` é usada no Avalon como princípio estético e organizador de arquitetura, não como lei física. Ela orienta:
+
+- Razões de aspecto das células colmeia
+- Proporções de UI/UX
+- Razões padrão de parâmetros na ausência de restrições físicas
+- Convenções de nomenclatura e versionamento
+
+**O que isso significa:**
+
+- Se uma simulação mostrar que o limite TUT para um protocolo específico é `ε² = 0,42`, o sistema NÃO força esse valor para `0,618`.
+- Se pesquisas futuras descobrirem um protocolo em que `ε²_TUT` se aproxime naturalmente de `1/φ`, isso será registrado como descoberta emergente, não como verdade axiomática.
+- O objetivo de otimização é `min ε²_TUT`, NÃO `min |ε²_TUT − 1/φ|`.
+
+---
+
+## 5. Invariantes Operacionais (v2.1)
+
+| ID | Invariante |
 |----|-----------|
-| INV-TUT-01 | The TUT formula is `eps_sq = 1 / mean(tanh(Sigma/2)) - 1`. No other formula may be called "the TUT bound." |
-| INV-TUT-02 | S_opt = k_B ln(3) is forbidden. Any document containing it fails CI. |
-| INV-PHI-01 | 1/φ - 1 = 0.618 is forbidden. The correct value is 1/φ ≈ 0.618; 1/φ - 1 ≈ -0.382. |
-| INV-DATA-01 | All plotted "computed points" must be generated by simulation or analytical function. Manual literals in arrays are forbidden. |
-| INV-MOCK-01 | Functions labeled "mock" may not be presented as physical results. They must be clearly marked as placeholders. |
-| INV-SIGMA-01 | Σ MUST be computed as medium entropy production Σ F·dθ/T, NOT as noise quadratic variation Σ noise²/(2T·dt). |
-| INV-DFT-01 | The DFT assumption must be explicitly flagged. `dft_assumption_verified` is separate from `tut_bound`. |
-| INV-OPT-01 | The optimizer objective is ε²_TUT alone. No term (ε² − 1/φ)² may appear in the objective. |
-| INV-OPT-02 | Temperature and horizon are distinct parameters. `temperature` is physical; `horizon` is simulation time. |
+| INV-TUT-01 | A fórmula TUT é `eps_sq = 1 / mean(tanh(Sigma/2)) - 1`. Nenhuma outra fórmula pode ser chamada de "limite TUT". |
+| INV-TUT-02 | `S_opt = k_B ln(3)` é proibido. Qualquer documento que o contenha falha no CI. |
+| INV-PHI-01 | `1/φ - 1 = 0.618` é proibido. O valor correto é `1/φ ≈ 0.618`; `1/φ - 1 ≈ -0.382`. |
+| INV-DATA-01 | Todos os "pontos calculados" plotados devem ser gerados por simulação ou função analítica. Literais manuais em arrays são proibidos. |
+| INV-MOCK-01 | Funções rotuladas como "mock" não podem ser apresentadas como resultados físicos. Devem ser claramente marcadas como placeholders. |
+| INV-SIGMA-01 | `Σ` DEVE ser calculado como produção de entropia do meio `Σ F·dθ/T`, NÃO como variação quadrática de ruído `Σ noise²/(2T·dt)`. |
+| INV-DFT-01 | A hipótese DFT deve ser sinalizada explicitamente. `dft_assumption_verified` é separado de `tut_bound`. |
+| INV-OPT-01 | O objetivo do otimizador é apenas `ε²_TUT`. Nenhum termo `(ε² − 1/φ)²` pode aparecer no objetivo. |
+| INV-OPT-02 | Temperatura e horizonte são parâmetros distintos. `temperature` é físico; `horizon` é tempo de simulação. |
 
 ---
 
-## 6. Architecture Layers
+## 6. Camadas da Arquitetura
 
 ```
 ┌─────────────────────────────────────────┐
-│  LAYER 3: APPLICATION                   │
-│  Biosignature detection, grid stability │
-│  Uses: TUT bound as precision limit     │
+│  CAMADA 3: APLICAÇÃO                    │
+│  Detecção de bioassinatura, rede        │
+│  Usa: limite TUT como limite de precisão│
 ├─────────────────────────────────────────┤
-│  LAYER 2: COMPUTATIONAL                 │
-│  Honeycomb graph, quantum walks, MERA   │
-│  Uses: φ as default parameter ratio     │
+│  CAMADA 2: COMPUTACIONAL                │
+│  Grafo colmeia, passeios quânticos, MERA│
+│  Usa: φ como razão padrão de parâmetros │
 ├─────────────────────────────────────────┤
-│  LAYER 1: PHYSICAL FOUNDATION           │
-│  Stochastic processes, TUT, NESS        │
-│  Uses: Rigorous theorems only           │
+│  CAMADA 1: FUNDAÇÃO FÍSICA              │
+│  Processos estocásticos, TUT, NESS      │
+│  Usa: apenas teoremas rigorosos         │
 └─────────────────────────────────────────┘
 ```
 
 ---
 
-## 7. Module Status (v2.1)
+## 7. Status dos Módulos (v2.1)
 
-| Module | v2.0 Status | v2.1 Status | Action |
+| Módulo | Status v2.0 | Status v2.1 | Ação |
 |--------|-------------|-------------|--------|
-| avalon_architecture_v2.md | ✅ Approved | ✅ Superseded | Archive |
-| phi_design_principle.md | ✅ Approved | ✅ Unchanged | Keep |
-| tut_bound_module.py | ✅ Approved | ✅ Unchanged | Keep |
-| tut_linter.py | ✅ Approved | 🔧 Unified | Merge with TUTLinter class |
-| honeycomb_kuramoto_sigma.py | ❌ BLOCKED | ✅ Fixed | Apply I6 patch |
+| `avalon_architecture_v2.md` | ✅ Aprovado | ✅ Substituído | Arquivar |
+| `phi_design_principle.md` | ✅ Aprovado | ✅ Inalterado | Manter |
+| `tut_bound_module.py` | ✅ Aprovado | ✅ Inalterado | Manter |
+| `tut_linter.py` | ✅ Aprovado | 🔧 Unificado | Mesclar com a classe `TUTLinter` |
+| `honeycomb_kuramoto_sigma.py` | ❌ BLOQUEADO | ✅ Corrigido | Aplicar patch I6 |
 
 ---
 
-## 8. References
+## 8. Referências
 
 - Ray, Boyd, Guarnieri & Crutchfield, "Thermodynamic Uncertainty Theorem," arXiv:2507.16592 (2025)
 - Dechant & Sasa, "Fluctuation-response inequality out of equilibrium," PNAS (2020)
 - Barato & Seifert, "Thermodynamic Uncertainty Relation for Biomolecular Processes," PRL (2015)
-- Seifert, "Stochastic thermodynamics: principles and perspectives," EPJ B (2012) — medium entropy production
-- Boya & Rivera, "On regular polytopes," arXiv:1210.0601 — mathematical reference for SO(2)=U(1), NOT thermodynamic evidence for φ
+- Seifert, "Stochastic thermodynamics: principles and perspectives," EPJ B (2012) — produção de entropia do meio
+- Boya & Rivera, "On regular polytopes," arXiv:1210.0601 — referência matemática para `SO(2)=U(1)`, NÃO evidência termodinâmica para `φ`
 
 ---
 
-*This document supersedes Avalon Architecture v2.0.*
+*Este documento substitui a Arquitetura Avalon v2.0.*
