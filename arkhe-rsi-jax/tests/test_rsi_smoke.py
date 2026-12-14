@@ -15,10 +15,12 @@ RSI_DIR = Path(__file__).resolve().parents[1]
 if str(RSI_DIR) not in sys.path:
     sys.path.insert(0, str(RSI_DIR))
 
+import agi_params  # noqa: E402
 import arkhe_rsi_v3_1 as v31  # noqa: E402
 import arkhe_rsi_v3_3 as v33  # noqa: E402
 import rsi_core  # noqa: E402
 import rsi_evidence  # noqa: E402
+import rsi_numeric_guards  # noqa: E402
 
 SHARED_CORE_SYMBOLS = (
     "DEFAULT_DIM",
@@ -94,6 +96,9 @@ def test_shared_rsi_core_reexports_and_deterministic_trajectories(mod, grad_key)
     h2 = _run()
     assert h1["aborted"] is False
     assert h2["aborted"] is False
+    assert h1["backtrack_exhausted_steps"] == h2["backtrack_exhausted_steps"]
+    assert h1["backtrack_retries"] == h2["backtrack_retries"]
+    assert len(h1["backtrack_retries"]) == 5
     for key in ("S", "P", "V", "F", "eff_rank", "loss", grad_key, "weight_norm"):
         assert np.array_equal(np.asarray(h1[key]), np.asarray(h2[key]))
 
@@ -120,11 +125,17 @@ def test_short_step_smoke_finite_metrics_and_trends(mod, grad_key, mode):
 
     assert hist["aborted"] is False, f"Unexpected abort: {hist['abort_reason']}"
     assert len(hist["S"]) == 18
+    assert len(hist["backtrack_retries"]) == 18
+    assert hist["backtrack_exhausted_steps"] >= 0
 
     for metric_name in ("S", "P", "V", "F", "eff_rank", "loss", grad_key, "weight_norm"):
         arr = np.asarray(hist[metric_name], dtype=np.float64)
         assert arr.shape == (18,), f"Unexpected length for {metric_name}"
         assert np.all(np.isfinite(arr)), f"Non-finite values in {metric_name}"
+
+    assert np.all(
+        np.asarray(hist["weight_norm"], dtype=np.float64) <= agi_params.MAX_WEIGHT_NORM + 1e-4
+    )
 
     # Bounds checks on density matrix quantities
     S = np.asarray(hist["S"], dtype=np.float64)
@@ -167,6 +178,47 @@ def test_v3_3_deterministic_replay(mode):
     h2 = _run()
     for key in ("S", "P", "eff_rank", "loss", "grad_norm"):
         assert np.array_equal(np.asarray(h1[key]), np.asarray(h2[key]))
+    assert h1["backtrack_retries"] == h2["backtrack_retries"]
+    assert h1["backtrack_exhausted_steps"] == h2["backtrack_exhausted_steps"]
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize("mod", [pytest.param(v31, id="v3_1"), pytest.param(v33, id="v3_3")])
+def test_explore_mode_non_regression_combined_norm_and_telemetry(mod):
+    """Explore-mode training stays finite, respects combined MAX_WEIGHT_NORM, and tracks backtracking."""
+    root = random.PRNGKey(42)
+    k_init, k_train, k_eval = random.split(root, 3)
+    state = mod.RSIState(dim=16, key=k_init)
+
+    hist = mod.train(
+        state,
+        k_train,
+        steps=20,
+        lr=mod.DEFAULT_LR,
+        mode="explore",
+        optimizer="adam",
+        n_samples=8,
+        eval_key=k_eval,
+    )
+
+    assert hist["aborted"] is False, f"Unexpected abort: {hist['abort_reason']}"
+    assert len(hist["S"]) == 20
+    assert len(hist["backtrack_retries"]) == 20
+    assert hist["backtrack_exhausted_steps"] == 0
+    assert np.all(
+        np.asarray(hist["weight_norm"], dtype=np.float64) <= agi_params.MAX_WEIGHT_NORM + 1e-4
+    )
+
+    final = hist["states"][-1]
+    combined = rsi_numeric_guards.combined_2d_frobenius_norm(
+        (final.B, final.W1, final.b1, final.W2, final.b2, final.Lambda)
+    )
+    assert combined <= agi_params.MAX_WEIGHT_NORM + 1e-4
+    if mod is v33:
+        assert hist["P"][-1] < hist["P"][0]
+        assert hist["eff_rank"][-1] > hist["eff_rank"][0]
+    else:
+        assert hist["S"][-1] > hist["S"][0]
 
 
 @pytest.mark.slow

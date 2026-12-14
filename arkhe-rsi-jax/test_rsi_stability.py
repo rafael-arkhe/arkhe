@@ -11,9 +11,12 @@ from jax import random, value_and_grad
 
 sys.path.insert(0, os.path.dirname(__file__))
 
+import agi_params
 import arkhe_rsi_v3_0 as v30
 import arkhe_rsi_v3_1 as v31
 import arkhe_rsi_v3_3 as v33
+import rsi_core
+import rsi_numeric_guards
 
 MODULES = [
     pytest.param(v31, id="v3_1"),
@@ -170,20 +173,215 @@ def test_weight_decay_and_norm_caps_for_2d_and_1d_params(mod, optimizer):
         )
 
     nB, nW1, nb1, nW2, nb2, nLambda = new_params
-    # All 2D matrices respect both spectral cap (2.5) and Frobenius cap (5.0)
+    # All 2D matrices respect both spectral cap (2.5) and per-tensor Frobenius cap (5.0)
     for mat in (nB, nW1, nW2):
         assert _spectral_norm(mat) <= 2.5 + 1e-5
         assert float(jnp.linalg.norm(mat)) <= 5.0 + 1e-5
-    # Spectral cap tightened B (rank-1) to spectral <= 2.5 => Frobenius <= 2.5
+    # Combined 2D Frobenius norm across (B, W1, W2) respects the global max_weight_norm cap (5.0)
+    combined_wnorm = rsi_numeric_guards.combined_2d_frobenius_norm(new_params)
+    assert np.isclose(combined_wnorm, 5.0, atol=1e-4)
+    # Spectral cap tightened B (rank-1) to 2.5 before global rescaling, so ||nB||_F < ||nW1||_F
     assert float(jnp.linalg.norm(nB)) <= 2.5 + 1e-5
-    # Frobenius cap tightened W1 (spectral=1.98 < 2.5, Frobenius=5.60 > 5.0) to 5.0
-    assert np.isclose(float(jnp.linalg.norm(nW1)), 5.0, atol=1e-4)
+    assert float(jnp.linalg.norm(nB)) < float(jnp.linalg.norm(nW1))
 
     # 1D vectors undergo weight decay and RMS capping
     assert np.isclose(_rms_norm(nb1), 1.0, atol=1e-5)
     assert np.isclose(_rms_norm(nLambda), 1.0, atol=1e-5)
     # b2 started at 0.5 (< 1.0 RMS cap), so weight decay strictly shrinks it: 0.5 * (1 - 0.1*0.1) = 0.495
     assert np.allclose(np.asarray(nb2), np.asarray(b2) * 0.99, atol=1e-5)
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize("mod", MODULES)
+def test_clip_float32_overflow_propagates_nonfinite_instead_of_zeroing(mod):
+    huge_grads = (jnp.ones((4, 4), dtype=jnp.float32) * jnp.float32(1e25),)
+    clipped, gnorm = mod._clip(huge_grads, clip_norm=5.0)
+
+    assert np.isinf(float(gnorm))
+    assert not mod._all_finite(clipped)
+    assert np.all(np.isnan(np.asarray(clipped[0])))
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize("mod", MODULES)
+def test_abort_on_nonfinite_grad_norm_step0_preserves_initial_state(mod, monkeypatch):
+    key = random.PRNGKey(11)
+    state = mod.RSIState(dim=16, key=key)
+    real_vag = mod.value_and_grad
+
+    def _patched_vag(fn):
+        base = real_vag(fn)
+
+        def _wrapped(*args, **kwargs):
+            loss, grads = base(*args, **kwargs)
+            overflow_grads = (
+                jnp.full_like(grads[0], jnp.float32(1e25)),
+                *grads[1:],
+            )
+            return loss, overflow_grads
+
+        return _wrapped
+
+    monkeypatch.setattr(mod, "value_and_grad", _patched_vag)
+    hist = mod.train(state, key, steps=5, n_samples=8)
+
+    assert hist["aborted"] is True
+    assert hist["abort_reason"] == "non-finite grad_norm at step 0"
+    assert len(hist["S"]) == 0
+    assert len(hist["loss"]) == 0
+    assert len(hist["weight_norm"]) == 0
+    assert len(hist["backtrack_retries"]) == 0
+    assert hist["backtrack_exhausted_steps"] == 0
+    assert len(hist["states"]) == 1
+    assert np.allclose(np.asarray(hist["states"][-1].B), np.asarray(state.B))
+    assert np.allclose(np.asarray(hist["states"][-1].W1), np.asarray(state.W1))
+
+
+@pytest.mark.fast
+def test_abort_on_nonfinite_grad_norm_step0_does_not_pollute_fisher_acc():
+    key = random.PRNGKey(13)
+    state = rsi_core.RSIState(dim=8, key=key)
+
+    def _overflow_vag(fn):
+        def _wrapped(params, *args, **kwargs):
+            grads = tuple(
+                jnp.full_like(p, jnp.float32(1e25)) if idx == 0 else jnp.zeros_like(p)
+                for idx, p in enumerate(params)
+            )
+            return jnp.asarray(1.0, dtype=jnp.float32), grads
+
+        return _wrapped
+
+    hist = rsi_core.run_training_loop(
+        state,
+        key,
+        loss_fn=lambda *args, **kwargs: jnp.asarray(1.0, dtype=jnp.float32),
+        value_and_grad_fn=_overflow_vag,
+        steps=3,
+        n_samples=4,
+        replay_capacity=4,
+    )
+
+    assert hist["aborted"] is True
+    assert hist["abort_reason"] == "non-finite grad_norm at step 0"
+    assert len(hist["states"]) == 1
+    assert rsi_numeric_guards.all_finite(hist["fisher_diag"])
+    assert all(float(jnp.sum(f)) == 0.0 for f in hist["fisher_diag"])
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize("mod", MODULES)
+def test_abort_on_nonfinite_grad_norm_mid_run_preserves_last_valid_state(mod, monkeypatch):
+    key = random.PRNGKey(17)
+    state = mod.RSIState(dim=16, key=key)
+    real_vag = mod.value_and_grad
+    call_count = {"n": 0}
+
+    def _patched_vag(fn):
+        base = real_vag(fn)
+
+        def _wrapped(*args, **kwargs):
+            loss, grads = base(*args, **kwargs)
+            call_count["n"] += 1
+            if call_count["n"] == 3:
+                overflow_grads = (
+                    jnp.full_like(grads[0], jnp.float32(1e25)),
+                    *grads[1:],
+                )
+                return loss, overflow_grads
+            return loss, grads
+
+        return _wrapped
+
+    monkeypatch.setattr(mod, "value_and_grad", _patched_vag)
+    hist = mod.train(state, key, steps=6, n_samples=8)
+
+    grad_key = "global_norm" if mod is v31 else "grad_norm"
+    assert hist["aborted"] is True
+    assert hist["abort_reason"] == "non-finite grad_norm at step 2"
+    assert len(hist["S"]) == 2
+    assert len(hist["states"]) == 2
+    assert len(hist["backtrack_retries"]) == 2
+    assert np.all(np.isfinite(np.asarray(hist[grad_key], dtype=np.float64)))
+    assert np.all(np.isfinite(np.asarray(hist["loss"], dtype=np.float64)))
+    last_state = hist["states"][-1]
+    assert mod._all_finite(
+        (
+            last_state.B,
+            last_state.W1,
+            last_state.b1,
+            last_state.W2,
+            last_state.b2,
+            last_state.Lambda,
+        )
+    )
+    assert not np.allclose(np.asarray(last_state.W1), np.asarray(state.W1))
+
+
+@pytest.mark.fast
+def test_abort_when_combined_weight_norm_exceeds_ceiling(monkeypatch):
+    key = random.PRNGKey(19)
+    state = rsi_core.RSIState(dim=8, key=key)
+
+    def _oversized_adam_update(params, grads, st, lr, **kwargs):
+        B, W1, b1, W2, b2, Lambda = params
+        # Each matrix has Frobenius norm 20.0 <= 25.0, but combined norm is 20*sqrt(3) ~= 34.64 > 25.0
+        scale = 20.0 / float(np.sqrt(B.size))
+        big = jnp.ones_like(B) * scale
+        return (big, big, b1, big, b2, Lambda), st
+
+    monkeypatch.setattr(rsi_core, "adam_update", _oversized_adam_update)
+    hist = rsi_core.run_training_loop(
+        state,
+        key,
+        loss_fn=lambda params, k, n_samples, pert: rsi_core.entropy_from_ensemble(
+            params[5], params[0], params[1], params[2], params[3], params[4], k, n_samples, pert
+        ),
+        steps=4,
+        n_samples=4,
+        max_weight_norm=agi_params.MAX_WEIGHT_NORM,
+    )
+
+    assert hist["aborted"] is True
+    assert hist["abort_reason"] is not None
+    assert "weight_norm" in hist["abort_reason"]
+    assert len(hist["S"]) == 0
+    assert len(hist["states"]) == 1
+    assert np.allclose(np.asarray(hist["states"][-1].B), np.asarray(state.B))
+
+
+@pytest.mark.fast
+def test_backtrack_exhaustion_records_telemetry_and_warns():
+    key = random.PRNGKey(23)
+    state = rsi_core.RSIState(dim=8, key=key)
+    eval_calls = {"n": 0}
+
+    def _reject_step1_eval_loss(s_val, p_val):
+        eval_calls["n"] += 1
+        # Step 0 accepted on first call (loss = 0.0); step 1 retries always exceed MAX_STEP_DELTA.
+        if eval_calls["n"] == 1:
+            return 0.0
+        if eval_calls["n"] <= 4:
+            return 10.0
+        return 0.0
+
+    with pytest.warns(RuntimeWarning, match="Backtracking esgotado no passo 1"):
+        hist = rsi_core.run_training_loop(
+            state,
+            key,
+            loss_fn=lambda params, k, n_samples, pert: rsi_core.entropy_from_ensemble(
+                params[5], params[0], params[1], params[2], params[3], params[4], k, n_samples, pert
+            ),
+            eval_loss_fn=_reject_step1_eval_loss,
+            steps=3,
+            n_samples=4,
+            max_backtrack_steps=2,
+        )
+
+    assert hist["aborted"] is False
+    assert hist["backtrack_exhausted_steps"] == 1
+    assert hist["backtrack_retries"] == [0, 2, 0]
+    assert np.allclose(np.asarray(hist["states"][1].W1), np.asarray(hist["states"][0].W1))
 
 
 @pytest.mark.parametrize("mod", MODULES)

@@ -8,6 +8,7 @@ reexportações de módulo e trajetórias numéricas de ambos os scripts.
 import datetime
 import os
 import sys
+import warnings
 from dataclasses import dataclass
 from functools import partial
 from typing import Any, NamedTuple
@@ -23,6 +24,7 @@ if _SCRIPT_DIR not in sys.path:
 
 import agi_params  # noqa: E402
 import rsi_evidence  # noqa: E402
+import rsi_numeric_guards  # noqa: E402
 import rsi_provenance  # noqa: E402
 
 # ==============================================================================
@@ -39,7 +41,7 @@ DEFAULT_OPTIMIZER = "adam"
 DEFAULT_OUTPUT_DIR = "."
 DEFAULT_CLIP_NORM = 10.0
 DEFAULT_WEIGHT_DECAY = 1e-2
-DEFAULT_MAX_WEIGHT_NORM = 25.0
+DEFAULT_MAX_WEIGHT_NORM = float(agi_params.MAX_WEIGHT_NORM)
 DEFAULT_MAX_SPECTRAL_NORM = 2.5
 DEFAULT_MAX_1D_RMS = 1.0
 DEFAULT_WARMUP_STEPS = 5
@@ -48,9 +50,6 @@ HIGH_DIM_SHARP_WARMUP_THRESHOLD = 64
 HIGH_DIM_SHARP_MIN_WARMUP_STEPS = 10
 STEP_BOUND_MARGIN = 1e-4
 DEFAULT_EIG_JITTER = 0.0
-DEFAULT_MAX_BACKTRACK_STEPS = 10
-HIGH_DIM_SHARP_WARMUP_THRESHOLD = 64
-HIGH_DIM_SHARP_MIN_WARMUP_STEPS = 10
 FIXED_ENSEMBLE_KEY = random.PRNGKey(2024)  # chave fixa p/ compatibilidade de testes
 
 
@@ -296,35 +295,19 @@ def sgd_init(params):
     return SgdState(v=jax.tree_util.tree_map(jnp.zeros_like, params))
 
 
-def _cap_param_norm(p, max_weight_norm, max_spectral_norm, max_1d_rms):
+def _cap_param_norm(
+    p,
+    max_weight_norm=DEFAULT_MAX_WEIGHT_NORM,
+    max_spectral_norm=DEFAULT_MAX_SPECTRAL_NORM,
+    max_1d_rms=DEFAULT_MAX_1D_RMS,
+):
     """Aplica tetos de norma espectral/Frobenius em matrizes (>=2D) e RMS em vetores 1D."""
-    if p.ndim >= 2:
-        if max_spectral_norm is not None and max_spectral_norm > 0.0:
-            sigma = jnp.linalg.svd(p, compute_uv=False)[0]
-            scale = jnp.where(
-                jnp.isfinite(sigma),
-                jnp.minimum(1.0, max_spectral_norm / (sigma + 1e-10)),
-                jnp.nan,
-            )
-            p = p * scale
-        if max_weight_norm is not None and max_weight_norm > 0.0:
-            norm = jnp.linalg.norm(p)
-            scale = jnp.where(
-                jnp.isfinite(norm),
-                jnp.minimum(1.0, max_weight_norm / (norm + 1e-10)),
-                jnp.nan,
-            )
-            p = p * scale
-        return p
-    if p.ndim == 1 and max_1d_rms is not None and max_1d_rms > 0.0:
-        rms = jnp.sqrt(jnp.mean(p * p))
-        scale = jnp.where(
-            jnp.isfinite(rms),
-            jnp.minimum(1.0, max_1d_rms / (rms + 1e-10)),
-            jnp.nan,
-        )
-        return p * scale
-    return p
+    return rsi_numeric_guards.cap_param_norm(
+        p,
+        max_weight_norm=max_weight_norm,
+        max_spectral_norm=max_spectral_norm,
+        max_1d_rms=max_1d_rms,
+    )
 
 
 @partial(
@@ -351,7 +334,7 @@ def adam_update(
     max_spectral_norm=DEFAULT_MAX_SPECTRAL_NORM,
     max_1d_rms=DEFAULT_MAX_1D_RMS,
 ):
-    """AdamW com weight decay desacoplado e tetos de norma espectral, Frobenius e RMS 1D."""
+    """AdamW com weight decay desacoplado e tetos de norma espectral, Frobenius combinado e RMS 1D."""
     t = st.t + 1
     new_m = jax.tree_util.tree_map(lambda m, g: beta1 * m + (1 - beta1) * g, st.m, grads)
     new_v = jax.tree_util.tree_map(lambda v, g: beta2 * v + (1 - beta2) * g * g, st.v, grads)
@@ -360,10 +343,15 @@ def adam_update(
 
     def _step_param(p, m, v):
         decay = lr * weight_decay * p
-        p_new = p - decay - lr * (m / bc1) / (jnp.sqrt(v / bc2) + eps)
-        return _cap_param_norm(p_new, max_weight_norm, max_spectral_norm, max_1d_rms)
+        return p - decay - lr * (m / bc1) / (jnp.sqrt(v / bc2) + eps)
 
-    new_params = jax.tree_util.tree_map(_step_param, params, new_m, new_v)
+    raw_params = jax.tree_util.tree_map(_step_param, params, new_m, new_v)
+    new_params = rsi_numeric_guards.cap_pytree_norms(
+        raw_params,
+        max_weight_norm=max_weight_norm,
+        max_spectral_norm=max_spectral_norm,
+        max_1d_rms=max_1d_rms,
+    )
     return new_params, AdamState(m=new_m, v=new_v, t=t)
 
 
@@ -379,31 +367,32 @@ def sgd_update(
     max_spectral_norm=DEFAULT_MAX_SPECTRAL_NORM,
     max_1d_rms=DEFAULT_MAX_1D_RMS,
 ):
-    """SGD com momentum, decay L2 e tetos de norma espectral, Frobenius e RMS 1D."""
+    """SGD com momentum, decay L2 e tetos de norma espectral, Frobenius combinado e RMS 1D."""
     eff_grads = jax.tree_util.tree_map(lambda p, g: g + weight_decay * p, params, grads)
     new_v = jax.tree_util.tree_map(lambda v, g: mu * v - lr * g, st.v, eff_grads)
-    new_params = jax.tree_util.tree_map(
-        lambda p, v: _cap_param_norm(p + v, max_weight_norm, max_spectral_norm, max_1d_rms),
-        params,
-        new_v,
+    raw_params = jax.tree_util.tree_map(lambda p, v: p + v, params, new_v)
+    new_params = rsi_numeric_guards.cap_pytree_norms(
+        raw_params,
+        max_weight_norm=max_weight_norm,
+        max_spectral_norm=max_spectral_norm,
+        max_1d_rms=max_1d_rms,
     )
     return new_params, SgdState(v=new_v)
 
 
 def _all_finite(pytree):
     """Retorna True se todos os elementos de todas as folhas forem finitos."""
-    return all(bool(jnp.all(jnp.isfinite(x))) for x in jax.tree_util.tree_leaves(pytree))
+    return rsi_numeric_guards.all_finite(pytree)
 
 
 def _global_norm(grads):
-    leaves = jax.tree_util.tree_leaves(grads)
-    return jnp.sqrt(sum(jnp.sum(g * g) for g in leaves))
+    """Calcula norma L2 global sobre todas as folhas do pytree de gradientes."""
+    return rsi_numeric_guards.global_norm(grads)
 
 
-def _clip(grads, clip_norm):
-    gnorm = _global_norm(grads)
-    coeff = jnp.minimum(1.0, clip_norm / (gnorm + 1e-10))
-    return jax.tree_util.tree_map(lambda g: g * coeff, grads), gnorm
+def _clip(grads, clip_norm=DEFAULT_CLIP_NORM):
+    """Aplica gradient clipping global delegando para ``rsi_numeric_guards.clip_grads``."""
+    return rsi_numeric_guards.clip_grads(grads, clip_norm=clip_norm)
 
 
 def _scheduled_step_lr(lr, step, warmup_steps, mode, dim):
@@ -657,6 +646,8 @@ def run_training_loop(
     hist = {k: [] for k in metric_keys}
     hist["aborted"] = False
     hist["abort_reason"] = None
+    hist["backtrack_exhausted_steps"] = 0
+    hist["backtrack_retries"] = []
     if ewc_enabled:
         hist["ewc_penalty"] = []
     if replay_enabled:
@@ -676,11 +667,7 @@ def run_training_loop(
         loss, grads = value_and_grad_fn(loss_fn)(
             params, loss_key, n_samples, pert, *loss_extra_args
         )
-
-        # Acumula estimativa diagonal de Fisher a partir dos gradientes da tarefa antes de EWC/replay.
-        if _all_finite(grads):
-            fisher_acc = jax.tree_util.tree_map(lambda acc, g: acc + g * g, fisher_acc, grads)
-            fisher_steps += 1
+        task_grads = grads
 
         step_ewc_penalty = 0.0
         if ewc_enabled:
@@ -714,6 +701,17 @@ def run_training_loop(
             break
 
         grads, gnorm = _clip(grads, clip_norm)
+        if not rsi_numeric_guards.is_finite_scalar(gnorm):
+            hist["aborted"] = True
+            hist["abort_reason"] = f"non-finite grad_norm at step {step}"
+            print(f"    [!] Abortando treino: {hist['abort_reason']}")
+            break
+
+        # Acumula estimativa diagonal de Fisher a partir dos gradientes da tarefa após guardas numéricos.
+        if _all_finite(task_grads):
+            fisher_acc = jax.tree_util.tree_map(lambda acc, g: acc + g * g, fisher_acc, task_grads)
+            fisher_steps += 1
+
         step_lr = _scheduled_step_lr(lr, step, warmup_steps, mode, state.dim)
         prev_P = hist["P"][-1] if hist["P"] else None
         prev_loss = hist["loss"][-1] if hist["loss"] else None
@@ -725,8 +723,10 @@ def run_training_loop(
         cand_opt_state = opt_state
         S_val = None
         eval_loss = None
+        retries = 0
 
-        for _ in range(max_backtrack_steps + 1):
+        for attempt in range(max_backtrack_steps + 1):
+            retries = attempt
             cand_params, cand_opt_state = opt_update(
                 params,
                 grads,
@@ -744,6 +744,20 @@ def run_training_loop(
                 print(f"    [!] Abortando treino: {hist['abort_reason']}")
                 aborted_step = True
                 break
+
+            if max_weight_norm is not None and max_weight_norm > 0.0:
+                cand_wnorm = rsi_numeric_guards.combined_2d_frobenius_norm(cand_params)
+                if (
+                    not rsi_numeric_guards.is_finite_scalar(cand_wnorm)
+                    or cand_wnorm > float(max_weight_norm) + rsi_numeric_guards._NORM_TOLERANCE
+                ):
+                    hist["aborted"] = True
+                    hist["abort_reason"] = (
+                        f"weight_norm {cand_wnorm!r} exceeded cap {max_weight_norm} at step {step}"
+                    )
+                    print(f"    [!] Abortando treino: {hist['abort_reason']}")
+                    aborted_step = True
+                    break
 
             B, W1, b1, W2, b2, Lambda = cand_params
             # Métricas com chave held-out fixa -> dinâmica pura sem vazamento
@@ -784,6 +798,15 @@ def run_training_loop(
             break
 
         if not accepted:
+            hist["backtrack_exhausted_steps"] += 1
+            warnings.warn(
+                (
+                    f"Backtracking esgotado no passo {step} após {max_backtrack_steps} "
+                    "tentativas; mantendo estado anterior."
+                ),
+                RuntimeWarning,
+                stacklevel=2,
+            )
             cand_params, cand_opt_state = params, opt_state
             S_val = hist["S"][-1]
             eval_loss = prev_loss
@@ -822,6 +845,7 @@ def run_training_loop(
         hist[grad_norm_key].append(float(gnorm))
         weight_norm = float(jnp.sqrt(jnp.sum(B * B) + jnp.sum(W1 * W1) + jnp.sum(W2 * W2)))
         hist["weight_norm"].append(weight_norm)
+        hist["backtrack_retries"].append(int(retries))
         hist["states"].append(st)
         if ewc_enabled:
             hist["ewc_penalty"].append(step_ewc_penalty)
