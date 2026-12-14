@@ -141,6 +141,11 @@ function AppShell() {
               testIdPrefix="legacy"
             />
           }
+          onAnnounceResult={(message) => {
+            if (message) {
+              announce(message, 'polite');
+            }
+          }}
         />
       </TabPanel>
 

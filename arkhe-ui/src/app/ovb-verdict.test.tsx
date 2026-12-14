@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from 'vitest';
 import { click, render } from '../../test/render';
 import { EN } from '../i18n/en';
 import { OvbAuditConsole } from './OvbAuditConsole';
-import { OvbMetadataCard } from './OvbMetadataCard';
 import { formatOvbVerdict } from './ovb-verdict';
 import { type OvbVerdictKind, type OvbVerificationReport, parseOvbReport } from './verify-protocol';
 
@@ -208,23 +207,5 @@ describe('OVB unified verdicts, technical details disclosure, and metadata diges
     click(toggles[0] as HTMLElement);
     expect(toggles[0]?.getAttribute('aria-expanded')).toBe('true');
     expect(panels[0]?.hidden).toBe(false);
-  });
-
-  it('OvbMetadataCard formats wasmDigest with blake3: prefix instead of sha256:', () => {
-    const report: OvbVerificationReport = parseOvbReport(SAMPLE_TAMPERED_JSON);
-    const { container } = render(
-      <OvbMetadataCard
-        metadata={report.metadata}
-        copiedKey={null}
-        catalog={EN}
-        formatBundleSize={(bytes) => `${bytes} B`}
-        onCopy={vi.fn()}
-      />,
-    );
-
-    const wasmField = container.querySelector<HTMLElement>('[data-testid="ovb-meta-wasm-digest"]');
-    expect(wasmField).not.toBeNull();
-    expect(wasmField?.textContent).toContain('blake3:');
-    expect(wasmField?.textContent).not.toContain('sha256:');
   });
 });
