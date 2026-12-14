@@ -45,7 +45,8 @@ pub use attestation::{
 };
 pub use cognition::{
     default_rsi_registry_path, AttestedDryRunVerifier, CognitiveProposal, CognitiveStage,
-    MeasuredMetrics, PromptSafetyVerifier, ProposedToolCall, RsiProposalInput,
+    DaemonInferenceEngine, InferenceEngineConfig, MeasuredMetrics, PromptSafetyVerifier,
+    ProposedToolCall, RsiProposalInput,
 };
 pub use containment::{
     canonical_intent_hash_hex, canonical_tool_arguments_hash_hex, CapabilityToken,

@@ -14,99 +14,18 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any
 
-DEFAULT_SAFETY_DAEMON_SOCKET = "/run/arkhe/safety-plane.sock"
-SAFETY_DAEMON_SOCKET_ENV = "ARKHE_SAFETY_DAEMON_SOCKET"
-DEFAULT_SAFETY_DAEMON_TIMEOUT_S = 2.0
-MAX_SAFETY_IPC_LINE_BYTES = 1024 * 1024
-
-
-class SafetyDaemonPropagationError(RuntimeError):
-    """Erro fail-closed quando o kill-switch falha ao propagar trigger_e_stop ao arkhe-safety-daemon."""
-
-
-class CanonicalSafetyDaemonClient:
-    """Cliente IPC Unix domain socket (JSON delimitado por nova linha) para o arkhe-safety-daemon canônico."""
-
-    def __init__(
-        self,
-        socket_path: str | None = None,
-        timeout_s: float = DEFAULT_SAFETY_DAEMON_TIMEOUT_S,
-    ):
-        self._explicit_socket_path = socket_path
-        self.timeout_s = timeout_s
-
-    @property
-    def socket_path(self) -> str:
-        if self._explicit_socket_path:
-            return self._explicit_socket_path
-        env_path = os.environ.get(SAFETY_DAEMON_SOCKET_ENV, "").strip()
-        return env_path or DEFAULT_SAFETY_DAEMON_SOCKET
-
-    def send_command(self, payload: dict[str, Any]) -> dict[str, Any]:
-        sock_path = self.socket_path
-        wire = (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
-        if len(wire) > MAX_SAFETY_IPC_LINE_BYTES:
-            raise SafetyDaemonPropagationError(
-                f"FAIL_CLOSED: comando IPC excede limite de {MAX_SAFETY_IPC_LINE_BYTES} bytes"
-            )
-        try:
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-                sock.settimeout(self.timeout_s)
-                sock.connect(sock_path)
-                sock.sendall(wire)
-                buf = bytearray()
-                while True:
-                    chunk = sock.recv(4096)
-                    if not chunk:
-                        break
-                    buf.extend(chunk)
-                    if b"\n" in chunk:
-                        break
-                    if len(buf) > MAX_SAFETY_IPC_LINE_BYTES:
-                        raise SafetyDaemonPropagationError(
-                            "FAIL_CLOSED: resposta do arkhe-safety-daemon excede limite máximo"
-                        )
-        except SafetyDaemonPropagationError:
-            raise
-        except OSError as exc:
-            raise SafetyDaemonPropagationError(
-                f"FAIL_CLOSED: falha ao propagar comando ao arkhe-safety-daemon em '{sock_path}': {exc}"
-            ) from exc
-
-        line = bytes(buf).split(b"\n", 1)[0].strip()
-        if not line:
-            raise SafetyDaemonPropagationError(
-                f"FAIL_CLOSED: resposta vazia do arkhe-safety-daemon em '{sock_path}'"
-            )
-        try:
-            resp = json.loads(line.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise SafetyDaemonPropagationError(
-                f"FAIL_CLOSED: JSON inválido retornado pelo arkhe-safety-daemon: {exc}"
-            ) from exc
-        if not isinstance(resp, dict):
-            raise SafetyDaemonPropagationError(
-                "FAIL_CLOSED: resposta do arkhe-safety-daemon não é um objeto JSON"
-            )
-        return resp
-
-    def trigger_e_stop(self, reason: str) -> dict[str, Any]:
-        resp = self.send_command({"command": "trigger_e_stop", "reason": reason})
-        state = str(resp.get("safety_state", "")).upper()
-        estop_latched = (
-            state in {"ACTIVE_STOP", "STABLE_POSTURE", "DE_ENERGIZED"}
-            or bool(resp.get("hardware_estop_active"))
-            or bool(resp.get("sto_latched"))
-            or bool(resp.get("quick_stop_latched"))
-        )
-        if not resp.get("ok", False) and not estop_latched:
-            raise SafetyDaemonPropagationError(
-                f"FAIL_CLOSED: arkhe-safety-daemon recusou trigger_e_stop: {resp}"
-            )
-        return resp
-
-    def status(self) -> dict[str, Any]:
-        return self.send_command({"command": "status"})
+from safety_epoch_lease import (
+    DEFAULT_MAX_CLOCK_SKEW_SECS,
+    DEFAULT_SAFETY_LEASE_BUS_PATH,
+    SAFETY_EPOCH_LEASE_DOMAIN,
+    SAFETY_EPOCH_LEASE_VERSION,
+    SAFETY_LEASE_BUS_PATH_ENV,
+    LeaseSignature,
+    SafetyEpochLease,
+    SafetyEpochLeaseVerifier,
+    SafetyLeaseError,
+    SharedMemoryLeaseBus,
+)
 
 # ── Enums ───────────────────────────────────────────────────────────
 
@@ -347,15 +266,7 @@ class KernelIsolationEngine:
     SUBSTRATE_ID = "989.z"
     SEAL = "989.z-KERNEL-ISOLATION-ENGINE-F1A2B3C4D5E67890"
 
-    def __init__(
-        self,
-        safety_daemon_socket: str | None = None,
-        safety_daemon_timeout_s: float = DEFAULT_SAFETY_DAEMON_TIMEOUT_S,
-    ):
-        self.safety_client = CanonicalSafetyDaemonClient(
-            socket_path=safety_daemon_socket,
-            timeout_s=safety_daemon_timeout_s,
-        )
+    def __init__(self, lease_verifier: SafetyEpochLeaseVerifier | None = None):
         self.zones: dict[str, ZonePartition] = {}
         self.memory_fences: dict[str, MemoryFence] = {}
         self.traffic_fences: dict[str, TrafficShapingFence] = {}
@@ -363,11 +274,48 @@ class KernelIsolationEngine:
         self.temporal_probes: dict[str, TemporalProbe] = {}
         self.witnesses: list[TransitionWitness] = []
         self.anomalies: dict[str, AnomalyRecord] = {}
+        self.lease_verifier: SafetyEpochLeaseVerifier | None = lease_verifier
         self._anomaly_counter = 0
         self._witness_counter = 0
         self._probe_counter = 0
         self._fence_counter = 0
         self._switch_counter = 0
+
+    def configure_safety_lease(self, verifier: SafetyEpochLeaseVerifier) -> None:
+        """Bind a fail-closed local SafetyEpochLeaseVerifier to this isolation engine."""
+        self.lease_verifier = verifier
+
+    def require_valid_safety_lease(self) -> SafetyEpochLease:
+        """Verify the latest signed SafetyEpochLease from local shared memory (fail-closed)."""
+        if self.lease_verifier is None:
+            raise SafetyLeaseError("UNCONFIGURED", "safety epoch lease verifier is not configured")
+        return self.lease_verifier.verify_from_bus()
+
+    def issue_safety_clearance(self, zone_id: str, action: str) -> dict[str, Any]:
+        """Issue a local SafetyClearance only when SafetyEpochLease and zone state are nominal."""
+        lease = self.require_valid_safety_lease()
+        zone = self.get_zone(zone_id)
+        if zone is None:
+            raise SafetyLeaseError("UNKNOWN_ZONE", f"Zone {zone_id} not found")
+        if not zone.is_operational:
+            raise SafetyLeaseError(
+                "ZONE_NOT_OPERATIONAL", f"Zone {zone_id} is in status {zone.status.value}"
+            )
+        if any(ks.triggered for ks in self.kill_switches.values() if ks.zone_id == zone_id):
+            raise SafetyLeaseError(
+                "KILL_SWITCH_TRIGGERED", f"Kill switch triggered for zone {zone_id}"
+            )
+        payload = {
+            "zone_id": zone_id,
+            "action": action,
+            "epoch_id": lease.epoch_id,
+            "juno_block_height": lease.juno_block_height,
+            "evm_proof_hash": lease.evm_proof_hash,
+            "issued_at": datetime.now(timezone.utc).isoformat(),
+        }
+        digest = hashlib.sha3_256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16].upper()
+        payload["clearance_seal"] = f"CLEAR-{digest}"
+        return payload
 
     def _next_id(self, prefix: str) -> str:
         c = getattr(self, f"_{prefix}_counter", 0) + 1
@@ -403,6 +351,13 @@ class KernelIsolationEngine:
         z = self.get_zone(zone_id)
         if not z:
             return None
+        # Emergency isolation/lockdown is always allowed; resuming nominal operation requires
+        # a valid SafetyEpochLease when a lease verifier is configured.
+        if self.lease_verifier is not None and status in {
+            RegionStatus.NOMINAL,
+            RegionStatus.RECOVERING,
+        }:
+            self.require_valid_safety_lease()
         old = z.status
         z.status = status
         z.isolation_history.append(
@@ -649,4 +604,14 @@ __all__ = [
     "AnomalyRecord",
     "AnomalySeverity",
     "FenceType",
+    "SafetyEpochLease",
+    "LeaseSignature",
+    "SafetyLeaseError",
+    "SafetyEpochLeaseVerifier",
+    "SharedMemoryLeaseBus",
+    "SAFETY_EPOCH_LEASE_DOMAIN",
+    "SAFETY_EPOCH_LEASE_VERSION",
+    "DEFAULT_MAX_CLOCK_SKEW_SECS",
+    "DEFAULT_SAFETY_LEASE_BUS_PATH",
+    "SAFETY_LEASE_BUS_PATH_ENV",
 ]

@@ -15,8 +15,8 @@ use arkhe_agi_daemon::{
     default_rsi_registry_path, default_unix_socket_path, spawn_tcp_server, spawn_unix_server,
     ArkheChainAdapter, AttestationVerifier, AttestationVerifierConfig, AuthPolicy, CapabilityToken,
     CognitiveStage, DeterministicContainment, EvidenceStage, ExecutionStage, FormalGate,
-    HttpArkheChainAdapter, LeanBridgeValidator, OrchestrationPipeline, PinnedEvaluatorKey,
-    RsiPolicyBounds, UnconfiguredArkheChainAdapter,
+    HttpArkheChainAdapter, InferenceEngineConfig, LeanBridgeValidator, OrchestrationPipeline,
+    PinnedEvaluatorKey, RsiPolicyBounds, UnconfiguredArkheChainAdapter,
 };
 use arkhe_evidence_client::{MtlsClientConfig, PinnedEnclaveTrust, SpiffeIdentity};
 use clap::Parser;
@@ -134,6 +134,29 @@ struct Cli {
     /// `/var/lib/arkhe-agi-daemon/rsi-registry`).
     #[arg(long, env = "ARKHE_RSI_REGISTRY_PATH")]
     rsi_registry_path: Option<PathBuf>,
+
+    /// Caminho obrigatório dos pesos do modelo para o motor de inferência real
+    /// (`MistralRsEngine`, compilado com `--features mistralrs-backend`).
+    #[arg(long, env = "ARKHE_INFERENCE_MODEL_PATH")]
+    inference_model_path: Option<PathBuf>,
+
+    /// Identificador opcional do modelo de inferência no formato `familia/nome`
+    /// (padrão: `arkhe/daemon-planner`).
+    #[arg(long, env = "ARKHE_INFERENCE_MODEL_ID")]
+    inference_model_id: Option<String>,
+}
+
+fn build_inference_engine_config(cli: &Cli) -> Result<InferenceEngineConfig, String> {
+    let model_id = match &cli.inference_model_id {
+        Some(raw) if !raw.trim().is_empty() => {
+            InferenceEngineConfig::parse_model_id(raw).map_err(|e| e.to_string())?
+        }
+        _ => InferenceEngineConfig::default_model_id(),
+    };
+    Ok(InferenceEngineConfig {
+        model_id,
+        model_path: cli.inference_model_path.clone(),
+    })
 }
 
 fn build_attestation_verifier(cli: &Cli) -> Result<Arc<AttestationVerifier>, String> {
@@ -246,18 +269,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let evidence_client = evidence.client();
 
     let attestation_verifier = build_attestation_verifier(&cli)?;
+    let inference_config = build_inference_engine_config(&cli)?;
     let rsi_registry_path = cli
         .rsi_registry_path
         .clone()
         .unwrap_or_else(default_rsi_registry_path);
-    let cognition = CognitiveStage::with_attestation_verifier_and_registry_path(
+    let cognition = CognitiveStage::with_config(
         "arkhe-agi-daemon",
         attestation_verifier,
         &rsi_registry_path,
+        &inference_config,
     )?;
     tracing::info!(
         rsi_registry_path = %rsi_registry_path.display(),
-        "registro RSI persistente aberto com SledRegistryBackend"
+        inference_model_id = %inference_config.model_id,
+        "registro RSI persistente aberto com SledRegistryBackend e motor de inferência real resolvido"
     );
     let default_tokens = vec![CapabilityToken {
         token_id: "cap-operator-default".to_string(),
