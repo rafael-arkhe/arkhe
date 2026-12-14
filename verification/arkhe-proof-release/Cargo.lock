@@ -122,10 +122,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "arkhe-mmr"
+version = "0.3.0"
+dependencies = [
+ "blake3",
+ "hex",
+ "serde",
+]
+
+[[package]]
 name = "arkhe-policy-verify-wasm"
 version = "0.1.0"
 dependencies = [
  "arkhe-auth-md",
+ "arkhe-mmr 0.3.0",
  "arkhe-verify-core 0.1.0 (git+https://github.com/rafael-arkhe/arkhe-chain.git?rev=600cf73b4923451868bf964cc8624b5e0747c55c)",
  "arkhe-verify-primitives",
  "ed25519-dalek",
