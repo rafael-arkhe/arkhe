@@ -226,12 +226,24 @@ fn derive_verdict_kind(ok: bool, phases: &[OvbPhaseReport]) -> OvbVerdictKind {
     }
 }
 
+/// Canonical English phase title for a stable OVB phase key.
+///
 /// Localized phase title for a stable OVB phase key resolved via `arkhe-l10n`
 /// for the requested `locale` (`pt-BR` default, `pt-PT`, or `en-US`).
 fn canonical_phase_label(key: &str, locale: Locale) -> &str {
-    static_phase_l10n_key(key)
-        .map(|l10n_key| t_for(locale, l10n_key))
-        .unwrap_or(key)
+    match key {
+        "zip_parse" => t_for(locale, "ovb.phase.zip_parse"),
+        "manifest_cbor" => t_for(locale, "ovb.phase.manifest_cbor"),
+        "mldsa65_signature" => t_for(locale, "ovb.phase.mldsa65_signature"),
+        "bundle_id" => t_for(locale, "ovb.phase.bundle_id"),
+        "file_integrity" => t_for(locale, "ovb.phase.file_integrity"),
+        "wasm_digest" => t_for(locale, "ovb.phase.wasm_digest"),
+        "execution_policy" => t_for(locale, "ovb.phase.execution_policy"),
+        "afir_receipts" => t_for(locale, "ovb.phase.afir_receipts"),
+        "mmr_consistency" => t_for(locale, "ovb.phase.mmr_consistency"),
+        "final_verdict" => t_for(locale, "ovb.phase.final_verdict"),
+        _ => key,
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -1016,22 +1028,6 @@ fn localize_ovb_diag(
         None
     } else {
         Some(rendered)
-    }
-}
-
-fn static_phase_l10n_key(phase_key: &str) -> Option<&'static str> {
-    match phase_key {
-        "zip_parse" => Some("ovb.phase.zip_parse"),
-        "manifest_cbor" => Some("ovb.phase.manifest_cbor"),
-        "mldsa65_signature" => Some("ovb.phase.mldsa65_signature"),
-        "bundle_id" => Some("ovb.phase.bundle_id"),
-        "file_integrity" => Some("ovb.phase.file_integrity"),
-        "wasm_digest" => Some("ovb.phase.wasm_digest"),
-        "execution_policy" => Some("ovb.phase.execution_policy"),
-        "afir_receipts" => Some("ovb.phase.afir_receipts"),
-        "mmr_consistency" => Some("ovb.phase.mmr_consistency"),
-        "final_verdict" => Some("ovb.phase.final_verdict"),
-        _ => None,
     }
 }
 
@@ -3711,6 +3707,44 @@ mod tests {
                     "found Portuguese token '{needle}' in canonical OVB report string: {text}"
                 );
             }
+        }
+    }
+
+    fn with_locale_env<T>(
+        arkhe_lang: Option<&str>,
+        lang: Option<&str>,
+        f: impl FnOnce() -> T,
+    ) -> T {
+        static LOCALE_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = LOCALE_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let prev_arkhe_lang = std::env::var_os("ARKHE_LANG");
+        let prev_lang = std::env::var_os("LANG");
+
+        match arkhe_lang {
+            Some(v) => std::env::set_var("ARKHE_LANG", v),
+            None => std::env::remove_var("ARKHE_LANG"),
+        }
+        match lang {
+            Some(v) => std::env::set_var("LANG", v),
+            None => std::env::remove_var("LANG"),
+        }
+
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+
+        match prev_arkhe_lang {
+            Some(v) => std::env::set_var("ARKHE_LANG", v),
+            None => std::env::remove_var("ARKHE_LANG"),
+        }
+        match prev_lang {
+            Some(v) => std::env::set_var("LANG", v),
+            None => std::env::remove_var("LANG"),
+        }
+
+        match result {
+            Ok(val) => val,
+            Err(payload) => std::panic::resume_unwind(payload),
         }
     }
 
