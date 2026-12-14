@@ -134,9 +134,6 @@ impl SessionEvaluator {
         let mut contra_details = s1.contradiction.details.clone();
         let mut contra_evidence = s1.contradiction.evidence.clone();
 
-        let mut judge_failed_closed = false;
-        let mut audit_rationale: Option<String> = None;
-
         // Sanitização híbrida da trajetória (Camada 0 + Camada 1 semântica opcional)
         let sanitized = SanitizedTrajectory::from_trajectory_hybrid(
             trajectory,
@@ -145,8 +142,15 @@ impl SessionEvaluator {
             self.semantic_timeout,
         )
         .await;
-        let injection_tainted = sanitized.injection_tainted;
+        let injection_tainted = sanitized.injection_tainted
+            || sanitized
+                .turns
+                .iter()
+                .any(|t| t.injection_tainted || t.injection_detected);
         let valid_turn_ids: HashSet<&str> = sanitized.turns.iter().map(|t| t.id.as_str()).collect();
+
+        let mut judge_failed_closed = injection_tainted;
+        let mut audit_rationale: Option<String> = None;
 
         // Estágio 2 — juiz semântico fora de banda com validação dual-gate
         match &self.judge {
@@ -288,6 +292,14 @@ impl SessionEvaluator {
                 audit_rationale =
                     Some("stage2_fail_closed: no SessionJudge configured".to_string());
             }
+        }
+
+        if injection_tainted {
+            warn!(
+                session = %trajectory.id,
+                "Trajectory tainted by prompt injection; enforcing fail-closed score cap"
+            );
+            judge_failed_closed = true;
         }
 
         let dimensions = vec![

@@ -314,7 +314,7 @@ pub struct EvaluationResult {
     #[serde(default)]
     pub judge_failed_closed: bool,
     /// Indica que ao menos um turno da trajetória foi marcado como contaminado
-    /// por detecção híbrida de prompt injection.
+    /// por detecção híbrida de prompt injection durante a sanitização para o Estágio 2.
     #[serde(default)]
     pub injection_tainted: bool,
     /// Pontuação agregada determinística do Estágio 1 (sem influência do juiz).
