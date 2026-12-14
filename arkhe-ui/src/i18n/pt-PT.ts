@@ -449,7 +449,6 @@ export const PT_PT: MessageCatalog = {
       receiptsUnit: 'recibos',
       reverifyButton: 'Re-verificar pacote',
       loadAnotherButton: 'Carregar outro .ovb',
-      cancelButton: 'Cancelar',
       dismissErrorAriaLabel: 'Fechar alerta',
       diagnosticDocsAriaLabel: (code: string) =>
         `Abrir documentação de ${code} (abre num novo separador)`,
@@ -462,7 +461,6 @@ export const PT_PT: MessageCatalog = {
         loadAnotherButton: 'Carregar outro .ovb',
         retryButton: 'Repetir verificação',
       },
-      configureTrustRootButton: 'Configurar raiz de confiança',
       resultsTitle: 'Resultado da Verificação',
       reportLocaleLabel: (locale: string) => `Idioma do relatório: ${locale}`,
       verifyingLabel: 'A verificar pacote localmente…',
@@ -812,6 +810,27 @@ export const PT_PT: MessageCatalog = {
           'Suporta verificação em lote de ficheiros CBOR/ZIP assinados totalmente em memória',
         reverifyAllButton: 'Re-verificar todos',
         addFilesButton: 'Adicionar ficheiros .ovb',
+        selectFolderButton: 'Seleccionar pasta',
+        folderIntakeLoaded: (count: number, rootName: string | null) => {
+          const bundleLabel = Number(count) === 1 ? '1 pacote .ovb' : `${count} pacotes .ovb`;
+          return rootName
+            ? `Carregados ${bundleLabel} de ${rootName}/`
+            : `Carregados ${bundleLabel}`;
+        },
+        folderIntakeIgnored: (count: number) =>
+          Number(count) === 1
+            ? '1 ficheiro não-.ovb ignorado'
+            : `${count} ficheiros não-.ovb ignorados`,
+        folderIntakeTruncatedDepth: (maxDepth: number) =>
+          `Subpastas com mais de ${maxDepth} níveis foram ignoradas`,
+        folderIntakeTruncatedCount: (maxFiles: number) =>
+          `Limite de ${maxFiles} ficheiros .ovb atingido`,
+        folderIntakeFallback:
+          'A travessia recursiva de pastas não está disponível neste navegador; apenas ficheiros directos foram carregados',
+        folderIntakeEmpty: (rootName: string | null) =>
+          rootName
+            ? `Nenhum pacote .ovb encontrado em ${rootName}/`
+            : 'Nenhum pacote .ovb encontrado na pasta seleccionada',
         historyTitle: 'Histórico de Verificação da Sessão',
         historyTableAriaLabel: 'Histórico de verificação da sessão',
         summaryCounts: (total: number, passed: number, failed: number, pending: number) => {

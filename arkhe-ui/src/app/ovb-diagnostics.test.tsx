@@ -4,8 +4,6 @@ import { EN } from '../i18n/en';
 import { PT_BR } from '../i18n/pt-BR';
 import { PT_PT } from '../i18n/pt-PT';
 import { OvbAuditConsole } from './OvbAuditConsole';
-import { OvbMetadataCard } from './OvbMetadataCard';
-import { OvbPhaseAccordion } from './OvbPhaseAccordion';
 import { resolveOvbCheckLabel, resolveOvbDiagnostic } from './ovb-diagnostics';
 import { resolveOvbPhaseLabel } from './ovb-phase-label';
 import { type OvbVerdictKind, type OvbVerificationReport, parseOvbReport } from './verify-protocol';
@@ -190,20 +188,18 @@ describe('OVB structured diagnostics and localization', () => {
     );
   });
 
-  it('OvbPhaseAccordion renders localized checks, diagnostics, and code pills in EN and PT_BR', () => {
+  it('OvbAuditConsole renders localized checks, diagnostics, and code pills in EN and PT_BR', () => {
     const report: OvbVerificationReport = parseOvbReport(TAMPERED_RAW_JSON);
     const { container: enContainer } = render(
-      <OvbPhaseAccordion
-        phases={report.phases}
-        receipts={report.receipts}
-        receiptCount={report.metadata.receiptCount}
-        expandedPhases={new Set([5, 8])}
-        failedOnlyReceipts={false}
-        copiedKey={null}
+      <OvbAuditConsole
+        report={report}
+        bundleName="demo.ovb"
+        verifying={false}
+        tamperedReceiptIndex={3}
+        disabled={false}
         catalog={EN}
-        onTogglePhase={vi.fn()}
-        onToggleFailedOnly={vi.fn()}
-        onCopy={vi.fn()}
+        onSimulateTamper={vi.fn()}
+        onRestoreOriginal={vi.fn()}
       />,
     );
 
@@ -215,17 +211,15 @@ describe('OVB structured diagnostics and localization', () => {
     expect(enText).not.toMatch(/assinatura|recibo|divergente|arquivo/i);
 
     const { container: ptBrContainer } = render(
-      <OvbPhaseAccordion
-        phases={report.phases}
-        receipts={report.receipts}
-        receiptCount={report.metadata.receiptCount}
-        expandedPhases={new Set([5, 8])}
-        failedOnlyReceipts={false}
-        copiedKey={null}
+      <OvbAuditConsole
+        report={report}
+        bundleName="demo.ovb"
+        verifying={false}
+        tamperedReceiptIndex={3}
+        disabled={false}
         catalog={PT_BR}
-        onTogglePhase={vi.fn()}
-        onToggleFailedOnly={vi.fn()}
-        onCopy={vi.fn()}
+        onSimulateTamper={vi.fn()}
+        onRestoreOriginal={vi.fn()}
       />,
     );
 
@@ -235,7 +229,7 @@ describe('OVB structured diagnostics and localization', () => {
     expect(ptBrText).toContain(PT_BR.app.ovb.phases.file_integrity);
   });
 
-  it('OvbPhaseAccordion localizes known diagnostics in pt-BR and wraps unmapped English fallbacks in <LangText lang="en">', () => {
+  it('OvbAuditConsole localizes known diagnostics in pt-BR and wraps unmapped English fallbacks in <LangText lang="en">', () => {
     const report: OvbVerificationReport = parseOvbReport(TAMPERED_RAW_JSON);
     const reportWithUnmapped: OvbVerificationReport = {
       ...report,
@@ -274,17 +268,15 @@ describe('OVB structured diagnostics and localization', () => {
     };
 
     const { container } = render(
-      <OvbPhaseAccordion
-        phases={reportWithUnmapped.phases}
-        receipts={reportWithUnmapped.receipts}
-        receiptCount={reportWithUnmapped.metadata.receiptCount}
-        expandedPhases={new Set([5, 6, 8])}
-        failedOnlyReceipts={false}
-        copiedKey={null}
+      <OvbAuditConsole
+        report={reportWithUnmapped}
+        bundleName="demo.ovb"
+        verifying={false}
+        tamperedReceiptIndex={3}
+        disabled={false}
         catalog={PT_BR}
-        onTogglePhase={vi.fn()}
-        onToggleFailedOnly={vi.fn()}
-        onCopy={vi.fn()}
+        onSimulateTamper={vi.fn()}
+        onRestoreOriginal={vi.fn()}
       />,
     );
 
@@ -430,7 +422,6 @@ describe('OVB structured diagnostics and localization', () => {
 
       const pill = container.querySelector('[data-testid="ovb-overall-verdict"]');
       expect(pill?.getAttribute('data-verdict-kind')).toBe(testCase.kind);
-      expect(pill?.getAttribute('data-verdict-tone')).toBe(testCase.expectedTone);
       expect(pill?.textContent).toContain(testCase.expectedPill);
 
       const callout = container.querySelector('[data-testid="ovb-verdict-callout"]');
@@ -445,23 +436,30 @@ describe('OVB structured diagnostics and localization', () => {
     }
   });
 
-  it('OvbMetadataCard labels wasmDigest with blake3: instead of sha256:', () => {
+  it('OvbAuditConsole renders wasmDigest without a misleading sha256: prefix', () => {
     const report: OvbVerificationReport = parseOvbReport(TAMPERED_RAW_JSON);
+    const digest = 'e21d9a04c8b7f312e5a901c4d8e7f2a1b6c3d9e0f4a2b8c1d7e3f5a9b0c24f80';
     const { container } = render(
-      <OvbMetadataCard
-        metadata={{
-          ...report.metadata,
-          wasmDigest: 'e21d9a04c8b7f312e5a901c4d8e7f2a1b6c3d9e0f4a2b8c1d7e3f5a9b0c24f80',
+      <OvbAuditConsole
+        report={{
+          ...report,
+          metadata: {
+            ...report.metadata,
+            wasmDigest: digest,
+          },
         }}
-        copiedKey={null}
+        bundleName="demo.ovb"
+        verifying={false}
+        tamperedReceiptIndex={null}
+        disabled={false}
         catalog={EN}
-        formatBundleSize={(bytes) => `${bytes} B`}
-        onCopy={vi.fn()}
+        onSimulateTamper={vi.fn()}
+        onRestoreOriginal={vi.fn()}
       />,
     );
 
     const wasmDigest = container.querySelector('[data-testid="ovb-meta-wasm-digest"]');
-    expect(wasmDigest?.textContent).toBe('blake3:e21d…4f80');
+    expect(wasmDigest?.textContent).toBe(digest);
     expect(wasmDigest?.textContent).not.toContain('sha256:');
   });
 

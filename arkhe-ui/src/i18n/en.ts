@@ -442,7 +442,6 @@ export const EN: MessageCatalog = {
       receiptsUnit: 'receipts',
       reverifyButton: 'Re-verify bundle',
       loadAnotherButton: 'Load another .ovb',
-      cancelButton: 'Cancel',
       dismissErrorAriaLabel: 'Dismiss alert',
       diagnosticDocsAriaLabel: (code: string) =>
         `Open documentation for ${code} (opens in a new tab)`,
@@ -455,7 +454,6 @@ export const EN: MessageCatalog = {
         loadAnotherButton: 'Load another .ovb',
         retryButton: 'Retry verification',
       },
-      configureTrustRootButton: 'Configure trust root',
       resultsTitle: 'Verification Result',
       reportLocaleLabel: (locale: string) => `Report locale: ${locale}`,
       verifyingLabel: 'Verifying bundle locally…',
@@ -797,6 +795,23 @@ export const EN: MessageCatalog = {
           'Supports batch verification of signed CBOR/ZIP archives entirely in-memory',
         reverifyAllButton: 'Re-verify all',
         addFilesButton: 'Add .ovb files',
+        selectFolderButton: 'Select folder',
+        folderIntakeLoaded: (count: number, rootName: string | null) => {
+          const bundleLabel = Number(count) === 1 ? '1 .ovb bundle' : `${count} .ovb bundles`;
+          return rootName ? `Loaded ${bundleLabel} from ${rootName}/` : `Loaded ${bundleLabel}`;
+        },
+        folderIntakeIgnored: (count: number) =>
+          Number(count) === 1 ? '1 non-.ovb file ignored' : `${count} non-.ovb files ignored`,
+        folderIntakeTruncatedDepth: (maxDepth: number) =>
+          `Subfolders deeper than ${maxDepth} levels were skipped`,
+        folderIntakeTruncatedCount: (maxFiles: number) =>
+          `Stopped after ${maxFiles} .ovb files (folder limit reached)`,
+        folderIntakeFallback:
+          'Folder traversal is unavailable in this browser; loaded flat dropped files',
+        folderIntakeEmpty: (rootName: string | null) =>
+          rootName
+            ? `No .ovb bundles found in ${rootName}/`
+            : 'No .ovb bundles found in the selected folder',
         historyTitle: 'Session Verification History',
         historyTableAriaLabel: 'Session verification history',
         summaryCounts: (total: number, passed: number, failed: number, pending: number) => {

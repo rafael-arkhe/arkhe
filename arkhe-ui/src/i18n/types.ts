@@ -625,6 +625,13 @@ export interface MessageCatalog {
         readonly dropzoneSubtitle: string;
         readonly reverifyAllButton: string;
         readonly addFilesButton: string;
+        readonly selectFolderButton: string;
+        readonly folderIntakeLoaded: (count: number, rootName: string | null) => string;
+        readonly folderIntakeIgnored: (count: number) => string;
+        readonly folderIntakeTruncatedDepth: (maxDepth: number) => string;
+        readonly folderIntakeTruncatedCount: (maxFiles: number) => string;
+        readonly folderIntakeFallback: string;
+        readonly folderIntakeEmpty: (rootName: string | null) => string;
         readonly historyTitle: string;
         readonly historyTableAriaLabel: string;
         readonly summaryCounts: (

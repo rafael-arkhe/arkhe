@@ -11,6 +11,7 @@ import {
   AlertCircle,
   Download,
   Eye,
+  FolderOpen,
   KeyRound,
   Package,
   RefreshCw,
@@ -32,6 +33,7 @@ import {
   useState,
 } from 'react';
 
+import type { MessageCatalog } from '../../i18n/types';
 import { type MappedError, mapOvbError, type OvbErrorCategory } from '../error-mapper';
 import { OvbAuditConsole } from '../OvbAuditConsole';
 import { DEMO_OVB_FILENAME, getDemoOvbBytes } from '../ovb-demo-fixture';
@@ -44,6 +46,15 @@ import { formatOvbVerdict } from '../ovb-verdict';
 import { useOptionalTrustRoots } from '../TrustRootProvider';
 import type { OvbVerificationReport, TrustRootValidation, VerifyApi } from '../verify-adapter';
 import { DEFAULT_EPHEMERAL_TIMEOUT_MS } from '../verify-protocol';
+import {
+  collectOvbFromDataTransfer,
+  collectOvbFromFileList,
+  type DirectoryTraversalResult,
+  type DiscoveredOvbFile,
+  MAX_TRAVERSAL_DEPTH,
+  MAX_TRAVERSAL_FILES,
+  supportsDirectorySelection,
+} from './ovb-directory-intake';
 import { TroubleshootingLink, type WasmState } from './shared-ui';
 
 const MAX_UPLOAD_BYTES = 32 * 1024 * 1024;
@@ -185,6 +196,46 @@ function countJsonTrustRootKeys(json: string): number | null {
   }
 }
 
+function formatFolderIntakeNotice(
+  result: DirectoryTraversalResult,
+  catalog: MessageCatalog,
+): string | null {
+  const shouldShow =
+    result.isDirectoryIntake ||
+    result.ignoredNonOvbCount > 0 ||
+    result.truncatedByDepth ||
+    result.truncatedByCount ||
+    result.usedFallback;
+
+  if (!shouldShow) {
+    return null;
+  }
+
+  const batch = catalog.app.ovb.batch;
+  const parts: string[] = [];
+
+  if (result.files.length > 0) {
+    parts.push(batch.folderIntakeLoaded(result.files.length, result.rootName));
+  } else if (result.isDirectoryIntake) {
+    parts.push(batch.folderIntakeEmpty(result.rootName));
+  }
+
+  if (result.ignoredNonOvbCount > 0) {
+    parts.push(batch.folderIntakeIgnored(result.ignoredNonOvbCount));
+  }
+  if (result.truncatedByDepth) {
+    parts.push(batch.folderIntakeTruncatedDepth(MAX_TRAVERSAL_DEPTH));
+  }
+  if (result.truncatedByCount) {
+    parts.push(batch.folderIntakeTruncatedCount(MAX_TRAVERSAL_FILES));
+  }
+  if (result.usedFallback) {
+    parts.push(batch.folderIntakeFallback);
+  }
+
+  return parts.length > 0 ? parts.join(' · ') : null;
+}
+
 export interface OvbVerifierPanelProps {
   wasm: WasmState;
   /** Optional trust root JSON override; falls back to active TrustRootProvider profile when present. */
@@ -210,6 +261,7 @@ export function OvbVerifierPanel({
   onAnnounceResult,
   timeoutMs,
   verifyTimeoutMs,
+  directorySelectionSupported = supportsDirectorySelection(),
 }: OvbVerifierPanelProps) {
   const effectiveTimeoutMs = timeoutMs ?? verifyTimeoutMs ?? DEFAULT_EPHEMERAL_TIMEOUT_MS;
   const { catalog, locale } = useLocale();
@@ -235,10 +287,9 @@ export function OvbVerifierPanel({
   ]);
   const [selectedId, setSelectedId] = useState<string | null>('ovb-1');
   const [ovbError, setOvbError] = useState<MappedError<OvbErrorCategory> | null>(null);
+  const [folderIntakeNotice, setFolderIntakeNotice] = useState<string | null>(null);
   const [recoveryError, setRecoveryError] = useState<RecoveryErrorState | null>(null);
   const [isDraggingOvb, setIsDraggingOvb] = useState(false);
-  const [trustRootExpanded, setTrustRootExpanded] = useState(false);
-  const trustRootSelectRef = useRef<HTMLSelectElement | null>(null);
   const [queueTick, setQueueTick] = useState(0);
   const [batchProgress, setBatchProgress] = useState<{
     completed: number;
@@ -656,27 +707,27 @@ export function OvbVerifierPanel({
     }
   }, [wasm, queueTick, drainQueue]);
 
-  const enqueueFiles = useCallback(
-    (fileList: FileList | readonly File[] | null) => {
-      if (!fileList || fileList.length === 0) return;
-      const files = Array.from(fileList);
+  const enqueueDiscoveredFiles = useCallback(
+    (discovered: readonly DiscoveredOvbFile[]) => {
+      if (discovered.length === 0) return;
       cancelRequestedRef.current = false;
       setRecoveryError(null);
 
       const created: SessionBundleEntry[] = [];
       let lastValidationError: MappedError<OvbErrorCategory> | null = null;
 
-      for (const file of files) {
+      for (const { path, file } of discovered) {
+        const displayName = path || file.name;
         const id = `ovb-${nextEntryIdRef.current++}`;
         if (file.size === 0) {
           const mapped = mapOvbError(
-            new Error(`Empty file: ${file.name} (0 bytes)`),
+            new Error(`Empty file: ${displayName} (0 bytes)`),
             catalogRef.current,
           );
           lastValidationError = mapped;
           created.push({
             id,
-            name: file.name,
+            name: displayName,
             sizeBytes: file.size,
             status: 'error',
             report: null,
@@ -691,13 +742,13 @@ export function OvbVerifierPanel({
         }
         if (file.size > MAX_UPLOAD_BYTES) {
           const mapped = mapOvbError(
-            new Error(`File too large: ${file.name} (${formatBundleSize(file.size)}, max 32 MB)`),
+            new Error(`File too large: ${displayName} (${formatBundleSize(file.size)}, max 32 MB)`),
             catalogRef.current,
           );
           lastValidationError = mapped;
           created.push({
             id,
-            name: file.name,
+            name: displayName,
             sizeBytes: file.size,
             status: 'error',
             report: null,
@@ -713,7 +764,7 @@ export function OvbVerifierPanel({
 
         created.push({
           id,
-          name: file.name,
+          name: displayName,
           sizeBytes: file.size,
           status: 'queued',
           report: null,
@@ -737,27 +788,64 @@ export function OvbVerifierPanel({
     [updateEntries],
   );
 
+  const enqueueFiles = useCallback(
+    (fileList: FileList | readonly File[] | null) => {
+      if (!fileList || fileList.length === 0) return;
+      const files = Array.from(fileList);
+      enqueueDiscoveredFiles(files.map((file) => ({ path: file.name, file })));
+    },
+    [enqueueDiscoveredFiles],
+  );
+
   const onOvbInputChange = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => {
       const files = event.target.files ? Array.from(event.target.files) : [];
       event.target.value = '';
       if (files.length > 0) {
+        setFolderIntakeNotice(null);
         enqueueFiles(files);
       }
     },
     [enqueueFiles],
   );
 
+  const onOvbFolderInputChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => {
+      const files = event.target.files ? Array.from(event.target.files) : [];
+      event.target.value = '';
+      if (files.length === 0) return;
+      const result = collectOvbFromFileList(files, {
+        isDirectorySelection: true,
+        maxDepth: MAX_TRAVERSAL_DEPTH,
+        maxFiles: MAX_TRAVERSAL_FILES,
+      });
+      setFolderIntakeNotice(formatFolderIntakeNotice(result, catalogRef.current));
+      if (result.files.length > 0) {
+        enqueueDiscoveredFiles(result.files);
+      }
+    },
+    [enqueueDiscoveredFiles],
+  );
+
   const onOvbDrop = useCallback(
     (event: DragEvent<HTMLElement>) => {
       event.preventDefault();
       setIsDraggingOvb(false);
-      const files = event.dataTransfer.files ? Array.from(event.dataTransfer.files) : [];
-      if (files.length > 0) {
-        enqueueFiles(files);
-      }
+      const { dataTransfer } = event;
+      if (!dataTransfer) return;
+
+      void collectOvbFromDataTransfer(dataTransfer, {
+        maxDepth: MAX_TRAVERSAL_DEPTH,
+        maxFiles: MAX_TRAVERSAL_FILES,
+      }).then((result) => {
+        if (!mountedRef.current) return;
+        setFolderIntakeNotice(formatFolderIntakeNotice(result, catalogRef.current));
+        if (result.files.length > 0) {
+          enqueueDiscoveredFiles(result.files);
+        }
+      });
     },
-    [enqueueFiles],
+    [enqueueDiscoveredFiles],
   );
 
   const onReverifyEntry = useCallback(
@@ -860,6 +948,7 @@ export function OvbVerifierPanel({
     activeAbortRef.current = null;
     setBatchProgress(null);
     setOvbError(null);
+    setFolderIntakeNotice(null);
     setRecoveryError(null);
     updateEntries(() => []);
     setSelectedId(null);
@@ -870,33 +959,6 @@ export function OvbVerifierPanel({
     () => entries.find((item) => item.id === selectedId) ?? entries[0] ?? null,
     [entries, selectedId],
   );
-  const summary = useMemo(() => {
-    let passed = 0;
-    let failed = 0;
-    let pending = 0;
-    let staleCount = 0;
-    let reverifiableCount = 0;
-    for (const entry of entries) {
-      if (entry.status === 'verified') passed += 1;
-      else if (entry.status === 'failed' || entry.status === 'error') failed += 1;
-      else if (entry.status === 'queued' || entry.status === 'verifying') pending += 1;
-      if (entry.stale) staleCount += 1;
-      if (entry.originalBytes !== null) reverifiableCount += 1;
-    }
-    return {
-      total: entries.length,
-      passed,
-      failed,
-      pending,
-      staleCount,
-      reverifiableCount,
-    };
-  }, [entries]);
-  const passedPct = summary.total > 0 ? Math.round((summary.passed / summary.total) * 100) : 0;
-  const failedPct = summary.total > 0 ? Math.round((summary.failed / summary.total) * 100) : 0;
-  const ovbReport = selectedEntry?.report ?? null;
-  const ovbVerifying =
-    selectedEntry?.status === 'verifying' || selectedEntry?.status === 'queued' || tamperRunning;
 
   const onSimulateTamper = useCallback(
     (receiptIndex: number) => {
@@ -1300,8 +1362,47 @@ export function OvbVerifierPanel({
                 );
               }}
             </HiddenFileTrigger>
+            {directorySelectionSupported && (
+              <HiddenFileTrigger
+                directory
+                inputTestId="ovb-folder-input"
+                onChange={onOvbFolderInputChange}
+              >
+                {({ open }) => (
+                  <button
+                    type="button"
+                    className="ovb-btn ovb-btn--secondary"
+                    data-testid="btn-select-folder"
+                    onClick={open}
+                  >
+                    <FolderOpen size={16} strokeWidth={1.75} aria-hidden="true" />
+                    <span>{catalog.app.ovb.batch.selectFolderButton}</span>
+                  </button>
+                )}
+              </HiddenFileTrigger>
+            )}
           </div>
         </section>
+
+        {folderIntakeNotice !== null && (
+          <div
+            className="ovb-folder-intake-notice"
+            data-testid="ovb-folder-intake-notice"
+            role="status"
+            aria-live="polite"
+          >
+            <p className="ovb-folder-intake-notice__text">{folderIntakeNotice}</p>
+            <button
+              type="button"
+              className="ovb-error-banner__dismiss"
+              data-testid="btn-dismiss-folder-intake-notice"
+              aria-label={catalog.app.ovb.dismissErrorAriaLabel}
+              onClick={() => setFolderIntakeNotice(null)}
+            >
+              <X size={15} strokeWidth={2} aria-hidden="true" />
+            </button>
+          </div>
+        )}
 
         {ovbError !== null && (
           <div className="ovb-error-banner" data-testid="ovb-error-banner" role="alert">
