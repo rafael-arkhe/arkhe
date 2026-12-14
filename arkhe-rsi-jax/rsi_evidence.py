@@ -2627,9 +2627,7 @@ def sign_evidence_envelope(
                 f"Invalid neural_abstraction_certificate: {exc}",
                 reason=exc.reason,
             ) from exc
-        envelope_digest = compute_certified_envelope_digest(
-            bundle, neural_abstraction_certificate
-        )
+        envelope_digest = compute_certified_envelope_digest(bundle, neural_abstraction_certificate)
         signature = priv_key.sign(bytes.fromhex(envelope_digest))
         return {
             "attestation": {
@@ -2696,13 +2694,10 @@ def verify_evidence_envelope(
             )
         if env_keys != ENVELOPE_KEYS_ORDERED:
             raise SchemaValidationError(
-                f"Envelope keys mismatch: expected {ENVELOPE_KEYS_ORDERED}, "
-                f"got {env_keys}"
+                f"Envelope keys mismatch: expected {ENVELOPE_KEYS_ORDERED}, got {env_keys}"
             )
         if schema_version != ENVELOPE_SCHEMA_VERSION:
-            raise SchemaValidationError(
-                f"Unsupported envelope schema_version: {schema_version!r}"
-            )
+            raise SchemaValidationError(f"Unsupported envelope schema_version: {schema_version!r}")
     if not trusted_ed25519_pubkeys:
         raise SchemaValidationError(
             "Trusted Ed25519 public key list cannot be empty (fail closed)",
