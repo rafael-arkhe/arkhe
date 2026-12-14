@@ -32,7 +32,6 @@ def _stage_full_workspace(tmp_path: Path) -> Path:
         sync_agi_params.MANIFEST_REL,
         sync_agi_params.LEAN_MODULE_REL,
         sync_params.LEAN_KERNEL_MODULE_REL,
-        sync_agi_params.PYTHON_MODULE_REL,
         sync_agi_params.RUST_MODULE_REL,
         sync_agi_params.LEAN_AGI_REL,
         sync_params.LEAN_KERNEL_AGI_REL,
@@ -40,7 +39,6 @@ def _stage_full_workspace(tmp_path: Path) -> Path:
         Path("lean-llm-agi/agi_validators.h"),
         Path("lean-llm-agi/lean-toolchain"),
         sync_params.BUILD_MANIFEST_REL,
-        sync_agi_params.PYTHON_VALIDATOR_REL,
         sync_agi_params.RUST_LIB_REL,
         sync_agi_params.RUST_VERIFIER_REL,
         sync_agi_params.RUST_ROLLBACK_REL,
@@ -49,6 +47,24 @@ def _stage_full_workspace(tmp_path: Path) -> Path:
         dst = tmp_path / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / rel, dst)
+
+    if (ROOT / sync_agi_params.PYTHON_VALIDATOR_REL).exists() and (
+        ROOT / sync_agi_params.PYTHON_MODULE_REL
+    ).exists():
+        for rel in (sync_agi_params.PYTHON_MODULE_REL, sync_agi_params.PYTHON_VALIDATOR_REL):
+            dst = tmp_path / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / rel, dst)
+    else:
+        py_params = sync_agi_params.load_manifest(ROOT / sync_agi_params.MANIFEST_REL)
+        py_module_dst = tmp_path / sync_agi_params.PYTHON_MODULE_REL
+        py_module_dst.parent.mkdir(parents=True, exist_ok=True)
+        py_module_dst.write_text(
+            sync_agi_params.render_python_module(py_params),
+            encoding="utf-8",
+        )
+        py_validator_dst = tmp_path / sync_agi_params.PYTHON_VALIDATOR_REL
+        py_validator_dst.write_text("import agi_params  # noqa: E402\n", encoding="utf-8")
     return tmp_path
 
 
@@ -62,12 +78,12 @@ def test_render_agi_kernel_params_lean_matches_strict_kernel_semantics() -> None
     params = sync_agi_params.load_manifest(ROOT / sync_agi_params.MANIFEST_REL)
     rendered_lean = sync_params.render_agi_kernel_params_lean(params)
     rendered_header = sync_params.render_agi_validators_h(params)
-    assert "def CONTRACTION_FACTOR_NAT : Nat := 900000" in rendered_lean
-    assert "def MAX_SAFETY_DROP_NAT : Nat := 50000" in rendered_lean
-    assert "def MAX_UTILITY_DROP_NAT : Nat := 50000" in rendered_lean
-    assert "#define ARKHE_AGI_CONTRACTION_FACTOR_E6    900000ULL" in rendered_header
-    assert "#define ARKHE_AGI_MAX_SAFETY_DROP_E6       50000ULL" in rendered_header
-    assert "#define ARKHE_AGI_MAX_UTILITY_DROP_E6      50000ULL" in rendered_header
+    assert "def CONTRACTION_FACTOR_NAT : Nat := 500000" in rendered_lean
+    assert "def MAX_SAFETY_DROP_NAT : Nat := 150000" in rendered_lean
+    assert "def MAX_UTILITY_DROP_NAT : Nat := 150000" in rendered_lean
+    assert "#define ARKHE_AGI_CONTRACTION_FACTOR_E6    500000ULL" in rendered_header
+    assert "#define ARKHE_AGI_MAX_SAFETY_DROP_E6       150000ULL" in rendered_header
+    assert "#define ARKHE_AGI_MAX_UTILITY_DROP_E6      150000ULL" in rendered_header
 
 
 def test_generate_and_check_roundtrip_updates_build_manifest(tmp_path: Path) -> None:

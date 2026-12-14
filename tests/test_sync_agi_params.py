@@ -64,14 +64,12 @@ def _stage_minimal_repo(tmp_path: Path) -> Path:
         sync_agi_params.LEAN_MODULE_REL,
         sync_agi_params.LEAN_KERNEL_MODULE_REL,
         sync_agi_params.C_HEADER_REL,
-        sync_agi_params.PYTHON_MODULE_REL,
         sync_agi_params.RUST_MODULE_REL,
         sync_agi_params.LEAN_AGI_REL,
         sync_agi_params.LEAN_AGI_KERNEL_REL,
         sync_agi_params.LEAN_LAKEFILE_REL,
         Path("lean-llm-agi/lean-toolchain"),
         Path("lean-llm-agi/build-manifest.json"),
-        sync_agi_params.PYTHON_VALIDATOR_REL,
         sync_agi_params.RUST_LIB_REL,
         sync_agi_params.RUST_VERIFIER_REL,
         sync_agi_params.RUST_ROLLBACK_REL,
@@ -80,6 +78,24 @@ def _stage_minimal_repo(tmp_path: Path) -> Path:
         dst = tmp_path / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / rel, dst)
+
+    if (ROOT / sync_agi_params.PYTHON_VALIDATOR_REL).exists() and (
+        ROOT / sync_agi_params.PYTHON_MODULE_REL
+    ).exists():
+        for rel in (sync_agi_params.PYTHON_MODULE_REL, sync_agi_params.PYTHON_VALIDATOR_REL):
+            dst = tmp_path / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / rel, dst)
+    else:
+        py_params = sync_agi_params.load_manifest(ROOT / sync_agi_params.MANIFEST_REL)
+        py_module_dst = tmp_path / sync_agi_params.PYTHON_MODULE_REL
+        py_module_dst.parent.mkdir(parents=True, exist_ok=True)
+        py_module_dst.write_text(
+            sync_agi_params.render_python_module(py_params),
+            encoding="utf-8",
+        )
+        py_validator_dst = tmp_path / sync_agi_params.PYTHON_VALIDATOR_REL
+        py_validator_dst.write_text("import agi_params  # noqa: E402\n", encoding="utf-8")
     return tmp_path
 
 
@@ -237,3 +253,45 @@ def test_rejects_invalid_kernel_bounds(
 
     with pytest.raises(ValueError, match=pattern):
         sync_agi_params.load_manifest(bad_manifest)
+
+
+def test_generated_modules_export_neural_certificate_constants() -> None:
+    params = sync_agi_params.load_manifest(ROOT / sync_agi_params.MANIFEST_REL)
+    py_content = sync_agi_params.render_python_module(params)
+    for expected in (
+        "MAX_SPECTRAL_NORM: float = 2.51",
+        "MAX_LIPSCHITZ_BOUND: float = 10.0",
+        "MAX_IBP_RADIUS: float = 0.5",
+        "MAX_META_DRIFT: float = 5.0",
+        "MAX_SPECTRAL_NORM_E6: int = 2510000",
+        "MAX_LIPSCHITZ_BOUND_E6: int = 10000000",
+        "MAX_IBP_RADIUS_E6: int = 500000",
+        "MAX_META_DRIFT_E6: int = 5000000",
+        '"max_spectral_norm": 2.51,',
+        '"max_lipschitz_bound": 10.0,',
+        '"max_ibp_radius": 0.5,',
+        '"max_meta_drift": 5.0,',
+    ):
+        assert expected in py_content
+
+    kernel_content = (ROOT / sync_agi_params.LEAN_KERNEL_MODULE_REL).read_text(encoding="utf-8")
+    for expected in (
+        "def MAX_SPECTRAL_NORM_NAT : Nat := 2510000",
+        "def MAX_SPECTRAL_NORM_U64 : UInt64 := 2510000",
+        "def MAX_LIPSCHITZ_BOUND_NAT : Nat := 10000000",
+        "def MAX_LIPSCHITZ_BOUND_U64 : UInt64 := 10000000",
+        "def MAX_IBP_RADIUS_NAT : Nat := 500000",
+        "def MAX_IBP_RADIUS_U64 : UInt64 := 500000",
+        "def MAX_META_DRIFT_NAT : Nat := 5000000",
+        "def MAX_META_DRIFT_U64 : UInt64 := 5000000",
+    ):
+        assert expected in kernel_content
+
+    rust_content = (ROOT / sync_agi_params.RUST_MODULE_REL).read_text(encoding="utf-8")
+    for expected in (
+        "pub const MAX_SPECTRAL_NORM: f64 = 2.51;",
+        "pub const MAX_LIPSCHITZ_BOUND: f64 = 10.0;",
+        "pub const MAX_IBP_RADIUS: f64 = 0.5;",
+        "pub const MAX_META_DRIFT: f64 = 5.0;",
+    ):
+        assert expected in rust_content

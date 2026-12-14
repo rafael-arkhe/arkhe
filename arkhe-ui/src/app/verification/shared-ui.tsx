@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { type MappedError, mapWasmLoadError } from '../error-mapper';
 import type { VerifyApi } from '../verify-adapter';
 
-export { TechnicalDetails, type TechnicalDetailsProps } from '@arkhe/ui';
+export { TechnicalDetails } from '@arkhe/ui';
 
 export type WasmState =
   | { kind: 'loading' }

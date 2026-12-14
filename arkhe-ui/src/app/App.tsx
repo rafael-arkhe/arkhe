@@ -19,8 +19,15 @@ function AppShell() {
   const { announce } = useLiveAnnouncer();
   const [mode, setMode] = useState<VerifierMode>('ovb');
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [legacyTrustRootJson, setLegacyTrustRootJson] = useState(activeProfile.trustRootJson);
   const topbarTriggerRef = useRef<HTMLButtonElement | null>(null);
   const { wasm, onRetryWasm, onRestartVerifier } = useWasmVerifier();
+
+  useEffect(() => {
+    if (activeProfile.id) {
+      setLegacyTrustRootJson(activeProfile.trustRootJson);
+    }
+  }, [activeProfile.id, activeProfile.trustRootJson]);
 
   const openTrustRoots = useCallback(() => {
     setDrawerOpen(true);
@@ -142,10 +149,20 @@ function AppShell() {
           <LegacyAttestationPanel
             wasm={wasm}
             initialAttestationJson={VALID_SAMPLE_ATTESTATION_JSON}
-            trustRootJson={activeProfile.trustRootJson}
+            trustRootJson={legacyTrustRootJson}
+            onTrustRootJsonChange={setLegacyTrustRootJson}
             trustRootProfilesSlot={
-              <TrustRootSelector verifyApi={wasm.kind === 'ready' ? wasm.api : null} />
+              <TrustRootSelector
+                verifyApi={wasm.kind === 'ready' ? wasm.api : null}
+                trustRootJson={legacyTrustRootJson}
+                onTrustRootJsonChange={setLegacyTrustRootJson}
+              />
             }
+            onAnnounceResult={(message) => {
+              if (message) {
+                announce(message, 'polite');
+              }
+            }}
           />
         </TabPanel>
 

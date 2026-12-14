@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -32,6 +33,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 ALLOWED_AXIOMS = frozenset({"propext", "Classical.choice", "Quot.sound"})
+LAKEFILE_NAMES = ("lakefile.toml", "lakefile.lean")
 
 FORBIDDEN_KEYWORD_RE = re.compile(r"\b(axiom|sorry|admit)\b")
 THEOREM_HEADER_RE = re.compile(
@@ -118,16 +120,28 @@ def _display_path(path: Path, root: Path) -> str:
         return path.as_posix()
 
 
+def _is_nested_lake_package(directory: Path) -> bool:
+    return any((directory / name).exists() for name in LAKEFILE_NAMES)
+
+
 def discover_package_lean_files(pkg_dir: Path) -> list[Path]:
-    """Return sorted ``.lean`` proof files inside ``pkg_dir`` (excluding ``.lake``)."""
+    """Return sorted ``.lean`` proof files inside ``pkg_dir``.
+
+    Excludes ``.lake`` build/dependency trees, ``lakefile.lean``, and any
+    nested Lake packages (subdirectories containing ``lakefile.toml`` or
+    ``lakefile.lean``).
+    """
     files: list[Path] = []
-    for path in sorted(pkg_dir.rglob("*.lean")):
-        if ".lake" in path.parts:
-            continue
-        if path.name == "lakefile.lean":
-            continue
-        files.append(path)
-    return files
+    for dirpath, dirnames, filenames in os.walk(pkg_dir):
+        current = Path(dirpath)
+        dirnames[:] = [
+            d for d in dirnames if d != ".lake" and not _is_nested_lake_package(current / d)
+        ]
+        for filename in filenames:
+            if not filename.endswith(".lean") or filename == "lakefile.lean":
+                continue
+            files.append(current / filename)
+    return sorted(files)
 
 
 def scan_files_for_unsound_syntax(files: list[Path], root: Path) -> list[str]:
@@ -166,16 +180,36 @@ def audit_kernel_axioms(pkg_dir: Path, files: list[Path]) -> tuple[list[str], st
     """
     olean_root = pkg_dir / ".lake" / "build" / "lib" / "lean"
     modules: list[str] = []
+    missing_oleans: list[tuple[str, Path, Path]] = []
     for lean_file in files:
         rel = lean_file.resolve().relative_to(pkg_dir.resolve())
+        mod_name = _module_name_for_file(pkg_dir, lean_file)
         olean_path = olean_root / rel.with_suffix(".olean")
         if olean_path.exists():
-            modules.append(_module_name_for_file(pkg_dir, lean_file))
+            modules.append(mod_name)
+        else:
+            missing_oleans.append((mod_name, rel, olean_path))
+
+    if missing_oleans:
+        errors = [
+            f"{rel.as_posix()}: missing built .olean artifact for module '{mod_name}' "
+            f"(expected {olean_path}; ensure it is included in lakefile defaultTargets "
+            "or imported by a built target and run `lake build`)"
+            for mod_name, rel, olean_path in missing_oleans
+        ]
+        if not modules:
+            errors.insert(
+                0,
+                f"{pkg_dir}: no built .olean modules found under {olean_root} "
+                "(run `lake build` before auditing kernel axioms)",
+            )
+        return errors, ""
 
     if not modules:
         return [
-            f"{pkg_dir}: no built .olean modules found under {olean_root} "
-            "(run `lake build` before auditing kernel axioms)"
+            f"{pkg_dir}: missing built .olean artifact for module '{mod}' ({rel.as_posix()}); "
+            "ensure the file is reachable from lakefile.toml defaultTargets and run `lake build`"
+            for mod, rel in missing_oleans
         ], ""
 
     import_lines = ["import Lean"] + [f"import {mod}" for mod in modules]
