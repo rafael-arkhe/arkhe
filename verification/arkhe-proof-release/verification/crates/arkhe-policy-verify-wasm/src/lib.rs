@@ -175,21 +175,65 @@ pub fn verify_ml_dsa_65(
     }
 }
 
-/// Verify a BLAKE3 MMR proof offline; anchoring transport is not an authority.
-#[wasm_bindgen]
-pub fn verify_mmr(
-    leaf: &[u8],
-    leaf_count: u32,
-    proof_json: &str,
-    root: &[u8],
-) -> Result<bool, JsValue> {
-    let proof: Vec<arkhe_verify_core::mmr::ProofStep> =
-        serde_json::from_str(proof_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+fn verify_mmr_inner(leaf: &[u8], proof_json: &str, root: &[u8]) -> Result<bool, String> {
+    if proof_json.len() > 65_536 {
+        return Err("MMR proof JSON too large".into());
+    }
+    let proof: arkhe_verify_core::mmr::InclusionProof =
+        serde_json::from_str(proof_json).map_err(|e| e.to_string())?;
     let root: [u8; 32] = root
         .try_into()
-        .map_err(|_| JsValue::from_str("root must be 32 bytes"))?;
-    arkhe_verify_core::mmr::verify_proof(leaf, leaf_count as usize, &proof, &root)
-        .map_err(|e| JsValue::from_str(&e.to_string()))
+        .map_err(|_| "root must be 32 bytes".to_string())?;
+    let result = if let Ok(leaf_32) = <&[u8; 32]>::try_from(leaf) {
+        arkhe_verify_core::mmr::verify_inclusion_proof_checked(leaf_32, &proof, &root)
+    } else {
+        arkhe_verify_core::mmr::verify_inclusion_proof_bytes_checked(leaf, &proof, &root)
+    };
+    match result {
+        Ok(()) => Ok(true),
+        Err(arkhe_verify_core::mmr::MmrError::RootMismatch) => Ok(false),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn verify_mmr_consistency_v2_inner(
+    old_root: &[u8],
+    new_root: &[u8],
+    proof_json: &str,
+) -> Result<bool, String> {
+    if proof_json.len() > 65_536 {
+        return Err("MMR consistency proof JSON too large".into());
+    }
+    let old_root: [u8; 32] = old_root
+        .try_into()
+        .map_err(|_| "old_root must be 32 bytes".to_string())?;
+    let new_root: [u8; 32] = new_root
+        .try_into()
+        .map_err(|_| "new_root must be 32 bytes".to_string())?;
+    let proof: arkhe_verify_core::mmr::ConsistencyProof =
+        serde_json::from_str(proof_json).map_err(|e| e.to_string())?;
+    match arkhe_verify_core::mmr::verify_consistency_proof_checked(&old_root, &new_root, &proof) {
+        Ok(()) => Ok(true),
+        Err(arkhe_verify_core::mmr::MmrError::RootMismatch) => Ok(false),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// Verify an `AKG-MMR-v2` BLAKE3 MMR inclusion proof offline; anchoring transport is not an authority.
+#[wasm_bindgen]
+pub fn verify_mmr(leaf: &[u8], proof_json: &str, root: &[u8]) -> Result<bool, JsValue> {
+    verify_mmr_inner(leaf, proof_json, root).map_err(|e| JsValue::from_str(&e))
+}
+
+/// Verify an `AKG-MMR-v2` M-to-N consistency proof offline.
+#[wasm_bindgen]
+pub fn verify_mmr_consistency_v2(
+    old_root: &[u8],
+    new_root: &[u8],
+    proof_json: &str,
+) -> Result<bool, JsValue> {
+    verify_mmr_consistency_v2_inner(old_root, new_root, proof_json)
+        .map_err(|e| JsValue::from_str(&e))
 }
 /// Synthetic CIN-like evidence only. Does not verify government identity or anchoring.
 #[wasm_bindgen]
@@ -227,4 +271,57 @@ pub fn verify_gov_lifecycle(
     let context = serde_json::from_str(context_json).map_err(fail)?;
     arkhe_verify_core::gov_lifecycle::verify(&receipt, &trust, &context)
         .map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verify_mmr_accepts_akg_mmr_v2_and_rejects_unversioned_v1() {
+        let mut mmr = arkhe_verify_core::mmr::Mmr::new();
+        let leaves: Vec<[u8; 32]> = (1..=5u8)
+            .map(|i| {
+                let mut leaf = [0u8; 32];
+                leaf[31] = i;
+                mmr.append(leaf);
+                leaf
+            })
+            .collect();
+        let root = mmr.root();
+        let proof = mmr.generate_proof(2).expect("v2 proof");
+        let proof_json = serde_json::to_string(&proof).expect("serialize proof");
+
+        assert_eq!(verify_mmr_inner(&leaves[2], &proof_json, &root), Ok(true));
+        assert_eq!(
+            verify_mmr_inner(&[0xffu8; 32], &proof_json, &root),
+            Ok(false)
+        );
+
+        // Unversioned v1 ProofStep array must fail closed.
+        let v1_json = r#"[{"kind":"node","direction":"right","hash":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}]"#;
+        assert!(verify_mmr_inner(&leaves[2], v1_json, &root).is_err());
+
+        // Non-v2 profile must fail closed.
+        let mut wrong_profile = proof.clone();
+        wrong_profile.profile = "arkhe-mmr@1".to_string();
+        let wrong_profile_json = serde_json::to_string(&wrong_profile).expect("serialize");
+        assert!(verify_mmr_inner(&leaves[2], &wrong_profile_json, &root).is_err());
+
+        // Consistency proof v2.
+        let mut old_mmr = arkhe_verify_core::mmr::Mmr::new();
+        for leaf in &leaves[..3] {
+            old_mmr.append(*leaf);
+        }
+        let consistency = mmr.generate_consistency_proof(3).expect("v2 consistency");
+        let consistency_json = serde_json::to_string(&consistency).expect("serialize");
+        assert_eq!(
+            verify_mmr_consistency_v2_inner(&old_mmr.root(), &root, &consistency_json),
+            Ok(true)
+        );
+        assert_eq!(
+            verify_mmr_consistency_v2_inner(&old_mmr.root(), &[0u8; 32], &consistency_json),
+            Ok(false)
+        );
+    }
 }
