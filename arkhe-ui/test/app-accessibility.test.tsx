@@ -11,20 +11,13 @@ import type {
 } from '../src/app/gguf-adapter';
 import type {
   CheckForUpdateOptions,
-  UpdateInstallResult,
   UpdateCheck,
   UpdateDownloadProgress,
   UpdateInfo,
+  UpdateInstallResult,
 } from '../src/app/updater-adapter';
 import type { AttestationReport, VerifyApi } from '../src/app/verify-adapter';
 import { cleanupAll, click, render } from './render';
-
-function must<T>(value: T | null | undefined): T {
-  if (value == null) {
-    throw new Error('Expected element to exist');
-  }
-  return value;
-}
 
 const loadVerifyMock = vi.fn<() => Promise<VerifyApi>>();
 
@@ -82,13 +75,6 @@ import {
   UPDATE_CHECK_TIMEOUT_MS,
 } from '../src/app/DesktopApp';
 import { ErrorBoundary } from '../src/app/ErrorBoundary';
-
-function must<T>(value: T | null | undefined): T {
-  if (value == null) {
-    throw new Error('Expected non-null value in test');
-  }
-  return value;
-}
 
 function createDeferred<T>() {
   let resolve!: (value: T) => void;

@@ -1,32 +1,19 @@
-# NV-Diamond / UEP — Speculative R&D (NOT part of the RTL deliverable)
+# NV-Diamond / UEP — P&D Especulativa (NÃO faz parte da entrega RTL)
 
-**Status:** L3 speculation. Quarantined here on purpose (checklist item **S9**) so it
-does not leak into the synthesizable AFE/CORDIC engineering, which is L0.
+**Status:** especulação L3. Mantida em quarentena aqui propositalmente (item **S9** da lista de verificação) para não vazar para a engenharia sintetizável de AFE/CORDIC, que está em nível L0.
 
-## Why this is separated
+## Por que este documento está separado
 
-The "NV Diamond ↔ Arkhe" mapping (SUBSTRATE↔diamond lattice, UEP↔exceptional
-point, `band_iso`↔spin dynamics, `hfaith`↔T₂ coherence) is **analogy**, not
-engineering. None of it is checkable against a testbench, a datasheet, or a
-measurement, and none of it produces a bit that the SoC computes. Mixing it into
-`afe_smith_cordic.sv` or the `domain_d` contract would make a physically
-meaningful signal (`1 - |Γ|²`) look like it inherits validation it does not have.
+O mapeamento "NV Diamond ↔ Arkhe" (`SUBSTRATE`↔rede de diamante, `UEP`↔ponto excepcional, `band_iso`↔dinâmica de spin, `hfaith`↔coerência T₂) é **analogia**, não engenharia. Nada disso é verificável em testbench, folha de dados ou medição física, e nada disso produz um único bit computado pelo SoC. Misturar essa analogia em `afe_smith_cordic.sv` ou no contrato `domain_d` faria um sinal fisicamente significativo (`1 - |Γ|²`) parecer herdar uma validação que não possui.
 
-## What would make any of it real (bar to clear before promotion to L1)
+## O que tornaria isso real (critérios para promoção a L1)
 
-1. A concrete, measured quantity from an NV device (e.g. contrast, T₂*, ODMR
-   linewidth) with units and an instrument, not a metaphor.
-2. A defined map from that quantity to a specific SoC register with a Q-format,
-   the same way `afe_smith_cordic` maps I/Q → `domain_d[i]` in Q16.16.
-3. A falsifiable prediction: "if X changes, register Y changes by Z," testable
-   without appealing to the analogy.
+1. Uma grandeza concreta e medida em um dispositivo NV (por exemplo, contraste, T₂*, largura de linha ODMR) com unidades e instrumento definidos, não uma metáfora.
+2. Um mapeamento definido dessa grandeza para um registrador específico do SoC com formato Q, da mesma forma que `afe_smith_cordic` mapeia I/Q → `domain_d[i]` em Q16.16.
+3. Uma previsão falseável: "se X mudar, o registrador Y muda em Z", testável sem recorrer à analogia.
 
-Until all three exist, this document is a notebook, not a spec. Do not cite it as
-support for the AFE datapath.
+Enquanto os três critérios não existirem, este documento é um caderno de notas, não uma especificação. Não o cite como suporte para o datapath de AFE.
 
-## Salvageable kernel (if anything)
+## Núcleo aproveitável (se houver)
 
-The only non-fictional thread is generic: *if* a future revision adds a real
-magnetometry front-end, its digitized output could be routed through the same
-CORDIC/`domain_d` plumbing. That is a plumbing statement about the existing RTL,
-not a claim about diamond physics.
+O único fio não ficcional é genérico: *caso* uma revisão futura adicione um front-end real de magnetometria, sua saída digitalizada poderia ser roteada pelo mesmo encanamento CORDIC/`domain_d`. Trata-se de uma afirmação de encanamento sobre o RTL existente, não de uma afirmação sobre física do diamante.

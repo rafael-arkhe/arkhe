@@ -558,6 +558,7 @@ impl TryFrom<pb::TeeAttestationEvidence> for TeeAttestationEvidence {
             enclave_measurement_hex: p.enclave_measurement_hex,
             report_data_hex: p.report_data_hex,
             attestation_chain_sig_hex: p.attestation_chain_sig_hex,
+            tdx_quote_bytes: None,
         })
     }
 }

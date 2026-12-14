@@ -69,3 +69,15 @@ pub const META_MAX_GENERALIZATION_GAP: f64 = 0.1;
 
 /// Erro máximo admissível de intervenção causal `do` (`causal_intervention_max_error`).
 pub const CAUSAL_INTERVENTION_MAX_ERROR: f64 = 0.05;
+
+/// Teto de norma espectral por matriz em checkpoints RSI (`max_spectral_norm`).
+pub const MAX_SPECTRAL_NORM: f64 = 2.51;
+
+/// Teto da constante de Lipschitz do operador `R_operator` (`max_lipschitz_bound`).
+pub const MAX_LIPSCHITZ_BOUND: f64 = 10.0;
+
+/// Teto do raio do envelope IBP de saída de `R_operator` (`max_ibp_radius`).
+pub const MAX_IBP_RADIUS: f64 = 0.5;
+
+/// Teto da testemunha de deriva de meta-gradiente (`max_meta_drift`).
+pub const MAX_META_DRIFT: f64 = 5.0;

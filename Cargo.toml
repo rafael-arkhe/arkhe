@@ -171,6 +171,7 @@ subtle = "2.6"
 bs58 = "0.5"
 serde-big-array = "0.5"
 nalgebra = { version = "0.33", features = ["serde-serialize"] }
+arkhe-verify-primitives = { path = "safe-core-monorepo/crates/arkhe-verify-primitives", version = "0.1.0" }
 
 [workspace.lints.rust]
 unsafe_code = "warn"
