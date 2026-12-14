@@ -48,10 +48,24 @@ def _stage_full_workspace(tmp_path: Path) -> Path:
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / rel, dst)
 
+    neural_dst = tmp_path / sync_agi_params.LEAN_NEURAL_ABSTRACTION_REL
+    if (ROOT / sync_agi_params.LEAN_NEURAL_ABSTRACTION_REL).exists():
+        shutil.copy2(ROOT / sync_agi_params.LEAN_NEURAL_ABSTRACTION_REL, neural_dst)
+    else:
+        neural_dst.write_text(
+            "import AGIParams\n-- AGIKernelParams.MAX_SPECTRAL_NORM_NAT\n",
+            encoding="utf-8",
+        )
+
     if (ROOT / sync_agi_params.PYTHON_VALIDATOR_REL).exists() and (
         ROOT / sync_agi_params.PYTHON_MODULE_REL
     ).exists():
-        for rel in (sync_agi_params.PYTHON_MODULE_REL, sync_agi_params.PYTHON_VALIDATOR_REL):
+        for rel in (
+            sync_agi_params.PYTHON_MODULE_REL,
+            sync_agi_params.PYTHON_VALIDATOR_REL,
+            sync_agi_params.PYTHON_SMT_AUDIT_REL,
+            sync_agi_params.PYTHON_NEURAL_CERT_REL,
+        ):
             dst = tmp_path / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / rel, dst)
@@ -65,6 +79,14 @@ def _stage_full_workspace(tmp_path: Path) -> Path:
         )
         py_validator_dst = tmp_path / sync_agi_params.PYTHON_VALIDATOR_REL
         py_validator_dst.write_text("import agi_params  # noqa: E402\n", encoding="utf-8")
+        (tmp_path / sync_agi_params.PYTHON_SMT_AUDIT_REL).write_text(
+            "import agi_params\n_ = agi_params.MAX_IBP_RADIUS\n",
+            encoding="utf-8",
+        )
+        (tmp_path / sync_agi_params.PYTHON_NEURAL_CERT_REL).write_text(
+            "import agi_params\n_ = agi_params.MAX_IBP_RADIUS_E6\n",
+            encoding="utf-8",
+        )
     return tmp_path
 
 
@@ -81,9 +103,17 @@ def test_render_agi_kernel_params_lean_matches_strict_kernel_semantics() -> None
     assert "def CONTRACTION_FACTOR_NAT : Nat := 500000" in rendered_lean
     assert "def MAX_SAFETY_DROP_NAT : Nat := 150000" in rendered_lean
     assert "def MAX_UTILITY_DROP_NAT : Nat := 150000" in rendered_lean
+    assert "def MAX_SPECTRAL_NORM_NAT : Nat := 2510000" in rendered_lean
+    assert "def MAX_LIPSCHITZ_BOUND_NAT : Nat := 10000000" in rendered_lean
+    assert "def MAX_IBP_RADIUS_NAT : Nat := 500000" in rendered_lean
+    assert "def MAX_META_DRIFT_NAT : Nat := 5000000" in rendered_lean
     assert "#define ARKHE_AGI_CONTRACTION_FACTOR_E6    500000ULL" in rendered_header
     assert "#define ARKHE_AGI_MAX_SAFETY_DROP_E6       150000ULL" in rendered_header
     assert "#define ARKHE_AGI_MAX_UTILITY_DROP_E6      150000ULL" in rendered_header
+    assert "#define ARKHE_AGI_MAX_SPECTRAL_NORM_E6     2510000ULL" in rendered_header
+    assert "#define ARKHE_AGI_MAX_LIPSCHITZ_BOUND_E6   10000000ULL" in rendered_header
+    assert "#define ARKHE_AGI_MAX_IBP_RADIUS_E6        500000ULL" in rendered_header
+    assert "#define ARKHE_AGI_MAX_META_DRIFT_E6        5000000ULL" in rendered_header
 
 
 def test_generate_and_check_roundtrip_updates_build_manifest(tmp_path: Path) -> None:
@@ -196,8 +226,14 @@ def test_explicit_kernel_keys_tune_independently_of_perturbation_and_step_delta(
         (sync_zeno_params.LEAN_PERCOLATION_REL, "import ZenoParams"),
         (sync_agi_params.LEAN_AGI_REL, "import AGIParams"),
         (sync_params.LEAN_KERNEL_AGI_REL, "import AGIKernelParams"),
+        (sync_agi_params.LEAN_NEURAL_ABSTRACTION_REL, "import AGIParams"),
+        (sync_agi_params.LEAN_NEURAL_ABSTRACTION_REL, "AGIKernelParams.MAX_SPECTRAL_NORM_NAT"),
         (sync_agi_params.LEAN_LAKEFILE_REL, 'name = "AGIKernelParams"'),
         (sync_agi_params.PYTHON_VALIDATOR_REL, "import agi_params"),
+        (sync_agi_params.PYTHON_SMT_AUDIT_REL, "import agi_params"),
+        (sync_agi_params.PYTHON_SMT_AUDIT_REL, "agi_params.MAX_IBP_RADIUS"),
+        (sync_agi_params.PYTHON_NEURAL_CERT_REL, "import agi_params"),
+        (sync_agi_params.PYTHON_NEURAL_CERT_REL, "agi_params.MAX_IBP_RADIUS_E6"),
         (sync_agi_params.RUST_LIB_REL, "pub mod agi_params;"),
     ],
 )
@@ -210,6 +246,21 @@ def test_missing_wiring_fails_deterministically(
     assert needle in content
     consumer.write_text(content.replace(needle, ""), encoding="utf-8")
     assert sync_params.main(["--check", "--root", str(ws)]) == 1
+
+
+def test_wiring_rules_cover_neural_certificate_consumers_and_registry_parity() -> None:
+    wired_consumers = {
+        rule.consumer_rel for rule in sync_params.WIRING_RULES if rule.scope == "agi"
+    }
+    assert sync_agi_params.LEAN_NEURAL_ABSTRACTION_REL in wired_consumers
+    assert sync_agi_params.PYTHON_SMT_AUDIT_REL in wired_consumers
+    assert sync_agi_params.PYTHON_NEURAL_CERT_REL in wired_consumers
+
+    params = sync_agi_params.load_manifest(ROOT / sync_agi_params.MANIFEST_REL)
+    assert tuple(params.keys()) == tuple(spec.key for spec in sync_agi_params.PARAM_REGISTRY)
+    expected_targets = 5 if sync_params._has_local_python_rsi_package(ROOT) else 4
+    targets = sync_params.build_targets(ROOT, scope="agi")
+    assert len(targets) == expected_targets
 
 
 def test_governance_c_matrix_coverage_passes_and_detects_removed_kernel(tmp_path: Path) -> None:
