@@ -10,6 +10,13 @@
     "{{locale}}"
   ],
   "docsLanguageIgnoreGlobs": [],
+  "governedDocGlobs": [
+    "arkhe-monorepo/avalon/**",
+    "arkhe-monorepo/data_reports/**",
+    "arkhe-monorepo/docs/**",
+    "arkhe-soc-rtl/docs/**",
+    "safe-core-monorepo/docs/**"
+  ],
   "lexiconSourceExtensions": [
     ".ts",
     ".tsx",
