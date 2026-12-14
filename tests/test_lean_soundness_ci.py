@@ -22,8 +22,9 @@ def _run(cmd: list[str], cwd: Path = ROOT) -> subprocess.CompletedProcess[str]:
 def test_coverage_passes_on_repository() -> None:
     proc = _run([sys.executable, str(COVERAGE_SCRIPT)])
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "all 24/24 Lake packages" in proc.stdout
-    assert ".lean files are accounted for" in proc.stdout
+    assert "all 20/20 Lake packages" in proc.stdout
+    assert "all 58 .lean files are accounted for" in proc.stdout
+    assert "(57 in Lake packages, 1 standalone: 1 migrate, 0 archive)" in proc.stdout
 
 
 def test_coverage_emit_matrix_emits_all_and_filtered_packages() -> None:
@@ -31,10 +32,10 @@ def test_coverage_emit_matrix_emits_all_and_filtered_packages() -> None:
     assert proc.returncode == 0, proc.stdout + proc.stderr
     payload = json.loads(proc.stdout)
     include = payload["include"]
-    assert len(include) == 24
+    assert len(include) == 20
     assert {"path": "lean-llm-agi", "mathlib": True} in include
     assert {"path": "src/Governance", "mathlib": False} in include
-    assert "all 24/24 Lake packages" in proc.stderr
+    assert "all 20/20 Lake packages" in proc.stderr
 
     filtered = _run(
         [sys.executable, str(COVERAGE_SCRIPT), "--emit-matrix", "--package", "lean-llm-agi"]
@@ -238,7 +239,9 @@ def _init_minimal_coverage_repo(tmp_path: Path, packages: list[dict[str, object]
     )
 
 
-def test_coverage_rejects_unbuilt_package_file_and_allows_transitive_imports(tmp_path: Path) -> None:
+def test_coverage_rejects_unbuilt_package_file_and_allows_transitive_imports(
+    tmp_path: Path,
+) -> None:
     _init_minimal_coverage_repo(tmp_path, [{"path": "pkg", "mathlib": False}])
     pkg_dir = tmp_path / "pkg"
     (pkg_dir / "Sub").mkdir(parents=True)
@@ -249,9 +252,13 @@ def test_coverage_rejects_unbuilt_package_file_and_allows_transitive_imports(tmp
         '[[lean_exe]]\nname = "run_cli"\nroot = "CliEntry"\n',
         encoding="utf-8",
     )
-    (pkg_dir / "RootLib.lean").write_text("import Sub.Helper\ntheorem ok : 1 = 1 := rfl\n", encoding="utf-8")
+    (pkg_dir / "RootLib.lean").write_text(
+        "import Sub.Helper\ntheorem ok : 1 = 1 := rfl\n", encoding="utf-8"
+    )
     (pkg_dir / "Sub" / "Helper.lean").write_text("def h : Nat := 1\n", encoding="utf-8")
-    (pkg_dir / "CliEntry.lean").write_text("import RootLib\ndef main : IO Unit := pure ()\n", encoding="utf-8")
+    (pkg_dir / "CliEntry.lean").write_text(
+        "import RootLib\ndef main : IO Unit := pure ()\n", encoding="utf-8"
+    )
 
     ok_proc = _run([sys.executable, str(COVERAGE_SCRIPT), "--root", str(tmp_path)])
     assert ok_proc.returncode == 0, ok_proc.stdout + ok_proc.stderr
@@ -303,22 +310,68 @@ def test_coverage_handles_nested_lake_packages_without_false_positives(tmp_path:
     assert "Lake package 'parent'" not in fail_proc.stdout
 
 
+def test_auditor_rejects_missing_olean_for_unbuilt_package_file(tmp_path: Path) -> None:
+    pkg = tmp_path / "pkg"
+    (pkg / "Sub").mkdir(parents=True)
+    (pkg / "lakefile.toml").write_text('name = "pkg"\n', encoding="utf-8")
+    (pkg / "Built.lean").write_text("theorem built_ok : 1 = 1 := rfl\n", encoding="utf-8")
+    (pkg / "Orphan.lean").write_text("theorem orphan_ok : 2 = 2 := rfl\n", encoding="utf-8")
+    (pkg / "Sub" / "Unbuilt.lean").write_text(
+        "theorem unbuilt_ok : 3 = 3 := rfl\n", encoding="utf-8"
+    )
+
+    olean_root = pkg / ".lake" / "build" / "lib" / "lean"
+    olean_root.mkdir(parents=True)
+    (olean_root / "Built.olean").write_bytes(b"fake-olean")
+
+    # Full audit must fail when any non-nested .lean file lacks a built .olean artifact.
+    fail_proc = _run(
+        [sys.executable, str(AUDIT_SCRIPT), "--root", str(tmp_path), "--package", str(pkg)]
+    )
+    assert fail_proc.returncode == 1
+    assert "Orphan.lean" in fail_proc.stderr
+    assert "module 'Orphan'" in fail_proc.stderr
+    assert "Sub/Unbuilt.lean" in fail_proc.stderr
+    assert "module 'Sub.Unbuilt'" in fail_proc.stderr
+    assert "module 'Built'" not in fail_proc.stderr
+
+    # --keywords-only must continue to pass without built .olean files.
+    kw_proc = _run(
+        [
+            sys.executable,
+            str(AUDIT_SCRIPT),
+            "--root",
+            str(tmp_path),
+            "--keywords-only",
+            "--package",
+            str(pkg),
+        ]
+    )
+    assert kw_proc.returncode == 0, kw_proc.stdout + kw_proc.stderr
+    assert "OK: Syntax gate passed on 3 .lean file(s)" in kw_proc.stdout
+
+
 def test_auditor_excludes_nested_lake_packages(tmp_path: Path) -> None:
-    parent_dir = tmp_path / "parent"
-    nested_toml_dir = parent_dir / "nested_toml"
-    nested_lean_dir = parent_dir / "nested_lean"
-    nested_toml_dir.mkdir(parents=True)
-    nested_lean_dir.mkdir(parents=True)
+    parent = tmp_path / "parent"
+    (parent / "Sub").mkdir(parents=True)
+    (parent / "lakefile.toml").write_text('name = "parent"\n', encoding="utf-8")
+    (parent / "ParentA.lean").write_text("theorem a : 1 = 1 := rfl\n", encoding="utf-8")
+    (parent / "Sub" / "ParentB.lean").write_text("theorem b : 2 = 2 := rfl\n", encoding="utf-8")
 
-    (parent_dir / "lakefile.toml").write_text('name = "parent"\n', encoding="utf-8")
-    (parent_dir / "ParentOk.lean").write_text("theorem ok : 1 = 1 := rfl\n", encoding="utf-8")
+    # Nested Lake package with lakefile.toml containing forbidden keywords must be excluded.
+    nested_toml = parent / "nested_toml"
+    (nested_toml / "Deep").mkdir(parents=True)
+    (nested_toml / "lakefile.toml").write_text('name = "nested_toml"\n', encoding="utf-8")
+    (nested_toml / "BadToml.lean").write_text("theorem bad : 1 = 1 := by sorry\n", encoding="utf-8")
+    (nested_toml / "Deep" / "BadDeep.lean").write_text("axiom bad_ax : False\n", encoding="utf-8")
 
-    # Nested packages contain forbidden keywords; auditing parent must completely ignore them.
-    (nested_toml_dir / "lakefile.toml").write_text('name = "nested_toml"\n', encoding="utf-8")
-    (nested_toml_dir / "Bad.lean").write_text("axiom bad_toml : False\n", encoding="utf-8")
-
-    (nested_lean_dir / "lakefile.lean").write_text("-- lakefile\n", encoding="utf-8")
-    (nested_lean_dir / "Bad.lean").write_text("theorem bad_lean : 1 = 1 := by sorry\n", encoding="utf-8")
+    # Nested Lake package with lakefile.lean containing forbidden keywords must be excluded.
+    nested_lean = parent / "Sub" / "nested_lean"
+    nested_lean.mkdir(parents=True)
+    (nested_lean / "lakefile.lean").write_text("import Lake\n", encoding="utf-8")
+    (nested_lean / "BadLean.lean").write_text(
+        "theorem bad_lean : 1 = 1 := by admit\n", encoding="utf-8"
+    )
 
     proc = _run(
         [
@@ -328,14 +381,14 @@ def test_auditor_excludes_nested_lake_packages(tmp_path: Path) -> None:
             str(tmp_path),
             "--keywords-only",
             "--package",
-            str(parent_dir),
+            str(parent),
         ]
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "OK: Syntax gate passed on 1 .lean file(s)" in proc.stdout
+    assert "OK: Syntax gate passed on 2 .lean file(s)" in proc.stdout
 
-    # Also verify on the real nested repository layout arkhe-monorepo/src/lean vs nuclei.
-    real_proc = _run(
+    # Verify real repository parent/nested pair: arkhe-monorepo/src/lean excludes nuclei/.
+    parent_real = _run(
         [
             sys.executable,
             str(AUDIT_SCRIPT),
@@ -344,49 +397,17 @@ def test_auditor_excludes_nested_lake_packages(tmp_path: Path) -> None:
             str(ROOT / "arkhe-monorepo" / "src" / "lean"),
         ]
     )
-    assert real_proc.returncode == 0, real_proc.stdout + real_proc.stderr
-    assert "OK: Syntax gate passed on 9 .lean file(s)" in real_proc.stdout
+    assert parent_real.returncode == 0, parent_real.stdout + parent_real.stderr
+    assert "OK: Syntax gate passed on 9 .lean file(s)" in parent_real.stdout
 
-
-def test_auditor_fails_when_any_package_olean_is_missing(tmp_path: Path) -> None:
-    pkg_dir = tmp_path / "pkg"
-    olean_dir = pkg_dir / ".lake" / "build" / "lib" / "lean"
-    olean_dir.mkdir(parents=True)
-
-    (pkg_dir / "lakefile.toml").write_text(
-        'name = "pkg"\ndefaultTargets = ["Built"]\n\n[[lean_lib]]\nname = "Built"\n',
-        encoding="utf-8",
-    )
-    (pkg_dir / "Built.lean").write_text("theorem built : 1 = 1 := rfl\n", encoding="utf-8")
-    (pkg_dir / "Unbuilt.lean").write_text("theorem unbuilt : 1 = 1 := rfl\n", encoding="utf-8")
-    # Only Built.olean exists; Unbuilt.olean is missing.
-    (olean_dir / "Built.olean").write_bytes(b"")
-
-    # --keywords-only must continue to work without .olean artifacts.
-    kw_proc = _run(
+    nested_real = _run(
         [
             sys.executable,
             str(AUDIT_SCRIPT),
-            "--root",
-            str(tmp_path),
             "--keywords-only",
             "--package",
-            str(pkg_dir),
+            str(ROOT / "arkhe-monorepo" / "src" / "lean" / "nuclei"),
         ]
     )
-    assert kw_proc.returncode == 0, kw_proc.stdout + kw_proc.stderr
-
-    # Full audit must fail and name the unbuilt module.
-    full_proc = _run(
-        [
-            sys.executable,
-            str(AUDIT_SCRIPT),
-            "--root",
-            str(tmp_path),
-            "--package",
-            str(pkg_dir),
-        ]
-    )
-    assert full_proc.returncode == 1
-    assert "Unbuilt" in full_proc.stderr
-    assert "Unbuilt.lean" in full_proc.stderr
+    assert nested_real.returncode == 0, nested_real.stdout + nested_real.stderr
+    assert "OK: Syntax gate passed on 4 .lean file(s)" in nested_real.stdout

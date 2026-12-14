@@ -6,7 +6,7 @@
       "path": "archive/lean/NeuralAbstraction.lean",
       "status": "migrate",
       "owner": "@rafael-arkhe",
-      "rationale": "Draft neural abstraction proof referencing 10 pending AGIParams/AGIKernelParams/AGIKernel declarations; relocated outside lean-llm-agi until those declarations are implemented and wired into lean-llm-agi/lakefile.toml."
+      "rationale": "Draft neural abstraction proof moved out of lean-llm-agi until its missing AGIParams/AGIKernelParams/AGIKernel declarations are implemented and wired into lean-llm-agi/lakefile.toml."
     }
   ]
 }
