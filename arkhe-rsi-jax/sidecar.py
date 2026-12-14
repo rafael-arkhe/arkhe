@@ -66,6 +66,8 @@ ALLOWED_ENV_KEYS = frozenset(
         "ARKHE_SIDECAR_MAX_MEMORY_MB",
         "ARKHE_SIDECAR_CPU_LIMIT_SECS",
         "JAX_PLATFORMS",
+        "XLA_FLAGS",
+        "OMP_NUM_THREADS",
         "XLA_PYTHON_CLIENT_PREALLOCATE",
         "XLA_PYTHON_CLIENT_MEM_FRACTION",
     }
@@ -117,24 +119,17 @@ def apply_resource_limits(
     max_memory_mb: int = DEFAULT_MAX_MEMORY_MB,
     cpu_limit_secs: int = DEFAULT_CPU_LIMIT_SECS,
 ) -> int:
-    """Aplica teto configurável de memória (``RLIMIT_AS``) e CPU opcional.
+    """Configura o teto de memória residente (RSS) e aplica ``RLIMIT_CPU`` opcional.
 
-    Retorna o limite de memória configurado em bytes.
+    Não aplica ``RLIMIT_AS`` porque runtimes JAX/XLA reservam memória virtual
+    (``VmSize``) muito superior ao uso físico real (RSS). O teto retornado é
+    monitorado pela sonda de saúde para acionar reinício pelo supervisor.
+
+    Retorna o limite de memória residente configurado em bytes.
     """
     limit_bytes = max(64, int(max_memory_mb)) * 1024 * 1024
     if resource is None:
         return limit_bytes
-
-    if limit_bytes > 0:
-        try:
-            _soft, hard = resource.getrlimit(resource.RLIMIT_AS)
-            effective_hard = (
-                limit_bytes if hard == resource.RLIM_INFINITY else min(limit_bytes, hard)
-            )
-            effective_soft = min(limit_bytes, effective_hard)
-            resource.setrlimit(resource.RLIMIT_AS, (effective_soft, effective_hard))
-        except (OSError, ValueError):
-            pass
 
     if cpu_limit_secs > 0:
         try:
@@ -150,8 +145,38 @@ def apply_resource_limits(
     return limit_bytes
 
 
+def _read_proc_vmrss_bytes(status_path: str | Path = "/proc/self/status") -> int | None:
+    """Lê ``VmRSS`` atual em bytes de ``/proc/self/status`` no Linux."""
+    try:
+        with open(status_path, encoding="utf-8") as fh:
+            for line in fh:
+                if line.startswith("VmRSS:"):
+                    parts = line.split()
+                    if len(parts) >= 2:
+                        value = int(parts[1])
+                        unit = parts[2].lower() if len(parts) >= 3 else "kb"
+                        if unit == "kb":
+                            return value * 1024
+                        if unit == "mb":
+                            return value * 1024 * 1024
+                        if unit == "gb":
+                            return value * 1024 * 1024 * 1024
+                        return value
+                    break
+    except (OSError, ValueError):
+        return None
+    return None
+
+
 def current_rss_bytes() -> int:
-    """Retorna o uso aproximado de memória residente (RSS) em bytes."""
+    """Retorna o uso atual de memória residente (RSS) em bytes.
+
+    No Linux, lê ``VmRSS`` de ``/proc/self/status``. Quando ``/proc`` não está
+    disponível (por exemplo, no macOS), usa ``ru_maxrss`` como fallback portátil.
+    """
+    proc_rss = _read_proc_vmrss_bytes()
+    if proc_rss is not None:
+        return proc_rss
     if resource is None:
         return 0
     usage = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
@@ -508,13 +533,16 @@ class SidecarSupervisor:
     def start_worker(self) -> subprocess.Popen[bytes]:
         """Inicia o processo filho do sidecar com ambiente estritamente limpo."""
         script_path = Path(__file__).resolve()
-        clean_env = sanitize_environment(
-            {
-                "PYTHONPATH": str(script_path.parent),
-                "PATH": os.environ.get("PATH", ""),
-                "ARKHE_SIDECAR_MAX_MEMORY_MB": str(self.max_memory_mb),
-            }
-        )
+        raw_env = {
+            "PYTHONPATH": str(script_path.parent),
+            "PATH": os.environ.get("PATH", ""),
+            "ARKHE_SIDECAR_MAX_MEMORY_MB": str(self.max_memory_mb),
+        }
+        for key in ("XLA_FLAGS", "OMP_NUM_THREADS"):
+            value = os.environ.get(key)
+            if value is not None:
+                raw_env[key] = value
+        clean_env = sanitize_environment(raw_env)
         proc = subprocess.Popen(
             [
                 sys.executable,
@@ -616,7 +644,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--max-memory-mb",
         type=int,
         default=int(os.environ.get("ARKHE_SIDECAR_MAX_MEMORY_MB", DEFAULT_MAX_MEMORY_MB)),
-        help="Teto configurável de memória em MiB (RLIMIT_AS).",
+        help="Teto configurável de memória residente (RSS) em MiB.",
     )
     parser.add_argument(
         "--cpu-limit-secs",
