@@ -11,6 +11,10 @@ export interface OvbMetadataCardProps {
   formatBundleSize: (bytes: number) => string;
   onCopy: (key: string, value: string, label: string) => void;
   onOpenTamperLab?: () => void;
+  /** Whether digest fields start expanded. Defaults to false. */
+  defaultRevealed?: boolean;
+  /** Optional prefix for digest copy button test IDs. Defaults to 'btn-copy-'. */
+  copyButtonTestIdPrefix?: string;
 }
 
 type DigestFieldKey = 'bundleId' | 'mmrRoot' | 'computedMmrRoot' | 'wasmDigest' | 'policyDigest';
@@ -22,6 +26,8 @@ export function OvbMetadataCard({
   formatBundleSize,
   onCopy,
   onOpenTamperLab,
+  defaultRevealed = false,
+  copyButtonTestIdPrefix = 'btn-copy-',
 }: OvbMetadataCardProps) {
   const mmrMismatch = Boolean(
     metadata?.mmrRoot && metadata?.computedMmrRoot && metadata.mmrRoot !== metadata.computedMmrRoot,
@@ -55,11 +61,12 @@ export function OvbMetadataCard({
             label={label}
             layout="stacked"
             prefix={prefix}
+            defaultRevealed={defaultRevealed}
             mismatch={mismatch}
             catalog={catalog}
             valueTestId={testId}
             revealButtonTestId={`btn-reveal-${fieldKey}`}
-            copyButtonTestId={`btn-copy-${fieldKey}`}
+            copyButtonTestId={`${copyButtonTestIdPrefix}${fieldKey}`}
             onCopied={(copiedValue) => onCopy(copyId, copiedValue, label)}
           />
         </dd>

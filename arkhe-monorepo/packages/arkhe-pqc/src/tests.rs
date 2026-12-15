@@ -35,6 +35,17 @@ fn mldsa_detects_corrupted_signature() {
 }
 
 #[test]
+fn mldsa_uses_non_empty_fips204_context() {
+    assert!(!crate::sign::FIPS204_CTX_HYBRID_PQC_V1.is_empty());
+    let sig = quantum_sign(b"domain-bound mldsa65 message");
+    quantum_verify_sig(&sig).expect("signature must verify under FIPS204_CTX_HYBRID_PQC_V1");
+    assert!(
+        arkhe_pqc_core::verify_ml_dsa_65(&sig.public, &sig.message, &sig.signature, &[]).is_err(),
+        "signature bound to non-empty FIPS 204 context must not verify under empty context"
+    );
+}
+
+#[test]
 fn mlkem_shared_secret_equality() {
     let kp = generate_kem_keypair();
     let (ct, ss_a) = quantum_encapsulate(&kp.encapsulation).expect("encapsulate");
@@ -134,5 +145,44 @@ fn three_way_handshake_converges_on_shared_secret() {
     assert!(
         !verify_confirm(b"wrong-secret", &c),
         "wrong secret must not confirm"
+    );
+}
+
+#[test]
+fn mldsa65_enforces_parameter_sizes_and_rejects_empty_context() {
+    use crate::sign::{
+        quantum_sign_with_context, quantum_verify_with_context, SignatureError,
+        FIPS204_CTX_HYBRID_PQC_V1, ML_DSA_65_PUBLIC_KEY_LEN, ML_DSA_65_SIGNATURE_LEN,
+    };
+
+    let msg = b"arkhe-pqc-mldsa65-conformance";
+    let sig = quantum_sign(msg);
+    assert_eq!(sig.public.len(), ML_DSA_65_PUBLIC_KEY_LEN);
+    assert_eq!(sig.signature.len(), ML_DSA_65_SIGNATURE_LEN);
+
+    assert_eq!(
+        quantum_verify_with_context(&sig.public, msg, &sig.signature, FIPS204_CTX_HYBRID_PQC_V1),
+        Ok(())
+    );
+    assert_eq!(
+        quantum_verify_with_context(&sig.public, msg, &sig.signature, &[]),
+        Err(SignatureError::UnregisteredContext)
+    );
+    assert_eq!(
+        quantum_sign_with_context(msg, &[]).unwrap_err(),
+        SignatureError::UnregisteredContext
+    );
+}
+
+#[test]
+fn legacy_mldsa87_is_rejected() {
+    use crate::sign::SignatureError;
+
+    // 2592B PK / 4627B SIG are ML-DSA-87 sizes and must be rejected.
+    let fake_mldsa87_pk = vec![0x11u8; 2592];
+    let fake_mldsa87_sig = vec![0x22u8; 4627];
+    assert_eq!(
+        quantum_verify(&fake_mldsa87_pk, b"legacy", &fake_mldsa87_sig),
+        Err(SignatureError::InvalidPublicKey)
     );
 }

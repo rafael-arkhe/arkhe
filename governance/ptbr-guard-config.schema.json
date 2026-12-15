@@ -50,6 +50,24 @@
         "minLength": 1
       }
     },
+    "governedDocGlobs": {
+      "type": "array",
+      "uniqueItems": true,
+      "description": "Padrões glob relativos à raiz que expandem o escopo de documentação governada além da raiz, docs/, spec/ e **/README.md.",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "sealedManifestPaths": {
+      "type": "array",
+      "uniqueItems": true,
+      "description": "Caminhos relativos POSIX de manifestos criptográficos selados (MANIFEST.sha256 ou T0.json) cujos documentos íntegros ficam isentos da regra docs-language.",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
     "lexiconSourceExtensions": {
       "type": "array",
       "uniqueItems": true,

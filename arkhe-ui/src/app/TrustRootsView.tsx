@@ -1,5 +1,6 @@
-import { DiagnosticText, Textarea, useLocale } from '@arkhe/ui';
-import { useEffect, useState } from 'react';
+import { Button, DiagnosticText, Textarea, useLocale } from '@arkhe/ui';
+import { Info, Lock } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
 
 import { useTrustRoots } from './TrustRootProvider';
 import { TrustRootSelector } from './TrustRootSelector';
@@ -18,15 +19,16 @@ export interface TrustRootsViewProps {
 }
 
 /**
- * Dedicated Trust Roots management view for the Desktop application.
+ * Dedicated Trust Roots management view shared by Web and Desktop shells.
  *
  * Delegates profile switching, JSON import/export, and custom profile CRUD to
  * `TrustRootSelector`, and provides a full-width JSON inspector/editor backed by
- * `TrustRootProvider` and optional WASM validation.
+ * `TrustRootProvider` and optional WASM validation. Built-in presets are locked
+ * as read-only and offer one-click duplication into an editable custom profile.
  */
 export function TrustRootsView({ verifyApi }: TrustRootsViewProps) {
   const { catalog } = useLocale();
-  const { activeProfile, updateProfileJson } = useTrustRoots();
+  const { activeProfile, createProfile, updateProfileJson } = useTrustRoots();
   const [draftJson, setDraftJson] = useState(activeProfile.trustRootJson);
   const [validation, setValidation] = useState<TrustRootValidation | null>(null);
   const errorId = 'trust-root-manager-json-error';
@@ -34,6 +36,11 @@ export function TrustRootsView({ verifyApi }: TrustRootsViewProps) {
   useEffect(() => {
     setDraftJson(activeProfile.trustRootJson);
   }, [activeProfile.trustRootJson]);
+
+  const handleDuplicateAsCustom = useCallback(() => {
+    const duplicateName = catalog.trustRoots.view.duplicateProfileName(activeProfile.name);
+    createProfile(duplicateName, activeProfile.trustRootJson, activeProfile.description, true);
+  }, [activeProfile, catalog.trustRoots.view, createProfile]);
 
   useEffect(() => {
     if (!verifyApi || typeof verifyApi.validateTrustRoot !== 'function') {
@@ -95,9 +102,33 @@ export function TrustRootsView({ verifyApi }: TrustRootsViewProps) {
         <div className="ovb-card__header">
           <h2 className="ovb-card__title">{catalog.app.attestationForm.trustRootLabel}</h2>
           <span className="ovb-pill ovb-pill--brand">
+            {activeProfile.readonly && <Lock size={12} strokeWidth={2} aria-hidden="true" />}
             {activeProfile.readonly ? catalog.trustRoots.picker.builtInBadge : activeProfile.name}
           </span>
         </div>
+
+        {activeProfile.readonly && (
+          <div className="ovb-readonly-banner" data-testid="trust-root-readonly-banner">
+            <div className="ovb-readonly-banner__info">
+              <Info
+                size={16}
+                strokeWidth={1.75}
+                className="ovb-readonly-banner__icon"
+                aria-hidden="true"
+              />
+              <p className="ovb-readonly-banner__text">{catalog.trustRoots.view.readOnlyNotice}</p>
+            </div>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              data-testid="trust-root-duplicate-btn"
+              onClick={handleDuplicateAsCustom}
+            >
+              {catalog.trustRoots.view.duplicateButton}
+            </Button>
+          </div>
+        )}
 
         <label className="app-form__label" htmlFor="trust-root-manager-json">
           {catalog.app.attestationForm.trustRootLabel}
@@ -106,13 +137,15 @@ export function TrustRootsView({ verifyApi }: TrustRootsViewProps) {
           id="trust-root-manager-json"
           data-testid="trust-root-manager-json"
           rows={6}
+          readOnly={activeProfile.readonly}
           value={draftJson}
           onChange={(event) => {
+            if (activeProfile.readonly) {
+              return;
+            }
             const nextValue = event.target.value;
             setDraftJson(nextValue);
-            if (!activeProfile.readonly) {
-              updateProfileJson(activeProfile.id, nextValue);
-            }
+            updateProfileJson(activeProfile.id, nextValue);
           }}
           aria-invalid={hasValidationError ? true : undefined}
           aria-describedby={hasValidationError ? errorId : undefined}
