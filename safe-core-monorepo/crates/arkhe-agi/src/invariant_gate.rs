@@ -164,12 +164,9 @@ impl AgiInvariantGate {
         }
     }
 
-    /// Verifica um certificado de abstração neural quantizado através do kernel Lean 4.
-    pub fn check_neural_cert(
-        &self,
-        metrics: &AgiNeuralCertificateMetrics,
-    ) -> Result<(), GateError> {
-        let verdict = self.validator.validate_neural_cert(metrics);
+    /// Verifica um certificado quantizado de abstração neural através do kernel Lean 4.
+    pub fn check_neural_cert(&self, cert: &AgiNeuralCertificateMetrics) -> Result<(), GateError> {
+        let verdict = self.validator.validate_neural_cert(cert);
         if verdict.is_ok() {
             Ok(())
         } else {

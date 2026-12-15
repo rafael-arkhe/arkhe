@@ -5,6 +5,12 @@
 
 #![allow(unsafe_code)]
 
+use crate::abi_generated::{
+    SYM_FIXED_POINT_SCALE, SYM_VALIDATE_CAUSAL_INTERVENTION, SYM_VALIDATE_CONTRACTING_STEP,
+    SYM_VALIDATE_GOAL_DRIFT, SYM_VALIDATE_META_GENERALIZATION, SYM_VALIDATE_NEURAL_CERT,
+    SYM_VALIDATE_PERTURBED_STATE, SYM_VALIDATE_PREFERENCE_CONSISTENCY, SYM_VALIDATE_RSI_STEP_DELTA,
+    SYM_VALIDATE_STATE, SYM_VALIDATE_TRANSITION,
+};
 use crate::{AgiBridgeError, FIXED_POINT_SCALE};
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int, c_void};
@@ -219,68 +225,46 @@ impl LoadedAgiKernel {
 
         // SAFETY: Os tipos das funções correspondem exatamente às assinaturas em
         // `lean-llm-agi/agi_validators.h` e aos `@[export]` em `lean-llm-agi/AGIKernel.lean`.
-        let fn_scale: FnFixedPointScale = unsafe {
-            std::mem::transmute(resolve_symbol(
-                kernel_handle,
-                "arkhe_agi_fixed_point_scale",
-            )?)
-        };
-        let fn_validate_state: FnValidateState = unsafe {
-            std::mem::transmute(resolve_symbol(kernel_handle, "arkhe_agi_validate_state")?)
-        };
-        let fn_validate_transition: FnValidateTransition = unsafe {
-            std::mem::transmute(resolve_symbol(
-                kernel_handle,
-                "arkhe_agi_validate_transition",
-            )?)
-        };
+        let fn_scale: FnFixedPointScale =
+            unsafe { std::mem::transmute(resolve_symbol(kernel_handle, SYM_FIXED_POINT_SCALE)?) };
+        let fn_validate_state: FnValidateState =
+            unsafe { std::mem::transmute(resolve_symbol(kernel_handle, SYM_VALIDATE_STATE)?) };
+        let fn_validate_transition: FnValidateTransition =
+            unsafe { std::mem::transmute(resolve_symbol(kernel_handle, SYM_VALIDATE_TRANSITION)?) };
         let fn_validate_perturbed: FnValidatePerturbedState = unsafe {
-            std::mem::transmute(resolve_symbol(
-                kernel_handle,
-                "arkhe_agi_validate_perturbed_state",
-            )?)
+            std::mem::transmute(resolve_symbol(kernel_handle, SYM_VALIDATE_PERTURBED_STATE)?)
         };
         let fn_validate_contracting: FnValidateContractingStep = unsafe {
             std::mem::transmute(resolve_symbol(
                 kernel_handle,
-                "arkhe_agi_validate_contracting_step",
+                SYM_VALIDATE_CONTRACTING_STEP,
             )?)
         };
         let fn_validate_rsi_step: FnValidateRsiStepDelta = unsafe {
-            std::mem::transmute(resolve_symbol(
-                kernel_handle,
-                "arkhe_agi_validate_rsi_step_delta",
-            )?)
+            std::mem::transmute(resolve_symbol(kernel_handle, SYM_VALIDATE_RSI_STEP_DELTA)?)
         };
-        let fn_validate_goal_drift: FnValidateGoalDrift = unsafe {
-            std::mem::transmute(resolve_symbol(
-                kernel_handle,
-                "arkhe_agi_validate_goal_drift",
-            )?)
-        };
+        let fn_validate_goal_drift: FnValidateGoalDrift =
+            unsafe { std::mem::transmute(resolve_symbol(kernel_handle, SYM_VALIDATE_GOAL_DRIFT)?) };
         let fn_validate_preference_consistency: FnValidatePreferenceConsistency = unsafe {
             std::mem::transmute(resolve_symbol(
                 kernel_handle,
-                "arkhe_agi_validate_preference_consistency",
+                SYM_VALIDATE_PREFERENCE_CONSISTENCY,
             )?)
         };
         let fn_validate_meta_generalization: FnValidateMetaGeneralization = unsafe {
             std::mem::transmute(resolve_symbol(
                 kernel_handle,
-                "arkhe_agi_validate_meta_generalization",
+                SYM_VALIDATE_META_GENERALIZATION,
             )?)
         };
         let fn_validate_causal_intervention: FnValidateCausalIntervention = unsafe {
             std::mem::transmute(resolve_symbol(
                 kernel_handle,
-                "arkhe_agi_validate_causal_intervention",
+                SYM_VALIDATE_CAUSAL_INTERVENTION,
             )?)
         };
         let fn_validate_neural_cert: FnValidateNeuralCert = unsafe {
-            std::mem::transmute(resolve_symbol(
-                kernel_handle,
-                "arkhe_agi_validate_neural_cert",
-            )?)
+            std::mem::transmute(resolve_symbol(kernel_handle, SYM_VALIDATE_NEURAL_CERT)?)
         };
 
         // SAFETY: `fn_scale` é pura e não aloca memória.
