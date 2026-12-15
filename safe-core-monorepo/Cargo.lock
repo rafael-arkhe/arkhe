@@ -448,6 +448,7 @@ dependencies = [
  "serde",
  "subtle",
  "thiserror 1.0.69",
+ "tokio",
  "x509-cert 0.2.5",
 ]
 
