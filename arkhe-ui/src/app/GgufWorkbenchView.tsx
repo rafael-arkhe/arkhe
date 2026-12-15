@@ -4,6 +4,7 @@ import {
   DiagnosticText,
   DigestField,
   FileDropzone,
+  Input,
   LiveAnnouncerContext,
   ScrollableRegion,
   StatusBadge,
@@ -641,17 +642,18 @@ export function GgufWorkbenchView({
               <TabPanel value="metadata" className="gguf-tab-panel">
                 <div className="gguf-metadata" data-testid="gguf-panel-metadata">
                   <div className="gguf-metadata__toolbar">
-                    <div className="gguf-search">
+                    <div className="ovb-search gguf-search">
                       <Search
                         size={15}
                         strokeWidth={1.75}
-                        className="gguf-search__icon"
+                        className="ovb-search__icon gguf-search__icon"
                         aria-hidden="true"
                       />
-                      <input
+                      <Input
                         id={searchInputId}
                         type="search"
-                        className="gguf-search__input"
+                        size="sm"
+                        className="pl-9"
                         data-testid="gguf-kv-search"
                         aria-label={wb.metadataSearchAriaLabel}
                         placeholder={wb.metadataSearchPlaceholder}
