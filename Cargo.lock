@@ -391,11 +391,13 @@ dependencies = [
  "arkhe-evidence-client",
  "arkhe-inference",
  "arkhe-kernel-baremetal",
+ "arkhe-pqc-core",
  "arkhe-prompt-detector",
  "arkhe-rsi",
  "arkhe-rsi-core",
  "arkhe-safe-core",
  "arkhe-session-evaluator",
+ "arkhe-tee",
  "arkhe-web3-security",
  "async-trait",
  "blake3",
@@ -408,12 +410,15 @@ dependencies = [
  "protoc-bin-vendored",
  "rcgen",
  "reqwest 0.13.5",
+ "rustls 0.23.49",
+ "rustls-pemfile 2.2.0",
  "serde",
  "serde_json",
  "subtle",
  "tempfile",
  "thiserror 1.0.69",
  "tokio",
+ "tokio-rustls 0.26.6",
  "tokio-stream",
  "tonic 0.12.3",
  "tonic-build",
@@ -686,6 +691,7 @@ dependencies = [
  "arkhe-tee",
  "async-trait",
  "blake3",
+ "dcap-qvl",
  "ed25519-dalek",
  "hex",
  "parity-scale-codec",
@@ -877,7 +883,6 @@ dependencies = [
  "bytes",
  "hardy-bpv7",
  "hashbrown 0.14.5",
- "lru 0.12.5",
  "nostr 0.45.10",
  "qr_code",
  "rand 0.8.8",
@@ -1129,7 +1134,6 @@ dependencies = [
 name = "arkhe-p2p"
 version = "0.1.0"
 dependencies = [
- "critical-section",
  "libp2p",
  "serde",
  "serde_json",
@@ -1185,6 +1189,7 @@ dependencies = [
  "arkhe-pqc-core",
  "bip39",
  "bs58",
+ "fips204",
  "hex",
  "hkdf 0.12.4",
  "prost 0.12.6",
@@ -1345,6 +1350,25 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 1.0.69",
+]
+
+[[package]]
+name = "arkhe-safety-lease-core"
+version = "0.2.0"
+dependencies = [
+ "ed25519-dalek",
+ "hex",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "arkhe-safety-lease-py"
+version = "0.2.0"
+dependencies = [
+ "arkhe-safety-lease-core",
+ "pyo3",
 ]
 
 [[package]]
@@ -8524,15 +8548,6 @@ dependencies = [
  "num-traits",
  "sparsevec",
  "vob",
-]
-
-[[package]]
-name = "lru"
-version = "0.12.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "234cf4f4a04dc1f57e24b96cc0cd600cf2af460d4161ac5ecdd0af8e1f3b2a38"
-dependencies = [
- "hashbrown 0.15.5",
 ]
 
 [[package]]

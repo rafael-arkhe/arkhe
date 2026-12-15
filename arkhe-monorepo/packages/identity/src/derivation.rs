@@ -88,9 +88,6 @@ pub mod pqc {
         Ok((pk_vec, sk_vec))
     }
 
-    /// Contexto FIPS 204 nomeado registrado em `arkhe-verify-primitives` (`Fips204Context::IdentityV1`).
-    pub const FIPS204_CTX_IDENTITY_V1: &[u8] = b"arkhe-identity-v1";
-
     pub fn ml_dsa_65_sign(sk: &[u8], message: &[u8]) -> Result<Vec<u8>, IdentityError> {
         let signing_key = MlDsa65PrivateKey::from_bytes(sk)
             .map_err(|e| IdentityError::Pqc(format!("invalid sk: {e}")))?;
@@ -110,15 +107,27 @@ pub mod pqc {
             Err(PqcError::InvalidSignature) => {
                 #[cfg(feature = "legacy-empty-ctx-verify")]
                 {
-                    if verify_ml_dsa_65(pk, message, signature, &[]).is_ok() {
-                        let hits = LEGACY_EMPTY_CTX_VERIFY_HITS.fetch_add(1, Ordering::Relaxed) + 1;
-                        #[cfg(feature = "std")]
-                        eprintln!(
-                            "[DEPRECATION] arkhe-identity: verificação legada com contexto FIPS 204 vazio aceita (hits={hits}, sunset={LEGACY_EMPTY_CTX_SUNSET_UTC})"
-                        );
-                        #[cfg(not(feature = "std"))]
-                        let _ = hits;
-                        return Ok(true);
+                    use fips204::ml_dsa_65 as legacy_dsa;
+                    use fips204::traits::{SerDes, Verifier};
+
+                    if let (Ok(pk_arr), Ok(sig_arr)) = (
+                        <[u8; legacy_dsa::PK_LEN]>::try_from(pk),
+                        <[u8; legacy_dsa::SIG_LEN]>::try_from(signature),
+                    ) {
+                        if let Ok(parsed_pk) = legacy_dsa::PublicKey::try_from_bytes(pk_arr) {
+                            if parsed_pk.verify(message, &sig_arr, &[]) {
+                                let hits = LEGACY_EMPTY_CTX_VERIFY_HITS
+                                    .fetch_add(1, Ordering::Relaxed)
+                                    + 1;
+                                #[cfg(feature = "std")]
+                                eprintln!(
+                                    "[DEPRECATION] arkhe-identity: verificação legada com contexto FIPS 204 vazio aceita (hits={hits}, sunset={LEGACY_EMPTY_CTX_SUNSET_UTC})"
+                                );
+                                #[cfg(not(feature = "std"))]
+                                let _ = hits;
+                                return Ok(true);
+                            }
+                        }
                     }
                 }
                 Ok(false)

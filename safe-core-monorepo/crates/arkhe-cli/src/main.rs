@@ -1975,11 +1975,14 @@ fn run_verify_ovb_batch(
         bail!("stdin (`-`) pode ser informado no máximo uma vez por invocação");
     }
 
-    let trust_root = load_optional_trust_root(
-        args.trust_root.as_deref(),
-        args.allow_untrusted_signer,
-        locale,
-    )?;
+    let trust_root = if args.allow_untrusted_signer {
+        None
+    } else {
+        Some(load_required_trust_root(
+            args.trust_root.as_deref(),
+            locale,
+        )?)
+    };
     let untrusted_signer = trust_root.is_none();
     if args.allow_untrusted_signer {
         eprintln!(
@@ -2228,6 +2231,7 @@ fn run_verify_ovb_batch(
 
 fn run_inspect_ovb(
     bundle: &Path,
+    json: bool,
     trust_root_path: Option<&Path>,
     allow_untrusted_signer: bool,
     output: Option<&Path>,

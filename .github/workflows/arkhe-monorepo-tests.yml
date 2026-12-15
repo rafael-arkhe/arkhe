@@ -18,7 +18,7 @@ jobs:
     timeout-minutes: 45
     defaults:
       run:
-        working-directory: arkhe-monorepo
+        working-directory: .
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -31,7 +31,13 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: arkhe-monorepo-workspace
+          workspaces: . -> target
+          shared-key: root-rust-workspace
 
-      - name: Run workspace tests
-        run: cargo test --workspace --no-fail-fast
+      - name: Run arkhe-monorepo package tests
+        run: |
+          set -euo pipefail
+          mapfile -t pkgs < <(python3 -c 'import tomllib, pathlib; ws=tomllib.loads(pathlib.Path("Cargo.toml").read_text())["workspace"]["members"]; print("\n".join(sorted(tomllib.loads((pathlib.Path(m)/"Cargo.toml").read_text())["package"]["name"] for m in ws if m.startswith("arkhe-monorepo/"))))')
+          args=()
+          for pkg in "${pkgs[@]}"; do args+=(-p "$pkg"); done
+          cargo test "${args[@]}" --no-fail-fast

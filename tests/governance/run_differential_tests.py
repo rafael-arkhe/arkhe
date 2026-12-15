@@ -84,8 +84,8 @@ def run_c_unit_tests(tmpdir: pathlib.Path) -> None:
 
 def run_python_selftests() -> None:
     print("==> Executando autotestes Python...")
-    for script in ("toon_ledger.py", "likelihood_analysis.py", "thermodynamics_simulator.py"):
-        run_cmd([sys.executable, str(ROOT / script)], cwd=ROOT)
+    for module in ("toon_ledger", "likelihood_analysis", "thermodynamics_simulator"):
+        run_cmd([sys.executable, "-m", module], cwd=ROOT)
     print("OK: Todos os autotestes Python passaram.")
 
 

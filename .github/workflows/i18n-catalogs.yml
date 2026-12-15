@@ -44,9 +44,9 @@ jobs:
       - name: Cache cargo (safe-core-monorepo)
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: safe-core-monorepo
+          workspaces: .
       - name: Test arkhe-l10n in default pt-BR and ARKHE_LANG=en-US
-        working-directory: safe-core-monorepo
+        working-directory: .
         run: |
           cargo test -p arkhe-l10n
           ARKHE_LANG=en-US cargo test -p arkhe-l10n

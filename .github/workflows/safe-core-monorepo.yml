@@ -35,6 +35,9 @@ jobs:
   workspace-test:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: .
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -47,13 +50,16 @@ jobs:
           from pathlib import Path
 
           with Path("Cargo.toml").open("rb") as fh:
-              all_members = {m.rstrip("/") for m in tomllib.load(fh)["workspace"].get("members", [])}
+              members = {
+                  m.rstrip("/")
+                  for m in tomllib.load(fh)["workspace"].get("members", [])
+                  if m.startswith("safe-core-monorepo/crates/")
+              }
 
-          members = {m for m in all_members if m.startswith("safe-core-monorepo/crates/")}
           disk_dirs = {
               f"safe-core-monorepo/crates/{p.name}"
               for p in Path("safe-core-monorepo/crates").iterdir()
-              if p.is_dir()
+              if p.is_dir() and (p / "Cargo.toml").is_file()
           }
 
           orphaned = sorted(disk_dirs - members)
@@ -71,19 +77,31 @@ jobs:
           if orphaned or missing:
               sys.exit(1)
 
-          print(f"ok: {len(members)} safe-core-monorepo crate directories match root [workspace].members")
+          print(f"ok: {len(members)} crate directories match [workspace].members in root Cargo.toml")
           PY
       - name: Verify Lean AGIKernel verdict code parity with Rust bridge
-        run: python3 ../tools/scripts/check_lean_bridge_verdict_parity.py
+        run: python3 tools/scripts/check_lean_bridge_verdict_parity.py
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
       - run: rustup target add wasm32-wasip1
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: . -> target
       - name: Check safe-core-monorepo crates with warnings denied
         env:
           RUSTFLAGS: "-D warnings"
-        run: cargo check --locked -p arkhe-safe-core -p arkhe-identity -p arkhe-verify -p arkhe-mcp
+        run: |
+          set -euo pipefail
+          mapfile -t pkgs < <(python3 -c 'import tomllib, pathlib; print("\n".join(sorted(tomllib.loads(p.read_text())["package"]["name"] for p in pathlib.Path("safe-core-monorepo/crates").glob("*/Cargo.toml"))))')
+          args=()
+          for pkg in "${pkgs[@]}"; do args+=(-p "$pkg"); done
+          cargo check --locked "${args[@]}"
       - name: Test safe-core-monorepo crates with warnings denied
         env:
           RUSTFLAGS: "-D warnings"
-        run: cargo test --locked -p arkhe-safe-core -p arkhe-identity -p arkhe-verify -p arkhe-mcp --no-fail-fast
+        run: |
+          set -euo pipefail
+          mapfile -t pkgs < <(python3 -c 'import tomllib, pathlib; print("\n".join(sorted(tomllib.loads(p.read_text())["package"]["name"] for p in pathlib.Path("safe-core-monorepo/crates").glob("*/Cargo.toml"))))')
+          args=()
+          for pkg in "${pkgs[@]}"; do args+=(-p "$pkg"); done
+          cargo test --locked "${args[@]}" --no-fail-fast

@@ -123,6 +123,8 @@ members = [
     "safe-core-monorepo/crates/arkhe-l10n",
     "safe-core-monorepo/crates/arkhe-federation-proto",
     "safe-core-monorepo/crates/arkhe-federation-services",
+    "safe-core-monorepo/crates/arkhe-safety-lease-core",
+    "safe-core-monorepo/crates/arkhe-safety-lease-py",
 ]
 
 [workspace.package]

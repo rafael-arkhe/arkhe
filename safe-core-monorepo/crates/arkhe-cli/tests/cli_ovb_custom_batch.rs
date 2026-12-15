@@ -61,12 +61,23 @@ fn cli_export_real_artifacts_verify_and_tamper_end_to_end() {
     assert!(export_stdout.contains("Bundle ID: blake3:"));
     assert!(export_stdout.contains("Raiz MMR:  mmr:"));
 
-    // 2a. Verify custom bundle without --trust-root fails closed (untrusted_signer)
-    let verify_unanchored = Command::new(arkhe_bin())
+    // 2a. Verify custom bundle without --trust-root fails closed (exit 2, missing --trust-root)
+    let verify_missing_root = Command::new(arkhe_bin())
         .args(["verify-ovb", out_ovb.to_str().unwrap(), "--json"])
         .output()
         .expect("run unanchored verify-ovb");
-    assert_eq!(verify_unanchored.status.code(), Some(1));
+    assert_eq!(verify_missing_root.status.code(), Some(2));
+
+    let verify_unanchored = Command::new(arkhe_bin())
+        .args([
+            "verify-ovb",
+            out_ovb.to_str().unwrap(),
+            "--allow-untrusted-signer",
+            "--json",
+        ])
+        .output()
+        .expect("run allow-untrusted-signer verify-ovb");
+    assert_eq!(verify_unanchored.status.code(), Some(0));
     let unanchored_report: serde_json::Value =
         serde_json::from_slice(&verify_unanchored.stdout).expect("parse unanchored json");
     assert_eq!(unanchored_report["ok"], false);
@@ -262,7 +273,8 @@ fn cli_batch_verify_ovb_release_custody_and_fail_fast() {
             b_ovb.to_str().unwrap(),
             "--trust-root",
             trust_root_path.to_str().unwrap(),
-            "--json",
+            "--format",
+            "json",
         ])
         .output()
         .expect("batch verify ok");
@@ -284,7 +296,8 @@ fn cli_batch_verify_ovb_release_custody_and_fail_fast() {
             c_ovb.to_str().unwrap(),
             "--trust-root",
             trust_root_path.to_str().unwrap(),
-            "--json",
+            "--format",
+            "json",
         ])
         .output()
         .expect("batch verify mixed");
@@ -331,7 +344,8 @@ fn cli_batch_verify_ovb_release_custody_and_fail_fast() {
             c_ovb.to_str().unwrap(),
             "--trust-root",
             trust_root_path.to_str().unwrap(),
-            "--json",
+            "--format",
+            "json",
         ])
         .output()
         .expect("verify-release batch");

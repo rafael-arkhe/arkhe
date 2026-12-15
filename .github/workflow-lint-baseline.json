@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "repository": "rafael-arkhe/arkhe",
-  "updated_at": "2026-12-15T05:04:07.554967+00:00",
+  "updated_at": "2026-12-15T06:06:54.457290+00:00",
   "entries": [
     ".github/workflows/dashboard-a11y.yml|nonexistent-watched-path|Trigger 'pull_request.paths' watches nonexistent path 'arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/shared/clareira_fractal.js' (missing 'arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/shared/clareira_fractal.js').",
     ".github/workflows/dashboard-a11y.yml|nonexistent-watched-path|Trigger 'pull_request.paths' watches nonexistent path 'arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/v280/dashboard.html' (missing 'arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/v280/dashboard.html').",
@@ -15,13 +15,6 @@
     ".github/workflows/dashboard-a11y.yml|nonexistent-watched-path|Trigger 'push.paths' watches nonexistent path 'arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/v98/clareira_fractal.html' (missing 'arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/v98/clareira_fractal.html').",
     ".github/workflows/dashboard-a11y.yml|nonexistent-watched-path|Trigger 'push.paths' watches nonexistent path 'arkhe-monorepo/packages/catedral_os/catedral_os/orchestration/v280/dashboard/dash_app.py' (missing 'arkhe-monorepo/packages/catedral_os/catedral_os/orchestration/v280/dashboard/dash_app.py').",
     ".github/workflows/dashboard-a11y.yml|nonexistent-watched-path|Trigger 'push.paths' watches nonexistent path 'arkhe-monorepo/sophia-v5/dashboard/templates/dashboard.html' (missing 'arkhe-monorepo/sophia-v5/dashboard/templates/dashboard.html').",
-    ".github/workflows/governance-lean.yml|missing-script|Job 'lean-check' references missing local script 'cluster_client.py'.",
-    ".github/workflows/governance-lean.yml|missing-script|Job 'lean-check' references missing local script 'likelihood_analysis.py'.",
-    ".github/workflows/governance-lean.yml|missing-script|Job 'lean-check' references missing local script 'toon_ledger.py'.",
-    ".github/workflows/governance-lean.yml|nonexistent-watched-path|Trigger 'pull_request.paths' watches nonexistent path 'cluster_client.py' (missing 'cluster_client.py').",
-    ".github/workflows/governance-lean.yml|nonexistent-watched-path|Trigger 'pull_request.paths' watches nonexistent path 'governance_validators.py' (missing 'governance_validators.py').",
-    ".github/workflows/governance-lean.yml|nonexistent-watched-path|Trigger 'push.paths' watches nonexistent path 'cluster_client.py' (missing 'cluster_client.py').",
-    ".github/workflows/governance-lean.yml|nonexistent-watched-path|Trigger 'push.paths' watches nonexistent path 'governance_validators.py' (missing 'governance_validators.py').",
     ".github/workflows/humanoid-proof-conformance.yml|missing-cargo-path-dependency|Trigger 'pull_request.paths' omits local Cargo dependency 'safe-core-monorepo/crates/arkhe-l10n/**' (required by verification/arkhe-proof-release/loader).",
     ".github/workflows/humanoid-proof-conformance.yml|missing-cargo-path-dependency|Trigger 'pull_request.paths' omits local Cargo dependency 'safe-core-monorepo/crates/arkhe-mmr/**' (required by verification/arkhe-proof-release/verification/crates/arkhe-policy-verify-wasm).",
     ".github/workflows/humanoid-proof-conformance.yml|missing-cargo-path-dependency|Trigger 'pull_request.paths' omits local Cargo dependency 'safe-core-monorepo/crates/arkhe-pqc-core/**' (required by verification/arkhe-proof-release/verification/crates/arkhe-policy-verify-wasm).",

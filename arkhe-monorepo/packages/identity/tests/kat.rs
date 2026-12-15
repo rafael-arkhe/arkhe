@@ -138,9 +138,11 @@ fn kat_named_context_and_legacy_empty_ctx_gating() {
     let named_sig = pqc::ml_dsa_65_sign(&sk, msg).unwrap();
     assert!(pqc::ml_dsa_65_verify(&pk, msg, &named_sig).unwrap());
 
-    // Simulate a legacy empty-context signature via arkhe-pqc-core directly.
-    let (_, raw_sk) = arkhe_pqc_core::keygen_ml_dsa_65_from_seed(&seed);
-    let legacy_sig = raw_sk.sign_deterministic(msg, &[]).unwrap();
+    // Simulate a legacy empty-context signature via fips204 directly
+    // (arkhe-pqc-core rejects empty contexts fail-closed).
+    use fips204::traits::{KeyGen, Signer};
+    let (_, raw_sk) = fips204::ml_dsa_65::KG::keygen_from_seed(&seed);
+    let legacy_sig = raw_sk.try_sign_with_seed(&[0u8; 32], msg, &[]).unwrap();
 
     #[cfg(not(feature = "legacy-empty-ctx-verify"))]
     {

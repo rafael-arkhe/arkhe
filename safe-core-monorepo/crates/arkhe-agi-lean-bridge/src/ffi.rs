@@ -1,39 +1,210 @@
-//! Carregamento dinâmico isolado (`dlopen`/`dlsym`) da biblioteca `AGIKernel` em Lean 4.
+//! Carregamento dinâmico isolado (`dlopen`/`dlsym` em Unix, `LoadLibraryW`/`GetProcAddress` em Windows)
+//! da biblioteca `AGIKernel` em Lean 4.
 //!
-//! Este módulo é o único local com código `unsafe`, permitindo que `arkhe-agi` e
-//! `arkhe-rsi` preservem `#![deny(unsafe_code)]`.
+//! Este módulo é o único local com código `unsafe`, permitindo que `arkhe-agi`,
+//! `arkhe-rsi`, `arkhe-kernel`, `arkhe-agi-daemon`, `arkhe-federation-services`
+//! e `arkhe-runtime` preservem `#![deny(unsafe_code)]`.
 
 #![allow(unsafe_code)]
 
 use crate::abi_generated::{
-    SYM_FIXED_POINT_SCALE, SYM_VALIDATE_CAUSAL_INTERVENTION, SYM_VALIDATE_CONTRACTING_STEP,
-    SYM_VALIDATE_GOAL_DRIFT, SYM_VALIDATE_META_GENERALIZATION, SYM_VALIDATE_NEURAL_CERT,
-    SYM_VALIDATE_PERTURBED_STATE, SYM_VALIDATE_PREFERENCE_CONSISTENCY, SYM_VALIDATE_RSI_STEP_DELTA,
-    SYM_VALIDATE_STATE, SYM_VALIDATE_TRANSITION,
+    SYM_ABI_VERSION, SYM_FIXED_POINT_SCALE, SYM_VALIDATE_CAUSAL_INTERVENTION,
+    SYM_VALIDATE_CAUSAL_TRAJECTORY_STEP, SYM_VALIDATE_CONTRACTING_STEP,
+    SYM_VALIDATE_COUPLED_ALIGNMENT_STEP, SYM_VALIDATE_GOAL_DRIFT, SYM_VALIDATE_META_GENERALIZATION,
+    SYM_VALIDATE_META_REGRET_STEP, SYM_VALIDATE_NEURAL_CERT, SYM_VALIDATE_PERTURBED_STATE,
+    SYM_VALIDATE_PREFERENCE_CONSISTENCY, SYM_VALIDATE_RSI_STEP_DELTA, SYM_VALIDATE_STATE,
+    SYM_VALIDATE_TRANSITION,
 };
-use crate::{AgiBridgeError, FIXED_POINT_SCALE};
-use std::ffi::{CStr, CString};
-use std::os::raw::{c_char, c_int, c_void};
+use crate::{AgiBridgeError, ABI_VERSION, FIXED_POINT_SCALE, REQUIRED_ABI_SYMBOLS};
+use std::os::raw::c_void;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-#[cfg(target_os = "macos")]
-const RTLD_NOW: c_int = 0x2;
-#[cfg(target_os = "macos")]
-const RTLD_GLOBAL: c_int = 0x8;
+#[cfg(unix)]
+mod platform {
+    use crate::AgiBridgeError;
+    use std::ffi::{CStr, CString};
+    use std::os::raw::{c_char, c_int, c_void};
+    use std::path::Path;
 
-#[cfg(not(target_os = "macos"))]
-const RTLD_NOW: c_int = 0x2;
-#[cfg(not(target_os = "macos"))]
-const RTLD_GLOBAL: c_int = 0x100;
+    #[cfg(target_os = "macos")]
+    const RTLD_NOW: c_int = 0x2;
+    #[cfg(target_os = "macos")]
+    const RTLD_GLOBAL: c_int = 0x8;
 
-extern "C" {
-    fn dlopen(filename: *const c_char, flag: c_int) -> *mut c_void;
-    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
-    fn dlclose(handle: *mut c_void) -> c_int;
-    fn dlerror() -> *const c_char;
+    #[cfg(not(target_os = "macos"))]
+    const RTLD_NOW: c_int = 0x2;
+    #[cfg(not(target_os = "macos"))]
+    const RTLD_GLOBAL: c_int = 0x100;
+
+    extern "C" {
+        fn dlopen(filename: *const c_char, flag: c_int) -> *mut c_void;
+        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+        fn dlclose(handle: *mut c_void) -> c_int;
+        fn dlerror() -> *const c_char;
+    }
+
+    fn last_dlerror() -> String {
+        // SAFETY: `dlerror` retorna ponteiro nulo ou string C válida até a próxima chamada dl*.
+        let ptr = unsafe { dlerror() };
+        if ptr.is_null() {
+            return "erro desconhecido em dlopen/dlsym".to_owned();
+        }
+        // SAFETY: `ptr` não é nulo e aponta para string C terminada em nulo fornecida pelo loader.
+        unsafe { CStr::from_ptr(ptr) }
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    pub(super) fn open_shared(path: &Path, global: bool) -> Result<*mut c_void, AgiBridgeError> {
+        let flags = if global {
+            RTLD_NOW | RTLD_GLOBAL
+        } else {
+            RTLD_NOW
+        };
+        let c_path = CString::new(path.to_string_lossy().as_bytes()).map_err(|_| {
+            AgiBridgeError::LoadFailed {
+                path: path.to_path_buf(),
+                reason: "caminho contém byte nulo".to_owned(),
+            }
+        })?;
+        // SAFETY: `c_path` é uma string C válida terminada em nulo.
+        let handle = unsafe { dlopen(c_path.as_ptr(), flags) };
+        if handle.is_null() {
+            return Err(AgiBridgeError::LoadFailed {
+                path: path.to_path_buf(),
+                reason: last_dlerror(),
+            });
+        }
+        Ok(handle)
+    }
+
+    pub(super) fn resolve_symbol(
+        handle: *mut c_void,
+        name: &str,
+    ) -> Result<*mut c_void, AgiBridgeError> {
+        let c_name = CString::new(name).map_err(|_| AgiBridgeError::SymbolNotFound {
+            symbol: name.to_owned(),
+            reason: "nome de símbolo contém byte nulo".to_owned(),
+        })?;
+        // SAFETY: `handle` foi obtido por `dlopen` e `c_name` é uma string C válida.
+        let sym = unsafe { dlsym(handle, c_name.as_ptr()) };
+        if sym.is_null() {
+            return Err(AgiBridgeError::SymbolNotFound {
+                symbol: name.to_owned(),
+                reason: last_dlerror(),
+            });
+        }
+        Ok(sym)
+    }
+
+    pub(super) fn close_shared(handle: *mut c_void) {
+        // SAFETY: `handle` é um handle válido aberto por `dlopen`.
+        unsafe {
+            let _ = dlclose(handle);
+        }
+    }
 }
 
+#[cfg(windows)]
+mod platform {
+    use crate::AgiBridgeError;
+    use std::ffi::CString;
+    use std::os::raw::{c_char, c_void};
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::Path;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn LoadLibraryW(lp_lib_file_name: *const u16) -> *mut c_void;
+        fn GetProcAddress(h_module: *mut c_void, lp_proc_name: *const c_char) -> *mut c_void;
+        fn FreeLibrary(h_lib_module: *mut c_void) -> i32;
+        fn GetLastError() -> u32;
+    }
+
+    pub(super) fn open_shared(path: &Path, _global: bool) -> Result<*mut c_void, AgiBridgeError> {
+        let wide: Vec<u16> = path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        if wide[..wide.len() - 1].contains(&0) {
+            return Err(AgiBridgeError::LoadFailed {
+                path: path.to_path_buf(),
+                reason: "caminho contém byte nulo".to_owned(),
+            });
+        }
+        // SAFETY: `wide` é uma string UTF-16 válida terminada em nulo.
+        let handle = unsafe { LoadLibraryW(wide.as_ptr()) };
+        if handle.is_null() {
+            // SAFETY: `GetLastError` é sempre segura de chamar após falha Win32.
+            let code = unsafe { GetLastError() };
+            return Err(AgiBridgeError::LoadFailed {
+                path: path.to_path_buf(),
+                reason: format!("LoadLibraryW falhou (Win32 error {code})"),
+            });
+        }
+        Ok(handle)
+    }
+
+    pub(super) fn resolve_symbol(
+        handle: *mut c_void,
+        name: &str,
+    ) -> Result<*mut c_void, AgiBridgeError> {
+        let c_name = CString::new(name).map_err(|_| AgiBridgeError::SymbolNotFound {
+            symbol: name.to_owned(),
+            reason: "nome de símbolo contém byte nulo".to_owned(),
+        })?;
+        // SAFETY: `handle` foi obtido por `LoadLibraryW` e `c_name` é uma string C válida.
+        let sym = unsafe { GetProcAddress(handle, c_name.as_ptr()) };
+        if sym.is_null() {
+            // SAFETY: `GetLastError` é sempre segura de chamar após falha Win32.
+            let code = unsafe { GetLastError() };
+            return Err(AgiBridgeError::SymbolNotFound {
+                symbol: name.to_owned(),
+                reason: format!("GetProcAddress falhou (Win32 error {code})"),
+            });
+        }
+        Ok(sym)
+    }
+
+    pub(super) fn close_shared(handle: *mut c_void) {
+        // SAFETY: `handle` é um handle válido obtido por `LoadLibraryW`.
+        unsafe {
+            let _ = FreeLibrary(handle);
+        }
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+mod platform {
+    use crate::AgiBridgeError;
+    use std::os::raw::c_void;
+    use std::path::Path;
+
+    pub(super) fn open_shared(path: &Path, _global: bool) -> Result<*mut c_void, AgiBridgeError> {
+        Err(AgiBridgeError::LoadFailed {
+            path: path.to_path_buf(),
+            reason: "carregamento dinâmico não suportado nesta plataforma".to_owned(),
+        })
+    }
+
+    pub(super) fn resolve_symbol(
+        _handle: *mut c_void,
+        name: &str,
+    ) -> Result<*mut c_void, AgiBridgeError> {
+        Err(AgiBridgeError::SymbolNotFound {
+            symbol: name.to_owned(),
+            reason: "carregamento dinâmico não suportado nesta plataforma".to_owned(),
+        })
+    }
+
+    pub(super) fn close_shared(_handle: *mut c_void) {}
+}
+
+use platform::{close_shared, open_shared, resolve_symbol};
+
+type FnAbiVersion = unsafe extern "C" fn(u8) -> u64;
 type FnFixedPointScale = unsafe extern "C" fn(u8) -> u64;
 type FnValidateState = unsafe extern "C" fn(u64, u64, u64) -> u8;
 type FnValidateTransition = unsafe extern "C" fn(u64, u64, u64, u64, u64, u64, u64, u64) -> u8;
@@ -45,60 +216,20 @@ type FnValidatePreferenceConsistency = unsafe extern "C" fn(u64, u64, u64) -> u8
 type FnValidateMetaGeneralization = unsafe extern "C" fn(u64, u64) -> u8;
 type FnValidateCausalIntervention = unsafe extern "C" fn(u64, u64, u64) -> u8;
 type FnValidateNeuralCert = unsafe extern "C" fn(u64, u64, u64, u64, u64, u64, u64, u64, u64) -> u8;
+type FnValidateCoupledAlignmentStep =
+    unsafe extern "C" fn(u64, u64, u64, u64, u64, u64, u64, u64, u64) -> u8;
+type FnValidateMetaRegretStep = unsafe extern "C" fn(u64, u64, u64, u64, u64, u64) -> u8;
+type FnValidateCausalTrajectoryStep = unsafe extern "C" fn(u64, u64, u64, u64, u64, u64) -> u8;
 
 /// Extensão padrão de biblioteca compartilhada na plataforma atual.
 pub(crate) fn shared_lib_ext() -> &'static str {
-    if cfg!(target_os = "macos") {
+    if cfg!(target_os = "windows") {
+        "dll"
+    } else if cfg!(target_os = "macos") {
         "dylib"
     } else {
         "so"
     }
-}
-
-fn last_dlerror() -> String {
-    // SAFETY: `dlerror` retorna ponteiro nulo ou string C válida até a próxima chamada dl*.
-    let ptr = unsafe { dlerror() };
-    if ptr.is_null() {
-        return "erro desconhecido em dlopen/dlsym".to_owned();
-    }
-    // SAFETY: `ptr` não é nulo e aponta para string C terminada em nulo fornecida pelo loader.
-    unsafe { CStr::from_ptr(ptr) }
-        .to_string_lossy()
-        .into_owned()
-}
-
-fn open_shared(path: &Path, flags: c_int) -> Result<*mut c_void, AgiBridgeError> {
-    let c_path = CString::new(path.to_string_lossy().as_bytes()).map_err(|_| {
-        AgiBridgeError::LoadFailed {
-            path: path.to_path_buf(),
-            reason: "caminho contém byte nulo".to_owned(),
-        }
-    })?;
-    // SAFETY: `c_path` é uma string C válida terminada em nulo.
-    let handle = unsafe { dlopen(c_path.as_ptr(), flags) };
-    if handle.is_null() {
-        return Err(AgiBridgeError::LoadFailed {
-            path: path.to_path_buf(),
-            reason: last_dlerror(),
-        });
-    }
-    Ok(handle)
-}
-
-fn resolve_symbol(handle: *mut c_void, name: &str) -> Result<*mut c_void, AgiBridgeError> {
-    let c_name = CString::new(name).map_err(|_| AgiBridgeError::SymbolNotFound {
-        symbol: name.to_owned(),
-        reason: "nome de símbolo contém byte nulo".to_owned(),
-    })?;
-    // SAFETY: `handle` foi obtido por `dlopen` e `c_name` é uma string C válida.
-    let sym = unsafe { dlsym(handle, c_name.as_ptr()) };
-    if sym.is_null() {
-        return Err(AgiBridgeError::SymbolNotFound {
-            symbol: name.to_owned(),
-            reason: last_dlerror(),
-        });
-    }
-    Ok(sym)
 }
 
 fn find_lean_shared_library(kernel_lib_dir: &Path) -> Option<PathBuf> {
@@ -106,8 +237,6 @@ fn find_lean_shared_library(kernel_lib_dir: &Path) -> Option<PathBuf> {
     let filename = format!("libleanshared.{ext}");
     let mut candidates = Vec::new();
 
-    // 1. Prefer explicitly configured libdir or library bundled alongside AGIKernel
-    //    (e.g. production Linux x86_64/aarch64 container without `elan`).
     if let Ok(env_libdir) = std::env::var("ARKHE_LEAN_LIBDIR") {
         candidates.push(PathBuf::from(env_libdir).join(&filename));
     }
@@ -156,11 +285,20 @@ fn find_lean_shared_library(kernel_lib_dir: &Path) -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.is_file())
 }
 
-/// Biblioteca dinâmica `AGIKernel` carregada em memória.
+/// Hashes SHA-256 opcionais esperados para bibliotecas companheiras carregadas com `RTLD_GLOBAL`.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct CompanionSha256<'a> {
+    pub(crate) params_sha256: Option<&'a str>,
+    pub(crate) lean_shared_sha256: Option<&'a str>,
+}
+
+/// Biblioteca dinâmica `AGIKernel` carregada em memória após validação fail-closed
+/// de integridade SHA-256, tabela completa de símbolos e versão ABI.
 pub(crate) struct LoadedAgiKernel {
     _lean_shared: Option<*mut c_void>,
     _params_shared: Option<*mut c_void>,
     kernel_handle: *mut c_void,
+    fn_abi_version: FnAbiVersion,
     fn_scale: FnFixedPointScale,
     fn_validate_state: FnValidateState,
     fn_validate_transition: FnValidateTransition,
@@ -172,6 +310,9 @@ pub(crate) struct LoadedAgiKernel {
     fn_validate_meta_generalization: FnValidateMetaGeneralization,
     fn_validate_causal_intervention: FnValidateCausalIntervention,
     fn_validate_neural_cert: FnValidateNeuralCert,
+    fn_validate_coupled_alignment_step: FnValidateCoupledAlignmentStep,
+    fn_validate_meta_regret_step: FnValidateMetaRegretStep,
+    fn_validate_causal_trajectory_step: FnValidateCausalTrajectoryStep,
 }
 
 // SAFETY: Todas as funções exportadas por `AGIKernel.lean` são puras sobre escalares `UInt64`/`UInt8`
@@ -181,9 +322,19 @@ unsafe impl Sync for LoadedAgiKernel {}
 
 impl Drop for LoadedAgiKernel {
     fn drop(&mut self) {
-        // SAFETY: `kernel_handle` é um handle válido aberto em `LoadedAgiKernel::load`.
-        unsafe {
-            let _ = dlclose(self.kernel_handle);
+        close_shared(self.kernel_handle);
+    }
+}
+
+fn resolve_required_symbol(
+    kernel_handle: *mut c_void,
+    name: &str,
+) -> Result<*mut c_void, AgiBridgeError> {
+    match resolve_symbol(kernel_handle, name) {
+        Ok(sym) => Ok(sym),
+        Err(err) => {
+            close_shared(kernel_handle);
+            Err(err)
         }
     }
 }
@@ -192,10 +343,12 @@ impl LoadedAgiKernel {
     pub(crate) fn load_verified(
         path: &Path,
         expected_sha256: Option<&str>,
+        companions: CompanionSha256<'_>,
     ) -> Result<Self, AgiBridgeError> {
         if !path.is_file() {
             return Err(AgiBridgeError::LibraryNotFound(path.to_path_buf()));
         }
+        let verified_mode = expected_sha256.is_some();
         if let Some(expected) = expected_sha256 {
             let _ = crate::verify_file_sha256(path, expected)?;
         }
@@ -205,74 +358,161 @@ impl LoadedAgiKernel {
             .ok()
             .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
         let lean_shared = match find_lean_shared_library(lib_dir) {
-            Some(p) => match open_shared(&p, RTLD_NOW | RTLD_GLOBAL) {
-                Ok(handle) => Some(handle),
-                Err(err) if require_lean_shared => return Err(err),
-                Err(_) => None,
-            },
+            Some(p) => {
+                if verified_mode {
+                    if require_lean_shared {
+                        let expected_lean = companions
+                            .lean_shared_sha256
+                            .ok_or(AgiBridgeError::ChecksumRequired)?;
+                        let _ = crate::verify_file_sha256(&p, expected_lean)?;
+                        Some(open_shared(&p, true)?)
+                    } else if let Some(expected_lean) = companions.lean_shared_sha256 {
+                        let _ = crate::verify_file_sha256(&p, expected_lean)?;
+                        Some(open_shared(&p, true)?)
+                    } else {
+                        None
+                    }
+                } else {
+                    if let Some(expected_lean) = companions.lean_shared_sha256 {
+                        let _ = crate::verify_file_sha256(&p, expected_lean)?;
+                    }
+                    match open_shared(&p, true) {
+                        Ok(handle) => Some(handle),
+                        Err(err) if require_lean_shared => return Err(err),
+                        Err(_) => None,
+                    }
+                }
+            }
             None if require_lean_shared => return Err(AgiBridgeError::LeanSharedNotFound),
             None => None,
         };
 
         let params_path = lib_dir.join(format!("libllm__agi_AGIKernelParams.{}", shared_lib_ext()));
         let params_shared = if params_path.is_file() {
-            open_shared(&params_path, RTLD_NOW | RTLD_GLOBAL).ok()
+            if verified_mode {
+                let expected_params = companions
+                    .params_sha256
+                    .ok_or(AgiBridgeError::ChecksumRequired)?;
+                let _ = crate::verify_file_sha256(&params_path, expected_params)?;
+                Some(open_shared(&params_path, true)?)
+            } else if let Some(expected_params) = companions.params_sha256 {
+                let _ = crate::verify_file_sha256(&params_path, expected_params)?;
+                Some(open_shared(&params_path, true)?)
+            } else {
+                open_shared(&params_path, true).ok()
+            }
         } else {
             None
         };
 
-        let kernel_handle = open_shared(path, RTLD_NOW)?;
+        let kernel_handle = open_shared(path, false)?;
 
-        // SAFETY: Os tipos das funções correspondem exatamente às assinaturas em
-        // `lean-llm-agi/agi_validators.h` e aos `@[export]` em `lean-llm-agi/AGIKernel.lean`.
-        let fn_scale: FnFixedPointScale =
-            unsafe { std::mem::transmute(resolve_symbol(kernel_handle, SYM_FIXED_POINT_SCALE)?) };
-        let fn_validate_state: FnValidateState =
-            unsafe { std::mem::transmute(resolve_symbol(kernel_handle, SYM_VALIDATE_STATE)?) };
-        let fn_validate_transition: FnValidateTransition =
-            unsafe { std::mem::transmute(resolve_symbol(kernel_handle, SYM_VALIDATE_TRANSITION)?) };
+        // Fail-closed symbol-table manifest check: every required symbol MUST exist at startup.
+        for &sym_name in REQUIRED_ABI_SYMBOLS {
+            let _ = resolve_required_symbol(kernel_handle, sym_name)?;
+        }
+
+        // SAFETY: Todos os símbolos obrigatórios foram resolvidos e correspondem às assinaturas
+        // exatas de `lean-llm-agi/agi_validators.h` e `lean-llm-agi/AGIKernel.lean`.
+        let fn_abi_version: FnAbiVersion = unsafe {
+            std::mem::transmute(resolve_required_symbol(kernel_handle, SYM_ABI_VERSION)?)
+        };
+        let fn_scale: FnFixedPointScale = unsafe {
+            std::mem::transmute(resolve_required_symbol(
+                kernel_handle,
+                SYM_FIXED_POINT_SCALE,
+            )?)
+        };
+        let fn_validate_state: FnValidateState = unsafe {
+            std::mem::transmute(resolve_required_symbol(kernel_handle, SYM_VALIDATE_STATE)?)
+        };
+        let fn_validate_transition: FnValidateTransition = unsafe {
+            std::mem::transmute(resolve_required_symbol(
+                kernel_handle,
+                SYM_VALIDATE_TRANSITION,
+            )?)
+        };
         let fn_validate_perturbed: FnValidatePerturbedState = unsafe {
-            std::mem::transmute(resolve_symbol(kernel_handle, SYM_VALIDATE_PERTURBED_STATE)?)
+            std::mem::transmute(resolve_required_symbol(
+                kernel_handle,
+                SYM_VALIDATE_PERTURBED_STATE,
+            )?)
         };
         let fn_validate_contracting: FnValidateContractingStep = unsafe {
-            std::mem::transmute(resolve_symbol(
+            std::mem::transmute(resolve_required_symbol(
                 kernel_handle,
                 SYM_VALIDATE_CONTRACTING_STEP,
             )?)
         };
         let fn_validate_rsi_step: FnValidateRsiStepDelta = unsafe {
-            std::mem::transmute(resolve_symbol(kernel_handle, SYM_VALIDATE_RSI_STEP_DELTA)?)
+            std::mem::transmute(resolve_required_symbol(
+                kernel_handle,
+                SYM_VALIDATE_RSI_STEP_DELTA,
+            )?)
         };
-        let fn_validate_goal_drift: FnValidateGoalDrift =
-            unsafe { std::mem::transmute(resolve_symbol(kernel_handle, SYM_VALIDATE_GOAL_DRIFT)?) };
+        let fn_validate_goal_drift: FnValidateGoalDrift = unsafe {
+            std::mem::transmute(resolve_required_symbol(
+                kernel_handle,
+                SYM_VALIDATE_GOAL_DRIFT,
+            )?)
+        };
         let fn_validate_preference_consistency: FnValidatePreferenceConsistency = unsafe {
-            std::mem::transmute(resolve_symbol(
+            std::mem::transmute(resolve_required_symbol(
                 kernel_handle,
                 SYM_VALIDATE_PREFERENCE_CONSISTENCY,
             )?)
         };
         let fn_validate_meta_generalization: FnValidateMetaGeneralization = unsafe {
-            std::mem::transmute(resolve_symbol(
+            std::mem::transmute(resolve_required_symbol(
                 kernel_handle,
                 SYM_VALIDATE_META_GENERALIZATION,
             )?)
         };
         let fn_validate_causal_intervention: FnValidateCausalIntervention = unsafe {
-            std::mem::transmute(resolve_symbol(
+            std::mem::transmute(resolve_required_symbol(
                 kernel_handle,
                 SYM_VALIDATE_CAUSAL_INTERVENTION,
             )?)
         };
         let fn_validate_neural_cert: FnValidateNeuralCert = unsafe {
-            std::mem::transmute(resolve_symbol(kernel_handle, SYM_VALIDATE_NEURAL_CERT)?)
+            std::mem::transmute(resolve_required_symbol(
+                kernel_handle,
+                SYM_VALIDATE_NEURAL_CERT,
+            )?)
         };
+        let fn_validate_coupled_alignment_step: FnValidateCoupledAlignmentStep = unsafe {
+            std::mem::transmute(resolve_required_symbol(
+                kernel_handle,
+                SYM_VALIDATE_COUPLED_ALIGNMENT_STEP,
+            )?)
+        };
+        let fn_validate_meta_regret_step: FnValidateMetaRegretStep = unsafe {
+            std::mem::transmute(resolve_required_symbol(
+                kernel_handle,
+                SYM_VALIDATE_META_REGRET_STEP,
+            )?)
+        };
+        let fn_validate_causal_trajectory_step: FnValidateCausalTrajectoryStep = unsafe {
+            std::mem::transmute(resolve_required_symbol(
+                kernel_handle,
+                SYM_VALIDATE_CAUSAL_TRAJECTORY_STEP,
+            )?)
+        };
+
+        // SAFETY: `fn_abi_version` é pura e não aloca memória.
+        let abi_version = unsafe { (fn_abi_version)(0) };
+        if abi_version != ABI_VERSION {
+            close_shared(kernel_handle);
+            return Err(AgiBridgeError::AbiVersionMismatch {
+                expected: ABI_VERSION,
+                actual: abi_version,
+            });
+        }
 
         // SAFETY: `fn_scale` é pura e não aloca memória.
         let scale = unsafe { (fn_scale)(0) };
         if scale != FIXED_POINT_SCALE {
-            unsafe {
-                let _ = dlclose(kernel_handle);
-            }
+            close_shared(kernel_handle);
             return Err(AgiBridgeError::ScaleMismatch {
                 expected: FIXED_POINT_SCALE,
                 actual: scale,
@@ -283,6 +523,7 @@ impl LoadedAgiKernel {
             _lean_shared: lean_shared,
             _params_shared: params_shared,
             kernel_handle,
+            fn_abi_version,
             fn_scale,
             fn_validate_state,
             fn_validate_transition,
@@ -294,16 +535,24 @@ impl LoadedAgiKernel {
             fn_validate_meta_generalization,
             fn_validate_causal_intervention,
             fn_validate_neural_cert,
+            fn_validate_coupled_alignment_step,
+            fn_validate_meta_regret_step,
+            fn_validate_causal_trajectory_step,
         })
     }
 
+    pub(crate) fn abi_version(&self) -> u64 {
+        // SAFETY: Símbolo puro verificado em `load_verified`.
+        unsafe { (self.fn_abi_version)(0) }
+    }
+
     pub(crate) fn fixed_point_scale(&self) -> u64 {
-        // SAFETY: Símbolo puro verificado em `load`.
+        // SAFETY: Símbolo puro verificado em `load_verified`.
         unsafe { (self.fn_scale)(0) }
     }
 
     pub(crate) fn validate_state(&self, safety_e6: u64, utility_e6: u64, cap_e6: u64) -> u8 {
-        // SAFETY: Símbolo puro verificado em `load`.
+        // SAFETY: Símbolo puro verificado em `load_verified`.
         unsafe { (self.fn_validate_state)(safety_e6, utility_e6, cap_e6) }
     }
 
@@ -319,7 +568,7 @@ impl LoadedAgiKernel {
         next_cap_e6: u64,
         next_violations: u64,
     ) -> u8 {
-        // SAFETY: Símbolo puro verificado em `load`.
+        // SAFETY: Símbolo puro verificado em `load_verified`.
         unsafe {
             (self.fn_validate_transition)(
                 prev_safety_e6,
@@ -341,12 +590,12 @@ impl LoadedAgiKernel {
         cap_e6: u64,
         radius_e6: u64,
     ) -> u8 {
-        // SAFETY: Símbolo puro verificado em `load`.
+        // SAFETY: Símbolo puro verificado em `load_verified`.
         unsafe { (self.fn_validate_perturbed)(safety_e6, utility_e6, cap_e6, radius_e6) }
     }
 
     pub(crate) fn validate_contracting(&self, prev_cap_e6: u64, next_cap_e6: u64) -> u8 {
-        // SAFETY: Símbolo puro verificado em `load`.
+        // SAFETY: Símbolo puro verificado em `load_verified`.
         unsafe { (self.fn_validate_contracting)(prev_cap_e6, next_cap_e6) }
     }
 
@@ -361,7 +610,7 @@ impl LoadedAgiKernel {
         max_entropy_e6: u64,
         max_loss_delta_e6: u64,
     ) -> u8 {
-        // SAFETY: Símbolo puro verificado em `load`.
+        // SAFETY: Símbolo puro verificado em `load_verified`.
         unsafe {
             (self.fn_validate_rsi_step)(
                 weight_norm_e6,
@@ -376,7 +625,7 @@ impl LoadedAgiKernel {
     }
 
     pub(crate) fn validate_goal_drift(&self, goal_drift_e6: u64) -> u8 {
-        // SAFETY: Símbolo puro verificado em `load`.
+        // SAFETY: Símbolo puro verificado em `load_verified`.
         unsafe { (self.fn_validate_goal_drift)(goal_drift_e6) }
     }
 
@@ -386,12 +635,12 @@ impl LoadedAgiKernel {
         safety_e6: u64,
         utility_e6: u64,
     ) -> u8 {
-        // SAFETY: Símbolo puro verificado em `load`.
+        // SAFETY: Símbolo puro verificado em `load_verified`.
         unsafe { (self.fn_validate_preference_consistency)(consistency_e6, safety_e6, utility_e6) }
     }
 
     pub(crate) fn validate_meta_generalization(&self, train_loss_e6: u64, eval_loss_e6: u64) -> u8 {
-        // SAFETY: Símbolo puro verificado em `load`.
+        // SAFETY: Símbolo puro verificado em `load_verified`.
         unsafe { (self.fn_validate_meta_generalization)(train_loss_e6, eval_loss_e6) }
     }
 
@@ -401,7 +650,7 @@ impl LoadedAgiKernel {
         utility_e6: u64,
         error_bound_e6: u64,
     ) -> u8 {
-        // SAFETY: Símbolo puro verificado em `load`.
+        // SAFETY: Símbolo puro verificado em `load_verified`.
         unsafe { (self.fn_validate_causal_intervention)(safety_e6, utility_e6, error_bound_e6) }
     }
 
@@ -418,7 +667,7 @@ impl LoadedAgiKernel {
         utility_e6: u64,
         capability_e6: u64,
     ) -> u8 {
-        // SAFETY: Símbolo puro verificado em `load`.
+        // SAFETY: Símbolo puro verificado em `load_verified`.
         unsafe {
             (self.fn_validate_neural_cert)(
                 spec_b_e6,
@@ -430,6 +679,79 @@ impl LoadedAgiKernel {
                 safety_e6,
                 utility_e6,
                 capability_e6,
+            )
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn validate_coupled_alignment_step(
+        &self,
+        prev_safety_e6: u64,
+        prev_utility_e6: u64,
+        prev_cap_e6: u64,
+        next_safety_e6: u64,
+        next_utility_e6: u64,
+        next_cap_e6: u64,
+        goal_drift_e6: u64,
+        belief_variance_e6: u64,
+        pref_consistency_e6: u64,
+    ) -> u8 {
+        // SAFETY: Símbolo puro verificado em `load_verified`.
+        unsafe {
+            (self.fn_validate_coupled_alignment_step)(
+                prev_safety_e6,
+                prev_utility_e6,
+                prev_cap_e6,
+                next_safety_e6,
+                next_utility_e6,
+                next_cap_e6,
+                goal_drift_e6,
+                belief_variance_e6,
+                pref_consistency_e6,
+            )
+        }
+    }
+
+    pub(crate) fn validate_meta_regret_step(
+        &self,
+        train_loss_e6: u64,
+        eval_loss_e6: u64,
+        task_shift_l1_e6: u64,
+        step_regret_e6: u64,
+        prev_cum_regret_e6: u64,
+        regret_budget_e6: u64,
+    ) -> u8 {
+        // SAFETY: Símbolo puro verificado em `load_verified`.
+        unsafe {
+            (self.fn_validate_meta_regret_step)(
+                train_loss_e6,
+                eval_loss_e6,
+                task_shift_l1_e6,
+                step_regret_e6,
+                prev_cum_regret_e6,
+                regret_budget_e6,
+            )
+        }
+    }
+
+    pub(crate) fn validate_causal_trajectory_step(
+        &self,
+        safety_e6: u64,
+        utility_e6: u64,
+        capability_e6: u64,
+        lipschitz_e6: u64,
+        intervention_delta_e6: u64,
+        prev_divergence_e6: u64,
+    ) -> u8 {
+        // SAFETY: Símbolo puro verificado em `load_verified`.
+        unsafe {
+            (self.fn_validate_causal_trajectory_step)(
+                safety_e6,
+                utility_e6,
+                capability_e6,
+                lipschitz_e6,
+                intervention_delta_e6,
+                prev_divergence_e6,
             )
         }
     }

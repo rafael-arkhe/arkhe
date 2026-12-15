@@ -13,16 +13,16 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
 
 use arkhe_evidence_client::grpc::pb;
 use arkhe_evidence_client::grpc::pb::evidence_service_server::{
     EvidenceService, EvidenceServiceServer,
 };
 use arkhe_evidence_client::{
-    extract_spiffe_id_from_cert_der, record_leaf_digest, Blake3Mmr, Blake3MmrDelta, DaemonRequest,
-    DaemonResponse, EvidenceClientError, EvidenceRecord, EvidentialReceipt, InclusionProof,
-    SignedCheckpoint, SpiffeClientCertVerifier, SpiffeIdentity, GENESIS_HASH, PROFILE_ID,
+    extract_spiffe_id_from_cert_der, record_leaf_digest, Blake3Mmr, DaemonRequest, DaemonResponse,
+    EvidenceClientError, EvidenceRecord, EvidentialReceipt, GrpcTransportConfig, InclusionProof,
+    SignedCheckpoint, SpiffeClientCertVerifier, SpiffeIdentity, DEFAULT_GRPC_MAX_MESSAGE_SIZE,
+    GENESIS_HASH, PROFILE_ID,
 };
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::server::WebPkiClientVerifier;
@@ -40,36 +40,6 @@ pub const DEFAULT_PERSIST_QUEUE_CAPACITY: usize = 256;
 
 /// Tamanho máximo padrão de lote para group-commit no worker de persistência.
 pub const DEFAULT_MAX_BATCH_SIZE: usize = 64;
-
-/// Tempo limite padrão de ociosidade para leitura em conexões mTLS keep-alive do servidor.
-pub const DEFAULT_SERVER_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
-
-/// Tempo de vida máximo padrão de uma conexão mTLS keep-alive no servidor (abaixo da janela de rotação SPIRE).
-pub const DEFAULT_SERVER_MAX_CONN_LIFETIME: Duration = Duration::from_secs(300);
-
-/// Limite máximo padrão de bytes aceito por linha NDJSON no servidor (16 MiB).
-pub const DEFAULT_SERVER_MAX_LINE_BYTES: usize = DEFAULT_MAX_NDJSON_LINE_BYTES;
-
-/// Configuração de keep-alive NDJSON para servidores mTLS (`arkhe-evidence-service` e `arkhe-witness-node`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MtlsKeepAliveConfig {
-    /// Tempo máximo de ociosidade aguardando a próxima linha NDJSON antes de encerrar o socket.
-    pub idle_timeout: Duration,
-    /// Tempo de vida máximo de uma conexão mTLS aceita antes de forçar encerramento limpo.
-    pub max_connection_lifetime: Duration,
-    /// Limite máximo de bytes permitido por linha NDJSON recebida.
-    pub max_line_bytes: usize,
-}
-
-impl Default for MtlsKeepAliveConfig {
-    fn default() -> Self {
-        Self {
-            idle_timeout: DEFAULT_SERVER_IDLE_TIMEOUT,
-            max_connection_lifetime: DEFAULT_SERVER_MAX_CONN_LIFETIME,
-            max_line_bytes: DEFAULT_SERVER_MAX_LINE_BYTES,
-        }
-    }
-}
 
 /// Configuração do pipeline de persistência com group-commit de [`TeeEvidentialService`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -199,19 +169,18 @@ struct PendingAppend {
 
 enum PersistCommand {
     Append(PendingAppend),
+    #[cfg(test)]
+    InspectWorkerMmr(oneshot::Sender<Blake3Mmr>),
 }
 
 struct PreparedBatch {
     built_records: Vec<EvidenceRecord>,
     leaf_digests: Vec<[u8; 32]>,
     inclusion_proofs: Vec<InclusionProof>,
-    mmr_delta: Blake3MmrDelta,
+    speculative_mmr: Blake3Mmr,
     mmr_root_hex: String,
     tree_size: u64,
-    pre_batch_wal_len: u64,
     anchored_checkpoint: SignedCheckpoint,
-    mmr_delta: Blake3MmrDelta,
-    pre_batch_wal_len: u64,
 }
 
 struct AnchorBatchRequest {
@@ -242,16 +211,34 @@ impl PersistenceWorker {
             let mut batch = Vec::with_capacity(self.max_batch_size);
             match first {
                 PersistCommand::Append(item) => batch.push(item),
+                #[cfg(test)]
+                PersistCommand::InspectWorkerMmr(reply_tx) => {
+                    let mmr = self.read_state.blocking_read().mmr.clone();
+                    let _ = reply_tx.send(mmr);
+                    continue;
+                }
             }
+            #[cfg(test)]
+            let mut deferred_inspect: Option<oneshot::Sender<Blake3Mmr>> = None;
             while batch.len() < self.max_batch_size {
                 match self.cmd_rx.try_recv() {
                     Ok(PersistCommand::Append(item)) => batch.push(item),
+                    #[cfg(test)]
+                    Ok(PersistCommand::InspectWorkerMmr(reply_tx)) => {
+                        deferred_inspect = Some(reply_tx);
+                        break;
+                    }
                     Err(mpsc::error::TryRecvError::Empty)
                     | Err(mpsc::error::TryRecvError::Disconnected) => break,
                 }
             }
 
             self.process_batch(batch);
+            #[cfg(test)]
+            if let Some(reply_tx) = deferred_inspect {
+                let mmr = self.read_state.blocking_read().mmr.clone();
+                let _ = reply_tx.send(mmr);
+            }
         }
     }
 
@@ -275,28 +262,20 @@ impl PersistenceWorker {
             }
         };
 
-        // 5. Publica o delta O(B) no único MMR compartilhado em ReadState e confirma
-        //    em memória apenas após WAL sync_all + quórum.
-        {
+        // 5. Confirma em memória e publica o novo snapshot persistente em ReadState
+        //    sob bloqueio de escrita curto apenas após WAL sync_all + quórum,
+        //    descartando o snapshot anterior fora do bloqueio.
+        self.records.extend(prepared.built_records.iter().cloned());
+        self.latest_checkpoint = Some(prepared.anchored_checkpoint.clone());
+
+        let old_mmr_snapshot = {
             let mut guard = self.read_state.blocking_write();
-            if let Err(e) = guard.mmr.apply_delta(prepared.mmr_delta) {
-                drop(guard);
-                self.rollback_wal(prepared.pre_batch_wal_len);
-                let msg = format!("erro ao aplicar delta AKG-MMR-v2 no estado de leitura: {e}");
-                reply_err_all(reply_senders, &msg);
-                return;
-            }
             guard.records.extend(prepared.built_records.iter().cloned());
+            let prev_mmr = std::mem::replace(&mut guard.mmr, prepared.speculative_mmr);
             guard.latest_checkpoint = Some(prepared.anchored_checkpoint.clone());
             prev_mmr
         };
         drop(old_mmr_snapshot);
-
-        self.records.extend(prepared.built_records.iter().cloned());
-        self.latest_checkpoint = Some(prepared.anchored_checkpoint.clone());
-
-        self.records.extend(prepared.built_records.iter().cloned());
-        self.latest_checkpoint = Some(prepared.anchored_checkpoint.clone());
 
         // 6. Entrega recibos individuais verificáveis a todos os chamadores do lote.
         for (((record, leaf_digest), inclusion_proof), reply_tx) in prepared
@@ -328,21 +307,19 @@ impl PersistenceWorker {
         let mut prev_hash = self.records.last().map(|r| r.hash).unwrap_or(GENESIS_HASH);
         let base_index = self.records.len() as u64;
 
-        let mut built_records = Vec::with_capacity(batch.len());
-        let mut leaf_digests = Vec::with_capacity(batch.len());
-        let mut reply_senders = Vec::with_capacity(batch.len());
+        let mut built_records = Vec::with_capacity(payloads.len());
+        let mut leaf_digests = Vec::with_capacity(payloads.len());
 
-        for (offset, item) in batch.into_iter().enumerate() {
+        for (offset, payload) in payloads.into_iter().enumerate() {
             let enclave_ts = self.clock.next_timestamp();
             let index = base_index + offset as u64;
-            let record = EvidenceRecord::build(index, item.payload, enclave_ts, prev_hash);
+            let record = EvidenceRecord::build(index, payload, enclave_ts, prev_hash);
             prev_hash = record.hash;
 
             let leaf_digest = record_leaf_digest(&record.mmr_leaf_bytes());
 
             built_records.push(record);
             leaf_digests.push(leaf_digest);
-            reply_senders.push(item.reply_tx);
         }
 
         // Clona o snapshot persistente do MMR em O(1) sob bloqueio de leitura curto,
@@ -369,23 +346,19 @@ impl PersistenceWorker {
         let mmr_root_hex = hex::encode(mmr_root);
 
         // 2. Assina o checkpoint do lote com ML-DSA-65 fora do executor Tokio.
-        let Some(last_record) = built_records.last() else {
-            reply_err_all(reply_senders, "lote evidencial vazio");
-            return;
-        };
+        let last_record = built_records
+            .last()
+            .ok_or_else(|| "lote evidencial vazio".to_string())?;
         let signing_msg = SignedCheckpoint::signing_bytes(
             tree_size,
             &mmr_root,
             &last_record.hash,
             last_record.timestamp,
         );
-        let signature_hex = match self.signer.sign_checkpoint_bytes(&signing_msg) {
-            Ok(sig) => sig,
-            Err(e) => {
-                reply_err_all(reply_senders, &e.to_string());
-                return;
-            }
-        };
+        let signature_hex = self
+            .signer
+            .sign_checkpoint_bytes(&signing_msg)
+            .map_err(|e| e.to_string())?;
 
         let pre_quorum_checkpoint = SignedCheckpoint {
             tree_size,
@@ -403,21 +376,12 @@ impl PersistenceWorker {
         //    anterior para rollback atômico caso o quórum falhe.
         let mut wal_buf = Vec::with_capacity(built_records.len() * 256);
         for record in &built_records {
-            if let Err(e) = serde_json::to_writer(&mut wal_buf, record) {
-                let msg = EvidenceClientError::Serialization(e.to_string()).to_string();
-                reply_err_all(reply_senders, &msg);
-                return;
-            }
+            serde_json::to_writer(&mut wal_buf, record)
+                .map_err(|e| EvidenceClientError::Serialization(e.to_string()).to_string())?;
             wal_buf.push(b'\n');
         }
 
-        let pre_batch_wal_len = match self.write_wal_batch(&wal_buf) {
-            Ok(len) => len,
-            Err(e) => {
-                reply_err_all(reply_senders, &e.to_string());
-                return;
-            }
-        };
+        let pre_batch_wal_len = self.write_wal_batch(&wal_buf).map_err(|e| e.to_string())?;
 
         // 4. Ancora no quórum distribuído de testemunhas ANTES de confirmar em memória
         //    ou publicar em ReadState. Em caso de falha, desfaz o lote no WAL (fail-closed)
@@ -432,29 +396,24 @@ impl PersistenceWorker {
             .is_err()
         {
             self.rollback_wal(pre_batch_wal_len);
-            let msg = EvidenceClientError::Unavailable(
+            return Err(EvidenceClientError::Unavailable(
                 "coordenador de ancoragem do serviço evidencial encerrado".to_string(),
             )
-            .to_string();
-            reply_err_all(reply_senders, &msg);
-            return;
+            .to_string());
         }
 
         let anchored_checkpoint = match done_rx.blocking_recv() {
             Ok(Ok(cp)) => cp,
             Ok(Err(e)) => {
                 self.rollback_wal(pre_batch_wal_len);
-                reply_err_all(reply_senders, &e.to_string());
-                return;
+                return Err(e.to_string());
             }
             Err(_) => {
                 self.rollback_wal(pre_batch_wal_len);
-                let msg = EvidenceClientError::Unavailable(
+                return Err(EvidenceClientError::Unavailable(
                     "coordenador de ancoragem encerrou antes de confirmar o lote".to_string(),
                 )
-                .to_string();
-                reply_err_all(reply_senders, &msg);
-                return;
+                .to_string());
             }
         };
 
@@ -462,10 +421,9 @@ impl PersistenceWorker {
             built_records,
             leaf_digests,
             inclusion_proofs,
-            mmr_delta,
+            speculative_mmr,
             mmr_root_hex,
             tree_size,
-            pre_batch_wal_len,
             anchored_checkpoint,
         })
     }
@@ -848,6 +806,22 @@ impl TeeEvidentialService {
                 .to_string(),
             ),
         }
+    }
+
+    #[cfg(test)]
+    async fn inspect_worker_mmr(&self) -> Blake3Mmr {
+        let tx = self
+            .cmd_tx
+            .lock()
+            .expect("cmd_tx lock")
+            .as_ref()
+            .expect("cmd_tx active")
+            .clone();
+        let (reply_tx, reply_rx) = oneshot::channel();
+        tx.send(PersistCommand::InspectWorkerMmr(reply_tx))
+            .await
+            .expect("send inspect");
+        reply_rx.await.expect("recv worker mmr")
     }
 }
 

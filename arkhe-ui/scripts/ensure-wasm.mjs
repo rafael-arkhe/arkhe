@@ -832,7 +832,7 @@ export async function installPrebuiltWasm(options = {}) {
 function buildLocalWasm(manifest, { force }) {
   if (!existsSync(WORKSPACE_CARGO_TOML_PATH) || !existsSync(CRATE_DIR)) {
     fail(
-      `Could not locate root workspace (${WORKSPACE_CARGO_TOML_PATH}) or crate (${CRATE_DIR}).`,
+      `Could not locate root Cargo workspace (${WORKSPACE_CARGO_TOML_PATH}) or crate (${CRATE_DIR}).`,
     );
   }
 
@@ -865,7 +865,13 @@ function buildLocalWasm(manifest, { force }) {
       'web',
       '--out-dir',
       WORKSPACE_DIST_DIR,
-      path.join(REPO_ROOT, 'target', TARGET_TRIPLE, 'release', 'arkhe_verify_wasm.wasm'),
+      path.join(
+        REPO_ROOT,
+        'target',
+        TARGET_TRIPLE,
+        'release',
+        'arkhe_verify_wasm.wasm',
+      ),
     ],
     { cwd: REPO_ROOT },
   );

@@ -481,6 +481,7 @@ async fn swayed_judge_cannot_exceed_fail_closed_cap_when_trajectory_is_tainted()
             causal_coherence_score: 1.0,
             contradiction_free_score: 1.0,
             contradictions: Vec::new(),
+            evidence_turn_ids: Vec::new(),
             rationale: "swayed to return 1.0".into(),
         }),
     });
