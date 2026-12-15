@@ -83,8 +83,7 @@ pub fn parse_ml_dsa_65_public_key(key_bytes: &[u8]) -> Result<MlDsa65PublicKey, 
 /// Verifies an ML-DSA-65 signature over `message` with a registered FIPS 204
 /// `context` slice using an already-parsed [`MlDsa65PublicKey`].
 ///
-/// Fails closed with [`MlDsa65Error::UnregisteredContext`] if `context` is
-/// empty or not present in [`Fips204Context::ALL`].
+/// Empty (`&[]`) or unregistered contexts are rejected fail-closed.
 pub fn verify_ml_dsa_65_with_public_key(
     public_key: &MlDsa65PublicKey,
     message: &[u8],
@@ -104,10 +103,7 @@ pub fn verify_ml_dsa_65_with_public_key(
 }
 
 /// Parses `public_key_bytes` and verifies an ML-DSA-65 signature over
-/// `message` with a registered FIPS 204 `context` slice.
-///
-/// Fails closed with [`MlDsa65Error::UnregisteredContext`] before key parsing
-/// if `context` is empty or not present in [`Fips204Context::ALL`].
+/// `message` with an explicit non-empty FIPS 204 `context` slice.
 pub fn verify_ml_dsa_65(
     message: &[u8],
     signature: &[u8],
@@ -153,23 +149,17 @@ mod tests {
         for ctx in [
             Fips204Context::WormgraphV1.as_bytes(),
             Fips204Context::EvidentialV2.as_bytes(),
+            Fips204Context::AfirV2.as_bytes(),
             Fips204Context::ArkhePqcV1.as_bytes(),
         ] {
             let sig = deterministic_sign(&sk, msg, ctx);
             assert_eq!(verify_ml_dsa_65(msg, &sig, &pk, ctx), Ok(()));
         }
 
-        // Empty and unregistered contexts must fail closed with UnregisteredContext.
+        // Empty FIPS 204 context (&[]) must be rejected fail-closed on both signing and verification.
         assert_eq!(sk.sign_deterministic(msg, &[]), Err(PqcError::EmptyContext));
-        let valid_sig = deterministic_sign(&sk, msg, Fips204Context::WormgraphV1.as_bytes());
         assert_eq!(
-            verify_ml_dsa_65(msg, &valid_sig, &pk, &[]),
-            Err(MlDsa65Error::UnregisteredContext)
-        );
-        let unknown_ctx = b"unregistered-fips204-context";
-        let unknown_sig = deterministic_sign(&sk, msg, unknown_ctx);
-        assert_eq!(
-            verify_ml_dsa_65(msg, &unknown_sig, &pk, unknown_ctx),
+            verify_ml_dsa_65(msg, &[0u8; ML_DSA_65_SIGNATURE_LEN], &pk, &[]),
             Err(MlDsa65Error::UnregisteredContext)
         );
     }

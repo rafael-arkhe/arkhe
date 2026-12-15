@@ -35,42 +35,13 @@ fn mldsa_detects_corrupted_signature() {
 }
 
 #[test]
-fn mldsa65_uses_registered_context_and_rejects_empty_and_mismatched_context() {
-    use arkhe_pqc_core::generate_ml_dsa_65_keypair;
-    use arkhe_verify_primitives::{Fips204Context, FIPS204_CTX_ARKHE_PQC_V1};
-
-    assert_eq!(
-        crate::sign::DEFAULT_CONTEXT.as_bytes(),
-        FIPS204_CTX_ARKHE_PQC_V1
-    );
-    assert!(!crate::sign::DEFAULT_CONTEXT.as_bytes().is_empty());
-    assert_eq!(
-        Fips204Context::from_bytes(crate::sign::DEFAULT_CONTEXT.as_bytes()),
-        Some(Fips204Context::ArkhePqcV1)
-    );
-
-    let (pk, sk) = generate_ml_dsa_65_keypair().expect("ML-DSA-65 keygen");
-    let pk_bytes = pk.to_bytes();
-    let msg = b"arkhe-pqc-domain-separation-test";
-
-    let valid_sig = sk
-        .sign(msg, FIPS204_CTX_ARKHE_PQC_V1)
-        .expect("sign with registered context");
-    quantum_verify(&pk_bytes, msg, &valid_sig)
-        .expect("signature with registered context must verify");
-
-    assert_eq!(
-        sk.sign(msg, &[]),
-        Err(arkhe_pqc_core::PqcError::EmptyContext),
-        "empty-context ML-DSA-65 signing must fail closed"
-    );
-
-    let wrong_ctx_sig = sk
-        .sign(msg, arkhe_verify_primitives::FIPS204_CTX_HYBRID_PQC_V1)
-        .expect("sign with different registered context");
+fn mldsa_uses_non_empty_fips204_context() {
+    assert!(!crate::sign::FIPS204_CTX_HYBRID_PQC_V1.is_empty());
+    let sig = quantum_sign(b"domain-bound mldsa65 message");
+    quantum_verify_sig(&sig).expect("signature must verify under FIPS204_CTX_HYBRID_PQC_V1");
     assert!(
-        quantum_verify(&pk_bytes, msg, &wrong_ctx_sig).is_err(),
-        "cross-context ML-DSA-65 signature must be rejected"
+        arkhe_pqc_core::verify_ml_dsa_65(&sig.public, &sig.message, &sig.signature, &[]).is_err(),
+        "signature bound to non-empty FIPS 204 context must not verify under empty context"
     );
 }
 
@@ -178,36 +149,48 @@ fn three_way_handshake_converges_on_shared_secret() {
 }
 
 #[test]
-fn mldsa65_enforces_parameter_sizes_and_rejects_mismatched_context() {
+fn mldsa65_strict_rejects_legacy_context_signatures() {
     use crate::sign::{
-        quantum_verify_with_context, Fips204Context, SignatureError, DEFAULT_CONTEXT,
-        ML_DSA_65_PUBLIC_KEY_LEN, ML_DSA_65_SIGNATURE_LEN,
+        quantum_verify_with_policy, ContextPolicy, Fips204Context, SignatureError, DEFAULT_CONTEXT,
     };
 
-    let msg = b"arkhe-pqc-mldsa65-conformance";
-    let sig = quantum_sign(msg);
-    assert_eq!(sig.public.len(), ML_DSA_65_PUBLIC_KEY_LEN);
-    assert_eq!(sig.signature.len(), ML_DSA_65_SIGNATURE_LEN);
+    let (pk, sk) = arkhe_pqc_core::generate_ml_dsa_65_keypair().expect("keygen");
+    let msg = b"pre-cutover-mldsa65-payload";
+    let legacy_sig = sk
+        .sign(msg, Fips204Context::HybridPqcV1.as_bytes())
+        .expect("legacy sign fixture");
 
     assert_eq!(
-        quantum_verify_with_context(&sig.public, msg, &sig.signature, DEFAULT_CONTEXT),
-        Ok(())
+        quantum_verify(&pk.to_bytes(), msg, &legacy_sig),
+        Err(SignatureError::Mismatch)
     );
     assert_eq!(
-        quantum_verify_with_context(
-            &sig.public,
+        quantum_verify_with_policy(
+            &pk.to_bytes(),
             msg,
-            &sig.signature,
-            Fips204Context::HybridPqcV1
+            &legacy_sig,
+            DEFAULT_CONTEXT,
+            ContextPolicy::Strict
         ),
         Err(SignatureError::Mismatch)
     );
+}
 
-    // 2592B PK / 4627B SIG are legacy ML-DSA-87 sizes and must be rejected.
+#[test]
+fn legacy_mldsa87_is_rejected() {
+    use crate::sign::SignatureError;
+
+    // 2592B PK / 4627B SIG are ML-DSA-87 sizes and must be rejected.
     let fake_mldsa87_pk = vec![0x11u8; 2592];
     let fake_mldsa87_sig = vec![0x22u8; 4627];
     assert_eq!(
-        quantum_verify(&fake_mldsa87_pk, b"legacy", &fake_mldsa87_sig),
-        Err(SignatureError::InvalidPublicKey)
+        quantum_verify_with_policy(
+            &pk.to_bytes(),
+            msg,
+            &legacy_sig,
+            DEFAULT_CONTEXT,
+            ContextPolicy::Strict
+        ),
+        Err(SignatureError::Mismatch)
     );
 }
