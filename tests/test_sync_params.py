@@ -292,7 +292,9 @@ def test_governance_c_matrix_coverage_passes_and_detects_removed_kernel(tmp_path
     manifest_dst = tmp_path / run_governance_c_matrix.MANIFEST_REL
     tampered = json.loads(manifest_dst.read_text(encoding="utf-8"))
     tampered["kernels"] = [
-        k for k in tampered["kernels"] if k["source"] != "observador_primordial.c"
+        k
+        for k in tampered["kernels"]
+        if k["source"] != "crates/arkhe-safety-kernels-sys/csrc/observador_primordial.c"
     ]
     manifest_dst.write_text(json.dumps(tampered, indent=2) + "\n", encoding="utf-8")
     assert run_governance_c_matrix.main(["--check-coverage", "--root", str(tmp_path)]) == 1
@@ -300,6 +302,8 @@ def test_governance_c_matrix_coverage_passes_and_detects_removed_kernel(tmp_path
     # Restaura manifesto e remove caminho do workflow -> deve falhar deterministicamente
     shutil.copy2(ROOT / run_governance_c_matrix.MANIFEST_REL, manifest_dst)
     wf_dst = tmp_path / run_governance_c_matrix.WORKFLOW_REL
-    wf_text = wf_dst.read_text(encoding="utf-8").replace('      - "arpa_randcast.c"\n', "")
+    wf_text = wf_dst.read_text(encoding="utf-8").replace(
+        '      - "archive/c-kernels/arpa_randcast.c"\n', ""
+    )
     wf_dst.write_text(wf_text, encoding="utf-8")
     assert run_governance_c_matrix.main(["--check-coverage", "--root", str(tmp_path)]) == 1

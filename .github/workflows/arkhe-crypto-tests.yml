@@ -25,7 +25,7 @@ jobs:
     timeout-minutes: 30
     defaults:
       run:
-        working-directory: arkhe-monorepo
+        working-directory: .
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -40,7 +40,7 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: arkhe-monorepo
+          workspaces: .
           shared-key: arkhe-monorepo-crypto
 
       # Sem `--offline`: o runner pode comecar com CARGO_HOME vazio antes do

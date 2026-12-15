@@ -33,7 +33,7 @@ arkhe-l10n = { path = "../arkhe-l10n" }
 arkhe-mmr = { path = "../arkhe-mmr" }
 arkhe-pqc-core = { path = "../arkhe-pqc-core", default-features = false, features = ["verify-only", "ml-dsa-65"] }
 arkhe-verify-primitives = { path = "../arkhe-verify-primitives", features = ["ml-dsa-65"] }
-wasm-bindgen = "0.2"
+wasm-bindgen = "=0.2.126"
 sha2 = { workspace = true }
 blake3 = { workspace = true }
 ed25519-dalek = { workspace = true }

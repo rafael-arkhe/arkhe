@@ -1,5 +1,5 @@
 [package]
-name = "arkhe-identity"
+name = "arkhe-pqc-identity"
 version = "0.1.0"
 edition = "2021"
 description = "Post-quantum identity derivation for ARKHE — BIP39 → ML-DSA-65 via HKDF-SHA3-256"
