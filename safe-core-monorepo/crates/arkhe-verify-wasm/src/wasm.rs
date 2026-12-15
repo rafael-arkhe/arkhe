@@ -278,24 +278,56 @@ pub fn verify_mmr_consistency_v2(old_root_hex: &str, new_root_hex: &str, proof_j
 /// Confere, em modo somente leitura, um checkpoint `arkhe-mmr@1` (emitido por
 /// `arkhe-wormgraph`) serializado em JSON (`ArkheMmrAt1Checkpoint`).
 ///
-/// Valida `leaf_count`, `mmr_size`, `profile_digest_hex` (quando presente) e o
-/// bagging de picos com `mmr_size` em big-endian. Nunca entra em pânico nem
-/// lança exceção; devolve `false` para entradas inválidas.
+/// Exige concessão explícita `allow_legacy_wormgraph_v1 = true` (falha fechado
+/// sob [`arkhe_verify_primitives::MmrProfilePolicy::default`]), valida
+/// `profile_digest_hex` obrigatório, `leaf_count`, `mmr_size` e o bagging de
+/// picos com `mmr_size` em big-endian. Nunca entra em pânico nem lança exceção;
+/// devolve `false` para entradas inválidas ou não autorizadas.
 #[wasm_bindgen]
-pub fn verify_arkhe_mmr_at_1_checkpoint(checkpoint_json: &str) -> bool {
+pub fn verify_arkhe_mmr_at_1_checkpoint(
+    checkpoint_json: &str,
+    allow_legacy_wormgraph_v1: bool,
+) -> bool {
+    let policy = if allow_legacy_wormgraph_v1 {
+        arkhe_verify_primitives::MmrProfilePolicy::default().with_legacy_wormgraph_v1()
+    } else {
+        arkhe_verify_primitives::MmrProfilePolicy::default()
+    };
+    if policy
+        .require_allowed(arkhe_verify_primitives::MmrProfile::LegacyWormgraphV1)
+        .is_err()
+    {
+        return false;
+    }
     let Ok(checkpoint) = serde_json::from_str::<crate::mmr::ArkheMmrAt1Checkpoint>(checkpoint_json)
     else {
         return false;
     };
-    crate::mmr::verify_arkhe_mmr_at_1_checkpoint_inner(&checkpoint, None).is_ok()
+    crate::mmr::verify_arkhe_mmr_at_1_checkpoint_inner(&checkpoint, None, &policy).is_ok()
 }
 
 /// Confere um checkpoint `arkhe-mmr@1` regenerando picos e raiz a partir de um
-/// array JSON de `record_hashes` em hex (32 bytes cada).
+/// array JSON de `record_hashes` em hex (32 bytes cada), exigindo concessão
+/// explícita `allow_legacy_wormgraph_v1 = true` em `MmrProfilePolicy`.
 ///
 /// Nunca entra em pânico nem lança exceção; devolve `false` para entradas inválidas.
 #[wasm_bindgen]
-pub fn verify_arkhe_mmr_at_1_records(checkpoint_json: &str, record_hashes_hex_json: &str) -> bool {
+pub fn verify_arkhe_mmr_at_1_records(
+    checkpoint_json: &str,
+    record_hashes_hex_json: &str,
+    allow_legacy_wormgraph_v1: bool,
+) -> bool {
+    let policy = if allow_legacy_wormgraph_v1 {
+        arkhe_verify_primitives::MmrProfilePolicy::default().with_legacy_wormgraph_v1()
+    } else {
+        arkhe_verify_primitives::MmrProfilePolicy::default()
+    };
+    if policy
+        .require_allowed(arkhe_verify_primitives::MmrProfile::LegacyWormgraphV1)
+        .is_err()
+    {
+        return false;
+    }
     let Ok(checkpoint) = serde_json::from_str::<crate::mmr::ArkheMmrAt1Checkpoint>(checkpoint_json)
     else {
         return false;
@@ -310,7 +342,7 @@ pub fn verify_arkhe_mmr_at_1_records(checkpoint_json: &str, record_hashes_hex_js
         };
         records.push(digest);
     }
-    crate::mmr::verify_arkhe_mmr_at_1_checkpoint_inner(&checkpoint, Some(&records)).is_ok()
+    crate::mmr::verify_arkhe_mmr_at_1_checkpoint_inner(&checkpoint, Some(&records), &policy).is_ok()
 }
 
 /// §2.1 — confere que ao menos `threshold` witnesses **distintos** e
@@ -909,8 +941,28 @@ mod tests {
             "profile_digest_hex": crate::mmr::ARKHE_MMR_AT_1_PROFILE_DIGEST_HEX
         })
         .to_string();
-        assert!(verify_arkhe_mmr_at_1_checkpoint(&checkpoint_json));
-        assert!(!verify_arkhe_mmr_at_1_checkpoint("not-json"));
+        // Sem opt-in explícito (`allow_legacy_wormgraph_v1 = false`), falha fechado.
+        assert!(!verify_arkhe_mmr_at_1_checkpoint(&checkpoint_json, false));
+        // Com opt-in explícito e `profile_digest_hex` obrigatório, passa.
+        assert!(verify_arkhe_mmr_at_1_checkpoint(&checkpoint_json, true));
+        assert!(!verify_arkhe_mmr_at_1_checkpoint("not-json", true));
+
+        // Checkpoint sem `profile_digest_hex` obrigatório deve falhar fechado.
+        let missing_digest_json = serde_json::json!({
+            "leaf_count": 7,
+            "mmr_size": 11,
+            "root_hex": "5b72738d4f0581752327a48be16dae227da624f7e0316b39f512f1f787fbdb64",
+            "peaks_hex": [
+                "ff55b1c86c203cbc5c84a79803d4f921e317a8e72c0645535db4c1cc2e7d5d94",
+                "3e405514d5bd48d670e457b92c484d3f6089cb692472e9c2ffc6a68415ba1543",
+                "fbb0dc973121b4536952de0370b3dfd5cc1eb45c432d8b7c33e8142cc9fb91ed"
+            ]
+        })
+        .to_string();
+        assert!(!verify_arkhe_mmr_at_1_checkpoint(
+            &missing_digest_json,
+            true
+        ));
 
         let record_hashes: Vec<String> = (1..=7u8)
             .map(|v| {
@@ -920,9 +972,20 @@ mod tests {
             })
             .collect();
         let records_json = serde_json::to_string(&record_hashes).expect("serializa");
+        assert!(!verify_arkhe_mmr_at_1_records(
+            &checkpoint_json,
+            &records_json,
+            false
+        ));
         assert!(verify_arkhe_mmr_at_1_records(
             &checkpoint_json,
-            &records_json
+            &records_json,
+            true
+        ));
+        assert!(!verify_arkhe_mmr_at_1_records(
+            &missing_digest_json,
+            &records_json,
+            true
         ));
 
         let mut bad_records = record_hashes;
@@ -930,7 +993,8 @@ mod tests {
         let bad_records_json = serde_json::to_string(&bad_records).expect("serializa");
         assert!(!verify_arkhe_mmr_at_1_records(
             &checkpoint_json,
-            &bad_records_json
+            &bad_records_json,
+            true
         ));
     }
 }

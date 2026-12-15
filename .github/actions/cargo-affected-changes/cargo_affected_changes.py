@@ -21,12 +21,11 @@ import os
 import re
 import subprocess
 import sys
+import tomllib
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-
-import tomllib
 
 ZERO_SHA = "0" * 40
 ALWAYS_AFFECTED_EVENTS = frozenset({"workflow_dispatch", "schedule", "workflow_call"})
@@ -114,21 +113,19 @@ def _extract_patch_paths(manifest_data: dict[str, Any], base_dir: Path) -> dict[
     return patches
 
 
-def _expand_workspace_pattern(ws_dir: Path, pattern: str) -> list[Path]:
-    """Expand a Cargo workspace member/exclude pattern relative to ws_dir.
+def _expand_workspace_glob(ws_dir: Path, pattern: str) -> list[Path]:
+    """Expand a Cargo workspace member/exclude glob relative to ``ws_dir``.
 
-    Handles self-referential root entries (`.`, `./`) and literal paths without
-    calling `Path.glob(".")`, which raises `IndexError` on Python 3.12+.
+    Python 3.12's ``Path.glob`` raises ``IndexError`` / ``AttributeError`` /
+    ``ValueError`` on self-referential patterns such as ``"."``, ``"./"``, or
+    ``"./."`` (used by workspaces with ``members = ["."]``).
     """
     stripped = pattern.strip()
     if not stripped:
         return []
     cleaned = normalize_rel_path(stripped)
-    if cleaned in ("", "."):
+    if not cleaned or cleaned == ".":
         return [ws_dir]
-    if not any(ch in cleaned for ch in "*?["):
-        candidate = ws_dir / cleaned
-        return [candidate] if candidate.exists() else []
     return sorted(ws_dir.glob(cleaned))
 
 
@@ -151,7 +148,7 @@ def _expand_workspace_members(
         for excl in excludes:
             if not isinstance(excl, str):
                 continue
-            for match in _expand_workspace_pattern(ws_dir, excl):
+            for match in _expand_workspace_glob(ws_dir, excl):
                 if match.is_dir():
                     excluded_dirs.add(match.resolve())
 
@@ -159,7 +156,7 @@ def _expand_workspace_members(
     for pattern in members:
         if not isinstance(pattern, str):
             continue
-        for match in _expand_workspace_pattern(ws_dir, pattern):
+        for match in _expand_workspace_glob(ws_dir, pattern):
             resolved_dir = match.resolve()
             if not resolved_dir.is_dir():
                 continue

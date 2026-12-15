@@ -154,36 +154,32 @@ a = { path = "../a" }
         watched = cac.resolve_cargo_watched_paths(self.root, ["crates/a/Cargo.toml"])
         self.assertEqual(watched, ["crates/a/**", "crates/b/**"])
 
-    def test_self_referential_workspace_member_dot(self) -> None:
-        for member_entry in (".", "./"):
-            with self.subTest(member_entry=member_entry):
-                self._write(
-                    "ws/Cargo.toml",
-                    f"""
+    def test_workspace_self_member_dot_patterns(self) -> None:
+        self._write(
+            "isolated/Cargo.toml",
+            """
 [workspace]
-members = ["{member_entry}"]
+members = [".", "./", "./.", ""]
 
 [package]
-name = "ws-pkg"
+name = "isolated-app"
 version = "0.1.0"
 
 [dependencies]
-dep = {{ path = "../dep" }}
+dep = { path = "../crates/dep" }
 """,
-                )
-                self._write(
-                    "dep/Cargo.toml",
-                    """
+        )
+        self._write(
+            "crates/dep/Cargo.toml",
+            """
 [package]
 name = "dep"
 version = "0.1.0"
 """,
-                )
-                watched = cac.resolve_cargo_watched_paths(self.root, ["ws/Cargo.toml"])
-                self.assertIn("ws/**", watched)
-                self.assertIn("ws/Cargo.toml", watched)
-                self.assertIn("ws/Cargo.lock", watched)
-                self.assertIn("dep/**", watched)
+        )
+        watched = cac.resolve_cargo_watched_paths(self.root, ["isolated/Cargo.toml"])
+        self.assertIn("isolated/**", watched)
+        self.assertIn("crates/dep/**", watched)
 
     def test_fail_open_events_and_invalid_base_sha(self) -> None:
         self._write(

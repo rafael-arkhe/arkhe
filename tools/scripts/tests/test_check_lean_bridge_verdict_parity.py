@@ -30,14 +30,16 @@ class CheckLeanBridgeVerdictParityTests(unittest.TestCase):
         bridge_path = REPO_ROOT / "safe-core-monorepo/crates/arkhe-agi-lean-bridge/src/lib.rs"
 
         lean_codes = parity.parse_lean_verdict_codes(lean_path)
-        self.assertEqual(sorted(lean_codes.keys()), list(range(18)))
+        self.assertEqual(sorted(lean_codes.keys()), list(range(23)))
 
         errors = parity.check_parity(lean_path, [bridge_path])
         self.assertEqual(errors, [])
 
     def test_missing_verdict_code_fails_parity_check(self) -> None:
         lean_path = REPO_ROOT / "lean-llm-agi/AGIKernel.lean"
-        bridge_path = REPO_ROOT / "safe-core-monorepo/crates/arkhe-agi-lean-bridge/src/lib.rs"
+        bridge_path = (
+            REPO_ROOT / "safe-core-monorepo/crates/arkhe-agi-lean-bridge/src/abi_generated.rs"
+        )
         original = bridge_path.read_text(encoding="utf-8")
 
         for missing_arm in [
@@ -45,7 +47,8 @@ class CheckLeanBridgeVerdictParityTests(unittest.TestCase):
             "14 => Self::GoalDriftExceeded,",
             "15 => Self::PreferenceInconsistent,",
             "16 => Self::MetaGeneralizationGapExceeded,",
-            "17 => Self::CausalInterventionMargin,",
+            "17 => Self::CausalInterventionMarginExceeded,",
+            "22 => Self::CertificateEnvelopeInvalid,",
         ]:
             with self.subTest(missing_arm=missing_arm):
                 mutated = original.replace(missing_arm, "")
