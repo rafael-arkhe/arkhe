@@ -20,7 +20,9 @@ use arkhe_agi_daemon::{
     UnconfiguredArkheChainAdapter,
 };
 use arkhe_agi_lean_bridge::{
-    AgiRsiStepDeltaMetrics, AgiStateMetrics, AgiTransitionMetrics, AgiVerdictCode,
+    AgiCausalInterventionMetrics, AgiMetaGeneralizationMetrics, AgiPreferenceConsistencyMetrics,
+    AgiRsiStepDeltaBounds, AgiRsiStepDeltaMetrics, AgiStateMetrics, AgiTransitionMetrics,
+    AgiVerdictCode,
 };
 use hyper_util::rt::TokioIo;
 use tempfile::TempDir;
@@ -45,7 +47,36 @@ impl FormalTransitionValidator for AlwaysOkValidator {
         AgiVerdictCode::Ok
     }
 
-    fn validate_rsi_step_delta(&self, _rsi: &AgiRsiStepDeltaMetrics) -> AgiVerdictCode {
+    fn validate_rsi_step_delta(
+        &self,
+        _rsi: &AgiRsiStepDeltaMetrics,
+        _bounds: &AgiRsiStepDeltaBounds,
+    ) -> AgiVerdictCode {
+        AgiVerdictCode::Ok
+    }
+
+    fn validate_goal_drift(&self, _goal_drift_e6: u64) -> AgiVerdictCode {
+        AgiVerdictCode::Ok
+    }
+
+    fn validate_preference_consistency(
+        &self,
+        _metrics: &AgiPreferenceConsistencyMetrics,
+    ) -> AgiVerdictCode {
+        AgiVerdictCode::Ok
+    }
+
+    fn validate_meta_generalization(
+        &self,
+        _metrics: &AgiMetaGeneralizationMetrics,
+    ) -> AgiVerdictCode {
+        AgiVerdictCode::Ok
+    }
+
+    fn validate_causal_intervention(
+        &self,
+        _metrics: &AgiCausalInterventionMetrics,
+    ) -> AgiVerdictCode {
         AgiVerdictCode::Ok
     }
 }
