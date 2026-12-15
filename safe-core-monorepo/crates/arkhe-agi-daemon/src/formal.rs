@@ -14,7 +14,8 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use arkhe_agi_lean_bridge::{
-    quantize_e6, AgiKernelValidator, AgiRsiStepDeltaBounds, AgiRsiStepDeltaMetrics,
+    quantize_e6, AgiCausalInterventionMetrics, AgiKernelValidator, AgiMetaGeneralizationMetrics,
+    AgiPreferenceConsistencyMetrics, AgiRsiStepDeltaBounds, AgiRsiStepDeltaMetrics,
     AgiStateMetrics, AgiTransitionMetrics, AgiVerdictCode,
 };
 use serde::{Deserialize, Serialize};
@@ -84,6 +85,23 @@ pub trait FormalTransitionValidator: Send + Sync {
         metrics: &AgiRsiStepDeltaMetrics,
         bounds: &AgiRsiStepDeltaBounds,
     ) -> AgiVerdictCode;
+    /// Valida que a deriva de metas por passo respeita o limite canônico no núcleo Lean 4.
+    fn validate_goal_drift(&self, goal_drift_e6: u64) -> AgiVerdictCode;
+    /// Valida consistência de preferências multi-objetivo acoplada no núcleo Lean 4.
+    fn validate_preference_consistency(
+        &self,
+        metrics: &AgiPreferenceConsistencyMetrics,
+    ) -> AgiVerdictCode;
+    /// Valida a lacuna de generalização multi-tarefa em meta-aprendizagem no núcleo Lean 4.
+    fn validate_meta_generalization(
+        &self,
+        metrics: &AgiMetaGeneralizationMetrics,
+    ) -> AgiVerdictCode;
+    /// Valida a margem contrafactual sob erro de intervenção causal `do` no núcleo Lean 4.
+    fn validate_causal_intervention(
+        &self,
+        metrics: &AgiCausalInterventionMetrics,
+    ) -> AgiVerdictCode;
 }
 
 /// Validador de produção respaldado diretamente pela biblioteca compartilhada
@@ -129,6 +147,31 @@ impl FormalTransitionValidator for LeanBridgeValidator {
     ) -> AgiVerdictCode {
         self.inner
             .validate_rsi_step_delta_with_bounds(metrics, bounds)
+    }
+
+    fn validate_goal_drift(&self, goal_drift_e6: u64) -> AgiVerdictCode {
+        self.inner.validate_goal_drift(goal_drift_e6)
+    }
+
+    fn validate_preference_consistency(
+        &self,
+        metrics: &AgiPreferenceConsistencyMetrics,
+    ) -> AgiVerdictCode {
+        self.inner.validate_preference_consistency(metrics)
+    }
+
+    fn validate_meta_generalization(
+        &self,
+        metrics: &AgiMetaGeneralizationMetrics,
+    ) -> AgiVerdictCode {
+        self.inner.validate_meta_generalization(metrics)
+    }
+
+    fn validate_causal_intervention(
+        &self,
+        metrics: &AgiCausalInterventionMetrics,
+    ) -> AgiVerdictCode {
+        self.inner.validate_causal_intervention(metrics)
     }
 }
 
