@@ -246,13 +246,16 @@ describe('OvbVerifierPanel parallel batch & folder drop', () => {
     // Failing bundle should be highlighted in the inspector with Phase 3 failure
     expect(container.querySelector('[data-testid="ovb-untrusted-signer-warning"]')).not.toBeNull();
 
-    // Filter tabs work (Failed / Skipped / Passed / All)
+    // Segmented filter controls work (Failed / Skipped / Passed / All) without broken tablist/tab roles
+    const queuePanel = container.querySelector('[data-testid="batch-queue-panel"]');
+    expect(queuePanel?.querySelector('[role="tablist"]')).toBeNull();
+    expect(queuePanel?.querySelector('[role="tab"]')).toBeNull();
     const failedTab = container.querySelector<HTMLButtonElement>(
       '[data-testid="batch-filter-failed"]',
     );
-    expect(failedTab?.getAttribute('role')).toBe('tab');
+    expect(failedTab?.getAttribute('role')).toBeNull();
     if (failedTab) click(failedTab);
-    expect(failedTab?.getAttribute('aria-selected')).toBe('true');
+    expect(failedTab?.getAttribute('aria-pressed')).toBe('true');
     expect(container.querySelectorAll('.ovb-batch-row')).toHaveLength(1);
 
     const skippedTab = container.querySelector<HTMLButtonElement>(

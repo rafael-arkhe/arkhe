@@ -1,6 +1,6 @@
 import { LiveAnnouncerProvider, LocaleProvider } from '@arkhe/ui';
 import axe from 'axe-core';
-import { act } from 'react';
+import { act, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { click, render } from '../../test/render';
@@ -716,6 +716,176 @@ describe('OvbAuditConsole accessibility primitives (SC 4.1.2, 2.5.3, 2.1.1, 4.1.
       runOnly: {
         type: 'rule',
         values: ['button-name', 'aria-valid-attr', 'aria-valid-attr-value', 'nested-interactive'],
+      },
+    });
+    expect(axeResults.violations).toEqual([]);
+  });
+});
+
+function BatchTriageTrustRootHarness({
+  api,
+  onRegisterSetter,
+}: {
+  api: VerifyApi;
+  onRegisterSetter: (setter: (next: string) => void) => void;
+}) {
+  const [trustRootJson, setTrustRootJson] = useState('["abcd"]');
+  onRegisterSetter(setTrustRootJson);
+  return (
+    <LocaleProvider defaultLocale="pt-BR">
+      <LiveAnnouncerProvider>
+        <OvbVerifierPanel wasm={{ kind: 'ready', api }} trustRootJson={trustRootJson} />
+      </LiveAnnouncerProvider>
+    </LocaleProvider>
+  );
+}
+
+describe('OvbVerifierPanel batch triage accessibility contracts (SC 4.1.2, 2.1.1, 2.5.3, 3.1.2)', () => {
+  it('keeps Export SARIF and Clear history outside filter fieldsets and uses native aria-pressed SegmentedControl without tablist/tab roles', async () => {
+    const api = {
+      verifyOvbBundle: vi.fn(async () => createOvbReport(true)),
+      tamperOvbReceiptByte: vi.fn(async () => new Uint8Array([1, 2, 3])),
+      verifyAttestation: vi.fn(async () => createLegacyReport(true)),
+      validateTrustRoot: vi.fn(async () => VALID_TRUST_ROOT_RESULT),
+      dispose: vi.fn(),
+    };
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <LiveAnnouncerProvider>
+          <OvbVerifierPanel wasm={{ kind: 'ready', api }} trustRootJson='["abcd"]' />
+        </LiveAnnouncerProvider>
+      </LocaleProvider>,
+    );
+    await flushMicrotasks();
+
+    // No broken tablist / tab roles in the batch queue panel
+    const queuePanel = container.querySelector('[data-testid="batch-queue-panel"]');
+    expect(queuePanel).not.toBeNull();
+    expect(queuePanel?.querySelector('[role="tablist"]')).toBeNull();
+    expect(queuePanel?.querySelector('[role="tab"]')).toBeNull();
+
+    // Both filter bars render as native <fieldset data-slot="segmented-control">
+    const filterFieldsets = queuePanel?.querySelectorAll('fieldset[data-slot="segmented-control"]');
+    expect(filterFieldsets?.length).toBe(2);
+
+    // Neither action button sits inside any filter <fieldset>
+    const exportSarifBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-export-batch-sarif"]',
+    );
+    const clearHistoryBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-clear-history"]',
+    );
+    expect(exportSarifBtn).not.toBeNull();
+    expect(clearHistoryBtn).not.toBeNull();
+    expect(exportSarifBtn?.closest('fieldset')).toBeNull();
+    expect(clearHistoryBtn?.closest('fieldset')).toBeNull();
+
+    // Primary and secondary segmented filter items expose aria-pressed
+    const allFilterBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="batch-filter-all"]',
+    );
+    const historyAllBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="ovb-filter-tab-all"]',
+    );
+    expect(allFilterBtn?.getAttribute('aria-pressed')).toBe('true');
+    expect(historyAllBtn?.getAttribute('aria-pressed')).toBe('true');
+
+    const axeResults = await axe.run(container, {
+      runOnly: {
+        type: 'rule',
+        values: ['aria-valid-attr', 'aria-valid-attr-value', 'nested-interactive', 'button-name'],
+      },
+    });
+    expect(axeResults.violations).toEqual([]);
+  });
+
+  it('derives native accessible names on .ovb-history-row__select with bundle path, verdict, stale badge, and error text, and wraps pt-BR inline errors in <span lang="en">', async () => {
+    const rawEngineError = 'ERR_INVALID_ARCHIVE: missing manifest.json';
+    let verifyCallCount = 0;
+    const api = {
+      verifyOvbBundle: vi.fn(async () => {
+        verifyCallCount += 1;
+        if (verifyCallCount > 1) {
+          throw new Error(rawEngineError);
+        }
+        return createOvbReport(true);
+      }),
+      tamperOvbReceiptByte: vi.fn(async () => new Uint8Array([1, 2, 3])),
+      verifyAttestation: vi.fn(async () => createLegacyReport(true)),
+      validateTrustRoot: vi.fn(async () => VALID_TRUST_ROOT_RESULT),
+      dispose: vi.fn(),
+    };
+
+    let setTrustRoot: ((next: string) => void) | null = null;
+    const { container } = render(
+      <BatchTriageTrustRootHarness
+        api={api}
+        onRegisterSetter={(setter) => {
+          setTrustRoot = setter;
+        }}
+      />,
+    );
+    await flushMicrotasks();
+
+    // Upload a bundle that triggers an engine error
+    const fileInput = container.querySelector<HTMLInputElement>('[data-testid="ovb-file-input"]');
+    const brokenFile = new File([new Uint8Array([9, 8, 7, 6])], 'corrupt-bundle.ovb', {
+      type: 'application/zip',
+    });
+    Object.defineProperty(brokenFile, 'arrayBuffer', {
+      value: async () => new Uint8Array([9, 8, 7, 6]).buffer,
+    });
+    Object.defineProperty(fileInput, 'files', { value: [brokenFile], configurable: true });
+    await act(async () => {
+      fileInput?.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 40));
+    });
+
+    // Change trustRootJson so the previously verified demo row becomes stale
+    await act(async () => {
+      setTrustRoot?.('["ef01"]');
+    });
+    await flushMicrotasks();
+
+    const rowButtons = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('.ovb-history-row__select'),
+    );
+    expect(rowButtons).toHaveLength(2);
+
+    // Neither row button overrides its accessible name with aria-label
+    for (const btn of rowButtons) {
+      expect(btn.getAttribute('aria-label')).toBeNull();
+    }
+
+    // Stale verified row exposes bundle path, verdict text, and stale badge with spacing
+    const staleBtn = rowButtons.find((btn) => !btn.textContent?.includes('corrupt-bundle.ovb'));
+    expect(staleBtn).toBeDefined();
+    expect(staleBtn?.textContent).toContain('.ovb');
+    expect(staleBtn?.textContent).toContain(PT_BR.app.ovb.batch.statusVerified);
+    expect(staleBtn?.textContent).toContain(PT_BR.app.ovb.batch.staleBadge);
+    expect(staleBtn?.textContent).not.toContain(
+      `${PT_BR.app.ovb.batch.statusVerified}${PT_BR.app.ovb.batch.staleBadge}`,
+    );
+
+    // Errored row exposes bundle path, raw error text, and error verdict pill
+    const errorBtn = rowButtons.find((btn) => btn.textContent?.includes('corrupt-bundle.ovb'));
+    expect(errorBtn).toBeDefined();
+    expect(errorBtn?.textContent).toContain('corrupt-bundle.ovb');
+    expect(errorBtn?.textContent).toContain(rawEngineError);
+    expect(errorBtn?.textContent).toContain(PT_BR.app.ovb.batch.statusError);
+
+    // In pt-BR locale, DiagnosticText wraps raw English inline error in <span lang="en">
+    const inlineError = errorBtn?.querySelector('.ovb-history-row__inline-error');
+    expect(inlineError).not.toBeNull();
+    const langSpan = inlineError?.querySelector('span[lang="en"]');
+    expect(langSpan).not.toBeNull();
+    expect(langSpan?.textContent).toBe(rawEngineError);
+
+    const axeResults = await axe.run(container, {
+      runOnly: {
+        type: 'rule',
+        values: ['aria-valid-attr', 'aria-valid-attr-value', 'nested-interactive', 'button-name'],
       },
     });
     expect(axeResults.violations).toEqual([]);

@@ -1,5 +1,5 @@
 import { TabPanel, useLiveAnnouncer, useLocale } from '@arkhe/ui';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 
 import { ActiveTrustRootStrip } from './ActiveTrustRootStrip';
 import { type GgufSessionModel, GgufWorkbenchView } from './GgufWorkbenchView';
@@ -24,17 +24,8 @@ function DesktopAppShell() {
   const { wasm, onRetryWasm, onRestartVerifier } = useWasmVerifier();
 
   const [activeTab, setActiveTab] = useState<DesktopTab>('ovb');
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [legacyTrustRootJson, setLegacyTrustRootJson] = useState(activeProfile.trustRootJson);
-  const topbarTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [ggufModels, setGgufModels] = useState<GgufSessionModel[]>([]);
   const [selectedGgufModelId, setSelectedGgufModelId] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (activeProfile.id) {
-      setLegacyTrustRootJson(activeProfile.trustRootJson);
-    }
-  }, [activeProfile.id, activeProfile.trustRootJson]);
 
   const openTrustRoots = useCallback(() => {
     setActiveTab('trust-roots');
@@ -150,43 +141,44 @@ function DesktopAppShell() {
   );
 
   return (
-    <>
-      <VerifierShell
-        tabs={tabs}
-        activeTab={activeTab}
-        onTabChange={setActiveTab}
-        idPrefix="desktop-shell"
-        navAriaLabel={catalog.app.ovb.navAriaLabel}
-        skipToMainLabel={catalog.app.ovb.skipToMain}
-        header={pageHeader}
-        wasm={wasm}
-        onRetryWasm={onRetryWasm}
-        trustRootDrawerOpen={drawerOpen}
-        onOpenTrustRoots={openTrustRoots}
-        trustRootTriggerRef={topbarTriggerRef}
-        dataTestId="desktop-app"
-      >
-        <TabPanel value="ovb" keepMounted={activeTab !== 'legacy-json'}>
-          <OvbVerifierPanel
-            wasm={wasm}
-            onOpenTrustRoots={() => setActiveTab('trust-roots')}
-            onRestartVerifier={onRestartVerifier}
-            onAnnounceResult={announce}
-          />
-        </TabPanel>
+    <VerifierShell
+      tabs={tabs}
+      activeTab={activeTab}
+      onTabChange={setActiveTab}
+      idPrefix="desktop-shell"
+      navAriaLabel={catalog.app.ovb.navAriaLabel}
+      skipToMainLabel={catalog.app.ovb.skipToMain}
+      header={pageHeader}
+      wasm={wasm}
+      onRetryWasm={onRetryWasm}
+      onOpenTrustRoots={openTrustRoots}
+      dataTestId="desktop-app"
+    >
+      <TabPanel value="ovb" keepMounted={activeTab !== 'legacy-json'}>
+        <OvbVerifierPanel
+          wasm={wasm}
+          onOpenTrustRoots={() => setActiveTab('trust-roots')}
+          onRestartVerifier={onRestartVerifier}
+          onAnnounceResult={announce}
+        />
+      </TabPanel>
 
-        <TabPanel value="legacy-json">
-          <LegacyAttestationPanel
-            wasm={wasm}
-            initialAttestationJson={VALID_SAMPLE_ATTESTATION_JSON}
-            trustRootJson={legacyTrustRootJson}
-            onTrustRootJsonChange={setLegacyTrustRootJson}
-            trustRootProfilesSlot={
-              <TrustRootSelector
-                verifyApi={wasm.kind === 'ready' ? wasm.api : null}
-                trustRootJson={legacyTrustRootJson}
-                onTrustRootJsonChange={setLegacyTrustRootJson}
-              />
+      <TabPanel value="legacy-json">
+        <LegacyAttestationPanel
+          wasm={wasm}
+          initialAttestationJson={VALID_SAMPLE_ATTESTATION_JSON}
+          trustRootJson={activeProfile.trustRootJson}
+          hideTrustRootEditor={true}
+          trustRootProfilesSlot={
+            <ActiveTrustRootStrip
+              verifyApi={wasm.kind === 'ready' ? wasm.api : null}
+              onOpenTrustRoots={openTrustRoots}
+              testIdPrefix="legacy"
+            />
+          }
+          onAnnounceResult={(message) => {
+            if (message) {
+              announce(message, 'polite');
             }
           }}
         />
