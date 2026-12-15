@@ -1,5 +1,16 @@
-import { HiddenFileTrigger, Input, Textarea, useLocale } from '@arkhe/ui';
-import { Download, Pencil, Plus, Trash2, Upload, X } from 'lucide-react';
+import { DiagnosticText, HiddenFileTrigger, Input, Textarea, useLocale } from '@arkhe/ui';
+import {
+  AlertCircle,
+  Code2,
+  Copy,
+  Download,
+  Lock,
+  Pencil,
+  Plus,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
 import {
   type ChangeEvent,
   type RefObject,
@@ -18,7 +29,15 @@ import {
   readTrustRootImportFile,
   type TrustRootProfile,
 } from './trust-root-store';
+import {
+  getCachedTrustRootValidation,
+  isAbortError,
+  TRUST_ROOT_VALIDATION_DEBOUNCE_MS,
+  validateTrustRootManaged,
+} from './trust-root-validation-cache';
 import type { TrustRootValidation, VerifyApi } from './verify-adapter';
+
+const DIAG_SLOT_MARKER = '__ARKHE_DIAG_SLOT__';
 
 export interface TrustRootDrawerProps {
   open: boolean;
@@ -32,6 +51,10 @@ type EditorMode =
   | { kind: 'create' }
   | { kind: 'import' }
   | { kind: 'edit'; profileId: string; profileName: string };
+
+type EditorErrorState =
+  | { kind: 'message'; message: string }
+  | { kind: 'diagnostic'; rawError: string | null };
 
 const FOCUSABLE_SELECTOR = [
   'a[href]',
@@ -84,6 +107,7 @@ export function TrustRootDrawer({
   const editorDescId = useId();
   const editorJsonId = useId();
   const editorErrorId = useId();
+  const editorValidationErrorId = useId();
   const renameInputId = useId();
 
   const drawerRef = useRef<HTMLDivElement | null>(null);
@@ -93,20 +117,24 @@ export function TrustRootDrawer({
 
   const [activeValidation, setActiveValidation] = useState<TrustRootValidation | null>(null);
   const [activeValidating, setActiveValidating] = useState(false);
-  const activeValidationSeqRef = useRef(0);
 
+  const [inspectedPresetId, setInspectedPresetId] = useState<string | null>(null);
   const [editorMode, setEditorMode] = useState<EditorMode | null>(null);
   const [editorName, setEditorName] = useState('');
   const [editorDescription, setEditorDescription] = useState('');
   const [editorJson, setEditorJson] = useState('[]');
-  const [editorError, setEditorError] = useState<string | null>(null);
+  const [editorError, setEditorError] = useState<EditorErrorState | null>(null);
   const [editorValidation, setEditorValidation] = useState<TrustRootValidation | null>(null);
   const [editorValidating, setEditorValidating] = useState(false);
-  const editorValidationSeqRef = useRef(0);
 
   const [importError, setImportError] = useState<string | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
+
+  const [invalidPrefix, invalidSuffix] = useMemo(
+    () => catalog.app.desktop.trustRootUi.invalidError(DIAG_SLOT_MARKER).split(DIAG_SLOT_MARKER),
+    [catalog.app.desktop.trustRootUi],
+  );
 
   // Capture invoking focus element when opening, and restore focus safely when closing.
   useEffect(() => {
@@ -115,12 +143,14 @@ export function TrustRootDrawer({
       const activeEl =
         document.activeElement instanceof HTMLElement ? document.activeElement : null;
       invokerRef.current = activeEl && activeEl !== document.body ? activeEl : null;
+      setInspectedPresetId(activeProfile.readonly ? activeProfile.id : null);
       closeBtnRef.current?.focus();
       return;
     }
 
     if (!open && wasOpenRef.current) {
       wasOpenRef.current = false;
+      setInspectedPresetId(null);
       setEditorMode(null);
       setEditorError(null);
       setImportError(null);
@@ -134,7 +164,7 @@ export function TrustRootDrawer({
         fallbackFocusRef.current.focus();
       }
     }
-  }, [open, fallbackFocusRef]);
+  }, [open, fallbackFocusRef, activeProfile.id, activeProfile.readonly]);
 
   // Escape-to-close and Tab keyboard focus trap while open.
   useEffect(() => {
@@ -190,16 +220,26 @@ export function TrustRootDrawer({
       return;
     }
 
-    const seq = ++activeValidationSeqRef.current;
+    const cached = getCachedTrustRootValidation(verifyApi, activeProfile.trustRootJson);
+    if (cached !== undefined) {
+      setActiveValidation(cached);
+      setActiveValidating(false);
+      return;
+    }
+
+    let cancelled = false;
+    const controller = new AbortController();
     setActiveValidating(true);
-    void verifyApi.validateTrustRoot(activeProfile.trustRootJson).then(
+    void validateTrustRootManaged(verifyApi, activeProfile.trustRootJson, {
+      signal: controller.signal,
+    }).then(
       (result) => {
-        if (activeValidationSeqRef.current !== seq) return;
+        if (cancelled || controller.signal.aborted) return;
         setActiveValidation(result);
         setActiveValidating(false);
       },
       (error: unknown) => {
-        if (activeValidationSeqRef.current !== seq) return;
+        if (cancelled || controller.signal.aborted || isAbortError(error)) return;
         setActiveValidation({
           ok: false,
           keyCount: 0,
@@ -209,9 +249,14 @@ export function TrustRootDrawer({
         setActiveValidating(false);
       },
     );
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
   }, [open, verifyApi, activeProfile.trustRootJson]);
 
-  // Validate editor JSON live via local WASM.
+  // Validate editor JSON live via local WASM (debounced, deduplicated, and abortable).
   useEffect(() => {
     if (!open || editorMode === null) return;
     if (!verifyApi || typeof verifyApi.validateTrustRoot !== 'function') {
@@ -220,25 +265,44 @@ export function TrustRootDrawer({
       return;
     }
 
-    const seq = ++editorValidationSeqRef.current;
+    const cached = getCachedTrustRootValidation(verifyApi, editorJson);
+    if (cached !== undefined) {
+      setEditorValidation(cached);
+      setEditorValidating(false);
+      return;
+    }
+
+    let cancelled = false;
+    let activeController: AbortController | null = null;
     setEditorValidating(true);
-    void verifyApi.validateTrustRoot(editorJson).then(
-      (result) => {
-        if (editorValidationSeqRef.current !== seq) return;
-        setEditorValidation(result);
-        setEditorValidating(false);
-      },
-      (error: unknown) => {
-        if (editorValidationSeqRef.current !== seq) return;
-        setEditorValidation({
-          ok: false,
-          keyCount: 0,
-          fingerprints: [],
-          error: error instanceof Error ? error.message : String(error),
-        });
-        setEditorValidating(false);
-      },
-    );
+    const timerId = setTimeout(() => {
+      if (cancelled) return;
+      const controller = new AbortController();
+      activeController = controller;
+      void validateTrustRootManaged(verifyApi, editorJson, { signal: controller.signal }).then(
+        (result) => {
+          if (cancelled || controller.signal.aborted) return;
+          setEditorValidation(result);
+          setEditorValidating(false);
+        },
+        (error: unknown) => {
+          if (cancelled || controller.signal.aborted || isAbortError(error)) return;
+          setEditorValidation({
+            ok: false,
+            keyCount: 0,
+            fingerprints: [],
+            error: error instanceof Error ? error.message : String(error),
+          });
+          setEditorValidating(false);
+        },
+      );
+    }, TRUST_ROOT_VALIDATION_DEBOUNCE_MS);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timerId);
+      activeController?.abort();
+    };
   }, [open, editorMode, verifyApi, editorJson]);
 
   const activeFallbackFingerprints = useMemo(
@@ -284,6 +348,7 @@ export function TrustRootDrawer({
   }, []);
 
   const handleOpenEditJson = useCallback((profile: TrustRootProfile) => {
+    if (profile.readonly) return;
     setImportError(null);
     setRenamingId(null);
     setEditorMode({ kind: 'edit', profileId: profile.id, profileName: profile.name });
@@ -292,6 +357,22 @@ export function TrustRootDrawer({
     setEditorJson(formatTrustRootForExport(profile.trustRootJson));
     setEditorError(null);
   }, []);
+
+  const handleDuplicatePreset = useCallback(
+    (preset: TrustRootProfile) => {
+      const copyName = drawerCopy.duplicateProfileName(preset.name);
+      const created = createProfile(copyName, preset.trustRootJson, preset.description, true);
+      setImportError(null);
+      setRenamingId(null);
+      setInspectedPresetId(null);
+      setEditorMode({ kind: 'edit', profileId: created.id, profileName: created.name });
+      setEditorName(created.name);
+      setEditorDescription(created.description);
+      setEditorJson(formatTrustRootForExport(created.trustRootJson));
+      setEditorError(null);
+    },
+    [createProfile, drawerCopy],
+  );
 
   const handleExportProfile = useCallback((profile: TrustRootProfile) => {
     const content = formatTrustRootForExport(profile.trustRootJson);
@@ -309,26 +390,24 @@ export function TrustRootDrawer({
     if (!editorMode) return;
     const trimmedName = editorName.trim();
     if (editorMode.kind !== 'edit' && trimmedName === '') {
-      setEditorError(drawerCopy.editor.nameRequiredError);
+      setEditorError({ kind: 'message', message: drawerCopy.editor.nameRequiredError });
       return;
     }
 
     if (verifyApi && typeof verifyApi.validateTrustRoot === 'function') {
       try {
-        const result = await verifyApi.validateTrustRoot(editorJson);
+        const result = await validateTrustRootManaged(verifyApi, editorJson);
         setEditorValidation(result);
         if (!result.ok) {
-          setEditorError(
-            `${drawerCopy.editor.validationInvalidPrefix} ${result.error ?? drawerCopy.activeInvalid}`,
-          );
+          setEditorError({ kind: 'diagnostic', rawError: result.error });
           return;
         }
       } catch (error: unknown) {
-        setEditorError(
-          `${drawerCopy.editor.validationInvalidPrefix} ${
-            error instanceof Error ? error.message : String(error)
-          }`,
-        );
+        if (isAbortError(error)) return;
+        setEditorError({
+          kind: 'diagnostic',
+          rawError: error instanceof Error ? error.message : String(error),
+        });
         return;
       }
     }
@@ -343,9 +422,7 @@ export function TrustRootDrawer({
     setEditorError(null);
   }, [
     createProfile,
-    drawerCopy.activeInvalid,
     drawerCopy.editor.nameRequiredError,
-    drawerCopy.editor.validationInvalidPrefix,
     editorDescription,
     editorJson,
     editorMode,
@@ -375,6 +452,24 @@ export function TrustRootDrawer({
   if (!open) {
     return null;
   }
+
+  const renderValidationDiagnostic = (rawError: string | null | undefined) => {
+    if (rawError === 'empty') {
+      return catalog.app.desktop.trustRootUi.emptyError;
+    }
+    if (rawError && rawError.trim() !== '') {
+      return <DiagnosticText message={rawError} prefix={invalidPrefix} suffix={invalidSuffix} />;
+    }
+    return catalog.app.desktop.trustRootUi.invalidError(null);
+  };
+
+  const editorHasValidationError = Boolean(editorValidation && !editorValidation.ok);
+  const editorDescribedBy =
+    editorError !== null
+      ? editorErrorId
+      : editorHasValidationError
+        ? editorValidationErrorId
+        : undefined;
 
   const renderActiveStatusBadge = () => {
     if (activeValidating) {
@@ -561,12 +656,8 @@ export function TrustRootDrawer({
                     if (editorError) setEditorError(null);
                   }}
                   placeholder={drawerCopy.editor.jsonPlaceholder}
-                  aria-invalid={
-                    editorError !== null || (editorValidation !== null && !editorValidation.ok)
-                      ? true
-                      : undefined
-                  }
-                  aria-describedby={editorError !== null ? editorErrorId : undefined}
+                  aria-invalid={editorError !== null || editorHasValidationError ? true : undefined}
+                  aria-describedby={editorDescribedBy}
                   data-testid="trust-root-drawer-editor-json"
                 />
               </div>
@@ -583,21 +674,44 @@ export function TrustRootDrawer({
                     {drawerCopy.editor.validationValid(editorValidation.keyCount)}
                   </span>
                 ) : editorValidation ? (
-                  <span className="ovb-pill ovb-pill--compact ovb-pill--error">
-                    {drawerCopy.editor.validationInvalidPrefix} {editorValidation.error}
-                  </span>
+                  <div
+                    id={editorValidationErrorId}
+                    className="ovb-drawer-diagnostic-callout"
+                    role="alert"
+                    data-testid="trust-root-drawer-editor-validation-error"
+                  >
+                    <AlertCircle
+                      size={16}
+                      strokeWidth={1.75}
+                      className="ovb-drawer-diagnostic-callout__icon"
+                      aria-hidden="true"
+                    />
+                    <span className="ovb-drawer-diagnostic-callout__text">
+                      {renderValidationDiagnostic(editorValidation.error)}
+                    </span>
+                  </div>
                 ) : null}
               </div>
 
               {editorError && (
-                <p
+                <div
                   id={editorErrorId}
-                  className="app-trust-root__error"
+                  className="ovb-drawer-diagnostic-callout"
                   role="alert"
                   data-testid="trust-root-drawer-editor-error"
                 >
-                  {editorError}
-                </p>
+                  <AlertCircle
+                    size={16}
+                    strokeWidth={1.75}
+                    className="ovb-drawer-diagnostic-callout__icon"
+                    aria-hidden="true"
+                  />
+                  <span className="ovb-drawer-diagnostic-callout__text">
+                    {editorError.kind === 'message'
+                      ? editorError.message
+                      : renderValidationDiagnostic(editorError.rawError)}
+                  </span>
+                </div>
               )}
 
               <div className="ovb-drawer-editor__actions">
@@ -634,6 +748,7 @@ export function TrustRootDrawer({
             <div className="ovb-drawer__list">
               {presets.map((preset) => {
                 const isActive = preset.id === activeProfile.id;
+                const isInspected = inspectedPresetId === preset.id;
                 const fallbackCount = parseFallbackKeyFingerprints(preset.trustRootJson).length;
                 return (
                   <article
@@ -683,6 +798,55 @@ export function TrustRootDrawer({
                         )}
                       </>
                     )}
+
+                    {isInspected && (
+                      <div
+                        className="ovb-drawer-readonly"
+                        data-testid={`trust-root-readonly-viewer-${preset.id}`}
+                      >
+                        <Textarea
+                          readOnly
+                          aria-readonly="true"
+                          aria-label={drawerCopy.readOnlyJsonLabel(preset.name)}
+                          rows={5}
+                          value={formatTrustRootForExport(preset.trustRootJson)}
+                          className="ovb-drawer-readonly__textarea"
+                          data-testid={`trust-root-readonly-json-${preset.id}`}
+                        />
+                        <div className="ovb-drawer-readonly__notice">
+                          <Lock size={14} strokeWidth={1.75} aria-hidden="true" />
+                          <span>{drawerCopy.readOnlyNotice}</span>
+                        </div>
+                        <button
+                          type="button"
+                          className="ovb-btn ovb-btn--secondary ovb-drawer-readonly__duplicate-btn"
+                          data-testid={`trust-root-duplicate-${preset.id}`}
+                          onClick={() => handleDuplicatePreset(preset)}
+                        >
+                          <Copy size={15} strokeWidth={1.75} aria-hidden="true" />
+                          <span>{drawerCopy.duplicateAsCustomButton}</span>
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="ovb-drawer-card__footer">
+                      <div className="ovb-drawer-card__footer-left">
+                        <button
+                          type="button"
+                          className="ovb-drawer-card__link-btn"
+                          data-testid={`trust-root-inspect-${preset.id}`}
+                          aria-expanded={isInspected}
+                          onClick={() =>
+                            setInspectedPresetId((prev) => (prev === preset.id ? null : preset.id))
+                          }
+                        >
+                          <Code2 size={12} strokeWidth={1.75} aria-hidden="true" />
+                          <span>
+                            {isInspected ? drawerCopy.hideJsonButton : drawerCopy.inspectJsonButton}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
                   </article>
                 );
               })}
@@ -776,6 +940,23 @@ export function TrustRootDrawer({
                       {isActive && (
                         <>
                           <div className="ovb-drawer-card__status">{renderActiveStatusBadge()}</div>
+                          {activeValidation && !activeValidation.ok && (
+                            <div
+                              className="ovb-drawer-diagnostic-callout"
+                              role="alert"
+                              data-testid={`trust-root-active-error-${profile.id}`}
+                            >
+                              <AlertCircle
+                                size={16}
+                                strokeWidth={1.75}
+                                className="ovb-drawer-diagnostic-callout__icon"
+                                aria-hidden="true"
+                              />
+                              <span className="ovb-drawer-diagnostic-callout__text">
+                                {renderValidationDiagnostic(activeValidation.error)}
+                              </span>
+                            </div>
+                          )}
                           {activeFingerprints.length > 0 && (
                             <ul
                               className="ovb-drawer-card__fps"

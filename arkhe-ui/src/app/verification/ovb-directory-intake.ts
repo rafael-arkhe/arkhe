@@ -200,17 +200,19 @@ export function collectOvbFromFileList(
   let truncatedByDepth = false;
   let truncatedByCount = false;
 
-  const sortedRaw = [...rawFiles].sort((a, b) => {
-    const pathA = normalizeRelativePath(
-      (a as File & { webkitRelativePath?: string }).webkitRelativePath || a.name,
-    );
-    const pathB = normalizeRelativePath(
-      (b as File & { webkitRelativePath?: string }).webkitRelativePath || b.name,
-    );
-    return pathA.localeCompare(pathB);
-  });
+  const orderedRaw = isDirectoryIntake
+    ? [...rawFiles].sort((a, b) => {
+        const pathA = normalizeRelativePath(
+          (a as File & { webkitRelativePath?: string }).webkitRelativePath || a.name,
+        );
+        const pathB = normalizeRelativePath(
+          (b as File & { webkitRelativePath?: string }).webkitRelativePath || b.name,
+        );
+        return pathA.localeCompare(pathB);
+      })
+    : rawFiles;
 
-  for (const file of sortedRaw) {
+  for (const file of orderedRaw) {
     const relRaw = (file as File & { webkitRelativePath?: string }).webkitRelativePath;
     const relPath = normalizeRelativePath(relRaw && relRaw.length > 0 ? relRaw : file.name);
     const depth = relPath.split('/').length - 1;

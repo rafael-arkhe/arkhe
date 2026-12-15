@@ -157,6 +157,7 @@ impl OrchestrationPipeline {
         let formal = self.formal.verify_transition(
             proposal.measured_metrics,
             proposal.attestation.measured_rsi.as_ref(),
+            None,
         )?;
 
         // Camada 4 — Proveniência assinada em enclave TEE (arkhe-evidence-client, fail-closed)

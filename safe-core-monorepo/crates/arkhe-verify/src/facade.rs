@@ -289,6 +289,7 @@ pub fn verify_receipt_envelope_with_policy(
             .map(|key: [u8; 32]| trust_root.contains(&key))
             .unwrap_or(false),
         arkhe_verify_primitives::SuiteId::MlDsa44 => false,
+        arkhe_verify_primitives::SuiteId::SlhDsaSha2_128s => false,
     };
 
     if let Err(err) = policy.require_allowed(envelope.suite) {
@@ -444,6 +445,23 @@ pub fn verify_ovb_bundle_with_trust_root(
     arkhe_verify_wasm::verify_ovb_bundle_with_trust_root_inner(bundle_bytes, trust_root)
 }
 
+/// Verifica um pacote `.ovb` (ZIP offline v2) com [`arkhe_verify_wasm::ContextPolicy`]
+/// explícita (`Strict` por padrão; `LegacyAudit` disponível apenas com a feature
+/// opt-in `legacy-fips204-context-audit`).
+#[must_use]
+pub fn verify_ovb_bundle_with_policy(
+    bundle_bytes: &[u8],
+    trust_root: Option<&TrustRoot>,
+    policy: arkhe_verify_wasm::ContextPolicy,
+) -> arkhe_verify_wasm::OvbVerificationReport {
+    arkhe_verify_wasm::verify_ovb_bundle_with_policy_inner(
+        bundle_bytes,
+        trust_root,
+        arkhe_l10n::Locale::EnUs,
+        policy,
+    )
+}
+
 /// Constrói e assina um pacote `.ovb` v2 a partir de [`arkhe_verify_wasm::OvbBundleSpec`]
 /// usando qualquer implementação de [`crate::signer::OvbSigner`].
 pub fn build_ovb_bundle(
@@ -451,7 +469,9 @@ pub fn build_ovb_bundle(
     signer: &dyn crate::signer::OvbSigner,
 ) -> Result<Vec<u8>, VerifyError> {
     let pk = signer.public_key_bytes();
-    arkhe_verify_wasm::build_ovb_bundle_with_signer(spec, &pk, |msg| signer.sign(msg))
+    arkhe_verify_wasm::build_ovb_bundle_with_context_signer(spec, &pk, |msg, ctx| {
+        signer.sign_with_context(msg, ctx)
+    })
 }
 
 /// Altera deterministicamente 1 byte no recibo `receipt_index` de um pacote

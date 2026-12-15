@@ -57,12 +57,23 @@ fn cli_pack_ovb_real_artifacts_and_verify_passes_all_10_phases() {
     fs::write(&trust_root_path, format!("[\"{}\"]", encode_hex(&pk_bytes)))
         .expect("write trust root");
 
-    // 2a. Verifica sem --trust-root -> fail closed (exit 1, untrusted_signer)
-    let verify_unanchored = Command::new(arkhe_bin())
+    // 2a. Verifica sem --trust-root -> fail closed (exit 2, --trust-root obrigatório)
+    let verify_missing_root = Command::new(arkhe_bin())
         .args(["verify-ovb", out_ovb.to_str().unwrap(), "--json"])
         .output()
         .expect("run unanchored verify-ovb");
-    assert_eq!(verify_unanchored.status.code(), Some(1));
+    assert_eq!(verify_missing_root.status.code(), Some(2));
+
+    let verify_unanchored = Command::new(arkhe_bin())
+        .args([
+            "verify-ovb",
+            out_ovb.to_str().unwrap(),
+            "--allow-untrusted-signer",
+            "--json",
+        ])
+        .output()
+        .expect("run allow-untrusted-signer verify-ovb");
+    assert_eq!(verify_unanchored.status.code(), Some(0));
     let unanchored_report: serde_json::Value =
         serde_json::from_slice(&verify_unanchored.stdout).expect("parse unanchored json");
     assert_eq!(unanchored_report["ok"], false);

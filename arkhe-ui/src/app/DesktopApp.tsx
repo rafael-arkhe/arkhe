@@ -1,12 +1,11 @@
 import { TabPanel, useLiveAnnouncer, useLocale } from '@arkhe/ui';
 import { useCallback, useMemo, useRef, useState } from 'react';
 
+import { ActiveTrustRootStrip } from './ActiveTrustRootStrip';
 import { type GgufSessionModel, GgufWorkbenchView } from './GgufWorkbenchView';
 import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
 import { TrustRootDrawer } from './TrustRootDrawer';
 import { TrustRootProvider, useOptionalTrustRoots, useTrustRoots } from './TrustRootProvider';
-import { TrustRootSelector } from './TrustRootSelector';
-import { TrustRootsView } from './TrustRootsView';
 import { UpdatesView } from './UpdatesView';
 import { VerifierShell, type VerifierShellTab } from './VerifierShell';
 import { LegacyAttestationPanel } from './verification/LegacyAttestationPanel';
@@ -16,7 +15,7 @@ import { useWasmVerifier } from './verification/shared-ui';
 export const GGUF_INSPECT_TIMEOUT_MS = 30_000;
 export const UPDATE_CHECK_TIMEOUT_MS = 15_000;
 
-type DesktopTab = 'ovb' | 'legacy-json' | 'gguf' | 'trust-roots' | 'updates';
+type DesktopTab = 'ovb' | 'legacy-json' | 'gguf' | 'updates';
 
 function DesktopAppShell() {
   const { catalog } = useLocale();
@@ -56,18 +55,12 @@ function DesktopAppShell() {
       { id: 'ovb', label: catalog.app.ovb.navVerifier, testId: 'nav-tab-ovb' },
       { id: 'legacy-json', label: catalog.app.ovb.navSwitchMode, testId: 'nav-tab-legacy-json' },
       { id: 'gguf', label: catalog.app.workflows.gguf.navLabel, testId: 'nav-tab-gguf' },
-      {
-        id: 'trust-roots',
-        label: catalog.app.workflows.trustRoots.navLabel,
-        testId: 'nav-tab-trust-roots',
-      },
       { id: 'updates', label: catalog.app.workflows.updates.navLabel, testId: 'nav-tab-updates' },
     ],
     [
       catalog.app.ovb.navSwitchMode,
       catalog.app.ovb.navVerifier,
       catalog.app.workflows.gguf.navLabel,
-      catalog.app.workflows.trustRoots.navLabel,
       catalog.app.workflows.updates.navLabel,
     ],
   );
@@ -78,11 +71,6 @@ function DesktopAppShell() {
         return {
           title: catalog.app.workflows.gguf.title,
           subtitle: catalog.app.workflows.gguf.lede,
-        };
-      case 'trust-roots':
-        return {
-          title: catalog.app.workflows.trustRoots.title,
-          subtitle: catalog.app.workflows.trustRoots.lede,
         };
       case 'updates':
         return {
@@ -106,8 +94,6 @@ function DesktopAppShell() {
     catalog.app.ovb.title,
     catalog.app.workflows.gguf.lede,
     catalog.app.workflows.gguf.title,
-    catalog.app.workflows.trustRoots.lede,
-    catalog.app.workflows.trustRoots.title,
     catalog.app.workflows.updates.lede,
     catalog.app.workflows.updates.title,
     catalog.app.workflows.verify.lede,
@@ -167,7 +153,7 @@ function DesktopAppShell() {
         <TabPanel value="ovb" keepMounted={activeTab !== 'legacy-json'}>
           <OvbVerifierPanel
             wasm={wasm}
-            onOpenTrustRoots={() => setActiveTab('trust-roots')}
+            onOpenTrustRoots={openTrustRoots}
             onRestartVerifier={onRestartVerifier}
             onAnnounceResult={announce}
           />
@@ -178,8 +164,14 @@ function DesktopAppShell() {
             wasm={wasm}
             initialAttestationJson={VALID_SAMPLE_ATTESTATION_JSON}
             trustRootJson={activeProfile.trustRootJson}
+            hideTrustRootEditor={true}
             trustRootProfilesSlot={
-              <TrustRootSelector verifyApi={wasm.kind === 'ready' ? wasm.api : null} />
+              <ActiveTrustRootStrip
+                verifyApi={wasm.kind === 'ready' ? wasm.api : null}
+                wasmLoading={wasm.kind === 'loading'}
+                onOpenTrustRoots={openTrustRoots}
+                testIdPrefix="legacy-active-trust-root"
+              />
             }
             defaultManualEditorOpen
             onAnnounceResult={(message) => {
@@ -197,11 +189,9 @@ function DesktopAppShell() {
             onAddOrUpdateModel={handleAddOrUpdateGgufModel}
             onSelectModel={setSelectedGgufModelId}
             defaultTrustRootJson={activeProfile.trustRootJson}
+            verifyApi={wasm.kind === 'ready' ? wasm.api : null}
+            onOpenTrustRoots={openTrustRoots}
           />
-        </TabPanel>
-
-        <TabPanel value="trust-roots">
-          <TrustRootsView verifyApi={wasm.kind === 'ready' ? wasm.api : null} />
         </TabPanel>
 
         <TabPanel value="updates">

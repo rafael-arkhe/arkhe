@@ -40,6 +40,9 @@ pub enum PqcError {
         actual: usize,
     },
 
+    /// Contexto FIPS 204 vazio não é permitido (exige separação explícita de domínio).
+    EmptyContext,
+
     /// Comprimento de contexto FIPS 204 excede o limite de 255 bytes.
     ContextTooLong {
         /// Comprimento máximo permitido.
@@ -71,6 +74,9 @@ pub enum PqcError {
 
     /// Falha ao desencapsular segredo compartilhado com ML-KEM.
     DecapsulationFailed,
+
+    /// Algoritmo ou parâmetro pós-quântico não suportado nesta compilação/etapa.
+    UnsupportedAlgorithm,
 }
 
 impl fmt::Display for PqcError {
@@ -92,6 +98,10 @@ impl fmt::Display for PqcError {
                 f,
                 "comprimento de texto cifrado inválido: esperado {expected} bytes, recebido {actual}"
             ),
+            Self::EmptyContext => write!(
+                f,
+                "contexto FIPS 204 vazio não é permitido; informe um contexto de domínio nomeado"
+            ),
             Self::ContextTooLong { max, actual } => write!(
                 f,
                 "contexto FIPS 204 excede o limite de {max} bytes (recebido {actual})"
@@ -104,6 +114,9 @@ impl fmt::Display for PqcError {
             Self::SigningFailed => write!(f, "falha ao assinar com ML-DSA"),
             Self::EncapsulationFailed => write!(f, "falha no encapsulamento ML-KEM"),
             Self::DecapsulationFailed => write!(f, "falha no desencapsulamento ML-KEM"),
+            Self::UnsupportedAlgorithm => {
+                write!(f, "algoritmo pós-quântico não suportado nesta compilação")
+            }
         }
     }
 }
@@ -113,6 +126,9 @@ impl std::error::Error for PqcError {}
 
 #[inline]
 pub(crate) fn validate_context(context: &[u8]) -> Result<(), PqcError> {
+    if context.is_empty() {
+        return Err(PqcError::EmptyContext);
+    }
     if context.len() > MAX_FIPS204_CONTEXT_LEN {
         return Err(PqcError::ContextTooLong {
             max: MAX_FIPS204_CONTEXT_LEN,

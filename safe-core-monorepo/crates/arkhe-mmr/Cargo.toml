@@ -23,6 +23,9 @@ serde = { version = "1", default-features = false, features = ["derive", "alloc"
 serde_json = { version = "1", optional = true }
 wasm-bindgen = { version = "0.2", optional = true }
 
+[lints]
+workspace = true
+
 [package.metadata.wasm-pack.profile.release]
 wasm-opt = [
     "-O",

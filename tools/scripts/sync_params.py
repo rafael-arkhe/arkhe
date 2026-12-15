@@ -45,7 +45,7 @@ AGI_C_HEADER_REL = sync_agi_params.C_HEADER_REL
 AGI_VALIDATORS_H_REL = AGI_C_HEADER_REL
 C_AGI_VALIDATORS_HEADER_REL = AGI_C_HEADER_REL
 BUILD_MANIFEST_REL = Path("lean-llm-agi/build-manifest.json")
-OBSERVADOR_C_REL = Path("observador_primordial.c")
+OBSERVADOR_C_REL = Path("crates/arkhe-safety-kernels-sys/csrc/observador_primordial.c")
 
 MAX_SAFE_FIXED = 1_000_000_000_000
 
@@ -107,6 +107,18 @@ WIRING_RULES: tuple[WiringRule, ...] = (
     ),
     WiringRule(
         scope="agi",
+        consumer_rel=sync_agi_params.LEAN_NEURAL_ABSTRACTION_REL,
+        pattern=re.compile(r"^\s*import\s+AGIParams\s*$", re.MULTILINE),
+        description="importar `import AGIParams`",
+    ),
+    WiringRule(
+        scope="agi",
+        consumer_rel=sync_agi_params.LEAN_NEURAL_ABSTRACTION_REL,
+        pattern=re.compile(r"\bAGIKernelParams\.MAX_SPECTRAL_NORM_NAT\b"),
+        description="referenciar constantes de certificado neural em `AGIKernelParams`",
+    ),
+    WiringRule(
+        scope="agi",
         consumer_rel=sync_agi_params.LEAN_LAKEFILE_REL,
         pattern=re.compile(r'^\s*name\s*=\s*"AGIParams"\s*$', re.MULTILINE),
         description='declarar `[[lean_lib]] name = "AGIParams"`',
@@ -128,6 +140,36 @@ WIRING_RULES: tuple[WiringRule, ...] = (
     ),
     WiringRule(
         scope="agi",
+        consumer_rel=sync_agi_params.PYTHON_SMT_AUDIT_REL,
+        pattern=re.compile(
+            r"^\s*(?:import\s+agi_params\b|from\s+agi_params\s+import\b)",
+            re.MULTILINE,
+        ),
+        description="importar `agi_params`",
+    ),
+    WiringRule(
+        scope="agi",
+        consumer_rel=sync_agi_params.PYTHON_SMT_AUDIT_REL,
+        pattern=re.compile(r"\bagi_params\.MAX_IBP_RADIUS\b"),
+        description="referenciar `agi_params.MAX_IBP_RADIUS`",
+    ),
+    WiringRule(
+        scope="agi",
+        consumer_rel=sync_agi_params.PYTHON_NEURAL_CERT_REL,
+        pattern=re.compile(
+            r"^\s*(?:import\s+agi_params\b|from\s+agi_params\s+import\b)",
+            re.MULTILINE,
+        ),
+        description="importar `agi_params`",
+    ),
+    WiringRule(
+        scope="agi",
+        consumer_rel=sync_agi_params.PYTHON_NEURAL_CERT_REL,
+        pattern=re.compile(r"\bagi_params\.MAX_IBP_RADIUS_E6\b"),
+        description="referenciar `agi_params.MAX_IBP_RADIUS_E6`",
+    ),
+    WiringRule(
+        scope="agi",
         consumer_rel=sync_agi_params.RUST_LIB_REL,
         pattern=re.compile(r"^\s*pub\s+mod\s+agi_params\s*;\s*$", re.MULTILINE),
         description="declarar `pub mod agi_params;`",
@@ -144,6 +186,21 @@ WIRING_RULES: tuple[WiringRule, ...] = (
         pattern=re.compile(r"\bagi_params::", re.MULTILINE),
         description="referenciar constantes de `agi_params::`",
     ),
+    WiringRule(
+        scope="agi",
+        consumer_rel=sync_agi_params.PYTHON_AGI_VALIDATORS_REL,
+        pattern=re.compile(
+            r"^\s*(?:import\s+agi_validators_abi\b|from\s+agi_validators_abi\s+import\b)",
+            re.MULTILINE,
+        ),
+        description="importar `agi_validators_abi`",
+    ),
+    WiringRule(
+        scope="agi",
+        consumer_rel=sync_agi_params.RUST_BRIDGE_LIB_REL,
+        pattern=re.compile(r"^\s*mod\s+abi_generated\s*;\s*$", re.MULTILINE),
+        description="declarar `mod abi_generated;`",
+    ),
 )
 
 
@@ -152,9 +209,11 @@ def render_agi_kernel_params_lean(params: dict[str, Decimal]) -> str:
     return sync_agi_params.render_lean_kernel_module(params)
 
 
-def render_agi_validators_h(params: dict[str, Decimal]) -> str:
-    """Renderiza ``lean-llm-agi/agi_validators.h`` a partir das chaves explícitas de ``agi_params.json``."""
-    return sync_agi_params.render_c_header(params)
+def render_agi_validators_h(
+    params: dict[str, Decimal], abi: dict[str, object] | None = None
+) -> str:
+    """Renderiza ``lean-llm-agi/agi_validators.h`` a partir de ``agi_params.json`` e ``agi_kernel_abi.json``."""
+    return sync_agi_params.render_c_header(params, abi)
 
 
 def _sha256_file(path: Path) -> str:
@@ -185,8 +244,8 @@ def check_target(path: Path, expected: str, root: Path, manifest_name: str) -> l
     ]
 
 
-def check_build_manifest_hashes(root: Path) -> list[str]:
-    """Valida todos os hashes SHA-256 registrados em ``lean-llm-agi/build-manifest.json``."""
+def check_build_manifest_hashes(root: Path, abi: dict[str, object] | None = None) -> list[str]:
+    """Valida todos os hashes SHA-256 e símbolos exportados em ``lean-llm-agi/build-manifest.json``."""
     manifest_path = root / BUILD_MANIFEST_REL
     if not manifest_path.exists():
         return [f"Manifesto de build ausente: {BUILD_MANIFEST_REL.as_posix()}"]
@@ -227,11 +286,21 @@ def check_build_manifest_hashes(root: Path) -> list[str]:
                 f"esperado {expected_sha}, obtido {actual_sha}. "
                 "Execute: python3 tools/scripts/sync_params.py --generate"
             )
+
+    if abi is not None:
+        expected_exports = [str(e["symbol"]) for e in abi["exports"]]  # type: ignore[index]
+        actual_exports = manifest.get("exported_symbols")
+        if actual_exports != expected_exports:
+            errors.append(
+                f"Campo 'exported_symbols' em {BUILD_MANIFEST_REL.as_posix()} diverge de "
+                f"{sync_agi_params.ABI_MANIFEST_REL.as_posix()}. "
+                "Execute: python3 tools/scripts/sync_params.py --generate"
+            )
     return errors
 
 
-def update_build_manifest_hashes(root: Path) -> bool:
-    """Atualiza os hashes SHA-256 em ``lean-llm-agi/build-manifest.json``."""
+def update_build_manifest_hashes(root: Path, abi: dict[str, object] | None = None) -> bool:
+    """Atualiza os hashes SHA-256 e ``exported_symbols`` em ``lean-llm-agi/build-manifest.json``."""
     manifest_path = root / BUILD_MANIFEST_REL
     if not manifest_path.exists():
         return False
@@ -251,18 +320,48 @@ def update_build_manifest_hashes(root: Path) -> bool:
                 meta["sha256"] = actual_sha
                 changed = True
 
+    if abi is not None:
+        expected_exports = [str(e["symbol"]) for e in abi["exports"]]  # type: ignore[index]
+        if manifest.get("exported_symbols") != expected_exports:
+            manifest["exported_symbols"] = expected_exports
+            changed = True
+
     if changed:
         manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return changed
 
 
+PYTHON_RSI_CONSUMERS: frozenset[Path] = frozenset(
+    {
+        sync_agi_params.PYTHON_VALIDATOR_REL,
+        sync_agi_params.PYTHON_SMT_AUDIT_REL,
+        sync_agi_params.PYTHON_NEURAL_CERT_REL,
+    }
+)
+
+
+def _has_local_python_rsi_package(root: Path) -> bool:
+    """Indica se o pacote legado ``arkhe-rsi-jax`` está presente localmente."""
+    return (root / sync_agi_params.PYTHON_VALIDATOR_REL).exists() or (
+        root / sync_agi_params.PYTHON_MODULE_REL
+    ).exists()
+
+
 def check_wiring(root: Path, scope: str = "all") -> list[str]:
     """Executa todas as regras declarativas de wiring para o escopo escolhido."""
+    has_python_rsi = _has_local_python_rsi_package(root)
     errors: list[str] = []
     for rule in WIRING_RULES:
         if scope != "all" and rule.scope != scope:
             continue
+        if rule.consumer_rel in PYTHON_RSI_CONSUMERS and not has_python_rsi:
+            continue
         consumer_path = root / rule.consumer_rel
+        if (
+            rule.consumer_rel == sync_agi_params.LEAN_NEURAL_ABSTRACTION_REL
+            and not consumer_path.exists()
+        ):
+            continue
         if not consumer_path.exists():
             errors.append(f"Consumidor ausente: {rule.consumer_rel.as_posix()}")
             continue
@@ -297,31 +396,44 @@ def build_targets(root: Path, scope: str = "all") -> list[tuple[Path, Path, str,
 
     if scope in ("all", "agi"):
         agi_params = sync_agi_params.load_manifest(root / sync_agi_params.MANIFEST_REL)
-        targets.extend(
-            [
-                (
-                    root / sync_agi_params.LEAN_MODULE_REL,
-                    sync_agi_params.LEAN_MODULE_REL,
-                    sync_agi_params.render_lean_module(agi_params),
-                    sync_agi_params.MANIFEST_REL.as_posix(),
-                ),
-                (
-                    root / LEAN_KERNEL_MODULE_REL,
-                    LEAN_KERNEL_MODULE_REL,
-                    render_agi_kernel_params_lean(agi_params),
-                    sync_agi_params.MANIFEST_REL.as_posix(),
-                ),
-                (
-                    root / AGI_C_HEADER_REL,
-                    AGI_C_HEADER_REL,
-                    render_agi_validators_h(agi_params),
-                    sync_agi_params.MANIFEST_REL.as_posix(),
-                ),
+        abi_manifest = sync_agi_params.load_abi_manifest(root / sync_agi_params.ABI_MANIFEST_REL)
+        abi_manifest_name = sync_agi_params.ABI_MANIFEST_REL.as_posix()
+        agi_targets: list[tuple[Path, Path, str, str]] = [
+            (
+                root / sync_agi_params.LEAN_MODULE_REL,
+                sync_agi_params.LEAN_MODULE_REL,
+                sync_agi_params.render_lean_module(agi_params),
+                sync_agi_params.MANIFEST_REL.as_posix(),
+            ),
+            (
+                root / LEAN_KERNEL_MODULE_REL,
+                LEAN_KERNEL_MODULE_REL,
+                render_agi_kernel_params_lean(agi_params),
+                sync_agi_params.MANIFEST_REL.as_posix(),
+            ),
+            (
+                root / AGI_C_HEADER_REL,
+                AGI_C_HEADER_REL,
+                render_agi_validators_h(agi_params, abi_manifest),
+                f"{sync_agi_params.MANIFEST_REL.as_posix()} + {abi_manifest_name}",
+            ),
+        ]
+        if _has_local_python_rsi_package(root):
+            agi_targets.append(
                 (
                     root / sync_agi_params.PYTHON_MODULE_REL,
                     sync_agi_params.PYTHON_MODULE_REL,
                     sync_agi_params.render_python_module(agi_params),
                     sync_agi_params.MANIFEST_REL.as_posix(),
+                )
+            )
+        agi_targets.extend(
+            [
+                (
+                    root / sync_agi_params.PYTHON_ABI_MODULE_REL,
+                    sync_agi_params.PYTHON_ABI_MODULE_REL,
+                    sync_agi_params.render_python_abi_module(abi_manifest),
+                    abi_manifest_name,
                 ),
                 (
                     root / sync_agi_params.RUST_MODULE_REL,
@@ -329,8 +441,15 @@ def build_targets(root: Path, scope: str = "all") -> list[tuple[Path, Path, str,
                     sync_agi_params.render_rust_module(agi_params),
                     sync_agi_params.MANIFEST_REL.as_posix(),
                 ),
+                (
+                    root / sync_agi_params.RUST_ABI_MODULE_REL,
+                    sync_agi_params.RUST_ABI_MODULE_REL,
+                    sync_agi_params.render_rust_abi_module(abi_manifest),
+                    abi_manifest_name,
+                ),
             ]
         )
+        targets.extend(agi_targets)
 
     return targets
 
@@ -370,6 +489,11 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         targets = build_targets(root, scope=args.scope)
+        abi_manifest = (
+            sync_agi_params.load_abi_manifest(root / sync_agi_params.ABI_MANIFEST_REL)
+            if args.scope in ("all", "agi")
+            else None
+        )
     except (ValueError, json.JSONDecodeError) as exc:
         print(f"::error::{exc}", file=sys.stderr)
         return 1
@@ -380,14 +504,16 @@ def main(argv: list[str] | None = None) -> int:
             errors.extend(check_target(target_path, expected, root, manifest_name))
         errors.extend(check_wiring(root, scope=args.scope))
         if args.scope in ("all", "agi"):
-            errors.extend(check_build_manifest_hashes(root))
+            assert abi_manifest is not None
+            errors.extend(sync_agi_params.check_lean_kernel_abi_parity(root, abi_manifest))
+            errors.extend(check_build_manifest_hashes(root, abi_manifest))
         if errors:
             for err in errors:
                 print(f"::error::{err}", file=sys.stderr)
             return 1
         print(
-            "ok: todos os parâmetros gerados, regras de wiring e hashes de build-manifest.json "
-            f"estão sincronizados (escopo={args.scope})."
+            "ok: todos os parâmetros gerados, contratos ABI, regras de wiring e hashes de "
+            f"build-manifest.json estão sincronizados (escopo={args.scope})."
         )
         return 0
 
@@ -396,7 +522,7 @@ def main(argv: list[str] | None = None) -> int:
         target_path.write_text(content, encoding="utf-8")
         print(f"Gerado: {rel_path.as_posix()}")
 
-    if args.scope in ("all", "agi") and update_build_manifest_hashes(root):
+    if args.scope in ("all", "agi") and update_build_manifest_hashes(root, abi_manifest):
         print(f"Atualizado: {BUILD_MANIFEST_REL.as_posix()}")
 
     return 0

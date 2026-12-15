@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import sys
@@ -790,6 +791,436 @@ class TestPtBrGuard(unittest.TestCase):
         snippet = workflow_text[idx : idx + 220]
         self.assertIn("default: true", snippet)
         self.assertIn('"--fail-on-stale-baseline" "${FAIL_ON_STALE_BASELINE:-true}"', workflow_text)
+
+    def test_global_markdown_governance_catches_arbitrary_subdirs_and_respects_exclusions(
+        self,
+    ) -> None:
+        english_body = (
+            "# Architecture Specification\n\n"
+            "This document defines the deployment architecture and runtime verification "
+            "rules that all services must follow when tests and builds are executed.\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            # Arbitrary new subdirectory outside docs/, spec/, root, or README.md
+            custom_dir = repo / "crates" / "novo-modulo" / "design"
+            custom_dir.mkdir(parents=True)
+            (custom_dir / "architecture.md").write_text(english_body, encoding="utf-8")
+
+            # Excluded doc names and ignored directories must remain exempt
+            (custom_dir / "CHANGELOG.md").write_text(english_body, encoding="utf-8")
+            vendor_dir = repo / "vendor" / "external"
+            vendor_dir.mkdir(parents=True)
+            (vendor_dir / "guide.md").write_text(english_body, encoding="utf-8")
+
+            rc, out = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                ]
+            )
+            self.assertEqual(rc, 1)
+            self.assertIn(
+                "::error file=crates/novo-modulo/design/architecture.md,line=1::[docs-language]",
+                out,
+            )
+            self.assertNotIn("CHANGELOG.md", out)
+            self.assertNotIn("vendor/external/guide.md", out)
+
+    def test_governed_doc_globs_rejects_overly_broad_patterns_and_accepts_scoped_globs(
+        self,
+    ) -> None:
+        config_schema = json.loads(
+            (ROOT / "governance" / "ptbr-guard-config.schema.json").read_text(encoding="utf-8")
+        )
+        self.assertGreater(
+            len(
+                ptbr_guard.validate_guard_config(
+                    {"schemaVersion": "1.0.0", "governedDocGlobs": ["**/*.md"]},
+                    config_schema,
+                )
+            ),
+            0,
+        )
+        self.assertGreater(
+            len(
+                ptbr_guard.validate_guard_config(
+                    {"schemaVersion": "1.0.0", "sealedManifestPaths": ["specs/*/MANIFEST.sha256"]},
+                    config_schema,
+                )
+            ),
+            0,
+        )
+
+        english_body = (
+            "# External Evaluation Specification\n\n"
+            "This specification defines the deterministic review contract for all files "
+            "in the repository and describes how the workflow tests must be executed.\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            spec_dir = repo / "specs" / "evaluation"
+            spec_dir.mkdir(parents=True)
+            (spec_dir / "REVIEW.md").write_text(english_body, encoding="utf-8")
+
+            # With global Markdown governance, specs/evaluation/REVIEW.md is already governed
+            rc_default, out_default = self._run_guard(
+                ["--repo-root", str(repo), "--glossary", str(GLOSSARY_PATH)]
+            )
+            self.assertEqual(rc_default, 1)
+            self.assertIn(
+                "::error file=specs/evaluation/REVIEW.md,line=1::[docs-language]",
+                out_default,
+            )
+
+            # Explicit governedDocGlobs continues to work as well
+            cfg_path = repo / ".github" / "ptbr-guard.json"
+            cfg_path.parent.mkdir(parents=True)
+            cfg_path.write_text(
+                json.dumps(
+                    {
+                        "schemaVersion": "1.0.0",
+                        "governedDocGlobs": ["specs/evaluation/**"],
+                    },
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            rc_gov, out_gov = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                    "--config",
+                    str(cfg_path),
+                ]
+            )
+            self.assertEqual(rc_gov, 1)
+            self.assertIn(
+                "::error file=specs/evaluation/REVIEW.md,line=1::[docs-language]",
+                out_gov,
+            )
+
+    def test_sealed_manifest_sha256_and_t0_json_auto_exempt_only_matching_bytes(self) -> None:
+        english_body = (
+            "# Normative Sealed Specification\n\n"
+            "This normative specification defines deterministic verification vectors "
+            "and canonical serialization rules that all implementations must follow. "
+            "The files in this package are frozen and should not be modified after sealing.\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            akg_dir = repo / "specs" / "akg" / "docs"
+            akg_dir.mkdir(parents=True)
+            akg_doc = akg_dir / "01-Normative.md"
+            akg_doc.write_text(english_body, encoding="utf-8")
+            akg_hash = hashlib.sha256(akg_doc.read_bytes()).hexdigest()
+            (repo / "specs" / "akg" / "MANIFEST.sha256").write_text(
+                f"{akg_hash}  docs/01-Normative.md\n",
+                encoding="utf-8",
+            )
+
+            spec_dir = repo / "spec"
+            spec_dir.mkdir(parents=True)
+            t0_doc = spec_dir / "mmr-profile-v1.md"
+            t0_doc.write_text(english_body, encoding="utf-8")
+            t0_hash = hashlib.sha256(t0_doc.read_bytes()).hexdigest()
+            t0_dir = repo / "arkhe-t0"
+            t0_dir.mkdir(parents=True)
+            (t0_dir / "T0.json").write_text(
+                json.dumps(
+                    {
+                        "schema_version": "arkhe-t0-v1",
+                        "artifacts": [
+                            {"path": "../spec/mmr-profile-v1.md", "sha256": t0_hash},
+                        ],
+                    },
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            # Both sealed files must be automatically exempt from docs-language
+            rc_ok, out_ok = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                ]
+            )
+            self.assertEqual(rc_ok, 0, msg=out_ok)
+
+            # Modifying a sealed file breaks its SHA-256 match, so exemption is revoked
+            akg_doc.write_text(english_body + "\nTampered content.\n", encoding="utf-8")
+            rc_tampered, out_tampered = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                ]
+            )
+            self.assertEqual(rc_tampered, 1)
+            self.assertIn(
+                "::error file=specs/akg/docs/01-Normative.md,line=1::[docs-language]",
+                out_tampered,
+            )
+            self.assertNotIn("spec/mmr-profile-v1.md", out_tampered)
+
+    def test_sealed_manifest_paths_exempts_verified_and_rejects_corrupted_seals(self) -> None:
+        english_spec = (
+            "# Normative MMR Profile\n\n"
+            "This normative document specifies the hash tree structure and verification "
+            "rules that all implementations must enforce when validating proofs and files.\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            mmr_dir = repo / "specs" / "mmr"
+            (mmr_dir / "spec").mkdir(parents=True)
+            mmr_doc = mmr_dir / "spec" / "mmr-profile-v1.md"
+            mmr_doc.write_text(english_spec, encoding="utf-8")
+            mmr_hash = hashlib.sha256(mmr_doc.read_bytes()).hexdigest()
+            (mmr_dir / "MANIFEST.sha256").write_text(
+                f"{mmr_hash}  spec/mmr-profile-v1.md\n",
+                encoding="utf-8",
+            )
+
+            t0_dir = repo / "arkhe-t0"
+            t0_dir.mkdir(parents=True)
+            root_spec_dir = repo / "spec"
+            root_spec_dir.mkdir(parents=True)
+            t0_doc = root_spec_dir / "mmr-profile-v1.md"
+            t0_doc.write_text(english_spec, encoding="utf-8")
+            t0_hash = hashlib.sha256(t0_doc.read_bytes()).hexdigest()
+            (t0_dir / "T0.json").write_text(
+                json.dumps(
+                    {
+                        "schema_version": "arkhe-t0-v1",
+                        "artifacts": [
+                            {"path": "../spec/mmr-profile-v1.md", "sha256": t0_hash},
+                        ],
+                    },
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            cfg_path = repo / ".github" / "ptbr-guard.json"
+            cfg_path.parent.mkdir(parents=True)
+            cfg_path.write_text(
+                json.dumps(
+                    {
+                        "schemaVersion": "1.0.0",
+                        "governedDocGlobs": ["specs/mmr/**"],
+                        "sealedManifestPaths": [
+                            "specs/mmr/MANIFEST.sha256",
+                            "arkhe-t0/T0.json",
+                        ],
+                    },
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            report_path = repo / "report.json"
+            rc_ok, out_ok = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                    "--config",
+                    str(cfg_path),
+                    "--report-out",
+                    str(report_path),
+                ]
+            )
+            self.assertEqual(rc_ok, 0, msg=out_ok)
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            self.assertEqual(report["metrics"]["docs"]["sealedDocs"], 2)
+
+            # Corrupting a sealed file must fail with [sealed-manifest]
+            mmr_doc.write_text(english_spec + "\nTampered byte.\n", encoding="utf-8")
+            rc_bad, out_bad = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                    "--config",
+                    str(cfg_path),
+                ]
+            )
+            self.assertEqual(rc_bad, 1)
+            self.assertIn(
+                "::error file=specs/mmr/spec/mmr-profile-v1.md,line=1::[sealed-manifest]",
+                out_bad,
+            )
+
+            # Missing manifest path must fail with [sealed-manifest]
+            cfg_path.write_text(
+                json.dumps(
+                    {
+                        "schemaVersion": "1.0.0",
+                        "sealedManifestPaths": ["specs/missing/MANIFEST.sha256"],
+                    },
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            rc_missing, out_missing = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                    "--config",
+                    str(cfg_path),
+                ]
+            )
+            self.assertEqual(rc_missing, 1)
+            self.assertIn(
+                "::error file=specs/missing/MANIFEST.sha256,line=1::[sealed-manifest]",
+                out_missing,
+            )
+
+    def test_i18n_manifest_exempts_mirror_only_when_canonical_ptbr_exists(self) -> None:
+        english_body = (
+            "# Protocol Admission Rules\n\n"
+            "This mirror document describes the admission rules and verification checks "
+            "that all nodes must enforce when processing incoming transactions and proofs.\n"
+        )
+        ptbr_body = (
+            "# Regras de Admissão do Protocolo\n\n"
+            "Este documento canônico descreve as regras de admissão e verificação "
+            "que todos os nós devem aplicar ao processar transações e provas.\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            cfg_path = repo / ".github" / "ptbr-guard.json"
+            cfg_path.parent.mkdir(parents=True)
+            cfg_path.write_text(
+                json.dumps({"schemaVersion": "1.0.0", "docsLanguageIgnoreGlobs": []}, indent=2)
+                + "\n",
+                encoding="utf-8",
+            )
+
+            docs_dir = repo / "docs"
+            en_dir = docs_dir / "en" / "protocol"
+            en_dir.mkdir(parents=True)
+            (docs_dir / "admissao.md").write_text(ptbr_body, encoding="utf-8")
+            (en_dir / "admissao.md").write_text(english_body, encoding="utf-8")
+            (en_dir / "orphan.md").write_text(english_body, encoding="utf-8")
+
+            (docs_dir / "i18n-manifest.json").write_text(
+                json.dumps(
+                    {
+                        "version": 1,
+                        "canonical_locale": "pt-BR",
+                        "mirror_locale": "en",
+                        "mode": "strict",
+                        "pairs": [
+                            {
+                                "canonical": "docs/admissao.md",
+                                "mirror": "docs/en/protocol/admissao.md",
+                            },
+                            {
+                                "canonical": "docs/missing.md",
+                                "mirror": "docs/en/protocol/orphan.md",
+                            },
+                        ],
+                    },
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            rc, out = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                    "--config",
+                    str(cfg_path),
+                ]
+            )
+            self.assertEqual(rc, 1)
+            self.assertNotIn("docs/en/protocol/admissao.md", out)
+            self.assertIn(
+                "::error file=docs/en/protocol/orphan.md,line=1::[docs-language]",
+                out,
+            )
+
+    def test_mixed_english_body_with_portuguese_metadata_fails_docs_language(self) -> None:
+        mixed_doc = (
+            "# ARKHE PYTORCH v4.0 — MASTER SPECIFICATION\n\n"
+            "**Kill-Switch:** Ativo — todas as alegações com critérios de falha e verificação.\n"
+            "**Registro:** Validação contínua da arquitetura, compilação e governança.\n\n"
+            "## I. Executive Summary\n\n"
+            "This specification describes the neural inference and evidence processing layer "
+            "for the repository. It integrates dynamic shapes, optimized kernel generation, "
+            "and custom operators for all security critical validation paths. When tests are "
+            "executed, the workflow must verify that these files match the expected build "
+            "contracts and that all checks pass without any failures or regressions.\n\n"
+            "## II. Architecture Overview\n\n"
+            "The compiler pipeline transforms each graph into deterministic execution units "
+            "that can be audited across all environments. Developers should run the test "
+            "suite from the repository root and confirm that the output files are valid "
+            "before publishing any release artifacts to the production cluster.\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "arkhe_pytorch_v4.0_master_clean.md").write_text(mixed_doc, encoding="utf-8")
+            rc, out = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                ]
+            )
+            self.assertEqual(rc, 1)
+            self.assertIn(
+                "::error file=arkhe_pytorch_v4.0_master_clean.md,line=1::[docs-language]",
+                out,
+            )
+
+    def test_mixed_language_document_with_english_sections_is_detected(self) -> None:
+        mixed_doc = (
+            "# Especificação Integrada Arkhe\n\n"
+            "## 1. Resumo Executivo\n\n"
+            "Este documento descreve a verificação de coerência e a governança do sistema "
+            "para validação determinística de arquivos e execução segura no repositório.\n\n"
+            "## 2. Consistência Matemática\n\n"
+            "A verificação matemática garante que todos os módulos mantenham invariantes "
+            "determinísticos para cada arquivo processado durante a validação contínua.\n\n"
+            "## 3. Dynamic Compilation Architecture\n\n"
+            "This section describes the compilation pipeline and how the runtime builds "
+            "and tests the execution graph for all files in the repository workflow.\n\n"
+            "## 4. Gap Analysis and Action Items\n\n"
+            "The following gaps should be resolved before release so that all tests and "
+            "verification checks can run with deterministic results across the workflow.\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "arkhe_pytorch_v4.0_master_clean.md").write_text(mixed_doc, encoding="utf-8")
+            rc, out = self._run_guard(["--repo-root", str(repo), "--glossary", str(GLOSSARY_PATH)])
+            self.assertEqual(rc, 1)
+            self.assertIn(
+                "::error file=arkhe_pytorch_v4.0_master_clean.md,line=1::[docs-language]",
+                out,
+            )
 
 
 if __name__ == "__main__":

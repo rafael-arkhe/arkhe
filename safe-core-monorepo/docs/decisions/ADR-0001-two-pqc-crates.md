@@ -1,54 +1,50 @@
-# ADR-0001: Two independent PQC crates (`arkhe-crypto-pqc`, `arkhe-pqc-core`)
+# ADR-0001: Dois crates PQC independentes (`arkhe-crypto-pqc`, `arkhe-pqc-core`)
 
-**Status:** Superseded — `arkhe-pqc-core` retired; `arkhe-crypto-pqc` is now the sole workspace PQC crate.
-**Date:** 2026-07-11
-**Superseded Date:** 2026-12-10
+**Status:** Substituída — antiga versão em `pqcrypto-*` aposentada em 2026-12-10; `arkhe-pqc-core` recriado em Rust puro como núcleo PQC compartilhado do workspace (ver [ADR-0002](ADR-0002-pqc-crypto-agility-slh-dsa-fn-dsa.md)).
+**Data:** 2026-07-11
+**Data da aposentadoria da versão `pqcrypto-*`:** 2026-12-10
+**Última atualização de estado:** 2026-12-15
 
-> **Superseding decision:** `arkhe-pqc-core` has been removed from `safe-core-monorepo` because zero workspace crates depended on it, its `pqcrypto-*` secret key types lacked `Zeroize`/`ZeroizeOnDrop`, and maintaining a parallel PQC crate doubled the cryptographic audit surface. `arkhe-crypto-pqc` (pure-Rust `fips204`/`fips203` with native secret-key zeroization and no C toolchain requirement) is the sole post-quantum cryptography crate in the workspace.
+> **Estado atual verificado (2026-12-15):** A decisão original de manter dois backends PQC independentes (Rust puro vs. bindings C `pqcrypto-*`) permanece encerrada: a antiga implementação de `arkhe-pqc-core` baseada em `pqcrypto-*` foi removida em 2026-12-10 por falta de `ZeroizeOnDrop` e dependência de toolchain C. Posteriormente, `arkhe-pqc-core` (`safe-core-monorepo/crates/arkhe-pqc-core`) foi **recriado em Rust puro** (`#![deny(unsafe_code)]`, `#![cfg_attr(not(feature = "std"), no_std)]`) sobre `fips204 = "=0.4.6"` e `fips203 = "0.4"`, herdando `ZeroizeOnDrop` diretamente dos tipos de chave secreta de `fips204`/`fips203`. Hoje `arkhe-pqc-core` é o núcleo PQC compartilhado consumido por **12 crates do workspace**:
+> `arkhe-crypto-pqc`, `arkhe-pqc`, `arkhe-pqc-identity`, `arkhe-verify-primitives`, `arkhe-verify`, `arkhe-verify-wasm`, `arkhe-evidence-client`, `arkhe-evidence-service`, `arkhe-evidence-verify`, `arkhe-mcp`, `arkhe-agi-daemon` e `arkhe-proof-release`.
 
-## Historical Context (2026-07-11)
+## Estado vigente (recriação de `arkhe-pqc-core` em Rust puro)
 
-`arkhe-crypto-pqc` (hybrid Ed25519 + ML-DSA-65 signing, ML-KEM-1024 KEM) was
-built first, using the pure-Rust `fips204`/`fips203` crates, as part of
-fixing the findings in `ARKHE-CATHEDRAL-AUDITORIA-v1.0-2026-07-11` — 10/10
-tests pass, `arkhe-web3-security`'s `wallets::hybrid_wallet` depends on it.
-
-A separate document then proposed the same functionality using
-`pqcrypto-dilithium`/`pqcrypto-mlkem` (PQClean C bindings) instead. Rather
-than pick one and discard the other, the explicit choice made was to build
-`arkhe-pqc-core` as a second, independent crate.
-
-## Decision
-
-Both crates stay in the workspace, independently maintained:
-
-| | `arkhe-crypto-pqc` | `arkhe-pqc-core` |
+| Propriedade | `arkhe-pqc-core` (atual) | `arkhe-crypto-pqc` (atual) |
 |---|---|---|
-| Backend | `fips204`/`fips203` (pure Rust) | `pqcrypto-dilithium`/`pqcrypto-mlkem` (PQClean C bindings) |
-| Toolchain needed | None beyond `rustc` | A working C compiler (confirmed present in this environment) |
-| Secret-key zeroization | Native — `PrivateKey`/`DecapsKey` derive `ZeroizeOnDrop` | **None available** — `SecretKey` types don't implement `Zeroize`, and their trait only exposes an immutable `as_bytes()`; confirmed by compiling the derive in isolation |
-| Wired into `arkhe-web3-security` | Yes (`wallets::hybrid_wallet`) | No |
-| Tests | 10/10 | 7/7 |
+| Papel no workspace | Núcleo compartilhado de primitivas FIPS 204 (`ML-DSA-65`/`44`) e FIPS 203 (`ML-KEM-768`/`1024`) | Camada de assinatura híbrida (`Ed25519 + ML-DSA-65`) e KEM (`ML-KEM-1024`) sobre `arkhe-pqc-core` |
+| Backend | `fips204 = "=0.4.6"` e `fips203 = "0.4"` (Rust puro) | Delega operações PQC para `arkhe-pqc-core` (`features = ["sign", "kem", "ml-dsa-65"]`) |
+| Segurança de memória e alvo | `#![deny(unsafe_code)]`, `no_std`-ready, `verify-only` compatível com `wasm32-unknown-unknown` | `std`, integração com `ed25519-dalek`, `zeroize` e `arkhe-verify-primitives` |
+| Zeroização de chave secreta | Herdada (`ZeroizeOnDrop` via `fips204::ml_dsa_65::PrivateKey` e tipos `fips203`) | Herdada de `arkhe-pqc-core` + `ZeroizeOnDrop` nos tipos híbridos |
+| Contexto FIPS 204 | Contexto não vazio obrigatório (`1..=255 B`) em modo fail-closed | Contextos registrados de `arkhe-verify-primitives::Fips204Context` |
+| Consumidores diretos | 12 crates do workspace (incluindo `arkhe-crypto-pqc`, `arkhe-pqc`, `arkhe-pqc-identity` e `arkhe-verify-primitives`) | `arkhe-web3-security`, `arkhe-agent-vm` (AAVM) e consumidores de assinatura híbrida |
 
-## Consequences
+Para a decisão vigente de agilidade criptográfica (SLH-DSA / FIPS 205 e FN-DSA / rascunho FIPS 206), consulte [ADR-0002](ADR-0002-pqc-crypto-agility-slh-dsa-fn-dsa.md).
 
-- Anything that needs secret-key zeroization guarantees should use
-  `arkhe-crypto-pqc`, not `arkhe-pqc-core` — this is a real, load-bearing
-  difference, not a style preference. `arkhe-pqc-core`'s README states this
-  plainly.
-- First real consumer of this decision: `arkhe-agent-vm` (AAVM) uses
-  `arkhe-crypto-pqc` specifically for its agent identity keypairs, since
-  `AAVMManager::create_vm` briefly holds a live secret signing key in
-  memory before dropping it — exactly the scenario this ADR's zeroization
-  distinction is about.
-- The two crates will independently need to track FIPS 204/203 and any
-  future NIST guidance; a change to one's public API is not expected to
-  require a matching change to the other, since they're not meant to share
-  a common trait/interface at this time.
-- If a common interface is wanted later (e.g. to let callers swap backends),
-  that's a new decision, not implied by this one.
-- Cross-check performed as a side effect of maintaining two implementations:
-  both independently agree that ML-DSA-65 signatures are 3309 bytes
-  (`fips204::ml_dsa_65::SIG_LEN` and
-  `pqcrypto_dilithium::dilithium3::signature_bytes()`) — a real, if small,
-  piece of evidence that neither implementation has the parameter set wrong.
+## Histórico de substituição (2026-12-10)
+
+Em 2026-12-10, a versão original de `arkhe-pqc-core` baseada em `pqcrypto-dilithium`/`pqcrypto-mlkem` (bindings C do PQClean) foi aposentada porque nenhum crate do workspace dependia dela, seus tipos `SecretKey` não implementavam `Zeroize`/`ZeroizeOnDrop` e manter dois backends paralelos dobrava a superfície de auditoria criptográfica. O nome `arkhe-pqc-core` foi posteriormente reutilizado para o novo crate unificado em Rust puro descrito acima.
+
+## Contexto histórico (2026-07-11)
+
+`arkhe-crypto-pqc` (assinatura híbrida Ed25519 + ML-DSA-65 e KEM ML-KEM-1024) foi construído primeiro, usando os crates Rust puros `fips204`/`fips203`, como parte da correção dos achados de `ARKHE-CATHEDRAL-AUDITORIA-v1.0-2026-07-11` — 10/10 testes aprovados, com `wallets::hybrid_wallet` em `arkhe-web3-security` dependendo dele.
+
+Um documento separado propôs então a mesma funcionalidade usando `pqcrypto-dilithium`/`pqcrypto-mlkem` (bindings C do PQClean). Em vez de escolher um e descartar o outro, a decisão explícita na época foi construir `arkhe-pqc-core` como um segundo crate independente.
+
+## Decisão histórica (2026-07-11 — encerrada)
+
+Ambos os crates permaneciam no workspace, mantidos de forma independente:
+
+| | `arkhe-crypto-pqc` (2026-07-11) | `arkhe-pqc-core` (versão `pqcrypto-*`, removida em 2026-12-10) |
+|---|---|---|
+| Backend | `fips204`/`fips203` (Rust puro) | `pqcrypto-dilithium`/`pqcrypto-mlkem` (bindings C do PQClean) |
+| Toolchain necessária | Nenhuma além de `rustc` | Um compilador C funcional |
+| Zeroização de chave secreta | Nativa — `PrivateKey`/`DecapsKey` derivam `ZeroizeOnDrop` | **Indisponível** — tipos `SecretKey` não implementam `Zeroize`, expondo apenas `as_bytes()` imutável |
+| Integrado a `arkhe-web3-security` | Sim (`wallets::hybrid_wallet`) | Não |
+| Testes | 10/10 | 7/7 |
+
+## Consequências históricas (2026-07-11)
+
+- Qualquer componente que exigisse zeroização de chave secreta deveria usar `arkhe-crypto-pqc`, e não a versão `pqcrypto-*` de `arkhe-pqc-core` — requisito que guiou a integração inicial em `arkhe-agent-vm` (AAVM, `AAVMManager::create_vm`).
+- A verificação cruzada inicial confirmou que ambas as implementações concordavam com o tamanho de assinatura ML-DSA-65 de `3.309` bytes (`fips204::ml_dsa_65::SIG_LEN` e `pqcrypto_dilithium::dilithium3::signature_bytes()`).
+- Com a consolidação atual em `arkhe-pqc-core` (Rust puro, `fips204`/`fips203`), todas as camadas do workspace passaram a compartilhar uma única implementação auditada com `ZeroizeOnDrop`, suporte `no_std`/`verify-only` (WASM) e rejeição fail-closed de contexto FIPS 204 vazio.

@@ -1,5 +1,5 @@
 [package]
-name = "arkhe-identity"
+name = "arkhe-pqc-identity"
 version = "0.1.0"
 edition = "2021"
 description = "Post-quantum identity derivation for ARKHE — BIP39 → ML-DSA-65 via HKDF-SHA3-256"
@@ -22,6 +22,11 @@ std = [
     "bs58?/std",
 ]
 no_std = []
+# Janela controlada de verificação dual para assinaturas legadas com contexto vazio (&[]).
+# Remoção planejada após 2027-06-30T00:00:00Z. Nunca expõe assinatura com contexto vazio.
+legacy-empty-ctx-verify = ["dep:fips204"]
+# Derivação opt-in de chave raiz/recuperação SLH-DSA-SHA2-128s (NIST FIPS 205).
+slh-dsa-recovery = ["arkhe-pqc-core/slh-dsa"]
 flock = ["std", "dep:hex", "hex?/std", "dep:serde", "dep:serde_json", "serde_json?/std"]
 qdrant-resolver = [
     "std",
@@ -44,6 +49,7 @@ serde_json = { version = "1.0", default-features = false, optional = true }
 rand = "0.8"
 bs58 = { version = "0.5", default-features = false, optional = true }
 arkhe-pqc-core = { workspace = true, default-features = false, features = ["verify-only", "ml-dsa-65"] }
+fips204 = { version = "0.4", default-features = false, optional = true }
 qdrant-client = { version = "1.9", default-features = false, features = ["reqwest"], optional = true }
 tonic = { version = "0.11", default-features = false, optional = true }
 prost = { version = "0.12", default-features = false, optional = true }
@@ -51,6 +57,7 @@ prost = { version = "0.12", default-features = false, optional = true }
 [dev-dependencies]
 bip39 = { version = "2.0", features = ["rand"] }
 bs58 = "0.5"
+fips204 = "0.4"
 rand = "0.8"
 
 [lints]

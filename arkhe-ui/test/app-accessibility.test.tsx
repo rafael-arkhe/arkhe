@@ -11,22 +11,24 @@ import type {
 } from '../src/app/gguf-adapter';
 import type {
   CheckForUpdateOptions,
-  UpdateInstallResult,
   UpdateCheck,
   UpdateDownloadProgress,
   UpdateInfo,
+  UpdateInstallResult,
 } from '../src/app/updater-adapter';
 import type { AttestationReport, VerifyApi } from '../src/app/verify-adapter';
 import { cleanupAll, click, render } from './render';
 
+const loadVerifyMock = vi.fn<() => Promise<VerifyApi>>();
+
 function must<T>(value: T | null | undefined): T {
-  if (value == null) {
-    throw new Error('Expected element to exist');
+  expect(value).not.toBeNull();
+  expect(value).not.toBeUndefined();
+  if (value === null || value === undefined) {
+    throw new Error('Expected non-null value');
   }
   return value;
 }
-
-const loadVerifyMock = vi.fn<() => Promise<VerifyApi>>();
 
 function makeVerifyApi(
   overrides: Partial<VerifyApi> & Pick<VerifyApi, 'verifyAttestation' | 'dispose'>,
@@ -82,13 +84,6 @@ import {
   UPDATE_CHECK_TIMEOUT_MS,
 } from '../src/app/DesktopApp';
 import { ErrorBoundary } from '../src/app/ErrorBoundary';
-
-function must<T>(value: T | null | undefined): T {
-  if (value == null) {
-    throw new Error('Expected non-null value in test');
-  }
-  return value;
-}
 
 function createDeferred<T>() {
   let resolve!: (value: T) => void;

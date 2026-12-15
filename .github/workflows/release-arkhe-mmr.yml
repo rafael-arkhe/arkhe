@@ -45,7 +45,7 @@ jobs:
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: safe-core-monorepo
+          workspaces: .
 
       - name: Extract and validate crate version against release tag
         id: version
@@ -66,13 +66,12 @@ jobs:
           fi
 
       - name: Test arkhe-mmr (std, wasm feature, wasm32 target, and crate packaging)
-        working-directory: safe-core-monorepo
         run: |
           set -euo pipefail
           cargo test -p arkhe-mmr
           cargo check -p arkhe-mmr --features wasm
           cargo check -p arkhe-mmr --target wasm32-unknown-unknown --features wasm
-          cargo package --manifest-path crates/arkhe-mmr/Cargo.toml --no-verify
+          cargo package --manifest-path safe-core-monorepo/crates/arkhe-mmr/Cargo.toml --no-verify
 
       - name: Install pinned wasm-pack
         shell: bash
@@ -168,7 +167,6 @@ jobs:
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
       - name: Publish arkhe-mmr to Cargo registry
-        working-directory: safe-core-monorepo
         shell: bash
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
@@ -179,7 +177,7 @@ jobs:
             echo "::error::CARGO_REGISTRY_TOKEN secret is required in the protected release environment."
             exit 1
           fi
-          PUBLISH_ARGS=(publish --manifest-path crates/arkhe-mmr/Cargo.toml)
+          PUBLISH_ARGS=(publish --manifest-path safe-core-monorepo/crates/arkhe-mmr/Cargo.toml)
           if [[ -n "${ARKHE_CARGO_REGISTRY:-}" ]]; then
             PUBLISH_ARGS+=(--registry "${ARKHE_CARGO_REGISTRY}")
           fi

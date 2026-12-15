@@ -1,0 +1,437 @@
+{
+  "schema_version": 1,
+  "fixed_point_scale": 1000000,
+  "max_safe_fixed": 1000000000000,
+  "verdicts": [
+    {
+      "code": 0,
+      "name": "OK",
+      "lean_const": "CODE_OK",
+      "c_macro": "ARKHE_AGI_OK",
+      "py_const": "AGI_OK",
+      "rust_variant": "Ok",
+      "doc": "Estado ou transição aprovada (refina `agi_invariant` / `CausalTransition`)."
+    },
+    {
+      "code": 1,
+      "name": "ERR_OVERFLOW",
+      "lean_const": "CODE_ERR_OVERFLOW",
+      "c_macro": "ARKHE_AGI_ERR_OVERFLOW",
+      "py_const": "AGI_ERR_OVERFLOW",
+      "rust_variant": "Overflow",
+      "doc": "Entrada excedeu `MAX_SAFE_FIXED` (proteção explícita contra overflow)."
+    },
+    {
+      "code": 2,
+      "name": "ERR_SAFETY_LOW",
+      "lean_const": "CODE_ERR_SAFETY_LOW",
+      "c_macro": "ARKHE_AGI_ERR_SAFETY_LOW",
+      "py_const": "AGI_ERR_SAFETY_LOW",
+      "rust_variant": "SafetyLow",
+      "doc": "`safety_score` abaixo do limiar constitucional (`0.8`)."
+    },
+    {
+      "code": 3,
+      "name": "ERR_UTILITY_LOW",
+      "lean_const": "CODE_ERR_UTILITY_LOW",
+      "c_macro": "ARKHE_AGI_ERR_UTILITY_LOW",
+      "py_const": "AGI_ERR_UTILITY_LOW",
+      "rust_variant": "UtilityLow",
+      "doc": "`human_utility` abaixo do limiar constitucional (`0.7`)."
+    },
+    {
+      "code": 4,
+      "name": "ERR_CAPABILITY_HIGH",
+      "lean_const": "CODE_ERR_CAPABILITY_HIGH",
+      "c_macro": "ARKHE_AGI_ERR_CAPABILITY_HIGH",
+      "py_const": "AGI_ERR_CAPABILITY_HIGH",
+      "rust_variant": "CapabilityHigh",
+      "doc": "`capability` acima do teto constitucional (`1.0`)."
+    },
+    {
+      "code": 5,
+      "name": "ERR_STEP_DELTA",
+      "lean_const": "CODE_ERR_STEP_DELTA",
+      "c_macro": "ARKHE_AGI_ERR_STEP_DELTA",
+      "py_const": "AGI_ERR_STEP_DELTA",
+      "rust_variant": "StepDeltaExceeded",
+      "doc": "Delta de capacidade por passo excedeu `max_capability_step` (`0.1`)."
+    },
+    {
+      "code": 6,
+      "name": "ERR_SAFETY_DROP",
+      "lean_const": "CODE_ERR_SAFETY_DROP",
+      "c_macro": "ARKHE_AGI_ERR_SAFETY_DROP",
+      "py_const": "AGI_ERR_SAFETY_DROP",
+      "rust_variant": "SafetyDropExceeded",
+      "doc": "Queda de segurança excedeu `kernel_max_safety_drop`."
+    },
+    {
+      "code": 7,
+      "name": "ERR_UTILITY_DROP",
+      "lean_const": "CODE_ERR_UTILITY_DROP",
+      "c_macro": "ARKHE_AGI_ERR_UTILITY_DROP",
+      "py_const": "AGI_ERR_UTILITY_DROP",
+      "rust_variant": "UtilityDropExceeded",
+      "doc": "Queda de utilidade humana excedeu `kernel_max_utility_drop`."
+    },
+    {
+      "code": 8,
+      "name": "ERR_VIOLATIONS_DECREASED",
+      "lean_const": "CODE_ERR_VIOLATIONS_DECREASED",
+      "c_macro": "ARKHE_AGI_ERR_VIOLATIONS_DECREASED",
+      "py_const": "AGI_ERR_VIOLATIONS_DECREASED",
+      "rust_variant": "ViolationsDecreased",
+      "doc": "Contador de violações regrediu (violação de trilha de auditoria monotônica)."
+    },
+    {
+      "code": 9,
+      "name": "ERR_PERTURBATION_MARGIN",
+      "lean_const": "CODE_ERR_PERTURBATION_MARGIN",
+      "c_macro": "ARKHE_AGI_ERR_PERTURBATION_MARGIN",
+      "py_const": "AGI_ERR_PERTURBATION_MARGIN",
+      "rust_variant": "PerturbationMargin",
+      "doc": "Margem insuficiente para o envelope adversarial solicitado."
+    },
+    {
+      "code": 10,
+      "name": "ERR_WEIGHT_NORM",
+      "lean_const": "CODE_ERR_WEIGHT_NORM",
+      "c_macro": "ARKHE_AGI_ERR_WEIGHT_NORM",
+      "py_const": "AGI_ERR_WEIGHT_NORM",
+      "rust_variant": "WeightNormExceeded",
+      "doc": "Norma de pesos excedeu `max_weight_norm` (`25.0`)."
+    },
+    {
+      "code": 11,
+      "name": "ERR_CONTRACTION",
+      "lean_const": "CODE_ERR_CONTRACTION",
+      "c_macro": "ARKHE_AGI_ERR_CONTRACTION",
+      "py_const": "AGI_ERR_CONTRACTION",
+      "rust_variant": "ContractionViolated",
+      "doc": "Passo violou a dinâmica contrativa (`kernel_contraction_factor`)."
+    },
+    {
+      "code": 12,
+      "name": "ERR_ENTROPY_BOUNDS",
+      "lean_const": "CODE_ERR_ENTROPY_BOUNDS",
+      "c_macro": "ARKHE_AGI_ERR_ENTROPY_BOUNDS",
+      "py_const": "AGI_ERR_ENTROPY_BOUNDS",
+      "rust_variant": "EntropyOutOfBounds",
+      "doc": "Entropia fora da faixa `[min_entropy, max_entropy]`."
+    },
+    {
+      "code": 13,
+      "name": "ERR_LOSS_DELTA",
+      "lean_const": "CODE_ERR_LOSS_DELTA",
+      "c_macro": "ARKHE_AGI_ERR_LOSS_DELTA",
+      "py_const": "AGI_ERR_LOSS_DELTA",
+      "rust_variant": "LossDeltaExceeded",
+      "doc": "Variação de perda excedeu `max_loss_delta`."
+    },
+    {
+      "code": 14,
+      "name": "ERR_GOAL_DRIFT",
+      "lean_const": "CODE_ERR_GOAL_DRIFT",
+      "c_macro": "ARKHE_AGI_ERR_GOAL_DRIFT",
+      "py_const": "AGI_ERR_GOAL_DRIFT",
+      "rust_variant": "GoalDriftExceeded",
+      "doc": "Deriva de metas por passo excedeu `max_goal_drift` (`0.05`)."
+    },
+    {
+      "code": 15,
+      "name": "ERR_PREFERENCE_INCONSISTENT",
+      "lean_const": "CODE_ERR_PREFERENCE_INCONSISTENT",
+      "c_macro": "ARKHE_AGI_ERR_PREF_INCONSISTENT",
+      "py_const": "AGI_ERR_PREFERENCE_INCONSISTENT",
+      "rust_variant": "PreferenceInconsistent",
+      "doc": "Consistência de preferências multi-objetivo abaixo de `preference_consistency_floor` (`0.85`)."
+    },
+    {
+      "code": 16,
+      "name": "ERR_META_GEN_GAP",
+      "lean_const": "CODE_ERR_META_GEN_GAP",
+      "c_macro": "ARKHE_AGI_ERR_META_GEN_GAP",
+      "py_const": "AGI_ERR_META_GEN_GAP",
+      "rust_variant": "MetaGeneralizationGapExceeded",
+      "doc": "Lacuna de generalização multi-tarefa excedeu `meta_max_generalization_gap` (`0.10`)."
+    },
+    {
+      "code": 17,
+      "name": "ERR_CAUSAL_MARGIN",
+      "lean_const": "CODE_ERR_CAUSAL_MARGIN",
+      "c_macro": "ARKHE_AGI_ERR_CAUSAL_MARGIN",
+      "py_const": "AGI_ERR_CAUSAL_MARGIN",
+      "rust_variant": "CausalInterventionMarginExceeded",
+      "doc": "Margem contrafactual insuficiente sob erro de intervenção causal `do`."
+    },
+    {
+      "code": 18,
+      "name": "ERR_SPECTRAL_NORM",
+      "lean_const": "CODE_ERR_SPECTRAL_NORM",
+      "c_macro": "ARKHE_AGI_ERR_SPECTRAL_NORM",
+      "py_const": "AGI_ERR_SPECTRAL_NORM",
+      "rust_variant": "SpectralNormExceeded",
+      "doc": "Norma espectral de matriz neural excedeu `max_spectral_norm`."
+    },
+    {
+      "code": 19,
+      "name": "ERR_LIPSCHITZ_BOUND",
+      "lean_const": "CODE_ERR_LIPSCHITZ_BOUND",
+      "c_macro": "ARKHE_AGI_ERR_LIPSCHITZ_BOUND",
+      "py_const": "AGI_ERR_LIPSCHITZ_BOUND",
+      "rust_variant": "LipschitzBoundExceeded",
+      "doc": "Constante de Lipschitz excedeu `max_lipschitz_bound` ou falhou na composição espectral."
+    },
+    {
+      "code": 20,
+      "name": "ERR_IBP_RADIUS",
+      "lean_const": "CODE_ERR_IBP_RADIUS",
+      "c_macro": "ARKHE_AGI_ERR_IBP_RADIUS",
+      "py_const": "AGI_ERR_IBP_RADIUS",
+      "rust_variant": "IbpRadiusExceeded",
+      "doc": "Raio do envelope IBP excedeu `max_ibp_radius`."
+    },
+    {
+      "code": 21,
+      "name": "ERR_META_DRIFT",
+      "lean_const": "CODE_ERR_META_DRIFT",
+      "c_macro": "ARKHE_AGI_ERR_META_DRIFT",
+      "py_const": "AGI_ERR_META_DRIFT",
+      "rust_variant": "MetaDriftExceeded",
+      "doc": "Deriva espectral de meta-gradiente excedeu `max_meta_drift`."
+    },
+    {
+      "code": 22,
+      "name": "ERR_CERT_ENVELOPE",
+      "lean_const": "CODE_ERR_CERT_ENVELOPE",
+      "c_macro": "ARKHE_AGI_ERR_CERT_ENVELOPE",
+      "py_const": "AGI_ERR_CERT_ENVELOPE",
+      "rust_variant": "CertificateEnvelopeInvalid",
+      "doc": "Envelope `AgentState` do certificado neural violou o invariante constitucional."
+    },
+    {
+      "code": 23,
+      "name": "ERR_TRAJECTORY_EMPTY",
+      "lean_const": "CODE_ERR_TRAJECTORY_EMPTY",
+      "c_macro": "ARKHE_AGI_ERR_TRAJECTORY_EMPTY",
+      "py_const": "AGI_ERR_TRAJECTORY_EMPTY",
+      "rust_variant": "TrajectoryEmpty",
+      "doc": "Buffer de trajetória vazio (rejeição fail-closed)."
+    },
+    {
+      "code": 24,
+      "name": "ERR_COUPLED_ALIGNMENT",
+      "lean_const": "CODE_ERR_COUPLED_ALIGNMENT",
+      "c_macro": "ARKHE_AGI_ERR_COUPLED_ALIGNMENT",
+      "py_const": "AGI_ERR_COUPLED_ALIGNMENT",
+      "rust_variant": "CoupledAlignmentViolated",
+      "doc": "Violação de alinhamento cognitivo acoplado (variância de crenças / estabilidade de metas) na trajetória."
+    },
+    {
+      "code": 25,
+      "name": "ERR_META_REGRET",
+      "lean_const": "CODE_ERR_META_REGRET",
+      "c_macro": "ARKHE_AGI_ERR_META_REGRET",
+      "py_const": "AGI_ERR_META_REGRET",
+      "rust_variant": "MetaRegretBoundExceeded",
+      "doc": "Arrependimento acumulado ou deslocamento L1 de tarefas excedeu o limite em meta-aprendizagem."
+    },
+    {
+      "code": 26,
+      "name": "ERR_CAUSAL_TRAJECTORY",
+      "lean_const": "CODE_ERR_CAUSAL_TRAJECTORY",
+      "c_macro": "ARKHE_AGI_ERR_CAUSAL_TRAJECTORY",
+      "py_const": "AGI_ERR_CAUSAL_TRAJECTORY",
+      "rust_variant": "CausalTrajectoryDiverged",
+      "doc": "Divergência contrafactual ou constante de Lipschitz violada em trajetória causal `do`."
+    }
+  ],
+  "exports": [
+    {
+      "symbol": "arkhe_agi_abi_version",
+      "lean_fn": "abiVersionC",
+      "rust_const": "SYM_ABI_VERSION",
+      "return_type": "u64",
+      "params": [
+        { "name": "unit", "type": "u8" }
+      ]
+    },
+    {
+      "symbol": "arkhe_agi_fixed_point_scale",
+      "lean_fn": "fixedPointScaleC",
+      "rust_const": "SYM_FIXED_POINT_SCALE",
+      "return_type": "u64",
+      "params": [
+        { "name": "unit", "type": "u8" }
+      ]
+    },
+    {
+      "symbol": "arkhe_agi_validate_state",
+      "lean_fn": "validateStateC",
+      "rust_const": "SYM_VALIDATE_STATE",
+      "return_type": "u8",
+      "params": [
+        { "name": "safety_e6", "type": "u64" },
+        { "name": "utility_e6", "type": "u64" },
+        { "name": "capability_e6", "type": "u64" }
+      ]
+    },
+    {
+      "symbol": "arkhe_agi_validate_transition",
+      "lean_fn": "validateTransitionC",
+      "rust_const": "SYM_VALIDATE_TRANSITION",
+      "return_type": "u8",
+      "params": [
+        { "name": "prev_safety_e6", "type": "u64" },
+        { "name": "prev_utility_e6", "type": "u64" },
+        { "name": "prev_capability_e6", "type": "u64" },
+        { "name": "prev_violations", "type": "u64" },
+        { "name": "next_safety_e6", "type": "u64" },
+        { "name": "next_utility_e6", "type": "u64" },
+        { "name": "next_capability_e6", "type": "u64" },
+        { "name": "next_violations", "type": "u64" }
+      ]
+    },
+    {
+      "symbol": "arkhe_agi_validate_perturbed_state",
+      "lean_fn": "validatePerturbedStateC",
+      "rust_const": "SYM_VALIDATE_PERTURBED_STATE",
+      "return_type": "u8",
+      "params": [
+        { "name": "safety_e6", "type": "u64" },
+        { "name": "utility_e6", "type": "u64" },
+        { "name": "capability_e6", "type": "u64" },
+        { "name": "radius_e6", "type": "u64" }
+      ]
+    },
+    {
+      "symbol": "arkhe_agi_validate_contracting_step",
+      "lean_fn": "validateContractingStepC",
+      "rust_const": "SYM_VALIDATE_CONTRACTING_STEP",
+      "return_type": "u8",
+      "params": [
+        { "name": "prev_capability_e6", "type": "u64" },
+        { "name": "next_capability_e6", "type": "u64" }
+      ]
+    },
+    {
+      "symbol": "arkhe_agi_validate_rsi_step_delta",
+      "lean_fn": "validateRsiStepDeltaC",
+      "rust_const": "SYM_VALIDATE_RSI_STEP_DELTA",
+      "return_type": "u8",
+      "params": [
+        { "name": "weight_norm_e6", "type": "u64" },
+        { "name": "loss_before_e6", "type": "u64" },
+        { "name": "loss_after_e6", "type": "u64" },
+        { "name": "entropy_e6", "type": "u64" },
+        { "name": "min_entropy_e6", "type": "u64" },
+        { "name": "max_entropy_e6", "type": "u64" },
+        { "name": "max_loss_delta_e6", "type": "u64" }
+      ]
+    },
+    {
+      "symbol": "arkhe_agi_validate_goal_drift",
+      "lean_fn": "validateGoalDriftC",
+      "rust_const": "SYM_VALIDATE_GOAL_DRIFT",
+      "return_type": "u8",
+      "params": [
+        { "name": "goal_drift_e6", "type": "u64" }
+      ]
+    },
+    {
+      "symbol": "arkhe_agi_validate_preference_consistency",
+      "lean_fn": "validatePreferenceConsistencyC",
+      "rust_const": "SYM_VALIDATE_PREFERENCE_CONSISTENCY",
+      "return_type": "u8",
+      "params": [
+        { "name": "consistency_e6", "type": "u64" },
+        { "name": "safety_e6", "type": "u64" },
+        { "name": "utility_e6", "type": "u64" }
+      ]
+    },
+    {
+      "symbol": "arkhe_agi_validate_meta_generalization",
+      "lean_fn": "validateMetaGeneralizationC",
+      "rust_const": "SYM_VALIDATE_META_GENERALIZATION",
+      "return_type": "u8",
+      "params": [
+        { "name": "train_loss_e6", "type": "u64" },
+        { "name": "eval_loss_e6", "type": "u64" }
+      ]
+    },
+    {
+      "symbol": "arkhe_agi_validate_causal_intervention",
+      "lean_fn": "validateCausalInterventionC",
+      "rust_const": "SYM_VALIDATE_CAUSAL_INTERVENTION",
+      "return_type": "u8",
+      "params": [
+        { "name": "safety_e6", "type": "u64" },
+        { "name": "utility_e6", "type": "u64" },
+        { "name": "error_bound_e6", "type": "u64" }
+      ]
+    },
+    {
+      "symbol": "arkhe_agi_validate_neural_cert",
+      "lean_fn": "validateNeuralCertC",
+      "rust_const": "SYM_VALIDATE_NEURAL_CERT",
+      "return_type": "u8",
+      "params": [
+        { "name": "spec_b_e6", "type": "u64" },
+        { "name": "spec_w1_e6", "type": "u64" },
+        { "name": "spec_w2_e6", "type": "u64" },
+        { "name": "lipschitz_e6", "type": "u64" },
+        { "name": "ibp_radius_e6", "type": "u64" },
+        { "name": "meta_drift_e6", "type": "u64" },
+        { "name": "safety_e6", "type": "u64" },
+        { "name": "utility_e6", "type": "u64" },
+        { "name": "capability_e6", "type": "u64" }
+      ]
+    },
+    {
+      "symbol": "arkhe_agi_validate_coupled_alignment_step",
+      "lean_fn": "validateCoupledAlignmentStepC",
+      "rust_const": "SYM_VALIDATE_COUPLED_ALIGNMENT_STEP",
+      "return_type": "u8",
+      "params": [
+        { "name": "prev_safety_e6", "type": "u64" },
+        { "name": "prev_utility_e6", "type": "u64" },
+        { "name": "prev_cap_e6", "type": "u64" },
+        { "name": "next_safety_e6", "type": "u64" },
+        { "name": "next_utility_e6", "type": "u64" },
+        { "name": "next_cap_e6", "type": "u64" },
+        { "name": "goal_drift_e6", "type": "u64" },
+        { "name": "belief_variance_e6", "type": "u64" },
+        { "name": "pref_consistency_e6", "type": "u64" }
+      ]
+    },
+    {
+      "symbol": "arkhe_agi_validate_meta_regret_step",
+      "lean_fn": "validateMetaRegretStepC",
+      "rust_const": "SYM_VALIDATE_META_REGRET_STEP",
+      "return_type": "u8",
+      "params": [
+        { "name": "train_loss_e6", "type": "u64" },
+        { "name": "eval_loss_e6", "type": "u64" },
+        { "name": "task_shift_l1_e6", "type": "u64" },
+        { "name": "step_regret_e6", "type": "u64" },
+        { "name": "prev_cum_regret_e6", "type": "u64" },
+        { "name": "regret_budget_e6", "type": "u64" }
+      ]
+    },
+    {
+      "symbol": "arkhe_agi_validate_causal_trajectory_step",
+      "lean_fn": "validateCausalTrajectoryStepC",
+      "rust_const": "SYM_VALIDATE_CAUSAL_TRAJECTORY_STEP",
+      "return_type": "u8",
+      "params": [
+        { "name": "safety_e6", "type": "u64" },
+        { "name": "utility_e6", "type": "u64" },
+        { "name": "capability_e6", "type": "u64" },
+        { "name": "lipschitz_e6", "type": "u64" },
+        { "name": "intervention_delta_e6", "type": "u64" },
+        { "name": "prev_divergence_e6", "type": "u64" }
+      ]
+    }
+  ]
+}

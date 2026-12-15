@@ -58,8 +58,8 @@ pub use execution::{
     HttpArkheChainAdapter, ToolExecutionOutcome, UnconfiguredArkheChainAdapter,
 };
 pub use formal::{
-    FormalGate, FormalTransitionValidator, FormalVerificationReceipt, LeanBridgeValidator,
-    RsiPolicyBounds,
+    ExtendedAlignmentMetrics, ExtendedFormalEvidence, FormalGate, FormalTransitionValidator,
+    FormalVerificationReceipt, LeanBridgeValidator, RsiPolicyBounds,
 };
 pub use grpc::{
     current_effective_uid, default_unix_socket_path, spawn_tcp_server, spawn_unix_server,

@@ -5,12 +5,129 @@ traffic shaping, kill switch, probes temporais, e witnesses de transicao.
 Deities: Proteus, Janus, Hecate, Morpheus
 """
 
+from __future__ import annotations
+
 import hashlib
 import json
+import os
+import socket
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
 from typing import Any
+
+from safety_epoch_lease import (
+    DEFAULT_MAX_CLOCK_SKEW_SECS,
+    DEFAULT_SAFETY_LEASE_BUS_PATH,
+    SAFETY_EPOCH_LEASE_DOMAIN,
+    SAFETY_EPOCH_LEASE_VERSION,
+    SAFETY_LEASE_BUS_PATH_ENV,
+    LeaseSignature,
+    SafetyEpochLease,
+    SafetyEpochLeaseVerifier,
+    SafetyLeaseError,
+    SharedMemoryLeaseBus,
+)
+
+SAFETY_GATEWAY_ADMIN_SOCKET_ENV = "ARKHE_SAFETY_GATEWAY_ADMIN_SOCKET"
+SAFETY_GATEWAY_TIMEOUT_MS_ENV = "ARKHE_SAFETY_GATEWAY_TIMEOUT_MS"
+DEFAULT_SAFETY_GATEWAY_TIMEOUT_MS = 500
+MAX_GATEWAY_ADMIN_LINE_BYTES = 16 * 1024
+
+DEFAULT_SAFETY_DAEMON_SOCKET = "/run/arkhe/safety-plane.sock"
+SAFETY_DAEMON_SOCKET_ENV = "ARKHE_SAFETY_DAEMON_SOCKET"
+DEFAULT_SAFETY_DAEMON_TIMEOUT_S = 2.0
+MAX_SAFETY_IPC_LINE_BYTES = 1024 * 1024
+
+
+class SafetyDaemonPropagationError(RuntimeError):
+    """Erro fail-closed quando o kill-switch falha ao propagar trigger_e_stop ao arkhe-safety-daemon."""
+
+
+class CanonicalSafetyDaemonClient:
+    """Cliente IPC Unix domain socket (JSON delimitado por nova linha) para o arkhe-safety-daemon canônico."""
+
+    def __init__(
+        self,
+        socket_path: str | None = None,
+        timeout_s: float = DEFAULT_SAFETY_DAEMON_TIMEOUT_S,
+    ):
+        self._explicit_socket_path = socket_path
+        self.timeout_s = timeout_s
+
+    @property
+    def socket_path(self) -> str:
+        if self._explicit_socket_path:
+            return self._explicit_socket_path
+        env_path = os.environ.get(SAFETY_DAEMON_SOCKET_ENV, "").strip()
+        return env_path or DEFAULT_SAFETY_DAEMON_SOCKET
+
+    def send_command(self, payload: dict[str, Any]) -> dict[str, Any]:
+        sock_path = self.socket_path
+        wire = (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
+        if len(wire) > MAX_SAFETY_IPC_LINE_BYTES:
+            raise SafetyDaemonPropagationError(
+                f"FAIL_CLOSED: comando IPC excede limite de {MAX_SAFETY_IPC_LINE_BYTES} bytes"
+            )
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                sock.settimeout(self.timeout_s)
+                sock.connect(sock_path)
+                sock.sendall(wire)
+                buf = bytearray()
+                while True:
+                    chunk = sock.recv(4096)
+                    if not chunk:
+                        break
+                    buf.extend(chunk)
+                    if b"\n" in chunk:
+                        break
+                    if len(buf) > MAX_SAFETY_IPC_LINE_BYTES:
+                        raise SafetyDaemonPropagationError(
+                            "FAIL_CLOSED: resposta do arkhe-safety-daemon excede limite máximo"
+                        )
+        except SafetyDaemonPropagationError:
+            raise
+        except OSError as exc:
+            raise SafetyDaemonPropagationError(
+                f"FAIL_CLOSED: falha ao propagar comando ao arkhe-safety-daemon em '{sock_path}': {exc}"
+            ) from exc
+
+        line = bytes(buf).split(b"\n", 1)[0].strip()
+        if not line:
+            raise SafetyDaemonPropagationError(
+                f"FAIL_CLOSED: resposta vazia do arkhe-safety-daemon em '{sock_path}'"
+            )
+        try:
+            resp = json.loads(line.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise SafetyDaemonPropagationError(
+                f"FAIL_CLOSED: JSON inválido retornado pelo arkhe-safety-daemon: {exc}"
+            ) from exc
+        if not isinstance(resp, dict):
+            raise SafetyDaemonPropagationError(
+                "FAIL_CLOSED: resposta do arkhe-safety-daemon não é um objeto JSON"
+            )
+        return resp
+
+    def trigger_e_stop(self, reason: str) -> dict[str, Any]:
+        resp = self.send_command({"command": "trigger_e_stop", "reason": reason})
+        state = str(resp.get("safety_state", "")).upper()
+        estop_latched = (
+            state in {"ACTIVE_STOP", "STABLE_POSTURE", "DE_ENERGIZED"}
+            or bool(resp.get("hardware_estop_active"))
+            or bool(resp.get("sto_latched"))
+            or bool(resp.get("quick_stop_latched"))
+        )
+        if not resp.get("ok", False) and not estop_latched:
+            raise SafetyDaemonPropagationError(
+                f"FAIL_CLOSED: arkhe-safety-daemon recusou trigger_e_stop: {resp}"
+            )
+        return resp
+
+    def status(self) -> dict[str, Any]:
+        return self.send_command({"command": "status"})
+
 
 # ── Enums ───────────────────────────────────────────────────────────
 
@@ -55,7 +172,7 @@ class ZonePartition:
     parent_zone: str | None = None
     resilience_level: int = 3
     isolation_history: list = field(default_factory=list)
-    created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    created_at: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
 
     def compute_seal(self) -> str:
         p = {
@@ -79,7 +196,7 @@ class MemoryFence:
     current_usage_mb: float = 0.0
     fence_type: FenceType = FenceType.MEMORY
     spillover_zone: str | None = None
-    created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    created_at: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
 
     @property
     def usage_pct(self) -> float:
@@ -141,6 +258,10 @@ class KillSwitch:
     triggered_at: str | None = None
     auto_arm_on_breach: bool = True
     cooldown_seconds: int = 300
+    safety_client: CanonicalSafetyDaemonClient | None = field(
+        default=None, repr=False, compare=False
+    )
+    last_daemon_response: dict[str, Any] | None = field(default=None, repr=False, compare=False)
 
     def arm(self) -> bool:
         if self.triggered:
@@ -152,12 +273,15 @@ class KillSwitch:
         self.armed = False
         return True
 
-    def trigger(self) -> bool:
+    def trigger(self, reason: str | None = None) -> bool:
         if not self.armed:
             return False
         self.armed = False
         self.triggered = True
-        self.triggered_at = datetime.now(timezone.utc).isoformat()
+        self.triggered_at = datetime.now(UTC).isoformat()
+        client = self.safety_client or CanonicalSafetyDaemonClient()
+        estop_reason = reason or f"kill_switch:{self.switch_id}:zone:{self.zone_id}"
+        self.last_daemon_response = client.trigger_e_stop(estop_reason)
         return True
 
     def seal(self) -> str:
@@ -197,7 +321,7 @@ class TransitionWitness:
     to_status: RegionStatus
     triggered_by: str
     substrates_affected: list[int]
-    timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    timestamp: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
     seal: str = ""
 
     def compute_seal(self) -> str:
@@ -220,7 +344,7 @@ class AnomalyRecord:
     observed_value: float
     threshold_value: float
     description: str
-    timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    timestamp: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
     resolved: bool = False
     seal: str = ""
 
@@ -235,6 +359,173 @@ class AnomalyRecord:
         return self.seal
 
 
+@dataclass
+class GlobalEStopStatus:
+    """Estado global de E-stop retornado pelo `arkhe-safety-gateway` via socket Unix."""
+
+    ok: bool
+    estop_active: bool
+    safety_state: str
+    code: str
+    watchdog_level: str = "UNKNOWN"
+    watchdog_stage: str | None = None
+    hardware_estop_active: bool = False
+    external_heartbeat_fresh: bool = False
+    external_heartbeat_ttl_remaining_secs: int | None = None
+    peer_uid: int | None = None
+    error: str | None = None
+    fail_closed: bool = False
+
+    @property
+    def is_nominal(self) -> bool:
+        """Retorna True somente quando o estado global está comprovadamente nominal."""
+        return (
+            self.ok
+            and not self.estop_active
+            and not self.fail_closed
+            and not self.hardware_estop_active
+            and self.external_heartbeat_fresh
+            and self.safety_state.lower() == "nominal"
+        )
+
+    @classmethod
+    def make_fail_closed(cls, reason: str, code: str = "FAIL_CLOSED") -> GlobalEStopStatus:
+        return cls(
+            ok=False,
+            estop_active=True,
+            safety_state="fail_closed",
+            code=code,
+            watchdog_level="UNKNOWN",
+            watchdog_stage=None,
+            hardware_estop_active=False,
+            external_heartbeat_fresh=False,
+            external_heartbeat_ttl_remaining_secs=None,
+            peer_uid=None,
+            error=f"FAIL_CLOSED: {reason}",
+            fail_closed=True,
+        )
+
+
+SAFETY_GATEWAY_ADMIN_SOCKET_ENV = "ARKHE_SAFETY_GATEWAY_ADMIN_SOCKET"
+SAFETY_GATEWAY_TIMEOUT_MS_ENV = "ARKHE_SAFETY_GATEWAY_TIMEOUT_MS"
+DEFAULT_SAFETY_GATEWAY_TIMEOUT_MS = 2000
+
+
+class SafetyGatewayClient:
+    """
+    Cliente Unix-socket fail-closed (apenas stdlib) para o endpoint administrativo
+    autenticado via `SO_PEERCRED` do `arkhe-safety-gateway`.
+
+    Não realiza cache otimista de estado nominal: cada chamada consulta o gateway
+    ao vivo com timeout estrito e falha fechado em caso de indisponibilidade,
+    timeout, EOF abrupto ou resposta JSON inválida.
+    """
+
+    def __init__(
+        self,
+        socket_path: str | os.PathLike[str],
+        timeout_ms: int = DEFAULT_SAFETY_GATEWAY_TIMEOUT_MS,
+    ) -> None:
+        self.socket_path = os.fspath(socket_path)
+        self.timeout_secs = max(0.01, timeout_ms / 1000.0)
+
+    @classmethod
+    def from_env(cls) -> SafetyGatewayClient | None:
+        raw_path = os.environ.get(SAFETY_GATEWAY_ADMIN_SOCKET_ENV, "").strip()
+        if not raw_path:
+            return None
+        raw_timeout = os.environ.get(SAFETY_GATEWAY_TIMEOUT_MS_ENV, "").strip()
+        try:
+            timeout_ms = int(raw_timeout) if raw_timeout else DEFAULT_SAFETY_GATEWAY_TIMEOUT_MS
+            if timeout_ms <= 0:
+                timeout_ms = DEFAULT_SAFETY_GATEWAY_TIMEOUT_MS
+        except ValueError:
+            timeout_ms = DEFAULT_SAFETY_GATEWAY_TIMEOUT_MS
+        return cls(raw_path, timeout_ms=timeout_ms)
+
+    def _send_command(self, payload: dict[str, Any]) -> GlobalEStopStatus:
+        encoded = (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                sock.settimeout(self.timeout_secs)
+                sock.connect(self.socket_path)
+                sock.sendall(encoded)
+                chunks: list[bytes] = []
+                total = 0
+                while True:
+                    chunk = sock.recv(4096)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > MAX_GATEWAY_ADMIN_LINE_BYTES:
+                        return GlobalEStopStatus.make_fail_closed(
+                            "resposta do gateway excedeu limite maximo de bytes"
+                        )
+                    chunks.append(chunk)
+                    if b"\n" in chunk:
+                        break
+        except OSError as exc:
+            return GlobalEStopStatus.make_fail_closed(
+                f"falha de comunicacao com arkhe-safety-gateway ({self.socket_path}): {exc}"
+            )
+
+        raw_line = b"".join(chunks).split(b"\n", 1)[0].strip()
+        if not raw_line:
+            return GlobalEStopStatus.make_fail_closed(
+                "gateway encerrou a conexao sem resposta (EOF)"
+            )
+
+        try:
+            data = json.loads(raw_line.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            return GlobalEStopStatus.make_fail_closed(f"JSON invalido do gateway: {exc}")
+
+        if not isinstance(data, dict):
+            return GlobalEStopStatus.make_fail_closed("resposta JSON do gateway nao e objeto")
+
+        try:
+            ok = bool(data["ok"])
+            estop_active = bool(data["estop_active"])
+            safety_state = str(data["safety_state"])
+            code = str(data["code"])
+        except KeyError as exc:
+            return GlobalEStopStatus.make_fail_closed(
+                f"campo obrigatorio ausente na resposta do gateway: {exc}"
+            )
+
+        ttl_raw = data.get("external_heartbeat_ttl_remaining_secs")
+        ttl_secs = int(ttl_raw) if isinstance(ttl_raw, int) else None
+        peer_uid_raw = data.get("peer_uid")
+        peer_uid = int(peer_uid_raw) if isinstance(peer_uid_raw, int) else None
+        error_raw = data.get("error")
+        error_str = str(error_raw) if error_raw is not None else None
+
+        return GlobalEStopStatus(
+            ok=ok,
+            estop_active=estop_active,
+            safety_state=safety_state,
+            code=code,
+            watchdog_level=str(data.get("watchdog_level", "UNKNOWN")),
+            watchdog_stage=(
+                str(data["watchdog_stage"]) if data.get("watchdog_stage") is not None else None
+            ),
+            hardware_estop_active=bool(data.get("hardware_estop_active", False)),
+            external_heartbeat_fresh=bool(data.get("external_heartbeat_fresh", False)),
+            external_heartbeat_ttl_remaining_secs=ttl_secs,
+            peer_uid=peer_uid,
+            error=error_str,
+            fail_closed=False,
+        )
+
+    def query_status(self) -> GlobalEStopStatus:
+        """Consulta ao vivo o estado global de E-stop no `arkhe-safety-gateway`."""
+        return self._send_command({"command": "status"})
+
+    def trigger_e_stop(self, reason: str) -> GlobalEStopStatus:
+        """Envia comando de parada emergencial (`trigger_e_stop`) ao gateway."""
+        return self._send_command({"command": "trigger_e_stop", "reason": reason})
+
+
 # ── Core Engine ─────────────────────────────────────────────────────
 
 
@@ -242,7 +533,20 @@ class KernelIsolationEngine:
     SUBSTRATE_ID = "989.z"
     SEAL = "989.z-KERNEL-ISOLATION-ENGINE-F1A2B3C4D5E67890"
 
-    def __init__(self):
+    def __init__(
+        self,
+        lease_verifier: SafetyEpochLeaseVerifier | None = None,
+        gateway_client: SafetyGatewayClient | None = None,
+        safety_daemon_socket: str | None = None,
+        safety_daemon_timeout_s: float = DEFAULT_SAFETY_DAEMON_TIMEOUT_S,
+    ):
+        self.safety_client = CanonicalSafetyDaemonClient(
+            socket_path=safety_daemon_socket,
+            timeout_s=safety_daemon_timeout_s,
+        )
+        self.gateway_client: SafetyGatewayClient | None = (
+            gateway_client if gateway_client is not None else SafetyGatewayClient.from_env()
+        )
         self.zones: dict[str, ZonePartition] = {}
         self.memory_fences: dict[str, MemoryFence] = {}
         self.traffic_fences: dict[str, TrafficShapingFence] = {}
@@ -250,11 +554,50 @@ class KernelIsolationEngine:
         self.temporal_probes: dict[str, TemporalProbe] = {}
         self.witnesses: list[TransitionWitness] = []
         self.anomalies: dict[str, AnomalyRecord] = {}
+        self.lease_verifier: SafetyEpochLeaseVerifier | None = lease_verifier
         self._anomaly_counter = 0
         self._witness_counter = 0
         self._probe_counter = 0
         self._fence_counter = 0
         self._switch_counter = 0
+
+    def configure_safety_lease(self, verifier: SafetyEpochLeaseVerifier) -> None:
+        """Bind a fail-closed local SafetyEpochLeaseVerifier to this isolation engine."""
+        self.lease_verifier = verifier
+
+    def require_valid_safety_lease(self) -> SafetyEpochLease:
+        """Verify the latest signed SafetyEpochLease from local shared memory (fail-closed)."""
+        if self.lease_verifier is None:
+            raise SafetyLeaseError("UNCONFIGURED", "safety epoch lease verifier is not configured")
+        return self.lease_verifier.verify_from_bus()
+
+    def issue_safety_clearance(self, zone_id: str, action: str) -> dict[str, Any]:
+        """Issue a local SafetyClearance only when SafetyEpochLease and zone state are nominal."""
+        lease = self.require_valid_safety_lease()
+        zone = self.get_zone(zone_id)
+        if zone is None:
+            raise SafetyLeaseError("UNKNOWN_ZONE", f"Zone {zone_id} not found")
+        if not zone.is_operational:
+            raise SafetyLeaseError(
+                "ZONE_NOT_OPERATIONAL", f"Zone {zone_id} is in status {zone.status.value}"
+            )
+        if any(ks.triggered for ks in self.kill_switches.values() if ks.zone_id == zone_id):
+            raise SafetyLeaseError(
+                "KILL_SWITCH_TRIGGERED", f"Kill switch triggered for zone {zone_id}"
+            )
+        payload = {
+            "zone_id": zone_id,
+            "action": action,
+            "epoch_id": lease.epoch_id,
+            "juno_block_height": lease.juno_block_height,
+            "evm_proof_hash": lease.evm_proof_hash,
+            "issued_at": datetime.now(UTC).isoformat(),
+        }
+        digest = (
+            hashlib.sha3_256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16].upper()
+        )
+        payload["clearance_seal"] = f"CLEAR-{digest}"
+        return payload
 
     def _next_id(self, prefix: str) -> str:
         c = getattr(self, f"_{prefix}_counter", 0) + 1
@@ -290,6 +633,13 @@ class KernelIsolationEngine:
         z = self.get_zone(zone_id)
         if not z:
             return None
+        # Emergency isolation/lockdown is always allowed; resuming nominal operation requires
+        # a valid SafetyEpochLease when a lease verifier is configured.
+        if self.lease_verifier is not None and status in {
+            RegionStatus.NOMINAL,
+            RegionStatus.RECOVERING,
+        }:
+            self.require_valid_safety_lease()
         old = z.status
         z.status = status
         z.isolation_history.append(
@@ -297,7 +647,7 @@ class KernelIsolationEngine:
                 "from": old.value,
                 "to": status.value,
                 "by": triggered_by,
-                "at": datetime.now(timezone.utc).isoformat(),
+                "at": datetime.now(UTC).isoformat(),
             }
         )
         w = TransitionWitness(
@@ -395,9 +745,25 @@ class KernelIsolationEngine:
             zone_id=zone_id,
             auto_arm_on_breach=auto_arm,
             cooldown_seconds=cooldown,
+            safety_client=self.safety_client,
         )
         self.kill_switches[ks.switch_id] = ks
         return ks
+
+    def trigger_kill_switch(
+        self, switch_id: str, reason: str | None = None
+    ) -> dict[str, Any] | None:
+        ks = self.kill_switches.get(switch_id)
+        if not ks:
+            raise KeyError(f"Kill switch {switch_id} not found")
+        if not ks.trigger(reason=reason):
+            return None
+        self.update_zone_status(
+            ks.zone_id,
+            RegionStatus.LOCKED,
+            triggered_by=f"kill_switch:{switch_id}",
+        )
+        return ks.last_daemon_response
 
     # ── Temporal Probes ──────────────────────────────────────────
 
@@ -465,6 +831,56 @@ class KernelIsolationEngine:
     def get_active_anomalies(self) -> list[AnomalyRecord]:
         return [a for a in self.anomalies.values() if not a.resolved]
 
+    # ── Federated E-Stop Gateway ─────────────────────────────────
+
+    def query_global_estop_status(self) -> GlobalEStopStatus:
+        """
+        Consulta ao vivo o estado global de E-stop no `arkhe-safety-gateway`.
+        Falha fechado caso o cliente do gateway não esteja configurado ou inacessível.
+        """
+        if self.gateway_client is None:
+            return GlobalEStopStatus.make_fail_closed(
+                "gateway_client nao configurado para consulta de E-stop global"
+            )
+        return self.gateway_client.query_status()
+
+    def trigger_global_estop(
+        self, reason: str, triggered_by: str = "kernel_isolation_engine"
+    ) -> GlobalEStopStatus:
+        """
+        Aciona a parada emergencial global: trava todas as zonas locais em
+        `RegionStatus.LOCKED`, dispara todos os kill switches locais e envia
+        `trigger_e_stop` ao `arkhe-safety-gateway`.
+        """
+        for zone_id in list(self.zones.keys()):
+            self.update_zone_status(zone_id, RegionStatus.LOCKED, triggered_by=triggered_by)
+        for ks in self.kill_switches.values():
+            if not ks.triggered:
+                ks.armed = True
+                try:
+                    ks.trigger(reason=reason)
+                except SafetyDaemonPropagationError:
+                    pass
+
+        if self.gateway_client is None:
+            return GlobalEStopStatus.make_fail_closed(
+                f"gateway_client nao configurado ao acionar trigger_e_stop ({reason})"
+            )
+        return self.gateway_client.trigger_e_stop(reason)
+
+    def is_execution_allowed(self) -> bool:
+        """
+        Verifica se a execução está autorizada localmente (sem kill switch acionado
+        nem zona bloqueada) e globalmente no `arkhe-safety-gateway` (sem cache otimista).
+        """
+        if any(ks.triggered for ks in self.kill_switches.values()):
+            return False
+        if any(z.status == RegionStatus.LOCKED for z in self.zones.values()):
+            return False
+        if self.gateway_client is None:
+            return False
+        return self.gateway_client.query_status().is_nominal
+
     # ── System Status ────────────────────────────────────────────
 
     def system_status(self) -> dict[str, Any]:
@@ -504,7 +920,15 @@ class KernelIsolationEngine:
 
 
 __all__ = [
+    "CanonicalSafetyDaemonClient",
+    "DEFAULT_SAFETY_DAEMON_SOCKET",
+    "SAFETY_DAEMON_SOCKET_ENV",
+    "SafetyDaemonPropagationError",
     "KernelIsolationEngine",
+    "GlobalEStopStatus",
+    "SafetyGatewayClient",
+    "SAFETY_GATEWAY_ADMIN_SOCKET_ENV",
+    "SAFETY_GATEWAY_TIMEOUT_MS_ENV",
     "ZonePartition",
     "ZoneType",
     "RegionStatus",
@@ -516,4 +940,14 @@ __all__ = [
     "AnomalyRecord",
     "AnomalySeverity",
     "FenceType",
+    "SafetyEpochLease",
+    "LeaseSignature",
+    "SafetyLeaseError",
+    "SafetyEpochLeaseVerifier",
+    "SharedMemoryLeaseBus",
+    "SAFETY_EPOCH_LEASE_DOMAIN",
+    "SAFETY_EPOCH_LEASE_VERSION",
+    "DEFAULT_MAX_CLOCK_SKEW_SECS",
+    "DEFAULT_SAFETY_LEASE_BUS_PATH",
+    "SAFETY_LEASE_BUS_PATH_ENV",
 ]

@@ -1,0 +1,37 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "ignoreExportsUsedInFile": true,
+  "workspaces": {
+    ".": {
+      "entry": [
+        "src/app/main.tsx!",
+        "src/app/desktop-main.tsx!",
+        "src/styles/surfaces/*.css!",
+        "src/**/*.stories.{ts,tsx}!"
+      ],
+      "project": ["src/**/*.{ts,tsx,css}!"],
+      "ignore": [
+        "src/components/shell/ArkheTopbar.tsx",
+        "src/components/shell/SideNav.tsx",
+        "src/app/TrustRootSelector.tsx",
+        "src/app/TrustRootSelector.module.css",
+        "src/app/TrustRootsView.tsx"
+      ],
+      "ignoreDependencies": [
+        "@arkhe/design-system",
+        "@arkhe/verify-wasm",
+        "@tauri-apps/api",
+        "@tauri-apps/plugin-dialog"
+      ],
+      "ignoreBinaries": ["tauri"]
+    },
+    "packages/verifier-app": {
+      "ignoreDependencies": [
+        "@arkhe/verify-wasm",
+        "@tauri-apps/api",
+        "@tauri-apps/cli",
+        "@tauri-apps/plugin-dialog"
+      ]
+    }
+  }
+}

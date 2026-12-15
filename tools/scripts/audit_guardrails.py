@@ -8,9 +8,12 @@ Validates:
    in `.github/workflows/*.yml` are pinned to a full 40-character commit SHA.
 3. Workflow paths and job IDs referenced in `AGENTS.md` exist in the repository's
    `.github/workflows/*.yml` definitions.
-4. Strict `Cargo.toml` TOML syntax and duplicate-key preflight across every
-   tracked `Cargo.toml` in the repository using stdlib `tomllib`.
-5. CI-to-local parity: every fast Python guardrail script invoked in
+4. Strict `Cargo.toml` TOML syntax, duplicate-key preflight, `[workspace].members`
+   existence, workspace `[package].name` uniqueness, and `[features]` `dep:<name>`
+   optional-dependency validation across every tracked `Cargo.toml` using stdlib
+   `tomllib`.
+5. Unresolved git merge conflict marker detection across tracked text files.
+6. CI-to-local parity: every fast Python guardrail script invoked in
    `.github/workflows/*.yml` is registered in `.pre-commit-config.yaml` and
    documented in `AGENTS.md`.
 
@@ -21,7 +24,9 @@ without installing third-party packages.
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import json
+import os
 import re
 import subprocess
 from dataclasses import asdict, dataclass
@@ -50,6 +55,59 @@ CI_PYTHON_GUARDRAIL_RE = re.compile(
 IGNORED_TOML_SCAN_DIRS = frozenset(
     {".git", "target", "node_modules", ".guardrail-hub-tools", ".venv", "__pycache__"}
 )
+IGNORED_LINT_SCAN_DIRS = frozenset(
+    {
+        ".git",
+        "target",
+        "node_modules",
+        ".guardrail-hub-tools",
+        ".venv",
+        "venv",
+        ".lake",
+        "__pycache__",
+        "archive",
+        "lib",
+        "dist",
+        "dist-app",
+        "dist-desktop",
+        "build",
+        "vendor",
+        "evidence",
+        "evals",
+        ".next",
+        ".turbo",
+        "out",
+        "coverage",
+    }
+)
+CONFLICT_SKIP_DIRS = frozenset(
+    {
+        ".git",
+        "target",
+        "node_modules",
+        ".guardrail-hub-tools",
+        ".venv",
+        "venv",
+        ".lake",
+        "dist",
+        "build",
+        ".next",
+        "__pycache__",
+        "archive",
+    }
+)
+
+# Construct conflict marker patterns dynamically so this script does not contain
+# literal 7-character conflict markers.
+_LEFT_MARKER = "<" * 7
+_MID_MARKER = "=" * 7
+_BASE_MARKER = "|" * 7
+_RIGHT_MARKER = ">" * 7
+
+_CONFLICT_START_RE = re.compile(rf"^{re.escape(_LEFT_MARKER)}(?: .*)?$")
+_CONFLICT_BASE_RE = re.compile(rf"^{re.escape(_BASE_MARKER)}(?: .*)?$")
+_CONFLICT_MID_RE = re.compile(rf"^{re.escape(_MID_MARKER)}$")
+_CONFLICT_END_RE = re.compile(rf"^{re.escape(_RIGHT_MARKER)}(?: .*)?$")
 
 
 @dataclass
@@ -484,8 +542,142 @@ def _discover_cargo_toml_files(repo_root: Path) -> list[str]:
     return sorted(discovered)
 
 
+def _find_line_number(text: str, needle: str, default: int = 1) -> int:
+    """Return 1-based line number of the first line containing needle, or default."""
+    if not needle:
+        return default
+    for idx, line in enumerate(text.splitlines(), start=1):
+        if needle in line:
+            return idx
+    return default
+
+
+def _expand_workspace_members(
+    workspace_dir: Path,
+    members: list[str],
+    excludes: list[str],
+) -> tuple[list[Path], list[tuple[str, str]]]:
+    """Expand [workspace].members globs relative to workspace_dir.
+
+    Returns (resolved_member_manifests, [(member_pattern, error_message), ...]).
+    """
+    resolved: list[Path] = []
+    errors: list[tuple[str, str]] = []
+    seen: set[Path] = set()
+
+    def is_excluded(rel_posix: str) -> bool:
+        for pat in excludes:
+            norm = pat.rstrip("/")
+            if fnmatch.fnmatch(rel_posix, norm) or rel_posix.startswith(norm + "/"):
+                return True
+        return False
+
+    for pattern in members:
+        norm_pattern = pattern.rstrip("/")
+        if any(ch in norm_pattern for ch in "*?["):
+            matches = sorted(workspace_dir.glob(norm_pattern))
+            dir_matches = [m for m in matches if m.is_dir()]
+            if not dir_matches:
+                errors.append(
+                    (
+                        pattern,
+                        f"Padrão glob de membro de workspace {pattern!r} não correspondeu a nenhum diretório.",
+                    )
+                )
+                continue
+            for match in dir_matches:
+                rel_posix = match.relative_to(workspace_dir).as_posix()
+                if is_excluded(rel_posix):
+                    continue
+                manifest = match / "Cargo.toml"
+                if manifest.is_file() and manifest not in seen:
+                    seen.add(manifest)
+                    resolved.append(manifest)
+        else:
+            member_dir = workspace_dir / norm_pattern
+            rel_posix = Path(norm_pattern).as_posix()
+            if is_excluded(rel_posix):
+                continue
+            manifest = member_dir / "Cargo.toml"
+            if not manifest.is_file():
+                errors.append(
+                    (
+                        pattern,
+                        f"Membro de workspace {pattern!r} não possui o manifesto '{manifest.relative_to(workspace_dir).as_posix()}'.",
+                    )
+                )
+                continue
+            if manifest not in seen:
+                seen.add(manifest)
+                resolved.append(manifest)
+
+    return resolved, errors
+
+
+def _collect_optional_dependencies(data: dict[str, object]) -> set[str]:
+    """Collect all dependency names declared with `optional = true` in a Cargo.toml."""
+    optional_deps: set[str] = set()
+
+    def _scan_table(table: object) -> None:
+        if not isinstance(table, dict):
+            return
+        for dep_name, dep_spec in table.items():
+            if isinstance(dep_spec, dict) and dep_spec.get("optional") is True:
+                optional_deps.add(str(dep_name))
+
+    _scan_table(data.get("dependencies"))
+    _scan_table(data.get("build-dependencies"))
+
+    targets = data.get("target")
+    if isinstance(targets, dict):
+        for target_table in targets.values():
+            if isinstance(target_table, dict):
+                _scan_table(target_table.get("dependencies"))
+                _scan_table(target_table.get("build-dependencies"))
+
+    return optional_deps
+
+
+def _validate_manifest_features(
+    rel: str,
+    text: str,
+    data: dict[str, object],
+) -> list[Finding]:
+    """Verify every `dep:<name>` in [features] matches an optional dependency in the manifest."""
+    findings: list[Finding] = []
+    features = data.get("features")
+    if not isinstance(features, dict):
+        return findings
+
+    optional_deps = _collect_optional_dependencies(data)
+    for feat_name, feat_values in features.items():
+        if not isinstance(feat_values, list):
+            continue
+        for item in feat_values:
+            if not isinstance(item, str) or not item.startswith("dep:"):
+                continue
+            dep_name = item[4:]
+            if dep_name not in optional_deps:
+                line_no = _find_line_number(text, f'"{item}"')
+                if line_no == 1:
+                    line_no = _find_line_number(text, item)
+                findings.append(
+                    Finding(
+                        category="toml-preflight",
+                        file=rel,
+                        line=line_no,
+                        message=(
+                            f"Feature '{feat_name}' referencia '{item}', mas '{dep_name}' "
+                            "não está declarada como dependência opcional (`optional = true`) "
+                            "neste manifesto."
+                        ),
+                    )
+                )
+    return findings
+
+
 def validate_cargo_toml_files(repo_root: Path) -> list[Finding]:
-    """Parse every tracked Cargo.toml with tomllib and report exact file/line errors."""
+    """Validate every tracked Cargo.toml for TOML syntax, workspace integrity, and feature deps."""
     findings: list[Finding] = []
     if tomllib is None:
         findings.append(
@@ -498,13 +690,15 @@ def validate_cargo_toml_files(repo_root: Path) -> list[Finding]:
         )
         return findings
 
+    parsed: dict[Path, tuple[str, str, dict[str, object]]] = {}
+
     for rel in _discover_cargo_toml_files(repo_root):
         full = repo_root / rel
         if not full.is_file():
             continue
         try:
             text = full.read_text(encoding="utf-8")
-            tomllib.loads(text)
+            data = tomllib.loads(text)
         except tomllib.TOMLDecodeError as exc:
             line_match = TOML_ERR_LINE_RE.search(str(exc))
             line_no = int(line_match.group(1)) if line_match else 1
@@ -516,6 +710,7 @@ def validate_cargo_toml_files(repo_root: Path) -> list[Finding]:
                     message=f"Manifesto Cargo.toml inválido (sintaxe ou chave duplicada): {exc}",
                 )
             )
+            continue
         except OSError as exc:
             findings.append(
                 Finding(
@@ -525,6 +720,183 @@ def validate_cargo_toml_files(repo_root: Path) -> list[Finding]:
                     message=f"Falha ao ler Cargo.toml: {exc}",
                 )
             )
+            continue
+
+        parsed[full] = (rel, text, data)
+        findings.extend(_validate_manifest_features(rel, text, data))
+
+    for manifest_path, (rel_ws, ws_text, data) in parsed.items():
+        workspace = data.get("workspace")
+        if not isinstance(workspace, dict):
+            continue
+        members = workspace.get("members")
+        if not isinstance(members, list):
+            continue
+        excludes = workspace.get("exclude", [])
+        if not isinstance(excludes, list):
+            excludes = []
+
+        workspace_dir = manifest_path.parent
+        member_manifests, expand_errors = _expand_workspace_members(
+            workspace_dir,
+            [str(m) for m in members],
+            [str(e) for e in excludes],
+        )
+        for member_pattern, err_msg in expand_errors:
+            line_no = _find_line_number(ws_text, f'"{member_pattern}"')
+            if line_no == 1:
+                line_no = _find_line_number(ws_text, member_pattern)
+            findings.append(
+                Finding(
+                    category="toml-preflight",
+                    file=rel_ws,
+                    line=line_no,
+                    message=err_msg,
+                )
+            )
+
+        pkg_owners: dict[str, str] = {}
+        root_pkg = data.get("package")
+        if isinstance(root_pkg, dict) and isinstance(root_pkg.get("name"), str):
+            pkg_owners[root_pkg["name"]] = rel_ws
+
+        for member_manifest in member_manifests:
+            rel_member = member_manifest.relative_to(repo_root).as_posix()
+            member_entry = parsed.get(member_manifest)
+            if member_entry is not None:
+                member_data = member_entry[2]
+            else:
+                try:
+                    member_data = tomllib.loads(member_manifest.read_text(encoding="utf-8"))
+                except (OSError, tomllib.TOMLDecodeError):
+                    continue
+            pkg = member_data.get("package")
+            if not isinstance(pkg, dict) or not isinstance(pkg.get("name"), str):
+                findings.append(
+                    Finding(
+                        category="toml-preflight",
+                        file=rel_member,
+                        line=1,
+                        message=(
+                            f"Membro de workspace '{rel_member}' (referenciado em '{rel_ws}') "
+                            "não declara `[package].name`."
+                        ),
+                    )
+                )
+                continue
+            pkg_name = pkg["name"]
+            if pkg_name in pkg_owners and pkg_owners[pkg_name] != rel_member:
+                findings.append(
+                    Finding(
+                        category="toml-preflight",
+                        file=rel_member,
+                        line=1,
+                        message=(
+                            f"Nome de pacote duplicado '{pkg_name}' no workspace '{rel_ws}' "
+                            f"(já declarado em '{pkg_owners[pkg_name]}')."
+                        ),
+                    )
+                )
+            else:
+                pkg_owners[pkg_name] = rel_member
+
+    return findings
+
+
+def _iter_tracked_files(repo_root: Path) -> list[Path]:
+    """Return tracked files via git ls-files, falling back to os.walk."""
+    if (repo_root / ".git").exists():
+        proc = subprocess.run(
+            ["git", "-C", str(repo_root), "ls-files", "-z"],
+            capture_output=True,
+            check=False,
+        )
+        if proc.returncode == 0:
+            files: list[Path] = []
+            for entry in proc.stdout.split(b"\x00"):
+                if not entry:
+                    continue
+                rel_str = entry.decode("utf-8", errors="surrogateescape")
+                parts = Path(rel_str).parts
+                if any(part in CONFLICT_SKIP_DIRS for part in parts):
+                    continue
+                path = repo_root / rel_str
+                if path.is_file() and not path.is_symlink():
+                    files.append(path)
+            return files
+
+    files = []
+    for dirpath, dirnames, filenames in os.walk(repo_root):
+        dirnames[:] = sorted(d for d in dirnames if d not in CONFLICT_SKIP_DIRS)
+        for name in sorted(filenames):
+            path = Path(dirpath) / name
+            if path.is_file() and not path.is_symlink():
+                files.append(path)
+    return files
+
+
+def validate_conflict_markers(repo_root: Path) -> list[Finding]:
+    """Scan tracked UTF-8 text files for unresolved git merge conflict markers."""
+    findings: list[Finding] = []
+    left_bytes = _LEFT_MARKER.encode("ascii")
+    right_bytes = _RIGHT_MARKER.encode("ascii")
+    for path in _iter_tracked_files(repo_root):
+        try:
+            raw = path.read_bytes()
+        except OSError:
+            continue
+
+        if b"\x00" in raw[:8192]:
+            continue
+        if left_bytes not in raw and right_bytes not in raw:
+            continue
+
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+
+        rel = path.relative_to(repo_root).as_posix()
+        in_conflict = False
+        for lineno, line in enumerate(text.splitlines(), start=1):
+            if _CONFLICT_START_RE.match(line):
+                in_conflict = True
+                findings.append(
+                    Finding(
+                        category="conflict-markers",
+                        file=rel,
+                        line=lineno,
+                        message=f"Marcador de início de conflito git não resolvido ({_LEFT_MARKER}).",
+                    )
+                )
+            elif in_conflict and _CONFLICT_BASE_RE.match(line):
+                findings.append(
+                    Finding(
+                        category="conflict-markers",
+                        file=rel,
+                        line=lineno,
+                        message=f"Marcador de base de conflito git não resolvido ({_BASE_MARKER}).",
+                    )
+                )
+            elif in_conflict and _CONFLICT_MID_RE.match(line):
+                findings.append(
+                    Finding(
+                        category="conflict-markers",
+                        file=rel,
+                        line=lineno,
+                        message=f"Separador de conflito git não resolvido ({_MID_MARKER}).",
+                    )
+                )
+            elif _CONFLICT_END_RE.match(line):
+                in_conflict = False
+                findings.append(
+                    Finding(
+                        category="conflict-markers",
+                        file=rel,
+                        line=lineno,
+                        message=f"Marcador de fim de conflito git não resolvido ({_RIGHT_MARKER}).",
+                    )
+                )
 
     return findings
 
@@ -661,6 +1033,245 @@ def validate_ci_local_parity(
     return findings
 
 
+def _extract_precommit_hooks_text(precommit_path: Path) -> str:
+    if not precommit_path.is_file():
+        return ""
+    return precommit_path.read_text(encoding="utf-8")
+
+
+def _discover_foundry_dirs(repo_root: Path) -> list[str]:
+    dirs: list[str] = []
+    for path in sorted(repo_root.rglob("foundry.toml")):
+        rel_parts = path.relative_to(repo_root).parts
+        if any(part in IGNORED_LINT_SCAN_DIRS for part in rel_parts):
+            continue
+        if path.is_file():
+            rel_dir = path.parent.relative_to(repo_root).as_posix()
+            dirs.append(rel_dir)
+    return sorted(set(dirs))
+
+
+def _discover_js_lint_packages(repo_root: Path) -> list[tuple[str, str, str, list[str]]]:
+    """Return list of (rel_pkg_json, rel_dir, pkg_name, required_scripts)."""
+    packages: list[tuple[str, str, str, list[str]]] = []
+    for path in sorted(repo_root.rglob("package.json")):
+        rel_parts = path.relative_to(repo_root).parts
+        if any(part in IGNORED_LINT_SCAN_DIRS for part in rel_parts):
+            continue
+        if not path.is_file():
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        scripts = data.get("scripts")
+        if not isinstance(scripts, dict):
+            continue
+        required = [
+            k
+            for k in ("lint", "typecheck")
+            if isinstance(scripts.get(k), str) and scripts[k].strip()
+        ]
+        if not required:
+            continue
+        rel_pkg = path.relative_to(repo_root).as_posix()
+        rel_dir = path.parent.relative_to(repo_root).as_posix()
+        pkg_name = str(data.get("name", "")).strip()
+        packages.append((rel_pkg, rel_dir, pkg_name, required))
+    return packages
+
+
+def validate_lint_coverage(
+    repo_root: Path,
+    workflows_rel: str,
+    precommit_rel: str,
+) -> list[Finding]:
+    """Verify every foundry.toml directory and package.json lint/typecheck script has CI and pre-commit coverage."""
+    findings: list[Finding] = []
+    workflows_dir = repo_root / workflows_rel
+    workflow_texts: dict[str, str] = {}
+    if workflows_dir.is_dir():
+        for wf_path in sorted(workflows_dir.glob("*.y*ml")):
+            if wf_path.suffix not in {".yml", ".yaml"}:
+                continue
+            workflow_texts[wf_path.relative_to(repo_root).as_posix()] = wf_path.read_text(
+                encoding="utf-8"
+            )
+
+    precommit_text = _extract_precommit_hooks_text(repo_root / precommit_rel)
+    precommit_entries = _extract_precommit_entries(repo_root / precommit_rel)
+
+    # 1. Foundry projects
+    for foundry_dir in _discover_foundry_dirs(repo_root):
+        foundry_file = "foundry.toml" if foundry_dir == "." else f"{foundry_dir}/foundry.toml"
+        solhint_path = (
+            repo_root / ".solhint.json"
+            if foundry_dir == "."
+            else repo_root / foundry_dir / ".solhint.json"
+        )
+        if not solhint_path.is_file():
+            findings.append(
+                Finding(
+                    category="lint-coverage",
+                    file=foundry_file,
+                    line=1,
+                    message=(
+                        f"Projeto Foundry '{foundry_dir}' não possui '.solhint.json'. "
+                        "Copie o baseline canônico de tools/scripts/solhint.template.json."
+                    ),
+                )
+            )
+
+        covered_in_ci = False
+        for wf_rel, text in workflow_texts.items():
+            if wf_rel.endswith("reusable-foundry-lint-and-test.yml"):
+                continue
+            uses_reusable = (
+                "reusable-foundry-lint-and-test.yml" in text or "reusable-foundry-ci.yml" in text
+            )
+            if not uses_reusable:
+                continue
+            if foundry_dir == "." or foundry_dir in text:
+                covered_in_ci = True
+                break
+
+        if not covered_in_ci:
+            findings.append(
+                Finding(
+                    category="lint-coverage",
+                    file=foundry_file,
+                    line=1,
+                    message=(
+                        f"Projeto Foundry '{foundry_dir}' não está conectado ao workflow reutilizável "
+                        "'reusable-foundry-lint-and-test.yml' em "
+                        f"'{workflows_rel}'. Registre '{foundry_dir}' na matriz/workflow de CI."
+                    ),
+                )
+            )
+
+        has_fmt_hook = any(
+            "forge fmt" in entry and (foundry_dir == "." or foundry_dir in entry)
+            for entry in precommit_entries
+        )
+        has_solhint_hook = any(
+            "solhint" in entry and (foundry_dir == "." or foundry_dir in entry)
+            for entry in precommit_entries
+        )
+        if not has_fmt_hook or not has_solhint_hook:
+            missing_tools = []
+            if not has_fmt_hook:
+                missing_tools.append("forge fmt --check")
+            if not has_solhint_hook:
+                missing_tools.append("solhint")
+            findings.append(
+                Finding(
+                    category="lint-coverage",
+                    file=foundry_file,
+                    line=1,
+                    message=(
+                        f"Projeto Foundry '{foundry_dir}' não possui hooks ({', '.join(missing_tools)}) "
+                        f"em '{precommit_rel}'."
+                    ),
+                )
+            )
+
+    # 2. JS/TS packages with lint or typecheck scripts
+    for rel_pkg, rel_dir, pkg_name, required_scripts in _discover_js_lint_packages(repo_root):
+        tokens = [rel_dir] if rel_dir != "." else ['"."', "'.'", "working_directory: ."]
+        if pkg_name:
+            tokens.append(pkg_name)
+
+        for script_name in required_scripts:
+            covered_in_ci = False
+            for wf_rel, text in workflow_texts.items():
+                if wf_rel.endswith("reusable-js-lint.yml"):
+                    continue
+                mentions_pkg = any(tok in text for tok in tokens)
+                if not mentions_pkg:
+                    continue
+                if script_name == "lint":
+                    runs_script = any(
+                        kw in text
+                        for kw in (
+                            "reusable-js-lint.yml",
+                            "run lint",
+                            " lint",
+                            "biome ",
+                            "ng lint",
+                        )
+                    )
+                else:
+                    runs_script = any(
+                        kw in text
+                        for kw in (
+                            "reusable-js-lint.yml",
+                            "typecheck",
+                            "tsc --noEmit",
+                        )
+                    )
+                if runs_script:
+                    covered_in_ci = True
+                    break
+
+            if not covered_in_ci:
+                findings.append(
+                    Finding(
+                        category="lint-coverage",
+                        file=rel_pkg,
+                        line=1,
+                        message=(
+                            f"Script '{script_name}' em '{rel_pkg}' não possui cobertura em "
+                            f"'{workflows_rel}'. Registre '{rel_dir}' no workflow reutilizável "
+                            "'reusable-js-lint.yml' (ou job de CI equivalente)."
+                        ),
+                    )
+                )
+
+            if rel_dir == ".":
+                has_precommit = any(
+                    (
+                        (
+                            "biome" in entry
+                            or f" {script_name}" in entry
+                            or f"run {script_name}" in entry
+                        )
+                        and "--prefix " not in entry
+                        and "--filter " not in entry
+                    )
+                    for entry in precommit_entries
+                )
+            else:
+                has_precommit = (
+                    rel_dir in precommit_text or (bool(pkg_name) and pkg_name in precommit_text)
+                ) and any(
+                    (
+                        (rel_dir in entry or (bool(pkg_name) and pkg_name in entry))
+                        and (
+                            script_name in entry
+                            or ("biome" in entry and script_name == "lint")
+                            or ("ng lint" in entry and script_name == "lint")
+                            or ("tsc" in entry and script_name == "typecheck")
+                        )
+                    )
+                    for entry in precommit_entries
+                )
+
+            if not has_precommit:
+                findings.append(
+                    Finding(
+                        category="lint-coverage",
+                        file=rel_pkg,
+                        line=1,
+                        message=(
+                            f"Script '{script_name}' em '{rel_pkg}' não está registrado em "
+                            f"'{precommit_rel}'."
+                        ),
+                    )
+                )
+
+    return findings
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
@@ -676,7 +1287,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--enforce-sha-pins", default="true")
     parser.add_argument("--validate-agents-jobs", default="true")
     parser.add_argument("--validate-toml", default="true")
+    parser.add_argument("--validate-conflict-markers", default="true")
     parser.add_argument("--validate-ci-parity", default="true")
+    parser.add_argument("--validate-lint-coverage", default="true")
     parser.add_argument("--report-out", default="")
     parser.add_argument("--repository-name", default="")
     args = parser.parse_args(argv)
@@ -686,11 +1299,15 @@ def main(argv: list[str] | None = None) -> int:
     do_sha_pins = _parse_bool(args.enforce_sha_pins)
     do_agents_jobs = _parse_bool(args.validate_agents_jobs)
     do_toml = _parse_bool(args.validate_toml)
+    do_conflict_markers = _parse_bool(args.validate_conflict_markers)
     do_ci_parity = _parse_bool(args.validate_ci_parity)
+    do_lint_coverage = _parse_bool(args.validate_lint_coverage)
 
     findings: list[Finding] = []
     if do_toml:
         findings.extend(validate_cargo_toml_files(repo_root))
+    if do_conflict_markers:
+        findings.extend(validate_conflict_markers(repo_root))
     if do_precommit:
         findings.extend(validate_precommit_config(repo_root, args.precommit_config, do_sha_pins))
     if do_sha_pins:
@@ -705,15 +1322,21 @@ def main(argv: list[str] | None = None) -> int:
                 repo_root, args.workflows_dir, args.precommit_config, args.agents_path
             )
         )
+    if do_lint_coverage:
+        findings.extend(
+            validate_lint_coverage(repo_root, args.workflows_dir, args.precommit_config)
+        )
 
     report = {
         "repository": args.repository_name or repo_root.name,
         "checks": {
             "validate_toml": do_toml,
+            "validate_conflict_markers": do_conflict_markers,
             "validate_precommit": do_precommit,
             "enforce_sha_pins": do_sha_pins,
             "validate_agents_jobs": do_agents_jobs,
             "validate_ci_parity": do_ci_parity,
+            "validate_lint_coverage": do_lint_coverage,
         },
         "status": "pass" if not findings else "fail",
         "finding_count": len(findings),

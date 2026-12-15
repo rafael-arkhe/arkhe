@@ -47,7 +47,6 @@ const MOCK_OVB_REPORT: OvbVerificationReport = {
       error: null,
     },
   ],
-  error: null,
 };
 
 const loadVerifyMock = vi.fn<() => Promise<VerifyApi>>();

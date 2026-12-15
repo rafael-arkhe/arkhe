@@ -128,6 +128,33 @@ version = "0.1.0"
         self.assertFalse(miss.affected)
         self.assertEqual(miss.reason, "no-matches")
 
+    def test_workspace_dot_member_pattern(self) -> None:
+        self._write(
+            "verifier-workspace/Cargo.toml",
+            """
+[workspace]
+members = [".", "./"]
+
+[package]
+name = "verifier"
+version = "0.1.0"
+
+[dependencies]
+dep = { path = "../crates/dep" }
+""",
+        )
+        self._write(
+            "crates/dep/Cargo.toml",
+            """
+[package]
+name = "dep"
+version = "0.1.0"
+""",
+        )
+        watched = cac.resolve_cargo_watched_paths(self.root, ["verifier-workspace/Cargo.toml"])
+        self.assertIn("verifier-workspace/**", watched)
+        self.assertIn("crates/dep/**", watched)
+
     def test_circular_dev_dependencies_terminate(self) -> None:
         self._write(
             "crates/a/Cargo.toml",
@@ -153,6 +180,81 @@ a = { path = "../a" }
         )
         watched = cac.resolve_cargo_watched_paths(self.root, ["crates/a/Cargo.toml"])
         self.assertEqual(watched, ["crates/a/**", "crates/b/**"])
+
+    def test_workspace_self_member_dot_patterns(self) -> None:
+        self._write(
+            "isolated/Cargo.toml",
+            """
+[workspace]
+members = [".", "./", "./.", ""]
+exclude = ["./ignored"]
+resolver = "2"
+
+[package]
+name = "isolated-app"
+version = "0.1.0"
+
+[dependencies]
+dep = { path = "../crates/dep" }
+""",
+        )
+        self._write(
+            "crates/dep/Cargo.toml",
+            """
+[package]
+name = "dep"
+version = "0.1.0"
+""",
+        )
+        watched = cac.resolve_cargo_watched_paths(self.root, ["isolated/Cargo.toml"])
+        self.assertIn("isolated/**", watched)
+        self.assertIn("crates/dep/**", watched)
+
+    def test_patch_path_overrides_watched_for_remote_deps(self) -> None:
+        self._write(
+            "release/Cargo.toml",
+            """
+[package]
+name = "release"
+version = "0.1.0"
+
+[workspace]
+resolver = "2"
+
+[dependencies]
+remote-crate = { git = "https://example.com/repo.git", rev = "0123456789abcdef" }
+
+[patch."https://example.com/other"]
+patched-local = { path = "../crates/patched-local" }
+""",
+        )
+        self._write(
+            "crates/patched-local/Cargo.toml",
+            """
+[package]
+name = "patched-local"
+version = "0.1.0"
+
+[dev-dependencies]
+leaf = { path = "../leaf" }
+""",
+        )
+        self._write(
+            "crates/leaf/Cargo.toml",
+            """
+[package]
+name = "leaf"
+version = "0.1.0"
+""",
+        )
+        res = cac.detect_changes(
+            self.root,
+            ["release/Cargo.toml"],
+            [],
+            changed_files=["crates/leaf/src/lib.rs"],
+        )
+        self.assertTrue(res.affected)
+        self.assertEqual(res.matched_files, ["crates/leaf/src/lib.rs"])
 
     def test_fail_open_events_and_invalid_base_sha(self) -> None:
         self._write(
@@ -259,6 +361,34 @@ version = "0.1.0"
         self.assertTrue(crate_res.affected)
         self.assertIn("crates/a/src/lib.rs", crate_res.matched_files)
 
+    def test_workspace_self_member_dot_pattern(self) -> None:
+        self._write(
+            "verifier/Cargo.toml",
+            """
+[workspace]
+members = [".", "./"]
+
+[package]
+name = "verifier"
+version = "0.1.0"
+
+[dependencies]
+dep = { path = "../crates/dep" }
+""",
+        )
+        self._write(
+            "crates/dep/Cargo.toml",
+            """
+[package]
+name = "dep"
+version = "0.1.0"
+""",
+        )
+
+        watched = cac.resolve_cargo_watched_paths(self.root, ["verifier/Cargo.toml"])
+        self.assertIn("verifier/**", watched)
+        self.assertIn("crates/dep/**", watched)
+
 
 class TestArkheRepoManifests(unittest.TestCase):
     def test_arkhe_ui_ci_includes_pqc_core(self) -> None:
@@ -268,11 +398,45 @@ class TestArkheRepoManifests(unittest.TestCase):
                 "safe-core-monorepo/crates/arkhe-verify-wasm/Cargo.toml",
                 "arkhe-ui/src-tauri/Cargo.toml",
             ],
-            ["arkhe-ui/**", "toolchain-manifest.json", ".github/workflows/arkhe-ui-ci.yml"],
+            [
+                "arkhe-ui/**",
+                "toolchain-manifest.json",
+                ".github/workflows/arkhe-ui-ci.yml",
+            ],
             changed_files=["safe-core-monorepo/crates/arkhe-pqc-core/src/lib.rs"],
         )
         self.assertTrue(res.affected)
         self.assertEqual(res.matched_files, ["safe-core-monorepo/crates/arkhe-pqc-core/src/lib.rs"])
+
+    def test_workspace_dot_member_does_not_crash(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            ws_dir = root / "isolated-ws"
+            ws_dir.mkdir(parents=True)
+            (ws_dir / "Cargo.toml").write_text(
+                """
+[workspace]
+members = ["."]
+
+[package]
+name = "isolated-pkg"
+version = "0.1.0"
+
+[dependencies]
+dep = { path = "../dep" }
+""",
+                encoding="utf-8",
+            )
+            dep_dir = root / "dep"
+            dep_dir.mkdir(parents=True)
+            (dep_dir / "Cargo.toml").write_text(
+                '[package]\nname = "dep"\nversion = "0.1.0"\n',
+                encoding="utf-8",
+            )
+
+            watched = cac.resolve_cargo_watched_paths(root, ["isolated-ws/Cargo.toml"])
+            self.assertIn("isolated-ws/**", watched)
+            self.assertIn("dep/**", watched)
 
     def test_build_verify_wasm_includes_transitive_pqc_core_and_mmr(self) -> None:
         for changed in (
@@ -307,6 +471,25 @@ class TestArkheRepoManifests(unittest.TestCase):
             changed_files=["docs/README.md"],
         )
         self.assertFalse(res.affected)
+
+    def test_workspace_dot_member_and_verifier_workspace(self) -> None:
+        res = cac.detect_changes(
+            REPO_ROOT,
+            [
+                "safe-core-monorepo/crates/arkhe-verify-wasm/Cargo.toml",
+                "arkhe-ui/src-tauri/Cargo.toml",
+            ],
+            [
+                "arkhe-ui/**",
+                "toolchain-manifest.json",
+                ".github/workflows/arkhe-ui-ci.yml",
+            ],
+            changed_files=["i18n/README.md"],
+        )
+        self.assertFalse(res.affected)
+        self.assertIn("Cargo.toml", res.watched_paths)
+        self.assertIn("safe-core-monorepo/crates/arkhe-verify-wasm/**", res.watched_paths)
+        self.assertIn("safe-core-monorepo/crates/arkhe-pqc-core/**", res.watched_paths)
 
 
 if __name__ == "__main__":

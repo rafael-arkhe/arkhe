@@ -23,6 +23,8 @@ pub mod did_resolver_qdrant;
 #[cfg(feature = "std")]
 pub use mnemonic::ArkheMnemonic;
 
+#[cfg(feature = "slh-dsa-recovery")]
+pub use derivation::derive_slh_dsa_recovery_keypair;
 pub use derivation::{derive_master_identity, pqc};
 
 #[cfg(feature = "std")]

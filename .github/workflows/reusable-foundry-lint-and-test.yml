@@ -1,0 +1,268 @@
+name: Reusable Foundry Lint & Test
+
+on:
+  workflow_call:
+    inputs:
+      working_directory:
+        description: "Caminho relativo do projeto Foundry contendo foundry.toml"
+        type: string
+        required: true
+      submodules:
+        description: "Modo de checkout de submódulos (ex.: recursive ou vazio)"
+        type: string
+        default: ""
+      setup_foundry_mode:
+        description: "Modo de instalação do Foundry ('toolchain' ou 'registry')"
+        type: string
+        default: "toolchain"
+      registry_path:
+        description: "Caminho relativo para architecture-registry.toml quando setup_foundry_mode == 'registry'"
+        type: string
+        default: "architecture-registry.toml"
+      validate_architecture_registry:
+        description: "Validar foundry.toml contra architecture-registry.toml via scripts/check_architecture_registry.py"
+        type: boolean
+        default: false
+      install_openzeppelin:
+        description: "Instalar OpenZeppelin Contracts v5.1.0 fixado em lib/@openzeppelin/contracts"
+        type: boolean
+        default: false
+      install_forge_std:
+        description: "Instalar forge-std v1.17.0 fixado em lib/forge-std"
+        type: boolean
+        default: false
+      node_version:
+        description: "Versão do Node.js para executar solhint"
+        type: string
+        default: "22"
+      solhint_version:
+        description: "Versão fixada do solhint instalada via npm"
+        type: string
+        default: "6.2.5"
+      solhint_targets:
+        description: "Padrões glob separados por espaço para solhint (relativos a working_directory)"
+        type: string
+        default: "src/**/*.sol contracts/**/*.sol *.sol test/**/*.sol script/**/*.sol"
+      run_fmt_check:
+        description: "Executar forge fmt --check"
+        type: boolean
+        default: true
+      run_solhint:
+        description: "Executar solhint em modo estrito (--max-warnings 0)"
+        type: boolean
+        default: true
+      run_build:
+        description: "Executar forge build"
+        type: boolean
+        default: true
+      run_test:
+        description: "Executar forge test"
+        type: boolean
+        default: true
+      forge_build_args:
+        description: "Argumentos adicionais para forge build"
+        type: string
+        default: ""
+      forge_test_args:
+        description: "Argumentos adicionais para forge test"
+        type: string
+        default: "-vvv"
+      check_abi_export_script:
+        description: "Script Python opcional para verificar drift determinístico de ABIs (--check)"
+        type: string
+        default: ""
+      timeout_minutes:
+        description: "Tempo limite em minutos para o job Foundry"
+        type: number
+        default: 20
+  workflow_dispatch:
+
+concurrency:
+  group: reusable-foundry-lint-and-test-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  foundry-lint-and-test:
+    name: Foundry (${{ inputs.working_directory }})
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout_minutes }}
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: ${{ inputs.submodules }}
+
+      - name: Validate foundry.toml against architecture-registry.toml
+        if: inputs.validate_architecture_registry
+        env:
+          FOUNDRY_SUBTREE: ${{ inputs.working_directory }}
+          REGISTRY_PATH: ${{ inputs.registry_path }}
+          TARGET_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          python3 scripts/check_architecture_registry.py \
+            --repo-root "." \
+            --repo "${TARGET_REPO}" \
+            --registry "${REGISTRY_PATH}" \
+            --foundry-only \
+            --foundry-subtree "${FOUNDRY_SUBTREE}"
+
+      - name: Install Foundry toolchain
+        if: inputs.setup_foundry_mode != 'registry'
+        uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
+
+      - name: Install SHA-256 verified Foundry from architecture-registry.toml
+        if: inputs.setup_foundry_mode == 'registry'
+        env:
+          REGISTRY_PATH: ${{ inputs.registry_path }}
+        run: |
+          set -euo pipefail
+          eval "$(
+            python3 - "$REGISTRY_PATH" <<'PY'
+          import re
+          import shlex
+          import sys
+          import tomllib
+          from pathlib import Path
+
+          reg_path = Path(sys.argv[1])
+          if not reg_path.is_file():
+              raise SystemExit(f"architecture-registry.toml ausente: {reg_path}")
+          data = tomllib.loads(reg_path.read_text(encoding="utf-8"))
+          tc = data.get("toolchain", {}).get("solidity", {})
+          version = tc.get("foundry_version", "")
+          sha256 = tc.get("foundry_sha256", "")
+          if not re.match(r"^v[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$", version):
+              raise SystemExit(f"foundry_version inválido em {reg_path}: {version!r}")
+          if not re.match(r"^[0-9a-f]{64}$", sha256):
+              raise SystemExit(f"foundry_sha256 inválido em {reg_path}: {sha256!r}")
+          print(f"FOUNDRY_VERSION={shlex.quote(version)}")
+          print(f"FOUNDRY_SHA256={shlex.quote(sha256)}")
+          PY
+          )"
+
+          TARBALL="/tmp/foundry_${FOUNDRY_VERSION}_linux_amd64.tar.gz"
+          mkdir -p "${HOME}/.local/bin"
+          curl --fail --location --silent --show-error --retry 3 \
+            "https://github.com/foundry-rs/foundry/releases/download/${FOUNDRY_VERSION}/foundry_${FOUNDRY_VERSION}_linux_amd64.tar.gz" \
+            -o "${TARBALL}"
+          echo "${FOUNDRY_SHA256}  ${TARBALL}" | sha256sum -c -
+          tar -xzf "${TARBALL}" -C "${HOME}/.local/bin"
+          rm -f "${TARBALL}"
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+          "${HOME}/.local/bin/forge" --version
+
+      - name: Checkout OpenZeppelin Contracts (pinned v5.1.0)
+        if: inputs.install_openzeppelin
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: OpenZeppelin/openzeppelin-contracts
+          ref: 69c8def5f222ff96f2b5beff05dfba996368aa79 # v5.1.0
+          path: _openzeppelin-contracts
+          persist-credentials: false
+
+      - name: Install OpenZeppelin Contracts (v5.1.0)
+        if: inputs.install_openzeppelin
+        working-directory: ${{ inputs.working_directory }}
+        run: |
+          set -euo pipefail
+          if [ ! -d lib/@openzeppelin/contracts ]; then
+            mkdir -p lib/@openzeppelin
+            cp -r "${GITHUB_WORKSPACE}/_openzeppelin-contracts/contracts" lib/@openzeppelin/contracts
+          fi
+
+      - name: Checkout forge-std (pinned v1.17.0)
+        if: inputs.install_forge_std
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: foundry-rs/forge-std
+          ref: f3dae6e6ee381f25eb6a246f7da9b85c91a68219 # v1.17.0
+          path: _forge-std
+          persist-credentials: false
+
+      - name: Install forge-std (v1.17.0)
+        if: inputs.install_forge_std
+        working-directory: ${{ inputs.working_directory }}
+        run: |
+          set -euo pipefail
+          if [ ! -d lib/forge-std/src ]; then
+            mkdir -p lib/forge-std
+            cp -r "${GITHUB_WORKSPACE}/_forge-std/." lib/forge-std/
+          fi
+
+      - name: Check Solidity formatting (forge fmt --check)
+        if: inputs.run_fmt_check
+        working-directory: ${{ inputs.working_directory }}
+        run: forge fmt --check
+
+      - name: Setup Node.js for Solhint
+        if: inputs.run_solhint
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ inputs.node_version }}
+
+      - name: Run Solhint static analysis (strict)
+        if: inputs.run_solhint
+        working-directory: ${{ inputs.working_directory }}
+        env:
+          SOLHINT_VERSION: ${{ inputs.solhint_version }}
+          SOLHINT_TARGETS: ${{ inputs.solhint_targets }}
+        run: |
+          set -euo pipefail
+          if [ ! -f .solhint.json ]; then
+            echo "::error::Arquivo .solhint.json obrigatório ausente em ${{ inputs.working_directory }}."
+            exit 1
+          fi
+          mkdir -p /tmp/solhint-cli
+          npm --prefix /tmp/solhint-cli install --no-save --no-audit --no-fund "solhint@${SOLHINT_VERSION}"
+          python3 - <<'PY'
+          import glob, os, shlex, subprocess
+          patterns = shlex.split(os.environ["SOLHINT_TARGETS"])
+          matched = []
+          for pat in patterns:
+              for path in sorted(glob.glob(pat, recursive=True)):
+                  if os.path.isfile(path) and path not in matched:
+                      matched.append(path)
+          if not matched:
+              raise SystemExit(f"Nenhum arquivo .sol encontrado para os padrões: {patterns}")
+          cmd = ["/tmp/solhint-cli/node_modules/.bin/solhint", "--max-warnings", "0", *matched]
+          subprocess.run(cmd, check=True)
+          PY
+
+      - name: Build Solidity contracts (forge build)
+        if: inputs.run_build
+        working-directory: ${{ inputs.working_directory }}
+        env:
+          FORGE_BUILD_ARGS: ${{ inputs.forge_build_args }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, shlex, subprocess
+          args = shlex.split(os.environ.get("FORGE_BUILD_ARGS", ""))
+          subprocess.run(["forge", "build", *args], check=True)
+          PY
+
+      - name: Run Foundry tests (forge test)
+        if: inputs.run_test
+        working-directory: ${{ inputs.working_directory }}
+        env:
+          FORGE_TEST_ARGS: ${{ inputs.forge_test_args }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, shlex, subprocess
+          args = shlex.split(os.environ.get("FORGE_TEST_ARGS", ""))
+          subprocess.run(["forge", "test", *args], check=True)
+          PY
+
+      - name: Verify deterministic ABI exports have no drift
+        if: inputs.check_abi_export_script != ''
+        env:
+          ABI_SCRIPT: ${{ inputs.check_abi_export_script }}
+        run: python3 "${ABI_SCRIPT}" --check

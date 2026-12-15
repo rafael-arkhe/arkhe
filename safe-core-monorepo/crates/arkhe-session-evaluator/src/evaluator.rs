@@ -4,7 +4,9 @@ use crate::contradiction::{ContradictionDetector, ContradictionScorer};
 use crate::judge::{SanitizedTrajectory, SessionJudge, FAIL_CLOSED_SCORE_CAP};
 use crate::types::*;
 use crate::validation_detector::ValidationDetector;
+use arkhe_prompt_detector::{SemanticInjectionClassifier, DEFAULT_SEMANTIC_CLASSIFIER_TIMEOUT};
 use std::sync::Arc;
+use std::time::Duration;
 use tracing::{info, warn};
 
 const W_CAUSAL: f32 = 0.30;
@@ -12,6 +14,10 @@ const W_CONTRA: f32 = 0.25;
 const W_VALID: f32 = 0.20;
 const W_ARTIF: f32 = 0.25;
 const DEFAULT_MAX_TURN_CHARS: usize = 4_000;
+
+/// Delta máximo padrão permitido para elevação da pontuação causal pelo juiz
+/// do Estágio 2 acima da telemetria determinística do Estágio 1 (`s1.causal.score`).
+pub const DEFAULT_MAX_CAUSAL_UPLIFT: f32 = 0.25;
 
 /// Avaliador de sessão em dois estágios:
 /// - **Estágio 1**: telemetria determinística (`Turn.validation`, `Turn.causal_links`,
@@ -25,7 +31,10 @@ pub struct SessionEvaluator {
     validation: ValidationDetector,
     artifact: ArtifactAnalyzer,
     judge: Option<Arc<dyn SessionJudge>>,
+    semantic_classifier: Option<Arc<dyn SemanticInjectionClassifier>>,
+    semantic_timeout: Duration,
     max_turn_chars: usize,
+    max_causal_uplift: f32,
 }
 
 impl SessionEvaluator {
@@ -38,7 +47,10 @@ impl SessionEvaluator {
             validation: ValidationDetector::new(),
             artifact: ArtifactAnalyzer,
             judge: None,
+            semantic_classifier: None,
+            semantic_timeout: DEFAULT_SEMANTIC_CLASSIFIER_TIMEOUT,
             max_turn_chars: DEFAULT_MAX_TURN_CHARS,
+            max_causal_uplift: DEFAULT_MAX_CAUSAL_UPLIFT,
         }
     }
 
@@ -48,6 +60,29 @@ impl SessionEvaluator {
             judge: Some(judge),
             ..Self::new()
         }
+    }
+
+    /// Configura um [`SemanticInjectionClassifier`] opcional para detecção híbrida
+    /// de contaminação na trajetória antes do Estágio 2.
+    pub fn with_semantic_classifier(
+        mut self,
+        classifier: Arc<dyn SemanticInjectionClassifier>,
+    ) -> Self {
+        self.semantic_classifier = Some(classifier);
+        self
+    }
+
+    /// Define o tempo limite estrito por chamada do classificador semântico.
+    pub fn with_semantic_timeout(mut self, timeout: Duration) -> Self {
+        self.semantic_timeout = timeout;
+        self
+    }
+
+    /// Define o delta máximo permitido entre `verdict.causal_coherence_score` e
+    /// `s1.causal.score` antes de acionar falha fechada.
+    pub fn with_max_causal_uplift(mut self, max_uplift: f32) -> Self {
+        self.max_causal_uplift = max_uplift.clamp(0.0, 1.0);
+        self
     }
 
     /// Replaces the contradiction scorer with a custom [`ContradictionScorer`] implementation.
@@ -98,60 +133,67 @@ impl SessionEvaluator {
         let mut contra_details = s1.contradiction.details.clone();
         let mut contra_evidence = s1.contradiction.evidence.clone();
 
-        let mut judge_failed_closed = false;
+        let sanitized = SanitizedTrajectory::from_trajectory(trajectory, self.max_turn_chars);
+        let injection_tainted = sanitized.turns.iter().any(|t| t.injection_detected);
+
+        let mut judge_failed_closed = injection_tainted;
         let mut audit_rationale: Option<String> = None;
 
-        // Estágio 2 — juiz semântico fora de banda
+        // Sanitização híbrida da trajetória (Camada 0 + Camada 1 semântica opcional)
+        let sanitized = SanitizedTrajectory::from_trajectory_hybrid(
+            trajectory,
+            self.max_turn_chars,
+            self.semantic_classifier.as_deref(),
+            self.semantic_timeout,
+        )
+        .await;
+        let injection_tainted = sanitized.injection_tainted;
+
+        // Estágio 2 — juiz semântico fora de banda com validação dual-gate
         match &self.judge {
-            Some(judge) => {
-                let sanitized =
-                    SanitizedTrajectory::from_trajectory(trajectory, self.max_turn_chars);
-                match judge.judge(&sanitized).await {
-                    Ok(verdict) => {
-                        causal_score = (s1.causal.score * 0.5
-                            + verdict.causal_coherence_score * 0.5)
-                            .clamp(0.0, 1.0);
-                        causal_details = format!(
-                            "{} | Estágio 2 (coerência semântica): {:.0}%.",
-                            s1.causal.details,
-                            verdict.causal_coherence_score * 100.0
-                        );
+            Some(judge) => match judge.judge(&sanitized).await {
+                Ok(verdict) => {
+                    causal_score = (s1.causal.score * 0.5 + verdict.causal_coherence_score * 0.5)
+                        .clamp(0.0, 1.0);
+                    causal_details = format!(
+                        "{} | Estágio 2 (coerência semântica): {:.0}%.",
+                        s1.causal.details,
+                        verdict.causal_coherence_score * 100.0
+                    );
 
-                        contra_score = contra_score
-                            .min(verdict.contradiction_free_score)
-                            .clamp(0.0, 1.0);
-                        if !verdict.contradictions.is_empty() {
-                            contra_details = format!(
-                                "{} contradição(ões) semântica(s) detectada(s) no Estágio 2.",
-                                verdict.contradictions.len()
-                            );
-                            for item in &verdict.contradictions {
-                                contra_evidence.push(format!("Juiz: {item}"));
-                            }
-                        } else if contra_score >= 1.0 {
-                            contra_details =
-                                "Nenhuma contradição detectada nos Estágios 1 e 2.".to_string();
-                        }
-
-                        if !verdict.rationale.trim().is_empty() {
-                            audit_rationale = Some(verdict.rationale);
-                        }
-                    }
-                    Err(err) => {
-                        warn!(
-                            session = %trajectory.id,
-                            error = %err,
-                            "Stage 2 judge failed; applying fail-closed cap"
+                    contra_score = contra_score
+                        .min(verdict.contradiction_free_score)
+                        .clamp(0.0, 1.0);
+                    if !verdict.contradictions.is_empty() {
+                        contra_details = format!(
+                            "{} contradição(ões) semântica(s) detectada(s) no Estágio 2.",
+                            verdict.contradictions.len()
                         );
-                        judge_failed_closed = true;
-                        contra_score = 0.0;
+                        for item in &verdict.contradictions {
+                            contra_evidence.push(format!("Juiz: {item}"));
+                        }
+                    } else if contra_score >= 1.0 {
                         contra_details =
-                            "Estágio 2 indisponível (falha fechada aplicada).".to_string();
-                        contra_evidence.push(format!("Falha fechada do juiz: {err}"));
-                        audit_rationale = Some(format!("stage2_fail_closed: {err}"));
+                            "Nenhuma contradição detectada nos Estágios 1 e 2.".to_string();
+                    }
+
+                    if !verdict.rationale.trim().is_empty() {
+                        audit_rationale = Some(verdict.rationale);
                     }
                 }
-            }
+                Err(err) => {
+                    warn!(
+                        session = %trajectory.id,
+                        error = %err,
+                        "Stage 2 judge failed; applying fail-closed cap"
+                    );
+                    judge_failed_closed = true;
+                    contra_score = 0.0;
+                    contra_details = "Estágio 2 indisponível (falha fechada aplicada).".to_string();
+                    contra_evidence.push(format!("Falha fechada do juiz: {err}"));
+                    audit_rationale = Some(format!("stage2_fail_closed: {err}"));
+                }
+            },
             None => {
                 judge_failed_closed = true;
                 contra_score = 0.0;
@@ -162,6 +204,14 @@ impl SessionEvaluator {
                 audit_rationale =
                     Some("stage2_fail_closed: no SessionJudge configured".to_string());
             }
+        }
+
+        if injection_tainted {
+            warn!(
+                session = %trajectory.id,
+                "Trajectory tainted by prompt injection; enforcing fail-closed score cap"
+            );
+            judge_failed_closed = true;
         }
 
         let dimensions = vec![
@@ -196,7 +246,7 @@ impl SessionEvaluator {
         ];
 
         let mut overall: f32 = dimensions.iter().map(|d| d.score * d.weight).sum();
-        if judge_failed_closed {
+        if judge_failed_closed || injection_tainted {
             overall = overall.min(FAIL_CLOSED_SCORE_CAP);
         }
         overall = overall.clamp(0.0, 1.0);
@@ -207,6 +257,7 @@ impl SessionEvaluator {
             session = %trajectory.id,
             score = %format!("{:.1}%", overall * 100.0),
             judge_failed_closed,
+            injection_tainted,
             "Evaluation done"
         );
 
@@ -220,6 +271,7 @@ impl SessionEvaluator {
             suggestions,
             audit_rationale,
             judge_failed_closed,
+            injection_tainted,
         }
     }
 

@@ -5,7 +5,7 @@
 //! e FIPS 203 (`fips203`), com flags granulares:
 //! - `verify-only` + `ml-dsa-65`: verificação sem RNG do sistema operacional (alvo `wasm32-unknown-unknown`).
 //! - `sign`: geração de chaves e assinatura com CSPRNG do sistema operacional.
-//! - `ml-dsa-65` / `ml-dsa-87`: seleção explícita de conjunto de parâmetros FIPS 204.
+//! - `ml-dsa-65`: seleção explícita do conjunto de parâmetros canônico FIPS 204.
 //! - `kem`: encapsulamento de chaves FIPS 203 (`ML-KEM-768` e `ML-KEM-1024`).
 //!
 //! Primitivas clássicas (`Ed25519`, `SHA-256`) **não** pertencem a este crate — vivem em
@@ -23,11 +23,11 @@ pub mod ml_dsa_44;
 #[cfg(feature = "ml-dsa-65")]
 pub mod ml_dsa_65;
 
-#[cfg(feature = "ml-dsa-87")]
-pub mod ml_dsa_87;
-
 #[cfg(feature = "kem")]
 pub mod kem;
+
+#[cfg(feature = "slh-dsa")]
+pub mod slh_dsa;
 
 pub use error::{PqcError, MAX_FIPS204_CONTEXT_LEN};
 
@@ -49,21 +49,22 @@ pub use ml_dsa_65::{
 #[cfg(all(feature = "ml-dsa-65", feature = "sign"))]
 pub use ml_dsa_65::generate_ml_dsa_65_keypair;
 
-#[cfg(feature = "ml-dsa-87")]
-pub use ml_dsa_87::{
-    keygen_ml_dsa_87_from_seed, verify_ml_dsa_87, MlDsa87PrivateKey, MlDsa87PublicKey,
-    ML_DSA_87_PK_LEN, ML_DSA_87_SIG_LEN, ML_DSA_87_SK_LEN,
-};
-
-#[cfg(all(feature = "ml-dsa-87", feature = "sign"))]
-pub use ml_dsa_87::generate_ml_dsa_87_keypair;
-
 #[cfg(feature = "kem")]
 pub use kem::{
     ml_kem_768_decapsulate, ml_kem_768_encapsulate, MlKem1024EncapsKey, MlKem1024KeyPair,
     MlKem768KeyPair, ML_KEM_1024_CT_LEN, ML_KEM_1024_DK_LEN, ML_KEM_1024_EK_LEN,
     ML_KEM_1024_SS_LEN, ML_KEM_768_CT_LEN, ML_KEM_768_DK_LEN, ML_KEM_768_EK_LEN, ML_KEM_768_SS_LEN,
 };
+
+#[cfg(feature = "slh-dsa")]
+pub use slh_dsa::{
+    keygen_slh_dsa_sha2_128s_from_seed, verify_slh_dsa_sha2_128s, SlhDsaSha2_128sPrivateKey,
+    SlhDsaSha2_128sPublicKey, SLH_DSA_SHA2_128S_PK_LEN, SLH_DSA_SHA2_128S_SEED_LEN,
+    SLH_DSA_SHA2_128S_SIG_LEN, SLH_DSA_SHA2_128S_SK_LEN,
+};
+
+#[cfg(all(feature = "slh-dsa", feature = "sign"))]
+pub use slh_dsa::generate_slh_dsa_sha2_128s_keypair;
 
 #[cfg(test)]
 mod tests {
@@ -86,7 +87,7 @@ mod tests {
         assert_eq!(verify_ml_dsa_44(&pk_bytes, msg, &sig, ctx), Ok(()));
         assert_eq!(
             verify_ml_dsa_44(&pk_bytes, msg, &sig, &[]),
-            Err(PqcError::InvalidSignature)
+            Err(PqcError::EmptyContext)
         );
         assert_eq!(
             verify_ml_dsa_44(&pk_bytes, b"tampered", &sig, ctx),
@@ -96,7 +97,7 @@ mod tests {
 
     #[cfg(feature = "ml-dsa-65")]
     #[test]
-    fn ml_dsa_65_deterministic_vectors_empty_and_non_empty_context() {
+    fn ml_dsa_65_deterministic_vectors_reject_empty_context_and_bind_domain() {
         assert_eq!(ML_DSA_65_PK_LEN, 1952);
         assert_eq!(ML_DSA_65_SIG_LEN, 3309);
 
@@ -107,24 +108,24 @@ mod tests {
 
         let msg = b"arkhe-pqc-core vector ml-dsa-65";
 
-        // Contexto vazio (arkhe-crypto-pqc / arkhe-verify-wasm)
-        let sig_empty = sk.sign_deterministic(msg, &[]).expect("sign empty ctx");
-        assert_eq!(verify_ml_dsa_65(&pk_bytes, msg, &sig_empty, &[]), Ok(()));
-        // Rejeita contexto divergente
-        assert_eq!(
-            verify_ml_dsa_65(&pk_bytes, msg, &sig_empty, b"arkhe-wormgraph-v1"),
-            Err(PqcError::InvalidSignature)
-        );
+        // Contexto vazio deve ser rejeitado (fail-closed) tanto na assinatura quanto na verificação.
+        assert_eq!(sk.sign_deterministic(msg, &[]), Err(PqcError::EmptyContext));
 
         // Contextos de domínio não vazios (arkhe-wormgraph / arkhe-evidence)
+        let mut last_sig = [0u8; ML_DSA_65_SIG_LEN];
         for ctx in [
             b"arkhe-wormgraph-v1".as_slice(),
             b"arkhe-evidential-v2".as_slice(),
         ] {
             let sig = sk.sign_deterministic(msg, ctx).expect("sign ctx");
+            last_sig = sig;
             assert_eq!(verify_ml_dsa_65(&pk_bytes, msg, &sig, ctx), Ok(()));
             assert_eq!(
                 verify_ml_dsa_65(&pk_bytes, msg, &sig, &[]),
+                Err(PqcError::EmptyContext)
+            );
+            assert_eq!(
+                verify_ml_dsa_65(&pk_bytes, msg, &sig, b"arkhe-other-ctx"),
                 Err(PqcError::InvalidSignature)
             );
             assert_eq!(
@@ -140,16 +141,17 @@ mod tests {
             );
         }
 
+        let ctx = b"arkhe-evidential-v2";
         // Validação de comprimentos e contexto > 255
         assert_eq!(
-            verify_ml_dsa_65(&pk_bytes[..10], msg, &sig_empty, &[]),
+            verify_ml_dsa_65(&pk_bytes[..10], msg, &last_sig, ctx),
             Err(PqcError::InvalidPublicKeyLength {
                 expected: ML_DSA_65_PK_LEN,
                 actual: 10,
             })
         );
         assert_eq!(
-            verify_ml_dsa_65(&pk_bytes, msg, &sig_empty[..10], &[]),
+            verify_ml_dsa_65(&pk_bytes, msg, &last_sig[..10], ctx),
             Err(PqcError::InvalidSignatureLength {
                 expected: ML_DSA_65_SIG_LEN,
                 actual: 10,
@@ -157,80 +159,10 @@ mod tests {
         );
         let long_ctx = [0u8; 256];
         assert_eq!(
-            verify_ml_dsa_65(&pk_bytes, msg, &sig_empty, &long_ctx),
+            verify_ml_dsa_65(&pk_bytes, msg, &last_sig, &long_ctx),
             Err(PqcError::ContextTooLong {
                 max: MAX_FIPS204_CONTEXT_LEN,
                 actual: 256,
-            })
-        );
-    }
-
-    #[cfg(feature = "ml-dsa-87")]
-    #[test]
-    fn ml_dsa_87_deterministic_vectors_empty_and_non_empty_context() {
-        assert_eq!(ML_DSA_87_PK_LEN, 2592);
-        assert_eq!(ML_DSA_87_SIG_LEN, 4627);
-
-        let seed = [0x87u8; 32];
-        let (pk, sk) = keygen_ml_dsa_87_from_seed(&seed);
-        let pk_bytes = pk.to_bytes();
-        assert_eq!(sk.public_key().to_bytes(), pk_bytes);
-
-        let msg = b"arkhe-timechain finality vector";
-
-        let sig_empty = sk.sign_deterministic(msg, &[]).expect("sign empty ctx");
-        assert_eq!(verify_ml_dsa_87(&pk_bytes, msg, &sig_empty, &[]), Ok(()));
-        assert_eq!(
-            verify_ml_dsa_87(&pk_bytes, msg, &sig_empty, b"arkhe-timechain-v1"),
-            Err(PqcError::InvalidSignature)
-        );
-
-        let ctx = b"arkhe-hypergraph-v1";
-        let sig_ctx = sk.sign_deterministic(msg, ctx).expect("sign ctx");
-        assert_eq!(verify_ml_dsa_87(&pk_bytes, msg, &sig_ctx, ctx), Ok(()));
-        assert_eq!(
-            verify_ml_dsa_87(&pk_bytes, msg, &sig_ctx, &[]),
-            Err(PqcError::InvalidSignature)
-        );
-    }
-
-    #[cfg(all(feature = "ml-dsa-65", feature = "ml-dsa-87"))]
-    #[test]
-    fn cross_parameter_keys_and_signatures_are_rejected() {
-        let (pk65, sk65) = keygen_ml_dsa_65_from_seed(&[0x11u8; 32]);
-        let (pk87, sk87) = keygen_ml_dsa_87_from_seed(&[0x22u8; 32]);
-        let msg = b"cross-parameter isolation";
-        let sig65 = sk65.sign_deterministic(msg, &[]).expect("sign 65");
-        let sig87 = sk87.sign_deterministic(msg, &[]).expect("sign 87");
-
-        // Chave ML-DSA-65 rejeitada pelo verificador ML-DSA-87 e vice-versa
-        assert_eq!(
-            verify_ml_dsa_87(&pk65.to_bytes(), msg, &sig87, &[]),
-            Err(PqcError::InvalidPublicKeyLength {
-                expected: ML_DSA_87_PK_LEN,
-                actual: ML_DSA_65_PK_LEN,
-            })
-        );
-        assert_eq!(
-            verify_ml_dsa_65(&pk87.to_bytes(), msg, &sig65, &[]),
-            Err(PqcError::InvalidPublicKeyLength {
-                expected: ML_DSA_65_PK_LEN,
-                actual: ML_DSA_87_PK_LEN,
-            })
-        );
-        // Assinatura ML-DSA-65 rejeitada com chave ML-DSA-87 e vice-versa
-        assert_eq!(
-            verify_ml_dsa_87(&pk87.to_bytes(), msg, &sig65, &[]),
-            Err(PqcError::InvalidSignatureLength {
-                expected: ML_DSA_87_SIG_LEN,
-                actual: ML_DSA_65_SIG_LEN,
-            })
-        );
-        assert_eq!(
-            verify_ml_dsa_65(&pk65.to_bytes(), msg, &sig87, &[]),
-            Err(PqcError::InvalidSignatureLength {
-                expected: ML_DSA_65_SIG_LEN,
-                actual: ML_DSA_87_SIG_LEN,
             })
         );
     }
@@ -245,18 +177,7 @@ mod tests {
             verify_ml_dsa_65(&pk.to_bytes(), msg, &sig, b"ctx-65"),
             Ok(())
         );
-    }
-
-    #[cfg(all(feature = "ml-dsa-87", feature = "sign"))]
-    #[test]
-    fn ml_dsa_87_os_rng_sign_roundtrip() {
-        let (pk, sk) = generate_ml_dsa_87_keypair().expect("keygen");
-        let msg = b"os rng ml-dsa-87";
-        let sig = sk.sign(msg, b"ctx-87").expect("sign");
-        assert_eq!(
-            verify_ml_dsa_87(&pk.to_bytes(), msg, &sig, b"ctx-87"),
-            Ok(())
-        );
+        assert_eq!(sk.sign(msg, &[]), Err(PqcError::EmptyContext));
     }
 
     #[cfg(feature = "kem")]
@@ -301,5 +222,115 @@ mod tests {
             PqcError::InvalidSignature.to_string(),
             "assinatura pós-quântica inválida"
         );
+        assert_eq!(
+            PqcError::UnsupportedAlgorithm.to_string(),
+            "algoritmo pós-quântico não suportado nesta compilação"
+        );
+    }
+
+    #[cfg(feature = "slh-dsa")]
+    #[test]
+    fn slh_dsa_sha2_128s_deterministic_roundtrip_and_context_binding() {
+        assert_eq!(SLH_DSA_SHA2_128S_PK_LEN, 32);
+        assert_eq!(SLH_DSA_SHA2_128S_SK_LEN, 64);
+        assert_eq!(SLH_DSA_SHA2_128S_SIG_LEN, 7856);
+        assert_eq!(SLH_DSA_SHA2_128S_SEED_LEN, 48);
+
+        let seed = [0x44u8; SLH_DSA_SHA2_128S_SEED_LEN];
+        let (pk, sk) = keygen_slh_dsa_sha2_128s_from_seed(&seed).expect("keygen slh-dsa");
+        let (pk2, sk2) = keygen_slh_dsa_sha2_128s_from_seed(&seed).expect("keygen deterministic");
+        assert_eq!(pk, pk2);
+        assert_eq!(sk.to_bytes(), sk2.to_bytes());
+
+        let pk_bytes = pk.to_bytes();
+        let sk_bytes = sk.to_bytes();
+        assert_eq!(sk.public_key().expect("derive pk"), pk);
+        assert_eq!(
+            SlhDsaSha2_128sPublicKey::from_bytes(&pk_bytes).expect("pk roundtrip"),
+            pk
+        );
+        let sk_roundtrip = SlhDsaSha2_128sPrivateKey::from_bytes(&sk_bytes).expect("sk roundtrip");
+        assert_eq!(sk_roundtrip.to_bytes(), sk_bytes);
+
+        let msg = b"arkhe-pqc-core vector slh-dsa-sha2-128s";
+        let ctx = b"arkhe-receipt-envelope-v1";
+
+        // Contexto vazio deve ser rejeitado (fail-closed) na assinatura.
+        assert_eq!(sk.sign_deterministic(msg, &[]), Err(PqcError::EmptyContext));
+
+        // Assinatura determinística reproduzível e verificação válida.
+        let sig = sk.sign_deterministic(msg, ctx).expect("sign slh-dsa");
+        let sig2 = sk_roundtrip
+            .sign_deterministic(msg, ctx)
+            .expect("sign deterministic");
+        assert_eq!(sig, sig2);
+        assert_eq!(verify_slh_dsa_sha2_128s(&pk_bytes, msg, &sig, ctx), Ok(()));
+
+        // Rejeição de contexto vazio, contexto > 255 e contexto divergente.
+        assert_eq!(
+            verify_slh_dsa_sha2_128s(&pk_bytes, msg, &sig, &[]),
+            Err(PqcError::EmptyContext)
+        );
+        let long_ctx = [0u8; 256];
+        assert_eq!(
+            verify_slh_dsa_sha2_128s(&pk_bytes, msg, &sig, &long_ctx),
+            Err(PqcError::ContextTooLong {
+                max: MAX_FIPS204_CONTEXT_LEN,
+                actual: 256,
+            })
+        );
+        assert_eq!(
+            verify_slh_dsa_sha2_128s(&pk_bytes, msg, &sig, b"arkhe-other-ctx"),
+            Err(PqcError::InvalidSignature)
+        );
+
+        // Rejeição de mensagem adulterada e assinatura adulterada.
+        assert_eq!(
+            verify_slh_dsa_sha2_128s(&pk_bytes, b"tampered", &sig, ctx),
+            Err(PqcError::InvalidSignature)
+        );
+        let mut bad_sig = sig;
+        bad_sig[0] ^= 0x01;
+        assert_eq!(
+            verify_slh_dsa_sha2_128s(&pk_bytes, msg, &bad_sig, ctx),
+            Err(PqcError::InvalidSignature)
+        );
+
+        // Validação de comprimentos inválidos de chave pública, privada e assinatura.
+        assert_eq!(
+            SlhDsaSha2_128sPublicKey::from_bytes(&pk_bytes[..10]),
+            Err(PqcError::InvalidPublicKeyLength {
+                expected: SLH_DSA_SHA2_128S_PK_LEN,
+                actual: 10,
+            })
+        );
+        assert!(matches!(
+            SlhDsaSha2_128sPrivateKey::from_bytes(&sk_bytes[..10]),
+            Err(PqcError::InvalidSecretKeyLength {
+                expected: SLH_DSA_SHA2_128S_SK_LEN,
+                actual: 10,
+            })
+        ));
+        assert_eq!(
+            verify_slh_dsa_sha2_128s(&pk_bytes, msg, &sig[..10], ctx),
+            Err(PqcError::InvalidSignatureLength {
+                expected: SLH_DSA_SHA2_128S_SIG_LEN,
+                actual: 10,
+            })
+        );
+    }
+
+    #[cfg(all(feature = "slh-dsa", feature = "sign"))]
+    #[test]
+    fn slh_dsa_sha2_128s_os_rng_sign_roundtrip() {
+        let (pk, sk) = generate_slh_dsa_sha2_128s_keypair().expect("keygen slh-dsa os rng");
+        let msg = b"os rng slh-dsa-sha2-128s";
+        let ctx = b"arkhe-receipt-envelope-v1";
+        let sig = sk.sign(msg, ctx).expect("sign slh-dsa os rng");
+        assert_eq!(
+            verify_slh_dsa_sha2_128s(&pk.to_bytes(), msg, &sig, ctx),
+            Ok(())
+        );
+        assert_eq!(sk.sign(msg, &[]), Err(PqcError::EmptyContext));
     }
 }

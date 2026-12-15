@@ -1,0 +1,13 @@
+[build-system]
+requires = ["maturin>=1.7,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "arkhe-safety-lease-core"
+version = "0.2.0"
+description = "Canonical v2 SafetyEpochLease binary encoder PyO3 bindings (Rust arkhe-safety-lease-core)."
+requires-python = ">=3.11"
+
+[tool.maturin]
+module-name = "_arkhe_safety_lease_core"
+features = ["pyo3/extension-module"]

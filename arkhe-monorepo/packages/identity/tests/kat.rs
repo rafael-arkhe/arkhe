@@ -1,8 +1,8 @@
-use arkhe_identity::*;
+use arkhe_pqc_identity::*;
 use bip39::Mnemonic;
 
 fn test_seed() -> [u8; 64] {
-    let m = arkhe_identity::mnemonic::ArkheMnemonic::from_phrase(
+    let m = arkhe_pqc_identity::mnemonic::ArkheMnemonic::from_phrase(
         "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
     ).unwrap();
     *m.to_seed("test").as_bytes()
@@ -10,7 +10,7 @@ fn test_seed() -> [u8; 64] {
 
 #[test]
 fn kat_seed_length() {
-    let m = arkhe_identity::mnemonic::ArkheMnemonic::generate().unwrap();
+    let m = arkhe_pqc_identity::mnemonic::ArkheMnemonic::generate().unwrap();
     let seed = m.to_seed("");
     assert_eq!(seed.as_bytes().len(), 64);
 }
@@ -64,8 +64,8 @@ fn kat_fingerprint_determinism() {
     let entropy = [0u8; 32];
     let m1 = Mnemonic::from_entropy(&entropy).unwrap();
     let m2 = Mnemonic::from_entropy(&entropy).unwrap();
-    let seed1 = arkhe_identity::mnemonic::ArkheMnemonic::from_phrase(&m1.to_string()).unwrap();
-    let seed2 = arkhe_identity::mnemonic::ArkheMnemonic::from_phrase(&m2.to_string()).unwrap();
+    let seed1 = arkhe_pqc_identity::mnemonic::ArkheMnemonic::from_phrase(&m1.to_string()).unwrap();
+    let seed2 = arkhe_pqc_identity::mnemonic::ArkheMnemonic::from_phrase(&m2.to_string()).unwrap();
     let id1 = derive_master_identity(seed1.to_seed("").as_bytes(), "test").unwrap();
     let id2 = derive_master_identity(seed2.to_seed("").as_bytes(), "test").unwrap();
     assert_eq!(id1.fingerprint, id2.fingerprint);
@@ -73,7 +73,7 @@ fn kat_fingerprint_determinism() {
 
 #[test]
 fn kat_zeroize_on_drop() {
-    let seed = arkhe_identity::mnemonic::ArkheMnemonic::from_phrase(
+    let seed = arkhe_pqc_identity::mnemonic::ArkheMnemonic::from_phrase(
         "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
     ).unwrap().to_seed("test");
     let _ptr = seed.as_bytes().as_ptr();
@@ -126,4 +126,71 @@ fn kat_verify_error_semantics() {
     let mut bad_sig = sig.clone();
     bad_sig[0] ^= 0x01;
     assert!(!pqc::ml_dsa_65_verify(&pk, msg, &bad_sig).unwrap());
+}
+
+#[test]
+fn kat_named_context_and_legacy_empty_ctx_gating() {
+    let seed = [0xCDu8; 32];
+    let (pk, sk) = pqc::ml_dsa_65_keypair_from_seed(&seed).unwrap();
+    let msg = b"ARKHE-IDENTITY-CONTEXT-TEST";
+
+    // New signatures always use FIPS204_CTX_IDENTITY_V1.
+    let named_sig = pqc::ml_dsa_65_sign(&sk, msg).unwrap();
+    assert!(pqc::ml_dsa_65_verify(&pk, msg, &named_sig).unwrap());
+
+    // Simulate a legacy empty-context signature via fips204 directly
+    // (arkhe-pqc-core rejects empty contexts fail-closed).
+    use fips204::traits::{KeyGen, Signer};
+    let (_, raw_sk) = fips204::ml_dsa_65::KG::keygen_from_seed(&seed);
+    let legacy_sig = raw_sk.try_sign_with_seed(&[0u8; 32], msg, &[]).unwrap();
+
+    #[cfg(not(feature = "legacy-empty-ctx-verify"))]
+    {
+        assert!(
+            !pqc::ml_dsa_65_verify(&pk, msg, &legacy_sig).unwrap(),
+            "legacy empty-context signature must be rejected when feature is disabled"
+        );
+    }
+
+    #[cfg(feature = "legacy-empty-ctx-verify")]
+    {
+        let before = pqc::legacy_empty_ctx_verify_count();
+        assert!(
+            pqc::ml_dsa_65_verify(&pk, msg, &legacy_sig).unwrap(),
+            "legacy empty-context signature must be accepted when dual-verify feature is enabled"
+        );
+        assert_eq!(pqc::legacy_empty_ctx_verify_count(), before + 1);
+    }
+}
+
+#[cfg(feature = "slh-dsa-recovery")]
+#[test]
+fn kat_slh_dsa_recovery_derivation_sign_verify_and_tamper_rejection() {
+    let seed = test_seed();
+
+    let (pk1, sk1) = derive_slh_dsa_recovery_keypair(&seed, "agent-root").unwrap();
+    let (pk2, sk2) = derive_slh_dsa_recovery_keypair(&seed, "agent-root").unwrap();
+    let (pk_other, _) = derive_slh_dsa_recovery_keypair(&seed, "agent-other").unwrap();
+
+    // Determinismo de derivação e isolamento por agent_id.
+    assert_eq!(pk1, pk2);
+    assert_eq!(sk1, sk2);
+    assert_ne!(pk1, pk_other);
+
+    // Comprimentos normativos FIPS 205 SLH-DSA-SHA2-128s.
+    assert_eq!(pk1.len(), 32);
+    assert_eq!(sk1.len(), 64);
+
+    // Assinatura determinística e verificação sob contexto arkhe-identity-v1.
+    let msg = b"ARKHE-SLH-DSA-RECOVERY-KAT-2026";
+    let sig = pqc::slh_dsa_sign(&sk1, msg).unwrap();
+    assert_eq!(sig.len(), 7856);
+    assert!(pqc::slh_dsa_verify(&pk1, msg, &sig).unwrap());
+
+    // Rejeição de mensagem adulterada, assinatura adulterada e chave divergente.
+    assert!(!pqc::slh_dsa_verify(&pk1, b"TAMPERED", &sig).unwrap());
+    let mut bad_sig = sig.clone();
+    bad_sig[0] ^= 0x01;
+    assert!(!pqc::slh_dsa_verify(&pk1, msg, &bad_sig).unwrap());
+    assert!(!pqc::slh_dsa_verify(&pk_other, msg, &sig).unwrap());
 }

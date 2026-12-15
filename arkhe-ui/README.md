@@ -178,13 +178,13 @@ Os primitivos de acento existem em duas variantes da **mesma matiz**: uma
 para superfície escura, outra para superfície clara. A escolha não foi
 estética — foi forçada pelo contraste medido.
 
-| Semântica    | Uso                        | Tema escuro | Tema claro | Razão (escuro)    | Razão (claro)    |
-| ------------ | -------------------------- | ----------- | ---------- | ----------------- | ---------------- |
+| Semântica    | Uso                       | Tema escuro | Tema claro | Razão (escuro)    | Razão (claro)    |
+| ------------ | ------------------------- | ----------- | ---------- | ----------------- | ---------------- |
 | `--brand`    | navegação / ação primária | `#22d3ee`   | `#0e7490`  | 11.01:1 s/ canvas | 5.13:1 s/ canvas |
-| `--skill`    | skills                     | `#2dd4bf`   | `#0f766e`  | 9.52:1 s/ painel  | 5.47:1 s/ painel |
-| `--subagent` | sub-agentes                | `#a78bfa`   | `#6d28d9`  | 6.51:1 s/ painel  | 7.10:1 s/ painel |
-| `--warning`  | aviso / parcial            | `#fbbf24`   | `#9a4a08`  | 10.61:1 s/ painel | 6.26:1 s/ painel |
-| `--danger`   | destrutivo / erro          | `#fb7185`   | `#be123c`  | 6.58:1 s/ painel  | 6.29:1 s/ painel |
+| `--skill`    | skills                    | `#2dd4bf`   | `#0f766e`  | 9.52:1 s/ painel  | 5.47:1 s/ painel |
+| `--subagent` | sub-agentes               | `#a78bfa`   | `#6d28d9`  | 6.51:1 s/ painel  | 7.10:1 s/ painel |
+| `--warning`  | aviso / parcial           | `#fbbf24`   | `#9a4a08`  | 10.61:1 s/ painel | 6.26:1 s/ painel |
+| `--danger`   | destrutivo / erro         | `#fb7185`   | `#be123c`  | 6.58:1 s/ painel  | 6.29:1 s/ painel |
 
 Critério de escolha:
 

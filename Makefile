@@ -4,15 +4,16 @@
 CC ?= gcc
 AR ?= ar
 CFLAGS ?= -std=c11 -Wall -Wextra -Werror -O2
-CPPFLAGS += -I.
+SAFETY_CSRC := crates/arkhe-safety-kernels-sys/csrc
+CPPFLAGS += -I$(SAFETY_CSRC)
 LDLIBS ?= -lm
 
 SAFETY_LIB := libarkhe_safety.a
 SAFETY_OBJS := zeno_veto.o observador_primordial.o metatron_observer_bridge.o
-SAFETY_HEADERS := safety_kernel_contract.h zeno_veto.h observador_primordial.h
+SAFETY_HEADERS := $(SAFETY_CSRC)/safety_kernel_contract.h $(SAFETY_CSRC)/zeno_veto.h $(SAFETY_CSRC)/observador_primordial.h
 
 .PHONY: test test-v5 test-v5_1 lint clean demo demo-v5_1 preflight bootstrap \
-	safety-check-headers test-safety clean-safety
+	safety-check-headers test-safety test-safety-tsan clean-safety
 
 preflight:
 	python3 tools/scripts/dev_bootstrap.py --check-only
@@ -50,13 +51,13 @@ demo-v5_1:
 $(SAFETY_LIB): $(SAFETY_OBJS)
 	$(AR) rcs $@ $^
 
-zeno_veto.o: zeno_veto.c zeno_veto.h coherence.h zeno_params.h safety_kernel_contract.h
+zeno_veto.o: $(SAFETY_CSRC)/zeno_veto.c $(SAFETY_CSRC)/zeno_veto.h $(SAFETY_CSRC)/coherence.h $(SAFETY_CSRC)/zeno_params.h $(SAFETY_CSRC)/safety_kernel_contract.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
-observador_primordial.o: observador_primordial.c observador_primordial.h coherence.h zeno_params.h safety_kernel_contract.h
+observador_primordial.o: $(SAFETY_CSRC)/observador_primordial.c $(SAFETY_CSRC)/observador_primordial.h $(SAFETY_CSRC)/coherence.h $(SAFETY_CSRC)/zeno_params.h $(SAFETY_CSRC)/safety_kernel_contract.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
-metatron_observer_bridge.o: arkhe-monorepo/bloco_517/metatron_observer_bridge.c observador_primordial.h coherence.h safety_kernel_contract.h
+metatron_observer_bridge.o: arkhe-monorepo/bloco_517/metatron_observer_bridge.c $(SAFETY_CSRC)/observador_primordial.h $(SAFETY_CSRC)/coherence.h $(SAFETY_CSRC)/safety_kernel_contract.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
 safety-check-headers:
@@ -66,9 +67,9 @@ safety-check-headers:
 	done
 
 test-safety: $(SAFETY_LIB) safety-check-headers
-	$(CC) $(CPPFLAGS) $(CFLAGS) -DZENO_UNIT_TEST zeno_veto.c -o /tmp/test_zeno $(LDLIBS)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -DOBSERVADOR_UNIT_TEST observador_primordial.c -o /tmp/test_obs $(LDLIBS)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -DARKHE_BARE_METAL -DMETATRON_UNIT_TEST metatron_unitary_kernel.c $(SAFETY_LIB) -o /tmp/test_metatron $(LDLIBS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DZENO_UNIT_TEST $(SAFETY_CSRC)/zeno_veto.c -o /tmp/test_zeno $(LDLIBS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DOBSERVADOR_UNIT_TEST $(SAFETY_CSRC)/observador_primordial.c -o /tmp/test_obs $(LDLIBS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DARKHE_BARE_METAL -DMETATRON_UNIT_TEST $(SAFETY_CSRC)/metatron_unitary_kernel.c $(SAFETY_LIB) -o /tmp/test_metatron $(LDLIBS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -DMETATRON_BRIDGE_UNIT_TEST \
 		arkhe-monorepo/bloco_517/metatron_observer_bridge.c \
 		arkhe-monorepo/bloco_517/metatron_unitary_kernel_ppu.c \
@@ -78,5 +79,9 @@ test-safety: $(SAFETY_LIB) safety-check-headers
 	/tmp/test_metatron
 	/tmp/test_bridge
 
+test-safety-tsan:
+	$(CC) $(CPPFLAGS) $(CFLAGS) -fsanitize=thread -Wno-tsan -pthread -DOBSERVADOR_CONCURRENCY_TEST observador_primordial.c -o /tmp/test_obs_tsan $(LDLIBS)
+	/tmp/test_obs_tsan
+
 clean-safety:
-	rm -f $(SAFETY_LIB) $(SAFETY_OBJS) /tmp/test_zeno /tmp/test_obs /tmp/test_metatron /tmp/test_bridge
+	rm -f $(SAFETY_LIB) $(SAFETY_OBJS) /tmp/test_zeno /tmp/test_obs /tmp/test_metatron /tmp/test_bridge /tmp/test_obs_tsan
