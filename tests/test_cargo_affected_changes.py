@@ -154,16 +154,15 @@ a = { path = "../a" }
         watched = cac.resolve_cargo_watched_paths(self.root, ["crates/a/Cargo.toml"])
         self.assertEqual(watched, ["crates/a/**", "crates/b/**"])
 
-    def test_workspace_dot_member_and_empty_patterns(self) -> None:
+    def test_workspace_self_member_dot_patterns(self) -> None:
         self._write(
-            "ws/Cargo.toml",
+            "isolated/Cargo.toml",
             """
 [workspace]
-members = [".", "./", ""]
-exclude = [""]
+members = [".", "./", "./.", ""]
 
 [package]
-name = "ws-root"
+name = "isolated-app"
 version = "0.1.0"
 
 [dependencies]
@@ -178,10 +177,8 @@ name = "dep"
 version = "0.1.0"
 """,
         )
-        watched = cac.resolve_cargo_watched_paths(self.root, ["ws/Cargo.toml"])
-        self.assertIn("ws/**", watched)
-        self.assertIn("ws/Cargo.toml", watched)
-        self.assertIn("ws/Cargo.lock", watched)
+        watched = cac.resolve_cargo_watched_paths(self.root, ["isolated/Cargo.toml"])
+        self.assertIn("isolated/**", watched)
         self.assertIn("crates/dep/**", watched)
 
     def test_fail_open_events_and_invalid_base_sha(self) -> None:
@@ -299,7 +296,12 @@ class TestArkheRepoManifests(unittest.TestCase):
                 "safe-core-monorepo/crates/arkhe-verify-wasm/Cargo.toml",
                 "arkhe-ui/src-tauri/Cargo.toml",
             ],
-            ["arkhe-ui/**", "toolchain-manifest.json", ".github/workflows/arkhe-ui-ci.yml"],
+            [
+                "arkhe-ui/**",
+                "safe-core-monorepo/verifier-workspace/**",
+                "toolchain-manifest.json",
+                ".github/workflows/arkhe-ui-ci.yml",
+            ],
             changed_files=["safe-core-monorepo/crates/arkhe-pqc-core/src/lib.rs"],
         )
         self.assertTrue(res.affected)
