@@ -270,6 +270,21 @@ pub fn canonical_proposal_digest(msg: &CognitiveProposal) -> [u8; 32] {
     push_u32(&mut buf, msg.confidence_bps);
     push_str(&mut buf, &msg.model_id);
     push_i64(&mut buf, msg.created_at_unix);
+    for opt in [
+        msg.goal_drift_e6,
+        msg.preference_consistency_e6,
+        msg.meta_train_loss_e6,
+        msg.meta_eval_loss_e6,
+        msg.causal_intervention_error_e6,
+    ] {
+        match opt {
+            Some(v) => {
+                buf.push(1);
+                push_u64(&mut buf, v);
+            }
+            None => buf.push(0),
+        }
+    }
     blake3_domain(DOMAIN_COGNITIVE_PROPOSAL, &buf)
 }
 
@@ -693,6 +708,11 @@ mod tests {
             canonical_digest: vec![],
             signer_public_key: vec![],
             signature: vec![],
+            goal_drift_e6: Some(10_000),
+            preference_consistency_e6: Some(920_000),
+            meta_train_loss_e6: Some(100_000),
+            meta_eval_loss_e6: Some(140_000),
+            causal_intervention_error_e6: Some(10_000),
         };
         let d_prop = sign_proposal(&mut proposal, &k2);
         assert_eq!(
@@ -806,6 +826,11 @@ mod tests {
             canonical_digest: vec![],
             signer_public_key: vec![],
             signature: vec![],
+            goal_drift_e6: None,
+            preference_consistency_e6: None,
+            meta_train_loss_e6: None,
+            meta_eval_loss_e6: None,
+            causal_intervention_error_e6: None,
         };
         let d_prop = sign_proposal(&mut proposal, &throwaway);
         assert!(matches!(
