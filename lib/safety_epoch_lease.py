@@ -289,9 +289,7 @@ class SafetyEpochLeaseVerifier:
 
         for sig_entry in lease.signatures:
             if sig_entry.key_id in seen_key_ids:
-                raise SafetyLeaseError(
-                    "INVALID_SIGNATURE", f"duplicate key_id={sig_entry.key_id}"
-                )
+                raise SafetyLeaseError("INVALID_SIGNATURE", f"duplicate key_id={sig_entry.key_id}")
             seen_key_ids.add(sig_entry.key_id)
 
             trusted_vk = self.trusted_keys.get(sig_entry.key_id)
@@ -328,9 +326,7 @@ class SafetyEpochLeaseVerifier:
             )
 
         if lease.local_estop_revoked:
-            raise SafetyLeaseError(
-                "LOCAL_ESTOP_REVOKED", lease.revocation_reason or "local_estop"
-            )
+            raise SafetyLeaseError("LOCAL_ESTOP_REVOKED", lease.revocation_reason or "local_estop")
         if lease.global_estop:
             raise SafetyLeaseError("GLOBAL_ESTOP_ACTIVE", "global E-stop flag is active")
         if lease.safety_veto_active:

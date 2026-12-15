@@ -193,3 +193,12 @@ def test_from_env_discovery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
         assert engine.query_global_estop_status().is_nominal is True
     finally:
         server.close()
+
+
+def test_is_execution_allowed_fails_closed_without_gateway(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv(SAFETY_GATEWAY_ADMIN_SOCKET_ENV, raising=False)
+    engine = KernelIsolationEngine()
+    assert engine.gateway_client is None
+    assert engine.is_execution_allowed() is False

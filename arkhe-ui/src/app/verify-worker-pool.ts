@@ -5,12 +5,13 @@
  * can instantiate or mock worker pools without pulling WASM glue onto the main thread.
  * Re-exported from `verify-adapter.ts`.
  */
-import type {
-  AttestationReport,
-  OvbVerificationReport,
-  TrustRootValidation,
-  VerifyWorkerRequest,
-  VerifyWorkerResponse,
+import {
+  type AttestationReport,
+  extractTransferableBuffers,
+  type OvbVerificationReport,
+  type TrustRootValidation,
+  type VerifyWorkerRequest,
+  type VerifyWorkerResponse,
 } from './verify-protocol';
 import type { VerifyApi, VerifyRequestOptions, WorkerLike } from './verify-worker-supervisor';
 
@@ -95,6 +96,7 @@ export function createWorkerVerifyApi(
     const sendRequest = <T>(
       makeEntry: (resolve: (value: T) => void, reject: (error: Error) => void) => PendingRequest,
       makeMessage: (id: number) => VerifyWorkerRequest,
+      options?: VerifyRequestOptions,
     ): Promise<T> => {
       if (disposed) {
         return Promise.reject(new Error('O verificador WASM foi encerrado.'));
@@ -103,7 +105,18 @@ export function createWorkerVerifyApi(
       return new Promise<T>((resolve, reject) => {
         pending.set(id, makeEntry(resolve, reject));
         try {
-          worker.postMessage(makeMessage(id));
+          const message = makeMessage(id);
+          const transfer =
+            options?.transfer === true &&
+            (message.type === 'verify-ovb' || message.type === 'tamper-ovb') &&
+            message.bundleBytes instanceof Uint8Array
+              ? extractTransferableBuffers(message.bundleBytes)
+              : [];
+          if (transfer.length > 0) {
+            worker.postMessage(message, transfer);
+          } else {
+            worker.postMessage(message);
+          }
         } catch (error: unknown) {
           pending.delete(id);
           reject(error instanceof Error ? error : new Error(String(error)));
@@ -127,6 +140,7 @@ export function createWorkerVerifyApi(
                 typeof optionsOrLocale === 'string'
                   ? optionsOrLocale.trim()
                   : optionsOrLocale?.locale?.trim();
+              const options = typeof optionsOrLocale === 'string' ? undefined : optionsOrLocale;
               return sendRequest<OvbVerificationReport>(
                 (resolve, reject) => ({ kind: 'ovb', resolve, reject }),
                 (id) => ({
@@ -136,12 +150,14 @@ export function createWorkerVerifyApi(
                   ...(trustRootJson !== undefined ? { trustRootJson } : {}),
                   ...(locale ? { locale } : {}),
                 }),
+                options,
               );
             },
-            tamperOvbReceiptByte: (bundleBytes, receiptIndex) =>
+            tamperOvbReceiptByte: (bundleBytes, receiptIndex, options) =>
               sendRequest<Uint8Array>(
                 (resolve, reject) => ({ kind: 'tamper', resolve, reject }),
                 (id) => ({ type: 'tamper-ovb', id, bundleBytes, receiptIndex }),
+                options,
               ),
             validateTrustRoot: (trustRootJson) =>
               sendRequest<TrustRootValidation>(
@@ -525,6 +541,7 @@ export class VerifyWorkerPool {
   async verifyOvbBundle(
     bundleBytes: Uint8Array,
     trustRootJson?: string,
+    options?: VerifyRequestOptions,
   ): Promise<OvbVerificationReport> {
     if (this._disposed) {
       throw new Error('O pool de workers WASM foi encerrado.');
@@ -536,7 +553,7 @@ export class VerifyWorkerPool {
       if (this._disposed || slot.dead) {
         throw new Error('Verificação cancelada: o pool de workers WASM foi encerrado.');
       }
-      return await api.verifyOvbBundle(bundleBytes, trustRootJson);
+      return await api.verifyOvbBundle(bundleBytes, trustRootJson, options);
     } catch (error: unknown) {
       if (slot.dead) {
         this.removeSlot(slot);
@@ -562,7 +579,7 @@ export class VerifyWorkerPool {
     }
     return runBatchWithVerifier(
       items,
-      (bytes, trustRootJson) => this.verifyOvbBundle(bytes, trustRootJson),
+      (bytes, trustRootJson) => this.verifyOvbBundle(bytes, trustRootJson, { transfer: true }),
       {
         ...options,
         concurrency: effectiveConcurrency,

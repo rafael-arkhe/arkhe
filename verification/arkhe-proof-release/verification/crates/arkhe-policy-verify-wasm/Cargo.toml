@@ -9,6 +9,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 arkhe-auth-md = { path = "../../../integration/auth-md", default-features = false }
+arkhe-mmr = { path = "../../../../../safe-core-monorepo/crates/arkhe-mmr" }
 ed25519-dalek = "2.2.0"
 arkhe-verify-core = { workspace = true, features = ["wasm-verifier"] }
 arkhe-verify-primitives = { path = "../../../../../safe-core-monorepo/crates/arkhe-verify-primitives", features = ["ml-dsa-65"] }
