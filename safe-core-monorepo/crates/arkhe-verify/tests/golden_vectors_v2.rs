@@ -149,11 +149,12 @@ fn golden_v2_ml_dsa_65_contexts_and_tee_policies_hold_standalone() {
         verify_signature_for_suite(CryptoSuite::V2Pqc, payload, &hybrid_sig, &pk_hex, &trust);
     assert!(hybrid_report.ok, "v2-pqc: {:?}", hybrid_report.error);
 
-    let empty_ctx_sig = sk
-        .sign_deterministic(payload, b"")
-        .expect("assinatura contexto vazio");
+    assert!(
+        sk.sign_deterministic(payload, b"").is_err(),
+        "assinatura com contexto FIPS 204 vazio deve ser rejeitada fail-closed"
+    );
     let empty_ctx_report =
-        verify_ml_dsa_65_with_context(payload, &empty_ctx_sig, &pk_hex, &trust, b"");
+        verify_ml_dsa_65_with_context(payload, &hybrid_sig, &pk_hex, &trust, b"");
     assert!(
         !empty_ctx_report.ok,
         "contexto FIPS 204 vazio deve ser rejeitado fail-closed"

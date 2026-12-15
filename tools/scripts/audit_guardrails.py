@@ -71,11 +71,10 @@ IGNORED_LINT_SCAN_DIRS = frozenset(
         "vendor",
         "evidence",
         "evals",
-        "iteration-2",
-        "akash",
-        "review",
-        "fixtures",
-        "test_fixtures",
+        ".next",
+        ".turbo",
+        "out",
+        "coverage",
     }
 )
 CONFLICT_SKIP_DIRS = frozenset(
