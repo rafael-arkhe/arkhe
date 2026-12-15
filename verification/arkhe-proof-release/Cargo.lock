@@ -232,15 +232,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "arkhe-agent"
-version = "0.1.0"
-dependencies = [
- "arkhe-cognition-sdk",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "arkhe-agi-lean-bridge"
 version = "0.1.0"
 source = "git+https://github.com/rafael-arkhe/arkhe-chain.git?rev=2ba2a06f34ad1fc8d196eaa54e490bcde37bfd59#2ba2a06f34ad1fc8d196eaa54e490bcde37bfd59"
@@ -262,13 +253,6 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
-]
-
-[[package]]
-name = "arkhe-cognition-sdk"
-version = "0.1.0"
-dependencies = [
- "arkhe-core",
 ]
 
 [[package]]

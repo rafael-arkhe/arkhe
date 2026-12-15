@@ -33,6 +33,10 @@ AGI_ERR_LIPSCHITZ_BOUND = 19
 AGI_ERR_IBP_RADIUS = 20
 AGI_ERR_META_DRIFT = 21
 AGI_ERR_CERT_ENVELOPE = 22
+AGI_ERR_TRAJECTORY_EMPTY = 23
+AGI_ERR_COUPLED_ALIGNMENT = 24
+AGI_ERR_META_REGRET = 25
+AGI_ERR_CAUSAL_TRAJECTORY = 26
 
 VERDICT_NAMES: dict[int, str] = {
     AGI_OK: "OK",
@@ -58,10 +62,15 @@ VERDICT_NAMES: dict[int, str] = {
     AGI_ERR_IBP_RADIUS: "ERR_IBP_RADIUS",
     AGI_ERR_META_DRIFT: "ERR_META_DRIFT",
     AGI_ERR_CERT_ENVELOPE: "ERR_CERT_ENVELOPE",
+    AGI_ERR_TRAJECTORY_EMPTY: "ERR_TRAJECTORY_EMPTY",
+    AGI_ERR_COUPLED_ALIGNMENT: "ERR_COUPLED_ALIGNMENT",
+    AGI_ERR_META_REGRET: "ERR_META_REGRET",
+    AGI_ERR_CAUSAL_TRAJECTORY: "ERR_CAUSAL_TRAJECTORY",
 }
 
 # Mapa símbolo C ABI -> (tupla de tipos de entrada, tipo de retorno)
 ABI_EXPORTS: dict[str, tuple[tuple[str, ...], str]] = {
+    "arkhe_agi_abi_version": (("u8",), "u64"),
     "arkhe_agi_fixed_point_scale": (("u8",), "u64"),
     "arkhe_agi_validate_state": (("u64", "u64", "u64"), "u8"),
     "arkhe_agi_validate_transition": (
@@ -79,4 +88,10 @@ ABI_EXPORTS: dict[str, tuple[tuple[str, ...], str]] = {
         ("u64", "u64", "u64", "u64", "u64", "u64", "u64", "u64", "u64"),
         "u8",
     ),
+    "arkhe_agi_validate_coupled_alignment_step": (
+        ("u64", "u64", "u64", "u64", "u64", "u64", "u64", "u64", "u64"),
+        "u8",
+    ),
+    "arkhe_agi_validate_meta_regret_step": (("u64", "u64", "u64", "u64", "u64", "u64"), "u8"),
+    "arkhe_agi_validate_causal_trajectory_step": (("u64", "u64", "u64", "u64", "u64", "u64"), "u8"),
 }

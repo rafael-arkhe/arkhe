@@ -13,7 +13,7 @@ doctest = false
 
 [dependencies]
 arkhe-safety-lease-core = { path = "../arkhe-safety-lease-core" }
-pyo3 = { version = "0.23", features = ["extension-module", "abi3-py311"] }
+pyo3 = { version = "0.29", features = ["extension-module", "abi3-py311"] }
 
 [lints]
 workspace = true

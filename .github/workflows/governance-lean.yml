@@ -11,16 +11,19 @@ on:
     paths:
       - "src/Governance/**"
       - ".github/workflows/governance-lean.yml"
-      - "arpa_randcast.c"
-      - "cluster_client.c"
-      - "likelihood_kernel.c"
-      - "thermodynamics_kernel.c"
-      - "metatron_unitary_kernel.c"
-      - "observador_primordial.c"
-      - "zeno_veto.c"
-      - "coherence.h"
+      - "archive/c-kernels/arpa_randcast.c"
+      - "archive/c-kernels/cluster_client.c"
+      - "archive/c-kernels/likelihood_kernel.c"
+      - "archive/c-kernels/thermodynamics_kernel.c"
+      - "crates/arkhe-safety-kernels-sys/csrc/metatron_unitary_kernel.c"
+      - "crates/arkhe-safety-kernels-sys/csrc/observador_primordial.c"
+      - "crates/arkhe-safety-kernels-sys/csrc/observador_primordial.h"
+      - "crates/arkhe-safety-kernels-sys/csrc/safety_kernel_contract.h"
+      - "crates/arkhe-safety-kernels-sys/csrc/zeno_veto.c"
+      - "crates/arkhe-safety-kernels-sys/csrc/zeno_veto.h"
+      - "crates/arkhe-safety-kernels-sys/csrc/coherence.h"
       - "zeno_params.json"
-      - "zeno_params.h"
+      - "crates/arkhe-safety-kernels-sys/csrc/zeno_params.h"
       - "agi_params.json"
       - "agi_kernel_abi.json"
       - "agi_validators.py"
@@ -41,12 +44,7 @@ on:
       - "tools/scripts/sync_agi_params.py"
       - "governance_validators.py"
       - "cluster_client.py"
-      - "arpa_randcast.c"
-      - "cluster_client.c"
-      - "likelihood_kernel.c"
-      - "thermodynamics_kernel.c"
       - "tests/governance/**"
-      - "tests/test_governance_validators.py"
       - "tests/test_governance_parity.py"
       - "tests/test_sync_params.py"
   pull_request:
@@ -54,16 +52,19 @@ on:
     paths:
       - "src/Governance/**"
       - ".github/workflows/governance-lean.yml"
-      - "arpa_randcast.c"
-      - "cluster_client.c"
-      - "likelihood_kernel.c"
-      - "thermodynamics_kernel.c"
-      - "metatron_unitary_kernel.c"
-      - "observador_primordial.c"
-      - "zeno_veto.c"
-      - "coherence.h"
+      - "archive/c-kernels/arpa_randcast.c"
+      - "archive/c-kernels/cluster_client.c"
+      - "archive/c-kernels/likelihood_kernel.c"
+      - "archive/c-kernels/thermodynamics_kernel.c"
+      - "crates/arkhe-safety-kernels-sys/csrc/metatron_unitary_kernel.c"
+      - "crates/arkhe-safety-kernels-sys/csrc/observador_primordial.c"
+      - "crates/arkhe-safety-kernels-sys/csrc/observador_primordial.h"
+      - "crates/arkhe-safety-kernels-sys/csrc/safety_kernel_contract.h"
+      - "crates/arkhe-safety-kernels-sys/csrc/zeno_veto.c"
+      - "crates/arkhe-safety-kernels-sys/csrc/zeno_veto.h"
+      - "crates/arkhe-safety-kernels-sys/csrc/coherence.h"
       - "zeno_params.json"
-      - "zeno_params.h"
+      - "crates/arkhe-safety-kernels-sys/csrc/zeno_params.h"
       - "agi_params.json"
       - "agi_kernel_abi.json"
       - "agi_validators.py"
@@ -84,12 +85,7 @@ on:
       - "tools/scripts/sync_agi_params.py"
       - "governance_validators.py"
       - "cluster_client.py"
-      - "arpa_randcast.c"
-      - "cluster_client.c"
-      - "likelihood_kernel.c"
-      - "thermodynamics_kernel.c"
       - "tests/governance/**"
-      - "tests/test_governance_validators.py"
       - "tests/test_governance_parity.py"
       - "tests/test_sync_params.py"
 
@@ -151,11 +147,10 @@ jobs:
             --lean-libdir "${LEAN_LIBDIR}" \
             --gov-lib "${GOV_LIB}"
 
-      - name: Run Python ctypes validator selftests, parity suite, and integration tests
+      - name: Run Lean-C governance parity suite
         run: |
           set -euo pipefail
-          python3 toon_ledger.py
-          python3 likelihood_analysis.py
-          python3 cluster_client.py
-          python3 -m unittest discover -s tests -p test_governance_validators.py -v
+          # Root Python validator scripts (toon_ledger.py, likelihood_analysis.py,
+          # cluster_client.py, governance_validators.py) were migrated to
+          # rafael-arkhe/arkhe-chain (python/arkhe-validators/) in commit 8064460a.
           python3 -m unittest discover -s tests -p test_governance_parity.py -v

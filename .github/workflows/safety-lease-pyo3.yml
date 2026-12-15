@@ -43,7 +43,6 @@ jobs:
           python-version: "3.12"
 
       - name: Run Rust unit tests for arkhe-safety-lease-core
-        working-directory: safe-core-monorepo
         run: cargo test -p arkhe-safety-lease-core -- --nocapture
 
       - name: Build PyO3 wheel via maturin (${{ matrix.target }})
