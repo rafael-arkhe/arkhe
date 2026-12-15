@@ -20,7 +20,8 @@ use arkhe_agi_daemon::{
     UnconfiguredArkheChainAdapter,
 };
 use arkhe_agi_lean_bridge::{
-    AgiCausalInterventionMetrics, AgiMetaGeneralizationMetrics, AgiPreferenceConsistencyMetrics,
+    AgiCausalInterventionMetrics, AgiCausalTrajectoryStep, AgiCoupledAlignmentStep,
+    AgiMetaGeneralizationMetrics, AgiMetaRegretStep, AgiPreferenceConsistencyMetrics,
     AgiRsiStepDeltaBounds, AgiRsiStepDeltaMetrics, AgiStateMetrics, AgiTransitionMetrics,
     AgiVerdictCode,
 };
@@ -77,6 +78,25 @@ impl FormalTransitionValidator for AlwaysOkValidator {
         &self,
         _metrics: &AgiCausalInterventionMetrics,
     ) -> AgiVerdictCode {
+        AgiVerdictCode::Ok
+    }
+
+    fn validate_coupled_alignment_trajectory(
+        &self,
+        _steps: &[AgiCoupledAlignmentStep],
+    ) -> AgiVerdictCode {
+        AgiVerdictCode::Ok
+    }
+
+    fn validate_meta_regret_trajectory(
+        &self,
+        _steps: &[AgiMetaRegretStep],
+        _regret_budget_e6: u64,
+    ) -> AgiVerdictCode {
+        AgiVerdictCode::Ok
+    }
+
+    fn validate_causal_trajectory(&self, _steps: &[AgiCausalTrajectoryStep]) -> AgiVerdictCode {
         AgiVerdictCode::Ok
     }
 }

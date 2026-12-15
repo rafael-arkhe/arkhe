@@ -75,9 +75,9 @@ export interface GgufWorkbenchViewProps {
   onAddOrUpdateModel: (model: GgufSessionModel) => void;
   onSelectModel: (id: string) => void;
   defaultTrustRootJson: string;
-  /** Optional WASM verifier API for key count badge validation in the trust root summary strip. */
+  /** Optional WASM verifier API for validating the active trust root profile in the summary strip. */
   verifyApi?: VerifyApi | null;
-  /** Callback to navigate to the dedicated Trust Roots tab. */
+  /** Callback to open the global TrustRootDrawer. */
   onOpenTrustRoots?: () => void;
   /** Permite sobrescrever a detecção nativa em testes unitários. */
   isNativeAvailable?: boolean;
@@ -175,6 +175,11 @@ export function GgufWorkbenchView({
     () => models.find((m) => m.id === selectedModelId) ?? models[0] ?? null,
     [models, selectedModelId],
   );
+
+  const effectiveTrustRootJson =
+    trustRootContext?.activeProfile.trustRootJson ??
+    selectedModel?.trustRootJson ??
+    defaultTrustRootJson;
 
   // Reset search query when switching between models via event handler
   const handleSelectModel = useCallback(
@@ -291,11 +296,6 @@ export function GgufWorkbenchView({
     [selectedModel, catalog, onAddOrUpdateModel],
   );
 
-  const activeTrustRootJson =
-    trustRootContext?.activeProfile.trustRootJson ??
-    selectedModel?.trustRootJson ??
-    defaultTrustRootJson;
-
   const onVerifyAttestation = useCallback(
     async (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
@@ -304,7 +304,7 @@ export function GgufWorkbenchView({
       const result = await verifyModelAttestation(
         selectedModel.inspection.path,
         selectedModel.attestationJson,
-        activeTrustRootJson,
+        effectiveTrustRootJson,
         catalog,
       );
       if (!mountedRef.current) return;
@@ -330,7 +330,7 @@ export function GgufWorkbenchView({
     },
     [
       selectedModel,
-      activeTrustRootJson,
+      effectiveTrustRootJson,
       nativeAvailable,
       verifyingAttestation,
       catalog,
@@ -787,8 +787,8 @@ export function GgufWorkbenchView({
                     <ActiveTrustRootStrip
                       verifyApi={verifyApi}
                       onOpenTrustRoots={onOpenTrustRoots}
-                      fallbackTrustRootJson={activeTrustRootJson}
-                      testIdPrefix="gguf"
+                      fallbackTrustRootJson={effectiveTrustRootJson}
+                      testIdPrefix="gguf-active-trust-root"
                     />
 
                     <div className="gguf-attestation__actions">
@@ -800,7 +800,7 @@ export function GgufWorkbenchView({
                           !nativeAvailable ||
                           verifyingAttestation ||
                           selectedModel.attestationJson.trim() === '' ||
-                          activeTrustRootJson.trim() === ''
+                          effectiveTrustRootJson.trim() === ''
                         }
                       >
                         <ShieldCheck size={16} strokeWidth={1.75} aria-hidden="true" />

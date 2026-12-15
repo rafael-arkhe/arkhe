@@ -167,7 +167,11 @@ jobs:
               case "$file" in
                 Cargo.toml|\
                 Cargo.lock|\
+                crates/*|\
                 kernel/*|\
+                arkhe-potts/*|\
+                arkhe-saturon/*|\
+                arkhe-soc-tlm/*|\
                 projects/arkhe-sagemaker-proxy/*|\
                 .github/workflows/root-rust-tests.yml)
                   root_rust=true
@@ -196,16 +200,9 @@ jobs:
 
               case "$file" in
                 Makefile|\
-                coherence.h|\
-                safety_kernel_contract.h|\
-                zeno_params.h|\
+                crates/arkhe-safety-kernels-sys/*|\
                 zeno_params.json|\
                 tools/scripts/sync_zeno_params.py|\
-                zeno_veto.h|\
-                zeno_veto.c|\
-                observador_primordial.h|\
-                observador_primordial.c|\
-                metatron_unitary_kernel.c|\
                 arkhe-monorepo/bloco_517/metatron_observer_bridge.c|\
                 .github/workflows/c-safety-kernels.yml)
                   c_safety_kernels=true

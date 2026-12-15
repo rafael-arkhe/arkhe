@@ -8,8 +8,11 @@ readme = "README.md"
 
 [dependencies]
 nalgebra = { workspace = true }
-thiserror = { workspace = true }
+thiserror = "2.0"
 serde = { workspace = true }
 
 [dev-dependencies]
 approx = "0.5"
+
+[lints]
+workspace = true

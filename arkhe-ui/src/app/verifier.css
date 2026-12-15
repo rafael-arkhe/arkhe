@@ -682,7 +682,7 @@
   justify-content: space-between;
   gap: 0.75rem;
   font-size: 0.8125rem;
-  color: var(--fg-muted);
+  color: var(--text-secondary);
 }
 
 .ovb-folder-intake-notice__text {
@@ -3836,8 +3836,62 @@
 
 .ovb-drawer-editor__validation {
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.375rem;
   min-height: 1.5rem;
+}
+
+.ovb-drawer-readonly {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.ovb-drawer-readonly__textarea {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  line-height: 1.5;
+  background-color: var(--panel);
+  color: var(--text-primary);
+  cursor: default;
+}
+
+.ovb-drawer-readonly__notice {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.ovb-drawer-readonly__duplicate-btn {
+  width: 100%;
+  justify-content: center;
+}
+
+.ovb-drawer-diagnostic-callout {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 0.625rem 0.75rem;
+  border-radius: 0.5rem;
+  border: 1px solid color-mix(in srgb, var(--status-error-fg) 35%, transparent);
+  background-color: var(--status-error-bg);
+  color: var(--status-error-fg);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+
+.ovb-drawer-diagnostic-callout__icon {
+  flex-shrink: 0;
+  margin-top: 0.125rem;
+}
+
+.ovb-drawer-diagnostic-callout__text {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .ovb-drawer-editor__actions {

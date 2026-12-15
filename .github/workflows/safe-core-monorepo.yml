@@ -50,7 +50,7 @@ jobs:
     timeout-minutes: 45
     defaults:
       run:
-        working-directory: safe-core-monorepo
+        working-directory: .
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -63,30 +63,34 @@ jobs:
           from pathlib import Path
 
           with Path("Cargo.toml").open("rb") as fh:
-              members = {m.rstrip("/") for m in tomllib.load(fh)["workspace"].get("members", [])}
+              members = {
+                  m.rstrip("/")
+                  for m in tomllib.load(fh)["workspace"].get("members", [])
+                  if m.startswith("safe-core-monorepo/crates/")
+              }
 
           disk_dirs = {
-              f"crates/{p.name}"
-              for p in Path("crates").iterdir()
-              if p.is_dir()
+              f"safe-core-monorepo/crates/{p.name}"
+              for p in Path("safe-core-monorepo/crates").iterdir()
+              if p.is_dir() and (p / "Cargo.toml").is_file()
           }
 
           orphaned = sorted(disk_dirs - members)
           missing = sorted(members - disk_dirs)
 
           if orphaned:
-              print("::error::Orphaned directories under safe-core-monorepo/crates/ missing from [workspace].members:")
+              print("::error::Orphaned directories under safe-core-monorepo/crates/ missing from root [workspace].members:")
               for d in orphaned:
                   print(f"  - {d}")
           if missing:
-              print("::error::Workspace members in safe-core-monorepo/Cargo.toml missing from safe-core-monorepo/crates/:")
+              print("::error::Workspace members in root Cargo.toml missing from safe-core-monorepo/crates/:")
               for m in missing:
                   print(f"  - {m}")
 
           if orphaned or missing:
               sys.exit(1)
 
-          print(f"ok: {len(members)} crate directories match [workspace].members in safe-core-monorepo/Cargo.toml")
+          print(f"ok: {len(members)} crate directories match [workspace].members in root Cargo.toml")
           PY
       - name: Verify Lean AGIKernel verdict code parity with Rust bridge
         run: python3 ../tools/scripts/check_lean_bridge_verdict_parity.py
@@ -95,12 +99,22 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: safe-core-monorepo -> target
-      - name: Check workspace with warnings denied
+          workspaces: . -> target
+      - name: Check safe-core-monorepo crates with warnings denied
         env:
           RUSTFLAGS: "-D warnings"
-        run: cargo check --workspace
-      - name: Test workspace with warnings denied
+        run: |
+          set -euo pipefail
+          mapfile -t pkgs < <(python3 -c 'import tomllib, pathlib; print("\n".join(sorted(tomllib.loads(p.read_text())["package"]["name"] for p in pathlib.Path("safe-core-monorepo/crates").glob("*/Cargo.toml"))))')
+          args=()
+          for pkg in "${pkgs[@]}"; do args+=(-p "$pkg"); done
+          cargo check "${args[@]}"
+      - name: Test safe-core-monorepo crates with warnings denied
         env:
           RUSTFLAGS: "-D warnings"
-        run: cargo test --workspace --no-fail-fast
+        run: |
+          set -euo pipefail
+          mapfile -t pkgs < <(python3 -c 'import tomllib, pathlib; print("\n".join(sorted(tomllib.loads(p.read_text())["package"]["name"] for p in pathlib.Path("safe-core-monorepo/crates").glob("*/Cargo.toml"))))')
+          args=()
+          for pkg in "${pkgs[@]}"; do args+=(-p "$pkg"); done
+          cargo test "${args[@]}" --no-fail-fast
