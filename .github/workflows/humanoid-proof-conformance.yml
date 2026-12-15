@@ -35,6 +35,21 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Verify humanoid spec.lock.json (fail-closed)
+        run: python3 scripts/verify_spec_lock.py
+
+      - name: Verify zero duplicate versions of arkhe-verify-core and arkhe-mmr
+        working-directory: verification/arkhe-proof-release
+        run: |
+          set -euo pipefail
+          DUPLICATES=$(cargo tree --locked -d --depth 0 | grep -E '^(arkhe-verify-core|arkhe-mmr) ' || true)
+          if [[ -n "$DUPLICATES" ]]; then
+            echo "FAIL_CLOSED: versões duplicadas detectadas em cargo tree -d:" >&2
+            echo "$DUPLICATES" >&2
+            exit 1
+          fi
+          echo "OK: zero duplicatas de arkhe-verify-core e arkhe-mmr."
+
       - name: Run ProofReleaseVerifier generator unit tests
         run: python3 -B -m unittest discover -s tests -p "test_proof_release_conformance_audit.py" -v
 

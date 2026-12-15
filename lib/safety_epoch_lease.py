@@ -1,16 +1,15 @@
 """
-Canonical SafetyEpochLease verifier and fast-read shared-memory bus for Python runtimes.
+Canonical SafetyEpochLease v2 verifier and fast-read shared-memory bus for Python runtimes.
 
-Byte-for-byte compatible with:
-- Rust `arkhe-chain/kernel/arkhe-kernel/src/safety_lease.rs`
-- Rust `quadratic-agi/arkhe-jules/crates/arkhe-jules-safety-sidecar/src/lease.rs`
+Delegates canonical binary encoding (`ARKHE:SAFETY:EPOCH_LEASE:v2\0`) directly to the
+compiled Rust PyO3 extension `_arkhe_safety_lease_core` (`arkhe-safety-lease-core`)
+in strict fail-closed mode.
 """
 
 from __future__ import annotations
 
 import json
 import os
-import struct
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -22,11 +21,36 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PublicKey,
 )
 
-SAFETY_EPOCH_LEASE_DOMAIN = b"ARKHE:SAFETY:EPOCH_LEASE:v1\x00"
-SAFETY_EPOCH_LEASE_VERSION = 1
+try:
+    import _arkhe_safety_lease_core as _native_lease_core
+except ImportError as _exc:
+    _native_lease_core = None
+    _native_lease_import_error: Exception | None = _exc
+else:
+    _native_lease_import_error = None
+
+SAFETY_EPOCH_LEASE_DOMAIN = (
+    _native_lease_core.SAFETY_EPOCH_LEASE_DOMAIN
+    if _native_lease_core is not None
+    else b"ARKHE:SAFETY:EPOCH_LEASE:v2\x00"
+)
+SAFETY_EPOCH_LEASE_VERSION = (
+    int(_native_lease_core.SAFETY_EPOCH_LEASE_VERSION)
+    if _native_lease_core is not None
+    else 2
+)
 DEFAULT_MAX_CLOCK_SKEW_SECS = 5
 DEFAULT_SAFETY_LEASE_BUS_PATH = "/dev/shm/arkhe-safety-epoch-lease.json"
 SAFETY_LEASE_BUS_PATH_ENV = "ARKHE_SAFETY_LEASE_PATH"
+
+
+def _require_native_lease_core():
+    if _native_lease_core is None:
+        raise SafetyLeaseError(
+            "NATIVE_EXTENSION_UNAVAILABLE",
+            f"FAIL_CLOSED: PyO3 wheel _arkhe_safety_lease_core ausente ou incompatível: {_native_lease_import_error}",
+        )
+    return _native_lease_core
 
 
 class SafetyLeaseError(RuntimeError):
@@ -84,33 +108,26 @@ class SafetyEpochLease:
     signatures: list[LeaseSignature] = field(default_factory=list)
 
     def canonical_signing_bytes(self) -> bytes:
-        """Exact canonical binary payload matching Rust `SafetyEpochLease::canonical_signing_bytes`."""
-        juno_hash_bytes = self.juno_block_hash.encode("utf-8")
-        evm_proof_bytes = self.evm_proof_hash.encode("utf-8")
-        parts = [
-            SAFETY_EPOCH_LEASE_DOMAIN,
-            struct.pack(
-                "<IQQQ",
+        """Exact canonical v2 binary payload delegated to Rust `arkhe-safety-lease-core` via PyO3."""
+        native = _require_native_lease_core()
+        return bytes(
+            native.canonical_signing_bytes(
                 self.version,
                 self.epoch_id,
                 self.juno_block_height,
                 self.juno_block_time_secs,
-            ),
-            struct.pack("<I", len(juno_hash_bytes)),
-            juno_hash_bytes,
-            struct.pack("<I", len(evm_proof_bytes)),
-            evm_proof_bytes,
-            struct.pack(
-                "<BBQQQI",
-                1 if self.global_estop else 0,
-                1 if self.safety_veto_active else 0,
+                self.juno_block_hash,
+                self.evm_proof_hash,
+                self.global_estop,
+                self.safety_veto_active,
+                self.local_estop_revoked,
+                self.revocation_reason,
                 self.issued_at_unix_secs,
                 self.ttl_secs,
                 self.max_clock_skew_secs,
                 self.threshold,
-            ),
-        ]
-        return b"".join(parts)
+            )
+        )
 
     def sign_with(self, key_id: str, private_key: Ed25519PrivateKey) -> None:
         payload = self.canonical_signing_bytes()

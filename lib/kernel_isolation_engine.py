@@ -5,6 +5,8 @@ traffic shaping, kill switch, probes temporais, e witnesses de transicao.
 Deities: Proteus, Janus, Hecate, Morpheus
 """
 
+from __future__ import annotations
+
 import hashlib
 import json
 import os
@@ -304,6 +306,11 @@ class GlobalEStopStatus:
             error=f"FAIL_CLOSED: {reason}",
             fail_closed=True,
         )
+
+
+SAFETY_GATEWAY_ADMIN_SOCKET_ENV = "ARKHE_SAFETY_GATEWAY_ADMIN_SOCKET"
+SAFETY_GATEWAY_TIMEOUT_MS_ENV = "ARKHE_SAFETY_GATEWAY_TIMEOUT_MS"
+DEFAULT_SAFETY_GATEWAY_TIMEOUT_MS = 2000
 
 
 class SafetyGatewayClient:

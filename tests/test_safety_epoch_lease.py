@@ -214,6 +214,40 @@ class TestSafetyEpochLease(unittest.TestCase):
             verifier.verify_from_bus()
         self.assertEqual(ctx.exception.code, "CORRUPTED")
 
+        # 8. Stripping local_estop_revoked or altering revocation_reason invalidates v2 signature
+        self.assertEqual(SAFETY_EPOCH_LEASE_VERSION, 2)
+        revoked = make_lease(
+            height=504,
+            epoch_id=14,
+            issued_at=now_unix,
+            ttl_secs=10,
+            key_id="dist-v1",
+            private_key=self.k1,
+            local_estop_revoked=True,
+        )
+        self.assertTrue(
+            revoked.canonical_signing_bytes().startswith(b"ARKHE:SAFETY:EPOCH_LEASE:v2\x00")
+        )
+        revoked.local_estop_revoked = False
+        revoked.revocation_reason = None
+        with self.assertRaises(SafetyLeaseError) as ctx:
+            verifier.verify_lease_at(revoked, now_unix, now_mono)
+        self.assertEqual(ctx.exception.code, "INVALID_SIGNATURE")
+
+        altered_reason = make_lease(
+            height=505,
+            epoch_id=15,
+            issued_at=now_unix,
+            ttl_secs=10,
+            key_id="dist-v1",
+            private_key=self.k1,
+            local_estop_revoked=False,
+        )
+        altered_reason.revocation_reason = "forged_reason"
+        with self.assertRaises(SafetyLeaseError) as ctx:
+            verifier.verify_lease_at(altered_reason, now_unix, now_mono)
+        self.assertEqual(ctx.exception.code, "INVALID_SIGNATURE")
+
 
 if __name__ == "__main__":
     unittest.main()

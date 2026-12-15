@@ -1,0 +1,63 @@
+name: SafetyEpochLease PyO3 Wheels (Linux x86_64 & aarch64)
+
+on:
+  pull_request:
+    paths:
+      - "safe-core-monorepo/crates/arkhe-safety-lease-core/**"
+      - "safe-core-monorepo/crates/arkhe-safety-lease-py/**"
+      - "lib/safety_epoch_lease.py"
+      - "tests/test_safety_epoch_lease.py"
+      - ".github/workflows/safety-lease-pyo3.yml"
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test-wheels:
+    name: Build & test maturin wheel (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64
+          - os: ubuntu-24.04-arm
+            target: aarch64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Run Rust unit tests for arkhe-safety-lease-core
+        working-directory: safe-core-monorepo
+        run: cargo test -p arkhe-safety-lease-core -- --nocapture
+
+      - name: Build PyO3 wheel via maturin (${{ matrix.target }})
+        working-directory: safe-core-monorepo/crates/arkhe-safety-lease-py
+        run: |
+          python3 -m pip install --upgrade pip maturin cryptography pytest
+          maturin build --release --out /tmp/wheels
+          python3 -m pip install --force-reinstall /tmp/wheels/*.whl
+
+      - name: Run SafetyEpochLease v2 Python adversarial tests
+        run: PYTHONPATH=. pytest --noconftest -v tests/test_safety_epoch_lease.py
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: arkhe-safety-lease-core-wheel-linux-${{ matrix.target }}
+          path: /tmp/wheels/*.whl
+          if-no-files-found: error

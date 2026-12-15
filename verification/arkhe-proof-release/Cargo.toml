@@ -8,6 +8,10 @@ license = "Apache-2.0 OR MIT"
 version = "0.1.0"
 
 [workspace.dependencies]
+arkhe-core = { git = "https://github.com/rafael-arkhe/arkhe-chain.git", rev = "2ba2a06f34ad1fc8d196eaa54e490bcde37bfd59" }
+arkhe-kernel = { git = "https://github.com/rafael-arkhe/arkhe-chain.git", rev = "2ba2a06f34ad1fc8d196eaa54e490bcde37bfd59" }
+arkhe-governance = { git = "https://github.com/rafael-arkhe/arkhe-chain.git", rev = "2ba2a06f34ad1fc8d196eaa54e490bcde37bfd59" }
+arkhe-verify-core = { git = "https://github.com/rafael-arkhe/arkhe-chain.git", rev = "2ba2a06f34ad1fc8d196eaa54e490bcde37bfd59" }
 async-trait = "0.1"
 blake3 = "1.5"
 hex = "0.4"
