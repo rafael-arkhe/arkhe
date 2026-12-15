@@ -134,20 +134,84 @@ fn federated_conformance_mldsa65_mmr_v2_and_ovb_envelope() {
         ovb["bundle_blake3_hex"].as_str().unwrap()
     );
 
-    // Pre-cutover federated OVB envelope signed AFiR receipts under HybridPqcV1 instead of AfirV2:
-    // strict default verification must reject fail-closed.
+    // Post-cutover federated OVB envelope signs AFiR receipts under AfirV2:
+    // unanchored verification fails closed with UntrustedSigner, while anchored
+    // verification passes all 10 phases with no warnings.
     let unanchored = verify_ovb_bundle_inner(&ovb_bytes);
     assert!(!unanchored.ok);
-    assert_eq!(unanchored.verdict_kind, OvbVerdictKind::IntegrityViolation);
+    assert_eq!(unanchored.verdict_kind, OvbVerdictKind::UntrustedSigner);
 
-    let strict_anchored = verify_ovb_bundle_with_trust_root_inner(&ovb_bytes, Some(&trust_root));
-    assert!(!strict_anchored.ok);
+    let anchored = verify_ovb_bundle_with_trust_root_inner(&ovb_bytes, Some(&trust_root));
+    assert_eq!(anchored.ok, ovb["expected_ok"].as_bool().unwrap());
     assert_eq!(
-        strict_anchored.verdict_kind,
+        anchored.passed_phases,
+        ovb["expected_passed_phases"].as_u64().unwrap() as usize
+    );
+    assert_eq!(
+        anchored.total_phases,
+        ovb["expected_total_phases"].as_u64().unwrap() as usize
+    );
+    assert_eq!(
+        anchored.receipts.len(),
+        ovb["expected_receipts"].as_u64().unwrap() as usize
+    );
+    assert!(anchored.warnings.is_empty());
+
+    // Deterministic pre-cutover OVB envelope (AFiR receipts signed under HybridPqcV1):
+    // strict default verification must reject fail-closed with IntegrityViolation.
+    let fresh_seed = ovb["demo_seed"].as_u64().unwrap();
+    let fresh_count = ovb["receipt_count"].as_u64().unwrap() as usize;
+    let (legacy_pk, legacy_sk) = arkhe_verify_wasm::pqc::deterministic_mldsa65_keypair(fresh_seed);
+    let legacy_trust_root = TrustRoot::parse(&format!("[\"{}\"]", hex::encode(legacy_pk)))
+        .expect("valid legacy trust root");
+    let legacy_receipts = (0..fresh_count)
+        .map(|i| {
+            let seq = (i + 1) as u64;
+            arkhe_verify_wasm::ovb::OvbReceiptSpec {
+                id: format!("AFIR-LEGACY-{seq:02}"),
+                sequence: seq,
+                event_type: "pix.settlement".to_string(),
+                amount_minor: 100_000 + seq * 2_500,
+                currency: "BRL".to_string(),
+                payload_blake3: arkhe_verify_wasm::blake3_domain(
+                    b"arkhe-demo-payload/v2",
+                    format!("{fresh_seed}:{seq}").as_bytes(),
+                ),
+            }
+        })
+        .collect();
+    let legacy_spec = arkhe_verify_wasm::ovb::OvbBundleSpec {
+        wasm_bytes: None,
+        policy: arkhe_verify_wasm::ovb::OvbPolicySpec::default(),
+        receipts: legacy_receipts,
+        artifacts: Vec::new(),
+    };
+    let legacy_ovb =
+        arkhe_verify_wasm::ovb::build_ovb_bundle_with_signer(&legacy_spec, &legacy_pk, |msg| {
+            arkhe_verify_wasm::pqc::deterministic_mldsa65_sign(
+                &legacy_sk,
+                msg,
+                arkhe_verify_primitives::signature::Fips204Context::HybridPqcV1,
+            )
+        })
+        .expect("build pre-cutover OVB bundle");
+
+    let legacy_unanchored = verify_ovb_bundle_inner(&legacy_ovb);
+    assert!(!legacy_unanchored.ok);
+    assert_eq!(
+        legacy_unanchored.verdict_kind,
         OvbVerdictKind::IntegrityViolation
     );
 
-    // Under opt-in legacy-fips204-context-audit, LegacyAudit verifies the pre-cutover vector
+    let strict_legacy =
+        verify_ovb_bundle_with_trust_root_inner(&legacy_ovb, Some(&legacy_trust_root));
+    assert!(!strict_legacy.ok);
+    assert_eq!(
+        strict_legacy.verdict_kind,
+        OvbVerdictKind::IntegrityViolation
+    );
+
+    // Under opt-in legacy-fips204-context-audit, LegacyAudit verifies the pre-cutover bundle
     // and emits structured OVB_LEGACY_CONTEXT_USED warnings.
     #[cfg(feature = "legacy-fips204-context-audit")]
     {
@@ -158,8 +222,8 @@ fn federated_conformance_mldsa65_mmr_v2_and_ovb_envelope() {
         use arkhe_verify_wasm::pqc::ContextPolicy;
 
         let legacy_anchored = verify_ovb_bundle_with_policy_inner(
-            &ovb_bytes,
-            Some(&trust_root),
+            &legacy_ovb,
+            Some(&legacy_trust_root),
             Locale::EnUs,
             ContextPolicy::LegacyAudit,
         );
@@ -176,7 +240,7 @@ fn federated_conformance_mldsa65_mmr_v2_and_ovb_envelope() {
             legacy_anchored.receipts.len(),
             ovb["expected_receipts"].as_u64().unwrap() as usize
         );
-        assert_eq!(legacy_anchored.warnings.len(), 2);
+        assert_eq!(legacy_anchored.warnings.len(), fresh_count);
         assert!(legacy_anchored
             .warnings
             .iter()
@@ -184,13 +248,9 @@ fn federated_conformance_mldsa65_mmr_v2_and_ovb_envelope() {
     }
 
     // Fresh post-cutover OVB envelope signs AFiR receipts under AfirV2 and passes strict verification.
-    let fresh_seed = ovb["demo_seed"].as_u64().unwrap();
-    let fresh_count = ovb["receipt_count"].as_u64().unwrap() as usize;
     let fresh_ovb = arkhe_verify_wasm::ovb::build_demo_ovb_bundle(fresh_count, fresh_seed)
         .expect("build fresh OVB bundle");
-    let (fresh_pk, _) = arkhe_verify_wasm::pqc::deterministic_mldsa65_keypair(fresh_seed);
-    let fresh_trust_root = TrustRoot::parse(&format!("[\"{}\"]", hex::encode(fresh_pk)))
-        .expect("valid fresh trust root");
+    let fresh_trust_root = legacy_trust_root;
 
     let fresh_unanchored = verify_ovb_bundle_inner(&fresh_ovb);
     assert!(!fresh_unanchored.ok);

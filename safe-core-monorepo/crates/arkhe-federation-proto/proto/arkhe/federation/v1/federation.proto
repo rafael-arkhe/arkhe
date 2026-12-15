@@ -18,6 +18,10 @@ enum AgiVerdictCode {
   AGI_VERDICT_CODE_CONTRACTION_VIOLATED = 11;
   AGI_VERDICT_CODE_ENTROPY_OUT_OF_BOUNDS = 12;
   AGI_VERDICT_CODE_LOSS_DELTA_EXCEEDED = 13;
+  AGI_VERDICT_CODE_GOAL_DRIFT_EXCEEDED = 14;
+  AGI_VERDICT_CODE_PREFERENCE_INCONSISTENT = 15;
+  AGI_VERDICT_CODE_META_GENERALIZATION_GAP_EXCEEDED = 16;
+  AGI_VERDICT_CODE_CAUSAL_INTERVENTION_MARGIN_EXCEEDED = 17;
   AGI_VERDICT_CODE_UNKNOWN = 255;
 }
 
@@ -54,6 +58,11 @@ message CognitiveProposal {
   bytes canonical_digest = 13;
   bytes signer_public_key = 14;
   bytes signature = 15;
+  optional uint64 goal_drift_e6 = 16;
+  optional uint64 preference_consistency_e6 = 17;
+  optional uint64 meta_train_loss_e6 = 18;
+  optional uint64 meta_eval_loss_e6 = 19;
+  optional uint64 causal_intervention_error_e6 = 20;
 }
 
 // Layer 3: Signed formal verification verdict emitted by `arkhe-agi-lean-bridge`.

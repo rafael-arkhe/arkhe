@@ -10,13 +10,18 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sha3::Keccak256;
 
-use crate::report_data::REPORT_DATA_LEN;
+use crate::report_data::{derive_report_data_with_domain, REPORT_DATA_LEN};
 use crate::types::{Digest32, ReportData64};
 
 /// Prefixo canônico de separação de domínio V2 compartilhado entre `arkhe-tee`,
 /// `arkhe-chain` CosmWasm (`proof-scheme-router`), `WavsSgxTeeVerifier.sol` (EVM)
 /// e `quadratic-agi`.
 pub const CO_ATTESTATION_DOMAIN: &[u8] = b"ARKHE-TEE-COATTEST-V2";
+
+/// Prefixo legado de separação de domínio V1 (`ARKHE-TEE-COATTEST-V1`) usado pelos
+/// perfis de conformidade federada [`CoAttestationProfile::CosmWasmBlake3V1`] e
+/// [`CoAttestationProfile::EvmKeccak256V1`].
+pub const CO_ATTESTATION_DOMAIN_V1: &[u8] = b"ARKHE-TEE-COATTEST-V1";
 
 /// Target on-chain verifier profile for TEE co-attestation `report_data` derivation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -43,7 +48,7 @@ impl CoAttestationProfile {
 
 /// Compute `keccak256("ARKHE-TEE-COATTEST-V1")`, matching `WavsSgxTeeVerifier.TEE_CO_ATTESTATION_DOMAIN`.
 pub fn evm_co_attestation_domain_hash() -> Digest32 {
-    let digest: [u8; 32] = Keccak256::digest(CO_ATTESTATION_DOMAIN).into();
+    let digest: [u8; 32] = Keccak256::digest(CO_ATTESTATION_DOMAIN_V1).into();
     Digest32::from(digest)
 }
 
@@ -210,7 +215,12 @@ pub fn derive_co_attestation_report_data_for_profile(
 ) -> [u8; REPORT_DATA_LEN] {
     match profile {
         CoAttestationProfile::CosmWasmBlake3V1 => {
-            derive_co_attestation_report_data(scheme, action_digest, proof_digest)
+            let tag = scheme.as_tag().as_bytes();
+            let mut payload = Vec::with_capacity(tag.len() + 64);
+            payload.extend_from_slice(tag);
+            payload.extend_from_slice(action_digest.as_bytes());
+            payload.extend_from_slice(proof_digest.as_bytes());
+            derive_report_data_with_domain(CO_ATTESTATION_DOMAIN_V1, &payload)
         }
         CoAttestationProfile::EvmKeccak256V1 => {
             derive_co_attestation_report_data_evm(scheme, action_digest, proof_digest)
