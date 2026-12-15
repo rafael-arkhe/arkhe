@@ -16,7 +16,7 @@ std = []
 # Verificação sem RNG do sistema operacional (compatível com wasm32-unknown-unknown).
 verify-only = []
 # Geração de chaves e assinatura com CSPRNG do sistema operacional.
-sign = ["fips204/default-rng"]
+sign = ["fips204/default-rng", "fips205?/default-rng"]
 # Encapsulamento de chaves FIPS 203 (ML-KEM-768 e ML-KEM-1024).
 kem = ["dep:fips203", "fips203/default-rng", "fips203/ml-kem-768", "fips203/ml-kem-1024"]
 # Parâmetro FIPS 204 ML-DSA-44 (compatibilidade legada RBB; desativado por padrão).
@@ -24,11 +24,13 @@ ml-dsa-44 = ["fips204/ml-dsa-44"]
 # Parâmetro FIPS 204 ML-DSA-65.
 ml-dsa-65 = ["fips204/ml-dsa-65"]
 # Parâmetro FIPS 205 SLH-DSA-SHA2-128s (opt-in; desabilitado por padrão).
-slh-dsa = []
+slh-dsa = ["dep:fips205", "fips205/slh_dsa_sha2_128s", "dep:rand_core"]
 
 [dependencies]
 fips204 = { version = "=0.4.6", default-features = false }
 fips203 = { version = "0.4", default-features = false, optional = true }
+fips205 = { version = "0.4", default-features = false, optional = true }
+rand_core = { version = "0.6", default-features = false, optional = true }
 
 [lints.rust]
 unsafe_code = "warn"
