@@ -489,6 +489,7 @@ dep = { path = "../dep" }
             changed_files=["i18n/README.md"],
         )
         self.assertFalse(res.affected)
+        self.assertIn("Cargo.toml", res.watched_paths)
         self.assertIn("safe-core-monorepo/crates/arkhe-verify-wasm/**", res.watched_paths)
         self.assertIn("safe-core-monorepo/crates/arkhe-pqc-core/**", res.watched_paths)
 

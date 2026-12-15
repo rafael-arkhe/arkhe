@@ -1,3 +1,5 @@
+#[cfg(all(not(feature = "std"), feature = "slh-dsa-recovery"))]
+use alloc::vec::Vec;
 #[cfg(not(feature = "std"))]
 use alloc::{
     format,
@@ -48,6 +50,33 @@ pub fn derive_master_identity(
         agent_id: agent_id.to_string(),
         fingerprint,
     })
+}
+
+/// Deriva deterministicamente um par de chaves de recuperação/raiz
+/// NIST FIPS 205 **SLH-DSA-SHA2-128s** a partir da semente mestra via
+/// `HKDF-SHA3-256` com `info = "arkhe-v1-{agent_id}-slhdsa-sha2-128s-recovery"`
+/// (48 bytes: `SK.seed || SK.prf || PK.seed`).
+#[cfg(feature = "slh-dsa-recovery")]
+pub fn derive_slh_dsa_recovery_keypair(
+    seed: &[u8; 64],
+    agent_id: &str,
+) -> Result<(Vec<u8>, Vec<u8>), IdentityError> {
+    let hk = Hkdf::<Sha3_256>::new(None, seed);
+
+    let mut slh_seed = [0u8; arkhe_pqc_core::SLH_DSA_SHA2_128S_SEED_LEN];
+    let info = format!("arkhe-v1-{}-slhdsa-sha2-128s-recovery", agent_id);
+    hk.expand(info.as_bytes(), &mut slh_seed)
+        .map_err(|e| IdentityError::Derivation(format!("HKDF: {}", e)))?;
+
+    let keypair = arkhe_pqc_core::keygen_slh_dsa_sha2_128s_from_seed(&slh_seed);
+    slh_seed.zeroize();
+    let (pk, sk) = keypair.map_err(|e| IdentityError::Pqc(format!("slh-dsa keygen: {e}")))?;
+
+    let pk_vec = pk.to_bytes().to_vec();
+    let mut sk_bytes = sk.to_bytes();
+    let sk_vec = sk_bytes.to_vec();
+    sk_bytes.zeroize();
+    Ok((pk_vec, sk_vec))
 }
 
 pub mod pqc {
@@ -133,6 +162,38 @@ pub mod pqc {
                 Ok(false)
             }
             Err(PqcError::InvalidPublicKey) => Ok(false),
+            Err(e) => Err(IdentityError::Pqc(format!("{e}"))),
+        }
+    }
+
+    /// Assina `message` deterministicamente com SLH-DSA-SHA2-128s sob o contexto
+    /// [`FIPS204_CTX_IDENTITY_V1`] (`arkhe-identity-v1`).
+    #[cfg(feature = "slh-dsa-recovery")]
+    pub fn slh_dsa_sign(sk: &[u8], message: &[u8]) -> Result<Vec<u8>, IdentityError> {
+        let signing_key = arkhe_pqc_core::SlhDsaSha2_128sPrivateKey::from_bytes(sk)
+            .map_err(|e| IdentityError::Pqc(format!("invalid slh-dsa sk: {e}")))?;
+        let sig = signing_key
+            .sign_deterministic(message, FIPS204_CTX_IDENTITY_V1)
+            .map_err(|e| IdentityError::Pqc(format!("slh-dsa sign failed: {e}")))?;
+        Ok(sig.to_vec())
+    }
+
+    /// Verifica uma assinatura SLH-DSA-SHA2-128s sobre `message` sob o contexto
+    /// [`FIPS204_CTX_IDENTITY_V1`] (`arkhe-identity-v1`).
+    #[cfg(feature = "slh-dsa-recovery")]
+    pub fn slh_dsa_verify(
+        pk: &[u8],
+        message: &[u8],
+        signature: &[u8],
+    ) -> Result<bool, IdentityError> {
+        match arkhe_pqc_core::verify_slh_dsa_sha2_128s(
+            pk,
+            message,
+            signature,
+            FIPS204_CTX_IDENTITY_V1,
+        ) {
+            Ok(()) => Ok(true),
+            Err(PqcError::InvalidSignature | PqcError::InvalidPublicKey) => Ok(false),
             Err(e) => Err(IdentityError::Pqc(format!("{e}"))),
         }
     }
