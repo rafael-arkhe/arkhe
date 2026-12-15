@@ -5,6 +5,8 @@ traffic shaping, kill switch, probes temporais, e witnesses de transicao.
 Deities: Proteus, Janus, Hecate, Morpheus
 """
 
+from __future__ import annotations
+
 import hashlib
 import json
 import os
@@ -387,7 +389,7 @@ class GlobalEStopStatus:
         )
 
     @classmethod
-    def make_fail_closed(cls, reason: str, code: str = "FAIL_CLOSED") -> "GlobalEStopStatus":
+    def make_fail_closed(cls, reason: str, code: str = "FAIL_CLOSED") -> GlobalEStopStatus:
         return cls(
             ok=False,
             estop_active=True,
@@ -423,7 +425,7 @@ class SafetyGatewayClient:
         self.timeout_secs = max(0.01, timeout_ms / 1000.0)
 
     @classmethod
-    def from_env(cls) -> "SafetyGatewayClient | None":
+    def from_env(cls) -> SafetyGatewayClient | None:
         raw_path = os.environ.get(SAFETY_GATEWAY_ADMIN_SOCKET_ENV, "").strip()
         if not raw_path:
             return None

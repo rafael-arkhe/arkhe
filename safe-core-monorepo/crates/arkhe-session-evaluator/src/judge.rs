@@ -10,7 +10,10 @@ use crate::types::{Artifact, SessionTrajectory, Turn, ValidationOutcome};
 use arkhe_inference::{
     InferenceEngine, InferenceRequest, SafePromptBuilder, SamplingParams, TrustLevel,
 };
-use arkhe_prompt_detector::{sanitize_control_tokens, DetectionVerdict, PromptInjectionDetector};
+use arkhe_prompt_detector::{
+    classify_with_timeout, sanitize_control_tokens, DetectionVerdict, PromptInjectionDetector,
+    SemanticInjectionClassifier,
+};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, OnceLock};
@@ -155,7 +158,7 @@ impl SanitizedTrajectory {
             .map(|t| sanitize_turn(t, max_turn_chars))
             .collect();
 
-        let injection_tainted = turns.iter().any(|t| t.injection_tainted);
+        let injection_tainted = turns.iter().any(|t| t.injection_detected);
         let artifacts = trajectory.artifacts.iter().map(sanitize_artifact).collect();
 
         Self {
@@ -179,13 +182,13 @@ impl SanitizedTrajectory {
 
         if let Some(classifier) = semantic_classifier {
             for turn in &mut sanitized.turns {
-                if turn.injection_tainted {
+                if turn.injection_detected {
                     continue;
                 }
                 match classify_with_timeout(classifier, &turn.content, semantic_timeout).await {
                     Ok(classification) => {
                         if classification.is_injection {
-                            turn.injection_tainted = true;
+                            turn.injection_detected = true;
                             sanitized.injection_tainted = true;
                         }
                     }
@@ -196,7 +199,7 @@ impl SanitizedTrajectory {
                             error = %err,
                             "Semantic injection classifier failed closed on turn; marking trajectory tainted"
                         );
-                        turn.injection_tainted = true;
+                        turn.injection_detected = true;
                         sanitized.injection_tainted = true;
                     }
                 }
