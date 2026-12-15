@@ -10,7 +10,13 @@
         "src/**/*.stories.{ts,tsx}!"
       ],
       "project": ["src/**/*.{ts,tsx,css}!"],
-      "ignore": ["src/components/shell/ArkheTopbar.tsx", "src/components/shell/SideNav.tsx"],
+      "ignore": [
+        "src/components/shell/ArkheTopbar.tsx",
+        "src/components/shell/SideNav.tsx",
+        "src/app/TrustRootSelector.tsx",
+        "src/app/TrustRootSelector.module.css",
+        "src/app/TrustRootsView.tsx"
+      ],
       "ignoreDependencies": [
         "@arkhe/design-system",
         "@arkhe/verify-wasm",

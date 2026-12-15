@@ -9,9 +9,9 @@ import type {
   OvbBundleInput,
   OvbVerificationReport,
   VerifyApi,
-  VerifyWorkerLifecycleListener,
 } from './verify-adapter';
 import { readOvbBundleBytes } from './verify-protocol';
+import type { VerifyWorkerLifecycleListener } from './verify-worker-supervisor';
 
 const VALID_OVB_REPORT: OvbVerificationReport = {
   ok: true,
