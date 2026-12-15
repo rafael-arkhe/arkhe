@@ -10,7 +10,7 @@ import json
 import os
 import socket
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
 from typing import Any
 
@@ -126,6 +126,7 @@ class CanonicalSafetyDaemonClient:
     def status(self) -> dict[str, Any]:
         return self.send_command({"command": "status"})
 
+
 # ── Enums ───────────────────────────────────────────────────────────
 
 
@@ -169,7 +170,7 @@ class ZonePartition:
     parent_zone: str | None = None
     resilience_level: int = 3
     isolation_history: list = field(default_factory=list)
-    created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    created_at: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
 
     def compute_seal(self) -> str:
         p = {
@@ -193,7 +194,7 @@ class MemoryFence:
     current_usage_mb: float = 0.0
     fence_type: FenceType = FenceType.MEMORY
     spillover_zone: str | None = None
-    created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    created_at: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
 
     @property
     def usage_pct(self) -> float:
@@ -258,9 +259,7 @@ class KillSwitch:
     safety_client: CanonicalSafetyDaemonClient | None = field(
         default=None, repr=False, compare=False
     )
-    last_daemon_response: dict[str, Any] | None = field(
-        default=None, repr=False, compare=False
-    )
+    last_daemon_response: dict[str, Any] | None = field(default=None, repr=False, compare=False)
 
     def arm(self) -> bool:
         if self.triggered:
@@ -277,7 +276,7 @@ class KillSwitch:
             return False
         self.armed = False
         self.triggered = True
-        self.triggered_at = datetime.now(timezone.utc).isoformat()
+        self.triggered_at = datetime.now(UTC).isoformat()
         client = self.safety_client or CanonicalSafetyDaemonClient()
         estop_reason = reason or f"kill_switch:{self.switch_id}:zone:{self.zone_id}"
         self.last_daemon_response = client.trigger_e_stop(estop_reason)
@@ -320,7 +319,7 @@ class TransitionWitness:
     to_status: RegionStatus
     triggered_by: str
     substrates_affected: list[int]
-    timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    timestamp: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
     seal: str = ""
 
     def compute_seal(self) -> str:
@@ -343,7 +342,7 @@ class AnomalyRecord:
     observed_value: float
     threshold_value: float
     description: str
-    timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    timestamp: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
     resolved: bool = False
     seal: str = ""
 
@@ -534,6 +533,13 @@ class KernelIsolationEngine:
         safety_daemon_socket: str | None = None,
         safety_daemon_timeout_s: float = DEFAULT_SAFETY_DAEMON_TIMEOUT_S,
     ):
+        self.safety_client = CanonicalSafetyDaemonClient(
+            socket_path=safety_daemon_socket,
+            timeout_s=safety_daemon_timeout_s,
+        )
+        self.gateway_client: SafetyGatewayClient | None = (
+            gateway_client if gateway_client is not None else SafetyGatewayClient.from_env()
+        )
         self.zones: dict[str, ZonePartition] = {}
         self.memory_fences: dict[str, MemoryFence] = {}
         self.traffic_fences: dict[str, TrafficShapingFence] = {}
@@ -578,9 +584,11 @@ class KernelIsolationEngine:
             "epoch_id": lease.epoch_id,
             "juno_block_height": lease.juno_block_height,
             "evm_proof_hash": lease.evm_proof_hash,
-            "issued_at": datetime.now(timezone.utc).isoformat(),
+            "issued_at": datetime.now(UTC).isoformat(),
         }
-        digest = hashlib.sha3_256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16].upper()
+        digest = (
+            hashlib.sha3_256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16].upper()
+        )
         payload["clearance_seal"] = f"CLEAR-{digest}"
         return payload
 
@@ -632,7 +640,7 @@ class KernelIsolationEngine:
                 "from": old.value,
                 "to": status.value,
                 "by": triggered_by,
-                "at": datetime.now(timezone.utc).isoformat(),
+                "at": datetime.now(UTC).isoformat(),
             }
         )
         w = TransitionWitness(
@@ -842,7 +850,10 @@ class KernelIsolationEngine:
         for ks in self.kill_switches.values():
             if not ks.triggered:
                 ks.armed = True
-                ks.trigger()
+                try:
+                    ks.trigger(reason=reason)
+                except SafetyDaemonPropagationError:
+                    pass
 
         if self.gateway_client is None:
             return GlobalEStopStatus.make_fail_closed(
@@ -859,9 +870,9 @@ class KernelIsolationEngine:
             return False
         if any(z.status == RegionStatus.LOCKED for z in self.zones.values()):
             return False
-        if self.gateway_client is not None:
-            return self.gateway_client.query_status().is_nominal
-        return True
+        if self.gateway_client is None:
+            return False
+        return self.gateway_client.query_status().is_nominal
 
     # ── System Status ────────────────────────────────────────────
 
