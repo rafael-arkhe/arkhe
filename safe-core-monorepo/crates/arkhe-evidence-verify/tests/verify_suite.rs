@@ -9,13 +9,19 @@ use std::io::{Read, Write};
 use std::sync::Arc;
 
 use arkhe_evidence_verify::{
-    derive_enclave_report_data, extract_spiffe_id_from_cert_der, record_leaf_digest, Blake3Mmr,
-    EvidenceRecord, EvidenceVerifyError, EvidentialReceipt, MonotonicAnchorState,
-    PinnedEnclaveTrust, SignedCheckpoint, SpiffeClientCertVerifier, SpiffeIdentity,
-    SpiffeServerCertVerifier, TeeAttestationEvidence, TeePlatform, TrustedWitness, VerifiedReceipt,
-    WitnessCosignature, GENESIS_HASH, ML_DSA_65_CTX, PROFILE_ID,
+    derive_enclave_report_data, extract_spiffe_id_from_cert_der, EvidenceVerifyError,
+    PinnedEnclaveTrust, SpiffeClientCertVerifier, SpiffeIdentity, SpiffeServerCertVerifier,
+    TeeAttestationEvidence, TeePlatform,
 };
-use arkhe_pqc_core::{generate_ml_dsa_65_keypair, MlDsa65PrivateKey};
+#[cfg(all(feature = "dev-synthetic-attestation", debug_assertions))]
+use arkhe_evidence_verify::{
+    record_leaf_digest, Blake3Mmr, EvidenceRecord, EvidentialReceipt, MonotonicAnchorState,
+    SignedCheckpoint, TrustedWitness, VerifiedReceipt, WitnessCosignature, GENESIS_HASH,
+    ML_DSA_65_CTX, PROFILE_ID,
+};
+use arkhe_pqc_core::generate_ml_dsa_65_keypair;
+#[cfg(all(feature = "dev-synthetic-attestation", debug_assertions))]
+use arkhe_pqc_core::MlDsa65PrivateKey;
 use ed25519_dalek::{Signer as Ed25519Signer, SigningKey};
 use rcgen::{BasicConstraints, CertificateParams, CustomExtension, DnType, IsCa, KeyPair, SanType};
 use rustls::client::WebPkiServerVerifier;
@@ -23,6 +29,7 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use rustls::server::WebPkiClientVerifier;
 use rustls::{ClientConfig, ClientConnection, RootCertStore, ServerConfig, ServerConnection};
 
+#[cfg(all(feature = "dev-synthetic-attestation", debug_assertions))]
 struct FakeEnclave {
     signing_key: MlDsa65PrivateKey,
     attestation: TeeAttestationEvidence,
@@ -33,6 +40,7 @@ struct FakeEnclave {
     next_ts: u64,
 }
 
+#[cfg(all(feature = "dev-synthetic-attestation", debug_assertions))]
 impl FakeEnclave {
     fn new() -> Self {
         let (pk, sk) = generate_ml_dsa_65_keypair().expect("ml-dsa-65 keygen");
@@ -191,6 +199,7 @@ impl FakeEnclave {
     }
 }
 
+#[cfg(all(feature = "dev-synthetic-attestation", debug_assertions))]
 #[test]
 fn verified_receipt_rejects_tampered_payload_proof_profile_and_quorum() {
     let mut enclave = FakeEnclave::new();
@@ -240,6 +249,7 @@ fn verified_receipt_rejects_tampered_payload_proof_profile_and_quorum() {
     ));
 }
 
+#[cfg(all(feature = "dev-synthetic-attestation", debug_assertions))]
 #[test]
 fn monotonic_anchor_rejects_replay_and_rollback_while_allowing_concurrent_out_of_order_and_batches()
 {
@@ -547,4 +557,65 @@ fn spiffe_tls_handshake_rejects_spoofed_der_multi_uri_and_wrong_spiffe_id() {
         run_memory_tls_handshake(c, s).is_err(),
         "cliente com SPIFFE ID não autorizado deve falhar no handshake"
     );
+}
+
+#[cfg(not(all(feature = "dev-synthetic-attestation", debug_assertions)))]
+#[tokio::test]
+async fn release_or_default_build_rejects_synthetic_ed25519_for_all_platforms() {
+    let (pk, _sk) = generate_ml_dsa_65_keypair().expect("ml-dsa-65 keygen");
+    let pk_bytes = pk.to_bytes();
+    let pk_hex = hex::encode(pk_bytes);
+    let root_sk = SigningKey::from_bytes(&[0x55; 32]);
+    let root_pk_hex = hex::encode(root_sk.verifying_key().to_bytes());
+    let measurement_hex = hex::encode([0xABu8; 48]);
+    let report_data_hex = hex::encode(derive_enclave_report_data(&pk_bytes));
+
+    for platform in [
+        TeePlatform::Simulated,
+        TeePlatform::AwsNitroEnclave,
+        TeePlatform::HsmKms,
+        TeePlatform::IntelTdx,
+    ] {
+        let att_msg =
+            TeeAttestationEvidence::signing_bytes(platform, &measurement_hex, &report_data_hex);
+        let att_sig = root_sk.sign(&att_msg);
+        let attestation = TeeAttestationEvidence {
+            platform,
+            enclave_measurement_hex: measurement_hex.clone(),
+            report_data_hex: report_data_hex.clone(),
+            attestation_chain_sig_hex: hex::encode(att_sig.to_bytes()),
+            tdx_quote_bytes: None,
+        };
+        let trust = PinnedEnclaveTrust {
+            expected_platform: platform,
+            expected_measurement_hex: measurement_hex.clone(),
+            attestation_root_public_key_hex: root_pk_hex.clone(),
+            pinned_public_key_hex: pk_hex.clone(),
+            trusted_witnesses: vec![],
+            witness_quorum_threshold: 1,
+            expected_rtmr_hex: None,
+            tdx_pccs_url: None,
+            tdx_collateral_cache_dir: None,
+            tdx_collateral_ttl_secs: None,
+            tdx_offline_cache_only: false,
+            require_hardware_tdx_quote: false,
+        };
+
+        let sync_err = attestation
+            .verify(&trust)
+            .expect_err("verify deve rejeitar atestação sintética Ed25519");
+        assert!(
+            matches!(sync_err, EvidenceVerifyError::AttestationFailed(_)),
+            "esperado AttestationFailed em verify para {platform:?}, obtido {sync_err:?}"
+        );
+
+        let async_err = attestation
+            .verify_async(&trust)
+            .await
+            .expect_err("verify_async deve rejeitar atestação sintética Ed25519");
+        assert!(
+            matches!(async_err, EvidenceVerifyError::AttestationFailed(_)),
+            "esperado AttestationFailed em verify_async para {platform:?}, obtido {async_err:?}"
+        );
+    }
 }
