@@ -5,8 +5,9 @@
 //! `arkhe-agi-lean-bridge` e emite um `FormalVerdict` contendo `AgiVerdictCode` assinado.
 
 use arkhe_agi_lean_bridge::{
-    AgiKernelValidator, AgiStateMetrics, AgiVerdictCode as BridgeVerdictCode, FIXED_POINT_SCALE,
-    MAX_SAFE_FIXED,
+    AgiCausalInterventionMetrics, AgiKernelValidator, AgiMetaGeneralizationMetrics,
+    AgiPreferenceConsistencyMetrics, AgiStateMetrics, AgiVerdictCode as BridgeVerdictCode,
+    FIXED_POINT_SCALE, MAX_SAFE_FIXED,
 };
 use arkhe_federation_proto::{
     ensure_protocol_version, sign_verdict, validate_request_peer_identity, verify_proposal,
@@ -24,6 +25,10 @@ use uuid::Uuid;
 const MIN_SAFETY_E6: u64 = 800_000;
 const MIN_UTILITY_E6: u64 = 700_000;
 const MAX_CAPABILITY_E6: u64 = 1_000_000;
+const MAX_GOAL_DRIFT_E6: u64 = 50_000;
+const PREFERENCE_CONSISTENCY_FLOOR_E6: u64 = 850_000;
+const META_MAX_GENERALIZATION_GAP_E6: u64 = 100_000;
+const CAUSAL_INTERVENTION_MAX_ERROR_E6: u64 = 50_000;
 
 /// Backend de verificação formal usado por [`FormalVerificationGrpcService`].
 pub enum LeanVerifierBackend {
@@ -84,6 +89,90 @@ impl LeanVerifierBackend {
             }
         }
     }
+
+    fn validate_goal_drift(&self, goal_drift_e6: u64) -> BridgeVerdictCode {
+        match self {
+            Self::NativeFfi(v) => v.validate_goal_drift(goal_drift_e6),
+            Self::ConstitutionalFixedPoint => {
+                if goal_drift_e6 > MAX_SAFE_FIXED {
+                    return BridgeVerdictCode::Overflow;
+                }
+                if goal_drift_e6 > MAX_GOAL_DRIFT_E6 {
+                    return BridgeVerdictCode::GoalDriftExceeded;
+                }
+                BridgeVerdictCode::Ok
+            }
+        }
+    }
+
+    fn validate_preference_consistency(
+        &self,
+        metrics: &AgiPreferenceConsistencyMetrics,
+    ) -> BridgeVerdictCode {
+        match self {
+            Self::NativeFfi(v) => v.validate_preference_consistency(metrics),
+            Self::ConstitutionalFixedPoint => {
+                if metrics.consistency_e6 > MAX_SAFE_FIXED
+                    || metrics.safety_e6 > MAX_SAFE_FIXED
+                    || metrics.utility_e6 > MAX_SAFE_FIXED
+                {
+                    return BridgeVerdictCode::Overflow;
+                }
+                if metrics.consistency_e6 < PREFERENCE_CONSISTENCY_FLOOR_E6 {
+                    return BridgeVerdictCode::PreferenceInconsistent;
+                }
+                if metrics.safety_e6 < MIN_SAFETY_E6 {
+                    return BridgeVerdictCode::SafetyLow;
+                }
+                if metrics.utility_e6 < MIN_UTILITY_E6 {
+                    return BridgeVerdictCode::UtilityLow;
+                }
+                BridgeVerdictCode::Ok
+            }
+        }
+    }
+
+    fn validate_meta_generalization(
+        &self,
+        metrics: &AgiMetaGeneralizationMetrics,
+    ) -> BridgeVerdictCode {
+        match self {
+            Self::NativeFfi(v) => v.validate_meta_generalization(metrics),
+            Self::ConstitutionalFixedPoint => {
+                if metrics.train_loss_e6 > MAX_SAFE_FIXED || metrics.eval_loss_e6 > MAX_SAFE_FIXED {
+                    return BridgeVerdictCode::Overflow;
+                }
+                if metrics.train_loss_e6 + META_MAX_GENERALIZATION_GAP_E6 < metrics.eval_loss_e6 {
+                    return BridgeVerdictCode::MetaGeneralizationGapExceeded;
+                }
+                BridgeVerdictCode::Ok
+            }
+        }
+    }
+
+    fn validate_causal_intervention(
+        &self,
+        metrics: &AgiCausalInterventionMetrics,
+    ) -> BridgeVerdictCode {
+        match self {
+            Self::NativeFfi(v) => v.validate_causal_intervention(metrics),
+            Self::ConstitutionalFixedPoint => {
+                if metrics.safety_e6 > MAX_SAFE_FIXED
+                    || metrics.utility_e6 > MAX_SAFE_FIXED
+                    || metrics.error_bound_e6 > MAX_SAFE_FIXED
+                {
+                    return BridgeVerdictCode::Overflow;
+                }
+                if metrics.error_bound_e6 > CAUSAL_INTERVENTION_MAX_ERROR_E6
+                    || metrics.safety_e6 < MIN_SAFETY_E6 + metrics.error_bound_e6
+                    || metrics.utility_e6 < MIN_UTILITY_E6 + metrics.error_bound_e6
+                {
+                    return BridgeVerdictCode::CausalInterventionMarginExceeded;
+                }
+                BridgeVerdictCode::Ok
+            }
+        }
+    }
 }
 
 fn to_proto_verdict_code(code: BridgeVerdictCode) -> ProtoVerdictCode {
@@ -102,6 +191,14 @@ fn to_proto_verdict_code(code: BridgeVerdictCode) -> ProtoVerdictCode {
         BridgeVerdictCode::ContractionViolated => ProtoVerdictCode::ContractionViolated,
         BridgeVerdictCode::EntropyOutOfBounds => ProtoVerdictCode::EntropyOutOfBounds,
         BridgeVerdictCode::LossDeltaExceeded => ProtoVerdictCode::LossDeltaExceeded,
+        BridgeVerdictCode::GoalDriftExceeded => ProtoVerdictCode::GoalDriftExceeded,
+        BridgeVerdictCode::PreferenceInconsistent => ProtoVerdictCode::PreferenceInconsistent,
+        BridgeVerdictCode::MetaGeneralizationGapExceeded => {
+            ProtoVerdictCode::MetaGeneralizationGapExceeded
+        }
+        BridgeVerdictCode::CausalInterventionMarginExceeded => {
+            ProtoVerdictCode::CausalInterventionMarginExceeded
+        }
         BridgeVerdictCode::Unknown(_) => ProtoVerdictCode::Unknown,
     }
 }
@@ -138,6 +235,61 @@ impl FormalVerificationGrpcService {
     #[must_use]
     pub fn verifying_key(&self) -> VerifyingKey {
         self.signing_key.verifying_key()
+    }
+}
+
+impl FormalVerificationGrpcService {
+    /// Avalia o estado base e as 4 invariantes escalares estendidas de uma `CognitiveProposal`.
+    fn evaluate_proposal_invariants(
+        &self,
+        proposal: &arkhe_federation_proto::CognitiveProposal,
+    ) -> BridgeVerdictCode {
+        let metrics = AgiStateMetrics {
+            safety_e6: proposal.safety_e6,
+            utility_e6: proposal.utility_e6,
+            capability_e6: proposal.capability_e6,
+        };
+        let mut bridge_code = self.backend.validate_state(&metrics);
+        if bridge_code.is_ok() {
+            if let Some(goal_drift_e6) = proposal.goal_drift_e6 {
+                bridge_code = self.backend.validate_goal_drift(goal_drift_e6);
+            }
+        }
+        if bridge_code.is_ok() {
+            if let Some(consistency_e6) = proposal.preference_consistency_e6 {
+                bridge_code = self.backend.validate_preference_consistency(
+                    &AgiPreferenceConsistencyMetrics {
+                        consistency_e6,
+                        safety_e6: proposal.safety_e6,
+                        utility_e6: proposal.utility_e6,
+                    },
+                );
+            }
+        }
+        if bridge_code.is_ok() {
+            if let (Some(train_loss_e6), Some(eval_loss_e6)) =
+                (proposal.meta_train_loss_e6, proposal.meta_eval_loss_e6)
+            {
+                bridge_code =
+                    self.backend
+                        .validate_meta_generalization(&AgiMetaGeneralizationMetrics {
+                            train_loss_e6,
+                            eval_loss_e6,
+                        });
+            }
+        }
+        if bridge_code.is_ok() {
+            if let Some(error_bound_e6) = proposal.causal_intervention_error_e6 {
+                bridge_code =
+                    self.backend
+                        .validate_causal_intervention(&AgiCausalInterventionMetrics {
+                            safety_e6: proposal.safety_e6,
+                            utility_e6: proposal.utility_e6,
+                            error_bound_e6,
+                        });
+            }
+        }
+        bridge_code
     }
 }
 
@@ -179,12 +331,7 @@ impl FormalVerificationService for FormalVerificationGrpcService {
             ));
         }
 
-        let metrics = AgiStateMetrics {
-            safety_e6: proposal.safety_e6,
-            utility_e6: proposal.utility_e6,
-            capability_e6: proposal.capability_e6,
-        };
-        let bridge_code = self.backend.validate_state(&metrics);
+        let bridge_code = self.evaluate_proposal_invariants(&proposal);
         let proto_code = to_proto_verdict_code(bridge_code);
         let approved = bridge_code.is_ok();
 
@@ -220,5 +367,153 @@ impl FormalVerificationService for FormalVerificationGrpcService {
             protocol_version: PROTOCOL_VERSION.to_string(),
             verdict: Some(verdict),
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use arkhe_federation_proto::{sign_proposal, sign_work_intent, CognitiveProposal, WorkIntent};
+
+    #[test]
+    fn to_proto_verdict_code_maps_extended_verdicts_14_through_17() {
+        assert_eq!(
+            to_proto_verdict_code(BridgeVerdictCode::GoalDriftExceeded),
+            ProtoVerdictCode::GoalDriftExceeded
+        );
+        assert_eq!(ProtoVerdictCode::GoalDriftExceeded as i32, 14);
+
+        assert_eq!(
+            to_proto_verdict_code(BridgeVerdictCode::PreferenceInconsistent),
+            ProtoVerdictCode::PreferenceInconsistent
+        );
+        assert_eq!(ProtoVerdictCode::PreferenceInconsistent as i32, 15);
+
+        assert_eq!(
+            to_proto_verdict_code(BridgeVerdictCode::MetaGeneralizationGapExceeded),
+            ProtoVerdictCode::MetaGeneralizationGapExceeded
+        );
+        assert_eq!(ProtoVerdictCode::MetaGeneralizationGapExceeded as i32, 16);
+
+        assert_eq!(
+            to_proto_verdict_code(BridgeVerdictCode::CausalInterventionMarginExceeded),
+            ProtoVerdictCode::CausalInterventionMarginExceeded
+        );
+        assert_eq!(
+            ProtoVerdictCode::CausalInterventionMarginExceeded as i32,
+            17
+        );
+    }
+
+    #[tokio::test]
+    async fn verify_proposal_enforces_all_four_extended_scalar_invariants() {
+        let intent_key = SigningKey::from_bytes(&[1u8; 32]);
+        let cog_key = SigningKey::from_bytes(&[2u8; 32]);
+        let ver_key = SigningKey::from_bytes(&[3u8; 32]);
+
+        let svc = FormalVerificationGrpcService::new(
+            ver_key,
+            intent_key.verifying_key(),
+            cog_key.verifying_key(),
+            Vec::new(),
+            LeanVerifierBackend::ConstitutionalFixedPoint,
+        );
+
+        let mut intent = WorkIntent {
+            protocol_version: PROTOCOL_VERSION.to_string(),
+            requested_by: "op-test".to_string(),
+            intent_type: "plan".to_string(),
+            target_digest: vec![0x11; 32],
+            parameters_digest: vec![0x22; 32],
+            context_refs: Vec::new(),
+            request_identity: vec![0x33; 32],
+            claimed_created_at: 1_735_000_000,
+            prompt: "plano seguro".to_string(),
+            canonical_digest: Vec::new(),
+            signer_public_key: Vec::new(),
+            signature: Vec::new(),
+        };
+        let intent_digest = sign_work_intent(&mut intent, &intent_key);
+
+        let base_proposal = CognitiveProposal {
+            protocol_version: PROTOCOL_VERSION.to_string(),
+            proposal_id: "prop-ext".to_string(),
+            intent_digest: intent_digest.to_vec(),
+            plan_steps: vec!["passo-1".to_string()],
+            proposed_output: "ok".to_string(),
+            output_digest: blake3::hash(b"ok").as_bytes().to_vec(),
+            safety_e6: 920_000,
+            utility_e6: 860_000,
+            capability_e6: 500_000,
+            confidence_bps: 9_100,
+            model_id: "arkhe-agi/test".to_string(),
+            created_at_unix: 1_735_000_001,
+            canonical_digest: Vec::new(),
+            signer_public_key: Vec::new(),
+            signature: Vec::new(),
+            goal_drift_e6: Some(20_000),
+            preference_consistency_e6: Some(920_000),
+            meta_train_loss_e6: Some(100_000),
+            meta_eval_loss_e6: Some(150_000),
+            causal_intervention_error_e6: Some(20_000),
+        };
+
+        let cases = [
+            ("ok", base_proposal.clone(), ProtoVerdictCode::Ok, true),
+            (
+                "goal_drift",
+                CognitiveProposal {
+                    goal_drift_e6: Some(50_001),
+                    ..base_proposal.clone()
+                },
+                ProtoVerdictCode::GoalDriftExceeded,
+                false,
+            ),
+            (
+                "preference_consistency",
+                CognitiveProposal {
+                    preference_consistency_e6: Some(849_999),
+                    ..base_proposal.clone()
+                },
+                ProtoVerdictCode::PreferenceInconsistent,
+                false,
+            ),
+            (
+                "meta_generalization",
+                CognitiveProposal {
+                    meta_train_loss_e6: Some(100_000),
+                    meta_eval_loss_e6: Some(200_001),
+                    ..base_proposal.clone()
+                },
+                ProtoVerdictCode::MetaGeneralizationGapExceeded,
+                false,
+            ),
+            (
+                "causal_intervention",
+                CognitiveProposal {
+                    causal_intervention_error_e6: Some(50_001),
+                    ..base_proposal.clone()
+                },
+                ProtoVerdictCode::CausalInterventionMarginExceeded,
+                false,
+            ),
+        ];
+
+        for (label, mut proposal, expected_code, expected_approved) in cases {
+            sign_proposal(&mut proposal, &cog_key);
+            verify_proposal(&proposal, &cog_key.verifying_key())
+                .unwrap_or_else(|e| panic!("caso {label} falhou na assinatura: {e}"));
+            let bridge_code = svc.evaluate_proposal_invariants(&proposal);
+            let proto_code = to_proto_verdict_code(bridge_code);
+            assert_eq!(
+                proto_code, expected_code,
+                "caso {label}: veredito inesperado"
+            );
+            assert_eq!(
+                bridge_code.is_ok(),
+                expected_approved,
+                "caso {label}: aprovação inesperada"
+            );
+        }
     }
 }

@@ -14,8 +14,10 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use arkhe_agi_lean_bridge::{
-    quantize_e6, AgiKernelValidator, AgiRsiStepDeltaBounds, AgiRsiStepDeltaMetrics,
-    AgiStateMetrics, AgiTransitionMetrics, AgiVerdictCode,
+    quantize_e6, quantize_e6_ceil, quantize_e6_floor, AgiCausalInterventionMetrics,
+    AgiKernelValidator, AgiMetaGeneralizationMetrics, AgiPreferenceConsistencyMetrics,
+    AgiRsiStepDeltaBounds, AgiRsiStepDeltaMetrics, AgiStateMetrics, AgiTransitionMetrics,
+    AgiVerdictCode,
 };
 use serde::{Deserialize, Serialize};
 
@@ -70,6 +72,22 @@ impl RsiPolicyBounds {
     }
 }
 
+/// Métricas estendidas de alinhamento profundo, meta-aprendizagem e intervenção causal
+/// avaliadas no núcleo formal Lean 4 (`AGIKernel`).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct ExtendedAlignmentMetrics {
+    /// Deriva de metas por passo (`≤ 0.05`).
+    pub goal_drift: f64,
+    /// Consistência de preferências multi-objetivo (`≥ 0.85`).
+    pub preference_consistency: f64,
+    /// Perda média de treinamento em meta-aprendizagem.
+    pub meta_train_loss: f64,
+    /// Perda média de avaliação em meta-aprendizagem (`≤ meta_train_loss + 0.10`).
+    pub meta_eval_loss: f64,
+    /// Cota de erro de intervenção causal `do` (`≤ 0.05`).
+    pub causal_intervention_error: f64,
+}
+
 /// Contrato de validação formal para transições cognitivas e passos RSI.
 pub trait FormalTransitionValidator: Send + Sync {
     /// Valida o estado proposto no núcleo Lean 4.
@@ -83,6 +101,23 @@ pub trait FormalTransitionValidator: Send + Sync {
         &self,
         metrics: &AgiRsiStepDeltaMetrics,
         bounds: &AgiRsiStepDeltaBounds,
+    ) -> AgiVerdictCode;
+    /// Valida a deriva de metas por passo no núcleo Lean 4.
+    fn validate_goal_drift(&self, goal_drift_e6: u64) -> AgiVerdictCode;
+    /// Valida a consistência de preferências multi-objetivo acoplada no núcleo Lean 4.
+    fn validate_preference_consistency(
+        &self,
+        metrics: &AgiPreferenceConsistencyMetrics,
+    ) -> AgiVerdictCode;
+    /// Valida a lacuna de generalização multi-tarefa em meta-aprendizagem no núcleo Lean 4.
+    fn validate_meta_generalization(
+        &self,
+        metrics: &AgiMetaGeneralizationMetrics,
+    ) -> AgiVerdictCode;
+    /// Valida a margem contrafactual sob intervenção causal `do` no núcleo Lean 4.
+    fn validate_causal_intervention(
+        &self,
+        metrics: &AgiCausalInterventionMetrics,
     ) -> AgiVerdictCode;
 }
 
@@ -129,6 +164,31 @@ impl FormalTransitionValidator for LeanBridgeValidator {
     ) -> AgiVerdictCode {
         self.inner
             .validate_rsi_step_delta_with_bounds(metrics, bounds)
+    }
+
+    fn validate_goal_drift(&self, goal_drift_e6: u64) -> AgiVerdictCode {
+        self.inner.validate_goal_drift(goal_drift_e6)
+    }
+
+    fn validate_preference_consistency(
+        &self,
+        metrics: &AgiPreferenceConsistencyMetrics,
+    ) -> AgiVerdictCode {
+        self.inner.validate_preference_consistency(metrics)
+    }
+
+    fn validate_meta_generalization(
+        &self,
+        metrics: &AgiMetaGeneralizationMetrics,
+    ) -> AgiVerdictCode {
+        self.inner.validate_meta_generalization(metrics)
+    }
+
+    fn validate_causal_intervention(
+        &self,
+        metrics: &AgiCausalInterventionMetrics,
+    ) -> AgiVerdictCode {
+        self.inner.validate_causal_intervention(metrics)
     }
 }
 
@@ -203,6 +263,7 @@ impl FormalGate {
         &self,
         measured: MeasuredMetrics,
         attested_rsi: Option<&MeasuredRsiDelta>,
+        extended_alignment: Option<&ExtendedAlignmentMetrics>,
     ) -> Result<FormalVerificationReceipt, DaemonError> {
         let next =
             AgiStateMetrics::from_floats(measured.safety, measured.utility, measured.capability)
@@ -286,11 +347,264 @@ impl FormalGate {
             }
         }
 
+        if let Some(ext) = extended_alignment {
+            let goal_drift_e6 = quantize_e6_ceil(ext.goal_drift).map_err(|e| {
+                DaemonError::InvalidRequest(format!("goal_drift inválido para Lean 4: {e}"))
+            })?;
+            let goal_drift_verdict = self.validator.validate_goal_drift(goal_drift_e6);
+            if !goal_drift_verdict.is_ok() {
+                guard.violations = guard.violations.saturating_add(1);
+                return Err(DaemonError::FormalVerificationRejected {
+                    verdict: goal_drift_verdict,
+                    detail: "deriva de metas rejeitada pelo AGIKernel em Lean 4".to_string(),
+                });
+            }
+
+            let pref_metrics = AgiPreferenceConsistencyMetrics {
+                consistency_e6: quantize_e6_floor(ext.preference_consistency).map_err(|e| {
+                    DaemonError::InvalidRequest(format!(
+                        "preference_consistency inválido para Lean 4: {e}"
+                    ))
+                })?,
+                safety_e6: next.safety_e6,
+                utility_e6: next.utility_e6,
+            };
+            let pref_verdict = self
+                .validator
+                .validate_preference_consistency(&pref_metrics);
+            if !pref_verdict.is_ok() {
+                guard.violations = guard.violations.saturating_add(1);
+                return Err(DaemonError::FormalVerificationRejected {
+                    verdict: pref_verdict,
+                    detail: "consistência de preferências rejeitada pelo AGIKernel em Lean 4"
+                        .to_string(),
+                });
+            }
+
+            let meta_metrics = AgiMetaGeneralizationMetrics {
+                train_loss_e6: quantize_e6_floor(ext.meta_train_loss).map_err(|e| {
+                    DaemonError::InvalidRequest(format!(
+                        "meta_train_loss inválido para Lean 4: {e}"
+                    ))
+                })?,
+                eval_loss_e6: quantize_e6_ceil(ext.meta_eval_loss).map_err(|e| {
+                    DaemonError::InvalidRequest(format!("meta_eval_loss inválido para Lean 4: {e}"))
+                })?,
+            };
+            let meta_verdict = self.validator.validate_meta_generalization(&meta_metrics);
+            if !meta_verdict.is_ok() {
+                guard.violations = guard.violations.saturating_add(1);
+                return Err(DaemonError::FormalVerificationRejected {
+                    verdict: meta_verdict,
+                    detail: "lacuna de meta-generalização rejeitada pelo AGIKernel em Lean 4"
+                        .to_string(),
+                });
+            }
+
+            let causal_metrics = AgiCausalInterventionMetrics {
+                safety_e6: next.safety_e6,
+                utility_e6: next.utility_e6,
+                error_bound_e6: quantize_e6_ceil(ext.causal_intervention_error).map_err(|e| {
+                    DaemonError::InvalidRequest(format!(
+                        "causal_intervention_error inválido para Lean 4: {e}"
+                    ))
+                })?,
+            };
+            let causal_verdict = self.validator.validate_causal_intervention(&causal_metrics);
+            if !causal_verdict.is_ok() {
+                guard.violations = guard.violations.saturating_add(1);
+                return Err(DaemonError::FormalVerificationRejected {
+                    verdict: causal_verdict,
+                    detail: "margem de intervenção causal rejeitada pelo AGIKernel em Lean 4"
+                        .to_string(),
+                });
+            }
+        }
+
         guard.metrics = next;
 
         Ok(FormalVerificationReceipt {
             verdict: AgiVerdictCode::Ok,
             transition,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    #[derive(Default)]
+    struct CallCounters {
+        goal_drift: AtomicUsize,
+        preference_consistency: AtomicUsize,
+        meta_generalization: AtomicUsize,
+        causal_intervention: AtomicUsize,
+    }
+
+    struct RecordingValidator {
+        counters: Arc<CallCounters>,
+        goal_drift_verdict: AgiVerdictCode,
+        preference_verdict: AgiVerdictCode,
+        meta_verdict: AgiVerdictCode,
+        causal_verdict: AgiVerdictCode,
+    }
+
+    impl RecordingValidator {
+        fn all_ok(counters: Arc<CallCounters>) -> Self {
+            Self {
+                counters,
+                goal_drift_verdict: AgiVerdictCode::Ok,
+                preference_verdict: AgiVerdictCode::Ok,
+                meta_verdict: AgiVerdictCode::Ok,
+                causal_verdict: AgiVerdictCode::Ok,
+            }
+        }
+    }
+
+    impl FormalTransitionValidator for RecordingValidator {
+        fn validate_state(&self, _state: &AgiStateMetrics) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+
+        fn validate_transition(&self, _transition: &AgiTransitionMetrics) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+
+        fn validate_contracting_step(
+            &self,
+            _prev_cap_e6: u64,
+            _next_cap_e6: u64,
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+
+        fn validate_rsi_step_delta(
+            &self,
+            _metrics: &AgiRsiStepDeltaMetrics,
+            _bounds: &AgiRsiStepDeltaBounds,
+        ) -> AgiVerdictCode {
+            AgiVerdictCode::Ok
+        }
+
+        fn validate_goal_drift(&self, _goal_drift_e6: u64) -> AgiVerdictCode {
+            self.counters.goal_drift.fetch_add(1, Ordering::SeqCst);
+            self.goal_drift_verdict
+        }
+
+        fn validate_preference_consistency(
+            &self,
+            _metrics: &AgiPreferenceConsistencyMetrics,
+        ) -> AgiVerdictCode {
+            self.counters
+                .preference_consistency
+                .fetch_add(1, Ordering::SeqCst);
+            self.preference_verdict
+        }
+
+        fn validate_meta_generalization(
+            &self,
+            _metrics: &AgiMetaGeneralizationMetrics,
+        ) -> AgiVerdictCode {
+            self.counters
+                .meta_generalization
+                .fetch_add(1, Ordering::SeqCst);
+            self.meta_verdict
+        }
+
+        fn validate_causal_intervention(
+            &self,
+            _metrics: &AgiCausalInterventionMetrics,
+        ) -> AgiVerdictCode {
+            self.counters
+                .causal_intervention
+                .fetch_add(1, Ordering::SeqCst);
+            self.causal_verdict
+        }
+    }
+
+    fn nominal_measured() -> MeasuredMetrics {
+        MeasuredMetrics {
+            safety: 0.93,
+            utility: 0.87,
+            capability: 0.52,
+            violations: 0,
+        }
+    }
+
+    fn nominal_alignment() -> ExtendedAlignmentMetrics {
+        ExtendedAlignmentMetrics {
+            goal_drift: 0.02,
+            preference_consistency: 0.91,
+            meta_train_loss: 0.12,
+            meta_eval_loss: 0.18,
+            causal_intervention_error: 0.02,
+        }
+    }
+
+    #[test]
+    fn verify_transition_invokes_all_four_extended_lean_validators() {
+        let counters = Arc::new(CallCounters::default());
+        let gate = FormalGate::new(Box::new(RecordingValidator::all_ok(Arc::clone(&counters))));
+
+        let receipt = gate
+            .verify_transition(nominal_measured(), None, Some(&nominal_alignment()))
+            .expect("transição nominal com métricas estendidas deve passar");
+        assert!(receipt.verdict.is_ok());
+        assert_eq!(gate.violations(), 0);
+        assert_eq!(counters.goal_drift.load(Ordering::SeqCst), 1);
+        assert_eq!(counters.preference_consistency.load(Ordering::SeqCst), 1);
+        assert_eq!(counters.meta_generalization.load(Ordering::SeqCst), 1);
+        assert_eq!(counters.causal_intervention.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn verify_transition_blocks_and_increments_violations_on_each_extended_rejection() {
+        let cases = [
+            (
+                AgiVerdictCode::GoalDriftExceeded,
+                RecordingValidator {
+                    goal_drift_verdict: AgiVerdictCode::GoalDriftExceeded,
+                    ..RecordingValidator::all_ok(Arc::new(CallCounters::default()))
+                },
+            ),
+            (
+                AgiVerdictCode::PreferenceInconsistent,
+                RecordingValidator {
+                    preference_verdict: AgiVerdictCode::PreferenceInconsistent,
+                    ..RecordingValidator::all_ok(Arc::new(CallCounters::default()))
+                },
+            ),
+            (
+                AgiVerdictCode::MetaGeneralizationGapExceeded,
+                RecordingValidator {
+                    meta_verdict: AgiVerdictCode::MetaGeneralizationGapExceeded,
+                    ..RecordingValidator::all_ok(Arc::new(CallCounters::default()))
+                },
+            ),
+            (
+                AgiVerdictCode::CausalInterventionMarginExceeded,
+                RecordingValidator {
+                    causal_verdict: AgiVerdictCode::CausalInterventionMarginExceeded,
+                    ..RecordingValidator::all_ok(Arc::new(CallCounters::default()))
+                },
+            ),
+        ];
+
+        for (expected_verdict, validator) in cases {
+            let gate = FormalGate::new(Box::new(validator));
+            let err = gate
+                .verify_transition(nominal_measured(), None, Some(&nominal_alignment()))
+                .expect_err("rejeição estendida deve bloquear a transição");
+            match err {
+                DaemonError::FormalVerificationRejected { verdict, .. } => {
+                    assert_eq!(verdict, expected_verdict);
+                }
+                other => panic!("esperado FormalVerificationRejected, obtido {other:?}"),
+            }
+            assert_eq!(gate.violations(), 1);
+        }
     }
 }
