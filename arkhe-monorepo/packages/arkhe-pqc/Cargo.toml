@@ -7,9 +7,10 @@ license = "MIT OR Apache-2.0"
 
 [features]
 default = []
-# Janela controlada de verificação somente leitura para assinaturas legadas ML-DSA-87.
-# Remoção planejada após 2027-06-30T00:00:00Z. Nunca expõe assinatura ML-DSA-87.
-legacy-mldsa87-verify = ["arkhe-pqc-core/ml-dsa-87"]
+# Modo de auditoria opt-in para assinaturas ML-DSA-65 pré-migração geradas sob `&[]`.
+# Nunca habilitar em builds de produção.
+# Data de encerramento (sunset): 2027-06-30 (ticket: ARKHE-FIPS204-LEGACY-SUNSET).
+legacy-fips204-context-audit = []
 
 [dependencies]
 arkhe-pqc-core = { workspace = true, default-features = false, features = ["sign", "kem", "ml-dsa-65"] }

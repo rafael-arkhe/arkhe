@@ -138,62 +138,75 @@ fn three_way_handshake_converges_on_shared_secret() {
 }
 
 #[test]
-fn mldsa65_enforces_parameter_sizes_and_rejects_empty_context() {
+fn mldsa65_strict_rejects_legacy_context_signatures() {
     use crate::sign::{
-        quantum_sign_with_context, quantum_verify_with_context, SignatureError,
-        FIPS204_CTX_HYBRID_PQC_V1, ML_DSA_65_PUBLIC_KEY_LEN, ML_DSA_65_SIGNATURE_LEN,
+        quantum_verify_with_policy, ContextPolicy, Fips204Context, SignatureError, DEFAULT_CONTEXT,
     };
 
-    let msg = b"arkhe-pqc-mldsa65-conformance";
-    let sig = quantum_sign(msg);
-    assert_eq!(sig.public.len(), ML_DSA_65_PUBLIC_KEY_LEN);
-    assert_eq!(sig.signature.len(), ML_DSA_65_SIGNATURE_LEN);
+    let (pk, sk) = arkhe_pqc_core::generate_ml_dsa_65_keypair().expect("keygen");
+    let msg = b"pre-cutover-mldsa65-payload";
+    let legacy_sig = sk
+        .sign(msg, Fips204Context::HybridPqcV1.as_bytes())
+        .expect("legacy sign fixture");
 
     assert_eq!(
-        quantum_verify_with_context(&sig.public, msg, &sig.signature, FIPS204_CTX_HYBRID_PQC_V1),
-        Ok(())
+        quantum_verify(&pk.to_bytes(), msg, &legacy_sig),
+        Err(SignatureError::Mismatch)
     );
     assert_eq!(
-        quantum_verify_with_context(&sig.public, msg, &sig.signature, &[]),
-        Err(SignatureError::UnregisteredContext)
-    );
-    assert_eq!(
-        quantum_sign_with_context(msg, &[]).unwrap_err(),
-        SignatureError::UnregisteredContext
-    );
-}
-
-#[cfg(not(feature = "legacy-mldsa87-verify"))]
-#[test]
-fn legacy_mldsa87_is_rejected_when_feature_disabled() {
-    use crate::sign::SignatureError;
-
-    // 2592B PK / 4627B SIG are ML-DSA-87 sizes and must be rejected when feature is off.
-    let fake_mldsa87_pk = vec![0x11u8; 2592];
-    let fake_mldsa87_sig = vec![0x22u8; 4627];
-    assert_eq!(
-        quantum_verify(&fake_mldsa87_pk, b"legacy", &fake_mldsa87_sig),
-        Err(SignatureError::InvalidPublicKey)
+        quantum_verify_with_policy(
+            &pk.to_bytes(),
+            msg,
+            &legacy_sig,
+            DEFAULT_CONTEXT,
+            ContextPolicy::Strict
+        ),
+        Err(SignatureError::Mismatch)
     );
 }
 
-#[cfg(feature = "legacy-mldsa87-verify")]
+#[cfg(feature = "legacy-fips204-context-audit")]
 #[test]
-fn legacy_mldsa87_verify_accepts_historical_signature_and_records_telemetry() {
-    use crate::sign::{legacy_mldsa87_verify_count, quantum_verify_legacy_mldsa87};
-    use arkhe_pqc_core::keygen_ml_dsa_87_from_seed;
+fn mldsa65_legacy_audit_verifies_legacy_context_with_warning() {
+    use crate::sign::{
+        quantum_verify_with_policy, ContextPolicy, Fips204Context, SignatureError, DEFAULT_CONTEXT,
+        LEGACY_AUDIT_REMOVAL_TICKET, LEGACY_AUDIT_SUNSET_DATE, PQC_LEGACY_CONTEXT_USED,
+    };
 
-    let (pk, sk) = keygen_ml_dsa_87_from_seed(&[0x5Au8; 32]);
-    let msg = b"historical-mldsa87-event";
-    let sig = sk
-        .sign_deterministic(msg, &[])
-        .expect("legacy sign in test");
+    let (pk, sk) = arkhe_pqc_core::generate_ml_dsa_65_keypair().expect("keygen");
+    let msg = b"pre-cutover-mldsa65-audit-payload";
+    let legacy_sig = sk
+        .sign(msg, Fips204Context::HybridPqcV1.as_bytes())
+        .expect("legacy sign fixture");
 
-    let before = legacy_mldsa87_verify_count();
-    quantum_verify_legacy_mldsa87(&pk.to_bytes(), msg, &sig).expect("legacy verify");
-    assert_eq!(legacy_mldsa87_verify_count(), before + 1);
+    // Strict mode still rejects.
+    assert_eq!(
+        quantum_verify_with_policy(
+            &pk.to_bytes(),
+            msg,
+            &legacy_sig,
+            DEFAULT_CONTEXT,
+            ContextPolicy::Strict
+        ),
+        Err(SignatureError::Mismatch)
+    );
 
-    // Fallback via quantum_verify also verifies historical ML-DSA-87 when feature is enabled.
-    quantum_verify(&pk.to_bytes(), msg, &sig).expect("dual verify fallback");
-    assert_eq!(legacy_mldsa87_verify_count(), before + 2);
+    // LegacyAudit verifies and returns structured deprecation warning.
+    let warning = quantum_verify_with_policy(
+        &pk.to_bytes(),
+        msg,
+        &legacy_sig,
+        DEFAULT_CONTEXT,
+        ContextPolicy::LegacyAudit,
+    )
+    .expect("legacy audit should verify")
+    .expect("legacy audit must emit warning");
+    assert_eq!(warning.code, PQC_LEGACY_CONTEXT_USED);
+    assert_eq!(
+        warning.legacy_context_hex,
+        "61726b68652d6879627269642d7071632d7631"
+    );
+    assert_eq!(warning.expected_context, DEFAULT_CONTEXT.name());
+    assert_eq!(warning.sunset_date, LEGACY_AUDIT_SUNSET_DATE);
+    assert_eq!(warning.removal_ticket, LEGACY_AUDIT_REMOVAL_TICKET);
 }

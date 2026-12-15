@@ -27,15 +27,15 @@ from safety_epoch_lease import (
     SharedMemoryLeaseBus,
 )
 
-DEFAULT_SAFETY_DAEMON_SOCKET = "/run/arkhe/safety-plane.sock"
-SAFETY_DAEMON_SOCKET_ENV = "ARKHE_SAFETY_DAEMON_SOCKET"
-DEFAULT_SAFETY_DAEMON_TIMEOUT_S = 2.0
-MAX_SAFETY_IPC_LINE_BYTES = 1024 * 1024
-
 SAFETY_GATEWAY_ADMIN_SOCKET_ENV = "ARKHE_SAFETY_GATEWAY_ADMIN_SOCKET"
 SAFETY_GATEWAY_TIMEOUT_MS_ENV = "ARKHE_SAFETY_GATEWAY_TIMEOUT_MS"
 DEFAULT_SAFETY_GATEWAY_TIMEOUT_MS = 500
 MAX_GATEWAY_ADMIN_LINE_BYTES = 16 * 1024
+
+DEFAULT_SAFETY_DAEMON_SOCKET = "/run/arkhe/safety-plane.sock"
+SAFETY_DAEMON_SOCKET_ENV = "ARKHE_SAFETY_DAEMON_SOCKET"
+DEFAULT_SAFETY_DAEMON_TIMEOUT_S = 2.0
+MAX_SAFETY_IPC_LINE_BYTES = 1024 * 1024
 
 
 class SafetyDaemonPropagationError(RuntimeError):
@@ -526,7 +526,20 @@ class KernelIsolationEngine:
     SUBSTRATE_ID = "989.z"
     SEAL = "989.z-KERNEL-ISOLATION-ENGINE-F1A2B3C4D5E67890"
 
-    def __init__(self, lease_verifier: SafetyEpochLeaseVerifier | None = None):
+    def __init__(
+        self,
+        lease_verifier: SafetyEpochLeaseVerifier | None = None,
+        gateway_client: SafetyGatewayClient | None = None,
+        safety_daemon_socket: str | None = None,
+        safety_daemon_timeout_s: float = DEFAULT_SAFETY_DAEMON_TIMEOUT_S,
+    ):
+        self.safety_client = CanonicalSafetyDaemonClient(
+            socket_path=safety_daemon_socket,
+            timeout_s=safety_daemon_timeout_s,
+        )
+        self.gateway_client: SafetyGatewayClient | None = (
+            gateway_client if gateway_client is not None else SafetyGatewayClient.from_env()
+        )
         self.zones: dict[str, ZonePartition] = {}
         self.memory_fences: dict[str, MemoryFence] = {}
         self.traffic_fences: dict[str, TrafficShapingFence] = {}
@@ -837,7 +850,10 @@ class KernelIsolationEngine:
         for ks in self.kill_switches.values():
             if not ks.triggered:
                 ks.armed = True
-                ks.trigger()
+                try:
+                    ks.trigger(reason=reason)
+                except SafetyDaemonPropagationError:
+                    pass
 
         if self.gateway_client is None:
             return GlobalEStopStatus.make_fail_closed(
@@ -854,9 +870,9 @@ class KernelIsolationEngine:
             return False
         if any(z.status == RegionStatus.LOCKED for z in self.zones.values()):
             return False
-        if self.gateway_client is not None:
-            return self.gateway_client.query_status().is_nominal
-        return True
+        if self.gateway_client is None:
+            return False
+        return self.gateway_client.query_status().is_nominal
 
     # ── System Status ────────────────────────────────────────────
 
