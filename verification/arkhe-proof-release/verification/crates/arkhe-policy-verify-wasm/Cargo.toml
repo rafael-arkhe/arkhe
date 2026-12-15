@@ -9,6 +9,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 arkhe-auth-md = { path = "../../../integration/auth-md", default-features = false }
+arkhe-mmr = { path = "../../../../../safe-core-monorepo/crates/arkhe-mmr" }
 ed25519-dalek = "2.2.0"
 arkhe-verify-core = { git = "https://github.com/rafael-arkhe/arkhe-chain.git", rev = "8b51b70831cbb1e425e2d717db70fd03d8650503", default-features = false, features = ["wasm-verifier"] }
 arkhe-verify-primitives = { path = "../../../../../safe-core-monorepo/crates/arkhe-verify-primitives", features = ["ml-dsa-65"] }

@@ -444,6 +444,23 @@ pub fn verify_ovb_bundle_with_trust_root(
     arkhe_verify_wasm::verify_ovb_bundle_with_trust_root_inner(bundle_bytes, trust_root)
 }
 
+/// Verifica um pacote `.ovb` (ZIP offline v2) com [`arkhe_verify_wasm::ContextPolicy`]
+/// explícita (`Strict` por padrão; `LegacyAudit` disponível apenas com a feature
+/// opt-in `legacy-fips204-context-audit`).
+#[must_use]
+pub fn verify_ovb_bundle_with_policy(
+    bundle_bytes: &[u8],
+    trust_root: Option<&TrustRoot>,
+    policy: arkhe_verify_wasm::ContextPolicy,
+) -> arkhe_verify_wasm::OvbVerificationReport {
+    arkhe_verify_wasm::verify_ovb_bundle_with_policy_inner(
+        bundle_bytes,
+        trust_root,
+        arkhe_l10n::Locale::EnUs,
+        policy,
+    )
+}
+
 /// Constrói e assina um pacote `.ovb` v2 a partir de [`arkhe_verify_wasm::OvbBundleSpec`]
 /// usando qualquer implementação de [`crate::signer::OvbSigner`].
 pub fn build_ovb_bundle(

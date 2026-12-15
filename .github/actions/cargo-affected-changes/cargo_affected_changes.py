@@ -114,11 +114,12 @@ def _extract_patch_paths(manifest_data: dict[str, Any], base_dir: Path) -> dict[
 
 
 def _expand_workspace_glob(ws_dir: Path, pattern: str) -> list[Path]:
-    """Expand a Cargo workspace member/exclude glob relative to ``ws_dir``.
+    """Expand a Cargo workspace member/exclude path or glob relative to ``ws_dir``.
 
     Python 3.12's ``Path.glob`` raises ``IndexError`` / ``AttributeError`` /
     ``ValueError`` on self-referential patterns such as ``"."``, ``"./"``, or
-    ``"./."`` (used by workspaces with ``members = ["."]``).
+    ``"./."`` (used by workspaces with ``members = ["."]``) and does not accept
+    parent-directory prefixes like ``"../"``.
     """
     stripped = pattern.strip()
     if not stripped:
@@ -126,7 +127,21 @@ def _expand_workspace_glob(ws_dir: Path, pattern: str) -> list[Path]:
     cleaned = normalize_rel_path(stripped)
     if not cleaned or cleaned == ".":
         return [ws_dir]
-    return sorted(ws_dir.glob(cleaned))
+    if not any(ch in cleaned for ch in ("*", "?", "[")):
+        candidate = ws_dir / cleaned
+        return [candidate] if candidate.exists() else []
+    base = ws_dir
+    parts = [part for part in cleaned.split("/") if part and part != "."]
+    idx = 0
+    while idx < len(parts) and not any(ch in parts[idx] for ch in ("*", "?", "[")):
+        base = base / parts[idx]
+        idx += 1
+    if idx == len(parts):
+        return [base] if base.exists() else []
+    if not base.is_dir():
+        return []
+    rel_glob = "/".join(parts[idx:])
+    return sorted(base.glob(rel_glob))
 
 
 def _expand_workspace_members(
