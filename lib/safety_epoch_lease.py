@@ -22,8 +22,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PublicKey,
 )
 
-SAFETY_EPOCH_LEASE_DOMAIN = b"ARKHE:SAFETY:EPOCH_LEASE:v1\x00"
-SAFETY_EPOCH_LEASE_VERSION = 1
+SAFETY_EPOCH_LEASE_DOMAIN = b"ARKHE:SAFETY:EPOCH_LEASE:v2\x00"
+SAFETY_EPOCH_LEASE_VERSION = 2
 DEFAULT_MAX_CLOCK_SKEW_SECS = 5
 DEFAULT_SAFETY_LEASE_BUS_PATH = "/dev/shm/arkhe-safety-epoch-lease.json"
 SAFETY_LEASE_BUS_PATH_ENV = "ARKHE_SAFETY_LEASE_PATH"
@@ -87,6 +87,9 @@ class SafetyEpochLease:
         """Exact canonical binary payload matching Rust `SafetyEpochLease::canonical_signing_bytes`."""
         juno_hash_bytes = self.juno_block_hash.encode("utf-8")
         evm_proof_bytes = self.evm_proof_hash.encode("utf-8")
+        revocation_reason_bytes = (
+            self.revocation_reason.encode("utf-8") if self.revocation_reason is not None else b""
+        )
         parts = [
             SAFETY_EPOCH_LEASE_DOMAIN,
             struct.pack(
@@ -101,9 +104,15 @@ class SafetyEpochLease:
             struct.pack("<I", len(evm_proof_bytes)),
             evm_proof_bytes,
             struct.pack(
-                "<BBQQQI",
+                "<BBB",
                 1 if self.global_estop else 0,
                 1 if self.safety_veto_active else 0,
+                1 if self.local_estop_revoked else 0,
+            ),
+            struct.pack("<I", len(revocation_reason_bytes)),
+            revocation_reason_bytes,
+            struct.pack(
+                "<QQQI",
                 self.issued_at_unix_secs,
                 self.ttl_secs,
                 self.max_clock_skew_secs,
