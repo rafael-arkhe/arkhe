@@ -427,6 +427,17 @@ pub fn verify_arkhe_mmr_at_1_checkpoint_inner(
     Ok(root)
 }
 
+/// Verifica um [`ArkheMmrAt1Checkpoint`] em modo somente leitura sob
+/// [`MmrProfilePolicy`] explícita, exigindo autorização para
+/// [`MmrProfile::LegacyWormgraphV1`].
+pub fn verify_arkhe_mmr_at_1_checkpoint_with_policy(
+    checkpoint: &ArkheMmrAt1Checkpoint,
+    record_hashes: Option<&[[u8; BLAKE3_LEN]]>,
+    policy: &MmrProfilePolicy,
+) -> Result<[u8; BLAKE3_LEN], VerifyError> {
+    verify_arkhe_mmr_at_1_checkpoint_inner(checkpoint, record_hashes, policy)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -587,6 +598,20 @@ mod tests {
         // Com concessão explícita, checkpoint válido passa.
         assert!(verify_arkhe_mmr_at_1_checkpoint_inner(&checkpoint, None, &legacy_policy).is_ok());
         assert!(verify_arkhe_mmr_at_1_checkpoint_inner(
+            &checkpoint,
+            Some(&records_7),
+            &legacy_policy
+        )
+        .is_ok());
+
+        assert!(matches!(
+            verify_arkhe_mmr_at_1_checkpoint_with_policy(&checkpoint, None, &default_policy),
+            Err(VerifyError::DisallowedMmrProfile(_))
+        ));
+        assert!(
+            verify_arkhe_mmr_at_1_checkpoint_with_policy(&checkpoint, None, &legacy_policy).is_ok()
+        );
+        assert!(verify_arkhe_mmr_at_1_checkpoint_with_policy(
             &checkpoint,
             Some(&records_7),
             &legacy_policy

@@ -282,7 +282,9 @@ pub fn verify_gov_lifecycle(
 
 #[cfg(test)]
 mod tests {
-    use super::decode_non_empty_fips204_context;
+    use super::{
+        decode_non_empty_fips204_context, verify_mmr_consistency_v2_inner, verify_mmr_inner,
+    };
 
     #[test]
     fn rejects_empty_fips204_context_hex() {
@@ -297,6 +299,67 @@ mod tests {
         assert_eq!(
             decode_non_empty_fips204_context("61726b68652d616669722d7632"),
             Ok(b"arkhe-afir-v2".to_vec())
+        );
+    }
+
+    #[test]
+    fn verify_mmr_accepts_akg_mmr_v2_and_rejects_v1_fail_closed() {
+        let mut mmr = arkhe_verify_core::mmr::Mmr::new();
+        let mut old_root = [0u8; 32];
+        let leaves: Vec<[u8; 32]> = (1u8..=5)
+            .map(|i| {
+                let mut l = [0u8; 32];
+                l[31] = i;
+                mmr.append(l);
+                if i == 3 {
+                    old_root = mmr.root();
+                }
+                l
+            })
+            .collect();
+        let root = mmr.root();
+        let proof = mmr.generate_proof(2).expect("proof");
+        let proof_json = serde_json::to_string(&proof).expect("serialize");
+
+        assert_eq!(verify_mmr_inner(&leaves[2], &proof_json, &root), Ok(true));
+
+        let mut bad_root = root;
+        bad_root[0] ^= 0xff;
+        assert_eq!(
+            verify_mmr_inner(&leaves[2], &proof_json, &bad_root),
+            Ok(false)
+        );
+
+        let mut bad_leaf = leaves[2];
+        bad_leaf[0] ^= 0xff;
+        assert_eq!(verify_mmr_inner(&bad_leaf, &proof_json, &root), Ok(false));
+
+        // Unversioned v1 ProofStep array must fail closed.
+        let zero = [0u8; 32];
+        let v1_json = serde_json::json!([
+            {"kind": "node", "direction": "left", "hash": zero}
+        ])
+        .to_string();
+        assert!(verify_mmr_inner(&leaves[2], &v1_json, &root).is_err());
+
+        // Wrong profile must fail closed.
+        let mut bad_profile = proof;
+        bad_profile.profile = "arkhe-mmr@1".to_string();
+        let bad_profile_json = serde_json::to_string(&bad_profile).expect("serialize");
+        assert!(verify_mmr_inner(&leaves[2], &bad_profile_json, &root).is_err());
+
+        // Consistency proof verification (AKG-MMR-v2).
+        let consistency = mmr
+            .generate_consistency_proof(3)
+            .expect("consistency proof");
+        let consistency_json = serde_json::to_string(&consistency).expect("serialize");
+        assert_eq!(
+            verify_mmr_consistency_v2_inner(&old_root, &root, &consistency_json),
+            Ok(true)
+        );
+        assert_eq!(
+            verify_mmr_consistency_v2_inner(&old_root, &bad_root, &consistency_json),
+            Ok(false)
         );
     }
 }
