@@ -58,6 +58,7 @@ members = [
     "crates/arkhe-l10n",
     "crates/arkhe-federation-proto",
     "crates/arkhe-federation-services",
+    "crates/arkhe-safety-lease-core",
 ]
 resolver = "2"
 
