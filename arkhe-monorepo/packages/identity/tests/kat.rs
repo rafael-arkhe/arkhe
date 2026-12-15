@@ -1,8 +1,8 @@
-use arkhe_identity::*;
+use arkhe_pqc_identity::*;
 use bip39::Mnemonic;
 
 fn test_seed() -> [u8; 64] {
-    let m = arkhe_identity::mnemonic::ArkheMnemonic::from_phrase(
+    let m = arkhe_pqc_identity::mnemonic::ArkheMnemonic::from_phrase(
         "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
     ).unwrap();
     *m.to_seed("test").as_bytes()
@@ -10,7 +10,7 @@ fn test_seed() -> [u8; 64] {
 
 #[test]
 fn kat_seed_length() {
-    let m = arkhe_identity::mnemonic::ArkheMnemonic::generate().unwrap();
+    let m = arkhe_pqc_identity::mnemonic::ArkheMnemonic::generate().unwrap();
     let seed = m.to_seed("");
     assert_eq!(seed.as_bytes().len(), 64);
 }
@@ -64,8 +64,8 @@ fn kat_fingerprint_determinism() {
     let entropy = [0u8; 32];
     let m1 = Mnemonic::from_entropy(&entropy).unwrap();
     let m2 = Mnemonic::from_entropy(&entropy).unwrap();
-    let seed1 = arkhe_identity::mnemonic::ArkheMnemonic::from_phrase(&m1.to_string()).unwrap();
-    let seed2 = arkhe_identity::mnemonic::ArkheMnemonic::from_phrase(&m2.to_string()).unwrap();
+    let seed1 = arkhe_pqc_identity::mnemonic::ArkheMnemonic::from_phrase(&m1.to_string()).unwrap();
+    let seed2 = arkhe_pqc_identity::mnemonic::ArkheMnemonic::from_phrase(&m2.to_string()).unwrap();
     let id1 = derive_master_identity(seed1.to_seed("").as_bytes(), "test").unwrap();
     let id2 = derive_master_identity(seed2.to_seed("").as_bytes(), "test").unwrap();
     assert_eq!(id1.fingerprint, id2.fingerprint);
@@ -73,7 +73,7 @@ fn kat_fingerprint_determinism() {
 
 #[test]
 fn kat_zeroize_on_drop() {
-    let seed = arkhe_identity::mnemonic::ArkheMnemonic::from_phrase(
+    let seed = arkhe_pqc_identity::mnemonic::ArkheMnemonic::from_phrase(
         "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
     ).unwrap().to_seed("test");
     let _ptr = seed.as_bytes().as_ptr();
@@ -138,9 +138,11 @@ fn kat_named_context_and_legacy_empty_ctx_gating() {
     let named_sig = pqc::ml_dsa_65_sign(&sk, msg).unwrap();
     assert!(pqc::ml_dsa_65_verify(&pk, msg, &named_sig).unwrap());
 
-    // Simulate a legacy empty-context signature via arkhe-pqc-core directly.
-    let (_, raw_sk) = arkhe_pqc_core::keygen_ml_dsa_65_from_seed(&seed);
-    let legacy_sig = raw_sk.sign_deterministic(msg, &[]).unwrap();
+    // Simulate a legacy empty-context signature via fips204 directly
+    // (arkhe-pqc-core rejects empty contexts fail-closed).
+    use fips204::traits::{KeyGen, Signer};
+    let (_, raw_sk) = fips204::ml_dsa_65::KG::keygen_from_seed(&seed);
+    let legacy_sig = raw_sk.try_sign_with_seed(&[0u8; 32], msg, &[]).unwrap();
 
     #[cfg(not(feature = "legacy-empty-ctx-verify"))]
     {

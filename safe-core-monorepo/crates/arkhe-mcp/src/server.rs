@@ -32,7 +32,7 @@ use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, Implementation, ListToolsResult,
-    PaginatedRequestParams, ServerCapabilities, ServerInfo, Tool,
+    PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
 };
 use rmcp::service::RequestContext;
 use rmcp::{tool, tool_router, ErrorData as McpError, RoleServer, ServerHandler};
@@ -100,10 +100,10 @@ impl ArkheMcp {
         router
     }
 
-    /// Retorna os metadados do servidor MCP (`ServerInfo`) com instruções localizadas
+    /// Retorna os metadados do servidor MCP (`ServerConfig`) com instruções localizadas
     /// para o `locale` informado.
-    pub fn server_info_for(locale: Locale) -> ServerInfo {
-        let mut info = ServerInfo::default();
+    pub fn server_info_for(locale: Locale) -> ServerConfig {
+        let mut info = ServerConfig::default();
         info.capabilities = ServerCapabilities::builder().enable_tools().build();
         info.server_info = Implementation::new("arkhe-mcp", env!("CARGO_PKG_VERSION"));
         info.instructions = Some(t_for(locale, "mcp.server.instructions").to_string());
@@ -232,7 +232,7 @@ impl ArkheMcp {
 }
 
 impl ServerHandler for ArkheMcp {
-    fn get_info(&self) -> ServerInfo {
+    fn get_info(&self) -> ServerConfig {
         Self::server_info_for(Locale::from_env())
     }
 
