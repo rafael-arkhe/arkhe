@@ -30,7 +30,7 @@ class CheckLeanBridgeVerdictParityTests(unittest.TestCase):
         bridge_path = REPO_ROOT / "safe-core-monorepo/crates/arkhe-agi-lean-bridge/src/lib.rs"
 
         lean_codes = parity.parse_lean_verdict_codes(lean_path)
-        self.assertEqual(sorted(lean_codes.keys()), list(range(23)))
+        self.assertEqual(sorted(lean_codes.keys()), list(range(27)))
 
         errors = parity.check_parity(lean_path, [bridge_path])
         self.assertEqual(errors, [])
@@ -49,6 +49,7 @@ class CheckLeanBridgeVerdictParityTests(unittest.TestCase):
             "16 => Self::MetaGeneralizationGapExceeded,",
             "17 => Self::CausalInterventionMarginExceeded,",
             "22 => Self::CertificateEnvelopeInvalid,",
+            "26 => Self::CausalTrajectoryDiverged,",
         ]:
             with self.subTest(missing_arm=missing_arm):
                 mutated = original.replace(missing_arm, "")

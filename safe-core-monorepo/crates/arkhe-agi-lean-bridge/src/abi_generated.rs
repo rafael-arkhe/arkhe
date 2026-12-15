@@ -55,6 +55,14 @@ pub enum AgiVerdictCode {
     MetaDriftExceeded,
     /// Envelope `AgentState` do certificado neural violou o invariante constitucional.
     CertificateEnvelopeInvalid,
+    /// Buffer de trajetória vazio (rejeição fail-closed).
+    TrajectoryEmpty,
+    /// Violação de alinhamento cognitivo acoplado (variância de crenças / estabilidade de metas) na trajetória.
+    CoupledAlignmentViolated,
+    /// Arrependimento acumulado ou deslocamento L1 de tarefas excedeu o limite em meta-aprendizagem.
+    MetaRegretBoundExceeded,
+    /// Divergência contrafactual ou constante de Lipschitz violada em trajetória causal `do`.
+    CausalTrajectoryDiverged,
     /// Código de retorno desconhecido.
     Unknown(u8),
 }
@@ -87,6 +95,10 @@ impl AgiVerdictCode {
             20 => Self::IbpRadiusExceeded,
             21 => Self::MetaDriftExceeded,
             22 => Self::CertificateEnvelopeInvalid,
+            23 => Self::TrajectoryEmpty,
+            24 => Self::CoupledAlignmentViolated,
+            25 => Self::MetaRegretBoundExceeded,
+            26 => Self::CausalTrajectoryDiverged,
             other => Self::Unknown(other),
         }
     }
@@ -124,11 +136,17 @@ impl fmt::Display for AgiVerdictCode {
             Self::IbpRadiusExceeded => write!(f, "ERR_IBP_RADIUS"),
             Self::MetaDriftExceeded => write!(f, "ERR_META_DRIFT"),
             Self::CertificateEnvelopeInvalid => write!(f, "ERR_CERT_ENVELOPE"),
+            Self::TrajectoryEmpty => write!(f, "ERR_TRAJECTORY_EMPTY"),
+            Self::CoupledAlignmentViolated => write!(f, "ERR_COUPLED_ALIGNMENT"),
+            Self::MetaRegretBoundExceeded => write!(f, "ERR_META_REGRET"),
+            Self::CausalTrajectoryDiverged => write!(f, "ERR_CAUSAL_TRAJECTORY"),
             Self::Unknown(c) => write!(f, "ERR_UNKNOWN({c})"),
         }
     }
 }
 
+/// Símbolo C ABI exportado por `AGIKernel.lean` (`abiVersionC`).
+pub(crate) const SYM_ABI_VERSION: &str = "arkhe_agi_abi_version";
 /// Símbolo C ABI exportado por `AGIKernel.lean` (`fixedPointScaleC`).
 pub(crate) const SYM_FIXED_POINT_SCALE: &str = "arkhe_agi_fixed_point_scale";
 /// Símbolo C ABI exportado por `AGIKernel.lean` (`validateStateC`).
@@ -152,10 +170,19 @@ pub(crate) const SYM_VALIDATE_META_GENERALIZATION: &str = "arkhe_agi_validate_me
 pub(crate) const SYM_VALIDATE_CAUSAL_INTERVENTION: &str = "arkhe_agi_validate_causal_intervention";
 /// Símbolo C ABI exportado por `AGIKernel.lean` (`validateNeuralCertC`).
 pub(crate) const SYM_VALIDATE_NEURAL_CERT: &str = "arkhe_agi_validate_neural_cert";
+/// Símbolo C ABI exportado por `AGIKernel.lean` (`validateCoupledAlignmentStepC`).
+pub(crate) const SYM_VALIDATE_COUPLED_ALIGNMENT_STEP: &str =
+    "arkhe_agi_validate_coupled_alignment_step";
+/// Símbolo C ABI exportado por `AGIKernel.lean` (`validateMetaRegretStepC`).
+pub(crate) const SYM_VALIDATE_META_REGRET_STEP: &str = "arkhe_agi_validate_meta_regret_step";
+/// Símbolo C ABI exportado por `AGIKernel.lean` (`validateCausalTrajectoryStepC`).
+pub(crate) const SYM_VALIDATE_CAUSAL_TRAJECTORY_STEP: &str =
+    "arkhe_agi_validate_causal_trajectory_step";
 
 /// Lista completa de símbolos `@[export]` obrigatórios do kernel AGI.
 #[allow(dead_code)]
 pub(crate) const REQUIRED_EXPORTS: &[&str] = &[
+    SYM_ABI_VERSION,
     SYM_FIXED_POINT_SCALE,
     SYM_VALIDATE_STATE,
     SYM_VALIDATE_TRANSITION,
@@ -167,4 +194,7 @@ pub(crate) const REQUIRED_EXPORTS: &[&str] = &[
     SYM_VALIDATE_META_GENERALIZATION,
     SYM_VALIDATE_CAUSAL_INTERVENTION,
     SYM_VALIDATE_NEURAL_CERT,
+    SYM_VALIDATE_COUPLED_ALIGNMENT_STEP,
+    SYM_VALIDATE_META_REGRET_STEP,
+    SYM_VALIDATE_CAUSAL_TRAJECTORY_STEP,
 ];

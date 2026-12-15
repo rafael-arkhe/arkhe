@@ -45,7 +45,6 @@ on:
       - "governance_validators.py"
       - "cluster_client.py"
       - "tests/governance/**"
-      - "tests/test_governance_validators.py"
       - "tests/test_governance_parity.py"
       - "tests/test_sync_params.py"
   pull_request:
@@ -87,7 +86,6 @@ on:
       - "governance_validators.py"
       - "cluster_client.py"
       - "tests/governance/**"
-      - "tests/test_governance_validators.py"
       - "tests/test_governance_parity.py"
       - "tests/test_sync_params.py"
 
@@ -149,11 +147,10 @@ jobs:
             --lean-libdir "${LEAN_LIBDIR}" \
             --gov-lib "${GOV_LIB}"
 
-      - name: Run Python ctypes validator selftests, parity suite, and integration tests
+      - name: Run Lean-C governance parity suite
         run: |
           set -euo pipefail
-          python3 toon_ledger.py
-          python3 likelihood_analysis.py
-          python3 cluster_client.py
-          python3 -m unittest discover -s tests -p test_governance_validators.py -v
+          # Root Python validator scripts (toon_ledger.py, likelihood_analysis.py,
+          # cluster_client.py, governance_validators.py) were migrated to
+          # rafael-arkhe/arkhe-chain (python/arkhe-validators/) in commit 8064460a.
           python3 -m unittest discover -s tests -p test_governance_parity.py -v
