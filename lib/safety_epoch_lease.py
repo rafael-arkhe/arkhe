@@ -22,8 +22,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PublicKey,
 )
 
-SAFETY_EPOCH_LEASE_DOMAIN = b"ARKHE:SAFETY:EPOCH_LEASE:v1\x00"
-SAFETY_EPOCH_LEASE_VERSION = 1
+SAFETY_EPOCH_LEASE_DOMAIN = b"ARKHE:SAFETY:EPOCH_LEASE:v2\x00"
+SAFETY_EPOCH_LEASE_VERSION = 2
 DEFAULT_MAX_CLOCK_SKEW_SECS = 5
 DEFAULT_SAFETY_LEASE_BUS_PATH = "/dev/shm/arkhe-safety-epoch-lease.json"
 SAFETY_LEASE_BUS_PATH_ENV = "ARKHE_SAFETY_LEASE_PATH"
@@ -87,6 +87,9 @@ class SafetyEpochLease:
         """Exact canonical binary payload matching Rust `SafetyEpochLease::canonical_signing_bytes`."""
         juno_hash_bytes = self.juno_block_hash.encode("utf-8")
         evm_proof_bytes = self.evm_proof_hash.encode("utf-8")
+        revocation_reason_bytes = (
+            self.revocation_reason.encode("utf-8") if self.revocation_reason is not None else b""
+        )
         parts = [
             SAFETY_EPOCH_LEASE_DOMAIN,
             struct.pack(
@@ -101,9 +104,15 @@ class SafetyEpochLease:
             struct.pack("<I", len(evm_proof_bytes)),
             evm_proof_bytes,
             struct.pack(
-                "<BBQQQI",
+                "<BBB",
                 1 if self.global_estop else 0,
                 1 if self.safety_veto_active else 0,
+                1 if self.local_estop_revoked else 0,
+            ),
+            struct.pack("<I", len(revocation_reason_bytes)),
+            revocation_reason_bytes,
+            struct.pack(
+                "<QQQI",
                 self.issued_at_unix_secs,
                 self.ttl_secs,
                 self.max_clock_skew_secs,
@@ -265,12 +274,6 @@ class SafetyEpochLeaseVerifier:
     ) -> None:
         if lease.version != SAFETY_EPOCH_LEASE_VERSION:
             raise SafetyLeaseError("UNSUPPORTED_VERSION", str(lease.version))
-        if lease.local_estop_revoked:
-            raise SafetyLeaseError("LOCAL_ESTOP_REVOKED", lease.revocation_reason or "local_estop")
-        if lease.global_estop:
-            raise SafetyLeaseError("GLOBAL_ESTOP_ACTIVE", "global E-stop flag is active")
-        if lease.safety_veto_active:
-            raise SafetyLeaseError("ON_CHAIN_VETO_ACTIVE", "on-chain SAFETY_VETO is active")
         if lease.juno_block_height <= 0 or lease.juno_block_time_secs <= 0:
             raise SafetyLeaseError("INVALID_ANCHOR", "juno block height/time must be non-zero")
         if not lease.juno_block_hash.strip():
@@ -321,6 +324,13 @@ class SafetyEpochLeaseVerifier:
                 "INSUFFICIENT_THRESHOLD",
                 f"got {valid_sigs}, required {required_threshold}",
             )
+
+        if lease.local_estop_revoked:
+            raise SafetyLeaseError("LOCAL_ESTOP_REVOKED", lease.revocation_reason or "local_estop")
+        if lease.global_estop:
+            raise SafetyLeaseError("GLOBAL_ESTOP_ACTIVE", "global E-stop flag is active")
+        if lease.safety_veto_active:
+            raise SafetyLeaseError("ON_CHAIN_VETO_ACTIVE", "on-chain SAFETY_VETO is active")
 
         if now_unix_secs + lease.max_clock_skew_secs < lease.issued_at_unix_secs:
             raise SafetyLeaseError("FUTURE_ISSUED", "lease issued too far in the future")

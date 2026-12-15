@@ -147,8 +147,6 @@ impl ReflectionController {
             };
         }
 
-        let stage1_agrees = evaluation.stage1_score >= 0.8
-            && (evaluation.overall_score - evaluation.stage1_score).abs() <= 0.2;
         let updated_memory_keys = if evaluation.overall_score >= 0.8
             && !evaluation.judge_failed_closed
             && !evaluation.injection_tainted

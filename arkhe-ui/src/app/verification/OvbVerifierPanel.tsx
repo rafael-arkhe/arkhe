@@ -1,8 +1,11 @@
 import {
   AlertBanner,
   Button,
+  DiagnosticText,
   HiddenFileTrigger,
   LiveAnnouncerContext,
+  SegmentedControl,
+  SegmentedControlItem,
   TechnicalDetails,
   useLiveAnnouncer,
   useLocale,
@@ -10,7 +13,6 @@ import {
 import {
   AlertCircle,
   Download,
-  FileCode2,
   FolderOpen,
   Info,
   KeyRound,
@@ -52,6 +54,7 @@ import {
   type BatchWorkItem,
   clampWorkerPoolConcurrency,
   defaultWorkerPoolConcurrency,
+  MAX_WORKER_POOL_SIZE,
   runBatchWithVerifier,
   VerifyWorkerPool,
 } from '../verify-worker-pool';
@@ -258,6 +261,8 @@ export function OvbVerifierPanel({
 
   const modalTitleId = useId();
   const modalDescId = useId();
+  const workersSelectId = useId();
+  const failFastSwitchId = useId();
 
   const nextEntryIdRef = useRef(2);
   const [entries, setEntries] = useState<SessionBundleEntry[]>(() => [
@@ -267,13 +272,14 @@ export function OvbVerifierPanel({
   const [ovbError, setOvbError] = useState<MappedError<OvbErrorCategory> | null>(null);
   const [recoveryError, setRecoveryError] = useState<RecoveryErrorState | null>(null);
   const [isDraggingOvb, setIsDraggingOvb] = useState(false);
-  const [workerCount] = useState<number>(() =>
+  const [workerCount, setWorkerCount] = useState<number>(() =>
     typeof Worker !== 'undefined' ? defaultWorkerPoolConcurrency() : 1,
   );
-  const [failFast] = useState(false);
+  const [failFast, setFailFast] = useState(false);
+  const [haltedByFailFast, setHaltedByFailFast] = useState(false);
   const [intakeNotice, setIntakeNotice] = useState<string | null>(null);
-  const [statusFilter, setStatusFilter] = useState<HistoryStatusFilter>('all');
   const [activeFilter, setActiveFilter] = useState<BatchFilterTab>('all');
+  const [statusFilter, setStatusFilter] = useState<HistoryStatusFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [queueTick, setQueueTick] = useState(0);
   const [batchProgress, setBatchProgress] = useState<{
@@ -493,6 +499,7 @@ export function OvbVerifierPanel({
       let failedInRun = 0;
 
       if (isBatchRun) {
+        setHaltedByFailFast(false);
         setBatchProgress({ completed: 0, total: totalInRun });
         announcePolite(catalogRef.current.app.ovb.batch.announceBatchStart(totalInRun));
       }
@@ -791,7 +798,9 @@ export function OvbVerifierPanel({
         }
         if (!mountedRef.current || batchRunSeqRef.current !== runSeq) return;
 
-        void runResult.haltedByFailFast;
+        if (runResult.haltedByFailFast) {
+          setHaltedByFailFast(true);
+        }
 
         if (!runResult.cancelled && !cancelRequestedRef.current && completedInRun > 0) {
           announcePolite(
@@ -871,6 +880,7 @@ export function OvbVerifierPanel({
     (discovered: readonly DiscoveredOvbFile[]) => {
       if (discovered.length === 0) return;
       cancelRequestedRef.current = false;
+      setHaltedByFailFast(false);
       setRecoveryError(null);
 
       const created: SessionBundleEntry[] = [];
@@ -950,17 +960,11 @@ export function OvbVerifierPanel({
 
   const onOvbInputChange = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => {
-      const fileList = event.target.files;
-      if (!fileList || fileList.length === 0) {
-        event.target.value = '';
-        return;
-      }
-      const result = collectOvbFromFileList(fileList, { isDirectorySelection: false });
+      const files = event.target.files ? Array.from(event.target.files) : [];
       event.target.value = '';
-      if (result.files.length > 0) {
-        setIntakeNotice(null);
-        enqueueDiscoveredFiles(result.files);
-      }
+      if (files.length === 0) return;
+      setIntakeNotice(null);
+      enqueueDiscoveredFiles(files.map((file) => ({ path: file.name, file })));
     },
     [enqueueDiscoveredFiles],
   );
@@ -1105,12 +1109,13 @@ export function OvbVerifierPanel({
     batchAbortRef.current?.abort();
     batchAbortRef.current = null;
     setBatchProgress(null);
+    setHaltedByFailFast(false);
     setIntakeNotice(null);
     setActiveFilter('all');
+    setStatusFilter('all');
     setSearchQuery('');
     setOvbError(null);
     setRecoveryError(null);
-    setStatusFilter('all');
     updateEntries(() => []);
     setSelectedId(null);
     announcePolite(catalogRef.current.app.ovb.batch.announceHistoryCleared);
@@ -1315,6 +1320,11 @@ export function OvbVerifierPanel({
   const normalizedSearch = searchQuery.trim().toLowerCase();
   const filteredEntries = useMemo(() => {
     return entries.filter((entry) => {
+      if (activeFilter === 'passed' && entry.status !== 'verified') return false;
+      if (activeFilter === 'failed' && entry.status !== 'failed' && entry.status !== 'error') {
+        return false;
+      }
+      if (activeFilter === 'skipped' && entry.status !== 'skipped') return false;
       if (statusFilter === 'verified' && entry.status !== 'verified') return false;
       if (statusFilter === 'failed' && entry.status !== 'failed' && entry.status !== 'error') {
         return false;
@@ -1327,7 +1337,7 @@ export function OvbVerifierPanel({
       }
       return true;
     });
-  }, [entries, statusFilter, normalizedSearch]);
+  }, [entries, activeFilter, statusFilter, normalizedSearch]);
 
   const handleRowKeyDown = useCallback(
     (event: KeyboardEvent<HTMLButtonElement>, rowIndex: number) => {
@@ -1534,7 +1544,7 @@ export function OvbVerifierPanel({
               <span>{catalog.app.ovb.batch.reverifyAllButton}</span>
             </button>
             <HiddenFileTrigger
-              accept=".ovb,.zip,.cbor"
+              accept=".ovb,.zip,application/zip"
               multiple
               inputTestId="ovb-file-input"
               onChange={onOvbInputChange}
@@ -1564,7 +1574,7 @@ export function OvbVerifierPanel({
                   <button
                     type="button"
                     className="ovb-btn ovb-btn--secondary"
-                    data-testid="btn-upload-ovb-folder"
+                    data-testid="btn-select-folder"
                     onClick={open}
                   >
                     <FolderOpen size={16} strokeWidth={1.75} aria-hidden="true" />
@@ -1576,16 +1586,84 @@ export function OvbVerifierPanel({
           </div>
         </section>
 
-        {intakeNotice !== null && (
-          <div className="ovb-dropzone-notice" data-testid="ovb-intake-notice" role="status">
-            <Info
-              size={15}
-              strokeWidth={1.75}
-              className="ovb-dropzone-notice__icon"
-              aria-hidden="true"
-            />
-            <span>{intakeNotice}</span>
+        {/* Batch Controls Bar: Concurrency (1..4) + Fail-Fast Switch + Intake Status */}
+        <div className="ovb-batch-controls-bar">
+          <div className="ovb-batch-controls">
+            <div className="ovb-worker-select-wrap">
+              <label htmlFor={workersSelectId} className="ovb-worker-select-label">
+                {catalog.app.ovb.batch.workersLabel}
+              </label>
+              <select
+                id={workersSelectId}
+                className="ovb-worker-select"
+                data-testid="batch-workers-select"
+                aria-label={catalog.app.ovb.batch.workersAriaLabel}
+                value={String(workerCount)}
+                onChange={(e) => {
+                  const next = clampWorkerPoolConcurrency(Number(e.target.value));
+                  setWorkerCount(next);
+                }}
+              >
+                {Array.from({ length: MAX_WORKER_POOL_SIZE }, (_, idx) => {
+                  const count = idx + 1;
+                  return (
+                    <option key={count} value={String(count)}>
+                      {count}
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+
+            <div className="ovb-switch-wrap">
+              <button
+                id={failFastSwitchId}
+                type="button"
+                role="switch"
+                aria-checked={failFast}
+                aria-label={catalog.app.ovb.batch.failFastLabel}
+                data-testid="batch-fail-fast-toggle"
+                className={`ovb-switch ${failFast ? 'ovb-switch--on' : ''}`}
+                onClick={() => setFailFast((prev) => !prev)}
+              >
+                <span className="ovb-switch__thumb" aria-hidden="true" />
+              </button>
+              <label htmlFor={failFastSwitchId} className="ovb-switch-label">
+                {catalog.app.ovb.batch.failFastLabel}
+              </label>
+            </div>
           </div>
+
+          {(intakeNotice !== null || haltedByFailFast) && (
+            <div className="ovb-dropzone-notice" data-testid="ovb-intake-notice" role="status">
+              <Info
+                size={15}
+                strokeWidth={1.75}
+                className="ovb-dropzone-notice__icon"
+                aria-hidden="true"
+              />
+              <span>
+                {intakeNotice}
+                {haltedByFailFast && (
+                  <span className="ovb-batch-progress__halted">
+                    {intakeNotice ? ' · ' : ''}
+                    {catalog.app.ovb.batch.haltedOnFailure}
+                  </span>
+                )}
+              </span>
+            </div>
+          )}
+        </div>
+
+        {!canSelectDirectory && (
+          <p
+            className="ovb-intake-notice"
+            data-testid="batch-directory-fallback-notice"
+            role="status"
+          >
+            <Info size={14} strokeWidth={1.75} aria-hidden="true" />
+            <span>{catalog.app.ovb.batch.directoryFallbackNotice}</span>
+          </p>
         )}
 
         {ovbError !== null && (
@@ -1690,26 +1768,6 @@ export function OvbVerifierPanel({
                   <Download size={14} strokeWidth={1.75} aria-hidden="true" />
                   <span>{catalog.app.ovb.batch.exportCsvButton}</span>
                 </button>
-                <button
-                  type="button"
-                  className="ovb-btn ovb-btn--secondary ovb-btn--compact"
-                  data-testid="btn-export-batch-sarif"
-                  disabled={entries.length === 0}
-                  onClick={onExportBatchSarif}
-                >
-                  <FileCode2 size={14} strokeWidth={1.75} aria-hidden="true" />
-                  <span>{catalog.app.ovb.batch.exportSarifButton}</span>
-                </button>
-                <button
-                  type="button"
-                  className="ovb-btn ovb-btn--secondary ovb-btn--compact"
-                  data-testid="btn-clear-history"
-                  disabled={entries.length === 0}
-                  onClick={onClearHistory}
-                >
-                  <Trash2 size={14} strokeWidth={1.75} aria-hidden="true" />
-                  <span>{catalog.app.ovb.batch.clearHistoryButton}</span>
-                </button>
               </div>
             </div>
 
@@ -1771,61 +1829,76 @@ export function OvbVerifierPanel({
             )}
           </div>
 
-          {/* Filter Tabs (All / Failed / Passed / Skipped) */}
-          <div
-            className="ovb-batch-filters"
-            role="tablist"
-            aria-label={catalog.app.ovb.batch.filterTabsAriaLabel}
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeFilter === 'all'}
-              data-testid="batch-filter-all"
-              className={`ovb-batch-filter ${activeFilter === 'all' ? 'ovb-batch-filter--active' : ''}`}
-              onClick={() => setActiveFilter('all')}
+          {/* Segmented Filter Controls (All / Failed / Passed / Skipped) + Secondary Actions */}
+          <div className="ovb-batch-filters-toolbar">
+            <SegmentedControl
+              className="ovb-batch-filters"
+              aria-label={catalog.app.ovb.batch.filtersAriaLabel}
             >
-              {catalog.app.ovb.batch.filterAll(summary.total)}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeFilter === 'failed'}
-              data-testid="batch-filter-failed"
-              className={`ovb-batch-filter ${activeFilter === 'failed' ? 'ovb-batch-filter--active' : ''}`}
-              onClick={() => setActiveFilter('failed')}
-            >
-              {catalog.app.ovb.batch.filterFailed(summary.failed)}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeFilter === 'passed'}
-              data-testid="batch-filter-passed"
-              className={`ovb-batch-filter ${activeFilter === 'passed' ? 'ovb-batch-filter--active' : ''}`}
-              onClick={() => setActiveFilter('passed')}
-            >
-              {catalog.app.ovb.batch.filterVerified(summary.passed)}
-            </button>
-            <button
-              type="button"
-              className="ovb-btn ovb-btn--secondary ovb-btn--compact"
-              data-testid="btn-export-batch-sarif"
-              disabled={entries.length === 0}
-              onClick={onExportBatchSarif}
-            >
-              <Download size={14} strokeWidth={1.75} aria-hidden="true" />
-              <span>{catalog.app.ovb.batch.exportSarifButton}</span>
-            </button>
-            <button
-              type="button"
-              className="ovb-btn ovb-btn--secondary ovb-btn--compact"
-              data-testid="btn-clear-history"
-              disabled={entries.length === 0}
-              onClick={onClearHistory}
-            >
-              {catalog.app.ovb.batch.clearHistoryButton}
-            </button>
+              <SegmentedControlItem
+                pressed={activeFilter === 'all'}
+                data-testid="batch-filter-all"
+                onClick={() => {
+                  setActiveFilter('all');
+                  setStatusFilter('all');
+                }}
+              >
+                {catalog.app.ovb.batch.filterAll(summary.total)}
+              </SegmentedControlItem>
+              <SegmentedControlItem
+                pressed={activeFilter === 'failed'}
+                data-testid="batch-filter-failed"
+                onClick={() => {
+                  setActiveFilter('failed');
+                  setStatusFilter('all');
+                }}
+              >
+                {catalog.app.ovb.batch.filterFailed(summary.failed)}
+              </SegmentedControlItem>
+              <SegmentedControlItem
+                pressed={activeFilter === 'passed'}
+                data-testid="batch-filter-passed"
+                onClick={() => {
+                  setActiveFilter('passed');
+                  setStatusFilter('all');
+                }}
+              >
+                {catalog.app.ovb.batch.filterPassed(summary.passed)}
+              </SegmentedControlItem>
+              <SegmentedControlItem
+                pressed={activeFilter === 'skipped'}
+                data-testid="batch-filter-skipped"
+                onClick={() => {
+                  setActiveFilter('skipped');
+                  setStatusFilter('all');
+                }}
+              >
+                {catalog.app.ovb.batch.filterSkipped(summary.skipped)}
+              </SegmentedControlItem>
+            </SegmentedControl>
+
+            <div className="ovb-batch-filters__actions">
+              <button
+                type="button"
+                className="ovb-btn ovb-btn--secondary ovb-btn--compact"
+                data-testid="btn-export-batch-sarif"
+                disabled={entries.length === 0}
+                onClick={onExportBatchSarif}
+              >
+                <Download size={14} strokeWidth={1.75} aria-hidden="true" />
+                <span>{catalog.app.ovb.batch.exportSarifButton}</span>
+              </button>
+              <button
+                type="button"
+                className="ovb-btn ovb-btn--secondary ovb-btn--compact"
+                data-testid="btn-clear-history"
+                disabled={entries.length === 0}
+                onClick={onClearHistory}
+              >
+                <Trash2 size={14} strokeWidth={1.75} aria-hidden="true" />
+                <span>{catalog.app.ovb.batch.clearHistoryButton}</span>
+              </button>
+            </div>
           </div>
 
           {/* Path Search Input */}
@@ -1849,9 +1922,8 @@ export function OvbVerifierPanel({
 
           {entries.length > 0 && (
             <div className="ovb-history-triage" data-testid="ovb-history-triage">
-              <div
+              <SegmentedControl
                 className="ovb-filter-tabs"
-                role="tablist"
                 aria-label={catalog.app.ovb.batch.filterTabsAriaLabel}
               >
                 {(
@@ -1876,20 +1948,20 @@ export function OvbVerifierPanel({
                 ).map((tab) => {
                   const isActive = statusFilter === tab.key;
                   return (
-                    <button
+                    <SegmentedControlItem
                       key={tab.key}
-                      type="button"
-                      role="tab"
-                      aria-selected={isActive}
-                      className={`ovb-filter-tab ${isActive ? 'ovb-filter-tab--active' : ''}`}
+                      pressed={isActive}
                       data-testid={`ovb-filter-tab-${tab.key}`}
-                      onClick={() => setStatusFilter(tab.key)}
+                      onClick={() => {
+                        setStatusFilter(tab.key);
+                        setActiveFilter('all');
+                      }}
                     >
                       {tab.label}
-                    </button>
+                    </SegmentedControlItem>
                   );
                 })}
-              </div>
+              </SegmentedControl>
 
               <div className="ovb-history-search">
                 <Search
@@ -1955,7 +2027,6 @@ export function OvbVerifierPanel({
                       type="button"
                       className="ovb-history-row__select ovb-batch-row__main"
                       aria-pressed={isSelected}
-                      aria-label={catalog.app.ovb.batch.inspectAriaLabel(entry.name)}
                       onKeyDown={(e) => handleRowKeyDown(e, rowIndex)}
                       onClick={(e) => {
                         e.stopPropagation();
@@ -1967,20 +2038,29 @@ export function OvbVerifierPanel({
                           {entry.name}
                         </span>
                         {entry.status === 'error' && entry.error && (
-                          <span className="ovb-history-row__inline-error">{entry.error}</span>
+                          <>
+                            {' '}
+                            <DiagnosticText
+                              className="ovb-history-row__inline-error"
+                              message={entry.error}
+                            />
+                          </>
                         )}
-                      </span>
+                      </span>{' '}
                       <span className="ovb-batch-row__verdicts">
                         <span className={`ovb-pill ovb-pill--compact ${verdict.pillClass}`}>
                           {verdict.label}
                         </span>
                         {entry.stale && (
-                          <span
-                            className="ovb-pill ovb-pill--compact ovb-pill--warning"
-                            data-testid="ovb-row-stale-badge"
-                          >
-                            {catalog.app.ovb.batch.staleBadge}
-                          </span>
+                          <>
+                            {' '}
+                            <span
+                              className="ovb-pill ovb-pill--compact ovb-pill--warning"
+                              data-testid="ovb-row-stale-badge"
+                            >
+                              {catalog.app.ovb.batch.staleBadge}
+                            </span>
+                          </>
                         )}
                       </span>
                     </button>
