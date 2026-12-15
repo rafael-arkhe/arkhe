@@ -113,36 +113,35 @@ def _extract_patch_paths(manifest_data: dict[str, Any], base_dir: Path) -> dict[
     return patches
 
 
-_GLOB_MAGIC = frozenset("*?[")
+def _expand_workspace_glob(ws_dir: Path, pattern: str) -> list[Path]:
+    """Expand a Cargo workspace member/exclude path or glob relative to ``ws_dir``.
 
-
-def _expand_workspace_pattern(ws_dir: Path, pattern: str) -> list[Path]:
-    """Expand a Cargo workspace member/exclude pattern into resolved directories.
-
-    Handles literal paths (including ``"."``, ``"./"``, and ``"../..."``) directly,
-    since ``Path.glob(".")`` raises ``IndexError`` on Python 3.12+, and resolves
-    leading ``.`` / ``..`` segments before calling ``Path.glob`` for glob patterns.
+    Python 3.12's ``Path.glob`` raises ``IndexError`` / ``AttributeError`` /
+    ``ValueError`` on self-referential patterns such as ``"."``, ``"./"``, or
+    ``"./."`` (used by workspaces with ``members = ["."]``) and does not accept
+    parent-directory prefixes like ``"../"``.
     """
-    normalized = pattern.strip().replace("\\", "/")
-    if not normalized:
+    stripped = pattern.strip()
+    if not stripped:
         return []
-
-    if not any(ch in _GLOB_MAGIC for ch in normalized):
-        candidate = (ws_dir / normalized).resolve()
-        return [candidate] if candidate.is_dir() else []
-
+    cleaned = normalize_rel_path(stripped)
+    if not cleaned or cleaned == ".":
+        return [ws_dir]
+    if not any(ch in cleaned for ch in ("*", "?", "[")):
+        candidate = ws_dir / cleaned
+        return [candidate] if candidate.exists() else []
     base = ws_dir
-    parts = [part for part in normalized.split("/") if part and part != "."]
-    while parts and parts[0] == "..":
-        base = base.parent
-        parts.pop(0)
-
-    if not parts:
-        resolved = base.resolve()
-        return [resolved] if resolved.is_dir() else []
-
-    glob_pat = "/".join(parts)
-    return sorted({match.resolve() for match in base.glob(glob_pat) if match.is_dir()})
+    parts = [part for part in cleaned.split("/") if part and part != "."]
+    idx = 0
+    while idx < len(parts) and not any(ch in parts[idx] for ch in ("*", "?", "[")):
+        base = base / parts[idx]
+        idx += 1
+    if idx == len(parts):
+        return [base] if base.exists() else []
+    if not base.is_dir():
+        return []
+    rel_glob = "/".join(parts[idx:])
+    return sorted(base.glob(rel_glob))
 
 
 def _expand_workspace_members(
@@ -164,13 +163,18 @@ def _expand_workspace_members(
         for excl in excludes:
             if not isinstance(excl, str):
                 continue
-            excluded_dirs.update(_expand_workspace_pattern(ws_dir, excl))
+            for match in _expand_workspace_glob(ws_dir, excl):
+                if match.is_dir():
+                    excluded_dirs.add(match.resolve())
 
     member_manifests: list[Path] = []
     for pattern in members:
         if not isinstance(pattern, str):
             continue
-        for resolved_dir in _expand_workspace_pattern(ws_dir, pattern):
+        for match in _expand_workspace_glob(ws_dir, pattern):
+            resolved_dir = match.resolve()
+            if not resolved_dir.is_dir():
+                continue
             if any(resolved_dir == ex or _is_within(resolved_dir, ex) for ex in excluded_dirs):
                 continue
             member_manifest = resolved_dir / "Cargo.toml"

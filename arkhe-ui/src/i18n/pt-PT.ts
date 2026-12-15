@@ -808,7 +808,7 @@ export const PT_PT: MessageCatalog = {
       receiptTamperAction: 'Adulterar',
       receiptTamperedBadge: 'Adulterado',
       receiptTamperAriaLabel: (receiptPath: string) =>
-        `Simular adulteração de 1 byte em ${receiptPath}`,
+        `Adulterar ${receiptPath} (simular adulteração de 1 byte)`,
       rawJsonTitle: 'Relatório JSON compatível com o CLI',
       rawJsonDescription:
         'Relatório canónico em snake_case equivalente à saída JSON da linha de comandos local.',
@@ -1046,7 +1046,7 @@ export const PT_PT: MessageCatalog = {
     topbar: {
       pillLabel: (profileName: string) => `Raiz de confiança: ${profileName}`,
       pillAriaLabel: (profileName: string) =>
-        `Gerir perfis de raiz de confiança (activo: ${profileName})`,
+        `Raiz de confiança: ${profileName} — gerir perfis de raiz de confiança`,
     },
     summaryBar: {
       label: 'Raiz de confiança activa:',

@@ -791,7 +791,8 @@ export const EN: MessageCatalog = {
       receiptStatusFailed: 'failed',
       receiptTamperAction: 'Tamper',
       receiptTamperedBadge: 'Tampered',
-      receiptTamperAriaLabel: (receiptPath: string) => `Simulate 1-byte tamper on ${receiptPath}`,
+      receiptTamperAriaLabel: (receiptPath: string) =>
+        `Tamper ${receiptPath} (simulate 1-byte tamper)`,
       rawJsonTitle: 'CLI-Parity JSON Report',
       rawJsonDescription:
         'Canonical snake_case verification report matching the local CLI JSON output.',
@@ -1021,7 +1022,8 @@ export const EN: MessageCatalog = {
     },
     topbar: {
       pillLabel: (profileName: string) => `Trust root: ${profileName}`,
-      pillAriaLabel: (profileName: string) => `Manage trust root profiles (active: ${profileName})`,
+      pillAriaLabel: (profileName: string) =>
+        `Trust root: ${profileName} — manage trust root profiles`,
     },
     summaryBar: {
       label: 'Active trust root:',
