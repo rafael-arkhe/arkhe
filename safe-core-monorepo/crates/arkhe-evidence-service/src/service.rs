@@ -356,16 +356,8 @@ impl PersistenceWorker {
             speculative_mmr.push_leaf(leaf_digest);
         }
 
-            let mmr_root = overlay.root();
-            let tree_size = overlay.len();
-
-            let mut inclusion_proofs = Vec::with_capacity(built_records.len());
-            for record in &built_records {
-                let proof = overlay
-                    .inclusion_proof(record.index)
-                    .map_err(|e| format!("erro ao gerar prova de inclusão AKG-MMR-v2: {e}"))?;
-                inclusion_proofs.push(proof);
-            }
+        let mmr_root = speculative_mmr.root();
+        let tree_size = speculative_mmr.len();
 
         let mut inclusion_proofs = Vec::with_capacity(built_records.len());
         for record in &built_records {

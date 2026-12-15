@@ -101,16 +101,17 @@ pub use mmr::{
     verify_arkhe_mmr_at_1_peaks_inner, verify_mmr_consistency, verify_mmr_consistency_v2_inner,
     verify_mmr_consistency_v2_with_policy, verify_mmr_inclusion_v2_inner,
     verify_mmr_inclusion_v2_with_policy, verify_ovb_mmr_consistency_with_policy,
-    verify_wormgraph_mmr_at_1_with_policy, ArkheMmrAt1Checkpoint,
-    ARKHE_MMR_AT_1_PROFILE_DIGEST_HEX, ARKHE_MMR_AT_1_PROFILE_ID, ARKHE_MMR_AT_1_PROFILE_VERSION,
+    ArkheMmrAt1Checkpoint, ARKHE_MMR_AT_1_PROFILE_DIGEST_HEX, ARKHE_MMR_AT_1_PROFILE_ID,
+    ARKHE_MMR_AT_1_PROFILE_VERSION,
 };
 pub use ovb::{
     build_custom_ovb_bundle, build_demo_ovb_bundle, build_ovb_bundle_with_context_signer,
     build_ovb_bundle_with_signer, pack_ovb_bundle_inner, tamper_ovb_receipt_byte_inner,
     verify_ovb_bundle_inner, verify_ovb_bundle_with_locale_inner,
-    verify_ovb_bundle_with_trust_root_inner, OvbArtifactInput, OvbArtifactSpec, OvbBundleSpec,
-    OvbCheckReport, OvbCustomBundleSpec, OvbMetadata, OvbPhaseReport, OvbPolicySpec,
-    OvbReceiptSpec, OvbReceiptSummary, OvbVerdictKind, OvbVerificationReport,
+    verify_ovb_bundle_with_policy_inner, verify_ovb_bundle_with_trust_root_inner, OvbArtifactInput,
+    OvbArtifactSpec, OvbBundleSpec, OvbCheckReport, OvbCustomBundleSpec, OvbMetadata,
+    OvbPhaseReport, OvbPolicySpec, OvbReceiptSpec, OvbReceiptSummary, OvbVerdictKind,
+    OvbVerificationReport, OvbWarning, OVB_LEGACY_CONTEXT_USED,
 };
 #[cfg(feature = "policy")]
 pub use policy::{evaluate_policy_bytes, PolicyRequest, TrustedPolicyContext};

@@ -270,14 +270,17 @@ impl RemoteMtlsWitness {
     }
 }
 
-    /// Retorna o total acumulado de conexões TCP + handshakes mTLS estabelecidos com esta testemunha.
-    pub fn connection_dials(&self) -> u64 {
-        self.dial_count.load(Ordering::Relaxed)
+#[async_trait]
+impl RemoteWitness for RemoteMtlsWitness {
+    fn witness_id(&self) -> &str {
+        &self.witness_id
     }
 
-    /// Retorna o total acumulado de chamadas de coassinatura atendidas em conexões reutilizadas.
-    pub fn connection_reuses(&self) -> u64 {
-        self.reuse_count.load(Ordering::Relaxed)
+    fn trusted_descriptor(&self) -> TrustedWitness {
+        TrustedWitness {
+            witness_id: self.witness_id.clone(),
+            public_key_hex: self.public_key_hex.clone(),
+        }
     }
 
     async fn cosign(

@@ -1,6 +1,6 @@
 use arkhe_tee::co_attestation::{
     derive_co_attestation_report_data_for_profile, derive_evm_report_data_digest,
-    evm_co_attestation_domain_hash, CoAttestationProfile, ProofSchemeId, CO_ATTESTATION_DOMAIN,
+    evm_co_attestation_domain_hash, CoAttestationProfile, ProofSchemeId, CO_ATTESTATION_DOMAIN_V1,
 };
 use arkhe_tee::types::Digest32;
 use serde_json::Value;
@@ -24,7 +24,7 @@ fn federated_conformance_tee_cosmwasm_and_evm_profiles() {
     let tee = &doc["tee_co_attestation"];
     assert_eq!(
         tee["domain_ascii"].as_str().unwrap().as_bytes(),
-        CO_ATTESTATION_DOMAIN
+        CO_ATTESTATION_DOMAIN_V1
     );
     assert_eq!(
         tee["scheme_id"].as_str().unwrap(),
