@@ -180,7 +180,7 @@ impl SessionEvaluator {
                     if !verdict.rationale.trim().is_empty() {
                         audit_rationale = Some(verdict.rationale);
                     }
-                },
+                }
                 Err(err) => {
                     warn!(
                         session = %trajectory.id,

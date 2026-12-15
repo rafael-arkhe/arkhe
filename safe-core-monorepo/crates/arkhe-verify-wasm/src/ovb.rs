@@ -2105,8 +2105,8 @@ pub fn verify_ovb_bundle_with_policy_inner(
                                 "OVB_RECEIPT_TAMPERED",
                                 [("receipt_id", id.to_string()), ("path", path.clone())],
                                 format!("Invalid ML-DSA-65 signature on receipt {id} ({path})"),
-                            ));
-                        }
+                            )
+                        })?;
 
                         if let Some(exp) = expected_digest {
                             if !ct_eq_digest(&actual_digest, &exp) {

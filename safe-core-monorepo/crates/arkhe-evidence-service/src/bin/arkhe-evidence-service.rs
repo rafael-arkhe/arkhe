@@ -338,7 +338,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .map_err(|e| format!("falha ao configurar quórum de testemunhas: {e}"))?,
         );
         (kms_signer, quorum_anchor, pinned_trust)
-    };
+    }
 
     let service = Arc::new(
         TeeEvidentialService::open(&wal_path, signer, quorum_anchor)
