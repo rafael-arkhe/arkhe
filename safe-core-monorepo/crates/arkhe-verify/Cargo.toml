@@ -7,6 +7,12 @@ description = "Plano Arkhe OS §2.3 — casca nativa sobre o core de verificaç�
 license.workspace = true
 repository.workspace = true
 
+[features]
+default = []
+# Modo de auditoria opt-in propagado para `arkhe-verify-wasm`.
+# Sunset: 2027-06-30 (ticket: ARKHE-FIPS204-LEGACY-SUNSET).
+legacy-fips204-context-audit = ["arkhe-verify-wasm/legacy-fips204-context-audit"]
+
 # Arquitetura "um core, duas cascas": a verificação vive no core de
 # `arkhe-verify-wasm` (que declara `crate-type = ["cdylib", "rlib"]`), e este
 # crate é a casca **nativa**. Ele depende do wasm como `rlib` e chama as mesmas

@@ -13,7 +13,7 @@ default = []
 # Scheduled for removal on 2027-06-30.
 legacy-mmr-v1 = []
 # Simulador explícito apenas para desenvolvimento local e testes — proibido em builds de produção.
-local-dev-simulator = []
+local-dev-simulator = ["arkhe-evidence-verify/dev-synthetic-attestation"]
 
 [dependencies]
 arkhe-core = { package = "arkhe-safe-core", path = "../arkhe-safe-core", version = "0.1.0" }
