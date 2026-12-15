@@ -208,7 +208,64 @@ class TestSafetyEpochLease(unittest.TestCase):
             verifier.verify_lease_at(vetoed, now_unix, now_mono)
         self.assertEqual(ctx.exception.code, "ON_CHAIN_VETO_ACTIVE")
 
-        # 7. Corrupted file on bus
+        # 7. Tampered local_estop_revoked (true -> false and false -> true) fails with INVALID_SIGNATURE
+        tampered_unrevoke = make_lease(
+            height=504,
+            epoch_id=14,
+            issued_at=now_unix,
+            ttl_secs=10,
+            key_id="dist-v1",
+            private_key=self.k1,
+            local_estop_revoked=True,
+        )
+        tampered_unrevoke.local_estop_revoked = False
+        with self.assertRaises(SafetyLeaseError) as ctx:
+            verifier.verify_lease_at(tampered_unrevoke, now_unix, now_mono)
+        self.assertEqual(ctx.exception.code, "INVALID_SIGNATURE")
+
+        tampered_revoke = make_lease(
+            height=504,
+            epoch_id=14,
+            issued_at=now_unix,
+            ttl_secs=10,
+            key_id="dist-v1",
+            private_key=self.k1,
+            local_estop_revoked=False,
+        )
+        tampered_revoke.local_estop_revoked = True
+        with self.assertRaises(SafetyLeaseError) as ctx:
+            verifier.verify_lease_at(tampered_revoke, now_unix, now_mono)
+        self.assertEqual(ctx.exception.code, "INVALID_SIGNATURE")
+
+        tampered_reason = make_lease(
+            height=504,
+            epoch_id=14,
+            issued_at=now_unix,
+            ttl_secs=10,
+            key_id="dist-v1",
+            private_key=self.k1,
+            local_estop_revoked=True,
+        )
+        tampered_reason.revocation_reason = "tampered_reason"
+        with self.assertRaises(SafetyLeaseError) as ctx:
+            verifier.verify_lease_at(tampered_reason, now_unix, now_mono)
+        self.assertEqual(ctx.exception.code, "INVALID_SIGNATURE")
+
+        # 8. Legacy v1 lease rejected fail-closed with UNSUPPORTED_VERSION
+        legacy_v1 = make_lease(
+            height=505,
+            epoch_id=15,
+            issued_at=now_unix,
+            ttl_secs=10,
+            key_id="dist-v1",
+            private_key=self.k1,
+        )
+        legacy_v1.version = 1
+        with self.assertRaises(SafetyLeaseError) as ctx:
+            verifier.verify_lease_at(legacy_v1, now_unix, now_mono)
+        self.assertEqual(ctx.exception.code, "UNSUPPORTED_VERSION")
+
+        # 9. Corrupted file on bus
         self.lease_path.write_text("{corrupt json", encoding="utf-8")
         with self.assertRaises(SafetyLeaseError) as ctx:
             verifier.verify_from_bus()

@@ -447,6 +447,7 @@ export const EN: MessageCatalog = {
       sampleUploadButton: 'Upload your .ovb',
       dropHint: 'Drag another .ovb file here or upload your own',
       receiptsUnit: 'receipts',
+      cancelButton: 'Cancel',
       reverifyButton: 'Re-verify bundle',
       loadAnotherButton: 'Load another .ovb',
       dismissErrorAriaLabel: 'Dismiss alert',
@@ -538,6 +539,7 @@ export const EN: MessageCatalog = {
             'One or more cryptographic checks failed. The bundle contents, signatures, or MMR consistency proof do not match the sealed manifest.',
         },
       },
+      configureTrustRootButton: 'Configure trust root',
       phases: {
         zip_parse: '1. ZIP archive parsing',
         manifest_cbor: '2. CBOR manifest',
@@ -802,9 +804,21 @@ export const EN: MessageCatalog = {
         reverifyAllButton: 'Re-verify all',
         addFilesButton: 'Add .ovb files',
         selectFolderButton: 'Select folder',
+        directoryFallbackNotice:
+          'Folder selection is not supported in this browser. Use Add .ovb files to select multiple bundles.',
+        workersLabel: 'Workers',
+        workersAriaLabel: 'Parallel verification workers',
+        failFastLabel: 'Fail-fast',
+        haltedOnFailure: 'Halted on failure',
         historyTitle: 'Session Verification History',
         historyTableAriaLabel: 'Session verification history',
-        summaryCounts: (total: number, passed: number, failed: number, pending: number) => {
+        summaryCounts: (
+          total: number,
+          passed: number,
+          failed: number,
+          pending: number,
+          skipped = 0,
+        ) => {
           const bundleLabel = total === 1 ? '1 bundle' : `${total} bundles`;
           const parts = [bundleLabel, `${passed} verified`, `${failed} failed`];
           if (skipped > 0) {
@@ -822,10 +836,13 @@ export const EN: MessageCatalog = {
         exportJsonButton: 'Export JSON',
         exportCsvButton: 'Export CSV',
         exportSarifButton: 'Export SARIF',
+        filtersAriaLabel: 'Filter release queue by status',
         filterTabsAriaLabel: 'Filter bundles by status',
         filterAll: (count: number) => `All (${count})`,
         filterVerified: (count: number) => `Verified (${count})`,
+        filterPassed: (count: number) => `Passed (${count})`,
         filterFailed: (count: number) => `Failed (${count})`,
+        filterSkipped: (count: number) => `Skipped (${count})`,
         filterPending: (count: number) => `Pending (${count})`,
         searchPlaceholder: 'Search bundles by path…',
         searchAriaLabel: 'Search bundles by path',

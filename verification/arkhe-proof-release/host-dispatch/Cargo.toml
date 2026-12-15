@@ -5,5 +5,5 @@ edition.workspace = true
 license.workspace = true
 [dependencies]
 arkhe-kernel = { workspace = true, features = ["sqlite-broker"] }
-arkhe-governance = { workspace = true }
-arkhe-verify-core = { workspace = true }
+arkhe-governance.workspace = true
+arkhe-verify-core = { workspace = true, features = ["default"] }

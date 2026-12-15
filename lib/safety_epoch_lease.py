@@ -280,12 +280,6 @@ class SafetyEpochLeaseVerifier:
     ) -> None:
         if lease.version != SAFETY_EPOCH_LEASE_VERSION:
             raise SafetyLeaseError("UNSUPPORTED_VERSION", str(lease.version))
-        if lease.local_estop_revoked:
-            raise SafetyLeaseError("LOCAL_ESTOP_REVOKED", lease.revocation_reason or "local_estop")
-        if lease.global_estop:
-            raise SafetyLeaseError("GLOBAL_ESTOP_ACTIVE", "global E-stop flag is active")
-        if lease.safety_veto_active:
-            raise SafetyLeaseError("ON_CHAIN_VETO_ACTIVE", "on-chain SAFETY_VETO is active")
         if lease.juno_block_height <= 0 or lease.juno_block_time_secs <= 0:
             raise SafetyLeaseError("INVALID_ANCHOR", "juno block height/time must be non-zero")
         if not lease.juno_block_hash.strip():
@@ -336,6 +330,13 @@ class SafetyEpochLeaseVerifier:
                 "INSUFFICIENT_THRESHOLD",
                 f"got {valid_sigs}, required {required_threshold}",
             )
+
+        if lease.local_estop_revoked:
+            raise SafetyLeaseError("LOCAL_ESTOP_REVOKED", lease.revocation_reason or "local_estop")
+        if lease.global_estop:
+            raise SafetyLeaseError("GLOBAL_ESTOP_ACTIVE", "global E-stop flag is active")
+        if lease.safety_veto_active:
+            raise SafetyLeaseError("ON_CHAIN_VETO_ACTIVE", "on-chain SAFETY_VETO is active")
 
         if now_unix_secs + lease.max_clock_skew_secs < lease.issued_at_unix_secs:
             raise SafetyLeaseError("FUTURE_ISSUED", "lease issued too far in the future")
