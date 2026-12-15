@@ -1329,13 +1329,17 @@ describe('OvbVerifierPanel folder intake, table filters, and batch SARIF export'
     // All 4 rows visible initially
     expect(container.querySelectorAll('[data-testid="ovb-history-row"]')).toHaveLength(4);
 
-    // Filter to Failed (2 rows)
+    // Filter to Failed (2 rows) using native SegmentedControl (no tablist/tab roles)
+    const queuePanel = container.querySelector('[data-testid="batch-queue-panel"]');
+    expect(queuePanel?.querySelector('[role="tablist"]')).toBeNull();
+    expect(queuePanel?.querySelector('[role="tab"]')).toBeNull();
     const failedTab = container.querySelector<HTMLButtonElement>(
       '[data-testid="ovb-filter-tab-failed"]',
     );
+    expect(failedTab?.getAttribute('role')).toBeNull();
     expect(failedTab?.textContent).toContain('Failed (2)');
     if (failedTab) click(failedTab);
-    expect(failedTab?.getAttribute('aria-selected')).toBe('true');
+    expect(failedTab?.getAttribute('aria-pressed')).toBe('true');
 
     const failedRows = Array.from(container.querySelectorAll('[data-testid="ovb-history-row"]'));
     expect(failedRows.map((r) => r.getAttribute('data-bundle-name'))).toEqual([
