@@ -5,6 +5,8 @@ traffic shaping, kill switch, probes temporais, e witnesses de transicao.
 Deities: Proteus, Janus, Hecate, Morpheus
 """
 
+from __future__ import annotations
+
 import hashlib
 import json
 import os
@@ -26,6 +28,11 @@ from safety_epoch_lease import (
     SafetyLeaseError,
     SharedMemoryLeaseBus,
 )
+
+SAFETY_GATEWAY_ADMIN_SOCKET_ENV = "ARKHE_SAFETY_GATEWAY_ADMIN_SOCKET"
+SAFETY_GATEWAY_TIMEOUT_MS_ENV = "ARKHE_SAFETY_GATEWAY_TIMEOUT_MS"
+DEFAULT_SAFETY_GATEWAY_TIMEOUT_MS = 500
+MAX_GATEWAY_ADMIN_LINE_BYTES = 16 * 1024
 
 # ── Enums ───────────────────────────────────────────────────────────
 
