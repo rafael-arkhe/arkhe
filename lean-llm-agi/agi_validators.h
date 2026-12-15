@@ -1,8 +1,8 @@
 /* =============================================================================
  * agi_validators.h — Declarações C dos validadores computáveis de AGI em Lean 4
- * Fonte canônica: agi_params.json
+ * Fontes canônicas: agi_params.json, agi_kernel_abi.json
  * Gerador: python3 tools/scripts/sync_agi_params.py --generate
- * NÃO EDITE MANUALMENTE — altere agi_params.json e execute o gerador.
+ * NÃO EDITE MANUALMENTE — altere os manifestos e execute o gerador.
  *
  * Vinculação em host:
  *   libllm__agi_AGIKernel.{so,dylib,a} + libleanshared (ver lakefile.toml).

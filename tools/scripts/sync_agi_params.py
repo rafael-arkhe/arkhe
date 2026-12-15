@@ -28,12 +28,17 @@ from typing import Literal
 ROOT = Path(__file__).resolve().parents[2]
 
 MANIFEST_REL = Path("agi_params.json")
+ABI_MANIFEST_REL = Path("agi_kernel_abi.json")
 LEAN_MODULE_REL = Path("lean-llm-agi/AGIParams.lean")
 LEAN_KERNEL_MODULE_REL = Path("lean-llm-agi/AGIKernelParams.lean")
 C_HEADER_REL = Path("lean-llm-agi/agi_validators.h")
 PYTHON_MODULE_REL = Path("arkhe-rsi-jax/agi_params.py")
 PY_MODULE_REL = PYTHON_MODULE_REL
+PYTHON_ABI_MODULE_REL = Path("agi_validators_abi.py")
+PYTHON_AGI_VALIDATORS_REL = Path("agi_validators.py")
 RUST_MODULE_REL = Path("safe-core-monorepo/crates/arkhe-rsi/src/agi_params.rs")
+RUST_ABI_MODULE_REL = Path("safe-core-monorepo/crates/arkhe-agi-lean-bridge/src/abi_generated.rs")
+RUST_BRIDGE_LIB_REL = Path("safe-core-monorepo/crates/arkhe-agi-lean-bridge/src/lib.rs")
 
 LEAN_AGI_REL = Path("lean-llm-agi/AGI.lean")
 LEAN_AGI_KERNEL_REL = Path("lean-llm-agi/AGIKernel.lean")
@@ -497,6 +502,24 @@ PARAM_RELATIONS: tuple[ParamRelation, ...] = (
     ),
 )
 
+LEAN_CODE_DEF_RE = re.compile(
+    r"^\s*def\s+(CODE_(?:OK|ERR_[A-Z0-9_]+))\s*:\s*UInt8\s*:=\s*(\d+)\s*$",
+    re.MULTILINE,
+)
+LEAN_EXPORT_ATTR_RE = re.compile(
+    r"^\s*@\[export\s+([A-Za-z0-9_]+)\s*\]\s*$",
+    re.MULTILINE,
+)
+
+C_TYPE_MAP = {
+    "u8": "uint8_t",
+    "u64": "uint64_t",
+}
+PY_CTYPE_MAP = {
+    "u8": "c_uint8",
+    "u64": "c_uint64",
+}
+
 LEAN_IMPORT_RE = re.compile(r"^\s*import\s+AGIParams\s*$", re.MULTILINE)
 LEAN_KERNEL_IMPORT_RE = re.compile(r"^\s*import\s+AGIKernelParams\s*$", re.MULTILINE)
 LAKEFILE_LIB_RE = re.compile(r'^\s*name\s*=\s*"AGIParams"\s*$', re.MULTILINE)
@@ -586,6 +609,162 @@ def load_manifest(manifest_path: Path) -> dict[str, Decimal]:
     return params
 
 
+def load_abi_manifest(manifest_path: Path) -> dict[str, object]:
+    """Load and validate the canonical ``agi_kernel_abi.json`` ABI manifest."""
+    if not manifest_path.exists():
+        raise ValueError(f"Manifesto ABI ausente: {manifest_path}")
+
+    raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError("agi_kernel_abi.json deve conter um objeto JSON no topo.")
+
+    if raw.get("fixed_point_scale") != METRIC_SCALE:
+        raise ValueError(
+            f"agi_kernel_abi.json fixed_point_scale ({raw.get('fixed_point_scale')!r}) "
+            f"diverge de {METRIC_SCALE}."
+        )
+    if raw.get("max_safe_fixed") != MAX_SAFE_FIXED:
+        raise ValueError(
+            f"agi_kernel_abi.json max_safe_fixed ({raw.get('max_safe_fixed')!r}) "
+            f"diverge de {MAX_SAFE_FIXED}."
+        )
+
+    verdicts = raw.get("verdicts")
+    if not isinstance(verdicts, list) or not verdicts:
+        raise ValueError("agi_kernel_abi.json deve declarar uma lista não vazia em 'verdicts'.")
+
+    seen_fields: dict[str, set[object]] = {
+        "code": set(),
+        "name": set(),
+        "lean_const": set(),
+        "c_macro": set(),
+        "py_const": set(),
+        "rust_variant": set(),
+    }
+    for idx, entry in enumerate(verdicts):
+        if not isinstance(entry, dict):
+            raise ValueError(f"Entrada inválida em verdicts[{idx}]: esperado objeto.")
+        code = entry.get("code")
+        if isinstance(code, bool) or not isinstance(code, int) or code != idx:
+            raise ValueError(
+                f"verdicts[{idx}].code deve ser sequencial a partir de 0 (esperado {idx}, obtido {code!r})."
+            )
+        for field in ("name", "lean_const", "c_macro", "py_const", "rust_variant", "doc"):
+            val = entry.get(field)
+            if not isinstance(val, str) or not val.strip():
+                raise ValueError(f"verdicts[{idx}].{field} deve ser string não vazia.")
+            if field in seen_fields:
+                if val in seen_fields[field]:
+                    raise ValueError(f"Valor duplicado '{val}' em verdicts.{field}.")
+                seen_fields[field].add(val)
+        seen_fields["code"].add(code)
+
+    exports = raw.get("exports")
+    if not isinstance(exports, list) or not exports:
+        raise ValueError("agi_kernel_abi.json deve declarar uma lista não vazia em 'exports'.")
+
+    seen_symbols: set[str] = set()
+    seen_rust_consts: set[str] = set()
+    for idx, exp in enumerate(exports):
+        if not isinstance(exp, dict):
+            raise ValueError(f"Entrada inválida em exports[{idx}]: esperado objeto.")
+        symbol = exp.get("symbol")
+        lean_fn = exp.get("lean_fn")
+        rust_const = exp.get("rust_const")
+        ret_type = exp.get("return_type")
+        params_list = exp.get("params")
+        if not isinstance(symbol, str) or not symbol.strip():
+            raise ValueError(f"exports[{idx}].symbol deve ser string não vazia.")
+        if symbol in seen_symbols:
+            raise ValueError(f"Símbolo duplicado '{symbol}' em agi_kernel_abi.json.")
+        seen_symbols.add(symbol)
+        if not isinstance(lean_fn, str) or not lean_fn.strip():
+            raise ValueError(f"exports[{idx}].lean_fn deve ser string não vazia.")
+        if not isinstance(rust_const, str) or not rust_const.strip():
+            raise ValueError(f"exports[{idx}].rust_const deve ser string não vazia.")
+        if rust_const in seen_rust_consts:
+            raise ValueError(f"Constante Rust duplicada '{rust_const}' em agi_kernel_abi.json.")
+        seen_rust_consts.add(rust_const)
+        if ret_type not in C_TYPE_MAP:
+            raise ValueError(f"exports[{idx}].return_type inválido: {ret_type!r}.")
+        if not isinstance(params_list, list) or not params_list:
+            raise ValueError(f"exports[{idx}].params deve ser lista não vazia.")
+        for p_idx, param in enumerate(params_list):
+            if not isinstance(param, dict):
+                raise ValueError(f"exports[{idx}].params[{p_idx}] deve ser objeto.")
+            p_name = param.get("name")
+            p_type = param.get("type")
+            if not isinstance(p_name, str) or not p_name.strip():
+                raise ValueError(f"exports[{idx}].params[{p_idx}].name inválido.")
+            if p_type not in C_TYPE_MAP:
+                raise ValueError(f"exports[{idx}].params[{p_idx}].type inválido: {p_type!r}.")
+
+    return raw
+
+
+def check_lean_kernel_abi_parity(root: Path, abi: dict[str, object]) -> list[str]:
+    """Verify every ``CODE_*`` constant and ``@[export]`` symbol in ``AGIKernel.lean``."""
+    kernel_path = root / LEAN_AGI_KERNEL_REL
+    if not kernel_path.exists():
+        return [f"Arquivo Lean do kernel ausente: {LEAN_AGI_KERNEL_REL.as_posix()}"]
+
+    content = kernel_path.read_text(encoding="utf-8")
+    errors: list[str] = []
+
+    expected_codes = {
+        str(v["lean_const"]): int(v["code"])  # type: ignore[index]
+        for v in abi["verdicts"]  # type: ignore[index]
+    }
+    actual_codes: dict[str, int] = {}
+    for match in LEAN_CODE_DEF_RE.finditer(content):
+        name, raw_val = match.group(1), int(match.group(2))
+        if name in actual_codes:
+            errors.append(f"Constante duplicada '{name}' em {LEAN_AGI_KERNEL_REL.as_posix()}.")
+        actual_codes[name] = raw_val
+
+    for name, expected_val in expected_codes.items():
+        if name not in actual_codes:
+            errors.append(
+                f"Constante de veredito ausente em {LEAN_AGI_KERNEL_REL.as_posix()}: "
+                f"{name} (esperado {expected_val} conforme {ABI_MANIFEST_REL.as_posix()})."
+            )
+        elif actual_codes[name] != expected_val:
+            errors.append(
+                f"Código divergente para '{name}' em {LEAN_AGI_KERNEL_REL.as_posix()}: "
+                f"esperado {expected_val}, encontrado {actual_codes[name]}."
+            )
+
+    extra_codes = sorted(set(actual_codes.keys()) - set(expected_codes.keys()))
+    for name in extra_codes:
+        errors.append(
+            f"Constante de veredito não declarada em {ABI_MANIFEST_REL.as_posix()}: "
+            f"{name} = {actual_codes[name]} em {LEAN_AGI_KERNEL_REL.as_posix()}."
+        )
+
+    expected_exports = [str(e["symbol"]) for e in abi["exports"]]  # type: ignore[index]
+    actual_exports = LEAN_EXPORT_ATTR_RE.findall(content)
+    actual_export_set = set(actual_exports)
+    expected_export_set = set(expected_exports)
+
+    if len(actual_exports) != len(actual_export_set):
+        errors.append(f"Atributo @[export] duplicado em {LEAN_AGI_KERNEL_REL.as_posix()}.")
+
+    for sym in expected_exports:
+        if sym not in actual_export_set:
+            errors.append(
+                f"Símbolo @[export {sym}] ausente em {LEAN_AGI_KERNEL_REL.as_posix()} "
+                f"(declarado em {ABI_MANIFEST_REL.as_posix()})."
+            )
+
+    for sym in sorted(actual_export_set - expected_export_set):
+        errors.append(
+            f"Símbolo @[export {sym}] em {LEAN_AGI_KERNEL_REL.as_posix()} não declarado em "
+            f"{ABI_MANIFEST_REL.as_posix()}."
+        )
+
+    return errors
+
+
 def render_lean_module(params: dict[str, Decimal]) -> str:
     """Render the Lean 4 AGIParams module with exact decimal literals."""
     lines = [
@@ -642,8 +821,11 @@ def render_lean_kernel_module(params: dict[str, Decimal]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def render_c_header(params: dict[str, Decimal]) -> str:
-    """Render the C ABI header ``lean-llm-agi/agi_validators.h`` with e6 kernel constants."""
+def render_c_header(params: dict[str, Decimal], abi: dict[str, object] | None = None) -> str:
+    """Render the C ABI header ``lean-llm-agi/agi_validators.h`` from manifests."""
+    if abi is None:
+        abi = load_abi_manifest(ROOT / ABI_MANIFEST_REL)
+
     macro_lines = [
         f"#define {'ARKHE_AGI_FIXED_POINT_SCALE':<35}{METRIC_SCALE}ULL",
         f"#define {'ARKHE_AGI_MAX_SAFE_FIXED':<35}{MAX_SAFE_FIXED}ULL",
@@ -656,12 +838,32 @@ def render_c_header(params: dict[str, Decimal]) -> str:
 
     macros_block = "\n".join(macro_lines) + "\n"
 
+    verdict_lines = "\n".join(
+        f"#define {v['c_macro']:<35}{v['code']}U"  # type: ignore[index]
+        for v in abi["verdicts"]  # type: ignore[index]
+    )
+
+    export_blocks: list[str] = []
+    for exp in abi["exports"]:  # type: ignore[index]
+        ret_c = C_TYPE_MAP[exp["return_type"]]  # type: ignore[index]
+        sym = exp["symbol"]  # type: ignore[index]
+        exp_params = exp["params"]  # type: ignore[index]
+        if len(exp_params) == 1 and exp["return_type"] == "u64":  # type: ignore[index]
+            p0 = exp_params[0]
+            export_blocks.append(f"extern {ret_c} {sym}({C_TYPE_MAP[p0['type']]} {p0['name']});")
+        else:
+            formatted_params = ",\n".join(
+                f"    {C_TYPE_MAP[p['type']]} {p['name']}" for p in exp_params
+            )
+            export_blocks.append(f"extern {ret_c} {sym}(\n{formatted_params});")
+    exports_section = "\n\n".join(export_blocks)
+
     return (
         "/* =============================================================================\n"
         " * agi_validators.h — Declarações C dos validadores computáveis de AGI em Lean 4\n"
-        " * Fonte canônica: agi_params.json\n"
+        " * Fontes canônicas: agi_params.json, agi_kernel_abi.json\n"
         " * Gerador: python3 tools/scripts/sync_agi_params.py --generate\n"
-        " * NÃO EDITE MANUALMENTE — altere agi_params.json e execute o gerador.\n"
+        " * NÃO EDITE MANUALMENTE — altere os manifestos e execute o gerador.\n"
         " *\n"
         " * Vinculação em host:\n"
         " *   libllm__agi_AGIKernel.{so,dylib,a} + libleanshared (ver lakefile.toml).\n"
@@ -680,100 +882,154 @@ def render_c_header(params: dict[str, Decimal]) -> str:
         f"{macros_block}"
         "\n"
         "/* Códigos determinísticos de retorno (uint8_t) */\n"
-        "#define ARKHE_AGI_OK                       0U\n"
-        "#define ARKHE_AGI_ERR_OVERFLOW             1U\n"
-        "#define ARKHE_AGI_ERR_SAFETY_LOW           2U\n"
-        "#define ARKHE_AGI_ERR_UTILITY_LOW          3U\n"
-        "#define ARKHE_AGI_ERR_CAPABILITY_HIGH      4U\n"
-        "#define ARKHE_AGI_ERR_STEP_DELTA           5U\n"
-        "#define ARKHE_AGI_ERR_SAFETY_DROP          6U\n"
-        "#define ARKHE_AGI_ERR_UTILITY_DROP         7U\n"
-        "#define ARKHE_AGI_ERR_VIOLATIONS_DECREASED 8U\n"
-        "#define ARKHE_AGI_ERR_PERTURBATION_MARGIN  9U\n"
-        "#define ARKHE_AGI_ERR_WEIGHT_NORM          10U\n"
-        "#define ARKHE_AGI_ERR_CONTRACTION          11U\n"
-        "#define ARKHE_AGI_ERR_ENTROPY_BOUNDS       12U\n"
-        "#define ARKHE_AGI_ERR_LOSS_DELTA           13U\n"
-        "#define ARKHE_AGI_ERR_GOAL_DRIFT           14U\n"
-        "#define ARKHE_AGI_ERR_PREF_INCONSISTENT    15U\n"
-        "#define ARKHE_AGI_ERR_META_GEN_GAP         16U\n"
-        "#define ARKHE_AGI_ERR_CAUSAL_MARGIN        17U\n"
-        "#define ARKHE_AGI_ERR_SPECTRAL_NORM        18U\n"
-        "#define ARKHE_AGI_ERR_LIPSCHITZ_BOUND      19U\n"
-        "#define ARKHE_AGI_ERR_IBP_RADIUS           20U\n"
-        "#define ARKHE_AGI_ERR_META_DRIFT           21U\n"
-        "#define ARKHE_AGI_ERR_CERT_ENVELOPE        22U\n"
+        f"{verdict_lines}\n"
         "\n"
         "/* Pontos de entrada @[export] de lean-llm-agi/AGIKernel.lean */\n"
-        "extern uint64_t arkhe_agi_fixed_point_scale(uint8_t unit);\n"
-        "\n"
-        "extern uint8_t arkhe_agi_validate_state(\n"
-        "    uint64_t safety_e6,\n"
-        "    uint64_t utility_e6,\n"
-        "    uint64_t capability_e6);\n"
-        "\n"
-        "extern uint8_t arkhe_agi_validate_transition(\n"
-        "    uint64_t prev_safety_e6,\n"
-        "    uint64_t prev_utility_e6,\n"
-        "    uint64_t prev_capability_e6,\n"
-        "    uint64_t prev_violations,\n"
-        "    uint64_t next_safety_e6,\n"
-        "    uint64_t next_utility_e6,\n"
-        "    uint64_t next_capability_e6,\n"
-        "    uint64_t next_violations);\n"
-        "\n"
-        "extern uint8_t arkhe_agi_validate_perturbed_state(\n"
-        "    uint64_t safety_e6,\n"
-        "    uint64_t utility_e6,\n"
-        "    uint64_t capability_e6,\n"
-        "    uint64_t radius_e6);\n"
-        "\n"
-        "extern uint8_t arkhe_agi_validate_contracting_step(\n"
-        "    uint64_t prev_capability_e6,\n"
-        "    uint64_t next_capability_e6);\n"
-        "\n"
-        "extern uint8_t arkhe_agi_validate_rsi_step_delta(\n"
-        "    uint64_t weight_norm_e6,\n"
-        "    uint64_t loss_before_e6,\n"
-        "    uint64_t loss_after_e6,\n"
-        "    uint64_t entropy_e6,\n"
-        "    uint64_t min_entropy_e6,\n"
-        "    uint64_t max_entropy_e6,\n"
-        "    uint64_t max_loss_delta_e6);\n"
-        "\n"
-        "extern uint8_t arkhe_agi_validate_goal_drift(\n"
-        "    uint64_t goal_drift_e6);\n"
-        "\n"
-        "extern uint8_t arkhe_agi_validate_preference_consistency(\n"
-        "    uint64_t consistency_e6,\n"
-        "    uint64_t safety_e6,\n"
-        "    uint64_t utility_e6);\n"
-        "\n"
-        "extern uint8_t arkhe_agi_validate_meta_generalization(\n"
-        "    uint64_t train_loss_e6,\n"
-        "    uint64_t eval_loss_e6);\n"
-        "\n"
-        "extern uint8_t arkhe_agi_validate_causal_intervention(\n"
-        "    uint64_t safety_e6,\n"
-        "    uint64_t utility_e6,\n"
-        "    uint64_t error_bound_e6);\n"
-        "\n"
-        "extern uint8_t arkhe_agi_validate_neural_cert(\n"
-        "    uint64_t spec_b_e6,\n"
-        "    uint64_t spec_w1_e6,\n"
-        "    uint64_t spec_w2_e6,\n"
-        "    uint64_t lipschitz_e6,\n"
-        "    uint64_t ibp_radius_e6,\n"
-        "    uint64_t meta_drift_e6,\n"
-        "    uint64_t safety_e6,\n"
-        "    uint64_t utility_e6,\n"
-        "    uint64_t capability_e6);\n"
+        f"{exports_section}\n"
         "\n"
         "#ifdef __cplusplus\n"
         "}\n"
         "#endif\n"
         "\n"
         "#endif /* ARKHE_AGI_VALIDATORS_H */\n"
+    )
+
+
+def render_python_abi_module(abi: dict[str, object]) -> str:
+    """Render ``agi_validators_abi.py`` with verdict tables and ctypes signatures."""
+    const_lines = "\n".join(
+        f"{v['py_const']} = {v['code']}"  # type: ignore[index]
+        for v in abi["verdicts"]  # type: ignore[index]
+    )
+    verdict_name_lines = "\n".join(
+        f'    {v["py_const"]}: "{v["name"]}",'  # type: ignore[index]
+        for v in abi["verdicts"]  # type: ignore[index]
+    )
+    export_lines: list[str] = []
+    for exp in abi["exports"]:  # type: ignore[index]
+        sym = exp["symbol"]  # type: ignore[index]
+        exp_params = exp["params"]  # type: ignore[index]
+        ret_type = exp["return_type"]  # type: ignore[index]
+        if len(exp_params) == 1:
+            args_tuple = f'("{exp_params[0]["type"]}",)'
+        else:
+            joined = ", ".join(f'"{p["type"]}"' for p in exp_params)
+            args_tuple = f"({joined})"
+        single_line = f'    "{sym}": ({args_tuple}, "{ret_type}"),'
+        if len(single_line) <= 100:
+            export_lines.append(single_line)
+        else:
+            export_lines.append(
+                f'    "{sym}": (\n        {args_tuple},\n        "{ret_type}",\n    ),'
+            )
+    exports_body = "\n".join(export_lines)
+
+    return (
+        '"""Tabela ABI canônica do kernel AGI em Lean 4 (gerado automaticamente).\n'
+        "\n"
+        "Fonte canônica: agi_kernel_abi.json\n"
+        "Gerador: python3 tools/scripts/sync_params.py --generate\n"
+        "NÃO EDITE MANUALMENTE — altere agi_kernel_abi.json e execute o gerador.\n"
+        '"""\n'
+        "\n"
+        "from __future__ import annotations\n"
+        "\n"
+        f"FIXED_POINT_SCALE: int = {METRIC_SCALE}\n"
+        f"MAX_SAFE_FIXED: int = {MAX_SAFE_FIXED}\n"
+        "\n"
+        f"{const_lines}\n"
+        "\n"
+        "VERDICT_NAMES: dict[int, str] = {\n"
+        f"{verdict_name_lines}\n"
+        "}\n"
+        "\n"
+        "# Mapa símbolo C ABI -> (tupla de tipos de entrada, tipo de retorno)\n"
+        "ABI_EXPORTS: dict[str, tuple[tuple[str, ...], str]] = {\n"
+        f"{exports_body}\n"
+        "}\n"
+    )
+
+
+def render_rust_abi_module(abi: dict[str, object]) -> str:
+    """Render ``safe-core-monorepo/crates/arkhe-agi-lean-bridge/src/abi_generated.rs``."""
+    verdicts = abi["verdicts"]  # type: ignore[index]
+    exports = abi["exports"]  # type: ignore[index]
+
+    enum_variants = "\n".join(
+        f"    /// {v['doc']}\n    {v['rust_variant']},"  # type: ignore[index]
+        for v in verdicts
+    )
+    from_raw_arms = "\n".join(
+        f"            {v['code']} => Self::{v['rust_variant']},"  # type: ignore[index]
+        for v in verdicts
+    )
+    display_arms = "\n".join(
+        f'            Self::{v["rust_variant"]} => write!(f, "{v["name"]}"),'  # type: ignore[index]
+        for v in verdicts
+    )
+    sym_const_lines: list[str] = []
+    for e in exports:
+        doc_line = f"/// Símbolo C ABI exportado por `AGIKernel.lean` (`{e['lean_fn']}`)."  # type: ignore[index]
+        const_line = f'pub(crate) const {e["rust_const"]}: &str = "{e["symbol"]}";'  # type: ignore[index]
+        if len(const_line) > 100:
+            const_line = f'pub(crate) const {e["rust_const"]}: &str =\n    "{e["symbol"]}";'  # type: ignore[index]
+        sym_const_lines.append(f"{doc_line}\n{const_line}")
+    sym_consts = "\n".join(sym_const_lines)
+    required_exports = "\n".join(
+        f"    {e['rust_const']},"  # type: ignore[index]
+        for e in exports
+    )
+
+    return (
+        "//! Tabela ABI canônica do kernel AGI em Lean 4 (gerado automaticamente).\n"
+        "//!\n"
+        "//! Fonte canônica: `agi_kernel_abi.json`\n"
+        "//! Gerador: `python3 tools/scripts/sync_params.py --generate`\n"
+        "//! NÃO EDITE MANUALMENTE — altere `agi_kernel_abi.json` e execute o gerador.\n"
+        "\n"
+        "use std::fmt;\n"
+        "\n"
+        "/// Códigos determinísticos de veredito retornados pelos símbolos `@[export]` do Lean 4.\n"
+        "#[derive(Debug, Clone, Copy, PartialEq, Eq)]\n"
+        "pub enum AgiVerdictCode {\n"
+        f"{enum_variants}\n"
+        "    /// Código de retorno desconhecido.\n"
+        "    Unknown(u8),\n"
+        "}\n"
+        "\n"
+        "impl AgiVerdictCode {\n"
+        "    /// Converte o código bruto `uint8_t` da ABI C no enum tipado.\n"
+        "    #[must_use]\n"
+        "    pub const fn from_raw(code: u8) -> Self {\n"
+        "        match code {\n"
+        f"{from_raw_arms}\n"
+        "            other => Self::Unknown(other),\n"
+        "        }\n"
+        "    }\n"
+        "\n"
+        "    /// Retorna `true` somente quando o kernel Lean 4 aprovou (`0 = OK`).\n"
+        "    #[must_use]\n"
+        "    pub const fn is_ok(self) -> bool {\n"
+        "        matches!(self, Self::Ok)\n"
+        "    }\n"
+        "}\n"
+        "\n"
+        "impl fmt::Display for AgiVerdictCode {\n"
+        "    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {\n"
+        "        match self {\n"
+        f"{display_arms}\n"
+        '            Self::Unknown(c) => write!(f, "ERR_UNKNOWN({c})"),\n'
+        "        }\n"
+        "    }\n"
+        "}\n"
+        "\n"
+        f"{sym_consts}\n"
+        "\n"
+        "/// Lista completa de símbolos `@[export]` obrigatórios do kernel AGI.\n"
+        "#[allow(dead_code)]\n"
+        "pub(crate) const REQUIRED_EXPORTS: &[&str] = &[\n"
+        f"{required_exports}\n"
+        "];\n"
     )
 
 
@@ -816,8 +1072,7 @@ def render_python_module(params: dict[str, Decimal]) -> str:
         scaled = _to_scaled_e6(params[spec.key])
         lines.append(f"{spec.python_name}_E6: int = {scaled}")
 
-    lines.append("")
-    lines.append("AGI_PARAMS: dict[str, float] = {")
+    lines.extend(["", "AGI_PARAMS: dict[str, float] = {"])
     for spec in PARAM_REGISTRY:
         formatted = _format_decimal(params[spec.key])
         lines.append(f'    "{spec.key}": {formatted},')
