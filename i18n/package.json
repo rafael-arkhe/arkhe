@@ -1,0 +1,14 @@
+{
+  "name": "@arkhe/arkhe-i18n",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Configuração de consumo do pacote compartilhado @arkhe/i18n-kit v2.0.0 para o repositório arkhe.",
+  "scripts": {
+    "i18n:build": "arkhe-i18n build --repo-root ..",
+    "i18n:check": "arkhe-i18n check --repo-root ..",
+    "i18n:migrate": "arkhe-i18n migrate --write --repo-root .."
+  },
+  "devDependencies": {
+    "@arkhe/i18n-kit": "^2.0.0"
+  }
+}

@@ -8,14 +8,22 @@ import type {
 import {
   clampWorkerPoolConcurrency,
   createVerifyWorkerPool,
+  createWorkerVerifyApi,
   defaultWorkerPoolConcurrency,
   MAX_WORKER_POOL_SIZE,
   type WorkerLike,
 } from './verify-worker-pool';
 
+interface PostCallRecord {
+  message: VerifyWorkerRequest;
+  transfer: Transferable[] | undefined;
+  argCount: number;
+}
+
 interface FakeWorkerHandle {
   worker: WorkerLike;
   posted: VerifyWorkerRequest[];
+  postCalls: PostCallRecord[];
   isTerminated: () => boolean;
   emitMessage: (data: VerifyWorkerResponse) => void;
   emitError: (message: string) => void;
@@ -23,14 +31,17 @@ interface FakeWorkerHandle {
 
 function createFakeWorker(): FakeWorkerHandle {
   const posted: VerifyWorkerRequest[] = [];
+  const postCalls: PostCallRecord[] = [];
   let terminated = false;
   const messageListeners = new Set<(event: MessageEvent<VerifyWorkerResponse>) => void>();
   const errorListeners = new Set<(event: ErrorEvent) => void>();
   const messageErrorListeners = new Set<(event: MessageEvent) => void>();
 
   const worker: WorkerLike = {
-    postMessage(message) {
+    postMessage(...args: [message: VerifyWorkerRequest, transfer?: Transferable[]]) {
+      const [message, transfer] = args;
       posted.push(message);
+      postCalls.push({ message, transfer, argCount: args.length });
     },
     terminate() {
       terminated = true;
@@ -58,6 +69,7 @@ function createFakeWorker(): FakeWorkerHandle {
   return {
     worker,
     posted,
+    postCalls,
     isTerminated: () => terminated,
     emitMessage(data) {
       const event = { data } as MessageEvent<VerifyWorkerResponse>;
@@ -355,5 +367,233 @@ describe('VerifyWorkerPool', () => {
     await expect(p2).rejects.toThrow(/encerrado/i);
     await expect(p3).rejects.toThrow(/encerrado/i);
     await expect(pool.verifyOvbBundle(new Uint8Array([4]))).rejects.toThrow(/encerrado/i);
+  });
+
+  it('transfers standalone OVB ArrayBuffers during runBatch without altering batch outcomes', async () => {
+    const fakes: FakeWorkerHandle[] = [];
+    const pool = createVerifyWorkerPool({
+      concurrency: 2,
+      workerFactory: () => {
+        const fake = createFakeWorker();
+        fakes.push(fake);
+        return fake.worker;
+      },
+    });
+
+    const buffers = [
+      new Uint8Array([10, 20, 30, 40]),
+      new Uint8Array([50, 60, 70, 80]),
+      new Uint8Array([90, 100, 110, 120]),
+    ];
+    const items = buffers.map((bytes, i) => ({
+      path: `release/bundle-${i + 1}.ovb`,
+      loadBytes: async () => bytes,
+    }));
+
+    const batchPromise = pool.runBatch(items, { concurrency: 2 });
+    await flushAsync();
+    expect(fakes).toHaveLength(2);
+
+    for (const fake of fakes) {
+      expect(fake.postCalls[0]).toEqual({
+        message: { type: 'init' },
+        transfer: undefined,
+        argCount: 1,
+      });
+      fake.emitMessage({ type: 'ready' });
+    }
+    await flushAsync();
+
+    // First 2 bundles are dispatched with their ArrayBuffers in the transfer list
+    const firstBatchReports = [makeReport(true), makeReport(false)];
+    for (let i = 0; i < fakes.length; i += 1) {
+      const call = fakes[i].postCalls[1];
+      expect(call?.message.type).toBe('verify-ovb');
+      expect(call?.argCount).toBe(2);
+      if (call?.message.type === 'verify-ovb' && call.message.bundleBytes instanceof Uint8Array) {
+        expect(call.transfer).toEqual([call.message.bundleBytes.buffer]);
+        expect(call.transfer?.[0]).toBe(call.message.bundleBytes.buffer);
+        fakes[i].emitMessage({
+          type: 'ovb-result',
+          id: call.message.id,
+          report: firstBatchReports[i],
+        });
+      }
+    }
+    await flushAsync();
+
+    // Complete 3rd bundle on whichever worker picked it up
+    let thirdCall: PostCallRecord | undefined;
+    for (const fake of fakes) {
+      const call = fake.postCalls[2];
+      if (call?.message.type === 'verify-ovb') {
+        thirdCall = call;
+        expect(call.argCount).toBe(2);
+        expect(call.message.bundleBytes).toBe(buffers[2]);
+        expect(call.transfer).toEqual([buffers[2].buffer]);
+        expect(call.transfer?.[0]).toBe(buffers[2].buffer);
+        fake.emitMessage({
+          type: 'ovb-result',
+          id: call.message.id,
+          report: makeReport(true),
+        });
+      }
+    }
+    expect(thirdCall).toBeDefined();
+
+    const summary = await batchPromise;
+    expect(summary).toEqual({
+      haltedByFailFast: false,
+      cancelled: false,
+      outcomes: [
+        {
+          index: 0,
+          path: 'release/bundle-1.ovb',
+          status: 'passed',
+          report: firstBatchReports[0],
+          error: null,
+        },
+        {
+          index: 1,
+          path: 'release/bundle-2.ovb',
+          status: 'failed',
+          report: firstBatchReports[1],
+          error: null,
+        },
+        {
+          index: 2,
+          path: 'release/bundle-3.ovb',
+          status: 'passed',
+          report: makeReport(true),
+          error: null,
+        },
+      ],
+    });
+
+    pool.dispose();
+  });
+
+  it('defaults direct VerifyWorkerPool.verifyOvbBundle to structured clone and supports opt-in transfer', async () => {
+    const fakes: FakeWorkerHandle[] = [];
+    const pool = createVerifyWorkerPool({
+      concurrency: 1,
+      workerFactory: () => {
+        const fake = createFakeWorker();
+        fakes.push(fake);
+        return fake.worker;
+      },
+    });
+
+    const retained = new Uint8Array([1, 2, 3, 4]);
+    const p1 = pool.verifyOvbBundle(retained);
+    await flushAsync();
+    fakes[0].emitMessage({ type: 'ready' });
+    await flushAsync();
+
+    expect(fakes[0].postCalls[1].argCount).toBe(1);
+    expect(fakes[0].postCalls[1].transfer).toBeUndefined();
+    const req1 = fakes[0].postCalls[1].message;
+    if (req1.type === 'verify-ovb') {
+      fakes[0].emitMessage({ type: 'ovb-result', id: req1.id, report: makeReport(true) });
+    }
+    await expect(p1).resolves.toMatchObject({ ok: true });
+
+    const transferable = new Uint8Array([5, 6, 7, 8]);
+    const p2 = pool.verifyOvbBundle(transferable, undefined, { transfer: true });
+    await flushAsync();
+
+    expect(fakes[0].postCalls[2].argCount).toBe(2);
+    expect(fakes[0].postCalls[2].transfer).toEqual([transferable.buffer]);
+    expect(fakes[0].postCalls[2].transfer?.[0]).toBe(transferable.buffer);
+    const req2 = fakes[0].postCalls[2].message;
+    if (req2.type === 'verify-ovb') {
+      fakes[0].emitMessage({ type: 'ovb-result', id: req2.id, report: makeReport(true) });
+    }
+    await expect(p2).resolves.toMatchObject({ ok: true });
+
+    pool.dispose();
+  });
+});
+
+describe('createWorkerVerifyApi (pool)', () => {
+  it('defaults to structured clone, supports opt-in transfer for verify and tamper, and falls back safely for subviews and empty arrays', async () => {
+    const fake = createFakeWorker();
+    const apiPromise = createWorkerVerifyApi(fake.worker);
+    fake.emitMessage({ type: 'ready' });
+    const api = await apiPromise;
+
+    // Default calls MUST omit the transfer list
+    const retainedBytes = new Uint8Array([1, 2, 3, 4]);
+    const p1 = api.verifyOvbBundle(retainedBytes);
+    expect(fake.postCalls[1].argCount).toBe(1);
+    expect(fake.postCalls[1].transfer).toBeUndefined();
+
+    const p2 = api.tamperOvbReceiptByte(retainedBytes, 0);
+    expect(fake.postCalls[2].argCount).toBe(1);
+    expect(fake.postCalls[2].transfer).toBeUndefined();
+
+    // Legacy string locale argument MUST also keep structured cloning
+    const p3 = api.verifyOvbBundle(retainedBytes, undefined, 'pt-BR');
+    expect(fake.postCalls[3].argCount).toBe(1);
+    expect(fake.postCalls[3].transfer).toBeUndefined();
+    expect(fake.postCalls[3].message).toMatchObject({ type: 'verify-ovb', locale: 'pt-BR' });
+
+    // Opt-in transfer: true MUST pass [bytes.buffer] for standalone Uint8Array
+    const transferableVerifyBytes = new Uint8Array([5, 6, 7, 8]);
+    const p4 = api.verifyOvbBundle(transferableVerifyBytes, undefined, { transfer: true });
+    expect(fake.postCalls[4].argCount).toBe(2);
+    expect(fake.postCalls[4].transfer).toEqual([transferableVerifyBytes.buffer]);
+    expect(fake.postCalls[4].transfer?.[0]).toBe(transferableVerifyBytes.buffer);
+
+    const transferableTamperBytes = new Uint8Array([9, 10, 11, 12]);
+    const p5 = api.tamperOvbReceiptByte(transferableTamperBytes, 1, { transfer: true });
+    expect(fake.postCalls[5].argCount).toBe(2);
+    expect(fake.postCalls[5].transfer).toEqual([transferableTamperBytes.buffer]);
+    expect(fake.postCalls[5].transfer?.[0]).toBe(transferableTamperBytes.buffer);
+
+    // Subview and empty Uint8Array with transfer: true MUST fall back to 1-arg postMessage
+    const subview = new Uint8Array([1, 2, 3, 4]).subarray(1, 3);
+    const p6 = api.verifyOvbBundle(subview, undefined, { transfer: true });
+    expect(fake.postCalls[6].argCount).toBe(1);
+    expect(fake.postCalls[6].transfer).toBeUndefined();
+
+    const empty = new Uint8Array(0);
+    const p7 = api.tamperOvbReceiptByte(empty, 0, { transfer: true });
+    expect(fake.postCalls[7].argCount).toBe(1);
+    expect(fake.postCalls[7].transfer).toBeUndefined();
+
+    api.dispose();
+    await Promise.allSettled([p1, p2, p3, p4, p5, p6, p7]);
+  });
+
+  it('rejects cleanly without leaking pending requests if postMessage throws on transfer', async () => {
+    const fake = createFakeWorker();
+    const apiPromise = createWorkerVerifyApi(fake.worker);
+    fake.emitMessage({ type: 'ready' });
+    const api = await apiPromise;
+
+    const origPostMessage = fake.worker.postMessage;
+    fake.worker.postMessage = () => {
+      throw new DOMException('ArrayBuffer is detached', 'DataCloneError');
+    };
+
+    const bytes = new Uint8Array([1, 2, 3, 4]);
+    await expect(api.verifyOvbBundle(bytes, undefined, { transfer: true })).rejects.toThrow(
+      /detached/i,
+    );
+
+    // Worker remains usable for subsequent valid requests
+    fake.worker.postMessage = origPostMessage;
+    const valid = new Uint8Array([5, 6, 7, 8]);
+    const p2 = api.verifyOvbBundle(valid, undefined, { transfer: true });
+    const lastCall = fake.postCalls[fake.postCalls.length - 1];
+    expect(lastCall.argCount).toBe(2);
+    expect(lastCall.transfer).toEqual([valid.buffer]);
+    if (lastCall.message.type === 'verify-ovb') {
+      fake.emitMessage({ type: 'ovb-result', id: lastCall.message.id, report: makeReport(true) });
+    }
+    await expect(p2).resolves.toMatchObject({ ok: true });
+
+    api.dispose();
   });
 });

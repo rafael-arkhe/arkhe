@@ -46,6 +46,11 @@ import {
 } from './trust-root-validation-cache';
 import type { TrustRootValidation, VerifyApi } from './verify-adapter';
 
+interface TrustRootInlineError {
+  message: string;
+  origin: 'localized' | 'wasm';
+}
+
 export interface PendingDropzoneTrustRoot {
   json: string;
   suggestedName: string;
@@ -307,7 +312,7 @@ export function TrustRootSelector({
   const [inlineMode, setInlineMode] = useState<InlineMode>('none');
   const [draftName, setDraftName] = useState('');
   const [pendingImportJson, setPendingImportJson] = useState<string | null>(null);
-  const [inlineError, setInlineError] = useState<string | null>(null);
+  const [inlineError, setInlineError] = useState<TrustRootInlineError | null>(null);
 
   const isDirty = trustRootJson !== activeProfile.trustRootJson;
 
@@ -330,7 +335,7 @@ export function TrustRootSelector({
       setInlineError(null);
       const readResult = await readTrustRootImportFile(file, catalog);
       if (!readResult.ok) {
-        setInlineError(readResult.error);
+        setInlineError({ message: readResult.error, origin: 'localized' });
         if (collapsible) setExpanded(true);
         return;
       }
@@ -339,12 +344,20 @@ export function TrustRootSelector({
         try {
           const check = await onValidateImportJson(readResult.text);
           if (!check.ok) {
-            setInlineError(check.error || picker.importValidationFailed);
+            setInlineError(
+              check.error
+                ? { message: check.error, origin: 'wasm' }
+                : { message: picker.importValidationFailed, origin: 'localized' },
+            );
             if (collapsible) setExpanded(true);
             return;
           }
         } catch (error: unknown) {
-          setInlineError(error instanceof Error ? error.message : picker.importValidationFailed);
+          setInlineError(
+            error instanceof Error && error.message
+              ? { message: error.message, origin: 'wasm' }
+              : { message: picker.importValidationFailed, origin: 'localized' },
+          );
           if (collapsible) setExpanded(true);
           return;
         }
@@ -416,7 +429,7 @@ export function TrustRootSelector({
   const handleConfirmInline = useCallback(() => {
     const trimmed = draftName.trim();
     if (trimmed === '') {
-      setInlineError(picker.emptyNameError);
+      setInlineError({ message: picker.emptyNameError, origin: 'localized' });
       return;
     }
 
@@ -591,7 +604,11 @@ export function TrustRootSelector({
 
       {inlineError && (
         <p className={styles.error} role="alert" data-testid="trust-root-inline-error">
-          {inlineError}
+          {inlineError.origin === 'wasm' ? (
+            <DiagnosticText message={inlineError.message} />
+          ) : (
+            inlineError.message
+          )}
         </p>
       )}
 
