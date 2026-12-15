@@ -1,7 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
-import { AlertBanner, Button, LocaleProvider, TabPanel, ThemeProvider } from '@arkhe/ui';
+import {
+  AlertBanner,
+  Button,
+  LiveAnnouncerProvider,
+  LocaleProvider,
+  TabPanel,
+  ThemeProvider,
+} from '@arkhe/ui';
 import axe from 'axe-core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -10,9 +17,16 @@ vi.mock('./verify-adapter', () => ({
 }));
 
 import { cleanupAll, click, render } from '../../test/render';
+import { EN } from '../i18n/en';
+import { PT_BR } from '../i18n/pt-BR';
+import { PT_PT } from '../i18n/pt-PT';
+import type { SupportedLocale } from '../i18n/types';
+import { type GgufSessionModel, GgufWorkbenchView } from './GgufWorkbenchView';
+import { OvbAuditConsole } from './OvbAuditConsole';
 import { TrustRootProvider } from './TrustRootProvider';
 import { TrustRootSelector } from './TrustRootSelector';
 import { VerifierShell } from './VerifierShell';
+import type { OvbVerificationReport } from './verify-protocol';
 
 type ThemeMode = 'dark' | 'light';
 type TokenMap = Record<string, string>;
@@ -201,6 +215,157 @@ describe('Verifier chrome CSS Modules, WCAG AA contrast & axe-core accessibility
         }
       },
     );
+
+    it.each<readonly [ThemeMode, TokenMap]>([
+      ['dark', darkTokens],
+      ['light', lightTokens],
+    ])(
+      'meets WCAG 2.2 SC 1.4.11 (>= 3:1) for .ovb-diag-code--link border against --panel in %s theme',
+      (_theme, tokens) => {
+        const verifierBlocks = parseCssBlocks(VERIFIER_CSS);
+        const linkBlock = verifierBlocks.find((b) => b.selector === '.ovb-diag-code--link');
+        expect(linkBlock).toBeDefined();
+        expect(linkBlock?.body).toMatch(/border-color:\s*var\(--border-control\)/);
+
+        const borderColor = resolveToken('--border-control', tokens);
+        const panelBg = resolveToken('--panel', tokens);
+        const ratio = contrastRatio(borderColor, panelBg);
+        expect(
+          ratio,
+          `.ovb-diag-code--link (--border-control ${borderColor} on --panel ${panelBg})`,
+        ).toBeGreaterThanOrEqual(3);
+      },
+    );
+
+    it('meets WCAG 2.2 SC 2.5.8 (>= 1.5rem / 24px) minimum target size on diagnostic link and disclosure trigger', () => {
+      const verifierBlocks = parseCssBlocks(VERIFIER_CSS);
+      const linkBlock = verifierBlocks.find((b) => b.selector === '.ovb-diag-code--link');
+      const triggerBlock = verifierBlocks.find(
+        (b) => b.selector === '.ovb-diag-disclosure__trigger',
+      );
+
+      expect(linkBlock?.body).toMatch(/min-height:\s*1\.5rem/);
+      expect(linkBlock?.body).toMatch(/min-width:\s*1\.5rem/);
+      expect(triggerBlock?.body).toMatch(/min-height:\s*1\.5rem/);
+      expect(triggerBlock?.body).toMatch(/min-width:\s*1\.5rem/);
+    });
+  });
+
+  describe('Cross-locale WCAG 2.5.3 Label-in-Name contracts', () => {
+    const LOCALE_CASES = [
+      ['en', EN],
+      ['pt-BR', PT_BR],
+      ['pt-PT', PT_PT],
+    ] as const;
+
+    const TAMPER_REPORT: OvbVerificationReport = {
+      ok: true,
+      verdictKind: 'verified',
+      passedPhases: 1,
+      totalPhases: 1,
+      passedChecks: 1,
+      totalChecks: 1,
+      phases: [
+        {
+          number: 8,
+          key: 'afir_receipts',
+          label: '8. AFiR receipts',
+          ok: true,
+          passedChecks: 1,
+          totalChecks: 1,
+          checks: [],
+          error: null,
+        },
+      ],
+      receipts: [
+        {
+          index: 0,
+          path: 'receipts/04.cbor',
+          receiptId: 'AFIR-04',
+          blake3Hex: 'a'.repeat(64),
+          expectedBlake3Hex: 'a'.repeat(64),
+          ok: true,
+          error: null,
+        },
+      ],
+      metadata: {
+        formatVersion: 2,
+        bundleId: 'b'.repeat(64),
+        algorithm: 'ML-DSA-65 / BLAKE3',
+        mmrRoot: 'c'.repeat(64),
+        computedMmrRoot: 'c'.repeat(64),
+        wasmDigest: 'd'.repeat(64),
+        policyDigest: 'e'.repeat(64),
+        receiptCount: 1,
+        archiveBytes: 2048,
+      },
+      error: null,
+    };
+
+    it.each(LOCALE_CASES)(
+      'starts topbar pillAriaLabel with pillLabel and receiptTamperAriaLabel with receiptTamperAction in %s',
+      (locale: SupportedLocale, catalog) => {
+        const profileName = catalog.trustRoots.presets.officialName;
+        const pillVisible = catalog.trustRoots.topbar.pillLabel(profileName);
+        const pillAccessible = catalog.trustRoots.topbar.pillAriaLabel(profileName);
+        expect(pillAccessible.startsWith(pillVisible)).toBe(true);
+
+        const tamperVisible = catalog.app.ovb.receiptTamperAction;
+        const tamperAccessible = catalog.app.ovb.receiptTamperAriaLabel('receipts/04.cbor');
+        expect(tamperAccessible.startsWith(tamperVisible)).toBe(true);
+
+        const { container } = render(
+          <LocaleProvider defaultLocale={locale}>
+            <ThemeProvider>
+              <LiveAnnouncerProvider>
+                <TrustRootProvider>
+                  <VerifierShell
+                    tabs={[{ id: 'ovb', label: 'OVB' }]}
+                    activeTab="ovb"
+                    onTabChange={vi.fn()}
+                    navAriaLabel="Verifier navigation"
+                    onOpenTrustRoots={vi.fn()}
+                  >
+                    <TabPanel value="ovb">
+                      <OvbAuditConsole
+                        bundleName="demo.ovb"
+                        report={TAMPER_REPORT}
+                        verifying={false}
+                        disabled={false}
+                        tamperedReceiptIndex={null}
+                        catalog={catalog}
+                        onSimulateTamper={vi.fn()}
+                        onRestoreOriginal={vi.fn()}
+                      />
+                    </TabPanel>
+                  </VerifierShell>
+                </TrustRootProvider>
+              </LiveAnnouncerProvider>
+            </ThemeProvider>
+          </LocaleProvider>,
+        );
+
+        const pillBtn = container.querySelector<HTMLButtonElement>(
+          '[data-testid="trust-root-topbar-trigger"]',
+        );
+        expect(pillBtn).not.toBeNull();
+        const renderedPillLabel = pillBtn?.textContent?.trim() ?? '';
+        expect(renderedPillLabel).toBe(pillVisible);
+        expect(pillBtn?.getAttribute('aria-label')?.startsWith(renderedPillLabel)).toBe(true);
+
+        const receiptsTab = container.querySelector<HTMLButtonElement>(
+          '[data-testid="tab-receipts"]',
+        );
+        if (receiptsTab) click(receiptsTab);
+
+        const tamperBtn = container.querySelector<HTMLButtonElement>(
+          '[data-testid="btn-tamper-receipt-0"]',
+        );
+        expect(tamperBtn).not.toBeNull();
+        expect(tamperBtn?.textContent?.trim()).toBe(tamperVisible);
+        expect(tamperBtn?.getAttribute('aria-label')?.startsWith(tamperVisible)).toBe(true);
+      },
+    );
   });
 
   describe.each<ThemeMode>(['dark', 'light'])('axe-core accessibility in %s theme', (theme) => {
@@ -319,6 +484,75 @@ describe('Verifier chrome CSS Modules, WCAG AA contrast & axe-core accessibility
 
       const badge = container.querySelector('[data-testid="trust-root-validation-badge"]');
       expect(badge?.getAttribute('data-slot')).toBe('badge');
+
+      const results = await axe.run(container);
+      expect(results.violations).toEqual([]);
+    });
+
+    it('renders GgufWorkbenchView metadata search with @arkhe/ui Input (border-border-control + focus-ring) and zero axe violations', async () => {
+      applyTheme(theme);
+      const sampleModel: GgufSessionModel = {
+        id: '/models/llama.gguf',
+        inspection: {
+          path: '/models/llama.gguf',
+          bytes: 8 * 1024 * 1024,
+          digest_hex: '11'.repeat(32),
+          header: {
+            ok: true,
+            magic_ok: true,
+            available_bytes: 8 * 1024 * 1024,
+            version: 3,
+            tensor_count: 32,
+            metadata_kv_count: 1,
+            error: null,
+          },
+          metadata_entries: [
+            {
+              key: 'general.architecture',
+              value_type: 'string',
+              value: 'llama',
+              truncated: false,
+            },
+          ],
+          metadata_truncated: false,
+          metadata_error: null,
+        },
+        attestationReport: null,
+        attestationError: null,
+        attestationJson: '',
+        trustRootJson: '[]',
+      };
+
+      const { container } = render(
+        <LocaleProvider defaultLocale="en">
+          <ThemeProvider>
+            <LiveAnnouncerProvider>
+              <GgufWorkbenchView
+                models={[sampleModel]}
+                selectedModelId={sampleModel.id}
+                onAddOrUpdateModel={vi.fn()}
+                onSelectModel={vi.fn()}
+                defaultTrustRootJson="[]"
+                isNativeAvailable
+              />
+            </LiveAnnouncerProvider>
+          </ThemeProvider>
+        </LocaleProvider>,
+      );
+
+      const metadataTab = container.querySelector<HTMLButtonElement>(
+        '[data-testid="gguf-tab-metadata"]',
+      );
+      expect(metadataTab).not.toBeNull();
+      if (metadataTab) click(metadataTab);
+
+      const searchInput = container.querySelector<HTMLInputElement>(
+        '[data-testid="gguf-kv-search"]',
+      );
+      expect(searchInput).not.toBeNull();
+      expect(searchInput?.getAttribute('data-slot')).toBe('input');
+      expect(searchInput?.className).toContain('border-border-control');
+      expect(searchInput?.className).toContain('focus-ring');
 
       const results = await axe.run(container);
       expect(results.violations).toEqual([]);
