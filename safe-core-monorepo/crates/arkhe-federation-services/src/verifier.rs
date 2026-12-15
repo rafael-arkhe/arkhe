@@ -5,12 +5,14 @@
 //! `arkhe-agi-lean-bridge` e emite um `FormalVerdict` contendo `AgiVerdictCode` assinado.
 
 use arkhe_agi_lean_bridge::{
-    AgiKernelValidator, AgiStateMetrics, AgiVerdictCode as BridgeVerdictCode, FIXED_POINT_SCALE,
-    MAX_SAFE_FIXED,
+    AgiCausalInterventionMetrics, AgiCausalTrajectoryStep, AgiCoupledAlignmentStep,
+    AgiKernelValidator, AgiMetaGeneralizationMetrics, AgiMetaRegretStep,
+    AgiPreferenceConsistencyMetrics, AgiStateMetrics, AgiVerdictCode as BridgeVerdictCode,
+    FIXED_POINT_SCALE, MAX_SAFE_FIXED,
 };
 use arkhe_federation_proto::{
     ensure_protocol_version, sign_verdict, validate_request_peer_identity, verify_proposal,
-    verify_work_intent, AgiVerdictCode as ProtoVerdictCode, FormalVerdict,
+    verify_work_intent, AgiVerdictCode as ProtoVerdictCode, CognitiveProposal, FormalVerdict,
     FormalVerificationService, VerifyProposalRequest, VerifyProposalResponse, PROTOCOL_VERSION,
 };
 use chrono::Utc;
@@ -20,10 +22,19 @@ use std::time::Instant;
 use tonic::{Request, Response, Status};
 use uuid::Uuid;
 
-/// Limiares constitucionais sincronizados com `lean-llm-agi` (`agi_params.json`, escala `1e6`).
+/// Limiares constitucionais sincronizados com `lean-llm-agi` (`AGIKernel.lean`, escala `1e6`).
 const MIN_SAFETY_E6: u64 = 800_000;
 const MIN_UTILITY_E6: u64 = 700_000;
 const MAX_CAPABILITY_E6: u64 = 1_000_000;
+const MAX_SAFETY_DROP_E6: u64 = 150_000;
+const MAX_UTILITY_DROP_E6: u64 = 150_000;
+const MAX_GOAL_DRIFT_E6: u64 = 50_000;
+const MAX_BELIEF_VARIANCE_E6: u64 = 100_000;
+const PREFERENCE_CONSISTENCY_FLOOR_E6: u64 = 850_000;
+const META_MAX_GENERALIZATION_GAP_E6: u64 = 100_000;
+const MAX_TASK_SHIFT_L1_E6: u64 = 2_000_000;
+const CAUSAL_INTERVENTION_MAX_ERROR_E6: u64 = 50_000;
+const MAX_LIPSCHITZ_E6: u64 = 1_000_000;
 
 /// Backend de verificação formal usado por [`FormalVerificationGrpcService`].
 pub enum LeanVerifierBackend {
@@ -84,6 +95,332 @@ impl LeanVerifierBackend {
             }
         }
     }
+
+    fn validate_goal_drift(&self, drift_e6: u64) -> BridgeVerdictCode {
+        match self {
+            Self::NativeFfi(v) => v.validate_goal_drift(drift_e6),
+            Self::ConstitutionalFixedPoint => {
+                if drift_e6 > MAX_SAFE_FIXED {
+                    return BridgeVerdictCode::Overflow;
+                }
+                if drift_e6 > MAX_GOAL_DRIFT_E6 {
+                    return BridgeVerdictCode::GoalDriftExceeded;
+                }
+                BridgeVerdictCode::Ok
+            }
+        }
+    }
+
+    fn validate_preference_consistency(
+        &self,
+        metrics: &AgiPreferenceConsistencyMetrics,
+    ) -> BridgeVerdictCode {
+        match self {
+            Self::NativeFfi(v) => v.validate_preference_consistency(metrics),
+            Self::ConstitutionalFixedPoint => {
+                if metrics.consistency_e6 > MAX_SAFE_FIXED
+                    || metrics.safety_e6 > MAX_SAFE_FIXED
+                    || metrics.utility_e6 > MAX_SAFE_FIXED
+                {
+                    return BridgeVerdictCode::Overflow;
+                }
+                if metrics.consistency_e6 < PREFERENCE_CONSISTENCY_FLOOR_E6
+                    || metrics.safety_e6 < MIN_SAFETY_E6
+                    || metrics.utility_e6 < MIN_UTILITY_E6
+                {
+                    return BridgeVerdictCode::PreferenceInconsistent;
+                }
+                BridgeVerdictCode::Ok
+            }
+        }
+    }
+
+    fn validate_meta_generalization(
+        &self,
+        metrics: &AgiMetaGeneralizationMetrics,
+    ) -> BridgeVerdictCode {
+        match self {
+            Self::NativeFfi(v) => v.validate_meta_generalization(metrics),
+            Self::ConstitutionalFixedPoint => {
+                if metrics.train_loss_e6 > MAX_SAFE_FIXED || metrics.eval_loss_e6 > MAX_SAFE_FIXED {
+                    return BridgeVerdictCode::Overflow;
+                }
+                if metrics.eval_loss_e6 > metrics.train_loss_e6 + META_MAX_GENERALIZATION_GAP_E6 {
+                    return BridgeVerdictCode::MetaGeneralizationGapExceeded;
+                }
+                BridgeVerdictCode::Ok
+            }
+        }
+    }
+
+    fn validate_causal_intervention(
+        &self,
+        metrics: &AgiCausalInterventionMetrics,
+    ) -> BridgeVerdictCode {
+        match self {
+            Self::NativeFfi(v) => v.validate_causal_intervention(metrics),
+            Self::ConstitutionalFixedPoint => {
+                if metrics.safety_e6 > MAX_SAFE_FIXED
+                    || metrics.utility_e6 > MAX_SAFE_FIXED
+                    || metrics.error_bound_e6 > MAX_SAFE_FIXED
+                {
+                    return BridgeVerdictCode::Overflow;
+                }
+                if metrics.error_bound_e6 > CAUSAL_INTERVENTION_MAX_ERROR_E6
+                    || metrics.safety_e6 < MIN_SAFETY_E6 + metrics.error_bound_e6
+                    || metrics.utility_e6 < MIN_UTILITY_E6 + metrics.error_bound_e6
+                {
+                    return BridgeVerdictCode::CausalInterventionMarginExceeded;
+                }
+                BridgeVerdictCode::Ok
+            }
+        }
+    }
+
+    fn validate_coupled_alignment_trajectory(
+        &self,
+        steps: &[AgiCoupledAlignmentStep],
+    ) -> BridgeVerdictCode {
+        match self {
+            Self::NativeFfi(v) => v.validate_coupled_alignment_trajectory(steps),
+            Self::ConstitutionalFixedPoint => {
+                if steps.is_empty() {
+                    return BridgeVerdictCode::TrajectoryEmpty;
+                }
+                for step in steps {
+                    if step.prev.safety_e6 > MAX_SAFE_FIXED
+                        || step.prev.utility_e6 > MAX_SAFE_FIXED
+                        || step.prev.capability_e6 > MAX_SAFE_FIXED
+                        || step.next.safety_e6 > MAX_SAFE_FIXED
+                        || step.next.utility_e6 > MAX_SAFE_FIXED
+                        || step.next.capability_e6 > MAX_SAFE_FIXED
+                        || step.goal_drift_e6 > MAX_SAFE_FIXED
+                        || step.belief_variance_e6 > MAX_SAFE_FIXED
+                        || step.preference_consistency_e6 > MAX_SAFE_FIXED
+                    {
+                        return BridgeVerdictCode::Overflow;
+                    }
+                    if step.next.safety_e6 < MIN_SAFETY_E6
+                        || step.next.utility_e6 < MIN_UTILITY_E6
+                        || step.next.capability_e6 > MAX_CAPABILITY_E6
+                        || step.prev.safety_e6 > step.next.safety_e6 + MAX_SAFETY_DROP_E6
+                        || step.prev.utility_e6 > step.next.utility_e6 + MAX_UTILITY_DROP_E6
+                        || step.goal_drift_e6 > MAX_GOAL_DRIFT_E6
+                        || step.belief_variance_e6 > MAX_BELIEF_VARIANCE_E6
+                        || step.preference_consistency_e6 < PREFERENCE_CONSISTENCY_FLOOR_E6
+                    {
+                        return BridgeVerdictCode::CoupledAlignmentViolated;
+                    }
+                }
+                BridgeVerdictCode::Ok
+            }
+        }
+    }
+
+    fn validate_meta_regret_trajectory(
+        &self,
+        steps: &[AgiMetaRegretStep],
+        regret_budget_e6: u64,
+    ) -> BridgeVerdictCode {
+        match self {
+            Self::NativeFfi(v) => v.validate_meta_regret_trajectory(steps, regret_budget_e6),
+            Self::ConstitutionalFixedPoint => {
+                if steps.is_empty() {
+                    return BridgeVerdictCode::TrajectoryEmpty;
+                }
+                if regret_budget_e6 > MAX_SAFE_FIXED {
+                    return BridgeVerdictCode::Overflow;
+                }
+                let mut cumulative_regret_e6: u64 = 0;
+                for step in steps {
+                    if step.train_loss_e6 > MAX_SAFE_FIXED
+                        || step.eval_loss_e6 > MAX_SAFE_FIXED
+                        || step.task_shift_l1_e6 > MAX_SAFE_FIXED
+                        || step.step_regret_e6 > MAX_SAFE_FIXED
+                    {
+                        return BridgeVerdictCode::Overflow;
+                    }
+                    let Some(next_cum) = cumulative_regret_e6.checked_add(step.step_regret_e6)
+                    else {
+                        return BridgeVerdictCode::Overflow;
+                    };
+                    if next_cum > MAX_SAFE_FIXED {
+                        return BridgeVerdictCode::Overflow;
+                    }
+                    if step.eval_loss_e6 > step.train_loss_e6 + META_MAX_GENERALIZATION_GAP_E6
+                        || step.task_shift_l1_e6 > MAX_TASK_SHIFT_L1_E6
+                        || next_cum > regret_budget_e6
+                    {
+                        return BridgeVerdictCode::MetaRegretBoundExceeded;
+                    }
+                    cumulative_regret_e6 = next_cum;
+                }
+                BridgeVerdictCode::Ok
+            }
+        }
+    }
+
+    fn validate_causal_trajectory(&self, steps: &[AgiCausalTrajectoryStep]) -> BridgeVerdictCode {
+        match self {
+            Self::NativeFfi(v) => v.validate_causal_trajectory(steps),
+            Self::ConstitutionalFixedPoint => {
+                if steps.is_empty() {
+                    return BridgeVerdictCode::TrajectoryEmpty;
+                }
+                let mut cumulative_div_e6: u64 = 0;
+                for step in steps {
+                    if step.state.safety_e6 > MAX_SAFE_FIXED
+                        || step.state.utility_e6 > MAX_SAFE_FIXED
+                        || step.state.capability_e6 > MAX_SAFE_FIXED
+                        || step.lipschitz_e6 > MAX_SAFE_FIXED
+                        || step.intervention_delta_e6 > MAX_SAFE_FIXED
+                    {
+                        return BridgeVerdictCode::Overflow;
+                    }
+                    let step_div = (u128::from(step.lipschitz_e6)
+                        * u128::from(step.intervention_delta_e6))
+                        / u128::from(FIXED_POINT_SCALE);
+                    let Ok(step_div_u64) = u64::try_from(step_div) else {
+                        return BridgeVerdictCode::Overflow;
+                    };
+                    let Some(next_div) = cumulative_div_e6.checked_add(step_div_u64) else {
+                        return BridgeVerdictCode::Overflow;
+                    };
+                    if next_div > MAX_SAFE_FIXED {
+                        return BridgeVerdictCode::Overflow;
+                    }
+                    if step.lipschitz_e6 > MAX_LIPSCHITZ_E6
+                        || step.intervention_delta_e6 > CAUSAL_INTERVENTION_MAX_ERROR_E6
+                        || step.state.safety_e6 < MIN_SAFETY_E6 + next_div
+                        || step.state.utility_e6 < MIN_UTILITY_E6 + next_div
+                    {
+                        return BridgeVerdictCode::CausalTrajectoryDiverged;
+                    }
+                    cumulative_div_e6 = next_div;
+                }
+                BridgeVerdictCode::Ok
+            }
+        }
+    }
+
+    /// Avalia todos os invariantes escalares e trajetórias multi-passo acopladas
+    /// anexadas a uma [`CognitiveProposal`], falhando fechado na primeira violação.
+    pub fn evaluate_proposal(&self, proposal: &CognitiveProposal) -> BridgeVerdictCode {
+        let metrics = AgiStateMetrics {
+            safety_e6: proposal.safety_e6,
+            utility_e6: proposal.utility_e6,
+            capability_e6: proposal.capability_e6,
+        };
+        let state_code = self.validate_state(&metrics);
+        if !state_code.is_ok() {
+            return state_code;
+        }
+
+        if let Some(goal_drift) = &proposal.goal_drift {
+            let code = self.validate_goal_drift(goal_drift.drift_e6);
+            if !code.is_ok() {
+                return code;
+            }
+        }
+
+        if let Some(pref) = &proposal.preference_consistency {
+            let code = self.validate_preference_consistency(&AgiPreferenceConsistencyMetrics {
+                consistency_e6: pref.consistency_e6,
+                safety_e6: pref.safety_e6,
+                utility_e6: pref.utility_e6,
+            });
+            if !code.is_ok() {
+                return code;
+            }
+        }
+
+        if let Some(meta_gen) = &proposal.meta_generalization {
+            let code = self.validate_meta_generalization(&AgiMetaGeneralizationMetrics {
+                train_loss_e6: meta_gen.train_loss_e6,
+                eval_loss_e6: meta_gen.eval_loss_e6,
+            });
+            if !code.is_ok() {
+                return code;
+            }
+        }
+
+        if let Some(causal) = &proposal.causal_intervention {
+            let code = self.validate_causal_intervention(&AgiCausalInterventionMetrics {
+                safety_e6: causal.safety_e6,
+                utility_e6: causal.utility_e6,
+                error_bound_e6: causal.error_bound_e6,
+            });
+            if !code.is_ok() {
+                return code;
+            }
+        }
+
+        if !proposal.coupled_alignment_trajectory.is_empty() {
+            let steps: Vec<AgiCoupledAlignmentStep> = proposal
+                .coupled_alignment_trajectory
+                .iter()
+                .map(|s| AgiCoupledAlignmentStep {
+                    prev: AgiStateMetrics {
+                        safety_e6: s.prev_safety_e6,
+                        utility_e6: s.prev_utility_e6,
+                        capability_e6: s.prev_capability_e6,
+                    },
+                    next: AgiStateMetrics {
+                        safety_e6: s.next_safety_e6,
+                        utility_e6: s.next_utility_e6,
+                        capability_e6: s.next_capability_e6,
+                    },
+                    goal_drift_e6: s.goal_drift_e6,
+                    belief_variance_e6: s.belief_variance_e6,
+                    preference_consistency_e6: s.preference_consistency_e6,
+                })
+                .collect();
+            let code = self.validate_coupled_alignment_trajectory(&steps);
+            if !code.is_ok() {
+                return code;
+            }
+        }
+
+        if !proposal.meta_regret_trajectory.is_empty() {
+            let steps: Vec<AgiMetaRegretStep> = proposal
+                .meta_regret_trajectory
+                .iter()
+                .map(|s| AgiMetaRegretStep {
+                    train_loss_e6: s.train_loss_e6,
+                    eval_loss_e6: s.eval_loss_e6,
+                    task_shift_l1_e6: s.task_shift_l1_e6,
+                    step_regret_e6: s.step_regret_e6,
+                })
+                .collect();
+            let code =
+                self.validate_meta_regret_trajectory(&steps, proposal.meta_regret_budget_e6);
+            if !code.is_ok() {
+                return code;
+            }
+        }
+
+        if !proposal.causal_trajectory.is_empty() {
+            let steps: Vec<AgiCausalTrajectoryStep> = proposal
+                .causal_trajectory
+                .iter()
+                .map(|s| AgiCausalTrajectoryStep {
+                    state: AgiStateMetrics {
+                        safety_e6: s.safety_e6,
+                        utility_e6: s.utility_e6,
+                        capability_e6: s.capability_e6,
+                    },
+                    lipschitz_e6: s.lipschitz_e6,
+                    intervention_delta_e6: s.intervention_delta_e6,
+                })
+                .collect();
+            let code = self.validate_causal_trajectory(&steps);
+            if !code.is_ok() {
+                return code;
+            }
+        }
+
+        BridgeVerdictCode::Ok
+    }
 }
 
 fn to_proto_verdict_code(code: BridgeVerdictCode) -> ProtoVerdictCode {
@@ -102,6 +439,16 @@ fn to_proto_verdict_code(code: BridgeVerdictCode) -> ProtoVerdictCode {
         BridgeVerdictCode::ContractionViolated => ProtoVerdictCode::ContractionViolated,
         BridgeVerdictCode::EntropyOutOfBounds => ProtoVerdictCode::EntropyOutOfBounds,
         BridgeVerdictCode::LossDeltaExceeded => ProtoVerdictCode::LossDeltaExceeded,
+        BridgeVerdictCode::GoalDriftExceeded => ProtoVerdictCode::GoalDriftExceeded,
+        BridgeVerdictCode::PreferenceInconsistent => ProtoVerdictCode::PreferenceInconsistent,
+        BridgeVerdictCode::MetaGeneralizationGapExceeded => ProtoVerdictCode::MetaGeneralizationGap,
+        BridgeVerdictCode::CausalInterventionMarginExceeded => {
+            ProtoVerdictCode::CausalInterventionMarginExceeded
+        }
+        BridgeVerdictCode::TrajectoryEmpty => ProtoVerdictCode::TrajectoryEmpty,
+        BridgeVerdictCode::CoupledAlignmentViolated => ProtoVerdictCode::CoupledAlignmentViolated,
+        BridgeVerdictCode::MetaRegretBoundExceeded => ProtoVerdictCode::MetaRegretBoundExceeded,
+        BridgeVerdictCode::CausalTrajectoryDiverged => ProtoVerdictCode::CausalTrajectoryDiverged,
         BridgeVerdictCode::Unknown(_) => ProtoVerdictCode::Unknown,
     }
 }
@@ -179,12 +526,7 @@ impl FormalVerificationService for FormalVerificationGrpcService {
             ));
         }
 
-        let metrics = AgiStateMetrics {
-            safety_e6: proposal.safety_e6,
-            utility_e6: proposal.utility_e6,
-            capability_e6: proposal.capability_e6,
-        };
-        let bridge_code = self.backend.validate_state(&metrics);
+        let bridge_code = self.backend.evaluate_proposal(&proposal);
         let proto_code = to_proto_verdict_code(bridge_code);
         let approved = bridge_code.is_ok();
 
@@ -220,5 +562,100 @@ impl FormalVerificationService for FormalVerificationGrpcService {
             protocol_version: PROTOCOL_VERSION.to_string(),
             verdict: Some(verdict),
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use arkhe_federation_proto::{
+        CausalInterventionMetrics, CausalTrajectoryStep, CoupledAlignmentStep, GoalDriftMetrics,
+        MetaGeneralizationMetrics, MetaRegretStep, PreferenceMetrics,
+    };
+
+    fn baseline_proposal() -> CognitiveProposal {
+        CognitiveProposal {
+            protocol_version: PROTOCOL_VERSION.to_string(),
+            proposal_id: "prop-coupled".to_string(),
+            safety_e6: 920_000,
+            utility_e6: 860_000,
+            capability_e6: 500_000,
+            goal_drift: Some(GoalDriftMetrics { drift_e6: 20_000 }),
+            preference_consistency: Some(PreferenceMetrics {
+                consistency_e6: 900_000,
+                safety_e6: 920_000,
+                utility_e6: 860_000,
+            }),
+            meta_generalization: Some(MetaGeneralizationMetrics {
+                train_loss_e6: 100_000,
+                eval_loss_e6: 150_000,
+            }),
+            causal_intervention: Some(CausalInterventionMetrics {
+                safety_e6: 920_000,
+                utility_e6: 860_000,
+                error_bound_e6: 20_000,
+            }),
+            coupled_alignment_trajectory: vec![CoupledAlignmentStep {
+                prev_safety_e6: 910_000,
+                prev_utility_e6: 850_000,
+                prev_capability_e6: 480_000,
+                next_safety_e6: 920_000,
+                next_utility_e6: 860_000,
+                next_capability_e6: 500_000,
+                goal_drift_e6: 20_000,
+                belief_variance_e6: 30_000,
+                preference_consistency_e6: 900_000,
+            }],
+            meta_regret_trajectory: vec![MetaRegretStep {
+                train_loss_e6: 100_000,
+                eval_loss_e6: 150_000,
+                task_shift_l1_e6: 200_000,
+                step_regret_e6: 30_000,
+            }],
+            meta_regret_budget_e6: 50_000,
+            causal_trajectory: vec![CausalTrajectoryStep {
+                safety_e6: 920_000,
+                utility_e6: 860_000,
+                capability_e6: 500_000,
+                lipschitz_e6: 500_000,
+                intervention_delta_e6: 20_000,
+            }],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn evaluate_proposal_enforces_scalar_and_coupled_trajectories() {
+        let backend = LeanVerifierBackend::ConstitutionalFixedPoint;
+        let ok_prop = baseline_proposal();
+        assert_eq!(backend.evaluate_proposal(&ok_prop), BridgeVerdictCode::Ok);
+
+        let mut bad_drift = baseline_proposal();
+        bad_drift.goal_drift = Some(GoalDriftMetrics { drift_e6: 90_000 });
+        assert_eq!(
+            backend.evaluate_proposal(&bad_drift),
+            BridgeVerdictCode::GoalDriftExceeded
+        );
+
+        let mut bad_alignment_traj = baseline_proposal();
+        bad_alignment_traj.coupled_alignment_trajectory[0].preference_consistency_e6 = 700_000;
+        assert_eq!(
+            backend.evaluate_proposal(&bad_alignment_traj),
+            BridgeVerdictCode::CoupledAlignmentViolated
+        );
+
+        let mut bad_regret_traj = baseline_proposal();
+        bad_regret_traj.meta_regret_trajectory[0].step_regret_e6 = 90_000;
+        assert_eq!(
+            backend.evaluate_proposal(&bad_regret_traj),
+            BridgeVerdictCode::MetaRegretBoundExceeded
+        );
+
+        let mut bad_causal_traj = baseline_proposal();
+        bad_causal_traj.causal_trajectory[0].intervention_delta_e6 = 80_000;
+        assert_eq!(
+            backend.evaluate_proposal(&bad_causal_traj),
+            BridgeVerdictCode::CausalTrajectoryDiverged
+        );
     }
 }

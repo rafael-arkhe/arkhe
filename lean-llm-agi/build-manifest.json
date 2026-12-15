@@ -8,19 +8,20 @@
     "shared"
   ],
   "lean_toolchain": "leanprover/lean4:v4.32.0",
+  "abi_version": 2,
   "fixed_point_scale": 1000000,
   "max_safe_fixed": 1000000000000,
   "no_mathlib_kernel": true,
   "no_sorry": true,
   "sources": {
     "AGIKernel.lean": {
-      "sha256": "cb3a9e582b5a95c897afc6324be667db0e14f63d61b50ebf30064f813df32717"
+      "sha256": "b083d56e875f52282edb341f0a8bed088160d70297cac327955bccf7f822f3b2"
     },
     "AGIKernelParams.lean": {
       "sha256": "3db6cce4356150290b6692d697fc38cfb857e0f1371371836c06b58359c3f688"
     },
     "agi_validators.h": {
-      "sha256": "bb591a8d47d3b2d55fa0e936d19fa855b026b6b11576e0b92dedda051c7a2136"
+      "sha256": "a7223d190fb3839b6f684cd5b3d72c25a78f15c15133f5d67cac69c828e97b4e"
     },
     "lakefile.toml": {
       "sha256": "0e72f4cf5236d445b460a674116b60e2c261889e2b5fad3a961a08325d05b6d2"
@@ -30,6 +31,7 @@
     }
   },
   "exported_symbols": [
+    "arkhe_agi_abi_version",
     "arkhe_agi_fixed_point_scale",
     "arkhe_agi_validate_state",
     "arkhe_agi_validate_transition",
@@ -39,7 +41,10 @@
     "arkhe_agi_validate_goal_drift",
     "arkhe_agi_validate_preference_consistency",
     "arkhe_agi_validate_meta_generalization",
-    "arkhe_agi_validate_causal_intervention"
+    "arkhe_agi_validate_causal_intervention",
+    "arkhe_agi_validate_coupled_alignment_step",
+    "arkhe_agi_validate_meta_regret_step",
+    "arkhe_agi_validate_causal_trajectory_step"
   ],
   "targets": {
     "linux-x86_64": {

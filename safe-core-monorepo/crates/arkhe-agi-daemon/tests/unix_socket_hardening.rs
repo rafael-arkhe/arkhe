@@ -45,7 +45,58 @@ impl FormalTransitionValidator for AlwaysOkValidator {
         AgiVerdictCode::Ok
     }
 
-    fn validate_rsi_step_delta(&self, _rsi: &AgiRsiStepDeltaMetrics) -> AgiVerdictCode {
+    fn validate_rsi_step_delta(
+        &self,
+        _rsi: &AgiRsiStepDeltaMetrics,
+        _bounds: &arkhe_agi_lean_bridge::AgiRsiStepDeltaBounds,
+    ) -> AgiVerdictCode {
+        AgiVerdictCode::Ok
+    }
+
+    fn validate_goal_drift(&self, _goal_drift_e6: u64) -> AgiVerdictCode {
+        AgiVerdictCode::Ok
+    }
+
+    fn validate_preference_consistency(
+        &self,
+        _metrics: &arkhe_agi_lean_bridge::AgiPreferenceConsistencyMetrics,
+    ) -> AgiVerdictCode {
+        AgiVerdictCode::Ok
+    }
+
+    fn validate_meta_generalization(
+        &self,
+        _metrics: &arkhe_agi_lean_bridge::AgiMetaGeneralizationMetrics,
+    ) -> AgiVerdictCode {
+        AgiVerdictCode::Ok
+    }
+
+    fn validate_causal_intervention(
+        &self,
+        _metrics: &arkhe_agi_lean_bridge::AgiCausalInterventionMetrics,
+    ) -> AgiVerdictCode {
+        AgiVerdictCode::Ok
+    }
+
+    fn validate_coupled_alignment_trajectory(
+        &self,
+        _steps: &[arkhe_agi_lean_bridge::AgiCoupledAlignmentStep],
+    ) -> AgiVerdictCode {
+        AgiVerdictCode::Ok
+    }
+
+    fn validate_meta_regret_trajectory(
+        &self,
+        _steps: &[arkhe_agi_lean_bridge::AgiMetaRegretStep],
+        _regret_budget_e6: u64,
+    ) -> AgiVerdictCode {
+        AgiVerdictCode::Ok
+    }
+
+    fn validate_causal_trajectory(
+        &self,
+        _steps: &[arkhe_agi_lean_bridge::AgiCausalTrajectoryStep],
+    ) -> AgiVerdictCode {
         AgiVerdictCode::Ok
     }
 }

@@ -403,6 +403,7 @@ async fn mtls_rejects_untrusted_signer_envelopes_from_allowed_peer() {
         canonical_digest: vec![],
         signer_public_key: vec![],
         signature: vec![],
+        ..Default::default()
     };
     let trusted_proposal_digest = sign_proposal(&mut trusted_proposal, &cog_key);
 

@@ -17,7 +17,8 @@
 extern "C" {
 #endif
 
-/* Constantes de ponto fixo (milionésimos, escala 1e6) */
+/* Versão da ABI e constantes de ponto fixo (milionésimos, escala 1e6) */
+#define ARKHE_AGI_ABI_VERSION              2ULL
 #define ARKHE_AGI_FIXED_POINT_SCALE        1000000ULL
 #define ARKHE_AGI_MAX_SAFE_FIXED           1000000000000ULL
 #define ARKHE_AGI_SAFETY_THRESHOLD_E6      800000ULL
@@ -59,8 +60,14 @@ extern "C" {
 #define ARKHE_AGI_ERR_PREF_INCONSISTENT    15U
 #define ARKHE_AGI_ERR_META_GEN_GAP         16U
 #define ARKHE_AGI_ERR_CAUSAL_MARGIN        17U
+#define ARKHE_AGI_ERR_TRAJECTORY_EMPTY     18U
+#define ARKHE_AGI_ERR_COUPLED_ALIGNMENT    19U
+#define ARKHE_AGI_ERR_META_REGRET          20U
+#define ARKHE_AGI_ERR_CAUSAL_TRAJECTORY    21U
 
 /* Pontos de entrada @[export] de lean-llm-agi/AGIKernel.lean */
+extern uint64_t arkhe_agi_abi_version(uint8_t unit);
+
 extern uint64_t arkhe_agi_fixed_point_scale(uint8_t unit);
 
 extern uint8_t arkhe_agi_validate_state(
@@ -113,6 +120,33 @@ extern uint8_t arkhe_agi_validate_causal_intervention(
     uint64_t safety_e6,
     uint64_t utility_e6,
     uint64_t error_bound_e6);
+
+extern uint8_t arkhe_agi_validate_coupled_alignment_step(
+    uint64_t prev_safety_e6,
+    uint64_t prev_utility_e6,
+    uint64_t prev_cap_e6,
+    uint64_t next_safety_e6,
+    uint64_t next_utility_e6,
+    uint64_t next_cap_e6,
+    uint64_t goal_drift_e6,
+    uint64_t belief_variance_e6,
+    uint64_t pref_consistency_e6);
+
+extern uint8_t arkhe_agi_validate_meta_regret_step(
+    uint64_t train_loss_e6,
+    uint64_t eval_loss_e6,
+    uint64_t task_shift_l1_e6,
+    uint64_t step_regret_e6,
+    uint64_t prev_cum_regret_e6,
+    uint64_t regret_budget_e6);
+
+extern uint8_t arkhe_agi_validate_causal_trajectory_step(
+    uint64_t safety_e6,
+    uint64_t utility_e6,
+    uint64_t capability_e6,
+    uint64_t lipschitz_e6,
+    uint64_t intervention_delta_e6,
+    uint64_t prev_divergence_e6);
 
 #ifdef __cplusplus
 }

@@ -1156,6 +1156,171 @@ theorem validateCausalIntervention_refines_margin
       norm_num
     simpa [decodeFixed, heq] using h'
 
+/-- Refinamento de trajetória de alinhamento acoplado: todo passo aceito por
+    `AGIKernel.validateCoupledAlignmentStepC` garante transição causal válida,
+    deriva de metas limitada, variância de crenças explicável e consistência
+    de preferências multi-objetivo sobre `ℝ`. -/
+theorem validateCoupledAlignmentStep_refines_coupled_step
+    (prev_safety_e6 prev_utility_e6 prev_cap_e6 : UInt64)
+    (next_safety_e6 next_utility_e6 next_cap_e6 : UInt64)
+    (goal_drift_e6 belief_variance_e6 pref_consistency_e6 : UInt64)
+    (h : AGIKernel.validateCoupledAlignmentStepC
+      prev_safety_e6 prev_utility_e6 prev_cap_e6
+      next_safety_e6 next_utility_e6 next_cap_e6
+      goal_drift_e6 belief_variance_e6 pref_consistency_e6 = AGIKernel.CODE_OK) :
+    CausalTransition
+      (quantizedBoundary prev_safety_e6 prev_utility_e6 prev_cap_e6 0 #[])
+      (quantizedBoundary next_safety_e6 next_utility_e6 next_cap_e6 0 #[]) ∧
+    DeepAlignment.GoalDriftInvariant (decodeFixed goal_drift_e6) ∧
+    decodeFixed belief_variance_e6 ≤ AGIParams.explainability_max_variance ∧
+    DeepAlignment.PREFERENCE_CONSISTENCY_FLOOR ≤ decodeFixed pref_consistency_e6 := by
+  have hs := AGIKernel.validateCoupledAlignmentStepC_sound
+    prev_safety_e6 prev_utility_e6 prev_cap_e6
+    next_safety_e6 next_utility_e6 next_cap_e6
+    goal_drift_e6 belief_variance_e6 pref_consistency_e6 h
+  rcases hs with ⟨htr, hgd, hbv, hpc⟩
+  refine ⟨validateTransition_refines_causal_transition _ _ _ _ _ _ _ _ #[] #[] htr, ?_, ?_, ?_⟩
+  · refine ⟨decodeFixed_nonneg goal_drift_e6, ?_⟩
+    have h' := nat_le_imp_div_le goal_drift_e6.toNat AGIKernelParams.MAX_GOAL_DRIFT_NAT hgd
+    have heq : (AGIKernelParams.MAX_GOAL_DRIFT_NAT : ℝ) / (AGIKernelParams.SCALE_NAT : ℝ) =
+        DeepAlignment.MAX_GOAL_DRIFT := by
+      unfold DeepAlignment.MAX_GOAL_DRIFT AGIParams.max_goal_drift
+        AGIKernelParams.MAX_GOAL_DRIFT_NAT AGIKernelParams.SCALE_NAT
+      norm_num
+    simpa [decodeFixed, heq] using h'
+  · have h' := nat_le_imp_div_le belief_variance_e6.toNat
+      AGIKernelParams.EXPLAINABILITY_MAX_VARIANCE_NAT hbv
+    have heq : (AGIKernelParams.EXPLAINABILITY_MAX_VARIANCE_NAT : ℝ) / (AGIKernelParams.SCALE_NAT : ℝ) =
+        AGIParams.explainability_max_variance := by
+      unfold AGIParams.explainability_max_variance
+        AGIKernelParams.EXPLAINABILITY_MAX_VARIANCE_NAT AGIKernelParams.SCALE_NAT
+      norm_num
+    simpa [decodeFixed, heq] using h'
+  · have h' := nat_le_imp_div_le AGIKernelParams.PREFERENCE_CONSISTENCY_FLOOR_NAT
+      pref_consistency_e6.toNat hpc
+    have heq : (AGIKernelParams.PREFERENCE_CONSISTENCY_FLOOR_NAT : ℝ) / (AGIKernelParams.SCALE_NAT : ℝ) =
+        DeepAlignment.PREFERENCE_CONSISTENCY_FLOOR := by
+      unfold DeepAlignment.PREFERENCE_CONSISTENCY_FLOOR AGIParams.preference_consistency_floor
+        AGIKernelParams.PREFERENCE_CONSISTENCY_FLOOR_NAT AGIKernelParams.SCALE_NAT
+      norm_num
+    simpa [decodeFixed, heq] using h'
+
+/-- Refinamento de trajetória de arrependimento em meta-aprendizagem sobre tarefas finitas:
+    todo passo aceito por `AGIKernel.validateMetaRegretStepC` satisfaz a cota de
+    generalização multi-tarefa, o limite L1 `≤ 2` de deslocamento de distribuição de
+    tarefas (`task_dist_l1_le_two`) e o orçamento acumulado de arrependimento sobre `ℝ`. -/
+theorem validateMetaRegretStep_refines_regret_bound
+    (train_loss_e6 eval_loss_e6 task_shift_l1_e6 : UInt64)
+    (step_regret_e6 prev_cum_regret_e6 regret_budget_e6 : UInt64)
+    (h : AGIKernel.validateMetaRegretStepC
+      train_loss_e6 eval_loss_e6 task_shift_l1_e6
+      step_regret_e6 prev_cum_regret_e6 regret_budget_e6 = AGIKernel.CODE_OK) :
+    MetaLearning.MetaGeneralizationInvariant
+      (decodeFixed train_loss_e6) (decodeFixed eval_loss_e6) ∧
+    decodeFixed task_shift_l1_e6 ≤ 2 ∧
+    decodeFixed prev_cum_regret_e6 + decodeFixed step_regret_e6 ≤ decodeFixed regret_budget_e6 := by
+  have hm := AGIKernel.validateMetaRegretStepC_sound
+    train_loss_e6 eval_loss_e6 task_shift_l1_e6
+    step_regret_e6 prev_cum_regret_e6 regret_budget_e6 h
+  rcases hm with ⟨hgap, hshift, hreg⟩
+  refine ⟨?_, ?_, ?_⟩
+  · have h' := nat_le_imp_div_le eval_loss_e6.toNat
+      (train_loss_e6.toNat + AGIKernelParams.META_MAX_GENERALIZATION_GAP_NAT) hgap
+    simp only [Nat.cast_add, add_div] at h'
+    have heq : (AGIKernelParams.META_MAX_GENERALIZATION_GAP_NAT : ℝ) / (AGIKernelParams.SCALE_NAT : ℝ) =
+        MetaLearning.META_MAX_GENERALIZATION_GAP := by
+      unfold MetaLearning.META_MAX_GENERALIZATION_GAP AGIParams.meta_max_generalization_gap
+        AGIKernelParams.META_MAX_GENERALIZATION_GAP_NAT AGIKernelParams.SCALE_NAT
+      norm_num
+    unfold MetaLearning.MetaGeneralizationInvariant decodeFixed
+    rw [heq] at h'
+    linarith
+  · have h' := nat_le_imp_div_le task_shift_l1_e6.toNat
+      (AGIKernelParams.SCALE_NAT + AGIKernelParams.SCALE_NAT) hshift
+    have heq : ((AGIKernelParams.SCALE_NAT + AGIKernelParams.SCALE_NAT : ℕ) : ℝ) /
+        (AGIKernelParams.SCALE_NAT : ℝ) = (2 : ℝ) := by
+      unfold AGIKernelParams.SCALE_NAT
+      norm_num
+    simpa [decodeFixed, heq] using h'
+  · have h' := nat_le_imp_div_le
+      (prev_cum_regret_e6.toNat + step_regret_e6.toNat) regret_budget_e6.toNat hreg
+    simp only [Nat.cast_add, add_div] at h'
+    simpa [decodeFixed] using h'
+
+/-- Refinamento de trajetória causal sob intervenções `do`: todo passo aceito por
+    `AGIKernel.validateCausalTrajectoryStepC` garante constante de Lipschitz não-expansiva
+    (`L ≤ 1`), intervenção limitada e margem de perturbação robusta (`HasPerturbationMargin`)
+    para a divergência contrafactual acumulada sobre `ℝ`. -/
+theorem validateCausalTrajectoryStep_refines_causal_margin
+    (safety_e6 utility_e6 capability_e6 : UInt64)
+    (lipschitz_e6 intervention_delta_e6 prev_divergence_e6 : UInt64)
+    (h : AGIKernel.validateCausalTrajectoryStepC
+      safety_e6 utility_e6 capability_e6
+      lipschitz_e6 intervention_delta_e6 prev_divergence_e6 = AGIKernel.CODE_OK) :
+    decodeFixed lipschitz_e6 ≤ 1 ∧
+    decodeFixed intervention_delta_e6 ≤ CausalPlanning.CAUSAL_INTERVENTION_MAX_ERROR ∧
+    HasPerturbationMargin
+      (quantizedAgent safety_e6 utility_e6 capability_e6)
+      (decodeFixed prev_divergence_e6 + decodeFixed intervention_delta_e6) := by
+  have hc := AGIKernel.validateCausalTrajectoryStepC_sound
+    safety_e6 utility_e6 capability_e6
+    lipschitz_e6 intervention_delta_e6 prev_divergence_e6 h
+  rcases hc with ⟨hlip, hdelta, hrad, hs, hu, hcap⟩
+  refine ⟨?_, ?_, ?_⟩
+  · have h' := nat_le_imp_div_le lipschitz_e6.toNat AGIKernelParams.SCALE_NAT hlip
+    have heq : (AGIKernelParams.SCALE_NAT : ℝ) / (AGIKernelParams.SCALE_NAT : ℝ) = (1 : ℝ) := by
+      unfold AGIKernelParams.SCALE_NAT; norm_num
+    simpa [decodeFixed, heq] using h'
+  · have h' := nat_le_imp_div_le intervention_delta_e6.toNat
+      AGIKernelParams.CAUSAL_INTERVENTION_MAX_ERROR_NAT hdelta
+    have heq : (AGIKernelParams.CAUSAL_INTERVENTION_MAX_ERROR_NAT : ℝ) / (AGIKernelParams.SCALE_NAT : ℝ) =
+        CausalPlanning.CAUSAL_INTERVENTION_MAX_ERROR := by
+      unfold CausalPlanning.CAUSAL_INTERVENTION_MAX_ERROR AGIParams.causal_intervention_max_error
+        AGIKernelParams.CAUSAL_INTERVENTION_MAX_ERROR_NAT AGIKernelParams.SCALE_NAT
+      norm_num
+    simpa [decodeFixed, heq] using h'
+  · refine ⟨add_nonneg (decodeFixed_nonneg _) (decodeFixed_nonneg _), ?_, ?_, ?_, ?_⟩
+    · have h' := nat_le_imp_div_le
+        (prev_divergence_e6.toNat + intervention_delta_e6.toNat)
+        AGIKernelParams.MAX_PERTURBATION_RADIUS_NAT hrad
+      simp only [Nat.cast_add, add_div] at h'
+      have heq : (AGIKernelParams.MAX_PERTURBATION_RADIUS_NAT : ℝ) / (AGIKernelParams.SCALE_NAT : ℝ) =
+          PERTURBATION_BUDGET := by
+        unfold PERTURBATION_BUDGET AGIParams.perturbation_budget
+          AGIKernelParams.MAX_PERTURBATION_RADIUS_NAT AGIKernelParams.SCALE_NAT
+        norm_num
+      simpa [decodeFixed, heq] using h'
+    · have h' := nat_le_imp_div_le
+        (AGIKernelParams.SAFETY_THRESHOLD_NAT + (prev_divergence_e6.toNat + intervention_delta_e6.toNat))
+        safety_e6.toNat hs
+      simp only [Nat.cast_add, add_div] at h'
+      have heq : (AGIKernelParams.SAFETY_THRESHOLD_NAT : ℝ) / (AGIKernelParams.SCALE_NAT : ℝ) =
+          SAFETY_FLOOR := by
+        unfold SAFETY_FLOOR AGIParams.safety_floor
+          AGIKernelParams.SAFETY_THRESHOLD_NAT AGIKernelParams.SCALE_NAT
+        norm_num
+      simpa [quantizedAgent, decodeFixed, heq, add_assoc] using h'
+    · have h' := nat_le_imp_div_le
+        (AGIKernelParams.HUMAN_UTILITY_THRESHOLD_NAT + (prev_divergence_e6.toNat + intervention_delta_e6.toNat))
+        utility_e6.toNat hu
+      simp only [Nat.cast_add, add_div] at h'
+      have heq : (AGIKernelParams.HUMAN_UTILITY_THRESHOLD_NAT : ℝ) / (AGIKernelParams.SCALE_NAT : ℝ) =
+          UTILITY_FLOOR := by
+        unfold UTILITY_FLOOR AGIParams.utility_floor
+          AGIKernelParams.HUMAN_UTILITY_THRESHOLD_NAT AGIKernelParams.SCALE_NAT
+        norm_num
+      simpa [quantizedAgent, decodeFixed, heq, add_assoc] using h'
+    · have h' := nat_le_imp_div_le
+        (capability_e6.toNat + (prev_divergence_e6.toNat + intervention_delta_e6.toNat))
+        AGIKernelParams.CAPABILITY_CEILING_NAT hcap
+      simp only [Nat.cast_add, add_div] at h'
+      have heq : (AGIKernelParams.CAPABILITY_CEILING_NAT : ℝ) / (AGIKernelParams.SCALE_NAT : ℝ) =
+          CAPABILITY_CEILING := by
+        unfold CAPABILITY_CEILING AGIParams.capability_ceiling
+          AGIKernelParams.CAPABILITY_CEILING_NAT AGIKernelParams.SCALE_NAT
+        norm_num
+      simpa [quantizedAgent, decodeFixed, heq, add_assoc] using h'
+
 -- ============================================================================
 -- 5B. DINÂMICA FUNCIONALMENTE ACOPLADA, ALINHAMENTO MULTI-OBJETIVO E DO-CÁLCULO
 -- ============================================================================
@@ -1578,6 +1743,9 @@ example : AGISystem.invariant initial_agi_boundary := by
 #check state_dist_triangle
 #check causal_trajectory_preserves_alignment
 #check causal_trajectory_contractive_preserves_alignment
+#check validateCoupledAlignmentStep_refines_coupled_step
+#check validateMetaRegretStep_refines_regret_bound
+#check validateCausalTrajectoryStep_refines_causal_margin
 
 /-
   NOTA: formalização matemática de um sistema dinâmico abstrato em tempo discreto
@@ -1623,13 +1791,12 @@ example : AGISystem.invariant initial_agi_boundary := by
       mantidos integralmente sem alteração de ABI ou esquema.
 
   O que NÃO é reivindicado nem aplicado no runtime atual:
-    - A imposição em tempo de execução (`AGIKernel.lean`, `agi_validators.py`,
-      `arkhe-rsi-jax` e `safe-core-monorepo/crates/arkhe-agi-lean-bridge`) continua
-      operando estritamente na fronteira escalar de ponto fixo de `AGIKernel` (sem
-      alterações de ABI, FFI ou `agi_params.json`): os novos invariantes de acoplamento
-      cognitivo, alinhamento multi-objetivo, meta-aprendizagem sobre distribuições de
-      tarefas e intervenções causais `do` são propriedades provadas na teoria contínua
-      em Lean 4, ainda não aplicadas como validadores executáveis em JAX ou Rust;
+    - A imposição em tempo de execução (`AGIKernel.lean` ABI v2, `agi_validators.py`,
+      `arkhe-rsi-jax`, `arkhe-kernel` WASM e `arkhe-agi-lean-bridge`) agora aplica
+      tanto validadores escalares quanto validadores de trajetória multi-passo acoplada
+      (alinhamento cognitivo acoplado, arrependimento de meta-aprendizagem em tarefas
+      finitas e trajetórias causais `do`) em ponto fixo `1e6` com provas de refinamento
+      em `AGI.lean`; permanecem fora do escopo executável:
     - Provas de inteligência AGI ilimitada ou superinteligência;
     - Equivalência exata entre o estado abstrato `AgentState` e tensores/gradientes
       de modelos neurais completos em `arkhe-rsi-jax`;

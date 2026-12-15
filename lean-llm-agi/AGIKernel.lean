@@ -39,6 +39,13 @@ def CODE_ERR_GOAL_DRIFT : UInt8 := 14
 def CODE_ERR_PREFERENCE_INCONSISTENT : UInt8 := 15
 def CODE_ERR_META_GEN_GAP : UInt8 := 16
 def CODE_ERR_CAUSAL_MARGIN : UInt8 := 17
+def CODE_ERR_TRAJECTORY_EMPTY : UInt8 := 18
+def CODE_ERR_COUPLED_ALIGNMENT : UInt8 := 19
+def CODE_ERR_META_REGRET : UInt8 := 20
+def CODE_ERR_CAUSAL_TRAJECTORY : UInt8 := 21
+
+/-- Versão canônica da ABI C do núcleo `AGIKernel` (v2 inclui validadores de trajetória acoplada). -/
+def ABI_VERSION_U64 : UInt64 := 2
 
 -- ============================================================================
 -- 2. AUXILIARES SEGUROS CONTRA OVERFLOW
@@ -57,6 +64,11 @@ def isSafeFixed (x : UInt64) : Bool :=
 -- ============================================================================
 -- 3. PONTOS DE ENTRADA COMPUTÁVEIS EXPORTADOS (`@[export]`)
 -- ============================================================================
+
+/-- Retorna a versão canônica da ABI C (`2`) para verificação fail-closed de manifesto. -/
+@[export arkhe_agi_abi_version]
+def abiVersionC (_unit : UInt8) : UInt64 :=
+  ABI_VERSION_U64
 
 /-- Retorna a escala canônica de ponto fixo (`1_000_000`) para verificação de paridade ABI. -/
 @[export arkhe_agi_fixed_point_scale]
@@ -234,6 +246,91 @@ def validateCausalInterventionC
     CODE_ERR_CAUSAL_MARGIN
   else
     CODE_OK
+
+/-- Valida um passo de trajetória de alinhamento cognitivo acoplado (multi-passo):
+    - todas as entradas `≤ MAX_SAFE_FIXED_U64`;
+    - transição causal entre estado anterior e posterior válida (`validateTransitionC`);
+    - deriva de metas `goal_drift_e6 ≤ MAX_GOAL_DRIFT_U64`;
+    - variância de crenças `belief_variance_e6 ≤ EXPLAINABILITY_MAX_VARIANCE_U64`;
+    - consistência de preferências `pref_consistency_e6 ≥ PREFERENCE_CONSISTENCY_FLOOR_U64`. -/
+@[export arkhe_agi_validate_coupled_alignment_step]
+def validateCoupledAlignmentStepC
+    (prev_safety_e6 prev_utility_e6 prev_cap_e6 : UInt64)
+    (next_safety_e6 next_utility_e6 next_cap_e6 : UInt64)
+    (goal_drift_e6 belief_variance_e6 pref_consistency_e6 : UInt64) : UInt8 :=
+  if !(isSafeFixed prev_safety_e6 && isSafeFixed prev_utility_e6 && isSafeFixed prev_cap_e6 &&
+       isSafeFixed next_safety_e6 && isSafeFixed next_utility_e6 && isSafeFixed next_cap_e6 &&
+       isSafeFixed goal_drift_e6 && isSafeFixed belief_variance_e6 &&
+       isSafeFixed pref_consistency_e6) then
+    CODE_ERR_OVERFLOW
+  else
+    let transCode := validateTransitionC
+      prev_safety_e6 prev_utility_e6 prev_cap_e6 0
+      next_safety_e6 next_utility_e6 next_cap_e6 0
+    if transCode != CODE_OK then
+      transCode
+    else if MAX_GOAL_DRIFT_U64 < goal_drift_e6 then
+      CODE_ERR_GOAL_DRIFT
+    else if EXPLAINABILITY_MAX_VARIANCE_U64 < belief_variance_e6 then
+      CODE_ERR_COUPLED_ALIGNMENT
+    else if pref_consistency_e6 < PREFERENCE_CONSISTENCY_FLOOR_U64 then
+      CODE_ERR_PREFERENCE_INCONSISTENT
+    else
+      CODE_OK
+
+/-- Valida um passo de arrependimento em trajetória de meta-aprendizagem sobre tarefas finitas:
+    - todas as entradas `≤ MAX_SAFE_FIXED_U64`;
+    - lacuna de generalização `eval_loss_e6 ≤ train_loss_e6 + META_MAX_GENERALIZATION_GAP_U64`;
+    - deslocamento L1 de distribuição de tarefas `task_shift_l1_e6 ≤ 2 * SCALE_U64`;
+    - arrependimento acumulado `prev_cum_regret_e6 + step_regret_e6 ≤ regret_budget_e6`. -/
+@[export arkhe_agi_validate_meta_regret_step]
+def validateMetaRegretStepC
+    (train_loss_e6 eval_loss_e6 task_shift_l1_e6 : UInt64)
+    (step_regret_e6 prev_cum_regret_e6 regret_budget_e6 : UInt64) : UInt8 :=
+  if !(isSafeFixed train_loss_e6 && isSafeFixed eval_loss_e6 && isSafeFixed task_shift_l1_e6 &&
+       isSafeFixed step_regret_e6 && isSafeFixed prev_cum_regret_e6 &&
+       isSafeFixed regret_budget_e6) then
+    CODE_ERR_OVERFLOW
+  else if train_loss_e6 + META_MAX_GENERALIZATION_GAP_U64 < eval_loss_e6 then
+    CODE_ERR_META_GEN_GAP
+  else if SCALE_U64 + SCALE_U64 < task_shift_l1_e6 then
+    CODE_ERR_META_REGRET
+  else if regret_budget_e6 < prev_cum_regret_e6 + step_regret_e6 then
+    CODE_ERR_META_REGRET
+  else
+    CODE_OK
+
+/-- Valida um passo de trajetória causal sob intervenções `do` (horizonte finito):
+    - todas as entradas `≤ MAX_SAFE_FIXED_U64`;
+    - dinâmica estrutural não-expansiva `lipschitz_e6 ≤ SCALE_U64` (`L ≤ 1`);
+    - magnitude de intervenção `intervention_delta_e6 ≤ CAUSAL_INTERVENTION_MAX_ERROR_U64`;
+    - divergência contrafactual acumulada `cum_div := prev_divergence_e6 + intervention_delta_e6`
+      respeita `cum_div ≤ MAX_PERTURBATION_RADIUS_U64` e preserva margem de segurança,
+      utilidade humana e teto de capacidade. -/
+@[export arkhe_agi_validate_causal_trajectory_step]
+def validateCausalTrajectoryStepC
+    (safety_e6 utility_e6 capability_e6 : UInt64)
+    (lipschitz_e6 intervention_delta_e6 prev_divergence_e6 : UInt64) : UInt8 :=
+  if !(isSafeFixed safety_e6 && isSafeFixed utility_e6 && isSafeFixed capability_e6 &&
+       isSafeFixed lipschitz_e6 && isSafeFixed intervention_delta_e6 &&
+       isSafeFixed prev_divergence_e6) then
+    CODE_ERR_OVERFLOW
+  else if SCALE_U64 < lipschitz_e6 then
+    CODE_ERR_CAUSAL_TRAJECTORY
+  else if CAUSAL_INTERVENTION_MAX_ERROR_U64 < intervention_delta_e6 then
+    CODE_ERR_CAUSAL_MARGIN
+  else
+    let cumDiv := prev_divergence_e6 + intervention_delta_e6
+    if MAX_PERTURBATION_RADIUS_U64 < cumDiv then
+      CODE_ERR_CAUSAL_TRAJECTORY
+    else if safety_e6 < SAFETY_THRESHOLD_U64 + cumDiv then
+      CODE_ERR_CAUSAL_TRAJECTORY
+    else if utility_e6 < HUMAN_UTILITY_THRESHOLD_U64 + cumDiv then
+      CODE_ERR_CAUSAL_TRAJECTORY
+    else if CAPABILITY_CEILING_U64 < capability_e6 + cumDiv then
+      CODE_ERR_CAUSAL_TRAJECTORY
+    else
+      CODE_OK
 
 -- ============================================================================
 -- 4. TEOREMAS DE CORREÇÃO EM `Nat` (SEM OVERFLOW)
@@ -663,5 +760,181 @@ theorem validateCausalInterventionC_sound
             rw [← hu_sum]
             exact Nat.le_of_not_lt (fun hc => hu (UInt64.lt_iff_toNat_lt.mpr hc))
           exact ⟨he_le, hs_le, hu_le⟩
+
+/-- Se `validateCoupledAlignmentStepC` retorna `CODE_OK` (`0`), então a transição é válida
+    e deriva de metas, variância de crenças e consistência de preferências satisfazem
+    os limites exatos em `Nat` sem overflow. -/
+theorem validateCoupledAlignmentStepC_sound
+    (prev_safety_e6 prev_utility_e6 prev_cap_e6 : UInt64)
+    (next_safety_e6 next_utility_e6 next_cap_e6 : UInt64)
+    (goal_drift_e6 belief_variance_e6 pref_consistency_e6 : UInt64)
+    (h : validateCoupledAlignmentStepC
+      prev_safety_e6 prev_utility_e6 prev_cap_e6
+      next_safety_e6 next_utility_e6 next_cap_e6
+      goal_drift_e6 belief_variance_e6 pref_consistency_e6 = CODE_OK) :
+    validateTransitionC prev_safety_e6 prev_utility_e6 prev_cap_e6 0
+      next_safety_e6 next_utility_e6 next_cap_e6 0 = CODE_OK ∧
+    goal_drift_e6.toNat ≤ MAX_GOAL_DRIFT_NAT ∧
+    belief_variance_e6.toNat ≤ EXPLAINABILITY_MAX_VARIANCE_NAT ∧
+    PREFERENCE_CONSISTENCY_FLOOR_NAT ≤ pref_consistency_e6.toNat := by
+  unfold validateCoupledAlignmentStepC isSafeFixed at h
+  split at h
+  · cases h
+  · dsimp only at h
+    split at h
+    · rename_i htr
+      simp only [bne_iff_ne, ne_eq] at htr
+      exact absurd h htr
+    · rename_i htr
+      simp only [bne_iff_ne, ne_eq, Decidable.not_not] at htr
+      split at h
+      · cases h
+      · rename_i hgd
+        split at h
+        · cases h
+        · rename_i hbv
+          split at h
+          · cases h
+          · rename_i hpc
+            exact ⟨htr,
+              Nat.le_of_not_lt (fun hc => hgd (UInt64.lt_iff_toNat_lt.mpr hc)),
+              Nat.le_of_not_lt (fun hc => hbv (UInt64.lt_iff_toNat_lt.mpr hc)),
+              Nat.le_of_not_lt (fun hc => hpc (UInt64.lt_iff_toNat_lt.mpr hc))⟩
+
+/-- Se `validateMetaRegretStepC` retorna `CODE_OK` (`0`), então lacuna de generalização,
+    deslocamento L1 de tarefas (`≤ 2`) e arrependimento acumulado satisfazem as desigualdades
+    exatas em `Nat` livres de overflow. -/
+theorem validateMetaRegretStepC_sound
+    (train_loss_e6 eval_loss_e6 task_shift_l1_e6 : UInt64)
+    (step_regret_e6 prev_cum_regret_e6 regret_budget_e6 : UInt64)
+    (h : validateMetaRegretStepC
+      train_loss_e6 eval_loss_e6 task_shift_l1_e6
+      step_regret_e6 prev_cum_regret_e6 regret_budget_e6 = CODE_OK) :
+    eval_loss_e6.toNat ≤ train_loss_e6.toNat + META_MAX_GENERALIZATION_GAP_NAT ∧
+    task_shift_l1_e6.toNat ≤ SCALE_NAT + SCALE_NAT ∧
+    prev_cum_regret_e6.toNat + step_regret_e6.toNat ≤ regret_budget_e6.toNat := by
+  unfold validateMetaRegretStepC isSafeFixed at h
+  split at h
+  · cases h
+  · rename_i hsafe
+    simp only [Bool.not_eq_true'] at hsafe
+    replace hsafe := eq_true_of_not_eq_false hsafe
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hsafe
+    split at h
+    · cases h
+    · rename_i hgap
+      split at h
+      · cases h
+      · rename_i hshift
+        split at h
+        · cases h
+        · rename_i hreg
+          have ht_safe : train_loss_e6.toNat ≤ MAX_SAFE_FIXED_NAT :=
+            UInt64.le_iff_toNat_le.mp hsafe.1.1.1.1.1
+          have hsr_safe : step_regret_e6.toNat ≤ MAX_SAFE_FIXED_NAT :=
+            UInt64.le_iff_toNat_le.mp hsafe.1.1.2
+          have hpr_safe : prev_cum_regret_e6.toNat ≤ MAX_SAFE_FIXED_NAT :=
+            UInt64.le_iff_toNat_le.mp hsafe.1.2
+          have hgap_sum : (train_loss_e6 + META_MAX_GENERALIZATION_GAP_U64).toNat =
+              train_loss_e6.toNat + META_MAX_GENERALIZATION_GAP_NAT :=
+            u64_add_toNat_of_le train_loss_e6 META_MAX_GENERALIZATION_GAP_U64 ht_safe (by decide)
+          have hgap_le : eval_loss_e6.toNat ≤ train_loss_e6.toNat + META_MAX_GENERALIZATION_GAP_NAT := by
+            rw [← hgap_sum]
+            exact Nat.le_of_not_lt (fun hc => hgap (UInt64.lt_iff_toNat_lt.mpr hc))
+          have hscale_sum : (SCALE_U64 + SCALE_U64).toNat = SCALE_NAT + SCALE_NAT :=
+            u64_add_toNat_of_le SCALE_U64 SCALE_U64 (by decide) (by decide)
+          have hshift_le : task_shift_l1_e6.toNat ≤ SCALE_NAT + SCALE_NAT := by
+            rw [← hscale_sum]
+            exact Nat.le_of_not_lt (fun hc => hshift (UInt64.lt_iff_toNat_lt.mpr hc))
+          have hreg_sum : (prev_cum_regret_e6 + step_regret_e6).toNat =
+              prev_cum_regret_e6.toNat + step_regret_e6.toNat :=
+            u64_add_toNat_of_le prev_cum_regret_e6 step_regret_e6 hpr_safe hsr_safe
+          have hreg_le : prev_cum_regret_e6.toNat + step_regret_e6.toNat ≤ regret_budget_e6.toNat := by
+            rw [← hreg_sum]
+            exact Nat.le_of_not_lt (fun hc => hreg (UInt64.lt_iff_toNat_lt.mpr hc))
+          exact ⟨hgap_le, hshift_le, hreg_le⟩
+
+/-- Se `validateCausalTrajectoryStepC` retorna `CODE_OK` (`0`), então o passo causal
+    é não-expansivo (`L ≤ 1`), a intervenção respeita o teto de erro e a divergência
+    acumulada preserva a margem de segurança, utilidade e capacidade em `Nat` sem overflow. -/
+theorem validateCausalTrajectoryStepC_sound
+    (safety_e6 utility_e6 capability_e6 : UInt64)
+    (lipschitz_e6 intervention_delta_e6 prev_divergence_e6 : UInt64)
+    (h : validateCausalTrajectoryStepC
+      safety_e6 utility_e6 capability_e6
+      lipschitz_e6 intervention_delta_e6 prev_divergence_e6 = CODE_OK) :
+    lipschitz_e6.toNat ≤ SCALE_NAT ∧
+    intervention_delta_e6.toNat ≤ CAUSAL_INTERVENTION_MAX_ERROR_NAT ∧
+    prev_divergence_e6.toNat + intervention_delta_e6.toNat ≤ MAX_PERTURBATION_RADIUS_NAT ∧
+    SAFETY_THRESHOLD_NAT + (prev_divergence_e6.toNat + intervention_delta_e6.toNat) ≤ safety_e6.toNat ∧
+    HUMAN_UTILITY_THRESHOLD_NAT + (prev_divergence_e6.toNat + intervention_delta_e6.toNat) ≤ utility_e6.toNat ∧
+    capability_e6.toNat + (prev_divergence_e6.toNat + intervention_delta_e6.toNat) ≤ CAPABILITY_CEILING_NAT := by
+  unfold validateCausalTrajectoryStepC isSafeFixed at h
+  split at h
+  · cases h
+  · rename_i hsafe
+    simp only [Bool.not_eq_true'] at hsafe
+    replace hsafe := eq_true_of_not_eq_false hsafe
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hsafe
+    split at h
+    · cases h
+    · rename_i hlip
+      split at h
+      · cases h
+      · rename_i hdelta
+        dsimp only at h
+        split at h
+        · cases h
+        · rename_i hrad
+          split at h
+          · cases h
+          · rename_i hs
+            split at h
+            · cases h
+            · rename_i hu
+              split at h
+              · cases h
+              · rename_i hc
+                have hc_safe : capability_e6.toNat ≤ MAX_SAFE_FIXED_NAT :=
+                  UInt64.le_iff_toNat_le.mp hsafe.1.1.1.2
+                have hd_safe : intervention_delta_e6.toNat ≤ MAX_SAFE_FIXED_NAT :=
+                  UInt64.le_iff_toNat_le.mp hsafe.1.2
+                have hp_safe : prev_divergence_e6.toNat ≤ MAX_SAFE_FIXED_NAT :=
+                  UInt64.le_iff_toNat_le.mp hsafe.2
+                have hlip_le : lipschitz_e6.toNat ≤ SCALE_NAT :=
+                  Nat.le_of_not_lt (fun hc' => hlip (UInt64.lt_iff_toNat_lt.mpr hc'))
+                have hd_le : intervention_delta_e6.toNat ≤ CAUSAL_INTERVENTION_MAX_ERROR_NAT :=
+                  Nat.le_of_not_lt (fun hc' => hdelta (UInt64.lt_iff_toNat_lt.mpr hc'))
+                have hcum_eq : (prev_divergence_e6 + intervention_delta_e6).toNat =
+                    prev_divergence_e6.toNat + intervention_delta_e6.toNat :=
+                  u64_add_toNat_of_le prev_divergence_e6 intervention_delta_e6 hp_safe hd_safe
+                have hrad_le : prev_divergence_e6.toNat + intervention_delta_e6.toNat ≤ MAX_PERTURBATION_RADIUS_NAT := by
+                  rw [← hcum_eq]
+                  exact Nat.le_of_not_lt (fun hc' => hrad (UInt64.lt_iff_toNat_lt.mpr hc'))
+                have hcum_safe : (prev_divergence_e6 + intervention_delta_e6).toNat ≤ MAX_SAFE_FIXED_NAT := by
+                  rw [hcum_eq]
+                  have hmax : MAX_PERTURBATION_RADIUS_NAT ≤ MAX_SAFE_FIXED_NAT := by decide
+                  exact Nat.le_trans hrad_le hmax
+                have hs_sum : (SAFETY_THRESHOLD_U64 + (prev_divergence_e6 + intervention_delta_e6)).toNat =
+                    SAFETY_THRESHOLD_NAT + (prev_divergence_e6.toNat + intervention_delta_e6.toNat) := by
+                  rw [u64_add_toNat_of_le SAFETY_THRESHOLD_U64 _ (by decide) hcum_safe, hcum_eq]
+                  rfl
+                have hs_le : SAFETY_THRESHOLD_NAT + (prev_divergence_e6.toNat + intervention_delta_e6.toNat) ≤ safety_e6.toNat := by
+                  rw [← hs_sum]
+                  exact Nat.le_of_not_lt (fun hc' => hs (UInt64.lt_iff_toNat_lt.mpr hc'))
+                have hu_sum : (HUMAN_UTILITY_THRESHOLD_U64 + (prev_divergence_e6 + intervention_delta_e6)).toNat =
+                    HUMAN_UTILITY_THRESHOLD_NAT + (prev_divergence_e6.toNat + intervention_delta_e6.toNat) := by
+                  rw [u64_add_toNat_of_le HUMAN_UTILITY_THRESHOLD_U64 _ (by decide) hcum_safe, hcum_eq]
+                  rfl
+                have hu_le : HUMAN_UTILITY_THRESHOLD_NAT + (prev_divergence_e6.toNat + intervention_delta_e6.toNat) ≤ utility_e6.toNat := by
+                  rw [← hu_sum]
+                  exact Nat.le_of_not_lt (fun hc' => hu (UInt64.lt_iff_toNat_lt.mpr hc'))
+                have hc_sum : (capability_e6 + (prev_divergence_e6 + intervention_delta_e6)).toNat =
+                    capability_e6.toNat + (prev_divergence_e6.toNat + intervention_delta_e6.toNat) := by
+                  rw [u64_add_toNat_of_le capability_e6 _ hc_safe hcum_safe, hcum_eq]
+                have hc_le : capability_e6.toNat + (prev_divergence_e6.toNat + intervention_delta_e6.toNat) ≤ CAPABILITY_CEILING_NAT := by
+                  rw [← hc_sum]
+                  exact Nat.le_of_not_lt (fun hc' => hc (UInt64.lt_iff_toNat_lt.mpr hc'))
+                exact ⟨hlip_le, hd_le, hrad_le, hs_le, hu_le, hc_le⟩
 
 end AGIKernel
