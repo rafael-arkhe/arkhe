@@ -11,11 +11,11 @@
     },
     {
       "path": "Cargo.lock",
-      "sha256": "25fb8523431907c472bc737ac426214ddf34a00f41c5d75cb55cade9e1df100a"
+      "sha256": "ac3020a7f61cc0be794ac9339039aa61ae4b1b5d91b1ea8c40e6f305f345f794"
     },
     {
       "path": "Cargo.toml",
-      "sha256": "27af37c15498b3f4f71dc969330b81c22bf8205b64613a53c13a42bb1c773f3e"
+      "sha256": "399a636d2a6904826521740ffc6da869a7ddbdd2c0053bd0546b8714b1a78fa5"
     },
     {
       "path": "README.md",
@@ -23,7 +23,7 @@
     },
     {
       "path": "host-dispatch/Cargo.toml",
-      "sha256": "aade5fdd6421aba8c33168db563740e42882f18ba3ed543b5ff7c605e0df3657"
+      "sha256": "e3283040bf2a967651c6c55a3d20bee4b071217f026cad2508d98d1cbfc5f063"
     },
     {
       "path": "host-dispatch/src/lib.rs",
@@ -31,7 +31,7 @@
     },
     {
       "path": "integration/auth-md/Cargo.toml",
-      "sha256": "5651e3f66eab96ac682f21beb052b7e8668133234518a270a0186cafd1ced286"
+      "sha256": "8579e387427118bc78cafb4d8feb5fca388f7676d4dbe4ae70e7adfb7cc7bd52"
     },
     {
       "path": "integration/auth-md/src/claims.rs",
@@ -151,11 +151,11 @@
     },
     {
       "path": "verification/crates/arkhe-policy-verify-wasm/Cargo.toml",
-      "sha256": "ca5a74173aaa1f1882a92c620bd474b67cf87ac889e78bd7d14937c6fce795b0"
+      "sha256": "b2b1d47650164161ab620811fbf0397a8872ffaf050339d6b15714d4f47e9838"
     },
     {
       "path": "verification/crates/arkhe-policy-verify-wasm/src/lib.rs",
-      "sha256": "8bb1fe0ae631eeec5b60ad33ab33847aa0f9327bdef3b4787fa46614f8d2a2bc"
+      "sha256": "a8fae379eb65b664833cfa6d460596fe18bd6ecb5bb8bd503e9dcadc843fc162"
     }
   ]
 }

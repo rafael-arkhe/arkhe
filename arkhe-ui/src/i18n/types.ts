@@ -632,6 +632,11 @@ export interface MessageCatalog {
         readonly reverifyAllButton: string;
         readonly addFilesButton: string;
         readonly selectFolderButton: string;
+        readonly directoryFallbackNotice: string;
+        readonly workersLabel: string;
+        readonly workersAriaLabel: string;
+        readonly failFastLabel: string;
+        readonly haltedOnFailure: string;
         readonly historyTitle: string;
         readonly historyTableAriaLabel: string;
         readonly summaryCounts: (
@@ -647,10 +652,13 @@ export interface MessageCatalog {
         readonly exportJsonButton: string;
         readonly exportCsvButton: string;
         readonly exportSarifButton: string;
+        readonly filtersAriaLabel: string;
         readonly filterTabsAriaLabel: string;
         readonly filterAll: (count: number) => string;
         readonly filterVerified: (count: number) => string;
+        readonly filterPassed: (count: number) => string;
         readonly filterFailed: (count: number) => string;
+        readonly filterSkipped: (count: number) => string;
         readonly filterPending: (count: number) => string;
         readonly searchPlaceholder: string;
         readonly searchAriaLabel: string;
