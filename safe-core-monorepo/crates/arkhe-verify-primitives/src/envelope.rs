@@ -20,6 +20,7 @@ pub const AKG_CBOR_V1_DOMAIN: &[u8] = b"AKG-CBOR-v1\0";
 const SUITE_BIT_ML_DSA_65: u8 = 1 << 0;
 const SUITE_BIT_ML_DSA_44: u8 = 1 << 1;
 const SUITE_BIT_ED25519: u8 = 1 << 2;
+const SUITE_BIT_SLH_DSA_SHA2_128S: u8 = 1 << 3;
 
 /// Cryptographic signature suite identifier carried in [`ReceiptEnvelope`].
 ///
@@ -35,6 +36,8 @@ pub enum SuiteId {
     MlDsa44 = 2,
     /// Strict Ed25519 — legacy `arkhe-flow` / `arkhe-os-verify` compatibility only.
     Ed25519 = 3,
+    /// NIST FIPS 205 SLH-DSA-SHA2-128s — assinatura pós-quântica baseada em hash (opt-in).
+    SlhDsaSha2_128s = 4,
 }
 
 impl SuiteId {
@@ -51,6 +54,7 @@ impl SuiteId {
             1 => Some(Self::MlDsa65),
             2 => Some(Self::MlDsa44),
             3 => Some(Self::Ed25519),
+            4 => Some(Self::SlhDsaSha2_128s),
             _ => None,
         }
     }
@@ -62,6 +66,7 @@ impl SuiteId {
             Self::MlDsa65 => "ml-dsa-65",
             Self::MlDsa44 => "ml-dsa-44",
             Self::Ed25519 => "ed25519",
+            Self::SlhDsaSha2_128s => "slh-dsa-sha2-128s",
         }
     }
 
@@ -72,14 +77,15 @@ impl SuiteId {
             "ml-dsa-65" => Some(Self::MlDsa65),
             "ml-dsa-44" => Some(Self::MlDsa44),
             "ed25519" => Some(Self::Ed25519),
+            "slh-dsa-sha2-128s" => Some(Self::SlhDsaSha2_128s),
             _ => None,
         }
     }
 
-    /// Returns `true` if this suite is post-quantum (FIPS 204 ML-DSA).
+    /// Returns `true` if this suite is post-quantum (FIPS 204 ML-DSA ou FIPS 205 SLH-DSA).
     #[must_use]
     pub const fn is_post_quantum(self) -> bool {
-        matches!(self, Self::MlDsa65 | Self::MlDsa44)
+        matches!(self, Self::MlDsa65 | Self::MlDsa44 | Self::SlhDsaSha2_128s)
     }
 
     /// Returns `true` if this suite is restricted to legacy verification only.
@@ -93,6 +99,7 @@ impl SuiteId {
             Self::MlDsa65 => SUITE_BIT_ML_DSA_65,
             Self::MlDsa44 => SUITE_BIT_ML_DSA_44,
             Self::Ed25519 => SUITE_BIT_ED25519,
+            Self::SlhDsaSha2_128s => SUITE_BIT_SLH_DSA_SHA2_128S,
         }
     }
 }
@@ -162,6 +169,14 @@ impl SuitePolicy {
     pub const fn with_mldsa44_legacy(self) -> Self {
         Self {
             allowed_mask: self.allowed_mask | SUITE_BIT_ML_DSA_44,
+        }
+    }
+
+    /// Retorna uma nova política que permite adicionalmente [`SuiteId::SlhDsaSha2_128s`].
+    #[must_use]
+    pub const fn with_slh_dsa_sha2_128s(self) -> Self {
+        Self {
+            allowed_mask: self.allowed_mask | SUITE_BIT_SLH_DSA_SHA2_128S,
         }
     }
 
@@ -467,6 +482,41 @@ pub fn verify_receipt_envelope(
                 Err(EnvelopeError::SuiteNotCompiled(SuiteId::Ed25519))
             }
         }
+        SuiteId::SlhDsaSha2_128s => {
+            #[cfg(feature = "slh-dsa")]
+            {
+                arkhe_pqc_core::verify_slh_dsa_sha2_128s(
+                    public_key,
+                    &digest,
+                    &envelope.signature,
+                    envelope.context.as_bytes(),
+                )
+                .map_err(|err| match err {
+                    arkhe_pqc_core::PqcError::InvalidPublicKeyLength { expected, actual } => {
+                        EnvelopeError::Signature(SignatureError::WrongPublicKeyLength {
+                            expected,
+                            actual,
+                        })
+                    }
+                    arkhe_pqc_core::PqcError::InvalidSignatureLength { expected, actual } => {
+                        EnvelopeError::Signature(SignatureError::WrongSignatureLength {
+                            expected,
+                            actual,
+                        })
+                    }
+                    arkhe_pqc_core::PqcError::UnsupportedAlgorithm => {
+                        EnvelopeError::SuiteNotCompiled(SuiteId::SlhDsaSha2_128s)
+                    }
+                    _ => EnvelopeError::Signature(SignatureError::InvalidSignature),
+                })?;
+                Ok(digest)
+            }
+            #[cfg(not(feature = "slh-dsa"))]
+            {
+                let _ = (public_key, digest);
+                Err(EnvelopeError::SuiteNotCompiled(SuiteId::SlhDsaSha2_128s))
+            }
+        }
     }
 }
 
@@ -642,6 +692,11 @@ impl<'a> CborCursor<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(any(
+        feature = "ml-dsa-65",
+        feature = "ml-dsa-44",
+        feature = "ed25519-legacy"
+    ))]
     use crate::hash::blake3_bytes;
 
     #[test]
@@ -652,6 +707,23 @@ mod tests {
         assert!(policy.allows(SuiteId::MlDsa65));
         assert!(!policy.allows(SuiteId::MlDsa44));
         assert!(!policy.allows(SuiteId::Ed25519));
+        assert!(!policy.allows(SuiteId::SlhDsaSha2_128s));
+
+        assert_eq!(SuiteId::SlhDsaSha2_128s.as_u16(), 4);
+        assert_eq!(SuiteId::from_u16(4), Some(SuiteId::SlhDsaSha2_128s));
+        assert_eq!(SuiteId::SlhDsaSha2_128s.as_str(), "slh-dsa-sha2-128s");
+        assert_eq!(
+            SuiteId::from_str_id("slh-dsa-sha2-128s"),
+            Some(SuiteId::SlhDsaSha2_128s)
+        );
+        assert!(SuiteId::SlhDsaSha2_128s.is_post_quantum());
+        assert!(!SuiteId::SlhDsaSha2_128s.is_legacy());
+
+        let with_slh = policy.with_slh_dsa_sha2_128s();
+        assert!(with_slh.allows(SuiteId::MlDsa65));
+        assert!(with_slh.allows(SuiteId::SlhDsaSha2_128s));
+        assert!(!with_slh.allows(SuiteId::MlDsa44));
+        assert!(!with_slh.allows(SuiteId::Ed25519));
     }
 
     #[cfg(feature = "ml-dsa-65")]

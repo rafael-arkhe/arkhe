@@ -2,17 +2,15 @@
 //! `arkhe-verify-primitives` versioned multi-suite envelopes.
 
 use arkhe_verify_primitives::{
-    blake3_bytes, Fips204Context, MmrProofRef, ReceiptEnvelope, SuiteId,
+    blake3_bytes, verify_receipt_envelope, EnvelopeError, Fips204Context, MmrProofRef,
+    ReceiptEnvelope, SuiteId, SuitePolicy,
 };
 #[cfg(all(
     feature = "ml-dsa-65",
     feature = "ml-dsa-44",
     feature = "ed25519-legacy"
 ))]
-use arkhe_verify_primitives::{
-    decode_and_verify_receipt_envelope, verify_receipt_envelope, EnvelopeError, SuitePolicy,
-    RECEIPT_ENVELOPE_VERSION_V1,
-};
+use arkhe_verify_primitives::{decode_and_verify_receipt_envelope, RECEIPT_ENVELOPE_VERSION_V1};
 
 const GOLDEN_PAYLOAD: &[u8] = b"arkhe-cross-repo-golden-receipt-v1";
 const GOLDEN_MMR_ROOT: [u8; 32] = [0x5Au8; 32];
@@ -44,6 +42,59 @@ fn golden_canonical_digest_binds_suite_id_deterministically() {
     assert_ne!(env65.canonical_digest(), env44.canonical_digest());
     assert_ne!(env65.canonical_digest(), env_ed.canonical_digest());
     assert_ne!(env44.canonical_digest(), env_ed.canonical_digest());
+}
+
+#[test]
+fn slh_dsa_sha2_128s_envelope_has_distinct_digest_and_fails_closed_under_default_policy() {
+    let payload_digest = blake3_bytes(GOLDEN_PAYLOAD);
+    let mmr = Some(MmrProofRef {
+        root: GOLDEN_MMR_ROOT,
+        leaf_index: 1,
+        total_leaves: 4,
+    });
+
+    let env65 = ReceiptEnvelope::new_ml_dsa_65(
+        Fips204Context::ReceiptEnvelopeV1,
+        payload_digest,
+        mmr,
+        Vec::new(),
+    );
+    let env44 = ReceiptEnvelope {
+        suite: SuiteId::MlDsa44,
+        ..env65.clone()
+    };
+    let env_ed = ReceiptEnvelope {
+        suite: SuiteId::Ed25519,
+        ..env65.clone()
+    };
+    let env_slh = ReceiptEnvelope {
+        suite: SuiteId::SlhDsaSha2_128s,
+        ..env65.clone()
+    };
+
+    let d_slh = env_slh.canonical_digest();
+    assert_ne!(d_slh, env65.canonical_digest());
+    assert_ne!(d_slh, env44.canonical_digest());
+    assert_ne!(d_slh, env_ed.canonical_digest());
+
+    // Roundtrip CBOR canônico preserva SuiteId::SlhDsaSha2_128s.
+    let encoded = env_slh.encode_cbor();
+    let decoded = ReceiptEnvelope::decode_cbor(&encoded).expect("decode slh-dsa-sha2-128s");
+    assert_eq!(decoded, env_slh);
+
+    // Rejeitado de forma fail-closed por SuitePolicy::mldsa65_only() (padrão de produção).
+    assert_eq!(
+        verify_receipt_envelope(&env_slh, &[0u8; 32], &SuitePolicy::mldsa65_only()),
+        Err(EnvelopeError::DisallowedSuite {
+            suite: SuiteId::SlhDsaSha2_128s,
+        })
+    );
+    assert_eq!(
+        verify_receipt_envelope(&env_slh, &[0u8; 32], &SuitePolicy::default()),
+        Err(EnvelopeError::DisallowedSuite {
+            suite: SuiteId::SlhDsaSha2_128s,
+        })
+    );
 }
 
 #[cfg(all(

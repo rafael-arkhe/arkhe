@@ -26,6 +26,9 @@ pub mod ml_dsa_65;
 #[cfg(feature = "kem")]
 pub mod kem;
 
+#[cfg(feature = "slh-dsa")]
+pub mod slh_dsa;
+
 pub use error::{PqcError, MAX_FIPS204_CONTEXT_LEN};
 
 #[cfg(feature = "ml-dsa-44")]
@@ -52,6 +55,16 @@ pub use kem::{
     MlKem768KeyPair, ML_KEM_1024_CT_LEN, ML_KEM_1024_DK_LEN, ML_KEM_1024_EK_LEN,
     ML_KEM_1024_SS_LEN, ML_KEM_768_CT_LEN, ML_KEM_768_DK_LEN, ML_KEM_768_EK_LEN, ML_KEM_768_SS_LEN,
 };
+
+#[cfg(feature = "slh-dsa")]
+pub use slh_dsa::{
+    keygen_slh_dsa_sha2_128s_from_seed, verify_slh_dsa_sha2_128s, SlhDsaSha2_128sPrivateKey,
+    SlhDsaSha2_128sPublicKey, SLH_DSA_SHA2_128S_PK_LEN, SLH_DSA_SHA2_128S_SEED_LEN,
+    SLH_DSA_SHA2_128S_SIG_LEN, SLH_DSA_SHA2_128S_SK_LEN,
+};
+
+#[cfg(all(feature = "slh-dsa", feature = "sign"))]
+pub use slh_dsa::generate_slh_dsa_sha2_128s_keypair;
 
 #[cfg(test)]
 mod tests {
@@ -208,6 +221,97 @@ mod tests {
         assert_eq!(
             PqcError::InvalidSignature.to_string(),
             "assinatura pós-quântica inválida"
+        );
+        assert_eq!(
+            PqcError::UnsupportedAlgorithm.to_string(),
+            "algoritmo pós-quântico não suportado nesta compilação"
+        );
+    }
+
+    #[cfg(feature = "slh-dsa")]
+    #[test]
+    fn slh_dsa_sha2_128s_interface_validates_lengths_and_context_fail_closed() {
+        assert_eq!(SLH_DSA_SHA2_128S_PK_LEN, 32);
+        assert_eq!(SLH_DSA_SHA2_128S_SK_LEN, 64);
+        assert_eq!(SLH_DSA_SHA2_128S_SIG_LEN, 7856);
+        assert_eq!(SLH_DSA_SHA2_128S_SEED_LEN, 48);
+
+        let pk = [0x11u8; SLH_DSA_SHA2_128S_PK_LEN];
+        let sk_bytes = [0x22u8; SLH_DSA_SHA2_128S_SK_LEN];
+        let sig = [0x33u8; SLH_DSA_SHA2_128S_SIG_LEN];
+        let msg = b"arkhe-pqc-core slh-dsa-sha2-128s interface";
+        let ctx = b"arkhe-receipt-envelope-v1";
+
+        // Comprimento inválido de chave pública e privada
+        assert_eq!(
+            SlhDsaSha2_128sPublicKey::from_bytes(&pk[..10]),
+            Err(PqcError::InvalidPublicKeyLength {
+                expected: SLH_DSA_SHA2_128S_PK_LEN,
+                actual: 10,
+            })
+        );
+        assert!(matches!(
+            SlhDsaSha2_128sPrivateKey::from_bytes(&sk_bytes[..10]),
+            Err(PqcError::InvalidSecretKeyLength {
+                expected: SLH_DSA_SHA2_128S_SK_LEN,
+                actual: 10,
+            })
+        ));
+
+        // Validação de contexto (vazio e > 255 bytes) e comprimento de assinatura
+        assert_eq!(
+            verify_slh_dsa_sha2_128s(&pk, msg, &sig, &[]),
+            Err(PqcError::EmptyContext)
+        );
+        let long_ctx = [0u8; 256];
+        assert_eq!(
+            verify_slh_dsa_sha2_128s(&pk, msg, &sig, &long_ctx),
+            Err(PqcError::ContextTooLong {
+                max: MAX_FIPS204_CONTEXT_LEN,
+                actual: 256,
+            })
+        );
+        assert_eq!(
+            verify_slh_dsa_sha2_128s(&pk, msg, &sig[..10], ctx),
+            Err(PqcError::InvalidSignatureLength {
+                expected: SLH_DSA_SHA2_128S_SIG_LEN,
+                actual: 10,
+            })
+        );
+
+        // Entradas válidas falham fechado com UnsupportedAlgorithm na Etapa 3a
+        assert_eq!(
+            verify_slh_dsa_sha2_128s(&pk, msg, &sig, ctx),
+            Err(PqcError::UnsupportedAlgorithm)
+        );
+        assert!(matches!(
+            keygen_slh_dsa_sha2_128s_from_seed(&[0x44u8; SLH_DSA_SHA2_128S_SEED_LEN]),
+            Err(PqcError::UnsupportedAlgorithm)
+        ));
+
+        let sk = SlhDsaSha2_128sPrivateKey::from_bytes(&sk_bytes).expect("sk len");
+        assert_eq!(sk.to_bytes(), sk_bytes);
+        assert_eq!(sk.public_key(), Err(PqcError::UnsupportedAlgorithm));
+        assert_eq!(sk.sign_deterministic(msg, &[]), Err(PqcError::EmptyContext));
+        assert_eq!(
+            sk.sign_deterministic(msg, ctx),
+            Err(PqcError::UnsupportedAlgorithm)
+        );
+    }
+
+    #[cfg(all(feature = "slh-dsa", feature = "sign"))]
+    #[test]
+    fn slh_dsa_sha2_128s_sign_feature_fails_closed_in_stage_3a() {
+        assert!(matches!(
+            generate_slh_dsa_sha2_128s_keypair(),
+            Err(PqcError::UnsupportedAlgorithm)
+        ));
+        let sk = SlhDsaSha2_128sPrivateKey::from_bytes(&[0x55u8; SLH_DSA_SHA2_128S_SK_LEN])
+            .expect("sk len");
+        assert_eq!(sk.sign(b"msg", &[]), Err(PqcError::EmptyContext));
+        assert_eq!(
+            sk.sign(b"msg", b"arkhe-receipt-envelope-v1"),
+            Err(PqcError::UnsupportedAlgorithm)
         );
     }
 }

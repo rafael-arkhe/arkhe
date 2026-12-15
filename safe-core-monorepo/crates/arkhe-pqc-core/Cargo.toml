@@ -23,6 +23,8 @@ kem = ["dep:fips203", "fips203/default-rng", "fips203/ml-kem-768", "fips203/ml-k
 ml-dsa-44 = ["fips204/ml-dsa-44"]
 # Parâmetro FIPS 204 ML-DSA-65.
 ml-dsa-65 = ["fips204/ml-dsa-65"]
+# Parâmetro FIPS 205 SLH-DSA-SHA2-128s (opt-in; desabilitado por padrão).
+slh-dsa = []
 
 [dependencies]
 fips204 = { version = "=0.4.6", default-features = false }
