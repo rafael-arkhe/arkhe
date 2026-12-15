@@ -10,6 +10,7 @@ import { PT_PT } from '../i18n/pt-PT';
 import type { SupportedLocale } from '../i18n/types';
 import { type GgufSessionModel, GgufWorkbenchView } from './GgufWorkbenchView';
 import { OvbAuditConsole } from './OvbAuditConsole';
+import { OvbPhaseAccordion } from './OvbPhaseAccordion';
 import { TrustRootProvider } from './TrustRootProvider';
 import { TrustRootSelector } from './TrustRootSelector';
 import { TrustRootsView } from './TrustRootsView';
@@ -451,6 +452,184 @@ describe('Shared DigestField and DiagnosticText accessibility contracts', () => 
       expect(legacyCause?.querySelector('[lang="en"]')?.textContent ?? null).toBe(
         expectLangEn ? 'Invalid Ed25519 signature' : null,
       );
+    },
+  );
+
+  it.each(LOCALE_CASES)(
+    'OvbPhaseAccordion Phase 8 passing receipts use keyboard-operable DigestField and failing receipts start revealed in %s',
+    async (locale: SupportedLocale, catalog) => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, 'clipboard', {
+        value: { writeText },
+        configurable: true,
+      });
+
+      const passingHex = 'f'.repeat(64);
+      const { container } = render(
+        <LocaleProvider defaultLocale={locale}>
+          <LiveAnnouncerProvider>
+            <OvbPhaseAccordion
+              phases={[
+                {
+                  number: 8,
+                  key: 'afir_receipts',
+                  label: '8. AFiR receipts',
+                  ok: false,
+                  passedChecks: 1,
+                  totalChecks: 2,
+                  checks: [],
+                  error: null,
+                },
+              ]}
+              receipts={[
+                {
+                  index: 0,
+                  path: 'receipts/01.cbor',
+                  receiptId: 'AFIR-01',
+                  blake3Hex: passingHex,
+                  expectedBlake3Hex: passingHex,
+                  ok: true,
+                  error: null,
+                },
+                {
+                  index: 1,
+                  path: 'receipts/02.cbor',
+                  receiptId: 'AFIR-02',
+                  blake3Hex: FULL_ACTUAL,
+                  expectedBlake3Hex: FULL_EXPECTED,
+                  ok: false,
+                  error: 'Digest mismatch',
+                },
+              ]}
+              receiptCount={2}
+              expandedPhases={new Set([8])}
+              failedOnlyReceipts={false}
+              copiedKey={null}
+              catalog={catalog}
+              onTogglePhase={vi.fn()}
+              onToggleFailedOnly={vi.fn()}
+              onCopy={vi.fn()}
+            />
+          </LiveAnnouncerProvider>
+        </LocaleProvider>,
+      );
+
+      // Passing receipt starts collapsed and reveals full 64-char BLAKE3 digest via keyboard-focusable button
+      const passingExpectedVal = container.querySelector('[data-testid="ovb-receipt-expected-0"]');
+      const passingActualVal = container.querySelector('[data-testid="ovb-receipt-actual-0"]');
+      const revealPassingExpected = container.querySelector<HTMLButtonElement>(
+        '[data-testid="btn-reveal-receipt-expected-0"]',
+      );
+      const revealPassingActual = container.querySelector<HTMLButtonElement>(
+        '[data-testid="btn-reveal-receipt-actual-0"]',
+      );
+      const copyPassingActual = container.querySelector<HTMLButtonElement>(
+        '[data-testid="btn-copy-receipt-actual-0"]',
+      );
+
+      expect(
+        passingExpectedVal?.closest('[data-slot="digest-field"]')?.getAttribute('data-layout'),
+      ).toBe('compact');
+      expect(
+        passingActualVal?.closest('[data-slot="digest-field"]')?.getAttribute('data-layout'),
+      ).toBe('compact');
+      expect(passingExpectedVal?.textContent).not.toContain(passingHex);
+      expect(passingActualVal?.textContent).not.toContain(passingHex);
+      expect(revealPassingExpected?.getAttribute('aria-pressed')).toBe('false');
+      expect(revealPassingActual?.getAttribute('aria-pressed')).toBe('false');
+
+      revealPassingActual?.focus();
+      expect(document.activeElement).toBe(revealPassingActual);
+      click(revealPassingActual as HTMLButtonElement);
+      expect(revealPassingActual?.getAttribute('aria-pressed')).toBe('true');
+      expect(passingActualVal?.textContent).toBe(`blake3:${passingHex}`);
+
+      click(revealPassingExpected as HTMLButtonElement);
+      expect(revealPassingExpected?.getAttribute('aria-pressed')).toBe('true');
+      expect(passingExpectedVal?.textContent).toBe(`blake3:${passingHex}`);
+
+      click(copyPassingActual as HTMLButtonElement);
+      await flushMicrotasks();
+      expect(writeText).toHaveBeenCalledWith(passingHex);
+
+      // Failing receipt starts revealed (defaultRevealed={!receipt.ok})
+      const failingActualVal = container.querySelector('[data-testid="ovb-receipt-actual-1"]');
+      const revealFailingActual = container.querySelector<HTMLButtonElement>(
+        '[data-testid="btn-reveal-receipt-actual-1"]',
+      );
+      expect(revealFailingActual?.getAttribute('aria-pressed')).toBe('true');
+      expect(failingActualVal?.textContent).toBe(`blake3:${FULL_ACTUAL}`);
+
+      const results = await axe.run(container);
+      expect(results.violations).toEqual([]);
+    },
+  );
+
+  it.each(LOCALE_CASES)(
+    'TrustRootSelector inlineError wraps raw WASM errors in lang="en" without mistagging localized file-read errors in %s',
+    async (locale: SupportedLocale, catalog) => {
+      const expectLangEn = locale !== 'en';
+      const { container } = render(
+        <LocaleProvider defaultLocale={locale}>
+          <LiveAnnouncerProvider>
+            <TrustRootProvider>
+              <TrustRootSelector
+                onValidateImportJson={vi.fn(async () => ({
+                  ok: false,
+                  keyCount: 0,
+                  fingerprints: [],
+                  error: 'Invalid ML-DSA-65 public key length',
+                }))}
+              />
+            </TrustRootProvider>
+          </LiveAnnouncerProvider>
+        </LocaleProvider>,
+      );
+
+      const importInput = container.querySelector<HTMLInputElement>(
+        '[data-testid="trust-root-import-input"]',
+      );
+      expect(importInput).not.toBeNull();
+
+      // 1) Raw English WASM validation error -> wrapped in <span lang="en"> for Portuguese locales
+      const wasmBadFile = new File(['["bad-key"]'], 'bad-root.json', {
+        type: 'application/json',
+      });
+      await act(async () => {
+        Object.defineProperty(importInput, 'files', {
+          value: [wasmBadFile],
+          configurable: true,
+        });
+        importInput?.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await flushMicrotasks();
+
+      const wasmErrorEl = container.querySelector('[data-testid="trust-root-inline-error"]');
+      expect(wasmErrorEl?.textContent).toContain('Invalid ML-DSA-65 public key length');
+      expect(wasmErrorEl?.querySelector('[lang="en"]')?.textContent ?? null).toBe(
+        expectLangEn ? 'Invalid ML-DSA-65 public key length' : null,
+      );
+
+      // 2) Localized file-read/size error (> 5 MB) -> rendered without lang="en"
+      const oversizedFile = new File(['x'], 'huge.json', { type: 'application/json' });
+      Object.defineProperty(oversizedFile, 'size', {
+        value: 6 * 1024 * 1024,
+        configurable: true,
+      });
+      await act(async () => {
+        Object.defineProperty(importInput, 'files', {
+          value: [oversizedFile],
+          configurable: true,
+        });
+        importInput?.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await flushMicrotasks();
+
+      const localizedErrorEl = container.querySelector('[data-testid="trust-root-inline-error"]');
+      expect(localizedErrorEl?.textContent).toBe(
+        catalog.trustRoots.importErrors.fileTooLarge('huge.json'),
+      );
+      expect(localizedErrorEl?.querySelector('[lang="en"]')).toBeNull();
     },
   );
 });
