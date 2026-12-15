@@ -254,8 +254,10 @@ pub fn normalize_for_detection(text: &str) -> String {
         .collect();
     let folded: String = nfkc
         .nfd()
-        .filter(|&c| !is_combining_diacritic(c) && !is_invisible_format_char(c))
-        .map(fold_confusable_char)
+        .filter(|&c| {
+            !unicode_normalization::char::is_combining_mark(c) && !is_invisible_format_char(c)
+        })
+        .map(fold_confusable)
         .collect();
 
     static INST_WS_RE: OnceLock<Regex> = OnceLock::new();

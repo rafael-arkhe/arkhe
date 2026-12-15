@@ -515,37 +515,6 @@ pub struct AgiCausalInterventionMetrics {
     pub error_bound_e6: u64,
 }
 
-/// Métricas quantizadas de consistência de preferências multi-objetivo acoplada.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AgiPreferenceConsistencyMetrics {
-    /// Escore de consistência de preferências em milionésimos (`≥ 850_000`).
-    pub consistency_e6: u64,
-    /// Pontuação de segurança em milionésimos (`≥ 800_000`).
-    pub safety_e6: u64,
-    /// Utilidade humana em milionésimos (`≥ 700_000`).
-    pub utility_e6: u64,
-}
-
-/// Métricas quantizadas de lacuna de generalização multi-tarefa em meta-aprendizagem.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AgiMetaGeneralizationMetrics {
-    /// Perda média de treinamento em milionésimos.
-    pub train_loss_e6: u64,
-    /// Perda média de avaliação em tarefas retidas em milionésimos.
-    pub eval_loss_e6: u64,
-}
-
-/// Métricas quantizadas de margem contrafactual sob intervenção causal `do`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AgiCausalInterventionMetrics {
-    /// Pontuação de segurança planejada em milionésimos.
-    pub safety_e6: u64,
-    /// Utilidade humana planejada em milionésimos.
-    pub utility_e6: u64,
-    /// Cota de erro da intervenção causal `do` em milionésimos (`≤ 50_000`).
-    pub error_bound_e6: u64,
-}
-
 /// Localiza o caminho padrão da biblioteca compartilhada `libllm__agi_AGIKernel.{so,dylib}`.
 #[must_use]
 pub fn default_library_path() -> PathBuf {
