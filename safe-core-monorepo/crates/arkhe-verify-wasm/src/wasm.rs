@@ -905,7 +905,7 @@ mod tests {
     }
 
     #[test]
-    fn wasm_verifies_evidential_v3_and_arkhe_mmr_at_1_checkpoints() {
+    fn wasm_verifies_evidential_v3_and_rejects_legacy_v1_mmr_payloads() {
         // 1. ML-DSA-65 sob contexto `arkhe-evidential-v3` via superfície WASM.
         let (pk, sk) = arkhe_pqc_core::keygen_ml_dsa_65_from_seed(&[0x77u8; 32]);
         let pk_hex = encode_hex(&pk.to_bytes());

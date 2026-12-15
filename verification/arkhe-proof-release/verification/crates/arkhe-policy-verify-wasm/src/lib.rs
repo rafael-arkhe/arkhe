@@ -186,19 +186,14 @@ fn verify_mmr_inner(leaf: &[u8], proof_json: &str, root: &[u8]) -> Result<bool, 
     if proof_json.len() > 65_536 {
         return Err("MMR proof JSON too large".into());
     }
-    let proof: arkhe_verify_core::mmr::InclusionProof =
+    let proof: arkhe_mmr::InclusionProof =
         serde_json::from_str(proof_json).map_err(|e| e.to_string())?;
     let root: [u8; 32] = root
         .try_into()
         .map_err(|_| "root must be 32 bytes".to_string())?;
-    let result = if let Ok(leaf_32) = <&[u8; 32]>::try_from(leaf) {
-        arkhe_verify_core::mmr::verify_inclusion_proof_checked(leaf_32, &proof, &root)
-    } else {
-        arkhe_verify_core::mmr::verify_inclusion_proof_bytes_checked(leaf, &proof, &root)
-    };
-    match result {
+    match arkhe_mmr::verify_inclusion_proof_bytes_checked(leaf, &proof, &root) {
         Ok(()) => Ok(true),
-        Err(arkhe_verify_core::mmr::MmrError::RootMismatch) => Ok(false),
+        Err(arkhe_mmr::MmrError::RootMismatch) => Ok(false),
         Err(e) => Err(e.to_string()),
     }
 }
@@ -217,22 +212,22 @@ fn verify_mmr_consistency_v2_inner(
     let new_root: [u8; 32] = new_root
         .try_into()
         .map_err(|_| "new_root must be 32 bytes".to_string())?;
-    let proof: arkhe_verify_core::mmr::ConsistencyProof =
+    let proof: arkhe_mmr::ConsistencyProof =
         serde_json::from_str(proof_json).map_err(|e| e.to_string())?;
-    match arkhe_verify_core::mmr::verify_consistency_proof_checked(&old_root, &new_root, &proof) {
+    match arkhe_mmr::verify_consistency_proof_checked(&old_root, &new_root, &proof) {
         Ok(()) => Ok(true),
-        Err(arkhe_verify_core::mmr::MmrError::RootMismatch) => Ok(false),
+        Err(arkhe_mmr::MmrError::RootMismatch) => Ok(false),
         Err(e) => Err(e.to_string()),
     }
 }
 
-/// Verify an `AKG-MMR-v2` BLAKE3 MMR inclusion proof offline; anchoring transport is not an authority.
+/// Verifica uma prova de inclusão `AKG-MMR-v2` offline; o transporte de ancoragem não concede autoridade.
 #[wasm_bindgen]
 pub fn verify_mmr(leaf: &[u8], proof_json: &str, root: &[u8]) -> Result<bool, JsValue> {
     verify_mmr_inner(leaf, proof_json, root).map_err(|e| JsValue::from_str(&e))
 }
 
-/// Verify an `AKG-MMR-v2` M-to-N consistency proof offline.
+/// Verifica uma prova de consistência M-para-N `AKG-MMR-v2` offline.
 #[wasm_bindgen]
 pub fn verify_mmr_consistency_v2(
     old_root: &[u8],
