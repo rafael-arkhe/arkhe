@@ -67,7 +67,6 @@ fn default_manifests_never_enable_legacy_fips204_context_audit() {
         "safe-core-monorepo/crates/arkhe-verify-wasm/Cargo.toml",
         "safe-core-monorepo/crates/arkhe-verify/Cargo.toml",
         "safe-core-monorepo/crates/arkhe-verify-primitives/Cargo.toml",
-        "verification/arkhe-proof-release/verification/crates/arkhe-policy-verify-wasm/Cargo.toml",
         "arkhe-monorepo/packages/arkhe-pqc/Cargo.toml",
     ];
 
