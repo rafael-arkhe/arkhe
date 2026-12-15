@@ -240,6 +240,13 @@ export const EN: MessageCatalog = {
       },
       causeLabel: 'Cause:',
       detailsAriaLabel: 'Technical details — verification result',
+      copyJsonButton: 'Copy JSON',
+      copiedJsonButton: 'Copied',
+      downloadJsonButton: 'Download JSON',
+      copyJsonSuccessAnnouncement: 'Verification report JSON copied to clipboard.',
+      copyJsonErrorAnnouncement: 'Could not copy verification report JSON to clipboard.',
+      downloadJsonAnnouncement: (filename: string) =>
+        `Verification report downloaded as ${filename}.`,
     },
     ggufForm: {
       title: 'GGUF model inspection',
@@ -442,7 +449,6 @@ export const EN: MessageCatalog = {
       receiptsUnit: 'receipts',
       reverifyButton: 'Re-verify bundle',
       loadAnotherButton: 'Load another .ovb',
-      cancelButton: 'Cancel',
       dismissErrorAriaLabel: 'Dismiss alert',
       diagnosticDocsAriaLabel: (code: string) =>
         `Open documentation for ${code} (opens in a new tab)`,
@@ -455,11 +461,9 @@ export const EN: MessageCatalog = {
         loadAnotherButton: 'Load another .ovb',
         retryButton: 'Retry verification',
       },
-      configureTrustRootButton: 'Configure trust root',
       resultsTitle: 'Verification Result',
       reportLocaleLabel: (locale: string) => `Report locale: ${locale}`,
       verifyingLabel: 'Verifying bundle locally…',
-      cancelButton: 'Cancel',
       retryButton: 'Retry',
       restartVerifierButton: 'Restart verifier',
       dismissErrorButton: 'Dismiss',
@@ -534,7 +538,6 @@ export const EN: MessageCatalog = {
             'One or more cryptographic checks failed. The bundle contents, signatures, or MMR consistency proof do not match the sealed manifest.',
         },
       },
-      configureTrustRootButton: 'Configure trust root',
       phases: {
         zip_parse: '1. ZIP archive parsing',
         manifest_cbor: '2. CBOR manifest',
@@ -786,22 +789,27 @@ export const EN: MessageCatalog = {
       receiptStatusFailed: 'failed',
       receiptTamperAction: 'Tamper',
       receiptTamperedBadge: 'Tampered',
-      receiptTamperAriaLabel: (receiptPath: string) => `Simulate 1-byte tamper on ${receiptPath}`,
+      receiptTamperAriaLabel: (receiptPath: string) =>
+        `Tamper ${receiptPath} (simulate 1-byte tamper)`,
       rawJsonTitle: 'CLI-Parity JSON Report',
       rawJsonDescription:
         'Canonical snake_case verification report matching the local CLI JSON output.',
       noReportPlaceholder: 'Waiting for local verification report…',
       batch: {
-        dropzoneTitle: 'Drop one or more .ovb bundles here or select multiple files',
+        dropzoneTitle: 'Drop .ovb files or release folders here',
         dropzoneSubtitle:
-          'Supports batch verification of signed CBOR/ZIP archives entirely in-memory',
+          'Supports recursive folder audit and batch verification of signed CBOR/ZIP archives offline',
         reverifyAllButton: 'Re-verify all',
         addFilesButton: 'Add .ovb files',
+        selectFolderButton: 'Select folder',
         historyTitle: 'Session Verification History',
         historyTableAriaLabel: 'Session verification history',
         summaryCounts: (total: number, passed: number, failed: number, pending: number) => {
           const bundleLabel = total === 1 ? '1 bundle' : `${total} bundles`;
           const parts = [bundleLabel, `${passed} verified`, `${failed} failed`];
+          if (skipped > 0) {
+            parts.push(`${skipped} skipped`);
+          }
           if (pending > 0) {
             parts.push(`${pending} pending`);
           }
@@ -813,6 +821,27 @@ export const EN: MessageCatalog = {
         clearHistoryButton: 'Clear history',
         exportJsonButton: 'Export JSON',
         exportCsvButton: 'Export CSV',
+        exportSarifButton: 'Export SARIF',
+        filterTabsAriaLabel: 'Filter bundles by status',
+        filterAll: (count: number) => `All (${count})`,
+        filterVerified: (count: number) => `Verified (${count})`,
+        filterFailed: (count: number) => `Failed (${count})`,
+        filterPending: (count: number) => `Pending (${count})`,
+        searchPlaceholder: 'Search bundles by path…',
+        searchAriaLabel: 'Search bundles by path',
+        noFilterMatches: 'No bundles match the current filter or search query.',
+        intakeLoadedFromFolder: (count: number, rootName: string) =>
+          count === 1
+            ? `Loaded 1 .ovb bundle from ${rootName}`
+            : `Loaded ${count} .ovb bundles from ${rootName}`,
+        intakeLoadedFiles: (count: number) =>
+          count === 1 ? 'Loaded 1 .ovb bundle' : `Loaded ${count} .ovb bundles`,
+        intakeIgnoredFiles: (count: number) =>
+          count === 1 ? '1 non-.ovb file ignored' : `${count} non-.ovb files ignored`,
+        intakeTruncatedDepth: (maxDepth: number) =>
+          `Subdirectories deeper than ${maxDepth} levels were skipped`,
+        intakeTruncatedCount: (maxFiles: number) => `Limited to the first ${maxFiles} .ovb bundles`,
+        intakeNoOvbFound: 'No .ovb bundles were found in the selected folder.',
         staleNotice:
           'The active trust root changed. Prior verification results are stale — re-verify all bundles to evaluate them against the current trust root.',
         staleBadge: 'Stale',
@@ -830,6 +859,7 @@ export const EN: MessageCatalog = {
         statusUntrustedSigner: 'Untrusted signer',
         statusError: 'Invalid file',
         statusCancelled: 'Cancelled',
+        statusSkipped: 'Skipped',
         actionInspect: 'Inspect',
         actionReverify: 'Re-verify',
         actionRemove: 'Remove',
@@ -853,6 +883,7 @@ export const EN: MessageCatalog = {
         announceHistoryCleared: 'Session verification history cleared.',
         announceExportedJson: (filename: string) => `Exported batch JSON report as ${filename}.`,
         announceExportedCsv: (filename: string) => `Exported batch CSV summary as ${filename}.`,
+        announceExportedSarif: (filename: string) => `Exported batch SARIF report as ${filename}.`,
       },
     },
     ggufWorkbench: {
@@ -983,7 +1014,8 @@ export const EN: MessageCatalog = {
     },
     topbar: {
       pillLabel: (profileName: string) => `Trust root: ${profileName}`,
-      pillAriaLabel: (profileName: string) => `Manage trust root profiles (active: ${profileName})`,
+      pillAriaLabel: (profileName: string) =>
+        `Trust root: ${profileName} — manage trust root profiles`,
     },
     summaryBar: {
       label: 'Active trust root:',
@@ -1072,6 +1104,11 @@ export const EN: MessageCatalog = {
       scopeNote:
         'Applies to ML-DSA-65 (.ovb bundle signers) and Ed25519 (legacy JSON attestations).',
       newProfileButton: 'New profile',
+    },
+    view: {
+      readOnlyNotice: 'This built-in preset is read-only. Duplicate it to make changes.',
+      duplicateButton: 'Duplicate as custom profile',
+      duplicateProfileName: (profileName: string) => `${profileName} (Copy)`,
     },
   },
   errors: {

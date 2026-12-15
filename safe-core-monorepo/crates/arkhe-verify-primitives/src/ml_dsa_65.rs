@@ -82,6 +82,8 @@ pub fn parse_ml_dsa_65_public_key(key_bytes: &[u8]) -> Result<MlDsa65PublicKey, 
 
 /// Verifies an ML-DSA-65 signature over `message` with a registered FIPS 204
 /// `context` slice using an already-parsed [`MlDsa65PublicKey`].
+///
+/// Empty (`&[]`) or unregistered contexts are rejected fail-closed.
 pub fn verify_ml_dsa_65_with_public_key(
     public_key: &MlDsa65PublicKey,
     message: &[u8],
@@ -101,15 +103,17 @@ pub fn verify_ml_dsa_65_with_public_key(
 }
 
 /// Parses `public_key_bytes` and verifies an ML-DSA-65 signature over
-/// `message` with an explicit FIPS 204 `context` slice.
+/// `message` with an explicit non-empty FIPS 204 `context` slice.
 pub fn verify_ml_dsa_65(
     message: &[u8],
     signature: &[u8],
     public_key_bytes: &[u8],
     context: &[u8],
 ) -> Result<(), MlDsa65Error> {
+    let registered =
+        Fips204Context::from_bytes(context).ok_or(MlDsa65Error::UnregisteredContext)?;
     let public_key = parse_ml_dsa_65_public_key(public_key_bytes)?;
-    verify_ml_dsa_65_with_public_key(&public_key, message, signature, context)
+    verify_ml_dsa_65_with_public_key(&public_key, message, signature, registered.as_bytes())
 }
 
 #[cfg(test)]
@@ -138,18 +142,26 @@ mod tests {
     }
 
     #[test]
-    fn accepts_valid_signature_across_contexts() {
+    fn accepts_valid_signature_across_registered_contexts_and_rejects_unregistered() {
         let (pk, sk) = deterministic_keypair(7);
         let msg = b"arkhe-verify-primitives-mldsa65";
 
         for ctx in [
             Fips204Context::WormgraphV1.as_bytes(),
             Fips204Context::EvidentialV2.as_bytes(),
+            Fips204Context::AfirV2.as_bytes(),
             Fips204Context::ArkhePqcV1.as_bytes(),
         ] {
             let sig = deterministic_sign(&sk, msg, ctx);
             assert_eq!(verify_ml_dsa_65(msg, &sig, &pk, ctx), Ok(()));
         }
+
+        // Empty FIPS 204 context (&[]) must be rejected fail-closed on both signing and verification.
+        assert_eq!(sk.sign_deterministic(msg, &[]), Err(PqcError::EmptyContext));
+        assert_eq!(
+            verify_ml_dsa_65(msg, &[0u8; ML_DSA_65_SIGNATURE_LEN], &pk, &[]),
+            Err(MlDsa65Error::UnregisteredContext)
+        );
     }
 
     #[test]
@@ -185,7 +197,7 @@ mod tests {
             verify_ml_dsa_65(msg, &sig, &pk, &[]),
             Err(MlDsa65Error::UnregisteredContext)
         );
-        // Context > 255 bytes is rejected cleanly without panicking.
+        // Context > 255 bytes is rejected cleanly as unregistered without panicking.
         assert_eq!(
             verify_ml_dsa_65(msg, &sig, &pk, &[0x41u8; 256]),
             Err(MlDsa65Error::UnregisteredContext)

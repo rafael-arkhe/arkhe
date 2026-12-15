@@ -15,7 +15,7 @@ use arkhe_evidence_client::EvidentialClient;
 use arkhe_geometric_verifier::GeometricVerifier;
 use arkhe_inference::{
     ChatMessage, FinishReason, InferenceEngine, InferenceRequest, SafePromptBuilder,
-    SamplingParams, TokenUsage, ToolCall, TrustLevel,
+    SamplingParams, TokenUsage, ToolCall,
 };
 use arkhe_orcid::OrcidVerification;
 use arkhe_prompt_detector::PromptGuardPolicy;
@@ -641,13 +641,13 @@ where
             let node = &nodes[idx];
             let (node_id, tool_name, tool_res) = item.expect("every spawned task returned");
             let now = Utc::now();
-            let response_text = match tool_res {
+            let (response_text, output_verified) = match tool_res {
                 Ok(out) => {
                     let (screened, allowed) = guard.screen_tool_output(&tool_name, &out);
                     if allowed {
-                        format!("[tool:{tool_name}] {screened}")
+                        (format!("[tool:{tool_name}] {screened}"), true)
                     } else {
-                        screened
+                        (screened, false)
                     }
                 }
                 Err(err) => {
@@ -667,7 +667,10 @@ where
                             reason: err.to_string(),
                         });
                     }
-                    format!("[tool:{tool_name}] [tool:{tool_name} failed] {err}")
+                    (
+                        format!("[tool:{tool_name}] [tool:{tool_name} failed] {err}"),
+                        false,
+                    )
                 }
             };
             let (coord_hex, geometric_ms) = self
@@ -874,7 +877,10 @@ where
 
         // 3. Build messages: trusted system prompt + delimited untrusted memory/DAG outputs + history + node prompt.
         let guard = PromptGuard::new(cfg.prompt_guard.clone());
-        let mut messages = vec![ChatMessage::system(&self.system_prompt)];
+        let mut prompt_builder = SafePromptBuilder::new();
+        prompt_builder
+            .push_system(&self.system_prompt, TrustLevel::TrustedSystem)
+            .map_err(|e| NodeExecError::Fatal(ArkheError::PermissionDenied(e.to_string())))?;
         if !retrieved_entries.is_empty() {
             let mut mem_lines = Vec::new();
             for entry in &retrieved_entries {
@@ -901,9 +907,7 @@ where
                 }
             }
             if !mem_lines.is_empty() {
-                messages.push(ChatMessage::user(&PromptGuard::wrap_untrusted_memory(
-                    &mem_lines.join("\n"),
-                )));
+                prompt_builder.push_untrusted_memory(&mem_lines.join("\n"));
             }
         }
 
@@ -934,20 +938,15 @@ where
                 }
             }
             if !dep_lines.is_empty() {
-                messages.push(ChatMessage::user(&PromptGuard::wrap_untrusted_upstream(
-                    &dep_lines.join("\n"),
-                )));
+                prompt_builder.push_untrusted_upstream(&dep_lines.join("\n"));
             }
         }
 
         {
             let h = history.read().await;
-            prompt_builder
-                .push_history(h.to_vec())
-                .map_err(|e| NodeExecError::Fatal(ArkheError::PermissionDenied(e.to_string())))?;
+            messages.extend(h.to_vec());
         }
-        prompt_builder.push_user(&node.prompt);
-        let mut messages = prompt_builder.build();
+        messages.push(ChatMessage::user(&node.prompt));
 
         // 4. Iterative inference + tool execution loop (up to max_tool_rounds).
         let phase_inf = std::time::Instant::now();

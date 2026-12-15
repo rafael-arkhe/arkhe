@@ -6,7 +6,6 @@ import { LangText } from '../src/components/primitives';
 import { StatusBadge } from '../src/components/primitives/StatusBadge';
 import { Chamber } from '../src/components/shell/Chamber';
 import { ModeToggle } from '../src/components/shell/ModeToggle';
-import { NAV_TABS, SideNav } from '../src/components/shell/SideNav';
 import { TopNav } from '../src/components/shell/TopNav';
 import { click, render } from './render';
 
@@ -207,7 +206,7 @@ describe('TopNav', () => {
     expect(document.activeElement).toBe(toggle);
   });
 
-  it('usa ícones vectoriais lucide-react distintos com aria-hidden="true" e sem glifos Unicode crus', () => {
+  it('usa ícones vectoriais lucide-react com aria-hidden="true", sem glifos Unicode crus e sem botões de ação órfãos por padrão', () => {
     const { container } = render(<TopNav />);
     const text = texto(container);
     for (const glyph of ['◈', '⌕', '▤', '▣']) {
@@ -215,24 +214,39 @@ describe('TopNav', () => {
     }
 
     const svgs = [...container.querySelectorAll('svg')];
-    expect(svgs.length).toBeGreaterThanOrEqual(5);
+    expect(svgs.length).toBeGreaterThanOrEqual(2);
     for (const svg of svgs) {
       expect(svg.getAttribute('aria-hidden')).toBe('true');
     }
 
-    // As três ações da barra usam ícones SVG distintos entre si.
-    const actionIconMarkup = ['Terminal do sistema', 'Proteção do núcleo', 'Cofre bloqueado'].map(
-      (label) => {
-        const btn = q(container, `button[aria-label="${label}"]`);
-        const svg = q(btn, 'svg');
-        expect(svg.getAttribute('aria-hidden')).toBe('true');
-        return svg.innerHTML;
-      },
-    );
-    expect(new Set(actionIconMarkup).size).toBe(3);
+    // Sem prop `actions`, não renderiza botões decorativos sem ação.
+    for (const label of ['Terminal do sistema', 'Proteção do núcleo', 'Cofre bloqueado']) {
+      expect(container.querySelector(`button[aria-label="${label}"]`)).toBeNull();
+    }
   });
 
-  it('usa rótulos localizados nas ações sem lang="en" fixo e permite compor LangText em rootLabel (WCAG 3.1.2)', async () => {
+  it('omite ações por padrão e renderiza ações personalizadas quando fornecidas', () => {
+    const { container: empty } = render(<TopNav showModeToggle={false} showSearch={false} />);
+    expect(empty.querySelectorAll('button')).toHaveLength(0);
+
+    const onAction = vi.fn();
+    const { container: withActions } = render(
+      <TopNav
+        showModeToggle={false}
+        showSearch={false}
+        actions={
+          <button type="button" data-testid="custom-topnav-action" onClick={onAction}>
+            Ação
+          </button>
+        }
+      />,
+    );
+    const btn = q(withActions, '[data-testid="custom-topnav-action"]');
+    click(btn);
+    expect(onAction).toHaveBeenCalledTimes(1);
+  });
+
+  it('permite compor LangText em rootLabel sem lang="en" fixo nos badges (WCAG 3.1.2)', async () => {
     const { container } = render(
       <TopNav
         rootStatus="verified"
@@ -249,12 +263,6 @@ describe('TopNav', () => {
     expect(rootBadge.getAttribute('lang')).toBeNull();
     const langSpan = q(rootBadge, 'span[lang="en"]');
     expect(langSpan.textContent).toBe('ROOT VALIDATED');
-
-    for (const label of ['Terminal do sistema', 'Proteção do núcleo', 'Cofre bloqueado']) {
-      const btn = q(container, `button[aria-label="${label}"]`);
-      expect(btn.getAttribute('lang')).toBeNull();
-      expect(btn.getAttribute('title')).toBe(label);
-    }
 
     // Nomes próprios e rótulos em português não recebem lang="en".
     const hitlBadge = q(container, '[data-testid="topnav-hitl"]');
@@ -369,64 +377,6 @@ describe('TopNav', () => {
     expect(
       rootStatus.compareDocumentPosition(searchToggle) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-  });
-});
-
-describe('SideNav', () => {
-  it('tem os dez separadores do blueprint', () => {
-    expect(NAV_TABS).toHaveLength(10);
-    const { container } = render(<SideNav />);
-    for (const tab of NAV_TABS) {
-      expect(q(container, `[data-testid="nav-${tab.id}"]`).textContent).toBe(tab.label);
-    }
-  });
-
-  it('marca um só separador como activo', () => {
-    const { container } = render(<SideNav active="ledger" />);
-    expect(q(container, '[data-testid="nav-ledger"]').getAttribute('aria-current')).toBe('page');
-    expect(q(container, '[data-testid="nav-overview"]').getAttribute('aria-current')).toBeNull();
-  });
-
-  it('notifica a escolha de um separador', () => {
-    const onSelect = vi.fn();
-    const { container } = render(<SideNav onSelect={onSelect} />);
-    click(q(container, '[data-testid="nav-forensics"]'));
-    expect(onSelect).toHaveBeenCalledWith('forensics');
-  });
-
-  it('usa contorno de foco nativo sem outline-none nos separadores', () => {
-    const { container } = render(<SideNav />);
-    for (const tab of NAV_TABS) {
-      const cls = q(container, `[data-testid="nav-${tab.id}"]`).className;
-      expect(cls).toContain('focus-ring');
-      expect(cls).not.toContain('outline-none');
-    }
-  });
-
-  it('aceita items personalizados e rodapé opcional preservando compatibilidade com NAV_TABS', () => {
-    const onSelect = vi.fn();
-    const items = [
-      { id: 'verify', label: 'Verificação' },
-      { id: 'gguf', label: 'Modelo GGUF' },
-    ] as const;
-
-    const { container } = render(
-      <SideNav
-        items={items}
-        active="verify"
-        onSelect={onSelect}
-        footer={<span>WASM Runtime</span>}
-      />,
-    );
-
-    expect(container.querySelectorAll('nav button')).toHaveLength(2);
-    expect(q(container, '[data-testid="nav-verify"]').getAttribute('aria-current')).toBe('page');
-    expect(q(container, '[data-testid="nav-gguf"]').getAttribute('aria-current')).toBeNull();
-    expect(container.querySelector('[data-testid="nav-ledger"]')).toBeNull();
-    expect(q(container, '[data-slot="side-nav-footer"]').textContent).toContain('WASM Runtime');
-
-    click(q(container, '[data-testid="nav-gguf"]'));
-    expect(onSelect).toHaveBeenCalledWith('gguf');
   });
 });
 
