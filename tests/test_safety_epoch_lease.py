@@ -1,0 +1,276 @@
+"""Unit and adversarial tests for SafetyEpochLease verification in KernelIsolationEngine."""
+
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+LIB_DIR = Path(__file__).resolve().parent.parent / "lib"
+if str(LIB_DIR) not in sys.path:
+    sys.path.insert(0, str(LIB_DIR))
+
+from kernel_isolation_engine import (  # noqa: E402
+    DEFAULT_MAX_CLOCK_SKEW_SECS,
+    SAFETY_EPOCH_LEASE_VERSION,
+    KernelIsolationEngine,
+    RegionStatus,
+    SafetyEpochLease,
+    SafetyEpochLeaseVerifier,
+    SafetyLeaseError,
+    SharedMemoryLeaseBus,
+    ZoneType,
+)
+
+
+def make_lease(
+    *,
+    height: int,
+    epoch_id: int,
+    issued_at: int,
+    ttl_secs: int,
+    key_id: str,
+    private_key: Ed25519PrivateKey,
+    global_estop: bool = False,
+    safety_veto_active: bool = False,
+    local_estop_revoked: bool = False,
+    threshold: int = 1,
+) -> SafetyEpochLease:
+    lease = SafetyEpochLease(
+        version=SAFETY_EPOCH_LEASE_VERSION,
+        epoch_id=epoch_id,
+        juno_block_height=height,
+        juno_block_time_secs=issued_at,
+        juno_block_hash="juno_block_hash_nominal",
+        evm_proof_hash="ab" * 32,
+        global_estop=global_estop,
+        safety_veto_active=safety_veto_active,
+        local_estop_revoked=local_estop_revoked,
+        revocation_reason="local_estop" if local_estop_revoked else None,
+        issued_at_unix_secs=issued_at,
+        ttl_secs=ttl_secs,
+        max_clock_skew_secs=DEFAULT_MAX_CLOCK_SKEW_SECS,
+        threshold=threshold,
+    )
+    lease.sign_with(key_id, private_key)
+    return lease
+
+
+class TestSafetyEpochLease(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.lease_path = Path(self.tmp.name) / "safety_epoch_lease.json"
+        self.bus = SharedMemoryLeaseBus(self.lease_path)
+        self.k1 = Ed25519PrivateKey.from_private_bytes(bytes([0x11]) * 32)
+        self.k2 = Ed25519PrivateKey.from_private_bytes(bytes([0x22]) * 32)
+        self.rogue = Ed25519PrivateKey.from_private_bytes(bytes([0x99]) * 32)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_kernel_isolation_engine_requires_valid_lease_for_clearance_and_recovery(self):
+        verifier = SafetyEpochLeaseVerifier(
+            trusted_keys={"dist-v1": self.k1.public_key()},
+            min_threshold=1,
+            bus=self.bus,
+        )
+        engine = KernelIsolationEngine(lease_verifier=verifier)
+        engine.add_zone("zone-core", ZoneType.CRITICAL, [989, 954])
+
+        # Missing lease fails closed
+        with self.assertRaises(SafetyLeaseError) as ctx:
+            engine.issue_safety_clearance("zone-core", "actuate")
+        self.assertEqual(ctx.exception.code, "UNAVAILABLE")
+
+        # Valid nominal lease allows clearance
+        now = int(time.time())
+        self.bus.write_lease(
+            make_lease(
+                height=100,
+                epoch_id=1,
+                issued_at=now,
+                ttl_secs=30,
+                key_id="dist-v1",
+                private_key=self.k1,
+            )
+        )
+        clearance = engine.issue_safety_clearance("zone-core", "actuate")
+        self.assertTrue(clearance["clearance_seal"].startswith("CLEAR-"))
+        self.assertEqual(clearance["juno_block_height"], 100)
+
+        # Emergency lockdown ALWAYS succeeds even after lease is revoked
+        self.bus.write_lease(
+            make_lease(
+                height=101,
+                epoch_id=2,
+                issued_at=now,
+                ttl_secs=30,
+                key_id="dist-v1",
+                private_key=self.k1,
+                local_estop_revoked=True,
+            )
+        )
+        witness = engine.update_zone_status("zone-core", RegionStatus.LOCKED, "local_estop")
+        self.assertIsNotNone(witness)
+        self.assertEqual(engine.get_zone("zone-core").status, RegionStatus.LOCKED)
+
+        # Recovery back to NOMINAL fails closed while lease is revoked
+        with self.assertRaises(SafetyLeaseError) as ctx:
+            engine.update_zone_status("zone-core", RegionStatus.NOMINAL, "operator")
+        self.assertEqual(ctx.exception.code, "LOCAL_ESTOP_REVOKED")
+
+    def test_adversarial_expired_invalid_sig_unknown_key_veto_replay_and_corrupted(self):
+        verifier = SafetyEpochLeaseVerifier(
+            trusted_keys={
+                "dist-v1": self.k1.public_key(),
+                "dist-v2": self.k2.public_key(),
+            },
+            min_threshold=1,
+            bus=self.bus,
+        )
+        now_unix = 1_700_000_500
+        now_mono = 1000.0
+
+        # Advance watermark to height 500
+        nominal = make_lease(
+            height=500,
+            epoch_id=10,
+            issued_at=now_unix,
+            ttl_secs=10,
+            key_id="dist-v1",
+            private_key=self.k1,
+        )
+        verifier.verify_lease_at(nominal, now_unix, now_mono)
+
+        # 1. Expired wall clock
+        with self.assertRaises(SafetyLeaseError) as ctx:
+            verifier.verify_lease_at(nominal, now_unix + 20, now_mono)
+        self.assertEqual(ctx.exception.code, "EXPIRED_WALL_CLOCK")
+
+        # 2. Expired local monotonic clock (wall clock frozen/stepped back)
+        with self.assertRaises(SafetyLeaseError) as ctx:
+            verifier.verify_lease_at(nominal, now_unix, now_mono + 20.0)
+        self.assertEqual(ctx.exception.code, "EXPIRED_MONOTONIC")
+
+        # 3. Block height replay (499 < 500)
+        replay = make_lease(
+            height=499,
+            epoch_id=11,
+            issued_at=now_unix,
+            ttl_secs=10,
+            key_id="dist-v1",
+            private_key=self.k1,
+        )
+        with self.assertRaises(SafetyLeaseError) as ctx:
+            verifier.verify_lease_at(replay, now_unix, now_mono)
+        self.assertEqual(ctx.exception.code, "BLOCK_HEIGHT_REPLAY")
+
+        # 4. Tampered signature
+        tampered = make_lease(
+            height=501,
+            epoch_id=11,
+            issued_at=now_unix,
+            ttl_secs=10,
+            key_id="dist-v1",
+            private_key=self.k1,
+        )
+        tampered.juno_block_height = 502
+        with self.assertRaises(SafetyLeaseError) as ctx:
+            verifier.verify_lease_at(tampered, now_unix, now_mono)
+        self.assertEqual(ctx.exception.code, "INVALID_SIGNATURE")
+
+        # 5. Unknown key
+        unknown = make_lease(
+            height=502,
+            epoch_id=12,
+            issued_at=now_unix,
+            ttl_secs=10,
+            key_id="rogue-key",
+            private_key=self.rogue,
+        )
+        with self.assertRaises(SafetyLeaseError) as ctx:
+            verifier.verify_lease_at(unknown, now_unix, now_mono)
+        self.assertEqual(ctx.exception.code, "UNKNOWN_KEY")
+
+        # 6. On-chain SAFETY_VETO
+        vetoed = make_lease(
+            height=503,
+            epoch_id=13,
+            issued_at=now_unix,
+            ttl_secs=10,
+            key_id="dist-v1",
+            private_key=self.k1,
+            safety_veto_active=True,
+        )
+        with self.assertRaises(SafetyLeaseError) as ctx:
+            verifier.verify_lease_at(vetoed, now_unix, now_mono)
+        self.assertEqual(ctx.exception.code, "ON_CHAIN_VETO_ACTIVE")
+
+        # 7. Tampered local_estop_revoked (true -> false and false -> true) fails with INVALID_SIGNATURE
+        tampered_unrevoke = make_lease(
+            height=504,
+            epoch_id=14,
+            issued_at=now_unix,
+            ttl_secs=10,
+            key_id="dist-v1",
+            private_key=self.k1,
+            local_estop_revoked=True,
+        )
+        tampered_unrevoke.local_estop_revoked = False
+        with self.assertRaises(SafetyLeaseError) as ctx:
+            verifier.verify_lease_at(tampered_unrevoke, now_unix, now_mono)
+        self.assertEqual(ctx.exception.code, "INVALID_SIGNATURE")
+
+        tampered_revoke = make_lease(
+            height=504,
+            epoch_id=14,
+            issued_at=now_unix,
+            ttl_secs=10,
+            key_id="dist-v1",
+            private_key=self.k1,
+            local_estop_revoked=False,
+        )
+        tampered_revoke.local_estop_revoked = True
+        with self.assertRaises(SafetyLeaseError) as ctx:
+            verifier.verify_lease_at(tampered_revoke, now_unix, now_mono)
+        self.assertEqual(ctx.exception.code, "INVALID_SIGNATURE")
+
+        tampered_reason = make_lease(
+            height=504,
+            epoch_id=14,
+            issued_at=now_unix,
+            ttl_secs=10,
+            key_id="dist-v1",
+            private_key=self.k1,
+            local_estop_revoked=True,
+        )
+        tampered_reason.revocation_reason = "tampered_reason"
+        with self.assertRaises(SafetyLeaseError) as ctx:
+            verifier.verify_lease_at(tampered_reason, now_unix, now_mono)
+        self.assertEqual(ctx.exception.code, "INVALID_SIGNATURE")
+
+        # 8. Legacy v1 lease rejected fail-closed with UNSUPPORTED_VERSION
+        legacy_v1 = make_lease(
+            height=505,
+            epoch_id=15,
+            issued_at=now_unix,
+            ttl_secs=10,
+            key_id="dist-v1",
+            private_key=self.k1,
+        )
+        legacy_v1.version = 1
+        with self.assertRaises(SafetyLeaseError) as ctx:
+            verifier.verify_lease_at(legacy_v1, now_unix, now_mono)
+        self.assertEqual(ctx.exception.code, "UNSUPPORTED_VERSION")
+
+        # 9. Corrupted file on bus
+        self.lease_path.write_text("{corrupt json", encoding="utf-8")
+        with self.assertRaises(SafetyLeaseError) as ctx:
+            verifier.verify_from_bus()
+        self.assertEqual(ctx.exception.code, "CORRUPTED")
+
+
+if __name__ == "__main__":
+    unittest.main()

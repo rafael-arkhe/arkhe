@@ -23,10 +23,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 MANIFEST_REL = Path("zeno_params.json")
-C_HEADER_REL = Path("zeno_params.h")
+C_HEADER_REL = Path("crates/arkhe-safety-kernels-sys/csrc/zeno_params.h")
 LEAN_MODULE_REL = Path("lean-llm-agi/ZenoParams.lean")
-C_SOURCE_REL = Path("zeno_veto.c")
-OBSERVADOR_C_REL = Path("observador_primordial.c")
+C_SOURCE_REL = Path("crates/arkhe-safety-kernels-sys/csrc/zeno_veto.c")
+OBSERVADOR_C_REL = Path("crates/arkhe-safety-kernels-sys/csrc/observador_primordial.c")
 LEAN_PERCOLATION_REL = Path("lean-llm-agi/Percolation.lean")
 
 REQUIRED_KEYS = (

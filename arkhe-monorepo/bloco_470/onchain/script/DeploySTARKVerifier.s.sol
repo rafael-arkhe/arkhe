@@ -9,9 +9,8 @@ import {STARKVerifier} from "../contracts/verifiers/STARKVerifier.sol";
 contract DeploySTARKVerifier is Script {
     /// @notice Rejeita placeholders e verificadores fail-open que aceitem provas forjadas.
     function validateVerifier(STARKVerifier verifier) public view {
-        (bool hasPlaceholderFlag, bytes memory flagData) = address(verifier).staticcall(
-            abi.encodeWithSignature("IS_PLACEHOLDER()")
-        );
+        (bool hasPlaceholderFlag, bytes memory flagData) =
+            address(verifier).staticcall(abi.encodeWithSignature("IS_PLACEHOLDER()"));
         if (hasPlaceholderFlag && flagData.length >= 32 && abi.decode(flagData, (bool))) {
             revert("DeploySTARKVerifier: refusing to deploy placeholder STARKVerifier");
         }

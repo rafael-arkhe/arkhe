@@ -8,28 +8,30 @@
     "shared"
   ],
   "lean_toolchain": "leanprover/lean4:v4.32.0",
+  "abi_version": 2,
   "fixed_point_scale": 1000000,
   "max_safe_fixed": 1000000000000,
   "no_mathlib_kernel": true,
   "no_sorry": true,
   "sources": {
     "AGIKernel.lean": {
-      "sha256": "29da3cc3a82ad263e3f6bd2c3ed762961f1cc79e75ceaa0a20cca71fdae3b7c7"
+      "sha256": "5984bc71cb89ef8d77f0dfc425d543615c2abae0d2df65d07967abfbccc3a8b1"
     },
     "AGIKernelParams.lean": {
-      "sha256": "851a9eb67158d6c42e9f10900b70f9b6b194a2bef797cef006ab1aa199d38348"
+      "sha256": "3db6cce4356150290b6692d697fc38cfb857e0f1371371836c06b58359c3f688"
     },
     "agi_validators.h": {
-      "sha256": "777f92abf39a9b49d1de0569f0d7f9421209c82c6efba4202c70d2454b7d9bab"
+      "sha256": "dbba3849ec48fc43ceaa3223467ba0e8fb65d5df295d93290a10d91eeb3c8e0a"
     },
     "lakefile.toml": {
-      "sha256": "0e72f4cf5236d445b460a674116b60e2c261889e2b5fad3a961a08325d05b6d2"
+      "sha256": "c2dd8e4a6d1d0052ceeb184b054d22644ade34693d8336b03d4849722015d204"
     },
     "lean-toolchain": {
       "sha256": "2773c517aa90b66ea8a2c52bddddf84393157797f8341be0df45294fff7fd32e"
     }
   },
   "exported_symbols": [
+    "arkhe_agi_abi_version",
     "arkhe_agi_fixed_point_scale",
     "arkhe_agi_validate_state",
     "arkhe_agi_validate_transition",
@@ -40,7 +42,10 @@
     "arkhe_agi_validate_preference_consistency",
     "arkhe_agi_validate_meta_generalization",
     "arkhe_agi_validate_causal_intervention",
-    "arkhe_agi_validate_neural_cert"
+    "arkhe_agi_validate_neural_cert",
+    "arkhe_agi_validate_coupled_alignment_step",
+    "arkhe_agi_validate_meta_regret_step",
+    "arkhe_agi_validate_causal_trajectory_step"
   ],
   "targets": {
     "linux-x86_64": {

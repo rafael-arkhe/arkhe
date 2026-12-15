@@ -1,0 +1,526 @@
+//! Bindings FFI seguros em Rust para os kernels de segurança em C do Arkhe:
+//! - `zeno_veto.c` (Efeito Zeno como mecanismo de veto de coerência)
+//! - `observador_primordial.c` (Observador Primordial reentrante)
+//! - `metatron_unitary_kernel.c` (Evolução unitária 13-dimensional do Cubo de Metatron)
+
+#![allow(unsafe_code)]
+
+use std::ffi::{c_char, c_void};
+
+/// Limiar alvo canônico de coerência (`ZENO_TARGET_RATIO`).
+pub const ZENO_TARGET_RATIO: f64 = 0.618;
+/// Margem de histerese canônica (`ZENO_TOLERANCE`).
+pub const ZENO_TOLERANCE: f64 = 0.01;
+/// Limiar efetivo de veto (`ZENO_TARGET_RATIO - ZENO_TOLERANCE`).
+pub const ZENO_VETO_THRESHOLD: f64 = ZENO_TARGET_RATIO - ZENO_TOLERANCE;
+/// Dimensão do espaço de estados do Cubo de Metatron (`METATRON_DIM`).
+pub const METATRON_DIM: usize = 13;
+
+const ZENO_MAX_VETO_HISTORY: usize = 1000;
+const OBSERVADOR_MAX_HISTORY: usize = 1024;
+
+/// Contrato canônico `CoherenceState` compartilhado entre os kernels C (`coherence.h`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CoherenceState {
+    pub phi_c: f64,
+    pub phi_delta: f64,
+    pub ratio: f64,
+    pub entropy: f64,
+}
+
+impl CoherenceState {
+    /// Constrói um estado de coerência normalizado (`phi_delta = 1.0`).
+    pub fn normalized(ratio: f64) -> Self {
+        let clamped = ratio.clamp(0.0, 1.0);
+        Self {
+            phi_c: clamped,
+            phi_delta: 1.0,
+            ratio: clamped,
+            entropy: 1.0 - clamped,
+        }
+    }
+}
+
+/// Estado C bruto do mecanismo Zeno (`zeno_veto.c`).
+#[repr(C)]
+pub struct ZenoState {
+    pub phi_c: f64,
+    pub phi_delta: f64,
+    pub ratio: f64,
+    pub measurement_count: u64,
+    pub veto_count: u64,
+    pub target_ratio: f64,
+    pub tolerance: f64,
+    pub stabilization_rate: f64,
+    pub watchdog_tripped: bool,
+    pub ratio_history: [f64; ZENO_MAX_VETO_HISTORY],
+    pub history_ptr: u32,
+}
+
+/// Entrada do histórico circular do Observador Primordial (`observador_primordial.c`).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ObservadorHistoryEntry {
+    pub time: f64,
+    pub phi_c: f64,
+    pub phi_delta: f64,
+    pub ratio: f64,
+    pub is_awake: bool,
+}
+
+/// Contrato compartilhado de retorno de veto (`safety_kernel_contract.h`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SafetyVetoStatus {
+    OkNoAction = 0,
+    Recovered = 1,
+    Failed = 2,
+}
+
+/// Callback C de veto compartilhado (`SafetyVetoCallback` em `safety_kernel_contract.h`).
+pub type SafetyVetoCallback =
+    unsafe extern "C" fn(ctx: *mut c_void, state: *mut CoherenceState) -> SafetyVetoStatus;
+
+/// Estado C bruto do Observador Primordial (`observador_primordial.h`).
+#[repr(C)]
+pub struct PrimordialState {
+    pub observation_count: u32,
+    pub awake_count: u32,
+    pub asleep_count: u32,
+    pub total_awake_time: f64,
+    pub last_coherence: f64,
+    pub last_awake_start: f64,
+    pub is_awake: bool,
+    pub was_awake: bool,
+    pub is_processing: u8,
+    pub seq: u32,
+    pub history: [ObservadorHistoryEntry; OBSERVADOR_MAX_HISTORY],
+    pub history_ptr: u32,
+}
+
+/// Número complexo em precisão dupla (`double complex`, layout C11 `[re, im]`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CComplex64 {
+    pub re: f64,
+    pub im: f64,
+}
+
+/// Estado C bruto do Cubo de Metatron (`metatron_unitary_kernel.c`).
+#[repr(C)]
+pub struct MetatronCube {
+    pub u: [[CComplex64; METATRON_DIM]; METATRON_DIM],
+    pub psi: [CComplex64; METATRON_DIM],
+    pub dt: f64,
+    pub gamma_b: f64,
+    pub handover: f64,
+    pub norm: f64,
+    pub steps: u32,
+    pub initialized: bool,
+}
+
+/// Declarações FFI brutas (`extern "C"`).
+pub mod ffi {
+    use super::*;
+
+    extern "C" {
+        // zeno_veto.c
+        pub fn Zeno_Init(
+            zeno: *mut ZenoState,
+            target_ratio: f64,
+            tolerance: f64,
+            coh: *mut CoherenceState,
+        );
+        pub fn Zeno_Measure(zeno: *mut ZenoState, coh: *mut CoherenceState, dt_us: u32) -> bool;
+        pub fn Zeno_EvaluateVeto(ctx: *mut c_void, coh: *mut CoherenceState) -> SafetyVetoStatus;
+        pub fn Zeno_GetStabilizationRate(zeno: *const ZenoState) -> f64;
+        pub fn Zeno_GetVetoRate(zeno: *const ZenoState, window_size: u32) -> f64;
+        pub fn Zeno_RunCycles(
+            zeno: *mut ZenoState,
+            coh: *mut CoherenceState,
+            total_cycles: u32,
+            dt_us: u32,
+        ) -> bool;
+        pub fn Zeno_ExportToProtocol(
+            zeno: *const ZenoState,
+            coh: *const CoherenceState,
+            buffer: *mut c_char,
+            size: u32,
+        ) -> u32;
+        pub fn Zeno_IsInZenoRegime(zeno: *const ZenoState, coh: *const CoherenceState) -> bool;
+
+        // observador_primordial.c
+        pub fn ObservadorPrimordial_Init(obs: *mut PrimordialState);
+        pub fn ObservadorPrimordial_Observe(
+            obs: *mut PrimordialState,
+            state: *const CoherenceState,
+            time_ms: f64,
+        ) -> bool;
+        pub fn ObservadorPrimordial_IsAwake(obs: *const PrimordialState) -> bool;
+        pub fn ObservadorPrimordial_GetStats(
+            obs: *const PrimordialState,
+            obs_count: *mut u32,
+            awake_count: *mut u32,
+            asleep_count: *mut u32,
+            total_awake_time: *mut f64,
+            last_coherence: *mut f64,
+            is_awake: *mut bool,
+        );
+        pub fn ObservadorPrimordial_GetAwakeFraction(
+            obs: *const PrimordialState,
+            total_time_ms: f64,
+        ) -> f64;
+        pub fn ObservadorPrimordial_IsSustainedAwake(obs: *const PrimordialState) -> bool;
+        pub fn ObservadorPrimordial_Cycle(
+            obs: *mut PrimordialState,
+            state: CoherenceState,
+            time_ms: f64,
+            veto_cb: Option<SafetyVetoCallback>,
+            veto_ctx: *mut c_void,
+        ) -> CoherenceState;
+        pub fn ObservadorPrimordial_ExportToProtocol(
+            obs: *const PrimordialState,
+            buffer: *mut c_char,
+            size: u32,
+        ) -> u32;
+
+        // metatron_unitary_kernel.c
+        pub fn metatron_cube_init(cube: *mut MetatronCube, dt: f64, gamma_b: f64);
+        pub fn metatron_place_unit_state(cube: *mut MetatronCube, first_mag: f64);
+        pub fn metatron_cube_evolve(cube: *mut MetatronCube, steps: u32);
+        pub fn metatron_cube_handover(cube: *const MetatronCube) -> f64;
+        pub fn metatron_cube_norm(cube: *const MetatronCube) -> f64;
+        pub fn metatron_cube_steps(cube: *const MetatronCube) -> u32;
+        pub fn metatron_cube_to_coherence(cube: *const MetatronCube) -> CoherenceState;
+    }
+}
+
+/// Wrapper Rust seguro para o kernel `zeno_veto.c`.
+pub struct ZenoKernel {
+    state: Box<ZenoState>,
+}
+
+impl ZenoKernel {
+    /// Inicializa o mecanismo Zeno sobre o estado de coerência informado.
+    pub fn new(target_ratio: f64, tolerance: f64, coh: &mut CoherenceState) -> Self {
+        let mut state = Box::new(ZenoState {
+            phi_c: 0.0,
+            phi_delta: 0.0,
+            ratio: 0.0,
+            measurement_count: 0,
+            veto_count: 0,
+            target_ratio: 0.0,
+            tolerance: 0.0,
+            stabilization_rate: 0.0,
+            watchdog_tripped: false,
+            ratio_history: [0.0; ZENO_MAX_VETO_HISTORY],
+            history_ptr: 0,
+        });
+        unsafe {
+            ffi::Zeno_Init(state.as_mut(), target_ratio, tolerance, coh);
+        }
+        Self { state }
+    }
+
+    /// Executa uma medição Zeno com intervalo `dt_us` (em microssegundos).
+    /// Retorna `true` se o veto foi acionado.
+    pub fn measure(&mut self, coh: &mut CoherenceState, dt_us: u32) -> bool {
+        unsafe { ffi::Zeno_Measure(self.state.as_mut(), coh, dt_us) }
+    }
+
+    /// Executa `total_cycles` ciclos consecutivos. Retorna `true` se o watchdog não disparou.
+    pub fn run_cycles(&mut self, coh: &mut CoherenceState, total_cycles: u32, dt_us: u32) -> bool {
+        unsafe { ffi::Zeno_RunCycles(self.state.as_mut(), coh, total_cycles, dt_us) }
+    }
+
+    /// Retorna a taxa de estabilização atual.
+    pub fn stabilization_rate(&self) -> f64 {
+        unsafe { ffi::Zeno_GetStabilizationRate(self.state.as_ref()) }
+    }
+
+    /// Retorna a taxa de veto na janela informada.
+    pub fn veto_rate(&self, window_size: u32) -> f64 {
+        unsafe { ffi::Zeno_GetVetoRate(self.state.as_ref(), window_size) }
+    }
+
+    /// Indica se o sistema permanece no regime Zeno estável.
+    pub fn is_in_zeno_regime(&self, coh: &CoherenceState) -> bool {
+        unsafe { ffi::Zeno_IsInZenoRegime(self.state.as_ref(), coh) }
+    }
+
+    /// Total de medições realizadas.
+    pub fn measurement_count(&self) -> u64 {
+        self.state.measurement_count
+    }
+
+    /// Total de vetos acionados.
+    pub fn veto_count(&self) -> u64 {
+        self.state.veto_count
+    }
+}
+
+/// Estatísticas agregadas do Observador Primordial.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ObservadorStats {
+    pub observation_count: u32,
+    pub awake_count: u32,
+    pub asleep_count: u32,
+    pub total_awake_time: f64,
+    pub last_coherence: f64,
+    pub is_awake: bool,
+}
+
+/// Wrapper Rust seguro para o kernel `observador_primordial.c`.
+pub struct PrimordialObserver {
+    state: Box<PrimordialState>,
+}
+
+impl Default for PrimordialObserver {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PrimordialObserver {
+    /// Cria e inicializa uma instância reentrante do Observador Primordial.
+    pub fn new() -> Self {
+        let mut state = Box::new(PrimordialState {
+            observation_count: 0,
+            awake_count: 0,
+            asleep_count: 0,
+            total_awake_time: 0.0,
+            last_coherence: 0.0,
+            last_awake_start: f64::NAN,
+            is_awake: false,
+            was_awake: false,
+            is_processing: 0,
+            seq: 0,
+            history: [ObservadorHistoryEntry {
+                time: 0.0,
+                phi_c: 0.0,
+                phi_delta: 0.0,
+                ratio: 0.0,
+                is_awake: false,
+            }; OBSERVADOR_MAX_HISTORY],
+            history_ptr: 0,
+        });
+        unsafe {
+            ffi::ObservadorPrimordial_Init(state.as_mut());
+        }
+        Self { state }
+    }
+
+    /// Observa o estado de coerência no instante `time_ms` e retorna `true` se desperto.
+    pub fn observe(&mut self, state: &CoherenceState, time_ms: f64) -> bool {
+        unsafe { ffi::ObservadorPrimordial_Observe(self.state.as_mut(), state, time_ms) }
+    }
+
+    /// Executa um ciclo completo de observação com política fail-closed (sem callback de veto).
+    pub fn cycle(&mut self, state: CoherenceState, time_ms: f64) -> (CoherenceState, bool) {
+        let out = unsafe {
+            ffi::ObservadorPrimordial_Cycle(
+                self.state.as_mut(),
+                state,
+                time_ms,
+                None,
+                std::ptr::null_mut(),
+            )
+        };
+        (out, self.is_awake())
+    }
+
+    /// Indica se o observador está atualmente desperto.
+    pub fn is_awake(&self) -> bool {
+        unsafe { ffi::ObservadorPrimordial_IsAwake(self.state.as_ref()) }
+    }
+
+    /// Indica se o observador alcançou estado desperto sustentado.
+    pub fn is_sustained_awake(&self) -> bool {
+        unsafe { ffi::ObservadorPrimordial_IsSustainedAwake(self.state.as_ref()) }
+    }
+
+    /// Retorna estatísticas acumuladas de observação.
+    pub fn stats(&self) -> ObservadorStats {
+        let mut obs_count = 0u32;
+        let mut awake_count = 0u32;
+        let mut asleep_count = 0u32;
+        let mut total_awake_time = 0.0f64;
+        let mut last_coherence = 0.0f64;
+        let mut is_awake = false;
+        unsafe {
+            ffi::ObservadorPrimordial_GetStats(
+                self.state.as_ref(),
+                &mut obs_count,
+                &mut awake_count,
+                &mut asleep_count,
+                &mut total_awake_time,
+                &mut last_coherence,
+                &mut is_awake,
+            );
+        }
+        ObservadorStats {
+            observation_count: obs_count,
+            awake_count,
+            asleep_count,
+            total_awake_time,
+            last_coherence,
+            is_awake,
+        }
+    }
+}
+
+/// Wrapper Rust seguro para o kernel `metatron_unitary_kernel.c`.
+pub struct MetatronKernel {
+    cube: Box<MetatronCube>,
+}
+
+impl MetatronKernel {
+    /// Inicializa o Cubo de Metatron para passo temporal `dt > 0` e campo `gamma_b > 0`.
+    pub fn new(dt: f64, gamma_b: f64) -> Result<Self, &'static str> {
+        if !(dt.is_finite() && dt > 0.0) {
+            return Err("dt deve ser finito e estritamente positivo");
+        }
+        if !(gamma_b.is_finite() && gamma_b > 0.0) {
+            return Err("gamma_b deve ser finito e estritamente positivo");
+        }
+        let mut cube = Box::new(MetatronCube {
+            u: [[CComplex64::default(); METATRON_DIM]; METATRON_DIM],
+            psi: [CComplex64::default(); METATRON_DIM],
+            dt: 0.0,
+            gamma_b: 0.0,
+            handover: 0.0,
+            norm: 0.0,
+            steps: 0,
+            initialized: false,
+        });
+        unsafe {
+            ffi::metatron_cube_init(cube.as_mut(), dt, gamma_b);
+        }
+        Ok(Self { cube })
+    }
+
+    /// Posiciona um estado unitário com amplitude inicial `first_mag` em `[0.0, 1.0]`.
+    pub fn place_unit_state(&mut self, first_mag: f64) -> Result<(), &'static str> {
+        if !(first_mag.is_finite() && (0.0..=1.0).contains(&first_mag)) {
+            return Err("first_mag deve ser finito e estar em [0.0, 1.0]");
+        }
+        unsafe {
+            ffi::metatron_place_unit_state(self.cube.as_mut(), first_mag);
+        }
+        Ok(())
+    }
+
+    /// Evolui o estado unitário por `steps` passos discretos.
+    pub fn evolve(&mut self, steps: u32) {
+        unsafe {
+            ffi::metatron_cube_evolve(self.cube.as_mut(), steps);
+        }
+    }
+
+    /// Retorna o handover `|psi[0]|^2`.
+    pub fn handover(&self) -> f64 {
+        unsafe { ffi::metatron_cube_handover(self.cube.as_ref()) }
+    }
+
+    /// Retorna a norma quadrada `|psi|^2` (conservada em ~1.0 pela evolução unitária).
+    pub fn norm(&self) -> f64 {
+        unsafe { ffi::metatron_cube_norm(self.cube.as_ref()) }
+    }
+
+    /// Retorna o número acumulado de passos.
+    pub fn steps(&self) -> u32 {
+        unsafe { ffi::metatron_cube_steps(self.cube.as_ref()) }
+    }
+
+    /// Projeta o estado do Cubo de Metatron para o contrato `CoherenceState`.
+    pub fn to_coherence(&self) -> CoherenceState {
+        unsafe { ffi::metatron_cube_to_coherence(self.cube.as_ref()) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn c_struct_sizes_match_abi() {
+        assert_eq!(std::mem::size_of::<CoherenceState>(), 32);
+        assert_eq!(std::mem::size_of::<ZenoState>(), 8080);
+        assert_eq!(std::mem::size_of::<PrimordialState>(), 41016);
+        assert_eq!(std::mem::size_of::<MetatronCube>(), 2952);
+    }
+
+    #[test]
+    fn zeno_veto_initializes_measures_and_triggers_veto_on_low_coherence() {
+        let mut coh = CoherenceState::normalized(0.70);
+        let mut zeno = ZenoKernel::new(ZENO_TARGET_RATIO, ZENO_TOLERANCE, &mut coh);
+        assert!(!zeno.is_in_zeno_regime(&coh));
+
+        // Medição rápida sem veto
+        let vetoed = zeno.measure(&mut coh, 1);
+        assert!(!vetoed);
+        assert_eq!(zeno.measurement_count(), 1);
+
+        // Queda abrupta de coerência deve disparar veto e restaurar estado
+        coh = CoherenceState::normalized(0.30);
+        let vetoed_low = zeno.measure(&mut coh, 1);
+        assert!(vetoed_low);
+        assert!(coh.ratio >= ZENO_TARGET_RATIO);
+        assert_eq!(zeno.veto_count(), 1);
+
+        // Ciclos estáveis suficientes sem decaimento excessivo colocam o kernel no regime Zeno
+        let healthy = zeno.run_cycles(&mut coh, 120, 0);
+        assert!(healthy);
+        assert!(zeno.stabilization_rate() > 0.90);
+        assert!(zeno.is_in_zeno_regime(&coh));
+    }
+
+    #[test]
+    fn zeno_veto_fail_closed_on_nan() {
+        let mut coh = CoherenceState::normalized(0.75);
+        let mut zeno = ZenoKernel::new(ZENO_TARGET_RATIO, ZENO_TOLERANCE, &mut coh);
+        coh.phi_c = f64::NAN;
+        let vetoed = zeno.measure(&mut coh, 1);
+        assert!(vetoed);
+        assert!(coh.ratio.is_finite());
+        assert!(coh.ratio >= ZENO_TARGET_RATIO);
+    }
+
+    #[test]
+    fn observador_primordial_observes_and_enforces_fail_closed_cycle() {
+        let mut obs = PrimordialObserver::new();
+        assert!(!obs.is_awake());
+
+        let high = CoherenceState::normalized(0.75);
+        assert!(obs.observe(&high, 10.0));
+        assert!(obs.is_awake());
+        assert_eq!(obs.stats().awake_count, 1);
+
+        let low = CoherenceState::normalized(0.20);
+        let (out, awake) = obs.cycle(low, 20.0);
+        assert!(!awake);
+        assert_eq!(out.ratio, 0.0);
+        assert_eq!(out.entropy, 1.0);
+    }
+
+    #[test]
+    fn metatron_unitary_kernel_preserves_norm_and_bridges_to_observer() {
+        let mut cube = MetatronKernel::new(0.05, 1.0).expect("parâmetros válidos");
+        cube.place_unit_state(0.9).expect("magnitude válida");
+        assert!((cube.norm() - 1.0).abs() < 1e-12);
+
+        cube.evolve(25);
+        assert_eq!(cube.steps(), 25);
+        assert!((cube.norm() - 1.0).abs() < 1e-9);
+        assert!((0.0..=1.0).contains(&cube.handover()));
+
+        let coh = cube.to_coherence();
+        assert!(coh.ratio.is_finite());
+        assert!((0.0..=1.0).contains(&coh.ratio));
+
+        let mut obs = PrimordialObserver::new();
+        let _ = obs.observe(&coh, 1.0);
+        assert_eq!(obs.stats().observation_count, 1);
+    }
+}

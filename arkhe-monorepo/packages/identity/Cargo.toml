@@ -1,5 +1,5 @@
 [package]
-name = "arkhe-identity"
+name = "arkhe-pqc-identity"
 version = "0.1.0"
 edition = "2021"
 description = "Post-quantum identity derivation for ARKHE — BIP39 → ML-DSA-65 via HKDF-SHA3-256"
@@ -22,6 +22,9 @@ std = [
     "bs58?/std",
 ]
 no_std = []
+# Janela controlada de verificação dual para assinaturas legadas com contexto vazio (&[]).
+# Remoção planejada após 2027-06-30T00:00:00Z. Nunca expõe assinatura com contexto vazio.
+legacy-empty-ctx-verify = []
 flock = ["std", "dep:hex", "hex?/std", "dep:serde", "dep:serde_json", "serde_json?/std"]
 qdrant-resolver = [
     "std",

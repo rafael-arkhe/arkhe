@@ -1,8 +1,0 @@
-[package]
-name = "arkhe-cognition-sdk"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
-
-[dependencies]
-arkhe-core = { git = "https://github.com/rafael-arkhe/arkhe-chain.git", rev = "2cd2b22e0b542139da693bc4baf18cf465951ab1" }

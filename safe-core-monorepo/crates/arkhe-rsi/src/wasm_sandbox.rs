@@ -75,6 +75,9 @@ const SANDBOX_STDOUT_LIMIT_BYTES: usize = 256 * 1024;
 /// spawns — see `src/bin/wasm_sandbox_runner.rs`.
 const RUNNER_BINARY_NAME: &str = "arkhe-rsi-wasm-sandbox-runner";
 
+/// The Rust compilation target required by [`WasmSandboxEvaluator`].
+const WASM_TARGET: &str = "wasm32-wasip1";
+
 /// Runs a candidate artifact's `cargo test` suite inside a wasmtime WASI
 /// sandbox (target `wasm32-wasip1`), in a dedicated child process. See
 /// the module docs for what this does and does not protect against.
@@ -97,6 +100,49 @@ impl WasmSandboxEvaluator {
             build_timeout: Duration::from_secs(120),
             held_out_tests: Vec::new(),
         }
+    }
+
+    /// Creates a [`WasmSandboxEvaluator`] and immediately validates `target_file`,
+    /// the `wasm32-wasip1` Rust target sysroot, and the sandbox runner binary
+    /// (fails closed with [`RsiError::Backend`] if any prerequisite is missing).
+    pub fn try_new(
+        manifest_dir: impl Into<PathBuf>,
+        target_file: impl Into<PathBuf>,
+    ) -> Result<Self, RsiError> {
+        let eval = Self::new(manifest_dir, target_file);
+        eval.validate_ready()?;
+        Ok(eval)
+    }
+
+    /// Validates that `target_file` is permitted, the `wasm32-wasip1` target
+    /// library directory exists in the active `rustc` sysroot, and the
+    /// out-of-process sandbox runner binary is available.
+    pub fn validate_ready(&self) -> Result<(), RsiError> {
+        validate_candidate_target_path(&self.target_file)?;
+
+        let (success, stdout, stderr) = run_with_timeout_env_removed(
+            "rustc",
+            &["--print", "target-libdir", "--target", WASM_TARGET],
+            None,
+            CARGO_ENV_REMOVE,
+            self.build_timeout,
+        )?;
+
+        if !success {
+            return Err(RsiError::Backend(format!(
+                "failed to query `{WASM_TARGET}` target-libdir via `rustc`: {} — install it with `rustup target add {WASM_TARGET}`",
+                summarize_diagnostic(&stderr)
+            )));
+        }
+
+        let libdir = stdout.trim();
+        if libdir.is_empty() || !Path::new(libdir).is_dir() {
+            return Err(RsiError::Backend(format!(
+                "Rust target `{WASM_TARGET}` is not installed (missing target-libdir `{libdir}`) — install it with `rustup target add {WASM_TARGET}`"
+            )));
+        }
+
+        find_runner_binary().map(|_| ())
     }
 
     /// Overrides the fuel budget passed to the sandbox runner (see
@@ -164,7 +210,9 @@ impl WasmSandboxEvaluator {
     /// it (`--no-run`), parsing `--message-format=json` output to find the
     /// produced `.wasm` path — routed through [`run_with_timeout_env_removed`]
     /// with `RUSTFLAGS` and `CARGO_ENCODED_RUSTFLAGS` stripped.
-    /// Returns `Ok(None)` if the build itself failed.
+    /// Returns `Ok(None)` if the candidate code itself failed to compile, or
+    /// `Err(RsiError::Backend(..))` if the failure was caused by missing
+    /// toolchain/target infrastructure or Cargo failing before compilation.
     fn build_test_wasm(
         &self,
         workspace: &Path,
@@ -174,7 +222,7 @@ impl WasmSandboxEvaluator {
             "test",
             "--no-run",
             "--target",
-            "wasm32-wasip1",
+            WASM_TARGET,
             "--message-format=json",
             "--quiet",
         ];
@@ -183,7 +231,7 @@ impl WasmSandboxEvaluator {
             args.push(name);
         }
 
-        let (success, stdout, _stderr) = run_with_timeout_env_removed(
+        let (success, stdout, stderr) = run_with_timeout_env_removed(
             "cargo",
             &args,
             Some(workspace),
@@ -192,7 +240,7 @@ impl WasmSandboxEvaluator {
         )?;
 
         if !success {
-            return Ok(None);
+            return classify_build_failure(&stdout, &stderr);
         }
 
         for line in stdout.lines() {
@@ -247,6 +295,144 @@ impl WasmSandboxEvaluator {
         }
 
         parse_runner_stdout(&stdout)
+    }
+}
+
+/// Classifies a non-zero `cargo test --no-run --target wasm32-wasip1` exit.
+///
+/// Returns `Ok(None)` only when `stdout` contains at least one compiler error
+/// diagnostic (`compiler-message` with `level: "error"`) attributable to the
+/// candidate code itself. Returns `Err(RsiError::Backend(..))` when the
+/// failure indicates a missing target/toolchain (`E0463` for `std`/`core`,
+/// missing `wasm32-wasip1`, linker not found, ICE) or when Cargo failed before
+/// producing any candidate compiler error.
+fn classify_build_failure(stdout: &str, stderr: &str) -> Result<Option<PathBuf>, RsiError> {
+    let mut saw_candidate_compiler_error = false;
+
+    for line in stdout.lines() {
+        let Ok(value) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if value.get("reason").and_then(Value::as_str) != Some("compiler-message") {
+            continue;
+        }
+        let Some(message) = value.get("message") else {
+            continue;
+        };
+        let level = message.get("level").and_then(Value::as_str).unwrap_or("");
+        if !level.starts_with("error") {
+            continue;
+        }
+
+        let code = message
+            .get("code")
+            .and_then(|c| c.get("code"))
+            .and_then(Value::as_str);
+        let text = message.get("message").and_then(Value::as_str).unwrap_or("");
+        let rendered = message
+            .get("rendered")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+
+        if is_infrastructure_compiler_error(level, code, text, rendered) {
+            let detail = if !rendered.trim().is_empty() {
+                summarize_diagnostic(rendered)
+            } else {
+                summarize_diagnostic(text)
+            };
+            return Err(RsiError::Backend(format!(
+                "WASM sandbox build failed due to toolchain/environment error (ensure `rustup target add {WASM_TARGET}`): {detail}"
+            )));
+        }
+
+        saw_candidate_compiler_error = true;
+    }
+
+    if stderr_indicates_infrastructure_error(stderr) {
+        return Err(RsiError::Backend(format!(
+            "WASM sandbox build failed due to toolchain/environment error (ensure `rustup target add {WASM_TARGET}`): {}",
+            summarize_diagnostic(stderr)
+        )));
+    }
+
+    if saw_candidate_compiler_error {
+        return Ok(None);
+    }
+
+    let detail = if !stderr.trim().is_empty() {
+        summarize_diagnostic(stderr)
+    } else if !stdout.trim().is_empty() {
+        summarize_diagnostic(stdout)
+    } else {
+        "no diagnostic output".to_string()
+    };
+    Err(RsiError::Backend(format!(
+        "cargo failed before compiling candidate for `{WASM_TARGET}`: {detail}"
+    )))
+}
+
+fn is_infrastructure_compiler_error(
+    level: &str,
+    code: Option<&str>,
+    text: &str,
+    rendered: &str,
+) -> bool {
+    if level == "error: internal compiler error" {
+        return true;
+    }
+
+    if code == Some("E0463")
+        && (mentions_std_or_core(text)
+            || mentions_std_or_core(rendered)
+            || text.contains(WASM_TARGET)
+            || rendered.contains(WASM_TARGET))
+    {
+        return true;
+    }
+
+    let combined_missing_target = |s: &str| {
+        s.contains(WASM_TARGET)
+            && (s.contains("target may not be installed")
+                || s.contains("not installed")
+                || s.contains("not found")
+                || s.contains("rustup target add")
+                || s.contains("Error loading target specification"))
+    };
+    if combined_missing_target(text) || combined_missing_target(rendered) {
+        return true;
+    }
+
+    if text.contains("linker") && text.contains("not found") {
+        return true;
+    }
+
+    false
+}
+
+fn mentions_std_or_core(s: &str) -> bool {
+    s.contains("`std`") || s.contains("`core`") || s.contains("for std") || s.contains("for core")
+}
+
+fn stderr_indicates_infrastructure_error(stderr: &str) -> bool {
+    stderr.contains(WASM_TARGET)
+        && (stderr.contains("target may not be installed")
+            || stderr.contains("not installed")
+            || stderr.contains("not found")
+            || stderr.contains("rustup target add")
+            || stderr.contains("Error loading target specification"))
+}
+
+fn summarize_diagnostic(text: &str) -> String {
+    let summary: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .take(4)
+        .collect();
+    if summary.is_empty() {
+        "no diagnostic output".to_string()
+    } else {
+        summary.join(" | ")
     }
 }
 
@@ -420,7 +606,7 @@ pub fn run_in_sandbox_process(wasm_path: &Path, fuel: u64) -> Result<SandboxOutc
 
 impl Evaluator for WasmSandboxEvaluator {
     fn evaluate(&self, artifact: &Artifact) -> Result<EvaluationResult, RsiError> {
-        validate_candidate_target_path(&self.target_file)?;
+        self.validate_ready()?;
         let workspace = crate::workspace::isolate(&self.manifest_dir)?;
 
         let target_path = workspace.path().join(&self.target_file);
@@ -582,6 +768,9 @@ mod tests {
         );
         let result = evaluator.evaluate(&artifact).unwrap();
         assert_eq!(result.score, 0.0);
+        assert_eq!(result.metrics.get("build_ok"), Some(&1.0));
+        assert_eq!(result.metrics.get("tests_ok"), Some(&0.0));
+        assert_eq!(result.metrics.get("tests_passed"), Some(&0.0));
     }
 
     #[test]
@@ -771,6 +960,12 @@ mod tests {
 }
 "#,
         );
+        // Ensure the WASI sandbox is actually ready before ignoring the
+        // outcome of evaluate(), so a missing toolchain cannot produce a
+        // false-positive pass.
+        evaluator
+            .validate_ready()
+            .expect("WASM sandbox must be ready before testing infinite loop handling");
         // Whatever the outcome — a timeout Err, or a crash-of-the-child
         // Err, or (if wasmtime's own fuel trap happens to work cleanly
         // this time) a completed Err/Ok — evaluate() must return, not
@@ -791,10 +986,65 @@ mod tests {
             ArtifactKind::Code,
             "pub fn add(a: i32, b: i32) -> i32 { a + b",
         );
-        evaluator.evaluate(&good).unwrap();
-        evaluator.evaluate(&broken).unwrap();
+        let good_res = evaluator.evaluate(&good).unwrap();
+        assert_eq!(good_res.metrics.get("build_ok"), Some(&1.0));
+        assert_eq!(good_res.metrics.get("tests_passed"), Some(&0.0));
+
+        let broken_res = evaluator.evaluate(&broken).unwrap();
+        assert_eq!(broken_res.score, 0.0);
+        assert_eq!(broken_res.metrics.get("build_ok"), Some(&0.0));
 
         let untouched = std::fs::read_to_string(dir.path().join("src/lib.rs")).unwrap();
         assert_eq!(untouched, PLACEHOLDER);
+    }
+
+    #[test]
+    fn classify_build_failure_treats_missing_target_e0463_as_backend_error() {
+        let e0463_std = r#"{"reason":"compiler-message","message":{"code":{"code":"E0463"},"level":"error","message":"can't find crate for `std`","rendered":"error[E0463]: can't find crate for `std`\n  = note: the `wasm32-wasip1` target may not be installed\n  = help: consider downloading the target with `rustup target add wasm32-wasip1`"}}"#;
+        let err =
+            classify_build_failure(e0463_std, "").expect_err("E0463 for std must fail closed");
+        let msg = err.to_string();
+        assert!(
+            matches!(err, RsiError::Backend(_)),
+            "expected RsiError::Backend, got: {err:?}"
+        );
+        assert!(
+            msg.contains("E0463") && msg.contains("wasm32-wasip1"),
+            "expected diagnostic with E0463 and wasm32-wasip1, got: {msg}"
+        );
+
+        let e0463_core = r#"{"reason":"compiler-message","message":{"code":{"code":"E0463"},"level":"error","message":"can't find crate for `core`","rendered":"error[E0463]: can't find crate for `core`"}}"#;
+        let err =
+            classify_build_failure(e0463_core, "").expect_err("E0463 for core must fail closed");
+        assert!(
+            matches!(err, RsiError::Backend(_)),
+            "expected RsiError::Backend, got: {err:?}"
+        );
+    }
+
+    #[test]
+    fn classify_build_failure_treats_candidate_syntax_error_as_ok_none() {
+        let syntax_err = r#"{"reason":"compiler-message","message":{"code":null,"level":"error","message":"this file contains an unclosed delimiter","rendered":"error: this file contains an unclosed delimiter\n --> src/lib.rs:1:36"}}"#;
+        let outcome = classify_build_failure(
+            syntax_err,
+            "error: could not compile `wasm-eval-fixture` (lib test) due to 1 previous error",
+        )
+        .expect("candidate syntax error must not fail closed as backend error");
+        assert!(outcome.is_none());
+    }
+
+    #[test]
+    fn classify_build_failure_treats_cargo_failure_before_compilation_as_backend_error() {
+        let err =
+            classify_build_failure("", "error: failed to parse manifest at `/tmp/Cargo.toml`")
+                .expect_err("cargo failure before candidate compilation must fail closed");
+        assert!(
+            matches!(err, RsiError::Backend(_)),
+            "expected RsiError::Backend, got: {err:?}"
+        );
+        assert!(
+            err.to_string().contains("failed to parse manifest"),
+            "expected stderr summary in error, got: {err}"
+        );
     }
 }

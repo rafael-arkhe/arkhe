@@ -245,6 +245,15 @@ export const PT_BR: MessageCatalog = {
       },
       causeLabel: 'Causa:',
       detailsAriaLabel: 'Detalhes técnicos — resultado da verificação',
+      copyJsonButton: 'Copiar JSON',
+      copiedJsonButton: 'Copiado',
+      downloadJsonButton: 'Baixar JSON',
+      copyJsonSuccessAnnouncement:
+        'Relatório de verificação em JSON copiado para a área de transferência.',
+      copyJsonErrorAnnouncement:
+        'Não foi possível copiar o relatório de verificação em JSON para a área de transferência.',
+      downloadJsonAnnouncement: (filename: string) =>
+        `Relatório de verificação baixado como ${filename}.`,
     },
     ggufForm: {
       title: 'Inspeção de modelo GGUF',
@@ -445,9 +454,9 @@ export const PT_BR: MessageCatalog = {
       sampleUploadButton: 'Enviar seu .ovb',
       dropHint: 'Arraste outro arquivo .ovb para esta área ou use os controles ao lado',
       receiptsUnit: 'recibos',
+      cancelButton: 'Cancelar',
       reverifyButton: 'Reverificar pacote',
       loadAnotherButton: 'Carregar outro .ovb',
-      cancelButton: 'Cancelar',
       dismissErrorAriaLabel: 'Fechar alerta',
       diagnosticDocsAriaLabel: (code: string) => `Abrir documentação de ${code} (abre em nova aba)`,
       recoveryModal: {
@@ -459,11 +468,9 @@ export const PT_BR: MessageCatalog = {
         loadAnotherButton: 'Carregar outro .ovb',
         retryButton: 'Tentar verificação novamente',
       },
-      configureTrustRootButton: 'Configurar raiz de confiança',
       resultsTitle: 'Resultado da Verificação',
       reportLocaleLabel: (locale: string) => `Idioma do relatório: ${locale}`,
       verifyingLabel: 'Verificando pacote localmente…',
-      cancelButton: 'Cancelar',
       retryButton: 'Tentar novamente',
       restartVerifierButton: 'Reiniciar verificador',
       dismissErrorButton: 'Dispensar',
@@ -798,22 +805,38 @@ export const PT_BR: MessageCatalog = {
       receiptTamperAction: 'Adulterar',
       receiptTamperedBadge: 'Adulterado',
       receiptTamperAriaLabel: (receiptPath: string) =>
-        `Simular adulteração de 1 byte em ${receiptPath}`,
+        `Adulterar ${receiptPath} (simular adulteração de 1 byte)`,
       rawJsonTitle: 'Relatório JSON compatível com o CLI',
       rawJsonDescription:
         'Relatório canônico em snake_case equivalente à saída JSON da linha de comando local.',
       noReportPlaceholder: 'Aguardando relatório de verificação local…',
       batch: {
-        dropzoneTitle: 'Solte um ou mais pacotes .ovb aqui ou selecione vários arquivos',
+        dropzoneTitle: 'Solte arquivos .ovb ou pastas de lançamento aqui',
         dropzoneSubtitle:
-          'Suporta verificação em lote de arquivos CBOR/ZIP assinados totalmente em memória',
+          'Suporta auditoria recursiva de pastas e verificação em lote de arquivos CBOR/ZIP assinados totalmente em memória',
         reverifyAllButton: 'Reverificar todos',
         addFilesButton: 'Adicionar arquivos .ovb',
+        selectFolderButton: 'Selecionar pasta',
+        directoryFallbackNotice:
+          'A seleção de pastas não está disponível neste navegador. Use Adicionar arquivos .ovb para selecionar vários pacotes.',
+        workersLabel: 'Processadores',
+        workersAriaLabel: 'Processadores paralelos de verificação',
+        failFastLabel: 'Parar na primeira falha',
+        haltedOnFailure: 'Interrompido por falha',
         historyTitle: 'Histórico de Verificação da Sessão',
         historyTableAriaLabel: 'Histórico de verificação da sessão',
-        summaryCounts: (total: number, passed: number, failed: number, pending: number) => {
+        summaryCounts: (
+          total: number,
+          passed: number,
+          failed: number,
+          pending: number,
+          skipped = 0,
+        ) => {
           const bundleLabel = total === 1 ? '1 pacote' : `${total} pacotes`;
           const parts = [bundleLabel, `${passed} verificados`, `${failed} com falha`];
+          if (skipped > 0) {
+            parts.push(`${skipped} ignorados`);
+          }
           if (pending > 0) {
             parts.push(`${pending} pendentes`);
           }
@@ -825,6 +848,33 @@ export const PT_BR: MessageCatalog = {
         clearHistoryButton: 'Limpar histórico',
         exportJsonButton: 'Exportar JSON',
         exportCsvButton: 'Exportar CSV',
+        exportSarifButton: 'Exportar SARIF',
+        filtersAriaLabel: 'Filtrar fila de lançamento por situação',
+        filterTabsAriaLabel: 'Filtrar pacotes por estado',
+        filterAll: (count: number) => `Todos (${count})`,
+        filterVerified: (count: number) => `Verificados (${count})`,
+        filterPassed: (count: number) => `Aprovados (${count})`,
+        filterFailed: (count: number) => `Com falha (${count})`,
+        filterSkipped: (count: number) => `Ignorados (${count})`,
+        filterPending: (count: number) => `Pendentes (${count})`,
+        searchPlaceholder: 'Buscar pacotes por caminho…',
+        searchAriaLabel: 'Buscar pacotes por caminho',
+        noFilterMatches: 'Nenhum pacote corresponde ao filtro ou à busca atual.',
+        intakeLoadedFromFolder: (count: number, rootName: string) =>
+          count === 1
+            ? `Carregado 1 pacote .ovb de ${rootName}`
+            : `Carregados ${count} pacotes .ovb de ${rootName}`,
+        intakeLoadedFiles: (count: number) =>
+          count === 1 ? 'Carregado 1 pacote .ovb' : `Carregados ${count} pacotes .ovb`,
+        intakeIgnoredFiles: (count: number) =>
+          count === 1
+            ? '1 arquivo que não é .ovb foi ignorado'
+            : `${count} arquivos que não são .ovb foram ignorados`,
+        intakeTruncatedDepth: (maxDepth: number) =>
+          `Subpastas com profundidade maior que ${maxDepth} níveis foram ignoradas`,
+        intakeTruncatedCount: (maxFiles: number) =>
+          `Limitado aos primeiros ${maxFiles} pacotes .ovb`,
+        intakeNoOvbFound: 'Nenhum pacote .ovb foi encontrado na pasta selecionada.',
         staleNotice:
           'A raiz de confiança ativa foi alterada. Os resultados anteriores estão desatualizados — reverifique todos os pacotes para avaliá-los com a raiz de confiança atual.',
         staleBadge: 'Desatualizado',
@@ -843,6 +893,7 @@ export const PT_BR: MessageCatalog = {
         statusUntrustedSigner: 'Signatário não confiável',
         statusError: 'Arquivo inválido',
         statusCancelled: 'Cancelado',
+        statusSkipped: 'Ignorado',
         actionInspect: 'Inspecionar',
         actionReverify: 'Reverificar',
         actionRemove: 'Remover',
@@ -867,6 +918,8 @@ export const PT_BR: MessageCatalog = {
         announceExportedJson: (filename: string) =>
           `Relatório JSON em lote exportado como ${filename}.`,
         announceExportedCsv: (filename: string) => `Resumo CSV em lote exportado como ${filename}.`,
+        announceExportedSarif: (filename: string) =>
+          `Relatório SARIF em lote exportado como ${filename}.`,
       },
     },
     ggufWorkbench: {
@@ -1000,7 +1053,7 @@ export const PT_BR: MessageCatalog = {
     topbar: {
       pillLabel: (profileName: string) => `Raiz de confiança: ${profileName}`,
       pillAriaLabel: (profileName: string) =>
-        `Gerenciar perfis de raiz de confiança (ativo: ${profileName})`,
+        `Raiz de confiança: ${profileName} — gerenciar perfis de raiz de confiança`,
     },
     summaryBar: {
       label: 'Raiz de confiança ativa:',
@@ -1092,6 +1145,12 @@ export const PT_BR: MessageCatalog = {
       scopeNote:
         'Aplica-se aos signatários de pacotes .ovb (ML-DSA-65) e atestações JSON legadas (Ed25519).',
       newProfileButton: 'Novo perfil',
+    },
+    view: {
+      readOnlyNotice:
+        'Esta predefinição integrada é somente leitura. Duplique-a para fazer alterações.',
+      duplicateButton: 'Duplicar como perfil personalizado',
+      duplicateProfileName: (profileName: string) => `${profileName} (Cópia)`,
     },
   },
   errors: {

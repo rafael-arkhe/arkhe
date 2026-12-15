@@ -1,13 +1,190 @@
 [workspace]
 resolver = "2"
 members = [
-    "kernel",
-    "kernel/bindings/python",
-    "kernel/bindings/wasm",
+    # Crates raiz, FFI de segurança em C e proxy
+    "crates/arkhe-safety-kernels-sys",
     "projects/arkhe-sagemaker-proxy",
+    "arkhe-potts",
+    "arkhe-saturon",
+    "arkhe-soc-tlm",
+
+    # safe-core-monorepo (consolidado na raiz)
+    "safe-core-monorepo/crates/arkhe-safe-core",
+    "safe-core-monorepo/crates/arkhe-identity",
+    "safe-core-monorepo/crates/arkhe-pea",
+    "safe-core-monorepo/crates/arkhe-memory",
+    "safe-core-monorepo/crates/arkhe-inference",
+    "safe-core-monorepo/crates/arkhe-session-evaluator",
+    "safe-core-monorepo/crates/arkhe-reflector-agent",
+    "safe-core-monorepo/crates/arkhe-agi-lean-bridge",
+    "safe-core-monorepo/crates/arkhe-agi",
+    "safe-core-monorepo/crates/arkhe-agi-daemon",
+    "safe-core-monorepo/crates/arkhe-cli",
+    "safe-core-monorepo/crates/arkhe-lean-spec-derive",
+    "safe-core-monorepo/crates/arkhe-rate-limit",
+    "safe-core-monorepo/crates/arkhe-bom",
+    "safe-core-monorepo/crates/arkhe-prompt-detector",
+    "safe-core-monorepo/crates/arkhe-hallucination",
+    "safe-core-monorepo/crates/arkhe-rsi-core",
+    "safe-core-monorepo/crates/arkhe-rsi",
+    "safe-core-monorepo/crates/arkhe-web3-security",
+    "safe-core-monorepo/crates/arkhe-pqc-core",
+    "safe-core-monorepo/crates/arkhe-crypto-pqc",
+    "safe-core-monorepo/crates/arkhe-agent-vm",
+    "safe-core-monorepo/crates/arkhe-evidence",
+    "safe-core-monorepo/crates/arkhe-evidence-verify",
+    "safe-core-monorepo/crates/arkhe-evidence-client",
+    "safe-core-monorepo/crates/arkhe-evidence-service",
+    "safe-core-monorepo/crates/arkhe-network",
+    "safe-core-monorepo/crates/arkhe-reasoning",
+    "safe-core-monorepo/crates/arkhe-health-check",
+    "safe-core-monorepo/crates/arkhe-storage",
+    "safe-core-monorepo/crates/arkhe-nostr-anchor",
+    "safe-core-monorepo/crates/arkhe-blossom",
+    "safe-core-monorepo/crates/arkhe-geometric-verifier",
+    "safe-core-monorepo/crates/arkhe-orcid",
+    "safe-core-monorepo/crates/arkhe-mmr",
+    "safe-core-monorepo/crates/arkhe-verify-primitives",
+    "safe-core-monorepo/crates/arkhe-verify-wasm",
+    "safe-core-monorepo/crates/arkhe-verify",
+    "safe-core-monorepo/crates/arkhe-tee",
+    "safe-core-monorepo/crates/arkhe-event-bus",
+    "safe-core-monorepo/crates/arkhe-mcp",
+    "safe-core-monorepo/crates/arkhe-l10n",
+    "safe-core-monorepo/crates/arkhe-federation-proto",
+    "safe-core-monorepo/crates/arkhe-federation-services",
+
+    # arkhe-monorepo (consolidado na raiz)
+    "arkhe-monorepo/packages/arkhe-pqc",
+    "arkhe-monorepo/packages/identity",
+    "arkhe-monorepo/packages/arkhe-mhd",
+    "arkhe-monorepo/packages/arkhe-shadow",
+    "arkhe-monorepo/packages/arkhe-svd",
+    "arkhe-monorepo/packages/arkhe-timechain",
+    "arkhe-monorepo/packages/arkhe-hypergraph",
+    "arkhe-monorepo/packages/arkhe-nostr",
+    "arkhe-monorepo/packages/arkhe-neurogenesis",
+    "arkhe-monorepo/packages/arkhe-recurrency",
+    "arkhe-monorepo/packages/arkhe-recurrency-temporal",
+    "arkhe-monorepo/packages/arkhe-thz-sensor",
+    "arkhe-monorepo/packages/arkhe-buzz-bridge",
+    "arkhe-monorepo/packages/arkhe-actuators",
+    "arkhe-monorepo/packages/arkhe-haselgrove",
+    "arkhe-monorepo/packages/arkhe-ia-dtn",
+    "arkhe-monorepo/packages/arkhe-buzz",
+    "arkhe-monorepo/packages/arkhe-xy-simulator",
+    "arkhe-monorepo/packages/arkhe-avalon-agc",
+    "arkhe-monorepo/packages/arkhe-avalon-bridge",
+    "arkhe-monorepo/packages/arkhe-topology",
+    "arkhe-monorepo/packages/arkhe-reputation",
+    "arkhe-monorepo/packages/arkhe-oam",
+    "arkhe-monorepo/packages/arkhe-tokenization",
+    "arkhe-monorepo/packages/arkhe-incentives",
+    "arkhe-monorepo/packages/arkhe-did",
+    "arkhe-monorepo/packages/arkhe-crystallography",
+    "arkhe-monorepo/packages/arkhe-field",
+    "arkhe-monorepo/packages/arkhe-ecdsa-mitm",
+    "arkhe-monorepo/packages/arkhe-gap",
+    "arkhe-monorepo/packages/arkhe-qhttp",
+    "arkhe-monorepo/packages/arkhe-tzinor",
+    "arkhe-monorepo/packages/arkhe-safe-manifold",
+    "arkhe-monorepo/packages/arkhe-catedral-v152",
+    "arkhe-monorepo/packages/arkhe-pott",
+    "arkhe-monorepo/packages/arkhe-bitcoin",
+    "arkhe-monorepo/packages/arkhe-field-stability",
+    "arkhe-monorepo/packages/arkhe-firmware-consciousness",
+    "arkhe-monorepo/packages/arkhe-lean-bridge",
+    "arkhe-monorepo/packages/arkhe-orchestrator-gate",
+    "arkhe-monorepo/packages/arkhe-gpu",
+    "arkhe-monorepo/packages/arkhe-blink-bridge",
+    "arkhe-monorepo/packages/arkhe-p2p",
+    "arkhe-monorepo/packages/arkhe-aid",
+    "arkhe-monorepo/packages/arkhe-invariant-registry",
+    "arkhe-monorepo/packages/arkhe-epistemic",
+    "arkhe-monorepo/packages/arkhe-block-registry",
+    "arkhe-monorepo/packages/arkhe-xloop",
+    "arkhe-monorepo/packages/arkhe-orbital",
+    "arkhe-monorepo/packages/arkhe-vss",
+    "arkhe-monorepo/packages/arkhe-pacts",
+    "arkhe-monorepo/packages/arkhe-stark",
+    "arkhe-monorepo/packages/arkhe-crypto",
+    "arkhe-monorepo/tests/adversarial",
+
+    # arkhe-spectral (consolidado na raiz)
+    "arkhe-monorepo/arkhe-spectral/crates/spectral-core",
+    "arkhe-monorepo/arkhe-spectral/crates/concept-pca",
+    "arkhe-monorepo/arkhe-spectral/crates/signature-audit",
+]
+
+# Fronteiras de toolchain preservadas e registradas em architecture-registry.toml
+exclude = [
+    "kernel",
+    "arkhe-ui/src-tauri",
+    "verification/arkhe-proof-release",
+    "verification/arkhe-proof-release/loader",
 ]
 
 [workspace.package]
-version = "1.0.0"
-edition = "2024"
-authors = ["Arquiteto ORCID 0009-0005-2697-4668"]
+version = "0.1.0"
+edition = "2021"
+authors = ["Arkhe OS Architects <arkhe@arkhe-os.org>"]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/rafael-arkhe/arkhe"
+
+[workspace.dependencies]
+arkhe-pqc-core = { path = "safe-core-monorepo/crates/arkhe-pqc-core", version = "0.1.0", default-features = false }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+postcard = { version = "1.0", features = ["alloc"] }
+blake3 = "1.5"
+hex = "0.4"
+sha2 = "0.10"
+sha3 = "0.10"
+hkdf = "0.12"
+rand = "0.8"
+chrono = { version = "0.4", features = ["serde"] }
+thiserror = "1.0"
+tracing = "0.1"
+tracing-subscriber = "0.3"
+tokio = { version = "1", features = ["full"] }
+async-trait = "0.1"
+uuid = { version = "1", features = ["v4", "serde"] }
+tempfile = "3.10"
+clap = { version = "4.5", features = ["derive"] }
+regex = "1"
+unicode-normalization = "0.1"
+dashmap = "5.5"
+sled = { version = "0.34" }
+rmp-serde = { version = "1.3" }
+mistralrs = { version = "0.8" }
+candle-core = { version = "0.10.2" }
+candle-nn = { version = "0.10.2" }
+candle-transformers = { version = "0.10.2" }
+llama-cpp-2 = { version = "0.1" }
+syn = { version = "2.0", features = ["full", "extra-traits"] }
+quote = "1.0"
+proc-macro2 = "1.0"
+wasmtime = { version = "36.0.15" }
+ed25519-dalek = { version = "2.2" }
+zeroize = { version = "1.8", features = ["derive"] }
+subtle = "2.6"
+bs58 = "0.5"
+serde-big-array = "0.5"
+nalgebra = { version = "0.33", features = ["serde-serialize"] }
+arkhe-verify-primitives = { path = "safe-core-monorepo/crates/arkhe-verify-primitives", version = "0.1.0" }
+
+[workspace.lints.rust]
+unsafe_code = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = "symbols"
+
+[patch.crates-io]
+hardy-bpv7 = { git = "https://github.com/ricktaylor/hardy.git", rev = "805a8e154489f19555123516748c951254c1d3ca" }

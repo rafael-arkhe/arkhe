@@ -1,9 +1,13 @@
-import { DiagnosticText } from '@arkhe/ui';
-import { Check, ChevronDown, ChevronRight, Copy, X } from 'lucide-react';
+import { DiagnosticText, DigestField } from '@arkhe/ui';
+import { Check, ChevronDown, ChevronRight, X } from 'lucide-react';
 import { useMemo } from 'react';
 
 import type { MessageCatalog } from '../i18n/types';
-import { resolveOvbCheckLabel, resolveOvbDiagnostic } from './ovb-diagnostics';
+import {
+  OvbDiagnosticCodeDisclosure,
+  resolveOvbCheckLabel,
+  resolveOvbDiagnostic,
+} from './ovb-diagnostics';
 import { resolveOvbPhaseLabel } from './ovb-phase-label';
 import type { OvbPhaseReport, OvbReceiptSummary } from './verify-protocol';
 
@@ -16,6 +20,8 @@ export interface OvbPhaseAccordionProps {
   copiedKey: string | null;
   catalog: MessageCatalog;
   failTone?: 'warning' | 'error';
+  /** Controls testid naming for compatibility between standalone and console layouts. */
+  testIdStyle?: 'accordion' | 'console';
   onTogglePhase: (phaseNumber: number) => void;
   onToggleFailedOnly: (checked: boolean) => void;
   onCopy: (key: string, value: string, label: string) => void;
@@ -39,6 +45,7 @@ export function OvbPhaseAccordion({
   copiedKey,
   catalog,
   failTone = 'error',
+  testIdStyle = 'accordion',
   onTogglePhase,
   onToggleFailedOnly,
   onCopy,
@@ -73,7 +80,11 @@ export function OvbPhaseAccordion({
               className="ovb-phase__trigger"
               aria-expanded={isExpanded}
               aria-controls={panelId}
-              data-testid={`ovb-phase-${phase.number}-toggle`}
+              data-testid={
+                testIdStyle === 'console'
+                  ? `ovb-phase-toggle-${phase.number}`
+                  : `ovb-phase-${phase.number}-toggle`
+              }
               onClick={() => onTogglePhase(phase.number)}
             >
               <span className="ovb-phase__heading">
@@ -134,7 +145,10 @@ export function OvbPhaseAccordion({
                         }`}
                         role="status"
                       >
-                        <span className="ovb-phase__error-text">
+                        <span
+                          className="ovb-phase__error-text"
+                          data-testid={`ovb-phase-${phase.number}-error-text`}
+                        >
                           {resolvedPhaseError.isFallback ? (
                             <DiagnosticText message={resolvedPhaseError.text} catalog={catalog} />
                           ) : (
@@ -142,14 +156,22 @@ export function OvbPhaseAccordion({
                           )}
                         </span>
                         {resolvedPhaseError.code && (
-                          <span className="ovb-diag-ref">
-                            <code
-                              className="ovb-diag-code"
-                              data-testid={`ovb-phase-${phase.number}-code`}
-                            >
-                              {resolvedPhaseError.code}
-                            </code>
-                          </span>
+                          <OvbDiagnosticCodeDisclosure
+                            code={resolvedPhaseError.code}
+                            docsUrl={resolvedPhaseError.docsUrl}
+                            catalog={catalog}
+                            codeTestId={`ovb-phase-${phase.number}-code`}
+                            refTestId={`ovb-phase-${phase.number}-ref`}
+                            testIdPrefix={`ovb-phase-${phase.number}`}
+                            copied={copiedKey === `phase-code-${phase.number}`}
+                            onCopy={() =>
+                              onCopy(
+                                `phase-code-${phase.number}`,
+                                resolvedPhaseError.code ?? '',
+                                resolvedPhaseError.code ?? '',
+                              )
+                            }
+                          />
                         )}
                       </div>
                     )}
@@ -157,7 +179,11 @@ export function OvbPhaseAccordion({
                     {(phase.checks ?? []).length > 0 ? (
                       <ul
                         className="ovb-checks-list"
-                        data-testid={`ovb-phase-${phase.number}-checks`}
+                        data-testid={
+                          testIdStyle === 'console'
+                            ? `ovb-phase-checks-${phase.number}`
+                            : `ovb-phase-${phase.number}-checks`
+                        }
                       >
                         {(phase.checks ?? []).map((check) => {
                           const resolvedCheckLabel = resolveOvbCheckLabel(check, catalog);
@@ -196,7 +222,10 @@ export function OvbPhaseAccordion({
                               {(resolvedDetail || diagCode) && (
                                 <div className="ovb-check-row__detail-row">
                                   {resolvedDetail && (
-                                    <p className="ovb-check-row__detail">
+                                    <p
+                                      className="ovb-check-row__detail"
+                                      data-testid={`ovb-check-${check.id}-detail`}
+                                    >
                                       {resolvedDetail.isFallback ? (
                                         <DiagnosticText
                                           message={resolvedDetail.text}
@@ -208,9 +237,18 @@ export function OvbPhaseAccordion({
                                     </p>
                                   )}
                                   {diagCode && (
-                                    <span className="ovb-diag-ref">
-                                      <code className="ovb-diag-code">{diagCode}</code>
-                                    </span>
+                                    <OvbDiagnosticCodeDisclosure
+                                      code={diagCode}
+                                      docsUrl={resolvedDetail?.docsUrl}
+                                      catalog={catalog}
+                                      codeTestId={`ovb-check-${check.id}-code`}
+                                      refTestId={`ovb-check-${check.id}-ref`}
+                                      testIdPrefix={`ovb-check-${check.id}`}
+                                      copied={copiedKey === `check-code-${check.id}`}
+                                      onCopy={() =>
+                                        onCopy(`check-code-${check.id}`, diagCode, diagCode)
+                                      }
+                                    />
                                   )}
                                 </div>
                               )}
@@ -251,8 +289,6 @@ export function OvbPhaseAccordion({
                         ) : (
                           <ul className="ovb-receipts-list">
                             {visibleReceipts.map((receipt) => {
-                              const actualKey = `receipt-actual-${receipt.index}`;
-                              const expectedKey = `receipt-expected-${receipt.index}`;
                               const hasMismatch =
                                 receipt.expectedBlake3Hex !== null &&
                                 receipt.expectedBlake3Hex !== receipt.blake3Hex;
@@ -295,48 +331,35 @@ export function OvbPhaseAccordion({
                                   <div className="ovb-receipt-row__digests">
                                     {receipt.expectedBlake3Hex !== null && (
                                       <div className="ovb-receipt-digest">
-                                        <div className="ovb-receipt-digest__text">
-                                          <span className="ovb-receipt-digest__label">
-                                            {catalog.app.ovb.receiptExpectedLabel}:
-                                          </span>
-                                          <code
-                                            className={`ovb-receipt-digest__value ${
-                                              hasMismatch
-                                                ? 'ovb-receipt-digest__value--expected'
-                                                : ''
-                                            }`}
-                                            title={`blake3:${receipt.expectedBlake3Hex}`}
-                                            data-testid={`ovb-receipt-expected-${receipt.index}`}
-                                          >
-                                            {receipt.ok
-                                              ? formatShortReceiptHex(receipt.expectedBlake3Hex)
-                                              : `blake3:${receipt.expectedBlake3Hex}`}
-                                          </code>
-                                        </div>
-                                        <button
-                                          type="button"
-                                          className="ovb-icon-btn"
-                                          data-testid={`btn-copy-receipt-expected-${receipt.index}`}
-                                          aria-label={catalog.app.ovb.copyDigestAriaLabel(
-                                            `${receiptTag} (${catalog.app.ovb.receiptExpectedLabel})`,
-                                          )}
-                                          title={catalog.app.ovb.copyDigestAriaLabel(
-                                            `${receiptTag} (${catalog.app.ovb.receiptExpectedLabel})`,
-                                          )}
-                                          onClick={() =>
-                                            onCopy(
-                                              expectedKey,
-                                              receipt.expectedBlake3Hex ?? '',
-                                              `${receiptTag} (${catalog.app.ovb.receiptExpectedLabel})`,
-                                            )
+                                        <span className="ovb-receipt-digest__label">
+                                          {catalog.app.ovb.receiptExpectedLabel}:
+                                        </span>
+                                        <DigestField
+                                          value={receipt.expectedBlake3Hex}
+                                          label={`${receiptTag} (${catalog.app.ovb.receiptExpectedLabel})`}
+                                          layout="compact"
+                                          prefix="blake3"
+                                          formatCollapsed={formatShortReceiptHex}
+                                          formatExpanded={(hex) => `blake3:${hex}`}
+                                          defaultRevealed={!receipt.ok}
+                                          catalog={catalog}
+                                          className="ovb-receipt-digest__field"
+                                          valueTestId={
+                                            testIdStyle === 'console'
+                                              ? `ovb-phase-receipt-expected-${receipt.index}`
+                                              : `ovb-receipt-expected-${receipt.index}`
                                           }
-                                        >
-                                          {copiedKey === expectedKey ? (
-                                            <Check size={14} strokeWidth={2} aria-hidden="true" />
-                                          ) : (
-                                            <Copy size={14} strokeWidth={1.75} aria-hidden="true" />
-                                          )}
-                                        </button>
+                                          revealButtonTestId={
+                                            testIdStyle === 'console'
+                                              ? `btn-reveal-phase-receipt-expected-${receipt.index}`
+                                              : `btn-reveal-receipt-expected-${receipt.index}`
+                                          }
+                                          copyButtonTestId={
+                                            testIdStyle === 'console'
+                                              ? `btn-copy-phase-receipt-expected-${receipt.index}`
+                                              : `btn-copy-receipt-expected-${receipt.index}`
+                                          }
+                                        />
                                       </div>
                                     )}
 
@@ -347,48 +370,36 @@ export function OvbPhaseAccordion({
                                           : ''
                                       }`}
                                     >
-                                      <div className="ovb-receipt-digest__text">
-                                        <span className="ovb-receipt-digest__label">
-                                          {catalog.app.ovb.receiptActualLabel}:
-                                        </span>
-                                        <code
-                                          className={`ovb-receipt-digest__value ${
-                                            hasMismatch || !receipt.ok
-                                              ? 'ovb-receipt-digest__value--error'
-                                              : ''
-                                          }`}
-                                          title={`blake3:${receipt.blake3Hex}`}
-                                          data-testid={`ovb-receipt-actual-${receipt.index}`}
-                                        >
-                                          {receipt.ok
-                                            ? formatShortReceiptHex(receipt.blake3Hex)
-                                            : `blake3:${receipt.blake3Hex}`}
-                                        </code>
-                                      </div>
-                                      <button
-                                        type="button"
-                                        className="ovb-icon-btn"
-                                        data-testid={`btn-copy-receipt-actual-${receipt.index}`}
-                                        aria-label={catalog.app.ovb.copyDigestAriaLabel(
-                                          `${receiptTag} (${catalog.app.ovb.receiptActualLabel})`,
-                                        )}
-                                        title={catalog.app.ovb.copyDigestAriaLabel(
-                                          `${receiptTag} (${catalog.app.ovb.receiptActualLabel})`,
-                                        )}
-                                        onClick={() =>
-                                          onCopy(
-                                            actualKey,
-                                            receipt.blake3Hex,
-                                            `${receiptTag} (${catalog.app.ovb.receiptActualLabel})`,
-                                          )
+                                      <span className="ovb-receipt-digest__label">
+                                        {catalog.app.ovb.receiptActualLabel}:
+                                      </span>
+                                      <DigestField
+                                        value={receipt.blake3Hex}
+                                        label={`${receiptTag} (${catalog.app.ovb.receiptActualLabel})`}
+                                        layout="compact"
+                                        prefix="blake3"
+                                        formatCollapsed={formatShortReceiptHex}
+                                        formatExpanded={(hex) => `blake3:${hex}`}
+                                        defaultRevealed={!receipt.ok}
+                                        mismatch={hasMismatch || !receipt.ok}
+                                        catalog={catalog}
+                                        className="ovb-receipt-digest__field"
+                                        valueTestId={
+                                          testIdStyle === 'console'
+                                            ? `ovb-phase-receipt-actual-${receipt.index}`
+                                            : `ovb-receipt-actual-${receipt.index}`
                                         }
-                                      >
-                                        {copiedKey === actualKey ? (
-                                          <Check size={14} strokeWidth={2} aria-hidden="true" />
-                                        ) : (
-                                          <Copy size={14} strokeWidth={1.75} aria-hidden="true" />
-                                        )}
-                                      </button>
+                                        revealButtonTestId={
+                                          testIdStyle === 'console'
+                                            ? `btn-reveal-phase-receipt-actual-${receipt.index}`
+                                            : `btn-reveal-receipt-actual-${receipt.index}`
+                                        }
+                                        copyButtonTestId={
+                                          testIdStyle === 'console'
+                                            ? `btn-copy-phase-receipt-actual-${receipt.index}`
+                                            : `btn-copy-receipt-actual-${receipt.index}`
+                                        }
+                                      />
                                     </div>
                                   </div>
 
@@ -406,7 +417,11 @@ export function OvbPhaseAccordion({
                                       <div className="ovb-receipt-row__error-row">
                                         <p
                                           className="ovb-receipt-row__error"
-                                          data-testid={`ovb-receipt-error-${receipt.index}`}
+                                          data-testid={
+                                            testIdStyle === 'console'
+                                              ? `ovb-phase-receipt-error-${receipt.index}`
+                                              : `ovb-receipt-error-${receipt.index}`
+                                          }
                                         >
                                           {resolvedReceiptError.isFallback ? (
                                             <DiagnosticText

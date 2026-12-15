@@ -24,11 +24,7 @@ contract STARKVerifier {
         revert("STARKVerifier: uninitialized placeholder");
     }
 
-    function verify(bytes calldata, bytes calldata)
-        external
-        pure
-        returns (bool)
-    {
+    function verify(bytes calldata, bytes calldata) external pure returns (bool) {
         revert("STARKVerifier: uninitialized placeholder");
     }
 }
