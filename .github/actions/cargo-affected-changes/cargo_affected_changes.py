@@ -21,11 +21,12 @@ import os
 import re
 import subprocess
 import sys
-import tomllib
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+import tomllib
 
 ZERO_SHA = "0" * 40
 ALWAYS_AFFECTED_EVENTS = frozenset({"workflow_dispatch", "schedule", "workflow_call"})
