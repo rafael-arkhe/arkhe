@@ -5,7 +5,6 @@ use crate::judge::{SanitizedTrajectory, SessionJudge, FAIL_CLOSED_SCORE_CAP};
 use crate::types::*;
 use crate::validation_detector::ValidationDetector;
 use arkhe_prompt_detector::{SemanticInjectionClassifier, DEFAULT_SEMANTIC_CLASSIFIER_TIMEOUT};
-use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 use tracing::{info, warn};
@@ -149,7 +148,6 @@ impl SessionEvaluator {
         )
         .await;
         let injection_tainted = sanitized.injection_tainted;
-        let valid_turn_ids: HashSet<&str> = sanitized.turns.iter().map(|t| t.id.as_str()).collect();
 
         // Estágio 2 — juiz semântico fora de banda com validação dual-gate
         match &self.judge {
@@ -183,18 +181,6 @@ impl SessionEvaluator {
                         audit_rationale = Some(verdict.rationale);
                     }
                 },
-                Err(err) => {
-                    warn!(
-                        session = %trajectory.id,
-                        error = %err,
-                        "Stage 2 judge failed; applying fail-closed cap"
-                    );
-                    judge_failed_closed = true;
-                    contra_score = 0.0;
-                    contra_details = "Estágio 2 indisponível (falha fechada aplicada).".to_string();
-                    contra_evidence.push(format!("Falha fechada do juiz: {err}"));
-                    audit_rationale = Some(format!("stage2_fail_closed: {err}"));
-                }
                 Err(err) => {
                     warn!(
                         session = %trajectory.id,
