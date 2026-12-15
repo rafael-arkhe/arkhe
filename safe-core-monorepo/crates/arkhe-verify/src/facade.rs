@@ -289,6 +289,7 @@ pub fn verify_receipt_envelope_with_policy(
             .map(|key: [u8; 32]| trust_root.contains(&key))
             .unwrap_or(false),
         arkhe_verify_primitives::SuiteId::MlDsa44 => false,
+        arkhe_verify_primitives::SuiteId::SlhDsaSha2_128s => false,
     };
 
     if let Err(err) = policy.require_allowed(envelope.suite) {
