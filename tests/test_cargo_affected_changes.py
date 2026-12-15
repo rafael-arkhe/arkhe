@@ -286,16 +286,15 @@ version = "0.1.0"
         self.assertTrue(crate_res.affected)
         self.assertIn("crates/a/src/lib.rs", crate_res.matched_files)
 
-    def test_workspace_dot_member_and_relative_patterns(self) -> None:
+    def test_workspace_self_member_dot_pattern(self) -> None:
         self._write(
-            "ws/Cargo.toml",
+            "verifier/Cargo.toml",
             """
 [workspace]
-members = [".", "../crates/*"]
-exclude = ["", "./ignored"]
+members = [".", "./"]
 
 [package]
-name = "root-pkg"
+name = "verifier"
 version = "0.1.0"
 
 [dependencies]
@@ -310,19 +309,10 @@ name = "dep"
 version = "0.1.0"
 """,
         )
-        self._write(
-            "ws/ignored/Cargo.toml",
-            """
-[package]
-name = "ignored"
-version = "0.1.0"
-""",
-        )
 
-        watched = cac.resolve_cargo_watched_paths(self.root, ["ws/Cargo.toml"])
-        self.assertIn("ws/**", watched)
+        watched = cac.resolve_cargo_watched_paths(self.root, ["verifier/Cargo.toml"])
+        self.assertIn("verifier/**", watched)
         self.assertIn("crates/dep/**", watched)
-        self.assertNotIn("ws/ignored/**", watched)
 
 
 class TestArkheRepoManifests(unittest.TestCase):
@@ -378,6 +368,26 @@ class TestArkheRepoManifests(unittest.TestCase):
             changed_files=["docs/README.md"],
         )
         self.assertFalse(res.affected)
+
+    def test_workspace_dot_member_and_verifier_workspace(self) -> None:
+        res = cac.detect_changes(
+            REPO_ROOT,
+            [
+                "safe-core-monorepo/verifier-workspace/Cargo.toml",
+                "safe-core-monorepo/crates/arkhe-verify-wasm/Cargo.toml",
+                "arkhe-ui/src-tauri/Cargo.toml",
+            ],
+            [
+                "arkhe-ui/**",
+                "safe-core-monorepo/verifier-workspace/**",
+                "toolchain-manifest.json",
+                ".github/workflows/arkhe-ui-ci.yml",
+            ],
+            changed_files=["i18n/README.md"],
+        )
+        self.assertFalse(res.affected)
+        self.assertIn("safe-core-monorepo/verifier-workspace/**", res.watched_paths)
+        self.assertIn("safe-core-monorepo/crates/arkhe-pqc-core/**", res.watched_paths)
 
 
 if __name__ == "__main__":

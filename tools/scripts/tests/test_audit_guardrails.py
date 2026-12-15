@@ -43,7 +43,7 @@ class TestAuditGuardrailsCargoAndConflicts(unittest.TestCase):
                         "[build-dependencies]",
                         'cc = { version = "1.0", optional = true }',
                         "",
-                        '[target.\'cfg(not(target_arch = "wasm32"))\'.dependencies]',
+                        "[target.'cfg(not(target_arch = \"wasm32\"))'.dependencies]",
                         'risc0-binfmt = { version = "3.0.6", optional = true }',
                         "",
                         "[features]",

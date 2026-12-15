@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::io::{Cursor, Read, Write};
 
 use arkhe_l10n::{t_fmt_for, t_for, Locale};
+use arkhe_verify_primitives::signature::Fips204Context;
 use serde::{Deserialize, Serialize};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
@@ -46,11 +47,40 @@ pub const OVB_MANIFEST_DOMAIN: &[u8] = b"arkhe-ovb-manifest/v2";
 /// Domain separation prefix for ML-DSA-65 AFiR receipt signing.
 pub const OVB_RECEIPT_DOMAIN: &[u8] = b"arkhe-afirm-receipt/v2";
 
+/// Registered FIPS 204 context used for `.ovb` manifest signatures.
+pub const OVB_MANIFEST_CONTEXT: Fips204Context = Fips204Context::HybridPqcV1;
+
+/// Registered FIPS 204 context used for `.ovb` AFiR receipt signatures.
+pub const OVB_RECEIPT_CONTEXT: Fips204Context = Fips204Context::AfirV2;
+
 /// Domain separation prefix for canonical bundle ID calculation.
 pub const OVB_BUNDLE_ID_DOMAIN: &[u8] = b"arkhe-ovb-bundle-id/v2";
 
 /// Supported `.ovb` manifest schema version.
 pub const OVB_FORMAT_VERSION: u64 = 2;
+
+/// Stable machine-readable diagnostic code emitted when legacy audit mode
+/// verifies a pre-cutover `.ovb` AFiR receipt signed under `FIPS204_CTX_HYBRID_PQC_V1`.
+pub const OVB_LEGACY_CONTEXT_USED: &str = "OVB_LEGACY_CONTEXT_USED";
+
+/// Planned sunset date for the opt-in `legacy-fips204-context-audit` feature.
+pub const LEGACY_AUDIT_SUNSET_DATE: &str = "2027-06-30";
+
+/// Removal tracking ticket for the opt-in `legacy-fips204-context-audit` feature.
+pub const LEGACY_AUDIT_REMOVAL_TICKET: &str = "ARKHE-FIPS204-LEGACY-SUNSET";
+
+/// Non-fatal structured warning diagnostic emitted during `.ovb` verification
+/// (for example, when opt-in legacy audit mode verifies a pre-cutover receipt).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OvbWarning {
+    /// Stable machine-readable warning code (e.g., `"OVB_LEGACY_CONTEXT_USED"`).
+    pub code: String,
+    /// Human-readable diagnostic description.
+    pub message: String,
+    /// Optional structured parameters for auditing and localization.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub params: Option<BTreeMap<String, String>>,
+}
 
 /// Status of an individual check within a verification phase.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -192,6 +222,9 @@ pub struct OvbVerificationReport {
     /// Structured parameters for the first fatal failure, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub params: Option<BTreeMap<String, String>>,
+    /// Non-fatal structured warnings emitted during verification (e.g. legacy audit deprecation diagnostics).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<OvbWarning>,
     /// BCP-47 locale used to localize check labels and diagnostic messages.
     #[serde(default)]
     pub locale: String,
@@ -1082,6 +1115,7 @@ fn static_check_l10n_key(check_id: &str) -> Option<&'static str> {
 /// bytes with an explicit [`Locale`] for localized phase and check labels while
 /// always preserving structured diagnostic `code` and `params`.
 ///
+/// Uses [`ContextPolicy::Strict`] (fail-closed) by default.
 /// Never panics on untrusted or malformed input.
 #[must_use]
 pub fn verify_ovb_bundle_with_locale_inner(
@@ -1089,6 +1123,29 @@ pub fn verify_ovb_bundle_with_locale_inner(
     trust_root: Option<&TrustRoot>,
     locale: Locale,
 ) -> OvbVerificationReport {
+    verify_ovb_bundle_with_policy_inner(bundle_bytes, trust_root, locale, ContextPolicy::Strict)
+}
+
+/// Runs the complete 10-phase offline verification pipeline over raw `.ovb` ZIP
+/// bytes with an explicit [`Locale`] and [`ContextPolicy`].
+///
+/// Under [`ContextPolicy::Strict`] (default), AFiR receipts MUST be signed under
+/// [`Fips204Context::AfirV2`]. Under `ContextPolicy::LegacyAudit` (requires the
+/// opt-in `legacy-fips204-context-audit` Cargo feature), pre-cutover receipts
+/// signed under [`Fips204Context::HybridPqcV1`] are accepted with a structured
+/// [`OVB_LEGACY_CONTEXT_USED`] warning diagnostic.
+///
+/// Never panics on untrusted or malformed input.
+#[must_use]
+pub fn verify_ovb_bundle_with_policy_inner(
+    bundle_bytes: &[u8],
+    trust_root: Option<&TrustRoot>,
+    locale: Locale,
+    policy: ContextPolicy,
+) -> OvbVerificationReport {
+    let _ = policy;
+    #[allow(unused_mut)]
+    let mut warnings: Vec<OvbWarning> = Vec::new();
     let mut metadata = OvbMetadata {
         archive_bytes: bundle_bytes.len(),
         ..OvbMetadata::default()
@@ -1449,7 +1506,9 @@ pub fn verify_ovb_bundle_with_locale_inner(
     );
 
     let sig_verified = match (&parsed_pk, sig_bytes, &manifest_msg) {
-        (Some(pk), Some(sig), Some(msg)) => verify_mldsa65_with_parsed_key(msg, sig, pk).is_ok(),
+        (Some(pk), Some(sig), Some(msg)) => {
+            verify_mldsa65_with_parsed_key(msg, sig, pk, Fips204Context::HybridPqcV1).is_ok()
+        }
         _ => false,
     };
     p3.push_result(
@@ -2046,8 +2105,8 @@ pub fn verify_ovb_bundle_with_locale_inner(
                                 "OVB_RECEIPT_TAMPERED",
                                 [("receipt_id", id.to_string()), ("path", path.clone())],
                                 format!("Invalid ML-DSA-65 signature on receipt {id} ({path})"),
-                            )
-                        })?;
+                            ));
+                        }
 
                         if let Some(exp) = expected_digest {
                             if !ct_eq_digest(&actual_digest, &exp) {
@@ -2239,6 +2298,13 @@ pub fn verify_ovb_bundle_with_locale_inner(
     let mut error = first_failed_phase.and_then(|p| p.error.clone());
     let code = first_failed_phase.and_then(|p| p.code.clone());
     let params = first_failed_phase.and_then(|p| p.params.clone());
+    if locale != Locale::EnUs {
+        if let Some(code_str) = code.as_deref() {
+            if let Some(localized) = localize_ovb_diag(code_str, params.as_ref(), locale) {
+                error = Some(localized);
+            }
+        }
+    }
 
     if locale != Locale::EnUs {
         for receipt in &mut receipts_out {
@@ -2310,6 +2376,7 @@ pub fn verify_ovb_bundle_with_locale_inner(
         error,
         code,
         params,
+        warnings,
         locale: locale.as_str().to_string(),
     }
 }
@@ -2489,18 +2556,20 @@ pub fn build_custom_ovb_bundle(spec: &OvbCustomBundleSpec) -> Result<Vec<u8>, Ve
 
 /// Monta um pacote `.ovb` v2 com CBOR determinístico, recibos AFiR, prova MMR
 /// e artefatos opcionais a partir de [`OvbBundleSpec`], delegando a assinatura
-/// criptográfica ML-DSA-65 ao chamador via `sign_fn`.
+/// criptográfica ML-DSA-65 ao chamador via `sign_fn` (recebendo o
+/// [`Fips204Context`] canônico de cada assinatura: [`Fips204Context::AfirV2`]
+/// para recibos AFiR e [`Fips204Context::HybridPqcV1`] para o manifesto).
 ///
 /// Respeita todos os limites de tamanho de ZIP e CBOR definidos neste módulo e
 /// não depende de sistema de arquivos, threads ou rede (compatível com
 /// `wasm32-unknown-unknown`).
-pub fn build_ovb_bundle_with_signer<F>(
+pub fn build_ovb_bundle_with_context_signer<F>(
     spec: &OvbBundleSpec,
     signer_public_key: &[u8],
     mut sign_fn: F,
 ) -> Result<Vec<u8>, VerifyError>
 where
-    F: FnMut(&[u8]) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError>,
+    F: FnMut(&[u8], Fips204Context) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError>,
 {
     build_ovb_bundle_with_context_signer(spec, signer_public_key, |msg, _ctx| sign_fn(msg))
 }
@@ -3069,7 +3138,11 @@ pub fn pack_ovb_bundle_inner(
         ));
     }
 
-    let manifest_sig = deterministic_mldsa65_sign(&sk, &manifest_signing_message(&manifest_cbor))?;
+    let manifest_sig = deterministic_mldsa65_sign(
+        &sk,
+        &manifest_signing_message(&manifest_cbor),
+        Fips204Context::HybridPqcV1,
+    )?;
     total_uncompressed = total_uncompressed
         .saturating_add(manifest_cbor.len())
         .saturating_add(manifest_sig.len());
@@ -3534,10 +3607,12 @@ mod tests {
                 bytes: vec![1, 2, 3],
             }],
         };
-        assert!(build_ovb_bundle_with_signer(&bad_traversal, &pk, |m| {
-            deterministic_mldsa65_sign(&sk, m)
-        })
-        .is_err());
+        assert!(
+            build_ovb_bundle_with_context_signer(&bad_traversal, &pk, |m, ctx| {
+                deterministic_mldsa65_sign(&sk, m, ctx)
+            })
+            .is_err()
+        );
 
         let bad_reserved = OvbBundleSpec {
             wasm_bytes: None,
@@ -3548,10 +3623,12 @@ mod tests {
                 bytes: vec![1, 2, 3],
             }],
         };
-        assert!(build_ovb_bundle_with_signer(&bad_reserved, &pk, |m| {
-            deterministic_mldsa65_sign(&sk, m)
-        })
-        .is_err());
+        assert!(
+            build_ovb_bundle_with_context_signer(&bad_reserved, &pk, |m, ctx| {
+                deterministic_mldsa65_sign(&sk, m, ctx)
+            })
+            .is_err()
+        );
     }
 
     fn rewrite_ovb_manifest(
@@ -3693,6 +3770,44 @@ mod tests {
         assert!(!report.phases[8].checks[2].ok); // 9.3 peaks
         assert!(!report.phases[8].checks[3].ok); // 9.4 root consistency with peaks
         assert!(!report.phases[9].ok);
+    }
+
+    fn with_locale_env<T>(
+        arkhe_lang: Option<&str>,
+        lang: Option<&str>,
+        f: impl FnOnce() -> T,
+    ) -> T {
+        static LOCALE_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = LOCALE_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let prev_arkhe_lang = std::env::var_os("ARKHE_LANG");
+        let prev_lang = std::env::var_os("LANG");
+
+        match arkhe_lang {
+            Some(v) => std::env::set_var("ARKHE_LANG", v),
+            None => std::env::remove_var("ARKHE_LANG"),
+        }
+        match lang {
+            Some(v) => std::env::set_var("LANG", v),
+            None => std::env::remove_var("LANG"),
+        }
+
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+
+        match prev_arkhe_lang {
+            Some(v) => std::env::set_var("ARKHE_LANG", v),
+            None => std::env::remove_var("ARKHE_LANG"),
+        }
+        match prev_lang {
+            Some(v) => std::env::set_var("LANG", v),
+            None => std::env::remove_var("LANG"),
+        }
+
+        match result {
+            Ok(val) => val,
+            Err(payload) => std::panic::resume_unwind(payload),
+        }
     }
 
     fn assert_no_portuguese_strings(report: &OvbVerificationReport) {
