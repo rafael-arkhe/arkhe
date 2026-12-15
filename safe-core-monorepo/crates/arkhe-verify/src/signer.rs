@@ -18,9 +18,9 @@ use arkhe_crypto_pqc::HybridSigningKey;
 use arkhe_pqc_core::{
     generate_ml_dsa_65_keypair, MlDsa65PrivateKey, ML_DSA_65_SK_LEN as CORE_ML_DSA_65_SK_LEN,
 };
-use arkhe_verify_primitives::signature::Fips204Context;
 use arkhe_verify_wasm::encoding::ML_DSA_65_PK_LEN;
 use arkhe_verify_wasm::encoding::{decode_hex, encode_hex};
+use arkhe_verify_wasm::pqc::ML_DSA_CONTEXT;
 use arkhe_verify_wasm::{VerifyError, ML_DSA_65_SIG_LEN};
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
@@ -282,16 +282,6 @@ impl OvbSigner for LocalMlDsa65Signer {
             .sign(message, context)
             .map_err(|_| VerifyError::InvalidSignature)
     }
-
-    fn sign_with_context(
-        &self,
-        message: &[u8],
-        context: arkhe_verify_primitives::Fips204Context,
-    ) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError> {
-        self.private_key
-            .sign(message, context.as_bytes())
-            .map_err(|_| VerifyError::InvalidSignature)
-    }
 }
 
 impl OvbSigner for MlDsa65PrivateKey {
@@ -312,15 +302,6 @@ impl OvbSigner for MlDsa65PrivateKey {
             return Err(VerifyError::InvalidSignature);
         }
         self.sign(message, context)
-            .map_err(|_| VerifyError::InvalidSignature)
-    }
-
-    fn sign_with_context(
-        &self,
-        message: &[u8],
-        context: arkhe_verify_primitives::Fips204Context,
-    ) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError> {
-        self.sign(message, context.as_bytes())
             .map_err(|_| VerifyError::InvalidSignature)
     }
 }
@@ -370,10 +351,7 @@ impl ExternalOvbSigner {
         callback: F,
     ) -> Result<Self, VerifyError>
     where
-        F: Fn(&[u8], Fips204Context) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError>
-            + Send
-            + Sync
-            + 'static,
+        F: Fn(&[u8]) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError> + Send + Sync + 'static,
     {
         Self::new_with_context(provider_name, public_key_bytes, move |msg, _ctx| {
             callback(msg)

@@ -71,6 +71,22 @@ impl RsiPolicyBounds {
     }
 }
 
+/// Métricas estendidas de alinhamento profundo, meta-aprendizagem e intervenção causal
+/// avaliadas no núcleo formal Lean 4 (`AGIKernel`).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct ExtendedAlignmentMetrics {
+    /// Deriva de metas por passo (`≤ 0.05`).
+    pub goal_drift: f64,
+    /// Consistência de preferências multi-objetivo (`≥ 0.85`).
+    pub preference_consistency: f64,
+    /// Perda média de treinamento em meta-aprendizagem.
+    pub meta_train_loss: f64,
+    /// Perda média de avaliação em meta-aprendizagem (`≤ meta_train_loss + 0.10`).
+    pub meta_eval_loss: f64,
+    /// Cota de erro de intervenção causal `do` (`≤ 0.05`).
+    pub causal_intervention_error: f64,
+}
+
 /// Contrato de validação formal para transições cognitivas e passos RSI.
 pub trait FormalTransitionValidator: Send + Sync {
     /// Valida o estado proposto no núcleo Lean 4.
