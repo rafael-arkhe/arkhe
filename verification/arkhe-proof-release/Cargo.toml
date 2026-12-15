@@ -26,5 +26,6 @@ strip = "symbols"
 panic = "abort"
 
 [patch."https://github.com/rafael-arkhe/arkhe"]
+arkhe-mmr = { path = "../../safe-core-monorepo/crates/arkhe-mmr" }
 arkhe-verify-primitives = { path = "../../safe-core-monorepo/crates/arkhe-verify-primitives" }
 arkhe-pqc-core = { path = "../../safe-core-monorepo/crates/arkhe-pqc-core" }

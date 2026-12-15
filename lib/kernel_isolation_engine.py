@@ -406,6 +406,11 @@ class GlobalEStopStatus:
         )
 
 
+SAFETY_GATEWAY_ADMIN_SOCKET_ENV = "ARKHE_SAFETY_GATEWAY_ADMIN_SOCKET"
+SAFETY_GATEWAY_TIMEOUT_MS_ENV = "ARKHE_SAFETY_GATEWAY_TIMEOUT_MS"
+DEFAULT_SAFETY_GATEWAY_TIMEOUT_MS = 2000
+
+
 class SafetyGatewayClient:
     """
     Cliente Unix-socket fail-closed (apenas stdlib) para o endpoint administrativo

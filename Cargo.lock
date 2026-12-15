@@ -1314,6 +1314,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "arkhe-safety-lease-core"
+version = "0.2.0"
+dependencies = [
+ "ed25519-dalek",
+ "hex",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "arkhe-safety-lease-py"
+version = "0.2.0"
+dependencies = [
+ "arkhe-safety-lease-core",
+ "pyo3",
+]
+
+[[package]]
 name = "arkhe-sagemaker-proxy"
 version = "0.1.0"
 dependencies = [
