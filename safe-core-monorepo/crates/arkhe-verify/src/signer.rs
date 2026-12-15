@@ -54,12 +54,12 @@ pub trait OvbSigner: Send + Sync {
     /// Assina `message` usando ML-DSA-65 (FIPS 204) e devolve 3309 bytes.
     fn sign(&self, message: &[u8]) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError>;
 
-    /// Assina `message` usando ML-DSA-65 (FIPS 204) sob um [`arkhe_verify_primitives::Fips204Context`]
-    /// registrado explícito e devolve 3309 bytes.
+    /// Assina `message` usando ML-DSA-65 (FIPS 204) com um contexto de separação
+    /// de domínio explícito e devolve 3309 bytes.
     fn sign_with_context(
         &self,
         message: &[u8],
-        _context: arkhe_verify_primitives::Fips204Context,
+        _context: &[u8],
     ) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError> {
         self.sign(message)
     }
@@ -271,8 +271,19 @@ impl OvbSigner for LocalMlDsa65Signer {
     }
 
     fn sign(&self, message: &[u8]) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError> {
+        self.sign_with_context(message, ML_DSA_CONTEXT)
+    }
+
+    fn sign_with_context(
+        &self,
+        message: &[u8],
+        context: &[u8],
+    ) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError> {
+        if context.is_empty() {
+            return Err(VerifyError::InvalidSignature);
+        }
         self.private_key
-            .sign(message, ML_DSA_CONTEXT)
+            .sign(message, context)
             .map_err(|_| VerifyError::InvalidSignature)
     }
 
@@ -293,7 +304,18 @@ impl OvbSigner for MlDsa65PrivateKey {
     }
 
     fn sign(&self, message: &[u8]) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError> {
-        self.sign(message, ML_DSA_CONTEXT)
+        self.sign_with_context(message, ML_DSA_CONTEXT)
+    }
+
+    fn sign_with_context(
+        &self,
+        message: &[u8],
+        context: &[u8],
+    ) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError> {
+        if context.is_empty() {
+            return Err(VerifyError::InvalidSignature);
+        }
+        self.sign(message, context)
             .map_err(|_| VerifyError::InvalidSignature)
     }
 
@@ -313,32 +335,25 @@ impl OvbSigner for HybridSigningKey {
     }
 
     fn sign(&self, message: &[u8]) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError> {
-        <Self as OvbSigner>::sign_with_context(
-            self,
-            message,
-            arkhe_verify_primitives::Fips204Context::HybridPqcV1,
-        )
+        <Self as OvbSigner>::sign_with_context(self, message, ML_DSA_CONTEXT)
     }
 
     fn sign_with_context(
         &self,
         message: &[u8],
-        context: arkhe_verify_primitives::Fips204Context,
+        context: &[u8],
     ) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError> {
-        let hybrid_sig = HybridSigningKey::sign_with_context(self, message, context)
+        let fips_ctx = arkhe_verify_primitives::signature::Fips204Context::from_bytes(context)
+            .ok_or(VerifyError::InvalidSignature)?;
+        let hybrid_sig = self
+            .sign_with_context(message, fips_ctx)
             .map_err(|_| VerifyError::InvalidSignature)?;
         Ok(hybrid_sig.ml_sig)
     }
 }
 
-type SignCallback = Box<
-    dyn Fn(
-            &[u8],
-            arkhe_verify_primitives::Fips204Context,
-        ) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError>
-        + Send
-        + Sync,
->;
+type SignCallback =
+    Box<dyn Fn(&[u8], &[u8]) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError> + Send + Sync>;
 
 /// Ponto de extensão para assinadores externos (KMS, HSM, PKCS#11 ou RPC).
 ///
@@ -366,21 +381,14 @@ impl ExternalOvbSigner {
         })
     }
 
-    /// Cria um assinador externo ciente do [`arkhe_verify_primitives::Fips204Context`]
-    /// validando o tamanho da chave pública ML-DSA-65.
+    /// Cria um assinador externo com suporte explícito ao contexto FIPS 204.
     pub fn new_with_context<F>(
         provider_name: impl Into<String>,
         public_key_bytes: &[u8],
         callback: F,
     ) -> Result<Self, VerifyError>
     where
-        F: Fn(
-                &[u8],
-                arkhe_verify_primitives::Fips204Context,
-            ) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError>
-            + Send
-            + Sync
-            + 'static,
+        F: Fn(&[u8], &[u8]) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError> + Send + Sync + 'static,
     {
         let public_key: [u8; ML_DSA_65_PK_LEN] =
             public_key_bytes
@@ -408,16 +416,13 @@ impl OvbSigner for ExternalOvbSigner {
     }
 
     fn sign(&self, message: &[u8]) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError> {
-        (self.callback)(
-            message,
-            arkhe_verify_primitives::Fips204Context::HybridPqcV1,
-        )
+        (self.callback)(message, ML_DSA_CONTEXT)
     }
 
     fn sign_with_context(
         &self,
         message: &[u8],
-        context: arkhe_verify_primitives::Fips204Context,
+        context: &[u8],
     ) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError> {
         (self.callback)(message, context)
     }

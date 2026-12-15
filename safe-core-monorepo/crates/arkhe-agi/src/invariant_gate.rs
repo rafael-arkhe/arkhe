@@ -5,8 +5,9 @@
 
 use arkhe_agi_lean_bridge::{
     AgiBridgeError, AgiCausalInterventionMetrics, AgiKernelValidator, AgiMetaGeneralizationMetrics,
-    AgiPerturbedStateMetrics, AgiPreferenceConsistencyMetrics, AgiRsiStepDeltaBounds,
-    AgiRsiStepDeltaMetrics, AgiStateMetrics, AgiTransitionMetrics, AgiVerdictCode,
+    AgiNeuralCertificateMetrics, AgiPerturbedStateMetrics, AgiPreferenceConsistencyMetrics,
+    AgiRsiStepDeltaBounds, AgiRsiStepDeltaMetrics, AgiStateMetrics, AgiTransitionMetrics,
+    AgiVerdictCode,
 };
 use std::path::Path;
 use thiserror::Error;
@@ -156,6 +157,16 @@ impl AgiInvariantGate {
         metrics: &AgiCausalInterventionMetrics,
     ) -> Result<(), GateError> {
         let verdict = self.validator.validate_causal_intervention(metrics);
+        if verdict.is_ok() {
+            Ok(())
+        } else {
+            Err(GateError::Rejected(verdict))
+        }
+    }
+
+    /// Verifica um certificado quantizado de abstração neural através do kernel Lean 4.
+    pub fn check_neural_cert(&self, cert: &AgiNeuralCertificateMetrics) -> Result<(), GateError> {
+        let verdict = self.validator.validate_neural_cert(cert);
         if verdict.is_ok() {
             Ok(())
         } else {

@@ -10,8 +10,7 @@ use arkhe_pqc_core::{
     ML_DSA_65_PK_LEN as CORE_ML_DSA_65_PK_LEN, ML_DSA_65_SIG_LEN as CORE_ML_DSA_65_SIG_LEN,
     ML_DSA_65_SK_LEN as CORE_ML_DSA_65_SK_LEN,
 };
-use arkhe_verify_primitives::signature::{Fips204Context, FIPS204_CTX_HYBRID_PQC_V1};
-use serde::{Deserialize, Serialize};
+use arkhe_verify_primitives::signature::{FIPS204_CTX_AFIR_V2, FIPS204_CTX_HYBRID_PQC_V1};
 
 use crate::encoding::decode_fixed_hex;
 use crate::error::VerifyError;
@@ -30,22 +29,8 @@ pub const ML_DSA_65_SIG_LEN: usize = CORE_ML_DSA_65_SIG_LEN;
 /// do registro em `arkhe-verify-primitives` para assinaturas híbridas/manifesto.
 pub const ML_DSA_CONTEXT: &[u8] = FIPS204_CTX_HYBRID_PQC_V1;
 
-/// Política de verificação de contexto FIPS 204.
-///
-/// O padrão é [`ContextPolicy::Strict`], que exige exclusivamente o contexto
-/// canônico registrado sem qualquer fallback legado.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum ContextPolicy {
-    /// Modo estrito fail-closed (padrão): aceita apenas o contexto canônico esperado.
-    #[default]
-    Strict,
-    /// Modo de auditoria legada (opt-in via feature `legacy-fips204-context-audit`).
-    /// Permite fallback controlado para recibos AFiR pré-migração assinados sob
-    /// `FIPS204_CTX_HYBRID_PQC_V1`, emitindo diagnóstico estruturado de descontinuação.
-    /// Sunset: 2027-06-30 (ticket: `ARKHE-FIPS204-LEGACY-SUNSET`).
-    #[cfg(feature = "legacy-fips204-context-audit")]
-    LegacyAudit,
-}
+/// Contexto canônico não vazio FIPS 204 para recibos AFiR v2.
+pub const AFIR_RECEIPT_CONTEXT: &[u8] = FIPS204_CTX_AFIR_V2;
 
 /// Decodes and validates an ML-DSA-65 public key from raw bytes.
 pub fn parse_mldsa65_public_key(bytes: &[u8]) -> Result<MlDsa65PublicKey, VerifyError> {
@@ -106,15 +91,17 @@ pub fn mldsa65_public_key_bytes(sk: &MlDsa65PrivateKey) -> [u8; ML_DSA_65_PK_LEN
 }
 
 /// Verifies an ML-DSA-65 signature over `message` against an already-parsed
-/// public key using an explicit registered [`Fips204Context`], avoiding
-/// repeated key deserialization across receipts.
-pub fn verify_mldsa65_with_parsed_key(
+/// public key using an explicit non-empty FIPS 204 `context`.
+pub fn verify_mldsa65_with_parsed_key_and_context(
     message: &[u8],
     signature_bytes: &[u8],
     pk: &MlDsa65PublicKey,
-    context: Fips204Context,
+    context: &[u8],
 ) -> Result<(), VerifyError> {
-    pk.verify(message, signature_bytes, context.as_bytes())
+    if context.is_empty() {
+        return Err(VerifyError::InvalidSignature);
+    }
+    pk.verify(message, signature_bytes, context)
         .map_err(|err| match err {
             PqcError::InvalidSignatureLength { expected, actual } => {
                 VerifyError::WrongLength { expected, actual }
@@ -123,31 +110,36 @@ pub fn verify_mldsa65_with_parsed_key(
         })
 }
 
+/// Verifies an ML-DSA-65 signature over `message` against an already-parsed
+/// public key, avoiding repeated key deserialization across receipts.
+pub fn verify_mldsa65_with_parsed_key(
+    message: &[u8],
+    signature_bytes: &[u8],
+    pk: &MlDsa65PublicKey,
+) -> Result<(), VerifyError> {
+    verify_mldsa65_with_parsed_key_and_context(message, signature_bytes, pk, ML_DSA_CONTEXT)
+}
+
 /// Verifies an ML-DSA-65 signature over `message` against `public_key_bytes`
-/// using an explicit registered [`Fips204Context`].
+/// using an explicit non-empty FIPS 204 `context`.
 pub fn verify_mldsa65_inner_with_context(
+    message: &[u8],
+    signature_bytes: &[u8],
+    public_key_bytes: &[u8],
+    context: &[u8],
+) -> Result<(), VerifyError> {
+    let pk = parse_mldsa65_public_key(public_key_bytes)?;
+    verify_mldsa65_with_parsed_key_and_context(message, signature_bytes, &pk, context)
+}
+
+/// Verifies an ML-DSA-65 signature over `message` against `public_key_bytes`.
+pub fn verify_mldsa65_inner(
     message: &[u8],
     signature_bytes: &[u8],
     public_key_bytes: &[u8],
     context: Fips204Context,
 ) -> Result<(), VerifyError> {
-    let pk = parse_mldsa65_public_key(public_key_bytes)?;
-    verify_mldsa65_with_parsed_key(message, signature_bytes, &pk, context)
-}
-
-/// Verifies an ML-DSA-65 signature over `message` against `public_key_bytes`
-/// using [`Fips204Context::HybridPqcV1`].
-pub fn verify_mldsa65_inner(
-    message: &[u8],
-    signature_bytes: &[u8],
-    public_key_bytes: &[u8],
-) -> Result<(), VerifyError> {
-    verify_mldsa65_inner_with_context(
-        message,
-        signature_bytes,
-        public_key_bytes,
-        Fips204Context::HybridPqcV1,
-    )
+    verify_mldsa65_inner_with_context(message, signature_bytes, public_key_bytes, ML_DSA_CONTEXT)
 }
 
 /// Deterministically derives an ML-DSA-65 keypair `(pk_bytes, sk)` from a
@@ -166,14 +158,37 @@ pub fn deterministic_mldsa65_secret_key_bytes(seed: u64) -> [u8; ML_DSA_65_SK_LE
 }
 
 /// Signs `message` with an ML-DSA-65 private key using deterministic FIPS 204
-/// signing (`rnd = [0u8; 32]`) under an explicit registered [`Fips204Context`].
+/// signing (`rnd = [0u8; 32]`) and an explicit non-empty `context`.
+pub fn sign_mldsa65_with_private_key_and_context(
+    sk: &MlDsa65PrivateKey,
+    message: &[u8],
+    context: &[u8],
+) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError> {
+    if context.is_empty() {
+        return Err(VerifyError::InvalidSignature);
+    }
+    sk.sign_deterministic(message, context)
+        .map_err(|_| VerifyError::InvalidSignature)
+}
+
+/// Signs `message` with an ML-DSA-65 private key using deterministic FIPS 204
+/// signing (`rnd = [0u8; 32]`).
 pub fn sign_mldsa65_with_private_key(
     sk: &MlDsa65PrivateKey,
     message: &[u8],
     context: Fips204Context,
 ) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError> {
-    sk.sign_deterministic(message, context.as_bytes())
-        .map_err(|_| VerifyError::InvalidSignature)
+    sign_mldsa65_with_private_key_and_context(sk, message, ML_DSA_CONTEXT)
+}
+
+/// Deterministically signs `message` with an ML-DSA-65 private key using
+/// hedged-free FIPS 204 signing (`rnd = [0u8; 32]`) and an explicit non-empty `context`.
+pub fn deterministic_mldsa65_sign_with_context(
+    sk: &MlDsa65PrivateKey,
+    message: &[u8],
+    context: &[u8],
+) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError> {
+    sign_mldsa65_with_private_key_and_context(sk, message, context)
 }
 
 /// Deterministically signs `message` with an ML-DSA-65 private key using
@@ -295,5 +310,39 @@ mod tests {
         // Reject invalid lengths and non-hex garbage
         assert!(parse_mldsa65_private_key(&[0u8; 32]).is_err());
         assert!(parse_mldsa65_private_key_bytes_or_hex(b"not-a-valid-key").is_err());
+    }
+
+    #[test]
+    fn afir_v2_context_roundtrip_and_cross_context_rejection() {
+        let (pk_bytes, sk) = deterministic_mldsa65_keypair(77);
+        let pk = parse_mldsa65_public_key(&pk_bytes).expect("parse public key");
+        let msg = b"arkhe-afir-receipt-payload/v2";
+
+        let afir_sig =
+            deterministic_mldsa65_sign_with_context(&sk, msg, FIPS204_CTX_AFIR_V2).expect("sign");
+        assert_eq!(
+            verify_mldsa65_with_parsed_key_and_context(msg, &afir_sig, &pk, FIPS204_CTX_AFIR_V2),
+            Ok(())
+        );
+        // Must reject when verified with hybrid PQC context or empty context.
+        assert_eq!(
+            verify_mldsa65_with_parsed_key(msg, &afir_sig, &pk),
+            Err(VerifyError::InvalidSignature)
+        );
+        assert_eq!(
+            verify_mldsa65_with_parsed_key_and_context(msg, &afir_sig, &pk, &[]),
+            Err(VerifyError::InvalidSignature)
+        );
+        assert_eq!(
+            deterministic_mldsa65_sign_with_context(&sk, msg, &[]),
+            Err(VerifyError::InvalidSignature)
+        );
+
+        // Signature created under hybrid PQC context must be rejected under AFiR v2 context.
+        let hybrid_sig = deterministic_mldsa65_sign(&sk, msg).expect("sign hybrid");
+        assert_eq!(
+            verify_mldsa65_with_parsed_key_and_context(msg, &hybrid_sig, &pk, FIPS204_CTX_AFIR_V2),
+            Err(VerifyError::InvalidSignature)
+        );
     }
 }

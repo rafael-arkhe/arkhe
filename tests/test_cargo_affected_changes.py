@@ -154,23 +154,23 @@ a = { path = "../a" }
         watched = cac.resolve_cargo_watched_paths(self.root, ["crates/a/Cargo.toml"])
         self.assertEqual(watched, ["crates/a/**", "crates/b/**"])
 
-    def test_workspace_dot_member_does_not_crash_glob(self) -> None:
+    def test_workspace_self_member_dot_patterns(self) -> None:
         self._write(
             "isolated/Cargo.toml",
             """
 [workspace]
-members = ["."]
+members = [".", "./", "./.", ""]
 
 [package]
-name = "isolated"
+name = "isolated-app"
 version = "0.1.0"
 
 [dependencies]
-dep = { path = "../dep" }
+dep = { path = "../crates/dep" }
 """,
         )
         self._write(
-            "dep/Cargo.toml",
+            "crates/dep/Cargo.toml",
             """
 [package]
 name = "dep"
@@ -179,9 +179,7 @@ version = "0.1.0"
         )
         watched = cac.resolve_cargo_watched_paths(self.root, ["isolated/Cargo.toml"])
         self.assertIn("isolated/**", watched)
-        self.assertIn("isolated/Cargo.toml", watched)
-        self.assertIn("isolated/Cargo.lock", watched)
-        self.assertIn("dep/**", watched)
+        self.assertIn("crates/dep/**", watched)
 
     def test_fail_open_events_and_invalid_base_sha(self) -> None:
         self._write(

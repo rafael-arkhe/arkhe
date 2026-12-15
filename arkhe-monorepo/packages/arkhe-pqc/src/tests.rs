@@ -35,6 +35,17 @@ fn mldsa_detects_corrupted_signature() {
 }
 
 #[test]
+fn mldsa_uses_non_empty_fips204_context() {
+    assert!(!crate::sign::FIPS204_CTX_HYBRID_PQC_V1.is_empty());
+    let sig = quantum_sign(b"domain-bound mldsa65 message");
+    quantum_verify_sig(&sig).expect("signature must verify under FIPS204_CTX_HYBRID_PQC_V1");
+    assert!(
+        arkhe_pqc_core::verify_ml_dsa_65(&sig.public, &sig.message, &sig.signature, &[]).is_err(),
+        "signature bound to non-empty FIPS 204 context must not verify under empty context"
+    );
+}
+
+#[test]
 fn mlkem_shared_secret_equality() {
     let kp = generate_kem_keypair();
     let (ct, ss_a) = quantum_encapsulate(&kp.encapsulation).expect("encapsulate");
@@ -165,21 +176,13 @@ fn mldsa65_strict_rejects_legacy_context_signatures() {
     );
 }
 
-#[cfg(feature = "legacy-fips204-context-audit")]
 #[test]
-fn mldsa65_legacy_audit_verifies_legacy_context_with_warning() {
-    use crate::sign::{
-        quantum_verify_with_policy, ContextPolicy, Fips204Context, SignatureError, DEFAULT_CONTEXT,
-        LEGACY_AUDIT_REMOVAL_TICKET, LEGACY_AUDIT_SUNSET_DATE, PQC_LEGACY_CONTEXT_USED,
-    };
+fn legacy_mldsa87_is_rejected() {
+    use crate::sign::SignatureError;
 
-    let (pk, sk) = arkhe_pqc_core::generate_ml_dsa_65_keypair().expect("keygen");
-    let msg = b"pre-cutover-mldsa65-audit-payload";
-    let legacy_sig = sk
-        .sign(msg, Fips204Context::HybridPqcV1.as_bytes())
-        .expect("legacy sign fixture");
-
-    // Strict mode still rejects.
+    // 2592B PK / 4627B SIG are ML-DSA-87 sizes and must be rejected.
+    let fake_mldsa87_pk = vec![0x11u8; 2592];
+    let fake_mldsa87_sig = vec![0x22u8; 4627];
     assert_eq!(
         quantum_verify_with_policy(
             &pk.to_bytes(),
@@ -190,23 +193,4 @@ fn mldsa65_legacy_audit_verifies_legacy_context_with_warning() {
         ),
         Err(SignatureError::Mismatch)
     );
-
-    // LegacyAudit verifies and returns structured deprecation warning.
-    let warning = quantum_verify_with_policy(
-        &pk.to_bytes(),
-        msg,
-        &legacy_sig,
-        DEFAULT_CONTEXT,
-        ContextPolicy::LegacyAudit,
-    )
-    .expect("legacy audit should verify")
-    .expect("legacy audit must emit warning");
-    assert_eq!(warning.code, PQC_LEGACY_CONTEXT_USED);
-    assert_eq!(
-        warning.legacy_context_hex,
-        "61726b68652d6879627269642d7071632d7631"
-    );
-    assert_eq!(warning.expected_context, DEFAULT_CONTEXT.name());
-    assert_eq!(warning.sunset_date, LEGACY_AUDIT_SUNSET_DATE);
-    assert_eq!(warning.removal_ticket, LEGACY_AUDIT_REMOVAL_TICKET);
 }
