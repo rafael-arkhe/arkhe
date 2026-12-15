@@ -76,6 +76,10 @@ IGNORED_LINT_SCAN_DIRS = frozenset(
         "review",
         "fixtures",
         "test_fixtures",
+        ".next",
+        ".turbo",
+        "out",
+        "coverage",
     }
 )
 CONFLICT_SKIP_DIRS = frozenset(

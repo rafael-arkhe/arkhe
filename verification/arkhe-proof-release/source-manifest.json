@@ -11,7 +11,7 @@
     },
     {
       "path": "Cargo.lock",
-      "sha256": "d679b4af8ae6b0b874d9c7f4ead8425e066659cef3a5e44e39ee88318ee2addd"
+      "sha256": "25fb8523431907c472bc737ac426214ddf34a00f41c5d75cb55cade9e1df100a"
     },
     {
       "path": "Cargo.toml",
@@ -151,11 +151,11 @@
     },
     {
       "path": "verification/crates/arkhe-policy-verify-wasm/Cargo.toml",
-      "sha256": "a152a348fc754585ae06df6cb116841556cebe81165d78e2d1bc45d77afca262"
+      "sha256": "ca5a74173aaa1f1882a92c620bd474b67cf87ac889e78bd7d14937c6fce795b0"
     },
     {
       "path": "verification/crates/arkhe-policy-verify-wasm/src/lib.rs",
-      "sha256": "f0415444f6ecc3f21a8d623ddbd4fcfbec06529ed863a02e55661c9134b8daa6"
+      "sha256": "8bb1fe0ae631eeec5b60ad33ab33847aa0f9327bdef3b4787fa46614f8d2a2bc"
     }
   ]
 }

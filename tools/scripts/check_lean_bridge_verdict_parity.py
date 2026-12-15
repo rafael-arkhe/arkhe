@@ -82,6 +82,16 @@ def parse_rust_display(rust_path: Path) -> dict[str, str]:
     return labels
 
 
+def _resolve_verdict_source(bridge_path: Path) -> Path:
+    """Resolve ``abi_generated.rs`` se ``bridge_path`` delegar ``AgiVerdictCode`` via ``mod abi_generated;``."""
+    source = bridge_path.read_text(encoding="utf-8")
+    if "pub const fn from_raw" not in source and "mod abi_generated;" in source:
+        generated = bridge_path.parent / "abi_generated.rs"
+        if generated.is_file():
+            return generated
+    return bridge_path
+
+
 def check_parity(lean_path: Path, bridge_paths: list[Path]) -> list[str]:
     """Valida a paridade entre `AGIKernel.lean` e cada arquivo Rust de ponte informado."""
     errors: list[str] = []
@@ -91,8 +101,9 @@ def check_parity(lean_path: Path, bridge_paths: list[Path]) -> list[str]:
         if not bridge_path.is_file():
             errors.append(f"arquivo Rust de ponte não encontrado: {bridge_path}")
             continue
-        rust_arms = parse_rust_from_raw(bridge_path)
-        rust_display = parse_rust_display(bridge_path)
+        effective_path = _resolve_verdict_source(bridge_path)
+        rust_arms = parse_rust_from_raw(effective_path)
+        rust_display = parse_rust_display(effective_path)
 
         for code, expected_label in sorted(lean_codes.items()):
             if code not in rust_arms:

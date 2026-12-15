@@ -1,5 +1,5 @@
 {
-  "schemaVersion": "1.0.0",
+  "schemaVersion": "2.0.0",
   "locale": "pt-BR",
   "domain": "catedral",
   "description": "Catálogo pt-BR dos painéis do arkhe-monorepo (web/catedral_dashboard, sophia-v5, catedral_os_v98, catedral_os_v87 e catedral_os_v280).",
@@ -143,7 +143,7 @@
     "catedral.web.phi_aria": "Coerência constitucional Φ_C (Gap-1)",
     "catedral.web.phi_heading": "Coerência Constitucional Φ_C",
     "catedral.web.phi_jurisdiction": "jurisdição [0.577350, 0.999900]",
-    "catedral.web.subtitle": "ARKHE OS · Runtime Constitucional de Contêineres",
-    "catedral.web.substrates": "Substratos"
+    "catedral.web.substrates": "Substratos",
+    "catedral.web.subtitle": "ARKHE OS · Runtime Constitucional de Contêineres"
   }
 }
