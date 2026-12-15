@@ -186,6 +186,21 @@ WIRING_RULES: tuple[WiringRule, ...] = (
         pattern=re.compile(r"\bagi_params::", re.MULTILINE),
         description="referenciar constantes de `agi_params::`",
     ),
+    WiringRule(
+        scope="agi",
+        consumer_rel=sync_agi_params.PYTHON_AGI_VALIDATORS_REL,
+        pattern=re.compile(
+            r"^\s*(?:import\s+agi_validators_abi\b|from\s+agi_validators_abi\s+import\b)",
+            re.MULTILINE,
+        ),
+        description="importar `agi_validators_abi`",
+    ),
+    WiringRule(
+        scope="agi",
+        consumer_rel=sync_agi_params.RUST_BRIDGE_LIB_REL,
+        pattern=re.compile(r"^\s*mod\s+abi_generated\s*;\s*$", re.MULTILINE),
+        description="declarar `mod abi_generated;`",
+    ),
 )
 
 
@@ -194,9 +209,11 @@ def render_agi_kernel_params_lean(params: dict[str, Decimal]) -> str:
     return sync_agi_params.render_lean_kernel_module(params)
 
 
-def render_agi_validators_h(params: dict[str, Decimal]) -> str:
-    """Renderiza ``lean-llm-agi/agi_validators.h`` a partir das chaves explícitas de ``agi_params.json``."""
-    return sync_agi_params.render_c_header(params)
+def render_agi_validators_h(
+    params: dict[str, Decimal], abi: dict[str, object] | None = None
+) -> str:
+    """Renderiza ``lean-llm-agi/agi_validators.h`` a partir de ``agi_params.json`` e ``agi_kernel_abi.json``."""
+    return sync_agi_params.render_c_header(params, abi)
 
 
 def _sha256_file(path: Path) -> str:
@@ -227,8 +244,8 @@ def check_target(path: Path, expected: str, root: Path, manifest_name: str) -> l
     ]
 
 
-def check_build_manifest_hashes(root: Path) -> list[str]:
-    """Valida todos os hashes SHA-256 registrados em ``lean-llm-agi/build-manifest.json``."""
+def check_build_manifest_hashes(root: Path, abi: dict[str, object] | None = None) -> list[str]:
+    """Valida todos os hashes SHA-256 e símbolos exportados em ``lean-llm-agi/build-manifest.json``."""
     manifest_path = root / BUILD_MANIFEST_REL
     if not manifest_path.exists():
         return [f"Manifesto de build ausente: {BUILD_MANIFEST_REL.as_posix()}"]
@@ -269,11 +286,21 @@ def check_build_manifest_hashes(root: Path) -> list[str]:
                 f"esperado {expected_sha}, obtido {actual_sha}. "
                 "Execute: python3 tools/scripts/sync_params.py --generate"
             )
+
+    if abi is not None:
+        expected_exports = [str(e["symbol"]) for e in abi["exports"]]  # type: ignore[index]
+        actual_exports = manifest.get("exported_symbols")
+        if actual_exports != expected_exports:
+            errors.append(
+                f"Campo 'exported_symbols' em {BUILD_MANIFEST_REL.as_posix()} diverge de "
+                f"{sync_agi_params.ABI_MANIFEST_REL.as_posix()}. "
+                "Execute: python3 tools/scripts/sync_params.py --generate"
+            )
     return errors
 
 
-def update_build_manifest_hashes(root: Path) -> bool:
-    """Atualiza os hashes SHA-256 em ``lean-llm-agi/build-manifest.json``."""
+def update_build_manifest_hashes(root: Path, abi: dict[str, object] | None = None) -> bool:
+    """Atualiza os hashes SHA-256 e ``exported_symbols`` em ``lean-llm-agi/build-manifest.json``."""
     manifest_path = root / BUILD_MANIFEST_REL
     if not manifest_path.exists():
         return False
@@ -292,6 +319,12 @@ def update_build_manifest_hashes(root: Path) -> bool:
             if meta.get("sha256") != actual_sha:
                 meta["sha256"] = actual_sha
                 changed = True
+
+    if abi is not None:
+        expected_exports = [str(e["symbol"]) for e in abi["exports"]]  # type: ignore[index]
+        if manifest.get("exported_symbols") != expected_exports:
+            manifest["exported_symbols"] = expected_exports
+            changed = True
 
     if changed:
         manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
@@ -314,14 +347,22 @@ def _has_local_python_rsi_package(root: Path) -> bool:
     ).exists()
 
 
+def _has_local_rust_lean_bridge(root: Path) -> bool:
+    """Indica se o crate local ``arkhe-agi-lean-bridge`` está presente (antes da consolidação em arkhe-chain)."""
+    return (root / sync_agi_params.RUST_BRIDGE_LIB_REL).exists()
+
+
 def check_wiring(root: Path, scope: str = "all") -> list[str]:
     """Executa todas as regras declarativas de wiring para o escopo escolhido."""
     has_python_rsi = _has_local_python_rsi_package(root)
+    has_rust_lean_bridge = _has_local_rust_lean_bridge(root)
     errors: list[str] = []
     for rule in WIRING_RULES:
         if scope != "all" and rule.scope != scope:
             continue
         if rule.consumer_rel in PYTHON_RSI_CONSUMERS and not has_python_rsi:
+            continue
+        if rule.consumer_rel == sync_agi_params.RUST_BRIDGE_LIB_REL and not has_rust_lean_bridge:
             continue
         consumer_path = root / rule.consumer_rel
         if (
@@ -363,6 +404,8 @@ def build_targets(root: Path, scope: str = "all") -> list[tuple[Path, Path, str,
 
     if scope in ("all", "agi"):
         agi_params = sync_agi_params.load_manifest(root / sync_agi_params.MANIFEST_REL)
+        abi_manifest = sync_agi_params.load_abi_manifest(root / sync_agi_params.ABI_MANIFEST_REL)
+        abi_manifest_name = sync_agi_params.ABI_MANIFEST_REL.as_posix()
         agi_targets: list[tuple[Path, Path, str, str]] = [
             (
                 root / sync_agi_params.LEAN_MODULE_REL,
@@ -379,8 +422,8 @@ def build_targets(root: Path, scope: str = "all") -> list[tuple[Path, Path, str,
             (
                 root / AGI_C_HEADER_REL,
                 AGI_C_HEADER_REL,
-                render_agi_validators_h(agi_params),
-                sync_agi_params.MANIFEST_REL.as_posix(),
+                render_agi_validators_h(agi_params, abi_manifest),
+                f"{sync_agi_params.MANIFEST_REL.as_posix()} + {abi_manifest_name}",
             ),
         ]
         if _has_local_python_rsi_package(root):
@@ -392,14 +435,31 @@ def build_targets(root: Path, scope: str = "all") -> list[tuple[Path, Path, str,
                     sync_agi_params.MANIFEST_REL.as_posix(),
                 )
             )
-        agi_targets.append(
-            (
-                root / sync_agi_params.RUST_MODULE_REL,
-                sync_agi_params.RUST_MODULE_REL,
-                sync_agi_params.render_rust_module(agi_params),
-                sync_agi_params.MANIFEST_REL.as_posix(),
-            )
+        agi_targets.extend(
+            [
+                (
+                    root / sync_agi_params.PYTHON_ABI_MODULE_REL,
+                    sync_agi_params.PYTHON_ABI_MODULE_REL,
+                    sync_agi_params.render_python_abi_module(abi_manifest),
+                    abi_manifest_name,
+                ),
+                (
+                    root / sync_agi_params.RUST_MODULE_REL,
+                    sync_agi_params.RUST_MODULE_REL,
+                    sync_agi_params.render_rust_module(agi_params),
+                    sync_agi_params.MANIFEST_REL.as_posix(),
+                ),
+            ]
         )
+        if _has_local_rust_lean_bridge(root):
+            agi_targets.append(
+                (
+                    root / sync_agi_params.RUST_ABI_MODULE_REL,
+                    sync_agi_params.RUST_ABI_MODULE_REL,
+                    sync_agi_params.render_rust_abi_module(abi_manifest),
+                    abi_manifest_name,
+                )
+            )
         targets.extend(agi_targets)
 
     return targets
@@ -440,6 +500,11 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         targets = build_targets(root, scope=args.scope)
+        abi_manifest = (
+            sync_agi_params.load_abi_manifest(root / sync_agi_params.ABI_MANIFEST_REL)
+            if args.scope in ("all", "agi")
+            else None
+        )
     except (ValueError, json.JSONDecodeError) as exc:
         print(f"::error::{exc}", file=sys.stderr)
         return 1
@@ -450,14 +515,16 @@ def main(argv: list[str] | None = None) -> int:
             errors.extend(check_target(target_path, expected, root, manifest_name))
         errors.extend(check_wiring(root, scope=args.scope))
         if args.scope in ("all", "agi"):
-            errors.extend(check_build_manifest_hashes(root))
+            assert abi_manifest is not None
+            errors.extend(sync_agi_params.check_lean_kernel_abi_parity(root, abi_manifest))
+            errors.extend(check_build_manifest_hashes(root, abi_manifest))
         if errors:
             for err in errors:
                 print(f"::error::{err}", file=sys.stderr)
             return 1
         print(
-            "ok: todos os parâmetros gerados, regras de wiring e hashes de build-manifest.json "
-            f"estão sincronizados (escopo={args.scope})."
+            "ok: todos os parâmetros gerados, contratos ABI, regras de wiring e hashes de "
+            f"build-manifest.json estão sincronizados (escopo={args.scope})."
         )
         return 0
 
@@ -466,7 +533,7 @@ def main(argv: list[str] | None = None) -> int:
         target_path.write_text(content, encoding="utf-8")
         print(f"Gerado: {rel_path.as_posix()}")
 
-    if args.scope in ("all", "agi") and update_build_manifest_hashes(root):
+    if args.scope in ("all", "agi") and update_build_manifest_hashes(root, abi_manifest):
         print(f"Atualizado: {BUILD_MANIFEST_REL.as_posix()}")
 
     return 0

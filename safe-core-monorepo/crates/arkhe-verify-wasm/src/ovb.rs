@@ -20,9 +20,12 @@ use crate::error::VerifyError;
 use crate::hash::{blake3_bytes, blake3_domain, blake3_hex, ct_eq_digest, BLAKE3_LEN};
 use crate::mmr::{compute_mmr_peaks, compute_mmr_root};
 use crate::pqc::{
-    deterministic_mldsa65_keypair, deterministic_mldsa65_sign, mldsa65_public_key_bytes,
-    parse_mldsa65_private_key, parse_mldsa65_private_key_bytes_or_hex, parse_mldsa65_public_key,
-    sign_mldsa65_with_private_key, verify_mldsa65_with_parsed_key, ML_DSA_65_SIG_LEN,
+    deterministic_mldsa65_keypair, deterministic_mldsa65_sign,
+    deterministic_mldsa65_sign_with_context, mldsa65_public_key_bytes, parse_mldsa65_private_key,
+    parse_mldsa65_private_key_bytes_or_hex, parse_mldsa65_public_key,
+    sign_mldsa65_with_private_key_and_context, verify_mldsa65_with_parsed_key,
+    verify_mldsa65_with_parsed_key_and_context, AFIR_RECEIPT_CONTEXT, ML_DSA_65_SIG_LEN,
+    ML_DSA_CONTEXT,
 };
 
 /// Maximum total `.ovb` ZIP archive size accepted (32 MiB).
@@ -2032,7 +2035,13 @@ pub fn verify_ovb_bundle_with_locale_inner(
                             currency,
                             payload_blake3,
                         );
-                        verify_mldsa65_with_parsed_key(&msg, sig, pk).map_err(|_| {
+                        verify_mldsa65_with_parsed_key_and_context(
+                            &msg,
+                            sig,
+                            pk,
+                            AFIR_RECEIPT_CONTEXT,
+                        )
+                        .map_err(|_| {
                             OvbDiag::with_params(
                                 "OVB_RECEIPT_TAMPERED",
                                 [("receipt_id", id.to_string()), ("path", path.clone())],
@@ -2473,8 +2482,8 @@ pub fn build_custom_ovb_bundle(spec: &OvbCustomBundleSpec) -> Result<Vec<u8>, Ve
         artifacts: artifacts_out,
     };
 
-    build_ovb_bundle_with_signer(&bundle_spec, &pk_bytes, |msg| {
-        sign_mldsa65_with_private_key(&sk, msg)
+    build_ovb_bundle_with_context_signer(&bundle_spec, &pk_bytes, |msg, ctx| {
+        sign_mldsa65_with_private_key_and_context(&sk, msg, ctx)
     })
 }
 
@@ -2492,6 +2501,22 @@ pub fn build_ovb_bundle_with_signer<F>(
 ) -> Result<Vec<u8>, VerifyError>
 where
     F: FnMut(&[u8]) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError>,
+{
+    build_ovb_bundle_with_context_signer(spec, signer_public_key, |msg, _ctx| sign_fn(msg))
+}
+
+/// Monta um pacote `.ovb` v2 com CBOR determinístico, recibos AFiR, prova MMR
+/// e artefatos opcionais a partir de [`OvbBundleSpec`], delegando a assinatura
+/// criptográfica ML-DSA-65 ao chamador com o contexto FIPS 204 explícito
+/// (`FIPS204_CTX_AFIR_V2` para recibos AFiR e `FIPS204_CTX_HYBRID_PQC_V1` para
+/// o manifesto).
+pub fn build_ovb_bundle_with_context_signer<F>(
+    spec: &OvbBundleSpec,
+    signer_public_key: &[u8],
+    mut sign_fn: F,
+) -> Result<Vec<u8>, VerifyError>
+where
+    F: FnMut(&[u8], &[u8]) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError>,
 {
     if spec.receipts.is_empty() || spec.receipts.len() > 128 {
         return Err(VerifyError::InvalidOvb(
@@ -2618,7 +2643,7 @@ where
             &receipt.currency,
             &receipt.payload_blake3,
         );
-        let sig = sign_fn(&msg)?;
+        let sig = sign_fn(&msg, AFIR_RECEIPT_CONTEXT)?;
 
         let receipt_cbor = encode_canonical(&CborValue::Map(vec![
             (
@@ -2746,7 +2771,7 @@ where
         )));
     }
 
-    let manifest_sig = sign_fn(&manifest_signing_message(&manifest_cbor))?;
+    let manifest_sig = sign_fn(&manifest_signing_message(&manifest_cbor), ML_DSA_CONTEXT)?;
 
     total_uncompressed = total_uncompressed
         .saturating_add(manifest_cbor.len())
@@ -2838,7 +2863,9 @@ pub fn build_demo_ovb_bundle(receipt_count: usize, seed: u64) -> Result<Vec<u8>,
         artifacts: Vec::new(),
     };
 
-    build_ovb_bundle_with_signer(&spec, &pk_bytes, |msg| deterministic_mldsa65_sign(&sk, msg))
+    build_ovb_bundle_with_context_signer(&spec, &pk_bytes, |msg, ctx| {
+        deterministic_mldsa65_sign_with_context(&sk, msg, ctx)
+    })
 }
 
 /// Monta e assina um pacote `.ovb` v2 válido em formato ZIP a partir de uma
@@ -2921,7 +2948,7 @@ pub fn pack_ovb_bundle_inner(
             currency,
             &payload_blake3,
         );
-        let sig = deterministic_mldsa65_sign(&sk, &msg)?;
+        let sig = deterministic_mldsa65_sign_with_context(&sk, &msg, AFIR_RECEIPT_CONTEXT)?;
 
         let receipt_cbor = encode_canonical(&CborValue::Map(vec![
             (
@@ -3426,8 +3453,8 @@ mod tests {
             }],
         };
 
-        let bundle = build_ovb_bundle_with_signer(&spec, &pk_trusted, |msg| {
-            deterministic_mldsa65_sign(&sk_trusted, msg)
+        let bundle = build_ovb_bundle_with_context_signer(&spec, &pk_trusted, |msg, ctx| {
+            deterministic_mldsa65_sign_with_context(&sk_trusted, msg, ctx)
         })
         .expect("build custom bundle");
 
@@ -3668,6 +3695,44 @@ mod tests {
         assert!(!report.phases[9].ok);
     }
 
+    fn with_locale_env<T>(
+        arkhe_lang: Option<&str>,
+        lang: Option<&str>,
+        f: impl FnOnce() -> T,
+    ) -> T {
+        static LOCALE_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = LOCALE_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let prev_arkhe_lang = std::env::var_os("ARKHE_LANG");
+        let prev_lang = std::env::var_os("LANG");
+
+        match arkhe_lang {
+            Some(v) => std::env::set_var("ARKHE_LANG", v),
+            None => std::env::remove_var("ARKHE_LANG"),
+        }
+        match lang {
+            Some(v) => std::env::set_var("LANG", v),
+            None => std::env::remove_var("LANG"),
+        }
+
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+
+        match prev_arkhe_lang {
+            Some(v) => std::env::set_var("ARKHE_LANG", v),
+            None => std::env::remove_var("ARKHE_LANG"),
+        }
+        match prev_lang {
+            Some(v) => std::env::set_var("LANG", v),
+            None => std::env::remove_var("LANG"),
+        }
+
+        match result {
+            Ok(val) => val,
+            Err(payload) => std::panic::resume_unwind(payload),
+        }
+    }
+
     fn assert_no_portuguese_strings(report: &OvbVerificationReport) {
         let forbidden = [
             "recibo",
@@ -3827,8 +3892,8 @@ mod tests {
             }],
             artifacts: vec![],
         };
-        let policy_bundle = build_ovb_bundle_with_signer(&policy_spec, &pk, |msg| {
-            deterministic_mldsa65_sign(&sk, msg)
+        let policy_bundle = build_ovb_bundle_with_context_signer(&policy_spec, &pk, |msg, ctx| {
+            deterministic_mldsa65_sign_with_context(&sk, msg, ctx)
         })
         .expect("build policy bundle");
         let policy_report =
@@ -4185,8 +4250,8 @@ mod tests {
             receipts,
             artifacts,
         };
-        let large_bundle = build_ovb_bundle_with_signer(&large_spec, &pk, |msg| {
-            deterministic_mldsa65_sign(&sk, msg)
+        let large_bundle = build_ovb_bundle_with_context_signer(&large_spec, &pk, |msg, ctx| {
+            deterministic_mldsa65_sign_with_context(&sk, msg, ctx)
         })
         .expect("build multi-megabyte bundle");
         let warm_large = verify_ovb_bundle_inner(&large_bundle);
@@ -4213,6 +4278,53 @@ mod tests {
             elapsed_large.as_secs_f64() * 1000.0 / f64::from(iters_large),
             iters_large,
             elapsed_large.as_secs_f64() * 1000.0,
+        );
+    }
+
+    #[test]
+    fn ovb_rejects_afir_receipt_signed_with_hybrid_pqc_context() {
+        let (pk, sk) = deterministic_mldsa65_keypair(303);
+        let spec = OvbBundleSpec {
+            wasm_bytes: None,
+            policy: OvbPolicySpec::default(),
+            receipts: vec![OvbReceiptSpec {
+                id: "AFIR-CTX-01".to_string(),
+                sequence: 1,
+                event_type: "release.artifact".to_string(),
+                amount_minor: 100,
+                currency: "BRL".to_string(),
+                payload_blake3: blake3_bytes(b"afir-context-separation"),
+            }],
+            artifacts: Vec::new(),
+        };
+        let tr = TrustRoot::parse(&format!("[\"{}\"]", encode_hex(&pk))).expect("tr");
+
+        // Signing AFiR receipts with FIPS204_CTX_AFIR_V2 succeeds.
+        let valid_bundle = build_ovb_bundle_with_context_signer(&spec, &pk, |msg, ctx| {
+            deterministic_mldsa65_sign_with_context(&sk, msg, ctx)
+        })
+        .expect("build valid bundle");
+        let valid_report = verify_ovb_bundle_with_trust_root_inner(&valid_bundle, Some(&tr));
+        assert!(
+            valid_report.ok,
+            "expected valid bundle: {:?}",
+            valid_report.error
+        );
+
+        // Signing AFiR receipts with FIPS204_CTX_HYBRID_PQC_V1 must be rejected in phase 8.
+        let wrong_ctx_bundle =
+            build_ovb_bundle_with_signer(&spec, &pk, |msg| deterministic_mldsa65_sign(&sk, msg))
+                .expect("build wrong-context bundle");
+        let wrong_ctx_report =
+            verify_ovb_bundle_with_trust_root_inner(&wrong_ctx_bundle, Some(&tr));
+        assert!(!wrong_ctx_report.ok);
+        assert!(
+            wrong_ctx_report.phases[2].ok,
+            "manifest signature should still be valid"
+        );
+        assert!(
+            !wrong_ctx_report.phases[7].ok,
+            "phase 8 must reject AFiR receipt signed with FIPS204_CTX_HYBRID_PQC_V1"
         );
     }
 }
