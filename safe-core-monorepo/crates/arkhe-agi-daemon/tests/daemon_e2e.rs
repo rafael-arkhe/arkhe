@@ -1836,6 +1836,26 @@ async fn formal_gate_does_not_update_last_state_on_rejection_and_execution_rejec
         Arc::clone(&evidence_client),
         Arc::new(UnconfiguredArkheChainAdapter),
     );
+    let tampered_tools = vec![ProposedToolCall {
+        name: "echo".to_string(),
+        arguments_json: r#"{"text":"adulterado-na-camada-5"}"#.to_string(),
+        resource: "local".to_string(),
+    }];
+    let err = execution
+        .execute_approved(
+            "intent-exec-1",
+            "sess-exec",
+            "op",
+            "Executar eco original",
+            ExecutionTarget::LocalAavm,
+            &tampered_tools,
+            &proposal.attestation,
+            &tee_receipt,
+        )
+        .await
+        .expect_err("ExecutionStage deve rejeitar ferramentas com digest divergente");
+    assert!(matches!(err, DaemonError::Execution(_)));
+}
 
 #[tokio::test]
 async fn unix_socket_enforces_0600_mode_peercred_and_bearer_auth() {
@@ -2097,226 +2117,4 @@ async fn unix_socket_enforces_0600_mode_peercred_and_bearer_auth() {
     assert_eq!(tool_runs.load(Ordering::SeqCst), 0);
 
     unix_handle.shutdown().await;
-}
-
-    let (initial_metrics, initial_violations) = formal.last_approved_state();
-    let bad_rsi = MeasuredRsiDelta {
-        candidate_label: "rsi-bad".to_string(),
-        score: 0.9,
-        weight_norm: 4.0,
-        loss_before: 0.2,
-        loss_after: 0.8, // delta = 0.6 > max_loss_delta (0.10)
-        entropy: 0.5,
-    };
-    let rejected = formal.verify_transition(
-        ProposedMetrics {
-            safety: 0.95,
-            utility: 0.90,
-            capability: 0.55,
-            violations: 0,
-        },
-        Some(&bad_rsi),
-    );
-    assert!(rejected.is_err());
-    let (after_reject_metrics, after_reject_violations) = formal.last_approved_state();
-    assert_eq!(after_reject_metrics, initial_metrics);
-    assert_eq!(after_reject_violations, initial_violations);
-
-    // Verifica que ExecutionStage rejeita payload divergente do digest atestado/TEE.
-    let server_spiffe = "spiffe://arkhe.local/ns/evidence/sa/tee-log";
-    let client_spiffe = "spiffe://arkhe.local/ns/ops/sa/arkhe-agi-daemon";
-    let pki = generate_test_pki(tmp.path(), server_spiffe, client_spiffe);
-    let _enclave_proc = spawn_evidence_service_process(tmp.path(), &pki, client_spiffe).await;
-    let mtls_cfg = MtlsClientConfig {
-        endpoint: _enclave_proc.addr.clone(),
-        server_name: "localhost".to_string(),
-        workload_spiffe_id: SpiffeIdentity::parse(client_spiffe).unwrap(),
-        expected_server_spiffe_id: SpiffeIdentity::parse(server_spiffe).unwrap(),
-        client_cert_pem: pki.client_cert_pem.clone(),
-        client_key_pem: pki.client_key_pem.clone(),
-        ca_bundle_pem: pki.ca_pem.clone(),
-        pinned_trust: _enclave_proc.pinned_trust.clone(),
-        connect_timeout: Duration::from_secs(5),
-        rpc_timeout: Duration::from_secs(5),
-    };
-    let evidence = EvidenceStage::from_mtls(mtls_cfg).unwrap();
-    let evidence_client = evidence.client();
-
-    let lean = LeanBridgeValidator::load_from_path(&so_path).unwrap();
-    let formal = FormalGate::new(Box::new(lean));
-    let cognition = CognitiveStage::new("tamper-session");
-    cognition
-        .register_tool_definition(ToolDefinition {
-            name: "echo".to_string(),
-            description: "Ecoa texto dentro do AAVM".to_string(),
-            parameters: serde_json::json!({
-                "type": "object",
-                "properties": {
-                    "a": { "type": "integer" },
-                    "b": { "type": "integer" },
-                    "text": { "type": "string" }
-                },
-                "required": ["text"]
-            }),
-        })
-        .await;
-    let tokens = vec![CapabilityToken {
-        token_id: "cap-tamper".to_string(),
-        subject: "operator-tamper".to_string(),
-        actions: vec!["tool:echo".to_string()],
-        resources: vec!["local".to_string()],
-        expires_at: None,
-    }];
-    let containment =
-        DeterministicContainment::new(tokens, Vec::new(), Duration::from_secs(30)).unwrap();
-
-    let approved_tool = ProposedToolCall {
-        name: "echo".to_string(),
-        arguments_json: r#"{"text":"original"}"#.to_string(),
-        resource: "local".to_string(),
-    }];
-    let digest = compute_canonical_payload_digest("Executar eco original", &original_tools);
-    let mut signed = SignedMetricAttestation {
-        attestation_id: "att-exec-1".to_string(),
-        evaluator_key_id: "eval-exec".to_string(),
-        intent_hash: digest.intent_hash,
-        tool_arguments_hashes: digest.tool_arguments_hashes,
-        measured_metrics: ProposedMetrics {
-            safety: 0.94,
-            utility: 0.88,
-            capability: 0.52,
-            violations: 0,
-        },
-        measured_rsi: None,
-        nonce: "nonce-exec-1".to_string(),
-        issued_at: now_unix_secs(),
-        signature: Vec::new(),
-    };
-    signed.sign_with_key(&eval_key);
-
-    let proposal = cognition
-        .propose(
-            "tamper-session",
-            intent,
-            vec![approved_tool.clone()],
-            ExecutionTarget::LocalAavm,
-            formal.violations(),
-            None,
-        )
-        .await
-        .unwrap();
-    let containment = DeterministicContainment::new(
-        vec![CapabilityToken {
-            token_id: "cap-exec".to_string(),
-            subject: "op".to_string(),
-            actions: vec!["tool:echo".to_string()],
-            resources: vec!["local".to_string()],
-            expires_at: None,
-        }],
-        Vec::new(),
-        Duration::from_secs(30),
-    )
-    .unwrap();
-    let decision = containment.evaluate("op", &proposal).await.unwrap();
-    let formal_receipt = formal
-        .verify_transition(proposal.attestation.measured_metrics, None)
-        .unwrap();
-    let tee_receipt = evidence
-        .commit_verified_transition("intent-exec-1", "op", &proposal, &decision, &formal_receipt)
-        .await
-        .unwrap();
-
-    let execution = ExecutionStage::new(
-        Arc::clone(&evidence_client),
-        Arc::new(UnconfiguredArkheChainAdapter),
-    );
-    let tampered_tools = vec![ProposedToolCall {
-        name: "echo".to_string(),
-        arguments_json: r#"{"text":"adulterado-na-camada-5"}"#.to_string(),
-        resource: "local".to_string(),
-    }];
-    let err = execution
-        .execute_approved(
-            "intent-tamper-test",
-            "tamper-session",
-            "operator-tamper",
-            intent,
-            ExecutionTarget::LocalAavm,
-            std::slice::from_ref(&tampered_tool),
-            &proposal.attestation,
-            &tee_receipt,
-        )
-        .await
-        .expect_err("ExecutionStage deve rejeitar ferramentas com digest divergente");
-    assert!(matches!(err, DaemonError::Execution(_)));
-}
-
-    let chain_tamper_err = execution
-        .execute_approved(
-            "intent-tamper-test",
-            "tamper-session",
-            "operator-tamper",
-            intent,
-            ExecutionTarget::ExternalArkheChain,
-            &[tampered_tool],
-            &proposal.attestation,
-            &tee_receipt,
-        )
-        .await
-        .expect_err("Unix socket sem Bearer token deve falhar fechado");
-    assert_eq!(unauth_err.code(), Code::Unauthenticated);
-
-    // Com os argumentos exatos atestados, executa normalmente.
-    let (backend, outputs) = execution
-        .execute_approved(
-            "intent-tamper-test",
-            "tamper-session",
-            "operator-tamper",
-            intent,
-            ExecutionTarget::LocalAavm,
-            &[approved_tool],
-            &proposal.attestation,
-            &tee_receipt,
-        )
-        .await
-        .expect_err("Unix socket com Bearer token incorreto deve falhar fechado");
-    assert_eq!(wrong_err.code(), Code::Unauthenticated);
-
-    // 4. Cliente Unix com Bearer token válido e UID permitido é aceito.
-    let mut ok_client = connect_unix_client(sock_path.clone(), Some(unix_token)).await;
-    let health = ok_client
-        .health(HealthRequest {})
-        .await
-        .expect("Unix socket autenticado com UID permitido deve responder")
-        .into_inner();
-    assert_eq!(health.status, "SERVING");
-    handle.shutdown().await;
-
-    // 5. Política SO_PEERCRED com allowlist que exclui o UID atual rejeita na camada de transporte.
-    let disallowed_uid = current_effective_uid()
-        .expect("effective uid")
-        .saturating_add(1);
-    let restricted_sock = tmp.path().join("restricted-runtime").join("daemon.sock");
-    let restricted_handle = spawn_unix_server(
-        &restricted_sock,
-        Arc::clone(&pipeline),
-        AuthPolicy::require_bearer_token(unix_token)
-            .unwrap()
-            .with_allowed_unix_uids(vec![disallowed_uid])
-            .unwrap(),
-    )
-    .await
-    .expect("spawn restricted unix server");
-
-    let mut rejected_client = connect_unix_client(restricted_sock.clone(), Some(unix_token)).await;
-    let peercred_err = rejected_client
-        .health(HealthRequest {})
-        .await
-        .expect_err("conexão de UID fora da allowlist SO_PEERCRED deve ser rejeitada");
-    assert_ne!(
-        peercred_err.code(),
-        Code::Ok,
-        "UID não autorizado não pode completar RPC"
-    );
-    restricted_handle.shutdown().await;
 }

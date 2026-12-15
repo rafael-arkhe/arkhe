@@ -1,10 +1,5 @@
-# Workspace dedicado para compilação isolada de `arkhe-verify-wasm` e suas
-# dependências diretas (`arkhe-l10n`, `arkhe-mmr`, `arkhe-pqc-core`,
-# `arkhe-verify-primitives`), completamente desacoplado do workspace completo
-# `safe-core-monorepo/Cargo.toml` e de crates de daemon como `arkhe-agi-daemon`.
-[workspace]
-members = ["."]
-resolver = "2"
+# Pacote de compatibilidade preservado para `arkhe-safe-verify-wasm-standalone`
+# (o build WASM canônico foi consolidado no workspace raiz `Cargo.toml`).
 
 [package]
 name = "arkhe-safe-verify-wasm-standalone"
@@ -62,9 +57,3 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
 
 [lints.clippy]
 all = { level = "warn", priority = -1 }
-
-[profile.release]
-opt-level = 3
-lto = true
-codegen-units = 1
-strip = true

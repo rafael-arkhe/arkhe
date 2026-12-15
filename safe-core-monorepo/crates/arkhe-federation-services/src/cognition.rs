@@ -139,6 +139,12 @@ impl CognitionService for CognitionGrpcService {
             canonical_digest: Vec::new(),
             signer_public_key: Vec::new(),
             signature: Vec::new(),
+            goal_drift_e6: Some(10_000),
+            preference_consistency_e6: Some(920_000),
+            meta_train_loss_e6: Some(100_000),
+            meta_eval_loss_e6: Some(140_000),
+            causal_intervention_error_e6: Some(10_000),
+            ..Default::default()
         };
         let proposal_digest = sign_proposal(&mut proposal, &self.signing_key);
 

@@ -13,8 +13,8 @@
  *   immediate failure.
  *
  * Local source compilation mode (`--local` or `ARKHE_WASM_LOCAL=1`):
- *   Compiles `arkhe-verify-wasm` from source against the decoupled verifier
- *   Cargo workspace (`safe-core-monorepo/verifier-workspace/Cargo.toml`) using
+ *   Compiles `arkhe-verify-wasm` from source against the unified root
+ *   Cargo workspace (`Cargo.toml`) using
  *   Cargo and `wasm-bindgen-cli` pinned in `toolchain-manifest.json`.
  *
  * Prebuilt fallback mode (`--prebuilt`, `ARKHE_WASM_FORCE_PREBUILT=1`, or
@@ -50,7 +50,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 
 const TARGET_TRIPLE = 'wasm32-unknown-unknown';
-const CRATE_NAME = 'arkhe-safe-verify-wasm-standalone';
+const CRATE_NAME = 'arkhe-safe-verify-wasm';
 const CRATE_DIR_NAME = 'arkhe-verify-wasm';
 const WORKSPACE_PACKAGE_NAME = '@arkhe/verify-wasm';
 const REQUIRED_OUTPUTS = [
@@ -73,9 +73,8 @@ const REPO_ROOT = path.resolve(UI_ROOT, '..');
 const DEFAULT_TOOLCHAIN_MANIFEST_PATH = path.join(REPO_ROOT, 'toolchain-manifest.json');
 const DEFAULT_PREBUILT_MANIFEST_PATH = path.join(SCRIPT_DIR, 'wasm-prebuilt.json');
 const MONOREPO_DIR = path.join(REPO_ROOT, 'safe-core-monorepo');
-const VERIFIER_WORKSPACE_DIR = path.join(MONOREPO_DIR, 'verifier-workspace');
-const VERIFIER_CARGO_TOML_PATH = path.join(VERIFIER_WORKSPACE_DIR, 'Cargo.toml');
-const VERIFIER_CARGO_LOCK_PATH = path.join(VERIFIER_WORKSPACE_DIR, 'Cargo.lock');
+const WORKSPACE_CARGO_TOML_PATH = path.join(REPO_ROOT, 'Cargo.toml');
+const WORKSPACE_CARGO_LOCK_PATH = path.join(REPO_ROOT, 'Cargo.lock');
 const CRATE_DIR = path.join(MONOREPO_DIR, 'crates', CRATE_DIR_NAME);
 const CARGO_TOML_PATH = path.join(CRATE_DIR, 'Cargo.toml');
 const CRATE_SRC_DIR = path.join(CRATE_DIR, 'src');
@@ -186,7 +185,7 @@ export function isWorkspaceDistUpToDate(distDir = WORKSPACE_DIST_DIR) {
   }
 
   let newestInput = Math.max(statSync(CARGO_TOML_PATH).mtimeMs, newestMtimeInDir(CRATE_SRC_DIR));
-  for (const workspaceFile of [VERIFIER_CARGO_TOML_PATH, VERIFIER_CARGO_LOCK_PATH]) {
+  for (const workspaceFile of [WORKSPACE_CARGO_TOML_PATH, WORKSPACE_CARGO_LOCK_PATH]) {
     if (existsSync(workspaceFile)) {
       newestInput = Math.max(newestInput, statSync(workspaceFile).mtimeMs);
     }
@@ -569,11 +568,9 @@ function checkWasmTarget() {
 }
 
 function resolveExpectedWasmBindgenVersion(manifest) {
-  const res = runCapture(
-    'cargo',
-    ['tree', '--manifest-path', VERIFIER_CARGO_TOML_PATH, '-p', CRATE_NAME, '-i', 'wasm-bindgen'],
-    { cwd: VERIFIER_WORKSPACE_DIR },
-  );
+  const res = runCapture('cargo', ['tree', '-p', CRATE_NAME, '-i', 'wasm-bindgen'], {
+    cwd: REPO_ROOT,
+  });
   if (res.error || res.status !== 0) {
     const details = (res.stderr || res.stdout || '').trim();
     fail(`Failed to resolve expected \`wasm-bindgen\` version via \`cargo tree\`.\n${details}`);
@@ -589,8 +586,8 @@ function resolveExpectedWasmBindgenVersion(manifest) {
   const pinned = manifest.wasmBindgenCli?.version;
   if (pinned && resolved !== pinned) {
     fail(
-      `\`wasm-bindgen\` version drift: verifier Cargo.lock resolved ${resolved}, but toolchain-manifest.json pins ${pinned}.\n` +
-        'Update toolchain-manifest.json or safe-core-monorepo/verifier-workspace/Cargo.lock to keep them in lockstep.',
+      `\`wasm-bindgen\` version drift: Cargo.lock resolved ${resolved}, but toolchain-manifest.json pins ${pinned}.\n` +
+        'Update toolchain-manifest.json or Cargo.lock to keep them in lockstep.',
     );
   }
   return resolved;
@@ -834,9 +831,9 @@ export async function installPrebuiltWasm(options = {}) {
 }
 
 function buildLocalWasm(manifest, { force }) {
-  if (!existsSync(VERIFIER_CARGO_TOML_PATH) || !existsSync(CRATE_DIR)) {
+  if (!existsSync(WORKSPACE_CARGO_TOML_PATH) || !existsSync(CRATE_DIR)) {
     fail(
-      `Could not locate decoupled verifier workspace (${VERIFIER_CARGO_TOML_PATH}) or crate (${CRATE_DIR}).`,
+      `Could not locate root Cargo workspace (${WORKSPACE_CARGO_TOML_PATH}) or crate (${CRATE_DIR}).`,
     );
   }
 
@@ -856,20 +853,9 @@ function buildLocalWasm(manifest, { force }) {
     `[build:wasm] Building ${CRATE_NAME} for ${WORKSPACE_PACKAGE_NAME} (${TARGET_TRIPLE}, wasm-bindgen ${expectedVersion})...`,
   );
 
-  runInherited(
-    'cargo',
-    [
-      'build',
-      '--release',
-      '--manifest-path',
-      VERIFIER_CARGO_TOML_PATH,
-      '--target',
-      TARGET_TRIPLE,
-      '-p',
-      CRATE_NAME,
-    ],
-    { cwd: VERIFIER_WORKSPACE_DIR },
-  );
+  runInherited('cargo', ['build', '--release', '--target', TARGET_TRIPLE, '-p', CRATE_NAME], {
+    cwd: REPO_ROOT,
+  });
 
   mkdirSync(WORKSPACE_DIST_DIR, { recursive: true });
 
@@ -881,14 +867,14 @@ function buildLocalWasm(manifest, { force }) {
       '--out-dir',
       WORKSPACE_DIST_DIR,
       path.join(
-        VERIFIER_WORKSPACE_DIR,
+        REPO_ROOT,
         'target',
         TARGET_TRIPLE,
         'release',
         'arkhe_verify_wasm.wasm',
       ),
     ],
-    { cwd: VERIFIER_WORKSPACE_DIR },
+    { cwd: REPO_ROOT },
   );
 
   const hashes = computeDistHashes(WORKSPACE_DIST_DIR);

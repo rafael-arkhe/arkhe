@@ -15,7 +15,7 @@ use arkhe_evidence_client::EvidentialClient;
 use arkhe_geometric_verifier::GeometricVerifier;
 use arkhe_inference::{
     ChatMessage, FinishReason, InferenceEngine, InferenceRequest, SafePromptBuilder,
-    SamplingParams, TokenUsage, ToolCall,
+    SamplingParams, TokenUsage, ToolCall, TrustLevel,
 };
 use arkhe_orcid::OrcidVerification;
 use arkhe_prompt_detector::PromptGuardPolicy;
@@ -944,9 +944,12 @@ where
 
         {
             let h = history.read().await;
-            messages.extend(h.to_vec());
+            prompt_builder
+                .push_history(h.to_vec())
+                .map_err(|e| NodeExecError::Fatal(ArkheError::PermissionDenied(e.to_string())))?;
         }
-        messages.push(ChatMessage::user(&node.prompt));
+        prompt_builder.push_user(&node.prompt);
+        let mut messages = prompt_builder.build();
 
         // 4. Iterative inference + tool execution loop (up to max_tool_rounds).
         let phase_inf = std::time::Instant::now();

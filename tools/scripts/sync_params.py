@@ -45,7 +45,7 @@ AGI_C_HEADER_REL = sync_agi_params.C_HEADER_REL
 AGI_VALIDATORS_H_REL = AGI_C_HEADER_REL
 C_AGI_VALIDATORS_HEADER_REL = AGI_C_HEADER_REL
 BUILD_MANIFEST_REL = Path("lean-llm-agi/build-manifest.json")
-OBSERVADOR_C_REL = Path("observador_primordial.c")
+OBSERVADOR_C_REL = Path("crates/arkhe-safety-kernels-sys/csrc/observador_primordial.c")
 
 MAX_SAFE_FIXED = 1_000_000_000_000
 

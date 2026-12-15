@@ -1070,7 +1070,6 @@ def render_python_module(params: dict[str, Decimal]) -> str:
             continue
         scaled = _to_scaled_e6(params[spec.key])
         lines.append(f"{spec.python_name}_E6: int = {scaled}")
-
     lines.extend(["", "AGI_PARAMS: dict[str, float] = {"])
     for spec in PARAM_REGISTRY:
         formatted = _format_decimal(params[spec.key])

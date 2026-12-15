@@ -229,7 +229,6 @@ fn sanitize_turn(turn: &Turn, max_turn_chars: usize) -> SanitizedTurn {
     };
 
     let has_validation_telemetry = matches!(turn.validation, Some(ValidationOutcome::Verified));
-    let injection_tainted = detection.verdict != DetectionVerdict::Clean;
     SanitizedTurn {
         id: turn.id.clone(),
         role: turn.role.to_string(),
