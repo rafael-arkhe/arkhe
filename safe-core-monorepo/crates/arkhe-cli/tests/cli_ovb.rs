@@ -40,12 +40,24 @@ fn cli_export_verify_tamper_and_inspect_ovb_end_to_end() {
         String::from_utf8_lossy(&export.stderr)
     );
 
-    // 2a. Verify valid .ovb WITHOUT --trust-root -> fail closed (exit 1, untrusted_signer)
-    let verify_unanchored = Command::new(arkhe_bin())
+    // 2a. Verify valid .ovb WITHOUT --trust-root -> fail closed (exit 2, missing --trust-root)
+    let verify_missing_root = Command::new(arkhe_bin())
         .args(["verify-ovb", valid_ovb.to_str().unwrap(), "--json"])
         .output()
         .expect("run unanchored verify-ovb");
-    assert_eq!(verify_unanchored.status.code(), Some(1));
+    assert_eq!(verify_missing_root.status.code(), Some(2));
+
+    // 2a'. With --allow-untrusted-signer -> structural verification runs and reports untrusted_signer
+    let verify_unanchored = Command::new(arkhe_bin())
+        .args([
+            "verify-ovb",
+            valid_ovb.to_str().unwrap(),
+            "--allow-untrusted-signer",
+            "--json",
+        ])
+        .output()
+        .expect("run allow-untrusted-signer verify-ovb");
+    assert_eq!(verify_unanchored.status.code(), Some(0));
     let unanchored_json: serde_json::Value =
         serde_json::from_slice(&verify_unanchored.stdout).expect("parse unanchored json");
     assert_eq!(unanchored_json["ok"], false);
