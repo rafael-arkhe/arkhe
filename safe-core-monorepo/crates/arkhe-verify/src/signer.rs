@@ -18,6 +18,7 @@ use arkhe_crypto_pqc::HybridSigningKey;
 use arkhe_pqc_core::{
     generate_ml_dsa_65_keypair, MlDsa65PrivateKey, ML_DSA_65_SK_LEN as CORE_ML_DSA_65_SK_LEN,
 };
+use arkhe_verify_primitives::signature::Fips204Context;
 use arkhe_verify_wasm::encoding::ML_DSA_65_PK_LEN;
 use arkhe_verify_wasm::encoding::{decode_hex, encode_hex};
 use arkhe_verify_wasm::{VerifyError, ML_DSA_65_SIG_LEN};
@@ -30,11 +31,6 @@ pub const ML_DSA_65_PEM_LABEL: &str = "ARKHE ML-DSA-65 PRIVATE KEY";
 
 /// Tamanho da chave privada ML-DSA-65 (FIPS 204), em bytes.
 pub const ML_DSA_65_SK_LEN: usize = CORE_ML_DSA_65_SK_LEN;
-
-/// Contexto canônico não vazio de separação de domínio FIPS 204, alinhado com
-/// `arkhe-crypto-pqc::signature::ML_DSA_CONTEXT` e
-/// `arkhe-verify-wasm::pqc::ML_DSA_CONTEXT`.
-const ML_DSA_CONTEXT: &[u8] = arkhe_verify_primitives::signature::FIPS204_CTX_HYBRID_PQC_V1;
 
 /// Assinador criptográfico plugável para construção de pacotes `.ovb` v2.
 ///
@@ -374,7 +370,10 @@ impl ExternalOvbSigner {
         callback: F,
     ) -> Result<Self, VerifyError>
     where
-        F: Fn(&[u8]) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError> + Send + Sync + 'static,
+        F: Fn(&[u8], Fips204Context) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError>
+            + Send
+            + Sync
+            + 'static,
     {
         Self::new_with_context(provider_name, public_key_bytes, move |msg, _ctx| {
             callback(msg)

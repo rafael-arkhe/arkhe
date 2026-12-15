@@ -21,6 +21,7 @@ Todo vetor de teste ML-DSA-65 nos manifestos federados (`afir_mldsa65_v1.json` e
 | `AKG:CHAIN:MLDSA65:v1` | `FIPS204_CTX_CHAIN_MLDSA65_V1` | `"AKG:CHAIN:MLDSA65:v1"` | `"414b473a434841494e3a4d4c44534136353a7631"` | `20` |
 | `arkhe-receipt-envelope-v1` | `FIPS204_CTX_RECEIPT_ENVELOPE_V1` | `"arkhe-receipt-envelope-v1"` | `"61726b68652d726563656970742d656e76656c6f70652d7631"` | `25` |
 | `arkhe-hybrid-pqc-v1` | `FIPS204_CTX_HYBRID_PQC_V1` | `"arkhe-hybrid-pqc-v1"` | `"61726b68652d6879627269642d7071632d7631"` | `19` |
+| `arkhe-pqc-mldsa87-v1` | `FIPS204_CTX_PQC_MLDSA87_V1` | `"arkhe-pqc-mldsa87-v1"` | `"61726b68652d7071632d6d6c64736138372d7631"` | `20` |
 | `arkhe-pqc-v1` | `FIPS204_CTX_ARKHE_PQC_V1` | `"arkhe-pqc-v1"` | `"61726b68652d7071632d7631"` | `12` |
 | `arkhe-identity-v1` | `FIPS204_CTX_IDENTITY_V1` | `"arkhe-identity-v1"` | `"61726b68652d6964656e746974792d7631"` | `17` |
 | `arkhe-pqc-mldsa87-v1` | `FIPS204_CTX_PQC_MLDSA87_V1` | `"arkhe-pqc-mldsa87-v1"` | `"61726b68652d7071632d6d6c64736138372d7631"` | `20` |

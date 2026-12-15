@@ -66,6 +66,9 @@ pub const FIPS204_CTX_RECEIPT_ENVELOPE_V1: &[u8] = b"arkhe-receipt-envelope-v1";
 /// Canonical FIPS 204 context for `arkhe-crypto-pqc` hybrid Ed25519 + ML-DSA-65 signatures.
 pub const FIPS204_CTX_HYBRID_PQC_V1: &[u8] = b"arkhe-hybrid-pqc-v1";
 
+/// Canonical FIPS 204 context for `arkhe-pqc` ML-DSA-87 signatures.
+pub const FIPS204_CTX_PQC_MLDSA87_V1: &[u8] = b"arkhe-pqc-mldsa87-v1";
+
 /// Contexto canônico FIPS 204 para assinaturas `ML-DSA-65` de `arkhe-pqc` e seus consumidores.
 pub const FIPS204_CTX_ARKHE_PQC_V1: &[u8] = b"arkhe-pqc-v1";
 
@@ -101,6 +104,8 @@ pub enum Fips204Context {
     ReceiptEnvelopeV1,
     /// `b"arkhe-hybrid-pqc-v1"` — `arkhe-crypto-pqc` hybrid Ed25519 + ML-DSA-65 signatures.
     HybridPqcV1,
+    /// `b"arkhe-pqc-mldsa87-v1"` — `arkhe-pqc` ML-DSA-87 signatures.
+    PqcMldsa87V1,
     /// `b"arkhe-pqc-v1"` — assinaturas `ML-DSA-65` de `arkhe-pqc` (`arkhe-hypergraph`, `arkhe-nostr`, `arkhe-timechain`).
     ArkhePqcV1,
     /// `b"arkhe-identity-v1"` — assinaturas `ML-DSA-65` de derivação de identidade (`arkhe-identity`).
@@ -123,6 +128,7 @@ impl Fips204Context {
         Self::ChainMldsa65V1,
         Self::ReceiptEnvelopeV1,
         Self::HybridPqcV1,
+        Self::PqcMldsa87V1,
         Self::ArkhePqcV1,
         Self::IdentityV1,
         Self::PqcMldsa87V1,
@@ -142,6 +148,7 @@ impl Fips204Context {
             Self::ChainMldsa65V1 => FIPS204_CTX_CHAIN_MLDSA65_V1,
             Self::ReceiptEnvelopeV1 => FIPS204_CTX_RECEIPT_ENVELOPE_V1,
             Self::HybridPqcV1 => FIPS204_CTX_HYBRID_PQC_V1,
+            Self::PqcMldsa87V1 => FIPS204_CTX_PQC_MLDSA87_V1,
             Self::ArkhePqcV1 => FIPS204_CTX_ARKHE_PQC_V1,
             Self::IdentityV1 => FIPS204_CTX_IDENTITY_V1,
             Self::PqcMldsa87V1 => FIPS204_CTX_PQC_MLDSA87_V1,
@@ -162,6 +169,7 @@ impl Fips204Context {
             Self::ChainMldsa65V1 => "AKG:CHAIN:MLDSA65:v1",
             Self::ReceiptEnvelopeV1 => "arkhe-receipt-envelope-v1",
             Self::HybridPqcV1 => "arkhe-hybrid-pqc-v1",
+            Self::PqcMldsa87V1 => "arkhe-pqc-mldsa87-v1",
             Self::ArkhePqcV1 => "arkhe-pqc-v1",
             Self::IdentityV1 => "arkhe-identity-v1",
             Self::PqcMldsa87V1 => "arkhe-pqc-mldsa87-v1",
@@ -182,6 +190,7 @@ impl Fips204Context {
             FIPS204_CTX_CHAIN_MLDSA65_V1 => Some(Self::ChainMldsa65V1),
             FIPS204_CTX_RECEIPT_ENVELOPE_V1 => Some(Self::ReceiptEnvelopeV1),
             FIPS204_CTX_HYBRID_PQC_V1 => Some(Self::HybridPqcV1),
+            FIPS204_CTX_PQC_MLDSA87_V1 => Some(Self::PqcMldsa87V1),
             FIPS204_CTX_ARKHE_PQC_V1 => Some(Self::ArkhePqcV1),
             FIPS204_CTX_IDENTITY_V1 => Some(Self::IdentityV1),
             FIPS204_CTX_PQC_MLDSA87_V1 => Some(Self::PqcMldsa87V1),

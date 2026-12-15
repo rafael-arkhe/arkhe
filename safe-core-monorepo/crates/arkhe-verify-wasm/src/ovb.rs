@@ -47,6 +47,12 @@ pub const OVB_MANIFEST_DOMAIN: &[u8] = b"arkhe-ovb-manifest/v2";
 /// Domain separation prefix for ML-DSA-65 AFiR receipt signing.
 pub const OVB_RECEIPT_DOMAIN: &[u8] = b"arkhe-afirm-receipt/v2";
 
+/// Registered FIPS 204 context used for `.ovb` manifest signatures.
+pub const OVB_MANIFEST_CONTEXT: Fips204Context = Fips204Context::HybridPqcV1;
+
+/// Registered FIPS 204 context used for `.ovb` AFiR receipt signatures.
+pub const OVB_RECEIPT_CONTEXT: Fips204Context = Fips204Context::AfirV2;
+
 /// Domain separation prefix for canonical bundle ID calculation.
 pub const OVB_BUNDLE_ID_DOMAIN: &[u8] = b"arkhe-ovb-bundle-id/v2";
 

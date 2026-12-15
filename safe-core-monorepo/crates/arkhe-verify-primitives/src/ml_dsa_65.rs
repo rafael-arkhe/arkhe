@@ -110,8 +110,10 @@ pub fn verify_ml_dsa_65(
     public_key_bytes: &[u8],
     context: &[u8],
 ) -> Result<(), MlDsa65Error> {
+    let registered =
+        Fips204Context::from_bytes(context).ok_or(MlDsa65Error::UnregisteredContext)?;
     let public_key = parse_ml_dsa_65_public_key(public_key_bytes)?;
-    verify_ml_dsa_65_with_public_key(&public_key, message, signature, context)
+    verify_ml_dsa_65_with_public_key(&public_key, message, signature, registered.as_bytes())
 }
 
 #[cfg(test)]
@@ -140,7 +142,7 @@ mod tests {
     }
 
     #[test]
-    fn accepts_valid_signature_across_contexts() {
+    fn accepts_valid_signature_across_registered_contexts_and_rejects_unregistered() {
         let (pk, sk) = deterministic_keypair(7);
         let msg = b"arkhe-verify-primitives-mldsa65";
 
@@ -195,7 +197,7 @@ mod tests {
             verify_ml_dsa_65(msg, &sig, &pk, &[]),
             Err(MlDsa65Error::UnregisteredContext)
         );
-        // Context > 255 bytes is rejected cleanly without panicking.
+        // Context > 255 bytes is rejected cleanly as unregistered without panicking.
         assert_eq!(
             verify_ml_dsa_65(msg, &sig, &pk, &[0x41u8; 256]),
             Err(MlDsa65Error::UnregisteredContext)
