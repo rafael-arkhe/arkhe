@@ -14,6 +14,11 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 default = []
+# Modo de auditoria opt-in para pacotes `.ovb` pré-migração assinados sob
+# `FIPS204_CTX_HYBRID_PQC_V1` em vez de `FIPS204_CTX_AFIR_V2`.
+# NUNCA habilitar em builds de produção ou bundles WASM padrão.
+# Data de encerramento (sunset): 2027-06-30 (ticket: ARKHE-FIPS204-LEGACY-SUNSET).
+legacy-fips204-context-audit = []
 # Invariantes constitucionais AGI e kill-switch em ponto fixo (sem alocação em heap).
 agi-invariants = []
 # Verificação offline fail-closed de declarações C2PA (Ed25519 e ML-DSA-65).

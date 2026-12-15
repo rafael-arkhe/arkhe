@@ -4,34 +4,6 @@
   "checkUnusedKeysDomains": [],
   "targets": [
     {
-      "id": "catedral:v280",
-      "shell": "standalone",
-      "template": "templates/catedral/catedral_v280_dashboard.tpl.html",
-      "output": "arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/v280/dashboard.html",
-      "catalogs": ["common", "catedral"]
-    },
-    {
-      "id": "catedral:v87",
-      "shell": "standalone",
-      "template": "templates/catedral/catedral_v87_clareira.tpl.html",
-      "output": "arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/v87/clareira_fractal.html",
-      "catalogs": ["common", "catedral"]
-    },
-    {
-      "id": "catedral:v98",
-      "shell": "standalone",
-      "template": "templates/catedral/catedral_v98_clareira.tpl.html",
-      "output": "arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/v98/clareira_fractal.html",
-      "catalogs": ["common", "catedral"]
-    },
-    {
-      "id": "catedral:sophia_v5",
-      "shell": "standalone",
-      "template": "templates/catedral/sophia_v5_dashboard.tpl.html",
-      "output": "arkhe-monorepo/sophia-v5/dashboard/templates/dashboard.html",
-      "catalogs": ["common", "catedral"]
-    },
-    {
       "id": "catedral:web_dashboard",
       "shell": "standalone",
       "template": "templates/catedral/catedral_dashboard.tpl.html",

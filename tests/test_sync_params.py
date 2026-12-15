@@ -30,9 +30,14 @@ def _stage_full_workspace(tmp_path: Path) -> Path:
         sync_params.OBSERVADOR_C_REL,
         sync_zeno_params.LEAN_PERCOLATION_REL,
         sync_agi_params.MANIFEST_REL,
+        sync_agi_params.ABI_MANIFEST_REL,
         sync_agi_params.LEAN_MODULE_REL,
         sync_params.LEAN_KERNEL_MODULE_REL,
+        sync_agi_params.PYTHON_ABI_MODULE_REL,
+        sync_agi_params.PYTHON_AGI_VALIDATORS_REL,
         sync_agi_params.RUST_MODULE_REL,
+        sync_agi_params.RUST_ABI_MODULE_REL,
+        sync_agi_params.RUST_BRIDGE_LIB_REL,
         sync_agi_params.LEAN_AGI_REL,
         sync_params.LEAN_KERNEL_AGI_REL,
         sync_agi_params.LEAN_LAKEFILE_REL,
@@ -160,7 +165,9 @@ def test_generate_and_check_roundtrip_updates_build_manifest(tmp_path: Path) -> 
         sync_params.LEAN_KERNEL_MODULE_REL,
         sync_params.AGI_C_HEADER_REL,
         sync_agi_params.PYTHON_MODULE_REL,
+        sync_agi_params.PYTHON_ABI_MODULE_REL,
         sync_agi_params.RUST_MODULE_REL,
+        sync_agi_params.RUST_ABI_MODULE_REL,
     ],
 )
 def test_manual_edit_in_any_generated_artifact_fails_check(
@@ -258,7 +265,7 @@ def test_wiring_rules_cover_neural_certificate_consumers_and_registry_parity() -
 
     params = sync_agi_params.load_manifest(ROOT / sync_agi_params.MANIFEST_REL)
     assert tuple(params.keys()) == tuple(spec.key for spec in sync_agi_params.PARAM_REGISTRY)
-    expected_targets = 5 if sync_params._has_local_python_rsi_package(ROOT) else 4
+    expected_targets = 7 if sync_params._has_local_python_rsi_package(ROOT) else 6
     targets = sync_params.build_targets(ROOT, scope="agi")
     assert len(targets) == expected_targets
 
@@ -285,7 +292,9 @@ def test_governance_c_matrix_coverage_passes_and_detects_removed_kernel(tmp_path
     manifest_dst = tmp_path / run_governance_c_matrix.MANIFEST_REL
     tampered = json.loads(manifest_dst.read_text(encoding="utf-8"))
     tampered["kernels"] = [
-        k for k in tampered["kernels"] if k["source"] != "observador_primordial.c"
+        k
+        for k in tampered["kernels"]
+        if k["source"] != "crates/arkhe-safety-kernels-sys/csrc/observador_primordial.c"
     ]
     manifest_dst.write_text(json.dumps(tampered, indent=2) + "\n", encoding="utf-8")
     assert run_governance_c_matrix.main(["--check-coverage", "--root", str(tmp_path)]) == 1
@@ -293,6 +302,8 @@ def test_governance_c_matrix_coverage_passes_and_detects_removed_kernel(tmp_path
     # Restaura manifesto e remove caminho do workflow -> deve falhar deterministicamente
     shutil.copy2(ROOT / run_governance_c_matrix.MANIFEST_REL, manifest_dst)
     wf_dst = tmp_path / run_governance_c_matrix.WORKFLOW_REL
-    wf_text = wf_dst.read_text(encoding="utf-8").replace('      - "arpa_randcast.c"\n', "")
+    wf_text = wf_dst.read_text(encoding="utf-8").replace(
+        '      - "archive/c-kernels/arpa_randcast.c"\n', ""
+    )
     wf_dst.write_text(wf_text, encoding="utf-8")
     assert run_governance_c_matrix.main(["--check-coverage", "--root", str(tmp_path)]) == 1

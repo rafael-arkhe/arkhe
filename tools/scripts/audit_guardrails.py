@@ -64,11 +64,20 @@ IGNORED_LINT_SCAN_DIRS = frozenset(
         ".venv",
         "venv",
         ".lake",
-        "dist",
-        "build",
-        ".next",
         "__pycache__",
         "archive",
+        "lib",
+        "dist",
+        "dist-app",
+        "dist-desktop",
+        "build",
+        "vendor",
+        "evidence",
+        "evals",
+        ".next",
+        ".turbo",
+        "out",
+        "coverage",
     }
 )
 CONFLICT_SKIP_DIRS = frozenset(
