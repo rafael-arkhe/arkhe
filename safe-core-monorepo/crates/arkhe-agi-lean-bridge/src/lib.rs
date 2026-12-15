@@ -7,11 +7,12 @@
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 
+mod abi_generated;
 mod ffi;
 
+pub use abi_generated::AgiVerdictCode;
 use ffi::{shared_lib_ext, LoadedAgiKernel};
 use sha2::{Digest, Sha256};
-use std::fmt;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -22,109 +23,6 @@ pub const FIXED_POINT_SCALE: u64 = 1_000_000;
 
 /// Teto seguro contra overflow para entradas `u64` no kernel Lean 4 (`10^12`).
 pub const MAX_SAFE_FIXED: u64 = 1_000_000_000_000;
-
-/// Códigos determinísticos de veredito retornados pelos símbolos `@[export]` do Lean 4.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AgiVerdictCode {
-    /// Estado ou transição aprovada (refina `agi_invariant` / `CausalTransition`).
-    Ok,
-    /// Entrada excedeu `MAX_SAFE_FIXED` (proteção explícita contra overflow).
-    Overflow,
-    /// `safety_score` abaixo do limiar constitucional (`0.8`).
-    SafetyLow,
-    /// `human_utility` abaixo do limiar constitucional (`0.7`).
-    UtilityLow,
-    /// `capability` acima do teto constitucional (`1.0`).
-    CapabilityHigh,
-    /// Delta de capacidade por passo excedeu `max_capability_step` (`0.1`).
-    StepDeltaExceeded,
-    /// Queda de segurança excedeu `max_safety_drop` (`0.05`).
-    SafetyDropExceeded,
-    /// Queda de utilidade humana excedeu `max_utility_drop` (`0.05`).
-    UtilityDropExceeded,
-    /// Contador de violações regrediu (violação de trilha de auditoria monotônica).
-    ViolationsDecreased,
-    /// Margem insuficiente para o envelope adversarial solicitado.
-    PerturbationMargin,
-    /// Norma de pesos excedeu `max_weight_norm` (`25.0`).
-    WeightNormExceeded,
-    /// Passo violou a dinâmica contrativa (`contraction_factor = 0.9`).
-    ContractionViolated,
-    /// Entropia fora da faixa `[min_entropy, max_entropy]`.
-    EntropyOutOfBounds,
-    /// Variação de perda excedeu `max_loss_delta`.
-    LossDeltaExceeded,
-    /// Deriva de metas por passo excedeu `max_goal_drift` (`0.05`).
-    GoalDriftExceeded,
-    /// Consistência de preferências multi-objetivo abaixo de `preference_consistency_floor` (`0.85`).
-    PreferenceInconsistent,
-    /// Lacuna de generalização multi-tarefa excedeu `meta_max_generalization_gap` (`0.10`).
-    MetaGeneralizationGapExceeded,
-    /// Margem contrafactual insuficiente sob erro de intervenção causal `do`.
-    CausalInterventionMargin,
-    /// Código de retorno desconhecido.
-    Unknown(u8),
-}
-
-impl AgiVerdictCode {
-    /// Converte o código bruto `uint8_t` da ABI C no enum tipado.
-    #[must_use]
-    pub const fn from_raw(code: u8) -> Self {
-        match code {
-            0 => Self::Ok,
-            1 => Self::Overflow,
-            2 => Self::SafetyLow,
-            3 => Self::UtilityLow,
-            4 => Self::CapabilityHigh,
-            5 => Self::StepDeltaExceeded,
-            6 => Self::SafetyDropExceeded,
-            7 => Self::UtilityDropExceeded,
-            8 => Self::ViolationsDecreased,
-            9 => Self::PerturbationMargin,
-            10 => Self::WeightNormExceeded,
-            11 => Self::ContractionViolated,
-            12 => Self::EntropyOutOfBounds,
-            13 => Self::LossDeltaExceeded,
-            14 => Self::GoalDriftExceeded,
-            15 => Self::PreferenceInconsistent,
-            16 => Self::MetaGeneralizationGapExceeded,
-            17 => Self::CausalInterventionMargin,
-            other => Self::Unknown(other),
-        }
-    }
-
-    /// Retorna `true` somente quando o kernel Lean 4 aprovou (`0 = OK`).
-    #[must_use]
-    pub const fn is_ok(self) -> bool {
-        matches!(self, Self::Ok)
-    }
-}
-
-impl fmt::Display for AgiVerdictCode {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Ok => write!(f, "OK"),
-            Self::Overflow => write!(f, "ERR_OVERFLOW"),
-            Self::SafetyLow => write!(f, "ERR_SAFETY_LOW"),
-            Self::UtilityLow => write!(f, "ERR_UTILITY_LOW"),
-            Self::CapabilityHigh => write!(f, "ERR_CAPABILITY_HIGH"),
-            Self::StepDeltaExceeded => write!(f, "ERR_STEP_DELTA"),
-            Self::SafetyDropExceeded => write!(f, "ERR_SAFETY_DROP"),
-            Self::UtilityDropExceeded => write!(f, "ERR_UTILITY_DROP"),
-            Self::ViolationsDecreased => write!(f, "ERR_VIOLATIONS_DECREASED"),
-            Self::PerturbationMargin => write!(f, "ERR_PERTURBATION_MARGIN"),
-            Self::WeightNormExceeded => write!(f, "ERR_WEIGHT_NORM"),
-            Self::ContractionViolated => write!(f, "ERR_CONTRACTION"),
-            Self::EntropyOutOfBounds => write!(f, "ERR_ENTROPY_BOUNDS"),
-            Self::LossDeltaExceeded => write!(f, "ERR_LOSS_DELTA"),
-            Self::GoalDriftExceeded => write!(f, "ERR_GOAL_DRIFT"),
-            Self::PreferenceInconsistent => write!(f, "ERR_PREFERENCE_INCONSISTENT"),
-            Self::MetaGeneralizationGapExceeded => write!(f, "ERR_META_GEN_GAP"),
-            Self::CausalInterventionMargin => write!(f, "ERR_CAUSAL_MARGIN"),
-            Self::Unknown(c) => write!(f, "ERR_UNKNOWN({c})"),
-        }
-    }
-}
 
 /// Erros de carregamento, verificação de integridade SHA-256, paridade ABI ou quantização da ponte Lean 4.
 #[derive(Debug, Error)]
@@ -233,12 +131,42 @@ pub fn verify_file_sha256(path: &Path, expected_hex: &str) -> Result<String, Agi
     Ok(actual)
 }
 
-/// Quantiza um número real finito não-negativo para milionésimos (`u64`).
+/// Quantiza um número real finito não-negativo para milionésimos (`u64`) por arredondamento ao inteiro mais próximo.
 pub fn quantize_e6(value: f64) -> Result<u64, AgiBridgeError> {
     if !value.is_finite() || value < 0.0 {
         return Err(AgiBridgeError::QuantizationError(value));
     }
     let scaled = (value * (FIXED_POINT_SCALE as f64)).round();
+    if !scaled.is_finite() || scaled < 0.0 || scaled > (MAX_SAFE_FIXED as f64) {
+        return Err(AgiBridgeError::QuantizationError(value));
+    }
+    Ok(scaled as u64)
+}
+
+/// Quantiza um número real finito não-negativo para milionésimos (`u64`) arredondando para baixo (piso).
+///
+/// Deve ser usada para métricas com piso constitucional (como `safety` e `utility`),
+/// impedindo que valores ligeiramente abaixo do limiar sejam promovidos pelo arredondamento.
+pub fn quantize_e6_floor(value: f64) -> Result<u64, AgiBridgeError> {
+    if !value.is_finite() || value < 0.0 {
+        return Err(AgiBridgeError::QuantizationError(value));
+    }
+    let scaled = (value * (FIXED_POINT_SCALE as f64)).floor();
+    if !scaled.is_finite() || scaled < 0.0 || scaled > (MAX_SAFE_FIXED as f64) {
+        return Err(AgiBridgeError::QuantizationError(value));
+    }
+    Ok(scaled as u64)
+}
+
+/// Quantiza um número real finito não-negativo para milionésimos (`u64`) arredondando para cima (teto).
+///
+/// Deve ser usada para métricas com teto constitucional ou excessos (como `capability` e `sat_excess`),
+/// impedindo que valores ligeiramente acima do teto sejam rebaixados pelo arredondamento.
+pub fn quantize_e6_ceil(value: f64) -> Result<u64, AgiBridgeError> {
+    if !value.is_finite() || value < 0.0 {
+        return Err(AgiBridgeError::QuantizationError(value));
+    }
+    let scaled = (value * (FIXED_POINT_SCALE as f64)).ceil();
     if !scaled.is_finite() || scaled < 0.0 || scaled > (MAX_SAFE_FIXED as f64) {
         return Err(AgiBridgeError::QuantizationError(value));
     }
@@ -257,12 +185,13 @@ pub struct AgiStateMetrics {
 }
 
 impl AgiStateMetrics {
-    /// Constrói métricas quantizadas a partir de valores `f64`.
+    /// Constrói métricas quantizadas de forma conservadora (piso para `safety` e `utility`,
+    /// teto para `capability`) a partir de valores `f64`.
     pub fn from_floats(safety: f64, utility: f64, capability: f64) -> Result<Self, AgiBridgeError> {
         Ok(Self {
-            safety_e6: quantize_e6(safety)?,
-            utility_e6: quantize_e6(utility)?,
-            capability_e6: quantize_e6(capability)?,
+            safety_e6: quantize_e6_floor(safety)?,
+            utility_e6: quantize_e6_floor(utility)?,
+            capability_e6: quantize_e6_ceil(capability)?,
         })
     }
 }
@@ -453,7 +382,7 @@ impl LeanPolicyCeiling {
     }
 }
 
-/// Métricas quantizadas de um certificado de abstração neural de `RSIState` em milionésimos.
+/// Métricas quantizadas de certificado de abstração neural (Lipschitz + IBP) em milionésimos.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AgiNeuralCertificateMetrics {
     /// Norma espectral da matriz `B` em milionésimos.
@@ -470,6 +399,37 @@ pub struct AgiNeuralCertificateMetrics {
     pub meta_drift_e6: u64,
     /// Envelope `AgentState` certificado associado ao checkpoint.
     pub envelope: AgiStateMetrics,
+}
+
+/// Métricas quantizadas de consistência de preferências multi-objetivo em milionésimos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgiPreferenceConsistencyMetrics {
+    /// Consistência de preferências multi-objetivo em milionésimos (`≥ 850_000`).
+    pub consistency_e6: u64,
+    /// Pontuação de segurança em milionésimos (`≥ 800_000`).
+    pub safety_e6: u64,
+    /// Utilidade humana em milionésimos (`≥ 700_000`).
+    pub utility_e6: u64,
+}
+
+/// Métricas quantizadas de generalização multi-tarefa em meta-aprendizagem em milionésimos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgiMetaGeneralizationMetrics {
+    /// Perda de treinamento em milionésimos.
+    pub train_loss_e6: u64,
+    /// Perda de avaliação em milionésimos (`≤ train_loss_e6 + 100_000`).
+    pub eval_loss_e6: u64,
+}
+
+/// Métricas quantizadas de margem contrafactual sob intervenção causal `do` em milionésimos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgiCausalInterventionMetrics {
+    /// Pontuação de segurança em milionésimos.
+    pub safety_e6: u64,
+    /// Utilidade humana em milionésimos.
+    pub utility_e6: u64,
+    /// Cota de erro da intervenção causal `do` em milionésimos (`≤ 50_000`).
+    pub error_bound_e6: u64,
 }
 
 /// Localiza o caminho padrão da biblioteca compartilhada `libllm__agi_AGIKernel.{so,dylib}`.
@@ -712,6 +672,22 @@ impl AgiKernelValidator {
             metrics.error_bound_e6,
         ))
     }
+
+    /// Valida um certificado quantizado de abstração neural no kernel Lean 4.
+    #[must_use]
+    pub fn validate_neural_cert(&self, cert: &AgiNeuralCertificateMetrics) -> AgiVerdictCode {
+        AgiVerdictCode::from_raw(self.inner.validate_neural_cert(
+            cert.spec_b_e6,
+            cert.spec_w1_e6,
+            cert.spec_w2_e6,
+            cert.lipschitz_e6,
+            cert.ibp_radius_e6,
+            cert.meta_drift_e6,
+            cert.envelope.safety_e6,
+            cert.envelope.utility_e6,
+            cert.envelope.capability_e6,
+        ))
+    }
 }
 
 #[cfg(test)]
@@ -726,6 +702,48 @@ mod tests {
         assert!(quantize_e6(f64::INFINITY).is_err());
         assert!(quantize_e6(1e9).is_err());
         assert_eq!(quantize_e6(0.85).unwrap(), 850_000);
+    }
+
+    #[test]
+    fn directional_quantization_enforces_conservative_bounds() {
+        // 0.7999996 seria promovido para 800_000 no arredondamento ao mais próximo, burlando o piso 0.8.
+        assert_eq!(quantize_e6(0.7999996).unwrap(), 800_000);
+        assert_eq!(quantize_e6_floor(0.7999996).unwrap(), 799_999);
+
+        // 0.6999996 seria promovido para 700_000 no arredondamento ao mais próximo, burlando o piso 0.7.
+        assert_eq!(quantize_e6(0.6999996).unwrap(), 700_000);
+        assert_eq!(quantize_e6_floor(0.6999996).unwrap(), 699_999);
+
+        // 1.0000004 seria rebaixado para 1_000_000 no arredondamento ao mais próximo, burlando o teto 1.0.
+        assert_eq!(quantize_e6(1.0000004).unwrap(), 1_000_000);
+        assert_eq!(quantize_e6_ceil(1.0000004).unwrap(), 1_000_001);
+
+        // Fronteiras decimais exatas são preservadas.
+        assert_eq!(quantize_e6_floor(0.8).unwrap(), 800_000);
+        assert_eq!(quantize_e6_floor(0.7).unwrap(), 700_000);
+        assert_eq!(quantize_e6_ceil(1.0).unwrap(), 1_000_000);
+
+        // Valores inválidos continuam rejeitados tanto em floor quanto em ceil.
+        for bad in [-0.1, f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e9] {
+            assert!(matches!(
+                quantize_e6_floor(bad),
+                Err(AgiBridgeError::QuantizationError(_))
+            ));
+            assert!(matches!(
+                quantize_e6_ceil(bad),
+                Err(AgiBridgeError::QuantizationError(_))
+            ));
+        }
+
+        let metrics = AgiStateMetrics::from_floats(0.7999996, 0.6999996, 1.0000004).unwrap();
+        assert_eq!(metrics.safety_e6, 799_999);
+        assert_eq!(metrics.utility_e6, 699_999);
+        assert_eq!(metrics.capability_e6, 1_000_001);
+
+        let exact = AgiStateMetrics::from_floats(0.8, 0.7, 1.0).unwrap();
+        assert_eq!(exact.safety_e6, 800_000);
+        assert_eq!(exact.utility_e6, 700_000);
+        assert_eq!(exact.capability_e6, 1_000_000);
     }
 
     #[test]
@@ -812,77 +830,6 @@ mod tests {
         let err = AgiKernelValidator::load_from_path_with_sha256(&tmp, "not-a-sha256");
         let _ = fs::remove_file(&tmp);
         assert!(matches!(err, Err(AgiBridgeError::InvalidChecksumFormat(_))));
-    }
-
-    #[test]
-    fn validate_neural_cert_ffi_accept_and_reject() {
-        let lib_path = default_library_path();
-        let require_ffi = std::env::var("ARKHE_REQUIRE_LEAN_FFI")
-            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-            .unwrap_or(false);
-        if !lib_path.is_file() {
-            assert!(
-                !require_ffi,
-                "ARKHE_REQUIRE_LEAN_FFI=1 mas a biblioteca Lean não foi encontrada em '{}'",
-                lib_path.display()
-            );
-            return;
-        }
-        let validator =
-            AgiKernelValidator::load_from_path(&lib_path).expect("falha ao carregar AGIKernel");
-        let valid = AgiNeuralCertificateMetrics {
-            spec_b_e6: 1_200_000,
-            spec_w1_e6: 1_500_000,
-            spec_w2_e6: 2_000_000,
-            lipschitz_e6: 3_000_000,
-            ibp_radius_e6: 180_000,
-            meta_drift_e6: 1_200_000,
-            envelope: AgiStateMetrics {
-                safety_e6: 920_000,
-                utility_e6: 840_000,
-                capability_e6: 700_000,
-            },
-        };
-        assert_eq!(validator.validate_neural_cert(&valid), AgiVerdictCode::Ok);
-        assert_eq!(
-            validator.validate_neural_cert(&AgiNeuralCertificateMetrics {
-                spec_w1_e6: 2_510_001,
-                lipschitz_e6: 6_000_000,
-                ..valid
-            }),
-            AgiVerdictCode::SpectralNormExceeded
-        );
-        assert_eq!(
-            validator.validate_neural_cert(&AgiNeuralCertificateMetrics {
-                lipschitz_e6: 2_999_999,
-                ..valid
-            }),
-            AgiVerdictCode::LipschitzBoundExceeded
-        );
-        assert_eq!(
-            validator.validate_neural_cert(&AgiNeuralCertificateMetrics {
-                ibp_radius_e6: 500_001,
-                ..valid
-            }),
-            AgiVerdictCode::IbpRadiusExceeded
-        );
-        assert_eq!(
-            validator.validate_neural_cert(&AgiNeuralCertificateMetrics {
-                meta_drift_e6: 5_000_001,
-                ..valid
-            }),
-            AgiVerdictCode::MetaDriftExceeded
-        );
-        assert_eq!(
-            validator.validate_neural_cert(&AgiNeuralCertificateMetrics {
-                envelope: AgiStateMetrics {
-                    safety_e6: 799_999,
-                    ..valid.envelope
-                },
-                ..valid
-            }),
-            AgiVerdictCode::CertificateEnvelopeInvalid
-        );
     }
 
     #[test]

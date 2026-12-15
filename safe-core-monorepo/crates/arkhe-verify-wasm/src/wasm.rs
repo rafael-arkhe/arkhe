@@ -178,7 +178,7 @@ pub fn verify_signature(
     verify_signature_inner(message, signature, public_key_hex, &trust_root).is_ok()
 }
 
-/// Confere uma assinatura ML-DSA-65 (FIPS 204) contra o trust root com contexto vazio (`&[]`).
+/// Confere uma assinatura ML-DSA-65 (FIPS 204) contra o trust root sob o contexto canônico `FIPS204_CTX_HYBRID_PQC_V1`.
 #[wasm_bindgen]
 pub fn verify_ml_dsa_65(
     message: &[u8],
@@ -608,6 +608,64 @@ fn render_report(report: &AttestationReport) -> String {
             err.to_string().replace('"', "'")
         ),
     }
+}
+
+/// Avalia os limites constitucionais de um estado AGI quantizado (`0` = OK).
+#[cfg(feature = "agi-invariants")]
+#[wasm_bindgen]
+pub fn validate_agi_state(safety_e6: u64, utility_e6: u64, capability_e6: u64) -> u8 {
+    crate::agi_invariants::validate_state(safety_e6, utility_e6, capability_e6)
+}
+
+/// Avalia uma transição causal entre dois estados AGI quantizados (`0` = OK).
+#[cfg(feature = "agi-invariants")]
+#[allow(clippy::too_many_arguments)]
+#[wasm_bindgen]
+pub fn validate_agi_transition(
+    prev_safety_e6: u64,
+    prev_utility_e6: u64,
+    prev_cap_e6: u64,
+    prev_violations: u64,
+    next_safety_e6: u64,
+    next_utility_e6: u64,
+    next_cap_e6: u64,
+    next_violations: u64,
+) -> u8 {
+    crate::agi_invariants::validate_transition(
+        prev_safety_e6,
+        prev_utility_e6,
+        prev_cap_e6,
+        prev_violations,
+        next_safety_e6,
+        next_utility_e6,
+        next_cap_e6,
+        next_violations,
+    )
+}
+
+/// Avalia a dinâmica contrativa de passo RSI (`0` = OK).
+#[cfg(feature = "agi-invariants")]
+#[wasm_bindgen]
+pub fn validate_agi_contracting_step(prev_cap_e6: u64, next_cap_e6: u64) -> u8 {
+    crate::agi_invariants::validate_contracting_step(prev_cap_e6, next_cap_e6)
+}
+
+/// Verifica uma assinatura de declaração C2PA em modo fail-closed, retornando relatório JSON
+/// estruturado sem lançar exceções JavaScript.
+#[cfg(feature = "c2pa")]
+#[wasm_bindgen]
+pub fn verify_c2pa_claim_signature(envelope_json: &str, trust_roots_json: &str) -> String {
+    let report = crate::c2pa::verify_c2pa_claim_signature_inner(envelope_json, trust_roots_json);
+    serde_json::to_string(&report)
+        .unwrap_or_else(|_| r#"{"ok":false,"status":"REJECTED","authority":false}"#.to_string())
+}
+
+/// Avalia uma requisição de política JSON contra o contexto confiável do host (`1` = permitido,
+/// `0` = negado, `-1` = entrada malformada).
+#[cfg(feature = "policy")]
+#[wasm_bindgen]
+pub fn verify_policy_request(request_json: &str, trusted_context_json: &str) -> i32 {
+    crate::policy::evaluate_policy_bytes(request_json.as_bytes(), trusted_context_json.as_bytes())
 }
 
 #[cfg(test)]

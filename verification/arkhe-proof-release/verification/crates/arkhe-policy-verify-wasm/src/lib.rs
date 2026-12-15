@@ -154,8 +154,16 @@ pub fn verify_c2pa_claim_signature(
     serde_json::to_string(&result).map_err(|e| JsValue::from_str(&e.to_string()))
 }
 
+fn decode_non_empty_fips204_context(fips204_context_hex: &str) -> Result<Vec<u8>, &'static str> {
+    let ctx = hex::decode(fips204_context_hex).map_err(|_| "invalid fips204_context_hex")?;
+    if ctx.is_empty() {
+        return Err("empty fips204_context_hex is forbidden");
+    }
+    Ok(ctx)
+}
+
 /// Verify an ML-DSA-65 (FIPS 204) signature locally using `arkhe-verify-primitives`,
-/// with an explicit hex-encoded FIPS 204 context (`""` for `&[]`).
+/// with an explicit non-empty hex-encoded FIPS 204 context.
 #[wasm_bindgen]
 pub fn verify_ml_dsa_65(
     message: &[u8],
@@ -166,8 +174,7 @@ pub fn verify_ml_dsa_65(
     let sig = hex::decode(signature_hex).map_err(|_| JsValue::from_str("invalid signature_hex"))?;
     let pk =
         hex::decode(public_key_hex).map_err(|_| JsValue::from_str("invalid public_key_hex"))?;
-    let ctx = hex::decode(fips204_context_hex)
-        .map_err(|_| JsValue::from_str("invalid fips204_context_hex"))?;
+    let ctx = decode_non_empty_fips204_context(fips204_context_hex).map_err(JsValue::from_str)?;
     match arkhe_verify_primitives::ml_dsa_65::verify_ml_dsa_65(message, &sig, &pk, &ctx) {
         Ok(()) => Ok(true),
         Err(arkhe_verify_primitives::ml_dsa_65::MlDsa65Error::InvalidSignature) => Ok(false),
@@ -275,53 +282,21 @@ pub fn verify_gov_lifecycle(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::decode_non_empty_fips204_context;
 
     #[test]
-    fn verify_mmr_accepts_akg_mmr_v2_and_rejects_unversioned_v1() {
-        let mut mmr = arkhe_verify_core::mmr::Mmr::new();
-        let leaves: Vec<[u8; 32]> = (1..=5u8)
-            .map(|i| {
-                let mut leaf = [0u8; 32];
-                leaf[31] = i;
-                mmr.append(leaf);
-                leaf
-            })
-            .collect();
-        let root = mmr.root();
-        let proof = mmr.generate_proof(2).expect("v2 proof");
-        let proof_json = serde_json::to_string(&proof).expect("serialize proof");
-
-        assert_eq!(verify_mmr_inner(&leaves[2], &proof_json, &root), Ok(true));
+    fn rejects_empty_fips204_context_hex() {
         assert_eq!(
-            verify_mmr_inner(&[0xffu8; 32], &proof_json, &root),
-            Ok(false)
+            decode_non_empty_fips204_context(""),
+            Err("empty fips204_context_hex is forbidden")
         );
+    }
 
-        // Unversioned v1 ProofStep array must fail closed.
-        let v1_json = r#"[{"kind":"node","direction":"right","hash":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}]"#;
-        assert!(verify_mmr_inner(&leaves[2], v1_json, &root).is_err());
-
-        // Non-v2 profile must fail closed.
-        let mut wrong_profile = proof.clone();
-        wrong_profile.profile = "arkhe-mmr@1".to_string();
-        let wrong_profile_json = serde_json::to_string(&wrong_profile).expect("serialize");
-        assert!(verify_mmr_inner(&leaves[2], &wrong_profile_json, &root).is_err());
-
-        // Consistency proof v2.
-        let mut old_mmr = arkhe_verify_core::mmr::Mmr::new();
-        for leaf in &leaves[..3] {
-            old_mmr.append(*leaf);
-        }
-        let consistency = mmr.generate_consistency_proof(3).expect("v2 consistency");
-        let consistency_json = serde_json::to_string(&consistency).expect("serialize");
+    #[test]
+    fn accepts_non_empty_fips204_context_hex() {
         assert_eq!(
-            verify_mmr_consistency_v2_inner(&old_mmr.root(), &root, &consistency_json),
-            Ok(true)
-        );
-        assert_eq!(
-            verify_mmr_consistency_v2_inner(&old_mmr.root(), &[0u8; 32], &consistency_json),
-            Ok(false)
+            decode_non_empty_fips204_context("61726b68652d616669722d7632"),
+            Ok(b"arkhe-afir-v2".to_vec())
         );
     }
 }

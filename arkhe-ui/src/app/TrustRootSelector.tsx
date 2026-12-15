@@ -46,41 +46,6 @@ import {
 } from './trust-root-validation-cache';
 import type { TrustRootValidation, VerifyApi } from './verify-adapter';
 
-const VALIDATION_DEBOUNCE_MS = 250;
-const trustRootValidationCache = new WeakMap<VerifyApi, Map<string, TrustRootValidation>>();
-
-export function getCachedTrustRootValidation(
-  api: VerifyApi,
-  trustRootJson: string,
-): TrustRootValidation | undefined {
-  return trustRootValidationCache.get(api)?.get(trustRootJson);
-}
-
-export function setCachedTrustRootValidation(
-  api: VerifyApi,
-  trustRootJson: string,
-  validation: TrustRootValidation,
-): void {
-  let map = trustRootValidationCache.get(api);
-  if (!map) {
-    map = new Map<string, TrustRootValidation>();
-    trustRootValidationCache.set(api, map);
-  }
-  map.set(trustRootJson, validation);
-}
-
-export function isAbortLikeError(error: unknown): boolean {
-  if (error instanceof Error && error.name === 'AbortError') {
-    return true;
-  }
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'code' in error &&
-    (error as { code?: unknown }).code === 'worker-aborted'
-  );
-}
-
 export interface PendingDropzoneTrustRoot {
   json: string;
   suggestedName: string;
@@ -119,38 +84,6 @@ export interface TrustRootSelectorProps {
 }
 
 type InlineMode = 'none' | 'save-import' | 'save-manual' | 'create-new' | 'rename';
-
-const trustRootValidationCache = new WeakMap<VerifyApi, Map<string, TrustRootValidation>>();
-
-export function getCachedTrustRootValidation(
-  api: VerifyApi,
-  trustRootJson: string,
-): TrustRootValidation | undefined {
-  return trustRootValidationCache.get(api)?.get(trustRootJson);
-}
-
-export function setCachedTrustRootValidation(
-  api: VerifyApi,
-  trustRootJson: string,
-  validation: TrustRootValidation,
-): void {
-  let apiCache = trustRootValidationCache.get(api);
-  if (!apiCache) {
-    apiCache = new Map<string, TrustRootValidation>();
-    trustRootValidationCache.set(api, apiCache);
-  }
-  apiCache.set(trustRootJson, validation);
-}
-
-export function isAbortLikeError(error: unknown): boolean {
-  return (
-    (error instanceof Error && error.name === 'AbortError') ||
-    (typeof error === 'object' &&
-      error !== null &&
-      'code' in error &&
-      (error as { code?: unknown }).code === 'worker-aborted')
-  );
-}
 
 function parseFallbackKeyFingerprints(json: string): string[] {
   try {
@@ -319,29 +252,21 @@ export function TrustRootSelector({
       return;
     }
 
-    const seq = ++validationSeqRef.current;
-    let cancelled = false;
-    let controller: AbortController | null = null;
     setAutoValidating(true);
     let cancelled = false;
     let activeController: AbortController | null = null;
     const timerId = setTimeout(() => {
-      if (cancelled || validationSeqRef.current !== seq) return;
+      if (cancelled) return;
       const controller = new AbortController();
       activeController = controller;
       void validateTrustRootManaged(verifyApi, trustRootJson, { signal: controller.signal }).then(
         (result) => {
-          if (cancelled || controller.signal.aborted || validationSeqRef.current !== seq) return;
+          if (cancelled || controller.signal.aborted) return;
           setAutoValidation(result);
           setAutoValidating(false);
         },
         (error: unknown) => {
-          if (
-            cancelled ||
-            controller.signal.aborted ||
-            isAbortError(error) ||
-            validationSeqRef.current !== seq
-          ) {
+          if (cancelled || controller.signal.aborted || isAbortError(error)) {
             return;
           }
           setAutoValidation({

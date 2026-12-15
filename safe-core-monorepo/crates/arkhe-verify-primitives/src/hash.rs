@@ -23,10 +23,7 @@ pub fn blake3_hex(data: &[u8]) -> String {
 /// Computes the SHA-256 digest of `data` as raw bytes.
 #[must_use]
 pub fn sha256_bytes(data: &[u8]) -> [u8; SHA256_LEN] {
-    let digest = Sha256::digest(data);
-    let mut out = [0u8; SHA256_LEN];
-    out.copy_from_slice(digest.as_slice());
-    out
+    Sha256::digest(data).into()
 }
 
 /// Computes the SHA-256 digest of `data` as lowercase hex.
@@ -58,10 +55,7 @@ impl Sha256Hasher {
     /// Finalizes the hash and returns the 32-byte digest.
     #[must_use]
     pub fn finalize_bytes(self) -> [u8; SHA256_LEN] {
-        let digest = self.inner.finalize();
-        let mut out = [0u8; SHA256_LEN];
-        out.copy_from_slice(digest.as_slice());
-        out
+        self.inner.finalize().into()
     }
 
     /// Finalizes the hash and returns the digest as lowercase hex.

@@ -4,6 +4,8 @@
 # Regras obrigatórias validadas por `.github/workflows/reusable-guardrail-audit.yml`:
 # - Todos os repositórios remotos devem fixar `rev:` em um commit SHA de 40 caracteres.
 # - Cada repositório deve adaptar os caminhos dos hooks locais às suas verificações de CI.
+# - Todo `package.json` com scripts `lint`/`typecheck` e todo diretório com `foundry.toml`
+#   deve possuir cobertura correspondente em CI e em `.pre-commit-config.yaml`.
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: 9026c9127e153371d7a78dfcb0c45ae2046a3d10 # v0.17.6
@@ -28,4 +30,35 @@ repos:
         name: Verificador de higiene de documentação
         entry: python3 tools/scripts/check_docs_hygiene.py
         language: system
+        pass_filenames: false
+      # --- Modelos canônicos de lint JS/TS e Solidity (adapte os caminhos por repositório) ---
+      - id: biome-check
+        name: Biome check (pacotes JS/TS não-Angular)
+        entry: npm --prefix <pkg-dir> run lint
+        language: system
+        files: '^<pkg-dir>/'
+        pass_filenames: false
+      - id: angular-ng-lint
+        name: Angular ESLint (ng lint — preserva regras de acessibilidade em templates HTML)
+        entry: pnpm --filter <angular-pkg> lint
+        language: system
+        files: '^apps/<angular-app>/'
+        pass_filenames: false
+      - id: ts-typecheck
+        name: TypeScript typecheck (tsc --noEmit)
+        entry: pnpm --filter <ts-pkg> typecheck
+        language: system
+        files: '^apps/<ts-app>/'
+        pass_filenames: false
+      - id: foundry-fmt-check
+        name: Foundry format check (forge fmt --check)
+        entry: bash -c 'cd <foundry-dir> && forge fmt --check'
+        language: system
+        files: '^<foundry-dir>/.*\.sol$'
+        pass_filenames: false
+      - id: foundry-solhint
+        name: Solhint static analysis (modo estrito --max-warnings 0)
+        entry: bash -c 'cd <foundry-dir> && npx --yes solhint@6.2.5 --max-warnings 0 "src/**/*.sol" "contracts/**/*.sol" "*.sol" "test/**/*.sol" "script/**/*.sol"'
+        language: system
+        files: '^<foundry-dir>/.*\.sol$'
         pass_filenames: false
