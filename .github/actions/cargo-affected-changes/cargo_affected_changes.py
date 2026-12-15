@@ -21,12 +21,11 @@ import os
 import re
 import subprocess
 import sys
+import tomllib
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-
-import tomllib
 
 ZERO_SHA = "0" * 40
 ALWAYS_AFFECTED_EVENTS = frozenset({"workflow_dispatch", "schedule", "workflow_call"})
@@ -115,16 +114,19 @@ def _extract_patch_paths(manifest_data: dict[str, Any], base_dir: Path) -> dict[
 
 
 def _expand_workspace_glob(ws_dir: Path, pattern: str) -> list[Path]:
-    stripped = pattern.strip().replace("\\", "/")
+    """Expand a Cargo workspace member/exclude glob relative to ``ws_dir``.
+
+    Python 3.12's ``Path.glob`` raises ``IndexError`` / ``AttributeError`` /
+    ``ValueError`` on self-referential patterns such as ``"."``, ``"./"``, or
+    ``"./."`` (used by workspaces with ``members = ["."]``).
+    """
+    stripped = pattern.strip()
     if not stripped:
         return []
-    normalized = normalize_rel_path(stripped)
-    if normalized in ("", "."):
+    cleaned = normalize_rel_path(stripped)
+    if not cleaned or cleaned == ".":
         return [ws_dir]
-    if not any(ch in normalized for ch in "*?["):
-        candidate = ws_dir / normalized
-        return [candidate] if candidate.exists() else []
-    return sorted(ws_dir.glob(normalized))
+    return sorted(ws_dir.glob(cleaned))
 
 
 def _expand_workspace_members(

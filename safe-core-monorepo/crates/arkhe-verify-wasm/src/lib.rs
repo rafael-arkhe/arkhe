@@ -100,12 +100,12 @@ pub use mmr::{
     verify_mmr_inclusion_v2_with_policy, verify_ovb_mmr_consistency_with_policy,
 };
 pub use ovb::{
-    build_custom_ovb_bundle, build_demo_ovb_bundle, build_ovb_bundle_with_signer,
-    pack_ovb_bundle_inner, tamper_ovb_receipt_byte_inner, verify_ovb_bundle_inner,
-    verify_ovb_bundle_with_locale_inner, verify_ovb_bundle_with_trust_root_inner, OvbArtifactInput,
-    OvbArtifactSpec, OvbBundleSpec, OvbCheckReport, OvbCustomBundleSpec, OvbMetadata,
-    OvbPhaseReport, OvbPolicySpec, OvbReceiptSpec, OvbReceiptSummary, OvbVerdictKind,
-    OvbVerificationReport,
+    build_custom_ovb_bundle, build_demo_ovb_bundle, build_ovb_bundle_with_context_signer,
+    build_ovb_bundle_with_signer, pack_ovb_bundle_inner, tamper_ovb_receipt_byte_inner,
+    verify_ovb_bundle_inner, verify_ovb_bundle_with_locale_inner,
+    verify_ovb_bundle_with_trust_root_inner, OvbArtifactInput, OvbArtifactSpec, OvbBundleSpec,
+    OvbCheckReport, OvbCustomBundleSpec, OvbMetadata, OvbPhaseReport, OvbPolicySpec,
+    OvbReceiptSpec, OvbReceiptSummary, OvbVerdictKind, OvbVerificationReport,
 };
 #[cfg(feature = "policy")]
 pub use policy::{evaluate_policy_bytes, PolicyRequest, TrustedPolicyContext};

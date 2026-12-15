@@ -136,7 +136,7 @@ version = "0.1.0"
 dependencies = [
  "arkhe-auth-md",
  "arkhe-mmr 0.3.0",
- "arkhe-verify-core 0.1.0 (git+https://github.com/rafael-arkhe/arkhe-chain.git?rev=600cf73b4923451868bf964cc8624b5e0747c55c)",
+ "arkhe-verify-core 0.1.0 (git+https://github.com/rafael-arkhe/arkhe-chain.git?rev=8b51b70831cbb1e425e2d717db70fd03d8650503)",
  "arkhe-verify-primitives",
  "ed25519-dalek",
  "getrandom 0.2.17",
@@ -179,7 +179,7 @@ dependencies = [
 [[package]]
 name = "arkhe-verify-core"
 version = "0.1.0"
-source = "git+https://github.com/rafael-arkhe/arkhe-chain.git?rev=600cf73b4923451868bf964cc8624b5e0747c55c#600cf73b4923451868bf964cc8624b5e0747c55c"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain.git?rev=8b51b70831cbb1e425e2d717db70fd03d8650503#8b51b70831cbb1e425e2d717db70fd03d8650503"
 dependencies = [
  "arkhe-mmr 0.2.0 (git+https://github.com/rafael-arkhe/arkhe?rev=04dacb30b9c805eff2fb01d84e96df1aac0ff392)",
  "blake3",
