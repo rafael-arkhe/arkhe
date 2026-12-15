@@ -212,3 +212,24 @@ jobs:
 
     findings = mod.validate_workflow_file(tmp_path, wf)
     assert not [f for f in findings if f.rule == "missing-cargo-path-dependency"]
+
+
+def test_i18n_kit_checkout_script_is_skipped(tmp_path: Path) -> None:
+    mod = _load_validator_module()
+    wf = tmp_path / ".github" / "workflows" / "i18n.yml"
+    _write(
+        wf,
+        """
+name: i18n
+on:
+  workflow_dispatch:
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: node .i18n-kit/packages/i18n-kit/bin/arkhe-i18n.mjs --check --repo-root .
+""".lstrip(),
+    )
+
+    findings = mod.validate_workflow_file(tmp_path, wf)
+    assert not [f for f in findings if f.rule == "missing-script"]

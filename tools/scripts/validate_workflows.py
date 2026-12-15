@@ -57,6 +57,7 @@ GENERATED_PREFIXES = (
     "target/",
     "dist/",
     "build/",
+    ".i18n-kit/",
     ".ptbr-guard-tools/",
     ".workflow-guard-tools/",
     ".venv/",
@@ -79,6 +80,7 @@ CARGO_SKIP_DIRS = {
     ".lake",
     "dist",
     "build",
+    ".i18n-kit",
     ".workflow-guard-tools",
     ".ptbr-guard-tools",
 }
