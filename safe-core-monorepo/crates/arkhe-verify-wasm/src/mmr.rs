@@ -361,12 +361,15 @@ pub fn verify_arkhe_mmr_at_1_peaks_inner(
     Ok(computed_root)
 }
 
-/// Verifica um [`ArkheMmrAt1Checkpoint`] em modo somente leitura e, quando
-/// `record_hashes` é fornecido, regenera picos e raiz a partir das folhas.
+/// Verifica um [`ArkheMmrAt1Checkpoint`] em modo somente leitura sob
+/// [`MmrProfilePolicy`] explícita e, quando `record_hashes` é fornecido,
+/// regenera picos e raiz a partir das folhas.
 pub fn verify_arkhe_mmr_at_1_checkpoint_inner(
     checkpoint: &ArkheMmrAt1Checkpoint,
     record_hashes: Option<&[[u8; BLAKE3_LEN]]>,
+    policy: &MmrProfilePolicy,
 ) -> Result<[u8; BLAKE3_LEN], VerifyError> {
+    require_mmr_profile(policy, MmrProfile::LegacyWormgraphV1)?;
     let provided = decode_fixed_hex::<BLAKE3_LEN>(&checkpoint.profile_digest_hex)?;
     let expected = decode_fixed_hex::<BLAKE3_LEN>(ARKHE_MMR_AT_1_PROFILE_DIGEST_HEX)?;
     if !ct_eq_digest(&provided, &expected) {
@@ -432,8 +435,7 @@ pub fn verify_arkhe_mmr_at_1_checkpoint_with_policy(
     record_hashes: Option<&[[u8; BLAKE3_LEN]]>,
     policy: &MmrProfilePolicy,
 ) -> Result<[u8; BLAKE3_LEN], VerifyError> {
-    require_mmr_profile(policy, MmrProfile::LegacyWormgraphV1)?;
-    verify_arkhe_mmr_at_1_checkpoint_inner(checkpoint, record_hashes)
+    verify_arkhe_mmr_at_1_checkpoint_inner(checkpoint, record_hashes, policy)
 }
 
 #[cfg(test)]
@@ -580,16 +582,32 @@ mod tests {
             profile_digest_hex: ARKHE_MMR_AT_1_PROFILE_DIGEST_HEX.to_string(),
         };
 
-        assert!(verify_arkhe_mmr_at_1_checkpoint_inner(&checkpoint, None).is_ok());
-        assert!(verify_arkhe_mmr_at_1_checkpoint_inner(&checkpoint, Some(&records_7)).is_ok());
-
-        // Política padrão (`AKG-MMR-v2` apenas) rejeita `arkhe-mmr@1` em fail-closed.
         let default_policy = MmrProfilePolicy::default();
+        let legacy_policy = MmrProfilePolicy::default().with_legacy_wormgraph_v1();
+
+        // Política padrão (AKG-MMR-v2 apenas) deve falhar fechado.
+        assert!(matches!(
+            verify_arkhe_mmr_at_1_checkpoint_inner(&checkpoint, None, &default_policy),
+            Err(VerifyError::DisallowedMmrProfile(_))
+        ));
+        assert!(matches!(
+            verify_arkhe_mmr_at_1_checkpoint_inner(&checkpoint, Some(&records_7), &default_policy),
+            Err(VerifyError::DisallowedMmrProfile(_))
+        ));
+
+        // Com concessão explícita, checkpoint válido passa.
+        assert!(verify_arkhe_mmr_at_1_checkpoint_inner(&checkpoint, None, &legacy_policy).is_ok());
+        assert!(verify_arkhe_mmr_at_1_checkpoint_inner(
+            &checkpoint,
+            Some(&records_7),
+            &legacy_policy
+        )
+        .is_ok());
+
         assert!(matches!(
             verify_arkhe_mmr_at_1_checkpoint_with_policy(&checkpoint, None, &default_policy),
             Err(VerifyError::DisallowedMmrProfile(_))
         ));
-        let legacy_policy = MmrProfilePolicy::default().with_legacy_wormgraph_v1();
         assert!(
             verify_arkhe_mmr_at_1_checkpoint_with_policy(&checkpoint, None, &legacy_policy).is_ok()
         );
@@ -600,21 +618,15 @@ mod tests {
         )
         .is_ok());
 
-        // JSON sem `profile_digest_hex` deve ser rejeitado na desserialização.
-        let missing_digest_json = serde_json::json!({
-            "leaf_count": checkpoint.leaf_count,
-            "mmr_size": checkpoint.mmr_size,
-            "root_hex": checkpoint.root_hex,
-            "peaks_hex": checkpoint.peaks_hex,
-        })
-        .to_string();
-        assert!(serde_json::from_str::<ArkheMmrAt1Checkpoint>(&missing_digest_json).is_err());
-
         // Folha adulterada deve falhar fechado.
         let mut tampered_records = records_7.clone();
         tampered_records[4] = leaf(99);
         assert!(matches!(
-            verify_arkhe_mmr_at_1_checkpoint_inner(&checkpoint, Some(&tampered_records)),
+            verify_arkhe_mmr_at_1_checkpoint_inner(
+                &checkpoint,
+                Some(&tampered_records),
+                &legacy_policy
+            ),
             Err(VerifyError::InvalidMmr(_))
         ));
 
@@ -622,16 +634,26 @@ mod tests {
         let mut bad_size = checkpoint.clone();
         bad_size.mmr_size = 10;
         assert!(matches!(
-            verify_arkhe_mmr_at_1_checkpoint_inner(&bad_size, None),
+            verify_arkhe_mmr_at_1_checkpoint_inner(&bad_size, None, &legacy_policy),
             Err(VerifyError::InvalidMmr(_))
         ));
 
         let mut bad_profile = checkpoint.clone();
         bad_profile.profile_digest_hex = "00".repeat(32);
         assert!(matches!(
-            verify_arkhe_mmr_at_1_checkpoint_inner(&bad_profile, None),
+            verify_arkhe_mmr_at_1_checkpoint_inner(&bad_profile, None, &legacy_policy),
             Err(VerifyError::InvalidMmr(_))
         ));
+
+        // JSON sem profile_digest_hex obrigatório deve falhar na desserialização.
+        let missing_digest_json = serde_json::json!({
+            "leaf_count": 7,
+            "mmr_size": 11,
+            "root_hex": checkpoint.root_hex,
+            "peaks_hex": checkpoint.peaks_hex,
+        })
+        .to_string();
+        assert!(serde_json::from_str::<ArkheMmrAt1Checkpoint>(&missing_digest_json).is_err());
 
         let empty = ArkheMmrAt1Checkpoint {
             leaf_count: 0,
@@ -641,7 +663,7 @@ mod tests {
             profile_digest_hex: ARKHE_MMR_AT_1_PROFILE_DIGEST_HEX.to_string(),
         };
         assert!(matches!(
-            verify_arkhe_mmr_at_1_checkpoint_inner(&empty, None),
+            verify_arkhe_mmr_at_1_checkpoint_inner(&empty, None, &legacy_policy),
             Err(VerifyError::InvalidMmr(_))
         ));
     }

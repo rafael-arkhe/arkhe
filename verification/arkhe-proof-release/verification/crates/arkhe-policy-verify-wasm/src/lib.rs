@@ -154,8 +154,16 @@ pub fn verify_c2pa_claim_signature(
     serde_json::to_string(&result).map_err(|e| JsValue::from_str(&e.to_string()))
 }
 
+fn decode_non_empty_fips204_context(fips204_context_hex: &str) -> Result<Vec<u8>, &'static str> {
+    let ctx = hex::decode(fips204_context_hex).map_err(|_| "invalid fips204_context_hex")?;
+    if ctx.is_empty() {
+        return Err("empty fips204_context_hex is forbidden");
+    }
+    Ok(ctx)
+}
+
 /// Verify an ML-DSA-65 (FIPS 204) signature locally using `arkhe-verify-primitives`,
-/// with an explicit hex-encoded FIPS 204 context (`""` for `&[]`).
+/// with an explicit non-empty hex-encoded FIPS 204 context.
 #[wasm_bindgen]
 pub fn verify_ml_dsa_65(
     message: &[u8],
@@ -166,8 +174,7 @@ pub fn verify_ml_dsa_65(
     let sig = hex::decode(signature_hex).map_err(|_| JsValue::from_str("invalid signature_hex"))?;
     let pk =
         hex::decode(public_key_hex).map_err(|_| JsValue::from_str("invalid public_key_hex"))?;
-    let ctx = hex::decode(fips204_context_hex)
-        .map_err(|_| JsValue::from_str("invalid fips204_context_hex"))?;
+    let ctx = decode_non_empty_fips204_context(fips204_context_hex).map_err(JsValue::from_str)?;
     match arkhe_verify_primitives::ml_dsa_65::verify_ml_dsa_65(message, &sig, &pk, &ctx) {
         Ok(()) => Ok(true),
         Err(arkhe_verify_primitives::ml_dsa_65::MlDsa65Error::InvalidSignature) => Ok(false),
@@ -175,30 +182,44 @@ pub fn verify_ml_dsa_65(
     }
 }
 
-fn verify_mmr_inner(
-    leaf: &[u8],
-    leaf_count: u32,
-    proof_json: &str,
-    root: &[u8],
-) -> Result<bool, String> {
+fn verify_mmr_inner(leaf: &[u8], proof_json: &str, root: &[u8]) -> Result<bool, String> {
     if proof_json.len() > 65_536 {
-        return Err("proof JSON too large".to_string());
+        return Err("MMR proof JSON too large".into());
     }
-    let leaf: [u8; 32] = leaf
-        .try_into()
-        .map_err(|_| "leaf must be 32 bytes".to_string())?;
     let proof: arkhe_verify_core::mmr::InclusionProof =
         serde_json::from_str(proof_json).map_err(|e| e.to_string())?;
-    if proof.total_leaves != u64::from(leaf_count) {
-        return Err(format!(
-            "leaf_count ({leaf_count}) does not match proof.total_leaves ({})",
-            proof.total_leaves
-        ));
-    }
     let root: [u8; 32] = root
         .try_into()
         .map_err(|_| "root must be 32 bytes".to_string())?;
-    match arkhe_verify_core::mmr::verify_inclusion_proof_checked(&leaf, &proof, &root) {
+    let result = if let Ok(leaf_32) = <&[u8; 32]>::try_from(leaf) {
+        arkhe_verify_core::mmr::verify_inclusion_proof_checked(leaf_32, &proof, &root)
+    } else {
+        arkhe_verify_core::mmr::verify_inclusion_proof_bytes_checked(leaf, &proof, &root)
+    };
+    match result {
+        Ok(()) => Ok(true),
+        Err(arkhe_verify_core::mmr::MmrError::RootMismatch) => Ok(false),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn verify_mmr_consistency_v2_inner(
+    old_root: &[u8],
+    new_root: &[u8],
+    proof_json: &str,
+) -> Result<bool, String> {
+    if proof_json.len() > 65_536 {
+        return Err("MMR consistency proof JSON too large".into());
+    }
+    let old_root: [u8; 32] = old_root
+        .try_into()
+        .map_err(|_| "old_root must be 32 bytes".to_string())?;
+    let new_root: [u8; 32] = new_root
+        .try_into()
+        .map_err(|_| "new_root must be 32 bytes".to_string())?;
+    let proof: arkhe_verify_core::mmr::ConsistencyProof =
+        serde_json::from_str(proof_json).map_err(|e| e.to_string())?;
+    match arkhe_verify_core::mmr::verify_consistency_proof_checked(&old_root, &new_root, &proof) {
         Ok(()) => Ok(true),
         Err(arkhe_verify_core::mmr::MmrError::RootMismatch) => Ok(false),
         Err(e) => Err(e.to_string()),
@@ -207,13 +228,19 @@ fn verify_mmr_inner(
 
 /// Verify an `AKG-MMR-v2` BLAKE3 MMR inclusion proof offline; anchoring transport is not an authority.
 #[wasm_bindgen]
-pub fn verify_mmr(
-    leaf: &[u8],
-    leaf_count: u32,
+pub fn verify_mmr(leaf: &[u8], proof_json: &str, root: &[u8]) -> Result<bool, JsValue> {
+    verify_mmr_inner(leaf, proof_json, root).map_err(|e| JsValue::from_str(&e))
+}
+
+/// Verify an `AKG-MMR-v2` M-to-N consistency proof offline.
+#[wasm_bindgen]
+pub fn verify_mmr_consistency_v2(
+    old_root: &[u8],
+    new_root: &[u8],
     proof_json: &str,
-    root: &[u8],
 ) -> Result<bool, JsValue> {
-    verify_mmr_inner(leaf, leaf_count, proof_json, root).map_err(|e| JsValue::from_str(&e))
+    verify_mmr_consistency_v2_inner(old_root, new_root, proof_json)
+        .map_err(|e| JsValue::from_str(&e))
 }
 /// Synthetic CIN-like evidence only. Does not verify government identity or anchoring.
 #[wasm_bindgen]
@@ -255,16 +282,38 @@ pub fn verify_gov_lifecycle(
 
 #[cfg(test)]
 mod tests {
-    use super::verify_mmr_inner;
+    use super::{
+        decode_non_empty_fips204_context, verify_mmr_consistency_v2_inner, verify_mmr_inner,
+    };
+
+    #[test]
+    fn rejects_empty_fips204_context_hex() {
+        assert_eq!(
+            decode_non_empty_fips204_context(""),
+            Err("empty fips204_context_hex is forbidden")
+        );
+    }
+
+    #[test]
+    fn accepts_non_empty_fips204_context_hex() {
+        assert_eq!(
+            decode_non_empty_fips204_context("61726b68652d616669722d7632"),
+            Ok(b"arkhe-afir-v2".to_vec())
+        );
+    }
 
     #[test]
     fn verify_mmr_accepts_akg_mmr_v2_and_rejects_v1_fail_closed() {
         let mut mmr = arkhe_verify_core::mmr::Mmr::new();
+        let mut old_root = [0u8; 32];
         let leaves: Vec<[u8; 32]> = (1u8..=5)
             .map(|i| {
                 let mut l = [0u8; 32];
                 l[31] = i;
                 mmr.append(l);
+                if i == 3 {
+                    old_root = mmr.root();
+                }
                 l
             })
             .collect();
@@ -272,27 +321,18 @@ mod tests {
         let proof = mmr.generate_proof(2).expect("proof");
         let proof_json = serde_json::to_string(&proof).expect("serialize");
 
-        assert_eq!(
-            verify_mmr_inner(&leaves[2], 5, &proof_json, &root),
-            Ok(true)
-        );
+        assert_eq!(verify_mmr_inner(&leaves[2], &proof_json, &root), Ok(true));
 
         let mut bad_root = root;
         bad_root[0] ^= 0xff;
         assert_eq!(
-            verify_mmr_inner(&leaves[2], 5, &proof_json, &bad_root),
+            verify_mmr_inner(&leaves[2], &proof_json, &bad_root),
             Ok(false)
         );
 
         let mut bad_leaf = leaves[2];
         bad_leaf[0] ^= 0xff;
-        assert_eq!(
-            verify_mmr_inner(&bad_leaf, 5, &proof_json, &root),
-            Ok(false)
-        );
-
-        // Mismatched leaf_count must fail closed.
-        assert!(verify_mmr_inner(&leaves[2], 4, &proof_json, &root).is_err());
+        assert_eq!(verify_mmr_inner(&bad_leaf, &proof_json, &root), Ok(false));
 
         // Unversioned v1 ProofStep array must fail closed.
         let zero = [0u8; 32];
@@ -300,12 +340,26 @@ mod tests {
             {"kind": "node", "direction": "left", "hash": zero}
         ])
         .to_string();
-        assert!(verify_mmr_inner(&leaves[2], 5, &v1_json, &root).is_err());
+        assert!(verify_mmr_inner(&leaves[2], &v1_json, &root).is_err());
 
         // Wrong profile must fail closed.
         let mut bad_profile = proof;
         bad_profile.profile = "arkhe-mmr@1".to_string();
         let bad_profile_json = serde_json::to_string(&bad_profile).expect("serialize");
-        assert!(verify_mmr_inner(&leaves[2], 5, &bad_profile_json, &root).is_err());
+        assert!(verify_mmr_inner(&leaves[2], &bad_profile_json, &root).is_err());
+
+        // Consistency proof verification (AKG-MMR-v2).
+        let consistency = mmr
+            .generate_consistency_proof(3)
+            .expect("consistency proof");
+        let consistency_json = serde_json::to_string(&consistency).expect("serialize");
+        assert_eq!(
+            verify_mmr_consistency_v2_inner(&old_root, &root, &consistency_json),
+            Ok(true)
+        );
+        assert_eq!(
+            verify_mmr_consistency_v2_inner(&old_root, &bad_root, &consistency_json),
+            Ok(false)
+        );
     }
 }

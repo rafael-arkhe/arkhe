@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import axe from 'axe-core';
 import { act } from 'react';
 import { describe, expect, it, vi } from 'vitest';
@@ -7,6 +10,7 @@ import { EN } from '../i18n/en';
 import { PT_BR } from '../i18n/pt-BR';
 import { PT_PT } from '../i18n/pt-PT';
 import {
+  ARKHE_REPO_URL,
   DOCS_URLS,
   ERROR_CATEGORY_DOCS_URLS,
   getErrorDocsUrl,
@@ -272,5 +276,91 @@ describe('Centralized docs links across shell, errors, and diagnostics', () => {
     expect(getErrorDocsUrl('unknown')).toBe(DOCS_URLS.index);
     expect(getOvbDiagnosticDocsUrl('OVB_UNKNOWN_FUTURE')).toBe(DOCS_URLS.ovbSpec);
     expect(getOvbDiagnosticDocsUrl('')).toBe(DOCS_URLS.index);
+  });
+});
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+const BLOB_MAIN_PREFIX = `${ARKHE_REPO_URL}/blob/main/`;
+
+function githubSlug(headingText: string): string {
+  return headingText
+    .trim()
+    .toLowerCase()
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/[^\p{L}\p{N}\s_-]/gu, '')
+    .replace(/\s+/g, '-');
+}
+
+function extractMarkdownAnchors(markdown: string): Set<string> {
+  const anchors = new Set<string>();
+  const counts = new Map<string, number>();
+  let inFence = false;
+
+  for (const line of markdown.split(/\r?\n/)) {
+    if (/^\s*(`{3,}|~{3,})/.test(line)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) continue;
+
+    const match = /^#{1,6}\s+(.+?)\s*#*\s*$/.exec(line);
+    if (!match) continue;
+
+    const base = githubSlug(match[1]);
+    const seen = counts.get(base) ?? 0;
+    counts.set(base, seen + 1);
+    anchors.add(seen === 0 ? base : `${base}-${seen}`);
+  }
+
+  return anchors;
+}
+
+describe('Documentation Markdown anchor integrity', () => {
+  const anchorCache = new Map<string, Set<string>>();
+
+  function getDocAnchors(relativePath: string): Set<string> {
+    const cached = anchorCache.get(relativePath);
+    if (cached) return cached;
+    const content = readFileSync(resolve(REPO_ROOT, relativePath), 'utf-8');
+    const anchors = extractMarkdownAnchors(content);
+    anchorCache.set(relativePath, anchors);
+    return anchors;
+  }
+
+  function assertValidAnchoredDocUrl(key: string, url: string): void {
+    expect(url.startsWith(BLOB_MAIN_PREFIX), `${key} must target ${BLOB_MAIN_PREFIX}`).toBe(true);
+    const [relativePath, fragment] = url.slice(BLOB_MAIN_PREFIX.length).split('#');
+    expect(relativePath.startsWith('docs/'), `${key} must target a file under docs/`).toBe(true);
+    expect(fragment, `${key} must include a non-empty anchor fragment`).toBeTruthy();
+
+    const anchors = getDocAnchors(relativePath);
+    expect(
+      anchors.has(fragment),
+      `Missing anchor #${fragment} in ${relativePath} (referenced by ${key})`,
+    ).toBe(true);
+  }
+
+  it('resolves every ERROR_CATEGORY_DOCS_URLS anchor to a real heading in docs/', () => {
+    const entries = Object.entries(ERROR_CATEGORY_DOCS_URLS);
+    expect(entries.length).toBeGreaterThan(0);
+
+    for (const [category, url] of entries) {
+      assertValidAnchoredDocUrl(category, url);
+      if (category.startsWith('ovb-')) {
+        expect(url.startsWith(`${DOCS_URLS.ovbSpec}#`)).toBe(true);
+      } else {
+        expect(url.startsWith(`${DOCS_URLS.troubleshooting}#`)).toBe(true);
+      }
+    }
+  });
+
+  it('resolves every OVB_DIAGNOSTIC_DOCS_URLS anchor to a real heading in docs/specs/ovb-spec.md', () => {
+    const entries = Object.entries(OVB_DIAGNOSTIC_DOCS_URLS);
+    expect(entries.length).toBeGreaterThan(0);
+
+    for (const [code, url] of entries) {
+      expect(url.startsWith(`${DOCS_URLS.ovbSpec}#`)).toBe(true);
+      assertValidAnchoredDocUrl(code, url);
+    }
   });
 });

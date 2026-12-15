@@ -40,7 +40,7 @@ static bool Zeno_ShouldVeto(double ratio, double target_ratio, double tolerance)
     if (!isfinite(ratio) || !isfinite(target_ratio) || !isfinite(tolerance)) {
         return true;
     }
-    if (target_ratio <= 0.0 || tolerance < 0.0) {
+    if (target_ratio <= 0.0 || target_ratio > 1.0 || tolerance < 0.0) {
         return true;
     }
     double threshold = target_ratio - tolerance;
@@ -188,8 +188,16 @@ bool Zeno_Measure(ZenoState *zeno, CoherenceState *coh, uint32_t dt_us) {
     if (zeno == NULL || coh == NULL) {
         return true;
     }
+    if (zeno->watchdog_tripped) {
+        return true;
+    }
 
-    bool invalid_input = !isfinite(coh->phi_c) || !isfinite(coh->phi_delta);
+    bool invalid_input = !isfinite(coh->phi_c) ||
+                         !isfinite(coh->phi_delta) ||
+                         !isfinite(coh->ratio) ||
+                         coh->ratio < 0.0 || coh->ratio > 1.0 ||
+                         !isfinite(coh->entropy) ||
+                         coh->entropy < 0.0 || coh->entropy > 1.0;
 
     Coherence_Evolve(coh, dt_us);
     if (zeno->measurement_count < UINT64_MAX) {
@@ -437,11 +445,23 @@ ObsVetoStatus Zeno_VetoBridge(void *ctx, CoherenceState *state) {
         return OBS_VETO_FAILED;
     }
     ZenoVetoContext *vctx = (ZenoVetoContext *)ctx;
-    if (vctx->zeno == NULL || vctx->zeno->watchdog_tripped) {
+    ZenoState *zeno = vctx->zeno;
+    if (zeno == NULL || zeno->watchdog_tripped) {
         return OBS_VETO_FAILED;
     }
-    bool vetoed = Zeno_Measure(vctx->zeno, state, vctx->dt_us);
-    return vetoed ? OBS_VETO_RESTORED : OBS_VETO_ALREADY_COHERENT;
+    if (!isfinite(zeno->target_ratio) || zeno->target_ratio <= 0.0 || zeno->target_ratio > 1.0 ||
+        !isfinite(zeno->tolerance) || zeno->tolerance < 0.0 || zeno->tolerance >= zeno->target_ratio) {
+        return OBS_VETO_FAILED;
+    }
+    bool vetoed = Zeno_Measure(zeno, state, vctx->dt_us);
+    if (!vetoed) {
+        return OBS_VETO_ALREADY_COHERENT;
+    }
+    if (!isfinite(state->ratio) || state->ratio > 1.0 ||
+        Zeno_ShouldVeto(state->ratio, zeno->target_ratio, zeno->tolerance)) {
+        return OBS_VETO_FAILED;
+    }
+    return OBS_VETO_RESTORED;
 }
 
 /* ==========================================================================
@@ -664,6 +684,8 @@ void test_zero_init_and_threshold_fail_closed(void) {
     assert(Zeno_ShouldVeto(0.80, 0.50, 0.50) == true);
     assert(Zeno_ShouldVeto(0.80, 0.50, 0.60) == true);
     assert(Zeno_ShouldVeto(0.80, 0.618, -0.01) == true);
+    assert(Zeno_ShouldVeto(0.95, 1.05, 0.01) == true);
+    assert(Zeno_ShouldVeto(1.00, 1.01, 0.01) == true);
     assert(Zeno_Measure(&zero_zeno, &coh, 1) == true);
     assert(zero_zeno.veto_count == 1);
 
@@ -960,8 +982,77 @@ void test_zeno_veto_bridge(void) {
     /* Watchdog disparado deve falhar fechado */
     zeno.watchdog_tripped = true;
     assert(Zeno_VetoBridge(&ctx, &coh) == OBS_VETO_FAILED);
+    zeno.watchdog_tripped = false;
+
+    /* ZenoState corrompido (target_ratio ou tolerance inválidos) deve falhar fechado */
+    ZenoState bad_zeno = zeno;
+    ZenoVetoContext bad_ctx = { .zeno = &bad_zeno, .dt_us = 1 };
+
+    bad_zeno = zeno;
+    bad_zeno.target_ratio = 0.0;
+    assert(Zeno_VetoBridge(&bad_ctx, &coh) == OBS_VETO_FAILED);
+
+    bad_zeno = zeno;
+    bad_zeno.target_ratio = 1.05;
+    assert(Zeno_VetoBridge(&bad_ctx, &coh) == OBS_VETO_FAILED);
+
+    bad_zeno = zeno;
+    bad_zeno.target_ratio = NAN;
+    assert(Zeno_VetoBridge(&bad_ctx, &coh) == OBS_VETO_FAILED);
+
+    bad_zeno = zeno;
+    bad_zeno.tolerance = -0.01;
+    assert(Zeno_VetoBridge(&bad_ctx, &coh) == OBS_VETO_FAILED);
+
+    bad_zeno = zeno;
+    bad_zeno.tolerance = bad_zeno.target_ratio;
+    assert(Zeno_VetoBridge(&bad_ctx, &coh) == OBS_VETO_FAILED);
+
+    bad_zeno = zeno;
+    bad_zeno.tolerance = NAN;
+    assert(Zeno_VetoBridge(&bad_ctx, &coh) == OBS_VETO_FAILED);
 
     printf("✅ test_zeno_veto_bridge PASSED\n");
+}
+
+void test_zeno_measure_watchdog_and_input_guards(void) {
+    ZenoState zeno;
+    CoherenceState coh;
+    Zeno_Init(&zeno, ZENO_TARGET_RATIO, ZENO_TOLERANCE, &coh);
+
+    /* Watchdog disparado em Zeno_Measure deve retornar true imediatamente sem evoluir nem reconstruir */
+    coh.phi_c = 0.40;
+    coh.phi_delta = 1.00;
+    coh.ratio = 0.40;
+    coh.entropy = 0.60;
+    zeno.watchdog_tripped = true;
+    uint64_t prev_meas = zeno.measurement_count;
+    uint64_t prev_veto = zeno.veto_count;
+    uint32_t prev_ptr = zeno.history_ptr;
+    assert(Zeno_Measure(&zeno, &coh, 10) == true);
+    assert(zeno.measurement_count == prev_meas);
+    assert(zeno.veto_count == prev_veto);
+    assert(zeno.history_ptr == prev_ptr);
+    assert(coh.phi_c == 0.40 && coh.ratio == 0.40 && coh.entropy == 0.60);
+    zeno.watchdog_tripped = false;
+
+    /* ratio ou entropy fora de [0.0, 1.0] ou não-finitos devem ativar veto mesmo com phi_c/phi_delta válidos */
+    CoherenceState bad_inputs[6] = {
+        { .phi_c = 0.80, .phi_delta = 1.00, .ratio = NAN,      .entropy = 0.20 },
+        { .phi_c = 0.80, .phi_delta = 1.00, .ratio = -0.10,    .entropy = 0.20 },
+        { .phi_c = 0.80, .phi_delta = 1.00, .ratio = 1.10,     .entropy = 0.20 },
+        { .phi_c = 0.80, .phi_delta = 1.00, .ratio = 0.80,     .entropy = INFINITY },
+        { .phi_c = 0.80, .phi_delta = 1.00, .ratio = 0.80,     .entropy = -0.05 },
+        { .phi_c = 0.80, .phi_delta = 1.00, .ratio = 0.80,     .entropy = 1.05 }
+    };
+    for (int i = 0; i < 6; i++) {
+        CoherenceState c = bad_inputs[i];
+        assert(Zeno_Measure(&zeno, &c, 0) == true);
+        assert(c.ratio == ZENO_RESTORE_RATIO);
+        assert(c.entropy == ZENO_RESTORE_ENTROPY);
+    }
+
+    printf("✅ test_zeno_measure_watchdog_and_input_guards PASSED\n");
 }
 
 int main(void) {
@@ -984,6 +1075,7 @@ int main(void) {
     test_zeno_export_non_finite_fail_closed();
     test_zeno_evaluate_veto_contract();
     test_zeno_veto_bridge();
+    test_zeno_measure_watchdog_and_input_guards();
     printf("=== ALL TESTS PASSED ===\n");
     return 0;
 }

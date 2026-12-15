@@ -2,21 +2,26 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { EN } from '../i18n/en';
 import { PT_BR } from '../i18n/pt-BR';
+import { PT_PT } from '../i18n/pt-PT';
 import {
   type BatchOvbExportEntry,
   buildBatchOvbReportFilename,
   buildExportFilename,
   downloadBatchOvbReportCsv,
   downloadBatchOvbReportJson,
+  downloadBatchOvbReportSarif,
   formatCliOvbJson,
   formatOvbSarif,
   formatReceiptsCsv,
   type SarifLog,
   serializeBatchOvbReportToCliJson,
   serializeBatchOvbReportToCsv,
+  serializeBatchOvbReportToSarif,
   shortenReceiptDigest,
+  toBatchOvbSarifLog,
   toCliBatchOvbReport,
   toCliOvbReport,
+  toOvbSarifLog,
 } from './ovb-export';
 import { type OvbVerificationReport, parseOvbReport } from './verify-protocol';
 
@@ -304,6 +309,200 @@ describe('ovb-export utilities', () => {
     expect(results[2]?.message.text).toBe('Bundle rejected');
   });
 
+  it('localizes CLI JSON check labels, details, phase errors, receipt errors, and report error when catalog is supplied', () => {
+    const ptBrReport: OvbVerificationReport = {
+      ...SAMPLE_REPORT,
+      locale: 'pt-BR',
+      code: 'OVB_DIGEST_MISMATCH',
+      params: { path: 'receipts/02.cbor' },
+      error: 'digest BLAKE3 divergente em receipts/02.cbor',
+      phases: [
+        {
+          number: 5,
+          key: 'file_integrity',
+          label: '5. Integridade de arquivos',
+          ok: false,
+          passedChecks: 1,
+          totalChecks: 2,
+          code: 'OVB_DIGEST_MISMATCH',
+          params: { path: 'receipts/02.cbor' },
+          error: 'digest BLAKE3 divergente em receipts/02.cbor',
+          checks: [
+            {
+              id: '5.1',
+              label: 'Integridade BLAKE3 de policy.cbor',
+              ok: true,
+              detail: null,
+            },
+            {
+              id: '5.4',
+              label: 'Digests BLAKE3 de todos os recibos conferem',
+              ok: false,
+              code: 'OVB_DIGEST_MISMATCH',
+              params: { path: 'receipts/02.cbor' },
+              detail: 'digest BLAKE3 divergente em receipts/02.cbor',
+            },
+          ],
+        },
+      ],
+      receipts: [
+        {
+          index: 1,
+          path: 'receipts/02.cbor',
+          receiptId: 'AFIR-02',
+          blake3Hex: 'e409f11c',
+          expectedBlake3Hex: '5b20c88a',
+          ok: false,
+          code: 'OVB_RECEIPT_TAMPERED',
+          params: { receipt_id: 'AFIR-02', path: 'receipts/02.cbor' },
+          error: 'assinatura ML-DSA-65 inválida no recibo AFIR-02 (receipts/02.cbor)',
+        },
+      ],
+    };
+
+    // Without catalog: raw pt-BR strings are preserved verbatim.
+    const rawCli = toCliOvbReport(ptBrReport);
+    expect(rawCli.error).toBe('digest BLAKE3 divergente em receipts/02.cbor');
+    expect(rawCli.phases[0]?.label).toBe('5. Integridade de arquivos');
+    expect(rawCli.phases[0]?.error).toBe('digest BLAKE3 divergente em receipts/02.cbor');
+    expect(rawCli.phases[0]?.checks[0]?.label).toBe('Integridade BLAKE3 de policy.cbor');
+    expect(rawCli.phases[0]?.checks[1]?.detail).toBe(
+      'digest BLAKE3 divergente em receipts/02.cbor',
+    );
+    expect(rawCli.receipts[0]?.error).toBe(
+      'assinatura ML-DSA-65 inválida no recibo AFIR-02 (receipts/02.cbor)',
+    );
+
+    // With EN catalog (e.g. user switched UI from pt-BR to en-US after verification):
+    const enCli = toCliOvbReport(ptBrReport, EN);
+    expect(enCli.error).toBe(
+      EN.app.ovb.diagnostics.OVB_DIGEST_MISMATCH({ path: 'receipts/02.cbor' }),
+    );
+    expect(enCli.phases[0]?.label).toBe(EN.app.ovb.phases.file_integrity);
+    expect(enCli.phases[0]?.error).toBe(
+      EN.app.ovb.diagnostics.OVB_DIGEST_MISMATCH({ path: 'receipts/02.cbor' }),
+    );
+    expect(enCli.phases[0]?.checks[0]?.label).toBe(EN.app.ovb.checks['5.1']);
+    expect(enCli.phases[0]?.checks[0]?.detail).toBeNull();
+    expect(enCli.phases[0]?.checks[1]?.label).toBe(EN.app.ovb.checks['5.4']);
+    expect(enCli.phases[0]?.checks[1]?.detail).toBe(
+      EN.app.ovb.diagnostics.OVB_DIGEST_MISMATCH({ path: 'receipts/02.cbor' }),
+    );
+    expect(enCli.receipts[0]?.error).toBe(
+      EN.app.ovb.diagnostics.OVB_RECEIPT_TAMPERED({
+        receipt_id: 'AFIR-02',
+        path: 'receipts/02.cbor',
+      }),
+    );
+
+    // With PT_PT catalog:
+    const ptPtCli = toCliOvbReport(ptBrReport, PT_PT);
+    expect(ptPtCli.phases[0]?.label).toBe(PT_PT.app.ovb.phases.file_integrity);
+    expect(ptPtCli.phases[0]?.label).toContain('ficheiros');
+    expect(ptPtCli.error).toBe(
+      PT_PT.app.ovb.diagnostics.OVB_DIGEST_MISMATCH({ path: 'receipts/02.cbor' }),
+    );
+    expect(ptPtCli.receipts[0]?.error).toBe(
+      PT_PT.app.ovb.diagnostics.OVB_RECEIPT_TAMPERED({
+        receipt_id: 'AFIR-02',
+        path: 'receipts/02.cbor',
+      }),
+    );
+  });
+
+  it('localizes SARIF v2.1.0 phase labels, check labels, details, and phase errors when catalog is supplied while preserving ruleIds', () => {
+    const ptBrReport: OvbVerificationReport = {
+      ...SAMPLE_REPORT,
+      locale: 'pt-BR',
+      phases: [
+        {
+          number: 5,
+          key: 'file_integrity',
+          label: '5. Integridade de arquivos',
+          ok: false,
+          passedChecks: 5,
+          totalChecks: 6,
+          code: 'OVB_DIGEST_MISMATCH',
+          params: { path: 'receipts/02.cbor' },
+          error: 'digest BLAKE3 divergente em receipts/02.cbor',
+          checks: [
+            {
+              id: '5.4',
+              label: 'Digests BLAKE3 de todos os recibos conferem',
+              ok: false,
+              code: 'OVB_DIGEST_MISMATCH',
+              params: { path: 'receipts/02.cbor' },
+              detail: 'digest BLAKE3 divergente em receipts/02.cbor',
+            },
+          ],
+        },
+        {
+          number: 10,
+          key: 'final_verdict',
+          label: '10. Veredito final',
+          ok: false,
+          passedChecks: 0,
+          totalChecks: 2,
+          checks: [],
+          code: 'OVB_BUNDLE_REJECTED',
+          error: 'pacote rejeitado por falha de integridade ou autenticação',
+        },
+      ],
+    };
+
+    // Without catalog: raw pt-BR strings are preserved verbatim.
+    const rawSarif = toOvbSarifLog(ptBrReport, 'audit.ovb');
+    expect(rawSarif.runs[0]?.tool.driver.rules.map((r) => r.id)).toEqual([
+      '5.4',
+      'phase.final_verdict',
+    ]);
+    expect(rawSarif.runs[0]?.results[0]?.properties.phaseLabel).toBe('5. Integridade de arquivos');
+    expect(rawSarif.runs[0]?.results[0]?.message.text).toBe(
+      'Digests BLAKE3 de todos os recibos conferem: digest BLAKE3 divergente em receipts/02.cbor',
+    );
+    expect(rawSarif.runs[0]?.results[1]?.message.text).toBe(
+      'pacote rejeitado por falha de integridade ou autenticação',
+    );
+
+    // With EN catalog via formatOvbSarif (auditor switched to en-US after verification):
+    const enSarif = JSON.parse(formatOvbSarif(ptBrReport, 'audit.ovb', EN)) as SarifLog;
+    expect(enSarif.$schema).toBe('https://json.schemastore.org/sarif-2.1.0.json');
+    expect(enSarif.version).toBe('2.1.0');
+    expect(enSarif.runs[0]?.tool.driver.rules.map((r) => r.id)).toEqual([
+      '5.4',
+      'phase.final_verdict',
+    ]);
+    expect(enSarif.runs[0]?.tool.driver.rules[0]?.shortDescription.text).toBe(
+      EN.app.ovb.checks['5.4'],
+    );
+    expect(enSarif.runs[0]?.tool.driver.rules[1]?.shortDescription.text).toBe(
+      EN.app.ovb.phases.final_verdict,
+    );
+    expect(enSarif.runs[0]?.results[0]?.ruleId).toBe('5.4');
+    expect(enSarif.runs[0]?.results[0]?.properties.phaseLabel).toBe(
+      EN.app.ovb.phases.file_integrity,
+    );
+    expect(enSarif.runs[0]?.results[0]?.message.text).toBe(
+      `${EN.app.ovb.checks['5.4']}: ${EN.app.ovb.diagnostics.OVB_DIGEST_MISMATCH({ path: 'receipts/02.cbor' })}`,
+    );
+    expect(enSarif.runs[0]?.results[1]?.ruleId).toBe('phase.final_verdict');
+    expect(enSarif.runs[0]?.results[1]?.properties.phaseLabel).toBe(
+      EN.app.ovb.phases.final_verdict,
+    );
+    expect(enSarif.runs[0]?.results[1]?.message.text).toBe(
+      EN.app.ovb.diagnostics.OVB_BUNDLE_REJECTED({}),
+    );
+
+    // With PT_PT catalog:
+    const ptPtSarif = toOvbSarifLog(ptBrReport, 'audit.ovb', PT_PT);
+    expect(ptPtSarif.runs[0]?.results[0]?.properties.phaseLabel).toBe(
+      PT_PT.app.ovb.phases.file_integrity,
+    );
+    expect(ptPtSarif.runs[0]?.results[0]?.message.text).toBe(
+      `${PT_PT.app.ovb.checks['5.4']}: ${PT_PT.app.ovb.diagnostics.OVB_DIGEST_MISMATCH({ path: 'receipts/02.cbor' })}`,
+    );
+  });
+
   describe('batch OVB report export (BatchReportJson & CSV)', () => {
     afterEach(() => {
       vi.restoreAllMocks();
@@ -459,6 +658,146 @@ describe('ovb-export utilities', () => {
       expect(createObjectURL).toHaveBeenCalledTimes(2);
       expect(clickSpy).toHaveBeenCalledTimes(2);
       expect(revokeObjectURL).toHaveBeenCalledTimes(2);
+    });
+
+    it('combines multi-bundle SARIF v2.1.0 findings with deduplicated rules and relative bundle URIs', () => {
+      const untrustedReport: OvbVerificationReport = {
+        ...SAMPLE_REPORT,
+        verdictKind: 'untrusted_signer',
+        phases: [
+          {
+            number: 3,
+            key: 'mldsa65_signature',
+            label: '3. ML-DSA-65 signature',
+            ok: false,
+            passedChecks: 5,
+            totalChecks: 6,
+            checks: [
+              {
+                id: '3.6',
+                label: 'Signer key authorized in trust root',
+                ok: false,
+                detail: 'untrusted signer',
+              },
+            ],
+            error: 'untrusted signer',
+          },
+        ],
+      };
+
+      const entries: BatchOvbExportEntry[] = [
+        {
+          name: 'release-2026.12/core/01-auth.ovb',
+          sizeBytes: 4096,
+          status: 'verified',
+          report: { ...makePassingReport(), phases: SAMPLE_REPORT.phases.slice(0, 1) },
+          error: null,
+        },
+        {
+          name: 'release-2026.12/core/02-billing.ovb',
+          sizeBytes: 2048,
+          status: 'failed',
+          report: untrustedReport,
+          error: 'untrusted signer',
+        },
+        {
+          name: 'release-2026.12/edge/03-proxy.ovb',
+          sizeBytes: 3072,
+          status: 'failed',
+          report: SAMPLE_REPORT,
+          error: 'Digest mismatch',
+        },
+        {
+          name: 'release-2026.12/edge/04-dup.ovb',
+          sizeBytes: 3072,
+          status: 'failed',
+          report: SAMPLE_REPORT,
+          error: 'Digest mismatch',
+        },
+        {
+          name: 'release-2026.12/broken/05-empty.ovb',
+          sizeBytes: 0,
+          status: 'error',
+          report: null,
+          error: 'Empty file (0 bytes)',
+        },
+      ];
+
+      const sarif = toBatchOvbSarifLog(entries);
+      expect(sarif.$schema).toBe('https://json.schemastore.org/sarif-2.1.0.json');
+      expect(sarif.version).toBe('2.1.0');
+      expect(sarif.runs).toHaveLength(1);
+
+      const run = sarif.runs[0];
+      expect(run?.tool.driver.name).toBe('arkhe-ovb-verifier');
+      // Rules are deduplicated across bundles sharing file.receipt_04
+      expect(run?.tool.driver.rules.map((r) => r.id)).toEqual([
+        '3.6',
+        'file.receipt_04',
+        'bundle.error',
+      ]);
+
+      expect(run?.results).toHaveLength(4);
+      expect(run?.results[0]?.level).toBe('warning');
+      expect(run?.results[0]?.locations[0]?.physicalLocation.artifactLocation.uri).toBe(
+        'release-2026.12/core/02-billing.ovb',
+      );
+      expect(run?.results[1]?.locations[0]?.physicalLocation.artifactLocation.uri).toBe(
+        'release-2026.12/edge/03-proxy.ovb',
+      );
+      expect(run?.results[2]?.locations[0]?.physicalLocation.artifactLocation.uri).toBe(
+        'release-2026.12/edge/04-dup.ovb',
+      );
+      expect(run?.results[3]?.ruleId).toBe('bundle.error');
+      expect(run?.results[3]?.locations[0]?.physicalLocation.artifactLocation.uri).toBe(
+        'release-2026.12/broken/05-empty.ovb',
+      );
+
+      expect(run?.invocations[0]?.properties).toMatchObject({
+        ok: false,
+        total: 5,
+        passed: 1,
+        failed: 4,
+      });
+
+      const serialized = serializeBatchOvbReportToSarif(entries);
+      expect(JSON.parse(serialized)).toEqual(sarif);
+    });
+
+    it('downloads batch SARIF v2.1.0 locally via Blob without network calls', () => {
+      const createObjectURL = vi.fn(() => 'blob:mock-batch-sarif');
+      const revokeObjectURL = vi.fn();
+      vi.stubGlobal('URL', {
+        ...URL,
+        createObjectURL,
+        revokeObjectURL,
+      });
+      const clickSpy = vi
+        .spyOn(HTMLAnchorElement.prototype, 'click')
+        .mockImplementation(() => undefined);
+
+      const entries: BatchOvbExportEntry[] = [
+        {
+          name: 'release-2026.12/core/02-billing.ovb',
+          sizeBytes: 2048,
+          status: 'failed',
+          report: SAMPLE_REPORT,
+          error: 'Digest mismatch',
+        },
+      ];
+
+      const sarifRes = downloadBatchOvbReportSarif(entries);
+      expect(sarifRes.filename).toBe(buildBatchOvbReportFilename('sarif'));
+      expect(sarifRes.filename).toBe('arkhe-ovb-batch-report.sarif');
+      const parsed = JSON.parse(sarifRes.sarif) as SarifLog;
+      expect(parsed.version).toBe('2.1.0');
+      expect(parsed.runs[0]?.results[0]?.locations[0]?.physicalLocation.artifactLocation.uri).toBe(
+        'release-2026.12/core/02-billing.ovb',
+      );
+
+      expect(createObjectURL).toHaveBeenCalledTimes(1);
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+      expect(revokeObjectURL).toHaveBeenCalledTimes(1);
     });
   });
 });
