@@ -286,6 +286,16 @@ impl OvbSigner for LocalMlDsa65Signer {
             .sign(message, context)
             .map_err(|_| VerifyError::InvalidSignature)
     }
+
+    fn sign_with_context(
+        &self,
+        message: &[u8],
+        context: arkhe_verify_primitives::Fips204Context,
+    ) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError> {
+        self.private_key
+            .sign(message, context.as_bytes())
+            .map_err(|_| VerifyError::InvalidSignature)
+    }
 }
 
 impl OvbSigner for MlDsa65PrivateKey {
@@ -306,6 +316,15 @@ impl OvbSigner for MlDsa65PrivateKey {
             return Err(VerifyError::InvalidSignature);
         }
         self.sign(message, context)
+            .map_err(|_| VerifyError::InvalidSignature)
+    }
+
+    fn sign_with_context(
+        &self,
+        message: &[u8],
+        context: arkhe_verify_primitives::Fips204Context,
+    ) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError> {
+        self.sign(message, context.as_bytes())
             .map_err(|_| VerifyError::InvalidSignature)
     }
 }

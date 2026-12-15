@@ -72,6 +72,9 @@ pub const FIPS204_CTX_ARKHE_PQC_V1: &[u8] = b"arkhe-pqc-v1";
 /// Contexto canônico FIPS 204 para derivação e assinatura de identidade (`arkhe-identity`).
 pub const FIPS204_CTX_IDENTITY_V1: &[u8] = b"arkhe-identity-v1";
 
+/// Canonical FIPS 204 context for `arkhe-pqc` ML-DSA-87 signatures.
+pub const FIPS204_CTX_PQC_MLDSA87_V1: &[u8] = b"arkhe-pqc-mldsa87-v1";
+
 /// Canonical registry of NIST FIPS 204 domain-separation contexts accepted
 /// across Arkhe verification and signing crates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -102,6 +105,8 @@ pub enum Fips204Context {
     ArkhePqcV1,
     /// `b"arkhe-identity-v1"` — assinaturas `ML-DSA-65` de derivação de identidade (`arkhe-identity`).
     IdentityV1,
+    /// `b"arkhe-pqc-mldsa87-v1"` — `arkhe-pqc` ML-DSA-87 signatures.
+    PqcMldsa87V1,
 }
 
 impl Fips204Context {
@@ -120,6 +125,7 @@ impl Fips204Context {
         Self::HybridPqcV1,
         Self::ArkhePqcV1,
         Self::IdentityV1,
+        Self::PqcMldsa87V1,
     ];
 
     /// Raw context bytes passed to FIPS 204 `ML-DSA.Sign` / `ML-DSA.Verify`.
@@ -138,6 +144,7 @@ impl Fips204Context {
             Self::HybridPqcV1 => FIPS204_CTX_HYBRID_PQC_V1,
             Self::ArkhePqcV1 => FIPS204_CTX_ARKHE_PQC_V1,
             Self::IdentityV1 => FIPS204_CTX_IDENTITY_V1,
+            Self::PqcMldsa87V1 => FIPS204_CTX_PQC_MLDSA87_V1,
         }
     }
 
@@ -157,6 +164,7 @@ impl Fips204Context {
             Self::HybridPqcV1 => "arkhe-hybrid-pqc-v1",
             Self::ArkhePqcV1 => "arkhe-pqc-v1",
             Self::IdentityV1 => "arkhe-identity-v1",
+            Self::PqcMldsa87V1 => "arkhe-pqc-mldsa87-v1",
         }
     }
 
@@ -176,6 +184,7 @@ impl Fips204Context {
             FIPS204_CTX_HYBRID_PQC_V1 => Some(Self::HybridPqcV1),
             FIPS204_CTX_ARKHE_PQC_V1 => Some(Self::ArkhePqcV1),
             FIPS204_CTX_IDENTITY_V1 => Some(Self::IdentityV1),
+            FIPS204_CTX_PQC_MLDSA87_V1 => Some(Self::PqcMldsa87V1),
             _ => None,
         }
     }
@@ -501,7 +510,7 @@ mod tests {
 
     #[test]
     fn fips204_context_registry_roundtrips_all_entries() {
-        assert_eq!(Fips204Context::ALL.len(), 13);
+        assert_eq!(Fips204Context::ALL.len(), 14);
         for &ctx in Fips204Context::ALL {
             assert!(!ctx.as_bytes().is_empty());
             assert!(ctx.as_bytes().len() <= 255);
@@ -512,6 +521,11 @@ mod tests {
             Fips204Context::from_bytes(b"arkhe-evidential-v3"),
             Some(Fips204Context::EvidentialV3)
         );
+        assert_eq!(
+            Fips204Context::from_bytes(b"arkhe-pqc-mldsa87-v1"),
+            Some(Fips204Context::PqcMldsa87V1)
+        );
+        assert!(!Fips204Context::is_registered(b""));
         assert!(!Fips204Context::is_registered(b"unknown-context"));
     }
 

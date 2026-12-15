@@ -8,6 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use sha3::Keccak256;
 
 use crate::report_data::REPORT_DATA_LEN;
 use crate::types::{Digest32, ReportData64};

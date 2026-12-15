@@ -147,6 +147,7 @@ mod tests {
         for ctx in [
             Fips204Context::WormgraphV1.as_bytes(),
             Fips204Context::EvidentialV2.as_bytes(),
+            Fips204Context::AfirV2.as_bytes(),
             Fips204Context::ArkhePqcV1.as_bytes(),
         ] {
             let sig = deterministic_sign(&sk, msg, ctx);

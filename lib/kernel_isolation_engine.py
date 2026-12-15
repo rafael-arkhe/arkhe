@@ -27,6 +27,106 @@ from safety_epoch_lease import (
     SharedMemoryLeaseBus,
 )
 
+SAFETY_GATEWAY_ADMIN_SOCKET_ENV = "ARKHE_SAFETY_GATEWAY_ADMIN_SOCKET"
+SAFETY_GATEWAY_TIMEOUT_MS_ENV = "ARKHE_SAFETY_GATEWAY_TIMEOUT_MS"
+DEFAULT_SAFETY_GATEWAY_TIMEOUT_MS = 500
+MAX_GATEWAY_ADMIN_LINE_BYTES = 16 * 1024
+
+DEFAULT_SAFETY_DAEMON_SOCKET = "/run/arkhe/safety-plane.sock"
+SAFETY_DAEMON_SOCKET_ENV = "ARKHE_SAFETY_DAEMON_SOCKET"
+DEFAULT_SAFETY_DAEMON_TIMEOUT_S = 2.0
+MAX_SAFETY_IPC_LINE_BYTES = 1024 * 1024
+
+
+class SafetyDaemonPropagationError(RuntimeError):
+    """Erro fail-closed quando o kill-switch falha ao propagar trigger_e_stop ao arkhe-safety-daemon."""
+
+
+class CanonicalSafetyDaemonClient:
+    """Cliente IPC Unix domain socket (JSON delimitado por nova linha) para o arkhe-safety-daemon canônico."""
+
+    def __init__(
+        self,
+        socket_path: str | None = None,
+        timeout_s: float = DEFAULT_SAFETY_DAEMON_TIMEOUT_S,
+    ):
+        self._explicit_socket_path = socket_path
+        self.timeout_s = timeout_s
+
+    @property
+    def socket_path(self) -> str:
+        if self._explicit_socket_path:
+            return self._explicit_socket_path
+        env_path = os.environ.get(SAFETY_DAEMON_SOCKET_ENV, "").strip()
+        return env_path or DEFAULT_SAFETY_DAEMON_SOCKET
+
+    def send_command(self, payload: dict[str, Any]) -> dict[str, Any]:
+        sock_path = self.socket_path
+        wire = (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
+        if len(wire) > MAX_SAFETY_IPC_LINE_BYTES:
+            raise SafetyDaemonPropagationError(
+                f"FAIL_CLOSED: comando IPC excede limite de {MAX_SAFETY_IPC_LINE_BYTES} bytes"
+            )
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                sock.settimeout(self.timeout_s)
+                sock.connect(sock_path)
+                sock.sendall(wire)
+                buf = bytearray()
+                while True:
+                    chunk = sock.recv(4096)
+                    if not chunk:
+                        break
+                    buf.extend(chunk)
+                    if b"\n" in chunk:
+                        break
+                    if len(buf) > MAX_SAFETY_IPC_LINE_BYTES:
+                        raise SafetyDaemonPropagationError(
+                            "FAIL_CLOSED: resposta do arkhe-safety-daemon excede limite máximo"
+                        )
+        except SafetyDaemonPropagationError:
+            raise
+        except OSError as exc:
+            raise SafetyDaemonPropagationError(
+                f"FAIL_CLOSED: falha ao propagar comando ao arkhe-safety-daemon em '{sock_path}': {exc}"
+            ) from exc
+
+        line = bytes(buf).split(b"\n", 1)[0].strip()
+        if not line:
+            raise SafetyDaemonPropagationError(
+                f"FAIL_CLOSED: resposta vazia do arkhe-safety-daemon em '{sock_path}'"
+            )
+        try:
+            resp = json.loads(line.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise SafetyDaemonPropagationError(
+                f"FAIL_CLOSED: JSON inválido retornado pelo arkhe-safety-daemon: {exc}"
+            ) from exc
+        if not isinstance(resp, dict):
+            raise SafetyDaemonPropagationError(
+                "FAIL_CLOSED: resposta do arkhe-safety-daemon não é um objeto JSON"
+            )
+        return resp
+
+    def trigger_e_stop(self, reason: str) -> dict[str, Any]:
+        resp = self.send_command({"command": "trigger_e_stop", "reason": reason})
+        state = str(resp.get("safety_state", "")).upper()
+        estop_latched = (
+            state in {"ACTIVE_STOP", "STABLE_POSTURE", "DE_ENERGIZED"}
+            or bool(resp.get("hardware_estop_active"))
+            or bool(resp.get("sto_latched"))
+            or bool(resp.get("quick_stop_latched"))
+        )
+        if not resp.get("ok", False) and not estop_latched:
+            raise SafetyDaemonPropagationError(
+                f"FAIL_CLOSED: arkhe-safety-daemon recusou trigger_e_stop: {resp}"
+            )
+        return resp
+
+    def status(self) -> dict[str, Any]:
+        return self.send_command({"command": "status"})
+
+
 # ── Enums ───────────────────────────────────────────────────────────
 
 
@@ -159,9 +259,7 @@ class KillSwitch:
     safety_client: CanonicalSafetyDaemonClient | None = field(
         default=None, repr=False, compare=False
     )
-    last_daemon_response: dict[str, Any] | None = field(
-        default=None, repr=False, compare=False
-    )
+    last_daemon_response: dict[str, Any] | None = field(default=None, repr=False, compare=False)
 
     def arm(self) -> bool:
         if self.triggered:
@@ -475,7 +573,9 @@ class KernelIsolationEngine:
             "evm_proof_hash": lease.evm_proof_hash,
             "issued_at": datetime.now(timezone.utc).isoformat(),
         }
-        digest = hashlib.sha3_256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16].upper()
+        digest = (
+            hashlib.sha3_256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16].upper()
+        )
         payload["clearance_seal"] = f"CLEAR-{digest}"
         return payload
 
