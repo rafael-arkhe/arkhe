@@ -24,7 +24,10 @@ pub use arkhe_evidence_client::GrpcTransportConfig;
 pub use chain::EvidenceChain;
 #[cfg(any(test, feature = "local-dev-simulator"))]
 pub use enclave::SealedEnclaveSigner;
-pub use enclave::{EnclaveSigner, MonotonicEnclaveClock};
+pub use enclave::{
+    EnclaveSigner, HardwareSealingKeyProvider, LinuxTdxQuoteProvider, MonotonicEnclaveClock,
+    SealedKeyBlob, TdxEnclaveSigner, TdxHardwareSealingKeyProvider, TdxQuoteProvider,
+};
 pub use grpc_server::{SpiffeConnectInfo, SpiffeTlsStream};
 pub use keys::{
     load_auth_token_file, load_ed25519_signing_key_file, load_ml_dsa_65_signing_key_file,
@@ -43,10 +46,9 @@ pub use service::{
 #[cfg(any(test, feature = "local-dev-simulator"))]
 pub use witness::InMemoryWitness;
 pub use witness::{
-    default_witness_pool_config, RemoteMtlsWitness, RemoteMtlsWitnessConfig, RemoteWitness,
-    WitnessQuorumAnchor, WitnessRpcRequest, WitnessRpcResponse, DEFAULT_WITNESS_CONNECT_TIMEOUT,
-    DEFAULT_WITNESS_MAX_CONNECTION_AGE, DEFAULT_WITNESS_POOL_IDLE_TIMEOUT,
-    DEFAULT_WITNESS_POOL_MAX_SIZE, DEFAULT_WITNESS_RPC_TIMEOUT,
+    RemoteMtlsWitness, RemoteMtlsWitnessConfig, RemoteWitness, WitnessQuorumAnchor,
+    WitnessRpcRequest, WitnessRpcResponse, DEFAULT_WITNESS_CONNECT_TIMEOUT,
+    DEFAULT_WITNESS_RPC_TIMEOUT,
 };
 pub use witness_node::{
     load_ed25519_signing_key_from_path, spawn_witness_mtls_server,

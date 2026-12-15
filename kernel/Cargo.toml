@@ -9,3 +9,5 @@ sha3 = { version = "0.10", default-features = false }
 
 [features]
 default = []
+
+[lints]
