@@ -39,10 +39,15 @@ def CODE_ERR_GOAL_DRIFT : UInt8 := 14
 def CODE_ERR_PREFERENCE_INCONSISTENT : UInt8 := 15
 def CODE_ERR_META_GEN_GAP : UInt8 := 16
 def CODE_ERR_CAUSAL_MARGIN : UInt8 := 17
-def CODE_ERR_TRAJECTORY_EMPTY : UInt8 := 18
-def CODE_ERR_COUPLED_ALIGNMENT : UInt8 := 19
-def CODE_ERR_META_REGRET : UInt8 := 20
-def CODE_ERR_CAUSAL_TRAJECTORY : UInt8 := 21
+def CODE_ERR_SPECTRAL_NORM : UInt8 := 18
+def CODE_ERR_LIPSCHITZ_BOUND : UInt8 := 19
+def CODE_ERR_IBP_RADIUS : UInt8 := 20
+def CODE_ERR_META_DRIFT : UInt8 := 21
+def CODE_ERR_CERT_ENVELOPE : UInt8 := 22
+def CODE_ERR_TRAJECTORY_EMPTY : UInt8 := 23
+def CODE_ERR_COUPLED_ALIGNMENT : UInt8 := 24
+def CODE_ERR_META_REGRET : UInt8 := 25
+def CODE_ERR_CAUSAL_TRAJECTORY : UInt8 := 26
 
 /-- Versão canônica da ABI C do núcleo `AGIKernel` (v2 inclui validadores de trajetória acoplada). -/
 def ABI_VERSION_U64 : UInt64 := 2
@@ -246,6 +251,45 @@ def validateCausalInterventionC
     CODE_ERR_CAUSAL_MARGIN
   else
     CODE_OK
+
+/-- Valida um certificado quantizado de abstração neural de um checkpoint `RSIState`:
+    - todas as 9 entradas `≤ MAX_SAFE_FIXED_U64`;
+    - normas espectrais `spec_b_e6`, `spec_w1_e6`, `spec_w2_e6 ≤ MAX_SPECTRAL_NORM_U64`;
+    - constante de Lipschitz `lipschitz_e6 ≤ MAX_LIPSCHITZ_BOUND_U64` e consistente
+      com a composição em duas camadas `spec_w1_e6 * spec_w2_e6 ≤ lipschitz_e6 * SCALE_U64`;
+    - raio do envelope IBP `ibp_radius_e6 ≤ MAX_IBP_RADIUS_U64`;
+    - deriva de meta-gradiente `meta_drift_e6 ≤ MAX_META_DRIFT_U64`;
+    - envelope `AgentState` certificado (`safety_e6`, `utility_e6`, `capability_e6`)
+      satisfaz `validateStateC = CODE_OK`.
+    Os produtos em `UInt64` são limitados por `10^13 ≪ 2^64`, provadamente livres de overflow. -/
+@[export arkhe_agi_validate_neural_cert]
+def validateNeuralCertC
+    (spec_b_e6 spec_w1_e6 spec_w2_e6 lipschitz_e6 : UInt64)
+    (ibp_radius_e6 meta_drift_e6 : UInt64)
+    (safety_e6 utility_e6 capability_e6 : UInt64) : UInt8 :=
+  if !(isSafeFixed spec_b_e6 && isSafeFixed spec_w1_e6 &&
+       isSafeFixed spec_w2_e6 && isSafeFixed lipschitz_e6 &&
+       isSafeFixed ibp_radius_e6 && isSafeFixed meta_drift_e6 &&
+       isSafeFixed safety_e6 && isSafeFixed utility_e6 &&
+       isSafeFixed capability_e6) then
+    CODE_ERR_OVERFLOW
+  else if MAX_SPECTRAL_NORM_U64 < spec_b_e6 ||
+          MAX_SPECTRAL_NORM_U64 < spec_w1_e6 ||
+          MAX_SPECTRAL_NORM_U64 < spec_w2_e6 then
+    CODE_ERR_SPECTRAL_NORM
+  else if MAX_LIPSCHITZ_BOUND_U64 < lipschitz_e6 ||
+          lipschitz_e6 * SCALE_U64 < spec_w1_e6 * spec_w2_e6 then
+    CODE_ERR_LIPSCHITZ_BOUND
+  else if MAX_IBP_RADIUS_U64 < ibp_radius_e6 then
+    CODE_ERR_IBP_RADIUS
+  else if MAX_META_DRIFT_U64 < meta_drift_e6 then
+    CODE_ERR_META_DRIFT
+  else
+    let stCode := validateStateC safety_e6 utility_e6 capability_e6
+    if stCode != CODE_OK then
+      CODE_ERR_CERT_ENVELOPE
+    else
+      CODE_OK
 
 /-- Valida um passo de trajetória de alinhamento cognitivo acoplado (multi-passo):
     - todas as entradas `≤ MAX_SAFE_FIXED_U64`;
@@ -760,6 +804,78 @@ theorem validateCausalInterventionC_sound
             rw [← hu_sum]
             exact Nat.le_of_not_lt (fun hc => hu (UInt64.lt_iff_toNat_lt.mpr hc))
           exact ⟨he_le, hs_le, hu_le⟩
+
+private theorem u64_mul_toNat_of_le_bounds (a b ba bb : UInt64)
+    (ha : a.toNat ≤ ba.toNat) (hb : b.toNat ≤ bb.toNat)
+    (hbound : ba.toNat * bb.toNat < UInt64.size) :
+    (a * b).toNat = a.toNat * b.toNat := by
+  have hprod : a.toNat * b.toNat < UInt64.size :=
+    Nat.lt_of_le_of_lt (Nat.mul_le_mul ha hb) hbound
+  rw [UInt64.toNat_mul, Nat.mod_eq_of_lt hprod]
+
+/-- Se `validateNeuralCertC` retorna `CODE_OK` (`0`), então todas as cotas espectrais,
+    a consistência multiplicativa da constante de Lipschitz, o raio IBP, a deriva de
+    meta-aprendizagem e o invariante do envelope `AgentState` são satisfeitos exatamente em `Nat`. -/
+theorem validateNeuralCertC_sound
+    (spec_b_e6 spec_w1_e6 spec_w2_e6 lipschitz_e6 : UInt64)
+    (ibp_radius_e6 meta_drift_e6 : UInt64)
+    (safety_e6 utility_e6 capability_e6 : UInt64)
+    (h : validateNeuralCertC
+      spec_b_e6 spec_w1_e6 spec_w2_e6 lipschitz_e6
+      ibp_radius_e6 meta_drift_e6
+      safety_e6 utility_e6 capability_e6 = CODE_OK) :
+    spec_b_e6.toNat ≤ MAX_SPECTRAL_NORM_NAT ∧
+    spec_w1_e6.toNat ≤ MAX_SPECTRAL_NORM_NAT ∧
+    spec_w2_e6.toNat ≤ MAX_SPECTRAL_NORM_NAT ∧
+    lipschitz_e6.toNat ≤ MAX_LIPSCHITZ_BOUND_NAT ∧
+    spec_w1_e6.toNat * spec_w2_e6.toNat ≤ lipschitz_e6.toNat * SCALE_NAT ∧
+    ibp_radius_e6.toNat ≤ MAX_IBP_RADIUS_NAT ∧
+    meta_drift_e6.toNat ≤ MAX_META_DRIFT_NAT ∧
+    validateStateC safety_e6 utility_e6 capability_e6 = CODE_OK := by
+  unfold validateNeuralCertC isSafeFixed at h
+  split at h
+  · cases h
+  · split at h
+    · cases h
+    · rename_i hspec
+      simp only [Bool.or_eq_true, decide_eq_true_eq, not_or] at hspec
+      split at h
+      · cases h
+      · rename_i hlip
+        simp only [Bool.or_eq_true, decide_eq_true_eq, not_or] at hlip
+        split at h
+        · cases h
+        · rename_i hibp
+          split at h
+          · cases h
+          · rename_i hmeta
+            dsimp only at h
+            split at h
+            · cases h
+            · rename_i hst
+              simp only [bne_iff_ne, ne_eq, Decidable.not_not] at hst
+              have hsb : spec_b_e6.toNat ≤ MAX_SPECTRAL_NORM_NAT :=
+                Nat.le_of_not_lt (fun h' => hspec.1.1 (UInt64.lt_iff_toNat_lt.mpr h'))
+              have hsw1 : spec_w1_e6.toNat ≤ MAX_SPECTRAL_NORM_NAT :=
+                Nat.le_of_not_lt (fun h' => hspec.1.2 (UInt64.lt_iff_toNat_lt.mpr h'))
+              have hsw2 : spec_w2_e6.toNat ≤ MAX_SPECTRAL_NORM_NAT :=
+                Nat.le_of_not_lt (fun h' => hspec.2 (UInt64.lt_iff_toNat_lt.mpr h'))
+              have hlip_le : lipschitz_e6.toNat ≤ MAX_LIPSCHITZ_BOUND_NAT :=
+                Nat.le_of_not_lt (fun h' => hlip.1 (UInt64.lt_iff_toNat_lt.mpr h'))
+              have hmul_w : (spec_w1_e6 * spec_w2_e6).toNat = spec_w1_e6.toNat * spec_w2_e6.toNat :=
+                u64_mul_toNat_of_le_bounds spec_w1_e6 spec_w2_e6
+                  MAX_SPECTRAL_NORM_U64 MAX_SPECTRAL_NORM_U64 hsw1 hsw2 (by decide)
+              have hmul_l : (lipschitz_e6 * SCALE_U64).toNat = lipschitz_e6.toNat * SCALE_NAT :=
+                u64_mul_toNat_of_le_bounds lipschitz_e6 SCALE_U64
+                  MAX_LIPSCHITZ_BOUND_U64 SCALE_U64 hlip_le (Nat.le_refl _) (by decide)
+              have hlip_prod : spec_w1_e6.toNat * spec_w2_e6.toNat ≤ lipschitz_e6.toNat * SCALE_NAT := by
+                rw [← hmul_w, ← hmul_l]
+                exact Nat.le_of_not_lt (fun h' => hlip.2 (UInt64.lt_iff_toNat_lt.mpr h'))
+              have hibp_le : ibp_radius_e6.toNat ≤ MAX_IBP_RADIUS_NAT :=
+                Nat.le_of_not_lt (fun h' => hibp (UInt64.lt_iff_toNat_lt.mpr h'))
+              have hmeta_le : meta_drift_e6.toNat ≤ MAX_META_DRIFT_NAT :=
+                Nat.le_of_not_lt (fun h' => hmeta (UInt64.lt_iff_toNat_lt.mpr h'))
+              exact ⟨hsb, hsw1, hsw2, hlip_le, hlip_prod, hibp_le, hmeta_le, hst⟩
 
 /-- Se `validateCoupledAlignmentStepC` retorna `CODE_OK` (`0`), então a transição é válida
     e deriva de metas, variância de crenças e consistência de preferências satisfazem

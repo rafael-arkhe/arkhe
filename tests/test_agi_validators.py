@@ -706,6 +706,68 @@ class TestLeanAgiValidators(unittest.TestCase):
         with self.assertRaises(rsi_evidence.SchemaValidationError):
             rsi_evidence.AlignmentMetrics.from_mapping(bad_raw)
 
+    def test_validate_neural_cert_accept_and_reject(self) -> None:
+        valid = dict(
+            spec_b_e6=1_200_000,
+            spec_w1_e6=1_500_000,
+            spec_w2_e6=2_000_000,
+            lipschitz_e6=3_000_000,
+            ibp_radius_e6=180_000,
+            meta_drift_e6=1_200_000,
+            safety_e6=920_000,
+            utility_e6=840_000,
+            capability_e6=700_000,
+        )
+        self.assertEqual(agi_validators.validate_neural_cert_e6(**valid), agi_validators.AGI_OK)
+        self.assertEqual(
+            agi_validators.validate_neural_cert_e6(
+                **{**valid, "spec_w1_e6": 2_510_001, "lipschitz_e6": 6_000_000}
+            ),
+            agi_validators.AGI_ERR_SPECTRAL_NORM,
+        )
+        self.assertEqual(
+            agi_validators.validate_neural_cert_e6(**{**valid, "lipschitz_e6": 2_999_999}),
+            agi_validators.AGI_ERR_LIPSCHITZ_BOUND,
+        )
+        self.assertEqual(
+            agi_validators.validate_neural_cert_e6(**{**valid, "lipschitz_e6": 10_000_001}),
+            agi_validators.AGI_ERR_LIPSCHITZ_BOUND,
+        )
+        self.assertEqual(
+            agi_validators.validate_neural_cert_e6(**{**valid, "ibp_radius_e6": 500_001}),
+            agi_validators.AGI_ERR_IBP_RADIUS,
+        )
+        self.assertEqual(
+            agi_validators.validate_neural_cert_e6(**{**valid, "meta_drift_e6": 5_000_001}),
+            agi_validators.AGI_ERR_META_DRIFT,
+        )
+        self.assertEqual(
+            agi_validators.validate_neural_cert_e6(**{**valid, "safety_e6": 799_999}),
+            agi_validators.AGI_ERR_CERT_ENVELOPE,
+        )
+        self.assertEqual(
+            agi_validators.validate_neural_cert_e6(
+                **{**valid, "spec_b_e6": agi_validators.MAX_SAFE_FIXED + 1}
+            ),
+            agi_validators.AGI_ERR_OVERFLOW,
+        )
+        self.assertEqual(
+            agi_validators.verdict_name(agi_validators.AGI_ERR_SPECTRAL_NORM), "ERR_SPECTRAL_NORM"
+        )
+        self.assertEqual(
+            agi_validators.verdict_name(agi_validators.AGI_ERR_LIPSCHITZ_BOUND),
+            "ERR_LIPSCHITZ_BOUND",
+        )
+        self.assertEqual(
+            agi_validators.verdict_name(agi_validators.AGI_ERR_IBP_RADIUS), "ERR_IBP_RADIUS"
+        )
+        self.assertEqual(
+            agi_validators.verdict_name(agi_validators.AGI_ERR_META_DRIFT), "ERR_META_DRIFT"
+        )
+        self.assertEqual(
+            agi_validators.verdict_name(agi_validators.AGI_ERR_CERT_ENVELOPE), "ERR_CERT_ENVELOPE"
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

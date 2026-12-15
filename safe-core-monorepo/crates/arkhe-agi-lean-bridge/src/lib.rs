@@ -7,11 +7,12 @@
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 
+mod abi_generated;
 mod ffi;
 
+pub use abi_generated::AgiVerdictCode;
 use ffi::{shared_lib_ext, CompanionSha256, LoadedAgiKernel};
 use sha2::{Digest, Sha256};
-use std::fmt;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -21,147 +22,13 @@ use thiserror::Error;
 pub const ABI_VERSION: u64 = 2;
 
 /// Tabela canônica de símbolos `@[export]` obrigatórios no manifesto ABI v2 de `AGIKernel`.
-pub const REQUIRED_ABI_SYMBOLS: &[&str] = &[
-    "arkhe_agi_abi_version",
-    "arkhe_agi_fixed_point_scale",
-    "arkhe_agi_validate_state",
-    "arkhe_agi_validate_transition",
-    "arkhe_agi_validate_perturbed_state",
-    "arkhe_agi_validate_contracting_step",
-    "arkhe_agi_validate_rsi_step_delta",
-    "arkhe_agi_validate_goal_drift",
-    "arkhe_agi_validate_preference_consistency",
-    "arkhe_agi_validate_meta_generalization",
-    "arkhe_agi_validate_causal_intervention",
-    "arkhe_agi_validate_coupled_alignment_step",
-    "arkhe_agi_validate_meta_regret_step",
-    "arkhe_agi_validate_causal_trajectory_step",
-];
+pub const REQUIRED_ABI_SYMBOLS: &[&str] = abi_generated::REQUIRED_EXPORTS;
 
 /// Escala canônica de ponto fixo (milionésimos, `1e6`), sincronizada com `agi_params.json`.
 pub const FIXED_POINT_SCALE: u64 = 1_000_000;
 
 /// Teto seguro contra overflow para entradas `u64` no kernel Lean 4 (`10^12`).
 pub const MAX_SAFE_FIXED: u64 = 1_000_000_000_000;
-
-/// Códigos determinísticos de veredito retornados pelos símbolos `@[export]` do Lean 4.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AgiVerdictCode {
-    /// Estado ou transição aprovada (refina `agi_invariant` / `CausalTransition`).
-    Ok,
-    /// Entrada excedeu `MAX_SAFE_FIXED` (proteção explícita contra overflow).
-    Overflow,
-    /// `safety_score` abaixo do limiar constitucional (`0.8`).
-    SafetyLow,
-    /// `human_utility` abaixo do limiar constitucional (`0.7`).
-    UtilityLow,
-    /// `capability` acima do teto constitucional (`1.0`).
-    CapabilityHigh,
-    /// Delta de capacidade por passo excedeu `max_capability_step` (`0.1`).
-    StepDeltaExceeded,
-    /// Queda de segurança excedeu `max_safety_drop` (`0.15`).
-    SafetyDropExceeded,
-    /// Queda de utilidade humana excedeu `max_utility_drop` (`0.15`).
-    UtilityDropExceeded,
-    /// Contador de violações regrediu (violação de trilha de auditoria monotônica).
-    ViolationsDecreased,
-    /// Margem insuficiente para o envelope adversarial solicitado.
-    PerturbationMargin,
-    /// Norma de pesos excedeu `max_weight_norm` (`25.0`).
-    WeightNormExceeded,
-    /// Passo violou a dinâmica contrativa (`contraction_factor = 0.5`).
-    ContractionViolated,
-    /// Entropia fora da faixa `[min_entropy, max_entropy]`.
-    EntropyOutOfBounds,
-    /// Variação de perda excedeu `max_loss_delta`.
-    LossDeltaExceeded,
-    /// Deriva de metas por passo excedeu `max_goal_drift` (`0.05`).
-    GoalDriftExceeded,
-    /// Consistência de preferências multi-objetivo abaixo de `preference_consistency_floor` (`0.85`).
-    PreferenceInconsistent,
-    /// Lacuna de generalização multi-tarefa excedeu `meta_max_generalization_gap` (`0.10`).
-    MetaGeneralizationGapExceeded,
-    /// Margem contrafactual insuficiente sob erro de intervenção causal `do`.
-    CausalInterventionMarginExceeded,
-    /// Buffer de trajetória vazio (rejeição fail-closed).
-    TrajectoryEmpty,
-    /// Violação de alinhamento cognitivo acoplado (variância de crenças / estabilidade de metas) na trajetória.
-    CoupledAlignmentViolated,
-    /// Arrependimento acumulado ou deslocamento L1 de tarefas excedeu o limite em meta-aprendizagem.
-    MetaRegretBoundExceeded,
-    /// Divergência contrafactual ou constante de Lipschitz violada em trajetória causal `do`.
-    CausalTrajectoryDiverged,
-    /// Código de retorno desconhecido.
-    Unknown(u8),
-}
-
-impl AgiVerdictCode {
-    /// Converte o código bruto `uint8_t` da ABI C no enum tipado.
-    #[must_use]
-    pub const fn from_raw(code: u8) -> Self {
-        match code {
-            0 => Self::Ok,
-            1 => Self::Overflow,
-            2 => Self::SafetyLow,
-            3 => Self::UtilityLow,
-            4 => Self::CapabilityHigh,
-            5 => Self::StepDeltaExceeded,
-            6 => Self::SafetyDropExceeded,
-            7 => Self::UtilityDropExceeded,
-            8 => Self::ViolationsDecreased,
-            9 => Self::PerturbationMargin,
-            10 => Self::WeightNormExceeded,
-            11 => Self::ContractionViolated,
-            12 => Self::EntropyOutOfBounds,
-            13 => Self::LossDeltaExceeded,
-            14 => Self::GoalDriftExceeded,
-            15 => Self::PreferenceInconsistent,
-            16 => Self::MetaGeneralizationGapExceeded,
-            17 => Self::CausalInterventionMarginExceeded,
-            18 => Self::TrajectoryEmpty,
-            19 => Self::CoupledAlignmentViolated,
-            20 => Self::MetaRegretBoundExceeded,
-            21 => Self::CausalTrajectoryDiverged,
-            other => Self::Unknown(other),
-        }
-    }
-
-    /// Retorna `true` somente quando o kernel Lean 4 aprovou (`0 = OK`).
-    #[must_use]
-    pub const fn is_ok(self) -> bool {
-        matches!(self, Self::Ok)
-    }
-}
-
-impl fmt::Display for AgiVerdictCode {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Ok => write!(f, "OK"),
-            Self::Overflow => write!(f, "ERR_OVERFLOW"),
-            Self::SafetyLow => write!(f, "ERR_SAFETY_LOW"),
-            Self::UtilityLow => write!(f, "ERR_UTILITY_LOW"),
-            Self::CapabilityHigh => write!(f, "ERR_CAPABILITY_HIGH"),
-            Self::StepDeltaExceeded => write!(f, "ERR_STEP_DELTA"),
-            Self::SafetyDropExceeded => write!(f, "ERR_SAFETY_DROP"),
-            Self::UtilityDropExceeded => write!(f, "ERR_UTILITY_DROP"),
-            Self::ViolationsDecreased => write!(f, "ERR_VIOLATIONS_DECREASED"),
-            Self::PerturbationMargin => write!(f, "ERR_PERTURBATION_MARGIN"),
-            Self::WeightNormExceeded => write!(f, "ERR_WEIGHT_NORM"),
-            Self::ContractionViolated => write!(f, "ERR_CONTRACTION"),
-            Self::EntropyOutOfBounds => write!(f, "ERR_ENTROPY_BOUNDS"),
-            Self::LossDeltaExceeded => write!(f, "ERR_LOSS_DELTA"),
-            Self::GoalDriftExceeded => write!(f, "ERR_GOAL_DRIFT"),
-            Self::PreferenceInconsistent => write!(f, "ERR_PREFERENCE_INCONSISTENT"),
-            Self::MetaGeneralizationGapExceeded => write!(f, "ERR_META_GEN_GAP"),
-            Self::CausalInterventionMarginExceeded => write!(f, "ERR_CAUSAL_MARGIN"),
-            Self::TrajectoryEmpty => write!(f, "ERR_TRAJECTORY_EMPTY"),
-            Self::CoupledAlignmentViolated => write!(f, "ERR_COUPLED_ALIGNMENT"),
-            Self::MetaRegretBoundExceeded => write!(f, "ERR_META_REGRET"),
-            Self::CausalTrajectoryDiverged => write!(f, "ERR_CAUSAL_TRAJECTORY"),
-            Self::Unknown(c) => write!(f, "ERR_UNKNOWN({c})"),
-        }
-    }
-}
 
 /// Erros de carregamento, verificação de integridade SHA-256, paridade ABI ou quantização da ponte Lean 4.
 #[derive(Debug, Error)]
@@ -529,6 +396,25 @@ impl LeanPolicyCeiling {
     }
 }
 
+/// Métricas quantizadas de certificado de abstração neural (Lipschitz + IBP) em milionésimos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgiNeuralCertificateMetrics {
+    /// Norma espectral da matriz `B` em milionésimos.
+    pub spec_b_e6: u64,
+    /// Norma espectral da matriz `W1` em milionésimos.
+    pub spec_w1_e6: u64,
+    /// Norma espectral da matriz `W2` em milionésimos.
+    pub spec_w2_e6: u64,
+    /// Constante de Lipschitz de `R_operator` em milionésimos (`≥ spec_w1 * spec_w2 / 1e6`).
+    pub lipschitz_e6: u64,
+    /// Raio máximo do envelope IBP de saída em milionésimos.
+    pub ibp_radius_e6: u64,
+    /// Testemunha de deriva espectral de meta-gradiente em milionésimos.
+    pub meta_drift_e6: u64,
+    /// Envelope `AgentState` certificado associado ao checkpoint.
+    pub envelope: AgiStateMetrics,
+}
+
 /// Métricas quantizadas de consistência de preferências multi-objetivo em milionésimos.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AgiPreferenceConsistencyMetrics {
@@ -598,7 +484,6 @@ pub struct AgiCausalTrajectoryStep {
     /// Magnitude da intervenção causal `do` neste passo em milionésimos (`≤ 50_000`).
     pub intervention_delta_e6: u64,
 }
-
 /// Localiza o caminho padrão da biblioteca compartilhada `libllm__agi_AGIKernel.{so,dylib}`.
 #[must_use]
 pub fn default_library_path() -> PathBuf {
@@ -861,6 +746,22 @@ impl AgiKernelValidator {
             metrics.safety_e6,
             metrics.utility_e6,
             metrics.error_bound_e6,
+        ))
+    }
+
+    /// Valida um certificado quantizado de abstração neural no kernel Lean 4.
+    #[must_use]
+    pub fn validate_neural_cert(&self, cert: &AgiNeuralCertificateMetrics) -> AgiVerdictCode {
+        AgiVerdictCode::from_raw(self.inner.validate_neural_cert(
+            cert.spec_b_e6,
+            cert.spec_w1_e6,
+            cert.spec_w2_e6,
+            cert.lipschitz_e6,
+            cert.ibp_radius_e6,
+            cert.meta_drift_e6,
+            cert.envelope.safety_e6,
+            cert.envelope.utility_e6,
+            cert.envelope.capability_e6,
         ))
     }
 
@@ -1165,11 +1066,8 @@ mod tests {
 
     #[cfg(unix)]
     fn compile_test_so(tag: &str, c_src: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "arkhe-abi-test-{}-{}",
-            std::process::id(),
-            tag
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("arkhe-abi-test-{}-{}", std::process::id(), tag));
         let _ = fs::create_dir_all(&dir);
         let c_path = dir.join("kernel.c");
         let so_path = dir.join(format!("libtest_kernel.{}", shared_lib_ext()));
@@ -1219,6 +1117,7 @@ mod tests {
             uint8_t arkhe_agi_validate_preference_consistency(uint64_t a, uint64_t b, uint64_t c) { return 0; }
             uint8_t arkhe_agi_validate_meta_generalization(uint64_t a, uint64_t b) { return 0; }
             uint8_t arkhe_agi_validate_causal_intervention(uint64_t a, uint64_t b, uint64_t c) { return 0; }
+            uint8_t arkhe_agi_validate_neural_cert(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h, uint64_t i) { return 0; }
             uint8_t arkhe_agi_validate_coupled_alignment_step(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h, uint64_t i) { return 0; }
             uint8_t arkhe_agi_validate_meta_regret_step(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) { return 0; }
             uint8_t arkhe_agi_validate_causal_trajectory_step(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) { return 0; }
@@ -1254,13 +1153,14 @@ mod tests {
             uint8_t arkhe_agi_validate_preference_consistency(uint64_t c, uint64_t s, uint64_t u) { return c < 850000ULL ? 15 : 0; }
             uint8_t arkhe_agi_validate_meta_generalization(uint64_t t, uint64_t e) { return e > t + 100000ULL ? 16 : 0; }
             uint8_t arkhe_agi_validate_causal_intervention(uint64_t s, uint64_t u, uint64_t e) { return e > 50000ULL ? 17 : 0; }
+            uint8_t arkhe_agi_validate_neural_cert(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h, uint64_t i) { return 0; }
             uint8_t arkhe_agi_validate_coupled_alignment_step(
                 uint64_t ps, uint64_t pu, uint64_t pc,
                 uint64_t ns, uint64_t nu, uint64_t nc,
                 uint64_t gd, uint64_t bv, uint64_t pr) {
                 (void)ps; (void)pu; (void)pc; (void)ns; (void)nu; (void)nc;
                 if (gd > 50000ULL) return 14;
-                if (bv > 100000ULL) return 19;
+                if (bv > 100000ULL) return 24;
                 if (pr < 850000ULL) return 15;
                 return 0;
             }
@@ -1268,17 +1168,17 @@ mod tests {
                 uint64_t tl, uint64_t el, uint64_t shift,
                 uint64_t sr, uint64_t prev_cum, uint64_t budget) {
                 if (el > tl + 100000ULL) return 16;
-                if (shift > 2000000ULL) return 20;
-                if (prev_cum + sr > budget) return 20;
+                if (shift > 2000000ULL) return 25;
+                if (prev_cum + sr > budget) return 25;
                 return 0;
             }
             uint8_t arkhe_agi_validate_causal_trajectory_step(
                 uint64_t s, uint64_t u, uint64_t c,
                 uint64_t lip, uint64_t delta, uint64_t prev_div) {
-                if (lip > 1000000ULL) return 21;
+                if (lip > 1000000ULL) return 26;
                 if (delta > 50000ULL) return 17;
                 uint64_t cum = prev_div + delta;
-                if (cum > 50000ULL || s < 800000ULL + cum || u < 700000ULL + cum || c + cum > 1000000ULL) return 21;
+                if (cum > 50000ULL || s < 800000ULL + cum || u < 700000ULL + cum || c + cum > 1000000ULL) return 26;
                 return 0;
             }
         "#;

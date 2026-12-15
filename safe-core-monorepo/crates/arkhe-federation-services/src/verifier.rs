@@ -392,8 +392,7 @@ impl LeanVerifierBackend {
                     step_regret_e6: s.step_regret_e6,
                 })
                 .collect();
-            let code =
-                self.validate_meta_regret_trajectory(&steps, proposal.meta_regret_budget_e6);
+            let code = self.validate_meta_regret_trajectory(&steps, proposal.meta_regret_budget_e6);
             if !code.is_ok() {
                 return code;
             }
@@ -444,6 +443,13 @@ fn to_proto_verdict_code(code: BridgeVerdictCode) -> ProtoVerdictCode {
         BridgeVerdictCode::MetaGeneralizationGapExceeded => ProtoVerdictCode::MetaGeneralizationGap,
         BridgeVerdictCode::CausalInterventionMarginExceeded => {
             ProtoVerdictCode::CausalInterventionMarginExceeded
+        }
+        BridgeVerdictCode::SpectralNormExceeded => ProtoVerdictCode::SpectralNormExceeded,
+        BridgeVerdictCode::LipschitzBoundExceeded => ProtoVerdictCode::LipschitzBoundExceeded,
+        BridgeVerdictCode::IbpRadiusExceeded => ProtoVerdictCode::IbpRadiusExceeded,
+        BridgeVerdictCode::MetaDriftExceeded => ProtoVerdictCode::MetaDriftExceeded,
+        BridgeVerdictCode::CertificateEnvelopeInvalid => {
+            ProtoVerdictCode::CertificateEnvelopeInvalid
         }
         BridgeVerdictCode::TrajectoryEmpty => ProtoVerdictCode::TrajectoryEmpty,
         BridgeVerdictCode::CoupledAlignmentViolated => ProtoVerdictCode::CoupledAlignmentViolated,

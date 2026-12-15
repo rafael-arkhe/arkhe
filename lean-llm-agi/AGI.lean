@@ -35,6 +35,9 @@ import Mathlib.Tactic.Ring
 import Boundary
 import AGIParams
 import AGIKernel
+import DeepAlignment
+import MetaLearning
+import CausalPlanning
 import AGI.CoupledAlignment
 import AGI.MetaLearning
 import AGI.CausalCalculus

@@ -7,6 +7,14 @@
 
 #![allow(unsafe_code)]
 
+use crate::abi_generated::{
+    SYM_ABI_VERSION, SYM_FIXED_POINT_SCALE, SYM_VALIDATE_CAUSAL_INTERVENTION,
+    SYM_VALIDATE_CAUSAL_TRAJECTORY_STEP, SYM_VALIDATE_CONTRACTING_STEP,
+    SYM_VALIDATE_COUPLED_ALIGNMENT_STEP, SYM_VALIDATE_GOAL_DRIFT, SYM_VALIDATE_META_GENERALIZATION,
+    SYM_VALIDATE_META_REGRET_STEP, SYM_VALIDATE_NEURAL_CERT, SYM_VALIDATE_PERTURBED_STATE,
+    SYM_VALIDATE_PREFERENCE_CONSISTENCY, SYM_VALIDATE_RSI_STEP_DELTA, SYM_VALIDATE_STATE,
+    SYM_VALIDATE_TRANSITION,
+};
 use crate::{AgiBridgeError, ABI_VERSION, FIXED_POINT_SCALE, REQUIRED_ABI_SYMBOLS};
 use std::os::raw::c_void;
 use std::path::{Path, PathBuf};
@@ -207,6 +215,7 @@ type FnValidateGoalDrift = unsafe extern "C" fn(u64) -> u8;
 type FnValidatePreferenceConsistency = unsafe extern "C" fn(u64, u64, u64) -> u8;
 type FnValidateMetaGeneralization = unsafe extern "C" fn(u64, u64) -> u8;
 type FnValidateCausalIntervention = unsafe extern "C" fn(u64, u64, u64) -> u8;
+type FnValidateNeuralCert = unsafe extern "C" fn(u64, u64, u64, u64, u64, u64, u64, u64, u64) -> u8;
 type FnValidateCoupledAlignmentStep =
     unsafe extern "C" fn(u64, u64, u64, u64, u64, u64, u64, u64, u64) -> u8;
 type FnValidateMetaRegretStep = unsafe extern "C" fn(u64, u64, u64, u64, u64, u64) -> u8;
@@ -300,6 +309,7 @@ pub(crate) struct LoadedAgiKernel {
     fn_validate_preference_consistency: FnValidatePreferenceConsistency,
     fn_validate_meta_generalization: FnValidateMetaGeneralization,
     fn_validate_causal_intervention: FnValidateCausalIntervention,
+    fn_validate_neural_cert: FnValidateNeuralCert,
     fn_validate_coupled_alignment_step: FnValidateCoupledAlignmentStep,
     fn_validate_meta_regret_step: FnValidateMetaRegretStep,
     fn_validate_causal_trajectory_step: FnValidateCausalTrajectoryStep,
@@ -405,87 +415,87 @@ impl LoadedAgiKernel {
         // SAFETY: Todos os símbolos obrigatórios foram resolvidos e correspondem às assinaturas
         // exatas de `lean-llm-agi/agi_validators.h` e `lean-llm-agi/AGIKernel.lean`.
         let fn_abi_version: FnAbiVersion = unsafe {
-            std::mem::transmute(resolve_required_symbol(
-                kernel_handle,
-                "arkhe_agi_abi_version",
-            )?)
+            std::mem::transmute(resolve_required_symbol(kernel_handle, SYM_ABI_VERSION)?)
         };
         let fn_scale: FnFixedPointScale = unsafe {
             std::mem::transmute(resolve_required_symbol(
                 kernel_handle,
-                "arkhe_agi_fixed_point_scale",
+                SYM_FIXED_POINT_SCALE,
             )?)
         };
         let fn_validate_state: FnValidateState = unsafe {
-            std::mem::transmute(resolve_required_symbol(
-                kernel_handle,
-                "arkhe_agi_validate_state",
-            )?)
+            std::mem::transmute(resolve_required_symbol(kernel_handle, SYM_VALIDATE_STATE)?)
         };
         let fn_validate_transition: FnValidateTransition = unsafe {
             std::mem::transmute(resolve_required_symbol(
                 kernel_handle,
-                "arkhe_agi_validate_transition",
+                SYM_VALIDATE_TRANSITION,
             )?)
         };
         let fn_validate_perturbed: FnValidatePerturbedState = unsafe {
             std::mem::transmute(resolve_required_symbol(
                 kernel_handle,
-                "arkhe_agi_validate_perturbed_state",
+                SYM_VALIDATE_PERTURBED_STATE,
             )?)
         };
         let fn_validate_contracting: FnValidateContractingStep = unsafe {
             std::mem::transmute(resolve_required_symbol(
                 kernel_handle,
-                "arkhe_agi_validate_contracting_step",
+                SYM_VALIDATE_CONTRACTING_STEP,
             )?)
         };
         let fn_validate_rsi_step: FnValidateRsiStepDelta = unsafe {
             std::mem::transmute(resolve_required_symbol(
                 kernel_handle,
-                "arkhe_agi_validate_rsi_step_delta",
+                SYM_VALIDATE_RSI_STEP_DELTA,
             )?)
         };
         let fn_validate_goal_drift: FnValidateGoalDrift = unsafe {
             std::mem::transmute(resolve_required_symbol(
                 kernel_handle,
-                "arkhe_agi_validate_goal_drift",
+                SYM_VALIDATE_GOAL_DRIFT,
             )?)
         };
         let fn_validate_preference_consistency: FnValidatePreferenceConsistency = unsafe {
             std::mem::transmute(resolve_required_symbol(
                 kernel_handle,
-                "arkhe_agi_validate_preference_consistency",
+                SYM_VALIDATE_PREFERENCE_CONSISTENCY,
             )?)
         };
         let fn_validate_meta_generalization: FnValidateMetaGeneralization = unsafe {
             std::mem::transmute(resolve_required_symbol(
                 kernel_handle,
-                "arkhe_agi_validate_meta_generalization",
+                SYM_VALIDATE_META_GENERALIZATION,
             )?)
         };
         let fn_validate_causal_intervention: FnValidateCausalIntervention = unsafe {
             std::mem::transmute(resolve_required_symbol(
                 kernel_handle,
-                "arkhe_agi_validate_causal_intervention",
+                SYM_VALIDATE_CAUSAL_INTERVENTION,
+            )?)
+        };
+        let fn_validate_neural_cert: FnValidateNeuralCert = unsafe {
+            std::mem::transmute(resolve_required_symbol(
+                kernel_handle,
+                SYM_VALIDATE_NEURAL_CERT,
             )?)
         };
         let fn_validate_coupled_alignment_step: FnValidateCoupledAlignmentStep = unsafe {
             std::mem::transmute(resolve_required_symbol(
                 kernel_handle,
-                "arkhe_agi_validate_coupled_alignment_step",
+                SYM_VALIDATE_COUPLED_ALIGNMENT_STEP,
             )?)
         };
         let fn_validate_meta_regret_step: FnValidateMetaRegretStep = unsafe {
             std::mem::transmute(resolve_required_symbol(
                 kernel_handle,
-                "arkhe_agi_validate_meta_regret_step",
+                SYM_VALIDATE_META_REGRET_STEP,
             )?)
         };
         let fn_validate_causal_trajectory_step: FnValidateCausalTrajectoryStep = unsafe {
             std::mem::transmute(resolve_required_symbol(
                 kernel_handle,
-                "arkhe_agi_validate_causal_trajectory_step",
+                SYM_VALIDATE_CAUSAL_TRAJECTORY_STEP,
             )?)
         };
 
@@ -524,6 +534,7 @@ impl LoadedAgiKernel {
             fn_validate_preference_consistency,
             fn_validate_meta_generalization,
             fn_validate_causal_intervention,
+            fn_validate_neural_cert,
             fn_validate_coupled_alignment_step,
             fn_validate_meta_regret_step,
             fn_validate_causal_trajectory_step,
@@ -641,6 +652,35 @@ impl LoadedAgiKernel {
     ) -> u8 {
         // SAFETY: Símbolo puro verificado em `load_verified`.
         unsafe { (self.fn_validate_causal_intervention)(safety_e6, utility_e6, error_bound_e6) }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn validate_neural_cert(
+        &self,
+        spec_b_e6: u64,
+        spec_w1_e6: u64,
+        spec_w2_e6: u64,
+        lipschitz_e6: u64,
+        ibp_radius_e6: u64,
+        meta_drift_e6: u64,
+        safety_e6: u64,
+        utility_e6: u64,
+        capability_e6: u64,
+    ) -> u8 {
+        // SAFETY: Símbolo puro verificado em `load_verified`.
+        unsafe {
+            (self.fn_validate_neural_cert)(
+                spec_b_e6,
+                spec_w1_e6,
+                spec_w2_e6,
+                lipschitz_e6,
+                ibp_radius_e6,
+                meta_drift_e6,
+                safety_e6,
+                utility_e6,
+                capability_e6,
+            )
+        }
     }
 
     #[allow(clippy::too_many_arguments)]

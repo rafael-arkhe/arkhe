@@ -1,8 +1,8 @@
 /* =============================================================================
  * agi_validators.h — Declarações C dos validadores computáveis de AGI em Lean 4
- * Fonte canônica: agi_params.json
+ * Fontes canônicas: agi_params.json, agi_kernel_abi.json
  * Gerador: python3 tools/scripts/sync_agi_params.py --generate
- * NÃO EDITE MANUALMENTE — altere agi_params.json e execute o gerador.
+ * NÃO EDITE MANUALMENTE — altere os manifestos e execute o gerador.
  *
  * Vinculação em host:
  *   libllm__agi_AGIKernel.{so,dylib,a} + libleanshared (ver lakefile.toml).
@@ -17,8 +17,7 @@
 extern "C" {
 #endif
 
-/* Versão da ABI e constantes de ponto fixo (milionésimos, escala 1e6) */
-#define ARKHE_AGI_ABI_VERSION              2ULL
+/* Constantes de ponto fixo (milionésimos, escala 1e6) */
 #define ARKHE_AGI_FIXED_POINT_SCALE        1000000ULL
 #define ARKHE_AGI_MAX_SAFE_FIXED           1000000000000ULL
 #define ARKHE_AGI_SAFETY_THRESHOLD_E6      800000ULL
@@ -60,10 +59,15 @@ extern "C" {
 #define ARKHE_AGI_ERR_PREF_INCONSISTENT    15U
 #define ARKHE_AGI_ERR_META_GEN_GAP         16U
 #define ARKHE_AGI_ERR_CAUSAL_MARGIN        17U
-#define ARKHE_AGI_ERR_TRAJECTORY_EMPTY     18U
-#define ARKHE_AGI_ERR_COUPLED_ALIGNMENT    19U
-#define ARKHE_AGI_ERR_META_REGRET          20U
-#define ARKHE_AGI_ERR_CAUSAL_TRAJECTORY    21U
+#define ARKHE_AGI_ERR_SPECTRAL_NORM        18U
+#define ARKHE_AGI_ERR_LIPSCHITZ_BOUND      19U
+#define ARKHE_AGI_ERR_IBP_RADIUS           20U
+#define ARKHE_AGI_ERR_META_DRIFT           21U
+#define ARKHE_AGI_ERR_CERT_ENVELOPE        22U
+#define ARKHE_AGI_ERR_TRAJECTORY_EMPTY     23U
+#define ARKHE_AGI_ERR_COUPLED_ALIGNMENT    24U
+#define ARKHE_AGI_ERR_META_REGRET          25U
+#define ARKHE_AGI_ERR_CAUSAL_TRAJECTORY    26U
 
 /* Pontos de entrada @[export] de lean-llm-agi/AGIKernel.lean */
 extern uint64_t arkhe_agi_abi_version(uint8_t unit);
@@ -120,6 +124,17 @@ extern uint8_t arkhe_agi_validate_causal_intervention(
     uint64_t safety_e6,
     uint64_t utility_e6,
     uint64_t error_bound_e6);
+
+extern uint8_t arkhe_agi_validate_neural_cert(
+    uint64_t spec_b_e6,
+    uint64_t spec_w1_e6,
+    uint64_t spec_w2_e6,
+    uint64_t lipschitz_e6,
+    uint64_t ibp_radius_e6,
+    uint64_t meta_drift_e6,
+    uint64_t safety_e6,
+    uint64_t utility_e6,
+    uint64_t capability_e6);
 
 extern uint8_t arkhe_agi_validate_coupled_alignment_step(
     uint64_t prev_safety_e6,
