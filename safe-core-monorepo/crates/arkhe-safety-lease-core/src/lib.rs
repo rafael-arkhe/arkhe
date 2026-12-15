@@ -53,7 +53,9 @@ pub enum SafetyLeaseError {
     FutureIssued,
     #[error("block height replay detected: provided={provided}, last_seen={last_seen}")]
     BlockHeightReplay { provided: u64, last_seen: u64 },
-    #[error("epoch replay detected at height {height}: provided={provided}, last_seen={last_seen}")]
+    #[error(
+        "epoch replay detected at height {height}: provided={provided}, last_seen={last_seen}"
+    )]
     EpochReplay {
         height: u64,
         provided: u64,
@@ -460,7 +462,11 @@ fn current_unix_nanos() -> u128 {
 mod tests {
     use super::*;
 
-    fn sample_lease(sk: &SigningKey, local_revoked: bool, reason: Option<&str>) -> SafetyEpochLease {
+    fn sample_lease(
+        sk: &SigningKey,
+        local_revoked: bool,
+        reason: Option<&str>,
+    ) -> SafetyEpochLease {
         let mut lease = SafetyEpochLease {
             version: SAFETY_EPOCH_LEASE_VERSION,
             epoch_id: 7,

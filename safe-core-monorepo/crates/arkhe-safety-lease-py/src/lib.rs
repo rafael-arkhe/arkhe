@@ -62,7 +62,10 @@ fn canonical_signing_bytes<'py>(
 
 #[pymodule]
 fn _arkhe_safety_lease_core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add("SAFETY_EPOCH_LEASE_DOMAIN", PyBytes::new(py, SAFETY_EPOCH_LEASE_DOMAIN))?;
+    m.add(
+        "SAFETY_EPOCH_LEASE_DOMAIN",
+        PyBytes::new(py, SAFETY_EPOCH_LEASE_DOMAIN),
+    )?;
     m.add("SAFETY_EPOCH_LEASE_VERSION", SAFETY_EPOCH_LEASE_VERSION)?;
     m.add_function(wrap_pyfunction!(canonical_signing_bytes, m)?)?;
     Ok(())

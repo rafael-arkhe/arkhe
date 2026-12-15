@@ -3,9 +3,15 @@ name: Humanoid Proof & Policy-Verifier Conformance
 on:
   pull_request:
     paths:
+      - "docs/humanoid/spec.lock.json"
+      - "scripts/verify_spec_lock.py"
       - "scripts/generate_proof_release_conformance_audit.py"
       - "tests/test_proof_release_conformance_audit.py"
       - "verification/arkhe-proof-release/**"
+      - "safe-core-monorepo/crates/arkhe-l10n/**"
+      - "safe-core-monorepo/crates/arkhe-mmr/**"
+      - "safe-core-monorepo/crates/arkhe-pqc-core/**"
+      - "safe-core-monorepo/crates/arkhe-verify-primitives/**"
       - ".github/workflows/humanoid-proof-conformance.yml"
   push:
     branches:
