@@ -26,7 +26,7 @@ pub const ML_DSA_65_SK_LEN: usize = CORE_ML_DSA_65_SK_LEN;
 pub const ML_DSA_65_SIG_LEN: usize = CORE_ML_DSA_65_SIG_LEN;
 
 /// Contexto canônico não vazio de separação de domínio FIPS 204 importado
-/// do registro em `arkhe-verify-primitives`.
+/// do registro em `arkhe-verify-primitives` para assinaturas híbridas/manifesto.
 pub const ML_DSA_CONTEXT: &[u8] = FIPS204_CTX_HYBRID_PQC_V1;
 
 /// Contexto canônico não vazio FIPS 204 para recibos AFiR v2.
@@ -137,6 +137,7 @@ pub fn verify_mldsa65_inner(
     message: &[u8],
     signature_bytes: &[u8],
     public_key_bytes: &[u8],
+    context: Fips204Context,
 ) -> Result<(), VerifyError> {
     verify_mldsa65_inner_with_context(message, signature_bytes, public_key_bytes, ML_DSA_CONTEXT)
 }
@@ -175,6 +176,7 @@ pub fn sign_mldsa65_with_private_key_and_context(
 pub fn sign_mldsa65_with_private_key(
     sk: &MlDsa65PrivateKey,
     message: &[u8],
+    context: Fips204Context,
 ) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError> {
     sign_mldsa65_with_private_key_and_context(sk, message, ML_DSA_CONTEXT)
 }
@@ -190,12 +192,14 @@ pub fn deterministic_mldsa65_sign_with_context(
 }
 
 /// Deterministically signs `message` with an ML-DSA-65 private key using
-/// hedged-free FIPS 204 signing (`rnd = [0u8; 32]`).
+/// hedged-free FIPS 204 signing (`rnd = [0u8; 32]`) under an explicit
+/// registered [`Fips204Context`].
 pub fn deterministic_mldsa65_sign(
     sk: &MlDsa65PrivateKey,
     message: &[u8],
+    context: Fips204Context,
 ) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError> {
-    sign_mldsa65_with_private_key(sk, message)
+    sign_mldsa65_with_private_key(sk, message, context)
 }
 
 #[cfg(test)]
@@ -213,10 +217,14 @@ mod tests {
 
         let (pk, sk) = deterministic_mldsa65_keypair(42);
         let msg = b"arkhe-ovb-manifest/v2";
-        let sig = deterministic_mldsa65_sign(&sk, msg).expect("sign");
+        let sig = deterministic_mldsa65_sign(&sk, msg, Fips204Context::HybridPqcV1).expect("sign");
 
         assert!(verify_ml_dsa_65_with_key(msg, &sig, &pk).is_ok());
         assert!(verify_mldsa65_inner(msg, &sig, &pk).is_ok());
+        assert_eq!(
+            verify_mldsa65_inner_with_context(msg, &sig, &pk, Fips204Context::AfirV2),
+            Err(VerifyError::InvalidSignature)
+        );
 
         let mut bad_sig = sig;
         bad_sig[0] ^= 0x01;
@@ -240,22 +248,34 @@ mod tests {
         let (pk_bytes, sk) = deterministic_mldsa65_keypair(99);
         let pk = parse_mldsa65_public_key(&pk_bytes).expect("parse public key");
         let msg = b"arkhe-afirm-receipt/v2";
-        let sig = deterministic_mldsa65_sign(&sk, msg).expect("sign");
+        let sig = deterministic_mldsa65_sign(&sk, msg, Fips204Context::AfirV2).expect("sign");
 
-        assert_eq!(verify_mldsa65_with_parsed_key(msg, &sig, &pk), Ok(()));
+        assert_eq!(
+            verify_mldsa65_with_parsed_key(msg, &sig, &pk, Fips204Context::AfirV2),
+            Ok(())
+        );
+        assert_eq!(
+            verify_mldsa65_with_parsed_key(msg, &sig, &pk, Fips204Context::HybridPqcV1),
+            Err(VerifyError::InvalidSignature)
+        );
 
         let mut bad_sig = sig;
         bad_sig[0] ^= 0x80;
         assert_eq!(
-            verify_mldsa65_with_parsed_key(msg, &bad_sig, &pk),
+            verify_mldsa65_with_parsed_key(msg, &bad_sig, &pk, Fips204Context::AfirV2),
             Err(VerifyError::InvalidSignature)
         );
         assert_eq!(
-            verify_mldsa65_with_parsed_key(b"different-message", &sig, &pk),
+            verify_mldsa65_with_parsed_key(b"different-message", &sig, &pk, Fips204Context::AfirV2),
             Err(VerifyError::InvalidSignature)
         );
         assert_eq!(
-            verify_mldsa65_with_parsed_key(msg, &sig[..ML_DSA_65_SIG_LEN - 1], &pk),
+            verify_mldsa65_with_parsed_key(
+                msg,
+                &sig[..ML_DSA_65_SIG_LEN - 1],
+                &pk,
+                Fips204Context::AfirV2
+            ),
             Err(VerifyError::WrongLength {
                 expected: ML_DSA_65_SIG_LEN,
                 actual: ML_DSA_65_SIG_LEN - 1,
@@ -274,7 +294,8 @@ mod tests {
         assert_eq!(derived_pk, pk_bytes);
 
         let msg = b"arkhe-real-artifact-sign/v2";
-        let sig = sign_mldsa65_with_private_key(&sk, msg).expect("sign");
+        let sig =
+            sign_mldsa65_with_private_key(&sk, msg, Fips204Context::HybridPqcV1).expect("sign");
         assert!(verify_mldsa65_inner(msg, &sig, &derived_pk).is_ok());
 
         // Hex string with 0x prefix and trailing newline
@@ -282,7 +303,8 @@ mod tests {
         let (derived_pk_hex, sk_hex) =
             parse_mldsa65_private_key_bytes_or_hex(hex_input.as_bytes()).expect("parse hex sk");
         assert_eq!(derived_pk_hex, pk_bytes);
-        let sig_hex = sign_mldsa65_with_private_key(&sk_hex, msg).expect("sign hex");
+        let sig_hex = sign_mldsa65_with_private_key(&sk_hex, msg, Fips204Context::HybridPqcV1)
+            .expect("sign hex");
         assert_eq!(sig_hex, sig);
 
         // Reject invalid lengths and non-hex garbage

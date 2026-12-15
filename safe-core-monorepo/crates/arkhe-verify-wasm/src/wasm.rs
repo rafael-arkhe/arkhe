@@ -558,6 +558,7 @@ pub fn verify_ovb_bundle_with_locale(
                     error: Some(err.localized_message(parsed_locale)),
                     code: None,
                     params: None,
+                    warnings: Vec::new(),
                     locale: parsed_locale.as_str().to_string(),
                 };
                 return render_ovb_report(&report, parsed_locale);
