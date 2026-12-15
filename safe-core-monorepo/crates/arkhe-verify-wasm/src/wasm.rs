@@ -275,6 +275,78 @@ pub fn verify_mmr_consistency_v2(old_root_hex: &str, new_root_hex: &str, proof_j
     crate::mmr::verify_mmr_consistency_v2_inner(old_root_hex, new_root_hex, proof_json).is_ok()
 }
 
+fn parse_mmr_profile_policy(
+    allowed_profiles_json: Option<&str>,
+) -> Option<arkhe_verify_primitives::MmrProfilePolicy> {
+    let Some(raw) = allowed_profiles_json else {
+        return Some(arkhe_verify_primitives::MmrProfilePolicy::default());
+    };
+    let labels: Vec<String> = serde_json::from_str(raw).ok()?;
+    let mut profiles = Vec::with_capacity(labels.len());
+    for label in &labels {
+        profiles.push(arkhe_verify_primitives::MmrProfile::from_str_id(label)?);
+    }
+    Some(arkhe_verify_primitives::MmrProfilePolicy::from_allowed(
+        &profiles,
+    ))
+}
+
+/// Confere, em modo somente leitura, um checkpoint `arkhe-mmr@1` (emitido por
+/// `arkhe-wormgraph`) serializado em JSON (`ArkheMmrAt1Checkpoint`).
+///
+/// Rejeita em fail-closed sob a política padrão (`MmrProfilePolicy::default()`),
+/// exigindo autorização explícita para `"arkhe-mmr@1"` em `allowed_profiles_json`
+/// e `profile_digest_hex` obrigatório no checkpoint. Nunca entra em pânico nem
+/// lança exceção; devolve `false` para entradas inválidas.
+#[wasm_bindgen]
+pub fn verify_arkhe_mmr_at_1_checkpoint(
+    checkpoint_json: &str,
+    allowed_profiles_json: Option<String>,
+) -> bool {
+    let Some(policy) = parse_mmr_profile_policy(allowed_profiles_json.as_deref()) else {
+        return false;
+    };
+    let Ok(checkpoint) = serde_json::from_str::<crate::mmr::ArkheMmrAt1Checkpoint>(checkpoint_json)
+    else {
+        return false;
+    };
+    crate::mmr::verify_arkhe_mmr_at_1_checkpoint_with_policy(&checkpoint, None, &policy).is_ok()
+}
+
+/// Confere um checkpoint `arkhe-mmr@1` regenerando picos e raiz a partir de um
+/// array JSON de `record_hashes` em hex (32 bytes cada).
+///
+/// Rejeita em fail-closed sob a política padrão (`MmrProfilePolicy::default()`),
+/// exigindo autorização explícita para `"arkhe-mmr@1"` em `allowed_profiles_json`
+/// e `profile_digest_hex` obrigatório no checkpoint. Nunca entra em pânico nem
+/// lança exceção; devolve `false` para entradas inválidas.
+#[wasm_bindgen]
+pub fn verify_arkhe_mmr_at_1_records(
+    checkpoint_json: &str,
+    record_hashes_hex_json: &str,
+    allowed_profiles_json: Option<String>,
+) -> bool {
+    let Some(policy) = parse_mmr_profile_policy(allowed_profiles_json.as_deref()) else {
+        return false;
+    };
+    let Ok(checkpoint) = serde_json::from_str::<crate::mmr::ArkheMmrAt1Checkpoint>(checkpoint_json)
+    else {
+        return false;
+    };
+    let Ok(hashes_hex) = serde_json::from_str::<Vec<String>>(record_hashes_hex_json) else {
+        return false;
+    };
+    let mut records = Vec::with_capacity(hashes_hex.len());
+    for hash_hex in &hashes_hex {
+        let Ok(digest) = decode_fixed_hex::<32>(hash_hex) else {
+            return false;
+        };
+        records.push(digest);
+    }
+    crate::mmr::verify_arkhe_mmr_at_1_checkpoint_with_policy(&checkpoint, Some(&records), &policy)
+        .is_ok()
+}
+
 /// §2.1 — confere que ao menos `threshold` witnesses **distintos** e
 /// confiáveis assinaram `subject`.
 ///
@@ -486,6 +558,7 @@ pub fn verify_ovb_bundle_with_locale(
                     error: Some(err.localized_message(parsed_locale)),
                     code: None,
                     params: None,
+                    warnings: Vec::new(),
                     locale: parsed_locale.as_str().to_string(),
                 };
                 return render_ovb_report(&report, parsed_locale);
@@ -858,14 +931,88 @@ mod tests {
             "756e72656769737465726564"
         ));
 
-        // 2. Payloads legados v1 (lista de ProofStep ou checkpoint sem perfil v2) falham fechado.
-        let leaf_hex = "11".repeat(32);
-        let root_hex = "22".repeat(32);
-        assert!(!verify_mmr_inclusion_v2(&leaf_hex, "[]", &root_hex));
-        assert!(!verify_mmr_inclusion_v2(
-            &leaf_hex,
-            r#"{"leaf_count":7,"root_hex":"5b72738d4f0581752327a48be16dae227da624f7e0316b39f512f1f787fbdb64","peaks_hex":[]}"#,
-            &root_hex
+        // 2. Checkpoint `arkhe-mmr@1` canônico de 7 folhas do `arkhe-wormgraph`.
+        let checkpoint_json = serde_json::json!({
+            "leaf_count": 7,
+            "mmr_size": 11,
+            "root_hex": "5b72738d4f0581752327a48be16dae227da624f7e0316b39f512f1f787fbdb64",
+            "peaks_hex": [
+                "ff55b1c86c203cbc5c84a79803d4f921e317a8e72c0645535db4c1cc2e7d5d94",
+                "3e405514d5bd48d670e457b92c484d3f6089cb692472e9c2ffc6a68415ba1543",
+                "fbb0dc973121b4536952de0370b3dfd5cc1eb45c432d8b7c33e8142cc9fb91ed"
+            ],
+            "profile_digest_hex": crate::mmr::ARKHE_MMR_AT_1_PROFILE_DIGEST_HEX
+        })
+        .to_string();
+        // Política padrão (None ou apenas AKG-MMR-v2) deve rejeitar em fail-closed.
+        assert!(!verify_arkhe_mmr_at_1_checkpoint(&checkpoint_json, None));
+        assert!(!verify_arkhe_mmr_at_1_checkpoint(
+            &checkpoint_json,
+            Some(r#"["AKG-MMR-v2"]"#.to_string())
+        ));
+        assert!(!verify_arkhe_mmr_at_1_checkpoint(
+            &checkpoint_json,
+            Some("not-json".to_string())
+        ));
+
+        let legacy_policy = Some(r#"["arkhe-mmr@1"]"#.to_string());
+        assert!(verify_arkhe_mmr_at_1_checkpoint(
+            &checkpoint_json,
+            legacy_policy.clone()
+        ));
+        assert!(!verify_arkhe_mmr_at_1_checkpoint(
+            "not-json",
+            legacy_policy.clone()
+        ));
+
+        // Checkpoint sem `profile_digest_hex` deve ser rejeitado mesmo com política legada.
+        let missing_digest_json = serde_json::json!({
+            "leaf_count": 7,
+            "mmr_size": 11,
+            "root_hex": "5b72738d4f0581752327a48be16dae227da624f7e0316b39f512f1f787fbdb64",
+            "peaks_hex": [
+                "ff55b1c86c203cbc5c84a79803d4f921e317a8e72c0645535db4c1cc2e7d5d94",
+                "3e405514d5bd48d670e457b92c484d3f6089cb692472e9c2ffc6a68415ba1543",
+                "fbb0dc973121b4536952de0370b3dfd5cc1eb45c432d8b7c33e8142cc9fb91ed"
+            ]
+        })
+        .to_string();
+        assert!(!verify_arkhe_mmr_at_1_checkpoint(
+            &missing_digest_json,
+            legacy_policy.clone()
+        ));
+
+        let record_hashes: Vec<String> = (1..=7u8)
+            .map(|v| {
+                let mut b = [0u8; 32];
+                b[31] = v;
+                encode_hex(&b)
+            })
+            .collect();
+        let records_json = serde_json::to_string(&record_hashes).expect("serializa");
+        assert!(!verify_arkhe_mmr_at_1_records(
+            &checkpoint_json,
+            &records_json,
+            None
+        ));
+        assert!(!verify_arkhe_mmr_at_1_records(
+            &missing_digest_json,
+            &records_json,
+            legacy_policy.clone()
+        ));
+        assert!(verify_arkhe_mmr_at_1_records(
+            &checkpoint_json,
+            &records_json,
+            legacy_policy.clone()
+        ));
+
+        let mut bad_records = record_hashes;
+        bad_records[4] = "00".repeat(32);
+        let bad_records_json = serde_json::to_string(&bad_records).expect("serializa");
+        assert!(!verify_arkhe_mmr_at_1_records(
+            &checkpoint_json,
+            &bad_records_json,
+            legacy_policy
         ));
     }
 }

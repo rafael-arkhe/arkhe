@@ -95,9 +95,14 @@ pub use hash::{
 };
 pub use merkle::{merkle_root_from_leaves, verify_consistency_inner, verify_inclusion_inner};
 pub use mmr::{
-    compute_mmr_peaks, compute_mmr_root, verify_mmr_consistency, verify_mmr_consistency_v2_inner,
+    arkhe_mmr_at_1_size, bag_arkhe_mmr_at_1_peaks, compute_arkhe_mmr_at_1_peaks,
+    compute_arkhe_mmr_at_1_root, compute_mmr_peaks, compute_mmr_root,
+    verify_arkhe_mmr_at_1_checkpoint_inner, verify_arkhe_mmr_at_1_checkpoint_with_policy,
+    verify_arkhe_mmr_at_1_peaks_inner, verify_mmr_consistency, verify_mmr_consistency_v2_inner,
     verify_mmr_consistency_v2_with_policy, verify_mmr_inclusion_v2_inner,
     verify_mmr_inclusion_v2_with_policy, verify_ovb_mmr_consistency_with_policy,
+    verify_wormgraph_mmr_at_1_with_policy, ArkheMmrAt1Checkpoint,
+    ARKHE_MMR_AT_1_PROFILE_DIGEST_HEX, ARKHE_MMR_AT_1_PROFILE_ID, ARKHE_MMR_AT_1_PROFILE_VERSION,
 };
 pub use ovb::{
     build_custom_ovb_bundle, build_demo_ovb_bundle, build_ovb_bundle_with_context_signer,
@@ -111,7 +116,10 @@ pub use ovb::{
 pub use policy::{evaluate_policy_bytes, PolicyRequest, TrustedPolicyContext};
 #[cfg(not(target_arch = "wasm32"))]
 pub use pqc::generate_mldsa65_keypair;
-pub use pqc::{verify_mldsa65_inner, ML_DSA_65_SIG_LEN, ML_DSA_65_SK_LEN};
+pub use pqc::{
+    verify_mldsa65_inner, verify_mldsa65_inner_with_context, ContextPolicy, ML_DSA_65_SIG_LEN,
+    ML_DSA_65_SK_LEN,
+};
 pub use quorum::{
     check_witness_quorum_count, count_valid_witnesses, count_valid_witnesses_for_suite,
     verify_witness_quorum_for_suite_inner, verify_witness_quorum_inner, QUORUM_MIN,
