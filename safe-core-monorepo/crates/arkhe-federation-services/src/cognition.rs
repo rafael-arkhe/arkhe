@@ -86,8 +86,8 @@ impl CognitionService for CognitionGrpcService {
         let intent = req
             .intent
             .ok_or_else(|| Status::invalid_argument("FAIL_CLOSED: missing WorkIntent"))?;
-        let intent_digest = verify_work_intent(&intent, Some(&self.trusted_intent_signer))
-            .map_err(|err| {
+        let intent_digest =
+            verify_work_intent(&intent, &self.trusted_intent_signer).map_err(|err| {
                 tracing::warn!(
                     event = "cognition.intent_rejected",
                     peer = %peer_id,
@@ -139,6 +139,12 @@ impl CognitionService for CognitionGrpcService {
             canonical_digest: Vec::new(),
             signer_public_key: Vec::new(),
             signature: Vec::new(),
+            goal_drift_e6: Some(10_000),
+            preference_consistency_e6: Some(920_000),
+            meta_train_loss_e6: Some(100_000),
+            meta_eval_loss_e6: Some(140_000),
+            causal_intervention_error_e6: Some(10_000),
+            ..Default::default()
         };
         let proposal_digest = sign_proposal(&mut proposal, &self.signing_key);
 

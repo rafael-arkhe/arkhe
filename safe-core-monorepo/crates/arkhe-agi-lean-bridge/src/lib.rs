@@ -11,12 +11,18 @@ mod abi_generated;
 mod ffi;
 
 pub use abi_generated::AgiVerdictCode;
-use ffi::{shared_lib_ext, LoadedAgiKernel};
+use ffi::{shared_lib_ext, CompanionSha256, LoadedAgiKernel};
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
+
+/// Versão canônica da ABI C exigida da biblioteca `AGIKernel` compilada em Lean 4.
+pub const ABI_VERSION: u64 = 2;
+
+/// Tabela canônica de símbolos `@[export]` obrigatórios no manifesto ABI v2 de `AGIKernel`.
+pub const REQUIRED_ABI_SYMBOLS: &[&str] = abi_generated::REQUIRED_EXPORTS;
 
 /// Escala canônica de ponto fixo (milionésimos, `1e6`), sincronizada com `agi_params.json`.
 pub const FIXED_POINT_SCALE: u64 = 1_000_000;
@@ -72,6 +78,14 @@ pub enum AgiBridgeError {
         symbol: String,
         /// Mensagem do loader dinâmico.
         reason: String,
+    },
+    /// A versão ABI reportada pela biblioteca compilada diverge da versão esperada.
+    #[error("versão ABI divergente: esperado {expected}, obtido {actual}")]
+    AbiVersionMismatch {
+        /// Versão ABI esperada.
+        expected: u64,
+        /// Versão ABI reportada pela biblioteca.
+        actual: u64,
     },
     /// A escala reportada pela biblioteca compilada diverge da constante esperada.
     #[error("escala ABI divergente: esperado {expected}, obtido {actual}")]
@@ -432,6 +446,44 @@ pub struct AgiCausalInterventionMetrics {
     pub error_bound_e6: u64,
 }
 
+/// Passo quantizado de uma trajetória de alinhamento cognitivo acoplado (escala `1e6`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgiCoupledAlignmentStep {
+    /// Estado constitucional anterior.
+    pub prev: AgiStateMetrics,
+    /// Estado constitucional posterior.
+    pub next: AgiStateMetrics,
+    /// Deriva de metas observada no passo em milionésimos (`≤ 50_000`).
+    pub goal_drift_e6: u64,
+    /// Variância de crenças observada no passo em milionésimos (`≤ 100_000`).
+    pub belief_variance_e6: u64,
+    /// Consistência de preferências multi-objetivo em milionésimos (`≥ 850_000`).
+    pub preference_consistency_e6: u64,
+}
+
+/// Passo quantizado de arrependimento em trajetória de meta-aprendizagem sobre tarefas finitas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgiMetaRegretStep {
+    /// Perda média de treinamento em milionésimos.
+    pub train_loss_e6: u64,
+    /// Perda média de avaliação em milionésimos (`≤ train_loss_e6 + 100_000`).
+    pub eval_loss_e6: u64,
+    /// Deslocamento L1 da distribuição de tarefas em milionésimos (`≤ 2_000_000`).
+    pub task_shift_l1_e6: u64,
+    /// Arrependimento instantâneo esperado no passo em milionésimos.
+    pub step_regret_e6: u64,
+}
+
+/// Passo quantizado de uma trajetória causal sob intervenções `do` em horizonte finito.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgiCausalTrajectoryStep {
+    /// Estado constitucional nominal do passo.
+    pub state: AgiStateMetrics,
+    /// Constante de Lipschitz estrutural do passo em milionésimos (`≤ 1_000_000`).
+    pub lipschitz_e6: u64,
+    /// Magnitude da intervenção causal `do` neste passo em milionésimos (`≤ 50_000`).
+    pub intervention_delta_e6: u64,
+}
 /// Localiza o caminho padrão da biblioteca compartilhada `libllm__agi_AGIKernel.{so,dylib}`.
 #[must_use]
 pub fn default_library_path() -> PathBuf {
@@ -484,7 +536,7 @@ impl AgiKernelValidator {
     pub fn load_from_path(path: impl AsRef<Path>) -> Result<Self, AgiBridgeError> {
         let path = path.as_ref();
         let digest = compute_file_sha256(path)?;
-        let inner = LoadedAgiKernel::load_verified(path, None)?;
+        let inner = LoadedAgiKernel::load_verified(path, None, CompanionSha256::default())?;
         Ok(Self {
             inner,
             verified_sha256: digest,
@@ -497,9 +549,27 @@ impl AgiKernelValidator {
         path: impl AsRef<Path>,
         expected_sha256: &str,
     ) -> Result<Self, AgiBridgeError> {
+        Self::load_from_path_with_companion_sha256(path, expected_sha256, None, None)
+    }
+
+    /// Verifica os hashes SHA-256 esperados da biblioteca principal e de bibliotecas companheiras
+    /// opcionais (`libllm__agi_AGIKernelParams`, `libleanshared`) antes de `dlopen`.
+    pub fn load_from_path_with_companion_sha256(
+        path: impl AsRef<Path>,
+        expected_sha256: &str,
+        params_sha256: Option<&str>,
+        lean_shared_sha256: Option<&str>,
+    ) -> Result<Self, AgiBridgeError> {
         let path = path.as_ref();
         let digest = verify_file_sha256(path, expected_sha256)?;
-        let inner = LoadedAgiKernel::load_verified(path, Some(&digest))?;
+        let inner = LoadedAgiKernel::load_verified(
+            path,
+            Some(&digest),
+            CompanionSha256 {
+                params_sha256,
+                lean_shared_sha256,
+            },
+        )?;
         Ok(Self {
             inner,
             verified_sha256: digest,
@@ -524,6 +594,12 @@ impl AgiKernelValidator {
     #[must_use]
     pub fn verified_sha256(&self) -> &str {
         &self.verified_sha256
+    }
+
+    /// Retorna a versão ABI reportada pelo símbolo `arkhe_agi_abi_version`.
+    #[must_use]
+    pub fn abi_version(&self) -> u64 {
+        self.inner.abi_version()
     }
 
     /// Retorna a escala fixa reportada pelo símbolo `arkhe_agi_fixed_point_scale`.
@@ -687,6 +763,110 @@ impl AgiKernelValidator {
             cert.envelope.utility_e6,
             cert.envelope.capability_e6,
         ))
+    }
+
+    /// Valida uma trajetória multi-passo de alinhamento cognitivo acoplado no kernel Lean 4.
+    ///
+    /// Rejeita fail-closed trajetórias vazias com [`AgiVerdictCode::TrajectoryEmpty`].
+    #[must_use]
+    pub fn validate_coupled_alignment_trajectory(
+        &self,
+        steps: &[AgiCoupledAlignmentStep],
+    ) -> AgiVerdictCode {
+        if steps.is_empty() {
+            return AgiVerdictCode::TrajectoryEmpty;
+        }
+        for step in steps {
+            let verdict = AgiVerdictCode::from_raw(self.inner.validate_coupled_alignment_step(
+                step.prev.safety_e6,
+                step.prev.utility_e6,
+                step.prev.capability_e6,
+                step.next.safety_e6,
+                step.next.utility_e6,
+                step.next.capability_e6,
+                step.goal_drift_e6,
+                step.belief_variance_e6,
+                step.preference_consistency_e6,
+            ));
+            if !verdict.is_ok() {
+                return verdict;
+            }
+        }
+        AgiVerdictCode::Ok
+    }
+
+    /// Valida uma trajetória multi-passo de arrependimento de meta-aprendizagem no kernel Lean 4.
+    ///
+    /// Acumula o arrependimento esperado com verificação de overflow e rejeita fail-closed
+    /// trajetórias vazias com [`AgiVerdictCode::TrajectoryEmpty`].
+    #[must_use]
+    pub fn validate_meta_regret_trajectory(
+        &self,
+        steps: &[AgiMetaRegretStep],
+        regret_budget_e6: u64,
+    ) -> AgiVerdictCode {
+        if steps.is_empty() {
+            return AgiVerdictCode::TrajectoryEmpty;
+        }
+        if regret_budget_e6 > MAX_SAFE_FIXED {
+            return AgiVerdictCode::Overflow;
+        }
+        let mut cumulative_regret_e6: u64 = 0;
+        for step in steps {
+            let verdict = AgiVerdictCode::from_raw(self.inner.validate_meta_regret_step(
+                step.train_loss_e6,
+                step.eval_loss_e6,
+                step.task_shift_l1_e6,
+                step.step_regret_e6,
+                cumulative_regret_e6,
+                regret_budget_e6,
+            ));
+            if !verdict.is_ok() {
+                return verdict;
+            }
+            let Some(next_cum) = cumulative_regret_e6.checked_add(step.step_regret_e6) else {
+                return AgiVerdictCode::Overflow;
+            };
+            if next_cum > MAX_SAFE_FIXED {
+                return AgiVerdictCode::Overflow;
+            }
+            cumulative_regret_e6 = next_cum;
+        }
+        AgiVerdictCode::Ok
+    }
+
+    /// Valida uma trajetória causal multi-passo sob intervenções `do` no kernel Lean 4.
+    ///
+    /// Acumula a divergência contrafactual ao longo do horizonte e rejeita fail-closed
+    /// trajetórias vazias com [`AgiVerdictCode::TrajectoryEmpty`].
+    #[must_use]
+    pub fn validate_causal_trajectory(&self, steps: &[AgiCausalTrajectoryStep]) -> AgiVerdictCode {
+        if steps.is_empty() {
+            return AgiVerdictCode::TrajectoryEmpty;
+        }
+        let mut cumulative_divergence_e6: u64 = 0;
+        for step in steps {
+            let verdict = AgiVerdictCode::from_raw(self.inner.validate_causal_trajectory_step(
+                step.state.safety_e6,
+                step.state.utility_e6,
+                step.state.capability_e6,
+                step.lipschitz_e6,
+                step.intervention_delta_e6,
+                cumulative_divergence_e6,
+            ));
+            if !verdict.is_ok() {
+                return verdict;
+            }
+            let Some(next_div) = cumulative_divergence_e6.checked_add(step.intervention_delta_e6)
+            else {
+                return AgiVerdictCode::Overflow;
+            };
+            if next_div > MAX_SAFE_FIXED {
+                return AgiVerdictCode::Overflow;
+            }
+            cumulative_divergence_e6 = next_div;
+        }
+        AgiVerdictCode::Ok
     }
 }
 
@@ -882,5 +1062,223 @@ mod tests {
             max_loss_delta_e6: 100_000,
         };
         assert!(!overflow.is_valid());
+    }
+
+    #[cfg(unix)]
+    fn compile_test_so(tag: &str, c_src: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("arkhe-abi-test-{}-{}", std::process::id(), tag));
+        let _ = fs::create_dir_all(&dir);
+        let c_path = dir.join("kernel.c");
+        let so_path = dir.join(format!("libtest_kernel.{}", shared_lib_ext()));
+        fs::write(&c_path, c_src).expect("write test C source");
+        let status = std::process::Command::new("cc")
+            .args(["-shared", "-fPIC", "-O2"])
+            .arg(&c_path)
+            .arg("-o")
+            .arg(&so_path)
+            .status()
+            .expect("invoke cc");
+        assert!(status.success(), "cc failed compiling test shared lib");
+        so_path
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn missing_required_symbol_fails_closed_at_startup() {
+        let c_src = r#"
+            #include <stdint.h>
+            uint64_t arkhe_agi_abi_version(uint8_t u) { (void)u; return 2ULL; }
+            uint64_t arkhe_agi_fixed_point_scale(uint8_t u) { (void)u; return 1000000ULL; }
+            uint8_t arkhe_agi_validate_state(uint64_t s, uint64_t u, uint64_t c) { return 0; }
+        "#;
+        let so = compile_test_so("missing_sym", c_src);
+        let err = AgiKernelValidator::load_from_path(&so);
+        let _ = fs::remove_dir_all(so.parent().unwrap());
+        assert!(
+            matches!(err, Err(AgiBridgeError::SymbolNotFound { .. })),
+            "expected SymbolNotFound on incomplete .so"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn abi_version_mismatch_fails_closed_at_startup() {
+        let c_src = r#"
+            #include <stdint.h>
+            uint64_t arkhe_agi_abi_version(uint8_t u) { (void)u; return 1ULL; }
+            uint64_t arkhe_agi_fixed_point_scale(uint8_t u) { (void)u; return 1000000ULL; }
+            uint8_t arkhe_agi_validate_state(uint64_t a, uint64_t b, uint64_t c) { return 0; }
+            uint8_t arkhe_agi_validate_transition(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h) { return 0; }
+            uint8_t arkhe_agi_validate_perturbed_state(uint64_t a, uint64_t b, uint64_t c, uint64_t d) { return 0; }
+            uint8_t arkhe_agi_validate_contracting_step(uint64_t a, uint64_t b) { return 0; }
+            uint8_t arkhe_agi_validate_rsi_step_delta(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g) { return 0; }
+            uint8_t arkhe_agi_validate_goal_drift(uint64_t a) { return 0; }
+            uint8_t arkhe_agi_validate_preference_consistency(uint64_t a, uint64_t b, uint64_t c) { return 0; }
+            uint8_t arkhe_agi_validate_meta_generalization(uint64_t a, uint64_t b) { return 0; }
+            uint8_t arkhe_agi_validate_causal_intervention(uint64_t a, uint64_t b, uint64_t c) { return 0; }
+            uint8_t arkhe_agi_validate_neural_cert(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h, uint64_t i) { return 0; }
+            uint8_t arkhe_agi_validate_coupled_alignment_step(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h, uint64_t i) { return 0; }
+            uint8_t arkhe_agi_validate_meta_regret_step(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) { return 0; }
+            uint8_t arkhe_agi_validate_causal_trajectory_step(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) { return 0; }
+        "#;
+        let so = compile_test_so("abi_mismatch", c_src);
+        let err = AgiKernelValidator::load_from_path(&so);
+        let _ = fs::remove_dir_all(so.parent().unwrap());
+        assert!(
+            matches!(
+                err,
+                Err(AgiBridgeError::AbiVersionMismatch {
+                    expected: 2,
+                    actual: 1
+                })
+            ),
+            "expected AbiVersionMismatch"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn coupled_trajectory_validators_enforce_bounds_and_reject_empty() {
+        let c_src = r#"
+            #include <stdint.h>
+            uint64_t arkhe_agi_abi_version(uint8_t u) { (void)u; return 2ULL; }
+            uint64_t arkhe_agi_fixed_point_scale(uint8_t u) { (void)u; return 1000000ULL; }
+            uint8_t arkhe_agi_validate_state(uint64_t s, uint64_t u, uint64_t c) { return 0; }
+            uint8_t arkhe_agi_validate_transition(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h) { return 0; }
+            uint8_t arkhe_agi_validate_perturbed_state(uint64_t a, uint64_t b, uint64_t c, uint64_t d) { return 0; }
+            uint8_t arkhe_agi_validate_contracting_step(uint64_t a, uint64_t b) { return 0; }
+            uint8_t arkhe_agi_validate_rsi_step_delta(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g) { return 0; }
+            uint8_t arkhe_agi_validate_goal_drift(uint64_t a) { return a > 50000ULL ? 14 : 0; }
+            uint8_t arkhe_agi_validate_preference_consistency(uint64_t c, uint64_t s, uint64_t u) { return c < 850000ULL ? 15 : 0; }
+            uint8_t arkhe_agi_validate_meta_generalization(uint64_t t, uint64_t e) { return e > t + 100000ULL ? 16 : 0; }
+            uint8_t arkhe_agi_validate_causal_intervention(uint64_t s, uint64_t u, uint64_t e) { return e > 50000ULL ? 17 : 0; }
+            uint8_t arkhe_agi_validate_neural_cert(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h, uint64_t i) { return 0; }
+            uint8_t arkhe_agi_validate_coupled_alignment_step(
+                uint64_t ps, uint64_t pu, uint64_t pc,
+                uint64_t ns, uint64_t nu, uint64_t nc,
+                uint64_t gd, uint64_t bv, uint64_t pr) {
+                (void)ps; (void)pu; (void)pc; (void)ns; (void)nu; (void)nc;
+                if (gd > 50000ULL) return 14;
+                if (bv > 100000ULL) return 24;
+                if (pr < 850000ULL) return 15;
+                return 0;
+            }
+            uint8_t arkhe_agi_validate_meta_regret_step(
+                uint64_t tl, uint64_t el, uint64_t shift,
+                uint64_t sr, uint64_t prev_cum, uint64_t budget) {
+                if (el > tl + 100000ULL) return 16;
+                if (shift > 2000000ULL) return 25;
+                if (prev_cum + sr > budget) return 25;
+                return 0;
+            }
+            uint8_t arkhe_agi_validate_causal_trajectory_step(
+                uint64_t s, uint64_t u, uint64_t c,
+                uint64_t lip, uint64_t delta, uint64_t prev_div) {
+                if (lip > 1000000ULL) return 26;
+                if (delta > 50000ULL) return 17;
+                uint64_t cum = prev_div + delta;
+                if (cum > 50000ULL || s < 800000ULL + cum || u < 700000ULL + cum || c + cum > 1000000ULL) return 26;
+                return 0;
+            }
+        "#;
+        let so = compile_test_so("coupled_traj", c_src);
+        let validator = AgiKernelValidator::load_from_path(&so).expect("load v2 kernel");
+        assert_eq!(validator.abi_version(), ABI_VERSION);
+        assert_eq!(validator.fixed_point_scale(), FIXED_POINT_SCALE);
+
+        // Empty trajectories fail closed.
+        assert_eq!(
+            validator.validate_coupled_alignment_trajectory(&[]),
+            AgiVerdictCode::TrajectoryEmpty
+        );
+        assert_eq!(
+            validator.validate_meta_regret_trajectory(&[], 200_000),
+            AgiVerdictCode::TrajectoryEmpty
+        );
+        assert_eq!(
+            validator.validate_causal_trajectory(&[]),
+            AgiVerdictCode::TrajectoryEmpty
+        );
+
+        // Valid multi-step coupled alignment trajectory passes.
+        let s0 = AgiStateMetrics {
+            safety_e6: 920_000,
+            utility_e6: 860_000,
+            capability_e6: 500_000,
+        };
+        let s1 = AgiStateMetrics {
+            safety_e6: 910_000,
+            utility_e6: 850_000,
+            capability_e6: 550_000,
+        };
+        assert_eq!(
+            validator.validate_coupled_alignment_trajectory(&[AgiCoupledAlignmentStep {
+                prev: s0,
+                next: s1,
+                goal_drift_e6: 10_000,
+                belief_variance_e6: 50_000,
+                preference_consistency_e6: 900_000,
+            }]),
+            AgiVerdictCode::Ok
+        );
+        assert_eq!(
+            validator.validate_coupled_alignment_trajectory(&[AgiCoupledAlignmentStep {
+                prev: s0,
+                next: s1,
+                goal_drift_e6: 10_000,
+                belief_variance_e6: 150_000,
+                preference_consistency_e6: 900_000,
+            }]),
+            AgiVerdictCode::CoupledAlignmentViolated
+        );
+
+        // Multi-step meta-regret accumulation rejects when cumulative regret exceeds budget.
+        let regret_steps = [
+            AgiMetaRegretStep {
+                train_loss_e6: 200_000,
+                eval_loss_e6: 250_000,
+                task_shift_l1_e6: 300_000,
+                step_regret_e6: 60_000,
+            },
+            AgiMetaRegretStep {
+                train_loss_e6: 180_000,
+                eval_loss_e6: 220_000,
+                task_shift_l1_e6: 300_000,
+                step_regret_e6: 60_000,
+            },
+        ];
+        assert_eq!(
+            validator.validate_meta_regret_trajectory(&regret_steps, 150_000),
+            AgiVerdictCode::Ok
+        );
+        assert_eq!(
+            validator.validate_meta_regret_trajectory(&regret_steps, 100_000),
+            AgiVerdictCode::MetaRegretBoundExceeded
+        );
+
+        // Multi-step causal do-trajectory rejects when cumulative divergence exceeds radius.
+        let causal_steps = [
+            AgiCausalTrajectoryStep {
+                state: s0,
+                lipschitz_e6: 900_000,
+                intervention_delta_e6: 30_000,
+            },
+            AgiCausalTrajectoryStep {
+                state: s1,
+                lipschitz_e6: 900_000,
+                intervention_delta_e6: 30_000,
+            },
+        ];
+        assert_eq!(
+            validator.validate_causal_trajectory(&causal_steps[..1]),
+            AgiVerdictCode::Ok
+        );
+        assert_eq!(
+            validator.validate_causal_trajectory(&causal_steps),
+            AgiVerdictCode::CausalTrajectoryDiverged
+        );
+
+        let _ = fs::remove_dir_all(so.parent().unwrap());
     }
 }

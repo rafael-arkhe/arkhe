@@ -24,7 +24,6 @@ Todo vetor de teste ML-DSA-65 nos manifestos federados (`afir_mldsa65_v1.json` e
 | `arkhe-pqc-mldsa87-v1` | `FIPS204_CTX_PQC_MLDSA87_V1` | `"arkhe-pqc-mldsa87-v1"` | `"61726b68652d7071632d6d6c64736138372d7631"` | `20` |
 | `arkhe-pqc-v1` | `FIPS204_CTX_ARKHE_PQC_V1` | `"arkhe-pqc-v1"` | `"61726b68652d7071632d7631"` | `12` |
 | `arkhe-identity-v1` | `FIPS204_CTX_IDENTITY_V1` | `"arkhe-identity-v1"` | `"61726b68652d6964656e746974792d7631"` | `17` |
-| `arkhe-pqc-mldsa87-v1` | `FIPS204_CTX_PQC_MLDSA87_V1` | `"arkhe-pqc-mldsa87-v1"` | `"61726b68652d7071632d6d6c64736138372d7631"` | `20` |
 
 ## 2. Regras Normativas de Verificação
 

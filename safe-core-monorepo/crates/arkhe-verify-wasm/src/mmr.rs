@@ -8,6 +8,7 @@
 //!    `verify_mmr_consistency`) usada pelo verificador de pacotes offline `.ovb`.
 
 use arkhe_verify_primitives::{MmrProfile, MmrProfilePolicy};
+use serde::{Deserialize, Serialize};
 
 use crate::encoding::decode_fixed_hex;
 use crate::error::VerifyError;

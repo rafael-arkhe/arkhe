@@ -192,7 +192,7 @@ async fn mtls_cognition_verifier_and_anchor_roundtrip() {
         .unwrap()
         .into_inner();
     let proposal = prop_resp.proposal.unwrap();
-    let proposal_digest = verify_proposal(&proposal, Some(&cog_key.verifying_key())).unwrap();
+    let proposal_digest = verify_proposal(&proposal, &cog_key.verifying_key()).unwrap();
     assert_eq!(proposal.intent_digest, intent_digest);
     assert_eq!(proposal.plan_steps.len(), 2);
 
@@ -215,7 +215,7 @@ async fn mtls_cognition_verifier_and_anchor_roundtrip() {
         .unwrap()
         .into_inner();
     let verdict = ver_resp.verdict.unwrap();
-    let verdict_digest = verify_verdict(&verdict, Some(&ver_key.verifying_key())).unwrap();
+    let verdict_digest = verify_verdict(&verdict, &ver_key.verifying_key()).unwrap();
     assert!(verdict.approved);
     assert_eq!(verdict.verdict_code, AgiVerdictCode::Ok as i32);
 
@@ -273,7 +273,7 @@ async fn mtls_cognition_verifier_and_anchor_roundtrip() {
         .await
         .unwrap()
         .into_inner();
-    verify_anchor_response(&anc_resp, Some(&anc_key.verifying_key())).unwrap();
+    verify_anchor_response(&anc_resp, &anc_key.verifying_key()).unwrap();
     assert_eq!(anc_resp.anchor_record_hash.len(), 32);
     assert_eq!(anc_resp.checkpoint_root.len(), 32);
 }
@@ -403,6 +403,12 @@ async fn mtls_rejects_untrusted_signer_envelopes_from_allowed_peer() {
         canonical_digest: vec![],
         signer_public_key: vec![],
         signature: vec![],
+        goal_drift_e6: Some(10_000),
+        preference_consistency_e6: Some(920_000),
+        meta_train_loss_e6: Some(100_000),
+        meta_eval_loss_e6: Some(140_000),
+        causal_intervention_error_e6: Some(10_000),
+        ..Default::default()
     };
     let trusted_proposal_digest = sign_proposal(&mut trusted_proposal, &cog_key);
 

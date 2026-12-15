@@ -1,6 +1,0 @@
-rust/target/
-rust/Cargo.lock
-__pycache__/
-*.pyc
-*.olean
-.lean/

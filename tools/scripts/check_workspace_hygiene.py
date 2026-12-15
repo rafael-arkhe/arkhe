@@ -23,7 +23,7 @@ from pathlib import Path
 from tomllib import load
 
 ROOT = Path(__file__).resolve().parents[2]
-MANIFEST = "arkhe-monorepo/Cargo.toml"
+MANIFEST = "Cargo.toml"
 EXPECTED = ".github/workspace-hygiene-expected.txt"
 
 
@@ -31,7 +31,9 @@ def declared_members(manifest: Path) -> set[str]:
     with manifest.open("rb") as fh:
         ws = load(fh)["workspace"]
     return {
-        str(path) for path in ws.get("members", []) if path.startswith(("packages/", "services/"))
+        str(path).removeprefix("arkhe-monorepo/")
+        for path in ws.get("members", [])
+        if str(path).startswith(("arkhe-monorepo/packages/", "arkhe-monorepo/services/"))
     }
 
 
@@ -59,7 +61,7 @@ def cargo_metadata_smoke(root: Path) -> bool:
     return (
         subprocess.run(
             ["cargo", "metadata", "--no-deps", "--format-version", "1"],
-            cwd=root / "arkhe-monorepo",
+            cwd=root,
             capture_output=True,
             text=True,
         ).returncode

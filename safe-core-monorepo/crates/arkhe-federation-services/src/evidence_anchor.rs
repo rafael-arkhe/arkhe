@@ -67,9 +67,9 @@ impl EvidenceAnchorService for EvidenceAnchorGrpcService {
             .receipt
             .ok_or_else(|| Status::invalid_argument("FAIL_CLOSED: missing ExecutionReceipt"))?;
 
-        let env_digest = verify_evidence(&envelope, Some(&self.trusted_runtime_signer))
+        let env_digest = verify_evidence(&envelope, &self.trusted_runtime_signer)
             .map_err(|err| Status::permission_denied(format!("FAIL_CLOSED: {err}")))?;
-        let rcpt_digest = verify_receipt(&receipt, Some(&self.trusted_runtime_signer))
+        let rcpt_digest = verify_receipt(&receipt, &self.trusted_runtime_signer)
             .map_err(|err| Status::permission_denied(format!("FAIL_CLOSED: {err}")))?;
 
         let payload = serde_json::to_vec(&json!({
