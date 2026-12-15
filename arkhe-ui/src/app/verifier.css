@@ -3213,14 +3213,28 @@
   color: var(--text-secondary);
 }
 
-.ovb-batch-filters {
+.ovb-batch-filters-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 0.25rem;
+  justify-content: space-between;
+  gap: 0.75rem;
   padding: 0.5rem 0.75rem;
   border-bottom: 1px solid var(--border-default);
   background-color: var(--surface);
-  overflow-x: auto;
+}
+
+.ovb-batch-filters {
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.ovb-batch-filters__actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
 }
 
 .ovb-batch-filter {

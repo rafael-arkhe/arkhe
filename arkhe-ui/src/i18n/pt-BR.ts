@@ -454,6 +454,7 @@ export const PT_BR: MessageCatalog = {
       sampleUploadButton: 'Enviar seu .ovb',
       dropHint: 'Arraste outro arquivo .ovb para esta área ou use os controles ao lado',
       receiptsUnit: 'recibos',
+      cancelButton: 'Cancelar',
       reverifyButton: 'Reverificar pacote',
       loadAnotherButton: 'Carregar outro .ovb',
       dismissErrorAriaLabel: 'Fechar alerta',
@@ -544,6 +545,7 @@ export const PT_BR: MessageCatalog = {
             'Uma ou mais verificações criptográficas falharam. O conteúdo do pacote, as assinaturas ou a prova de consistência MMR não conferem com o manifesto selado.',
         },
       },
+      configureTrustRootButton: 'Configurar raiz de confiança',
       phases: {
         zip_parse: '1. Leitura do arquivo ZIP',
         manifest_cbor: '2. Manifesto CBOR',
@@ -815,9 +817,21 @@ export const PT_BR: MessageCatalog = {
         reverifyAllButton: 'Reverificar todos',
         addFilesButton: 'Adicionar arquivos .ovb',
         selectFolderButton: 'Selecionar pasta',
+        directoryFallbackNotice:
+          'A seleção de pastas não está disponível neste navegador. Use Adicionar arquivos .ovb para selecionar vários pacotes.',
+        workersLabel: 'Processadores',
+        workersAriaLabel: 'Processadores paralelos de verificação',
+        failFastLabel: 'Parar na primeira falha',
+        haltedOnFailure: 'Interrompido por falha',
         historyTitle: 'Histórico de Verificação da Sessão',
         historyTableAriaLabel: 'Histórico de verificação da sessão',
-        summaryCounts: (total: number, passed: number, failed: number, pending: number) => {
+        summaryCounts: (
+          total: number,
+          passed: number,
+          failed: number,
+          pending: number,
+          skipped = 0,
+        ) => {
           const bundleLabel = total === 1 ? '1 pacote' : `${total} pacotes`;
           const parts = [bundleLabel, `${passed} verificados`, `${failed} com falha`];
           if (skipped > 0) {
@@ -835,10 +849,13 @@ export const PT_BR: MessageCatalog = {
         exportJsonButton: 'Exportar JSON',
         exportCsvButton: 'Exportar CSV',
         exportSarifButton: 'Exportar SARIF',
+        filtersAriaLabel: 'Filtrar fila de lançamento por situação',
         filterTabsAriaLabel: 'Filtrar pacotes por estado',
         filterAll: (count: number) => `Todos (${count})`,
         filterVerified: (count: number) => `Verificados (${count})`,
+        filterPassed: (count: number) => `Aprovados (${count})`,
         filterFailed: (count: number) => `Com falha (${count})`,
+        filterSkipped: (count: number) => `Ignorados (${count})`,
         filterPending: (count: number) => `Pendentes (${count})`,
         searchPlaceholder: 'Buscar pacotes por caminho…',
         searchAriaLabel: 'Buscar pacotes por caminho',
