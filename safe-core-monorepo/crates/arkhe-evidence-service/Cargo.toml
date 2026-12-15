@@ -12,7 +12,7 @@ autotests = false
 [features]
 default = []
 # Simulador explícito apenas para desenvolvimento local e testes — proibido em builds de produção.
-local-dev-simulator = []
+local-dev-simulator = ["arkhe-evidence-client/local-dev-simulator"]
 
 [[bin]]
 name = "arkhe-evidence-service"
