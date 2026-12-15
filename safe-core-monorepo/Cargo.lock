@@ -448,6 +448,7 @@ dependencies = [
  "serde",
  "subtle",
  "thiserror 1.0.69",
+ "tokio",
  "x509-cert 0.2.5",
 ]
 
@@ -744,6 +745,17 @@ dependencies = [
  "serde_json",
  "thiserror 1.0.69",
  "tokio",
+]
+
+[[package]]
+name = "arkhe-safety-lease-core"
+version = "0.2.0"
+dependencies = [
+ "ed25519-dalek",
+ "hex",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
 ]
 
 [[package]]

@@ -35,9 +35,7 @@ SAFETY_EPOCH_LEASE_DOMAIN = (
     else b"ARKHE:SAFETY:EPOCH_LEASE:v2\x00"
 )
 SAFETY_EPOCH_LEASE_VERSION = (
-    int(_native_lease_core.SAFETY_EPOCH_LEASE_VERSION)
-    if _native_lease_core is not None
-    else 2
+    int(_native_lease_core.SAFETY_EPOCH_LEASE_VERSION) if _native_lease_core is not None else 2
 )
 DEFAULT_MAX_CLOCK_SKEW_SECS = 5
 DEFAULT_SAFETY_LEASE_BUS_PATH = "/dev/shm/arkhe-safety-epoch-lease.json"
@@ -283,9 +281,7 @@ class SafetyEpochLeaseVerifier:
         if lease.version != SAFETY_EPOCH_LEASE_VERSION:
             raise SafetyLeaseError("UNSUPPORTED_VERSION", str(lease.version))
         if lease.local_estop_revoked:
-            raise SafetyLeaseError(
-                "LOCAL_ESTOP_REVOKED", lease.revocation_reason or "local_estop"
-            )
+            raise SafetyLeaseError("LOCAL_ESTOP_REVOKED", lease.revocation_reason or "local_estop")
         if lease.global_estop:
             raise SafetyLeaseError("GLOBAL_ESTOP_ACTIVE", "global E-stop flag is active")
         if lease.safety_veto_active:
@@ -305,9 +301,7 @@ class SafetyEpochLeaseVerifier:
 
         for sig_entry in lease.signatures:
             if sig_entry.key_id in seen_key_ids:
-                raise SafetyLeaseError(
-                    "INVALID_SIGNATURE", f"duplicate key_id={sig_entry.key_id}"
-                )
+                raise SafetyLeaseError("INVALID_SIGNATURE", f"duplicate key_id={sig_entry.key_id}")
             seen_key_ids.add(sig_entry.key_id)
 
             trusted_vk = self.trusted_keys.get(sig_entry.key_id)

@@ -74,7 +74,7 @@ def verify_spec_lock(
     if not pointer_path.is_file():
         raise RuntimeError(f"FAIL_CLOSED: ponteiro canônico ausente: {pointer_path}")
     pointer_text = pointer_path.read_text(encoding="utf-8")
-    if "status: \"canonical-pointer\"" not in pointer_text or "spec.lock.json" not in pointer_text:
+    if 'status: "canonical-pointer"' not in pointer_text or "spec.lock.json" not in pointer_text:
         raise RuntimeError(
             f"FAIL_CLOSED: {pointer_path} deve ser um ponteiro canônico referenciando spec.lock.json"
         )
@@ -82,7 +82,9 @@ def verify_spec_lock(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Valida docs/humanoid/spec.lock.json em modo fail-closed.")
+    parser = argparse.ArgumentParser(
+        description="Valida docs/humanoid/spec.lock.json em modo fail-closed."
+    )
     parser.add_argument("--spec-lock", type=Path, default=DEFAULT_LOCK_PATH)
     parser.add_argument("--pointer", type=Path, default=DEFAULT_POINTER_PATH)
     parser.add_argument("--manifest", type=Path, default=None)

@@ -7,9 +7,9 @@ import sys
 import types
 from typing import Any
 
+import arpa_integration
 import pytest
 
-import arpa_integration
 from tests.arpa_fake_transport import FakeTransport
 
 CONSUMER_ADDRESS = "0x" + "42" * 20

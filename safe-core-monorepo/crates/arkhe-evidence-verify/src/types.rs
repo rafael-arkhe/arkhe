@@ -381,6 +381,12 @@ impl TeeAttestationEvidence {
         }
 
         if let Some(raw_quote) = self.tdx_quote_bytes.as_deref() {
+            if self.platform != TeePlatform::IntelTdx {
+                return Err(EvidenceVerifyError::AttestationFailed(format!(
+                    "tdx_quote_bytes só é permitido para TeePlatform::IntelTdx, obtido {:?}",
+                    self.platform
+                )));
+            }
             let meta = parse_tdx_quote(raw_quote).map_err(|e| {
                 EvidenceVerifyError::AttestationFailed(format!(
                     "falha ao analisar quote Intel TDX DCAP: {e}"
@@ -423,20 +429,29 @@ impl TeeAttestationEvidence {
             return Ok((pinned_pk_bytes, Some(raw_quote)));
         }
 
-        // Em produção (`not(debug_assertions)`) ou quando `require_hardware_tdx_quote` está ativo,
-        // Intel TDX jamais pode aceitar atestação sem quote DCAP de hardware.
-        if self.platform == TeePlatform::IntelTdx
-            && (trust.require_hardware_tdx_quote || !cfg!(debug_assertions))
+        // Em produção (`not(debug_assertions)`) ou quando `dev-synthetic-attestation` está
+        // desabilitada, nenhuma plataforma pode aceitar atestação sem quote de hardware verificada.
+        #[cfg(not(all(feature = "dev-synthetic-attestation", debug_assertions)))]
         {
-            return Err(EvidenceVerifyError::AttestationFailed(
-                "atestação Intel TDX exige bytes brutos da quote DCAP (`tdx_quote_bytes`)"
-                    .to_string(),
-            ));
+            Err(EvidenceVerifyError::AttestationFailed(format!(
+                "atestação sintética Ed25519 rejeitada para {:?}: verificador de quote de hardware obrigatório em produção",
+                self.platform
+            )))
         }
 
-        Ok((pinned_pk_bytes, None))
+        #[cfg(all(feature = "dev-synthetic-attestation", debug_assertions))]
+        {
+            if self.platform == TeePlatform::IntelTdx && trust.require_hardware_tdx_quote {
+                return Err(EvidenceVerifyError::AttestationFailed(
+                    "atestação Intel TDX exige bytes brutos da quote DCAP (`tdx_quote_bytes`)"
+                        .to_string(),
+                ));
+            }
+            Ok((pinned_pk_bytes, None))
+        }
     }
 
+    #[cfg(all(feature = "dev-synthetic-attestation", debug_assertions))]
     fn verify_synthetic_chain(
         &self,
         trust: &PinnedEnclaveTrust,
@@ -485,8 +500,18 @@ impl TeeAttestationEvidence {
                 quote_verification: qv,
             }));
         }
-        self.verify_synthetic_chain(trust)?;
-        Ok(None)
+        #[cfg(all(feature = "dev-synthetic-attestation", debug_assertions))]
+        {
+            self.verify_synthetic_chain(trust)?;
+            Ok(None)
+        }
+        #[cfg(not(all(feature = "dev-synthetic-attestation", debug_assertions)))]
+        {
+            Err(EvidenceVerifyError::AttestationFailed(format!(
+                "atestação sintética Ed25519 bloqueada para {:?}",
+                self.platform
+            )))
+        }
     }
 
     /// Verifica a cadeia de atestação contra [`PinnedEnclaveTrust`] e confirma o
@@ -508,7 +533,17 @@ impl TeeAttestationEvidence {
                 })?;
             return Ok(());
         }
-        self.verify_synthetic_chain(trust)
+        #[cfg(all(feature = "dev-synthetic-attestation", debug_assertions))]
+        {
+            self.verify_synthetic_chain(trust)
+        }
+        #[cfg(not(all(feature = "dev-synthetic-attestation", debug_assertions)))]
+        {
+            Err(EvidenceVerifyError::AttestationFailed(format!(
+                "atestação sintética Ed25519 bloqueada para {:?}",
+                self.platform
+            )))
+        }
     }
 }
 

@@ -55,6 +55,28 @@ CI_PYTHON_GUARDRAIL_RE = re.compile(
 IGNORED_TOML_SCAN_DIRS = frozenset(
     {".git", "target", "node_modules", ".guardrail-hub-tools", ".venv", "__pycache__"}
 )
+IGNORED_LINT_SCAN_DIRS = frozenset(
+    {
+        ".git",
+        "target",
+        "node_modules",
+        ".guardrail-hub-tools",
+        ".venv",
+        "__pycache__",
+        "lib",
+        "dist",
+        "dist-app",
+        "dist-desktop",
+        "build",
+        "vendor",
+        "evidence",
+        "evals",
+        ".next",
+        ".turbo",
+        "out",
+        "coverage",
+    }
+)
 CONFLICT_SKIP_DIRS = frozenset(
     {
         ".git",
