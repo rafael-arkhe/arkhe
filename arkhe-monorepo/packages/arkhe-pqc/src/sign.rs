@@ -1,10 +1,78 @@
-//! Assinaturas digitais em reticulados FIPS 204 ML-DSA-65 (anteriormente CRYSTALS-Dilithium).
+//! FIPS 204 ML-DSA-65 lattice digital signatures (formerly CRYSTALS-Dilithium).
 
-use arkhe_pqc_core::{generate_ml_dsa_65_keypair, verify_ml_dsa_65, MlDsa65PrivateKey, PqcError};
-pub use arkhe_verify_primitives::signature::Fips204Context;
+use arkhe_pqc_core::{
+    generate_ml_dsa_65_keypair, verify_ml_dsa_65, MlDsa65PrivateKey, PqcError, ML_DSA_65_PK_LEN,
+    ML_DSA_65_SIG_LEN,
+};
+use arkhe_verify_primitives::signature::Fips204Context;
+pub use arkhe_verify_primitives::signature::FIPS204_CTX_HYBRID_PQC_V1;
 
-/// Contexto FIPS 204 canônico padrão para assinaturas emitidas por `arkhe-pqc`.
-pub const DEFAULT_CONTEXT: Fips204Context = Fips204Context::ArkhePqcV1;
+/// Contextos FIPS 204 nomeados aceitos por `arkhe-pqc` (alinhados a `arkhe-verify-primitives`).
+pub const REGISTERED_FIPS204_CONTEXTS: &[&[u8]] = &[
+    b"arkhe-wormgraph-v1",
+    b"arkhe-evidential-v2",
+    b"arkhe-evidential-v3",
+    b"arkhe-afir-v2",
+    b"arkhe-rfc0002-v1",
+    b"arkhe-c2pa-claim-v1",
+    b"ARKHE_RBB_EVIDENCE_V3",
+    b"ARKHE_RBB_ATTEST_V1",
+    b"AKG:CHAIN:MLDSA65:v1",
+    b"arkhe-receipt-envelope-v1",
+    FIPS204_CTX_HYBRID_PQC_V1,
+    b"arkhe-pqc-v1",
+    b"arkhe-identity-v1",
+];
+
+/// Data limite (UTC) para remoção definitiva da feature `legacy-mldsa87-verify`.
+pub const LEGACY_MLDSA87_VERIFY_SUNSET_UTC: &str = "2027-06-30T00:00:00Z";
+
+/// Tamanho canônico da chave pública ML-DSA-65 em bytes.
+pub const ML_DSA_65_PUBLIC_KEY_LEN: usize = ML_DSA_65_PK_LEN;
+
+/// Tamanho canônico da assinatura ML-DSA-65 em bytes.
+pub const ML_DSA_65_SIGNATURE_LEN: usize = ML_DSA_65_SIG_LEN;
+
+/// Retorna `true` se `context` for um contexto FIPS 204 nomeado e registrado.
+pub fn is_registered_fips204_context(context: &[u8]) -> bool {
+    Fips204Context::is_registered(context)
+}
+
+/// Código de diagnóstico estruturado emitido quando o modo de auditoria legada
+/// valida uma assinatura ML-DSA-65 pré-migração gerada sob `arkhe-hybrid-pqc-v1`.
+pub const PQC_LEGACY_CONTEXT_USED: &str = "PQC_LEGACY_CONTEXT_USED";
+
+/// Data de encerramento (*sunset*) planejada para o modo de auditoria legada.
+pub const LEGACY_AUDIT_SUNSET_DATE: &str = "2027-06-30";
+
+/// Ticket de remoção do modo de auditoria legada.
+pub const LEGACY_AUDIT_REMOVAL_TICKET: &str = "ARKHE-FIPS204-LEGACY-SUNSET";
+
+/// Política de verificação de contexto FIPS 204 para assinaturas ML-DSA-65 em `arkhe-pqc`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum ContextPolicy {
+    /// Modo estrito fail-closed (padrão): aceita apenas o contexto registrado solicitado.
+    #[default]
+    Strict,
+    /// Modo de auditoria legada (opt-in via feature `legacy-fips204-context-audit`).
+    /// Permite fallback controlado para assinaturas pré-migração sob `&[]`,
+    /// retornando [`LegacyContextWarning`].
+    /// Sunset: `2027-06-30` (ticket: `ARKHE-FIPS204-LEGACY-SUNSET`).
+    #[cfg(feature = "legacy-fips204-context-audit")]
+    LegacyAudit,
+}
+
+/// Diagnóstico estruturado de descontinuação emitido quando uma assinatura
+/// pré-migração é validada via [`ContextPolicy::LegacyAudit`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LegacyContextWarning {
+    pub code: &'static str,
+    pub legacy_context_hex: &'static str,
+    pub expected_context: &'static str,
+    pub sunset_date: &'static str,
+    pub removal_ticket: &'static str,
+    pub message: String,
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum SignatureError {
@@ -22,7 +90,7 @@ impl std::fmt::Display for SignatureError {
 
 impl std::error::Error for SignatureError {}
 
-/// Pacote de assinatura ML-DSA-65: chave pública serializada, assinatura e mensagem.
+/// ML-DSA-65 signature bundle: serialized public key, signature, and message.
 #[derive(Debug, Clone)]
 pub struct QuantumSignature {
     pub public: Vec<u8>,
@@ -30,55 +98,53 @@ pub struct QuantumSignature {
     pub message: Vec<u8>,
 }
 
-fn sign_with_key(
+fn sign_with_key_context(
     sk: &MlDsa65PrivateKey,
     message: &[u8],
-    context: Fips204Context,
-) -> QuantumSignature {
+    context: &[u8],
+) -> Result<QuantumSignature, SignatureError> {
+    if !is_registered_fips204_context(context) {
+        return Err(SignatureError::UnregisteredContext);
+    }
     let sig = sk
-        .sign(message, context.as_bytes())
-        .expect("ML-DSA-65 signing with registered Fips204Context and OS CSPRNG");
-    QuantumSignature {
+        .sign(message, context)
+        .expect("ML-DSA-65 signing with registered FIPS 204 context and OS CSPRNG");
+    Ok(QuantumSignature {
         public: sk.public_key().to_bytes().to_vec(),
         signature: sig.to_vec(),
         message: message.to_vec(),
-    })
-}
-
-fn sign_with_key(sk: &MlDsa65PrivateKey, message: &[u8]) -> QuantumSignature {
-    sign_with_key_context(sk, message, FIPS204_CTX_HYBRID_PQC_V1)
-        .expect("FIPS204_CTX_HYBRID_PQC_V1 is always registered")
-}
-
-/// Gera um novo par de chaves ML-DSA-65 e assina `message` sob `context`.
-pub fn quantum_sign_with_context(message: &[u8], context: Fips204Context) -> QuantumSignature {
-    let (_pk, sk) = generate_ml_dsa_65_keypair().expect("ML-DSA-65 keygen with OS CSPRNG");
-    sign_with_key(&sk, message, context)
-}
-
-/// Gera um novo par de chaves ML-DSA-65 e assina `message` sob [`DEFAULT_CONTEXT`].
-pub fn quantum_sign(message: &[u8]) -> QuantumSignature {
-    quantum_sign_with_context(message, DEFAULT_CONTEXT)
-}
-
-/// Verifica `signature` sobre `message` contra a chave pública serializada `public` sob `context`.
-pub fn quantum_verify_with_context(
-    public: &[u8],
-    message: &[u8],
-    signature: &[u8],
-    context: Fips204Context,
-) -> Result<(), SignatureError> {
-    verify_ml_dsa_65(public, message, signature, context.as_bytes()).map_err(|err| match err {
-        PqcError::InvalidPublicKey | PqcError::InvalidPublicKeyLength { .. } => {
-            SignatureError::InvalidPublicKey
-        }
-        PqcError::InvalidSignatureLength { .. } => SignatureError::InvalidSignature,
-        _ => SignatureError::Mismatch,
     }
 }
 
-/// Verify an ML-DSA-65 signature over `message` against `public` using an explicit registered FIPS 204 context.
+/// Generate a fresh ML-DSA-65 signing key and sign `message` under [`FIPS204_CTX_HYBRID_PQC_V1`].
+pub fn quantum_sign(message: &[u8]) -> QuantumSignature {
+    let (_pk, sk) = generate_ml_dsa_65_keypair().expect("ML-DSA-65 keygen with OS CSPRNG");
+    sign_with_key(&sk, message)
+}
+
+/// Generate a fresh ML-DSA-65 signing key and sign `message` under an explicit registered FIPS 204 context.
 /// Rejects empty (`&[]`) or unregistered contexts fail-closed.
+pub fn quantum_sign_with_context(
+    message: &[u8],
+    context: &[u8],
+) -> Result<QuantumSignature, SignatureError> {
+    if !is_registered_fips204_context(context) {
+        return Err(SignatureError::UnregisteredContext);
+    }
+    let (_pk, sk) = generate_ml_dsa_65_keypair().expect("ML-DSA-65 keygen with OS CSPRNG");
+    sign_with_key_context(&sk, message, context)
+}
+
+fn map_pqc_error(err: PqcError) -> SignatureError {
+    match err {
+        PqcError::InvalidPublicKey | PqcError::InvalidPublicKeyLength { .. } => {
+            SignatureError::InvalidPublicKey
+        }
+    }
+}
+
+/// Verifica `signature` sobre `message` contra a chave pública serializada `public` sob `context`
+/// em modo estrito ([`ContextPolicy::Strict`]).
 pub fn quantum_verify_with_context(
     public: &[u8],
     message: &[u8],
@@ -91,56 +157,21 @@ pub fn quantum_verify_with_context(
     verify_ml_dsa_65(public, message, signature, context).map_err(map_pqc_error)
 }
 
-/// Verificação somente leitura de registros legados ML-DSA-87 (contexto vazio `&[]`).
-///
-/// Disponível exclusivamente quando a feature opcional `legacy-mldsa87-verify` está habilitada.
-/// Emite telemetria e aviso de depreciação com data de remoção [`LEGACY_MLDSA87_VERIFY_SUNSET_UTC`].
-#[cfg(feature = "legacy-mldsa87-verify")]
-pub fn quantum_verify_legacy_mldsa87(
-    public: &[u8],
-    message: &[u8],
-    signature: &[u8],
-) -> Result<(), SignatureError> {
-    verify_ml_dsa_87(public, message, signature, &[]).map_err(map_pqc_error)?;
-    let hits = LEGACY_MLDSA87_VERIFY_HITS.fetch_add(1, Ordering::Relaxed) + 1;
-    eprintln!(
-        "[DEPRECATION] arkhe-pqc: verificação legada ML-DSA-87 aceita (hits={hits}, sunset={LEGACY_MLDSA87_VERIFY_SUNSET_UTC})"
-    );
-    Ok(())
-}
-
 /// Verify `signature` over `message` against serialized public key `public` under [`FIPS204_CTX_HYBRID_PQC_V1`].
-///
-/// Quando a feature `legacy-mldsa87-verify` está habilitada, aceita fallback somente leitura
-/// para assinaturas históricas ML-DSA-87 (2592B pk / 4627B sig) emitindo telemetria de depreciação.
 pub fn quantum_verify(
     public: &[u8],
     message: &[u8],
     signature: &[u8],
 ) -> Result<(), SignatureError> {
-    #[cfg(feature = "legacy-mldsa87-verify")]
-    if public.len() == ML_DSA_87_PK_LEN && signature.len() == ML_DSA_87_SIG_LEN {
-        return quantum_verify_legacy_mldsa87(public, message, signature);
-    }
-
     quantum_verify_with_context(public, message, signature, FIPS204_CTX_HYBRID_PQC_V1)
 }
 
-/// Verifica `signature` sobre `message` contra `public` sob [`DEFAULT_CONTEXT`].
-pub fn quantum_verify(
-    public: &[u8],
-    message: &[u8],
-    signature: &[u8],
-) -> Result<(), SignatureError> {
-    quantum_verify_with_context(public, message, signature, DEFAULT_CONTEXT)
-}
-
-/// Verifica ergonomicamente um [`QuantumSignature`] sob [`DEFAULT_CONTEXT`].
+/// Ergonomic verify bound to a QuantumSignature.
 pub fn quantum_verify_sig(s: &QuantumSignature) -> Result<(), SignatureError> {
     quantum_verify(&s.public, &s.message, &s.signature)
 }
 
-/// Assinante reutilizável que mantém uma chave privada ML-DSA-65.
+/// Reusable signer holding an ML-DSA-65 signing key.
 pub struct QuantumSigner {
     signing_key: MlDsa65PrivateKey,
 }
@@ -152,33 +183,12 @@ impl QuantumSigner {
         Self { signing_key }
     }
 
-    pub fn sign_with_context(&self, message: &[u8], context: Fips204Context) -> QuantumSignature {
-        sign_with_key(&self.signing_key, message, context)
-    }
-
     pub fn sign(&self, message: &[u8]) -> QuantumSignature {
-        self.sign_with_context(message, DEFAULT_CONTEXT)
-    }
-
-    pub fn verify_with_context(
-        &self,
-        message: &[u8],
-        signature: &[u8],
-        context: Fips204Context,
-    ) -> Result<(), SignatureError> {
-        quantum_verify_with_context(&self.public(), message, signature, context)
-    }
-
-    pub fn sign_with_context(
-        &self,
-        message: &[u8],
-        context: &[u8],
-    ) -> Result<QuantumSignature, SignatureError> {
-        sign_with_key_context(&self.signing_key, message, context)
+        sign_with_key(&self.signing_key, message)
     }
 
     pub fn verify(&self, message: &[u8], signature: &[u8]) -> Result<(), SignatureError> {
-        self.verify_with_context(message, signature, DEFAULT_CONTEXT)
+        quantum_verify(&self.public(), message, signature)
     }
 
     pub fn public(&self) -> Vec<u8> {

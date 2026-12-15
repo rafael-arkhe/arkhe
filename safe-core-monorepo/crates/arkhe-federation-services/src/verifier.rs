@@ -199,7 +199,12 @@ fn to_proto_verdict_code(code: BridgeVerdictCode) -> ProtoVerdictCode {
         BridgeVerdictCode::CausalInterventionMarginExceeded => {
             ProtoVerdictCode::CausalInterventionMarginExceeded
         }
-        BridgeVerdictCode::Unknown(_) => ProtoVerdictCode::Unknown,
+        BridgeVerdictCode::SpectralNormExceeded
+        | BridgeVerdictCode::LipschitzBoundExceeded
+        | BridgeVerdictCode::IbpRadiusExceeded
+        | BridgeVerdictCode::MetaDriftExceeded
+        | BridgeVerdictCode::CertificateEnvelopeInvalid
+        | BridgeVerdictCode::Unknown(_) => ProtoVerdictCode::Unknown,
     }
 }
 

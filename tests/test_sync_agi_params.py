@@ -23,14 +23,18 @@ def _seed_workspace(tmp_path: Path) -> Path:
         manifest_src.read_text(encoding="utf-8"),
         encoding="utf-8",
     )
+    shutil.copy2(
+        ROOT / sync_agi_params.ABI_MANIFEST_REL,
+        tmp_path / sync_agi_params.ABI_MANIFEST_REL,
+    )
     (tmp_path / "lean-llm-agi").mkdir(parents=True, exist_ok=True)
     (tmp_path / "lean-llm-agi" / "AGI.lean").write_text(
         "import Mathlib\nimport Boundary\nimport AGIParams\n",
         encoding="utf-8",
     )
-    (tmp_path / "lean-llm-agi" / "AGIKernel.lean").write_text(
-        "import Init\nimport AGIKernelParams\n",
-        encoding="utf-8",
+    shutil.copy2(
+        ROOT / sync_agi_params.LEAN_AGI_KERNEL_REL,
+        tmp_path / sync_agi_params.LEAN_AGI_KERNEL_REL,
     )
     (tmp_path / "lean-llm-agi" / "NeuralAbstraction.lean").write_text(
         "import AGIParams\n-- AGIKernelParams.MAX_SPECTRAL_NORM_NAT\n",
@@ -53,6 +57,10 @@ def _seed_workspace(tmp_path: Path) -> Path:
         "import agi_params\n",
         encoding="utf-8",
     )
+    (tmp_path / sync_agi_params.PYTHON_AGI_VALIDATORS_REL).write_text(
+        "import agi_validators_abi\n",
+        encoding="utf-8",
+    )
     (tmp_path / "arkhe-rsi-jax" / "smt_tanh_audit.py").write_text(
         "import agi_params\n_ = agi_params.MAX_IBP_RADIUS\n",
         encoding="utf-8",
@@ -66,6 +74,9 @@ def _seed_workspace(tmp_path: Path) -> Path:
     (rust_src / "lib.rs").write_text("pub mod agi_params;\n", encoding="utf-8")
     (rust_src / "verifier.rs").write_text("let _ = agi_params::SAFETY_FLOOR;\n", encoding="utf-8")
     (rust_src / "rollback.rs").write_text("let _ = agi_params::SAFETY_FLOOR;\n", encoding="utf-8")
+    bridge_lib = tmp_path / sync_agi_params.RUST_BRIDGE_LIB_REL
+    bridge_lib.parent.mkdir(parents=True, exist_ok=True)
+    bridge_lib.write_text("mod abi_generated;\n", encoding="utf-8")
     return tmp_path
 
 
@@ -73,10 +84,15 @@ def _stage_minimal_repo(tmp_path: Path) -> Path:
     """Copy manifest and wired consumer files into a temporary repo root."""
     files = [
         sync_agi_params.MANIFEST_REL,
+        sync_agi_params.ABI_MANIFEST_REL,
         sync_agi_params.LEAN_MODULE_REL,
         sync_agi_params.LEAN_KERNEL_MODULE_REL,
         sync_agi_params.C_HEADER_REL,
+        sync_agi_params.PYTHON_ABI_MODULE_REL,
+        sync_agi_params.PYTHON_AGI_VALIDATORS_REL,
         sync_agi_params.RUST_MODULE_REL,
+        sync_agi_params.RUST_ABI_MODULE_REL,
+        sync_agi_params.RUST_BRIDGE_LIB_REL,
         sync_agi_params.LEAN_AGI_REL,
         sync_agi_params.LEAN_AGI_KERNEL_REL,
         sync_agi_params.LEAN_LAKEFILE_REL,
@@ -172,7 +188,9 @@ def test_check_fails_when_generated_python_file_is_edited(tmp_path: Path) -> Non
         sync_agi_params.LEAN_KERNEL_MODULE_REL,
         sync_agi_params.C_HEADER_REL,
         sync_agi_params.PYTHON_MODULE_REL,
+        sync_agi_params.PYTHON_ABI_MODULE_REL,
         sync_agi_params.RUST_MODULE_REL,
+        sync_agi_params.RUST_ABI_MODULE_REL,
     ],
 )
 def test_check_detects_manual_edit_drift(tmp_path: Path, target_rel: Path) -> None:
@@ -287,6 +305,72 @@ def test_rejects_invalid_kernel_bounds(
 
     with pytest.raises(ValueError, match=pattern):
         sync_agi_params.load_manifest(bad_manifest)
+
+
+def test_check_fails_when_lean_export_symbol_is_missing_or_renamed(tmp_path: Path) -> None:
+    root = _stage_minimal_repo(tmp_path)
+    kernel_path = root / sync_agi_params.LEAN_AGI_KERNEL_REL
+    original = kernel_path.read_text(encoding="utf-8")
+
+    # Removing an @[export] attribute must fail with exit code 1
+    kernel_path.write_text(
+        original.replace("@[export arkhe_agi_validate_neural_cert]\n", ""),
+        encoding="utf-8",
+    )
+    assert sync_agi_params.main(["--check", "--root", str(root)]) == 1
+
+    # Renaming an @[export] attribute must also fail with exit code 1
+    kernel_path.write_text(
+        original.replace(
+            "@[export arkhe_agi_validate_neural_cert]",
+            "@[export arkhe_agi_validate_neural_cert_renamed]",
+        ),
+        encoding="utf-8",
+    )
+    assert sync_agi_params.main(["--check", "--root", str(root)]) == 1
+
+
+def test_check_fails_when_lean_verdict_code_is_missing_or_drifted(tmp_path: Path) -> None:
+    root = _stage_minimal_repo(tmp_path)
+    kernel_path = root / sync_agi_params.LEAN_AGI_KERNEL_REL
+    original = kernel_path.read_text(encoding="utf-8")
+
+    # Removing a CODE_ERR_* constant must fail with exit code 1
+    kernel_path.write_text(
+        original.replace("def CODE_ERR_CERT_ENVELOPE : UInt8 := 22\n", ""),
+        encoding="utf-8",
+    )
+    assert sync_agi_params.main(["--check", "--root", str(root)]) == 1
+
+    # Changing a verdict numeric code must also fail with exit code 1
+    kernel_path.write_text(
+        original.replace(
+            "def CODE_ERR_SPECTRAL_NORM : UInt8 := 18",
+            "def CODE_ERR_SPECTRAL_NORM : UInt8 := 99",
+        ),
+        encoding="utf-8",
+    )
+    assert sync_agi_params.main(["--check", "--root", str(root)]) == 1
+
+
+def test_generate_is_byte_identical_across_repeated_runs(tmp_path: Path) -> None:
+    ws = _seed_workspace(tmp_path)
+    assert sync_agi_params.main(["--generate", "--root", str(ws)]) == 0
+    generated_rels = [
+        sync_agi_params.LEAN_MODULE_REL,
+        sync_agi_params.LEAN_KERNEL_MODULE_REL,
+        sync_agi_params.C_HEADER_REL,
+        sync_agi_params.PYTHON_MODULE_REL,
+        sync_agi_params.PYTHON_ABI_MODULE_REL,
+        sync_agi_params.RUST_MODULE_REL,
+        sync_agi_params.RUST_ABI_MODULE_REL,
+        sync_agi_params.BUILD_MANIFEST_REL,
+    ]
+    first_pass = {rel: (ws / rel).read_bytes() for rel in generated_rels}
+    assert sync_agi_params.main(["--generate", "--root", str(ws)]) == 0
+    second_pass = {rel: (ws / rel).read_bytes() for rel in generated_rels}
+    assert first_pass == second_pass
+    assert sync_agi_params.main(["--check", "--root", str(ws)]) == 0
 
 
 def test_declarative_registry_is_single_source_of_truth() -> None:

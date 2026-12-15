@@ -252,13 +252,6 @@ pub fn normalize_for_detection(text: &str) -> String {
         .filter(|&c| !is_invisible_format_char(c))
         .map(fold_confusable)
         .collect();
-    let folded: String = nfkc
-        .nfd()
-        .filter(|&c| {
-            !unicode_normalization::char::is_combining_mark(c) && !is_invisible_format_char(c)
-        })
-        .map(fold_confusable)
-        .collect();
 
     static INST_WS_RE: OnceLock<Regex> = OnceLock::new();
     static SYS_WS_RE: OnceLock<Regex> = OnceLock::new();
@@ -277,7 +270,7 @@ pub fn normalize_for_detection(text: &str) -> String {
             .expect("regex estática de normalização pipe é válida")
     });
 
-    let stage1 = inst_re.replace_all(&folded, "[${1}INST]");
+    let stage1 = inst_re.replace_all(&nfkc, "[${1}INST]");
     let stage2 = sys_re.replace_all(&stage1, "<<${1}SYS>>");
     let stage3 = pipe_re.replace_all(&stage2, "<|${1}|>");
     stage3.into_owned()
