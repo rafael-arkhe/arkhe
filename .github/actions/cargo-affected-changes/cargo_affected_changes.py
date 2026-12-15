@@ -262,8 +262,8 @@ def resolve_cargo_watched_paths(
             for name, patched_manifest in _extract_patch_paths(ws_data, ws_dir).items():
                 patch_paths.setdefault(name, patched_manifest)
 
-        # Always traverse local `[patch.*]` overrides declared on the manifest or enclosing
-        # workspace so transitive Git/registry dependencies patched to local crates are watched.
+        # Any local `[patch.*]` override can affect remote/git transitive dependencies
+        # that are not traversed directly from local manifests, so watch them too.
         for patched_manifest in patch_paths.values():
             if (
                 patched_manifest.is_file()
