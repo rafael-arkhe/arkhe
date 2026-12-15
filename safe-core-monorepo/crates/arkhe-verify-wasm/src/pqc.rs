@@ -10,7 +10,9 @@ use arkhe_pqc_core::{
     ML_DSA_65_PK_LEN as CORE_ML_DSA_65_PK_LEN, ML_DSA_65_SIG_LEN as CORE_ML_DSA_65_SIG_LEN,
     ML_DSA_65_SK_LEN as CORE_ML_DSA_65_SK_LEN,
 };
-use arkhe_verify_primitives::signature::{Fips204Context, FIPS204_CTX_HYBRID_PQC_V1};
+use arkhe_verify_primitives::signature::{
+    Fips204Context, FIPS204_CTX_AFIR_V2, FIPS204_CTX_HYBRID_PQC_V1,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::encoding::decode_fixed_hex;
@@ -29,6 +31,9 @@ pub const ML_DSA_65_SIG_LEN: usize = CORE_ML_DSA_65_SIG_LEN;
 /// Contexto canônico não vazio de separação de domínio FIPS 204 importado
 /// do registro em `arkhe-verify-primitives` para assinaturas híbridas/manifesto.
 pub const ML_DSA_CONTEXT: &[u8] = FIPS204_CTX_HYBRID_PQC_V1;
+
+/// Contexto canônico não vazio FIPS 204 para recibos AFiR v2.
+pub const AFIR_RECEIPT_CONTEXT: &[u8] = FIPS204_CTX_AFIR_V2;
 
 /// Política de verificação de contexto FIPS 204.
 ///
@@ -295,5 +300,31 @@ mod tests {
         // Reject invalid lengths and non-hex garbage
         assert!(parse_mldsa65_private_key(&[0u8; 32]).is_err());
         assert!(parse_mldsa65_private_key_bytes_or_hex(b"not-a-valid-key").is_err());
+    }
+
+    #[test]
+    fn afir_v2_context_roundtrip_and_cross_context_rejection() {
+        let (pk_bytes, sk) = deterministic_mldsa65_keypair(77);
+        let pk = parse_mldsa65_public_key(&pk_bytes).expect("parse public key");
+        let msg = b"arkhe-afir-receipt-payload/v2";
+
+        let afir_sig = deterministic_mldsa65_sign(&sk, msg, Fips204Context::AfirV2).expect("sign");
+        assert_eq!(
+            verify_mldsa65_with_parsed_key(msg, &afir_sig, &pk, Fips204Context::AfirV2),
+            Ok(())
+        );
+        // Must reject when verified with hybrid PQC context.
+        assert_eq!(
+            verify_mldsa65_with_parsed_key(msg, &afir_sig, &pk, Fips204Context::HybridPqcV1),
+            Err(VerifyError::InvalidSignature)
+        );
+
+        // Signature created under hybrid PQC context must be rejected under AFiR v2 context.
+        let hybrid_sig =
+            deterministic_mldsa65_sign(&sk, msg, Fips204Context::HybridPqcV1).expect("sign hybrid");
+        assert_eq!(
+            verify_mldsa65_with_parsed_key(msg, &hybrid_sig, &pk, Fips204Context::AfirV2),
+            Err(VerifyError::InvalidSignature)
+        );
     }
 }

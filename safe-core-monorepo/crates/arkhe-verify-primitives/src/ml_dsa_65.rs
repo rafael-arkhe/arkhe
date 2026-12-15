@@ -104,7 +104,7 @@ pub fn verify_ml_dsa_65_with_public_key(
 }
 
 /// Parses `public_key_bytes` and verifies an ML-DSA-65 signature over
-/// `message` with an explicit FIPS 204 `context` slice.
+/// `message` with an explicit non-empty FIPS 204 `context` slice.
 pub fn verify_ml_dsa_65(
     message: &[u8],
     signature: &[u8],
@@ -155,7 +155,8 @@ mod tests {
             assert_eq!(verify_ml_dsa_65(msg, &sig, &pk, ctx), Ok(()));
         }
 
-        // Empty context &[] and arbitrary unregistered contexts must fail closed.
+        // Empty FIPS 204 context (&[]) and unregistered contexts must be rejected fail-closed.
+        assert_eq!(sk.sign_deterministic(msg, &[]), Err(PqcError::EmptyContext));
         let valid_sig = deterministic_sign(&sk, msg, Fips204Context::ArkhePqcV1.as_bytes());
         assert_eq!(
             verify_ml_dsa_65(msg, &valid_sig, &pk, &[]),

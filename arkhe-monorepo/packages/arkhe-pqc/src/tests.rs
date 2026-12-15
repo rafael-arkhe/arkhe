@@ -35,6 +35,17 @@ fn mldsa_detects_corrupted_signature() {
 }
 
 #[test]
+fn mldsa_uses_non_empty_fips204_context() {
+    assert!(!crate::sign::FIPS204_CTX_HYBRID_PQC_V1.is_empty());
+    let sig = quantum_sign(b"domain-bound mldsa65 message");
+    quantum_verify_sig(&sig).expect("signature must verify under FIPS204_CTX_HYBRID_PQC_V1");
+    assert!(
+        arkhe_pqc_core::verify_ml_dsa_65(&sig.public, &sig.message, &sig.signature, &[]).is_err(),
+        "signature bound to non-empty FIPS 204 context must not verify under empty context"
+    );
+}
+
+#[test]
 fn mlkem_shared_secret_equality() {
     let kp = generate_kem_keypair();
     let (ct, ss_a) = quantum_encapsulate(&kp.encapsulation).expect("encapsulate");
@@ -209,4 +220,17 @@ fn mldsa65_legacy_audit_verifies_legacy_context_with_warning() {
     assert_eq!(warning.expected_context, DEFAULT_CONTEXT.name());
     assert_eq!(warning.sunset_date, LEGACY_AUDIT_SUNSET_DATE);
     assert_eq!(warning.removal_ticket, LEGACY_AUDIT_REMOVAL_TICKET);
+}
+
+#[test]
+fn legacy_mldsa87_is_rejected() {
+    use crate::sign::SignatureError;
+
+    // 2592B PK / 4627B SIG are ML-DSA-87 sizes and must be rejected.
+    let fake_mldsa87_pk = vec![0x11u8; 2592];
+    let fake_mldsa87_sig = vec![0x22u8; 4627];
+    assert_eq!(
+        quantum_verify(&fake_mldsa87_pk, b"legacy-mldsa87-msg", &fake_mldsa87_sig),
+        Err(SignatureError::InvalidPublicKey)
+    );
 }

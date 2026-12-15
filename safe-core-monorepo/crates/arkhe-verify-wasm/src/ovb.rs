@@ -4375,9 +4375,10 @@ mod tests {
         })
         .expect("build legacy fixture");
 
-        // Default strict verification MUST reject fail-closed.
+        // Default strict verification MUST reject fail-closed in phase 8 while manifest (phase 3) stays valid.
         let strict_report = verify_ovb_bundle_with_trust_root_inner(&legacy_bundle, Some(&tr));
         assert!(!strict_report.ok);
+        assert!(strict_report.phases[2].ok);
         assert_eq!(
             strict_report.verdict_kind,
             OvbVerdictKind::IntegrityViolation

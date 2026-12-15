@@ -31,11 +31,6 @@ pub const ML_DSA_65_PEM_LABEL: &str = "ARKHE ML-DSA-65 PRIVATE KEY";
 /// Tamanho da chave privada ML-DSA-65 (FIPS 204), em bytes.
 pub const ML_DSA_65_SK_LEN: usize = CORE_ML_DSA_65_SK_LEN;
 
-/// Contexto canônico não vazio de separação de domínio FIPS 204, alinhado com
-/// `arkhe-crypto-pqc::signature::ML_DSA_CONTEXT` e
-/// `arkhe-verify-wasm::pqc::ML_DSA_CONTEXT`.
-const ML_DSA_CONTEXT: &[u8] = arkhe_verify_primitives::signature::FIPS204_CTX_HYBRID_PQC_V1;
-
 /// Assinador criptográfico plugável para construção de pacotes `.ovb` v2.
 ///
 /// Qualquer backend que produza assinaturas ML-DSA-65 (FIPS 204) sobre os
@@ -271,9 +266,10 @@ impl OvbSigner for LocalMlDsa65Signer {
     }
 
     fn sign(&self, message: &[u8]) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError> {
-        self.private_key
-            .sign(message, ML_DSA_CONTEXT)
-            .map_err(|_| VerifyError::InvalidSignature)
+        self.sign_with_context(
+            message,
+            arkhe_verify_primitives::Fips204Context::HybridPqcV1,
+        )
     }
 
     fn sign_with_context(
@@ -293,8 +289,11 @@ impl OvbSigner for MlDsa65PrivateKey {
     }
 
     fn sign(&self, message: &[u8]) -> Result<[u8; ML_DSA_65_SIG_LEN], VerifyError> {
-        self.sign(message, ML_DSA_CONTEXT)
-            .map_err(|_| VerifyError::InvalidSignature)
+        <Self as OvbSigner>::sign_with_context(
+            self,
+            message,
+            arkhe_verify_primitives::Fips204Context::HybridPqcV1,
+        )
     }
 
     fn sign_with_context(
