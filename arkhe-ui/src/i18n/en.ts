@@ -447,9 +447,9 @@ export const EN: MessageCatalog = {
       sampleUploadButton: 'Upload your .ovb',
       dropHint: 'Drag another .ovb file here or upload your own',
       receiptsUnit: 'receipts',
-      cancelButton: 'Cancel',
       reverifyButton: 'Re-verify bundle',
       loadAnotherButton: 'Load another .ovb',
+      cancelButton: 'Cancel',
       dismissErrorAriaLabel: 'Dismiss alert',
       diagnosticDocsAriaLabel: (code: string) =>
         `Open documentation for ${code} (opens in a new tab)`,
@@ -1052,6 +1052,12 @@ export const EN: MessageCatalog = {
       newProfileButton: 'New profile',
       builtInSectionTitle: 'Built-in presets',
       readOnlyBadge: 'Read-only',
+      inspectJsonButton: 'Inspect JSON',
+      hideJsonButton: 'Hide JSON',
+      readOnlyNotice: 'Built-in presets cannot be edited directly.',
+      readOnlyJsonLabel: (profileName: string) => `Read-only trust root JSON for ${profileName}`,
+      duplicateAsCustomButton: 'Duplicate as custom profile',
+      duplicateProfileName: (sourceName: string) => `${sourceName} (Custom)`,
       customSectionTitle: 'Custom profiles',
       savedCount: (count: number) => `${count} saved`,
       emptyCustomMessage:

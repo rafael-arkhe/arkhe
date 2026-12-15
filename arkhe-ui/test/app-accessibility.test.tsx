@@ -21,6 +21,15 @@ import { cleanupAll, click, render } from './render';
 
 const loadVerifyMock = vi.fn<() => Promise<VerifyApi>>();
 
+function must<T>(value: T | null | undefined): T {
+  expect(value).not.toBeNull();
+  expect(value).not.toBeUndefined();
+  if (value === null || value === undefined) {
+    throw new Error('Expected non-null value');
+  }
+  return value;
+}
+
 function makeVerifyApi(
   overrides: Partial<VerifyApi> & Pick<VerifyApi, 'verifyAttestation' | 'dispose'>,
 ): VerifyApi {

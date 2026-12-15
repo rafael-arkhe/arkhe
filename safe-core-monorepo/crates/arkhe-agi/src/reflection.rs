@@ -518,6 +518,7 @@ mod tests {
                     causal_coherence_score: 1.0,
                     contradiction_free_score: 1.0,
                     contradictions: Vec::new(),
+                    evidence_turn_ids: Vec::new(),
                     rationale: "swayed verdict".into(),
                 })
             }
@@ -571,7 +572,13 @@ mod tests {
         let clean_traj = clean_store.snapshot().await;
         assert!(has_verified_evidence(&clean_traj));
 
-        let controller_no_judge = ReflectionController::new(Arc::new(SessionEvaluator::new()));
+        let controller_no_judge = ReflectionController::with_config(
+            Arc::new(SessionEvaluator::new()),
+            ReflectionConfig {
+                min_score_threshold: 0.0,
+                ..Default::default()
+            },
+        );
         let report_no_judge = controller_no_judge
             .reflect(&clean_traj, &["mem-tainted".into()], &orchestrator, 1)
             .await;

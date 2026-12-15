@@ -16,7 +16,7 @@ on:
     - cron: "0 3 * * *"
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: monorepo-ci-orchestrator-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -186,6 +186,14 @@ jobs:
               esac
 
               case "$file" in
+                arkhe-allo/*|\
+                .github/workflows/arkhe-allo-foundry.yml|\
+                .github/workflows/reusable-foundry-lint-and-test.yml)
+                  arkhe_allo_foundry=true
+                  ;;
+              esac
+
+              case "$file" in
                 pyproject.toml|\
                 tests/*|\
                 lib/*|\
@@ -283,7 +291,11 @@ jobs:
   arkhe-ui:
     name: ARKHE UI & Tauri CI (nightly/dispatch)
     needs: changes
-    if: needs.changes.outputs.arkhe-ui == 'true'
+    if: github.event_name != 'pull_request' && needs.changes.outputs.arkhe-ui == 'true'
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/arkhe-ui-ci.yml
 
   audit-namespace:

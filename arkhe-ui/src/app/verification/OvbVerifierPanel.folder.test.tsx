@@ -2,7 +2,7 @@ import { LiveAnnouncerProvider, LocaleProvider } from '@arkhe/ui';
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { cleanupAll, click, render } from '../../../test/render';
+import { cleanupAll, render } from '../../../test/render';
 import { PT_BR } from '../../i18n/pt-BR';
 import type { VerifyApi } from '../verify-adapter';
 import type { OvbVerificationReport } from '../verify-protocol';
@@ -195,17 +195,10 @@ describe('OvbVerifierPanel folder intake and directory selection', () => {
     expect(historyText).toContain('audits/q1/alpha.ovb');
     expect(historyText).toContain('audits/q2/beta.ovb');
 
-    const notice = container.querySelector('[data-testid="ovb-folder-intake-notice"]');
+    const notice = container.querySelector('[data-testid="ovb-intake-notice"]');
     expect(notice).not.toBeNull();
-    expect(notice?.textContent).toContain(PT_BR.app.ovb.batch.folderIntakeLoaded(2, 'audits'));
-    expect(notice?.textContent).toContain(PT_BR.app.ovb.batch.folderIntakeIgnored(1));
-
-    const dismissBtn = container.querySelector<HTMLButtonElement>(
-      '[data-testid="btn-dismiss-folder-intake-notice"]',
-    );
-    expect(dismissBtn).not.toBeNull();
-    if (dismissBtn) click(dismissBtn);
-    expect(container.querySelector('[data-testid="ovb-folder-intake-notice"]')).toBeNull();
+    expect(notice?.textContent).toContain(PT_BR.app.ovb.batch.intakeLoadedFromFolder(2, 'audits'));
+    expect(notice?.textContent).toContain(PT_BR.app.ovb.batch.intakeIgnoredFiles(1));
   });
 
   it('traverses dropped folder trees via webkitGetAsEntry and preserves relative paths', async () => {
@@ -242,10 +235,10 @@ describe('OvbVerifierPanel folder intake and directory selection', () => {
     expect(historyText).toContain('audits/q1/one.ovb');
     expect(historyText).toContain('audits/two.ovb');
 
-    const notice = container.querySelector('[data-testid="ovb-folder-intake-notice"]');
+    const notice = container.querySelector('[data-testid="ovb-intake-notice"]');
     expect(notice).not.toBeNull();
-    expect(notice?.textContent).toContain(PT_BR.app.ovb.batch.folderIntakeLoaded(2, 'audits'));
-    expect(notice?.textContent).toContain(PT_BR.app.ovb.batch.folderIntakeIgnored(1));
+    expect(notice?.textContent).toContain(PT_BR.app.ovb.batch.intakeLoadedFromFolder(2, 'audits'));
+    expect(notice?.textContent).toContain(PT_BR.app.ovb.batch.intakeIgnoredFiles(1));
   });
 
   it('reports depth truncation when a dropped folder exceeds MAX_TRAVERSAL_DEPTH', async () => {
@@ -274,10 +267,10 @@ describe('OvbVerifierPanel folder intake and directory selection', () => {
     await flushMicrotasks();
 
     expect(api.verifyOvbBundle).toHaveBeenCalledTimes(1);
-    const notice = container.querySelector('[data-testid="ovb-folder-intake-notice"]');
+    const notice = container.querySelector('[data-testid="ovb-intake-notice"]');
     expect(notice).not.toBeNull();
     expect(notice?.textContent).toContain(
-      PT_BR.app.ovb.batch.folderIntakeTruncatedDepth(MAX_TRAVERSAL_DEPTH),
+      PT_BR.app.ovb.batch.intakeTruncatedDepth(MAX_TRAVERSAL_DEPTH),
     );
   });
 
@@ -302,8 +295,8 @@ describe('OvbVerifierPanel folder intake and directory selection', () => {
     await flushMicrotasks();
 
     expect(api.verifyOvbBundle).not.toHaveBeenCalled();
-    const notice = container.querySelector('[data-testid="ovb-folder-intake-notice"]');
+    const notice = container.querySelector('[data-testid="ovb-intake-notice"]');
     expect(notice).not.toBeNull();
-    expect(notice?.textContent).toContain(PT_BR.app.ovb.batch.folderIntakeEmpty('docs'));
+    expect(notice?.textContent).toContain(PT_BR.app.ovb.batch.intakeNoOvbFound);
   });
 });

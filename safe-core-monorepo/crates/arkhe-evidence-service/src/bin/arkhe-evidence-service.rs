@@ -18,11 +18,10 @@ use std::time::Duration;
 
 use arkhe_evidence_client::{PinnedEnclaveTrust, SpiffeIdentity, TeeAttestationEvidence};
 use arkhe_evidence_service::{
-    load_secret_bytes_strict, spawn_mtls_service_with_config, GrpcTransportConfig,
-    KmsEnclaveSigner, KmsSignerConfig, MtlsServerConfig, RemoteMtlsWitness,
-    RemoteMtlsWitnessConfig, RemoteWitness, TeeEvidentialService, WitnessQuorumAnchor,
-    DEFAULT_KMS_CONNECT_TIMEOUT, DEFAULT_KMS_RPC_TIMEOUT, DEFAULT_WITNESS_CONNECT_TIMEOUT,
-    DEFAULT_WITNESS_RPC_TIMEOUT,
+    spawn_mtls_service_with_config, GrpcTransportConfig, KmsEnclaveSigner, KmsSessionConfig,
+    KmsSignerConfig, MtlsServerConfig, RemoteMtlsWitness, RemoteMtlsWitnessConfig, RemoteWitness,
+    TeeEvidentialService, WitnessQuorumAnchor, DEFAULT_KMS_CONNECT_TIMEOUT,
+    DEFAULT_KMS_RPC_TIMEOUT, DEFAULT_WITNESS_CONNECT_TIMEOUT, DEFAULT_WITNESS_RPC_TIMEOUT,
 };
 use serde::{Deserialize, Serialize};
 
@@ -282,63 +281,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map_err(|e| format!("falha ao configurar testemunha gRPC/mTLS: {e}"))?,
         );
 
-        let witnesses_path = required_env("ARKHE_EVIDENCE_WITNESSES_JSON")?;
-        let witnesses_raw = std::fs::read(&witnesses_path)
-            .map_err(|e| format!("falha ao ler lista de testemunhas '{witnesses_path}': {e}"))?;
-        let witness_entries: Vec<RemoteWitnessEntry> = serde_json::from_slice(&witnesses_raw)
-            .map_err(|e| format!("JSON de testemunhas inválido: {e}"))?;
-        if witness_entries.is_empty() {
-            return Err(
-                "ARKHE_EVIDENCE_WITNESSES_JSON deve declarar ao menos uma testemunha".into(),
-            );
-        }
-
-        let witness_connect_timeout = optional_duration_ms(
-            "ARKHE_EVIDENCE_WITNESS_CONNECT_TIMEOUT_MS",
-            DEFAULT_WITNESS_CONNECT_TIMEOUT,
-        )?;
-        let witness_rpc_timeout = optional_duration_ms(
-            "ARKHE_EVIDENCE_WITNESS_RPC_TIMEOUT_MS",
-            DEFAULT_WITNESS_RPC_TIMEOUT,
-        )?;
-
-        let mut witnesses: Vec<Arc<dyn RemoteWitness>> = Vec::with_capacity(witness_entries.len());
-        let mut trusted_witnesses = Vec::with_capacity(witness_entries.len());
-        for entry in witness_entries {
-            let expected_witness_spiffe_id = SpiffeIdentity::parse(&entry.expected_spiffe_id)
-                .map_err(|e| {
-                    format!(
-                        "SPIFFE ID inválido para testemunha '{}' ('{}'): {e}",
-                        entry.witness_id, entry.expected_spiffe_id
-                    )
-                })?;
-            let witness = Arc::new(
-                RemoteMtlsWitness::new(RemoteMtlsWitnessConfig {
-                    witness_id: entry.witness_id,
-                    public_key_hex: entry.public_key_hex,
-                    endpoint: entry.endpoint,
-                    server_name: entry.server_name,
-                    workload_spiffe_id: workload_spiffe_id.clone(),
-                    expected_witness_spiffe_id,
-                    client_cert_pem: outbound_cert_pem.clone(),
-                    client_key_pem: outbound_key_pem.clone(),
-                    ca_bundle_pem: outbound_ca_pem.clone(),
-                    connect_timeout: witness_connect_timeout,
-                    rpc_timeout: witness_rpc_timeout,
-                })
-                .map_err(|e| format!("falha ao configurar testemunha mTLS: {e}"))?,
-            );
-            trusted_witnesses.push(witness.trusted_descriptor());
-            witnesses.push(witness);
-        }
-
-        let pinned_trust = kms_signer.pinned_trust(trusted_witnesses, quorum);
-        let quorum_anchor = Arc::new(
-            WitnessQuorumAnchor::new(witnesses, quorum, pinned_trust.clone())
-                .map_err(|e| format!("falha ao configurar quórum de testemunhas: {e}"))?,
-        );
-        (kms_signer, quorum_anchor, pinned_trust)
+        trusted_witnesses.push(witness.trusted_descriptor());
+        witnesses.push(witness);
     }
+
+    let pinned_trust = signer.pinned_trust(trusted_witnesses, quorum);
+    let quorum_anchor = Arc::new(
+        WitnessQuorumAnchor::new(witnesses, quorum, pinned_trust.clone())
+            .map_err(|e| format!("falha ao configurar quórum de testemunhas: {e}"))?,
+    );
 
     let service = Arc::new(
         TeeEvidentialService::open(&wal_path, signer, quorum_anchor)

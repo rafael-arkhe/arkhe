@@ -11,6 +11,7 @@ dependencies = [
  "cfg-if",
  "getrandom 0.4.4",
  "once_cell",
+ "serde",
  "version_check",
  "zerocopy",
 ]
@@ -232,9 +233,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "arkhe-agent"
+version = "0.1.0"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain.git?rev=c987e4efeb11b9947ac732d68aeb64458a8f2d84#c987e4efeb11b9947ac732d68aeb64458a8f2d84"
+dependencies = [
+ "arkhe-cognition-sdk",
+ "arkhe-learning",
+ "arkhe-metacognition",
+ "arkhe-perception",
+ "arkhe-world-model",
+ "llguidance",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "arkhe-agi-lean-bridge"
 version = "0.1.0"
-source = "git+https://github.com/rafael-arkhe/arkhe-chain.git?rev=2ba2a06f34ad1fc8d196eaa54e490bcde37bfd59#2ba2a06f34ad1fc8d196eaa54e490bcde37bfd59"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain.git?rev=c987e4efeb11b9947ac732d68aeb64458a8f2d84#c987e4efeb11b9947ac732d68aeb64458a8f2d84"
 dependencies = [
  "arkhe-core",
  "hex",
@@ -245,20 +261,28 @@ dependencies = [
 [[package]]
 name = "arkhe-auth-md"
 version = "0.1.0"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain.git?rev=c987e4efeb11b9947ac732d68aeb64458a8f2d84#c987e4efeb11b9947ac732d68aeb64458a8f2d84"
 dependencies = [
  "arkhe-core",
  "base64 0.22.1",
  "ed25519-dalek",
- "rand_core 0.6.4",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
 ]
 
 [[package]]
+name = "arkhe-cognition-sdk"
+version = "0.1.0"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain.git?rev=c987e4efeb11b9947ac732d68aeb64458a8f2d84#c987e4efeb11b9947ac732d68aeb64458a8f2d84"
+dependencies = [
+ "arkhe-core",
+]
+
+[[package]]
 name = "arkhe-core"
 version = "0.1.0"
-source = "git+https://github.com/rafael-arkhe/arkhe-chain.git?rev=2ba2a06f34ad1fc8d196eaa54e490bcde37bfd59#2ba2a06f34ad1fc8d196eaa54e490bcde37bfd59"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain.git?rev=c987e4efeb11b9947ac732d68aeb64458a8f2d84#c987e4efeb11b9947ac732d68aeb64458a8f2d84"
 dependencies = [
  "async-trait",
  "blake3",
@@ -270,7 +294,7 @@ dependencies = [
 [[package]]
 name = "arkhe-gate"
 version = "0.1.0"
-source = "git+https://github.com/rafael-arkhe/arkhe-chain.git?rev=2ba2a06f34ad1fc8d196eaa54e490bcde37bfd59#2ba2a06f34ad1fc8d196eaa54e490bcde37bfd59"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain.git?rev=c987e4efeb11b9947ac732d68aeb64458a8f2d84#c987e4efeb11b9947ac732d68aeb64458a8f2d84"
 dependencies = [
  "arkhe-safety-core",
 ]
@@ -278,7 +302,7 @@ dependencies = [
 [[package]]
 name = "arkhe-governance"
 version = "0.1.0"
-source = "git+https://github.com/rafael-arkhe/arkhe-chain.git?rev=2ba2a06f34ad1fc8d196eaa54e490bcde37bfd59#2ba2a06f34ad1fc8d196eaa54e490bcde37bfd59"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain.git?rev=c987e4efeb11b9947ac732d68aeb64458a8f2d84#c987e4efeb11b9947ac732d68aeb64458a8f2d84"
 dependencies = [
  "arkhe-core",
  "arkhe-tee",
@@ -293,6 +317,7 @@ dependencies = [
 [[package]]
 name = "arkhe-host-dispatch"
 version = "0.1.0"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain.git?rev=c987e4efeb11b9947ac732d68aeb64458a8f2d84#c987e4efeb11b9947ac732d68aeb64458a8f2d84"
 dependencies = [
  "arkhe-governance",
  "arkhe-kernel",
@@ -302,7 +327,7 @@ dependencies = [
 [[package]]
 name = "arkhe-kernel"
 version = "0.1.0"
-source = "git+https://github.com/rafael-arkhe/arkhe-chain.git?rev=2ba2a06f34ad1fc8d196eaa54e490bcde37bfd59#2ba2a06f34ad1fc8d196eaa54e490bcde37bfd59"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain.git?rev=c987e4efeb11b9947ac732d68aeb64458a8f2d84#c987e4efeb11b9947ac732d68aeb64458a8f2d84"
 dependencies = [
  "arkhe-agi-lean-bridge",
  "arkhe-core",
@@ -327,8 +352,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "arkhe-learning"
+version = "0.1.0"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain.git?rev=c987e4efeb11b9947ac732d68aeb64458a8f2d84#c987e4efeb11b9947ac732d68aeb64458a8f2d84"
+dependencies = [
+ "arkhe-cognition-sdk",
+ "ed25519-dalek",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "arkhe-metacognition"
+version = "0.1.0"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain.git?rev=c987e4efeb11b9947ac732d68aeb64458a8f2d84#c987e4efeb11b9947ac732d68aeb64458a8f2d84"
+dependencies = [
+ "arkhe-cognition-sdk",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "arkhe-mmr"
-version = "0.3.0"
+version = "0.2.0"
+source = "git+https://github.com/rafael-arkhe/arkhe?rev=04dacb30b9c805eff2fb01d84e96df1aac0ff392#04dacb30b9c805eff2fb01d84e96df1aac0ff392"
 dependencies = [
  "blake3",
  "hex",
@@ -336,11 +385,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "arkhe-perception"
+version = "0.1.0"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain.git?rev=c987e4efeb11b9947ac732d68aeb64458a8f2d84#c987e4efeb11b9947ac732d68aeb64458a8f2d84"
+dependencies = [
+ "arkhe-cognition-sdk",
+ "llguidance",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "arkhe-policy-verify-wasm"
 version = "0.1.0"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain.git?rev=c987e4efeb11b9947ac732d68aeb64458a8f2d84#c987e4efeb11b9947ac732d68aeb64458a8f2d84"
 dependencies = [
  "arkhe-auth-md",
- "arkhe-mmr",
  "arkhe-verify-core",
  "arkhe-verify-primitives",
  "ed25519-dalek",
@@ -358,14 +418,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "arkhe-proof-release"
+version = "0.1.0"
+dependencies = [
+ "arkhe-agent",
+ "arkhe-auth-md",
+ "arkhe-cognition-sdk",
+ "arkhe-host-dispatch",
+ "arkhe-policy-verify-wasm",
+]
+
+[[package]]
 name = "arkhe-safety-core"
 version = "0.1.0"
-source = "git+https://github.com/rafael-arkhe/arkhe-chain.git?rev=2ba2a06f34ad1fc8d196eaa54e490bcde37bfd59#2ba2a06f34ad1fc8d196eaa54e490bcde37bfd59"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain.git?rev=c987e4efeb11b9947ac732d68aeb64458a8f2d84#c987e4efeb11b9947ac732d68aeb64458a8f2d84"
 
 [[package]]
 name = "arkhe-safety-mcu"
 version = "0.1.0"
-source = "git+https://github.com/rafael-arkhe/arkhe-chain.git?rev=2ba2a06f34ad1fc8d196eaa54e490bcde37bfd59#2ba2a06f34ad1fc8d196eaa54e490bcde37bfd59"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain.git?rev=c987e4efeb11b9947ac732d68aeb64458a8f2d84#c987e4efeb11b9947ac732d68aeb64458a8f2d84"
 dependencies = [
  "arkhe-safety-core",
  "ed25519-dalek",
@@ -374,7 +445,7 @@ dependencies = [
 [[package]]
 name = "arkhe-spdx-eval"
 version = "0.1.0"
-source = "git+https://github.com/rafael-arkhe/arkhe-chain.git?rev=2ba2a06f34ad1fc8d196eaa54e490bcde37bfd59#2ba2a06f34ad1fc8d196eaa54e490bcde37bfd59"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain.git?rev=c987e4efeb11b9947ac732d68aeb64458a8f2d84#c987e4efeb11b9947ac732d68aeb64458a8f2d84"
 dependencies = [
  "arkhe-core",
  "ed25519-dalek",
@@ -388,7 +459,7 @@ dependencies = [
 [[package]]
 name = "arkhe-tee"
 version = "0.1.0"
-source = "git+https://github.com/rafael-arkhe/arkhe?rev=19278761d4f84f319fc48601d936894675e31edc#19278761d4f84f319fc48601d936894675e31edc"
+source = "git+https://github.com/rafael-arkhe/arkhe?rev=04dacb30b9c805eff2fb01d84e96df1aac0ff392#04dacb30b9c805eff2fb01d84e96df1aac0ff392"
 dependencies = [
  "blake3",
  "chrono",
@@ -405,7 +476,7 @@ dependencies = [
 [[package]]
 name = "arkhe-verify-core"
 version = "0.1.0"
-source = "git+https://github.com/rafael-arkhe/arkhe-chain.git?rev=2ba2a06f34ad1fc8d196eaa54e490bcde37bfd59#2ba2a06f34ad1fc8d196eaa54e490bcde37bfd59"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain.git?rev=c987e4efeb11b9947ac732d68aeb64458a8f2d84#c987e4efeb11b9947ac732d68aeb64458a8f2d84"
 dependencies = [
  "arkhe-core",
  "arkhe-mmr",
@@ -445,6 +516,16 @@ dependencies = [
  "ed25519-dalek",
  "hex",
  "sha2 0.10.9",
+]
+
+[[package]]
+name = "arkhe-world-model"
+version = "0.1.0"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain.git?rev=c987e4efeb11b9947ac732d68aeb64458a8f2d84#c987e4efeb11b9947ac732d68aeb64458a8f2d84"
+dependencies = [
+ "arkhe-cognition-sdk",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -626,6 +707,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "borrow-or-share"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dc0b364ead1874514c8c2855ab558056ebfeb775653e7ae45ff72f28f8f3166c"
+
+[[package]]
 name = "borsh"
 version = "1.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -767,6 +854,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "combine"
+version = "4.6.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4975c25ba6a0c525b83d1595ce81a38c8fdfe494c9d54a16d4b5509c57f8dc22"
+dependencies = [
+ "bytes",
+ "memchr",
+]
+
+[[package]]
 name = "const-oid"
 version = "0.9.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -896,6 +993,16 @@ version = "0.5.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "98b0cc327b5bc766e7fda9c9260cc0fa81b43a8e240440422dff70788e3f9ef1"
 dependencies = [
+ "crossbeam-utils",
+]
+
+[[package]]
+name = "crossbeam-deque"
+version = "0.8.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "622f3fc73690be383c7214310406f28a90e6edeadc3cea882f9d71e495b9711a"
+dependencies = [
+ "crossbeam-epoch",
  "crossbeam-utils",
 ]
 
@@ -1054,7 +1161,6 @@ dependencies = [
  "const-oid 0.9.6",
  "der_derive 0.7.3",
  "flagset",
- "pem-rfc7468",
  "zeroize",
 ]
 
@@ -1144,6 +1250,21 @@ dependencies = [
  "rustc_version",
  "syn 2.0.119",
  "unicode-xid",
+]
+
+[[package]]
+name = "derivre"
+version = "0.3.13"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2a4fbc4bbc70b71fbf8f4d9270006e8b238b91c6179f8aad06b6d25589494347"
+dependencies = [
+ "ahash",
+ "anyhow",
+ "bytemuck",
+ "bytemuck_derive",
+ "hashbrown 0.17.2",
+ "regex-syntax",
+ "strum",
 ]
 
 [[package]]
@@ -1380,6 +1501,17 @@ name = "flagset"
 version = "0.4.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b7ac824320a75a52197e8f2d787f6a38b6718bb6897a35142d749af3c0e8f4fe"
+
+[[package]]
+name = "fluent-uri"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1918b65d96df47d3591bed19c5cca17e3fa5d0707318e4b5ef2eae01764df7e5"
+dependencies = [
+ "borrow-or-share",
+ "ref-cast",
+ "serde",
+]
 
 [[package]]
 name = "fnv"
@@ -1639,6 +1771,12 @@ dependencies = [
  "spin",
  "stable_deref_trait",
 ]
+
+[[package]]
+name = "heck"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "hex"
@@ -2034,31 +2172,32 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "jni"
-version = "0.22.5"
+version = "0.22.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4248e6ad2d64f22d2571c2797765524dd5b54edb4fa77179bdee2130d85baf34"
+checksum = "5efd9a482cf3a427f00d6b35f14332adc7902ce91efb778580e180ff90fa3498"
 dependencies = [
- "android_system_properties",
  "cfg-if",
+ "combine",
  "jni-macros",
  "jni-sys",
  "log",
  "simd_cesu8",
  "thiserror 2.0.21",
- "windows-link 0.100.0",
+ "walkdir",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
 name = "jni-macros"
-version = "0.22.5"
+version = "0.22.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "672258ce91341391d5c8d2cea722d54890592df5f63c388d8316d01814fb38f9"
+checksum = "a00109accc170f0bdb141fed3e393c565b6f5e072365c3bd58f5b062591560a3"
 dependencies = [
  "proc-macro2",
  "quote",
  "rustc_version",
  "simd_cesu8",
- "syn 3.0.10",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -2162,6 +2301,23 @@ name = "litemap"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
+
+[[package]]
+name = "llguidance"
+version = "1.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "04ede1356c8ee73a0d29ef573dbeb2123a1667cfc3ebfc7e2c41346a6e92c3c8"
+dependencies = [
+ "anyhow",
+ "derivre",
+ "indexmap",
+ "rayon",
+ "referencing",
+ "regex-syntax",
+ "serde",
+ "serde_json",
+ "toktrie",
+]
 
 [[package]]
 name = "lock_api"
@@ -2459,21 +2615,12 @@ checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
 
 [[package]]
 name = "pem"
-version = "4.0.1"
+version = "4.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2562f7914a879222f3cd7641f89ed8f7f0d9784cd17252fb6ca092e7eab03560"
+checksum = "d354a98a3d1251555de99e8fdd8afda05573c31b82f59063a7b0a29b5527f120"
 dependencies = [
  "base64 0.23.1",
  "serde_core",
-]
-
-[[package]]
-name = "pem-rfc7468"
-version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "88b39c9bfcfc231068454382784bb460aae594343fb030d46e9f50a645418412"
-dependencies = [
- "base64ct",
 ]
 
 [[package]]
@@ -2787,6 +2934,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "rayon"
+version = "1.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fb39b166781f92d482534ef4b4b1b2568f42613b53e5b6c160e24cfbfa30926d"
+dependencies = [
+ "either",
+ "rayon-core",
+]
+
+[[package]]
+name = "rayon-core"
+version = "1.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "22e18b0f0062d30d4230b2e85ff77fdfe4326feb054b9783a3460d8435c8ab91"
+dependencies = [
+ "crossbeam-deque",
+ "crossbeam-utils",
+]
+
+[[package]]
 name = "redox_syscall"
 version = "0.5.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2794,6 +2961,46 @@ checksum = "ed2bf2547551a7053d6fdfafda3f938979645c44812fbfcda098faae3f1a362d"
 dependencies = [
  "bitflags 2.13.2",
 ]
+
+[[package]]
+name = "ref-cast"
+version = "1.0.27"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7e440fb4e4b4147295338efb76001ab9e4efc0e5839df2c47fc5ac2381d365c3"
+dependencies = [
+ "ref-cast-impl",
+]
+
+[[package]]
+name = "ref-cast-impl"
+version = "1.0.27"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "92ecd8964f8453721699a1ed72037b0db49ce2f5a5138486ee89bed6f67cdf3a"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "referencing"
+version = "0.29.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "40a64b3a635fad9000648b4d8a59c8710c523ab61a23d392a7d91d47683f5adc"
+dependencies = [
+ "ahash",
+ "fluent-uri",
+ "once_cell",
+ "parking_lot",
+ "percent-encoding",
+ "serde_json",
+]
+
+[[package]]
+name = "regex-syntax"
+version = "0.8.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "reqwest"
@@ -3218,6 +3425,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
+name = "same-file"
+version = "1.0.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "93fc1dc3aaa9bfed95e02e6eadabb4baf7e3078b0bd1b4d7b6b0b68378900502"
+dependencies = [
+ "winapi-util",
+]
+
+[[package]]
 name = "scale-info"
 version = "2.11.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3537,6 +3753,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "strum"
+version = "0.28.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9628de9b8791db39ceda2b119bbe13134770b56c138ec1d3af810d045c04f9bd"
+dependencies = [
+ "strum_macros",
+]
+
+[[package]]
+name = "strum_macros"
+version = "0.28.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ab85eea0270ee17587ed4156089e10b9e6880ee688791d45a905f5b1ca36f664"
+dependencies = [
+ "heck",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "subtle"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3722,6 +3959,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "toktrie"
+version = "1.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1bd80f04d68b86f1a4bf03bd4bed87b31341e74c48035697cded09d797cb1c05"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "bytemuck_derive",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "toml_datetime"
 version = "1.1.3+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3798,9 +4048,9 @@ checksum = "8df9b6e13f2d32c91b9bd719c00d1958837bc7dec474d94952798cc8e69eeec3"
 
 [[package]]
 name = "tracing"
-version = "0.1.45"
+version = "0.1.44"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9261c4c33832b1ab2d4467efefbcb48b616461db0bc85dbbb398ef8058d71e77"
+checksum = "63e71662fa4b2a2c3a26f570f037eb95bb1f85397f3cd8076caed2f026a6d100"
 dependencies = [
  "pin-project-lite",
  "tracing-attributes",
@@ -3928,6 +4178,16 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "walkdir"
+version = "2.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b42e295b7452c4604982280d8586001fcad9b8b201cac67bca9771e7a7475403"
+dependencies = [
+ "same-file",
+ "winapi-util",
+]
 
 [[package]]
 name = "want"
@@ -4098,6 +4358,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "72069c3113ab32ab29e5584db3c6ec55d416895e60715417b5b883a357c3e471"
 
 [[package]]
+name = "winapi-util"
+version = "0.1.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
+dependencies = [
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "windows-core"
 version = "0.62.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4137,12 +4406,6 @@ name = "windows-link"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
-
-[[package]]
-name = "windows-link"
-version = "0.100.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9b39de7c7fe78858b0144c50c3fc000bab3be17d5e9b85b1053871693c7f7415"
 
 [[package]]
 name = "windows-link"
@@ -4465,3 +4728,7 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[patch.unused]]
+name = "arkhe-mmr"
+version = "0.3.0"
