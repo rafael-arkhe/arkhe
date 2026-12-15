@@ -47,7 +47,11 @@
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 
+#[cfg(feature = "agi-invariants")]
+pub mod agi_invariants;
 pub mod attestation;
+#[cfg(feature = "c2pa")]
+pub mod c2pa;
 pub mod cbor;
 pub mod encoding;
 pub mod error;
@@ -55,18 +59,32 @@ pub mod hash;
 pub mod merkle;
 pub mod mmr;
 pub mod ovb;
+#[cfg(feature = "policy")]
+pub mod policy;
 pub mod pqc;
 pub mod quorum;
 pub mod set;
 pub mod signature;
 pub mod wasm;
 
+#[cfg(feature = "agi-invariants")]
+pub use agi_invariants::{
+    fixed_point_scale, kill_switch_allows_actuation, kill_switch_decide_reserve,
+    validate_contracting_step, validate_perturbed_state, validate_rsi_step_delta, validate_state,
+    validate_transition, verdict_label,
+};
 pub use arkhe_mmr::{ConsistencyProof as MmrConsistencyProof, InclusionProof as MmrInclusionProof};
 pub use arkhe_verify_primitives::{MmrProfile, MmrProfilePolicy};
 pub use attestation::{
     attestation_subject, attestation_subject_for_suite, verify_parsed_attestation_inner,
     Attestation, AttestationConsistencyProof, AttestationReport, ATTESTATION_DOMAIN,
     ATTESTATION_DOMAIN_V2_PQC,
+};
+#[cfg(feature = "c2pa")]
+pub use c2pa::{
+    build_c2pa_signing_payload, canonicalize_c2pa_claim, verify_c2pa_claim_signature_inner,
+    C2paEnvelope, C2paSigner, C2paTrustRootEntry, C2paTrustRoots, C2paVerificationReport,
+    C2PA_DOMAIN, C2PA_PROFILE,
 };
 pub use encoding::{TrustRoot, WitnessJson};
 pub use error::VerifyError;
@@ -79,24 +97,29 @@ pub use merkle::{merkle_root_from_leaves, verify_consistency_inner, verify_inclu
 pub use mmr::{
     arkhe_mmr_at_1_size, bag_arkhe_mmr_at_1_peaks, compute_arkhe_mmr_at_1_peaks,
     compute_arkhe_mmr_at_1_root, compute_mmr_peaks, compute_mmr_root,
-    verify_arkhe_mmr_at_1_checkpoint_inner, verify_arkhe_mmr_at_1_peaks_inner,
-    verify_mmr_consistency, verify_mmr_consistency_v2_inner, verify_mmr_consistency_v2_with_policy,
-    verify_mmr_inclusion_v2_inner, verify_mmr_inclusion_v2_with_policy,
-    verify_ovb_mmr_consistency_with_policy, verify_wormgraph_mmr_at_1_with_policy,
-    ArkheMmrAt1Checkpoint, ARKHE_MMR_AT_1_PROFILE_DIGEST_HEX, ARKHE_MMR_AT_1_PROFILE_ID,
-    ARKHE_MMR_AT_1_PROFILE_VERSION,
+    verify_arkhe_mmr_at_1_checkpoint_inner, verify_arkhe_mmr_at_1_checkpoint_with_policy,
+    verify_arkhe_mmr_at_1_peaks_inner, verify_mmr_consistency, verify_mmr_consistency_v2_inner,
+    verify_mmr_consistency_v2_with_policy, verify_mmr_inclusion_v2_inner,
+    verify_mmr_inclusion_v2_with_policy, verify_ovb_mmr_consistency_with_policy,
+    verify_wormgraph_mmr_at_1_with_policy, ArkheMmrAt1Checkpoint,
+    ARKHE_MMR_AT_1_PROFILE_DIGEST_HEX, ARKHE_MMR_AT_1_PROFILE_ID, ARKHE_MMR_AT_1_PROFILE_VERSION,
 };
 pub use ovb::{
-    build_custom_ovb_bundle, build_demo_ovb_bundle, build_ovb_bundle_with_signer,
-    pack_ovb_bundle_inner, tamper_ovb_receipt_byte_inner, verify_ovb_bundle_inner,
-    verify_ovb_bundle_with_locale_inner, verify_ovb_bundle_with_trust_root_inner, OvbArtifactInput,
-    OvbArtifactSpec, OvbBundleSpec, OvbCheckReport, OvbCustomBundleSpec, OvbMetadata,
-    OvbPhaseReport, OvbPolicySpec, OvbReceiptSpec, OvbReceiptSummary, OvbVerdictKind,
-    OvbVerificationReport,
+    build_custom_ovb_bundle, build_demo_ovb_bundle, build_ovb_bundle_with_context_signer,
+    build_ovb_bundle_with_signer, pack_ovb_bundle_inner, tamper_ovb_receipt_byte_inner,
+    verify_ovb_bundle_inner, verify_ovb_bundle_with_locale_inner,
+    verify_ovb_bundle_with_trust_root_inner, OvbArtifactInput, OvbArtifactSpec, OvbBundleSpec,
+    OvbCheckReport, OvbCustomBundleSpec, OvbMetadata, OvbPhaseReport, OvbPolicySpec,
+    OvbReceiptSpec, OvbReceiptSummary, OvbVerdictKind, OvbVerificationReport,
 };
+#[cfg(feature = "policy")]
+pub use policy::{evaluate_policy_bytes, PolicyRequest, TrustedPolicyContext};
 #[cfg(not(target_arch = "wasm32"))]
 pub use pqc::generate_mldsa65_keypair;
-pub use pqc::{verify_mldsa65_inner, ML_DSA_65_SIG_LEN, ML_DSA_65_SK_LEN};
+pub use pqc::{
+    verify_mldsa65_inner, verify_mldsa65_inner_with_context, ContextPolicy, ML_DSA_65_SIG_LEN,
+    ML_DSA_65_SK_LEN,
+};
 pub use quorum::{
     check_witness_quorum_count, count_valid_witnesses, count_valid_witnesses_for_suite,
     verify_witness_quorum_for_suite_inner, verify_witness_quorum_inner, QUORUM_MIN,

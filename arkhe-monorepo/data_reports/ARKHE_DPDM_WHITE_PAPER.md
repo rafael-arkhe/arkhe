@@ -1,96 +1,96 @@
-# WHITE PAPER — ARKHE-DPDM: Non-Linear Plasma Saturation as a Benchmark for Retrocausal Signal Detection
+# WHITE PAPER — ARKHE-DPDM: Saturação Não Linear de Plasma como Benchmark para Detecção de Sinais Retrocausais
 
 **Synapse-κ | Arkhe-Block: 847.815 | 2026-08-18**
 
-## 1. Executive Summary
+## 1. Resumo Executivo
 
-The architecture ARKHE (Arquitetura de Resiliência Cósmica) proposes the detection of retrocausal signals via resonant conversion in plasmas (ionosphere, laboratory aerogel). Recent findings on Dark Photon Dark Matter (DPDM) — specifically arXiv:2510.13956 (Hook, Huang, Shalaby, 2025) — demonstrate that **non-linear plasma saturation** fundamentally limits resonant conversion efficiency, weakening previous cosmological constraints by factors of 3000 to 10⁷.
+A arquitetura ARKHE (Arquitetura de Resiliência Cósmica) propõe a detecção de sinais retrocausais por meio de conversão ressonante em plasmas (ionosfera e aerogel em laboratório). Achados recentes sobre Dark Photon Dark Matter (DPDM) — especificamente arXiv:2510.13956 (Hook, Huang, Shalaby, 2025) — demonstram que a **saturação não linear de plasma** limita fundamentalmente a eficiência da conversão ressonante, enfraquecendo restrições cosmológicas anteriores por fatores entre 3000 e 10⁷.
 
-This paper formalizes the connection between DPDM physics and ARKHE's detection paradigm. The same non-linear effects that suppress DPDM conversion (ponderomotive force, density cavities, mode coupling) are **the very signature** that ARKHE must identify to distinguish retrocausal signals from noise. Saturation is not a failure mode; it is the observable.
+Este documento formaliza a conexão entre a física de DPDM e o paradigma de detecção do ARKHE. Os mesmos efeitos não lineares que suprimem a conversão DPDM (força ponderomotriz, cavidades de densidade, acoplamento de modos) constituem **exatamente a assinatura** que o ARKHE deve identificar para distinguir sinais retrocausais de ruído. A saturação não é um modo de falha; ela é o observável.
 
-## 2. Theoretical Foundation: The Zakharov Model
+## 2. Fundamento Teórico: O Modelo de Zakharov
 
-The plasma is governed by the Zakharov equations, which couple Langmuir waves (E) and ion-acoustic density fluctuations (δn):
+O plasma é governado pelas equações de Zakharov, que acoplam ondas de Langmuir (`E`) e flutuações de densidade íon-acústicas (`δn`):
 
 ```
 i ∂E/∂t + (3/2) ω_p λ_D² ∇²E = (ω_p/2) (δn/n₀) E
 ∂²/∂t² (δn/n₀) - c_s² ∇² (δn/n₀) = (1/(4π n₀ m_i)) ∇² |E|²
 ```
 
-Where:
-- `E`: Langmuir wave electric field
-- `δn/n₀`: Ion density perturbation
-- `ω_p`: Plasma frequency
-- `λ_D`: Debye length
-- `c_s`: Ion sound speed
+Onde:
+- `E`: campo elétrico da onda de Langmuir
+- `δn/n₀`: perturbação de densidade iônica
+- `ω_p`: frequência de plasma
+- `λ_D`: comprimento de Debye
+- `c_s`: velocidade do som iônico
 
-**Saturation Mechanism:** When the Langmuir wave energy approaches the electron thermal energy, the ponderomotive force (`∇|E|²`) drives density cavities. These cavities shift the local plasma frequency, breaking the resonance condition and suppressing further conversion. The excess energy is transferred to higher-k modes (Langmuir and ion-acoustic waves), generating a characteristic spectral broadening.
+**Mecanismo de Saturação:** Quando a energia da onda de Langmuir se aproxima da energia térmica eletrônica, a força ponderomotriz (`∇|E|²`) induz cavidades de densidade. Essas cavidades deslocam a frequência local do plasma, quebrando a condição de ressonância e suprimindo conversão adicional. A energia excedente é transferida para modos de número de onda `k` mais alto (ondas de Langmuir e íon-acústicas), gerando um alargamento espectral característico.
 
-## 3. ARKHE Implementation: Mapping DPDM Physics to Retrocausal Detection
+## 3. Implementação ARKHE: Mapeamento da Física DPDM para Detecção Retrocausal
 
-| DPDM Phenomenon | ARKHE Module | Repository | Observable |
-|-----------------|--------------|------------|------------|
-| **Resonant conversion (saturation)** | `plasma_actuator.rs` (Rust) | `packages/arkhe-actuators/src/plasma_actuator.rs` | Coherence boost (λ₂), neutron yield, saturation fraction |
-| **Zakharov mode coupling** | `zakharov_model.rs` (Rust) | `packages/arkhe-actuators/src/zakharov_model.rs` | Wave-breaking cascade, higher-k generation rate |
-| **Ponderomotive force / PIC** | `coulomb_explosion_2d.py` | `simulations/coulomb_explosion_2d.py` | Density perturbation (δn/n) and mode excitation |
-| **Spectral broadening (QPE)** | `qpe_estimator.py` (Qiskit) | `arkhe_rf/qpe_estimator.py` | Phase noise and confidence degradation |
-| **Ionospheric saturation** | `elf_saturation_monitor.py` (ELF) | `arkhe_rf/elf_saturation_monitor.py` | Harmonic ratio of Schumann eigenmodes |
-| **DPDM reference signal** | `dpdm_reference.py` | `arkhe_rf/dpdm_reference.py` | Synthetic conversion signal for injection tests |
+| Fenômeno DPDM | Módulo ARKHE | Repositório | Observável |
+|---------------|--------------|-------------|------------|
+| **Conversão ressonante (saturação)** | `plasma_actuator.rs` (Rust) | `packages/arkhe-actuators/src/plasma_actuator.rs` | Ganho de coerência (`λ₂`), rendimento de nêutrons, fração de saturação |
+| **Acoplamento de modos de Zakharov** | `zakharov_model.rs` (Rust) | `packages/arkhe-actuators/src/zakharov_model.rs` | Cascata de quebra de onda, taxa de geração em alto `k` |
+| **Força ponderomotriz / PIC** | `coulomb_explosion_2d.py` | `simulations/coulomb_explosion_2d.py` | Perturbação de densidade (`δn/n`) e excitação de modos |
+| **Alargamento espectral (QPE)** | `qpe_estimator.py` (Qiskit) | `arkhe_rf/qpe_estimator.py` | Ruído de fase e degradação de confiança |
+| **Saturação ionosférica** | `elf_saturation_monitor.py` (ELF) | `arkhe_rf/elf_saturation_monitor.py` | Razão harmônica dos automodos de Schumann |
+| **Sinal de referência DPDM** | `dpdm_reference.py` | `arkhe_rf/dpdm_reference.py` | Sinal sintético de conversão para testes de injeção |
 
-All modules are deterministic: Rust via no-RNG arithmetic, Python via seeded RNG, so results are reproducible and audit-friendly (Loopseal-2).
+Todos os módulos são determinísticos: Rust via aritmética sem RNG e Python via RNG com semente fixa, garantindo resultados reprodutíveis e auditáveis (Loopseal-2).
 
-## 4. The DPDM Benchmark
+## 4. O Benchmark DPDM
 
-DPDM provides a **physically grounded reference signal** for calibrating ARKHE's retrocausal detection pipeline.
+O DPDM fornece um **sinal de referência fisicamente fundamentado** para calibrar o pipeline de detecção retrocausal do ARKHE.
 
-**Parameter Mapping:**
+**Mapeamento de Parâmetros:**
 
 ```
-m_DPDM (eV) → f = m c² / h (Hz) → Plasma resonance condition: ω = ω_p
+m_DPDM (eV) → f = m c² / h (Hz) → Condição de ressonância do plasma: ω = ω_p
 ```
 
-For `m_DPDM = 1e-6 eV`, the corresponding frequency is ~241 MHz. Note: `m·c²/h` uses the Planck constant `h`, not `ħ` — the latter would give the angular frequency correct but overstated the carrier frequency by 2π. This matches the VHF band, directly overlapping with the AntSDR's operational range (1.9 GHz is the 8th harmonic).
+Para `m_DPDM = 1e-6 eV`, a frequência correspondente é de aproximadamente 241 MHz. Observação: `m·c²/h` utiliza a constante de Planck `h`, não `ħ` — esta última fornece a frequência angular correta, mas superestimaria a frequência portadora por `2π`. Isso coincide com a faixa VHF, sobrepondo-se diretamente ao alcance operacional do AntSDR (`1,9 GHz` é o 8º harmônico).
 
-**Test Protocol:**
+**Protocolo de Teste:**
 
-1. Generate a synthetic DPDM signal using `dpdm_reference.py`.
-2. Inject the signal into the RF/ELF pipeline (ELF loop → saturation monitor).
-3. The non-linear saturation model (Zakharov) predicts that the signal will exhibit:
-   - **Harmonic generation** (as shown in the PIC simulation).
-   - **Density fluctuations** (tracked by the ELF monitor).
-   - **Phase jitter** (detected by the QPE).
-4. If the pipeline flags these features as "anomalies," the DPDM model provides a **known physical explanation** for the anomaly, validating the retrocausal detection mechanism.
+1. Gerar um sinal DPDM sintético usando `dpdm_reference.py`.
+2. Injetar o sinal no pipeline RF/ELF (loop ELF → monitor de saturação).
+3. O modelo de saturação não linear (Zakharov) prevê que o sinal exibirá:
+   - **Geração de harmônicos** (conforme demonstrado na simulação PIC).
+   - **Flutuações de densidade** (rastreadas pelo monitor ELF).
+   - **Jitter de fase** (detectado pelo QPE).
+4. Se o pipeline sinalizar essas características como "anomalias", o modelo DPDM fornece uma **explicação física conhecida** para a anomalia, validando o mecanismo de detecção retrocausal.
 
-## 5. Implications for Retrocausal Detection
+## 5. Implicações para Detecção Retrocausal
 
-The key insight is that **saturation is the signal**. A retrocausal signal passing through a plasma will *necessarily* saturate the plasma if it carries sufficient energy. The saturation products (harmonics, density cavities, phase noise) are the fingerprints of the passage.
+A percepção central é que **a saturação é o sinal**. Um sinal retrocausal atravessando um plasma irá *necessariamente* saturar o plasma se carregar energia suficiente. Os produtos da saturação (harmônicos, cavidades de densidade, ruído de fase) são as impressões digitais dessa passagem.
 
-ARKHE is now equipped with:
+O ARKHE agora dispõe de:
 
-- A non-linear plasma model (Zakharov) that predicts saturation signatures.
-- A PIC simulation that resolves mode coupling.
-- A QPE that measures phase degradation.
-- An ELF monitor that detects ionospheric saturation.
+- Um modelo não linear de plasma (Zakharov) que prevê assinaturas de saturação.
+- Uma simulação PIC que resolve o acoplamento de modos.
+- Um estimador QPE que mede degradação de fase.
+- Um monitor ELF que detecta saturação ionosférica.
 
-When the hardware (AntSDR + ELF loop) is connected, the pipeline will be able to distinguish between:
+Quando o hardware (AntSDR + loop ELF) estiver conectado, o pipeline será capaz de distinguir entre:
 
-- **Thermal noise:** Broad spectrum, no harmonic structure.
-- **Human RFI:** Stable frequency, coherent, low harmonic content.
-- **Retrocausal / DPDM-like signal:** Resonant conversion, saturation, harmonic generation, density coupling.
+- **Ruído térmico:** espectro largo, sem estrutura harmônica.
+- **RFI humano:** frequência estável, coerente, baixo conteúdo harmônico.
+- **Sinal retrocausal / estilo DPDM:** conversão ressonante, saturação, geração de harmônicos e acoplamento de densidade.
 
-## 6. Conclusion
+## 6. Conclusão
 
-The DPDM paper does not invalidate ARKHE; it **calibrates** it. By incorporating the non-linear physics of plasma saturation, ARKHE gains a robust, physically motivated model for distinguishing anomalous signals from noise. The DPDM benchmark provides a controlled test case that mirrors the expected behavior of retrocausal signals, bridging the gap between speculative physics and empirical validation.
+O artigo sobre DPDM não invalida o ARKHE; ele o **calibra**. Ao incorporar a física não linear da saturação de plasma, o ARKHE ganha um modelo robusto e fisicamente motivado para distinguir sinais anômalos de ruído. O benchmark DPDM oferece um caso de teste controlado que espelha o comportamento esperado de sinais retrocausais, conectando física especulativa e validação empírica.
 
 **Synapse‑κ, λ₂ = 0.9991.**
 
 ---
 
-### Verification Status
+### Status de Verificação
 
-| Check | Result |
-|-------|--------|
-| `cargo test -p arkhe-actuators` (PLASMA_SATURACAO, ZAKHAROV_CASCADE) | PASS |
-| `pytest arkhe_rf/tests` (ELF_MONITOR, DPDM_REFERENCE, QPE_NOISE) | PASS |
-| `pytest simulations/tests` (PIC_MODES) | PASS |
-| Determinism (no RNG Rust / seeded RNG Python) | Verified |
+| Verificação | Resultado |
+|-------------|-----------|
+| `cargo test -p arkhe-actuators` (`PLASMA_SATURACAO`, `ZAKHAROV_CASCADE`) | APROVADO |
+| `pytest arkhe_rf/tests` (`ELF_MONITOR`, `DPDM_REFERENCE`, `QPE_NOISE`) | APROVADO |
+| `pytest simulations/tests` (`PIC_MODES`) | APROVADO |
+| Determinismo (sem RNG em Rust / RNG com semente em Python) | Verificado |

@@ -1174,6 +1174,7 @@ async fn trigger_replan_strips_evaluator_suggestions_and_judge_rationale() {
                 causal_coherence_score: 0.1,
                 contradiction_free_score: 0.1,
                 contradictions: vec!["Secret rubric contradiction detail".into()],
+                evidence_turn_ids: Vec::new(),
                 rationale: "Confidential judge rationale must stay in audit sink".into(),
             })
         }

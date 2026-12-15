@@ -46,39 +46,9 @@ import {
 } from './trust-root-validation-cache';
 import type { TrustRootValidation, VerifyApi } from './verify-adapter';
 
-const VALIDATION_DEBOUNCE_MS = 250;
-const trustRootValidationCache = new WeakMap<VerifyApi, Map<string, TrustRootValidation>>();
-
-export function getCachedTrustRootValidation(
-  api: VerifyApi,
-  trustRootJson: string,
-): TrustRootValidation | undefined {
-  return trustRootValidationCache.get(api)?.get(trustRootJson);
-}
-
-export function setCachedTrustRootValidation(
-  api: VerifyApi,
-  trustRootJson: string,
-  validation: TrustRootValidation,
-): void {
-  let map = trustRootValidationCache.get(api);
-  if (!map) {
-    map = new Map<string, TrustRootValidation>();
-    trustRootValidationCache.set(api, map);
-  }
-  map.set(trustRootJson, validation);
-}
-
-export function isAbortLikeError(error: unknown): boolean {
-  if (error instanceof Error && error.name === 'AbortError') {
-    return true;
-  }
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'code' in error &&
-    (error as { code?: unknown }).code === 'worker-aborted'
-  );
+interface TrustRootInlineError {
+  message: string;
+  origin: 'localized' | 'wasm';
 }
 
 export interface PendingDropzoneTrustRoot {
@@ -119,38 +89,6 @@ export interface TrustRootSelectorProps {
 }
 
 type InlineMode = 'none' | 'save-import' | 'save-manual' | 'create-new' | 'rename';
-
-const trustRootValidationCache = new WeakMap<VerifyApi, Map<string, TrustRootValidation>>();
-
-export function getCachedTrustRootValidation(
-  api: VerifyApi,
-  trustRootJson: string,
-): TrustRootValidation | undefined {
-  return trustRootValidationCache.get(api)?.get(trustRootJson);
-}
-
-export function setCachedTrustRootValidation(
-  api: VerifyApi,
-  trustRootJson: string,
-  validation: TrustRootValidation,
-): void {
-  let apiCache = trustRootValidationCache.get(api);
-  if (!apiCache) {
-    apiCache = new Map<string, TrustRootValidation>();
-    trustRootValidationCache.set(api, apiCache);
-  }
-  apiCache.set(trustRootJson, validation);
-}
-
-export function isAbortLikeError(error: unknown): boolean {
-  return (
-    (error instanceof Error && error.name === 'AbortError') ||
-    (typeof error === 'object' &&
-      error !== null &&
-      'code' in error &&
-      (error as { code?: unknown }).code === 'worker-aborted')
-  );
-}
 
 function parseFallbackKeyFingerprints(json: string): string[] {
   try {
@@ -319,29 +257,21 @@ export function TrustRootSelector({
       return;
     }
 
-    const seq = ++validationSeqRef.current;
-    let cancelled = false;
-    let controller: AbortController | null = null;
     setAutoValidating(true);
     let cancelled = false;
     let activeController: AbortController | null = null;
     const timerId = setTimeout(() => {
-      if (cancelled || validationSeqRef.current !== seq) return;
+      if (cancelled) return;
       const controller = new AbortController();
       activeController = controller;
       void validateTrustRootManaged(verifyApi, trustRootJson, { signal: controller.signal }).then(
         (result) => {
-          if (cancelled || controller.signal.aborted || validationSeqRef.current !== seq) return;
+          if (cancelled || controller.signal.aborted) return;
           setAutoValidation(result);
           setAutoValidating(false);
         },
         (error: unknown) => {
-          if (
-            cancelled ||
-            controller.signal.aborted ||
-            isAbortError(error) ||
-            validationSeqRef.current !== seq
-          ) {
+          if (cancelled || controller.signal.aborted || isAbortError(error)) {
             return;
           }
           setAutoValidation({
@@ -382,7 +312,7 @@ export function TrustRootSelector({
   const [inlineMode, setInlineMode] = useState<InlineMode>('none');
   const [draftName, setDraftName] = useState('');
   const [pendingImportJson, setPendingImportJson] = useState<string | null>(null);
-  const [inlineError, setInlineError] = useState<string | null>(null);
+  const [inlineError, setInlineError] = useState<TrustRootInlineError | null>(null);
 
   const isDirty = trustRootJson !== activeProfile.trustRootJson;
 
@@ -405,7 +335,7 @@ export function TrustRootSelector({
       setInlineError(null);
       const readResult = await readTrustRootImportFile(file, catalog);
       if (!readResult.ok) {
-        setInlineError(readResult.error);
+        setInlineError({ message: readResult.error, origin: 'localized' });
         if (collapsible) setExpanded(true);
         return;
       }
@@ -414,12 +344,20 @@ export function TrustRootSelector({
         try {
           const check = await onValidateImportJson(readResult.text);
           if (!check.ok) {
-            setInlineError(check.error || picker.importValidationFailed);
+            setInlineError(
+              check.error
+                ? { message: check.error, origin: 'wasm' }
+                : { message: picker.importValidationFailed, origin: 'localized' },
+            );
             if (collapsible) setExpanded(true);
             return;
           }
         } catch (error: unknown) {
-          setInlineError(error instanceof Error ? error.message : picker.importValidationFailed);
+          setInlineError(
+            error instanceof Error && error.message
+              ? { message: error.message, origin: 'wasm' }
+              : { message: picker.importValidationFailed, origin: 'localized' },
+          );
           if (collapsible) setExpanded(true);
           return;
         }
@@ -491,7 +429,7 @@ export function TrustRootSelector({
   const handleConfirmInline = useCallback(() => {
     const trimmed = draftName.trim();
     if (trimmed === '') {
-      setInlineError(picker.emptyNameError);
+      setInlineError({ message: picker.emptyNameError, origin: 'localized' });
       return;
     }
 
@@ -666,7 +604,11 @@ export function TrustRootSelector({
 
       {inlineError && (
         <p className={styles.error} role="alert" data-testid="trust-root-inline-error">
-          {inlineError}
+          {inlineError.origin === 'wasm' ? (
+            <DiagnosticText message={inlineError.message} />
+          ) : (
+            inlineError.message
+          )}
         </p>
       )}
 

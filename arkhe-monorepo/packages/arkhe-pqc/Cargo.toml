@@ -5,8 +5,12 @@ edition = "2021"
 description = "Quantum-safe cryptography layer: FIPS 203 ML-KEM + FIPS 204 ML-DSA in pure Rust"
 license = "MIT OR Apache-2.0"
 
+[features]
+default = []
+
 [dependencies]
-arkhe-pqc-core = { workspace = true, default-features = false, features = ["sign", "kem", "ml-dsa-87"] }
+arkhe-pqc-core = { workspace = true, default-features = false, features = ["sign", "kem", "ml-dsa-65"] }
+arkhe-verify-primitives = { workspace = true, features = ["ml-dsa-65"] }
 sha2 = "0.10"
 
 [lints]

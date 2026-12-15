@@ -12,7 +12,7 @@ SAFETY_OBJS := zeno_veto.o observador_primordial.o metatron_observer_bridge.o
 SAFETY_HEADERS := safety_kernel_contract.h zeno_veto.h observador_primordial.h
 
 .PHONY: test test-v5 test-v5_1 lint clean demo demo-v5_1 preflight bootstrap \
-	safety-check-headers test-safety clean-safety
+	safety-check-headers test-safety test-safety-tsan clean-safety
 
 preflight:
 	python3 tools/scripts/dev_bootstrap.py --check-only
@@ -78,5 +78,9 @@ test-safety: $(SAFETY_LIB) safety-check-headers
 	/tmp/test_metatron
 	/tmp/test_bridge
 
+test-safety-tsan:
+	$(CC) $(CPPFLAGS) $(CFLAGS) -fsanitize=thread -Wno-tsan -pthread -DOBSERVADOR_CONCURRENCY_TEST observador_primordial.c -o /tmp/test_obs_tsan $(LDLIBS)
+	/tmp/test_obs_tsan
+
 clean-safety:
-	rm -f $(SAFETY_LIB) $(SAFETY_OBJS) /tmp/test_zeno /tmp/test_obs /tmp/test_metatron /tmp/test_bridge
+	rm -f $(SAFETY_LIB) $(SAFETY_OBJS) /tmp/test_zeno /tmp/test_obs /tmp/test_metatron /tmp/test_bridge /tmp/test_obs_tsan

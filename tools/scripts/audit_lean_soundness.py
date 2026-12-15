@@ -30,6 +30,17 @@ import sys
 import time
 from pathlib import Path
 
+_SCRIPT_DIR = Path(__file__).resolve().parent
+if str(_SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPT_DIR))
+
+from verify_lake_module_coverage import (  # noqa: E402
+    discover_package_lean_files,
+    find_lean_binary,
+    has_lakefile,
+    resolve_lake_module_plan,
+)
+
 ROOT = Path(__file__).resolve().parents[2]
 ALLOWED_AXIOMS = frozenset({"propext", "Classical.choice", "Quot.sound"})
 
@@ -118,18 +129,6 @@ def _display_path(path: Path, root: Path) -> str:
         return path.as_posix()
 
 
-def discover_package_lean_files(pkg_dir: Path) -> list[Path]:
-    """Return sorted ``.lean`` proof files inside ``pkg_dir`` (excluding ``.lake``)."""
-    files: list[Path] = []
-    for path in sorted(pkg_dir.rglob("*.lean")):
-        if ".lake" in path.parts:
-            continue
-        if path.name == "lakefile.lean":
-            continue
-        files.append(path)
-    return files
-
-
 def scan_files_for_unsound_syntax(files: list[Path], root: Path) -> list[str]:
     """Scan ``files`` for forbidden keywords and vacuous ``: True`` theorems."""
     failures: list[str] = []
@@ -162,20 +161,59 @@ def audit_kernel_axioms(pkg_dir: Path, files: list[Path]) -> tuple[list[str], st
     """Audit all built declarations in ``pkg_dir`` via kernel environment inspection.
 
     Reuses prebuilt ``.olean`` artifacts from ``lake build`` via
-    ``lake env lean --stdin``.
+    ``lake env lean --stdin`` and fails if any discovered non-nested ``.lean``
+    file lacks a built ``.olean`` artifact.
     """
-    olean_root = pkg_dir / ".lake" / "build" / "lib" / "lean"
+    pkg_root = pkg_dir.resolve()
+    olean_root = pkg_root / ".lake" / "build" / "lib" / "lean"
+
+    planned_by_file: dict[Path, tuple[str, Path]] | None = None
+    if has_lakefile(pkg_root) and find_lean_binary() is not None:
+        try:
+            planned_by_file = {
+                mod.lean_file.resolve(): (mod.name, mod.olean_file.resolve())
+                for mod in resolve_lake_module_plan(pkg_root)
+            }
+        except RuntimeError:
+            planned_by_file = None
+
     modules: list[str] = []
+    missing_oleans: list[tuple[str, str, Path]] = []
     for lean_file in files:
-        rel = lean_file.resolve().relative_to(pkg_dir.resolve())
-        olean_path = olean_root / rel.with_suffix(".olean")
+        resolved_file = lean_file.resolve()
+        rel_display = _display_path(resolved_file, pkg_root)
+        if planned_by_file is not None and resolved_file in planned_by_file:
+            mod_name, olean_path = planned_by_file[resolved_file]
+        else:
+            rel = resolved_file.relative_to(pkg_root)
+            mod_name = _module_name_for_file(pkg_root, resolved_file)
+            olean_path = olean_root / rel.with_suffix(".olean")
+
         if olean_path.exists():
-            modules.append(_module_name_for_file(pkg_dir, lean_file))
+            modules.append(mod_name)
+        else:
+            missing_oleans.append((mod_name, rel_display, olean_path))
+
+    if missing_oleans:
+        errors = [
+            f"{rel_display}: missing built .olean artifact for module '{mod_name}' "
+            f"(expected {olean_path}; ensure it is included in lakefile defaultTargets "
+            "or imported by a built target and run `lake build`)"
+            for mod_name, rel_display, olean_path in missing_oleans
+        ]
+        if not modules:
+            errors.insert(
+                0,
+                f"{pkg_dir}: no built .olean modules found under {olean_root} "
+                "(run `lake build` before auditing kernel axioms)",
+            )
+        return errors, ""
 
     if not modules:
         return [
-            f"{pkg_dir}: no built .olean modules found under {olean_root} "
-            "(run `lake build` before auditing kernel axioms)"
+            f"{pkg_dir}: missing built .olean artifact for module '{mod}' ({rel.as_posix()}); "
+            "ensure the file is reachable from lakefile.toml defaultTargets and run `lake build`"
+            for mod, rel in missing_oleans
         ], ""
 
     import_lines = ["import Lean"] + [f"import {mod}" for mod in modules]
