@@ -456,9 +456,9 @@ export const PT_PT: MessageCatalog = {
       sampleUploadButton: 'Carregar o seu .ovb',
       dropHint: 'Arraste outro ficheiro .ovb para esta área ou utilize os controlos ao lado',
       receiptsUnit: 'recibos',
-      cancelButton: 'Cancelar',
       reverifyButton: 'Re-verificar pacote',
       loadAnotherButton: 'Carregar outro .ovb',
+      cancelButton: 'Cancelar',
       dismissErrorAriaLabel: 'Fechar alerta',
       diagnosticDocsAriaLabel: (code: string) =>
         `Abrir documentação de ${code} (abre num novo separador)`,
@@ -1076,6 +1076,13 @@ export const PT_PT: MessageCatalog = {
       newProfileButton: 'Novo perfil',
       builtInSectionTitle: 'Predefinições integradas',
       readOnlyBadge: 'Só de leitura',
+      inspectJsonButton: 'Inspeccionar JSON',
+      hideJsonButton: 'Ocultar JSON',
+      readOnlyNotice: 'As predefinições integradas não podem ser editadas directamente.',
+      readOnlyJsonLabel: (profileName: string) =>
+        `JSON só de leitura da raiz de confiança de ${profileName}`,
+      duplicateAsCustomButton: 'Duplicar como perfil personalizado',
+      duplicateProfileName: (sourceName: string) => `${sourceName} (Personalizado)`,
       customSectionTitle: 'Perfis personalizados',
       savedCount: (count: number) => (count === 1 ? '1 guardado' : `${count} guardados`),
       emptyCustomMessage:

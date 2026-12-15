@@ -187,6 +187,8 @@ a = { path = "../a" }
             """
 [workspace]
 members = [".", "./", "./.", ""]
+exclude = ["./ignored"]
+resolver = "2"
 
 [package]
 name = "isolated-app"
@@ -207,6 +209,52 @@ version = "0.1.0"
         watched = cac.resolve_cargo_watched_paths(self.root, ["isolated/Cargo.toml"])
         self.assertIn("isolated/**", watched)
         self.assertIn("crates/dep/**", watched)
+
+    def test_patch_path_overrides_watched_for_remote_deps(self) -> None:
+        self._write(
+            "release/Cargo.toml",
+            """
+[package]
+name = "release"
+version = "0.1.0"
+
+[workspace]
+resolver = "2"
+
+[dependencies]
+remote-crate = { git = "https://example.com/repo.git", rev = "0123456789abcdef" }
+
+[patch."https://example.com/other"]
+patched-local = { path = "../crates/patched-local" }
+""",
+        )
+        self._write(
+            "crates/patched-local/Cargo.toml",
+            """
+[package]
+name = "patched-local"
+version = "0.1.0"
+
+[dev-dependencies]
+leaf = { path = "../leaf" }
+""",
+        )
+        self._write(
+            "crates/leaf/Cargo.toml",
+            """
+[package]
+name = "leaf"
+version = "0.1.0"
+""",
+        )
+        res = cac.detect_changes(
+            self.root,
+            ["release/Cargo.toml"],
+            [],
+            changed_files=["crates/leaf/src/lib.rs"],
+        )
+        self.assertTrue(res.affected)
+        self.assertEqual(res.matched_files, ["crates/leaf/src/lib.rs"])
 
     def test_fail_open_events_and_invalid_base_sha(self) -> None:
         self._write(
@@ -398,6 +446,36 @@ class TestArkheRepoManifests(unittest.TestCase):
         )
         self.assertTrue(res.affected)
         self.assertEqual(res.matched_files, ["safe-core-monorepo/crates/arkhe-pqc-core/src/lib.rs"])
+
+    def test_workspace_dot_member_does_not_crash(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            ws_dir = root / "isolated-ws"
+            ws_dir.mkdir(parents=True)
+            (ws_dir / "Cargo.toml").write_text(
+                """
+[workspace]
+members = ["."]
+
+[package]
+name = "isolated-pkg"
+version = "0.1.0"
+
+[dependencies]
+dep = { path = "../dep" }
+""",
+                encoding="utf-8",
+            )
+            dep_dir = root / "dep"
+            dep_dir.mkdir(parents=True)
+            (dep_dir / "Cargo.toml").write_text(
+                '[package]\nname = "dep"\nversion = "0.1.0"\n',
+                encoding="utf-8",
+            )
+
+            watched = cac.resolve_cargo_watched_paths(root, ["isolated-ws/Cargo.toml"])
+            self.assertIn("isolated-ws/**", watched)
+            self.assertIn("dep/**", watched)
 
     def test_build_verify_wasm_includes_transitive_pqc_core_and_mmr(self) -> None:
         for changed in (

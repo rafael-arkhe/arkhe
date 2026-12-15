@@ -262,6 +262,16 @@ def resolve_cargo_watched_paths(
             for name, patched_manifest in _extract_patch_paths(ws_data, ws_dir).items():
                 patch_paths.setdefault(name, patched_manifest)
 
+        # Any local `[patch.*]` override can affect remote/git transitive dependencies
+        # that are not traversed directly from local manifests, so watch them too.
+        for patched_manifest in patch_paths.values():
+            if (
+                patched_manifest.is_file()
+                and _is_within(patched_manifest, root)
+                and patched_manifest not in visited
+            ):
+                queue.append(patched_manifest)
+
         # Traverse all dependency tables
         for dep_table in _iter_dependency_tables(data):
             for dep_key, dep_spec in dep_table.items():

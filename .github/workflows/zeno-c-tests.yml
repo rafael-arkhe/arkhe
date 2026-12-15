@@ -1,11 +1,14 @@
-name: Zeno Manifest Drift Gate
+name: Zeno C Unit Tests & Manifest Drift Gate
 
 on:
   workflow_call:
   push:
     branches: [main]
     paths:
+      - "Makefile"
       - "zeno_params.json"
+      - "crates/arkhe-safety-kernels-sys/csrc/**"
+      - "arkhe-monorepo/bloco_517/metatron_observer_bridge.c"
       - "lean-llm-agi/ZenoParams.lean"
       - "lean-llm-agi/Percolation.lean"
       - "tools/scripts/sync_zeno_params.py"
@@ -13,7 +16,10 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - "Makefile"
       - "zeno_params.json"
+      - "crates/arkhe-safety-kernels-sys/csrc/**"
+      - "arkhe-monorepo/bloco_517/metatron_observer_bridge.c"
       - "lean-llm-agi/ZenoParams.lean"
       - "lean-llm-agi/Percolation.lean"
       - "tools/scripts/sync_zeno_params.py"
@@ -29,7 +35,7 @@ permissions:
 
 jobs:
   zeno-c-and-drift:
-    name: Zeno manifest parity (Lean module)
+    name: Zeno manifest parity & C unit tests
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -38,7 +44,14 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Verify Zeno manifest parity (Lean module)
+      - name: Verify Zeno manifest parity (C header & Lean module)
         run: |
           set -euo pipefail
           python3 tools/scripts/sync_zeno_params.py --check
+
+      - name: Build libarkhe_safety.a and run C safety kernel tests (C99 strict)
+        run: |
+          set -euo pipefail
+          make clean-safety
+          make CFLAGS="-std=c99 -D__STDC_NO_ATOMICS__ -Wall -Wextra -Werror -O2" test-safety
+          make clean-safety

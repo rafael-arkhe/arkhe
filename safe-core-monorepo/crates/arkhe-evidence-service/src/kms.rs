@@ -9,7 +9,7 @@ use std::io::{BufRead, BufReader, Cursor, ErrorKind, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use arkhe_evidence_client::{
     extract_spiffe_ids_from_cert_der, EvidenceClientError, PinnedEnclaveTrust, SpiffeIdentity,
@@ -113,8 +113,6 @@ pub struct KmsSignerConfig {
     pub rpc_timeout: Duration,
 }
 
-type KmsMtlsSession = BufReader<StreamOwned<ClientConnection, TcpStream>>;
-
 /// Implementação de [`EnclaveSigner`] respaldada por KMS/HSM remoto (`TeePlatform::HsmKms`).
 ///
 /// Não armazena nem exporta material de chave privada `ML-DSA-65` no processo
@@ -133,8 +131,10 @@ pub struct KmsEnclaveSigner {
     attestation_root_public_key_hex: String,
     connect_timeout: Duration,
     rpc_timeout: Duration,
-    session: Mutex<Option<KmsMtlsSession>>,
-    handshake_count: AtomicU64,
+    session_config: KmsSessionConfig,
+    session: Mutex<Option<KmsSession>>,
+    dial_count: AtomicU64,
+    reuse_count: AtomicU64,
 }
 
 impl KmsEnclaveSigner {
@@ -217,8 +217,10 @@ impl KmsEnclaveSigner {
             attestation_root_public_key_hex: cfg.attestation_root_public_key_hex,
             connect_timeout: cfg.connect_timeout,
             rpc_timeout: cfg.rpc_timeout,
+            session_config,
             session: Mutex::new(None),
-            handshake_count: AtomicU64::new(0),
+            dial_count: AtomicU64::new(0),
+            reuse_count: AtomicU64::new(0),
         })
     }
 
@@ -227,9 +229,27 @@ impl KmsEnclaveSigner {
         &self.key_id
     }
 
+    /// Retorna o total acumulado de conexões TCP + handshakes mTLS estabelecidos com o KMS/HSM.
+    pub fn connection_dials(&self) -> u64 {
+        self.dial_count.load(Ordering::Relaxed)
+    }
+
+    /// Retorna o total acumulado de assinaturas atendidas na sessão mTLS persistente em cache.
+    pub fn connection_reuses(&self) -> u64 {
+        self.reuse_count.load(Ordering::Relaxed)
+    }
+
     /// Retorna a quantidade de handshakes mTLS estabelecidos com o endpoint KMS/HSM.
     pub fn tls_handshake_count(&self) -> u64 {
-        self.handshake_count.load(Ordering::Relaxed)
+        self.connection_dials()
+    }
+
+    fn is_session_expired(&self, session: &KmsSession, now: Instant) -> bool {
+        self.session_config.idle_timeout.is_zero()
+            || self.session_config.max_connection_age.is_zero()
+            || now.saturating_duration_since(session.last_used) >= self.session_config.idle_timeout
+            || now.saturating_duration_since(session.created_at)
+                >= self.session_config.max_connection_age
     }
 
     /// Constrói a política [`PinnedEnclaveTrust`] correspondente a esta chave KMS/HSM
@@ -255,7 +275,7 @@ impl KmsEnclaveSigner {
         }
     }
 
-    fn connect_session(&self) -> Result<KmsMtlsSession, EvidenceClientError> {
+    fn dial_session(&self) -> Result<KmsSession, EvidenceClientError> {
         let mut addrs = self.endpoint.to_socket_addrs().map_err(|e| {
             EvidenceClientError::Unavailable(format!(
                 "falha ao resolver endpoint KMS `{}`: {e}",
@@ -334,144 +354,64 @@ impl KmsEnclaveSigner {
             )));
         }
 
-        self.handshake_count.fetch_add(1, Ordering::Relaxed);
-        Ok(BufReader::new(StreamOwned::new(conn, tcp)))
+        self.dial_count.fetch_add(1, Ordering::Relaxed);
+        let now = Instant::now();
+        Ok(KmsSession {
+            stream: BufReader::new(StreamOwned::new(conn, tcp)),
+            created_at: now,
+            last_used: now,
+        })
     }
 
-    fn exchange_ndjson_line(
-        session: &mut KmsMtlsSession,
-        encoded_request: &[u8],
-    ) -> Result<Option<String>, std::io::Error> {
-        session.get_mut().write_all(encoded_request)?;
-        session.get_mut().flush()?;
-        let mut line = String::new();
-        let n = session.read_line(&mut line)?;
-        if n == 0 {
-            Ok(None)
-        } else {
-            Ok(Some(line))
-        }
-    }
-
-    fn map_io_error(&self, err: std::io::Error) -> EvidenceClientError {
-        if err.kind() == ErrorKind::TimedOut || err.kind() == ErrorKind::WouldBlock {
-            EvidenceClientError::Timeout(format!(
-                "tempo limite na comunicação com o KMS `{}`",
-                self.endpoint
-            ))
-        } else {
-            EvidenceClientError::Unavailable(format!(
-                "falha na comunicação mTLS com o KMS `{}`: {err}",
-                self.endpoint
-            ))
-        }
-    }
-
-    fn is_reconnectable_io_error(err: &std::io::Error) -> bool {
-        matches!(
-            err.kind(),
-            ErrorKind::UnexpectedEof
-                | ErrorKind::BrokenPipe
-                | ErrorKind::ConnectionReset
-                | ErrorKind::ConnectionAborted
-        )
-    }
-}
-
-impl EnclaveSigner for KmsEnclaveSigner {
-    fn platform(&self) -> TeePlatform {
-        TeePlatform::HsmKms
-    }
-
-    fn public_key_hex(&self) -> &str {
-        &self.public_key_hex
-    }
-
-    fn attestation(&self) -> TeeAttestationEvidence {
-        self.attestation.clone()
-    }
-
-    fn sign_checkpoint_bytes(&self, message: &[u8]) -> Result<String, EvidenceClientError> {
-        let req = KmsSignRequest {
-            key_id: self.key_id.clone(),
-            context_hex: hex::encode(ML_DSA_65_CTX),
-            message_hex: hex::encode(message),
-        };
-        let mut encoded = serde_json::to_string(&req)
-            .map_err(|e| EvidenceClientError::Serialization(e.to_string()))?;
-        encoded.push('\n');
-
-        let line = {
-            let mut guard = self.session.lock().map_err(|_| {
-                EvidenceClientError::Unavailable(
-                    "trava da sessão mTLS do KMS foi envenenada".to_string(),
-                )
+    fn exchange_on_session(
+        &self,
+        session: &mut KmsSession,
+        encoded: &[u8],
+    ) -> Result<KmsSignResponse, EvidenceClientError> {
+        session
+            .stream
+            .get_mut()
+            .write_all(encoded)
+            .and_then(|()| session.stream.get_mut().flush())
+            .map_err(|e| {
+                if e.kind() == ErrorKind::TimedOut || e.kind() == ErrorKind::WouldBlock {
+                    EvidenceClientError::Timeout(format!(
+                        "tempo limite ao enviar requisição ao KMS `{}`",
+                        self.endpoint
+                    ))
+                } else {
+                    EvidenceClientError::Unavailable(format!(
+                        "falha ao enviar requisição ao KMS `{}`: {e}",
+                        self.endpoint
+                    ))
+                }
             })?;
 
-            let mut reused = false;
-            if guard.is_some() {
-                reused = true;
+        let mut line = String::new();
+        let n = session.stream.read_line(&mut line).map_err(|e| {
+            if e.kind() == ErrorKind::TimedOut || e.kind() == ErrorKind::WouldBlock {
+                EvidenceClientError::Timeout(format!(
+                    "tempo limite aguardando resposta do KMS `{}`",
+                    self.endpoint
+                ))
             } else {
-                *guard = Some(self.connect_session()?);
+                EvidenceClientError::Unavailable(format!(
+                    "falha ao ler resposta do KMS `{}`: {e}",
+                    self.endpoint
+                ))
             }
+        })?;
+        if n == 0 {
+            return Err(EvidenceClientError::Unavailable(format!(
+                "KMS `{}` encerrou a conexão sem responder",
+                self.endpoint
+            )));
+        }
 
-            let first_attempt = Self::exchange_ndjson_line(
-                guard.as_mut().expect("sessão KMS inicializada"),
-                encoded.as_bytes(),
-            );
-            match first_attempt {
-                Ok(Some(line)) => line,
-                Ok(None) if reused => {
-                    // O servidor KMS encerrou a conexão ociosa; reconecta uma vez e reenvia.
-                    *guard = None;
-                    let mut fresh = self.connect_session()?;
-                    let retry = Self::exchange_ndjson_line(&mut fresh, encoded.as_bytes());
-                    match retry {
-                        Ok(Some(line)) => {
-                            *guard = Some(fresh);
-                            line
-                        }
-                        Ok(None) => {
-                            return Err(EvidenceClientError::Unavailable(format!(
-                                "KMS `{}` encerrou a conexão sem responder após reconexão",
-                                self.endpoint
-                            )));
-                        }
-                        Err(e) => return Err(self.map_io_error(e)),
-                    }
-                }
-                Err(e) if reused && Self::is_reconnectable_io_error(&e) => {
-                    // Socket reutilizado recebeu EOF/RST/BrokenPipe; abre nova sessão mTLS e tenta novamente.
-                    *guard = None;
-                    let mut fresh = self.connect_session()?;
-                    let retry = Self::exchange_ndjson_line(&mut fresh, encoded.as_bytes());
-                    match retry {
-                        Ok(Some(line)) => {
-                            *guard = Some(fresh);
-                            line
-                        }
-                        Ok(None) => {
-                            return Err(EvidenceClientError::Unavailable(format!(
-                                "KMS `{}` encerrou a conexão sem responder após reconexão",
-                                self.endpoint
-                            )));
-                        }
-                        Err(e2) => return Err(self.map_io_error(e2)),
-                    }
-                }
-                Ok(None) => {
-                    *guard = None;
-                    return Err(EvidenceClientError::Unavailable(format!(
-                        "KMS `{}` encerrou a conexão sem responder",
-                        self.endpoint
-                    )));
-                }
-                Err(e) => {
-                    *guard = None;
-                    return Err(self.map_io_error(e));
-                }
-            }
-        };
+        serde_json::from_str::<KmsSignResponse>(line.trim())
+            .map_err(|e| EvidenceClientError::Serialization(e.to_string()))
+    }
+}
 
 impl EnclaveSigner for KmsEnclaveSigner {
     fn platform(&self) -> TeePlatform {
@@ -706,6 +646,7 @@ mod tests {
             enclave_measurement_hex: measurement,
             report_data_hex,
             attestation_chain_sig_hex: hex::encode(att_sig.to_bytes()),
+            tdx_quote_bytes: None,
         };
 
         let server_cfg = MtlsServerConfig {

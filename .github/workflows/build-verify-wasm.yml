@@ -88,7 +88,12 @@ jobs:
           for forbidden in ("cognition/arkhe-agent", "cognition/arkhe-cognition-sdk"):
               if forbidden in members:
                   sys.exit(f"Forbidden local workspace member: {forbidden}")
-          deps = manifest.get("workspace", {}).get("dependencies", {})
+          deps = {}
+          deps.update(manifest.get("workspace", {}).get("dependencies", {}))
+          deps.update(manifest.get("dependencies", {}))
+          for target_cfg in manifest.get("target", {}).values():
+              if isinstance(target_cfg, dict):
+                  deps.update(target_cfg.get("dependencies", {}))
           sha_re = re.compile(r"^[0-9a-f]{40}$")
           for crate in ("arkhe-agent", "arkhe-cognition-sdk"):
               spec = deps.get(crate)

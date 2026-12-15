@@ -31,6 +31,9 @@ on:
       - "**/lake-manifest.json"
       - "**/*.lean"
       - "zeno_params.json"
+      - "crates/arkhe-safety-kernels-sys/csrc/zeno_params.h"
+      - "crates/arkhe-safety-kernels-sys/csrc/zeno_veto.c"
+      - "crates/arkhe-safety-kernels-sys/csrc/coherence.h"
       - "tools/scripts/sync_zeno_params.py"
       - "agi_params.json"
       - "tools/scripts/sync_agi_params.py"
@@ -50,6 +53,9 @@ on:
       - "**/lake-manifest.json"
       - "**/*.lean"
       - "zeno_params.json"
+      - "crates/arkhe-safety-kernels-sys/csrc/zeno_params.h"
+      - "crates/arkhe-safety-kernels-sys/csrc/zeno_veto.c"
+      - "crates/arkhe-safety-kernels-sys/csrc/coherence.h"
       - "tools/scripts/sync_zeno_params.py"
       - "agi_params.json"
       - "tools/scripts/sync_agi_params.py"
@@ -236,7 +242,7 @@ jobs:
 
       - name: Run Rust FFI integration tests via isolated arkhe-agi-lean-bridge
         if: matrix.path == 'lean-llm-agi'
-        working-directory: ${{ github.workspace }}/safe-core-monorepo
+        working-directory: ${{ github.workspace }}
         env:
           ARKHE_REQUIRE_LEAN_FFI: "1"
           RUSTFLAGS: "-D warnings"

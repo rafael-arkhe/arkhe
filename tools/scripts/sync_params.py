@@ -45,7 +45,7 @@ AGI_C_HEADER_REL = sync_agi_params.C_HEADER_REL
 AGI_VALIDATORS_H_REL = AGI_C_HEADER_REL
 C_AGI_VALIDATORS_HEADER_REL = AGI_C_HEADER_REL
 BUILD_MANIFEST_REL = Path("lean-llm-agi/build-manifest.json")
-OBSERVADOR_C_REL = Path("observador_primordial.c")
+OBSERVADOR_C_REL = Path("crates/arkhe-safety-kernels-sys/csrc/observador_primordial.c")
 
 MAX_SAFE_FIXED = 1_000_000_000_000
 
@@ -61,7 +61,25 @@ class WiringRule:
 
 
 WIRING_RULES: tuple[WiringRule, ...] = (
-    # Consumidores Zeno (Lean)
+    # Consumidores Zeno (C + Lean)
+    WiringRule(
+        scope="zeno",
+        consumer_rel=OBSERVADOR_C_REL,
+        pattern=re.compile(r'^\s*#\s*include\s+"zeno_params\.h"\s*$', re.MULTILINE),
+        description='incluir `#include "zeno_params.h"`',
+    ),
+    WiringRule(
+        scope="zeno",
+        consumer_rel=OBSERVADOR_C_REL,
+        pattern=re.compile(r"\bZENO_VETO_THRESHOLD\b"),
+        description="referenciar `ZENO_VETO_THRESHOLD` de `zeno_params.h`",
+    ),
+    WiringRule(
+        scope="zeno",
+        consumer_rel=sync_zeno_params.C_SOURCE_REL,
+        pattern=re.compile(r'^\s*#\s*include\s+"zeno_params\.h"\s*$', re.MULTILINE),
+        description='incluir `#include "zeno_params.h"`',
+    ),
     WiringRule(
         scope="zeno",
         consumer_rel=sync_zeno_params.LEAN_PERCOLATION_REL,
@@ -361,6 +379,12 @@ def build_targets(root: Path, scope: str = "all") -> list[tuple[Path, Path, str,
         zeno_params = sync_zeno_params.load_manifest(root / sync_zeno_params.MANIFEST_REL)
         targets.extend(
             [
+                (
+                    root / sync_zeno_params.C_HEADER_REL,
+                    sync_zeno_params.C_HEADER_REL,
+                    sync_zeno_params.render_c_header(zeno_params),
+                    sync_zeno_params.MANIFEST_REL.as_posix(),
+                ),
                 (
                     root / sync_zeno_params.LEAN_MODULE_REL,
                     sync_zeno_params.LEAN_MODULE_REL,

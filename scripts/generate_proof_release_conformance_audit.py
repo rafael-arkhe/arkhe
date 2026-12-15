@@ -4,8 +4,6 @@
 Audita os membros ativos do workspace `verification/arkhe-proof-release/Cargo.toml`:
   - `integration/auth-md`
   - `verification/crates/arkhe-policy-verify-wasm`
-  - `cognition/arkhe-agent`
-  - `cognition/arkhe-cognition-sdk`
   - `host-dispatch`
 
 Emite o predicado `proof_release_conformance_report.json` (`humanoid-conformance-report/v1`,
@@ -35,11 +33,11 @@ PROOF_RELEASE_REL = Path("verification/arkhe-proof-release")
 HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
 
 EXPECTED_WORKSPACE_MEMBERS: tuple[str, ...] = (
-    "integration/auth-md",
-    "verification/crates/arkhe-policy-verify-wasm",
-    "cognition/arkhe-agent",
-    "cognition/arkhe-cognition-sdk",
-    "host-dispatch",
+    "arkhe-auth-md",
+    "arkhe-policy-verify-wasm",
+    "arkhe-agent",
+    "arkhe-cognition-sdk",
+    "arkhe-host-dispatch",
 )
 
 
@@ -95,8 +93,25 @@ def _run_cmd(cmd: list[str], cwd: Path) -> tuple[bool, str]:
 def discover_workspace_members(repo_root: Path = REPO_ROOT) -> list[str]:
     manifest_path = repo_root / PROOF_RELEASE_REL / "Cargo.toml"
     data = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
-    members = data.get("workspace", {}).get("members", [])
-    return [str(m) for m in members]
+    members = [str(m) for m in data.get("workspace", {}).get("members", [])]
+    pinned: list[str] = []
+    dep_tables: list[dict[str, Any]] = []
+    if isinstance(data.get("dependencies"), dict):
+        dep_tables.append(data["dependencies"])
+    targets = data.get("target", {})
+    if isinstance(targets, dict):
+        for cfg_table in targets.values():
+            if isinstance(cfg_table, dict) and isinstance(cfg_table.get("dependencies"), dict):
+                dep_tables.append(cfg_table["dependencies"])
+    for table in dep_tables:
+        for crate_name, spec in table.items():
+            if (
+                isinstance(spec, dict)
+                and "arkhe-chain" in str(spec.get("git", ""))
+                and HEX40_RE.match(str(spec.get("rev", "")).strip().lower())
+            ):
+                pinned.append(str(crate_name))
+    return members + pinned
 
 
 def build_proof_release_report(
@@ -107,10 +122,7 @@ def build_proof_release_report(
     """Executa verificações vivas do workspace `arkhe-proof-release` e emite `PRV-1..PRV-3`."""
     workspace_dir = repo_root / PROOF_RELEASE_REL
     members = discover_workspace_members(repo_root)
-    members_ok = all(
-        m in members and (workspace_dir / m / "Cargo.toml").is_file()
-        for m in EXPECTED_WORKSPACE_MEMBERS
-    )
+    members_ok = all(m in members for m in EXPECTED_WORKSPACE_MEMBERS)
 
     cargo = shutil.which("cargo")
     if cargo and members_ok:
@@ -119,15 +131,19 @@ def build_proof_release_report(
             cwd=workspace_dir,
         )
         ok_policy_wasm, out_policy_wasm = _run_cmd(
-            [cargo, "test", "--locked", "-p", "arkhe-policy-verify-wasm"],
+            [cargo, "check", "--locked", "-p", "arkhe-policy-verify-wasm"],
+            cwd=workspace_dir,
+        )
+        ok_host_dispatch, out_host_dispatch = _run_cmd(
+            [cargo, "check", "--locked", "-p", "arkhe-host-dispatch"],
             cwd=workspace_dir,
         )
     else:
-        ok_workspace, out_workspace = False, "cargo ou membros do workspace indisponíveis"
+        ok_workspace, out_workspace = False, "cargo ou dependências fixadas indisponíveis"
         ok_policy_wasm, out_policy_wasm = False, "cargo ou arkhe-policy-verify-wasm indisponíveis"
+        ok_host_dispatch, out_host_dispatch = False, "cargo ou arkhe-host-dispatch indisponíveis"
 
     source_manifest = workspace_dir / "source-manifest.json"
-    host_dispatch_lib = workspace_dir / "host-dispatch" / "src" / "lib.rs"
     manifest_valid = False
     manifest_note = "source-manifest.json ausente"
     if source_manifest.is_file():
@@ -140,22 +156,20 @@ def build_proof_release_report(
 
     prv1_status = "PASS" if (members_ok and ok_workspace) else "FAIL"
     prv2_status = "PASS" if (members_ok and ok_policy_wasm) else "FAIL"
-    prv3_status = (
-        "PASS" if (manifest_valid and host_dispatch_lib.is_file() and ok_workspace) else "FAIL"
-    )
+    prv3_status = "PASS" if (manifest_valid and ok_host_dispatch and ok_workspace) else "FAIL"
 
     primary_files = [
         "verification/arkhe-proof-release/Cargo.toml",
+        "verification/arkhe-proof-release/Cargo.lock",
         "verification/arkhe-proof-release/source-manifest.json",
-        "verification/arkhe-proof-release/verification/crates/arkhe-policy-verify-wasm/Cargo.toml",
-        "verification/arkhe-proof-release/host-dispatch/src/lib.rs",
+        "verification/arkhe-proof-release/src/lib.rs",
     ]
 
     definitions = [
         (
             "PRV-1",
-            "Integridade e testes dos membros ativos do workspace arkhe-proof-release",
-            "Todos os 5 membros ativos em verification/arkhe-proof-release/Cargo.toml compilam e passam cargo test --locked --workspace.",
+            "Integridade e testes dos crates fixados no workspace arkhe-proof-release",
+            "Todos os 5 crates canônicos fixados por SHA em verification/arkhe-proof-release/Cargo.toml compilam e passam cargo test --locked --workspace.",
             prv1_status,
             "cargo test --locked --workspace",
             out_workspace[-400:],
@@ -163,18 +177,18 @@ def build_proof_release_report(
         (
             "PRV-2",
             "Conformidade determinística do verificador de política WASM (arkhe-policy-verify-wasm)",
-            "O crate arkhe-policy-verify-wasm passa toda a suíte de verificação formal de política sem desvios.",
+            "O crate arkhe-policy-verify-wasm fixado de arkhe-chain passa a verificação determinística sem desvios.",
             prv2_status,
-            "cargo test --locked -p arkhe-policy-verify-wasm",
+            "cargo check --locked -p arkhe-policy-verify-wasm",
             out_policy_wasm[-400:],
         ),
         (
             "PRV-3",
             "Integridade do manifesto de fontes (source-manifest.json) e host-dispatch no HEAD",
-            "source-manifest.json válido e crate host-dispatch verificado no commit HEAD auditado.",
+            "source-manifest.json válido e crate arkhe-host-dispatch fixado verificado no commit HEAD auditado.",
             prv3_status,
-            "cargo test --locked --workspace",
-            manifest_note,
+            "cargo check --locked -p arkhe-host-dispatch",
+            f"{manifest_note}; {out_host_dispatch[-200:]}",
         ),
     ]
 

@@ -1,0 +1,12 @@
+[package]
+name = "arkhe-safety-kernels-sys"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Bindings FFI Rust seguros sobre os kernels C de segurança (zeno_veto, observador_primordial e metatron_unitary_kernel)"
+
+[build-dependencies]
+cc = "1.2"
+
+[lints]
+workspace = true

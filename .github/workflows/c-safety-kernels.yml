@@ -1,0 +1,55 @@
+name: C Safety Kernels CI
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  c-safety-kernels:
+    name: Build and test C safety kernels (ASan/UBSan + NDEBUG + embedded fallback)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build libarkhe_safety.a and run unit/link tests with ASan and UBSan
+        run: |
+          set -euo pipefail
+          make clean-safety
+          make CFLAGS="-std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer" test-safety
+
+      - name: Build libarkhe_safety.a and run unit/link tests under -DNDEBUG
+        run: |
+          set -euo pipefail
+          make clean-safety
+          make CFLAGS="-std=c11 -Wall -Wextra -Werror -O2 -DNDEBUG" test-safety
+
+      - name: Build libarkhe_safety.a and run embedded non-C11-atomics fallback tests
+        run: |
+          set -euo pipefail
+          make clean-safety
+          make CFLAGS="-std=c99 -D__STDC_NO_ATOMICS__ -Wall -Wextra -Werror -O2 -DNDEBUG" test-safety
+          make clean-safety
+
+      - name: Run concurrent seqlock ThreadSanitizer tests
+        run: |
+          set -euo pipefail
+          make clean-safety
+          make CFLAGS="-std=c11 -Wall -Wextra -Werror -O1 -g -fno-omit-frame-pointer" test-safety-tsan
+          make clean-safety
+
+      - name: Setup Rust toolchain for FFI tests
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: Run Rust FFI tests (arkhe-safety-kernels-sys)
+        run: cargo test -p arkhe-safety-kernels-sys --no-fail-fast

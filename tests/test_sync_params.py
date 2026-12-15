@@ -24,7 +24,10 @@ def _stage_full_workspace(tmp_path: Path) -> Path:
     """Copia manifestos, artefatos gerados e consumidores declarados para um diretório temporário."""
     rel_files = [
         sync_zeno_params.MANIFEST_REL,
+        sync_zeno_params.C_HEADER_REL,
         sync_zeno_params.LEAN_MODULE_REL,
+        sync_zeno_params.C_SOURCE_REL,
+        sync_params.OBSERVADOR_C_REL,
         sync_zeno_params.LEAN_PERCOLATION_REL,
         sync_agi_params.MANIFEST_REL,
         sync_agi_params.ABI_MANIFEST_REL,
@@ -156,6 +159,7 @@ def test_generate_and_check_roundtrip_updates_build_manifest(tmp_path: Path) -> 
 @pytest.mark.parametrize(
     "target_rel",
     [
+        sync_zeno_params.C_HEADER_REL,
         sync_zeno_params.LEAN_MODULE_REL,
         sync_agi_params.LEAN_MODULE_REL,
         sync_params.LEAN_KERNEL_MODULE_REL,
@@ -224,6 +228,8 @@ def test_explicit_kernel_keys_tune_independently_of_perturbation_and_step_delta(
 @pytest.mark.parametrize(
     ("consumer_rel", "needle"),
     [
+        (sync_params.OBSERVADOR_C_REL, '#include "zeno_params.h"'),
+        (sync_zeno_params.C_SOURCE_REL, '#include "zeno_params.h"'),
         (sync_zeno_params.LEAN_PERCOLATION_REL, "import ZenoParams"),
         (sync_agi_params.LEAN_AGI_REL, "import AGIParams"),
         (sync_params.LEAN_KERNEL_AGI_REL, "import AGIKernelParams"),
@@ -264,17 +270,16 @@ def test_wiring_rules_cover_neural_certificate_consumers_and_registry_parity() -
     assert len(targets) == expected_targets
 
 
-def test_governance_c_matrix_coverage_passes_and_detects_unregistered_kernel(
-    tmp_path: Path,
-) -> None:
+def test_governance_c_matrix_coverage_passes_and_detects_removed_kernel(tmp_path: Path) -> None:
     assert run_governance_c_matrix.main(["--check-coverage", "--root", str(ROOT)]) == 0
 
-    # Monta cópia mínima da raiz para testar detecção de novo kernel C não registrado
+    # Monta cópia mínima da raiz para testar remoção intencional de kernel do manifesto/CI
     manifest = run_governance_c_matrix.load_manifest(ROOT / run_governance_c_matrix.MANIFEST_REL)
     files_to_copy = [
         run_governance_c_matrix.MANIFEST_REL,
         run_governance_c_matrix.WORKFLOW_REL,
         *[Path(h) for h in manifest["common_headers"]],
+        *[Path(k["source"]) for k in manifest["kernels"]],
     ]
     for rel in files_to_copy:
         dst = tmp_path / rel
@@ -283,8 +288,22 @@ def test_governance_c_matrix_coverage_passes_and_detects_unregistered_kernel(
 
     assert run_governance_c_matrix.main(["--check-coverage", "--root", str(tmp_path)]) == 0
 
-    # Adicionar um kernel C de governança na raiz sem registro deve falhar deterministicamente
-    (tmp_path / "unregistered_kernel.c").write_text(
-        '#include "src/Governance/governance_common.h"\n', encoding="utf-8"
+    # 1. Remover um kernel do manifesto deve falhar deterministicamente
+    manifest_dst = tmp_path / run_governance_c_matrix.MANIFEST_REL
+    tampered = json.loads(manifest_dst.read_text(encoding="utf-8"))
+    tampered["kernels"] = [
+        k
+        for k in tampered["kernels"]
+        if k["source"] != "crates/arkhe-safety-kernels-sys/csrc/observador_primordial.c"
+    ]
+    manifest_dst.write_text(json.dumps(tampered, indent=2) + "\n", encoding="utf-8")
+    assert run_governance_c_matrix.main(["--check-coverage", "--root", str(tmp_path)]) == 1
+
+    # Restaura manifesto e remove caminho do workflow -> deve falhar deterministicamente
+    shutil.copy2(ROOT / run_governance_c_matrix.MANIFEST_REL, manifest_dst)
+    wf_dst = tmp_path / run_governance_c_matrix.WORKFLOW_REL
+    wf_text = wf_dst.read_text(encoding="utf-8").replace(
+        '      - "archive/c-kernels/arpa_randcast.c"\n', ""
     )
+    wf_dst.write_text(wf_text, encoding="utf-8")
     assert run_governance_c_matrix.main(["--check-coverage", "--root", str(tmp_path)]) == 1

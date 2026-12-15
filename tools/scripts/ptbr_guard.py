@@ -21,7 +21,7 @@ import os
 import re
 import sys
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -194,6 +194,7 @@ EN_STOPWORDS = {
 }
 
 PT_DIACRITIC_RE = re.compile(r"[áàâãéêíóôõúçÁÀÂÃÉÊÍÓÔÕÚÇ]")
+SHA256_MANIFEST_LINE_RE = re.compile(r"^([0-9a-fA-F]{64})\s+\*?(.+)$")
 
 
 @dataclass(frozen=True)
@@ -595,13 +596,123 @@ def _is_governed_doc(
     name: str,
     governed_doc_globs: tuple[str, ...] = (),
 ) -> bool:
-    return (
-        rel.count("/") == 0
-        or rel.startswith("docs/")
-        or rel.startswith("spec/")
-        or name == "README.md"
-        or (bool(governed_doc_globs) and _matches_any_glob(rel, governed_doc_globs))
+    if name in DEFAULT_EXCLUDED_DOC_NAMES:
+        return False
+    parts = rel.split("/")
+    if any(part in DEFAULT_IGNORED_DIRS for part in parts[:-1]):
+        return False
+    return rel.lower().endswith(".md") or (
+        bool(governed_doc_globs) and _matches_any_glob(rel, governed_doc_globs)
     )
+
+
+def _file_matches_sha256(path: Path, expected_digest: str) -> bool:
+    try:
+        actual = hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return False
+    return actual == expected_digest.lower()
+
+
+def _discover_sealed_files(files: list[Path], repo_root: Path) -> set[str]:
+    """Descobre arquivos selados por MANIFEST.sha256 ou T0.json com verificação SHA-256."""
+    sealed: set[str] = set()
+    resolved_root = repo_root.resolve()
+
+    for fpath in files:
+        if fpath.name == "MANIFEST.sha256":
+            text = _read_text_safe(fpath)
+            if text is None:
+                continue
+            for raw_line in text.splitlines():
+                line = raw_line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                match = SHA256_MANIFEST_LINE_RE.match(line)
+                if not match:
+                    continue
+                digest, rel_entry = match.group(1), match.group(2).strip()
+                target = (fpath.parent / rel_entry).resolve()
+                if not target.is_file() or not target.is_relative_to(resolved_root):
+                    continue
+                if _file_matches_sha256(target, digest):
+                    sealed.add(target.relative_to(resolved_root).as_posix())
+        elif fpath.name == "T0.json":
+            text = _read_text_safe(fpath)
+            if text is None:
+                continue
+            try:
+                data = json.loads(text)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(data, dict):
+                continue
+            artifacts = data.get("artifacts")
+            if not isinstance(artifacts, list):
+                continue
+            for artifact in artifacts:
+                if not isinstance(artifact, dict):
+                    continue
+                rel_entry = artifact.get("path")
+                digest = artifact.get("sha256")
+                if (
+                    not isinstance(rel_entry, str)
+                    or not rel_entry.strip()
+                    or not isinstance(digest, str)
+                    or not SHA256_HEX_RE.match(digest.strip())
+                ):
+                    continue
+                target = (fpath.parent / rel_entry.strip()).resolve()
+                if not target.is_file() or not target.is_relative_to(resolved_root):
+                    continue
+                if _file_matches_sha256(target, digest.strip()):
+                    sealed.add(target.relative_to(resolved_root).as_posix())
+
+    return sealed
+
+
+def _discover_i18n_mirrors(repo_root: Path) -> set[str]:
+    """Lê docs/i18n-manifest.json e isenta espelhos cujo par canônico em pt-BR exista."""
+    manifest_path = repo_root / "docs" / "i18n-manifest.json"
+    if not manifest_path.is_file():
+        return set()
+    text = _read_text_safe(manifest_path)
+    if text is None:
+        return set()
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        return set()
+    if not isinstance(data, dict):
+        return set()
+    pairs = data.get("pairs")
+    if not isinstance(pairs, list):
+        return set()
+
+    resolved_root = repo_root.resolve()
+    mirrors: set[str] = set()
+    for pair in pairs:
+        if not isinstance(pair, dict):
+            continue
+        canonical = pair.get("canonical")
+        mirror = pair.get("mirror")
+        if not isinstance(canonical, str) or not isinstance(mirror, str):
+            continue
+        canonical_rel = _normalize_rel_pattern(canonical)
+        mirror_rel = _normalize_rel_pattern(mirror)
+        if not canonical_rel or not mirror_rel:
+            continue
+        canonical_path = (resolved_root / canonical_rel).resolve()
+        mirror_path = (resolved_root / mirror_rel).resolve()
+        if (
+            canonical_path.is_file()
+            and canonical_path.is_relative_to(resolved_root)
+            and mirror_path.is_file()
+            and mirror_path.is_relative_to(resolved_root)
+        ):
+            mirrors.add(mirror_path.relative_to(resolved_root).as_posix())
+
+    return mirrors
 
 
 def check_pt_pt_lexicon(
@@ -894,6 +1005,12 @@ def _is_portuguese_doc(text: str, preserved_terms: list[str]) -> bool:
     if _is_english_segment(words, min_words=20, min_en_hits=5):
         return False
 
+    pt_hits = sum(1 for w in words if w in PT_STOPWORDS)
+    en_hits = sum(1 for w in words if w in EN_STOPWORDS)
+    en_density = en_hits / len(words)
+    if en_hits >= 25 and en_hits > pt_hits and en_density >= 0.045:
+        return False
+
     sections = MD_HEADING_SPLIT_RE.split(cleaned)
     evaluated_sections = 0
     english_sections = 0
@@ -914,7 +1031,6 @@ def _is_portuguese_doc(text: str, preserved_terms: list[str]) -> bool:
         word_ratio = english_section_words / max(evaluated_words, 1)
         if section_ratio >= 0.25 or word_ratio >= 0.25:
             return False
-
     return True
 
 
@@ -1078,6 +1194,8 @@ def check_docs_language(
         else GLOSSARY_SELF_FILES
     )
     docs_ignore_globs = config.docs_language_ignore_globs if config is not None else ("docs/en/**",)
+    auto_sealed_files = _discover_sealed_files(files, repo_root)
+    i18n_mirror_files = _discover_i18n_mirrors(repo_root)
     governed_doc_globs = config.governed_doc_globs if config is not None else ()
     sealed_manifest_paths = config.sealed_manifest_paths if config is not None else ()
     sealed_hashes, findings = _load_sealed_manifests(repo_root, sealed_manifest_paths)
@@ -1088,6 +1206,7 @@ def check_docs_language(
         if f.suffix.lower() == ".md"
         and f.name not in DEFAULT_EXCLUDED_DOC_NAMES
         and _rel_posix(f, repo_root) not in glossary_files
+        and _rel_posix(f, repo_root) not in i18n_mirror_files
         and not _matches_any_glob(_rel_posix(f, repo_root), docs_ignore_globs)
         and _is_governed_doc(_rel_posix(f, repo_root), f.name, governed_doc_globs)
     ]
@@ -1125,6 +1244,10 @@ def check_docs_language(
                     fingerprint=f"sealed-manifest:{rel}",
                 )
             )
+            continue
+
+        if rel in auto_sealed_files:
+            sealed_docs += 1
             continue
 
         evaluated_docs += 1
@@ -1294,7 +1417,7 @@ def main(argv: list[str] | None = None) -> int:
         "schemaVersion": "1.0.0",
         "glossaryVersion": glossary["version"],
         "repository": args.repository_name or repo_root.name,
-        "generatedAt": datetime.now(timezone.utc).isoformat(),
+        "generatedAt": datetime.now(UTC).isoformat(),
         "summary": {
             "totalFindings": len(all_findings),
             "baselinedFindings": baselined_count,

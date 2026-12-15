@@ -48,8 +48,8 @@ def load_manifest(manifest_path: Path) -> dict[str, Any]:
         raise ValueError("Manifesto deve conter objeto JSON com schema_version == 1.")
     kernels = data.get("kernels")
     headers = data.get("common_headers")
-    if not isinstance(kernels, list):
-        raise ValueError("Campo 'kernels' deve ser uma lista.")
+    if not isinstance(kernels, list) or not kernels:
+        raise ValueError("Campo 'kernels' deve ser uma lista não vazia.")
     if not isinstance(headers, list) or not headers:
         raise ValueError("Campo 'common_headers' deve ser uma lista não vazia.")
 
@@ -143,12 +143,20 @@ def check_coverage(root: Path, manifest_rel: Path = MANIFEST_REL) -> list[str]:
             if not (root / extra_src).is_file():
                 errors.append(f"Fonte auxiliar C ausente listada no manifesto: {extra_src}")
 
-    # Descoberta automática: todo .c na raiz que inclui cabeçalhos de governança ou zeno_params.h
+    # Descoberta automática: todo .c na raiz, csrc ou archive/c-kernels que inclui cabeçalhos de governança ou zeno_params.h
     discovered_sources: set[str] = set()
-    for c_file in sorted(root.glob("*.c")):
-        text = c_file.read_text(encoding="utf-8", errors="ignore")
-        if GOVERNANCE_INCLUDE_RE.search(text):
-            discovered_sources.add(c_file.name)
+    search_dirs = [
+        root,
+        root / "crates" / "arkhe-safety-kernels-sys" / "csrc",
+        root / "archive" / "c-kernels",
+    ]
+    for search_dir in search_dirs:
+        if not search_dir.is_dir():
+            continue
+        for c_file in sorted(search_dir.glob("*.c")):
+            text = c_file.read_text(encoding="utf-8", errors="ignore")
+            if GOVERNANCE_INCLUDE_RE.search(text):
+                discovered_sources.add(c_file.relative_to(root).as_posix())
 
     missing_from_manifest = sorted(discovered_sources - registered_sources)
     for src in missing_from_manifest:
@@ -249,7 +257,15 @@ def run_matrix(
                 link_math = bool(entry["link_math"])
 
                 bin_path = tmp_path / f"{name}_{current_mode}"
-                cmd = [compiler, "-std=c99", "-Wall", "-Wextra", "-Werror"]
+                cmd = [
+                    compiler,
+                    "-std=c99",
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    "-I.",
+                    "-Icrates/arkhe-safety-kernels-sys/csrc",
+                ]
 
                 if current_mode == "bare-metal":
                     cmd.extend(["-DARKHE_BARE_METAL", "-D__STDC_NO_ATOMICS__"])

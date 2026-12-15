@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanupAll, click, render } from '../../../test/render';
 import { EN, LocaleProvider, PT_BR, PT_PT } from '../../i18n';
 import { LOCALE_STORAGE_KEY } from '../../i18n/types';
+import { TopNav } from './TopNav';
 
 vi.mock('../../app/verify-adapter', () => ({
   loadVerify: vi.fn(async () => ({
@@ -73,17 +74,16 @@ describe('TopNav and DesktopApp navigation accessibility', () => {
 
     const skipLink = container.querySelector<HTMLAnchorElement>('[data-testid="topnav-skip-link"]');
     const main = container.querySelector<HTMLElement>('main#ovb-main');
-    const trustRootsTab = container.querySelector<HTMLButtonElement>(
-      '[data-testid="nav-tab-trust-roots"]',
-    );
+    const ggufTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-gguf"]');
 
     expect(skipLink).not.toBeNull();
     expect(skipLink?.getAttribute('href')).toBe('#ovb-main');
     expect(skipLink?.textContent?.trim()).toBe(PT_BR.app.ovb.skipToMain);
     expect(main).not.toBeNull();
     expect(main?.getAttribute('tabindex')).toBe('-1');
-    expect(trustRootsTab).not.toBeNull();
-    expect(trustRootsTab?.textContent?.trim()).toBe(PT_BR.app.workflows.trustRoots.navLabel);
+    expect(ggufTab).not.toBeNull();
+    expect(ggufTab?.textContent?.trim()).toBe(PT_BR.app.workflows.gguf.navLabel);
+    expect(container.querySelector('[data-testid="nav-tab-trust-roots"]')).toBeNull();
 
     // First focusable element is the skip link
     const focusables = container.querySelectorAll<HTMLElement>(
@@ -91,9 +91,9 @@ describe('TopNav and DesktopApp navigation accessibility', () => {
     );
     expect(focusables[0]).toBe(skipLink);
 
-    // Select Trust Roots tab
-    click(trustRootsTab as HTMLButtonElement);
-    expect(trustRootsTab?.getAttribute('aria-selected')).toBe('true');
+    // Select GGUF tab
+    click(ggufTab as HTMLButtonElement);
+    expect(ggufTab?.getAttribute('aria-selected')).toBe('true');
 
     // Switch to English and check labels
     const select = container.querySelector<HTMLSelectElement>('[data-testid="locale-selector"]');
@@ -105,7 +105,7 @@ describe('TopNav and DesktopApp navigation accessibility', () => {
       }
     });
     expect(skipLink?.textContent?.trim()).toBe(EN.app.ovb.skipToMain);
-    expect(trustRootsTab?.textContent?.trim()).toBe(EN.app.workflows.trustRoots.navLabel);
+    expect(ggufTab?.textContent?.trim()).toBe(EN.app.workflows.gguf.navLabel);
 
     // Switch to pt-PT and check labels
     act(() => {
@@ -115,7 +115,7 @@ describe('TopNav and DesktopApp navigation accessibility', () => {
       }
     });
     expect(skipLink?.textContent?.trim()).toBe(PT_PT.app.ovb.skipToMain);
-    expect(trustRootsTab?.textContent?.trim()).toBe(PT_PT.app.workflows.trustRoots.navLabel);
+    expect(ggufTab?.textContent?.trim()).toBe(PT_PT.app.workflows.gguf.navLabel);
 
     const results = await axe.run(container);
     expect(results.violations).toEqual([]);
