@@ -19,6 +19,11 @@ use crate::attestation::{
     attestation_subject_hex as subject_hex_inner, verify_attestation_inner, AttestationReport,
 };
 use crate::encoding::{decode_fixed_hex, decode_hex, TrustRoot, WitnessJson};
+pub use crate::gguf::GgufStreamInspector;
+use crate::gguf::{
+    verify_gguf_attestation_digest_inner, GgufAttestationReport, GgufBindingMode, GgufHeaderReport,
+    MAX_FULL_PAYLOAD_BINDING_BYTES,
+};
 use crate::hash::{
     blake3_hex as blake3_hex_inner, sha256_hex as sha256_hex_inner, verify_blake3_inner,
     verify_sha256_inner,
@@ -608,6 +613,98 @@ fn render_report(report: &AttestationReport) -> String {
         Ok(json) => json,
         Err(err) => format!(
             "{{\"ok\":false,\"sha256\":false,\"signature\":false,\"inclusion\":false,\"quorum\":false,\"error\":\"falha ao serializar o relatório: {}\"}}",
+            err.to_string().replace('"', "'")
+        ),
+    }
+}
+
+/// Verifica uma atestação Ed25519 ou ML-DSA-65 contra o digest SHA-256 calculado
+/// de um modelo GGUF e um trust root, suportando os modos `full_payload` (≤ 256 MiB)
+/// e `streaming_digest` (> 256 MiB).
+///
+/// Nunca lança nem entra em pânico: entradas malformadas devolvem um relatório
+/// JSON estruturado com `ok: false` e a causa em `error`.
+#[wasm_bindgen]
+pub fn verify_gguf_attestation_digest(
+    header_json: &str,
+    model_digest_hex: &str,
+    model_bytes: f64,
+    attestation_json: &str,
+    trust_root_json: &str,
+) -> String {
+    let bytes_u64 = if model_bytes.is_finite() && model_bytes >= 0.0 {
+        model_bytes as u64
+    } else {
+        0
+    };
+    let binding_mode = if bytes_u64 > MAX_FULL_PAYLOAD_BINDING_BYTES {
+        GgufBindingMode::StreamingDigest
+    } else {
+        GgufBindingMode::FullPayload
+    };
+
+    let header = match serde_json::from_str::<GgufHeaderReport>(header_json) {
+        Ok(header) => header,
+        Err(err) => {
+            let report = GgufAttestationReport {
+                ok: false,
+                header: GgufHeaderReport {
+                    ok: false,
+                    magic_ok: false,
+                    available_bytes: usize::try_from(bytes_u64).unwrap_or(usize::MAX),
+                    version: None,
+                    tensor_count: None,
+                    metadata_kv_count: None,
+                    error: Some(format!("cabeçalho GGUF JSON inválido: {err}")),
+                },
+                model_digest_hex: model_digest_hex.to_string(),
+                declared_payload_digest_hex: None,
+                link: None,
+                payload_is_model: false,
+                binding_mode,
+                attestation: AttestationReport::rejected(format!(
+                    "cabeçalho GGUF JSON inválido: {err}"
+                )),
+                error: Some(format!("cabeçalho GGUF JSON inválido: {err}")),
+            };
+            return render_gguf_attestation_report(&report);
+        }
+    };
+
+    let trust_root = match TrustRoot::parse(trust_root_json) {
+        Ok(trust_root) => trust_root,
+        Err(err) => {
+            let message = format!("trust root inválido: {err}");
+            let report = GgufAttestationReport {
+                ok: false,
+                header,
+                model_digest_hex: model_digest_hex.to_string(),
+                declared_payload_digest_hex: None,
+                link: None,
+                payload_is_model: false,
+                binding_mode,
+                attestation: AttestationReport::rejected(message.clone()),
+                error: Some(message),
+            };
+            return render_gguf_attestation_report(&report);
+        }
+    };
+
+    render_gguf_attestation_report(&verify_gguf_attestation_digest_inner(
+        header,
+        model_digest_hex,
+        bytes_u64,
+        attestation_json,
+        &trust_root,
+    ))
+}
+
+fn render_gguf_attestation_report(report: &GgufAttestationReport) -> String {
+    match serde_json::to_string(report) {
+        Ok(json) => json,
+        Err(err) => format!(
+            "{{\"ok\":false,\"header\":{{\"ok\":false,\"magic_ok\":false,\"available_bytes\":0,\"version\":null,\"tensor_count\":null,\"metadata_kv_count\":null,\"error\":\"falha ao serializar\"}},\"model_digest_hex\":\"\",\"declared_payload_digest_hex\":null,\"link\":null,\"payload_is_model\":false,\"binding_mode\":\"full_payload\",\"attestation\":{{\"ok\":false,\"sha256\":false,\"signature\":false,\"inclusion\":false,\"quorum\":false,\"error\":\"falha ao serializar: {}\"}},\"error\":\"falha ao serializar: {}\"}}",
+            err.to_string().replace('"', "'"),
             err.to_string().replace('"', "'")
         ),
     }

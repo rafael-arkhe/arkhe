@@ -126,6 +126,66 @@ export interface OvbVerificationReport {
 /** Entrada binária aceita pelo protocolo de verificação `.ovb` (bytes ou Blob imutável). */
 export type OvbBundleInput = Uint8Array | Blob;
 
+/** Cabeçalho GGUF v2/v3 de 24 bytes — espelho de `arkhe_verify_wasm::GgufHeaderReport`. */
+export interface GgufHeaderReport {
+  ok: boolean;
+  magic_ok: boolean;
+  available_bytes: number;
+  version: number | null;
+  tensor_count: number | null;
+  metadata_kv_count: number | null;
+  error: string | null;
+}
+
+/** Entrada de metadados KV GGUF — espelho de `arkhe_verify_wasm::GgufMetadataEntry`. */
+export interface GgufMetadataEntry {
+  key: string;
+  value_type: string;
+  value: string;
+  truncated: boolean;
+}
+
+/** Modo de vinculação GGUF (`full_payload` ≤ 256 MiB ou `streaming_digest` > 256 MiB). */
+export type GgufBindingMode = 'full_payload' | 'streaming_digest';
+
+/** Relatório de digest SHA-256 de vinculação — espelho de `arkhe_verify_wasm::GgufSha256Report`. */
+export interface GgufSha256Report {
+  ok: boolean;
+  expected_hex: string;
+  computed_hex: string;
+  error: string | null;
+}
+
+/** Resultado da inspeção GGUF em streaming via WASM. */
+export interface GgufStreamInspection {
+  bytes: number;
+  digest_hex: string;
+  header: GgufHeaderReport;
+  metadata_entries: GgufMetadataEntry[];
+  metadata_truncated: boolean;
+  metadata_error: string | null;
+}
+
+/** Relatório completo de verificação de atestação contra um modelo GGUF. */
+export interface GgufAttestationReport {
+  ok: boolean;
+  header: GgufHeaderReport;
+  model_digest_hex: string;
+  declared_payload_digest_hex: string | null;
+  link: GgufSha256Report | null;
+  payload_is_model: boolean;
+  binding_mode?: GgufBindingMode;
+  attestation: AttestationReport;
+  error: string | null;
+}
+
+/** Progresso emitido a cada bloco de 4 MiB processado no Web Worker de streaming GGUF. */
+export interface GgufStreamProgress {
+  bytesProcessed: number;
+  totalBytes: number;
+  percent: number;
+}
+
 /** Mensagens enviadas da thread principal para o worker de verificação. */
 export type VerifyWorkerRequest =
   | { type: 'init' }
@@ -152,6 +212,33 @@ export type VerifyWorkerRequest =
       type: 'validate-trust-root';
       id: number;
       trustRootJson: string;
+    }
+  | {
+      type: 'gguf-stream-start';
+      id: number;
+      totalBytes: number;
+    }
+  | {
+      type: 'gguf-stream-chunk';
+      id: number;
+      chunk: Uint8Array;
+    }
+  | {
+      type: 'gguf-stream-finish';
+      id: number;
+    }
+  | {
+      type: 'gguf-stream-cancel';
+      id: number;
+    }
+  | {
+      type: 'verify-gguf-attestation';
+      id: number;
+      headerJson: string;
+      modelDigestHex: string;
+      modelBytes: number;
+      attestationJson: string;
+      trustRootJson: string;
     };
 
 /** Mensagens devolvidas pelo worker de verificação para a thread principal. */
@@ -162,6 +249,10 @@ export type VerifyWorkerResponse =
   | { type: 'ovb-result'; id: number; report: OvbVerificationReport }
   | { type: 'tamper-result'; id: number; bundleBytes: Uint8Array }
   | { type: 'trust-root-result'; id: number; validation: TrustRootValidation }
+  | { type: 'gguf-stream-ack'; id: number; bytesProcessed: number; totalBytes: number }
+  | { type: 'gguf-stream-result'; id: number; inspection: GgufStreamInspection }
+  | { type: 'gguf-stream-cancelled'; id: number }
+  | { type: 'gguf-attestation-result'; id: number; report: GgufAttestationReport }
   | { type: 'error'; id: number; message: string };
 
 /**
