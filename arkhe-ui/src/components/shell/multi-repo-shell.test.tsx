@@ -152,6 +152,64 @@ describe('cockpit fail-closed rules', () => {
     const results = await axe.run(container);
     expect(results.violations).toEqual([]);
   });
+
+  it('keeps blocked LayerStack rows readable without opacity-60 and exposes authority icon semantics', async () => {
+    const container = mount(<LayerStack states={{ L0: 'LEMMA', L1: 'REFUTED', L2: 'LEMMA' }} />);
+    const items = Array.from(container.querySelectorAll('li'));
+    expect(items).toHaveLength(10);
+
+    const blockedItems = items.filter((item) => item.textContent?.includes('Bloqueada por L1'));
+    expect(blockedItems).toHaveLength(8);
+    for (const item of blockedItems) {
+      expect(item.className).not.toContain('opacity-60');
+      expect(item.className).toContain('border-dashed');
+      expect(item.className).toContain('border-ck-refuted/40');
+      expect(item.className).toContain('bg-ck-canvas');
+      const nameSpan = item.querySelectorAll('span')[1];
+      expect(nameSpan?.className).toContain('text-ck-text-2');
+    }
+
+    const authorityIcons = Array.from(
+      container.querySelectorAll('svg[aria-label="Camada com autoridade"]'),
+    );
+    expect(authorityIcons).toHaveLength(2);
+    for (const icon of authorityIcons) {
+      expect(icon.getAttribute('role')).toBe('img');
+      expect(icon.getAttribute('aria-label')).toBe('Camada com autoridade');
+      expect(icon.getAttribute('aria-hidden')).toBeNull();
+    }
+
+    const results = await axe.run(container);
+    expect(results.violations).toEqual([]);
+  });
+
+  it('assigns distinct valid aria-describedby IDs to FailClosedGate instances with accented or similar labels', async () => {
+    const onAction = vi.fn();
+    const container = mount(
+      <div>
+        <FailClosedGate label="Ação" evidence={null} onAction={onAction} />
+        <FailClosedGate label="Acao" evidence={null} onAction={onAction} />
+      </div>,
+    );
+    const buttons = Array.from(container.querySelectorAll('button'));
+    expect(buttons).toHaveLength(2);
+
+    const describedByIds = buttons.map((button) => button.getAttribute('aria-describedby'));
+    expect(describedByIds[0]).toBeTruthy();
+    expect(describedByIds[1]).toBeTruthy();
+    expect(describedByIds[0]).not.toBe(describedByIds[1]);
+
+    for (const id of describedByIds) {
+      const escapedId = CSS.escape(id as string);
+      const targets = container.querySelectorAll(`#${escapedId}`);
+      expect(targets).toHaveLength(1);
+      expect(targets[0].tagName).toBe('CODE');
+      expect(targets[0].textContent).toBe('Incomplete{evidence-missing}');
+    }
+
+    const results = await axe.run(container);
+    expect(results.violations).toEqual([]);
+  });
 });
 
 describe('AppLauncher and surface primitives', () => {
@@ -216,5 +274,66 @@ describe('framework-agnostic Custom Elements', () => {
     btn?.click();
     expect(document.documentElement.getAttribute('data-theme')).toBe('light');
     container.remove();
+  });
+
+  it('preserves focus, aligns label and aria-pressed, syncs external data-theme, and passes axe', async () => {
+    registerArkheElements();
+    document.documentElement.setAttribute('data-theme', 'dark');
+    const container = document.createElement('div');
+    container.innerHTML = '<arkhe-theme-toggle></arkhe-theme-toggle>';
+    document.body.appendChild(container);
+
+    const toggle = container.querySelector('arkhe-theme-toggle');
+    expect(toggle).not.toBeNull();
+    const btn = toggle?.shadowRoot?.querySelector('button');
+    expect(btn).not.toBeNull();
+    expect(btn?.textContent).toBe('Tema claro');
+    expect(btn?.hasAttribute('aria-label')).toBe(false);
+    expect(btn?.getAttribute('aria-pressed')).toBe('false');
+
+    const themeEvents: string[] = [];
+    toggle?.addEventListener('arkhe-theme-change', (event) => {
+      const detail = (event as CustomEvent<{ theme: string }>).detail;
+      themeEvents.push(detail.theme);
+    });
+
+    btn?.focus();
+    expect(toggle?.shadowRoot?.activeElement).toBe(btn);
+
+    btn?.click();
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+    expect(toggle?.shadowRoot?.querySelector('button')).toBe(btn);
+    expect(toggle?.shadowRoot?.activeElement).toBe(btn);
+    expect(btn?.textContent).toBe('Tema claro');
+    expect(btn?.hasAttribute('aria-label')).toBe(false);
+    expect(btn?.getAttribute('aria-pressed')).toBe('true');
+    expect(themeEvents).toEqual(['light']);
+
+    const lightResults = await axe.run(container);
+    expect(lightResults.violations).toEqual([]);
+
+    // Syncs with external data-theme mutations on documentElement
+    document.documentElement.setAttribute('data-theme', 'dark');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(btn?.getAttribute('aria-pressed')).toBe('false');
+    expect(toggle?.shadowRoot?.activeElement).toBe(btn);
+
+    const darkResults = await axe.run(container);
+    expect(darkResults.violations).toEqual([]);
+
+    // Cleans up on disconnect and re-attaches cleanly on reconnect without duplicate listeners
+    const secondContainer = document.createElement('div');
+    document.body.appendChild(secondContainer);
+    if (toggle) {
+      secondContainer.appendChild(toggle);
+    }
+    expect(toggle?.shadowRoot?.querySelector('button')).toBe(btn);
+    btn?.click();
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+    expect(btn?.getAttribute('aria-pressed')).toBe('true');
+    expect(themeEvents).toEqual(['light', 'light']);
+
+    container.remove();
+    secondContainer.remove();
   });
 });

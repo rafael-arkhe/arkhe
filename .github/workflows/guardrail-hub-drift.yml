@@ -1,0 +1,60 @@
+name: Guardrail Hub Drift Audit
+
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+    inputs:
+      max_lag_commits:
+        description: "Número máximo permitido de commits atrás do HEAD de rafael-arkhe/arkhe"
+        type: string
+        default: "0"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  guardrail-hub-drift:
+    name: Guardrail Hub SHA & Parity Drift Audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout hub repository (rafael-arkhe/arkhe)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Check guardrail hub SHA drift across linked repositories
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          MAX_LAG_COMMITS: ${{ inputs.max_lag_commits || '0' }}
+        run: |
+          set -euo pipefail
+          python3 tools/scripts/check_guardrail_hub_drift.py \
+            --repo-root "." \
+            --manifest "tools/scripts/guardrail-hub-manifest.json" \
+            --source github \
+            --hub-sha "${{ github.sha }}" \
+            --max-lag-commits "${MAX_LAG_COMMITS}" \
+            --report-out "guardrail-hub-drift-report.json"
+
+      - name: Upload hub drift audit report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: guardrail-hub-drift-report
+          path: guardrail-hub-drift-report.json
+          if-no-files-found: warn
+          retention-days: 30
