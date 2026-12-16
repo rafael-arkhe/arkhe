@@ -28,6 +28,9 @@ pub const PUBLIC_KEY_HEX_LEN: usize = 32;
 /// Tamanho de uma chave pública ML-DSA-65 (NIST FIPS 204), em bytes.
 pub const ML_DSA_65_PK_LEN: usize = arkhe_pqc_core::ML_DSA_65_PK_LEN;
 
+/// Tamanho de uma chave pública SLH-DSA-SHA2-128s (NIST FIPS 205), em bytes.
+pub const SLH_DSA_SHA2_128S_PK_LEN: usize = 32;
+
 /// Decodifica hex de tamanho fixo, exigindo exatamente `N` bytes.
 ///
 /// O tamanho é verificado aqui, e não no ponto de uso, para que uma chave
@@ -66,12 +69,18 @@ pub fn decode_base64(value: &str) -> Result<Vec<u8>, VerifyError> {
 
 /// O conjunto de chaves públicas em que a verificação confia.
 ///
-/// Serializado como um array JSON de strings hex:
+/// Serializado como um array JSON de strings hex (Ed25519 de 32 bytes ou
+/// ML-DSA-65 de 1952 bytes) e/ou entradas tipadas explícitas:
 ///
 /// ```json
-/// ["1f8f...c2", "a30b...77"]
+/// [
+///   "1f8f...c2",
+///   {"suite": "slh-dsa-sha2-128s", "public_key_hex": "a30b...77"}
+/// ]
 /// ```
 ///
+/// Strings hex simples de 32 bytes são sempre mapeadas estritamente para
+/// Ed25519, evitando colisão com chaves SLH-DSA-SHA2-128s (também de 32 bytes).
 /// Um array vazio é aceito e não confia em nada — toda verificação de
 /// assinatura falha com [`VerifyError::UntrustedKey`], que é o resultado
 /// correto para "nenhuma chave é confiável".
@@ -79,41 +88,119 @@ pub fn decode_base64(value: &str) -> Result<Vec<u8>, VerifyError> {
 pub struct TrustRoot {
     ed25519_keys: BTreeSet<[u8; PUBLIC_KEY_HEX_LEN]>,
     ml_dsa_65_keys: BTreeSet<Vec<u8>>,
+    slh_dsa_sha2_128s_keys: BTreeSet<[u8; SLH_DSA_SHA2_128S_PK_LEN]>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum TrustRootJsonEntry {
+    Hex(String),
+    Typed(TypedTrustRootEntry),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TypedTrustRootEntry {
+    suite: String,
+    public_key_hex: String,
 }
 
 impl TrustRoot {
     /// Interpreta o trust root a partir do JSON.
     ///
-    /// Aceita chaves públicas Ed25519 (32 bytes) e ML-DSA-65 (1952 bytes) em hex.
+    /// Aceita strings hex simples para Ed25519 (32 bytes) e ML-DSA-65
+    /// (1952 bytes), bem como objetos tipados
+    /// `{"suite": "<suite>", "public_key_hex": "<hex>"}` para `"ed25519"`,
+    /// `"ml-dsa-65"` e `"slh-dsa-sha2-128s"`.
     pub fn parse(json: &str) -> Result<Self, VerifyError> {
-        let raw: Vec<String> = serde_json::from_str(json)
+        let raw: Vec<TrustRootJsonEntry> = serde_json::from_str(json)
             .map_err(|err| VerifyError::InvalidTrustRoot(err.to_string()))?;
 
         let mut ed25519_keys = BTreeSet::new();
         let mut ml_dsa_65_keys = BTreeSet::new();
+        let mut slh_dsa_sha2_128s_keys = BTreeSet::new();
         for entry in raw {
-            let bytes = decode_hex(&entry)
-                .map_err(|err| VerifyError::InvalidTrustRoot(format!("chave `{entry}`: {err}")))?;
-            match bytes.len() {
-                PUBLIC_KEY_HEX_LEN => {
-                    let mut fixed = [0u8; PUBLIC_KEY_HEX_LEN];
-                    fixed.copy_from_slice(&bytes);
-                    ed25519_keys.insert(fixed);
+            match entry {
+                TrustRootJsonEntry::Hex(hex_str) => {
+                    let bytes = decode_hex(&hex_str).map_err(|err| {
+                        VerifyError::InvalidTrustRoot(format!("chave `{hex_str}`: {err}"))
+                    })?;
+                    match bytes.len() {
+                        PUBLIC_KEY_HEX_LEN => {
+                            let mut fixed = [0u8; PUBLIC_KEY_HEX_LEN];
+                            fixed.copy_from_slice(&bytes);
+                            ed25519_keys.insert(fixed);
+                        }
+                        ML_DSA_65_PK_LEN => {
+                            ml_dsa_65_keys.insert(bytes);
+                        }
+                        actual => {
+                            return Err(VerifyError::InvalidTrustRoot(format!(
+                                "chave `{hex_str}`: tamanho inválido ({actual} bytes; esperava {PUBLIC_KEY_HEX_LEN} bytes para Ed25519 ou {ML_DSA_65_PK_LEN} bytes para ML-DSA-65)"
+                            )));
+                        }
+                    }
                 }
-                ML_DSA_65_PK_LEN => {
-                    ml_dsa_65_keys.insert(bytes);
-                }
-                actual => {
-                    return Err(VerifyError::InvalidTrustRoot(format!(
-                        "chave `{entry}`: tamanho inválido ({actual} bytes; esperava {PUBLIC_KEY_HEX_LEN} bytes para Ed25519 ou {ML_DSA_65_PK_LEN} bytes para ML-DSA-65)"
-                    )));
+                TrustRootJsonEntry::Typed(TypedTrustRootEntry {
+                    suite,
+                    public_key_hex,
+                }) => {
+                    let bytes = decode_hex(&public_key_hex).map_err(|err| {
+                        VerifyError::InvalidTrustRoot(format!(
+                            "chave `{public_key_hex}` (suíte `{suite}`): {err}"
+                        ))
+                    })?;
+                    match suite.as_str() {
+                        "ed25519" => {
+                            let fixed: [u8; PUBLIC_KEY_HEX_LEN] =
+                                bytes.as_slice().try_into().map_err(|_| {
+                                    VerifyError::InvalidTrustRoot(format!(
+                                        "chave `{public_key_hex}` (suíte `ed25519`): tamanho inválido ({} bytes; esperava {PUBLIC_KEY_HEX_LEN} bytes)",
+                                        bytes.len()
+                                    ))
+                                })?;
+                            ed25519_keys.insert(fixed);
+                        }
+                        "ml-dsa-65" => {
+                            if bytes.len() != ML_DSA_65_PK_LEN {
+                                return Err(VerifyError::InvalidTrustRoot(format!(
+                                    "chave `{public_key_hex}` (suíte `ml-dsa-65`): tamanho inválido ({} bytes; esperava {ML_DSA_65_PK_LEN} bytes)",
+                                    bytes.len()
+                                )));
+                            }
+                            ml_dsa_65_keys.insert(bytes);
+                        }
+                        "slh-dsa-sha2-128s" => {
+                            let fixed: [u8; SLH_DSA_SHA2_128S_PK_LEN] =
+                                bytes.as_slice().try_into().map_err(|_| {
+                                    VerifyError::InvalidTrustRoot(format!(
+                                        "chave `{public_key_hex}` (suíte `slh-dsa-sha2-128s`): tamanho inválido ({} bytes; esperava {SLH_DSA_SHA2_128S_PK_LEN} bytes)",
+                                        bytes.len()
+                                    ))
+                                })?;
+                            slh_dsa_sha2_128s_keys.insert(fixed);
+                        }
+                        _ => {
+                            return Err(VerifyError::InvalidTrustRoot(format!(
+                                "suíte desconhecida `{suite}` no trust root"
+                            )));
+                        }
+                    }
                 }
             }
         }
         Ok(Self {
             ed25519_keys,
             ml_dsa_65_keys,
+            slh_dsa_sha2_128s_keys,
         })
+    }
+
+    /// Adiciona uma chave pública SLH-DSA-SHA2-128s (32 bytes, FIPS 205) ao trust root.
+    #[must_use]
+    pub fn with_slh_dsa_sha2_128s_key(mut self, key: [u8; SLH_DSA_SHA2_128S_PK_LEN]) -> Self {
+        self.slh_dsa_sha2_128s_keys.insert(key);
+        self
     }
 
     /// `true` se `key` (Ed25519, 32 bytes) está no trust root.
@@ -124,6 +211,15 @@ impl TrustRoot {
     /// `true` se `key` (ML-DSA-65, 1952 bytes) está no trust root.
     pub fn contains_ml_dsa_65(&self, key: &[u8]) -> bool {
         key.len() == ML_DSA_65_PK_LEN && self.ml_dsa_65_keys.contains(key)
+    }
+
+    /// `true` se `key` (SLH-DSA-SHA2-128s, 32 bytes) está no trust root.
+    pub fn contains_slh_dsa_sha2_128s(&self, key: &[u8]) -> bool {
+        key.try_into()
+            .map(|fixed: [u8; SLH_DSA_SHA2_128S_PK_LEN]| {
+                self.slh_dsa_sha2_128s_keys.contains(&fixed)
+            })
+            .unwrap_or(false)
     }
 
     /// `true` se `key` (Ed25519 ou ML-DSA-65) está no trust root.
@@ -139,14 +235,16 @@ impl TrustRoot {
         }
     }
 
-    /// Número de chaves confiáveis (Ed25519 + ML-DSA-65).
+    /// Número de chaves confiáveis (Ed25519 + ML-DSA-65 + SLH-DSA-SHA2-128s).
     pub fn len(&self) -> usize {
-        self.ed25519_keys.len() + self.ml_dsa_65_keys.len()
+        self.ed25519_keys.len() + self.ml_dsa_65_keys.len() + self.slh_dsa_sha2_128s_keys.len()
     }
 
     /// `true` se o trust root não confia em nenhuma chave.
     pub fn is_empty(&self) -> bool {
-        self.ed25519_keys.is_empty() && self.ml_dsa_65_keys.is_empty()
+        self.ed25519_keys.is_empty()
+            && self.ml_dsa_65_keys.is_empty()
+            && self.slh_dsa_sha2_128s_keys.is_empty()
     }
 
     /// Impressões digitais curtas (`xxxx…yyyy`) de cada chave confiável, em
@@ -156,6 +254,7 @@ impl TrustRoot {
             .iter()
             .map(|key| key.as_slice())
             .chain(self.ml_dsa_65_keys.iter().map(Vec::as_slice))
+            .chain(self.slh_dsa_sha2_128s_keys.iter().map(|key| key.as_slice()))
             .map(|key| {
                 let hex = encode_hex(key);
                 format!("{}…{}", &hex[..4], &hex[hex.len() - 4..])
@@ -310,6 +409,67 @@ mod tests {
         let bad_len = encode_hex(&[0x33u8; 64]);
         let err = TrustRoot::parse(&format!("[\"{bad_len}\"]")).unwrap_err();
         assert!(matches!(err, VerifyError::InvalidTrustRoot(_)));
+    }
+
+    #[test]
+    fn trust_root_typed_slh_dsa_entries_isolate_from_ed25519_and_validate_input() {
+        let mut slh_key = [0x44u8; SLH_DSA_SHA2_128S_PK_LEN];
+        slh_key[0] = 0x12;
+        slh_key[1] = 0x34;
+        slh_key[30] = 0x56;
+        slh_key[31] = 0x78;
+        let slh_hex = encode_hex(&slh_key);
+
+        let ed_key = [0x99u8; PUBLIC_KEY_HEX_LEN];
+        let ed_hex = encode_hex(&ed_key);
+
+        let json = format!(
+            r#"["{ed_hex}",{{"suite":"slh-dsa-sha2-128s","public_key_hex":"{slh_hex}"}},{{"suite":"slh-dsa-sha2-128s","public_key_hex":"{slh_hex}"}}]"#
+        );
+        let root = TrustRoot::parse(&json).expect("parse typed trust root");
+        assert_eq!(
+            root.len(),
+            2,
+            "duplicata SLH-DSA não deve contar duas vezes"
+        );
+        assert!(!root.is_empty());
+
+        // Isolamento estrito entre Ed25519 e SLH-DSA-SHA2-128s (ambos 32 bytes).
+        assert!(root.contains(&ed_key));
+        assert!(!root.contains_slh_dsa_sha2_128s(&ed_key));
+        assert!(root.contains_slh_dsa_sha2_128s(&slh_key));
+        assert!(!root.contains(&slh_key));
+        assert!(!root.contains_bytes(&slh_key));
+        assert!(!root.contains_slh_dsa_sha2_128s(&[0x44u8; 31]));
+        assert_eq!(root.short_fingerprints(), vec!["9999…9999", "1234…5678"]);
+
+        // Builder explícito produz o mesmo isolamento.
+        let built = TrustRoot::default().with_slh_dsa_sha2_128s_key(slh_key);
+        assert_eq!(built.len(), 1);
+        assert!(!built.is_empty());
+        assert!(built.contains_slh_dsa_sha2_128s(&slh_key));
+        assert!(!built.contains(&slh_key));
+
+        // Suíte desconhecida, tamanho errado e campo desconhecido falham fechado.
+        assert!(matches!(
+            TrustRoot::parse(&format!(
+                r#"[{{"suite":"ml-dsa-44","public_key_hex":"{slh_hex}"}}]"#
+            )),
+            Err(VerifyError::InvalidTrustRoot(_))
+        ));
+        assert!(matches!(
+            TrustRoot::parse(&format!(
+                r#"[{{"suite":"slh-dsa-sha2-128s","public_key_hex":"{}"}}]"#,
+                encode_hex(&[0x44u8; 31])
+            )),
+            Err(VerifyError::InvalidTrustRoot(_))
+        ));
+        assert!(matches!(
+            TrustRoot::parse(&format!(
+                r#"[{{"suite":"slh-dsa-sha2-128s","public_key_hex":"{slh_hex}","extra":true}}]"#
+            )),
+            Err(VerifyError::InvalidTrustRoot(_))
+        ));
     }
 
     #[test]
