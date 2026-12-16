@@ -402,7 +402,7 @@ source = "git+https://github.com/rafael-arkhe/arkhe-chain.git?rev=c987e4efeb11b9
 dependencies = [
  "arkhe-auth-md",
  "arkhe-verify-core",
- "arkhe-verify-primitives",
+ "arkhe-verify-primitives 0.1.0 (git+https://github.com/rafael-arkhe/arkhe?rev=04dacb30b9c805eff2fb01d84e96df1aac0ff392)",
  "ed25519-dalek",
  "getrandom 0.2.17",
  "hex",
@@ -482,7 +482,7 @@ dependencies = [
  "arkhe-mmr",
  "arkhe-spdx-eval",
  "arkhe-tee",
- "arkhe-verify-primitives",
+ "arkhe-verify-primitives 0.1.0 (git+https://github.com/rafael-arkhe/arkhe?rev=137a0be12491696a2005e636ef8ae7aee22590bd)",
  "blake3",
  "const-oid 0.9.6",
  "dcap-qvl",
@@ -510,6 +510,19 @@ dependencies = [
 [[package]]
 name = "arkhe-verify-primitives"
 version = "0.1.0"
+source = "git+https://github.com/rafael-arkhe/arkhe?rev=04dacb30b9c805eff2fb01d84e96df1aac0ff392#04dacb30b9c805eff2fb01d84e96df1aac0ff392"
+dependencies = [
+ "arkhe-pqc-core",
+ "blake3",
+ "ed25519-dalek",
+ "hex",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "arkhe-verify-primitives"
+version = "0.1.0"
+source = "git+https://github.com/rafael-arkhe/arkhe?rev=137a0be12491696a2005e636ef8ae7aee22590bd#137a0be12491696a2005e636ef8ae7aee22590bd"
 dependencies = [
  "arkhe-pqc-core",
  "blake3",
