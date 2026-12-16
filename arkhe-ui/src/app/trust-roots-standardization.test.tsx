@@ -1,0 +1,560 @@
+import { LiveAnnouncerProvider, LocaleProvider, ThemeProvider } from '@arkhe/ui';
+import axe from 'axe-core';
+import { act, useCallback, useState } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { cleanupAll, click, render } from '../../test/render';
+import { EN } from '../i18n/en';
+import { type GgufSessionModel, GgufWorkbenchView } from './GgufWorkbenchView';
+import type { GgufAttestationReport } from './gguf-adapter';
+import { TrustRootProvider, useTrustRoots } from './TrustRootProvider';
+import { DEFAULT_PRESET_ID, DEV_LOCAL_PRESET_ID } from './trust-root-store';
+import type { VerifyApi } from './verify-adapter';
+
+const ggufMocks = vi.hoisted(() => ({
+  inspectGgufModel: vi.fn(),
+  pickGgufModelFile: vi.fn(),
+  verifyModelAttestation: vi.fn(),
+}));
+
+vi.mock('./gguf-adapter', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./gguf-adapter')>();
+  return {
+    ...actual,
+    inspectGgufModel: ggufMocks.inspectGgufModel,
+    pickGgufModelFile: ggufMocks.pickGgufModelFile,
+    verifyModelAttestation: ggufMocks.verifyModelAttestation,
+  };
+});
+
+const SAMPLE_DIGEST = 'a'.repeat(64);
+const OVERRIDE_TRUST_ROOT_JSON = JSON.stringify(['01'.repeat(32), '02'.repeat(32)]);
+const ATTESTATION_JSON_V1 = JSON.stringify({
+  payload_sha256_hex: SAMPLE_DIGEST,
+  merkle_root_hex: 'c'.repeat(64),
+  signature_hex: 'd'.repeat(128),
+});
+const ATTESTATION_JSON_V2 = JSON.stringify({
+  payload_sha256_hex: 'b'.repeat(64),
+  merkle_root_hex: 'e'.repeat(64),
+  signature_hex: 'f'.repeat(128),
+});
+
+const VALID_REPORT: GgufAttestationReport = {
+  ok: true,
+  header: {
+    ok: true,
+    magic_ok: true,
+    available_bytes: 4096,
+    version: 3,
+    tensor_count: 12,
+    metadata_kv_count: 4,
+    error: null,
+  },
+  model_digest_hex: SAMPLE_DIGEST,
+  declared_payload_digest_hex: SAMPLE_DIGEST,
+  link: {
+    ok: true,
+    expected_hex: SAMPLE_DIGEST,
+    computed_hex: SAMPLE_DIGEST,
+    error: null,
+  },
+  payload_is_model: true,
+  binding_mode: 'full_payload',
+  attestation: {
+    ok: true,
+    sha256: true,
+    signature: true,
+    inclusion: true,
+    quorum: true,
+    error: null,
+  },
+  error: null,
+};
+
+function makeModel(id: string, overrides: Partial<GgufSessionModel> = {}): GgufSessionModel {
+  return {
+    id,
+    inspection: {
+      path: `/models/${id}`,
+      bytes: 4096,
+      digest_hex: SAMPLE_DIGEST,
+      header: {
+        ok: true,
+        magic_ok: true,
+        available_bytes: 4096,
+        version: 3,
+        tensor_count: 12,
+        metadata_kv_count: 4,
+        error: null,
+      },
+      metadata_entries: [],
+      metadata_truncated: false,
+      metadata_error: null,
+    },
+    attestationReport: null,
+    attestationError: null,
+    attestationJson: ATTESTATION_JSON_V1,
+    trustRootJson: '',
+    trustRootOverrideJson: null,
+    trustRootOverrideSource: null,
+    verifiedSnapshot: null,
+    ...overrides,
+  };
+}
+
+function setTextareaValue(el: HTMLTextAreaElement, value: string): void {
+  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+  act(() => {
+    setter?.call(el, value);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+}
+
+async function flushMicrotasks(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
+function createJsonFile(name: string, content: string): File {
+  const file = new File([content], name, { type: 'application/json' });
+  Object.defineProperty(file, 'text', {
+    configurable: true,
+    value: async () => content,
+  });
+  return file;
+}
+
+function dropFilesOnInput(container: HTMLElement, files: File[]): void {
+  const input = container.querySelector<HTMLInputElement>('input[type="file"]');
+  if (!input) {
+    throw new Error('Expected FileDropZone file input');
+  }
+  const fileList = {
+    length: files.length,
+    item: (index: number) => files[index] ?? null,
+    [Symbol.iterator]: function* () {
+      for (const f of files) yield f;
+    },
+  } as unknown as FileList;
+  for (let i = 0; i < files.length; i++) {
+    Object.defineProperty(fileList, i, { value: files[i], enumerable: true });
+  }
+  Object.defineProperty(input, 'files', {
+    configurable: true,
+    value: fileList,
+  });
+  act(() => {
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+}
+
+function createMockVerifyApi(): VerifyApi {
+  return {
+    verifyAttestation: vi.fn(),
+    verifyOvbBundle: vi.fn(),
+    tamperOvbReceiptByte: vi.fn(),
+    validateTrustRoot: vi.fn(async (json: string) => {
+      try {
+        const parsed = JSON.parse(json) as unknown;
+        const count = Array.isArray(parsed) ? parsed.length : 1;
+        return { ok: true, keyCount: count, fingerprints: ['0101…0101'], error: null };
+      } catch {
+        return { ok: false, keyCount: 0, fingerprints: [], error: 'invalid JSON' };
+      }
+    }),
+    dispose: vi.fn(),
+  };
+}
+
+interface HarnessProps {
+  initialModels: GgufSessionModel[];
+  initialSelectedId?: string | null;
+  verifyApi?: VerifyApi | null;
+}
+
+function WorkbenchHarness({ initialModels, initialSelectedId, verifyApi = null }: HarnessProps) {
+  const trustRoots = useTrustRoots();
+  const [models, setModels] = useState<GgufSessionModel[]>(initialModels);
+  const [selectedId, setSelectedId] = useState<string | null>(
+    initialSelectedId !== undefined ? initialSelectedId : (initialModels[0]?.id ?? null),
+  );
+
+  const handleAddOrUpdate = useCallback((model: GgufSessionModel) => {
+    setModels((prev) => {
+      const idx = prev.findIndex((m) => m.id === model.id);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = model;
+        return next;
+      }
+      return [...prev, model];
+    });
+    setSelectedId(model.id);
+  }, []);
+
+  const handleRemove = useCallback((id: string) => {
+    setModels((prev) => {
+      const idx = prev.findIndex((m) => m.id === id);
+      if (idx < 0) return prev;
+      const next = prev.filter((m) => m.id !== id);
+      setSelectedId((curr) => {
+        if (curr !== id) return curr;
+        const fallback = next[idx] ?? next[idx - 1] ?? null;
+        return fallback ? fallback.id : null;
+      });
+      return next;
+    });
+  }, []);
+
+  const handleClear = useCallback(() => {
+    setModels([]);
+    setSelectedId(null);
+  }, []);
+
+  return (
+    <div>
+      <div
+        data-testid="trust-root-probe"
+        data-active-id={trustRoots.activeProfile.id}
+        data-active-name={trustRoots.activeProfile.name}
+        data-profile-count={String(trustRoots.presets.length + trustRoots.customProfiles.length)}
+      />
+      <button
+        type="button"
+        data-testid="switch-to-dev-profile"
+        onClick={() => trustRoots.selectProfile(DEV_LOCAL_PRESET_ID)}
+      >
+        Switch to dev profile
+      </button>
+      <GgufWorkbenchView
+        models={models}
+        selectedModelId={selectedId}
+        onAddOrUpdateModel={handleAddOrUpdate}
+        onSelectModel={setSelectedId}
+        onRemoveModel={handleRemove}
+        onClearModels={handleClear}
+        defaultTrustRootJson={trustRoots.activeProfile.trustRootJson}
+        isNativeAvailable
+        verifyApi={verifyApi}
+      />
+    </div>
+  );
+}
+
+function renderHarness(props: HarnessProps) {
+  return render(
+    <LocaleProvider defaultLocale="en">
+      <ThemeProvider>
+        <LiveAnnouncerProvider>
+          <TrustRootProvider>
+            <WorkbenchHarness {...props} />
+          </TrustRootProvider>
+        </LiveAnnouncerProvider>
+      </ThemeProvider>
+    </LocaleProvider>,
+  );
+}
+
+describe('GGUF Workbench trust root overrides, staleness detection, and session controls', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    ggufMocks.inspectGgufModel.mockReset();
+    ggufMocks.pickGgufModelFile.mockReset();
+    ggufMocks.verifyModelAttestation.mockReset();
+    ggufMocks.verifyModelAttestation.mockResolvedValue({
+      kind: 'verified',
+      report: VALID_REPORT,
+    });
+  });
+
+  afterEach(() => {
+    cleanupAll();
+    window.localStorage.clear();
+  });
+
+  it('keeps dropped trust root files as a per-model override without mutating TrustRootProvider and passes the override to verifyModelAttestation', async () => {
+    const verifyApi = createMockVerifyApi();
+    const { container } = renderHarness({
+      initialModels: [makeModel('llama-3.gguf')],
+      verifyApi,
+    });
+
+    // Switch to Attestation tab
+    const attestationTab = container.querySelector<HTMLButtonElement>(
+      '[data-testid="gguf-tab-attestation"]',
+    );
+    expect(attestationTab).not.toBeNull();
+    click(attestationTab as HTMLButtonElement);
+    await flushMicrotasks();
+
+    const probeBefore = container.querySelector('[data-testid="trust-root-probe"]');
+    const initialCount = probeBefore?.getAttribute('data-profile-count');
+    expect(probeBefore?.getAttribute('data-active-id')).toBe(DEFAULT_PRESET_ID);
+
+    // Drop a standalone trust root JSON file
+    dropFilesOnInput(container, [
+      createJsonFile('custom-signing-root.json', OVERRIDE_TRUST_ROOT_JSON),
+    ]);
+    await flushMicrotasks();
+
+    // Override strip appears with filename and key count
+    const overrideStrip = container.querySelector('[data-testid="gguf-trust-root-override-strip"]');
+    expect(overrideStrip).not.toBeNull();
+    expect(overrideStrip?.textContent).toContain('custom-signing-root.json');
+    expect(overrideStrip?.textContent).toContain('2 valid keys');
+
+    // Global ActiveTrustRootStrip is muted / marked overridden
+    const globalStrip = container.querySelector('[data-testid="gguf-active-trust-root-strip"]');
+    expect(globalStrip?.getAttribute('data-overridden')).toBe('true');
+    expect(globalStrip?.textContent).toContain(EN.app.ggufWorkbench.overrideGlobalMutedLabel);
+
+    // TrustRootProvider active profile was NOT mutated
+    const probeAfter = container.querySelector('[data-testid="trust-root-probe"]');
+    expect(probeAfter?.getAttribute('data-active-id')).toBe(DEFAULT_PRESET_ID);
+    expect(probeAfter?.getAttribute('data-profile-count')).toBe(initialCount);
+
+    // Running verification passes the per-model override JSON, not the global profile JSON
+    const verifyBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-verify-gguf-attestation"]',
+    );
+    expect(verifyBtn).not.toBeNull();
+    click(verifyBtn as HTMLButtonElement);
+    await flushMicrotasks();
+
+    expect(ggufMocks.verifyModelAttestation).toHaveBeenCalledTimes(1);
+    expect(ggufMocks.verifyModelAttestation).toHaveBeenCalledWith(
+      '/models/llama-3.gguf',
+      ATTESTATION_JSON_V1,
+      OVERRIDE_TRUST_ROOT_JSON,
+      EN,
+    );
+
+    // Dropping a combined attestation + trust-root bundle also sets a per-model override without mutating TrustRootProvider
+    const combinedBundle = JSON.stringify({
+      attestation: JSON.parse(ATTESTATION_JSON_V2),
+      trust_root: ['03'.repeat(32)],
+    });
+    dropFilesOnInput(container, [createJsonFile('combined-bundle.json', combinedBundle)]);
+    await flushMicrotasks();
+
+    const bundleOverrideStrip = container.querySelector(
+      '[data-testid="gguf-trust-root-override-strip"]',
+    );
+    expect(bundleOverrideStrip?.textContent).toContain('combined-bundle.json');
+    expect(bundleOverrideStrip?.textContent).toContain('1 valid key');
+    expect(
+      container.querySelector('[data-testid="trust-root-probe"]')?.getAttribute('data-active-id'),
+    ).toBe(DEFAULT_PRESET_ID);
+    expect(
+      container
+        .querySelector('[data-testid="trust-root-probe"]')
+        ?.getAttribute('data-profile-count'),
+    ).toBe(initialCount);
+  });
+
+  it('saves a per-model override to TrustRootProvider when Save to Trust Roots is clicked and clears the override strip', async () => {
+    const verifyApi = createMockVerifyApi();
+    const { container } = renderHarness({
+      initialModels: [makeModel('llama-save.gguf')],
+      verifyApi,
+    });
+
+    click(container.querySelector('[data-testid="gguf-tab-attestation"]') as HTMLButtonElement);
+    await flushMicrotasks();
+
+    const initialCount = Number(
+      container
+        .querySelector('[data-testid="trust-root-probe"]')
+        ?.getAttribute('data-profile-count'),
+    );
+
+    dropFilesOnInput(container, [
+      createJsonFile('release-signing-root.json', OVERRIDE_TRUST_ROOT_JSON),
+    ]);
+    await flushMicrotasks();
+
+    const saveBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="gguf-override-save-btn"]',
+    );
+    expect(saveBtn).not.toBeNull();
+    click(saveBtn as HTMLButtonElement);
+    await flushMicrotasks();
+
+    // Override strip is cleared and a new profile is created and activated in TrustRootProvider
+    expect(container.querySelector('[data-testid="gguf-trust-root-override-strip"]')).toBeNull();
+    const probe = container.querySelector('[data-testid="trust-root-probe"]');
+    expect(Number(probe?.getAttribute('data-profile-count'))).toBe(initialCount + 1);
+    expect(probe?.getAttribute('data-active-name')).toBe('release-signing-root');
+    expect(probe?.getAttribute('data-active-id')).not.toBe(DEFAULT_PRESET_ID);
+  });
+
+  it('marks a verdict stale when reverting an override, editing attestation JSON, or switching the global trust root profile, and clears staleness on Re-verify now', async () => {
+    const verifyApi = createMockVerifyApi();
+    const { container } = renderHarness({
+      initialModels: [makeModel('llama-stale.gguf')],
+      verifyApi,
+    });
+
+    click(container.querySelector('[data-testid="gguf-tab-attestation"]') as HTMLButtonElement);
+    await flushMicrotasks();
+
+    // 1. Drop override and verify -> fresh verdict (not stale)
+    dropFilesOnInput(container, [createJsonFile('override-root.json', OVERRIDE_TRUST_ROOT_JSON)]);
+    await flushMicrotasks();
+
+    click(
+      container.querySelector('[data-testid="btn-verify-gguf-attestation"]') as HTMLButtonElement,
+    );
+    await flushMicrotasks();
+
+    const verdictBefore = container.querySelector('[data-testid="gguf-attestation-verdict"]');
+    expect(verdictBefore).not.toBeNull();
+    expect(verdictBefore?.getAttribute('data-stale')).toBeNull();
+    expect(
+      container.querySelector('[data-testid="gguf-binding-badge"]')?.getAttribute('data-stale'),
+    ).toBeNull();
+
+    // 2. Revert to active profile -> clears override and marks verdict stale across all 3 surfaces
+    click(container.querySelector('[data-testid="gguf-override-revert-btn"]') as HTMLButtonElement);
+    await flushMicrotasks();
+
+    expect(container.querySelector('[data-testid="gguf-trust-root-override-strip"]')).toBeNull();
+    expect(
+      container
+        .querySelector('[data-testid="gguf-attestation-verdict"]')
+        ?.getAttribute('data-stale'),
+    ).toBe('true');
+    expect(
+      container.querySelector('[data-testid="gguf-binding-badge"]')?.getAttribute('data-stale'),
+    ).toBe('true');
+    expect(container.querySelector('.gguf-model-item [data-stale="true"]')).not.toBeNull();
+
+    // Re-verify now clears stale state
+    const reverifyBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-reverify-gguf-attestation"]',
+    );
+    expect(reverifyBtn).not.toBeNull();
+    click(reverifyBtn as HTMLButtonElement);
+    await flushMicrotasks();
+
+    expect(ggufMocks.verifyModelAttestation).toHaveBeenCalledTimes(2);
+    expect(
+      container
+        .querySelector('[data-testid="gguf-attestation-verdict"]')
+        ?.getAttribute('data-stale'),
+    ).toBeNull();
+
+    // 3. Editing attestationJson marks verdict stale
+    const textarea = container.querySelector<HTMLTextAreaElement>(
+      '[data-testid="gguf-attestation-json"]',
+    );
+    expect(textarea).not.toBeNull();
+    setTextareaValue(textarea as HTMLTextAreaElement, ATTESTATION_JSON_V2);
+    await flushMicrotasks();
+
+    expect(
+      container
+        .querySelector('[data-testid="gguf-attestation-verdict"]')
+        ?.getAttribute('data-stale'),
+    ).toBe('true');
+
+    // Re-verify clears stale again
+    click(
+      container.querySelector('[data-testid="btn-reverify-gguf-attestation"]') as HTMLButtonElement,
+    );
+    await flushMicrotasks();
+    expect(
+      container
+        .querySelector('[data-testid="gguf-attestation-verdict"]')
+        ?.getAttribute('data-stale'),
+    ).toBeNull();
+
+    // 4. Switching global trust root profile marks verdict stale
+    click(container.querySelector('[data-testid="switch-to-dev-profile"]') as HTMLButtonElement);
+    await flushMicrotasks();
+
+    expect(
+      container
+        .querySelector('[data-testid="gguf-attestation-verdict"]')
+        ?.getAttribute('data-stale'),
+    ).toBe('true');
+    expect(
+      container.querySelector('[data-testid="gguf-binding-badge"]')?.getAttribute('data-stale'),
+    ).toBe('true');
+  });
+
+  it('removes individual session models with next-model fallback, clears all models, and passes axe-core with zero violations', async () => {
+    const verifyApi = createMockVerifyApi();
+    const { container } = renderHarness({
+      initialModels: [
+        makeModel('alpha.gguf'),
+        makeModel('beta.gguf', {
+          attestationReport: VALID_REPORT,
+          trustRootOverrideJson: OVERRIDE_TRUST_ROOT_JSON,
+          trustRootOverrideSource: 'beta-root.json',
+          verifiedSnapshot: {
+            attestationJson: ATTESTATION_JSON_V2, // mismatched -> stale
+            trustRootJson: OVERRIDE_TRUST_ROOT_JSON,
+          },
+        }),
+        makeModel('gamma.gguf'),
+      ],
+      initialSelectedId: 'beta.gguf',
+      verifyApi,
+    });
+
+    click(container.querySelector('[data-testid="gguf-tab-attestation"]') as HTMLButtonElement);
+    await flushMicrotasks();
+
+    // Audit accessibility with sidebar remove/clear buttons, override strip, and stale verdict visible
+    const axeResults = await axe.run(container, {
+      rules: {
+        // jsdom does not compute color contrast reliably without canvas
+        'color-contrast': { enabled: false },
+      },
+    });
+    expect(axeResults.violations).toEqual([]);
+
+    // Remove currently selected model (beta.gguf) -> selects next remaining model (gamma.gguf)
+    const removeBeta = container.querySelector<HTMLButtonElement>(
+      '[data-testid="gguf-remove-model-beta.gguf"]',
+    );
+    expect(removeBeta).not.toBeNull();
+    // Ensure remove button is NOT nested inside the model selection button
+    expect(removeBeta?.closest('.gguf-model-item')).toBeNull();
+    click(removeBeta as HTMLButtonElement);
+    await flushMicrotasks();
+
+    expect(container.querySelectorAll('.gguf-sidebar__item-row')).toHaveLength(2);
+    expect(container.querySelector('.gguf-model-item--active')?.textContent).toContain(
+      'gamma.gguf',
+    );
+
+    // Remove last model (gamma.gguf) -> falls back to previous model (alpha.gguf)
+    click(
+      container.querySelector('[data-testid="gguf-remove-model-gamma.gguf"]') as HTMLButtonElement,
+    );
+    await flushMicrotasks();
+
+    expect(container.querySelectorAll('.gguf-sidebar__item-row')).toHaveLength(1);
+    expect(container.querySelector('.gguf-model-item--active')?.textContent).toContain(
+      'alpha.gguf',
+    );
+
+    // Clear all session models
+    const clearBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-clear-gguf-models"]',
+    );
+    expect(clearBtn).not.toBeNull();
+    click(clearBtn as HTMLButtonElement);
+    await flushMicrotasks();
+
+    expect(container.querySelectorAll('.gguf-sidebar__item-row')).toHaveLength(0);
+    expect(container.querySelector('[data-testid="btn-clear-gguf-models"]')).toBeNull();
+  });
+});
