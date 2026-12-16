@@ -46,7 +46,6 @@ serde_json = { version = "1.0", default-features = false, optional = true }
 rand = "0.8"
 bs58 = { version = "0.5", default-features = false, optional = true }
 arkhe-pqc-core = { workspace = true, default-features = false, features = ["verify-only", "ml-dsa-65"] }
-fips204 = { version = "0.4", default-features = false, optional = true }
 qdrant-client = { version = "1.9", default-features = false, features = ["reqwest"], optional = true }
 tonic = { version = "0.11", default-features = false, optional = true }
 prost = { version = "0.12", default-features = false, optional = true }
@@ -54,7 +53,6 @@ prost = { version = "0.12", default-features = false, optional = true }
 [dev-dependencies]
 bip39 = { version = "2.0", features = ["rand"] }
 bs58 = "0.5"
-fips204 = "0.4"
 rand = "0.8"
 
 [lints]

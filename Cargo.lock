@@ -1149,7 +1149,6 @@ dependencies = [
  "arkhe-pqc-core",
  "bip39",
  "bs58",
- "fips204",
  "hex",
  "hkdf",
  "prost 0.12.6",

@@ -134,33 +134,29 @@ fn kat_named_context_and_legacy_empty_ctx_gating() {
     let (pk, sk) = pqc::ml_dsa_65_keypair_from_seed(&seed).unwrap();
     let msg = b"ARKHE-IDENTITY-CONTEXT-TEST";
 
-    // New signatures always use FIPS204_CTX_IDENTITY_V1.
+    // New signatures always use FIPS204_CTX_IDENTITY_V1 via arkhe-pqc-core.
     let named_sig = pqc::ml_dsa_65_sign(&sk, msg).unwrap();
     assert!(pqc::ml_dsa_65_verify(&pk, msg, &named_sig).unwrap());
 
-    // Simulate a legacy empty-context signature via fips204 directly
-    // (arkhe-pqc-core rejects empty contexts fail-closed).
-    use fips204::traits::{KeyGen, Signer};
-    let (_, raw_sk) = fips204::ml_dsa_65::KG::keygen_from_seed(&seed);
-    let legacy_sig = raw_sk.try_sign_with_seed(&[0u8; 32], msg, &[]).unwrap();
+    // Empty context is rejected fail-closed by arkhe-pqc-core.
+    let (_, core_sk) = arkhe_pqc_core::keygen_ml_dsa_65_from_seed(&seed);
+    assert_eq!(
+        core_sk.sign_deterministic(msg, &[]),
+        Err(arkhe_pqc_core::PqcError::EmptyContext)
+    );
+    assert_eq!(
+        arkhe_pqc_core::verify_ml_dsa_65(&pk, msg, &named_sig, &[]),
+        Err(arkhe_pqc_core::PqcError::EmptyContext)
+    );
 
-    #[cfg(not(feature = "legacy-empty-ctx-verify"))]
-    {
-        assert!(
-            !pqc::ml_dsa_65_verify(&pk, msg, &legacy_sig).unwrap(),
-            "legacy empty-context signature must be rejected when feature is disabled"
-        );
-    }
-
-    #[cfg(feature = "legacy-empty-ctx-verify")]
-    {
-        let before = pqc::legacy_empty_ctx_verify_count();
-        assert!(
-            pqc::ml_dsa_65_verify(&pk, msg, &legacy_sig).unwrap(),
-            "legacy empty-context signature must be accepted when dual-verify feature is enabled"
-        );
-        assert_eq!(pqc::legacy_empty_ctx_verify_count(), before + 1);
-    }
+    // Signatures bound to a different FIPS 204 context must be rejected.
+    let wrong_ctx_sig = core_sk
+        .sign_deterministic(msg, b"arkhe-wrong-context")
+        .unwrap();
+    assert!(
+        !pqc::ml_dsa_65_verify(&pk, msg, &wrong_ctx_sig).unwrap(),
+        "signature with foreign FIPS 204 context must be rejected"
+    );
 }
 
 #[cfg(feature = "slh-dsa-recovery")]
