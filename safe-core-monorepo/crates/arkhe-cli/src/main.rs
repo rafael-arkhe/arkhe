@@ -1945,8 +1945,24 @@ fn normalize_public_key_input(raw: &str, locale: Locale) -> Result<String> {
     Ok(stripped.to_ascii_lowercase())
 }
 
+fn strip_hidden_subcommands(cmd: &ClapCommand, locale: Locale) -> ClapCommand {
+    let mut visible = ClapCommand::new("arkhe")
+        .version(env!("CARGO_PKG_VERSION"))
+        .about(t_for(locale, "cli.about"));
+    for arg in cmd.get_arguments() {
+        visible = visible.arg(arg.clone());
+    }
+    for sub in cmd.get_subcommands() {
+        if !sub.is_hide_set() {
+            visible = visible.subcommand(sub.clone());
+        }
+    }
+    visible
+}
+
 fn run_completion(shell: clap_complete::Shell, locale: Locale) -> Result<ExitCode> {
-    let mut cmd = build_localized_command(locale);
+    let localized = build_localized_command(locale);
+    let mut cmd = strip_hidden_subcommands(&localized, locale);
     clap_complete::generate(shell, &mut cmd, "arkhe", &mut io::stdout());
     Ok(ExitCode::from(EXIT_OK))
 }
