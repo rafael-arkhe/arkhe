@@ -520,7 +520,6 @@ describe('Verifier chrome CSS Modules, WCAG AA contrast & axe-core accessibility
         attestationReport: null,
         attestationError: null,
         attestationJson: '',
-        trustRootJson: '[]',
       };
 
       const { container } = render(

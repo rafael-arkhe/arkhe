@@ -54,12 +54,12 @@ pub struct ZenoState {
     pub tolerance: f64,
     pub stabilization_rate: f64,
     pub watchdog_tripped: bool,
-    pub is_processing: u8,
-    pub seq: u32,
     pub consecutive_vetos: u32,
     pub window_cycles: u32,
     pub window_vetos: u32,
     pub watchdog_strikes: u32,
+    pub is_processing: u8,
+    pub seq: u32,
     pub ratio_history: [f64; ZENO_MAX_VETO_HISTORY],
     pub history_ptr: u32,
 }
@@ -220,12 +220,12 @@ impl ZenoKernel {
             tolerance: 0.0,
             stabilization_rate: 0.0,
             watchdog_tripped: false,
-            is_processing: 0,
-            seq: 0,
             consecutive_vetos: 0,
             window_cycles: 0,
             window_vetos: 0,
             watchdog_strikes: 0,
+            is_processing: 0,
+            seq: 0,
             ratio_history: [0.0; ZENO_MAX_VETO_HISTORY],
             history_ptr: 0,
         });
@@ -458,7 +458,7 @@ mod tests {
     #[test]
     fn c_struct_sizes_match_abi() {
         assert_eq!(std::mem::size_of::<CoherenceState>(), 32);
-        assert_eq!(std::mem::size_of::<ZenoState>(), 8096);
+        assert_eq!(std::mem::size_of::<ZenoState>(), 8104);
         assert_eq!(std::mem::size_of::<PrimordialState>(), 41016);
         assert_eq!(std::mem::size_of::<MetatronCube>(), 2952);
     }

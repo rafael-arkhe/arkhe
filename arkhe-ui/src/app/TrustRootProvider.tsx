@@ -39,11 +39,20 @@ function resolveNoticeKey(
   return null;
 }
 
+function generateSessionProfileId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `session-${crypto.randomUUID()}`;
+  }
+  return `session-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
 export interface TrustRootContextValue {
   presets: readonly TrustRootProfile[];
   customProfiles: readonly TrustRootProfile[];
+  sessionProfiles: readonly TrustRootProfile[];
   activeProfileId: string;
   activeProfile: TrustRootProfile;
+  previousProfileId: string | null;
   storageAvailable: boolean;
   notice: string | null;
   selectProfile: (id: string) => void;
@@ -53,6 +62,12 @@ export interface TrustRootContextValue {
     description?: string,
     activate?: boolean,
   ) => TrustRootProfile;
+  createSessionProfile: (
+    name: string,
+    trustRootJson: string,
+    activate?: boolean,
+  ) => TrustRootProfile;
+  promoteSessionProfile: (id: string) => void;
   renameProfile: (id: string, nextName: string) => void;
   updateProfileJson: (id: string, trustRootJson: string) => void;
   deleteProfile: (id: string) => void;
@@ -76,9 +91,11 @@ export function TrustRootProvider({ children, storage }: TrustRootProviderProps)
   const [customProfiles, setCustomProfiles] = useState<TrustRootProfile[]>(
     () => initialState.customProfiles,
   );
+  const [sessionProfiles, setSessionProfiles] = useState<TrustRootProfile[]>([]);
   const [activeProfileId, setActiveProfileId] = useState<string>(
     () => initialState.activeProfileId,
   );
+  const [previousProfileId, setPreviousProfileId] = useState<string | null>(null);
   const [storageAvailable, setStorageAvailable] = useState<boolean>(
     () => initialState.storageAvailable,
   );
@@ -98,21 +115,29 @@ export function TrustRootProvider({ children, storage }: TrustRootProviderProps)
     }
     const next = loadTrustRootStore(storage, catalogRef.current);
     setCustomProfiles(next.customProfiles);
+    setSessionProfiles([]);
     setActiveProfileId(next.activeProfileId);
+    setPreviousProfileId(null);
     setStorageAvailable(next.storageAvailable);
     const key = resolveNoticeKey(next.notice, catalogRef.current);
     setNoticeKey(key);
     setFallbackNotice(key ? null : next.notice);
   }, [storage]);
 
-  const stateRef = useRef({ customProfiles, activeProfileId });
-  stateRef.current = { customProfiles, activeProfileId };
+  const stateRef = useRef({ customProfiles, sessionProfiles, activeProfileId, previousProfileId });
+  stateRef.current = { customProfiles, sessionProfiles, activeProfileId, previousProfileId };
 
   const persist = useCallback(
     (nextCustomProfiles: TrustRootProfile[], nextActiveProfileId: string) => {
       const currentCatalog = catalogRef.current;
+      const isSessionActive = stateRef.current.sessionProfiles.some(
+        (profile) => profile.id === nextActiveProfileId,
+      );
+      const persistedActiveId = isSessionActive
+        ? (stateRef.current.previousProfileId ?? DEFAULT_PRESET_ID)
+        : nextActiveProfileId;
       const result = saveTrustRootStore(
-        { customProfiles: nextCustomProfiles, activeProfileId: nextActiveProfileId },
+        { customProfiles: nextCustomProfiles, activeProfileId: persistedActiveId },
         storage,
         currentCatalog,
       );
@@ -133,8 +158,11 @@ export function TrustRootProvider({ children, storage }: TrustRootProviderProps)
   const presets = useMemo(() => getBuiltInTrustRootPresets(catalog), [catalog]);
 
   const activeProfile = useMemo(
-    () => findProfileById(customProfiles, activeProfileId, catalog) ?? getDefaultPreset(catalog),
-    [customProfiles, activeProfileId, catalog],
+    () =>
+      findProfileById(customProfiles, activeProfileId, catalog) ??
+      sessionProfiles.find((profile) => profile.id === activeProfileId) ??
+      getDefaultPreset(catalog),
+    [customProfiles, sessionProfiles, activeProfileId, catalog],
   );
 
   const notice = useMemo(() => {
@@ -146,12 +174,38 @@ export function TrustRootProvider({ children, storage }: TrustRootProviderProps)
 
   const selectProfile = useCallback(
     (id: string) => {
-      const { customProfiles: currentProfiles } = stateRef.current;
-      const found = findProfileById(currentProfiles, id, catalogRef.current);
-      if (!found) return;
-      stateRef.current = { customProfiles: currentProfiles, activeProfileId: found.id };
-      setActiveProfileId(found.id);
-      persist(currentProfiles, found.id);
+      const {
+        customProfiles: currentProfiles,
+        sessionProfiles: currentSessions,
+        activeProfileId: currentActiveId,
+        previousProfileId: currentPreviousId,
+      } = stateRef.current;
+      const persistentMatch = findProfileById(currentProfiles, id, catalogRef.current);
+      if (persistentMatch) {
+        stateRef.current = {
+          customProfiles: currentProfiles,
+          sessionProfiles: currentSessions,
+          activeProfileId: persistentMatch.id,
+          previousProfileId: null,
+        };
+        setActiveProfileId(persistentMatch.id);
+        setPreviousProfileId(null);
+        persist(currentProfiles, persistentMatch.id);
+        return;
+      }
+
+      const sessionMatch = currentSessions.find((profile) => profile.id === id);
+      if (!sessionMatch) return;
+      const currentIsSession = currentSessions.some((profile) => profile.id === currentActiveId);
+      const nextPreviousId = currentIsSession ? currentPreviousId : currentActiveId;
+      stateRef.current = {
+        customProfiles: currentProfiles,
+        sessionProfiles: currentSessions,
+        activeProfileId: sessionMatch.id,
+        previousProfileId: nextPreviousId,
+      };
+      setActiveProfileId(sessionMatch.id);
+      setPreviousProfileId(nextPreviousId);
     },
     [persist],
   );
@@ -172,13 +226,103 @@ export function TrustRootProvider({ children, storage }: TrustRootProviderProps)
       );
       const nextProfiles = [...stateRef.current.customProfiles, created];
       const nextActiveId = activate ? created.id : stateRef.current.activeProfileId;
-      stateRef.current = { customProfiles: nextProfiles, activeProfileId: nextActiveId };
+      const nextPreviousId = activate ? null : stateRef.current.previousProfileId;
+      stateRef.current = {
+        customProfiles: nextProfiles,
+        sessionProfiles: stateRef.current.sessionProfiles,
+        activeProfileId: nextActiveId,
+        previousProfileId: nextPreviousId,
+      };
       setCustomProfiles(nextProfiles);
       if (activate) {
         setActiveProfileId(nextActiveId);
+        setPreviousProfileId(null);
       }
       persist(nextProfiles, nextActiveId);
       return created;
+    },
+    [persist],
+  );
+
+  const createSessionProfile = useCallback(
+    (name: string, trustRootJson: string, activate = true): TrustRootProfile => {
+      const currentCatalog = catalogRef.current;
+      const trimmedName = name.trim();
+      const created: TrustRootProfile = {
+        id: generateSessionProfileId(),
+        name: trimmedName !== '' ? trimmedName : currentCatalog.trustRoots.defaultImportedName,
+        description: currentCatalog.trustRoots.defaultSessionDescription,
+        trustRootJson,
+        readonly: false,
+        createdAt: new Date().toISOString(),
+      };
+      const {
+        customProfiles: currentProfiles,
+        sessionProfiles: currentSessions,
+        activeProfileId: currentActiveId,
+        previousProfileId: currentPreviousId,
+      } = stateRef.current;
+      const nextSessions = [...currentSessions, created];
+      const currentIsSession = currentSessions.some((profile) => profile.id === currentActiveId);
+      const nextActiveId = activate ? created.id : currentActiveId;
+      const nextPreviousId = activate
+        ? currentIsSession
+          ? currentPreviousId
+          : currentActiveId
+        : currentPreviousId;
+
+      stateRef.current = {
+        customProfiles: currentProfiles,
+        sessionProfiles: nextSessions,
+        activeProfileId: nextActiveId,
+        previousProfileId: nextPreviousId,
+      };
+      setSessionProfiles(nextSessions);
+      if (activate) {
+        setActiveProfileId(nextActiveId);
+        setPreviousProfileId(nextPreviousId);
+      }
+      return created;
+    },
+    [],
+  );
+
+  const promoteSessionProfile = useCallback(
+    (id: string) => {
+      const {
+        customProfiles: currentProfiles,
+        sessionProfiles: currentSessions,
+        activeProfileId: currentActiveId,
+        previousProfileId: currentPreviousId,
+      } = stateRef.current;
+      const target = currentSessions.find((profile) => profile.id === id);
+      if (!target) return;
+
+      const promoted = createCustomProfile(
+        target.name,
+        target.trustRootJson,
+        undefined,
+        catalogRef.current,
+      );
+      const nextProfiles = [...currentProfiles, promoted];
+      const nextSessions = currentSessions.filter((profile) => profile.id !== id);
+      const wasActive = currentActiveId === id;
+      const nextActiveId = wasActive ? promoted.id : currentActiveId;
+      const nextPreviousId = wasActive ? null : currentPreviousId;
+
+      stateRef.current = {
+        customProfiles: nextProfiles,
+        sessionProfiles: nextSessions,
+        activeProfileId: nextActiveId,
+        previousProfileId: nextPreviousId,
+      };
+      setCustomProfiles(nextProfiles);
+      setSessionProfiles(nextSessions);
+      if (wasActive) {
+        setActiveProfileId(nextActiveId);
+        setPreviousProfileId(null);
+      }
+      persist(nextProfiles, nextActiveId);
     },
     [persist],
   );
@@ -187,8 +331,8 @@ export function TrustRootProvider({ children, storage }: TrustRootProviderProps)
     (id: string, nextName: string) => {
       const nextProfiles = renameCustomProfile(stateRef.current.customProfiles, id, nextName);
       stateRef.current = {
+        ...stateRef.current,
         customProfiles: nextProfiles,
-        activeProfileId: stateRef.current.activeProfileId,
       };
       setCustomProfiles(nextProfiles);
       persist(nextProfiles, stateRef.current.activeProfileId);
@@ -204,8 +348,8 @@ export function TrustRootProvider({ children, storage }: TrustRootProviderProps)
         trustRootJson,
       );
       stateRef.current = {
+        ...stateRef.current,
         customProfiles: nextProfiles,
-        activeProfileId: stateRef.current.activeProfileId,
       };
       setCustomProfiles(nextProfiles);
       persist(nextProfiles, stateRef.current.activeProfileId);
@@ -220,9 +364,19 @@ export function TrustRootProvider({ children, storage }: TrustRootProviderProps)
         stateRef.current.activeProfileId === id
           ? DEFAULT_PRESET_ID
           : stateRef.current.activeProfileId;
-      stateRef.current = { customProfiles: nextProfiles, activeProfileId: nextActiveId };
+      const nextPreviousId =
+        stateRef.current.previousProfileId === id
+          ? DEFAULT_PRESET_ID
+          : stateRef.current.previousProfileId;
+      stateRef.current = {
+        ...stateRef.current,
+        customProfiles: nextProfiles,
+        activeProfileId: nextActiveId,
+        previousProfileId: nextPreviousId,
+      };
       setCustomProfiles(nextProfiles);
       setActiveProfileId(nextActiveId);
+      setPreviousProfileId(nextPreviousId);
       persist(nextProfiles, nextActiveId);
     },
     [persist],
@@ -232,12 +386,16 @@ export function TrustRootProvider({ children, storage }: TrustRootProviderProps)
     () => ({
       presets,
       customProfiles,
+      sessionProfiles,
       activeProfileId: activeProfile.id,
       activeProfile,
+      previousProfileId,
       storageAvailable,
       notice,
       selectProfile,
       createProfile,
+      createSessionProfile,
+      promoteSessionProfile,
       renameProfile,
       updateProfileJson,
       deleteProfile,
@@ -245,11 +403,15 @@ export function TrustRootProvider({ children, storage }: TrustRootProviderProps)
     [
       presets,
       customProfiles,
+      sessionProfiles,
       activeProfile,
+      previousProfileId,
       storageAvailable,
       notice,
       selectProfile,
       createProfile,
+      createSessionProfile,
+      promoteSessionProfile,
       renameProfile,
       updateProfileJson,
       deleteProfile,

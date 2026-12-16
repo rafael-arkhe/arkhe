@@ -23,34 +23,33 @@ typedef struct {
     double entropy;
 } CoherenceState;
 
-/**
- * @brief Valida o contrato canônico de CoherenceState (fail-closed em NaN/Inf/inconsistência).
- */
-static inline bool Coherence_IsWellFormed(const CoherenceState *coh) {
-    if (coh == NULL) {
+static inline bool Coherence_IsWellFormed(const CoherenceState *state) {
+    if (state == NULL) {
         return false;
     }
-    if (!isfinite(coh->phi_c) ||
-        !isfinite(coh->phi_delta) ||
-        !isfinite(coh->ratio) ||
-        !isfinite(coh->entropy)) {
+    if (!isfinite(state->phi_c) ||
+        !isfinite(state->phi_delta) ||
+        !isfinite(state->ratio) ||
+        !isfinite(state->entropy)) {
         return false;
     }
-    if (coh->phi_delta <= 0.0 ||
-        coh->phi_c < 0.0 ||
-        coh->phi_c > coh->phi_delta) {
+    if (state->phi_delta <= 0.0 ||
+        state->phi_c < 0.0 ||
+        state->phi_c > state->phi_delta) {
         return false;
     }
-    if (coh->ratio < 0.0 || coh->ratio > 1.0 ||
-        coh->entropy < 0.0 || coh->entropy > 1.0) {
+    if (state->ratio < 0.0 || state->ratio > 1.0) {
         return false;
     }
-    double expected_ratio = coh->phi_c / coh->phi_delta;
+    if (state->entropy < 0.0 || state->entropy > 1.0) {
+        return false;
+    }
+    double expected_ratio = state->phi_c / state->phi_delta;
     if (!isfinite(expected_ratio) ||
-        fabs(coh->ratio - expected_ratio) > COHERENCE_CONSISTENCY_EPS) {
+        fabs(state->ratio - expected_ratio) > COHERENCE_CONSISTENCY_EPS) {
         return false;
     }
-    if (fabs(coh->entropy - (1.0 - coh->ratio)) > COHERENCE_CONSISTENCY_EPS) {
+    if (fabs(state->entropy - (1.0 - state->ratio)) > COHERENCE_CONSISTENCY_EPS) {
         return false;
     }
     return true;

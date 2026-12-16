@@ -483,6 +483,88 @@ describe('OvbVerifierPanel parallel batch & folder drop', () => {
     }
   });
 
+  it('includes cancelled entries in the Skipped filter without clearing history and shows empty-filter state for non-matching filters', async () => {
+    let releaseFirstBundle: (() => void) | null = null;
+    const api = makeVerifyApi(async (bundle) => {
+      const bytes = await readOvbBundleBytes(bundle);
+      if (bytes[0] === 1) {
+        await new Promise<void>((resolve) => {
+          releaseFirstBundle = resolve;
+        });
+      }
+      return makeReport();
+    });
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <OvbVerifierPanel wasm={{ kind: 'ready', api }} directorySelectionSupported={true} />
+      </LocaleProvider>,
+    );
+    await flushAsync();
+
+    // Verify only one filter bar and one search input exist in the batch queue panel
+    const queuePanel = container.querySelector('[data-testid="batch-queue-panel"]');
+    expect(queuePanel?.querySelectorAll('fieldset[data-slot="segmented-control"]')).toHaveLength(1);
+    expect(queuePanel?.querySelectorAll('input[type="search"]')).toHaveLength(1);
+
+    // Force concurrency to 1 so bundle 2 stays queued while bundle 1 is verifying
+    const workersSelect = container.querySelector<HTMLSelectElement>(
+      '[data-testid="batch-workers-select"]',
+    );
+    act(() => {
+      if (workersSelect) {
+        workersSelect.value = '1';
+        workersSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
+
+    const folderInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="ovb-folder-input"]',
+    );
+    const files = [
+      makeRelativeFile('01-slow.ovb', 'release/01-slow.ovb', 1),
+      makeRelativeFile('02-queued.ovb', 'release/02-queued.ovb', 2),
+    ];
+    if (folderInput) selectFilesOnInput(folderInput, files);
+    await flushAsync(20);
+
+    // Cancel remaining queued bundle so it becomes 'cancelled'
+    const cancelQueueBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-cancel-batch"]',
+    );
+    expect(cancelQueueBtn).not.toBeNull();
+    if (cancelQueueBtn) click(cancelQueueBtn);
+
+    // Let the in-flight bundle finish
+    act(() => {
+      releaseFirstBundle?.();
+    });
+    await flushAsync(40);
+
+    const cancelledRows = container.querySelectorAll('[data-status="cancelled"]');
+    expect(cancelledRows.length).toBeGreaterThanOrEqual(1);
+
+    // Clicking Skipped filter displays cancelled entries and preserves session history
+    const skippedBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="batch-filter-skipped"]',
+    );
+    expect(skippedBtn?.textContent).toContain(`Skipped (${cancelledRows.length})`);
+    if (skippedBtn) click(skippedBtn);
+    expect(skippedBtn?.getAttribute('aria-pressed')).toBe('true');
+    expect(container.querySelectorAll('.ovb-batch-row')).toHaveLength(cancelledRows.length);
+    expect(container.querySelector('[data-testid="ovb-batch-summary"]')?.textContent).toContain(
+      '3 bundles',
+    );
+
+    // Clicking Failed filter with 0 failed entries renders empty-filter message instead of empty table
+    const failedBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="batch-filter-failed"]',
+    );
+    if (failedBtn) click(failedBtn);
+    expect(container.querySelector('[data-testid="ovb-history-no-matches"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="ovb-history-table"]')).toBeNull();
+  });
+
   // 200-bundle batch performance benchmark (jsdom, Vitest):
   //   Before (per-item updateEntries + per-item skip callbacks):
   //     - 200-bundle full run:    404 full-array map passes (~780.0 ms incl. 80 ms settle + jsdom mount)
