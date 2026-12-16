@@ -7,12 +7,14 @@ fn main() {
 
     for file in [
         "coherence.h",
+        "safety_kernel_atomics.h",
         "safety_kernel_contract.h",
         "zeno_params.h",
         "zeno_veto.h",
         "observador_primordial.h",
         "zeno_veto.c",
         "observador_primordial.c",
+        "safety_kernel_session.c",
         "metatron_unitary_kernel.c",
     ] {
         println!("cargo:rerun-if-changed={}", csrc.join(file).display());
@@ -23,6 +25,7 @@ fn main() {
         .define("ARKHE_BARE_METAL", None)
         .file(csrc.join("zeno_veto.c"))
         .file(csrc.join("observador_primordial.c"))
+        .file(csrc.join("safety_kernel_session.c"))
         .file(csrc.join("metatron_unitary_kernel.c"))
         .flag_if_supported("-std=c11")
         .flag_if_supported("-Wall")
