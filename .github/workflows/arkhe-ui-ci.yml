@@ -196,10 +196,13 @@ jobs:
           CRATE_VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
           ARTIFACT_NAME="arkhe-verify-wasm-pkg-web-${CRATE_VERSION}-wb${WASM_BINDGEN_VERSION}.tar.gz"
           OUT_DIR="arkhe-ui/dist-wasm-release"
+          STAGE_DIR="$(mktemp -d)"
+          trap 'rm -rf "${STAGE_DIR}"' EXIT
           rm -rf "${OUT_DIR}"
-          mkdir -p "${OUT_DIR}"
+          mkdir -p "${OUT_DIR}" "${STAGE_DIR}/pkg-web"
+          cp -a arkhe-ui/packages/verify-wasm/dist/. "${STAGE_DIR}/pkg-web/"
           tar -czf "${OUT_DIR}/${ARTIFACT_NAME}" \
-            -C safe-core-monorepo/crates/arkhe-verify-wasm \
+            -C "${STAGE_DIR}" \
             pkg-web
           (
             cd "${OUT_DIR}"
