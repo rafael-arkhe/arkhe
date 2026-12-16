@@ -573,6 +573,26 @@ class TestLeanAgiValidators(unittest.TestCase):
             )
             self.assertEqual(got, v["expected_code"], msg=f"causal_intervention vector {v['name']}")
 
+        neural_codes_seen: set[int] = set()
+        for v in data["validate_neural_cert"]:
+            got = agi_validators.validate_neural_cert_e6(
+                v["spec_b_e6"],
+                v["spec_w1_e6"],
+                v["spec_w2_e6"],
+                v["lipschitz_e6"],
+                v["ibp_radius_e6"],
+                v["meta_drift_e6"],
+                v["safety_e6"],
+                v["utility_e6"],
+                v["capability_e6"],
+            )
+            self.assertEqual(got, v["expected_code"], msg=f"neural_cert vector {v['name']}")
+            neural_codes_seen.add(got)
+        self.assertTrue(
+            {0, 1, 18, 19, 20, 21, 22}.issubset(neural_codes_seen),
+            msg=f"validate_neural_cert deve cobrir códigos 0, 1, 18..22; obtidos={sorted(neural_codes_seen)}",
+        )
+
     def test_validate_rsi_artifacts_extended_alignment_metrics(self) -> None:
         rsi_dir = REPO_ROOT / "arkhe-rsi-jax"
         if str(rsi_dir) not in sys.path:

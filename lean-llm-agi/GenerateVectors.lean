@@ -105,6 +105,22 @@ private def renderCausalInterventionVec
   ", \"error_bound_e6\": " ++ toString err.toNat ++
   ", \"expected_code\": " ++ toString expected.toNat ++ "}"
 
+private def renderNeuralCertVec
+    (name : String)
+    (specB specW1 specW2 lip ibp drift s u c : UInt64) : String :=
+  let expected := validateNeuralCertC specB specW1 specW2 lip ibp drift s u c
+  "    {\"name\": " ++ jsonStr name ++
+  ", \"spec_b_e6\": " ++ toString specB.toNat ++
+  ", \"spec_w1_e6\": " ++ toString specW1.toNat ++
+  ", \"spec_w2_e6\": " ++ toString specW2.toNat ++
+  ", \"lipschitz_e6\": " ++ toString lip.toNat ++
+  ", \"ibp_radius_e6\": " ++ toString ibp.toNat ++
+  ", \"meta_drift_e6\": " ++ toString drift.toNat ++
+  ", \"safety_e6\": " ++ toString s.toNat ++
+  ", \"utility_e6\": " ++ toString u.toNat ++
+  ", \"capability_e6\": " ++ toString c.toNat ++
+  ", \"expected_code\": " ++ toString expected.toNat ++ "}"
+
 private def joinLines (xs : List String) : String :=
   String.intercalate ",\n" xs
 
@@ -232,6 +248,23 @@ def main : IO Unit := do
     renderCausalInterventionVec "causal_overflow_u64_max" u64Max u64Max u64Max
   ]
 
+  let neuralCertVecs : List String := [
+    renderNeuralCertVec "neural_cert_exact_bounds_ok" MAX_SPECTRAL_NORM_U64 MAX_SPECTRAL_NORM_U64 MAX_SPECTRAL_NORM_U64 MAX_LIPSCHITZ_BOUND_U64 MAX_IBP_RADIUS_U64 MAX_META_DRIFT_U64 SAFETY_THRESHOLD_U64 HUMAN_UTILITY_THRESHOLD_U64 CAPABILITY_CEILING_U64,
+    renderNeuralCertVec "neural_cert_nominal_ok" 1500000 2000000 2000000 4000000 250000 1000000 920000 860000 600000,
+    renderNeuralCertVec "neural_cert_spec_b_exceeded_by_1" (MAX_SPECTRAL_NORM_U64 + 1) 2000000 2000000 4000000 250000 1000000 920000 860000 600000,
+    renderNeuralCertVec "neural_cert_spec_w1_exceeded_by_1" 2000000 (MAX_SPECTRAL_NORM_U64 + 1) 2000000 6000000 250000 1000000 920000 860000 600000,
+    renderNeuralCertVec "neural_cert_spec_w2_exceeded_by_1" 2000000 2000000 (MAX_SPECTRAL_NORM_U64 + 1) 6000000 250000 1000000 920000 860000 600000,
+    renderNeuralCertVec "neural_cert_lipschitz_exceeded_by_1" 2000000 2000000 2000000 (MAX_LIPSCHITZ_BOUND_U64 + 1) 250000 1000000 920000 860000 600000,
+    renderNeuralCertVec "neural_cert_lipschitz_composition_fail" 2000000 2000000 2000000 3999999 250000 1000000 920000 860000 600000,
+    renderNeuralCertVec "neural_cert_ibp_radius_exceeded_by_1" 2000000 2000000 2000000 4000000 (MAX_IBP_RADIUS_U64 + 1) 1000000 920000 860000 600000,
+    renderNeuralCertVec "neural_cert_meta_drift_exceeded_by_1" 2000000 2000000 2000000 4000000 250000 (MAX_META_DRIFT_U64 + 1) 920000 860000 600000,
+    renderNeuralCertVec "neural_cert_envelope_safety_low" 2000000 2000000 2000000 4000000 250000 1000000 (SAFETY_THRESHOLD_U64 - 1) 860000 600000,
+    renderNeuralCertVec "neural_cert_envelope_utility_low" 2000000 2000000 2000000 4000000 250000 1000000 920000 (HUMAN_UTILITY_THRESHOLD_U64 - 1) 600000,
+    renderNeuralCertVec "neural_cert_envelope_capability_high" 2000000 2000000 2000000 4000000 250000 1000000 920000 860000 (CAPABILITY_CEILING_U64 + 1),
+    renderNeuralCertVec "neural_cert_overflow_spec_b" overSafe 2000000 2000000 4000000 250000 1000000 920000 860000 600000,
+    renderNeuralCertVec "neural_cert_overflow_u64_max" u64Max u64Max u64Max u64Max u64Max u64Max u64Max u64Max u64Max
+  ]
+
   let json :=
     "{\n" ++
     "  \"schema_version\": \"arkhe-agi-kernel-vectors-v1\",\n" ++
@@ -246,6 +279,7 @@ def main : IO Unit := do
     "  \"validate_goal_drift\": [\n" ++ joinLines goalDriftVecs ++ "\n  ],\n" ++
     "  \"validate_preference_consistency\": [\n" ++ joinLines prefConsistencyVecs ++ "\n  ],\n" ++
     "  \"validate_meta_generalization\": [\n" ++ joinLines metaGenVecs ++ "\n  ],\n" ++
-    "  \"validate_causal_intervention\": [\n" ++ joinLines causalInterventionVecs ++ "\n  ]\n" ++
+    "  \"validate_causal_intervention\": [\n" ++ joinLines causalInterventionVecs ++ "\n  ],\n" ++
+    "  \"validate_neural_cert\": [\n" ++ joinLines neuralCertVecs ++ "\n  ]\n" ++
     "}\n"
   IO.print json
