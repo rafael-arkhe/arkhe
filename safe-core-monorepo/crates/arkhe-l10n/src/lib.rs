@@ -240,4 +240,59 @@ mod tests {
             "5. File integrity"
         );
     }
+
+    #[cfg(feature = "full-catalog")]
+    #[test]
+    fn full_catalog_includes_all_338_keys() {
+        assert_eq!(
+            CATALOG_KEYS.len(),
+            338,
+            "full-catalog build must include all 338 keys"
+        );
+        assert!(CATALOG_KEYS.iter().any(|k| k.starts_with("cli.")));
+        assert!(CATALOG_KEYS.iter().any(|k| k.starts_with("mcp.")));
+        assert!(CATALOG_KEYS.iter().any(|k| k.starts_with("release.")));
+        assert!(CATALOG_KEYS.iter().any(|k| k.starts_with("verify.")));
+        assert!(CATALOG_KEYS.iter().any(|k| k.starts_with("ovb.")));
+        assert!(CATALOG_KEYS.iter().any(|k| k.starts_with("verify_error.")));
+    }
+
+    #[cfg(not(feature = "full-catalog"))]
+    #[test]
+    fn scoped_catalog_embeds_only_ovb_and_verify_error_keys() {
+        let pt_br_raw = include_str!("../locales/pt-BR.json");
+        let expected_scoped_keys: Vec<&str> = pt_br_raw
+            .lines()
+            .filter_map(|line| {
+                let trimmed = line.trim();
+                let key = trimmed.strip_prefix('"')?.split('"').next()?;
+                if key.starts_with("ovb.") || key.starts_with("verify_error.") {
+                    Some(key)
+                } else {
+                    None
+                }
+            })
+            .collect();
+
+        assert_eq!(CATALOG_KEYS.len(), expected_scoped_keys.len());
+        assert_eq!(CATALOG_KEYS.len(), 128);
+        for key in CATALOG_KEYS {
+            assert!(
+                key.starts_with("ovb.") || key.starts_with("verify_error."),
+                "unexpected non-scoped key embedded in WASM catalog: {key}"
+            );
+        }
+        for key in &expected_scoped_keys {
+            assert!(
+                CATALOG_KEYS.contains(key),
+                "missing expected scoped key: {key}"
+            );
+            assert!(!t_for(Locale::PtBr, key).is_empty(), "missing pt-BR: {key}");
+            assert!(!t_for(Locale::PtPt, key).is_empty(), "missing pt-PT: {key}");
+            assert!(!t_for(Locale::EnUs, key).is_empty(), "missing en-US: {key}");
+        }
+        // Non-WASM namespaces must be excluded from the scoped catalog.
+        assert_eq!(t_for(Locale::PtBr, "cli.usage"), "");
+        assert_eq!(t_for(Locale::EnUs, "verify.ok"), "");
+    }
 }

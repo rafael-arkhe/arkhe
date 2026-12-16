@@ -5,6 +5,11 @@ edition = "2021"
 license = "MIT OR Apache-2.0"
 description = "Shared compile-time i18n catalog (pt-BR default, optional en-US) for Arkhe crates."
 
+[features]
+default = ["full-catalog"]
+full-catalog = []
+ovb-verify = []
+
 [dependencies]
 
 [lints.rust]
