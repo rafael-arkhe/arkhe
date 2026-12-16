@@ -217,4 +217,65 @@ describe('framework-agnostic Custom Elements', () => {
     expect(document.documentElement.getAttribute('data-theme')).toBe('light');
     container.remove();
   });
+
+  it('preserves focus, aligns label and aria-pressed, syncs external data-theme, and passes axe', async () => {
+    registerArkheElements();
+    document.documentElement.setAttribute('data-theme', 'dark');
+    const container = document.createElement('div');
+    container.innerHTML = '<arkhe-theme-toggle></arkhe-theme-toggle>';
+    document.body.appendChild(container);
+
+    const toggle = container.querySelector('arkhe-theme-toggle');
+    expect(toggle).not.toBeNull();
+    const btn = toggle?.shadowRoot?.querySelector('button');
+    expect(btn).not.toBeNull();
+    expect(btn?.textContent).toBe('Tema claro');
+    expect(btn?.hasAttribute('aria-label')).toBe(false);
+    expect(btn?.getAttribute('aria-pressed')).toBe('false');
+
+    const themeEvents: string[] = [];
+    toggle?.addEventListener('arkhe-theme-change', (event) => {
+      const detail = (event as CustomEvent<{ theme: string }>).detail;
+      themeEvents.push(detail.theme);
+    });
+
+    btn?.focus();
+    expect(toggle?.shadowRoot?.activeElement).toBe(btn);
+
+    btn?.click();
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+    expect(toggle?.shadowRoot?.querySelector('button')).toBe(btn);
+    expect(toggle?.shadowRoot?.activeElement).toBe(btn);
+    expect(btn?.textContent).toBe('Tema claro');
+    expect(btn?.hasAttribute('aria-label')).toBe(false);
+    expect(btn?.getAttribute('aria-pressed')).toBe('true');
+    expect(themeEvents).toEqual(['light']);
+
+    const lightResults = await axe.run(container);
+    expect(lightResults.violations).toEqual([]);
+
+    // Syncs with external data-theme mutations on documentElement
+    document.documentElement.setAttribute('data-theme', 'dark');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(btn?.getAttribute('aria-pressed')).toBe('false');
+    expect(toggle?.shadowRoot?.activeElement).toBe(btn);
+
+    const darkResults = await axe.run(container);
+    expect(darkResults.violations).toEqual([]);
+
+    // Cleans up on disconnect and re-attaches cleanly on reconnect without duplicate listeners
+    const secondContainer = document.createElement('div');
+    document.body.appendChild(secondContainer);
+    if (toggle) {
+      secondContainer.appendChild(toggle);
+    }
+    expect(toggle?.shadowRoot?.querySelector('button')).toBe(btn);
+    btn?.click();
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+    expect(btn?.getAttribute('aria-pressed')).toBe('true');
+    expect(themeEvents).toEqual(['light', 'light']);
+
+    container.remove();
+    secondContainer.remove();
+  });
 });
