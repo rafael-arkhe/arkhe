@@ -22,9 +22,6 @@ std = [
     "bs58?/std",
 ]
 no_std = []
-# Janela controlada de verificação dual para assinaturas legadas com contexto vazio (&[]).
-# Remoção planejada após 2027-06-30T00:00:00Z. Nunca expõe assinatura com contexto vazio.
-legacy-empty-ctx-verify = ["dep:fips204"]
 # Derivação opt-in de chave raiz/recuperação SLH-DSA-SHA2-128s (NIST FIPS 205).
 slh-dsa-recovery = ["arkhe-pqc-core/slh-dsa"]
 flock = ["std", "dep:hex", "hex?/std", "dep:serde", "dep:serde_json", "serde_json?/std"]
