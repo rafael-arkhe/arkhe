@@ -66,29 +66,28 @@ fn main() {
     }
     generated.push_str("];\n\n");
 
+    generated.push_str("const CATALOG_ENTRIES: &[(&str, &str, &str, &str)] = &[\n");
+    for (key, pt_br_val) in pt_br.iter().filter(|(k, _)| key_included(k)) {
+        let pt_pt_val = &pt_pt[key];
+        let en_us_val = &en_us[key];
+        generated.push_str(&format!(
+            "    ({:?}, {:?}, {:?}, {:?}),\n",
+            key, pt_br_val, pt_pt_val, en_us_val
+        ));
+    }
+    generated.push_str("];\n\n");
+
     generated
         .push_str("pub fn lookup_generated(locale: Locale, key: &str) -> Option<&'static str> {\n");
-    generated.push_str("    match (locale, key) {\n");
-    for (key, value) in pt_br.iter().filter(|(k, _)| key_included(k)) {
-        generated.push_str(&format!(
-            "        (Locale::PtBr, {:?}) => Some({:?}),\n",
-            key, value
-        ));
-    }
-    for (key, value) in pt_pt.iter().filter(|(k, _)| key_included(k)) {
-        generated.push_str(&format!(
-            "        (Locale::PtPt, {:?}) => Some({:?}),\n",
-            key, value
-        ));
-    }
-    for (key, value) in en_us.iter().filter(|(k, _)| key_included(k)) {
-        generated.push_str(&format!(
-            "        (Locale::EnUs, {:?}) => Some({:?}),\n",
-            key, value
-        ));
-    }
-    generated.push_str("        _ => None,\n");
-    generated.push_str("    }\n");
+    generated.push_str(
+        "    let idx = CATALOG_ENTRIES.binary_search_by_key(&key, |&(k, _, _, _)| k).ok()?;\n",
+    );
+    generated.push_str("    let (_, pt_br, pt_pt, en_us) = CATALOG_ENTRIES[idx];\n");
+    generated.push_str("    Some(match locale {\n");
+    generated.push_str("        Locale::PtBr => pt_br,\n");
+    generated.push_str("        Locale::PtPt => pt_pt,\n");
+    generated.push_str("        Locale::EnUs => en_us,\n");
+    generated.push_str("    })\n");
     generated.push_str("}\n");
 
     let out_dir = env::var("OUT_DIR").expect("OUT_DIR not set");
