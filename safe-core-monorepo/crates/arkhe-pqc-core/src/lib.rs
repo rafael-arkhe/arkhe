@@ -49,6 +49,9 @@ pub use ml_dsa_65::{
 #[cfg(all(feature = "ml-dsa-65", feature = "sign"))]
 pub use ml_dsa_65::generate_ml_dsa_65_keypair;
 
+#[cfg(all(feature = "ml-dsa-65", feature = "legacy-empty-ctx-verify"))]
+pub use ml_dsa_65::verify_ml_dsa_65_legacy_empty_context;
+
 #[cfg(feature = "kem")]
 pub use kem::{
     ml_kem_768_decapsulate, ml_kem_768_encapsulate, MlKem1024EncapsKey, MlKem1024KeyPair,

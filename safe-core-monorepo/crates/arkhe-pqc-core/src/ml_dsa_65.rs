@@ -158,3 +158,28 @@ pub fn verify_ml_dsa_65(
     let pk = MlDsa65PublicKey::from_bytes(public_key)?;
     pk.verify(message, signature, context)
 }
+
+/// Verifica uma assinatura legada FIPS 204 ML-DSA-65 com contexto vazio (`&[]`).
+///
+/// Disponível apenas sob a feature opt-in `legacy-empty-ctx-verify` para janela
+/// controlada de migração (sunset 2027-06-30). Nunca expõe assinatura com contexto vazio.
+#[cfg(feature = "legacy-empty-ctx-verify")]
+pub fn verify_ml_dsa_65_legacy_empty_context(
+    public_key: &[u8],
+    message: &[u8],
+    signature: &[u8],
+) -> Result<(), PqcError> {
+    let pk = MlDsa65PublicKey::from_bytes(public_key)?;
+    let sig_arr: [u8; ML_DSA_65_SIG_LEN] =
+        signature
+            .try_into()
+            .map_err(|_| PqcError::InvalidSignatureLength {
+                expected: ML_DSA_65_SIG_LEN,
+                actual: signature.len(),
+            })?;
+    if pk.inner.verify(message, &sig_arr, &[]) {
+        Ok(())
+    } else {
+        Err(PqcError::InvalidSignature)
+    }
+}

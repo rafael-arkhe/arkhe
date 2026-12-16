@@ -25,6 +25,8 @@ ml-dsa-44 = ["fips204/ml-dsa-44"]
 ml-dsa-65 = ["fips204/ml-dsa-65"]
 # Parâmetro FIPS 205 SLH-DSA-SHA2-128s (opt-in; desabilitado por padrão).
 slh-dsa = ["dep:fips205", "fips205/slh_dsa_sha2_128s", "dep:rand_core"]
+# Janela controlada de verificação legada com contexto FIPS 204 vazio (&[]); nunca expõe assinatura.
+legacy-empty-ctx-verify = []
 
 [dependencies]
 fips204 = { version = "=0.4.6", default-features = false }

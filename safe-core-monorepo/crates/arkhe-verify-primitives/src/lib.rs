@@ -20,6 +20,13 @@ pub mod ml_dsa_44;
 #[cfg(feature = "ml-dsa-65")]
 pub mod ml_dsa_65;
 pub mod mmr_profile;
+#[cfg(any(
+    feature = "ml-dsa-44",
+    feature = "ml-dsa-65",
+    feature = "slh-dsa",
+    feature = "sign-pqc"
+))]
+pub mod pqc;
 pub mod signature;
 
 pub use envelope::{

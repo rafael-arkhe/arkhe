@@ -12,6 +12,7 @@ default = []
 ml-dsa-65 = ["dep:arkhe-pqc-core", "arkhe-pqc-core/ml-dsa-65"]
 ml-dsa-44 = ["dep:arkhe-pqc-core", "arkhe-pqc-core/ml-dsa-44"]
 slh-dsa = ["dep:arkhe-pqc-core", "arkhe-pqc-core/slh-dsa"]
+sign-pqc = ["dep:arkhe-pqc-core", "arkhe-pqc-core/sign"]
 ed25519-legacy = []
 
 [dependencies]
