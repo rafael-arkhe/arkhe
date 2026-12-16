@@ -39,6 +39,7 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({
   open: mocks.open,
 }));
 
+import { EN } from '../i18n/en';
 import {
   inspectGgufModel,
   nativeInspectionAvailable,
@@ -349,6 +350,19 @@ describe('pickGgufModelFile', () => {
       filters: [{ name: 'Modelo GGUF', extensions: ['gguf'] }],
     });
     expect(resultado).toEqual({ kind: 'selected', path: '/modelos/arkhe.gguf' });
+  });
+
+  it('usa o rótulo localizado do catálogo EN no filtro do diálogo nativo', async () => {
+    mocks.isTauri.mockReturnValue(true);
+    mocks.open.mockResolvedValue('/models/llama.gguf');
+
+    const resultado = await pickGgufModelFile({ catalog: EN });
+    expect(mocks.open).toHaveBeenCalledWith({
+      multiple: false,
+      directory: false,
+      filters: [{ name: 'GGUF model', extensions: ['gguf'] }],
+    });
+    expect(resultado).toEqual({ kind: 'selected', path: '/models/llama.gguf' });
   });
 
   it('devolve `cancelled` quando o diálogo é cancelado', async () => {

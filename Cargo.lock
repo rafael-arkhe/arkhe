@@ -561,6 +561,7 @@ dependencies = [
  "arkhe-verify",
  "arkhe-verify-wasm",
  "clap",
+ "clap_complete",
  "serde",
  "serde_json",
  "tempfile",
@@ -1352,6 +1353,13 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 1.0.69",
+]
+
+[[package]]
+name = "arkhe-safety-kernels-sys"
+version = "0.1.0"
+dependencies = [
+ "cc",
 ]
 
 [[package]]
@@ -3180,6 +3188,15 @@ dependencies = [
  "clap_lex",
  "strsim 0.11.1",
  "terminal_size",
+]
+
+[[package]]
+name = "clap_complete"
+version = "4.6.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6a35200383f20018d41c14d1ab19c1727c697f544492143f7d93aa39f0187848"
+dependencies = [
+ "clap",
 ]
 
 [[package]]

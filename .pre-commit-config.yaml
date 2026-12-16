@@ -151,3 +151,8 @@ repos:
         language: system
         files: '^arkhe-monorepo/bloco_470/onchain/.*\.sol$'
         pass_filenames: false
+      - id: check-lean-bridge-verdict-parity
+        name: Guardrail Python de CI (tools/scripts/check_lean_bridge_verdict_parity.py)
+        entry: python3 tools/scripts/check_lean_bridge_verdict_parity.py
+        language: system
+        pass_filenames: false

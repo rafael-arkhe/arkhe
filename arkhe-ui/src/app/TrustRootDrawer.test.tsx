@@ -253,7 +253,6 @@ describe('TrustRootDrawer consolidation, read-only presets, and DiagnosticText f
       attestationReport: null,
       attestationError: null,
       attestationJson: '{}',
-      trustRootJson: '[]',
     };
 
     const { container } = render(

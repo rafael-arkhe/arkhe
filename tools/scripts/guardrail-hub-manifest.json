@@ -1,0 +1,24 @@
+{
+  "hub_repo": "rafael-arkhe/arkhe",
+  "workflow_path": ".github/workflows/guardrail-audit.yml",
+  "reusable_workflow": "rafael-arkhe/arkhe/.github/workflows/reusable-guardrail-audit.yml",
+  "max_lag_commits": 0,
+  "repositories": [
+    {
+      "repo": "rafael-arkhe/arkhe-chain",
+      "branch": "main"
+    },
+    {
+      "repo": "rafael-arkhe/arkhe-os",
+      "branch": "main"
+    },
+    {
+      "repo": "rafael-arkhe/arkhe-solana",
+      "branch": "init-arkhe-repo-structure-12616459070799208584"
+    },
+    {
+      "repo": "rafael-arkhe/quadratic-agi",
+      "branch": "create-quadratic-agi-repo-10910192364603196741"
+    }
+  ]
+}
