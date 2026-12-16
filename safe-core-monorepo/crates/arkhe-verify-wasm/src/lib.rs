@@ -39,6 +39,16 @@
 //! suportado é `wasm32-wasi` — ver o README para o porquê e para a rota
 //! opcional do `sigstore`.
 //!
+//! # Fronteira arquitetural (`arkhe` vs `arkhe-chain`)
+//!
+//! Este crate (`rafael-arkhe/arkhe`, `safe-core-monorepo/crates/arkhe-verify-wasm`)
+//! provê exclusivamente a superfície **browser-side** (SHA-256, Ed25519, inclusão
+//! Merkle RFC 6962 e quórum de testemunhas) sem acoplamento ao protocolo on-chain.
+//! O crate homônimo em `rafael-arkhe/arkhe-chain` (`verification/crates/arkhe-verify-wasm`)
+//! encapsula `arkhe-verify-core` para verificação completa de envelopes AFiR/RBB/AKG-MMR-v2.
+//! Ambos permanecem intencionalmente separados e sincronizados sobre o mesmo pin
+//! canônico de `arkhe-verify-primitives`.
+//!
 //! # `unsafe`
 //!
 //! `#![deny(unsafe_code)]` está ativo. Nenhum `unsafe` é escrito à mão neste
