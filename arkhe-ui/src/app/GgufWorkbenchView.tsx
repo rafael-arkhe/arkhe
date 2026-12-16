@@ -600,7 +600,7 @@ export function GgufWorkbenchView({
           <Button
             type="button"
             variant="primary"
-            className="ovb-btn--full"
+            className="ovb-btn--full gguf-sidebar__action-btn"
             data-testid="btn-inspect-gguf"
             disabled={!canInspect || inspecting}
             onClick={() => void onPickFile()}
@@ -612,7 +612,7 @@ export function GgufWorkbenchView({
             <Button
               type="button"
               variant="secondary"
-              className="ovb-btn--full"
+              className="ovb-btn--full gguf-sidebar__action-btn"
               data-testid="btn-load-sample-gguf"
               disabled={inspecting}
               onClick={() => void onLoadSample()}
