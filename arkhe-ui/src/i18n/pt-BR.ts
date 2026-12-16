@@ -945,6 +945,9 @@ export const PT_BR: MessageCatalog = {
       statusHeaderValid: 'Cabeçalho válido',
       statusAttention: 'Atenção',
       statusFailed: 'Falhou',
+      staleBannerText:
+        'A raiz de confiança ativa ou o JSON de atestação foi alterado. Verifique novamente para atualizar o veredito.',
+      reverifyNowButton: 'Verificar novamente',
       copyDigestButton: 'Copiar',
       copiedDigestButton: 'Copiado',
       headerVersionBadge: (version: number, tensors: number) =>
@@ -1046,6 +1049,7 @@ export const PT_BR: MessageCatalog = {
         'Chaves determinísticas locais (sementes 1–3) para o exemplo de verificação.',
     },
     defaultCustomDescription: 'Perfil personalizado salvo localmente no navegador.',
+    defaultSessionDescription: 'Perfil temporário ativo apenas nesta sessão.',
     defaultImportedName: 'Perfil importado',
     notices: {
       storageUnavailable:
@@ -1075,6 +1079,10 @@ export const PT_BR: MessageCatalog = {
       invalidProfile: 'JSON de raiz de confiança inválido',
       validating: 'Validando chaves…',
       manageButton: 'Gerenciar perfis',
+      sessionOnlyBadge: 'Apenas nesta sessão',
+      savePermanentlyButton: 'Salvar permanentemente',
+      switchBackButton: 'Voltar ao anterior',
+      sessionScopeNote: 'Ativo em todas as abas de verificação do aplicativo nesta sessão.',
     },
     drawer: {
       title: 'Perfis de Raiz de Confiança',

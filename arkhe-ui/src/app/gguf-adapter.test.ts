@@ -357,12 +357,13 @@ describe('pickGgufModelFile', () => {
     mocks.isTauri.mockReturnValue(true);
     mocks.open.mockResolvedValue('/models/arkhe.gguf');
 
-    await pickGgufModelFile({ catalog: EN });
+    const resultado = await pickGgufModelFile({ catalog: EN });
     expect(mocks.open).toHaveBeenLastCalledWith({
       multiple: false,
       directory: false,
       filters: [{ name: 'GGUF model', extensions: ['gguf'] }],
     });
+    expect(resultado).toEqual({ kind: 'selected', path: '/models/arkhe.gguf' });
 
     await pickGgufModelFile({ catalog: PT_PT });
     expect(mocks.open).toHaveBeenLastCalledWith({

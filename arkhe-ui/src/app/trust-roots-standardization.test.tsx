@@ -5,11 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { cleanupAll, click, render } from '../../test/render';
 import { EN } from '../i18n/en';
+import { ActiveTrustRootStrip } from './ActiveTrustRootStrip';
 import { type GgufSessionModel, GgufWorkbenchView } from './GgufWorkbenchView';
 import type { GgufAttestationReport } from './gguf-adapter';
+import { VALID_SAMPLE_ATTESTATION_JSON, VALID_SAMPLE_TRUST_ROOT_JSON } from './sample-fixtures';
 import { TrustRootProvider, useTrustRoots } from './TrustRootProvider';
-import { DEFAULT_PRESET_ID, DEV_LOCAL_PRESET_ID } from './trust-root-store';
-import type { VerifyApi } from './verify-adapter';
+import { DEFAULT_PRESET_ID, DEV_LOCAL_PRESET_ID, TRUST_ROOT_STORAGE_KEY } from './trust-root-store';
+import { LegacyAttestationPanel } from './verification/LegacyAttestationPanel';
+import type { AttestationReport, VerifyApi } from './verify-adapter';
 
 const ggufMocks = vi.hoisted(() => ({
   inspectGgufModel: vi.fn(),
@@ -257,6 +260,24 @@ function renderHarness(props: HarnessProps) {
         </LiveAnnouncerProvider>
       </ThemeProvider>
     </LocaleProvider>,
+  );
+}
+
+function SessionProfileStripHarness() {
+  const trustRoots = useTrustRoots();
+  return (
+    <div>
+      <button
+        type="button"
+        data-testid="create-session-profile-btn"
+        onClick={() =>
+          trustRoots.createSessionProfile('partner-roots.json', OVERRIDE_TRUST_ROOT_JSON, true)
+        }
+      >
+        Create session profile
+      </button>
+      <ActiveTrustRootStrip testIdPrefix="session-strip" />
+    </div>
   );
 }
 
@@ -556,5 +577,99 @@ describe('GGUF Workbench trust root overrides, staleness detection, and session 
 
     expect(container.querySelectorAll('.gguf-sidebar__item-row')).toHaveLength(0);
     expect(container.querySelector('[data-testid="btn-clear-gguf-models"]')).toBeNull();
+  });
+
+  it('marks LegacyAttestationPanel verdicts stale via shared useVerdictStaleness on edit', async () => {
+    const legacyReport: AttestationReport = {
+      ok: true,
+      sha256: true,
+      signature: true,
+      inclusion: true,
+      quorum: true,
+      error: null,
+    };
+    const mockVerifyApi: VerifyApi = {
+      verifyAttestation: vi.fn().mockResolvedValue(legacyReport),
+      verifyOvbBundle: vi.fn(),
+      tamperOvbReceiptByte: vi.fn(),
+      validateTrustRoot: vi.fn(),
+      dispose: vi.fn(),
+    };
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <LiveAnnouncerProvider>
+          <TrustRootProvider>
+            <LegacyAttestationPanel
+              wasm={{ kind: 'ready', api: mockVerifyApi }}
+              initialAttestationJson={VALID_SAMPLE_ATTESTATION_JSON}
+              initialTrustRootJson={VALID_SAMPLE_TRUST_ROOT_JSON}
+              defaultManualEditorOpen
+            />
+          </TrustRootProvider>
+        </LiveAnnouncerProvider>
+      </LocaleProvider>,
+    );
+
+    const legacySubmit = container.querySelector<HTMLButtonElement>(
+      '.ovb-legacy button[type="submit"]',
+    );
+    expect(legacySubmit).not.toBeNull();
+    click(legacySubmit as HTMLButtonElement);
+    await flushMicrotasks();
+
+    expect(
+      container
+        .querySelector('[data-testid="legacy-attestation-report"]')
+        ?.getAttribute('data-stale'),
+    ).toBeNull();
+
+    const legacyTextarea = container.querySelector<HTMLTextAreaElement>('#attestation');
+    expect(legacyTextarea).not.toBeNull();
+    setTextareaValue(legacyTextarea as HTMLTextAreaElement, '{"legacyEdited":true}');
+    await flushMicrotasks();
+
+    expect(
+      container
+        .querySelector('[data-testid="legacy-attestation-report"]')
+        ?.getAttribute('data-stale'),
+    ).toBe('true');
+  });
+
+  it('supports ephemeral session profiles in ActiveTrustRootStrip and persists only on Save permanently', async () => {
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <LiveAnnouncerProvider>
+          <TrustRootProvider>
+            <SessionProfileStripHarness />
+          </TrustRootProvider>
+        </LiveAnnouncerProvider>
+      </LocaleProvider>,
+    );
+
+    click(container.querySelector('[data-testid="create-session-profile-btn"]') as HTMLElement);
+    await flushMicrotasks();
+
+    expect(container.querySelector('[data-testid="session-strip-name"]')?.textContent).toBe(
+      'partner-roots.json',
+    );
+    expect(
+      container.querySelector('[data-testid="session-strip-session-badge"]')?.textContent,
+    ).toBe('Session only');
+    expect(window.localStorage.getItem(TRUST_ROOT_STORAGE_KEY)).toBeNull();
+
+    click(
+      container.querySelector('[data-testid="session-strip-promote-btn"]') as HTMLButtonElement,
+    );
+    await flushMicrotasks();
+
+    const storedRaw = window.localStorage.getItem(TRUST_ROOT_STORAGE_KEY);
+    expect(storedRaw).not.toBeNull();
+    const stored = JSON.parse(storedRaw as string) as {
+      customProfiles: Array<{ name: string; trustRootJson: string }>;
+    };
+    expect(stored.customProfiles).toHaveLength(1);
+    expect(stored.customProfiles[0]?.name).toBe('partner-roots.json');
+    expect(container.querySelector('[data-testid="session-strip-session-badge"]')).toBeNull();
   });
 });

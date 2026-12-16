@@ -132,37 +132,85 @@ export function ActiveTrustRootStrip({
       </span>
     ) : null;
 
+  const isSessionProfile = Boolean(
+    trustRootContext?.sessionProfiles.some(
+      (profile) => profile.id === trustRootContext.activeProfile.id,
+    ),
+  );
+  const previousProfileId = trustRootContext?.previousProfileId ?? null;
+
   return (
     <div
-      className={`ovb-trust-root-strip${overridden ? ' ovb-trust-root-strip--overridden' : ''}`}
+      className={`ovb-trust-root-strip${isSessionProfile ? ' ovb-trust-root-strip--session' : ''}${overridden ? ' ovb-trust-root-strip--overridden' : ''}`}
       data-testid={`${testIdPrefix}-strip`}
       data-overridden={overridden ? 'true' : undefined}
     >
-      <div className="ovb-trust-root-strip__info">
-        <KeyRound
-          size={16}
-          strokeWidth={1.75}
-          className="ovb-trust-root-strip__icon"
-          aria-hidden="true"
-        />
-        <span className="ovb-trust-root-strip__text">
-          {labelOverride ?? catalog.trustRoots.summaryBar.label}{' '}
-          <strong className="ovb-trust-root-strip__name" data-testid={`${testIdPrefix}-name`}>
-            {profileName}
-          </strong>
-        </span>
-        {!overridden && statusBadge}
+      <div className="ovb-trust-root-strip__row">
+        <div className="ovb-trust-root-strip__info">
+          <KeyRound
+            size={16}
+            strokeWidth={1.75}
+            className="ovb-trust-root-strip__icon"
+            aria-hidden="true"
+          />
+          <span className="ovb-trust-root-strip__text">
+            {labelOverride ?? catalog.trustRoots.summaryBar.label}{' '}
+            <strong className="ovb-trust-root-strip__name" data-testid={`${testIdPrefix}-name`}>
+              {profileName}
+            </strong>
+          </span>
+          {!overridden && isSessionProfile && (
+            <span
+              className="ovb-pill ovb-pill--compact ovb-pill--pending"
+              data-testid={`${testIdPrefix}-session-badge`}
+            >
+              {catalog.trustRoots.summaryBar.sessionOnlyBadge}
+            </span>
+          )}
+          {!overridden && statusBadge}
+        </div>
+        <div className="ovb-trust-root-strip__actions">
+          {!overridden && isSessionProfile && trustRootContext && (
+            <>
+              <button
+                type="button"
+                className="ovb-trust-root-strip__secondary-btn"
+                data-testid={`${testIdPrefix}-promote-btn`}
+                onClick={() =>
+                  trustRootContext.promoteSessionProfile(trustRootContext.activeProfile.id)
+                }
+              >
+                {catalog.trustRoots.summaryBar.savePermanentlyButton}
+              </button>
+              {previousProfileId !== null && (
+                <button
+                  type="button"
+                  className="ovb-trust-root-strip__secondary-btn"
+                  data-testid={`${testIdPrefix}-switch-back-btn`}
+                  onClick={() => trustRootContext.selectProfile(previousProfileId)}
+                >
+                  {catalog.trustRoots.summaryBar.switchBackButton}
+                </button>
+              )}
+            </>
+          )}
+          {onOpenTrustRoots && (
+            <button
+              type="button"
+              className="ovb-trust-root-strip__action"
+              data-testid={`${testIdPrefix}-manage-btn`}
+              aria-haspopup="dialog"
+              onClick={onOpenTrustRoots}
+            >
+              {catalog.trustRoots.summaryBar.manageButton}
+            </button>
+          )}
+        </div>
       </div>
-      {onOpenTrustRoots && (
-        <button
-          type="button"
-          className="ovb-trust-root-strip__action"
-          data-testid={`${testIdPrefix}-manage-btn`}
-          aria-haspopup="dialog"
-          onClick={onOpenTrustRoots}
-        >
-          {catalog.trustRoots.summaryBar.manageButton}
-        </button>
+      {!overridden && isSessionProfile && (
+        <p className="ovb-trust-root-strip__note" data-testid={`${testIdPrefix}-session-note`}>
+          {catalog.trustRoots.summaryBar.sessionScopeNote}
+        </p>
       )}
     </div>
   );

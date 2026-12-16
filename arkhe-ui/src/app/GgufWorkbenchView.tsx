@@ -61,15 +61,17 @@ import {
   isAbortError,
   validateTrustRootManaged,
 } from './trust-root-validation-cache';
+import {
+  isVerdictSnapshotStale,
+  useVerdictStaleness,
+  type VerdictInputSnapshot,
+} from './verification/useVerdictStaleness';
 import type { TrustRootValidation, VerifyApi } from './verify-adapter';
 
 const STREAMING_THRESHOLD_BYTES = 256 * 1024 * 1024;
 const DIAG_SLOT_MARKER = '__ARKHE_DIAG_SLOT__';
 
-export interface GgufVerifiedSnapshot {
-  attestationJson: string;
-  trustRootJson: string;
-}
+export type GgufVerifiedSnapshot = VerdictInputSnapshot;
 
 export interface GgufSessionModel {
   id: string;
@@ -77,7 +79,7 @@ export interface GgufSessionModel {
   attestationReport: GgufAttestationReport | null;
   attestationError: string | null;
   attestationJson: string;
-  trustRootJson: string;
+  trustRootJson?: string;
   trustRootOverrideJson?: string | null;
   trustRootOverrideSource?: string | null;
   verifiedSnapshot?: GgufVerifiedSnapshot | null;
@@ -132,16 +134,6 @@ function resolveEffectiveTrustRootJson(
   return model?.trustRootOverrideJson ?? globalTrustRootJson ?? defaultTrustRootJson;
 }
 
-function isModelVerdictStale(model: GgufSessionModel, effectiveTrustRootJson: string): boolean {
-  if (model.attestationReport === null || model.verifiedSnapshot == null) {
-    return false;
-  }
-  return (
-    model.verifiedSnapshot.attestationJson !== model.attestationJson ||
-    model.verifiedSnapshot.trustRootJson !== effectiveTrustRootJson
-  );
-}
-
 function parseOverrideKeyCount(json: string): number | null {
   try {
     const parsed: unknown = JSON.parse(json);
@@ -154,7 +146,6 @@ function parseOverrideKeyCount(json: string): number | null {
     return null;
   }
 }
-
 function modelStatus(
   model: GgufSessionModel,
   isStale = false,
@@ -239,9 +230,12 @@ export function GgufWorkbenchView({
   );
   const selectedOverrideJson = selectedModel?.trustRootOverrideJson ?? null;
   const hasTrustRootOverride = selectedOverrideJson !== null;
-  const selectedIsStale = selectedModel
-    ? isModelVerdictStale(selectedModel, effectiveTrustRootJson)
-    : false;
+  const { isStale: selectedIsStale } = useVerdictStaleness({
+    hasVerdict: selectedModel !== null && selectedModel.attestationReport !== null,
+    attestationJson: selectedModel?.attestationJson ?? '',
+    trustRootJson: effectiveTrustRootJson,
+    verifiedSnapshot: selectedModel?.verifiedSnapshot ?? null,
+  });
 
   const [overrideValidation, setOverrideValidation] = useState<TrustRootValidation | null>(() =>
     verifyApi && selectedOverrideJson !== null
@@ -334,7 +328,7 @@ export function GgufWorkbenchView({
         setInspectError(result.message);
       }
     },
-    [catalog, models, defaultTrustRootJson, onAddOrUpdateModel, onSelectModel],
+    [catalog, defaultTrustRootJson, models, onAddOrUpdateModel, onSelectModel],
   );
 
   const onPickFile = useCallback(async () => {
@@ -440,6 +434,7 @@ export function GgufWorkbenchView({
 
   const runVerifyAttestation = useCallback(async () => {
     if (!selectedModel || !nativeAvailable || verifyingAttestation) return;
+    if (selectedModel.attestationJson.trim() === '' || effectiveTrustRootJson.trim() === '') return;
     const attestationInput = selectedModel.attestationJson;
     const trustRootInput = effectiveTrustRootJson;
     setVerifyingAttestation(true);
@@ -595,7 +590,14 @@ export function GgufWorkbenchView({
                 globalTrustRootJson,
                 defaultTrustRootJson,
               );
-              const itemStale = isModelVerdictStale(item, itemEffectiveTrustRoot);
+              const itemStale = isVerdictSnapshotStale(
+                item.attestationReport !== null,
+                item.verifiedSnapshot,
+                {
+                  attestationJson: item.attestationJson,
+                  trustRootJson: itemEffectiveTrustRoot,
+                },
+              );
               const st = modelStatus(item, itemStale);
               return (
                 <li key={item.id} className="gguf-sidebar__item-row">
@@ -1148,7 +1150,9 @@ export function GgufWorkbenchView({
                       )}
 
                       <div
-                        className={selectedIsStale ? 'gguf-verdict-card__body--stale' : undefined}
+                        className={`gguf-verdict-card__body${
+                          selectedIsStale ? ' gguf-verdict-card__body--stale' : ''
+                        }`}
                       >
                         <div className="gguf-verdict-card__header">
                           <div className="gguf-verdict-card__title-group">

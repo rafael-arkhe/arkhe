@@ -926,6 +926,9 @@ export const EN: MessageCatalog = {
       statusHeaderValid: 'Header valid',
       statusAttention: 'Attention',
       statusFailed: 'Failed',
+      staleBannerText:
+        'Active trust root or attestation JSON changed. Re-verify to update verdict.',
+      reverifyNowButton: 'Re-verify now',
       copyDigestButton: 'Copy',
       copiedDigestButton: 'Copied',
       headerVersionBadge: (version: number, tensors: number) =>
@@ -1024,6 +1027,7 @@ export const EN: MessageCatalog = {
       devLocalDescription: 'Local deterministic keys (seeds 1–3) for the verification sample.',
     },
     defaultCustomDescription: 'Custom profile saved locally in the browser.',
+    defaultSessionDescription: 'Temporary profile active for this session only.',
     defaultImportedName: 'Imported profile',
     notices: {
       storageUnavailable:
@@ -1052,6 +1056,10 @@ export const EN: MessageCatalog = {
       invalidProfile: 'Invalid trust root JSON',
       validating: 'Validating keys…',
       manageButton: 'Manage profiles',
+      sessionOnlyBadge: 'Session only',
+      savePermanentlyButton: 'Save permanently',
+      switchBackButton: 'Switch back',
+      sessionScopeNote: 'Active across desktop verification tabs for this session.',
     },
     drawer: {
       title: 'Trust Root Profiles',
