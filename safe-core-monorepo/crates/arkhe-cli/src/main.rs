@@ -533,10 +533,13 @@ enum TrustRootCommands {
 }
 
 fn build_localized_command(locale: Locale) -> ClapCommand {
-    let mut cmd = Cli::command().about(t_for(locale, "cli.about"));
+    let mut cmd = Cli::command()
+        .about(t_for(locale, "cli.about"))
+        .after_help(t_for(locale, "cli.examples"));
 
     cmd = cmd.mut_subcommand("verify", |sub| {
         sub.about(t_for(locale, "cli.ns.verify.about"))
+            .after_help(t_for(locale, "cli.ns.verify.examples"))
             .mut_subcommand("ovb", |c| c.about(t_for(locale, "cli.verify.ovb.about")))
             .mut_subcommand("inspect-ovb", |c| {
                 c.about(t_for(locale, "cli.verify.inspect_ovb.about"))
@@ -624,6 +627,7 @@ fn build_localized_command(locale: Locale) -> ClapCommand {
 
     cmd = cmd.mut_subcommand("release", |sub| {
         sub.about(t_for(locale, "cli.ns.release.about"))
+            .after_help(t_for(locale, "cli.ns.release.examples"))
             .mut_arg("release_bin", |a| {
                 a.help(t_for(locale, "cli.release.flag.release_bin"))
             })
@@ -647,13 +651,52 @@ fn build_localized_command(locale: Locale) -> ClapCommand {
             .mut_arg("args", |a| a.help(t_for(locale, "cli.tui.flag.args")))
     });
 
-    cmd = cmd.mut_subcommand("init", |sub| sub.about(t_for(locale, "cli.init.about")));
+    cmd = cmd.mut_subcommand("init", |sub| {
+        sub.about(t_for(locale, "cli.init.about"))
+            .after_help(t_for(locale, "cli.init.examples"))
+    });
     cmd = cmd.mut_subcommand("keygen", |sub| sub.about(t_for(locale, "cli.keygen.about")));
     cmd = cmd.mut_subcommand("pack-ovb", |sub| {
         sub.about(t_for(locale, "cli.pack_ovb.about"))
     });
     cmd = cmd.mut_subcommand("export-ovb", |sub| {
         sub.about(t_for(locale, "cli.export_ovb.about"))
+    });
+    cmd = cmd.mut_subcommand("completion", |sub| {
+        sub.about(t_for(locale, "cli.completion.about"))
+            .after_help(t_for(locale, "cli.completion.examples"))
+            .mut_arg("shell", |a| a.help(t_for(locale, "cli.completion.arg.shell")))
+    });
+    cmd = cmd.mut_subcommand("trust-root", |sub| {
+        sub.about(t_for(locale, "cli.trust_root.about"))
+            .after_help(t_for(locale, "cli.trust_root.examples"))
+            .mut_subcommand("inspect", |c| {
+                c.about(t_for(locale, "cli.trust_root.inspect.about"))
+                    .mut_arg("trust_root", |a| {
+                        a.help(t_for(locale, "cli.trust_root.inspect.flag.trust_root"))
+                    })
+                    .mut_arg("json", |a| {
+                        a.help(t_for(locale, "cli.trust_root.inspect.flag.json"))
+                    })
+            })
+            .mut_subcommand("list", |c| {
+                c.about(t_for(locale, "cli.trust_root.list.about"))
+                    .mut_arg("json", |a| {
+                        a.help(t_for(locale, "cli.trust_root.list.flag.json"))
+                    })
+            })
+            .mut_subcommand("add", |c| {
+                c.about(t_for(locale, "cli.trust_root.add.about"))
+                    .mut_arg("public_keys", |a| {
+                        a.help(t_for(locale, "cli.trust_root.add.flag.public_key"))
+                    })
+                    .mut_arg("keys", |a| {
+                        a.help(t_for(locale, "cli.trust_root.add.flag.keys"))
+                    })
+                    .mut_arg("trust_root", |a| {
+                        a.help(t_for(locale, "cli.trust_root.add.flag.trust_root"))
+                    })
+            })
     });
 
     cmd
