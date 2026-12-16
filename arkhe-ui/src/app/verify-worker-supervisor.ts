@@ -9,6 +9,11 @@ import {
   type AttestationReport,
   DEFAULT_VERIFY_TIMEOUT_MS,
   extractTransferableBuffers,
+  GGUF_STREAM_CHUNK_BYTES,
+  type GgufAttestationReport,
+  type GgufHeaderReport,
+  type GgufStreamInspection,
+  type GgufStreamProgress,
   type OvbBundleInput,
   type OvbVerificationReport,
   type TrustRootValidation,
@@ -82,6 +87,16 @@ export interface WorkerSupervisorOptions {
   now?: () => number;
 }
 
+/** Opções para inspeção GGUF em streaming via Web Worker. */
+export interface GgufStreamOptions {
+  /** Sinal de cancelamento externo (`AbortController.signal`). */
+  signal?: AbortSignal;
+  /** Callback invocado após cada bloco de 4 MiB processado no worker. */
+  onProgress?: (progress: GgufStreamProgress) => void;
+  /** Tamanho do bloco em bytes (padrão: 4 MiB). */
+  chunkSizeBytes?: number;
+}
+
 /** O que a app pode pedir ao verificador (executa num Web Worker dedicado). */
 export interface VerifyApi {
   /** Confere uma atestação JSON legada fora da thread principal. */
@@ -110,6 +125,25 @@ export interface VerifyApi {
     trustRootJson: string,
     options?: VerifyRequestOptions,
   ): Promise<TrustRootValidation>;
+
+  /**
+   * Inspeciona um modelo `.gguf` em streaming no Web Worker em blocos de 4 MiB
+   * transferíveis (no máximo 1 bloco em voo por vez).
+   */
+  inspectGgufStream?(file: Blob, options?: GgufStreamOptions): Promise<GgufStreamInspection>;
+
+  /**
+   * Verifica uma atestação Ed25519 ou ML-DSA-65 contra o digest SHA-256
+   * calculado de um modelo GGUF.
+   */
+  verifyGgufAttestationDigest?(
+    header: GgufHeaderReport,
+    modelDigestHex: string,
+    modelBytes: number,
+    attestationJson: string,
+    trustRootJson: string,
+    options?: VerifyRequestOptions,
+  ): Promise<GgufAttestationReport>;
 
   /**
    * Subscreve transições de ciclo de vida do worker (`ready`, `recovering`, `failed`).
@@ -153,7 +187,20 @@ type PendingRequest =
       resolve: (validation: TrustRootValidation) => void;
       reject: (error: Error) => void;
       cleanup: () => void;
+    }
+  | {
+      kind: 'gguf-attestation';
+      resolve: (report: GgufAttestationReport) => void;
+      reject: (error: Error) => void;
+      cleanup: () => void;
     };
+
+interface PendingGgufStream {
+  onAck: (bytesProcessed: number, totalBytes: number) => void;
+  onResult: (inspection: GgufStreamInspection) => void;
+  onCancelled: () => void;
+  onError: (error: Error) => void;
+}
 
 function normalizeSupervisorOptions(
   onDisposeOrOptions?: (() => void) | WorkerSupervisorOptions,
@@ -208,6 +255,7 @@ export function createWorkerVerifyApi(
 
     const crashTimestamps: number[] = [];
     const pending = new Map<number, PendingRequest>();
+    const pendingStreams = new Map<number, PendingGgufStream>();
     const lifecycleListeners = new Set<VerifyWorkerLifecycleListener>();
 
     const emitLifecycle = (event: VerifyWorkerLifecycleEvent) => {
@@ -232,6 +280,11 @@ export function createWorkerVerifyApi(
       for (const entry of entries) {
         entry.cleanup();
         entry.reject(reason);
+      }
+      const streams = [...pendingStreams.values()];
+      pendingStreams.clear();
+      for (const stream of streams) {
+        stream.onError(reason);
       }
     };
 
@@ -379,6 +432,28 @@ export function createWorkerVerifyApi(
           (id) => ({ type: 'validate-trust-root', id, trustRootJson }),
           options,
         ),
+      inspectGgufStream: (file, options) => runGgufStream(file, options),
+      verifyGgufAttestationDigest: (
+        header,
+        modelDigestHex,
+        modelBytes,
+        attestationJson,
+        trustRootJson,
+        options,
+      ) =>
+        sendRequest<GgufAttestationReport>(
+          (resolve, reject, cleanup) => ({ kind: 'gguf-attestation', resolve, reject, cleanup }),
+          (id) => ({
+            type: 'verify-gguf-attestation',
+            id,
+            headerJson: JSON.stringify(header),
+            modelDigestHex,
+            modelBytes,
+            attestationJson,
+            trustRootJson,
+          }),
+          options,
+        ),
       onLifecycleChange: (listener) => {
         if (disposed) return () => undefined;
         lifecycleListeners.add(listener);
@@ -508,12 +583,51 @@ export function createWorkerVerifyApi(
           return;
         }
 
+        if (data.type === 'gguf-attestation-result') {
+          const entry = pending.get(data.id);
+          if (entry && entry.kind === 'gguf-attestation') {
+            pending.delete(data.id);
+            entry.cleanup();
+            entry.resolve(data.report);
+          }
+          return;
+        }
+
+        if (data.type === 'gguf-stream-ack') {
+          pendingStreams.get(data.id)?.onAck(data.bytesProcessed, data.totalBytes);
+          return;
+        }
+
+        if (data.type === 'gguf-stream-result') {
+          const stream = pendingStreams.get(data.id);
+          if (stream) {
+            pendingStreams.delete(data.id);
+            stream.onResult(data.inspection);
+          }
+          return;
+        }
+
+        if (data.type === 'gguf-stream-cancelled') {
+          const stream = pendingStreams.get(data.id);
+          if (stream) {
+            pendingStreams.delete(data.id);
+            stream.onCancelled();
+          }
+          return;
+        }
+
         if (data.type === 'error') {
           const entry = pending.get(data.id);
           if (entry) {
             pending.delete(data.id);
             entry.cleanup();
             entry.reject(new Error(data.message));
+            return;
+          }
+          const stream = pendingStreams.get(data.id);
+          if (stream) {
+            pendingStreams.delete(data.id);
+            stream.onError(new Error(data.message));
           }
         }
       };
@@ -715,6 +829,199 @@ export function createWorkerVerifyApi(
           ),
         );
       });
+    };
+
+    const runGgufStream = async (
+      file: Blob,
+      options?: GgufStreamOptions,
+    ): Promise<GgufStreamInspection> => {
+      if (disposed) {
+        throw new VerifyWorkerError('worker-disposed', 'O verificador WASM foi encerrado.');
+      }
+      if (circuitOpen) {
+        throw new VerifyWorkerError(
+          'worker-circuit-open',
+          'O verificador local está temporariamente indisponível após falhas repetidas. Reinicie o verificador para continuar.',
+        );
+      }
+      const signal = options?.signal;
+      if (signal?.aborted) {
+        throw new VerifyWorkerError('worker-aborted', 'Verificação cancelada pelo usuário.');
+      }
+
+      if (!workerReady || activeWorker === null) {
+        if (readyPromise !== null) {
+          await readyPromise;
+        } else {
+          throw new VerifyWorkerError(
+            'worker-crash',
+            'O verificador WASM não está disponível no momento.',
+          );
+        }
+      }
+
+      if (disposed || circuitOpen || activeWorker === null || !workerReady) {
+        throw new VerifyWorkerError(
+          circuitOpen ? 'worker-circuit-open' : 'worker-crash',
+          'O verificador WASM não está pronto para processar o pedido.',
+        );
+      }
+
+      if (signal?.aborted) {
+        throw new VerifyWorkerError('worker-aborted', 'Verificação cancelada pelo usuário.');
+      }
+
+      const worker = activeWorker;
+      const id = nextRequestId++;
+      const totalBytes = file.size;
+      const chunkSize =
+        typeof options?.chunkSizeBytes === 'number' &&
+        Number.isFinite(options.chunkSizeBytes) &&
+        options.chunkSizeBytes > 0
+          ? Math.floor(options.chunkSizeBytes)
+          : GGUF_STREAM_CHUNK_BYTES;
+
+      let aborted = false;
+      let streamStarted = false;
+      let rejectPendingStep: ((error: Error) => void) | null = null;
+      let resolveAck: ((ack: { bytesProcessed: number; totalBytes: number }) => void) | null = null;
+      let resolveFinal: ((inspection: GgufStreamInspection) => void) | null = null;
+
+      const cancelError = () =>
+        new VerifyWorkerError('worker-aborted', 'Inspeção GGUF cancelada pelo usuário.');
+
+      const onAbort = () => {
+        if (aborted) return;
+        aborted = true;
+        if (streamStarted && activeWorker === worker && !disposed) {
+          try {
+            worker.postMessage({ type: 'gguf-stream-cancel', id });
+          } catch {
+            // Ignora falha ao enviar cancelamento se o worker já caiu.
+          }
+        }
+        const rejectStep = rejectPendingStep;
+        rejectPendingStep = null;
+        resolveAck = null;
+        resolveFinal = null;
+        pendingStreams.delete(id);
+        rejectStep?.(cancelError());
+      };
+
+      pendingStreams.set(id, {
+        onAck: (bytesProcessed, ackTotal) => {
+          const resolve = resolveAck;
+          resolveAck = null;
+          rejectPendingStep = null;
+          resolve?.({ bytesProcessed, totalBytes: ackTotal });
+        },
+        onResult: (inspection) => {
+          const resolve = resolveFinal;
+          resolveFinal = null;
+          rejectPendingStep = null;
+          resolve?.(inspection);
+        },
+        onCancelled: () => {
+          const rejectStep = rejectPendingStep;
+          rejectPendingStep = null;
+          resolveAck = null;
+          resolveFinal = null;
+          rejectStep?.(cancelError());
+        },
+        onError: (error) => {
+          const rejectStep = rejectPendingStep;
+          rejectPendingStep = null;
+          resolveAck = null;
+          resolveFinal = null;
+          rejectStep?.(error);
+        },
+      });
+
+      if (signal) {
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+
+      const awaitAck = () =>
+        new Promise<{ bytesProcessed: number; totalBytes: number }>((resolve, reject) => {
+          if (aborted || signal?.aborted) {
+            reject(cancelError());
+            return;
+          }
+          resolveAck = resolve;
+          rejectPendingStep = reject;
+        });
+
+      const awaitResult = () =>
+        new Promise<GgufStreamInspection>((resolve, reject) => {
+          if (aborted || signal?.aborted) {
+            reject(cancelError());
+            return;
+          }
+          resolveFinal = resolve;
+          rejectPendingStep = reject;
+        });
+
+      try {
+        const startAckPromise = awaitAck();
+        streamStarted = true;
+        worker.postMessage({ type: 'gguf-stream-start', id, totalBytes });
+        await startAckPromise;
+
+        options?.onProgress?.({
+          bytesProcessed: 0,
+          totalBytes,
+          percent: totalBytes === 0 ? 100 : 0,
+        });
+
+        for (let offset = 0; offset < totalBytes; offset += chunkSize) {
+          if (aborted || signal?.aborted) {
+            throw cancelError();
+          }
+          const end = Math.min(offset + chunkSize, totalBytes);
+          const buffer = await file.slice(offset, end).arrayBuffer();
+          if (aborted || signal?.aborted) {
+            throw cancelError();
+          }
+          const chunk = new Uint8Array(buffer);
+          const transfer = extractTransferableBuffers(chunk);
+          const ackPromise = awaitAck();
+          if (transfer.length > 0) {
+            worker.postMessage({ type: 'gguf-stream-chunk', id, chunk }, transfer);
+          } else {
+            worker.postMessage({ type: 'gguf-stream-chunk', id, chunk });
+          }
+          const ack = await ackPromise;
+          options?.onProgress?.({
+            bytesProcessed: ack.bytesProcessed,
+            totalBytes: ack.totalBytes,
+            percent:
+              ack.totalBytes > 0
+                ? Math.min(100, Math.round((ack.bytesProcessed / ack.totalBytes) * 100))
+                : 100,
+          });
+        }
+
+        if (aborted || signal?.aborted) {
+          throw cancelError();
+        }
+        const finalPromise = awaitResult();
+        worker.postMessage({ type: 'gguf-stream-finish', id });
+        return await finalPromise;
+      } catch (error: unknown) {
+        if (streamStarted && !aborted && activeWorker === worker && !disposed) {
+          try {
+            worker.postMessage({ type: 'gguf-stream-cancel', id });
+          } catch {
+            // Ignora erro de limpeza no cancelamento.
+          }
+        }
+        throw error;
+      } finally {
+        pendingStreams.delete(id);
+        if (signal) {
+          signal.removeEventListener('abort', onAbort);
+        }
+      }
     };
 
     void spawnWorker(true);

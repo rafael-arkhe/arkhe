@@ -48,7 +48,29 @@ import { open } from '@tauri-apps/plugin-dialog';
 
 import { PT_BR } from '../i18n/pt-BR';
 import type { MessageCatalog } from '../i18n/types';
-import type { AttestationReport } from './verify-protocol';
+import { loadVerify, type VerifyApi } from './verify-adapter';
+import {
+  type AttestationReport,
+  type GgufAttestationReport,
+  type GgufBindingMode,
+  type GgufHeaderReport,
+  type GgufMetadataEntry,
+  type GgufSha256Report,
+  type GgufStreamProgress,
+  VerifyWorkerError,
+} from './verify-protocol';
+
+export type {
+  GgufAttestationReport,
+  GgufBindingMode,
+  GgufHeaderReport,
+  GgufMetadataEntry,
+  GgufSha256Report,
+  GgufStreamProgress,
+};
+
+/** Alias de compatibilidade para `GgufSha256Report`. */
+export type Sha256Report = GgufSha256Report;
 
 /** Os nomes dos comandos registados em `src-tauri/src/lib.rs`. */
 const INSPECT_COMMAND = 'inspect_gguf_model';
@@ -62,43 +84,25 @@ export interface InspectGgufOptions {
   catalog?: MessageCatalog;
 }
 
-/**
- * O cabeçalho lido dos bytes do modelo — espelho de
- * `arkhe_verify::gguf::GgufHeaderReport`.
- *
- * Os três campos anuláveis são `Option<T>` do lado do Rust: `null` **não** é
- * "zero", é "estes bytes não estavam presentes no ficheiro". Uma versão 0 e uma
- * versão ausente são factos diferentes, e é essa a distinção que a inspecção
- * existe para mostrar.
- */
-export interface GgufHeaderReport {
-  /** Só é `true` se o cabeçalho inteiro é válido. */
-  ok: boolean;
-  /** `true` se os quatro primeiros bytes são `GGUF`. */
-  magic_ok: boolean;
-  /** Quantos bytes foram entregues ao parser — a aritmética do truncamento. */
-  available_bytes: number;
-  version: number | null;
-  tensor_count: number | null;
-  metadata_kv_count: number | null;
-  /** A causa da recusa, ou `null` se passou. */
-  error: string | null;
+export interface InspectGgufFileOptions {
+  signal?: AbortSignal;
+  onProgress?: (progress: GgufStreamProgress) => void;
+  chunkSizeBytes?: number;
+  displayName?: string;
+  verifyApi?: VerifyApi;
 }
 
-/** Espelho de `arkhe_verify::gguf::GgufMetadataEntry`. */
-export interface GgufMetadataEntry {
-  key: string;
-  value_type: string;
-  value: string;
-  truncated: boolean;
+export interface VerifyModelAttestationContext {
+  header: GgufHeaderReport;
+  digestHex: string;
+  bytes: number;
+  verifyApi?: VerifyApi;
+  signal?: AbortSignal;
 }
-
-/** Espelho de `arkhe_verify::gguf::GgufBindingMode`. */
-export type GgufBindingMode = 'full_payload' | 'streaming_digest';
 
 /** Espelho de `ModelInspection` em `src-tauri/src/lib.rs`. */
 export interface ModelInspection {
-  /** O caminho lido, ecoado de volta pelo comando. */
+  /** O caminho lido (desktop) ou nome do arquivo (navegador). */
   path: string;
   bytes: number;
   /** `SHA-256(model)`, em hex minúsculo. */
@@ -110,14 +114,6 @@ export interface ModelInspection {
   metadata_truncated?: boolean;
   /** Erro de leitura do bloco de metadados, quando houver. */
   metadata_error?: string | null;
-}
-
-/** Espelho de `arkhe_verify::report::Sha256Report`. */
-export interface Sha256Report {
-  ok: boolean;
-  expected_hex: string;
-  computed_hex: string;
-  error: string | null;
 }
 
 /**
@@ -440,17 +436,65 @@ export async function inspectGgufModel(
   return { kind: 'inspected', inspection };
 }
 
-/** Espelho de `arkhe_verify::gguf::GgufAttestationReport`. */
-export interface GgufAttestationReport {
-  ok: boolean;
-  header: GgufHeaderReport;
-  model_digest_hex: string;
-  declared_payload_digest_hex: string | null;
-  link: Sha256Report | null;
-  payload_is_model: boolean;
-  binding_mode?: GgufBindingMode;
-  attestation: AttestationReport;
-  error: string | null;
+/**
+ * Inspeciona um arquivo `.gguf` no navegador em streaming (blocos de 4 MiB
+ * transferíveis no Web Worker dedicado via `GgufStreamInspector` WASM).
+ *
+ * Nunca lança: devolve `inspected`, `cancelled` ou `failed`.
+ */
+export async function inspectGgufFile(
+  file: File | Blob,
+  options?: InspectGgufFileOptions,
+): Promise<InspectionResult> {
+  if (options?.signal?.aborted) {
+    return { kind: 'cancelled' };
+  }
+
+  const displayName =
+    options?.displayName ??
+    (typeof File !== 'undefined' && file instanceof File && file.name.trim().length > 0
+      ? file.name
+      : 'model.gguf');
+
+  try {
+    const verifyApi = options?.verifyApi ?? (await loadVerify());
+    if (options?.signal?.aborted) {
+      return { kind: 'cancelled' };
+    }
+    if (typeof verifyApi.inspectGgufStream !== 'function') {
+      return {
+        kind: 'failed',
+        message: 'O verificador WASM ativo não oferece suporte a streaming GGUF.',
+      };
+    }
+    const streamResult = await verifyApi.inspectGgufStream(file, {
+      signal: options?.signal,
+      onProgress: options?.onProgress,
+      chunkSizeBytes: options?.chunkSizeBytes,
+    });
+    const inspection: ModelInspection = {
+      path: displayName,
+      bytes: streamResult.bytes,
+      digest_hex: streamResult.digest_hex,
+      header: streamResult.header,
+      metadata_entries: streamResult.metadata_entries,
+      metadata_truncated: streamResult.metadata_truncated,
+      metadata_error: streamResult.metadata_error,
+    };
+    return { kind: 'inspected', inspection };
+  } catch (error: unknown) {
+    if (
+      options?.signal?.aborted ||
+      (error instanceof VerifyWorkerError && error.code === 'worker-aborted') ||
+      (error instanceof Error && error.name === 'AbortError')
+    ) {
+      return { kind: 'cancelled' };
+    }
+    return {
+      kind: 'failed',
+      message: error instanceof Error ? error.message : String(error),
+    };
+  }
 }
 
 /** As três saídas de [`verifyModelAttestation`]. */
@@ -622,18 +666,51 @@ export function subscribeGgufFileDrop(handlers: GgufFileDropHandlers): () => voi
 }
 
 /**
- * Pede ao processo Rust que verifique a ligação entre o modelo em `path` e a
- * atestação/trust root fornecidos, delegando em `arkhe_verify::gguf::verify_model_attestation`.
+ * Verifica a ligação entre o modelo GGUF e a atestação/trust root fornecidos.
  *
- * Nunca lança: devolve `verified`, `unavailable` (fora do Tauri) ou `failed`.
+ * - No Tauri (desktop), delega ao processo Rust nativo (`verify_model_attestation`).
+ * - No navegador (`!isTauri()`), quando `context` (cabeçalho, digest e tamanho
+ *   calculados pelo streaming WASM) é fornecido, verifica offline via
+ *   `verify_gguf_attestation_digest` no Web Worker WASM. Sem `context`, devolve
+ *   `unavailable` para manter compatibilidade com chamadores somente-Tauri.
+ *
+ * Nunca lança: devolve `verified`, `unavailable` ou `failed`.
  */
 export async function verifyModelAttestation(
   path: string,
   attestationJson: string,
   trustRootJson: string,
   catalog: MessageCatalog = PT_BR,
+  context?: VerifyModelAttestationContext,
 ): Promise<ModelAttestationResult> {
-  if (!isTauri()) return { kind: 'unavailable' };
+  if (!isTauri()) {
+    if (!context) {
+      return { kind: 'unavailable' };
+    }
+    try {
+      const verifyApi = context.verifyApi ?? (await loadVerify());
+      if (typeof verifyApi.verifyGgufAttestationDigest !== 'function') {
+        return {
+          kind: 'failed',
+          message: 'O verificador WASM ativo não oferece suporte à verificação de atestação GGUF.',
+        };
+      }
+      const report = await verifyApi.verifyGgufAttestationDigest(
+        context.header,
+        context.digestHex,
+        context.bytes,
+        attestationJson,
+        trustRootJson,
+        context.signal ? { signal: context.signal } : undefined,
+      );
+      return { kind: 'verified', report };
+    } catch (error: unknown) {
+      return {
+        kind: 'failed',
+        message: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
 
   let raw: unknown;
   try {

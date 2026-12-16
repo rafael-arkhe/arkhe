@@ -10,10 +10,12 @@
  * a thread principal da UI desbloqueada.
  */
 import {
+  GgufStreamInspector,
   initSync,
   tamper_ovb_receipt_byte,
   validate_trust_root,
   verify_attestation,
+  verify_gguf_attestation_digest,
   verify_ovb_bundle_with_locale,
   verify_ovb_bundle_with_trust_root,
 } from '@arkhe/verify-wasm';
@@ -21,7 +23,12 @@ import {
   type AttestationReport,
   DEFAULT_EPHEMERAL_TIMEOUT_MS,
   extractTransferableBuffers,
+  type GgufAttestationReport,
+  type GgufHeaderReport,
+  type GgufStreamInspection,
   type OvbVerificationReport,
+  parseGgufAttestationReport,
+  parseGgufStreamInspection,
   parseOvbReport,
   parseReport,
   parseTrustRootValidation,
@@ -33,6 +40,7 @@ import {
 import type { VerifyCallOptions } from './verify-worker-pool';
 import {
   createWorkerVerifyApi,
+  type GgufStreamOptions,
   loadVerify as loadSupervisedVerify,
   type VerifyApi,
   type VerifyRequestOptions,
@@ -42,6 +50,13 @@ import {
 
 export type {
   AttestationReport,
+  GgufAttestationReport,
+  GgufBindingMode,
+  GgufHeaderReport,
+  GgufMetadataEntry,
+  GgufSha256Report,
+  GgufStreamInspection,
+  GgufStreamProgress,
   OvbBundleInput,
   OvbPhaseKey,
   OvbPhaseReport,
@@ -49,7 +64,13 @@ export type {
   TrustRootValidation,
 } from './verify-protocol';
 export type { VerifyCallOptions } from './verify-worker-pool';
-export { createWorkerVerifyApi, type VerifyApi, type VerifyRequestOptions, type WorkerLike };
+export {
+  createWorkerVerifyApi,
+  type GgufStreamOptions,
+  type VerifyApi,
+  type VerifyRequestOptions,
+  type WorkerLike,
+};
 
 /** O que o verificador síncrono (`initVerifyFromBytes`, testes Node) expõe. */
 export interface SyncVerifyApi {
@@ -68,6 +89,18 @@ export interface SyncVerifyApi {
 
   /** Altera deterministicamente 1 byte no recibo indicado de um pacote `.ovb`. */
   tamperOvbReceiptByte(bundleBytes: Uint8Array, receiptIndex: number): Uint8Array;
+
+  /** Inspeciona bytes GGUF em streaming síncrono (testes Node). */
+  inspectGgufBytes(bytes: Uint8Array, chunkSizeBytes?: number): GgufStreamInspection;
+
+  /** Verifica uma atestação Ed25519 ou ML-DSA-65 contra o digest de um modelo GGUF. */
+  verifyGgufAttestationDigest(
+    header: GgufHeaderReport,
+    modelDigestHex: string,
+    modelBytes: number,
+    attestationJson: string,
+    trustRootJson: string,
+  ): GgufAttestationReport;
 }
 
 function syncApi(): SyncVerifyApi {
@@ -86,6 +119,37 @@ function syncApi(): SyncVerifyApi {
     },
     tamperOvbReceiptByte: (bundleBytes, receiptIndex) =>
       tamper_ovb_receipt_byte(bundleBytes, receiptIndex),
+    inspectGgufBytes: (bytes, chunkSizeBytes) => {
+      const inspector = new GgufStreamInspector();
+      try {
+        const step =
+          typeof chunkSizeBytes === 'number' && chunkSizeBytes > 0
+            ? Math.floor(chunkSizeBytes)
+            : bytes.byteLength || 1;
+        for (let offset = 0; offset < bytes.byteLength; offset += step) {
+          inspector.push_chunk(bytes.subarray(offset, Math.min(offset + step, bytes.byteLength)));
+        }
+        return parseGgufStreamInspection(inspector.finalize_json());
+      } finally {
+        inspector.free();
+      }
+    },
+    verifyGgufAttestationDigest: (
+      header,
+      modelDigestHex,
+      modelBytes,
+      attestationJson,
+      trustRootJson,
+    ) =>
+      parseGgufAttestationReport(
+        verify_gguf_attestation_digest(
+          JSON.stringify(header),
+          modelDigestHex,
+          modelBytes,
+          attestationJson,
+          trustRootJson,
+        ),
+      ),
   };
 }
 
@@ -480,6 +544,60 @@ export function createEphemeralVerifyApi(options: EphemeralVerifyApiOptions = {}
       }
       return validationApi.validateTrustRoot(trustRootJson, callOptions);
     },
+    inspectGgufStream: async (file, streamOptions) => {
+      if (disposed) {
+        throw new VerifyWorkerError('worker-disposed', 'O verificador WASM foi encerrado.');
+      }
+      const externalSignal = streamOptions?.signal;
+      if (externalSignal?.aborted) {
+        throw createAbortError();
+      }
+      const internalController = new AbortController();
+      activeControllers.add(internalController);
+      const onExternalAbort = () => internalController.abort();
+      externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
+
+      let streamApi: VerifyApi | null = null;
+      try {
+        streamApi = await createWorkerVerifyApi(createWorker(), { defaultTimeoutMs });
+        if (disposed || internalController.signal.aborted) {
+          throw createAbortError();
+        }
+        if (typeof streamApi.inspectGgufStream !== 'function') {
+          throw new Error('O verificador WASM não oferece suporte a streaming GGUF.');
+        }
+        return await streamApi.inspectGgufStream(file, {
+          ...streamOptions,
+          signal: internalController.signal,
+        });
+      } finally {
+        activeControllers.delete(internalController);
+        externalSignal?.removeEventListener('abort', onExternalAbort);
+        streamApi?.dispose();
+      }
+    },
+    verifyGgufAttestationDigest: (
+      header,
+      modelDigestHex,
+      modelBytes,
+      attestationJson,
+      trustRootJson,
+      callOptions,
+    ) =>
+      runInEphemeralWorker<GgufAttestationReport>(
+        'gguf-attestation-result',
+        (data) => (data.type === 'gguf-attestation-result' ? data.report : undefined),
+        (id) => ({
+          type: 'verify-gguf-attestation',
+          id,
+          headerJson: JSON.stringify(header),
+          modelDigestHex,
+          modelBytes,
+          attestationJson,
+          trustRootJson,
+        }),
+        callOptions,
+      ),
     dispose: () => {
       if (disposed) return;
       disposed = true;

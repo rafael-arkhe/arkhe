@@ -179,6 +179,9 @@ export interface GgufAttestationReport {
   error: string | null;
 }
 
+/** Tamanho padrão de bloco para streaming de modelos GGUF (4 MiB). */
+export const GGUF_STREAM_CHUNK_BYTES = 4 * 1024 * 1024;
+
 /** Progresso emitido a cada bloco de 4 MiB processado no Web Worker de streaming GGUF. */
 export interface GgufStreamProgress {
   bytesProcessed: number;
@@ -554,3 +557,117 @@ export async function readOvbBundleBytes(input: OvbBundleInput): Promise<Uint8Ar
   }
   throw new Error('Ambiente sem suporte para leitura de Blob em bytes.');
 }
+
+function parseGgufHeaderStrict(value: unknown): GgufHeaderReport {
+  const raw = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
+  return {
+    ok: raw.ok === true,
+    magic_ok: raw.magic_ok === true,
+    available_bytes:
+      typeof raw.available_bytes === 'number' && Number.isFinite(raw.available_bytes)
+        ? raw.available_bytes
+        : 0,
+    version: typeof raw.version === 'number' && Number.isFinite(raw.version) ? raw.version : null,
+    tensor_count:
+      typeof raw.tensor_count === 'number' && Number.isFinite(raw.tensor_count)
+        ? raw.tensor_count
+        : null,
+    metadata_kv_count:
+      typeof raw.metadata_kv_count === 'number' && Number.isFinite(raw.metadata_kv_count)
+        ? raw.metadata_kv_count
+        : null,
+    error: typeof raw.error === 'string' ? raw.error : null,
+  };
+}
+
+/**
+ * Interpreta o relatório JSON devolvido por `GgufStreamInspector.finalize_json()`.
+ */
+export function parseGgufStreamInspection(reportJson: string): GgufStreamInspection {
+  const raw = JSON.parse(reportJson) as Record<string, unknown>;
+  const rawEntries = Array.isArray(raw.metadata_entries) ? raw.metadata_entries : [];
+  const metadataEntries: GgufMetadataEntry[] = [];
+  for (const item of rawEntries) {
+    if (item && typeof item === 'object') {
+      const entry = item as Record<string, unknown>;
+      if (
+        typeof entry.key === 'string' &&
+        typeof entry.value_type === 'string' &&
+        typeof entry.value === 'string'
+      ) {
+        metadataEntries.push({
+          key: entry.key,
+          value_type: entry.value_type,
+          value: entry.value,
+          truncated: entry.truncated === true,
+        });
+      }
+    }
+  }
+  return {
+    bytes: typeof raw.bytes === 'number' && Number.isFinite(raw.bytes) ? raw.bytes : 0,
+    digest_hex: typeof raw.digest_hex === 'string' ? raw.digest_hex : '',
+    header: parseGgufHeaderStrict(raw.header),
+    metadata_entries: metadataEntries,
+    metadata_truncated: raw.metadata_truncated === true,
+    metadata_error: typeof raw.metadata_error === 'string' ? raw.metadata_error : null,
+  };
+}
+
+/**
+ * Interpreta o relatório JSON devolvido por `verify_gguf_attestation_digest`.
+ */
+export function parseGgufAttestationReport(reportJson: string): GgufAttestationReport {
+  const raw = JSON.parse(reportJson) as Record<string, unknown>;
+  const rawLink = raw.link && typeof raw.link === 'object' ? (raw.link as Record<string, unknown>) : null;
+  const link: GgufSha256Report | null = rawLink
+    ? {
+        ok: rawLink.ok === true,
+        expected_hex: typeof rawLink.expected_hex === 'string' ? rawLink.expected_hex : '',
+        computed_hex: typeof rawLink.computed_hex === 'string' ? rawLink.computed_hex : '',
+        error: typeof rawLink.error === 'string' ? rawLink.error : null,
+      }
+    : null;
+
+  const rawAttestation =
+    raw.attestation && typeof raw.attestation === 'object'
+      ? (raw.attestation as Record<string, unknown>)
+      : {};
+  const attestation: AttestationReport = {
+    ...(typeof rawAttestation.suite === 'string' ? { suite: rawAttestation.suite } : {}),
+    ok: rawAttestation.ok === true,
+    sha256: rawAttestation.sha256 === true,
+    signature: rawAttestation.signature === true,
+    inclusion: rawAttestation.inclusion === true,
+    quorum: rawAttestation.quorum === true,
+    ...('consistency' in rawAttestation
+      ? {
+          consistency:
+            typeof rawAttestation.consistency === 'boolean' ? rawAttestation.consistency : null,
+        }
+      : {}),
+    ...('set' in rawAttestation
+      ? { set: typeof rawAttestation.set === 'boolean' ? rawAttestation.set : null }
+      : {}),
+    error: typeof rawAttestation.error === 'string' ? rawAttestation.error : null,
+  };
+
+  const bindingMode: GgufBindingMode | undefined =
+    raw.binding_mode === 'full_payload' || raw.binding_mode === 'streaming_digest'
+      ? raw.binding_mode
+      : undefined;
+
+  return {
+    ok: raw.ok === true,
+    header: parseGgufHeaderStrict(raw.header),
+    model_digest_hex: typeof raw.model_digest_hex === 'string' ? raw.model_digest_hex : '',
+    declared_payload_digest_hex:
+      typeof raw.declared_payload_digest_hex === 'string' ? raw.declared_payload_digest_hex : null,
+    link,
+    payload_is_model: raw.payload_is_model === true,
+    ...(bindingMode !== undefined ? { binding_mode: bindingMode } : {}),
+    attestation,
+    error: typeof raw.error === 'string' ? raw.error : null,
+  };
+}
+
