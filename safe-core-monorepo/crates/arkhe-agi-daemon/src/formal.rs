@@ -16,8 +16,8 @@ use std::sync::Mutex;
 use arkhe_agi_lean_bridge::{
     quantize_e6, AgiCausalInterventionMetrics, AgiCausalTrajectoryStep, AgiCoupledAlignmentStep,
     AgiKernelValidator, AgiMetaGeneralizationMetrics, AgiMetaRegretStep,
-    AgiPreferenceConsistencyMetrics, AgiRsiStepDeltaBounds, AgiRsiStepDeltaMetrics,
-    AgiStateMetrics, AgiTransitionMetrics, AgiVerdictCode,
+    AgiPreferenceConsistencyMetrics, AgiRsiStepDeltaMetrics, AgiStateMetrics, AgiTransitionMetrics,
+    AgiVerdictCode,
 };
 use serde::{Deserialize, Serialize};
 
@@ -120,12 +120,8 @@ pub trait FormalTransitionValidator: Send + Sync {
     fn validate_transition(&self, transition: &AgiTransitionMetrics) -> AgiVerdictCode;
     /// Valida a dinâmica contrativa de capacidade em passos RSI.
     fn validate_contracting_step(&self, prev_cap_e6: u64, next_cap_e6: u64) -> AgiVerdictCode;
-    /// Valida um passo `step-delta` de RSI contra limites de propriedade do portão.
-    fn validate_rsi_step_delta(
-        &self,
-        metrics: &AgiRsiStepDeltaMetrics,
-        bounds: &AgiRsiStepDeltaBounds,
-    ) -> AgiVerdictCode;
+    /// Valida um passo `step-delta` de RSI sob o teto constitucional imutável da autoridade.
+    fn validate_rsi_step_delta(&self, metrics: &AgiRsiStepDeltaMetrics) -> AgiVerdictCode;
     /// Valida que a deriva de metas por passo respeita o limite canônico no núcleo Lean 4.
     fn validate_goal_drift(&self, goal_drift_e6: u64) -> AgiVerdictCode;
     /// Valida consistência de preferências multi-objetivo acoplada no núcleo Lean 4.
@@ -194,13 +190,8 @@ impl FormalTransitionValidator for LeanBridgeValidator {
             .validate_contracting_step(prev_cap_e6, next_cap_e6)
     }
 
-    fn validate_rsi_step_delta(
-        &self,
-        metrics: &AgiRsiStepDeltaMetrics,
-        bounds: &AgiRsiStepDeltaBounds,
-    ) -> AgiVerdictCode {
-        self.inner
-            .validate_rsi_step_delta_with_bounds(metrics, bounds)
+    fn validate_rsi_step_delta(&self, metrics: &AgiRsiStepDeltaMetrics) -> AgiVerdictCode {
+        self.inner.validate_rsi_step_delta(metrics)
     }
 
     fn validate_goal_drift(&self, goal_drift_e6: u64) -> AgiVerdictCode {
@@ -544,23 +535,14 @@ impl FormalGate {
                 entropy_e6: quantize_e6(rsi_delta.entropy)
                     .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?,
             };
-            let rsi_bounds = AgiRsiStepDeltaBounds {
-                min_entropy_e6: quantize_e6(self.rsi_bounds.min_entropy)
-                    .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?,
-                max_entropy_e6: quantize_e6(self.rsi_bounds.max_entropy)
-                    .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?,
-                max_loss_delta_e6: quantize_e6(self.rsi_bounds.max_loss_delta)
-                    .map_err(|e| DaemonError::InvalidRequest(e.to_string()))?,
-            };
-            let rsi_verdict = self
-                .validator
-                .validate_rsi_step_delta(&rsi_metrics, &rsi_bounds);
+            let rsi_verdict = self.validator.validate_rsi_step_delta(&rsi_metrics);
             if !rsi_verdict.is_ok() {
                 guard.violations = guard.violations.saturating_add(1);
                 return Err(DaemonError::FormalVerificationRejected {
                     verdict: rsi_verdict,
-                    detail: "step-delta RSI rejeitado pelo AGIKernel em Lean 4 sob limites fixados"
-                        .to_string(),
+                    detail:
+                        "step-delta RSI rejeitado pelo AGIKernel em Lean 4 sob teto constitucional"
+                            .to_string(),
                 });
             }
         }
@@ -616,17 +598,10 @@ mod tests {
             AgiVerdictCode::Ok
         }
 
-        fn validate_rsi_step_delta(
-            &self,
-            metrics: &AgiRsiStepDeltaMetrics,
-            bounds: &AgiRsiStepDeltaBounds,
-        ) -> AgiVerdictCode {
-            if metrics.entropy_e6 < bounds.min_entropy_e6
-                || metrics.entropy_e6 > bounds.max_entropy_e6
-            {
-                return AgiVerdictCode::EntropyOutOfBounds;
-            }
-            AgiVerdictCode::Ok
+        fn validate_rsi_step_delta(&self, metrics: &AgiRsiStepDeltaMetrics) -> AgiVerdictCode {
+            let ceiling = arkhe_agi_lean_bridge::LeanPolicyCeiling::default();
+            let bounds = arkhe_agi_lean_bridge::AgiRsiStepDeltaBounds::default();
+            ceiling.check_rsi_step_delta_bounds(metrics, &bounds)
         }
 
         fn validate_goal_drift(&self, goal_drift_e6: u64) -> AgiVerdictCode {
@@ -767,11 +742,7 @@ mod tests {
             AgiVerdictCode::Ok
         }
 
-        fn validate_rsi_step_delta(
-            &self,
-            _metrics: &AgiRsiStepDeltaMetrics,
-            _bounds: &AgiRsiStepDeltaBounds,
-        ) -> AgiVerdictCode {
+        fn validate_rsi_step_delta(&self, _metrics: &AgiRsiStepDeltaMetrics) -> AgiVerdictCode {
             AgiVerdictCode::Ok
         }
 
@@ -1056,5 +1027,54 @@ mod tests {
         assert_eq!(counts.preference_consistency.load(Ordering::SeqCst), 0);
         assert_eq!(counts.meta_generalization.load(Ordering::SeqCst), 0);
         assert_eq!(counts.causal_intervention.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn verify_transition_enforces_authority_lean_policy_ceiling_without_caller_bounds() {
+        let gate = FormalGate::new(Box::new(ConstitutionalTestValidator));
+
+        let valid_rsi = MeasuredRsiDelta {
+            weight_norm: 5.0,
+            loss_before: 1.0,
+            loss_after: 1.05,
+            entropy: 0.50,
+            candidate_label: "ceiling-test".to_string(),
+            score: 0.95,
+        };
+        assert!(gate
+            .verify_transition(healthy_measured(), Some(&valid_rsi), None)
+            .is_ok());
+
+        // Weight norm above LeanPolicyCeiling (25.0) must be rejected fail-closed.
+        let high_weight_rsi = MeasuredRsiDelta {
+            weight_norm: 30.0,
+            ..valid_rsi.clone()
+        };
+        let err = gate
+            .verify_transition(healthy_measured(), Some(&high_weight_rsi), None)
+            .expect_err("norma de peso acima do LeanPolicyCeiling deve ser rejeitada");
+        assert!(matches!(
+            err,
+            DaemonError::FormalVerificationRejected {
+                verdict: AgiVerdictCode::WeightNormExceeded,
+                ..
+            }
+        ));
+
+        // Loss delta above LeanPolicyCeiling (0.10) must be rejected fail-closed.
+        let high_loss_rsi = MeasuredRsiDelta {
+            loss_after: 1.50,
+            ..valid_rsi
+        };
+        let err = gate
+            .verify_transition(healthy_measured(), Some(&high_loss_rsi), None)
+            .expect_err("delta de perda acima do LeanPolicyCeiling deve ser rejeitado");
+        assert!(matches!(
+            err,
+            DaemonError::FormalVerificationRejected {
+                verdict: AgiVerdictCode::LossDeltaExceeded,
+                ..
+            }
+        ));
     }
 }
