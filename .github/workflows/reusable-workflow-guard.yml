@@ -19,6 +19,10 @@ on:
         description: "Falhar o job quando novas regressões ou falhas em arquivos modificados forem encontradas"
         type: boolean
         default: true
+      fail_on_stale_baseline:
+        description: "Falhar o job quando existirem entradas obsoletas resolvidas no baseline"
+        type: boolean
+        default: true
   workflow_dispatch:
 
 concurrency:
@@ -100,6 +104,7 @@ jobs:
           USE_LOCAL: ${{ steps.guard_ref.outputs.use_local }}
           BASELINE_PATH: ${{ inputs.baseline_path }}
           FAIL_ON_REGRESSION: ${{ inputs.fail_on_regression }}
+          FAIL_ON_STALE_BASELINE: ${{ inputs.fail_on_stale_baseline }}
           REPO_NAME: ${{ github.repository }}
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -118,6 +123,7 @@ jobs:
             "--report-out" "workflow-lint-report.json"
             "--repository-name" "${REPO_NAME}"
             "--fail-on-regression" "${FAIL_ON_REGRESSION:-true}"
+            "--fail-on-stale-baseline" "${FAIL_ON_STALE_BASELINE:-true}"
           )
 
           if [[ -n "${BASELINE_PATH:-}" && -f "${BASELINE_PATH}" ]]; then

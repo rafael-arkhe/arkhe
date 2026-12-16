@@ -1,12 +1,16 @@
 /*
- * safety_kernel_contract.h — Contrato compartilhado de veto dos kernels AQ2
+ * safety_kernel_contract.h — Contrato compartilhado de veto e sessão dos kernels AQ2
  * Protocolo: SASC-SAFETY-CONTRACT-2026
  */
 
-#ifndef SAFETY_KERNEL_CONTRACT_H
-#define SAFETY_KERNEL_CONTRACT_H
+#ifndef SAFETY_KERNEL_VETO_TYPES_H
+#define SAFETY_KERNEL_VETO_TYPES_H
 
+#include <stddef.h>
+#include <stdint.h>
+#include <stdbool.h>
 #include "coherence.h"
+#include "safety_kernel_atomics.h"
 
 typedef enum {
     SAFETY_VETO_OK_NO_ACTION = 0,
@@ -16,4 +20,65 @@ typedef enum {
 
 typedef SafetyVetoStatus (*SafetyVetoCallback)(void *ctx, CoherenceState *state);
 
-#endif /* SAFETY_KERNEL_CONTRACT_H */
+#endif /* SAFETY_KERNEL_VETO_TYPES_H */
+
+#if !defined(SAFETY_KERNEL_SESSION_DECLARED) && !defined(SAFETY_KERNEL_CONTRACT_TYPES_ONLY)
+#define SAFETY_KERNEL_SESSION_DECLARED
+
+#include "observador_primordial.h"
+#include "zeno_veto.h"
+
+/*
+ * Sessão unificada fail-closed dos kernels de segurança (Observador + Zeno).
+ * Protegida por uma única flag atômica de nível de sessão (`is_processing`).
+ */
+typedef struct {
+    PrimordialState observer;
+    ZenoState zeno;
+    SafetyProcessingFlag is_processing;
+    SafetyAtomicBool initialized;
+} SafetyKernelSession;
+
+/**
+ * @brief Retorna sizeof(SafetyKernelSession) para alocação opaca via FFI (sem malloc no kernel).
+ */
+size_t SafetyKernelSession_Size(void);
+
+/**
+ * @brief Inicializa uma sessão unificada (Observador + Zeno) com trava única.
+ */
+void SafetyKernelSession_Init(SafetyKernelSession *session,
+                              double target_ratio,
+                              double tolerance,
+                              CoherenceState *init_coh);
+
+/**
+ * @brief Executa um passo unificado protegido por `is_processing`, validação estrita
+ *        `Coherence_IsWellFormed` e watchdog persistente fail-closed.
+ */
+CoherenceState SafetyKernelSession_Step(SafetyKernelSession *session,
+                                        CoherenceState state,
+                                        double time_ms,
+                                        uint32_t dt_us);
+
+/**
+ * @brief Indica se o watchdog persistente da sessão foi disparado (fail-closed em NULL/não inicializada).
+ */
+bool SafetyKernelSession_IsWatchdogTripped(const SafetyKernelSession *session);
+
+/**
+ * @brief Indica se o observador da sessão está desperto (fail-closed em NULL/não inicializada/watchdog).
+ */
+bool SafetyKernelSession_IsAwake(const SafetyKernelSession *session);
+
+/**
+ * @brief Retorna o total de vetos registrados na sessão.
+ */
+uint64_t SafetyKernelSession_GetVetoCount(const SafetyKernelSession *session);
+
+/**
+ * @brief Retorna o total de medições registradas na sessão.
+ */
+uint64_t SafetyKernelSession_GetMeasurementCount(const SafetyKernelSession *session);
+
+#endif /* SAFETY_KERNEL_SESSION_DECLARED */

@@ -243,12 +243,22 @@ mod tests {
 
     #[cfg(feature = "full-catalog")]
     #[test]
-    fn full_catalog_includes_all_338_keys() {
+    fn full_catalog_includes_all_locale_keys() {
+        let pt_br_raw = include_str!("../locales/pt-BR.json");
+        let expected_keys: Vec<&str> = pt_br_raw
+            .lines()
+            .filter_map(|line| {
+                let trimmed = line.trim();
+                trimmed.strip_prefix('"')?.split('"').next()
+            })
+            .collect();
         assert_eq!(
             CATALOG_KEYS.len(),
-            338,
-            "full-catalog build must include all 338 keys"
+            expected_keys.len(),
+            "full-catalog build must include all {} keys from pt-BR.json",
+            expected_keys.len()
         );
+        assert!(CATALOG_KEYS.len() >= 338);
         assert!(CATALOG_KEYS.iter().any(|k| k.starts_with("cli.")));
         assert!(CATALOG_KEYS.iter().any(|k| k.starts_with("mcp.")));
         assert!(CATALOG_KEYS.iter().any(|k| k.starts_with("release.")));

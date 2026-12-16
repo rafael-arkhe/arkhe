@@ -64,6 +64,7 @@ jobs:
       rust-version: ${{ steps.manifest.outputs.rust_version }}
       wasm-bindgen-version: ${{ steps.manifest.outputs.wasm_bindgen_version }}
       binaryen-version: ${{ steps.manifest.outputs.binaryen_version }}
+      binaryen-archive: ${{ steps.manifest.outputs.binaryen_archive }}
       binaryen-sha256: ${{ steps.manifest.outputs.binaryen_sha256 }}
       max-wasm-bytes: ${{ steps.manifest.outputs.max_wasm_bytes }}
       artifact-version: ${{ steps.manifest.outputs.artifact_version }}
@@ -87,7 +88,8 @@ jobs:
           print(f"rust_version={data['rust']['version']}")
           print(f"wasm_bindgen_version={data['wasmBindgenCli']['version']}")
           print(f"binaryen_version={data['binaryen']['version']}")
-          print(f"binaryen_sha256={data['binaryen']['linuxX64Sha256']}")
+          print(f"binaryen_archive={data['binaryen']['archive']}")
+          print(f"binaryen_sha256={data['binaryen']['sha256']}")
           print(f"max_wasm_bytes={data['wasmArtifact']['maxWasmBytes']}")
           print(f"artifact_version={data['wasmArtifact']['version']}")
           print(f"artifact_archive={data['wasmArtifact']['archive']}")
@@ -161,18 +163,6 @@ jobs:
         working-directory: .
         run: cargo install wasm-bindgen-cli --version "${{ needs.toolchain.outputs.wasm-bindgen-version }}" --locked
 
-      - name: Instalar Binaryen fixado (wasm-opt)
-        env:
-          BINARYEN_VERSION: ${{ needs.toolchain.outputs.binaryen-version }}
-          BINARYEN_SHA256: ${{ needs.toolchain.outputs.binaryen-sha256 }}
-        run: |
-          archive="binaryen-${BINARYEN_VERSION}-x86_64-linux.tar.gz"
-          curl -fsSL "https://github.com/WebAssembly/binaryen/releases/download/${BINARYEN_VERSION}/${archive}" -o "/tmp/${archive}"
-          echo "${BINARYEN_SHA256}  /tmp/${archive}" | sha256sum -c -
-          tar -xzf "/tmp/${archive}" -C /tmp
-          echo "/tmp/binaryen-${BINARYEN_VERSION}/bin" >> "$GITHUB_PATH"
-          "/tmp/binaryen-${BINARYEN_VERSION}/bin/wasm-opt" --version
-
       - name: Testes nativos e Clippy de arkhe-verify-wasm
         working-directory: .
         run: |
@@ -188,6 +178,19 @@ jobs:
       - name: Validar sintaxe do script ensure-wasm.mjs
         working-directory: arkhe-ui
         run: node --check scripts/ensure-wasm.mjs
+
+      - name: Instalar Binaryen fixado (wasm-opt) com verificação SHA-256
+        env:
+          BINARYEN_VERSION: ${{ needs.toolchain.outputs.binaryen-version }}
+          BINARYEN_ARCHIVE: ${{ needs.toolchain.outputs.binaryen-archive }}
+          BINARYEN_SHA256: ${{ needs.toolchain.outputs.binaryen-sha256 }}
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://github.com/WebAssembly/binaryen/releases/download/${BINARYEN_VERSION}/${BINARYEN_ARCHIVE}" -o "/tmp/${BINARYEN_ARCHIVE}"
+          echo "${BINARYEN_SHA256}  /tmp/${BINARYEN_ARCHIVE}" | sha256sum -c -
+          tar -xzf "/tmp/${BINARYEN_ARCHIVE}" -C /tmp
+          echo "/tmp/binaryen-${BINARYEN_VERSION}/bin" >> "$GITHUB_PATH"
+          "/tmp/binaryen-${BINARYEN_VERSION}/bin/wasm-opt" --version
 
       - name: Compilar arkhe-verify-wasm a partir do código-fonte (--local)
         working-directory: arkhe-ui

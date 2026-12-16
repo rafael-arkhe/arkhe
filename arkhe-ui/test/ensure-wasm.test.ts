@@ -1,6 +1,14 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,18 +16,16 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   assertWasmSizeWithinBudget,
-  DEFAULT_MAX_WASM_BYTES,
   loadToolchainManifest,
   resolveMaxWasmBytes,
 } from '../scripts/ensure-wasm.mjs';
-import {
-  assertPackagedWasmWithinBudget,
-  createDeterministicTarGz,
-} from '../scripts/package-wasm-artifact.mjs';
+import { createDeterministicTarGz } from '../scripts/package-wasm-artifact.mjs';
 
 const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
 const UI_DIR = path.resolve(THIS_DIR, '..');
+const REPO_ROOT = path.resolve(UI_DIR, '..');
 const ENSURE_WASM_SCRIPT = path.join(UI_DIR, 'scripts', 'ensure-wasm.mjs');
+const PACKAGE_WASM_SCRIPT = path.join(UI_DIR, 'scripts', 'package-wasm-artifact.mjs');
 
 function sha256Hex(buf: Buffer): string {
   return createHash('sha256').update(buf).digest('hex');
@@ -254,22 +260,18 @@ describe('ensure-wasm.mjs prebuilt artifact verification & tamper detection', ()
     );
   });
 
-  it('enforces the 500,000-byte raw WASM budget in toolchain-manifest.json and ensure-wasm.mjs', () => {
-    const repoManifest = loadToolchainManifest() as {
+  it('pins Binaryen SHA-256 and maxWasmBytes <= 500000 in repo toolchain-manifest.json and enforces prebuilt size gate', () => {
+    const repoManifest = loadToolchainManifest(path.join(REPO_ROOT, 'toolchain-manifest.json')) as {
+      binaryen?: { version?: string; archive?: string; sha256?: string };
       wasmArtifact: { maxWasmBytes?: number };
     };
-    expect(DEFAULT_MAX_WASM_BYTES).toBe(500_000);
-    expect(repoManifest.wasmArtifact.maxWasmBytes).toBe(500_000);
-    expect(resolveMaxWasmBytes(repoManifest)).toBe(500_000);
 
-    expect(assertWasmSizeWithinBudget(500_000, 500_000)).toBe(500_000);
-    expect(() => assertWasmSizeWithinBudget(500_001, 500_000)).toThrow(
-      /WASM size budget exceeded.*500001 bytes > max 500000 bytes/,
-    );
-    expect(assertPackagedWasmWithinBudget(500_000, 500_000)).toBe(500_000);
-    expect(() => assertPackagedWasmWithinBudget(500_001, 500_000)).toThrow(
-      /WASM size budget exceeded.*500001 bytes > max 500000 bytes/,
-    );
+    expect(repoManifest.binaryen?.version).toBe('version_134.a');
+    expect(repoManifest.binaryen?.sha256).toMatch(/^[a-f0-9]{64}$/);
+    const limit = resolveMaxWasmBytes(repoManifest);
+    expect(limit).toBe(500_000);
+    expect(assertWasmSizeWithinBudget(limit, limit)).toBe(limit);
+    expect(() => assertWasmSizeWithinBudget(limit + 1, limit)).toThrow(/WASM size gate failed/);
 
     // End-to-end CLI check: oversized prebuilt WASM binary fails closed even with valid SHA-256
     const tmpDir = makeTempDir();
@@ -293,7 +295,165 @@ describe('ensure-wasm.mjs prebuilt artifact verification & tamper detection', ()
     });
 
     expect(oversizedRes.status).not.toBe(0);
-    expect(oversizedRes.stderr).toContain('WASM size budget exceeded');
+    expect(oversizedRes.stderr).toContain('WASM size gate failed');
     expect(existsSync(path.join(pkgDir, 'arkhe_verify_wasm_bg.wasm'))).toBe(false);
+  });
+
+  it('fails closed in ensure-wasm.mjs --local --force when wasm-opt output exceeds maxWasmBytes', () => {
+    const tmpDir = makeTempDir();
+    const binDir = path.join(tmpDir, 'bin');
+    const pkgDir = path.join(tmpDir, 'pkg-web');
+    const manifestPath = path.join(tmpDir, 'manifest.json');
+    mkdirSync(binDir, { recursive: true });
+
+    const writeStub = (name: string, body: string) => {
+      const target = path.join(binDir, name);
+      writeFileSync(target, body, { encoding: 'utf8', mode: 0o755 });
+      chmodSync(target, 0o755);
+    };
+
+    writeStub(
+      'cargo',
+      `#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args[0] === '--version') { console.log('cargo 1.96.0'); process.exit(0); }
+if (args[0] === 'tree') { console.log('wasm-bindgen v0.2.126'); process.exit(0); }
+if (args[0] === 'build' && args.includes('--profile') && args.includes('wasm-release') && args.includes('--no-default-features')) { process.exit(0); }
+process.exit(1);
+`,
+    );
+    writeStub('rustup', `#!/usr/bin/env node\nconsole.log('wasm32-unknown-unknown');\n`);
+    writeStub(
+      'wasm-bindgen',
+      `#!/usr/bin/env node
+const fs = require('node:fs');
+const path = require('node:path');
+const args = process.argv.slice(2);
+if (args[0] === '--version') { console.log('wasm-bindgen 0.2.126'); process.exit(0); }
+const outDir = args[args.indexOf('--out-dir') + 1];
+fs.mkdirSync(outDir, { recursive: true });
+fs.writeFileSync(path.join(outDir, 'arkhe_verify_wasm.js'), 'export default async function init() {}\\n');
+fs.writeFileSync(path.join(outDir, 'arkhe_verify_wasm.d.ts'), 'export default function init(): Promise<void>;\\n');
+fs.writeFileSync(path.join(outDir, 'arkhe_verify_wasm_bg.wasm.d.ts'), 'export const memory: WebAssembly.Memory;\\n');
+fs.writeFileSync(path.join(outDir, 'arkhe_verify_wasm_bg.wasm'), Buffer.alloc(1024, 0x00));
+`,
+    );
+    writeStub(
+      'wasm-opt',
+      `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+if (args[0] === '--version') { console.log('wasm-opt version 134'); process.exit(0); }
+const outPath = args[args.indexOf('-o') + 1];
+fs.writeFileSync(outPath, Buffer.alloc(513, 0x00));
+`,
+    );
+
+    writeFileSync(
+      manifestPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        wasmBindgenCli: { version: '0.2.126' },
+        binaryen: {
+          version: 'version_134.a',
+          archive: 'binaryen-version_134.a-x86_64-linux.tar.gz',
+          sha256: '1d36402f83ccef82f7d53ed5cc4a1f55b73b4e9e141e469397cdcdc33d46f6dd',
+        },
+        wasmArtifact: {
+          crate: 'arkhe-verify-wasm',
+          version: '0.1.0',
+          archive: 'arkhe-verify-wasm-web-0.1.0.tar.gz',
+          maxWasmBytes: 512,
+        },
+      }),
+    );
+
+    const res = spawnSync(
+      process.execPath,
+      [ENSURE_WASM_SCRIPT, '--local', '--force', '--manifest', manifestPath],
+      {
+        cwd: UI_DIR,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          PATH: `${binDir}${path.delimiter}${path.dirname(process.execPath)}`,
+          WASM_OPT: '',
+          ARKHE_WASM_PKG_DIR: pkgDir,
+        },
+      },
+    );
+
+    expect(res.status).not.toBe(0);
+    expect(res.stderr).toContain('WASM size gate failed');
+    expect(existsSync(path.join(pkgDir, 'arkhe_verify_wasm_bg.wasm'))).toBe(false);
+  });
+
+  it('fails closed in package-wasm-artifact.mjs when binary exceeds maxWasmBytes and records wasmBytes when valid', () => {
+    const tmpDir = makeTempDir();
+    const inDir = path.join(tmpDir, 'in');
+    const outFailDir = path.join(tmpDir, 'out-fail');
+    const outOkDir = path.join(tmpDir, 'out-ok');
+    const manifestPath = path.join(tmpDir, 'manifest.json');
+    mkdirSync(inDir, { recursive: true });
+
+    writeFileSync(
+      path.join(inDir, 'arkhe_verify_wasm.js'),
+      'export default async function init() {}\n',
+    );
+    writeFileSync(
+      path.join(inDir, 'arkhe_verify_wasm.d.ts'),
+      'export default function init(): Promise<void>;\n',
+    );
+    writeFileSync(
+      path.join(inDir, 'arkhe_verify_wasm_bg.wasm.d.ts'),
+      'export const memory: WebAssembly.Memory;\n',
+    );
+    writeFileSync(path.join(inDir, 'arkhe_verify_wasm_bg.wasm'), Buffer.alloc(600, 0x00));
+
+    const writeManifest = (maxWasmBytes: number) =>
+      writeFileSync(
+        manifestPath,
+        JSON.stringify({
+          schemaVersion: 1,
+          node: { version: '24.21.0' },
+          npm: { version: '11.6.2' },
+          rust: { version: '1.96.0', targets: ['wasm32-unknown-unknown'] },
+          wasmBindgenCli: { version: '0.2.126' },
+          binaryen: {
+            version: 'version_134.a',
+            archive: 'binaryen-version_134.a-x86_64-linux.tar.gz',
+            sha256: '1d36402f83ccef82f7d53ed5cc4a1f55b73b4e9e141e469397cdcdc33d46f6dd',
+          },
+          wasmArtifact: {
+            crate: 'arkhe-verify-wasm',
+            version: '0.1.0',
+            archive: 'arkhe-verify-wasm-web-test.tar.gz',
+            maxWasmBytes,
+          },
+        }),
+      );
+
+    writeManifest(599);
+    const failRes = spawnSync(
+      process.execPath,
+      [PACKAGE_WASM_SCRIPT, '--in-dir', inDir, '--out-dir', outFailDir, '--manifest', manifestPath],
+      { cwd: UI_DIR, encoding: 'utf8' },
+    );
+    expect(failRes.status).not.toBe(0);
+    expect(failRes.stderr).toContain('WASM size gate failed');
+    expect(existsSync(path.join(outFailDir, 'arkhe-verify-wasm-web-test.tar.gz'))).toBe(false);
+
+    writeManifest(600);
+    const okRes = spawnSync(
+      process.execPath,
+      [PACKAGE_WASM_SCRIPT, '--in-dir', inDir, '--out-dir', outOkDir, '--manifest', manifestPath],
+      { cwd: UI_DIR, encoding: 'utf8' },
+    );
+    expect(okRes.status).toBe(0);
+    const outManifest = JSON.parse(readFileSync(path.join(outOkDir, 'manifest.json'), 'utf8')) as {
+      wasmArtifact: { wasmBytes: number; maxWasmBytes: number };
+    };
+    expect(outManifest.wasmArtifact.wasmBytes).toBe(600);
+    expect(outManifest.wasmArtifact.maxWasmBytes).toBe(600);
   });
 });

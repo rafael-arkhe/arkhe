@@ -23,16 +23,17 @@
   },
   "binaryen": {
     "version": "version_134.a",
-    "linuxX64Sha256": "1d36402f83ccef82f7d53ed5cc4a1f55b73b4e9e141e469397cdcdc33d46f6dd"
+    "archive": "binaryen-version_134.a-x86_64-linux.tar.gz",
+    "sha256": "1d36402f83ccef82f7d53ed5cc4a1f55b73b4e9e141e469397cdcdc33d46f6dd"
   },
   "wasmArtifact": {
     "crate": "arkhe-verify-wasm",
     "version": "0.1.0",
     "tag": "arkhe-verify-wasm-v0.1.0",
     "archive": "arkhe-verify-wasm-web-v0.1.0.tar.gz",
-    "maxWasmBytes": 500000,
     "url": "https://github.com/rafael-arkhe/arkhe/releases/download/arkhe-verify-wasm-v0.1.0/arkhe-verify-wasm-web-v0.1.0.tar.gz",
     "sha256": "6d2147df38151c3b024af919b7c94bd8e860f5ce302f6489d6779e2f17bcc64d",
+    "maxWasmBytes": 500000,
     "files": {
       "arkhe_verify_wasm.d.ts": "deebb3c790910c5f34ff4e7ca791351701631050eb6060515e2c7b940c6582e4",
       "arkhe_verify_wasm.js": "bdbabc478ddaa83781aa4ad8a5050ce06c062094b633be31085bba9b828e8c31",
