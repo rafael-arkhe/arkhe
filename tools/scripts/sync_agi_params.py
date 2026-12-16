@@ -1126,6 +1126,14 @@ def main(argv: list[str] | None = None) -> int:
         default=ROOT,
         help="Diretório raiz do repositório (padrão: raiz detectada automaticamente).",
     )
+    parser.add_argument(
+        "--skip-external-rsi",
+        action="store_true",
+        help=(
+            "Permite pular explicitamente os alvos e consumidores externos de arkhe-rsi-jax/ "
+            "em execuções locais sem o diretório (falha fechada por padrão)."
+        ),
+    )
     args = parser.parse_args(argv)
 
     scripts_dir = str(Path(__file__).resolve().parent)
@@ -1134,6 +1142,8 @@ def main(argv: list[str] | None = None) -> int:
     import sync_params
 
     forwarded = ["--scope", "agi", "--root", str(args.root)]
+    if args.skip_external_rsi:
+        forwarded.append("--skip-external-rsi")
     if args.check:
         forwarded.append("--check")
     else:

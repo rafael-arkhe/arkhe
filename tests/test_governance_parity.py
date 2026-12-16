@@ -77,6 +77,9 @@ int main(void) {
 """
 
 COMMON_AND_FFI_HARNESS_C = r"""
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -176,6 +179,8 @@ def _compile_and_run_c(
             "-Wextra",
             "-Werror",
             f"-I{REPO_ROOT}",
+            f"-I{REPO_ROOT / 'archive' / 'c-kernels'}",
+            f"-I{REPO_ROOT / 'crates' / 'arkhe-safety-kernels-sys' / 'csrc'}",
             *extra_flags,
             str(src),
             *link_flags,

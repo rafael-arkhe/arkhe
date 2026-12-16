@@ -340,21 +340,13 @@ PYTHON_RSI_CONSUMERS: frozenset[Path] = frozenset(
 )
 
 
-def _has_local_python_rsi_package(root: Path) -> bool:
-    """Indica se o pacote legado ``arkhe-rsi-jax`` está presente localmente."""
-    return (root / sync_agi_params.PYTHON_VALIDATOR_REL).exists() or (
-        root / sync_agi_params.PYTHON_MODULE_REL
-    ).exists()
-
-
-def check_wiring(root: Path, scope: str = "all") -> list[str]:
+def check_wiring(root: Path, scope: str = "all", *, skip_external_rsi: bool = False) -> list[str]:
     """Executa todas as regras declarativas de wiring para o escopo escolhido."""
-    has_python_rsi = _has_local_python_rsi_package(root)
     errors: list[str] = []
     for rule in WIRING_RULES:
         if scope != "all" and rule.scope != scope:
             continue
-        if rule.consumer_rel in PYTHON_RSI_CONSUMERS and not has_python_rsi:
+        if rule.consumer_rel in PYTHON_RSI_CONSUMERS and skip_external_rsi:
             continue
         consumer_path = root / rule.consumer_rel
         if (
@@ -363,7 +355,13 @@ def check_wiring(root: Path, scope: str = "all") -> list[str]:
         ):
             continue
         if not consumer_path.exists():
-            errors.append(f"Consumidor ausente: {rule.consumer_rel.as_posix()}")
+            if rule.consumer_rel in PYTHON_RSI_CONSUMERS:
+                errors.append(
+                    f"Consumidor externo RSI ausente: {rule.consumer_rel.as_posix()} "
+                    "(use --skip-external-rsi apenas para execuções locais sem arkhe-rsi-jax/)"
+                )
+            else:
+                errors.append(f"Consumidor ausente: {rule.consumer_rel.as_posix()}")
             continue
         content = consumer_path.read_text(encoding="utf-8")
         if not rule.pattern.search(content):
@@ -371,7 +369,9 @@ def check_wiring(root: Path, scope: str = "all") -> list[str]:
     return errors
 
 
-def build_targets(root: Path, scope: str = "all") -> list[tuple[Path, Path, str, str]]:
+def build_targets(
+    root: Path, scope: str = "all", *, skip_external_rsi: bool = False
+) -> list[tuple[Path, Path, str, str]]:
     """Carrega manifestos e retorna lista de (path_absoluto, rel, conteúdo, manifesto)."""
     targets: list[tuple[Path, Path, str, str]] = []
 
@@ -418,7 +418,7 @@ def build_targets(root: Path, scope: str = "all") -> list[tuple[Path, Path, str,
                 f"{sync_agi_params.MANIFEST_REL.as_posix()} + {abi_manifest_name}",
             ),
         ]
-        if _has_local_python_rsi_package(root):
+        if not skip_external_rsi:
             agi_targets.append(
                 (
                     root / sync_agi_params.PYTHON_MODULE_REL,
@@ -484,11 +484,19 @@ def main(argv: list[str] | None = None) -> int:
         default=ROOT,
         help="Diretório raiz do repositório (padrão: raiz detectada automaticamente).",
     )
+    parser.add_argument(
+        "--skip-external-rsi",
+        action="store_true",
+        help=(
+            "Permite pular explicitamente os alvos e consumidores externos de arkhe-rsi-jax/ "
+            "em execuções locais onde o diretório não está presente (falha fechada por padrão)."
+        ),
+    )
     args = parser.parse_args(argv)
     root = args.root.resolve()
 
     try:
-        targets = build_targets(root, scope=args.scope)
+        targets = build_targets(root, scope=args.scope, skip_external_rsi=args.skip_external_rsi)
         abi_manifest = (
             sync_agi_params.load_abi_manifest(root / sync_agi_params.ABI_MANIFEST_REL)
             if args.scope in ("all", "agi")
@@ -502,7 +510,9 @@ def main(argv: list[str] | None = None) -> int:
         errors: list[str] = []
         for target_path, _, expected, manifest_name in targets:
             errors.extend(check_target(target_path, expected, root, manifest_name))
-        errors.extend(check_wiring(root, scope=args.scope))
+        errors.extend(
+            check_wiring(root, scope=args.scope, skip_external_rsi=args.skip_external_rsi)
+        )
         if args.scope in ("all", "agi"):
             assert abi_manifest is not None
             errors.extend(sync_agi_params.check_lean_kernel_abi_parity(root, abi_manifest))

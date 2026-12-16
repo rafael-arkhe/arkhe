@@ -96,9 +96,27 @@ def _stage_full_workspace(tmp_path: Path) -> Path:
 
 
 def test_repo_unified_sync_and_wrappers_pass() -> None:
-    assert sync_params.main(["--check", "--root", str(ROOT)]) == 0
+    assert sync_params.main(["--check", "--skip-external-rsi", "--root", str(ROOT)]) == 0
     assert sync_zeno_params.main(["--check", "--root", str(ROOT)]) == 0
-    assert sync_agi_params.main(["--check", "--root", str(ROOT)]) == 0
+    assert sync_agi_params.main(["--check", "--skip-external-rsi", "--root", str(ROOT)]) == 0
+
+
+def test_sync_params_fails_closed_when_external_rsi_missing(tmp_path: Path) -> None:
+    """Regressão: sem --skip-external-rsi, sync_params.py --check deve falhar fechado quando arkhe-rsi-jax/ está ausente."""
+    ws = _stage_full_workspace(tmp_path)
+    shutil.rmtree(ws / "arkhe-rsi-jax")
+
+    # Falha fechada por padrão quando arkhe-rsi-jax/ está ausente
+    assert sync_params.main(["--check", "--root", str(ws)]) == 1
+    assert sync_agi_params.main(["--check", "--root", str(ws)]) == 1
+
+    # Opt-in explícito permite verificação local sem arkhe-rsi-jax/
+    assert sync_params.main(["--check", "--skip-external-rsi", "--root", str(ws)]) == 0
+    assert sync_agi_params.main(["--check", "--skip-external-rsi", "--root", str(ws)]) == 0
+
+    # No repositório real (sem arkhe-rsi-jax/), o padrão também deve falhar fechado
+    if not (ROOT / "arkhe-rsi-jax").exists():
+        assert sync_params.main(["--check", "--root", str(ROOT)]) == 1
 
 
 def test_render_agi_kernel_params_lean_matches_strict_kernel_semantics() -> None:
@@ -265,9 +283,10 @@ def test_wiring_rules_cover_neural_certificate_consumers_and_registry_parity() -
 
     params = sync_agi_params.load_manifest(ROOT / sync_agi_params.MANIFEST_REL)
     assert tuple(params.keys()) == tuple(spec.key for spec in sync_agi_params.PARAM_REGISTRY)
-    expected_targets = 7 if sync_params._has_local_python_rsi_package(ROOT) else 6
     targets = sync_params.build_targets(ROOT, scope="agi")
-    assert len(targets) == expected_targets
+    assert len(targets) == 7
+    targets_skip_rsi = sync_params.build_targets(ROOT, scope="agi", skip_external_rsi=True)
+    assert len(targets_skip_rsi) == 6
 
 
 def test_governance_c_matrix_coverage_passes_and_detects_removed_kernel(tmp_path: Path) -> None:

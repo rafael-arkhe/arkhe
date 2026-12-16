@@ -7,8 +7,9 @@ import sys
 import unittest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
+GOVERNANCE_PY_DIR = REPO_ROOT / "tools" / "governance_py"
+if str(GOVERNANCE_PY_DIR) not in sys.path:
+    sys.path.insert(0, str(GOVERNANCE_PY_DIR))
 
 import cluster_client  # noqa: E402
 import governance_validators  # noqa: E402
