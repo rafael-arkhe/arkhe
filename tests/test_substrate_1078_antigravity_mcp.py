@@ -8,6 +8,10 @@ import pytest
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from cathedral_mcp import (
+    DKES_MAX_ELEMENTS,
+    DKES_MAX_K,
+    DKES_MAX_T,
+    DKES_MAX_VEC_LEN,
     ETA_PLASTICITY,
     LAMBDA_THESIS,
     PHI,
@@ -18,12 +22,6 @@ from cathedral_mcp import (
     CathedralPolicies,
     CathedralToolsForAntigravity,
     CathedralTriggers,
-)
-from cathedral_mcp_server import (
-    DKES_MAX_ELEMENTS,
-    DKES_MAX_K,
-    DKES_MAX_T,
-    DKES_MAX_VEC_LEN,
 )
 
 

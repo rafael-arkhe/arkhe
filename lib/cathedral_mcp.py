@@ -30,17 +30,59 @@
 
 import hashlib
 import json
+import math
 import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 
-try:
-    from cathedral_mcp_server import validate_dkes_gram_inputs
-except ImportError:
-    from lib.cathedral_mcp_server import validate_dkes_gram_inputs
+DKES_MAX_T = 1024
+DKES_MAX_K = 256
+DKES_MAX_VEC_LEN = 4096
+DKES_MAX_ELEMENTS = 1_000_000
+
+
+def validate_dkes_gram_inputs(
+    input_vector: Any, T: Any, K: Any
+) -> tuple[tuple[int, int, int] | None, str | None]:
+    """Valida tipos, positividade e limites de alocação para dkes_gram_compute."""
+    if isinstance(T, bool) or not isinstance(T, (int, np.integer)):
+        return None, "Parameter 'T' must be an integer"
+    t_val = int(T)
+    if t_val < 1 or t_val > DKES_MAX_T:
+        return None, f"Parameter 'T' must be between 1 and {DKES_MAX_T}"
+
+    if isinstance(K, bool) or not isinstance(K, (int, np.integer)):
+        return None, "Parameter 'K' must be an integer"
+    k_val = int(K)
+    if k_val < 1 or k_val > DKES_MAX_K:
+        return None, f"Parameter 'K' must be between 1 and {DKES_MAX_K}"
+
+    if not isinstance(input_vector, list):
+        return None, "Parameter 'input_vector' must be a list of numbers"
+    vec_len = len(input_vector)
+    if vec_len < 1 or vec_len > DKES_MAX_VEC_LEN:
+        return (
+            None,
+            f"Parameter 'input_vector' length must be between 1 and {DKES_MAX_VEC_LEN}",
+        )
+
+    for value in input_vector:
+        if isinstance(value, bool) or not isinstance(value, (int, float, np.integer, np.floating)):
+            return None, "Parameter 'input_vector' must contain only finite numbers"
+        if not math.isfinite(float(value)):
+            return None, "Parameter 'input_vector' must contain only finite numbers"
+
+    if t_val * k_val * vec_len > DKES_MAX_ELEMENTS:
+        return (
+            None,
+            f"Total element count T * K * len(input_vector) exceeds maximum of {DKES_MAX_ELEMENTS}",
+        )
+
+    return (t_val, k_val, vec_len), None
 
 # ══════════════════════════════════════════════════════════════════════════════
 # CONSTANTES CANÔNICAS
