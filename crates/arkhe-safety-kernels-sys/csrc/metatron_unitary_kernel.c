@@ -576,6 +576,21 @@ static void test_observer_zeno_shared_contract(void) {
     assert(out.phi_c == 0.0 && out.phi_delta == 1.0 && out.ratio == 0.0 && out.entropy == 1.0);
     assert(ObservadorPrimordial_IsAwake(&obs) == false);
 
+    /* Incoerência sustentada via ObservadorPrimordial_Cycle + Zeno_EvaluateVeto dispara watchdog persistente */
+    Zeno_Init(&zeno, ZENO_TARGET_RATIO, ZENO_TOLERANCE, &init_coh);
+    for (uint32_t i = 0U; i < ZENO_WATCHDOG_MAX_CONSECUTIVE; i++) {
+        out = ObservadorPrimordial_Cycle(&obs, decoh, 10.0 + (double)i, Zeno_EvaluateVeto, &zeno);
+        if (i + 1U < ZENO_WATCHDOG_MAX_CONSECUTIVE) {
+            assert(ZENO_ATOMIC_LOAD_BOOL(&zeno.watchdog_tripped) == false);
+            assert(out.ratio == ZENO_RESTORE_RATIO);
+            assert(ObservadorPrimordial_IsAwake(&obs) == true);
+        } else {
+            assert(ZENO_ATOMIC_LOAD_BOOL(&zeno.watchdog_tripped) == true);
+            assert(out.phi_c == 0.0 && out.phi_delta == 1.0 && out.ratio == 0.0 && out.entropy == 1.0);
+            assert(ObservadorPrimordial_IsAwake(&obs) == false);
+        }
+    }
+
     printf("✅ test_observer_zeno_shared_contract PASSED\n");
 }
 

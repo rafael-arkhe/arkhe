@@ -80,8 +80,10 @@ test-safety: $(SAFETY_LIB) safety-check-headers
 	/tmp/test_bridge
 
 test-safety-tsan:
-	$(CC) $(CPPFLAGS) $(CFLAGS) -fsanitize=thread -Wno-tsan -pthread -DOBSERVADOR_CONCURRENCY_TEST observador_primordial.c -o /tmp/test_obs_tsan $(LDLIBS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -fsanitize=thread -Wno-tsan -pthread -DOBSERVADOR_CONCURRENCY_TEST $(SAFETY_CSRC)/observador_primordial.c -o /tmp/test_obs_tsan $(LDLIBS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -fsanitize=thread -Wno-tsan -pthread -DZENO_CONCURRENCY_TEST $(SAFETY_CSRC)/zeno_veto.c -o /tmp/test_zeno_tsan $(LDLIBS)
 	/tmp/test_obs_tsan
+	/tmp/test_zeno_tsan
 
 clean-safety:
-	rm -f $(SAFETY_LIB) $(SAFETY_OBJS) /tmp/test_zeno /tmp/test_obs /tmp/test_metatron /tmp/test_bridge /tmp/test_obs_tsan
+	rm -f $(SAFETY_LIB) $(SAFETY_OBJS) /tmp/test_zeno /tmp/test_obs /tmp/test_metatron /tmp/test_bridge /tmp/test_obs_tsan /tmp/test_zeno_tsan
