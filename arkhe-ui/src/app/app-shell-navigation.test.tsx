@@ -12,9 +12,9 @@ import { TrustRootProvider } from './TrustRootProvider';
 import { DEV_LOCAL_PRESET_ID, OFFICIAL_RELEASE_TRUST_ROOT_JSON } from './trust-root-store';
 import type {
   UpdateCheck,
+  UpdateDownloadProgress,
   UpdateInfo,
   UpdateInstallResult,
-  UpdateProgress,
   UpdateRelaunchResult,
 } from './updater-adapter';
 import type { OvbVerificationReport, TrustRootValidation, VerifyApi } from './verify-adapter';
@@ -72,7 +72,7 @@ const {
     vi.fn<
       (
         update: UpdateInfo,
-        onProgress?: (progress: UpdateProgress) => void,
+        onProgress?: (progress: UpdateDownloadProgress) => void,
       ) => Promise<UpdateInstallResult>
     >(),
   mockRelaunchApp: vi.fn<() => Promise<UpdateRelaunchResult>>(),
@@ -101,7 +101,7 @@ vi.mock('./verify-adapter', () => ({
 vi.mock('./updater-adapter', () => ({
   updaterRuntimeAvailable: () => mockUpdaterRuntimeAvailable(),
   checkForUpdate: () => mockCheckForUpdate(),
-  installUpdate: (update: UpdateInfo, onProgress?: (progress: UpdateProgress) => void) =>
+  installUpdate: (update: UpdateInfo, onProgress?: (progress: UpdateDownloadProgress) => void) =>
     mockInstallUpdate(update, onProgress),
   relaunchApp: () => mockRelaunchApp(),
 }));
@@ -414,7 +414,7 @@ describe('Workflow TabPanel persistence across tab switches', () => {
         }),
     );
 
-    let emitProgress: ((progress: UpdateProgress) => void) | undefined;
+    let emitProgress: ((progress: UpdateDownloadProgress) => void) | undefined;
     let resolveInstall!: (value: UpdateInstallResult) => void;
     mockInstallUpdate.mockImplementation(
       (_update, onProgress) =>
@@ -542,15 +542,27 @@ describe('Workflow TabPanel persistence across tab switches', () => {
     click(ovbTab as HTMLElement);
     expect(updatesPanel?.hidden).toBe(true);
 
-    // Emit download progress and complete install while Updates tab is hidden
+    // Emit download progress while Updates tab is hidden
     await act(async () => {
       emitProgress?.({
-        event: 'progress',
-        downloadedBytes: 512,
-        totalBytes: 1024,
+        phase: 'downloading',
+        downloaded: 512,
+        total: 1024,
       });
       await Promise.resolve();
     });
+
+    // Return to Updates mid-download -> progress state is preserved
+    click(updatesTab as HTMLElement);
+    expect(updatesPanel?.hidden).toBe(false);
+    expect(updatesPanel?.querySelector('[data-testid="update-install-progress"]')).not.toBeNull();
+    const progressEl = updatesPanel?.querySelector<HTMLProgressElement>('progress');
+    expect(progressEl?.value).toBe(512);
+    expect(progressEl?.max).toBe(1024);
+
+    // Switch back to OVB and finish install while Updates tab is hidden
+    click(ovbTab as HTMLElement);
+    expect(updatesPanel?.hidden).toBe(true);
 
     await act(async () => {
       resolveInstall({ kind: 'installed', update: SAMPLE_UPDATE });
