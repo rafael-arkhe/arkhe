@@ -1001,6 +1001,22 @@ export const PT_BR: MessageCatalog = {
       footerLocalOnly: 'Verificação 100% local · Zero bytes enviados pela rede',
       footerSessionOnly: 'Histórico mantido apenas em memória nesta sessão',
       footerChunkInfo: 'Leitura em streaming de 64 KiB',
+      footerBrowserPrefixInfo: 'Prefixo até 2 MiB · SHA-256 completo até 32 MiB',
+      loadSampleButton: 'Carregar modelo GGUF de exemplo',
+      browserEmptyDescription:
+        'Selecione ou arraste um arquivo .gguf para ler o cabeçalho e extrair metadados KV localmente via WASM (até 2 MiB de prefixo). Modelos até 32 MiB também calculam o SHA-256 completo e permitem verificar atestações no navegador.',
+      browserPrefixOnlyBadge: 'Somente prefixo (>32 MiB)',
+      browserPrefixOnlyNotice:
+        'Inspeção por prefixo no navegador (até 2 MiB): este arquivo excede 32 MiB, portanto o resumo SHA-256 completo e a verificação de atestação não foram executados aqui. Use o aplicativo desktop Arkhe ou o arkhe-cli para hash completo em streaming.',
+      browserAttestationUnavailableNote:
+        'A verificação de atestação no navegador está disponível para modelos até 32 MiB. Para arquivos maiores, use o aplicativo desktop Arkhe ou o arkhe-cli.',
+      exportJsonButton: 'Exportar JSON',
+      exportCsvButton: 'Exportar CSV',
+      printSummaryButton: 'Imprimir resumo',
+      exportJsonAnnouncement: (filename: string) => `Relatório JSON exportado: ${filename}.`,
+      exportCsvAnnouncement: (filename: string) => `Resumo CSV exportado: ${filename}.`,
+      sampleLoadedAnnouncement: (filename: string) =>
+        `Modelo GGUF de exemplo carregado e inspecionado: ${filename}.`,
     },
   },
   intake: {

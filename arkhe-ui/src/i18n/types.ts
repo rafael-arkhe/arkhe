@@ -778,6 +778,18 @@ export interface MessageCatalog {
       readonly footerLocalOnly: string;
       readonly footerSessionOnly: string;
       readonly footerChunkInfo: string;
+      readonly footerBrowserPrefixInfo: string;
+      readonly loadSampleButton: string;
+      readonly browserEmptyDescription: string;
+      readonly browserPrefixOnlyBadge: string;
+      readonly browserPrefixOnlyNotice: string;
+      readonly browserAttestationUnavailableNote: string;
+      readonly exportJsonButton: string;
+      readonly exportCsvButton: string;
+      readonly printSummaryButton: string;
+      readonly exportJsonAnnouncement: (filename: string) => string;
+      readonly exportCsvAnnouncement: (filename: string) => string;
+      readonly sampleLoadedAnnouncement: (filename: string) => string;
     };
   };
   readonly intake: {
