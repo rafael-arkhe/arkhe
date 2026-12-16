@@ -136,27 +136,17 @@ pub mod pqc {
             Err(PqcError::InvalidSignature) => {
                 #[cfg(feature = "legacy-empty-ctx-verify")]
                 {
-                    use fips204::ml_dsa_65 as legacy_dsa;
-                    use fips204::traits::{SerDes, Verifier};
-
-                    if let (Ok(pk_arr), Ok(sig_arr)) = (
-                        <[u8; legacy_dsa::PK_LEN]>::try_from(pk),
-                        <[u8; legacy_dsa::SIG_LEN]>::try_from(signature),
-                    ) {
-                        if let Ok(parsed_pk) = legacy_dsa::PublicKey::try_from_bytes(pk_arr) {
-                            if parsed_pk.verify(message, &sig_arr, &[]) {
-                                let hits = LEGACY_EMPTY_CTX_VERIFY_HITS
-                                    .fetch_add(1, Ordering::Relaxed)
-                                    + 1;
-                                #[cfg(feature = "std")]
-                                eprintln!(
-                                    "[DEPRECATION] arkhe-identity: verificação legada com contexto FIPS 204 vazio aceita (hits={hits}, sunset={LEGACY_EMPTY_CTX_SUNSET_UTC})"
-                                );
-                                #[cfg(not(feature = "std"))]
-                                let _ = hits;
-                                return Ok(true);
-                            }
-                        }
+                    if arkhe_pqc_core::verify_ml_dsa_65_legacy_empty_context(pk, message, signature)
+                        .is_ok()
+                    {
+                        let hits = LEGACY_EMPTY_CTX_VERIFY_HITS.fetch_add(1, Ordering::Relaxed) + 1;
+                        #[cfg(feature = "std")]
+                        eprintln!(
+                            "[DEPRECATION] arkhe-identity: verificação legada com contexto FIPS 204 vazio aceita (hits={hits}, sunset={LEGACY_EMPTY_CTX_SUNSET_UTC})"
+                        );
+                        #[cfg(not(feature = "std"))]
+                        let _ = hits;
+                        return Ok(true);
                     }
                 }
                 Ok(false)
