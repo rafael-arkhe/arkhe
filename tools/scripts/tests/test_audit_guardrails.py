@@ -237,5 +237,191 @@ class TestAuditGuardrailsCargoAndConflicts(unittest.TestCase):
             self.assertTrue(report["checks"]["validate_conflict_markers"])
 
 
+class TestAuditGuardrailsCiLocalParity(unittest.TestCase):
+    def _setup_repo(
+        self,
+        root: Path,
+        *,
+        workflow_yaml: str,
+        precommit_yaml: str,
+        agents_md: str,
+        scripts: tuple[str, ...] = ("scripts/check_sample_guard.py",),
+    ) -> None:
+        for script_rel in scripts:
+            _write(root / script_rel, "#!/usr/bin/env python3\nprint('ok')\n")
+        _write(root / ".github" / "workflows" / "ci.yml", workflow_yaml)
+        _write(root / ".pre-commit-config.yaml", precommit_yaml)
+        _write(root / "AGENTS.md", agents_md)
+
+    def test_ci_local_parity_passes_when_registered_and_documented(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._setup_repo(
+                root,
+                workflow_yaml=(
+                    "name: CI\n"
+                    "jobs:\n"
+                    "  guard:\n"
+                    "    steps:\n"
+                    "      - run: python3 scripts/check_sample_guard.py --repo-root .\n"
+                ),
+                precommit_yaml=(
+                    "repos:\n"
+                    "  - repo: local\n"
+                    "    hooks:\n"
+                    "      - id: sample-guard\n"
+                    "        name: Sample guard\n"
+                    "        entry: python3 scripts/check_sample_guard.py --repo-root .\n"
+                    "        language: system\n"
+                    "        pass_filenames: false\n"
+                ),
+                agents_md=(
+                    "# AGENTS.md\n\n"
+                    "```bash\n"
+                    "python3 scripts/check_sample_guard.py --repo-root .\n"
+                    "```\n"
+                ),
+            )
+
+            findings = audit.validate_ci_local_parity(
+                root,
+                ".github/workflows",
+                ".pre-commit-config.yaml",
+                "AGENTS.md",
+            )
+            self.assertEqual(findings, [])
+
+    def test_ci_local_parity_fails_when_missing_from_precommit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._setup_repo(
+                root,
+                workflow_yaml=(
+                    "name: CI\n"
+                    "jobs:\n"
+                    "  guard:\n"
+                    "    steps:\n"
+                    "      - run: python3 scripts/check_sample_guard.py\n"
+                ),
+                precommit_yaml="repos:\n  - repo: local\n    hooks: []\n",
+                agents_md="Execute `python3 scripts/check_sample_guard.py`.\n",
+            )
+
+            findings = audit.validate_ci_local_parity(
+                root,
+                ".github/workflows",
+                ".pre-commit-config.yaml",
+                "AGENTS.md",
+            )
+            self.assertEqual(len(findings), 1)
+            self.assertEqual(findings[0].category, "ci-parity")
+            self.assertEqual(findings[0].file, ".github/workflows/ci.yml")
+            self.assertIn(".pre-commit-config.yaml", findings[0].message)
+            self.assertIn("scripts/check_sample_guard.py", findings[0].message)
+
+    def test_ci_local_parity_fails_when_missing_from_agents_md(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._setup_repo(
+                root,
+                workflow_yaml=(
+                    "name: CI\n"
+                    "jobs:\n"
+                    "  guard:\n"
+                    "    steps:\n"
+                    "      - run: python3 scripts/check_sample_guard.py\n"
+                ),
+                precommit_yaml=(
+                    "repos:\n"
+                    "  - repo: local\n"
+                    "    hooks:\n"
+                    "      - id: sample-guard\n"
+                    "        name: Sample guard\n"
+                    "        entry: python3 scripts/check_sample_guard.py\n"
+                    "        language: system\n"
+                    "        pass_filenames: false\n"
+                ),
+                agents_md="# AGENTS.md\n\nSem referência ao script.\n",
+            )
+
+            findings = audit.validate_ci_local_parity(
+                root,
+                ".github/workflows",
+                ".pre-commit-config.yaml",
+                "AGENTS.md",
+            )
+            self.assertEqual(len(findings), 1)
+            self.assertEqual(findings[0].category, "ci-parity")
+            self.assertEqual(findings[0].file, ".github/workflows/ci.yml")
+            self.assertIn("AGENTS.md", findings[0].message)
+            self.assertIn("scripts/check_sample_guard.py", findings[0].message)
+
+    def test_ci_local_parity_fails_main_when_both_hook_and_agents_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._setup_repo(
+                root,
+                workflow_yaml=(
+                    "name: CI\n"
+                    "jobs:\n"
+                    "  guard:\n"
+                    "    steps:\n"
+                    "      - run: python3 tools/scripts/check_missing_guard.py\n"
+                ),
+                precommit_yaml="repos:\n  - repo: local\n    hooks: []\n",
+                agents_md="# AGENTS.md\n",
+                scripts=("tools/scripts/check_missing_guard.py",),
+            )
+            report_path = root / "report.json"
+
+            rc = audit.main(
+                [
+                    "--repo-root",
+                    str(root),
+                    "--validate-precommit",
+                    "false",
+                    "--enforce-sha-pins",
+                    "false",
+                    "--validate-agents-jobs",
+                    "false",
+                    "--validate-toml",
+                    "false",
+                    "--validate-ci-parity",
+                    "true",
+                    "--validate-lint-coverage",
+                    "false",
+                    "--report-out",
+                    str(report_path),
+                ]
+            )
+            self.assertEqual(rc, 1)
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            self.assertEqual(report["status"], "fail")
+            self.assertEqual(report["finding_count"], 2)
+            self.assertTrue(all(f["category"] == "ci-parity" for f in report["findings"]))
+
+    def test_discover_ignores_dynamic_and_nonexistent_invocations(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._setup_repo(
+                root,
+                workflow_yaml=(
+                    "name: CI\n"
+                    "jobs:\n"
+                    "  guard:\n"
+                    "    steps:\n"
+                    "      - run: python3 scripts/check_dynamic.py --output /tmp/out.json\n"
+                    "      - run: python3 scripts/check_dynamic.py --base ${{ github.base_ref }}\n"
+                    "      - run: python3 scripts/check_nonexistent.py\n"
+                ),
+                precommit_yaml="repos:\n  - repo: local\n    hooks: []\n",
+                agents_md="# AGENTS.md\n",
+                scripts=("scripts/check_dynamic.py",),
+            )
+
+            discovered = audit.discover_ci_python_guardrails(root, ".github/workflows")
+            self.assertEqual(discovered, {})
+
+
 if __name__ == "__main__":
     unittest.main()

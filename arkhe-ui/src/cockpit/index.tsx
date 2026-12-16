@@ -1,7 +1,7 @@
 'use client';
 
 import { CheckCircle2, CircleDashed, HelpCircle, Lock, MinusCircle, XCircle } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { type ReactNode, useId } from 'react';
 import {
   cascade,
   type Evidence,
@@ -126,12 +126,19 @@ export function LayerStack({ states }: { states: Partial<Record<string, Tau>> })
       {rows.map((row) => (
         <li
           key={row.id}
-          className={`flex items-center gap-3 rounded border px-3 py-2 ${row.blockedBy ? 'border-ck-border bg-ck-canvas opacity-60' : 'border-ck-border bg-ck-surface'}`}
+          className={`flex items-center gap-3 rounded border px-3 py-2 ${row.blockedBy ? 'border-dashed border-ck-refuted/40 bg-ck-canvas' : 'border-ck-border bg-ck-surface'}`}
         >
           <span className="w-8 font-ck-mono text-ck-label text-ck-muted">{row.id}</span>
-          <span className="flex-1 text-ck-body">{row.name}</span>
+          <span className={`flex-1 text-ck-body ${row.blockedBy ? 'text-ck-text-2' : ''}`}>
+            {row.name}
+          </span>
           {row.authority ? (
-            <Lock size={14} className="text-ck-muted" aria-label="Camada com autoridade" />
+            <Lock
+              size={14}
+              className="text-ck-muted"
+              role="img"
+              aria-label="Camada com autoridade"
+            />
           ) : null}
           {row.blockedBy ? (
             <span className="font-ck-mono text-ck-meta text-ck-refuted">
@@ -216,7 +223,7 @@ export function FailClosedGate({
   onAction: () => void;
 }) {
   const gate = gateState(evidence);
-  const reasonId = `gate-${label.replace(/\W+/g, '-').toLowerCase()}`;
+  const reasonId = useId();
   return (
     <div
       className={`flex flex-wrap items-center gap-3 rounded-lg border p-3 ${gate.enabled ? 'border-ck-lemma/40 bg-ck-lemma/5' : 'border-ck-refuted/40 bg-ck-refuted/5'}`}
