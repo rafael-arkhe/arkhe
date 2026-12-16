@@ -6,7 +6,12 @@ import { type GgufSessionModel, GgufWorkbenchView } from './GgufWorkbenchView';
 import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
 import { TrustRootDrawer } from './TrustRootDrawer';
 import { TrustRootProvider, useOptionalTrustRoots, useTrustRoots } from './TrustRootProvider';
+import { UpdatesSessionProvider, useOptionalUpdatesSession } from './UpdatesSessionProvider';
 import { UpdatesView } from './UpdatesView';
+import {
+  useOptionalVerificationSession,
+  VerificationSessionProvider,
+} from './VerificationSessionProvider';
 import { VerifierShell, type VerifierShellTab } from './VerifierShell';
 import { LegacyAttestationPanel } from './verification/LegacyAttestationPanel';
 import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
@@ -210,13 +215,19 @@ function DesktopAppShell() {
 }
 
 export function DesktopApp() {
-  const existingContext = useOptionalTrustRoots();
-  if (existingContext !== null) {
-    return <DesktopAppShell />;
+  const existingTrustRoots = useOptionalTrustRoots();
+  const existingVerificationSession = useOptionalVerificationSession();
+  const existingUpdatesSession = useOptionalUpdatesSession();
+
+  let content = <DesktopAppShell />;
+  if (existingUpdatesSession === null) {
+    content = <UpdatesSessionProvider>{content}</UpdatesSessionProvider>;
   }
-  return (
-    <TrustRootProvider>
-      <DesktopAppShell />
-    </TrustRootProvider>
-  );
+  if (existingVerificationSession === null) {
+    content = <VerificationSessionProvider>{content}</VerificationSessionProvider>;
+  }
+  if (existingTrustRoots === null) {
+    content = <TrustRootProvider>{content}</TrustRootProvider>;
+  }
+  return content;
 }

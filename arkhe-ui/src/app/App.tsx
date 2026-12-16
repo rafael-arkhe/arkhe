@@ -5,6 +5,10 @@ import { ActiveTrustRootStrip } from './ActiveTrustRootStrip';
 import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
 import { TrustRootDrawer } from './TrustRootDrawer';
 import { TrustRootProvider, useOptionalTrustRoots, useTrustRoots } from './TrustRootProvider';
+import {
+  useOptionalVerificationSession,
+  VerificationSessionProvider,
+} from './VerificationSessionProvider';
 import { VerifierShell, type VerifierShellTab } from './VerifierShell';
 import { LegacyAttestationPanel } from './verification/LegacyAttestationPanel';
 import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
@@ -155,13 +159,15 @@ function AppShell() {
 }
 
 export function App() {
-  const existingContext = useOptionalTrustRoots();
-  if (existingContext !== null) {
-    return <AppShell />;
+  const existingTrustRoots = useOptionalTrustRoots();
+  const existingVerificationSession = useOptionalVerificationSession();
+
+  let content = <AppShell />;
+  if (existingVerificationSession === null) {
+    content = <VerificationSessionProvider>{content}</VerificationSessionProvider>;
   }
-  return (
-    <TrustRootProvider>
-      <AppShell />
-    </TrustRootProvider>
-  );
+  if (existingTrustRoots === null) {
+    content = <TrustRootProvider>{content}</TrustRootProvider>;
+  }
+  return content;
 }
