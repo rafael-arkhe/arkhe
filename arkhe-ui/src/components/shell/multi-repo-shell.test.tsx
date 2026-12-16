@@ -152,6 +152,64 @@ describe('cockpit fail-closed rules', () => {
     const results = await axe.run(container);
     expect(results.violations).toEqual([]);
   });
+
+  it('keeps blocked LayerStack rows readable without opacity-60 and exposes authority icon semantics', async () => {
+    const container = mount(<LayerStack states={{ L0: 'LEMMA', L1: 'REFUTED', L2: 'LEMMA' }} />);
+    const items = Array.from(container.querySelectorAll('li'));
+    expect(items).toHaveLength(10);
+
+    const blockedItems = items.filter((item) => item.textContent?.includes('Bloqueada por L1'));
+    expect(blockedItems).toHaveLength(8);
+    for (const item of blockedItems) {
+      expect(item.className).not.toContain('opacity-60');
+      expect(item.className).toContain('border-dashed');
+      expect(item.className).toContain('border-ck-refuted/40');
+      expect(item.className).toContain('bg-ck-canvas');
+      const nameSpan = item.querySelectorAll('span')[1];
+      expect(nameSpan?.className).toContain('text-ck-text-2');
+    }
+
+    const authorityIcons = Array.from(
+      container.querySelectorAll('svg[aria-label="Camada com autoridade"]'),
+    );
+    expect(authorityIcons).toHaveLength(2);
+    for (const icon of authorityIcons) {
+      expect(icon.getAttribute('role')).toBe('img');
+      expect(icon.getAttribute('aria-label')).toBe('Camada com autoridade');
+      expect(icon.getAttribute('aria-hidden')).toBeNull();
+    }
+
+    const results = await axe.run(container);
+    expect(results.violations).toEqual([]);
+  });
+
+  it('assigns distinct valid aria-describedby IDs to FailClosedGate instances with accented or similar labels', async () => {
+    const onAction = vi.fn();
+    const container = mount(
+      <div>
+        <FailClosedGate label="Ação" evidence={null} onAction={onAction} />
+        <FailClosedGate label="Acao" evidence={null} onAction={onAction} />
+      </div>,
+    );
+    const buttons = Array.from(container.querySelectorAll('button'));
+    expect(buttons).toHaveLength(2);
+
+    const describedByIds = buttons.map((button) => button.getAttribute('aria-describedby'));
+    expect(describedByIds[0]).toBeTruthy();
+    expect(describedByIds[1]).toBeTruthy();
+    expect(describedByIds[0]).not.toBe(describedByIds[1]);
+
+    for (const id of describedByIds) {
+      const escapedId = CSS.escape(id as string);
+      const targets = container.querySelectorAll(`#${escapedId}`);
+      expect(targets).toHaveLength(1);
+      expect(targets[0].tagName).toBe('CODE');
+      expect(targets[0].textContent).toBe('Incomplete{evidence-missing}');
+    }
+
+    const results = await axe.run(container);
+    expect(results.violations).toEqual([]);
+  });
 });
 
 describe('AppLauncher and surface primitives', () => {
