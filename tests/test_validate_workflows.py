@@ -212,3 +212,220 @@ jobs:
 
     findings = mod.validate_workflow_file(tmp_path, wf)
     assert not [f for f in findings if f.rule == "missing-cargo-path-dependency"]
+
+
+def test_runtime_directories_from_checkout_and_download_artifact(tmp_path: Path) -> None:
+    mod = _load_validator_module()
+    wf = tmp_path / ".github" / "workflows" / "runtime-dirs.yml"
+    _write(
+        wf,
+        """
+name: Runtime Dirs
+on:
+  workflow_dispatch:
+jobs:
+  download-and-run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: evidence
+          path: adversarial-evidence
+      - name: Verify checksums
+        working-directory: adversarial-evidence
+        run: sha256sum --check SHA256SUMS
+  checkout-and-run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: source
+      - name: Run checked-out script
+        run: python3 source/scripts/check_architecture_registry.py
+  missing-still-caught:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Missing before checkout
+        working-directory: not-yet-created
+        run: python3 missing/script.py
+      - uses: actions/checkout@v4
+        with:
+          path: not-yet-created
+""".lstrip(),
+    )
+
+    findings = mod.validate_workflow_file(tmp_path, wf)
+    rules_and_msgs = [(f.rule, f.message) for f in findings]
+    assert not any("adversarial-evidence" in msg for _, msg in rules_and_msgs)
+    assert not any(
+        "source/scripts/check_architecture_registry.py" in msg for _, msg in rules_and_msgs
+    )
+    assert any(
+        r == "missing-working-directory" and "not-yet-created" in m for r, m in rules_and_msgs
+    )
+    assert any(r == "missing-script" and "missing/script.py" in m for r, m in rules_and_msgs)
+
+
+def test_non_suppressible_syntax_rules_cannot_be_baselined(tmp_path: Path) -> None:
+    import json
+
+    mod = _load_validator_module()
+
+    # Check direct helper for all critical syntax rules and shellcheck parse errors
+    for rule in ("yaml-syntax", "empty-workflow", "duplicate-key"):
+        assert mod.is_non_suppressible(
+            mod.Finding(file=".github/workflows/a.yml", rule=rule, message="broken")
+        )
+    for sc_code in ("SC1009", "SC1072", "SC1073"):
+        assert mod.is_non_suppressible(
+            mod.Finding(
+                file=".github/workflows/a.yml",
+                rule="actionlint:shellcheck",
+                message=f"shellcheck reported issue in this script: {sc_code}:error:1:1: parse error",
+            )
+        )
+    assert not mod.is_non_suppressible(
+        mod.Finding(
+            file=".github/workflows/a.yml",
+            rule="actionlint:shellcheck",
+            message="shellcheck reported issue in this script: SC2086:info:1:1: Double quote",
+        )
+    )
+
+    # End-to-end CLI check: duplicate-key and empty-workflow must fail even when listed in baseline
+    dup_wf = tmp_path / ".github" / "workflows" / "dup.yml"
+    _write(
+        dup_wf,
+        """
+name: Dup
+on:
+  workflow_dispatch:
+concurrency:
+  group: a
+concurrency:
+  group: b
+jobs:
+  ok:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ok
+""".lstrip(),
+    )
+    empty_wf = tmp_path / ".github" / "workflows" / "empty.yml"
+    _write(empty_wf, "   \n")
+
+    baseline_path = tmp_path / ".github" / "workflow-lint-baseline.json"
+    _write(
+        baseline_path,
+        json.dumps(
+            {
+                "schema_version": 1,
+                "repository": "test",
+                "entries": [
+                    ".github/workflows/dup.yml|duplicate-key|Duplicate YAML mapping key 'concurrency'.",
+                    ".github/workflows/empty.yml|empty-workflow|Workflow file is empty (0 bytes or whitespace-only).",
+                ],
+            }
+        ),
+    )
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT_PATH),
+            "--repo-root",
+            str(tmp_path),
+            "--baseline",
+            str(baseline_path),
+            "--skip-actionlint",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 1
+    assert "[duplicate-key]" in proc.stdout
+    assert "[empty-workflow]" in proc.stdout
+
+
+def test_fail_on_stale_baseline_flag_and_report_schema(tmp_path: Path) -> None:
+    import json
+
+    wf = tmp_path / ".github" / "workflows" / "ok.yml"
+    _write(
+        wf,
+        """
+name: OK
+on:
+  workflow_dispatch:
+jobs:
+  ok:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ok
+""".lstrip(),
+    )
+
+    stale_entry = ".github/workflows/old.yml|missing-script|Job 'old' references missing local script 'old.sh'."
+    baseline_path = tmp_path / ".github" / "workflow-lint-baseline.json"
+    _write(
+        baseline_path,
+        json.dumps({"schema_version": 1, "repository": "test", "entries": [stale_entry]}),
+    )
+    report_path = tmp_path / "report.json"
+
+    # Strict stale-baseline mode fails and records stale_baseline_entries
+    proc_fail = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT_PATH),
+            "--repo-root",
+            str(tmp_path),
+            "--baseline",
+            str(baseline_path),
+            "--fail-on-stale-baseline",
+            "true",
+            "--report-out",
+            str(report_path),
+            "--skip-actionlint",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_fail.returncode == 1
+    assert stale_entry in proc_fail.stdout
+
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    for key in (
+        "repository",
+        "generated_at",
+        "workflows_checked",
+        "strict_files",
+        "total_findings",
+        "baselined_findings",
+        "regressions",
+        "baselined",
+        "stale_baseline_entries",
+    ):
+        assert key in report
+    assert report["stale_baseline_entries"] == [stale_entry]
+
+    # Non-strict stale-baseline mode exits 0
+    proc_warn = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT_PATH),
+            "--repo-root",
+            str(tmp_path),
+            "--baseline",
+            str(baseline_path),
+            "--fail-on-stale-baseline",
+            "false",
+            "--skip-actionlint",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_warn.returncode == 0

@@ -42,7 +42,7 @@ Workflows de CI: `.github/workflows/workflow-lint.yml` (job `workflow-lint`) e `
 Execute localmente na raiz do repositório após alterar `.github/workflows/**` ou `**/Cargo.toml`:
 
 ```bash
-python3 tools/scripts/validate_workflows.py --repo-root . --baseline .github/workflow-lint-baseline.json
+python3 tools/scripts/validate_workflows.py --repo-root . --baseline .github/workflow-lint-baseline.json --fail-on-stale-baseline true
 ```
 
 ## Workspaces Rust (`safe-core-monorepo`, `arkhe-monorepo`, raiz, `verification/arkhe-proof-release` e `arkhe-ui/src-tauri`)

@@ -23,6 +23,10 @@ on:
         description: "Validar foundry.toml contra architecture-registry.toml via scripts/check_architecture_registry.py"
         type: boolean
         default: false
+      registry_validator_script:
+        description: "Caminho relativo do script validador de registro arquitetural no repositório chamador"
+        type: string
+        default: "scripts/check_architecture_registry.py"
       install_openzeppelin:
         description: "Instalar OpenZeppelin Contracts v5.1.0 fixado em lib/@openzeppelin/contracts"
         type: boolean
@@ -103,10 +107,11 @@ jobs:
         env:
           FOUNDRY_SUBTREE: ${{ inputs.working_directory }}
           REGISTRY_PATH: ${{ inputs.registry_path }}
+          REGISTRY_VALIDATOR_SCRIPT: ${{ inputs.registry_validator_script }}
           TARGET_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          python3 scripts/check_architecture_registry.py \
+          python3 "${REGISTRY_VALIDATOR_SCRIPT}" \
             --repo-root "." \
             --repo "${TARGET_REPO}" \
             --registry "${REGISTRY_PATH}" \

@@ -111,6 +111,16 @@ CARGO_BUILD_SUBCOMMANDS = {
     "doc",
     "kani",
 }
+RUNTIME_DIR_ACTIONS = {
+    "actions/checkout",
+    "actions/download-artifact",
+}
+NON_SUPPRESSIBLE_RULES = {
+    "yaml-syntax",
+    "empty-workflow",
+    "duplicate-key",
+}
+NON_SUPPRESSIBLE_SHELLCHECK_CODES_RE = re.compile(r"\b(?:SC1009|SC1072|SC1073)\b")
 
 
 @dataclass(frozen=True)
@@ -582,6 +592,59 @@ def resolve_working_directories(
     return [], False
 
 
+def _normalize_rel_dir(raw_path: str) -> str:
+    cleaned = _strip_dot_slash(raw_path).rstrip("/")
+    if not cleaned or cleaned == ".":
+        return ""
+    return Path(cleaned).as_posix().rstrip("/")
+
+
+def _extract_step_runtime_dirs(
+    step: dict[str, Any],
+    matrix: dict[str, Any] | None,
+) -> set[str]:
+    uses = step.get("uses")
+    if not isinstance(uses, str):
+        return set()
+    action_ref = uses.split("@", 1)[0].strip()
+    if action_ref not in RUNTIME_DIR_ACTIONS:
+        return set()
+    step_with = step.get("with")
+    if not isinstance(step_with, dict):
+        return set()
+    raw_path = step_with.get("path")
+    if not isinstance(raw_path, str) or not raw_path.strip():
+        return set()
+    dirs, resolvable = resolve_working_directories(raw_path, matrix)
+    if not resolvable:
+        return set()
+    runtime_dirs: set[str] = set()
+    for d in dirs:
+        norm = _normalize_rel_dir(d)
+        if norm and not norm.startswith("../"):
+            runtime_dirs.add(norm)
+    return runtime_dirs
+
+
+def _is_under_runtime_dir(rel_path: str, runtime_dirs: set[str]) -> bool:
+    if not runtime_dirs:
+        return False
+    norm = _normalize_rel_dir(rel_path)
+    if not norm:
+        return False
+    return any(norm == rd or norm.startswith(rd + "/") for rd in runtime_dirs)
+
+
+def is_non_suppressible(finding: Finding) -> bool:
+    if finding.rule in NON_SUPPRESSIBLE_RULES:
+        return True
+    if finding.rule == "actionlint:shellcheck" and NON_SUPPRESSIBLE_SHELLCHECK_CODES_RE.search(
+        finding.message
+    ):
+        return True
+    return False
+
+
 def join_continuations(script: str) -> list[str]:
     """Join backslash-continued lines in a shell script."""
     lines: list[str] = []
@@ -798,15 +861,21 @@ def validate_workflow_file(
         if not isinstance(steps, list):
             continue
 
+        runtime_dirs: set[str] = set()
         for step in steps:
             if not isinstance(step, dict):
                 continue
+            runtime_dirs.update(_extract_step_runtime_dirs(step, matrix))
             step_wd = step.get("working-directory")
             if isinstance(step_wd, str):
                 dirs, resolvable = resolve_working_directories(step_wd, matrix)
                 if resolvable:
                     for d in dirs:
-                        if d and not (repo_root / d).is_dir():
+                        if (
+                            d
+                            and not (repo_root / d).is_dir()
+                            and not _is_under_runtime_dir(d, runtime_dirs)
+                        ):
                             findings.append(
                                 Finding(
                                     file=rel_file,
@@ -839,16 +908,17 @@ def validate_workflow_file(
                         continue
                     if not target.exists():
                         rel_target = target.relative_to(repo_root.resolve()).as_posix()
-                        findings.append(
-                            Finding(
-                                file=rel_file,
-                                rule="missing-script",
-                                message=(
-                                    f"Job '{job_id}' references missing local script "
-                                    f"'{rel_target}'."
-                                ),
+                        if not _is_under_runtime_dir(rel_target, runtime_dirs):
+                            findings.append(
+                                Finding(
+                                    file=rel_file,
+                                    rule="missing-script",
+                                    message=(
+                                        f"Job '{job_id}' references missing local script "
+                                        f"'{rel_target}'."
+                                    ),
+                                )
                             )
-                        )
                     elif target.is_file() and target.stat().st_size == 0:
                         rel_target = target.relative_to(repo_root.resolve()).as_posix()
                         findings.append(
@@ -993,6 +1063,12 @@ def main() -> int:
         help="Exit non-zero when non-baselined or strict-file findings exist",
     )
     parser.add_argument(
+        "--fail-on-stale-baseline",
+        type=parse_bool,
+        default=False,
+        help="Exit non-zero when baseline contains entries absent from current findings",
+    )
+    parser.add_argument(
         "--report-out",
         default="",
         help="Optional path to write a JSON report",
@@ -1049,11 +1125,13 @@ def main() -> int:
 
     baseline_entries = load_baseline(baseline_path)
     strict_set = {Path(p).as_posix().lstrip("./") for p in args.strict_files if p.strip()}
+    current_fingerprints = {f.fingerprint() for f in unique_findings}
+    stale_baseline_entries = sorted(baseline_entries - current_fingerprints)
 
     regressions: list[Finding] = []
     baselined: list[Finding] = []
     for f in unique_findings:
-        if f.file in strict_set:
+        if f.file in strict_set or is_non_suppressible(f):
             regressions.append(f)
         elif f.fingerprint() in baseline_entries:
             baselined.append(f)
@@ -1069,6 +1147,7 @@ def main() -> int:
         "baselined_findings": len(baselined),
         "regressions": [asdict(f) for f in regressions],
         "baselined": [asdict(f) for f in baselined],
+        "stale_baseline_entries": stale_baseline_entries,
     }
 
     if args.report_out:
@@ -1080,12 +1159,18 @@ def main() -> int:
 
     print(
         f"Workflow validation ({repo_name}): checked {len(workflow_files)} files, "
-        f"{len(regressions)} regression(s), {len(baselined)} baselined warning(s)."
+        f"{len(regressions)} regression(s), {len(baselined)} baselined warning(s), "
+        f"{len(stale_baseline_entries)} stale baseline entry(ies)."
     )
     for f in regressions:
         print(f"  ERROR {f.file}:{f.line}:{f.column} [{f.rule}] {f.message}")
+    if stale_baseline_entries:
+        prefix = "ERROR" if args.fail_on_stale_baseline else "WARNING"
+        for entry in stale_baseline_entries:
+            print(f"  {prefix} [stale-baseline] {entry}")
 
-    if regressions and args.fail_on_regression:
+    stale_failed = bool(stale_baseline_entries) and args.fail_on_stale_baseline
+    if (regressions and args.fail_on_regression) or stale_failed:
         return 1
     return 0
 

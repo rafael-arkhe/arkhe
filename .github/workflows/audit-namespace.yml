@@ -42,7 +42,7 @@ jobs:
           shared-key: arkhe-monorepo-audit-namespace
 
       - name: Auditoria de namespace (bloco 1057 ratificado)
-        run: bash tools/ci/check_invariants.sh
+        run: bash arkhe-monorepo/tools/ci/check_invariants.sh
 
       - name: Cargo — testes arkhe-invariant-registry
         run: cargo test -p arkhe-invariant-registry
