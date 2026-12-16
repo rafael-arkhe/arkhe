@@ -44,8 +44,8 @@ on:
       - "tools/scripts/sync_agi_params.py"
       - "tools/governance_py/**"
       - "tests/governance/**"
-      - "tests/test_governance_parity.py"
       - "tests/test_governance_validators.py"
+      - "tests/test_governance_parity.py"
       - "tests/test_sync_params.py"
   pull_request:
     branches: [main]
@@ -85,8 +85,8 @@ on:
       - "tools/scripts/sync_agi_params.py"
       - "tools/governance_py/**"
       - "tests/governance/**"
-      - "tests/test_governance_parity.py"
       - "tests/test_governance_validators.py"
+      - "tests/test_governance_parity.py"
       - "tests/test_sync_params.py"
 
 concurrency:
