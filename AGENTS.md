@@ -95,6 +95,7 @@ Este repositório utiliza o framework [`pre-commit`](https://pre-commit.com/) co
 Workflows de CI:
 - Job `pre-commit-validate` em `.github/workflows/lint-guardrails.yml` (executa `pre-commit validate-config` e verifica fixação por SHA de 40 caracteres em hooks externos).
 - Job `guardrail-audit` em `.github/workflows/guardrail-audit.yml` (reutiliza `.github/workflows/reusable-guardrail-audit.yml` e `tools/scripts/audit_guardrails.py` para validar `Cargo.toml`, `.pre-commit-config.yaml`, fixação por SHA de 40 caracteres, referências de jobs em `AGENTS.md` e paridade entre CI e guardrails locais).
+- Job `guardrail-hub-drift` em `.github/workflows/guardrail-hub-drift.yml` (executa `tools/scripts/check_guardrail_hub_drift.py` em agendamento diário somente leitura para detectar SHAs desatualizados ou `validate_ci_parity: false` nos repositórios vinculados listados em `tools/scripts/guardrail-hub-manifest.json`).
 
 Execute o portão unificado de preflight localmente em um único comando antes de enviar um branch:
 
@@ -102,6 +103,17 @@ Execute o portão unificado de preflight localmente em um único comando antes d
 python3 tools/scripts/guardrail_preflight.py
 # Ou via hook local do pre-commit:
 pre-commit run guardrail-preflight --all-files
+```
+
+Para sincronizar automaticamente a paridade de guardrails Python de CI em um repositório ou verificar drift de SHA do hub nos repositórios vinculados:
+
+```bash
+# Verificar paridade local (sai com código diferente de zero em caso de divergência):
+python3 tools/scripts/sync_guardrail_parity.py --repo-root . --check
+# Gerar/atualizar hooks ausentes em .pre-commit-config.yaml e comandos em AGENTS.md:
+python3 tools/scripts/sync_guardrail_parity.py --repo-root . --write
+# Auditar drift de SHA do hub e flag validate_ci_parity nos repositórios vinculados:
+python3 tools/scripts/check_guardrail_hub_drift.py --repo-root .
 ```
 
 Para executar apenas a auditoria centralizada ou scripts rápidos individuais:
