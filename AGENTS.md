@@ -587,3 +587,26 @@ Para executar a suíte de testes unitários do detector:
 ```bash
 python3 -m unittest tests/test_cargo_affected_changes.py -v
 ```
+
+## Provas Lean de Governança e Validadores Python (`src/Governance`)
+
+Workflow de CI: job `lean-check` em `.github/workflows/governance-lean.yml`. Compila os módulos Lean 4 em `src/Governance/`, audita axiomas e cobertura Lake, executa a matriz C99 de kernels de governança e valida os módulos Python migrados de `arkhe-validators` (`rafael-arkhe/arkhe-chain`, em `python/arkhe-validators/src/arkhe_validators/`) via `ctypes`.
+
+Para reproduzir localmente a etapa de paridade e os testes Python após `lake build` em `src/Governance/` (com `arkhe-validators` clonado em `.arkhe-validators/` ou instalado no ambiente):
+
+```bash
+python3 tools/scripts/sync_params.py --check
+python3 tools/scripts/run_governance_c_matrix.py --check-coverage
+
+ARKHE_LEAN_LIBDIR="$(cd src/Governance && lake env lean --print-libdir)"
+export ARKHE_LEAN_LIBDIR
+export ARKHE_GOVERNANCE_LIB="${PWD}/src/Governance/.lake/build/lib/libgovernance__proofs_Governance.so"
+export PYTHONPATH="${PWD}/.arkhe-validators/python/arkhe-validators/src:${PWD}/.arkhe-validators/python/arkhe-validators/src/arkhe_validators${PYTHONPATH:+:${PYTHONPATH}}"
+
+python3 -m toon_ledger
+python3 -m likelihood_analysis
+python3 -m cluster_client
+python3 -m unittest discover -s tests -p test_governance_validators.py -v
+python3 -m unittest discover -s tests -p test_governance_parity.py -v
+```
+
