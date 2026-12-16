@@ -512,6 +512,7 @@ pub struct AgiKernelValidator {
     inner: LoadedAgiKernel,
     verified_sha256: String,
     rsi_bounds: AgiRsiStepDeltaBounds,
+    policy_ceiling: LeanPolicyCeiling,
 }
 
 impl AgiKernelValidator {
@@ -541,6 +542,7 @@ impl AgiKernelValidator {
             inner,
             verified_sha256: digest,
             rsi_bounds: AgiRsiStepDeltaBounds::default(),
+            policy_ceiling: LeanPolicyCeiling::default(),
         })
     }
 
@@ -574,10 +576,12 @@ impl AgiKernelValidator {
             inner,
             verified_sha256: digest,
             rsi_bounds: AgiRsiStepDeltaBounds::default(),
+            policy_ceiling: LeanPolicyCeiling::default(),
         })
     }
 
-    /// Configura os limites constitucionais de passo RSI de propriedade deste validador.
+    /// Configura os limites constitucionais de passo RSI de propriedade deste validador
+    /// (sempre limitados pelo [`LeanPolicyCeiling`] imutável).
     #[must_use]
     pub fn with_rsi_bounds(mut self, bounds: AgiRsiStepDeltaBounds) -> Self {
         self.rsi_bounds = bounds;
@@ -588,6 +592,12 @@ impl AgiKernelValidator {
     #[must_use]
     pub const fn rsi_bounds(&self) -> AgiRsiStepDeltaBounds {
         self.rsi_bounds
+    }
+
+    /// Retorna o teto constitucional imutável [`LeanPolicyCeiling`] aplicado por este validador.
+    #[must_use]
+    pub const fn policy_ceiling(&self) -> LeanPolicyCeiling {
+        self.policy_ceiling
     }
 
     /// Retorna o hash SHA-256 verificado da biblioteca compartilhada carregada.
@@ -677,31 +687,39 @@ impl AgiKernelValidator {
     }
 
     /// Valida um passo `step-delta` de `arkhe-rsi-jax` no kernel Lean 4 usando
-    /// exclusivamente os limites constitucionais configurados no validador.
+    /// exclusivamente o teto constitucional imutável [`LeanPolicyCeiling`] e os limites
+    /// internos do validador (sem sobrescrita de limites pelo chamador).
     #[must_use]
     pub fn validate_rsi_step_delta(&self, metrics: &AgiRsiStepDeltaMetrics) -> AgiVerdictCode {
-        self.validate_rsi_step_delta_with_bounds(metrics, &self.rsi_bounds)
-    }
-
-    /// Valida um passo `step-delta` de `arkhe-rsi-jax` no kernel Lean 4 contra
-    /// limites explícitos de propriedade do portão.
-    #[must_use]
-    pub fn validate_rsi_step_delta_with_bounds(
-        &self,
-        metrics: &AgiRsiStepDeltaMetrics,
-        bounds: &AgiRsiStepDeltaBounds,
-    ) -> AgiVerdictCode {
-        if !bounds.is_valid() {
+        if !self.rsi_bounds.is_valid() {
             return AgiVerdictCode::Overflow;
         }
+        let ceiling_verdict = self
+            .policy_ceiling
+            .check_rsi_step_delta_bounds(metrics, &self.rsi_bounds);
+        if !ceiling_verdict.is_ok() {
+            return ceiling_verdict;
+        }
+        let min_entropy_e6 = self
+            .rsi_bounds
+            .min_entropy_e6
+            .max(self.policy_ceiling.min_entropy_e6);
+        let max_entropy_e6 = self
+            .rsi_bounds
+            .max_entropy_e6
+            .min(self.policy_ceiling.max_entropy_e6);
+        let max_loss_delta_e6 = self
+            .rsi_bounds
+            .max_loss_delta_e6
+            .min(self.policy_ceiling.max_loss_delta_e6);
         AgiVerdictCode::from_raw(self.inner.validate_rsi_step_delta(
             metrics.weight_norm_e6,
             metrics.loss_before_e6,
             metrics.loss_after_e6,
             metrics.entropy_e6,
-            bounds.min_entropy_e6,
-            bounds.max_entropy_e6,
-            bounds.max_loss_delta_e6,
+            min_entropy_e6,
+            max_entropy_e6,
+            max_loss_delta_e6,
         ))
     }
 
@@ -1277,6 +1295,48 @@ mod tests {
         assert_eq!(
             validator.validate_causal_trajectory(&causal_steps),
             AgiVerdictCode::CausalTrajectoryDiverged
+        );
+
+        // Enforce immutable LeanPolicyCeiling inside AgiKernelValidator::validate_rsi_step_delta:
+        // even when the underlying shared library returns 0 (Ok), out-of-ceiling metrics or
+        // loosened rsi_bounds must be rejected fail-closed.
+        let nominal = AgiRsiStepDeltaMetrics {
+            weight_norm_e6: 5_000_000,
+            loss_before_e6: 1_000_000,
+            loss_after_e6: 1_050_000,
+            entropy_e6: 500_000,
+        };
+        assert_eq!(
+            validator.validate_rsi_step_delta(&nominal),
+            AgiVerdictCode::Ok
+        );
+
+        let excessive_weight = AgiRsiStepDeltaMetrics {
+            weight_norm_e6: 30 * FIXED_POINT_SCALE,
+            ..nominal
+        };
+        assert_eq!(
+            validator.validate_rsi_step_delta(&excessive_weight),
+            AgiVerdictCode::WeightNormExceeded
+        );
+
+        let excessive_loss = AgiRsiStepDeltaMetrics {
+            loss_after_e6: 1_500_000,
+            ..nominal
+        };
+        assert_eq!(
+            validator.validate_rsi_step_delta(&excessive_loss),
+            AgiVerdictCode::LossDeltaExceeded
+        );
+
+        let loosened_validator = validator.with_rsi_bounds(AgiRsiStepDeltaBounds {
+            min_entropy_e6: 0,
+            max_entropy_e6: 200 * FIXED_POINT_SCALE,
+            max_loss_delta_e6: 5_000_000,
+        });
+        assert_eq!(
+            loosened_validator.validate_rsi_step_delta(&nominal),
+            AgiVerdictCode::EntropyOutOfBounds
         );
 
         let _ = fs::remove_dir_all(so.parent().unwrap());
