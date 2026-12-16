@@ -10,6 +10,10 @@
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 
+/// Canonical Layer-1 verification hierarchy contract identifier shared across
+/// Arkhe repositories (`arkhe-verify-primitives` + `arkhe-mmr`).
+pub const VERIFY_HIERARCHY_CONTRACT_VERSION: &str = "verify-v0.1.0";
+
 pub mod envelope;
 pub mod gguf;
 pub mod hash;
@@ -64,3 +68,19 @@ pub use signature::{
     FIPS204_CTX_PQC_MLDSA87_V1, FIPS204_CTX_RBB_ATTEST_V1, FIPS204_CTX_RBB_EVIDENCE_V3,
     FIPS204_CTX_RECEIPT_ENVELOPE_V1, FIPS204_CTX_RFC0002_V1, FIPS204_CTX_WORMGRAPH_V1,
 };
+
+#[cfg(test)]
+mod layer1_contract_tests {
+    use super::*;
+
+    #[test]
+    fn layer1_contract_version_matches_arkhe_mmr() {
+        assert_eq!(
+            VERIFY_HIERARCHY_CONTRACT_VERSION,
+            arkhe_mmr::MMR_HIERARCHY_CONTRACT_VERSION
+        );
+        assert_eq!(arkhe_mmr::PROFILE_ID, "AKG-MMR-v2");
+        assert!(!Fips204Context::is_registered(b""));
+        assert!(Fips204Context::is_registered(FIPS204_CTX_RFC0002_V1));
+    }
+}

@@ -34,6 +34,10 @@ pub mod wasm;
 /// Normative MMR profile identifier.
 pub const PROFILE_ID: &str = "AKG-MMR-v2";
 
+/// Canonical Layer-1 verification hierarchy contract identifier synchronized
+/// with `arkhe-verify-primitives`.
+pub const MMR_HIERARCHY_CONTRACT_VERSION: &str = "verify-v0.1.0";
+
 /// Normative MMR profile numeric version.
 pub const PROFILE_VERSION: u16 = 2;
 
