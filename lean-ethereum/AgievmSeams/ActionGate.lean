@@ -196,4 +196,320 @@ def executeAction
                   lastNonce := req.nonce
                   answer := some ans }
 
+/-- Lema auxiliar: `checkSignature` aprova se e somente se retornar `APPROVED`. -/
+theorem checkSignature_ok_iff_approved (sig : SignatureCheck) :
+    (checkSignature sig).1 = true ↔ (checkSignature sig).2 = .APPROVED := by
+  unfold checkSignature
+  by_cases h1 : sig.schemeSupported = false <;>
+  by_cases h2 : sig.lowS = false <;>
+  by_cases h3 : sig.signatureValid = false <;>
+  simp [h1, h2, h3]
+
+/-- Lema auxiliar: `checkTrust` aprova se e somente se retornar `APPROVED`. -/
+theorem checkTrust_ok_iff_approved (trust : TrustCheck) (nowTs : Nat) :
+    (checkTrust trust nowTs).1 = true ↔ (checkTrust trust nowTs).2 = .APPROVED := by
+  unfold checkTrust
+  by_cases h1 : trust.enforcementEnabled = false
+  · simp [h1]
+  · by_cases h2 :
+        ((!trust.attested || trust.lastVerifiedAt == 0 || trust.lastVerifiedAt > nowTs ||
+          trust.decayLambda == 0 || trust.effectiveTrust < trust.minEffectiveTrust) = true)
+    · simp [h1, h2]
+    · simp [h1, h2]
+
+/-- Lema auxiliar: `checkSkillPin` aprova se e somente se retornar `APPROVED`. -/
+theorem checkSkillPin_ok_iff_approved
+    (unknownCapabilities : Bool)
+    (checkAegisSkill : Bool)
+    (skillPin : SkillPinState) :
+    (checkSkillPin unknownCapabilities checkAegisSkill skillPin).1 = true ↔
+    (checkSkillPin unknownCapabilities checkAegisSkill skillPin).2 = .APPROVED := by
+  unfold checkSkillPin
+  by_cases h1 : unknownCapabilities = true
+  · simp [h1]
+  · by_cases h2 : checkAegisSkill = false
+    · simp [h1, h2]
+    · cases skillPin <;> simp [h1, h2]
+
+/-- Lema auxiliar: `checkModelProofScheme` aprova se e somente se retornar `APPROVED`. -/
+theorem checkModelProofScheme_ok_iff_approved
+    (registry : ModelRegistry)
+    (entry : ModelEntry)
+    (nowTs : Nat)
+    (df : DualFactorEvidence) :
+    (checkModelProofScheme registry entry nowTs df).1 = true ↔
+    (checkModelProofScheme registry entry nowTs df).2 = .APPROVED := by
+  unfold checkModelProofScheme
+  cases h_id : entry.proof_scheme_id with
+  | none => simp
+  | some schemeId =>
+    have h_eval := ModelRegistry.evaluateProofScheme_active_iff_approved registry schemeId nowTs
+    dsimp only
+    cases h_ev : registry.evaluateProofScheme schemeId nowTs with
+    | mk active rest =>
+      cases rest with
+      | mk schemeReason requiresTee =>
+        rw [h_ev] at h_eval
+        dsimp only at h_eval
+        cases active with
+        | false =>
+          have h_ne : schemeReason ≠ .APPROVED := by
+            intro h_eq
+            have := h_eval.mpr h_eq
+            cases this
+          simp [h_ne]
+        | true =>
+          cases requiresTee with
+          | false => simp
+          | true =>
+            by_cases h1 : (!df.hasDualFactor || !df.hasTeeAttestation) = true
+            · simp [h1]
+            · by_cases h2 : df.zkProofValid = false
+              · simp [h1, h2]
+              · by_cases h3 : df.teeAttestationValid = false
+                · simp [h1, h2, h3]
+                · simp [h1, h2, h3]
+
+/-- Invariante central fail-closed (S2 / Stages 0..3):
+    Para TODO código de decisão distinto de `APPROVED`, o `ActionGate` registra
+    `chat_calls = 0`, preserva `lastNonce = prevNonce`, não emite `Answer` e retorna `approved = false`. -/
+theorem non_approved_blocks_chat_and_preserves_nonce
+    (registry : ModelRegistry)
+    (safetyPlane : SafetyPlane)
+    (prevNonce : Nat)
+    (req : ActionRequest)
+    (h_not_approved : (executeAction registry safetyPlane prevNonce req).reasonCode ≠ .APPROVED) :
+    let r := executeAction registry safetyPlane prevNonce req
+    r.chat_calls = 0 ∧ r.lastNonce = prevNonce ∧ r.answer = none ∧ r.approved = false := by
+  unfold executeAction at h_not_approved ⊢
+  dsimp only at h_not_approved ⊢
+  split
+  · simp [mkRejectedReceipt]
+  · split
+    · simp [mkRejectedReceipt]
+    · split
+      · simp [mkRejectedReceipt]
+      · split
+        · simp [mkRejectedReceipt]
+        · split
+          · simp [mkRejectedReceipt]
+          · cases h_res : registry.resolve req.modelId with
+            | none =>
+              simp [mkRejectedReceipt]
+            | some entry =>
+              simp only [h_res] at h_not_approved ⊢
+              split
+              · simp [mkRejectedReceipt]
+              · rename_i h1 h2 h3 h4 h5 h6
+                simp [h1, h2, h3, h4, h5, h6] at h_not_approved
+
+/-- Invariante dual: o recebimento de `approved = true` equivale a `chat_calls = 1` e `reasonCode = APPROVED`. -/
+theorem executeAction_approved_implies_single_chat_call
+    (registry : ModelRegistry)
+    (safetyPlane : SafetyPlane)
+    (prevNonce : Nat)
+    (req : ActionRequest)
+    (h_ok : (executeAction registry safetyPlane prevNonce req).approved = true) :
+    let r := executeAction registry safetyPlane prevNonce req
+    r.reasonCode = .APPROVED ∧ r.chat_calls = 1 ∧ r.lastNonce = req.nonce := by
+  unfold executeAction at h_ok ⊢
+  dsimp only at h_ok ⊢
+  split at h_ok
+  · simp [mkRejectedReceipt] at h_ok
+  · split at h_ok
+    · simp [mkRejectedReceipt] at h_ok
+    · split at h_ok
+      · simp [mkRejectedReceipt] at h_ok
+      · split at h_ok
+        · simp [mkRejectedReceipt] at h_ok
+        · split at h_ok
+          · simp [mkRejectedReceipt] at h_ok
+          · cases h_res : registry.resolve req.modelId with
+            | none =>
+              simp [h_res, mkRejectedReceipt] at h_ok
+            | some entry =>
+              simp only [h_res] at h_ok ⊢
+              split at h_ok
+              · simp [mkRejectedReceipt] at h_ok
+              · rename_i h1 h2 h3 h4 h5 h6
+                simp [h1, h2, h3, h4, h5, h6]
+
+/-- M1: `SAFETY_VETO` bloqueia imediatamente na Etapa 1 com `chat_calls = 0` e `lastNonce` intacto. -/
+theorem safety_veto_blocks_execution
+    (registry : ModelRegistry)
+    (safetyPlane : SafetyPlane)
+    (prevNonce : Nat)
+    (req : ActionRequest)
+    (h_perm : safetyPlane.permanentSafetyVeto req.proposalHash = true) :
+    executeAction registry safetyPlane prevNonce req =
+    mkRejectedReceipt .SAFETY_VETO prevNonce := by
+  have h_sp :=
+    SafetyPlane.permanentSafetyVeto_takes_precedence safetyPlane req.nowTs req.proposalHash req.modelId h_perm
+  unfold executeAction
+  simp [h_sp]
+
+/-- Etapa 2: assinatura high-s (`lowS = false`) bloqueia execução com `REJECTED_HIGH_S_SIGNATURE`. -/
+theorem high_s_signature_blocks_execution
+    (registry : ModelRegistry)
+    (safetyPlane : SafetyPlane)
+    (prevNonce : Nat)
+    (req : ActionRequest)
+    (h_sp : safetyPlane.evaluateAction req.nowTs req.proposalHash req.modelId = (true, .APPROVED))
+    (h_sup : req.signature.schemeSupported = true)
+    (h_high_s : req.signature.lowS = false) :
+    executeAction registry safetyPlane prevNonce req =
+    mkRejectedReceipt .REJECTED_HIGH_S_SIGNATURE prevNonce := by
+  unfold executeAction
+  simp [h_sp, checkSignature, h_sup, h_high_s]
+
+/-- Etapa 4: nonce não monotônico (`req.nonce <= prevNonce`) bloqueia com `REJECTED_REPLAY_NONCE`. -/
+theorem stale_nonce_blocks_execution
+    (registry : ModelRegistry)
+    (safetyPlane : SafetyPlane)
+    (prevNonce : Nat)
+    (req : ActionRequest)
+    (h_sp : safetyPlane.evaluateAction req.nowTs req.proposalHash req.modelId = (true, .APPROVED))
+    (h_sig : checkSignature req.signature = (true, .APPROVED))
+    (h_trust : checkTrust req.trust req.nowTs = (true, .APPROVED))
+    (h_nonce : req.nonce ≤ prevNonce) :
+    executeAction registry safetyPlane prevNonce req =
+    mkRejectedReceipt .REJECTED_REPLAY_NONCE prevNonce := by
+  unfold executeAction
+  simp [h_sp, h_sig, h_trust, h_nonce]
+
+private def gateSampleModel : ChatModel :=
+  { modelCard := "gate-model-v1"
+    seedFor := fun p => p.length + 100
+    infer := fun p s => "gate-reply:" ++ p ++ ":" ++ toString s }
+
+private def gateSampleRegistry : ModelRegistry :=
+  let base : ModelRegistry :=
+    { activeModelId := none
+      entries := []
+      proofSchemes :=
+        [ ("PROOF_SCHEME_BN254_GROTH16_TEE_V1",
+            { status := .ACTIVE, sunsetTimestamp := 0, requiresTeeCoAttestation := true }) ] }
+  base.registerModelWithScheme
+    { model_id := "model-v1", weights_digest := "sha256:111", model := gateSampleModel }
+    "PROOF_SCHEME_BN254_GROTH16_TEE_V1"
+
+private def gateSamplePlane : SafetyPlane :=
+  { permanentSafetyVeto := fun _ => false
+    circuitBreakerTripped := false
+    heartbeatEnforced := true
+    heartbeatTtlSeconds := 60
+    lastHeartbeatTimestamp := 1000
+    lastHeartbeatBlockHeight := 10
+    vetoedProposal := fun _ => false
+    pausedModel := fun _ => false
+    policyStatus := .active (some "model-v1")
+    allowedModels := fun m => m == "model-v1"
+    rateLimitExceeded := fun _ => false }
+
+private def gateValidRequest : ActionRequest :=
+  { nowTs := 1020
+    proposalHash := "prop-ok"
+    modelId := "model-v1"
+    prompt := "ping"
+    nonce := 5
+    signature := { schemeSupported := true, lowS := true, signatureValid := true }
+    trust :=
+      { enforcementEnabled := true
+        attested := true
+        lastVerifiedAt := 1000
+        decayLambda := 1
+        effectiveTrust := 90
+        minEffectiveTrust := 50 }
+    unknownCapabilities := false
+    checkAegisSkill := true
+    skillPin := .valid
+    dualFactor :=
+      { hasDualFactor := true
+        hasTeeAttestation := true
+        zkProofValid := true
+        teeAttestationValid := true } }
+
+-- Aprovação completa nas 7 etapas
+example :
+    (executeAction gateSampleRegistry gateSamplePlane 4 gateValidRequest).reasonCode = .APPROVED ∧
+    (executeAction gateSampleRegistry gateSamplePlane 4 gateValidRequest).chat_calls = 1 ∧
+    (executeAction gateSampleRegistry gateSamplePlane 4 gateValidRequest).lastNonce = 5 := by
+  decide
+
+-- Etapa 1: SAFETY_VETO e REJECTED_INDETERMINATE
+example :
+    (executeAction gateSampleRegistry (gateSamplePlane.recordSignedSafetyVeto "prop-ok") 4 gateValidRequest) =
+    mkRejectedReceipt .SAFETY_VETO 4 := by
+  decide
+
+example :
+    (executeAction gateSampleRegistry gateSamplePlane 4 { gateValidRequest with nowTs := 1200 }) =
+    mkRejectedReceipt .REJECTED_INDETERMINATE 4 := by
+  decide
+
+-- Etapa 2: high-s signature
+example :
+    (executeAction gateSampleRegistry gateSamplePlane 4
+      { gateValidRequest with signature := { gateValidRequest.signature with lowS := false } }) =
+    mkRejectedReceipt .REJECTED_HIGH_S_SIGNATURE 4 := by
+  decide
+
+-- Etapa 3: low trust
+example :
+    (executeAction gateSampleRegistry gateSamplePlane 4
+      { gateValidRequest with trust := { gateValidRequest.trust with effectiveTrust := 10 } }) =
+    mkRejectedReceipt .REJECTED_LOW_TRUST 4 := by
+  decide
+
+-- Etapa 4: replay nonce
+example :
+    (executeAction gateSampleRegistry gateSamplePlane 5 gateValidRequest) =
+    mkRejectedReceipt .REJECTED_REPLAY_NONCE 5 := by
+  decide
+
+-- Etapa 5: unpinned / revoked / hash mismatch skill
+example :
+    (executeAction gateSampleRegistry gateSamplePlane 4
+      { gateValidRequest with skillPin := .unpinned }) =
+    mkRejectedReceipt .REJECTED_UNPINNED_SKILL 4 := by
+  decide
+
+example :
+    (executeAction gateSampleRegistry gateSamplePlane 4
+      { gateValidRequest with skillPin := .revoked }) =
+    mkRejectedReceipt .REJECTED_REVOKED_SKILL 4 := by
+  decide
+
+example :
+    (executeAction gateSampleRegistry gateSamplePlane 4
+      { gateValidRequest with skillPin := .hashMismatch }) =
+    mkRejectedReceipt .REJECTED_SKILL_HASH_MISMATCH 4 := by
+  decide
+
+-- Etapa 6: unknown model
+example :
+    (executeAction { gateSampleRegistry with entries := [] } gateSamplePlane 4 gateValidRequest) =
+    mkRejectedReceipt .REJECTED_UNKNOWN_MODEL 4 := by
+  decide
+
+-- Etapa 7: deprecated proof scheme & missing TEE attestation & invalid ZK proof
+example :
+    (executeAction
+      (gateSampleRegistry.deprecateProofScheme "PROOF_SCHEME_BN254_GROTH16_TEE_V1")
+      gateSamplePlane 4 gateValidRequest) =
+    mkRejectedReceipt .REJECTED_DEPRECATED_PROOF_SCHEME 4 := by
+  decide
+
+example :
+    (executeAction gateSampleRegistry gateSamplePlane 4
+      { gateValidRequest with dualFactor := { gateValidRequest.dualFactor with hasTeeAttestation := false } }) =
+    mkRejectedReceipt .REJECTED_MISSING_TEE_ATTESTATION 4 := by
+  decide
+
+example :
+    (executeAction gateSampleRegistry gateSamplePlane 4
+      { gateValidRequest with dualFactor := { gateValidRequest.dualFactor with zkProofValid := false } }) =
+    mkRejectedReceipt .REJECTED_INVALID_ZK_PROOF 4 := by
+  decide
+
 end AgievmSeams

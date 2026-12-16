@@ -79,4 +79,28 @@ def ReasonCode.isIntegrationAuthorized : ReasonCode → Bool
 def ReasonCode.isBlocking (code : ReasonCode) : Bool :=
   !code.isApproved
 
+/-- `isApproved` retorna `true` se e somente se o código for exatamente `APPROVED`. -/
+theorem ReasonCode.isApproved_iff_eq_approved (code : ReasonCode) :
+    code.isApproved = true ↔ code = .APPROVED := by
+  cases code <;> simp [ReasonCode.isApproved]
+
+/-- Todo código distinto de `APPROVED` é classificado como bloqueante (`isBlocking = true`). -/
+theorem ReasonCode.isBlocking_iff_ne_approved (code : ReasonCode) :
+    code.isBlocking = true ↔ code ≠ .APPROVED := by
+  cases code <;> simp [ReasonCode.isBlocking, ReasonCode.isApproved]
+
+/-- `SAFETY_VETO` é estritamente bloqueante. -/
+theorem ReasonCode.safetyVeto_isBlocking : ReasonCode.SAFETY_VETO.isBlocking = true := rfl
+
+/-- `REJECTED_INDETERMINATE` é estritamente bloqueante (fail-closed em heartbeat ausente/expirado). -/
+theorem ReasonCode.indeterminate_isBlocking : ReasonCode.REJECTED_INDETERMINATE.isBlocking = true := rfl
+
+example : ReasonCode.APPROVED.isApproved = true := by decide
+example : ReasonCode.APPROVED.isBlocking = false := by decide
+example : ReasonCode.SAFETY_VETO.isBlocking = true := by decide
+example : ReasonCode.REJECTED_INDETERMINATE.isBlocking = true := by decide
+example : ReasonCode.AUTHORIZED_FOR_INTEGRATION.isIntegrationAuthorized = true := by decide
+example : ReasonCode.REJECTED_HIGH_S_SIGNATURE.isBlocking = true := by decide
+example : ReasonCode.REJECTED_MISSING_TEE_ATTESTATION.isBlocking = true := by decide
+
 end AgievmSeams

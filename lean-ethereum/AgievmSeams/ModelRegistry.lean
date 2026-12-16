@@ -146,4 +146,153 @@ def ModelRegistry.revokeProofScheme
         { policy with status := .REVOKED } }
   | _ => registry
 
+/-- Lema auxiliar: qualquer entrada encontrada por `lookupEntries` possui o `model_id` solicitado. -/
+theorem lookupEntries_preserves_id
+    (entries : List ModelEntry)
+    (model_id : ModelId)
+    (entry : ModelEntry)
+    (h_found : lookupEntries entries model_id = some entry) :
+    entry.model_id = model_id := by
+  induction entries with
+  | nil =>
+    simp [lookupEntries] at h_found
+  | cons head tail ih =>
+    simp only [lookupEntries] at h_found
+    split at h_found
+    · rename_i h_eq
+      injection h_found with h_head
+      rw [← h_head]
+      exact h_eq
+    · exact ih h_found
+
+/-- Toda resolução bem-sucedida em `ModelRegistry` retorna uma entrada com `model_id` idêntico. -/
+theorem ModelRegistry.resolve_preserves_id
+    (registry : ModelRegistry)
+    (model_id : ModelId)
+    (entry : ModelEntry)
+    (h_found : registry.resolve model_id = some entry) :
+    entry.model_id = model_id :=
+  lookupEntries_preserves_id registry.entries model_id entry h_found
+
+/-- A resolução de um `model_id` em um `ModelRegistry` é determinística. -/
+theorem ModelRegistry.resolve_deterministic
+    (registry : ModelRegistry)
+    (model_id₁ model_id₂ : ModelId)
+    (entry₁ entry₂ : ModelEntry)
+    (h_id : model_id₁ = model_id₂)
+    (h₁ : registry.resolve model_id₁ = some entry₁)
+    (h₂ : registry.resolve model_id₂ = some entry₂) :
+    entry₁ = entry₂ := by
+  subst h_id
+  rw [h₁] at h₂
+  injection h₂
+
+/-- Registrar um novo modelo (rotacionando `activeModelId`) preserva exatamente a resolução
+    de todos os `model_id` históricos já registrados (`ModelRegistry.sol:L608-L625`). -/
+theorem registerModel_preserves_historical_resolve
+    (registry : ModelRegistry)
+    (newEntry : ModelEntry)
+    (old_id : ModelId)
+    (oldEntry : ModelEntry)
+    (h_old : registry.resolve old_id = some oldEntry) :
+    (registry.registerModel newEntry).resolve old_id = some oldEntry := by
+  unfold ModelRegistry.registerModel
+  cases h_dup : registry.resolve newEntry.model_id with
+  | some _ =>
+    exact h_old
+  | none =>
+    simp only [ModelRegistry.resolve, lookupEntries]
+    split
+    · rename_i h_eq
+      rw [h_eq] at h_dup
+      rw [h_old] at h_dup
+      cases h_dup
+    · exact h_old
+
+/-- Registrar um novo modelo com `proofSchemeId` preserva exatamente a resolução histórica. -/
+theorem registerModelWithScheme_preserves_historical_resolve
+    (registry : ModelRegistry)
+    (newEntry : ModelEntry)
+    (schemeId : ProofSchemeId)
+    (old_id : ModelId)
+    (oldEntry : ModelEntry)
+    (h_old : registry.resolve old_id = some oldEntry) :
+    (registry.registerModelWithScheme newEntry schemeId).resolve old_id = some oldEntry :=
+  registerModel_preserves_historical_resolve
+    registry { newEntry with proof_scheme_id := some schemeId } old_id oldEntry h_old
+
+/-- Depreciar um esquema de prova preserva exatamente a resolução de todo `model_id` histórico. -/
+theorem deprecateProofScheme_preserves_historical_resolve
+    (registry : ModelRegistry)
+    (schemeId : ProofSchemeId)
+    (old_id : ModelId)
+    (oldEntry : ModelEntry)
+    (h_old : registry.resolve old_id = some oldEntry) :
+    (registry.deprecateProofScheme schemeId).resolve old_id = some oldEntry := by
+  unfold ModelRegistry.deprecateProofScheme
+  dsimp only
+  cases (lookupProofScheme registry.proofSchemes schemeId).status <;> exact h_old
+
+/-- Revogar um esquema de prova preserva exatamente a resolução de todo `model_id` histórico. -/
+theorem revokeProofScheme_preserves_historical_resolve
+    (registry : ModelRegistry)
+    (schemeId : ProofSchemeId)
+    (old_id : ModelId)
+    (oldEntry : ModelEntry)
+    (h_old : registry.resolve old_id = some oldEntry) :
+    (registry.revokeProofScheme schemeId).resolve old_id = some oldEntry := by
+  unfold ModelRegistry.revokeProofScheme
+  dsimp only
+  cases (lookupProofScheme registry.proofSchemes schemeId).status <;> exact h_old
+
+/-- `evaluateProofScheme` retorna `active = true` se e somente se o `reasonCode` for `APPROVED`. -/
+theorem ModelRegistry.evaluateProofScheme_active_iff_approved
+    (registry : ModelRegistry)
+    (schemeId : ProofSchemeId)
+    (nowTs : Nat) :
+    (registry.evaluateProofScheme schemeId nowTs).1 = true ↔
+    (registry.evaluateProofScheme schemeId nowTs).2.1 = .APPROVED := by
+  unfold ModelRegistry.evaluateProofScheme
+  cases h_st : (lookupProofScheme registry.proofSchemes schemeId).status with
+  | UNREGISTERED => simp [h_st]
+  | DEPRECATED => simp [h_st]
+  | REVOKED => simp [h_st]
+  | ACTIVE =>
+    by_cases h_sun :
+        ((lookupProofScheme registry.proofSchemes schemeId).sunsetTimestamp != 0 &&
+          nowTs >= (lookupProofScheme registry.proofSchemes schemeId).sunsetTimestamp) = true
+    · simp [h_st, h_sun]
+    · simp [h_st, h_sun]
+
+private def sampleModelV1 : ChatModel :=
+  { modelCard := "arkhe-v1", seedFor := fun _ => 11, infer := fun p s => "v1:" ++ p ++ ":" ++ toString s }
+
+private def sampleModelV2 : ChatModel :=
+  { modelCard := "arkhe-v2", seedFor := fun _ => 22, infer := fun p s => "v2:" ++ p ++ ":" ++ toString s }
+
+private def sampleRegistryV1 : ModelRegistry :=
+  let base : ModelRegistry :=
+    { activeModelId := none
+      entries := []
+      proofSchemes :=
+        [ ("PROOF_SCHEME_BN254_GROTH16_TEE_V1",
+            { status := .ACTIVE, sunsetTimestamp := 0, requiresTeeCoAttestation := true }) ] }
+  base.registerModelWithScheme
+    { model_id := "model-v1", weights_digest := "sha256:aaa", model := sampleModelV1 }
+    "PROOF_SCHEME_BN254_GROTH16_TEE_V1"
+
+private def sampleRegistryV2 : ModelRegistry :=
+  sampleRegistryV1.registerModel
+    { model_id := "model-v2", weights_digest := "sha256:bbb", model := sampleModelV2 }
+
+example : sampleRegistryV2.activeModelId = some "model-v2" := by decide
+example :
+    ((sampleRegistryV2.deprecateProofScheme "PROOF_SCHEME_BN254_GROTH16_TEE_V1").evaluateProofScheme
+      "PROOF_SCHEME_BN254_GROTH16_TEE_V1" 1000).2.1 = .REJECTED_DEPRECATED_PROOF_SCHEME := by
+  decide
+example :
+    ((sampleRegistryV2.revokeProofScheme "PROOF_SCHEME_BN254_GROTH16_TEE_V1").evaluateProofScheme
+      "PROOF_SCHEME_BN254_GROTH16_TEE_V1" 1000).2.1 = .REJECTED_DEPRECATED_PROOF_SCHEME := by
+  decide
+
 end AgievmSeams
