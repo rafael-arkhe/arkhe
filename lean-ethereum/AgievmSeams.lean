@@ -474,4 +474,334 @@ example :
     some { content := "agievm-v1:ping:42", model_id := "agievm-v1", chat_seed := 42 } := by
   decide
 
+-- ============================================================================
+-- 8. DEFINIÇÕES CANÔNICAS AGIEVM (STAGES 0 A 3) — PREPARAÇÃO PARA MIGRAÇÃO
+-- ============================================================================
+
+/-- Hash canônico de proposta (`bytes32` em Solidity). -/
+abbrev ProposalHash := String
+
+/-- Identificador canônico de esquema de prova (`bytes32` em Solidity). -/
+abbrev ProofSchemeId := String
+
+/-- Identificador canônico de signatário (`signerKey` em `ActionGate.sol`). -/
+abbrev SignerKey := String
+
+/-- Identificador canônico de skill (`bytes32` em `AegisPolicyRegistry.sol`). -/
+abbrev SkillId := String
+
+/-- Digest criptográfico de skill (`bytes32` em `AegisPolicyRegistry.sol`). -/
+abbrev SkillHash := String
+
+/-- Todos os 46 códigos canônicos de decisão definidos em
+    `contracts/agievm/src/ReasonCodes.sol` (Stages 0 a 3, MetacognitiveGate,
+    fachada AGI-N1, integração Arkhe-Juno, Trust Decay e verificação ZK/PQ + TEE). -/
+inductive ReasonCode where
+  -- Códigos base do AGIEVM (Stages 0 a 3)
+  | APPROVED
+  | REJECTED_SAFETY_PLANE
+  | REJECTED_GUARDIAN_PAUSED
+  | REJECTED_RATE_LIMIT
+  | REJECTED_POLICY_VIOLATION
+  | REJECTED_MODEL_NOT_ALLOWED
+  | REJECTED_UNSUPPORTED_SIGNATURE_SCHEME
+  | REJECTED_INVALID_SIGNATURE
+  | REJECTED_REPLAY_NONCE
+  | REJECTED_UNKNOWN_MODEL
+  -- Plano de segurança e políticas Aegis (Stage 3)
+  | REJECTED_CIRCUIT_BREAKER
+  | REJECTED_UNKNOWN_POLICY
+  | REJECTED_POLICY_EXPIRED
+  | REJECTED_POLICY_REVOKED
+  | REJECTED_POLICY_MODEL_MISMATCH
+  -- MetacognitiveGate (invariantes MG-1 a MG-7)
+  | AUTHORIZED_FOR_INTEGRATION
+  | REJECTED_UNAUTHORIZED_SIGNER
+  | REJECTED_INVALID_METRICS
+  | REJECTED_AUTHORITY_VIOLATION
+  | REJECTED_APPROVAL_REPLAY
+  | REJECTED_FALSIFIED_METRICS
+  | REJECTED_STALE_PREDECESSOR
+  | REJECTED_DELTA_NORM_VIOLATION
+  | REJECTED_BUDGET_EXHAUSTED
+  | REJECTED_CATASTROPHIC_FORGETTING_RISK
+  | REJECTED_CUMULATIVE_BUDGET_EXCEEDED
+  -- Fachada AGI-N1 (Stage 0..3 + M6, G1 a G4 fail-closed)
+  | REJECTED_INSUFFICIENT_EVIDENCE
+  | REJECTED_INDETERMINATE
+  | SAFETY_VETO
+  | REJECTED_MODEL_NOT_PINNED
+  | REJECTED_COMPLIANCE_VIOLATION
+  -- Integração Arkhe-Juno (PinnedSkillRegistry e ReceiptAnchor CosmWasm)
+  | REJECTED_UNPINNED_SKILL
+  | REJECTED_REVOKED_SKILL
+  | REJECTED_SKILL_HASH_MISMATCH
+  | REJECTED_HIGH_S_SIGNATURE
+  | REJECTED_RATE_LIMIT_EXCEEDED
+  | REJECTED_UNAUTHORIZED_RELAYER
+  -- Decaimento de confiança (Trust Decay) e Mandato DAO
+  | REJECTED_LOW_TRUST
+  | REJECTED_NO_MANDATE
+  | REJECTED_INSUFFICIENT_TRUST
+  -- Verificação duplo fator ZK/PQ + TEE e ciclo de vida de esquemas de prova
+  | REJECTED_DEPRECATED_PROOF_SCHEME
+  | REJECTED_UNSUPPORTED_PROOF_SCHEME
+  | REJECTED_INVALID_PROOF
+  | REJECTED_MISSING_TEE_ATTESTATION
+  | REJECTED_INVALID_TEE_ATTESTATION
+  | REJECTED_INVALID_ZK_PROOF
+  deriving Repr, DecidableEq, BEq
+
+/-- Retorna `true` se e somente se o código representa uma rejeição ou veto fail-closed. -/
+def ReasonCode.isRejected : ReasonCode → Bool
+  | .APPROVED => false
+  | .AUTHORIZED_FOR_INTEGRATION => false
+  | _ => true
+
+/-- Ciclo de vida de um esquema de prova em `ModelRegistry.sol`. -/
+inductive ProofSchemeStatus where
+  | UNREGISTERED
+  | ACTIVE
+  | DEPRECATED
+  | REVOKED
+  deriving Repr, DecidableEq, BEq
+
+/-- Política de um esquema de prova em `ModelRegistry.sol`. -/
+structure ProofSchemePolicy where
+  scheme_id : ProofSchemeId
+  status : ProofSchemeStatus
+  sunset_timestamp : Nat
+  requires_tee_co_attestation : Bool
+  deriving Repr, DecidableEq, BEq
+
+/-- Tipo de ação tipada em `ActionGate.sol`. -/
+inductive ActionType where
+  | CHAT
+  | TOOL_CALL
+  deriving Repr, DecidableEq, BEq
+
+/-- Registro de pin de skill em `AegisPolicyRegistry.sol`. -/
+structure SkillPinRecord where
+  skill_id : SkillId
+  skill_hash : SkillHash
+  pinned_at : Nat
+  revoked : Bool
+  emergency_revoke_effective_at : Nat
+  deriving Repr, DecidableEq, BEq
+
+/-- Atestação de confiança de agente para decaimento monotônico (`ActionGate.sol`). -/
+structure TrustAttestation where
+  signer_key : SignerKey
+  trust_score : Nat
+  last_verified_at : Nat
+  attested : Bool
+  deriving Repr, DecidableEq, BEq
+
+/-- Parâmetros de assinatura submetidos ao passo 2 de `ActionGate._preflightAndResolve`. -/
+structure SignatureInput where
+  scheme_supported : Bool
+  r : Nat
+  s : Nat
+  curve_n : Nat
+  curve_half_n : Nat
+  crypto_valid : Bool
+  deriving Repr, DecidableEq, BEq
+
+/-- Requisição canônica de preflight (`ActionGate.PreflightRequest`). -/
+structure PreflightRequest where
+  proposal_hash : ProposalHash
+  model_id : ModelId
+  nonce : Nat
+  signer_key : SignerKey
+  signature : SignatureInput
+  has_dual_factor : Bool
+  dual_factor_zk_valid : Bool
+  dual_factor_tee_present : Bool
+  dual_factor_tee_valid : Bool
+  unknown_capabilities : Bool
+  check_aegis_skill : Bool
+  check_typed_skill_pin : Bool
+  action_type : ActionType
+  dapp_name_empty : Bool
+  skill_id : SkillId
+  typed_skill_id : SkillId
+  skill_hash : SkillHash
+  deriving Repr, DecidableEq, BEq
+
+/-- Estado canônico do `SafetyPlane` on-chain (`contracts/agievm/src/SafetyPlane.sol`). -/
+structure SafetyPlane where
+  permanent_safety_vetos : List ProposalHash
+  circuit_breaker_tripped : Bool
+  heartbeat_enforced : Bool
+  heartbeat_ttl_seconds : Nat
+  last_heartbeat_timestamp : Nat
+  last_heartbeat_block_height : Nat
+  vetoed_proposals : List ProposalHash
+  paused_models : List ModelId
+  policy_active : Bool
+  policy_inactive_reason : ReasonCode
+  policy_model_id : Option ModelId
+  allowed_models : List ModelId
+  rate_limited_models : List ModelId
+  deriving Repr, DecidableEq, BEq
+
+/-- Avalia se o heartbeat Juno `x/clock` v2 está vigente (`SafetyPlane.isHeartbeatFresh`). -/
+def SafetyPlane.isHeartbeatFresh (sp : SafetyPlane) (now_ts : Nat) : Bool :=
+  if !sp.heartbeat_enforced then
+    true
+  else if sp.heartbeat_ttl_seconds == 0 || sp.last_heartbeat_timestamp == 0 || sp.last_heartbeat_block_height == 0 then
+    false
+  else if now_ts < sp.last_heartbeat_timestamp then
+    false
+  else
+    now_ts - sp.last_heartbeat_timestamp ≤ sp.heartbeat_ttl_seconds
+
+/-- Avalia `SafetyPlane.isActionAllowed` na ordem estrita de `SafetyPlane.sol:L355-L403`. -/
+def SafetyPlane.isActionAllowed
+    (sp : SafetyPlane)
+    (now_ts : Nat)
+    (proposal_hash : ProposalHash)
+    (model_id : ModelId) : Bool × ReasonCode :=
+  if sp.permanent_safety_vetos.contains proposal_hash then
+    (false, .SAFETY_VETO)
+  else if sp.circuit_breaker_tripped then
+    (false, .REJECTED_CIRCUIT_BREAKER)
+  else if !sp.isHeartbeatFresh now_ts then
+    (false, .REJECTED_INDETERMINATE)
+  else if sp.vetoed_proposals.contains proposal_hash || sp.paused_models.contains model_id then
+    (false, .REJECTED_SAFETY_PLANE)
+  else if !sp.policy_active then
+    let reason := if sp.policy_inactive_reason.isRejected then sp.policy_inactive_reason else .REJECTED_UNKNOWN_POLICY
+    (false, reason)
+  else
+    match sp.policy_model_id with
+    | some expected_id =>
+      if expected_id != model_id then
+        (false, .REJECTED_POLICY_MODEL_MISMATCH)
+      else if !sp.allowed_models.contains model_id then
+        (false, .REJECTED_MODEL_NOT_ALLOWED)
+      else if sp.rate_limited_models.contains model_id then
+        (false, .REJECTED_RATE_LIMIT)
+      else
+        (true, .APPROVED)
+    | none =>
+      if !sp.allowed_models.contains model_id then
+        (false, .REJECTED_MODEL_NOT_ALLOWED)
+      else if sp.rate_limited_models.contains model_id then
+        (false, .REJECTED_RATE_LIMIT)
+      else
+        (true, .APPROVED)
+
+/-- Modela `SafetyPlane.setProposalVeto`: jamais remove um `SAFETY_VETO` permanente. -/
+def SafetyPlane.setProposalVeto
+    (sp : SafetyPlane)
+    (proposal_hash : ProposalHash)
+    (vetoed : Bool) : SafetyPlane :=
+  if !vetoed && sp.permanent_safety_vetos.contains proposal_hash then
+    sp
+  else if vetoed then
+    { sp with vetoed_proposals := proposal_hash :: sp.vetoed_proposals }
+  else
+    { sp with vetoed_proposals := sp.vetoed_proposals.filter (fun h => h != proposal_hash) }
+
+namespace Canonical
+
+/-- Resposta canônica do whitepaper ChatEVM (`IChatModel.Answer`), sem `model_id`. -/
+structure Answer where
+  read : Prompt
+  reply : String
+  seed : Seed
+  deriving Repr, DecidableEq, BEq
+
+/-- Entrada imutável de modelo no `ModelRegistry` append-only. -/
+structure ModelEntry where
+  model_id : ModelId
+  model_address : String
+  model_card : String
+  proof_scheme_id : Option ProofSchemeId
+  deriving Repr, DecidableEq, BEq
+
+/-- Registro append-only de modelos e ciclo de vida de esquemas de prova (`ModelRegistry.sol`). -/
+structure ModelRegistry where
+  active_model_id : Option ModelId
+  entries : List ModelEntry
+  proof_schemes : List ProofSchemePolicy
+  deriving Repr, DecidableEq, BEq
+
+/-- Busca estrutural determinística da entrada correspondente a `model_id`. -/
+def lookupModelEntries (entries : List ModelEntry) (model_id : ModelId) : Option ModelEntry :=
+  match entries with
+  | [] => none
+  | entry :: rest =>
+    if entry.model_id = model_id then
+      some entry
+    else
+      lookupModelEntries rest model_id
+
+/-- Resolve `model_id` no `ModelRegistry` append-only (`ModelRegistry.resolve`). -/
+def ModelRegistry.resolve (registry : ModelRegistry) (model_id : ModelId) : Option ModelEntry :=
+  lookupModelEntries registry.entries model_id
+
+/-- Registra um novo modelo de forma estritamente append-only (`ModelRegistry._registerAppendOnly`). -/
+def ModelRegistry.registerModel (registry : ModelRegistry) (entry : ModelEntry) : ModelRegistry :=
+  if entry.model_id == "" || entry.model_address == "" then
+    registry
+  else
+    match registry.resolve entry.model_id with
+    | some _ => registry
+    | none =>
+      { registry with
+        active_model_id := some entry.model_id
+        entries := registry.entries ++ [entry] }
+
+/-- Deprecia um esquema de prova sem alterar os mapeamentos históricos `resolve(model_id)`. -/
+def ModelRegistry.deprecateProofScheme
+    (registry : ModelRegistry)
+    (scheme_id : ProofSchemeId) : ModelRegistry :=
+  { registry with
+    proof_schemes := registry.proof_schemes.map (fun p =>
+      if p.scheme_id == scheme_id && p.status == .ACTIVE then
+        { p with status := .DEPRECATED }
+      else
+        p) }
+
+/-- Invocação canônica `IChatModel.chat(prompt)` (Stage 0). -/
+def chat
+    (infer : ModelEntry → Prompt → Seed → String)
+    (derive_seed : ModelEntry → Prompt → Seed)
+    (entry : ModelEntry)
+    (prompt : Prompt) : Answer :=
+  let s := derive_seed entry prompt
+  { read := prompt
+    reply := infer entry prompt s
+    seed := s }
+
+/-- Invocação canônica `IChatModel.replay(prompt, seed)` (Stage 0 / S3). -/
+def modelReplay
+    (infer : ModelEntry → Prompt → Seed → String)
+    (entry : ModelEntry)
+    (prompt : Prompt)
+    (seed : Seed) : Answer :=
+  { read := prompt
+    reply := infer entry prompt seed
+    seed := seed }
+
+/-- Metadados `IChatModel.card()` (Stage 0). -/
+def card (entry : ModelEntry) : String :=
+  entry.model_card
+
+/-- Verificação S3 desacoplada (`agievm_verifier/client.py:L155-L184`): chama
+    `ModelRegistry.resolve` e `IChatModel.replay` diretamente, sem `SafetyPlane` ou `ActionGate`. -/
+def replay
+    (registry : ModelRegistry)
+    (infer : ModelEntry → Prompt → Seed → String)
+    (model_id : ModelId)
+    (prompt : Prompt)
+    (seed : Seed) : Option Answer :=
+  match registry.resolve model_id with
+  | none => none
+  | some entry => some (modelReplay infer entry prompt seed)
+
+end Canonical
+
 end AgievmSeams
