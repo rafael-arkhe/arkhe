@@ -36,7 +36,6 @@ import {
 } from 'lucide-react';
 import {
   type ChangeEvent,
-  type DragEvent,
   type FormEvent,
   useCallback,
   useContext,
@@ -176,6 +175,7 @@ export function GgufWorkbenchView({
   const [intakeErrors, setIntakeErrors] = useState<string[]>([]);
 
   const mountedRef = useRef(true);
+  const workbenchRef = useRef<HTMLElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const browserModelBytesRef = useRef<Map<string, Uint8Array>>(new Map());
   const searchInputId = useId();
@@ -269,7 +269,8 @@ export function GgufWorkbenchView({
         }
 
         const attestationJson = options?.attestationJson ?? existing?.attestationJson ?? '';
-        const trustRootJson = options?.trustRootJson ?? existing?.trustRootJson ?? defaultTrustRootJson;
+        const trustRootJson =
+          options?.trustRootJson ?? existing?.trustRootJson ?? defaultTrustRootJson;
 
         let attestationReport: GgufAttestationReport | null = null;
         let attestationError: string | null = null;
@@ -353,29 +354,21 @@ export function GgufWorkbenchView({
     [handleInspectBrowserFile],
   );
 
-  const onBrowserDragOver = useCallback(
-    (event: DragEvent<HTMLElement>) => {
-      if (nativeAvailable || !canInspectBrowser) return;
+  // Browser HTML5 drag-and-drop listeners (attached via ref to keep <section> non-interactive)
+  useEffect(() => {
+    if (nativeAvailable || !canInspectBrowser) return undefined;
+    const node = workbenchRef.current;
+    if (!node) return undefined;
+
+    const handleDragOver = (event: globalThis.DragEvent) => {
       event.preventDefault();
-      if (!dragActive) {
-        setDragActive(true);
-      }
-    },
-    [nativeAvailable, canInspectBrowser, dragActive],
-  );
-
-  const onBrowserDragLeave = useCallback(
-    (event: DragEvent<HTMLElement>) => {
-      if (nativeAvailable) return;
-      if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+      setDragActive(true);
+    };
+    const handleDragLeave = (event: globalThis.DragEvent) => {
+      if (node.contains(event.relatedTarget as Node | null)) return;
       setDragActive(false);
-    },
-    [nativeAvailable],
-  );
-
-  const onBrowserDrop = useCallback(
-    (event: DragEvent<HTMLElement>) => {
-      if (nativeAvailable || !canInspectBrowser) return;
+    };
+    const handleDrop = (event: globalThis.DragEvent) => {
       event.preventDefault();
       setDragActive(false);
       const files = Array.from(event.dataTransfer?.files ?? []);
@@ -384,9 +377,17 @@ export function GgufWorkbenchView({
       if (ggufFile) {
         void handleInspectBrowserFile(ggufFile);
       }
-    },
-    [nativeAvailable, canInspectBrowser, handleInspectBrowserFile],
-  );
+    };
+
+    node.addEventListener('dragover', handleDragOver);
+    node.addEventListener('dragleave', handleDragLeave);
+    node.addEventListener('drop', handleDrop);
+    return () => {
+      node.removeEventListener('dragover', handleDragOver);
+      node.removeEventListener('dragleave', handleDragLeave);
+      node.removeEventListener('drop', handleDrop);
+    };
+  }, [nativeAvailable, canInspectBrowser, handleInspectBrowserFile]);
 
   // Native Tauri drag-and-drop subscription
   useEffect(() => {
@@ -455,7 +456,8 @@ export function GgufWorkbenchView({
     async (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
       if (!selectedModel || verifyingAttestation) return;
-      if (!nativeAvailable && !verifyApi) return;
+      const activeVerifyApi = verifyApi;
+      if (!nativeAvailable && activeVerifyApi === null) return;
       setVerifyingAttestation(true);
       const result = nativeAvailable
         ? await verifyModelAttestation(
@@ -469,7 +471,7 @@ export function GgufWorkbenchView({
             browserModelBytesRef.current.get(selectedModel.id) ?? null,
             selectedModel.attestationJson,
             effectiveTrustRootJson,
-            verifyApi!,
+            activeVerifyApi as VerifyApi,
           );
       if (!mountedRef.current) return;
       setVerifyingAttestation(false);
@@ -571,11 +573,9 @@ export function GgufWorkbenchView({
 
   return (
     <section
+      ref={workbenchRef}
       className={`gguf-workbench${dragActive ? ' gguf-workbench--drag-active' : ''}`}
       data-testid="gguf-workbench"
-      onDragOver={onBrowserDragOver}
-      onDragLeave={onBrowserDragLeave}
-      onDrop={onBrowserDrop}
     >
       <input
         ref={fileInputRef}
@@ -818,7 +818,12 @@ export function GgufWorkbenchView({
                   role="status"
                   data-testid="gguf-prefix-only-notice"
                 >
-                  <Info size={16} strokeWidth={1.75} aria-hidden="true" />
+                  <Info
+                    size={16}
+                    strokeWidth={1.75}
+                    className="gguf-notice__icon"
+                    aria-hidden="true"
+                  />
                   <span>{wb.browserPrefixOnlyNotice}</span>
                 </div>
               )}
@@ -952,7 +957,12 @@ export function GgufWorkbenchView({
                       role="status"
                       data-testid="gguf-kv-truncated-notice"
                     >
-                      <AlertTriangle size={16} strokeWidth={1.75} aria-hidden="true" />
+                      <AlertTriangle
+                        size={16}
+                        strokeWidth={1.75}
+                        className="gguf-notice__icon"
+                        aria-hidden="true"
+                      />
                       <span>{wb.metadataTruncatedNotice}</span>
                     </div>
                   )}
@@ -987,9 +997,15 @@ export function GgufWorkbenchView({
                       <table className="gguf-kv-table" data-testid="gguf-kv-table">
                         <thead>
                           <tr>
-                            <th scope="col">{wb.metadataColumnKey}</th>
-                            <th scope="col">{wb.metadataColumnType}</th>
-                            <th scope="col">{wb.metadataColumnValue}</th>
+                            <th scope="col" className="gguf-kv-table__th">
+                              {wb.metadataColumnKey}
+                            </th>
+                            <th scope="col" className="gguf-kv-table__th">
+                              {wb.metadataColumnType}
+                            </th>
+                            <th scope="col" className="gguf-kv-table__th">
+                              {wb.metadataColumnValue}
+                            </th>
                           </tr>
                         </thead>
                         <tbody>
@@ -1025,7 +1041,12 @@ export function GgufWorkbenchView({
               <TabPanel value="attestation" className="gguf-tab-panel">
                 <div className="gguf-attestation" data-testid="gguf-panel-attestation">
                   <div className="gguf-notice gguf-notice--info" role="status">
-                    <Info size={16} strokeWidth={1.75} aria-hidden="true" />
+                    <Info
+                      size={16}
+                      strokeWidth={1.75}
+                      className="gguf-notice__icon"
+                      aria-hidden="true"
+                    />
                     <span>
                       {!nativeAvailable && selectedIsPrefixOnly
                         ? wb.browserAttestationUnavailableNote

@@ -45,9 +45,6 @@ import {
 
 export type {
   AttestationReport,
-  GgufHeaderReport,
-  GgufInspectionScope,
-  GgufMetadataEntry,
   GgufPrefixInspection,
   OvbBundleInput,
   OvbPhaseKey,

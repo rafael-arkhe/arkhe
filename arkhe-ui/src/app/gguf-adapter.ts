@@ -53,11 +53,10 @@ import type {
   GgufHeaderReport,
   GgufInspectionScope,
   GgufMetadataEntry,
-  GgufPrefixInspection,
 } from './verify-protocol';
 import type { VerifyApi } from './verify-worker-supervisor';
 
-export type { GgufHeaderReport, GgufInspectionScope, GgufMetadataEntry, GgufPrefixInspection };
+export type { GgufHeaderReport, GgufInspectionScope, GgufMetadataEntry };
 
 /** Limite máximo de bytes lidos via `File.slice()` no navegador para cabeçalho e metadados KV (2 MiB). */
 export const BROWSER_GGUF_PREFIX_BYTES = 2 * 1024 * 1024;
@@ -275,7 +274,11 @@ export function parseInspection(value: unknown): ModelInspection | null {
   const path = typeof raw.path === 'string' ? raw.path : null;
   const bytes = numberOrNull(raw.bytes);
   const digestHex =
-    typeof raw.digest_hex === 'string' ? raw.digest_hex : raw.digest_hex === null ? null : undefined;
+    typeof raw.digest_hex === 'string'
+      ? raw.digest_hex
+      : raw.digest_hex === null
+        ? null
+        : undefined;
   const header = parseHeader(raw.header);
 
   if (path === null || bytes === null || digestHex === undefined || header === null) {
@@ -823,11 +826,7 @@ export async function verifyBrowserModelAttestation(
       : null;
 
   let payloadIsModel = false;
-  if (
-    modelBytes !== null &&
-    parsedJson !== null &&
-    typeof parsedJson.payload_b64 === 'string'
-  ) {
+  if (modelBytes !== null && parsedJson !== null && typeof parsedJson.payload_b64 === 'string') {
     const decoded = decodeBase64ToBytes(parsedJson.payload_b64);
     if (decoded !== null) {
       payloadIsModel = bytesEqual(decoded, modelBytes);
