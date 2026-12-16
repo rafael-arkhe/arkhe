@@ -432,13 +432,11 @@ class TestArkheRepoManifests(unittest.TestCase):
         res = cac.detect_changes(
             REPO_ROOT,
             [
-                "safe-core-monorepo/verifier-workspace/Cargo.toml",
                 "safe-core-monorepo/crates/arkhe-verify-wasm/Cargo.toml",
                 "arkhe-ui/src-tauri/Cargo.toml",
             ],
             [
                 "arkhe-ui/**",
-                "safe-core-monorepo/verifier-workspace/**",
                 "toolchain-manifest.json",
                 ".github/workflows/arkhe-ui-ci.yml",
             ],
@@ -515,20 +513,19 @@ dep = { path = "../dep" }
         res = cac.detect_changes(
             REPO_ROOT,
             [
-                "safe-core-monorepo/verifier-workspace/Cargo.toml",
                 "safe-core-monorepo/crates/arkhe-verify-wasm/Cargo.toml",
                 "arkhe-ui/src-tauri/Cargo.toml",
             ],
             [
                 "arkhe-ui/**",
-                "safe-core-monorepo/verifier-workspace/**",
                 "toolchain-manifest.json",
                 ".github/workflows/arkhe-ui-ci.yml",
             ],
             changed_files=["i18n/README.md"],
         )
         self.assertFalse(res.affected)
-        self.assertIn("safe-core-monorepo/verifier-workspace/**", res.watched_paths)
+        self.assertIn("Cargo.toml", res.watched_paths)
+        self.assertIn("safe-core-monorepo/crates/arkhe-verify-wasm/**", res.watched_paths)
         self.assertIn("safe-core-monorepo/crates/arkhe-pqc-core/**", res.watched_paths)
 
 

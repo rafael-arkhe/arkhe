@@ -162,3 +162,35 @@ fn kat_named_context_and_legacy_empty_ctx_gating() {
         assert_eq!(pqc::legacy_empty_ctx_verify_count(), before + 1);
     }
 }
+
+#[cfg(feature = "slh-dsa-recovery")]
+#[test]
+fn kat_slh_dsa_recovery_derivation_sign_verify_and_tamper_rejection() {
+    let seed = test_seed();
+
+    let (pk1, sk1) = derive_slh_dsa_recovery_keypair(&seed, "agent-root").unwrap();
+    let (pk2, sk2) = derive_slh_dsa_recovery_keypair(&seed, "agent-root").unwrap();
+    let (pk_other, _) = derive_slh_dsa_recovery_keypair(&seed, "agent-other").unwrap();
+
+    // Determinismo de derivação e isolamento por agent_id.
+    assert_eq!(pk1, pk2);
+    assert_eq!(sk1, sk2);
+    assert_ne!(pk1, pk_other);
+
+    // Comprimentos normativos FIPS 205 SLH-DSA-SHA2-128s.
+    assert_eq!(pk1.len(), 32);
+    assert_eq!(sk1.len(), 64);
+
+    // Assinatura determinística e verificação sob contexto arkhe-identity-v1.
+    let msg = b"ARKHE-SLH-DSA-RECOVERY-KAT-2026";
+    let sig = pqc::slh_dsa_sign(&sk1, msg).unwrap();
+    assert_eq!(sig.len(), 7856);
+    assert!(pqc::slh_dsa_verify(&pk1, msg, &sig).unwrap());
+
+    // Rejeição de mensagem adulterada, assinatura adulterada e chave divergente.
+    assert!(!pqc::slh_dsa_verify(&pk1, b"TAMPERED", &sig).unwrap());
+    let mut bad_sig = sig.clone();
+    bad_sig[0] ^= 0x01;
+    assert!(!pqc::slh_dsa_verify(&pk1, msg, &bad_sig).unwrap());
+    assert!(!pqc::slh_dsa_verify(&pk_other, msg, &sig).unwrap());
+}

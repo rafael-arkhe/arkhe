@@ -25,7 +25,7 @@ import shutil
 import subprocess
 import sys
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -49,6 +49,7 @@ except ImportError as exc:  # pragma: no cover - runtime dependency check
 
 
 WORKFLOW_SUFFIXES = (".yml", ".yaml")
+NON_BASELINABLE_RULES = frozenset({"yaml-syntax", "empty-workflow"})
 INTERPRETERS = {"python", "python3", "bash", "sh", "node"}
 INLINE_CODE_FLAGS = {"-c", "-m", "-e", "--eval", "-p", "--print", "-u"}
 SCRIPT_SUFFIXES = (".py", ".sh", ".mjs", ".cjs", ".js")
@@ -932,22 +933,143 @@ def run_actionlint(
     return findings
 
 
-def load_baseline(baseline_path: Path | None) -> set[str]:
+@dataclass(frozen=True)
+class BaselineEntry:
+    fingerprint: str
+    owner: str = ""
+    reason: str = ""
+    expires_at: str | None = None
+
+
+def parse_iso_expiry_date(value: str) -> date:
+    """Parse an ISO 8601 date (YYYY-MM-DD) or datetime string into a UTC calendar date."""
+    text = value.strip()
+    if not text:
+        raise ValueError("expires_at must be a non-empty ISO 8601 date string.")
+    if len(text) == 10 and "T" not in text and "t" not in text and " " not in text:
+        return date.fromisoformat(text)
+    if text.endswith("Z") or text.endswith("z"):
+        text = text[:-1] + "+00:00"
+    dt = datetime.fromisoformat(text)
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(timezone.utc)
+    return dt.date()
+
+
+def is_entry_expired(entry: BaselineEntry, today: date | None = None) -> bool:
+    if entry.expires_at is None:
+        return False
+    ref_date = today if today is not None else datetime.now(timezone.utc).date()
+    return parse_iso_expiry_date(entry.expires_at) < ref_date
+
+
+def _entry_is_actionlint(fingerprint: str) -> bool:
+    parts = fingerprint.split("|", 2)
+    return len(parts) >= 2 and parts[1].startswith("actionlint:")
+
+
+def load_baseline(baseline_path: Path | None) -> dict[str, BaselineEntry]:
     if baseline_path is None or not baseline_path.is_file():
-        return set()
+        return {}
     data = json.loads(baseline_path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"Baseline file '{baseline_path}' must contain a JSON object.")
+
+    schema_version = data.get("schema_version", 1)
     entries = data.get("entries", [])
-    return {str(item) for item in entries if isinstance(item, str)}
+    if not isinstance(entries, list):
+        raise ValueError(f"Baseline field 'entries' in '{baseline_path}' must be a list.")
+
+    parsed: dict[str, BaselineEntry] = {}
+    if schema_version == 1:
+        for idx, item in enumerate(entries):
+            if not isinstance(item, str) or not item.strip():
+                raise ValueError(
+                    f"Baseline entry #{idx} in '{baseline_path}' (schema_version 1) "
+                    "must be a non-empty string."
+                )
+            parsed[item] = BaselineEntry(fingerprint=item)
+        return parsed
+
+    if schema_version == 2:
+        for idx, item in enumerate(entries):
+            if not isinstance(item, dict):
+                raise ValueError(
+                    f"Baseline entry #{idx} in '{baseline_path}' (schema_version 2) "
+                    "must be an object with fingerprint, owner, reason, and expires_at."
+                )
+            fingerprint = item.get("fingerprint")
+            owner = item.get("owner")
+            reason = item.get("reason")
+            expires_at = item.get("expires_at")
+            for field_name, field_val in (
+                ("fingerprint", fingerprint),
+                ("owner", owner),
+                ("reason", reason),
+                ("expires_at", expires_at),
+            ):
+                if not isinstance(field_val, str) or not field_val.strip():
+                    raise ValueError(
+                        f"Baseline entry #{idx} in '{baseline_path}' (schema_version 2) "
+                        f"is missing a valid non-empty '{field_name}' string."
+                    )
+            try:
+                parse_iso_expiry_date(expires_at)
+            except ValueError as exc:
+                raise ValueError(
+                    f"Baseline entry #{idx} in '{baseline_path}' has invalid ISO 8601 "
+                    f"expires_at value {expires_at!r}."
+                ) from exc
+            parsed[fingerprint] = BaselineEntry(
+                fingerprint=fingerprint,
+                owner=owner.strip(),
+                reason=reason.strip(),
+                expires_at=expires_at.strip(),
+            )
+        return parsed
+
+    raise ValueError(
+        f"Unsupported baseline schema_version {schema_version!r} in '{baseline_path}'. "
+        "Expected 1 or 2."
+    )
 
 
 def write_baseline(baseline_path: Path, findings: list[Finding], repository_name: str) -> None:
     baseline_path.parent.mkdir(parents=True, exist_ok=True)
-    fingerprints = sorted({f.fingerprint() for f in findings})
+    eligible = [f for f in findings if f.rule not in NON_BASELINABLE_RULES]
+    fingerprints = sorted({f.fingerprint() for f in eligible})
+
+    existing_schema = 1
+    existing_entries: dict[str, BaselineEntry] = {}
+    if baseline_path.is_file():
+        try:
+            raw = json.loads(baseline_path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict) and raw.get("schema_version") == 2:
+                existing_schema = 2
+                existing_entries = load_baseline(baseline_path)
+        except (OSError, ValueError, json.JSONDecodeError):
+            existing_schema = 1
+
+    if existing_schema == 2:
+        entries_payload: list[Any] = [
+            asdict(existing_entries[fp])
+            if fp in existing_entries
+            else {
+                "fingerprint": fp,
+                "owner": "@rafael-arkhe",
+                "reason": "Legacy workflow lint suppression pending remediation.",
+                "expires_at": datetime.now(timezone.utc).date().isoformat(),
+            }
+            for fp in fingerprints
+        ]
+    else:
+        entries_payload = fingerprints
+
     payload = {
-        "schema_version": 1,
+        "schema_version": existing_schema,
         "repository": repository_name,
         "updated_at": datetime.now(timezone.utc).isoformat(),
-        "entries": fingerprints,
+        "entries": entries_payload,
     }
     baseline_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", "utf-8")
 
@@ -995,6 +1117,12 @@ def main() -> int:
         help="Exit non-zero when non-baselined or strict-file findings exist",
     )
     parser.add_argument(
+        "--fail-on-stale-baseline",
+        type=parse_bool,
+        default=False,
+        help="Exit non-zero when baseline entries no longer match any live finding",
+    )
+    parser.add_argument(
         "--report-out",
         default="",
         help="Optional path to write a JSON report",
@@ -1021,6 +1149,7 @@ def main() -> int:
     for wf in workflow_files:
         all_findings.extend(validate_workflow_file(repo_root, wf, cargo_graph=cargo_graph))
 
+    actionlint_ran = (not args.skip_actionlint) and (shutil.which("actionlint") is not None)
     if not args.skip_actionlint:
         all_findings.extend(
             run_actionlint(repo_root, workflow_files, require_actionlint=args.require_actionlint)
@@ -1049,18 +1178,40 @@ def main() -> int:
         print(f"Updated baseline at {baseline_path} with {len(unique_findings)} entries.")
         return 0
 
-    baseline_entries = load_baseline(baseline_path)
+    try:
+        baseline_entries = load_baseline(baseline_path)
+    except (ValueError, json.JSONDecodeError) as exc:
+        print(f"ERROR: Invalid baseline file '{baseline_path}': {exc}", file=sys.stderr)
+        return 1
+
     strict_set = {Path(p).as_posix().lstrip("./") for p in args.strict_files if p.strip()}
+    today = datetime.now(timezone.utc).date()
+
+    expired_entries = sorted(
+        (entry for entry in baseline_entries.values() if is_entry_expired(entry, today=today)),
+        key=lambda e: e.fingerprint,
+    )
+    expired_fingerprints = {entry.fingerprint for entry in expired_entries}
+
+    live_fingerprints = {f.fingerprint() for f in unique_findings}
+    stale_baseline_entries = sorted(
+        fp
+        for fp in baseline_entries
+        if fp not in live_fingerprints and (actionlint_ran or not _entry_is_actionlint(fp))
+    )
 
     regressions: list[Finding] = []
     baselined: list[Finding] = []
     for f in unique_findings:
-        if f.file in strict_set:
+        fp = f.fingerprint()
+        if f.rule in NON_BASELINABLE_RULES or f.file in strict_set:
             regressions.append(f)
-        elif f.fingerprint() in baseline_entries:
+        elif fp in baseline_entries and fp not in expired_fingerprints:
             baselined.append(f)
         else:
             regressions.append(f)
+
+    expired_baseline_payload = [asdict(entry) for entry in expired_entries]
 
     report = {
         "repository": repo_name,
@@ -1071,6 +1222,8 @@ def main() -> int:
         "baselined_findings": len(baselined),
         "regressions": [asdict(f) for f in regressions],
         "baselined": [asdict(f) for f in baselined],
+        "stale_baseline_entries": stale_baseline_entries,
+        "expired_baseline_entries": expired_baseline_payload,
     }
 
     if args.report_out:
@@ -1082,12 +1235,35 @@ def main() -> int:
 
     print(
         f"Workflow validation ({repo_name}): checked {len(workflow_files)} files, "
-        f"{len(regressions)} regression(s), {len(baselined)} baselined warning(s)."
+        f"{len(regressions)} regression(s), {len(baselined)} baselined warning(s), "
+        f"{len(stale_baseline_entries)} stale baseline entry/entries, "
+        f"{len(expired_entries)} expired baseline entry/entries."
     )
     for f in regressions:
         print(f"  ERROR {f.file}:{f.line}:{f.column} [{f.rule}] {f.message}")
 
-    if regressions and args.fail_on_regression:
+    if stale_baseline_entries:
+        level = "ERROR" if args.fail_on_stale_baseline else "NOTICE"
+        print(
+            f"  {level}: {len(stale_baseline_entries)} stale baseline entry/entries no longer "
+            "match any live finding. Prune obsolete entries from "
+            f"{baseline_path or '.github/workflow-lint-baseline.json'}."
+        )
+        for fp in stale_baseline_entries:
+            print(f"    STALE {fp}")
+
+    if expired_entries:
+        print(
+            f"  ERROR: {len(expired_entries)} baseline entry/entries have expired. "
+            "Remediate the underlying workflow issue or renew with justification in "
+            f"{baseline_path or '.github/workflow-lint-baseline.json'}."
+        )
+        for entry in expired_entries:
+            print(f"    EXPIRED ({entry.expires_at}, owner={entry.owner}) {entry.fingerprint}")
+
+    stale_failed = bool(stale_baseline_entries) and args.fail_on_stale_baseline
+    expired_failed = bool(expired_entries)
+    if (regressions and args.fail_on_regression) or stale_failed or expired_failed:
         return 1
     return 0
 

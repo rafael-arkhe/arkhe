@@ -1,31 +1,12 @@
 {
   "schema_version": 1,
-  "repository": "rafael-arkhe/arkhe",
-  "updated_at": "2026-12-15T06:06:54.457290+00:00",
+  "repository": "arkhe",
+  "updated_at": "2026-12-15T13:54:25.980010+00:00",
   "entries": [
-    ".github/workflows/dashboard-a11y.yml|nonexistent-watched-path|Trigger 'pull_request.paths' watches nonexistent path 'arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/shared/clareira_fractal.js' (missing 'arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/shared/clareira_fractal.js').",
-    ".github/workflows/dashboard-a11y.yml|nonexistent-watched-path|Trigger 'pull_request.paths' watches nonexistent path 'arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/v280/dashboard.html' (missing 'arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/v280/dashboard.html').",
-    ".github/workflows/dashboard-a11y.yml|nonexistent-watched-path|Trigger 'pull_request.paths' watches nonexistent path 'arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/v87/clareira_fractal.html' (missing 'arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/v87/clareira_fractal.html').",
-    ".github/workflows/dashboard-a11y.yml|nonexistent-watched-path|Trigger 'pull_request.paths' watches nonexistent path 'arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/v98/clareira_fractal.html' (missing 'arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/v98/clareira_fractal.html').",
-    ".github/workflows/dashboard-a11y.yml|nonexistent-watched-path|Trigger 'pull_request.paths' watches nonexistent path 'arkhe-monorepo/packages/catedral_os/catedral_os/orchestration/v280/dashboard/dash_app.py' (missing 'arkhe-monorepo/packages/catedral_os/catedral_os/orchestration/v280/dashboard/dash_app.py').",
-    ".github/workflows/dashboard-a11y.yml|nonexistent-watched-path|Trigger 'pull_request.paths' watches nonexistent path 'arkhe-monorepo/sophia-v5/dashboard/templates/dashboard.html' (missing 'arkhe-monorepo/sophia-v5/dashboard/templates/dashboard.html').",
-    ".github/workflows/dashboard-a11y.yml|nonexistent-watched-path|Trigger 'push.paths' watches nonexistent path 'arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/shared/clareira_fractal.js' (missing 'arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/shared/clareira_fractal.js').",
-    ".github/workflows/dashboard-a11y.yml|nonexistent-watched-path|Trigger 'push.paths' watches nonexistent path 'arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/v280/dashboard.html' (missing 'arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/v280/dashboard.html').",
-    ".github/workflows/dashboard-a11y.yml|nonexistent-watched-path|Trigger 'push.paths' watches nonexistent path 'arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/v87/clareira_fractal.html' (missing 'arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/v87/clareira_fractal.html').",
-    ".github/workflows/dashboard-a11y.yml|nonexistent-watched-path|Trigger 'push.paths' watches nonexistent path 'arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/v98/clareira_fractal.html' (missing 'arkhe-monorepo/packages/catedral_os/catedral_os/assets/dashboards/v98/clareira_fractal.html').",
-    ".github/workflows/dashboard-a11y.yml|nonexistent-watched-path|Trigger 'push.paths' watches nonexistent path 'arkhe-monorepo/packages/catedral_os/catedral_os/orchestration/v280/dashboard/dash_app.py' (missing 'arkhe-monorepo/packages/catedral_os/catedral_os/orchestration/v280/dashboard/dash_app.py').",
-    ".github/workflows/dashboard-a11y.yml|nonexistent-watched-path|Trigger 'push.paths' watches nonexistent path 'arkhe-monorepo/sophia-v5/dashboard/templates/dashboard.html' (missing 'arkhe-monorepo/sophia-v5/dashboard/templates/dashboard.html').",
-    ".github/workflows/humanoid-proof-conformance.yml|missing-cargo-path-dependency|Trigger 'pull_request.paths' omits local Cargo dependency 'safe-core-monorepo/crates/arkhe-l10n/**' (required by verification/arkhe-proof-release/loader).",
-    ".github/workflows/humanoid-proof-conformance.yml|missing-cargo-path-dependency|Trigger 'pull_request.paths' omits local Cargo dependency 'safe-core-monorepo/crates/arkhe-mmr/**' (required by verification/arkhe-proof-release/verification/crates/arkhe-policy-verify-wasm).",
-    ".github/workflows/humanoid-proof-conformance.yml|missing-cargo-path-dependency|Trigger 'pull_request.paths' omits local Cargo dependency 'safe-core-monorepo/crates/arkhe-pqc-core/**' (required by verification/arkhe-proof-release/verification/crates/arkhe-policy-verify-wasm).",
-    ".github/workflows/humanoid-proof-conformance.yml|missing-cargo-path-dependency|Trigger 'pull_request.paths' omits local Cargo dependency 'safe-core-monorepo/crates/arkhe-verify-primitives/**' (required by verification/arkhe-proof-release/verification/crates/arkhe-policy-verify-wasm).",
-    ".github/workflows/lean-matrix.yml|nonexistent-watched-path|Trigger 'pull_request.paths' watches nonexistent path 'arkhe-rsi-jax/**' (missing 'arkhe-rsi-jax').",
-    ".github/workflows/lean-matrix.yml|nonexistent-watched-path|Trigger 'push.paths' watches nonexistent path 'arkhe-rsi-jax/**' (missing 'arkhe-rsi-jax').",
-    ".github/workflows/ptbr-i18n.yml|missing-script|Job 'ptbr-i18n-check' references missing local script '.i18n-kit/packages/i18n-kit/bin/arkhe-i18n.mjs'.",
-    ".github/workflows/reusable-foundry-lint-and-test.yml|missing-script|Job 'foundry-lint-and-test' references missing local script 'scripts/check_architecture_registry.py'.",
-    ".github/workflows/unified-golden-vectors.yml|missing-cargo-path-dependency|Trigger 'pull_request.paths' omits local Cargo dependency 'safe-core-monorepo/crates/arkhe-l10n/**' (required by safe-core-monorepo/crates/arkhe-verify-wasm).",
-    ".github/workflows/unified-golden-vectors.yml|missing-cargo-path-dependency|Trigger 'push.paths' omits local Cargo dependency 'safe-core-monorepo/crates/arkhe-l10n/**' (required by safe-core-monorepo/crates/arkhe-verify-wasm).",
-    ".github/workflows/web3-security.yml|missing-cargo-path-dependency|Trigger 'pull_request.paths' omits local Cargo dependency 'safe-core-monorepo/crates/arkhe-tee/**' (required by safe-core-monorepo/crates/arkhe-evidence-client, safe-core-monorepo/crates/arkhe-evidence-verify, safe-core-monorepo/crates/arkhe-web3-security).",
-    ".github/workflows/web3-security.yml|missing-cargo-path-dependency|Trigger 'push.paths' omits local Cargo dependency 'safe-core-monorepo/crates/arkhe-tee/**' (required by safe-core-monorepo/crates/arkhe-evidence-client, safe-core-monorepo/crates/arkhe-evidence-verify, safe-core-monorepo/crates/arkhe-web3-security)."
+    ".github/workflows/audit-namespace.yml|missing-script|Job 'namespace-audit' references missing local script 'tools/ci/check_invariants.sh'.",
+    ".github/workflows/workspace-hygiene.yml|nonexistent-watched-path|Trigger 'pull_request.paths' watches nonexistent path 'arkhe-monorepo/Cargo.lock' (missing 'arkhe-monorepo/Cargo.lock').",
+    ".github/workflows/workspace-hygiene.yml|nonexistent-watched-path|Trigger 'pull_request.paths' watches nonexistent path 'arkhe-monorepo/Cargo.toml' (missing 'arkhe-monorepo/Cargo.toml').",
+    ".github/workflows/workspace-hygiene.yml|nonexistent-watched-path|Trigger 'push.paths' watches nonexistent path 'arkhe-monorepo/Cargo.lock' (missing 'arkhe-monorepo/Cargo.lock').",
+    ".github/workflows/workspace-hygiene.yml|nonexistent-watched-path|Trigger 'push.paths' watches nonexistent path 'arkhe-monorepo/Cargo.toml' (missing 'arkhe-monorepo/Cargo.toml')."
   ]
 }
