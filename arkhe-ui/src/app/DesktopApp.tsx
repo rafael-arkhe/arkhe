@@ -50,6 +50,19 @@ function DesktopAppShell() {
     setSelectedGgufModelId(model.id);
   }, []);
 
+  const handleRemoveGgufModel = useCallback((id: string) => {
+    setGgufModels((prev) => {
+      const next = prev.filter((item) => item.id !== id);
+      setSelectedGgufModelId((current) => (current === id ? (next[0]?.id ?? null) : current));
+      return next;
+    });
+  }, []);
+
+  const handleClearGgufModels = useCallback(() => {
+    setGgufModels([]);
+    setSelectedGgufModelId(null);
+  }, []);
+
   const tabs = useMemo<readonly VerifierShellTab<DesktopTab>[]>(
     () => [
       { id: 'ovb', label: catalog.app.ovb.navVerifier, testId: 'nav-tab-ovb' },
@@ -188,6 +201,8 @@ function DesktopAppShell() {
             selectedModelId={selectedGgufModelId}
             onAddOrUpdateModel={handleAddOrUpdateGgufModel}
             onSelectModel={setSelectedGgufModelId}
+            onRemoveModel={handleRemoveGgufModel}
+            onClearModels={handleClearGgufModels}
             defaultTrustRootJson={activeProfile.trustRootJson}
             verifyApi={wasm.kind === 'ready' ? wasm.api : null}
             onOpenTrustRoots={openTrustRoots}
