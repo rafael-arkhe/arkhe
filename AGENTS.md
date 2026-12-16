@@ -45,6 +45,8 @@ Execute localmente na raiz do repositório após alterar `.github/workflows/**` 
 python3 tools/scripts/validate_workflows.py --repo-root . --baseline .github/workflow-lint-baseline.json --fail-on-stale-baseline true
 ```
 
+Ao corrigir um aviso listado em `.github/workflow-lint-baseline.json`, remova a entrada obsoleta manualmente ou execute o validador com `--update-baseline` para podar o baseline antes de abrir o pull request. Entradas estruturadas (`schema_version: 2`, com `fingerprint`, `owner`, `reason` e `expires_at` em formato ISO 8601) falham automaticamente após a data de expiração e devem ser remediadas ou renovadas com justificativa explícita; regras críticas (`yaml-syntax` e `empty-workflow`) não podem ser suprimidas no baseline.
+
 ## Workspaces Rust (`safe-core-monorepo`, `arkhe-monorepo`, raiz, `verification/arkhe-proof-release` e `arkhe-ui/src-tauri`)
 
 Os workspaces `safe-core-monorepo` e `arkhe-monorepo` definem regras compartilhadas de formatação em `rustfmt.toml` e políticas de lint via `[workspace.lints]` no `Cargo.toml` raiz (herdadas por todos os membros via `[lints] workspace = true`).
@@ -95,6 +97,7 @@ Este repositório utiliza o framework [`pre-commit`](https://pre-commit.com/) co
 Workflows de CI:
 - Job `pre-commit-validate` em `.github/workflows/lint-guardrails.yml` (executa `pre-commit validate-config` e verifica fixação por SHA de 40 caracteres em hooks externos).
 - Job `guardrail-audit` em `.github/workflows/guardrail-audit.yml` (reutiliza `.github/workflows/reusable-guardrail-audit.yml` e `tools/scripts/audit_guardrails.py` para validar `Cargo.toml`, `.pre-commit-config.yaml`, fixação por SHA de 40 caracteres, referências de jobs em `AGENTS.md` e paridade entre CI e guardrails locais).
+- Job `guardrail-hub-drift` em `.github/workflows/guardrail-hub-drift.yml` (executa `tools/scripts/check_guardrail_hub_drift.py` em agendamento diário somente leitura para detectar SHAs desatualizados ou `validate_ci_parity: false` nos repositórios vinculados listados em `tools/scripts/guardrail-hub-manifest.json`).
 
 Execute o portão unificado de preflight localmente em um único comando antes de enviar um branch:
 
@@ -102,6 +105,17 @@ Execute o portão unificado de preflight localmente em um único comando antes d
 python3 tools/scripts/guardrail_preflight.py
 # Ou via hook local do pre-commit:
 pre-commit run guardrail-preflight --all-files
+```
+
+Para sincronizar automaticamente a paridade de guardrails Python de CI em um repositório ou verificar drift de SHA do hub nos repositórios vinculados:
+
+```bash
+# Verificar paridade local (sai com código diferente de zero em caso de divergência):
+python3 tools/scripts/sync_guardrail_parity.py --repo-root . --check
+# Gerar/atualizar hooks ausentes em .pre-commit-config.yaml e comandos em AGENTS.md:
+python3 tools/scripts/sync_guardrail_parity.py --repo-root . --write
+# Auditar drift de SHA do hub e flag validate_ci_parity nos repositórios vinculados:
+python3 tools/scripts/check_guardrail_hub_drift.py --repo-root .
 ```
 
 Para executar apenas a auditoria centralizada ou scripts rápidos individuais:
@@ -587,3 +601,26 @@ Para executar a suíte de testes unitários do detector:
 ```bash
 python3 -m unittest tests/test_cargo_affected_changes.py -v
 ```
+
+## Provas Lean de Governança e Validadores Python (`src/Governance`)
+
+Workflow de CI: job `lean-check` em `.github/workflows/governance-lean.yml`. Compila os módulos Lean 4 em `src/Governance/`, audita axiomas e cobertura Lake, executa a matriz C99 de kernels de governança e valida os módulos Python migrados de `arkhe-validators` (`rafael-arkhe/arkhe-chain`, em `python/arkhe-validators/src/arkhe_validators/`) via `ctypes`.
+
+Para reproduzir localmente a etapa de paridade e os testes Python após `lake build` em `src/Governance/` (com `arkhe-validators` clonado em `.arkhe-validators/` ou instalado no ambiente):
+
+```bash
+python3 tools/scripts/sync_params.py --check
+python3 tools/scripts/run_governance_c_matrix.py --check-coverage
+
+ARKHE_LEAN_LIBDIR="$(cd src/Governance && lake env lean --print-libdir)"
+export ARKHE_LEAN_LIBDIR
+export ARKHE_GOVERNANCE_LIB="${PWD}/src/Governance/.lake/build/lib/libgovernance__proofs_Governance.so"
+export PYTHONPATH="${PWD}/.arkhe-validators/python/arkhe-validators/src:${PWD}/.arkhe-validators/python/arkhe-validators/src/arkhe_validators${PYTHONPATH:+:${PYTHONPATH}}"
+
+python3 -m toon_ledger
+python3 -m likelihood_analysis
+python3 -m cluster_client
+python3 -m unittest discover -s tests -p test_governance_validators.py -v
+python3 -m unittest discover -s tests -p test_governance_parity.py -v
+```
+

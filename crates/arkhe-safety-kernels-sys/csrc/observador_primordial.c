@@ -18,8 +18,6 @@
  * CONFIGURAÇÃO INTERNA DO OBSERVADOR
  * ========================================================================== */
 
-#define OBSERVADOR_CONSISTENCY_EPS 1e-9                   /* Tolerância de consistência numérica */
-
 static const CoherenceState OBSERVADOR_FAIL_CLOSED_STATE = {
     .phi_c = 0.0,
     .phi_delta = 1.0,
@@ -28,33 +26,10 @@ static const CoherenceState OBSERVADOR_FAIL_CLOSED_STATE = {
 };
 
 static bool ObservadorPrimordial_IsStateCoherent(const CoherenceState *state) {
-    if (state == NULL) return false;
-    if (!isfinite(state->phi_c) ||
-        !isfinite(state->phi_delta) ||
-        !isfinite(state->ratio) ||
-        !isfinite(state->entropy)) {
+    if (!Coherence_IsWellFormed(state)) {
         return false;
     }
-    if (state->phi_delta <= 0.0 ||
-        state->phi_c < 0.0 ||
-        state->phi_c > state->phi_delta) {
-        return false;
-    }
-    if (state->ratio < ZENO_VETO_THRESHOLD || state->ratio > 1.0) {
-        return false;
-    }
-    if (state->entropy < 0.0 || state->entropy > 1.0) {
-        return false;
-    }
-    double expected_ratio = state->phi_c / state->phi_delta;
-    if (!isfinite(expected_ratio) ||
-        fabs(state->ratio - expected_ratio) > OBSERVADOR_CONSISTENCY_EPS) {
-        return false;
-    }
-    if (fabs(state->entropy - (1.0 - state->ratio)) > OBSERVADOR_CONSISTENCY_EPS) {
-        return false;
-    }
-    return true;
+    return state->ratio >= ZENO_VETO_THRESHOLD;
 }
 
 /* ==========================================================================

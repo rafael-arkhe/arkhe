@@ -400,7 +400,6 @@ describe('Panel ARIA and key-only WASM phase contract', () => {
       },
       attestationError: null,
       attestationJson: '{}',
-      trustRootJson: '[]',
     };
 
     it('supports roving tabIndex, aria-controls/aria-labelledby, arrow/Home/End navigation, and live verdict', () => {
