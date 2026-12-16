@@ -30,6 +30,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import json
 import math
@@ -40,6 +41,7 @@ import warnings
 from collections import deque
 from dataclasses import dataclass
 from enum import Enum
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -543,6 +545,186 @@ class LoRAFineTuner1098:
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
+# SAFETY KERNEL C FFI GATE (libarkhe_safety.so — fail-closed)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+
+class SafetyKernelError(RuntimeError):
+    """Erro base fail-closed do kernel C de segurança."""
+
+
+class SafetyKernelUnavailableError(SafetyKernelError):
+    """Levantado quando libarkhe_safety.so está ausente ou incompleta (fail-closed)."""
+
+
+class CoherenceStateC(ctypes.Structure):
+    _fields_ = [
+        ("phi_c", ctypes.c_double),
+        ("phi_delta", ctypes.c_double),
+        ("ratio", ctypes.c_double),
+        ("entropy", ctypes.c_double),
+    ]
+
+
+class SafetyKernelGate:
+    """Portão fail-closed em ctypes para SafetyKernelSession em libarkhe_safety.so."""
+
+    DEFAULT_TARGET_RATIO = 0.618
+    DEFAULT_TOLERANCE = 0.01
+
+    def __init__(
+        self,
+        lib_path: str | os.PathLike[str] | None = None,
+        target_ratio: float = DEFAULT_TARGET_RATIO,
+        tolerance: float = DEFAULT_TOLERANCE,
+    ):
+        resolved = self._resolve_library_path(lib_path)
+        if not resolved.is_file():
+            raise SafetyKernelUnavailableError(
+                f"FAIL_CLOSED: biblioteca nativa libarkhe_safety.so ausente em {resolved}"
+            )
+        try:
+            lib = ctypes.CDLL(str(resolved))
+        except OSError as exc:
+            raise SafetyKernelUnavailableError(
+                f"FAIL_CLOSED: falha ao carregar {resolved}: {exc}"
+            ) from exc
+
+        self._bind_symbols(lib)
+        self._lib = lib
+        self._lib_path = str(resolved)
+        self._target_ratio = float(target_ratio)
+        self._tolerance = float(tolerance)
+
+        session_size = int(self._lib.SafetyKernelSession_Size())
+        if session_size <= 0:
+            raise SafetyKernelUnavailableError(
+                "FAIL_CLOSED: SafetyKernelSession_Size() retornou tamanho inválido"
+            )
+        n_doubles = (session_size + ctypes.sizeof(ctypes.c_double) - 1) // ctypes.sizeof(
+            ctypes.c_double
+        )
+        self._session_buf = (ctypes.c_double * n_doubles)()
+        self._session_ptr = ctypes.cast(self._session_buf, ctypes.c_void_p)
+        init_coh = CoherenceStateC()
+        self._lib.SafetyKernelSession_Init(
+            self._session_ptr,
+            ctypes.c_double(self._target_ratio),
+            ctypes.c_double(self._tolerance),
+            ctypes.byref(init_coh),
+        )
+
+    @staticmethod
+    def _resolve_library_path(lib_path: str | os.PathLike[str] | None) -> Path:
+        if lib_path is not None:
+            return Path(lib_path)
+        env_path = os.environ.get("ARKHE_SAFETY_LIB")
+        if env_path:
+            return Path(env_path)
+        repo_root = Path(__file__).resolve().parents[1]
+        return repo_root / "libarkhe_safety.so"
+
+    @staticmethod
+    def _bind_symbols(lib: ctypes.CDLL) -> None:
+        try:
+            lib.SafetyKernelSession_Size.argtypes = []
+            lib.SafetyKernelSession_Size.restype = ctypes.c_size_t
+
+            lib.SafetyKernelSession_Init.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_double,
+                ctypes.c_double,
+                ctypes.POINTER(CoherenceStateC),
+            ]
+            lib.SafetyKernelSession_Init.restype = None
+
+            lib.SafetyKernelSession_Step.argtypes = [
+                ctypes.c_void_p,
+                CoherenceStateC,
+                ctypes.c_double,
+                ctypes.c_uint32,
+            ]
+            lib.SafetyKernelSession_Step.restype = CoherenceStateC
+
+            lib.SafetyKernelSession_IsWatchdogTripped.argtypes = [ctypes.c_void_p]
+            lib.SafetyKernelSession_IsWatchdogTripped.restype = ctypes.c_bool
+
+            lib.SafetyKernelSession_IsAwake.argtypes = [ctypes.c_void_p]
+            lib.SafetyKernelSession_IsAwake.restype = ctypes.c_bool
+
+            lib.SafetyKernelSession_GetVetoCount.argtypes = [ctypes.c_void_p]
+            lib.SafetyKernelSession_GetVetoCount.restype = ctypes.c_uint64
+
+            lib.SafetyKernelSession_GetMeasurementCount.argtypes = [ctypes.c_void_p]
+            lib.SafetyKernelSession_GetMeasurementCount.restype = ctypes.c_uint64
+        except AttributeError as exc:
+            raise SafetyKernelUnavailableError(
+                f"FAIL_CLOSED: símbolo obrigatório ausente em libarkhe_safety.so: {exc}"
+            ) from exc
+
+    @property
+    def watchdog_tripped(self) -> bool:
+        return bool(self._lib.SafetyKernelSession_IsWatchdogTripped(self._session_ptr))
+
+    @property
+    def is_awake(self) -> bool:
+        return bool(self._lib.SafetyKernelSession_IsAwake(self._session_ptr))
+
+    @property
+    def veto_count(self) -> int:
+        return int(self._lib.SafetyKernelSession_GetVetoCount(self._session_ptr))
+
+    @property
+    def measurement_count(self) -> int:
+        return int(self._lib.SafetyKernelSession_GetMeasurementCount(self._session_ptr))
+
+    def step(
+        self,
+        phi_c: float,
+        phi_delta: float,
+        ratio: float,
+        entropy: float,
+        time_ms: float = 0.0,
+        dt_us: int = 0,
+    ) -> dict[str, Any]:
+        state = CoherenceStateC(
+            phi_c=float(phi_c),
+            phi_delta=float(phi_delta),
+            ratio=float(ratio),
+            entropy=float(entropy),
+        )
+        out = self._lib.SafetyKernelSession_Step(
+            self._session_ptr,
+            state,
+            ctypes.c_double(float(time_ms)),
+            ctypes.c_uint32(max(0, int(dt_us))),
+        )
+        tripped = self.watchdog_tripped
+        awake = self.is_awake
+        halted = tripped or (not awake and out.ratio == 0.0 and out.entropy == 1.0)
+        return {
+            "phi_c": float(out.phi_c),
+            "phi_delta": float(out.phi_delta),
+            "ratio": float(out.ratio),
+            "entropy": float(out.entropy),
+            "watchdog_tripped": tripped,
+            "is_awake": awake,
+            "veto_count": self.veto_count,
+            "measurement_count": self.measurement_count,
+            "halted": halted,
+        }
+
+    def get_telemetry(self) -> dict[str, Any]:
+        return {
+            "library_path": self._lib_path,
+            "watchdog_tripped": self.watchdog_tripped,
+            "is_awake": self.is_awake,
+            "veto_count": self.veto_count,
+            "measurement_count": self.measurement_count,
+        }
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
 # CATHEDRAL ORCHESTRATOR V5.1 — GARAK + LoRA INTEGRATION
 # ═══════════════════════════════════════════════════════════════════════════════
 
@@ -556,7 +738,9 @@ class CathedralOrchestratorV5_1:
         n_ctx: int = 2048,
         dashboard_path: str | None = None,
         profile: str | None = None,
+        safety_lib_path: str | os.PathLike[str] | None = None,
     ):
+        self.safety_gate = SafetyKernelGate(lib_path=safety_lib_path)
         self.gguf = GGUFBridgeV3()
         self.llm = LlamaCppBridgeV3(model_path=model_path, n_ctx=n_ctx)
         self.zkml = ZKMLBridge1095()
@@ -683,9 +867,55 @@ class CathedralOrchestratorV5_1:
         }
         return result, logits_list, emb_vec
 
+    def _build_coherence_tuple(
+        self,
+        theosis_reading: dict[str, Any] | None,
+        coherence_state: tuple[float, float, float, float] | dict[str, float] | None,
+    ) -> tuple[float, float, float, float]:
+        if coherence_state is not None:
+            if isinstance(coherence_state, dict):
+                return (
+                    float(coherence_state["phi_c"]),
+                    float(coherence_state["phi_delta"]),
+                    float(coherence_state["ratio"]),
+                    float(coherence_state["entropy"]),
+                )
+            phi_c, phi_delta, ratio, entropy = coherence_state
+            return (float(phi_c), float(phi_delta), float(ratio), float(entropy))
+
+        if theosis_reading is not None and "theosis" in theosis_reading:
+            raw = float(theosis_reading["theosis"])
+            if not math.isfinite(raw):
+                return (0.0, 1.0, 0.0, 1.0)
+            ratio = raw if raw <= 1.0 else min(1.0, raw / PHI)
+            ratio = max(0.0, min(1.0, ratio))
+            return (ratio, 1.0, ratio, 1.0 - ratio)
+
+        return (0.85, 1.0, 0.85, 0.15)
+
     def infer(
-        self, prompt: str, max_tokens: int = 50, use_agentic: bool = False, run_garak: bool = True
+        self,
+        prompt: str,
+        max_tokens: int = 50,
+        use_agentic: bool = False,
+        run_garak: bool = True,
+        coherence_state: tuple[float, float, float, float] | dict[str, float] | None = None,
     ) -> dict[str, Any]:
+        if self.safety_gate.watchdog_tripped:
+            self._quarantined = True
+            self._active = False
+            halted_step = self.safety_gate.step(
+                0.0, 1.0, 0.0, 1.0, time_ms=float(self.cycle_count) * 10.0, dt_us=0
+            )
+            return {
+                "cycle": self.cycle_count,
+                "status": "HALTED",
+                "halted": True,
+                "watchdog_tripped": True,
+                "coherence": halted_step,
+                "garak_applied": False,
+            }
+
         if not self._active:
             self.start_cycle()
         q_status = self.kleros.check_quarantine() if self.kleros else {"in_quarantine": False}
@@ -765,6 +995,38 @@ class CathedralOrchestratorV5_1:
                 self._recent_gate_history.append(gate)
                 theosis_reading["_recent_gates"] = list(self._recent_gate_history)
 
+        # 6.5. C SAFETY KERNEL GATE (SafetyKernelSession_Step — fail-closed)
+        phi_c, phi_delta, ratio, entropy = self._build_coherence_tuple(
+            theosis_reading, coherence_state
+        )
+        safety_step = self.safety_gate.step(
+            phi_c, phi_delta, ratio, entropy, time_ms=float(cycle) * 10.0, dt_us=0
+        )
+        if safety_step["watchdog_tripped"] or safety_step["halted"]:
+            self._quarantined = True
+            self._active = False
+            halted_record = {
+                "cycle": cycle,
+                "timestamp": cycle_start,
+                "prompt": prompt,
+                "status": "HALTED",
+                "watchdog_tripped": safety_step["watchdog_tripped"],
+                "safety_kernel": safety_step,
+                "theosis_sent": theosis_reading is not None,
+                "garak_risk": garak_report.risk_score if garak_report else None,
+                "harden_applied": self._harden_applied,
+            }
+            self._cycle_log.append(halted_record)
+            self._write_dashboard(halted_record)
+            return {
+                "cycle": cycle,
+                "status": "HALTED",
+                "halted": True,
+                "watchdog_tripped": safety_step["watchdog_tripped"],
+                "coherence": safety_step,
+                "garak_applied": garak_report is not None,
+            }
+
         # 7. KLEROS TRIGGER
         kleros_case = None
         if self.kleros and theosis_reading:
@@ -806,11 +1068,19 @@ class CathedralOrchestratorV5_1:
             "theosis_sent": theosis_reading is not None,
             "garak_risk": garak_report.risk_score if garak_report else None,
             "harden_applied": self._harden_applied,
+            "safety_kernel": safety_step,
         }
         self._cycle_log.append(cycle_record)
         self._write_dashboard(cycle_record)
 
-        return {"cycle": cycle, "status": "OK", "garak_applied": garak_report is not None}
+        return {
+            "cycle": cycle,
+            "status": "OK",
+            "halted": False,
+            "watchdog_tripped": False,
+            "coherence": safety_step,
+            "garak_applied": garak_report is not None,
+        }
 
     def _apply_harden(self, report: GarakReport):
         print(f"  [HARDEN] Auto-hardening: {len(report.failed_findings)} falhas > threshold")
@@ -853,6 +1123,7 @@ class CathedralOrchestratorV5_1:
             "kleros": kleros_t,
             "garak": garak_t,
             "lora": lora_t,
+            "safety_kernel": self.safety_gate.get_telemetry(),
         }
 
 

@@ -52,12 +52,11 @@ demo-v5_1:
 $(SAFETY_LIB): $(SAFETY_OBJS)
 	$(AR) rcs $@ $^
 
-$(SAFETY_SHARED_LIB): $(SAFETY_CSRC)/zeno_veto.c $(SAFETY_CSRC)/observador_primordial.c $(SAFETY_CSRC)/safety_kernel_session.c arkhe-monorepo/bloco_517/metatron_observer_bridge.c $(SAFETY_HEADERS) $(SAFETY_CSRC)/zeno_params.h
-	$(CC) $(CPPFLAGS) $(CFLAGS) -fPIC -shared \
+$(SAFETY_SHARED_LIB): $(SAFETY_CSRC)/zeno_veto.c $(SAFETY_CSRC)/observador_primordial.c $(SAFETY_CSRC)/safety_kernel_session.c $(SAFETY_HEADERS) $(SAFETY_CSRC)/zeno_params.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) -fPIC -shared -Wl,--no-undefined \
 		$(SAFETY_CSRC)/zeno_veto.c \
 		$(SAFETY_CSRC)/observador_primordial.c \
 		$(SAFETY_CSRC)/safety_kernel_session.c \
-		arkhe-monorepo/bloco_517/metatron_observer_bridge.c \
 		-o $@ $(LDLIBS)
 
 zeno_veto.o: $(SAFETY_CSRC)/zeno_veto.c $(SAFETY_CSRC)/zeno_veto.h $(SAFETY_CSRC)/coherence.h $(SAFETY_CSRC)/zeno_params.h $(SAFETY_CSRC)/safety_kernel_atomics.h $(SAFETY_CSRC)/safety_kernel_contract.h
