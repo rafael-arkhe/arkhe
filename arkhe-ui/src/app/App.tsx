@@ -116,7 +116,7 @@ function AppShell() {
         onOpenTrustRoots={openTrustRoots}
         trustRootTriggerRef={topbarTriggerRef}
       >
-        <TabPanel value="ovb" keepMounted={mode !== 'legacy-json'}>
+        <TabPanel value="ovb">
           <OvbVerifierPanel
             wasm={wasm}
             onOpenTrustRoots={openTrustRoots}

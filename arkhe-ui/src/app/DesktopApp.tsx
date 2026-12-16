@@ -155,7 +155,7 @@ function DesktopAppShell() {
         trustRootTriggerRef={topbarTriggerRef}
         dataTestId="desktop-app"
       >
-        <TabPanel value="ovb" keepMounted={activeTab !== 'legacy-json'}>
+        <TabPanel value="ovb">
           <OvbVerifierPanel
             wasm={wasm}
             onOpenTrustRoots={openTrustRoots}
