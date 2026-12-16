@@ -11,20 +11,20 @@
  */
 import {
   initSync,
-  inspect_gguf_prefix,
+  sha256_hex,
   tamper_ovb_receipt_byte,
   validate_trust_root,
   verify_attestation,
   verify_ovb_bundle_with_locale,
   verify_ovb_bundle_with_trust_root,
 } from '@arkhe/verify-wasm';
+import { inspectGgufPrefixBytes } from './gguf-prefix-parser';
 import {
   type AttestationReport,
   DEFAULT_EPHEMERAL_TIMEOUT_MS,
   extractTransferableBuffers,
   type GgufPrefixInspection,
   type OvbVerificationReport,
-  parseGgufPrefixInspection,
   parseOvbReport,
   parseReport,
   parseTrustRootValidation,
@@ -94,11 +94,10 @@ function syncApi(): SyncVerifyApi {
     tamperOvbReceiptByte: (bundleBytes, receiptIndex) =>
       tamper_ovb_receipt_byte(bundleBytes, receiptIndex),
     inspectGgufPrefix: (prefixBytes, totalFileBytes) =>
-      parseGgufPrefixInspection(
-        inspect_gguf_prefix(
-          prefixBytes,
-          BigInt(Number.isFinite(totalFileBytes) ? Math.max(0, Math.floor(totalFileBytes)) : 0),
-        ),
+      inspectGgufPrefixBytes(
+        prefixBytes,
+        Number.isFinite(totalFileBytes) ? Math.max(0, Math.floor(totalFileBytes)) : 0,
+        sha256_hex,
       ),
   };
 }

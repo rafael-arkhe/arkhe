@@ -19,7 +19,6 @@ use crate::attestation::{
     attestation_subject_hex as subject_hex_inner, verify_attestation_inner, AttestationReport,
 };
 use crate::encoding::{decode_fixed_hex, decode_hex, TrustRoot, WitnessJson};
-use crate::gguf::inspect_gguf_prefix_inner;
 use crate::hash::{
     blake3_hex as blake3_hex_inner, sha256_hex as sha256_hex_inner, verify_blake3_inner,
     verify_sha256_inner,
@@ -580,23 +579,6 @@ pub fn verify_ovb_bundle_with_locale(
 #[wasm_bindgen]
 pub fn tamper_ovb_receipt_byte(bundle_bytes: &[u8], receipt_index: usize) -> Vec<u8> {
     tamper_ovb_receipt_byte_inner(bundle_bytes, receipt_index).unwrap_or_default()
-}
-
-/// Inspeciona o cabeçalho de 24 bytes e os metadados KV limitados de um prefixo
-/// GGUF em memória, devolvendo um payload JSON `GgufPrefixInspection` sem lançar
-/// exceções JavaScript.
-#[wasm_bindgen]
-pub fn inspect_gguf_prefix(prefix_bytes: &[u8], total_file_bytes: u64) -> String {
-    let report = inspect_gguf_prefix_inner(prefix_bytes, total_file_bytes);
-    match serde_json::to_string(&report) {
-        Ok(json) => json,
-        Err(err) => format!(
-            "{{\"bytes\":{},\"inspection_scope\":\"prefix_only\",\"digest_hex\":null,\"header\":{{\"ok\":false,\"magic_ok\":false,\"available_bytes\":{},\"version\":null,\"tensor_count\":null,\"metadata_kv_count\":null,\"error\":\"falha ao serializar a inspeção GGUF: {}\"}},\"metadata_entries\":[],\"metadata_truncated\":false,\"metadata_error\":null}}",
-            total_file_bytes,
-            prefix_bytes.len(),
-            err.to_string().replace('"', "'")
-        ),
-    }
 }
 
 fn render_ovb_report(report: &OvbVerificationReport, locale: arkhe_l10n::Locale) -> String {

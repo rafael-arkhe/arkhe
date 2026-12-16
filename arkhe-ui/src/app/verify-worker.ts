@@ -8,7 +8,6 @@
  * operações criptográficas fora da thread principal da UI.
  */
 import initVerifyGlue, {
-  inspect_gguf_prefix,
   sha256_hex,
   tamper_ovb_receipt_byte,
   validate_trust_root,
@@ -16,6 +15,7 @@ import initVerifyGlue, {
   verify_ovb_bundle_with_locale,
   verify_ovb_bundle_with_trust_root,
 } from '@arkhe/verify-wasm';
+import { inspectGgufPrefixBytes } from './gguf-prefix-parser';
 import {
   extractTransferableBuffers,
   formatWorkerError,
@@ -170,15 +170,14 @@ export function createVerifyWorkerHandler(
       }
 
       if (request.type === 'inspect-gguf-prefix') {
-        if (!deps.inspectGgufPrefix) {
-          throw new Error('Inspecionador de modelos GGUF não está configurado no worker.');
-        }
         const safeTotal = Number.isFinite(request.totalFileBytes)
           ? Math.max(0, Math.floor(request.totalFileBytes))
           : request.prefixBytes.byteLength;
-        let inspection = parseGgufPrefixInspection(
-          deps.inspectGgufPrefix(request.prefixBytes, BigInt(safeTotal)),
-        );
+        let inspection = deps.inspectGgufPrefix
+          ? parseGgufPrefixInspection(
+              deps.inspectGgufPrefix(request.prefixBytes, BigInt(safeTotal)),
+            )
+          : inspectGgufPrefixBytes(request.prefixBytes, safeTotal, deps.sha256Hex);
         if (
           inspection.digest_hex === null &&
           request.fullFileInput !== undefined &&
@@ -245,7 +244,6 @@ if (workerScope !== null) {
     verifyOvbBundleWithLocale: verify_ovb_bundle_with_locale,
     tamperOvbReceiptByte: tamper_ovb_receipt_byte,
     validateTrustRoot: validate_trust_root,
-    inspectGgufPrefix: inspect_gguf_prefix,
     sha256Hex: sha256_hex,
     postMessage: (message, transfer) => {
       if (transfer && transfer.length > 0) {
