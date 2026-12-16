@@ -37,7 +37,6 @@ on:
       - "tools/scripts/sync_zeno_params.py"
       - "agi_params.json"
       - "tools/scripts/sync_agi_params.py"
-      - "arkhe-rsi-jax/**"
       - "safe-core-monorepo/crates/arkhe-rsi/**"
       - ".github/workflows/lean-matrix.yml"
       - "tools/scripts/check_lean_ci_coverage.py"
@@ -59,7 +58,6 @@ on:
       - "tools/scripts/sync_zeno_params.py"
       - "agi_params.json"
       - "tools/scripts/sync_agi_params.py"
-      - "arkhe-rsi-jax/**"
       - "safe-core-monorepo/crates/arkhe-rsi/**"
       - ".github/workflows/lean-matrix.yml"
       - "tools/scripts/check_lean_ci_coverage.py"
@@ -142,7 +140,7 @@ jobs:
       - name: Verify AGI manifest parity (Lean, Python, Rust)
         run: |
           set -euo pipefail
-          python3 tools/scripts/sync_agi_params.py --check
+          python3 tools/scripts/sync_agi_params.py --check --skip-external-rsi
 
   build:
     name: Build & Audit (${{ matrix.path }})
@@ -224,7 +222,7 @@ jobs:
         if: matrix.path == 'lean-llm-agi'
         run: |
           set -euo pipefail
-          python3 "${GITHUB_WORKSPACE}/tools/scripts/sync_agi_params.py" --check
+          python3 "${GITHUB_WORKSPACE}/tools/scripts/sync_agi_params.py" --check --skip-external-rsi
           python3 "${GITHUB_WORKSPACE}/tools/scripts/check_lean_bridge_verdict_parity.py"
           test -f .lake/build/lib/libllm__agi_AGIKernel.a
           test -f .lake/build/lib/libllm__agi_AGIKernel.so

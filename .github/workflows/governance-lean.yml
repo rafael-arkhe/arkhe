@@ -42,10 +42,10 @@ on:
       - "tools/scripts/sync_params.py"
       - "tools/scripts/sync_zeno_params.py"
       - "tools/scripts/sync_agi_params.py"
-      - "governance_validators.py"
-      - "cluster_client.py"
+      - "tools/governance_py/**"
       - "tests/governance/**"
       - "tests/test_governance_parity.py"
+      - "tests/test_governance_validators.py"
       - "tests/test_sync_params.py"
   pull_request:
     branches: [main]
@@ -83,10 +83,10 @@ on:
       - "tools/scripts/sync_params.py"
       - "tools/scripts/sync_zeno_params.py"
       - "tools/scripts/sync_agi_params.py"
-      - "governance_validators.py"
-      - "cluster_client.py"
+      - "tools/governance_py/**"
       - "tests/governance/**"
       - "tests/test_governance_parity.py"
+      - "tests/test_governance_validators.py"
       - "tests/test_sync_params.py"
 
 concurrency:
@@ -109,7 +109,7 @@ jobs:
       - name: Verify unified parameter sync, declarative wiring, and C kernel manifest coverage
         run: |
           set -euo pipefail
-          python3 tools/scripts/sync_params.py --check
+          python3 tools/scripts/sync_params.py --check --skip-external-rsi
           python3 tools/scripts/run_governance_c_matrix.py --check-coverage
 
       - name: Block axiom, sorry, admit, and vacuous True theorems
@@ -147,10 +147,14 @@ jobs:
             --lean-libdir "${LEAN_LIBDIR}" \
             --gov-lib "${GOV_LIB}"
 
-      - name: Run Lean-C governance parity suite
+      - name: Run Python ctypes validator selftests, parity suite, and integration tests
+        env:
+          PYTHONPATH: tools/governance_py
         run: |
           set -euo pipefail
-          # Root Python validator scripts (toon_ledger.py, likelihood_analysis.py,
-          # cluster_client.py, governance_validators.py) were migrated to
-          # rafael-arkhe/arkhe-chain (python/arkhe-validators/) in commit 8064460a.
+          python3 tools/governance_py/toon_ledger.py
+          python3 tools/governance_py/likelihood_analysis.py
+          python3 tools/governance_py/cluster_client.py
+          python3 tools/governance_py/thermodynamics_simulator.py
+          python3 -m unittest discover -s tests -p test_governance_validators.py -v
           python3 -m unittest discover -s tests -p test_governance_parity.py -v
