@@ -71,6 +71,9 @@ _ENGLISH_TO_KEY: dict[str, str] = {
     "forbidden": "http.forbidden",
     "bad request": "http.bad_request",
 }
+for _key, _translations in ERROR_CATALOG.items():
+    for _text in _translations.values():
+        _ENGLISH_TO_KEY[_text.strip().lower().rstrip(".")] = _key
 
 _STATUS_DEFAULT_KEY: dict[int, str] = {
     400: "http.bad_request",

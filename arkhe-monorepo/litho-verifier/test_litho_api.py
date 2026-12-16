@@ -490,7 +490,10 @@ class TestLithoApiLimitsAndCleanup(unittest.TestCase):
                     files=[("file", "large.txt", b"A" * (12 * 1024 * 1024), "text/plain")],
                 )
                 self.assertEqual(status, 413)
-                self.assertEqual(json.loads(body)["detail"], "Payload too large")
+                self.assertEqual(
+                    json.loads(body)["detail"],
+                    "Corpo da requisição excede o limite permitido.",
+                )
                 self.assertEqual(set(os.listdir(tmp_dir)) - before_files, set())
 
     def test_oversized_equipment_file_cleans_up_both_temp_files(self):
@@ -512,7 +515,10 @@ class TestLithoApiLimitsAndCleanup(unittest.TestCase):
                     ],
                 )
                 self.assertEqual(status, 413)
-                self.assertEqual(json.loads(body)["detail"], "Payload too large")
+                self.assertEqual(
+                    json.loads(body)["detail"],
+                    "Corpo da requisição excede o limite permitido.",
+                )
                 self.assertEqual(set(os.listdir(tmp_dir)) - before_files, set())
 
     def test_validate_json_payload_limits_rejected_with_413(self):
@@ -525,7 +531,10 @@ class TestLithoApiLimitsAndCleanup(unittest.TestCase):
                     {"text": "A" * (litho_api.MAX_SPEC_BYTES + 1)},
                 )
                 self.assertEqual(status_text, 413)
-                self.assertEqual(json.loads(body_text)["detail"], "Payload too large")
+                self.assertEqual(
+                    json.loads(body_text)["detail"],
+                    "Corpo da requisição excede o limite permitido.",
+                )
 
                 status_equip, body_equip = self._post_json_raw(
                     "/validate",
@@ -535,7 +544,10 @@ class TestLithoApiLimitsAndCleanup(unittest.TestCase):
                     },
                 )
                 self.assertEqual(status_equip, 413)
-                self.assertEqual(json.loads(body_equip)["detail"], "Payload too large")
+                self.assertEqual(
+                    json.loads(body_equip)["detail"],
+                    "Corpo da requisição excede o limite permitido.",
+                )
 
                 status_tol, body_tol = self._post_json_raw(
                     "/validate",
@@ -545,7 +557,10 @@ class TestLithoApiLimitsAndCleanup(unittest.TestCase):
                     },
                 )
                 self.assertEqual(status_tol, 413)
-                self.assertEqual(json.loads(body_tol)["detail"], "Payload too large")
+                self.assertEqual(
+                    json.loads(body_tol)["detail"],
+                    "Corpo da requisição excede o limite permitido.",
+                )
 
                 self.assertEqual(set(os.listdir(tmp_dir)) - before_files, set())
 
@@ -567,7 +582,10 @@ class TestLithoApiLimitsAndCleanup(unittest.TestCase):
                     },
                 )
                 self.assertEqual(status_json, 500)
-                self.assertEqual(json.loads(body_json)["detail"], "Internal validation error")
+                self.assertEqual(
+                    json.loads(body_json)["detail"],
+                    "Erro interno durante a validação.",
+                )
                 self.assertNotIn(secret_msg, body_json)
                 self.assertEqual(set(os.listdir(tmp_dir)) - before_files, set())
 
@@ -585,7 +603,10 @@ class TestLithoApiLimitsAndCleanup(unittest.TestCase):
                     ],
                 )
                 self.assertEqual(status_file, 500)
-                self.assertEqual(json.loads(body_file)["detail"], "Internal validation error")
+                self.assertEqual(
+                    json.loads(body_file)["detail"],
+                    "Erro interno durante a validação.",
+                )
                 self.assertNotIn(secret_msg, body_file)
                 self.assertEqual(set(os.listdir(tmp_dir)) - before_files, set())
 

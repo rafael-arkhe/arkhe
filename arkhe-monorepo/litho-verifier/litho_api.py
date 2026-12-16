@@ -14,9 +14,15 @@ import hashlib
 import json
 import logging
 import os
+import sys
 import tempfile
 from pathlib import Path
 
+_SHARED_DIR = Path(__file__).resolve().parents[1] / "shared"
+if str(_SHARED_DIR) not in sys.path:
+    sys.path.insert(0, str(_SHARED_DIR))
+
+import http_l10n
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 
@@ -57,7 +63,10 @@ async def _save_upload_to_temp(upload: UploadFile, max_bytes: int, suffix: str) 
                     break
                 total += len(chunk)
                 if total > max_bytes:
-                    raise HTTPException(status_code=413, detail="Payload too large")
+                    raise HTTPException(
+                        status_code=413,
+                        detail=http_l10n.localized_detail("http.payload_too_large"),
+                    )
                 f.write(chunk)
         return tmp_path
     except BaseException:
@@ -71,6 +80,7 @@ app = FastAPI(
     description="Validação automática de especificações de litografia 3D",
     version="3.1.0",
 )
+http_l10n.install_http_l10n(app)
 
 
 class ValidateRequest(BaseModel):
@@ -108,19 +118,28 @@ async def validate(request: ValidateRequest):
     tol_file: Path | None = None
     try:
         if len(request.text.encode("utf-8")) > MAX_SPEC_BYTES:
-            raise HTTPException(status_code=413, detail="Payload too large")
+            raise HTTPException(
+                status_code=413,
+                detail=http_l10n.localized_detail("http.payload_too_large"),
+            )
 
         equip_json: str | None = None
         if request.equipment_db:
             equip_json = json.dumps(request.equipment_db)
             if len(equip_json.encode("utf-8")) > MAX_JSON_BYTES:
-                raise HTTPException(status_code=413, detail="Payload too large")
+                raise HTTPException(
+                    status_code=413,
+                    detail=http_l10n.localized_detail("http.payload_too_large"),
+                )
 
         tol_json: str | None = None
         if request.tolerances:
             tol_json = json.dumps(request.tolerances)
             if len(tol_json.encode("utf-8")) > MAX_JSON_BYTES:
-                raise HTTPException(status_code=413, detail="Payload too large")
+                raise HTTPException(
+                    status_code=413,
+                    detail=http_l10n.localized_detail("http.payload_too_large"),
+                )
 
         with tempfile.NamedTemporaryFile(
             mode="w", suffix=".txt", delete=False, encoding="utf-8"
@@ -154,7 +173,10 @@ async def validate(request: ValidateRequest):
         raise
     except Exception:
         logger.exception("Erro interno ao validar texto")
-        raise HTTPException(status_code=500, detail="Internal validation error")
+        raise HTTPException(
+            status_code=500,
+            detail=http_l10n.localized_detail("http.internal_validation_error"),
+        )
     finally:
         if tmp_path is not None:
             tmp_path.unlink(missing_ok=True)
@@ -191,7 +213,10 @@ async def validate_file(
         raise
     except Exception:
         logger.exception("Erro interno ao validar arquivo")
-        raise HTTPException(status_code=500, detail="Internal validation error")
+        raise HTTPException(
+            status_code=500,
+            detail=http_l10n.localized_detail("http.internal_validation_error"),
+        )
     finally:
         if tmp_path is not None:
             tmp_path.unlink(missing_ok=True)

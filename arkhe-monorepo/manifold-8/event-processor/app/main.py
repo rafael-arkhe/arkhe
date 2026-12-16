@@ -12,11 +12,17 @@ Endpoints:
 import json
 import os
 import sys
+from pathlib import Path
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+_APP_DIR = Path(__file__).resolve().parent
+_SHARED_DIR = _APP_DIR.parents[2] / "shared"
+for _p in (str(_APP_DIR), str(_SHARED_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 from typing import Any
 
+import http_l10n
 from core.verbal_chemistry import VerbalStatement
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
@@ -44,15 +50,22 @@ class BodySizeLimitMiddleware:
         self._max_body_bytes = max_body_bytes
 
     @staticmethod
-    async def _send_json_error(send: Any, status: int, detail: str) -> None:
-        body = json.dumps({"detail": detail}).encode("utf-8")
+    async def _send_json_error(
+        send: Any, status: int, detail_key: str, locale: str = http_l10n.DEFAULT_LOCALE
+    ) -> None:
+        localized = http_l10n.localized_detail(detail_key, locale)
+        body = json.dumps(
+            {"detail": localized, "message": localized}, ensure_ascii=False
+        ).encode("utf-8")
         await send(
             {
                 "type": "http.response.start",
                 "status": status,
                 "headers": [
-                    (b"content-type", b"application/json"),
+                    (b"content-type", b"application/json; charset=utf-8"),
                     (b"content-length", str(len(body)).encode("ascii")),
+                    (b"content-language", locale.encode("ascii")),
+                    (b"vary", b"Accept-Language"),
                 ],
             }
         )
@@ -63,6 +76,7 @@ class BodySizeLimitMiddleware:
             await self.app(scope, receive, send)
             return
 
+        locale = http_l10n.resolve_locale_from_scope(scope)
         max_bytes = (
             self._max_body_bytes if self._max_body_bytes is not None else get_max_body_bytes()
         )
@@ -72,16 +86,16 @@ class BodySizeLimitMiddleware:
             if name.lower() == b"content-length"
         ]
         if len(content_length_values) > 1:
-            await self._send_json_error(send, 400, "Invalid Content-Length header")
+            await self._send_json_error(send, 400, "http.invalid_content_length", locale)
             return
         if len(content_length_values) == 1:
             try:
                 parse_content_length(content_length_values[0], max_bytes)
             except InvalidContentLengthError:
-                await self._send_json_error(send, 400, "Invalid Content-Length header")
+                await self._send_json_error(send, 400, "http.invalid_content_length", locale)
                 return
             except PayloadTooLargeError:
-                await self._send_json_error(send, 413, "Request body too large")
+                await self._send_json_error(send, 413, "http.payload_too_large", locale)
                 return
 
         bytes_received = 0
@@ -113,7 +127,7 @@ class BodySizeLimitMiddleware:
             body_too_large = True
 
         if body_too_large and not response_started:
-            await self._send_json_error(send, 413, "Request body too large")
+            await self._send_json_error(send, 413, "http.payload_too_large", locale)
 
 
 def require_bearer_auth(authorization: str | None = Header(default=None)) -> None:
@@ -121,13 +135,14 @@ def require_bearer_auth(authorization: str | None = Header(default=None)) -> Non
     if not verify_bearer_token(authorization):
         raise HTTPException(
             status_code=401,
-            detail="Unauthorized",
+            detail=http_l10n.localized_detail("http.unauthorized"),
             headers={"WWW-Authenticate": "Bearer"},
         )
 
 
 app = FastAPI(title="Arkhe Event Processor 8.1", version="8.1")
 app.add_middleware(BodySizeLimitMiddleware)
+http_l10n.install_http_l10n(app)
 
 _bridge = ArkheBridge()
 _processor = VerbalEventProcessor()
@@ -161,7 +176,9 @@ def verbal_analyze(req: AnalyzeRequest) -> dict[str, Any]:
     except Exception:
         logger.exception("Falha ao analisar texto")
         metrics_manager.record_error("verbal_analyze", "analysis")
-        raise HTTPException(status_code=500, detail="Internal server error")
+        raise HTTPException(
+            status_code=500, detail=http_l10n.localized_detail("http.internal_error")
+        )
 
 
 @app.post("/events", dependencies=[Depends(require_bearer_auth)])
