@@ -62,6 +62,10 @@ export interface InspectGgufOptions {
   catalog?: MessageCatalog;
 }
 
+export interface PickGgufOptions {
+  catalog?: MessageCatalog;
+}
+
 /**
  * O cabeçalho lido dos bytes do modelo — espelho de
  * `arkhe_verify::gguf::GgufHeaderReport`.

@@ -16,6 +16,10 @@ export interface ActiveTrustRootStripProps {
   onOpenTrustRoots?: () => void;
   /** Optional fallback trust root JSON when rendered outside `TrustRootProvider`. */
   fallbackTrustRootJson?: string;
+  /** Marks the global profile strip as muted when a per-model override is active. */
+  overridden?: boolean;
+  /** Optional custom label prefix (e.g. "Global profile (overridden):"). */
+  labelOverride?: string;
   testIdPrefix?: string;
 }
 

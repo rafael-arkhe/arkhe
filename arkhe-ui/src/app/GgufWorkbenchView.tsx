@@ -60,6 +60,11 @@ import type { VerifyApi } from './verify-adapter';
 const STREAMING_THRESHOLD_BYTES = 256 * 1024 * 1024;
 const DIAG_SLOT_MARKER = '__ARKHE_DIAG_SLOT__';
 
+export interface GgufVerifiedSnapshot {
+  attestationJson: string;
+  trustRootJson: string;
+}
+
 export interface GgufSessionModel {
   id: string;
   inspection: ModelInspection;
@@ -67,6 +72,9 @@ export interface GgufSessionModel {
   attestationError: string | null;
   attestationJson: string;
   trustRootJson: string;
+  trustRootOverrideJson?: string | null;
+  trustRootOverrideSource?: string | null;
+  verifiedSnapshot?: GgufVerifiedSnapshot | null;
 }
 
 export interface GgufWorkbenchViewProps {
@@ -74,6 +82,8 @@ export interface GgufWorkbenchViewProps {
   selectedModelId: string | null;
   onAddOrUpdateModel: (model: GgufSessionModel) => void;
   onSelectModel: (id: string) => void;
+  onRemoveModel?: (id: string) => void;
+  onClearModels?: () => void;
   defaultTrustRootJson: string;
   /** Optional WASM verifier API for validating the active trust root profile in the summary strip. */
   verifyApi?: VerifyApi | null;
