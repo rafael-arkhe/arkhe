@@ -11,6 +11,31 @@ repository.workspace = true
 name = "arkhe-mcp"
 path = "src/main.rs"
 
+[features]
+default = ["core"]
+# Ferramentas canônicas de verificação offline delegadas a `arkhe-verify`.
+core = []
+# Transporte Streamable HTTP com autenticação JWT/Bearer configurável (sem Postgres nem cobrança).
+http = [
+    "dep:axum",
+    "dep:base64",
+    "dep:hmac",
+    "dep:http",
+    "dep:sha2-hmac",
+    "dep:subtle",
+    "dep:tokio-util",
+    "rmcp/transport-streamable-http-server",
+    "rmcp/transport-streamable-http-server-session",
+]
+# Ferramentas opcionais de proveniência on-chain via `ChainProvenanceProvider`.
+chain = []
+# Ferramentas opcionais de preflight/ancoragem Solana via `SolanaPreflightProvider`.
+solana = []
+# Ferramentas opcionais de runtime OS via `OsRuntimeProvider`.
+os = []
+# Habilita todos os módulos opcionais e transporte HTTP.
+full = ["core", "http", "chain", "solana", "os"]
+
 [dependencies]
 arkhe-l10n = { path = "../arkhe-l10n" }
 # A verificação vem inteira da casca nativa: `arkhe-verify` reexporta os tipos
@@ -18,6 +43,12 @@ arkhe-l10n = { path = "../arkhe-l10n" }
 # funções da fachada. Esta crate não depende de `arkhe-verify-wasm` — quem já
 # fala com o core é o `arkhe-verify`.
 arkhe-verify = { path = "../arkhe-verify" }
+async-trait = { workspace = true }
+axum = { version = "0.8", optional = true }
+base64 = { version = "0.22", optional = true }
+clap = { workspace = true }
+hmac = { version = "0.12", optional = true }
+http = { version = "1", optional = true }
 # O SDK oficial Rust do MCP (github.com/modelcontextprotocol/rust-sdk).
 #
 # Versão: o requisito está declarado como `3.2` (`^3.2` ⇒ `>=3.2.0, <4.0.0`).
@@ -45,11 +76,14 @@ rmcp = { version = "3.2", features = [
 schemars = { version = "1.0", features = ["derive"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2-hmac = { package = "sha2", version = "0.10", optional = true }
+subtle = { workspace = true, optional = true }
 # `rt-multi-thread` não está nas features do workspace (que traz `rt`, `macros`,
 # `sync`, `time`, `fs`, `process`): o `#[tokio::main]` do binário usa o runtime
 # multi-thread por default. `io-std`/`io-util`, de que o transporte stdio do
 # `rmcp` precisa, vêm ligadas pela própria dependência do `rmcp` no tokio.
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+tokio-util = { version = "0.7", optional = true }
 
 [dev-dependencies]
 # As fixtures são *provas de verdade*, produzidas pelos mesmos crates que o

@@ -87,7 +87,13 @@
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 
+#[cfg(feature = "http")]
+pub mod auth;
+pub mod providers;
 pub mod server;
 pub mod tools;
 
+#[cfg(feature = "http")]
+pub use auth::{AuthError, AuthenticatedCaller, HttpAuthConfig};
+pub use providers::{ChainProvenanceProvider, OsRuntimeProvider, SolanaPreflightProvider};
 pub use server::ArkheMcp;

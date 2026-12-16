@@ -47,6 +47,8 @@
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 
+#[cfg(feature = "policy")]
+pub mod absence;
 #[cfg(feature = "agi-invariants")]
 pub mod agi_invariants;
 pub mod attestation;
@@ -63,10 +65,16 @@ pub mod ovb;
 pub mod policy;
 pub mod pqc;
 pub mod quorum;
+pub mod receipt;
 pub mod set;
 pub mod signature;
 pub mod wasm;
 
+#[cfg(feature = "policy")]
+pub use absence::{
+    compute_absence_record_hash, verify_absence_inner, AbsenceVerdict, ExpectationSpec,
+    ABSENCE_PROFILE, ABSENCE_VERSION,
+};
 #[cfg(feature = "agi-invariants")]
 pub use agi_invariants::{
     fixed_point_scale, kill_switch_allows_actuation, kill_switch_decide_reserve,

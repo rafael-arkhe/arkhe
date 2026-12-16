@@ -22,12 +22,48 @@
 //! normal do serviço.
 
 use arkhe_mcp::ArkheMcp;
+use clap::{Parser, ValueEnum};
 use rmcp::transport::stdio;
 use rmcp::ServiceExt;
 
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum TransportMode {
+    Stdio,
+    #[cfg(feature = "http")]
+    Http,
+}
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "arkhe-mcp",
+    about = "Servidor MCP unificado do ecossistema Arkhe"
+)]
+struct Cli {
+    /// Transporte MCP a utilizar (`stdio` padrão; `http` quando compilado com feature `http`).
+    #[arg(long, value_enum, default_value_t = TransportMode::Stdio)]
+    transport: TransportMode,
+
+    /// Endereço de bind para transporte Streamable HTTP.
+    #[cfg(feature = "http")]
+    #[arg(long, default_value = "127.0.0.1:8080")]
+    bind: String,
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let service = ArkheMcp::new().serve(stdio()).await?;
-    service.waiting().await?;
+    let cli = Cli::parse();
+    match cli.transport {
+        TransportMode::Stdio => {
+            let service = ArkheMcp::new().serve(stdio()).await?;
+            service.waiting().await?;
+        }
+        #[cfg(feature = "http")]
+        TransportMode::Http => {
+            let auth = arkhe_mcp::HttpAuthConfig::from_env().map_err(|e| e.0)?;
+            let router = arkhe_mcp::server::http_router(ArkheMcp::new(), auth);
+            let listener = tokio::net::TcpListener::bind(&cli.bind).await?;
+            axum::serve(listener, router).await?;
+        }
+    }
     Ok(())
 }

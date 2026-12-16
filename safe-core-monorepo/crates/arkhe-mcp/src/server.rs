@@ -25,6 +25,8 @@
 //! `structured_content`, então o agente lê os mesmos campos nos dois casos.
 
 use std::borrow::Cow;
+use std::fmt;
+use std::sync::Arc;
 
 use arkhe_l10n::{t_for, Locale};
 use rmcp::handler::server::router::tool::ToolRouter;
@@ -36,31 +38,96 @@ use rmcp::model::{
 };
 use rmcp::service::RequestContext;
 use rmcp::{tool, tool_router, ErrorData as McpError, RoleServer, ServerHandler};
+#[cfg(any(feature = "chain", feature = "solana", feature = "os"))]
+use serde_json::{json, Value};
 
+use crate::providers::{ChainProvenanceProvider, OsRuntimeProvider, SolanaPreflightProvider};
 use crate::tools::{
     self, AttestationArgs, ConsistencyArgs, InclusionArgs, MlDsa65SignatureArgs, RekorSetArgs,
     Sha256Args, SignatureArgs, SuiteSignatureArgs, ToolOutcome,
 };
 
-/// O servidor MCP do Arkhe.
+/// Argumento genérico JSON encaminhado a provedores de domínio opcionais.
+#[cfg(any(feature = "chain", feature = "solana", feature = "os"))]
+#[derive(Debug, Clone, serde::Deserialize, schemars::JsonSchema)]
+pub struct DomainPayloadArgs {
+    /// Carga útil estruturada encaminhada diretamente ao provedor de domínio.
+    pub payload: Value,
+}
+
+/// Argumento para consulta de evidência no runtime OS por digest BLAKE3.
+#[cfg(feature = "os")]
+#[derive(Debug, Clone, serde::Deserialize, schemars::JsonSchema)]
+pub struct OsEvidenceArgs {
+    /// Digest BLAKE3 em 64 caracteres hexadecimais.
+    pub digest: String,
+}
+
+/// O servidor MCP unificado do Arkhe.
 ///
-/// Um tipo sem estado, e isso é deliberado: as ferramentas são funções
-/// puras sobre os argumentos — não há sessão, cache nem acúmulo entre chamadas.
-/// Verificar duas vezes a mesma prova dá a mesma resposta, e uma chamada não
-/// pode influenciar a seguinte.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct ArkheMcp;
+/// No perfil padrão (`core`), todas as ferramentas são funções puras delegadas a
+/// [`arkhe_verify`] sem estado nem dependências externas de rede/banco.
+/// Quando as features opcionais (`chain`, `solana`, `os`) estão habilitadas,
+/// provedores de domínio podem ser injetados via builder sem acoplar este crate
+/// a Postgres, cobrança ou SDKs específicos.
+#[derive(Clone, Default)]
+pub struct ArkheMcp {
+    chain_provider: Option<Arc<dyn ChainProvenanceProvider>>,
+    solana_provider: Option<Arc<dyn SolanaPreflightProvider>>,
+    os_provider: Option<Arc<dyn OsRuntimeProvider>>,
+}
+
+impl fmt::Debug for ArkheMcp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ArkheMcp")
+            .field("chain_provider", &self.chain_provider.is_some())
+            .field("solana_provider", &self.solana_provider.is_some())
+            .field("os_provider", &self.os_provider.is_some())
+            .finish()
+    }
+}
 
 impl ArkheMcp {
-    /// Um servidor com as ferramentas registradas.
-    pub const fn new() -> Self {
-        Self
+    /// Um servidor com as ferramentas registradas e sem provedores externos acoplados.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Registra o provedor de proveniência on-chain (`arkhe-chain`).
+    pub fn with_chain_provider(mut self, provider: Arc<dyn ChainProvenanceProvider>) -> Self {
+        self.chain_provider = Some(provider);
+        self
+    }
+
+    /// Registra o provedor de preflight/ancoragem Solana (`arkhe-solana`).
+    pub fn with_solana_provider(mut self, provider: Arc<dyn SolanaPreflightProvider>) -> Self {
+        self.solana_provider = Some(provider);
+        self
+    }
+
+    /// Registra o provedor de runtime OS (`arkhe-os`).
+    pub fn with_os_provider(mut self, provider: Arc<dyn OsRuntimeProvider>) -> Self {
+        self.os_provider = Some(provider);
+        self
     }
 
     /// Constrói o roteador de ferramentas com descrições localizadas dinamicamente
     /// a partir do catálogo `arkhe-l10n` para o `locale` informado.
     pub fn localized_tool_router(locale: Locale) -> ToolRouter<Self> {
+        #[allow(unused_mut)]
         let mut router = Self::tool_router();
+        #[cfg(feature = "chain")]
+        {
+            router += Self::chain_tool_router();
+        }
+        #[cfg(feature = "solana")]
+        {
+            router += Self::solana_tool_router();
+        }
+        #[cfg(feature = "os")]
+        {
+            router += Self::os_tool_router();
+        }
         let descriptions = [
             ("arkhe_verify_sha256", "mcp.tool.verify_sha256.description"),
             (
@@ -231,6 +298,228 @@ impl ArkheMcp {
     }
 }
 
+#[cfg(feature = "chain")]
+#[tool_router(router = chain_tool_router)]
+impl ArkheMcp {
+    /// Verifica um recibo de proveniência via `ChainProvenanceProvider`.
+    #[tool(
+        description = "Verifica um recibo de proveniência on-chain delegando ao ChainProvenanceProvider configurado."
+    )]
+    async fn verify_receipt(
+        &self,
+        Parameters(args): Parameters<DomainPayloadArgs>,
+    ) -> CallToolResult {
+        match &self.chain_provider {
+            Some(provider) => provider_result(provider.verify_receipt(args.payload).await),
+            None => provider_unconfigured("chain", "verify_receipt"),
+        }
+    }
+
+    /// Verifica inclusão `AKG-MMR-v2` via `ChainProvenanceProvider`.
+    #[tool(
+        description = "Verifica uma prova de inclusão AKG-MMR-v2 delegando ao ChainProvenanceProvider configurado."
+    )]
+    async fn verify_mmr(&self, Parameters(args): Parameters<DomainPayloadArgs>) -> CallToolResult {
+        match &self.chain_provider {
+            Some(provider) => provider_result(provider.verify_mmr(args.payload).await),
+            None => provider_unconfigured("chain", "verify_mmr"),
+        }
+    }
+
+    /// Verifica declaração C2PA offline via `ChainProvenanceProvider`.
+    #[tool(
+        description = "Verifica uma assinatura de declaração C2PA delegando ao ChainProvenanceProvider configurado."
+    )]
+    async fn verify_c2pa_claim_signature(
+        &self,
+        Parameters(args): Parameters<DomainPayloadArgs>,
+    ) -> CallToolResult {
+        match &self.chain_provider {
+            Some(provider) => {
+                provider_result(provider.verify_c2pa_claim_signature(args.payload).await)
+            }
+            None => provider_unconfigured("chain", "verify_c2pa_claim_signature"),
+        }
+    }
+
+    /// Verifica digest/canonicalização de artefato via `ChainProvenanceProvider`.
+    #[tool(
+        description = "Calcula digest BLAKE3 ou canonicaliza metadados de artefato delegando ao ChainProvenanceProvider configurado."
+    )]
+    async fn verify_artifact(
+        &self,
+        Parameters(args): Parameters<DomainPayloadArgs>,
+    ) -> CallToolResult {
+        match &self.chain_provider {
+            Some(provider) => provider_result(provider.verify_artifact(args.payload).await),
+            None => provider_unconfigured("chain", "verify_artifact"),
+        }
+    }
+}
+
+#[cfg(feature = "solana")]
+#[tool_router(router = solana_tool_router)]
+impl ArkheMcp {
+    /// Verifica proveniência Solana via `SolanaPreflightProvider`.
+    #[tool(
+        description = "Verifica proveniência de artefato Solana delegando ao SolanaPreflightProvider configurado."
+    )]
+    async fn verify_provenance(
+        &self,
+        Parameters(args): Parameters<DomainPayloadArgs>,
+    ) -> CallToolResult {
+        match &self.solana_provider {
+            Some(provider) => provider_result(provider.verify_provenance(args.payload).await),
+            None => provider_unconfigured("solana", "verify_provenance"),
+        }
+    }
+
+    /// Verifica transação de ancoragem Solana via `SolanaPreflightProvider`.
+    #[tool(
+        description = "Verifica uma transação de ancoragem Solana delegando ao SolanaPreflightProvider configurado."
+    )]
+    async fn verify_anchor_transaction(
+        &self,
+        Parameters(args): Parameters<DomainPayloadArgs>,
+    ) -> CallToolResult {
+        match &self.solana_provider {
+            Some(provider) => {
+                provider_result(provider.verify_anchor_transaction(args.payload).await)
+            }
+            None => provider_unconfigured("solana", "verify_anchor_transaction"),
+        }
+    }
+
+    /// Consulta status de royalties Solana via `SolanaPreflightProvider`.
+    #[tool(
+        description = "Consulta o status de royalties e reconciliação Solana delegando ao SolanaPreflightProvider configurado."
+    )]
+    async fn get_royalty_status(
+        &self,
+        Parameters(args): Parameters<DomainPayloadArgs>,
+    ) -> CallToolResult {
+        match &self.solana_provider {
+            Some(provider) => provider_result(provider.get_royalty_status(args.payload).await),
+            None => provider_unconfigured("solana", "get_royalty_status"),
+        }
+    }
+
+    /// Consulta evidência de runtime Solana via `SolanaPreflightProvider`.
+    #[tool(
+        description = "Consulta evidência de runtime por digest delegando ao SolanaPreflightProvider configurado."
+    )]
+    async fn get_runtime_evidence(
+        &self,
+        Parameters(args): Parameters<DomainPayloadArgs>,
+    ) -> CallToolResult {
+        match &self.solana_provider {
+            Some(provider) => provider_result(provider.get_runtime_evidence(args.payload).await),
+            None => provider_unconfigured("solana", "get_runtime_evidence"),
+        }
+    }
+}
+
+#[cfg(feature = "os")]
+#[tool_router(router = os_tool_router)]
+impl ArkheMcp {
+    /// Consulta status de runtime do sistema operacional via `OsRuntimeProvider`.
+    #[tool(
+        description = "Consulta o estado de saúde do runtime do sistema operacional delegando ao OsRuntimeProvider configurado."
+    )]
+    async fn arkhe_os_status(&self) -> CallToolResult {
+        match &self.os_provider {
+            Some(provider) => provider_result(provider.status().await),
+            None => provider_unconfigured("os", "arkhe_os_status"),
+        }
+    }
+
+    /// Submete trabalho governado ao runtime OS via `OsRuntimeProvider`.
+    #[tool(
+        description = "Submete trabalho governado ao runtime OS delegando ao OsRuntimeProvider configurado."
+    )]
+    async fn arkhe_os_submit_work(
+        &self,
+        Parameters(args): Parameters<DomainPayloadArgs>,
+    ) -> CallToolResult {
+        match &self.os_provider {
+            Some(provider) => provider_result(provider.submit_work(args.payload).await),
+            None => provider_unconfigured("os", "arkhe_os_submit_work"),
+        }
+    }
+
+    /// Consulta evidência no runtime OS por digest BLAKE3 via `OsRuntimeProvider`.
+    #[tool(
+        description = "Consulta evidência no runtime OS por digest BLAKE3 delegando ao OsRuntimeProvider configurado."
+    )]
+    async fn arkhe_os_get_evidence(
+        &self,
+        Parameters(args): Parameters<OsEvidenceArgs>,
+    ) -> CallToolResult {
+        match &self.os_provider {
+            Some(provider) => provider_result(provider.get_evidence(&args.digest).await),
+            None => provider_unconfigured("os", "arkhe_os_get_evidence"),
+        }
+    }
+}
+
+#[cfg(any(feature = "chain", feature = "solana", feature = "os"))]
+fn provider_result(res: Result<Value, String>) -> CallToolResult {
+    match res {
+        Ok(value) => CallToolResult::structured(value),
+        Err(err) => CallToolResult::structured_error(json!({
+            "ok": false,
+            "stage": "provider",
+            "error": err,
+        })),
+    }
+}
+
+#[cfg(any(feature = "chain", feature = "solana", feature = "os"))]
+fn provider_unconfigured(domain: &str, tool_name: &str) -> CallToolResult {
+    CallToolResult::structured_error(json!({
+        "ok": false,
+        "stage": "provider",
+        "domain": domain,
+        "tool": tool_name,
+        "error": format!("FAIL_CLOSED: provedor de domínio `{domain}` não configurado para `{tool_name}`"),
+    }))
+}
+
+/// Constrói o roteador Axum Streamable HTTP do `arkhe-mcp` protegido por autenticação
+/// JWT/Bearer fail-closed em `/mcp` e sonda de saúde em `/healthz`.
+#[cfg(feature = "http")]
+pub fn http_router(server: ArkheMcp, auth: crate::auth::HttpAuthConfig) -> axum::Router {
+    use axum::{middleware, routing::get, Router};
+    use rmcp::transport::streamable_http_server::{
+        session::local::LocalSessionManager, StreamableHttpServerConfig, StreamableHttpService,
+    };
+    use tokio_util::sync::CancellationToken;
+
+    let service_server = server.clone();
+    let mut http_config = StreamableHttpServerConfig::default();
+    http_config.cancellation_token = CancellationToken::new();
+    let mcp_service = StreamableHttpService::new(
+        move || Ok(service_server.clone()),
+        LocalSessionManager::default().into(),
+        http_config,
+    );
+
+    let protected =
+        Router::new()
+            .nest_service("/mcp", mcp_service)
+            .layer(middleware::from_fn_with_state(
+                Arc::new(auth),
+                crate::auth::auth_middleware,
+            ));
+
+    Router::new()
+        .route(
+            "/healthz",
+            get(|| async { axum::Json(serde_json::json!({ "ok": true, "service": "arkhe-mcp" })) }),
+        )
+        .merge(protected)
+}
+
 impl ServerHandler for ArkheMcp {
     fn get_info(&self) -> ServerConfig {
         Self::server_info_for(Locale::from_env())
@@ -312,10 +601,19 @@ mod tests {
             .collect();
         names.sort();
 
+        #[cfg(not(any(feature = "chain", feature = "solana", feature = "os")))]
         assert_eq!(
             names, TOOLS,
-            "o roteador tem de publicar exatamente estas quatro ferramentas"
+            "o roteador padrão tem de publicar exatamente as ferramentas core"
         );
+
+        #[cfg(any(feature = "chain", feature = "solana", feature = "os"))]
+        for core_tool in TOOLS {
+            assert!(
+                names.iter().any(|n| n == core_tool),
+                "ferramenta core `{core_tool}` deve permanecer registrada com provedores opcionais"
+            );
+        }
     }
 
     #[test]
@@ -409,7 +707,7 @@ mod tests {
 
     #[test]
     fn the_handler_advertises_the_tools_capability() {
-        let info = ArkheMcp.get_info();
+        let info = ArkheMcp::new().get_info();
 
         assert!(
             info.capabilities.tools.is_some(),
@@ -419,6 +717,50 @@ mod tests {
         assert!(
             info.instructions.is_some(),
             "as instruções viajam no handshake e dizem como ler os dois tipos de resposta"
+        );
+    }
+
+    #[cfg(all(feature = "chain", feature = "solana", feature = "os"))]
+    #[tokio::test]
+    async fn domain_tools_fail_closed_without_provider_and_delegate_when_configured() {
+        use async_trait::async_trait;
+
+        struct StubChain;
+        #[async_trait]
+        impl ChainProvenanceProvider for StubChain {
+            async fn verify_receipt(&self, request: Value) -> Result<Value, String> {
+                Ok(json!({ "ok": true, "provider": "chain", "echo": request }))
+            }
+            async fn verify_mmr(&self, request: Value) -> Result<Value, String> {
+                Ok(json!({ "ok": true, "tool": "verify_mmr", "echo": request }))
+            }
+            async fn verify_c2pa_claim_signature(&self, request: Value) -> Result<Value, String> {
+                Ok(json!({ "ok": true, "tool": "verify_c2pa_claim_signature", "echo": request }))
+            }
+            async fn verify_artifact(&self, request: Value) -> Result<Value, String> {
+                Ok(json!({ "ok": true, "tool": "verify_artifact", "echo": request }))
+            }
+        }
+
+        let unconfigured = ArkheMcp::new();
+        let err = unconfigured
+            .verify_receipt(Parameters(DomainPayloadArgs { payload: json!({}) }))
+            .await;
+        assert_eq!(err.is_error, Some(true));
+
+        let configured = ArkheMcp::new().with_chain_provider(Arc::new(StubChain));
+        let ok = configured
+            .verify_receipt(Parameters(DomainPayloadArgs {
+                payload: json!({ "id": "rcpt-1" }),
+            }))
+            .await;
+        assert_ne!(ok.is_error, Some(true));
+        assert_eq!(
+            ok.structured_content
+                .as_ref()
+                .and_then(|v| v.get("provider"))
+                .and_then(Value::as_str),
+            Some("chain")
         );
     }
 

@@ -671,6 +671,52 @@ pub fn verify_policy_request(request_json: &str, trusted_context_json: &str) -> 
     crate::policy::evaluate_policy_bytes(request_json.as_bytes(), trusted_context_json.as_bytes())
 }
 
+/// Verifica um registro de ausência (`arkhe-absence@1`) em modo fail-closed, retornando JSON
+/// estruturado sem lançar exceções JavaScript.
+#[cfg(feature = "policy")]
+#[wasm_bindgen]
+pub fn verify_absence(
+    expectation_json: &str,
+    window_index: u64,
+    record_hash: &str,
+    now_unix: u64,
+) -> String {
+    let spec: crate::absence::ExpectationSpec = match serde_json::from_str(expectation_json) {
+        Ok(s) => s,
+        Err(err) => {
+            return serde_json::json!({
+                "ok": false,
+                "status": "REJECTED",
+                "error": format!("expectation_json inválido: {err}"),
+            })
+            .to_string();
+        }
+    };
+    match crate::absence::verify_absence_inner(&spec, window_index, record_hash, now_unix) {
+        Ok(verdict) => serde_json::to_string(&verdict)
+            .unwrap_or_else(|_| r#"{"ok":false,"status":"REJECTED"}"#.to_string()),
+        Err(err) => serde_json::json!({
+            "ok": false,
+            "status": "REJECTED",
+            "error": err,
+        })
+        .to_string(),
+    }
+}
+
+/// Decodifica e verifica um `ReceiptEnvelope` binário sob política PQC estrita delegando a
+/// `arkhe-verify-primitives`, retornando JSON estruturado sem lançar exceções JavaScript.
+#[wasm_bindgen]
+pub fn verify_receipt_envelope(envelope_bytes: &[u8], public_key: &[u8]) -> String {
+    let report = crate::receipt::verify_receipt_envelope_bytes(
+        envelope_bytes,
+        public_key,
+        &arkhe_verify_primitives::SuitePolicy::mldsa65_only(),
+    );
+    serde_json::to_string(&report)
+        .unwrap_or_else(|_| r#"{"ok":false,"error":"falha ao serializar relatório"}"#.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
