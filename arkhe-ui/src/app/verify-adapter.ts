@@ -40,7 +40,6 @@ import {
 import type { VerifyCallOptions } from './verify-worker-pool';
 import {
   createWorkerVerifyApi,
-  type GgufStreamOptions,
   loadVerify as loadSupervisedVerify,
   type VerifyApi,
   type VerifyRequestOptions,
@@ -51,12 +50,8 @@ import {
 export type {
   AttestationReport,
   GgufAttestationReport,
-  GgufBindingMode,
   GgufHeaderReport,
-  GgufMetadataEntry,
-  GgufSha256Report,
   GgufStreamInspection,
-  GgufStreamProgress,
   OvbBundleInput,
   OvbPhaseKey,
   OvbPhaseReport,
@@ -64,13 +59,7 @@ export type {
   TrustRootValidation,
 } from './verify-protocol';
 export type { VerifyCallOptions } from './verify-worker-pool';
-export {
-  createWorkerVerifyApi,
-  type GgufStreamOptions,
-  type VerifyApi,
-  type VerifyRequestOptions,
-  type WorkerLike,
-};
+export { createWorkerVerifyApi, type VerifyApi, type VerifyRequestOptions, type WorkerLike };
 
 /** O que o verificador síncrono (`initVerifyFromBytes`, testes Node) expõe. */
 export interface SyncVerifyApi {

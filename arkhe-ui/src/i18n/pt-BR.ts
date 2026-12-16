@@ -1001,6 +1001,16 @@ export const PT_BR: MessageCatalog = {
       footerLocalOnly: 'Verificação 100% local · Zero bytes enviados pela rede',
       footerSessionOnly: 'Histórico mantido apenas em memória nesta sessão',
       footerChunkInfo: 'Leitura em streaming de 64 KiB',
+      footerWebChunkInfo: 'Leitura em streaming WASM de 4 MiB',
+      streamingProgressLabel: (processed: string, total: string, percent: number) =>
+        `Calculando SHA-256 em streaming… ${processed} / ${total} (${percent}%)`,
+      cancelStreamingButton: 'Cancelar',
+      loadSampleModelButton: 'Carregar modelo de exemplo',
+      exportToolbarAriaLabel: 'Exportar relatório GGUF',
+      exportJsonButton: 'Exportar JSON',
+      exportCsvButton: 'Exportar CSV',
+      exportSarifButton: 'Exportar SARIF',
+      exportPrintButton: 'Imprimir',
     },
   },
   intake: {

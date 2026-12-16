@@ -62,7 +62,6 @@ import {
 
 export type {
   GgufAttestationReport,
-  GgufBindingMode,
   GgufHeaderReport,
   GgufMetadataEntry,
   GgufSha256Report,

@@ -2,6 +2,7 @@ import { TabPanel, useLiveAnnouncer, useLocale } from '@arkhe/ui';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { ActiveTrustRootStrip } from './ActiveTrustRootStrip';
+import { type GgufSessionModel, GgufWorkbenchView } from './GgufWorkbenchView';
 import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
 import { TrustRootDrawer } from './TrustRootDrawer';
 import { TrustRootProvider, useOptionalTrustRoots, useTrustRoots } from './TrustRootProvider';
@@ -10,7 +11,7 @@ import { LegacyAttestationPanel } from './verification/LegacyAttestationPanel';
 import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
 import { useWasmVerifier } from './verification/shared-ui';
 
-type VerifierMode = 'ovb' | 'legacy-json';
+type VerifierMode = 'ovb' | 'gguf' | 'legacy-json';
 
 function AppShell() {
   const { catalog } = useLocale();
@@ -18,6 +19,8 @@ function AppShell() {
   const { announce } = useLiveAnnouncer();
   const [mode, setMode] = useState<VerifierMode>('ovb');
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [ggufModels, setGgufModels] = useState<GgufSessionModel[]>([]);
+  const [selectedGgufModelId, setSelectedGgufModelId] = useState<string | null>(null);
   const topbarTriggerRef = useRef<HTMLButtonElement | null>(null);
   const { wasm, onRetryWasm, onRestartVerifier } = useWasmVerifier();
 
@@ -29,21 +32,48 @@ function AppShell() {
     setDrawerOpen(false);
   }, []);
 
+  const handleAddOrUpdateGgufModel = useCallback((model: GgufSessionModel) => {
+    setGgufModels((prev) => {
+      const idx = prev.findIndex((item) => item.id === model.id);
+      if (idx === -1) {
+        return [model, ...prev];
+      }
+      const next = [...prev];
+      next[idx] = model;
+      return next;
+    });
+    setSelectedGgufModelId(model.id);
+  }, []);
+
   useEffect(() => {
     document.title =
-      mode === 'legacy-json' ? catalog.app.documentTitles.legacy : catalog.app.documentTitles.ovb;
+      mode === 'gguf'
+        ? catalog.app.documentTitles.gguf
+        : mode === 'legacy-json'
+          ? catalog.app.documentTitles.legacy
+          : catalog.app.documentTitles.ovb;
   }, [mode, catalog]);
 
   const tabs = useMemo<readonly VerifierShellTab<VerifierMode>[]>(
     () => [
       { id: 'ovb', label: catalog.app.ovb.navVerifier, testId: 'nav-tab-ovb' },
+      { id: 'gguf', label: catalog.app.workflows.gguf.navLabel, testId: 'nav-tab-gguf' },
       { id: 'legacy-json', label: catalog.app.ovb.navSwitchMode, testId: 'nav-tab-legacy-json' },
     ],
-    [catalog.app.ovb.navSwitchMode, catalog.app.ovb.navVerifier],
+    [
+      catalog.app.ovb.navSwitchMode,
+      catalog.app.ovb.navVerifier,
+      catalog.app.workflows.gguf.navLabel,
+    ],
   );
 
   const headerCopy = useMemo(() => {
     switch (mode) {
+      case 'gguf':
+        return {
+          title: catalog.app.workflows.gguf.title,
+          subtitle: catalog.app.workflows.gguf.lede,
+        };
       case 'legacy-json':
         return {
           title: catalog.app.workflows.verify.title,
@@ -59,6 +89,8 @@ function AppShell() {
     mode,
     catalog.app.ovb.subtitle,
     catalog.app.ovb.title,
+    catalog.app.workflows.gguf.lede,
+    catalog.app.workflows.gguf.title,
     catalog.app.workflows.verify.lede,
     catalog.app.workflows.verify.title,
   ]);
@@ -112,12 +144,24 @@ function AppShell() {
         onOpenTrustRoots={openTrustRoots}
         trustRootTriggerRef={topbarTriggerRef}
       >
-        <TabPanel value="ovb" keepMounted={mode !== 'legacy-json'}>
+        <TabPanel value="ovb" keepMounted={mode !== 'legacy-json' && mode !== 'gguf'}>
           <OvbVerifierPanel
             wasm={wasm}
             onOpenTrustRoots={openTrustRoots}
             onRestartVerifier={onRestartVerifier}
             onAnnounceResult={announce}
+          />
+        </TabPanel>
+
+        <TabPanel value="gguf">
+          <GgufWorkbenchView
+            models={ggufModels}
+            selectedModelId={selectedGgufModelId}
+            onAddOrUpdateModel={handleAddOrUpdateGgufModel}
+            onSelectModel={setSelectedGgufModelId}
+            defaultTrustRootJson={activeProfile.trustRootJson}
+            verifyApi={wasm.kind === 'ready' ? wasm.api : null}
+            onOpenTrustRoots={openTrustRoots}
           />
         </TabPanel>
 

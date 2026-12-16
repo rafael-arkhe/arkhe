@@ -982,6 +982,16 @@ export const EN: MessageCatalog = {
       footerLocalOnly: '100% local verification · Zero bytes sent over the network',
       footerSessionOnly: 'Session model history kept in memory only',
       footerChunkInfo: '64 KiB streaming pass',
+      footerWebChunkInfo: '4 MiB WASM streaming pass',
+      streamingProgressLabel: (processed: string, total: string, percent: number) =>
+        `Streaming SHA-256… ${processed} / ${total} (${percent}%)`,
+      cancelStreamingButton: 'Cancel',
+      loadSampleModelButton: 'Load sample model',
+      exportToolbarAriaLabel: 'Export GGUF report',
+      exportJsonButton: 'Export JSON',
+      exportCsvButton: 'Export CSV',
+      exportSarifButton: 'Export SARIF',
+      exportPrintButton: 'Print',
     },
   },
   intake: {

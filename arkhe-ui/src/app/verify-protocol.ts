@@ -619,7 +619,8 @@ export function parseGgufStreamInspection(reportJson: string): GgufStreamInspect
  */
 export function parseGgufAttestationReport(reportJson: string): GgufAttestationReport {
   const raw = JSON.parse(reportJson) as Record<string, unknown>;
-  const rawLink = raw.link && typeof raw.link === 'object' ? (raw.link as Record<string, unknown>) : null;
+  const rawLink =
+    raw.link && typeof raw.link === 'object' ? (raw.link as Record<string, unknown>) : null;
   const link: GgufSha256Report | null = rawLink
     ? {
         ok: rawLink.ok === true,
@@ -670,4 +671,3 @@ export function parseGgufAttestationReport(reportJson: string): GgufAttestationR
     error: typeof raw.error === 'string' ? raw.error : null,
   };
 }
-

@@ -778,6 +778,19 @@ export interface MessageCatalog {
       readonly footerLocalOnly: string;
       readonly footerSessionOnly: string;
       readonly footerChunkInfo: string;
+      readonly footerWebChunkInfo: string;
+      readonly streamingProgressLabel: (
+        processed: string,
+        total: string,
+        percent: number,
+      ) => string;
+      readonly cancelStreamingButton: string;
+      readonly loadSampleModelButton: string;
+      readonly exportToolbarAriaLabel: string;
+      readonly exportJsonButton: string;
+      readonly exportCsvButton: string;
+      readonly exportSarifButton: string;
+      readonly exportPrintButton: string;
     };
   };
   readonly intake: {

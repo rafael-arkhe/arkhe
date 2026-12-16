@@ -68,7 +68,10 @@ export function createVerifyWorkerHandler(
 ): (request: VerifyWorkerRequest) => Promise<void> {
   let initialized = false;
   let initializing: Promise<void> | null = null;
-  const activeStreams = new Map<number, { inspector: GgufStreamInspectorLike; totalBytes: number }>();
+  const activeStreams = new Map<
+    number,
+    { inspector: GgufStreamInspectorLike; totalBytes: number }
+  >();
 
   const releaseStream = (id: number) => {
     const entry = activeStreams.get(id);
