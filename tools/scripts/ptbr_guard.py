@@ -1275,6 +1275,267 @@ def check_docs_language(
     return findings, metrics
 
 
+HTTP_L10N_TEST_DIR_PARTS = {
+    "tests",
+    "test",
+    "__tests__",
+    "benches",
+    "examples",
+    "fixtures",
+    "mocks",
+    "spec",
+    "specs",
+    "quarantine",
+}
+HTTP_L10N_SOURCE_EXTS = {".rs", ".py", ".js", ".cjs", ".mjs", ".ts"}
+HTTP_L10N_IGNORED_FILES = {
+    "tools/scripts/ptbr_guard.py",
+    "arkhe-monorepo/shared/http_l10n.py",
+    "kernel/arkhe-http-l10n/src/lib.rs",
+    "orchestration/arkhe-runtime/src/http_error.rs",
+}
+HTTP_L10N_LOG_LINE_RE = re.compile(
+    r"\b(?:tracing::(?:error|warn|info|debug|trace)!|log::(?:error|warn|info|debug)!|"
+    r"eprintln!|println!|logger\.(?:exception|error|warning|info|debug)|"
+    r"logging\.(?:exception|error|warning|info|debug)|console\.(?:error|warn|log))\b"
+)
+RUST_JSON_ERROR_RE = re.compile(
+    r"""Json\s*\(\s*(?:serde_json::)?json!\s*\(\s*\{\s*"error"\s*:\s*(?:"[^"]+"|format!\s*\([^)]*\))"""
+)
+RUST_ERROR_BODY_RE = re.compile(
+    r"""Json\s*\(\s*ErrorBody\s*\{\s*error\s*:\s*"[^"]+"\.into\(\)"""
+)
+RUST_STATUS_TEXT_ERROR_RE = re.compile(
+    r"""\(\s*(?:axum::http::)?StatusCode::(?:BAD_REQUEST|UNAUTHORIZED|FORBIDDEN|NOT_FOUND|"""
+    r"""METHOD_NOT_ALLOWED|PAYLOAD_TOO_LARGE|UNPROCESSABLE_ENTITY|INTERNAL_SERVER_ERROR|"""
+    r"""BAD_GATEWAY|SERVICE_UNAVAILABLE|NOT_IMPLEMENTED)\s*,\s*"[^"]+"\s*\)"""
+)
+RUST_L10N_ADAPTER_RE = re.compile(
+    r"\b(?:HttpApiError|arkhe_http_l10n|arkhe_l10n::t_for|arkhe_l10n::t_fmt_for|apply_language_headers)\b"
+)
+PY_HTTP_EXCEPTION_LITERAL_RE = re.compile(
+    r"""HTTPException\s*\([^)]*detail\s*=\s*(?:f)?["']([^"']+)["']"""
+)
+PY_SEND_JSON_ERROR_LITERAL_RE = re.compile(
+    r"""_send_json_error\s*\([^)]*,\s*(?:4\d\d|5\d\d)\s*,\s*["']([^"']+)["']"""
+)
+PY_L10N_ADAPTER_RE = re.compile(
+    r"\b(?:localized_http_exception|localized_detail|http_l10n|resolve_locale|Content-Language|content-language)\b"
+)
+NODE_SEND_ERROR_RE = re.compile(
+    r"""\bsend\s*\(\s*(?:4\d\d|5\d\d)\s*,\s*['"][^'"]+['"]\s*,\s*['"]([^'"]+)['"]\s*\)"""
+)
+NODE_WRITEHEAD_ERROR_RE = re.compile(
+    r"""writeHead\s*\(\s*(?:4\d\d|5\d\d)\b"""
+)
+NODE_L10N_ADAPTER_RE = re.compile(
+    r"\b(?:sendError|sendLocalizedError|translateHttpError|Content-Language|content-language)\b"
+)
+ENGLISH_ERROR_HINT_RE = re.compile(
+    r"\b(?:unauthorized|forbidden|not found|invalid|missing|failed|error|unavailable|"
+    r"too large|rejected|read-only|unknown|unsupported|must be|cannot|duplicate|"
+    r"empty_query|unsupported_claim|insufficient_support|unknown_evidence|"
+    r"semantic_contradiction|receipt_not_found|proof_not_found|not_configured|"
+    r"not configured|does not match|at most)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_http_l10n_test_path(rel: str, name: str) -> bool:
+    parts = rel.lower().split("/")
+    if any(part in HTTP_L10N_TEST_DIR_PARTS for part in parts[:-1]):
+        return True
+    lname = name.lower()
+    if lname.startswith("test_") or lname == "conftest.py":
+        return True
+    return lname.endswith(
+        (
+            "_test.rs",
+            "_tests.rs",
+            "_test.py",
+            ".test.js",
+            ".test.mjs",
+            ".test.cjs",
+            ".test.ts",
+            ".spec.js",
+            ".spec.mjs",
+            ".spec.ts",
+        )
+    )
+
+
+def _http_l10n_fingerprint(rel: str, pattern_id: str, snippet: str) -> str:
+    digest = hashlib.sha256(snippet.strip().encode("utf-8")).hexdigest()[:10]
+    return f"http-l10n:{rel}:{pattern_id}:{digest}"
+
+
+def _rust_test_line_mask(lines: list[str]) -> list[bool]:
+    """Marks lines inside `#[cfg(test)]` blocks so unit tests in Rust source files are ignored."""
+    mask = [False] * len(lines)
+    pending_cfg_test = False
+    in_test_block = False
+    brace_depth = 0
+    for idx, line in enumerate(lines):
+        stripped = line.strip()
+        if not in_test_block:
+            if stripped.startswith("#[cfg(test)]"):
+                pending_cfg_test = True
+                mask[idx] = True
+                continue
+            if pending_cfg_test:
+                mask[idx] = True
+                opens = line.count("{")
+                closes = line.count("}")
+                if opens > 0:
+                    brace_depth = opens - closes
+                    if brace_depth > 0:
+                        in_test_block = True
+                    pending_cfg_test = False
+                elif stripped.endswith(";"):
+                    pending_cfg_test = False
+        else:
+            mask[idx] = True
+            brace_depth += line.count("{") - line.count("}")
+            if brace_depth <= 0:
+                in_test_block = False
+                brace_depth = 0
+    return mask
+
+
+def check_http_l10n(
+    files: list[Path],
+    repo_root: Path,
+    config: GuardConfig | None = None,
+) -> tuple[list[Finding], dict[str, Any]]:
+    findings: list[Finding] = []
+    scanned = 0
+
+    for fpath in files:
+        suffix = fpath.suffix.lower()
+        if suffix not in HTTP_L10N_SOURCE_EXTS:
+            continue
+        if fpath.name.lower().endswith(MINIFIED_JS_SUFFIXES):
+            continue
+        rel = _rel_posix(fpath, repo_root)
+        if rel in HTTP_L10N_IGNORED_FILES or _is_http_l10n_test_path(rel, fpath.name):
+            continue
+        text = _read_text_safe(fpath)
+        if text is None:
+            continue
+        scanned += 1
+        lines = text.splitlines()
+
+        if suffix == ".rs":
+            test_mask = _rust_test_line_mask(lines)
+            for idx, line in enumerate(lines):
+                if test_mask[idx]:
+                    continue
+                stripped = line.strip()
+                if not stripped or stripped.startswith("//") or HTTP_L10N_LOG_LINE_RE.search(line):
+                    continue
+                window = " ".join(lines[idx : min(len(lines), idx + 4)])
+                if RUST_L10N_ADAPTER_RE.search(window):
+                    continue
+                if RUST_JSON_ERROR_RE.search(line) or RUST_ERROR_BODY_RE.search(line):
+                    findings.append(
+                        Finding(
+                            rule="http-l10n",
+                            file=rel,
+                            line=idx + 1,
+                            message=(
+                                "Erro HTTP JSON em Rust sem HttpApiError/arkhe-http-l10n "
+                                "e sem negociação Accept-Language/Content-Language."
+                            ),
+                            fingerprint=_http_l10n_fingerprint(rel, "rust-json-error", stripped),
+                        )
+                    )
+                elif RUST_STATUS_TEXT_ERROR_RE.search(line) and ENGLISH_ERROR_HINT_RE.search(line):
+                    findings.append(
+                        Finding(
+                            rule="http-l10n",
+                            file=rel,
+                            line=idx + 1,
+                            message=(
+                                "Resposta de erro HTTP em texto inglês em Rust sem HttpApiError "
+                                "ou cabeçalho Content-Language."
+                            ),
+                            fingerprint=_http_l10n_fingerprint(rel, "rust-status-text", stripped),
+                        )
+                    )
+        elif suffix == ".py":
+            for idx, line in enumerate(lines):
+                stripped = line.strip()
+                if not stripped or stripped.startswith("#") or HTTP_L10N_LOG_LINE_RE.search(line):
+                    continue
+                window = " ".join(lines[idx : min(len(lines), idx + 3)])
+                if PY_L10N_ADAPTER_RE.search(window):
+                    continue
+                m_exc = PY_HTTP_EXCEPTION_LITERAL_RE.search(line)
+                if not m_exc and "HTTPException(" in line:
+                    m_exc = PY_HTTP_EXCEPTION_LITERAL_RE.search(window)
+                if m_exc and ENGLISH_ERROR_HINT_RE.search(m_exc.group(1)):
+                    findings.append(
+                        Finding(
+                            rule="http-l10n",
+                            file=rel,
+                            line=idx + 1,
+                            message=(
+                                f'HTTPException com mensagem em inglês ("{m_exc.group(1)}") '
+                                "sem adaptador http_l10n/Content-Language."
+                            ),
+                            fingerprint=_http_l10n_fingerprint(
+                                rel, "py-http-exception", m_exc.group(1)
+                            ),
+                        )
+                    )
+                    continue
+                m_send = PY_SEND_JSON_ERROR_LITERAL_RE.search(line)
+                if m_send and ENGLISH_ERROR_HINT_RE.search(m_send.group(1)):
+                    findings.append(
+                        Finding(
+                            rule="http-l10n",
+                            file=rel,
+                            line=idx + 1,
+                            message=(
+                                f'Erro JSON ASGI em inglês ("{m_send.group(1)}") '
+                                "sem adaptador http_l10n/Content-Language."
+                            ),
+                            fingerprint=_http_l10n_fingerprint(
+                                rel, "py-asgi-error", m_send.group(1)
+                            ),
+                        )
+                    )
+        else:
+            for idx, line in enumerate(lines):
+                stripped = line.strip()
+                if not stripped or stripped.startswith("//") or HTTP_L10N_LOG_LINE_RE.search(line):
+                    continue
+                if NODE_L10N_ADAPTER_RE.search(line):
+                    continue
+                m_send = NODE_SEND_ERROR_RE.search(line)
+                if m_send and ENGLISH_ERROR_HINT_RE.search(m_send.group(1)):
+                    findings.append(
+                        Finding(
+                            rule="http-l10n",
+                            file=rel,
+                            line=idx + 1,
+                            message=(
+                                f'Resposta de erro HTTP em inglês ("{m_send.group(1)}") '
+                                "sem cabeçalho Content-Language e tradução i18n."
+                            ),
+                            fingerprint=_http_l10n_fingerprint(
+                                rel, "node-http-error", m_send.group(1)
+                            ),
+                        )
+                    )
+
+    metrics = {
+        "scannedFiles": scanned,
+        "violations": len(findings),
+    }
+    return findings, metrics
+
+
 def load_baseline(path: Path | None) -> set[str]:
     if path is None or not path.exists():
         return set()
@@ -1314,6 +1575,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check-pt-pt-lexicon", type=_parse_bool, default=True)
     parser.add_argument("--check-i18n-catalogs", type=_parse_bool, default=True)
     parser.add_argument("--check-docs-language", type=_parse_bool, default=True)
+    parser.add_argument(
+        "--check-http-l10n",
+        nargs="?",
+        const=True,
+        default=True,
+        type=_parse_bool,
+    )
     parser.add_argument("--fail-on-regression", type=_parse_bool, default=True)
     parser.add_argument("--fail-on-stale-baseline", type=_parse_bool, default=False)
     parser.add_argument("--exclude-paths", type=str, default="")
@@ -1382,6 +1650,11 @@ def main(argv: list[str] | None = None) -> int:
         f_docs, m_docs = check_docs_language(files, repo_root, glossary, guard_config)
         all_findings.extend(f_docs)
         metrics["docs"] = m_docs
+
+    if args.check_http_l10n:
+        f_http, m_http = check_http_l10n(files, repo_root, guard_config)
+        all_findings.extend(f_http)
+        metrics["httpL10n"] = m_http
 
     all_findings.sort(key=lambda f: (f.file, f.line, f.rule, f.fingerprint))
     current_fingerprints = {f.fingerprint for f in all_findings}
@@ -1455,6 +1728,11 @@ def main(argv: list[str] | None = None) -> int:
         print(
             f"  i18n coverage: {metrics['i18n']['translatedKeys']}/{metrics['i18n']['sourceKeys']} "
             f"({metrics['i18n']['coveragePct']}%), non-pt-BR locale files={metrics['i18n']['nonPtBrLocaleFiles']}"
+        )
+    if "httpL10n" in metrics:
+        print(
+            f"  HTTP l10n: {metrics['httpL10n']['violations']} violation(s) across "
+            f"{metrics['httpL10n']['scannedFiles']} source file(s)"
         )
 
     if (len(regressions) > 0 and args.fail_on_regression) or stale_failed:

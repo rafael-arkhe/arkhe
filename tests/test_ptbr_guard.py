@@ -1222,6 +1222,91 @@ class TestPtBrGuard(unittest.TestCase):
                 out,
             )
 
+    def test_check_http_l10n_blocks_unlocalized_python_rust_and_node_errors(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            api_dir = repo / "services"
+            api_dir.mkdir(parents=True)
+            (api_dir / "api.py").write_text(
+                "from fastapi import HTTPException\n"
+                "def guard():\n"
+                '    raise HTTPException(status_code=401, detail="Unauthorized")\n',
+                encoding="utf-8",
+            )
+            (api_dir / "handler.rs").write_text(
+                "use axum::Json;\n"
+                "use serde_json::json;\n"
+                "pub fn not_found() {\n"
+                '    let _ = Json(json!({"error": "not found"}));\n'
+                "}\n",
+                encoding="utf-8",
+            )
+            (api_dir / "server.cjs").write_text(
+                "function handle(send) {\n"
+                "  return send(404, 'text/plain', 'Not found');\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            report_path = repo / "report.json"
+            rc, out = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                    "--check-http-l10n",
+                    "--report-out",
+                    str(report_path),
+                ]
+            )
+            self.assertEqual(rc, 1)
+            self.assertIn("::error file=services/api.py,line=3::[http-l10n]", out)
+            self.assertIn("::error file=services/handler.rs,line=4::[http-l10n]", out)
+            self.assertIn("::error file=services/server.cjs,line=2::[http-l10n]", out)
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            self.assertEqual(report["metrics"]["httpL10n"]["violations"], 3)
+
+    def test_check_http_l10n_ignores_tests_logs_and_localized_adapters(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            src = repo / "src"
+            src.mkdir(parents=True)
+            tests = repo / "tests"
+            tests.mkdir(parents=True)
+            (src / "service.rs").write_text(
+                "pub fn ok(locale: Locale) -> HttpApiError {\n"
+                '    tracing::error!("Unauthorized access from peer");\n'
+                '    HttpApiError::new(StatusCode::UNAUTHORIZED, locale, "unauthorized", "http.unauthorized")\n'
+                "}\n"
+                "#[cfg(test)]\n"
+                "mod tests {\n"
+                "    fn fixture() {\n"
+                '        let _ = Json(json!({"error": "not found"}));\n'
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (src / "service.py").write_text(
+                "def handler(logger):\n"
+                '    logger.exception("Internal server error during job")\n'
+                '    raise HTTPException(status_code=401, detail=http_l10n.localized_detail("http.unauthorized"))\n',
+                encoding="utf-8",
+            )
+            (tests / "test_errors.py").write_text(
+                'raise HTTPException(status_code=401, detail="Unauthorized")\n',
+                encoding="utf-8",
+            )
+            rc, out = self._run_guard(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--glossary",
+                    str(GLOSSARY_PATH),
+                    "--check-http-l10n",
+                ]
+            )
+            self.assertEqual(rc, 0, out)
+
 
 if __name__ == "__main__":
     unittest.main()
