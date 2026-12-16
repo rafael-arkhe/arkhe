@@ -150,7 +150,7 @@ function DesktopAppShell() {
         trustRootTriggerRef={topbarTriggerRef}
         dataTestId="desktop-app"
       >
-        <TabPanel value="ovb" keepMounted={activeTab !== 'legacy-json'}>
+        <TabPanel value="ovb" keepMounted>
           <OvbVerifierPanel
             wasm={wasm}
             onOpenTrustRoots={openTrustRoots}
@@ -159,7 +159,7 @@ function DesktopAppShell() {
           />
         </TabPanel>
 
-        <TabPanel value="legacy-json">
+        <TabPanel value="legacy-json" keepMounted>
           <LegacyAttestationPanel
             wasm={wasm}
             initialAttestationJson={VALID_SAMPLE_ATTESTATION_JSON}
@@ -182,7 +182,7 @@ function DesktopAppShell() {
           />
         </TabPanel>
 
-        <TabPanel value="gguf">
+        <TabPanel value="gguf" keepMounted>
           <GgufWorkbenchView
             models={ggufModels}
             selectedModelId={selectedGgufModelId}
@@ -194,7 +194,7 @@ function DesktopAppShell() {
           />
         </TabPanel>
 
-        <TabPanel value="updates">
+        <TabPanel value="updates" keepMounted>
           <UpdatesView />
         </TabPanel>
       </VerifierShell>
