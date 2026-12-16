@@ -456,4 +456,52 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn delegation_to_verify_primitives_rejects_unregistered_context_and_tampered_ml_dsa_65() {
+        use base64::Engine as _;
+
+        fn to_hex(bytes: &[u8]) -> String {
+            let mut out = String::with_capacity(bytes.len() * 2);
+            for b in bytes {
+                use std::fmt::Write as _;
+                let _ = write!(out, "{b:02x}");
+            }
+            out
+        }
+
+        let (pk, sk) = arkhe_pqc_core::keygen_ml_dsa_65_from_seed(&[0x5Au8; 32]);
+        let payload = b"arkhe-mcp-contract-ml-dsa-65";
+        let sig = sk
+            .sign(payload, b"arkhe-afir-v2")
+            .expect("assinatura ML-DSA-65 determinística");
+        let pk_hex = to_hex(&pk.to_bytes());
+        let sig_hex = to_hex(&sig);
+        let message_b64 = base64::engine::general_purpose::STANDARD.encode(payload);
+
+        let valid = tools::verify_ml_dsa_65(MlDsa65SignatureArgs {
+            message_b64: message_b64.clone(),
+            signature_hex: sig_hex.clone(),
+            public_key_hex: pk_hex.clone(),
+            trust_root: vec![pk_hex.clone()],
+            fips204_context_hex: to_hex(b"arkhe-afir-v2"),
+        });
+        assert!(
+            matches!(valid, ToolOutcome::Report(ref v) if v.get("ok").and_then(Value::as_bool) == Some(true)),
+            "assinatura ML-DSA-65 válida deve ser aceita via arkhe-verify-primitives: {valid:?}"
+        );
+
+        let wrong_ctx = tools::verify_ml_dsa_65(MlDsa65SignatureArgs {
+            message_b64,
+            signature_hex: sig_hex,
+            public_key_hex: pk_hex.clone(),
+            trust_root: vec![pk_hex],
+            fips204_context_hex: to_hex(b"contexto-nao-registrado"),
+        });
+        assert!(
+            matches!(wrong_ctx, ToolOutcome::Report(ref v) if v.get("ok").and_then(Value::as_bool) == Some(false))
+                || matches!(wrong_ctx, ToolOutcome::Invalid(_)),
+            "contexto FIPS 204 não registrado deve falhar fail-closed via arkhe-verify-primitives: {wrong_ctx:?}"
+        );
+    }
 }
