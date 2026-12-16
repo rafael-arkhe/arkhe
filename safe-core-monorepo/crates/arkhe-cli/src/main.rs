@@ -197,6 +197,17 @@ enum Commands {
     },
     /// Exporta um pacote .ovb v2 assinado com ML-DSA-65, BLAKE3, CBOR determinístico e MMR
     ExportOvb(ExportOvbArgs),
+    /// Gera scripts de autocompletar para o shell (bash, zsh, fish, powershell, elvish)
+    Completion {
+        /// Shell alvo para geração do script de autocompletar
+        #[arg(value_enum)]
+        shell: clap_complete::Shell,
+    },
+    /// Inspeciona, lista perfis e adiciona chaves ao trust root local
+    TrustRoot {
+        #[command(subcommand)]
+        command: TrustRootCommands,
+    },
 
     // ── Aliases retrocompatíveis de nível superior ──────────────────────────
     /// Verifica um ou mais pacotes OfflineVerificationBundle (.ovb) nas 10 fases canônicas
@@ -490,6 +501,37 @@ struct TuiArgs {
     args: Vec<OsString>,
 }
 
+#[derive(Subcommand, Debug)]
+enum TrustRootCommands {
+    /// Inspeciona o trust root ativo (caminho, contagem de chaves e impressões digitais)
+    Inspect {
+        /// Arquivo JSON de trust root específico (padrão: $ARKHE_HOME/trusted_root.json ou ~/.arkhe/trusted_root.json)
+        #[arg(long = "trust-root")]
+        trust_root: Option<PathBuf>,
+        /// Emite o relatório em formato JSON estruturado
+        #[arg(long)]
+        json: bool,
+    },
+    /// Lista perfis de trust root disponíveis em $ARKHE_HOME/trust-roots/ e o trust root ativo
+    List {
+        /// Emite a listagem em formato JSON estruturado
+        #[arg(long)]
+        json: bool,
+    },
+    /// Adiciona uma ou mais chaves públicas (hex ou arquivo `.pub`) ao trust root local
+    Add {
+        /// Chave pública em hex ou caminho para arquivo `.pub` (pode ser repetido)
+        #[arg(long = "public-key", value_name = "KEY", required_unless_present = "keys")]
+        public_keys: Vec<String>,
+        /// Chaves públicas posicionais em hex ou caminhos para arquivos `.pub`
+        #[arg(value_name = "KEY", required_unless_present = "public_keys")]
+        keys: Vec<String>,
+        /// Arquivo JSON de trust root alvo (padrão: $ARKHE_HOME/trusted_root.json ou ~/.arkhe/trusted_root.json)
+        #[arg(long = "trust-root")]
+        trust_root: Option<PathBuf>,
+    },
+}
+
 fn build_localized_command(locale: Locale) -> ClapCommand {
     let mut cmd = Cli::command().about(t_for(locale, "cli.about"));
 
@@ -643,7 +685,10 @@ fn wants_json(cmd: &Commands) -> bool {
         | Commands::VerifyAbsence { json, .. }
         | Commands::VerifyCosignatures { json, .. }
         | Commands::VerifyGguf { json, .. }
-        | Commands::InspectGguf { json, .. } => *json,
+        | Commands::InspectGguf { json, .. }
+        | Commands::TrustRoot {
+            command: TrustRootCommands::Inspect { json, .. } | TrustRootCommands::List { json },
+        } => *json,
         _ => false,
     }
 }
@@ -691,6 +736,8 @@ fn run(command: Commands, locale: Locale) -> Result<ExitCode> {
             public_keys,
             force,
         } => run_init(trust_root.as_deref(), &public_keys, force, locale),
+        Commands::Completion { .. } => bail!("completion handler not yet implemented"),
+        Commands::TrustRoot { .. } => bail!("trust-root handler not yet implemented"),
         Commands::VerifyOvb(args) => run_verify_ovb_batch(&args, false, locale),
         Commands::VerifyRelease(args) => run_verify_ovb_batch(&args, false, locale),
         Commands::VerifyCustody(args) => run_verify_ovb_batch(&args, true, locale),
