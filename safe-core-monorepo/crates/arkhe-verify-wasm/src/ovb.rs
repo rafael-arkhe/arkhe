@@ -170,6 +170,12 @@ pub struct OvbMetadata {
     pub wasm_digest: Option<String>,
     /// Policy digest (hex).
     pub policy_digest: Option<String>,
+    /// Signer ML-DSA-65 public key from manifest (hex), if decoded.
+    #[serde(default)]
+    pub signer_public_key: Option<String>,
+    /// BLAKE3 fingerprint of the signer ML-DSA-65 public key (hex), if decoded.
+    #[serde(default)]
+    pub signer_key_fingerprint: Option<String>,
     /// Number of receipts discovered in the bundle.
     pub receipt_count: usize,
     /// Total compressed archive size in bytes.

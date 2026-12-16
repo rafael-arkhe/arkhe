@@ -93,6 +93,8 @@ export interface OvbMetadata {
   computedMmrRoot: string | null;
   wasmDigest: string | null;
   policyDigest: string | null;
+  signerPublicKey?: string | null;
+  signerKeyFingerprint?: string | null;
   receiptCount: number;
   archiveBytes: number;
 }
