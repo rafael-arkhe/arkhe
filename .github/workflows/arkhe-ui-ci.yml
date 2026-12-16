@@ -238,8 +238,10 @@ jobs:
           rm -rf "${OUT_DIR}"
           mkdir -p "${OUT_DIR}"
           tar -czf "${OUT_DIR}/${ARTIFACT_NAME}" \
-            -C safe-core-monorepo/crates/arkhe-verify-wasm \
-            pkg-web
+            --exclude='.build-meta.json' \
+            -C arkhe-ui/packages/verify-wasm \
+            --transform 's,^dist,pkg-web,' \
+            dist
           (
             cd "${OUT_DIR}"
             sha256sum "${ARTIFACT_NAME}" > "${ARTIFACT_NAME}.sha256"

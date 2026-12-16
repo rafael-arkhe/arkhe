@@ -27,5 +27,6 @@ panic = "abort"
 
 [patch."https://github.com/rafael-arkhe/arkhe"]
 arkhe-mmr = { path = "../../safe-core-monorepo/crates/arkhe-mmr" }
-arkhe-verify-primitives = { path = "../../safe-core-monorepo/crates/arkhe-verify-primitives" }
+# `arkhe-verify-primitives` permanece fixado na revisão consumida por `arkhe-chain@c987e4ef`
+# até que `arkhe-verify-core` trate `SuiteId::SlhDsaSha2_128s` no `match` exaustivo de `rbb/header.rs`.
 arkhe-pqc-core = { path = "../../safe-core-monorepo/crates/arkhe-pqc-core" }
