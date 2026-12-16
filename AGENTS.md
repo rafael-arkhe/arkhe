@@ -42,8 +42,10 @@ Workflows de CI: `.github/workflows/workflow-lint.yml` (job `workflow-lint`) e `
 Execute localmente na raiz do repositório após alterar `.github/workflows/**` ou `**/Cargo.toml`:
 
 ```bash
-python3 tools/scripts/validate_workflows.py --repo-root . --baseline .github/workflow-lint-baseline.json
+python3 tools/scripts/validate_workflows.py --repo-root . --baseline .github/workflow-lint-baseline.json --fail-on-stale-baseline true
 ```
+
+Ao corrigir um aviso listado em `.github/workflow-lint-baseline.json`, remova a entrada obsoleta manualmente ou execute o validador com `--update-baseline` para podar o baseline antes de abrir o pull request. Entradas estruturadas (`schema_version: 2`, com `fingerprint`, `owner`, `reason` e `expires_at` em formato ISO 8601) falham automaticamente após a data de expiração e devem ser remediadas ou renovadas com justificativa explícita; regras críticas (`yaml-syntax` e `empty-workflow`) não podem ser suprimidas no baseline.
 
 ## Workspaces Rust (`safe-core-monorepo`, `arkhe-monorepo`, raiz, `verification/arkhe-proof-release` e `arkhe-ui/src-tauri`)
 
