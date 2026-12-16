@@ -188,5 +188,13 @@ lto = true
 codegen-units = 1
 strip = "symbols"
 
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
+
 [patch.crates-io]
 hardy-bpv7 = { git = "https://github.com/ricktaylor/hardy.git", rev = "805a8e154489f19555123516748c951254c1d3ca" }

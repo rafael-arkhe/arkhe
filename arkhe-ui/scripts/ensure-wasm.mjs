@@ -39,6 +39,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   utimesSync,
@@ -50,8 +51,21 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 
 const TARGET_TRIPLE = 'wasm32-unknown-unknown';
+const CARGO_WASM_PROFILE = 'wasm-release';
 const CRATE_NAME = 'arkhe-verify-wasm';
 const WORKSPACE_PACKAGE_NAME = '@arkhe/verify-wasm';
+const WASM_BINARY_NAME = 'arkhe_verify_wasm_bg.wasm';
+export const DEFAULT_MAX_WASM_BYTES = 500_000;
+export const WASM_OPT_ARGS = [
+  '-Oz',
+  '--strip-debug',
+  '--enable-bulk-memory',
+  '--enable-nontrapping-float-to-int',
+  '--enable-sign-ext',
+  '--enable-mutable-globals',
+  '--enable-multivalue',
+  '--enable-reference-types',
+];
 const REQUIRED_OUTPUTS = [
   'arkhe_verify_wasm.js',
   'arkhe_verify_wasm.d.ts',
@@ -102,6 +116,42 @@ export function digestsEqual(actualHex, expectedHex) {
     return false;
   }
   return timingSafeEqual(Buffer.from(actual, 'hex'), Buffer.from(expected, 'hex'));
+}
+
+export function resolveMaxWasmBytes(manifest) {
+  const configured = manifest?.wasmArtifact?.maxWasmBytes;
+  if (configured === undefined || configured === null) {
+    return DEFAULT_MAX_WASM_BYTES;
+  }
+  if (!Number.isInteger(configured) || configured <= 0) {
+    throw new Error(
+      `Invalid wasmArtifact.maxWasmBytes in toolchain manifest: expected a positive integer, got ${JSON.stringify(configured)}.`,
+    );
+  }
+  return configured;
+}
+
+export function assertWasmSizeWithinBudget(
+  wasmPathOrBytes,
+  maxBytes = DEFAULT_MAX_WASM_BYTES,
+  label = WASM_BINARY_NAME,
+) {
+  if (!Number.isInteger(maxBytes) || maxBytes <= 0) {
+    throw new Error(`Invalid WASM size budget: ${JSON.stringify(maxBytes)}.`);
+  }
+  const actualBytes =
+    typeof wasmPathOrBytes === 'number'
+      ? wasmPathOrBytes
+      : typeof wasmPathOrBytes === 'string'
+        ? statSync(wasmPathOrBytes).size
+        : wasmPathOrBytes.length;
+
+  if (actualBytes > maxBytes) {
+    throw new Error(
+      `WASM size budget exceeded for ${label}: ${actualBytes} bytes > max ${maxBytes} bytes.`,
+    );
+  }
+  return actualBytes;
 }
 
 export function loadToolchainManifest(manifestPath = DEFAULT_TOOLCHAIN_MANIFEST_PATH) {
@@ -370,6 +420,12 @@ async function ensurePrebuiltWasm(manifest, { force, verifyOnly, artifactUrl }) 
         .join('\n');
       fail(`WASM integrity check failed (tampering detected):\n${details}`);
     }
+    const maxWasmBytes = resolveMaxWasmBytes(manifest);
+    assertWasmSizeWithinBudget(
+      path.join(WORKSPACE_DIST_DIR, WASM_BINARY_NAME),
+      maxWasmBytes,
+      WASM_BINARY_NAME,
+    );
     console.log(`[build:wasm] ${WORKSPACE_PACKAGE_NAME} passed SHA-256 integrity verification.`);
     return;
   }
@@ -473,6 +529,13 @@ async function ensurePrebuiltWasm(manifest, { force, verifyOnly, artifactUrl }) 
         .join('\n');
       fail(`Extracted WASM file(s) failed SHA-256 verification:\n${details}`);
     }
+
+    const maxWasmBytes = resolveMaxWasmBytes(manifest);
+    assertWasmSizeWithinBudget(
+      path.join(stagingDir, WASM_BINARY_NAME),
+      maxWasmBytes,
+      WASM_BINARY_NAME,
+    );
 
     mkdirSync(WORKSPACE_DIST_DIR, { recursive: true });
     for (const fileName of Object.keys(expectedFiles)) {
@@ -612,6 +675,24 @@ function checkWasmBindgen(expectedVersion) {
         `  ${installCmd}`,
     );
   }
+}
+
+function resolveWasmOptBin() {
+  return process.env.WASM_OPT?.trim() || 'wasm-opt';
+}
+
+function checkWasmOpt(manifest) {
+  const wasmOptBin = resolveWasmOptBin();
+  const res = runCapture(wasmOptBin, ['--version']);
+  if (res.error || res.status !== 0) {
+    const pinnedVersion = manifest?.binaryen?.version ?? 'version_134.a';
+    fail(
+      `Missing required tool \`wasm-opt\` (Binaryen ${pinnedVersion}).\n` +
+        'Install Binaryen (wasm-opt) on PATH or set WASM_OPT=/path/to/wasm-opt.\n' +
+        `Pinned release in toolchain-manifest.json: ${pinnedVersion}.`,
+    );
+  }
+  return { bin: wasmOptBin, version: (res.stdout || res.stderr || '').trim() };
 }
 
 export function verifySha256(buffer, expectedHex, label = 'prebuilt WASM tarball') {
@@ -847,14 +928,27 @@ function buildLocalWasm(manifest, { force }) {
   checkWasmTarget();
   const expectedVersion = resolveExpectedWasmBindgenVersion(manifest);
   checkWasmBindgen(expectedVersion);
+  const wasmOpt = checkWasmOpt(manifest);
+  const maxWasmBytes = resolveMaxWasmBytes(manifest);
 
   console.log(
-    `[build:wasm] Building ${CRATE_NAME} for ${WORKSPACE_PACKAGE_NAME} (${TARGET_TRIPLE}, wasm-bindgen ${expectedVersion})...`,
+    `[build:wasm] Building ${CRATE_NAME} for ${WORKSPACE_PACKAGE_NAME} (${TARGET_TRIPLE}, profile ${CARGO_WASM_PROFILE}, wasm-bindgen ${expectedVersion})...`,
   );
 
-  runInherited('cargo', ['build', '--release', '--target', TARGET_TRIPLE, '-p', CRATE_NAME], {
-    cwd: REPO_ROOT,
-  });
+  runInherited(
+    'cargo',
+    [
+      'build',
+      '--profile',
+      CARGO_WASM_PROFILE,
+      '--no-default-features',
+      '--target',
+      TARGET_TRIPLE,
+      '-p',
+      CRATE_NAME,
+    ],
+    { cwd: REPO_ROOT },
+  );
 
   mkdirSync(WORKSPACE_DIST_DIR, { recursive: true });
 
@@ -865,15 +959,26 @@ function buildLocalWasm(manifest, { force }) {
       'web',
       '--out-dir',
       WORKSPACE_DIST_DIR,
-      path.join(
-        REPO_ROOT,
-        'target',
-        TARGET_TRIPLE,
-        'release',
-        'arkhe_verify_wasm.wasm',
-      ),
+      path.join(REPO_ROOT, 'target', TARGET_TRIPLE, CARGO_WASM_PROFILE, 'arkhe_verify_wasm.wasm'),
     ],
     { cwd: REPO_ROOT },
+  );
+
+  const wasmOutPath = path.join(WORKSPACE_DIST_DIR, WASM_BINARY_NAME);
+  const preWasmOptBytes = statSync(wasmOutPath).size;
+  const wasmOptTempPath = `${wasmOutPath}.opt.tmp`;
+
+  console.log(
+    `[build:wasm] Optimizing ${WASM_BINARY_NAME} with ${wasmOpt.version || wasmOpt.bin} (pre-opt: ${preWasmOptBytes} bytes)...`,
+  );
+  runInherited(wasmOpt.bin, [...WASM_OPT_ARGS, wasmOutPath, '-o', wasmOptTempPath], {
+    cwd: REPO_ROOT,
+  });
+  renameSync(wasmOptTempPath, wasmOutPath);
+
+  const postWasmOptBytes = assertWasmSizeWithinBudget(wasmOutPath, maxWasmBytes, WASM_BINARY_NAME);
+  console.log(
+    `[build:wasm] ${WASM_BINARY_NAME} size: pre_wasm_opt=${preWasmOptBytes} bytes, post_wasm_opt=${postWasmOptBytes} bytes (budget: ${maxWasmBytes} bytes).`,
   );
 
   const hashes = computeDistHashes(WORKSPACE_DIST_DIR);
@@ -881,7 +986,12 @@ function buildLocalWasm(manifest, { force }) {
     {
       mode: 'local',
       crate: CRATE_NAME,
+      profile: CARGO_WASM_PROFILE,
       wasmBindgenVersion: expectedVersion,
+      wasmOptVersion: wasmOpt.version,
+      preWasmOptBytes,
+      postWasmOptBytes,
+      maxWasmBytes,
       files: hashes,
     },
     WORKSPACE_DIST_DIR,

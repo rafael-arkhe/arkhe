@@ -7,7 +7,18 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
-import { installPrebuiltWasm, parseSha256Sums, sha256Hex, verifySha256 } from './ensure-wasm.mjs';
+import {
+  assertWasmSizeWithinBudget,
+  DEFAULT_MAX_WASM_BYTES,
+  installPrebuiltWasm,
+  loadToolchainManifest,
+  parseSha256Sums,
+  resolveMaxWasmBytes,
+  sha256Hex,
+  verifySha256,
+  WASM_OPT_ARGS,
+} from './ensure-wasm.mjs';
+import { assertPackagedWasmWithinBudget } from './package-wasm-artifact.mjs';
 
 const SCRIPT_DIR = import.meta.dirname;
 const ENSURE_WASM_PATH = path.join(SCRIPT_DIR, 'ensure-wasm.mjs');
@@ -221,5 +232,26 @@ describe('ensure-wasm prebuilt fallback and integrity verification', () => {
     } finally {
       rmSync(tempRoot, { recursive: true, force: true });
     }
+  });
+
+  it('enforces the 500,000-byte raw WASM size gate and pinned wasm-opt flags', () => {
+    const manifest = loadToolchainManifest();
+    assert.equal(DEFAULT_MAX_WASM_BYTES, 500_000);
+    assert.equal(manifest.wasmArtifact.maxWasmBytes, 500_000);
+    assert.equal(resolveMaxWasmBytes(manifest), 500_000);
+    assert.ok(WASM_OPT_ARGS.includes('-Oz'));
+    assert.ok(WASM_OPT_ARGS.includes('--strip-debug'));
+
+    assert.equal(assertWasmSizeWithinBudget(500_000, 500_000), 500_000);
+    assert.throws(
+      () => assertWasmSizeWithinBudget(500_001, 500_000),
+      /WASM size budget exceeded.*500001 bytes > max 500000 bytes/,
+    );
+
+    assert.equal(assertPackagedWasmWithinBudget(500_000, 500_000), 500_000);
+    assert.throws(
+      () => assertPackagedWasmWithinBudget(500_001, 500_000),
+      /WASM size budget exceeded.*500001 bytes > max 500000 bytes/,
+    );
   });
 });

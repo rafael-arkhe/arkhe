@@ -21,11 +21,16 @@
   "wasmBindgenCli": {
     "version": "0.2.126"
   },
+  "binaryen": {
+    "version": "version_134.a",
+    "linuxX64Sha256": "1d36402f83ccef82f7d53ed5cc4a1f55b73b4e9e141e469397cdcdc33d46f6dd"
+  },
   "wasmArtifact": {
     "crate": "arkhe-verify-wasm",
     "version": "0.1.0",
     "tag": "arkhe-verify-wasm-v0.1.0",
     "archive": "arkhe-verify-wasm-web-v0.1.0.tar.gz",
+    "maxWasmBytes": 500000,
     "url": "https://github.com/rafael-arkhe/arkhe/releases/download/arkhe-verify-wasm-v0.1.0/arkhe-verify-wasm-web-v0.1.0.tar.gz",
     "sha256": "6d2147df38151c3b024af919b7c94bd8e860f5ce302f6489d6779e2f17bcc64d",
     "files": {

@@ -13,7 +13,10 @@ repository.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = []
+default = ["extended-wasm-api"]
+# Exporta a superfície completa `#[wasm_bindgen]` (utilitários extras além dos 5 pontos de entrada da UI).
+# Builds de produção da UI compilam com `--no-default-features` para manter o binário WASM abaixo de 500 kB.
+extended-wasm-api = []
 # Modo de auditoria opt-in para pacotes `.ovb` pré-migração assinados sob
 # `FIPS204_CTX_HYBRID_PQC_V1` em vez de `FIPS204_CTX_AFIR_V2`.
 # NUNCA habilitar em builds de produção ou bundles WASM padrão.
@@ -26,10 +29,10 @@ c2pa = []
 # Avaliação fail-closed de políticas JSON no verificador WASM canônico.
 policy = []
 # Habilita todos os módulos opcionais do verificador WASM canônico.
-full = ["agi-invariants", "c2pa", "policy"]
+full = ["agi-invariants", "c2pa", "policy", "extended-wasm-api"]
 
 [dependencies]
-arkhe-l10n = { path = "../arkhe-l10n" }
+arkhe-l10n = { path = "../arkhe-l10n", default-features = false, features = ["ovb-verify"] }
 arkhe-mmr = { path = "../arkhe-mmr" }
 arkhe-pqc-core = { path = "../arkhe-pqc-core", default-features = false, features = ["verify-only", "ml-dsa-65"] }
 arkhe-verify-primitives = { path = "../arkhe-verify-primitives", features = ["ml-dsa-65"] }
@@ -38,7 +41,7 @@ sha2 = { workspace = true }
 blake3 = { workspace = true }
 ed25519-dalek = { workspace = true }
 subtle = { workspace = true }
-zip = { version = "7.2", default-features = false, features = ["deflate"] }
+zip = { version = "7.2", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 base64 = "0.22"
 hex = "0.4"
 serde = { version = "1.0", features = ["derive"] }

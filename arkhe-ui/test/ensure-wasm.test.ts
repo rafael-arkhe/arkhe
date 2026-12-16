@@ -6,8 +6,16 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import { loadToolchainManifest } from '../scripts/ensure-wasm.mjs';
-import { createDeterministicTarGz } from '../scripts/package-wasm-artifact.mjs';
+import {
+  assertWasmSizeWithinBudget,
+  DEFAULT_MAX_WASM_BYTES,
+  loadToolchainManifest,
+  resolveMaxWasmBytes,
+} from '../scripts/ensure-wasm.mjs';
+import {
+  assertPackagedWasmWithinBudget,
+  createDeterministicTarGz,
+} from '../scripts/package-wasm-artifact.mjs';
 
 const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
 const UI_DIR = path.resolve(THIS_DIR, '..');
@@ -244,5 +252,48 @@ describe('ensure-wasm.mjs prebuilt artifact verification & tamper detection', ()
     expect(() => loadToolchainManifest(missingArtifactPath)).toThrow(
       /missing wasmArtifact section/,
     );
+  });
+
+  it('enforces the 500,000-byte raw WASM budget in toolchain-manifest.json and ensure-wasm.mjs', () => {
+    const repoManifest = loadToolchainManifest() as {
+      wasmArtifact: { maxWasmBytes?: number };
+    };
+    expect(DEFAULT_MAX_WASM_BYTES).toBe(500_000);
+    expect(repoManifest.wasmArtifact.maxWasmBytes).toBe(500_000);
+    expect(resolveMaxWasmBytes(repoManifest)).toBe(500_000);
+
+    expect(assertWasmSizeWithinBudget(500_000, 500_000)).toBe(500_000);
+    expect(() => assertWasmSizeWithinBudget(500_001, 500_000)).toThrow(
+      /WASM size budget exceeded.*500001 bytes > max 500000 bytes/,
+    );
+    expect(assertPackagedWasmWithinBudget(500_000, 500_000)).toBe(500_000);
+    expect(() => assertPackagedWasmWithinBudget(500_001, 500_000)).toThrow(
+      /WASM size budget exceeded.*500001 bytes > max 500000 bytes/,
+    );
+
+    // End-to-end CLI check: oversized prebuilt WASM binary fails closed even with valid SHA-256
+    const tmpDir = makeTempDir();
+    const pkgDir = path.join(tmpDir, 'pkg-web');
+    const cacheDir = path.join(tmpDir, 'cache');
+    const { archivePath, manifestPath } = makeFixtureBundle(tmpDir);
+    const manifestJson = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    manifestJson.wasmArtifact.maxWasmBytes = 4; // fixture wasm is 8 bytes
+    writeFileSync(manifestPath, JSON.stringify(manifestJson, null, 2));
+
+    const oversizedRes = spawnSync(process.execPath, [ENSURE_WASM_SCRIPT], {
+      cwd: UI_DIR,
+      encoding: 'utf8',
+      env: {
+        PATH: path.dirname(process.execPath),
+        ARKHE_WASM_MANIFEST_PATH: manifestPath,
+        ARKHE_WASM_ARTIFACT_URL: `file://${archivePath}`,
+        ARKHE_WASM_PKG_DIR: pkgDir,
+        ARKHE_WASM_CACHE_DIR: cacheDir,
+      },
+    });
+
+    expect(oversizedRes.status).not.toBe(0);
+    expect(oversizedRes.stderr).toContain('WASM size budget exceeded');
+    expect(existsSync(path.join(pkgDir, 'arkhe_verify_wasm_bg.wasm'))).toBe(false);
   });
 });

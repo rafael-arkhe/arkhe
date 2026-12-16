@@ -49,6 +49,9 @@ jobs:
       npm-version: ${{ steps.manifest.outputs.npm_version }}
       rust-version: ${{ steps.manifest.outputs.rust_version }}
       wasm-bindgen-version: ${{ steps.manifest.outputs.wasm_bindgen_version }}
+      binaryen-version: ${{ steps.manifest.outputs.binaryen_version }}
+      binaryen-sha256: ${{ steps.manifest.outputs.binaryen_sha256 }}
+      max-wasm-bytes: ${{ steps.manifest.outputs.max_wasm_bytes }}
       artifact-version: ${{ steps.manifest.outputs.artifact_version }}
       artifact-archive: ${{ steps.manifest.outputs.artifact_archive }}
       app-version: ${{ steps.manifest.outputs.app_version }}
@@ -73,6 +76,9 @@ jobs:
           print(f"npm_version={data['npm']['version']}")
           print(f"rust_version={data['rust']['version']}")
           print(f"wasm_bindgen_version={data['wasmBindgenCli']['version']}")
+          print(f"binaryen_version={data['binaryen']['version']}")
+          print(f"binaryen_sha256={data['binaryen']['linuxX64Sha256']}")
+          print(f"max_wasm_bytes={data['wasmArtifact']['maxWasmBytes']}")
           print(f"artifact_version={data['wasmArtifact']['version']}")
           print(f"artifact_archive={data['wasmArtifact']['archive']}")
           print(f"app_version={tauri['version']}")
@@ -121,15 +127,42 @@ jobs:
           WASM_BINDGEN_VERSION: ${{ needs.toolchain.outputs.wasm-bindgen-version }}
         run: cargo install wasm-bindgen-cli --version "${WASM_BINDGEN_VERSION}" --locked
 
+      - name: Instalar Binaryen fixado (wasm-opt)
+        env:
+          BINARYEN_VERSION: ${{ needs.toolchain.outputs.binaryen-version }}
+          BINARYEN_SHA256: ${{ needs.toolchain.outputs.binaryen-sha256 }}
+        run: |
+          archive="binaryen-${BINARYEN_VERSION}-x86_64-linux.tar.gz"
+          curl -fsSL "https://github.com/WebAssembly/binaryen/releases/download/${BINARYEN_VERSION}/${archive}" -o "/tmp/${archive}"
+          echo "${BINARYEN_SHA256}  /tmp/${archive}" | sha256sum -c -
+          tar -xzf "/tmp/${archive}" -C /tmp
+          echo "/tmp/binaryen-${BINARYEN_VERSION}/bin" >> "$GITHUB_PATH"
+          "/tmp/binaryen-${BINARYEN_VERSION}/bin/wasm-opt" --version
+
       - name: Compilar arkhe-verify-wasm a partir do código-fonte
         working-directory: arkhe-ui
         run: node scripts/ensure-wasm.mjs --local --force
+
+      - name: Validar limite de tamanho WASM (<= 500.000 bytes)
+        working-directory: arkhe-ui
+        env:
+          MAX_WASM_BYTES: ${{ needs.toolchain.outputs.max-wasm-bytes }}
+        run: |
+          set -euo pipefail
+          wasm_path="packages/verify-wasm/dist/arkhe_verify_wasm_bg.wasm"
+          actual_bytes=$(wc -c < "$wasm_path")
+          echo "arkhe_verify_wasm_bg.wasm=${actual_bytes} bytes (max=${MAX_WASM_BYTES} bytes)"
+          if [ "$actual_bytes" -gt "$MAX_WASM_BYTES" ]; then
+            echo "::error::${wasm_path} (${actual_bytes} bytes) excede o limite de ${MAX_WASM_BYTES} bytes"
+            exit 1
+          fi
 
       - name: Empacotar bundle WASM web e verificar SHA256SUMS
         working-directory: arkhe-ui
         run: |
           node scripts/package-wasm-artifact.mjs --out-dir ../safe-core-monorepo/crates/arkhe-verify-wasm/dist-wasm
           cd ../safe-core-monorepo/crates/arkhe-verify-wasm/dist-wasm
+          cat wasm-size.txt
           sha256sum --check --strict SHA256SUMS
 
       - name: Enviar artefato WASM pré-compilado
