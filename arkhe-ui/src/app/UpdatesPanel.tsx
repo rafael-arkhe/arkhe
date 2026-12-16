@@ -5,15 +5,12 @@ import { useCallback, useState } from 'react';
 import { mapUpdateError } from './error-mapper';
 import { formatByteCount, formatPublishedAt } from './formatters';
 import {
-  UPDATE_CHECK_TIMEOUT_MS,
   type UpdatesSessionContextValue,
   useOptionalUpdatesSession,
   useUpdatesSessionController,
 } from './UpdatesSessionProvider';
 import type { UpdateCheck, UpdateDownloadProgress, UpdateInfo } from './updater-adapter';
 import { TroubleshootingLink } from './verification/shared-ui';
-
-export { UPDATE_CHECK_TIMEOUT_MS };
 
 interface ReleaseFactsProps {
   update: UpdateInfo;

@@ -9,7 +9,12 @@ import { PT_PT } from '../i18n/pt-PT';
 import { LOCALE_STORAGE_KEY } from '../i18n/types';
 import { TrustRootProvider } from './TrustRootProvider';
 import { DEV_LOCAL_PRESET_ID, OFFICIAL_RELEASE_TRUST_ROOT_JSON } from './trust-root-store';
-import type { OvbVerificationReport, TrustRootValidation, VerifyApi } from './verify-adapter';
+import type {
+  OvbVerificationReport,
+  TrustRootValidation,
+  VerifyApi,
+  VerifyRequestOptions,
+} from './verify-adapter';
 
 function makeOvbReport(authorized: boolean): OvbVerificationReport {
   return {
@@ -47,26 +52,43 @@ function makeOvbReport(authorized: boolean): OvbVerificationReport {
   };
 }
 
-const { mockVerifyOvbBundle, mockValidateTrustRoot } = vi.hoisted(() => ({
+const { mockVerifyOvbBundle, mockValidateTrustRoot, mockVerifyAttestation } = vi.hoisted(() => ({
   mockVerifyOvbBundle:
-    vi.fn<(bytes: Uint8Array, trustRootJson?: string) => Promise<OvbVerificationReport>>(),
+    vi.fn<
+      (
+        bytes: Uint8Array,
+        trustRootJson?: string,
+        options?: VerifyRequestOptions,
+      ) => Promise<OvbVerificationReport>
+    >(),
   mockValidateTrustRoot: vi.fn<(json: string) => Promise<TrustRootValidation>>(),
+  mockVerifyAttestation:
+    vi.fn<
+      (
+        attestationJson: string,
+        trustRootJson: string,
+      ) => Promise<{
+        ok: boolean;
+        sha256: boolean;
+        signature: boolean;
+        inclusion: boolean;
+        quorum: boolean;
+        error: string | null;
+      }>
+    >(),
 }));
 
 vi.mock('./verify-adapter', () => ({
   loadVerify: vi.fn(
     async (): Promise<VerifyApi> => ({
-      verifyAttestation: async () => ({
-        ok: true,
-        sha256: true,
-        signature: true,
-        inclusion: true,
-        quorum: true,
-        error: null,
-      }),
+      verifyAttestation: (attestationJson: string, trustRootJson: string) =>
+        mockVerifyAttestation(attestationJson, trustRootJson),
       validateTrustRoot: (json: string) => mockValidateTrustRoot(json),
-      verifyOvbBundle: (bytes: Uint8Array, trustRootJson?: string) =>
-        mockVerifyOvbBundle(bytes, trustRootJson),
+      verifyOvbBundle: (
+        bytes: Uint8Array,
+        trustRootJson?: string,
+        options?: VerifyRequestOptions,
+      ) => mockVerifyOvbBundle(bytes, trustRootJson, options),
       tamperOvbReceiptByte: async (bytes: Uint8Array) => bytes,
       dispose: () => undefined,
     }),
@@ -100,6 +122,14 @@ describe('App shell navigation, inline trust root CTA, and i18n scope parity', (
     mockVerifyOvbBundle.mockImplementation(async (_bytes, trustRootJson) =>
       makeOvbReport(trustRootJson !== OFFICIAL_RELEASE_TRUST_ROOT_JSON),
     );
+    mockVerifyAttestation.mockResolvedValue({
+      ok: true,
+      sha256: true,
+      signature: true,
+      inclusion: true,
+      quorum: true,
+      error: null,
+    });
   });
 
   afterEach(() => {
@@ -174,6 +204,7 @@ describe('App shell navigation, inline trust root CTA, and i18n scope parity', (
     expect(mockVerifyOvbBundle).toHaveBeenCalledWith(
       expect.any(Blob),
       OFFICIAL_RELEASE_TRUST_ROOT_JSON,
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
 
     // Click inline "Manage profiles" CTA inside untrusted-signer warning
@@ -208,5 +239,132 @@ describe('App shell navigation, inline trust root CTA, and i18n scope parity', (
     expect(PT_PT.trustRoots.drawer.ovbScopeNote).toContain('.ovb');
     expect(PT_PT.trustRoots.drawer.ovbScopeNote).toContain('ML-DSA-65');
     expect(PT_PT.trustRoots.drawer.ovbScopeNote).toContain('Ed25519');
+  });
+
+  it('unmounts ovb DOM on tab switch while keeping in-flight OVB verification alive and restoring verdict on return', async () => {
+    let resolveVerify!: (report: OvbVerificationReport) => void;
+    let capturedSignal: AbortSignal | undefined;
+    mockVerifyOvbBundle.mockImplementation(
+      (_bytes, _trustRootJson, options) =>
+        new Promise<OvbVerificationReport>((resolve) => {
+          capturedSignal = options?.signal;
+          resolveVerify = resolve;
+        }),
+    );
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <TrustRootProvider>
+              <App />
+            </TrustRootProvider>
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+
+    await waitForCondition(() => mockVerifyOvbBundle.mock.calls.length === 1);
+    expect(container.querySelector('[data-testid="ovb-dropzone"]')).not.toBeNull();
+
+    const legacyTab = container.querySelector<HTMLButtonElement>(
+      '[data-testid="nav-tab-legacy-json"]',
+    );
+    const ovbTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-ovb"]');
+    expect(legacyTab).not.toBeNull();
+    expect(ovbTab).not.toBeNull();
+
+    // Switch away while OVB verification is still in flight
+    click(legacyTab as HTMLElement);
+    expect(container.querySelector('[data-testid="ovb-dropzone"]')).toBeNull();
+    expect(capturedSignal?.aborted).toBe(false);
+
+    // Complete verification while OvbVerifierPanel is unmounted
+    await act(async () => {
+      resolveVerify(makeOvbReport(true));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Return to OVB tab: completed verdict is rendered immediately without re-running verification
+    click(ovbTab as HTMLElement);
+    expect(container.querySelector('[data-testid="ovb-dropzone"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="ovb-overall-verdict"]')).not.toBeNull();
+    expect(mockVerifyOvbBundle).toHaveBeenCalledTimes(1);
+  });
+
+  it('unmounts legacy-json DOM on tab switch and restores attestationJson, attachedFiles, and report on return', async () => {
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <TrustRootProvider>
+              <App />
+            </TrustRootProvider>
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+
+    await waitForCondition(
+      () => container.querySelector('[data-testid="ovb-overall-verdict"]') !== null,
+    );
+
+    const legacyTab = container.querySelector<HTMLButtonElement>(
+      '[data-testid="nav-tab-legacy-json"]',
+    );
+    const ovbTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-ovb"]');
+    click(legacyTab as HTMLElement);
+
+    // Attach an attestation JSON file via FileDropzone
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]');
+    expect(fileInput).not.toBeNull();
+    const customAttestation = JSON.stringify({
+      payload_sha256_hex: 'aa'.repeat(32),
+      signature_hex: 'bb'.repeat(64),
+      signer_public_key_hex: 'cc'.repeat(32),
+    });
+    const attestationFile = new File([customAttestation], 'session-audit.json', {
+      type: 'application/json',
+    });
+    Object.defineProperty(fileInput, 'files', {
+      configurable: true,
+      value: [attestationFile],
+    });
+    await act(async () => {
+      fileInput?.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    await waitForCondition(() =>
+      (container.querySelector('.app-intake__files')?.textContent ?? '').includes(
+        'session-audit.json',
+      ),
+    );
+
+    // Submit verification
+    const submitBtn = container.querySelector<HTMLButtonElement>(
+      'form.app-chamber__form button[type="submit"]',
+    );
+    expect(submitBtn).not.toBeNull();
+    click(submitBtn as HTMLElement);
+
+    await waitForCondition(
+      () => container.querySelector('[data-testid="legacy-attestation-report"]') !== null,
+    );
+
+    // Switch to OVB tab -> legacy DOM unmounts
+    click(ovbTab as HTMLElement);
+    expect(container.querySelector('form.app-chamber__form')).toBeNull();
+    expect(container.querySelector('[data-testid="legacy-attestation-report"]')).toBeNull();
+
+    // Switch back to legacy-json -> attachedFiles, attestationJson, and report rehydrate immediately
+    click(legacyTab as HTMLElement);
+    expect(container.querySelector('.app-intake__files')?.textContent).toContain(
+      'session-audit.json',
+    );
+    const textarea = container.querySelector<HTMLTextAreaElement>('#attestation');
+    expect(textarea?.value).toBe(customAttestation);
+    expect(container.querySelector('[data-testid="legacy-attestation-report"]')).not.toBeNull();
   });
 });

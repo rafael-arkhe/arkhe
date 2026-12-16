@@ -79,8 +79,6 @@ const MAX_UPLOAD_BYTES = 32 * 1024 * 1024;
 const MAX_SESSION_ENTRIES = MAX_TRAVERSAL_FILES;
 const MAX_RETAINED_BYTES = 128 * 1024 * 1024;
 
-export type { SessionBundleEntry, SessionBundleStatus };
-
 type BatchFilterTab = 'all' | 'failed' | 'passed' | 'skipped';
 
 export type HistoryStatusFilter = 'all' | 'verified' | 'failed' | 'pending';
