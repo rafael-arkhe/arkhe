@@ -403,26 +403,32 @@ class TestLithoApiLimitsAndCleanup(unittest.TestCase):
         cls.server.should_exit = True
         cls.thread.join(timeout=5)
 
-    def _post_json_raw(self, path: str, payload: dict) -> tuple[int, str]:
+    def _post_json_raw(
+        self, path: str, payload: dict, extra_headers: dict[str, str] | None = None
+    ) -> tuple[int, dict[str, str], str]:
         data = json.dumps(payload).encode("utf-8")
+        headers = {"Content-Type": "application/json"}
+        if extra_headers:
+            headers.update(extra_headers)
         req = urllib.request.Request(
             f"{self.base_url}{path}",
             data=data,
-            headers={"Content-Type": "application/json"},
+            headers=headers,
             method="POST",
         )
         try:
             with urllib.request.urlopen(req, timeout=15) as resp:
-                return resp.status, resp.read().decode("utf-8")
+                return resp.status, dict(resp.headers.items()), resp.read().decode("utf-8")
         except urllib.error.HTTPError as err:
-            return err.code, err.read().decode("utf-8")
+            return err.code, dict(err.headers.items()), err.read().decode("utf-8")
 
     def _post_multipart(
         self,
         path: str,
         fields: list[tuple[str, str]],
         files: list[tuple[str, str, bytes, str]],
-    ) -> tuple[int, str]:
+        extra_headers: dict[str, str] | None = None,
+    ) -> tuple[int, dict[str, str], str]:
         boundary = f"----LithoTestBoundary{uuid.uuid4().hex}"
         chunks: list[bytes] = []
         for name, value in fields:
@@ -446,23 +452,26 @@ class TestLithoApiLimitsAndCleanup(unittest.TestCase):
         chunks.append(f"--{boundary}--\r\n".encode())
         body = b"".join(chunks)
 
+        headers = {"Content-Type": f"multipart/form-data; boundary={boundary}"}
+        if extra_headers:
+            headers.update(extra_headers)
         req = urllib.request.Request(
             f"{self.base_url}{path}",
             data=body,
-            headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+            headers=headers,
             method="POST",
         )
         try:
             with urllib.request.urlopen(req, timeout=15) as resp:
-                return resp.status, resp.read().decode("utf-8")
+                return resp.status, dict(resp.headers.items()), resp.read().decode("utf-8")
         except urllib.error.HTTPError as err:
-            return err.code, err.read().decode("utf-8")
+            return err.code, dict(err.headers.items()), err.read().decode("utf-8")
 
     def test_non_utf8_equipment_file_leaves_no_temp_files_or_raw_error(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             with mock.patch.object(tempfile, "tempdir", tmp_dir):
                 before_files = set(os.listdir(tmp_dir))
-                status, body = self._post_multipart(
+                status, _, body = self._post_multipart(
                     "/validate/file",
                     fields=[("output_format", "json")],
                     files=[
@@ -484,13 +493,22 @@ class TestLithoApiLimitsAndCleanup(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_dir:
             with mock.patch.object(tempfile, "tempdir", tmp_dir):
                 before_files = set(os.listdir(tmp_dir))
-                status, body = self._post_multipart(
+                status, headers, body = self._post_multipart(
                     "/validate/file",
                     fields=[("output_format", "json")],
                     files=[("file", "large.txt", b"A" * (12 * 1024 * 1024), "text/plain")],
                 )
                 self.assertEqual(status, 413)
-                self.assertEqual(json.loads(body)["detail"], "Payload too large")
+                self.assertEqual(headers.get("content-language") or headers.get("Content-Language"), "pt-BR")
+                self.assertEqual(headers.get("vary") or headers.get("Vary"), "Accept-Language")
+                self.assertEqual(
+                    json.loads(body),
+                    {
+                        "code": "PAYLOAD_TOO_LARGE",
+                        "detail": "Corpo da requisição excede o limite permitido.",
+                        "message": "Corpo da requisição excede o limite permitido.",
+                    },
+                )
                 self.assertEqual(set(os.listdir(tmp_dir)) - before_files, set())
 
     def test_oversized_equipment_file_cleans_up_both_temp_files(self):
@@ -498,7 +516,7 @@ class TestLithoApiLimitsAndCleanup(unittest.TestCase):
             with mock.patch.object(tempfile, "tempdir", tmp_dir):
                 before_files = set(os.listdir(tmp_dir))
                 oversized_json = b"{" + b" " * (litho_api.MAX_JSON_BYTES + 1024) + b"}"
-                status, body = self._post_multipart(
+                status, headers, body = self._post_multipart(
                     "/validate/file",
                     fields=[("output_format", "json")],
                     files=[
@@ -512,7 +530,8 @@ class TestLithoApiLimitsAndCleanup(unittest.TestCase):
                     ],
                 )
                 self.assertEqual(status, 413)
-                self.assertEqual(json.loads(body)["detail"], "Payload too large")
+                self.assertEqual(headers.get("content-language") or headers.get("Content-Language"), "pt-BR")
+                self.assertEqual(json.loads(body)["code"], "PAYLOAD_TOO_LARGE")
                 self.assertEqual(set(os.listdir(tmp_dir)) - before_files, set())
 
     def test_validate_json_payload_limits_rejected_with_413(self):
@@ -520,24 +539,40 @@ class TestLithoApiLimitsAndCleanup(unittest.TestCase):
             with mock.patch.object(tempfile, "tempdir", tmp_dir):
                 before_files = set(os.listdir(tmp_dir))
 
-                status_text, body_text = self._post_json_raw(
+                status_text, headers_text, body_text = self._post_json_raw(
                     "/validate",
                     {"text": "A" * (litho_api.MAX_SPEC_BYTES + 1)},
                 )
                 self.assertEqual(status_text, 413)
-                self.assertEqual(json.loads(body_text)["detail"], "Payload too large")
+                self.assertEqual(headers_text.get("content-language") or headers_text.get("Content-Language"), "pt-BR")
+                self.assertEqual(headers_text.get("vary") or headers_text.get("Vary"), "Accept-Language")
+                self.assertEqual(json.loads(body_text)["code"], "PAYLOAD_TOO_LARGE")
+                self.assertEqual(
+                    json.loads(body_text)["detail"],
+                    "Corpo da requisição excede o limite permitido.",
+                )
 
-                status_equip, body_equip = self._post_json_raw(
+                status_equip, headers_equip, body_equip = self._post_json_raw(
                     "/validate",
                     {
                         "text": "Quantum X Shape: feature_size_xy = 100 nm",
                         "equipment_db": {"blob": "B" * (litho_api.MAX_JSON_BYTES + 1)},
                     },
+                    extra_headers={"Accept-Language": "en-US"},
                 )
                 self.assertEqual(status_equip, 413)
-                self.assertEqual(json.loads(body_equip)["detail"], "Payload too large")
+                self.assertEqual(headers_equip.get("content-language") or headers_equip.get("Content-Language"), "en-US")
+                self.assertEqual(headers_equip.get("vary") or headers_equip.get("Vary"), "Accept-Language")
+                self.assertEqual(
+                    json.loads(body_equip),
+                    {
+                        "code": "PAYLOAD_TOO_LARGE",
+                        "detail": "Request payload exceeds the allowed limit.",
+                        "message": "Request payload exceeds the allowed limit.",
+                    },
+                )
 
-                status_tol, body_tol = self._post_json_raw(
+                status_tol, headers_tol, body_tol = self._post_json_raw(
                     "/validate",
                     {
                         "text": "Quantum X Shape: feature_size_xy = 100 nm",
@@ -545,7 +580,8 @@ class TestLithoApiLimitsAndCleanup(unittest.TestCase):
                     },
                 )
                 self.assertEqual(status_tol, 413)
-                self.assertEqual(json.loads(body_tol)["detail"], "Payload too large")
+                self.assertEqual(headers_tol.get("content-language") or headers_tol.get("Content-Language"), "pt-BR")
+                self.assertEqual(json.loads(body_tol)["code"], "PAYLOAD_TOO_LARGE")
 
                 self.assertEqual(set(os.listdir(tmp_dir)) - before_files, set())
 
@@ -558,7 +594,7 @@ class TestLithoApiLimitsAndCleanup(unittest.TestCase):
             ):
                 before_files = set(os.listdir(tmp_dir))
 
-                status_json, body_json = self._post_json_raw(
+                status_json, headers_json, body_json = self._post_json_raw(
                     "/validate",
                     {
                         "text": "Quantum X Shape: feature_size_xy = 100 nm",
@@ -567,11 +603,20 @@ class TestLithoApiLimitsAndCleanup(unittest.TestCase):
                     },
                 )
                 self.assertEqual(status_json, 500)
-                self.assertEqual(json.loads(body_json)["detail"], "Internal validation error")
+                self.assertEqual(headers_json.get("content-language") or headers_json.get("Content-Language"), "pt-BR")
+                self.assertEqual(headers_json.get("vary") or headers_json.get("Vary"), "Accept-Language")
+                self.assertEqual(
+                    json.loads(body_json),
+                    {
+                        "code": "INTERNAL_VALIDATION_ERROR",
+                        "detail": "Erro interno de validação.",
+                        "message": "Erro interno de validação.",
+                    },
+                )
                 self.assertNotIn(secret_msg, body_json)
                 self.assertEqual(set(os.listdir(tmp_dir)) - before_files, set())
 
-                status_file, body_file = self._post_multipart(
+                status_file, headers_file, body_file = self._post_multipart(
                     "/validate/file",
                     fields=[("output_format", "json")],
                     files=[
@@ -583,9 +628,19 @@ class TestLithoApiLimitsAndCleanup(unittest.TestCase):
                         ),
                         ("equipment_file", "equip.json", b"{}", "application/json"),
                     ],
+                    extra_headers={"Accept-Language": "en-US"},
                 )
                 self.assertEqual(status_file, 500)
-                self.assertEqual(json.loads(body_file)["detail"], "Internal validation error")
+                self.assertEqual(headers_file.get("content-language") or headers_file.get("Content-Language"), "en-US")
+                self.assertEqual(headers_file.get("vary") or headers_file.get("Vary"), "Accept-Language")
+                self.assertEqual(
+                    json.loads(body_file),
+                    {
+                        "code": "INTERNAL_VALIDATION_ERROR",
+                        "detail": "Internal validation error.",
+                        "message": "Internal validation error.",
+                    },
+                )
                 self.assertNotIn(secret_msg, body_file)
                 self.assertEqual(set(os.listdir(tmp_dir)) - before_files, set())
 
@@ -594,7 +649,7 @@ class TestLithoApiLimitsAndCleanup(unittest.TestCase):
             with mock.patch.object(tempfile, "tempdir", tmp_dir):
                 before_files = set(os.listdir(tmp_dir))
                 for filename in ("evil.exe", "../../bad.sh", "noext"):
-                    status, body = self._post_multipart(
+                    status, _, body = self._post_multipart(
                         "/validate/file",
                         fields=[("output_format", "json")],
                         files=[

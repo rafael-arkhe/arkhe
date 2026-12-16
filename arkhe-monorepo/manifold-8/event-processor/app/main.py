@@ -9,29 +9,38 @@ Endpoints:
   GET  /status               → status do ArkheBridge
 """
 
-import json
 import os
 import sys
-
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-
 from typing import Any
 
-from core.verbal_chemistry import VerbalStatement
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header
 from pydantic import BaseModel, Field
-from simulators.http_security import (
+
+_APP_DIR = os.path.dirname(os.path.abspath(__file__))
+_MONOREPO_DIR = os.path.abspath(os.path.join(_APP_DIR, "..", "..", ".."))
+for _p in (_APP_DIR, _MONOREPO_DIR):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+from arkhe_http_error import (  # noqa: E402
+    LocalizedHttpError,
+    extract_asgi_header,
+    register_localized_error_handler,
+    send_asgi_json_error,
+)
+from core.verbal_chemistry import VerbalStatement  # noqa: E402
+from simulators.http_security import (  # noqa: E402
     InvalidContentLengthError,
     PayloadTooLargeError,
     get_max_body_bytes,
     parse_content_length,
     verify_bearer_token,
 )
-from src.arkhe_bridge import ArkheBridge
-from src.logger import get_logger
-from src.metrics import metrics_manager
-from src.models import Event
-from verbal_events_processor import VerbalEventProcessor
+from src.arkhe_bridge import ArkheBridge  # noqa: E402
+from src.logger import get_logger  # noqa: E402
+from src.metrics import metrics_manager  # noqa: E402
+from src.models import Event  # noqa: E402
+from verbal_events_processor import VerbalEventProcessor  # noqa: E402
 
 logger = get_logger("event_processor")
 
@@ -43,26 +52,12 @@ class BodySizeLimitMiddleware:
         self.app = app
         self._max_body_bytes = max_body_bytes
 
-    @staticmethod
-    async def _send_json_error(send: Any, status: int, detail: str) -> None:
-        body = json.dumps({"detail": detail}).encode("utf-8")
-        await send(
-            {
-                "type": "http.response.start",
-                "status": status,
-                "headers": [
-                    (b"content-type", b"application/json"),
-                    (b"content-length", str(len(body)).encode("ascii")),
-                ],
-            }
-        )
-        await send({"type": "http.response.body", "body": body})
-
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
 
+        accept_language = extract_asgi_header(scope, b"accept-language")
         max_bytes = (
             self._max_body_bytes if self._max_body_bytes is not None else get_max_body_bytes()
         )
@@ -72,16 +67,22 @@ class BodySizeLimitMiddleware:
             if name.lower() == b"content-length"
         ]
         if len(content_length_values) > 1:
-            await self._send_json_error(send, 400, "Invalid Content-Length header")
+            await send_asgi_json_error(
+                send, 400, "INVALID_CONTENT_LENGTH", accept_language=accept_language
+            )
             return
         if len(content_length_values) == 1:
             try:
                 parse_content_length(content_length_values[0], max_bytes)
             except InvalidContentLengthError:
-                await self._send_json_error(send, 400, "Invalid Content-Length header")
+                await send_asgi_json_error(
+                    send, 400, "INVALID_CONTENT_LENGTH", accept_language=accept_language
+                )
                 return
             except PayloadTooLargeError:
-                await self._send_json_error(send, 413, "Request body too large")
+                await send_asgi_json_error(
+                    send, 413, "PAYLOAD_TOO_LARGE", accept_language=accept_language
+                )
                 return
 
         bytes_received = 0
@@ -113,20 +114,23 @@ class BodySizeLimitMiddleware:
             body_too_large = True
 
         if body_too_large and not response_started:
-            await self._send_json_error(send, 413, "Request body too large")
+            await send_asgi_json_error(
+                send, 413, "PAYLOAD_TOO_LARGE", accept_language=accept_language
+            )
 
 
 def require_bearer_auth(authorization: str | None = Header(default=None)) -> None:
     """Exige token Bearer válido configurado em ARKHE_API_KEY."""
     if not verify_bearer_token(authorization):
-        raise HTTPException(
+        raise LocalizedHttpError(
             status_code=401,
-            detail="Unauthorized",
+            code="UNAUTHORIZED",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
 
 app = FastAPI(title="Arkhe Event Processor 8.1", version="8.1")
+register_localized_error_handler(app)
 app.add_middleware(BodySizeLimitMiddleware)
 
 _bridge = ArkheBridge()
@@ -161,7 +165,7 @@ def verbal_analyze(req: AnalyzeRequest) -> dict[str, Any]:
     except Exception:
         logger.exception("Falha ao analisar texto")
         metrics_manager.record_error("verbal_analyze", "analysis")
-        raise HTTPException(status_code=500, detail="Internal server error")
+        raise LocalizedHttpError(status_code=500, code="INTERNAL_SERVER_ERROR")
 
 
 @app.post("/events", dependencies=[Depends(require_bearer_auth)])

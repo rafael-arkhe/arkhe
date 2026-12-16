@@ -373,8 +373,154 @@ class TestEventProcessorHardening:
             headers={"Authorization": "Bearer ep-secret"},
         )
         assert resp.status_code == 500
-        assert resp.json() == {"detail": "Internal server error"}
+        assert resp.headers.get("content-language") == "pt-BR"
+        assert resp.headers.get("vary") == "Accept-Language"
+        assert resp.json() == {
+            "code": "INTERNAL_SERVER_ERROR",
+            "detail": "Erro interno do servidor.",
+            "message": "Erro interno do servidor.",
+        }
         assert "secret-db-password-leak" not in resp.text
+
+    def test_http_error_contract_pt_br_default_and_en_us_negotiation(
+        self, event_processor_module, monkeypatch
+    ):
+        from fastapi.testclient import TestClient
+
+        monkeypatch.setenv("ARKHE_API_KEY", "ep-secret")
+
+        def boom(_text: str):
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(event_processor_module.VerbalStatement, "from_text", staticmethod(boom))
+        client = TestClient(event_processor_module.app)
+
+        # 401 default pt-BR
+        r401_pt = client.get("/status")
+        assert r401_pt.status_code == 401
+        assert r401_pt.headers.get("content-language") == "pt-BR"
+        assert r401_pt.headers.get("vary") == "Accept-Language"
+        assert r401_pt.json() == {
+            "code": "UNAUTHORIZED",
+            "detail": "Não autorizado.",
+            "message": "Não autorizado.",
+        }
+
+        # 401 negotiated en-US
+        r401_en = client.get("/status", headers={"Accept-Language": "en-US"})
+        assert r401_en.status_code == 401
+        assert r401_en.headers.get("content-language") == "en-US"
+        assert r401_en.headers.get("vary") == "Accept-Language"
+        assert r401_en.json() == {
+            "code": "UNAUTHORIZED",
+            "detail": "Unauthorized.",
+            "message": "Unauthorized.",
+        }
+
+        # 500 negotiated en-US
+        r500_en = client.post(
+            "/verbal/analyze",
+            json={"text": "trigger error"},
+            headers={"Authorization": "Bearer ep-secret", "Accept-Language": "en-US"},
+        )
+        assert r500_en.status_code == 500
+        assert r500_en.headers.get("content-language") == "en-US"
+        assert r500_en.headers.get("vary") == "Accept-Language"
+        assert r500_en.json() == {
+            "code": "INTERNAL_SERVER_ERROR",
+            "detail": "Internal server error.",
+            "message": "Internal server error.",
+        }
+
+        # 400 and 413 via ASGI middleware (pt-BR default and en-US negotiated)
+        asgi_app = event_processor_module.app
+
+        async def call_asgi(headers):
+            sent = []
+
+            async def fail_if_called():
+                raise AssertionError("receive() must not be called")
+
+            async def send(message: dict[str, Any]):
+                sent.append(message)
+
+            scope = {
+                "type": "http",
+                "asgi": {"version": "3.0"},
+                "http_version": "1.1",
+                "method": "POST",
+                "scheme": "http",
+                "path": "/events",
+                "raw_path": b"/events",
+                "query_string": b"",
+                "headers": headers,
+                "client": ("127.0.0.1", 12345),
+                "server": ("127.0.0.1", 8000),
+            }
+            await asgi_app(scope, fail_if_called, send)
+            resp_headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in sent[0]["headers"]}
+            return sent[0]["status"], resp_headers, json.loads(sent[1]["body"].decode("utf-8"))
+
+        st, hdrs, body = asyncio.run(
+            call_asgi([(b"authorization", b"Bearer ep-secret"), (b"content-length", b"abc")])
+        )
+        assert st == 400
+        assert hdrs["content-language"] == "pt-BR"
+        assert hdrs["vary"] == "Accept-Language"
+        assert body == {
+            "code": "INVALID_CONTENT_LENGTH",
+            "detail": "Cabeçalho Content-Length inválido.",
+            "message": "Cabeçalho Content-Length inválido.",
+        }
+
+        st, hdrs, body = asyncio.run(
+            call_asgi(
+                [
+                    (b"authorization", b"Bearer ep-secret"),
+                    (b"content-length", b"abc"),
+                    (b"accept-language", b"en-US"),
+                ]
+            )
+        )
+        assert st == 400
+        assert hdrs["content-language"] == "en-US"
+        assert hdrs["vary"] == "Accept-Language"
+        assert body == {
+            "code": "INVALID_CONTENT_LENGTH",
+            "detail": "Invalid Content-Length header.",
+            "message": "Invalid Content-Length header.",
+        }
+
+        big_cl = str(DEFAULT_MAX_BODY_BYTES + 1).encode("ascii")
+        st, hdrs, body = asyncio.run(
+            call_asgi([(b"authorization", b"Bearer ep-secret"), (b"content-length", big_cl)])
+        )
+        assert st == 413
+        assert hdrs["content-language"] == "pt-BR"
+        assert hdrs["vary"] == "Accept-Language"
+        assert body == {
+            "code": "PAYLOAD_TOO_LARGE",
+            "detail": "Corpo da requisição excede o limite permitido.",
+            "message": "Corpo da requisição excede o limite permitido.",
+        }
+
+        st, hdrs, body = asyncio.run(
+            call_asgi(
+                [
+                    (b"authorization", b"Bearer ep-secret"),
+                    (b"content-length", big_cl),
+                    (b"accept-language", b"en-US"),
+                ]
+            )
+        )
+        assert st == 413
+        assert hdrs["content-language"] == "en-US"
+        assert hdrs["vary"] == "Accept-Language"
+        assert body == {
+            "code": "PAYLOAD_TOO_LARGE",
+            "detail": "Request payload exceeds the allowed limit.",
+            "message": "Request payload exceeds the allowed limit.",
+        }
 
     def test_asgi_middleware_rejects_bad_and_oversized_content_length_before_receive(
         self, event_processor_module, monkeypatch

@@ -14,19 +14,28 @@ import hashlib
 import json
 import logging
 import os
+import sys
 import tempfile
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
+from pydantic import BaseModel
+
+_THIS_DIR = Path(__file__).resolve().parent
+_MONOREPO_DIR = _THIS_DIR.parent
+for _p in (str(_THIS_DIR), str(_MONOREPO_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+from arkhe_http_error import LocalizedHttpError, register_localized_error_handler  # noqa: E402
 
 # Importar do litho_verifier (deve estar no mesmo diretório)
-from litho_verifier_v310 import (
+from litho_verifier_v310 import (  # noqa: E402
     DEFAULT_EQUIPMENT_DB,
     run,
     to_markdown,
 )
-from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +66,7 @@ async def _save_upload_to_temp(upload: UploadFile, max_bytes: int, suffix: str) 
                     break
                 total += len(chunk)
                 if total > max_bytes:
-                    raise HTTPException(status_code=413, detail="Payload too large")
+                    raise LocalizedHttpError(status_code=413, code="PAYLOAD_TOO_LARGE")
                 f.write(chunk)
         return tmp_path
     except BaseException:
@@ -71,6 +80,7 @@ app = FastAPI(
     description="Validação automática de especificações de litografia 3D",
     version="3.1.0",
 )
+register_localized_error_handler(app)
 
 
 class ValidateRequest(BaseModel):
@@ -108,19 +118,19 @@ async def validate(request: ValidateRequest):
     tol_file: Path | None = None
     try:
         if len(request.text.encode("utf-8")) > MAX_SPEC_BYTES:
-            raise HTTPException(status_code=413, detail="Payload too large")
+            raise LocalizedHttpError(status_code=413, code="PAYLOAD_TOO_LARGE")
 
         equip_json: str | None = None
         if request.equipment_db:
             equip_json = json.dumps(request.equipment_db)
             if len(equip_json.encode("utf-8")) > MAX_JSON_BYTES:
-                raise HTTPException(status_code=413, detail="Payload too large")
+                raise LocalizedHttpError(status_code=413, code="PAYLOAD_TOO_LARGE")
 
         tol_json: str | None = None
         if request.tolerances:
             tol_json = json.dumps(request.tolerances)
             if len(tol_json.encode("utf-8")) > MAX_JSON_BYTES:
-                raise HTTPException(status_code=413, detail="Payload too large")
+                raise LocalizedHttpError(status_code=413, code="PAYLOAD_TOO_LARGE")
 
         with tempfile.NamedTemporaryFile(
             mode="w", suffix=".txt", delete=False, encoding="utf-8"
@@ -150,11 +160,11 @@ async def validate(request: ValidateRequest):
             return PlainTextResponse(content=md, media_type="text/markdown")
         return JSONResponse(content={"status": "ok", "report": report, "markdown": md})
 
-    except HTTPException:
+    except LocalizedHttpError:
         raise
     except Exception:
         logger.exception("Erro interno ao validar texto")
-        raise HTTPException(status_code=500, detail="Internal validation error")
+        raise LocalizedHttpError(status_code=500, code="INTERNAL_VALIDATION_ERROR")
     finally:
         if tmp_path is not None:
             tmp_path.unlink(missing_ok=True)
@@ -187,11 +197,11 @@ async def validate_file(
             return PlainTextResponse(content=md, media_type="text/markdown")
         return JSONResponse(content={"status": "ok", "report": report, "markdown": md})
 
-    except HTTPException:
+    except LocalizedHttpError:
         raise
     except Exception:
         logger.exception("Erro interno ao validar arquivo")
-        raise HTTPException(status_code=500, detail="Internal validation error")
+        raise LocalizedHttpError(status_code=500, code="INTERNAL_VALIDATION_ERROR")
     finally:
         if tmp_path is not None:
             tmp_path.unlink(missing_ok=True)
