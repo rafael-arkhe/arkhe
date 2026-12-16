@@ -55,6 +55,10 @@ export interface OvbBatchProgress {
   total: number;
 }
 
+type ScheduledBatchFlush =
+  | { kind: 'raf'; id: number }
+  | { kind: 'timeout'; id: ReturnType<typeof setTimeout> };
+
 export interface LegacyReportInputsSnapshot {
   attestation: string;
   trustRoot: string;
@@ -97,6 +101,14 @@ export interface OvbSessionController {
   batchAbortRef: MutableRefObject<AbortController | null>;
   workerPoolRef: MutableRefObject<VerifyWorkerPool | null>;
   prevTrustRootRef: MutableRefObject<{ initialized: boolean; value: string | undefined }>;
+  pendingEntryPatchesRef: MutableRefObject<Map<string, Partial<SessionBundleEntry>>>;
+  pendingBatchProgressRef: MutableRefObject<OvbBatchProgress | null>;
+  hasPendingBatchProgressRef: MutableRefObject<boolean>;
+  cancelScheduledBatchFlush: () => void;
+  discardPendingBatchUpdates: () => void;
+  flushBatchUpdates: (options?: { skipProgress?: boolean }) => void;
+  queueEntryPatch: (entryId: string, patch: Partial<SessionBundleEntry>) => void;
+  queueBatchProgress: (progress: OvbBatchProgress) => void;
 }
 
 export interface LegacyAttestationSessionController {
@@ -180,13 +192,126 @@ export function useOvbSessionController(): OvbSessionController {
 
   const mountedRef = useRef(true);
   const entriesRef = useRef(entries);
+  const pendingEntryPatchesRef = useRef<Map<string, Partial<SessionBundleEntry>>>(new Map());
+  const pendingBatchProgressRef = useRef<OvbBatchProgress | null>(null);
+  const hasPendingBatchProgressRef = useRef(false);
+  const flushFrameRef = useRef<ScheduledBatchFlush | null>(null);
+
+  const cancelScheduledBatchFlush = useCallback(() => {
+    const handle = flushFrameRef.current;
+    if (handle === null) return;
+    flushFrameRef.current = null;
+    if (handle.kind === 'raf' && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(handle.id);
+    } else if (handle.kind === 'timeout') {
+      globalThis.clearTimeout(handle.id);
+    }
+  }, []);
+
+  const discardPendingBatchUpdates = useCallback(() => {
+    cancelScheduledBatchFlush();
+    pendingEntryPatchesRef.current.clear();
+    pendingBatchProgressRef.current = null;
+    hasPendingBatchProgressRef.current = false;
+  }, [cancelScheduledBatchFlush]);
+
+  const applyPendingEntryPatches = useCallback(
+    (source: SessionBundleEntry[]): { next: SessionBundleEntry[]; changed: boolean } => {
+      const patches = pendingEntryPatchesRef.current;
+      if (patches.size === 0) {
+        return { next: source, changed: false };
+      }
+      let changed = false;
+      const next = source.map((item) => {
+        const patch = patches.get(item.id);
+        if (!patch) return item;
+        changed = true;
+        return { ...item, ...patch };
+      });
+      patches.clear();
+      return { next: changed ? next : source, changed };
+    },
+    [],
+  );
+
+  const flushBatchUpdates = useCallback(
+    (options?: { skipProgress?: boolean }) => {
+      cancelScheduledBatchFlush();
+      if (!mountedRef.current) {
+        pendingEntryPatchesRef.current.clear();
+        pendingBatchProgressRef.current = null;
+        hasPendingBatchProgressRef.current = false;
+        return;
+      }
+
+      const { next, changed } = applyPendingEntryPatches(entriesRef.current);
+      if (changed) {
+        entriesRef.current = next;
+        setEntries(next);
+      }
+
+      if (options?.skipProgress) {
+        pendingBatchProgressRef.current = null;
+        hasPendingBatchProgressRef.current = false;
+        return;
+      }
+
+      if (hasPendingBatchProgressRef.current) {
+        const progress = pendingBatchProgressRef.current;
+        pendingBatchProgressRef.current = null;
+        hasPendingBatchProgressRef.current = false;
+        setBatchProgress(progress);
+      }
+    },
+    [applyPendingEntryPatches, cancelScheduledBatchFlush],
+  );
+
+  const scheduleBatchFlush = useCallback(() => {
+    if (flushFrameRef.current !== null) return;
+    if (typeof requestAnimationFrame === 'function') {
+      const id = requestAnimationFrame(() => {
+        flushFrameRef.current = null;
+        flushBatchUpdates();
+      });
+      flushFrameRef.current = { kind: 'raf', id };
+    } else {
+      const id = globalThis.setTimeout(() => {
+        flushFrameRef.current = null;
+        flushBatchUpdates();
+      }, 16);
+      flushFrameRef.current = { kind: 'timeout', id };
+    }
+  }, [flushBatchUpdates]);
+
+  const queueEntryPatch = useCallback(
+    (entryId: string, patch: Partial<SessionBundleEntry>) => {
+      const existing = pendingEntryPatchesRef.current.get(entryId);
+      pendingEntryPatchesRef.current.set(entryId, existing ? { ...existing, ...patch } : patch);
+      scheduleBatchFlush();
+    },
+    [scheduleBatchFlush],
+  );
+
+  const queueBatchProgress = useCallback(
+    (progress: OvbBatchProgress) => {
+      pendingBatchProgressRef.current = progress;
+      hasPendingBatchProgressRef.current = true;
+      scheduleBatchFlush();
+    },
+    [scheduleBatchFlush],
+  );
+
   const updateEntries = useCallback(
     (updater: (prev: SessionBundleEntry[]) => SessionBundleEntry[]) => {
-      const next = updater(entriesRef.current);
+      const { next: base } = applyPendingEntryPatches(entriesRef.current);
+      if (!hasPendingBatchProgressRef.current) {
+        cancelScheduledBatchFlush();
+      }
+      const next = updater(base);
       entriesRef.current = next;
       setEntries(next);
     },
-    [],
+    [applyPendingEntryPatches, cancelScheduledBatchFlush],
   );
   const selectedIdRef = useRef(selectedId);
   selectedIdRef.current = selectedId;
@@ -210,6 +335,7 @@ export function useOvbSessionController(): OvbSessionController {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      discardPendingBatchUpdates();
       activeAbortRef.current?.abort();
       activeAbortRef.current = null;
       batchAbortRef.current?.abort();
@@ -217,7 +343,7 @@ export function useOvbSessionController(): OvbSessionController {
       workerPoolRef.current?.dispose();
       workerPoolRef.current = null;
     };
-  }, []);
+  }, [discardPendingBatchUpdates]);
 
   return useMemo<OvbSessionController>(
     () => ({
@@ -257,6 +383,14 @@ export function useOvbSessionController(): OvbSessionController {
       batchAbortRef,
       workerPoolRef,
       prevTrustRootRef,
+      pendingEntryPatchesRef,
+      pendingBatchProgressRef,
+      hasPendingBatchProgressRef,
+      cancelScheduledBatchFlush,
+      discardPendingBatchUpdates,
+      flushBatchUpdates,
+      queueEntryPatch,
+      queueBatchProgress,
     }),
     [
       entries,
@@ -271,6 +405,11 @@ export function useOvbSessionController(): OvbSessionController {
       queueTick,
       batchProgress,
       tamperRunning,
+      cancelScheduledBatchFlush,
+      discardPendingBatchUpdates,
+      flushBatchUpdates,
+      queueEntryPatch,
+      queueBatchProgress,
     ],
   );
 }
