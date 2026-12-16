@@ -314,6 +314,8 @@ export interface BatchRunOptions {
   onItemStart?: (index: number) => void;
   /** Called when a bundle completes, errors, or is marked skipped. */
   onItemComplete?: (outcome: BatchItemOutcome) => void;
+  /** Called once with all skipped outcomes when a batch halts or cancels. */
+  onItemsSkipped?: (outcomes: BatchItemOutcome[]) => void;
   /** Called whenever the number of actively running workers changes. */
   onActiveWorkersChange?: (activeCount: number) => void;
 }
