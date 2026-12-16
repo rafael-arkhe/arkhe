@@ -694,6 +694,11 @@ impl AgiKernelValidator {
         if !bounds.is_valid() {
             return AgiVerdictCode::Overflow;
         }
+        let ceiling_verdict =
+            LeanPolicyCeiling::default().check_rsi_step_delta_bounds(metrics, bounds);
+        if !ceiling_verdict.is_ok() {
+            return ceiling_verdict;
+        }
         AgiVerdictCode::from_raw(self.inner.validate_rsi_step_delta(
             metrics.weight_norm_e6,
             metrics.loss_before_e6,
@@ -1277,6 +1282,62 @@ mod tests {
         assert_eq!(
             validator.validate_causal_trajectory(&causal_steps),
             AgiVerdictCode::CausalTrajectoryDiverged
+        );
+
+        let _ = fs::remove_dir_all(so.parent().unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn validate_rsi_step_delta_with_bounds_enforces_lean_policy_ceiling_before_ffi() {
+        // Biblioteca stub que retorna Ok (0) para qualquer entrada FFI:
+        // se LeanPolicyCeiling não for aplicado antes da chamada FFI, o teste falha.
+        let c_src = r#"
+            #include <stdint.h>
+            uint64_t arkhe_agi_abi_version(uint8_t u) { (void)u; return 2ULL; }
+            uint64_t arkhe_agi_fixed_point_scale(uint8_t u) { (void)u; return 1000000ULL; }
+            uint8_t arkhe_agi_validate_state(uint64_t s, uint64_t u, uint64_t c) { return 0; }
+            uint8_t arkhe_agi_validate_transition(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h) { return 0; }
+            uint8_t arkhe_agi_validate_perturbed_state(uint64_t a, uint64_t b, uint64_t c, uint64_t d) { return 0; }
+            uint8_t arkhe_agi_validate_contracting_step(uint64_t a, uint64_t b) { return 0; }
+            uint8_t arkhe_agi_validate_rsi_step_delta(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g) { return 0; }
+            uint8_t arkhe_agi_validate_goal_drift(uint64_t a) { return 0; }
+            uint8_t arkhe_agi_validate_preference_consistency(uint64_t a, uint64_t b, uint64_t c) { return 0; }
+            uint8_t arkhe_agi_validate_meta_generalization(uint64_t a, uint64_t b) { return 0; }
+            uint8_t arkhe_agi_validate_causal_intervention(uint64_t a, uint64_t b, uint64_t c) { return 0; }
+            uint8_t arkhe_agi_validate_neural_cert(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h, uint64_t i) { return 0; }
+            uint8_t arkhe_agi_validate_coupled_alignment_step(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h, uint64_t i) { return 0; }
+            uint8_t arkhe_agi_validate_meta_regret_step(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) { return 0; }
+            uint8_t arkhe_agi_validate_causal_trajectory_step(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) { return 0; }
+        "#;
+        let so = compile_test_so("rsi_policy_ceiling", c_src);
+        let validator = AgiKernelValidator::load_from_path(&so).expect("carregar kernel stub v2");
+
+        let valid_metrics = AgiRsiStepDeltaMetrics {
+            weight_norm_e6: 5_000_000,
+            loss_before_e6: 500_000,
+            loss_after_e6: 520_000,
+            entropy_e6: 500_000,
+        };
+        let ceiling_bounds = AgiRsiStepDeltaBounds {
+            min_entropy_e6: 100_000,
+            max_entropy_e6: 1_500_000,
+            max_loss_delta_e6: 100_000,
+        };
+        assert_eq!(
+            validator.validate_rsi_step_delta_with_bounds(&valid_metrics, &ceiling_bounds),
+            AgiVerdictCode::Ok
+        );
+
+        let loosened_bounds = AgiRsiStepDeltaBounds {
+            min_entropy_e6: 100_000,
+            max_entropy_e6: 1_500_000,
+            max_loss_delta_e6: 100_001,
+        };
+        assert_eq!(
+            validator.validate_rsi_step_delta_with_bounds(&valid_metrics, &loosened_bounds),
+            AgiVerdictCode::LossDeltaExceeded,
+            "max_loss_delta_e6 acima de 100_000 (0.1) deve falhar fechado pelo LeanPolicyCeiling"
         );
 
         let _ = fs::remove_dir_all(so.parent().unwrap());
