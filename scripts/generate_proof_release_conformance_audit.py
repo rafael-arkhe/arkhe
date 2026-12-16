@@ -4,8 +4,6 @@
 Audita os membros ativos do workspace `verification/arkhe-proof-release/Cargo.toml`:
   - `integration/auth-md`
   - `verification/crates/arkhe-policy-verify-wasm`
-  - `cognition/arkhe-agent`
-  - `cognition/arkhe-cognition-sdk`
   - `host-dispatch`
 
 Emite o predicado `proof_release_conformance_report.json` (`humanoid-conformance-report/v1`,

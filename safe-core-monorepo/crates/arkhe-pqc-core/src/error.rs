@@ -74,6 +74,9 @@ pub enum PqcError {
 
     /// Falha ao desencapsular segredo compartilhado com ML-KEM.
     DecapsulationFailed,
+
+    /// Algoritmo ou parâmetro pós-quântico não suportado nesta compilação/etapa.
+    UnsupportedAlgorithm,
 }
 
 impl fmt::Display for PqcError {
@@ -111,6 +114,9 @@ impl fmt::Display for PqcError {
             Self::SigningFailed => write!(f, "falha ao assinar com ML-DSA"),
             Self::EncapsulationFailed => write!(f, "falha no encapsulamento ML-KEM"),
             Self::DecapsulationFailed => write!(f, "falha no desencapsulamento ML-KEM"),
+            Self::UnsupportedAlgorithm => {
+                write!(f, "algoritmo pós-quântico não suportado nesta compilação")
+            }
         }
     }
 }

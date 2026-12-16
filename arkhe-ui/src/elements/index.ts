@@ -148,8 +148,11 @@ export class ArkheShellBarElement extends BaseHTMLElement {
  * `<arkhe-theme-toggle>` — alterna `data-theme="dark"|"light"` no documento.
  */
 export class ArkheThemeToggleElement extends BaseHTMLElement {
+  private button: HTMLButtonElement | null = null;
+  private themeObserver: MutationObserver | null = null;
+
   private handleClick = (): void => {
-    if (typeof document === 'undefined') return;
+    if (typeof document === 'undefined' || !document.documentElement) return;
     const html = document.documentElement;
     const current = html.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
     const next = current === 'light' ? 'dark' : 'light';
@@ -157,20 +160,47 @@ export class ArkheThemeToggleElement extends BaseHTMLElement {
     this.dispatchEvent(
       new CustomEvent('arkhe-theme-change', { detail: { theme: next }, bubbles: true }),
     );
-    this.render();
+    this.syncState();
   };
 
   connectedCallback(): void {
-    this.render();
+    const btn = this.ensureDom();
+    if (btn) {
+      btn.removeEventListener('click', this.handleClick);
+      btn.addEventListener('click', this.handleClick);
+    }
+    this.syncState();
+    this.themeObserver?.disconnect();
+    this.themeObserver = null;
+    if (
+      typeof MutationObserver !== 'undefined' &&
+      typeof document !== 'undefined' &&
+      document.documentElement
+    ) {
+      this.themeObserver = new MutationObserver(() => {
+        this.syncState();
+      });
+      this.themeObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['data-theme'],
+      });
+    }
   }
 
-  private render(): void {
-    const isLight =
-      typeof document !== 'undefined' &&
-      document.documentElement.getAttribute('data-theme') === 'light';
-    const label = isLight ? 'Ativar tema escuro' : 'Ativar tema claro';
+  disconnectedCallback(): void {
+    this.themeObserver?.disconnect();
+    this.themeObserver = null;
+    this.button?.removeEventListener('click', this.handleClick);
+  }
+
+  private ensureDom(): HTMLButtonElement | null {
+    if (this.button && this.shadowRoot?.contains(this.button)) {
+      return this.button;
+    }
     const root = this.shadowRoot ?? this.attachShadow({ mode: 'open' });
-    root.innerHTML = `<style>
+    let btn = root.querySelector('button');
+    if (!btn) {
+      root.innerHTML = `<style>
       button {
         display: inline-flex;
         align-items: center;
@@ -190,9 +220,20 @@ export class ArkheThemeToggleElement extends BaseHTMLElement {
         outline: 2px solid var(--focus-ring, #22d3ee);
         outline-offset: 2px;
       }
-    </style><button type="button" aria-label="${label}">${isLight ? 'Tema claro' : 'Tema escuro'}</button>`;
-    const btn = root.querySelector('button');
-    btn?.addEventListener('click', this.handleClick);
+    </style><button type="button">Tema claro</button>`;
+      btn = root.querySelector('button');
+    }
+    this.button = btn;
+    return btn;
+  }
+
+  private syncState(): void {
+    const btn = this.button ?? this.ensureDom();
+    if (!btn) return;
+    const isLight =
+      typeof document !== 'undefined' &&
+      document.documentElement?.getAttribute('data-theme') === 'light';
+    btn.setAttribute('aria-pressed', isLight ? 'true' : 'false');
   }
 }
 

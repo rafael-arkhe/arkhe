@@ -1,0 +1,19 @@
+[package]
+name = "arkhe-safety-lease-py"
+version = "0.2.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "PyO3 bindings exposing canonical v2 arkhe-safety-lease-core binary encoding to Python."
+
+[lib]
+name = "_arkhe_safety_lease_core"
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[dependencies]
+arkhe-safety-lease-core = { path = "../arkhe-safety-lease-core" }
+pyo3 = { version = "0.29", features = ["extension-module", "abi3-py311"] }
+
+[lints]
+workspace = true

@@ -3,9 +3,15 @@ name: Humanoid Proof & Policy-Verifier Conformance
 on:
   pull_request:
     paths:
+      - "docs/humanoid/spec.lock.json"
+      - "scripts/verify_spec_lock.py"
       - "scripts/generate_proof_release_conformance_audit.py"
       - "tests/test_proof_release_conformance_audit.py"
       - "verification/arkhe-proof-release/**"
+      - "safe-core-monorepo/crates/arkhe-l10n/**"
+      - "safe-core-monorepo/crates/arkhe-mmr/**"
+      - "safe-core-monorepo/crates/arkhe-pqc-core/**"
+      - "safe-core-monorepo/crates/arkhe-verify-primitives/**"
       - ".github/workflows/humanoid-proof-conformance.yml"
   push:
     branches:
@@ -34,6 +40,21 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+
+      - name: Verify humanoid spec.lock.json (fail-closed)
+        run: python3 scripts/verify_spec_lock.py
+
+      - name: Verify zero duplicate versions of arkhe-verify-core and arkhe-mmr
+        working-directory: verification/arkhe-proof-release
+        run: |
+          set -euo pipefail
+          DUPLICATES=$(cargo tree --locked -d --depth 0 | grep -E '^(arkhe-verify-core|arkhe-mmr) ' || true)
+          if [[ -n "$DUPLICATES" ]]; then
+            echo "FAIL_CLOSED: versões duplicadas detectadas em cargo tree -d:" >&2
+            echo "$DUPLICATES" >&2
+            exit 1
+          fi
+          echo "OK: zero duplicatas de arkhe-verify-core e arkhe-mmr."
 
       - name: Run ProofReleaseVerifier generator unit tests
         run: python3 -B -m unittest discover -s tests -p "test_proof_release_conformance_audit.py" -v

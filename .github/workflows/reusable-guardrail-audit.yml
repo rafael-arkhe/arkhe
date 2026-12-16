@@ -23,10 +23,6 @@ on:
         description: "Executar cargo metadata --no-deps --format-version 1 quando houver Cargo.toml na raiz"
         type: boolean
         default: true
-      validate_ci_parity:
-        description: "Verificar paridade entre scripts Python rápidos de CI, .pre-commit-config.yaml e AGENTS.md"
-        type: boolean
-        default: true
       validate_lint_coverage:
         description: "Verificar cobertura de CI e pre-commit para todos os package.json (lint/typecheck) e diretórios foundry.toml"
         type: boolean
@@ -111,7 +107,6 @@ jobs:
           ENFORCE_SHA_PINS: ${{ inputs.enforce_sha_pins }}
           VALIDATE_AGENTS_JOBS: ${{ inputs.validate_agents_jobs }}
           VALIDATE_TOML: ${{ inputs.validate_toml }}
-          VALIDATE_CI_PARITY: ${{ inputs.validate_ci_parity }}
           VALIDATE_LINT_COVERAGE: ${{ inputs.validate_lint_coverage }}
           PRECOMMIT_CONFIG_PATH: ${{ inputs.precommit_config_path }}
           AGENTS_PATH: ${{ inputs.agents_path }}
@@ -135,7 +130,7 @@ jobs:
             --enforce-sha-pins "${ENFORCE_SHA_PINS:-true}" \
             --validate-agents-jobs "${VALIDATE_AGENTS_JOBS:-true}" \
             --validate-toml "${VALIDATE_TOML:-true}" \
-            --validate-ci-parity "${VALIDATE_CI_PARITY:-true}" \
+            --validate-ci-parity true \
             --validate-lint-coverage "${VALIDATE_LINT_COVERAGE:-true}" \
             --report-out "guardrail-audit-report.json"
 

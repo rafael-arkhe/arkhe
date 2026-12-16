@@ -39,6 +39,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   utimesSync,
@@ -53,6 +54,18 @@ const TARGET_TRIPLE = 'wasm32-unknown-unknown';
 const CRATE_NAME = 'arkhe-safe-verify-wasm';
 const CRATE_DIR_NAME = 'arkhe-verify-wasm';
 const WORKSPACE_PACKAGE_NAME = '@arkhe/verify-wasm';
+const WASM_BINARY_NAME = 'arkhe_verify_wasm_bg.wasm';
+export const WASM_RELEASE_PROFILE = 'wasm-release';
+export const WASM_OPT_FLAGS = [
+  '-Oz',
+  '--strip-debug',
+  '--enable-bulk-memory',
+  '--enable-nontrapping-float-to-int',
+  '--enable-sign-ext',
+  '--enable-mutable-globals',
+  '--enable-multivalue',
+  '--enable-reference-types',
+];
 const REQUIRED_OUTPUTS = [
   'arkhe_verify_wasm.js',
   'arkhe_verify_wasm.d.ts',
@@ -124,6 +137,34 @@ export function loadToolchainManifest(manifestPath = DEFAULT_TOOLCHAIN_MANIFEST_
     throw new Error(`Invalid toolchain manifest at ${manifestPath}: missing wasmArtifact section.`);
   }
   return parsed;
+}
+
+export function resolveMaxWasmBytes(manifest) {
+  const maxWasmBytes = manifest?.wasmArtifact?.maxWasmBytes;
+  if (!Number.isInteger(maxWasmBytes) || maxWasmBytes <= 0) {
+    throw new Error(
+      `Invalid or missing wasmArtifact.maxWasmBytes in toolchain-manifest.json: ${String(maxWasmBytes)}. ` +
+        'Refusing to bypass WASM size gate (fail-closed).',
+    );
+  }
+  return maxWasmBytes;
+}
+
+export function assertWasmSizeWithinBudget(actualBytes, maxWasmBytes, label = WASM_BINARY_NAME) {
+  if (!Number.isInteger(actualBytes) || actualBytes <= 0) {
+    throw new Error(`Invalid WASM binary size for ${label}: ${String(actualBytes)} bytes.`);
+  }
+  if (!Number.isInteger(maxWasmBytes) || maxWasmBytes <= 0) {
+    throw new Error(
+      `Invalid WASM size budget for ${label}: ${String(maxWasmBytes)} bytes (fail-closed).`,
+    );
+  }
+  if (actualBytes > maxWasmBytes) {
+    throw new Error(
+      `WASM size gate failed: ${label} is ${actualBytes} bytes, exceeding maxWasmBytes budget of ${maxWasmBytes} bytes (+${actualBytes - maxWasmBytes} bytes).`,
+    );
+  }
+  return actualBytes;
 }
 
 function validateWorkspacePackageManifest() {
@@ -615,6 +656,24 @@ function checkWasmBindgen(expectedVersion) {
   }
 }
 
+function resolveWasmOptBin() {
+  return process.env.WASM_OPT?.trim() || 'wasm-opt';
+}
+
+function checkWasmOpt(manifest) {
+  const wasmOptBin = resolveWasmOptBin();
+  const res = runCapture(wasmOptBin, ['--version']);
+  if (res.error || res.status !== 0) {
+    const pinnedVersion = manifest.binaryen?.version ?? 'version_134.a';
+    fail(
+      `Missing required tool \`${wasmOptBin}\` (Binaryen ${pinnedVersion}).\n` +
+        `Install Binaryen ${pinnedVersion} and ensure \`wasm-opt\` is on PATH (or set WASM_OPT=/path/to/wasm-opt).\n` +
+        'Or omit --local to use the verified prebuilt WASM artifact without Rust or Binaryen.',
+    );
+  }
+  return wasmOptBin;
+}
+
 export function verifySha256(buffer, expectedHex, label = 'prebuilt WASM tarball') {
   const normalizedExpected = String(expectedHex ?? '')
     .trim()
@@ -848,14 +907,20 @@ function buildLocalWasm(manifest, { force }) {
   checkWasmTarget();
   const expectedVersion = resolveExpectedWasmBindgenVersion(manifest);
   checkWasmBindgen(expectedVersion);
+  const wasmOptBin = checkWasmOpt(manifest);
+  const maxWasmBytes = resolveMaxWasmBytes(manifest);
 
   console.log(
-    `[build:wasm] Building ${CRATE_NAME} for ${WORKSPACE_PACKAGE_NAME} (${TARGET_TRIPLE}, wasm-bindgen ${expectedVersion})...`,
+    `[build:wasm] Building ${CRATE_NAME} for ${WORKSPACE_PACKAGE_NAME} (${TARGET_TRIPLE}, profile ${WASM_RELEASE_PROFILE}, wasm-bindgen ${expectedVersion})...`,
   );
 
-  runInherited('cargo', ['build', '--release', '--target', TARGET_TRIPLE, '-p', CRATE_NAME], {
-    cwd: REPO_ROOT,
-  });
+  runInherited(
+    'cargo',
+    ['build', '--profile', WASM_RELEASE_PROFILE, '--target', TARGET_TRIPLE, '-p', CRATE_NAME],
+    {
+      cwd: REPO_ROOT,
+    },
+  );
 
   mkdirSync(WORKSPACE_DIST_DIR, { recursive: true });
 
@@ -866,23 +931,47 @@ function buildLocalWasm(manifest, { force }) {
       'web',
       '--out-dir',
       WORKSPACE_DIST_DIR,
-      path.join(
-        REPO_ROOT,
-        'target',
-        TARGET_TRIPLE,
-        'release',
-        'arkhe_verify_wasm.wasm',
-      ),
+      path.join(REPO_ROOT, 'target', TARGET_TRIPLE, WASM_RELEASE_PROFILE, 'arkhe_verify_wasm.wasm'),
     ],
     { cwd: REPO_ROOT },
   );
+
+  const wasmPath = path.join(WORKSPACE_DIST_DIR, WASM_BINARY_NAME);
+  if (!existsSync(wasmPath)) {
+    fail(`Expected wasm-bindgen output was not generated: ${wasmPath}`);
+  }
+  const preOptBytes = statSync(wasmPath).size;
+  const optTmpPath = `${wasmPath}.opt.tmp`;
+  try {
+    runInherited(wasmOptBin, [...WASM_OPT_FLAGS, wasmPath, '-o', optTmpPath], {
+      cwd: REPO_ROOT,
+    });
+    renameSync(optTmpPath, wasmPath);
+  } finally {
+    rmSync(optTmpPath, { force: true });
+  }
+
+  const postOptBytes = statSync(wasmPath).size;
+  console.log(
+    `[build:wasm] ${WASM_BINARY_NAME} size: pre_wasm_opt_bytes=${preOptBytes} post_wasm_opt_bytes=${postOptBytes} max_wasm_bytes=${maxWasmBytes}`,
+  );
+  try {
+    assertWasmSizeWithinBudget(postOptBytes, maxWasmBytes, WASM_BINARY_NAME);
+  } catch (error) {
+    rmSync(wasmPath, { force: true });
+    rmSync(path.join(WORKSPACE_DIST_DIR, BUILD_META_FILE), { force: true });
+    fail(error instanceof Error ? error.message : String(error));
+  }
 
   const hashes = computeDistHashes(WORKSPACE_DIST_DIR);
   writeBuildMeta(
     {
       mode: 'local',
       crate: CRATE_NAME,
+      profile: WASM_RELEASE_PROFILE,
       wasmBindgenVersion: expectedVersion,
+      wasmBytes: postOptBytes,
+      maxWasmBytes,
       files: hashes,
     },
     WORKSPACE_DIST_DIR,
