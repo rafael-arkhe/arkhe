@@ -703,3 +703,247 @@ fn output_flag_writes_text_json_and_sarif_reports_to_file() {
     .expect("parse inspect report");
     assert_eq!(inspect_json["receipt_count"], 12);
 }
+
+#[test]
+fn completion_generates_scripts_for_supported_shells_and_omits_hidden_aliases() {
+    for shell in ["bash", "zsh", "fish", "powershell"] {
+        let out = Command::new(arkhe_bin())
+            .args(["completion", shell])
+            .env("ARKHE_LANG", "pt-BR")
+            .output()
+            .unwrap_or_else(|e| panic!("run arkhe completion {shell}: {e}"));
+        assert!(
+            out.status.success(),
+            "arkhe completion {shell} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let script = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            !script.trim().is_empty(),
+            "arkhe completion {shell} produced empty output"
+        );
+        for visible in ["verify", "release", "init", "completion", "trust-root"] {
+            assert!(
+                script.contains(visible),
+                "completion script for {shell} missing visible subcommand `{visible}`"
+            );
+        }
+        for hidden in [
+            "verify-ovb",
+            "verify-gguf",
+            "verify-release",
+            "verify-custody",
+        ] {
+            assert!(
+                !script.contains(hidden),
+                "completion script for {shell} leaked hidden legacy alias `{hidden}`"
+            );
+        }
+    }
+}
+
+#[test]
+fn help_renders_localized_examples_across_commands_in_pt_br_and_en_us() {
+    let cases: &[(&[&str], &str, &str)] = &[
+        (&["--help"], "Exemplos:", "Examples:"),
+        (&["verify", "--help"], "Exemplos:", "Examples:"),
+        (&["release", "--help"], "Exemplos:", "Examples:"),
+        (&["init", "--help"], "Exemplos:", "Examples:"),
+        (&["completion", "--help"], "Exemplos:", "Examples:"),
+        (&["trust-root", "--help"], "Exemplos:", "Examples:"),
+    ];
+
+    for (args, pt_marker, en_marker) in cases {
+        let pt = Command::new(arkhe_bin())
+            .args(*args)
+            .env("ARKHE_LANG", "pt-BR")
+            .output()
+            .unwrap_or_else(|e| panic!("run arkhe {:?} (pt-BR): {e}", args));
+        assert!(pt.status.success());
+        let pt_out = String::from_utf8_lossy(&pt.stdout);
+        assert!(
+            pt_out.contains(pt_marker),
+            "arkhe {:?} (pt-BR) missing `{pt_marker}`:\n{pt_out}",
+            args
+        );
+
+        let en = Command::new(arkhe_bin())
+            .args(*args)
+            .env("ARKHE_LANG", "en-US")
+            .output()
+            .unwrap_or_else(|e| panic!("run arkhe {:?} (en-US): {e}", args));
+        assert!(en.status.success());
+        let en_out = String::from_utf8_lossy(&en.stdout);
+        assert!(
+            en_out.contains(en_marker),
+            "arkhe {:?} (en-US) missing `{en_marker}`:\n{en_out}",
+            args
+        );
+        assert_ne!(pt_out, en_out);
+    }
+}
+
+#[test]
+fn trust_root_inspect_list_and_add_manage_local_keys_and_profiles() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let arkhe_home = dir.path().join("arkhe-home-missing");
+
+    // 1. Missing $ARKHE_HOME / trusted_root.json: inspect fails with clear localized message
+    let inspect_missing_pt = Command::new(arkhe_bin())
+        .args(["trust-root", "inspect"])
+        .env("ARKHE_HOME", &arkhe_home)
+        .env("ARKHE_LANG", "pt-BR")
+        .output()
+        .expect("run trust-root inspect (missing, pt-BR)");
+    assert_eq!(inspect_missing_pt.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&inspect_missing_pt.stderr)
+        .contains("nenhum trust root encontrado"));
+
+    let inspect_missing_json = Command::new(arkhe_bin())
+        .args(["trust-root", "inspect", "--json"])
+        .env("ARKHE_HOME", &arkhe_home)
+        .env("ARKHE_LANG", "en-US")
+        .output()
+        .expect("run trust-root inspect --json (missing)");
+    assert_eq!(inspect_missing_json.status.code(), Some(2));
+    let missing_err_json: serde_json::Value =
+        serde_json::from_slice(&inspect_missing_json.stderr).expect("parse missing inspect json");
+    assert_eq!(missing_err_json["ok"], false);
+    assert!(missing_err_json["error"]
+        .as_str()
+        .unwrap_or("")
+        .contains("no trust root found"));
+
+    // 2. List with missing $ARKHE_HOME / trusted_root.json / trust-roots/ succeeds with clear localized output
+    let list_empty = Command::new(arkhe_bin())
+        .args(["trust-root", "list"])
+        .env("ARKHE_HOME", &arkhe_home)
+        .env("ARKHE_LANG", "en-US")
+        .output()
+        .expect("run trust-root list (empty)");
+    assert!(list_empty.status.success());
+    let list_empty_out = String::from_utf8_lossy(&list_empty.stdout);
+    assert!(list_empty_out.contains("not initialized"));
+    assert!(list_empty_out.contains("none found"));
+
+    // 3. Add a valid ML-DSA-65 public key (creates trusted_root.json)
+    let mldsa_pk_hex = LocalMlDsa65Signer::from_demo_seed(2026).public_key_hex();
+    let expected_mldsa_fp = format!(
+        "{}…{}",
+        &mldsa_pk_hex[..4],
+        &mldsa_pk_hex[mldsa_pk_hex.len() - 4..]
+    );
+    let add_first = Command::new(arkhe_bin())
+        .args(["trust-root", "add", "--public-key", &mldsa_pk_hex])
+        .env("ARKHE_HOME", &arkhe_home)
+        .env("ARKHE_LANG", "en-US")
+        .output()
+        .expect("run trust-root add first key");
+    assert!(
+        add_first.status.success(),
+        "trust-root add failed: {}",
+        String::from_utf8_lossy(&add_first.stderr)
+    );
+    assert!(String::from_utf8_lossy(&add_first.stdout).contains("added 1 key(s) (1 total)"));
+
+    // 4. Inspect text and --json report path, key count, and short fingerprint
+    let inspect_text = Command::new(arkhe_bin())
+        .args(["trust-root", "inspect"])
+        .env("ARKHE_HOME", &arkhe_home)
+        .env("ARKHE_LANG", "en-US")
+        .output()
+        .expect("run trust-root inspect");
+    assert!(inspect_text.status.success());
+    let inspect_text_out = String::from_utf8_lossy(&inspect_text.stdout);
+    assert!(inspect_text_out.contains("trusted_root.json"));
+    assert!(inspect_text_out.contains("1"));
+    assert!(inspect_text_out.contains(&expected_mldsa_fp));
+
+    let inspect_json = Command::new(arkhe_bin())
+        .args(["trust-root", "inspect", "--json"])
+        .env("ARKHE_HOME", &arkhe_home)
+        .env("ARKHE_LANG", "en-US")
+        .output()
+        .expect("run trust-root inspect --json");
+    assert!(inspect_json.status.success());
+    let inspect_val: serde_json::Value =
+        serde_json::from_slice(&inspect_json.stdout).expect("parse inspect json");
+    assert_eq!(inspect_val["ok"], true);
+    assert_eq!(inspect_val["key_count"], 1);
+    assert_eq!(
+        inspect_val["fingerprints"],
+        serde_json::json!([expected_mldsa_fp])
+    );
+
+    // 5. Deduplicate existing key (with 0x prefix and uppercase)
+    let prefixed_upper = format!("0x{}", mldsa_pk_hex.to_uppercase());
+    let add_dup = Command::new(arkhe_bin())
+        .args(["trust-root", "add", "--public-key", &prefixed_upper])
+        .env("ARKHE_HOME", &arkhe_home)
+        .env("ARKHE_LANG", "en-US")
+        .output()
+        .expect("run trust-root add duplicate");
+    assert!(add_dup.status.success());
+    assert!(String::from_utf8_lossy(&add_dup.stdout).contains("already contains"));
+
+    // 6. Add a second valid key (32-byte Ed25519 hex) via positional arg
+    let ed25519_hex = encode_hex(&[0xab_u8; 32]);
+    let add_second = Command::new(arkhe_bin())
+        .args(["trust-root", "add", &ed25519_hex])
+        .env("ARKHE_HOME", &arkhe_home)
+        .env("ARKHE_LANG", "en-US")
+        .output()
+        .expect("run trust-root add second key");
+    assert!(add_second.status.success());
+    assert!(String::from_utf8_lossy(&add_second.stdout).contains("added 1 key(s) (2 total)"));
+
+    // 7. Reject invalid key length and preserve original trusted_root.json byte-for-byte
+    let active_file = arkhe_home.join("trusted_root.json");
+    let before_invalid = fs::read(&active_file).expect("read trusted_root.json before invalid add");
+    let add_invalid = Command::new(arkhe_bin())
+        .args(["trust-root", "add", "--public-key", "deadbeef"])
+        .env("ARKHE_HOME", &arkhe_home)
+        .env("ARKHE_LANG", "en-US")
+        .output()
+        .expect("run trust-root add invalid key");
+    assert_eq!(add_invalid.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&add_invalid.stderr).contains("invalid trust root"));
+    let after_invalid = fs::read(&active_file).expect("read trusted_root.json after invalid add");
+    assert_eq!(
+        before_invalid, after_invalid,
+        "failed trust-root add must preserve original file"
+    );
+
+    // 8. Enumerate profiles in $ARKHE_HOME/trust-roots/ via list and list --json
+    let profiles_dir = arkhe_home.join("trust-roots");
+    fs::create_dir_all(&profiles_dir).expect("create trust-roots dir");
+    fs::write(
+        profiles_dir.join("prod.json"),
+        format!("[\"{mldsa_pk_hex}\"]\n"),
+    )
+    .expect("write prod profile");
+    fs::write(
+        profiles_dir.join("staging.json"),
+        format!("[\"{ed25519_hex}\"]\n"),
+    )
+    .expect("write staging profile");
+
+    let list_json = Command::new(arkhe_bin())
+        .args(["trust-root", "list", "--json"])
+        .env("ARKHE_HOME", &arkhe_home)
+        .env("ARKHE_LANG", "en-US")
+        .output()
+        .expect("run trust-root list --json");
+    assert!(list_json.status.success());
+    let list_val: serde_json::Value =
+        serde_json::from_slice(&list_json.stdout).expect("parse list json");
+    assert_eq!(list_val["ok"], true);
+    assert_eq!(list_val["active"]["exists"], true);
+    assert_eq!(list_val["active"]["key_count"], 2);
+    let profiles = list_val["profiles"].as_array().expect("profiles array");
+    assert_eq!(profiles.len(), 2);
+    assert_eq!(profiles[0]["name"], "prod");
+    assert_eq!(profiles[0]["key_count"], 1);
+    assert_eq!(profiles[1]["name"], "staging");
+    assert_eq!(profiles[1]["key_count"], 1);
+}

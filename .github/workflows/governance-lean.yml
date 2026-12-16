@@ -44,8 +44,8 @@ on:
       - "tools/scripts/sync_agi_params.py"
       - "pyproject.toml"
       - "tests/governance/**"
-      - "tests/test_governance_parity.py"
       - "tests/test_governance_validators.py"
+      - "tests/test_governance_parity.py"
       - "tests/test_sync_params.py"
   pull_request:
     branches: [main]
@@ -85,8 +85,8 @@ on:
       - "tools/scripts/sync_agi_params.py"
       - "pyproject.toml"
       - "tests/governance/**"
-      - "tests/test_governance_parity.py"
       - "tests/test_governance_validators.py"
+      - "tests/test_governance_parity.py"
       - "tests/test_sync_params.py"
 
 concurrency:
@@ -162,6 +162,8 @@ jobs:
           ARKHE_GOVERNANCE_LIB: ${{ github.workspace }}/src/Governance/.lake/build/lib/libgovernance__proofs_Governance.so
         run: |
           set -euo pipefail
+          ARKHE_LEAN_LIBDIR="$(cd src/Governance && lake env lean --print-libdir)"
+          export ARKHE_LEAN_LIBDIR
           uv run python3 -m arkhe_validators.toon_ledger
           uv run python3 -m arkhe_validators.likelihood_analysis
           uv run python3 -m arkhe_validators.cluster_client
