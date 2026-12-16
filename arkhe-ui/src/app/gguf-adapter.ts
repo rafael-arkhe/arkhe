@@ -48,7 +48,21 @@ import { open } from '@tauri-apps/plugin-dialog';
 
 import { PT_BR } from '../i18n/pt-BR';
 import type { MessageCatalog } from '../i18n/types';
-import type { AttestationReport } from './verify-protocol';
+import type {
+  AttestationReport,
+  GgufHeaderReport,
+  GgufInspectionScope,
+  GgufMetadataEntry,
+  GgufPrefixInspection,
+} from './verify-protocol';
+
+export type { GgufHeaderReport, GgufInspectionScope, GgufMetadataEntry, GgufPrefixInspection };
+
+/** Limite máximo de bytes lidos via `File.slice()` no navegador para cabeçalho e metadados KV (2 MiB). */
+export const BROWSER_GGUF_PREFIX_BYTES = 2 * 1024 * 1024;
+
+/** Limite máximo de tamanho de arquivo para cálculo de SHA-256 completo no navegador (32 MiB). */
+export const BROWSER_GGUF_MAX_HASH_BYTES = 32 * 1024 * 1024;
 
 /** Os nomes dos comandos registados em `src-tauri/src/lib.rs`. */
 const INSPECT_COMMAND = 'inspect_gguf_model';
@@ -62,47 +76,18 @@ export interface InspectGgufOptions {
   catalog?: MessageCatalog;
 }
 
-/**
- * O cabeçalho lido dos bytes do modelo — espelho de
- * `arkhe_verify::gguf::GgufHeaderReport`.
- *
- * Os três campos anuláveis são `Option<T>` do lado do Rust: `null` **não** é
- * "zero", é "estes bytes não estavam presentes no ficheiro". Uma versão 0 e uma
- * versão ausente são factos diferentes, e é essa a distinção que a inspecção
- * existe para mostrar.
- */
-export interface GgufHeaderReport {
-  /** Só é `true` se o cabeçalho inteiro é válido. */
-  ok: boolean;
-  /** `true` se os quatro primeiros bytes são `GGUF`. */
-  magic_ok: boolean;
-  /** Quantos bytes foram entregues ao parser — a aritmética do truncamento. */
-  available_bytes: number;
-  version: number | null;
-  tensor_count: number | null;
-  metadata_kv_count: number | null;
-  /** A causa da recusa, ou `null` se passou. */
-  error: string | null;
-}
-
-/** Espelho de `arkhe_verify::gguf::GgufMetadataEntry`. */
-export interface GgufMetadataEntry {
-  key: string;
-  value_type: string;
-  value: string;
-  truncated: boolean;
-}
-
 /** Espelho de `arkhe_verify::gguf::GgufBindingMode`. */
 export type GgufBindingMode = 'full_payload' | 'streaming_digest';
 
-/** Espelho de `ModelInspection` em `src-tauri/src/lib.rs`. */
+/** Espelho de `ModelInspection` em `src-tauri/src/lib.rs` e `GgufPrefixInspection` em WASM. */
 export interface ModelInspection {
-  /** O caminho lido, ecoado de volta pelo comando. */
+  /** O caminho ou nome do arquivo lido, ecoado de volta. */
   path: string;
   bytes: number;
-  /** `SHA-256(model)`, em hex minúsculo. */
-  digest_hex: string;
+  /** Escopo efetivo da inspeção (`full_file` ou `prefix_only` no navegador para >32 MiB). */
+  inspection_scope?: GgufInspectionScope;
+  /** `SHA-256(model)` em hex minúsculo, ou `null` quando inspecionado apenas por prefixo (>32 MiB no navegador). */
+  digest_hex: string | null;
   header: GgufHeaderReport;
   /** Pares chave-valor extraídos em streaming limitado (opcional para compatibilidade). */
   metadata_entries?: GgufMetadataEntry[];
@@ -288,11 +273,20 @@ export function parseInspection(value: unknown): ModelInspection | null {
   const raw = value as Record<string, unknown>;
   const path = typeof raw.path === 'string' ? raw.path : null;
   const bytes = numberOrNull(raw.bytes);
-  const digestHex = typeof raw.digest_hex === 'string' ? raw.digest_hex : null;
+  const digestHex =
+    typeof raw.digest_hex === 'string' ? raw.digest_hex : raw.digest_hex === null ? null : undefined;
   const header = parseHeader(raw.header);
 
-  if (path === null || bytes === null || digestHex === null || header === null) {
+  if (path === null || bytes === null || digestHex === undefined || header === null) {
     return null;
+  }
+
+  let inspectionScope: GgufInspectionScope | undefined;
+  if (raw.inspection_scope !== undefined) {
+    if (raw.inspection_scope !== 'full_file' && raw.inspection_scope !== 'prefix_only') {
+      return null;
+    }
+    inspectionScope = raw.inspection_scope;
   }
 
   const parsedEntries = parseOptionalMetadataEntries(raw.metadata_entries);
@@ -311,6 +305,9 @@ export function parseInspection(value: unknown): ModelInspection | null {
     digest_hex: digestHex,
     header,
   };
+  if (inspectionScope !== undefined) {
+    result.inspection_scope = inspectionScope;
+  }
   if (parsedEntries.value !== undefined) {
     result.metadata_entries = parsedEntries.value;
   }

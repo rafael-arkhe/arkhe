@@ -55,6 +55,7 @@ pub mod c2pa;
 pub mod cbor;
 pub mod encoding;
 pub mod error;
+pub mod gguf;
 pub mod hash;
 pub mod merkle;
 pub mod mmr;
@@ -88,6 +89,11 @@ pub use c2pa::{
 };
 pub use encoding::{TrustRoot, WitnessJson};
 pub use error::VerifyError;
+pub use gguf::{
+    inspect_gguf_prefix_inner, inspect_gguf_prefix_with_limits, GgufHeaderReport,
+    GgufInspectionScope, GgufMetadataEntry, GgufMetadataLimits, GgufPrefixInspection,
+    MAX_BROWSER_HASH_BYTES, MAX_BROWSER_PREFIX_BYTES,
+};
 pub use hash::{
     blake3_bytes, blake3_domain, blake3_hex, ct_eq_digest, sha256_bytes, sha256_hex,
     verify_blake3_digest, verify_blake3_inner, verify_sha256_digest, verify_sha256_inner,
