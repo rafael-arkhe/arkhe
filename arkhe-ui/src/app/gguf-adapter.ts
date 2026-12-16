@@ -55,6 +55,7 @@ import type {
   GgufMetadataEntry,
   GgufPrefixInspection,
 } from './verify-protocol';
+import type { VerifyApi } from './verify-worker-supervisor';
 
 export type { GgufHeaderReport, GgufInspectionScope, GgufMetadataEntry, GgufPrefixInspection };
 
@@ -652,4 +653,218 @@ export async function verifyModelAttestation(
   }
 
   return { kind: 'verified', report };
+}
+
+/**
+ * Interface mínima de arquivo do navegador para inspeção GGUF por prefixo.
+ * Aceita `File` real ou objeto equivalente em testes unitários.
+ */
+export interface BrowserGgufFileLike {
+  readonly name: string;
+  readonly size: number;
+  slice(start?: number, end?: number): Blob;
+}
+
+function isAbortLikeError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  return error.name === 'AbortError' || error.message.includes('ERR_WORKER_ABORTED');
+}
+
+/**
+ * Inspeciona um arquivo `.gguf` localmente no navegador via `arkhe-verify-wasm`.
+ *
+ * - Lê no máximo 2 MiB via `file.slice(0, BROWSER_GGUF_PREFIX_BYTES)` para
+ *   cabeçalho e metadados KV.
+ * - Para arquivos até 32 MiB (`BROWSER_GGUF_MAX_HASH_BYTES`), calcula o SHA-256
+ *   completo fora da thread principal (`inspection_scope: 'full_file'`).
+ * - Para arquivos acima de 32 MiB, nunca lê além do prefixo de 2 MiB e devolve
+ *   `digest_hex: null` com `inspection_scope: 'prefix_only'`.
+ */
+export async function inspectGgufBrowserFile(
+  file: BrowserGgufFileLike,
+  api: VerifyApi,
+  options?: InspectGgufOptions,
+): Promise<InspectionResult> {
+  if (typeof api.inspectGgufPrefix !== 'function') {
+    return { kind: 'unavailable' };
+  }
+  if (options?.signal?.aborted) {
+    return { kind: 'cancelled' };
+  }
+
+  try {
+    const prefixLength = Math.min(Math.max(0, file.size), BROWSER_GGUF_PREFIX_BYTES);
+    const prefixBlob = file.slice(0, prefixLength);
+    const prefixBuffer = await prefixBlob.arrayBuffer();
+    if (options?.signal?.aborted) {
+      return { kind: 'cancelled' };
+    }
+    const prefixBytes = new Uint8Array(prefixBuffer);
+    const fullFileInput =
+      file.size > BROWSER_GGUF_PREFIX_BYTES &&
+      file.size <= BROWSER_GGUF_MAX_HASH_BYTES &&
+      file instanceof Blob
+        ? file
+        : undefined;
+
+    const parsed = await api.inspectGgufPrefix(prefixBytes, file.size, fullFileInput, {
+      ...(options?.signal ? { signal: options.signal } : {}),
+      ...(options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+      transfer: true,
+    });
+
+    if (options?.signal?.aborted) {
+      return { kind: 'cancelled' };
+    }
+
+    const inspection: ModelInspection = {
+      path: file.name,
+      bytes: parsed.bytes,
+      inspection_scope: parsed.inspection_scope,
+      digest_hex: parsed.digest_hex,
+      header: parsed.header,
+      metadata_entries: parsed.metadata_entries,
+      metadata_truncated: parsed.metadata_truncated,
+      metadata_error: parsed.metadata_error,
+    };
+
+    return { kind: 'inspected', inspection };
+  } catch (error: unknown) {
+    if (options?.signal?.aborted || isAbortLikeError(error)) {
+      return { kind: 'cancelled' };
+    }
+    return {
+      kind: 'failed',
+      message: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+function decodeBase64ToBytes(b64: string): Uint8Array | null {
+  try {
+    const binary = globalThis.atob(b64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes;
+  } catch {
+    return null;
+  }
+}
+
+function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.byteLength !== b.byteLength) return false;
+  for (let i = 0; i < a.byteLength; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+/**
+ * Verifica a ligação entre um modelo GGUF (até 32 MiB) e uma atestação JSON no navegador
+ * usando o mesmo pipeline criptográfico `verify_attestation` em WASM.
+ */
+export async function verifyBrowserModelAttestation(
+  inspection: ModelInspection,
+  modelBytes: Uint8Array | null,
+  attestationJson: string,
+  trustRootJson: string,
+  api: VerifyApi,
+): Promise<ModelAttestationResult> {
+  if (inspection.digest_hex === null || inspection.bytes > BROWSER_GGUF_MAX_HASH_BYTES) {
+    return {
+      kind: 'failed',
+      message:
+        'A verificação de atestação no navegador exige o digest SHA-256 completo (modelos até 32 MiB). Use o app desktop Arkhe ou o arkhe-cli para modelos maiores.',
+    };
+  }
+
+  let parsedJson: Record<string, unknown> | null = null;
+  try {
+    const candidate: unknown = JSON.parse(attestationJson);
+    if (typeof candidate === 'object' && candidate !== null) {
+      parsedJson = candidate as Record<string, unknown>;
+    }
+  } catch {
+    parsedJson = null;
+  }
+
+  let attestation: AttestationReport;
+  try {
+    attestation = await api.verifyAttestation(attestationJson, trustRootJson);
+  } catch (error: unknown) {
+    return {
+      kind: 'failed',
+      message: error instanceof Error ? error.message : String(error),
+    };
+  }
+
+  const modelDigestHex = inspection.digest_hex;
+  const declaredPayloadDigestHex =
+    parsedJson !== null && typeof parsedJson.payload_sha256_hex === 'string'
+      ? parsedJson.payload_sha256_hex
+      : null;
+
+  const link: Sha256Report | null =
+    declaredPayloadDigestHex !== null
+      ? (() => {
+          const matches =
+            declaredPayloadDigestHex.trim().toLowerCase() === modelDigestHex.toLowerCase();
+          return {
+            ok: matches,
+            expected_hex: declaredPayloadDigestHex,
+            computed_hex: modelDigestHex,
+            error: matches
+              ? null
+              : `digest divergente: esperado ${declaredPayloadDigestHex}, calculado ${modelDigestHex}`,
+          };
+        })()
+      : null;
+
+  let payloadIsModel = false;
+  if (
+    modelBytes !== null &&
+    parsedJson !== null &&
+    typeof parsedJson.payload_b64 === 'string'
+  ) {
+    const decoded = decodeBase64ToBytes(parsedJson.payload_b64);
+    if (decoded !== null) {
+      payloadIsModel = bytesEqual(decoded, modelBytes);
+    }
+  }
+
+  const linkOk = link?.ok === true;
+  const ok = inspection.header.ok && linkOk && payloadIsModel && attestation.ok;
+
+  let error: string | null = null;
+  if (!ok) {
+    if (!inspection.header.ok) {
+      error = inspection.header.error ?? 'cabeçalho GGUF inválido';
+    } else if (declaredPayloadDigestHex === null) {
+      error = attestation.error ?? 'atestação não interpretou: nenhum digest declarado';
+    } else if (!linkOk) {
+      error = `link: o modelo não tem o digest que a atestação declara (${declaredPayloadDigestHex}); calculado: ${modelDigestHex}`;
+    } else if (!payloadIsModel) {
+      error =
+        'link: o digest declarado confere, mas os bytes do payload da atestação não são os do modelo — a atestação não atesta estes bytes';
+    } else {
+      error = attestation.error ?? 'atestação: pipeline recusado sem causa reportada';
+    }
+  }
+
+  return {
+    kind: 'verified',
+    report: {
+      ok,
+      header: inspection.header,
+      model_digest_hex: modelDigestHex,
+      declared_payload_digest_hex: declaredPayloadDigestHex,
+      link,
+      payload_is_model: payloadIsModel,
+      binding_mode: 'full_payload',
+      attestation,
+      error,
+    },
+  };
 }

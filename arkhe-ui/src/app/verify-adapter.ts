@@ -11,6 +11,7 @@
  */
 import {
   initSync,
+  inspect_gguf_prefix,
   tamper_ovb_receipt_byte,
   validate_trust_root,
   verify_attestation,
@@ -21,7 +22,9 @@ import {
   type AttestationReport,
   DEFAULT_EPHEMERAL_TIMEOUT_MS,
   extractTransferableBuffers,
+  type GgufPrefixInspection,
   type OvbVerificationReport,
+  parseGgufPrefixInspection,
   parseOvbReport,
   parseReport,
   parseTrustRootValidation,
@@ -42,6 +45,10 @@ import {
 
 export type {
   AttestationReport,
+  GgufHeaderReport,
+  GgufInspectionScope,
+  GgufMetadataEntry,
+  GgufPrefixInspection,
   OvbBundleInput,
   OvbPhaseKey,
   OvbPhaseReport,
@@ -68,6 +75,9 @@ export interface SyncVerifyApi {
 
   /** Altera deterministicamente 1 byte no recibo indicado de um pacote `.ovb`. */
   tamperOvbReceiptByte(bundleBytes: Uint8Array, receiptIndex: number): Uint8Array;
+
+  /** Inspeciona o cabeçalho e metadados KV limitados de um prefixo GGUF. */
+  inspectGgufPrefix(prefixBytes: Uint8Array, totalFileBytes: number): GgufPrefixInspection;
 }
 
 function syncApi(): SyncVerifyApi {
@@ -86,6 +96,13 @@ function syncApi(): SyncVerifyApi {
     },
     tamperOvbReceiptByte: (bundleBytes, receiptIndex) =>
       tamper_ovb_receipt_byte(bundleBytes, receiptIndex),
+    inspectGgufPrefix: (prefixBytes, totalFileBytes) =>
+      parseGgufPrefixInspection(
+        inspect_gguf_prefix(
+          prefixBytes,
+          BigInt(Number.isFinite(totalFileBytes) ? Math.max(0, Math.floor(totalFileBytes)) : 0),
+        ),
+      ),
   };
 }
 
@@ -480,6 +497,19 @@ export function createEphemeralVerifyApi(options: EphemeralVerifyApiOptions = {}
       }
       return validationApi.validateTrustRoot(trustRootJson, callOptions);
     },
+    inspectGgufPrefix: (prefixBytes, totalFileBytes, fullFileInput, callOptions) =>
+      runInEphemeralWorker<GgufPrefixInspection>(
+        'gguf-prefix-result',
+        (data) => (data.type === 'gguf-prefix-result' ? data.inspection : undefined),
+        (id) => ({
+          type: 'inspect-gguf-prefix',
+          id,
+          prefixBytes,
+          totalFileBytes,
+          ...(fullFileInput !== undefined ? { fullFileInput } : {}),
+        }),
+        callOptions,
+      ),
     dispose: () => {
       if (disposed) return;
       disposed = true;
