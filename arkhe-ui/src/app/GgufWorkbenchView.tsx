@@ -30,6 +30,7 @@ import {
   ShieldCheck,
   ShieldX,
   Upload,
+  X,
 } from 'lucide-react';
 import {
   type FormEvent,
@@ -55,7 +56,12 @@ import {
 } from './gguf-adapter';
 import { parseIntakeFiles } from './intake-parser';
 import { useOptionalTrustRoots } from './TrustRootProvider';
-import type { VerifyApi } from './verify-adapter';
+import {
+  getCachedTrustRootValidation,
+  isAbortError,
+  validateTrustRootManaged,
+} from './trust-root-validation-cache';
+import type { TrustRootValidation, VerifyApi } from './verify-adapter';
 
 const STREAMING_THRESHOLD_BYTES = 256 * 1024 * 1024;
 const DIAG_SLOT_MARKER = '__ARKHE_DIAG_SLOT__';
@@ -118,14 +124,51 @@ function extractArchitecture(entries: readonly GgufMetadataEntry[] | undefined):
   return found && found.value.trim() !== '' ? found.value.trim() : null;
 }
 
-function modelStatus(model: GgufSessionModel): {
-  kind: 'verified' | 'header-valid' | 'attention' | 'failed';
+function resolveEffectiveTrustRootJson(
+  model: GgufSessionModel | null,
+  globalTrustRootJson: string | undefined,
+  defaultTrustRootJson: string,
+): string {
+  return model?.trustRootOverrideJson ?? globalTrustRootJson ?? defaultTrustRootJson;
+}
+
+function isModelVerdictStale(model: GgufSessionModel, effectiveTrustRootJson: string): boolean {
+  if (model.attestationReport === null || model.verifiedSnapshot == null) {
+    return false;
+  }
+  return (
+    model.verifiedSnapshot.attestationJson !== model.attestationJson ||
+    model.verifiedSnapshot.trustRootJson !== effectiveTrustRootJson
+  );
+}
+
+function parseOverrideKeyCount(json: string): number | null {
+  try {
+    const parsed: unknown = JSON.parse(json);
+    if (!Array.isArray(parsed)) return null;
+    const validStrings = parsed.filter(
+      (item): item is string => typeof item === 'string' && item.trim().length > 0,
+    );
+    return validStrings.length === parsed.length ? validStrings.length : null;
+  } catch {
+    return null;
+  }
+}
+
+function modelStatus(
+  model: GgufSessionModel,
+  isStale = false,
+): {
+  kind: 'verified' | 'stale' | 'header-valid' | 'attention' | 'failed';
   badgeStatus: 'verified' | 'pending' | 'error';
 } {
   if (!model.inspection.header.ok) {
     return { kind: 'failed', badgeStatus: 'error' };
   }
   if (model.attestationReport !== null) {
+    if (isStale) {
+      return { kind: 'stale', badgeStatus: 'pending' };
+    }
     if (model.attestationReport.ok) {
       return { kind: 'verified', badgeStatus: 'verified' };
     }
@@ -150,6 +193,8 @@ export function GgufWorkbenchView({
   selectedModelId,
   onAddOrUpdateModel,
   onSelectModel,
+  onRemoveModel,
+  onClearModels,
   defaultTrustRootJson,
   verifyApi = null,
   onOpenTrustRoots,
@@ -186,10 +231,68 @@ export function GgufWorkbenchView({
     [models, selectedModelId],
   );
 
-  const effectiveTrustRootJson =
-    trustRootContext?.activeProfile.trustRootJson ??
-    selectedModel?.trustRootJson ??
-    defaultTrustRootJson;
+  const globalTrustRootJson = trustRootContext?.activeProfile.trustRootJson;
+  const effectiveTrustRootJson = resolveEffectiveTrustRootJson(
+    selectedModel,
+    globalTrustRootJson,
+    defaultTrustRootJson,
+  );
+  const selectedOverrideJson = selectedModel?.trustRootOverrideJson ?? null;
+  const hasTrustRootOverride = selectedOverrideJson !== null;
+  const selectedIsStale = selectedModel
+    ? isModelVerdictStale(selectedModel, effectiveTrustRootJson)
+    : false;
+
+  const [overrideValidation, setOverrideValidation] = useState<TrustRootValidation | null>(() =>
+    verifyApi && selectedOverrideJson !== null
+      ? (getCachedTrustRootValidation(verifyApi, selectedOverrideJson) ?? null)
+      : null,
+  );
+
+  useEffect(() => {
+    if (
+      selectedOverrideJson === null ||
+      !verifyApi ||
+      typeof verifyApi.validateTrustRoot !== 'function'
+    ) {
+      setOverrideValidation(null);
+      return;
+    }
+
+    const cached = getCachedTrustRootValidation(verifyApi, selectedOverrideJson);
+    if (cached !== undefined) {
+      setOverrideValidation(cached);
+      return;
+    }
+
+    const controller = new AbortController();
+    let cancelled = false;
+    void validateTrustRootManaged(verifyApi, selectedOverrideJson, {
+      signal: controller.signal,
+    }).then(
+      (result) => {
+        if (!cancelled && !controller.signal.aborted) {
+          setOverrideValidation(result);
+        }
+      },
+      (error: unknown) => {
+        if (cancelled || controller.signal.aborted || isAbortError(error)) {
+          return;
+        }
+        setOverrideValidation(null);
+      },
+    );
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [verifyApi, selectedOverrideJson]);
+
+  const overrideFallbackKeyCount = useMemo(
+    () => (selectedOverrideJson !== null ? parseOverrideKeyCount(selectedOverrideJson) : null),
+    [selectedOverrideJson],
+  );
 
   // Reset search query when switching between models via event handler
   const handleSelectModel = useCallback(
@@ -218,6 +321,9 @@ export function GgufWorkbenchView({
           attestationError: null,
           attestationJson: existing?.attestationJson ?? '',
           trustRootJson: existing?.trustRootJson ?? defaultTrustRootJson,
+          trustRootOverrideJson: existing?.trustRootOverrideJson ?? null,
+          trustRootOverrideSource: existing?.trustRootOverrideSource ?? null,
+          verifiedSnapshot: null,
         };
         onAddOrUpdateModel(nextModel);
         onSelectModel(nextModel.id);
@@ -234,14 +340,14 @@ export function GgufWorkbenchView({
   const onPickFile = useCallback(async () => {
     if (!nativeAvailable || inspecting) return;
     setInspectError(null);
-    const picked = await pickGgufModelFile();
+    const picked = await pickGgufModelFile({ catalog });
     if (!mountedRef.current) return;
     if (picked.kind === 'selected') {
       await handleInspectPath(picked.path);
     } else if (picked.kind === 'failed') {
       setInspectError(picked.message);
     }
-  }, [nativeAvailable, inspecting, handleInspectPath]);
+  }, [nativeAvailable, inspecting, catalog, handleInspectPath]);
 
   // Native Tauri drag-and-drop subscription
   useEffect(() => {
@@ -295,7 +401,11 @@ export function GgufWorkbenchView({
           patch.attestationJson = parsed.attestationJson;
         }
         if (parsed.trustRootJson !== undefined) {
-          patch.trustRootJson = parsed.trustRootJson;
+          const trustRootFile = [...parsed.attached]
+            .reverse()
+            .find((item) => item.role === 'trust-root' || item.role === 'bundle');
+          patch.trustRootOverrideJson = parsed.trustRootJson;
+          patch.trustRootOverrideSource = trustRootFile?.name ?? null;
         }
         if (Object.keys(patch).length > 0) {
           onAddOrUpdateModel({ ...selectedModel, ...patch });
@@ -306,54 +416,89 @@ export function GgufWorkbenchView({
     [selectedModel, catalog, onAddOrUpdateModel],
   );
 
+  const handleRevertTrustRootOverride = useCallback(() => {
+    if (!selectedModel) return;
+    onAddOrUpdateModel({
+      ...selectedModel,
+      trustRootOverrideJson: null,
+      trustRootOverrideSource: null,
+    });
+  }, [selectedModel, onAddOrUpdateModel]);
+
+  const handleSaveTrustRootOverride = useCallback(() => {
+    if (!selectedModel || !trustRootContext || selectedModel.trustRootOverrideJson == null) return;
+    const rawSource = selectedModel.trustRootOverrideSource?.trim() ?? '';
+    const derivedName =
+      rawSource.replace(/\.json$/i, '').trim() || catalog.trustRoots.defaultImportedName;
+    trustRootContext.createProfile(derivedName, selectedModel.trustRootOverrideJson);
+    onAddOrUpdateModel({
+      ...selectedModel,
+      trustRootOverrideJson: null,
+      trustRootOverrideSource: null,
+    });
+  }, [selectedModel, trustRootContext, catalog, onAddOrUpdateModel]);
+
+  const runVerifyAttestation = useCallback(async () => {
+    if (!selectedModel || !nativeAvailable || verifyingAttestation) return;
+    const attestationInput = selectedModel.attestationJson;
+    const trustRootInput = effectiveTrustRootJson;
+    setVerifyingAttestation(true);
+    const result = await verifyModelAttestation(
+      selectedModel.inspection.path,
+      attestationInput,
+      trustRootInput,
+      catalog,
+    );
+    if (!mountedRef.current) return;
+    setVerifyingAttestation(false);
+
+    if (result.kind === 'verified') {
+      onAddOrUpdateModel({
+        ...selectedModel,
+        attestationReport: result.report,
+        attestationError: null,
+        verifiedSnapshot: {
+          attestationJson: attestationInput,
+          trustRootJson: trustRootInput,
+        },
+      });
+      announce(
+        result.report.ok ? wb.attestationVerdictPassed : wb.attestationVerdictFailed,
+        'polite',
+      );
+    } else if (result.kind === 'failed') {
+      onAddOrUpdateModel({
+        ...selectedModel,
+        attestationReport: null,
+        attestationError: result.message,
+        verifiedSnapshot: null,
+      });
+    }
+  }, [
+    selectedModel,
+    effectiveTrustRootJson,
+    nativeAvailable,
+    verifyingAttestation,
+    catalog,
+    wb,
+    announce,
+    onAddOrUpdateModel,
+  ]);
+
   const onVerifyAttestation = useCallback(
     async (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
-      if (!selectedModel || !nativeAvailable || verifyingAttestation) return;
-      setVerifyingAttestation(true);
-      const result = await verifyModelAttestation(
-        selectedModel.inspection.path,
-        selectedModel.attestationJson,
-        effectiveTrustRootJson,
-        catalog,
-      );
-      if (!mountedRef.current) return;
-      setVerifyingAttestation(false);
-
-      if (result.kind === 'verified') {
-        onAddOrUpdateModel({
-          ...selectedModel,
-          attestationReport: result.report,
-          attestationError: null,
-        });
-        announce(
-          result.report.ok ? wb.attestationVerdictPassed : wb.attestationVerdictFailed,
-          'polite',
-        );
-      } else if (result.kind === 'failed') {
-        onAddOrUpdateModel({
-          ...selectedModel,
-          attestationReport: null,
-          attestationError: result.message,
-        });
-      }
+      await runVerifyAttestation();
     },
-    [
-      selectedModel,
-      effectiveTrustRootJson,
-      nativeAvailable,
-      verifyingAttestation,
-      catalog,
-      wb,
-      announce,
-      onAddOrUpdateModel,
-    ],
+    [runVerifyAttestation],
   );
 
   const statusLabel = (kind: ReturnType<typeof modelStatus>['kind']): string => {
     switch (kind) {
       case 'verified':
         return wb.statusVerified;
+      case 'stale':
+        return wb.statusStale;
       case 'header-valid':
         return wb.statusHeaderValid;
       case 'attention':
@@ -390,10 +535,23 @@ export function GgufWorkbenchView({
       {/* Left Session Sidebar (280px) */}
       <aside className="gguf-sidebar" aria-label={wb.sidebarTitle}>
         <div className="gguf-sidebar__header">
-          <h2 className="gguf-sidebar__title">{wb.sidebarTitle}</h2>
-          <span className="gguf-sidebar__count" data-testid="gguf-session-count">
-            {models.length}
-          </span>
+          <div className="gguf-sidebar__header-main">
+            <h2 className="gguf-sidebar__title">{wb.sidebarTitle}</h2>
+            <span className="gguf-sidebar__count" data-testid="gguf-session-count">
+              {models.length}
+            </span>
+          </div>
+          {onClearModels && models.length > 0 && (
+            <button
+              type="button"
+              className="gguf-sidebar__clear-btn"
+              data-testid="btn-clear-gguf-models"
+              aria-label={wb.clearModelsAriaLabel}
+              onClick={onClearModels}
+            >
+              {wb.clearModelsButton}
+            </button>
+          )}
         </div>
 
         <div className="gguf-sidebar__actions">
@@ -432,9 +590,15 @@ export function GgufWorkbenchView({
               const isSelected = selectedModel?.id === item.id;
               const name = fileNameFromPath(item.inspection.path);
               const arch = extractArchitecture(item.inspection.metadata_entries);
-              const st = modelStatus(item);
+              const itemEffectiveTrustRoot = resolveEffectiveTrustRootJson(
+                item,
+                globalTrustRootJson,
+                defaultTrustRootJson,
+              );
+              const itemStale = isModelVerdictStale(item, itemEffectiveTrustRoot);
+              const st = modelStatus(item, itemStale);
               return (
-                <li key={item.id}>
+                <li key={item.id} className="gguf-sidebar__item-row">
                   <button
                     type="button"
                     className={`gguf-model-item${isSelected ? ' gguf-model-item--active' : ''}`}
@@ -446,7 +610,13 @@ export function GgufWorkbenchView({
                       <span className="gguf-model-item__name" title={name}>
                         {name}
                       </span>
-                      <StatusBadge status={st.badgeStatus}>{statusLabel(st.kind)}</StatusBadge>
+                      <StatusBadge
+                        status={st.badgeStatus}
+                        data-testid={`gguf-session-status-${name}`}
+                        data-stale={itemStale ? 'true' : undefined}
+                      >
+                        {statusLabel(st.kind)}
+                      </StatusBadge>
                     </div>
                     <div className="gguf-model-item__meta">
                       <span className="gguf-model-item__arch">
@@ -457,6 +627,17 @@ export function GgufWorkbenchView({
                       </span>
                     </div>
                   </button>
+                  {onRemoveModel && (
+                    <button
+                      type="button"
+                      className="gguf-model-item__remove"
+                      aria-label={wb.removeModelAriaLabel(name)}
+                      data-testid={`gguf-remove-model-${name}`}
+                      onClick={() => onRemoveModel(item.id)}
+                    >
+                      <X size={14} strokeWidth={1.75} aria-hidden="true" />
+                    </button>
+                  )}
                 </li>
               );
             })}
@@ -517,7 +698,15 @@ export function GgufWorkbenchView({
                     <Badge status="error">{wb.headerInvalidBadge}</Badge>
                   )}
 
-                  {selectedBindingMode === 'streaming_digest' ? (
+                  {selectedIsStale ? (
+                    <StatusBadge
+                      status="pending"
+                      data-testid="gguf-binding-badge"
+                      data-stale="true"
+                    >
+                      {wb.statusStale}
+                    </StatusBadge>
+                  ) : selectedBindingMode === 'streaming_digest' ? (
                     <StatusBadge
                       status={selectedModel.attestationReport?.ok ? 'verified' : 'error'}
                       data-testid="gguf-binding-badge"
@@ -794,12 +983,95 @@ export function GgufWorkbenchView({
                       />
                     </div>
 
-                    <ActiveTrustRootStrip
-                      verifyApi={verifyApi}
-                      onOpenTrustRoots={onOpenTrustRoots}
-                      fallbackTrustRootJson={effectiveTrustRootJson}
-                      testIdPrefix="gguf-active-trust-root"
-                    />
+                    <div className="gguf-trust-root-stack">
+                      {hasTrustRootOverride && (
+                        <div
+                          className="gguf-override-strip"
+                          role="status"
+                          data-testid="gguf-trust-root-override-strip"
+                        >
+                          <div className="gguf-override-strip__info">
+                            <AlertTriangle
+                              size={16}
+                              strokeWidth={1.75}
+                              className="gguf-override-strip__icon"
+                              aria-hidden="true"
+                            />
+                            <span
+                              className="gguf-override-strip__label"
+                              data-testid="gguf-override-source-label"
+                            >
+                              {wb.overrideLabel(
+                                selectedModel.trustRootOverrideSource ?? wb.overrideFallbackSource,
+                              )}
+                            </span>
+                            {overrideValidation !== null ? (
+                              <span
+                                className={`ovb-pill ovb-pill--compact ${
+                                  overrideValidation.ok
+                                    ? 'ovb-pill--verified ovb-tabular-nums'
+                                    : 'ovb-pill--error'
+                                }`}
+                                data-testid="gguf-override-status"
+                              >
+                                {overrideValidation.ok
+                                  ? catalog.trustRoots.summaryBar.validKeys(
+                                      overrideValidation.keyCount,
+                                    )
+                                  : catalog.trustRoots.summaryBar.invalidProfile}
+                              </span>
+                            ) : overrideFallbackKeyCount !== null ? (
+                              <span
+                                className="ovb-pill ovb-pill--compact ovb-pill--verified ovb-tabular-nums"
+                                data-testid="gguf-override-status"
+                              >
+                                {catalog.trustRoots.summaryBar.validKeys(overrideFallbackKeyCount)}
+                              </span>
+                            ) : (
+                              <span
+                                className="ovb-pill ovb-pill--compact ovb-pill--error"
+                                data-testid="gguf-override-status"
+                              >
+                                {catalog.trustRoots.summaryBar.invalidProfile}
+                              </span>
+                            )}
+                          </div>
+                          <div className="gguf-override-strip__actions">
+                            {trustRootContext !== null && (
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                size="sm"
+                                data-testid="gguf-override-save-btn"
+                                onClick={handleSaveTrustRootOverride}
+                              >
+                                {wb.overrideSaveButton}
+                              </Button>
+                            )}
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              data-testid="gguf-override-revert-btn"
+                              onClick={handleRevertTrustRootOverride}
+                            >
+                              {wb.overrideRevertButton}
+                            </Button>
+                          </div>
+                        </div>
+                      )}
+
+                      <ActiveTrustRootStrip
+                        verifyApi={verifyApi}
+                        onOpenTrustRoots={onOpenTrustRoots}
+                        fallbackTrustRootJson={effectiveTrustRootJson}
+                        overridden={hasTrustRootOverride}
+                        labelOverride={
+                          hasTrustRootOverride ? wb.overrideGlobalMutedLabel : undefined
+                        }
+                        testIdPrefix="gguf-active-trust-root"
+                      />
+                    </div>
 
                     <div className="gguf-attestation__actions">
                       <Button
@@ -842,82 +1114,129 @@ export function GgufWorkbenchView({
                         selectedModel.attestationReport.ok
                           ? ' gguf-verdict-card--ok'
                           : ' gguf-verdict-card--fail'
-                      }`}
+                      }${selectedIsStale ? ' gguf-verdict-card--stale' : ''}`}
                       role={hasLiveAnnouncer ? undefined : 'status'}
                       aria-live={hasLiveAnnouncer ? undefined : 'polite'}
                       data-testid="gguf-attestation-verdict"
+                      data-stale={selectedIsStale ? 'true' : undefined}
                     >
-                      <div className="gguf-verdict-card__header">
-                        <div className="gguf-verdict-card__title-group">
-                          {selectedModel.attestationReport.ok ? (
-                            <CheckCircle2 size={18} strokeWidth={2} aria-hidden="true" />
-                          ) : (
-                            <ShieldX size={18} strokeWidth={2} aria-hidden="true" />
-                          )}
-                          <h3 className="gguf-verdict-card__title">
-                            {selectedModel.attestationReport.ok
-                              ? wb.attestationVerdictPassed
-                              : wb.attestationVerdictFailed}
-                          </h3>
+                      {selectedIsStale && (
+                        <div
+                          className="gguf-verdict-card__stale-banner"
+                          data-testid="gguf-verdict-stale-banner"
+                        >
+                          <div className="gguf-verdict-card__stale-info">
+                            <Info size={16} strokeWidth={1.75} aria-hidden="true" />
+                            <span>{wb.attestationStaleNotice}</span>
+                          </div>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            data-testid="btn-reverify-gguf-attestation"
+                            disabled={
+                              !nativeAvailable ||
+                              verifyingAttestation ||
+                              selectedModel.attestationJson.trim() === '' ||
+                              effectiveTrustRootJson.trim() === ''
+                            }
+                            onClick={() => void runVerifyAttestation()}
+                          >
+                            {wb.attestationReverifyButton}
+                          </Button>
                         </div>
-                        <Badge status={selectedModel.attestationReport.ok ? 'verified' : 'error'}>
-                          {selectedModel.attestationReport.binding_mode === 'streaming_digest'
-                            ? wb.bindingStreamingDigestBadge
-                            : wb.bindingFullPayloadBadge}
-                        </Badge>
-                      </div>
+                      )}
 
-                      <dl className="gguf-verdict-meta">
-                        <div className="gguf-verdict-meta__row">
-                          <dt>{wb.attestationPayloadModeLabel}</dt>
-                          <dd data-testid="gguf-verdict-binding-mode">
-                            {selectedModel.attestationReport.binding_mode === 'streaming_digest'
-                              ? wb.attestationPayloadStreamingValue
-                              : wb.attestationPayloadFullValue}
-                          </dd>
-                        </div>
-                        <div className="gguf-verdict-meta__row">
-                          <dt>{wb.attestationDigestLinkLabel}</dt>
-                          <dd>
-                            <StatusBadge
+                      <div
+                        className={selectedIsStale ? 'gguf-verdict-card__body--stale' : undefined}
+                      >
+                        <div className="gguf-verdict-card__header">
+                          <div className="gguf-verdict-card__title-group">
+                            {selectedModel.attestationReport.ok ? (
+                              <CheckCircle2 size={18} strokeWidth={2} aria-hidden="true" />
+                            ) : (
+                              <ShieldX size={18} strokeWidth={2} aria-hidden="true" />
+                            )}
+                            <h3 className="gguf-verdict-card__title">
+                              {selectedModel.attestationReport.ok
+                                ? wb.attestationVerdictPassed
+                                : wb.attestationVerdictFailed}
+                            </h3>
+                          </div>
+                          <div className="app-result__badges">
+                            {selectedIsStale && (
+                              <Badge status="pending" data-testid="gguf-verdict-stale-badge">
+                                {wb.statusStale}
+                              </Badge>
+                            )}
+                            <Badge
                               status={
-                                selectedModel.attestationReport.link?.ok ? 'verified' : 'error'
+                                selectedIsStale
+                                  ? 'pending'
+                                  : selectedModel.attestationReport.ok
+                                    ? 'verified'
+                                    : 'error'
                               }
                             >
-                              {selectedModel.attestationReport.link === null
-                                ? wb.attestationDigestLinkUnavailable
-                                : selectedModel.attestationReport.link.ok
-                                  ? wb.attestationDigestLinkMatched
-                                  : wb.attestationDigestLinkMismatch}
-                            </StatusBadge>
-                          </dd>
+                              {selectedModel.attestationReport.binding_mode === 'streaming_digest'
+                                ? wb.bindingStreamingDigestBadge
+                                : wb.bindingFullPayloadBadge}
+                            </Badge>
+                          </div>
                         </div>
-                      </dl>
 
-                      <ol className="ovb-phases ovb-phases--compact">
-                        {attestationStages.map((stage) => {
-                          const passed =
-                            selectedModel.attestationReport?.attestation[stage.key] ?? false;
-                          return (
-                            <li key={stage.key} className="ovb-phase">
-                              <div className="ovb-phase__row">
-                                <span className="ovb-phase__label">{stage.label}</span>
-                                <Badge status={passed ? 'verified' : 'error'}>
-                                  {passed
-                                    ? catalog.app.reportCard.stagePassed
-                                    : catalog.app.reportCard.stageFailed}
-                                </Badge>
-                              </div>
-                            </li>
-                          );
-                        })}
-                      </ol>
+                        <dl className="gguf-verdict-meta">
+                          <div className="gguf-verdict-meta__row">
+                            <dt>{wb.attestationPayloadModeLabel}</dt>
+                            <dd data-testid="gguf-verdict-binding-mode">
+                              {selectedModel.attestationReport.binding_mode === 'streaming_digest'
+                                ? wb.attestationPayloadStreamingValue
+                                : wb.attestationPayloadFullValue}
+                            </dd>
+                          </div>
+                          <div className="gguf-verdict-meta__row">
+                            <dt>{wb.attestationDigestLinkLabel}</dt>
+                            <dd>
+                              <StatusBadge
+                                status={
+                                  selectedModel.attestationReport.link?.ok ? 'verified' : 'error'
+                                }
+                              >
+                                {selectedModel.attestationReport.link === null
+                                  ? wb.attestationDigestLinkUnavailable
+                                  : selectedModel.attestationReport.link.ok
+                                    ? wb.attestationDigestLinkMatched
+                                    : wb.attestationDigestLinkMismatch}
+                              </StatusBadge>
+                            </dd>
+                          </div>
+                        </dl>
 
-                      {selectedModel.attestationReport.error && (
-                        <p className="ovb-phase__error">
-                          <DiagnosticText message={selectedModel.attestationReport.error} />
-                        </p>
-                      )}
+                        <ol className="ovb-phases ovb-phases--compact">
+                          {attestationStages.map((stage) => {
+                            const passed =
+                              selectedModel.attestationReport?.attestation[stage.key] ?? false;
+                            return (
+                              <li key={stage.key} className="ovb-phase">
+                                <div className="ovb-phase__row">
+                                  <span className="ovb-phase__label">{stage.label}</span>
+                                  <Badge status={passed ? 'verified' : 'error'}>
+                                    {passed
+                                      ? catalog.app.reportCard.stagePassed
+                                      : catalog.app.reportCard.stageFailed}
+                                  </Badge>
+                                </div>
+                              </li>
+                            );
+                          })}
+                        </ol>
+
+                        {selectedModel.attestationReport.error && (
+                          <p className="ovb-phase__error">
+                            <DiagnosticText message={selectedModel.attestationReport.error} />
+                          </p>
+                        )}
+                      </div>
                     </div>
                   )}
                 </div>

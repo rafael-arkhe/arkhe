@@ -45,6 +45,8 @@ export function ActiveTrustRootStrip({
   wasmLoading = false,
   onOpenTrustRoots,
   fallbackTrustRootJson,
+  overridden = false,
+  labelOverride,
   testIdPrefix = 'active-trust-root',
 }: ActiveTrustRootStripProps) {
   const { catalog } = useLocale();
@@ -131,7 +133,11 @@ export function ActiveTrustRootStrip({
     ) : null;
 
   return (
-    <div className="ovb-trust-root-strip" data-testid={`${testIdPrefix}-strip`}>
+    <div
+      className={`ovb-trust-root-strip${overridden ? ' ovb-trust-root-strip--overridden' : ''}`}
+      data-testid={`${testIdPrefix}-strip`}
+      data-overridden={overridden ? 'true' : undefined}
+    >
       <div className="ovb-trust-root-strip__info">
         <KeyRound
           size={16}
@@ -140,12 +146,12 @@ export function ActiveTrustRootStrip({
           aria-hidden="true"
         />
         <span className="ovb-trust-root-strip__text">
-          {catalog.trustRoots.summaryBar.label}{' '}
+          {labelOverride ?? catalog.trustRoots.summaryBar.label}{' '}
           <strong className="ovb-trust-root-strip__name" data-testid={`${testIdPrefix}-name`}>
             {profileName}
           </strong>
         </span>
-        {statusBadge}
+        {!overridden && statusBadge}
       </div>
       {onOpenTrustRoots && (
         <button
