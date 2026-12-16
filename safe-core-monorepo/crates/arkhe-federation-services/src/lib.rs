@@ -9,9 +9,11 @@
 pub mod cognition;
 pub mod config;
 pub mod evidence_anchor;
+pub mod runtime_http;
 pub mod verifier;
 
 pub use cognition::CognitionGrpcService;
 pub use config::ServiceRuntimeConfig;
 pub use evidence_anchor::EvidenceAnchorGrpcService;
+pub use runtime_http::RuntimeHttpBridge;
 pub use verifier::{FormalVerificationGrpcService, LeanVerifierBackend};

@@ -552,6 +552,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "arkhe-core"
+version = "0.1.0"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=6545c8f2edc26f79d992679466c5452d0f7329a5#6545c8f2edc26f79d992679466c5452d0f7329a5"
+dependencies = [
+ "arkhe-mmr 0.3.0 (git+https://github.com/rafael-arkhe/arkhe?rev=19278761d4f84f319fc48601d936894675e31edc)",
+ "async-trait",
+ "blake3",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "arkhe-crypto"
 version = "0.1.0"
 dependencies = [
@@ -702,7 +715,7 @@ dependencies = [
 name = "arkhe-evidence-verify"
 version = "0.1.0"
 dependencies = [
- "arkhe-mmr",
+ "arkhe-mmr 0.3.0",
  "arkhe-pqc-core",
  "arkhe-tee",
  "blake3",
@@ -740,6 +753,7 @@ dependencies = [
  "arkhe-agi-lean-bridge",
  "arkhe-evidence-client",
  "arkhe-federation-proto",
+ "arkhe-runtime-client",
  "blake3",
  "chrono",
  "ed25519-dalek",
@@ -1001,6 +1015,16 @@ dependencies = [
  "serde",
  "serde_json",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "arkhe-mmr"
+version = "0.3.0"
+source = "git+https://github.com/rafael-arkhe/arkhe?rev=19278761d4f84f319fc48601d936894675e31edc#19278761d4f84f319fc48601d936894675e31edc"
+dependencies = [
+ "blake3",
+ "hex",
+ "serde",
 ]
 
 [[package]]
@@ -1283,6 +1307,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "arkhe-runtime-client"
+version = "0.1.0"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=6545c8f2edc26f79d992679466c5452d0f7329a5#6545c8f2edc26f79d992679466c5452d0f7329a5"
+dependencies = [
+ "arkhe-core",
+ "hex",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "arkhe-safe-core"
 version = "0.1.0"
 dependencies = [
@@ -1519,7 +1556,7 @@ dependencies = [
 name = "arkhe-verify-primitives"
 version = "0.1.0"
 dependencies = [
- "arkhe-mmr",
+ "arkhe-mmr 0.3.0",
  "arkhe-pqc-core",
  "blake3",
  "ed25519-dalek",
@@ -1533,7 +1570,7 @@ name = "arkhe-verify-wasm"
 version = "0.1.0"
 dependencies = [
  "arkhe-l10n",
- "arkhe-mmr",
+ "arkhe-mmr 0.3.0",
  "arkhe-pqc-core",
  "arkhe-verify-primitives",
  "base64 0.22.1",
