@@ -2,18 +2,14 @@
 
 from __future__ import annotations
 
-import pathlib
-import sys
 import unittest
 
-REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
-
-import cluster_client  # noqa: E402
-import governance_validators  # noqa: E402
-import likelihood_analysis  # noqa: E402
-import toon_ledger  # noqa: E402
+from arkhe_validators import (
+    cluster_client,
+    governance_validators,
+    likelihood_analysis,
+    toon_ledger,
+)
 
 
 class TestLeanGovernanceValidators(unittest.TestCase):
