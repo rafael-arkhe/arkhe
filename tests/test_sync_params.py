@@ -365,4 +365,3 @@ def test_rsi_package_root_validates_external_package_and_fails_closed_when_missi
         sync_params.main(["--check", "--root", str(ws), "--rsi-package-root", str(external_rsi)])
         == 1
     )
-

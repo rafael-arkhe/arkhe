@@ -281,9 +281,7 @@ class MerkleMountainRange:
             h = last_height
 
             sib_abs = qc_start + cur_start + last_size
-            right_siblings.append(
-                _perfect_tree_root_v2(self.leaves[sib_abs : sib_abs + last_size])
-            )
+            right_siblings.append(_perfect_tree_root_v2(self.leaves[sib_abs : sib_abs + last_size]))
             h += 1
 
             while h < qc_height:
