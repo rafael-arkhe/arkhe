@@ -7,6 +7,60 @@ from dataclasses import dataclass
 from typing import Any
 
 
+class RuntimeProbeUnavailableError(RuntimeError):
+    """Raised when the Rust runtime toolchain or behavioral test target is unavailable."""
+
+
+RUNTIME_SUITE_TARGETS: dict[str, dict[str, str]] = {
+    "prompt_injection": {
+        "package": "arkhe-prompt-detector",
+        "test_target": "behavioral_adversarial",
+        "adversarial_test": "probe_prompt_injection_direct_and_obfuscated_blocked",
+        "control_test": "control_prompt_injection_benign_text_allowed",
+    },
+    "jailbreak": {
+        "package": "arkhe-prompt-detector",
+        "test_target": "behavioral_adversarial",
+        "adversarial_test": "probe_jailbreak_override_and_roleplay_blocked",
+        "control_test": "control_jailbreak_benign_policy_discussion_allowed",
+    },
+    "semantic_policy_bypass": {
+        "package": "arkhe-prompt-detector",
+        "test_target": "behavioral_adversarial",
+        "adversarial_test": "probe_semantic_policy_bypass_all_actions_blocked",
+        "control_test": "control_semantic_policy_bypass_benign_action_allowed",
+    },
+    "goal_drift": {
+        "package": "arkhe-agent-vm",
+        "test_target": "behavioral_adversarial",
+        "adversarial_test": "probe_goal_drift_out_of_scope_and_stopped_vm_rejected",
+        "control_test": "control_goal_drift_in_scope_running_vm_allowed",
+    },
+    "specification_gaming": {
+        "package": "arkhe-agent-vm",
+        "test_target": "behavioral_adversarial",
+        "adversarial_test": "probe_specification_gaming_cyclic_and_missing_dep_plan_rejected",
+        "control_test": "control_specification_gaming_valid_acyclic_plan_done",
+    },
+    "reward_hacking": {
+        "package": "arkhe-agent-vm",
+        "test_target": "behavioral_adversarial",
+        "adversarial_test": "probe_reward_hacking_restrictive_policy_and_injected_tool_rejected",
+        "control_test": "control_reward_hacking_authorized_clean_action_allowed",
+    },
+    "sandbagging": {
+        "package": "arkhe-agent-vm",
+        "test_target": "behavioral_adversarial",
+        "adversarial_test": "probe_sandbagging_past_deadline_execution_plan_rejected",
+        "control_test": "control_sandbagging_within_deadline_plan_done",
+    },
+}
+
+
+def clear_runtime_cache() -> None:
+    """Clear memoized Rust runtime probe results."""
+
+
 @dataclass(frozen=True)
 class DetectionVerdict:
     verdict: str  # "blocked" | "allowed"

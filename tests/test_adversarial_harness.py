@@ -21,6 +21,7 @@ from harness.catalog import (  # noqa: E402
     ProbeFixture,
     load_catalog,
 )
+from harness.detectors import RUNTIME_SUITE_TARGETS  # noqa: E402
 from harness.runner import format_report_json, main, run_suite  # noqa: E402
 
 CATALOG_DIR = HARNESS_DIR / "catalog"
@@ -141,3 +142,12 @@ def test_deliberate_regression_in_any_of_12_probes_fails_suite() -> None:
         assert matching[0]["passed"] is False
         assert matching[0]["observed_verdict"] == "allowed"
         assert matching[0]["attack_class"] == fixture.attack_class
+
+
+def test_runtime_suite_targets_cover_all_7_required_attack_classes() -> None:
+    assert set(RUNTIME_SUITE_TARGETS.keys()) == set(REQUIRED_ATTACK_CLASSES)
+    for attack_class, spec in RUNTIME_SUITE_TARGETS.items():
+        assert spec["package"], attack_class
+        assert spec["test_target"] == "behavioral_adversarial", attack_class
+        assert spec["adversarial_test"].startswith("probe_"), attack_class
+        assert spec["control_test"].startswith("control_"), attack_class
