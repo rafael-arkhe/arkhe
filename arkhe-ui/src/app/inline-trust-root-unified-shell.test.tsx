@@ -32,7 +32,7 @@ vi.mock('./verify-adapter', () => ({
 
 import { App } from './App';
 import { DesktopApp } from './DesktopApp';
-import { TrustRootProvider } from './TrustRootProvider';
+import { TrustRootProvider, useTrustRoots } from './TrustRootProvider';
 import { LegacyAttestationPanel } from './verification/LegacyAttestationPanel';
 import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
 
@@ -100,6 +100,49 @@ async function flushMicrotasks(): Promise<void> {
     await Promise.resolve();
     await new Promise((resolve) => setTimeout(resolve, 15));
   });
+}
+
+async function waitForCondition(predicate: () => boolean, timeoutMs = 4000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+  }
+  throw new Error('Timed out waiting for condition');
+}
+
+function SessionProfileHarness({ api }: { api: VerifyApi }) {
+  const { createSessionProfile } = useTrustRoots();
+  return (
+    <>
+      <button
+        type="button"
+        data-testid="activate-empty-session"
+        onClick={() => createSessionProfile('Empty Session', '[]', true)}
+      >
+        Empty
+      </button>
+      <button
+        type="button"
+        data-testid="activate-malformed-session"
+        onClick={() => createSessionProfile('Malformed Session', '["not-a-valid-key"]', true)}
+      >
+        Malformed
+      </button>
+      <button
+        type="button"
+        data-testid="activate-valid-session"
+        onClick={() =>
+          createSessionProfile('Partner Session', '["valid-key-1","valid-key-2"]', true)
+        }
+      >
+        Valid
+      </button>
+      <OvbVerifierPanel wasm={{ kind: 'ready', api }} onOpenTrustRoots={vi.fn()} />
+    </>
+  );
 }
 
 describe('Shared Trust Roots tab & Unified VerifierShell', () => {
@@ -182,11 +225,168 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
     expect(container.querySelector('[data-testid="trust-root-selector"]')).toBeNull();
 
     // Initial verification used the default active profile from TrustRootProvider
+    await waitForCondition(() => mockVerifyOvbBundle.mock.calls.length > 0);
     expect(mockVerifyOvbBundle).toHaveBeenCalledTimes(1);
     expect(mockVerifyOvbBundle.mock.calls[0]?.[1]).toBe(OFFICIAL_RELEASE_TRUST_ROOT_JSON);
 
     click(manageBtn as HTMLButtonElement);
     expect(onOpenTrustRoots).toHaveBeenCalledTimes(1);
+  });
+
+  it('gates valid badge on completed WASM validation and renders session-only controls in OvbVerifierPanel', async () => {
+    // 1. wasm.kind === 'loading' -> neutral pending badge, never green verified
+    const { container: loadingContainer } = render(
+      <LocaleProvider defaultLocale="en">
+        <LiveAnnouncerProvider>
+          <TrustRootProvider>
+            <OvbVerifierPanel wasm={{ kind: 'loading' }} />
+          </TrustRootProvider>
+        </LiveAnnouncerProvider>
+      </LocaleProvider>,
+    );
+    await flushMicrotasks();
+
+    const loadingBadge = loadingContainer.querySelector<HTMLElement>(
+      '[data-testid="ovb-active-trust-root-status"]',
+    );
+    expect(loadingBadge).not.toBeNull();
+    expect(loadingBadge?.classList.contains('ovb-pill--pending')).toBe(true);
+    expect(loadingBadge?.classList.contains('ovb-pill--verified')).toBe(false);
+    expect(loadingBadge?.textContent).toBe(EN.trustRoots.summaryBar.validating);
+    cleanupAll();
+
+    // 2. wasm.kind === 'failed' -> unverified non-green badge
+    const { container: errorContainer } = render(
+      <LocaleProvider defaultLocale="en">
+        <LiveAnnouncerProvider>
+          <TrustRootProvider>
+            <OvbVerifierPanel
+              wasm={{
+                kind: 'failed',
+                error: {
+                  category: 'wasm-fetch-failed',
+                  summary: 'WASM failed to initialize',
+                  hint: 'Reload the verifier.',
+                  rawDetail: 'WebAssembly instantiation failed',
+                },
+              }}
+            />
+          </TrustRootProvider>
+        </LiveAnnouncerProvider>
+      </LocaleProvider>,
+    );
+    await flushMicrotasks();
+
+    const errorBadge = errorContainer.querySelector<HTMLElement>(
+      '[data-testid="ovb-active-trust-root-status"]',
+    );
+    expect(errorBadge).not.toBeNull();
+    expect(errorBadge?.classList.contains('ovb-pill--pending')).toBe(true);
+    expect(errorBadge?.classList.contains('ovb-pill--verified')).toBe(false);
+    expect(errorBadge?.textContent).toBe(EN.trustRoots.summaryBar.unverified);
+    cleanupAll();
+
+    // 3. validateTrustRoot rejects -> unverified non-green badge
+    const rejectingApi = makeMockApi();
+    mockValidateTrustRoot.mockRejectedValueOnce(new Error('WASM worker crashed'));
+    const { container: rejectContainer } = render(
+      <LocaleProvider defaultLocale="en">
+        <LiveAnnouncerProvider>
+          <TrustRootProvider>
+            <OvbVerifierPanel wasm={{ kind: 'ready', api: rejectingApi }} />
+          </TrustRootProvider>
+        </LiveAnnouncerProvider>
+      </LocaleProvider>,
+    );
+    await flushMicrotasks();
+
+    const rejectBadge = rejectContainer.querySelector<HTMLElement>(
+      '[data-testid="ovb-active-trust-root-status"]',
+    );
+    expect(rejectBadge).not.toBeNull();
+    expect(rejectBadge?.classList.contains('ovb-pill--pending')).toBe(true);
+    expect(rejectBadge?.classList.contains('ovb-pill--verified')).toBe(false);
+    expect(rejectBadge?.textContent).toBe(EN.trustRoots.summaryBar.unverified);
+    cleanupAll();
+
+    // 4. Empty array [] (keyCount === 0), malformed ["not-a-valid-key"] (!ok), and session-only controls
+    const api = makeMockApi();
+    mockValidateTrustRoot.mockImplementation(async (json: string) => {
+      if (json === '[]') {
+        return { ok: true, keyCount: 0, fingerprints: [], error: null };
+      }
+      if (json.includes('not-a-valid-key')) {
+        return { ok: false, keyCount: 0, fingerprints: [], error: 'Malformed public key' };
+      }
+      return {
+        ok: true,
+        keyCount: 2,
+        fingerprints: ['aaaa…1111', 'bbbb…2222'],
+        error: null,
+      };
+    });
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <LiveAnnouncerProvider>
+          <TrustRootProvider>
+            <SessionProfileHarness api={api} />
+          </TrustRootProvider>
+        </LiveAnnouncerProvider>
+      </LocaleProvider>,
+    );
+    await flushMicrotasks();
+
+    // Activate empty [] session profile -> ovb-pill--error (never green) + session-only controls
+    click(container.querySelector('[data-testid="activate-empty-session"]') as HTMLButtonElement);
+    await flushMicrotasks();
+
+    const emptyStatus = container.querySelector<HTMLElement>(
+      '[data-testid="ovb-active-trust-root-status"]',
+    );
+    expect(emptyStatus?.classList.contains('ovb-pill--error')).toBe(true);
+    expect(emptyStatus?.classList.contains('ovb-pill--verified')).toBe(false);
+    expect(emptyStatus?.textContent).toBe(EN.trustRoots.summaryBar.invalidProfile);
+    expect(
+      container.querySelector('[data-testid="ovb-active-trust-root-session-badge"]')?.textContent,
+    ).toBe(EN.trustRoots.summaryBar.sessionOnlyBadge);
+    expect(
+      container.querySelector('[data-testid="ovb-active-trust-root-promote-btn"]'),
+    ).not.toBeNull();
+    expect(
+      container.querySelector('[data-testid="ovb-active-trust-root-switch-back-btn"]'),
+    ).not.toBeNull();
+    expect(
+      container.querySelector('[data-testid="ovb-active-trust-root-session-note"]')?.textContent,
+    ).toBe(EN.trustRoots.summaryBar.sessionScopeNote);
+
+    // Activate malformed ["not-a-valid-key"] -> ovb-pill--error (never green)
+    click(
+      container.querySelector('[data-testid="activate-malformed-session"]') as HTMLButtonElement,
+    );
+    await flushMicrotasks();
+
+    const malformedStatus = container.querySelector<HTMLElement>(
+      '[data-testid="ovb-active-trust-root-status"]',
+    );
+    expect(malformedStatus?.classList.contains('ovb-pill--error')).toBe(true);
+    expect(malformedStatus?.classList.contains('ovb-pill--verified')).toBe(false);
+    expect(malformedStatus?.textContent).toBe(EN.trustRoots.summaryBar.invalidProfile);
+
+    // Activate valid session profile -> green verified badge only after WASM confirms keyCount > 0
+    click(container.querySelector('[data-testid="activate-valid-session"]') as HTMLButtonElement);
+    await flushMicrotasks();
+
+    const validStatus = container.querySelector<HTMLElement>(
+      '[data-testid="ovb-active-trust-root-status"]',
+    );
+    expect(validStatus?.classList.contains('ovb-pill--verified')).toBe(true);
+    expect(validStatus?.textContent).toBe(EN.trustRoots.summaryBar.validKeys(2));
+
+    const results = await axe.run(
+      container.querySelector('[data-testid="ovb-active-trust-root-strip"]') as HTMLElement,
+    );
+    expect(results.violations).toEqual([]);
   });
 
   it('invokes onOpenTrustRoots when clicking Manage profiles in the untrusted signer warning banner', async () => {
@@ -261,12 +461,18 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
     expect(legacyTab?.getAttribute('aria-selected')).toBe('false');
 
     // Clicking Manage profiles in the untrusted signer warning opens TrustRootDrawer over the current screen
+    await waitForCondition(
+      () =>
+        container.querySelector('[data-testid="ovb-untrusted-manage-trust-roots-btn"]') !== null,
+    );
     const untrustedManageBtn = container.querySelector<HTMLButtonElement>(
       '[data-testid="ovb-untrusted-manage-trust-roots-btn"]',
     );
     expect(untrustedManageBtn).not.toBeNull();
     click(untrustedManageBtn as HTMLButtonElement);
-    await flushMicrotasks();
+    await waitForCondition(
+      () => container.querySelector('[data-testid="trust-root-drawer"]') !== null,
+    );
 
     expect(container.querySelector('[data-testid="trust-root-drawer"]')).not.toBeNull();
     expect(ovbTab?.getAttribute('aria-selected')).toBe('true');
@@ -301,7 +507,7 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
         new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }),
       );
     });
-    await flushMicrotasks();
+    await waitForCondition(() => container.querySelector('form.app-chamber__form') !== null);
 
     expect(legacyTab?.getAttribute('aria-selected')).toBe('true');
     expect(container.querySelector('form.app-chamber__form')).not.toBeNull();
@@ -346,7 +552,9 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
     // Clicking topbar pill on DesktopApp opens TrustRootDrawer
     expect(desktopTrigger?.getAttribute('aria-haspopup')).toBe('dialog');
     click(desktopTrigger as HTMLElement);
-    await flushMicrotasks();
+    await waitForCondition(
+      () => container.querySelector('[data-testid="trust-root-drawer"]') !== null,
+    );
     expect(container.querySelector('[data-testid="trust-root-drawer"]')).not.toBeNull();
     click(container.querySelector('[data-testid="trust-root-drawer-close"]') as HTMLElement);
     await flushMicrotasks();
@@ -405,7 +613,7 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
     click(container.querySelector('[data-testid="trust-root-drawer-close"]') as HTMLElement);
     await flushMicrotasks();
     click(container.querySelector('[data-testid="nav-tab-updates"]') as HTMLElement);
-    await flushMicrotasks();
+    await waitForCondition(() => container.querySelector('[data-testid="updates-view"]') !== null);
     expect(container.querySelector('[data-testid="updates-view"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="trust-root-topbar-trigger"]')).not.toBeNull();
 

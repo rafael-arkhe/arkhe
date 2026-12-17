@@ -64,6 +64,30 @@ impl MlDsa65PublicKey {
             Err(PqcError::InvalidSignature)
         }
     }
+
+    /// Verifica uma assinatura `ML-DSA-65` pré-migração emitida com contexto FIPS 204
+    /// vazio (`&[]`), exclusivamente sob auditoria legada opt-in (`legacy-fips204-context-audit`).
+    ///
+    /// Encerramento (*sunset*): `2027-06-30` (`ARKHE-FIPS204-LEGACY-SUNSET`).
+    #[cfg(feature = "legacy-fips204-context-audit")]
+    pub fn verify_legacy_empty_context(
+        &self,
+        message: &[u8],
+        signature: &[u8],
+    ) -> Result<(), PqcError> {
+        let sig_arr: [u8; ML_DSA_65_SIG_LEN] =
+            signature
+                .try_into()
+                .map_err(|_| PqcError::InvalidSignatureLength {
+                    expected: ML_DSA_65_SIG_LEN,
+                    actual: signature.len(),
+                })?;
+        if self.inner.verify(message, &sig_arr, &[]) {
+            Ok(())
+        } else {
+            Err(PqcError::InvalidSignature)
+        }
+    }
 }
 
 /// Chave privada FIPS 204 ML-DSA-65.
@@ -113,6 +137,20 @@ impl MlDsa65PrivateKey {
             .map_err(|_| PqcError::SigningFailed)
     }
 
+    /// Assina `message` de forma determinística com contexto FIPS 204 vazio (`&[]`),
+    /// exclusivamente para vetores de auditoria legada opt-in (`legacy-fips204-context-audit`).
+    ///
+    /// Encerramento (*sunset*): `2027-06-30` (`ARKHE-FIPS204-LEGACY-SUNSET`).
+    #[cfg(feature = "legacy-fips204-context-audit")]
+    pub fn sign_deterministic_legacy_empty_context(
+        &self,
+        message: &[u8],
+    ) -> Result<[u8; ML_DSA_65_SIG_LEN], PqcError> {
+        self.inner
+            .try_sign_with_seed(&[0u8; 32], message, &[])
+            .map_err(|_| PqcError::SigningFailed)
+    }
+
     /// Assina `message` com aleatoriedade do CSPRNG do sistema sob `context`.
     #[cfg(feature = "sign")]
     pub fn sign(
@@ -157,4 +195,18 @@ pub fn verify_ml_dsa_65(
 ) -> Result<(), PqcError> {
     let pk = MlDsa65PublicKey::from_bytes(public_key)?;
     pk.verify(message, signature, context)
+}
+
+/// Verifica uma assinatura `ML-DSA-65` pré-migração emitida com contexto FIPS 204
+/// vazio (`&[]`), exclusivamente sob a feature opt-in `legacy-fips204-context-audit`.
+///
+/// Encerramento (*sunset*): `2027-06-30` (`ARKHE-FIPS204-LEGACY-SUNSET`).
+#[cfg(feature = "legacy-fips204-context-audit")]
+pub fn verify_ml_dsa_65_legacy_empty_context(
+    public_key: &[u8],
+    message: &[u8],
+    signature: &[u8],
+) -> Result<(), PqcError> {
+    let pk = MlDsa65PublicKey::from_bytes(public_key)?;
+    pk.verify_legacy_empty_context(message, signature)
 }
