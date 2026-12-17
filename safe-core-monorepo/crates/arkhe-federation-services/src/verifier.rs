@@ -11,13 +11,18 @@ use arkhe_agi_lean_bridge::{
     FIXED_POINT_SCALE, MAX_SAFE_FIXED,
 };
 use arkhe_federation_proto::{
-    ensure_protocol_version, sign_verdict, validate_request_peer_identity, verify_proposal,
-    verify_work_intent, AgiVerdictCode as ProtoVerdictCode, CognitiveProposal, FormalVerdict,
-    FormalVerificationService, VerifyProposalRequest, VerifyProposalResponse, PROTOCOL_VERSION,
+    advance_logical_clock, canonical_commit_certificate_digest, ensure_protocol_version,
+    logical_clock_le, logical_clock_lt, sign_prepare_vote, sign_verdict,
+    validate_request_peer_identity, verify_prepare_vote, verify_proposal, verify_work_intent,
+    AgiVerdictCode as ProtoVerdictCode, CognitiveProposal, CommitVerdictRequest,
+    CommitVerdictResponse, FormalVerdict, FormalVerificationService, LogicalClock, PrepareVote,
+    ProposeVerdictRequest, ProposeVerdictResponse, VerifyProposalRequest, VerifyProposalResponse,
+    PROTOCOL_VERSION,
 };
 use chrono::Utc;
 use ed25519_dalek::{SigningKey, VerifyingKey};
-use std::sync::Arc;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tonic::{Request, Response, Status};
 use uuid::Uuid;
@@ -504,6 +509,9 @@ fn to_proto_verdict_code(code: BridgeVerdictCode) -> ProtoVerdictCode {
     }
 }
 
+/// Chave de rodada preparada `(round, intent_digest, proposal_digest)` no protocolo `Propose -> Commit`.
+type RoundKey = (u64, [u8; 32], [u8; 32]);
+
 /// Serviço gRPC isolado para verificação formal de propostas cognitivas.
 pub struct FormalVerificationGrpcService {
     signing_key: SigningKey,
@@ -511,6 +519,9 @@ pub struct FormalVerificationGrpcService {
     trusted_cognition_signer: VerifyingKey,
     allowed_peers: Vec<String>,
     backend: LeanVerifierBackend,
+    node_id: String,
+    local_clock: Mutex<LogicalClock>,
+    prepared_rounds: Mutex<HashMap<RoundKey, PrepareVote>>,
 }
 
 impl FormalVerificationGrpcService {
@@ -523,12 +534,22 @@ impl FormalVerificationGrpcService {
         allowed_peers: Vec<String>,
         backend: LeanVerifierBackend,
     ) -> Self {
+        let node_id = format!(
+            "verifier-{}",
+            &hex::encode(signing_key.verifying_key().to_bytes())[..8]
+        );
         Self {
             signing_key,
             trusted_intent_signer,
             trusted_cognition_signer,
             allowed_peers,
             backend,
+            node_id,
+            local_clock: Mutex::new(LogicalClock {
+                lamport: 0,
+                vector: Vec::new(),
+            }),
+            prepared_rounds: Mutex::new(HashMap::new()),
         }
     }
 
@@ -536,6 +557,14 @@ impl FormalVerificationGrpcService {
     #[must_use]
     pub fn verifying_key(&self) -> VerifyingKey {
         self.signing_key.verifying_key()
+    }
+
+    /// Avança o relógio lógico local de forma estritamente monotônica em relação a `incoming`.
+    fn tick_clock(&self, incoming: Option<&LogicalClock>) -> LogicalClock {
+        let mut guard = self.local_clock.lock().unwrap_or_else(|e| e.into_inner());
+        let next = advance_logical_clock(Some(&*guard), incoming, &self.node_id);
+        *guard = next.clone();
+        next
     }
 }
 
@@ -592,6 +621,7 @@ impl FormalVerificationService for FormalVerificationGrpcService {
         let proto_code = to_proto_verdict_code(bridge_code);
         let approved = bridge_code.is_ok();
 
+        let verdict_clock = self.tick_clock(proposal.logical_clock.as_ref());
         let mut verdict = FormalVerdict {
             protocol_version: PROTOCOL_VERSION.to_string(),
             verdict_id: format!("verd-{}", Uuid::new_v4()),
@@ -606,6 +636,7 @@ impl FormalVerificationService for FormalVerificationGrpcService {
             canonical_digest: Vec::new(),
             signer_public_key: Vec::new(),
             signature: Vec::new(),
+            logical_clock: Some(verdict_clock),
         };
         let verdict_digest = sign_verdict(&mut verdict, &self.signing_key);
 
@@ -621,6 +652,241 @@ impl FormalVerificationService for FormalVerificationGrpcService {
         );
 
         Ok(Response::new(VerifyProposalResponse {
+            protocol_version: PROTOCOL_VERSION.to_string(),
+            verdict: Some(verdict),
+        }))
+    }
+
+    async fn propose_verdict(
+        &self,
+        request: Request<ProposeVerdictRequest>,
+    ) -> Result<Response<ProposeVerdictResponse>, Status> {
+        let started = Instant::now();
+        let peer_id = validate_request_peer_identity(&request, &self.allowed_peers)?;
+        let req = request.into_inner();
+
+        ensure_protocol_version(&req.protocol_version)
+            .map_err(|err| Status::failed_precondition(format!("FAIL_CLOSED: {err}")))?;
+
+        let intent = req
+            .intent
+            .ok_or_else(|| Status::invalid_argument("FAIL_CLOSED: missing WorkIntent"))?;
+        let proposal = req
+            .proposal
+            .ok_or_else(|| Status::invalid_argument("FAIL_CLOSED: missing CognitiveProposal"))?;
+
+        let intent_digest = verify_work_intent(&intent, &self.trusted_intent_signer)
+            .map_err(|err| Status::permission_denied(format!("FAIL_CLOSED: {err}")))?;
+        let proposal_digest = verify_proposal(&proposal, &self.trusted_cognition_signer)
+            .map_err(|err| Status::permission_denied(format!("FAIL_CLOSED: {err}")))?;
+
+        if proposal.intent_digest.as_slice() != intent_digest.as_slice() {
+            return Err(Status::permission_denied(
+                "FAIL_CLOSED: CognitiveProposal.intent_digest does not match WorkIntent digest",
+            ));
+        }
+
+        // Exige ordenação causal monotônica em relógios lógicos: intent < proposal < coordinator.
+        let intent_clock = intent.logical_clock.as_ref().ok_or_else(|| {
+            Status::failed_precondition("FAIL_CLOSED: missing WorkIntent.logical_clock")
+        })?;
+        let proposal_clock = proposal.logical_clock.as_ref().ok_or_else(|| {
+            Status::failed_precondition("FAIL_CLOSED: missing CognitiveProposal.logical_clock")
+        })?;
+        if !logical_clock_lt(intent_clock, proposal_clock) {
+            return Err(Status::failed_precondition(
+                "FAIL_CLOSED: non-monotonic logical clock (intent >= proposal)",
+            ));
+        }
+        let coord_clock = req.coordinator_clock.as_ref().ok_or_else(|| {
+            Status::failed_precondition(
+                "FAIL_CLOSED: missing ProposeVerdictRequest.coordinator_clock",
+            )
+        })?;
+        if !logical_clock_lt(proposal_clock, coord_clock) {
+            return Err(Status::failed_precondition(
+                "FAIL_CLOSED: non-monotonic coordinator_clock (proposal >= coordinator)",
+            ));
+        }
+
+        let bridge_code = self.evaluate_proposal_invariants(&proposal);
+        let proto_code = to_proto_verdict_code(bridge_code);
+        let approved = bridge_code.is_ok();
+
+        let vote_clock = self.tick_clock(Some(coord_clock));
+        let mut vote = PrepareVote {
+            protocol_version: PROTOCOL_VERSION.to_string(),
+            round: req.round,
+            intent_digest: intent_digest.to_vec(),
+            proposal_digest: proposal_digest.to_vec(),
+            verdict_code: proto_code as i32,
+            approved,
+            kernel_scale: self.backend.scale(),
+            kernel_mode: self.backend.mode_label().to_string(),
+            reason: bridge_code.to_string(),
+            logical_clock: Some(vote_clock),
+            canonical_digest: Vec::new(),
+            signer_public_key: Vec::new(),
+            signature: Vec::new(),
+        };
+        let vote_digest = sign_prepare_vote(&mut vote, &self.signing_key);
+
+        {
+            let mut rounds = self
+                .prepared_rounds
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            rounds.insert((req.round, intent_digest, proposal_digest), vote.clone());
+        }
+
+        tracing::info!(
+            event = "verifier.prepare_vote_emitted",
+            peer = %peer_id,
+            round = req.round,
+            verdict_code = %bridge_code,
+            approved = approved,
+            kernel_mode = self.backend.mode_label(),
+            vote_digest = %hex::encode(vote_digest),
+            latency_ms = started.elapsed().as_millis() as u64,
+        );
+
+        Ok(Response::new(ProposeVerdictResponse {
+            protocol_version: PROTOCOL_VERSION.to_string(),
+            vote: Some(vote),
+        }))
+    }
+
+    async fn commit_verdict(
+        &self,
+        request: Request<CommitVerdictRequest>,
+    ) -> Result<Response<CommitVerdictResponse>, Status> {
+        let started = Instant::now();
+        let peer_id = validate_request_peer_identity(&request, &self.allowed_peers)?;
+        let req = request.into_inner();
+
+        ensure_protocol_version(&req.protocol_version)
+            .map_err(|err| Status::failed_precondition(format!("FAIL_CLOSED: {err}")))?;
+
+        let cert = req
+            .certificate
+            .ok_or_else(|| Status::invalid_argument("FAIL_CLOSED: missing CommitCertificate"))?;
+        ensure_protocol_version(&cert.protocol_version)
+            .map_err(|err| Status::failed_precondition(format!("FAIL_CLOSED: {err}")))?;
+
+        let expected_cert_digest = canonical_commit_certificate_digest(&cert);
+        if cert.canonical_digest.as_slice() != expected_cert_digest.as_slice() {
+            return Err(Status::permission_denied(
+                "FAIL_CLOSED: CommitCertificate canonical_digest mismatch",
+            ));
+        }
+
+        let commit_clock = cert.commit_clock.as_ref().ok_or_else(|| {
+            Status::failed_precondition("FAIL_CLOSED: missing CommitCertificate.commit_clock")
+        })?;
+        let threshold = cert.quorum_threshold.max(1);
+        let mut seen_signers: BTreeSet<[u8; 32]> = BTreeSet::new();
+        for vote in &cert.votes {
+            let pk_bytes: [u8; 32] =
+                vote.signer_public_key.as_slice().try_into().map_err(|_| {
+                    Status::permission_denied("FAIL_CLOSED: invalid voter public key")
+                })?;
+            let vk = VerifyingKey::from_bytes(&pk_bytes)
+                .map_err(|_| Status::permission_denied("FAIL_CLOSED: invalid Ed25519 voter key"))?;
+            verify_prepare_vote(vote, &vk)
+                .map_err(|e| Status::permission_denied(format!("FAIL_CLOSED: {e}")))?;
+            if vote.round != cert.round
+                || vote.intent_digest != cert.intent_digest
+                || vote.proposal_digest != cert.proposal_digest
+                || !vote.approved
+                || vote.verdict_code != ProtoVerdictCode::Ok as i32
+            {
+                return Err(Status::failed_precondition(
+                    "FAIL_CLOSED: PrepareVote in CommitCertificate is inconsistent or unapproved",
+                ));
+            }
+            let Some(vclock) = vote.logical_clock.as_ref() else {
+                return Err(Status::failed_precondition(
+                    "FAIL_CLOSED: PrepareVote missing logical_clock",
+                ));
+            };
+            if !logical_clock_le(vclock, commit_clock) {
+                return Err(Status::failed_precondition(
+                    "FAIL_CLOSED: non-monotonic commit_clock relative to PrepareVote",
+                ));
+            }
+            if !seen_signers.insert(pk_bytes) {
+                return Err(Status::permission_denied(
+                    "FAIL_CLOSED: duplicate verifier signature in CommitCertificate",
+                ));
+            }
+        }
+        if seen_signers.len() < threshold as usize {
+            return Err(Status::failed_precondition(format!(
+                "FAIL_CLOSED: insufficient quorum signatures ({} < {})",
+                seen_signers.len(),
+                threshold
+            )));
+        }
+
+        let intent_digest: [u8; 32] =
+            cert.intent_digest.as_slice().try_into().map_err(|_| {
+                Status::invalid_argument("FAIL_CLOSED: invalid intent_digest length")
+            })?;
+        let proposal_digest: [u8; 32] =
+            cert.proposal_digest.as_slice().try_into().map_err(|_| {
+                Status::invalid_argument("FAIL_CLOSED: invalid proposal_digest length")
+            })?;
+
+        let prepared = {
+            let rounds = self
+                .prepared_rounds
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            rounds
+                .get(&(cert.round, intent_digest, proposal_digest))
+                .cloned()
+        };
+        let Some(prepared_vote) = prepared else {
+            return Err(Status::failed_precondition(
+                "FAIL_CLOSED: verifier has no prepared vote for CommitCertificate round",
+            ));
+        };
+        if !prepared_vote.approved {
+            return Err(Status::failed_precondition(
+                "FAIL_CLOSED: cannot commit round rejected during Prepare phase",
+            ));
+        }
+
+        let _ = self.tick_clock(Some(commit_clock));
+        let mut verdict = FormalVerdict {
+            protocol_version: PROTOCOL_VERSION.to_string(),
+            verdict_id: format!("verd-{}", Uuid::new_v4()),
+            intent_digest: cert.intent_digest.clone(),
+            proposal_digest: cert.proposal_digest.clone(),
+            verdict_code: prepared_vote.verdict_code,
+            approved: true,
+            kernel_scale: self.backend.scale(),
+            kernel_mode: self.backend.mode_label().to_string(),
+            reason: prepared_vote.reason,
+            evaluated_at_unix: Utc::now().timestamp(),
+            canonical_digest: Vec::new(),
+            signer_public_key: Vec::new(),
+            signature: Vec::new(),
+            logical_clock: Some(commit_clock.clone()),
+        };
+        let verdict_digest = sign_verdict(&mut verdict, &self.signing_key);
+
+        tracing::info!(
+            event = "verifier.verdict_committed",
+            peer = %peer_id,
+            round = cert.round,
+            quorum_votes = seen_signers.len(),
+            kernel_mode = self.backend.mode_label(),
+            verdict_digest = %hex::encode(verdict_digest),
+            latency_ms = started.elapsed().as_millis() as u64,
+        );
+
+        Ok(Response::new(CommitVerdictResponse {
             protocol_version: PROTOCOL_VERSION.to_string(),
             verdict: Some(verdict),
         }))

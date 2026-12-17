@@ -257,7 +257,8 @@ async fn mtls_cognition_verifier_and_anchor_roundtrip() {
         votes: vec![vote],
         canonical_digest: vec![],
     };
-    cert.canonical_digest = canonical_commit_certificate_digest(&cert).to_vec();
+    let cert_digest = canonical_commit_certificate_digest(&cert).to_vec();
+    cert.canonical_digest = cert_digest.clone();
 
     let commit_resp = ver_client
         .commit_verdict(CommitVerdictRequest {
@@ -323,6 +324,8 @@ async fn mtls_cognition_verifier_and_anchor_roundtrip() {
         signer_public_key: vec![],
         signature: vec![],
         logical_clock: Some(commit_clock),
+        commit_certificate_digest: cert_digest,
+        authority_token_digest: vec![0xee; 32],
     };
     sign_receipt(&mut rcpt, &rt_key);
 
@@ -569,6 +572,8 @@ async fn mtls_rejects_untrusted_signer_envelopes_from_allowed_peer() {
             lamport: 5,
             vector: vec![],
         }),
+        commit_certificate_digest: vec![0xef; 32],
+        authority_token_digest: vec![0xee; 32],
     };
     sign_receipt(&mut trusted_rcpt, &rt_key);
 

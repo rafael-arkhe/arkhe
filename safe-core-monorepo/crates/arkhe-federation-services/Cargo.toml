@@ -10,7 +10,7 @@ arkhe-agi = { path = "../arkhe-agi" }
 arkhe-agi-lean-bridge = { workspace = true }
 arkhe-evidence-client = { path = "../arkhe-evidence-client" }
 arkhe-federation-proto = { git = "https://github.com/rafael-arkhe/arkhe-chain", rev = "04566be64405d2f09ecd034c5e63fe20b8fc50c7", default-features = false, features = ["ring"] }
-arkhe-runtime-client = { git = "https://github.com/rafael-arkhe/arkhe-chain", rev = "04566be64405d2f09ecd034c5e63fe20b8fc50c7" }
+arkhe-runtime-client = { git = "https://github.com/rafael-arkhe/arkhe-chain", rev = "74049609199edc8a7065399e2e005faed12286a8" }
 blake3 = { workspace = true }
 chrono = { workspace = true }
 ed25519-dalek = { workspace = true }

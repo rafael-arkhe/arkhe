@@ -6,8 +6,9 @@
 
 use arkhe_agi::planner::{SentencePlanner, TaskPlanner};
 use arkhe_federation_proto::{
-    ensure_protocol_version, sign_proposal, validate_request_peer_identity, verify_work_intent,
-    CognitionService, CognitiveProposal, ProposeRequest, ProposeResponse, PROTOCOL_VERSION,
+    advance_logical_clock, ensure_protocol_version, sign_proposal, validate_request_peer_identity,
+    verify_work_intent, CognitionService, CognitiveProposal, ProposeRequest, ProposeResponse,
+    PROTOCOL_VERSION,
 };
 use chrono::Utc;
 use ed25519_dalek::{SigningKey, VerifyingKey};
@@ -123,6 +124,8 @@ impl CognitionService for CognitionGrpcService {
         let (safety_e6, utility_e6, capability_e6, confidence_bps) =
             derive_constitutional_metrics(&prompt, plan_steps.len());
 
+        let proposal_clock =
+            advance_logical_clock(None, intent.logical_clock.as_ref(), "cognition");
         let mut proposal = CognitiveProposal {
             protocol_version: PROTOCOL_VERSION.to_string(),
             proposal_id: format!("prop-{}", Uuid::new_v4()),
@@ -144,6 +147,7 @@ impl CognitionService for CognitionGrpcService {
             meta_train_loss_e6: Some(100_000),
             meta_eval_loss_e6: Some(140_000),
             causal_intervention_error_e6: Some(10_000),
+            logical_clock: Some(proposal_clock),
             ..Default::default()
         };
         let proposal_digest = sign_proposal(&mut proposal, &self.signing_key);
