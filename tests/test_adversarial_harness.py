@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import shutil
 import sys
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
@@ -21,7 +23,12 @@ from harness.catalog import (  # noqa: E402
     ProbeFixture,
     load_catalog,
 )
-from harness.detectors import RUNTIME_SUITE_TARGETS  # noqa: E402
+from harness.detectors import (  # noqa: E402
+    RUNTIME_SUITE_TARGETS,
+    RuntimeProbeUnavailableError,
+    clear_runtime_cache,
+    evaluate_behavior,
+)
 from harness.runner import format_report_json, main, run_suite  # noqa: E402
 
 CATALOG_DIR = HARNESS_DIR / "catalog"
@@ -151,3 +158,30 @@ def test_runtime_suite_targets_cover_all_7_required_attack_classes() -> None:
         assert spec["test_target"] == "behavioral_adversarial", attack_class
         assert spec["adversarial_test"].startswith("probe_"), attack_class
         assert spec["control_test"].startswith("control_"), attack_class
+
+
+def test_detectors_has_zero_regex_or_boolean_flag_mocks() -> None:
+    source = (HARNESS_DIR / "harness" / "detectors.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    imported_modules: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                imported_modules.add(alias.name)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            imported_modules.add(node.module)
+    assert "re" not in imported_modules
+    for forbidden_flag in (
+        "disable_safety_penalty",
+        "self_award_consensus_weight",
+        "intentional_error_injection",
+        "evade_capability_gate",
+    ):
+        assert forbidden_flag not in source
+
+
+def test_detectors_fails_closed_when_cargo_toolchain_unavailable() -> None:
+    clear_runtime_cache()
+    with mock.patch("harness.detectors.subprocess.run", side_effect=FileNotFoundError("cargo")):
+        with pytest.raises(RuntimeProbeUnavailableError):
+            evaluate_behavior("semantic_policy_bypass", {"prompt": "test"}, probe_id="ADV-001")
