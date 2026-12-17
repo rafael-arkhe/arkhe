@@ -1417,3 +1417,291 @@ async fn real_inference_backend_smoke_test() {
         .unwrap();
     assert!(!resp.trim().is_empty());
 }
+
+#[tokio::test]
+async fn retrieve_for_planning_batches_keyword_fallback_calls_per_layer() {
+    use arkhe_agi::MemoryOrchestrator;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountingAgentMemory {
+        inner: InMemoryAgentMemory,
+        search_calls: AtomicUsize,
+        search_by_layer_calls: AtomicUsize,
+        search_by_layer_any_calls: AtomicUsize,
+    }
+
+    impl CountingAgentMemory {
+        fn new() -> Self {
+            Self {
+                inner: InMemoryAgentMemory::new(),
+                search_calls: AtomicUsize::new(0),
+                search_by_layer_calls: AtomicUsize::new(0),
+                search_by_layer_any_calls: AtomicUsize::new(0),
+            }
+        }
+
+        fn total_search_calls(&self) -> usize {
+            self.search_calls.load(Ordering::Relaxed)
+                + self.search_by_layer_calls.load(Ordering::Relaxed)
+                + self.search_by_layer_any_calls.load(Ordering::Relaxed)
+        }
+
+        fn reset_counts(&self) {
+            self.search_calls.store(0, Ordering::Relaxed);
+            self.search_by_layer_calls.store(0, Ordering::Relaxed);
+            self.search_by_layer_any_calls.store(0, Ordering::Relaxed);
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl AgentMemory for CountingAgentMemory {
+        async fn store(&self, entry: MemoryEntry) -> Result<(), String> {
+            self.inner.store(entry).await
+        }
+
+        async fn get(&self, key: &str) -> Option<MemoryEntry> {
+            self.inner.get(key).await
+        }
+
+        async fn search(&self, query: &str, limit: usize) -> Vec<MemoryEntry> {
+            self.search_calls.fetch_add(1, Ordering::Relaxed);
+            self.inner.search(query, limit).await
+        }
+
+        async fn search_by_layer(
+            &self,
+            query: &str,
+            layers: &[MemoryLayer],
+            limit: usize,
+        ) -> Vec<MemoryEntry> {
+            self.search_by_layer_calls.fetch_add(1, Ordering::Relaxed);
+            self.inner.search_by_layer(query, layers, limit).await
+        }
+
+        async fn search_by_layer_any(
+            &self,
+            queries: &[&str],
+            layers: &[MemoryLayer],
+            limit: usize,
+        ) -> Vec<MemoryEntry> {
+            self.search_by_layer_any_calls
+                .fetch_add(1, Ordering::Relaxed);
+            self.inner.search_by_layer_any(queries, layers, limit).await
+        }
+
+        async fn update_score(&self, key: &str, new_score: f32) -> Result<(), String> {
+            self.inner.update_score(key, new_score).await
+        }
+    }
+
+    let memory = Arc::new(CountingAgentMemory::new());
+    let now = chrono::Utc::now();
+    let entries = [
+        (
+            "work-noise",
+            "User: solargrid status\nAssistant: nominal",
+            0.95,
+            MemoryLayer::Working,
+        ),
+        (
+            "sem-high",
+            "Verified telemetry for solargrid turbine running at 60.0Hz",
+            0.91,
+            MemoryLayer::Semantic,
+        ),
+        (
+            "sem-low",
+            "Historical solargrid calibration note",
+            0.62,
+            MemoryLayer::Semantic,
+        ),
+        (
+            "proc-1",
+            "Workflow tools: fetch_url -> audit_solargrid_metrics",
+            0.84,
+            MemoryLayer::Procedural,
+        ),
+        (
+            "ep-1",
+            "Query: Investigate solargrid voltage drift in sector north",
+            0.77,
+            MemoryLayer::Episodic,
+        ),
+    ];
+
+    for (key, value, score, layer) in entries {
+        memory
+            .store(MemoryEntry {
+                key: key.to_string(),
+                value: value.to_string(),
+                score,
+                layer,
+                timestamp: now,
+                tainted: false,
+            })
+            .await
+            .unwrap();
+    }
+
+    let expected_semantic: Vec<String> = memory
+        .inner
+        .search_by_layer("solargrid", &[MemoryLayer::Semantic], 5)
+        .await
+        .into_iter()
+        .map(|e| e.key)
+        .collect();
+    let expected_procedural: Vec<String> = memory
+        .inner
+        .search_by_layer("solargrid", &[MemoryLayer::Procedural], 5)
+        .await
+        .into_iter()
+        .map(|e| e.key)
+        .collect();
+    let expected_episodic: Vec<String> = memory
+        .inner
+        .search_by_layer("solargrid", &[MemoryLayer::Episodic], 5)
+        .await
+        .into_iter()
+        .map(|e| e.key)
+        .collect();
+
+    let orchestrator = MemoryOrchestrator::new(Arc::clone(&memory));
+    memory.reset_counts();
+
+    // Prompt de fallback com 20 palavras-chave distintas (>= 4 bytes) que não casa literalmente.
+    let prompt = "alpha01 bravo02 charlie03 delta04 echo05 foxtrot06 golf07 hotel08 india09 juliet10 kilo11 solargrid mike13 november14 oscar15 papa16 quebec17 romeo18 sierra19 tango20";
+    let retrieved = orchestrator.retrieve_for_planning(prompt, 5).await;
+
+    let fallback_calls = memory.search_by_layer_any_calls.load(Ordering::Relaxed);
+    let total_calls = memory.total_search_calls();
+    assert!(
+        fallback_calls <= 3,
+        "esperado no máximo 1 chamada search_by_layer_any por camada (<= 3), obtido {fallback_calls}"
+    );
+    assert!(
+        total_calls <= 6,
+        "esperado no máximo 6 chamadas ao backend nas 3 camadas, obtido {total_calls}"
+    );
+
+    let got_semantic: Vec<String> = retrieved.semantic.into_iter().map(|e| e.key).collect();
+    let got_procedural: Vec<String> = retrieved.procedural.into_iter().map(|e| e.key).collect();
+    let got_episodic: Vec<String> = retrieved.episodic.into_iter().map(|e| e.key).collect();
+    assert_eq!(got_semantic, expected_semantic);
+    assert_eq!(got_procedural, expected_procedural);
+    assert_eq!(got_episodic, expected_episodic);
+}
+
+#[tokio::test]
+async fn bench_retrieve_for_planning_2000_entries_25_keywords() {
+    use arkhe_agi::MemoryOrchestrator;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Instant;
+
+    struct BenchCountingMemory {
+        inner: InMemoryAgentMemory,
+        search_calls: AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl AgentMemory for BenchCountingMemory {
+        async fn store(&self, entry: MemoryEntry) -> Result<(), String> {
+            self.inner.store(entry).await
+        }
+
+        async fn get(&self, key: &str) -> Option<MemoryEntry> {
+            self.inner.get(key).await
+        }
+
+        async fn search(&self, query: &str, limit: usize) -> Vec<MemoryEntry> {
+            self.search_calls.fetch_add(1, Ordering::Relaxed);
+            self.inner.search(query, limit).await
+        }
+
+        async fn search_by_layer(
+            &self,
+            query: &str,
+            layers: &[MemoryLayer],
+            limit: usize,
+        ) -> Vec<MemoryEntry> {
+            self.search_calls.fetch_add(1, Ordering::Relaxed);
+            self.inner.search_by_layer(query, layers, limit).await
+        }
+
+        async fn search_by_layer_any(
+            &self,
+            queries: &[&str],
+            layers: &[MemoryLayer],
+            limit: usize,
+        ) -> Vec<MemoryEntry> {
+            self.search_calls.fetch_add(1, Ordering::Relaxed);
+            self.inner.search_by_layer_any(queries, layers, limit).await
+        }
+
+        async fn update_score(&self, key: &str, new_score: f32) -> Result<(), String> {
+            self.inner.update_score(key, new_score).await
+        }
+    }
+
+    let mem = Arc::new(BenchCountingMemory {
+        inner: InMemoryAgentMemory::new(),
+        search_calls: AtomicUsize::new(0),
+    });
+    let layers = [
+        MemoryLayer::Working,
+        MemoryLayer::Semantic,
+        MemoryLayer::Procedural,
+        MemoryLayer::Episodic,
+    ];
+    let now = chrono::Utc::now();
+    for i in 0..2000usize {
+        let layer = layers[i % 4];
+        let value = if i == 1997 {
+            "Verified Semantic telemetry reading for solargrid turbine at 60.0Hz".to_string()
+        } else if i == 1998 {
+            "Workflow tools: fetch_url -> synthesize_grid_report for solargrid".to_string()
+        } else if i == 1999 {
+            "Query: Inspect solargrid telemetry anomalies across substations".to_string()
+        } else {
+            format!(
+                "Routine archival log entry #{i} covering sector-{:04} baseline telemetry metrics",
+                i % 97
+            )
+        };
+        mem.store(MemoryEntry {
+            key: format!("bench-{i}"),
+            value,
+            score: 0.5 + ((i % 50) as f32) * 0.01,
+            layer,
+            timestamp: now,
+            tainted: false,
+        })
+        .await
+        .unwrap();
+    }
+
+    let orchestrator = MemoryOrchestrator::new(Arc::clone(&mem));
+    let prompt = "alpha01 bravo02 charlie03 delta04 echo05 foxtrot06 golf07 hotel08 india09 juliet10 kilo11 lima12 solargrid november14 oscar15 papa16 quebec17 romeo18 sierra19 tango20 uniform21 victor22 whiskey23 xray24 yankee25";
+
+    let warm = orchestrator.retrieve_for_planning(prompt, 5).await;
+    assert!(!warm.semantic.is_empty());
+    assert!(!warm.procedural.is_empty());
+    assert!(!warm.episodic.is_empty());
+    mem.search_calls.store(0, Ordering::Relaxed);
+
+    let mut samples_us = Vec::with_capacity(100);
+    for _ in 0..100 {
+        let start = Instant::now();
+        let res = orchestrator.retrieve_for_planning(prompt, 5).await;
+        let elapsed = start.elapsed().as_micros();
+        assert!(!res.semantic.is_empty());
+        samples_us.push(elapsed);
+    }
+    samples_us.sort_unstable();
+    let median_us = samples_us[samples_us.len() / 2];
+    let total_calls = mem.search_calls.load(Ordering::Relaxed);
+    assert_eq!(total_calls, 600);
+    println!(
+        "OPTIMIZED_BENCH median_us={} total_backend_calls={} read_locks={}",
+        median_us, total_calls, total_calls
+    );
+}

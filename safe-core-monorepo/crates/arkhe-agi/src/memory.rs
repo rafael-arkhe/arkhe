@@ -21,6 +21,9 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use tracing::warn;
 
+/// Limite determinístico de palavras-chave avaliadas no fallback de recuperação.
+const MAX_FALLBACK_KEYWORDS: usize = 16;
+
 /// Result of a pre-planning layered memory retrieval pass.
 #[derive(Debug, Clone, Default)]
 pub struct RetrievedMemory {
@@ -159,14 +162,30 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
         query: &str,
         limit_per_layer: usize,
     ) -> RetrievedMemory {
+        let mut cached_keywords: Option<Vec<String>> = None;
         let semantic = self
-            .search_layer_with_fallback(query, &[MemoryLayer::Semantic], limit_per_layer)
+            .search_layer_with_fallback(
+                query,
+                &[MemoryLayer::Semantic],
+                limit_per_layer,
+                &mut cached_keywords,
+            )
             .await;
         let procedural = self
-            .search_layer_with_fallback(query, &[MemoryLayer::Procedural], limit_per_layer)
+            .search_layer_with_fallback(
+                query,
+                &[MemoryLayer::Procedural],
+                limit_per_layer,
+                &mut cached_keywords,
+            )
             .await;
         let episodic = self
-            .search_layer_with_fallback(query, &[MemoryLayer::Episodic], limit_per_layer)
+            .search_layer_with_fallback(
+                query,
+                &[MemoryLayer::Episodic],
+                limit_per_layer,
+                &mut cached_keywords,
+            )
             .await;
         RetrievedMemory {
             semantic,
@@ -192,7 +211,8 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
         } else {
             layers
         };
-        self.search_layer_with_fallback(prompt, target_layers, limit)
+        let mut cached_keywords: Option<Vec<String>> = None;
+        self.search_layer_with_fallback(prompt, target_layers, limit, &mut cached_keywords)
             .await
     }
 
@@ -424,6 +444,7 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
         query: &str,
         layers: &[MemoryLayer],
         limit: usize,
+        cached_keywords: &mut Option<Vec<String>>,
     ) -> Vec<MemoryEntry> {
         if limit == 0 {
             return Vec::new();
@@ -433,23 +454,15 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
             return direct;
         }
 
-        // Keyword fallback for natural-language prompts that don't match verbatim.
-        let mut seen = HashSet::new();
-        let mut hits = Vec::new();
-        for token in extract_keywords(query) {
-            for entry in self.memory.search_by_layer(&token, layers, limit).await {
-                if seen.insert(entry.key.clone()) {
-                    hits.push(entry);
-                }
-            }
+        // Fallback em lote para prompts em linguagem natural que não casam literalmente.
+        let keywords = cached_keywords.get_or_insert_with(|| extract_keywords(query));
+        if keywords.is_empty() {
+            return Vec::new();
         }
-        hits.sort_by(|a, b| {
-            b.score
-                .partial_cmp(&a.score)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
-        hits.truncate(limit);
-        hits
+        let query_refs: Vec<&str> = keywords.iter().map(String::as_str).collect();
+        self.memory
+            .search_by_layer_any(&query_refs, layers, limit)
+            .await
     }
 }
 
@@ -460,6 +473,9 @@ fn extract_keywords(text: &str) -> Vec<String> {
         let lower = raw.to_lowercase();
         if lower.len() >= 4 && seen.insert(lower.clone()) {
             tokens.push(lower);
+            if tokens.len() >= MAX_FALLBACK_KEYWORDS {
+                break;
+            }
         }
     }
     tokens
@@ -581,5 +597,17 @@ mod tests {
 
         assert!(mem.get(&turn_key).await.unwrap().tainted);
         assert!(mem.get(&ep_key).await.unwrap().tainted);
+    }
+
+    #[test]
+    fn extract_keywords_caps_at_max_fallback_keywords_deterministically() {
+        let prompt = (1..=25)
+            .map(|i| format!("token{i:02}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let keywords = extract_keywords(&prompt);
+        assert_eq!(keywords.len(), MAX_FALLBACK_KEYWORDS);
+        assert_eq!(keywords.first().map(String::as_str), Some("token01"));
+        assert_eq!(keywords.last().map(String::as_str), Some("token16"));
     }
 }
