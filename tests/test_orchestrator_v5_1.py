@@ -383,7 +383,11 @@ class TestCathedralOrchestratorV5_1:
             o = CathedralOrchestratorV5_1(dashboard_path=dash_path)
             o.load_model("simulated.gguf")
             o.start_cycle()
-            o.infer("dash test", max_tokens=8, coherence_state=(0.85, 1.0, 0.85, 0.15))
+            o.infer(
+                "dash test",
+                max_tokens=8,
+                coherence_state=(0.85, 1.0, 0.85, 0.15),
+            )
             o.end_cycle()
             assert os.path.exists(dash_path)
             with open(dash_path) as f2:
@@ -530,51 +534,51 @@ def test_orchestrator_c_gate_missing_library_fail_closed():
 
 
 def test_orchestrator_c_gate_contention_fails_closed():
-    """Contenção de trava após passo saudável falha fechado com status CONTENDED."""
+    """Contenção da trava C (is_processing=1) após passo saudável falha fechado com status CONTENDED."""
     o = CathedralOrchestratorV5_1()
     o.start_cycle()
 
-    healthy = o.infer(
-        "healthy baseline step",
-        max_tokens=4,
-        run_garak=False,
-        coherence_state=(0.85, 1.0, 0.85, 0.15),
-    )
-    assert healthy["status"] == "OK"
-    assert healthy["halted"] is False
-    assert healthy["coherence"]["status"] == "OK"
-    assert healthy["coherence"]["is_awake"] is True
+    healthy = (0.85, 1.0, 0.85, 0.15)
+    first = o.infer("healthy step", max_tokens=4, run_garak=False, coherence_state=healthy)
+    assert first["status"] == "OK"
+    assert first["halted"] is False
+    assert first["coherence"]["status"] == "OK"
+    assert first["coherence"]["is_awake"] is True
+    assert o.safety_gate.is_awake is True
 
     session_size = int(o.safety_gate._lib.SafetyKernelSession_Size())
-    raw_session = (ctypes.c_uint8 * session_size).from_buffer(o.safety_gate._session_buf)
-    is_processing_offset = session_size - 8
-    assert raw_session[is_processing_offset] == 0
-    assert raw_session[is_processing_offset + 1] == 1
+    raw = (ctypes.c_ubyte * session_size).from_buffer(o.safety_gate._session_buf)
+    initialized_offset = max(idx for idx in range(session_size) if raw[idx] != 0)
+    is_processing_offset = initialized_offset - 1
+    assert raw[initialized_offset] == 1
+    assert raw[is_processing_offset] == 0
 
-    raw_session[is_processing_offset] = 1
+    raw[is_processing_offset] = 1
     try:
         contended = o.infer(
-            "contended concurrent step",
-            max_tokens=4,
-            run_garak=False,
-            coherence_state=(0.85, 1.0, 0.85, 0.15),
+            "contended step", max_tokens=4, run_garak=False, coherence_state=healthy
         )
     finally:
-        raw_session[is_processing_offset] = 0
+        raw[is_processing_offset] = 0
 
     assert contended["status"] == "HALTED"
     assert contended["halted"] is True
     assert contended["coherence"]["status"] == "CONTENDED"
     assert contended["coherence"]["halted"] is True
     assert contended["coherence"]["is_awake"] is False
+    assert contended["coherence"]["phi_c"] == 0.0
+    assert contended["coherence"]["phi_delta"] == 1.0
     assert contended["coherence"]["ratio"] == 0.0
     assert contended["coherence"]["entropy"] == 1.0
+    assert contended["coherence"]["fail_closed_sentinel"] is True
+    assert contended["coherence"]["contended"] is True
+    assert o.safety_gate.is_awake is True
     assert o._quarantined is True
     assert o._active is False
 
 
 def test_orchestrator_c_gate_missing_telemetry_fails_closed():
-    """Ausência de telemetria VectorTheosis sem coherence_state explícito falha fechado."""
+    """Inferência sem load_model() nem coherence_state falha fechado sem fabricar coerência."""
     o = CathedralOrchestratorV5_1()
     result = o.infer("unmeasured step", max_tokens=4, run_garak=False)
     assert result["status"] == "HALTED"
@@ -582,5 +586,31 @@ def test_orchestrator_c_gate_missing_telemetry_fails_closed():
     assert result["coherence"]["ratio"] == 0.0
     assert result["coherence"]["entropy"] == 1.0
     assert result["coherence"]["halted"] is True
+    assert result["coherence"]["fail_closed_sentinel"] is True
     assert o._quarantined is True
     assert o._active is False
+
+
+def test_safety_kernel_gate_python_lock_contention_fails_closed():
+    """Contenção da trava não-bloqueante em Python falha fechado sem entrar no kernel C."""
+    gate = SafetyKernelGate()
+    healthy = gate.step(0.85, 1.0, 0.85, 0.15, time_ms=10.0, dt_us=0)
+    assert healthy["halted"] is False
+    before_measurements = gate.measurement_count
+
+    assert gate._step_lock.acquire(blocking=False) is True
+    try:
+        contended = gate.step(0.85, 1.0, 0.85, 0.15, time_ms=20.0, dt_us=0)
+    finally:
+        gate._step_lock.release()
+
+    assert contended["halted"] is True
+    assert contended["status"] == "CONTENDED"
+    assert contended["is_awake"] is False
+    assert contended["contended"] is True
+    assert contended["fail_closed_sentinel"] is True
+    assert contended["phi_c"] == 0.0
+    assert contended["phi_delta"] == 1.0
+    assert contended["ratio"] == 0.0
+    assert contended["entropy"] == 1.0
+    assert gate.measurement_count == before_measurements

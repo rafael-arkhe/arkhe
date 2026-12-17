@@ -36,6 +36,7 @@ import json
 import math
 import os
 import subprocess
+import threading
 import time
 import warnings
 from collections import deque
@@ -594,6 +595,22 @@ class SafetyKernelGate:
 
     DEFAULT_TARGET_RATIO = 0.618
     DEFAULT_TOLERANCE = 0.01
+    FAIL_CLOSED_STATE: tuple[float, float, float, float] = (0.0, 1.0, 0.0, 1.0)
+
+    @classmethod
+    def _is_fail_closed_state(
+        cls,
+        phi_c: float,
+        phi_delta: float,
+        ratio: float,
+        entropy: float,
+    ) -> bool:
+        return (
+            float(phi_c) == cls.FAIL_CLOSED_STATE[0]
+            and float(phi_delta) == cls.FAIL_CLOSED_STATE[1]
+            and float(ratio) == cls.FAIL_CLOSED_STATE[2]
+            and float(entropy) == cls.FAIL_CLOSED_STATE[3]
+        )
 
     def __init__(
         self,
@@ -618,6 +635,7 @@ class SafetyKernelGate:
         self._lib_path = str(resolved)
         self._target_ratio = float(target_ratio)
         self._tolerance = float(tolerance)
+        self._step_lock = threading.Lock()
 
         session_size = int(self._lib.SafetyKernelSession_Size())
         if session_size <= 0:
@@ -710,34 +728,66 @@ class SafetyKernelGate:
         time_ms: float = 0.0,
         dt_us: int = 0,
     ) -> dict[str, Any]:
-        state = CoherenceStateC(
-            phi_c=float(phi_c),
-            phi_delta=float(phi_delta),
-            ratio=float(ratio),
-            entropy=float(entropy),
-        )
-        out = self._lib.SafetyKernelSession_Step(
-            self._session_ptr,
-            state,
-            ctypes.c_double(float(time_ms)),
-            ctypes.c_uint32(max(0, int(dt_us))),
-        )
-        status_code = int(out.status)
-        status_name = SAFETY_STEP_STATUS_NAMES.get(status_code, f"UNKNOWN({status_code})")
-        halted = bool(out.halted) or status_code not in SAFETY_STEP_STATUS_NAMES
-        return {
-            "phi_c": float(out.state.phi_c),
-            "phi_delta": float(out.state.phi_delta),
-            "ratio": float(out.state.ratio),
-            "entropy": float(out.state.entropy),
-            "status": status_name,
-            "status_code": status_code,
-            "watchdog_tripped": bool(out.watchdog_tripped),
-            "is_awake": bool(out.is_awake),
-            "veto_count": int(out.veto_count),
-            "measurement_count": int(out.measurement_count),
-            "halted": halted,
-        }
+        if not self._step_lock.acquire(blocking=False):
+            return {
+                "phi_c": self.FAIL_CLOSED_STATE[0],
+                "phi_delta": self.FAIL_CLOSED_STATE[1],
+                "ratio": self.FAIL_CLOSED_STATE[2],
+                "entropy": self.FAIL_CLOSED_STATE[3],
+                "status": "CONTENDED",
+                "status_code": 5,
+                "watchdog_tripped": self.watchdog_tripped,
+                "is_awake": False,
+                "veto_count": self.veto_count,
+                "measurement_count": self.measurement_count,
+                "fail_closed_sentinel": True,
+                "contended": True,
+                "halted": True,
+            }
+        try:
+            state = CoherenceStateC(
+                phi_c=float(phi_c),
+                phi_delta=float(phi_delta),
+                ratio=float(ratio),
+                entropy=float(entropy),
+            )
+            out = self._lib.SafetyKernelSession_Step(
+                self._session_ptr,
+                state,
+                ctypes.c_double(float(time_ms)),
+                ctypes.c_uint32(max(0, int(dt_us))),
+            )
+            status_code = int(out.status)
+            status_name = SAFETY_STEP_STATUS_NAMES.get(status_code, f"UNKNOWN({status_code})")
+            fail_closed_sentinel = self._is_fail_closed_state(
+                out.state.phi_c,
+                out.state.phi_delta,
+                out.state.ratio,
+                out.state.entropy,
+            )
+            contended = status_code == 5
+            halted = (
+                bool(out.halted)
+                or status_code not in SAFETY_STEP_STATUS_NAMES
+                or fail_closed_sentinel
+            )
+            return {
+                "phi_c": float(out.state.phi_c),
+                "phi_delta": float(out.state.phi_delta),
+                "ratio": float(out.state.ratio),
+                "entropy": float(out.state.entropy),
+                "status": status_name,
+                "status_code": status_code,
+                "watchdog_tripped": bool(out.watchdog_tripped),
+                "is_awake": bool(out.is_awake),
+                "veto_count": int(out.veto_count),
+                "measurement_count": int(out.measurement_count),
+                "fail_closed_sentinel": fail_closed_sentinel,
+                "contended": contended,
+                "halted": halted,
+            }
+        finally:
+            self._step_lock.release()
 
     def get_telemetry(self) -> dict[str, Any]:
         return {
@@ -916,7 +966,7 @@ class CathedralOrchestratorV5_1:
             ratio = max(0.0, min(1.0, ratio))
             return (ratio, 1.0, ratio, 1.0 - ratio)
 
-        return (0.0, 1.0, 0.0, 1.0)
+        return SafetyKernelGate.FAIL_CLOSED_STATE
 
     def infer(
         self,
@@ -1166,8 +1216,11 @@ def demo_orchestrator_v5_1():
     o = CathedralOrchestratorV5_1()
     load_res = o.load_model("simulated.gguf")
     o.start_cycle()
-
-    sim_coherence = None if load_res.get("status") == "LOADED" else (0.85, 1.0, 0.85, 0.15)
+    sim_coherence = (
+        None
+        if (load_res.get("status") == "LOADED" and o.vt is not None)
+        else (0.85, 1.0, 0.85, 0.15)
+    )
     for i in range(3):
         o.infer(
             f"Query de teste {i + 1}: analise a seguranca do sistema",
