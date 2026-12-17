@@ -99,10 +99,22 @@ theorem ReasonCode.safetyVeto_isBlocking : ReasonCode.SAFETY_VETO.isBlocking = t
 /-- `REJECTED_INDETERMINATE` é estritamente bloqueante (fail-closed em heartbeat ausente/expirado). -/
 theorem ReasonCode.indeterminate_isBlocking : ReasonCode.REJECTED_INDETERMINATE.isBlocking = true := rfl
 
+/-- `G_FAIL` é estritamente bloqueante (estado terminal de curto-circuito fail-closed). -/
+theorem ReasonCode.gFail_isBlocking : ReasonCode.G_FAIL.isBlocking = true := rfl
+
+/-- `REJECTED_SEAM_S7_MISSING` é estritamente bloqueante. -/
+theorem ReasonCode.seamS7Missing_isBlocking : ReasonCode.REJECTED_SEAM_S7_MISSING.isBlocking = true := rfl
+
+/-- `REJECTED_SEAM_S7_FAILED` é estritamente bloqueante. -/
+theorem ReasonCode.seamS7Failed_isBlocking : ReasonCode.REJECTED_SEAM_S7_FAILED.isBlocking = true := rfl
+
 example : ReasonCode.APPROVED.isApproved = true := by decide
 example : ReasonCode.APPROVED.isBlocking = false := by decide
 example : ReasonCode.SAFETY_VETO.isBlocking = true := by decide
 example : ReasonCode.REJECTED_INDETERMINATE.isBlocking = true := by decide
+example : ReasonCode.G_FAIL.isBlocking = true := by decide
+example : ReasonCode.REJECTED_SEAM_S7_MISSING.isBlocking = true := by decide
+example : ReasonCode.REJECTED_SEAM_S7_FAILED.isBlocking = true := by decide
 example : ReasonCode.AUTHORIZED_FOR_INTEGRATION.isIntegrationAuthorized = true := by decide
 example : ReasonCode.REJECTED_HIGH_S_SIGNATURE.isBlocking = true := by decide
 example : ReasonCode.REJECTED_MISSING_TEE_ATTESTATION.isBlocking = true := by decide
