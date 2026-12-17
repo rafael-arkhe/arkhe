@@ -5,6 +5,7 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 
 /// Entrada de memória genérica.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -112,13 +113,13 @@ pub trait AgentMemory: Send + Sync {
     }
 
     /// Busca entradas em uma ou mais [`MemoryLayer`]s que correspondam a
-    /// qualquer consulta em `queries`, deduplicadas por chave e ordenadas por
-    /// relevância descendente.
+    /// qualquer consulta em `queries`, ordenadas por relevância descendente e
+    /// deduplicadas por chave.
     ///
-    /// Retorna vazio se `limit == 0` ou `queries` estiver vazio. Se `layers`
-    /// for vazio, busca em todas as camadas. A implementação padrão delega
-    /// cada consulta a [`Self::search_by_layer`] e deduplica por `key` para
-    /// preservar compatibilidade com implementadores existentes.
+    /// Se `queries` for vazio ou `limit == 0`, retorna vetor vazio.
+    /// Se `layers` for vazio, busca em todas as camadas. A implementação padrão
+    /// delega para [`Self::search_by_layer`] por consulta para preservar
+    /// compatibilidade com implementadores existentes.
     async fn search_by_layer_any(
         &self,
         queries: &[&str],
@@ -164,27 +165,17 @@ pub trait AgentMemory: Send + Sync {
     }
 }
 
-#[inline]
-fn byte_presence_mask(s: &str) -> u128 {
-    let mut mask = 0u128;
-    for &b in s.as_bytes() {
-        mask |= 1u128 << (b & 127);
-    }
-    mask
-}
-
-struct IndexedMemoryEntry {
+struct StoredEntry {
     entry: MemoryEntry,
     value_lower: String,
-    byte_mask: u128,
+    tokens: Vec<String>,
 }
 
 #[derive(Default)]
-struct InMemoryState {
-    /// Mapeia chave -> `(bucket_idx, slot_idx)` para acesso e atualização em O(1).
-    index: std::collections::HashMap<String, (usize, usize)>,
-    /// Entradas particionadas de forma contígua por [`MemoryLayer`].
-    buckets: [Vec<IndexedMemoryEntry>; 4],
+struct InMemoryStore {
+    entries: HashMap<String, StoredEntry>,
+    layer_keys: [HashSet<String>; 4],
+    token_index: [HashMap<String, HashSet<String>>; 4],
 }
 
 #[inline]
@@ -197,10 +188,70 @@ const fn layer_index(layer: MemoryLayer) -> usize {
     }
 }
 
-/// Memória em memória — útil para testes e desenvolvimento.
+fn layer_mask(layers: &[MemoryLayer]) -> [bool; 4] {
+    if layers.is_empty() {
+        return [true; 4];
+    }
+    let mut mask = [false; 4];
+    for &layer in layers {
+        mask[layer_index(layer)] = true;
+    }
+    mask
+}
+
+fn is_token_delimiter(c: char) -> bool {
+    !c.is_alphanumeric() && c != '_' && c != '-'
+}
+
+fn is_clean_token(query_lower: &str) -> bool {
+    !query_lower.is_empty() && !query_lower.chars().any(is_token_delimiter)
+}
+
+fn tokenize_lower(value_lower: &str) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut tokens = Vec::new();
+    for raw in value_lower.split(is_token_delimiter) {
+        if !raw.is_empty() && seen.insert(raw) {
+            tokens.push(raw.to_string());
+        }
+        if raw.contains(['_', '-']) {
+            for sub in raw.split(|c: char| !c.is_alphanumeric()) {
+                if !sub.is_empty() && seen.insert(sub) {
+                    tokens.push(sub.to_string());
+                }
+            }
+        }
+    }
+    tokens
+}
+
+/// Extrai tokens estritamente internos (delimitados em ambos os lados por um
+/// delimitador de token) para podar consultas multi-palavra com exatidão.
+fn extract_interior_tokens(query_lower: &str) -> Vec<&str> {
+    let mut interior = Vec::new();
+    let mut token_start: Option<usize> = None;
+    let mut preceded_by_delim = false;
+
+    for (idx, ch) in query_lower.char_indices() {
+        if is_token_delimiter(ch) {
+            if let Some(start) = token_start.take() {
+                if preceded_by_delim && idx > start {
+                    interior.push(&query_lower[start..idx]);
+                }
+            }
+            preceded_by_delim = true;
+        } else if token_start.is_none() {
+            token_start = Some(idx);
+        }
+    }
+    interior
+}
+
+/// Memória em memória com índice invertido por camada — útil para testes,
+/// desenvolvimento e sessões longas do `arkhe-agi-daemon`.
 #[derive(Default)]
 pub struct InMemoryAgentMemory {
-    store: tokio::sync::RwLock<InMemoryState>,
+    store: tokio::sync::RwLock<InMemoryStore>,
 }
 
 impl InMemoryAgentMemory {
@@ -213,51 +264,195 @@ impl InMemoryAgentMemory {
     pub fn new() -> Self {
         Self::default()
     }
+
+    fn collect_matches_for_query<'a>(
+        store: &'a InMemoryStore,
+        query_lower: &str,
+        mask: [bool; 4],
+        allow_partial_word_fallback: bool,
+        candidate_keys: &mut HashSet<&'a str>,
+    ) {
+        if query_lower.is_empty() {
+            for (idx, enabled) in mask.into_iter().enumerate() {
+                if enabled {
+                    for key in &store.layer_keys[idx] {
+                        candidate_keys.insert(key.as_str());
+                    }
+                }
+            }
+            return;
+        }
+
+        if is_clean_token(query_lower) {
+            let mut matched_any = false;
+            for (idx, enabled) in mask.into_iter().enumerate() {
+                if !enabled {
+                    continue;
+                }
+                if let Some(postings) = store.token_index[idx].get(query_lower) {
+                    matched_any = true;
+                    for key in postings {
+                        candidate_keys.insert(key.as_str());
+                    }
+                }
+            }
+            if !matched_any && allow_partial_word_fallback {
+                for (idx, enabled) in mask.into_iter().enumerate() {
+                    if !enabled {
+                        continue;
+                    }
+                    for key in &store.layer_keys[idx] {
+                        if let Some(stored) = store.entries.get(key) {
+                            if stored.value_lower.contains(query_lower) {
+                                candidate_keys.insert(key.as_str());
+                            }
+                        }
+                    }
+                }
+            }
+            return;
+        }
+
+        // Consulta com delimitadores (ex.: frase multi-palavra ou pontuação como "60.0Hz").
+        // Se existirem tokens estritamente internos, qualquer entrada correspondente
+        // precisa conter todos eles no índice invertido — escolhemos a menor lista de
+        // postings por camada para evitar varreduras completas sem perder exatidão.
+        let interior_tokens = extract_interior_tokens(query_lower);
+        if !interior_tokens.is_empty() {
+            for (idx, enabled) in mask.into_iter().enumerate() {
+                if !enabled {
+                    continue;
+                }
+                let mut smallest_postings: Option<&HashSet<String>> = None;
+                let mut missing_required_token = false;
+                for token in &interior_tokens {
+                    match store.token_index[idx].get(*token) {
+                        Some(postings) => {
+                            if smallest_postings.is_none_or(|cur| postings.len() < cur.len()) {
+                                smallest_postings = Some(postings);
+                            }
+                        }
+                        None => {
+                            missing_required_token = true;
+                            break;
+                        }
+                    }
+                }
+                if missing_required_token {
+                    continue;
+                }
+                if let Some(postings) = smallest_postings {
+                    for key in postings {
+                        if let Some(stored) = store.entries.get(key) {
+                            if stored.value_lower.contains(query_lower) {
+                                candidate_keys.insert(key.as_str());
+                            }
+                        }
+                    }
+                }
+            }
+            return;
+        }
+
+        // Fallback exato contra `value_lower` apenas nas camadas solicitadas.
+        for (idx, enabled) in mask.into_iter().enumerate() {
+            if !enabled {
+                continue;
+            }
+            for key in &store.layer_keys[idx] {
+                if let Some(stored) = store.entries.get(key) {
+                    if stored.value_lower.contains(query_lower) {
+                        candidate_keys.insert(key.as_str());
+                    }
+                }
+            }
+        }
+    }
+
+    async fn search_internal(
+        &self,
+        queries: &[&str],
+        layers: &[MemoryLayer],
+        limit: usize,
+        allow_partial_word_fallback: bool,
+    ) -> Vec<MemoryEntry> {
+        if limit == 0 || queries.is_empty() {
+            return Vec::new();
+        }
+        let mask = layer_mask(layers);
+        let store = self.store.read().await;
+        let mut candidate_keys: HashSet<&str> = HashSet::new();
+        for query in queries {
+            let query_lower = query.to_lowercase();
+            Self::collect_matches_for_query(
+                &store,
+                &query_lower,
+                mask,
+                allow_partial_word_fallback,
+                &mut candidate_keys,
+            );
+        }
+        let mut results: Vec<&MemoryEntry> = candidate_keys
+            .into_iter()
+            .filter_map(|key| store.entries.get(key).map(|stored| &stored.entry))
+            .collect();
+        results.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        results.into_iter().take(limit).cloned().collect()
+    }
 }
 
 #[async_trait]
 impl AgentMemory for InMemoryAgentMemory {
     async fn store(&self, entry: MemoryEntry) -> Result<(), String> {
-        let value_lower = entry.value.to_lowercase();
-        let byte_mask = byte_presence_mask(&value_lower);
-        let new_bucket = layer_index(entry.layer);
-        let key = entry.key.clone();
-        let indexed = IndexedMemoryEntry {
-            entry,
-            value_lower,
-            byte_mask,
-        };
-
-        let mut state = self.store.write().await;
-        if let Some(&(old_bucket, old_slot)) = state.index.get(&key) {
-            if old_bucket == new_bucket {
-                state.buckets[old_bucket][old_slot] = indexed;
-            } else {
-                state.buckets[old_bucket].swap_remove(old_slot);
-                if old_slot < state.buckets[old_bucket].len() {
-                    let moved_key = state.buckets[old_bucket][old_slot].entry.key.clone();
-                    state.index.insert(moved_key, (old_bucket, old_slot));
+        let mut store = self.store.write().await;
+        if let Some(prev) = store.entries.remove(&entry.key) {
+            let prev_layer_idx = layer_index(prev.entry.layer);
+            store.layer_keys[prev_layer_idx].remove(&entry.key);
+            let prev_index = &mut store.token_index[prev_layer_idx];
+            for token in &prev.tokens {
+                if let Some(postings) = prev_index.get_mut(token) {
+                    postings.remove(&entry.key);
+                    if postings.is_empty() {
+                        prev_index.remove(token);
+                    }
                 }
-                let new_slot = state.buckets[new_bucket].len();
-                state.buckets[new_bucket].push(indexed);
-                state.index.insert(key, (new_bucket, new_slot));
             }
-        } else {
-            let new_slot = state.buckets[new_bucket].len();
-            state.buckets[new_bucket].push(indexed);
-            state.index.insert(key, (new_bucket, new_slot));
         }
+
+        let new_layer_idx = layer_index(entry.layer);
+        let value_lower = entry.value.to_lowercase();
+        let tokens = tokenize_lower(&value_lower);
+        let key = entry.key.clone();
+        store.layer_keys[new_layer_idx].insert(key.clone());
+        let new_index = &mut store.token_index[new_layer_idx];
+        for token in &tokens {
+            new_index
+                .entry(token.clone())
+                .or_default()
+                .insert(key.clone());
+        }
+        store.entries.insert(
+            key,
+            StoredEntry {
+                entry,
+                value_lower,
+                tokens,
+            },
+        );
         Ok(())
     }
 
     async fn get(&self, key: &str) -> Option<MemoryEntry> {
-        let state = self.store.read().await;
-        let &(bucket, slot) = state.index.get(key)?;
-        Some(state.buckets[bucket][slot].entry.clone())
+        let store = self.store.read().await;
+        store.entries.get(key).map(|stored| stored.entry.clone())
     }
 
     async fn search(&self, query: &str, limit: usize) -> Vec<MemoryEntry> {
-        self.search_by_layer_any(&[query], &[], limit).await
+        self.search_internal(&[query], &[], limit, true).await
     }
 
     async fn search_by_layer(
@@ -266,7 +461,7 @@ impl AgentMemory for InMemoryAgentMemory {
         layers: &[MemoryLayer],
         limit: usize,
     ) -> Vec<MemoryEntry> {
-        self.search_by_layer_any(&[query], layers, limit).await
+        self.search_internal(&[query], layers, limit, true).await
     }
 
     async fn search_by_layer_any(
@@ -275,68 +470,15 @@ impl AgentMemory for InMemoryAgentMemory {
         layers: &[MemoryLayer],
         limit: usize,
     ) -> Vec<MemoryEntry> {
-        if limit == 0 || queries.is_empty() {
-            return Vec::new();
-        }
-
-        let match_all = queries.iter().any(|q| q.is_empty());
-        let queries_lower: Vec<(String, u128)> = if match_all {
-            Vec::new()
-        } else {
-            queries
-                .iter()
-                .map(|q| {
-                    let lower = q.to_lowercase();
-                    let mask = byte_presence_mask(&lower);
-                    (lower, mask)
-                })
-                .collect()
-        };
-
-        let selected = if layers.is_empty() {
-            [true; 4]
-        } else {
-            let mut mask = [false; 4];
-            for &layer in layers {
-                mask[layer_index(layer)] = true;
-            }
-            mask
-        };
-
-        let state = self.store.read().await;
-        let mut results: Vec<&MemoryEntry> = Vec::new();
-
-        for (idx, is_selected) in selected.into_iter().enumerate() {
-            if !is_selected {
-                continue;
-            }
-            for indexed in &state.buckets[idx] {
-                let matched = match_all
-                    || queries_lower.iter().any(|(q, q_mask)| {
-                        (indexed.byte_mask & *q_mask) == *q_mask
-                            && indexed.value_lower.contains(q.as_str())
-                    });
-                if matched {
-                    results.push(&indexed.entry);
-                }
-            }
-        }
-
-        results.sort_by(|a, b| {
-            b.score
-                .partial_cmp(&a.score)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
-        results.into_iter().take(limit).cloned().collect()
+        self.search_internal(queries, layers, limit, false).await
     }
 
     async fn update_score(&self, key: &str, new_score: f32) -> Result<(), String> {
-        let mut state = self.store.write().await;
-        let Some(&(bucket, slot)) = state.index.get(key) else {
+        let mut store = self.store.write().await;
+        let Some(stored) = store.entries.get_mut(key) else {
             return Err(format!("memory entry not found: {key}"));
         };
-        let entry = &mut state.buckets[bucket][slot].entry;
-        entry.score = if new_score.is_nan() {
+        stored.entry.score = if new_score.is_nan() {
             0.0
         } else {
             new_score.clamp(0.0, 1.0)
@@ -465,6 +607,110 @@ mod tests {
         assert_eq!(mem.get("s1").await.unwrap().score, 1.0);
 
         assert!(mem.update_score("missing", 0.5).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn search_by_layer_any_deduplicates_orders_and_filters_layers() {
+        let mem = InMemoryAgentMemory::new();
+        mem.store(entry_in_layer(
+            "s1",
+            "climate telemetry report",
+            0.7,
+            MemoryLayer::Semantic,
+        ))
+        .await
+        .unwrap();
+        mem.store(entry_in_layer(
+            "s2",
+            "telemetry gateway status",
+            0.9,
+            MemoryLayer::Semantic,
+        ))
+        .await
+        .unwrap();
+        mem.store(entry_in_layer(
+            "p1",
+            "climate playbook",
+            0.95,
+            MemoryLayer::Procedural,
+        ))
+        .await
+        .unwrap();
+
+        let hits = mem
+            .search_by_layer_any(&["climate", "telemetry"], &[MemoryLayer::Semantic], 10)
+            .await;
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].key, "s2");
+        assert_eq!(hits[1].key, "s1");
+
+        assert!(mem
+            .search_by_layer_any(&[], &[MemoryLayer::Semantic], 10)
+            .await
+            .is_empty());
+        assert!(mem
+            .search_by_layer_any(&["climate"], &[MemoryLayer::Semantic], 0)
+            .await
+            .is_empty());
+    }
+
+    #[tokio::test]
+    async fn overwrite_cleans_stale_tokens_and_handles_layer_migration() {
+        let mem = InMemoryAgentMemory::new();
+        mem.store(entry_in_layer(
+            "k1",
+            "legacy_alpha obsolete_token",
+            0.9,
+            MemoryLayer::Semantic,
+        ))
+        .await
+        .unwrap();
+
+        // Sobrescreve na mesma chave migrando para Procedural com novos tokens.
+        mem.store(entry_in_layer(
+            "k1",
+            "modern_beta fetch_url 60.0Hz",
+            0.8,
+            MemoryLayer::Procedural,
+        ))
+        .await
+        .unwrap();
+
+        assert!(mem
+            .search_by_layer_any(
+                &["legacy_alpha", "obsolete_token"],
+                &[MemoryLayer::Semantic, MemoryLayer::Procedural],
+                10
+            )
+            .await
+            .is_empty());
+        assert!(mem
+            .search_by_layer_any(&["modern_beta"], &[MemoryLayer::Semantic], 10)
+            .await
+            .is_empty());
+
+        let proc_hits = mem
+            .search_by_layer_any(
+                &["modern_beta", "fetch_url"],
+                &[MemoryLayer::Procedural],
+                10,
+            )
+            .await;
+        assert_eq!(proc_hits.len(), 1);
+        assert_eq!(proc_hits[0].key, "k1");
+
+        // Consultas com pontuação ou substring parcial continuam correspondendo.
+        let hz_hits = mem
+            .search_by_layer("60.0Hz", &[MemoryLayer::Procedural], 10)
+            .await;
+        assert_eq!(hz_hits.len(), 1);
+        assert_eq!(hz_hits[0].key, "k1");
+
+        let partial_hits = mem
+            .search_by_layer("modern", &[MemoryLayer::Procedural], 10)
+            .await;
+        assert_eq!(partial_hits.len(), 1);
+        assert_eq!(partial_hits[0].key, "k1");
     }
 
     #[tokio::test]

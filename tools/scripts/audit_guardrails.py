@@ -74,6 +74,11 @@ IGNORED_LINT_SCAN_DIRS = frozenset(
         "vendor",
         "evidence",
         "evals",
+        "iteration-2",
+        "akash",
+        "review",
+        "fixtures",
+        "test_fixtures",
         ".next",
         ".turbo",
         "out",
@@ -803,6 +808,172 @@ def validate_cargo_toml_files(repo_root: Path) -> list[Finding]:
     return findings
 
 
+def _find_lockfile_package_line(lock_text: str, crate_name: str, locked_version: str) -> int:
+    """Return 1-based line number of a path-sourced [[package]] entry in Cargo.lock."""
+    lines = lock_text.splitlines()
+    block_start: int | None = None
+    block_name: str | None = None
+    block_version: str | None = None
+    block_version_line: int | None = None
+    block_has_source = False
+
+    def _matches() -> int | None:
+        if (
+            block_start is not None
+            and not block_has_source
+            and block_name == crate_name
+            and block_version == locked_version
+        ):
+            return block_version_line or block_start
+        return None
+
+    for idx, raw_line in enumerate(lines, start=1):
+        stripped = raw_line.strip()
+        if stripped == "[[package]]":
+            matched = _matches()
+            if matched is not None:
+                return matched
+            block_start = idx
+            block_name = None
+            block_version = None
+            block_version_line = None
+            block_has_source = False
+        elif block_start is not None:
+            if stripped.startswith("name = "):
+                block_name = stripped[len("name = ") :].strip().strip('"')
+            elif stripped.startswith("version = "):
+                block_version = stripped[len("version = ") :].strip().strip('"')
+                block_version_line = idx
+            elif stripped.startswith("source = "):
+                block_has_source = True
+
+    matched = _matches()
+    if matched is not None:
+        return matched
+    return _find_line_number(lock_text, f'name = "{crate_name}"')
+
+
+def validate_cargo_patch_lockfiles(repo_root: Path) -> list[Finding]:
+    """Validate that local `[patch.*]` path crate versions match path-sourced entries in sibling Cargo.lock."""
+    findings: list[Finding] = []
+    if tomllib is None:
+        return findings
+
+    for rel in _discover_cargo_toml_files(repo_root):
+        manifest_path = repo_root / rel
+        if not manifest_path.is_file():
+            continue
+        lock_path = manifest_path.parent / "Cargo.lock"
+        if not lock_path.is_file():
+            continue
+
+        try:
+            manifest_data = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, tomllib.TOMLDecodeError):
+            continue
+
+        patch_section = manifest_data.get("patch")
+        if not isinstance(patch_section, dict):
+            continue
+
+        patched_local_crates: list[tuple[str, str, str]] = []
+        for patch_table in patch_section.values():
+            if not isinstance(patch_table, dict):
+                continue
+            for patch_key, patch_spec in patch_table.items():
+                if not isinstance(patch_spec, dict):
+                    continue
+                rel_patch_path = patch_spec.get("path")
+                if not isinstance(rel_patch_path, str) or not rel_patch_path.strip():
+                    continue
+                target_manifest = (manifest_path.parent / rel_patch_path / "Cargo.toml").resolve()
+                if not target_manifest.is_file():
+                    continue
+                try:
+                    target_data = tomllib.loads(target_manifest.read_text(encoding="utf-8"))
+                except (OSError, tomllib.TOMLDecodeError):
+                    continue
+                target_pkg = target_data.get("package")
+                if not isinstance(target_pkg, dict):
+                    continue
+                expected_version = target_pkg.get("version")
+                if not isinstance(expected_version, str):
+                    continue
+                pkg_override = patch_spec.get("package")
+                if isinstance(target_pkg.get("name"), str):
+                    crate_name = target_pkg["name"]
+                elif isinstance(pkg_override, str):
+                    crate_name = pkg_override
+                else:
+                    crate_name = str(patch_key)
+                patched_local_crates.append((crate_name, expected_version, rel_patch_path))
+
+        if not patched_local_crates:
+            continue
+
+        lock_rel = lock_path.relative_to(repo_root).as_posix()
+        try:
+            lock_text = lock_path.read_text(encoding="utf-8")
+            lock_data = tomllib.loads(lock_text)
+        except tomllib.TOMLDecodeError as exc:
+            line_match = TOML_ERR_LINE_RE.search(str(exc))
+            line_no = int(line_match.group(1)) if line_match else 1
+            findings.append(
+                Finding(
+                    category="toml-preflight",
+                    file=lock_rel,
+                    line=line_no,
+                    message=f"Arquivo Cargo.lock inválido: {exc}",
+                )
+            )
+            continue
+        except OSError as exc:
+            findings.append(
+                Finding(
+                    category="toml-preflight",
+                    file=lock_rel,
+                    line=1,
+                    message=f"Falha ao ler Cargo.lock: {exc}",
+                )
+            )
+            continue
+
+        lock_packages = lock_data.get("package")
+        if not isinstance(lock_packages, list):
+            continue
+
+        for crate_name, expected_version, rel_patch_path in patched_local_crates:
+            path_entries = [
+                pkg
+                for pkg in lock_packages
+                if isinstance(pkg, dict)
+                and pkg.get("name") == crate_name
+                and pkg.get("source") is None
+            ]
+            # Ignora patches não utilizados no Cargo.lock (ex.: crate resolvido via git/registry).
+            if not path_entries:
+                continue
+            for entry in path_entries:
+                locked_version = entry.get("version")
+                if isinstance(locked_version, str) and locked_version != expected_version:
+                    line_no = _find_lockfile_package_line(lock_text, crate_name, locked_version)
+                    findings.append(
+                        Finding(
+                            category="toml-preflight",
+                            file=lock_rel,
+                            line=line_no,
+                            message=(
+                                f"Versão desatualizada do crate local patcheado '{crate_name}' em "
+                                f"'{lock_rel}': lockfile fixa '{locked_version}', mas '{rel_patch_path}' "
+                                f"(via '{rel}') declara '{expected_version}'. Execute "
+                                f"`cargo update --manifest-path {rel} -p {crate_name}`."
+                            ),
+                        )
+                    )
+
+    return findings
+
+
 def _iter_tracked_files(repo_root: Path) -> list[Path]:
     """Return tracked files via git ls-files, falling back to os.walk."""
     if (repo_root / ".git").exists():
@@ -1306,6 +1477,7 @@ def main(argv: list[str] | None = None) -> int:
     findings: list[Finding] = []
     if do_toml:
         findings.extend(validate_cargo_toml_files(repo_root))
+        findings.extend(validate_cargo_patch_lockfiles(repo_root))
     if do_conflict_markers:
         findings.extend(validate_conflict_markers(repo_root))
     if do_precommit:

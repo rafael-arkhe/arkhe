@@ -92,7 +92,7 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 
 ## Guardrails de `pre-commit`
 
-Este repositório utiliza o framework [`pre-commit`](https://pre-commit.com/) configurado em `.pre-commit-config.yaml` (baseado no template canônico em `tools/scripts/pre-commit-config.template.yaml`, com revisões de hooks externos fixadas por SHA de commit de 40 caracteres) para executar verificações locais de preflight unificado (`guardrail-preflight`), higiene `pt-BR`, guarda de idioma `pt-BR` (`tools/scripts/check_pt_br_locale.py`), higiene de documentação (`tools/scripts/check_docs_hygiene.py`), higiene de repositório (`tools/scripts/check_repo_hygiene.py`), higiene do workspace (`tools/scripts/check_workspace_hygiene.py`), uso assíncrono de `verify_async` (`tools/scripts/check_tee_verify_async.py`), Ruff, Biome, invariantes do `arkhe-monorepo` e `rustfmt`/`clippy` antes do commit.
+Este repositório utiliza o framework [`pre-commit`](https://pre-commit.com/) configurado em `.pre-commit-config.yaml` (baseado no template canônico em `tools/scripts/pre-commit-config.template.yaml`, com revisões de hooks externos fixadas por SHA de commit de 40 caracteres) para executar verificações locais de preflight unificado (`guardrail-preflight`), higiene `pt-BR`, guarda de idioma `pt-BR` (`tools/scripts/check_pt_br_locale.py`), higiene de documentação (`tools/scripts/check_docs_hygiene.py`), higiene de repositório (`tools/scripts/check_repo_hygiene.py`), higiene do workspace (`tools/scripts/check_workspace_hygiene.py`), cobertura de CI para workspaces Cargo (`scripts/check_cargo_workspace_ci_coverage.py`), uso assíncrono de `verify_async` (`tools/scripts/check_tee_verify_async.py`), Ruff, Biome, invariantes do `arkhe-monorepo` e `rustfmt`/`clippy` antes do commit.
 
 Workflows de CI:
 - Job `pre-commit-validate` em `.github/workflows/lint-guardrails.yml` (executa `pre-commit validate-config` e verifica fixação por SHA de 40 caracteres em hooks externos).
@@ -127,6 +127,7 @@ python3 tools/scripts/check_pt_br_locale.py
 python3 tools/scripts/check_repo_hygiene.py
 python3 tools/scripts/check_tee_verify_async.py
 python3 tools/scripts/check_workspace_hygiene.py
+python3 scripts/check_cargo_workspace_ci_coverage.py
 ```
 
 ```bash
@@ -285,6 +286,12 @@ O workflow do GitHub Actions `.github/workflows/build-verify-wasm.yml` é execut
 - `push` para `main` e `workflow_dispatch` manual: executa todas as verificações acima além da captura de confiança TUF do Cosign, assinatura keyless OIDC do GitHub com Rekor, verificação offline do Cosign e execução de admissão assinada do WASM (`verify-run`).
 
 ### Comandos de Verificação Local
+
+Antes de executar os testes do workspace (ou após alterar `verification/arkhe-proof-release/Cargo.{toml,lock}` ou crates locais patcheados como `safe-core-monorepo/crates/arkhe-pqc-core`), valide o alinhamento do `Cargo.lock` a partir da raiz do repositório (também executado pelo hook `cargo-lock-proof-release` em `.pre-commit-config.yaml` e pelo workflow `.github/workflows/reusable-guardrail-audit.yml`):
+
+```bash
+cargo metadata --locked --format-version 1 --manifest-path verification/arkhe-proof-release/Cargo.toml > /dev/null
+```
 
 Execute todos os comandos abaixo a partir de `verification/arkhe-proof-release` (toolchain fixada em `verification/arkhe-proof-release/rust-toolchain.toml`, alvo `wasm32-unknown-unknown`):
 

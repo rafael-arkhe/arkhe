@@ -577,7 +577,32 @@ export interface MessageCatalog {
           readonly title: string;
           readonly description: string;
           readonly configureTrustRootButton: string;
+          readonly trustSignerButton: string;
         };
+      };
+      readonly trustSignerModal: {
+        readonly title: string;
+        readonly description: string;
+        readonly closeAriaLabel: string;
+        readonly fingerprintLabel: string;
+        readonly publicKeyLabel: string;
+        readonly targetSectionLabel: string;
+        readonly targetAppendOption: (profileName: string) => string;
+        readonly targetCreateOption: string;
+        readonly targetReadonlyHint: (presetName: string) => string;
+        readonly profileNameLabel: string;
+        readonly profileNamePlaceholder: string;
+        readonly profileNameRequiredError: string;
+        readonly defaultClonedProfileName: (baseName: string, shortFingerprint: string) => string;
+        readonly clonedProfileDescription: (baseName: string, shortFingerprint: string) => string;
+        readonly outOfBandCheckboxLabel: string;
+        readonly sessionOnlyNotice: string;
+        readonly validationFailedFallback: string;
+        readonly cancelButton: string;
+        readonly confirmButton: string;
+        readonly confirmingButton: string;
+        readonly announceProfileCreated: (profileName: string) => string;
+        readonly announceProfileUpdated: (profileName: string) => string;
       };
       readonly configureTrustRootButton: string;
       readonly phases: {
@@ -625,6 +650,8 @@ export interface MessageCatalog {
       readonly metadataComputedMmrMismatch: string;
       readonly metadataWasmDigest: string;
       readonly metadataPolicyDigest: string;
+      readonly metadataSignerKeyFingerprint: string;
+      readonly metadataSignerPublicKey: string;
       readonly metadataFormatVersion: string;
       readonly metadataReceiptCount: string;
       readonly metadataArchiveBytes: string;
@@ -864,6 +891,18 @@ export interface MessageCatalog {
       readonly footerLocalOnly: string;
       readonly footerSessionOnly: string;
       readonly footerChunkInfo: string;
+      readonly footerBrowserPrefixInfo: string;
+      readonly loadSampleButton: string;
+      readonly browserEmptyDescription: string;
+      readonly browserPrefixOnlyBadge: string;
+      readonly browserPrefixOnlyNotice: string;
+      readonly browserAttestationUnavailableNote: string;
+      readonly exportJsonButton: string;
+      readonly exportCsvButton: string;
+      readonly printSummaryButton: string;
+      readonly exportJsonAnnouncement: (filename: string) => string;
+      readonly exportCsvAnnouncement: (filename: string) => string;
+      readonly sampleLoadedAnnouncement: (filename: string) => string;
     };
   };
   readonly intake: {

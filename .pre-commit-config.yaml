@@ -43,6 +43,17 @@ repos:
         entry: python3 tools/scripts/check_workspace_hygiene.py
         language: system
         pass_filenames: false
+      - id: cargo-workspace-ci-coverage
+        name: Verificador de cobertura de CI para workspaces Cargo
+        entry: python3 scripts/check_cargo_workspace_ci_coverage.py
+        language: system
+        pass_filenames: false
+      - id: cargo-lock-proof-release
+        name: Verificação de Cargo.lock travado (verification/arkhe-proof-release)
+        entry: bash -c 'cargo metadata --locked --format-version 1 --manifest-path verification/arkhe-proof-release/Cargo.toml > /dev/null'
+        language: system
+        files: '^(verification/arkhe-proof-release/Cargo\.(toml|lock)|safe-core-monorepo/crates/arkhe-(pqc-core|mmr)/Cargo\.toml)$'
+        pass_filenames: false
       - id: biome-lint
         name: Biome lint (arkhe-ui)
         entry: npm --prefix arkhe-ui run lint
