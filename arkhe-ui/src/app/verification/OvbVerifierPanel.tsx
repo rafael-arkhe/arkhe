@@ -40,7 +40,6 @@ import {
 
 import { type MappedError, mapOvbError, type OvbErrorCategory } from '../error-mapper';
 import { OvbAuditConsole } from '../OvbAuditConsole';
-import { DEMO_OVB_FILENAME, getDemoOvbBytes } from '../ovb-demo-fixture';
 import {
   type BatchOvbExportEntry,
   downloadBatchOvbReportCsv,
@@ -176,8 +175,15 @@ function enforceSessionMemoryBounds(
   return bounded;
 }
 
-function createInitialDemoEntry(id: string): SessionBundleEntry {
-  const bundle = bytesToBlob(getDemoOvbBytes());
+const DEMO_OVB_FILENAME = 'demo.ovb';
+
+async function defaultLoadDemoOvbBytes(): Promise<Uint8Array> {
+  const { getDemoOvbBytes } = await import('../ovb-demo-fixture');
+  return getDemoOvbBytes();
+}
+
+function createDemoEntry(id: string, demoBytes: Uint8Array): SessionBundleEntry {
+  const bundle = bytesToBlob(demoBytes);
   return {
     id,
     name: DEMO_OVB_FILENAME,
@@ -392,6 +398,7 @@ export function OvbVerifierPanel({
   timeoutMs,
   verifyTimeoutMs,
   directorySelectionSupported,
+  loadDemoOvbBytes,
 }: OvbVerifierPanelProps) {
   const effectiveTimeoutMs = timeoutMs ?? verifyTimeoutMs ?? DEFAULT_EPHEMERAL_TIMEOUT_MS;
   const canSelectDirectory = useMemo(
@@ -417,11 +424,12 @@ export function OvbVerifierPanel({
   const workersSelectId = useId();
   const failFastSwitchId = useId();
 
-  const nextEntryIdRef = useRef(2);
-  const [entries, setEntries] = useState<SessionBundleEntry[]>(() => [
-    createInitialDemoEntry('ovb-1'),
-  ]);
-  const [selectedId, setSelectedId] = useState<string | null>('ovb-1');
+  const nextEntryIdRef = useRef(1);
+  const userAddedBundleRef = useRef(false);
+  const loadDemoOvbBytesRef = useRef(loadDemoOvbBytes);
+  loadDemoOvbBytesRef.current = loadDemoOvbBytes;
+  const [entries, setEntries] = useState<SessionBundleEntry[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [ovbError, setOvbError] = useState<MappedError<OvbErrorCategory> | null>(null);
   const [recoveryError, setRecoveryError] = useState<RecoveryErrorState | null>(null);
   const [isDraggingOvb, setIsDraggingOvb] = useState(false);
@@ -630,6 +638,33 @@ export function OvbVerifierPanel({
       workerPoolRef.current = null;
     };
   }, [discardPendingBatchUpdates]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loader = loadDemoOvbBytesRef.current ?? defaultLoadDemoOvbBytes;
+    void loader()
+      .then((demoBytes) => {
+        if (
+          cancelled ||
+          !mountedRef.current ||
+          userAddedBundleRef.current ||
+          entriesRef.current.length > 0
+        ) {
+          return;
+        }
+        const id = `ovb-${nextEntryIdRef.current++}`;
+        const demoEntry = createDemoEntry(id, demoBytes);
+        updateEntries((prev) => (prev.length > 0 ? prev : [demoEntry]));
+        setSelectedId((prev) => prev ?? id);
+        setQueueTick((t) => t + 1);
+      })
+      .catch(() => {
+        // Ignora falha ao carregar o pacote de demonstração para manter o envio manual disponível.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [updateEntries]);
 
   const announcePolite = useCallback(
     (message: string) => {
@@ -1138,6 +1173,7 @@ export function OvbVerifierPanel({
   const enqueueDiscoveredFiles = useCallback(
     (discovered: readonly DiscoveredOvbFile[]) => {
       if (discovered.length === 0) return;
+      userAddedBundleRef.current = true;
       cancelRequestedRef.current = false;
       setHaltedByFailFast(false);
       setRecoveryError(null);
