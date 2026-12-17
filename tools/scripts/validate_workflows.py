@@ -680,7 +680,44 @@ def extract_script_candidates(run_block: str) -> list[tuple[str | None, str]]:
 
 def extract_checkout_path(step: dict[str, Any]) -> str | None:
     """Return the normalized static `with.path` prefix for an `actions/checkout` step."""
-    return None
+    uses = step.get("uses")
+    if not isinstance(uses, str):
+        return None
+    uses_name = uses.strip().split("@", 1)[0]
+    if uses_name != "actions/checkout":
+        return None
+    with_block = step.get("with")
+    if not isinstance(with_block, dict):
+        return None
+    raw_path = with_block.get("path")
+    if not isinstance(raw_path, str):
+        return None
+    cleaned = raw_path.strip()
+    if not cleaned or "${{" in cleaned:
+        return None
+    normalized = cleaned.replace("\\", "/").strip("/")
+    while normalized.startswith("./"):
+        normalized = normalized[2:].strip("/")
+    if not normalized or normalized == ".":
+        return None
+    parts = [part for part in normalized.split("/") if part and part != "."]
+    if not parts or any(part == ".." for part in parts):
+        return None
+    return "/".join(parts)
+
+
+def _is_under_checkout_path(rel_path: str, checkout_paths: set[str]) -> bool:
+    if not checkout_paths:
+        return False
+    normalized = rel_path.strip().replace("\\", "/").strip("/")
+    while normalized.startswith("./"):
+        normalized = normalized[2:].strip("/")
+    if not normalized:
+        return False
+    return any(
+        normalized == prefix or normalized.startswith(f"{prefix}/")
+        for prefix in checkout_paths
+    )
 
 
 def validate_workflow_file(
@@ -804,15 +841,23 @@ def validate_workflow_file(
         if not isinstance(steps, list):
             continue
 
+        checkout_paths: set[str] = set()
         for step in steps:
             if not isinstance(step, dict):
                 continue
+            checkout_path = extract_checkout_path(step)
+            if checkout_path:
+                checkout_paths.add(checkout_path)
             step_wd = step.get("working-directory")
             if isinstance(step_wd, str):
                 dirs, resolvable = resolve_working_directories(step_wd, matrix)
                 if resolvable:
                     for d in dirs:
-                        if d and not (repo_root / d).is_dir():
+                        if (
+                            d
+                            and not (repo_root / d).is_dir()
+                            and not _is_under_checkout_path(d, checkout_paths)
+                        ):
                             findings.append(
                                 Finding(
                                     file=rel_file,
@@ -845,6 +890,8 @@ def validate_workflow_file(
                         continue
                     if not target.exists():
                         rel_target = target.relative_to(repo_root.resolve()).as_posix()
+                        if _is_under_checkout_path(rel_target, checkout_paths):
+                            continue
                         findings.append(
                             Finding(
                                 file=rel_file,
