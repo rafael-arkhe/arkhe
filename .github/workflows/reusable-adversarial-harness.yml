@@ -36,7 +36,7 @@ jobs:
   adversarial-redteam:
     name: Behavioral Adversarial Red-Teaming (${{ inputs.target_repo || 'arkhe' }})
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -45,10 +45,21 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install Rust toolchain (pinned 1.100.1)
+        uses: dtolnay/rust-toolchain@9681addb66443584de5037dd6593c03758c0f8d0 # 1.100.1
+        with:
+          toolchain: "1.100.1"
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
       - name: Setup Python 3.12
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+
+      - name: Build compiled Rust runtime probe binary
+        run: cargo build --locked --bin arkhe-runtime-probe
 
       - name: Resolve centralized harness ref
         id: harness
