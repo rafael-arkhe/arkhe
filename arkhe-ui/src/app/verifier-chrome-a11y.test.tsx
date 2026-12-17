@@ -4,12 +4,14 @@ import { dirname, resolve } from 'node:path';
 import {
   AlertBanner,
   Button,
+  Card,
   LiveAnnouncerProvider,
   LocaleProvider,
   TabPanel,
   ThemeProvider,
 } from '@arkhe/ui';
 import axe from 'axe-core';
+import { useEffect } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('./verify-adapter', () => ({
@@ -21,9 +23,10 @@ import { EN } from '../i18n/en';
 import { PT_BR } from '../i18n/pt-BR';
 import { PT_PT } from '../i18n/pt-PT';
 import type { SupportedLocale } from '../i18n/types';
+import { ActiveTrustRootStrip } from './ActiveTrustRootStrip';
 import { type GgufSessionModel, GgufWorkbenchView } from './GgufWorkbenchView';
 import { OvbAuditConsole } from './OvbAuditConsole';
-import { TrustRootProvider } from './TrustRootProvider';
+import { TrustRootProvider, useTrustRoots } from './TrustRootProvider';
 import { TrustRootSelector } from './TrustRootSelector';
 import { VerifierShell } from './VerifierShell';
 import type { OvbVerificationReport } from './verify-protocol';
@@ -149,6 +152,19 @@ function applyTheme(theme: ThemeMode): void {
   }
 }
 
+function SessionTrustRootStripHarness() {
+  const { createSessionProfile } = useTrustRoots();
+  useEffect(() => {
+    createSessionProfile(
+      'partner-roots.json',
+      JSON.stringify(['1111111111111111111111111111111111111111111111111111111111111111']),
+      true,
+    );
+  }, [createSessionProfile]);
+
+  return <ActiveTrustRootStrip testIdPrefix="gguf-active-trust-root" onOpenTrustRoots={vi.fn()} />;
+}
+
 describe('Verifier chrome CSS Modules, WCAG AA contrast & axe-core accessibility', () => {
   afterEach(() => {
     cleanupAll();
@@ -250,7 +266,7 @@ describe('Verifier chrome CSS Modules, WCAG AA contrast & axe-core accessibility
       expect(triggerBlock?.body).toMatch(/min-width:\s*1\.5rem/);
     });
 
-    it('omits opacity on stale result cards and uses Layer 2 dashed warning borders on --surface', () => {
+    it('forbids opacity dimming on stale cards and removes bespoke trust-root/reverify button classes from verifier.css', () => {
       const verifierBlocks = parseCssBlocks(VERIFIER_CSS);
       const staleCardBlock = verifierBlocks.find((b) => b.selector === '.app-result-card--stale');
       const staleGgufBodyBlock = verifierBlocks.find(
@@ -260,121 +276,71 @@ describe('Verifier chrome CSS Modules, WCAG AA contrast & axe-core accessibility
       expect(staleCardBlock).toBeDefined();
       expect(staleCardBlock?.body).not.toMatch(/\bopacity\s*:/);
       expect(staleCardBlock?.body).toMatch(/border-style:\s*dashed/);
-      expect(staleCardBlock?.body).toMatch(/border-color:\s*var\(--status-partial-fg\)/);
-      expect(staleCardBlock?.body).toMatch(/background-color:\s*var\(--surface\)/);
+      expect(staleCardBlock?.body).toMatch(/var\(\s*--border-stale\s*\)/);
+      expect(staleCardBlock?.body).toMatch(/var\(\s*--surface-stale\s*\)/);
       expect(staleCardBlock?.body).not.toMatch(/--palette-|#[0-9a-f]{3,8}\b/i);
 
       expect(staleGgufBodyBlock).toBeDefined();
       expect(staleGgufBodyBlock?.body).not.toMatch(/\bopacity\s*:/);
-      expect(staleGgufBodyBlock?.body).toMatch(/background-color:\s*var\(--surface\)/);
-      expect(staleGgufBodyBlock?.body).toMatch(
-        /border-top:\s*1px\s+dashed\s+var\(--status-partial-fg\)/,
-      );
+      expect(staleGgufBodyBlock?.body).toMatch(/var\(\s*--surface-stale\s*\)/);
       expect(staleGgufBodyBlock?.body).not.toMatch(/--palette-|#[0-9a-f]{3,8}\b/i);
+
+      expect(VERIFIER_CSS).not.toMatch(/\.ovb-trust-root-strip__secondary-btn\b/);
+      expect(VERIFIER_CSS).not.toMatch(/\.gguf-verdict-card__reverify-btn\b/);
     });
 
     it.each<readonly [ThemeMode, TokenMap]>([
       ['dark', darkTokens],
       ['light', lightTokens],
     ])(
-      'meets WCAG 2.2 SC 1.4.3 (>= 4.5:1) for stale card text tokens on --surface in %s theme',
+      'meets WCAG 2.2 SC 1.4.3 and SC 1.4.11 contrast targets for stale tokens and Button boundaries in %s theme',
       (_theme, tokens) => {
-        const surfaceBg = resolveToken('--surface', tokens);
-        for (const textToken of ['--text-primary', '--text-secondary', '--text-muted'] as const) {
-          const fg = resolveToken(textToken, tokens);
-          const ratio = contrastRatio(fg, surfaceBg);
+        const checks: Array<readonly [string, string, string, number]> = [
+          ['--border-stale on --panel', '--border-stale', '--panel', 3],
+          ['--border-stale on --surface', '--border-stale', '--surface', 3],
+          ['--text-primary on --surface-stale', '--text-primary', '--surface-stale', 4.5],
+          ['--text-secondary on --surface-stale', '--text-secondary', '--surface-stale', 4.5],
+          ['--text-muted on --surface-stale', '--text-muted', '--surface-stale', 5.9],
+          ['--border-control on --panel', '--border-control', '--panel', 3.67],
+          ['--border-control on --control', '--border-control', '--control', 3.08],
+          [
+            '--border-control on --status-partial-bg',
+            '--border-control',
+            '--status-partial-bg',
+            3.28,
+          ],
+          ['--text-primary on --control', '--text-primary', '--control', 14.27],
+          ['--text-primary on --control-strong', '--text-primary', '--control-strong', 4.5],
+        ];
+
+        for (const [label, fgToken, bgToken, minimum] of checks) {
+          const fg = resolveToken(fgToken, tokens);
+          const bg = resolveToken(bgToken, tokens);
+          const ratio = contrastRatio(fg, bg);
           expect(
-            ratio,
-            `stale card ${textToken} (${fg}) on --surface (${surfaceBg})`,
-          ).toBeGreaterThanOrEqual(4.5);
+            Number(ratio.toFixed(2)),
+            `${label} (${fgToken} ${fg} sobre ${bgToken} ${bg}, ratio=${ratio.toFixed(4)})`,
+          ).toBeGreaterThanOrEqual(minimum);
         }
       },
     );
 
-    it.each<readonly [ThemeMode, TokenMap]>([
-      ['dark', darkTokens],
-      ['light', lightTokens],
-    ])(
-      'meets WCAG 2.2 SC 1.4.11 (>= 3:1) and SC 1.4.3 (>= 4.5:1) for trust-root secondary and GGUF reverify buttons in %s theme',
-      (_theme, tokens) => {
-        const verifierBlocks = parseCssBlocks(VERIFIER_CSS);
+    it('renders @arkhe/ui Card stale state with data-stale, dashed --border-stale, and --surface-stale without opacity', () => {
+      const { container } = render(
+        <Card stale data-testid="stale-primitive-card">
+          Stale report body
+        </Card>,
+      );
 
-        const secondaryBtn = verifierBlocks.find(
-          (b) => b.selector === '.ovb-trust-root-strip__secondary-btn',
-        );
-        const secondaryBtnHover = verifierBlocks.find(
-          (b) => b.selector === '.ovb-trust-root-strip__secondary-btn:hover',
-        );
-        const secondaryBtnFocus = verifierBlocks.find(
-          (b) => b.selector === '.ovb-trust-root-strip__secondary-btn:focus-visible',
-        );
-
-        expect(secondaryBtn).toBeDefined();
-        expect(secondaryBtn?.body).toMatch(/border:\s*1px\s+solid\s+var\(--border-control\)/);
-        expect(secondaryBtn?.body).not.toMatch(/--border-strong|--palette-|#[0-9a-f]{3,8}\b/i);
-        expect(secondaryBtnHover?.body).toMatch(/border-color:\s*var\(--border-control-strong\)/);
-        expect(secondaryBtnFocus?.body).toMatch(/outline:\s*2px\s+solid\s+var\(--focus-ring\)/);
-
-        const borderControl = resolveToken('--border-control', tokens);
-        const panelBg = resolveToken('--panel', tokens);
-        const controlBg = resolveToken('--control', tokens);
-        expect(
-          contrastRatio(borderControl, panelBg),
-          `.ovb-trust-root-strip__secondary-btn (--border-control ${borderControl} on --panel ${panelBg})`,
-        ).toBeGreaterThanOrEqual(3);
-        expect(
-          contrastRatio(borderControl, controlBg),
-          `.ovb-trust-root-strip__secondary-btn (--border-control ${borderControl} against --control ${controlBg})`,
-        ).toBeGreaterThanOrEqual(3);
-
-        const reverifyBtn = verifierBlocks.find(
-          (b) => b.selector === '.gguf-verdict-card__reverify-btn',
-        );
-        const reverifyBtnHover = verifierBlocks.find(
-          (b) => b.selector === '.gguf-verdict-card__reverify-btn:hover:not(:disabled)',
-        );
-        const reverifyBtnFocus = verifierBlocks.find(
-          (b) => b.selector === '.gguf-verdict-card__reverify-btn:focus-visible',
-        );
-        const reverifyBtnDisabled = verifierBlocks.find(
-          (b) => b.selector === '.gguf-verdict-card__reverify-btn:disabled',
-        );
-
-        expect(reverifyBtn).toBeDefined();
-        expect(reverifyBtn?.body).toMatch(/border:\s*1px\s+solid\s+var\(--status-partial-fg\)/);
-        expect(reverifyBtn?.body).toMatch(/background-color:\s*var\(--control\)/);
-        expect(reverifyBtn?.body).toMatch(/color:\s*var\(--text-primary\)/);
-        expect(reverifyBtn?.body).not.toMatch(
-          /--status-partial-border|color-mix\(|--palette-|#[0-9a-f]{3,8}\b/i,
-        );
-        expect(reverifyBtnHover?.body).toMatch(/background-color:\s*var\(--control-strong\)/);
-        expect(reverifyBtnHover?.body).not.toMatch(/color-mix\(/);
-        expect(reverifyBtnFocus?.body).toMatch(/outline:\s*2px\s+solid\s+var\(--focus-ring\)/);
-        expect(reverifyBtnDisabled?.body).toMatch(/cursor:\s*not-allowed/);
-
-        const partialFg = resolveToken('--status-partial-fg', tokens);
-        const partialBg = resolveToken('--status-partial-bg', tokens);
-        const textPrimary = resolveToken('--text-primary', tokens);
-        const controlStrongBg = resolveToken('--control-strong', tokens);
-
-        expect(
-          contrastRatio(partialFg, partialBg),
-          `.gguf-verdict-card__reverify-btn (--status-partial-fg ${partialFg} on --status-partial-bg ${partialBg})`,
-        ).toBeGreaterThanOrEqual(3);
-        expect(
-          contrastRatio(partialFg, controlBg),
-          `.gguf-verdict-card__reverify-btn (--status-partial-fg ${partialFg} against --control ${controlBg})`,
-        ).toBeGreaterThanOrEqual(3);
-        expect(
-          contrastRatio(textPrimary, controlBg),
-          `.gguf-verdict-card__reverify-btn (--text-primary ${textPrimary} on --control ${controlBg})`,
-        ).toBeGreaterThanOrEqual(4.5);
-        expect(
-          contrastRatio(textPrimary, controlStrongBg),
-          `.gguf-verdict-card__reverify-btn:hover (--text-primary ${textPrimary} on --control-strong ${controlStrongBg})`,
-        ).toBeGreaterThanOrEqual(4.5);
-      },
-    );
+      const card = container.querySelector<HTMLDivElement>('[data-testid="stale-primitive-card"]');
+      expect(card).not.toBeNull();
+      expect(card?.getAttribute('data-slot')).toBe('card');
+      expect(card?.getAttribute('data-stale')).toBe('true');
+      expect(card?.className).toContain('border-dashed');
+      expect(card?.className).toContain('border-border-stale');
+      expect(card?.className).toContain('bg-surface-stale');
+      expect(card?.className).not.toMatch(/\bopacity-/);
+    });
   });
 
   describe('Cross-locale WCAG 2.5.3 Label-in-Name contracts', () => {
@@ -681,6 +647,141 @@ describe('Verifier chrome CSS Modules, WCAG AA contrast & axe-core accessibility
 
       const results = await axe.run(container);
       expect(results.violations).toEqual([]);
+    });
+
+    it('renders ActiveTrustRootStrip session actions and stale GgufWorkbenchView reverify with @arkhe/ui Button (border-border-control + focus-ring) and zero axe violations', async () => {
+      applyTheme(theme);
+
+      const { container: stripContainer } = render(
+        <LocaleProvider defaultLocale="en">
+          <ThemeProvider>
+            <TrustRootProvider>
+              <SessionTrustRootStripHarness />
+            </TrustRootProvider>
+          </ThemeProvider>
+        </LocaleProvider>,
+      );
+
+      const promoteBtn = stripContainer.querySelector<HTMLButtonElement>(
+        '[data-testid="gguf-active-trust-root-promote-btn"]',
+      );
+      const switchBackBtn = stripContainer.querySelector<HTMLButtonElement>(
+        '[data-testid="gguf-active-trust-root-switch-back-btn"]',
+      );
+
+      for (const btn of [promoteBtn, switchBackBtn]) {
+        expect(btn).not.toBeNull();
+        expect(btn?.getAttribute('data-slot')).toBe('button');
+        expect(btn?.className).toContain('border-border-control');
+        expect(btn?.className).toContain('focus-ring');
+      }
+
+      const stripAxe = await axe.run(stripContainer);
+      expect(stripAxe.violations).toEqual([]);
+
+      const staleModel: GgufSessionModel = {
+        id: '/models/llama.gguf',
+        inspection: {
+          path: '/models/llama.gguf',
+          bytes: 8 * 1024 * 1024,
+          digest_hex: '11'.repeat(32),
+          header: {
+            ok: true,
+            magic_ok: true,
+            available_bytes: 8 * 1024 * 1024,
+            version: 3,
+            tensor_count: 32,
+            metadata_kv_count: 1,
+            error: null,
+          },
+          metadata_entries: [
+            {
+              key: 'general.architecture',
+              value_type: 'string',
+              value: 'llama',
+              truncated: false,
+            },
+          ],
+          metadata_truncated: false,
+          metadata_error: null,
+        },
+        attestationReport: {
+          ok: true,
+          header: {
+            ok: true,
+            magic_ok: true,
+            available_bytes: 8 * 1024 * 1024,
+            version: 3,
+            tensor_count: 32,
+            metadata_kv_count: 1,
+            error: null,
+          },
+          model_digest_hex: '11'.repeat(32),
+          declared_payload_digest_hex: '11'.repeat(32),
+          link: {
+            ok: true,
+            expected_hex: '11'.repeat(32),
+            computed_hex: '11'.repeat(32),
+            error: null,
+          },
+          payload_is_model: false,
+          binding_mode: 'streaming_digest',
+          attestation: {
+            ok: true,
+            sha256: true,
+            signature: true,
+            inclusion: true,
+            quorum: true,
+            error: null,
+          },
+          error: null,
+        },
+        attestationError: null,
+        attestationJson: '{"ok":true}',
+        verifiedInputsSnapshot: {
+          attestationJson: '{"ok":true}',
+          trustRootJson: '["old-root"]',
+        },
+      };
+
+      const { container: ggufContainer } = render(
+        <LocaleProvider defaultLocale="en">
+          <ThemeProvider>
+            <LiveAnnouncerProvider>
+              <GgufWorkbenchView
+                models={[staleModel]}
+                selectedModelId={staleModel.id}
+                onAddOrUpdateModel={vi.fn()}
+                onSelectModel={vi.fn()}
+                defaultTrustRootJson='["new-root"]'
+                isNativeAvailable
+              />
+            </LiveAnnouncerProvider>
+          </ThemeProvider>
+        </LocaleProvider>,
+      );
+
+      const attestationTab = ggufContainer.querySelector<HTMLButtonElement>(
+        '[data-testid="gguf-tab-attestation"]',
+      );
+      expect(attestationTab).not.toBeNull();
+      if (attestationTab) click(attestationTab);
+
+      const verdictCard = ggufContainer.querySelector<HTMLDivElement>(
+        '[data-testid="gguf-attestation-verdict"]',
+      );
+      expect(verdictCard?.getAttribute('data-stale')).toBe('true');
+
+      const reverifyBtn = ggufContainer.querySelector<HTMLButtonElement>(
+        '[data-testid="btn-reverify-gguf-attestation"]',
+      );
+      expect(reverifyBtn).not.toBeNull();
+      expect(reverifyBtn?.getAttribute('data-slot')).toBe('button');
+      expect(reverifyBtn?.className).toContain('border-border-control');
+      expect(reverifyBtn?.className).toContain('focus-ring');
+
+      const ggufAxe = await axe.run(ggufContainer);
+      expect(ggufAxe.violations).toEqual([]);
     });
   });
 });

@@ -6,6 +6,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanupAll, click, render } from '../../../test/render';
 import { EN } from '../../i18n/en';
 import { PT_BR } from '../../i18n/pt-BR';
+import {
+  BUILT_IN_TRUST_ROOT_PRESETS,
+  OFFICIAL_RELEASE_TRUST_ROOT_JSON,
+  TRUST_ROOT_STORAGE_KEY,
+  TRUST_ROOT_STORAGE_VERSION,
+} from '../trust-root-store';
+import { TrustRootProvider } from '../TrustRootProvider';
 import type { OvbBundleInput, VerifyApi, VerifyCallOptions } from '../verify-adapter';
 import {
   type OvbPhaseReport,
@@ -1453,5 +1460,308 @@ describe('OvbVerifierPanel folder intake, table filters, and batch SARIF export'
 
     const polite = container.querySelector('[data-slot="live-announcer-polite"]');
     expect(polite?.textContent).toContain('arkhe-ovb-batch-report.sarif');
+  });
+
+  it('inline trust signer recovery clones built-in preset, validates via WASM, and auto-re-verifies to verified', async () => {
+    const SIGNER_PK = 'ab'.repeat(1952);
+    const SIGNER_FP = 'cd'.repeat(32);
+
+    const backing = new Map<string, string>();
+    const memoryStorage: Storage = {
+      get length() {
+        return backing.size;
+      },
+      clear: () => backing.clear(),
+      getItem: (key: string) => backing.get(key) ?? null,
+      key: (index: number) => Array.from(backing.keys())[index] ?? null,
+      removeItem: (key: string) => {
+        backing.delete(key);
+      },
+      setItem: (key: string, value: string) => {
+        backing.set(key, value);
+      },
+    };
+
+    const verifyOvbBundle = vi.fn(async (_bundle: OvbBundleInput, trustRootJson?: string) => {
+      const keys = trustRootJson ? (JSON.parse(trustRootJson) as string[]) : [];
+      if (keys.includes(SIGNER_PK)) {
+        return makeReport({
+          ok: true,
+          verdictKind: 'verified',
+          passedPhases: 10,
+          totalPhases: 10,
+          passedChecks: 45,
+          totalChecks: 45,
+          phases: [],
+          metadata: {
+            formatVersion: 2,
+            bundleId: FULL_BUNDLE_ID,
+            algorithm: 'ML-DSA-65 / BLAKE3',
+            mmrRoot: FULL_MMR_ROOT,
+            computedMmrRoot: FULL_MMR_ROOT,
+            wasmDigest: FULL_WASM_DIGEST,
+            policyDigest: FULL_POLICY_DIGEST,
+            signerPublicKey: SIGNER_PK,
+            signerKeyFingerprint: SIGNER_FP,
+            receiptCount: 12,
+            archiveBytes: 2048,
+          },
+          error: null,
+        });
+      }
+      return makeReport({
+        ok: false,
+        verdictKind: 'untrusted_signer',
+        metadata: {
+          formatVersion: 2,
+          bundleId: FULL_BUNDLE_ID,
+          algorithm: 'ML-DSA-65 / BLAKE3',
+          mmrRoot: FULL_MMR_ROOT,
+          computedMmrRoot: FULL_MMR_ROOT,
+          wasmDigest: FULL_WASM_DIGEST,
+          policyDigest: FULL_POLICY_DIGEST,
+          signerPublicKey: SIGNER_PK,
+          signerKeyFingerprint: SIGNER_FP,
+          receiptCount: 12,
+          archiveBytes: 2048,
+        },
+      });
+    });
+
+    const validateTrustRoot = vi.fn(async (json: string) => {
+      const parsed = JSON.parse(json) as string[];
+      return {
+        ok: true,
+        keyCount: parsed.length,
+        fingerprints: parsed.map((k) => `${k.slice(0, 4)}…${k.slice(-4)}`),
+        error: null,
+      };
+    });
+
+    const api: VerifyApi = {
+      ...makeVerifyApi(verifyOvbBundle),
+      validateTrustRoot,
+    };
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="en" storageKey="test-ovb-inline-trust-preset">
+        <LiveAnnouncerProvider>
+          <TrustRootProvider storage={memoryStorage}>
+            <OvbVerifierPanel wasm={{ kind: 'ready', api }} onOpenTrustRoots={() => undefined} />
+          </TrustRootProvider>
+        </LiveAnnouncerProvider>
+      </LocaleProvider>,
+    );
+
+    await flushAsync();
+
+    // Untrusted signer warning and inline action button are shown.
+    expect(container.querySelector('[data-testid="ovb-untrusted-signer-warning"]')).not.toBeNull();
+    const trustBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="ovb-untrusted-trust-signer-btn"]',
+    );
+    expect(trustBtn).not.toBeNull();
+    expect(trustBtn?.textContent).toContain(EN.app.ovb.verdicts.untrusted_signer.trustSignerButton);
+
+    // Clicking opens accessible modal dialog.
+    if (trustBtn) click(trustBtn);
+    const dialogBackdrop = container.querySelector('[data-testid="trust-signer-modal-backdrop"]');
+    expect(dialogBackdrop?.getAttribute('role')).toBe('dialog');
+    expect(dialogBackdrop?.getAttribute('aria-modal')).toBe('true');
+
+    // Escape dismisses the modal cleanly.
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="trust-signer-modal"]')).toBeNull();
+
+    // Re-open dialog and verify fingerprint, collapsed public key, readonly hint, and disabled confirm.
+    if (trustBtn) click(trustBtn);
+    expect(
+      container.querySelector('[data-testid="trust-signer-fingerprint"]')?.textContent,
+    ).toContain(SIGNER_FP);
+    expect(
+      container.querySelector('[data-testid="trust-signer-public-key"]')?.textContent,
+    ).not.toBe(SIGNER_PK);
+    expect(container.querySelector('[data-testid="trust-signer-readonly-hint"]')).not.toBeNull();
+    const confirmBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-trust-signer-confirm"]',
+    );
+    expect(confirmBtn?.disabled).toBe(true);
+
+    // Check out-of-band verification checkbox to enable confirm.
+    const checkbox = container.querySelector<HTMLInputElement>(
+      '[data-testid="trust-signer-oob-checkbox"]',
+    );
+    expect(checkbox).not.toBeNull();
+    if (checkbox) click(checkbox);
+    expect(confirmBtn?.disabled).toBe(false);
+
+    // Confirm triggers validateTrustRoot, creates new custom profile, and auto-re-verifies.
+    if (confirmBtn) click(confirmBtn);
+    await flushAsync();
+    await flushAsync();
+
+    // Built-in preset remains completely immutable.
+    expect(BUILT_IN_TRUST_ROOT_PRESETS[0]?.trustRootJson).toBe(OFFICIAL_RELEASE_TRUST_ROOT_JSON);
+    expect(JSON.parse(OFFICIAL_RELEASE_TRUST_ROOT_JSON)).not.toContain(SIGNER_PK);
+
+    // validateTrustRoot was called with merged JSON containing existing keys + SIGNER_PK.
+    const validatedCall = validateTrustRoot.mock.calls.find(([json]) => json.includes(SIGNER_PK));
+    expect(validatedCall).toBeDefined();
+    const persistedRaw = memoryStorage.getItem(TRUST_ROOT_STORAGE_KEY);
+    expect(persistedRaw).not.toBeNull();
+    const persisted = JSON.parse(persistedRaw ?? '{}') as {
+      customProfiles: Array<{ id: string; name: string; trustRootJson: string }>;
+      activeProfileId: string;
+    };
+    expect(persisted.customProfiles).toHaveLength(1);
+    expect(persisted.activeProfileId).toBe(persisted.customProfiles[0]?.id);
+    expect(JSON.parse(persisted.customProfiles[0]?.trustRootJson ?? '[]')).toContain(SIGNER_PK);
+
+    // Automatic re-verification flipped verdict to verified and removed warning banner.
+    expect(verifyOvbBundle.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(container.querySelector('[data-testid="ovb-untrusted-signer-warning"]')).toBeNull();
+    expect(container.querySelector('[data-testid="trust-signer-modal"]')).toBeNull();
+    const polite = container.querySelector('[data-slot="live-announcer-polite"]');
+    expect(polite?.textContent).toContain('Verified');
+  });
+
+  it('appends signer key to active custom profile without duplicates and shows session-only notice when storage is blocked', async () => {
+    const EXISTING_KEY = '11'.repeat(32);
+    const SIGNER_PK = 'ef'.repeat(1952);
+    const SIGNER_FP = '99'.repeat(32);
+
+    const backing = new Map<string, string>();
+    backing.set(
+      TRUST_ROOT_STORAGE_KEY,
+      JSON.stringify({
+        version: TRUST_ROOT_STORAGE_VERSION,
+        activeProfileId: 'custom-team',
+        customProfiles: [
+          {
+            id: 'custom-team',
+            name: 'Team Custom Root',
+            description: 'Team keys',
+            trustRootJson: JSON.stringify([EXISTING_KEY]),
+            createdAt: '2026-01-01T00:00:00.000Z',
+          },
+        ],
+      }),
+    );
+    const memoryStorage: Storage = {
+      get length() {
+        return backing.size;
+      },
+      clear: () => backing.clear(),
+      getItem: (key: string) => backing.get(key) ?? null,
+      key: (index: number) => Array.from(backing.keys())[index] ?? null,
+      removeItem: (key: string) => {
+        backing.delete(key);
+      },
+      setItem: (key: string, value: string) => {
+        backing.set(key, value);
+      },
+    };
+
+    const verifyOvbBundle = vi.fn(async (_bundle: OvbBundleInput, trustRootJson?: string) => {
+      const keys = trustRootJson ? (JSON.parse(trustRootJson) as string[]) : [];
+      if (keys.includes(SIGNER_PK)) {
+        return makeVerifiedReport();
+      }
+      return makeReport({
+        ok: false,
+        verdictKind: 'untrusted_signer',
+        metadata: {
+          formatVersion: 2,
+          bundleId: FULL_BUNDLE_ID,
+          algorithm: 'ML-DSA-65 / BLAKE3',
+          mmrRoot: FULL_MMR_ROOT,
+          computedMmrRoot: FULL_MMR_ROOT,
+          wasmDigest: FULL_WASM_DIGEST,
+          policyDigest: FULL_POLICY_DIGEST,
+          signerPublicKey: SIGNER_PK,
+          signerKeyFingerprint: SIGNER_FP,
+          receiptCount: 12,
+          archiveBytes: 2048,
+        },
+      });
+    });
+
+    const validateTrustRoot = vi.fn(async (json: string) => {
+      const parsed = JSON.parse(json) as string[];
+      return { ok: true, keyCount: parsed.length, fingerprints: [], error: null };
+    });
+
+    const api: VerifyApi = {
+      ...makeVerifyApi(verifyOvbBundle),
+      validateTrustRoot,
+    };
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="en" storageKey="test-ovb-inline-trust-custom">
+        <LiveAnnouncerProvider>
+          <TrustRootProvider storage={memoryStorage}>
+            <OvbVerifierPanel wasm={{ kind: 'ready', api }} />
+          </TrustRootProvider>
+        </LiveAnnouncerProvider>
+      </LocaleProvider>,
+    );
+
+    await flushAsync();
+
+    const trustBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="ovb-untrusted-trust-signer-btn"]',
+    );
+    if (trustBtn) click(trustBtn);
+
+    const appendRadio = container.querySelector<HTMLInputElement>(
+      '[data-testid="trust-signer-mode-append"]',
+    );
+    expect(appendRadio?.checked).toBe(true);
+
+    const checkbox = container.querySelector<HTMLInputElement>(
+      '[data-testid="trust-signer-oob-checkbox"]',
+    );
+    if (checkbox) click(checkbox);
+
+    const confirmBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-trust-signer-confirm"]',
+    );
+    if (confirmBtn) click(confirmBtn);
+    await flushAsync();
+    await flushAsync();
+
+    const persisted = JSON.parse(memoryStorage.getItem(TRUST_ROOT_STORAGE_KEY) ?? '{}') as {
+      customProfiles: Array<{ id: string; trustRootJson: string }>;
+      activeProfileId: string;
+    };
+    expect(persisted.customProfiles).toHaveLength(1);
+    expect(persisted.activeProfileId).toBe('custom-team');
+    expect(JSON.parse(persisted.customProfiles[0]?.trustRootJson ?? '[]')).toEqual([
+      EXISTING_KEY,
+      SIGNER_PK,
+    ]);
+    expect(container.querySelector('[data-testid="ovb-untrusted-signer-warning"]')).toBeNull();
+
+    // Now verify blocked localStorage shows non-blocking session-only notice in dialog.
+    cleanupAll();
+    const { container: blockedContainer } = render(
+      <LocaleProvider defaultLocale="en" storageKey="test-ovb-inline-trust-blocked">
+        <LiveAnnouncerProvider>
+          <TrustRootProvider storage={null}>
+            <OvbVerifierPanel wasm={{ kind: 'ready', api }} />
+          </TrustRootProvider>
+        </LiveAnnouncerProvider>
+      </LocaleProvider>,
+    );
+    await flushAsync();
+    const blockedTrustBtn = blockedContainer.querySelector<HTMLButtonElement>(
+      '[data-testid="ovb-untrusted-trust-signer-btn"]',
+    );
+    if (blockedTrustBtn) click(blockedTrustBtn);
+    expect(
+      blockedContainer.querySelector('[data-testid="trust-signer-session-only-notice"]'),
+    ).not.toBeNull();
   });
 });

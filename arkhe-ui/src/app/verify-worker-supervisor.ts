@@ -9,6 +9,7 @@ import {
   type AttestationReport,
   DEFAULT_VERIFY_TIMEOUT_MS,
   extractTransferableBuffers,
+  type GgufPrefixInspection,
   type OvbBundleInput,
   type OvbVerificationReport,
   type TrustRootValidation,
@@ -111,6 +112,14 @@ export interface VerifyApi {
     options?: VerifyRequestOptions,
   ): Promise<TrustRootValidation>;
 
+  /** Inspeciona o cabeçalho e metadados KV de um prefixo GGUF fora da thread principal. */
+  inspectGgufPrefix?(
+    prefixBytes: Uint8Array,
+    totalFileBytes: number,
+    fullFileInput?: OvbBundleInput,
+    options?: VerifyRequestOptions,
+  ): Promise<GgufPrefixInspection>;
+
   /**
    * Subscreve transições de ciclo de vida do worker (`ready`, `recovering`, `failed`).
    * Devolve uma função para cancelar a subscrição.
@@ -151,6 +160,12 @@ type PendingRequest =
   | {
       kind: 'trust-root';
       resolve: (validation: TrustRootValidation) => void;
+      reject: (error: Error) => void;
+      cleanup: () => void;
+    }
+  | {
+      kind: 'gguf-prefix';
+      resolve: (inspection: GgufPrefixInspection) => void;
       reject: (error: Error) => void;
       cleanup: () => void;
     };
@@ -379,6 +394,18 @@ export function createWorkerVerifyApi(
           (id) => ({ type: 'validate-trust-root', id, trustRootJson }),
           options,
         ),
+      inspectGgufPrefix: (prefixBytes, totalFileBytes, fullFileInput, options) =>
+        sendRequest<GgufPrefixInspection>(
+          (resolve, reject, cleanup) => ({ kind: 'gguf-prefix', resolve, reject, cleanup }),
+          (id) => ({
+            type: 'inspect-gguf-prefix',
+            id,
+            prefixBytes,
+            totalFileBytes,
+            ...(fullFileInput !== undefined ? { fullFileInput } : {}),
+          }),
+          options,
+        ),
       onLifecycleChange: (listener) => {
         if (disposed) return () => undefined;
         lifecycleListeners.add(listener);
@@ -504,6 +531,16 @@ export function createWorkerVerifyApi(
             pending.delete(data.id);
             entry.cleanup();
             entry.resolve(data.validation);
+          }
+          return;
+        }
+
+        if (data.type === 'gguf-prefix-result') {
+          const entry = pending.get(data.id);
+          if (entry && entry.kind === 'gguf-prefix') {
+            pending.delete(data.id);
+            entry.cleanup();
+            entry.resolve(data.inspection);
           }
           return;
         }
@@ -673,7 +710,9 @@ export function createWorkerVerifyApi(
               (message.type === 'verify-ovb' || message.type === 'tamper-ovb') &&
               message.bundleBytes instanceof Uint8Array
                 ? extractTransferableBuffers(message.bundleBytes)
-                : [];
+                : options?.transfer === true && message.type === 'inspect-gguf-prefix'
+                  ? extractTransferableBuffers(message.prefixBytes)
+                  : [];
             if (transfer.length > 0) {
               activeWorker.postMessage(message, transfer);
             } else {

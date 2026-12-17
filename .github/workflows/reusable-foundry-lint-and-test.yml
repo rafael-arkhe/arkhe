@@ -111,6 +111,10 @@ jobs:
           TARGET_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          if [[ ! -f "${REGISTRY_VALIDATOR_SCRIPT}" ]]; then
+            echo "::error::Script obrigatório ausente no repositório chamador: ${REGISTRY_VALIDATOR_SCRIPT}"
+            exit 1
+          fi
           python3 "${REGISTRY_VALIDATOR_SCRIPT}" \
             --repo-root "." \
             --repo "${TARGET_REPO}" \

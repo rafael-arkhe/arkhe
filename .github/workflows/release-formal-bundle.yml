@@ -1,0 +1,128 @@
+name: Release arkhe-formal-bundle
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "agi_params.json"
+      - "agi_kernel_abi.json"
+      - "lean-llm-agi/AGIKernel.lean"
+      - "lean-llm-agi/AGIKernelParams.lean"
+      - "lean-llm-agi/GenerateVectors.lean"
+      - "lean-llm-agi/agi_kernel_vectors.json"
+      - "tools/scripts/package_formal_bundle.py"
+      - "tests/test_package_formal_bundle.py"
+      - ".github/workflows/release-formal-bundle.yml"
+    tags:
+      - "formal-bundle-v*"
+  pull_request:
+    branches: [main]
+    paths:
+      - "agi_params.json"
+      - "agi_kernel_abi.json"
+      - "lean-llm-agi/AGIKernel.lean"
+      - "lean-llm-agi/AGIKernelParams.lean"
+      - "lean-llm-agi/GenerateVectors.lean"
+      - "lean-llm-agi/agi_kernel_vectors.json"
+      - "tools/scripts/package_formal_bundle.py"
+      - "tests/test_package_formal_bundle.py"
+      - ".github/workflows/release-formal-bundle.yml"
+  workflow_dispatch:
+    inputs:
+      bundle_version:
+        description: "Versão do bundle formal (ex.: v2.0.0)"
+        required: false
+        type: string
+        default: "v2.0.0"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  package-and-verify:
+    name: Package & Verify arkhe-formal-bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      bundle_version: ${{ steps.version.outputs.bundle_version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Resolve formal bundle version
+        id: version
+        shell: bash
+        env:
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.bundle_version }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/tags/formal-bundle-v* ]]; then
+            BUNDLE_VERSION="${GITHUB_REF_NAME#formal-bundle-}"
+          elif [[ -n "${INPUT_VERSION:-}" ]]; then
+            BUNDLE_VERSION="$INPUT_VERSION"
+          else
+            BUNDLE_VERSION="v2.0.0"
+          fi
+          echo "bundle_version=${BUNDLE_VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Verify AGI parameter and ABI parity
+        run: |
+          set -euo pipefail
+          python3 tools/scripts/sync_agi_params.py --check
+
+      - name: Run formal bundle unit tests
+        run: |
+          set -euo pipefail
+          python3 -m unittest tests/test_package_formal_bundle.py -v
+
+      - name: Build and verify deterministic arkhe-formal-bundle
+        env:
+          BUNDLE_VERSION: ${{ steps.version.outputs.bundle_version }}
+          GITHUB_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          rm -rf dist/formal-bundle
+          python3 tools/scripts/package_formal_bundle.py \
+            --version "${BUNDLE_VERSION}" \
+            --source-rev "${GITHUB_SHA}" \
+            --out-dir dist/formal-bundle
+          python3 tools/scripts/package_formal_bundle.py \
+            --verify "dist/formal-bundle/arkhe-formal-bundle-${BUNDLE_VERSION}.tar.gz"
+          (cd dist/formal-bundle && sha256sum -c SHA256SUMS)
+
+      - name: Upload arkhe-formal-bundle artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: arkhe-formal-bundle
+          path: dist/formal-bundle/
+          if-no-files-found: error
+          retention-days: 30
+
+  publish-github-release:
+    name: Publish GitHub Release for arkhe-formal-bundle
+    needs: [package-and-verify]
+    if: github.event_name != 'pull_request' && startsWith(github.ref, 'refs/tags/formal-bundle-v')
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/reusable-release-publish.yml
+    with:
+      artifact_pattern: arkhe-formal-bundle
+      release_tag: ${{ github.ref_name }}
+      release_name: "arkhe-formal-bundle ${{ needs.package-and-verify.outputs.bundle_version }}"
