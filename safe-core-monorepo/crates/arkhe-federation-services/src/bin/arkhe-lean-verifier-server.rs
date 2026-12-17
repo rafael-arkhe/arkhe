@@ -14,7 +14,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let trusted_cognition_signer = load_verifying_key_env("ARKHE_TRUSTED_COGNITION_KEY_HEX")?;
     let require_ffi = std::env::var("ARKHE_LEAN_REQUIRE_FFI")
         .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
-        .unwrap_or(false);
+        .unwrap_or(true);
     let backend = LeanVerifierBackend::from_env(require_ffi)?;
 
     let svc = FormalVerificationGrpcService::new(

@@ -1,4 +1,5 @@
 //! Testes de integração mTLS para os serviços gRPC de cognição, verificação formal e ancoragem.
+#![cfg(feature = "test-constitutional-evaluator")]
 
 use arkhe_evidence_client::LocalDevSimulatorClient;
 use arkhe_federation_proto::{

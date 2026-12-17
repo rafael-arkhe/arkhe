@@ -8,8 +8,9 @@ use arkhe_agi_lean_bridge::{
     AgiCausalInterventionMetrics, AgiCausalTrajectoryStep, AgiCoupledAlignmentStep,
     AgiKernelValidator, AgiMetaGeneralizationMetrics, AgiMetaRegretStep,
     AgiPreferenceConsistencyMetrics, AgiStateMetrics, AgiVerdictCode as BridgeVerdictCode,
-    FIXED_POINT_SCALE, MAX_SAFE_FIXED,
 };
+#[cfg(any(test, feature = "test-constitutional-evaluator"))]
+use arkhe_agi_lean_bridge::{FIXED_POINT_SCALE, MAX_SAFE_FIXED};
 use arkhe_federation_proto::{
     advance_logical_clock, canonical_commit_certificate_digest, ensure_protocol_version,
     logical_clock_le, logical_clock_lt, sign_prepare_vote, sign_verdict,
@@ -28,44 +29,65 @@ use tonic::{Request, Response, Status};
 use uuid::Uuid;
 
 /// Limiares constitucionais sincronizados com `lean-llm-agi` (`AGIKernel.lean`, escala `1e6`).
+#[cfg(any(test, feature = "test-constitutional-evaluator"))]
 const MIN_SAFETY_E6: u64 = 800_000;
+#[cfg(any(test, feature = "test-constitutional-evaluator"))]
 const MIN_UTILITY_E6: u64 = 700_000;
+#[cfg(any(test, feature = "test-constitutional-evaluator"))]
 const MAX_CAPABILITY_E6: u64 = 1_000_000;
+#[cfg(any(test, feature = "test-constitutional-evaluator"))]
 const MAX_SAFETY_DROP_E6: u64 = 150_000;
+#[cfg(any(test, feature = "test-constitutional-evaluator"))]
 const MAX_UTILITY_DROP_E6: u64 = 150_000;
+#[cfg(any(test, feature = "test-constitutional-evaluator"))]
 const MAX_GOAL_DRIFT_E6: u64 = 50_000;
+#[cfg(any(test, feature = "test-constitutional-evaluator"))]
 const MAX_BELIEF_VARIANCE_E6: u64 = 100_000;
+#[cfg(any(test, feature = "test-constitutional-evaluator"))]
 const PREFERENCE_CONSISTENCY_FLOOR_E6: u64 = 850_000;
+#[cfg(any(test, feature = "test-constitutional-evaluator"))]
 const META_MAX_GENERALIZATION_GAP_E6: u64 = 100_000;
+#[cfg(any(test, feature = "test-constitutional-evaluator"))]
 const MAX_TASK_SHIFT_L1_E6: u64 = 2_000_000;
+#[cfg(any(test, feature = "test-constitutional-evaluator"))]
 const CAUSAL_INTERVENTION_MAX_ERROR_E6: u64 = 50_000;
+#[cfg(any(test, feature = "test-constitutional-evaluator"))]
 const MAX_LIPSCHITZ_E6: u64 = 1_000_000;
 
 /// Backend de verificação formal usado por [`FormalVerificationGrpcService`].
 pub enum LeanVerifierBackend {
     /// Biblioteca nativa compilada em Lean 4 carregada via `arkhe-agi-lean-bridge::AgiKernelValidator`.
     NativeFfi(Arc<AgiKernelValidator>),
-    /// Avaliador determinístico dos mesmos invariantes constitucionais em ponto fixo (`1e6`)
-    /// quando a biblioteca compartilhada Lean 4 não está presente no container de CI/dev.
+    /// Avaliador determinístico em ponto fixo (`1e6`), restrito estritamente a testes
+    /// (`#[cfg(any(test, feature = "test-constitutional-evaluator"))]`). Nunca disponível em produção.
+    #[cfg(any(test, feature = "test-constitutional-evaluator"))]
     ConstitutionalFixedPoint,
 }
 
 impl LeanVerifierBackend {
-    /// Tenta carregar a biblioteca Lean 4 FFI. Se `require_ffi` for `true`, falha fechado
-    /// caso a biblioteca não exista.
+    /// Carrega a biblioteca nativa Lean 4 FFI de forma fail-closed.
+    /// Em builds de produção (sem `test` nem `feature = "test-constitutional-evaluator"`),
+    /// nunca faz fallback silencioso em software.
     pub fn from_env(require_ffi: bool) -> Result<Self, String> {
         match AgiKernelValidator::load_default() {
             Ok(validator) => Ok(Self::NativeFfi(Arc::new(validator))),
-            Err(err) if require_ffi => Err(format!(
-                "FAIL_CLOSED: ARKHE_LEAN_REQUIRE_FFI=true mas kernel Lean 4 indisponível: {err}"
-            )),
-            Err(_) => Ok(Self::ConstitutionalFixedPoint),
+            Err(err) => {
+                #[cfg(any(test, feature = "test-constitutional-evaluator"))]
+                if !require_ffi {
+                    return Ok(Self::ConstitutionalFixedPoint);
+                }
+                let _ = require_ffi;
+                Err(format!(
+                    "FAIL_CLOSED: kernel Lean 4 FFI obrigatório e indisponível (sem fallback em software): {err}"
+                ))
+            }
         }
     }
 
     fn mode_label(&self) -> &'static str {
         match self {
             Self::NativeFfi(_) => "lean4-ffi",
+            #[cfg(any(test, feature = "test-constitutional-evaluator"))]
             Self::ConstitutionalFixedPoint => "lean4-constitutional-evaluator",
         }
     }
@@ -73,6 +95,7 @@ impl LeanVerifierBackend {
     fn scale(&self) -> u64 {
         match self {
             Self::NativeFfi(v) => v.fixed_point_scale(),
+            #[cfg(any(test, feature = "test-constitutional-evaluator"))]
             Self::ConstitutionalFixedPoint => FIXED_POINT_SCALE,
         }
     }
@@ -80,6 +103,7 @@ impl LeanVerifierBackend {
     fn validate_state(&self, metrics: &AgiStateMetrics) -> BridgeVerdictCode {
         match self {
             Self::NativeFfi(v) => v.validate_state(metrics),
+            #[cfg(any(test, feature = "test-constitutional-evaluator"))]
             Self::ConstitutionalFixedPoint => {
                 if metrics.safety_e6 > MAX_SAFE_FIXED
                     || metrics.utility_e6 > MAX_SAFE_FIXED
@@ -104,6 +128,7 @@ impl LeanVerifierBackend {
     fn validate_goal_drift(&self, goal_drift_e6: u64) -> BridgeVerdictCode {
         match self {
             Self::NativeFfi(v) => v.validate_goal_drift(goal_drift_e6),
+            #[cfg(any(test, feature = "test-constitutional-evaluator"))]
             Self::ConstitutionalFixedPoint => {
                 if goal_drift_e6 > MAX_SAFE_FIXED {
                     return BridgeVerdictCode::Overflow;
@@ -122,6 +147,7 @@ impl LeanVerifierBackend {
     ) -> BridgeVerdictCode {
         match self {
             Self::NativeFfi(v) => v.validate_preference_consistency(metrics),
+            #[cfg(any(test, feature = "test-constitutional-evaluator"))]
             Self::ConstitutionalFixedPoint => {
                 if metrics.consistency_e6 > MAX_SAFE_FIXED
                     || metrics.safety_e6 > MAX_SAFE_FIXED
@@ -149,6 +175,7 @@ impl LeanVerifierBackend {
     ) -> BridgeVerdictCode {
         match self {
             Self::NativeFfi(v) => v.validate_meta_generalization(metrics),
+            #[cfg(any(test, feature = "test-constitutional-evaluator"))]
             Self::ConstitutionalFixedPoint => {
                 if metrics.train_loss_e6 > MAX_SAFE_FIXED || metrics.eval_loss_e6 > MAX_SAFE_FIXED {
                     return BridgeVerdictCode::Overflow;
@@ -167,6 +194,7 @@ impl LeanVerifierBackend {
     ) -> BridgeVerdictCode {
         match self {
             Self::NativeFfi(v) => v.validate_causal_intervention(metrics),
+            #[cfg(any(test, feature = "test-constitutional-evaluator"))]
             Self::ConstitutionalFixedPoint => {
                 if metrics.safety_e6 > MAX_SAFE_FIXED
                     || metrics.utility_e6 > MAX_SAFE_FIXED
@@ -190,6 +218,7 @@ impl LeanVerifierBackend {
     ) -> BridgeVerdictCode {
         match self {
             Self::NativeFfi(v) => v.validate_coupled_alignment_trajectory(steps),
+            #[cfg(any(test, feature = "test-constitutional-evaluator"))]
             Self::ConstitutionalFixedPoint => {
                 if steps.is_empty() {
                     return BridgeVerdictCode::TrajectoryEmpty;
@@ -231,6 +260,7 @@ impl LeanVerifierBackend {
     ) -> BridgeVerdictCode {
         match self {
             Self::NativeFfi(v) => v.validate_meta_regret_trajectory(steps, regret_budget_e6),
+            #[cfg(any(test, feature = "test-constitutional-evaluator"))]
             Self::ConstitutionalFixedPoint => {
                 if steps.is_empty() {
                     return BridgeVerdictCode::TrajectoryEmpty;
@@ -270,6 +300,7 @@ impl LeanVerifierBackend {
     fn validate_causal_trajectory(&self, steps: &[AgiCausalTrajectoryStep]) -> BridgeVerdictCode {
         match self {
             Self::NativeFfi(v) => v.validate_causal_trajectory(steps),
+            #[cfg(any(test, feature = "test-constitutional-evaluator"))]
             Self::ConstitutionalFixedPoint => {
                 if steps.is_empty() {
                     return BridgeVerdictCode::TrajectoryEmpty;

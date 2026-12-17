@@ -226,11 +226,12 @@ jobs:
           set -euo pipefail
           python3 "${GITHUB_WORKSPACE}/tools/scripts/audit_lean_soundness.py" --package .
 
-      - name: Verify AGIEVM seams parity against canonical manifest and Solidity contracts
+      - name: Verify AGIEVM seams parity and DistributedCommitProtocol in lean-ethereum
         if: matrix.path == 'lean-ethereum'
         working-directory: ${{ github.workspace }}
         run: |
           set -euo pipefail
+          (cd lean-ethereum && lake build DistributedCommitProtocol)
           python3 tools/scripts/check_agievm_seams_parity.py
           python3 -m unittest tests/test_agievm_seams_parity.py -v
 
