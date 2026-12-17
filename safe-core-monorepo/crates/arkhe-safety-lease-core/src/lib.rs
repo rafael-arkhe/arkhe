@@ -5,6 +5,16 @@
 //! and `revocation_reason` so revocation state cannot be stripped or forged without invalidating
 //! the Ed25519 signature.
 
+pub mod authority;
+
+pub use authority::{
+    AuthorityError, AuthorityToken, GraduatedResponse, GraduatedStage, LiveRevocationTable,
+    ProvisionalPermissionState, ProvisionalPermissionToken, SharedMemoryRevocationBus,
+    StageTransitionReceipt, AUTHORITY_TOKEN_DOMAIN, DEFAULT_REVOCATION_TABLE_PATH,
+    LIVE_REVOCATION_TABLE_DOMAIN, LIVE_REVOCATION_TABLE_VERSION, PROVISIONAL_PERMISSION_DOMAIN,
+    REVOCATION_TABLE_PATH_ENV,
+};
+
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use std::{
