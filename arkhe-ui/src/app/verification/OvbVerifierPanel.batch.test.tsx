@@ -715,4 +715,155 @@ describe('OvbVerifierPanel parallel batch & folder drop', () => {
       mapSpy.mockRestore();
     }
   });
+
+  it('resets OvbAuditConsole filters, search, and expansion when switching batch bundles while preserving state on tamper simulation', async () => {
+    const makeRichReport = (bundleTag: string, tamperedIndex: number | null = null) =>
+      makeReport({
+        ok: tamperedIndex === null,
+        verdictKind: tamperedIndex === null ? 'verified' : 'integrity_violation',
+        metadata: {
+          formatVersion: 2,
+          bundleId: `${bundleTag}-bundle-id`,
+          algorithm: 'ML-DSA-65 / BLAKE3',
+          mmrRoot: '9876543210fedcba',
+          computedMmrRoot: tamperedIndex === null ? '9876543210fedcba' : 'deadbeef00000000',
+          wasmDigest: '001122334455',
+          policyDigest: '554433221100',
+          receiptCount: 2,
+          archiveBytes: 2048,
+        },
+        receipts: [
+          {
+            index: 0,
+            path: `receipts/${bundleTag}-01.cbor`,
+            receiptId: `${bundleTag}-AFIR-01`,
+            blake3Hex: '00112233445566778899aabbccddeeff',
+            expectedBlake3Hex: '00112233445566778899aabbccddeeff',
+            ok: tamperedIndex !== 0,
+            error: tamperedIndex === 0 ? 'Digest mismatch' : null,
+          },
+          {
+            index: 1,
+            path: `receipts/${bundleTag}-02.cbor`,
+            receiptId: `${bundleTag}-AFIR-02`,
+            blake3Hex: '11223344556677889900aabbccddeeff',
+            expectedBlake3Hex: '11223344556677889900aabbccddeeff',
+            ok: tamperedIndex !== 1,
+            error: tamperedIndex === 1 ? 'Digest mismatch' : null,
+          },
+        ],
+      });
+
+    const verifyOvbBundle = vi.fn(async (input: Uint8Array | Blob) => {
+      const bytes = await readOvbBundleBytes(input);
+      if (bytes[0] === 0xaa) {
+        return makeRichReport('ALPHA', bytes[1] === 0xff ? 0 : null);
+      }
+      if (bytes[0] === 0xbb) {
+        return makeRichReport('BETA', bytes[1] === 0xff ? 0 : null);
+      }
+      return makeRichReport('DEMO');
+    });
+
+    const api: VerifyApi = {
+      ...makeVerifyApi(verifyOvbBundle),
+      tamperOvbReceiptByte: async (bytes) => {
+        const raw = await readOvbBundleBytes(bytes);
+        const tampered = new Uint8Array(raw);
+        tampered[1] = 0xff;
+        return tampered;
+      },
+    };
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <OvbVerifierPanel wasm={{ kind: 'ready', api }} directorySelectionSupported={true} />
+      </LocaleProvider>,
+    );
+    await flushAsync();
+
+    const folderInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="ovb-folder-input"]',
+    );
+    expect(folderInput).not.toBeNull();
+    selectFilesOnInput(folderInput as HTMLInputElement, [
+      makeRelativeFile('alpha.ovb', 'batch/alpha.ovb', 0xaa),
+      makeRelativeFile('beta.ovb', 'batch/beta.ovb', 0xbb),
+    ]);
+    await flushAsync(80);
+
+    const alphaRow = container.querySelector<HTMLButtonElement>(
+      '[data-testid="ovb-history-row"][data-bundle-name="batch/alpha.ovb"] .ovb-history-row__select',
+    );
+    const betaRow = container.querySelector<HTMLButtonElement>(
+      '[data-testid="ovb-history-row"][data-bundle-name="batch/beta.ovb"] .ovb-history-row__select',
+    );
+    expect(alphaRow).not.toBeNull();
+    expect(betaRow).not.toBeNull();
+
+    // Select bundle A (alpha.ovb) and apply phase expansion, phase filter, receipt search, and receipt status filter
+    click(alphaRow as HTMLElement);
+    await flushAsync();
+
+    const phaseToggle1 = container.querySelector<HTMLButtonElement>(
+      '[data-testid="ovb-phase-toggle-1"]',
+    );
+    expect(phaseToggle1?.getAttribute('aria-expanded')).toBe('false');
+    click(phaseToggle1 as HTMLElement);
+    expect(phaseToggle1?.getAttribute('aria-expanded')).toBe('true');
+
+    click(container.querySelector('[data-testid="phase-filter-failed"]') as HTMLElement);
+    expect(container.querySelector('[data-testid="phases-empty-state"]')).not.toBeNull();
+
+    click(container.querySelector('[data-testid="tab-receipts"]') as HTMLElement);
+    const searchInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="receipt-search-input"]',
+    );
+    const nativeSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    act(() => {
+      nativeSetter?.call(searchInput, 'ALPHA-AFIR-02');
+      searchInput?.dispatchEvent(new Event('input', { bubbles: true }));
+      searchInput?.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    click(container.querySelector('[data-testid="receipt-filter-failed"]') as HTMLElement);
+    expect(container.querySelectorAll('[data-testid^="ovb-receipt-row-"]')).toHaveLength(0);
+
+    // Switch selectedId to bundle B (beta.ovb) -> console remounts cleanly with default state
+    click(betaRow as HTMLElement);
+    await flushAsync();
+
+    expect(
+      container.querySelector('[data-testid="tab-phases"]')?.getAttribute('aria-selected'),
+    ).toBe('true');
+    expect(container.querySelector('[data-testid="phases-empty-state"]')).toBeNull();
+    expect(
+      container.querySelector('[data-testid="ovb-phase-toggle-1"]')?.getAttribute('aria-expanded'),
+    ).toBe('false');
+
+    click(container.querySelector('[data-testid="tab-receipts"]') as HTMLElement);
+    const betaSearchInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="receipt-search-input"]',
+    );
+    expect(betaSearchInput?.value).toBe('');
+    expect(container.querySelectorAll('[data-testid^="ovb-receipt-row-"]')).toHaveLength(2);
+
+    // Filter search on bundle B and trigger tamper simulation -> stays on same bundle & keeps console state
+    act(() => {
+      nativeSetter?.call(betaSearchInput, 'BETA-AFIR-01');
+      betaSearchInput?.dispatchEvent(new Event('input', { bubbles: true }));
+      betaSearchInput?.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(container.querySelectorAll('[data-testid^="ovb-receipt-row-"]')).toHaveLength(1);
+
+    click(container.querySelector('[data-testid="btn-tamper-receipt-0"]') as HTMLElement);
+    await flushAsync(80);
+
+    expect(
+      container.querySelector('[data-testid="tab-receipts"]')?.getAttribute('aria-selected'),
+    ).toBe('true');
+    expect(
+      container.querySelector<HTMLInputElement>('[data-testid="receipt-search-input"]')?.value,
+    ).toBe('BETA-AFIR-01');
+    expect(container.querySelector('[data-testid="badge-tampered-receipt-0"]')).not.toBeNull();
+  });
 });

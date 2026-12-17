@@ -658,3 +658,61 @@ describe('contornos de controlo em repouso (SC 1.4.11)', () => {
     }
   });
 });
+
+describe('superfície Enterprise (WCAG 1.4.3 e 1.4.11)', () => {
+  const enterpriseCss = readFileSync(
+    fileURLToPath(new URL('../src/styles/surfaces/enterprise.css', import.meta.url)),
+    'utf8',
+  );
+  const enterpriseBlocks = parseBlocks(enterpriseCss);
+  const extractEnterpriseRule = (selector: string) => {
+    const ruleBlock = enterpriseBlocks.find((block) =>
+      block.selector
+        .split(',')
+        .map((part) => part.trim())
+        .includes(selector),
+    );
+    return ruleBlock?.body ?? '';
+  };
+
+  it('vincula .ent-choice small, .ent-choice e .ent-focus-row a tokens com contraste compatível e define .ent-fieldset', () => {
+    const choiceSmall = extractEnterpriseRule('.ent-choice small');
+    expect(choiceSmall).toContain('color: var(--arkhe-on-surface-variant)');
+    expect(choiceSmall).not.toContain('var(--arkhe-outline)');
+
+    const choiceCard = extractEnterpriseRule('.ent-choice');
+    expect(choiceCard).toContain('border: 1px solid var(--arkhe-input-border)');
+    expect(choiceCard).not.toContain('var(--arkhe-outline-variant)');
+
+    const focusRow = extractEnterpriseRule('.ent-focus-row');
+    expect(focusRow).toContain('border: 1px solid var(--arkhe-input-border)');
+    expect(focusRow).not.toContain('var(--arkhe-border)');
+
+    const fieldset = extractEnterpriseRule('.ent-fieldset');
+    expect(fieldset).toContain('border: 0');
+    expect(fieldset).toContain('padding: 0');
+    expect(fieldset).toContain('margin: 0');
+
+    const legend = extractEnterpriseRule('.ent-fieldset > legend');
+    expect(legend).toContain('padding: 0');
+  });
+
+  it('atinge >= 4.5:1 em .ent-choice.selected small e >= 3:1 nas bordas de .ent-choice e .ent-focus-row no tema claro', () => {
+    const lightTheme = THEMES[1];
+    const textRgb = rgbFor(lightTheme, '--arkhe-on-surface-variant');
+    const selectedBgVendored = parseColor('#eff4ff');
+    const selectedBgUpstream = parseColor('#f0f5ff');
+    expect(selectedBgVendored).not.toBeNull();
+    expect(selectedBgUpstream).not.toBeNull();
+    if (selectedBgVendored && selectedBgUpstream) {
+      expect(contrastRatio(textRgb, selectedBgVendored)).toBeGreaterThanOrEqual(TEXT_MIN);
+      expect(contrastRatio(textRgb, selectedBgUpstream)).toBeGreaterThanOrEqual(TEXT_MIN);
+    }
+
+    const borderRgb = rgbFor(lightTheme, '--arkhe-input-border');
+    const whiteSurface = rgbFor(lightTheme, '--arkhe-surface-lowest');
+    const lowSurface = rgbFor(lightTheme, '--arkhe-surface-low');
+    expect(contrastRatio(borderRgb, whiteSurface)).toBeGreaterThanOrEqual(UI_MIN);
+    expect(contrastRatio(borderRgb, lowSurface)).toBeGreaterThanOrEqual(UI_MIN);
+  });
+});

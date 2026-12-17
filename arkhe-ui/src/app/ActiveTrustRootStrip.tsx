@@ -1,6 +1,6 @@
 import { useLocale } from '@arkhe/ui';
 import { KeyRound } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { useOptionalTrustRoots } from './TrustRootProvider';
 import {
@@ -19,17 +19,43 @@ export interface ActiveTrustRootStripProps {
   testIdPrefix?: string;
 }
 
-function parseFallbackKeyCount(json: string): number | null {
-  try {
-    const parsed: unknown = JSON.parse(json);
-    if (!Array.isArray(parsed)) return null;
-    const validStrings = parsed.filter(
-      (item): item is string => typeof item === 'string' && item.trim().length > 0,
-    );
-    return validStrings.length === parsed.length ? validStrings.length : null;
-  } catch {
-    return null;
+type ValidationStatus =
+  | { kind: 'validating' }
+  | { kind: 'valid'; keyCount: number }
+  | { kind: 'invalid' }
+  | { kind: 'unverified' };
+
+interface TrackedValidation {
+  verifyApi: VerifyApi | null;
+  activeJson: string | null;
+  status: ValidationStatus;
+}
+
+function statusFromValidation(result: TrustRootValidation | null | undefined): ValidationStatus {
+  if (!result || typeof result.ok !== 'boolean') {
+    return { kind: 'unverified' };
   }
+  return result.ok && result.keyCount > 0
+    ? { kind: 'valid', keyCount: result.keyCount }
+    : { kind: 'invalid' };
+}
+
+function deriveInitialStatus(
+  verifyApi: VerifyApi | null,
+  activeJson: string | null,
+  wasmLoading: boolean,
+): ValidationStatus {
+  if (wasmLoading) {
+    return { kind: 'validating' };
+  }
+  if (activeJson === null || !verifyApi || typeof verifyApi.validateTrustRoot !== 'function') {
+    return { kind: 'unverified' };
+  }
+  const cached = getCachedTrustRootValidation(verifyApi, activeJson);
+  if (cached !== undefined) {
+    return statusFromValidation(cached);
+  }
+  return { kind: 'validating' };
 }
 
 /**
@@ -49,37 +75,68 @@ export function ActiveTrustRootStrip({
   const profileName =
     trustRootContext?.activeProfile.name ?? catalog.trustRoots.presets.officialName;
 
-  const [validation, setValidation] = useState<TrustRootValidation | null>(() =>
-    verifyApi && activeJson !== null
-      ? (getCachedTrustRootValidation(verifyApi, activeJson) ?? null)
-      : null,
-  );
+  const [trackedValidation, setTrackedValidation] = useState<TrackedValidation>(() => ({
+    verifyApi,
+    activeJson,
+    status: deriveInitialStatus(verifyApi, activeJson, wasmLoading),
+  }));
 
   useEffect(() => {
+    if (wasmLoading) {
+      setTrackedValidation({
+        verifyApi,
+        activeJson,
+        status: { kind: 'validating' },
+      });
+      return;
+    }
+
     if (activeJson === null || !verifyApi || typeof verifyApi.validateTrustRoot !== 'function') {
-      setValidation(null);
+      setTrackedValidation({
+        verifyApi,
+        activeJson,
+        status: { kind: 'unverified' },
+      });
       return;
     }
 
     const cached = getCachedTrustRootValidation(verifyApi, activeJson);
     if (cached !== undefined) {
-      setValidation(cached);
+      setTrackedValidation({
+        verifyApi,
+        activeJson,
+        status: statusFromValidation(cached),
+      });
       return;
     }
+
+    setTrackedValidation({
+      verifyApi,
+      activeJson,
+      status: { kind: 'validating' },
+    });
 
     const controller = new AbortController();
     let cancelled = false;
     void validateTrustRootManaged(verifyApi, activeJson, { signal: controller.signal }).then(
       (result) => {
         if (!cancelled && !controller.signal.aborted) {
-          setValidation(result);
+          setTrackedValidation({
+            verifyApi,
+            activeJson,
+            status: statusFromValidation(result),
+          });
         }
       },
       (error: unknown) => {
         if (cancelled || controller.signal.aborted || isAbortError(error)) {
           return;
         }
-        setValidation(null);
+        setTrackedValidation({
+          verifyApi,
+          activeJson,
+          status: { kind: 'unverified' },
+        });
       },
     );
 
@@ -87,44 +144,48 @@ export function ActiveTrustRootStrip({
       cancelled = true;
       controller.abort();
     };
-  }, [verifyApi, activeJson]);
-
-  const fallbackKeyCount = useMemo(
-    () => (activeJson !== null ? parseFallbackKeyCount(activeJson) : null),
-    [activeJson],
-  );
+  }, [verifyApi, activeJson, wasmLoading]);
 
   if (trustRootContext === null && fallbackTrustRootJson === undefined) {
     return null;
   }
 
+  const validationStatus: ValidationStatus = wasmLoading
+    ? { kind: 'validating' }
+    : trackedValidation.verifyApi === verifyApi && trackedValidation.activeJson === activeJson
+      ? trackedValidation.status
+      : deriveInitialStatus(verifyApi, activeJson, false);
+
   const statusBadge =
-    validation !== null ? (
-      <span
-        className={`ovb-pill ovb-pill--compact ${
-          validation.ok ? 'ovb-pill--verified ovb-tabular-nums' : 'ovb-pill--error'
-        }`}
-        data-testid={`${testIdPrefix}-status`}
-      >
-        {validation.ok
-          ? catalog.trustRoots.summaryBar.validKeys(validation.keyCount)
-          : catalog.trustRoots.summaryBar.invalidProfile}
-      </span>
-    ) : fallbackKeyCount !== null ? (
+    validationStatus.kind === 'valid' ? (
       <span
         className="ovb-pill ovb-pill--compact ovb-pill--verified ovb-tabular-nums"
         data-testid={`${testIdPrefix}-status`}
       >
-        {catalog.trustRoots.summaryBar.validKeys(fallbackKeyCount)}
+        {catalog.trustRoots.summaryBar.validKeys(validationStatus.keyCount)}
       </span>
-    ) : wasmLoading ? (
+    ) : validationStatus.kind === 'invalid' ? (
+      <span
+        className="ovb-pill ovb-pill--compact ovb-pill--error"
+        data-testid={`${testIdPrefix}-status`}
+      >
+        {catalog.trustRoots.summaryBar.invalidProfile}
+      </span>
+    ) : validationStatus.kind === 'validating' ? (
       <span
         className="ovb-pill ovb-pill--compact ovb-pill--pending"
         data-testid={`${testIdPrefix}-status`}
       >
         {catalog.trustRoots.summaryBar.validating}
       </span>
-    ) : null;
+    ) : (
+      <span
+        className="ovb-pill ovb-pill--compact ovb-pill--pending"
+        data-testid={`${testIdPrefix}-status`}
+      >
+        {catalog.trustRoots.summaryBar.unverified}
+      </span>
+    );
 
   const isSessionProfile = Boolean(
     trustRootContext?.sessionProfiles.some(
