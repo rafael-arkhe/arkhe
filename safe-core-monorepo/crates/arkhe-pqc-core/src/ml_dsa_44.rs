@@ -107,9 +107,20 @@ impl MlDsa44PrivateKey {
         message: &[u8],
         context: &[u8],
     ) -> Result<[u8; ML_DSA_44_SIG_LEN], PqcError> {
+        self.sign_with_seed(&[0u8; 32], message, context)
+    }
+
+    /// Assina `message` usando a entropia explícita `rnd` (32 bytes) sob `context`.
+    /// Disponível sem RNG do SO; rejeita contexto vazio (fail-closed).
+    pub fn sign_with_seed(
+        &self,
+        rnd: &[u8; 32],
+        message: &[u8],
+        context: &[u8],
+    ) -> Result<[u8; ML_DSA_44_SIG_LEN], PqcError> {
         validate_context(context)?;
         self.inner
-            .try_sign_with_seed(&[0u8; 32], message, context)
+            .try_sign_with_seed(rnd, message, context)
             .map_err(|_| PqcError::SigningFailed)
     }
 

@@ -49,6 +49,9 @@ pub use ml_dsa_65::{
 #[cfg(all(feature = "ml-dsa-65", feature = "sign"))]
 pub use ml_dsa_65::generate_ml_dsa_65_keypair;
 
+#[cfg(all(feature = "ml-dsa-65", feature = "legacy-fips204-context-audit"))]
+pub use ml_dsa_65::verify_ml_dsa_65_legacy_empty_context;
+
 #[cfg(feature = "kem")]
 pub use kem::{
     ml_kem_768_decapsulate, ml_kem_768_encapsulate, MlKem1024EncapsKey, MlKem1024KeyPair,
@@ -178,6 +181,39 @@ mod tests {
             Ok(())
         );
         assert_eq!(sk.sign(msg, &[]), Err(PqcError::EmptyContext));
+    }
+
+    #[cfg(all(feature = "ml-dsa-65", feature = "legacy-fips204-context-audit"))]
+    #[test]
+    fn ml_dsa_65_legacy_empty_context_audit_is_opt_in_and_strict_remains_fail_closed() {
+        let seed = [0x99u8; 32];
+        let (pk, sk) = keygen_ml_dsa_65_from_seed(&seed);
+        let pk_bytes = pk.to_bytes();
+        let msg = b"arkhe-pqc-core legacy empty context audit";
+
+        let legacy_sig = sk
+            .sign_deterministic_legacy_empty_context(msg)
+            .expect("legacy empty-context sign");
+
+        // Verificação padrão permanece fail-closed contra contexto vazio e contra contexto nomeado.
+        assert_eq!(
+            verify_ml_dsa_65(&pk_bytes, msg, &legacy_sig, &[]),
+            Err(PqcError::EmptyContext)
+        );
+        assert_eq!(
+            verify_ml_dsa_65(&pk_bytes, msg, &legacy_sig, b"arkhe-rfc0002-v1"),
+            Err(PqcError::InvalidSignature)
+        );
+
+        // Ponto de entrada explícito de auditoria aceita a assinatura legada válida e rejeita adulteração.
+        assert_eq!(
+            verify_ml_dsa_65_legacy_empty_context(&pk_bytes, msg, &legacy_sig),
+            Ok(())
+        );
+        assert_eq!(
+            verify_ml_dsa_65_legacy_empty_context(&pk_bytes, b"tampered", &legacy_sig),
+            Err(PqcError::InvalidSignature)
+        );
     }
 
     #[cfg(feature = "kem")]

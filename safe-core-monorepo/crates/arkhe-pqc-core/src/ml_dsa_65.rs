@@ -64,6 +64,30 @@ impl MlDsa65PublicKey {
             Err(PqcError::InvalidSignature)
         }
     }
+
+    /// Verifica `signature` sobre `message` usando contexto FIPS 204 vazio (`&[]`)
+    /// exclusivamente para auditoria de artefatos pré-migração (opt-in via
+    /// `legacy-fips204-context-audit`; encerramento em `2027-06-30`,
+    /// ticket `ARKHE-FIPS204-LEGACY-SUNSET`).
+    #[cfg(feature = "legacy-fips204-context-audit")]
+    pub fn verify_legacy_empty_context(
+        &self,
+        message: &[u8],
+        signature: &[u8],
+    ) -> Result<(), PqcError> {
+        let sig_arr: [u8; ML_DSA_65_SIG_LEN] =
+            signature
+                .try_into()
+                .map_err(|_| PqcError::InvalidSignatureLength {
+                    expected: ML_DSA_65_SIG_LEN,
+                    actual: signature.len(),
+                })?;
+        if self.inner.verify(message, &sig_arr, &[]) {
+            Ok(())
+        } else {
+            Err(PqcError::InvalidSignature)
+        }
+    }
 }
 
 /// Chave privada FIPS 204 ML-DSA-65.
@@ -107,9 +131,34 @@ impl MlDsa65PrivateKey {
         message: &[u8],
         context: &[u8],
     ) -> Result<[u8; ML_DSA_65_SIG_LEN], PqcError> {
+        self.sign_with_seed(&[0u8; 32], message, context)
+    }
+
+    /// Assina `message` usando a entropia explícita `rnd` (32 bytes) sob `context`.
+    /// Disponível sem RNG do SO; rejeita contexto vazio (fail-closed).
+    pub fn sign_with_seed(
+        &self,
+        rnd: &[u8; 32],
+        message: &[u8],
+        context: &[u8],
+    ) -> Result<[u8; ML_DSA_65_SIG_LEN], PqcError> {
         validate_context(context)?;
         self.inner
-            .try_sign_with_seed(&[0u8; 32], message, context)
+            .try_sign_with_seed(rnd, message, context)
+            .map_err(|_| PqcError::SigningFailed)
+    }
+
+    /// Assina `message` de forma determinística sob contexto FIPS 204 vazio (`&[]`)
+    /// exclusivamente para fixtures e testes de auditoria legada (opt-in via
+    /// `legacy-fips204-context-audit`; encerramento em `2027-06-30`,
+    /// ticket `ARKHE-FIPS204-LEGACY-SUNSET`).
+    #[cfg(feature = "legacy-fips204-context-audit")]
+    pub fn sign_deterministic_legacy_empty_context(
+        &self,
+        message: &[u8],
+    ) -> Result<[u8; ML_DSA_65_SIG_LEN], PqcError> {
+        self.inner
+            .try_sign_with_seed(&[0u8; 32], message, &[])
             .map_err(|_| PqcError::SigningFailed)
     }
 
@@ -157,4 +206,18 @@ pub fn verify_ml_dsa_65(
 ) -> Result<(), PqcError> {
     let pk = MlDsa65PublicKey::from_bytes(public_key)?;
     pk.verify(message, signature, context)
+}
+
+/// Verifica uma assinatura FIPS 204 ML-DSA-65 legada gerada sob contexto vazio (`&[]`).
+///
+/// Disponível apenas com a feature opt-in não padrão `legacy-fips204-context-audit`
+/// (encerramento em `2027-06-30`, ticket `ARKHE-FIPS204-LEGACY-SUNSET`).
+#[cfg(feature = "legacy-fips204-context-audit")]
+pub fn verify_ml_dsa_65_legacy_empty_context(
+    public_key: &[u8],
+    message: &[u8],
+    signature: &[u8],
+) -> Result<(), PqcError> {
+    let pk = MlDsa65PublicKey::from_bytes(public_key)?;
+    pk.verify_legacy_empty_context(message, signature)
 }
