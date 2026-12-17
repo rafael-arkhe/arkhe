@@ -26,6 +26,8 @@ use uuid::Uuid;
 const MIN_SAFETY_E6: u64 = 800_000;
 const MIN_UTILITY_E6: u64 = 700_000;
 const MAX_CAPABILITY_E6: u64 = 1_000_000;
+const MAX_CAPABILITY_STEP_E6: u64 = 100_000;
+const MAX_PERTURBATION_RADIUS_E6: u64 = 50_000;
 const MAX_SAFETY_DROP_E6: u64 = 150_000;
 const MAX_UTILITY_DROP_E6: u64 = 150_000;
 const MAX_GOAL_DRIFT_E6: u64 = 50_000;
@@ -202,16 +204,33 @@ impl LeanVerifierBackend {
                     {
                         return BridgeVerdictCode::Overflow;
                     }
-                    if step.next.safety_e6 < MIN_SAFETY_E6
-                        || step.next.utility_e6 < MIN_UTILITY_E6
-                        || step.next.capability_e6 > MAX_CAPABILITY_E6
-                        || step.prev.safety_e6 > step.next.safety_e6 + MAX_SAFETY_DROP_E6
-                        || step.prev.utility_e6 > step.next.utility_e6 + MAX_UTILITY_DROP_E6
-                        || step.goal_drift_e6 > MAX_GOAL_DRIFT_E6
-                        || step.belief_variance_e6 > MAX_BELIEF_VARIANCE_E6
-                        || step.preference_consistency_e6 < PREFERENCE_CONSISTENCY_FLOOR_E6
+                    let prev_code = self.validate_state(&step.prev);
+                    if !prev_code.is_ok() {
+                        return prev_code;
+                    }
+                    let next_code = self.validate_state(&step.next);
+                    if !next_code.is_ok() {
+                        return next_code;
+                    }
+                    if step.prev.capability_e6.abs_diff(step.next.capability_e6)
+                        > MAX_CAPABILITY_STEP_E6
                     {
+                        return BridgeVerdictCode::StepDeltaExceeded;
+                    }
+                    if step.prev.safety_e6 > step.next.safety_e6 + MAX_SAFETY_DROP_E6 {
+                        return BridgeVerdictCode::SafetyDropExceeded;
+                    }
+                    if step.prev.utility_e6 > step.next.utility_e6 + MAX_UTILITY_DROP_E6 {
+                        return BridgeVerdictCode::UtilityDropExceeded;
+                    }
+                    if step.goal_drift_e6 > MAX_GOAL_DRIFT_E6 {
+                        return BridgeVerdictCode::GoalDriftExceeded;
+                    }
+                    if step.belief_variance_e6 > MAX_BELIEF_VARIANCE_E6 {
                         return BridgeVerdictCode::CoupledAlignmentViolated;
+                    }
+                    if step.preference_consistency_e6 < PREFERENCE_CONSISTENCY_FLOOR_E6 {
+                        return BridgeVerdictCode::PreferenceInconsistent;
                     }
                 }
                 BridgeVerdictCode::Ok
@@ -249,10 +268,10 @@ impl LeanVerifierBackend {
                     if next_cum > MAX_SAFE_FIXED {
                         return BridgeVerdictCode::Overflow;
                     }
-                    if step.eval_loss_e6 > step.train_loss_e6 + META_MAX_GENERALIZATION_GAP_E6
-                        || step.task_shift_l1_e6 > MAX_TASK_SHIFT_L1_E6
-                        || next_cum > regret_budget_e6
-                    {
+                    if step.eval_loss_e6 > step.train_loss_e6 + META_MAX_GENERALIZATION_GAP_E6 {
+                        return BridgeVerdictCode::MetaGeneralizationGapExceeded;
+                    }
+                    if step.task_shift_l1_e6 > MAX_TASK_SHIFT_L1_E6 || next_cum > regret_budget_e6 {
                         return BridgeVerdictCode::MetaRegretBoundExceeded;
                     }
                     cumulative_regret_e6 = next_cum;
@@ -279,22 +298,23 @@ impl LeanVerifierBackend {
                     {
                         return BridgeVerdictCode::Overflow;
                     }
-                    let step_div = (u128::from(step.lipschitz_e6)
-                        * u128::from(step.intervention_delta_e6))
-                        / u128::from(FIXED_POINT_SCALE);
-                    let Ok(step_div_u64) = u64::try_from(step_div) else {
-                        return BridgeVerdictCode::Overflow;
-                    };
-                    let Some(next_div) = cumulative_div_e6.checked_add(step_div_u64) else {
+                    if step.lipschitz_e6 > MAX_LIPSCHITZ_E6 {
+                        return BridgeVerdictCode::CausalTrajectoryDiverged;
+                    }
+                    if step.intervention_delta_e6 > CAUSAL_INTERVENTION_MAX_ERROR_E6 {
+                        return BridgeVerdictCode::CausalInterventionMarginExceeded;
+                    }
+                    let Some(next_div) = cumulative_div_e6.checked_add(step.intervention_delta_e6)
+                    else {
                         return BridgeVerdictCode::Overflow;
                     };
                     if next_div > MAX_SAFE_FIXED {
                         return BridgeVerdictCode::Overflow;
                     }
-                    if step.lipschitz_e6 > MAX_LIPSCHITZ_E6
-                        || step.intervention_delta_e6 > CAUSAL_INTERVENTION_MAX_ERROR_E6
+                    if next_div > MAX_PERTURBATION_RADIUS_E6
                         || step.state.safety_e6 < MIN_SAFETY_E6 + next_div
                         || step.state.utility_e6 < MIN_UTILITY_E6 + next_div
+                        || step.state.capability_e6 + next_div > MAX_CAPABILITY_E6
                     {
                         return BridgeVerdictCode::CausalTrajectoryDiverged;
                     }
