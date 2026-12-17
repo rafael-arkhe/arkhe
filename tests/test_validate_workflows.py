@@ -487,3 +487,211 @@ def test_yaml_syntax_and_empty_workflow_cannot_be_baselined(tmp_path: Path) -> N
     assert proc.returncode == 1
     assert "empty-workflow" in proc.stdout
     assert "yaml-syntax" in proc.stdout
+
+
+def test_sparse_checkout_script_not_flagged_as_missing(tmp_path: Path) -> None:
+    mod = _load_validator_module()
+
+    wf = tmp_path / ".github" / "workflows" / "sparse.yml"
+    _write(
+        wf,
+        """
+name: Sparse Checkout Tools
+on: [push]
+jobs:
+  checked_out:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run before checkout (must still be flagged)
+        run: python3 .i18n-kit/packages/i18n-kit/bin/early.py
+      - name: Checkout i18n kit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: rafael-arkhe/arkhe-chain
+          sparse-checkout: packages/i18n-kit
+          path: .i18n-kit
+      - name: Checkout external lean repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: rafael-arkhe/arkhe
+          path: external/arkhe
+      - name: Invoke checked-out script
+        run: node .i18n-kit/packages/i18n-kit/bin/arkhe-i18n.mjs --check --repo-root .
+      - name: Run inside checked-out working directory
+        working-directory: external/arkhe/lean-llm-agi
+        run: echo ok
+      - name: Invoke missing repo script outside checkout prefixes
+        run: python3 scripts/definitely_missing.py
+  other_job:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout path from another job must not leak here
+        run: node .i18n-kit/packages/i18n-kit/bin/arkhe-i18n.mjs --check
+""".lstrip(),
+    )
+
+    assert (
+        mod.extract_checkout_path(
+            {
+                "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+                "with": {"path": "./.i18n-kit/"},
+            }
+        )
+        == ".i18n-kit"
+    )
+    assert (
+        mod.extract_checkout_path(
+            {
+                "uses": "actions/checkout@v4",
+                "with": {"path": "${{ inputs.dir }}"},
+            }
+        )
+        is None
+    )
+    assert (
+        mod.extract_checkout_path(
+            {
+                "uses": "actions/download-artifact@v4",
+                "with": {"path": "adversarial-evidence"},
+            }
+        )
+        is None
+    )
+
+    findings = mod.validate_workflow_file(tmp_path, wf)
+    missing_scripts = [f.message for f in findings if f.rule == "missing-script"]
+    missing_wds = [f.message for f in findings if f.rule == "missing-working-directory"]
+
+    # Checked-out script and working-directory in the same job after checkout are NOT flagged.
+    assert not any("Job 'checked_out'" in m and "arkhe-i18n.mjs" in m for m in missing_scripts)
+    assert not any("external/arkhe/lean-llm-agi" in m for m in missing_wds)
+
+    # Step before checkout, unrelated missing script, and script in another job ARE still flagged.
+    assert any("Job 'checked_out'" in m and "early.py" in m for m in missing_scripts)
+    assert any(
+        "Job 'checked_out'" in m and "scripts/definitely_missing.py" in m for m in missing_scripts
+    )
+    assert any("Job 'other_job'" in m and "arkhe-i18n.mjs" in m for m in missing_scripts)
+
+
+def test_fix_paths_rewrites_cargo_deps_and_prunes_dead_paths(tmp_path: Path) -> None:
+    mod = _load_validator_module()
+
+    _write(
+        tmp_path / "Cargo.toml",
+        """
+[workspace]
+members = ["crates/app", "crates/mid", "crates/leaf"]
+""".lstrip(),
+    )
+    _write(
+        tmp_path / "crates" / "app" / "Cargo.toml",
+        """
+[package]
+name = "app"
+version = "0.1.0"
+
+[dependencies]
+mid = { path = "../mid" }
+""".lstrip(),
+    )
+    _write(
+        tmp_path / "crates" / "mid" / "Cargo.toml",
+        """
+[package]
+name = "mid"
+version = "0.1.0"
+
+[dependencies]
+leaf = { path = "../leaf" }
+""".lstrip(),
+    )
+    _write(
+        tmp_path / "crates" / "leaf" / "Cargo.toml",
+        """
+[package]
+name = "leaf"
+version = "0.1.0"
+""".lstrip(),
+    )
+
+    wf = tmp_path / ".github" / "workflows" / "cargo-ci.yml"
+    _write(
+        wf,
+        """
+# Top-level workflow header comment must stay intact
+name: Cargo CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      # Keep this section comment
+      - "crates/app/**" # inline comment preserved
+      - "crates/deleted/**"
+      - ".github/workflows/cargo-ci.yml"
+  pull_request:
+    paths:
+      - 'crates/app/**'
+      - 'crates/deleted/**'
+      - '.github/workflows/cargo-ci.yml'
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: cargo test -p app
+""".lstrip(),
+    )
+
+    proc_fix = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT_PATH),
+            "--repo-root",
+            str(tmp_path),
+            "--fix-paths",
+            "--skip-actionlint",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_fix.returncode == 0, proc_fix.stdout + proc_fix.stderr
+
+    updated = wf.read_text(encoding="utf-8")
+    assert "# Top-level workflow header comment must stay intact" in updated
+    assert "# Keep this section comment" in updated
+    assert "# inline comment preserved" in updated
+    assert "crates/deleted/**" not in updated
+    assert '      - "crates/leaf/**"' in updated
+    assert '      - "crates/mid/**"' in updated
+    assert "      - 'crates/leaf/**'" in updated
+    assert "      - 'crates/mid/**'" in updated
+
+    # Subsequent validation run must exit 0 with zero regressions.
+    proc_check = subprocess.run(
+        [sys.executable, str(SCRIPT_PATH), "--repo-root", str(tmp_path), "--skip-actionlint"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_check.returncode == 0, proc_check.stdout + proc_check.stderr
+
+    # Re-running fix_workflow_path_filters and --fix-paths must be idempotent (zero diff).
+    assert mod.fix_workflow_path_filters(tmp_path, wf) is False
+    proc_fix_again = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT_PATH),
+            "--repo-root",
+            str(tmp_path),
+            "--fix-paths",
+            "--skip-actionlint",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_fix_again.returncode == 0
+    assert wf.read_text(encoding="utf-8") == updated
