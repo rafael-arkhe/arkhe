@@ -11,6 +11,40 @@ function pressKey(el: Element, key: string): void {
   });
 }
 
+function DeferredChild({ onMount }: { onMount: () => void }) {
+  const [count, setCount] = useState(() => {
+    onMount();
+    return 0;
+  });
+  return (
+    <button type="button" data-testid="deferred-counter" onClick={() => setCount((c) => c + 1)}>
+      count:{count}
+    </button>
+  );
+}
+
+function LazyTabsHarness({ onMount }: { onMount: () => void }) {
+  const [value, setValue] = useState<'one' | 'two'>('one');
+  return (
+    <Tabs value={value} onValueChange={setValue} idPrefix="lazy">
+      <TabList aria-label="Abas sob demanda">
+        <Tab value="one" data-testid="lazy-tab-one">
+          Primeira
+        </Tab>
+        <Tab value="two" data-testid="lazy-tab-two">
+          Segunda
+        </Tab>
+      </TabList>
+      <TabPanel value="one" keepMounted data-testid="lazy-panel-one">
+        Conteúdo 1
+      </TabPanel>
+      <TabPanel value="two" mountOnFirstVisit data-testid="lazy-panel-two">
+        <DeferredChild onMount={onMount} />
+      </TabPanel>
+    </Tabs>
+  );
+}
+
 function TabsHarness({ disableMiddle = false, keepMounted = false }) {
   const [value, setValue] = useState<'one' | 'two' | 'three'>('one');
   return (
@@ -133,5 +167,47 @@ describe('Tabs primitive', () => {
     // End jumps to last enabled tab
     pressKey(tabOne, 'End');
     expect(document.activeElement).toBe(tabThree);
+  });
+
+  it('defers child mount until first visit when mountOnFirstVisit is true while preserving aria-controls and state', () => {
+    let mountCount = 0;
+
+    const { container } = render(
+      <LazyTabsHarness
+        onMount={() => {
+          mountCount += 1;
+        }}
+      />,
+    );
+
+    const tabOne = container.querySelector<HTMLButtonElement>('[data-testid="lazy-tab-one"]');
+    const tabTwo = container.querySelector<HTMLButtonElement>('[data-testid="lazy-tab-two"]');
+    const panelTwo = container.querySelector<HTMLDivElement>('[data-testid="lazy-panel-two"]');
+
+    expect(panelTwo).not.toBeNull();
+    expect(panelTwo?.id).toBe('lazy-panel-two');
+    expect(tabTwo?.getAttribute('aria-controls')).toBe('lazy-panel-two');
+    expect(panelTwo?.hidden).toBe(true);
+    expect(mountCount).toBe(0);
+    expect(container.querySelector('[data-testid="deferred-counter"]')).toBeNull();
+
+    click(tabTwo as HTMLElement);
+    expect(panelTwo?.hidden).toBe(false);
+    expect(mountCount).toBe(1);
+    const counter = container.querySelector<HTMLButtonElement>('[data-testid="deferred-counter"]');
+    expect(counter?.textContent).toBe('count:0');
+
+    click(counter as HTMLElement);
+    expect(counter?.textContent).toBe('count:1');
+
+    // Switch away and back: state is preserved and child is not remounted
+    click(tabOne as HTMLElement);
+    expect(panelTwo?.hidden).toBe(true);
+    click(tabTwo as HTMLElement);
+    expect(panelTwo?.hidden).toBe(false);
+    expect(mountCount).toBe(1);
+    expect(
+      container.querySelector<HTMLButtonElement>('[data-testid="deferred-counter"]')?.textContent,
+    ).toBe('count:1');
   });
 });

@@ -40,7 +40,7 @@ import {
 
 import { type MappedError, mapOvbError, type OvbErrorCategory } from '../error-mapper';
 import { OvbAuditConsole } from '../OvbAuditConsole';
-import { DEMO_OVB_FILENAME, getDemoOvbBytes } from '../ovb-demo-fixture';
+import { DEMO_OVB_FILENAME, loadDemoOvbBytes } from '../ovb-demo-fixture';
 import {
   type BatchOvbExportEntry,
   downloadBatchOvbReportCsv,
@@ -176,8 +176,8 @@ function enforceSessionMemoryBounds(
   return bounded;
 }
 
-function createInitialDemoEntry(id: string): SessionBundleEntry {
-  const bundle = bytesToBlob(getDemoOvbBytes());
+function createInitialDemoEntry(id: string, bytes: Uint8Array): SessionBundleEntry {
+  const bundle = bytesToBlob(bytes);
   return {
     id,
     name: DEMO_OVB_FILENAME,
@@ -416,10 +416,8 @@ export function OvbVerifierPanel({
   const failFastSwitchId = useId();
 
   const nextEntryIdRef = useRef(2);
-  const [entries, setEntries] = useState<SessionBundleEntry[]>(() => [
-    createInitialDemoEntry('ovb-1'),
-  ]);
-  const [selectedId, setSelectedId] = useState<string | null>('ovb-1');
+  const [entries, setEntries] = useState<SessionBundleEntry[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [ovbError, setOvbError] = useState<MappedError<OvbErrorCategory> | null>(null);
   const [recoveryError, setRecoveryError] = useState<RecoveryErrorState | null>(null);
   const [isDraggingOvb, setIsDraggingOvb] = useState(false);
@@ -1085,6 +1083,27 @@ export function OvbVerifierPanel({
       updateEntries,
     ],
   );
+
+  // Carrega o ativo estático demo.ovb em paralelo ao arranque sem bloquear o bundle JS inicial.
+  useEffect(() => {
+    let cancelled = false;
+    void loadDemoOvbBytes()
+      .then((bytes) => {
+        if (cancelled || !mountedRef.current) return;
+        if (entriesRef.current.length > 0) return;
+        const demoEntry = createInitialDemoEntry('ovb-1', bytes);
+        updateEntries((prev) => (prev.length === 0 ? [demoEntry] : prev));
+        setSelectedId((prev) => prev ?? demoEntry.id);
+        setQueueTick((t) => t + 1);
+      })
+      .catch((error: unknown) => {
+        if (cancelled || !mountedRef.current) return;
+        setOvbError(mapOvbError(error, catalogRef.current));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [updateEntries]);
 
   // Trigger sequential queue drain whenever WASM becomes ready or new items are queued.
   // biome-ignore lint/correctness/useExhaustiveDependencies: queueTick intentionally re-triggers queue draining

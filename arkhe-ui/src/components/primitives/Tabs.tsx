@@ -270,16 +270,23 @@ export function TabPanel({
   value,
   id,
   keepMounted = false,
-  mountOnFirstVisit: _mountOnFirstVisit = false,
+  mountOnFirstVisit = false,
   children,
   ...props
 }: TabPanelProps) {
   const { value: activeValue, getTabId, getPanelId } = useTabsContext('TabPanel');
   const isSelected = activeValue === value;
+  const [hasVisited, setHasVisited] = React.useState(isSelected);
 
-  if (!isSelected && !keepMounted) {
+  if (isSelected && !hasVisited) {
+    setHasVisited(true);
+  }
+
+  if (!isSelected && !keepMounted && !mountOnFirstVisit) {
     return null;
   }
+
+  const shouldRenderChildren = isSelected || keepMounted || (mountOnFirstVisit && hasVisited);
 
   return (
     <div
@@ -290,7 +297,7 @@ export function TabPanel({
       hidden={!isSelected}
       {...props}
     >
-      {children}
+      {shouldRenderChildren ? children : null}
     </div>
   );
 }

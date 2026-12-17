@@ -102,6 +102,17 @@ async function flushMicrotasks(): Promise<void> {
   });
 }
 
+async function waitForCondition(predicate: () => boolean, timeoutMs = 3000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    });
+  }
+  throw new Error('Timed out waiting for condition');
+}
+
 describe('Shared Trust Roots tab & Unified VerifierShell', () => {
   beforeEach(() => {
     window.localStorage.clear();
@@ -266,7 +277,9 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
     );
     expect(untrustedManageBtn).not.toBeNull();
     click(untrustedManageBtn as HTMLButtonElement);
-    await flushMicrotasks();
+    await waitForCondition(
+      () => container.querySelector('[data-testid="trust-root-drawer"]') !== null,
+    );
 
     expect(container.querySelector('[data-testid="trust-root-drawer"]')).not.toBeNull();
     expect(ovbTab?.getAttribute('aria-selected')).toBe('true');
@@ -405,7 +418,7 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
     click(container.querySelector('[data-testid="trust-root-drawer-close"]') as HTMLElement);
     await flushMicrotasks();
     click(container.querySelector('[data-testid="nav-tab-updates"]') as HTMLElement);
-    await flushMicrotasks();
+    await waitForCondition(() => container.querySelector('[data-testid="updates-view"]') !== null);
     expect(container.querySelector('[data-testid="updates-view"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="trust-root-topbar-trigger"]')).not.toBeNull();
 

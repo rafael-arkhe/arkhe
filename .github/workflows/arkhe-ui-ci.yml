@@ -330,6 +330,11 @@ jobs:
           ARKHE_WASM_MANIFEST_PATH: ${{ github.workspace }}/wasm-artifact/manifest.json
         run: npm run build:desktop
 
+      - name: Verificar orçamento de bundle (dist-app e dist-desktop)
+        run: |
+          node --check scripts/check-bundle-budget.mjs
+          npm run check:bundle-budget
+
       # Testes de stories via @storybook/addon-vitest — BLOQUEADO.
       # `@storybook/addon-vitest@10.6.0` declara peer `vitest: ^3.0.0 || ^4.0.0`,
       # incompatível com o pin `vitest@5.0.0` (npm install → ERESOLVE).

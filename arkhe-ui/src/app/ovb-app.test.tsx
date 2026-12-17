@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { cleanupAll, click, render } from '../../test/render';
 import { PT_BR } from '../i18n/pt-BR';
-import { getDemoOvbBytes } from './ovb-demo-fixture';
+import { loadDemoOvbBytes } from './ovb-demo-fixture';
 import { loadVerify, type VerifyApi } from './verify-adapter';
 import {
   classifyOvbFailure,
@@ -335,7 +335,7 @@ describe('App .ovb verifier workflow (real WASM)', () => {
 
     expect(container.querySelector('[data-testid="ovb-sample-badge"]')).not.toBeNull();
 
-    const demoBytes = getDemoOvbBytes();
+    const demoBytes = await loadDemoOvbBytes();
     const customFile = new File([demoBytes.slice()], 'production-audit.ovb', {
       type: 'application/zip',
     });
