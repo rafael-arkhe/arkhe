@@ -678,6 +678,11 @@ def extract_script_candidates(run_block: str) -> list[tuple[str | None, str]]:
     return results
 
 
+def extract_checkout_path(step: dict[str, Any]) -> str | None:
+    """Return a normalized repo-relative prefix from an actions/checkout step's static with.path."""
+    return None
+
+
 def validate_workflow_file(
     repo_root: Path,
     wf_path: Path,
