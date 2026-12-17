@@ -24,6 +24,25 @@ import {
   type TrustRootProfile,
   updateCustomProfileJson,
 } from './trust-root-store';
+import type { VerifyApi } from './verify-adapter';
+
+export type TrustRootValidationState =
+  | { readonly status: 'loading' }
+  | {
+      readonly status: 'valid';
+      readonly keyCount: number;
+      readonly fingerprints: readonly string[];
+    }
+  | {
+      readonly status: 'invalid';
+      readonly error: string | null;
+    }
+  | {
+      readonly status: 'unverified';
+      readonly error?: string | null;
+    };
+
+const INITIAL_UNVERIFIED_STATE: TrustRootValidationState = { status: 'unverified' };
 
 type TrustRootNoticeKey = keyof MessageCatalog['trustRoots']['notices'];
 
@@ -52,6 +71,7 @@ export interface TrustRootContextValue {
   sessionProfiles: readonly TrustRootProfile[];
   activeProfileId: string;
   activeProfile: TrustRootProfile;
+  activeValidation: TrustRootValidationState;
   previousProfileId: string | null;
   storageAvailable: boolean;
   notice: string | null;
@@ -79,6 +99,10 @@ export interface TrustRootProviderProps {
   children: ReactNode;
   /** Armazenamento injetável para testes determinísticos de persistência e fallback. */
   storage?: Storage | null;
+  /** Instância opcional da API WASM usada para validar a raiz de confiança ativa. */
+  verifyApi?: VerifyApi | null;
+  /** Indica se o verificador WASM ainda está carregando ou se recuperando. */
+  wasmLoading?: boolean;
 }
 
 export function TrustRootProvider({ children, storage }: TrustRootProviderProps) {
@@ -389,6 +413,7 @@ export function TrustRootProvider({ children, storage }: TrustRootProviderProps)
       sessionProfiles,
       activeProfileId: activeProfile.id,
       activeProfile,
+      activeValidation: INITIAL_UNVERIFIED_STATE,
       previousProfileId,
       storageAvailable,
       notice,
