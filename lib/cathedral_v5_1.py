@@ -571,6 +571,22 @@ class SafetyKernelGate:
 
     DEFAULT_TARGET_RATIO = 0.618
     DEFAULT_TOLERANCE = 0.01
+    FAIL_CLOSED_STATE: tuple[float, float, float, float] = (0.0, 1.0, 0.0, 1.0)
+
+    @classmethod
+    def _is_fail_closed_state(
+        cls,
+        phi_c: float,
+        phi_delta: float,
+        ratio: float,
+        entropy: float,
+    ) -> bool:
+        return (
+            float(phi_c) == cls.FAIL_CLOSED_STATE[0]
+            and float(phi_delta) == cls.FAIL_CLOSED_STATE[1]
+            and float(ratio) == cls.FAIL_CLOSED_STATE[2]
+            and float(entropy) == cls.FAIL_CLOSED_STATE[3]
+        )
 
     def __init__(
         self,
@@ -701,6 +717,10 @@ class SafetyKernelGate:
         )
         tripped = self.watchdog_tripped
         awake = self.is_awake
+        fail_closed_sentinel = self._is_fail_closed_state(
+            out.phi_c, out.phi_delta, out.ratio, out.entropy
+        )
+        contended = fail_closed_sentinel and awake and not tripped
         halted = tripped or (not awake and out.ratio == 0.0 and out.entropy == 1.0)
         return {
             "phi_c": float(out.phi_c),
@@ -711,6 +731,8 @@ class SafetyKernelGate:
             "is_awake": awake,
             "veto_count": self.veto_count,
             "measurement_count": self.measurement_count,
+            "fail_closed_sentinel": fail_closed_sentinel,
+            "contended": contended,
             "halted": halted,
         }
 
