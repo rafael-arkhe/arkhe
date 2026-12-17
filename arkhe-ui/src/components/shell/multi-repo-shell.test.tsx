@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  type CockpitCopy,
   cascade,
   FailClosedGate,
   gateState,
@@ -10,12 +11,12 @@ import {
   LayerStack,
   ProofStepTree,
   proofVerdict,
+  TauBadge,
   TriadGauge,
   triadState,
 } from '../../cockpit';
 import { registerArkheElements } from '../../elements';
 import {
-  DEFAULT_SURFACE_URLS,
   getArkheSurfaces,
   resolveSurfaceFromPathname,
   resolveSurfaceUrls,
@@ -83,10 +84,48 @@ describe('surfaces', () => {
     });
     expect(urls.core).toBe('https://core.arkhe.local');
     expect(urls.enterprise).toBe('https://ent.arkhe.local');
-    expect(urls.govtech).toBe(DEFAULT_SURFACE_URLS.govtech);
+    expect(urls.govtech).toBeUndefined();
     const links = getArkheSurfaces(urls);
-    expect(links).toHaveLength(3);
-    expect(links.map((item) => item.id)).toEqual(['core', 'enterprise', 'govtech']);
+    expect(links).toHaveLength(2);
+    expect(links.map((item) => item.id)).toEqual(['core', 'enterprise']);
+  });
+
+  it('returns no loopback defaults when surface env vars are unset', () => {
+    const envKeys = [
+      'NEXT_PUBLIC_ARKHE_CORE_URL',
+      'NEXT_PUBLIC_ARKHE_ENTERPRISE_URL',
+      'NEXT_PUBLIC_ARKHE_GOVTECH_URL',
+      'VITE_ARKHE_CORE_URL',
+      'VITE_ARKHE_ENTERPRISE_URL',
+      'VITE_ARKHE_GOVTECH_URL',
+    ] as const;
+    const saved = new Map<string, string | undefined>();
+    for (const key of envKeys) {
+      saved.set(key, process.env[key]);
+      delete process.env[key];
+    }
+    try {
+      const urls = resolveSurfaceUrls();
+      expect(urls).toEqual({});
+      expect(Object.values(urls).some((value) => value?.includes('127.0.0.1'))).toBe(false);
+      expect(getArkheSurfaces()).toEqual([]);
+
+      const container = mount(<AppLauncher current="core" />);
+      expect(container.querySelectorAll('a')).toHaveLength(0);
+      expect(container.innerHTML).not.toContain('127.0.0.1');
+
+      process.env.VITE_ARKHE_CORE_URL = 'https://core.example.com/';
+      expect(resolveSurfaceUrls()).toEqual({ core: 'https://core.example.com' });
+      expect(getArkheSurfaces().map((item) => item.id)).toEqual(['core']);
+    } finally {
+      for (const [key, value] of saved) {
+        if (value === undefined) {
+          delete process.env[key];
+        } else {
+          process.env[key] = value;
+        }
+      }
+    }
   });
 });
 
@@ -106,22 +145,32 @@ describe('cockpit fail-closed rules', () => {
       verdict: 'Incomplete',
       tau: 'CONJECTURE',
       reason: 'Incomplete{no-steps}',
+      reasonDetail: { code: 'no-steps', stepIds: [] },
     });
     expect(
       proofVerdict([
         { id: 'sig', title: 'Assinatura', status: 'pass' },
         { id: 'mmr', title: 'MMR', status: 'fail' },
       ]),
-    ).toEqual({ verdict: 'Rejected', tau: 'REFUTED', reason: 'Refuted{mmr}' });
+    ).toEqual({
+      verdict: 'Rejected',
+      tau: 'REFUTED',
+      reason: 'Refuted{mmr}',
+      reasonDetail: { code: 'refuted', stepIds: ['mmr'] },
+    });
     expect(
       proofVerdict([
         { id: 'sig', title: 'Assinatura', status: 'pass' },
         { id: 'opt', title: 'Opcional', status: 'skipped', optional: true },
       ]),
-    ).toEqual({ verdict: 'Verified', tau: 'LEMMA', reason: null });
+    ).toEqual({ verdict: 'Verified', tau: 'LEMMA', reason: null, reasonDetail: null });
 
-    expect(gateState(null)).toEqual({ enabled: false, reason: 'Incomplete{evidence-missing}' });
-    expect(gateState({ ok: true })).toEqual({ enabled: true, reason: null });
+    expect(gateState(null)).toEqual({
+      enabled: false,
+      reason: 'Incomplete{evidence-missing}',
+      reasonDetail: { kind: 'Incomplete', detail: 'evidence-missing' },
+    });
+    expect(gateState({ ok: true })).toEqual({ enabled: true, reason: null, reasonDetail: null });
 
     expect(triadState({ have: 2, need: 3, tau: 'LEMMA' })).toEqual({
       tau: 'CONJECTURE',
@@ -204,8 +253,108 @@ describe('cockpit fail-closed rules', () => {
       const targets = container.querySelectorAll(`#${escapedId}`);
       expect(targets).toHaveLength(1);
       expect(targets[0].tagName).toBe('CODE');
-      expect(targets[0].textContent).toBe('Incomplete{evidence-missing}');
+      expect(targets[0].textContent).toBe('Evidência incompleta: evidência ausente');
     }
+
+    const results = await axe.run(container);
+    expect(results.violations).toEqual([]);
+  });
+
+  it('renders cockpit components with injected English copy and no raw DSL codes', async () => {
+    const englishCopy: CockpitCopy = {
+      tauPrefix: 'Status:',
+      tauLabels: {
+        LEMMA: 'Verified',
+        CONJECTURE: 'Conjecture',
+        REFUTED: 'Refuted',
+        PENDING: 'Pending',
+      },
+      triadTitles: {
+        integrity: 'Integrity',
+        authority: 'Authority',
+        availability: 'Availability',
+      },
+      layerStackLabel: 'Layer stack L0 to L9',
+      layerNames: {
+        L0: 'Execution base and supply chain',
+        L1: 'Canonical primitives',
+        L2: 'Kernel (TCB)',
+        L3: 'Governance',
+        L4: 'Evidence',
+        L5: 'Pure verification',
+        L6: 'Cognition',
+        L7: 'Work and orchestration',
+        L8: 'Distribution',
+        L9: 'Interfaces and discovery',
+      },
+      authorityLayerLabel: 'Authority layer',
+      formatBlockedBy: (layerId) => `Blocked by ${layerId}`,
+      verdictLabels: {
+        Verified: 'Verified',
+        Rejected: 'Rejected',
+        Incomplete: 'Incomplete',
+      },
+      formatProofReason: (reason) => {
+        if (reason.code === 'refuted') return `Failed check: ${reason.stepIds.join(', ')}`;
+        if (reason.code === 'no-steps') return 'No verification steps provided';
+        return `Pending steps: ${reason.stepIds.join(', ')}`;
+      },
+      optionalStepLabel: 'optional',
+      formatGateReason: (reason) => {
+        const detail = reason.detail === 'evidence-missing' ? 'missing evidence' : reason.detail;
+        return `${reason.kind} evidence: ${detail}`;
+      },
+      evidencePresentLabel: 'evidence present',
+    };
+
+    const onAction = vi.fn();
+    const container = mount(
+      <div>
+        <TauBadge tau="LEMMA" copy={englishCopy} />
+        <TriadGauge
+          kind="integrity"
+          have={3}
+          need={3}
+          tau="LEMMA"
+          detail="Quorum met"
+          copy={englishCopy}
+        />
+        <LayerStack states={{ L0: 'LEMMA', L1: 'REFUTED', L2: 'LEMMA' }} copy={englishCopy} />
+        <ProofStepTree
+          steps={[
+            { id: 'sig', title: 'Signature', status: 'pass' },
+            { id: 'mmr', title: 'MMR', status: 'fail' },
+            { id: 'opt', title: 'Audit note', status: 'skipped', optional: true },
+          ]}
+          copy={englishCopy}
+        />
+        <FailClosedGate label="Publish" evidence={null} onAction={onAction} copy={englishCopy} />
+        <FailClosedGate
+          label="Approve"
+          evidence={{ ok: true }}
+          onAction={onAction}
+          copy={englishCopy}
+        />
+      </div>,
+    );
+
+    const text = container.textContent ?? '';
+    expect(text).toContain('Status: Verified');
+    expect(text).toContain('Integrity');
+    expect(text).toContain('Execution base and supply chain');
+    expect(text).toContain('Blocked by L1');
+    expect(text).toContain('Failed check: mmr');
+    expect(text).toContain('optional');
+    expect(text).toContain('Incomplete evidence: missing evidence');
+    expect(text).toContain('evidence present');
+
+    expect(text).not.toContain('Refuted{');
+    expect(text).not.toContain('Incomplete{');
+    expect(text).not.toContain('Integridade');
+    expect(text).not.toContain('Bloqueada por');
+    expect(text).not.toContain('evidência presente');
+    expect(container.querySelector('ol[aria-label="Layer stack L0 to L9"]')).not.toBeNull();
+    expect(container.querySelectorAll('svg[aria-label="Authority layer"]')).toHaveLength(2);
 
     const results = await axe.run(container);
     expect(results.violations).toEqual([]);
@@ -238,7 +387,13 @@ describe('AppLauncher and surface primitives', () => {
             <ArkheErrorView onRetry={() => undefined} />
             <ArkheLoadingSkeleton cards={2} />
           </PublicMain>
-          <AppLauncher current="core" />
+          <AppLauncher
+            current="core"
+            urls={{
+              core: 'https://core.arkhe.example',
+              enterprise: 'https://enterprise.arkhe.example',
+            }}
+          />
         </div>,
         theme,
       );
@@ -251,6 +406,50 @@ describe('AppLauncher and surface primitives', () => {
       activeContainer?.remove();
       activeContainer = null;
     }
+  });
+
+  it('renders AppLauncher with injected English copy, omits unconfigured surfaces, and passes axe', async () => {
+    const container = mount(
+      <AppLauncher
+        current="core"
+        urls={{
+          core: 'https://core.arkhe.example/',
+          govtech: 'https://govtech.arkhe.example/',
+        }}
+        copy={{
+          triggerLabel: 'Switch application',
+          menuLabel: 'Arkhe Ecosystem',
+          heading: 'ARKHE ECOSYSTEM',
+          surfaceDescriptions: {
+            core: 'Documents and evidence core',
+            govtech: 'Public compliance operations',
+          },
+        }}
+      />,
+    );
+
+    const trigger = container.querySelector('button[aria-label="Switch application"]');
+    expect(trigger).not.toBeNull();
+    act(() => {
+      trigger?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
+    const menu = container.querySelector('div[role="menu"][aria-label="Arkhe Ecosystem"]');
+    expect(menu).not.toBeNull();
+    expect(menu?.textContent).toContain('ARKHE ECOSYSTEM');
+    expect(menu?.textContent).toContain('Documents and evidence core');
+    expect(menu?.textContent).toContain('Public compliance operations');
+    expect(menu?.textContent).not.toContain('ECOSSISTEMA ARKHE');
+
+    const links = Array.from(container.querySelectorAll('a[role="menuitem"]'));
+    expect(links).toHaveLength(2);
+    expect(links.map((link) => link.getAttribute('href'))).toEqual([
+      'https://core.arkhe.example',
+      'https://govtech.arkhe.example',
+    ]);
+
+    const results = await axe.run(container);
+    expect(results.violations).toEqual([]);
   });
 });
 

@@ -6,6 +6,7 @@ import {
   type CockpitCopy,
   type CockpitCopyOverrides,
   cascade,
+  DEFAULT_COCKPIT_COPY,
   type Evidence,
   type GateBlockKind,
   type GateReason,
@@ -17,6 +18,7 @@ import {
   type ProofVerdictReasonCode,
   type ProofVerdictStatus,
   proofVerdict,
+  resolveCockpitCopy,
   TAU,
   type Tau,
   type TriadKind,
@@ -36,7 +38,17 @@ export type {
   Tau,
   TriadKind,
 };
-export { cascade, gateState, isTau, LAYERS, proofVerdict, TAU, triadState };
+export {
+  cascade,
+  DEFAULT_COCKPIT_COPY,
+  gateState,
+  isTau,
+  LAYERS,
+  proofVerdict,
+  resolveCockpitCopy,
+  TAU,
+  triadState,
+};
 
 const TAU_STYLE: Record<Tau, string> = {
   LEMMA: 'text-ck-lemma bg-ck-lemma/10 border-ck-lemma/40',
@@ -52,22 +64,25 @@ const TAU_STROKE: Record<Tau, string> = {
 };
 
 /** Emblema de estado epistêmico. O rótulo é sempre textual; a cor apenas reforça. */
-export function TauBadge({ tau, children }: { tau: Tau; children?: ReactNode }) {
+export function TauBadge({
+  tau,
+  children,
+  copy,
+}: {
+  tau: Tau;
+  children?: ReactNode;
+  copy?: CockpitCopyOverrides;
+}) {
+  const resolved = resolveCockpitCopy(copy);
   return (
     <span
       className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 font-ck-mono text-ck-meta ${TAU_STYLE[tau]}`}
     >
-      τ: {tau}
+      {resolved.tauPrefix} {resolved.tauLabels[tau]}
       {children ? <span className="text-ck-text-2">· {children}</span> : null}
     </span>
   );
 }
-
-const TRIAD_TITLE = {
-  integrity: 'Integridade',
-  authority: 'Autoridade',
-  availability: 'Disponibilidade',
-} as const;
 
 /**
  * Uma das três garantias independentes (integridade, autoridade, disponibilidade).
@@ -78,26 +93,28 @@ export function TriadGauge({
   need,
   tau,
   detail,
+  copy,
 }: {
-  kind: keyof typeof TRIAD_TITLE;
+  kind: TriadKind;
   have: number;
   need: number;
   tau: Tau;
   detail: string;
+  copy?: CockpitCopyOverrides;
 }) {
+  const resolved = resolveCockpitCopy(copy);
+  const title = resolved.triadTitles[kind];
   const state = triadState({ have, need, tau });
   const r = 34;
   const circumference = 2 * Math.PI * r;
   return (
     <section
       className="flex flex-col gap-3 rounded-lg border border-ck-border bg-ck-surface p-4"
-      aria-label={TRIAD_TITLE[kind]}
+      aria-label={title}
     >
       <div className="flex items-center justify-between gap-2">
-        <h3 className="m-0 font-ck-mono text-ck-label uppercase text-ck-muted">
-          {TRIAD_TITLE[kind]}
-        </h3>
-        <TauBadge tau={state.tau} />
+        <h3 className="m-0 font-ck-mono text-ck-label uppercase text-ck-muted">{title}</h3>
+        <TauBadge tau={state.tau} copy={copy} />
       </div>
       <div className="flex items-center gap-4">
         <svg
@@ -105,7 +122,7 @@ export function TriadGauge({
           height="84"
           viewBox="0 0 84 84"
           role="img"
-          aria-label={`${TRIAD_TITLE[kind]} ${state.label}, ${state.tau}`}
+          aria-label={`${title} ${state.label}, ${resolved.tauLabels[state.tau]}`}
         >
           <circle cx="42" cy="42" r={r} fill="none" className="stroke-ck-border" strokeWidth="8" />
           <circle
@@ -137,12 +154,19 @@ export function TriadGauge({
 }
 
 /** Pilha L0–L9 com nomes canônicos. Camada refutada bloqueia todas as superiores. */
-export function LayerStack({ states }: { states: Partial<Record<string, Tau>> }) {
+export function LayerStack({
+  states,
+  copy,
+}: {
+  states: Partial<Record<string, Tau>>;
+  copy?: CockpitCopyOverrides;
+}) {
+  const resolved = resolveCockpitCopy(copy);
   const rows = cascade(states as Record<string, unknown>)
     .slice()
     .reverse();
   return (
-    <ol className="m-0 flex list-none flex-col gap-1 p-0" aria-label="Pilha de camadas L0 a L9">
+    <ol className="m-0 flex list-none flex-col gap-1 p-0" aria-label={resolved.layerStackLabel}>
       {rows.map((row) => (
         <li
           key={row.id}
@@ -150,22 +174,22 @@ export function LayerStack({ states }: { states: Partial<Record<string, Tau>> })
         >
           <span className="w-8 font-ck-mono text-ck-label text-ck-muted">{row.id}</span>
           <span className={`flex-1 text-ck-body ${row.blockedBy ? 'text-ck-text-2' : ''}`}>
-            {row.name}
+            {resolved.layerNames[row.id] ?? row.name}
           </span>
           {row.authority ? (
             <Lock
               size={14}
               className="text-ck-muted"
               role="img"
-              aria-label="Camada com autoridade"
+              aria-label={resolved.authorityLayerLabel}
             />
           ) : null}
           {row.blockedBy ? (
             <span className="font-ck-mono text-ck-meta text-ck-refuted">
-              Bloqueada por {row.blockedBy}
+              {resolved.formatBlockedBy(row.blockedBy)}
             </span>
           ) : (
-            <TauBadge tau={row.tau} />
+            <TauBadge tau={row.tau} copy={copy} />
           )}
         </li>
       ))}
@@ -181,18 +205,30 @@ const STEP_GLYPH = {
 } as const;
 
 /** Etapas de verificação com veredito derivado; etapas desconhecidas permanecem pendentes. */
-export function ProofStepTree({ steps }: { steps: ProofStep[] }) {
+export function ProofStepTree({
+  steps,
+  copy,
+}: {
+  steps: ProofStep[];
+  copy?: CockpitCopyOverrides;
+}) {
+  const resolved = resolveCockpitCopy(copy);
   const verdict = proofVerdict(steps);
   const verdictTau = verdict.tau;
+  const formattedReason = verdict.reasonDetail
+    ? resolved.formatProofReason(verdict.reasonDetail)
+    : null;
   return (
     <section className="rounded-lg border border-ck-border bg-ck-surface p-4">
       <div
         className={`mb-4 flex flex-wrap items-center gap-3 rounded border px-3 py-2 ${TAU_STYLE[verdictTau]}`}
         role="status"
       >
-        <strong className="font-ck-mono text-ck-label">{verdict.verdict}</strong>
-        {verdict.reason ? (
-          <code className="font-ck-mono text-ck-label">{verdict.reason}</code>
+        <strong className="font-ck-mono text-ck-label">
+          {resolved.verdictLabels[verdict.verdict]}
+        </strong>
+        {formattedReason ? (
+          <code className="font-ck-mono text-ck-label">{formattedReason}</code>
         ) : null}
       </div>
       <ol className="m-0 flex list-none flex-col gap-2 p-0">
@@ -214,7 +250,9 @@ export function ProofStepTree({ steps }: { steps: ProofStep[] }) {
                   </span>
                   <span className="text-ck-body">{step.title}</span>
                   {step.optional ? (
-                    <span className="font-ck-mono text-ck-meta text-ck-muted">opcional</span>
+                    <span className="font-ck-mono text-ck-meta text-ck-muted">
+                      {resolved.optionalStepLabel}
+                    </span>
                   ) : null}
                 </div>
                 {step.detail ? (
@@ -237,13 +275,17 @@ export function FailClosedGate({
   label,
   evidence,
   onAction,
+  copy,
 }: {
   label: string;
   evidence: Evidence | null | undefined;
   onAction: () => void;
+  copy?: CockpitCopyOverrides;
 }) {
+  const resolved = resolveCockpitCopy(copy);
   const gate = gateState(evidence);
   const reasonId = useId();
+  const formattedReason = gate.reasonDetail ? resolved.formatGateReason(gate.reasonDetail) : null;
   return (
     <div
       className={`flex flex-wrap items-center gap-3 rounded-lg border p-3 ${gate.enabled ? 'border-ck-lemma/40 bg-ck-lemma/5' : 'border-ck-refuted/40 bg-ck-refuted/5'}`}
@@ -252,7 +294,7 @@ export function FailClosedGate({
         type="button"
         disabled={!gate.enabled}
         onClick={gate.enabled ? onAction : undefined}
-        aria-describedby={gate.reason ? reasonId : undefined}
+        aria-describedby={formattedReason ? reasonId : undefined}
         className={`inline-flex min-h-[44px] items-center gap-2 rounded border px-4 font-ck-mono text-ck-label ${gate.enabled ? 'border-ck-lemma bg-ck-lemma/15 text-ck-lemma' : 'border-ck-border bg-ck-canvas text-ck-muted'}`}
       >
         {gate.enabled ? (
@@ -262,14 +304,14 @@ export function FailClosedGate({
         )}
         {label}
       </button>
-      {gate.reason ? (
+      {formattedReason ? (
         <code id={reasonId} className="font-ck-mono text-ck-label text-ck-refuted">
-          {gate.reason}
+          {formattedReason}
         </code>
       ) : (
         <span className="inline-flex items-center gap-1 font-ck-mono text-ck-meta text-ck-muted">
           <HelpCircle size={12} aria-hidden="true" />
-          evidência presente
+          {resolved.evidencePresentLabel}
         </span>
       )}
     </div>

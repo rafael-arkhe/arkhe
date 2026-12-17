@@ -4,6 +4,7 @@ import { Grip, Landmark, LayoutGrid, ShieldCheck } from 'lucide-react';
 import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   type ArkheSurfaceId,
+  DEFAULT_SURFACE_DESCRIPTIONS,
   getArkheSurfaces,
   type SurfaceDescriptions,
   type SurfaceUrlOverrides,
@@ -19,6 +20,26 @@ export interface AppLauncherCopy {
 export type AppLauncherCopyOverrides = Partial<Omit<AppLauncherCopy, 'surfaceDescriptions'>> & {
   readonly surfaceDescriptions?: Partial<SurfaceDescriptions>;
 };
+
+export const DEFAULT_APP_LAUNCHER_COPY: Readonly<AppLauncherCopy> = Object.freeze({
+  triggerLabel: 'Alternar aplicativo',
+  menuLabel: 'Ecossistema Arkhe',
+  heading: 'ECOSSISTEMA ARKHE',
+  surfaceDescriptions: DEFAULT_SURFACE_DESCRIPTIONS,
+});
+
+export function resolveAppLauncherCopy(overrides?: AppLauncherCopyOverrides): AppLauncherCopy {
+  if (!overrides) return DEFAULT_APP_LAUNCHER_COPY;
+  return {
+    triggerLabel: overrides.triggerLabel ?? DEFAULT_APP_LAUNCHER_COPY.triggerLabel,
+    menuLabel: overrides.menuLabel ?? DEFAULT_APP_LAUNCHER_COPY.menuLabel,
+    heading: overrides.heading ?? DEFAULT_APP_LAUNCHER_COPY.heading,
+    surfaceDescriptions: {
+      ...DEFAULT_APP_LAUNCHER_COPY.surfaceDescriptions,
+      ...overrides.surfaceDescriptions,
+    },
+  };
+}
 
 export interface AppLauncherProps {
   current: ArkheSurfaceId;
@@ -156,10 +177,31 @@ export function resolveMenuKeyTransition(
  * Seletor compartilhado de aplicativos (grade 3x3) para alternar entre
  * Arkhe-Intra Core, Arkhe Enterprise e Arkhe GovTech.
  */
-export function AppLauncher({ current, urls }: AppLauncherProps) {
+export function AppLauncher({ current, urls, copy }: AppLauncherProps) {
+  const resolvedCopy = useMemo(
+    () => resolveAppLauncherCopy(copy),
+    [
+      copy,
+      copy?.triggerLabel,
+      copy?.menuLabel,
+      copy?.heading,
+      copy?.surfaceDescriptions?.core,
+      copy?.surfaceDescriptions?.enterprise,
+      copy?.surfaceDescriptions?.govtech,
+    ],
+  );
   const surfaces = useMemo(
-    () => getArkheSurfaces(urls),
-    [urls?.core, urls?.enterprise, urls?.govtech, urls],
+    () => getArkheSurfaces(urls, resolvedCopy.surfaceDescriptions),
+    [
+      urls?.core,
+      urls?.enterprise,
+      urls?.govtech,
+      urls,
+      resolvedCopy.surfaceDescriptions.core,
+      resolvedCopy.surfaceDescriptions.enterprise,
+      resolvedCopy.surfaceDescriptions.govtech,
+      resolvedCopy.surfaceDescriptions,
+    ],
   );
   const currentIndex = Math.max(
     0,
@@ -193,7 +235,12 @@ export function AppLauncher({ current, urls }: AppLauncherProps) {
     };
   }, [open]);
 
+  if (surfaces.length === 0) {
+    return null;
+  }
+
   function openMenuAt(index: number) {
+    if (surfaces.length === 0) return;
     const clamped = Math.max(0, Math.min(index, surfaces.length - 1));
     setActiveIndex(clamped);
     pendingFocusIndex.current = clamped;
@@ -248,7 +295,7 @@ export function AppLauncher({ current, urls }: AppLauncherProps) {
         ref={triggerRef}
         type="button"
         className="arkhe-launcher-btn"
-        aria-label="Alternar aplicativo"
+        aria-label={resolvedCopy.triggerLabel}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
@@ -262,10 +309,10 @@ export function AppLauncher({ current, urls }: AppLauncherProps) {
           id={menuId}
           className="arkhe-launcher-menu"
           role="menu"
-          aria-label="Ecossistema Arkhe"
+          aria-label={resolvedCopy.menuLabel}
           onKeyDown={handleMenuKeyDown}
         >
-          <div className="arkhe-launcher-heading">ECOSSISTEMA ARKHE</div>
+          <div className="arkhe-launcher-heading">{resolvedCopy.heading}</div>
           {surfaces.map((surface, index) => {
             const Icon = SURFACE_ICONS[surface.id];
             const isCurrent = surface.id === current;

@@ -23,14 +23,40 @@ export type ResolvedSurfaceUrls = Partial<Record<ArkheSurfaceId, string>>;
 
 export const SURFACES: readonly ArkheSurfaceId[] = Object.freeze(['core', 'enterprise', 'govtech']);
 
-export const DEFAULT_SURFACE_URLS: Readonly<Record<ArkheSurfaceId, string>> = Object.freeze({
-  core: 'http://127.0.0.1:3003',
-  enterprise: 'http://127.0.0.1:3004',
-  govtech: 'http://127.0.0.1:3012',
+export const DEFAULT_SURFACE_DESCRIPTIONS: Readonly<SurfaceDescriptions> = Object.freeze({
+  core: 'Núcleo de documentos e evidências',
+  enterprise: 'Governança e conformidade corporativa',
+  govtech: 'Conformidade e operações públicas',
 });
+
+const SURFACE_NAMES: Readonly<Record<ArkheSurfaceId, string>> = Object.freeze({
+  core: 'Arkhe-Intra Core',
+  enterprise: 'Arkhe Enterprise',
+  govtech: 'Arkhe GovTech',
+});
+
+const SURFACE_ENV_KEYS: Readonly<Record<ArkheSurfaceId, readonly [string, string]>> = Object.freeze(
+  {
+    core: ['NEXT_PUBLIC_ARKHE_CORE_URL', 'VITE_ARKHE_CORE_URL'],
+    enterprise: ['NEXT_PUBLIC_ARKHE_ENTERPRISE_URL', 'VITE_ARKHE_ENTERPRISE_URL'],
+    govtech: ['NEXT_PUBLIC_ARKHE_GOVTECH_URL', 'VITE_ARKHE_GOVTECH_URL'],
+  },
+);
 
 function trimTrailingSlash(url: string): string {
   return url.replace(/\/+$/, '');
+}
+
+function readConfiguredEnvUrl(nextKey: string, viteKey: string): string | undefined {
+  const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
+  const procEnv = proc?.env ?? {};
+  const metaEnv =
+    (import.meta as { env?: Record<string, string | undefined> }).env ??
+    ({} as Record<string, string | undefined>);
+  const candidate =
+    procEnv[nextKey] ?? procEnv[viteKey] ?? metaEnv[viteKey] ?? metaEnv[nextKey] ?? undefined;
+  const trimmed = candidate?.trim();
+  return trimmed ? trimmed : undefined;
 }
 
 /**
@@ -48,49 +74,38 @@ export function resolveSurfaceFromPathname(pathname: string): ArkheSurfaceId {
 }
 
 /**
- * Resolve as URLs base das três aplicações web independentes do ecossistema Arkhe.
- * Lê NEXT_PUBLIC_ARKHE_*_URL quando nenhum override explícito é informado.
+ * Resolve as URLs base das aplicações web configuradas do ecossistema Arkhe.
+ * Retorna apenas superfícies com override explícito ou variáveis de ambiente
+ * `NEXT_PUBLIC_ARKHE_*_URL` / `VITE_ARKHE_*_URL`.
  */
-export function resolveSurfaceUrls(
-  overrides: SurfaceUrlOverrides = {},
-): Record<ArkheSurfaceId, string> {
-  const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
-  const env = proc?.env ?? {};
-  return {
-    core: trimTrailingSlash(
-      overrides.core || env.NEXT_PUBLIC_ARKHE_CORE_URL || DEFAULT_SURFACE_URLS.core,
-    ),
-    enterprise: trimTrailingSlash(
-      overrides.enterprise ||
-        env.NEXT_PUBLIC_ARKHE_ENTERPRISE_URL ||
-        DEFAULT_SURFACE_URLS.enterprise,
-    ),
-    govtech: trimTrailingSlash(
-      overrides.govtech || env.NEXT_PUBLIC_ARKHE_GOVTECH_URL || DEFAULT_SURFACE_URLS.govtech,
-    ),
-  };
+export function resolveSurfaceUrls(overrides: SurfaceUrlOverrides = {}): ResolvedSurfaceUrls {
+  const resolved: ResolvedSurfaceUrls = {};
+  for (const id of SURFACES) {
+    const [nextKey, viteKey] = SURFACE_ENV_KEYS[id];
+    const override = overrides[id]?.trim();
+    const raw = override || readConfiguredEnvUrl(nextKey, viteKey);
+    if (raw) {
+      resolved[id] = trimTrailingSlash(raw);
+    }
+  }
+  return resolved;
 }
 
-export function getArkheSurfaces(overrides?: SurfaceUrlOverrides): readonly ArkheSurfaceLink[] {
+export function getArkheSurfaces(
+  overrides?: SurfaceUrlOverrides,
+  descriptions?: Partial<SurfaceDescriptions>,
+): readonly ArkheSurfaceLink[] {
   const urls = resolveSurfaceUrls(overrides);
-  return [
-    {
-      id: 'core',
-      name: 'Arkhe-Intra Core',
-      description: 'Núcleo de documentos e evidências',
-      href: urls.core,
-    },
-    {
-      id: 'enterprise',
-      name: 'Arkhe Enterprise',
-      description: 'Governança e conformidade corporativa',
-      href: urls.enterprise,
-    },
-    {
-      id: 'govtech',
-      name: 'Arkhe GovTech',
-      description: 'Conformidade e operações públicas',
-      href: urls.govtech,
-    },
-  ];
+  const links: ArkheSurfaceLink[] = [];
+  for (const id of SURFACES) {
+    const href = urls[id];
+    if (!href) continue;
+    links.push({
+      id,
+      name: SURFACE_NAMES[id],
+      description: descriptions?.[id] ?? DEFAULT_SURFACE_DESCRIPTIONS[id],
+      href,
+    });
+  }
+  return links;
 }
