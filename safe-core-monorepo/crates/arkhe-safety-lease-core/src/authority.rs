@@ -386,3 +386,242 @@ impl ProvisionalPermissionToken {
         unimplemented!("ProvisionalPermissionToken::verify_signature")
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_authority_token(
+        token_id: &str,
+        scope: &str,
+        epoch_id: u64,
+        issued_at: u64,
+        ttl_secs: u64,
+        ceiling: GraduatedStage,
+        sk: &SigningKey,
+    ) -> AuthorityToken {
+        let mut token = AuthorityToken {
+            token_id: token_id.into(),
+            subject_did: "did:arkhe:agent-01".into(),
+            capability_scope: scope.into(),
+            epoch_id,
+            issued_at_unix_secs: issued_at,
+            ttl_secs,
+            stage_ceiling: ceiling,
+            signer_key_id: String::new(),
+            verifying_key_hex: String::new(),
+            signature_hex: String::new(),
+        };
+        token.sign_with("authority-dist-v1", sk);
+        token
+    }
+
+    #[test]
+    fn authority_token_ed25519_verification_and_o1_individual_revocation_on_shm() {
+        let sk = SigningKey::from_bytes(&[0x51u8; 32]);
+        let mut trusted = HashMap::new();
+        trusted.insert("authority-dist-v1".to_string(), sk.verifying_key());
+
+        let now = 1_700_000_100;
+        let write_tok = sample_authority_token(
+            "tok-repo-write-1",
+            "repo_write",
+            7,
+            now,
+            60,
+            GraduatedStage::Throttled,
+            &sk,
+        );
+        let audit_tok = sample_authority_token(
+            "tok-read-audit-2",
+            "read_only_audit",
+            7,
+            now,
+            60,
+            GraduatedStage::SandboxHold,
+            &sk,
+        );
+
+        assert!(write_tok
+            .canonical_signing_bytes()
+            .starts_with(AUTHORITY_TOKEN_DOMAIN));
+
+        // Write live revocation table atomically to /dev/shm (fallback to temp_dir if unavailable)
+        let base_dir = if Path::new("/dev/shm").is_dir() {
+            PathBuf::from("/dev/shm")
+        } else {
+            std::env::temp_dir()
+        };
+        let table_path = base_dir.join(format!(
+            "arkhe-revocation-test-{}-{}.json",
+            std::process::id(),
+            now
+        ));
+        let bus = SharedMemoryRevocationBus::new(&table_path);
+
+        let mut table = LiveRevocationTable::new(7, now);
+        table.revoke("tok-repo-write-1");
+        table.sign_with("authority-dist-v1", &sk);
+        bus.write_table(&table).expect("atomic write to shm bus");
+
+        let loaded = bus
+            .read_verified_table(&trusted, Some(7))
+            .expect("verified live revocation table");
+        assert!(loaded.is_revoked("tok-repo-write-1"));
+        assert!(!loaded.is_revoked("tok-read-audit-2"));
+
+        // Revoked capability is rejected in O(1)
+        assert_eq!(
+            write_tok.verify_at(
+                &trusted,
+                Some(7),
+                Some("repo_write"),
+                Some(GraduatedStage::Nominal),
+                Some(&loaded),
+                now + 5,
+                5,
+            ),
+            Err(AuthorityError::TokenRevoked {
+                token_id: "tok-repo-write-1".into()
+            })
+        );
+
+        // Sibling capability remains operational on the same host
+        assert!(audit_tok
+            .verify_at(
+                &trusted,
+                Some(7),
+                Some("read_only_audit"),
+                Some(GraduatedStage::Nominal),
+                Some(&loaded),
+                now + 5,
+                5,
+            )
+            .is_ok());
+
+        // Stage ceiling exceeded fails closed
+        assert!(matches!(
+            audit_tok.verify_at(
+                &trusted,
+                Some(7),
+                Some("read_only_audit"),
+                Some(GraduatedStage::RollbackOnly),
+                Some(&loaded),
+                now + 5,
+                5,
+            ),
+            Err(AuthorityError::StageCeilingExceeded { .. })
+        ));
+
+        // Tampering with capability_scope invalidates Ed25519 signature
+        let mut tampered = audit_tok.clone();
+        tampered.capability_scope = "repo_write".into();
+        assert!(matches!(
+            tampered.verify_at(&trusted, Some(7), None, None, None, now + 5, 5),
+            Err(AuthorityError::InvalidSignature { .. })
+        ));
+
+        let _ = std::fs::remove_file(&table_path);
+    }
+
+    #[test]
+    fn graduated_response_enforces_step_bound_and_records_receipts() {
+        let mut machine = GraduatedResponse::new(GraduatedStage::Nominal);
+        assert_eq!(machine.current_stage(), GraduatedStage::Nominal);
+        assert_eq!(GraduatedStage::from_u8(4), Ok(GraduatedStage::Halt));
+        assert_eq!(GraduatedStage::from_u8(5), Err(AuthorityError::InvalidStage(5)));
+
+        // Direct jump 0 -> 2 MUST fail closed without mutating stage
+        assert!(!machine.can_transition(GraduatedStage::SandboxHold));
+        assert!(matches!(
+            machine.transition(GraduatedStage::SandboxHold, "skip_attempt", 100),
+            Err(AuthorityError::IllegalStageJump {
+                previous: GraduatedStage::Nominal,
+                attempted: GraduatedStage::SandboxHold,
+                prev_u8: 0,
+                next_u8: 2,
+            })
+        ));
+        assert_eq!(machine.current_stage(), GraduatedStage::Nominal);
+        assert!(machine.history().is_empty());
+
+        // Valid step-by-step escalation 0 -> 1 -> 2 -> 3 -> 4
+        let r1 = machine
+            .transition(GraduatedStage::Throttled, "metacognitive_drift", 101)
+            .expect("0 -> 1 allowed");
+        assert_eq!(r1.previous_stage, GraduatedStage::Nominal);
+        assert_eq!(r1.next_stage, GraduatedStage::Throttled);
+
+        machine
+            .transition(GraduatedStage::SandboxHold, "epistemic_uncertainty", 102)
+            .expect("1 -> 2 allowed");
+        machine
+            .transition(GraduatedStage::RollbackOnly, "recovery_failure", 103)
+            .expect("2 -> 3 allowed");
+
+        // Illegal de-escalation jump 3 -> 1 MUST fail closed
+        assert!(matches!(
+            machine.transition(GraduatedStage::Throttled, "premature_reset", 104),
+            Err(AuthorityError::IllegalStageJump { .. })
+        ));
+        assert_eq!(machine.current_stage(), GraduatedStage::RollbackOnly);
+
+        machine
+            .transition(GraduatedStage::Halt, "sustained_violation", 105)
+            .expect("3 -> 4 allowed");
+        assert_eq!(machine.current_stage(), GraduatedStage::Halt);
+        assert_eq!(machine.history().len(), 4);
+    }
+
+    #[test]
+    fn provisional_permission_token_epistemic_hold_is_fail_closed_until_ditl_or_expiry() {
+        let sk = SigningKey::from_bytes(&[0x61u8; 32]);
+        let mut trusted = HashMap::new();
+        trusted.insert("sidecar-v1".to_string(), sk.verifying_key());
+
+        let now = 1_700_000_200;
+        let mut token = ProvisionalPermissionToken::new_epistemic_hold(
+            "prov-tok-1",
+            "op-abc-123",
+            now,
+            30,
+            "verification_outcome_inconclusive",
+            GraduatedStage::SandboxHold,
+        );
+        token.sign_with("sidecar-v1", &sk);
+        assert!(token.verify_signature(&trusted).is_ok());
+
+        // EpistemicHold MUST block actuation fail-closed
+        assert_eq!(token.state, ProvisionalPermissionState::EpistemicHold);
+        assert!(!token.is_actuation_allowed(now + 5));
+        assert!(matches!(
+            token.verify_actuation_permitted(now + 5),
+            Err(AuthorityError::EpistemicHoldActive { .. })
+        ));
+
+        // Expired token MUST fail closed even if DITL approval arrives late
+        assert!(token.is_expired(now + 31));
+        assert_eq!(
+            token.approve_with_ditl("ab".repeat(32), now + 31),
+            Err(AuthorityError::ProvisionalTokenExpired)
+        );
+        assert!(!token.is_actuation_allowed(now + 31));
+
+        // Valid DITL approval before TTL permits actuation
+        let approval_hash = "cd".repeat(32);
+        token
+            .approve_with_ditl(approval_hash.clone(), now + 10)
+            .expect("DITL approval within TTL succeeds");
+        assert_eq!(token.state, ProvisionalPermissionState::Approved);
+        assert_eq!(token.ditl_approval_hash.as_deref(), Some(approval_hash.as_str()));
+        assert!(token.is_actuation_allowed(now + 15));
+        assert!(token.verify_actuation_permitted(now + 15).is_ok());
+
+        // After TTL expires, even an approved provisional token fails closed
+        assert!(!token.is_actuation_allowed(now + 31));
+        assert_eq!(
+            token.verify_actuation_permitted(now + 31),
+            Err(AuthorityError::ProvisionalTokenExpired)
+        );
+    }
+}
