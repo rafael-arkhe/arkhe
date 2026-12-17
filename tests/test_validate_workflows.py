@@ -487,3 +487,150 @@ def test_yaml_syntax_and_empty_workflow_cannot_be_baselined(tmp_path: Path) -> N
     assert proc.returncode == 1
     assert "empty-workflow" in proc.stdout
     assert "yaml-syntax" in proc.stdout
+
+
+def test_extract_checkout_path_handles_static_and_dynamic_inputs() -> None:
+    mod = _load_validator_module()
+
+    assert (
+        mod.extract_checkout_path(
+            {
+                "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+                "with": {"path": ".adversarial-harness-tools"},
+            }
+        )
+        == ".adversarial-harness-tools"
+    )
+    assert (
+        mod.extract_checkout_path(
+            {
+                "uses": "actions/checkout@v4",
+                "with": {"path": "./external/arkhe/"},
+            }
+        )
+        == "external/arkhe"
+    )
+    assert (
+        mod.extract_checkout_path(
+            {
+                "uses": "actions/checkout",
+                "with": {"path": "source"},
+            }
+        )
+        == "source"
+    )
+    # Dynamic expressions, non-checkout actions, missing/root/escaping paths return None.
+    assert (
+        mod.extract_checkout_path(
+            {
+                "uses": "actions/checkout@v4",
+                "with": {"path": "${{ inputs.checkout_dir }}"},
+            }
+        )
+        is None
+    )
+    assert (
+        mod.extract_checkout_path(
+            {
+                "uses": "actions/setup-python@v5",
+                "with": {"path": "tools"},
+            }
+        )
+        is None
+    )
+    assert mod.extract_checkout_path({"uses": "actions/checkout@v4"}) is None
+    assert (
+        mod.extract_checkout_path({"uses": "actions/checkout@v4", "with": {"path": "."}}) is None
+    )
+    assert (
+        mod.extract_checkout_path({"uses": "actions/checkout@v4", "with": {"path": "../escape"}})
+        is None
+    )
+
+
+def test_sparse_checkout_script_not_flagged_as_missing(tmp_path: Path) -> None:
+    mod = _load_validator_module()
+
+    ok_wf = tmp_path / ".github" / "workflows" / "sparse-ok.yml"
+    _write(
+        ok_wf,
+        """
+name: Sparse Checkout OK
+on: [push]
+jobs:
+  harness:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Sparse checkout tools
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: rafael-arkhe/arkhe
+          path: .adversarial-harness-tools
+          sparse-checkout: tools/adversarial_harness
+      - name: Checkout external repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: rafael-arkhe/arkhe
+          path: external/arkhe
+      - name: Run sparse-checked-out script
+        run: python3 .adversarial-harness-tools/tools/adversarial_harness/run_harness.py
+      - name: Run inside checked-out working directory
+        working-directory: external/arkhe/lean-llm-agi
+        run: echo ok
+""".lstrip(),
+    )
+
+    findings = mod.validate_workflow_file(tmp_path, ok_wf)
+    assert not [f for f in findings if f.rule in {"missing-script", "missing-working-directory"}]
+
+    proc_ok = subprocess.run(
+        [sys.executable, str(SCRIPT_PATH), "--repo-root", str(tmp_path), "--skip-actionlint"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_ok.returncode == 0, proc_ok.stdout + proc_ok.stderr
+
+    # Genuine missing scripts, scripts run before checkout, and scripts in other jobs must fail.
+    bad_wf = tmp_path / ".github" / "workflows" / "sparse-bad.yml"
+    _write(
+        bad_wf,
+        """
+name: Sparse Checkout Bad
+on: [push]
+jobs:
+  ordered:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run before checkout
+        run: python3 .i18n-kit/bin/early.py
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: rafael-arkhe/arkhe-chain
+          path: .i18n-kit
+      - name: Run genuine missing script outside checkout prefix
+        run: python3 scripts/definitely_missing.py
+  other_job:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run without checkout in this job
+        run: node .i18n-kit/packages/i18n-kit/bin/arkhe-i18n.mjs
+""".lstrip(),
+    )
+
+    bad_findings = mod.validate_workflow_file(tmp_path, bad_wf)
+    missing_msgs = [f.message for f in bad_findings if f.rule == "missing-script"]
+    assert any(".i18n-kit/bin/early.py" in m for m in missing_msgs)
+    assert any("scripts/definitely_missing.py" in m for m in missing_msgs)
+    assert any(".i18n-kit/packages/i18n-kit/bin/arkhe-i18n.mjs" in m for m in missing_msgs)
+
+    proc_fail = subprocess.run(
+        [sys.executable, str(SCRIPT_PATH), "--repo-root", str(tmp_path), "--skip-actionlint"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_fail.returncode == 1
+    assert "scripts/definitely_missing.py" in proc_fail.stdout
+
