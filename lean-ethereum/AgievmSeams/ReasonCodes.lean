@@ -63,6 +63,10 @@ inductive ReasonCode where
   | REJECTED_MISSING_TEE_ATTESTATION
   | REJECTED_INVALID_TEE_ATTESTATION
   | REJECTED_INVALID_ZK_PROOF
+  -- Códigos do Seam S7 e estado terminal de curto-circuito G_FAIL
+  | G_FAIL
+  | REJECTED_SEAM_S7_MISSING
+  | REJECTED_SEAM_S7_FAILED
   deriving Repr, DecidableEq, BEq
 
 /-- Retorna `true` se e somente se o código autoriza a execução de `IChatModel.chat`. -/
