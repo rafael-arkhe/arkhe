@@ -4,15 +4,17 @@
 export const TAU = Object.freeze(['LEMMA', 'CONJECTURE', 'REFUTED', 'PENDING'] as const);
 export type Tau = (typeof TAU)[number];
 
+export type LayerId = 'L0' | 'L1' | 'L2' | 'L3' | 'L4' | 'L5' | 'L6' | 'L7' | 'L8' | 'L9';
+
 export interface LayerDefinition {
-  readonly id: string;
+  readonly id: LayerId;
   readonly name: string;
   readonly authority: boolean;
 }
 
 export interface LayerRow extends LayerDefinition {
   readonly tau: Tau;
-  readonly blockedBy: string | null;
+  readonly blockedBy: LayerId | null;
 }
 
 export type ProofStepStatus = 'pass' | 'fail' | 'pending' | 'skipped';
@@ -25,10 +27,21 @@ export interface ProofStep {
   readonly optional?: boolean;
 }
 
+export type ProofVerdictReasonCode = 'step-failed' | 'no-steps' | 'steps-missing';
+
+export interface ProofVerdictReasonParams {
+  readonly stepId?: string;
+  readonly stepTitle?: string;
+  readonly missingIds?: readonly string[];
+  readonly missingTitles?: readonly string[];
+}
+
 export interface ProofVerdictResult {
   readonly verdict: 'Verified' | 'Rejected' | 'Incomplete';
   readonly tau: Tau;
   readonly reason: string | null;
+  readonly reasonCode: ProofVerdictReasonCode | null;
+  readonly reasonParams: ProofVerdictReasonParams | null;
 }
 
 export interface Evidence {
@@ -37,9 +50,17 @@ export interface Evidence {
   readonly detail?: string;
 }
 
+export type GateReasonCode = 'evidence-missing' | 'incomplete' | 'refuted' | 'pending';
+
+export interface GateReasonParams {
+  readonly detail?: string;
+}
+
 export interface GateState {
   readonly enabled: boolean;
   readonly reason: string | null;
+  readonly reasonCode: GateReasonCode | null;
+  readonly reasonParams: GateReasonParams | null;
 }
 
 export interface TriadState {

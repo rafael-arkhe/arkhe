@@ -1,3 +1,5 @@
+import type { MessageCatalog } from '../i18n/types';
+
 export type ArkheSurfaceId = 'core' | 'enterprise' | 'govtech';
 
 export interface ArkheSurfaceLink {
@@ -7,10 +9,22 @@ export interface ArkheSurfaceLink {
   readonly href: string;
 }
 
+export type ResolvedSurfaceUrls = Record<ArkheSurfaceId, string | null>;
+
 export interface SurfaceUrlOverrides {
-  core?: string;
-  enterprise?: string;
-  govtech?: string;
+  core?: string | null;
+  enterprise?: string | null;
+  govtech?: string | null;
+}
+
+export interface ResolveSurfaceUrlsOptions {
+  readonly allowLocalhostFallback?: boolean;
+  readonly hostname?: string;
+  readonly env?: Readonly<Record<string, string | undefined>>;
+}
+
+export interface GetArkheSurfacesOptions extends ResolveSurfaceUrlsOptions {
+  readonly surfaces?: MessageCatalog['surfaces'];
 }
 
 export const SURFACES: readonly ArkheSurfaceId[] = Object.freeze(['core', 'enterprise', 'govtech']);
