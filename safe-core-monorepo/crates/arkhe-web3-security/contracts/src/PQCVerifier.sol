@@ -108,22 +108,25 @@ contract PQCVerifier {
     }
 
     /// @notice Verifies the classical (ECDSA) half of a hybrid signature.
-    /// @dev Real, standard `ecrecover`. The audited prior version referenced a
-    /// `verifyEd25519` function that was never implemented; this verifies ECDSA
-    /// instead, since that's what the EVM can actually check natively — see the
-    /// contract-level NatSpec for why Ed25519 isn't verified on-chain either.
+    /// @dev Enforces canonical EIP-2 low-`s` (`1 <= s <= SECP256K1_HALF_N`) and
+    /// `v in {27, 28}` via `_recoverCanonical` before calling `ecrecover`. The audited
+    /// prior version referenced a `verifyEd25519` function that was never implemented;
+    /// this verifies ECDSA instead, since that's what the EVM can actually check
+    /// natively — see the contract-level NatSpec for why Ed25519 isn't verified
+    /// on-chain either.
     function verifyClassical(bytes32 messageHash, uint8 v, bytes32 r, bytes32 s, address expectedSigner)
         public
         pure
         returns (bool)
     {
-        address recovered = ecrecover(messageHash, v, r, s);
+        address recovered = _recoverCanonical(messageHash, v, r, s);
         return recovered != address(0) && recovered == expectedSigner;
     }
 
-    /// @notice Verifies a hybrid signature: the classical half on-chain via ECDSA, and
-    /// the PQC half via an oracle attestation (also an ECDSA signature, from
-    /// `authorizedOracle`) over `keccak256(abi.encode(messageHash, mlDsaPubKeyCommitment))`.
+    /// @notice Verifies a hybrid signature: the classical half on-chain via canonical
+    /// EIP-2 ECDSA, and the PQC half via an oracle attestation (also a canonical ECDSA
+    /// signature, from `authorizedOracle`) over
+    /// `computeAttestationHash(account, messageHash, mlDsaPubKeyCommitment)`.
     /// Both must be valid, matching the hybrid posture in `arkhe-crypto-pqc`: breaking
     /// either half alone is not enough to pass this check.
     function verifyHybrid(
@@ -143,8 +146,8 @@ contract PQCVerifier {
             revert ClassicalSignatureInvalid();
         }
 
-        bytes32 attestationHash = keccak256(abi.encode(messageHash, acct.mlDsaPubKeyCommitment));
-        address recoveredOracle = ecrecover(attestationHash, oracleV, oracleR, oracleS);
+        bytes32 attestationHash = computeAttestationHash(account, messageHash, acct.mlDsaPubKeyCommitment);
+        address recoveredOracle = _recoverCanonical(attestationHash, oracleV, oracleR, oracleS);
         if (recoveredOracle == address(0) || recoveredOracle != authorizedOracle) {
             revert OracleAttestationInvalid();
         }
