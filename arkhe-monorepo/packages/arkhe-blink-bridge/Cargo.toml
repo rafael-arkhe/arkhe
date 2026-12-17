@@ -14,7 +14,7 @@ sha3 = { workspace = true }
 # crate de rede real arkhe-p2p (libp2p 0.56.0 pinado, auditoria blocos 1054-1056).
 # Dep de caminho entre crates do MESMO workspace — nenhuma dependencia externa NOVA.
 # O cofre passa a guardar a identidade (chave) e a verificar PeerId + assinatura.
-arkhe-p2p = { path = "../arkhe-p2p" }
+arkhe-cathedral-p2p = { path = "../arkhe-p2p" }
 
 [lints]
 workspace = true
