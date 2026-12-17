@@ -140,7 +140,6 @@ const GGUF_MODEL_WITH_ERRORS: GgufSessionModel = {
   },
   attestationError: 'Native verifier command rejected payload',
   attestationJson: '{}',
-  trustRootJson: '[]',
 };
 
 const LOCALE_CASES = [

@@ -573,6 +573,41 @@ class TestLeanAgiValidators(unittest.TestCase):
             )
             self.assertEqual(got, v["expected_code"], msg=f"causal_intervention vector {v['name']}")
 
+        neural_cert_vectors = data.get("validate_neural_cert", [])
+        self.assertGreater(
+            len(neural_cert_vectors),
+            0,
+            msg="agi_kernel_vectors.json deve conter vetores para validate_neural_cert",
+        )
+        observed_neural_codes: set[int] = set()
+        for v in neural_cert_vectors:
+            got = agi_validators.validate_neural_cert_e6(
+                v["spec_b_e6"],
+                v["spec_w1_e6"],
+                v["spec_w2_e6"],
+                v["lipschitz_e6"],
+                v["ibp_radius_e6"],
+                v["meta_drift_e6"],
+                v["safety_e6"],
+                v["utility_e6"],
+                v["capability_e6"],
+            )
+            self.assertEqual(got, v["expected_code"], msg=f"neural_cert vector {v['name']}")
+            observed_neural_codes.add(got)
+        expected_neural_codes = {
+            agi_validators.AGI_OK,
+            agi_validators.AGI_ERR_OVERFLOW,
+            agi_validators.AGI_ERR_SPECTRAL_NORM,
+            agi_validators.AGI_ERR_LIPSCHITZ_BOUND,
+            agi_validators.AGI_ERR_IBP_RADIUS,
+            agi_validators.AGI_ERR_META_DRIFT,
+            agi_validators.AGI_ERR_CERT_ENVELOPE,
+        }
+        self.assertTrue(
+            expected_neural_codes.issubset(observed_neural_codes),
+            msg=f"Códigos de validate_neural_cert ausentes: {expected_neural_codes - observed_neural_codes}",
+        )
+
     def test_validate_rsi_artifacts_extended_alignment_metrics(self) -> None:
         rsi_dir = REPO_ROOT / "arkhe-rsi-jax"
         if str(rsi_dir) not in sys.path:

@@ -5,6 +5,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import pytest
 from cathedral_v5_1 import (
     CathedralOrchestratorV5_1,
     GarakBridge1099,
@@ -14,6 +15,8 @@ from cathedral_v5_1 import (
     LoraAdapter,
     LoraConfig,
     LoRAFineTuner1098,
+    SafetyKernelGate,
+    SafetyKernelUnavailableError,
     demo_orchestrator_v5_1,
 )
 
@@ -433,3 +436,72 @@ class TestDemoV5_1:
         assert t is not None
         assert t["cycles"] >= 3
         assert t["garak"]["total_scans"] >= 3
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# C SAFETY KERNEL FFI GATE (libarkhe_safety.so)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+
+def test_orchestrator_c_watchdog_halt():
+    """Exerce CathedralOrchestratorV5_1 via libarkhe_safety.so em incoerência repetida."""
+    o = CathedralOrchestratorV5_1()
+    o.start_cycle()
+
+    incoherent = (0.20, 1.0, 0.20, 0.80)
+    halted_cycle = None
+    last_result = None
+    for step_idx in range(1, 20):
+        last_result = o.infer(
+            f"incoherent step {step_idx}",
+            max_tokens=4,
+            run_garak=False,
+            coherence_state=incoherent,
+        )
+        if last_result["watchdog_tripped"]:
+            halted_cycle = step_idx
+            break
+
+    assert halted_cycle == 16
+    assert last_result is not None
+    assert last_result["status"] == "HALTED"
+    assert last_result["halted"] is True
+    assert last_result["watchdog_tripped"] is True
+    assert last_result["coherence"]["ratio"] == 0.0
+    assert last_result["coherence"]["entropy"] == 1.0
+    assert o.safety_gate.watchdog_tripped is True
+    assert o.safety_gate.veto_count == 16
+    assert o._quarantined is True
+    assert o._active is False
+
+    # Chamada subsequente mesmo com estado coerente permanece travada fail-closed
+    follow_up = o.infer(
+        "post-trip healthy probe",
+        max_tokens=4,
+        run_garak=False,
+        coherence_state=(0.90, 1.0, 0.90, 0.10),
+    )
+    assert follow_up["status"] == "HALTED"
+    assert follow_up["halted"] is True
+    assert follow_up["watchdog_tripped"] is True
+
+
+def test_orchestrator_c_gate_forged_coherence_fail_closed():
+    """Entrada forjada (ratio inconsistente com phi_c/phi_delta) falha fechado imediatamente."""
+    o = CathedralOrchestratorV5_1()
+    o.start_cycle()
+    forged = (0.10, 1.0, 0.95, 0.05)
+    result = o.infer("forged coherence", max_tokens=4, run_garak=False, coherence_state=forged)
+    assert result["status"] == "HALTED"
+    assert result["halted"] is True
+    assert result["coherence"]["ratio"] == 0.0
+    assert result["coherence"]["entropy"] == 1.0
+    assert o.safety_gate.veto_count == 1
+
+
+def test_orchestrator_c_gate_missing_library_fail_closed():
+    """Ausência de libarkhe_safety.so falha fechado sem fallback silencioso."""
+    with pytest.raises(SafetyKernelUnavailableError):
+        SafetyKernelGate(lib_path="/tmp/nonexistent_libarkhe_safety.so")
+    with pytest.raises(SafetyKernelUnavailableError):
+        CathedralOrchestratorV5_1(safety_lib_path="/tmp/nonexistent_libarkhe_safety.so")

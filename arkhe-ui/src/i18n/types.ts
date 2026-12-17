@@ -721,9 +721,16 @@ export interface MessageCatalog {
       readonly browserFallbackDescription: string;
       readonly browserFallbackBadge: string;
       readonly statusVerified: string;
+      readonly statusStale: string;
       readonly statusHeaderValid: string;
       readonly statusAttention: string;
       readonly statusFailed: string;
+      readonly dialogFilterName: string;
+      readonly clearModelsButton: string;
+      readonly clearModelsAriaLabel: string;
+      readonly removeModelAriaLabel: (modelName: string) => string;
+      readonly staleBannerText: string;
+      readonly reverifyNowButton: string;
       readonly copyDigestButton: string;
       readonly copiedDigestButton: string;
       readonly headerVersionBadge: (version: number, tensors: number) => string;
@@ -816,6 +823,7 @@ export interface MessageCatalog {
       readonly devLocalDescription: string;
     };
     readonly defaultCustomDescription: string;
+    readonly defaultSessionDescription: string;
     readonly defaultImportedName: string;
     readonly notices: {
       readonly storageUnavailable: string;
@@ -838,6 +846,10 @@ export interface MessageCatalog {
       readonly invalidProfile: string;
       readonly validating: string;
       readonly manageButton: string;
+      readonly sessionOnlyBadge: string;
+      readonly savePermanentlyButton: string;
+      readonly switchBackButton: string;
+      readonly sessionScopeNote: string;
     };
     readonly drawer: {
       readonly title: string;

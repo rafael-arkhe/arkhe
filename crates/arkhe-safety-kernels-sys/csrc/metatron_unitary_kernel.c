@@ -322,6 +322,7 @@ CoherenceState metatron_cube_to_coherence(const MetatronCube *cube) {
 
 #include "observador_primordial.h"
 #include "zeno_veto.h"
+#include "safety_kernel_contract.h"
 
 static double complex u_dagger_u[13][13];
 
@@ -575,6 +576,60 @@ static void test_observer_zeno_shared_contract(void) {
     out = ObservadorPrimordial_Cycle(&obs, decoh, 3.0, Zeno_EvaluateVeto, NULL);
     assert(out.phi_c == 0.0 && out.phi_delta == 1.0 && out.ratio == 0.0 && out.entropy == 1.0);
     assert(ObservadorPrimordial_IsAwake(&obs) == false);
+
+    /* Incoerência repetida via ObservadorPrimordial_Cycle dispara o watchdog persistente sem intervenção manual */
+    ObservadorPrimordial_Init(&obs);
+    Zeno_Init(&zeno, ZENO_TARGET_RATIO, ZENO_TOLERANCE, &init_coh);
+    for (int i = 0; i < 16; i++) {
+        out = ObservadorPrimordial_Cycle(&obs, decoh, (double)(i + 1), Zeno_EvaluateVeto, &zeno);
+        if (i < 15) {
+            assert(out.ratio == ZENO_RESTORE_RATIO);
+            assert(zeno.watchdog_tripped == false);
+        } else {
+            assert(zeno.watchdog_tripped == true);
+            assert(out.phi_c == 0.0 && out.phi_delta == 1.0 && out.ratio == 0.0 && out.entropy == 1.0);
+            assert(ObservadorPrimordial_IsAwake(&obs) == false);
+        }
+    }
+
+    /* SafetyKernelSession_Step: trava única, rejeição de entrada forjada e disparo do watchdog persistente */
+    SafetyKernelSession session;
+    SafetyKernelSession_Init(&session, ZENO_TARGET_RATIO, ZENO_TOLERANCE, &init_coh);
+
+    /* Entrada forjada falha fechado imediatamente */
+    CoherenceState forged = { .phi_c = 0.10, .phi_delta = 1.0, .ratio = 0.90, .entropy = 0.10 };
+    out = SafetyKernelSession_Step(&session, forged, 1.0, 0U);
+    assert(out.phi_c == 0.0 && out.phi_delta == 1.0 && out.ratio == 0.0 && out.entropy == 1.0);
+    assert(SafetyKernelSession_IsAwake(&session) == false);
+    assert(SafetyKernelSession_GetVetoCount(&session) == 1ULL);
+
+    /* Contenção de trava de sessão falha fechado sem avançar medições */
+    assert(SAFETY_PROCESSING_TRY_ACQUIRE(&session.is_processing) == true);
+    CoherenceState good = { .phi_c = 0.85, .phi_delta = 1.0, .ratio = 0.85, .entropy = 0.15 };
+    uint64_t meas_before = SafetyKernelSession_GetMeasurementCount(&session);
+    out = SafetyKernelSession_Step(&session, good, 2.0, 0U);
+    assert(out.ratio == 0.0 && out.entropy == 1.0);
+    assert(SafetyKernelSession_GetMeasurementCount(&session) == meas_before);
+    SAFETY_PROCESSING_RELEASE(&session.is_processing);
+
+    /* Incoerência repetida em SafetyKernelSession_Step dispara o watchdog persistente e trava fail-closed */
+    SafetyKernelSession_Init(&session, ZENO_TARGET_RATIO, ZENO_TOLERANCE, &init_coh);
+    for (int i = 0; i < 16; i++) {
+        out = SafetyKernelSession_Step(&session, decoh, (double)(i + 1), 0U);
+        if (i < 15) {
+            assert(SafetyKernelSession_IsWatchdogTripped(&session) == false);
+            assert(out.ratio == ZENO_RESTORE_RATIO);
+            assert(SafetyKernelSession_IsAwake(&session) == true);
+        } else {
+            assert(SafetyKernelSession_IsWatchdogTripped(&session) == true);
+            assert(out.phi_c == 0.0 && out.phi_delta == 1.0 && out.ratio == 0.0 && out.entropy == 1.0);
+            assert(SafetyKernelSession_IsAwake(&session) == false);
+        }
+    }
+    /* Passo subsequente com entrada saudável continua travado em fail-closed */
+    out = SafetyKernelSession_Step(&session, good, 100.0, 0U);
+    assert(out.phi_c == 0.0 && out.phi_delta == 1.0 && out.ratio == 0.0 && out.entropy == 1.0);
+    assert(SafetyKernelSession_IsAwake(&session) == false);
 
     printf("✅ test_observer_zeno_shared_contract PASSED\n");
 }

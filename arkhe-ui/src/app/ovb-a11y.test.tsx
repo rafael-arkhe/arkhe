@@ -765,11 +765,15 @@ describe('OvbVerifierPanel batch triage accessibility contracts (SC 4.1.2, 2.1.1
     expect(queuePanel?.querySelector('[role="tablist"]')).toBeNull();
     expect(queuePanel?.querySelector('[role="tab"]')).toBeNull();
 
-    // Both filter bars render as native <fieldset data-slot="segmented-control">
+    // Unified filter bar renders as a single native <fieldset data-slot="segmented-control">
     const filterFieldsets = queuePanel?.querySelectorAll('fieldset[data-slot="segmented-control"]');
-    expect(filterFieldsets?.length).toBe(2);
+    expect(filterFieldsets?.length).toBe(1);
+    expect(queuePanel?.querySelectorAll('input[type="search"]').length).toBe(1);
+    expect(queuePanel?.querySelector('[data-testid="ovb-history-triage"]')).toBeNull();
+    expect(queuePanel?.querySelector('[data-testid="ovb-filter-tab-all"]')).toBeNull();
+    expect(queuePanel?.querySelector('[data-testid="ovb-history-search"]')).toBeNull();
 
-    // Neither action button sits inside any filter <fieldset>
+    // Neither action button sits inside the filter <fieldset>
     const exportSarifBtn = container.querySelector<HTMLButtonElement>(
       '[data-testid="btn-export-batch-sarif"]',
     );
@@ -781,15 +785,11 @@ describe('OvbVerifierPanel batch triage accessibility contracts (SC 4.1.2, 2.1.1
     expect(exportSarifBtn?.closest('fieldset')).toBeNull();
     expect(clearHistoryBtn?.closest('fieldset')).toBeNull();
 
-    // Primary and secondary segmented filter items expose aria-pressed
+    // Segmented filter items expose aria-pressed
     const allFilterBtn = container.querySelector<HTMLButtonElement>(
       '[data-testid="batch-filter-all"]',
     );
-    const historyAllBtn = container.querySelector<HTMLButtonElement>(
-      '[data-testid="ovb-filter-tab-all"]',
-    );
     expect(allFilterBtn?.getAttribute('aria-pressed')).toBe('true');
-    expect(historyAllBtn?.getAttribute('aria-pressed')).toBe('true');
 
     const axeResults = await axe.run(container, {
       runOnly: {
