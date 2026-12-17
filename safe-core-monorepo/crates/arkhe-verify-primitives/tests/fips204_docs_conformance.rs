@@ -64,6 +64,7 @@ fn docs_fips204_contextos_matches_canonical_registry() {
 fn default_manifests_never_enable_legacy_fips204_context_audit() {
     let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let manifests = [
+        "safe-core-monorepo/crates/arkhe-pqc-core/Cargo.toml",
         "safe-core-monorepo/crates/arkhe-verify-wasm/Cargo.toml",
         "safe-core-monorepo/crates/arkhe-verify/Cargo.toml",
         "safe-core-monorepo/crates/arkhe-verify-primitives/Cargo.toml",

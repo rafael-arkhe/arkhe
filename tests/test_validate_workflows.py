@@ -212,3 +212,486 @@ jobs:
 
     findings = mod.validate_workflow_file(tmp_path, wf)
     assert not [f for f in findings if f.rule == "missing-cargo-path-dependency"]
+
+
+def test_baseline_v1_and_v2_parsing_and_validation(tmp_path: Path) -> None:
+    import json
+
+    import pytest
+
+    mod = _load_validator_module()
+
+    v1_path = tmp_path / "baseline-v1.json"
+    _write(
+        v1_path,
+        json.dumps(
+            {
+                "schema_version": 1,
+                "repository": "test-repo",
+                "entries": [
+                    ".github/workflows/ci.yml|missing-script|Job 'ci' references missing local script 'a.py'."
+                ],
+            }
+        ),
+    )
+    v1_entries = mod.load_baseline(v1_path)
+    assert len(v1_entries) == 1
+    fp_v1 = next(iter(v1_entries))
+    assert v1_entries[fp_v1].fingerprint == fp_v1
+    assert v1_entries[fp_v1].expires_at is None
+    assert not mod.is_entry_expired(v1_entries[fp_v1])
+
+    v2_path = tmp_path / "baseline-v2.json"
+    _write(
+        v2_path,
+        json.dumps(
+            {
+                "schema_version": 2,
+                "repository": "test-repo",
+                "entries": [
+                    {
+                        "fingerprint": ".github/workflows/ci.yml|missing-script|Job 'ci' references missing local script 'a.py'.",
+                        "owner": "@rafael-arkhe",
+                        "reason": "Deferred cleanup during release.",
+                        "expires_at": "2099-01-01",
+                    }
+                ],
+            }
+        ),
+    )
+    v2_entries = mod.load_baseline(v2_path)
+    assert len(v2_entries) == 1
+    entry = next(iter(v2_entries.values()))
+    assert entry.owner == "@rafael-arkhe"
+    assert entry.reason == "Deferred cleanup during release."
+    assert entry.expires_at == "2099-01-01"
+    assert not mod.is_entry_expired(entry)
+
+    invalid_v2 = tmp_path / "baseline-invalid.json"
+    _write(
+        invalid_v2,
+        json.dumps(
+            {
+                "schema_version": 2,
+                "entries": [
+                    {
+                        "fingerprint": "fp",
+                        "owner": "@rafael-arkhe",
+                        "reason": "Missing valid date",
+                        "expires_at": "not-a-date",
+                    }
+                ],
+            }
+        ),
+    )
+    with pytest.raises(ValueError, match="expires_at"):
+        mod.load_baseline(invalid_v2)
+
+
+def test_stale_baseline_entry_rejected_and_reported(tmp_path: Path) -> None:
+    import json
+
+    wf = tmp_path / ".github" / "workflows" / "ok.yml"
+    _write(
+        wf,
+        """
+name: OK
+on: [push]
+jobs:
+  ok:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ok
+""".lstrip(),
+    )
+    stale_fp = ".github/workflows/ok.yml|missing-script|Job 'ok' references missing local script 'gone.py'."
+    baseline = tmp_path / ".github" / "workflow-lint-baseline.json"
+    _write(
+        baseline,
+        json.dumps(
+            {
+                "schema_version": 2,
+                "repository": "test-repo",
+                "entries": [
+                    {
+                        "fingerprint": stale_fp,
+                        "owner": "@rafael-arkhe",
+                        "reason": "Fixed in prior PR",
+                        "expires_at": "2099-01-01",
+                    }
+                ],
+            }
+        ),
+    )
+    report_path = tmp_path / "report.json"
+
+    proc_fail = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT_PATH),
+            "--repo-root",
+            str(tmp_path),
+            "--baseline",
+            str(baseline),
+            "--fail-on-stale-baseline",
+            "true",
+            "--report-out",
+            str(report_path),
+            "--skip-actionlint",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_fail.returncode == 1
+    assert "stale baseline" in proc_fail.stdout.lower()
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["stale_baseline_entries"] == [stale_fp]
+    assert report["expired_baseline_entries"] == []
+
+    # With --fail-on-stale-baseline false, stale entries emit a notice without failing.
+    proc_notice = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT_PATH),
+            "--repo-root",
+            str(tmp_path),
+            "--baseline",
+            str(baseline),
+            "--fail-on-stale-baseline",
+            "false",
+            "--skip-actionlint",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_notice.returncode == 0
+
+
+def test_expired_baseline_entry_rejected_and_reported(tmp_path: Path) -> None:
+    import json
+
+    wf = tmp_path / ".github" / "workflows" / "missing.yml"
+    _write(
+        wf,
+        """
+name: Missing
+on: [push]
+jobs:
+  run_script:
+    runs-on: ubuntu-latest
+    steps:
+      - run: python3 scripts/missing.py
+""".lstrip(),
+    )
+    fp = ".github/workflows/missing.yml|missing-script|Job 'run_script' references missing local script 'scripts/missing.py'."
+    baseline = tmp_path / ".github" / "workflow-lint-baseline.json"
+    _write(
+        baseline,
+        json.dumps(
+            {
+                "schema_version": 2,
+                "repository": "test-repo",
+                "entries": [
+                    {
+                        "fingerprint": fp,
+                        "owner": "@rafael-arkhe",
+                        "reason": "Temporary exception",
+                        "expires_at": "2020-01-01",
+                    }
+                ],
+            }
+        ),
+    )
+    report_path = tmp_path / "report.json"
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT_PATH),
+            "--repo-root",
+            str(tmp_path),
+            "--baseline",
+            str(baseline),
+            "--fail-on-stale-baseline",
+            "true",
+            "--report-out",
+            str(report_path),
+            "--skip-actionlint",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 1
+    assert "expired" in proc.stdout.lower()
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["stale_baseline_entries"] == []
+    assert len(report["expired_baseline_entries"]) == 1
+    assert report["expired_baseline_entries"][0]["fingerprint"] == fp
+    assert report["expired_baseline_entries"][0]["expires_at"] == "2020-01-01"
+    # Expired entry must not suppress the live finding.
+    assert len(report["regressions"]) == 1
+    assert report["baselined_findings"] == 0
+
+
+def test_yaml_syntax_and_empty_workflow_cannot_be_baselined(tmp_path: Path) -> None:
+    import json
+
+    empty_wf = tmp_path / ".github" / "workflows" / "empty.yml"
+    _write(empty_wf, "")
+    bad_yaml_wf = tmp_path / ".github" / "workflows" / "bad.yml"
+    _write(bad_yaml_wf, "name: Bad\non: [push\n")
+
+    mod = _load_validator_module()
+    empty_findings = mod.validate_workflow_file(tmp_path, empty_wf)
+    bad_findings = mod.validate_workflow_file(tmp_path, bad_yaml_wf)
+    assert any(f.rule == "empty-workflow" for f in empty_findings)
+    assert any(f.rule == "yaml-syntax" for f in bad_findings)
+
+    baseline = tmp_path / ".github" / "workflow-lint-baseline.json"
+    _write(
+        baseline,
+        json.dumps(
+            {
+                "schema_version": 2,
+                "repository": "test-repo",
+                "entries": [
+                    {
+                        "fingerprint": f.fingerprint(),
+                        "owner": "@rafael-arkhe",
+                        "reason": "Attempted bypass",
+                        "expires_at": "2099-01-01",
+                    }
+                    for f in (*empty_findings, *bad_findings)
+                ],
+            }
+        ),
+    )
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT_PATH),
+            "--repo-root",
+            str(tmp_path),
+            "--baseline",
+            str(baseline),
+            "--skip-actionlint",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 1
+    assert "empty-workflow" in proc.stdout
+    assert "yaml-syntax" in proc.stdout
+
+
+def test_sparse_checkout_script_not_flagged_as_missing(tmp_path: Path) -> None:
+    mod = _load_validator_module()
+
+    wf = tmp_path / ".github" / "workflows" / "sparse.yml"
+    _write(
+        wf,
+        """
+name: Sparse Checkout Tools
+on: [push]
+jobs:
+  checked_out:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run before checkout (must still be flagged)
+        run: python3 .i18n-kit/packages/i18n-kit/bin/early.py
+      - name: Checkout i18n kit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: rafael-arkhe/arkhe-chain
+          sparse-checkout: packages/i18n-kit
+          path: .i18n-kit
+      - name: Checkout external lean repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: rafael-arkhe/arkhe
+          path: external/arkhe
+      - name: Invoke checked-out script
+        run: node .i18n-kit/packages/i18n-kit/bin/arkhe-i18n.mjs --check --repo-root .
+      - name: Run inside checked-out working directory
+        working-directory: external/arkhe/lean-llm-agi
+        run: echo ok
+      - name: Invoke missing repo script outside checkout prefixes
+        run: python3 scripts/definitely_missing.py
+  other_job:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout path from another job must not leak here
+        run: node .i18n-kit/packages/i18n-kit/bin/arkhe-i18n.mjs --check
+""".lstrip(),
+    )
+
+    assert (
+        mod.extract_checkout_path(
+            {
+                "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+                "with": {"path": "./.i18n-kit/"},
+            }
+        )
+        == ".i18n-kit"
+    )
+    assert (
+        mod.extract_checkout_path(
+            {
+                "uses": "actions/checkout@v4",
+                "with": {"path": "${{ inputs.dir }}"},
+            }
+        )
+        is None
+    )
+    assert (
+        mod.extract_checkout_path(
+            {
+                "uses": "actions/download-artifact@v4",
+                "with": {"path": "adversarial-evidence"},
+            }
+        )
+        is None
+    )
+
+    findings = mod.validate_workflow_file(tmp_path, wf)
+    missing_scripts = [f.message for f in findings if f.rule == "missing-script"]
+    missing_wds = [f.message for f in findings if f.rule == "missing-working-directory"]
+
+    # Checked-out script and working-directory in the same job after checkout are NOT flagged.
+    assert not any("Job 'checked_out'" in m and "arkhe-i18n.mjs" in m for m in missing_scripts)
+    assert not any("external/arkhe/lean-llm-agi" in m for m in missing_wds)
+
+    # Step before checkout, unrelated missing script, and script in another job ARE still flagged.
+    assert any("Job 'checked_out'" in m and "early.py" in m for m in missing_scripts)
+    assert any(
+        "Job 'checked_out'" in m and "scripts/definitely_missing.py" in m for m in missing_scripts
+    )
+    assert any("Job 'other_job'" in m and "arkhe-i18n.mjs" in m for m in missing_scripts)
+
+
+def test_fix_paths_rewrites_cargo_deps_and_prunes_dead_paths(tmp_path: Path) -> None:
+    mod = _load_validator_module()
+
+    _write(
+        tmp_path / "Cargo.toml",
+        """
+[workspace]
+members = ["crates/app", "crates/mid", "crates/leaf"]
+""".lstrip(),
+    )
+    _write(
+        tmp_path / "crates" / "app" / "Cargo.toml",
+        """
+[package]
+name = "app"
+version = "0.1.0"
+
+[dependencies]
+mid = { path = "../mid" }
+""".lstrip(),
+    )
+    _write(
+        tmp_path / "crates" / "mid" / "Cargo.toml",
+        """
+[package]
+name = "mid"
+version = "0.1.0"
+
+[dependencies]
+leaf = { path = "../leaf" }
+""".lstrip(),
+    )
+    _write(
+        tmp_path / "crates" / "leaf" / "Cargo.toml",
+        """
+[package]
+name = "leaf"
+version = "0.1.0"
+""".lstrip(),
+    )
+
+    wf = tmp_path / ".github" / "workflows" / "cargo-ci.yml"
+    _write(
+        wf,
+        """
+# Top-level workflow header comment must stay intact
+name: Cargo CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      # Keep this section comment
+      - "crates/app/**" # inline comment preserved
+      - "crates/deleted/**"
+      - ".github/workflows/cargo-ci.yml"
+  pull_request:
+    paths:
+      - 'crates/app/**'
+      - 'crates/deleted/**'
+      - '.github/workflows/cargo-ci.yml'
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: cargo test -p app
+""".lstrip(),
+    )
+
+    proc_fix = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT_PATH),
+            "--repo-root",
+            str(tmp_path),
+            "--fix-paths",
+            "--skip-actionlint",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_fix.returncode == 0, proc_fix.stdout + proc_fix.stderr
+
+    updated = wf.read_text(encoding="utf-8")
+    assert "# Top-level workflow header comment must stay intact" in updated
+    assert "# Keep this section comment" in updated
+    assert "# inline comment preserved" in updated
+    assert "crates/deleted/**" not in updated
+    assert '      - "crates/leaf/**"' in updated
+    assert '      - "crates/mid/**"' in updated
+    assert "      - 'crates/leaf/**'" in updated
+    assert "      - 'crates/mid/**'" in updated
+
+    # Subsequent validation run must exit 0 with zero regressions.
+    proc_check = subprocess.run(
+        [sys.executable, str(SCRIPT_PATH), "--repo-root", str(tmp_path), "--skip-actionlint"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_check.returncode == 0, proc_check.stdout + proc_check.stderr
+
+    # Re-running fix_workflow_path_filters and --fix-paths must be idempotent (zero diff).
+    assert mod.fix_workflow_path_filters(tmp_path, wf) is False
+    proc_fix_again = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT_PATH),
+            "--repo-root",
+            str(tmp_path),
+            "--fix-paths",
+            "--skip-actionlint",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_fix_again.returncode == 0
+    assert wf.read_text(encoding="utf-8") == updated
