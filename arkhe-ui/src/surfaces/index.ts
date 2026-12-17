@@ -9,7 +9,11 @@ export interface ArkheSurfaceLink {
   readonly href: string;
 }
 
-export type ResolvedSurfaceUrls = Record<ArkheSurfaceId, string | null>;
+export interface SurfaceDescriptions {
+  readonly core: string;
+  readonly enterprise: string;
+  readonly govtech: string;
+}
 
 export interface SurfaceUrlOverrides {
   core?: string | null;
@@ -18,35 +22,36 @@ export interface SurfaceUrlOverrides {
 }
 
 export interface ResolveSurfaceUrlsOptions {
-  readonly allowLocalhostFallback?: boolean;
-  readonly hostname?: string;
   readonly env?: Readonly<Record<string, string | undefined>>;
 }
 
 export interface GetArkheSurfacesOptions extends ResolveSurfaceUrlsOptions {
   readonly surfaces?: MessageCatalog['surfaces'];
+  readonly descriptions?: Partial<SurfaceDescriptions>;
 }
+
+export type ResolvedSurfaceUrls = Partial<Record<ArkheSurfaceId, string>>;
 
 export const SURFACES: readonly ArkheSurfaceId[] = Object.freeze(['core', 'enterprise', 'govtech']);
 
-export const DEFAULT_SURFACE_URLS: Readonly<Record<ArkheSurfaceId, string>> = Object.freeze({
-  core: 'http://127.0.0.1:3003',
-  enterprise: 'http://127.0.0.1:3004',
-  govtech: 'http://127.0.0.1:3012',
+export const DEFAULT_SURFACE_DESCRIPTIONS: Readonly<SurfaceDescriptions> = Object.freeze({
+  core: 'Núcleo de documentos e evidências',
+  enterprise: 'Governança e conformidade corporativa',
+  govtech: 'Conformidade e operações públicas',
 });
 
 const DEFAULT_SURFACE_COPY: MessageCatalog['surfaces'] = {
   core: {
     name: 'Arkhe-Intra Core',
-    description: 'Núcleo de documentos e evidências',
+    description: DEFAULT_SURFACE_DESCRIPTIONS.core,
   },
   enterprise: {
     name: 'Arkhe Enterprise',
-    description: 'Governança e conformidade corporativa',
+    description: DEFAULT_SURFACE_DESCRIPTIONS.enterprise,
   },
   govtech: {
     name: 'Arkhe GovTech',
-    description: 'Conformidade e operações públicas',
+    description: DEFAULT_SURFACE_DESCRIPTIONS.govtech,
   },
 };
 
@@ -64,10 +69,10 @@ function trimTrailingSlash(url: string): string {
   return url.replace(/\/+$/, '');
 }
 
-function normalizeUrl(value: string | null | undefined): string | null {
-  if (typeof value !== 'string') return null;
+function normalizeUrl(value: string | null | undefined): string | undefined {
+  if (typeof value !== 'string') return undefined;
   const trimmed = value.trim();
-  return trimmed === '' ? null : trimTrailingSlash(trimmed);
+  return trimmed === '' ? undefined : trimTrailingSlash(trimmed);
 }
 
 /**
@@ -91,14 +96,6 @@ function readRuntimeEnv(
   return proc?.env ?? metaEnv ?? {};
 }
 
-function resolveHostname(explicitHostname?: string): string | undefined {
-  if (typeof explicitHostname === 'string') return explicitHostname;
-  if (typeof window !== 'undefined' && typeof window.location?.hostname === 'string') {
-    return window.location.hostname;
-  }
-  return undefined;
-}
-
 /**
  * Resolve a superfície Arkhe a partir de um caminho de rota.
  */
@@ -114,42 +111,45 @@ export function resolveSurfaceFromPathname(pathname: string): ArkheSurfaceId {
 }
 
 /**
- * Resolve as URLs base das três aplicações web independentes do ecossistema Arkhe.
- * Lê NEXT_PUBLIC_ARKHE_*_URL e VITE_ARKHE_*_URL quando nenhum override explícito é informado.
- * Mantém fallback de loopback (127.0.0.1) somente em localhost ou quando habilitado explicitamente;
- * fora de localhost, superfícies não configuradas retornam `null`.
+ * Resolve as URLs base das aplicações web configuradas do ecossistema Arkhe.
+ * Retorna apenas superfícies com override explícito ou variáveis de ambiente
+ * `NEXT_PUBLIC_ARKHE_*_URL` / `VITE_ARKHE_*_URL`.
  */
 export function resolveSurfaceUrls(
   overrides: SurfaceUrlOverrides = {},
   options: ResolveSurfaceUrlsOptions = {},
 ): ResolvedSurfaceUrls {
   const env = readRuntimeEnv(options.env);
-  const allowLocalhostFallback =
-    typeof options.allowLocalhostFallback === 'boolean'
-      ? options.allowLocalhostFallback
-      : isLocalhostHostname(resolveHostname(options.hostname));
-
-  const resolveSingle = (id: ArkheSurfaceId): string | null => {
-    if (overrides[id] === null) return null;
+  const resolved: ResolvedSurfaceUrls = {};
+  for (const id of SURFACES) {
+    if (overrides[id] === null) continue;
     const explicit = normalizeUrl(overrides[id]);
-    if (explicit) return explicit;
     const [nextKey, viteKey] = SURFACE_ENV_KEYS[id];
-    const fromEnv = normalizeUrl(env[nextKey]) ?? normalizeUrl(env[viteKey]);
-    if (fromEnv) return fromEnv;
-    return allowLocalhostFallback ? DEFAULT_SURFACE_URLS[id] : null;
-  };
+    const raw = explicit ?? normalizeUrl(env[nextKey]) ?? normalizeUrl(env[viteKey]);
+    if (raw) {
+      resolved[id] = raw;
+    }
+  }
+  return resolved;
+}
 
-  return {
-    core: resolveSingle('core'),
-    enterprise: resolveSingle('enterprise'),
-    govtech: resolveSingle('govtech'),
-  };
+function isGetArkheSurfacesOptions(
+  value: GetArkheSurfacesOptions | Partial<SurfaceDescriptions> | undefined,
+): value is GetArkheSurfacesOptions {
+  if (!value) return false;
+  return 'surfaces' in value || 'descriptions' in value || 'env' in value;
 }
 
 export function getArkheSurfaces(
   overrides?: SurfaceUrlOverrides,
-  options?: GetArkheSurfacesOptions,
+  optionsOrDescriptions?: GetArkheSurfacesOptions | Partial<SurfaceDescriptions>,
 ): readonly ArkheSurfaceLink[] {
+  const options = isGetArkheSurfacesOptions(optionsOrDescriptions)
+    ? optionsOrDescriptions
+    : undefined;
+  const descriptions = options
+    ? options.descriptions
+    : (optionsOrDescriptions as Partial<SurfaceDescriptions> | undefined);
   const urls = resolveSurfaceUrls(overrides, options);
   const copy = options?.surfaces ?? DEFAULT_SURFACE_COPY;
   const links: ArkheSurfaceLink[] = [];
@@ -159,7 +159,7 @@ export function getArkheSurfaces(
     links.push({
       id,
       name: copy[id].name,
-      description: copy[id].description,
+      description: descriptions?.[id] ?? copy[id].description,
       href,
     });
   }

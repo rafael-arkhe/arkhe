@@ -534,7 +534,7 @@ def test_orchestrator_c_gate_missing_library_fail_closed():
 
 
 def test_orchestrator_c_gate_contention_fails_closed():
-    """Contenção da trava C (is_processing=1) após passo saudável falha fechado."""
+    """Contenção da trava C (is_processing=1) após passo saudável falha fechado com status CONTENDED."""
     o = CathedralOrchestratorV5_1()
     o.start_cycle()
 
@@ -542,6 +542,8 @@ def test_orchestrator_c_gate_contention_fails_closed():
     first = o.infer("healthy step", max_tokens=4, run_garak=False, coherence_state=healthy)
     assert first["status"] == "OK"
     assert first["halted"] is False
+    assert first["coherence"]["status"] == "OK"
+    assert first["coherence"]["is_awake"] is True
     assert o.safety_gate.is_awake is True
 
     session_size = int(o.safety_gate._lib.SafetyKernelSession_Size())
@@ -561,6 +563,9 @@ def test_orchestrator_c_gate_contention_fails_closed():
 
     assert contended["status"] == "HALTED"
     assert contended["halted"] is True
+    assert contended["coherence"]["status"] == "CONTENDED"
+    assert contended["coherence"]["halted"] is True
+    assert contended["coherence"]["is_awake"] is False
     assert contended["coherence"]["phi_c"] == 0.0
     assert contended["coherence"]["phi_delta"] == 1.0
     assert contended["coherence"]["ratio"] == 0.0
@@ -568,6 +573,8 @@ def test_orchestrator_c_gate_contention_fails_closed():
     assert contended["coherence"]["fail_closed_sentinel"] is True
     assert contended["coherence"]["contended"] is True
     assert o.safety_gate.is_awake is True
+    assert o._quarantined is True
+    assert o._active is False
 
 
 def test_orchestrator_c_gate_missing_telemetry_fails_closed():
@@ -578,7 +585,10 @@ def test_orchestrator_c_gate_missing_telemetry_fails_closed():
     assert result["halted"] is True
     assert result["coherence"]["ratio"] == 0.0
     assert result["coherence"]["entropy"] == 1.0
+    assert result["coherence"]["halted"] is True
     assert result["coherence"]["fail_closed_sentinel"] is True
+    assert o._quarantined is True
+    assert o._active is False
 
 
 def test_safety_kernel_gate_python_lock_contention_fails_closed():
@@ -595,6 +605,8 @@ def test_safety_kernel_gate_python_lock_contention_fails_closed():
         gate._step_lock.release()
 
     assert contended["halted"] is True
+    assert contended["status"] == "CONTENDED"
+    assert contended["is_awake"] is False
     assert contended["contended"] is True
     assert contended["fail_closed_sentinel"] is True
     assert contended["phi_c"] == 0.0

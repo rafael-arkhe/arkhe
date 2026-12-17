@@ -912,21 +912,24 @@ def extract_checkout_path(step: dict[str, Any]) -> str | None:
     raw_path = with_block.get("path")
     if not isinstance(raw_path, str):
         return None
-    cleaned = _strip_dot_slash(raw_path).rstrip("/")
-    if not cleaned or cleaned == ".":
+    stripped = raw_path.strip()
+    if not stripped or is_dynamic(stripped) or stripped.startswith(("/", "~")):
         return None
-    if is_dynamic(cleaned) or cleaned.startswith(("/", "~", "../")) or cleaned == "..":
+
+    normalized = _strip_dot_slash(stripped.replace("\\", "/")).rstrip("/")
+    if not normalized or normalized == ".":
         return None
-    normalized = Path(cleaned).as_posix()
-    if not normalized or normalized == "." or normalized.startswith(".."):
+
+    parts = [part for part in normalized.split("/") if part and part != "."]
+    if not parts or any(part == ".." for part in parts):
         return None
-    return normalized
+    return "/".join(parts)
 
 
 def _is_under_checkout_path(rel_path: str, checkout_paths: set[str]) -> bool:
     if not checkout_paths:
         return False
-    norm = _strip_dot_slash(rel_path).rstrip("/")
+    norm = _strip_dot_slash(rel_path.replace("\\", "/")).rstrip("/")
     return any(norm == prefix or norm.startswith(prefix + "/") for prefix in checkout_paths)
 
 

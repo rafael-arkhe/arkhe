@@ -10,6 +10,7 @@
 @theme inline {
   /* superfícies */
   --color-surface: var(--surface);
+  --color-surface-stale: var(--surface-stale);
   --color-panel: var(--panel);
   --color-control: var(--control);
   --color-control-strong: var(--control-strong);
@@ -19,6 +20,7 @@
   --color-border-strong: var(--border-strong);
   --color-border-control: var(--border-control);
   --color-border-control-strong: var(--border-control-strong);
+  --color-border-stale: var(--border-stale);
 
   /* texto */
   --color-fg: var(--text-primary);

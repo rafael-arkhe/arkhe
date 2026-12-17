@@ -1,5 +1,5 @@
 [package]
-name = "arkhe-storage"
+name = "arkhe-safe-storage"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true

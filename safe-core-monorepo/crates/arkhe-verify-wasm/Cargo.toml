@@ -1,5 +1,5 @@
 [package]
-name = "arkhe-verify-wasm"
+name = "arkhe-safe-verify-wasm"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -10,6 +10,7 @@ repository.workspace = true
 # `cdylib` é o artefato que o navegador carrega (via wasm-bindgen);
 # `rlib` permite que os testes rodem nativos, sem wasm.
 [lib]
+name = "arkhe_verify_wasm"
 crate-type = ["cdylib", "rlib"]
 
 [features]
@@ -32,7 +33,7 @@ policy = []
 full = ["agi-invariants", "c2pa", "policy", "extended-wasm-api"]
 
 [dependencies]
-arkhe-l10n = { path = "../arkhe-l10n", default-features = false, features = ["ovb-verify"] }
+arkhe-l10n = { workspace = true }
 arkhe-mmr = { path = "../arkhe-mmr" }
 arkhe-pqc-core = { path = "../arkhe-pqc-core", default-features = false, features = ["verify-only", "ml-dsa-65"] }
 arkhe-verify-primitives = { path = "../arkhe-verify-primitives", features = ["ml-dsa-65"] }

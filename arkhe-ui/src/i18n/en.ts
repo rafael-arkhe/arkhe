@@ -600,6 +600,7 @@ export const EN: MessageCatalog = {
           description:
             'Internal integrity checks passed, but the ML-DSA-65 signing key is not authorized by any active trust root. Configure a trusted root before trusting this bundle.',
           configureTrustRootButton: 'Configure trust root',
+          trustSignerButton: 'Trust this signer',
         },
         policy_violation: {
           title: 'Execution policy violation',
@@ -611,6 +612,39 @@ export const EN: MessageCatalog = {
           description:
             'One or more cryptographic checks failed. The bundle contents, signatures, or MMR consistency proof do not match the sealed manifest.',
         },
+      },
+      trustSignerModal: {
+        title: 'Trust this signer',
+        description:
+          'Verify the BLAKE3 fingerprint through an out-of-band channel before adding this ML-DSA-65 public key to a custom trust root profile.',
+        closeAriaLabel: 'Close trust signer dialog',
+        fingerprintLabel: 'Signer fingerprint (BLAKE3)',
+        publicKeyLabel: 'ML-DSA-65 public key',
+        targetSectionLabel: 'Target trust root profile',
+        targetAppendOption: (profileName: string) =>
+          `Append key to active custom profile (${profileName})`,
+        targetCreateOption: 'Clone into a new custom profile',
+        targetReadonlyHint: (presetName: string) =>
+          `Built-in preset "${presetName}" is read-only. Confirming will clone its keys into a new custom profile and activate it.`,
+        profileNameLabel: 'New custom profile name',
+        profileNamePlaceholder: 'e.g. Partner Release Signers',
+        profileNameRequiredError: 'Enter a name for the new custom profile.',
+        defaultClonedProfileName: (baseName: string, shortFingerprint: string) =>
+          `${baseName} + ${shortFingerprint}`,
+        clonedProfileDescription: (baseName: string, shortFingerprint: string) =>
+          `Cloned from ${baseName} with authorized signer ${shortFingerprint}.`,
+        outOfBandCheckboxLabel:
+          'I verified this BLAKE3 signer fingerprint out-of-band and want to trust this ML-DSA-65 key.',
+        sessionOnlyNotice:
+          'Browser storage is unavailable. This custom profile will remain active for this session only.',
+        validationFailedFallback: 'The updated trust root failed validation and was not saved.',
+        cancelButton: 'Cancel',
+        confirmButton: 'Authorize signer and re-verify',
+        confirmingButton: 'Validating…',
+        announceProfileCreated: (profileName: string) =>
+          `Created custom trust root profile "${profileName}" and started re-verification.`,
+        announceProfileUpdated: (profileName: string) =>
+          `Updated custom trust root profile "${profileName}" and started re-verification.`,
       },
       configureTrustRootButton: 'Configure trust root',
       phases: {
@@ -792,6 +826,8 @@ export const EN: MessageCatalog = {
       metadataComputedMmrMismatch: 'mismatch',
       metadataWasmDigest: 'Module Digest',
       metadataPolicyDigest: 'Policy Digest',
+      metadataSignerKeyFingerprint: 'Signer Fingerprint (BLAKE3)',
+      metadataSignerPublicKey: 'Signer Public Key (ML-DSA-65)',
       metadataFormatVersion: 'Format Version',
       metadataReceiptCount: 'Receipt Count',
       metadataArchiveBytes: 'Archive Size',
@@ -1063,6 +1099,22 @@ export const EN: MessageCatalog = {
       footerLocalOnly: '100% local verification · Zero bytes sent over the network',
       footerSessionOnly: 'Session model history kept in memory only',
       footerChunkInfo: '64 KiB streaming pass',
+      footerBrowserPrefixInfo: '2 MiB prefix read · Full SHA-256 up to 32 MiB',
+      loadSampleButton: 'Load sample GGUF model',
+      browserEmptyDescription:
+        'Select or drop a .gguf file to parse its header and bounded KV metadata locally via WASM (up to 2 MiB prefix). Files up to 32 MiB also compute a full SHA-256 digest and support in-browser attestation verification.',
+      browserPrefixOnlyBadge: 'Prefix only (>32 MiB)',
+      browserPrefixOnlyNotice:
+        'Browser prefix inspection (up to 2 MiB): this file exceeds 32 MiB, so full-file SHA-256 hashing and attestation verification were skipped. Use the Arkhe desktop app or arkhe-cli for full streaming hashing.',
+      browserAttestationUnavailableNote:
+        'In-browser attestation verification is available for models up to 32 MiB. For larger files, use the Arkhe desktop app or arkhe-cli.',
+      exportJsonButton: 'Export JSON',
+      exportCsvButton: 'Export CSV',
+      printSummaryButton: 'Print summary',
+      exportJsonAnnouncement: (filename: string) => `Exported JSON report: ${filename}.`,
+      exportCsvAnnouncement: (filename: string) => `Exported CSV summary: ${filename}.`,
+      sampleLoadedAnnouncement: (filename: string) =>
+        `Sample GGUF model loaded and inspected: ${filename}.`,
     },
   },
   intake: {
@@ -1121,6 +1173,7 @@ export const EN: MessageCatalog = {
       validKeys: (keyCount: number) => (keyCount === 1 ? '1 valid key' : `${keyCount} valid keys`),
       invalidProfile: 'Invalid trust root JSON',
       validating: 'Validating keys…',
+      unverified: 'Unverified',
       manageButton: 'Manage profiles',
       sessionOnlyBadge: 'Session only',
       savePermanentlyButton: 'Save permanently',
