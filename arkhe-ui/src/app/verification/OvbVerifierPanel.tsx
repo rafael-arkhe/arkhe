@@ -1640,12 +1640,14 @@ export function OvbVerifierPanel({
 
   return (
     <>
-      <ActiveTrustRootStrip
-        verifyApi={wasm.kind === 'ready' ? wasm.api : null}
-        wasmLoading={wasm.kind === 'loading'}
-        onOpenTrustRoots={onOpenTrustRoots}
-        testIdPrefix="ovb-active-trust-root"
-      />
+      {trustRootContext !== null && (
+        <ActiveTrustRootStrip
+          verifyApi={wasm.kind === 'ready' ? wasm.api : null}
+          wasmLoading={wasm.kind === 'loading' || wasm.kind === 'recovering'}
+          onOpenTrustRoots={onOpenTrustRoots}
+          testIdPrefix="ovb-active-trust-root"
+        />
+      )}
 
       {/* Top Card: Folder & Multi-File .ovb Dropzone + Worker Pool Controls */}
       <section className="ovb-card ovb-batch-toolbar-card">

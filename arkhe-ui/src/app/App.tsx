@@ -9,11 +9,17 @@ import { TrustRootProvider, useOptionalTrustRoots, useTrustRoots } from './Trust
 import { VerifierShell, type VerifierShellTab } from './VerifierShell';
 import { LegacyAttestationPanel } from './verification/LegacyAttestationPanel';
 import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
-import { useWasmVerifier } from './verification/shared-ui';
+import { useWasmVerifier, type WasmState } from './verification/shared-ui';
 
 type VerifierMode = 'ovb' | 'legacy-json' | 'gguf';
 
-function AppShell() {
+interface AppShellProps {
+  wasm: WasmState;
+  onRetryWasm: () => void;
+  onRestartVerifier: () => void;
+}
+
+function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
   const { catalog } = useLocale();
   const { activeProfile } = useTrustRoots();
   const { announce } = useLiveAnnouncer();
@@ -22,7 +28,6 @@ function AppShell() {
   const [ggufModels, setGgufModels] = useState<GgufSessionModel[]>([]);
   const [selectedGgufModelId, setSelectedGgufModelId] = useState<string | null>(null);
   const topbarTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const { wasm, onRetryWasm, onRestartVerifier } = useWasmVerifier();
 
   const openTrustRoots = useCallback(() => {
     setDrawerOpen(true);
@@ -199,12 +204,19 @@ function AppShell() {
 
 export function App() {
   const existingContext = useOptionalTrustRoots();
+  const { wasm, onRetryWasm, onRestartVerifier } = useWasmVerifier();
+  const shell = (
+    <AppShell wasm={wasm} onRetryWasm={onRetryWasm} onRestartVerifier={onRestartVerifier} />
+  );
   if (existingContext !== null) {
-    return <AppShell />;
+    return shell;
   }
   return (
-    <TrustRootProvider>
-      <AppShell />
+    <TrustRootProvider
+      verifyApi={wasm.kind === 'ready' ? wasm.api : null}
+      wasmLoading={wasm.kind === 'loading' || wasm.kind === 'recovering'}
+    >
+      {shell}
     </TrustRootProvider>
   );
 }
