@@ -2,11 +2,28 @@
 
 import { Grip, Landmark, LayoutGrid, ShieldCheck } from 'lucide-react';
 import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { type ArkheSurfaceId, getArkheSurfaces, type SurfaceUrlOverrides } from '../../surfaces';
+import {
+  type ArkheSurfaceId,
+  getArkheSurfaces,
+  type SurfaceDescriptions,
+  type SurfaceUrlOverrides,
+} from '../../surfaces';
+
+export interface AppLauncherCopy {
+  readonly triggerLabel: string;
+  readonly menuLabel: string;
+  readonly heading: string;
+  readonly surfaceDescriptions: Readonly<SurfaceDescriptions>;
+}
+
+export type AppLauncherCopyOverrides = Partial<Omit<AppLauncherCopy, 'surfaceDescriptions'>> & {
+  readonly surfaceDescriptions?: Partial<SurfaceDescriptions>;
+};
 
 export interface AppLauncherProps {
   current: ArkheSurfaceId;
   urls?: SurfaceUrlOverrides;
+  copy?: AppLauncherCopyOverrides;
 }
 
 const SURFACE_ICONS = {

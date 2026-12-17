@@ -25,21 +25,41 @@ export interface ProofStep {
   readonly optional?: boolean;
 }
 
+export type TriadKind = 'integrity' | 'authority' | 'availability';
+
+export type ProofVerdictStatus = 'Verified' | 'Rejected' | 'Incomplete';
+
+export type ProofVerdictReasonCode = 'refuted' | 'no-steps' | 'missing-steps';
+
+export interface ProofVerdictReason {
+  readonly code: ProofVerdictReasonCode;
+  readonly stepIds: readonly string[];
+}
+
 export interface ProofVerdictResult {
-  readonly verdict: 'Verified' | 'Rejected' | 'Incomplete';
+  readonly verdict: ProofVerdictStatus;
   readonly tau: Tau;
   readonly reason: string | null;
+  readonly reasonDetail?: ProofVerdictReason | null;
+}
+
+export type GateBlockKind = 'Incomplete' | 'Refuted' | 'Pending';
+
+export interface GateReason {
+  readonly kind: GateBlockKind;
+  readonly detail: string;
 }
 
 export interface Evidence {
   readonly ok: boolean;
-  readonly kind?: 'Incomplete' | 'Refuted' | 'Pending' | string;
+  readonly kind?: GateBlockKind | string;
   readonly detail?: string;
 }
 
 export interface GateState {
   readonly enabled: boolean;
   readonly reason: string | null;
+  readonly reasonDetail?: GateReason | null;
 }
 
 export interface TriadState {
@@ -47,6 +67,30 @@ export interface TriadState {
   readonly fraction: number;
   readonly label: string;
 }
+
+export interface CockpitCopy {
+  readonly tauPrefix: string;
+  readonly tauLabels: Readonly<Record<Tau, string>>;
+  readonly triadTitles: Readonly<Record<TriadKind, string>>;
+  readonly layerStackLabel: string;
+  readonly layerNames: Readonly<Record<string, string>>;
+  readonly authorityLayerLabel: string;
+  readonly formatBlockedBy: (layerId: string) => string;
+  readonly verdictLabels: Readonly<Record<ProofVerdictStatus, string>>;
+  readonly formatProofReason: (reason: ProofVerdictReason) => string;
+  readonly optionalStepLabel: string;
+  readonly formatGateReason: (reason: GateReason) => string;
+  readonly evidencePresentLabel: string;
+}
+
+export type CockpitCopyOverrides = Partial<
+  Omit<CockpitCopy, 'tauLabels' | 'triadTitles' | 'layerNames' | 'verdictLabels'>
+> & {
+  readonly tauLabels?: Partial<Record<Tau, string>>;
+  readonly triadTitles?: Partial<Record<TriadKind, string>>;
+  readonly layerNames?: Partial<Record<string, string>>;
+  readonly verdictLabels?: Partial<Record<ProofVerdictStatus, string>>;
+};
 
 /** Camadas canônicas L0–L9; L2 e L3 detêm autoridade. */
 export const LAYERS: readonly LayerDefinition[] = Object.freeze([

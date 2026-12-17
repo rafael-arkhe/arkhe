@@ -7,11 +7,19 @@ export interface ArkheSurfaceLink {
   readonly href: string;
 }
 
+export interface SurfaceDescriptions {
+  readonly core: string;
+  readonly enterprise: string;
+  readonly govtech: string;
+}
+
 export interface SurfaceUrlOverrides {
   core?: string;
   enterprise?: string;
   govtech?: string;
 }
+
+export type ResolvedSurfaceUrls = Partial<Record<ArkheSurfaceId, string>>;
 
 export const SURFACES: readonly ArkheSurfaceId[] = Object.freeze(['core', 'enterprise', 'govtech']);
 

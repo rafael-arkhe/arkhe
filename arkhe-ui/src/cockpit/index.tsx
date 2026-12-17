@@ -3,19 +3,39 @@
 import { CheckCircle2, CircleDashed, HelpCircle, Lock, MinusCircle, XCircle } from 'lucide-react';
 import { type ReactNode, useId } from 'react';
 import {
+  type CockpitCopy,
+  type CockpitCopyOverrides,
   cascade,
   type Evidence,
+  type GateBlockKind,
+  type GateReason,
   gateState,
   isTau,
   LAYERS,
   type ProofStep,
+  type ProofVerdictReason,
+  type ProofVerdictReasonCode,
+  type ProofVerdictStatus,
   proofVerdict,
   TAU,
   type Tau,
+  type TriadKind,
   triadState,
 } from './rules';
 
-export type { Evidence, ProofStep, Tau };
+export type {
+  CockpitCopy,
+  CockpitCopyOverrides,
+  Evidence,
+  GateBlockKind,
+  GateReason,
+  ProofStep,
+  ProofVerdictReason,
+  ProofVerdictReasonCode,
+  ProofVerdictStatus,
+  Tau,
+  TriadKind,
+};
 export { cascade, gateState, isTau, LAYERS, proofVerdict, TAU, triadState };
 
 const TAU_STYLE: Record<Tau, string> = {

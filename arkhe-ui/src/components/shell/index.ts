@@ -1,5 +1,7 @@
 export {
   AppLauncher,
+  type AppLauncherCopy,
+  type AppLauncherCopyOverrides,
   type AppLauncherProps,
   type LauncherKeyTransition,
   resolveLauncherFocusIndex,
