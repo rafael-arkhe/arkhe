@@ -591,6 +591,50 @@ def _is_i18n_file(rel: str) -> bool:
     return any(p in {"i18n", "locales", "locale"} for p in parts[:-1])
 
 
+def _has_valid_pt_br_sibling(fpath: Path, repo_root: Path) -> bool:
+    suffix = fpath.suffix.lower()
+    if not suffix:
+        return False
+    sibling_re = re.compile(rf"^pt[-_]br{re.escape(suffix)}$", re.IGNORECASE)
+    resolved_root = repo_root.resolve()
+    try:
+        candidates = sorted(fpath.parent.iterdir())
+    except OSError:
+        return False
+    for candidate in candidates:
+        if not candidate.is_file() or not sibling_re.match(candidate.name):
+            continue
+        resolved = candidate.resolve()
+        if not resolved.is_relative_to(resolved_root):
+            continue
+        raw = _read_text_safe(resolved)
+        if raw is None or not raw.strip():
+            continue
+        if suffix == ".json":
+            try:
+                data = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(data, dict) and bool(data):
+                return True
+        else:
+            return True
+    return False
+
+
+def _is_valid_parallel_pt_pt_catalog(
+    fpath: Path,
+    rel: str,
+    repo_root: Path,
+    parallel_catalogs: set[str],
+) -> bool:
+    if rel not in parallel_catalogs:
+        return False
+    if not PT_PT_LOCALE_FILE_RE.match(fpath.name):
+        return False
+    return _has_valid_pt_br_sibling(fpath, repo_root)
+
+
 def _is_test_file(name: str) -> bool:
     lower = name.lower()
     return ".test." in lower or ".spec." in lower or lower.startswith("test_")
@@ -738,6 +782,10 @@ def check_pt_pt_lexicon(
     )
     lexicon_ignore_globs = config.lexicon_ignore_globs if config is not None else ()
     include_tests = config.include_tests_in_lexicon if config is not None else False
+    parallel_pt_pt_catalogs = set(config.parallel_pt_pt_catalogs) if config is not None else set()
+    auto_sealed_files = _discover_sealed_files(files, repo_root)
+    sealed_manifest_paths = config.sealed_manifest_paths if config is not None else ()
+    sealed_hashes, manifest_findings = _load_sealed_manifests(repo_root, sealed_manifest_paths)
 
     compiled_terms: list[tuple[str, str, re.Pattern[str]]] = [
         (
@@ -748,7 +796,7 @@ def check_pt_pt_lexicon(
         for term, replacement in sorted(forbidden.items(), key=lambda kv: kv[0].casefold())
     ]
 
-    findings: list[Finding] = []
+    findings: list[Finding] = list(manifest_findings)
     scanned = 0
     files_with_violations: set[str] = set()
 
@@ -759,6 +807,8 @@ def check_pt_pt_lexicon(
         if _matches_any_glob(rel, lexicon_ignore_globs):
             continue
         if _is_test_file(fpath.name) and not include_tests:
+            continue
+        if _is_valid_parallel_pt_pt_catalog(fpath, rel, repo_root, parallel_pt_pt_catalogs):
             continue
 
         if PT_PT_FILENAME_RE.search(rel):
@@ -790,6 +840,29 @@ def check_pt_pt_lexicon(
         )
 
         if not (in_html or in_docs or in_i18n or in_source):
+            continue
+
+        if rel in sealed_hashes:
+            expected_sha256, manifest_rel = sealed_hashes[rel]
+            actual_sha256 = _sha256_file(fpath)
+            if actual_sha256 == expected_sha256:
+                continue
+            files_with_violations.add(rel)
+            findings.append(
+                Finding(
+                    rule="sealed-manifest",
+                    file=rel,
+                    line=1,
+                    message=(
+                        f'Selo SHA-256 inválido para "{rel}" (manifesto "{manifest_rel}"); '
+                        f"esperado {expected_sha256}, encontrado {actual_sha256}."
+                    ),
+                    fingerprint=f"sealed-manifest:{rel}",
+                )
+            )
+            continue
+
+        if rel in auto_sealed_files:
             continue
 
         raw = _read_text_safe(fpath)
@@ -869,6 +942,7 @@ def check_i18n_catalogs(
         if config is not None
         else GLOSSARY_SELF_FILES
     )
+    parallel_pt_pt_catalogs = set(config.parallel_pt_pt_catalogs) if config is not None else set()
 
     for fpath in files:
         rel = _rel_posix(fpath, repo_root)
@@ -877,7 +951,9 @@ def check_i18n_catalogs(
         if rel in glossary_files:
             continue
 
-        if PT_PT_LOCALE_FILE_RE.match(fpath.name):
+        if PT_PT_LOCALE_FILE_RE.match(fpath.name) and not _is_valid_parallel_pt_pt_catalog(
+            fpath, rel, repo_root, parallel_pt_pt_catalogs
+        ):
             non_ptbr_locale_files += 1
             findings.append(
                 Finding(
@@ -1389,7 +1465,15 @@ def main(argv: list[str] | None = None) -> int:
         metrics["docs"] = m_docs
 
     all_findings.sort(key=lambda f: (f.file, f.line, f.rule, f.fingerprint))
-    current_fingerprints = {f.fingerprint for f in all_findings}
+    deduped_findings: list[Finding] = []
+    seen_fingerprints: set[str] = set()
+    for finding in all_findings:
+        if finding.fingerprint in seen_fingerprints:
+            continue
+        seen_fingerprints.add(finding.fingerprint)
+        deduped_findings.append(finding)
+    all_findings = deduped_findings
+    current_fingerprints = seen_fingerprints
 
     if args.update_baseline:
         if args.baseline is None:
