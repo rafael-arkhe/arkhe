@@ -222,6 +222,7 @@ function DesktopAppShell() {
               onClearModels={handleClearGgufModels}
               defaultTrustRootJson={activeProfile.trustRootJson}
               verifyApi={wasm.kind === 'ready' ? wasm.api : null}
+              wasmLoading={wasm.kind === 'loading'}
               onOpenTrustRoots={openTrustRoots}
             />
           </Suspense>
