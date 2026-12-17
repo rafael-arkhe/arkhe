@@ -15,7 +15,6 @@ import {
   Download,
   FolderOpen,
   Info,
-  KeyRound,
   Package,
   RefreshCw,
   Search,
@@ -38,6 +37,7 @@ import {
   useState,
 } from 'react';
 
+import { ActiveTrustRootStrip } from '../ActiveTrustRootStrip';
 import { type MappedError, mapOvbError, type OvbErrorCategory } from '../error-mapper';
 import { OvbAuditConsole } from '../OvbAuditConsole';
 import { DEMO_OVB_FILENAME, getDemoOvbBytes } from '../ovb-demo-fixture';
@@ -49,7 +49,7 @@ import {
 } from '../ovb-export';
 import { formatOvbVerdict } from '../ovb-verdict';
 import { useOptionalTrustRoots } from '../TrustRootProvider';
-import type { OvbVerificationReport, TrustRootValidation, VerifyApi } from '../verify-adapter';
+import type { OvbVerificationReport, VerifyApi } from '../verify-adapter';
 import { DEFAULT_EPHEMERAL_TIMEOUT_MS, readOvbBundleBytes } from '../verify-protocol';
 import {
   type BatchItemOutcome,
@@ -70,6 +70,7 @@ import {
   supportsDirectorySelection,
 } from './ovb-directory-intake';
 import { TroubleshootingLink, type WasmState } from './shared-ui';
+import { TrustSignerDialog } from './TrustSignerDialog';
 
 const MAX_UPLOAD_BYTES = 32 * 1024 * 1024;
 const MAX_SESSION_ENTRIES = MAX_TRAVERSAL_FILES;
@@ -198,19 +199,6 @@ function getFocusableElements(container: HTMLElement): HTMLElement[] {
     'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
   );
   return Array.from(nodes).filter((el) => !el.hidden && el.getAttribute('aria-hidden') !== 'true');
-}
-
-function countJsonTrustRootKeys(json: string): number | null {
-  try {
-    const parsed: unknown = JSON.parse(json);
-    if (!Array.isArray(parsed)) return null;
-    if (parsed.every((item) => typeof item === 'string' && item.trim().length > 0)) {
-      return parsed.length;
-    }
-    return null;
-  } catch {
-    return null;
-  }
 }
 
 type BatchRowCatalog = ReturnType<typeof useLocale>['catalog']['app']['ovb']['batch'];
@@ -437,39 +425,7 @@ export function OvbVerifierPanel({
     total: number;
   } | null>(null);
   const [tamperRunning, setTamperRunning] = useState(false);
-  const [trustRootValidation, setTrustRootValidation] = useState<TrustRootValidation | null>(null);
-
-  const activeProfileJson = trustRootContext?.activeProfile.trustRootJson;
-  const fallbackTrustRootKeyCount = useMemo(
-    () => (activeProfileJson ? countJsonTrustRootKeys(activeProfileJson) : null),
-    [activeProfileJson],
-  );
-
-  useEffect(() => {
-    if (
-      !activeProfileJson ||
-      wasm.kind !== 'ready' ||
-      typeof wasm.api.validateTrustRoot !== 'function'
-    ) {
-      setTrustRootValidation(null);
-      return;
-    }
-    let cancelled = false;
-    void Promise.resolve(wasm.api.validateTrustRoot(activeProfileJson))
-      .then((result) => {
-        if (!cancelled && result) {
-          setTrustRootValidation(result);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setTrustRootValidation(null);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [activeProfileJson, wasm]);
+  const [trustSignerModalOpen, setTrustSignerModalOpen] = useState(false);
 
   const mountedRef = useRef(true);
   const entriesRef = useRef(entries);
@@ -1682,69 +1638,27 @@ export function OvbVerifierPanel({
     selectedEntry?.status === 'verifying' || selectedEntry?.status === 'queued' || tamperRunning;
   const isUntrustedSigner =
     ovbReport !== null && !ovbReport.ok && ovbReport.verdictKind === 'untrusted_signer';
+  const untrustedSignerPublicKey =
+    isUntrustedSigner && ovbReport?.metadata.signerPublicKey
+      ? ovbReport.metadata.signerPublicKey
+      : null;
+  const canTrustSignerInline = Boolean(
+    untrustedSignerPublicKey &&
+      trustRootContext !== null &&
+      wasm.kind === 'ready' &&
+      typeof wasm.api.validateTrustRoot === 'function',
+  );
   const isWasmReady = wasm.kind === 'ready';
-
-  const trustRootStatusBadge =
-    trustRootValidation !== null ? (
-      <span
-        className={`ovb-pill ovb-pill--compact ${
-          trustRootValidation.ok ? 'ovb-pill--verified ovb-tabular-nums' : 'ovb-pill--error'
-        }`}
-        data-testid="ovb-active-trust-root-status"
-      >
-        {trustRootValidation.ok
-          ? catalog.trustRoots.summaryBar.validKeys(trustRootValidation.keyCount)
-          : catalog.trustRoots.summaryBar.invalidProfile}
-      </span>
-    ) : fallbackTrustRootKeyCount !== null ? (
-      <span
-        className="ovb-pill ovb-pill--compact ovb-pill--verified ovb-tabular-nums"
-        data-testid="ovb-active-trust-root-status"
-      >
-        {catalog.trustRoots.summaryBar.validKeys(fallbackTrustRootKeyCount)}
-      </span>
-    ) : wasm.kind === 'loading' ? (
-      <span
-        className="ovb-pill ovb-pill--compact ovb-pill--pending"
-        data-testid="ovb-active-trust-root-status"
-      >
-        {catalog.trustRoots.summaryBar.validating}
-      </span>
-    ) : null;
 
   return (
     <>
       {trustRootContext !== null && (
-        <div className="ovb-trust-root-strip" data-testid="ovb-active-trust-root-strip">
-          <div className="ovb-trust-root-strip__info">
-            <KeyRound
-              size={16}
-              strokeWidth={1.75}
-              className="ovb-trust-root-strip__icon"
-              aria-hidden="true"
-            />
-            <span className="ovb-trust-root-strip__text">
-              {catalog.trustRoots.summaryBar.label}{' '}
-              <strong
-                className="ovb-trust-root-strip__name"
-                data-testid="ovb-active-trust-root-name"
-              >
-                {trustRootContext.activeProfile.name}
-              </strong>
-            </span>
-            {trustRootStatusBadge}
-          </div>
-          {onOpenTrustRoots && (
-            <button
-              type="button"
-              className="ovb-trust-root-strip__action"
-              data-testid="ovb-active-trust-root-manage-btn"
-              onClick={onOpenTrustRoots}
-            >
-              {catalog.trustRoots.summaryBar.manageButton}
-            </button>
-          )}
-        </div>
+        <ActiveTrustRootStrip
+          verifyApi={wasm.kind === 'ready' ? wasm.api : null}
+          wasmLoading={wasm.kind === 'loading' || wasm.kind === 'recovering'}
+          onOpenTrustRoots={onOpenTrustRoots}
+          testIdPrefix="ovb-active-trust-root"
+        />
       )}
 
       {/* Top Card: Folder & Multi-File .ovb Dropzone + Worker Pool Controls */}
@@ -2208,16 +2122,31 @@ export function OvbVerifierPanel({
               title={catalog.app.ovb.verdicts.untrusted_signer.title}
               description={catalog.app.ovb.verdicts.untrusted_signer.description}
               action={
-                onOpenTrustRoots ? (
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    data-testid="ovb-untrusted-manage-trust-roots-btn"
-                    onClick={onOpenTrustRoots}
-                  >
-                    {catalog.trustRoots.summaryBar.manageButton}
-                  </Button>
+                canTrustSignerInline || onOpenTrustRoots ? (
+                  <div className="ovb-untrusted-actions">
+                    {canTrustSignerInline && (
+                      <Button
+                        type="button"
+                        variant="primary"
+                        size="sm"
+                        data-testid="ovb-untrusted-trust-signer-btn"
+                        onClick={() => setTrustSignerModalOpen(true)}
+                      >
+                        {catalog.app.ovb.verdicts.untrusted_signer.trustSignerButton}
+                      </Button>
+                    )}
+                    {onOpenTrustRoots && (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        data-testid="ovb-untrusted-manage-trust-roots-btn"
+                        onClick={onOpenTrustRoots}
+                      >
+                        {catalog.trustRoots.summaryBar.manageButton}
+                      </Button>
+                    )}
+                  </div>
                 ) : undefined
               }
             />
@@ -2234,6 +2163,7 @@ export function OvbVerifierPanel({
 
           {/* Audit Console bound to the selected session entry */}
           <OvbAuditConsole
+            key={selectedEntry?.id ?? 'demo'}
             bundleName={selectedEntry?.name ?? DEMO_OVB_FILENAME}
             report={ovbReport}
             verifying={ovbVerifying}
@@ -2248,6 +2178,28 @@ export function OvbVerifierPanel({
           />
         </div>
       </div>
+
+      {trustRootContext !== null &&
+        untrustedSignerPublicKey !== null &&
+        wasm.kind === 'ready' &&
+        typeof wasm.api.validateTrustRoot === 'function' && (
+          <TrustSignerDialog
+            open={trustSignerModalOpen}
+            signerPublicKey={untrustedSignerPublicKey}
+            signerKeyFingerprint={ovbReport?.metadata.signerKeyFingerprint ?? null}
+            activeProfile={trustRootContext.activeProfile}
+            storageAvailable={trustRootContext.storageAvailable}
+            catalog={catalog}
+            validateTrustRoot={wasm.api.validateTrustRoot}
+            onCreateProfile={trustRootContext.createProfile}
+            onUpdateProfileJson={trustRootContext.updateProfileJson}
+            onClose={() => setTrustSignerModalOpen(false)}
+            onAuthorized={(announcement) => announcePolite(announcement)}
+            onCopy={(_key, _value, label) =>
+              announcePolite(catalog.app.ovb.copiedAnnouncement(label))
+            }
+          />
+        )}
 
       {recoveryError !== null && (
         <div

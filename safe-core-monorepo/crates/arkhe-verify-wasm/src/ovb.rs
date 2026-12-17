@@ -170,6 +170,12 @@ pub struct OvbMetadata {
     pub wasm_digest: Option<String>,
     /// Policy digest (hex).
     pub policy_digest: Option<String>,
+    /// Signer ML-DSA-65 public key from manifest (hex), if decoded.
+    #[serde(default)]
+    pub signer_public_key: Option<String>,
+    /// BLAKE3 fingerprint of the signer ML-DSA-65 public key (hex), if decoded.
+    #[serde(default)]
+    pub signer_key_fingerprint: Option<String>,
     /// Number of receipts discovered in the bundle.
     pub receipt_count: usize,
     /// Total compressed archive size in bytes.
@@ -1378,6 +1384,8 @@ pub fn verify_ovb_bundle_with_policy_inner(
                 metadata.mmr_root = Some(encode_hex(&m.mmr_root));
                 metadata.wasm_digest = Some(encode_hex(&m.wasm_digest));
                 metadata.policy_digest = Some(encode_hex(&m.policy_digest));
+                metadata.signer_public_key = Some(encode_hex(&m.signer_public_key));
+                metadata.signer_key_fingerprint = Some(blake3_hex(&m.signer_public_key));
                 p2.push_ok("2.3", "Schema v2 and required manifest fields");
                 Some(m)
             }
@@ -1535,22 +1543,33 @@ pub fn verify_ovb_bundle_with_policy_inner(
                 if signer_trusted {
                     None
                 } else {
-                    Some(OvbDiag::new(
-                        "OVB_UNTRUSTED_SIGNER",
-                        "Untrusted signer: ML-DSA-65 public key is not present in the trust root",
-                    ))
+                    Some(match &metadata.signer_key_fingerprint {
+                        Some(fp) => OvbDiag::with_params(
+                            "OVB_UNTRUSTED_SIGNER",
+                            [("signer_key_fingerprint", fp.clone())],
+                            "Untrusted signer: ML-DSA-65 public key is not present in the trust root",
+                        ),
+                        None => OvbDiag::new(
+                            "OVB_UNTRUSTED_SIGNER",
+                            "Untrusted signer: ML-DSA-65 public key is not present in the trust root",
+                        ),
+                    })
                 },
             );
         }
         None => {
-            p3.push_fail(
-                "3.6",
-                "ML-DSA-65 public key authorized in trust root",
-                OvbDiag::new(
+            let diag = match &metadata.signer_key_fingerprint {
+                Some(fp) => OvbDiag::with_params(
+                    "OVB_NO_TRUST_ROOT",
+                    [("signer_key_fingerprint", fp.clone())],
+                    "Untrusted signer: no trust root provided to authorize the ML-DSA-65 public key",
+                ),
+                None => OvbDiag::new(
                     "OVB_NO_TRUST_ROOT",
                     "Untrusted signer: no trust root provided to authorize the ML-DSA-65 public key",
                 ),
-            );
+            };
+            p3.push_fail("3.6", "ML-DSA-65 public key authorized in trust root", diag);
         }
     }
     let phase3 = p3.finish();
@@ -3946,12 +3965,35 @@ mod tests {
         );
         assert_no_portuguese_strings(&bad_cbor_report);
 
-        // 4. Untrusted signer: emits OVB_UNTRUSTED_SIGNER.
+        // 4. Untrusted signer: emits OVB_UNTRUSTED_SIGNER with signer metadata and check 3.6 fingerprint param.
         let untrusted = verify_ovb_bundle_with_locale_inner(&bundle, Some(&tr_other), Locale::EnUs);
         assert_eq!(untrusted.code.as_deref(), Some("OVB_UNTRUSTED_SIGNER"));
         assert_eq!(
             untrusted.phases[2].code.as_deref(),
             Some("OVB_UNTRUSTED_SIGNER")
+        );
+        let expected_pk_hex = encode_hex(&demo_pk);
+        let expected_fp_hex = blake3_hex(&demo_pk);
+        assert_eq!(
+            untrusted.metadata.signer_public_key.as_deref(),
+            Some(expected_pk_hex.as_str())
+        );
+        assert_eq!(
+            untrusted.metadata.signer_key_fingerprint.as_deref(),
+            Some(expected_fp_hex.as_str())
+        );
+        let check_3_6 = untrusted.phases[2]
+            .checks
+            .iter()
+            .find(|c| c.id == "3.6")
+            .expect("check 3.6 present");
+        assert_eq!(
+            check_3_6
+                .params
+                .as_ref()
+                .and_then(|p| p.get("signer_key_fingerprint"))
+                .map(String::as_str),
+            Some(expected_fp_hex.as_str())
         );
         assert_no_portuguese_strings(&untrusted);
 

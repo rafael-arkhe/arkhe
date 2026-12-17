@@ -19,11 +19,14 @@ use std::process::{Command as ProcessCommand, ExitCode};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
+mod cli_l10n;
+
 use anyhow::{bail, Context, Result};
-use arkhe_l10n::{t_fmt_for, t_for, Locale};
+use arkhe_l10n::Locale;
 use clap::{
     Args, Command as ClapCommand, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum,
 };
+use cli_l10n::{t_fmt_for, t_for};
 use serde::{Deserialize, Serialize};
 
 use arkhe_verify::encoding::{decode_fixed_hex, encode_hex};

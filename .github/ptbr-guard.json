@@ -18,8 +18,7 @@
     "safe-core-monorepo/docs/**"
   ],
   "parallelPtPtCatalogs": [
-    "arkhe-ui/src/i18n/pt-PT.ts",
-    "safe-core-monorepo/crates/arkhe-l10n/locales/pt-PT.json"
+    "arkhe-ui/src/i18n/pt-PT.ts"
   ],
   "lexiconSourceExtensions": [
     ".ts",

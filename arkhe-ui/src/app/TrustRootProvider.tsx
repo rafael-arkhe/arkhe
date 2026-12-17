@@ -24,6 +24,62 @@ import {
   type TrustRootProfile,
   updateCustomProfileJson,
 } from './trust-root-store';
+import {
+  getCachedTrustRootValidation,
+  isAbortError,
+  validateTrustRootManaged,
+} from './trust-root-validation-cache';
+import type { TrustRootValidation, VerifyApi } from './verify-adapter';
+
+export type TrustRootValidationState =
+  | { readonly status: 'loading' }
+  | {
+      readonly status: 'valid';
+      readonly keyCount: number;
+      readonly fingerprints: readonly string[];
+    }
+  | {
+      readonly status: 'invalid';
+      readonly error: string | null;
+    }
+  | {
+      readonly status: 'unverified';
+      readonly error?: string | null;
+    };
+
+function toTrustRootValidationState(
+  result: TrustRootValidation | null | undefined,
+): TrustRootValidationState {
+  if (!result || typeof result.ok !== 'boolean') {
+    return { status: 'unverified' };
+  }
+  if (result.ok && result.keyCount > 0) {
+    return {
+      status: 'valid',
+      keyCount: result.keyCount,
+      fingerprints: result.fingerprints,
+    };
+  }
+  return { status: 'invalid', error: result.error };
+}
+
+function getInitialActiveValidation(
+  verifyApi: VerifyApi | null,
+  wasmLoading: boolean,
+  trustRootJson: string,
+): TrustRootValidationState {
+  if (wasmLoading) {
+    return { status: 'loading' };
+  }
+  if (!verifyApi || typeof verifyApi.validateTrustRoot !== 'function') {
+    return { status: 'unverified' };
+  }
+  const cached = getCachedTrustRootValidation(verifyApi, trustRootJson);
+  if (cached !== undefined) {
+    return toTrustRootValidationState(cached);
+  }
+  return { status: 'loading' };
+}
 
 type TrustRootNoticeKey = keyof MessageCatalog['trustRoots']['notices'];
 
@@ -52,6 +108,7 @@ export interface TrustRootContextValue {
   sessionProfiles: readonly TrustRootProfile[];
   activeProfileId: string;
   activeProfile: TrustRootProfile;
+  activeValidation: TrustRootValidationState;
   previousProfileId: string | null;
   storageAvailable: boolean;
   notice: string | null;
@@ -79,9 +136,18 @@ export interface TrustRootProviderProps {
   children: ReactNode;
   /** Armazenamento injetável para testes determinísticos de persistência e fallback. */
   storage?: Storage | null;
+  /** Instância opcional da API WASM usada para validar a raiz de confiança ativa. */
+  verifyApi?: VerifyApi | null;
+  /** Indica se o verificador WASM ainda está carregando ou se recuperando. */
+  wasmLoading?: boolean;
 }
 
-export function TrustRootProvider({ children, storage }: TrustRootProviderProps) {
+export function TrustRootProvider({
+  children,
+  storage,
+  verifyApi = null,
+  wasmLoading = false,
+}: TrustRootProviderProps) {
   const { catalog } = useLocale();
   const catalogRef = useRef(catalog);
   catalogRef.current = catalog;
@@ -164,6 +230,54 @@ export function TrustRootProvider({ children, storage }: TrustRootProviderProps)
       getDefaultPreset(catalog),
     [customProfiles, sessionProfiles, activeProfileId, catalog],
   );
+
+  const [activeValidation, setActiveValidation] = useState<TrustRootValidationState>(() =>
+    getInitialActiveValidation(verifyApi, wasmLoading, activeProfile.trustRootJson),
+  );
+
+  useEffect(() => {
+    if (wasmLoading) {
+      setActiveValidation({ status: 'loading' });
+      return;
+    }
+    if (!verifyApi || typeof verifyApi.validateTrustRoot !== 'function') {
+      setActiveValidation({ status: 'unverified' });
+      return;
+    }
+
+    const cached = getCachedTrustRootValidation(verifyApi, activeProfile.trustRootJson);
+    if (cached !== undefined) {
+      setActiveValidation(toTrustRootValidationState(cached));
+      return;
+    }
+
+    setActiveValidation({ status: 'loading' });
+    const controller = new AbortController();
+    let cancelled = false;
+    void validateTrustRootManaged(verifyApi, activeProfile.trustRootJson, {
+      signal: controller.signal,
+    }).then(
+      (result) => {
+        if (!cancelled && !controller.signal.aborted) {
+          setActiveValidation(toTrustRootValidationState(result));
+        }
+      },
+      (error: unknown) => {
+        if (cancelled || controller.signal.aborted || isAbortError(error)) {
+          return;
+        }
+        setActiveValidation({
+          status: 'unverified',
+          error: error instanceof Error ? error.message : String(error),
+        });
+      },
+    );
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [verifyApi, wasmLoading, activeProfile.trustRootJson]);
 
   const notice = useMemo(() => {
     if (noticeKey !== null) {
@@ -389,6 +503,7 @@ export function TrustRootProvider({ children, storage }: TrustRootProviderProps)
       sessionProfiles,
       activeProfileId: activeProfile.id,
       activeProfile,
+      activeValidation,
       previousProfileId,
       storageAvailable,
       notice,
@@ -405,6 +520,7 @@ export function TrustRootProvider({ children, storage }: TrustRootProviderProps)
       customProfiles,
       sessionProfiles,
       activeProfile,
+      activeValidation,
       previousProfileId,
       storageAvailable,
       notice,

@@ -1,8 +1,8 @@
-import { useLocale } from '@arkhe/ui';
+import { Button, useLocale } from '@arkhe/ui';
 import { KeyRound } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 
-import { useOptionalTrustRoots } from './TrustRootProvider';
+import { type TrustRootValidationState, useOptionalTrustRoots } from './TrustRootProvider';
 import {
   getCachedTrustRootValidation,
   isAbortError,
@@ -19,17 +19,38 @@ export interface ActiveTrustRootStripProps {
   testIdPrefix?: string;
 }
 
-function parseFallbackKeyCount(json: string): number | null {
-  try {
-    const parsed: unknown = JSON.parse(json);
-    if (!Array.isArray(parsed)) return null;
-    const validStrings = parsed.filter(
-      (item): item is string => typeof item === 'string' && item.trim().length > 0,
-    );
-    return validStrings.length === parsed.length ? validStrings.length : null;
-  } catch {
-    return null;
+function toValidationState(
+  result: TrustRootValidation | null | undefined,
+): TrustRootValidationState {
+  if (!result || typeof result.ok !== 'boolean') {
+    return { status: 'unverified' };
   }
+  if (result.ok && result.keyCount > 0) {
+    return { status: 'valid', keyCount: result.keyCount, fingerprints: result.fingerprints };
+  }
+  return { status: 'invalid', error: result.error };
+}
+
+function getInitialStandaloneValidation(
+  verifyApi: VerifyApi | null,
+  wasmLoading: boolean,
+  fallbackTrustRootJson: string | undefined,
+): TrustRootValidationState {
+  if (wasmLoading) {
+    return { status: 'loading' };
+  }
+  if (
+    fallbackTrustRootJson === undefined ||
+    !verifyApi ||
+    typeof verifyApi.validateTrustRoot !== 'function'
+  ) {
+    return { status: 'unverified' };
+  }
+  const cached = getCachedTrustRootValidation(verifyApi, fallbackTrustRootJson);
+  if (cached !== undefined) {
+    return toValidationState(cached);
+  }
+  return { status: 'loading' };
 }
 
 /**
@@ -45,41 +66,58 @@ export function ActiveTrustRootStrip({
 }: ActiveTrustRootStripProps) {
   const { catalog } = useLocale();
   const trustRootContext = useOptionalTrustRoots();
-  const activeJson = trustRootContext?.activeProfile.trustRootJson ?? fallbackTrustRootJson ?? null;
   const profileName =
     trustRootContext?.activeProfile.name ?? catalog.trustRoots.presets.officialName;
 
-  const [validation, setValidation] = useState<TrustRootValidation | null>(() =>
-    verifyApi && activeJson !== null
-      ? (getCachedTrustRootValidation(verifyApi, activeJson) ?? null)
-      : null,
+  const [standaloneValidation, setStandaloneValidation] = useState<TrustRootValidationState>(() =>
+    trustRootContext === null
+      ? getInitialStandaloneValidation(verifyApi, wasmLoading, fallbackTrustRootJson)
+      : { status: 'unverified' },
   );
 
+  // Only run local validation when rendered standalone outside TrustRootProvider.
   useEffect(() => {
-    if (activeJson === null || !verifyApi || typeof verifyApi.validateTrustRoot !== 'function') {
-      setValidation(null);
+    if (trustRootContext !== null) {
+      return;
+    }
+    if (wasmLoading) {
+      setStandaloneValidation({ status: 'loading' });
+      return;
+    }
+    if (
+      fallbackTrustRootJson === undefined ||
+      !verifyApi ||
+      typeof verifyApi.validateTrustRoot !== 'function'
+    ) {
+      setStandaloneValidation({ status: 'unverified' });
       return;
     }
 
-    const cached = getCachedTrustRootValidation(verifyApi, activeJson);
+    const cached = getCachedTrustRootValidation(verifyApi, fallbackTrustRootJson);
     if (cached !== undefined) {
-      setValidation(cached);
+      setStandaloneValidation(toValidationState(cached));
       return;
     }
 
+    setStandaloneValidation({ status: 'loading' });
     const controller = new AbortController();
     let cancelled = false;
-    void validateTrustRootManaged(verifyApi, activeJson, { signal: controller.signal }).then(
+    void validateTrustRootManaged(verifyApi, fallbackTrustRootJson, {
+      signal: controller.signal,
+    }).then(
       (result) => {
         if (!cancelled && !controller.signal.aborted) {
-          setValidation(result);
+          setStandaloneValidation(toValidationState(result));
         }
       },
       (error: unknown) => {
         if (cancelled || controller.signal.aborted || isAbortError(error)) {
           return;
         }
-        setValidation(null);
+        setStandaloneValidation({
+          status: 'unverified',
+          error: error instanceof Error ? error.message : String(error),
+        });
       },
     );
 
@@ -87,44 +125,45 @@ export function ActiveTrustRootStrip({
       cancelled = true;
       controller.abort();
     };
-  }, [verifyApi, activeJson]);
-
-  const fallbackKeyCount = useMemo(
-    () => (activeJson !== null ? parseFallbackKeyCount(activeJson) : null),
-    [activeJson],
-  );
+  }, [trustRootContext, verifyApi, wasmLoading, fallbackTrustRootJson]);
 
   if (trustRootContext === null && fallbackTrustRootJson === undefined) {
     return null;
   }
 
+  const validationState =
+    trustRootContext !== null ? trustRootContext.activeValidation : standaloneValidation;
+
   const statusBadge =
-    validation !== null ? (
-      <span
-        className={`ovb-pill ovb-pill--compact ${
-          validation.ok ? 'ovb-pill--verified ovb-tabular-nums' : 'ovb-pill--error'
-        }`}
-        data-testid={`${testIdPrefix}-status`}
-      >
-        {validation.ok
-          ? catalog.trustRoots.summaryBar.validKeys(validation.keyCount)
-          : catalog.trustRoots.summaryBar.invalidProfile}
-      </span>
-    ) : fallbackKeyCount !== null ? (
+    validationState.status === 'valid' ? (
       <span
         className="ovb-pill ovb-pill--compact ovb-pill--verified ovb-tabular-nums"
         data-testid={`${testIdPrefix}-status`}
       >
-        {catalog.trustRoots.summaryBar.validKeys(fallbackKeyCount)}
+        {catalog.trustRoots.summaryBar.validKeys(validationState.keyCount)}
       </span>
-    ) : wasmLoading ? (
+    ) : validationState.status === 'invalid' ? (
+      <span
+        className="ovb-pill ovb-pill--compact ovb-pill--error"
+        data-testid={`${testIdPrefix}-status`}
+      >
+        {catalog.trustRoots.summaryBar.invalidProfile}
+      </span>
+    ) : validationState.status === 'loading' ? (
       <span
         className="ovb-pill ovb-pill--compact ovb-pill--pending"
         data-testid={`${testIdPrefix}-status`}
       >
         {catalog.trustRoots.summaryBar.validating}
       </span>
-    ) : null;
+    ) : (
+      <span
+        className="ovb-pill ovb-pill--compact ovb-pill--warning"
+        data-testid={`${testIdPrefix}-status`}
+      >
+        {catalog.trustRoots.summaryBar.unverified}
+      </span>
+    );
 
   const isSessionProfile = Boolean(
     trustRootContext?.sessionProfiles.some(
@@ -165,25 +204,27 @@ export function ActiveTrustRootStrip({
         <div className="ovb-trust-root-strip__actions">
           {isSessionProfile && trustRootContext && (
             <>
-              <button
+              <Button
                 type="button"
-                className="ovb-trust-root-strip__secondary-btn"
+                variant="secondary"
+                size="xs"
                 data-testid={`${testIdPrefix}-promote-btn`}
                 onClick={() =>
                   trustRootContext.promoteSessionProfile(trustRootContext.activeProfile.id)
                 }
               >
                 {catalog.trustRoots.summaryBar.savePermanentlyButton}
-              </button>
+              </Button>
               {previousProfileId !== null && (
-                <button
+                <Button
                   type="button"
-                  className="ovb-trust-root-strip__secondary-btn"
+                  variant="secondary"
+                  size="xs"
                   data-testid={`${testIdPrefix}-switch-back-btn`}
                   onClick={() => trustRootContext.selectProfile(previousProfileId)}
                 >
                   {catalog.trustRoots.summaryBar.switchBackButton}
-                </button>
+                </Button>
               )}
             </>
           )}
