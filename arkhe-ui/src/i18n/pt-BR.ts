@@ -974,9 +974,17 @@ export const PT_BR: MessageCatalog = {
         'No navegador não há acesso direto em streaming ao sistema de arquivos para modelos de vários gigabytes. Abra o aplicativo desktop do Arkhe para inspecionar arquivos .gguf localmente.',
       browserFallbackBadge: 'Somente no aplicativo desktop',
       statusVerified: 'Verificado',
+      statusStale: 'Desatualizado',
       statusHeaderValid: 'Cabeçalho válido',
       statusAttention: 'Atenção',
       statusFailed: 'Falhou',
+      dialogFilterName: 'Modelo GGUF',
+      clearModelsButton: 'Limpar',
+      clearModelsAriaLabel: 'Limpar todos os modelos da sessão',
+      removeModelAriaLabel: (modelName: string) => `Remover ${modelName}`,
+      staleBannerText:
+        'A raiz de confiança ativa ou o JSON de atestação foi alterado. Verifique novamente para atualizar o veredito.',
+      reverifyNowButton: 'Verificar novamente',
       copyDigestButton: 'Copiar',
       copiedDigestButton: 'Copiado',
       headerVersionBadge: (version: number, tensors: number) =>
@@ -1070,6 +1078,7 @@ export const PT_BR: MessageCatalog = {
         'Chaves determinísticas locais (sementes 1–3) para o exemplo de verificação.',
     },
     defaultCustomDescription: 'Perfil personalizado salvo localmente no navegador.',
+    defaultSessionDescription: 'Perfil temporário ativo apenas nesta sessão.',
     defaultImportedName: 'Perfil importado',
     notices: {
       storageUnavailable:
@@ -1099,6 +1108,10 @@ export const PT_BR: MessageCatalog = {
       invalidProfile: 'JSON de raiz de confiança inválido',
       validating: 'Validando chaves…',
       manageButton: 'Gerenciar perfis',
+      sessionOnlyBadge: 'Apenas nesta sessão',
+      savePermanentlyButton: 'Salvar permanentemente',
+      switchBackButton: 'Voltar ao anterior',
+      sessionScopeNote: 'Ativo em todas as abas de verificação do aplicativo nesta sessão.',
     },
     drawer: {
       title: 'Perfis de Raiz de Confiança',

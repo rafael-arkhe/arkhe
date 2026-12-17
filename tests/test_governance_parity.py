@@ -176,6 +176,8 @@ def _compile_and_run_c(
             "-Wextra",
             "-Werror",
             f"-I{REPO_ROOT}",
+            f"-I{REPO_ROOT / 'archive' / 'c-kernels'}",
+            f"-I{REPO_ROOT / 'crates' / 'arkhe-safety-kernels-sys' / 'csrc'}",
             *extra_flags,
             str(src),
             *link_flags,

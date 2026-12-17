@@ -39,6 +39,7 @@ import {
   TroubleshootingLink,
   type WasmState,
 } from './shared-ui';
+import { useVerdictStaleness } from './useVerdictStaleness';
 
 export interface LegacyAttestationPanelProps {
   wasm: WasmState;
@@ -140,10 +141,6 @@ export function LegacyAttestationPanel({
   const [intakeAnnouncement, setIntakeAnnouncement] = useState('');
   const [verifying, setVerifying] = useState(false);
   const [report, setReport] = useState<AttestationReport | null>(null);
-  const [reportInputsSnapshot, setReportInputsSnapshot] = useState<{
-    attestation: string;
-    trustRoot: string;
-  } | null>(null);
   const [failure, setFailure] = useState<MappedError | null>(null);
   const [copiedReport, setCopiedReport] = useState(false);
   const [exportAnnouncement, setExportAnnouncement] = useState('');
@@ -206,11 +203,15 @@ export function LegacyAttestationPanel({
   const showTrustRootError =
     (trustRootTouched || externalTrustRootError !== null) && trustRootValidationError !== null;
 
-  const isReportStale =
-    report !== null &&
-    reportInputsSnapshot !== null &&
-    (reportInputsSnapshot.attestation !== attestationJson ||
-      reportInputsSnapshot.trustRoot !== trustRootJson);
+  const {
+    isStale: isReportStale,
+    recordVerifiedInputs,
+    clearSnapshot,
+  } = useVerdictStaleness({
+    hasVerdict: report !== null,
+    attestationJson,
+    trustRootJson,
+  });
 
   const canSubmit =
     wasm.kind === 'ready' &&
@@ -226,9 +227,9 @@ export function LegacyAttestationPanel({
       const handleSuccess = (nextReport: AttestationReport) => {
         if (!mountedRef.current || seqRef.current !== seq) return;
         setReport(nextReport);
-        setReportInputsSnapshot({
-          attestation: nextAttestation,
-          trustRoot: nextTrustRoot,
+        recordVerifiedInputs({
+          attestationJson: nextAttestation,
+          trustRootJson: nextTrustRoot,
         });
         setCopiedReport(false);
         setExportAnnouncement('');
@@ -263,7 +264,7 @@ export function LegacyAttestationPanel({
       const handleError = (error: unknown) => {
         if (!mountedRef.current || seqRef.current !== seq) return;
         setReport(null);
-        setReportInputsSnapshot(null);
+        clearSnapshot();
         setCopiedReport(false);
         setExportAnnouncement('');
         if (copyTimerRef.current !== null) {
@@ -290,7 +291,7 @@ export function LegacyAttestationPanel({
         handleError(error);
       }
     },
-    [onAnnounceResult],
+    [onAnnounceResult, recordVerifiedInputs, clearSnapshot],
   );
 
   const onFilesSelected = useCallback(

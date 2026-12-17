@@ -1341,7 +1341,7 @@ describe('OvbVerifierPanel folder intake, table filters, and batch SARIF export'
     expect(queuePanel?.querySelector('[role="tablist"]')).toBeNull();
     expect(queuePanel?.querySelector('[role="tab"]')).toBeNull();
     const failedTab = container.querySelector<HTMLButtonElement>(
-      '[data-testid="ovb-filter-tab-failed"]',
+      '[data-testid="batch-filter-failed"]',
     );
     expect(failedTab?.getAttribute('role')).toBeNull();
     expect(failedTab?.textContent).toContain('Failed (2)');
@@ -1390,7 +1390,7 @@ describe('OvbVerifierPanel folder intake, table filters, and batch SARIF export'
 
     // Path search narrows further to 1 row
     const searchInput = container.querySelector<HTMLInputElement>(
-      '[data-testid="ovb-history-search"]',
+      '[data-testid="batch-path-search"]',
     );
     expect(searchInput).not.toBeNull();
     act(() => {
