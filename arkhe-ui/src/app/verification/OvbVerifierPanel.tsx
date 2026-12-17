@@ -86,8 +86,6 @@ export type SessionBundleStatus =
 
 type BatchFilterTab = 'all' | 'failed' | 'passed' | 'skipped';
 
-export type HistoryStatusFilter = 'all' | 'verified' | 'failed' | 'pending';
-
 export interface SessionBundleEntry {
   id: string;
   name: string;
@@ -432,7 +430,6 @@ export function OvbVerifierPanel({
   const [haltedByFailFast, setHaltedByFailFast] = useState(false);
   const [intakeNotice, setIntakeNotice] = useState<string | null>(null);
   const [activeFilter, setActiveFilter] = useState<BatchFilterTab>('all');
-  const [statusFilter, setStatusFilter] = useState<HistoryStatusFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [queueTick, setQueueTick] = useState(0);
   const [batchProgress, setBatchProgress] = useState<{
@@ -1387,7 +1384,6 @@ export function OvbVerifierPanel({
     setHaltedByFailFast(false);
     setIntakeNotice(null);
     setActiveFilter('all');
-    setStatusFilter('all');
     setSearchQuery('');
     setOvbError(null);
     setRecoveryError(null);
@@ -1599,12 +1595,11 @@ export function OvbVerifierPanel({
       if (activeFilter === 'failed' && entry.status !== 'failed' && entry.status !== 'error') {
         return false;
       }
-      if (activeFilter === 'skipped' && entry.status !== 'skipped') return false;
-      if (statusFilter === 'verified' && entry.status !== 'verified') return false;
-      if (statusFilter === 'failed' && entry.status !== 'failed' && entry.status !== 'error') {
-        return false;
-      }
-      if (statusFilter === 'pending' && entry.status !== 'queued' && entry.status !== 'verifying') {
+      if (
+        activeFilter === 'skipped' &&
+        entry.status !== 'skipped' &&
+        entry.status !== 'cancelled'
+      ) {
         return false;
       }
       if (normalizedSearch && !entry.name.toLowerCase().includes(normalizedSearch)) {
@@ -1612,7 +1607,7 @@ export function OvbVerifierPanel({
       }
       return true;
     });
-  }, [entries, activeFilter, statusFilter, normalizedSearch]);
+  }, [entries, activeFilter, normalizedSearch]);
 
   const filteredEntriesRef = useRef(filteredEntries);
   filteredEntriesRef.current = filteredEntries;
@@ -2105,40 +2100,28 @@ export function OvbVerifierPanel({
               <SegmentedControlItem
                 pressed={activeFilter === 'all'}
                 data-testid="batch-filter-all"
-                onClick={() => {
-                  setActiveFilter('all');
-                  setStatusFilter('all');
-                }}
+                onClick={() => setActiveFilter('all')}
               >
                 {catalog.app.ovb.batch.filterAll(summary.total)}
               </SegmentedControlItem>
               <SegmentedControlItem
                 pressed={activeFilter === 'failed'}
                 data-testid="batch-filter-failed"
-                onClick={() => {
-                  setActiveFilter('failed');
-                  setStatusFilter('all');
-                }}
+                onClick={() => setActiveFilter('failed')}
               >
                 {catalog.app.ovb.batch.filterFailed(summary.failed)}
               </SegmentedControlItem>
               <SegmentedControlItem
                 pressed={activeFilter === 'passed'}
                 data-testid="batch-filter-passed"
-                onClick={() => {
-                  setActiveFilter('passed');
-                  setStatusFilter('all');
-                }}
+                onClick={() => setActiveFilter('passed')}
               >
                 {catalog.app.ovb.batch.filterPassed(summary.passed)}
               </SegmentedControlItem>
               <SegmentedControlItem
                 pressed={activeFilter === 'skipped'}
                 data-testid="batch-filter-skipped"
-                onClick={() => {
-                  setActiveFilter('skipped');
-                  setStatusFilter('all');
-                }}
+                onClick={() => setActiveFilter('skipped')}
               >
                 {catalog.app.ovb.batch.filterSkipped(summary.skipped)}
               </SegmentedControlItem>
@@ -2186,69 +2169,6 @@ export function OvbVerifierPanel({
               onChange={(e) => setSearchQuery(e.target.value)}
             />
           </div>
-
-          {entries.length > 0 && (
-            <div className="ovb-history-triage" data-testid="ovb-history-triage">
-              <SegmentedControl
-                className="ovb-filter-tabs"
-                aria-label={catalog.app.ovb.batch.filterTabsAriaLabel}
-              >
-                {(
-                  [
-                    {
-                      key: 'all' as const,
-                      label: catalog.app.ovb.batch.filterAll(summary.total),
-                    },
-                    {
-                      key: 'verified' as const,
-                      label: catalog.app.ovb.batch.filterVerified(summary.passed),
-                    },
-                    {
-                      key: 'failed' as const,
-                      label: catalog.app.ovb.batch.filterFailed(summary.failed),
-                    },
-                    {
-                      key: 'pending' as const,
-                      label: catalog.app.ovb.batch.filterPending(summary.pending),
-                    },
-                  ] as const
-                ).map((tab) => {
-                  const isActive = statusFilter === tab.key;
-                  return (
-                    <SegmentedControlItem
-                      key={tab.key}
-                      pressed={isActive}
-                      data-testid={`ovb-filter-tab-${tab.key}`}
-                      onClick={() => {
-                        setStatusFilter(tab.key);
-                        setActiveFilter('all');
-                      }}
-                    >
-                      {tab.label}
-                    </SegmentedControlItem>
-                  );
-                })}
-              </SegmentedControl>
-
-              <div className="ovb-history-search">
-                <Search
-                  size={15}
-                  strokeWidth={1.75}
-                  className="ovb-history-search__icon"
-                  aria-hidden="true"
-                />
-                <input
-                  type="search"
-                  className="ovb-history-search__input"
-                  data-testid="ovb-history-search"
-                  aria-label={catalog.app.ovb.batch.searchAriaLabel}
-                  placeholder={catalog.app.ovb.batch.searchPlaceholder}
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                />
-              </div>
-            </div>
-          )}
 
           {entries.length === 0 ? (
             <p className="ovb-text-muted ovb-history-empty" data-testid="ovb-history-empty">

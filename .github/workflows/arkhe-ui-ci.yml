@@ -63,6 +63,9 @@ jobs:
       npm-version: ${{ steps.manifest.outputs.npm_version }}
       rust-version: ${{ steps.manifest.outputs.rust_version }}
       wasm-bindgen-version: ${{ steps.manifest.outputs.wasm_bindgen_version }}
+      binaryen-version: ${{ steps.manifest.outputs.binaryen_version }}
+      binaryen-archive: ${{ steps.manifest.outputs.binaryen_archive }}
+      binaryen-sha256: ${{ steps.manifest.outputs.binaryen_sha256 }}
       artifact-version: ${{ steps.manifest.outputs.artifact_version }}
       artifact-archive: ${{ steps.manifest.outputs.artifact_archive }}
     steps:
@@ -83,6 +86,9 @@ jobs:
           print(f"npm_version={data['npm']['version']}")
           print(f"rust_version={data['rust']['version']}")
           print(f"wasm_bindgen_version={data['wasmBindgenCli']['version']}")
+          print(f"binaryen_version={data['binaryen']['version']}")
+          print(f"binaryen_archive={data['binaryen']['archive']}")
+          print(f"binaryen_sha256={data['binaryen']['sha256']}")
           print(f"artifact_version={data['wasmArtifact']['version']}")
           print(f"artifact_archive={data['wasmArtifact']['archive']}")
           PY
@@ -168,6 +174,19 @@ jobs:
         working-directory: arkhe-ui
         run: node --check scripts/ensure-wasm.mjs
 
+      - name: Instalar Binaryen fixado (wasm-opt) com verificação SHA-256
+        env:
+          BINARYEN_VERSION: ${{ needs.toolchain.outputs.binaryen-version }}
+          BINARYEN_ARCHIVE: ${{ needs.toolchain.outputs.binaryen-archive }}
+          BINARYEN_SHA256: ${{ needs.toolchain.outputs.binaryen-sha256 }}
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://github.com/WebAssembly/binaryen/releases/download/${BINARYEN_VERSION}/${BINARYEN_ARCHIVE}" -o "/tmp/${BINARYEN_ARCHIVE}"
+          echo "${BINARYEN_SHA256}  /tmp/${BINARYEN_ARCHIVE}" | sha256sum -c -
+          tar -xzf "/tmp/${BINARYEN_ARCHIVE}" -C /tmp
+          echo "/tmp/binaryen-${BINARYEN_VERSION}/bin" >> "$GITHUB_PATH"
+          "/tmp/binaryen-${BINARYEN_VERSION}/bin/wasm-opt" --version
+
       - name: Compilar arkhe-verify-wasm a partir do código-fonte (--local)
         working-directory: arkhe-ui
         run: node scripts/ensure-wasm.mjs --local --force
@@ -196,10 +215,14 @@ jobs:
           CRATE_VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
           ARTIFACT_NAME="arkhe-verify-wasm-pkg-web-${CRATE_VERSION}-wb${WASM_BINDGEN_VERSION}.tar.gz"
           OUT_DIR="arkhe-ui/dist-wasm-release"
+          STAGE_DIR="$(mktemp -d)"
+          trap 'rm -rf "${STAGE_DIR}"' EXIT
+          mkdir -p "${STAGE_DIR}/pkg-web"
+          cp arkhe-ui/packages/verify-wasm/dist/arkhe_verify_wasm* "${STAGE_DIR}/pkg-web/"
           rm -rf "${OUT_DIR}"
           mkdir -p "${OUT_DIR}"
           tar -czf "${OUT_DIR}/${ARTIFACT_NAME}" \
-            -C safe-core-monorepo/crates/arkhe-verify-wasm \
+            -C "${STAGE_DIR}" \
             pkg-web
           (
             cd "${OUT_DIR}"

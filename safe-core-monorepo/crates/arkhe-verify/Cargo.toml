@@ -12,6 +12,8 @@ default = []
 # Modo de auditoria opt-in propagado para `arkhe-verify-wasm`.
 # Sunset: 2027-06-30 (ticket: ARKHE-FIPS204-LEGACY-SUNSET).
 legacy-fips204-context-audit = ["arkhe-verify-wasm/legacy-fips204-context-audit"]
+# Contingência pós-quântica baseada em hash NIST FIPS 205 (SLH-DSA-SHA2-128s, opt-in).
+slh-dsa = ["arkhe-verify-primitives/slh-dsa", "arkhe-pqc-core/slh-dsa"]
 
 # Arquitetura "um core, duas cascas": a verificação vive no core de
 # `arkhe-verify-wasm` (que declara `crate-type = ["cdylib", "rlib"]`), e este

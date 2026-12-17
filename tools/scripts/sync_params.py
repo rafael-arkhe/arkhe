@@ -516,6 +516,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.scope in ("all", "agi"):
             assert abi_manifest is not None
             errors.extend(sync_agi_params.check_lean_kernel_abi_parity(root, abi_manifest))
+            errors.extend(sync_agi_params.check_golden_vectors_coverage(root, abi_manifest))
             errors.extend(check_build_manifest_hashes(root, abi_manifest))
         if errors:
             for err in errors:

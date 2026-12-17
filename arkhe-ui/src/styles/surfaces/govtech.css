@@ -606,7 +606,7 @@
   gap: 10px;
   align-items: center;
   background: var(--arkhe-surface-lowest);
-  border: 1px solid var(--color-border-strong);
+  border: 1px solid var(--border-control);
   border-radius: 8px;
   padding: 0 12px;
   flex: 1;
@@ -632,7 +632,7 @@
   width: auto;
   margin: 0;
   padding: 10px 12px;
-  border: 1px solid var(--color-border-strong);
+  border: 1px solid var(--border-control);
   border-radius: 8px;
   background: var(--arkhe-surface-lowest);
   font-size: 13px;
@@ -766,6 +766,11 @@
   border: 0;
   color: inherit;
   cursor: pointer;
+  min-width: 24px;
+  min-height: 24px;
+  display: inline-grid;
+  place-items: center;
+  padding: 4px;
 }
 
 .gov-back {
@@ -1036,7 +1041,7 @@
   flex-direction: column;
   align-items: center;
   gap: 10px;
-  border: 1px dashed var(--arkhe-outline-variant);
+  border: 1px dashed var(--border-control);
   background: var(--arkhe-surface-low);
   border-radius: 8px;
   padding: 28px;

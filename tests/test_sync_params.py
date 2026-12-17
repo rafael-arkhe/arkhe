@@ -41,6 +41,7 @@ def _stage_full_workspace(tmp_path: Path) -> Path:
         sync_agi_params.LEAN_AGI_REL,
         sync_params.LEAN_KERNEL_AGI_REL,
         sync_agi_params.LEAN_LAKEFILE_REL,
+        sync_agi_params.LEAN_VECTORS_REL,
         Path("lean-llm-agi/agi_validators.h"),
         Path("lean-llm-agi/lean-toolchain"),
         sync_params.BUILD_MANIFEST_REL,
