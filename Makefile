@@ -22,7 +22,7 @@ preflight:
 bootstrap:
 	python3 tools/scripts/dev_bootstrap.py
 
-test:
+test: $(SAFETY_SHARED_LIB)
 	python -m pytest tests/ -v --tb=short
 
 test-v5:
