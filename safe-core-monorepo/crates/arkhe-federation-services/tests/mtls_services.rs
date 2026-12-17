@@ -2,12 +2,15 @@
 
 use arkhe_evidence_client::LocalDevSimulatorClient;
 use arkhe_federation_proto::{
-    connect_mtls_channel, sign_evidence, sign_proposal, sign_receipt, sign_work_intent,
-    verify_anchor_response, verify_proposal, verify_verdict, AgiVerdictCode, AnchorReceiptRequest,
-    CognitionServiceClient, CognitionServiceServer, CognitiveProposal, EvidenceAnchorServiceClient,
+    advance_logical_clock, canonical_commit_certificate_digest, connect_mtls_channel,
+    logical_clock_lt, sign_evidence, sign_proposal, sign_receipt, sign_work_intent,
+    verify_anchor_response, verify_prepare_vote, verify_proposal, verify_verdict, AgiVerdictCode,
+    AnchorReceiptRequest, CognitionServiceClient, CognitionServiceServer, CognitiveProposal,
+    CommitCertificate, CommitVerdictRequest, EvidenceAnchorServiceClient,
     EvidenceAnchorServiceServer, EvidenceEnvelope, ExecutionReceipt,
-    FormalVerificationServiceClient, FormalVerificationServiceServer, MtlsMaterials,
-    ProposeRequest, VerifyProposalRequest, WorkIntent, PROTOCOL_VERSION,
+    FormalVerificationServiceClient, FormalVerificationServiceServer, LogicalClock, MtlsMaterials,
+    ProposeRequest, ProposeVerdictRequest, VectorClockEntry, VerifyProposalRequest, WorkIntent,
+    PROTOCOL_VERSION,
 };
 use arkhe_federation_services::{
     CognitionGrpcService, EvidenceAnchorGrpcService, FormalVerificationGrpcService,
@@ -137,7 +140,7 @@ async fn mtls_cognition_verifier_and_anchor_roundtrip() {
             .unwrap();
     });
 
-    // Build signed WorkIntent
+    // Build signed WorkIntent with monotonic LogicalClock
     let mut intent = WorkIntent {
         protocol_version: PROTOCOL_VERSION.into(),
         requested_by: "operator@arkhe".into(),
@@ -151,6 +154,13 @@ async fn mtls_cognition_verifier_and_anchor_roundtrip() {
         canonical_digest: vec![],
         signer_public_key: vec![],
         signature: vec![],
+        logical_clock: Some(LogicalClock {
+            lamport: 1,
+            vector: vec![VectorClockEntry {
+                node_id: "gateway".into(),
+                counter: 1,
+            }],
+        }),
     };
     let intent_digest = sign_work_intent(&mut intent, &gateway_key);
 
@@ -205,19 +215,79 @@ async fn mtls_cognition_verifier_and_anchor_roundtrip() {
     .await
     .unwrap();
     let mut ver_client = FormalVerificationServiceClient::new(ver_ch);
-    let ver_resp = ver_client
-        .verify_proposal(VerifyProposalRequest {
+
+    // 2a. Verify logical clock monotonicity between WorkIntent and CognitiveProposal.
+    let intent_clock = intent.logical_clock.as_ref().unwrap();
+    let proposal_clock = proposal
+        .logical_clock
+        .as_ref()
+        .expect("CognitionGrpcService must advance logical_clock");
+    assert!(logical_clock_lt(intent_clock, proposal_clock));
+
+    // 2b. Execute ProposeVerdict -> CommitVerdict quorum commit over monotonic LogicalClock.
+    let coordinator_clock =
+        advance_logical_clock(None, Some(proposal_clock), "runtime-coordinator");
+    let propose_resp = ver_client
+        .propose_verdict(ProposeVerdictRequest {
             protocol_version: PROTOCOL_VERSION.into(),
+            round: 1,
             intent: Some(intent.clone()),
             proposal: Some(proposal.clone()),
+            coordinator_clock: Some(coordinator_clock.clone()),
         })
         .await
         .unwrap()
         .into_inner();
-    let verdict = ver_resp.verdict.unwrap();
+    let vote = propose_resp.vote.expect("PrepareVote must be returned");
+    verify_prepare_vote(&vote, &ver_key.verifying_key()).unwrap();
+    assert!(vote.approved);
+    assert_eq!(vote.verdict_code, AgiVerdictCode::Ok as i32);
+    let vote_clock = vote.logical_clock.as_ref().unwrap();
+    assert!(logical_clock_lt(proposal_clock, vote_clock));
+
+    let commit_clock = advance_logical_clock(Some(vote_clock), Some(&coordinator_clock), "commit");
+    let mut cert = CommitCertificate {
+        protocol_version: PROTOCOL_VERSION.into(),
+        round: 1,
+        intent_digest: intent_digest.to_vec(),
+        proposal_digest: proposal_digest.to_vec(),
+        quorum_threshold: 1,
+        total_verifiers: 1,
+        commit_clock: Some(commit_clock.clone()),
+        votes: vec![vote],
+        canonical_digest: vec![],
+    };
+    cert.canonical_digest = canonical_commit_certificate_digest(&cert).to_vec();
+
+    let commit_resp = ver_client
+        .commit_verdict(CommitVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            certificate: Some(cert),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let verdict = commit_resp.verdict.unwrap();
     let verdict_digest = verify_verdict(&verdict, &ver_key.verifying_key()).unwrap();
     assert!(verdict.approved);
     assert_eq!(verdict.verdict_code, AgiVerdictCode::Ok as i32);
+    assert!(verdict.logical_clock.is_some());
+
+    // 2c. Non-monotonic coordinator_clock (lamport <= proposal_clock) must be rejected fail-closed.
+    let regressed_err = ver_client
+        .propose_verdict(ProposeVerdictRequest {
+            protocol_version: PROTOCOL_VERSION.into(),
+            round: 2,
+            intent: Some(intent.clone()),
+            proposal: Some(proposal.clone()),
+            coordinator_clock: Some(LogicalClock {
+                lamport: 0,
+                vector: vec![],
+            }),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(regressed_err.code(), tonic::Code::FailedPrecondition);
 
     // 3. Anchor receipt via EvidenceAnchorService (arkhe-evidence-client).
     let mut env = EvidenceEnvelope {
@@ -252,6 +322,7 @@ async fn mtls_cognition_verifier_and_anchor_roundtrip() {
         canonical_digest: vec![],
         signer_public_key: vec![],
         signature: vec![],
+        logical_clock: Some(commit_clock),
     };
     sign_receipt(&mut rcpt, &rt_key);
 
@@ -360,6 +431,13 @@ async fn mtls_rejects_untrusted_signer_envelopes_from_allowed_peer() {
         canonical_digest: vec![],
         signer_public_key: vec![],
         signature: vec![],
+        logical_clock: Some(LogicalClock {
+            lamport: 1,
+            vector: vec![VectorClockEntry {
+                node_id: "gateway".into(),
+                counter: 1,
+            }],
+        }),
     };
     let trusted_intent_digest = sign_work_intent(&mut trusted_intent, &gateway_key);
 
@@ -487,6 +565,10 @@ async fn mtls_rejects_untrusted_signer_envelopes_from_allowed_peer() {
         canonical_digest: vec![],
         signer_public_key: vec![],
         signature: vec![],
+        logical_clock: Some(LogicalClock {
+            lamport: 5,
+            vector: vec![],
+        }),
     };
     sign_receipt(&mut trusted_rcpt, &rt_key);
 

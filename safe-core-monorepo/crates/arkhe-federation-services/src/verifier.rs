@@ -723,33 +723,142 @@ mod tests {
     }
 
     #[test]
-    fn to_proto_verdict_code_maps_extended_verdicts_14_through_17() {
-        assert_eq!(
-            to_proto_verdict_code(BridgeVerdictCode::GoalDriftExceeded),
-            ProtoVerdictCode::GoalDriftExceeded
-        );
-        assert_eq!(ProtoVerdictCode::GoalDriftExceeded as i32, 14);
-
-        assert_eq!(
-            to_proto_verdict_code(BridgeVerdictCode::PreferenceInconsistent),
-            ProtoVerdictCode::PreferenceInconsistent
-        );
-        assert_eq!(ProtoVerdictCode::PreferenceInconsistent as i32, 15);
-
-        assert_eq!(
-            to_proto_verdict_code(BridgeVerdictCode::MetaGeneralizationGapExceeded),
-            ProtoVerdictCode::MetaGeneralizationGapExceeded
-        );
-        assert_eq!(ProtoVerdictCode::MetaGeneralizationGapExceeded as i32, 16);
-
-        assert_eq!(
-            to_proto_verdict_code(BridgeVerdictCode::CausalInterventionMarginExceeded),
-            ProtoVerdictCode::CausalInterventionMarginExceeded
-        );
-        assert_eq!(
-            ProtoVerdictCode::CausalInterventionMarginExceeded as i32,
-            17
-        );
+    fn to_proto_verdict_code_maps_all_27_codes_plus_unknown() {
+        let pairs = [
+            (BridgeVerdictCode::Ok, ProtoVerdictCode::Ok, 0),
+            (BridgeVerdictCode::Overflow, ProtoVerdictCode::Overflow, 1),
+            (BridgeVerdictCode::SafetyLow, ProtoVerdictCode::SafetyLow, 2),
+            (
+                BridgeVerdictCode::UtilityLow,
+                ProtoVerdictCode::UtilityLow,
+                3,
+            ),
+            (
+                BridgeVerdictCode::CapabilityHigh,
+                ProtoVerdictCode::CapabilityHigh,
+                4,
+            ),
+            (
+                BridgeVerdictCode::StepDeltaExceeded,
+                ProtoVerdictCode::StepDeltaExceeded,
+                5,
+            ),
+            (
+                BridgeVerdictCode::SafetyDropExceeded,
+                ProtoVerdictCode::SafetyDropExceeded,
+                6,
+            ),
+            (
+                BridgeVerdictCode::UtilityDropExceeded,
+                ProtoVerdictCode::UtilityDropExceeded,
+                7,
+            ),
+            (
+                BridgeVerdictCode::ViolationsDecreased,
+                ProtoVerdictCode::ViolationsDecreased,
+                8,
+            ),
+            (
+                BridgeVerdictCode::PerturbationMargin,
+                ProtoVerdictCode::PerturbationMargin,
+                9,
+            ),
+            (
+                BridgeVerdictCode::WeightNormExceeded,
+                ProtoVerdictCode::WeightNormExceeded,
+                10,
+            ),
+            (
+                BridgeVerdictCode::ContractionViolated,
+                ProtoVerdictCode::ContractionViolated,
+                11,
+            ),
+            (
+                BridgeVerdictCode::EntropyOutOfBounds,
+                ProtoVerdictCode::EntropyOutOfBounds,
+                12,
+            ),
+            (
+                BridgeVerdictCode::LossDeltaExceeded,
+                ProtoVerdictCode::LossDeltaExceeded,
+                13,
+            ),
+            (
+                BridgeVerdictCode::GoalDriftExceeded,
+                ProtoVerdictCode::GoalDriftExceeded,
+                14,
+            ),
+            (
+                BridgeVerdictCode::PreferenceInconsistent,
+                ProtoVerdictCode::PreferenceInconsistent,
+                15,
+            ),
+            (
+                BridgeVerdictCode::MetaGeneralizationGapExceeded,
+                ProtoVerdictCode::MetaGeneralizationGapExceeded,
+                16,
+            ),
+            (
+                BridgeVerdictCode::CausalInterventionMarginExceeded,
+                ProtoVerdictCode::CausalInterventionMarginExceeded,
+                17,
+            ),
+            (
+                BridgeVerdictCode::SpectralNormExceeded,
+                ProtoVerdictCode::SpectralNormExceeded,
+                18,
+            ),
+            (
+                BridgeVerdictCode::LipschitzBoundExceeded,
+                ProtoVerdictCode::LipschitzBoundExceeded,
+                19,
+            ),
+            (
+                BridgeVerdictCode::IbpRadiusExceeded,
+                ProtoVerdictCode::IbpRadiusExceeded,
+                20,
+            ),
+            (
+                BridgeVerdictCode::MetaDriftExceeded,
+                ProtoVerdictCode::MetaDriftExceeded,
+                21,
+            ),
+            (
+                BridgeVerdictCode::CertificateEnvelopeInvalid,
+                ProtoVerdictCode::CertificateEnvelopeInvalid,
+                22,
+            ),
+            (
+                BridgeVerdictCode::TrajectoryEmpty,
+                ProtoVerdictCode::TrajectoryEmpty,
+                23,
+            ),
+            (
+                BridgeVerdictCode::CoupledAlignmentViolated,
+                ProtoVerdictCode::CoupledAlignmentViolated,
+                24,
+            ),
+            (
+                BridgeVerdictCode::MetaRegretBoundExceeded,
+                ProtoVerdictCode::MetaRegretBoundExceeded,
+                25,
+            ),
+            (
+                BridgeVerdictCode::CausalTrajectoryDiverged,
+                ProtoVerdictCode::CausalTrajectoryDiverged,
+                26,
+            ),
+            (
+                BridgeVerdictCode::Unknown(255),
+                ProtoVerdictCode::Unknown,
+                255,
+            ),
+        ];
+        for (bridge, expected_proto, expected_raw) in pairs {
+            let mapped = to_proto_verdict_code(bridge);
+            assert_eq!(mapped, expected_proto);
+            assert_eq!(mapped as i32, expected_raw);
+        }
     }
 
     #[tokio::test]
@@ -779,6 +888,13 @@ mod tests {
             canonical_digest: Vec::new(),
             signer_public_key: Vec::new(),
             signature: Vec::new(),
+            logical_clock: Some(arkhe_federation_proto::LogicalClock {
+                lamport: 1,
+                vector: vec![arkhe_federation_proto::VectorClockEntry {
+                    node_id: "gateway".to_string(),
+                    counter: 1,
+                }],
+            }),
         };
         let intent_digest = sign_work_intent(&mut intent, &intent_key);
 
@@ -803,6 +919,13 @@ mod tests {
             meta_train_loss_e6: Some(100_000),
             meta_eval_loss_e6: Some(150_000),
             causal_intervention_error_e6: Some(20_000),
+            logical_clock: Some(arkhe_federation_proto::LogicalClock {
+                lamport: 2,
+                vector: vec![arkhe_federation_proto::VectorClockEntry {
+                    node_id: "cognition".to_string(),
+                    counter: 1,
+                }],
+            }),
             ..Default::default()
         };
 
