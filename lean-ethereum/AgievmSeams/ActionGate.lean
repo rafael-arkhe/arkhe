@@ -51,6 +51,23 @@ structure DualFactorEvidence where
   teeAttestationValid : Bool
   deriving Repr, DecidableEq, BEq
 
+/-- Veredito discreto L7 do Seam S6 (`ISeamS6.Verdict`). -/
+inductive SeamS6Verdict where
+  | APPROVED
+  | HOLD
+  | VETOED
+  deriving Repr, DecidableEq, BEq
+
+/-- Estado de avaliação constitucional L7 do Seam S6 (`ISeamS6` / `SeamS6AxiomaticCore`). -/
+structure SeamS6State where
+  required : Bool := true
+  available : Bool := true
+  constitutionalRoot : Nat := 1
+  expectedConstitutionalRoot : Nat := 1
+  verdict : SeamS6Verdict := .APPROVED
+  quorumDigestPresent : Bool := true
+  deriving Repr, DecidableEq, BEq
+
 /-- Requisição de preflight e execução submetida ao `ActionGate`. -/
 structure ActionRequest where
   nowTs : Nat
@@ -58,6 +75,7 @@ structure ActionRequest where
   modelId : ModelId
   prompt : Prompt
   nonce : Nat
+  seamS6 : SeamS6State := {}
   signature : SignatureCheck
   trust : TrustCheck
   unknownCapabilities : Bool

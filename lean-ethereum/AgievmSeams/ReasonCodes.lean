@@ -63,6 +63,10 @@ inductive ReasonCode where
   | REJECTED_MISSING_TEE_ATTESTATION
   | REJECTED_INVALID_TEE_ATTESTATION
   | REJECTED_INVALID_ZK_PROOF
+  -- Códigos canônicos do Seam S6 (enforcement constitucional L7 e estado HOLD)
+  | WARDEN_HOLD
+  | REJECTED_AXIOMATIC_INVARIANT
+  | REJECTED_SEAM_S6_UNAVAILABLE
   deriving Repr, DecidableEq, BEq
 
 /-- Retorna `true` se e somente se o código autoriza a execução de `IChatModel.chat`. -/
@@ -94,6 +98,21 @@ theorem ReasonCode.safetyVeto_isBlocking : ReasonCode.SAFETY_VETO.isBlocking = t
 
 /-- `REJECTED_INDETERMINATE` é estritamente bloqueante (fail-closed em heartbeat ausente/expirado). -/
 theorem ReasonCode.indeterminate_isBlocking : ReasonCode.REJECTED_INDETERMINATE.isBlocking = true := rfl
+
+/-- `WARDEN_HOLD` é estritamente bloqueante (Seam S6 suspende execução antes de M1 e `chat`). -/
+theorem ReasonCode.wardenHold_isBlocking : ReasonCode.WARDEN_HOLD.isBlocking = true := rfl
+
+/-- `REJECTED_AXIOMATIC_INVARIANT` é estritamente bloqueante (violação de invariante axiomático L7). -/
+theorem ReasonCode.axiomaticInvariant_isBlocking :
+    ReasonCode.REJECTED_AXIOMATIC_INVARIANT.isBlocking = true := rfl
+
+/-- `REJECTED_SEAM_S6_UNAVAILABLE` é estritamente bloqueante (fail-closed em indisponibilidade S6). -/
+theorem ReasonCode.seamS6Unavailable_isBlocking :
+    ReasonCode.REJECTED_SEAM_S6_UNAVAILABLE.isBlocking = true := rfl
+
+example : ReasonCode.WARDEN_HOLD.isBlocking = true := by decide
+example : ReasonCode.REJECTED_AXIOMATIC_INVARIANT.isBlocking = true := by decide
+example : ReasonCode.REJECTED_SEAM_S6_UNAVAILABLE.isBlocking = true := by decide
 
 example : ReasonCode.APPROVED.isApproved = true := by decide
 example : ReasonCode.APPROVED.isBlocking = false := by decide
