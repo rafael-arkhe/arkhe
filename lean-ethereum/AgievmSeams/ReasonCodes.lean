@@ -45,6 +45,11 @@ inductive ReasonCode where
   | SAFETY_VETO
   | REJECTED_MODEL_NOT_PINNED
   | REJECTED_COMPLIANCE_VIOLATION
+  -- Códigos da camada L7 (Guardian AIs tipados, Warden Triumvirate 2-de-3 e estado HOLD)
+  | SAFETY_HOLD
+  | REJECTED_WARDEN_QUORUM_REQUIRED
+  | REJECTED_GUARDIAN_ROLE_UNAUTHORIZED
+  | REJECTED_HOLD_ACTIVE
   -- Códigos da integração Arkhe–Juno (PinnedSkillRegistry e ReceiptAnchor)
   | REJECTED_UNPINNED_SKILL
   | REJECTED_REVOKED_SKILL
@@ -110,6 +115,10 @@ theorem ReasonCode.axiomaticInvariant_isBlocking :
 theorem ReasonCode.seamS6Unavailable_isBlocking :
     ReasonCode.REJECTED_SEAM_S6_UNAVAILABLE.isBlocking = true := rfl
 
+example : ReasonCode.SAFETY_HOLD.isBlocking = true := by decide
+example : ReasonCode.REJECTED_WARDEN_QUORUM_REQUIRED.isBlocking = true := by decide
+example : ReasonCode.REJECTED_GUARDIAN_ROLE_UNAUTHORIZED.isBlocking = true := by decide
+example : ReasonCode.REJECTED_HOLD_ACTIVE.isBlocking = true := by decide
 example : ReasonCode.WARDEN_HOLD.isBlocking = true := by decide
 example : ReasonCode.REJECTED_AXIOMATIC_INVARIANT.isBlocking = true := by decide
 example : ReasonCode.REJECTED_SEAM_S6_UNAVAILABLE.isBlocking = true := by decide
