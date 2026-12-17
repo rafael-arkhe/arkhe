@@ -710,6 +710,7 @@ impl FormalVerificationService for FormalVerificationGrpcService {
             signer_public_key: Vec::new(),
             signature: Vec::new(),
             logical_clock: Some(verdict_clock),
+            attestations: Vec::new(),
         };
         let verdict_digest = sign_verdict(&mut verdict, &self.signing_key);
 
@@ -946,6 +947,7 @@ impl FormalVerificationService for FormalVerificationGrpcService {
             signer_public_key: Vec::new(),
             signature: Vec::new(),
             logical_clock: Some(commit_clock.clone()),
+            attestations: Vec::new(),
         };
         let verdict_digest = sign_verdict(&mut verdict, &self.signing_key);
 
