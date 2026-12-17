@@ -80,6 +80,78 @@ export interface MessageCatalog {
         readonly settings: string;
       };
     };
+    readonly appLauncher: {
+      readonly triggerAriaLabel: string;
+      readonly menuAriaLabel: string;
+      readonly menuHeading: string;
+    };
+  };
+  readonly surfaces: {
+    readonly core: {
+      readonly name: string;
+      readonly description: string;
+    };
+    readonly enterprise: {
+      readonly name: string;
+      readonly description: string;
+    };
+    readonly govtech: {
+      readonly name: string;
+      readonly description: string;
+    };
+  };
+  readonly cockpit: {
+    readonly tau: {
+      readonly LEMMA: string;
+      readonly CONJECTURE: string;
+      readonly REFUTED: string;
+      readonly PENDING: string;
+    };
+    readonly triad: {
+      readonly integrity: string;
+      readonly authority: string;
+      readonly availability: string;
+      readonly gaugeAriaLabel: (title: string, quorum: string, status: string) => string;
+    };
+    readonly layers: {
+      readonly listAriaLabel: string;
+      readonly authorityAriaLabel: string;
+      readonly blockedBy: (layerId: string) => string;
+      readonly names: {
+        readonly L0: string;
+        readonly L1: string;
+        readonly L2: string;
+        readonly L3: string;
+        readonly L4: string;
+        readonly L5: string;
+        readonly L6: string;
+        readonly L7: string;
+        readonly L8: string;
+        readonly L9: string;
+      };
+    };
+    readonly proof: {
+      readonly optionalBadge: string;
+      readonly verdicts: {
+        readonly Verified: string;
+        readonly Rejected: string;
+        readonly Incomplete: string;
+      };
+      readonly reasons: {
+        readonly stepFailed: (stepLabel: string) => string;
+        readonly noSteps: string;
+        readonly stepsMissing: (steps: string) => string;
+      };
+    };
+    readonly gate: {
+      readonly evidencePresent: string;
+      readonly reasons: {
+        readonly evidenceMissing: string;
+        readonly incomplete: (detail: string) => string;
+        readonly refuted: (detail: string) => string;
+        readonly pending: (detail: string) => string;
+      };
+    };
   };
   readonly primitives: {
     readonly fileDropzone: {
@@ -832,6 +904,7 @@ export interface MessageCatalog {
       readonly validKeys: (keyCount: number) => string;
       readonly invalidProfile: string;
       readonly validating: string;
+      readonly unverified: string;
       readonly manageButton: string;
       readonly sessionOnlyBadge: string;
       readonly savePermanentlyButton: string;

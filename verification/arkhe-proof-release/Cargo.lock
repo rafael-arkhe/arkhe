@@ -403,7 +403,7 @@ source = "git+https://github.com/rafael-arkhe/arkhe-chain.git?rev=bb2dbf17abc099
 dependencies = [
  "arkhe-auth-md",
  "arkhe-verify-core",
- "arkhe-verify-primitives",
+ "arkhe-verify-primitives 0.1.0 (git+https://github.com/rafael-arkhe/arkhe?rev=04dacb30b9c805eff2fb01d84e96df1aac0ff392)",
  "ed25519-dalek",
  "getrandom 0.2.17",
  "hex",
@@ -413,7 +413,7 @@ dependencies = [
 
 [[package]]
 name = "arkhe-pqc-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fips204",
 ]
@@ -483,7 +483,7 @@ dependencies = [
  "arkhe-mmr",
  "arkhe-spdx-eval",
  "arkhe-tee",
- "arkhe-verify-primitives",
+ "arkhe-verify-primitives 0.1.0 (git+https://github.com/rafael-arkhe/arkhe?rev=137a0be12491696a2005e636ef8ae7aee22590bd)",
  "blake3",
  "const-oid 0.9.6",
  "dcap-qvl",
@@ -511,6 +511,19 @@ dependencies = [
 [[package]]
 name = "arkhe-verify-primitives"
 version = "0.1.0"
+source = "git+https://github.com/rafael-arkhe/arkhe?rev=04dacb30b9c805eff2fb01d84e96df1aac0ff392#04dacb30b9c805eff2fb01d84e96df1aac0ff392"
+dependencies = [
+ "arkhe-pqc-core",
+ "blake3",
+ "ed25519-dalek",
+ "hex",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "arkhe-verify-primitives"
+version = "0.1.0"
+source = "git+https://github.com/rafael-arkhe/arkhe?rev=137a0be12491696a2005e636ef8ae7aee22590bd#137a0be12491696a2005e636ef8ae7aee22590bd"
 dependencies = [
  "arkhe-pqc-core",
  "blake3",
@@ -4729,3 +4742,7 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[patch.unused]]
+name = "arkhe-mmr"
+version = "0.3.0"

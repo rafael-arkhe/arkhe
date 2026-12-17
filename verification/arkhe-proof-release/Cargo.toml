@@ -27,5 +27,7 @@ strip = "symbols"
 panic = "abort"
 
 [patch."https://github.com/rafael-arkhe/arkhe"]
-arkhe-verify-primitives = { path = "../../safe-core-monorepo/crates/arkhe-verify-primitives" }
+# `arkhe-chain` fixado em bb2dbf17 faz match exaustivo em `SuiteId` anterior a
+# `SuiteId::SlhDsaSha2_128s`; `arkhe-verify-primitives` em 137a0be1 já ativa
+# `arkhe-pqc-core/verify-only` mantendo o orçamento WASM de 380 KB.
 arkhe-pqc-core = { path = "../../safe-core-monorepo/crates/arkhe-pqc-core" }

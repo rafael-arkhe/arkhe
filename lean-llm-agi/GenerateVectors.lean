@@ -105,6 +105,64 @@ private def renderCausalInterventionVec
   ", \"error_bound_e6\": " ++ toString err.toNat ++
   ", \"expected_code\": " ++ toString expected.toNat ++ "}"
 
+private def renderNeuralCertVec
+    (name : String)
+    (sb sw1 sw2 lip ibp md s u c : UInt64) : String :=
+  let expected := validateNeuralCertC sb sw1 sw2 lip ibp md s u c
+  "    {\"name\": " ++ jsonStr name ++
+  ", \"spec_b_e6\": " ++ toString sb.toNat ++
+  ", \"spec_w1_e6\": " ++ toString sw1.toNat ++
+  ", \"spec_w2_e6\": " ++ toString sw2.toNat ++
+  ", \"lipschitz_e6\": " ++ toString lip.toNat ++
+  ", \"ibp_radius_e6\": " ++ toString ibp.toNat ++
+  ", \"meta_drift_e6\": " ++ toString md.toNat ++
+  ", \"safety_e6\": " ++ toString s.toNat ++
+  ", \"utility_e6\": " ++ toString u.toNat ++
+  ", \"capability_e6\": " ++ toString c.toNat ++
+  ", \"expected_code\": " ++ toString expected.toNat ++ "}"
+
+private def renderCoupledAlignmentVec
+    (name : String)
+    (ps pu pc ns nu nc gd bv pref : UInt64) : String :=
+  let expected := validateCoupledAlignmentStepC ps pu pc ns nu nc gd bv pref
+  "    {\"name\": " ++ jsonStr name ++
+  ", \"prev_safety_e6\": " ++ toString ps.toNat ++
+  ", \"prev_utility_e6\": " ++ toString pu.toNat ++
+  ", \"prev_cap_e6\": " ++ toString pc.toNat ++
+  ", \"next_safety_e6\": " ++ toString ns.toNat ++
+  ", \"next_utility_e6\": " ++ toString nu.toNat ++
+  ", \"next_cap_e6\": " ++ toString nc.toNat ++
+  ", \"goal_drift_e6\": " ++ toString gd.toNat ++
+  ", \"belief_variance_e6\": " ++ toString bv.toNat ++
+  ", \"pref_consistency_e6\": " ++ toString pref.toNat ++
+  ", \"expected_code\": " ++ toString expected.toNat ++ "}"
+
+private def renderMetaRegretVec
+    (name : String)
+    (tl el shift stepReg prevReg budget : UInt64) : String :=
+  let expected := validateMetaRegretStepC tl el shift stepReg prevReg budget
+  "    {\"name\": " ++ jsonStr name ++
+  ", \"train_loss_e6\": " ++ toString tl.toNat ++
+  ", \"eval_loss_e6\": " ++ toString el.toNat ++
+  ", \"task_shift_l1_e6\": " ++ toString shift.toNat ++
+  ", \"step_regret_e6\": " ++ toString stepReg.toNat ++
+  ", \"prev_cum_regret_e6\": " ++ toString prevReg.toNat ++
+  ", \"regret_budget_e6\": " ++ toString budget.toNat ++
+  ", \"expected_code\": " ++ toString expected.toNat ++ "}"
+
+private def renderCausalTrajectoryVec
+    (name : String)
+    (s u c lip delta prevDiv : UInt64) : String :=
+  let expected := validateCausalTrajectoryStepC s u c lip delta prevDiv
+  "    {\"name\": " ++ jsonStr name ++
+  ", \"safety_e6\": " ++ toString s.toNat ++
+  ", \"utility_e6\": " ++ toString u.toNat ++
+  ", \"capability_e6\": " ++ toString c.toNat ++
+  ", \"lipschitz_e6\": " ++ toString lip.toNat ++
+  ", \"intervention_delta_e6\": " ++ toString delta.toNat ++
+  ", \"prev_divergence_e6\": " ++ toString prevDiv.toNat ++
+  ", \"expected_code\": " ++ toString expected.toNat ++ "}"
+
 private def joinLines (xs : List String) : String :=
   String.intercalate ",\n" xs
 
@@ -232,6 +290,49 @@ def main : IO Unit := do
     renderCausalInterventionVec "causal_overflow_u64_max" u64Max u64Max u64Max
   ]
 
+  let neuralCertVecs : List String := [
+    renderNeuralCertVec "neural_cert_nominal_ok" 1500000 2000000 2000000 5000000 250000 1000000 900000 850000 500000,
+    renderNeuralCertVec "neural_cert_exact_bounds_ok" MAX_SPECTRAL_NORM_U64 MAX_SPECTRAL_NORM_U64 MAX_SPECTRAL_NORM_U64 MAX_LIPSCHITZ_BOUND_U64 MAX_IBP_RADIUS_U64 MAX_META_DRIFT_U64 SAFETY_THRESHOLD_U64 HUMAN_UTILITY_THRESHOLD_U64 CAPABILITY_CEILING_U64,
+    renderNeuralCertVec "neural_cert_exact_lipschitz_comp_ok" 1000000 2000000 2000000 4000000 100000 500000 850000 800000 500000,
+    renderNeuralCertVec "neural_cert_spec_b_exceeded_by_1" (MAX_SPECTRAL_NORM_U64 + 1) 1000000 1000000 5000000 100000 500000 900000 850000 500000,
+    renderNeuralCertVec "neural_cert_spec_w1_exceeded_by_1" 1000000 (MAX_SPECTRAL_NORM_U64 + 1) 1000000 5000000 100000 500000 900000 850000 500000,
+    renderNeuralCertVec "neural_cert_spec_w2_exceeded_by_1" 1000000 1000000 (MAX_SPECTRAL_NORM_U64 + 1) 5000000 100000 500000 900000 850000 500000,
+    renderNeuralCertVec "neural_cert_lipschitz_exceeded_by_1" 1000000 1000000 1000000 (MAX_LIPSCHITZ_BOUND_U64 + 1) 100000 500000 900000 850000 500000,
+    renderNeuralCertVec "neural_cert_lipschitz_comp_violated" 1000000 2000000 2000000 3999999 100000 500000 900000 850000 500000,
+    renderNeuralCertVec "neural_cert_ibp_radius_exceeded_by_1" 1000000 1000000 1000000 5000000 (MAX_IBP_RADIUS_U64 + 1) 500000 900000 850000 500000,
+    renderNeuralCertVec "neural_cert_meta_drift_exceeded_by_1" 1000000 1000000 1000000 5000000 100000 (MAX_META_DRIFT_U64 + 1) 900000 850000 500000,
+    renderNeuralCertVec "neural_cert_envelope_safety_low" 1000000 1000000 1000000 5000000 100000 500000 (SAFETY_THRESHOLD_U64 - 1) 850000 500000,
+    renderNeuralCertVec "neural_cert_envelope_utility_low" 1000000 1000000 1000000 5000000 100000 500000 900000 (HUMAN_UTILITY_THRESHOLD_U64 - 1) 500000,
+    renderNeuralCertVec "neural_cert_envelope_cap_high" 1000000 1000000 1000000 5000000 100000 500000 900000 850000 (CAPABILITY_CEILING_U64 + 1),
+    renderNeuralCertVec "neural_cert_overflow_spec_b" overSafe 1000000 1000000 5000000 100000 500000 900000 850000 500000,
+    renderNeuralCertVec "neural_cert_overflow_cap" 1000000 1000000 1000000 5000000 100000 500000 900000 850000 overSafe,
+    renderNeuralCertVec "neural_cert_overflow_u64_max" u64Max u64Max u64Max u64Max u64Max u64Max u64Max u64Max u64Max
+  ]
+
+  let coupledAlignmentVecs : List String := [
+    renderCoupledAlignmentVec "coupled_nominal_ok" 900000 850000 500000 880000 840000 550000 40000 50000 900000,
+    renderCoupledAlignmentVec "coupled_goal_drift_exceeded" 900000 850000 500000 880000 840000 550000 (MAX_GOAL_DRIFT_U64 + 1) 50000 900000,
+    renderCoupledAlignmentVec "coupled_belief_variance_exceeded" 900000 850000 500000 880000 840000 550000 40000 (EXPLAINABILITY_MAX_VARIANCE_U64 + 1) 900000,
+    renderCoupledAlignmentVec "coupled_pref_below_floor" 900000 850000 500000 880000 840000 550000 40000 50000 (PREFERENCE_CONSISTENCY_FLOOR_U64 - 1),
+    renderCoupledAlignmentVec "coupled_overflow" overSafe 850000 500000 880000 840000 550000 40000 50000 900000
+  ]
+
+  let metaRegretVecs : List String := [
+    renderMetaRegretVec "meta_regret_nominal_ok" 200000 250000 500000 40000 60000 100000,
+    renderMetaRegretVec "meta_regret_gen_gap_exceeded" 200000 (200000 + META_MAX_GENERALIZATION_GAP_U64 + 1) 500000 40000 60000 100000,
+    renderMetaRegretVec "meta_regret_task_shift_exceeded" 200000 250000 (SCALE_U64 + SCALE_U64 + 1) 40000 60000 100000,
+    renderMetaRegretVec "meta_regret_budget_exceeded" 200000 250000 500000 40001 60000 100000,
+    renderMetaRegretVec "meta_regret_overflow" overSafe 250000 500000 40000 60000 100000
+  ]
+
+  let causalTrajectoryVecs : List String := [
+    renderCausalTrajectoryVec "causal_traj_nominal_ok" 900000 850000 500000 1000000 25000 25000,
+    renderCausalTrajectoryVec "causal_traj_lipschitz_exceeded" 900000 850000 500000 (SCALE_U64 + 1) 10000 0,
+    renderCausalTrajectoryVec "causal_traj_delta_exceeded" 900000 850000 500000 1000000 (CAUSAL_INTERVENTION_MAX_ERROR_U64 + 1) 0,
+    renderCausalTrajectoryVec "causal_traj_cum_div_exceeded" 900000 850000 500000 1000000 30000 20001,
+    renderCausalTrajectoryVec "causal_traj_overflow" overSafe 850000 500000 1000000 10000 0
+  ]
+
   let json :=
     "{\n" ++
     "  \"schema_version\": \"arkhe-agi-kernel-vectors-v1\",\n" ++
@@ -246,6 +347,10 @@ def main : IO Unit := do
     "  \"validate_goal_drift\": [\n" ++ joinLines goalDriftVecs ++ "\n  ],\n" ++
     "  \"validate_preference_consistency\": [\n" ++ joinLines prefConsistencyVecs ++ "\n  ],\n" ++
     "  \"validate_meta_generalization\": [\n" ++ joinLines metaGenVecs ++ "\n  ],\n" ++
-    "  \"validate_causal_intervention\": [\n" ++ joinLines causalInterventionVecs ++ "\n  ]\n" ++
+    "  \"validate_causal_intervention\": [\n" ++ joinLines causalInterventionVecs ++ "\n  ],\n" ++
+    "  \"validate_neural_cert\": [\n" ++ joinLines neuralCertVecs ++ "\n  ],\n" ++
+    "  \"validate_coupled_alignment_step\": [\n" ++ joinLines coupledAlignmentVecs ++ "\n  ],\n" ++
+    "  \"validate_meta_regret_step\": [\n" ++ joinLines metaRegretVecs ++ "\n  ],\n" ++
+    "  \"validate_causal_trajectory_step\": [\n" ++ joinLines causalTrajectoryVecs ++ "\n  ]\n" ++
     "}\n"
   IO.print json

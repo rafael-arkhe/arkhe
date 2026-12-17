@@ -52,6 +52,10 @@ def _seed_workspace(tmp_path: Path) -> Path:
         ROOT / "lean-llm-agi" / "build-manifest.json",
         tmp_path / "lean-llm-agi" / "build-manifest.json",
     )
+    shutil.copy2(
+        ROOT / sync_agi_params.LEAN_VECTORS_REL,
+        tmp_path / sync_agi_params.LEAN_VECTORS_REL,
+    )
     (tmp_path / "arkhe-rsi-jax").mkdir(parents=True, exist_ok=True)
     (tmp_path / "arkhe-rsi-jax" / "validate_rsi_artifacts.py").write_text(
         "import agi_params\n",
@@ -96,6 +100,7 @@ def _stage_minimal_repo(tmp_path: Path) -> Path:
         sync_agi_params.LEAN_LAKEFILE_REL,
         Path("lean-llm-agi/lean-toolchain"),
         Path("lean-llm-agi/build-manifest.json"),
+        sync_agi_params.LEAN_VECTORS_REL,
         sync_agi_params.RUST_LIB_REL,
         sync_agi_params.RUST_VERIFIER_REL,
         sync_agi_params.RUST_ROLLBACK_REL,
@@ -526,3 +531,31 @@ def test_generated_modules_export_neural_certificate_constants() -> None:
         "pub const MAX_META_DRIFT: f64 = 5.0;",
     ):
         assert expected in rust_content
+
+
+def test_check_fails_when_exported_validator_missing_from_golden_vectors(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _stage_minimal_repo(tmp_path)
+    vectors_path = repo / sync_agi_params.LEAN_VECTORS_REL
+    payload = json.loads(vectors_path.read_text(encoding="utf-8"))
+    payload.pop("validate_neural_cert")
+    vectors_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    rc = sync_agi_params.main(["--check", "--root", str(repo)])
+    assert rc == 1
+    assert "validate_neural_cert" in capsys.readouterr().err
+
+
+def test_check_fails_when_exported_validator_has_empty_golden_vectors(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _stage_minimal_repo(tmp_path)
+    vectors_path = repo / sync_agi_params.LEAN_VECTORS_REL
+    payload = json.loads(vectors_path.read_text(encoding="utf-8"))
+    payload["validate_neural_cert"] = []
+    vectors_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    rc = sync_agi_params.main(["--check", "--root", str(repo)])
+    assert rc == 1
+    assert "validate_neural_cert" in capsys.readouterr().err
