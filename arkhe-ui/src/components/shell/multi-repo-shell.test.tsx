@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  type CockpitCopy,
   cascade,
   FailClosedGate,
   gateState,
@@ -10,13 +11,22 @@ import {
   LayerStack,
   ProofStepTree,
   proofVerdict,
+  TauBadge,
   TriadGauge,
   triadState,
 } from '../../cockpit';
 import { registerArkheElements } from '../../elements';
 import {
-  DEFAULT_SURFACE_URLS,
+  EN,
+  LOCALE_STORAGE_KEY,
+  LocaleProvider,
+  PT_BR,
+  PT_PT,
+  type SupportedLocale,
+} from '../../i18n';
+import {
   getArkheSurfaces,
+  isLocalhostHostname,
   resolveSurfaceFromPathname,
   resolveSurfaceUrls,
   SURFACES,
@@ -54,7 +64,7 @@ function mount(node: React.ReactNode, theme: 'dark' | 'light' = 'dark'): HTMLDiv
   return activeContainer;
 }
 
-afterEach(() => {
+function unmountActive(): void {
   if (activeRoot) {
     act(() => {
       activeRoot?.unmount();
@@ -65,7 +75,12 @@ afterEach(() => {
     activeContainer.remove();
     activeContainer = null;
   }
+}
+
+afterEach(() => {
+  unmountActive();
   document.documentElement.removeAttribute('data-theme');
+  window.localStorage.removeItem(LOCALE_STORAGE_KEY);
 });
 
 describe('surfaces', () => {
@@ -83,10 +98,48 @@ describe('surfaces', () => {
     });
     expect(urls.core).toBe('https://core.arkhe.local');
     expect(urls.enterprise).toBe('https://ent.arkhe.local');
-    expect(urls.govtech).toBe(DEFAULT_SURFACE_URLS.govtech);
+    expect(urls.govtech).toBeUndefined();
     const links = getArkheSurfaces(urls);
-    expect(links).toHaveLength(3);
-    expect(links.map((item) => item.id)).toEqual(['core', 'enterprise', 'govtech']);
+    expect(links).toHaveLength(2);
+    expect(links.map((item) => item.id)).toEqual(['core', 'enterprise']);
+  });
+
+  it('returns no loopback defaults when surface env vars are unset', () => {
+    const envKeys = [
+      'NEXT_PUBLIC_ARKHE_CORE_URL',
+      'NEXT_PUBLIC_ARKHE_ENTERPRISE_URL',
+      'NEXT_PUBLIC_ARKHE_GOVTECH_URL',
+      'VITE_ARKHE_CORE_URL',
+      'VITE_ARKHE_ENTERPRISE_URL',
+      'VITE_ARKHE_GOVTECH_URL',
+    ] as const;
+    const saved = new Map<string, string | undefined>();
+    for (const key of envKeys) {
+      saved.set(key, process.env[key]);
+      delete process.env[key];
+    }
+    try {
+      const urls = resolveSurfaceUrls();
+      expect(urls).toEqual({});
+      expect(Object.values(urls).some((value) => value?.includes('127.0.0.1'))).toBe(false);
+      expect(getArkheSurfaces()).toEqual([]);
+
+      const container = mount(<AppLauncher current="core" />);
+      expect(container.querySelectorAll('a')).toHaveLength(0);
+      expect(container.innerHTML).not.toContain('127.0.0.1');
+
+      process.env.VITE_ARKHE_CORE_URL = 'https://core.example.com/';
+      expect(resolveSurfaceUrls()).toEqual({ core: 'https://core.example.com' });
+      expect(getArkheSurfaces().map((item) => item.id)).toEqual(['core']);
+    } finally {
+      for (const [key, value] of saved) {
+        if (value === undefined) {
+          delete process.env[key];
+        } else {
+          process.env[key] = value;
+        }
+      }
+    }
   });
 });
 
@@ -106,22 +159,51 @@ describe('cockpit fail-closed rules', () => {
       verdict: 'Incomplete',
       tau: 'CONJECTURE',
       reason: 'Incomplete{no-steps}',
+      reasonCode: 'no-steps',
+      reasonParams: null,
+      reasonDetail: { code: 'no-steps', stepIds: [] },
     });
     expect(
       proofVerdict([
         { id: 'sig', title: 'Assinatura', status: 'pass' },
         { id: 'mmr', title: 'MMR', status: 'fail' },
       ]),
-    ).toEqual({ verdict: 'Rejected', tau: 'REFUTED', reason: 'Refuted{mmr}' });
+    ).toEqual({
+      verdict: 'Rejected',
+      tau: 'REFUTED',
+      reason: 'Refuted{mmr}',
+      reasonCode: 'step-failed',
+      reasonParams: { stepId: 'mmr', stepTitle: 'MMR' },
+      reasonDetail: { code: 'refuted', stepIds: ['mmr'] },
+    });
     expect(
       proofVerdict([
         { id: 'sig', title: 'Assinatura', status: 'pass' },
         { id: 'opt', title: 'Opcional', status: 'skipped', optional: true },
       ]),
-    ).toEqual({ verdict: 'Verified', tau: 'LEMMA', reason: null });
+    ).toEqual({
+      verdict: 'Verified',
+      tau: 'LEMMA',
+      reason: null,
+      reasonCode: null,
+      reasonParams: null,
+      reasonDetail: null,
+    });
 
-    expect(gateState(null)).toEqual({ enabled: false, reason: 'Incomplete{evidence-missing}' });
-    expect(gateState({ ok: true })).toEqual({ enabled: true, reason: null });
+    expect(gateState(null)).toEqual({
+      enabled: false,
+      reason: 'Incomplete{evidence-missing}',
+      reasonCode: 'evidence-missing',
+      reasonParams: null,
+      reasonDetail: { kind: 'Incomplete', detail: 'evidence-missing' },
+    });
+    expect(gateState({ ok: true })).toEqual({
+      enabled: true,
+      reason: null,
+      reasonCode: null,
+      reasonParams: null,
+      reasonDetail: null,
+    });
 
     expect(triadState({ have: 2, need: 3, tau: 'LEMMA' })).toEqual({
       tau: 'CONJECTURE',
@@ -204,11 +286,207 @@ describe('cockpit fail-closed rules', () => {
       const targets = container.querySelectorAll(`#${escapedId}`);
       expect(targets).toHaveLength(1);
       expect(targets[0].tagName).toBe('CODE');
-      expect(targets[0].textContent).toBe('Incomplete{evidence-missing}');
+      expect(targets[0].textContent).toBe(PT_BR.cockpit.gate.reasons.evidenceMissing);
     }
 
     const results = await axe.run(container);
     expect(results.violations).toEqual([]);
+  });
+
+  it('renders cockpit components with injected English copy and no raw DSL codes', async () => {
+    const englishCopy: CockpitCopy = {
+      tauPrefix: 'Status:',
+      tauLabels: {
+        LEMMA: 'Verified',
+        CONJECTURE: 'Conjecture',
+        REFUTED: 'Refuted',
+        PENDING: 'Pending',
+      },
+      triadTitles: {
+        integrity: 'Integrity',
+        authority: 'Authority',
+        availability: 'Availability',
+      },
+      layerStackLabel: 'Layer stack L0 to L9',
+      layerNames: {
+        L0: 'Execution base and supply chain',
+        L1: 'Canonical primitives',
+        L2: 'Kernel (TCB)',
+        L3: 'Governance',
+        L4: 'Evidence',
+        L5: 'Pure verification',
+        L6: 'Cognition',
+        L7: 'Work and orchestration',
+        L8: 'Distribution',
+        L9: 'Interfaces and discovery',
+      },
+      authorityLayerLabel: 'Authority layer',
+      formatBlockedBy: (layerId) => `Blocked by ${layerId}`,
+      verdictLabels: {
+        Verified: 'Verified',
+        Rejected: 'Rejected',
+        Incomplete: 'Incomplete',
+      },
+      formatProofReason: (reason) => {
+        if (reason.code === 'refuted') return `Failed check: ${reason.stepIds.join(', ')}`;
+        if (reason.code === 'no-steps') return 'No verification steps provided';
+        return `Pending steps: ${reason.stepIds.join(', ')}`;
+      },
+      optionalStepLabel: 'optional',
+      formatGateReason: (reason) => {
+        const detail = reason.detail === 'evidence-missing' ? 'missing evidence' : reason.detail;
+        return `${reason.kind} evidence: ${detail}`;
+      },
+      evidencePresentLabel: 'evidence present',
+    };
+
+    const onAction = vi.fn();
+    const container = mount(
+      <div>
+        <TauBadge tau="LEMMA" copy={englishCopy} />
+        <TriadGauge
+          kind="integrity"
+          have={3}
+          need={3}
+          tau="LEMMA"
+          detail="Quorum met"
+          copy={englishCopy}
+        />
+        <LayerStack states={{ L0: 'LEMMA', L1: 'REFUTED', L2: 'LEMMA' }} copy={englishCopy} />
+        <ProofStepTree
+          steps={[
+            { id: 'sig', title: 'Signature', status: 'pass' },
+            { id: 'mmr', title: 'MMR', status: 'fail' },
+            { id: 'opt', title: 'Audit note', status: 'skipped', optional: true },
+          ]}
+          copy={englishCopy}
+        />
+        <FailClosedGate label="Publish" evidence={null} onAction={onAction} copy={englishCopy} />
+        <FailClosedGate
+          label="Approve"
+          evidence={{ ok: true }}
+          onAction={onAction}
+          copy={englishCopy}
+        />
+      </div>,
+    );
+
+    const text = container.textContent ?? '';
+    expect(text).toContain('Status: Verified');
+    expect(text).toContain('Integrity');
+    expect(text).toContain('Execution base and supply chain');
+    expect(text).toContain('Blocked by L1');
+    expect(text).toContain('Failed check: mmr');
+    expect(text).toContain('optional');
+    expect(text).toContain('Incomplete evidence: missing evidence');
+    expect(text).toContain('evidence present');
+
+    expect(text).not.toContain('Refuted{');
+    expect(text).not.toContain('Incomplete{');
+    expect(text).not.toContain('Integridade');
+    expect(text).not.toContain('Bloqueada por');
+    expect(text).not.toContain('evidência presente');
+    expect(container.querySelector('ol[aria-label="Layer stack L0 to L9"]')).not.toBeNull();
+    expect(container.querySelectorAll('svg[aria-label="Authority layer"]')).toHaveLength(2);
+
+    const results = await axe.run(container);
+    expect(results.violations).toEqual([]);
+  });
+
+  it('renders cockpit components in en, pt-BR, and pt-PT without raw DSL codes', async () => {
+    const localeCases = [
+      { locale: 'en' as SupportedLocale, catalog: EN },
+      { locale: 'pt-BR' as SupportedLocale, catalog: PT_BR },
+      { locale: 'pt-PT' as SupportedLocale, catalog: PT_PT },
+    ];
+    const forbiddenTokens = [
+      /\bLEMMA\b/,
+      /\bCONJECTURE\b/,
+      /\bREFUTED\b/,
+      /\bPENDING\b/,
+      /Refuted\{/,
+      /Incomplete\{/,
+      /Pending\{/,
+    ];
+
+    for (const theme of ['dark', 'light'] as const) {
+      for (const { locale, catalog } of localeCases) {
+        window.localStorage.removeItem(LOCALE_STORAGE_KEY);
+        const onAction = vi.fn();
+        const container = mount(
+          <LocaleProvider defaultLocale={locale}>
+            <div>
+              <TauBadge tau="LEMMA" />
+              <TauBadge tau="CONJECTURE" />
+              <TauBadge tau="REFUTED" />
+              <TauBadge tau="PENDING" />
+              <TriadGauge kind="integrity" have={3} need={3} tau="LEMMA" detail="Quorum 3/3" />
+              <TriadGauge kind="authority" have={1} need={2} tau="LEMMA" detail="Quorum 1/2" />
+              <TriadGauge kind="availability" have={0} need={3} tau="PENDING" detail="Offline" />
+              <LayerStack states={{ L0: 'LEMMA', L1: 'REFUTED', L2: 'LEMMA' }} />
+              <ProofStepTree
+                steps={[
+                  { id: 'sig', title: 'Signature check', status: 'pass' },
+                  { id: 'mmr', title: 'MMR consistency', status: 'fail' },
+                  { id: 'opt', title: 'Optional check', status: 'skipped', optional: true },
+                ]}
+              />
+              <ProofStepTree steps={[]} />
+              <ProofStepTree steps={[{ id: 'q', title: 'Witness quorum', status: 'pending' }]} />
+              <ProofStepTree steps={[{ id: 'ok', title: 'Digest', status: 'pass' }]} />
+              <FailClosedGate label="Publish" evidence={null} onAction={onAction} />
+              <FailClosedGate
+                label="Approve"
+                evidence={{ ok: false, kind: 'Refuted', detail: 'bad-signature' }}
+                onAction={onAction}
+              />
+              <FailClosedGate label="Execute" evidence={{ ok: true }} onAction={onAction} />
+            </div>
+          </LocaleProvider>,
+          theme,
+        );
+
+        const text = container.textContent ?? '';
+        for (const pattern of forbiddenTokens) {
+          expect(text, `${locale} (${theme}) must not expose raw token ${pattern}`).not.toMatch(
+            pattern,
+          );
+        }
+
+        expect(text).toContain(catalog.cockpit.tau.LEMMA);
+        expect(text).toContain(catalog.cockpit.tau.CONJECTURE);
+        expect(text).toContain(catalog.cockpit.tau.REFUTED);
+        expect(text).toContain(catalog.cockpit.tau.PENDING);
+        expect(text).toContain(catalog.cockpit.triad.integrity);
+        expect(text).toContain(catalog.cockpit.triad.authority);
+        expect(text).toContain(catalog.cockpit.triad.availability);
+        expect(text).toContain(catalog.cockpit.layers.names.L0);
+        expect(text).toContain(catalog.cockpit.layers.names.L3);
+        expect(text).toContain(catalog.cockpit.layers.blockedBy('L1'));
+        expect(text).toContain(catalog.cockpit.proof.verdicts.Rejected);
+        expect(text).toContain(catalog.cockpit.proof.verdicts.Incomplete);
+        expect(text).toContain(catalog.cockpit.proof.verdicts.Verified);
+        expect(text).toContain(catalog.cockpit.proof.optionalBadge);
+        expect(text).toContain(catalog.cockpit.proof.reasons.stepFailed('MMR consistency'));
+        expect(text).toContain(catalog.cockpit.proof.reasons.noSteps);
+        expect(text).toContain(catalog.cockpit.proof.reasons.stepsMissing('Witness quorum'));
+        expect(text).toContain(catalog.cockpit.gate.reasons.evidenceMissing);
+        expect(text).toContain(catalog.cockpit.gate.reasons.refuted('bad-signature'));
+        expect(text).toContain(catalog.cockpit.gate.evidencePresent);
+
+        const layerList = container.querySelector('ol[aria-label]');
+        expect(layerList?.getAttribute('aria-label')).toBe(catalog.cockpit.layers.listAriaLabel);
+        const authorityIcons = container.querySelectorAll(
+          `svg[aria-label="${catalog.cockpit.layers.authorityAriaLabel}"]`,
+        );
+        expect(authorityIcons).toHaveLength(2);
+
+        const results = await axe.run(container);
+        expect(results.violations).toEqual([]);
+
+        unmountActive();
+      }
+    }
   });
 });
 
@@ -238,7 +516,13 @@ describe('AppLauncher and surface primitives', () => {
             <ArkheErrorView onRetry={() => undefined} />
             <ArkheLoadingSkeleton cards={2} />
           </PublicMain>
-          <AppLauncher current="core" />
+          <AppLauncher
+            current="core"
+            urls={{
+              core: 'https://core.arkhe.example',
+              enterprise: 'https://enterprise.arkhe.example',
+            }}
+          />
         </div>,
         theme,
       );
@@ -250,6 +534,137 @@ describe('AppLauncher and surface primitives', () => {
       activeRoot = null;
       activeContainer?.remove();
       activeContainer = null;
+    }
+  });
+
+  it('renders AppLauncher with injected English copy, omits unconfigured surfaces, and passes axe', async () => {
+    const container = mount(
+      <AppLauncher
+        current="core"
+        urls={{
+          core: 'https://core.arkhe.example/',
+          govtech: 'https://govtech.arkhe.example/',
+        }}
+        copy={{
+          triggerLabel: 'Switch application',
+          menuLabel: 'Arkhe Ecosystem',
+          heading: 'ARKHE ECOSYSTEM',
+          surfaceDescriptions: {
+            core: 'Documents and evidence core',
+            govtech: 'Public compliance operations',
+          },
+        }}
+      />,
+    );
+
+    const trigger = container.querySelector('button[aria-label="Switch application"]');
+    expect(trigger).not.toBeNull();
+    act(() => {
+      trigger?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
+    const menu = container.querySelector('div[role="menu"][aria-label="Arkhe Ecosystem"]');
+    expect(menu).not.toBeNull();
+    expect(menu?.textContent).toContain('ARKHE ECOSYSTEM');
+    expect(menu?.textContent).toContain('Documents and evidence core');
+    expect(menu?.textContent).toContain('Public compliance operations');
+    expect(menu?.textContent).not.toContain('ECOSSISTEMA ARKHE');
+
+    const links = Array.from(container.querySelectorAll('a[role="menuitem"]'));
+    expect(links).toHaveLength(2);
+    expect(links.map((link) => link.getAttribute('href'))).toEqual([
+      'https://core.arkhe.example',
+      'https://govtech.arkhe.example',
+    ]);
+
+    const results = await axe.run(container);
+    expect(results.violations).toEqual([]);
+  });
+
+  it('translates AppLauncher and hides unconfigured surfaces', async () => {
+    expect(isLocalhostHostname('localhost')).toBe(true);
+    expect(isLocalhostHostname('127.0.0.1')).toBe(true);
+    expect(isLocalhostHostname('intra.arkhe.example')).toBe(false);
+
+    // Unconfigured env vars return empty map instead of 127.0.0.1
+    const unconfigured = resolveSurfaceUrls({}, { env: {} });
+    expect(unconfigured).toEqual({});
+    expect(getArkheSurfaces(unconfigured, { env: {} })).toEqual([]);
+
+    // Supports both NEXT_PUBLIC_ARKHE_*_URL and VITE_ARKHE_*_URL
+    const envConfigured = resolveSurfaceUrls(
+      {},
+      {
+        env: {
+          NEXT_PUBLIC_ARKHE_CORE_URL: 'https://core.arkhe.example/',
+          VITE_ARKHE_ENTERPRISE_URL: 'https://enterprise.arkhe.example///',
+        },
+      },
+    );
+    expect(envConfigured).toEqual({
+      core: 'https://core.arkhe.example',
+      enterprise: 'https://enterprise.arkhe.example',
+    });
+
+    // Zero configured surfaces renders no 127.0.0.1 links
+    const emptyContainer = mount(<AppLauncher current="core" urls={unconfigured} />);
+    expect(emptyContainer.querySelectorAll('a')).toHaveLength(0);
+    expect(emptyContainer.innerHTML).not.toContain('127.0.0.1');
+    unmountActive();
+
+    const localeCases = [
+      { locale: 'pt-BR' as SupportedLocale, catalog: PT_BR },
+      { locale: 'pt-PT' as SupportedLocale, catalog: PT_PT },
+      { locale: 'en' as SupportedLocale, catalog: EN },
+    ];
+
+    for (const theme of ['dark', 'light'] as const) {
+      for (const { locale, catalog } of localeCases) {
+        window.localStorage.removeItem(LOCALE_STORAGE_KEY);
+        const container = mount(
+          <LocaleProvider defaultLocale={locale}>
+            <AppLauncher current="core" urls={envConfigured} />
+          </LocaleProvider>,
+          theme,
+        );
+
+        const trigger = container.querySelector<HTMLButtonElement>('button.arkhe-launcher-btn');
+        expect(trigger).not.toBeNull();
+        expect(trigger?.getAttribute('aria-label')).toBe(
+          catalog.shell.appLauncher.triggerAriaLabel,
+        );
+
+        act(() => {
+          trigger?.click();
+        });
+
+        const menu = container.querySelector<HTMLDivElement>('[role="menu"]');
+        expect(menu).not.toBeNull();
+        expect(menu?.getAttribute('aria-label')).toBe(catalog.shell.appLauncher.menuAriaLabel);
+        expect(container.querySelector('.arkhe-launcher-heading')?.textContent).toBe(
+          catalog.shell.appLauncher.menuHeading,
+        );
+
+        const links = Array.from(
+          container.querySelectorAll<HTMLAnchorElement>('a[role="menuitem"]'),
+        );
+        expect(links).toHaveLength(2);
+        expect(links.map((link) => link.getAttribute('href'))).toEqual([
+          'https://core.arkhe.example',
+          'https://enterprise.arkhe.example',
+        ]);
+        for (const link of links) {
+          expect(link.getAttribute('href')).not.toContain('127.0.0.1');
+        }
+        expect(menu?.textContent).toContain(catalog.surfaces.core.description);
+        expect(menu?.textContent).toContain(catalog.surfaces.enterprise.description);
+        expect(menu?.textContent).not.toContain(catalog.surfaces.govtech.name);
+
+        const results = await axe.run(container);
+        expect(results.violations).toEqual([]);
+
+        unmountActive();
+      }
     }
   });
 });

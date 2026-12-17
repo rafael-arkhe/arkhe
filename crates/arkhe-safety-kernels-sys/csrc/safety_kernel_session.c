@@ -40,46 +40,112 @@ void SafetyKernelSession_Init(SafetyKernelSession *session,
     SAFETY_ATOMIC_INIT(&session->initialized, true);
 }
 
-CoherenceState SafetyKernelSession_Step(SafetyKernelSession *session,
-                                        CoherenceState state,
-                                        double time_ms,
-                                        uint32_t dt_us) {
+SafetyStepResult SafetyKernelSession_Step(SafetyKernelSession *session,
+                                          CoherenceState state,
+                                          double time_ms,
+                                          uint32_t dt_us) {
     if (session == NULL || !SAFETY_ATOMIC_LOAD_BOOL(&session->initialized)) {
-        return SESSION_FAIL_CLOSED_STATE;
+        SafetyStepResult uninit = {
+            .state = SESSION_FAIL_CLOSED_STATE,
+            .status = SAFETY_STEP_UNINITIALIZED,
+            .watchdog_tripped = true,
+            .is_awake = false,
+            .halted = true,
+            .veto_count = 0ULL,
+            .measurement_count = 0ULL
+        };
+        return uninit;
     }
 
     /* Guarda atômica única de sessão contra reentrância, ISR e concorrência (fail-closed) */
     if (!SAFETY_PROCESSING_TRY_ACQUIRE(&session->is_processing)) {
-        return SESSION_FAIL_CLOSED_STATE;
+        SafetyStepResult contended = {
+            .state = SESSION_FAIL_CLOSED_STATE,
+            .status = SAFETY_STEP_CONTENDED,
+            .watchdog_tripped = SAFETY_ATOMIC_LOAD_BOOL(&session->zeno.watchdog_tripped),
+            .is_awake = false,
+            .halted = true,
+            .veto_count = SAFETY_ATOMIC_LOAD_U64(&session->zeno.veto_count),
+            .measurement_count = SAFETY_ATOMIC_LOAD_U64(&session->zeno.measurement_count)
+        };
+        return contended;
     }
 
-    CoherenceState result = SESSION_FAIL_CLOSED_STATE;
+    SafetyStepResult step_result = {
+        .state = SESSION_FAIL_CLOSED_STATE,
+        .status = SAFETY_STEP_VETO_FAILED,
+        .watchdog_tripped = false,
+        .is_awake = false,
+        .halted = true,
+        .veto_count = 0ULL,
+        .measurement_count = 0ULL
+    };
 
     if (SAFETY_ATOMIC_LOAD_BOOL(&session->zeno.watchdog_tripped)) {
         (void)ObservadorPrimordial_Observe(&session->observer, &SESSION_FAIL_CLOSED_STATE, time_ms);
+        step_result.state = SESSION_FAIL_CLOSED_STATE;
+        step_result.status = SAFETY_STEP_WATCHDOG_TRIPPED;
+        step_result.watchdog_tripped = true;
+        step_result.is_awake = false;
+        step_result.halted = true;
+        step_result.veto_count = SAFETY_ATOMIC_LOAD_U64(&session->zeno.veto_count);
+        step_result.measurement_count = SAFETY_ATOMIC_LOAD_U64(&session->zeno.measurement_count);
         SAFETY_PROCESSING_RELEASE(&session->is_processing);
-        return SESSION_FAIL_CLOSED_STATE;
+        return step_result;
     }
 
     bool well_formed = Coherence_IsWellFormed(&state);
-    if (!well_formed) {
-        /* Entradas forjadas contabilizam veto no watchdog persistente e falham fechadas imediatamente */
+    bool fail_closed_input = (!well_formed) || (state.phi_c <= 0.0) || (state.ratio <= 0.0);
+    if (fail_closed_input) {
+        /* Entradas forjadas ou de coerência nula contabilizam veto no watchdog persistente e falham fechadas imediatamente */
         (void)Zeno_Measure(&session->zeno, &state, dt_us);
-        result = SESSION_FAIL_CLOSED_STATE;
-    } else {
-        (void)Zeno_Measure(&session->zeno, &state, dt_us);
-        if (SAFETY_ATOMIC_LOAD_BOOL(&session->zeno.watchdog_tripped) ||
-            !Coherence_IsWellFormed(&state) ||
-            state.ratio < ZENO_VETO_THRESHOLD) {
-            result = SESSION_FAIL_CLOSED_STATE;
+        step_result.state = SESSION_FAIL_CLOSED_STATE;
+        (void)ObservadorPrimordial_Observe(&session->observer, &step_result.state, time_ms);
+        bool tripped = SAFETY_ATOMIC_LOAD_BOOL(&session->zeno.watchdog_tripped);
+        step_result.watchdog_tripped = tripped;
+        step_result.is_awake = false;
+        step_result.halted = true;
+        if (tripped) {
+            step_result.status = SAFETY_STEP_WATCHDOG_TRIPPED;
+        } else if (!well_formed) {
+            step_result.status = SAFETY_STEP_INVALID_INPUT;
         } else {
-            result = state;
+            step_result.status = SAFETY_STEP_VETO_FAILED;
+        }
+    } else {
+        bool vetoed = Zeno_Measure(&session->zeno, &state, dt_us);
+        bool tripped = SAFETY_ATOMIC_LOAD_BOOL(&session->zeno.watchdog_tripped);
+        if (tripped || !Coherence_IsWellFormed(&state) || state.ratio < ZENO_VETO_THRESHOLD) {
+            step_result.state = SESSION_FAIL_CLOSED_STATE;
+            (void)ObservadorPrimordial_Observe(&session->observer, &step_result.state, time_ms);
+            step_result.watchdog_tripped = tripped;
+            step_result.is_awake = false;
+            step_result.halted = true;
+            step_result.status = tripped ? SAFETY_STEP_WATCHDOG_TRIPPED : SAFETY_STEP_VETO_FAILED;
+        } else {
+            step_result.state = state;
+            bool awake = ObservadorPrimordial_Observe(&session->observer, &step_result.state, time_ms);
+            if (!awake) {
+                step_result.state = SESSION_FAIL_CLOSED_STATE;
+                step_result.watchdog_tripped = SAFETY_ATOMIC_LOAD_BOOL(&session->zeno.watchdog_tripped);
+                step_result.is_awake = false;
+                step_result.halted = true;
+                step_result.status = step_result.watchdog_tripped
+                    ? SAFETY_STEP_WATCHDOG_TRIPPED
+                    : SAFETY_STEP_VETO_FAILED;
+            } else {
+                step_result.watchdog_tripped = false;
+                step_result.is_awake = true;
+                step_result.halted = false;
+                step_result.status = vetoed ? SAFETY_STEP_VETO_RECOVERED : SAFETY_STEP_OK;
+            }
         }
     }
 
-    (void)ObservadorPrimordial_Observe(&session->observer, &result, time_ms);
+    step_result.veto_count = SAFETY_ATOMIC_LOAD_U64(&session->zeno.veto_count);
+    step_result.measurement_count = SAFETY_ATOMIC_LOAD_U64(&session->zeno.measurement_count);
     SAFETY_PROCESSING_RELEASE(&session->is_processing);
-    return result;
+    return step_result;
 }
 
 bool SafetyKernelSession_IsWatchdogTripped(const SafetyKernelSession *session) {
@@ -147,8 +213,14 @@ static void *session_conc_writer_thread(void *arg) {
         } else {
             input = (CoherenceState){ .phi_c = 0.82, .phi_delta = 1.0, .ratio = 0.82, .entropy = 0.18 };
         }
-        CoherenceState out = SafetyKernelSession_Step(ctx->session, input, (double)i, 0U);
-        SESSION_CONC_CHECK(Coherence_IsWellFormed(&out));
+        SafetyStepResult out = SafetyKernelSession_Step(ctx->session, input, (double)i, 0U);
+        SESSION_CONC_CHECK(Coherence_IsWellFormed(&out.state));
+        if (out.status == SAFETY_STEP_OK || out.status == SAFETY_STEP_VETO_RECOVERED) {
+            SESSION_CONC_CHECK(!out.halted && out.is_awake && !out.watchdog_tripped);
+        } else {
+            SESSION_CONC_CHECK(out.halted && !out.is_awake);
+            SESSION_CONC_CHECK(out.state.ratio == 0.0 && out.state.entropy == 1.0);
+        }
     }
     return NULL;
 }
@@ -198,35 +270,52 @@ int main(void) {
 
     SESSION_CONC_CHECK(SafetyKernelSession_GetMeasurementCount(&session) > 0ULL);
 
-    /* 2. Reentrância, entrada forjada e disparo do watchdog persistente */
+    /* 2. Reentrância após passo saudável, entrada forjada e disparo do watchdog persistente */
     SafetyKernelSession wd_session;
     SafetyKernelSession_Init(&wd_session, ZENO_TARGET_RATIO, ZENO_TOLERANCE, &init_coh);
 
-    /* Simula contenção de trava -> fail-closed imediato */
-    SESSION_CONC_CHECK(SAFETY_PROCESSING_TRY_ACQUIRE(&wd_session.is_processing) == true);
+    /* Passo saudável inicial desperta o observador */
     CoherenceState good = { .phi_c = 0.85, .phi_delta = 1.0, .ratio = 0.85, .entropy = 0.15 };
-    CoherenceState contended = SafetyKernelSession_Step(&wd_session, good, 1.0, 0U);
-    SESSION_CONC_CHECK(contended.ratio == 0.0 && contended.entropy == 1.0);
+    SafetyStepResult healthy = SafetyKernelSession_Step(&wd_session, good, 1.0, 0U);
+    SESSION_CONC_CHECK(healthy.status == SAFETY_STEP_OK);
+    SESSION_CONC_CHECK(!healthy.halted && healthy.is_awake && !healthy.watchdog_tripped);
+    SESSION_CONC_CHECK(healthy.measurement_count == 1ULL && healthy.veto_count == 0ULL);
+
+    /* Simula contenção de trava logo após passo saudável (is_awake continua true no observador) -> fail-closed imediato */
+    SESSION_CONC_CHECK(SAFETY_PROCESSING_TRY_ACQUIRE(&wd_session.is_processing) == true);
+    SafetyStepResult contended = SafetyKernelSession_Step(&wd_session, good, 1.5, 0U);
+    SESSION_CONC_CHECK(contended.status == SAFETY_STEP_CONTENDED);
+    SESSION_CONC_CHECK(contended.halted == true && contended.is_awake == false);
+    SESSION_CONC_CHECK(contended.state.ratio == 0.0 && contended.state.entropy == 1.0);
+    SESSION_CONC_CHECK(contended.measurement_count == 1ULL);
     SAFETY_PROCESSING_RELEASE(&wd_session.is_processing);
 
     /* Entrada forjada -> fail-closed imediato */
     CoherenceState forged = { .phi_c = 0.15, .phi_delta = 1.0, .ratio = 0.90, .entropy = 0.10 };
-    CoherenceState forged_out = SafetyKernelSession_Step(&wd_session, forged, 2.0, 0U);
-    SESSION_CONC_CHECK(forged_out.ratio == 0.0 && forged_out.entropy == 1.0);
+    SafetyStepResult forged_out = SafetyKernelSession_Step(&wd_session, forged, 2.0, 0U);
+    SESSION_CONC_CHECK(forged_out.status == SAFETY_STEP_INVALID_INPUT);
+    SESSION_CONC_CHECK(forged_out.halted == true && forged_out.is_awake == false);
+    SESSION_CONC_CHECK(forged_out.state.ratio == 0.0 && forged_out.state.entropy == 1.0);
     SESSION_CONC_CHECK(!SafetyKernelSession_IsAwake(&wd_session));
 
     /* Incoerência repetida dispara watchdog e trava sessão em fail-closed */
     CoherenceState decoh = { .phi_c = 0.20, .phi_delta = 1.0, .ratio = 0.20, .entropy = 0.80 };
     for (int i = 0; i < 20; i++) {
-        CoherenceState out = SafetyKernelSession_Step(&wd_session, decoh, (double)(i + 3), 0U);
-        if (SafetyKernelSession_IsWatchdogTripped(&wd_session)) {
-            SESSION_CONC_CHECK(out.ratio == 0.0 && out.entropy == 1.0);
+        SafetyStepResult out = SafetyKernelSession_Step(&wd_session, decoh, (double)(i + 3), 0U);
+        if (out.watchdog_tripped) {
+            SESSION_CONC_CHECK(out.status == SAFETY_STEP_WATCHDOG_TRIPPED);
+            SESSION_CONC_CHECK(out.halted == true && out.is_awake == false);
+            SESSION_CONC_CHECK(out.state.ratio == 0.0 && out.state.entropy == 1.0);
             break;
         }
+        SESSION_CONC_CHECK(out.status == SAFETY_STEP_VETO_RECOVERED);
+        SESSION_CONC_CHECK(out.halted == false && out.is_awake == true);
     }
     SESSION_CONC_CHECK(SafetyKernelSession_IsWatchdogTripped(&wd_session));
-    CoherenceState after_trip = SafetyKernelSession_Step(&wd_session, good, 100.0, 0U);
-    SESSION_CONC_CHECK(after_trip.ratio == 0.0 && after_trip.entropy == 1.0);
+    SafetyStepResult after_trip = SafetyKernelSession_Step(&wd_session, good, 100.0, 0U);
+    SESSION_CONC_CHECK(after_trip.status == SAFETY_STEP_WATCHDOG_TRIPPED);
+    SESSION_CONC_CHECK(after_trip.halted == true && after_trip.watchdog_tripped == true && after_trip.is_awake == false);
+    SESSION_CONC_CHECK(after_trip.state.ratio == 0.0 && after_trip.state.entropy == 1.0);
     SESSION_CONC_CHECK(!SafetyKernelSession_IsAwake(&wd_session));
 
     printf("✅ safety_kernel_session concurrent & fail-closed test PASSED (measurements=%" PRIu64 ")\n",

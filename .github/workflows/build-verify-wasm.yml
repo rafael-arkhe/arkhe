@@ -73,6 +73,34 @@ jobs:
           tar -xzf "/tmp/${archive}" -C /tmp
           echo "/tmp/binaryen-${BINARYEN_VERSION}/bin" >> "$GITHUB_PATH"
           "/tmp/binaryen-${BINARYEN_VERSION}/bin/wasm-opt" --version
+      - name: Guard against divergent arkhe-chain cognition copies
+        run: |
+          set -euo pipefail
+          if [[ -d cognition ]]; then
+            echo "::error::Local cognition/ mirror directory is forbidden in verification/arkhe-proof-release; consume arkhe-agent and arkhe-cognition-sdk from rafael-arkhe/arkhe-chain." >&2
+            exit 1
+          fi
+          python3 - <<'PY'
+          import re, sys, tomllib
+          from pathlib import Path
+          manifest = tomllib.loads(Path("Cargo.toml").read_text(encoding="utf-8"))
+          members = manifest.get("workspace", {}).get("members", [])
+          for forbidden in ("cognition/arkhe-agent", "cognition/arkhe-cognition-sdk"):
+              if forbidden in members:
+                  sys.exit(f"Forbidden local workspace member: {forbidden}")
+          deps = {}
+          deps.update(manifest.get("workspace", {}).get("dependencies", {}))
+          deps.update(manifest.get("dependencies", {}))
+          for target_cfg in manifest.get("target", {}).values():
+              if isinstance(target_cfg, dict):
+                  deps.update(target_cfg.get("dependencies", {}))
+          sha_re = re.compile(r"^[0-9a-f]{40}$")
+          for crate in ("arkhe-agent", "arkhe-cognition-sdk"):
+              spec = deps.get(crate)
+              if not isinstance(spec, dict) or spec.get("git") != "https://github.com/rafael-arkhe/arkhe-chain.git" or not sha_re.match(str(spec.get("rev", ""))):
+                  sys.exit(f"{crate} must be pinned via git rev to https://github.com/rafael-arkhe/arkhe-chain.git")
+          print("ok: arkhe-proof-release consumes arkhe-agent and arkhe-cognition-sdk from pinned arkhe-chain rev.")
+          PY
       - name: Native policy compatibility and adversarial tests
         run: |
           set -euo pipefail

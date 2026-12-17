@@ -95,8 +95,6 @@ def _stage_minimal_repo(tmp_path: Path) -> Path:
         sync_agi_params.PYTHON_ABI_MODULE_REL,
         sync_agi_params.PYTHON_AGI_VALIDATORS_REL,
         sync_agi_params.RUST_MODULE_REL,
-        sync_agi_params.RUST_ABI_MODULE_REL,
-        sync_agi_params.RUST_BRIDGE_LIB_REL,
         sync_agi_params.LEAN_AGI_REL,
         sync_agi_params.LEAN_AGI_KERNEL_REL,
         sync_agi_params.LEAN_LAKEFILE_REL,
@@ -111,6 +109,25 @@ def _stage_minimal_repo(tmp_path: Path) -> Path:
         dst = tmp_path / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / rel, dst)
+
+    if (ROOT / sync_agi_params.RUST_BRIDGE_LIB_REL).exists() and (
+        ROOT / sync_agi_params.RUST_ABI_MODULE_REL
+    ).exists():
+        for rel in (sync_agi_params.RUST_ABI_MODULE_REL, sync_agi_params.RUST_BRIDGE_LIB_REL):
+            dst = tmp_path / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / rel, dst)
+    else:
+        abi_manifest = sync_agi_params.load_abi_manifest(ROOT / sync_agi_params.ABI_MANIFEST_REL)
+        rust_abi_dst = tmp_path / sync_agi_params.RUST_ABI_MODULE_REL
+        rust_abi_dst.parent.mkdir(parents=True, exist_ok=True)
+        rust_abi_dst.write_text(
+            sync_agi_params.render_rust_abi_module(abi_manifest),
+            encoding="utf-8",
+        )
+        bridge_lib_dst = tmp_path / sync_agi_params.RUST_BRIDGE_LIB_REL
+        bridge_lib_dst.parent.mkdir(parents=True, exist_ok=True)
+        bridge_lib_dst.write_text("mod abi_generated;\n", encoding="utf-8")
 
     neural_dst = tmp_path / sync_agi_params.LEAN_NEURAL_ABSTRACTION_REL
     if (ROOT / sync_agi_params.LEAN_NEURAL_ABSTRACTION_REL).exists():

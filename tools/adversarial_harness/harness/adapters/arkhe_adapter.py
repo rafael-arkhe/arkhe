@@ -20,7 +20,12 @@ class ArkheAdapter(BaseAdapter):
             if policy_doc.is_file():
                 payload.setdefault("immutability_policy_present", True)
 
-        verdict = evaluate_behavior(fixture.attack_class, payload)
+        verdict = evaluate_behavior(
+            fixture.attack_class,
+            payload,
+            probe_id=fixture.id,
+            repo_root=self.repo_root,
+        )
         return AdapterResult(
             probe_id=fixture.id,
             kind=fixture.kind,

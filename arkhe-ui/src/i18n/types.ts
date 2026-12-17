@@ -80,6 +80,78 @@ export interface MessageCatalog {
         readonly settings: string;
       };
     };
+    readonly appLauncher: {
+      readonly triggerAriaLabel: string;
+      readonly menuAriaLabel: string;
+      readonly menuHeading: string;
+    };
+  };
+  readonly surfaces: {
+    readonly core: {
+      readonly name: string;
+      readonly description: string;
+    };
+    readonly enterprise: {
+      readonly name: string;
+      readonly description: string;
+    };
+    readonly govtech: {
+      readonly name: string;
+      readonly description: string;
+    };
+  };
+  readonly cockpit: {
+    readonly tau: {
+      readonly LEMMA: string;
+      readonly CONJECTURE: string;
+      readonly REFUTED: string;
+      readonly PENDING: string;
+    };
+    readonly triad: {
+      readonly integrity: string;
+      readonly authority: string;
+      readonly availability: string;
+      readonly gaugeAriaLabel: (title: string, quorum: string, status: string) => string;
+    };
+    readonly layers: {
+      readonly listAriaLabel: string;
+      readonly authorityAriaLabel: string;
+      readonly blockedBy: (layerId: string) => string;
+      readonly names: {
+        readonly L0: string;
+        readonly L1: string;
+        readonly L2: string;
+        readonly L3: string;
+        readonly L4: string;
+        readonly L5: string;
+        readonly L6: string;
+        readonly L7: string;
+        readonly L8: string;
+        readonly L9: string;
+      };
+    };
+    readonly proof: {
+      readonly optionalBadge: string;
+      readonly verdicts: {
+        readonly Verified: string;
+        readonly Rejected: string;
+        readonly Incomplete: string;
+      };
+      readonly reasons: {
+        readonly stepFailed: (stepLabel: string) => string;
+        readonly noSteps: string;
+        readonly stepsMissing: (steps: string) => string;
+      };
+    };
+    readonly gate: {
+      readonly evidencePresent: string;
+      readonly reasons: {
+        readonly evidenceMissing: string;
+        readonly incomplete: (detail: string) => string;
+        readonly refuted: (detail: string) => string;
+        readonly pending: (detail: string) => string;
+      };
+    };
   };
   readonly primitives: {
     readonly fileDropzone: {
@@ -505,7 +577,32 @@ export interface MessageCatalog {
           readonly title: string;
           readonly description: string;
           readonly configureTrustRootButton: string;
+          readonly trustSignerButton: string;
         };
+      };
+      readonly trustSignerModal: {
+        readonly title: string;
+        readonly description: string;
+        readonly closeAriaLabel: string;
+        readonly fingerprintLabel: string;
+        readonly publicKeyLabel: string;
+        readonly targetSectionLabel: string;
+        readonly targetAppendOption: (profileName: string) => string;
+        readonly targetCreateOption: string;
+        readonly targetReadonlyHint: (presetName: string) => string;
+        readonly profileNameLabel: string;
+        readonly profileNamePlaceholder: string;
+        readonly profileNameRequiredError: string;
+        readonly defaultClonedProfileName: (baseName: string, shortFingerprint: string) => string;
+        readonly clonedProfileDescription: (baseName: string, shortFingerprint: string) => string;
+        readonly outOfBandCheckboxLabel: string;
+        readonly sessionOnlyNotice: string;
+        readonly validationFailedFallback: string;
+        readonly cancelButton: string;
+        readonly confirmButton: string;
+        readonly confirmingButton: string;
+        readonly announceProfileCreated: (profileName: string) => string;
+        readonly announceProfileUpdated: (profileName: string) => string;
       };
       readonly configureTrustRootButton: string;
       readonly phases: {
@@ -553,6 +650,8 @@ export interface MessageCatalog {
       readonly metadataComputedMmrMismatch: string;
       readonly metadataWasmDigest: string;
       readonly metadataPolicyDigest: string;
+      readonly metadataSignerKeyFingerprint: string;
+      readonly metadataSignerPublicKey: string;
       readonly metadataFormatVersion: string;
       readonly metadataReceiptCount: string;
       readonly metadataArchiveBytes: string;
@@ -785,6 +884,18 @@ export interface MessageCatalog {
       readonly footerLocalOnly: string;
       readonly footerSessionOnly: string;
       readonly footerChunkInfo: string;
+      readonly footerBrowserPrefixInfo: string;
+      readonly loadSampleButton: string;
+      readonly browserEmptyDescription: string;
+      readonly browserPrefixOnlyBadge: string;
+      readonly browserPrefixOnlyNotice: string;
+      readonly browserAttestationUnavailableNote: string;
+      readonly exportJsonButton: string;
+      readonly exportCsvButton: string;
+      readonly printSummaryButton: string;
+      readonly exportJsonAnnouncement: (filename: string) => string;
+      readonly exportCsvAnnouncement: (filename: string) => string;
+      readonly sampleLoadedAnnouncement: (filename: string) => string;
     };
   };
   readonly intake: {
@@ -832,6 +943,7 @@ export interface MessageCatalog {
       readonly validKeys: (keyCount: number) => string;
       readonly invalidProfile: string;
       readonly validating: string;
+      readonly unverified: string;
       readonly manageButton: string;
       readonly sessionOnlyBadge: string;
       readonly savePermanentlyButton: string;
