@@ -19,7 +19,12 @@ export interface ActiveTrustRootStripProps {
   testIdPrefix?: string;
 }
 
-function toValidationState(result: TrustRootValidation): TrustRootValidationState {
+function toValidationState(
+  result: TrustRootValidation | null | undefined,
+): TrustRootValidationState {
+  if (!result || typeof result.ok !== 'boolean') {
+    return { status: 'unverified' };
+  }
   if (result.ok && result.keyCount > 0) {
     return { status: 'valid', keyCount: result.keyCount, fingerprints: result.fingerprints };
   }

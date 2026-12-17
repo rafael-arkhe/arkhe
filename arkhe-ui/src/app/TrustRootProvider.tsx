@@ -47,7 +47,12 @@ export type TrustRootValidationState =
       readonly error?: string | null;
     };
 
-function toTrustRootValidationState(result: TrustRootValidation): TrustRootValidationState {
+function toTrustRootValidationState(
+  result: TrustRootValidation | null | undefined,
+): TrustRootValidationState {
+  if (!result || typeof result.ok !== 'boolean') {
+    return { status: 'unverified' };
+  }
   if (result.ok && result.keyCount > 0) {
     return {
       status: 'valid',
