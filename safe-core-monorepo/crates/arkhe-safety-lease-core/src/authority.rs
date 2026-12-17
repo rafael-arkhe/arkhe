@@ -7,11 +7,12 @@
 //! - [`ProvisionalPermissionToken`] & [`ProvisionalPermissionState`]: fail-closed `EpistemicHold`
 //!   token requiring explicit human DITL approval before actuation is permitted.
 
-use ed25519_dalek::{SigningKey, VerifyingKey};
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
 };
 use thiserror::Error;
 
@@ -40,7 +41,9 @@ pub enum AuthorityError {
         token_epoch: u64,
         expected_epoch: u64,
     },
-    #[error("authority token capability scope mismatch: token={token_scope}, required={required_scope}")]
+    #[error(
+        "authority token capability scope mismatch: token={token_scope}, required={required_scope}"
+    )]
     ScopeMismatch {
         token_scope: String,
         required_scope: String,
@@ -94,8 +97,14 @@ impl GraduatedStage {
     }
 
     pub fn from_u8(value: u8) -> Result<Self, AuthorityError> {
-        let _ = value;
-        unimplemented!("GraduatedStage::from_u8")
+        match value {
+            0 => Ok(Self::Nominal),
+            1 => Ok(Self::Throttled),
+            2 => Ok(Self::SandboxHold),
+            3 => Ok(Self::RollbackOnly),
+            4 => Ok(Self::Halt),
+            other => Err(AuthorityError::InvalidStage(other)),
+        }
     }
 
     pub const fn step_distance(self, other: Self) -> u8 {
@@ -141,8 +150,7 @@ impl GraduatedResponse {
     }
 
     pub fn can_transition(&self, next: GraduatedStage) -> bool {
-        let _ = next;
-        unimplemented!("GraduatedResponse::can_transition")
+        self.current_stage.step_distance(next) <= 1
     }
 
     pub fn transition(
@@ -151,8 +159,24 @@ impl GraduatedResponse {
         reason: impl Into<String>,
         now_unix_secs: u64,
     ) -> Result<StageTransitionReceipt, AuthorityError> {
-        let _ = (next, reason, now_unix_secs);
-        unimplemented!("GraduatedResponse::transition")
+        let prev = self.current_stage;
+        if prev.step_distance(next) > 1 {
+            return Err(AuthorityError::IllegalStageJump {
+                previous: prev,
+                attempted: next,
+                prev_u8: prev.as_u8(),
+                next_u8: next.as_u8(),
+            });
+        }
+        let receipt = StageTransitionReceipt {
+            previous_stage: prev,
+            next_stage: next,
+            reason: reason.into(),
+            transitioned_at_unix_secs: now_unix_secs,
+        };
+        self.current_stage = next;
+        self.history.push(receipt.clone());
+        Ok(receipt)
     }
 }
 
@@ -173,12 +197,32 @@ pub struct AuthorityToken {
 
 impl AuthorityToken {
     pub fn canonical_signing_bytes(&self) -> Vec<u8> {
-        unimplemented!("AuthorityToken::canonical_signing_bytes")
+        let mut buf = Vec::with_capacity(
+            AUTHORITY_TOKEN_DOMAIN.len()
+                + 4 * 3
+                + self.token_id.len()
+                + self.subject_did.len()
+                + self.capability_scope.len()
+                + 8 * 3
+                + 1,
+        );
+        buf.extend_from_slice(AUTHORITY_TOKEN_DOMAIN);
+        write_len_prefixed_str(&mut buf, &self.token_id);
+        write_len_prefixed_str(&mut buf, &self.subject_did);
+        write_len_prefixed_str(&mut buf, &self.capability_scope);
+        buf.extend_from_slice(&self.epoch_id.to_le_bytes());
+        buf.extend_from_slice(&self.issued_at_unix_secs.to_le_bytes());
+        buf.extend_from_slice(&self.ttl_secs.to_le_bytes());
+        buf.push(self.stage_ceiling.as_u8());
+        buf
     }
 
     pub fn sign_with(&mut self, key_id: impl Into<String>, signing_key: &SigningKey) {
-        let _ = (key_id, signing_key);
-        unimplemented!("AuthorityToken::sign_with")
+        let payload = self.canonical_signing_bytes();
+        let sig = signing_key.sign(&payload);
+        self.signer_key_id = key_id.into();
+        self.verifying_key_hex = hex::encode(signing_key.verifying_key().as_bytes());
+        self.signature_hex = hex::encode(sig.to_bytes());
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -192,16 +236,82 @@ impl AuthorityToken {
         now_unix_secs: u64,
         max_clock_skew_secs: u64,
     ) -> Result<(), AuthorityError> {
-        let _ = (
+        if self.token_id.trim().is_empty() {
+            return Err(AuthorityError::InvalidField(
+                "token_id must be non-empty".into(),
+            ));
+        }
+        if self.subject_did.trim().is_empty() {
+            return Err(AuthorityError::InvalidField(
+                "subject_did must be non-empty".into(),
+            ));
+        }
+        if self.capability_scope.trim().is_empty() {
+            return Err(AuthorityError::InvalidField(
+                "capability_scope must be non-empty".into(),
+            ));
+        }
+        if self.ttl_secs == 0 {
+            return Err(AuthorityError::InvalidField(
+                "ttl_secs must be greater than zero".into(),
+            ));
+        }
+
+        verify_single_ed25519(
             trusted_keys,
-            expected_epoch_id,
-            required_scope,
-            current_stage,
-            revocation_table,
-            now_unix_secs,
-            max_clock_skew_secs,
-        );
-        unimplemented!("AuthorityToken::verify_at")
+            &self.signer_key_id,
+            &self.verifying_key_hex,
+            &self.signature_hex,
+            &self.canonical_signing_bytes(),
+        )?;
+
+        if let Some(expected_epoch) = expected_epoch_id {
+            if self.epoch_id != expected_epoch {
+                return Err(AuthorityError::EpochMismatch {
+                    token_epoch: self.epoch_id,
+                    expected_epoch,
+                });
+            }
+        }
+
+        if now_unix_secs.saturating_add(max_clock_skew_secs) < self.issued_at_unix_secs {
+            return Err(AuthorityError::TokenFutureIssued);
+        }
+        let max_valid_unix = self
+            .issued_at_unix_secs
+            .saturating_add(self.ttl_secs)
+            .saturating_add(max_clock_skew_secs);
+        if now_unix_secs > max_valid_unix {
+            return Err(AuthorityError::TokenExpired);
+        }
+
+        if let Some(required) = required_scope {
+            if self.capability_scope != required {
+                return Err(AuthorityError::ScopeMismatch {
+                    token_scope: self.capability_scope.clone(),
+                    required_scope: required.to_string(),
+                });
+            }
+        }
+
+        if let Some(stage) = current_stage {
+            if stage > self.stage_ceiling {
+                return Err(AuthorityError::StageCeilingExceeded {
+                    current: stage,
+                    ceiling: self.stage_ceiling,
+                });
+            }
+        }
+
+        if let Some(table) = revocation_table {
+            if table.is_revoked(&self.token_id) {
+                return Err(AuthorityError::TokenRevoked {
+                    token_id: self.token_id.clone(),
+                });
+            }
+        }
+
+        Ok(())
     }
 }
 
@@ -231,22 +341,37 @@ impl LiveRevocationTable {
     }
 
     pub fn revoke(&mut self, token_id: impl Into<String>) {
-        let _ = token_id;
-        unimplemented!("LiveRevocationTable::revoke")
+        self.revoked_token_ids.insert(token_id.into());
     }
 
     pub fn is_revoked(&self, token_id: &str) -> bool {
-        let _ = token_id;
-        unimplemented!("LiveRevocationTable::is_revoked")
+        self.revoked_token_ids.contains(token_id)
     }
 
     pub fn canonical_signing_bytes(&self) -> Vec<u8> {
-        unimplemented!("LiveRevocationTable::canonical_signing_bytes")
+        let mut sorted: Vec<&str> = self.revoked_token_ids.iter().map(String::as_str).collect();
+        sorted.sort_unstable();
+        let total_ids_bytes: usize = sorted.iter().map(|s| 4 + s.len()).sum();
+        let mut buf = Vec::with_capacity(
+            LIVE_REVOCATION_TABLE_DOMAIN.len() + 4 + 8 + 8 + 4 + total_ids_bytes,
+        );
+        buf.extend_from_slice(LIVE_REVOCATION_TABLE_DOMAIN);
+        buf.extend_from_slice(&self.version.to_le_bytes());
+        buf.extend_from_slice(&self.epoch_id.to_le_bytes());
+        buf.extend_from_slice(&self.updated_at_unix_secs.to_le_bytes());
+        buf.extend_from_slice(&(sorted.len() as u32).to_le_bytes());
+        for token_id in sorted {
+            write_len_prefixed_str(&mut buf, token_id);
+        }
+        buf
     }
 
     pub fn sign_with(&mut self, key_id: impl Into<String>, signing_key: &SigningKey) {
-        let _ = (key_id, signing_key);
-        unimplemented!("LiveRevocationTable::sign_with")
+        let payload = self.canonical_signing_bytes();
+        let sig = signing_key.sign(&payload);
+        self.signer_key_id = key_id.into();
+        self.verifying_key_hex = hex::encode(signing_key.verifying_key().as_bytes());
+        self.signature_hex = hex::encode(sig.to_bytes());
     }
 
     pub fn verify(
@@ -254,8 +379,27 @@ impl LiveRevocationTable {
         trusted_keys: &HashMap<String, VerifyingKey>,
         expected_epoch_id: Option<u64>,
     ) -> Result<(), AuthorityError> {
-        let _ = (trusted_keys, expected_epoch_id);
-        unimplemented!("LiveRevocationTable::verify")
+        if self.version != LIVE_REVOCATION_TABLE_VERSION {
+            return Err(AuthorityError::UnsupportedRevocationTableVersion(
+                self.version,
+            ));
+        }
+        verify_single_ed25519(
+            trusted_keys,
+            &self.signer_key_id,
+            &self.verifying_key_hex,
+            &self.signature_hex,
+            &self.canonical_signing_bytes(),
+        )?;
+        if let Some(expected_epoch) = expected_epoch_id {
+            if self.epoch_id != expected_epoch {
+                return Err(AuthorityError::EpochMismatch {
+                    token_epoch: self.epoch_id,
+                    expected_epoch,
+                });
+            }
+        }
+        Ok(())
     }
 }
 
@@ -276,12 +420,34 @@ impl SharedMemoryRevocationBus {
     }
 
     pub fn write_table(&self, table: &LiveRevocationTable) -> Result<(), AuthorityError> {
-        let _ = table;
-        unimplemented!("SharedMemoryRevocationBus::write_table")
+        if let Some(parent) = self.path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| AuthorityError::RevocationTableUnavailable(e.to_string()))?;
+            }
+        }
+        let encoded = serde_json::to_vec(table)
+            .map_err(|e| AuthorityError::RevocationTableCorrupted(format!("encode failed: {e}")))?;
+        let tmp_path = self.path.with_extension(format!(
+            "tmp.{}.{}",
+            std::process::id(),
+            current_unix_nanos()
+        ));
+        std::fs::write(&tmp_path, &encoded)
+            .map_err(|e| AuthorityError::RevocationTableUnavailable(e.to_string()))?;
+        std::fs::rename(&tmp_path, &self.path).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp_path);
+            AuthorityError::RevocationTableUnavailable(e.to_string())
+        })?;
+        Ok(())
     }
 
     pub fn read_table(&self) -> Result<LiveRevocationTable, AuthorityError> {
-        unimplemented!("SharedMemoryRevocationBus::read_table")
+        let raw = std::fs::read(&self.path).map_err(|e| {
+            AuthorityError::RevocationTableUnavailable(format!("{}: {e}", self.path.display()))
+        })?;
+        serde_json::from_slice::<LiveRevocationTable>(&raw)
+            .map_err(|e| AuthorityError::RevocationTableCorrupted(e.to_string()))
     }
 
     pub fn read_verified_table(
@@ -289,8 +455,9 @@ impl SharedMemoryRevocationBus {
         trusted_keys: &HashMap<String, VerifyingKey>,
         expected_epoch_id: Option<u64>,
     ) -> Result<LiveRevocationTable, AuthorityError> {
-        let _ = (trusted_keys, expected_epoch_id);
-        unimplemented!("SharedMemoryRevocationBus::read_verified_table")
+        let table = self.read_table()?;
+        table.verify(trusted_keys, expected_epoch_id)?;
+        Ok(table)
     }
 }
 
@@ -346,18 +513,31 @@ impl ProvisionalPermissionToken {
     }
 
     pub fn is_expired(&self, now_unix_secs: u64) -> bool {
-        let _ = now_unix_secs;
-        unimplemented!("ProvisionalPermissionToken::is_expired")
+        if self.ttl_secs == 0 {
+            return true;
+        }
+        now_unix_secs > self.issued_at_unix_secs.saturating_add(self.ttl_secs)
     }
 
     pub fn is_actuation_allowed(&self, now_unix_secs: u64) -> bool {
-        let _ = now_unix_secs;
-        unimplemented!("ProvisionalPermissionToken::is_actuation_allowed")
+        self.verify_actuation_permitted(now_unix_secs).is_ok()
     }
 
     pub fn verify_actuation_permitted(&self, now_unix_secs: u64) -> Result<(), AuthorityError> {
-        let _ = now_unix_secs;
-        unimplemented!("ProvisionalPermissionToken::verify_actuation_permitted")
+        if self.is_expired(now_unix_secs) {
+            return Err(AuthorityError::ProvisionalTokenExpired);
+        }
+        if self.state != ProvisionalPermissionState::Approved {
+            return Err(AuthorityError::EpistemicHoldActive {
+                reason: self.uncertainty_reason.clone(),
+            });
+        }
+        match self.ditl_approval_hash.as_deref() {
+            Some(hash) if is_valid_hex_32(hash) => Ok(()),
+            _ => Err(AuthorityError::EpistemicHoldActive {
+                reason: "missing valid DITL approval hash".into(),
+            }),
+        }
     }
 
     pub fn approve_with_ditl(
@@ -365,26 +545,136 @@ impl ProvisionalPermissionToken {
         ditl_approval_hash: impl Into<String>,
         now_unix_secs: u64,
     ) -> Result<(), AuthorityError> {
-        let _ = (ditl_approval_hash, now_unix_secs);
-        unimplemented!("ProvisionalPermissionToken::approve_with_ditl")
+        if self.is_expired(now_unix_secs) {
+            self.state = ProvisionalPermissionState::Expired;
+            return Err(AuthorityError::ProvisionalTokenExpired);
+        }
+        if self.state != ProvisionalPermissionState::EpistemicHold {
+            return Err(AuthorityError::EpistemicHoldActive {
+                reason: format!("cannot approve token in state {:?}", self.state),
+            });
+        }
+        let hash = ditl_approval_hash.into();
+        if !is_valid_hex_32(&hash) {
+            return Err(AuthorityError::InvalidDitlApproval(
+                "ditl_approval_hash must be a non-zero 32-byte hex digest".into(),
+            ));
+        }
+        self.ditl_approval_hash = Some(hash);
+        self.state = ProvisionalPermissionState::Approved;
+        Ok(())
     }
 
     pub fn canonical_signing_bytes(&self) -> Vec<u8> {
-        unimplemented!("ProvisionalPermissionToken::canonical_signing_bytes")
+        let mut buf = Vec::with_capacity(
+            PROVISIONAL_PERMISSION_DOMAIN.len()
+                + 4 * 4
+                + self.token_id.len()
+                + self.operation_id.len()
+                + self.uncertainty_reason.len()
+                + 64
+                + 18,
+        );
+        buf.extend_from_slice(PROVISIONAL_PERMISSION_DOMAIN);
+        write_len_prefixed_str(&mut buf, &self.token_id);
+        write_len_prefixed_str(&mut buf, &self.operation_id);
+        buf.push(match self.state {
+            ProvisionalPermissionState::EpistemicHold => 0,
+            ProvisionalPermissionState::Approved => 1,
+            ProvisionalPermissionState::Expired => 2,
+            ProvisionalPermissionState::Rejected => 3,
+        });
+        buf.extend_from_slice(&self.issued_at_unix_secs.to_le_bytes());
+        buf.extend_from_slice(&self.ttl_secs.to_le_bytes());
+        write_len_prefixed_str(&mut buf, &self.uncertainty_reason);
+        match self.ditl_approval_hash.as_deref() {
+            Some(hash) => {
+                buf.push(1u8);
+                write_len_prefixed_str(&mut buf, hash);
+            }
+            None => buf.push(0u8),
+        }
+        buf.push(self.stage.as_u8());
+        buf
     }
 
     pub fn sign_with(&mut self, key_id: impl Into<String>, signing_key: &SigningKey) {
-        let _ = (key_id, signing_key);
-        unimplemented!("ProvisionalPermissionToken::sign_with")
+        let payload = self.canonical_signing_bytes();
+        let sig = signing_key.sign(&payload);
+        self.signer_key_id = key_id.into();
+        self.verifying_key_hex = hex::encode(signing_key.verifying_key().as_bytes());
+        self.signature_hex = hex::encode(sig.to_bytes());
     }
 
     pub fn verify_signature(
         &self,
         trusted_keys: &HashMap<String, VerifyingKey>,
     ) -> Result<(), AuthorityError> {
-        let _ = trusted_keys;
-        unimplemented!("ProvisionalPermissionToken::verify_signature")
+        verify_single_ed25519(
+            trusted_keys,
+            &self.signer_key_id,
+            &self.verifying_key_hex,
+            &self.signature_hex,
+            &self.canonical_signing_bytes(),
+        )
     }
+}
+
+fn write_len_prefixed_str(buf: &mut Vec<u8>, s: &str) {
+    buf.extend_from_slice(&(s.len() as u32).to_le_bytes());
+    buf.extend_from_slice(s.as_bytes());
+}
+
+fn is_valid_hex_32(raw: &str) -> bool {
+    let trimmed = raw.trim().strip_prefix("0x").unwrap_or(raw.trim());
+    match hex::decode(trimmed) {
+        Ok(bytes) => bytes.len() == 32 && bytes.iter().any(|&b| b != 0),
+        Err(_) => false,
+    }
+}
+
+fn verify_single_ed25519(
+    trusted_keys: &HashMap<String, VerifyingKey>,
+    key_id: &str,
+    verifying_key_hex: &str,
+    signature_hex: &str,
+    payload: &[u8],
+) -> Result<(), AuthorityError> {
+    let trusted_vk = trusted_keys
+        .get(key_id)
+        .ok_or_else(|| AuthorityError::UnknownKey(key_id.to_string()))?;
+    let expected_vk_hex = hex::encode(trusted_vk.as_bytes());
+    if verifying_key_hex != expected_vk_hex {
+        return Err(AuthorityError::InvalidSignature {
+            key_id: key_id.to_string(),
+            reason: "verifying_key_mismatch".into(),
+        });
+    }
+    let sig_bytes =
+        hex::decode(signature_hex.trim()).map_err(|_| AuthorityError::InvalidSignature {
+            key_id: key_id.to_string(),
+            reason: "invalid_signature_hex".into(),
+        })?;
+    let sig_arr: [u8; 64] = sig_bytes
+        .try_into()
+        .map_err(|_| AuthorityError::InvalidSignature {
+            key_id: key_id.to_string(),
+            reason: "invalid_signature_length".into(),
+        })?;
+    let signature = Signature::from_bytes(&sig_arr);
+    trusted_vk
+        .verify_strict(payload, &signature)
+        .map_err(|e| AuthorityError::InvalidSignature {
+            key_id: key_id.to_string(),
+            reason: e.to_string(),
+        })
+}
+
+fn current_unix_nanos() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -442,9 +732,11 @@ mod tests {
             &sk,
         );
 
-        assert!(write_tok
-            .canonical_signing_bytes()
-            .starts_with(AUTHORITY_TOKEN_DOMAIN));
+        assert!(
+            write_tok
+                .canonical_signing_bytes()
+                .starts_with(AUTHORITY_TOKEN_DOMAIN)
+        );
 
         // Write live revocation table atomically to /dev/shm (fallback to temp_dir if unavailable)
         let base_dir = if Path::new("/dev/shm").is_dir() {
@@ -487,17 +779,19 @@ mod tests {
         );
 
         // Sibling capability remains operational on the same host
-        assert!(audit_tok
-            .verify_at(
-                &trusted,
-                Some(7),
-                Some("read_only_audit"),
-                Some(GraduatedStage::Nominal),
-                Some(&loaded),
-                now + 5,
-                5,
-            )
-            .is_ok());
+        assert!(
+            audit_tok
+                .verify_at(
+                    &trusted,
+                    Some(7),
+                    Some("read_only_audit"),
+                    Some(GraduatedStage::Nominal),
+                    Some(&loaded),
+                    now + 5,
+                    5,
+                )
+                .is_ok()
+        );
 
         // Stage ceiling exceeded fails closed
         assert!(matches!(
@@ -529,7 +823,10 @@ mod tests {
         let mut machine = GraduatedResponse::new(GraduatedStage::Nominal);
         assert_eq!(machine.current_stage(), GraduatedStage::Nominal);
         assert_eq!(GraduatedStage::from_u8(4), Ok(GraduatedStage::Halt));
-        assert_eq!(GraduatedStage::from_u8(5), Err(AuthorityError::InvalidStage(5)));
+        assert_eq!(
+            GraduatedStage::from_u8(5),
+            Err(AuthorityError::InvalidStage(5))
+        );
 
         // Direct jump 0 -> 2 MUST fail closed without mutating stage
         assert!(!machine.can_transition(GraduatedStage::SandboxHold));
@@ -600,12 +897,14 @@ mod tests {
         ));
 
         // Expired token MUST fail closed even if DITL approval arrives late
-        assert!(token.is_expired(now + 31));
+        let mut expired_token = token.clone();
+        assert!(expired_token.is_expired(now + 31));
         assert_eq!(
-            token.approve_with_ditl("ab".repeat(32), now + 31),
+            expired_token.approve_with_ditl("ab".repeat(32), now + 31),
             Err(AuthorityError::ProvisionalTokenExpired)
         );
-        assert!(!token.is_actuation_allowed(now + 31));
+        assert_eq!(expired_token.state, ProvisionalPermissionState::Expired);
+        assert!(!expired_token.is_actuation_allowed(now + 31));
 
         // Valid DITL approval before TTL permits actuation
         let approval_hash = "cd".repeat(32);
@@ -613,7 +912,10 @@ mod tests {
             .approve_with_ditl(approval_hash.clone(), now + 10)
             .expect("DITL approval within TTL succeeds");
         assert_eq!(token.state, ProvisionalPermissionState::Approved);
-        assert_eq!(token.ditl_approval_hash.as_deref(), Some(approval_hash.as_str()));
+        assert_eq!(
+            token.ditl_approval_hash.as_deref(),
+            Some(approval_hash.as_str())
+        );
         assert!(token.is_actuation_allowed(now + 15));
         assert!(token.verify_actuation_permitted(now + 15).is_ok());
 
