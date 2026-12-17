@@ -35,6 +35,14 @@ contract PQCVerifier {
         bool registered;
     }
 
+    /// @notice Upper bound on canonical secp256k1 signature `s` values (EIP-2: `floor(n / 2)`).
+    uint256 internal constant SECP256K1_HALF_N = 0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF5D576E7357A4501DDFE92F46681B20A0;
+
+    /// @notice Domain-separation typehash for off-chain oracle PQC attestations.
+    bytes32 public constant ATTESTATION_TYPEHASH = keccak256(
+        "PQCAttestation(uint256 chainId,address verifier,address account,bytes32 messageHash,bytes32 mlDsaPubKeyCommitment)"
+    );
+
     /// @notice The oracle authorized to attest ML-DSA-65 verification results.
     address public immutable authorizedOracle;
 
@@ -65,9 +73,38 @@ contract PQCVerifier {
         if (mlDsaPubKeyCommitment == bytes32(0)) revert InvalidCommitment();
 
         accounts[account] = HybridAccount({
-            classicalSigner: classicalSigner, mlDsaPubKeyCommitment: mlDsaPubKeyCommitment, registered: true
+            classicalSigner: classicalSigner,
+            mlDsaPubKeyCommitment: mlDsaPubKeyCommitment,
+            registered: true
         });
         emit AccountRegistered(account, classicalSigner, mlDsaPubKeyCommitment);
+    }
+
+    /// @notice Computes the domain-separated digest signed by `authorizedOracle` for an
+    /// account's off-chain ML-DSA-65 verification result.
+    /// @dev Reads `block.chainid` dynamically on each call so hard forks cannot enable
+    /// cross-chain replay, and binds `address(this)` and `account` to prevent
+    /// cross-deployment and cross-account replay.
+    function computeAttestationHash(address account, bytes32 messageHash, bytes32 mlDsaPubKeyCommitment)
+        public
+        view
+        returns (bytes32)
+    {
+        return keccak256(
+            abi.encode(ATTESTATION_TYPEHASH, block.chainid, address(this), account, messageHash, mlDsaPubKeyCommitment)
+        );
+    }
+
+    /// @notice Recovers an ECDSA signer while enforcing canonical EIP-2 low-`s` and `v in {27, 28}`.
+    function _recoverCanonical(bytes32 digest, uint8 v, bytes32 r, bytes32 s) internal pure returns (address) {
+        if (v != 27 && v != 28) {
+            return address(0);
+        }
+        uint256 sVal = uint256(s);
+        if (sVal == 0 || sVal > SECP256K1_HALF_N) {
+            return address(0);
+        }
+        return ecrecover(digest, v, r, s);
     }
 
     /// @notice Verifies the classical (ECDSA) half of a hybrid signature.
