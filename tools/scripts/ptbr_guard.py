@@ -215,6 +215,7 @@ class GuardConfig:
     docs_language_ignore_globs: tuple[str, ...] = ()
     governed_doc_globs: tuple[str, ...] = ()
     sealed_manifest_paths: tuple[str, ...] = ()
+    parallel_pt_pt_catalogs: tuple[str, ...] = ()
     lexicon_source_extensions: tuple[str, ...] = ()
     lexicon_ignore_globs: tuple[str, ...] = ()
     include_tests_in_lexicon: bool = False
@@ -287,6 +288,7 @@ def validate_guard_config(
         "docsLanguageIgnoreGlobs",
         "governedDocGlobs",
         "sealedManifestPaths",
+        "parallelPtPtCatalogs",
         "lexiconSourceExtensions",
         "lexiconIgnoreGlobs",
         "includeTestsInLexicon",
@@ -332,7 +334,7 @@ def validate_guard_config(
             items.append(item)
         return items
 
-    for path_field in ("glossaryFiles", "sealedManifestPaths"):
+    for path_field in ("glossaryFiles", "sealedManifestPaths", "parallelPtPtCatalogs"):
         rel_paths = _validate_string_list(path_field)
         if rel_paths is None:
             continue
@@ -429,6 +431,9 @@ def load_guard_config(
             ),
             sealed_manifest_paths=tuple(
                 _normalize_rel_pattern(p) for p in raw.get("sealedManifestPaths", [])
+            ),
+            parallel_pt_pt_catalogs=tuple(
+                _normalize_rel_pattern(p) for p in raw.get("parallelPtPtCatalogs", [])
             ),
             lexicon_source_extensions=tuple(
                 p.strip().lower() for p in raw.get("lexiconSourceExtensions", [])
