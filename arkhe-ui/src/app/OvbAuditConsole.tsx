@@ -184,7 +184,7 @@ export function OvbAuditConsole({
     };
   }, []);
 
-  // Reset local filter, search, and expansion state when inspecting a different bundle.
+  // Reset per-bundle inspection state whenever direct consumers switch bundleName.
   useEffect(() => {
     if (prevBundleNameRef.current === bundleName) {
       return;
@@ -192,14 +192,11 @@ export function OvbAuditConsole({
     prevBundleNameRef.current = bundleName;
     setActiveTab('phases');
     setPhaseFilter('all');
-    setExpandedPhases(() => {
-      if (!report) return new Set();
-      return new Set(report.phases.filter((phase) => !phase.ok).map((phase) => phase.number));
-    });
+    setExpandedPhases(new Set());
     setFailedOnlyReceipts(false);
     setReceiptSearch('');
     setReceiptStatusFilter('all');
-  }, [bundleName, report]);
+  }, [bundleName]);
 
   // Auto-expand failed phases whenever a new report arrives so failure checks are immediately visible.
   useEffect(() => {

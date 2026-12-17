@@ -1,0 +1,129 @@
+name: Release arkhe-pqc-core & arkhe-verify-primitives Crates
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "safe-core-monorepo/crates/arkhe-pqc-core/**"
+      - "safe-core-monorepo/crates/arkhe-verify-primitives/**"
+      - "safe-core-monorepo/crates/arkhe-mmr/**"
+      - ".github/workflows/release-arkhe-pqc-core.yml"
+    tags:
+      - "arkhe-pqc-core-v*"
+  pull_request:
+    branches: [main]
+    paths:
+      - "safe-core-monorepo/crates/arkhe-pqc-core/**"
+      - "safe-core-monorepo/crates/arkhe-verify-primitives/**"
+      - "safe-core-monorepo/crates/arkhe-mmr/**"
+      - ".github/workflows/release-arkhe-pqc-core.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-package:
+    name: Testar matriz de features e empacotar arkhe-pqc-core
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    outputs:
+      crate_version: ${{ steps.version.outputs.crate_version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain (native + wasm32)
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: .
+
+      - name: Validar versão dos crates e alinhamento com a tag de release
+        id: version
+        shell: bash
+        env:
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          PQC_VERSION="$(python3 -c 'import pathlib, tomllib; print(tomllib.loads(pathlib.Path("safe-core-monorepo/crates/arkhe-pqc-core/Cargo.toml").read_text())["package"]["version"])')"
+          PRIM_VERSION="$(python3 -c 'import pathlib, tomllib; print(tomllib.loads(pathlib.Path("safe-core-monorepo/crates/arkhe-verify-primitives/Cargo.toml").read_text())["package"]["version"])')"
+          if [[ "${PQC_VERSION}" != "${PRIM_VERSION}" ]]; then
+            echo "::error::Versões divergentes: arkhe-pqc-core (${PQC_VERSION}) != arkhe-verify-primitives (${PRIM_VERSION})."
+            exit 1
+          fi
+          echo "crate_version=${PQC_VERSION}" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF" == refs/tags/arkhe-pqc-core-v* ]]; then
+            EXPECTED_TAG="arkhe-pqc-core-v${PQC_VERSION}"
+            if [[ "$GITHUB_REF_NAME" != "$EXPECTED_TAG" ]]; then
+              echo "::error::Tag ${GITHUB_REF_NAME} não corresponde à versão em Cargo.toml (${EXPECTED_TAG})."
+              exit 1
+            fi
+          fi
+
+      - name: Testar matriz completa de features (no_std, verify-only, sign, ml-dsa-65, ml-dsa-44, legacy audit e wasm32)
+        run: |
+          set -euo pipefail
+          cargo check --locked -p arkhe-pqc-core --no-default-features --features verify-only,ml-dsa-65
+          cargo test --locked -p arkhe-pqc-core --no-default-features --features verify-only,ml-dsa-65
+          cargo test --locked -p arkhe-pqc-core --no-default-features --features std,verify-only,ml-dsa-65
+          cargo test --locked -p arkhe-pqc-core --no-default-features --features std,sign,ml-dsa-65
+          cargo test --locked -p arkhe-pqc-core --no-default-features --features std,verify-only,ml-dsa-44
+          cargo test --locked -p arkhe-pqc-core --no-default-features --features std,verify-only,ml-dsa-65,legacy-fips204-context-audit
+          cargo test --locked -p arkhe-pqc-core --all-features
+          cargo test --locked -p arkhe-verify-primitives --all-features
+          cargo check --locked -p arkhe-pqc-core --target wasm32-unknown-unknown --no-default-features --features verify-only,ml-dsa-65
+          cargo check --locked -p arkhe-verify-primitives --target wasm32-unknown-unknown --no-default-features --features ml-dsa-65
+
+      - name: Verificar empacotamento cargo package --locked
+        run: |
+          set -euo pipefail
+          cargo package --locked -p arkhe-pqc-core -p arkhe-verify-primitives
+
+  publish-crates:
+    name: Publicar arkhe-pqc-core e arkhe-verify-primitives no registro Cargo
+    needs: [test-and-package]
+    if: github.event_name != 'pull_request' && startsWith(github.ref, 'refs/tags/arkhe-pqc-core-v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: Publicar arkhe-pqc-core e arkhe-verify-primitives no registro Cargo
+        shell: bash
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          ARKHE_CARGO_REGISTRY: ${{ vars.ARKHE_CARGO_REGISTRY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${CARGO_REGISTRY_TOKEN:-}" ]]; then
+            echo "::error::O segredo CARGO_REGISTRY_TOKEN é obrigatório no ambiente protegido release."
+            exit 1
+          fi
+          PUBLISH_ARGS=(publish --locked -p arkhe-pqc-core -p arkhe-verify-primitives)
+          if [[ -n "${ARKHE_CARGO_REGISTRY:-}" ]]; then
+            PUBLISH_ARGS+=(--registry "${ARKHE_CARGO_REGISTRY}")
+          fi
+          cargo "${PUBLISH_ARGS[@]}"
