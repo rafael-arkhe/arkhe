@@ -52,7 +52,7 @@ class TestAgievmSeamsParity(unittest.TestCase):
     def test_repository_state_passes_parity(self) -> None:
         proc = _run_parity(MANIFEST_PATH, SEAMS_DIR, ROOT_MODULE)
         self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
-        self.assertIn("49/49 construtores `ReasonCode`", proc.stdout)
+        self.assertIn("56/56 construtores `ReasonCode`", proc.stdout)
         self.assertIn("3/3 campos de `IChatModel.Answer`", proc.stdout)
 
     def test_fails_when_safety_veto_is_removed(self) -> None:

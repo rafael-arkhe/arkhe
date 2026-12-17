@@ -2,13 +2,13 @@
   AgievmSeams/ReasonCodes.lean
   SPDX-License-Identifier: MIT
 
-  Espelho formal std-only em Lean 4 dos 46 códigos canônicos de decisão definidos em
+  Espelho formal std-only em Lean 4 dos 56 códigos canônicos de decisão definidos em
   `rafael-arkhe/arkhe-chain:contracts/agievm/src/ReasonCodes.sol` (Stages 0 a 3).
 -/
 
 namespace AgievmSeams
 
-/-- Os 46 códigos canônicos de decisão do AGIEVM (`ReasonCodes.sol:L7-L66`). -/
+/-- Os 56 códigos canônicos de decisão do AGIEVM (`ReasonCodes.sol`). -/
 inductive ReasonCode where
   -- Códigos base de execução (Stages 0 a 2)
   | APPROVED
@@ -45,6 +45,11 @@ inductive ReasonCode where
   | SAFETY_VETO
   | REJECTED_MODEL_NOT_PINNED
   | REJECTED_COMPLIANCE_VIOLATION
+  -- Códigos da camada L7 (Guardian AIs tipados, Warden Triumvirate 2-de-3 e estado HOLD)
+  | SAFETY_HOLD
+  | REJECTED_WARDEN_QUORUM_REQUIRED
+  | REJECTED_GUARDIAN_ROLE_UNAUTHORIZED
+  | REJECTED_HOLD_ACTIVE
   -- Códigos da integração Arkhe–Juno (PinnedSkillRegistry e ReceiptAnchor)
   | REJECTED_UNPINNED_SKILL
   | REJECTED_REVOKED_SKILL
@@ -63,6 +68,10 @@ inductive ReasonCode where
   | REJECTED_MISSING_TEE_ATTESTATION
   | REJECTED_INVALID_TEE_ATTESTATION
   | REJECTED_INVALID_ZK_PROOF
+  -- Códigos canônicos do Seam S6 (enforcement constitucional L7 e estado HOLD)
+  | WARDEN_HOLD
+  | REJECTED_AXIOMATIC_INVARIANT
+  | REJECTED_SEAM_S6_UNAVAILABLE
   -- Códigos do Seam S7 e estado terminal de curto-circuito G_FAIL
   | G_FAIL
   | REJECTED_SEAM_S7_MISSING
@@ -99,6 +108,17 @@ theorem ReasonCode.safetyVeto_isBlocking : ReasonCode.SAFETY_VETO.isBlocking = t
 /-- `REJECTED_INDETERMINATE` é estritamente bloqueante (fail-closed em heartbeat ausente/expirado). -/
 theorem ReasonCode.indeterminate_isBlocking : ReasonCode.REJECTED_INDETERMINATE.isBlocking = true := rfl
 
+/-- `WARDEN_HOLD` é estritamente bloqueante (Seam S6 suspende execução antes de M1 e `chat`). -/
+theorem ReasonCode.wardenHold_isBlocking : ReasonCode.WARDEN_HOLD.isBlocking = true := rfl
+
+/-- `REJECTED_AXIOMATIC_INVARIANT` é estritamente bloqueante (violação de invariante axiomático L7). -/
+theorem ReasonCode.axiomaticInvariant_isBlocking :
+    ReasonCode.REJECTED_AXIOMATIC_INVARIANT.isBlocking = true := rfl
+
+/-- `REJECTED_SEAM_S6_UNAVAILABLE` é estritamente bloqueante (fail-closed em indisponibilidade S6). -/
+theorem ReasonCode.seamS6Unavailable_isBlocking :
+    ReasonCode.REJECTED_SEAM_S6_UNAVAILABLE.isBlocking = true := rfl
+
 /-- `G_FAIL` é estritamente bloqueante (estado terminal de curto-circuito fail-closed). -/
 theorem ReasonCode.gFail_isBlocking : ReasonCode.G_FAIL.isBlocking = true := rfl
 
@@ -107,6 +127,14 @@ theorem ReasonCode.seamS7Missing_isBlocking : ReasonCode.REJECTED_SEAM_S7_MISSIN
 
 /-- `REJECTED_SEAM_S7_FAILED` é estritamente bloqueante. -/
 theorem ReasonCode.seamS7Failed_isBlocking : ReasonCode.REJECTED_SEAM_S7_FAILED.isBlocking = true := rfl
+
+example : ReasonCode.SAFETY_HOLD.isBlocking = true := by decide
+example : ReasonCode.REJECTED_WARDEN_QUORUM_REQUIRED.isBlocking = true := by decide
+example : ReasonCode.REJECTED_GUARDIAN_ROLE_UNAUTHORIZED.isBlocking = true := by decide
+example : ReasonCode.REJECTED_HOLD_ACTIVE.isBlocking = true := by decide
+example : ReasonCode.WARDEN_HOLD.isBlocking = true := by decide
+example : ReasonCode.REJECTED_AXIOMATIC_INVARIANT.isBlocking = true := by decide
+example : ReasonCode.REJECTED_SEAM_S6_UNAVAILABLE.isBlocking = true := by decide
 
 example : ReasonCode.APPROVED.isApproved = true := by decide
 example : ReasonCode.APPROVED.isBlocking = false := by decide

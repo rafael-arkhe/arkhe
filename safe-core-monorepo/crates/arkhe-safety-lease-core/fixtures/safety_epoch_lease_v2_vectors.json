@@ -1,0 +1,93 @@
+{
+  "schema_version": 2,
+  "domain": "ARKHE:SAFETY:EPOCH_LEASE:v2\\0",
+  "evm_proof_domain": "ARKHE:SAFETY:EVM_HEARTBEAT_PROOF:v1\\0",
+  "signer_key_id": "golden-dist-v2",
+  "signer_seed_hex": "4242424242424242424242424242424242424242424242424242424242424242",
+  "signer_verifying_key_hex": "2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12",
+  "nominal_none": {
+    "name": "nominal_none",
+    "now_unix_secs": 1700000005,
+    "expected_evm_proof_hash": "3aee94427234ad37983094a173b6e3169f4aa987efca153af7ce2b1481512fbf",
+    "canonical_signing_bytes_hex": "41524b48453a5341464554593a45504f43485f4c454153453a763200020000000700000000000000e80300000000000000f15365000000001a0000006a756e6f5f626c6f636b5f686173685f76325f6e6f6d696e616c40000000336165653934343237323334616433373938333039346131373362366533313639663461613938376566636131353361663763653262313438313531326662660000000000f15365000000001e00000000000000050000000000000001000000",
+    "lease": {
+      "version": 2,
+      "epoch_id": 7,
+      "juno_block_height": 1000,
+      "juno_block_time_secs": 1700000000,
+      "juno_block_hash": "juno_block_hash_v2_nominal",
+      "evm_proof_hash": "3aee94427234ad37983094a173b6e3169f4aa987efca153af7ce2b1481512fbf",
+      "global_estop": false,
+      "safety_veto_active": false,
+      "local_estop_revoked": false,
+      "issued_at_unix_secs": 1700000000,
+      "ttl_secs": 30,
+      "max_clock_skew_secs": 5,
+      "threshold": 1,
+      "signatures": [
+        {
+          "key_id": "golden-dist-v2",
+          "verifying_key_hex": "2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12",
+          "signature_hex": "10599f60039e5585d8d0da5e35d5d6e5c637ae64f3ca95df8af5f362c2bf80545549a50e7e397cad9f52dc3590aafe83947a42a4c9b668195c517383ef0c5e09"
+        }
+      ]
+    }
+  },
+  "revoked_some": {
+    "name": "revoked_some",
+    "now_unix_secs": 1700000006,
+    "expected_evm_proof_hash": "03f0f5caf0e89d58e95d57df4a925641376182d7f094aa46d03b953d2eca6281",
+    "canonical_signing_bytes_hex": "41524b48453a5341464554593a45504f43485f4c454153453a763200020000000800000000000000e90300000000000001f15365000000001a0000006a756e6f5f626c6f636b5f686173685f76325f7265766f6b6564400000003033663066356361663065383964353865393564353764663461393235363431333736313832643766303934616134366430336239353364326563613632383100000101140000006c6f63616c5f68617264776172655f6573746f7001f15365000000001e00000000000000050000000000000001000000",
+    "lease": {
+      "version": 2,
+      "epoch_id": 8,
+      "juno_block_height": 1001,
+      "juno_block_time_secs": 1700000001,
+      "juno_block_hash": "juno_block_hash_v2_revoked",
+      "evm_proof_hash": "03f0f5caf0e89d58e95d57df4a925641376182d7f094aa46d03b953d2eca6281",
+      "global_estop": false,
+      "safety_veto_active": false,
+      "local_estop_revoked": true,
+      "issued_at_unix_secs": 1700000001,
+      "ttl_secs": 30,
+      "max_clock_skew_secs": 5,
+      "threshold": 1,
+      "signatures": [
+        {
+          "key_id": "golden-dist-v2",
+          "verifying_key_hex": "2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12",
+          "signature_hex": "e709d6b4e4bb6be8a931ade0579fe470d0167e9badc9c4b549f39d49fc363dd42a5d3007de29d7ddf64ca857785d387f41382ddd63e226bda09af2dadf91e60c"
+        }
+      ],
+      "revocation_reason": "local_hardware_estop"
+    }
+  },
+  "legacy_v1": {
+    "name": "legacy_v1",
+    "now_unix_secs": 1700000007,
+    "expected_evm_proof_hash": "5cf219e243467c8fe76e197ed8b00582c321847b6b775e9ad3dc29d45626f856",
+    "canonical_signing_bytes_hex": "41524b48453a5341464554593a45504f43485f4c454153453a763200010000000900000000000000ea0300000000000002f1536500000000190000006a756e6f5f626c6f636b5f686173685f76315f6c656761637940000000356366323139653234333436376338666537366531393765643862303035383263333231383437623662373735653961643364633239643435363236663835360000000002f15365000000001e00000000000000050000000000000001000000",
+    "lease": {
+      "version": 1,
+      "epoch_id": 9,
+      "juno_block_height": 1002,
+      "juno_block_time_secs": 1700000002,
+      "juno_block_hash": "juno_block_hash_v1_legacy",
+      "evm_proof_hash": "5cf219e243467c8fe76e197ed8b00582c321847b6b775e9ad3dc29d45626f856",
+      "global_estop": false,
+      "safety_veto_active": false,
+      "local_estop_revoked": false,
+      "issued_at_unix_secs": 1700000002,
+      "ttl_secs": 30,
+      "max_clock_skew_secs": 5,
+      "threshold": 1,
+      "signatures": [
+        {
+          "key_id": "golden-dist-v2",
+          "verifying_key_hex": "2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12",
+          "signature_hex": "006083bce9332d727a2fc39d069bc23bb9c0fac0236ca4663e84195eb0746ed5b05da67f715cdd57bd313a8cf38091ee9213d20716d594458d329607eb980200"
+        }
+      ]
+    }
+  }
+}
