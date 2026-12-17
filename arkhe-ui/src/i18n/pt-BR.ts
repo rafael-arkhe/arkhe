@@ -66,6 +66,79 @@ export const PT_BR: MessageCatalog = {
         settings: 'Configurações',
       },
     },
+    appLauncher: {
+      triggerAriaLabel: 'Alternar aplicativo',
+      menuAriaLabel: 'Ecossistema Arkhe',
+      menuHeading: 'Ecossistema Arkhe',
+    },
+  },
+  surfaces: {
+    core: {
+      name: 'Arkhe-Intra Core',
+      description: 'Núcleo de documentos e evidências',
+    },
+    enterprise: {
+      name: 'Arkhe Enterprise',
+      description: 'Governança e conformidade corporativa',
+    },
+    govtech: {
+      name: 'Arkhe GovTech',
+      description: 'Conformidade e operações públicas',
+    },
+  },
+  cockpit: {
+    tau: {
+      LEMMA: 'Comprovado',
+      CONJECTURE: 'Não comprovado',
+      REFUTED: 'Refutado',
+      PENDING: 'Pendente',
+    },
+    triad: {
+      integrity: 'Integridade',
+      authority: 'Autoridade',
+      availability: 'Disponibilidade',
+      gaugeAriaLabel: (title: string, quorum: string, status: string) =>
+        `${title} ${quorum}, ${status}`,
+    },
+    layers: {
+      listAriaLabel: 'Pilha de camadas L0 a L9',
+      authorityAriaLabel: 'Camada com autoridade',
+      blockedBy: (layerId: string) => `Bloqueada por ${layerId}`,
+      names: {
+        L0: 'Base de execução e cadeia de suprimento',
+        L1: 'Primitivas canônicas',
+        L2: 'Kernel (TCB)',
+        L3: 'Governança',
+        L4: 'Evidência',
+        L5: 'Verificação pura',
+        L6: 'Cognição',
+        L7: 'Trabalho e orquestração',
+        L8: 'Distribuição',
+        L9: 'Interfaces e descoberta',
+      },
+    },
+    proof: {
+      optionalBadge: 'opcional',
+      verdicts: {
+        Verified: 'Verificado',
+        Rejected: 'Rejeitado',
+        Incomplete: 'Incompleto',
+      },
+      reasons: {
+        stepFailed: (stepLabel: string) => `Etapa reprovada: ${stepLabel}`,
+        noSteps: 'Nenhuma etapa de verificação informada',
+        stepsMissing: (steps: string) => `Etapas pendentes: ${steps}`,
+      },
+    },
+    gate: {
+      evidencePresent: 'evidência presente',
+      reasons: {
+        evidenceMissing: 'Evidência ausente',
+        incomplete: (detail: string) => `Evidência incompleta: ${detail}`,
+        refuted: (detail: string) => `Evidência refutada: ${detail}`,
+        pending: (detail: string) => `Evidência pendente: ${detail}`,
+      },
+    },
   },
   primitives: {
     fileDropzone: {
@@ -1107,6 +1180,7 @@ export const PT_BR: MessageCatalog = {
         keyCount === 1 ? '1 chave válida' : `${keyCount} chaves válidas`,
       invalidProfile: 'JSON de raiz de confiança inválido',
       validating: 'Validando chaves…',
+      unverified: 'Não verificado',
       manageButton: 'Gerenciar perfis',
       sessionOnlyBadge: 'Apenas nesta sessão',
       savePermanentlyButton: 'Salvar permanentemente',

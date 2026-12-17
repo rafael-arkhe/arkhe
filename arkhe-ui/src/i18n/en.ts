@@ -65,6 +65,79 @@ export const EN: MessageCatalog = {
         settings: 'Settings',
       },
     },
+    appLauncher: {
+      triggerAriaLabel: 'Switch application',
+      menuAriaLabel: 'Arkhe ecosystem',
+      menuHeading: 'Arkhe ecosystem',
+    },
+  },
+  surfaces: {
+    core: {
+      name: 'Arkhe-Intra Core',
+      description: 'Documents and evidence core',
+    },
+    enterprise: {
+      name: 'Arkhe Enterprise',
+      description: 'Enterprise governance and compliance',
+    },
+    govtech: {
+      name: 'Arkhe GovTech',
+      description: 'Public-sector compliance and operations',
+    },
+  },
+  cockpit: {
+    tau: {
+      LEMMA: 'Verified',
+      CONJECTURE: 'Unproven',
+      REFUTED: 'Refuted',
+      PENDING: 'Pending',
+    },
+    triad: {
+      integrity: 'Integrity',
+      authority: 'Authority',
+      availability: 'Availability',
+      gaugeAriaLabel: (title: string, quorum: string, status: string) =>
+        `${title} ${quorum}, ${status}`,
+    },
+    layers: {
+      listAriaLabel: 'Layer stack L0 to L9',
+      authorityAriaLabel: 'Authority layer',
+      blockedBy: (layerId: string) => `Blocked by ${layerId}`,
+      names: {
+        L0: 'Execution base and supply chain',
+        L1: 'Canonical primitives',
+        L2: 'Kernel (TCB)',
+        L3: 'Governance',
+        L4: 'Evidence',
+        L5: 'Pure verification',
+        L6: 'Cognition',
+        L7: 'Work and orchestration',
+        L8: 'Distribution',
+        L9: 'Interfaces and discovery',
+      },
+    },
+    proof: {
+      optionalBadge: 'optional',
+      verdicts: {
+        Verified: 'Verified',
+        Rejected: 'Rejected',
+        Incomplete: 'Incomplete',
+      },
+      reasons: {
+        stepFailed: (stepLabel: string) => `Failed step: ${stepLabel}`,
+        noSteps: 'No verification steps provided',
+        stepsMissing: (steps: string) => `Pending steps: ${steps}`,
+      },
+    },
+    gate: {
+      evidencePresent: 'evidence present',
+      reasons: {
+        evidenceMissing: 'Evidence missing',
+        incomplete: (detail: string) => `Incomplete evidence: ${detail}`,
+        refuted: (detail: string) => `Refuted evidence: ${detail}`,
+        pending: (detail: string) => `Pending evidence: ${detail}`,
+      },
+    },
   },
   primitives: {
     fileDropzone: {
@@ -1084,6 +1157,7 @@ export const EN: MessageCatalog = {
       validKeys: (keyCount: number) => (keyCount === 1 ? '1 valid key' : `${keyCount} valid keys`),
       invalidProfile: 'Invalid trust root JSON',
       validating: 'Validating keys…',
+      unverified: 'Unverified',
       manageButton: 'Manage profiles',
       sessionOnlyBadge: 'Session only',
       savePermanentlyButton: 'Save permanently',
