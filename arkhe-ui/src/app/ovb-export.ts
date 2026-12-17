@@ -56,6 +56,8 @@ export interface CliOvbMetadata {
   computed_mmr_root: string | null;
   wasm_digest: string | null;
   policy_digest: string | null;
+  signer_public_key?: string | null;
+  signer_key_fingerprint?: string | null;
   receipt_count: number;
   archive_bytes: number;
 }
@@ -147,6 +149,12 @@ function toCliMetadata(metadata: OvbMetadata | null | undefined): CliOvbMetadata
     computed_mmr_root: metadata?.computedMmrRoot ?? null,
     wasm_digest: metadata?.wasmDigest ?? null,
     policy_digest: metadata?.policyDigest ?? null,
+    ...(metadata?.signerPublicKey !== undefined
+      ? { signer_public_key: metadata.signerPublicKey }
+      : {}),
+    ...(metadata?.signerKeyFingerprint !== undefined
+      ? { signer_key_fingerprint: metadata.signerKeyFingerprint }
+      : {}),
     receipt_count: metadata?.receiptCount ?? 0,
     archive_bytes: metadata?.archiveBytes ?? 0,
   };
@@ -241,6 +249,7 @@ export interface SarifInvocationProperties {
   bundleId?: string | null;
   mmrRoot?: string | null;
   computedMmrRoot?: string | null;
+  signerKeyFingerprint?: string | null;
   total?: number;
   passed?: number;
   failed?: number;
@@ -424,6 +433,9 @@ export function toOvbSarifLog(
               bundleId: report.metadata.bundleId,
               mmrRoot: report.metadata.mmrRoot,
               computedMmrRoot: report.metadata.computedMmrRoot,
+              ...(report.metadata.signerKeyFingerprint
+                ? { signerKeyFingerprint: report.metadata.signerKeyFingerprint }
+                : {}),
             },
           },
         ],

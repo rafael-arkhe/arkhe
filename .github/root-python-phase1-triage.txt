@@ -17,7 +17,6 @@ tests/test_agi_hamiltonian_training.py
 tests/test_arklib.py
 tests/test_bridge.py
 tests/test_cannabis_triad.py
-tests/test_catedral_os_agent_v84_auth.py
 tests/test_cosmic_bridge.py
 tests/test_cross_substrate.py
 tests/test_did_web_security.py
@@ -42,7 +41,6 @@ tests/test_polynomial_arkhe.py
 tests/test_post_cathedral_substrates.py
 tests/test_ptbr_guard.py
 tests/test_self_reflexive_cathedral.py
-tests/test_siwe_verifier_v84.py
 tests/test_substrate_228_constitutional_verifier.py
 tests/test_substrate_228_visible_lowering.py
 tests/test_substrate_229_octra_os_platform.py

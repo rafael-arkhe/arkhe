@@ -122,14 +122,6 @@ export function supportsDirectorySelection(): boolean {
   }
 }
 
-/**
- * Checks whether `DataTransferItem.prototype.webkitGetAsEntry` is supported.
- */
-export function supportsDirectoryDrop(): boolean {
-  if (typeof DataTransferItem === 'undefined') return false;
-  return typeof DataTransferItem.prototype.webkitGetAsEntry === 'function';
-}
-
 function readAllDirectoryEntries(
   reader: FileSystemDirectoryReaderLike,
 ): Promise<FileSystemEntryLike[]> {

@@ -36,8 +36,6 @@ def _stage_full_workspace(tmp_path: Path) -> Path:
         sync_agi_params.PYTHON_ABI_MODULE_REL,
         sync_agi_params.PYTHON_AGI_VALIDATORS_REL,
         sync_agi_params.RUST_MODULE_REL,
-        sync_agi_params.RUST_ABI_MODULE_REL,
-        sync_agi_params.RUST_BRIDGE_LIB_REL,
         sync_agi_params.LEAN_AGI_REL,
         sync_params.LEAN_KERNEL_AGI_REL,
         sync_agi_params.LEAN_LAKEFILE_REL,
@@ -52,6 +50,25 @@ def _stage_full_workspace(tmp_path: Path) -> Path:
         dst = tmp_path / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / rel, dst)
+
+    if (ROOT / sync_agi_params.RUST_BRIDGE_LIB_REL).exists() and (
+        ROOT / sync_agi_params.RUST_ABI_MODULE_REL
+    ).exists():
+        for rel in (sync_agi_params.RUST_ABI_MODULE_REL, sync_agi_params.RUST_BRIDGE_LIB_REL):
+            dst = tmp_path / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / rel, dst)
+    else:
+        abi_manifest = sync_agi_params.load_abi_manifest(ROOT / sync_agi_params.ABI_MANIFEST_REL)
+        rust_abi_dst = tmp_path / sync_agi_params.RUST_ABI_MODULE_REL
+        rust_abi_dst.parent.mkdir(parents=True, exist_ok=True)
+        rust_abi_dst.write_text(
+            sync_agi_params.render_rust_abi_module(abi_manifest),
+            encoding="utf-8",
+        )
+        bridge_lib_dst = tmp_path / sync_agi_params.RUST_BRIDGE_LIB_REL
+        bridge_lib_dst.parent.mkdir(parents=True, exist_ok=True)
+        bridge_lib_dst.write_text("mod abi_generated;\n", encoding="utf-8")
 
     neural_dst = tmp_path / sync_agi_params.LEAN_NEURAL_ABSTRACTION_REL
     if (ROOT / sync_agi_params.LEAN_NEURAL_ABSTRACTION_REL).exists():
@@ -265,7 +282,11 @@ def test_wiring_rules_cover_neural_certificate_consumers_and_registry_parity() -
 
     params = sync_agi_params.load_manifest(ROOT / sync_agi_params.MANIFEST_REL)
     assert tuple(params.keys()) == tuple(spec.key for spec in sync_agi_params.PARAM_REGISTRY)
-    expected_targets = 7 if sync_params._has_local_python_rsi_package(ROOT) else 6
+    expected_targets = (
+        5
+        + int(sync_params._has_local_python_rsi_package(ROOT))
+        + int(sync_params._has_local_rust_lean_bridge(ROOT))
+    )
     targets = sync_params.build_targets(ROOT, scope="agi")
     assert len(targets) == expected_targets
 

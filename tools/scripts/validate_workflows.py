@@ -913,12 +913,11 @@ def extract_checkout_path(step: dict[str, Any]) -> str | None:
     raw_path = with_block.get("path")
     if not isinstance(raw_path, str):
         return None
-    cleaned = raw_path.strip()
-    if not cleaned or is_dynamic(cleaned) or cleaned.startswith(("/", "~")):
+    stripped = raw_path.strip()
+    if not stripped or is_dynamic(stripped) or stripped.startswith(("/", "~")):
         return None
-    normalized = cleaned.replace("\\", "/").strip("/")
-    while normalized.startswith("./"):
-        normalized = normalized[2:].strip("/")
+
+    normalized = _strip_dot_slash(stripped.replace("\\", "/")).rstrip("/")
     if not normalized or normalized == ".":
         return None
     parts = [part for part in normalized.split("/") if part and part != "."]
@@ -930,14 +929,10 @@ def extract_checkout_path(step: dict[str, Any]) -> str | None:
 def _is_under_checkout_path(rel_path: str, checkout_paths: set[str]) -> bool:
     if not checkout_paths:
         return False
-    normalized = rel_path.strip().replace("\\", "/").strip("/")
-    while normalized.startswith("./"):
-        normalized = normalized[2:].strip("/")
-    if not normalized:
+    norm = _strip_dot_slash(rel_path.replace("\\", "/")).rstrip("/")
+    if not norm:
         return False
-    return any(
-        normalized == prefix or normalized.startswith(f"{prefix}/") for prefix in checkout_paths
-    )
+    return any(norm == prefix or norm.startswith(prefix + "/") for prefix in checkout_paths)
 
 
 def validate_workflow_file(

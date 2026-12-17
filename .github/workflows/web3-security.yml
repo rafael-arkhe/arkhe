@@ -21,6 +21,7 @@ on:
       - 'safe-core-monorepo/crates/arkhe-mmr/**'
       - 'safe-core-monorepo/crates/arkhe-pqc-core/**'
       - 'safe-core-monorepo/crates/arkhe-safe-core/**'
+      - 'safe-core-monorepo/crates/arkhe-tee/**'
       - 'safe-core-monorepo/crates/arkhe-verify-primitives/**'
       - '.github/workflows/web3-security.yml'
   pull_request:
@@ -33,6 +34,7 @@ on:
       - 'safe-core-monorepo/crates/arkhe-mmr/**'
       - 'safe-core-monorepo/crates/arkhe-pqc-core/**'
       - 'safe-core-monorepo/crates/arkhe-safe-core/**'
+      - 'safe-core-monorepo/crates/arkhe-tee/**'
       - 'safe-core-monorepo/crates/arkhe-verify-primitives/**'
       - '.github/workflows/web3-security.yml'
 
