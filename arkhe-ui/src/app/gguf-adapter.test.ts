@@ -18,6 +18,8 @@
  * como no lado Rust, para que o teste não seja a implementação a concordar
  * consigo mesma.
  */
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // `vi.hoisted` e não `const` no escopo do ficheiro: as fábricas do `vi.mock` são
@@ -41,13 +43,29 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({
 
 import { EN } from '../i18n/en';
 import {
+  BROWSER_GGUF_PREFIX_BYTES,
+  inspectGgufBrowserFile,
   inspectGgufModel,
   nativeInspectionAvailable,
   parseInspection,
   parseModelAttestationReport,
   pickGgufModelFile,
+  verifyBrowserModelAttestation,
   verifyModelAttestation,
 } from './gguf-adapter';
+import {
+  createSampleGgufFile,
+  getSampleGgufBytes,
+  SAMPLE_GGUF_ATTESTATION_JSON,
+  SAMPLE_GGUF_FILENAME,
+  SAMPLE_GGUF_TRUST_ROOT_JSON,
+} from './gguf-demo-fixture';
+import {
+  buildGgufExportFilename,
+  serializeGgufInspectionToCsv,
+  serializeGgufInspectionToJson,
+} from './gguf-export';
+import { initVerifyFromBytes, type VerifyApi } from './verify-adapter';
 
 const CAMINHO = 'C:/modelos/arkhe.gguf';
 
@@ -512,5 +530,138 @@ describe('parseInspection metadata fields', () => {
     expect(parseInspection({ ...base, metadata_entries: [{ key: 123 }] })).toBeNull();
     expect(parseInspection({ ...base, metadata_truncated: 'yes' })).toBeNull();
     expect(parseInspection({ ...base, metadata_error: 42 })).toBeNull();
+  });
+});
+
+describe('inspectGgufBrowserFile, sample fixture e exportação JSON/CSV', () => {
+  it('lê no máximo 2 MiB via File.slice() para modelos >32 MiB e devolve digest_hex: null (prefix_only)', async () => {
+    const sliceSpy = vi.fn((start?: number, end?: number) => {
+      const length = Math.max(0, (end ?? 0) - (start ?? 0));
+      return new Blob([new Uint8Array(Math.min(length, 32))]);
+    });
+    const fakeLargeFile = {
+      name: 'llama-70b-q4.gguf',
+      size: 4 * 1024 * 1024 * 1024,
+      slice: sliceSpy,
+    };
+
+    const inspectGgufPrefix = vi.fn().mockResolvedValue({
+      bytes: fakeLargeFile.size,
+      inspection_scope: 'prefix_only',
+      digest_hex: null,
+      header: {
+        ok: true,
+        magic_ok: true,
+        available_bytes: BROWSER_GGUF_PREFIX_BYTES,
+        version: 3,
+        tensor_count: 724,
+        metadata_kv_count: 28,
+        error: null,
+      },
+      metadata_entries: [
+        { key: 'general.architecture', value_type: 'string', value: 'llama', truncated: false },
+      ],
+      metadata_truncated: false,
+      metadata_error: null,
+    });
+
+    const fakeApi: VerifyApi = {
+      verifyAttestation: vi.fn(),
+      verifyOvbBundle: vi.fn(),
+      tamperOvbReceiptByte: vi.fn(),
+      validateTrustRoot: vi.fn(),
+      inspectGgufPrefix,
+      dispose: vi.fn(),
+    };
+
+    const result = await inspectGgufBrowserFile(fakeLargeFile, fakeApi);
+    expect(sliceSpy).toHaveBeenCalledTimes(1);
+    expect(sliceSpy).toHaveBeenCalledWith(0, BROWSER_GGUF_PREFIX_BYTES);
+    expect(inspectGgufPrefix).toHaveBeenCalledWith(
+      expect.any(Uint8Array),
+      fakeLargeFile.size,
+      undefined,
+      expect.objectContaining({ transfer: true }),
+    );
+    expect(result.kind).toBe('inspected');
+    if (result.kind === 'inspected') {
+      expect(result.inspection.inspection_scope).toBe('prefix_only');
+      expect(result.inspection.digest_hex).toBeNull();
+      expect(result.inspection.header.version).toBe(3);
+      expect(result.inspection.metadata_entries).toHaveLength(1);
+    }
+  });
+
+  it('inspeciona e verifica criptograficamente o modelo GGUF v3 de exemplo no WASM real e exporta JSON/CSV', async () => {
+    const wasmBytes = readFileSync(
+      resolve(__dirname, '../../packages/verify-wasm/dist/arkhe_verify_wasm_bg.wasm'),
+    );
+    const syncWasm = initVerifyFromBytes(wasmBytes);
+
+    const api: VerifyApi = {
+      verifyAttestation: async (att, root) => syncWasm.verifyAttestation(att, root),
+      verifyOvbBundle: async (bytes, root, opts) =>
+        syncWasm.verifyOvbBundle(
+          bytes instanceof Uint8Array ? bytes : new Uint8Array(await bytes.arrayBuffer()),
+          root,
+          typeof opts === 'string' ? opts : opts?.locale,
+        ),
+      tamperOvbReceiptByte: async (bytes, idx) =>
+        syncWasm.tamperOvbReceiptByte(
+          bytes instanceof Uint8Array ? bytes : new Uint8Array(await bytes.arrayBuffer()),
+          idx,
+        ),
+      validateTrustRoot: async (root) => syncWasm.validateTrustRoot(root),
+      inspectGgufPrefix: async (prefixBytes, totalBytes) =>
+        syncWasm.inspectGgufPrefix(prefixBytes, totalBytes),
+      dispose: () => undefined,
+    };
+
+    const sampleFile = createSampleGgufFile();
+    expect(sampleFile.name).toBe(SAMPLE_GGUF_FILENAME);
+
+    const inspected = await inspectGgufBrowserFile(sampleFile, api);
+    expect(inspected.kind).toBe('inspected');
+    if (inspected.kind !== 'inspected') return;
+
+    expect(inspected.inspection.inspection_scope).toBe('full_file');
+    expect(inspected.inspection.digest_hex).toMatch(/^[0-9a-f]{64}$/);
+    expect(inspected.inspection.header.ok).toBe(true);
+    expect(inspected.inspection.header.version).toBe(3);
+    expect(inspected.inspection.metadata_entries?.length).toBe(4);
+
+    const verified = await verifyBrowserModelAttestation(
+      inspected.inspection,
+      getSampleGgufBytes(),
+      SAMPLE_GGUF_ATTESTATION_JSON,
+      SAMPLE_GGUF_TRUST_ROOT_JSON,
+      api,
+    );
+    expect(verified.kind).toBe('verified');
+    if (verified.kind !== 'verified') return;
+
+    expect(verified.report.ok).toBe(true);
+    expect(verified.report.link?.ok).toBe(true);
+    expect(verified.report.payload_is_model).toBe(true);
+    expect(verified.report.attestation.ok).toBe(true);
+
+    const jsonText = serializeGgufInspectionToJson(inspected.inspection, verified.report);
+    const parsedJson = JSON.parse(jsonText) as Record<string, unknown>;
+    expect(parsedJson.path).toBe(SAMPLE_GGUF_FILENAME);
+    expect(parsedJson.inspection_scope).toBe('full_file');
+    expect(parsedJson.digest_hex).toBe(inspected.inspection.digest_hex);
+    expect(parsedJson.header).toBeDefined();
+    expect(Array.isArray(parsedJson.metadata_entries)).toBe(true);
+    expect((parsedJson.attestation_report as { ok?: boolean } | null)?.ok).toBe(true);
+
+    const csvText = serializeGgufInspectionToCsv(inspected.inspection, verified.report);
+    expect(csvText).toContain('section,key,value_type,value,truncated');
+    expect(csvText).toContain('metadata,general.architecture,string,llama,false');
+    expect(buildGgufExportFilename(SAMPLE_GGUF_FILENAME, 'json')).toBe(
+      'arkhe-gguf-arkhe-sample-tiny-v3.json',
+    );
+    expect(buildGgufExportFilename(SAMPLE_GGUF_FILENAME, 'csv')).toBe(
+      'arkhe-gguf-arkhe-sample-tiny-v3.csv',
+    );
   });
 });

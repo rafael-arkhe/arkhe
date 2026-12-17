@@ -7,9 +7,10 @@ import { EN } from '../i18n/en';
 import { PT_BR } from '../i18n/pt-BR';
 import { PT_PT } from '../i18n/pt-PT';
 import type { SupportedLocale } from '../i18n/types';
+import { ActiveTrustRootStrip } from './ActiveTrustRootStrip';
 import { type GgufSessionModel, GgufWorkbenchView } from './GgufWorkbenchView';
 import { TrustRootDrawer } from './TrustRootDrawer';
-import { TrustRootProvider } from './TrustRootProvider';
+import { TrustRootProvider, useTrustRoots } from './TrustRootProvider';
 import { DEFAULT_PRESET_ID, DEV_LOCAL_PRESET_ID } from './trust-root-store';
 import type { TrustRootValidation, VerifyApi } from './verify-adapter';
 
@@ -52,6 +53,46 @@ function FocusRestoreHarness() {
         </button>
         <TrustRootDrawer open={open} onClose={() => setOpen(false)} verifyApi={null} />
       </TrustRootProvider>
+    </LocaleProvider>
+  );
+}
+
+function ProfileSwitchTrigger() {
+  const { createProfile } = useTrustRoots();
+  return (
+    <button
+      type="button"
+      data-testid="activate-empty-session-profile"
+      onClick={() => createProfile('Empty Root', '[]', undefined, true)}
+    >
+      Activate empty
+    </button>
+  );
+}
+
+function ValidationSyncHarness({ verifyApi }: { verifyApi: VerifyApi }) {
+  const [mode, setMode] = useState<'loading' | 'ready' | 'unavailable'>('loading');
+  const activeApi = mode === 'ready' ? verifyApi : null;
+  const wasmLoading = mode === 'loading';
+  return (
+    <LocaleProvider defaultLocale="en">
+      <ThemeProvider>
+        <TrustRootProvider verifyApi={activeApi} wasmLoading={wasmLoading}>
+          <ActiveTrustRootStrip testIdPrefix="sync-strip" />
+          <TrustRootDrawer open={true} onClose={vi.fn()} verifyApi={activeApi} />
+          <ProfileSwitchTrigger />
+          <button type="button" data-testid="set-wasm-ready" onClick={() => setMode('ready')}>
+            Set ready
+          </button>
+          <button
+            type="button"
+            data-testid="set-wasm-unavailable"
+            onClick={() => setMode('unavailable')}
+          >
+            Set unavailable
+          </button>
+        </TrustRootProvider>
+      </ThemeProvider>
     </LocaleProvider>
   );
 }
@@ -317,5 +358,100 @@ describe('TrustRootDrawer consolidation, read-only presets, and DiagnosticText f
     await flushMicrotasks();
 
     expect(document.activeElement).toBe(trigger);
+  });
+
+  it('synchronizes TrustRootDrawer and ActiveTrustRootStrip with TrustRootProvider activeValidation state transitions', async () => {
+    const pendingResolvers: Array<(value: TrustRootValidation) => void> = [];
+    const validateTrustRoot = vi.fn(
+      () =>
+        new Promise<TrustRootValidation>((resolve) => {
+          pendingResolvers.push(resolve);
+        }),
+    );
+    const verifyApi: VerifyApi = {
+      verifyAttestation: vi.fn(),
+      verifyOvbBundle: vi.fn(),
+      tamperOvbReceiptByte: vi.fn(),
+      validateTrustRoot,
+      dispose: vi.fn(),
+    };
+
+    // 1. wasmLoading = true -> both strip and drawer show loading (pending)
+    const { container } = render(<ValidationSyncHarness verifyApi={verifyApi} />);
+    const getStripStatus = () =>
+      container.querySelector<HTMLElement>('[data-testid="sync-strip-status"]');
+    const getDrawerStatus = () =>
+      container.querySelector<HTMLElement>('[data-testid="trust-root-drawer-active-status"]');
+
+    expect(getStripStatus()?.textContent).toBe(EN.trustRoots.summaryBar.validating);
+    expect(getStripStatus()?.className).toContain('ovb-pill--pending');
+    expect(getDrawerStatus()?.textContent).toContain(EN.trustRoots.drawer.activeValidating);
+    expect(getDrawerStatus()?.className).toContain('ovb-pill--pending');
+    expect(validateTrustRoot).toHaveBeenCalledTimes(0);
+
+    // 2. verifyApi arrives -> single provider-level validation runs while both stay in loading
+    click(
+      container.querySelector<HTMLButtonElement>(
+        '[data-testid="set-wasm-ready"]',
+      ) as HTMLButtonElement,
+    );
+    await flushMicrotasks();
+    expect(validateTrustRoot).toHaveBeenCalledTimes(1);
+    expect(getStripStatus()?.textContent).toBe(EN.trustRoots.summaryBar.validating);
+    expect(getDrawerStatus()?.textContent).toContain(EN.trustRoots.drawer.activeValidating);
+
+    // 3. Resolve with valid keys -> both transition to valid (verified)
+    await act(async () => {
+      pendingResolvers.shift()?.({
+        ok: true,
+        keyCount: 2,
+        fingerprints: ['aaaa…1111', 'bbbb…2222'],
+        error: null,
+      });
+      await Promise.resolve();
+    });
+    await flushMicrotasks();
+
+    expect(getStripStatus()?.textContent).toBe(EN.trustRoots.summaryBar.validKeys(2));
+    expect(getStripStatus()?.className).toContain('ovb-pill--verified');
+    expect(getDrawerStatus()?.textContent).toContain(EN.trustRoots.drawer.activeWithKeys(2));
+    expect(getDrawerStatus()?.className).toContain('ovb-pill--verified');
+
+    // 4. Switch active profile to empty [] -> provider validates once and marks both invalid (error)
+    click(
+      container.querySelector<HTMLButtonElement>(
+        '[data-testid="activate-empty-session-profile"]',
+      ) as HTMLButtonElement,
+    );
+    await flushMicrotasks();
+    expect(validateTrustRoot).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      pendingResolvers.shift()?.({
+        ok: true,
+        keyCount: 0,
+        fingerprints: [],
+        error: null,
+      });
+      await Promise.resolve();
+    });
+    await flushMicrotasks();
+
+    expect(getStripStatus()?.textContent).toBe(EN.trustRoots.summaryBar.invalidProfile);
+    expect(getStripStatus()?.className).toContain('ovb-pill--error');
+    expect(getDrawerStatus()?.textContent).toContain(EN.trustRoots.drawer.activeInvalid);
+    expect(getDrawerStatus()?.className).toContain('ovb-pill--error');
+
+    // 5. verifyApi becomes null -> both transition to unverified (warning)
+    click(
+      container.querySelector<HTMLButtonElement>(
+        '[data-testid="set-wasm-unavailable"]',
+      ) as HTMLButtonElement,
+    );
+    await flushMicrotasks();
+    expect(getStripStatus()?.textContent).toBe(EN.trustRoots.summaryBar.unverified);
+    expect(getStripStatus()?.className).toContain('ovb-pill--warning');
+    expect(getDrawerStatus()?.textContent).toContain(EN.trustRoots.summaryBar.unverified);
+    expect(getDrawerStatus()?.className).toContain('ovb-pill--warning');
   });
 });
