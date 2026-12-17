@@ -19,7 +19,7 @@ test-utils = []
 [dependencies]
 arkhe-agent-vm = { path = "../arkhe-agent-vm" }
 arkhe-agi = { path = "../arkhe-agi" }
-arkhe-agi-lean-bridge = { path = "../arkhe-agi-lean-bridge" }
+arkhe-agi-lean-bridge = { workspace = true }
 arkhe-core = { package = "arkhe-safe-core", path = "../arkhe-safe-core" }
 # Isolamento de enclave TEE: depende exclusivamente do cliente remoto mTLS/FailClosed.
 # NUNCA importar `arkhe-evidence-service` nem habilitar `local-dev-simulator`.

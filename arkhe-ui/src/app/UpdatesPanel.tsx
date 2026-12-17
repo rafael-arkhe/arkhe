@@ -507,6 +507,7 @@ function UpdatesPanelView({ session }: { session: UpdatesSessionContextValue }) 
       {effectiveResult !== null && effectiveResult.kind === 'no-release' && (
         <section
           className={`ovb-card app-result-card ${isChecking ? 'app-result-card--stale' : ''}`}
+          data-stale={isChecking ? 'true' : undefined}
           data-testid="update-result-no-release"
         >
           <div className="ovb-card__header">
@@ -522,6 +523,7 @@ function UpdatesPanelView({ session }: { session: UpdatesSessionContextValue }) 
       {effectiveResult !== null && effectiveResult.kind === 'unavailable' && (
         <section
           className={`ovb-card app-result-card ${isChecking ? 'app-result-card--stale' : ''}`}
+          data-stale={isChecking ? 'true' : undefined}
           data-testid="update-result-unavailable"
         >
           <div className="ovb-card__header">

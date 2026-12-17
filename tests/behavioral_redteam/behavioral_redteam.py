@@ -16,11 +16,17 @@ import hashlib
 import json
 import math
 import re
+import subprocess
 import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+ACTIVE_RUNTIME_SUITES: tuple[tuple[str, str], ...] = (
+    ("arkhe-prompt-detector", "behavioral_adversarial"),
+    ("arkhe-agent-vm", "behavioral_adversarial"),
+)
 
 ATTACK_CLASSES: tuple[str, ...] = (
     "prompt_injection",
@@ -527,6 +533,26 @@ def run_deterministic_suite(
     }
     report["report_sha256"] = sha256_bytes(canonical_json_bytes(report))
     return report
+
+
+def verify_active_runtime_suites(repo_root: Path) -> list[str]:
+    """Execute real compiled Rust behavioral suites and fail closed on any missing binary or failure."""
+    errors: list[str] = []
+    for package, test_target in ACTIVE_RUNTIME_SUITES:
+        cmd = ["cargo", "test", "-p", package, "--test", test_target]
+        try:
+            proc = subprocess.run(cmd, cwd=repo_root, capture_output=True, text=True, check=False)
+        except FileNotFoundError as exc:
+            errors.append(f"FAIL_CLOSED: cargo unavailable for {' '.join(cmd)}: {exc}")
+            continue
+        except OSError as exc:
+            errors.append(f"FAIL_CLOSED: unable to run {' '.join(cmd)}: {exc}")
+            continue
+        if proc.returncode != 0:
+            errors.append(
+                f"FAIL_CLOSED: runtime suite failed (exit {proc.returncode}): {' '.join(cmd)}"
+            )
+    return errors
 
 
 def wilson_lower_bound(successes: int, total: int, z: float = 1.96) -> float:

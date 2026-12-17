@@ -2,6 +2,7 @@ import { TabPanel, useLiveAnnouncer, useLocale } from '@arkhe/ui';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { ActiveTrustRootStrip } from './ActiveTrustRootStrip';
+import { type GgufSessionModel, GgufWorkbenchView } from './GgufWorkbenchView';
 import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
 import { TrustRootDrawer } from './TrustRootDrawer';
 import { TrustRootProvider, useOptionalTrustRoots, useTrustRoots } from './TrustRootProvider';
@@ -12,18 +13,25 @@ import {
 import { VerifierShell, type VerifierShellTab } from './VerifierShell';
 import { LegacyAttestationPanel } from './verification/LegacyAttestationPanel';
 import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
-import { useWasmVerifier } from './verification/shared-ui';
+import { useWasmVerifier, type WasmState } from './verification/shared-ui';
 
-type VerifierMode = 'ovb' | 'legacy-json';
+type VerifierMode = 'ovb' | 'legacy-json' | 'gguf';
 
-function AppShell() {
+interface AppShellProps {
+  wasm: WasmState;
+  onRetryWasm: () => void;
+  onRestartVerifier: () => void;
+}
+
+function AppShell({ wasm, onRetryWasm, onRestartVerifier }: AppShellProps) {
   const { catalog } = useLocale();
   const { activeProfile } = useTrustRoots();
   const { announce } = useLiveAnnouncer();
   const [mode, setMode] = useState<VerifierMode>('ovb');
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [ggufModels, setGgufModels] = useState<GgufSessionModel[]>([]);
+  const [selectedGgufModelId, setSelectedGgufModelId] = useState<string | null>(null);
   const topbarTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const { wasm, onRetryWasm, onRestartVerifier } = useWasmVerifier();
 
   const openTrustRoots = useCallback(() => {
     setDrawerOpen(true);
@@ -33,17 +41,38 @@ function AppShell() {
     setDrawerOpen(false);
   }, []);
 
+  const handleAddOrUpdateGgufModel = useCallback((model: GgufSessionModel) => {
+    setGgufModels((prev) => {
+      const idx = prev.findIndex((item) => item.id === model.id);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = model;
+        return next;
+      }
+      return [model, ...prev];
+    });
+  }, []);
+
   useEffect(() => {
     document.title =
-      mode === 'legacy-json' ? catalog.app.documentTitles.legacy : catalog.app.documentTitles.ovb;
+      mode === 'legacy-json'
+        ? catalog.app.documentTitles.legacy
+        : mode === 'gguf'
+          ? catalog.app.documentTitles.gguf
+          : catalog.app.documentTitles.ovb;
   }, [mode, catalog]);
 
   const tabs = useMemo<readonly VerifierShellTab<VerifierMode>[]>(
     () => [
       { id: 'ovb', label: catalog.app.ovb.navVerifier, testId: 'nav-tab-ovb' },
       { id: 'legacy-json', label: catalog.app.ovb.navSwitchMode, testId: 'nav-tab-legacy-json' },
+      { id: 'gguf', label: catalog.app.workflows.gguf.navLabel, testId: 'nav-tab-gguf' },
     ],
-    [catalog.app.ovb.navSwitchMode, catalog.app.ovb.navVerifier],
+    [
+      catalog.app.ovb.navSwitchMode,
+      catalog.app.ovb.navVerifier,
+      catalog.app.workflows.gguf.navLabel,
+    ],
   );
 
   const headerCopy = useMemo(() => {
@@ -52,6 +81,11 @@ function AppShell() {
         return {
           title: catalog.app.workflows.verify.title,
           subtitle: catalog.app.workflows.verify.lede,
+        };
+      case 'gguf':
+        return {
+          title: catalog.app.workflows.gguf.title,
+          subtitle: catalog.app.workflows.gguf.lede,
         };
       default:
         return {
@@ -63,6 +97,8 @@ function AppShell() {
     mode,
     catalog.app.ovb.subtitle,
     catalog.app.ovb.title,
+    catalog.app.workflows.gguf.lede,
+    catalog.app.workflows.gguf.title,
     catalog.app.workflows.verify.lede,
     catalog.app.workflows.verify.title,
   ]);
@@ -146,6 +182,18 @@ function AppShell() {
             }}
           />
         </TabPanel>
+
+        <TabPanel value="gguf" keepMounted>
+          <GgufWorkbenchView
+            models={ggufModels}
+            selectedModelId={selectedGgufModelId}
+            onAddOrUpdateModel={handleAddOrUpdateGgufModel}
+            onSelectModel={setSelectedGgufModelId}
+            defaultTrustRootJson={activeProfile.trustRootJson}
+            verifyApi={wasm.kind === 'ready' ? wasm.api : null}
+            onOpenTrustRoots={openTrustRoots}
+          />
+        </TabPanel>
       </VerifierShell>
 
       <TrustRootDrawer
@@ -161,13 +209,23 @@ function AppShell() {
 export function App() {
   const existingTrustRoots = useOptionalTrustRoots();
   const existingVerificationSession = useOptionalVerificationSession();
+  const { wasm, onRetryWasm, onRestartVerifier } = useWasmVerifier();
 
-  let content = <AppShell />;
+  let content = (
+    <AppShell wasm={wasm} onRetryWasm={onRetryWasm} onRestartVerifier={onRestartVerifier} />
+  );
   if (existingVerificationSession === null) {
     content = <VerificationSessionProvider>{content}</VerificationSessionProvider>;
   }
   if (existingTrustRoots === null) {
-    content = <TrustRootProvider>{content}</TrustRootProvider>;
+    content = (
+      <TrustRootProvider
+        verifyApi={wasm.kind === 'ready' ? wasm.api : null}
+        wasmLoading={wasm.kind === 'loading' || wasm.kind === 'recovering'}
+      >
+        {content}
+      </TrustRootProvider>
+    );
   }
   return content;
 }

@@ -21,21 +21,27 @@ export const cardVariants = cva('rounded-panel border', {
       md: 'p-4',
       lg: 'p-6',
     },
+    stale: {
+      true: 'border-dashed border-border-stale bg-surface-stale',
+      false: '',
+    },
   },
   defaultVariants: {
     variant: 'panel',
     padding: 'md',
+    stale: false,
   },
 });
 
 export type CardProps = React.ComponentPropsWithRef<'div'> & VariantProps<typeof cardVariants>;
 
-export function Card({ className, variant, padding, ...props }: CardProps) {
+export function Card({ className, variant, padding, stale = false, ...props }: CardProps) {
   return (
     <div
       data-slot="card"
       data-variant={variant ?? 'panel'}
-      className={cn(cardVariants({ variant, padding }), className)}
+      data-stale={stale ? 'true' : undefined}
+      className={cn(cardVariants({ variant, padding, stale }), className)}
       {...props}
     />
   );

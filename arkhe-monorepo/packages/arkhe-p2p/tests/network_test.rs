@@ -1,7 +1,7 @@
-use arkhe_p2p::identity::Identity;
-use arkhe_p2p::messages::{Payload, Transaction};
-use arkhe_p2p::network::{Network, NetworkConfig};
-use arkhe_p2p::P2PMessage;
+use arkhe_cathedral_p2p::identity::Identity;
+use arkhe_cathedral_p2p::messages::{Payload, Transaction};
+use arkhe_cathedral_p2p::network::{Network, NetworkConfig};
+use arkhe_cathedral_p2p::P2PMessage;
 
 #[tokio::test]
 async fn network_builds_and_listens() {

@@ -126,6 +126,28 @@ describe('ovb-export utilities', () => {
     expect(reparsed).toEqual(SAMPLE_REPORT);
   });
 
+  it('exports signer_public_key and signer_key_fingerprint in CLI JSON and SARIF metadata', () => {
+    const signerPublicKey = 'ab'.repeat(1952);
+    const signerKeyFingerprint = 'cd'.repeat(32);
+    const reportWithSigner: OvbVerificationReport = {
+      ...SAMPLE_REPORT,
+      metadata: {
+        ...SAMPLE_REPORT.metadata,
+        signerPublicKey,
+        signerKeyFingerprint,
+      },
+    };
+    const cli = toCliOvbReport(reportWithSigner);
+    expect(cli.metadata.signer_public_key).toBe(signerPublicKey);
+    expect(cli.metadata.signer_key_fingerprint).toBe(signerKeyFingerprint);
+    expect(parseOvbReport(formatCliOvbJson(reportWithSigner))).toEqual(reportWithSigner);
+
+    const sarif = toOvbSarifLog(reportWithSigner, 'signed.ovb');
+    expect(sarif.runs[0]?.invocations[0]?.properties.signerKeyFingerprint).toBe(
+      signerKeyFingerprint,
+    );
+  });
+
   it('localizes phase labels when a MessageCatalog is passed to toCliOvbReport and formatCliOvbJson', () => {
     const reportWithAfir: OvbVerificationReport = {
       ...SAMPLE_REPORT,

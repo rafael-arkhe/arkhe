@@ -35,6 +35,14 @@ contract PQCVerifier {
         bool registered;
     }
 
+    /// @notice Upper bound on canonical secp256k1 signature `s` values (EIP-2: `floor(n / 2)`).
+    uint256 internal constant SECP256K1_HALF_N = 0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF5D576E7357A4501DDFE92F46681B20A0;
+
+    /// @notice Domain-separation typehash for off-chain oracle PQC attestations.
+    bytes32 public constant ATTESTATION_TYPEHASH = keccak256(
+        "PQCAttestation(uint256 chainId,address verifier,address account,bytes32 messageHash,bytes32 mlDsaPubKeyCommitment)"
+    );
+
     /// @notice The oracle authorized to attest ML-DSA-65 verification results.
     address public immutable authorizedOracle;
 
@@ -70,23 +78,53 @@ contract PQCVerifier {
         emit AccountRegistered(account, classicalSigner, mlDsaPubKeyCommitment);
     }
 
+    /// @notice Computes the domain-separated digest signed by `authorizedOracle` for an
+    /// account's off-chain ML-DSA-65 verification result.
+    /// @dev Reads `block.chainid` dynamically on each call so hard forks cannot enable
+    /// cross-chain replay, and binds `address(this)` and `account` to prevent
+    /// cross-deployment and cross-account replay.
+    function computeAttestationHash(address account, bytes32 messageHash, bytes32 mlDsaPubKeyCommitment)
+        public
+        view
+        returns (bytes32)
+    {
+        return keccak256(
+            abi.encode(ATTESTATION_TYPEHASH, block.chainid, address(this), account, messageHash, mlDsaPubKeyCommitment)
+        );
+    }
+
+    /// @notice Recovers an ECDSA signer while enforcing canonical EIP-2 low-`s` and `v in {27, 28}`.
+    function _recoverCanonical(bytes32 digest, uint8 v, bytes32 r, bytes32 s) internal pure returns (address) {
+        if (v != 27 && v != 28) {
+            return address(0);
+        }
+        uint256 sVal = uint256(s);
+        if (sVal == 0 || sVal > SECP256K1_HALF_N) {
+            return address(0);
+        }
+        return ecrecover(digest, v, r, s);
+    }
+
     /// @notice Verifies the classical (ECDSA) half of a hybrid signature.
-    /// @dev Real, standard `ecrecover`. The audited prior version referenced a
-    /// `verifyEd25519` function that was never implemented; this verifies ECDSA
-    /// instead, since that's what the EVM can actually check natively — see the
-    /// contract-level NatSpec for why Ed25519 isn't verified on-chain either.
+    /// @dev Enforces canonical EIP-2 low-`s` (`1 <= s <= SECP256K1_HALF_N`) and
+    /// `v in {27, 28}` via `_recoverCanonical` before calling `ecrecover`. The audited
+    /// prior version referenced a `verifyEd25519` function that was never implemented;
+    /// this verifies ECDSA instead, since that's what the EVM can actually check
+    /// natively — see the contract-level NatSpec for why Ed25519 isn't verified
+    /// on-chain either.
     function verifyClassical(bytes32 messageHash, uint8 v, bytes32 r, bytes32 s, address expectedSigner)
         public
         pure
         returns (bool)
     {
-        address recovered = ecrecover(messageHash, v, r, s);
+        address recovered = _recoverCanonical(messageHash, v, r, s);
         return recovered != address(0) && recovered == expectedSigner;
     }
 
-    /// @notice Verifies a hybrid signature: the classical half on-chain via ECDSA, and
-    /// the PQC half via an oracle attestation (also an ECDSA signature, from
-    /// `authorizedOracle`) over `keccak256(abi.encode(messageHash, mlDsaPubKeyCommitment))`.
+    /// @notice Verifies a hybrid signature: the classical half on-chain via canonical
+    /// EIP-2 ECDSA, and the PQC half via an oracle attestation (also a canonical ECDSA
+    /// signature, from `authorizedOracle`) over
+    /// `computeAttestationHash(account, messageHash, mlDsaPubKeyCommitment)`.
     /// Both must be valid, matching the hybrid posture in `arkhe-crypto-pqc`: breaking
     /// either half alone is not enough to pass this check.
     function verifyHybrid(
@@ -106,8 +144,8 @@ contract PQCVerifier {
             revert ClassicalSignatureInvalid();
         }
 
-        bytes32 attestationHash = keccak256(abi.encode(messageHash, acct.mlDsaPubKeyCommitment));
-        address recoveredOracle = ecrecover(attestationHash, oracleV, oracleR, oracleS);
+        bytes32 attestationHash = computeAttestationHash(account, messageHash, acct.mlDsaPubKeyCommitment);
+        address recoveredOracle = _recoverCanonical(attestationHash, oracleV, oracleR, oracleS);
         if (recoveredOracle == address(0) || recoveredOracle != authorizedOracle) {
             revert OracleAttestationInvalid();
         }

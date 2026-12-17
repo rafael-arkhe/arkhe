@@ -15,6 +15,10 @@
   --radius-control: var(--arkhe-radius-control);
   --radius-panel: var(--arkhe-radius-panel);
 
+  /* Estados de dados desatualizados (stale) sem redução de opacidade */
+  --surface-stale: var(--surface);
+  --border-stale: var(--status-partial-fg);
+
   /* Aliases compatíveis com Core e verificador E02 */
   --color-primary: var(--surface-accent);
   --color-accent: var(--surface-accent);

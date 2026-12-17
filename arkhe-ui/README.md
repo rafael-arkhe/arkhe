@@ -84,7 +84,7 @@ Quando `cargo` não está presente no `PATH` (ou ao usar `--prebuilt` / `ARKHE_W
 
 ```bash
 cd ../safe-core-monorepo
-cargo build --release --target wasm32-unknown-unknown -p arkhe-verify-wasm
+cargo build --release --target wasm32-unknown-unknown -p arkhe-safe-verify-wasm
 wasm-bindgen --target web --out-dir crates/arkhe-verify-wasm/pkg-web \
   target/wasm32-unknown-unknown/release/arkhe_verify_wasm.wasm
 ```

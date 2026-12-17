@@ -93,6 +93,7 @@ export function TrustRootDrawer({
     presets,
     customProfiles,
     activeProfile,
+    activeValidation,
     notice,
     selectProfile,
     createProfile,
@@ -114,9 +115,6 @@ export function TrustRootDrawer({
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const invokerRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
-
-  const [activeValidation, setActiveValidation] = useState<TrustRootValidation | null>(null);
-  const [activeValidating, setActiveValidating] = useState(false);
 
   const [inspectedPresetId, setInspectedPresetId] = useState<string | null>(null);
   const [editorMode, setEditorMode] = useState<EditorMode | null>(null);
@@ -211,51 +209,6 @@ export function TrustRootDrawer({
     };
   }, [open, onClose]);
 
-  // Validate active profile with local WASM whenever drawer is open or activeProfile changes.
-  useEffect(() => {
-    if (!open) return;
-    if (!verifyApi || typeof verifyApi.validateTrustRoot !== 'function') {
-      setActiveValidation(null);
-      setActiveValidating(false);
-      return;
-    }
-
-    const cached = getCachedTrustRootValidation(verifyApi, activeProfile.trustRootJson);
-    if (cached !== undefined) {
-      setActiveValidation(cached);
-      setActiveValidating(false);
-      return;
-    }
-
-    let cancelled = false;
-    const controller = new AbortController();
-    setActiveValidating(true);
-    void validateTrustRootManaged(verifyApi, activeProfile.trustRootJson, {
-      signal: controller.signal,
-    }).then(
-      (result) => {
-        if (cancelled || controller.signal.aborted) return;
-        setActiveValidation(result);
-        setActiveValidating(false);
-      },
-      (error: unknown) => {
-        if (cancelled || controller.signal.aborted || isAbortError(error)) return;
-        setActiveValidation({
-          ok: false,
-          keyCount: 0,
-          fingerprints: [],
-          error: error instanceof Error ? error.message : String(error),
-        });
-        setActiveValidating(false);
-      },
-    );
-
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [open, verifyApi, activeProfile.trustRootJson]);
-
   // Validate editor JSON live via local WASM (debounced, deduplicated, and abortable).
   useEffect(() => {
     if (!open || editorMode === null) return;
@@ -311,7 +264,7 @@ export function TrustRootDrawer({
   );
 
   const activeFingerprints =
-    activeValidation?.ok && activeValidation.fingerprints.length > 0
+    activeValidation.status === 'valid' && activeValidation.fingerprints.length > 0
       ? activeValidation.fingerprints
       : activeFallbackFingerprints;
 
@@ -472,7 +425,7 @@ export function TrustRootDrawer({
         : undefined;
 
   const renderActiveStatusBadge = () => {
-    if (activeValidating) {
+    if (activeValidation.status === 'loading') {
       return (
         <span
           className="ovb-pill ovb-pill--compact ovb-pill--pending"
@@ -483,7 +436,7 @@ export function TrustRootDrawer({
         </span>
       );
     }
-    if (activeValidation && !activeValidation.ok) {
+    if (activeValidation.status === 'invalid') {
       return (
         <span
           className="ovb-pill ovb-pill--compact ovb-pill--error"
@@ -494,16 +447,24 @@ export function TrustRootDrawer({
         </span>
       );
     }
-    const keyCount = activeValidation?.ok
-      ? activeValidation.keyCount
-      : activeFallbackFingerprints.length;
+    if (activeValidation.status === 'unverified') {
+      return (
+        <span
+          className="ovb-pill ovb-pill--compact ovb-pill--warning"
+          data-testid="trust-root-drawer-active-status"
+        >
+          <span className="ovb-pill__dot" aria-hidden="true" />
+          {catalog.trustRoots.summaryBar.unverified}
+        </span>
+      );
+    }
     return (
       <span
         className="ovb-pill ovb-pill--compact ovb-pill--verified"
         data-testid="trust-root-drawer-active-status"
       >
         <span className="ovb-pill__dot" aria-hidden="true" />
-        {drawerCopy.activeWithKeys(keyCount)}
+        {drawerCopy.activeWithKeys(activeValidation.keyCount)}
       </span>
     );
   };
@@ -940,7 +901,7 @@ export function TrustRootDrawer({
                       {isActive && (
                         <>
                           <div className="ovb-drawer-card__status">{renderActiveStatusBadge()}</div>
-                          {activeValidation && !activeValidation.ok && (
+                          {activeValidation.status === 'invalid' && (
                             <div
                               className="ovb-drawer-diagnostic-callout"
                               role="alert"

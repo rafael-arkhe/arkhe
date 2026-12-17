@@ -13,8 +13,8 @@ use arkhe_blink_bridge::{
     AnthActionType, AnthRiskLevel, ArkheError, ArkheVerifier, UnifiedBlinkBridge,
     UnifiedTransaction,
 };
-use arkhe_p2p::identity::Identity;
-use arkhe_p2p::messages::{P2PMessage, Payload, Transaction};
+use arkhe_cathedral_p2p::identity::Identity;
+use arkhe_cathedral_p2p::messages::{P2PMessage, Payload, Transaction};
 
 fn now() -> u64 {
     std::time::SystemTime::now()

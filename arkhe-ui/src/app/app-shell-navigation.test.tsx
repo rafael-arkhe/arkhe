@@ -64,6 +64,7 @@ const {
   mockVerifyOvbBundle,
   mockValidateTrustRoot,
   mockVerifyAttestation,
+  mockInspectGgufPrefix,
   mockUpdaterRuntimeAvailable,
   mockCheckForUpdate,
   mockInstallUpdate,
@@ -92,6 +93,7 @@ const {
         error: string | null;
       }>
     >(),
+  mockInspectGgufPrefix: vi.fn(),
   mockUpdaterRuntimeAvailable: vi.fn<() => boolean>(() => false),
   mockCheckForUpdate: vi.fn<() => Promise<UpdateCheck>>(),
   mockInstallUpdate:
@@ -116,6 +118,7 @@ vi.mock('./verify-adapter', () => ({
         options?: VerifyRequestOptions,
       ) => mockVerifyOvbBundle(bytes, trustRootJson, options),
       tamperOvbReceiptByte: async (bytes: Uint8Array) => bytes,
+      inspectGgufPrefix: (...args: unknown[]) => mockInspectGgufPrefix(...args),
       dispose: () => undefined,
     }),
   ),
@@ -164,6 +167,31 @@ describe('App shell navigation, inline trust root CTA, and i18n scope parity', (
       inclusion: true,
       quorum: true,
       error: null,
+    });
+    mockInspectGgufPrefix.mockResolvedValue({
+      bytes: 190,
+      inspection_scope: 'full_file',
+      digest_hex: 'ad8b14728a8432b46013525ef47e1a0bae27859eff1ae46208f9ebe61b518327',
+      header: {
+        ok: true,
+        magic_ok: true,
+        available_bytes: 190,
+        version: 3,
+        tensor_count: 0,
+        metadata_kv_count: 4,
+        error: null,
+      },
+      metadata_entries: [
+        { key: 'general.architecture', value_type: 'string', value: 'llama', truncated: false },
+        {
+          key: 'general.name',
+          value_type: 'string',
+          value: 'arkhe-sample-tiny-v3',
+          truncated: false,
+        },
+      ],
+      metadata_truncated: false,
+      metadata_error: null,
     });
   });
 
@@ -262,6 +290,49 @@ describe('App shell navigation, inline trust root CTA, and i18n scope parity', (
     await waitForCondition(
       () => container.querySelector('[data-testid="ovb-untrusted-signer-warning"]') === null,
     );
+  });
+
+  it('renders nav-tab-gguf in the web shell, opens GgufWorkbenchView without browser fallback, and loads the sample fixture with export controls', async () => {
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <TrustRootProvider>
+              <App />
+            </TrustRootProvider>
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+
+    await waitForCondition(
+      () => container.querySelector('[data-testid="ovb-overall-verdict"]') !== null,
+    );
+
+    const ggufTab = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-gguf"]');
+    expect(ggufTab).not.toBeNull();
+
+    click(ggufTab as HTMLElement);
+    expect(ggufTab?.getAttribute('aria-selected')).toBe('true');
+    expect(container.querySelector('[data-testid="gguf-workbench"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="gguf-browser-fallback"]')).toBeNull();
+    expect(container.querySelector('[data-testid="gguf-empty-state"]')).not.toBeNull();
+
+    const sampleBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-load-sample-gguf"]',
+    );
+    expect(sampleBtn).not.toBeNull();
+    click(sampleBtn as HTMLElement);
+
+    await waitForCondition(
+      () => container.querySelector('[data-testid="gguf-model-header"]') !== null,
+    );
+    expect(container.querySelector('[data-testid="gguf-active-model-name"]')?.textContent).toBe(
+      'arkhe-sample-tiny-v3.gguf',
+    );
+    expect(container.querySelector('[data-testid="btn-gguf-export-csv"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="btn-gguf-print"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="btn-gguf-export-json"]')).not.toBeNull();
   });
 
   it('keeps ovbScopeNote accurate across en, pt-BR, and pt-PT catalogs', () => {

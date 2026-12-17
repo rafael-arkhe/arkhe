@@ -106,7 +106,12 @@ jobs:
           TARGET_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          python3 scripts/check_architecture_registry.py \
+          REGISTRY_SCRIPT="scripts/check_architecture_registry.py"
+          if [[ ! -f "${REGISTRY_SCRIPT}" ]]; then
+            echo "::error::Script obrigatório ausente no repositório chamador: ${REGISTRY_SCRIPT}"
+            exit 1
+          fi
+          python3 "${REGISTRY_SCRIPT}" \
             --repo-root "." \
             --repo "${TARGET_REPO}" \
             --registry "${REGISTRY_PATH}" \

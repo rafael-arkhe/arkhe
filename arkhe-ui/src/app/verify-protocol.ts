@@ -93,6 +93,8 @@ export interface OvbMetadata {
   computedMmrRoot: string | null;
   wasmDigest: string | null;
   policyDigest: string | null;
+  signerPublicKey?: string | null;
+  signerKeyFingerprint?: string | null;
   receiptCount: number;
   archiveBytes: number;
 }
@@ -126,6 +128,39 @@ export interface OvbVerificationReport {
 /** Entrada binária aceita pelo protocolo de verificação `.ovb` (bytes ou Blob imutável). */
 export type OvbBundleInput = Uint8Array | Blob;
 
+/** Escopo da inspeção GGUF realizada sobre o arquivo ou prefixo. */
+export type GgufInspectionScope = 'full_file' | 'prefix_only';
+
+/** Relatório estrutural do cabeçalho GGUF de 24 bytes devolvido pelo WASM. */
+export interface GgufHeaderReport {
+  ok: boolean;
+  magic_ok: boolean;
+  available_bytes: number;
+  version: number | null;
+  tensor_count: number | null;
+  metadata_kv_count: number | null;
+  error: string | null;
+}
+
+/** Entrada chave-valor (KV) extraída de forma limitada do bloco de metadados GGUF. */
+export interface GgufMetadataEntry {
+  key: string;
+  value_type: string;
+  value: string;
+  truncated: boolean;
+}
+
+/** Relatório devolvido por `inspect_gguf_prefix` em `arkhe-verify-wasm`. */
+export interface GgufPrefixInspection {
+  bytes: number;
+  inspection_scope: GgufInspectionScope;
+  digest_hex: string | null;
+  header: GgufHeaderReport;
+  metadata_entries: GgufMetadataEntry[];
+  metadata_truncated: boolean;
+  metadata_error: string | null;
+}
+
 /** Mensagens enviadas da thread principal para o worker de verificação. */
 export type VerifyWorkerRequest =
   | { type: 'init' }
@@ -152,6 +187,13 @@ export type VerifyWorkerRequest =
       type: 'validate-trust-root';
       id: number;
       trustRootJson: string;
+    }
+  | {
+      type: 'inspect-gguf-prefix';
+      id: number;
+      prefixBytes: Uint8Array;
+      totalFileBytes: number;
+      fullFileInput?: OvbBundleInput;
     };
 
 /** Mensagens devolvidas pelo worker de verificação para a thread principal. */
@@ -162,6 +204,7 @@ export type VerifyWorkerResponse =
   | { type: 'ovb-result'; id: number; report: OvbVerificationReport }
   | { type: 'tamper-result'; id: number; bundleBytes: Uint8Array }
   | { type: 'trust-root-result'; id: number; validation: TrustRootValidation }
+  | { type: 'gguf-prefix-result'; id: number; inspection: GgufPrefixInspection }
   | { type: 'error'; id: number; message: string };
 
 /**
@@ -197,6 +240,67 @@ export function parseTrustRootValidation(reportJson: string): TrustRootValidatio
     keyCount: typeof value.key_count === 'number' ? value.key_count : 0,
     fingerprints,
     error: typeof value.error === 'string' ? value.error : null,
+  };
+}
+
+/**
+ * Interpreta o relatório JSON de `inspect_gguf_prefix`.
+ */
+export function parseGgufPrefixInspection(reportJson: string): GgufPrefixInspection {
+  const raw = JSON.parse(reportJson) as Record<string, unknown>;
+  const rawHeader = (raw.header ?? {}) as Record<string, unknown>;
+  const rawEntries = Array.isArray(raw.metadata_entries) ? raw.metadata_entries : [];
+  const metadata_entries: GgufMetadataEntry[] = [];
+  for (const item of rawEntries) {
+    if (typeof item !== 'object' || item === null) continue;
+    const rec = item as Record<string, unknown>;
+    if (
+      typeof rec.key === 'string' &&
+      typeof rec.value_type === 'string' &&
+      typeof rec.value === 'string' &&
+      typeof rec.truncated === 'boolean'
+    ) {
+      metadata_entries.push({
+        key: rec.key,
+        value_type: rec.value_type,
+        value: rec.value,
+        truncated: rec.truncated,
+      });
+    }
+  }
+
+  const scope: GgufInspectionScope =
+    raw.inspection_scope === 'full_file' ? 'full_file' : 'prefix_only';
+
+  return {
+    bytes: typeof raw.bytes === 'number' && Number.isFinite(raw.bytes) ? raw.bytes : 0,
+    inspection_scope: scope,
+    digest_hex: typeof raw.digest_hex === 'string' ? raw.digest_hex : null,
+    header: {
+      ok: rawHeader.ok === true,
+      magic_ok: rawHeader.magic_ok === true,
+      available_bytes:
+        typeof rawHeader.available_bytes === 'number' && Number.isFinite(rawHeader.available_bytes)
+          ? rawHeader.available_bytes
+          : 0,
+      version:
+        typeof rawHeader.version === 'number' && Number.isFinite(rawHeader.version)
+          ? rawHeader.version
+          : null,
+      tensor_count:
+        typeof rawHeader.tensor_count === 'number' && Number.isFinite(rawHeader.tensor_count)
+          ? rawHeader.tensor_count
+          : null,
+      metadata_kv_count:
+        typeof rawHeader.metadata_kv_count === 'number' &&
+        Number.isFinite(rawHeader.metadata_kv_count)
+          ? rawHeader.metadata_kv_count
+          : null,
+      error: typeof rawHeader.error === 'string' ? rawHeader.error : null,
+    },
+    metadata_entries,
+    metadata_truncated: raw.metadata_truncated === true,
+    metadata_error: typeof raw.metadata_error === 'string' ? raw.metadata_error : null,
   };
 }
 
@@ -325,6 +429,20 @@ export function parseOvbReport(reportJson: string): OvbVerificationReport {
       typeof rawMeta.computed_mmr_root === 'string' ? rawMeta.computed_mmr_root : null,
     wasmDigest: typeof rawMeta.wasm_digest === 'string' ? rawMeta.wasm_digest : null,
     policyDigest: typeof rawMeta.policy_digest === 'string' ? rawMeta.policy_digest : null,
+    ...('signer_public_key' in rawMeta
+      ? {
+          signerPublicKey:
+            typeof rawMeta.signer_public_key === 'string' ? rawMeta.signer_public_key : null,
+        }
+      : {}),
+    ...('signer_key_fingerprint' in rawMeta
+      ? {
+          signerKeyFingerprint:
+            typeof rawMeta.signer_key_fingerprint === 'string'
+              ? rawMeta.signer_key_fingerprint
+              : null,
+        }
+      : {}),
     receiptCount: typeof rawMeta.receipt_count === 'number' ? rawMeta.receipt_count : 0,
     archiveBytes: typeof rawMeta.archive_bytes === 'number' ? rawMeta.archive_bytes : 0,
   };
