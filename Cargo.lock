@@ -1013,6 +1013,7 @@ version = "0.1.0"
 dependencies = [
  "arkhe-l10n",
  "arkhe-pqc-core",
+ "arkhe-prompt-detector",
  "arkhe-verify",
  "base64 0.22.1",
  "ct-merkle",
@@ -1447,6 +1448,7 @@ dependencies = [
  "hex",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "thiserror 2.0.21",
 ]
 
