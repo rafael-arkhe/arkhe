@@ -51,7 +51,6 @@ members = [
     "safe-core-monorepo/crates/arkhe-event-bus",
     "safe-core-monorepo/crates/arkhe-mcp",
     "safe-core-monorepo/crates/arkhe-l10n",
-    "safe-core-monorepo/crates/arkhe-federation-proto",
     "safe-core-monorepo/crates/arkhe-federation-services",
     "safe-core-monorepo/crates/arkhe-safety-lease-core",
     "safe-core-monorepo/crates/arkhe-safety-lease-py",
@@ -153,6 +152,7 @@ async-trait = "0.1"
 uuid = { version = "1", features = ["v4", "serde"] }
 tempfile = "3.10"
 clap = { version = "4.5", features = ["derive"] }
+clap_complete = "4.5"
 regex = "1"
 unicode-normalization = "0.1"
 dashmap = "5.5"
@@ -187,6 +187,14 @@ opt-level = 3
 lto = true
 codegen-units = 1
 strip = "symbols"
+
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
 
 [patch.crates-io]
 hardy-bpv7 = { git = "https://github.com/ricktaylor/hardy.git", rev = "805a8e154489f19555123516748c951254c1d3ca" }

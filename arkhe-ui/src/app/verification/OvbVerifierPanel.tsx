@@ -28,6 +28,7 @@ import {
   type ChangeEvent,
   type DragEvent,
   type KeyboardEvent,
+  memo,
   useCallback,
   useContext,
   useEffect,
@@ -51,6 +52,7 @@ import { useOptionalTrustRoots } from '../TrustRootProvider';
 import type { OvbVerificationReport, TrustRootValidation, VerifyApi } from '../verify-adapter';
 import { DEFAULT_EPHEMERAL_TIMEOUT_MS, readOvbBundleBytes } from '../verify-protocol';
 import {
+  type BatchItemOutcome,
   type BatchWorkItem,
   clampWorkerPoolConcurrency,
   defaultWorkerPoolConcurrency,
@@ -83,8 +85,6 @@ export type SessionBundleStatus =
   | 'skipped';
 
 type BatchFilterTab = 'all' | 'failed' | 'passed' | 'skipped';
-
-export type HistoryStatusFilter = 'all' | 'verified' | 'failed' | 'pending';
 
 export interface SessionBundleEntry {
   id: string;
@@ -213,6 +213,157 @@ function countJsonTrustRootKeys(json: string): number | null {
   }
 }
 
+type BatchRowCatalog = ReturnType<typeof useLocale>['catalog']['app']['ovb']['batch'];
+
+type ScheduledBatchFlush =
+  | { kind: 'raf'; id: number }
+  | { kind: 'timeout'; id: ReturnType<typeof setTimeout> };
+
+function getRowVerdictDisplay(
+  entry: SessionBundleEntry,
+  batchCatalog: BatchRowCatalog,
+): { label: string; pillClass: string } {
+  switch (entry.status) {
+    case 'queued':
+      return { label: batchCatalog.statusQueued, pillClass: 'ovb-pill--pending' };
+    case 'verifying':
+      return { label: batchCatalog.statusVerifying, pillClass: 'ovb-pill--pending' };
+    case 'verified':
+      return { label: batchCatalog.statusVerified, pillClass: 'ovb-pill--verified' };
+    case 'failed':
+      if (entry.report?.verdictKind === 'untrusted_signer') {
+        return { label: batchCatalog.statusUntrustedSigner, pillClass: 'ovb-pill--warning' };
+      }
+      return { label: batchCatalog.statusFailed, pillClass: 'ovb-pill--error' };
+    case 'error':
+      return { label: batchCatalog.statusError, pillClass: 'ovb-pill--error' };
+    case 'cancelled':
+      return { label: batchCatalog.statusCancelled, pillClass: 'ovb-pill--pending' };
+    case 'skipped':
+      return { label: batchCatalog.statusSkipped, pillClass: 'ovb-pill--pending' };
+  }
+}
+
+interface OvbBatchRowProps {
+  entry: SessionBundleEntry;
+  rowIndex: number;
+  isSelected: boolean;
+  isWasmReady: boolean;
+  batchCatalog: BatchRowCatalog;
+  onSelect: (id: string) => void;
+  onKeyDown: (event: KeyboardEvent<HTMLButtonElement>, rowIndex: number) => void;
+  onReverify: (id: string) => void;
+  onRemove: (id: string) => void;
+  registerButtonRef: (id: string, node: HTMLButtonElement | null) => void;
+}
+
+const OvbBatchRow = memo(function OvbBatchRow({
+  entry,
+  rowIndex,
+  isSelected,
+  isWasmReady,
+  batchCatalog,
+  onSelect,
+  onKeyDown,
+  onReverify,
+  onRemove,
+  registerButtonRef,
+}: OvbBatchRowProps) {
+  const isFailed = entry.status === 'failed' || entry.status === 'error';
+  const verdict = getRowVerdictDisplay(entry, batchCatalog);
+  const canReverify =
+    isWasmReady &&
+    entry.originalBundle !== null &&
+    entry.status !== 'verifying' &&
+    entry.status !== 'queued';
+
+  return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: inner button provides full keyboard and screen-reader semantics; row delegates pointer clicks on padding
+    // biome-ignore lint/a11y/useKeyWithClickEvents: inner button handles keyboard activation and ArrowUp/ArrowDown navigation
+    <div
+      className={`ovb-batch-row ${isSelected ? 'ovb-batch-row--selected' : ''} ${isFailed ? 'ovb-batch-row--failed' : ''}`}
+      data-testid="ovb-history-row"
+      data-bundle-name={entry.name}
+      data-status={entry.status}
+      data-selected={isSelected ? 'true' : 'false'}
+      data-stale={entry.stale ? 'true' : 'false'}
+      onClick={() => onSelect(entry.id)}
+    >
+      <button
+        ref={(node) => registerButtonRef(entry.id, node)}
+        type="button"
+        className="ovb-history-row__select ovb-batch-row__main"
+        aria-pressed={isSelected}
+        onKeyDown={(e) => onKeyDown(e, rowIndex)}
+        onClick={(e) => {
+          e.stopPropagation();
+          onSelect(entry.id);
+        }}
+      >
+        <span className="ovb-batch-row__meta">
+          <span className="ovb-batch-row__path" title={entry.name}>
+            {entry.name}
+          </span>
+          {entry.status === 'error' && entry.error && (
+            <>
+              {' '}
+              <DiagnosticText className="ovb-history-row__inline-error" message={entry.error} />
+            </>
+          )}
+        </span>{' '}
+        <span className="ovb-batch-row__verdicts">
+          <span className={`ovb-pill ovb-pill--compact ${verdict.pillClass}`}>{verdict.label}</span>
+          {entry.stale && (
+            <>
+              {' '}
+              <span
+                className="ovb-pill ovb-pill--compact ovb-pill--warning"
+                data-testid="ovb-row-stale-badge"
+              >
+                {batchCatalog.staleBadge}
+              </span>
+            </>
+          )}
+        </span>
+      </button>
+
+      <div className="ovb-batch-row__actions">
+        <button
+          type="button"
+          className="ovb-batch-row__icon-btn"
+          data-testid={`btn-reverify-row-${rowIndex}`}
+          aria-label={batchCatalog.reverifyAriaLabel(entry.name)}
+          title={
+            entry.originalBundle === null
+              ? batchCatalog.evictedBytesHint
+              : batchCatalog.actionReverify
+          }
+          disabled={!canReverify}
+          onClick={(e) => {
+            e.stopPropagation();
+            onReverify(entry.id);
+          }}
+        >
+          <RefreshCw size={13} strokeWidth={1.75} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          className="ovb-batch-row__icon-btn"
+          data-testid={`btn-remove-row-${rowIndex}`}
+          aria-label={batchCatalog.removeAriaLabel(entry.name)}
+          title={batchCatalog.actionRemove}
+          onClick={(e) => {
+            e.stopPropagation();
+            onRemove(entry.id);
+          }}
+        >
+          <Trash2 size={13} strokeWidth={1.75} aria-hidden="true" />
+        </button>
+      </div>
+    </div>
+  );
+});
+
 export interface OvbVerifierPanelProps {
   wasm: WasmState;
   /** Optional trust root JSON override; falls back to active TrustRootProvider profile when present. */
@@ -279,7 +430,6 @@ export function OvbVerifierPanel({
   const [haltedByFailFast, setHaltedByFailFast] = useState(false);
   const [intakeNotice, setIntakeNotice] = useState<string | null>(null);
   const [activeFilter, setActiveFilter] = useState<BatchFilterTab>('all');
-  const [statusFilter, setStatusFilter] = useState<HistoryStatusFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [queueTick, setQueueTick] = useState(0);
   const [batchProgress, setBatchProgress] = useState<{
@@ -323,13 +473,126 @@ export function OvbVerifierPanel({
 
   const mountedRef = useRef(true);
   const entriesRef = useRef(entries);
+  const pendingEntryPatchesRef = useRef<Map<string, Partial<SessionBundleEntry>>>(new Map());
+  const pendingBatchProgressRef = useRef<{ completed: number; total: number } | null>(null);
+  const hasPendingBatchProgressRef = useRef(false);
+  const flushFrameRef = useRef<ScheduledBatchFlush | null>(null);
+
+  const cancelScheduledBatchFlush = useCallback(() => {
+    const handle = flushFrameRef.current;
+    if (handle === null) return;
+    flushFrameRef.current = null;
+    if (handle.kind === 'raf' && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(handle.id);
+    } else if (handle.kind === 'timeout') {
+      globalThis.clearTimeout(handle.id);
+    }
+  }, []);
+
+  const discardPendingBatchUpdates = useCallback(() => {
+    cancelScheduledBatchFlush();
+    pendingEntryPatchesRef.current.clear();
+    pendingBatchProgressRef.current = null;
+    hasPendingBatchProgressRef.current = false;
+  }, [cancelScheduledBatchFlush]);
+
+  const applyPendingEntryPatches = useCallback(
+    (source: SessionBundleEntry[]): { next: SessionBundleEntry[]; changed: boolean } => {
+      const patches = pendingEntryPatchesRef.current;
+      if (patches.size === 0) {
+        return { next: source, changed: false };
+      }
+      let changed = false;
+      const next = source.map((item) => {
+        const patch = patches.get(item.id);
+        if (!patch) return item;
+        changed = true;
+        return { ...item, ...patch };
+      });
+      patches.clear();
+      return { next: changed ? next : source, changed };
+    },
+    [],
+  );
+
+  const flushBatchUpdates = useCallback(
+    (options?: { skipProgress?: boolean }) => {
+      cancelScheduledBatchFlush();
+      if (!mountedRef.current) {
+        pendingEntryPatchesRef.current.clear();
+        pendingBatchProgressRef.current = null;
+        hasPendingBatchProgressRef.current = false;
+        return;
+      }
+
+      const { next, changed } = applyPendingEntryPatches(entriesRef.current);
+      if (changed) {
+        entriesRef.current = next;
+        setEntries(next);
+      }
+
+      if (options?.skipProgress) {
+        pendingBatchProgressRef.current = null;
+        hasPendingBatchProgressRef.current = false;
+        return;
+      }
+
+      if (hasPendingBatchProgressRef.current) {
+        const progress = pendingBatchProgressRef.current;
+        pendingBatchProgressRef.current = null;
+        hasPendingBatchProgressRef.current = false;
+        setBatchProgress(progress);
+      }
+    },
+    [applyPendingEntryPatches, cancelScheduledBatchFlush],
+  );
+
+  const scheduleBatchFlush = useCallback(() => {
+    if (flushFrameRef.current !== null) return;
+    if (typeof requestAnimationFrame === 'function') {
+      const id = requestAnimationFrame(() => {
+        flushFrameRef.current = null;
+        flushBatchUpdates();
+      });
+      flushFrameRef.current = { kind: 'raf', id };
+    } else {
+      const id = globalThis.setTimeout(() => {
+        flushFrameRef.current = null;
+        flushBatchUpdates();
+      }, 16);
+      flushFrameRef.current = { kind: 'timeout', id };
+    }
+  }, [flushBatchUpdates]);
+
+  const queueEntryPatch = useCallback(
+    (entryId: string, patch: Partial<SessionBundleEntry>) => {
+      const existing = pendingEntryPatchesRef.current.get(entryId);
+      pendingEntryPatchesRef.current.set(entryId, existing ? { ...existing, ...patch } : patch);
+      scheduleBatchFlush();
+    },
+    [scheduleBatchFlush],
+  );
+
+  const queueBatchProgress = useCallback(
+    (progress: { completed: number; total: number }) => {
+      pendingBatchProgressRef.current = progress;
+      hasPendingBatchProgressRef.current = true;
+      scheduleBatchFlush();
+    },
+    [scheduleBatchFlush],
+  );
+
   const updateEntries = useCallback(
     (updater: (prev: SessionBundleEntry[]) => SessionBundleEntry[]) => {
-      const next = updater(entriesRef.current);
+      const { next: base } = applyPendingEntryPatches(entriesRef.current);
+      if (!hasPendingBatchProgressRef.current) {
+        cancelScheduledBatchFlush();
+      }
+      const next = updater(base);
       entriesRef.current = next;
       setEntries(next);
     },
-    [],
+    [applyPendingEntryPatches, cancelScheduledBatchFlush],
   );
   const selectedIdRef = useRef(selectedId);
   selectedIdRef.current = selectedId;
@@ -356,6 +619,7 @@ export function OvbVerifierPanel({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      discardPendingBatchUpdates();
       activeAbortRef.current?.abort();
       activeAbortRef.current = null;
       batchAbortRef.current?.abort();
@@ -363,7 +627,7 @@ export function OvbVerifierPanel({
       workerPoolRef.current?.dispose();
       workerPoolRef.current = null;
     };
-  }, []);
+  }, [discardPendingBatchUpdates]);
 
   const announcePolite = useCallback(
     (message: string) => {
@@ -441,6 +705,7 @@ export function OvbVerifierPanel({
   useEffect(() => {
     if (prevTrustRootRef.current === effectiveTrustRootJson) return;
     prevTrustRootRef.current = effectiveTrustRootJson;
+    flushBatchUpdates();
 
     const current = entriesRef.current;
     if (
@@ -477,7 +742,7 @@ export function OvbVerifierPanel({
           : entry,
       ),
     );
-  }, [effectiveTrustRootJson, hasInlineTrustRoot, updateEntries]);
+  }, [effectiveTrustRootJson, flushBatchUpdates, hasInlineTrustRoot, updateEntries]);
 
   // Queue runner: single bundles run directly via VerifyApi; multi-bundle batches run
   // through VerifyWorkerPool (when Web Workers are available) or runBatchWithVerifier.
@@ -645,22 +910,9 @@ export function OvbVerifierPanel({
             if (!mountedRef.current || batchRunSeqRef.current !== runSeq) return;
             const target = initialQueued[index];
             if (!target) return;
-            updateEntries((prev) =>
-              prev.map((item) =>
-                item.id === target.id
-                  ? { ...item, status: 'verifying', error: null, stale: false }
-                  : item,
-              ),
-            );
+            queueEntryPatch(target.id, { status: 'verifying', error: null, stale: false });
           },
-          onItemComplete: (outcome: {
-            index: number;
-            path: string;
-            status: 'passed' | 'failed' | 'error' | 'skipped';
-            report: OvbVerificationReport | null;
-            error: string | null;
-            skipReason?: 'fail-fast' | 'cancelled';
-          }) => {
+          onItemComplete: (outcome: BatchItemOutcome) => {
             if (!mountedRef.current || batchRunSeqRef.current !== runSeq) return;
             const target = initialQueued[outcome.index];
             if (!target) return;
@@ -668,33 +920,22 @@ export function OvbVerifierPanel({
             if (outcome.status === 'skipped') {
               const skippedStatus: SessionBundleStatus =
                 outcome.skipReason === 'cancelled' ? 'cancelled' : 'skipped';
-              updateEntries((prev) =>
-                prev.map((item) =>
-                  item.id === target.id ? { ...item, status: skippedStatus, error: null } : item,
-                ),
-              );
+              queueEntryPatch(target.id, { status: skippedStatus, error: null });
               return;
             }
 
             if (outcome.status === 'passed' && outcome.report) {
               const report = outcome.report;
-              updateEntries((prev) =>
-                prev.map((item) =>
-                  item.id === target.id
-                    ? {
-                        ...item,
-                        status: 'verified',
-                        report,
-                        error: report.error,
-                        verifiedTrustRootJson: trustRootSnapshot,
-                        stale: effectiveTrustRootRef.current !== trustRootSnapshot,
-                      }
-                    : item,
-                ),
-              );
+              queueEntryPatch(target.id, {
+                status: 'verified',
+                report,
+                error: report.error,
+                verifiedTrustRootJson: trustRootSnapshot,
+                stale: effectiveTrustRootRef.current !== trustRootSnapshot,
+              });
               completedInRun += 1;
               passedInRun += 1;
-              setBatchProgress({ completed: completedInRun, total: totalInRun });
+              queueBatchProgress({ completed: completedInRun, total: totalInRun });
               announcePolite(
                 catalogRef.current.app.ovb.batch.announceItemComplete(
                   completedInRun,
@@ -708,27 +949,20 @@ export function OvbVerifierPanel({
 
             if (outcome.status === 'failed' && outcome.report) {
               const report = outcome.report;
-              updateEntries((prev) =>
-                prev.map((item) =>
-                  item.id === target.id
-                    ? {
-                        ...item,
-                        status: 'failed',
-                        report,
-                        error: report.error,
-                        verifiedTrustRootJson: trustRootSnapshot,
-                        stale: effectiveTrustRootRef.current !== trustRootSnapshot,
-                      }
-                    : item,
-                ),
-              );
+              queueEntryPatch(target.id, {
+                status: 'failed',
+                report,
+                error: report.error,
+                verifiedTrustRootJson: trustRootSnapshot,
+                stale: effectiveTrustRootRef.current !== trustRootSnapshot,
+              });
               if (!autoSelectedFailure && useFailFast) {
                 autoSelectedFailure = true;
                 setSelectedId(target.id);
               }
               completedInRun += 1;
               failedInRun += 1;
-              setBatchProgress({ completed: completedInRun, total: totalInRun });
+              queueBatchProgress({ completed: completedInRun, total: totalInRun });
               const shortVerdict =
                 report.verdictKind === 'untrusted_signer'
                   ? catalogRef.current.app.ovb.batch.statusUntrustedSigner
@@ -745,23 +979,16 @@ export function OvbVerifierPanel({
             }
 
             const errorMessage = outcome.error ?? catalogRef.current.app.ovb.batch.statusError;
-            updateEntries((prev) =>
-              prev.map((item) =>
-                item.id === target.id
-                  ? {
-                      ...item,
-                      status: 'error',
-                      report: null,
-                      error: errorMessage,
-                      verifiedTrustRootJson: trustRootSnapshot,
-                      stale: false,
-                    }
-                  : item,
-              ),
-            );
+            queueEntryPatch(target.id, {
+              status: 'error',
+              report: null,
+              error: errorMessage,
+              verifiedTrustRootJson: trustRootSnapshot,
+              stale: false,
+            });
             completedInRun += 1;
             failedInRun += 1;
-            setBatchProgress({ completed: completedInRun, total: totalInRun });
+            queueBatchProgress({ completed: completedInRun, total: totalInRun });
             announcePolite(
               catalogRef.current.app.ovb.batch.announceItemComplete(
                 completedInRun,
@@ -770,6 +997,26 @@ export function OvbVerifierPanel({
                 catalogRef.current.app.ovb.batch.statusError,
               ),
             );
+          },
+          onItemsSkipped: (outcomes: BatchItemOutcome[]) => {
+            if (!mountedRef.current || batchRunSeqRef.current !== runSeq) return;
+            const patches = pendingEntryPatchesRef.current;
+            for (const outcome of outcomes) {
+              const target = initialQueued[outcome.index];
+              if (!target) continue;
+              const skippedStatus: SessionBundleStatus =
+                outcome.status === 'skipped' && outcome.skipReason === 'cancelled'
+                  ? 'cancelled'
+                  : 'skipped';
+              const existing = patches.get(target.id);
+              patches.set(
+                target.id,
+                existing
+                  ? { ...existing, status: skippedStatus, error: null }
+                  : { status: skippedStatus, error: null },
+              );
+            }
+            flushBatchUpdates();
           },
         };
 
@@ -797,6 +1044,8 @@ export function OvbVerifierPanel({
           batchAbortRef.current = null;
         }
         if (!mountedRef.current || batchRunSeqRef.current !== runSeq) return;
+
+        flushBatchUpdates({ skipProgress: true });
 
         if (runResult.haltedByFailFast) {
           setHaltedByFailFast(true);
@@ -826,7 +1075,15 @@ export function OvbVerifierPanel({
         }
       }
     },
-    [announcePolite, formatVerdictAnnouncement, effectiveTimeoutMs, updateEntries],
+    [
+      announcePolite,
+      effectiveTimeoutMs,
+      flushBatchUpdates,
+      formatVerdictAnnouncement,
+      queueBatchProgress,
+      queueEntryPatch,
+      updateEntries,
+    ],
   );
 
   // Trigger sequential queue drain whenever WASM becomes ready or new items are queued.
@@ -1054,22 +1311,36 @@ export function OvbVerifierPanel({
 
   const onCancelQueue = useCallback(() => {
     cancelRequestedRef.current = true;
-    const queuedCount = entriesRef.current.filter((item) => item.status === 'queued').length;
+    const patches = pendingEntryPatchesRef.current;
+    const queuedCount = entriesRef.current.reduce((count, item) => {
+      const status = patches.get(item.id)?.status ?? item.status;
+      return status === 'queued' ? count + 1 : count;
+    }, 0);
     batchAbortRef.current?.abort();
     batchAbortRef.current = null;
-    updateEntries((prev) =>
-      prev.map((item) => (item.status === 'queued' ? { ...item, status: 'cancelled' } : item)),
+    const hasRemainingQueued = entriesRef.current.some(
+      (item) => (pendingEntryPatchesRef.current.get(item.id)?.status ?? item.status) === 'queued',
     );
+    if (hasRemainingQueued) {
+      updateEntries((prev) =>
+        prev.map((item) => (item.status === 'queued' ? { ...item, status: 'cancelled' } : item)),
+      );
+    } else if (pendingEntryPatchesRef.current.size > 0 || hasPendingBatchProgressRef.current) {
+      flushBatchUpdates();
+    }
     if (queuedCount > 0) {
       announcePolite(catalogRef.current.app.ovb.batch.announceQueueCancelled(queuedCount));
     }
-  }, [announcePolite, updateEntries]);
+  }, [announcePolite, flushBatchUpdates, updateEntries]);
 
   const onCancelVerification = useCallback(() => {
     cancelRequestedRef.current = true;
     batchRunSeqRef.current += 1;
     tamperSeqRef.current += 1;
     queueRunningRef.current = false;
+    cancelScheduledBatchFlush();
+    pendingBatchProgressRef.current = null;
+    hasPendingBatchProgressRef.current = false;
     const controller = activeAbortRef.current;
     activeAbortRef.current = null;
     controller?.abort();
@@ -1085,7 +1356,7 @@ export function OvbVerifierPanel({
       ),
     );
     announcePolite(catalogRef.current.errors.ovb.cancelled.summary);
-  }, [announcePolite, updateEntries]);
+  }, [announcePolite, cancelScheduledBatchFlush, updateEntries]);
 
   const onRemoveEntry = useCallback(
     (entryId: string) => {
@@ -1104,6 +1375,7 @@ export function OvbVerifierPanel({
     cancelRequestedRef.current = true;
     batchRunSeqRef.current += 1;
     queueRunningRef.current = false;
+    discardPendingBatchUpdates();
     activeAbortRef.current?.abort();
     activeAbortRef.current = null;
     batchAbortRef.current?.abort();
@@ -1112,14 +1384,13 @@ export function OvbVerifierPanel({
     setHaltedByFailFast(false);
     setIntakeNotice(null);
     setActiveFilter('all');
-    setStatusFilter('all');
     setSearchQuery('');
     setOvbError(null);
     setRecoveryError(null);
     updateEntries(() => []);
     setSelectedId(null);
     announcePolite(catalogRef.current.app.ovb.batch.announceHistoryCleared);
-  }, [announcePolite, updateEntries]);
+  }, [announcePolite, discardPendingBatchUpdates, updateEntries]);
 
   const selectedEntry = useMemo(
     () => entries.find((item) => item.id === selectedId) ?? entries[0] ?? null,
@@ -1324,12 +1595,11 @@ export function OvbVerifierPanel({
       if (activeFilter === 'failed' && entry.status !== 'failed' && entry.status !== 'error') {
         return false;
       }
-      if (activeFilter === 'skipped' && entry.status !== 'skipped') return false;
-      if (statusFilter === 'verified' && entry.status !== 'verified') return false;
-      if (statusFilter === 'failed' && entry.status !== 'failed' && entry.status !== 'error') {
-        return false;
-      }
-      if (statusFilter === 'pending' && entry.status !== 'queued' && entry.status !== 'verifying') {
+      if (
+        activeFilter === 'skipped' &&
+        entry.status !== 'skipped' &&
+        entry.status !== 'cancelled'
+      ) {
         return false;
       }
       if (normalizedSearch && !entry.name.toLowerCase().includes(normalizedSearch)) {
@@ -1337,30 +1607,46 @@ export function OvbVerifierPanel({
       }
       return true;
     });
-  }, [entries, activeFilter, statusFilter, normalizedSearch]);
+  }, [entries, activeFilter, normalizedSearch]);
+
+  const filteredEntriesRef = useRef(filteredEntries);
+  filteredEntriesRef.current = filteredEntries;
 
   const handleRowKeyDown = useCallback(
     (event: KeyboardEvent<HTMLButtonElement>, rowIndex: number) => {
-      if (filteredEntries.length === 0) return;
+      const currentFiltered = filteredEntriesRef.current;
+      if (currentFiltered.length === 0) return;
       let targetIndex: number | null = null;
       if (event.key === 'ArrowDown') {
-        targetIndex = Math.min(filteredEntries.length - 1, rowIndex + 1);
+        targetIndex = Math.min(currentFiltered.length - 1, rowIndex + 1);
       } else if (event.key === 'ArrowUp') {
         targetIndex = Math.max(0, rowIndex - 1);
       } else if (event.key === 'Home') {
         targetIndex = 0;
       } else if (event.key === 'End') {
-        targetIndex = filteredEntries.length - 1;
+        targetIndex = currentFiltered.length - 1;
       }
       if (targetIndex === null || targetIndex === rowIndex) return;
       event.preventDefault();
-      const targetEntry = filteredEntries[targetIndex];
+      const targetEntry = currentFiltered[targetIndex];
       if (targetEntry) {
         rowButtonRefs.current.get(targetEntry.id)?.focus();
       }
     },
-    [filteredEntries],
+    [],
   );
+
+  const onSelectEntry = useCallback((entryId: string) => {
+    setSelectedId(entryId);
+  }, []);
+
+  const registerRowButtonRef = useCallback((entryId: string, node: HTMLButtonElement | null) => {
+    if (node) {
+      rowButtonRefs.current.set(entryId, node);
+    } else {
+      rowButtonRefs.current.delete(entryId);
+    }
+  }, []);
 
   const summary = useMemo(() => {
     let passed = 0;
@@ -1396,31 +1682,7 @@ export function OvbVerifierPanel({
     selectedEntry?.status === 'verifying' || selectedEntry?.status === 'queued' || tamperRunning;
   const isUntrustedSigner =
     ovbReport !== null && !ovbReport.ok && ovbReport.verdictKind === 'untrusted_signer';
-
-  const getRowVerdictDisplay = (
-    entry: SessionBundleEntry,
-  ): { label: string; pillClass: string } => {
-    const b = catalog.app.ovb.batch;
-    switch (entry.status) {
-      case 'queued':
-        return { label: b.statusQueued, pillClass: 'ovb-pill--pending' };
-      case 'verifying':
-        return { label: b.statusVerifying, pillClass: 'ovb-pill--pending' };
-      case 'verified':
-        return { label: b.statusVerified, pillClass: 'ovb-pill--verified' };
-      case 'failed':
-        if (entry.report?.verdictKind === 'untrusted_signer') {
-          return { label: b.statusUntrustedSigner, pillClass: 'ovb-pill--warning' };
-        }
-        return { label: b.statusFailed, pillClass: 'ovb-pill--error' };
-      case 'error':
-        return { label: b.statusError, pillClass: 'ovb-pill--error' };
-      case 'cancelled':
-        return { label: b.statusCancelled, pillClass: 'ovb-pill--pending' };
-      case 'skipped':
-        return { label: b.statusSkipped, pillClass: 'ovb-pill--pending' };
-    }
-  };
+  const isWasmReady = wasm.kind === 'ready';
 
   const trustRootStatusBadge =
     trustRootValidation !== null ? (
@@ -1838,40 +2100,28 @@ export function OvbVerifierPanel({
               <SegmentedControlItem
                 pressed={activeFilter === 'all'}
                 data-testid="batch-filter-all"
-                onClick={() => {
-                  setActiveFilter('all');
-                  setStatusFilter('all');
-                }}
+                onClick={() => setActiveFilter('all')}
               >
                 {catalog.app.ovb.batch.filterAll(summary.total)}
               </SegmentedControlItem>
               <SegmentedControlItem
                 pressed={activeFilter === 'failed'}
                 data-testid="batch-filter-failed"
-                onClick={() => {
-                  setActiveFilter('failed');
-                  setStatusFilter('all');
-                }}
+                onClick={() => setActiveFilter('failed')}
               >
                 {catalog.app.ovb.batch.filterFailed(summary.failed)}
               </SegmentedControlItem>
               <SegmentedControlItem
                 pressed={activeFilter === 'passed'}
                 data-testid="batch-filter-passed"
-                onClick={() => {
-                  setActiveFilter('passed');
-                  setStatusFilter('all');
-                }}
+                onClick={() => setActiveFilter('passed')}
               >
                 {catalog.app.ovb.batch.filterPassed(summary.passed)}
               </SegmentedControlItem>
               <SegmentedControlItem
                 pressed={activeFilter === 'skipped'}
                 data-testid="batch-filter-skipped"
-                onClick={() => {
-                  setActiveFilter('skipped');
-                  setStatusFilter('all');
-                }}
+                onClick={() => setActiveFilter('skipped')}
               >
                 {catalog.app.ovb.batch.filterSkipped(summary.skipped)}
               </SegmentedControlItem>
@@ -1920,69 +2170,6 @@ export function OvbVerifierPanel({
             />
           </div>
 
-          {entries.length > 0 && (
-            <div className="ovb-history-triage" data-testid="ovb-history-triage">
-              <SegmentedControl
-                className="ovb-filter-tabs"
-                aria-label={catalog.app.ovb.batch.filterTabsAriaLabel}
-              >
-                {(
-                  [
-                    {
-                      key: 'all' as const,
-                      label: catalog.app.ovb.batch.filterAll(summary.total),
-                    },
-                    {
-                      key: 'verified' as const,
-                      label: catalog.app.ovb.batch.filterVerified(summary.passed),
-                    },
-                    {
-                      key: 'failed' as const,
-                      label: catalog.app.ovb.batch.filterFailed(summary.failed),
-                    },
-                    {
-                      key: 'pending' as const,
-                      label: catalog.app.ovb.batch.filterPending(summary.pending),
-                    },
-                  ] as const
-                ).map((tab) => {
-                  const isActive = statusFilter === tab.key;
-                  return (
-                    <SegmentedControlItem
-                      key={tab.key}
-                      pressed={isActive}
-                      data-testid={`ovb-filter-tab-${tab.key}`}
-                      onClick={() => {
-                        setStatusFilter(tab.key);
-                        setActiveFilter('all');
-                      }}
-                    >
-                      {tab.label}
-                    </SegmentedControlItem>
-                  );
-                })}
-              </SegmentedControl>
-
-              <div className="ovb-history-search">
-                <Search
-                  size={15}
-                  strokeWidth={1.75}
-                  className="ovb-history-search__icon"
-                  aria-hidden="true"
-                />
-                <input
-                  type="search"
-                  className="ovb-history-search__input"
-                  data-testid="ovb-history-search"
-                  aria-label={catalog.app.ovb.batch.searchAriaLabel}
-                  placeholder={catalog.app.ovb.batch.searchPlaceholder}
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                />
-              </div>
-            </div>
-          )}
-
           {entries.length === 0 ? (
             <p className="ovb-text-muted ovb-history-empty" data-testid="ovb-history-empty">
               {catalog.app.ovb.batch.emptyHistory}
@@ -1993,114 +2180,21 @@ export function OvbVerifierPanel({
             </p>
           ) : (
             <div className="ovb-batch-list" data-testid="ovb-history-table">
-              {filteredEntries.map((entry, rowIndex) => {
-                const isSelected = selectedEntry?.id === entry.id;
-                const isFailed = entry.status === 'failed' || entry.status === 'error';
-                const verdict = getRowVerdictDisplay(entry);
-                const canReverify =
-                  wasm.kind === 'ready' &&
-                  entry.originalBundle !== null &&
-                  entry.status !== 'verifying' &&
-                  entry.status !== 'queued';
-
-                return (
-                  // biome-ignore lint/a11y/noStaticElementInteractions: inner button provides full keyboard and screen-reader semantics; row delegates pointer clicks on padding
-                  // biome-ignore lint/a11y/useKeyWithClickEvents: inner button handles keyboard activation and ArrowUp/ArrowDown navigation
-                  <div
-                    key={entry.id}
-                    className={`ovb-batch-row ${isSelected ? 'ovb-batch-row--selected' : ''} ${isFailed ? 'ovb-batch-row--failed' : ''}`}
-                    data-testid="ovb-history-row"
-                    data-bundle-name={entry.name}
-                    data-status={entry.status}
-                    data-selected={isSelected ? 'true' : 'false'}
-                    data-stale={entry.stale ? 'true' : 'false'}
-                    onClick={() => setSelectedId(entry.id)}
-                  >
-                    <button
-                      ref={(node) => {
-                        if (node) {
-                          rowButtonRefs.current.set(entry.id, node);
-                        } else {
-                          rowButtonRefs.current.delete(entry.id);
-                        }
-                      }}
-                      type="button"
-                      className="ovb-history-row__select ovb-batch-row__main"
-                      aria-pressed={isSelected}
-                      onKeyDown={(e) => handleRowKeyDown(e, rowIndex)}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSelectedId(entry.id);
-                      }}
-                    >
-                      <span className="ovb-batch-row__meta">
-                        <span className="ovb-batch-row__path" title={entry.name}>
-                          {entry.name}
-                        </span>
-                        {entry.status === 'error' && entry.error && (
-                          <>
-                            {' '}
-                            <DiagnosticText
-                              className="ovb-history-row__inline-error"
-                              message={entry.error}
-                            />
-                          </>
-                        )}
-                      </span>{' '}
-                      <span className="ovb-batch-row__verdicts">
-                        <span className={`ovb-pill ovb-pill--compact ${verdict.pillClass}`}>
-                          {verdict.label}
-                        </span>
-                        {entry.stale && (
-                          <>
-                            {' '}
-                            <span
-                              className="ovb-pill ovb-pill--compact ovb-pill--warning"
-                              data-testid="ovb-row-stale-badge"
-                            >
-                              {catalog.app.ovb.batch.staleBadge}
-                            </span>
-                          </>
-                        )}
-                      </span>
-                    </button>
-
-                    <div className="ovb-batch-row__actions">
-                      <button
-                        type="button"
-                        className="ovb-batch-row__icon-btn"
-                        data-testid={`btn-reverify-row-${rowIndex}`}
-                        aria-label={catalog.app.ovb.batch.reverifyAriaLabel(entry.name)}
-                        title={
-                          entry.originalBundle === null
-                            ? catalog.app.ovb.batch.evictedBytesHint
-                            : catalog.app.ovb.batch.actionReverify
-                        }
-                        disabled={!canReverify}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onReverifyEntry(entry.id);
-                        }}
-                      >
-                        <RefreshCw size={13} strokeWidth={1.75} aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        className="ovb-batch-row__icon-btn"
-                        data-testid={`btn-remove-row-${rowIndex}`}
-                        aria-label={catalog.app.ovb.batch.removeAriaLabel(entry.name)}
-                        title={catalog.app.ovb.batch.actionRemove}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onRemoveEntry(entry.id);
-                        }}
-                      >
-                        <Trash2 size={13} strokeWidth={1.75} aria-hidden="true" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
+              {filteredEntries.map((entry, rowIndex) => (
+                <OvbBatchRow
+                  key={entry.id}
+                  entry={entry}
+                  rowIndex={rowIndex}
+                  isSelected={selectedEntry?.id === entry.id}
+                  isWasmReady={isWasmReady}
+                  batchCatalog={catalog.app.ovb.batch}
+                  onSelect={onSelectEntry}
+                  onKeyDown={handleRowKeyDown}
+                  onReverify={onReverifyEntry}
+                  onRemove={onRemoveEntry}
+                  registerButtonRef={registerRowButtonRef}
+                />
+              ))}
             </div>
           )}
         </section>

@@ -197,6 +197,17 @@ enum Commands {
     },
     /// Exporta um pacote .ovb v2 assinado com ML-DSA-65, BLAKE3, CBOR determinístico e MMR
     ExportOvb(ExportOvbArgs),
+    /// Gera scripts de autocompletar para o shell (bash, zsh, fish, powershell, elvish)
+    Completion {
+        /// Shell alvo para geração do script de autocompletar
+        #[arg(value_enum)]
+        shell: clap_complete::Shell,
+    },
+    /// Inspeciona, lista perfis e adiciona chaves ao trust root local
+    TrustRoot {
+        #[command(subcommand)]
+        command: TrustRootCommands,
+    },
 
     // ── Aliases retrocompatíveis de nível superior ──────────────────────────
     /// Verifica um ou mais pacotes OfflineVerificationBundle (.ovb) nas 10 fases canônicas
@@ -490,11 +501,49 @@ struct TuiArgs {
     args: Vec<OsString>,
 }
 
+#[derive(Subcommand, Debug)]
+enum TrustRootCommands {
+    /// Inspeciona o trust root ativo (caminho, contagem de chaves e impressões digitais)
+    Inspect {
+        /// Arquivo JSON de trust root específico (padrão: $ARKHE_HOME/trusted_root.json ou ~/.arkhe/trusted_root.json)
+        #[arg(long = "trust-root")]
+        trust_root: Option<PathBuf>,
+        /// Emite o relatório em formato JSON estruturado
+        #[arg(long)]
+        json: bool,
+    },
+    /// Lista perfis de trust root disponíveis em $ARKHE_HOME/trust-roots/ e o trust root ativo
+    List {
+        /// Emite a listagem em formato JSON estruturado
+        #[arg(long)]
+        json: bool,
+    },
+    /// Adiciona uma ou mais chaves públicas (hex ou arquivo `.pub`) ao trust root local
+    Add {
+        /// Chave pública em hex ou caminho para arquivo `.pub` (pode ser repetido)
+        #[arg(
+            long = "public-key",
+            value_name = "KEY",
+            required_unless_present = "keys"
+        )]
+        public_keys: Vec<String>,
+        /// Chaves públicas posicionais em hex ou caminhos para arquivos `.pub`
+        #[arg(value_name = "KEY", required_unless_present = "public_keys")]
+        keys: Vec<String>,
+        /// Arquivo JSON de trust root alvo (padrão: $ARKHE_HOME/trusted_root.json ou ~/.arkhe/trusted_root.json)
+        #[arg(long = "trust-root")]
+        trust_root: Option<PathBuf>,
+    },
+}
+
 fn build_localized_command(locale: Locale) -> ClapCommand {
-    let mut cmd = Cli::command().about(t_for(locale, "cli.about"));
+    let mut cmd = Cli::command()
+        .about(t_for(locale, "cli.about"))
+        .after_help(t_for(locale, "cli.examples"));
 
     cmd = cmd.mut_subcommand("verify", |sub| {
         sub.about(t_for(locale, "cli.ns.verify.about"))
+            .after_help(t_for(locale, "cli.ns.verify.examples"))
             .mut_subcommand("ovb", |c| c.about(t_for(locale, "cli.verify.ovb.about")))
             .mut_subcommand("inspect-ovb", |c| {
                 c.about(t_for(locale, "cli.verify.inspect_ovb.about"))
@@ -582,6 +631,7 @@ fn build_localized_command(locale: Locale) -> ClapCommand {
 
     cmd = cmd.mut_subcommand("release", |sub| {
         sub.about(t_for(locale, "cli.ns.release.about"))
+            .after_help(t_for(locale, "cli.ns.release.examples"))
             .mut_arg("release_bin", |a| {
                 a.help(t_for(locale, "cli.release.flag.release_bin"))
             })
@@ -605,13 +655,54 @@ fn build_localized_command(locale: Locale) -> ClapCommand {
             .mut_arg("args", |a| a.help(t_for(locale, "cli.tui.flag.args")))
     });
 
-    cmd = cmd.mut_subcommand("init", |sub| sub.about(t_for(locale, "cli.init.about")));
+    cmd = cmd.mut_subcommand("init", |sub| {
+        sub.about(t_for(locale, "cli.init.about"))
+            .after_help(t_for(locale, "cli.init.examples"))
+    });
     cmd = cmd.mut_subcommand("keygen", |sub| sub.about(t_for(locale, "cli.keygen.about")));
     cmd = cmd.mut_subcommand("pack-ovb", |sub| {
         sub.about(t_for(locale, "cli.pack_ovb.about"))
     });
     cmd = cmd.mut_subcommand("export-ovb", |sub| {
         sub.about(t_for(locale, "cli.export_ovb.about"))
+    });
+    cmd = cmd.mut_subcommand("completion", |sub| {
+        sub.about(t_for(locale, "cli.completion.about"))
+            .after_help(t_for(locale, "cli.completion.examples"))
+            .mut_arg("shell", |a| {
+                a.help(t_for(locale, "cli.completion.arg.shell"))
+            })
+    });
+    cmd = cmd.mut_subcommand("trust-root", |sub| {
+        sub.about(t_for(locale, "cli.trust_root.about"))
+            .after_help(t_for(locale, "cli.trust_root.examples"))
+            .mut_subcommand("inspect", |c| {
+                c.about(t_for(locale, "cli.trust_root.inspect.about"))
+                    .mut_arg("trust_root", |a| {
+                        a.help(t_for(locale, "cli.trust_root.inspect.flag.trust_root"))
+                    })
+                    .mut_arg("json", |a| {
+                        a.help(t_for(locale, "cli.trust_root.inspect.flag.json"))
+                    })
+            })
+            .mut_subcommand("list", |c| {
+                c.about(t_for(locale, "cli.trust_root.list.about"))
+                    .mut_arg("json", |a| {
+                        a.help(t_for(locale, "cli.trust_root.list.flag.json"))
+                    })
+            })
+            .mut_subcommand("add", |c| {
+                c.about(t_for(locale, "cli.trust_root.add.about"))
+                    .mut_arg("public_keys", |a| {
+                        a.help(t_for(locale, "cli.trust_root.add.flag.public_key"))
+                    })
+                    .mut_arg("keys", |a| {
+                        a.help(t_for(locale, "cli.trust_root.add.flag.keys"))
+                    })
+                    .mut_arg("trust_root", |a| {
+                        a.help(t_for(locale, "cli.trust_root.add.flag.trust_root"))
+                    })
+            })
     });
 
     cmd
@@ -643,7 +734,10 @@ fn wants_json(cmd: &Commands) -> bool {
         | Commands::VerifyAbsence { json, .. }
         | Commands::VerifyCosignatures { json, .. }
         | Commands::VerifyGguf { json, .. }
-        | Commands::InspectGguf { json, .. } => *json,
+        | Commands::InspectGguf { json, .. }
+        | Commands::TrustRoot {
+            command: TrustRootCommands::Inspect { json, .. } | TrustRootCommands::List { json },
+        } => *json,
         _ => false,
     }
 }
@@ -691,6 +785,8 @@ fn run(command: Commands, locale: Locale) -> Result<ExitCode> {
             public_keys,
             force,
         } => run_init(trust_root.as_deref(), &public_keys, force, locale),
+        Commands::Completion { shell } => run_completion(shell, locale),
+        Commands::TrustRoot { command } => run_trust_root(command, locale),
         Commands::VerifyOvb(args) => run_verify_ovb_batch(&args, false, locale),
         Commands::VerifyRelease(args) => run_verify_ovb_batch(&args, false, locale),
         Commands::VerifyCustody(args) => run_verify_ovb_batch(&args, true, locale),
@@ -1809,22 +1905,472 @@ fn write_output(output: Option<&Path>, content: &str, locale: Locale) -> Result<
     }
 }
 
-fn default_trust_root_path() -> Option<PathBuf> {
+fn arkhe_home_dir() -> Option<PathBuf> {
     if let Some(arkhe_home) = env::var_os("ARKHE_HOME").filter(|v| !v.is_empty()) {
-        return Some(PathBuf::from(arkhe_home).join("trusted_root.json"));
+        return Some(PathBuf::from(arkhe_home));
     }
     if let Some(home) = env::var_os("HOME").filter(|v| !v.is_empty()) {
-        return Some(PathBuf::from(home).join(".arkhe").join("trusted_root.json"));
+        return Some(PathBuf::from(home).join(".arkhe"));
     }
     #[cfg(windows)]
     if let Some(profile) = env::var_os("USERPROFILE").filter(|v| !v.is_empty()) {
-        return Some(
-            PathBuf::from(profile)
-                .join(".arkhe")
-                .join("trusted_root.json"),
-        );
+        return Some(PathBuf::from(profile).join(".arkhe"));
     }
     None
+}
+
+fn default_trust_root_path() -> Option<PathBuf> {
+    arkhe_home_dir().map(|dir| dir.join("trusted_root.json"))
+}
+
+fn default_trust_roots_dir() -> Option<PathBuf> {
+    arkhe_home_dir().map(|dir| dir.join("trust-roots"))
+}
+
+fn normalize_public_key_input(raw: &str, locale: Locale) -> Result<String> {
+    let trimmed = raw.trim();
+    let key_text = if is_stdin_path(Path::new(trimmed)) {
+        read_input_string(Path::new("-"), locale)?
+    } else if Path::new(trimmed).is_file() {
+        fs::read_to_string(trimmed)
+            .with_context(|| t_fmt_for(locale, "cli.err.read_file", &[("path", trimmed)]))?
+    } else {
+        trimmed.to_string()
+    };
+    let stripped = key_text
+        .trim()
+        .strip_prefix("0x")
+        .or_else(|| key_text.trim().strip_prefix("0X"))
+        .unwrap_or_else(|| key_text.trim());
+    Ok(stripped.to_ascii_lowercase())
+}
+
+fn strip_hidden_subcommands(cmd: &ClapCommand, locale: Locale) -> ClapCommand {
+    let mut visible = ClapCommand::new("arkhe")
+        .version(env!("CARGO_PKG_VERSION"))
+        .about(t_for(locale, "cli.about"));
+    for arg in cmd.get_arguments() {
+        visible = visible.arg(arg.clone());
+    }
+    for sub in cmd.get_subcommands() {
+        if !sub.is_hide_set() {
+            visible = visible.subcommand(sub.clone());
+        }
+    }
+    visible
+}
+
+fn run_completion(shell: clap_complete::Shell, locale: Locale) -> Result<ExitCode> {
+    let localized = build_localized_command(locale);
+    let mut cmd = strip_hidden_subcommands(&localized, locale);
+    clap_complete::generate(shell, &mut cmd, "arkhe", &mut io::stdout());
+    Ok(ExitCode::from(EXIT_OK))
+}
+
+fn run_trust_root(command: TrustRootCommands, locale: Locale) -> Result<ExitCode> {
+    match command {
+        TrustRootCommands::Inspect { trust_root, json } => {
+            run_trust_root_inspect(trust_root.as_deref(), json, locale)
+        }
+        TrustRootCommands::List { json } => run_trust_root_list(json, locale),
+        TrustRootCommands::Add {
+            public_keys,
+            keys,
+            trust_root,
+        } => {
+            let mut combined = Vec::with_capacity(public_keys.len() + keys.len());
+            combined.extend(public_keys);
+            combined.extend(keys);
+            run_trust_root_add(&combined, trust_root.as_deref(), locale)
+        }
+    }
+}
+
+fn run_trust_root_inspect(
+    explicit_path: Option<&Path>,
+    json: bool,
+    locale: Locale,
+) -> Result<ExitCode> {
+    let path = match explicit_path {
+        Some(p) => p.to_path_buf(),
+        None => default_trust_root_path().ok_or_else(|| {
+            anyhow::anyhow!("{}", t_for(locale, "cli.trust_root.err.home_unavailable"))
+        })?,
+    };
+    let path_disp = path.display().to_string();
+    if !path.exists() {
+        bail!(
+            "{}",
+            t_fmt_for(
+                locale,
+                "cli.trust_root.err.not_found",
+                &[("path", &path_disp)],
+            )
+        );
+    }
+
+    let tr = load_trust_root_file(&path, locale)?;
+    let fingerprints = tr.short_fingerprints();
+    if json {
+        let payload = serde_json::json!({
+            "ok": true,
+            "path": path_disp,
+            "key_count": tr.len(),
+            "fingerprints": fingerprints,
+        });
+        println!("{}", serde_json::to_string_pretty(&payload)?);
+    } else {
+        println!(
+            "{}",
+            t_fmt_for(
+                locale,
+                "cli.trust_root.out.inspect_path",
+                &[("path", &path_disp)],
+            )
+        );
+        let count_str = tr.len().to_string();
+        println!(
+            "{}",
+            t_fmt_for(
+                locale,
+                "cli.trust_root.out.inspect_keys",
+                &[("count", &count_str)],
+            )
+        );
+        if fingerprints.is_empty() {
+            println!("{}", t_for(locale, "cli.trust_root.out.inspect_empty"));
+        } else {
+            let fp_joined = fingerprints.join(", ");
+            println!(
+                "{}",
+                t_fmt_for(
+                    locale,
+                    "cli.trust_root.out.inspect_fingerprints",
+                    &[("fingerprints", &fp_joined)],
+                )
+            );
+        }
+    }
+    Ok(ExitCode::from(EXIT_OK))
+}
+
+#[derive(Serialize)]
+struct TrustRootProfileSummary {
+    name: String,
+    path: String,
+    valid: bool,
+    key_count: usize,
+    fingerprints: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+fn run_trust_root_list(json: bool, locale: Locale) -> Result<ExitCode> {
+    let active_path = default_trust_root_path().ok_or_else(|| {
+        anyhow::anyhow!("{}", t_for(locale, "cli.trust_root.err.home_unavailable"))
+    })?;
+    let profiles_dir = default_trust_roots_dir().ok_or_else(|| {
+        anyhow::anyhow!("{}", t_for(locale, "cli.trust_root.err.home_unavailable"))
+    })?;
+    let active_disp = active_path.display().to_string();
+    let profiles_dir_disp = profiles_dir.display().to_string();
+
+    let active_exists = active_path.exists();
+    let active_loaded = if active_exists {
+        Some(load_trust_root_file(&active_path, locale))
+    } else {
+        None
+    };
+
+    let mut profiles: Vec<TrustRootProfileSummary> = Vec::new();
+    if profiles_dir.is_dir() {
+        let mut entries: Vec<PathBuf> = Vec::new();
+        for entry in fs::read_dir(&profiles_dir).with_context(|| {
+            t_fmt_for(locale, "cli.err.list_dir", &[("path", &profiles_dir_disp)])
+        })? {
+            let entry = entry.with_context(|| {
+                t_fmt_for(
+                    locale,
+                    "cli.err.read_dir_entries",
+                    &[("path", &profiles_dir_disp)],
+                )
+            })?;
+            let path = entry.path();
+            if path.is_file() && path.extension().and_then(|e| e.to_str()) == Some("json") {
+                entries.push(path);
+            }
+        }
+        entries.sort();
+        for path in entries {
+            let name = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("unnamed")
+                .to_string();
+            let path_str = path.display().to_string();
+            match load_trust_root_file(&path, locale) {
+                Ok(tr) => profiles.push(TrustRootProfileSummary {
+                    name,
+                    path: path_str,
+                    valid: true,
+                    key_count: tr.len(),
+                    fingerprints: tr.short_fingerprints(),
+                    error: None,
+                }),
+                Err(err) => profiles.push(TrustRootProfileSummary {
+                    name,
+                    path: path_str,
+                    valid: false,
+                    key_count: 0,
+                    fingerprints: Vec::new(),
+                    error: Some(format!("{err:#}")),
+                }),
+            }
+        }
+    }
+
+    if json {
+        let active_json = match &active_loaded {
+            None => serde_json::json!({
+                "path": active_disp,
+                "exists": false,
+                "valid": false,
+                "key_count": 0,
+                "fingerprints": [],
+            }),
+            Some(Ok(tr)) => serde_json::json!({
+                "path": active_disp,
+                "exists": true,
+                "valid": true,
+                "key_count": tr.len(),
+                "fingerprints": tr.short_fingerprints(),
+            }),
+            Some(Err(err)) => serde_json::json!({
+                "path": active_disp,
+                "exists": true,
+                "valid": false,
+                "key_count": 0,
+                "fingerprints": [],
+                "error": format!("{err:#}"),
+            }),
+        };
+        let payload = serde_json::json!({
+            "ok": true,
+            "active": active_json,
+            "profiles_dir": profiles_dir_disp,
+            "profiles": profiles,
+        });
+        println!("{}", serde_json::to_string_pretty(&payload)?);
+    } else {
+        match &active_loaded {
+            None => println!(
+                "{}",
+                t_fmt_for(
+                    locale,
+                    "cli.trust_root.out.list_active_missing",
+                    &[("path", &active_disp)],
+                )
+            ),
+            Some(Ok(tr)) => {
+                let count_str = tr.len().to_string();
+                println!(
+                    "{}",
+                    t_fmt_for(
+                        locale,
+                        "cli.trust_root.out.list_active",
+                        &[("path", &active_disp), ("count", &count_str)],
+                    )
+                );
+            }
+            Some(Err(err)) => {
+                let err_str = format!("{err:#}");
+                println!(
+                    "{}",
+                    t_fmt_for(
+                        locale,
+                        "cli.trust_root.out.list_active_invalid",
+                        &[("path", &active_disp), ("error", &err_str)],
+                    )
+                );
+            }
+        }
+
+        if profiles.is_empty() {
+            println!(
+                "{}",
+                t_fmt_for(
+                    locale,
+                    "cli.trust_root.out.list_profiles_empty",
+                    &[("dir", &profiles_dir_disp)],
+                )
+            );
+        } else {
+            println!(
+                "{}",
+                t_fmt_for(
+                    locale,
+                    "cli.trust_root.out.list_profiles_header",
+                    &[("dir", &profiles_dir_disp)],
+                )
+            );
+            for profile in &profiles {
+                if profile.valid {
+                    let count_str = profile.key_count.to_string();
+                    let fps = profile.fingerprints.join(", ");
+                    println!(
+                        "{}",
+                        t_fmt_for(
+                            locale,
+                            "cli.trust_root.out.list_profile_entry",
+                            &[
+                                ("name", &profile.name),
+                                ("count", &count_str),
+                                ("fingerprints", &fps),
+                                ("path", &profile.path),
+                            ],
+                        )
+                    );
+                } else {
+                    let err_str = profile.error.as_deref().unwrap_or("unknown");
+                    println!(
+                        "{}",
+                        t_fmt_for(
+                            locale,
+                            "cli.trust_root.out.list_profile_invalid",
+                            &[
+                                ("name", &profile.name),
+                                ("error", err_str),
+                                ("path", &profile.path),
+                            ],
+                        )
+                    );
+                }
+            }
+        }
+    }
+
+    Ok(ExitCode::from(EXIT_OK))
+}
+
+fn run_trust_root_add(
+    raw_keys: &[String],
+    explicit_path: Option<&Path>,
+    locale: Locale,
+) -> Result<ExitCode> {
+    if raw_keys.is_empty() {
+        bail!("{}", t_for(locale, "cli.trust_root.err.no_keys"));
+    }
+
+    let dest = match explicit_path {
+        Some(p) => p.to_path_buf(),
+        None => default_trust_root_path().ok_or_else(|| {
+            anyhow::anyhow!("{}", t_for(locale, "cli.trust_root.err.home_unavailable"))
+        })?,
+    };
+    let dest_disp = dest.display().to_string();
+
+    // Carrega e valida o arquivo existente antes de qualquer modificação.
+    let mut merged: Vec<String> = Vec::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let existed = dest.exists();
+    if existed {
+        let existing_str = fs::read_to_string(&dest)
+            .with_context(|| t_fmt_for(locale, "cli.err.read_file", &[("path", &dest_disp)]))?;
+        TrustRoot::parse(&existing_str).map_err(|e| {
+            let err = e.to_string();
+            anyhow::anyhow!(
+                "{}",
+                t_fmt_for(locale, "cli.err.invalid_trust_root", &[("detail", &err)])
+            )
+        })?;
+        let existing_raw: Vec<String> = serde_json::from_str(&existing_str)
+            .with_context(|| t_fmt_for(locale, "cli.err.invalid_json", &[("path", &dest_disp)]))?;
+        for entry in existing_raw {
+            let stripped = entry
+                .trim()
+                .strip_prefix("0x")
+                .or_else(|| entry.trim().strip_prefix("0X"))
+                .unwrap_or_else(|| entry.trim())
+                .to_ascii_lowercase();
+            if seen.insert(stripped.clone()) {
+                merged.push(stripped);
+            }
+        }
+    }
+
+    // Normaliza e valida todas as novas chaves antes de gravar em disco.
+    let mut normalized_new = Vec::with_capacity(raw_keys.len());
+    for raw in raw_keys {
+        normalized_new.push(normalize_public_key_input(raw, locale)?);
+    }
+    let new_payload = serde_json::to_string(&normalized_new)?;
+    TrustRoot::parse(&new_payload).map_err(|e| {
+        let err = e.to_string();
+        anyhow::anyhow!(
+            "{}",
+            t_fmt_for(locale, "cli.err.invalid_trust_root", &[("detail", &err)])
+        )
+    })?;
+
+    let mut added = 0usize;
+    for key in normalized_new {
+        if seen.insert(key.clone()) {
+            merged.push(key);
+            added += 1;
+        }
+    }
+
+    let serialized = format!("{}\n", serde_json::to_string_pretty(&merged)?);
+    let parsed = TrustRoot::parse(&serialized).map_err(|e| {
+        let err = e.to_string();
+        anyhow::anyhow!(
+            "{}",
+            t_fmt_for(locale, "cli.err.invalid_trust_root", &[("detail", &err)])
+        )
+    })?;
+
+    if added > 0 || !existed {
+        if let Some(parent) = dest.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent).with_context(|| {
+                    t_fmt_for(
+                        locale,
+                        "cli.err.write_file",
+                        &[("path", &parent.display().to_string())],
+                    )
+                })?;
+            }
+        }
+        fs::write(&dest, serialized.as_bytes())
+            .with_context(|| t_fmt_for(locale, "cli.err.write_file", &[("path", &dest_disp)]))?;
+    }
+
+    let total_str = parsed.len().to_string();
+    if added > 0 || !existed {
+        let added_str = added.to_string();
+        println!(
+            "{}",
+            t_fmt_for(
+                locale,
+                "cli.trust_root.out.add_success",
+                &[
+                    ("path", &dest_disp),
+                    ("added", &added_str),
+                    ("total", &total_str),
+                ],
+            )
+        );
+    } else {
+        println!(
+            "{}",
+            t_fmt_for(
+                locale,
+                "cli.trust_root.out.add_unchanged",
+                &[("path", &dest_disp), ("total", &total_str)],
+            )
+        );
+    }
+    Ok(ExitCode::from(EXIT_OK))
 }
 
 fn run_init(
@@ -1852,22 +2398,7 @@ fn run_init(
     } else {
         let mut normalized_keys = Vec::with_capacity(public_keys.len());
         for raw in public_keys {
-            let trimmed = raw.trim();
-            let key_text = if is_stdin_path(Path::new(trimmed)) {
-                read_input_string(Path::new("-"), locale)?
-            } else if Path::new(trimmed).is_file() {
-                fs::read_to_string(trimmed)
-                    .with_context(|| t_fmt_for(locale, "cli.err.read_file", &[("path", trimmed)]))?
-            } else {
-                trimmed.to_string()
-            };
-            let cleaned = key_text
-                .trim()
-                .strip_prefix("0x")
-                .or_else(|| key_text.trim().strip_prefix("0X"))
-                .unwrap_or_else(|| key_text.trim())
-                .to_string();
-            normalized_keys.push(cleaned);
+            normalized_keys.push(normalize_public_key_input(raw, locale)?);
         }
         serde_json::to_string_pretty(&normalized_keys)?
     };

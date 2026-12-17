@@ -12,32 +12,44 @@
 #include <stdbool.h>
 #include "coherence.h"
 #include "zeno_params.h"
+#include "safety_kernel_atomics.h"
+#define SAFETY_KERNEL_CONTRACT_TYPES_ONLY
 #include "safety_kernel_contract.h"
+#undef SAFETY_KERNEL_CONTRACT_TYPES_ONLY
 #include "observador_primordial.h"
 
 /* ==========================================================================
  * CONFIGURAÇÃO DO ZENO
  * ========================================================================== */
 
-#define ZENO_MAX_VETO_HISTORY      1000                    /* Histórico de vetos */
+#define ZENO_MAX_VETO_HISTORY          1000U  /* Histórico de vetos */
+#define ZENO_SEQLOCK_MAX_RETRIES       4U     /* Limite determinístico de tentativas do leitor */
 
 /* ==========================================================================
- * ESTRUTURA DE DADOS (Estado local — reentrante)
+ * ESTRUTURA DE DADOS (Estado local — reentrante e protegido por seqlock)
  * ========================================================================== */
 
 typedef struct {
-    double phi_c;
-    double phi_delta;
-    double ratio;
-    uint64_t measurement_count;
-    uint64_t veto_count;
-    double target_ratio;
-    double tolerance;
-    double stabilization_rate;
-    bool watchdog_tripped;
+    SafetyAtomicDouble phi_c;
+    SafetyAtomicDouble phi_delta;
+    SafetyAtomicDouble ratio;
+    SafetyAtomicU64 measurement_count;
+    SafetyAtomicU64 veto_count;
+    SafetyAtomicDouble target_ratio;
+    SafetyAtomicDouble tolerance;
+    SafetyAtomicDouble stabilization_rate;
+    SafetyAtomicBool watchdog_tripped;
+    /* Contadores persistentes do watchdog (Z5) */
+    SafetyAtomicU32 consecutive_vetos;
+    SafetyAtomicU32 window_cycles;
+    SafetyAtomicU32 window_vetos;
+    SafetyAtomicU32 watchdog_strikes;
+    /* Guardas de concorrência (anti-reentrância e seqlock) */
+    SafetyProcessingFlag is_processing;
+    SafetySeqCounter seq;
     /* Histórico circular */
-    double ratio_history[ZENO_MAX_VETO_HISTORY];
-    uint32_t history_ptr;
+    SafetyAtomicDouble ratio_history[ZENO_MAX_VETO_HISTORY];
+    SafetyAtomicU32 history_ptr;
 } ZenoState;
 
 /* ==========================================================================

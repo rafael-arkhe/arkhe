@@ -143,7 +143,7 @@ function AppShell() {
         onOpenTrustRoots={openTrustRoots}
         trustRootTriggerRef={topbarTriggerRef}
       >
-        <TabPanel value="ovb" keepMounted={mode !== 'legacy-json'}>
+        <TabPanel value="ovb" keepMounted>
           <OvbVerifierPanel
             wasm={wasm}
             onOpenTrustRoots={openTrustRoots}
@@ -152,7 +152,7 @@ function AppShell() {
           />
         </TabPanel>
 
-        <TabPanel value="legacy-json">
+        <TabPanel value="legacy-json" keepMounted>
           <LegacyAttestationPanel
             wasm={wasm}
             initialAttestationJson={VALID_SAMPLE_ATTESTATION_JSON}
@@ -174,7 +174,7 @@ function AppShell() {
           />
         </TabPanel>
 
-        <TabPanel value="gguf">
+        <TabPanel value="gguf" keepMounted>
           <GgufWorkbenchView
             models={ggufModels}
             selectedModelId={selectedGgufModelId}

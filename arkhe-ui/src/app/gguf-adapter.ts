@@ -68,7 +68,9 @@ export const BROWSER_GGUF_MAX_HASH_BYTES = 32 * 1024 * 1024;
 const INSPECT_COMMAND = 'inspect_gguf_model';
 const VERIFY_MODEL_COMMAND = 'verify_model_attestation';
 
-const GGUF_DIALOG_FILTERS = [{ name: 'Modelo GGUF', extensions: ['gguf'] }];
+export interface PickGgufOptions {
+  catalog?: MessageCatalog;
+}
 
 export interface InspectGgufOptions {
   signal?: AbortSignal;
@@ -531,14 +533,15 @@ export function parseModelAttestationReport(value: unknown): GgufAttestationRepo
  * Guardado atrás de `isTauri()`: fora do Tauri devolve `unavailable` sem tocar
  * no plugin de diálogo.
  */
-export async function pickGgufModelFile(): Promise<FilePickResult> {
+export async function pickGgufModelFile(options: PickGgufOptions = {}): Promise<FilePickResult> {
   if (!isTauri()) return { kind: 'unavailable' };
 
+  const catalog = options.catalog ?? PT_BR;
   try {
     const selected = await open({
       multiple: false,
       directory: false,
-      filters: GGUF_DIALOG_FILTERS,
+      filters: [{ name: catalog.app.ggufWorkbench.dialogFilterName, extensions: ['gguf'] }],
     });
     const chosen = Array.isArray(selected) ? selected[0] : selected;
     if (typeof chosen === 'string' && chosen.trim().length > 0) {

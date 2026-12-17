@@ -42,9 +42,8 @@ on:
       - "tools/scripts/sync_params.py"
       - "tools/scripts/sync_zeno_params.py"
       - "tools/scripts/sync_agi_params.py"
-      - "governance_validators.py"
-      - "cluster_client.py"
       - "tests/governance/**"
+      - "tests/test_governance_validators.py"
       - "tests/test_governance_parity.py"
       - "tests/test_sync_params.py"
   pull_request:
@@ -83,9 +82,8 @@ on:
       - "tools/scripts/sync_params.py"
       - "tools/scripts/sync_zeno_params.py"
       - "tools/scripts/sync_agi_params.py"
-      - "governance_validators.py"
-      - "cluster_client.py"
       - "tests/governance/**"
+      - "tests/test_governance_validators.py"
       - "tests/test_governance_parity.py"
       - "tests/test_sync_params.py"
 
@@ -147,10 +145,23 @@ jobs:
             --lean-libdir "${LEAN_LIBDIR}" \
             --gov-lib "${GOV_LIB}"
 
-      - name: Run Lean-C governance parity suite
+      - name: Checkout arkhe-validators
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: rafael-arkhe/arkhe-chain
+          sparse-checkout: python/arkhe-validators
+          path: .arkhe-validators
+          persist-credentials: false
+
+      - name: Run Python ctypes validator selftests, parity suite, and integration tests
         run: |
           set -euo pipefail
-          # Root Python validator scripts (toon_ledger.py, likelihood_analysis.py,
-          # cluster_client.py, governance_validators.py) were migrated to
-          # rafael-arkhe/arkhe-chain (python/arkhe-validators/) in commit 8064460a.
+          ARKHE_LEAN_LIBDIR="$(cd src/Governance && lake env lean --print-libdir)"
+          export ARKHE_LEAN_LIBDIR
+          export ARKHE_GOVERNANCE_LIB="${PWD}/src/Governance/.lake/build/lib/libgovernance__proofs_Governance.so"
+          export PYTHONPATH="${PWD}/.arkhe-validators/python/arkhe-validators/src:${PWD}/.arkhe-validators/python/arkhe-validators/src/arkhe_validators${PYTHONPATH:+:${PYTHONPATH}}"
+          python3 -m toon_ledger
+          python3 -m likelihood_analysis
+          python3 -m cluster_client
+          python3 -m unittest discover -s tests -p test_governance_validators.py -v
           python3 -m unittest discover -s tests -p test_governance_parity.py -v

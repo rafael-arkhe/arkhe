@@ -341,6 +341,8 @@ export interface BatchRunOptions {
   onItemStart?: (index: number) => void;
   /** Called when a bundle completes, errors, or is marked skipped. */
   onItemComplete?: (outcome: BatchItemOutcome) => void;
+  /** Called once with all skipped outcomes when a batch halts or cancels. */
+  onItemsSkipped?: (outcomes: BatchItemOutcome[]) => void;
   /** Called whenever the number of actively running workers changes. */
   onActiveWorkersChange?: (activeCount: number) => void;
 }
@@ -377,7 +379,21 @@ export async function runBatchWithVerifier(
   let haltedByFailFast = false;
   let cancelled = Boolean(options.signal?.aborted);
 
+  const emitSkippedOutcomes = (skipped: BatchItemOutcome[]) => {
+    if (skipped.length === 0) return;
+    if (options.onItemsSkipped) {
+      options.onItemsSkipped(skipped);
+      return;
+    }
+    if (options.onItemComplete) {
+      for (const outcome of skipped) {
+        options.onItemComplete(outcome);
+      }
+    }
+  };
+
   const markRemainingSkipped = (reason: BatchSkipReason) => {
+    const skipped: BatchItemOutcome[] = [];
     while (nextIndex < items.length) {
       const skippedIdx = nextIndex++;
       const outcome: BatchItemOutcome = {
@@ -389,8 +405,9 @@ export async function runBatchWithVerifier(
         skipReason: reason,
       };
       outcomes[skippedIdx] = outcome;
-      options.onItemComplete?.(outcome);
+      skipped.push(outcome);
     }
+    emitSkippedOutcomes(skipped);
   };
 
   const onAbort = () => {
@@ -471,6 +488,7 @@ export async function runBatchWithVerifier(
     options.signal?.removeEventListener('abort', onAbort);
   }
 
+  const fallbackSkipped: BatchItemOutcome[] = [];
   for (let i = 0; i < items.length; i += 1) {
     if (!outcomes[i]) {
       const outcome: BatchItemOutcome = {
@@ -482,9 +500,10 @@ export async function runBatchWithVerifier(
         skipReason: cancelled ? 'cancelled' : 'fail-fast',
       };
       outcomes[i] = outcome;
-      options.onItemComplete?.(outcome);
+      fallbackSkipped.push(outcome);
     }
   }
+  emitSkippedOutcomes(fallbackSkipped);
 
   return {
     outcomes: outcomes as BatchItemOutcome[],
