@@ -16,6 +16,7 @@ import type { MappedError, OvbErrorCategory } from './error-mapper';
 import type { AttachedFileMeta } from './intake-parser';
 import { DEMO_OVB_FILENAME, getDemoOvbBytes } from './ovb-demo-fixture';
 import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
+import type { VerdictInputSnapshot } from './verification/useVerdictStaleness';
 import type { AttestationReport, OvbVerificationReport } from './verify-adapter';
 import { defaultWorkerPoolConcurrency, type VerifyWorkerPool } from './verify-worker-pool';
 
@@ -58,11 +59,6 @@ export interface OvbBatchProgress {
 type ScheduledBatchFlush =
   | { kind: 'raf'; id: number }
   | { kind: 'timeout'; id: ReturnType<typeof setTimeout> };
-
-export interface LegacyReportInputsSnapshot {
-  attestation: string;
-  trustRoot: string;
-}
 
 export interface OvbSessionController {
   entries: SessionBundleEntry[];
@@ -124,8 +120,8 @@ export interface LegacyAttestationSessionController {
   setVerifying: Dispatch<SetStateAction<boolean>>;
   report: AttestationReport | null;
   setReport: Dispatch<SetStateAction<AttestationReport | null>>;
-  reportInputsSnapshot: LegacyReportInputsSnapshot | null;
-  setReportInputsSnapshot: Dispatch<SetStateAction<LegacyReportInputsSnapshot | null>>;
+  reportInputsSnapshot: VerdictInputSnapshot | null;
+  setReportInputsSnapshot: Dispatch<SetStateAction<VerdictInputSnapshot | null>>;
   failure: MappedError | null;
   setFailure: Dispatch<SetStateAction<MappedError | null>>;
   mountedRef: MutableRefObject<boolean>;
@@ -427,8 +423,9 @@ export function useLegacyAttestationSessionController(
   const [intakeAnnouncement, setIntakeAnnouncement] = useState('');
   const [verifying, setVerifying] = useState(false);
   const [report, setReport] = useState<AttestationReport | null>(null);
-  const [reportInputsSnapshot, setReportInputsSnapshot] =
-    useState<LegacyReportInputsSnapshot | null>(null);
+  const [reportInputsSnapshot, setReportInputsSnapshot] = useState<VerdictInputSnapshot | null>(
+    null,
+  );
   const [failure, setFailure] = useState<MappedError | null>(null);
 
   const mountedRef = useRef(true);

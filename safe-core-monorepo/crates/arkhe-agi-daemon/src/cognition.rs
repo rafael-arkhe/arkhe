@@ -714,7 +714,7 @@ pub struct CognitiveStage {
     verifier: Arc<AttestedDryRunVerifier>,
     tool_definitions: Arc<RwLock<HashMap<String, ToolDefinition>>>,
     task_planner: Arc<dyn TaskPlanner>,
-    rsi_registry: Mutex<RsiState>,
+    rsi_registry: Arc<Mutex<RsiState>>,
 }
 
 struct RsiState {
@@ -843,12 +843,12 @@ impl CognitiveStage {
             verifier,
             tool_definitions,
             task_planner: Arc::new(SentencePlanner),
-            rsi_registry: Mutex::new(RsiState {
+            rsi_registry: Arc::new(Mutex::new(RsiState {
                 registry,
                 next_iteration,
                 last_hash,
                 baseline_id,
-            }),
+            })),
         }
     }
 
@@ -932,9 +932,9 @@ impl CognitiveStage {
 
         let measured_metrics = attestation.measured_metrics;
 
-        // 5. Se houver deltas RSI atestados, registra a iteração no `arkhe_rsi::Registry`.
+        // 5. Se houver deltas RSI atestados, registra a iteração no `arkhe_rsi::Registry`
+        //    em uma thread bloqueante do Tokio para não travar workers assíncronos durante o flush do sled.
         let rsi_record_hash_hex = if let Some(rsi) = &attestation.measured_rsi {
-            let mut state = self.rsi_registry.lock().await;
             let candidate_id: Digest = *blake3::hash(rsi.candidate_label.as_bytes()).as_bytes();
             let mut metrics = HashMap::new();
             metrics.insert("weight_norm".to_string(), rsi.weight_norm);
@@ -945,22 +945,34 @@ impl CognitiveStage {
                 score: rsi.score,
                 metrics,
             };
-            let record = IterationRecord::new(
-                state.next_iteration,
-                state.baseline_id,
-                Some(candidate_id),
-                None,
-                Some(eval),
-                CheckpointStatus::Pending,
-                state.last_hash,
-            );
-            let hash_hex = hex::encode(record.hash);
-            state
-                .registry
-                .append(record.clone())
-                .map_err(|e| DaemonError::Cognition(format!("rejeição no ciclo RSI: {e}")))?;
-            state.next_iteration += 1;
-            state.last_hash = Some(record.hash);
+
+            let mut state = Arc::clone(&self.rsi_registry).lock_owned().await;
+            let hash_hex = tokio::task::spawn_blocking(move || {
+                let record = IterationRecord::new(
+                    state.next_iteration,
+                    state.baseline_id,
+                    Some(candidate_id),
+                    None,
+                    Some(eval),
+                    CheckpointStatus::Pending,
+                    state.last_hash,
+                );
+                let record_hash = record.hash;
+                let hash_hex = hex::encode(record_hash);
+                state
+                    .registry
+                    .append(record)
+                    .map_err(|e| DaemonError::Cognition(format!("rejeição no ciclo RSI: {e}")))?;
+                state.next_iteration += 1;
+                state.last_hash = Some(record_hash);
+                Ok::<String, DaemonError>(hash_hex)
+            })
+            .await
+            .map_err(|e| {
+                DaemonError::Cognition(format!(
+                    "falha na tarefa bloqueante de persistência RSI: {e}"
+                ))
+            })??;
             Some(hash_hex)
         } else {
             None
@@ -1159,6 +1171,352 @@ mod tests {
         assert_eq!(restored.history().count(), 2);
     }
 
+    #[tokio::test(flavor = "current_thread")]
+    async fn propose_offloads_rsi_append_to_blocking_pool_without_stalling_single_threaded_runtime()
+    {
+        use arkhe_rsi_core::RsiError;
+        use std::sync::{mpsc as std_mpsc, Mutex as StdMutex};
+
+        struct BlockingChannelRegistryBackend {
+            entered_tx: StdMutex<Option<tokio::sync::oneshot::Sender<()>>>,
+            release_rx: StdMutex<Option<std_mpsc::Receiver<()>>>,
+            records: StdMutex<Vec<IterationRecord>>,
+        }
+
+        impl RegistryBackend for BlockingChannelRegistryBackend {
+            fn append(&self, record: &IterationRecord) -> Result<(), RsiError> {
+                if let Some(tx) = self
+                    .entered_tx
+                    .lock()
+                    .expect("lock de entrada do backend")
+                    .take()
+                {
+                    let _ = tx.send(());
+                }
+                if let Some(rx) = self
+                    .release_rx
+                    .lock()
+                    .expect("lock de liberação do backend")
+                    .take()
+                {
+                    rx.recv().map_err(|e| {
+                        RsiError::Backend(format!("canal de liberação encerrado: {e}"))
+                    })?;
+                }
+                self.records
+                    .lock()
+                    .expect("lock de registros do backend")
+                    .push(record.clone());
+                Ok(())
+            }
+
+            fn all(&self) -> Result<Vec<IterationRecord>, RsiError> {
+                Ok(self
+                    .records
+                    .lock()
+                    .expect("lock de registros do backend")
+                    .clone())
+            }
+        }
+
+        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std_mpsc::channel();
+        let backend = BlockingChannelRegistryBackend {
+            entered_tx: StdMutex::new(Some(entered_tx)),
+            release_rx: StdMutex::new(Some(release_rx)),
+            records: StdMutex::new(Vec::new()),
+        };
+
+        let signing_key = SigningKey::from_bytes(&[11u8; 32]);
+        let key_id = "blocking-regression-ed25519-v1";
+        let verifier = build_verifier(key_id, &signing_key);
+        let engine =
+            DaemonInferenceEngine::null_for_test(InferenceEngineConfig::default_model_id());
+        let registry = Registry::new(Box::new(backend), 0.05);
+        let stage = Arc::new(CognitiveStage::from_registry_and_engine(
+            "blocking-regression-session",
+            verifier,
+            registry,
+            engine,
+        ));
+
+        let rsi_intent = "Proposta RSI que bloqueia no backend síncrono.";
+        let rsi_att = build_signed_rsi_attestation(
+            key_id,
+            &signing_key,
+            "att-blocking-rsi",
+            "nonce-blocking-rsi",
+            rsi_intent,
+            "candidate-blocking",
+            0.93,
+        );
+
+        let stage_for_rsi = Arc::clone(&stage);
+        let rsi_task = tokio::spawn(async move {
+            stage_for_rsi
+                .propose(
+                    "blocking-regression-session",
+                    rsi_intent,
+                    Vec::new(),
+                    ExecutionTarget::LocalAavm,
+                    0,
+                    Some(&rsi_att),
+                )
+                .await
+        });
+
+        // Se `Registry::append` rodasse no worker único do Tokio, `entered_rx` jamais completaria
+        // enquanto a thread estivesse travada em `release_rx.recv()`.
+        tokio::time::timeout(Duration::from_secs(2), entered_rx)
+            .await
+            .expect(
+                "append RSI deve executar no pool bloqueante sem travar o runtime current_thread",
+            )
+            .expect("sinal de entrada no backend RSI deve chegar");
+
+        // Confirma que outra requisição sem RSI completa no mesmo runtime current_thread
+        // enquanto o append RSI segue bloqueado no pool bloqueante.
+        let non_rsi_intent = "Consulta concorrente sem RSI durante flush bloqueado.";
+        let mut non_rsi_att = build_signed_rsi_attestation(
+            key_id,
+            &signing_key,
+            "att-non-rsi-concurrent",
+            "nonce-non-rsi-concurrent",
+            non_rsi_intent,
+            "unused",
+            0.93,
+        );
+        non_rsi_att.measured_rsi = None;
+        non_rsi_att.sign_with_key(&signing_key);
+
+        let non_rsi_proposal = tokio::time::timeout(
+            Duration::from_secs(2),
+            stage.propose(
+                "blocking-regression-session",
+                non_rsi_intent,
+                Vec::new(),
+                ExecutionTarget::LocalAavm,
+                0,
+                Some(&non_rsi_att),
+            ),
+        )
+        .await
+        .expect("propose sem RSI não pode sofrer starvation no runtime single-thread")
+        .expect("propose sem RSI deve suceder");
+        assert!(non_rsi_proposal.rsi_record_hash_hex.is_none());
+
+        release_tx
+            .send(())
+            .expect("liberação do backend bloqueante deve suceder");
+
+        let rsi_proposal = tokio::time::timeout(Duration::from_secs(2), rsi_task)
+            .await
+            .expect("propose RSI deve concluir após liberação do backend")
+            .expect("tarefa RSI não deve entrar em pânico")
+            .expect("propose RSI deve suceder");
+        assert!(rsi_proposal.rsi_record_hash_hex.is_some());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn concurrent_attested_rsi_propose_preserves_sequential_chain_and_sled_recovery() {
+        use std::collections::HashSet;
+
+        let dir = tempfile::tempdir().expect("tempdir para concorrência RSI em sled");
+        let signing_key = SigningKey::from_bytes(&[13u8; 32]);
+        let key_id = "concurrent-rsi-ed25519-v1";
+        let total_calls = 8usize;
+
+        let returned_hashes: HashSet<String> = {
+            let verifier = build_verifier(key_id, &signing_key);
+            let engine =
+                DaemonInferenceEngine::null_for_test(InferenceEngineConfig::default_model_id());
+            let stage = Arc::new(
+                CognitiveStage::with_inference_engine(
+                    "concurrent-rsi-session",
+                    verifier,
+                    dir.path(),
+                    engine,
+                )
+                .expect("abertura do CognitiveStage com SledRegistryBackend"),
+            );
+
+            let mut handles = Vec::with_capacity(total_calls);
+            for idx in 0..total_calls {
+                let stage_clone = Arc::clone(&stage);
+                let key_clone = signing_key.clone();
+                handles.push(tokio::spawn(async move {
+                    let intent = format!("Proposta RSI paralela #{idx} com persistência em sled.");
+                    let att = build_signed_rsi_attestation(
+                        key_id,
+                        &key_clone,
+                        &format!("att-par-{idx}"),
+                        &format!("nonce-par-{idx}"),
+                        &intent,
+                        &format!("candidate-par-{idx}"),
+                        0.92,
+                    );
+                    let proposal = stage_clone
+                        .propose(
+                            "concurrent-rsi-session",
+                            &intent,
+                            Vec::new(),
+                            ExecutionTarget::LocalAavm,
+                            0,
+                            Some(&att),
+                        )
+                        .await
+                        .expect("proposta RSI concorrente deve suceder");
+                    proposal
+                        .rsi_record_hash_hex
+                        .expect("proposta RSI concorrente deve retornar hash persistido")
+                }));
+            }
+
+            let mut hashes = HashSet::with_capacity(total_calls);
+            for handle in handles {
+                let hash_hex = handle.await.expect("tarefa concorrente não deve falhar");
+                assert!(
+                    hashes.insert(hash_hex),
+                    "cada proposta RSI deve gerar um hash único"
+                );
+            }
+            hashes
+        }; // drop fecha o sled antes da reabertura
+
+        let reopened = SledRegistryBackend::open(dir.path())
+            .expect("reabertura do SledRegistryBackend após escritas concorrentes");
+        let records = reopened
+            .all()
+            .expect("leitura dos registros persistidos após concorrência");
+        assert_eq!(records.len(), total_calls);
+
+        let mut persisted_hashes = HashSet::with_capacity(total_calls);
+        for (idx, record) in records.iter().enumerate() {
+            assert_eq!(record.iteration, (idx + 1) as u64);
+            if idx == 0 {
+                assert_eq!(record.previous_hash, None);
+            } else {
+                assert_eq!(record.previous_hash, Some(records[idx - 1].hash));
+            }
+            persisted_hashes.insert(hex::encode(record.hash));
+        }
+        assert_eq!(persisted_hashes, returned_hashes);
+
+        let restored = Registry::restore(Box::new(reopened), 0.05)
+            .expect("Registry::restore deve revalidar toda a cadeia concorrente");
+        assert_eq!(restored.history().count(), total_calls);
+    }
+
+    #[tokio::test]
+    async fn rejected_rsi_append_preserves_iteration_counter_and_last_hash() {
+        let dir = tempfile::tempdir().expect("tempdir para teste de rejeição RSI");
+        let signing_key = SigningKey::from_bytes(&[17u8; 32]);
+        let key_id = "reject-rsi-ed25519-v1";
+        let verifier = build_verifier(key_id, &signing_key);
+        let engine =
+            DaemonInferenceEngine::null_for_test(InferenceEngineConfig::default_model_id());
+        let stage = CognitiveStage::with_inference_engine(
+            "reject-rsi-session",
+            verifier,
+            dir.path(),
+            engine,
+        )
+        .expect("abertura do CognitiveStage para teste de rejeição");
+
+        // 1. Primeira proposta válida com score 0.95 (iteração 1).
+        let intent_1 = "Proposta RSI inicial válida.";
+        let att_1 = build_signed_rsi_attestation(
+            key_id,
+            &signing_key,
+            "att-rej-1",
+            "nonce-rej-1",
+            intent_1,
+            "candidate-ok-1",
+            0.95,
+        );
+        let proposal_1 = stage
+            .propose(
+                "reject-rsi-session",
+                intent_1,
+                Vec::new(),
+                ExecutionTarget::LocalAavm,
+                0,
+                Some(&att_1),
+            )
+            .await
+            .expect("primeira proposta RSI deve suceder");
+        let hash_1_hex = proposal_1
+            .rsi_record_hash_hex
+            .expect("primeira proposta deve persistir hash");
+
+        // 2. Segunda proposta com queda de score > 0.05 deve falhar fechada sem avançar o contador.
+        let intent_2 = "Proposta RSI com regressão excessiva de pontuação.";
+        let att_2 = build_signed_rsi_attestation(
+            key_id,
+            &signing_key,
+            "att-rej-2",
+            "nonce-rej-2",
+            intent_2,
+            "candidate-bad-2",
+            0.50,
+        );
+        let err = stage
+            .propose(
+                "reject-rsi-session",
+                intent_2,
+                Vec::new(),
+                ExecutionTarget::LocalAavm,
+                0,
+                Some(&att_2),
+            )
+            .await
+            .expect_err("queda de score acima de 0.05 deve ser rejeitada");
+        assert!(matches!(err, DaemonError::Cognition(_)));
+
+        // 3. Terceira proposta válida com score 0.94 deve ocupar a iteração 2 encadeada à iteração 1.
+        let intent_3 = "Proposta RSI válida após rejeição anterior.";
+        let att_3 = build_signed_rsi_attestation(
+            key_id,
+            &signing_key,
+            "att-rej-3",
+            "nonce-rej-3",
+            intent_3,
+            "candidate-ok-3",
+            0.94,
+        );
+        let proposal_3 = stage
+            .propose(
+                "reject-rsi-session",
+                intent_3,
+                Vec::new(),
+                ExecutionTarget::LocalAavm,
+                0,
+                Some(&att_3),
+            )
+            .await
+            .expect("proposta válida após rejeição deve suceder");
+        let hash_3_hex = proposal_3
+            .rsi_record_hash_hex
+            .expect("proposta válida após rejeição deve persistir hash");
+
+        drop(stage);
+
+        let reopened = SledRegistryBackend::open(dir.path()).expect("reabertura após rejeição RSI");
+        let records = reopened
+            .all()
+            .expect("leitura dos registros persistidos após rejeição");
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0].iteration, 1);
+        assert_eq!(hex::encode(records[0].hash), hash_1_hex);
+        assert_eq!(records[1].iteration, 2);
+        assert_eq!(hex::encode(records[1].hash), hash_3_hex);
+        assert_eq!(records[1].previous_hash, Some(records[0].hash));
+
+        let restored = Registry::restore(Box::new(reopened), 0.05)
+            .expect("Registry::restore deve validar cadeia íntegra após rejeição");
+        assert_eq!(restored.history().count(), 2);
+    }
+
     #[test]
     fn with_attestation_verifier_and_registry_path_fails_closed_without_real_engine() {
         let dir = tempfile::tempdir().expect("tempdir para teste fail-closed");
@@ -1234,5 +1592,108 @@ mod tests {
             slow.verify("cognitive_intent", "normal request").await,
             SafetyVerdict::Rejected(_)
         ));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "benchmark manual de latência p95 sob carga concorrente de flush no sled"]
+    async fn bench_non_rsi_propose_p95_during_sled_rsi_flushes() {
+        let dir = tempfile::tempdir().expect("tempdir para benchmark sled");
+        let signing_key = SigningKey::from_bytes(&[9u8; 32]);
+        let key_id = "bench-eval-ed25519-v1";
+        let verifier = build_verifier(key_id, &signing_key);
+        let engine =
+            DaemonInferenceEngine::null_for_test(InferenceEngineConfig::default_model_id());
+        let stage = Arc::new(
+            CognitiveStage::with_inference_engine("bench-session", verifier, dir.path(), engine)
+                .expect("abertura do CognitiveStage para benchmark"),
+        );
+
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut rsi_handles = Vec::new();
+        for worker in 0..2usize {
+            let stage_clone = Arc::clone(&stage);
+            let done_clone = Arc::clone(&done);
+            let key_clone = signing_key.clone();
+            rsi_handles.push(tokio::spawn(async move {
+                let mut i = 0u64;
+                while !done_clone.load(std::sync::atomic::Ordering::Relaxed) && i < 60 {
+                    let intent = format!("Proposta RSI concorrente w{worker}-{i}.");
+                    let att = build_signed_rsi_attestation(
+                        key_id,
+                        &key_clone,
+                        &format!("att-rsi-{worker}-{i}"),
+                        &format!("nonce-rsi-{worker}-{i}"),
+                        &intent,
+                        &format!("cand-{worker}-{i}"),
+                        0.92,
+                    );
+                    stage_clone
+                        .propose(
+                            "bench-session",
+                            &intent,
+                            Vec::new(),
+                            ExecutionTarget::LocalAavm,
+                            0,
+                            Some(&att),
+                        )
+                        .await
+                        .expect("proposta RSI deve suceder");
+                    i += 1;
+                }
+                i
+            }));
+        }
+
+        // Aguarda os escritores RSI iniciarem flushes no sled.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+
+        let mut latencies_us = Vec::with_capacity(80);
+        for idx in 0..80u64 {
+            let intent = format!("Consulta cognitiva sem RSI #{idx}.");
+            let mut att = build_signed_rsi_attestation(
+                key_id,
+                &signing_key,
+                &format!("att-non-rsi-{idx}"),
+                &format!("nonce-non-rsi-{idx}"),
+                &intent,
+                "unused",
+                0.92,
+            );
+            att.measured_rsi = None;
+            att.sign_with_key(&signing_key);
+
+            let start = std::time::Instant::now();
+            let proposal = stage
+                .propose(
+                    "bench-session",
+                    &intent,
+                    Vec::new(),
+                    ExecutionTarget::LocalAavm,
+                    0,
+                    Some(&att),
+                )
+                .await
+                .expect("proposta sem RSI deve suceder");
+            let elapsed_us = start.elapsed().as_micros();
+            assert!(proposal.rsi_record_hash_hex.is_none());
+            latencies_us.push(elapsed_us);
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        let mut total_rsi = 0u64;
+        for handle in rsi_handles {
+            total_rsi += handle.await.expect("tarefa RSI não deve entrar em pânico");
+        }
+
+        latencies_us.sort_unstable();
+        let len = latencies_us.len();
+        let p50 = latencies_us[len * 50 / 100];
+        let p95 = latencies_us[(len * 95 / 100).min(len - 1)];
+        let p99 = latencies_us[(len * 99 / 100).min(len - 1)];
+        let max = latencies_us[len - 1];
+        eprintln!(
+            "BENCH_RESULT rsi_flushes={total_rsi} non_rsi_samples={len} p50_us={p50} p95_us={p95} p99_us={p99} max_us={max}"
+        );
     }
 }

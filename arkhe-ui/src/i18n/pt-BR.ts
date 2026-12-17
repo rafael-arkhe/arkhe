@@ -66,6 +66,79 @@ export const PT_BR: MessageCatalog = {
         settings: 'Configurações',
       },
     },
+    appLauncher: {
+      triggerAriaLabel: 'Alternar aplicativo',
+      menuAriaLabel: 'Ecossistema Arkhe',
+      menuHeading: 'Ecossistema Arkhe',
+    },
+  },
+  surfaces: {
+    core: {
+      name: 'Arkhe-Intra Core',
+      description: 'Núcleo de documentos e evidências',
+    },
+    enterprise: {
+      name: 'Arkhe Enterprise',
+      description: 'Governança e conformidade corporativa',
+    },
+    govtech: {
+      name: 'Arkhe GovTech',
+      description: 'Conformidade e operações públicas',
+    },
+  },
+  cockpit: {
+    tau: {
+      LEMMA: 'Comprovado',
+      CONJECTURE: 'Não comprovado',
+      REFUTED: 'Refutado',
+      PENDING: 'Pendente',
+    },
+    triad: {
+      integrity: 'Integridade',
+      authority: 'Autoridade',
+      availability: 'Disponibilidade',
+      gaugeAriaLabel: (title: string, quorum: string, status: string) =>
+        `${title} ${quorum}, ${status}`,
+    },
+    layers: {
+      listAriaLabel: 'Pilha de camadas L0 a L9',
+      authorityAriaLabel: 'Camada com autoridade',
+      blockedBy: (layerId: string) => `Bloqueada por ${layerId}`,
+      names: {
+        L0: 'Base de execução e cadeia de suprimento',
+        L1: 'Primitivas canônicas',
+        L2: 'Kernel (TCB)',
+        L3: 'Governança',
+        L4: 'Evidência',
+        L5: 'Verificação pura',
+        L6: 'Cognição',
+        L7: 'Trabalho e orquestração',
+        L8: 'Distribuição',
+        L9: 'Interfaces e descoberta',
+      },
+    },
+    proof: {
+      optionalBadge: 'opcional',
+      verdicts: {
+        Verified: 'Verificado',
+        Rejected: 'Rejeitado',
+        Incomplete: 'Incompleto',
+      },
+      reasons: {
+        stepFailed: (stepLabel: string) => `Etapa reprovada: ${stepLabel}`,
+        noSteps: 'Nenhuma etapa de verificação informada',
+        stepsMissing: (steps: string) => `Etapas pendentes: ${steps}`,
+      },
+    },
+    gate: {
+      evidencePresent: 'evidência presente',
+      reasons: {
+        evidenceMissing: 'Evidência ausente',
+        incomplete: (detail: string) => `Evidência incompleta: ${detail}`,
+        refuted: (detail: string) => `Evidência refutada: ${detail}`,
+        pending: (detail: string) => `Evidência pendente: ${detail}`,
+      },
+    },
   },
   primitives: {
     fileDropzone: {
@@ -937,9 +1010,17 @@ export const PT_BR: MessageCatalog = {
         'No navegador não há acesso direto em streaming ao sistema de arquivos para modelos de vários gigabytes. Abra o aplicativo desktop do Arkhe para inspecionar arquivos .gguf localmente.',
       browserFallbackBadge: 'Somente no aplicativo desktop',
       statusVerified: 'Verificado',
+      statusStale: 'Desatualizado',
       statusHeaderValid: 'Cabeçalho válido',
       statusAttention: 'Atenção',
       statusFailed: 'Falhou',
+      dialogFilterName: 'Modelo GGUF',
+      clearModelsButton: 'Limpar',
+      clearModelsAriaLabel: 'Limpar todos os modelos da sessão',
+      removeModelAriaLabel: (modelName: string) => `Remover ${modelName}`,
+      staleBannerText:
+        'A raiz de confiança ativa ou o JSON de atestação foi alterado. Verifique novamente para atualizar o veredito.',
+      reverifyNowButton: 'Verificar novamente',
       copyDigestButton: 'Copiar',
       copiedDigestButton: 'Copiado',
       headerVersionBadge: (version: number, tensors: number) =>
@@ -1033,6 +1114,7 @@ export const PT_BR: MessageCatalog = {
         'Chaves determinísticas locais (sementes 1–3) para o exemplo de verificação.',
     },
     defaultCustomDescription: 'Perfil personalizado salvo localmente no navegador.',
+    defaultSessionDescription: 'Perfil temporário ativo apenas nesta sessão.',
     defaultImportedName: 'Perfil importado',
     notices: {
       storageUnavailable:
@@ -1061,7 +1143,12 @@ export const PT_BR: MessageCatalog = {
         keyCount === 1 ? '1 chave válida' : `${keyCount} chaves válidas`,
       invalidProfile: 'JSON de raiz de confiança inválido',
       validating: 'Validando chaves…',
+      unverified: 'Não verificado',
       manageButton: 'Gerenciar perfis',
+      sessionOnlyBadge: 'Apenas nesta sessão',
+      savePermanentlyButton: 'Salvar permanentemente',
+      switchBackButton: 'Voltar ao anterior',
+      sessionScopeNote: 'Ativo em todas as abas de verificação do aplicativo nesta sessão.',
     },
     drawer: {
       title: 'Perfis de Raiz de Confiança',

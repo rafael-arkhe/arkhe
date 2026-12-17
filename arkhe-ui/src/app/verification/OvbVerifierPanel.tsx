@@ -15,7 +15,6 @@ import {
   Download,
   FolderOpen,
   Info,
-  KeyRound,
   Package,
   RefreshCw,
   Search,
@@ -38,6 +37,7 @@ import {
   useState,
 } from 'react';
 
+import { ActiveTrustRootStrip } from '../ActiveTrustRootStrip';
 import { type MappedError, mapOvbError, type OvbErrorCategory } from '../error-mapper';
 import { OvbAuditConsole } from '../OvbAuditConsole';
 import { DEMO_OVB_FILENAME } from '../ovb-demo-fixture';
@@ -56,7 +56,7 @@ import {
   useOptionalVerificationSession,
   useOvbSessionController,
 } from '../VerificationSessionProvider';
-import type { OvbVerificationReport, TrustRootValidation, VerifyApi } from '../verify-adapter';
+import type { OvbVerificationReport, VerifyApi } from '../verify-adapter';
 import { DEFAULT_EPHEMERAL_TIMEOUT_MS, readOvbBundleBytes } from '../verify-protocol';
 import {
   type BatchItemOutcome,
@@ -82,8 +82,6 @@ const MAX_SESSION_ENTRIES = MAX_TRAVERSAL_FILES;
 const MAX_RETAINED_BYTES = 128 * 1024 * 1024;
 
 type BatchFilterTab = 'all' | 'failed' | 'passed' | 'skipped';
-
-export type HistoryStatusFilter = 'all' | 'verified' | 'failed' | 'pending';
 
 function formatBundleSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -158,19 +156,6 @@ function getFocusableElements(container: HTMLElement): HTMLElement[] {
     'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
   );
   return Array.from(nodes).filter((el) => !el.hidden && el.getAttribute('aria-hidden') !== 'true');
-}
-
-function countJsonTrustRootKeys(json: string): number | null {
-  try {
-    const parsed: unknown = JSON.parse(json);
-    if (!Array.isArray(parsed)) return null;
-    if (parsed.every((item) => typeof item === 'string' && item.trim().length > 0)) {
-      return parsed.length;
-    }
-    return null;
-  } catch {
-    return null;
-  }
 }
 
 type BatchRowCatalog = ReturnType<typeof useLocale>['catalog']['app']['ovb']['batch'];
@@ -434,41 +419,7 @@ function OvbVerifierPanelView({
 
   const [isDraggingOvb, setIsDraggingOvb] = useState(false);
   const [activeFilter, setActiveFilter] = useState<BatchFilterTab>('all');
-  const [statusFilter, setStatusFilter] = useState<HistoryStatusFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [trustRootValidation, setTrustRootValidation] = useState<TrustRootValidation | null>(null);
-
-  const activeProfileJson = trustRootContext?.activeProfile.trustRootJson;
-  const fallbackTrustRootKeyCount = useMemo(
-    () => (activeProfileJson ? countJsonTrustRootKeys(activeProfileJson) : null),
-    [activeProfileJson],
-  );
-
-  useEffect(() => {
-    if (
-      !activeProfileJson ||
-      wasm.kind !== 'ready' ||
-      typeof wasm.api.validateTrustRoot !== 'function'
-    ) {
-      setTrustRootValidation(null);
-      return;
-    }
-    let cancelled = false;
-    void Promise.resolve(wasm.api.validateTrustRoot(activeProfileJson))
-      .then((result) => {
-        if (!cancelled && result) {
-          setTrustRootValidation(result);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setTrustRootValidation(null);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [activeProfileJson, wasm]);
 
   const rowButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const reverifyButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -1298,7 +1249,6 @@ function OvbVerifierPanelView({
     setHaltedByFailFast(false);
     setIntakeNotice(null);
     setActiveFilter('all');
-    setStatusFilter('all');
     setSearchQuery('');
     setOvbError(null);
     setRecoveryError(null);
@@ -1532,12 +1482,11 @@ function OvbVerifierPanelView({
       if (activeFilter === 'failed' && entry.status !== 'failed' && entry.status !== 'error') {
         return false;
       }
-      if (activeFilter === 'skipped' && entry.status !== 'skipped') return false;
-      if (statusFilter === 'verified' && entry.status !== 'verified') return false;
-      if (statusFilter === 'failed' && entry.status !== 'failed' && entry.status !== 'error') {
-        return false;
-      }
-      if (statusFilter === 'pending' && entry.status !== 'queued' && entry.status !== 'verifying') {
+      if (
+        activeFilter === 'skipped' &&
+        entry.status !== 'skipped' &&
+        entry.status !== 'cancelled'
+      ) {
         return false;
       }
       if (normalizedSearch && !entry.name.toLowerCase().includes(normalizedSearch)) {
@@ -1545,7 +1494,7 @@ function OvbVerifierPanelView({
       }
       return true;
     });
-  }, [entries, activeFilter, statusFilter, normalizedSearch]);
+  }, [entries, activeFilter, normalizedSearch]);
 
   const filteredEntriesRef = useRef(filteredEntries);
   filteredEntriesRef.current = filteredEntries;
@@ -1625,68 +1574,14 @@ function OvbVerifierPanelView({
     ovbReport !== null && !ovbReport.ok && ovbReport.verdictKind === 'untrusted_signer';
   const isWasmReady = wasm.kind === 'ready';
 
-  const trustRootStatusBadge =
-    trustRootValidation !== null ? (
-      <span
-        className={`ovb-pill ovb-pill--compact ${
-          trustRootValidation.ok ? 'ovb-pill--verified ovb-tabular-nums' : 'ovb-pill--error'
-        }`}
-        data-testid="ovb-active-trust-root-status"
-      >
-        {trustRootValidation.ok
-          ? catalog.trustRoots.summaryBar.validKeys(trustRootValidation.keyCount)
-          : catalog.trustRoots.summaryBar.invalidProfile}
-      </span>
-    ) : fallbackTrustRootKeyCount !== null ? (
-      <span
-        className="ovb-pill ovb-pill--compact ovb-pill--verified ovb-tabular-nums"
-        data-testid="ovb-active-trust-root-status"
-      >
-        {catalog.trustRoots.summaryBar.validKeys(fallbackTrustRootKeyCount)}
-      </span>
-    ) : wasm.kind === 'loading' ? (
-      <span
-        className="ovb-pill ovb-pill--compact ovb-pill--pending"
-        data-testid="ovb-active-trust-root-status"
-      >
-        {catalog.trustRoots.summaryBar.validating}
-      </span>
-    ) : null;
-
   return (
     <>
-      {trustRootContext !== null && (
-        <div className="ovb-trust-root-strip" data-testid="ovb-active-trust-root-strip">
-          <div className="ovb-trust-root-strip__info">
-            <KeyRound
-              size={16}
-              strokeWidth={1.75}
-              className="ovb-trust-root-strip__icon"
-              aria-hidden="true"
-            />
-            <span className="ovb-trust-root-strip__text">
-              {catalog.trustRoots.summaryBar.label}{' '}
-              <strong
-                className="ovb-trust-root-strip__name"
-                data-testid="ovb-active-trust-root-name"
-              >
-                {trustRootContext.activeProfile.name}
-              </strong>
-            </span>
-            {trustRootStatusBadge}
-          </div>
-          {onOpenTrustRoots && (
-            <button
-              type="button"
-              className="ovb-trust-root-strip__action"
-              data-testid="ovb-active-trust-root-manage-btn"
-              onClick={onOpenTrustRoots}
-            >
-              {catalog.trustRoots.summaryBar.manageButton}
-            </button>
-          )}
-        </div>
-      )}
+      <ActiveTrustRootStrip
+        verifyApi={wasm.kind === 'ready' ? wasm.api : null}
+        wasmLoading={wasm.kind === 'loading'}
+        onOpenTrustRoots={onOpenTrustRoots}
+        testIdPrefix="ovb-active-trust-root"
+      />
 
       {/* Top Card: Folder & Multi-File .ovb Dropzone + Worker Pool Controls */}
       <section className="ovb-card ovb-batch-toolbar-card">
@@ -2041,40 +1936,28 @@ function OvbVerifierPanelView({
               <SegmentedControlItem
                 pressed={activeFilter === 'all'}
                 data-testid="batch-filter-all"
-                onClick={() => {
-                  setActiveFilter('all');
-                  setStatusFilter('all');
-                }}
+                onClick={() => setActiveFilter('all')}
               >
                 {catalog.app.ovb.batch.filterAll(summary.total)}
               </SegmentedControlItem>
               <SegmentedControlItem
                 pressed={activeFilter === 'failed'}
                 data-testid="batch-filter-failed"
-                onClick={() => {
-                  setActiveFilter('failed');
-                  setStatusFilter('all');
-                }}
+                onClick={() => setActiveFilter('failed')}
               >
                 {catalog.app.ovb.batch.filterFailed(summary.failed)}
               </SegmentedControlItem>
               <SegmentedControlItem
                 pressed={activeFilter === 'passed'}
                 data-testid="batch-filter-passed"
-                onClick={() => {
-                  setActiveFilter('passed');
-                  setStatusFilter('all');
-                }}
+                onClick={() => setActiveFilter('passed')}
               >
                 {catalog.app.ovb.batch.filterPassed(summary.passed)}
               </SegmentedControlItem>
               <SegmentedControlItem
                 pressed={activeFilter === 'skipped'}
                 data-testid="batch-filter-skipped"
-                onClick={() => {
-                  setActiveFilter('skipped');
-                  setStatusFilter('all');
-                }}
+                onClick={() => setActiveFilter('skipped')}
               >
                 {catalog.app.ovb.batch.filterSkipped(summary.skipped)}
               </SegmentedControlItem>
@@ -2122,69 +2005,6 @@ function OvbVerifierPanelView({
               onChange={(e) => setSearchQuery(e.target.value)}
             />
           </div>
-
-          {entries.length > 0 && (
-            <div className="ovb-history-triage" data-testid="ovb-history-triage">
-              <SegmentedControl
-                className="ovb-filter-tabs"
-                aria-label={catalog.app.ovb.batch.filterTabsAriaLabel}
-              >
-                {(
-                  [
-                    {
-                      key: 'all' as const,
-                      label: catalog.app.ovb.batch.filterAll(summary.total),
-                    },
-                    {
-                      key: 'verified' as const,
-                      label: catalog.app.ovb.batch.filterVerified(summary.passed),
-                    },
-                    {
-                      key: 'failed' as const,
-                      label: catalog.app.ovb.batch.filterFailed(summary.failed),
-                    },
-                    {
-                      key: 'pending' as const,
-                      label: catalog.app.ovb.batch.filterPending(summary.pending),
-                    },
-                  ] as const
-                ).map((tab) => {
-                  const isActive = statusFilter === tab.key;
-                  return (
-                    <SegmentedControlItem
-                      key={tab.key}
-                      pressed={isActive}
-                      data-testid={`ovb-filter-tab-${tab.key}`}
-                      onClick={() => {
-                        setStatusFilter(tab.key);
-                        setActiveFilter('all');
-                      }}
-                    >
-                      {tab.label}
-                    </SegmentedControlItem>
-                  );
-                })}
-              </SegmentedControl>
-
-              <div className="ovb-history-search">
-                <Search
-                  size={15}
-                  strokeWidth={1.75}
-                  className="ovb-history-search__icon"
-                  aria-hidden="true"
-                />
-                <input
-                  type="search"
-                  className="ovb-history-search__input"
-                  data-testid="ovb-history-search"
-                  aria-label={catalog.app.ovb.batch.searchAriaLabel}
-                  placeholder={catalog.app.ovb.batch.searchPlaceholder}
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                />
-              </div>
-            </div>
-          )}
 
           {entries.length === 0 ? (
             <p className="ovb-text-muted ovb-history-empty" data-testid="ovb-history-empty">
@@ -2250,6 +2070,7 @@ function OvbVerifierPanelView({
 
           {/* Audit Console bound to the selected session entry */}
           <OvbAuditConsole
+            key={selectedEntry?.id ?? 'demo'}
             bundleName={selectedEntry?.name ?? DEMO_OVB_FILENAME}
             report={ovbReport}
             verifying={ovbVerifying}

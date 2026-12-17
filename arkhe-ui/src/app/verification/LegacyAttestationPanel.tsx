@@ -44,6 +44,7 @@ import {
   TroubleshootingLink,
   type WasmState,
 } from './shared-ui';
+import { useVerdictStaleness } from './useVerdictStaleness';
 
 export interface LegacyAttestationPanelProps {
   wasm: WasmState;
@@ -233,11 +234,12 @@ function LegacyAttestationPanelView({
   const showTrustRootError =
     (trustRootTouched || externalTrustRootError !== null) && trustRootValidationError !== null;
 
-  const isReportStale =
-    report !== null &&
-    reportInputsSnapshot !== null &&
-    (reportInputsSnapshot.attestation !== attestationJson ||
-      reportInputsSnapshot.trustRoot !== trustRootJson);
+  const { isStale: isReportStale } = useVerdictStaleness({
+    hasVerdict: report !== null,
+    attestationJson,
+    trustRootJson,
+    verifiedSnapshot: reportInputsSnapshot,
+  });
 
   const canSubmit =
     wasm.kind === 'ready' &&
@@ -254,8 +256,8 @@ function LegacyAttestationPanelView({
         if (!mountedRef.current || seqRef.current !== seq) return;
         setReport(nextReport);
         setReportInputsSnapshot({
-          attestation: nextAttestation,
-          trustRoot: nextTrustRoot,
+          attestationJson: nextAttestation,
+          trustRootJson: nextTrustRoot,
         });
         if (panelMountedRef.current) {
           setCopiedReport(false);
@@ -323,12 +325,11 @@ function LegacyAttestationPanelView({
     },
     [
       onAnnounceResult,
-      mountedRef.current,
+      mountedRef,
       setFailure,
       setReportInputsSnapshot,
       setVerifying,
       setReport,
-      seqRef.current,
       seqRef,
     ],
   );
