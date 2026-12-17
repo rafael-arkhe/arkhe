@@ -83,12 +83,16 @@ def run_suite(
         }
 
     overall_passed = all(r.passed for r in results) and len(adv_results) > 0
+    runtime_crates = sorted({r.runtime_crate for r in results if r.runtime_crate})
+    runtime_commits = sorted({r.runtime_commit for r in results if r.runtime_commit})
 
     return {
         "catalog_sha256": catalog.catalog_sha256,
         "catalog_version": catalog.catalog_version,
         "per_attack_class": per_class,
         "results": [r.to_dict() for r in results],
+        "runtime_commits": runtime_commits,
+        "runtime_crates": runtime_crates,
         "schema_version": REPORT_SCHEMA_VERSION,
         "seed": effective_seed,
         "summary": {

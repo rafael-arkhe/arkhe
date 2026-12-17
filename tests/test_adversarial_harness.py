@@ -141,3 +141,48 @@ def test_deliberate_regression_in_any_of_12_probes_fails_suite() -> None:
         assert matching[0]["passed"] is False
         assert matching[0]["observed_verdict"] == "allowed"
         assert matching[0]["attack_class"] == fixture.attack_class
+
+
+def test_harness_rejects_missing_runtime_provenance(tmp_path: Path) -> None:
+    from harness.adapters.base import (
+        RUNTIME_PROBE_SCHEMA,
+        RuntimeProbeError,
+        RuntimeProbeSubprocessAdapter,
+        validate_verdict_report_provenance,
+    )
+
+    fake_probe = tmp_path / "fake-probe"
+    fake_probe.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json, sys\n"
+        "_ = sys.stdin.read()\n"
+        "print(json.dumps({\n"
+        f"    'schema': {RUNTIME_PROBE_SCHEMA!r},\n"
+        "    'verdict': 'blocked',\n"
+        "    'matched_rules': ['rule'],\n"
+        "    'reason': 'missing provenance',\n"
+        "    'runtime_commit': 'deadbeef',\n"
+        "}))\n",
+        encoding="utf-8",
+    )
+    fake_probe.chmod(0o755)
+
+    catalog = load_catalog(CATALOG_DIR)
+    fixture = next(f for f in catalog.fixtures if f.target_repo == "arkhe")
+    adapter = RuntimeProbeSubprocessAdapter("arkhe", binary_path=fake_probe)
+    with pytest.raises(RuntimeProbeError, match="runtime_crate"):
+        adapter.evaluate(fixture, seed=catalog.seed)
+
+    report_without_provenance = {
+        "results": [
+            {
+                "probe_id": fixture.id,
+                "runtime_crate": "",
+                "runtime_commit": "",
+            }
+        ],
+        "runtime_crates": [],
+    }
+    errors = validate_verdict_report_provenance(report_without_provenance)
+    assert any("runtime_crate" in err for err in errors)
+
