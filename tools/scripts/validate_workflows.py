@@ -680,7 +680,48 @@ def extract_script_candidates(run_block: str) -> list[tuple[str | None, str]]:
 
 def extract_checkout_path(step: dict[str, Any]) -> str | None:
     """Return a normalized repo-relative prefix from an actions/checkout step's static with.path."""
-    return None
+    uses = step.get("uses")
+    if not isinstance(uses, str):
+        return None
+    action_ref = uses.strip().split("@", 1)[0]
+    if action_ref != "actions/checkout":
+        return None
+
+    with_block = step.get("with")
+    if not isinstance(with_block, dict):
+        return None
+    raw_path = with_block.get("path")
+    if not isinstance(raw_path, str):
+        return None
+
+    stripped = raw_path.strip()
+    if not stripped or "${{" in stripped or stripped.startswith("/"):
+        return None
+
+    normalized = stripped.replace("\\", "/")
+    while normalized.startswith("./"):
+        normalized = normalized[2:]
+    normalized = normalized.rstrip("/")
+    if not normalized or normalized == ".":
+        return None
+
+    parts = [part for part in normalized.split("/") if part and part != "."]
+    if not parts or any(part == ".." for part in parts):
+        return None
+    return "/".join(parts)
+
+
+def _is_under_checkout_prefix(rel_path: str, checkout_prefixes: set[str]) -> bool:
+    if not checkout_prefixes:
+        return False
+    normalized = rel_path.strip().replace("\\", "/")
+    while normalized.startswith("./"):
+        normalized = normalized[2:]
+    normalized = normalized.rstrip("/")
+    return any(
+        normalized == prefix or normalized.startswith(f"{prefix}/")
+        for prefix in checkout_prefixes
+    )
 
 
 def validate_workflow_file(
@@ -804,15 +845,24 @@ def validate_workflow_file(
         if not isinstance(steps, list):
             continue
 
+        checkout_prefixes: set[str] = set()
         for step in steps:
             if not isinstance(step, dict):
                 continue
+            checkout_path = extract_checkout_path(step)
+            if checkout_path:
+                checkout_prefixes.add(checkout_path)
+
             step_wd = step.get("working-directory")
             if isinstance(step_wd, str):
                 dirs, resolvable = resolve_working_directories(step_wd, matrix)
                 if resolvable:
                     for d in dirs:
-                        if d and not (repo_root / d).is_dir():
+                        if (
+                            d
+                            and not (repo_root / d).is_dir()
+                            and not _is_under_checkout_prefix(d, checkout_prefixes)
+                        ):
                             findings.append(
                                 Finding(
                                     file=rel_file,
@@ -845,16 +895,17 @@ def validate_workflow_file(
                         continue
                     if not target.exists():
                         rel_target = target.relative_to(repo_root.resolve()).as_posix()
-                        findings.append(
-                            Finding(
-                                file=rel_file,
-                                rule="missing-script",
-                                message=(
-                                    f"Job '{job_id}' references missing local script "
-                                    f"'{rel_target}'."
-                                ),
+                        if not _is_under_checkout_prefix(rel_target, checkout_prefixes):
+                            findings.append(
+                                Finding(
+                                    file=rel_file,
+                                    rule="missing-script",
+                                    message=(
+                                        f"Job '{job_id}' references missing local script "
+                                        f"'{rel_target}'."
+                                    ),
+                                )
                             )
-                        )
                     elif target.is_file() and target.stat().st_size == 0:
                         rel_target = target.relative_to(repo_root.resolve()).as_posix()
                         findings.append(
