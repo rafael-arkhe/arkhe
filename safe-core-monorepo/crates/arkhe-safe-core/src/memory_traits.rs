@@ -111,6 +111,41 @@ pub trait AgentMemory: Send + Sync {
             .collect()
     }
 
+    /// Busca entradas em uma ou mais [`MemoryLayer`]s que correspondam a
+    /// qualquer consulta em `queries`, deduplicadas por chave e ordenadas por
+    /// relevância descendente.
+    ///
+    /// Retorna vazio se `limit == 0` ou `queries` estiver vazio. Se `layers`
+    /// for vazio, busca em todas as camadas. A implementação padrão delega
+    /// cada consulta a [`Self::search_by_layer`] e deduplica por `key` para
+    /// preservar compatibilidade com implementadores existentes.
+    async fn search_by_layer_any(
+        &self,
+        queries: &[&str],
+        layers: &[MemoryLayer],
+        limit: usize,
+    ) -> Vec<MemoryEntry> {
+        if limit == 0 || queries.is_empty() {
+            return Vec::new();
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut hits = Vec::new();
+        for query in queries {
+            for entry in self.search_by_layer(query, layers, limit).await {
+                if seen.insert(entry.key.clone()) {
+                    hits.push(entry);
+                }
+            }
+        }
+        hits.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        hits.truncate(limit);
+        hits
+    }
+
     /// Atualiza o `score` de relevância de uma entrada existente, limitado ao
     /// intervalo `[0.0, 1.0]`.
     ///
