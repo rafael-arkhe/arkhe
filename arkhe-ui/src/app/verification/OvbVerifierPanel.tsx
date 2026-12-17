@@ -380,6 +380,8 @@ export interface OvbVerifierPanelProps {
   verifyTimeoutMs?: number;
   /** Optional override for directory selection support detection (primarily for tests). */
   directorySelectionSupported?: boolean;
+  /** Optional async loader for the embedded demo.ovb fixture (defaults to dynamic import). */
+  loadDemoOvbBytes?: () => Promise<Uint8Array>;
 }
 
 export function OvbVerifierPanel({
