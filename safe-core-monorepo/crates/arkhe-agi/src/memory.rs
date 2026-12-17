@@ -159,14 +159,30 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
         query: &str,
         limit_per_layer: usize,
     ) -> RetrievedMemory {
+        let keywords = extract_keywords(query);
         let semantic = self
-            .search_layer_with_fallback(query, &[MemoryLayer::Semantic], limit_per_layer)
+            .search_layer_with_fallback_keywords(
+                query,
+                &keywords,
+                &[MemoryLayer::Semantic],
+                limit_per_layer,
+            )
             .await;
         let procedural = self
-            .search_layer_with_fallback(query, &[MemoryLayer::Procedural], limit_per_layer)
+            .search_layer_with_fallback_keywords(
+                query,
+                &keywords,
+                &[MemoryLayer::Procedural],
+                limit_per_layer,
+            )
             .await;
         let episodic = self
-            .search_layer_with_fallback(query, &[MemoryLayer::Episodic], limit_per_layer)
+            .search_layer_with_fallback_keywords(
+                query,
+                &keywords,
+                &[MemoryLayer::Episodic],
+                limit_per_layer,
+            )
             .await;
         RetrievedMemory {
             semantic,
@@ -425,6 +441,18 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
         layers: &[MemoryLayer],
         limit: usize,
     ) -> Vec<MemoryEntry> {
+        let keywords = extract_keywords(query);
+        self.search_layer_with_fallback_keywords(query, &keywords, layers, limit)
+            .await
+    }
+
+    async fn search_layer_with_fallback_keywords(
+        &self,
+        query: &str,
+        keywords: &[String],
+        layers: &[MemoryLayer],
+        limit: usize,
+    ) -> Vec<MemoryEntry> {
         if limit == 0 {
             return Vec::new();
         }
@@ -432,24 +460,16 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
         if !direct.is_empty() {
             return direct;
         }
-
-        // Keyword fallback for natural-language prompts that don't match verbatim.
-        let mut seen = HashSet::new();
-        let mut hits = Vec::new();
-        for token in extract_keywords(query) {
-            for entry in self.memory.search_by_layer(&token, layers, limit).await {
-                if seen.insert(entry.key.clone()) {
-                    hits.push(entry);
-                }
-            }
+        if keywords.is_empty() {
+            return Vec::new();
         }
-        hits.sort_by(|a, b| {
-            b.score
-                .partial_cmp(&a.score)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
-        hits.truncate(limit);
-        hits
+
+        // Fallback por palavras-chave em lote para prompts em linguagem natural
+        // que não correspondem literalmente.
+        let keyword_refs: Vec<&str> = keywords.iter().map(String::as_str).collect();
+        self.memory
+            .search_by_layer_any(&keyword_refs, layers, limit)
+            .await
     }
 }
 
@@ -581,5 +601,97 @@ mod tests {
 
         assert!(mem.get(&turn_key).await.unwrap().tainted);
         assert!(mem.get(&ep_key).await.unwrap().tainted);
+    }
+
+    #[tokio::test]
+    #[ignore = "benchmark de desempenho (execute com cargo test --release -p arkhe-agi -- --ignored --nocapture)"]
+    async fn bench_retrieve_for_planning_20k_entries_25_keywords() {
+        use std::time::Instant;
+
+        fn read_rss_kib() -> Option<u64> {
+            let status = std::fs::read_to_string("/proc/self/status").ok()?;
+            for line in status.lines() {
+                if let Some(rest) = line.strip_prefix("VmRSS:") {
+                    return rest.split_whitespace().next()?.parse::<u64>().ok();
+                }
+            }
+            None
+        }
+
+        let rss_before = read_rss_kib();
+        let mem = Arc::new(InMemoryAgentMemory::new());
+        let orchestrator = MemoryOrchestrator::new(Arc::clone(&mem));
+        let now = Utc::now();
+        let layers = [
+            MemoryLayer::Working,
+            MemoryLayer::Episodic,
+            MemoryLayer::Semantic,
+            MemoryLayer::Procedural,
+        ];
+
+        let total_entries: usize = 20_000;
+        let store_start = Instant::now();
+        for i in 0..total_entries {
+            let layer = layers[i % layers.len()];
+            let value = if i == 19_990 {
+                "Goal: calibrate coastal telemetry gateway | verified 60.0Hz signal stability"
+                    .to_string()
+            } else if i == 19_991 {
+                "Goal: audit regional pipeline | Workflow tools: fetch_url -> verify_telemetry"
+                    .to_string()
+            } else if i == 19_993 {
+                "Query: inspect anomalous drift on coastal telemetry gateway".to_string()
+            } else {
+                format!(
+                    "Historical record {i} covering sector_{} module_{} diagnostic baseline status nominal",
+                    i % 97,
+                    i % 53
+                )
+            };
+            mem.store(MemoryEntry {
+                key: format!("bench-entry-{i}"),
+                value,
+                score: ((i % 100) as f32) / 100.0,
+                layer,
+                timestamp: now,
+                tainted: false,
+            })
+            .await
+            .unwrap();
+        }
+        let store_total_us = store_start.elapsed().as_micros();
+        let store_avg_us = store_total_us as f64 / total_entries as f64;
+        let rss_after = read_rss_kib();
+
+        // Exactly 25 distinct keywords (>= 4 bytes each)
+        let prompt =
+            "regional investigate anomalous drift across coastal telemetry gateway clusters \
+                      during distributed synchronization cycles while validating upstream firewall \
+                      policies routing tables failover thresholds latency budgets recovery";
+        assert_eq!(extract_keywords(prompt).len(), 25);
+
+        // Warmup
+        let warmup = orchestrator.retrieve_for_planning(prompt, 5).await;
+        assert!(!warmup.semantic.is_empty());
+        assert!(!warmup.procedural.is_empty());
+        assert!(!warmup.episodic.is_empty());
+
+        let iterations = 15;
+        let mut samples_us = Vec::with_capacity(iterations);
+        for _ in 0..iterations {
+            let start = Instant::now();
+            let retrieved = orchestrator.retrieve_for_planning(prompt, 5).await;
+            samples_us.push(start.elapsed().as_micros());
+            assert!(!retrieved.semantic.is_empty());
+        }
+        samples_us.sort_unstable();
+        let median_us = samples_us[samples_us.len() / 2];
+
+        eprintln!(
+            "BENCH_RESULT entries={total_entries} keywords={} store_total_us={store_total_us} \
+             store_avg_us={store_avg_us:.3} retrieve_median_us={median_us} \
+             rss_before_kib={rss_before:?} rss_after_kib={rss_after:?}",
+            extract_keywords(prompt).len()
+        );
     }
 }
