@@ -7,7 +7,7 @@ publish = false
 [workspace]
 
 [dependencies]
-arkhe-l10n = { path = "../../../safe-core-monorepo/crates/arkhe-l10n" }
+arkhe-l10n = { git = "https://github.com/rafael-arkhe/arkhe-chain.git", rev = "bb2dbf17abc099a6e82a0a4f540906187760393b" }
 sigstore-verify = "=0.6.6"
 sigstore-trust-root = "=0.6.6"
 sigstore-types = "=0.6.6"
