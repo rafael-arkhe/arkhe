@@ -511,6 +511,7 @@ pub struct FormalVerificationGrpcService {
     trusted_cognition_signer: VerifyingKey,
     allowed_peers: Vec<String>,
     backend: LeanVerifierBackend,
+    runtime_adapter: Option<crate::runtime_adapter::ArkheRuntimeFederationAdapter>,
 }
 
 impl FormalVerificationGrpcService {
@@ -529,7 +530,26 @@ impl FormalVerificationGrpcService {
             trusted_cognition_signer,
             allowed_peers,
             backend,
+            runtime_adapter: None,
         }
+    }
+
+    /// Conecta opcionalmente o adaptador canônico [`crate::runtime_adapter::ArkheRuntimeFederationAdapter`].
+    #[must_use]
+    pub fn with_runtime_adapter(
+        mut self,
+        adapter: Option<crate::runtime_adapter::ArkheRuntimeFederationAdapter>,
+    ) -> Self {
+        self.runtime_adapter = adapter;
+        self
+    }
+
+    /// Retorna o adaptador canônico conectado ao `arkhe-runtime`, quando configurado.
+    #[must_use]
+    pub fn runtime_adapter(
+        &self,
+    ) -> Option<&crate::runtime_adapter::ArkheRuntimeFederationAdapter> {
+        self.runtime_adapter.as_ref()
     }
 
     /// Retorna a chave pública Ed25519 deste verificador formal.
