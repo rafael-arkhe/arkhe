@@ -2,6 +2,7 @@
 
 import { Grip, Landmark, LayoutGrid, ShieldCheck } from 'lucide-react';
 import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useLocale } from '../../i18n';
 import {
   type ArkheSurfaceId,
   DEFAULT_SURFACE_DESCRIPTIONS,
@@ -178,29 +179,26 @@ export function resolveMenuKeyTransition(
  * Arkhe-Intra Core, Arkhe Enterprise e Arkhe GovTech.
  */
 export function AppLauncher({ current, urls, copy }: AppLauncherProps) {
-  const resolvedCopy = useMemo(
-    () => resolveAppLauncherCopy(copy),
-    [
-      copy,
-      copy?.triggerLabel,
-      copy?.menuLabel,
-      copy?.heading,
-      copy?.surfaceDescriptions?.core,
-      copy?.surfaceDescriptions?.enterprise,
-      copy?.surfaceDescriptions?.govtech,
-    ],
-  );
+  const { catalog } = useLocale();
+  const triggerLabel = copy?.triggerLabel ?? catalog.shell.appLauncher.triggerAriaLabel;
+  const menuLabel = copy?.menuLabel ?? catalog.shell.appLauncher.menuAriaLabel;
+  const heading = copy?.heading ?? catalog.shell.appLauncher.menuHeading;
   const surfaces = useMemo(
-    () => getArkheSurfaces(urls, resolvedCopy.surfaceDescriptions),
+    () =>
+      getArkheSurfaces(urls, {
+        surfaces: catalog.surfaces,
+        descriptions: copy?.surfaceDescriptions,
+      }),
     [
       urls?.core,
       urls?.enterprise,
       urls?.govtech,
       urls,
-      resolvedCopy.surfaceDescriptions.core,
-      resolvedCopy.surfaceDescriptions.enterprise,
-      resolvedCopy.surfaceDescriptions.govtech,
-      resolvedCopy.surfaceDescriptions,
+      catalog.surfaces,
+      copy?.surfaceDescriptions?.core,
+      copy?.surfaceDescriptions?.enterprise,
+      copy?.surfaceDescriptions?.govtech,
+      copy?.surfaceDescriptions,
     ],
   );
   const currentIndex = Math.max(
@@ -214,6 +212,14 @@ export function AppLauncher({ current, urls, copy }: AppLauncherProps) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const itemRefs = useRef<Array<HTMLAnchorElement | null>>([]);
   const pendingFocusIndex = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (surfaces.length === 0) {
+      setOpen(false);
+      return;
+    }
+    setActiveIndex((previous) => Math.max(0, Math.min(previous, surfaces.length - 1)));
+  }, [surfaces.length]);
 
   useEffect(() => {
     if (!open || pendingFocusIndex.current === null) return;
@@ -295,7 +301,7 @@ export function AppLauncher({ current, urls, copy }: AppLauncherProps) {
         ref={triggerRef}
         type="button"
         className="arkhe-launcher-btn"
-        aria-label={resolvedCopy.triggerLabel}
+        aria-label={triggerLabel}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
@@ -309,10 +315,10 @@ export function AppLauncher({ current, urls, copy }: AppLauncherProps) {
           id={menuId}
           className="arkhe-launcher-menu"
           role="menu"
-          aria-label={resolvedCopy.menuLabel}
+          aria-label={menuLabel}
           onKeyDown={handleMenuKeyDown}
         >
-          <div className="arkhe-launcher-heading">{resolvedCopy.heading}</div>
+          <div className="arkhe-launcher-heading">{heading}</div>
           {surfaces.map((surface, index) => {
             const Icon = SURFACE_ICONS[surface.id];
             const isCurrent = surface.id === current;

@@ -4,15 +4,17 @@
 export const TAU = Object.freeze(['LEMMA', 'CONJECTURE', 'REFUTED', 'PENDING'] as const);
 export type Tau = (typeof TAU)[number];
 
+export type LayerId = 'L0' | 'L1' | 'L2' | 'L3' | 'L4' | 'L5' | 'L6' | 'L7' | 'L8' | 'L9';
+
 export interface LayerDefinition {
-  readonly id: string;
+  readonly id: LayerId;
   readonly name: string;
   readonly authority: boolean;
 }
 
 export interface LayerRow extends LayerDefinition {
   readonly tau: Tau;
-  readonly blockedBy: string | null;
+  readonly blockedBy: LayerId | null;
 }
 
 export type ProofStepStatus = 'pass' | 'fail' | 'pending' | 'skipped';
@@ -29,10 +31,19 @@ export type TriadKind = 'integrity' | 'authority' | 'availability';
 
 export type ProofVerdictStatus = 'Verified' | 'Rejected' | 'Incomplete';
 
-export type ProofVerdictReasonCode = 'refuted' | 'no-steps' | 'missing-steps';
+export type ProofVerdictReasonCode = 'step-failed' | 'no-steps' | 'steps-missing';
+
+export interface ProofVerdictReasonParams {
+  readonly stepId?: string;
+  readonly stepTitle?: string;
+  readonly missingIds?: readonly string[];
+  readonly missingTitles?: readonly string[];
+}
+
+export type ProofVerdictDetailCode = 'refuted' | 'no-steps' | 'missing-steps';
 
 export interface ProofVerdictReason {
-  readonly code: ProofVerdictReasonCode;
+  readonly code: ProofVerdictDetailCode;
   readonly stepIds: readonly string[];
 }
 
@@ -40,6 +51,8 @@ export interface ProofVerdictResult {
   readonly verdict: ProofVerdictStatus;
   readonly tau: Tau;
   readonly reason: string | null;
+  readonly reasonCode: ProofVerdictReasonCode | null;
+  readonly reasonParams: ProofVerdictReasonParams | null;
   readonly reasonDetail: ProofVerdictReason | null;
 }
 
@@ -56,9 +69,17 @@ export interface Evidence {
   readonly detail?: string;
 }
 
+export type GateReasonCode = 'evidence-missing' | 'incomplete' | 'refuted' | 'pending';
+
+export interface GateReasonParams {
+  readonly detail?: string;
+}
+
 export interface GateState {
   readonly enabled: boolean;
   readonly reason: string | null;
+  readonly reasonCode: GateReasonCode | null;
+  readonly reasonParams: GateReasonParams | null;
   readonly reasonDetail: GateReason | null;
 }
 
@@ -108,8 +129,8 @@ const DEFAULT_LAYER_NAMES: Readonly<Record<string, string>> = Object.freeze({
 export const DEFAULT_COCKPIT_COPY: Readonly<CockpitCopy> = Object.freeze({
   tauPrefix: 'τ:',
   tauLabels: Object.freeze({
-    LEMMA: 'Verificado',
-    CONJECTURE: 'Conjectura',
+    LEMMA: 'Comprovado',
+    CONJECTURE: 'Não comprovado',
     REFUTED: 'Refutado',
     PENDING: 'Pendente',
   }),
@@ -139,12 +160,15 @@ export const DEFAULT_COCKPIT_COPY: Readonly<CockpitCopy> = Object.freeze({
   },
   optionalStepLabel: 'opcional',
   formatGateReason: (reason: GateReason) => {
+    if (reason.detail === 'evidence-missing' && reason.kind === 'Incomplete') {
+      return 'Evidência ausente';
+    }
     const detail = reason.detail === 'evidence-missing' ? 'evidência ausente' : reason.detail;
     switch (reason.kind) {
       case 'Refuted':
-        return `Bloqueado por refutação: ${detail}`;
+        return `Evidência refutada: ${detail}`;
       case 'Pending':
-        return `Aguardando verificação: ${detail}`;
+        return `Evidência pendente: ${detail}`;
       case 'Incomplete':
         return `Evidência incompleta: ${detail}`;
     }
@@ -208,7 +232,7 @@ export function isTau(value: unknown): value is Tau {
  * estados ausentes ou desconhecidos são tratados como PENDING, nunca LEMMA.
  */
 export function cascade(states: Record<string, unknown> = {}): LayerRow[] {
-  let blockedBy: string | null = null;
+  let blockedBy: LayerId | null = null;
   return LAYERS.map((layer) => {
     const raw = states[layer.id];
     const tau: Tau = isTau(raw) ? raw : 'PENDING';
@@ -235,6 +259,11 @@ export function proofVerdict(steps: readonly ProofStep[] = []): ProofVerdictResu
       verdict: 'Rejected',
       tau: 'REFUTED',
       reason: `Refuted{${failed.id}}`,
+      reasonCode: 'step-failed',
+      reasonParams: {
+        stepId: failed.id,
+        stepTitle: failed.title,
+      },
       reasonDetail: { code: 'refuted', stepIds: [failed.id] },
     };
   }
@@ -246,19 +275,34 @@ export function proofVerdict(steps: readonly ProofStep[] = []): ProofVerdictResu
       verdict: 'Incomplete',
       tau: 'CONJECTURE',
       reason: 'Incomplete{no-steps}',
+      reasonCode: 'no-steps',
+      reasonParams: null,
       reasonDetail: { code: 'no-steps', stepIds: [] },
     };
   }
   if (missing.length > 0) {
-    const ids = missing.map((s) => s.id);
+    const missingIds = missing.map((s) => s.id);
+    const missingTitles = missing.map((s) => s.title);
     return {
       verdict: 'Incomplete',
       tau: 'CONJECTURE',
-      reason: `Incomplete{${ids.join(',')}}`,
-      reasonDetail: { code: 'missing-steps', stepIds: ids },
+      reason: `Incomplete{${missingIds.join(',')}}`,
+      reasonCode: 'steps-missing',
+      reasonParams: {
+        missingIds,
+        missingTitles,
+      },
+      reasonDetail: { code: 'missing-steps', stepIds: missingIds },
     };
   }
-  return { verdict: 'Verified', tau: 'LEMMA', reason: null, reasonDetail: null };
+  return {
+    verdict: 'Verified',
+    tau: 'LEMMA',
+    reason: null,
+    reasonCode: null,
+    reasonParams: null,
+    reasonDetail: null,
+  };
 }
 
 const BLOCK_KINDS: readonly GateBlockKind[] = ['Incomplete', 'Refuted', 'Pending'];
@@ -267,20 +311,37 @@ function isGateBlockKind(value: unknown): value is GateBlockKind {
   return typeof value === 'string' && (BLOCK_KINDS as readonly string[]).includes(value);
 }
 
+const BLOCK_KIND_REASON_CODE: Record<GateBlockKind, Exclude<GateReasonCode, 'evidence-missing'>> = {
+  Incomplete: 'incomplete',
+  Refuted: 'refuted',
+  Pending: 'pending',
+};
+
 /**
  * Gate de ação. Somente `{ ok: true }` habilita; qualquer outro caso produz
  * bloqueio tipado. Não há parâmetro de bypass por design.
  */
 export function gateState(evidence: Evidence | null | undefined): GateState {
   if (evidence && evidence.ok === true) {
-    return { enabled: true, reason: null, reasonDetail: null };
+    return {
+      enabled: true,
+      reason: null,
+      reasonCode: null,
+      reasonParams: null,
+      reasonDetail: null,
+    };
   }
   const kind: GateBlockKind = isGateBlockKind(evidence?.kind) ? evidence.kind : 'Incomplete';
-  const detail =
-    typeof evidence?.detail === 'string' && evidence.detail ? evidence.detail : 'evidence-missing';
+  const rawDetail =
+    typeof evidence?.detail === 'string' && evidence.detail.trim() ? evidence.detail.trim() : null;
+  const detail = rawDetail ?? 'evidence-missing';
+  const reasonCode: GateReasonCode =
+    !rawDetail && kind === 'Incomplete' ? 'evidence-missing' : BLOCK_KIND_REASON_CODE[kind];
   return {
     enabled: false,
     reason: `${kind}{${detail}}`,
+    reasonCode,
+    reasonParams: rawDetail ? { detail: rawDetail } : null,
     reasonDetail: { kind, detail },
   };
 }
