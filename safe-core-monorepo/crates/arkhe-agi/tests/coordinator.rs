@@ -1384,6 +1384,173 @@ async fn memory_persistence_redacts_poisoned_turn_outputs_and_eval_feedback() {
     }
 }
 
+#[tokio::test]
+async fn retrieve_for_planning_sublinear_fallback_and_overwrite_consistency() {
+    use arkhe_agi::memory::MemoryOrchestrator;
+    use chrono::Utc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountingMemory {
+        inner: InMemoryAgentMemory,
+        search_by_layer_calls: AtomicUsize,
+        search_by_layer_any_calls: AtomicUsize,
+    }
+
+    impl CountingMemory {
+        fn new() -> Self {
+            Self {
+                inner: InMemoryAgentMemory::new(),
+                search_by_layer_calls: AtomicUsize::new(0),
+                search_by_layer_any_calls: AtomicUsize::new(0),
+            }
+        }
+
+        fn reset_counts(&self) {
+            self.search_by_layer_calls.store(0, Ordering::SeqCst);
+            self.search_by_layer_any_calls.store(0, Ordering::SeqCst);
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl AgentMemory for CountingMemory {
+        async fn store(&self, entry: MemoryEntry) -> Result<(), String> {
+            self.inner.store(entry).await
+        }
+
+        async fn get(&self, key: &str) -> Option<MemoryEntry> {
+            self.inner.get(key).await
+        }
+
+        async fn search(&self, query: &str, limit: usize) -> Vec<MemoryEntry> {
+            self.inner.search(query, limit).await
+        }
+
+        async fn search_by_layer(
+            &self,
+            query: &str,
+            layers: &[MemoryLayer],
+            limit: usize,
+        ) -> Vec<MemoryEntry> {
+            self.search_by_layer_calls.fetch_add(1, Ordering::SeqCst);
+            self.inner.search_by_layer(query, layers, limit).await
+        }
+
+        async fn search_by_layer_any(
+            &self,
+            queries: &[&str],
+            layers: &[MemoryLayer],
+            limit: usize,
+        ) -> Vec<MemoryEntry> {
+            self.search_by_layer_any_calls
+                .fetch_add(1, Ordering::SeqCst);
+            self.inner.search_by_layer_any(queries, layers, limit).await
+        }
+
+        async fn update_score(&self, key: &str, new_score: f32) -> Result<(), String> {
+            self.inner.update_score(key, new_score).await
+        }
+    }
+
+    let memory = Arc::new(CountingMemory::new());
+    let orchestrator = MemoryOrchestrator::new(Arc::clone(&memory));
+    let now = Utc::now();
+
+    // Popula entradas iniciais incluindo uma chave que será sobrescrita com mudança de camada.
+    memory
+        .store(MemoryEntry {
+            key: "sem-overwrite".into(),
+            value: "obsolete_alpha legacy_marker fact".into(),
+            score: 0.95,
+            layer: MemoryLayer::Semantic,
+            timestamp: now,
+            tainted: false,
+        })
+        .await
+        .unwrap();
+    memory
+        .store(MemoryEntry {
+            key: "sem-overwrite".into(),
+            value: "coastal telemetry gateway calibrated at 60.0Hz".into(),
+            score: 0.92,
+            layer: MemoryLayer::Semantic,
+            timestamp: now,
+            tainted: false,
+        })
+        .await
+        .unwrap();
+    memory
+        .store(MemoryEntry {
+            key: "proc-1".into(),
+            value: "Workflow tools: fetch_url -> verify_telemetry".into(),
+            score: 0.88,
+            layer: MemoryLayer::Procedural,
+            timestamp: now,
+            tainted: false,
+        })
+        .await
+        .unwrap();
+    memory
+        .store(MemoryEntry {
+            key: "ep-1".into(),
+            value: "Query: inspect anomalous drift on coastal telemetry".into(),
+            score: 0.85,
+            layer: MemoryLayer::Episodic,
+            timestamp: now,
+            tainted: false,
+        })
+        .await
+        .unwrap();
+
+    // Prompt natural com 20 palavras-chave distintas (>= 4 bytes cada).
+    let prompt_20_keywords =
+        "investigate anomalous drift across coastal telemetry gateway clusters \
+                              during distributed synchronization cycles while validating upstream \
+                              firewall policies routing tables failover";
+    memory.reset_counts();
+    let retrieved = orchestrator
+        .retrieve_for_planning(prompt_20_keywords, 5)
+        .await;
+
+    // 3 camadas (Semantic, Procedural, Episodic): no máximo 1 chamada direta
+    // (search_by_layer) e 1 chamada de fallback em lote (search_by_layer_any) por camada.
+    assert_eq!(
+        memory.search_by_layer_calls.load(Ordering::SeqCst),
+        3,
+        "cada camada deve fazer exatamente 1 consulta direta search_by_layer"
+    );
+    assert_eq!(
+        memory.search_by_layer_any_calls.load(Ordering::SeqCst),
+        3,
+        "cada camada deve fazer no máximo 1 chamada de fallback search_by_layer_any em lote"
+    );
+    assert_eq!(retrieved.semantic.len(), 1);
+    assert_eq!(retrieved.semantic[0].key, "sem-overwrite");
+    assert_eq!(retrieved.episodic.len(), 1);
+    assert_eq!(retrieved.episodic[0].key, "ep-1");
+
+    // Tokens obsoletos da entrada sobrescrita não podem mais corresponder.
+    let stale = orchestrator
+        .retrieve_for_planning("obsolete_alpha legacy_marker", 5)
+        .await;
+    assert!(
+        stale.semantic.is_empty(),
+        "tokens antigos de entrada sobrescrita não devem permanecer no índice invertido"
+    );
+
+    // Consultas com pontuação/substring exata continuam funcionando.
+    let hz_hits = memory
+        .search_by_layer("60.0Hz", &[MemoryLayer::Semantic], 5)
+        .await;
+    assert_eq!(hz_hits.len(), 1);
+    assert_eq!(hz_hits[0].key, "sem-overwrite");
+
+    let tool_hits = memory
+        .search_by_layer("fetch_url", &[MemoryLayer::Procedural], 5)
+        .await;
+    assert_eq!(tool_hits.len(), 1);
+    assert_eq!(tool_hits[0].key, "proc-1");
+}
+
 #[cfg(feature = "real-inference-smoke")]
 #[tokio::test]
 async fn real_inference_backend_smoke_test() {
