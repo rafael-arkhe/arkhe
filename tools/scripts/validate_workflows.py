@@ -502,6 +502,225 @@ def validate_path_filters(
     return findings
 
 
+NONEXISTENT_PATH_FINDING_RE = re.compile(
+    r"^Trigger '(push|pull_request)\.paths' watches nonexistent path '([^']+)'"
+)
+MISSING_CARGO_DEP_FINDING_RE = re.compile(
+    r"^Trigger '(push|pull_request)\.paths' omits local Cargo dependency '([^']+)'"
+)
+TOP_LEVEL_ON_RE = re.compile(r"""^["']?on["']?\s*:\s*(?:#.*)?$""")
+TRIGGER_KEY_RE = re.compile(r"^(\s*)(push|pull_request)\s*:\s*(?:#.*)?$")
+PATHS_KEY_RE = re.compile(r"^(\s*)paths\s*:\s*(?:#.*)?$")
+YAML_LIST_ITEM_RE = re.compile(r"^(\s*)-\s+(.*)$")
+
+
+def _parse_yaml_list_item(line: str) -> str | None:
+    try:
+        parsed = yaml.safe_load(line.strip())
+    except yaml.YAMLError:
+        return None
+    if isinstance(parsed, list) and len(parsed) == 1 and isinstance(parsed[0], str):
+        return parsed[0]
+    return None
+
+
+def _detect_quote_char(item_lines: list[str]) -> str:
+    single_count = 0
+    double_count = 0
+    for line in item_lines:
+        match = YAML_LIST_ITEM_RE.match(line)
+        if not match:
+            continue
+        val = match.group(2).lstrip()
+        if val.startswith("'"):
+            single_count += 1
+        elif val.startswith('"'):
+            double_count += 1
+    return "'" if single_count > double_count else '"'
+
+
+def _patch_paths_blocks(
+    text: str,
+    removals: dict[str, set[str]],
+    additions: dict[str, set[str]],
+) -> str:
+    newline = "\r\n" if "\r\n" in text else "\n"
+    had_trailing_newline = text.endswith("\n")
+    lines = text.splitlines()
+
+    # Locate top-level `on:` block.
+    on_start: int | None = None
+    for idx, line in enumerate(lines):
+        if TOP_LEVEL_ON_RE.match(line):
+            on_start = idx
+            break
+    if on_start is None:
+        return text
+
+    on_end = len(lines)
+    for idx in range(on_start + 1, len(lines)):
+        stripped = lines[idx].strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if len(lines[idx]) - len(lines[idx].lstrip(" ")) == 0:
+            on_end = idx
+            break
+
+    edits: list[tuple[int, int, list[str]]] = []
+    idx = on_start + 1
+    while idx < on_end:
+        t_match = TRIGGER_KEY_RE.match(lines[idx])
+        if not t_match:
+            idx += 1
+            continue
+        trigger_indent = len(t_match.group(1))
+        trigger_name = t_match.group(2)
+
+        # Determine end of this trigger block.
+        trig_end = on_end
+        for k in range(idx + 1, on_end):
+            stripped = lines[k].strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            indent = len(lines[k]) - len(lines[k].lstrip(" "))
+            if indent <= trigger_indent:
+                trig_end = k
+                break
+
+        trigger_removals = removals.get(trigger_name, set())
+        trigger_additions = additions.get(trigger_name, set())
+        if trigger_removals or trigger_additions:
+            for k in range(idx + 1, trig_end):
+                p_match = PATHS_KEY_RE.match(lines[k])
+                if not p_match:
+                    continue
+                paths_indent = len(p_match.group(1))
+                if paths_indent <= trigger_indent:
+                    continue
+
+                item_indices: list[int] = []
+                for m in range(k + 1, trig_end):
+                    stripped = lines[m].strip()
+                    if not stripped or stripped.startswith("#"):
+                        continue
+                    item_match = YAML_LIST_ITEM_RE.match(lines[m])
+                    if item_match and len(item_match.group(1)) >= paths_indent:
+                        item_indices.append(m)
+                    else:
+                        break
+
+                block_start = k + 1
+                block_end = (item_indices[-1] + 1) if item_indices else block_start
+                existing_item_lines = [lines[m] for m in item_indices]
+
+                item_indent = " " * (paths_indent + 2)
+                if existing_item_lines:
+                    first_item_match = YAML_LIST_ITEM_RE.match(existing_item_lines[0])
+                    if first_item_match:
+                        item_indent = first_item_match.group(1)
+                quote_char = _detect_quote_char(existing_item_lines)
+
+                new_block: list[str] = []
+                remaining_values: set[str] = set()
+                for m in range(block_start, block_end):
+                    line = lines[m]
+                    if m in item_indices:
+                        val = _parse_yaml_list_item(line)
+                        if val is not None and val in trigger_removals:
+                            continue
+                        if val is not None:
+                            remaining_values.add(val)
+                    new_block.append(line)
+
+                for glob in sorted(trigger_additions - remaining_values):
+                    new_block.append(f"{item_indent}- {quote_char}{glob}{quote_char}")
+
+                edits.append((block_start, block_end, new_block))
+                break
+
+        idx = trig_end
+
+    if not edits:
+        return text
+
+    new_lines = list(lines)
+    for start, end, replacement in reversed(edits):
+        new_lines[start:end] = replacement
+
+    result = newline.join(new_lines)
+    if had_trailing_newline:
+        result += newline
+    return result
+
+
+def fix_workflow_path_filters(
+    repo_root: Path,
+    wf_path: Path,
+    cargo_graph: CargoGraph | None = None,
+) -> bool:
+    """Remove nonexistent watched paths and add missing local Cargo path dependencies."""
+    raw_bytes = wf_path.read_bytes()
+    if len(raw_bytes) == 0:
+        return False
+    try:
+        original_text = raw_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    if not original_text.strip():
+        return False
+
+    loader = DuplicateKeySafeLoader(original_text)
+    try:
+        data = loader.get_single_data()
+    except yaml.YAMLError:
+        return False
+    finally:
+        loader.dispose()
+
+    if not isinstance(data, dict) or loader.duplicate_keys:
+        return False
+
+    if cargo_graph is None:
+        cargo_graph = load_cargo_graph(repo_root)
+
+    rel_file = wf_path.relative_to(repo_root).as_posix()
+    findings = validate_path_filters(repo_root, rel_file, data, cargo_graph)
+
+    removals: dict[str, set[str]] = {}
+    additions: dict[str, set[str]] = {}
+    for finding in findings:
+        if finding.rule == "nonexistent-watched-path":
+            match = NONEXISTENT_PATH_FINDING_RE.match(finding.message)
+            if match:
+                removals.setdefault(match.group(1), set()).add(match.group(2))
+        elif finding.rule == "missing-cargo-path-dependency":
+            match = MISSING_CARGO_DEP_FINDING_RE.match(finding.message)
+            if match:
+                additions.setdefault(match.group(1), set()).add(match.group(2))
+
+    if not removals and not additions:
+        return False
+
+    patched_text = _patch_paths_blocks(original_text, removals, additions)
+    if patched_text == original_text:
+        return False
+
+    # Re-parse with DuplicateKeySafeLoader to guarantee valid YAML before writing.
+    verify_loader = DuplicateKeySafeLoader(patched_text)
+    try:
+        reparsed = verify_loader.get_single_data()
+    except yaml.YAMLError as exc:
+        raise ValueError(f"Patched YAML for '{rel_file}' failed to parse: {exc}") from exc
+    finally:
+        verify_loader.dispose()
+
+    if not isinstance(reparsed, dict) or verify_loader.duplicate_keys:
+        raise ValueError(f"Patched YAML for '{rel_file}' is invalid or introduced duplicate keys.")
+
+    wf_path.write_text(patched_text, encoding="utf-8")
+    return True
+
+
 @dataclass(frozen=True)
 class Finding:
     file: str
@@ -678,6 +897,39 @@ def extract_script_candidates(run_block: str) -> list[tuple[str | None, str]]:
     return results
 
 
+def extract_checkout_path(step: dict[str, Any]) -> str | None:
+    """Return the normalized static relative `with.path` for an `actions/checkout` step."""
+    if not isinstance(step, dict):
+        return None
+    uses = step.get("uses")
+    if not isinstance(uses, str):
+        return None
+    if not uses.strip().lower().startswith("actions/checkout@"):
+        return None
+    with_block = step.get("with")
+    if not isinstance(with_block, dict):
+        return None
+    raw_path = with_block.get("path")
+    if not isinstance(raw_path, str):
+        return None
+    cleaned = _strip_dot_slash(raw_path).rstrip("/")
+    if not cleaned or cleaned == ".":
+        return None
+    if is_dynamic(cleaned) or cleaned.startswith(("/", "~", "../")) or cleaned == "..":
+        return None
+    normalized = Path(cleaned).as_posix()
+    if not normalized or normalized == "." or normalized.startswith(".."):
+        return None
+    return normalized
+
+
+def _is_under_checkout_path(rel_path: str, checkout_paths: set[str]) -> bool:
+    if not checkout_paths:
+        return False
+    norm = _strip_dot_slash(rel_path).rstrip("/")
+    return any(norm == prefix or norm.startswith(prefix + "/") for prefix in checkout_paths)
+
+
 def validate_workflow_file(
     repo_root: Path,
     wf_path: Path,
@@ -799,15 +1051,24 @@ def validate_workflow_file(
         if not isinstance(steps, list):
             continue
 
+        checkout_paths: set[str] = set()
         for step in steps:
             if not isinstance(step, dict):
                 continue
+            checkout_path = extract_checkout_path(step)
+            if checkout_path:
+                checkout_paths.add(checkout_path)
+
             step_wd = step.get("working-directory")
             if isinstance(step_wd, str):
                 dirs, resolvable = resolve_working_directories(step_wd, matrix)
                 if resolvable:
                     for d in dirs:
-                        if d and not (repo_root / d).is_dir():
+                        if (
+                            d
+                            and not _is_under_checkout_path(d, checkout_paths)
+                            and not (repo_root / d).is_dir()
+                        ):
                             findings.append(
                                 Finding(
                                     file=rel_file,
@@ -840,6 +1101,8 @@ def validate_workflow_file(
                         continue
                     if not target.exists():
                         rel_target = target.relative_to(repo_root.resolve()).as_posix()
+                        if _is_under_checkout_path(rel_target, checkout_paths):
+                            continue
                         findings.append(
                             Finding(
                                 file=rel_file,
@@ -1093,6 +1356,14 @@ def main() -> int:
         help="Update the baseline file with current findings and exit 0",
     )
     parser.add_argument(
+        "--fix-paths",
+        action="store_true",
+        help=(
+            "Automatically prune nonexistent watched paths and insert missing local Cargo "
+            "path dependencies into workflow path filters"
+        ),
+    )
+    parser.add_argument(
         "--strict-files",
         nargs="*",
         default=[],
@@ -1143,6 +1414,20 @@ def main() -> int:
     )
 
     cargo_graph = load_cargo_graph(repo_root)
+
+    if args.fix_paths:
+        modified_files: list[str] = []
+        for wf in workflow_files:
+            if fix_workflow_path_filters(repo_root, wf, cargo_graph=cargo_graph):
+                modified_files.append(wf.relative_to(repo_root).as_posix())
+        if modified_files:
+            print(f"Updated path filters in {len(modified_files)} workflow file(s):")
+            for rel_wf in modified_files:
+                print(f"  FIXED {rel_wf}")
+        else:
+            print("All workflow path filters are already up to date.")
+        return 0
+
     all_findings: list[Finding] = []
     for wf in workflow_files:
         all_findings.extend(validate_workflow_file(repo_root, wf, cargo_graph=cargo_graph))

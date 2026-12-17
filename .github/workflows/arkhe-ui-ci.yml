@@ -235,13 +235,15 @@ jobs:
           CRATE_VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
           ARTIFACT_NAME="arkhe-verify-wasm-pkg-web-${CRATE_VERSION}-wb${WASM_BINDGEN_VERSION}.tar.gz"
           OUT_DIR="arkhe-ui/dist-wasm-release"
+          STAGE_DIR="$(mktemp -d)"
+          trap 'rm -rf "${STAGE_DIR}"' EXIT
+          mkdir -p "${STAGE_DIR}/pkg-web"
+          cp arkhe-ui/packages/verify-wasm/dist/arkhe_verify_wasm* "${STAGE_DIR}/pkg-web/"
           rm -rf "${OUT_DIR}"
           mkdir -p "${OUT_DIR}"
           tar -czf "${OUT_DIR}/${ARTIFACT_NAME}" \
-            --exclude='.build-meta.json' \
-            -C arkhe-ui/packages/verify-wasm \
-            --transform 's,^dist,pkg-web,' \
-            dist
+            -C "${STAGE_DIR}" \
+            pkg-web
           (
             cd "${OUT_DIR}"
             sha256sum "${ARTIFACT_NAME}" > "${ARTIFACT_NAME}.sha256"
