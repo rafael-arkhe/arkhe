@@ -160,6 +160,7 @@ export function GgufWorkbenchView({
   onClearModels,
   defaultTrustRootJson,
   verifyApi = null,
+  wasmLoading = false,
   onOpenTrustRoots,
   isNativeAvailable,
 }: GgufWorkbenchViewProps) {
@@ -868,6 +869,7 @@ export function GgufWorkbenchView({
 
                     <ActiveTrustRootStrip
                       verifyApi={verifyApi}
+                      wasmLoading={wasmLoading}
                       onOpenTrustRoots={onOpenTrustRoots}
                       fallbackTrustRootJson={effectiveTrustRootJson}
                       testIdPrefix="gguf-active-trust-root"
