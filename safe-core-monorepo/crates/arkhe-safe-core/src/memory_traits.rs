@@ -111,6 +111,41 @@ pub trait AgentMemory: Send + Sync {
             .collect()
     }
 
+    /// Busca entradas em uma ou mais [`MemoryLayer`]s que correspondam a
+    /// qualquer consulta em `queries`, ordenadas por relevância descendente e
+    /// deduplicadas por chave.
+    ///
+    /// Se `queries` for vazio ou `limit == 0`, retorna vetor vazio.
+    /// Se `layers` for vazio, busca em todas as camadas. A implementação padrão
+    /// delega para [`Self::search_by_layer`] por consulta para preservar
+    /// compatibilidade com implementadores existentes.
+    async fn search_by_layer_any(
+        &self,
+        queries: &[&str],
+        layers: &[MemoryLayer],
+        limit: usize,
+    ) -> Vec<MemoryEntry> {
+        if limit == 0 || queries.is_empty() {
+            return Vec::new();
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut hits = Vec::new();
+        for query in queries {
+            for entry in self.search_by_layer(query, layers, limit).await {
+                if seen.insert(entry.key.clone()) {
+                    hits.push(entry);
+                }
+            }
+        }
+        hits.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        hits.truncate(limit);
+        hits
+    }
+
     /// Atualiza o `score` de relevância de uma entrada existente, limitado ao
     /// intervalo `[0.0, 1.0]`.
     ///
@@ -335,5 +370,50 @@ mod tests {
         assert_eq!(mem.get("s1").await.unwrap().score, 1.0);
 
         assert!(mem.update_score("missing", 0.5).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn search_by_layer_any_deduplicates_orders_and_filters_layers() {
+        let mem = InMemoryAgentMemory::new();
+        mem.store(entry_in_layer(
+            "s1",
+            "climate telemetry report",
+            0.7,
+            MemoryLayer::Semantic,
+        ))
+        .await
+        .unwrap();
+        mem.store(entry_in_layer(
+            "s2",
+            "telemetry gateway status",
+            0.9,
+            MemoryLayer::Semantic,
+        ))
+        .await
+        .unwrap();
+        mem.store(entry_in_layer(
+            "p1",
+            "climate playbook",
+            0.95,
+            MemoryLayer::Procedural,
+        ))
+        .await
+        .unwrap();
+
+        let hits = mem
+            .search_by_layer_any(&["climate", "telemetry"], &[MemoryLayer::Semantic], 10)
+            .await;
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].key, "s2");
+        assert_eq!(hits[1].key, "s1");
+
+        assert!(mem
+            .search_by_layer_any(&[], &[MemoryLayer::Semantic], 10)
+            .await
+            .is_empty());
+        assert!(mem
+            .search_by_layer_any(&["climate"], &[MemoryLayer::Semantic], 0)
+            .await
+            .is_empty());
     }
 }
