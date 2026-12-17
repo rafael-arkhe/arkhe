@@ -236,6 +236,106 @@ class TestAuditGuardrailsCargoAndConflicts(unittest.TestCase):
             self.assertTrue(report["checks"]["validate_toml"])
             self.assertTrue(report["checks"]["validate_conflict_markers"])
 
+    def test_rejects_stale_patch_version_in_cargo_lock(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(
+                root / "safe-core-monorepo" / "crates" / "arkhe-pqc-core" / "Cargo.toml",
+                '[package]\nname = "arkhe-pqc-core"\nversion = "0.2.0"\n',
+            )
+            _write(
+                root / "safe-core-monorepo" / "crates" / "arkhe-mmr" / "Cargo.toml",
+                '[package]\nname = "arkhe-mmr"\nversion = "0.3.0"\n',
+            )
+            _write(
+                root / "verification" / "arkhe-proof-release" / "Cargo.toml",
+                "\n".join(
+                    [
+                        "[package]",
+                        'name = "arkhe-proof-release"',
+                        'version = "0.1.0"',
+                        "",
+                        '[patch."https://github.com/rafael-arkhe/arkhe"]',
+                        'arkhe-pqc-core = { path = "../../safe-core-monorepo/crates/arkhe-pqc-core" }',
+                        'arkhe-mmr = { path = "../../safe-core-monorepo/crates/arkhe-mmr" }',
+                        "",
+                    ]
+                ),
+            )
+            lock_path = root / "verification" / "arkhe-proof-release" / "Cargo.lock"
+            _write(
+                lock_path,
+                "\n".join(
+                    [
+                        "version = 4",
+                        "",
+                        "[[package]]",
+                        'name = "arkhe-mmr"',
+                        'version = "0.2.0"',
+                        'source = "git+https://github.com/rafael-arkhe/arkhe?rev=04dacb30#04dacb30"',
+                        "",
+                        "[[package]]",
+                        'name = "arkhe-pqc-core"',
+                        'version = "0.1.0"',
+                        "",
+                    ]
+                ),
+            )
+
+            findings = audit.validate_cargo_patch_lockfiles(root)
+            self.assertEqual(len(findings), 1)
+            self.assertEqual(findings[0].category, "toml-preflight")
+            self.assertEqual(findings[0].file, "verification/arkhe-proof-release/Cargo.lock")
+            self.assertEqual(findings[0].line, 10)
+            self.assertIn("arkhe-pqc-core", findings[0].message)
+            self.assertIn("0.1.0", findings[0].message)
+            self.assertIn("0.2.0", findings[0].message)
+
+            rc_stale = audit.main(
+                [
+                    "--repo-root",
+                    str(root),
+                    "--validate-precommit",
+                    "false",
+                    "--enforce-sha-pins",
+                    "false",
+                    "--validate-agents-jobs",
+                    "false",
+                    "--validate-ci-parity",
+                    "false",
+                    "--validate-lint-coverage",
+                    "false",
+                ]
+            )
+            self.assertEqual(rc_stale, 1)
+
+            # Updating Cargo.lock to 0.2.0 clears the finding while keeping unused git patch skipped.
+            _write(
+                lock_path,
+                lock_path.read_text(encoding="utf-8").replace(
+                    'version = "0.1.0"', 'version = "0.2.0"'
+                ),
+            )
+            self.assertEqual(audit.validate_cargo_patch_lockfiles(root), [])
+
+            rc_aligned = audit.main(
+                [
+                    "--repo-root",
+                    str(root),
+                    "--validate-precommit",
+                    "false",
+                    "--enforce-sha-pins",
+                    "false",
+                    "--validate-agents-jobs",
+                    "false",
+                    "--validate-ci-parity",
+                    "false",
+                    "--validate-lint-coverage",
+                    "false",
+                ]
+            )
+            self.assertEqual(rc_aligned, 0)
+
 
 class TestAuditGuardrailsCiLocalParity(unittest.TestCase):
     def _setup_repo(
