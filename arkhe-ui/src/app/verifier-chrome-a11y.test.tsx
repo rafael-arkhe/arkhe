@@ -275,12 +275,15 @@ describe('Verifier chrome CSS Modules, WCAG AA contrast & axe-core accessibility
 
       expect(staleCardBlock).toBeDefined();
       expect(staleCardBlock?.body).not.toMatch(/\bopacity\s*:/);
+      expect(staleCardBlock?.body).toMatch(/border-style:\s*dashed/);
       expect(staleCardBlock?.body).toMatch(/var\(\s*--border-stale\s*\)/);
       expect(staleCardBlock?.body).toMatch(/var\(\s*--surface-stale\s*\)/);
+      expect(staleCardBlock?.body).not.toMatch(/--palette-|#[0-9a-f]{3,8}\b/i);
 
       expect(staleGgufBodyBlock).toBeDefined();
       expect(staleGgufBodyBlock?.body).not.toMatch(/\bopacity\s*:/);
       expect(staleGgufBodyBlock?.body).toMatch(/var\(\s*--surface-stale\s*\)/);
+      expect(staleGgufBodyBlock?.body).not.toMatch(/--palette-|#[0-9a-f]{3,8}\b/i);
 
       expect(VERIFIER_CSS).not.toMatch(/\.ovb-trust-root-strip__secondary-btn\b/);
       expect(VERIFIER_CSS).not.toMatch(/\.gguf-verdict-card__reverify-btn\b/);
@@ -295,6 +298,8 @@ describe('Verifier chrome CSS Modules, WCAG AA contrast & axe-core accessibility
         const checks: Array<readonly [string, string, string, number]> = [
           ['--border-stale on --panel', '--border-stale', '--panel', 3],
           ['--border-stale on --surface', '--border-stale', '--surface', 3],
+          ['--text-primary on --surface-stale', '--text-primary', '--surface-stale', 4.5],
+          ['--text-secondary on --surface-stale', '--text-secondary', '--surface-stale', 4.5],
           ['--text-muted on --surface-stale', '--text-muted', '--surface-stale', 5.9],
           ['--border-control on --panel', '--border-control', '--panel', 3.67],
           ['--border-control on --control', '--border-control', '--control', 3.08],
@@ -305,6 +310,7 @@ describe('Verifier chrome CSS Modules, WCAG AA contrast & axe-core accessibility
             3.28,
           ],
           ['--text-primary on --control', '--text-primary', '--control', 14.27],
+          ['--text-primary on --control-strong', '--text-primary', '--control-strong', 4.5],
         ];
 
         for (const [label, fgToken, bgToken, minimum] of checks) {
