@@ -502,6 +502,15 @@ def validate_path_filters(
     return findings
 
 
+def fix_workflow_path_filters(
+    repo_root: Path,
+    wf_path: Path,
+    cargo_graph: CargoGraph | None = None,
+) -> bool:
+    """Remove nonexistent watched paths and add missing local Cargo path dependencies."""
+    raise NotImplementedError("fix_workflow_path_filters is not implemented yet")
+
+
 @dataclass(frozen=True)
 class Finding:
     file: str
@@ -676,6 +685,11 @@ def extract_script_candidates(run_block: str) -> list[tuple[str | None, str]]:
                     results.append((current_cd, cmd))
 
     return results
+
+
+def extract_checkout_path(step: dict[str, Any]) -> str | None:
+    """Return the normalized static relative `with.path` for an `actions/checkout` step."""
+    raise NotImplementedError("extract_checkout_path is not implemented yet")
 
 
 def validate_workflow_file(
@@ -1091,6 +1105,14 @@ def main() -> int:
         "--update-baseline",
         action="store_true",
         help="Update the baseline file with current findings and exit 0",
+    )
+    parser.add_argument(
+        "--fix-paths",
+        action="store_true",
+        help=(
+            "Automatically prune nonexistent watched paths and insert missing local Cargo "
+            "path dependencies into workflow path filters"
+        ),
     )
     parser.add_argument(
         "--strict-files",
