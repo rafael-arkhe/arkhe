@@ -8,7 +8,6 @@ on:
       - "scripts/generate_proof_release_conformance_audit.py"
       - "tests/test_proof_release_conformance_audit.py"
       - "verification/arkhe-proof-release/**"
-      - "safe-core-monorepo/crates/arkhe-l10n/**"
       - "safe-core-monorepo/crates/arkhe-mmr/**"
       - "safe-core-monorepo/crates/arkhe-pqc-core/**"
       - "safe-core-monorepo/crates/arkhe-verify-primitives/**"

@@ -318,6 +318,7 @@ def test_governance_c_matrix_coverage_passes_and_detects_removed_kernel(tmp_path
         run_governance_c_matrix.WORKFLOW_REL,
         *[Path(h) for h in manifest["common_headers"]],
         *[Path(k["source"]) for k in manifest["kernels"]],
+        *[Path(extra) for k in manifest["kernels"] for extra in k.get("extra_sources", [])],
     ]
     for rel in files_to_copy:
         dst = tmp_path / rel
