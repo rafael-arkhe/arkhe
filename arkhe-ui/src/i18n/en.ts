@@ -1063,6 +1063,22 @@ export const EN: MessageCatalog = {
       footerLocalOnly: '100% local verification · Zero bytes sent over the network',
       footerSessionOnly: 'Session model history kept in memory only',
       footerChunkInfo: '64 KiB streaming pass',
+      footerBrowserPrefixInfo: '2 MiB prefix read · Full SHA-256 up to 32 MiB',
+      loadSampleButton: 'Load sample GGUF model',
+      browserEmptyDescription:
+        'Select or drop a .gguf file to parse its header and bounded KV metadata locally via WASM (up to 2 MiB prefix). Files up to 32 MiB also compute a full SHA-256 digest and support in-browser attestation verification.',
+      browserPrefixOnlyBadge: 'Prefix only (>32 MiB)',
+      browserPrefixOnlyNotice:
+        'Browser prefix inspection (up to 2 MiB): this file exceeds 32 MiB, so full-file SHA-256 hashing and attestation verification were skipped. Use the Arkhe desktop app or arkhe-cli for full streaming hashing.',
+      browserAttestationUnavailableNote:
+        'In-browser attestation verification is available for models up to 32 MiB. For larger files, use the Arkhe desktop app or arkhe-cli.',
+      exportJsonButton: 'Export JSON',
+      exportCsvButton: 'Export CSV',
+      printSummaryButton: 'Print summary',
+      exportJsonAnnouncement: (filename: string) => `Exported JSON report: ${filename}.`,
+      exportCsvAnnouncement: (filename: string) => `Exported CSV summary: ${filename}.`,
+      sampleLoadedAnnouncement: (filename: string) =>
+        `Sample GGUF model loaded and inspected: ${filename}.`,
     },
   },
   intake: {
