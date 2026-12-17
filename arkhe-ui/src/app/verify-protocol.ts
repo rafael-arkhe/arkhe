@@ -93,6 +93,8 @@ export interface OvbMetadata {
   computedMmrRoot: string | null;
   wasmDigest: string | null;
   policyDigest: string | null;
+  signerPublicKey?: string | null;
+  signerKeyFingerprint?: string | null;
   receiptCount: number;
   archiveBytes: number;
 }
@@ -427,6 +429,20 @@ export function parseOvbReport(reportJson: string): OvbVerificationReport {
       typeof rawMeta.computed_mmr_root === 'string' ? rawMeta.computed_mmr_root : null,
     wasmDigest: typeof rawMeta.wasm_digest === 'string' ? rawMeta.wasm_digest : null,
     policyDigest: typeof rawMeta.policy_digest === 'string' ? rawMeta.policy_digest : null,
+    ...('signer_public_key' in rawMeta
+      ? {
+          signerPublicKey:
+            typeof rawMeta.signer_public_key === 'string' ? rawMeta.signer_public_key : null,
+        }
+      : {}),
+    ...('signer_key_fingerprint' in rawMeta
+      ? {
+          signerKeyFingerprint:
+            typeof rawMeta.signer_key_fingerprint === 'string'
+              ? rawMeta.signer_key_fingerprint
+              : null,
+        }
+      : {}),
     receiptCount: typeof rawMeta.receipt_count === 'number' ? rawMeta.receipt_count : 0,
     archiveBytes: typeof rawMeta.archive_bytes === 'number' ? rawMeta.archive_bytes : 0,
   };

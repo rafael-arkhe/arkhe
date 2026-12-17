@@ -600,6 +600,7 @@ export const EN: MessageCatalog = {
           description:
             'Internal integrity checks passed, but the ML-DSA-65 signing key is not authorized by any active trust root. Configure a trusted root before trusting this bundle.',
           configureTrustRootButton: 'Configure trust root',
+          trustSignerButton: 'Trust this signer',
         },
         policy_violation: {
           title: 'Execution policy violation',
@@ -611,6 +612,39 @@ export const EN: MessageCatalog = {
           description:
             'One or more cryptographic checks failed. The bundle contents, signatures, or MMR consistency proof do not match the sealed manifest.',
         },
+      },
+      trustSignerModal: {
+        title: 'Trust this signer',
+        description:
+          'Verify the BLAKE3 fingerprint through an out-of-band channel before adding this ML-DSA-65 public key to a custom trust root profile.',
+        closeAriaLabel: 'Close trust signer dialog',
+        fingerprintLabel: 'Signer fingerprint (BLAKE3)',
+        publicKeyLabel: 'ML-DSA-65 public key',
+        targetSectionLabel: 'Target trust root profile',
+        targetAppendOption: (profileName: string) =>
+          `Append key to active custom profile (${profileName})`,
+        targetCreateOption: 'Clone into a new custom profile',
+        targetReadonlyHint: (presetName: string) =>
+          `Built-in preset "${presetName}" is read-only. Confirming will clone its keys into a new custom profile and activate it.`,
+        profileNameLabel: 'New custom profile name',
+        profileNamePlaceholder: 'e.g. Partner Release Signers',
+        profileNameRequiredError: 'Enter a name for the new custom profile.',
+        defaultClonedProfileName: (baseName: string, shortFingerprint: string) =>
+          `${baseName} + ${shortFingerprint}`,
+        clonedProfileDescription: (baseName: string, shortFingerprint: string) =>
+          `Cloned from ${baseName} with authorized signer ${shortFingerprint}.`,
+        outOfBandCheckboxLabel:
+          'I verified this BLAKE3 signer fingerprint out-of-band and want to trust this ML-DSA-65 key.',
+        sessionOnlyNotice:
+          'Browser storage is unavailable. This custom profile will remain active for this session only.',
+        validationFailedFallback: 'The updated trust root failed validation and was not saved.',
+        cancelButton: 'Cancel',
+        confirmButton: 'Authorize signer and re-verify',
+        confirmingButton: 'Validating…',
+        announceProfileCreated: (profileName: string) =>
+          `Created custom trust root profile "${profileName}" and started re-verification.`,
+        announceProfileUpdated: (profileName: string) =>
+          `Updated custom trust root profile "${profileName}" and started re-verification.`,
       },
       configureTrustRootButton: 'Configure trust root',
       phases: {
@@ -792,6 +826,8 @@ export const EN: MessageCatalog = {
       metadataComputedMmrMismatch: 'mismatch',
       metadataWasmDigest: 'Module Digest',
       metadataPolicyDigest: 'Policy Digest',
+      metadataSignerKeyFingerprint: 'Signer Fingerprint (BLAKE3)',
+      metadataSignerPublicKey: 'Signer Public Key (ML-DSA-65)',
       metadataFormatVersion: 'Format Version',
       metadataReceiptCount: 'Receipt Count',
       metadataArchiveBytes: 'Archive Size',
