@@ -1121,6 +1121,7 @@ export const EN: MessageCatalog = {
       validKeys: (keyCount: number) => (keyCount === 1 ? '1 valid key' : `${keyCount} valid keys`),
       invalidProfile: 'Invalid trust root JSON',
       validating: 'Validating keys…',
+      unverified: 'Unverified',
       manageButton: 'Manage profiles',
       sessionOnlyBadge: 'Session only',
       savePermanentlyButton: 'Save permanently',

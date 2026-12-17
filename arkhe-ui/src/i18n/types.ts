@@ -904,6 +904,7 @@ export interface MessageCatalog {
       readonly validKeys: (keyCount: number) => string;
       readonly invalidProfile: string;
       readonly validating: string;
+      readonly unverified: string;
       readonly manageButton: string;
       readonly sessionOnlyBadge: string;
       readonly savePermanentlyButton: string;

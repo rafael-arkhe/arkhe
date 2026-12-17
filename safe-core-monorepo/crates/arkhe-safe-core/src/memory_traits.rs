@@ -178,6 +178,7 @@ struct InMemoryStore {
     token_index: [HashMap<String, HashSet<String>>; 4],
 }
 
+#[inline]
 const fn layer_index(layer: MemoryLayer) -> usize {
     match layer {
         MemoryLayer::Working => 0,
@@ -212,6 +213,13 @@ fn tokenize_lower(value_lower: &str) -> Vec<String> {
     for raw in value_lower.split(is_token_delimiter) {
         if !raw.is_empty() && seen.insert(raw) {
             tokens.push(raw.to_string());
+        }
+        if raw.contains(['_', '-']) {
+            for sub in raw.split(|c: char| !c.is_alphanumeric()) {
+                if !sub.is_empty() && seen.insert(sub) {
+                    tokens.push(sub.to_string());
+                }
+            }
         }
     }
     tokens
@@ -703,5 +711,150 @@ mod tests {
             .await;
         assert_eq!(partial_hits.len(), 1);
         assert_eq!(partial_hits[0].key, "k1");
+    }
+
+    #[tokio::test]
+    async fn store_overwrite_across_layers_updates_bucket_membership() {
+        let mem = InMemoryAgentMemory::new();
+        mem.store(entry_in_layer(
+            "k1",
+            "Turbine Telemetry 60.0Hz",
+            0.7,
+            MemoryLayer::Working,
+        ))
+        .await
+        .unwrap();
+
+        assert_eq!(
+            mem.search_by_layer("60.0Hz", &[MemoryLayer::Working], 5)
+                .await
+                .len(),
+            1
+        );
+        assert!(mem
+            .search_by_layer("60.0Hz", &[MemoryLayer::Semantic], 5)
+            .await
+            .is_empty());
+
+        // Sobrescreve a mesma chave em outra camada e com outro texto.
+        mem.store(entry_in_layer(
+            "k1",
+            "Verified fetch_url procedure at 60.0Hz",
+            0.95,
+            MemoryLayer::Procedural,
+        ))
+        .await
+        .unwrap();
+
+        assert!(mem
+            .search_by_layer("60.0Hz", &[MemoryLayer::Working], 5)
+            .await
+            .is_empty());
+        let proc_hits = mem
+            .search_by_layer("fetch_url", &[MemoryLayer::Procedural], 5)
+            .await;
+        assert_eq!(proc_hits.len(), 1);
+        assert_eq!(proc_hits[0].key, "k1");
+        assert!((proc_hits[0].score - 0.95).abs() < f32::EPSILON);
+    }
+
+    #[tokio::test]
+    async fn search_by_layer_any_preserves_edge_cases_and_nan_ordering() {
+        let mem = InMemoryAgentMemory::new();
+        mem.store(entry_in_layer(
+            "s-high",
+            "Grid Frequency 60.0Hz nominal",
+            0.9,
+            MemoryLayer::Semantic,
+        ))
+        .await
+        .unwrap();
+        mem.store(entry_in_layer(
+            "s-low",
+            "Tool fetch_url succeeded",
+            0.4,
+            MemoryLayer::Semantic,
+        ))
+        .await
+        .unwrap();
+        mem.store(entry_in_layer(
+            "s-nan",
+            "Partial token FETCH_URL telemetry",
+            f32::NAN,
+            MemoryLayer::Semantic,
+        ))
+        .await
+        .unwrap();
+
+        // limit == 0 e queries vazio retornam vazio.
+        assert!(mem
+            .search_by_layer_any(&["60.0hz"], &[MemoryLayer::Semantic], 0)
+            .await
+            .is_empty());
+        assert!(mem
+            .search_by_layer_any(&[], &[MemoryLayer::Semantic], 10)
+            .await
+            .is_empty());
+
+        // Consulta com pontuação, case-insensitive, camadas duplicadas não duplicam resultado.
+        let hits = mem
+            .search_by_layer_any(
+                &["60.0HZ", "fetch_url"],
+                &[MemoryLayer::Semantic, MemoryLayer::Semantic],
+                10,
+            )
+            .await;
+        assert_eq!(hits.len(), 3);
+        let keys: std::collections::HashSet<&str> = hits.iter().map(|e| e.key.as_str()).collect();
+        assert_eq!(keys.len(), 3);
+
+        // Consulta vazia casa todas as entradas da camada e respeita limit.
+        let all = mem
+            .search_by_layer_any(&[""], &[MemoryLayer::Semantic], 2)
+            .await;
+        assert_eq!(all.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn default_search_by_layer_any_delegates_and_deduplicates() {
+        struct LegacyMemory(InMemoryAgentMemory);
+
+        #[async_trait]
+        impl AgentMemory for LegacyMemory {
+            async fn store(&self, entry: MemoryEntry) -> Result<(), String> {
+                self.0.store(entry).await
+            }
+            async fn get(&self, key: &str) -> Option<MemoryEntry> {
+                self.0.get(key).await
+            }
+            async fn search(&self, query: &str, limit: usize) -> Vec<MemoryEntry> {
+                self.0.search(query, limit).await
+            }
+        }
+
+        let mem = LegacyMemory(InMemoryAgentMemory::new());
+        mem.store(entry_in_layer(
+            "a",
+            "alpha beta telemetry",
+            0.9,
+            MemoryLayer::Semantic,
+        ))
+        .await
+        .unwrap();
+        mem.store(entry_in_layer(
+            "b",
+            "beta only telemetry",
+            0.6,
+            MemoryLayer::Semantic,
+        ))
+        .await
+        .unwrap();
+
+        let hits = mem
+            .search_by_layer_any(&["alpha", "beta"], &[MemoryLayer::Semantic], 5)
+            .await;
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].key, "a");
+        assert_eq!(hits[1].key, "b");
     }
 }

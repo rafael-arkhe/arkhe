@@ -21,6 +21,9 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use tracing::warn;
 
+/// Limite determinístico de palavras-chave avaliadas no fallback de recuperação.
+const MAX_FALLBACK_KEYWORDS: usize = 16;
+
 /// Result of a pre-planning layered memory retrieval pass.
 #[derive(Debug, Clone, Default)]
 pub struct RetrievedMemory {
@@ -159,29 +162,29 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
         query: &str,
         limit_per_layer: usize,
     ) -> RetrievedMemory {
-        let keywords = extract_keywords(query);
+        let mut cached_keywords: Option<Vec<String>> = None;
         let semantic = self
-            .search_layer_with_fallback_keywords(
+            .search_layer_with_fallback(
                 query,
-                &keywords,
                 &[MemoryLayer::Semantic],
                 limit_per_layer,
+                &mut cached_keywords,
             )
             .await;
         let procedural = self
-            .search_layer_with_fallback_keywords(
+            .search_layer_with_fallback(
                 query,
-                &keywords,
                 &[MemoryLayer::Procedural],
                 limit_per_layer,
+                &mut cached_keywords,
             )
             .await;
         let episodic = self
-            .search_layer_with_fallback_keywords(
+            .search_layer_with_fallback(
                 query,
-                &keywords,
                 &[MemoryLayer::Episodic],
                 limit_per_layer,
+                &mut cached_keywords,
             )
             .await;
         RetrievedMemory {
@@ -208,7 +211,8 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
         } else {
             layers
         };
-        self.search_layer_with_fallback(prompt, target_layers, limit)
+        let mut cached_keywords: Option<Vec<String>> = None;
+        self.search_layer_with_fallback(prompt, target_layers, limit, &mut cached_keywords)
             .await
     }
 
@@ -440,18 +444,7 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
         query: &str,
         layers: &[MemoryLayer],
         limit: usize,
-    ) -> Vec<MemoryEntry> {
-        let keywords = extract_keywords(query);
-        self.search_layer_with_fallback_keywords(query, &keywords, layers, limit)
-            .await
-    }
-
-    async fn search_layer_with_fallback_keywords(
-        &self,
-        query: &str,
-        keywords: &[String],
-        layers: &[MemoryLayer],
-        limit: usize,
+        cached_keywords: &mut Option<Vec<String>>,
     ) -> Vec<MemoryEntry> {
         if limit == 0 {
             return Vec::new();
@@ -460,15 +453,15 @@ impl<M: AgentMemory> MemoryOrchestrator<M> {
         if !direct.is_empty() {
             return direct;
         }
+
+        // Fallback em lote para prompts em linguagem natural que não casam literalmente.
+        let keywords = cached_keywords.get_or_insert_with(|| extract_keywords(query));
         if keywords.is_empty() {
             return Vec::new();
         }
-
-        // Fallback por palavras-chave em lote para prompts em linguagem natural
-        // que não correspondem literalmente.
-        let keyword_refs: Vec<&str> = keywords.iter().map(String::as_str).collect();
+        let query_refs: Vec<&str> = keywords.iter().map(String::as_str).collect();
         self.memory
-            .search_by_layer_any(&keyword_refs, layers, limit)
+            .search_by_layer_any(&query_refs, layers, limit)
             .await
     }
 }
@@ -480,6 +473,9 @@ fn extract_keywords(text: &str) -> Vec<String> {
         let lower = raw.to_lowercase();
         if lower.len() >= 4 && seen.insert(lower.clone()) {
             tokens.push(lower);
+            if tokens.len() >= MAX_FALLBACK_KEYWORDS {
+                break;
+            }
         }
     }
     tokens
@@ -663,12 +659,12 @@ mod tests {
         let store_avg_us = store_total_us as f64 / total_entries as f64;
         let rss_after = read_rss_kib();
 
-        // Exactly 25 distinct keywords (>= 4 bytes each)
+        // Prompt com 25 palavras-chave distintas (>= 4 bytes), limitado a MAX_FALLBACK_KEYWORDS.
         let prompt =
             "regional investigate anomalous drift across coastal telemetry gateway clusters \
                       during distributed synchronization cycles while validating upstream firewall \
                       policies routing tables failover thresholds latency budgets recovery";
-        assert_eq!(extract_keywords(prompt).len(), 25);
+        assert_eq!(extract_keywords(prompt).len(), MAX_FALLBACK_KEYWORDS);
 
         // Warmup
         let warmup = orchestrator.retrieve_for_planning(prompt, 5).await;
@@ -693,5 +689,17 @@ mod tests {
              rss_before_kib={rss_before:?} rss_after_kib={rss_after:?}",
             extract_keywords(prompt).len()
         );
+    }
+
+    #[test]
+    fn extract_keywords_caps_at_max_fallback_keywords_deterministically() {
+        let prompt = (1..=25)
+            .map(|i| format!("token{i:02}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let keywords = extract_keywords(&prompt);
+        assert_eq!(keywords.len(), MAX_FALLBACK_KEYWORDS);
+        assert_eq!(keywords.first().map(String::as_str), Some("token01"));
+        assert_eq!(keywords.last().map(String::as_str), Some("token16"));
     }
 }
