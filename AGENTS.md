@@ -92,7 +92,7 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 
 ## Guardrails de `pre-commit`
 
-Este repositório utiliza o framework [`pre-commit`](https://pre-commit.com/) configurado em `.pre-commit-config.yaml` (baseado no template canônico em `tools/scripts/pre-commit-config.template.yaml`, com revisões de hooks externos fixadas por SHA de commit de 40 caracteres) para executar verificações locais de preflight unificado (`guardrail-preflight`), higiene `pt-BR`, guarda de idioma `pt-BR` (`tools/scripts/check_pt_br_locale.py`), higiene de documentação (`tools/scripts/check_docs_hygiene.py`), higiene de repositório (`tools/scripts/check_repo_hygiene.py`), higiene do workspace (`tools/scripts/check_workspace_hygiene.py`), uso assíncrono de `verify_async` (`tools/scripts/check_tee_verify_async.py`), Ruff, Biome, invariantes do `arkhe-monorepo` e `rustfmt`/`clippy` antes do commit.
+Este repositório utiliza o framework [`pre-commit`](https://pre-commit.com/) configurado em `.pre-commit-config.yaml` (baseado no template canônico em `tools/scripts/pre-commit-config.template.yaml`, com revisões de hooks externos fixadas por SHA de commit de 40 caracteres) para executar verificações locais de preflight unificado (`guardrail-preflight`), higiene `pt-BR`, guarda de idioma `pt-BR` (`tools/scripts/check_pt_br_locale.py`), higiene de documentação (`tools/scripts/check_docs_hygiene.py`), higiene de repositório (`tools/scripts/check_repo_hygiene.py`), higiene do workspace (`tools/scripts/check_workspace_hygiene.py`), cobertura de CI para workspaces Cargo (`scripts/check_cargo_workspace_ci_coverage.py`), uso assíncrono de `verify_async` (`tools/scripts/check_tee_verify_async.py`), Ruff, Biome, invariantes do `arkhe-monorepo` e `rustfmt`/`clippy` antes do commit.
 
 Workflows de CI:
 - Job `pre-commit-validate` em `.github/workflows/lint-guardrails.yml` (executa `pre-commit validate-config` e verifica fixação por SHA de 40 caracteres em hooks externos).
@@ -127,6 +127,7 @@ python3 tools/scripts/check_pt_br_locale.py
 python3 tools/scripts/check_repo_hygiene.py
 python3 tools/scripts/check_tee_verify_async.py
 python3 tools/scripts/check_workspace_hygiene.py
+python3 scripts/check_cargo_workspace_ci_coverage.py
 ```
 
 ```bash
@@ -327,7 +328,7 @@ cd arkhe-monorepo
 bash tools/ci/check_invariants.sh
 cargo test -p arkhe-invariant-registry
 cargo test -p arkhe-blink-bridge
-cargo clippy -p arkhe-invariant-registry -p arkhe-blink-bridge -p arkhe-p2p --all-targets -- -D warnings
+cargo clippy -p arkhe-invariant-registry -p arkhe-blink-bridge -p arkhe-cathedral-p2p --all-targets -- -D warnings
 ```
 
 ### 4. Verificação de Estabilidade de Campo (`field-stability`)
@@ -583,6 +584,7 @@ python3 -m unittest discover -s tests -p test_governance_parity.py -v
 Comandos gerenciados automaticamente por `sync_guardrail_parity.py` para manter paridade local com `.github/workflows/*.yml`:
 
 ```bash
+python3 tools/scripts/check_agievm_seams_parity.py
 python3 tools/scripts/check_lean_bridge_verdict_parity.py
 ```
 <!-- END: guardrail-ci-parity -->

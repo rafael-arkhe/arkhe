@@ -17,7 +17,14 @@ export interface OvbMetadataCardProps {
   copyButtonTestIdPrefix?: string;
 }
 
-type DigestFieldKey = 'bundleId' | 'mmrRoot' | 'computedMmrRoot' | 'wasmDigest' | 'policyDigest';
+type DigestFieldKey =
+  | 'bundleId'
+  | 'mmrRoot'
+  | 'computedMmrRoot'
+  | 'wasmDigest'
+  | 'policyDigest'
+  | 'signerKeyFingerprint'
+  | 'signerPublicKey';
 
 export function OvbMetadataCard({
   metadata,
@@ -159,6 +166,24 @@ export function OvbMetadataCard({
           prefix: 'blake3',
           testId: 'ovb-meta-policy-digest',
         })}
+
+        {metadata?.signerKeyFingerprint &&
+          renderDigestRow({
+            fieldKey: 'signerKeyFingerprint',
+            label: catalog.app.ovb.metadataSignerKeyFingerprint,
+            value: metadata.signerKeyFingerprint,
+            prefix: 'blake3',
+            testId: 'ovb-meta-signer-fingerprint',
+          })}
+
+        {metadata?.signerPublicKey &&
+          renderDigestRow({
+            fieldKey: 'signerPublicKey',
+            label: catalog.app.ovb.metadataSignerPublicKey,
+            value: metadata.signerPublicKey,
+            prefix: 'mldsa65',
+            testId: 'ovb-meta-signer-public-key',
+          })}
 
         <div className="ovb-meta-list__row">
           <dt className="ovb-meta-list__label">{catalog.app.ovb.metadataFormatVersion}</dt>

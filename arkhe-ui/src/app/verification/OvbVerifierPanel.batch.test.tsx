@@ -716,6 +716,203 @@ describe('OvbVerifierPanel parallel batch & folder drop', () => {
     }
   });
 
+  it('clears OvbAuditConsole filters when switching batch bundles while preserving filters across in-place onSimulateTamper', async () => {
+    let tamperCount = 0;
+    const verifyOvbBundle = vi.fn(async (bytes: Uint8Array) => {
+      if (bytes[0] === 1) {
+        return makeReport({
+          ok: false,
+          verdictKind: 'integrity_violation',
+          passedPhases: 9,
+          passedChecks: 44,
+          phases: [
+            {
+              number: 1,
+              key: 'zip_parse',
+              label: '1. Container format',
+              ok: true,
+              passedChecks: 2,
+              totalChecks: 2,
+              checks: [],
+              error: null,
+            },
+            {
+              number: 5,
+              key: 'receipt_hashes',
+              label: '5. Receipt BLAKE3 hashes',
+              ok: false,
+              passedChecks: 0,
+              totalChecks: 1,
+              checks: [],
+              error: 'Receipt hash mismatch',
+            },
+          ],
+          receipts: [
+            {
+              index: 0,
+              path: 'receipts/01.cbor',
+              receiptId: 'AFIR-FAIL-01',
+              blake3Hex: '1111',
+              expectedBlake3Hex: '2222',
+              ok: false,
+              error: 'Hash mismatch',
+            },
+            {
+              index: 1,
+              path: 'receipts/02.cbor',
+              receiptId: 'AFIR-PASS-02',
+              blake3Hex: '3333',
+              expectedBlake3Hex: '3333',
+              ok: true,
+              error: null,
+            },
+          ],
+          error: 'Receipt hash mismatch',
+        });
+      }
+      return makeReport({
+        receipts: [
+          {
+            index: 0,
+            path: 'receipts/01.cbor',
+            receiptId: 'AFIR-CLEAN-01',
+            blake3Hex: 'aaaa',
+            expectedBlake3Hex: 'aaaa',
+            ok: true,
+            error: null,
+          },
+          {
+            index: 1,
+            path: 'receipts/02.cbor',
+            receiptId: 'AFIR-CLEAN-02',
+            blake3Hex: 'bbbb',
+            expectedBlake3Hex: 'bbbb',
+            ok: true,
+            error: null,
+          },
+        ],
+      });
+    });
+
+    const api: VerifyApi = {
+      ...makeVerifyApi(verifyOvbBundle),
+      tamperOvbReceiptByte: vi.fn(async (bytes) => {
+        tamperCount += 1;
+        const raw = await readOvbBundleBytes(bytes);
+        return new Uint8Array(raw);
+      }),
+    };
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <OvbVerifierPanel wasm={{ kind: 'ready', api }} directorySelectionSupported={true} />
+      </LocaleProvider>,
+    );
+    await flushAsync();
+
+    const folderInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="ovb-folder-input"]',
+    );
+    expect(folderInput).not.toBeNull();
+    selectFilesOnInput(folderInput as HTMLInputElement, [
+      makeRelativeFile('failed.ovb', 'batch/failed.ovb', 1),
+      makeRelativeFile('passed.ovb', 'batch/passed.ovb', 2),
+    ]);
+    await flushAsync(80);
+
+    // Select failed.ovb
+    const failedRow = container.querySelector<HTMLElement>(
+      '[data-testid="ovb-history-row"][data-bundle-name="batch/failed.ovb"]',
+    );
+    const passedRow = container.querySelector<HTMLElement>(
+      '[data-testid="ovb-history-row"][data-bundle-name="batch/passed.ovb"]',
+    );
+    expect(failedRow).not.toBeNull();
+    expect(passedRow).not.toBeNull();
+    click(failedRow as HTMLElement);
+    await flushAsync();
+
+    // Activate receipt tab, search filter, and failed-only receipt status filter on failed.ovb
+    const receiptsTab = container.querySelector<HTMLButtonElement>('[data-testid="tab-receipts"]');
+    expect(receiptsTab).not.toBeNull();
+    click(receiptsTab as HTMLButtonElement);
+    await flushAsync();
+
+    const searchInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="receipt-search-input"]',
+    );
+    expect(searchInput).not.toBeNull();
+    const inputSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    act(() => {
+      inputSetter?.call(searchInput, 'AFIR-FAIL');
+      searchInput?.dispatchEvent(new Event('input', { bubbles: true }));
+      searchInput?.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    const failedReceiptFilterBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="receipt-filter-failed"]',
+    );
+    click(failedReceiptFilterBtn as HTMLButtonElement);
+    await flushAsync();
+
+    expect(searchInput?.value).toBe('AFIR-FAIL');
+    expect(failedReceiptFilterBtn?.getAttribute('aria-pressed')).toBe('true');
+
+    // Trigger in-place tamper simulation -> selectedEntry.id stays unchanged and filters persist
+    const tamperBtn = container.querySelector<HTMLButtonElement>('[data-testid="btn-tamper-ovb"]');
+    expect(tamperBtn).not.toBeNull();
+    click(tamperBtn as HTMLButtonElement);
+    await flushAsync(80);
+
+    expect(tamperCount).toBe(1);
+    expect(
+      container.querySelector<HTMLInputElement>('[data-testid="receipt-search-input"]')?.value,
+    ).toBe('AFIR-FAIL');
+    expect(
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="receipt-filter-failed"]')
+        ?.getAttribute('aria-pressed'),
+    ).toBe('true');
+    expect(
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="tab-receipts"]')
+        ?.getAttribute('aria-selected'),
+    ).toBe('true');
+
+    // Switch to passed.ovb -> keyed OvbAuditConsole remounts and clears all filter/search/tab state
+    click(passedRow as HTMLElement);
+    await flushAsync();
+
+    expect(
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="tab-phases"]')
+        ?.getAttribute('aria-selected'),
+    ).toBe('true');
+    expect(
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="phase-filter-all"]')
+        ?.getAttribute('aria-pressed'),
+    ).toBe('true');
+
+    // Switching to Receipts tab on passed.ovb shows cleared search and both passing receipts
+    click(
+      container.querySelector<HTMLButtonElement>(
+        '[data-testid="tab-receipts"]',
+      ) as HTMLButtonElement,
+    );
+    await flushAsync();
+
+    expect(
+      container.querySelector<HTMLInputElement>('[data-testid="receipt-search-input"]')?.value,
+    ).toBe('');
+    expect(
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="receipt-filter-all"]')
+        ?.getAttribute('aria-pressed'),
+    ).toBe('true');
+    expect(container.querySelector('[data-testid="ovb-receipt-row-0"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="ovb-receipt-row-1"]')).not.toBeNull();
+  });
+
   it('resets OvbAuditConsole filters, search, and expansion when switching batch bundles while preserving state on tamper simulation', async () => {
     const makeRichReport = (bundleTag: string, tamperedIndex: number | null = null) =>
       makeReport({

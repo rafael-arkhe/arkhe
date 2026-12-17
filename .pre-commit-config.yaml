@@ -48,6 +48,11 @@ repos:
         entry: python3 tools/scripts/check_single_workspace.py --repo-root .
         language: system
         pass_filenames: false
+      - id: cargo-workspace-ci-coverage
+        name: Verificador de cobertura de CI para workspaces Cargo
+        entry: python3 scripts/check_cargo_workspace_ci_coverage.py
+        language: system
+        pass_filenames: false
       - id: biome-lint
         name: Biome lint (arkhe-ui)
         entry: npm --prefix arkhe-ui run lint
@@ -154,5 +159,10 @@ repos:
       - id: check-lean-bridge-verdict-parity
         name: Guardrail Python de CI (tools/scripts/check_lean_bridge_verdict_parity.py)
         entry: python3 tools/scripts/check_lean_bridge_verdict_parity.py
+        language: system
+        pass_filenames: false
+      - id: check-agievm-seams-parity
+        name: Guardrail Python de CI (tools/scripts/check_agievm_seams_parity.py)
+        entry: python3 tools/scripts/check_agievm_seams_parity.py
         language: system
         pass_filenames: false

@@ -122,10 +122,14 @@ members = [
     "safe-core-monorepo/crates/arkhe-tee",
     "safe-core-monorepo/crates/arkhe-event-bus",
     "safe-core-monorepo/crates/arkhe-mcp",
-    "safe-core-monorepo/crates/arkhe-l10n",
     "safe-core-monorepo/crates/arkhe-federation-services",
     "safe-core-monorepo/crates/arkhe-safety-lease-core",
     "safe-core-monorepo/crates/arkhe-safety-lease-py",
+]
+
+# Pacote standalone de compatibilidade WASM que reutiliza src de arkhe-verify-wasm
+exclude = [
+    "safe-core-monorepo/verifier-workspace",
 ]
 
 [workspace.package]
@@ -177,6 +181,10 @@ bs58 = "0.5"
 serde-big-array = "0.5.1"
 nalgebra = { version = "0.33", features = ["serde-serialize"] }
 arkhe-verify-primitives = { path = "safe-core-monorepo/crates/arkhe-verify-primitives", version = "0.2.0" }
+# Crate canônico compartilhado consolidado em rafael-arkhe/arkhe-chain (fixado por SHA)
+arkhe-l10n = { git = "https://github.com/rafael-arkhe/arkhe-chain.git", rev = "bb2dbf17abc099a6e82a0a4f540906187760393b" }
+# Ponte Lean 4 ABI v2 (propriedade canônica consolidada em rafael-arkhe/arkhe)
+arkhe-agi-lean-bridge = { path = "safe-core-monorepo/crates/arkhe-agi-lean-bridge", version = "0.1.0" }
 
 [workspace.lints.rust]
 unsafe_code = "warn"

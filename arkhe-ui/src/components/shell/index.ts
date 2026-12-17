@@ -1,7 +1,11 @@
 export {
   AppLauncher,
+  type AppLauncherCopy,
+  type AppLauncherCopyOverrides,
   type AppLauncherProps,
+  DEFAULT_APP_LAUNCHER_COPY,
   type LauncherKeyTransition,
+  resolveAppLauncherCopy,
   resolveLauncherFocusIndex,
   resolveMenuKeyTransition,
   resolveTriggerKeyTransition,

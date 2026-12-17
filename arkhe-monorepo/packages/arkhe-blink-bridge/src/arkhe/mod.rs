@@ -25,8 +25,8 @@
 //! geradas para `master`/`backup`; a persistência/segurança do armazenamento das
 //! chaves pertence a um HSM/substrato real (fora deste bloco).
 
-use arkhe_p2p::identity::Identity;
-use arkhe_p2p::messages::P2PMessage;
+use arkhe_cathedral_p2p::identity::Identity;
+use arkhe_cathedral_p2p::messages::P2PMessage;
 
 /// Transação avaliada pela camada ARKHE.
 #[derive(Debug, Clone)]
@@ -298,7 +298,7 @@ mod tests {
     }
 
     fn signed_message(identity: &Identity, timestamp: u64, tamper: bool) -> P2PMessage {
-        use arkhe_p2p::messages::{Payload, Transaction};
+        use arkhe_cathedral_p2p::messages::{Payload, Transaction};
         let mut message = P2PMessage::new(
             &identity.peer_id().to_bytes(),
             timestamp,

@@ -340,14 +340,22 @@ def _has_local_python_rsi_package(root: Path) -> bool:
     ).exists()
 
 
+def _has_local_rust_lean_bridge(root: Path) -> bool:
+    """Indica se o crate local ``arkhe-agi-lean-bridge`` está presente (antes da consolidação em arkhe-chain)."""
+    return (root / sync_agi_params.RUST_BRIDGE_LIB_REL).exists()
+
+
 def check_wiring(root: Path, scope: str = "all") -> list[str]:
     """Executa todas as regras declarativas de wiring para o escopo escolhido."""
     has_python_rsi = _has_local_python_rsi_package(root)
+    has_rust_lean_bridge = _has_local_rust_lean_bridge(root)
     errors: list[str] = []
     for rule in WIRING_RULES:
         if scope != "all" and rule.scope != scope:
             continue
         if rule.consumer_rel in PYTHON_RSI_CONSUMERS and not has_python_rsi:
+            continue
+        if rule.consumer_rel == sync_agi_params.RUST_BRIDGE_LIB_REL and not has_rust_lean_bridge:
             continue
         consumer_path = root / rule.consumer_rel
         if (
@@ -434,14 +442,17 @@ def build_targets(root: Path, scope: str = "all") -> list[tuple[Path, Path, str,
                     sync_agi_params.render_rust_module(agi_params),
                     sync_agi_params.MANIFEST_REL.as_posix(),
                 ),
+            ]
+        )
+        if _has_local_rust_lean_bridge(root):
+            agi_targets.append(
                 (
                     root / sync_agi_params.RUST_ABI_MODULE_REL,
                     sync_agi_params.RUST_ABI_MODULE_REL,
                     sync_agi_params.render_rust_abi_module(abi_manifest),
                     abi_manifest_name,
-                ),
-            ]
-        )
+                )
+            )
         targets.extend(agi_targets)
 
     return targets
