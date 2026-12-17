@@ -199,6 +199,9 @@ describe('App accessibility — errors, live status regions, headings, and local
     );
     expect(toggleLegacy).not.toBeNull();
     if (toggleLegacy) click(toggleLegacy);
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
 
     const dropzone = container.querySelector<HTMLElement>('[data-slot="file-dropzone"]');
     expect(dropzone).not.toBeNull();

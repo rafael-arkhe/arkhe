@@ -207,6 +207,9 @@ describe('App OVB accessibility remediation', () => {
     const toggle = container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy-json"]');
     expect(toggle).not.toBeNull();
     click(toggle as HTMLElement);
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
     expect(container.querySelector('form.app-chamber__form')).not.toBeNull();
   });
 });
