@@ -991,6 +991,7 @@ version = "0.1.0"
 dependencies = [
  "arkhe-l10n",
  "arkhe-pqc-core",
+ "arkhe-prompt-detector",
  "arkhe-verify",
  "base64 0.22.1",
  "ct-merkle",
