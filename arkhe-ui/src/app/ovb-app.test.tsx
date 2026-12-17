@@ -676,6 +676,9 @@ describe('App .ovb verifier workflow (real WASM)', () => {
     const tab = container.querySelector<HTMLElement>('[data-testid="nav-tab-legacy-json"]');
     click(tab as HTMLElement);
 
+    await waitForCondition(
+      () => container.querySelector('[data-slot="file-dropzone-input"]') !== null,
+    );
     const dropzoneInput = container.querySelector<HTMLInputElement>(
       '[data-slot="file-dropzone-input"]',
     );
