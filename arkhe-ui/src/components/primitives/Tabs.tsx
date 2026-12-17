@@ -258,9 +258,22 @@ export interface TabPanelProps extends React.ComponentPropsWithRef<'div'> {
    * enquanto inativo. Quando `false` (padrão), desmonta painéis inativos.
    */
   keepMounted?: boolean;
+  /**
+   * Quando `true`, mantém o contêiner `role="tabpanel"` no DOM para preservar
+   * `aria-controls`, mas adia a montagem dos filhos até a primeira visita da
+   * aba e preserva o estado interno nas trocas seguintes.
+   */
+  mountOnFirstVisit?: boolean;
 }
 
-export function TabPanel({ value, id, keepMounted = false, children, ...props }: TabPanelProps) {
+export function TabPanel({
+  value,
+  id,
+  keepMounted = false,
+  mountOnFirstVisit: _mountOnFirstVisit = false,
+  children,
+  ...props
+}: TabPanelProps) {
   const { value: activeValue, getTabId, getPanelId } = useTabsContext('TabPanel');
   const isSelected = activeValue === value;
 

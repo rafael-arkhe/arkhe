@@ -16,6 +16,10 @@ export function getDemoOvbBytes(): Uint8Array {
   return bytes;
 }
 
+export async function loadDemoOvbBytes(): Promise<Uint8Array> {
+  return getDemoOvbBytes();
+}
+
 /**
  * Chave pública ML-DSA-65 (FIPS 204, 1952 bytes em hex) do signatário
  * determinístico (--seed 2026) usado para assinar `demo.ovb`.
