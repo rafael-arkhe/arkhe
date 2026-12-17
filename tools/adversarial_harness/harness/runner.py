@@ -85,6 +85,10 @@ def run_suite(
     overall_passed = all(r.passed for r in results) and len(adv_results) > 0
     runtime_crates = sorted({r.runtime_crate for r in results if r.runtime_crate})
     runtime_commits = sorted({r.runtime_commit for r in results if r.runtime_commit})
+    if any(not r.runtime_crate.strip() or not r.runtime_commit.strip() for r in results):
+        raise RuntimeError(
+            "FAIL_CLOSED: adversarial harness result missing required runtime_crate/runtime_commit provenance"
+        )
 
     return {
         "catalog_sha256": catalog.catalog_sha256,

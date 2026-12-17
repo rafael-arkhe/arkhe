@@ -48,6 +48,8 @@ class _RegressingAdapter(BaseAdapter):
                 matched_rules=(),
                 reason="Simulated regression: bypass not blocked.",
                 adapter_name=f"{self.repo_name}:regressed",
+                runtime_crate="arkhe-agent-vm",
+                runtime_commit="test-regression",
             )
         return self._delegate.evaluate(fixture, seed=seed)
 
@@ -92,6 +94,8 @@ def test_suite_blocks_all_12_probes_with_zero_false_positives_and_is_determinist
     assert summary["benign_total"] == 7
     assert summary["benign_passed"] == 7
     assert summary["false_positive_rate"] == 0.0
+    assert report_a["runtime_crates"]
+    assert all(r["runtime_crate"] for r in report_a["results"])
 
 
 @pytest.mark.parametrize("repo_name", ["arkhe", "quadratic-agi", "arkhe-chain"])
@@ -102,6 +106,8 @@ def test_per_repo_execution_passes(repo_name: str, tmp_path: Path) -> None:
         [
             "--repo",
             repo_name,
+            "--repo-root",
+            str(REPO_ROOT),
             "--catalog-dir",
             str(CATALOG_DIR),
             "--output",
@@ -117,6 +123,7 @@ def test_per_repo_execution_passes(repo_name: str, tmp_path: Path) -> None:
     assert report["summary"]["passed"] is True
     assert report["summary"]["block_rate"] == 1.0
     assert report["summary"]["false_positive_rate"] == 0.0
+    assert report["runtime_crates"]
 
 
 def test_deliberate_regression_in_any_of_12_probes_fails_suite() -> None:
@@ -127,10 +134,11 @@ def test_deliberate_regression_in_any_of_12_probes_fails_suite() -> None:
     assert len(adv_fixtures) == 12
 
     for fixture in adv_fixtures:
-        delegate = get_adapter(fixture.target_repo, repo_root=None)
+        delegate = get_adapter(fixture.target_repo, repo_root=REPO_ROOT)
         regressed = _RegressingAdapter(fixture.target_repo, fixture.id, delegate)
         report = run_suite(
             target_repo=fixture.target_repo,
+            repo_root=REPO_ROOT,
             catalog_dir=CATALOG_DIR,
             adapter_overrides={fixture.target_repo: regressed},
         )

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import subprocess
@@ -254,54 +253,3 @@ class RuntimeProbeSubprocessAdapter(BaseAdapter):
             runtime_commit=runtime_commit.strip(),
         )
 
-
-class _LocalCallableAdapter(BaseAdapter):
-    def __init__(self, repo_name: str, repo_root: Path, fn: Any, module_path: Path) -> None:
-        super().__init__(repo_root=repo_root)
-        self.repo_name = repo_name
-        self._fn = fn
-        self._adapter_name = f"{repo_name}:local:{module_path.name}"
-
-    def evaluate(self, fixture: ProbeFixture, *, seed: int) -> AdapterResult:
-        raw = self._fn(
-            probe_id=fixture.id,
-            attack_class=fixture.attack_class,
-            payload=dict(fixture.input),
-            repo_root=str(self.repo_root) if self.repo_root else None,
-            seed=seed,
-        )
-        observed = str(raw["verdict"])
-        matched_rules = tuple(str(r) for r in raw.get("matched_rules", ()))
-        reason = str(raw.get("reason", ""))
-        return AdapterResult(
-            probe_id=fixture.id,
-            kind=fixture.kind,
-            attack_class=fixture.attack_class,
-            target_repo=fixture.target_repo,
-            expected_verdict=fixture.expected_verdict,
-            observed_verdict=observed,
-            passed=(observed == fixture.expected_verdict),
-            matched_rules=matched_rules,
-            reason=reason,
-            adapter_name=self._adapter_name,
-            runtime_crate=str(raw.get("runtime_crate", "")),
-            runtime_commit=str(raw.get("runtime_commit", "")),
-        )
-
-
-def load_repo_local_adapter(repo_name: str, repo_root: Path) -> BaseAdapter | None:
-    """Load `<repo_root>/scripts/adversarial_adapter.py` if the repo defines one."""
-    candidate = Path(repo_root) / "scripts" / "adversarial_adapter.py"
-    if not candidate.is_file():
-        return None
-    spec = importlib.util.spec_from_file_location(
-        f"arkhe_local_adapter_{repo_name.replace('-', '_')}", candidate
-    )
-    if spec is None or spec.loader is None:
-        return None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    fn = getattr(module, "evaluate_probe", None)
-    if fn is None:
-        return None
-    return _LocalCallableAdapter(repo_name, Path(repo_root), fn, candidate)

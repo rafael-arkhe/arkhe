@@ -327,6 +327,7 @@ dependencies = [
  "arkhe-health-check",
  "arkhe-identity",
  "arkhe-inference",
+ "arkhe-orchestrator-gate",
  "arkhe-prompt-detector",
  "arkhe-reasoning",
  "arkhe-safe-core",
@@ -335,6 +336,8 @@ dependencies = [
  "async-trait",
  "blake3",
  "ed25519-dalek",
+ "serde",
+ "serde_json",
  "thiserror 1.0.69",
  "tokio",
  "tracing",
@@ -553,6 +556,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "arkhe-core"
+version = "0.1.0"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=74049609199edc8a7065399e2e005faed12286a8#74049609199edc8a7065399e2e005faed12286a8"
+dependencies = [
+ "arkhe-mmr 0.3.0 (git+https://github.com/rafael-arkhe/arkhe?rev=19278761d4f84f319fc48601d936894675e31edc)",
+ "async-trait",
+ "blake3",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "arkhe-crypto"
 version = "0.1.0"
 dependencies = [
@@ -703,7 +719,7 @@ dependencies = [
 name = "arkhe-evidence-verify"
 version = "0.1.0"
 dependencies = [
- "arkhe-mmr",
+ "arkhe-mmr 0.3.0",
  "arkhe-pqc-core",
  "arkhe-tee",
  "blake3",
@@ -722,12 +738,14 @@ dependencies = [
 [[package]]
 name = "arkhe-federation-proto"
 version = "0.1.0"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=74049609199edc8a7065399e2e005faed12286a8#74049609199edc8a7065399e2e005faed12286a8"
 dependencies = [
  "blake3",
  "ed25519-dalek",
  "prost 0.13.5",
+ "protoc-bin-vendored",
  "rustls 0.23.49",
- "thiserror 1.0.69",
+ "thiserror 2.0.21",
  "tonic 0.12.3",
  "tonic-build",
  "x509-parser 0.16.0",
@@ -741,6 +759,7 @@ dependencies = [
  "arkhe-agi-lean-bridge",
  "arkhe-evidence-client",
  "arkhe-federation-proto",
+ "arkhe-runtime-client",
  "blake3",
  "chrono",
  "ed25519-dalek",
@@ -1002,6 +1021,16 @@ dependencies = [
  "serde",
  "serde_json",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "arkhe-mmr"
+version = "0.3.0"
+source = "git+https://github.com/rafael-arkhe/arkhe?rev=19278761d4f84f319fc48601d936894675e31edc#19278761d4f84f319fc48601d936894675e31edc"
+dependencies = [
+ "blake3",
+ "hex",
+ "serde",
 ]
 
 [[package]]
@@ -1284,6 +1313,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "arkhe-runtime-client"
+version = "0.1.0"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=74049609199edc8a7065399e2e005faed12286a8#74049609199edc8a7065399e2e005faed12286a8"
+dependencies = [
+ "arkhe-core",
+ "base64 0.22.1",
+ "chrono",
+ "ed25519-dalek",
+ "hex",
+ "hmac 0.12.1",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "uuid 1.29.3",
+]
+
+[[package]]
 name = "arkhe-safe-core"
 version = "0.1.0"
 dependencies = [
@@ -1520,7 +1568,7 @@ dependencies = [
 name = "arkhe-verify-primitives"
 version = "0.1.0"
 dependencies = [
- "arkhe-mmr",
+ "arkhe-mmr 0.3.0",
  "arkhe-pqc-core",
  "blake3",
  "ed25519-dalek",
@@ -1534,7 +1582,7 @@ name = "arkhe-verify-wasm"
 version = "0.1.0"
 dependencies = [
  "arkhe-l10n",
- "arkhe-mmr",
+ "arkhe-mmr 0.3.0",
  "arkhe-pqc-core",
  "arkhe-verify-primitives",
  "base64 0.22.1",
