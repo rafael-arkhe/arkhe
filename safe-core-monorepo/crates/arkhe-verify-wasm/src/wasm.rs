@@ -646,6 +646,7 @@ pub fn verify_gguf_attestation_digest(
     let header = match serde_json::from_str::<GgufHeaderReport>(header_json) {
         Ok(header) => header,
         Err(err) => {
+            let message = format!("cabeçalho GGUF JSON inválido: {err}");
             let report = GgufAttestationReport {
                 ok: false,
                 header: GgufHeaderReport {
@@ -655,17 +656,15 @@ pub fn verify_gguf_attestation_digest(
                     version: None,
                     tensor_count: None,
                     metadata_kv_count: None,
-                    error: Some(format!("cabeçalho GGUF JSON inválido: {err}")),
+                    error: Some(message.clone()),
                 },
                 model_digest_hex: model_digest_hex.to_string(),
                 declared_payload_digest_hex: None,
                 link: None,
                 payload_is_model: false,
                 binding_mode,
-                attestation: AttestationReport::rejected(format!(
-                    "cabeçalho GGUF JSON inválido: {err}"
-                )),
-                error: Some(format!("cabeçalho GGUF JSON inválido: {err}")),
+                attestation: AttestationReport::rejected(message.clone()),
+                error: Some(message),
             };
             return render_gguf_attestation_report(&report);
         }
@@ -702,11 +701,12 @@ pub fn verify_gguf_attestation_digest(
 fn render_gguf_attestation_report(report: &GgufAttestationReport) -> String {
     match serde_json::to_string(report) {
         Ok(json) => json,
-        Err(err) => format!(
-            "{{\"ok\":false,\"header\":{{\"ok\":false,\"magic_ok\":false,\"available_bytes\":0,\"version\":null,\"tensor_count\":null,\"metadata_kv_count\":null,\"error\":\"falha ao serializar\"}},\"model_digest_hex\":\"\",\"declared_payload_digest_hex\":null,\"link\":null,\"payload_is_model\":false,\"binding_mode\":\"full_payload\",\"attestation\":{{\"ok\":false,\"sha256\":false,\"signature\":false,\"inclusion\":false,\"quorum\":false,\"error\":\"falha ao serializar: {}\"}},\"error\":\"falha ao serializar: {}\"}}",
-            err.to_string().replace('"', "'"),
-            err.to_string().replace('"', "'")
-        ),
+        Err(err) => {
+            let detail = err.to_string().replace('"', "'");
+            format!(
+                "{{\"ok\":false,\"header\":{{\"ok\":false,\"magic_ok\":false,\"available_bytes\":0,\"version\":null,\"tensor_count\":null,\"metadata_kv_count\":null,\"error\":\"falha ao serializar\"}},\"model_digest_hex\":\"\",\"declared_payload_digest_hex\":null,\"link\":null,\"payload_is_model\":false,\"binding_mode\":\"full_payload\",\"attestation\":{{\"ok\":false,\"sha256\":false,\"signature\":false,\"inclusion\":false,\"quorum\":false,\"error\":\"falha ao serializar: {detail}\"}},\"error\":\"falha ao serializar: {detail}\"}}"
+            )
+        }
     }
 }
 

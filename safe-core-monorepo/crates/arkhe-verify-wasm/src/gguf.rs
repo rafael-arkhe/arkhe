@@ -7,9 +7,11 @@
 //! de vários gigabytes.
 
 use arkhe_verify_primitives::gguf::{
-    parse_gguf_header, GgufHeaderError, GGUF_HEADER_LEN, GGUF_MAGIC, GGUF_SUPPORTED_VERSIONS,
+    parse_gguf_header, GgufHeaderError, GGUF_HEADER_LEN, GGUF_MAGIC,
 };
-use serde::{Deserialize, Serialize};
+#[cfg(test)]
+use serde::Deserialize;
+use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
 use crate::attestation::{verify_parsed_attestation_inner, Attestation, AttestationReport};
@@ -23,7 +25,8 @@ pub const MAX_FULL_PAYLOAD_BINDING_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_GGUF_ARRAY_DEPTH: u8 = 4;
 
 /// Modo de vinculação utilizado ao verificar uma atestação contra um modelo GGUF.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
 #[serde(rename_all = "snake_case")]
 pub enum GgufBindingMode {
     /// Verificação de identidade completa do payload (até 256 MiB).
@@ -33,7 +36,7 @@ pub enum GgufBindingMode {
 }
 
 /// Veredito do cabeçalho GGUF de 24 bytes — espelho de `arkhe_verify::gguf::GgufHeaderReport`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct GgufHeaderReport {
     /// `true` somente se o cabeçalho inteiro é válido.
     pub ok: bool,
@@ -52,7 +55,8 @@ pub struct GgufHeaderReport {
 }
 
 /// Uma entrada de metadados chave-valor (KV) extraída de um modelo GGUF.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
 pub struct GgufMetadataEntry {
     /// Chave GGUF (por exemplo, `general.architecture`).
     pub key: String,
@@ -93,7 +97,8 @@ impl Default for GgufMetadataLimits {
 }
 
 /// Resultado da inspeção em passagem única de um modelo GGUF em streaming.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
 pub struct GgufStreamInspection {
     /// Número total de bytes ingeridos.
     pub bytes: u64,
@@ -110,7 +115,8 @@ pub struct GgufStreamInspection {
 }
 
 /// Veredito da conferência de digest SHA-256 — espelho de `arkhe_verify::report::Sha256Report`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
 pub struct GgufSha256Report {
     /// `true` se o digest calculado corresponde ao esperado.
     pub ok: bool,
@@ -145,6 +151,25 @@ pub struct GgufAttestationReport {
     pub error: Option<String>,
 }
 
+fn rejected_header(
+    magic_ok: bool,
+    available_bytes: usize,
+    version: Option<u32>,
+    tensor_count: Option<u64>,
+    metadata_kv_count: Option<u64>,
+    error: String,
+) -> GgufHeaderReport {
+    GgufHeaderReport {
+        ok: false,
+        magic_ok,
+        available_bytes,
+        version,
+        tensor_count,
+        metadata_kv_count,
+        error: Some(error),
+    }
+}
+
 /// Interpreta o cabeçalho GGUF v2/v3 de 24 bytes usando `arkhe-verify-primitives`.
 pub fn parse_header(bytes: &[u8]) -> GgufHeaderReport {
     let available_bytes = bytes.len();
@@ -159,114 +184,97 @@ pub fn parse_header(bytes: &[u8]) -> GgufHeaderReport {
             metadata_kv_count: Some(header.metadata_kv_count),
             error: None,
         },
-        Err(GgufHeaderError::TruncatedMagic { available_bytes }) => GgufHeaderReport {
-            ok: false,
-            magic_ok: false,
+        Err(GgufHeaderError::TruncatedMagic { available_bytes }) => rejected_header(
+            false,
             available_bytes,
-            version: None,
-            tensor_count: None,
-            metadata_kv_count: None,
-            error: Some(format!(
+            None,
+            None,
+            None,
+            format!(
                 "cabeçalho truncado: {available_bytes} byte(s), e o magic `GGUF` ocupa {}",
                 GGUF_MAGIC.len()
-            )),
-        },
-        Err(GgufHeaderError::InvalidMagic { found }) => GgufHeaderReport {
-            ok: false,
-            magic_ok: false,
+            ),
+        ),
+        Err(GgufHeaderError::InvalidMagic { found }) => rejected_header(
+            false,
             available_bytes,
-            version: None,
-            tensor_count: None,
-            metadata_kv_count: None,
-            error: Some(format!(
+            None,
+            None,
+            None,
+            format!(
                 "magic inválido: esperado `GGUF`, encontrado `{}` ({})",
                 String::from_utf8_lossy(&found),
                 encode_hex(&found)
-            )),
-        },
-        Err(GgufHeaderError::TruncatedVersion { available_bytes }) => GgufHeaderReport {
-            ok: false,
-            magic_ok: true,
+            ),
+        ),
+        Err(GgufHeaderError::TruncatedVersion { available_bytes }) => rejected_header(
+            true,
             available_bytes,
-            version: None,
-            tensor_count: None,
-            metadata_kv_count: None,
-            error: Some(format!(
+            None,
+            None,
+            None,
+            format!(
                 "cabeçalho truncado: {available_bytes} byte(s) — o campo de versão termina em 8"
-            )),
-        },
+            ),
+        ),
         Err(GgufHeaderError::UnsupportedVersion {
             version,
             swapped_endianness,
-        }) => GgufHeaderReport {
-            ok: false,
-            magic_ok: true,
+        }) => rejected_header(
+            true,
             available_bytes,
-            version: Some(version),
-            tensor_count: None,
-            metadata_kv_count: None,
-            error: Some(unsupported_version_cause(version, swapped_endianness)),
-        },
+            Some(version),
+            None,
+            None,
+            unsupported_version_cause(version, swapped_endianness),
+        ),
         Err(GgufHeaderError::NegativeTensorCount {
             version,
             raw_tensor_count,
             metadata_kv_count,
-        }) => GgufHeaderReport {
-            ok: false,
-            magic_ok: true,
+        }) => rejected_header(
+            true,
             available_bytes,
-            version: Some(version),
-            tensor_count: None,
+            Some(version),
+            None,
             metadata_kv_count,
-            error: Some(format!(
-                "contador de tensores negativo: {raw_tensor_count} — o campo não é um u64 reinterpretado"
-            )),
-        },
+            format!("contador de tensores negativo: {raw_tensor_count}"),
+        ),
         Err(GgufHeaderError::NegativeMetadataKvCount {
             version,
             tensor_count,
             raw_metadata_kv_count,
-        }) => GgufHeaderReport {
-            ok: false,
-            magic_ok: true,
+        }) => rejected_header(
+            true,
             available_bytes,
-            version: Some(version),
+            Some(version),
             tensor_count,
-            metadata_kv_count: None,
-            error: Some(format!(
-                "contador de pares chave-valor negativo: {raw_metadata_kv_count}"
-            )),
-        },
+            None,
+            format!("contador de pares chave-valor negativo: {raw_metadata_kv_count}"),
+        ),
         Err(GgufHeaderError::TruncatedCounts {
             version,
             available_bytes,
             tensor_count,
             metadata_kv_count,
-        }) => GgufHeaderReport {
-            ok: false,
-            magic_ok: true,
+        }) => rejected_header(
+            true,
             available_bytes,
-            version: Some(version),
+            Some(version),
             tensor_count,
             metadata_kv_count,
-            error: Some(format!(
+            format!(
                 "cabeçalho truncado: {available_bytes} byte(s), e o cabeçalho da versão {version} ocupa {GGUF_HEADER_LEN}"
-            )),
-        },
+            ),
+        ),
     }
 }
 
 fn unsupported_version_cause(version: u32, swapped_endianness: bool) -> String {
     if swapped_endianness {
-        return format!(
-            "versão {version} (0x{version:08X}) inesperada: a metade alta está preenchida, o que é o \
-             padrão de um arquivo de endianness oposta — a versão 3 escrita ao contrário lê como 0x03000000"
-        );
+        return format!("versão {version} (0x{version:08X}) inesperada: endianness invertida");
     }
-    format!(
-        "versão {version} não interpretada: esta casca lê as versões {GGUF_SUPPORTED_VERSIONS:?}, e os \
-         contadores só são lidos nelas"
-    )
+    format!("versão {version} não suportada: apenas [2, 3]")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -545,7 +553,11 @@ enum ParseKvOutcome {
 enum ReadErr {
     NeedMore,
     BudgetExceeded,
-    Malformed(String),
+    Eof,
+    InvalidBool(u8),
+    MaxArrayDepth,
+    UnknownType(u32),
+    UnknownArrayElem(u32),
 }
 
 struct SliceReader<'a> {
@@ -574,81 +586,53 @@ impl<'a> SliceReader<'a> {
         Ok(())
     }
 
-    fn read_exact_slice(&mut self, len: usize, eof_msg: &str) -> Result<&'a [u8], ReadErr> {
+    fn read_exact_slice(&mut self, len: usize) -> Result<&'a [u8], ReadErr> {
         self.consume_budget(len as u64)?;
         let end = self.pos.checked_add(len).ok_or(ReadErr::BudgetExceeded)?;
         if end > self.buf.len() {
-            return if self.eof {
-                Err(ReadErr::Malformed(eof_msg.to_string()))
+            return Err(if self.eof {
+                ReadErr::Eof
             } else {
-                Err(ReadErr::NeedMore)
-            };
+                ReadErr::NeedMore
+            });
         }
         let slice = &self.buf[self.pos..end];
         self.pos = end;
         Ok(slice)
     }
 
-    fn read_u8(&mut self, eof_msg: &str) -> Result<u8, ReadErr> {
-        Ok(self.read_exact_slice(1, eof_msg)?[0])
+    fn read_u8(&mut self) -> Result<u8, ReadErr> {
+        Ok(self.read_exact_slice(1)?[0])
     }
 
-    fn read_u16_le(&mut self, eof_msg: &str) -> Result<u16, ReadErr> {
-        let s = self.read_exact_slice(2, eof_msg)?;
+    fn read_u16_le(&mut self) -> Result<u16, ReadErr> {
+        let s = self.read_exact_slice(2)?;
         Ok(u16::from_le_bytes([s[0], s[1]]))
     }
 
-    fn read_u32_le(&mut self, eof_msg: &str) -> Result<u32, ReadErr> {
-        let s = self.read_exact_slice(4, eof_msg)?;
+    fn read_u32_le(&mut self) -> Result<u32, ReadErr> {
+        let s = self.read_exact_slice(4)?;
         Ok(u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
     }
 
-    fn read_u64_le(&mut self, eof_msg: &str) -> Result<u64, ReadErr> {
-        let s = self.read_exact_slice(8, eof_msg)?;
+    fn read_u64_le(&mut self) -> Result<u64, ReadErr> {
+        let s = self.read_exact_slice(8)?;
         Ok(u64::from_le_bytes([
             s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7],
         ]))
     }
 
-    fn skip_exact(&mut self, count: u64, eof_msg: &str) -> Result<(), ReadErr> {
-        self.consume_budget(count)?;
+    fn skip_exact(&mut self, count: u64) -> Result<(), ReadErr> {
         let count_usize = usize::try_from(count).map_err(|_| ReadErr::BudgetExceeded)?;
-        let end = self
-            .pos
-            .checked_add(count_usize)
-            .ok_or(ReadErr::BudgetExceeded)?;
-        if end > self.buf.len() {
-            return if self.eof {
-                Err(ReadErr::Malformed(eof_msg.to_string()))
-            } else {
-                Err(ReadErr::NeedMore)
-            };
-        }
-        self.pos = end;
-        Ok(())
+        self.read_exact_slice(count_usize).map(|_| ())
     }
 
     fn read_bounded_string(&mut self, max_keep: usize) -> Result<(String, bool), ReadErr> {
-        let len = self.read_u64_le("fim inesperado ao ler u64")?;
-        self.consume_budget(len)?;
+        let len = self.read_u64_le()?;
         let len_usize = usize::try_from(len).map_err(|_| ReadErr::BudgetExceeded)?;
-        let end = self
-            .pos
-            .checked_add(len_usize)
-            .ok_or(ReadErr::BudgetExceeded)?;
-        if end > self.buf.len() {
-            return if self.eof {
-                Err(ReadErr::Malformed(
-                    "fim inesperado durante leitura de string GGUF".to_string(),
-                ))
-            } else {
-                Err(ReadErr::NeedMore)
-            };
-        }
+        let raw = self.read_exact_slice(len_usize)?;
         let keep = len_usize.min(max_keep);
-        let kept_bytes = &self.buf[self.pos..self.pos + keep];
-        self.pos = end;
-        let mut text = String::from_utf8_lossy(kept_bytes).into_owned();
+        let mut text = String::from_utf8_lossy(&raw[..keep]).into_owned();
         let truncated = len > max_keep as u64;
         if truncated {
             text.push('…');
@@ -682,111 +666,61 @@ struct ParsedValue {
     truncated: bool,
 }
 
+fn format_non_finite(is_nan: bool, is_neg: bool) -> String {
+    if is_nan {
+        "NaN".to_string()
+    } else if is_neg {
+        "-inf".to_string()
+    } else {
+        "inf".to_string()
+    }
+}
+
 fn read_gguf_value(
     reader: &mut SliceReader<'_>,
     tag: u32,
     limits: &GgufMetadataLimits,
     depth: u8,
 ) -> Result<ParsedValue, ReadErr> {
-    match tag {
-        0 => {
-            let v = reader.read_u8("fim inesperado ao ler uint8")?;
-            Ok(ParsedValue {
-                value_type: "uint8".into(),
-                value: v.to_string(),
-                truncated: false,
-            })
-        }
-        1 => {
-            let v = reader.read_u8("fim inesperado ao ler int8")? as i8;
-            Ok(ParsedValue {
-                value_type: "int8".into(),
-                value: v.to_string(),
-                truncated: false,
-            })
-        }
-        2 => {
-            let v = reader.read_u16_le("fim inesperado ao ler uint16")?;
-            Ok(ParsedValue {
-                value_type: "uint16".into(),
-                value: v.to_string(),
-                truncated: false,
-            })
-        }
-        3 => {
-            let v = reader.read_u16_le("fim inesperado ao ler int16")? as i16;
-            Ok(ParsedValue {
-                value_type: "int16".into(),
-                value: v.to_string(),
-                truncated: false,
-            })
-        }
-        4 => {
-            let v = reader.read_u32_le("fim inesperado ao ler u32")?;
-            Ok(ParsedValue {
-                value_type: "uint32".into(),
-                value: v.to_string(),
-                truncated: false,
-            })
-        }
-        5 => {
-            let v = reader.read_u32_le("fim inesperado ao ler u32")? as i32;
-            Ok(ParsedValue {
-                value_type: "int32".into(),
-                value: v.to_string(),
-                truncated: false,
-            })
-        }
+    let type_name = gguf_type_name(tag).ok_or(ReadErr::UnknownType(tag))?;
+    let mut value_type: Option<String> = None;
+    let mut truncated = false;
+    let value = match tag {
+        0 => u64::from(reader.read_u8()?).to_string(),
+        1 => i64::from(reader.read_u8()? as i8).to_string(),
+        2 => u64::from(reader.read_u16_le()?).to_string(),
+        3 => i64::from(reader.read_u16_le()? as i16).to_string(),
+        4 => u64::from(reader.read_u32_le()?).to_string(),
+        5 => i64::from(reader.read_u32_le()? as i32).to_string(),
         6 => {
-            let v = reader.read_u32_le("fim inesperado ao ler u32")?;
-            Ok(ParsedValue {
-                value_type: "float32".into(),
-                value: f32::from_bits(v).to_string(),
-                truncated: false,
-            })
+            let f = f32::from_bits(reader.read_u32_le()?);
+            if f.is_finite() {
+                serde_json::to_string(&f).unwrap_or_default()
+            } else {
+                format_non_finite(f.is_nan(), f.is_sign_negative())
+            }
         }
-        7 => {
-            let b = reader.read_u8("fim inesperado ao ler bool")?;
-            let text = match b {
-                0 => "false",
-                1 => "true",
-                other => {
-                    return Err(ReadErr::Malformed(format!(
-                        "valor booleano inválido: {other}"
-                    )))
-                }
-            };
-            Ok(ParsedValue {
-                value_type: "bool".into(),
-                value: text.into(),
-                truncated: false,
-            })
-        }
+        7 => match reader.read_u8()? {
+            0 => "false".to_string(),
+            1 => "true".to_string(),
+            other => return Err(ReadErr::InvalidBool(other)),
+        },
         8 => {
-            let (text, truncated) = reader.read_bounded_string(limits.max_string_value_bytes)?;
-            Ok(ParsedValue {
-                value_type: "string".into(),
-                value: text,
-                truncated,
-            })
+            let (text, t) = reader.read_bounded_string(limits.max_string_value_bytes)?;
+            truncated = t;
+            text
         }
         9 => {
             if depth >= MAX_GGUF_ARRAY_DEPTH {
-                return Err(ReadErr::Malformed(
-                    "profundidade de array GGUF excede o limite suportado".into(),
-                ));
+                return Err(ReadErr::MaxArrayDepth);
             }
-            let elem_tag = reader.read_u32_le("fim inesperado ao ler u32")?;
-            let Some(elem_name) = gguf_type_name(elem_tag) else {
-                return Err(ReadErr::Malformed(format!(
-                    "tipo de elemento de array desconhecido: {elem_tag}"
-                )));
-            };
-            let count = reader.read_u64_le("fim inesperado ao ler u64")?;
+            let elem_tag = reader.read_u32_le()?;
+            let elem_name = gguf_type_name(elem_tag).ok_or(ReadErr::UnknownArrayElem(elem_tag))?;
+            let count = reader.read_u64_le()?;
 
             let preview_limit = limits.max_array_preview_elements as u64;
             let mut preview = Vec::new();
-            let mut truncated = count > preview_limit;
+            truncated = count > preview_limit;
 
             let fixed_elem_width: Option<u64> = match elem_tag {
                 0 | 1 | 7 => Some(1),
@@ -818,52 +752,34 @@ fn read_gguf_value(
                     let skip_bytes = remaining
                         .checked_mul(width)
                         .ok_or(ReadErr::BudgetExceeded)?;
-                    reader.skip_exact(
-                        skip_bytes,
-                        "fim inesperado ao ignorar elementos de array GGUF",
-                    )?;
+                    reader.skip_exact(skip_bytes)?;
                 }
             }
 
-            let summary = if truncated {
+            value_type = Some(format!("array<{elem_name}>"));
+            if truncated {
                 format!("[{}, … ({count} items)]", preview.join(", "))
             } else {
                 format!("[{}]", preview.join(", "))
-            };
-            Ok(ParsedValue {
-                value_type: format!("array<{elem_name}>"),
-                value: summary,
-                truncated,
-            })
+            }
         }
-        10 => {
-            let v = reader.read_u64_le("fim inesperado ao ler u64")?;
-            Ok(ParsedValue {
-                value_type: "uint64".into(),
-                value: v.to_string(),
-                truncated: false,
-            })
-        }
-        11 => {
-            let v = reader.read_u64_le("fim inesperado ao ler u64")? as i64;
-            Ok(ParsedValue {
-                value_type: "int64".into(),
-                value: v.to_string(),
-                truncated: false,
-            })
-        }
+        10 => reader.read_u64_le()?.to_string(),
+        11 => (reader.read_u64_le()? as i64).to_string(),
         12 => {
-            let v = reader.read_u64_le("fim inesperado ao ler u64")?;
-            Ok(ParsedValue {
-                value_type: "float64".into(),
-                value: f64::from_bits(v).to_string(),
-                truncated: false,
-            })
+            let f = f64::from_bits(reader.read_u64_le()?);
+            if f.is_finite() {
+                serde_json::to_string(&f).unwrap_or_default()
+            } else {
+                format_non_finite(f.is_nan(), f.is_sign_negative())
+            }
         }
-        other => Err(ReadErr::Malformed(format!(
-            "tipo de metadado GGUF desconhecido: {other}"
-        ))),
-    }
+        _ => return Err(ReadErr::UnknownType(tag)),
+    };
+    Ok(ParsedValue {
+        value_type: value_type.unwrap_or_else(|| type_name.to_string()),
+        value,
+        truncated,
+    })
 }
 
 fn try_parse_kv_entry(
@@ -875,7 +791,7 @@ fn try_parse_kv_entry(
     let mut reader = SliceReader::new(buf, budget, eof);
     let result = (|| -> Result<GgufMetadataEntry, ReadErr> {
         let (key, key_truncated) = reader.read_bounded_string(limits.max_key_bytes)?;
-        let value_tag = reader.read_u32_le("fim inesperado ao ler u32")?;
+        let value_tag = reader.read_u32_le()?;
         let parsed = read_gguf_value(&mut reader, value_tag, limits, 0)?;
         Ok(GgufMetadataEntry {
             key,
@@ -892,7 +808,21 @@ fn try_parse_kv_entry(
         },
         Err(ReadErr::NeedMore) => ParseKvOutcome::NeedMore,
         Err(ReadErr::BudgetExceeded) => ParseKvOutcome::BudgetExceeded,
-        Err(ReadErr::Malformed(reason)) => ParseKvOutcome::Malformed(reason),
+        Err(ReadErr::Eof) => {
+            ParseKvOutcome::Malformed("fim inesperado nos metadados GGUF".to_string())
+        }
+        Err(ReadErr::InvalidBool(other)) => {
+            ParseKvOutcome::Malformed(format!("valor booleano inválido: {other}"))
+        }
+        Err(ReadErr::MaxArrayDepth) => {
+            ParseKvOutcome::Malformed("profundidade de array GGUF excedida".to_string())
+        }
+        Err(ReadErr::UnknownType(tag)) => {
+            ParseKvOutcome::Malformed(format!("tipo de metadado GGUF desconhecido: {tag}"))
+        }
+        Err(ReadErr::UnknownArrayElem(tag)) => {
+            ParseKvOutcome::Malformed(format!("tipo de elemento de array desconhecido: {tag}"))
+        }
     }
 }
 
