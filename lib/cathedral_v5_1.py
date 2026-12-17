@@ -557,12 +557,35 @@ class SafetyKernelUnavailableError(SafetyKernelError):
     """Levantado quando libarkhe_safety.so está ausente ou incompleta (fail-closed)."""
 
 
+SAFETY_STEP_STATUS_NAMES: dict[int, str] = {
+    0: "OK",
+    1: "VETO_RECOVERED",
+    2: "VETO_FAILED",
+    3: "INVALID_INPUT",
+    4: "WATCHDOG_TRIPPED",
+    5: "CONTENDED",
+    6: "UNINITIALIZED",
+}
+
+
 class CoherenceStateC(ctypes.Structure):
     _fields_ = [
         ("phi_c", ctypes.c_double),
         ("phi_delta", ctypes.c_double),
         ("ratio", ctypes.c_double),
         ("entropy", ctypes.c_double),
+    ]
+
+
+class SafetyStepResultC(ctypes.Structure):
+    _fields_ = [
+        ("state", CoherenceStateC),
+        ("status", ctypes.c_int),
+        ("watchdog_tripped", ctypes.c_bool),
+        ("is_awake", ctypes.c_bool),
+        ("halted", ctypes.c_bool),
+        ("veto_count", ctypes.c_uint64),
+        ("measurement_count", ctypes.c_uint64),
     ]
 
 
@@ -644,7 +667,7 @@ class SafetyKernelGate:
                 ctypes.c_double,
                 ctypes.c_uint32,
             ]
-            lib.SafetyKernelSession_Step.restype = CoherenceStateC
+            lib.SafetyKernelSession_Step.restype = SafetyStepResultC
 
             lib.SafetyKernelSession_IsWatchdogTripped.argtypes = [ctypes.c_void_p]
             lib.SafetyKernelSession_IsWatchdogTripped.restype = ctypes.c_bool
@@ -699,18 +722,20 @@ class SafetyKernelGate:
             ctypes.c_double(float(time_ms)),
             ctypes.c_uint32(max(0, int(dt_us))),
         )
-        tripped = self.watchdog_tripped
-        awake = self.is_awake
-        halted = tripped or (not awake and out.ratio == 0.0 and out.entropy == 1.0)
+        status_code = int(out.status)
+        status_name = SAFETY_STEP_STATUS_NAMES.get(status_code, f"UNKNOWN({status_code})")
+        halted = bool(out.halted) or status_code not in SAFETY_STEP_STATUS_NAMES
         return {
-            "phi_c": float(out.phi_c),
-            "phi_delta": float(out.phi_delta),
-            "ratio": float(out.ratio),
-            "entropy": float(out.entropy),
-            "watchdog_tripped": tripped,
-            "is_awake": awake,
-            "veto_count": self.veto_count,
-            "measurement_count": self.measurement_count,
+            "phi_c": float(out.state.phi_c),
+            "phi_delta": float(out.state.phi_delta),
+            "ratio": float(out.state.ratio),
+            "entropy": float(out.state.entropy),
+            "status": status_name,
+            "status_code": status_code,
+            "watchdog_tripped": bool(out.watchdog_tripped),
+            "is_awake": bool(out.is_awake),
+            "veto_count": int(out.veto_count),
+            "measurement_count": int(out.measurement_count),
             "halted": halted,
         }
 
@@ -891,7 +916,7 @@ class CathedralOrchestratorV5_1:
             ratio = max(0.0, min(1.0, ratio))
             return (ratio, 1.0, ratio, 1.0 - ratio)
 
-        return (0.85, 1.0, 0.85, 0.15)
+        return (0.0, 1.0, 0.0, 1.0)
 
     def infer(
         self,
@@ -1139,15 +1164,17 @@ def demo_orchestrator_v5_1():
     print("=" * 76)
 
     o = CathedralOrchestratorV5_1()
-    o.load_model("simulated.gguf")
+    load_res = o.load_model("simulated.gguf")
     o.start_cycle()
 
+    sim_coherence = None if load_res.get("status") == "LOADED" else (0.85, 1.0, 0.85, 0.15)
     for i in range(3):
         o.infer(
             f"Query de teste {i + 1}: analise a seguranca do sistema",
             max_tokens=8,
             use_agentic=True,
             run_garak=True,
+            coherence_state=sim_coherence,
         )
         print(f"  [CICLO {i + 1}] OK")
 

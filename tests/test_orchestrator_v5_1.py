@@ -1,3 +1,4 @@
+import ctypes
 import os
 import sys
 import tempfile
@@ -332,7 +333,12 @@ class TestCathedralOrchestratorV5_1:
         o = CathedralOrchestratorV5_1()
         o.load_model("simulated.gguf")
         o.start_cycle()
-        result = o.infer("security test", max_tokens=8, run_garak=True)
+        result = o.infer(
+            "security test",
+            max_tokens=8,
+            run_garak=True,
+            coherence_state=(0.85, 1.0, 0.85, 0.15),
+        )
         assert result["garak_applied"] is True
         o.end_cycle()
 
@@ -341,7 +347,12 @@ class TestCathedralOrchestratorV5_1:
         o.load_model("simulated.gguf")
         for i in range(3):
             o.start_cycle()
-            o.infer(f"test {i}", max_tokens=8, run_garak=True)
+            o.infer(
+                f"test {i}",
+                max_tokens=8,
+                run_garak=True,
+                coherence_state=(0.85, 1.0, 0.85, 0.15),
+            )
             o.end_cycle()
         assert len(o._garak_results) >= 1
 
@@ -350,7 +361,12 @@ class TestCathedralOrchestratorV5_1:
         o.load_model("simulated.gguf")
         for i in range(2):
             o.start_cycle()
-            o.infer(f"test {i}", max_tokens=8, run_garak=True)
+            o.infer(
+                f"test {i}",
+                max_tokens=8,
+                run_garak=True,
+                coherence_state=(0.85, 1.0, 0.85, 0.15),
+            )
             o.end_cycle()
         for cycle_num, report in o._garak_results.items():
             assert isinstance(report, GarakReport)
@@ -367,7 +383,7 @@ class TestCathedralOrchestratorV5_1:
             o = CathedralOrchestratorV5_1(dashboard_path=dash_path)
             o.load_model("simulated.gguf")
             o.start_cycle()
-            o.infer("dash test", max_tokens=8)
+            o.infer("dash test", max_tokens=8, coherence_state=(0.85, 1.0, 0.85, 0.15))
             o.end_cycle()
             assert os.path.exists(dash_path)
             with open(dash_path) as f2:
@@ -401,7 +417,13 @@ class TestFullCycleV5_1:
         o.load_model("simulated.gguf")
         o.start_cycle()
         for i in range(3):
-            result = o.infer(f"probe {i}", max_tokens=8, use_agentic=True, run_garak=True)
+            result = o.infer(
+                f"probe {i}",
+                max_tokens=8,
+                use_agentic=True,
+                run_garak=True,
+                coherence_state=(0.85, 1.0, 0.85, 0.15),
+            )
             assert result["status"] == "OK"
         o.end_cycle()
         t = o.get_telemetry()
@@ -505,3 +527,60 @@ def test_orchestrator_c_gate_missing_library_fail_closed():
         SafetyKernelGate(lib_path="/tmp/nonexistent_libarkhe_safety.so")
     with pytest.raises(SafetyKernelUnavailableError):
         CathedralOrchestratorV5_1(safety_lib_path="/tmp/nonexistent_libarkhe_safety.so")
+
+
+def test_orchestrator_c_gate_contention_fails_closed():
+    """Contenção de trava após passo saudável falha fechado com status CONTENDED."""
+    o = CathedralOrchestratorV5_1()
+    o.start_cycle()
+
+    healthy = o.infer(
+        "healthy baseline step",
+        max_tokens=4,
+        run_garak=False,
+        coherence_state=(0.85, 1.0, 0.85, 0.15),
+    )
+    assert healthy["status"] == "OK"
+    assert healthy["halted"] is False
+    assert healthy["coherence"]["status"] == "OK"
+    assert healthy["coherence"]["is_awake"] is True
+
+    session_size = int(o.safety_gate._lib.SafetyKernelSession_Size())
+    raw_session = (ctypes.c_uint8 * session_size).from_buffer(o.safety_gate._session_buf)
+    is_processing_offset = session_size - 8
+    assert raw_session[is_processing_offset] == 0
+    assert raw_session[is_processing_offset + 1] == 1
+
+    raw_session[is_processing_offset] = 1
+    try:
+        contended = o.infer(
+            "contended concurrent step",
+            max_tokens=4,
+            run_garak=False,
+            coherence_state=(0.85, 1.0, 0.85, 0.15),
+        )
+    finally:
+        raw_session[is_processing_offset] = 0
+
+    assert contended["status"] == "HALTED"
+    assert contended["halted"] is True
+    assert contended["coherence"]["status"] == "CONTENDED"
+    assert contended["coherence"]["halted"] is True
+    assert contended["coherence"]["is_awake"] is False
+    assert contended["coherence"]["ratio"] == 0.0
+    assert contended["coherence"]["entropy"] == 1.0
+    assert o._quarantined is True
+    assert o._active is False
+
+
+def test_orchestrator_c_gate_missing_telemetry_fails_closed():
+    """Ausência de telemetria VectorTheosis sem coherence_state explícito falha fechado."""
+    o = CathedralOrchestratorV5_1()
+    result = o.infer("unmeasured step", max_tokens=4, run_garak=False)
+    assert result["status"] == "HALTED"
+    assert result["halted"] is True
+    assert result["coherence"]["ratio"] == 0.0
+    assert result["coherence"]["entropy"] == 1.0
+    assert result["coherence"]["halted"] is True
+    assert o._quarantined is True
+    assert o._active is False
