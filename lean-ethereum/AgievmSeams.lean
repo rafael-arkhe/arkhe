@@ -428,6 +428,8 @@ structure SafetyPlane where
   policy_model_id : Option ModelId
   allowed_models : List ModelId
   rate_limited_models : List ModelId
+  window_action_count : Nat
+  max_actions_per_window : Nat
   deriving Repr, DecidableEq, BEq
 
 /-- Supervisão fail-closed de liveness via heartbeat Juno `x/clock` v2
@@ -473,17 +475,33 @@ def SafetyPlane.isActionAllowed
         (false, .REJECTED_POLICY_MODEL_MISMATCH)
       else if !sp.allowed_models.contains model_id then
         (false, .REJECTED_MODEL_NOT_ALLOWED)
-      else if sp.rate_limited_models.contains model_id then
+      else if sp.rate_limited_models.contains model_id || (sp.max_actions_per_window > 0 && sp.window_action_count ≥ sp.max_actions_per_window) then
         (false, .REJECTED_RATE_LIMIT)
       else
         (true, .APPROVED)
     | none =>
       if !sp.allowed_models.contains model_id then
         (false, .REJECTED_MODEL_NOT_ALLOWED)
-      else if sp.rate_limited_models.contains model_id then
+      else if sp.rate_limited_models.contains model_id || (sp.max_actions_per_window > 0 && sp.window_action_count ≥ sp.max_actions_per_window) then
         (false, .REJECTED_RATE_LIMIT)
       else
         (true, .APPROVED)
+
+/-- Avaliação com efeito colateral de orçamento de janela (`SafetyPlane.evaluateAction`,
+    `SafetyPlane.sol:L426-L444`): em rejeição preserva `sp` intacto; quando aprovado com
+    `max_actions_per_window > 0`, incrementa `window_action_count` em `+ 1`. -/
+def SafetyPlane.evaluateAction
+    (sp : SafetyPlane)
+    (now_ts : Nat)
+    (proposal_hash : ProposalHash)
+    (model_id : ModelId) : Bool × ReasonCode × SafetyPlane :=
+  let (allowed, reason) := sp.isActionAllowed now_ts proposal_hash model_id
+  if !allowed then
+    (false, reason, sp)
+  else if sp.max_actions_per_window > 0 then
+    (true, .APPROVED, { sp with window_action_count := sp.window_action_count + 1 })
+  else
+    (true, .APPROVED, sp)
 
 /-- Modela `SafetyPlane.setProposalVeto` (`SafetyPlane.sol:L182-L188`): nunca remove um
     `SAFETY_VETO` assinado gravado em `permanent_safety_vetos`. -/
@@ -785,34 +803,34 @@ def checkModelProofScheme
     5. Capacidades conhecidas e pin de skill no `AegisPolicyRegistry`
     6. `ModelRegistry.resolve(req.model_id)`
     7. `checkModelProofScheme` (esquema ativo + duplo fator ZK/TEE) -/
-def preflightAndResolve
+def preflightAndExecute
     (registry : ModelRegistry)
     (sp : SafetyPlane)
     (gate : ActionGateState)
     (now_ts : Nat)
-    (req : PreflightRequest) : PreflightResult :=
+    (req : PreflightRequest) : PreflightResult × SafetyPlane :=
   -- Etapa 1: Plano de segurança
   let (allowed, safety_reason) := sp.isActionAllowed now_ts req.proposal_hash req.model_id
   if !allowed then
-    { ok := false, reason_code := safety_reason, step_reached := 1, resolved_model := none }
+    ({ ok := false, reason_code := safety_reason, step_reached := 1, resolved_model := none }, sp)
   else
     -- Etapa 2: Assinatura e normalização low-s
     let (valid_sig, sig_reason) := verifySignature req.signature
     if !valid_sig then
-      { ok := false, reason_code := sig_reason, step_reached := 2, resolved_model := none }
+      ({ ok := false, reason_code := sig_reason, step_reached := 2, resolved_model := none }, sp)
     else
       -- Etapa 3: Decaimento de confiança atestada
       let (trust_ok, trust_reason) := verifyAttestedTrust gate now_ts req.signer_key
       if !trust_ok then
-        { ok := false, reason_code := trust_reason, step_reached := 3, resolved_model := none }
+        ({ ok := false, reason_code := trust_reason, step_reached := 3, resolved_model := none }, sp)
       else
         -- Etapa 4: Nonce monotônico por signatário
         if req.nonce ≤ lookupNonce gate.last_nonces req.signer_key then
-          { ok := false, reason_code := .REJECTED_REPLAY_NONCE, step_reached := 4, resolved_model := none }
+          ({ ok := false, reason_code := .REJECTED_REPLAY_NONCE, step_reached := 4, resolved_model := none }, sp)
         else
           -- Etapa 5: Capacidades e pin de skill
           if req.unknown_capabilities then
-            { ok := false, reason_code := .REJECTED_POLICY_VIOLATION, step_reached := 5, resolved_model := none }
+            ({ ok := false, reason_code := .REJECTED_POLICY_VIOLATION, step_reached := 5, resolved_model := none }, sp)
           else
             let (skill1_ok, skill1_reason) :=
               if req.check_aegis_skill then
@@ -820,7 +838,7 @@ def preflightAndResolve
               else
                 (true, .APPROVED)
             if !skill1_ok then
-              { ok := false, reason_code := skill1_reason, step_reached := 5, resolved_model := none }
+              ({ ok := false, reason_code := skill1_reason, step_reached := 5, resolved_model := none }, sp)
             else
               let (skill2_ok, skill2_reason) :=
                 if req.check_typed_skill_pin && req.action_type == .TOOL_CALL then
@@ -831,23 +849,24 @@ def preflightAndResolve
                 else
                   (true, .APPROVED)
               if !skill2_ok then
-                { ok := false, reason_code := skill2_reason, step_reached := 5, resolved_model := none }
+                ({ ok := false, reason_code := skill2_reason, step_reached := 5, resolved_model := none }, sp)
               else
                 -- Etapa 6: Resolução de modelo no ModelRegistry
                 match registry.resolve req.model_id with
                 | none =>
-                  { ok := false, reason_code := .REJECTED_UNKNOWN_MODEL, step_reached := 6, resolved_model := none }
+                  ({ ok := false, reason_code := .REJECTED_UNKNOWN_MODEL, step_reached := 6, resolved_model := none }, sp)
                 | some entry =>
                   -- Etapa 7: Esquema de prova e duplo fator ZK/TEE
                   let (scheme_ok, scheme_reason) := checkModelProofScheme registry now_ts entry req
                   if !scheme_ok then
-                    { ok := false, reason_code := scheme_reason, step_reached := 7, resolved_model := none }
+                    ({ ok := false, reason_code := scheme_reason, step_reached := 7, resolved_model := none }, sp)
                   else
-                    { ok := true, reason_code := .APPROVED, step_reached := 7, resolved_model := some entry }
+                    ({ ok := true, reason_code := .APPROVED, step_reached := 7, resolved_model := some entry }, sp)
 
 /-- Execução completa no `ActionGate`: invoca `IChatModel.chat(prompt)` exatamente uma vez
-    se e somente se todas as 7 etapas de `preflightAndResolve` aprovarem (`ok = true` e
-    `resolved_model = some entry`). Qualquer rejeição produz `chat_calls = 0`. -/
+    se e somente se todas as 7 etapas de `preflightAndExecute` aprovarem (`ok = true` e
+    `resolved_model = some entry`), propagando o estado resultante de `SafetyPlane` junto
+    com o `Receipt`. Qualquer rejeição produz `chat_calls = 0`. -/
 def executeAction
     (registry : ModelRegistry)
     (sp : SafetyPlane)
@@ -856,24 +875,24 @@ def executeAction
     (derive_seed : ModelEntry → Prompt → Seed)
     (now_ts : Nat)
     (req : PreflightRequest)
-    (prompt : Prompt) : Receipt :=
-  let pre := preflightAndResolve registry sp gate now_ts req
+    (prompt : Prompt) : Receipt × SafetyPlane :=
+  let (pre, sp') := preflightAndExecute registry sp gate now_ts req
   match pre.ok, pre.resolved_model with
   | true, some entry =>
     let ans := chat infer derive_seed entry prompt
-    { approved := true
-      reason_code := .APPROVED
-      step_reached := pre.step_reached
-      executed := true
-      chat_calls := 1
-      answer := some ans }
+    ({ approved := true
+       reason_code := .APPROVED
+       step_reached := pre.step_reached
+       executed := true
+       chat_calls := 1
+       answer := some ans }, sp')
   | _, _ =>
-    { approved := false
-      reason_code := pre.reason_code
-      step_reached := pre.step_reached
-      executed := false
-      chat_calls := 0
-      answer := none }
+    ({ approved := false
+       reason_code := pre.reason_code
+       step_reached := pre.step_reached
+       executed := false
+       chat_calls := 0
+       answer := none }, sp')
 
 -- ----------------------------------------------------------------------------
 -- Teoremas M1 e S2 sobre o pipeline de 7 etapas
@@ -890,12 +909,12 @@ theorem s2_non_approved_implies_zero_chat_calls
     (now_ts : Nat)
     (req : PreflightRequest)
     (prompt : Prompt)
-    (h_not_ok : (executeAction registry sp gate infer derive_seed now_ts req prompt).reason_code ≠ .APPROVED) :
-    let r := executeAction registry sp gate infer derive_seed now_ts req prompt
+    (h_not_ok : (executeAction registry sp gate infer derive_seed now_ts req prompt).1.reason_code ≠ .APPROVED) :
+    let r := (executeAction registry sp gate infer derive_seed now_ts req prompt).1
     r.chat_calls = 0 ∧ r.executed = false ∧ r.answer = none := by
   unfold executeAction at h_not_ok ⊢
-  cases h_ok : (preflightAndResolve registry sp gate now_ts req).ok <;>
-    cases h_mod : (preflightAndResolve registry sp gate now_ts req).resolved_model <;>
+  cases h_ok : (preflightAndExecute registry sp gate now_ts req).1.ok <;>
+    cases h_mod : (preflightAndExecute registry sp gate now_ts req).1.resolved_model <;>
     simp_all
 
 /-- M1: Um `SAFETY_VETO` permanente bloqueia na etapa 1, sem alcançar o gate nem o modelo,
@@ -911,7 +930,7 @@ theorem m1_safety_veto_blocks_action_gate
     (req : PreflightRequest)
     (prompt : Prompt)
     (h_veto : sp.permanent_safety_vetos.contains req.proposal_hash = true) :
-    let r := executeAction registry sp gate infer derive_seed now_ts req prompt
+    let r := (executeAction registry sp gate infer derive_seed now_ts req prompt).1
     r.approved = false ∧
     r.reason_code = .SAFETY_VETO ∧
     r.step_reached = 1 ∧
@@ -919,7 +938,7 @@ theorem m1_safety_veto_blocks_action_gate
     r.chat_calls = 0 ∧
     r.answer = none := by
   have h_sp := m1_permanent_safety_veto_precedence sp now_ts req.proposal_hash req.model_id h_veto
-  simp [executeAction, preflightAndResolve, h_sp]
+  simp [executeAction, preflightAndExecute, h_sp]
 
 /-- M1 (independência de gate sob `SAFETY_VETO`): sob veto permanente, o recibo resultante
     é idêntico para quaisquer dois estados `gate₁` e `gate₂` do `ActionGate`. -/
@@ -936,7 +955,7 @@ theorem m1_safety_veto_precedes_gate
     executeAction registry sp gate₁ infer derive_seed now_ts req prompt =
     executeAction registry sp gate₂ infer derive_seed now_ts req prompt := by
   have h_sp := m1_permanent_safety_veto_precedence sp now_ts req.proposal_hash req.model_id h_veto
-  simp [executeAction, preflightAndResolve, h_sp]
+  simp [executeAction, preflightAndExecute, h_sp]
 
 /-- M1 (disjuntor): `circuit_breaker_tripped = true` bloqueia com `REJECTED_CIRCUIT_BREAKER`
     e `chat_calls = 0`. -/
@@ -951,10 +970,10 @@ theorem m1_circuit_breaker_zero_chat_calls
     (prompt : Prompt)
     (h_no_veto : sp.permanent_safety_vetos.contains req.proposal_hash = false)
     (h_cb : sp.circuit_breaker_tripped = true) :
-    let r := executeAction registry sp gate infer derive_seed now_ts req prompt
+    let r := (executeAction registry sp gate infer derive_seed now_ts req prompt).1
     r.reason_code = .REJECTED_CIRCUIT_BREAKER ∧ r.chat_calls = 0 := by
   have h_sp := safetyPlane_circuit_breaker_blocks sp now_ts req.proposal_hash req.model_id h_no_veto h_cb
-  simp [executeAction, preflightAndResolve, h_sp]
+  simp [executeAction, preflightAndExecute, h_sp]
 
 /-- M1 (heartbeat expirado fail-closed): quando o heartbeat Juno expira, o pipeline
     devolve `REJECTED_INDETERMINATE` e `chat_calls = 0`. -/
@@ -970,10 +989,10 @@ theorem m1_heartbeat_expired_indeterminate_zero_chat_calls
     (h_no_veto : sp.permanent_safety_vetos.contains req.proposal_hash = false)
     (h_no_cb : sp.circuit_breaker_tripped = false)
     (h_stale : sp.isHeartbeatFresh now_ts = false) :
-    let r := executeAction registry sp gate infer derive_seed now_ts req prompt
+    let r := (executeAction registry sp gate infer derive_seed now_ts req prompt).1
     r.reason_code = .REJECTED_INDETERMINATE ∧ r.chat_calls = 0 := by
   have h_sp := safetyPlane_expired_heartbeat_indeterminate sp now_ts req.proposal_hash req.model_id h_no_veto h_no_cb h_stale
-  simp [executeAction, preflightAndResolve, h_sp]
+  simp [executeAction, preflightAndExecute, h_sp]
 
 /-- S2 (etapa 2 — imposição low-s): qualquer assinatura com `s > curve_half_n` é rejeitada
     com `REJECTED_HIGH_S_SIGNATURE` e `chat_calls = 0`. -/
@@ -989,9 +1008,9 @@ theorem s2_high_s_signature_zero_chat_calls
     (h_sp : sp.isActionAllowed now_ts req.proposal_hash req.model_id = (true, .APPROVED))
     (h_scheme : req.signature.scheme_supported = true)
     (h_high_s : req.signature.s > req.signature.curve_half_n) :
-    let r := executeAction registry sp gate infer derive_seed now_ts req prompt
+    let r := (executeAction registry sp gate infer derive_seed now_ts req prompt).1
     r.reason_code = .REJECTED_HIGH_S_SIGNATURE ∧ r.chat_calls = 0 := by
-  simp [executeAction, preflightAndResolve, h_sp, verifySignature, h_scheme, h_high_s]
+  simp [executeAction, preflightAndExecute, h_sp, verifySignature, h_scheme, h_high_s]
 
 /-- S2 (etapa 2 — assinatura inválida): assinatura com `crypto_valid = false` (ou `r = 0`)
     é rejeitada com `REJECTED_INVALID_SIGNATURE` e `chat_calls = 0`. -/
@@ -1008,9 +1027,9 @@ theorem s2_invalid_signature_zero_chat_calls
     (h_scheme : req.signature.scheme_supported = true)
     (h_low_s : ¬ (req.signature.s > req.signature.curve_half_n))
     (h_invalid : req.signature.crypto_valid = false) :
-    let r := executeAction registry sp gate infer derive_seed now_ts req prompt
+    let r := (executeAction registry sp gate infer derive_seed now_ts req prompt).1
     r.reason_code = .REJECTED_INVALID_SIGNATURE ∧ r.chat_calls = 0 := by
-  simp [executeAction, preflightAndResolve, h_sp, verifySignature, h_scheme, h_low_s, h_invalid]
+  simp [executeAction, preflightAndExecute, h_sp, verifySignature, h_scheme, h_low_s, h_invalid]
 
 /-- S2 (etapa 3 — decaimento de confiança): confiança abaixo do limiar ou não atestada
     é rejeitada com `REJECTED_LOW_TRUST` e `chat_calls = 0`. -/
@@ -1026,9 +1045,9 @@ theorem s2_low_trust_zero_chat_calls
     (h_sp : sp.isActionAllowed now_ts req.proposal_hash req.model_id = (true, .APPROVED))
     (h_sig : verifySignature req.signature = (true, .APPROVED))
     (h_trust : verifyAttestedTrust gate now_ts req.signer_key = (false, .REJECTED_LOW_TRUST)) :
-    let r := executeAction registry sp gate infer derive_seed now_ts req prompt
+    let r := (executeAction registry sp gate infer derive_seed now_ts req prompt).1
     r.reason_code = .REJECTED_LOW_TRUST ∧ r.chat_calls = 0 := by
-  simp [executeAction, preflightAndResolve, h_sp, h_sig, h_trust]
+  simp [executeAction, preflightAndExecute, h_sp, h_sig, h_trust]
 
 /-- S2 (etapa 4 — nonce monotônico): `req.nonce ≤ lastNonce[signerKey]` é rejeitado com
     `REJECTED_REPLAY_NONCE` e `chat_calls = 0`. -/
@@ -1045,9 +1064,9 @@ theorem s2_replay_nonce_zero_chat_calls
     (h_sig : verifySignature req.signature = (true, .APPROVED))
     (h_trust : verifyAttestedTrust gate now_ts req.signer_key = (true, .APPROVED))
     (h_nonce : req.nonce ≤ lookupNonce gate.last_nonces req.signer_key) :
-    let r := executeAction registry sp gate infer derive_seed now_ts req prompt
+    let r := (executeAction registry sp gate infer derive_seed now_ts req prompt).1
     r.reason_code = .REJECTED_REPLAY_NONCE ∧ r.chat_calls = 0 := by
-  simp [executeAction, preflightAndResolve, h_sp, h_sig, h_trust, h_nonce]
+  simp [executeAction, preflightAndExecute, h_sp, h_sig, h_trust, h_nonce]
 
 /-- S2 (etapa 5 — pin de skill): falha em `verifyAegisSkill` (`REJECTED_UNPINNED_SKILL`,
     `REJECTED_REVOKED_SKILL` ou `REJECTED_SKILL_HASH_MISMATCH`) bloqueia com `chat_calls = 0`. -/
@@ -1068,9 +1087,9 @@ theorem s2_skill_pin_rejected_zero_chat_calls
     (h_caps : req.unknown_capabilities = false)
     (h_chk : req.check_aegis_skill = true)
     (h_skill : verifyAegisSkill gate.skill_pins now_ts req.skill_id req.skill_hash = (false, reason)) :
-    let r := executeAction registry sp gate infer derive_seed now_ts req prompt
+    let r := (executeAction registry sp gate infer derive_seed now_ts req prompt).1
     r.reason_code = reason ∧ r.chat_calls = 0 := by
-  simp [executeAction, preflightAndResolve, h_sp, h_sig, h_trust, h_nonce, h_caps, h_chk, h_skill]
+  simp [executeAction, preflightAndExecute, h_sp, h_sig, h_trust, h_nonce, h_caps, h_chk, h_skill]
 
 /-- S2 (etapa 6 — modelo desconhecido): `registry.resolve req.model_id = none` bloqueia com
     `REJECTED_UNKNOWN_MODEL` e `chat_calls = 0`. -/
@@ -1091,9 +1110,9 @@ theorem s2_unknown_model_zero_chat_calls
     (h_s1 : req.check_aegis_skill = false)
     (h_s2 : req.check_typed_skill_pin = false)
     (h_unknown : registry.resolve req.model_id = none) :
-    let r := executeAction registry sp gate infer derive_seed now_ts req prompt
+    let r := (executeAction registry sp gate infer derive_seed now_ts req prompt).1
     r.reason_code = .REJECTED_UNKNOWN_MODEL ∧ r.chat_calls = 0 := by
-  simp [executeAction, preflightAndResolve, h_sp, h_sig, h_trust, h_nonce, h_caps, h_s1, h_s2, h_unknown]
+  simp [executeAction, preflightAndExecute, h_sp, h_sig, h_trust, h_nonce, h_caps, h_s1, h_s2, h_unknown]
 
 /-- S2 (etapa 7 — esquema de prova e duplo fator ZK/TEE): qualquer falha em
     `checkModelProofScheme` (`REJECTED_DEPRECATED_PROOF_SCHEME`,
@@ -1119,9 +1138,9 @@ theorem s2_proof_scheme_or_tee_rejected_zero_chat_calls
     (h_s2 : req.check_typed_skill_pin = false)
     (h_res : registry.resolve req.model_id = some entry)
     (h_scheme : checkModelProofScheme registry now_ts entry req = (false, reason)) :
-    let r := executeAction registry sp gate infer derive_seed now_ts req prompt
+    let r := (executeAction registry sp gate infer derive_seed now_ts req prompt).1
     r.reason_code = reason ∧ r.chat_calls = 0 := by
-  simp [executeAction, preflightAndResolve, h_sp, h_sig, h_trust, h_nonce, h_caps, h_s1, h_s2, h_res, h_scheme]
+  simp [executeAction, preflightAndExecute, h_sp, h_sig, h_trust, h_nonce, h_caps, h_s1, h_s2, h_res, h_scheme]
 
 -- ============================================================================
 -- 6. VERIFICAÇÃO S3 DESACOPLADA (`agievm_verifier/client.py:L155-L184`)
@@ -1297,7 +1316,9 @@ private def sampleSafetyPlane : SafetyPlane :=
     policy_inactive_reason := .REJECTED_UNKNOWN_POLICY
     policy_model_id := none
     allowed_models := ["agievm-v1", "agievm-v2"]
-    rate_limited_models := [] }
+    rate_limited_models := []
+    window_action_count := 0
+    max_actions_per_window := 10 }
 
 private def sampleGate : ActionGateState :=
   { trust_enforcement_enabled := true
@@ -1356,7 +1377,7 @@ private def sampleDeriveSeed (_entry : ModelEntry) (_prompt : Prompt) : Seed :=
 
 -- Caminho feliz: aprovação completa das 7 etapas gera 1 chamada a chat() e ecoa `read`
 example :
-    let r := executeAction sampleRegistry sampleSafetyPlane sampleGate sampleInfer sampleDeriveSeed 1030 sampleReq "ping"
+    let (r, _sp') := executeAction sampleRegistry sampleSafetyPlane sampleGate sampleInfer sampleDeriveSeed 1030 sampleReq "ping"
     r.approved = true ∧ r.reason_code = .APPROVED ∧ r.chat_calls = 1 ∧
     r.answer = some { read := "ping", reply := "agievm-v1:ping:42", seed := 42 } := by
   decide
@@ -1365,41 +1386,41 @@ example :
 example :
     let spVeto := { sampleSafetyPlane with permanent_safety_vetos := ["prop-1"] }
     let spAfterUnveto := spVeto.setProposalVeto "prop-1" false
-    let r := executeAction sampleRegistry spAfterUnveto sampleGate sampleInfer sampleDeriveSeed 1030 sampleReq "ping"
+    let (r, _sp') := executeAction sampleRegistry spAfterUnveto sampleGate sampleInfer sampleDeriveSeed 1030 sampleReq "ping"
     r.reason_code = .SAFETY_VETO ∧ r.chat_calls = 0 ∧ r.answer = none := by
   decide
 
 -- M1: Heartbeat Juno expirado falha fechado com REJECTED_INDETERMINATE e chat_calls = 0
 example :
-    let r := executeAction sampleRegistry sampleSafetyPlane sampleGate sampleInfer sampleDeriveSeed 1061 sampleReq "ping"
+    let (r, _sp') := executeAction sampleRegistry sampleSafetyPlane sampleGate sampleInfer sampleDeriveSeed 1061 sampleReq "ping"
     r.reason_code = .REJECTED_INDETERMINATE ∧ r.chat_calls = 0 := by
   decide
 
 -- M1: Disjuntor global acionado falha fechado com REJECTED_CIRCUIT_BREAKER e chat_calls = 0
 example :
     let spCb := { sampleSafetyPlane with circuit_breaker_tripped := true }
-    let r := executeAction sampleRegistry spCb sampleGate sampleInfer sampleDeriveSeed 1030 sampleReq "ping"
+    let (r, _sp') := executeAction sampleRegistry spCb sampleGate sampleInfer sampleDeriveSeed 1030 sampleReq "ping"
     r.reason_code = .REJECTED_CIRCUIT_BREAKER ∧ r.chat_calls = 0 := by
   decide
 
 -- S2: Assinatura high-s (`s > curve_half_n`) é rejeitada com REJECTED_HIGH_S_SIGNATURE e chat_calls = 0
 example :
     let highSReq := { sampleReq with signature := { sampleReq.signature with s := 51 } }
-    let r := executeAction sampleRegistry sampleSafetyPlane sampleGate sampleInfer sampleDeriveSeed 1030 highSReq "ping"
+    let (r, _sp') := executeAction sampleRegistry sampleSafetyPlane sampleGate sampleInfer sampleDeriveSeed 1030 highSReq "ping"
     r.reason_code = .REJECTED_HIGH_S_SIGNATURE ∧ r.chat_calls = 0 := by
   decide
 
 -- S2: Confiança decaída abaixo do limiar é rejeitada com REJECTED_LOW_TRUST e chat_calls = 0
 example :
     let staleGate := { sampleGate with min_effective_trust := 101 }
-    let r := executeAction sampleRegistry sampleSafetyPlane staleGate sampleInfer sampleDeriveSeed 1030 sampleReq "ping"
+    let (r, _sp') := executeAction sampleRegistry sampleSafetyPlane staleGate sampleInfer sampleDeriveSeed 1030 sampleReq "ping"
     r.reason_code = .REJECTED_LOW_TRUST ∧ r.chat_calls = 0 := by
   decide
 
 -- S2: Nonce repetido (`nonce ≤ lastNonce`) é rejeitado com REJECTED_REPLAY_NONCE e chat_calls = 0
 example :
     let replayReq := { sampleReq with nonce := 5 }
-    let r := executeAction sampleRegistry sampleSafetyPlane sampleGate sampleInfer sampleDeriveSeed 1030 replayReq "ping"
+    let (r, _sp') := executeAction sampleRegistry sampleSafetyPlane sampleGate sampleInfer sampleDeriveSeed 1030 replayReq "ping"
     r.reason_code = .REJECTED_REPLAY_NONCE ∧ r.chat_calls = 0 := by
   decide
 
@@ -1408,16 +1429,16 @@ example :
     let unpinnedReq := { sampleReq with skill_id := "skill-unknown" }
     let revokedReq := { sampleReq with skill_id := "skill-revoked", skill_hash := "hash-revoked" }
     let mismatchReq := { sampleReq with skill_hash := "hash-wrong" }
-    (executeAction sampleRegistry sampleSafetyPlane sampleGate sampleInfer sampleDeriveSeed 1030 unpinnedReq "ping").reason_code = .REJECTED_UNPINNED_SKILL ∧
-    (executeAction sampleRegistry sampleSafetyPlane sampleGate sampleInfer sampleDeriveSeed 1030 revokedReq "ping").reason_code = .REJECTED_REVOKED_SKILL ∧
-    (executeAction sampleRegistry sampleSafetyPlane sampleGate sampleInfer sampleDeriveSeed 1030 mismatchReq "ping").reason_code = .REJECTED_SKILL_HASH_MISMATCH := by
+    (executeAction sampleRegistry sampleSafetyPlane sampleGate sampleInfer sampleDeriveSeed 1030 unpinnedReq "ping").1.reason_code = .REJECTED_UNPINNED_SKILL ∧
+    (executeAction sampleRegistry sampleSafetyPlane sampleGate sampleInfer sampleDeriveSeed 1030 revokedReq "ping").1.reason_code = .REJECTED_REVOKED_SKILL ∧
+    (executeAction sampleRegistry sampleSafetyPlane sampleGate sampleInfer sampleDeriveSeed 1030 mismatchReq "ping").1.reason_code = .REJECTED_SKILL_HASH_MISMATCH := by
   decide
 
 -- S2: Modelo desconhecido é rejeitado com REJECTED_UNKNOWN_MODEL e chat_calls = 0
 example :
     let spAllowGhost := { sampleSafetyPlane with allowed_models := ["agievm-v1", "agievm-ghost"] }
     let ghostReq := { sampleReq with model_id := "agievm-ghost" }
-    let r := executeAction sampleRegistry spAllowGhost sampleGate sampleInfer sampleDeriveSeed 1030 ghostReq "ping"
+    let (r, _sp') := executeAction sampleRegistry spAllowGhost sampleGate sampleInfer sampleDeriveSeed 1030 ghostReq "ping"
     r.reason_code = .REJECTED_UNKNOWN_MODEL ∧ r.chat_calls = 0 := by
   decide
 
@@ -1427,10 +1448,10 @@ example :
     let noTeeReq := { sampleReq with dual_factor_tee_present := false }
     let badZkReq := { sampleReq with dual_factor_zk_valid := false }
     let badTeeReq := { sampleReq with dual_factor_tee_valid := false }
-    (executeAction regDeprecated sampleSafetyPlane sampleGate sampleInfer sampleDeriveSeed 1030 sampleReq "ping").reason_code = .REJECTED_DEPRECATED_PROOF_SCHEME ∧
-    (executeAction sampleRegistry sampleSafetyPlane sampleGate sampleInfer sampleDeriveSeed 1030 noTeeReq "ping").reason_code = .REJECTED_MISSING_TEE_ATTESTATION ∧
-    (executeAction sampleRegistry sampleSafetyPlane sampleGate sampleInfer sampleDeriveSeed 1030 badZkReq "ping").reason_code = .REJECTED_INVALID_ZK_PROOF ∧
-    (executeAction sampleRegistry sampleSafetyPlane sampleGate sampleInfer sampleDeriveSeed 1030 badTeeReq "ping").reason_code = .REJECTED_INVALID_TEE_ATTESTATION := by
+    (executeAction regDeprecated sampleSafetyPlane sampleGate sampleInfer sampleDeriveSeed 1030 sampleReq "ping").1.reason_code = .REJECTED_DEPRECATED_PROOF_SCHEME ∧
+    (executeAction sampleRegistry sampleSafetyPlane sampleGate sampleInfer sampleDeriveSeed 1030 noTeeReq "ping").1.reason_code = .REJECTED_MISSING_TEE_ATTESTATION ∧
+    (executeAction sampleRegistry sampleSafetyPlane sampleGate sampleInfer sampleDeriveSeed 1030 badZkReq "ping").1.reason_code = .REJECTED_INVALID_ZK_PROOF ∧
+    (executeAction sampleRegistry sampleSafetyPlane sampleGate sampleInfer sampleDeriveSeed 1030 badTeeReq "ping").1.reason_code = .REJECTED_INVALID_TEE_ATTESTATION := by
   decide
 
 -- S3: Registro append-only preserva resolve(old_id) e replay() sobrevive após registerModel e deprecateProofScheme
