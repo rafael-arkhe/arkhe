@@ -52,4 +52,4 @@ jobs:
 
       # Escopo explicito (nao --workspace): hardy exige MSRV 1.95.
       - name: Cargo — clippy (D warnings) na cadeia I624
-        run: cargo clippy -p arkhe-invariant-registry -p arkhe-blink-bridge -p arkhe-p2p --all-targets -- -D warnings
+        run: cargo clippy -p arkhe-invariant-registry -p arkhe-blink-bridge -p arkhe-cathedral-p2p --all-targets -- -D warnings

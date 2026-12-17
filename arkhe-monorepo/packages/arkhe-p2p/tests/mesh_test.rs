@@ -2,10 +2,10 @@ use std::time::{Duration, Instant};
 
 use libp2p::multiaddr::Protocol;
 
-use arkhe_p2p::behaviour::BehaviourEvent;
-use arkhe_p2p::identity::Identity;
-use arkhe_p2p::messages::{P2PMessage, Payload, Transaction};
-use arkhe_p2p::network::{Network, NetworkConfig};
+use arkhe_cathedral_p2p::behaviour::BehaviourEvent;
+use arkhe_cathedral_p2p::identity::Identity;
+use arkhe_cathedral_p2p::messages::{P2PMessage, Payload, Transaction};
+use arkhe_cathedral_p2p::network::{Network, NetworkConfig};
 
 const TOPIC: &str = "/arkhe/blocks/1";
 const MAX_AGE_SECS: u64 = 60;

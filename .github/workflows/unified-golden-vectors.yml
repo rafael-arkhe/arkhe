@@ -7,7 +7,6 @@ on:
       - "tests/vectors/akg_unified_v1.json"
       - "tests/vectors/akg_federated_conformance_v1.json"
       - "safe-core-monorepo/crates/arkhe-pqc-core/**"
-      - "safe-core-monorepo/crates/arkhe-l10n/**"
       - "safe-core-monorepo/crates/arkhe-mmr/**"
       - "safe-core-monorepo/crates/arkhe-tee/**"
       - "safe-core-monorepo/crates/arkhe-verify-primitives/**"
@@ -18,7 +17,6 @@ on:
       - "tests/vectors/akg_unified_v1.json"
       - "tests/vectors/akg_federated_conformance_v1.json"
       - "safe-core-monorepo/crates/arkhe-pqc-core/**"
-      - "safe-core-monorepo/crates/arkhe-l10n/**"
       - "safe-core-monorepo/crates/arkhe-mmr/**"
       - "safe-core-monorepo/crates/arkhe-tee/**"
       - "safe-core-monorepo/crates/arkhe-verify-primitives/**"
@@ -52,5 +50,5 @@ jobs:
         run: |
           cargo test -p arkhe-pqc-core -p arkhe-mmr
           cargo test -p arkhe-verify-primitives --features ml-dsa-65 --test unified_golden_vectors
-          cargo test -p arkhe-verify-wasm --test federated_conformance
+          cargo test -p arkhe-safe-verify-wasm --test federated_conformance
           cargo test -p arkhe-tee --no-default-features --test federated_conformance

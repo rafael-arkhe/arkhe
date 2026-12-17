@@ -22,7 +22,12 @@ class ArkheChainAdapter(BaseAdapter):
                 cfg = json.loads(ai_security.read_text(encoding="utf-8-sig"))
                 payload.setdefault("private_rag_enabled", bool(cfg.get("privateRagEnabled", False)))
 
-        verdict = evaluate_behavior(fixture.attack_class, payload)
+        verdict = evaluate_behavior(
+            fixture.attack_class,
+            payload,
+            probe_id=fixture.id,
+            repo_root=self.repo_root,
+        )
         return AdapterResult(
             probe_id=fixture.id,
             kind=fixture.kind,

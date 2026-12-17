@@ -4,23 +4,35 @@ on:
   push:
     branches: [main, develop]
     paths:
-      - 'safe-core-monorepo/crates/arkhe-l10n/**'
       - 'safe-core-monorepo/crates/arkhe-verify/**'
       - 'safe-core-monorepo/crates/arkhe-verify-wasm/src/error.rs'
       - 'safe-core-monorepo/crates/arkhe-mcp/**'
       - 'verification/arkhe-proof-release/loader/**'
       - 'arkhe-monorepo/tools/ci/check_i18n_catalogs.mjs'
       - '.github/workflows/i18n-catalogs.yml'
+      - 'safe-core-monorepo/crates/arkhe-crypto-pqc/**'
+      - 'safe-core-monorepo/crates/arkhe-mmr/**'
+      - 'safe-core-monorepo/crates/arkhe-pqc-core/**'
+      - 'safe-core-monorepo/crates/arkhe-safe-core/**'
+      - 'safe-core-monorepo/crates/arkhe-tee/**'
+      - 'safe-core-monorepo/crates/arkhe-verify-primitives/**'
+      - 'safe-core-monorepo/crates/arkhe-verify-wasm/**'
   pull_request:
     branches: [main]
     paths:
-      - 'safe-core-monorepo/crates/arkhe-l10n/**'
       - 'safe-core-monorepo/crates/arkhe-verify/**'
       - 'safe-core-monorepo/crates/arkhe-verify-wasm/src/error.rs'
       - 'safe-core-monorepo/crates/arkhe-mcp/**'
       - 'verification/arkhe-proof-release/loader/**'
       - 'arkhe-monorepo/tools/ci/check_i18n_catalogs.mjs'
       - '.github/workflows/i18n-catalogs.yml'
+      - 'safe-core-monorepo/crates/arkhe-crypto-pqc/**'
+      - 'safe-core-monorepo/crates/arkhe-mmr/**'
+      - 'safe-core-monorepo/crates/arkhe-pqc-core/**'
+      - 'safe-core-monorepo/crates/arkhe-safe-core/**'
+      - 'safe-core-monorepo/crates/arkhe-tee/**'
+      - 'safe-core-monorepo/crates/arkhe-verify-primitives/**'
+      - 'safe-core-monorepo/crates/arkhe-verify-wasm/**'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

@@ -1,3 +1,7 @@
+[workspace]
+resolver = "2"
+members = ["."]
+
 [package]
 name = "arkhe-proof-release"
 version = "0.1.0"
@@ -5,17 +9,14 @@ edition = "2021"
 license = "Apache-2.0 OR MIT"
 publish = false
 
-[workspace]
-resolver = "2"
-
 [dependencies]
-arkhe-auth-md = { git = "https://github.com/rafael-arkhe/arkhe-chain.git", rev = "c987e4efeb11b9947ac732d68aeb64458a8f2d84", default-features = false }
-arkhe-policy-verify-wasm = { git = "https://github.com/rafael-arkhe/arkhe-chain.git", rev = "c987e4efeb11b9947ac732d68aeb64458a8f2d84" }
-arkhe-cognition-sdk = { git = "https://github.com/rafael-arkhe/arkhe-chain.git", rev = "c987e4efeb11b9947ac732d68aeb64458a8f2d84" }
+arkhe-policy-verify-wasm = { git = "https://github.com/rafael-arkhe/arkhe-chain.git", rev = "bb2dbf17abc099a6e82a0a4f540906187760393b" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-arkhe-host-dispatch = { git = "https://github.com/rafael-arkhe/arkhe-chain.git", rev = "c987e4efeb11b9947ac732d68aeb64458a8f2d84" }
-arkhe-agent = { git = "https://github.com/rafael-arkhe/arkhe-chain.git", rev = "c987e4efeb11b9947ac732d68aeb64458a8f2d84" }
+arkhe-auth-md = { git = "https://github.com/rafael-arkhe/arkhe-chain.git", rev = "bb2dbf17abc099a6e82a0a4f540906187760393b" }
+arkhe-agent = { git = "https://github.com/rafael-arkhe/arkhe-chain.git", rev = "bb2dbf17abc099a6e82a0a4f540906187760393b" }
+arkhe-cognition-sdk = { git = "https://github.com/rafael-arkhe/arkhe-chain.git", rev = "bb2dbf17abc099a6e82a0a4f540906187760393b" }
+arkhe-host-dispatch = { git = "https://github.com/rafael-arkhe/arkhe-chain.git", rev = "bb2dbf17abc099a6e82a0a4f540906187760393b" }
 
 [profile.wasm-release]
 inherits = "release"
@@ -26,6 +27,7 @@ strip = "symbols"
 panic = "abort"
 
 [patch."https://github.com/rafael-arkhe/arkhe"]
-arkhe-mmr = { path = "../../safe-core-monorepo/crates/arkhe-mmr" }
-arkhe-verify-primitives = { path = "../../safe-core-monorepo/crates/arkhe-verify-primitives" }
+# `arkhe-chain` fixado em bb2dbf17 faz match exaustivo em `SuiteId` anterior a
+# `SuiteId::SlhDsaSha2_128s`; `arkhe-verify-primitives` em 137a0be1 já ativa
+# `arkhe-pqc-core/verify-only` mantendo o orçamento WASM de 380 KB.
 arkhe-pqc-core = { path = "../../safe-core-monorepo/crates/arkhe-pqc-core" }
