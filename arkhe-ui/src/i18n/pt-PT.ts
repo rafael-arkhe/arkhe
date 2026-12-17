@@ -1145,6 +1145,7 @@ export const PT_PT: MessageCatalog = {
         keyCount === 1 ? '1 chave válida' : `${keyCount} chaves válidas`,
       invalidProfile: 'JSON de raiz de confiança inválido',
       validating: 'A validar chaves…',
+      unverified: 'Não verificado',
       manageButton: 'Gerir perfis',
       sessionOnlyBadge: 'Apenas nesta sessão',
       savePermanentlyButton: 'Guardar permanentemente',
