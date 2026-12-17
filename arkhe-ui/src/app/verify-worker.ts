@@ -9,6 +9,7 @@
  */
 import initVerifyGlue, {
   GgufStreamInspector,
+  sha256_hex,
   tamper_ovb_receipt_byte,
   validate_trust_root,
   verify_attestation,
@@ -16,10 +17,12 @@ import initVerifyGlue, {
   verify_ovb_bundle_with_locale,
   verify_ovb_bundle_with_trust_root,
 } from '@arkhe/verify-wasm';
+import { inspectGgufPrefixBytes } from './gguf-prefix-parser';
 import {
   extractTransferableBuffers,
   formatWorkerError,
   parseGgufAttestationReport,
+  parseGgufPrefixInspection,
   parseGgufStreamInspection,
   parseOvbReport,
   parseReport,
@@ -36,6 +39,8 @@ export interface GgufStreamInspectorLike {
   finalize_json(): string;
   free(): void;
 }
+
+const MAX_BROWSER_HASH_BYTES = 32 * 1024 * 1024;
 
 export interface VerifyWorkerDependencies {
   initWasm: () => Promise<unknown>;
@@ -56,6 +61,8 @@ export interface VerifyWorkerDependencies {
     attestationJson: string,
     trustRootJson: string,
   ) => string;
+  inspectGgufPrefix?: (prefixBytes: Uint8Array, totalFileBytes: bigint) => string;
+  sha256Hex?: (bytes: Uint8Array) => string;
   postMessage: (message: VerifyWorkerResponse, transfer?: Transferable[]) => void;
 }
 
@@ -278,6 +285,41 @@ export function createVerifyWorkerHandler(
           id: request.id,
           report,
         });
+        return;
+      }
+
+      if (request.type === 'inspect-gguf-prefix') {
+        const safeTotal = Number.isFinite(request.totalFileBytes)
+          ? Math.max(0, Math.floor(request.totalFileBytes))
+          : request.prefixBytes.byteLength;
+        let inspection = deps.inspectGgufPrefix
+          ? parseGgufPrefixInspection(
+              deps.inspectGgufPrefix(request.prefixBytes, BigInt(safeTotal)),
+            )
+          : inspectGgufPrefixBytes(request.prefixBytes, safeTotal, deps.sha256Hex);
+        if (
+          inspection.digest_hex === null &&
+          request.fullFileInput !== undefined &&
+          deps.sha256Hex &&
+          safeTotal <= MAX_BROWSER_HASH_BYTES
+        ) {
+          const fullBytes = await readOvbBundleBytes(request.fullFileInput);
+          if (!initialized) {
+            return;
+          }
+          if (fullBytes.byteLength <= MAX_BROWSER_HASH_BYTES) {
+            inspection = {
+              ...inspection,
+              inspection_scope: 'full_file',
+              digest_hex: deps.sha256Hex(fullBytes),
+            };
+          }
+        }
+        deps.postMessage({
+          type: 'gguf-prefix-result',
+          id: request.id,
+          inspection,
+        });
       }
     } catch (error: unknown) {
       deps.postMessage({
@@ -323,6 +365,7 @@ if (workerScope !== null) {
     validateTrustRoot: validate_trust_root,
     createGgufStreamInspector: () => new GgufStreamInspector(),
     verifyGgufAttestationDigest: verify_gguf_attestation_digest,
+    sha256Hex: sha256_hex,
     postMessage: (message, transfer) => {
       if (transfer && transfer.length > 0) {
         workerScope.postMessage(message, transfer);

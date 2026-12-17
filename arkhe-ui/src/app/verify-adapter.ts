@@ -12,6 +12,7 @@
 import {
   GgufStreamInspector,
   initSync,
+  sha256_hex,
   tamper_ovb_receipt_byte,
   validate_trust_root,
   verify_attestation,
@@ -19,12 +20,14 @@ import {
   verify_ovb_bundle_with_locale,
   verify_ovb_bundle_with_trust_root,
 } from '@arkhe/verify-wasm';
+import { inspectGgufPrefixBytes } from './gguf-prefix-parser';
 import {
   type AttestationReport,
   DEFAULT_EPHEMERAL_TIMEOUT_MS,
   extractTransferableBuffers,
   type GgufAttestationReport,
   type GgufHeaderReport,
+  type GgufPrefixInspection,
   type GgufStreamInspection,
   type OvbVerificationReport,
   parseGgufAttestationReport,
@@ -51,6 +54,7 @@ export type {
   AttestationReport,
   GgufAttestationReport,
   GgufHeaderReport,
+  GgufPrefixInspection,
   GgufStreamInspection,
   OvbBundleInput,
   OvbPhaseKey,
@@ -90,6 +94,9 @@ export interface SyncVerifyApi {
     attestationJson: string,
     trustRootJson: string,
   ): GgufAttestationReport;
+
+  /** Inspeciona o cabeçalho e metadados KV limitados de um prefixo GGUF. */
+  inspectGgufPrefix(prefixBytes: Uint8Array, totalFileBytes: number): GgufPrefixInspection;
 }
 
 function syncApi(): SyncVerifyApi {
@@ -138,6 +145,12 @@ function syncApi(): SyncVerifyApi {
           attestationJson,
           trustRootJson,
         ),
+      ),
+    inspectGgufPrefix: (prefixBytes, totalFileBytes) =>
+      inspectGgufPrefixBytes(
+        prefixBytes,
+        Number.isFinite(totalFileBytes) ? Math.max(0, Math.floor(totalFileBytes)) : 0,
+        sha256_hex,
       ),
   };
 }
@@ -584,6 +597,19 @@ export function createEphemeralVerifyApi(options: EphemeralVerifyApiOptions = {}
           modelBytes,
           attestationJson,
           trustRootJson,
+        }),
+        callOptions,
+      ),
+    inspectGgufPrefix: (prefixBytes, totalFileBytes, fullFileInput, callOptions) =>
+      runInEphemeralWorker<GgufPrefixInspection>(
+        'gguf-prefix-result',
+        (data) => (data.type === 'gguf-prefix-result' ? data.inspection : undefined),
+        (id) => ({
+          type: 'inspect-gguf-prefix',
+          id,
+          prefixBytes,
+          totalFileBytes,
+          ...(fullFileInput !== undefined ? { fullFileInput } : {}),
         }),
         callOptions,
       ),

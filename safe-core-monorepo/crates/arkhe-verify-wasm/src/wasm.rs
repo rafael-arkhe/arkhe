@@ -592,7 +592,7 @@ fn render_ovb_report(report: &OvbVerificationReport, locale: arkhe_l10n::Locale)
         Err(err) => {
             let detail = err.to_string().replace('"', "'");
             let msg =
-                arkhe_l10n::t_fmt_for(locale, "ovb.wasm.serialize_error", &[("detail", &detail)]);
+                crate::l10n::t_fmt_for(locale, "ovb.wasm.serialize_error", &[("detail", &detail)]);
             format!(
                 "{{\"ok\":false,\"verdict_kind\":\"invalid_format\",\"passed_phases\":0,\"total_phases\":10,\"passed_checks\":0,\"total_checks\":0,\"phases\":[],\"metadata\":{{\"format_version\":null,\"bundle_id\":null,\"algorithm\":null,\"mmr_root\":null,\"computed_mmr_root\":null,\"wasm_digest\":null,\"policy_digest\":null,\"receipt_count\":0,\"archive_bytes\":0}},\"receipts\":[],\"error\":\"{}\",\"locale\":\"{}\"}}",
                 msg.replace('"', "'"),

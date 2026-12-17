@@ -8,6 +8,7 @@
 import {
   type AttestationReport,
   extractTransferableBuffers,
+  type GgufPrefixInspection,
   type OvbVerificationReport,
   type TrustRootValidation,
   type VerifyWorkerRequest,
@@ -39,6 +40,11 @@ type PendingRequest =
   | {
       kind: 'trust-root';
       resolve: (validation: TrustRootValidation) => void;
+      reject: (error: Error) => void;
+    }
+  | {
+      kind: 'gguf-prefix';
+      resolve: (inspection: GgufPrefixInspection) => void;
       reject: (error: Error) => void;
     };
 
@@ -164,6 +170,18 @@ export function createWorkerVerifyApi(
                 (resolve, reject) => ({ kind: 'trust-root', resolve, reject }),
                 (id) => ({ type: 'validate-trust-root', id, trustRootJson }),
               ),
+            inspectGgufPrefix: (prefixBytes, totalFileBytes, fullFileInput, options) =>
+              sendRequest<GgufPrefixInspection>(
+                (resolve, reject) => ({ kind: 'gguf-prefix', resolve, reject }),
+                (id) => ({
+                  type: 'inspect-gguf-prefix',
+                  id,
+                  prefixBytes,
+                  totalFileBytes,
+                  ...(fullFileInput !== undefined ? { fullFileInput } : {}),
+                }),
+                options,
+              ),
             dispose,
           });
           return;
@@ -206,6 +224,15 @@ export function createWorkerVerifyApi(
         if (entry && entry.kind === 'trust-root') {
           pending.delete(data.id);
           entry.resolve(data.validation);
+        }
+        return;
+      }
+
+      if (data.type === 'gguf-prefix-result') {
+        const entry = pending.get(data.id);
+        if (entry && entry.kind === 'gguf-prefix') {
+          pending.delete(data.id);
+          entry.resolve(data.inspection);
         }
         return;
       }

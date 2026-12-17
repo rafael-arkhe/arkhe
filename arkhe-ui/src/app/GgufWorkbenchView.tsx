@@ -97,6 +97,8 @@ export interface GgufWorkbenchViewProps {
   defaultTrustRootJson: string;
   /** Optional WASM verifier API for validating the active trust root profile in the summary strip. */
   verifyApi?: VerifyApi | null;
+  /** Whether the WASM verifier is currently loading. */
+  wasmLoading?: boolean;
   /** Callback to open the global TrustRootDrawer. */
   onOpenTrustRoots?: () => void;
   /** Permite sobrescrever a detecção nativa em testes unitários. */
@@ -170,6 +172,7 @@ export function GgufWorkbenchView({
   onClearModels,
   defaultTrustRootJson,
   verifyApi = null,
+  wasmLoading = false,
   onOpenTrustRoots,
   isNativeAvailable,
 }: GgufWorkbenchViewProps) {
@@ -1190,6 +1193,7 @@ export function GgufWorkbenchView({
 
                     <ActiveTrustRootStrip
                       verifyApi={verifyApi}
+                      wasmLoading={wasmLoading}
                       onOpenTrustRoots={onOpenTrustRoots}
                       fallbackTrustRootJson={effectiveTrustRootJson}
                       testIdPrefix="gguf-active-trust-root"
@@ -1251,9 +1255,10 @@ export function GgufWorkbenchView({
                             <Info size={16} strokeWidth={1.75} aria-hidden="true" />
                             <span>{wb.staleBannerText}</span>
                           </div>
-                          <button
+                          <Button
                             type="button"
-                            className="gguf-verdict-card__reverify-btn"
+                            variant="secondary"
+                            size="xs"
                             data-testid="btn-reverify-gguf-attestation"
                             disabled={
                               verifyingAttestation ||
@@ -1263,7 +1268,7 @@ export function GgufWorkbenchView({
                             onClick={() => void runAttestationVerification()}
                           >
                             {wb.reverifyNowButton}
-                          </button>
+                          </Button>
                         </div>
                       )}
                       <div

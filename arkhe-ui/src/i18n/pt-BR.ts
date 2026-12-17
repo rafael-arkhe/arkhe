@@ -66,6 +66,79 @@ export const PT_BR: MessageCatalog = {
         settings: 'Configurações',
       },
     },
+    appLauncher: {
+      triggerAriaLabel: 'Alternar aplicativo',
+      menuAriaLabel: 'Ecossistema Arkhe',
+      menuHeading: 'Ecossistema Arkhe',
+    },
+  },
+  surfaces: {
+    core: {
+      name: 'Arkhe-Intra Core',
+      description: 'Núcleo de documentos e evidências',
+    },
+    enterprise: {
+      name: 'Arkhe Enterprise',
+      description: 'Governança e conformidade corporativa',
+    },
+    govtech: {
+      name: 'Arkhe GovTech',
+      description: 'Conformidade e operações públicas',
+    },
+  },
+  cockpit: {
+    tau: {
+      LEMMA: 'Comprovado',
+      CONJECTURE: 'Não comprovado',
+      REFUTED: 'Refutado',
+      PENDING: 'Pendente',
+    },
+    triad: {
+      integrity: 'Integridade',
+      authority: 'Autoridade',
+      availability: 'Disponibilidade',
+      gaugeAriaLabel: (title: string, quorum: string, status: string) =>
+        `${title} ${quorum}, ${status}`,
+    },
+    layers: {
+      listAriaLabel: 'Pilha de camadas L0 a L9',
+      authorityAriaLabel: 'Camada com autoridade',
+      blockedBy: (layerId: string) => `Bloqueada por ${layerId}`,
+      names: {
+        L0: 'Base de execução e cadeia de suprimento',
+        L1: 'Primitivas canônicas',
+        L2: 'Kernel (TCB)',
+        L3: 'Governança',
+        L4: 'Evidência',
+        L5: 'Verificação pura',
+        L6: 'Cognição',
+        L7: 'Trabalho e orquestração',
+        L8: 'Distribuição',
+        L9: 'Interfaces e descoberta',
+      },
+    },
+    proof: {
+      optionalBadge: 'opcional',
+      verdicts: {
+        Verified: 'Verificado',
+        Rejected: 'Rejeitado',
+        Incomplete: 'Incompleto',
+      },
+      reasons: {
+        stepFailed: (stepLabel: string) => `Etapa reprovada: ${stepLabel}`,
+        noSteps: 'Nenhuma etapa de verificação informada',
+        stepsMissing: (steps: string) => `Etapas pendentes: ${steps}`,
+      },
+    },
+    gate: {
+      evidencePresent: 'evidência presente',
+      reasons: {
+        evidenceMissing: 'Evidência ausente',
+        incomplete: (detail: string) => `Evidência incompleta: ${detail}`,
+        refuted: (detail: string) => `Evidência refutada: ${detail}`,
+        pending: (detail: string) => `Evidência pendente: ${detail}`,
+      },
+    },
   },
   primitives: {
     fileDropzone: {
@@ -533,6 +606,7 @@ export const PT_BR: MessageCatalog = {
           description:
             'A integridade interna do pacote foi verificada, mas a chave pública ML-DSA-65 do signatário não está autorizada por nenhuma raiz de confiança ativa. Configure uma raiz de confiança antes de confiar neste pacote.',
           configureTrustRootButton: 'Configurar raiz de confiança',
+          trustSignerButton: 'Confiar neste signatário',
         },
         policy_violation: {
           title: 'Violação de política de execução',
@@ -544,6 +618,40 @@ export const PT_BR: MessageCatalog = {
           description:
             'Uma ou mais verificações criptográficas falharam. O conteúdo do pacote, as assinaturas ou a prova de consistência MMR não conferem com o manifesto selado.',
         },
+      },
+      trustSignerModal: {
+        title: 'Confiar neste signatário',
+        description:
+          'Confirme a impressão digital BLAKE3 por um canal independente antes de adicionar esta chave pública ML-DSA-65 a um perfil personalizado de raiz de confiança.',
+        closeAriaLabel: 'Fechar diálogo de autorização do signatário',
+        fingerprintLabel: 'Impressão digital do signatário (BLAKE3)',
+        publicKeyLabel: 'Chave pública ML-DSA-65',
+        targetSectionLabel: 'Perfil de destino da raiz de confiança',
+        targetAppendOption: (profileName: string) =>
+          `Adicionar chave ao perfil personalizado ativo (${profileName})`,
+        targetCreateOption: 'Clonar em um novo perfil personalizado',
+        targetReadonlyHint: (presetName: string) =>
+          `O perfil predefinido "${presetName}" é somente leitura. Ao confirmar, suas chaves serão clonadas em um novo perfil personalizado que será ativado.`,
+        profileNameLabel: 'Nome do novo perfil personalizado',
+        profileNamePlaceholder: 'Ex.: Signatários de liberação parceiros',
+        profileNameRequiredError: 'Informe um nome para o novo perfil personalizado.',
+        defaultClonedProfileName: (baseName: string, shortFingerprint: string) =>
+          `${baseName} + ${shortFingerprint}`,
+        clonedProfileDescription: (baseName: string, shortFingerprint: string) =>
+          `Clonado de ${baseName} com o signatário autorizado ${shortFingerprint}.`,
+        outOfBandCheckboxLabel:
+          'Verifiquei esta impressão digital BLAKE3 por um canal independente e desejo confiar nesta chave ML-DSA-65.',
+        sessionOnlyNotice:
+          'O armazenamento local do navegador está indisponível. Este perfil personalizado permanecerá ativo apenas nesta sessão.',
+        validationFailedFallback:
+          'A raiz de confiança atualizada falhou na validação e não foi salva.',
+        cancelButton: 'Cancelar',
+        confirmButton: 'Autorizar signatário e reverificar',
+        confirmingButton: 'Validando…',
+        announceProfileCreated: (profileName: string) =>
+          `Perfil personalizado "${profileName}" criado; nova verificação iniciada.`,
+        announceProfileUpdated: (profileName: string) =>
+          `Perfil personalizado "${profileName}" atualizado; nova verificação iniciada.`,
       },
       configureTrustRootButton: 'Configurar raiz de confiança',
       phases: {
@@ -732,6 +840,8 @@ export const PT_BR: MessageCatalog = {
       metadataComputedMmrMismatch: 'divergente',
       metadataWasmDigest: 'Resumo do módulo',
       metadataPolicyDigest: 'Resumo da política',
+      metadataSignerKeyFingerprint: 'Impressão digital do signatário (BLAKE3)',
+      metadataSignerPublicKey: 'Chave pública do signatário (ML-DSA-65)',
       metadataFormatVersion: 'Versão do formato',
       metadataReceiptCount: 'Quantidade de recibos',
       metadataArchiveBytes: 'Tamanho do pacote',
@@ -1080,6 +1190,7 @@ export const PT_BR: MessageCatalog = {
         keyCount === 1 ? '1 chave válida' : `${keyCount} chaves válidas`,
       invalidProfile: 'JSON de raiz de confiança inválido',
       validating: 'Validando chaves…',
+      unverified: 'Não verificado',
       manageButton: 'Gerenciar perfis',
       sessionOnlyBadge: 'Apenas nesta sessão',
       savePermanentlyButton: 'Salvar permanentemente',

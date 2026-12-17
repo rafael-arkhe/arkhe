@@ -52,14 +52,34 @@ void SafetyKernelSession_Init(SafetyKernelSession *session,
                               double tolerance,
                               CoherenceState *init_coh);
 
+typedef enum {
+    SAFETY_STEP_OK = 0,
+    SAFETY_STEP_VETO_RECOVERED = 1,
+    SAFETY_STEP_VETO_FAILED = 2,
+    SAFETY_STEP_INVALID_INPUT = 3,
+    SAFETY_STEP_WATCHDOG_TRIPPED = 4,
+    SAFETY_STEP_CONTENDED = 5,
+    SAFETY_STEP_UNINITIALIZED = 6
+} SafetyStepStatus;
+
+typedef struct {
+    CoherenceState state;
+    SafetyStepStatus status;
+    bool watchdog_tripped;
+    bool is_awake;
+    bool halted;
+    uint64_t veto_count;
+    uint64_t measurement_count;
+} SafetyStepResult;
+
 /**
  * @brief Executa um passo unificado protegido por `is_processing`, validação estrita
  *        `Coherence_IsWellFormed` e watchdog persistente fail-closed.
  */
-CoherenceState SafetyKernelSession_Step(SafetyKernelSession *session,
-                                        CoherenceState state,
-                                        double time_ms,
-                                        uint32_t dt_us);
+SafetyStepResult SafetyKernelSession_Step(SafetyKernelSession *session,
+                                          CoherenceState state,
+                                          double time_ms,
+                                          uint32_t dt_us);
 
 /**
  * @brief Indica se o watchdog persistente da sessão foi disparado (fail-closed em NULL/não inicializada).

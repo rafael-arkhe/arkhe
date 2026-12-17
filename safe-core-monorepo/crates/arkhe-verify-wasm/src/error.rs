@@ -141,57 +141,57 @@ impl VerifyError {
     pub fn localized_message(&self, locale: arkhe_l10n::Locale) -> String {
         match self {
             VerifyError::InvalidHex(detail) => {
-                arkhe_l10n::t_fmt_for(locale, "verify_error.invalid_hex", &[("detail", detail)])
+                crate::l10n::t_fmt_for(locale, "verify_error.invalid_hex", &[("detail", detail)])
             }
             VerifyError::InvalidBase64(detail) => {
-                arkhe_l10n::t_fmt_for(locale, "verify_error.invalid_base64", &[("detail", detail)])
+                crate::l10n::t_fmt_for(locale, "verify_error.invalid_base64", &[("detail", detail)])
             }
             VerifyError::WrongLength { expected, actual } => {
                 let exp = expected.to_string();
                 let act = actual.to_string();
-                arkhe_l10n::t_fmt_for(
+                crate::l10n::t_fmt_for(
                     locale,
                     "verify_error.wrong_length",
                     &[("expected", &exp), ("actual", &act)],
                 )
             }
             VerifyError::InvalidJson(detail) => {
-                arkhe_l10n::t_fmt_for(locale, "verify_error.invalid_json", &[("detail", detail)])
+                crate::l10n::t_fmt_for(locale, "verify_error.invalid_json", &[("detail", detail)])
             }
-            VerifyError::InvalidTrustRoot(detail) => arkhe_l10n::t_fmt_for(
+            VerifyError::InvalidTrustRoot(detail) => crate::l10n::t_fmt_for(
                 locale,
                 "verify_error.invalid_trust_root",
                 &[("detail", detail)],
             ),
             VerifyError::UntrustedKey => {
-                arkhe_l10n::t_for(locale, "verify_error.untrusted_key").to_string()
+                crate::l10n::t_for(locale, "verify_error.untrusted_key").to_string()
             }
             VerifyError::InvalidPublicKey => {
-                arkhe_l10n::t_for(locale, "verify_error.invalid_public_key").to_string()
+                crate::l10n::t_for(locale, "verify_error.invalid_public_key").to_string()
             }
             VerifyError::InvalidSignature => {
-                arkhe_l10n::t_for(locale, "verify_error.invalid_signature").to_string()
+                crate::l10n::t_for(locale, "verify_error.invalid_signature").to_string()
             }
             VerifyError::UnregisteredContext => {
-                arkhe_l10n::t_for(locale, "verify_error.unregistered_context").to_string()
+                crate::l10n::t_for(locale, "verify_error.unregistered_context").to_string()
             }
             VerifyError::DigestMismatch => {
-                arkhe_l10n::t_for(locale, "verify_error.digest_mismatch").to_string()
+                crate::l10n::t_for(locale, "verify_error.digest_mismatch").to_string()
             }
-            VerifyError::InvalidInclusionProof(detail) => arkhe_l10n::t_fmt_for(
+            VerifyError::InvalidInclusionProof(detail) => crate::l10n::t_fmt_for(
                 locale,
                 "verify_error.invalid_inclusion_proof",
                 &[("detail", detail)],
             ),
-            VerifyError::InvalidConsistencyProof(detail) => arkhe_l10n::t_fmt_for(
+            VerifyError::InvalidConsistencyProof(detail) => crate::l10n::t_fmt_for(
                 locale,
                 "verify_error.invalid_consistency_proof",
                 &[("detail", detail)],
             ),
             VerifyError::InvalidSet(detail) => {
-                arkhe_l10n::t_fmt_for(locale, "verify_error.invalid_set", &[("detail", detail)])
+                crate::l10n::t_fmt_for(locale, "verify_error.invalid_set", &[("detail", detail)])
             }
-            VerifyError::UnsupportedSuite(detail) => arkhe_l10n::t_fmt_for(
+            VerifyError::UnsupportedSuite(detail) => crate::l10n::t_fmt_for(
                 locale,
                 "verify_error.unsupported_suite",
                 &[("detail", detail)],
@@ -199,7 +199,7 @@ impl VerifyError {
             VerifyError::QuorumBelowMinimum { threshold, minimum } => {
                 let t = threshold.to_string();
                 let m = minimum.to_string();
-                arkhe_l10n::t_fmt_for(
+                crate::l10n::t_fmt_for(
                     locale,
                     "verify_error.quorum_below_minimum",
                     &[("threshold", &t), ("minimum", &m)],
@@ -208,25 +208,25 @@ impl VerifyError {
             VerifyError::QuorumNotMet { valid, required } => {
                 let v = valid.to_string();
                 let r = required.to_string();
-                arkhe_l10n::t_fmt_for(
+                crate::l10n::t_fmt_for(
                     locale,
                     "verify_error.quorum_not_met",
                     &[("valid", &v), ("required", &r)],
                 )
             }
             VerifyError::InvalidCbor(detail) => {
-                arkhe_l10n::t_fmt_for(locale, "verify_error.invalid_cbor", &[("detail", detail)])
+                crate::l10n::t_fmt_for(locale, "verify_error.invalid_cbor", &[("detail", detail)])
             }
             VerifyError::InvalidMmr(detail) => {
-                arkhe_l10n::t_fmt_for(locale, "verify_error.invalid_mmr", &[("detail", detail)])
+                crate::l10n::t_fmt_for(locale, "verify_error.invalid_mmr", &[("detail", detail)])
             }
-            VerifyError::DisallowedMmrProfile(detail) => arkhe_l10n::t_fmt_for(
+            VerifyError::DisallowedMmrProfile(detail) => crate::l10n::t_fmt_for(
                 locale,
                 "verify_error.disallowed_mmr_profile",
                 &[("detail", detail)],
             ),
             VerifyError::InvalidOvb(detail) => {
-                arkhe_l10n::t_fmt_for(locale, "verify_error.invalid_ovb", &[("detail", detail)])
+                crate::l10n::t_fmt_for(locale, "verify_error.invalid_ovb", &[("detail", detail)])
             }
         }
     }

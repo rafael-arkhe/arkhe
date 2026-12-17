@@ -334,7 +334,11 @@ impl UnifiedBlinkBridge {
     /// I624 (bloco 1057) — registra uma identidade Ed25519 da malha (`arkhe-p2p`)
     /// no cofre do verificador; o `key_id` referenciado pelas transações passa a
     /// apontar para um PeerId real, verificado por assinatura nas mensagens.
-    pub fn register_key(&mut self, key_id: &str, identity: &arkhe_p2p::identity::Identity) {
+    pub fn register_key(
+        &mut self,
+        key_id: &str,
+        identity: &arkhe_cathedral_p2p::identity::Identity,
+    ) {
         self.arkhe.register_key(key_id, identity);
     }
 }

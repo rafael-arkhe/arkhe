@@ -489,6 +489,157 @@ def test_yaml_syntax_and_empty_workflow_cannot_be_baselined(tmp_path: Path) -> N
     assert "yaml-syntax" in proc.stdout
 
 
+def test_extract_checkout_path_normalization() -> None:
+    mod = _load_validator_module()
+
+    assert (
+        mod.extract_checkout_path(
+            {
+                "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+                "with": {"path": ".adversarial-harness-tools"},
+            }
+        )
+        == ".adversarial-harness-tools"
+    )
+    assert (
+        mod.extract_checkout_path(
+            {
+                "uses": "actions/checkout@v4",
+                "with": {"path": "./external/arkhe/"},
+            }
+        )
+        == "external/arkhe"
+    )
+    assert mod.extract_checkout_path({"uses": "actions/checkout@v4"}) is None
+    assert (
+        mod.extract_checkout_path(
+            {
+                "uses": "actions/checkout@v4",
+                "with": {"path": "${{ inputs.tools_dir }}"},
+            }
+        )
+        is None
+    )
+    assert (
+        mod.extract_checkout_path(
+            {
+                "uses": "actions/checkout@v4",
+                "with": {"path": "../outside"},
+            }
+        )
+        is None
+    )
+    assert (
+        mod.extract_checkout_path(
+            {
+                "uses": "actions/checkout@v4",
+                "with": {"path": "/tmp/abs"},
+            }
+        )
+        is None
+    )
+    assert (
+        mod.extract_checkout_path(
+            {
+                "uses": "actions/setup-python@v5",
+                "with": {"path": "source"},
+            }
+        )
+        is None
+    )
+
+
+def test_sparse_checkout_cli_and_dynamic_paths(tmp_path: Path) -> None:
+    mod = _load_validator_module()
+
+    wf_ok = tmp_path / ".github" / "workflows" / "sparse-ok.yml"
+    _write(
+        wf_ok,
+        """
+name: Sparse Checkout OK
+on: [push]
+jobs:
+  harness:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: rafael-arkhe/arkhe
+          path: .adversarial-harness-tools
+          sparse-checkout: tools/adversarial_harness
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: rafael-arkhe/arkhe
+          path: external/arkhe
+      - run: python3 .adversarial-harness-tools/tools/adversarial_harness/run_harness.py
+      - working-directory: external/arkhe/lean-llm-agi
+        run: echo ok
+""".lstrip(),
+    )
+
+    findings_ok = mod.validate_workflow_file(tmp_path, wf_ok)
+    assert not [f for f in findings_ok if f.rule in {"missing-script", "missing-working-directory"}]
+
+    proc_ok = subprocess.run(
+        [sys.executable, str(SCRIPT_PATH), "--repo-root", str(tmp_path), "--skip-actionlint"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_ok.returncode == 0, proc_ok.stdout
+
+    # Out-of-order checkout, dynamic checkout path, and genuine missing script must still fail.
+    wf_bad = tmp_path / ".github" / "workflows" / "sparse-bad.yml"
+    _write(
+        wf_bad,
+        """
+name: Sparse Checkout Bad
+on: [push]
+jobs:
+  out-of-order:
+    runs-on: ubuntu-latest
+    steps:
+      - run: python3 .late-tools/run.py
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: rafael-arkhe/arkhe
+          path: .late-tools
+  outside-and-dynamic:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: rafael-arkhe/arkhe
+          path: .canonical-humanoid-spec
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: rafael-arkhe/arkhe
+          path: ${{ inputs.dynamic_dir }}
+      - run: python3 .canonical-humanoid-spec/scripts/verify_spec_lock.py
+      - run: python3 scripts/really_missing.py
+""".lstrip(),
+    )
+
+    findings_bad = mod.validate_workflow_file(tmp_path, wf_bad)
+    missing_msgs = [f.message for f in findings_bad if f.rule == "missing-script"]
+    assert any(".late-tools/run.py" in msg for msg in missing_msgs)
+    assert any("scripts/really_missing.py" in msg for msg in missing_msgs)
+    assert not any(".canonical-humanoid-spec/scripts/verify_spec_lock.py" in msg for msg in missing_msgs)
+
+    proc_bad = subprocess.run(
+        [sys.executable, str(SCRIPT_PATH), "--repo-root", str(tmp_path), "--skip-actionlint"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_bad.returncode == 1
+    assert ".late-tools/run.py" in proc_bad.stdout
+    assert "scripts/really_missing.py" in proc_bad.stdout
+
+
 def test_sparse_checkout_script_not_flagged_as_missing(tmp_path: Path) -> None:
     mod = _load_validator_module()
 
