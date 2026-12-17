@@ -2136,6 +2136,7 @@ export function OvbVerifierPanel({
 
           {/* Audit Console bound to the selected session entry */}
           <OvbAuditConsole
+            key={selectedEntry?.id ?? 'demo'}
             bundleName={selectedEntry?.name ?? DEMO_OVB_FILENAME}
             report={ovbReport}
             verifying={ovbVerifying}

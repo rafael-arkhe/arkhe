@@ -10,18 +10,23 @@ import { UpdatesView } from './UpdatesView';
 import { VerifierShell, type VerifierShellTab } from './VerifierShell';
 import { LegacyAttestationPanel } from './verification/LegacyAttestationPanel';
 import { OvbVerifierPanel } from './verification/OvbVerifierPanel';
-import { useWasmVerifier } from './verification/shared-ui';
+import { useWasmVerifier, type WasmState } from './verification/shared-ui';
 
 export const GGUF_INSPECT_TIMEOUT_MS = 30_000;
 export const UPDATE_CHECK_TIMEOUT_MS = 15_000;
 
 type DesktopTab = 'ovb' | 'legacy-json' | 'gguf' | 'updates';
 
-function DesktopAppShell() {
+interface DesktopAppShellProps {
+  wasm: WasmState;
+  onRetryWasm: () => void;
+  onRestartVerifier: () => void;
+}
+
+function DesktopAppShell({ wasm, onRetryWasm, onRestartVerifier }: DesktopAppShellProps) {
   const { catalog } = useLocale();
   const { activeProfile } = useTrustRoots();
   const { announce } = useLiveAnnouncer();
-  const { wasm, onRetryWasm, onRestartVerifier } = useWasmVerifier();
 
   const [activeTab, setActiveTab] = useState<DesktopTab>('ovb');
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -226,12 +231,19 @@ function DesktopAppShell() {
 
 export function DesktopApp() {
   const existingContext = useOptionalTrustRoots();
+  const { wasm, onRetryWasm, onRestartVerifier } = useWasmVerifier();
+  const shell = (
+    <DesktopAppShell wasm={wasm} onRetryWasm={onRetryWasm} onRestartVerifier={onRestartVerifier} />
+  );
   if (existingContext !== null) {
-    return <DesktopAppShell />;
+    return shell;
   }
   return (
-    <TrustRootProvider>
-      <DesktopAppShell />
+    <TrustRootProvider
+      verifyApi={wasm.kind === 'ready' ? wasm.api : null}
+      wasmLoading={wasm.kind === 'loading' || wasm.kind === 'recovering'}
+    >
+      {shell}
     </TrustRootProvider>
   );
 }

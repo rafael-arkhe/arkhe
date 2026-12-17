@@ -174,6 +174,7 @@ export function OvbAuditConsole({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prevBundleNameRef = useRef(bundleName);
 
   useEffect(() => {
     return () => {
@@ -182,6 +183,23 @@ export function OvbAuditConsole({
       }
     };
   }, []);
+
+  // Reset local filter, search, and expansion state when inspecting a different bundle.
+  useEffect(() => {
+    if (prevBundleNameRef.current === bundleName) {
+      return;
+    }
+    prevBundleNameRef.current = bundleName;
+    setActiveTab('phases');
+    setPhaseFilter('all');
+    setExpandedPhases(() => {
+      if (!report) return new Set();
+      return new Set(report.phases.filter((phase) => !phase.ok).map((phase) => phase.number));
+    });
+    setFailedOnlyReceipts(false);
+    setReceiptSearch('');
+    setReceiptStatusFilter('all');
+  }, [bundleName, report]);
 
   // Auto-expand failed phases whenever a new report arrives so failure checks are immediately visible.
   useEffect(() => {

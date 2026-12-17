@@ -24,7 +24,12 @@ import {
   type TrustRootProfile,
   updateCustomProfileJson,
 } from './trust-root-store';
-import type { VerifyApi } from './verify-adapter';
+import {
+  getCachedTrustRootValidation,
+  isAbortError,
+  validateTrustRootManaged,
+} from './trust-root-validation-cache';
+import type { TrustRootValidation, VerifyApi } from './verify-adapter';
 
 export type TrustRootValidationState =
   | { readonly status: 'loading' }
@@ -42,7 +47,34 @@ export type TrustRootValidationState =
       readonly error?: string | null;
     };
 
-const INITIAL_UNVERIFIED_STATE: TrustRootValidationState = { status: 'unverified' };
+function toTrustRootValidationState(result: TrustRootValidation): TrustRootValidationState {
+  if (result.ok && result.keyCount > 0) {
+    return {
+      status: 'valid',
+      keyCount: result.keyCount,
+      fingerprints: result.fingerprints,
+    };
+  }
+  return { status: 'invalid', error: result.error };
+}
+
+function getInitialActiveValidation(
+  verifyApi: VerifyApi | null,
+  wasmLoading: boolean,
+  trustRootJson: string,
+): TrustRootValidationState {
+  if (wasmLoading) {
+    return { status: 'loading' };
+  }
+  if (!verifyApi || typeof verifyApi.validateTrustRoot !== 'function') {
+    return { status: 'unverified' };
+  }
+  const cached = getCachedTrustRootValidation(verifyApi, trustRootJson);
+  if (cached !== undefined) {
+    return toTrustRootValidationState(cached);
+  }
+  return { status: 'loading' };
+}
 
 type TrustRootNoticeKey = keyof MessageCatalog['trustRoots']['notices'];
 
@@ -105,7 +137,12 @@ export interface TrustRootProviderProps {
   wasmLoading?: boolean;
 }
 
-export function TrustRootProvider({ children, storage }: TrustRootProviderProps) {
+export function TrustRootProvider({
+  children,
+  storage,
+  verifyApi = null,
+  wasmLoading = false,
+}: TrustRootProviderProps) {
   const { catalog } = useLocale();
   const catalogRef = useRef(catalog);
   catalogRef.current = catalog;
@@ -188,6 +225,54 @@ export function TrustRootProvider({ children, storage }: TrustRootProviderProps)
       getDefaultPreset(catalog),
     [customProfiles, sessionProfiles, activeProfileId, catalog],
   );
+
+  const [activeValidation, setActiveValidation] = useState<TrustRootValidationState>(() =>
+    getInitialActiveValidation(verifyApi, wasmLoading, activeProfile.trustRootJson),
+  );
+
+  useEffect(() => {
+    if (wasmLoading) {
+      setActiveValidation({ status: 'loading' });
+      return;
+    }
+    if (!verifyApi || typeof verifyApi.validateTrustRoot !== 'function') {
+      setActiveValidation({ status: 'unverified' });
+      return;
+    }
+
+    const cached = getCachedTrustRootValidation(verifyApi, activeProfile.trustRootJson);
+    if (cached !== undefined) {
+      setActiveValidation(toTrustRootValidationState(cached));
+      return;
+    }
+
+    setActiveValidation({ status: 'loading' });
+    const controller = new AbortController();
+    let cancelled = false;
+    void validateTrustRootManaged(verifyApi, activeProfile.trustRootJson, {
+      signal: controller.signal,
+    }).then(
+      (result) => {
+        if (!cancelled && !controller.signal.aborted) {
+          setActiveValidation(toTrustRootValidationState(result));
+        }
+      },
+      (error: unknown) => {
+        if (cancelled || controller.signal.aborted || isAbortError(error)) {
+          return;
+        }
+        setActiveValidation({
+          status: 'unverified',
+          error: error instanceof Error ? error.message : String(error),
+        });
+      },
+    );
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [verifyApi, wasmLoading, activeProfile.trustRootJson]);
 
   const notice = useMemo(() => {
     if (noticeKey !== null) {
@@ -413,7 +498,7 @@ export function TrustRootProvider({ children, storage }: TrustRootProviderProps)
       sessionProfiles,
       activeProfileId: activeProfile.id,
       activeProfile,
-      activeValidation: INITIAL_UNVERIFIED_STATE,
+      activeValidation,
       previousProfileId,
       storageAvailable,
       notice,
@@ -430,6 +515,7 @@ export function TrustRootProvider({ children, storage }: TrustRootProviderProps)
       customProfiles,
       sessionProfiles,
       activeProfile,
+      activeValidation,
       previousProfileId,
       storageAvailable,
       notice,

@@ -901,7 +901,7 @@ export function TrustRootDrawer({
                       {isActive && (
                         <>
                           <div className="ovb-drawer-card__status">{renderActiveStatusBadge()}</div>
-                          {activeValidation && !activeValidation.ok && (
+                          {activeValidation.status === 'invalid' && (
                             <div
                               className="ovb-drawer-diagnostic-callout"
                               role="alert"
