@@ -40,6 +40,14 @@ pub enum SemanticClassifierError {
     /// A resposta estruturada retornada pelo classificador é inválida.
     #[error("resposta inválida do classificador semântico: {0}")]
     InvalidResponse(String),
+    /// A entrada excede o limite total de caracteres permitido pelo classificador.
+    #[error("entrada do classificador semântico excede o limite de {max_chars} caracteres ({chars} recebidos)")]
+    InputTooLarge {
+        /// Quantidade de caracteres recebidos.
+        chars: usize,
+        /// Limite máximo total configurado.
+        max_chars: usize,
+    },
 }
 
 /// Resultado estruturado retornado por um [`SemanticInjectionClassifier`].
@@ -93,10 +101,17 @@ pub async fn classify_with_timeout(
 pub struct SemanticClassifierConfig {
     /// Prompt de sistema do classificador.
     pub system_prompt: String,
-    /// Tempo limite estrito por chamada de inferência.
+    /// Tempo limite estrito compartilhado por toda a chamada `classify`.
     pub timeout: Duration,
-    /// Limite de caracteres de entrada enviados ao classificador.
+    /// Limite legado de caracteres (substituído pelo janelamento deslizante).
     pub max_input_chars: usize,
+    /// Tamanho de cada janela deslizante em caracteres Unicode.
+    pub window_chars: usize,
+    /// Sobreposição entre janelas consecutivas em caracteres Unicode.
+    pub window_overlap_chars: usize,
+    /// Limite máximo total de caracteres aceitos antes de falhar fechado com
+    /// [`SemanticClassifierError::InputTooLarge`].
+    pub max_total_chars: usize,
     /// Limite de tokens gerados na resposta JSON.
     pub max_tokens: u32,
 }
@@ -107,6 +122,9 @@ impl Default for SemanticClassifierConfig {
             system_prompt: DEFAULT_SEMANTIC_CLASSIFIER_PROMPT.to_string(),
             timeout: DEFAULT_SEMANTIC_CLASSIFIER_TIMEOUT,
             max_input_chars: 4_000,
+            window_chars: 4_000,
+            window_overlap_chars: 400,
+            max_total_chars: 32_000,
             max_tokens: 256,
         }
     }
