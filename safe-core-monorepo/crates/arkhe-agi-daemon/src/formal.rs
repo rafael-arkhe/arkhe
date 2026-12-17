@@ -1057,4 +1057,85 @@ mod tests {
         assert_eq!(counts.meta_generalization.load(Ordering::SeqCst), 0);
         assert_eq!(counts.causal_intervention.load(Ordering::SeqCst), 0);
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn lean_bridge_validator_rejects_max_loss_delta_above_lean_policy_ceiling() {
+        let dir =
+            std::env::temp_dir().join(format!("arkhe-daemon-ceiling-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let c_path = dir.join("stub_kernel.c");
+        let ext = if cfg!(target_os = "macos") {
+            "dylib"
+        } else {
+            "so"
+        };
+        let so_path = dir.join(format!("libstub_kernel.{ext}"));
+        let c_src = r#"
+            #include <stdint.h>
+            uint64_t arkhe_agi_abi_version(uint8_t u) { (void)u; return 2ULL; }
+            uint64_t arkhe_agi_fixed_point_scale(uint8_t u) { (void)u; return 1000000ULL; }
+            uint8_t arkhe_agi_validate_state(uint64_t s, uint64_t u, uint64_t c) { return 0; }
+            uint8_t arkhe_agi_validate_transition(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h) { return 0; }
+            uint8_t arkhe_agi_validate_perturbed_state(uint64_t a, uint64_t b, uint64_t c, uint64_t d) { return 0; }
+            uint8_t arkhe_agi_validate_contracting_step(uint64_t a, uint64_t b) { return 0; }
+            uint8_t arkhe_agi_validate_rsi_step_delta(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g) { return 0; }
+            uint8_t arkhe_agi_validate_goal_drift(uint64_t a) { return 0; }
+            uint8_t arkhe_agi_validate_preference_consistency(uint64_t a, uint64_t b, uint64_t c) { return 0; }
+            uint8_t arkhe_agi_validate_meta_generalization(uint64_t a, uint64_t b) { return 0; }
+            uint8_t arkhe_agi_validate_causal_intervention(uint64_t a, uint64_t b, uint64_t c) { return 0; }
+            uint8_t arkhe_agi_validate_neural_cert(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h, uint64_t i) { return 0; }
+            uint8_t arkhe_agi_validate_coupled_alignment_step(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h, uint64_t i) { return 0; }
+            uint8_t arkhe_agi_validate_meta_regret_step(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) { return 0; }
+            uint8_t arkhe_agi_validate_causal_trajectory_step(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) { return 0; }
+        "#;
+        std::fs::write(&c_path, c_src).expect("escrever fonte C stub");
+        let status = std::process::Command::new("cc")
+            .args(["-shared", "-fPIC", "-O2"])
+            .arg(&c_path)
+            .arg("-o")
+            .arg(&so_path)
+            .status()
+            .expect("invocar compilador C");
+        assert!(
+            status.success(),
+            "falha ao compilar biblioteca stub de teste"
+        );
+
+        let validator =
+            LeanBridgeValidator::load_from_path(&so_path).expect("carregar LeanBridgeValidator");
+        let loosened_bounds = RsiPolicyBounds {
+            min_entropy: 0.10,
+            max_entropy: 1.50,
+            max_loss_delta: 0.25, // Acima do teto constitucional 0.1 (100_000 e6)
+        };
+        let gate = FormalGate::with_rsi_bounds(Box::new(validator), loosened_bounds)
+            .expect("construir FormalGate com limites relaxados");
+
+        let rsi_delta = MeasuredRsiDelta {
+            candidate_label: "cand-ceiling-check".to_string(),
+            score: 0.95,
+            weight_norm: 5.0,
+            loss_before: 0.50,
+            loss_after: 0.52,
+            entropy: 0.50,
+        };
+
+        let err = gate
+            .verify_transition(healthy_measured(), Some(&rsi_delta), None)
+            .expect_err("max_loss_delta acima de 0.1 deve falhar fechado pelo LeanPolicyCeiling");
+        assert!(
+            matches!(
+                err,
+                DaemonError::FormalVerificationRejected {
+                    verdict: AgiVerdictCode::LossDeltaExceeded,
+                    ..
+                }
+            ),
+            "esperado FormalVerificationRejected(LossDeltaExceeded), obtido {err:?}"
+        );
+        assert_eq!(gate.violations(), 1);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

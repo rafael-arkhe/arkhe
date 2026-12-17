@@ -1,14 +1,23 @@
 #!/usr/bin/env python3
-"""Verifica paridade entre `lean-ethereum/AgievmSeams/` e o manifesto canônico AGIEVM.
+"""Verifica paridade entre `lean-ethereum/AgievmSeams/` e o manifesto/contratos canônicos AGIEVM.
 
 Valida:
 1. Todos os 46 construtores de `inductive ReasonCode` em `AgievmSeams/ReasonCodes.lean`
-   correspondem exatamente a `lean-ethereum/agievm_reason_codes.manifest.json`.
+   correspondem exatamente a `lean-ethereum/agievm_reason_codes.manifest.json`
+   (preservando `REJECTED_HIGH_S_SIGNATURE` para paridade com `ReasonCodes.sol:L51`).
 2. Todos os campos de `structure Answer` em `AgievmSeams/ChatModel.lean` correspondem
    exatamente a `["read", "reply", "seed"]` (sem `model_id`).
 3. A assinatura de `def replay` em `AgievmSeams/Replay.lean` permanece desacoplada de
    `SafetyPlane`, `ActionGate` e `GateStatus`.
 4. O tipo legado `GateStatus` não existe em `AgievmSeams.lean` nem em `AgievmSeams/`.
+5. Semântica high-s em `AgievmSeams/ActionGate.lean`: `checkSignature` e o teorema
+   `high_s_signature_blocks_execution` mapeiam assinaturas high-s para
+   `.REJECTED_INVALID_SIGNATURE` (`ECDSAVerifier.sol:L43-L46` / `P256Verifier.sol:L50-L53`).
+6. Efeito colateral em `AgievmSeams/SafetyPlane.lean`: `SafetyPlane.evaluateAction` retorna
+   `Bool × ReasonCode × SafetyPlane` e incrementa `window_action_count + 1`
+   (`SafetyPlane.sol:L440`), propagado na etapa 1 de `executeAction` em `ActionGate.lean`.
+7. Zero referências a símbolos ou citações de linha obsoletas (`_preflightAndResolve`,
+   `ActionGate.sol:L858`, `L978`, `L1006`, `L1121`, `L1196`).
 """
 
 from __future__ import annotations
@@ -37,6 +46,15 @@ REPLAY_DEF_RE = re.compile(
 )
 IMPORT_LINE_RE = re.compile(r"^\s*import\s+([A-Za-z0-9_.]+)", re.MULTILINE)
 LEGACY_GATE_STATUS_RE = re.compile(r"\bGateStatus\b")
+
+OBSOLETE_SYMBOLS = ("_preflightAndResolve",)
+OBSOLETE_ACTION_GATE_CITATIONS = (
+    "ActionGate.sol:L1121",
+    "ActionGate.sol:L978",
+    "ActionGate.sol:L1006",
+    "ActionGate.sol:L1196",
+    "ActionGate.sol:L858",
+)
 
 
 def strip_lean_comments(source: str) -> str:
@@ -95,6 +113,22 @@ def strip_lean_comments(source: str) -> str:
     return "".join(out)
 
 
+def _extract_top_level_block(source: str, decl_pattern: str) -> str | None:
+    """Extrai o bloco de uma declaração top-level em Lean até a próxima declaração ou comentário de seção."""
+    match = re.search(decl_pattern, source, flags=re.MULTILINE)
+    if not match:
+        return None
+    start = match.start()
+    rest = source[match.end() :]
+    next_decl = re.search(
+        r"\n(?:/--|def |theorem |structure |inductive |abbrev |example |private |end |-- ===)",
+        rest,
+    )
+    if next_decl:
+        return source[start : match.end() + next_decl.start()]
+    return source[start:]
+
+
 def parse_reason_code_constructors(reason_codes_path: Path) -> list[str]:
     """Extrai a lista ordenada de construtores de `inductive ReasonCode`."""
     cleaned = strip_lean_comments(reason_codes_path.read_text(encoding="utf-8"))
@@ -134,7 +168,7 @@ def parse_replay_signature(replay_path: Path) -> tuple[str, list[str]]:
 def check_parity(
     manifest_path: Path, seams_dir: Path, root_module: Path
 ) -> tuple[list[str], int, int]:
-    """Valida paridade completa entre o manifesto canônico e os módulos Lean `AgievmSeams`."""
+    """Valida paridade completa entre o manifesto canônico, contratos Solidity e os módulos Lean `AgievmSeams`."""
     errors: list[str] = []
 
     if not manifest_path.is_file():
@@ -155,6 +189,8 @@ def check_parity(
 
     reason_codes_path = seams_dir / "ReasonCodes.lean"
     chat_model_path = seams_dir / "ChatModel.lean"
+    safety_plane_path = seams_dir / "SafetyPlane.lean"
+    action_gate_path = seams_dir / "ActionGate.lean"
     replay_path = seams_dir / "Replay.lean"
 
     actual_codes: list[str] = []
@@ -224,6 +260,88 @@ def check_parity(
         except ValueError as exc:
             errors.append(str(exc))
 
+    if not safety_plane_path.is_file():
+        errors.append(f"módulo ausente: {safety_plane_path}")
+    else:
+        sp_source = safety_plane_path.read_text(encoding="utf-8")
+        eval_action_block = _extract_top_level_block(
+            sp_source, r"^def\s+SafetyPlane\.evaluateAction\b"
+        )
+        if eval_action_block is None:
+            errors.append(
+                f"{safety_plane_path}: definição `def SafetyPlane.evaluateAction` não encontrada"
+            )
+        else:
+            if not re.search(r"Bool\s*×\s*ReasonCode\s*×\s*SafetyPlane", eval_action_block):
+                errors.append(
+                    f"{safety_plane_path}: `SafetyPlane.evaluateAction` deve retornar "
+                    "`Bool × ReasonCode × SafetyPlane`"
+                )
+            if "window_action_count + 1" not in eval_action_block:
+                errors.append(
+                    f"{safety_plane_path}: `SafetyPlane.evaluateAction` deve incrementar "
+                    "`window_action_count + 1` (SafetyPlane.sol:L440)"
+                )
+
+    if not action_gate_path.is_file():
+        errors.append(f"módulo ausente: {action_gate_path}")
+    else:
+        ag_source = action_gate_path.read_text(encoding="utf-8")
+        check_sig_block = _extract_top_level_block(ag_source, r"^def\s+checkSignature\b")
+        if check_sig_block is None:
+            errors.append(f"{action_gate_path}: definição `def checkSignature` não encontrada")
+        else:
+            if "REJECTED_HIGH_S_SIGNATURE" in check_sig_block:
+                errors.append(
+                    f"{action_gate_path}: `checkSignature` retorna `.REJECTED_HIGH_S_SIGNATURE`; "
+                    "ECDSAVerifier.sol:L43-L46 e P256Verifier.sol:L50-L53 exigem `.REJECTED_INVALID_SIGNATURE`"
+                )
+            high_s_branch = re.search(
+                r"!sig\.lowS\s+then\s*\(\s*false\s*,\s*\.REJECTED_INVALID_SIGNATURE\s*\)",
+                check_sig_block,
+                flags=re.DOTALL,
+            )
+            if not high_s_branch:
+                errors.append(
+                    f"{action_gate_path}: `checkSignature` deve mapear `!sig.lowS` "
+                    "para `(false, .REJECTED_INVALID_SIGNATURE)`"
+                )
+
+        exec_action_block = _extract_top_level_block(ag_source, r"^def\s+executeAction\b")
+        if exec_action_block is None:
+            errors.append(f"{action_gate_path}: definição `def executeAction` não encontrada")
+        else:
+            if not re.search(
+                r"let\s*\([^)]*,\s*[^)]*,\s*sp'\s*\)\s*:=\s*safetyPlane\.evaluateAction\b",
+                exec_action_block,
+                flags=re.DOTALL,
+            ):
+                errors.append(
+                    f"{action_gate_path}: etapa 1 de `executeAction` deve invocar "
+                    "`safetyPlane.evaluateAction` propagando o estado resultante `sp'` (ActionGate.sol:L500)"
+                )
+            if "safetyPlane.isActionAllowed" in exec_action_block:
+                errors.append(
+                    f"{action_gate_path}: `executeAction` não deve chamar `safetyPlane.isActionAllowed` puro na etapa 1"
+                )
+
+        high_s_thm = _extract_top_level_block(
+            ag_source, r"^theorem\s+high_s_signature_blocks_execution\b"
+        )
+        if high_s_thm is None:
+            errors.append(
+                f"{action_gate_path}: teorema `high_s_signature_blocks_execution` não encontrado"
+            )
+        else:
+            if "REJECTED_HIGH_S_SIGNATURE" in high_s_thm:
+                errors.append(
+                    f"{action_gate_path}: `high_s_signature_blocks_execution` ainda afirma `.REJECTED_HIGH_S_SIGNATURE`"
+                )
+            if ".REJECTED_INVALID_SIGNATURE" not in high_s_thm:
+                errors.append(
+                    f"{action_gate_path}: `high_s_signature_blocks_execution` deve provar `.REJECTED_INVALID_SIGNATURE`"
+                )
+
     lean_files_to_scan: list[Path] = []
     if root_module.is_file():
         lean_files_to_scan.append(root_module)
@@ -234,11 +352,24 @@ def check_parity(
         lean_files_to_scan.extend(sorted(seams_dir.glob("*.lean")))
 
     for lean_file in lean_files_to_scan:
-        cleaned = strip_lean_comments(lean_file.read_text(encoding="utf-8"))
+        raw_source = lean_file.read_text(encoding="utf-8")
+        cleaned = strip_lean_comments(raw_source)
         if LEGACY_GATE_STATUS_RE.search(cleaned):
             errors.append(
                 f"{lean_file}: tipo obsoleto `GateStatus` detectado (deve ser removido em favor de `ReasonCode`)"
             )
+        for symbol in OBSOLETE_SYMBOLS:
+            if symbol in raw_source:
+                errors.append(
+                    f"{lean_file}: referência ao símbolo obsoleto `{symbol}` encontrada "
+                    "(substituir por `ActionGate._preflightAndExecute`)"
+                )
+        for citation in OBSOLETE_ACTION_GATE_CITATIONS:
+            if citation in raw_source:
+                errors.append(
+                    f"{lean_file}: citação de linha obsoleta `{citation}` encontrada "
+                    "(alinhar ao ActionGate.sol canônico de 1021 linhas)"
+                )
 
     return errors, len(actual_codes), len(actual_fields)
 
@@ -247,8 +378,9 @@ def main(argv: list[str] | None = None) -> int:
     repo_root = Path(__file__).resolve().parents[2]
     parser = argparse.ArgumentParser(
         description=(
-            "Verifica paridade entre os módulos Lean `lean-ethereum/AgievmSeams/` "
-            "e o manifesto canônico `lean-ethereum/agievm_reason_codes.manifest.json`."
+            "Verifica paridade entre os módulos Lean `lean-ethereum/AgievmSeams/`, "
+            "o manifesto canônico `lean-ethereum/agievm_reason_codes.manifest.json` e "
+            "os contratos Solidity canônicos do AGIEVM."
         )
     )
     parser.add_argument(
@@ -279,8 +411,9 @@ def main(argv: list[str] | None = None) -> int:
 
     print(
         f"ok: {code_count}/{code_count} construtores `ReasonCode`, "
-        f"{field_count}/{field_count} campos de `IChatModel.Answer` (read, reply, seed) "
-        f"e `replay()` S3 desacoplado sincronizados com {args.manifest}."
+        f"{field_count}/{field_count} campos de `IChatModel.Answer` (read, reply, seed), "
+        f"semântica high-s/SafetyPlane.evaluateAction/citações Solidity e `replay()` S3 "
+        f"desacoplado sincronizados com {args.manifest}."
     )
     return 0
 

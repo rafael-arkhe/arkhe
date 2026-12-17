@@ -23,7 +23,7 @@ inductive PolicyStatus where
   | revoked
   deriving Repr, DecidableEq, BEq
 
-/-- Estado do plano de segurança AGIEVM (`SafetyPlane.sol`). -/
+/-- Estado do plano de segurança AGIEVM (`SafetyPlane.sol:L339-L444`). -/
 structure SafetyPlane where
   permanentSafetyVeto : ProposalHash → Bool
   circuitBreakerTripped : Bool
@@ -36,6 +36,8 @@ structure SafetyPlane where
   policyStatus : PolicyStatus
   allowedModels : ModelId → Bool
   rateLimitExceeded : ModelId → Bool
+  window_action_count : Nat := 0
+  max_actions_per_window : Nat := 0
 
 /-- Retorna `true` se a supervisão de heartbeat estiver desabilitada ou se o último
     heartbeat Juno `x/clock` v2 estiver dentro do TTL (`SafetyPlane.isHeartbeatFresh`). -/
@@ -70,16 +72,17 @@ def SafetyPlane.setProposalVeto
     { sp with
       vetoedProposal := fun h => if h = proposalHash then vetoed else sp.vetoedProposal h }
 
-/-- Avalia a ação na ordem estrita de precedência de `SafetyPlane.isActionAllowed` / `evaluateAction`:
+/-- Avalia puramente a ação na ordem estrita de precedência de `SafetyPlane.isActionAllowed`
+    (`SafetyPlane.sol:L357-L422`):
     0. `permanentSafetyVeto` -> `SAFETY_VETO`
     1. `circuitBreakerTripped` -> `REJECTED_CIRCUIT_BREAKER`
     2. `!isHeartbeatFresh nowTs` -> `REJECTED_INDETERMINATE`
     3. `vetoedProposal || pausedModel` -> `REJECTED_SAFETY_PLANE`
     4. política Aegis inativa ou incompatível -> código de política correspondente
     5. `!allowedModels` -> `REJECTED_MODEL_NOT_ALLOWED`
-    6. `rateLimitExceeded` -> `REJECTED_RATE_LIMIT`
+    6. `rateLimitExceeded || janela esgotada` -> `REJECTED_RATE_LIMIT`
     7. caso contrário -> `(true, APPROVED)`. -/
-def SafetyPlane.evaluateAction
+def SafetyPlane.isActionAllowed
     (sp : SafetyPlane)
     (nowTs : Nat)
     (proposalHash : ProposalHash)
@@ -104,17 +107,35 @@ def SafetyPlane.evaluateAction
           (false, .REJECTED_POLICY_MODEL_MISMATCH)
         else if !sp.allowedModels modelId then
           (false, .REJECTED_MODEL_NOT_ALLOWED)
-        else if sp.rateLimitExceeded modelId then
+        else if sp.rateLimitExceeded modelId ||
+            (sp.max_actions_per_window > 0 && sp.window_action_count >= sp.max_actions_per_window) then
           (false, .REJECTED_RATE_LIMIT)
         else
           (true, .APPROVED)
       | none =>
         if !sp.allowedModels modelId then
           (false, .REJECTED_MODEL_NOT_ALLOWED)
-        else if sp.rateLimitExceeded modelId then
+        else if sp.rateLimitExceeded modelId ||
+            (sp.max_actions_per_window > 0 && sp.window_action_count >= sp.max_actions_per_window) then
           (false, .REJECTED_RATE_LIMIT)
         else
           (true, .APPROVED)
+
+/-- Avaliação com efeito colateral de orçamento de janela (`SafetyPlane.evaluateAction`,
+    `SafetyPlane.sol:L426-L444`): em rejeição preserva `sp` intacto; quando aprovado com
+    `max_actions_per_window > 0`, incrementa `window_action_count` em `+ 1`. -/
+def SafetyPlane.evaluateAction
+    (sp : SafetyPlane)
+    (nowTs : Nat)
+    (proposalHash : ProposalHash)
+    (modelId : ModelId) : Bool × ReasonCode × SafetyPlane :=
+  let (allowed, reason) := sp.isActionAllowed nowTs proposalHash modelId
+  if !allowed then
+    (false, reason, sp)
+  else if sp.max_actions_per_window > 0 then
+    (true, .APPROVED, { sp with window_action_count := sp.window_action_count + 1 })
+  else
+    (true, .APPROVED, sp)
 
 /-- `permanentSafetyVeto` tem precedência máxima absoluta e sempre retorna `SAFETY_VETO`. -/
 theorem SafetyPlane.permanentSafetyVeto_takes_precedence
@@ -123,8 +144,8 @@ theorem SafetyPlane.permanentSafetyVeto_takes_precedence
     (proposalHash : ProposalHash)
     (modelId : ModelId)
     (h_perm : sp.permanentSafetyVeto proposalHash = true) :
-    sp.evaluateAction nowTs proposalHash modelId = (false, .SAFETY_VETO) := by
-  simp [SafetyPlane.evaluateAction, h_perm]
+    sp.isActionAllowed nowTs proposalHash modelId = (false, .SAFETY_VETO) := by
+  simp [SafetyPlane.isActionAllowed, h_perm]
 
 /-- `permanentSafetyVeto` é irreversível sob `setProposalVeto`, mesmo quando chamado com `vetoed = false`. -/
 theorem SafetyPlane.permanentSafetyVeto_irreversible_under_setProposalVeto
@@ -147,7 +168,7 @@ theorem SafetyPlane.recordSignedSafetyVeto_irreversible
     (modelId : ModelId) :
     let sp' := (sp.recordSignedSafetyVeto proposalHash).setProposalVeto proposalHash vetoed
     sp'.permanentSafetyVeto proposalHash = true ∧
-    sp'.evaluateAction nowTs proposalHash modelId = (false, .SAFETY_VETO) := by
+    sp'.isActionAllowed nowTs proposalHash modelId = (false, .SAFETY_VETO) := by
   have h_rec : (sp.recordSignedSafetyVeto proposalHash).permanentSafetyVeto proposalHash = true := by
     simp [SafetyPlane.recordSignedSafetyVeto]
   have h_irrev :
@@ -164,8 +185,8 @@ theorem SafetyPlane.circuitBreaker_returns_rejected_circuit_breaker
     (modelId : ModelId)
     (h_no_perm : sp.permanentSafetyVeto proposalHash = false)
     (h_cb : sp.circuitBreakerTripped = true) :
-    sp.evaluateAction nowTs proposalHash modelId = (false, .REJECTED_CIRCUIT_BREAKER) := by
-  simp [SafetyPlane.evaluateAction, h_no_perm, h_cb]
+    sp.isActionAllowed nowTs proposalHash modelId = (false, .REJECTED_CIRCUIT_BREAKER) := by
+  simp [SafetyPlane.isActionAllowed, h_no_perm, h_cb]
 
 /-- Sem veto permanente e sem disjuntor acionado, heartbeat ausente ou expirado retorna `REJECTED_INDETERMINATE`. -/
 theorem SafetyPlane.stale_heartbeat_returns_rejected_indeterminate
@@ -176,8 +197,8 @@ theorem SafetyPlane.stale_heartbeat_returns_rejected_indeterminate
     (h_no_perm : sp.permanentSafetyVeto proposalHash = false)
     (h_no_cb : sp.circuitBreakerTripped = false)
     (h_stale : sp.isHeartbeatFresh nowTs = false) :
-    sp.evaluateAction nowTs proposalHash modelId = (false, .REJECTED_INDETERMINATE) := by
-  simp [SafetyPlane.evaluateAction, h_no_perm, h_no_cb, h_stale]
+    sp.isActionAllowed nowTs proposalHash modelId = (false, .REJECTED_INDETERMINATE) := by
+  simp [SafetyPlane.isActionAllowed, h_no_perm, h_no_cb, h_stale]
 
 /-- Veto explícito de proposta ou modelo pausado retorna `REJECTED_SAFETY_PLANE`. -/
 theorem SafetyPlane.explicit_veto_or_paused_returns_rejected_safety_plane
@@ -189,18 +210,54 @@ theorem SafetyPlane.explicit_veto_or_paused_returns_rejected_safety_plane
     (h_no_cb : sp.circuitBreakerTripped = false)
     (h_fresh : sp.isHeartbeatFresh nowTs = true)
     (h_vp : (sp.vetoedProposal proposalHash || sp.pausedModel modelId) = true) :
-    sp.evaluateAction nowTs proposalHash modelId = (false, .REJECTED_SAFETY_PLANE) := by
-  simp [SafetyPlane.evaluateAction, h_no_perm, h_no_cb, h_fresh, h_vp]
+    sp.isActionAllowed nowTs proposalHash modelId = (false, .REJECTED_SAFETY_PLANE) := by
+  simp [SafetyPlane.isActionAllowed, h_no_perm, h_no_cb, h_fresh, h_vp]
 
-/-- Invariante fail-closed: `evaluateAction` autoriza se e somente se o código retornado for `APPROVED`. -/
-theorem SafetyPlane.evaluateAction_allowed_iff_approved
+/-- Qualquer rejeição em `isActionAllowed` preserva `sp` intacto em `evaluateAction`. -/
+theorem SafetyPlane.evaluateAction_rejected_preserves_state
+    (sp : SafetyPlane)
+    (nowTs : Nat)
+    (proposalHash : ProposalHash)
+    (modelId : ModelId)
+    (reason : ReasonCode)
+    (h_rej : sp.isActionAllowed nowTs proposalHash modelId = (false, reason)) :
+    sp.evaluateAction nowTs proposalHash modelId = (false, reason, sp) := by
+  simp [SafetyPlane.evaluateAction, h_rej]
+
+/-- Com `max_actions_per_window = 0`, `evaluateAction` aprova sem incrementar `window_action_count`
+    (`SafetyPlane.sol:L438`). -/
+theorem SafetyPlane.evaluateAction_zero_budget_no_increment
+    (sp : SafetyPlane)
+    (nowTs : Nat)
+    (proposalHash : ProposalHash)
+    (modelId : ModelId)
+    (h_zero : sp.max_actions_per_window = 0)
+    (h_ok : sp.isActionAllowed nowTs proposalHash modelId = (true, .APPROVED)) :
+    sp.evaluateAction nowTs proposalHash modelId = (true, .APPROVED, sp) := by
+  simp [SafetyPlane.evaluateAction, h_ok, h_zero]
+
+/-- Com `max_actions_per_window > 0`, `evaluateAction` aprovado incrementa `window_action_count` em `+ 1`
+    (`SafetyPlane.sol:L437-L441`). -/
+theorem SafetyPlane.evaluateAction_positive_budget_increments
+    (sp : SafetyPlane)
+    (nowTs : Nat)
+    (proposalHash : ProposalHash)
+    (modelId : ModelId)
+    (h_pos : sp.max_actions_per_window > 0)
+    (h_ok : sp.isActionAllowed nowTs proposalHash modelId = (true, .APPROVED)) :
+    sp.evaluateAction nowTs proposalHash modelId =
+      (true, .APPROVED, { sp with window_action_count := sp.window_action_count + 1 }) := by
+  simp [SafetyPlane.evaluateAction, h_ok, h_pos]
+
+/-- Invariante fail-closed: `isActionAllowed` autoriza se e somente se o código retornado for `APPROVED`. -/
+theorem SafetyPlane.isActionAllowed_allowed_iff_approved
     (sp : SafetyPlane)
     (nowTs : Nat)
     (proposalHash : ProposalHash)
     (modelId : ModelId) :
-    (sp.evaluateAction nowTs proposalHash modelId).1 = true ↔
-    (sp.evaluateAction nowTs proposalHash modelId).2 = .APPROVED := by
-  unfold SafetyPlane.evaluateAction
+    (sp.isActionAllowed nowTs proposalHash modelId).1 = true ↔
+    (sp.isActionAllowed nowTs proposalHash modelId).2 = .APPROVED := by
+  unfold SafetyPlane.isActionAllowed
   by_cases h1 : sp.permanentSafetyVeto proposalHash = true
   · simp [h1]
   · by_cases h2 : sp.circuitBreakerTripped = true
@@ -218,7 +275,10 @@ theorem SafetyPlane.evaluateAction_allowed_iff_approved
             | none =>
               by_cases h6 : sp.allowedModels modelId = false
               · simp [h1, h2, h3, h4, h6]
-              · by_cases h7 : sp.rateLimitExceeded modelId = true
+              · by_cases h7 :
+                    (sp.rateLimitExceeded modelId ||
+                      (sp.max_actions_per_window > 0 &&
+                        sp.window_action_count >= sp.max_actions_per_window)) = true
                 · simp [h1, h2, h3, h4, h6, h7]
                 · simp [h1, h2, h3, h4, h6, h7]
             | some expectedModel =>
@@ -226,9 +286,36 @@ theorem SafetyPlane.evaluateAction_allowed_iff_approved
               · simp [h1, h2, h3, h4, h_mm]
               · by_cases h6 : sp.allowedModels modelId = false
                 · simp [h1, h2, h3, h4, h_mm, h6]
-                · by_cases h7 : sp.rateLimitExceeded modelId = true
+                · by_cases h7 :
+                      (sp.rateLimitExceeded modelId ||
+                        (sp.max_actions_per_window > 0 &&
+                          sp.window_action_count >= sp.max_actions_per_window)) = true
                   · simp [h1, h2, h3, h4, h_mm, h6, h7]
                   · simp [h1, h2, h3, h4, h_mm, h6, h7]
+
+/-- Invariante fail-closed: `evaluateAction` autoriza se e somente se o código retornado for `APPROVED`. -/
+theorem SafetyPlane.evaluateAction_allowed_iff_approved
+    (sp : SafetyPlane)
+    (nowTs : Nat)
+    (proposalHash : ProposalHash)
+    (modelId : ModelId) :
+    (sp.evaluateAction nowTs proposalHash modelId).1 = true ↔
+    (sp.evaluateAction nowTs proposalHash modelId).2.1 = .APPROVED := by
+  have h_iff := SafetyPlane.isActionAllowed_allowed_iff_approved sp nowTs proposalHash modelId
+  unfold SafetyPlane.evaluateAction
+  cases h_allow : sp.isActionAllowed nowTs proposalHash modelId with
+  | mk allowed reason =>
+    rw [h_allow] at h_iff
+    dsimp only at h_iff ⊢
+    cases allowed with
+    | false =>
+      have h_ne : reason ≠ .APPROVED := by
+        intro h_eq
+        have := h_iff.mpr h_eq
+        cases this
+      simp [h_ne]
+    | true =>
+      by_cases h_pos : sp.max_actions_per_window > 0 <;> simp [h_pos]
 
 private def sampleHealthyPlane : SafetyPlane :=
   { permanentSafetyVeto := fun _ => false
@@ -241,22 +328,27 @@ private def sampleHealthyPlane : SafetyPlane :=
     pausedModel := fun _ => false
     policyStatus := .active (some "model-v1")
     allowedModels := fun m => m == "model-v1"
-    rateLimitExceeded := fun _ => false }
+    rateLimitExceeded := fun _ => false
+    window_action_count := 0
+    max_actions_per_window := 10 }
 
-example : sampleHealthyPlane.evaluateAction 1030 "prop-1" "model-v1" = (true, .APPROVED) := by decide
+example : sampleHealthyPlane.isActionAllowed 1030 "prop-1" "model-v1" = (true, .APPROVED) := by decide
 example :
-    ((sampleHealthyPlane.recordSignedSafetyVeto "prop-1").setProposalVeto "prop-1" false).evaluateAction
+    (sampleHealthyPlane.evaluateAction 1030 "prop-1" "model-v1").2.2.window_action_count = 1 := by
+  decide
+example :
+    ((sampleHealthyPlane.recordSignedSafetyVeto "prop-1").setProposalVeto "prop-1" false).isActionAllowed
       1030 "prop-1" "model-v1" = (false, .SAFETY_VETO) := by
   decide
 example :
-    ({ sampleHealthyPlane with circuitBreakerTripped := true }).evaluateAction
+    ({ sampleHealthyPlane with circuitBreakerTripped := true }).isActionAllowed
       1030 "prop-1" "model-v1" = (false, .REJECTED_CIRCUIT_BREAKER) := by
   decide
 example :
-    sampleHealthyPlane.evaluateAction 1100 "prop-1" "model-v1" = (false, .REJECTED_INDETERMINATE) := by
+    sampleHealthyPlane.isActionAllowed 1100 "prop-1" "model-v1" = (false, .REJECTED_INDETERMINATE) := by
   decide
 example :
-    sampleHealthyPlane.evaluateAction 1030 "prop-1" "model-v2" = (false, .REJECTED_POLICY_MODEL_MISMATCH) := by
+    sampleHealthyPlane.isActionAllowed 1030 "prop-1" "model-v2" = (false, .REJECTED_POLICY_MODEL_MISMATCH) := by
   decide
 
 end AgievmSeams

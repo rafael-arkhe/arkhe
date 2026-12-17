@@ -2,8 +2,8 @@
   AgievmSeams/ActionGate.lean
   SPDX-License-Identifier: MIT
 
-  Modelo formal do pipeline fail-closed de 7 etapas `_preflightAndResolve` e `_executeAndAnchor`
-  de `rafael-arkhe/arkhe-chain:contracts/agievm/src/ActionGate.sol` (L858-L932, L978-L1247).
+  Modelo formal do pipeline fail-closed de 7 etapas `ActionGate._preflightAndExecute`
+  de `rafael-arkhe/arkhe-chain:contracts/agievm/src/ActionGate.sol:L495-L649`.
 -/
 
 import AgievmSeams.ReasonCodes
@@ -13,14 +13,17 @@ import AgievmSeams.SafetyPlane
 
 namespace AgievmSeams
 
-/-- Resultado da verificação de assinatura com defesa low-s (`ActionGate.sol:L1121-L1126`). -/
+/-- Resultado da verificação de assinatura com defesa low-s
+    (`ActionGate._verifySignature` em `ActionGate.sol:L788`, `ECDSAVerifier.sol:L43-L46`
+    e `P256Verifier.sol:L50-L53`). -/
 structure SignatureCheck where
   schemeSupported : Bool
   lowS : Bool
   signatureValid : Bool
   deriving Repr, DecidableEq, BEq
 
-/-- Estado de atestação de confiança para decaimento monotônico (`ActionGate.sol:L978-L1003`). -/
+/-- Estado de atestação de confiança para decaimento monotônico
+    (`ActionGate._verifyAttestedTrust`, `ActionGate.sol:L724-L749`). -/
 structure TrustCheck where
   enforcementEnabled : Bool
   attested : Bool
@@ -30,7 +33,8 @@ structure TrustCheck where
   minEffectiveTrust : Nat
   deriving Repr, DecidableEq, BEq
 
-/-- Estado de pinagem de skill no `AegisPolicyRegistry` (`ActionGate.sol:L1006-L1025`). -/
+/-- Estado de pinagem de skill no `AegisPolicyRegistry`
+    (`ActionGate._verifyAegisSkill`, `ActionGate.sol:L767-L786`). -/
 inductive SkillPinState where
   | valid
   | unpinned
@@ -38,7 +42,8 @@ inductive SkillPinState where
   | hashMismatch
   deriving Repr, DecidableEq, BEq
 
-/-- Evidência de verificação duplo fator ZK + TEE (`ActionGate.sol:L1196-L1247`). -/
+/-- Evidência de verificação duplo fator ZK + TEE
+    (`ActionGate._checkModelProofScheme`, `ActionGate.sol:L957-L974`). -/
 structure DualFactorEvidence where
   hasDualFactor : Bool
   hasTeeAttestation : Bool
@@ -67,15 +72,18 @@ structure GateReceipt where
   reasonCode : ReasonCode
   chat_calls : Nat
   lastNonce : Nat
+  windowActionCount : Nat
   answer : Option Answer
   deriving Repr, DecidableEq, BEq
 
-/-- Etapa 2: verifica suporte ao esquema, normalização low-s e validade da assinatura. -/
+/-- Etapa 2: verifica suporte ao esquema, normalização low-s e validade da assinatura.
+    Conforme `ECDSAVerifier.sol:L43-L46` e `P256Verifier.sol:L50-L53`, assinaturas
+    high-s (`lowS = false`) retornam `.REJECTED_INVALID_SIGNATURE`. -/
 def checkSignature (sig : SignatureCheck) : Bool × ReasonCode :=
   if !sig.schemeSupported then
     (false, .REJECTED_UNSUPPORTED_SIGNATURE_SCHEME)
   else if !sig.lowS then
-    (false, .REJECTED_HIGH_S_SIGNATURE)
+    (false, .REJECTED_INVALID_SIGNATURE)
   else if !sig.signatureValid then
     (false, .REJECTED_INVALID_SIGNATURE)
   else
@@ -131,69 +139,74 @@ def checkModelProofScheme
       (true, .APPROVED)
 
 /-- Constrói recibo de rejeição fail-closed preservando `lastNonce` e `chat_calls = 0`. -/
-def mkRejectedReceipt (code : ReasonCode) (prevNonce : Nat) : GateReceipt :=
+def mkRejectedReceipt
+    (code : ReasonCode)
+    (prevNonce : Nat)
+    (windowActionCount : Nat := 0) : GateReceipt :=
   { approved := false
     reasonCode := code
     chat_calls := 0
     lastNonce := prevNonce
+    windowActionCount := windowActionCount
     answer := none }
 
-/-- Pipeline completo de 7 etapas (`_preflightAndResolve` + `_executeAndAnchor`):
-    1. `safetyPlane.evaluateAction`
-    2. Assinatura e low-s (`checkSignature`)
-    3. Decaimento de confiança (`checkTrust`)
+/-- Pipeline completo de 7 etapas (`ActionGate._preflightAndExecute`, `ActionGate.sol:L495-L649`):
+    1. `safetyPlane.evaluateAction` (`ActionGate.sol:L500`, propagando `sp'`)
+    2. Assinatura e low-s (`checkSignature`, `ActionGate.sol:L788`)
+    3. Decaimento de confiança (`checkTrust`, `ActionGate.sol:L724-L749`)
     4. Nonce estritamente monotônico (`req.nonce > prevNonce`)
-    5. Capacidades e pinagem de skill Aegis (`checkSkillPin`)
+    5. Capacidades e pinagem de skill Aegis (`checkSkillPin`, `ActionGate.sol:L767-L786`)
     6. Resolução no `ModelRegistry` (`registry.resolve req.modelId`)
-    7. Ciclo de vida do esquema de prova e duplo fator ZK + TEE (`checkModelProofScheme`)
+    7. Ciclo de vida do esquema de prova e duplo fator ZK + TEE (`checkModelProofScheme`, `ActionGate.sol:L957-L974`)
     Somente com aprovação em todas as 7 etapas atualiza `lastNonce` e chama `IChatModel.chat`. -/
 def executeAction
     (registry : ModelRegistry)
     (safetyPlane : SafetyPlane)
     (prevNonce : Nat)
     (req : ActionRequest) : GateReceipt :=
-  -- 1. SafetyPlane
-  let (safetyOk, safetyReason) :=
+  -- 1. SafetyPlane (com efeito colateral de janela propagado em `sp'`)
+  let (safetyOk, safetyReason, sp') :=
     safetyPlane.evaluateAction req.nowTs req.proposalHash req.modelId
   if !safetyOk then
-    mkRejectedReceipt safetyReason prevNonce
+    mkRejectedReceipt safetyReason prevNonce sp'.window_action_count
   else
     -- 2. Signature & low-s
     let (sigOk, sigReason) := checkSignature req.signature
     if !sigOk then
-      mkRejectedReceipt sigReason prevNonce
+      mkRejectedReceipt sigReason prevNonce sp'.window_action_count
     else
       -- 3. Trust decay
       let (trustOk, trustReason) := checkTrust req.trust req.nowTs
       if !trustOk then
-        mkRejectedReceipt trustReason prevNonce
+        mkRejectedReceipt trustReason prevNonce sp'.window_action_count
       else
         -- 4. Monotonic nonce
         if req.nonce <= prevNonce then
-          mkRejectedReceipt .REJECTED_REPLAY_NONCE prevNonce
+          mkRejectedReceipt .REJECTED_REPLAY_NONCE prevNonce sp'.window_action_count
         else
           -- 5. Capabilities & Aegis skill pin
           let (skillOk, skillReason) :=
             checkSkillPin req.unknownCapabilities req.checkAegisSkill req.skillPin
           if !skillOk then
-            mkRejectedReceipt skillReason prevNonce
+            mkRejectedReceipt skillReason prevNonce sp'.window_action_count
           else
             -- 6. ModelRegistry.resolve
             match registry.resolve req.modelId with
             | none =>
-              mkRejectedReceipt .REJECTED_UNKNOWN_MODEL prevNonce
+              mkRejectedReceipt .REJECTED_UNKNOWN_MODEL prevNonce sp'.window_action_count
             | some entry =>
               -- 7. Proof scheme & dual-factor TEE/ZK
               let (schemeOk, schemeReason) :=
                 checkModelProofScheme registry entry req.nowTs req.dualFactor
               if !schemeOk then
-                mkRejectedReceipt schemeReason prevNonce
+                mkRejectedReceipt schemeReason prevNonce sp'.window_action_count
               else
                 let ans := entry.model.chat req.prompt
                 { approved := true
                   reasonCode := .APPROVED
                   chat_calls := 1
                   lastNonce := req.nonce
+                  windowActionCount := sp'.window_action_count
                   answer := some ans }
 
 /-- Lema auxiliar: `checkSignature` aprova se e somente se retornar `APPROVED`. -/
@@ -342,38 +355,42 @@ theorem safety_veto_blocks_execution
     (req : ActionRequest)
     (h_perm : safetyPlane.permanentSafetyVeto req.proposalHash = true) :
     executeAction registry safetyPlane prevNonce req =
-    mkRejectedReceipt .SAFETY_VETO prevNonce := by
-  have h_sp :=
+    mkRejectedReceipt .SAFETY_VETO prevNonce safetyPlane.window_action_count := by
+  have h_allow :=
     SafetyPlane.permanentSafetyVeto_takes_precedence safetyPlane req.nowTs req.proposalHash req.modelId h_perm
+  have h_sp :=
+    SafetyPlane.evaluateAction_rejected_preserves_state
+      safetyPlane req.nowTs req.proposalHash req.modelId .SAFETY_VETO h_allow
   unfold executeAction
   simp [h_sp]
 
-/-- Etapa 2: assinatura high-s (`lowS = false`) bloqueia execução com `REJECTED_HIGH_S_SIGNATURE`. -/
+/-- Etapa 2: assinatura high-s (`lowS = false`) bloqueia execução com `REJECTED_INVALID_SIGNATURE`
+    (alinhado a `ECDSAVerifier.sol:L43-L46` e `P256Verifier.sol:L50-L53`). -/
 theorem high_s_signature_blocks_execution
     (registry : ModelRegistry)
-    (safetyPlane : SafetyPlane)
+    (safetyPlane sp' : SafetyPlane)
     (prevNonce : Nat)
     (req : ActionRequest)
-    (h_sp : safetyPlane.evaluateAction req.nowTs req.proposalHash req.modelId = (true, .APPROVED))
+    (h_sp : safetyPlane.evaluateAction req.nowTs req.proposalHash req.modelId = (true, .APPROVED, sp'))
     (h_sup : req.signature.schemeSupported = true)
     (h_high_s : req.signature.lowS = false) :
     executeAction registry safetyPlane prevNonce req =
-    mkRejectedReceipt .REJECTED_HIGH_S_SIGNATURE prevNonce := by
+    mkRejectedReceipt .REJECTED_INVALID_SIGNATURE prevNonce sp'.window_action_count := by
   unfold executeAction
   simp [h_sp, checkSignature, h_sup, h_high_s]
 
 /-- Etapa 4: nonce não monotônico (`req.nonce <= prevNonce`) bloqueia com `REJECTED_REPLAY_NONCE`. -/
 theorem stale_nonce_blocks_execution
     (registry : ModelRegistry)
-    (safetyPlane : SafetyPlane)
+    (safetyPlane sp' : SafetyPlane)
     (prevNonce : Nat)
     (req : ActionRequest)
-    (h_sp : safetyPlane.evaluateAction req.nowTs req.proposalHash req.modelId = (true, .APPROVED))
+    (h_sp : safetyPlane.evaluateAction req.nowTs req.proposalHash req.modelId = (true, .APPROVED, sp'))
     (h_sig : checkSignature req.signature = (true, .APPROVED))
     (h_trust : checkTrust req.trust req.nowTs = (true, .APPROVED))
     (h_nonce : req.nonce ≤ prevNonce) :
     executeAction registry safetyPlane prevNonce req =
-    mkRejectedReceipt .REJECTED_REPLAY_NONCE prevNonce := by
+    mkRejectedReceipt .REJECTED_REPLAY_NONCE prevNonce sp'.window_action_count := by
   unfold executeAction
   simp [h_sp, h_sig, h_trust, h_nonce]
 
@@ -447,11 +464,11 @@ example :
     mkRejectedReceipt .REJECTED_INDETERMINATE 4 := by
   decide
 
--- Etapa 2: high-s signature
+-- Etapa 2: high-s signature (`ECDSAVerifier.sol:L43-L46` / `P256Verifier.sol:L50-L53`)
 example :
     (executeAction gateSampleRegistry gateSamplePlane 4
       { gateValidRequest with signature := { gateValidRequest.signature with lowS := false } }) =
-    mkRejectedReceipt .REJECTED_HIGH_S_SIGNATURE 4 := by
+    mkRejectedReceipt .REJECTED_INVALID_SIGNATURE 4 := by
   decide
 
 -- Etapa 3: low trust

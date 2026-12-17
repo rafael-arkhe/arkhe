@@ -10,8 +10,9 @@
     - `AgievmSeams.ReasonCodes`: os 46 códigos canônicos de decisão (`ReasonCodes.sol`).
     - `AgievmSeams.ChatModel`: interface Stage 0 `IChatModel` (`Answer { read, reply, seed }`).
     - `AgievmSeams.ModelRegistry`: registro append-only e ciclo de vida de esquemas de prova.
-    - `AgievmSeams.SafetyPlane`: precedência fail-closed e irreversibilidade de `SAFETY_VETO`.
-    - `AgievmSeams.ActionGate`: pipeline fail-closed de 7 etapas (`_preflightAndResolve`).
+    - `AgievmSeams.SafetyPlane`: precedência fail-closed, efeito colateral de janela em
+      `evaluateAction` e irreversibilidade de `SAFETY_VETO`.
+    - `AgievmSeams.ActionGate`: pipeline fail-closed de 7 etapas (`ActionGate._preflightAndExecute`).
     - `AgievmSeams.Replay`: reexecução S3 direta e desacoplada de `SafetyPlane`/`ActionGate`.
 
   Compatível com: Lean 4 (v4.32.0) — apenas biblioteca padrão, sem Mathlib,

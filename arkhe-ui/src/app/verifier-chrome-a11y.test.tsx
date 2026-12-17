@@ -249,6 +249,132 @@ describe('Verifier chrome CSS Modules, WCAG AA contrast & axe-core accessibility
       expect(triggerBlock?.body).toMatch(/min-height:\s*1\.5rem/);
       expect(triggerBlock?.body).toMatch(/min-width:\s*1\.5rem/);
     });
+
+    it('omits opacity on stale result cards and uses Layer 2 dashed warning borders on --surface', () => {
+      const verifierBlocks = parseCssBlocks(VERIFIER_CSS);
+      const staleCardBlock = verifierBlocks.find((b) => b.selector === '.app-result-card--stale');
+      const staleGgufBodyBlock = verifierBlocks.find(
+        (b) => b.selector === '.gguf-verdict-card__body--stale',
+      );
+
+      expect(staleCardBlock).toBeDefined();
+      expect(staleCardBlock?.body).not.toMatch(/\bopacity\s*:/);
+      expect(staleCardBlock?.body).toMatch(/border-style:\s*dashed/);
+      expect(staleCardBlock?.body).toMatch(/border-color:\s*var\(--status-partial-fg\)/);
+      expect(staleCardBlock?.body).toMatch(/background-color:\s*var\(--surface\)/);
+      expect(staleCardBlock?.body).not.toMatch(/--palette-|#[0-9a-f]{3,8}\b/i);
+
+      expect(staleGgufBodyBlock).toBeDefined();
+      expect(staleGgufBodyBlock?.body).not.toMatch(/\bopacity\s*:/);
+      expect(staleGgufBodyBlock?.body).toMatch(/background-color:\s*var\(--surface\)/);
+      expect(staleGgufBodyBlock?.body).toMatch(
+        /border-top:\s*1px\s+dashed\s+var\(--status-partial-fg\)/,
+      );
+      expect(staleGgufBodyBlock?.body).not.toMatch(/--palette-|#[0-9a-f]{3,8}\b/i);
+    });
+
+    it.each<readonly [ThemeMode, TokenMap]>([
+      ['dark', darkTokens],
+      ['light', lightTokens],
+    ])(
+      'meets WCAG 2.2 SC 1.4.3 (>= 4.5:1) for stale card text tokens on --surface in %s theme',
+      (_theme, tokens) => {
+        const surfaceBg = resolveToken('--surface', tokens);
+        for (const textToken of ['--text-primary', '--text-secondary', '--text-muted'] as const) {
+          const fg = resolveToken(textToken, tokens);
+          const ratio = contrastRatio(fg, surfaceBg);
+          expect(
+            ratio,
+            `stale card ${textToken} (${fg}) on --surface (${surfaceBg})`,
+          ).toBeGreaterThanOrEqual(4.5);
+        }
+      },
+    );
+
+    it.each<readonly [ThemeMode, TokenMap]>([
+      ['dark', darkTokens],
+      ['light', lightTokens],
+    ])(
+      'meets WCAG 2.2 SC 1.4.11 (>= 3:1) and SC 1.4.3 (>= 4.5:1) for trust-root secondary and GGUF reverify buttons in %s theme',
+      (_theme, tokens) => {
+        const verifierBlocks = parseCssBlocks(VERIFIER_CSS);
+
+        const secondaryBtn = verifierBlocks.find(
+          (b) => b.selector === '.ovb-trust-root-strip__secondary-btn',
+        );
+        const secondaryBtnHover = verifierBlocks.find(
+          (b) => b.selector === '.ovb-trust-root-strip__secondary-btn:hover',
+        );
+        const secondaryBtnFocus = verifierBlocks.find(
+          (b) => b.selector === '.ovb-trust-root-strip__secondary-btn:focus-visible',
+        );
+
+        expect(secondaryBtn).toBeDefined();
+        expect(secondaryBtn?.body).toMatch(/border:\s*1px\s+solid\s+var\(--border-control\)/);
+        expect(secondaryBtn?.body).not.toMatch(/--border-strong|--palette-|#[0-9a-f]{3,8}\b/i);
+        expect(secondaryBtnHover?.body).toMatch(/border-color:\s*var\(--border-control-strong\)/);
+        expect(secondaryBtnFocus?.body).toMatch(/outline:\s*2px\s+solid\s+var\(--focus-ring\)/);
+
+        const borderControl = resolveToken('--border-control', tokens);
+        const panelBg = resolveToken('--panel', tokens);
+        const controlBg = resolveToken('--control', tokens);
+        expect(
+          contrastRatio(borderControl, panelBg),
+          `.ovb-trust-root-strip__secondary-btn (--border-control ${borderControl} on --panel ${panelBg})`,
+        ).toBeGreaterThanOrEqual(3);
+        expect(
+          contrastRatio(borderControl, controlBg),
+          `.ovb-trust-root-strip__secondary-btn (--border-control ${borderControl} against --control ${controlBg})`,
+        ).toBeGreaterThanOrEqual(3);
+
+        const reverifyBtn = verifierBlocks.find(
+          (b) => b.selector === '.gguf-verdict-card__reverify-btn',
+        );
+        const reverifyBtnHover = verifierBlocks.find(
+          (b) => b.selector === '.gguf-verdict-card__reverify-btn:hover:not(:disabled)',
+        );
+        const reverifyBtnFocus = verifierBlocks.find(
+          (b) => b.selector === '.gguf-verdict-card__reverify-btn:focus-visible',
+        );
+        const reverifyBtnDisabled = verifierBlocks.find(
+          (b) => b.selector === '.gguf-verdict-card__reverify-btn:disabled',
+        );
+
+        expect(reverifyBtn).toBeDefined();
+        expect(reverifyBtn?.body).toMatch(/border:\s*1px\s+solid\s+var\(--status-partial-fg\)/);
+        expect(reverifyBtn?.body).toMatch(/background-color:\s*var\(--control\)/);
+        expect(reverifyBtn?.body).toMatch(/color:\s*var\(--text-primary\)/);
+        expect(reverifyBtn?.body).not.toMatch(
+          /--status-partial-border|color-mix\(|--palette-|#[0-9a-f]{3,8}\b/i,
+        );
+        expect(reverifyBtnHover?.body).toMatch(/background-color:\s*var\(--control-strong\)/);
+        expect(reverifyBtnHover?.body).not.toMatch(/color-mix\(/);
+        expect(reverifyBtnFocus?.body).toMatch(/outline:\s*2px\s+solid\s+var\(--focus-ring\)/);
+        expect(reverifyBtnDisabled?.body).toMatch(/cursor:\s*not-allowed/);
+
+        const partialFg = resolveToken('--status-partial-fg', tokens);
+        const partialBg = resolveToken('--status-partial-bg', tokens);
+        const textPrimary = resolveToken('--text-primary', tokens);
+        const controlStrongBg = resolveToken('--control-strong', tokens);
+
+        expect(
+          contrastRatio(partialFg, partialBg),
+          `.gguf-verdict-card__reverify-btn (--status-partial-fg ${partialFg} on --status-partial-bg ${partialBg})`,
+        ).toBeGreaterThanOrEqual(3);
+        expect(
+          contrastRatio(partialFg, controlBg),
+          `.gguf-verdict-card__reverify-btn (--status-partial-fg ${partialFg} against --control ${controlBg})`,
+        ).toBeGreaterThanOrEqual(3);
+        expect(
+          contrastRatio(textPrimary, controlBg),
+          `.gguf-verdict-card__reverify-btn (--text-primary ${textPrimary} on --control ${controlBg})`,
+        ).toBeGreaterThanOrEqual(4.5);
+        expect(
+          contrastRatio(textPrimary, controlStrongBg),
+          `.gguf-verdict-card__reverify-btn:hover (--text-primary ${textPrimary} on --control-strong ${controlStrongBg})`,
+        ).toBeGreaterThanOrEqual(4.5);
+      },
+    );
   });
 
   describe('Cross-locale WCAG 2.5.3 Label-in-Name contracts', () => {
