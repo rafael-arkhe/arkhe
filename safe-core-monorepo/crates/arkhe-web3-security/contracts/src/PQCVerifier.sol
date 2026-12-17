@@ -73,9 +73,7 @@ contract PQCVerifier {
         if (mlDsaPubKeyCommitment == bytes32(0)) revert InvalidCommitment();
 
         accounts[account] = HybridAccount({
-            classicalSigner: classicalSigner,
-            mlDsaPubKeyCommitment: mlDsaPubKeyCommitment,
-            registered: true
+            classicalSigner: classicalSigner, mlDsaPubKeyCommitment: mlDsaPubKeyCommitment, registered: true
         });
         emit AccountRegistered(account, classicalSigner, mlDsaPubKeyCommitment);
     }
