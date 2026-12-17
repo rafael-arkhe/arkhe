@@ -85,6 +85,8 @@ export interface GgufWorkbenchViewProps {
   defaultTrustRootJson: string;
   /** Optional WASM verifier API for validating the active trust root profile in the summary strip. */
   verifyApi?: VerifyApi | null;
+  /** Whether the WASM verifier is currently loading. */
+  wasmLoading?: boolean;
   /** Callback to open the global TrustRootDrawer. */
   onOpenTrustRoots?: () => void;
   /** Permite sobrescrever a detecção nativa em testes unitários. */
