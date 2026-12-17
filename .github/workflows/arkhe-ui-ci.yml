@@ -206,6 +206,39 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Empacotar pkg-web/ versionado e gerar SHA256SUMS
+        working-directory: .
+        env:
+          WASM_BINDGEN_VERSION: ${{ needs.toolchain.outputs.wasm-bindgen-version }}
+        run: |
+          set -euo pipefail
+          CRATE_VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
+          ARTIFACT_NAME="arkhe-verify-wasm-pkg-web-${CRATE_VERSION}-wb${WASM_BINDGEN_VERSION}.tar.gz"
+          OUT_DIR="arkhe-ui/dist-wasm-release"
+          STAGE_DIR="$(mktemp -d)"
+          trap 'rm -rf "${STAGE_DIR}"' EXIT
+          mkdir -p "${STAGE_DIR}/pkg-web"
+          cp arkhe-ui/packages/verify-wasm/dist/arkhe_verify_wasm* "${STAGE_DIR}/pkg-web/"
+          rm -rf "${OUT_DIR}"
+          mkdir -p "${OUT_DIR}"
+          tar -czf "${OUT_DIR}/${ARTIFACT_NAME}" \
+            -C "${STAGE_DIR}" \
+            pkg-web
+          (
+            cd "${OUT_DIR}"
+            sha256sum "${ARTIFACT_NAME}" > "${ARTIFACT_NAME}.sha256"
+            sha256sum "${ARTIFACT_NAME}" > SHA256SUMS
+            sha256sum --check --strict SHA256SUMS
+          )
+
+      - name: Enviar artefato pkg-web/ versionado
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: arkhe-verify-wasm-pkg-web-${{ github.sha }}
+          path: arkhe-ui/dist-wasm-release/
+          if-no-files-found: error
+          retention-days: 30
+
   verify:
     name: lint · format · typecheck · unit · build · e2e (Node-only)
     needs: [toolchain, build-wasm]

@@ -42,6 +42,7 @@ RUST_BRIDGE_LIB_REL = Path("safe-core-monorepo/crates/arkhe-agi-lean-bridge/src/
 
 LEAN_AGI_REL = Path("lean-llm-agi/AGI.lean")
 LEAN_AGI_KERNEL_REL = Path("lean-llm-agi/AGIKernel.lean")
+LEAN_VECTORS_REL = Path("lean-llm-agi/agi_kernel_vectors.json")
 LEAN_NEURAL_ABSTRACTION_REL = Path("lean-llm-agi/NeuralAbstraction.lean")
 LEAN_LAKEFILE_REL = Path("lean-llm-agi/lakefile.toml")
 BUILD_MANIFEST_REL = Path("lean-llm-agi/build-manifest.json")
@@ -762,6 +763,35 @@ def check_lean_kernel_abi_parity(root: Path, abi: dict[str, object]) -> list[str
             f"{ABI_MANIFEST_REL.as_posix()}."
         )
 
+    return errors
+
+
+def check_golden_vectors_coverage(root: Path, abi: dict[str, object]) -> list[str]:
+    """Verify every exported validator in ``agi_kernel_abi.json`` has golden vectors."""
+    vectors_path = root / LEAN_VECTORS_REL
+    if not vectors_path.exists():
+        return [f"Arquivo de vetores canônicos ausente: {LEAN_VECTORS_REL.as_posix()}"]
+
+    try:
+        data = json.loads(vectors_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        return [f"JSON inválido em {LEAN_VECTORS_REL.as_posix()}: {exc}"]
+
+    if not isinstance(data, dict):
+        return [f"{LEAN_VECTORS_REL.as_posix()} deve conter um objeto JSON no topo."]
+
+    errors: list[str] = []
+    for exp in abi["exports"]:  # type: ignore[index]
+        sym = str(exp["symbol"])  # type: ignore[index]
+        if not sym.startswith("arkhe_agi_validate_"):
+            continue
+        vector_key = sym.removeprefix("arkhe_agi_")
+        entries = data.get(vector_key)
+        if not isinstance(entries, list) or len(entries) == 0:
+            errors.append(
+                f"Validador exportado '{sym}' (chave '{vector_key}') não possui vetores "
+                f"em {LEAN_VECTORS_REL.as_posix()}."
+            )
     return errors
 
 
