@@ -15,7 +15,7 @@ concurrency:
 jobs:
   canonical-registry-guard:
     name: Validar registro arquitetural canônico (reutilizável)
-    uses: rafael-arkhe/arkhe-chain/.github/workflows/architecture-registry-guard.yml@bb2dbf17abc099a6e82a0a4f540906187760393b # canonical-registry-guard
+    uses: rafael-arkhe/arkhe-chain/.github/workflows/architecture-registry-guard.yml@7be877d698b87f8d9a0cd2497513dda2608f8c37 # canonical-registry-guard
     with:
       repo: rafael-arkhe/arkhe
-      registry_ref: bb2dbf17abc099a6e82a0a4f540906187760393b
+      registry_ref: 7be877d698b87f8d9a0cd2497513dda2608f8c37
