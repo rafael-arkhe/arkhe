@@ -21,11 +21,9 @@ use crate::attestation::{verify_attestation_inner, AttestationReport};
 use crate::encoding::TrustRoot;
 #[cfg(feature = "extended-wasm-api")]
 use crate::encoding::{decode_fixed_hex, decode_hex, WitnessJson};
+use crate::hash::sha256_hex as sha256_hex_inner;
 #[cfg(feature = "extended-wasm-api")]
-use crate::hash::{
-    blake3_hex as blake3_hex_inner, sha256_hex as sha256_hex_inner, verify_blake3_inner,
-    verify_sha256_inner,
-};
+use crate::hash::{blake3_hex as blake3_hex_inner, verify_blake3_inner, verify_sha256_inner};
 #[cfg(feature = "extended-wasm-api")]
 use crate::merkle::{merkle_root_from_leaves, verify_consistency_inner, verify_inclusion_inner};
 #[cfg(feature = "extended-wasm-api")]
@@ -165,7 +163,6 @@ pub fn verify_sha256(data: &[u8], expected_hex: &str) -> bool {
 ///
 /// Exposto para que o chamador JavaScript consiga comparar digests sem
 /// depender de outra implementação de SHA-256 no lado do JS.
-#[cfg(feature = "extended-wasm-api")]
 #[wasm_bindgen]
 pub fn sha256_hex(data: &[u8]) -> String {
     sha256_hex_inner(data)
@@ -717,6 +714,18 @@ mod tests {
 
     fn public_hex(seed: u8) -> String {
         encode_hex(signing_key(seed).verifying_key().as_bytes())
+    }
+
+    #[test]
+    fn sha256_hex_wrapper_is_exported_without_extended_feature() {
+        assert_eq!(
+            sha256_hex(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
     }
 
     #[cfg(feature = "extended-wasm-api")]
