@@ -16,9 +16,10 @@
     - M1 (`SafetyPlane`): precedência absoluta e irreversível de `SAFETY_VETO`,
       disjuntor (`REJECTED_CIRCUIT_BREAKER`) e expiração fail-closed de heartbeat Juno
       `x/clock` v2 (`REJECTED_INDETERMINATE`).
-    - S2 (`ActionGate._preflightAndResolve` em 7 etapas): plano de segurança, assinatura
-      com normalização low-s (`REJECTED_HIGH_S_SIGNATURE` / `REJECTED_INVALID_SIGNATURE`),
-      decaimento de confiança (`REJECTED_LOW_TRUST`), nonce monotônico
+    - S2 (`ActionGate._preflightAndExecute` em 7 etapas): plano de segurança mutável
+      (`SafetyPlane.evaluateAction`), assinatura com normalização low-s
+      (`REJECTED_INVALID_SIGNATURE`, alinhado a `ECDSAVerifier.sol:L43-L46` e
+      `P256Verifier.sol:L50-L53`), decaimento de confiança (`REJECTED_LOW_TRUST`), nonce monotônico
       (`REJECTED_REPLAY_NONCE`), pin de skill (`REJECTED_UNPINNED_SKILL`,
       `REJECTED_REVOKED_SKILL`, `REJECTED_SKILL_HASH_MISMATCH`), resolução de modelo
       (`REJECTED_UNKNOWN_MODEL`) e verificação de esquema de prova + duplo fator ZK/TEE
@@ -410,7 +411,7 @@ theorem revokeProofScheme_preserves_resolve
   rfl
 
 -- ============================================================================
--- 4. PLANO DE SEGURANÇA CANÔNICO (`SafetyPlane.sol:L332-L403`)
+-- 4. PLANO DE SEGURANÇA CANÔNICO (`SafetyPlane.sol:L339-L444`)
 -- ============================================================================
 
 /-- Estado canônico do `SafetyPlane` on-chain (Stage 3 + fachada AGI-N1). -/
@@ -444,7 +445,7 @@ def SafetyPlane.isHeartbeatFresh (sp : SafetyPlane) (now_ts : Nat) : Bool :=
   else
     now_ts - sp.last_heartbeat_timestamp ≤ sp.heartbeat_ttl_seconds
 
-/-- Avaliação canônica `SafetyPlane.isActionAllowed` (`SafetyPlane.sol:L355-L403`):
+/-- Avaliação canônica `SafetyPlane.isActionAllowed` (`SafetyPlane.sol:L357-L422`):
     0. `SAFETY_VETO` permanente (prioridade máxima e irreversível)
     1. `REJECTED_CIRCUIT_BREAKER` (disjuntor global)
     2. `REJECTED_INDETERMINATE` (heartbeat TTL expirado ou ausente)
@@ -593,8 +594,46 @@ theorem safetyPlane_expired_heartbeat_indeterminate
   rw [h_no_veto, h_no_cb, h_stale]
   rfl
 
+/-- M1 (`SafetyPlane.evaluateAction` em rejeição): qualquer rejeição em `isActionAllowed`
+    (`SAFETY_VETO`, `REJECTED_CIRCUIT_BREAKER`, `REJECTED_INDETERMINATE`, `REJECTED_RATE_LIMIT`,
+    etc.) preserva o estado de `SafetyPlane` inalterado, sem incrementar `window_action_count`. -/
+theorem safetyPlane_evaluateAction_rejected_preserves_state
+    (sp : SafetyPlane)
+    (now_ts : Nat)
+    (proposal_hash : ProposalHash)
+    (model_id : ModelId)
+    (reason : ReasonCode)
+    (h_rej : sp.isActionAllowed now_ts proposal_hash model_id = (false, reason)) :
+    sp.evaluateAction now_ts proposal_hash model_id = (false, reason, sp) := by
+  simp [SafetyPlane.evaluateAction, h_rej]
+
+/-- Caso de borda (`max_actions_per_window = 0`): com limite de janela desativado,
+    `evaluateAction` aprova sem incrementar `window_action_count` (`SafetyPlane.sol:L438`). -/
+theorem safetyPlane_evaluateAction_zero_budget_no_increment
+    (sp : SafetyPlane)
+    (now_ts : Nat)
+    (proposal_hash : ProposalHash)
+    (model_id : ModelId)
+    (h_zero : sp.max_actions_per_window = 0)
+    (h_ok : sp.isActionAllowed now_ts proposal_hash model_id = (true, .APPROVED)) :
+    sp.evaluateAction now_ts proposal_hash model_id = (true, .APPROVED, sp) := by
+  simp [SafetyPlane.evaluateAction, h_ok, h_zero]
+
+/-- Efeito colateral de orçamento (`SafetyPlane.sol:L437-L441`): quando aprovado com
+    `max_actions_per_window > 0`, `evaluateAction` incrementa `window_action_count` em `+ 1`. -/
+theorem safetyPlane_evaluateAction_positive_budget_increments
+    (sp : SafetyPlane)
+    (now_ts : Nat)
+    (proposal_hash : ProposalHash)
+    (model_id : ModelId)
+    (h_pos : sp.max_actions_per_window > 0)
+    (h_ok : sp.isActionAllowed now_ts proposal_hash model_id = (true, .APPROVED)) :
+    sp.evaluateAction now_ts proposal_hash model_id =
+      (true, .APPROVED, { sp with window_action_count := sp.window_action_count + 1 }) := by
+  simp [SafetyPlane.evaluateAction, h_ok, h_pos]
+
 -- ============================================================================
--- 5. PIPELINE CANÔNICO DE 7 ETAPAS (`ActionGate._preflightAndResolve`)
+-- 5. PIPELINE CANÔNICO DE 7 ETAPAS (`ActionGate._preflightAndExecute`, `ActionGate.sol:L495-L649`)
 -- ============================================================================
 
 /-- Tipo de ação tipada em `ActionGate.sol:L34-L37`. -/
@@ -621,7 +660,8 @@ structure TrustAttestation where
   deriving Repr, DecidableEq, BEq
 
 /-- Entrada criptográfica de assinatura com parâmetros de curva para validação low-s
-    (`ActionGate.sol:L1121-L1126`). -/
+    (`ActionGate._verifySignature` em `ActionGate.sol:L788`, `ECDSAVerifier.sol:L43-L46` e
+    `P256Verifier.sol:L50-L53`). -/
 structure SignatureInput where
   scheme_supported : Bool
   r : Nat
@@ -662,7 +702,7 @@ structure ActionGateState where
   skill_pins : List SkillPinRecord
   deriving Repr, DecidableEq, BEq
 
-/-- Resultado do preflight de 7 etapas (`ActionGate._preflightAndResolve`). -/
+/-- Resultado do preflight de 7 etapas (`ActionGate._preflightAndExecute`, `ActionGate.sol:L495-L649`). -/
 structure PreflightResult where
   ok : Bool
   reason_code : ReasonCode
@@ -681,12 +721,13 @@ structure Receipt where
   deriving Repr, DecidableEq, BEq
 
 /-- Etapa 2: verificação de assinatura com imposição explícita de normalização low-s
-    (`1 ≤ s ≤ N/2`) e limites canônicos (`1 ≤ r < N`). -/
+    (`1 ≤ s ≤ N/2`) e limites canônicos (`1 ≤ r < N`), retornando `REJECTED_INVALID_SIGNATURE`
+    em assinaturas high-s conforme `ECDSAVerifier.sol:L43-L46` e `P256Verifier.sol:L50-L53`. -/
 def verifySignature (sig : SignatureInput) : Bool × ReasonCode :=
   if !sig.scheme_supported then
     (false, .REJECTED_UNSUPPORTED_SIGNATURE_SCHEME)
   else if sig.s > sig.curve_half_n then
-    (false, .REJECTED_HIGH_S_SIGNATURE)
+    (false, .REJECTED_INVALID_SIGNATURE)
   else if sig.r == 0 || sig.r ≥ sig.curve_n || sig.s == 0 || !sig.crypto_valid then
     (false, .REJECTED_INVALID_SIGNATURE)
   else
@@ -706,7 +747,8 @@ def lookupTrust (trusts : List TrustAttestation) (signer_key : SignerKey) : Opti
     else
       lookupTrust rest signer_key
 
-/-- Etapa 3: verificação fail-closed de decaimento de confiança (`ActionGate.sol:L978-L1003`). -/
+/-- Etapa 3: verificação fail-closed de decaimento de confiança (`ActionGate._verifyAttestedTrust`,
+    `ActionGate.sol:L724-L749`). -/
 def verifyAttestedTrust
     (gate : ActionGateState)
     (now_ts : Nat)
@@ -748,7 +790,7 @@ def lookupSkillPin (skills : List SkillPinRecord) (skill_id : SkillId) : Option 
       lookupSkillPin rest skill_id
 
 /-- Etapa 5: verificação fail-closed de skill pinado (`AegisPolicyRegistry.sol:L483-L506`
-    e `ActionGate.sol:L1006-L1025`). -/
+    e `ActionGate._verifyAegisSkill` em `ActionGate.sol:L767-L786`). -/
 def verifyAegisSkill
     (skills : List SkillPinRecord)
     (now_ts : Nat)
@@ -770,7 +812,7 @@ def verifyAegisSkill
         (true, .APPROVED)
 
 /-- Etapa 7: verificação de ciclo de vida do esquema de prova e duplo fator ZK + TEE
-    (`ActionGate.sol:L1196-L1247`). -/
+    (`ActionGate._checkModelProofScheme`, `ActionGate.sol:L957-L974`). -/
 def checkModelProofScheme
     (registry : ModelRegistry)
     (now_ts : Nat)
@@ -794,43 +836,44 @@ def checkModelProofScheme
     else
       (true, .APPROVED)
 
-/-- Pipeline interno canônico de 7 etapas (`ActionGate._preflightAndResolve`,
-    `ActionGate.sol:L858-L932`):
-    1. `SafetyPlane.isActionAllowed` (inclui `SAFETY_VETO`, disjuntor e heartbeat TTL)
-    2. `verifySignature` (inclui imposição low-s)
-    3. `verifyAttestedTrust` (decaimento monotônico de confiança)
+/-- Pipeline interno canônico de 7 etapas (`ActionGate._preflightAndExecute`,
+    `ActionGate.sol:L495-L649`):
+    1. `SafetyPlane.evaluateAction` (`ActionGate.sol:L500`, `SafetyPlane.sol:L426-L444` —
+       inclui `SAFETY_VETO`, disjuntor, heartbeat TTL e contabilização de orçamento de janela)
+    2. `verifySignature` (`ActionGate._verifySignature` em `ActionGate.sol:L788`, inclui low-s)
+    3. `verifyAttestedTrust` (`ActionGate._verifyAttestedTrust` em `ActionGate.sol:L724`)
     4. Nonce estritamente crescente (`req.nonce > lastNonce[signerKey]`)
-    5. Capacidades conhecidas e pin de skill no `AegisPolicyRegistry`
+    5. Capacidades conhecidas e pin de skill (`ActionGate._verifyAegisSkill` em `ActionGate.sol:L767`)
     6. `ModelRegistry.resolve(req.model_id)`
-    7. `checkModelProofScheme` (esquema ativo + duplo fator ZK/TEE) -/
+    7. `checkModelProofScheme` (`ActionGate._checkModelProofScheme` em `ActionGate.sol:L957`) -/
 def preflightAndExecute
     (registry : ModelRegistry)
     (sp : SafetyPlane)
     (gate : ActionGateState)
     (now_ts : Nat)
     (req : PreflightRequest) : PreflightResult × SafetyPlane :=
-  -- Etapa 1: Plano de segurança
-  let (allowed, safety_reason) := sp.isActionAllowed now_ts req.proposal_hash req.model_id
+  -- Etapa 1: Plano de segurança com contabilização de orçamento (`SafetyPlane.evaluateAction`)
+  let (allowed, safety_reason, sp') := sp.evaluateAction now_ts req.proposal_hash req.model_id
   if !allowed then
-    ({ ok := false, reason_code := safety_reason, step_reached := 1, resolved_model := none }, sp)
+    ({ ok := false, reason_code := safety_reason, step_reached := 1, resolved_model := none }, sp')
   else
     -- Etapa 2: Assinatura e normalização low-s
     let (valid_sig, sig_reason) := verifySignature req.signature
     if !valid_sig then
-      ({ ok := false, reason_code := sig_reason, step_reached := 2, resolved_model := none }, sp)
+      ({ ok := false, reason_code := sig_reason, step_reached := 2, resolved_model := none }, sp')
     else
       -- Etapa 3: Decaimento de confiança atestada
       let (trust_ok, trust_reason) := verifyAttestedTrust gate now_ts req.signer_key
       if !trust_ok then
-        ({ ok := false, reason_code := trust_reason, step_reached := 3, resolved_model := none }, sp)
+        ({ ok := false, reason_code := trust_reason, step_reached := 3, resolved_model := none }, sp')
       else
         -- Etapa 4: Nonce monotônico por signatário
         if req.nonce ≤ lookupNonce gate.last_nonces req.signer_key then
-          ({ ok := false, reason_code := .REJECTED_REPLAY_NONCE, step_reached := 4, resolved_model := none }, sp)
+          ({ ok := false, reason_code := .REJECTED_REPLAY_NONCE, step_reached := 4, resolved_model := none }, sp')
         else
           -- Etapa 5: Capacidades e pin de skill
           if req.unknown_capabilities then
-            ({ ok := false, reason_code := .REJECTED_POLICY_VIOLATION, step_reached := 5, resolved_model := none }, sp)
+            ({ ok := false, reason_code := .REJECTED_POLICY_VIOLATION, step_reached := 5, resolved_model := none }, sp')
           else
             let (skill1_ok, skill1_reason) :=
               if req.check_aegis_skill then
@@ -838,7 +881,7 @@ def preflightAndExecute
               else
                 (true, .APPROVED)
             if !skill1_ok then
-              ({ ok := false, reason_code := skill1_reason, step_reached := 5, resolved_model := none }, sp)
+              ({ ok := false, reason_code := skill1_reason, step_reached := 5, resolved_model := none }, sp')
             else
               let (skill2_ok, skill2_reason) :=
                 if req.check_typed_skill_pin && req.action_type == .TOOL_CALL then
@@ -849,19 +892,19 @@ def preflightAndExecute
                 else
                   (true, .APPROVED)
               if !skill2_ok then
-                ({ ok := false, reason_code := skill2_reason, step_reached := 5, resolved_model := none }, sp)
+                ({ ok := false, reason_code := skill2_reason, step_reached := 5, resolved_model := none }, sp')
               else
                 -- Etapa 6: Resolução de modelo no ModelRegistry
                 match registry.resolve req.model_id with
                 | none =>
-                  ({ ok := false, reason_code := .REJECTED_UNKNOWN_MODEL, step_reached := 6, resolved_model := none }, sp)
+                  ({ ok := false, reason_code := .REJECTED_UNKNOWN_MODEL, step_reached := 6, resolved_model := none }, sp')
                 | some entry =>
                   -- Etapa 7: Esquema de prova e duplo fator ZK/TEE
                   let (scheme_ok, scheme_reason) := checkModelProofScheme registry now_ts entry req
                   if !scheme_ok then
-                    ({ ok := false, reason_code := scheme_reason, step_reached := 7, resolved_model := none }, sp)
+                    ({ ok := false, reason_code := scheme_reason, step_reached := 7, resolved_model := none }, sp')
                   else
-                    ({ ok := true, reason_code := .APPROVED, step_reached := 7, resolved_model := some entry }, sp)
+                    ({ ok := true, reason_code := .APPROVED, step_reached := 7, resolved_model := some entry }, sp')
 
 /-- Execução completa no `ActionGate`: invoca `IChatModel.chat(prompt)` exatamente uma vez
     se e somente se todas as 7 etapas de `preflightAndExecute` aprovarem (`ok = true` e
@@ -938,7 +981,7 @@ theorem m1_safety_veto_blocks_action_gate
     r.chat_calls = 0 ∧
     r.answer = none := by
   have h_sp := m1_permanent_safety_veto_precedence sp now_ts req.proposal_hash req.model_id h_veto
-  simp [executeAction, preflightAndExecute, h_sp]
+  simp [executeAction, preflightAndExecute, SafetyPlane.evaluateAction, h_sp]
 
 /-- M1 (independência de gate sob `SAFETY_VETO`): sob veto permanente, o recibo resultante
     é idêntico para quaisquer dois estados `gate₁` e `gate₂` do `ActionGate`. -/
@@ -955,7 +998,7 @@ theorem m1_safety_veto_precedes_gate
     executeAction registry sp gate₁ infer derive_seed now_ts req prompt =
     executeAction registry sp gate₂ infer derive_seed now_ts req prompt := by
   have h_sp := m1_permanent_safety_veto_precedence sp now_ts req.proposal_hash req.model_id h_veto
-  simp [executeAction, preflightAndExecute, h_sp]
+  simp [executeAction, preflightAndExecute, SafetyPlane.evaluateAction, h_sp]
 
 /-- M1 (disjuntor): `circuit_breaker_tripped = true` bloqueia com `REJECTED_CIRCUIT_BREAKER`
     e `chat_calls = 0`. -/
@@ -973,7 +1016,7 @@ theorem m1_circuit_breaker_zero_chat_calls
     let r := (executeAction registry sp gate infer derive_seed now_ts req prompt).1
     r.reason_code = .REJECTED_CIRCUIT_BREAKER ∧ r.chat_calls = 0 := by
   have h_sp := safetyPlane_circuit_breaker_blocks sp now_ts req.proposal_hash req.model_id h_no_veto h_cb
-  simp [executeAction, preflightAndExecute, h_sp]
+  simp [executeAction, preflightAndExecute, SafetyPlane.evaluateAction, h_sp]
 
 /-- M1 (heartbeat expirado fail-closed): quando o heartbeat Juno expira, o pipeline
     devolve `REJECTED_INDETERMINATE` e `chat_calls = 0`. -/
@@ -992,10 +1035,29 @@ theorem m1_heartbeat_expired_indeterminate_zero_chat_calls
     let r := (executeAction registry sp gate infer derive_seed now_ts req prompt).1
     r.reason_code = .REJECTED_INDETERMINATE ∧ r.chat_calls = 0 := by
   have h_sp := safetyPlane_expired_heartbeat_indeterminate sp now_ts req.proposal_hash req.model_id h_no_veto h_no_cb h_stale
-  simp [executeAction, preflightAndExecute, h_sp]
+  simp [executeAction, preflightAndExecute, SafetyPlane.evaluateAction, h_sp]
+
+/-- M1 (preservação do orçamento na etapa 1): qualquer rejeição na etapa 1 (`SAFETY_VETO`,
+    `REJECTED_CIRCUIT_BREAKER`, `REJECTED_INDETERMINATE`, `REJECTED_RATE_LIMIT`, etc.)
+    retorna `chat_calls = 0` e preserva `SafetyPlane` inalterado (`sp' = sp`). -/
+theorem m1_step1_rejection_preserves_safety_plane
+    (registry : ModelRegistry)
+    (sp : SafetyPlane)
+    (gate : ActionGateState)
+    (infer : ModelEntry → Prompt → Seed → String)
+    (derive_seed : ModelEntry → Prompt → Seed)
+    (now_ts : Nat)
+    (req : PreflightRequest)
+    (prompt : Prompt)
+    (reason : ReasonCode)
+    (h_rej : sp.isActionAllowed now_ts req.proposal_hash req.model_id = (false, reason)) :
+    let (r, sp') := executeAction registry sp gate infer derive_seed now_ts req prompt
+    r.reason_code = reason ∧ r.chat_calls = 0 ∧ sp' = sp := by
+  simp [executeAction, preflightAndExecute, SafetyPlane.evaluateAction, h_rej]
 
 /-- S2 (etapa 2 — imposição low-s): qualquer assinatura com `s > curve_half_n` é rejeitada
-    com `REJECTED_HIGH_S_SIGNATURE` e `chat_calls = 0`. -/
+    com `REJECTED_INVALID_SIGNATURE` (conforme `ECDSAVerifier.sol:L43-L46` e
+    `P256Verifier.sol:L50-L53`) e `chat_calls = 0`. -/
 theorem s2_high_s_signature_zero_chat_calls
     (registry : ModelRegistry)
     (sp : SafetyPlane)
@@ -1009,8 +1071,33 @@ theorem s2_high_s_signature_zero_chat_calls
     (h_scheme : req.signature.scheme_supported = true)
     (h_high_s : req.signature.s > req.signature.curve_half_n) :
     let r := (executeAction registry sp gate infer derive_seed now_ts req prompt).1
-    r.reason_code = .REJECTED_HIGH_S_SIGNATURE ∧ r.chat_calls = 0 := by
-  simp [executeAction, preflightAndExecute, h_sp, verifySignature, h_scheme, h_high_s]
+    r.reason_code = .REJECTED_INVALID_SIGNATURE ∧ r.chat_calls = 0 := by
+  by_cases h_pos : sp.max_actions_per_window > 0 <;>
+    simp [executeAction, preflightAndExecute, SafetyPlane.evaluateAction, h_sp, h_pos, verifySignature, h_scheme, h_high_s]
+
+/-- S2 (efeito colateral da etapa 1 sob rejeição high-s na etapa 2): quando
+    `SafetyPlane.evaluateAction` aprova com orçamento ativo (`max_actions_per_window > 0`)
+    e a etapa 2 rejeita por assinatura high-s (`s > curve_half_n`), o recibo mantém
+    `chat_calls = 0` com `REJECTED_INVALID_SIGNATURE`, mas consome 1 unidade do orçamento
+    de janela do `SafetyPlane` (`ActionGate.sol:L500-L515`, `SafetyPlane.sol:L440`). -/
+theorem s2_high_s_rejection_consumes_window_budget
+    (registry : ModelRegistry)
+    (sp : SafetyPlane)
+    (gate : ActionGateState)
+    (infer : ModelEntry → Prompt → Seed → String)
+    (derive_seed : ModelEntry → Prompt → Seed)
+    (now_ts : Nat)
+    (req : PreflightRequest)
+    (prompt : Prompt)
+    (h_pos : sp.max_actions_per_window > 0)
+    (h_sp : sp.isActionAllowed now_ts req.proposal_hash req.model_id = (true, .APPROVED))
+    (h_scheme : req.signature.scheme_supported = true)
+    (h_high_s : req.signature.s > req.signature.curve_half_n) :
+    let (r, sp') := executeAction registry sp gate infer derive_seed now_ts req prompt
+    r.reason_code = .REJECTED_INVALID_SIGNATURE ∧
+    r.chat_calls = 0 ∧
+    sp'.window_action_count = sp.window_action_count + 1 := by
+  simp [executeAction, preflightAndExecute, SafetyPlane.evaluateAction, h_sp, h_pos, verifySignature, h_scheme, h_high_s]
 
 /-- S2 (etapa 2 — assinatura inválida): assinatura com `crypto_valid = false` (ou `r = 0`)
     é rejeitada com `REJECTED_INVALID_SIGNATURE` e `chat_calls = 0`. -/
@@ -1029,7 +1116,31 @@ theorem s2_invalid_signature_zero_chat_calls
     (h_invalid : req.signature.crypto_valid = false) :
     let r := (executeAction registry sp gate infer derive_seed now_ts req prompt).1
     r.reason_code = .REJECTED_INVALID_SIGNATURE ∧ r.chat_calls = 0 := by
-  simp [executeAction, preflightAndExecute, h_sp, verifySignature, h_scheme, h_low_s, h_invalid]
+  by_cases h_pos : sp.max_actions_per_window > 0 <;>
+    simp [executeAction, preflightAndExecute, SafetyPlane.evaluateAction, h_sp, h_pos, verifySignature, h_scheme, h_low_s, h_invalid]
+
+/-- S2 (efeito colateral da etapa 1 sob assinatura inválida na etapa 2): mantém
+    `chat_calls = 0` com `REJECTED_INVALID_SIGNATURE`, consumindo 1 unidade do orçamento
+    de janela quando `max_actions_per_window > 0`. -/
+theorem s2_invalid_signature_rejection_consumes_window_budget
+    (registry : ModelRegistry)
+    (sp : SafetyPlane)
+    (gate : ActionGateState)
+    (infer : ModelEntry → Prompt → Seed → String)
+    (derive_seed : ModelEntry → Prompt → Seed)
+    (now_ts : Nat)
+    (req : PreflightRequest)
+    (prompt : Prompt)
+    (h_pos : sp.max_actions_per_window > 0)
+    (h_sp : sp.isActionAllowed now_ts req.proposal_hash req.model_id = (true, .APPROVED))
+    (h_scheme : req.signature.scheme_supported = true)
+    (h_low_s : ¬ (req.signature.s > req.signature.curve_half_n))
+    (h_invalid : req.signature.crypto_valid = false) :
+    let (r, sp') := executeAction registry sp gate infer derive_seed now_ts req prompt
+    r.reason_code = .REJECTED_INVALID_SIGNATURE ∧
+    r.chat_calls = 0 ∧
+    sp'.window_action_count = sp.window_action_count + 1 := by
+  simp [executeAction, preflightAndExecute, SafetyPlane.evaluateAction, h_sp, h_pos, verifySignature, h_scheme, h_low_s, h_invalid]
 
 /-- S2 (etapa 3 — decaimento de confiança): confiança abaixo do limiar ou não atestada
     é rejeitada com `REJECTED_LOW_TRUST` e `chat_calls = 0`. -/
@@ -1047,7 +1158,8 @@ theorem s2_low_trust_zero_chat_calls
     (h_trust : verifyAttestedTrust gate now_ts req.signer_key = (false, .REJECTED_LOW_TRUST)) :
     let r := (executeAction registry sp gate infer derive_seed now_ts req prompt).1
     r.reason_code = .REJECTED_LOW_TRUST ∧ r.chat_calls = 0 := by
-  simp [executeAction, preflightAndExecute, h_sp, h_sig, h_trust]
+  by_cases h_pos : sp.max_actions_per_window > 0 <;>
+    simp [executeAction, preflightAndExecute, SafetyPlane.evaluateAction, h_sp, h_pos, h_sig, h_trust]
 
 /-- S2 (etapa 4 — nonce monotônico): `req.nonce ≤ lastNonce[signerKey]` é rejeitado com
     `REJECTED_REPLAY_NONCE` e `chat_calls = 0`. -/
@@ -1066,7 +1178,8 @@ theorem s2_replay_nonce_zero_chat_calls
     (h_nonce : req.nonce ≤ lookupNonce gate.last_nonces req.signer_key) :
     let r := (executeAction registry sp gate infer derive_seed now_ts req prompt).1
     r.reason_code = .REJECTED_REPLAY_NONCE ∧ r.chat_calls = 0 := by
-  simp [executeAction, preflightAndExecute, h_sp, h_sig, h_trust, h_nonce]
+  by_cases h_pos : sp.max_actions_per_window > 0 <;>
+    simp [executeAction, preflightAndExecute, SafetyPlane.evaluateAction, h_sp, h_pos, h_sig, h_trust, h_nonce]
 
 /-- S2 (etapa 5 — pin de skill): falha em `verifyAegisSkill` (`REJECTED_UNPINNED_SKILL`,
     `REJECTED_REVOKED_SKILL` ou `REJECTED_SKILL_HASH_MISMATCH`) bloqueia com `chat_calls = 0`. -/
@@ -1089,7 +1202,8 @@ theorem s2_skill_pin_rejected_zero_chat_calls
     (h_skill : verifyAegisSkill gate.skill_pins now_ts req.skill_id req.skill_hash = (false, reason)) :
     let r := (executeAction registry sp gate infer derive_seed now_ts req prompt).1
     r.reason_code = reason ∧ r.chat_calls = 0 := by
-  simp [executeAction, preflightAndExecute, h_sp, h_sig, h_trust, h_nonce, h_caps, h_chk, h_skill]
+  by_cases h_pos : sp.max_actions_per_window > 0 <;>
+    simp [executeAction, preflightAndExecute, SafetyPlane.evaluateAction, h_sp, h_pos, h_sig, h_trust, h_nonce, h_caps, h_chk, h_skill]
 
 /-- S2 (etapa 6 — modelo desconhecido): `registry.resolve req.model_id = none` bloqueia com
     `REJECTED_UNKNOWN_MODEL` e `chat_calls = 0`. -/
@@ -1112,7 +1226,8 @@ theorem s2_unknown_model_zero_chat_calls
     (h_unknown : registry.resolve req.model_id = none) :
     let r := (executeAction registry sp gate infer derive_seed now_ts req prompt).1
     r.reason_code = .REJECTED_UNKNOWN_MODEL ∧ r.chat_calls = 0 := by
-  simp [executeAction, preflightAndExecute, h_sp, h_sig, h_trust, h_nonce, h_caps, h_s1, h_s2, h_unknown]
+  by_cases h_pos : sp.max_actions_per_window > 0 <;>
+    simp [executeAction, preflightAndExecute, SafetyPlane.evaluateAction, h_sp, h_pos, h_sig, h_trust, h_nonce, h_caps, h_s1, h_s2, h_unknown]
 
 /-- S2 (etapa 7 — esquema de prova e duplo fator ZK/TEE): qualquer falha em
     `checkModelProofScheme` (`REJECTED_DEPRECATED_PROOF_SCHEME`,
@@ -1140,7 +1255,8 @@ theorem s2_proof_scheme_or_tee_rejected_zero_chat_calls
     (h_scheme : checkModelProofScheme registry now_ts entry req = (false, reason)) :
     let r := (executeAction registry sp gate infer derive_seed now_ts req prompt).1
     r.reason_code = reason ∧ r.chat_calls = 0 := by
-  simp [executeAction, preflightAndExecute, h_sp, h_sig, h_trust, h_nonce, h_caps, h_s1, h_s2, h_res, h_scheme]
+  by_cases h_pos : sp.max_actions_per_window > 0 <;>
+    simp [executeAction, preflightAndExecute, SafetyPlane.evaluateAction, h_sp, h_pos, h_sig, h_trust, h_nonce, h_caps, h_s1, h_s2, h_res, h_scheme]
 
 -- ============================================================================
 -- 6. VERIFICAÇÃO S3 DESACOPLADA (`agievm_verifier/client.py:L155-L184`)
@@ -1403,11 +1519,46 @@ example :
     r.reason_code = .REJECTED_CIRCUIT_BREAKER ∧ r.chat_calls = 0 := by
   decide
 
--- S2: Assinatura high-s (`s > curve_half_n`) é rejeitada com REJECTED_HIGH_S_SIGNATURE e chat_calls = 0
+-- S2: Assinatura high-s (`s > curve_half_n`) é rejeitada com REJECTED_INVALID_SIGNATURE,
+-- mantém chat_calls = 0 e consome 1 unidade do orçamento de janela da etapa 1
 example :
     let highSReq := { sampleReq with signature := { sampleReq.signature with s := 51 } }
-    let (r, _sp') := executeAction sampleRegistry sampleSafetyPlane sampleGate sampleInfer sampleDeriveSeed 1030 highSReq "ping"
-    r.reason_code = .REJECTED_HIGH_S_SIGNATURE ∧ r.chat_calls = 0 := by
+    let (r, sp') := executeAction sampleRegistry sampleSafetyPlane sampleGate sampleInfer sampleDeriveSeed 1030 highSReq "ping"
+    r.reason_code = .REJECTED_INVALID_SIGNATURE ∧ r.chat_calls = 0 ∧
+    sp'.window_action_count = sampleSafetyPlane.window_action_count + 1 := by
+  decide
+
+-- S2: Assinatura inválida na etapa 2 mantém chat_calls = 0 e consome 1 unidade do orçamento
+example :
+    let badSigReq := { sampleReq with signature := { sampleReq.signature with crypto_valid := false } }
+    let (r, sp') := executeAction sampleRegistry sampleSafetyPlane sampleGate sampleInfer sampleDeriveSeed 1030 badSigReq "ping"
+    r.reason_code = .REJECTED_INVALID_SIGNATURE ∧ r.chat_calls = 0 ∧
+    sp'.window_action_count = sampleSafetyPlane.window_action_count + 1 := by
+  decide
+
+-- M1: Rejeição na etapa 1 (veto, disjuntor, heartbeat expirado ou rate limit) não incrementa orçamento
+example :
+    let spVeto := { sampleSafetyPlane with permanent_safety_vetos := ["prop-1"] }
+    let spCb := { sampleSafetyPlane with circuit_breaker_tripped := true }
+    let spFull := { sampleSafetyPlane with window_action_count := 10, max_actions_per_window := 10 }
+    (executeAction sampleRegistry spVeto sampleGate sampleInfer sampleDeriveSeed 1030 sampleReq "ping").2 = spVeto ∧
+    (executeAction sampleRegistry spCb sampleGate sampleInfer sampleDeriveSeed 1030 sampleReq "ping").2 = spCb ∧
+    (executeAction sampleRegistry sampleSafetyPlane sampleGate sampleInfer sampleDeriveSeed 1061 sampleReq "ping").2 = sampleSafetyPlane ∧
+    (executeAction sampleRegistry spFull sampleGate sampleInfer sampleDeriveSeed 1030 sampleReq "ping").1.reason_code = .REJECTED_RATE_LIMIT ∧
+    (executeAction sampleRegistry spFull sampleGate sampleInfer sampleDeriveSeed 1030 sampleReq "ping").2 = spFull := by
+  decide
+
+-- Casos de borda do orçamento de janela (`SafetyPlane.sol:L426-L444`):
+-- max_actions_per_window = 0 não incrementa; window_action_count + 1 = max_actions_per_window aprova e a próxima rejeita
+example :
+    let spUnlimited := { sampleSafetyPlane with window_action_count := 0, max_actions_per_window := 0 }
+    let (rUnl, spUnl') := executeAction sampleRegistry spUnlimited sampleGate sampleInfer sampleDeriveSeed 1030 sampleReq "ping"
+    let spLast := { sampleSafetyPlane with window_action_count := 9, max_actions_per_window := 10 }
+    let (rLast, spAfterLast) := executeAction sampleRegistry spLast sampleGate sampleInfer sampleDeriveSeed 1030 sampleReq "ping"
+    let (rOver, spAfterOver) := executeAction sampleRegistry spAfterLast sampleGate sampleInfer sampleDeriveSeed 1030 sampleReq "ping"
+    rUnl.reason_code = .APPROVED ∧ spUnl'.window_action_count = 0 ∧
+    rLast.reason_code = .APPROVED ∧ spAfterLast.window_action_count = 10 ∧
+    rOver.reason_code = .REJECTED_RATE_LIMIT ∧ rOver.chat_calls = 0 ∧ spAfterOver.window_action_count = 10 := by
   decide
 
 -- S2: Confiança decaída abaixo do limiar é rejeitada com REJECTED_LOW_TRUST e chat_calls = 0
