@@ -733,8 +733,8 @@ describe('Verifier chrome CSS Modules, WCAG AA contrast & axe-core accessibility
         attestationError: null,
         attestationJson: '{"ok":true}',
         verifiedInputsSnapshot: {
-          payload: '{"ok":true}',
-          trustRoot: '["old-root"]',
+          attestationJson: '{"ok":true}',
+          trustRootJson: '["old-root"]',
         },
       };
 

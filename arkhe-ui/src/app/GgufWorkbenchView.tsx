@@ -928,9 +928,10 @@ export function GgufWorkbenchView({
                             <Info size={16} strokeWidth={1.75} aria-hidden="true" />
                             <span>{wb.staleBannerText}</span>
                           </div>
-                          <button
+                          <Button
                             type="button"
-                            className="gguf-verdict-card__reverify-btn"
+                            variant="secondary"
+                            size="xs"
                             data-testid="btn-reverify-gguf-attestation"
                             disabled={
                               !nativeAvailable ||
@@ -941,7 +942,7 @@ export function GgufWorkbenchView({
                             onClick={() => void runAttestationVerification()}
                           >
                             {wb.reverifyNowButton}
-                          </button>
+                          </Button>
                         </div>
                       )}
                       <div

@@ -1,4 +1,4 @@
-import { useLocale } from '@arkhe/ui';
+import { Button, useLocale } from '@arkhe/ui';
 import { KeyRound } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
@@ -165,25 +165,27 @@ export function ActiveTrustRootStrip({
         <div className="ovb-trust-root-strip__actions">
           {isSessionProfile && trustRootContext && (
             <>
-              <button
+              <Button
                 type="button"
-                className="ovb-trust-root-strip__secondary-btn"
+                variant="secondary"
+                size="xs"
                 data-testid={`${testIdPrefix}-promote-btn`}
                 onClick={() =>
                   trustRootContext.promoteSessionProfile(trustRootContext.activeProfile.id)
                 }
               >
                 {catalog.trustRoots.summaryBar.savePermanentlyButton}
-              </button>
+              </Button>
               {previousProfileId !== null && (
-                <button
+                <Button
                   type="button"
-                  className="ovb-trust-root-strip__secondary-btn"
+                  variant="secondary"
+                  size="xs"
                   data-testid={`${testIdPrefix}-switch-back-btn`}
                   onClick={() => trustRootContext.selectProfile(previousProfileId)}
                 >
                   {catalog.trustRoots.summaryBar.switchBackButton}
-                </button>
+                </Button>
               )}
             </>
           )}
