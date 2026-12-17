@@ -41,6 +41,7 @@ on:
       - ".github/workflows/lean-matrix.yml"
       - "tools/scripts/check_lean_ci_coverage.py"
       - "tools/scripts/audit_lean_soundness.py"
+      - "tools/scripts/check_agievm_seams_parity.py"
       - "tools/scripts/verify_lake_module_coverage.py"
       - "tools/scripts/lean_standalone_manifest.json"
   pull_request:
@@ -62,6 +63,7 @@ on:
       - ".github/workflows/lean-matrix.yml"
       - "tools/scripts/check_lean_ci_coverage.py"
       - "tools/scripts/audit_lean_soundness.py"
+      - "tools/scripts/check_agievm_seams_parity.py"
       - "tools/scripts/verify_lake_module_coverage.py"
       - "tools/scripts/lean_standalone_manifest.json"
   workflow_dispatch:
@@ -217,6 +219,12 @@ jobs:
         run: |
           set -euo pipefail
           python3 "${GITHUB_WORKSPACE}/tools/scripts/audit_lean_soundness.py" --package .
+
+      - name: Verify AgievmSeams parity with canonical AGIEVM Solidity contracts
+        if: matrix.path == 'lean-ethereum'
+        run: |
+          set -euo pipefail
+          python3 "${GITHUB_WORKSPACE}/tools/scripts/check_agievm_seams_parity.py"
 
       - name: Verify AGI manifest parity (Lean, Python, Rust) and compiled shared library
         if: matrix.path == 'lean-llm-agi'
