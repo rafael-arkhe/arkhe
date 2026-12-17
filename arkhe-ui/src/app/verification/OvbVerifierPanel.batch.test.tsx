@@ -245,7 +245,8 @@ describe('OvbVerifierPanel parallel batch & folder drop', () => {
     await waitForCondition(
       () =>
         container.querySelectorAll('[data-status="skipped"]').length >= 2 &&
-        container.querySelector('[data-testid="ovb-untrusted-signer-warning"]') !== null,
+        container.querySelector('[data-testid="ovb-untrusted-signer-warning"]') !== null &&
+        (container.textContent?.includes('Halted on failure') ?? false),
     );
 
     // Split batch workspace is visible
