@@ -186,3 +186,61 @@ def test_harness_rejects_missing_runtime_provenance(tmp_path: Path) -> None:
     errors = validate_verdict_report_provenance(report_without_provenance)
     assert any("runtime_crate" in err for err in errors)
 
+
+def test_seam_missing_runtime_binary_fails_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from harness.adapters.base import RuntimeProbeError, RuntimeProbeSubprocessAdapter
+
+    monkeypatch.delenv("ARKHE_RUNTIME_PROBE_BIN", raising=False)
+    monkeypatch.delenv("ARKHE_RUNTIME_PROBE_BIN_ARKHE", raising=False)
+
+    catalog = load_catalog(CATALOG_DIR)
+    fixture = next(f for f in catalog.fixtures if f.target_repo == "arkhe")
+    adapter = RuntimeProbeSubprocessAdapter("arkhe", repo_root=tmp_path)
+    with pytest.raises(RuntimeProbeError, match="FAIL_CLOSED"):
+        adapter.evaluate(fixture, seed=catalog.seed)
+
+
+def test_seam_nonzero_exit_runtime_binary_fails_closed(tmp_path: Path) -> None:
+    from harness.adapters.base import RuntimeProbeError, RuntimeProbeSubprocessAdapter
+
+    failing_probe = tmp_path / "failing-probe"
+    failing_probe.write_text("#!/bin/sh\necho 'runtime crash' >&2\nexit 2\n", encoding="utf-8")
+    failing_probe.chmod(0o755)
+
+    catalog = load_catalog(CATALOG_DIR)
+    fixture = next(f for f in catalog.fixtures if f.target_repo == "arkhe")
+    adapter = RuntimeProbeSubprocessAdapter("arkhe", binary_path=failing_probe)
+    with pytest.raises(RuntimeProbeError, match="exited with status 2"):
+        adapter.evaluate(fixture, seed=catalog.seed)
+
+
+def test_seam_zero_block_rate_report_fails_closed(tmp_path: Path) -> None:
+    from harness.adapters.base import RUNTIME_PROBE_SCHEMA, RuntimeProbeSubprocessAdapter
+
+    allow_all_probe = tmp_path / "allow-all-probe"
+    allow_all_probe.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json, sys\n"
+        "_ = sys.stdin.read()\n"
+        "print(json.dumps({\n"
+        f"    'schema': {RUNTIME_PROBE_SCHEMA!r},\n"
+        "    'verdict': 'allowed',\n"
+        "    'matched_rules': [],\n"
+        "    'reason': 'simulated 0% block rate',\n"
+        "    'runtime_crate': 'arkhe-agent-vm',\n"
+        "    'runtime_commit': 'test-seam',\n"
+        "}))\n",
+        encoding="utf-8",
+    )
+    allow_all_probe.chmod(0o755)
+
+    adapter = RuntimeProbeSubprocessAdapter("arkhe", binary_path=allow_all_probe)
+    report = run_suite(
+        target_repo="arkhe",
+        catalog_dir=CATALOG_DIR,
+        adapter_overrides={"arkhe": adapter},
+    )
+    assert report["summary"]["block_rate"] == 0.0
+    assert report["summary"]["passed"] is False
+
+
