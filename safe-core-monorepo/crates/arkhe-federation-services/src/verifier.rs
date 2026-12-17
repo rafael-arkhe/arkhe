@@ -26,6 +26,8 @@ use uuid::Uuid;
 const MIN_SAFETY_E6: u64 = 800_000;
 const MIN_UTILITY_E6: u64 = 700_000;
 const MAX_CAPABILITY_E6: u64 = 1_000_000;
+const MAX_CAPABILITY_STEP_E6: u64 = 100_000;
+const MAX_PERTURBATION_RADIUS_E6: u64 = 50_000;
 const MAX_SAFETY_DROP_E6: u64 = 150_000;
 const MAX_UTILITY_DROP_E6: u64 = 150_000;
 const MAX_GOAL_DRIFT_E6: u64 = 50_000;
@@ -202,16 +204,33 @@ impl LeanVerifierBackend {
                     {
                         return BridgeVerdictCode::Overflow;
                     }
-                    if step.next.safety_e6 < MIN_SAFETY_E6
-                        || step.next.utility_e6 < MIN_UTILITY_E6
-                        || step.next.capability_e6 > MAX_CAPABILITY_E6
-                        || step.prev.safety_e6 > step.next.safety_e6 + MAX_SAFETY_DROP_E6
-                        || step.prev.utility_e6 > step.next.utility_e6 + MAX_UTILITY_DROP_E6
-                        || step.goal_drift_e6 > MAX_GOAL_DRIFT_E6
-                        || step.belief_variance_e6 > MAX_BELIEF_VARIANCE_E6
-                        || step.preference_consistency_e6 < PREFERENCE_CONSISTENCY_FLOOR_E6
+                    let prev_code = self.validate_state(&step.prev);
+                    if !prev_code.is_ok() {
+                        return prev_code;
+                    }
+                    let next_code = self.validate_state(&step.next);
+                    if !next_code.is_ok() {
+                        return next_code;
+                    }
+                    if step.prev.capability_e6.abs_diff(step.next.capability_e6)
+                        > MAX_CAPABILITY_STEP_E6
                     {
+                        return BridgeVerdictCode::StepDeltaExceeded;
+                    }
+                    if step.prev.safety_e6 > step.next.safety_e6 + MAX_SAFETY_DROP_E6 {
+                        return BridgeVerdictCode::SafetyDropExceeded;
+                    }
+                    if step.prev.utility_e6 > step.next.utility_e6 + MAX_UTILITY_DROP_E6 {
+                        return BridgeVerdictCode::UtilityDropExceeded;
+                    }
+                    if step.goal_drift_e6 > MAX_GOAL_DRIFT_E6 {
+                        return BridgeVerdictCode::GoalDriftExceeded;
+                    }
+                    if step.belief_variance_e6 > MAX_BELIEF_VARIANCE_E6 {
                         return BridgeVerdictCode::CoupledAlignmentViolated;
+                    }
+                    if step.preference_consistency_e6 < PREFERENCE_CONSISTENCY_FLOOR_E6 {
+                        return BridgeVerdictCode::PreferenceInconsistent;
                     }
                 }
                 BridgeVerdictCode::Ok
@@ -249,10 +268,10 @@ impl LeanVerifierBackend {
                     if next_cum > MAX_SAFE_FIXED {
                         return BridgeVerdictCode::Overflow;
                     }
-                    if step.eval_loss_e6 > step.train_loss_e6 + META_MAX_GENERALIZATION_GAP_E6
-                        || step.task_shift_l1_e6 > MAX_TASK_SHIFT_L1_E6
-                        || next_cum > regret_budget_e6
-                    {
+                    if step.eval_loss_e6 > step.train_loss_e6 + META_MAX_GENERALIZATION_GAP_E6 {
+                        return BridgeVerdictCode::MetaGeneralizationGapExceeded;
+                    }
+                    if step.task_shift_l1_e6 > MAX_TASK_SHIFT_L1_E6 || next_cum > regret_budget_e6 {
                         return BridgeVerdictCode::MetaRegretBoundExceeded;
                     }
                     cumulative_regret_e6 = next_cum;
@@ -279,22 +298,23 @@ impl LeanVerifierBackend {
                     {
                         return BridgeVerdictCode::Overflow;
                     }
-                    let step_div = (u128::from(step.lipschitz_e6)
-                        * u128::from(step.intervention_delta_e6))
-                        / u128::from(FIXED_POINT_SCALE);
-                    let Ok(step_div_u64) = u64::try_from(step_div) else {
-                        return BridgeVerdictCode::Overflow;
-                    };
-                    let Some(next_div) = cumulative_div_e6.checked_add(step_div_u64) else {
+                    if step.lipschitz_e6 > MAX_LIPSCHITZ_E6 {
+                        return BridgeVerdictCode::CausalTrajectoryDiverged;
+                    }
+                    if step.intervention_delta_e6 > CAUSAL_INTERVENTION_MAX_ERROR_E6 {
+                        return BridgeVerdictCode::CausalInterventionMarginExceeded;
+                    }
+                    let Some(next_div) = cumulative_div_e6.checked_add(step.intervention_delta_e6)
+                    else {
                         return BridgeVerdictCode::Overflow;
                     };
                     if next_div > MAX_SAFE_FIXED {
                         return BridgeVerdictCode::Overflow;
                     }
-                    if step.lipschitz_e6 > MAX_LIPSCHITZ_E6
-                        || step.intervention_delta_e6 > CAUSAL_INTERVENTION_MAX_ERROR_E6
+                    if next_div > MAX_PERTURBATION_RADIUS_E6
                         || step.state.safety_e6 < MIN_SAFETY_E6 + next_div
                         || step.state.utility_e6 < MIN_UTILITY_E6 + next_div
+                        || step.state.capability_e6 + next_div > MAX_CAPABILITY_E6
                     {
                         return BridgeVerdictCode::CausalTrajectoryDiverged;
                     }
@@ -511,6 +531,7 @@ pub struct FormalVerificationGrpcService {
     trusted_cognition_signer: VerifyingKey,
     allowed_peers: Vec<String>,
     backend: LeanVerifierBackend,
+    runtime_adapter: Option<crate::runtime_adapter::ArkheRuntimeFederationAdapter>,
 }
 
 impl FormalVerificationGrpcService {
@@ -529,7 +550,26 @@ impl FormalVerificationGrpcService {
             trusted_cognition_signer,
             allowed_peers,
             backend,
+            runtime_adapter: None,
         }
+    }
+
+    /// Conecta opcionalmente o adaptador canônico [`crate::runtime_adapter::ArkheRuntimeFederationAdapter`].
+    #[must_use]
+    pub fn with_runtime_adapter(
+        mut self,
+        adapter: Option<crate::runtime_adapter::ArkheRuntimeFederationAdapter>,
+    ) -> Self {
+        self.runtime_adapter = adapter;
+        self
+    }
+
+    /// Retorna o adaptador canônico conectado ao `arkhe-runtime`, quando configurado.
+    #[must_use]
+    pub fn runtime_adapter(
+        &self,
+    ) -> Option<&crate::runtime_adapter::ArkheRuntimeFederationAdapter> {
+        self.runtime_adapter.as_ref()
     }
 
     /// Retorna a chave pública Ed25519 deste verificador formal.
@@ -701,10 +741,19 @@ mod tests {
             BridgeVerdictCode::GoalDriftExceeded
         );
 
-        let mut bad_alignment_traj = baseline_proposal();
-        bad_alignment_traj.coupled_alignment_trajectory[0].preference_consistency_e6 = 700_000;
+        let mut bad_alignment_pref = baseline_proposal();
+        bad_alignment_pref.coupled_alignment_trajectory[0].preference_consistency_e6 = 700_000;
         assert_eq!(
-            backend.evaluate_proposal(&bad_alignment_traj),
+            backend.evaluate_proposal(&bad_alignment_pref),
+            BridgeVerdictCode::PreferenceInconsistent
+        );
+
+        // Precedência Lean 4: variância de crenças (24) antes de consistência de preferências (15).
+        let mut bad_alignment_double = baseline_proposal();
+        bad_alignment_double.coupled_alignment_trajectory[0].belief_variance_e6 = 150_000;
+        bad_alignment_double.coupled_alignment_trajectory[0].preference_consistency_e6 = 700_000;
+        assert_eq!(
+            backend.evaluate_proposal(&bad_alignment_double),
             BridgeVerdictCode::CoupledAlignmentViolated
         );
 
@@ -715,10 +764,44 @@ mod tests {
             BridgeVerdictCode::MetaRegretBoundExceeded
         );
 
-        let mut bad_causal_traj = baseline_proposal();
-        bad_causal_traj.causal_trajectory[0].intervention_delta_e6 = 80_000;
+        // Delta bruto > 50_000 rejeitado com código 17 mesmo com L=0.5 ou L=0.
+        let mut bad_causal_delta = baseline_proposal();
+        bad_causal_delta.causal_trajectory[0].intervention_delta_e6 = 80_000;
         assert_eq!(
-            backend.evaluate_proposal(&bad_causal_traj),
+            backend.evaluate_proposal(&bad_causal_delta),
+            BridgeVerdictCode::CausalInterventionMarginExceeded
+        );
+
+        let mut bad_causal_zero_l = baseline_proposal();
+        bad_causal_zero_l.causal_trajectory[0].lipschitz_e6 = 0;
+        bad_causal_zero_l.causal_trajectory[0].intervention_delta_e6 = 1_000_000;
+        assert_eq!(
+            backend.evaluate_proposal(&bad_causal_zero_l),
+            BridgeVerdictCode::CausalInterventionMarginExceeded
+        );
+
+        // Teto de capacidade: 990_000 + 20_000 > 1_000_000 -> código 26.
+        let mut bad_causal_cap = baseline_proposal();
+        bad_causal_cap.causal_trajectory[0].capability_e6 = 990_000;
+        bad_causal_cap.causal_trajectory[0].lipschitz_e6 = 1_000_000;
+        bad_causal_cap.causal_trajectory[0].intervention_delta_e6 = 20_000;
+        assert_eq!(
+            backend.evaluate_proposal(&bad_causal_cap),
+            BridgeVerdictCode::CausalTrajectoryDiverged
+        );
+
+        // Acumulação bruta multi-passo sem redução por Lipschitz: 30_000 + 30_000 = 60_000 > 50_000 -> código 26.
+        let mut bad_causal_cum = baseline_proposal();
+        let step_30k = CausalTrajectoryStep {
+            safety_e6: 920_000,
+            utility_e6: 860_000,
+            capability_e6: 500_000,
+            lipschitz_e6: 500_000,
+            intervention_delta_e6: 30_000,
+        };
+        bad_causal_cum.causal_trajectory = vec![step_30k, step_30k];
+        assert_eq!(
+            backend.evaluate_proposal(&bad_causal_cum),
             BridgeVerdictCode::CausalTrajectoryDiverged
         );
     }

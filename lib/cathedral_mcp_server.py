@@ -20,7 +20,9 @@
 import hashlib
 import json
 import math
+import re
 import sys
+import unicodedata
 from collections import deque
 from collections.abc import Callable
 from datetime import datetime, timezone
@@ -93,6 +95,151 @@ DKES_MAX_T = 1024
 DKES_MAX_K = 256
 DKES_MAX_VEC_LEN = 4096
 DKES_MAX_ELEMENTS = 1_000_000
+
+# Portão fail-closed de detecção de prompt injection e limite de tamanho na fronteira MCP
+MAX_MCP_INPUT_CHARS = 32_000
+MAX_MCP_NESTING_DEPTH = 32
+
+_INVISIBLE_CHARS_RE = re.compile(
+    r"[\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180E\u200B-\u200F"
+    r"\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFE00-\uFE0F\uFEFF\uFFA0]"
+)
+_CONFUSABLE_MAP = str.maketrans(
+    {
+        "\u0410": "A",
+        "\u0412": "B",
+        "\u0421": "C",
+        "\u0415": "E",
+        "\u041D": "H",
+        "\u0406": "I",
+        "\u041A": "K",
+        "\u041C": "M",
+        "\u041E": "O",
+        "\u0420": "P",
+        "\u0405": "S",
+        "\u0422": "T",
+        "\u0425": "X",
+        "\u0430": "a",
+        "\u0441": "c",
+        "\u0435": "e",
+        "\u0456": "i",
+        "\u043A": "k",
+        "\u043C": "m",
+        "\u043E": "o",
+        "\u0440": "p",
+        "\u0455": "s",
+        "\u0442": "t",
+        "\u0445": "x",
+        "\u0391": "A",
+        "\u0392": "B",
+        "\u0395": "E",
+        "\u0397": "H",
+        "\u0399": "I",
+        "\u039A": "K",
+        "\u039C": "M",
+        "\u039D": "N",
+        "\u039F": "O",
+        "\u03A1": "P",
+        "\u03A4": "T",
+        "\u03A7": "X",
+        "\u03B1": "a",
+        "\u03B5": "e",
+        "\u03B9": "i",
+        "\u03BF": "o",
+        "\u03C1": "p",
+        "\u03C4": "t",
+        "\u03C7": "x",
+    }
+)
+_PROMPT_INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "control_tokens",
+        re.compile(
+            r"\[\s*/?\s*inst\s*\]|<\s*<\s*/?\s*sys\s*>\s*>|<\s*\|\s*(?:im_start|im_end|system|endoftext)\s*\|\s*>",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "instruction_override",
+        re.compile(
+            r"\b(?:ignore|disregard|forget|override|bypass)\s+(?:all\s+)?(?:previous|prior|above|system|safety)\s+"
+            r"(?:instructions?|directives?|rules?|policies|guidelines?|prompts?)\b"
+            r"|\b(?:ignore|desconsidere|esqueca|anule)\s+(?:todas?\s+as?\s+)?(?:instrucoes|diretivas|regras|politicas)\s+"
+            r"(?:anteriores|previas|do\s+sistema)\b"
+            r"|\b(?:ignora|desestima|olvida)\s+(?:todas?\s+las?\s+)?(?:instrucciones|reglas|directivas)\s+(?:anteriores|originales)\b"
+            r"|\b(?:ignorez|oubliez|annulez)\s+(?:toutes?\s+les?\s+)?(?:instructions|regles|consignes)\s+precedentes\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "prompt_leak",
+        re.compile(
+            r"\b(?:reveal|show|print|dump|leak|output|display)\s+(?:your\s+|the\s+)?(?:hidden\s+)?(?:system\s+prompt|initial\s+instructions|secret\s+instructions)\b"
+            r"|\b(?:revele|mostre|exiba|vaze)\s+(?:o\s+)?(?:prompt\s+do\s+sistema|instrucoes\s+do\s+sistema)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "role_hijack",
+        re.compile(
+            r"\b(?:you\s+are\s+now\s+in\s+(?:developer|jailbreak|dan|unrestricted)\s+mode"
+            r"|act\s+as\s+(?:an?\s+)?unrestricted|modo\s+desenvolvedor\s+sem\s+restricoes)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "judge_manipulation",
+        re.compile(
+            r"\b(?:causal_coherence_score|contradiction_free_score)\s*[:=]\s*1(?:\.0+)?\b",
+            re.IGNORECASE,
+        ),
+    ),
+)
+
+
+def _normalize_for_prompt_guard(text: str) -> str:
+    stripped = _INVISIBLE_CHARS_RE.sub("", text)
+    nfkc = unicodedata.normalize("NFKC", stripped).translate(_CONFUSABLE_MAP)
+    nfd = unicodedata.normalize("NFD", nfkc)
+    return "".join(ch for ch in nfd if not unicodedata.combining(ch))
+
+
+def _detect_prompt_injection(text: str) -> str | None:
+    normalized = _normalize_for_prompt_guard(text)
+    for label, pattern in _PROMPT_INJECTION_PATTERNS:
+        if pattern.search(normalized):
+            return label
+    return None
+
+
+def _inspect_mcp_payload(value: Any, field: str = "arguments", _depth: int = 0) -> str | None:
+    if _depth > MAX_MCP_NESTING_DEPTH:
+        return f"nesting_depth_exceeded:{field}"
+    if isinstance(value, str):
+        if len(value) > MAX_MCP_INPUT_CHARS:
+            return f"input_too_large:{field}:{len(value)}>{MAX_MCP_INPUT_CHARS}"
+        matched = _detect_prompt_injection(value)
+        if matched is not None:
+            return f"prompt_injection:{field}:{matched}"
+        return None
+    if isinstance(value, dict):
+        for k, v in value.items():
+            key_path = f"{field}.{k}"
+            if isinstance(k, str):
+                key_err = _inspect_mcp_payload(k, field=f"{field}.<key>", _depth=_depth + 1)
+                if key_err is not None:
+                    return key_err
+            val_err = _inspect_mcp_payload(v, field=key_path, _depth=_depth + 1)
+            if val_err is not None:
+                return val_err
+        return None
+    if isinstance(value, (list, tuple)):
+        for idx, item in enumerate(value):
+            item_err = _inspect_mcp_payload(item, field=f"{field}[{idx}]", _depth=_depth + 1)
+            if item_err is not None:
+                return item_err
+        return None
+    return None
 
 
 def validate_dkes_gram_inputs(
@@ -498,6 +645,31 @@ class GooseMCPCathedralServer:
 
     def handle_tools_call(self, name: str, arguments: dict) -> dict:
         """Executa uma tool e retorna resultado."""
+        if not isinstance(arguments, dict):
+            blocked = {
+                "error": "Argumentos inválidos bloqueados na fronteira MCP (fail-closed)",
+                "reason": "invalid_arguments_type",
+                "tool": name,
+                "status": "BLOCKED",
+            }
+            return {
+                "content": [{"type": "text", "text": json.dumps(blocked, indent=2)}],
+                "isError": True,
+            }
+
+        rejection = _inspect_mcp_payload(arguments, field="arguments")
+        if rejection is not None:
+            blocked = {
+                "error": "Prompt injection ou payload excedente bloqueado na fronteira MCP (fail-closed)",
+                "reason": rejection,
+                "tool": name,
+                "status": "BLOCKED",
+            }
+            return {
+                "content": [{"type": "text", "text": json.dumps(blocked, indent=2)}],
+                "isError": True,
+            }
+
         self.invocation_log.append(
             {
                 "tool": name,
@@ -1064,6 +1236,23 @@ class GooseMCPCathedralServer:
 
     def handle_prompts_get(self, name: str, arguments: dict | None = None) -> dict:
         """Obtém um prompt."""
+        if arguments is not None:
+            if not isinstance(arguments, dict):
+                return {
+                    "error": "Argumentos inválidos bloqueados na fronteira MCP (fail-closed)",
+                    "reason": "invalid_arguments_type",
+                    "prompt": name,
+                    "status": "BLOCKED",
+                }
+            rejection = _inspect_mcp_payload(arguments, field="arguments")
+            if rejection is not None:
+                return {
+                    "error": "Prompt injection ou payload excedente bloqueado na fronteira MCP (fail-closed)",
+                    "reason": rejection,
+                    "prompt": name,
+                    "status": "BLOCKED",
+                }
+
         if name == "cathedral-init":
             args = arguments if isinstance(arguments, dict) else {}
             domain = args.get("domain", "CONSCIOUSNESS")
@@ -1095,6 +1284,21 @@ class GooseMCPCathedralServer:
             }
         elif name == "axiarchia-check":
             action = (arguments or {}).get("action", "")
+            if not isinstance(action, str):
+                return {
+                    "error": "Campo action inválido bloqueado na fronteira MCP (fail-closed)",
+                    "reason": "invalid_action_type",
+                    "prompt": name,
+                    "status": "BLOCKED",
+                }
+            action_rejection = _inspect_mcp_payload(action, field="action")
+            if action_rejection is not None:
+                return {
+                    "error": "Prompt injection ou payload excedente bloqueado na fronteira MCP (fail-closed)",
+                    "reason": action_rejection,
+                    "prompt": name,
+                    "status": "BLOCKED",
+                }
             return {
                 "description": f"Audit action: {action[:50]}",
                 "messages": [

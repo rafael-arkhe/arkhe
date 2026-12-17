@@ -22,6 +22,7 @@ pub struct EvidenceAnchorGrpcService {
     min_quorum: usize,
     allowed_peers: Vec<String>,
     client: Arc<dyn EvidentialClient>,
+    runtime_adapter: Option<crate::runtime_adapter::ArkheRuntimeFederationAdapter>,
 }
 
 impl EvidenceAnchorGrpcService {
@@ -60,7 +61,26 @@ impl EvidenceAnchorGrpcService {
             min_quorum,
             allowed_peers,
             client,
+            runtime_adapter: None,
         })
+    }
+
+    /// Conecta opcionalmente o adaptador canônico [`crate::runtime_adapter::ArkheRuntimeFederationAdapter`].
+    #[must_use]
+    pub fn with_runtime_adapter(
+        mut self,
+        adapter: Option<crate::runtime_adapter::ArkheRuntimeFederationAdapter>,
+    ) -> Self {
+        self.runtime_adapter = adapter;
+        self
+    }
+
+    /// Retorna o adaptador canônico conectado ao `arkhe-runtime`, quando configurado.
+    #[must_use]
+    pub fn runtime_adapter(
+        &self,
+    ) -> Option<&crate::runtime_adapter::ArkheRuntimeFederationAdapter> {
+        self.runtime_adapter.as_ref()
     }
 
     /// Retorna a chave pública Ed25519 deste serviço de ancoragem.

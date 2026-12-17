@@ -745,7 +745,7 @@ dependencies = [
 [[package]]
 name = "arkhe-federation-proto"
 version = "0.1.0"
-source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=e7ecdfd14d98ac0ec5c3c5cd1a0d67420b1605d7#e7ecdfd14d98ac0ec5c3c5cd1a0d67420b1605d7"
+source = "git+https://github.com/rafael-arkhe/arkhe-chain?rev=3efae30be7dbf1a9e448743e8aac4a73f1bc7627#3efae30be7dbf1a9e448743e8aac4a73f1bc7627"
 dependencies = [
  "blake3",
  "ed25519-dalek",
@@ -990,6 +990,7 @@ version = "0.1.0"
 dependencies = [
  "arkhe-l10n",
  "arkhe-pqc-core",
+ "arkhe-prompt-detector",
  "arkhe-verify",
  "base64 0.22.1",
  "ct-merkle",
@@ -1400,6 +1401,7 @@ dependencies = [
  "hex",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "thiserror 2.0.21",
 ]
 

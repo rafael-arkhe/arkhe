@@ -5,7 +5,7 @@
 use arkhe_evidence_client::{EvidentialClient, FailClosedClient};
 use arkhe_federation_proto::EvidenceAnchorServiceServer;
 use arkhe_federation_services::config::{load_verifying_key_env, ServiceRuntimeConfig};
-use arkhe_federation_services::EvidenceAnchorGrpcService;
+use arkhe_federation_services::{ArkheRuntimeFederationAdapter, EvidenceAnchorGrpcService};
 use ed25519_dalek::VerifyingKey;
 use std::sync::Arc;
 use tonic::transport::Server;
@@ -68,6 +68,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let trusted_hub_signers = load_trusted_hub_signers()?;
     let min_quorum = load_min_quorum()?;
     let client = build_evidential_client();
+    let runtime_adapter = match std::env::var("ARKHE_RUNTIME_URL") {
+        Ok(url) if !url.trim().is_empty() => Some(ArkheRuntimeFederationAdapter::from_env()?),
+        _ => None,
+    };
 
     let svc = EvidenceAnchorGrpcService::try_new(
         cfg.signing_key,
@@ -75,13 +79,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         min_quorum,
         cfg.allowed_peers,
         client,
-    )?;
+    )?
+    .with_runtime_adapter(runtime_adapter);
 
     println!(
-        "{{\"event\":\"evidence_anchor.server_start\",\"listen\":\"{}\",\"pubkey_hex\":\"{}\",\"min_quorum\":{}}}",
+        "{{\"event\":\"evidence_anchor.server_start\",\"listen\":\"{}\",\"pubkey_hex\":\"{}\",\"min_quorum\":{},\"runtime_adapter_enabled\":{}}}",
         cfg.listen_addr,
         hex::encode(svc.verifying_key().to_bytes()),
-        svc.min_quorum()
+        svc.min_quorum(),
+        svc.runtime_adapter().is_some()
     );
 
     Server::builder()

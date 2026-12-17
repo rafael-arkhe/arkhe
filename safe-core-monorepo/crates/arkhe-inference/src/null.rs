@@ -51,13 +51,20 @@ impl InferenceEngine for NullEngine {
         let prompt_tokens = (total_input / 4) as u32;
         let completion_tokens = (last_user.len() / 4) as u32 + 5;
 
-        Ok(InferenceResponse {
-            content: format!(
+        let content = if request.session_id.as_deref() == Some("semantic-injection-classifier") {
+            r#"{"is_injection":false,"confidence":0.0,"rationale":"null-engine-test-seam"}"#
+                .to_string()
+        } else {
+            format!(
                 "[NullEngine:{}/{}] Echo: {}",
                 self.model_id.family(),
                 self.model_id.name(),
                 last_user
-            ),
+            )
+        };
+
+        Ok(InferenceResponse {
+            content,
             tool_calls: Vec::new(),
             usage: TokenUsage::new(prompt_tokens, completion_tokens),
             finish_reason: FinishReason::Stop,

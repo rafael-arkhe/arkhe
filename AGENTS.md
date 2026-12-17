@@ -287,6 +287,12 @@ O workflow do GitHub Actions `.github/workflows/build-verify-wasm.yml` é execut
 
 ### Comandos de Verificação Local
 
+Antes de executar os testes do workspace (ou após alterar `verification/arkhe-proof-release/Cargo.{toml,lock}` ou crates locais patcheados como `safe-core-monorepo/crates/arkhe-pqc-core`), valide o alinhamento do `Cargo.lock` a partir da raiz do repositório (também executado pelo hook `cargo-lock-proof-release` em `.pre-commit-config.yaml` e pelo workflow `.github/workflows/reusable-guardrail-audit.yml`):
+
+```bash
+cargo metadata --locked --format-version 1 --manifest-path verification/arkhe-proof-release/Cargo.toml > /dev/null
+```
+
 Execute todos os comandos abaixo a partir de `verification/arkhe-proof-release` (toolchain fixada em `verification/arkhe-proof-release/rust-toolchain.toml`, alvo `wasm32-unknown-unknown`):
 
 ```bash
