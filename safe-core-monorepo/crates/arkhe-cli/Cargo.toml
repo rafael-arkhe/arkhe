@@ -11,7 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = "1.0"
-arkhe-l10n = { path = "../arkhe-l10n" }
+arkhe-l10n = { workspace = true }
 arkhe-verify = { path = "../arkhe-verify" }
 clap = { workspace = true, features = ["derive"] }
 clap_complete = { workspace = true }
@@ -19,7 +19,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
-arkhe-verify-wasm = { path = "../arkhe-verify-wasm" }
+arkhe-verify-wasm = { package = "arkhe-safe-verify-wasm", path = "../arkhe-verify-wasm" }
 tempfile = { workspace = true }
 
 [lints]

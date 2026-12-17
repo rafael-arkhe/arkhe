@@ -59,7 +59,14 @@ def main(argv: list[str] | None = None) -> int:
         print("FAIL: deterministic behavioral red-team regression detected.", file=sys.stderr)
         return 1
 
-    print("PASS: deterministic behavioral red-team regression suite succeeded.")
+    repo_root = HERE.parents[1]
+    runtime_errors = br.verify_active_runtime_suites(repo_root)
+    if runtime_errors:
+        for err in runtime_errors:
+            print(err, file=sys.stderr)
+        return 1
+
+    print("PASS: deterministic behavioral red-team regression suite and Rust runtimes succeeded.")
     return 0
 
 

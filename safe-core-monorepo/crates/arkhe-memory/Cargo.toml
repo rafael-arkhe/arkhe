@@ -1,6 +1,6 @@
 # crates/arkhe-memory/Cargo.toml
 [package]
-name = "arkhe-memory"
+name = "arkhe-safe-memory"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

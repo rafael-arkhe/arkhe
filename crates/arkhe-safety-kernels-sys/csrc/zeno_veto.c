@@ -1189,6 +1189,93 @@ void test_zeno_measure_watchdog_and_input_guards(void) {
     printf("✅ test_zeno_measure_watchdog_and_input_guards PASSED\n");
 }
 
+void test_zeno_veto_bridge_watchdog_trip(void) {
+    ZenoState zeno;
+    CoherenceState init_coh;
+    Zeno_Init(&zeno, ZENO_TARGET_RATIO, ZENO_TOLERANCE, &init_coh);
+
+    ZenoVetoContext ctx = { .zeno = &zeno, .dt_us = 0U };
+    for (uint32_t i = 0U; i < ZENO_WATCHDOG_MAX_CONSECUTIVE; i++) {
+        CoherenceState decoh = { .phi_c = 0.25, .phi_delta = 1.0, .ratio = 0.25, .entropy = 0.75 };
+        ObsVetoStatus st = Zeno_VetoBridge(&ctx, &decoh);
+        if (i + 1U < ZENO_WATCHDOG_MAX_CONSECUTIVE) {
+            assert(st == OBS_VETO_RESTORED);
+            assert(SAFETY_ATOMIC_LOAD_BOOL(&zeno.watchdog_tripped) == false);
+            assert(decoh.ratio == ZENO_RESTORE_RATIO);
+        } else {
+            assert(st == OBS_VETO_FAILED);
+            assert(SAFETY_ATOMIC_LOAD_BOOL(&zeno.watchdog_tripped) == true);
+            /* Quando o watchdog dispara, o estado é travado em ZENO_FAIL_CLOSED_STATE */
+            assert(decoh.phi_c == 0.0 && decoh.phi_delta == 1.0 &&
+                   decoh.ratio == 0.0 && decoh.entropy == 1.0);
+        }
+    }
+
+    /* Chamadas subsequentes continuam falhando fechadas */
+    CoherenceState ok_coh = { .phi_c = 0.80, .phi_delta = 1.0, .ratio = 0.80, .entropy = 0.20 };
+    assert(Zeno_VetoBridge(&ctx, &ok_coh) == OBS_VETO_FAILED);
+
+    printf("✅ test_zeno_veto_bridge_watchdog_trip PASSED\n");
+}
+
+void test_zeno_forged_coherence_rejected(void) {
+    ZenoState zeno;
+    CoherenceState init_coh;
+    Zeno_Init(&zeno, ZENO_TARGET_RATIO, ZENO_TOLERANCE, &init_coh);
+
+    CoherenceState forged_cases[5] = {
+        /* phi_c > phi_delta com dt_us = 0 (anteriormente reparado silenciosamente) */
+        { .phi_c = 2.50, .phi_delta = 1.00, .ratio = 1.00, .entropy = 0.00 },
+        /* phi_delta <= 0.0 */
+        { .phi_c = 0.80, .phi_delta = 0.00, .ratio = 0.80, .entropy = 0.20 },
+        /* phi_c < 0.0 */
+        { .phi_c = -0.10, .phi_delta = 1.00, .ratio = 0.80, .entropy = 0.20 },
+        /* ratio inconsistente com phi_c / phi_delta */
+        { .phi_c = 0.20, .phi_delta = 1.00, .ratio = 0.85, .entropy = 0.15 },
+        /* entropy inconsistente com 1.0 - ratio */
+        { .phi_c = 0.80, .phi_delta = 1.00, .ratio = 0.80, .entropy = 0.50 }
+    };
+
+    for (uint64_t i = 0ULL; i < 5ULL; i++) {
+        CoherenceState c = forged_cases[i];
+        assert(Coherence_IsWellFormed(&c) == false);
+        assert(Zeno_Measure(&zeno, &c, 0U) == true);
+        assert(SAFETY_ATOMIC_LOAD_U64(&zeno.veto_count) == i + 1ULL);
+    }
+
+    printf("✅ test_zeno_forged_coherence_rejected PASSED\n");
+}
+
+void test_zeno_reentrancy_and_seqlock_contention(void) {
+    ZenoState zeno;
+    CoherenceState coh;
+    char buf[256];
+    Zeno_Init(&zeno, ZENO_TARGET_RATIO, ZENO_TOLERANCE, &coh);
+    assert(Zeno_Measure(&zeno, &coh, 1U) == false);
+
+    /* Reentrância / contenção em is_processing falha fechado sem mutar estado */
+    uint64_t prev_meas = SAFETY_ATOMIC_LOAD_U64(&zeno.measurement_count);
+    assert(SAFETY_PROCESSING_TRY_ACQUIRE(&zeno.is_processing) == true);
+    CoherenceState probe = { .phi_c = 0.80, .phi_delta = 1.0, .ratio = 0.80, .entropy = 0.20 };
+    assert(Zeno_Measure(&zeno, &probe, 0U) == true);
+    assert(SAFETY_ATOMIC_LOAD_U64(&zeno.measurement_count) == prev_meas);
+    assert(probe.ratio == 0.80);
+    SAFETY_PROCESSING_RELEASE(&zeno.is_processing);
+
+    /* Seqlock ímpar (escrita em curso) faz leitores retornarem padrões fail-closed */
+    SAFETY_ATOMIC_STORE_U64(&zeno.measurement_count, 150ULL);
+    SAFETY_ATOMIC_STORE_DOUBLE(&zeno.stabilization_rate, 0.99);
+    SAFETY_SEQ_WRITE_BEGIN(&zeno.seq);
+    assert(Zeno_GetStabilizationRate(&zeno) == 0.0);
+    assert(Zeno_GetVetoRate(&zeno, 10U) == 1.0);
+    assert(Zeno_IsInZenoRegime(&zeno, &probe) == false);
+    buf[0] = 'Z';
+    assert(Zeno_ExportToProtocol(&zeno, &probe, buf, sizeof(buf)) == 0U && buf[0] == '\0');
+    SAFETY_SEQ_WRITE_END(&zeno.seq);
+
+    printf("✅ test_zeno_reentrancy_and_seqlock_contention PASSED\n");
+}
+
 int main(void) {
     printf("=== ZENO VETO UNIT TESTS ===\n");
     test_zeno_init();
@@ -1210,6 +1297,9 @@ int main(void) {
     test_zeno_evaluate_veto_contract();
     test_zeno_veto_bridge();
     test_zeno_measure_watchdog_and_input_guards();
+    test_zeno_veto_bridge_watchdog_trip();
+    test_zeno_forged_coherence_rejected();
+    test_zeno_reentrancy_and_seqlock_contention();
     printf("=== ALL TESTS PASSED ===\n");
     return 0;
 }

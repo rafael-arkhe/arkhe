@@ -186,7 +186,7 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
     const { container } = render(
       <LocaleProvider defaultLocale="en">
         <LiveAnnouncerProvider>
-          <TrustRootProvider>
+          <TrustRootProvider verifyApi={api}>
             <OvbVerifierPanel wasm={{ kind: 'ready', api }} onOpenTrustRoots={onOpenTrustRoots} />
           </TrustRootProvider>
         </LiveAnnouncerProvider>
@@ -238,7 +238,7 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
     const { container: loadingContainer } = render(
       <LocaleProvider defaultLocale="en">
         <LiveAnnouncerProvider>
-          <TrustRootProvider>
+          <TrustRootProvider wasmLoading={true}>
             <OvbVerifierPanel wasm={{ kind: 'loading' }} />
           </TrustRootProvider>
         </LiveAnnouncerProvider>
@@ -259,7 +259,7 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
     const { container: errorContainer } = render(
       <LocaleProvider defaultLocale="en">
         <LiveAnnouncerProvider>
-          <TrustRootProvider>
+          <TrustRootProvider verifyApi={null} wasmLoading={false}>
             <OvbVerifierPanel
               wasm={{
                 kind: 'failed',
@@ -281,7 +281,7 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
       '[data-testid="ovb-active-trust-root-status"]',
     );
     expect(errorBadge).not.toBeNull();
-    expect(errorBadge?.classList.contains('ovb-pill--pending')).toBe(true);
+    expect(errorBadge?.classList.contains('ovb-pill--warning')).toBe(true);
     expect(errorBadge?.classList.contains('ovb-pill--verified')).toBe(false);
     expect(errorBadge?.textContent).toBe(EN.trustRoots.summaryBar.unverified);
     cleanupAll();
@@ -292,7 +292,7 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
     const { container: rejectContainer } = render(
       <LocaleProvider defaultLocale="en">
         <LiveAnnouncerProvider>
-          <TrustRootProvider>
+          <TrustRootProvider verifyApi={rejectingApi}>
             <OvbVerifierPanel wasm={{ kind: 'ready', api: rejectingApi }} />
           </TrustRootProvider>
         </LiveAnnouncerProvider>
@@ -304,7 +304,7 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
       '[data-testid="ovb-active-trust-root-status"]',
     );
     expect(rejectBadge).not.toBeNull();
-    expect(rejectBadge?.classList.contains('ovb-pill--pending')).toBe(true);
+    expect(rejectBadge?.classList.contains('ovb-pill--warning')).toBe(true);
     expect(rejectBadge?.classList.contains('ovb-pill--verified')).toBe(false);
     expect(rejectBadge?.textContent).toBe(EN.trustRoots.summaryBar.unverified);
     cleanupAll();
@@ -329,7 +329,7 @@ describe('Shared Trust Roots tab & Unified VerifierShell', () => {
     const { container } = render(
       <LocaleProvider defaultLocale="en">
         <LiveAnnouncerProvider>
-          <TrustRootProvider>
+          <TrustRootProvider verifyApi={api}>
             <SessionProfileHarness api={api} />
           </TrustRootProvider>
         </LiveAnnouncerProvider>
@@ -928,5 +928,165 @@ describe('Legacy trust root draft state & report exports', () => {
     expect(
       container.querySelector('[data-testid="legacy-report-export-status"]')?.textContent,
     ).toBe(EN.app.reportCard.copyJsonErrorAnnouncement);
+  });
+
+  it('enforces fail-closed trust-root validation across App and OvbVerifierPanel (validating -> unverified -> invalid -> valid)', async () => {
+    // 1. While WASM loads, strips show validating (pending), never premature green verified.
+    let resolveLoadVerify!: (api: VerifyApi) => void;
+    mockLoadVerify.mockImplementationOnce(
+      () =>
+        new Promise<VerifyApi>((resolve) => {
+          resolveLoadVerify = resolve;
+        }),
+    );
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <App />
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+
+    const legacyTab = container.querySelector<HTMLButtonElement>(
+      '[data-testid="nav-tab-legacy-json"]',
+    );
+    expect(legacyTab).not.toBeNull();
+    click(legacyTab as HTMLElement);
+    await waitForCondition(
+      () => container.querySelector('[data-testid="legacy-active-trust-root-status"]') !== null,
+    );
+
+    const ovbStatusLoading = container.querySelector<HTMLElement>(
+      '[data-testid="ovb-active-trust-root-status"]',
+    );
+    const legacyStatusLoading = container.querySelector<HTMLElement>(
+      '[data-testid="legacy-active-trust-root-status"]',
+    );
+    expect(ovbStatusLoading?.textContent).toBe(EN.trustRoots.summaryBar.validating);
+    expect(ovbStatusLoading?.className).toContain('ovb-pill--pending');
+    expect(ovbStatusLoading?.className).not.toContain('ovb-pill--verified');
+    expect(legacyStatusLoading?.textContent).toBe(EN.trustRoots.summaryBar.validating);
+    expect(legacyStatusLoading?.className).not.toContain('ovb-pill--verified');
+
+    // Allow dynamic import('../verify-adapter') in useWasmVerifier to invoke mockLoadVerify
+    await flushMicrotasks();
+    expect(typeof resolveLoadVerify).toBe('function');
+
+    // 2. Once WASM resolves and confirms keyCount > 0, both strips transition to valid (verified)
+    //    using a single provider-level validation call.
+    const api = makeMockApi();
+    await act(async () => {
+      resolveLoadVerify(api);
+      await Promise.resolve();
+    });
+    await flushMicrotasks();
+
+    const ovbStatusValid = container.querySelector<HTMLElement>(
+      '[data-testid="ovb-active-trust-root-status"]',
+    );
+    const legacyStatusValid = container.querySelector<HTMLElement>(
+      '[data-testid="legacy-active-trust-root-status"]',
+    );
+    expect(ovbStatusValid?.textContent).toBe(EN.trustRoots.summaryBar.validKeys(3));
+    expect(ovbStatusValid?.className).toContain('ovb-pill--verified');
+    expect(legacyStatusValid?.textContent).toBe(EN.trustRoots.summaryBar.validKeys(3));
+    expect(legacyStatusValid?.className).toContain('ovb-pill--verified');
+    expect(mockValidateTrustRoot).toHaveBeenCalledTimes(1);
+    cleanupAll();
+
+    // 3. On WASM load failure, strips show unverified (warning), never verified.
+    mockLoadVerify.mockRejectedValueOnce(new Error('wasm init failed'));
+    const { container: failedContainer } = render(
+      <LocaleProvider defaultLocale="en">
+        <ThemeProvider>
+          <LiveAnnouncerProvider>
+            <App />
+          </LiveAnnouncerProvider>
+        </ThemeProvider>
+      </LocaleProvider>,
+    );
+    await flushMicrotasks();
+
+    const failedLegacyTab = failedContainer.querySelector<HTMLButtonElement>(
+      '[data-testid="nav-tab-legacy-json"]',
+    );
+    expect(failedLegacyTab).not.toBeNull();
+    click(failedLegacyTab as HTMLElement);
+    await waitForCondition(
+      () =>
+        failedContainer.querySelector('[data-testid="legacy-active-trust-root-status"]') !== null,
+    );
+
+    const failedOvbStatus = failedContainer.querySelector<HTMLElement>(
+      '[data-testid="ovb-active-trust-root-status"]',
+    );
+    const failedLegacyStatus = failedContainer.querySelector<HTMLElement>(
+      '[data-testid="legacy-active-trust-root-status"]',
+    );
+    expect(failedOvbStatus?.textContent).toBe(EN.trustRoots.summaryBar.unverified);
+    expect(failedOvbStatus?.className).toContain('ovb-pill--warning');
+    expect(failedOvbStatus?.className).not.toContain('ovb-pill--verified');
+    expect(failedLegacyStatus?.textContent).toBe(EN.trustRoots.summaryBar.unverified);
+    expect(failedLegacyStatus?.className).not.toContain('ovb-pill--verified');
+    cleanupAll();
+
+    // 4. Empty key list (keyCount === 0) and malformed keys render invalid (error), never verified.
+    const emptyKeysApi: VerifyApi = {
+      ...makeMockApi(),
+      validateTrustRoot: vi.fn(async () => ({
+        ok: true,
+        keyCount: 0,
+        fingerprints: [],
+        error: null,
+      })),
+    };
+    const { container: emptyContainer } = render(
+      <LocaleProvider defaultLocale="en">
+        <LiveAnnouncerProvider>
+          <TrustRootProvider verifyApi={emptyKeysApi}>
+            <OvbVerifierPanel wasm={{ kind: 'ready', api: emptyKeysApi }} />
+          </TrustRootProvider>
+        </LiveAnnouncerProvider>
+      </LocaleProvider>,
+    );
+    await flushMicrotasks();
+
+    const emptyStatus = emptyContainer.querySelector<HTMLElement>(
+      '[data-testid="ovb-active-trust-root-status"]',
+    );
+    expect(emptyStatus?.textContent).toBe(EN.trustRoots.summaryBar.invalidProfile);
+    expect(emptyStatus?.className).toContain('ovb-pill--error');
+    expect(emptyStatus?.className).not.toContain('ovb-pill--verified');
+    cleanupAll();
+
+    const malformedApi: VerifyApi = {
+      ...makeMockApi(),
+      validateTrustRoot: vi.fn(async () => ({
+        ok: false,
+        keyCount: 0,
+        fingerprints: [],
+        error: 'Malformed key hex',
+      })),
+    };
+    const { container: malformedContainer } = render(
+      <LocaleProvider defaultLocale="en">
+        <LiveAnnouncerProvider>
+          <TrustRootProvider verifyApi={malformedApi}>
+            <OvbVerifierPanel wasm={{ kind: 'ready', api: malformedApi }} />
+          </TrustRootProvider>
+        </LiveAnnouncerProvider>
+      </LocaleProvider>,
+    );
+    await flushMicrotasks();
+
+    const malformedStatus = malformedContainer.querySelector<HTMLElement>(
+      '[data-testid="ovb-active-trust-root-status"]',
+    );
+    expect(malformedStatus?.textContent).toBe(EN.trustRoots.summaryBar.invalidProfile);
+    expect(malformedStatus?.className).toContain('ovb-pill--error');
+    expect(malformedStatus?.className).not.toContain('ovb-pill--verified');
   });
 });

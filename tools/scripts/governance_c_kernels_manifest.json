@@ -2,6 +2,7 @@
   "schema_version": 1,
   "common_headers": [
     "crates/arkhe-safety-kernels-sys/csrc/coherence.h",
+    "crates/arkhe-safety-kernels-sys/csrc/safety_kernel_atomics.h",
     "crates/arkhe-safety-kernels-sys/csrc/safety_kernel_contract.h",
     "crates/arkhe-safety-kernels-sys/csrc/zeno_params.h",
     "crates/arkhe-safety-kernels-sys/csrc/zeno_veto.h",
@@ -47,7 +48,8 @@
       "source": "crates/arkhe-safety-kernels-sys/csrc/metatron_unitary_kernel.c",
       "extra_sources": [
         "crates/arkhe-safety-kernels-sys/csrc/observador_primordial.c",
-        "crates/arkhe-safety-kernels-sys/csrc/zeno_veto.c"
+        "crates/arkhe-safety-kernels-sys/csrc/zeno_veto.c",
+        "crates/arkhe-safety-kernels-sys/csrc/safety_kernel_session.c"
       ],
       "test_macro": "METATRON_UNIT_TEST",
       "links_lean_governance": true,

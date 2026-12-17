@@ -69,6 +69,7 @@ import {
   supportsDirectorySelection,
 } from './ovb-directory-intake';
 import { TroubleshootingLink, type WasmState } from './shared-ui';
+import { TrustSignerDialog } from './TrustSignerDialog';
 
 const MAX_UPLOAD_BYTES = 32 * 1024 * 1024;
 const MAX_SESSION_ENTRIES = MAX_TRAVERSAL_FILES;
@@ -434,6 +435,7 @@ export function OvbVerifierPanel({
     total: number;
   } | null>(null);
   const [tamperRunning, setTamperRunning] = useState(false);
+  const [trustSignerModalOpen, setTrustSignerModalOpen] = useState(false);
 
   const mountedRef = useRef(true);
   const entriesRef = useRef(entries);
@@ -1674,16 +1676,28 @@ export function OvbVerifierPanel({
     selectedEntry?.status === 'verifying' || selectedEntry?.status === 'queued' || tamperRunning;
   const isUntrustedSigner =
     ovbReport !== null && !ovbReport.ok && ovbReport.verdictKind === 'untrusted_signer';
+  const untrustedSignerPublicKey =
+    isUntrustedSigner && ovbReport?.metadata.signerPublicKey
+      ? ovbReport.metadata.signerPublicKey
+      : null;
+  const canTrustSignerInline = Boolean(
+    untrustedSignerPublicKey &&
+      trustRootContext !== null &&
+      wasm.kind === 'ready' &&
+      typeof wasm.api.validateTrustRoot === 'function',
+  );
   const isWasmReady = wasm.kind === 'ready';
 
   return (
     <>
-      <ActiveTrustRootStrip
-        verifyApi={wasm.kind === 'ready' ? wasm.api : null}
-        wasmLoading={wasm.kind === 'loading'}
-        onOpenTrustRoots={onOpenTrustRoots}
-        testIdPrefix="ovb-active-trust-root"
-      />
+      {trustRootContext !== null && (
+        <ActiveTrustRootStrip
+          verifyApi={wasm.kind === 'ready' ? wasm.api : null}
+          wasmLoading={wasm.kind === 'loading' || wasm.kind === 'recovering'}
+          onOpenTrustRoots={onOpenTrustRoots}
+          testIdPrefix="ovb-active-trust-root"
+        />
+      )}
 
       {/* Top Card: Folder & Multi-File .ovb Dropzone + Worker Pool Controls */}
       <section className="ovb-card ovb-batch-toolbar-card">
@@ -2146,16 +2160,31 @@ export function OvbVerifierPanel({
               title={catalog.app.ovb.verdicts.untrusted_signer.title}
               description={catalog.app.ovb.verdicts.untrusted_signer.description}
               action={
-                onOpenTrustRoots ? (
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    data-testid="ovb-untrusted-manage-trust-roots-btn"
-                    onClick={onOpenTrustRoots}
-                  >
-                    {catalog.trustRoots.summaryBar.manageButton}
-                  </Button>
+                canTrustSignerInline || onOpenTrustRoots ? (
+                  <div className="ovb-untrusted-actions">
+                    {canTrustSignerInline && (
+                      <Button
+                        type="button"
+                        variant="primary"
+                        size="sm"
+                        data-testid="ovb-untrusted-trust-signer-btn"
+                        onClick={() => setTrustSignerModalOpen(true)}
+                      >
+                        {catalog.app.ovb.verdicts.untrusted_signer.trustSignerButton}
+                      </Button>
+                    )}
+                    {onOpenTrustRoots && (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        data-testid="ovb-untrusted-manage-trust-roots-btn"
+                        onClick={onOpenTrustRoots}
+                      >
+                        {catalog.trustRoots.summaryBar.manageButton}
+                      </Button>
+                    )}
+                  </div>
                 ) : undefined
               }
             />
@@ -2187,6 +2216,28 @@ export function OvbVerifierPanel({
           />
         </div>
       </div>
+
+      {trustRootContext !== null &&
+        untrustedSignerPublicKey !== null &&
+        wasm.kind === 'ready' &&
+        typeof wasm.api.validateTrustRoot === 'function' && (
+          <TrustSignerDialog
+            open={trustSignerModalOpen}
+            signerPublicKey={untrustedSignerPublicKey}
+            signerKeyFingerprint={ovbReport?.metadata.signerKeyFingerprint ?? null}
+            activeProfile={trustRootContext.activeProfile}
+            storageAvailable={trustRootContext.storageAvailable}
+            catalog={catalog}
+            validateTrustRoot={wasm.api.validateTrustRoot}
+            onCreateProfile={trustRootContext.createProfile}
+            onUpdateProfileJson={trustRootContext.updateProfileJson}
+            onClose={() => setTrustSignerModalOpen(false)}
+            onAuthorized={(announcement) => announcePolite(announcement)}
+            onCopy={(_key, _value, label) =>
+              announcePolite(catalog.app.ovb.copiedAnnouncement(label))
+            }
+          />
+        )}
 
       {recoveryError !== null && (
         <div
