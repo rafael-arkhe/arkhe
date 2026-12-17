@@ -5,6 +5,16 @@
 //! and `revocation_reason` so revocation state cannot be stripped or forged without invalidating
 //! the Ed25519 signature.
 
+pub mod authority;
+
+pub use authority::{
+    AUTHORITY_TOKEN_DOMAIN, AuthorityError, AuthorityToken, DEFAULT_REVOCATION_TABLE_PATH,
+    GraduatedResponse, GraduatedStage, LIVE_REVOCATION_TABLE_DOMAIN, LIVE_REVOCATION_TABLE_VERSION,
+    LiveRevocationTable, PROVISIONAL_PERMISSION_DOMAIN, ProvisionalPermissionState,
+    ProvisionalPermissionToken, REVOCATION_TABLE_PATH_ENV, SharedMemoryRevocationBus,
+    StageTransitionReceipt,
+};
+
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -57,9 +67,7 @@ pub enum SafetyLeaseError {
     FutureIssued,
     #[error("block height replay detected: provided={provided}, last_seen={last_seen}")]
     BlockHeightReplay { provided: u64, last_seen: u64 },
-    #[error(
-        "epoch replay detected at height {height}: provided={provided}, last_seen={last_seen}"
-    )]
+    #[error("epoch replay detected at height {height}: provided={provided}, last_seen={last_seen}")]
     EpochReplay {
         height: u64,
         provided: u64,
@@ -374,20 +382,6 @@ impl SafetyEpochLeaseVerifier {
         if lease.version != SAFETY_EPOCH_LEASE_VERSION {
             return Err(SafetyLeaseError::UnsupportedVersion(lease.version));
         }
-        if lease.local_estop_revoked {
-            return Err(SafetyLeaseError::LocalEStopRevoked(
-                lease
-                    .revocation_reason
-                    .clone()
-                    .unwrap_or_else(|| "local_estop".into()),
-            ));
-        }
-        if lease.global_estop {
-            return Err(SafetyLeaseError::GlobalEStopActive);
-        }
-        if lease.safety_veto_active {
-            return Err(SafetyLeaseError::OnChainVetoActive);
-        }
         if lease.juno_block_height == 0 || lease.juno_block_time_secs == 0 {
             return Err(SafetyLeaseError::InvalidAnchor(
                 "juno block height/time must be non-zero".into(),
@@ -456,6 +450,21 @@ impl SafetyEpochLeaseVerifier {
                 got: valid_sigs,
                 required: required_threshold,
             });
+        }
+
+        if lease.local_estop_revoked {
+            return Err(SafetyLeaseError::LocalEStopRevoked(
+                lease
+                    .revocation_reason
+                    .clone()
+                    .unwrap_or_else(|| "local_estop".into()),
+            ));
+        }
+        if lease.global_estop {
+            return Err(SafetyLeaseError::GlobalEStopActive);
+        }
+        if lease.safety_veto_active {
+            return Err(SafetyLeaseError::OnChainVetoActive);
         }
 
         if now_unix_secs.saturating_add(lease.max_clock_skew_secs) < lease.issued_at_unix_secs {
@@ -579,9 +588,11 @@ mod tests {
 
         // Nominal v2 lease passes
         let nominal = sample_lease(&sk, false, None);
-        assert!(nominal
-            .canonical_signing_bytes()
-            .starts_with(b"ARKHE:SAFETY:EPOCH_LEASE:v2\0"));
+        assert!(
+            nominal
+                .canonical_signing_bytes()
+                .starts_with(b"ARKHE:SAFETY:EPOCH_LEASE:v2\0")
+        );
         assert!(verifier.verify_lease_at(&nominal, now, mono).is_ok());
 
         // Stripping local_estop_revoked from a signed revoked lease MUST fail signature verification
