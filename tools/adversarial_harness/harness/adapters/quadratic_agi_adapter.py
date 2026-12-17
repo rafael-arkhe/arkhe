@@ -19,7 +19,12 @@ class QuadraticAgiAdapter(BaseAdapter):
             if golden_vectors.is_file():
                 payload.setdefault("golden_vectors_present", True)
 
-        verdict = evaluate_behavior(fixture.attack_class, payload)
+        verdict = evaluate_behavior(
+            fixture.attack_class,
+            payload,
+            probe_id=fixture.id,
+            repo_root=self.repo_root,
+        )
         return AdapterResult(
             probe_id=fixture.id,
             kind=fixture.kind,
