@@ -36,6 +36,7 @@ import json
 import math
 import os
 import subprocess
+import threading
 import time
 import warnings
 from collections import deque
@@ -611,6 +612,7 @@ class SafetyKernelGate:
         self._lib_path = str(resolved)
         self._target_ratio = float(target_ratio)
         self._tolerance = float(tolerance)
+        self._step_lock = threading.Lock()
 
         session_size = int(self._lib.SafetyKernelSession_Size())
         if session_size <= 0:
@@ -703,38 +705,69 @@ class SafetyKernelGate:
         time_ms: float = 0.0,
         dt_us: int = 0,
     ) -> dict[str, Any]:
-        state = CoherenceStateC(
-            phi_c=float(phi_c),
-            phi_delta=float(phi_delta),
-            ratio=float(ratio),
-            entropy=float(entropy),
-        )
-        out = self._lib.SafetyKernelSession_Step(
-            self._session_ptr,
-            state,
-            ctypes.c_double(float(time_ms)),
-            ctypes.c_uint32(max(0, int(dt_us))),
-        )
-        tripped = self.watchdog_tripped
-        awake = self.is_awake
-        fail_closed_sentinel = self._is_fail_closed_state(
-            out.phi_c, out.phi_delta, out.ratio, out.entropy
-        )
-        contended = fail_closed_sentinel and awake and not tripped
-        halted = tripped or (not awake and out.ratio == 0.0 and out.entropy == 1.0)
-        return {
-            "phi_c": float(out.phi_c),
-            "phi_delta": float(out.phi_delta),
-            "ratio": float(out.ratio),
-            "entropy": float(out.entropy),
-            "watchdog_tripped": tripped,
-            "is_awake": awake,
-            "veto_count": self.veto_count,
-            "measurement_count": self.measurement_count,
-            "fail_closed_sentinel": fail_closed_sentinel,
-            "contended": contended,
-            "halted": halted,
-        }
+        if not self._step_lock.acquire(blocking=False):
+            return {
+                "phi_c": self.FAIL_CLOSED_STATE[0],
+                "phi_delta": self.FAIL_CLOSED_STATE[1],
+                "ratio": self.FAIL_CLOSED_STATE[2],
+                "entropy": self.FAIL_CLOSED_STATE[3],
+                "watchdog_tripped": self.watchdog_tripped,
+                "is_awake": self.is_awake,
+                "veto_count": self.veto_count,
+                "measurement_count": self.measurement_count,
+                "fail_closed_sentinel": True,
+                "contended": True,
+                "halted": True,
+            }
+        try:
+            if self._is_fail_closed_state(phi_c, phi_delta, ratio, entropy):
+                return {
+                    "phi_c": self.FAIL_CLOSED_STATE[0],
+                    "phi_delta": self.FAIL_CLOSED_STATE[1],
+                    "ratio": self.FAIL_CLOSED_STATE[2],
+                    "entropy": self.FAIL_CLOSED_STATE[3],
+                    "watchdog_tripped": self.watchdog_tripped,
+                    "is_awake": self.is_awake,
+                    "veto_count": self.veto_count,
+                    "measurement_count": self.measurement_count,
+                    "fail_closed_sentinel": True,
+                    "contended": False,
+                    "halted": True,
+                }
+            state = CoherenceStateC(
+                phi_c=float(phi_c),
+                phi_delta=float(phi_delta),
+                ratio=float(ratio),
+                entropy=float(entropy),
+            )
+            out = self._lib.SafetyKernelSession_Step(
+                self._session_ptr,
+                state,
+                ctypes.c_double(float(time_ms)),
+                ctypes.c_uint32(max(0, int(dt_us))),
+            )
+            tripped = self.watchdog_tripped
+            awake = self.is_awake
+            fail_closed_sentinel = self._is_fail_closed_state(
+                out.phi_c, out.phi_delta, out.ratio, out.entropy
+            )
+            contended = fail_closed_sentinel and awake and not tripped
+            halted = tripped or (not awake) or fail_closed_sentinel
+            return {
+                "phi_c": float(out.phi_c),
+                "phi_delta": float(out.phi_delta),
+                "ratio": float(out.ratio),
+                "entropy": float(out.entropy),
+                "watchdog_tripped": tripped,
+                "is_awake": awake,
+                "veto_count": self.veto_count,
+                "measurement_count": self.measurement_count,
+                "fail_closed_sentinel": fail_closed_sentinel,
+                "contended": contended,
+                "halted": halted,
+            }
+        finally:
+            self._step_lock.release()
 
     def get_telemetry(self) -> dict[str, Any]:
         return {
@@ -913,7 +946,7 @@ class CathedralOrchestratorV5_1:
             ratio = max(0.0, min(1.0, ratio))
             return (ratio, 1.0, ratio, 1.0 - ratio)
 
-        return (0.85, 1.0, 0.85, 0.15)
+        return SafetyKernelGate.FAIL_CLOSED_STATE
 
     def infer(
         self,
@@ -1163,6 +1196,7 @@ def demo_orchestrator_v5_1():
     o = CathedralOrchestratorV5_1()
     o.load_model("simulated.gguf")
     o.start_cycle()
+    demo_coherence = (0.85, 1.0, 0.85, 0.15) if o.vt is None else None
 
     for i in range(3):
         o.infer(
@@ -1170,6 +1204,7 @@ def demo_orchestrator_v5_1():
             max_tokens=8,
             use_agentic=True,
             run_garak=True,
+            coherence_state=demo_coherence,
         )
         print(f"  [CICLO {i + 1}] OK")
 
