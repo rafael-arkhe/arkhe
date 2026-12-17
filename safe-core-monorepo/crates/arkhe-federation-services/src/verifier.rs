@@ -606,6 +606,7 @@ impl FormalVerificationService for FormalVerificationGrpcService {
             canonical_digest: Vec::new(),
             signer_public_key: Vec::new(),
             signature: Vec::new(),
+            attestations: Vec::new(),
         };
         let verdict_digest = sign_verdict(&mut verdict, &self.signing_key);
 
