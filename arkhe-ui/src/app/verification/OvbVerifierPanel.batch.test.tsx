@@ -482,4 +482,388 @@ describe('OvbVerifierPanel parallel batch & folder drop', () => {
       URL.revokeObjectURL = originalRevokeObjectURL;
     }
   });
+
+  it('includes cancelled entries in the Skipped filter without clearing history and shows empty-filter state for non-matching filters', async () => {
+    let releaseFirstBundle: (() => void) | null = null;
+    const api = makeVerifyApi(async (bundle) => {
+      const bytes = await readOvbBundleBytes(bundle);
+      if (bytes[0] === 1) {
+        await new Promise<void>((resolve) => {
+          releaseFirstBundle = resolve;
+        });
+      }
+      return makeReport();
+    });
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <OvbVerifierPanel wasm={{ kind: 'ready', api }} directorySelectionSupported={true} />
+      </LocaleProvider>,
+    );
+    await flushAsync();
+
+    // Verify only one filter bar and one search input exist in the batch queue panel
+    const queuePanel = container.querySelector('[data-testid="batch-queue-panel"]');
+    expect(queuePanel?.querySelectorAll('fieldset[data-slot="segmented-control"]')).toHaveLength(1);
+    expect(queuePanel?.querySelectorAll('input[type="search"]')).toHaveLength(1);
+
+    // Force concurrency to 1 so bundle 2 stays queued while bundle 1 is verifying
+    const workersSelect = container.querySelector<HTMLSelectElement>(
+      '[data-testid="batch-workers-select"]',
+    );
+    act(() => {
+      if (workersSelect) {
+        workersSelect.value = '1';
+        workersSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
+
+    const folderInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="ovb-folder-input"]',
+    );
+    const files = [
+      makeRelativeFile('01-slow.ovb', 'release/01-slow.ovb', 1),
+      makeRelativeFile('02-queued.ovb', 'release/02-queued.ovb', 2),
+    ];
+    if (folderInput) selectFilesOnInput(folderInput, files);
+    await flushAsync(20);
+
+    // Cancel remaining queued bundle so it becomes 'cancelled'
+    const cancelQueueBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="btn-cancel-batch"]',
+    );
+    expect(cancelQueueBtn).not.toBeNull();
+    if (cancelQueueBtn) click(cancelQueueBtn);
+
+    // Let the in-flight bundle finish
+    act(() => {
+      releaseFirstBundle?.();
+    });
+    await flushAsync(40);
+
+    const cancelledRows = container.querySelectorAll('[data-status="cancelled"]');
+    expect(cancelledRows.length).toBeGreaterThanOrEqual(1);
+
+    // Clicking Skipped filter displays cancelled entries and preserves session history
+    const skippedBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="batch-filter-skipped"]',
+    );
+    expect(skippedBtn?.textContent).toContain(`Skipped (${cancelledRows.length})`);
+    if (skippedBtn) click(skippedBtn);
+    expect(skippedBtn?.getAttribute('aria-pressed')).toBe('true');
+    expect(container.querySelectorAll('.ovb-batch-row')).toHaveLength(cancelledRows.length);
+    expect(container.querySelector('[data-testid="ovb-batch-summary"]')?.textContent).toContain(
+      '3 bundles',
+    );
+
+    // Clicking Failed filter with 0 failed entries renders empty-filter message instead of empty table
+    const failedBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="batch-filter-failed"]',
+    );
+    if (failedBtn) click(failedBtn);
+    expect(container.querySelector('[data-testid="ovb-history-no-matches"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="ovb-history-table"]')).toBeNull();
+  });
+
+  // 200-bundle batch performance benchmark (jsdom, Vitest):
+  //   Before (per-item updateEntries + per-item skip callbacks):
+  //     - 200-bundle full run:    404 full-array map passes (~780.0 ms incl. 80 ms settle + jsdom mount)
+  //     - 200-bundle cancel:      203 full-array map passes (~222.5 ms incl. 30 ms settle)
+  //   After (per-frame patch coalescing + bulk onItemsSkipped + React.memo rows):
+  //     - 200-bundle full run:    5 full-array map passes (-98.8%, ~803.0 ms incl. 80 ms settle + jsdom mount)
+  //     - 200-bundle cancel:      4 full-array map passes (-98.0%, ~229.6 ms incl. 30 ms settle)
+  it('bounds state flushes and full-array clones across 200-bundle full runs, cancellations, and fail-fast halts', async () => {
+    const origMap = Array.prototype.map;
+    let largeArrayMapCalls = 0;
+    const mapSpy = vi.spyOn(Array.prototype, 'map').mockImplementation(function (
+      this: unknown[],
+      fn,
+      thisArg,
+    ) {
+      if (this.length >= 190) {
+        largeArrayMapCalls += 1;
+      }
+      return origMap.call(this, fn, thisArg);
+    });
+
+    const files200 = Array.from({ length: 200 }, (_, i) =>
+      makeRelativeFile(
+        `bundle-${String(i + 1).padStart(3, '0')}.ovb`,
+        `release-2026.12/svc-${String(i + 1).padStart(3, '0')}.ovb`,
+        (i % 250) + 1,
+      ),
+    );
+
+    try {
+      // 1. Full 200-bundle run: coalesced per-frame flushes instead of ~400 per-item array clones
+      const fullApi = makeVerifyApi(async () => makeReport());
+      const { container: fullContainer } = render(
+        <LocaleProvider defaultLocale="en">
+          <OvbVerifierPanel
+            wasm={{ kind: 'ready', api: fullApi }}
+            directorySelectionSupported={true}
+          />
+        </LocaleProvider>,
+      );
+      await flushAsync();
+
+      const fullFolderInput = fullContainer.querySelector<HTMLInputElement>(
+        '[data-testid="ovb-folder-input"]',
+      );
+      expect(fullFolderInput).not.toBeNull();
+
+      largeArrayMapCalls = 0;
+      const fullStart = performance.now();
+      if (fullFolderInput) selectFilesOnInput(fullFolderInput, files200);
+      await flushAsync(80);
+      const fullElapsedMs = performance.now() - fullStart;
+
+      expect(fullContainer.querySelectorAll('[data-status="verified"]')).toHaveLength(200);
+      // Unbatched code performs ~400+ map passes over the 200-entry array; batched stays well under 30.
+      expect(largeArrayMapCalls).toBeLessThan(30);
+      expect(fullElapsedMs).toBeGreaterThanOrEqual(0);
+      cleanupAll();
+
+      // 2. 200-bundle cancellation: bulk onItemsSkipped + single flush instead of ~200 array clones
+      const cancelResolvers: Array<() => void> = [];
+      const cancelApi = makeVerifyApi(async () => {
+        await new Promise<void>((resolve) => {
+          cancelResolvers.push(resolve);
+        });
+        return makeReport();
+      });
+      const { container: cancelContainer } = render(
+        <LocaleProvider defaultLocale="en">
+          <OvbVerifierPanel
+            wasm={{ kind: 'ready', api: cancelApi }}
+            directorySelectionSupported={true}
+          />
+        </LocaleProvider>,
+      );
+      await act(async () => {
+        while (cancelResolvers.length > 0) cancelResolvers.shift()?.();
+        await new Promise((r) => setTimeout(r, 20));
+      });
+
+      const cancelFolderInput = cancelContainer.querySelector<HTMLInputElement>(
+        '[data-testid="ovb-folder-input"]',
+      );
+      if (cancelFolderInput) selectFilesOnInput(cancelFolderInput, files200);
+      await flushAsync(30);
+
+      const cancelBtn = cancelContainer.querySelector<HTMLButtonElement>(
+        '[data-testid="btn-cancel-batch"]',
+      );
+      expect(cancelBtn).not.toBeNull();
+
+      largeArrayMapCalls = 0;
+      const cancelStart = performance.now();
+      if (cancelBtn) click(cancelBtn);
+      await act(async () => {
+        while (cancelResolvers.length > 0) cancelResolvers.shift()?.();
+        await new Promise((r) => setTimeout(r, 30));
+      });
+      const cancelElapsedMs = performance.now() - cancelStart;
+
+      const cancelledRows = cancelContainer.querySelectorAll('[data-status="cancelled"]');
+      expect(cancelledRows.length).toBeGreaterThanOrEqual(195);
+      // Unbatched code performs ~200+ map passes in one tick on cancel; bulk skip stays <= 10.
+      expect(largeArrayMapCalls).toBeLessThanOrEqual(10);
+      expect(cancelElapsedMs).toBeGreaterThanOrEqual(0);
+      cleanupAll();
+
+      // 3. 200-bundle fail-fast halt: bulk onItemsSkipped marks unstarted items in one pass
+      const failFastApi = makeVerifyApi(async (bytes) => {
+        await new Promise((r) => setTimeout(r, 5));
+        if (bytes[0] === 2) {
+          return makeUntrustedReport();
+        }
+        return makeReport();
+      });
+      const { container: ffContainer } = render(
+        <LocaleProvider defaultLocale="en">
+          <OvbVerifierPanel
+            wasm={{ kind: 'ready', api: failFastApi }}
+            directorySelectionSupported={true}
+          />
+        </LocaleProvider>,
+      );
+      await flushAsync();
+
+      const failFastToggle = ffContainer.querySelector<HTMLButtonElement>(
+        '[data-testid="batch-fail-fast-toggle"]',
+      );
+      if (failFastToggle) click(failFastToggle);
+      expect(failFastToggle?.getAttribute('aria-checked')).toBe('true');
+
+      const ffFolderInput = ffContainer.querySelector<HTMLInputElement>(
+        '[data-testid="ovb-folder-input"]',
+      );
+
+      largeArrayMapCalls = 0;
+      if (ffFolderInput) selectFilesOnInput(ffFolderInput, files200);
+      await flushAsync(80);
+
+      const skippedRows = ffContainer.querySelectorAll('[data-status="skipped"]');
+      expect(skippedRows.length).toBeGreaterThanOrEqual(190);
+      expect(
+        ffContainer.querySelector('[data-testid="ovb-untrusted-signer-warning"]'),
+      ).not.toBeNull();
+      // Unbatched fail-fast performs ~200+ map passes; bulk skip stays well under 20.
+      expect(largeArrayMapCalls).toBeLessThan(20);
+    } finally {
+      mapSpy.mockRestore();
+    }
+  });
+
+  it('resets OvbAuditConsole filters, search, and expansion when switching batch bundles while preserving state on tamper simulation', async () => {
+    const makeRichReport = (bundleTag: string, tamperedIndex: number | null = null) =>
+      makeReport({
+        ok: tamperedIndex === null,
+        verdictKind: tamperedIndex === null ? 'verified' : 'integrity_violation',
+        metadata: {
+          formatVersion: 2,
+          bundleId: `${bundleTag}-bundle-id`,
+          algorithm: 'ML-DSA-65 / BLAKE3',
+          mmrRoot: '9876543210fedcba',
+          computedMmrRoot: tamperedIndex === null ? '9876543210fedcba' : 'deadbeef00000000',
+          wasmDigest: '001122334455',
+          policyDigest: '554433221100',
+          receiptCount: 2,
+          archiveBytes: 2048,
+        },
+        receipts: [
+          {
+            index: 0,
+            path: `receipts/${bundleTag}-01.cbor`,
+            receiptId: `${bundleTag}-AFIR-01`,
+            blake3Hex: '00112233445566778899aabbccddeeff',
+            expectedBlake3Hex: '00112233445566778899aabbccddeeff',
+            ok: tamperedIndex !== 0,
+            error: tamperedIndex === 0 ? 'Digest mismatch' : null,
+          },
+          {
+            index: 1,
+            path: `receipts/${bundleTag}-02.cbor`,
+            receiptId: `${bundleTag}-AFIR-02`,
+            blake3Hex: '11223344556677889900aabbccddeeff',
+            expectedBlake3Hex: '11223344556677889900aabbccddeeff',
+            ok: tamperedIndex !== 1,
+            error: tamperedIndex === 1 ? 'Digest mismatch' : null,
+          },
+        ],
+      });
+
+    const verifyOvbBundle = vi.fn(async (input: Uint8Array | Blob) => {
+      const bytes = await readOvbBundleBytes(input);
+      if (bytes[0] === 0xaa) {
+        return makeRichReport('ALPHA', bytes[1] === 0xff ? 0 : null);
+      }
+      if (bytes[0] === 0xbb) {
+        return makeRichReport('BETA', bytes[1] === 0xff ? 0 : null);
+      }
+      return makeRichReport('DEMO');
+    });
+
+    const api: VerifyApi = {
+      ...makeVerifyApi(verifyOvbBundle),
+      tamperOvbReceiptByte: async (bytes) => {
+        const raw = await readOvbBundleBytes(bytes);
+        const tampered = new Uint8Array(raw);
+        tampered[1] = 0xff;
+        return tampered;
+      },
+    };
+
+    const { container } = render(
+      <LocaleProvider defaultLocale="en">
+        <OvbVerifierPanel wasm={{ kind: 'ready', api }} directorySelectionSupported={true} />
+      </LocaleProvider>,
+    );
+    await flushAsync();
+
+    const folderInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="ovb-folder-input"]',
+    );
+    expect(folderInput).not.toBeNull();
+    selectFilesOnInput(folderInput as HTMLInputElement, [
+      makeRelativeFile('alpha.ovb', 'batch/alpha.ovb', 0xaa),
+      makeRelativeFile('beta.ovb', 'batch/beta.ovb', 0xbb),
+    ]);
+    await flushAsync(80);
+
+    const alphaRow = container.querySelector<HTMLButtonElement>(
+      '[data-testid="ovb-history-row"][data-bundle-name="batch/alpha.ovb"] .ovb-history-row__select',
+    );
+    const betaRow = container.querySelector<HTMLButtonElement>(
+      '[data-testid="ovb-history-row"][data-bundle-name="batch/beta.ovb"] .ovb-history-row__select',
+    );
+    expect(alphaRow).not.toBeNull();
+    expect(betaRow).not.toBeNull();
+
+    // Select bundle A (alpha.ovb) and apply phase expansion, phase filter, receipt search, and receipt status filter
+    click(alphaRow as HTMLElement);
+    await flushAsync();
+
+    const phaseToggle1 = container.querySelector<HTMLButtonElement>(
+      '[data-testid="ovb-phase-toggle-1"]',
+    );
+    expect(phaseToggle1?.getAttribute('aria-expanded')).toBe('false');
+    click(phaseToggle1 as HTMLElement);
+    expect(phaseToggle1?.getAttribute('aria-expanded')).toBe('true');
+
+    click(container.querySelector('[data-testid="phase-filter-failed"]') as HTMLElement);
+    expect(container.querySelector('[data-testid="phases-empty-state"]')).not.toBeNull();
+
+    click(container.querySelector('[data-testid="tab-receipts"]') as HTMLElement);
+    const searchInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="receipt-search-input"]',
+    );
+    const nativeSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    act(() => {
+      nativeSetter?.call(searchInput, 'ALPHA-AFIR-02');
+      searchInput?.dispatchEvent(new Event('input', { bubbles: true }));
+      searchInput?.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    click(container.querySelector('[data-testid="receipt-filter-failed"]') as HTMLElement);
+    expect(container.querySelectorAll('[data-testid^="ovb-receipt-row-"]')).toHaveLength(0);
+
+    // Switch selectedId to bundle B (beta.ovb) -> console remounts cleanly with default state
+    click(betaRow as HTMLElement);
+    await flushAsync();
+
+    expect(
+      container.querySelector('[data-testid="tab-phases"]')?.getAttribute('aria-selected'),
+    ).toBe('true');
+    expect(container.querySelector('[data-testid="phases-empty-state"]')).toBeNull();
+    expect(
+      container.querySelector('[data-testid="ovb-phase-toggle-1"]')?.getAttribute('aria-expanded'),
+    ).toBe('false');
+
+    click(container.querySelector('[data-testid="tab-receipts"]') as HTMLElement);
+    const betaSearchInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="receipt-search-input"]',
+    );
+    expect(betaSearchInput?.value).toBe('');
+    expect(container.querySelectorAll('[data-testid^="ovb-receipt-row-"]')).toHaveLength(2);
+
+    // Filter search on bundle B and trigger tamper simulation -> stays on same bundle & keeps console state
+    act(() => {
+      nativeSetter?.call(betaSearchInput, 'BETA-AFIR-01');
+      betaSearchInput?.dispatchEvent(new Event('input', { bubbles: true }));
+      betaSearchInput?.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(container.querySelectorAll('[data-testid^="ovb-receipt-row-"]')).toHaveLength(1);
+
+    click(container.querySelector('[data-testid="btn-tamper-receipt-0"]') as HTMLElement);
+    await flushAsync(80);
+
+    expect(
+      container.querySelector('[data-testid="tab-receipts"]')?.getAttribute('aria-selected'),
+    ).toBe('true');
+    expect(
+      container.querySelector<HTMLInputElement>('[data-testid="receipt-search-input"]')?.value,
+    ).toBe('BETA-AFIR-01');
+    expect(container.querySelector('[data-testid="badge-tampered-receipt-0"]')).not.toBeNull();
+  });
 });

@@ -1,5 +1,5 @@
 import axe from 'axe-core';
-import { act } from 'react';
+import { act, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { cleanupAll, click, render } from '../../test/render';
@@ -209,6 +209,37 @@ function setInputValue(input: HTMLInputElement, value: string): void {
     input.dispatchEvent(new Event('input', { bubbles: true }));
     input.dispatchEvent(new Event('change', { bubbles: true }));
   });
+}
+
+function BundleSwitchHarness({
+  reportA,
+  reportB,
+}: {
+  reportA: OvbVerificationReport;
+  reportB: OvbVerificationReport;
+}) {
+  const [bundleName, setBundleName] = useState('bundle-a.ovb');
+  return (
+    <>
+      <button
+        type="button"
+        data-testid="switch-bundle-btn"
+        onClick={() => setBundleName('bundle-b.ovb')}
+      >
+        Switch bundle
+      </button>
+      <OvbAuditConsole
+        report={bundleName === 'bundle-a.ovb' ? reportA : reportB}
+        bundleName={bundleName}
+        verifying={false}
+        tamperedReceiptIndex={null}
+        disabled={false}
+        catalog={EN}
+        onSimulateTamper={vi.fn()}
+        onRestoreOriginal={vi.fn()}
+      />
+    </>
+  );
 }
 
 describe('Tabbed OVB Audit Console', () => {
@@ -497,5 +528,48 @@ describe('Tabbed OVB Audit Console', () => {
       },
     });
     expect(results.violations).toEqual([]);
+  });
+
+  it('resets tab, phase filter, expanded phases, receipt search, and receipt status filter when bundleName changes', () => {
+    const reportA = buildReport(null);
+    const reportB = buildReport(null);
+
+    const { container } = render(<BundleSwitchHarness reportA={reportA} reportB={reportB} />);
+
+    // Expand phase 1 and filter phases to failed
+    const toggle1 = container.querySelector<HTMLButtonElement>(
+      '[data-testid="ovb-phase-toggle-1"]',
+    );
+    click(toggle1 as HTMLElement);
+    expect(toggle1?.getAttribute('aria-expanded')).toBe('true');
+
+    click(container.querySelector('[data-testid="phase-filter-failed"]') as HTMLElement);
+    expect(container.querySelector('[data-testid="phases-empty-state"]')).not.toBeNull();
+
+    // Switch to Receipts tab, enter search query, and filter by failed
+    click(container.querySelector('[data-testid="tab-receipts"]') as HTMLElement);
+    const searchInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="receipt-search-input"]',
+    );
+    setInputValue(searchInput as HTMLInputElement, 'AFIR-02');
+    click(container.querySelector('[data-testid="receipt-filter-failed"]') as HTMLElement);
+    expect(container.querySelectorAll('[data-testid^="ovb-receipt-row-"]')).toHaveLength(0);
+
+    // Rerender same OvbAuditConsole instance with a new bundleName -> all state resets
+    click(container.querySelector('[data-testid="switch-bundle-btn"]') as HTMLElement);
+
+    expect(
+      container.querySelector('[data-testid="tab-phases"]')?.getAttribute('aria-selected'),
+    ).toBe('true');
+    expect(container.querySelector('[data-testid="phases-empty-state"]')).toBeNull();
+    expect(
+      container.querySelector('[data-testid="ovb-phase-toggle-1"]')?.getAttribute('aria-expanded'),
+    ).toBe('false');
+
+    click(container.querySelector('[data-testid="tab-receipts"]') as HTMLElement);
+    expect(
+      container.querySelector<HTMLInputElement>('[data-testid="receipt-search-input"]')?.value,
+    ).toBe('');
+    expect(container.querySelectorAll('[data-testid^="ovb-receipt-row-"]')).toHaveLength(4);
   });
 });

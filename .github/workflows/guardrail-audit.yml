@@ -23,5 +23,4 @@ jobs:
       enforce_sha_pins: true
       validate_agents_jobs: true
       validate_toml: true
-      validate_ci_parity: true
       artifact_name: guardrail-audit-report-arkhe

@@ -75,7 +75,7 @@ pub const FIPS204_CTX_ARKHE_PQC_V1: &[u8] = b"arkhe-pqc-v1";
 /// Contexto canônico FIPS 204 para derivação e assinatura de identidade (`arkhe-identity`).
 pub const FIPS204_CTX_IDENTITY_V1: &[u8] = b"arkhe-identity-v1";
 
-/// Contexto canônico FIPS 204 para assinaturas `ML-DSA-65` de AID (AGI Identity Descriptor).
+/// Contexto canônico FIPS 204 para assinaturas de envelopes AID (`arkhe-verify-core::aid`).
 pub const FIPS204_CTX_AID_V1: &[u8] = b"arkhe-aid-v1";
 
 /// Canonical registry of NIST FIPS 204 domain-separation contexts accepted
@@ -110,7 +110,7 @@ pub enum Fips204Context {
     ArkhePqcV1,
     /// `b"arkhe-identity-v1"` — assinaturas `ML-DSA-65` de derivação de identidade (`arkhe-identity`).
     IdentityV1,
-    /// `b"arkhe-aid-v1"` — assinaturas `ML-DSA-65` de AID (AGI Identity Descriptor).
+    /// `b"arkhe-aid-v1"` — assinaturas `ML-DSA-65` de envelopes AID (`arkhe-verify-core::aid`).
     AidV1,
 }
 
@@ -544,12 +544,12 @@ mod tests {
 
     #[cfg(feature = "ml-dsa-65")]
     #[test]
-    fn ml_dsa_65_verifies_aid_v1_and_rejects_cross_context() {
-        let (pk, sk) = keygen_ml_dsa_65_from_seed(&[0x61u8; 32]);
+    fn ml_dsa_65_verifies_aid_v1_and_rejects_empty_or_wrong_context() {
+        let (pk, sk) = keygen_ml_dsa_65_from_seed(&[0x91u8; 32]);
         let pk_bytes = pk.to_bytes();
-        let message = b"ARKHE-AID-SIG-v1\0sha256:0123456789abcdef";
+        let message = b"ARKHE-AID-SIG-v1\0sha256:0000000000000000000000000000000000000000000000000000000000000000";
         let sig = sk
-            .sign_deterministic(message, FIPS204_CTX_AID_V1)
+            .sign_deterministic(message, Fips204Context::AidV1.as_bytes())
             .expect("sign aid-v1");
 
         assert_eq!(
@@ -557,12 +557,16 @@ mod tests {
             Ok(())
         );
         assert_eq!(
-            verify_ml_dsa_65_with_context_bytes(message, &sig, &pk_bytes, b"arkhe-aid-v1"),
+            verify_ml_dsa_65_with_context_bytes(message, &sig, &pk_bytes, FIPS204_CTX_AID_V1),
             Ok(())
         );
         assert_eq!(
             verify_ml_dsa_65(message, &sig, &pk_bytes, Fips204Context::AfirV2),
             Err(SignatureError::InvalidSignature)
+        );
+        assert_eq!(
+            verify_ml_dsa_65_with_context_bytes(message, &sig, &pk_bytes, b""),
+            Err(SignatureError::UnregisteredContext)
         );
     }
 

@@ -6,11 +6,13 @@ import type {
   VerifyWorkerResponse,
 } from './verify-protocol';
 import {
+  type BatchItemOutcome,
   clampWorkerPoolConcurrency,
   createVerifyWorkerPool,
   createWorkerVerifyApi,
   defaultWorkerPoolConcurrency,
   MAX_WORKER_POOL_SIZE,
+  runBatchWithVerifier,
   type WorkerLike,
 } from './verify-worker-pool';
 
@@ -512,6 +514,160 @@ describe('VerifyWorkerPool', () => {
     await expect(p2).resolves.toMatchObject({ ok: true });
 
     pool.dispose();
+  });
+
+  it('dispatches all skipped outcomes in a single onItemsSkipped call on cancel and fail-fast', async () => {
+    const items = Array.from({ length: 12 }, (_, i) => ({
+      path: `release/bundle-${i + 1}.ovb`,
+      loadBytes: async () => new Uint8Array([i + 1]),
+    }));
+
+    // 1. Mid-flight cancellation
+    const controller = new AbortController();
+    const cancelResolvers: Array<() => void> = [];
+    const cancelCompleted: BatchItemOutcome[] = [];
+    const cancelSkippedBatches: BatchItemOutcome[][] = [];
+
+    const cancelPromise = runBatchWithVerifier(
+      items,
+      async () => {
+        await new Promise<void>((resolve) => {
+          cancelResolvers.push(resolve);
+        });
+        return makeReport(true);
+      },
+      {
+        concurrency: 2,
+        signal: controller.signal,
+        onItemComplete: (outcome) => {
+          cancelCompleted.push(outcome);
+        },
+        onItemsSkipped: (outcomes) => {
+          cancelSkippedBatches.push(outcomes);
+        },
+      },
+    );
+
+    await flushAsync();
+    expect(cancelResolvers).toHaveLength(2);
+    controller.abort();
+    while (cancelResolvers.length > 0) {
+      cancelResolvers.shift()?.();
+    }
+
+    const cancelSummary = await cancelPromise;
+    expect(cancelSummary.cancelled).toBe(true);
+    expect(cancelSkippedBatches).toHaveLength(1);
+    expect(cancelSkippedBatches[0]).toHaveLength(10);
+    expect(
+      cancelSkippedBatches[0].every((o) => o.status === 'skipped' && o.skipReason === 'cancelled'),
+    ).toBe(true);
+    expect(cancelCompleted.every((o) => o.status !== 'skipped')).toBe(true);
+    expect(cancelCompleted).toHaveLength(2);
+
+    // 2. Pre-aborted signal
+    const preAborted = new AbortController();
+    preAborted.abort();
+    const preSkippedBatches: BatchItemOutcome[][] = [];
+    const preCompleted: BatchItemOutcome[] = [];
+    const preSummary = await runBatchWithVerifier(items, async () => makeReport(true), {
+      concurrency: 2,
+      signal: preAborted.signal,
+      onItemComplete: (outcome) => preCompleted.push(outcome),
+      onItemsSkipped: (outcomes) => preSkippedBatches.push(outcomes),
+    });
+    expect(preSummary.cancelled).toBe(true);
+    expect(preSkippedBatches).toHaveLength(1);
+    expect(preSkippedBatches[0]).toHaveLength(12);
+    expect(preCompleted).toHaveLength(0);
+
+    // 3. Fail-fast halt
+    const failFastCompleted: BatchItemOutcome[] = [];
+    const failFastSkippedBatches: BatchItemOutcome[][] = [];
+    const failFastResolvers: Array<() => void> = [];
+    const failFastPromise = runBatchWithVerifier(
+      items,
+      async (bytes) => {
+        await new Promise<void>((resolve) => {
+          failFastResolvers.push(resolve);
+        });
+        return makeReport(bytes[0] !== 2);
+      },
+      {
+        concurrency: 2,
+        failFast: true,
+        onItemComplete: (outcome) => {
+          failFastCompleted.push(outcome);
+        },
+        onItemsSkipped: (outcomes) => {
+          failFastSkippedBatches.push(outcomes);
+        },
+      },
+    );
+    await flushAsync();
+    expect(failFastResolvers).toHaveLength(2);
+    // Resolve failing item (index 1) first while item 0 is still in flight
+    failFastResolvers[1]?.();
+    await flushAsync();
+    failFastResolvers[0]?.();
+
+    const failFastSummary = await failFastPromise;
+    expect(failFastSummary.haltedByFailFast).toBe(true);
+    expect(failFastSkippedBatches).toHaveLength(1);
+    expect(failFastSkippedBatches[0]).toHaveLength(10);
+    expect(
+      failFastSkippedBatches[0].every(
+        (o) => o.status === 'skipped' && o.skipReason === 'fail-fast',
+      ),
+    ).toBe(true);
+    expect(failFastCompleted.every((o) => o.status !== 'skipped')).toBe(true);
+    expect(failFastCompleted).toHaveLength(2);
+  });
+
+  it('falls back to per-item onItemComplete for skipped outcomes when onItemsSkipped is omitted', async () => {
+    const items = Array.from({ length: 6 }, (_, i) => ({
+      path: `release/bundle-${i + 1}.ovb`,
+      loadBytes: async () => new Uint8Array([i + 1]),
+    }));
+
+    // 1. Cancel fallback
+    const controller = new AbortController();
+    const cancelOutcomes: BatchItemOutcome[] = [];
+    const resolvers: Array<() => void> = [];
+    const cancelPromise = runBatchWithVerifier(
+      items,
+      async () => {
+        await new Promise<void>((resolve) => {
+          resolvers.push(resolve);
+        });
+        return makeReport(true);
+      },
+      {
+        concurrency: 1,
+        signal: controller.signal,
+        onItemComplete: (outcome) => cancelOutcomes.push(outcome),
+      },
+    );
+    await flushAsync();
+    controller.abort();
+    while (resolvers.length > 0) {
+      resolvers.shift()?.();
+    }
+    await cancelPromise;
+    expect(
+      cancelOutcomes.filter((o) => o.status === 'skipped' && o.skipReason === 'cancelled'),
+    ).toHaveLength(5);
+
+    // 2. Fail-fast fallback
+    const failFastOutcomes: BatchItemOutcome[] = [];
+    await runBatchWithVerifier(items, async (bytes) => makeReport(bytes[0] !== 1), {
+      concurrency: 1,
+      failFast: true,
+      onItemComplete: (outcome) => failFastOutcomes.push(outcome),
+    });
+    expect(
+      failFastOutcomes.filter((o) => o.status === 'skipped' && o.skipReason === 'fail-fast'),
+    ).toHaveLength(5);
   });
 });
 
