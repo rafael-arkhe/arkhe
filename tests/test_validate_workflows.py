@@ -557,9 +557,7 @@ def test_extract_checkout_path_handles_static_and_dynamic_inputs() -> None:
         is None
     )
     assert mod.extract_checkout_path({"uses": "actions/checkout@v4"}) is None
-    assert (
-        mod.extract_checkout_path({"uses": "actions/checkout@v4", "with": {"path": "."}}) is None
-    )
+    assert mod.extract_checkout_path({"uses": "actions/checkout@v4", "with": {"path": "."}}) is None
     assert (
         mod.extract_checkout_path({"uses": "actions/checkout@v4", "with": {"path": "../escape"}})
         is None

@@ -936,8 +936,7 @@ def _is_under_checkout_path(rel_path: str, checkout_paths: set[str]) -> bool:
     if not normalized:
         return False
     return any(
-        normalized == prefix or normalized.startswith(f"{prefix}/")
-        for prefix in checkout_paths
+        normalized == prefix or normalized.startswith(f"{prefix}/") for prefix in checkout_paths
     )
 
 
