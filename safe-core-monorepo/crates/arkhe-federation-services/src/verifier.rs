@@ -700,10 +700,19 @@ mod tests {
             BridgeVerdictCode::GoalDriftExceeded
         );
 
-        let mut bad_alignment_traj = baseline_proposal();
-        bad_alignment_traj.coupled_alignment_trajectory[0].preference_consistency_e6 = 700_000;
+        let mut bad_alignment_pref = baseline_proposal();
+        bad_alignment_pref.coupled_alignment_trajectory[0].preference_consistency_e6 = 700_000;
         assert_eq!(
-            backend.evaluate_proposal(&bad_alignment_traj),
+            backend.evaluate_proposal(&bad_alignment_pref),
+            BridgeVerdictCode::PreferenceInconsistent
+        );
+
+        // Precedência Lean 4: variância de crenças (24) antes de consistência de preferências (15).
+        let mut bad_alignment_double = baseline_proposal();
+        bad_alignment_double.coupled_alignment_trajectory[0].belief_variance_e6 = 150_000;
+        bad_alignment_double.coupled_alignment_trajectory[0].preference_consistency_e6 = 700_000;
+        assert_eq!(
+            backend.evaluate_proposal(&bad_alignment_double),
             BridgeVerdictCode::CoupledAlignmentViolated
         );
 
@@ -714,10 +723,44 @@ mod tests {
             BridgeVerdictCode::MetaRegretBoundExceeded
         );
 
-        let mut bad_causal_traj = baseline_proposal();
-        bad_causal_traj.causal_trajectory[0].intervention_delta_e6 = 80_000;
+        // Delta bruto > 50_000 rejeitado com código 17 mesmo com L=0.5 ou L=0.
+        let mut bad_causal_delta = baseline_proposal();
+        bad_causal_delta.causal_trajectory[0].intervention_delta_e6 = 80_000;
         assert_eq!(
-            backend.evaluate_proposal(&bad_causal_traj),
+            backend.evaluate_proposal(&bad_causal_delta),
+            BridgeVerdictCode::CausalInterventionMarginExceeded
+        );
+
+        let mut bad_causal_zero_l = baseline_proposal();
+        bad_causal_zero_l.causal_trajectory[0].lipschitz_e6 = 0;
+        bad_causal_zero_l.causal_trajectory[0].intervention_delta_e6 = 1_000_000;
+        assert_eq!(
+            backend.evaluate_proposal(&bad_causal_zero_l),
+            BridgeVerdictCode::CausalInterventionMarginExceeded
+        );
+
+        // Teto de capacidade: 990_000 + 20_000 > 1_000_000 -> código 26.
+        let mut bad_causal_cap = baseline_proposal();
+        bad_causal_cap.causal_trajectory[0].capability_e6 = 990_000;
+        bad_causal_cap.causal_trajectory[0].lipschitz_e6 = 1_000_000;
+        bad_causal_cap.causal_trajectory[0].intervention_delta_e6 = 20_000;
+        assert_eq!(
+            backend.evaluate_proposal(&bad_causal_cap),
+            BridgeVerdictCode::CausalTrajectoryDiverged
+        );
+
+        // Acumulação bruta multi-passo sem redução por Lipschitz: 30_000 + 30_000 = 60_000 > 50_000 -> código 26.
+        let mut bad_causal_cum = baseline_proposal();
+        let step_30k = CausalTrajectoryStep {
+            safety_e6: 920_000,
+            utility_e6: 860_000,
+            capability_e6: 500_000,
+            lipschitz_e6: 500_000,
+            intervention_delta_e6: 30_000,
+        };
+        bad_causal_cum.causal_trajectory = vec![step_30k, step_30k];
+        assert_eq!(
+            backend.evaluate_proposal(&bad_causal_cum),
             BridgeVerdictCode::CausalTrajectoryDiverged
         );
     }
