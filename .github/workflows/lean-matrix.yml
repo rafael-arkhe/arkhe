@@ -224,13 +224,14 @@ jobs:
           set -euo pipefail
           python3 "${GITHUB_WORKSPACE}/tools/scripts/audit_lean_soundness.py" --package .
 
-      - name: Verify AGIEVM seams parity against canonical arkhe-chain manifest
+      - name: Verify AGIEVM seams parity against canonical arkhe-chain manifest and DistributedCommitProtocol
         if: matrix.path == 'lean-ethereum'
         working-directory: ${{ github.workspace }}
         env:
           ARKHE_CHAIN_MANIFEST_SHA256: d78cc0bc0009c82dd9143f3bdb147c6216d24d192c1b40a22e04a3fd32be5e54
         run: |
           set -euo pipefail
+          (cd lean-ethereum && lake build DistributedCommitProtocol)
           python3 tools/scripts/check_agievm_seams_parity.py \
             --manifest lean-ethereum/agievm_manifest.json \
             --expected-manifest-sha256 "${ARKHE_CHAIN_MANIFEST_SHA256}"

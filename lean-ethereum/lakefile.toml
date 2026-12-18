@@ -1,5 +1,5 @@
 name = "ethereum_lean"
-defaultTargets = ["Ethereum", "AgievmSeams"]
+defaultTargets = ["Ethereum", "AgievmSeams", "DistributedCommitProtocol"]
 
 # std-only: no Mathlib dependency, so `lake build` needs no network and
 # type-checks with just the pinned Lean toolchain (see lean-toolchain).
@@ -9,3 +9,6 @@ name = "Ethereum"
 
 [[lean_lib]]
 name = "AgievmSeams"
+
+[[lean_lib]]
+name = "DistributedCommitProtocol"
