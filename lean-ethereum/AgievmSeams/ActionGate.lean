@@ -952,4 +952,298 @@ example :
     mkRejectedReceipt .REJECTED_UNREGISTERED_CLAIM 4 := by
   decide
 
+-- ============================================================================
+-- Seam S7, conjunção `S3 && S7 -> E_EXEC` e curto-circuito `G0-G4 -> G_FAIL`
+-- ============================================================================
+
+/-- Estado terminal do pipeline AGIEVM com Seam S7:
+    - `E_EXEC`: execução liberada exclusivamente sob conjunção `S3 && S7`.
+    - `G_FAIL`: estado terminal fail-closed de curto-circuito com `chat_calls = 0`. -/
+inductive ExecutionState where
+  | E_EXEC
+  | G_FAIL
+  deriving Repr, DecidableEq, BEq
+
+/-- Estado de verificação do Seam S7 (`ISeamS7.verifySeamS7`). -/
+structure SeamS7Check where
+  configured : Bool
+  approved : Bool
+  seamDigest : String
+  deriving Repr, DecidableEq, BEq
+
+/-- Resultado booleano dos portões de entrada `G0` a `G4` antes da conjunção `S3 && S7`. -/
+structure GatesG0G4 where
+  g0Ok : Bool
+  g1Ok : Bool
+  g2Ok : Bool
+  g3Ok : Bool
+  g4Ok : Bool
+  g0Cause : ReasonCode := .REJECTED_UNAUTHORIZED_SIGNER
+  g1Cause : ReasonCode := .REJECTED_INVALID_SIGNATURE
+  g2Cause : ReasonCode := .REJECTED_SAFETY_PLANE
+  g3Cause : ReasonCode := .REJECTED_POLICY_VIOLATION
+  g4Cause : ReasonCode := .REJECTED_INSUFFICIENT_EVIDENCE
+  deriving Repr, DecidableEq, BEq
+
+/-- Recibo formal com estado terminal (`E_EXEC` ou `G_FAIL`) e causa raiz preservada. -/
+structure SeamS7GateReceipt where
+  terminalState : ExecutionState
+  approved : Bool
+  reasonCode : ReasonCode
+  causeCode : ReasonCode
+  chat_calls : Nat
+  lastNonce : Nat
+  windowActionCount : Nat
+  seamDigest : Option String
+  answer : Option Answer
+  deriving Repr, DecidableEq, BEq
+
+/-- Avalia o Seam S7 em modo estritamente fail-closed (`ISeamS7.verifySeamS7`). -/
+def checkSeamS7 (s7 : SeamS7Check) : Bool × ReasonCode :=
+  if !s7.configured then
+    (false, .REJECTED_SEAM_S7_MISSING)
+  else if !s7.approved then
+    (false, .REJECTED_SEAM_S7_FAILED)
+  else
+    (true, .APPROVED)
+
+/-- Predicado de conjunção lógica `S3 && S7 -> E_EXEC`. -/
+def s3AndS7Conjunction (s3Ok : Bool) (s7 : SeamS7Check) : Bool :=
+  s3Ok && (checkSeamS7 s7).1
+
+/-- Constrói recibo terminal de curto-circuito `G_FAIL` com `chat_calls = 0` e `lastNonce` preservado. -/
+def mkGFailReceipt
+    (causeCode : ReasonCode)
+    (prevNonce : Nat)
+    (windowActionCount : Nat := 0) : SeamS7GateReceipt :=
+  { terminalState := .G_FAIL
+    approved := false
+    reasonCode := .G_FAIL
+    causeCode := causeCode
+    chat_calls := 0
+    lastNonce := prevNonce
+    windowActionCount := windowActionCount
+    seamDigest := none
+    answer := none }
+
+/-- Avalia os portões `G0` a `G4` em ordem fail-closed. -/
+def checkGatesG0G4 (gates : GatesG0G4) : Bool × ReasonCode :=
+  if !gates.g0Ok then
+    (false, gates.g0Cause)
+  else if !gates.g1Ok then
+    (false, gates.g1Cause)
+  else if !gates.g2Ok then
+    (false, gates.g2Cause)
+  else if !gates.g3Ok then
+    (false, gates.g3Cause)
+  else if !gates.g4Ok then
+    (false, gates.g4Cause)
+  else
+    (true, .APPROVED)
+
+/-- Pipeline completo com portões `G0-G4`, verificação determinística `S3` e `Seam S7`.
+    Somente atinge `E_EXEC` (`chat_calls = 1`) quando `G0-G4` passam e a conjunção
+    `S3 && S7` é verdadeira; qualquer falha faz curto-circuito para `G_FAIL` (`chat_calls = 0`). -/
+def executeActionWithSeamS7
+    (registry : ModelRegistry)
+    (safetyPlane : SafetyPlane)
+    (prevNonce : Nat)
+    (gates : GatesG0G4)
+    (s3Verified : Bool)
+    (s7 : SeamS7Check)
+    (req : ActionRequest) : SeamS7GateReceipt :=
+  let (gatesOk, gateCause) := checkGatesG0G4 gates
+  if !gatesOk then
+    mkGFailReceipt gateCause prevNonce safetyPlane.window_action_count
+  else
+    let base := executeAction registry safetyPlane prevNonce req
+    if !base.approved then
+      mkGFailReceipt base.reasonCode prevNonce base.windowActionCount
+    else if !s3Verified then
+      mkGFailReceipt .REJECTED_INDETERMINATE prevNonce base.windowActionCount
+    else
+      let (s7Ok, s7Reason) := checkSeamS7 s7
+      if !s7Ok then
+        mkGFailReceipt s7Reason prevNonce base.windowActionCount
+      else
+        { terminalState := .E_EXEC
+          approved := true
+          reasonCode := .APPROVED
+          causeCode := .APPROVED
+          chat_calls := base.chat_calls
+          lastNonce := base.lastNonce
+          windowActionCount := base.windowActionCount
+          seamDigest := some s7.seamDigest
+          answer := base.answer }
+
+/-- Lema auxiliar: `checkSeamS7` aprova se e somente se `configured = true ∧ approved = true`. -/
+theorem checkSeamS7_ok_iff (s7 : SeamS7Check) :
+    (checkSeamS7 s7).1 = true ↔ s7.configured = true ∧ s7.approved = true := by
+  unfold checkSeamS7
+  cases s7 with
+  | mk configured approved digest =>
+    cases configured <;> cases approved <;> simp
+
+/-- Lema auxiliar: a conjunção `s3AndS7Conjunction` vale se e somente se `S3` e `S7` valem simultaneamente. -/
+theorem s3AndS7Conjunction_iff (s3Ok : Bool) (s7 : SeamS7Check) :
+    s3AndS7Conjunction s3Ok s7 = true ↔ s3Ok = true ∧ s7.configured = true ∧ s7.approved = true := by
+  unfold s3AndS7Conjunction
+  rw [Bool.and_eq_true, checkSeamS7_ok_iff]
+
+/-- Teorema central do Seam S7 (Guardrail 1):
+    Alcançar o estado `E_EXEC` exige obrigatoriamente a conjunção lógica `S3 && S7`
+    (`s3Verified = true`, `s7.configured = true`, `s7.approved = true`), garantindo
+    exatamente 1 chamada `chat_calls = 1` e aprovação canônica `APPROVED`. -/
+theorem seamS7_requires_s3_and_s7_for_e_exec
+    (registry : ModelRegistry)
+    (safetyPlane : SafetyPlane)
+    (prevNonce : Nat)
+    (gates : GatesG0G4)
+    (s3Verified : Bool)
+    (s7 : SeamS7Check)
+    (req : ActionRequest)
+    (h_exec : (executeActionWithSeamS7 registry safetyPlane prevNonce gates s3Verified s7 req).terminalState = .E_EXEC) :
+    let r := executeActionWithSeamS7 registry safetyPlane prevNonce gates s3Verified s7 req
+    s3AndS7Conjunction s3Verified s7 = true ∧
+    s3Verified = true ∧
+    s7.configured = true ∧
+    s7.approved = true ∧
+    r.approved = true ∧
+    r.reasonCode = .APPROVED ∧
+    r.chat_calls = 1 := by
+  unfold executeActionWithSeamS7 at h_exec ⊢
+  dsimp only at h_exec ⊢
+  cases h_g : (checkGatesG0G4 gates).1 with
+  | false =>
+    simp [h_g, mkGFailReceipt] at h_exec
+  | true =>
+    simp only [h_g, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h_exec ⊢
+    cases h_base : (executeAction registry safetyPlane prevNonce req).approved with
+    | false =>
+      simp [h_base, mkGFailReceipt] at h_exec
+    | true =>
+      have h_single := executeAction_approved_implies_single_chat_call registry safetyPlane prevNonce req h_base
+      simp only [h_base, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h_exec ⊢
+      cases h_s3 : s3Verified with
+      | false =>
+        simp [h_s3, mkGFailReceipt] at h_exec
+      | true =>
+        simp only [h_s3, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h_exec ⊢
+        cases h_s7 : (checkSeamS7 s7).1 with
+        | false =>
+          simp [h_s7, mkGFailReceipt] at h_exec
+        | true =>
+          have h_s7_parts := (checkSeamS7_ok_iff s7).mp h_s7
+          have h_conj : s3AndS7Conjunction true s7 = true := by
+            simp [s3AndS7Conjunction, h_s7]
+          simp [h_conj, h_s7_parts.1, h_s7_parts.2, h_single.2.1]
+
+/-- Contrapositiva fail-closed: se `S3 && S7` for falso, `executeActionWithSeamS7` faz
+    curto-circuito para `G_FAIL` com `chat_calls = 0`, `lastNonce = prevNonce` e `answer = none`. -/
+theorem seamS7_false_conjunction_short_circuits_to_g_fail
+    (registry : ModelRegistry)
+    (safetyPlane : SafetyPlane)
+    (prevNonce : Nat)
+    (gates : GatesG0G4)
+    (s3Verified : Bool)
+    (s7 : SeamS7Check)
+    (req : ActionRequest)
+    (h_false : s3AndS7Conjunction s3Verified s7 = false) :
+    let r := executeActionWithSeamS7 registry safetyPlane prevNonce gates s3Verified s7 req
+    r.terminalState = .G_FAIL ∧
+    r.reasonCode = .G_FAIL ∧
+    r.approved = false ∧
+    r.chat_calls = 0 ∧
+    r.lastNonce = prevNonce ∧
+    r.answer = none := by
+  unfold s3AndS7Conjunction at h_false
+  unfold executeActionWithSeamS7
+  dsimp only
+  cases h_g : (checkGatesG0G4 gates).1 with
+  | false =>
+    simp [mkGFailReceipt]
+  | true =>
+    simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+    cases h_base : (executeAction registry safetyPlane prevNonce req).approved with
+    | false =>
+      simp [mkGFailReceipt]
+    | true =>
+      simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+      cases h_s3 : s3Verified with
+      | false =>
+        simp [mkGFailReceipt]
+      | true =>
+        simp only [h_s3, Bool.true_and] at h_false
+        simp [h_false, mkGFailReceipt]
+
+/-- Teorema de curto-circuito `G0-G4 -> G_FAIL` (Guardrail 1):
+    Qualquer falha em qualquer um dos portões `G0`, `G1`, `G2`, `G3` ou `G4` faz
+    curto-circuito imediato para o estado terminal `G_FAIL` com `chat_calls = 0`,
+    `lastNonce = prevNonce` e `answer = none`. -/
+theorem gates_g0_g4_short_circuit_to_g_fail
+    (registry : ModelRegistry)
+    (safetyPlane : SafetyPlane)
+    (prevNonce : Nat)
+    (gates : GatesG0G4)
+    (s3Verified : Bool)
+    (s7 : SeamS7Check)
+    (req : ActionRequest)
+    (h_fail :
+      gates.g0Ok = false ∨ gates.g1Ok = false ∨ gates.g2Ok = false ∨
+      gates.g3Ok = false ∨ gates.g4Ok = false) :
+    let r := executeActionWithSeamS7 registry safetyPlane prevNonce gates s3Verified s7 req
+    r.terminalState = .G_FAIL ∧
+    r.reasonCode = .G_FAIL ∧
+    r.approved = false ∧
+    r.chat_calls = 0 ∧
+    r.lastNonce = prevNonce ∧
+    r.answer = none := by
+  have h_gates_false : (checkGatesG0G4 gates).1 = false := by
+    unfold checkGatesG0G4
+    rcases h_fail with h0 | h1 | h2 | h3 | h4
+    · simp [h0]
+    · cases gates.g0Ok <;> simp [h1]
+    · cases gates.g0Ok <;> cases gates.g1Ok <;> simp [h2]
+    · cases gates.g0Ok <;> cases gates.g1Ok <;> cases gates.g2Ok <;> simp [h3]
+    · cases gates.g0Ok <;> cases gates.g1Ok <;> cases gates.g2Ok <;> cases gates.g3Ok <;> simp [h4]
+  unfold executeActionWithSeamS7
+  simp [h_gates_false, mkGFailReceipt]
+
+private def allGatesPass : GatesG0G4 :=
+  { g0Ok := true, g1Ok := true, g2Ok := true, g3Ok := true, g4Ok := true }
+
+private def validSeamS7 : SeamS7Check :=
+  { configured := true, approved := true, seamDigest := "s7-digest-ok" }
+
+-- Conjunção válida S3 && S7 -> E_EXEC com chat_calls = 1
+example :
+    let r := executeActionWithSeamS7 gateSampleRegistry gateSamplePlane 4 allGatesPass true validSeamS7 gateValidRequest
+    r.terminalState = .E_EXEC ∧ r.approved = true ∧ r.reasonCode = .APPROVED ∧ r.chat_calls = 1 ∧
+    r.seamDigest = some "s7-digest-ok" := by
+  decide
+
+-- Seam S7 ausente -> G_FAIL com causa REJECTED_SEAM_S7_MISSING e chat_calls = 0
+example :
+    let r := executeActionWithSeamS7 gateSampleRegistry gateSamplePlane 4 allGatesPass true
+      { configured := false, approved := false, seamDigest := "" } gateValidRequest
+    r.terminalState = .G_FAIL ∧ r.reasonCode = .G_FAIL ∧ r.causeCode = .REJECTED_SEAM_S7_MISSING ∧
+    r.chat_calls = 0 ∧ r.lastNonce = 4 := by
+  decide
+
+-- Seam S7 rejeitado -> G_FAIL com causa REJECTED_SEAM_S7_FAILED e chat_calls = 0
+example :
+    let r := executeActionWithSeamS7 gateSampleRegistry gateSamplePlane 4 allGatesPass true
+      { configured := true, approved := false, seamDigest := "" } gateValidRequest
+    r.terminalState = .G_FAIL ∧ r.reasonCode = .G_FAIL ∧ r.causeCode = .REJECTED_SEAM_S7_FAILED ∧
+    r.chat_calls = 0 ∧ r.lastNonce = 4 := by
+  decide
+
+-- Falha em G0..G4 -> curto-circuito imediato para G_FAIL com chat_calls = 0
+example :
+    let r := executeActionWithSeamS7 gateSampleRegistry gateSamplePlane 4
+      { allGatesPass with g3Ok := false } true validSeamS7 gateValidRequest
+    r.terminalState = .G_FAIL ∧ r.reasonCode = .G_FAIL ∧ r.causeCode = .REJECTED_POLICY_VIOLATION ∧
+    r.chat_calls = 0 ∧ r.lastNonce = 4 := by
+  decide
+
 end AgievmSeams

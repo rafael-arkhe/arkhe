@@ -130,6 +130,15 @@ theorem ReasonCode.axiomaticInvariant_isBlocking :
 theorem ReasonCode.seamS6Unavailable_isBlocking :
     ReasonCode.REJECTED_SEAM_S6_UNAVAILABLE.isBlocking = true := rfl
 
+/-- `G_FAIL` é estritamente bloqueante (estado terminal de curto-circuito fail-closed). -/
+theorem ReasonCode.gFail_isBlocking : ReasonCode.G_FAIL.isBlocking = true := rfl
+
+/-- `REJECTED_SEAM_S7_MISSING` é estritamente bloqueante. -/
+theorem ReasonCode.seamS7Missing_isBlocking : ReasonCode.REJECTED_SEAM_S7_MISSING.isBlocking = true := rfl
+
+/-- `REJECTED_SEAM_S7_FAILED` é estritamente bloqueante. -/
+theorem ReasonCode.seamS7Failed_isBlocking : ReasonCode.REJECTED_SEAM_S7_FAILED.isBlocking = true := rfl
+
 example : ReasonCode.SAFETY_HOLD.isBlocking = true := by decide
 example : ReasonCode.REJECTED_WARDEN_QUORUM_REQUIRED.isBlocking = true := by decide
 example : ReasonCode.REJECTED_GUARDIAN_ROLE_UNAUTHORIZED.isBlocking = true := by decide
@@ -142,6 +151,9 @@ example : ReasonCode.APPROVED.isApproved = true := by decide
 example : ReasonCode.APPROVED.isBlocking = false := by decide
 example : ReasonCode.SAFETY_VETO.isBlocking = true := by decide
 example : ReasonCode.REJECTED_INDETERMINATE.isBlocking = true := by decide
+example : ReasonCode.G_FAIL.isBlocking = true := by decide
+example : ReasonCode.REJECTED_SEAM_S7_MISSING.isBlocking = true := by decide
+example : ReasonCode.REJECTED_SEAM_S7_FAILED.isBlocking = true := by decide
 example : ReasonCode.AUTHORIZED_FOR_INTEGRATION.isIntegrationAuthorized = true := by decide
 example : ReasonCode.REJECTED_HIGH_S_SIGNATURE.isBlocking = true := by decide
 example : ReasonCode.REJECTED_MISSING_TEE_ATTESTATION.isBlocking = true := by decide
@@ -153,8 +165,5 @@ example : ReasonCode.REJECTED_IDENTITY_EXPIRED.isBlocking = true := by decide
 example : ReasonCode.REJECTED_IDENTITY_REVOKED.isBlocking = true := by decide
 example : ReasonCode.REJECTED_UNAUTHORIZED_ISSUER.isBlocking = true := by decide
 example : ReasonCode.REJECTED_IDENTITY_POLICY_MISMATCH.isBlocking = true := by decide
-example : ReasonCode.G_FAIL.isBlocking = true := by decide
-example : ReasonCode.REJECTED_SEAM_S7_MISSING.isBlocking = true := by decide
-example : ReasonCode.REJECTED_SEAM_S7_FAILED.isBlocking = true := by decide
 
 end AgievmSeams

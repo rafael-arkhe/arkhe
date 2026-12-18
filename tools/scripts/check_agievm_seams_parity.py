@@ -208,9 +208,7 @@ def parse_solidity_decision_reason_codes(reason_codes_sol_path: Path) -> list[st
     """Extrai os códigos de decisão canônicos de `ReasonCodes.sol` (excluindo `PROOF_SCHEME_*` e `SCHEME_*`)."""
     cleaned = strip_solidity_comments(reason_codes_sol_path.read_text(encoding="utf-8"))
     all_consts = SOL_REASON_CODE_RE.findall(cleaned)
-    decision_codes = [
-        name for name in all_consts if not name.startswith(SOL_NON_DECISION_PREFIXES)
-    ]
+    decision_codes = [name for name in all_consts if not name.startswith(SOL_NON_DECISION_PREFIXES)]
     if not decision_codes:
         raise ValueError(f"nenhum código de decisão encontrado em {reason_codes_sol_path}")
     return decision_codes
@@ -283,9 +281,7 @@ def check_live_arkhe_chain_parity(
 
             for code in sol_codes:
                 if code not in manifest_set:
-                    errors.append(
-                        f"{rc_sol}: código Solidity ausente no manifesto pinado: {code}"
-                    )
+                    errors.append(f"{rc_sol}: código Solidity ausente no manifesto pinado: {code}")
                 if code not in lean_set:
                     errors.append(
                         f"{rc_sol}: código Solidity ausente em AgievmSeams/ReasonCodes.lean: {code}"
@@ -412,7 +408,9 @@ def check_parity(
 
     for req_code in (*required_claim_codes, *required_g0_codes):
         if req_code not in expected_codes:
-            errors.append(f"{manifest_path}: código obrigatório ausente em `reason_codes`: {req_code}")
+            errors.append(
+                f"{manifest_path}: código obrigatório ausente em `reason_codes`: {req_code}"
+            )
 
     reason_codes_path = seams_dir / "ReasonCodes.lean"
     chat_model_path = seams_dir / "ChatModel.lean"
@@ -527,7 +525,8 @@ def check_parity(
 
         if (
             _extract_top_level_block(
-                sp_source, r"^theorem\s+SafetyPlane\.unregistered_claim_returns_rejected_unregistered_claim\b"
+                sp_source,
+                r"^theorem\s+SafetyPlane\.unregistered_claim_returns_rejected_unregistered_claim\b",
             )
             is None
         ):
@@ -675,8 +674,14 @@ def check_parity(
 
         # Teoremas obrigatórios de precedência G0, alegações AEGIS e M1 SAFETY_VETO.
         for thm_name, required_tokens in (
-            ("g0_rejection_blocks_execution", ("verifyIdentityG0", "chat_calls = 0", "answer = none")),
-            ("g0_consume_rejection_blocks_chat", ("consumeIdentityG0", "chat_calls = 0", "answer = none")),
+            (
+                "g0_rejection_blocks_execution",
+                ("verifyIdentityG0", "chat_calls = 0", "answer = none"),
+            ),
+            (
+                "g0_consume_rejection_blocks_chat",
+                ("consumeIdentityG0", "chat_calls = 0", "answer = none"),
+            ),
             (
                 "unregistered_claim_blocks_execution",
                 (".REJECTED_UNREGISTERED_CLAIM", "chat_calls = 0", "answer = none"),

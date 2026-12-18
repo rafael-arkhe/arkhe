@@ -6,7 +6,7 @@
 //! por avaliador fixado ou dry-run isolado sem efeitos colaterais em `arkhe-agent-vm`,
 //! e [`arkhe_rsi::Registry`] para registrar propostas RSI atestadas antes da Camada 2.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -966,8 +966,12 @@ impl CognitiveStage {
             flat_plan.steps.into_iter().map(|s| s.text).collect()
         };
 
-        // 4. Verifica cada passo planejado via `PromptSafetyVerifier`.
+        // 4. Verifica cada passo planejado via `PromptSafetyVerifier` (deduplicando passos idênticos).
+        let mut verified_steps: HashSet<&str> = HashSet::new();
         for (idx, step) in planned_steps.iter().enumerate() {
+            if verified_steps.contains(step.as_str()) {
+                continue;
+            }
             if let SafetyVerdict::Rejected(reason) =
                 self.prompt_verifier.verify("planned_step", step).await
             {
@@ -975,6 +979,7 @@ impl CognitiveStage {
                     "passo planejado #{idx} bloqueado por detecção de prompt injection: {reason}"
                 )));
             }
+            verified_steps.insert(step.as_str());
         }
 
         let plan_summary = format!(

@@ -590,6 +590,7 @@ export interface MessageCatalog {
         readonly targetAppendOption: (profileName: string) => string;
         readonly targetCreateOption: string;
         readonly targetReadonlyHint: (presetName: string) => string;
+        readonly targetSessionReadonlyHint: (profileName: string) => string;
         readonly profileNameLabel: string;
         readonly profileNamePlaceholder: string;
         readonly profileNameRequiredError: string;
@@ -958,6 +959,9 @@ export interface MessageCatalog {
       readonly importButton: string;
       readonly importInputAriaLabel: string;
       readonly newProfileButton: string;
+      readonly sessionSectionTitle: string;
+      readonly sessionReadOnlyNotice: string;
+      readonly dismissButton: string;
       readonly builtInSectionTitle: string;
       readonly readOnlyBadge: string;
       readonly inspectJsonButton: string;
@@ -1033,6 +1037,7 @@ export interface MessageCatalog {
     };
     readonly view: {
       readonly readOnlyNotice: string;
+      readonly sessionReadOnlyNotice: string;
       readonly duplicateButton: string;
       readonly duplicateProfileName: (profileName: string) => string;
     };

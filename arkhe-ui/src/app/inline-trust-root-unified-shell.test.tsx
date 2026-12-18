@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { cleanupAll, click, render } from '../../test/render';
 import { EN } from '../i18n/en';
-import { VALID_SAMPLE_ATTESTATION_JSON } from './sample-fixtures';
+import { VALID_SAMPLE_ATTESTATION_JSON, VALID_SAMPLE_TRUST_ROOT_JSON } from './sample-fixtures';
 import {
   DEFAULT_PRESET_ID,
   DEV_LOCAL_PRESET_ID,
@@ -933,14 +933,21 @@ describe('Legacy trust root draft state & report exports', () => {
     const ovbStatusLoading = container.querySelector<HTMLElement>(
       '[data-testid="ovb-active-trust-root-status"]',
     );
-    const legacyStatusLoading = container.querySelector<HTMLElement>(
-      '[data-testid="legacy-active-trust-root-status"]',
-    );
     expect(ovbStatusLoading?.textContent).toBe(EN.trustRoots.summaryBar.validating);
     expect(ovbStatusLoading?.className).toContain('ovb-pill--pending');
     expect(ovbStatusLoading?.className).not.toContain('ovb-pill--verified');
+
+    const legacyTabLoading = container.querySelector<HTMLButtonElement>(
+      '[data-testid="nav-tab-legacy-json"]',
+    );
+    const ovbTabLoading = container.querySelector<HTMLButtonElement>('[data-testid="nav-tab-ovb"]');
+    click(legacyTabLoading as HTMLButtonElement);
+    const legacyStatusLoading = container.querySelector<HTMLElement>(
+      '[data-testid="legacy-active-trust-root-status"]',
+    );
     expect(legacyStatusLoading?.textContent).toBe(EN.trustRoots.summaryBar.validating);
     expect(legacyStatusLoading?.className).not.toContain('ovb-pill--verified');
+    click(ovbTabLoading as HTMLButtonElement);
 
     // Allow dynamic import('../verify-adapter') in useWasmVerifier to invoke mockLoadVerify
     await flushMicrotasks();
@@ -958,11 +965,12 @@ describe('Legacy trust root draft state & report exports', () => {
     const ovbStatusValid = container.querySelector<HTMLElement>(
       '[data-testid="ovb-active-trust-root-status"]',
     );
+    expect(ovbStatusValid?.textContent).toBe(EN.trustRoots.summaryBar.validKeys(3));
+    expect(ovbStatusValid?.className).toContain('ovb-pill--verified');
+    click(legacyTabLoading as HTMLButtonElement);
     const legacyStatusValid = container.querySelector<HTMLElement>(
       '[data-testid="legacy-active-trust-root-status"]',
     );
-    expect(ovbStatusValid?.textContent).toBe(EN.trustRoots.summaryBar.validKeys(3));
-    expect(ovbStatusValid?.className).toContain('ovb-pill--verified');
     expect(legacyStatusValid?.textContent).toBe(EN.trustRoots.summaryBar.validKeys(3));
     expect(legacyStatusValid?.className).toContain('ovb-pill--verified');
     expect(mockValidateTrustRoot).toHaveBeenCalledTimes(1);
@@ -984,12 +992,16 @@ describe('Legacy trust root draft state & report exports', () => {
     const failedOvbStatus = failedContainer.querySelector<HTMLElement>(
       '[data-testid="ovb-active-trust-root-status"]',
     );
-    const failedLegacyStatus = failedContainer.querySelector<HTMLElement>(
-      '[data-testid="legacy-active-trust-root-status"]',
-    );
     expect(failedOvbStatus?.textContent).toBe(EN.trustRoots.summaryBar.unverified);
     expect(failedOvbStatus?.className).toContain('ovb-pill--warning');
     expect(failedOvbStatus?.className).not.toContain('ovb-pill--verified');
+    const failedLegacyTab = failedContainer.querySelector<HTMLButtonElement>(
+      '[data-testid="nav-tab-legacy-json"]',
+    );
+    click(failedLegacyTab as HTMLButtonElement);
+    const failedLegacyStatus = failedContainer.querySelector<HTMLElement>(
+      '[data-testid="legacy-active-trust-root-status"]',
+    );
     expect(failedLegacyStatus?.textContent).toBe(EN.trustRoots.summaryBar.unverified);
     expect(failedLegacyStatus?.className).not.toContain('ovb-pill--verified');
     cleanupAll();
@@ -1050,4 +1062,174 @@ describe('Legacy trust root draft state & report exports', () => {
     expect(malformedStatus?.className).toContain('ovb-pill--error');
     expect(malformedStatus?.className).not.toContain('ovb-pill--verified');
   });
+
+  it.each([
+    { shellName: 'Web App', Shell: App },
+    { shellName: 'DesktopApp', Shell: DesktopApp },
+  ])(
+    'binds LegacyAttestationPanel to TrustRootProvider on $shellName for file drop, file removal, bundle drop, and Load Sample',
+    async ({ Shell }) => {
+      const { container } = render(
+        <LocaleProvider defaultLocale="en">
+          <ThemeProvider>
+            <LiveAnnouncerProvider>
+              <Shell />
+            </LiveAnnouncerProvider>
+          </ThemeProvider>
+        </LocaleProvider>,
+      );
+
+      await flushMicrotasks();
+
+      const legacyTab = container.querySelector<HTMLButtonElement>(
+        '[data-testid="nav-tab-legacy-json"]',
+      );
+      expect(legacyTab).not.toBeNull();
+      click(legacyTab as HTMLButtonElement);
+      await flushMicrotasks();
+
+      const legacySection = container.querySelector<HTMLElement>('.ovb-legacy');
+      expect(legacySection).not.toBeNull();
+
+      // Initially active profile is Official Arkhe and Verify is enabled
+      expect(
+        container.querySelector('[data-testid="legacy-active-trust-root-name"]')?.textContent,
+      ).toBe(EN.trustRoots.presets.officialName);
+      const submitBtn = legacySection?.querySelector<HTMLButtonElement>('button[type="submit"]');
+      expect(submitBtn).not.toBeNull();
+      expect(submitBtn?.disabled).toBe(false);
+
+      // 1. Drop a custom trust-root JSON file -> activates session profile and updates ActiveTrustRootStrip
+      const fileInput = legacySection?.querySelector<HTMLInputElement>('input[type="file"]');
+      expect(fileInput).not.toBeNull();
+
+      const droppedTrustRootFile = new File([customTrustRootJson], 'partner-legacy-root.json', {
+        type: 'application/json',
+      });
+      Object.defineProperty(droppedTrustRootFile, 'text', {
+        value: () => Promise.resolve(customTrustRootJson),
+      });
+
+      await act(async () => {
+        Object.defineProperty(fileInput, 'files', {
+          value: [droppedTrustRootFile],
+          configurable: true,
+        });
+        fileInput?.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await flushMicrotasks();
+
+      expect(
+        container.querySelector('[data-testid="legacy-active-trust-root-name"]')?.textContent,
+      ).toBe('partner-legacy-root.json');
+      expect(
+        container.querySelector('[data-testid="legacy-active-trust-root-session-badge"]')
+          ?.textContent,
+      ).toBe(EN.trustRoots.summaryBar.sessionOnlyBadge);
+      expect(
+        container.querySelector('[data-testid="legacy-active-trust-root-promote-btn"]'),
+      ).not.toBeNull();
+      expect(
+        container.querySelector('[data-testid="legacy-active-trust-root-switch-back-btn"]'),
+      ).not.toBeNull();
+
+      // Verify passes the dropped trust root to api.verifyAttestation
+      mockVerifyAttestation.mockClear();
+      click(submitBtn as HTMLButtonElement);
+      await flushMicrotasks();
+      expect(mockVerifyAttestation).toHaveBeenCalledTimes(1);
+      expect(mockVerifyAttestation).toHaveBeenCalledWith(
+        VALID_SAMPLE_ATTESTATION_JSON,
+        customTrustRootJson,
+      );
+
+      // 2. Remove the dropped trust-root file -> restores previous profile and keeps Verify enabled
+      const removeRootBtn = legacySection?.querySelector<HTMLButtonElement>(
+        `button[aria-label="${EN.app.attestationForm.removeFileAriaLabel('partner-legacy-root.json')}"]`,
+      );
+      expect(removeRootBtn).not.toBeNull();
+      click(removeRootBtn as HTMLButtonElement);
+      await flushMicrotasks();
+
+      expect(
+        container.querySelector('[data-testid="legacy-active-trust-root-name"]')?.textContent,
+      ).toBe(EN.trustRoots.presets.officialName);
+      expect(
+        container.querySelector('[data-testid="legacy-active-trust-root-session-badge"]'),
+      ).toBeNull();
+      expect(submitBtn?.disabled).toBe(false);
+
+      mockVerifyAttestation.mockClear();
+      click(submitBtn as HTMLButtonElement);
+      await flushMicrotasks();
+      expect(mockVerifyAttestation).toHaveBeenCalledWith(
+        VALID_SAMPLE_ATTESTATION_JSON,
+        OFFICIAL_RELEASE_TRUST_ROOT_JSON,
+      );
+
+      // 3. Click Load Sample -> switches ActiveTrustRootStrip to dev-local preset and matches VALID_SAMPLE_TRUST_ROOT_JSON
+      const loadSampleBtn = Array.from(
+        legacySection?.querySelectorAll<HTMLButtonElement>('button') ?? [],
+      ).find((btn) => btn.textContent?.trim() === EN.app.attestationForm.loadSampleButton);
+      expect(loadSampleBtn).not.toBeNull();
+      mockVerifyAttestation.mockClear();
+      click(loadSampleBtn as HTMLButtonElement);
+      await flushMicrotasks();
+
+      expect(
+        container.querySelector('[data-testid="legacy-active-trust-root-name"]')?.textContent,
+      ).toBe(EN.trustRoots.presets.devLocalName);
+      expect(mockVerifyAttestation).toHaveBeenCalledWith(
+        VALID_SAMPLE_ATTESTATION_JSON,
+        VALID_SAMPLE_TRUST_ROOT_JSON,
+      );
+      expect(
+        legacySection
+          ?.querySelector('[data-testid="legacy-attestation-report"]')
+          ?.getAttribute('data-stale'),
+      ).toBeNull();
+
+      // 4. Drop and remove a combined bundle file -> activates session profile and reverts to dev-local on removal
+      const bundlePayload = JSON.stringify({
+        attestation: JSON.parse(VALID_SAMPLE_ATTESTATION_JSON) as unknown,
+        trust_root: JSON.parse(customTrustRootJson) as unknown,
+      });
+      const droppedBundleFile = new File([bundlePayload], 'partner-bundle.json', {
+        type: 'application/json',
+      });
+      Object.defineProperty(droppedBundleFile, 'text', {
+        value: () => Promise.resolve(bundlePayload),
+      });
+
+      await act(async () => {
+        Object.defineProperty(fileInput, 'files', {
+          value: [droppedBundleFile],
+          configurable: true,
+        });
+        fileInput?.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await flushMicrotasks();
+
+      expect(
+        container.querySelector('[data-testid="legacy-active-trust-root-name"]')?.textContent,
+      ).toBe('partner-bundle.json');
+      expect(
+        container.querySelector('[data-testid="legacy-active-trust-root-session-badge"]'),
+      ).not.toBeNull();
+
+      const removeBundleBtn = legacySection?.querySelector<HTMLButtonElement>(
+        `button[aria-label="${EN.app.attestationForm.removeFileAriaLabel('partner-bundle.json')}"]`,
+      );
+      expect(removeBundleBtn).not.toBeNull();
+      click(removeBundleBtn as HTMLButtonElement);
+      await flushMicrotasks();
+
+      expect(
+        container.querySelector('[data-testid="legacy-active-trust-root-name"]')?.textContent,
+      ).toBe(EN.trustRoots.presets.devLocalName);
+      expect(
+        container.querySelector('[data-testid="legacy-active-trust-root-session-badge"]'),
+      ).toBeNull();
+    },
+  );
 });
