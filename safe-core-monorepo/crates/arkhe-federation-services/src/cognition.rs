@@ -103,6 +103,9 @@ impl CognitionService for CognitionGrpcService {
     ) -> Result<Response<ProposeResponse>, Status> {
         let started = Instant::now();
         let peer_id = validate_request_peer_identity(&request, &self.allowed_peers)?;
+        if let Some(q) = &self.quarantine_state {
+            q.check_not_quarantined("cognition")?;
+        }
         let req = request.into_inner();
 
         if let Err(err) = ensure_protocol_version(&req.protocol_version) {
@@ -179,6 +182,16 @@ impl CognitionService for CognitionGrpcService {
             ..Default::default()
         };
         let proposal_digest = sign_proposal(&mut proposal, &self.signing_key);
+
+        if let Some(q) = &self.quarantine_state {
+            q.emit_audit_record(
+                "cognition",
+                "proposal_emitted",
+                &hex::encode(intent_digest),
+                intent_digest.to_vec(),
+                &format!("proposal_id={}", proposal.proposal_id),
+            )?;
+        }
 
         tracing::info!(
             event = "cognition.proposal_emitted",

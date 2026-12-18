@@ -1,11 +1,17 @@
 //! Estado de quarentena em rede L10 e escrita durável de trilha correlacionada (`CorrelatedAuditRecord`).
 
 use arkhe_federation_proto::{
-    CoherenceReport, CorrelatedAuditRecord, FederationQuarantineService, NetworkQuarantineOrder,
-    QuarantineAck,
+    ensure_protocol_version, sign_correlated_audit_record, sign_quarantine_ack,
+    validate_request_peer_identity, verify_quarantine_order_any_trusted, CoherenceReport,
+    CorrelatedAuditRecord, FederationQuarantineService, NetworkQuarantineOrder, QuarantineAck,
+    PROTOCOL_VERSION,
 };
+use chrono::Utc;
 use ed25519_dalek::{SigningKey, VerifyingKey};
-use std::path::PathBuf;
+use serde_json::{json, Value};
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 use tonic::{Request, Response, Status};
 
@@ -21,24 +27,57 @@ pub struct NdjsonCorrelatedAuditWriter {
 }
 
 impl NdjsonCorrelatedAuditWriter {
-    /// Abre ou cria o arquivo NDJSON de auditoria correlacionada, retomando `sequence` e `prev_hash`.
+    /// Abre ou cria o arquivo NDJSON de auditoria correlacionada, retomando `logical_clock` e `prev_hash`.
     pub fn open(
         path: PathBuf,
         hub_id: String,
         region_id: String,
         signing_key: SigningKey,
     ) -> Result<Self, String> {
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent).map_err(|e| {
+                    format!(
+                        "FAIL_CLOSED: failed to create correlated audit directory '{}': {e}",
+                        parent.display()
+                    )
+                })?;
+            }
+        }
+        OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .map_err(|e| {
+                format!(
+                    "FAIL_CLOSED: failed to open correlated audit log '{}': {e}",
+                    path.display()
+                )
+            })?;
+
+        let existing = read_correlated_audit_log(&path)?;
+        let mut sequence = 0u64;
+        let mut prev_hash = vec![0u8; 32];
+        for rec in existing {
+            if rec.instance_id == hub_id {
+                sequence = sequence.max(rec.logical_clock);
+                if rec.canonical_digest.len() == 32 {
+                    prev_hash = rec.canonical_digest;
+                }
+            }
+        }
+
         Ok(Self {
             path,
             hub_id,
             region_id,
             signing_key,
-            sequence: 0,
-            prev_hash: Vec::new(),
+            sequence,
+            prev_hash,
         })
     }
 
-    /// Persiste um registro correlacionado assinado e retorna o registro emitido.
+    /// Persiste um registro correlacionado assinado com `sync_data` e retorna o registro emitido.
     pub fn append_event(
         &mut self,
         service_name: &str,
@@ -47,9 +86,157 @@ impl NdjsonCorrelatedAuditWriter {
         subject_digest: Vec<u8>,
         detail: &str,
     ) -> Result<CorrelatedAuditRecord, String> {
-        let _ = (service_name, event_kind, trace_id, subject_digest, detail);
-        Err("FAIL_CLOSED: NdjsonCorrelatedAuditWriter::append_event not yet implemented".into())
+        let next_clock = self.sequence.saturating_add(1);
+        let payload_digest = blake3::hash(detail.as_bytes()).as_bytes().to_vec();
+        let error_code = if event_kind.contains("quarantined") || event_kind.contains("rejected") {
+            detail.to_string()
+        } else {
+            String::new()
+        };
+
+        let mut record = CorrelatedAuditRecord {
+            protocol_version: PROTOCOL_VERSION.to_string(),
+            instance_id: self.hub_id.clone(),
+            region_id: self.region_id.clone(),
+            correlation_id: trace_id.to_string(),
+            logical_clock: next_clock,
+            source_component: service_name.to_string(),
+            stage: event_kind.to_string(),
+            intent_digest: subject_digest,
+            error_code,
+            payload_digest,
+            prev_hash: self.prev_hash.clone(),
+            canonical_digest: Vec::new(),
+            signer_public_key: Vec::new(),
+            signature: Vec::new(),
+        };
+        let digest = sign_correlated_audit_record(&mut record, &self.signing_key);
+
+        let line = json!({
+            "protocol_version": record.protocol_version,
+            "instance_id": record.instance_id,
+            "region_id": record.region_id,
+            "correlation_id": record.correlation_id,
+            "logical_clock": record.logical_clock,
+            "source_component": record.source_component,
+            "stage": record.stage,
+            "intent_digest_hex": hex::encode(&record.intent_digest),
+            "error_code": record.error_code,
+            "payload_digest_hex": hex::encode(&record.payload_digest),
+            "prev_hash_hex": hex::encode(&record.prev_hash),
+            "canonical_digest_hex": hex::encode(&record.canonical_digest),
+            "signer_public_key_hex": hex::encode(&record.signer_public_key),
+            "signature_hex": hex::encode(&record.signature),
+        });
+        let mut serialized = serde_json::to_string(&line)
+            .map_err(|e| format!("FAIL_CLOSED: failed to serialize CorrelatedAuditRecord: {e}"))?;
+        serialized.push('\n');
+
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)
+            .map_err(|e| {
+                format!(
+                    "FAIL_CLOSED: failed to open correlated audit log '{}': {e}",
+                    self.path.display()
+                )
+            })?;
+        file.write_all(serialized.as_bytes()).map_err(|e| {
+            format!(
+                "FAIL_CLOSED: failed to write correlated audit log '{}': {e}",
+                self.path.display()
+            )
+        })?;
+        file.sync_data().map_err(|e| {
+            format!(
+                "FAIL_CLOSED: failed to fsync correlated audit log '{}': {e}",
+                self.path.display()
+            )
+        })?;
+
+        self.sequence = next_clock;
+        self.prev_hash = digest.to_vec();
+        Ok(record)
     }
+
+    /// Caminho do arquivo NDJSON durável.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+/// Lê todos os registros [`CorrelatedAuditRecord`] de um arquivo NDJSON compatível com L10.
+pub fn read_correlated_audit_log(path: &Path) -> Result<Vec<CorrelatedAuditRecord>, String> {
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let content = std::fs::read_to_string(path).map_err(|e| {
+        format!(
+            "FAIL_CLOSED: failed to read correlated audit log '{}': {e}",
+            path.display()
+        )
+    })?;
+    let mut records = Vec::new();
+    for (idx, line) in content.lines().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let val: Value = serde_json::from_str(trimmed).map_err(|e| {
+            format!(
+                "FAIL_CLOSED: invalid JSON in correlated audit log line {}: {e}",
+                idx + 1
+            )
+        })?;
+        let get_str = |k: &str| -> Result<String, String> {
+            val.get(k)
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned)
+                .ok_or_else(|| {
+                    format!(
+                        "FAIL_CLOSED: missing string field '{k}' in audit log line {}",
+                        idx + 1
+                    )
+                })
+        };
+        let get_hex = |k: &str| -> Result<Vec<u8>, String> {
+            let s = get_str(k)?;
+            hex::decode(&s).map_err(|e| {
+                format!(
+                    "FAIL_CLOSED: invalid hex field '{k}' in audit log line {}: {e}",
+                    idx + 1
+                )
+            })
+        };
+        let logical_clock = val
+            .get("logical_clock")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| {
+                format!(
+                    "FAIL_CLOSED: missing u64 'logical_clock' in audit log line {}",
+                    idx + 1
+                )
+            })?;
+        records.push(CorrelatedAuditRecord {
+            protocol_version: get_str("protocol_version")?,
+            instance_id: get_str("instance_id")?,
+            region_id: get_str("region_id")?,
+            correlation_id: get_str("correlation_id")?,
+            logical_clock,
+            source_component: get_str("source_component")?,
+            stage: get_str("stage")?,
+            intent_digest: get_hex("intent_digest_hex")?,
+            error_code: get_str("error_code")?,
+            payload_digest: get_hex("payload_digest_hex")?,
+            prev_hash: get_hex("prev_hash_hex")?,
+            canonical_digest: get_hex("canonical_digest_hex")?,
+            signer_public_key: get_hex("signer_public_key_hex")?,
+            signature: get_hex("signature_hex")?,
+        });
+    }
+    Ok(records)
 }
 
 /// Estado compartilhado de quarentena L10 e auditoria correlacionada para os serviços gRPC da federação.
@@ -101,9 +288,63 @@ impl L10QuarantineState {
 
     /// Carrega configuração L10 a partir de variáveis de ambiente (`ARKHE_TRUSTED_QUARANTINE_KEYS_HEX`,
     /// `ARKHE_CORRELATED_AUDIT_PATH`, `ARKHE_NODE_ID`, `ARKHE_REGION_ID`).
-    pub fn from_env(default_node_id: &str, signing_key: SigningKey) -> Result<Option<Arc<Self>>, String> {
-        let _ = (default_node_id, signing_key);
-        Ok(None)
+    ///
+    /// Retorna `Ok(None)` quando nenhuma variável L10 estiver definida. Caso uma esteja definida,
+    /// valida todas as entradas em modo fail-closed.
+    pub fn from_env(
+        default_node_id: &str,
+        signing_key: SigningKey,
+    ) -> Result<Option<Arc<Self>>, String> {
+        let keys_raw = std::env::var("ARKHE_TRUSTED_QUARANTINE_KEYS_HEX")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
+        let audit_path_raw = std::env::var("ARKHE_CORRELATED_AUDIT_PATH")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
+
+        if keys_raw.is_none() && audit_path_raw.is_none() {
+            return Ok(None);
+        }
+
+        let keys_csv = keys_raw.ok_or_else(|| {
+            "FAIL_CLOSED: ARKHE_CORRELATED_AUDIT_PATH requires ARKHE_TRUSTED_QUARANTINE_KEYS_HEX"
+                .to_string()
+        })?;
+        let mut trusted = Vec::new();
+        for entry in keys_csv.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            let bytes = hex::decode(entry).map_err(|e| {
+                format!("FAIL_CLOSED: invalid hex in ARKHE_TRUSTED_QUARANTINE_KEYS_HEX: {e}")
+            })?;
+            let arr: [u8; 32] = bytes.try_into().map_err(|_| {
+                "FAIL_CLOSED: ARKHE_TRUSTED_QUARANTINE_KEYS_HEX entries must be 32-byte Ed25519 keys"
+                    .to_string()
+            })?;
+            let vk = VerifyingKey::from_bytes(&arr).map_err(|e| {
+                format!(
+                    "FAIL_CLOSED: invalid Ed25519 key in ARKHE_TRUSTED_QUARANTINE_KEYS_HEX: {e}"
+                )
+            })?;
+            trusted.push(vk);
+        }
+
+        let node_id = std::env::var("ARKHE_NODE_ID")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| default_node_id.to_string());
+        let region_id = std::env::var("ARKHE_REGION_ID")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| "default".to_string());
+
+        let mut state = Self::new(node_id, region_id, signing_key, trusted)?;
+        if let Some(path) = audit_path_raw {
+            state = state.with_audit_path(PathBuf::from(path))?;
+        }
+        Ok(Some(Arc::new(state)))
     }
 
     /// Retorna `true` se uma ordem de quarentena L10 estiver ativa neste serviço.
@@ -118,27 +359,81 @@ impl L10QuarantineState {
     /// Retorna cópia da ordem de quarentena ativa, se houver.
     #[must_use]
     pub fn active_order(&self) -> Option<NetworkQuarantineOrder> {
-        self.active_order.read().ok().and_then(|guard| guard.clone())
+        self.active_order
+            .read()
+            .ok()
+            .and_then(|guard| guard.clone())
     }
 
-    /// Verifica e aplica uma `NetworkQuarantineOrder` assinada, emitindo `QuarantineAck` assinado.
-    pub fn apply_order(
-        &self,
-        order: NetworkQuarantineOrder,
-    ) -> Result<QuarantineAck, Status> {
-        let _ = order;
-        Err(Status::unimplemented(
-            "FAIL_CLOSED: L10QuarantineState::apply_order not yet implemented",
-        ))
+    /// Verifica e aplica uma `NetworkQuarantineOrder` assinada, emitindo `QuarantineAck` assinado
+    /// e registrando na trilha correlacionada.
+    #[allow(clippy::result_large_err)]
+    pub fn apply_order(&self, order: NetworkQuarantineOrder) -> Result<QuarantineAck, Status> {
+        ensure_protocol_version(&order.protocol_version)
+            .map_err(|err| Status::failed_precondition(format!("FAIL_CLOSED: {err}")))?;
+
+        let (order_digest, _signer) =
+            verify_quarantine_order_any_trusted(&order, &self.trusted_quarantine_keys)
+                .map_err(|err| Status::permission_denied(format!("FAIL_CLOSED: {err}")))?;
+
+        let order_id = order.order_id.clone();
+        let reason = order.reason.clone();
+        {
+            let mut guard = self
+                .active_order
+                .write()
+                .map_err(|_| Status::internal("FAIL_CLOSED: quarantine state lock poisoned"))?;
+            *guard = Some(order);
+        }
+
+        self.emit_audit_record(
+            "federation_quarantine",
+            "quarantine_applied",
+            &order_id,
+            order_digest.to_vec(),
+            &reason,
+        )?;
+
+        let mut ack = QuarantineAck {
+            protocol_version: PROTOCOL_VERSION.to_string(),
+            hub_id: self.node_id.clone(),
+            region_id: self.region_id.clone(),
+            order_id,
+            quarantine_active: true,
+            acked_at_unix: Utc::now().timestamp(),
+            signer_public_key: Vec::new(),
+            signature: Vec::new(),
+        };
+        sign_quarantine_ack(&mut ack, &self.signing_key);
+        Ok(ack)
     }
 
     /// Falha fechado com `Status::failed_precondition` quando o nó está sob quarentena L10.
+    #[allow(clippy::result_large_err)]
     pub fn check_not_quarantined(&self, service_name: &str) -> Result<(), Status> {
-        let _ = service_name;
+        let guard = self
+            .active_order
+            .read()
+            .map_err(|_| Status::internal("FAIL_CLOSED: quarantine state lock poisoned"))?;
+        if let Some(order) = guard.as_ref() {
+            let detail = format!(
+                "FAIL_CLOSED: NETWORK_QUARANTINED: service={} order_id={} reason={}",
+                service_name, order.order_id, order.reason
+            );
+            let _ = self.emit_audit_record(
+                service_name,
+                "rejected_quarantined",
+                &order.order_id,
+                order.canonical_digest.clone(),
+                &detail,
+            );
+            return Err(Status::failed_precondition(detail));
+        }
         Ok(())
     }
 
     /// Emite um `CorrelatedAuditRecord` durável quando o sink de auditoria está configurado.
+    #[allow(clippy::result_large_err)]
     pub fn emit_audit_record(
         &self,
         service_name: &str,
@@ -147,7 +442,15 @@ impl L10QuarantineState {
         subject_digest: Vec<u8>,
         detail: &str,
     ) -> Result<(), Status> {
-        let _ = (service_name, event_kind, trace_id, subject_digest, detail);
+        let Some(writer_lock) = &self.audit_writer else {
+            return Ok(());
+        };
+        let mut writer = writer_lock.lock().map_err(|_| {
+            Status::internal("FAIL_CLOSED: AUDIT_SINK_FAILED: audit writer lock poisoned")
+        })?;
+        writer
+            .append_event(service_name, event_kind, trace_id, subject_digest, detail)
+            .map_err(|err| Status::internal(format!("FAIL_CLOSED: AUDIT_SINK_FAILED: {err}")))?;
         Ok(())
     }
 }
@@ -191,9 +494,15 @@ impl FederationQuarantineService for FederationQuarantineGrpcService {
         &self,
         request: Request<NetworkQuarantineOrder>,
     ) -> Result<Response<QuarantineAck>, Status> {
-        let _ = (&self.allowed_peers, request);
-        Err(Status::unimplemented(
-            "FAIL_CLOSED: propagate_quarantine not yet implemented",
-        ))
+        let peer_id = validate_request_peer_identity(&request, &self.allowed_peers)?;
+        let order = request.into_inner();
+        let ack = self.state.apply_order(order)?;
+        tracing::warn!(
+            event = "federation_quarantine.applied",
+            peer = %peer_id,
+            node_id = %ack.hub_id,
+            order_id = %ack.order_id,
+        );
+        Ok(Response::new(ack))
     }
 }

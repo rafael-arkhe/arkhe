@@ -12,8 +12,10 @@ use arkhe_agi_lean_bridge::{
 };
 use arkhe_federation_proto::{
     ensure_protocol_version, sign_verdict, validate_request_peer_identity, verify_proposal,
-    verify_work_intent, AgiVerdictCode as ProtoVerdictCode, CognitiveProposal, FormalVerdict,
-    FormalVerificationService, VerifyProposalRequest, VerifyProposalResponse, PROTOCOL_VERSION,
+    verify_work_intent, AgiVerdictCode as ProtoVerdictCode, CognitiveProposal,
+    CommitVerdictRequest, CommitVerdictResponse, FormalVerdict, FormalVerificationService,
+    ProposeVerdictRequest, ProposeVerdictResponse, VerifyProposalRequest, VerifyProposalResponse,
+    PROTOCOL_VERSION,
 };
 use chrono::Utc;
 use ed25519_dalek::{SigningKey, VerifyingKey};
@@ -616,6 +618,9 @@ impl FormalVerificationService for FormalVerificationGrpcService {
     ) -> Result<Response<VerifyProposalResponse>, Status> {
         let started = Instant::now();
         let peer_id = validate_request_peer_identity(&request, &self.allowed_peers)?;
+        if let Some(q) = &self.quarantine_state {
+            q.check_not_quarantined("verifier")?;
+        }
         let req = request.into_inner();
 
         if let Err(err) = ensure_protocol_version(&req.protocol_version) {
@@ -665,8 +670,19 @@ impl FormalVerificationService for FormalVerificationGrpcService {
             signer_public_key: Vec::new(),
             signature: Vec::new(),
             attestations: Vec::new(),
+            logical_clock: None,
         };
         let verdict_digest = sign_verdict(&mut verdict, &self.signing_key);
+
+        if let Some(q) = &self.quarantine_state {
+            q.emit_audit_record(
+                "verifier",
+                "verdict_emitted",
+                &hex::encode(intent_digest),
+                intent_digest.to_vec(),
+                &format!("verdict_id={} approved={}", verdict.verdict_id, approved),
+            )?;
+        }
 
         tracing::info!(
             event = "verifier.verdict_emitted",
@@ -683,6 +699,32 @@ impl FormalVerificationService for FormalVerificationGrpcService {
             protocol_version: PROTOCOL_VERSION.to_string(),
             verdict: Some(verdict),
         }))
+    }
+
+    async fn propose_verdict(
+        &self,
+        request: Request<ProposeVerdictRequest>,
+    ) -> Result<Response<ProposeVerdictResponse>, Status> {
+        let _peer_id = validate_request_peer_identity(&request, &self.allowed_peers)?;
+        if let Some(q) = &self.quarantine_state {
+            q.check_not_quarantined("verifier")?;
+        }
+        Err(Status::unimplemented(
+            "FAIL_CLOSED: two-phase propose_verdict not configured on single-node verifier",
+        ))
+    }
+
+    async fn commit_verdict(
+        &self,
+        request: Request<CommitVerdictRequest>,
+    ) -> Result<Response<CommitVerdictResponse>, Status> {
+        let _peer_id = validate_request_peer_identity(&request, &self.allowed_peers)?;
+        if let Some(q) = &self.quarantine_state {
+            q.check_not_quarantined("verifier")?;
+        }
+        Err(Status::unimplemented(
+            "FAIL_CLOSED: two-phase commit_verdict not configured on single-node verifier",
+        ))
     }
 }
 
