@@ -54,11 +54,11 @@ export function TrustSignerDialog({
   onCopy,
 }: TrustSignerDialogProps) {
   const m = catalog.app.ovb.trustSignerModal;
-  const isReadonlyProfile = activeProfile.readonly;
+  const isReadonlyPreset = activeProfile.readonly;
   const isSession = isSessionProfile(activeProfile);
   const shortFp = shortSignerFingerprint(signerKeyFingerprint);
 
-  const [targetMode, setTargetMode] = useState<TargetMode>(isReadonlyProfile ? 'create' : 'append');
+  const [targetMode, setTargetMode] = useState<TargetMode>(isReadonlyPreset ? 'create' : 'append');
   const [profileName, setProfileName] = useState<string>(() =>
     m.defaultClonedProfileName(activeProfile.name, shortFp),
   );
@@ -143,7 +143,7 @@ export function TrustSignerDialog({
 
   if (!open) return null;
 
-  const effectiveMode: TargetMode = isReadonlyProfile ? 'create' : targetMode;
+  const effectiveMode: TargetMode = isReadonlyPreset ? 'create' : targetMode;
   const trimmedProfileName = profileName.trim();
   const canSubmit = oobConfirmed && !submitting;
 
@@ -183,7 +183,11 @@ export function TrustSignerDialog({
         onAuthorized?.(m.announceProfileCreated(created.name));
       } else {
         onUpdateProfileJson(activeProfile.id, merged.trustRootJson);
-        onAuthorized?.(m.announceProfileUpdated(activeProfile.name));
+        onAuthorized?.(
+          isSession
+            ? m.announceSessionProfileUpdated(activeProfile.name)
+            : m.announceProfileUpdated(activeProfile.name),
+        );
       }
 
       setSubmitting(false);
@@ -290,14 +294,12 @@ export function TrustSignerDialog({
           <fieldset className="ovb-trust-signer-modal__fieldset">
             <legend className="ovb-trust-signer-modal__legend">{m.targetSectionLabel}</legend>
 
-            {isReadonlyProfile ? (
+            {isReadonlyPreset ? (
               <p
                 className="ovb-trust-signer-modal__readonly-hint"
                 data-testid="trust-signer-readonly-hint"
               >
-                {isSession
-                  ? m.targetSessionReadonlyHint(activeProfile.name)
-                  : m.targetReadonlyHint(activeProfile.name)}
+                {m.targetReadonlyHint(activeProfile.name)}
               </p>
             ) : (
               <div className="ovb-trust-signer-modal__radios">
@@ -313,7 +315,11 @@ export function TrustSignerDialog({
                       setErrorMessage(null);
                     }}
                   />
-                  <span>{m.targetAppendOption(activeProfile.name)}</span>
+                  <span>
+                    {isSession
+                      ? m.targetAppendSessionOption(activeProfile.name)
+                      : m.targetAppendOption(activeProfile.name)}
+                  </span>
                 </label>
 
                 <label className="ovb-trust-signer-modal__radio">
@@ -358,14 +364,18 @@ export function TrustSignerDialog({
             )}
           </fieldset>
 
-          {!storageAvailable && (
+          {(!storageAvailable || (isSession && effectiveMode === 'append')) && (
             <div
               className="ovb-trust-signer-modal__notice"
               role="status"
               data-testid="trust-signer-session-only-notice"
             >
               <Info size={15} strokeWidth={1.75} aria-hidden="true" />
-              <span>{m.sessionOnlyNotice}</span>
+              <span>
+                {isSession && effectiveMode === 'append'
+                  ? m.activeSessionNotice
+                  : m.sessionOnlyNotice}
+              </span>
             </div>
           )}
 
