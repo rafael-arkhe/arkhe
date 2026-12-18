@@ -196,5 +196,23 @@
     "Save & Sign",
     "System Health & State",
     "View Full Immutable Ledger"
-  ]
+  ],
+  "epistemicClarity": {
+    "canonicalTauLabels": [
+      "CONFIRMADO",
+      "REPORTADO",
+      "DERIVADO",
+      "HIPÓTESE",
+      "NÃO ENCONTRADO"
+    ],
+    "forbiddenAnthropomorphicUiTerms": [
+      "CONSCIÊNCIA:",
+      "senciência comprovada",
+      "consciência fenomenal ativa",
+      "senciência ativa",
+      "sistema senciente",
+      "IA senciente",
+      "experiência subjetiva real"
+    ]
+  }
 }
