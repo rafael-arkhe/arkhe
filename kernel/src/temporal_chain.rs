@@ -137,18 +137,29 @@ impl TemporalHashChain {
     /// let _ = chain.import_genesis(0u64);
     /// ```
     pub unsafe fn import_genesis(&mut self, genesis_addr: u64) -> bool {
-        unsafe {
-            let genesis: &TemporalBlock = &*(genesis_addr as *const TemporalBlock);
-            let hash = self.calculate_block_hash(genesis);
-            self.header.genesis_hash = hash;
-            self.header.head_hash = hash;
-            self.header.block_count.store(1, Ordering::SeqCst);
-            self.verify_cache.insert(VerifyEntry {
-                block_number: 0,
-                block_hash: hash,
-                is_valid: true,
-            });
+        if genesis_addr == 0 {
+            return false;
         }
+        let Ok(addr) = usize::try_from(genesis_addr) else {
+            return false;
+        };
+        let align = core::mem::align_of::<TemporalBlock>();
+        if !addr.is_multiple_of(align) {
+            return false;
+        }
+
+        // SAFETY: `addr` é não nulo e alinhado; o chamador garante memória válida e inicializada
+        // de `size_of::<TemporalBlock>()` bytes.
+        let genesis = unsafe { core::ptr::read_unaligned(addr as *const TemporalBlock) };
+        let hash = self.calculate_block_hash(&genesis);
+        self.header.genesis_hash = hash;
+        self.header.head_hash = hash;
+        self.header.block_count.store(1, Ordering::SeqCst);
+        self.verify_cache.insert(VerifyEntry {
+            block_number: 0,
+            block_hash: hash,
+            is_valid: true,
+        });
         true
     }
 
@@ -457,5 +468,31 @@ mod tests {
             "verify_integrity exceeded 60 Hz frame budget: {:?} >= 16.67 ms",
             elapsed
         );
+    }
+
+    #[test]
+    fn unsafe_import_genesis_rejects_null_and_misaligned_addr() {
+        let mut chain = TemporalHashChain::new(1);
+        assert!(!unsafe { chain.import_genesis(0u64) });
+        assert_eq!(chain.header.block_count.load(Ordering::SeqCst), 0);
+        assert_eq!(chain.header.genesis_hash, [0u8; 32]);
+
+        assert!(!unsafe { chain.import_genesis(1u64) });
+        assert_eq!(chain.header.block_count.load(Ordering::SeqCst), 0);
+
+        let genesis = TemporalBlock {
+            block_number: 0,
+            previous_hash: [0u8; 32],
+            merkle_root: [0x33u8; 32],
+            timestamp_ns: 1_715_300_000_000_000_000,
+            active_shards: 1,
+            block_hash: [0u8; 32],
+            signature: [0u8; 64],
+        };
+        let genesis_addr = (&genesis as *const TemporalBlock as usize) as u64;
+        assert!(unsafe { chain.import_genesis(genesis_addr) });
+        assert_eq!(chain.header.block_count.load(Ordering::SeqCst), 1);
+        assert_ne!(chain.header.genesis_hash, [0u8; 32]);
+        assert_eq!(chain.header.head_hash, chain.header.genesis_hash);
     }
 }
