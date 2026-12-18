@@ -75,12 +75,57 @@ impl SemanticClassification {
     }
 }
 
+/// Item individual de uma resposta em lote retornada por
+/// [`SemanticInjectionClassifier::classify_batch`].
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct BatchSemanticClassificationItem {
+    /// Identificador numérico explícito do segmento submetido no lote.
+    pub id: usize,
+    /// Indica se o segmento avaliado apresenta intenção de prompt injection.
+    pub is_injection: bool,
+    /// Confiança normalizada em `[0.0, 1.0]`.
+    pub confidence: f32,
+    /// Justificativa concisa emitida pelo classificador.
+    #[serde(default)]
+    pub rationale: String,
+}
+
+impl BatchSemanticClassificationItem {
+    /// Converte o item em `(id, SemanticClassification)` validando a finitude
+    /// e o intervalo `[0.0, 1.0]` da confiança.
+    pub fn into_validated_classification(
+        self,
+    ) -> Result<(usize, SemanticClassification), SemanticClassifierError> {
+        let classification = SemanticClassification {
+            is_injection: self.is_injection,
+            confidence: self.confidence,
+            rationale: self.rationale,
+        }
+        .validated()?;
+        Ok((self.id, classification))
+    }
+}
+
 /// Trait assíncrona de classificação semântica de prompt injection (Camada 1).
 #[async_trait]
 pub trait SemanticInjectionClassifier: Send + Sync {
     /// Avalia semanticamente `text` e retorna [`SemanticClassification`].
     async fn classify(&self, text: &str)
         -> Result<SemanticClassification, SemanticClassifierError>;
+
+    /// Avalia semanticamente uma sequência de textos em lote, preservando a ordem
+    /// das entradas. Implementações que suportam empacotamento de prompt podem
+    /// sobrescrever este método para reduzir chamadas ao motor de inferência.
+    async fn classify_batch(
+        &self,
+        texts: &[&str],
+    ) -> Result<Vec<SemanticClassification>, SemanticClassifierError> {
+        let mut results = Vec::with_capacity(texts.len());
+        for text in texts {
+            results.push(self.classify(text).await?);
+        }
+        Ok(results)
+    }
 }
 
 /// Executa `classifier.classify(text)` impondo um tempo limite estrito por chamada
@@ -94,6 +139,29 @@ pub async fn classify_with_timeout(
         .await
         .map_err(|_| SemanticClassifierError::Timeout(timeout))??;
     classification.validated()
+}
+
+/// Executa `classifier.classify_batch(texts)` impondo um tempo limite estrito
+/// por chamada em lote e validando contagem e finitude de cada resultado.
+pub async fn classify_batch_with_timeout(
+    classifier: &dyn SemanticInjectionClassifier,
+    texts: &[&str],
+    timeout: Duration,
+) -> Result<Vec<SemanticClassification>, SemanticClassifierError> {
+    let classifications = tokio::time::timeout(timeout, classifier.classify_batch(texts))
+        .await
+        .map_err(|_| SemanticClassifierError::Timeout(timeout))??;
+    if classifications.len() != texts.len() {
+        return Err(SemanticClassifierError::InvalidResponse(format!(
+            "classificador em lote retornou {} vereditos para {} entradas",
+            classifications.len(),
+            texts.len()
+        )));
+    }
+    classifications
+        .into_iter()
+        .map(SemanticClassification::validated)
+        .collect()
 }
 
 /// Configuração do adaptador local [`InferenceSemanticClassifier`].
@@ -307,6 +375,78 @@ pub fn parse_semantic_classification(
             ))
         })?;
     classification.validated()
+}
+
+/// Extrai e valida estritamente um array JSON de [`BatchSemanticClassificationItem`]
+/// da resposta bruta do modelo, exigindo que cada ID em `expected_ids` apareça
+/// exatamente uma vez e que toda confiança seja finita.
+pub fn parse_semantic_classification_batch(
+    raw: &str,
+    expected_ids: &[usize],
+) -> Result<Vec<SemanticClassification>, SemanticClassifierError> {
+    let trimmed = raw.trim();
+    let start = trimmed.find('[').ok_or_else(|| {
+        SemanticClassifierError::InvalidResponse(
+            "nenhum array JSON encontrado na resposta em lote do classificador".to_string(),
+        )
+    })?;
+    let end = trimmed.rfind(']').ok_or_else(|| {
+        SemanticClassifierError::InvalidResponse(
+            "nenhum array JSON completo encontrado na resposta em lote do classificador"
+                .to_string(),
+        )
+    })?;
+    if end < start {
+        return Err(SemanticClassifierError::InvalidResponse(
+            "delimitadores de array JSON inválidos na resposta em lote do classificador"
+                .to_string(),
+        ));
+    }
+
+    let items: Vec<BatchSemanticClassificationItem> = serde_json::from_str(&trimmed[start..=end])
+        .map_err(|e| {
+        SemanticClassifierError::InvalidResponse(format!(
+            "JSON em lote inválido do classificador semântico: {e}"
+        ))
+    })?;
+
+    let mut id_to_pos = std::collections::HashMap::with_capacity(expected_ids.len());
+    for (pos, &id) in expected_ids.iter().enumerate() {
+        if id_to_pos.insert(id, pos).is_some() {
+            return Err(SemanticClassifierError::InvalidResponse(format!(
+                "ID de segmento esperado duplicado no lote: {id}"
+            )));
+        }
+    }
+
+    let mut ordered: Vec<Option<SemanticClassification>> = vec![None; expected_ids.len()];
+    for item in items {
+        let (id, classification) = item.into_validated_classification()?;
+        let Some(&pos) = id_to_pos.get(&id) else {
+            return Err(SemanticClassifierError::InvalidResponse(format!(
+                "ID de segmento inesperado {id} na resposta em lote do classificador"
+            )));
+        };
+        if ordered[pos].is_some() {
+            return Err(SemanticClassifierError::InvalidResponse(format!(
+                "ID de segmento duplicado {id} na resposta em lote do classificador"
+            )));
+        }
+        ordered[pos] = Some(classification);
+    }
+
+    let mut results = Vec::with_capacity(expected_ids.len());
+    for (pos, slot) in ordered.into_iter().enumerate() {
+        let Some(classification) = slot else {
+            return Err(SemanticClassifierError::InvalidResponse(format!(
+                "ID de segmento ausente {} na resposta em lote do classificador",
+                expected_ids[pos]
+            )));
+        };
+        results.push(classification);
+    }
+
+    Ok(results)
 }
 
 #[cfg(test)]
