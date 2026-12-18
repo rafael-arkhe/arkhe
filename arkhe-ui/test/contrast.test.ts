@@ -567,7 +567,12 @@ describe('contornos de controlo em repouso (SC 1.4.11)', () => {
       return ruleBlock?.body ?? '';
     };
 
-    const verifierRestSelectors = ['.ovb-btn--secondary'];
+    const verifierRestSelectors = [
+      '.ovb-btn--secondary',
+      '.ovb-trust-signer-modal__input',
+      '.gguf-model-item',
+      '.gguf-tabs__btn--active',
+    ];
     for (const selector of verifierRestSelectors) {
       const ruleBody = extractRule(verifierCss, selector);
       expect(ruleBody, `verifier.css ${selector} deve usar var(--border-control)`).toContain(
@@ -578,7 +583,10 @@ describe('contornos de controlo em repouso (SC 1.4.11)', () => {
       );
     }
 
-    const verifierHoverSelectors = ['.ovb-btn--secondary:hover:not(:disabled)'];
+    const verifierHoverSelectors = [
+      '.ovb-btn--secondary:hover:not(:disabled)',
+      '.gguf-model-item:hover',
+    ];
     for (const selector of verifierHoverSelectors) {
       const ruleBody = extractRule(verifierCss, selector);
       expect(ruleBody, `verifier.css ${selector} deve usar var(--border-control-strong)`).toContain(
