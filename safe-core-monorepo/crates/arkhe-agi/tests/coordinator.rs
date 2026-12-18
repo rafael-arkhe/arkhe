@@ -1168,13 +1168,13 @@ async fn trigger_replan_strips_evaluator_suggestions_and_judge_rationale() {
     impl SessionJudge for StaticJudge {
         async fn judge(
             &self,
-            _trajectory: &SanitizedTrajectory,
+            trajectory: &SanitizedTrajectory,
         ) -> Result<JudgeVerdict, JudgeError> {
             Ok(JudgeVerdict {
                 causal_coherence_score: 0.1,
                 contradiction_free_score: 0.1,
                 contradictions: vec!["Secret rubric contradiction detail".into()],
-                evidence_turn_ids: Vec::new(),
+                evidence_turn_ids: trajectory.turns.iter().map(|t| t.id.clone()).collect(),
                 rationale: "Confidential judge rationale must stay in audit sink".into(),
             })
         }
