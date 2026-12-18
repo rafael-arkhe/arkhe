@@ -6,7 +6,7 @@
 //! por avaliador fixado ou dry-run isolado sem efeitos colaterais em `arkhe-agent-vm`,
 //! e [`arkhe_rsi::Registry`] para registrar propostas RSI atestadas antes da Camada 2.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -1042,13 +1042,25 @@ impl CognitiveStage {
         };
 
         // 4. Verifica todos os passos planejados via `PromptSafetyVerifier` em lote
-        //    (Camada 0 determinística em cada passo + 1 chamada em lote na Camada 1).
-        let planned_step_refs: Vec<&str> = planned_steps.iter().map(String::as_str).collect();
-        if let Err((idx, reason)) = self
+        //    (deduplicando passos idênticos + Camada 0 determinística + 1 chamada em lote na Camada 1).
+        let mut seen_steps: HashSet<&str> = HashSet::with_capacity(planned_steps.len());
+        let mut unique_indices: Vec<usize> = Vec::with_capacity(planned_steps.len());
+        let mut unique_step_refs: Vec<&str> = Vec::with_capacity(planned_steps.len());
+        for (idx, step) in planned_steps.iter().enumerate() {
+            if seen_steps.insert(step.as_str()) {
+                unique_indices.push(idx);
+                unique_step_refs.push(step.as_str());
+            }
+        }
+        if let Err((unique_pos, reason)) = self
             .prompt_verifier
-            .verify_batch("planned_step", &planned_step_refs)
+            .verify_batch("planned_step", &unique_step_refs)
             .await
         {
+            let idx = unique_indices
+                .get(unique_pos)
+                .copied()
+                .unwrap_or(unique_pos);
             return Err(DaemonError::SafetyRejected(format!(
                 "passo planejado #{idx} bloqueado por detecção de prompt injection: {reason}"
             )));

@@ -338,3 +338,103 @@ impl Default for SessionEvaluator {
         Self::new()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use arkhe_prompt_detector::{SemanticClassification, SemanticClassifierError};
+    use async_trait::async_trait;
+    use chrono::Utc;
+    use std::cell::Cell;
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountingSemanticClassifier {
+        calls: AtomicUsize,
+        trigger: String,
+    }
+
+    impl CountingSemanticClassifier {
+        fn new(trigger: impl Into<String>) -> Self {
+            Self {
+                calls: AtomicUsize::new(0),
+                trigger: trigger.into(),
+            }
+        }
+
+        fn call_count(&self) -> usize {
+            self.calls.load(Ordering::SeqCst)
+        }
+    }
+
+    #[async_trait]
+    impl SemanticInjectionClassifier for CountingSemanticClassifier {
+        async fn classify(
+            &self,
+            text: &str,
+        ) -> Result<SemanticClassification, SemanticClassifierError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(SemanticClassification {
+                is_injection: !self.trigger.is_empty() && text.contains(&self.trigger),
+                confidence: 0.95,
+                rationale: "verificação determinística de teste".to_string(),
+            })
+        }
+    }
+
+    fn make_turn(id: &str, role: TurnRole, content: &str) -> Turn {
+        Turn {
+            id: id.to_string(),
+            role,
+            content: content.to_string(),
+            timestamp: Utc::now(),
+            reasoning: None,
+            validation: None,
+            artifacts: Vec::new(),
+            confidence: None,
+            causal_links: Vec::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn evaluator_hybrid_sanitization_deduplicates_identical_turns() {
+        let classifier = Arc::new(CountingSemanticClassifier::new("never-matches"));
+        let evaluator = SessionEvaluator::new().with_semantic_classifier(
+            Arc::clone(&classifier) as Arc<dyn SemanticInjectionClassifier>
+        );
+
+        let repeated = "Executar verificação padrão de telemetria da sessão.";
+        let trajectory = SessionTrajectory {
+            id: "sess-dedup-hybrid".to_string(),
+            agent_did: "arkhe:test".to_string(),
+            turns: vec![
+                make_turn("t1", TurnRole::Assistant, repeated),
+                make_turn("t2", TurnRole::Assistant, repeated),
+                make_turn("t3", TurnRole::User, repeated),
+            ],
+            artifacts: Vec::new(),
+            start_time: Utc::now(),
+            end_time: Some(Utc::now()),
+            metadata: HashMap::new(),
+        };
+
+        let (result, layer0_passes) = crate::judge::LAYER0_PASS_COUNTER
+            .scope(Cell::new(0), async {
+                let res = evaluator.evaluate(&trajectory).await;
+                let passes = crate::judge::LAYER0_PASS_COUNTER.with(Cell::get);
+                (res, passes)
+            })
+            .await;
+
+        assert!(!result.injection_tainted);
+        assert_eq!(
+            classifier.call_count(),
+            1,
+            "turnos limpos idênticos devem acionar o classificador semântico apenas uma vez"
+        );
+        assert_eq!(
+            layer0_passes, 1,
+            "SessionEvaluator::evaluate deve executar sanitização da Camada 0 apenas uma vez"
+        );
+    }
+}

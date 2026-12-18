@@ -16,7 +16,8 @@ use arkhe_prompt_detector::{
 };
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
-use std::sync::{Arc, OnceLock};
+use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 use thiserror::Error;
 use tracing::warn;
@@ -147,10 +148,18 @@ pub struct SanitizedTrajectory {
     pub injection_tainted: bool,
 }
 
+#[cfg(test)]
+tokio::task_local! {
+    pub(crate) static LAYER0_PASS_COUNTER: std::cell::Cell<usize>;
+}
+
 impl SanitizedTrajectory {
     /// Constrói uma trajetória sanitizada removendo turnos de sistema,
     /// removendo tokens de controle e aplicando o detector determinístico (Camada 0).
     pub fn from_trajectory(trajectory: &SessionTrajectory, max_turn_chars: usize) -> Self {
+        #[cfg(test)]
+        let _ = LAYER0_PASS_COUNTER.try_with(|counter| counter.set(counter.get() + 1));
+
         let turns: Vec<SanitizedTurn> = trajectory
             .turns
             .iter()
@@ -181,39 +190,55 @@ impl SanitizedTrajectory {
         let mut sanitized = Self::from_trajectory(trajectory, max_turn_chars);
 
         if let Some(classifier) = semantic_classifier {
-            let clean_indices: Vec<usize> = sanitized
-                .turns
-                .iter()
-                .enumerate()
-                .filter_map(|(idx, turn)| (!turn.injection_detected).then_some(idx))
-                .collect();
+            let mut clean_indices_by_content: HashMap<&str, Vec<usize>> = HashMap::new();
+            let mut unique_clean_texts: Vec<&str> = Vec::new();
+            for (idx, turn) in sanitized.turns.iter().enumerate() {
+                if turn.injection_detected {
+                    continue;
+                }
+                clean_indices_by_content
+                    .entry(turn.content.as_str())
+                    .or_insert_with(|| {
+                        unique_clean_texts.push(turn.content.as_str());
+                        Vec::new()
+                    })
+                    .push(idx);
+            }
 
-            if !clean_indices.is_empty() {
-                let clean_texts: Vec<&str> = clean_indices
-                    .iter()
-                    .map(|&idx| sanitized.turns[idx].content.as_str())
-                    .collect();
-
-                match classify_batch_with_timeout(classifier, &clean_texts, semantic_timeout).await
+            if !unique_clean_texts.is_empty() {
+                match classify_batch_with_timeout(classifier, &unique_clean_texts, semantic_timeout)
+                    .await
                 {
                     Ok(classifications) => {
-                        for (turn_idx, classification) in
-                            clean_indices.into_iter().zip(classifications)
-                        {
-                            if classification.is_injection {
-                                sanitized.turns[turn_idx].injection_detected = true;
-                                sanitized.injection_tainted = true;
-                            }
+                        let tainted_indices: Vec<usize> = unique_clean_texts
+                            .into_iter()
+                            .zip(classifications)
+                            .filter_map(|(text, classification)| {
+                                classification
+                                    .is_injection
+                                    .then(|| clean_indices_by_content.remove(text))
+                                    .flatten()
+                            })
+                            .flatten()
+                            .collect();
+                        drop(clean_indices_by_content);
+                        for turn_idx in tainted_indices {
+                            sanitized.turns[turn_idx].injection_detected = true;
+                            sanitized.injection_tainted = true;
                         }
                     }
                     Err(err) => {
+                        let clean_turns: usize =
+                            clean_indices_by_content.values().map(Vec::len).sum();
                         warn!(
                             session = %sanitized.session_id,
-                            clean_turns = clean_indices.len(),
+                            clean_turns,
                             error = %err,
                             "Semantic injection classifier batch failed closed; marking trajectory tainted"
                         );
-                        for turn_idx in clean_indices {
+                        let all_clean_indices: Vec<usize> =
+                            clean_indices_by_content.into_values().flatten().collect();
+                        for turn_idx in all_clean_indices {
                             sanitized.turns[turn_idx].injection_detected = true;
                         }
                         sanitized.injection_tainted = true;
@@ -226,13 +251,8 @@ impl SanitizedTrajectory {
     }
 }
 
-fn prompt_detector() -> &'static PromptInjectionDetector {
-    static DETECTOR: OnceLock<PromptInjectionDetector> = OnceLock::new();
-    DETECTOR.get_or_init(PromptInjectionDetector::new)
-}
-
 fn sanitize_turn(turn: &Turn, max_turn_chars: usize) -> SanitizedTurn {
-    let detection = prompt_detector().detect(&turn.content);
+    let detection = PromptInjectionDetector::shared().detect(&turn.content);
     let injection_detected = detection.verdict != DetectionVerdict::Clean;
     let injection_matches = detection.matches;
 
