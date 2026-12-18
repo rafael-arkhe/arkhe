@@ -1,12 +1,6 @@
 {
   "schema_version": 1,
   "repository": "arkhe",
-  "updated_at": "2026-12-16T01:20:23.666680+00:00",
-  "entries": [
-    ".github/workflows/audit-namespace.yml|missing-script|Job 'namespace-audit' references missing local script 'tools/ci/check_invariants.sh'.",
-    ".github/workflows/workspace-hygiene.yml|nonexistent-watched-path|Trigger 'pull_request.paths' watches nonexistent path 'arkhe-monorepo/Cargo.lock' (missing 'arkhe-monorepo/Cargo.lock').",
-    ".github/workflows/workspace-hygiene.yml|nonexistent-watched-path|Trigger 'pull_request.paths' watches nonexistent path 'arkhe-monorepo/Cargo.toml' (missing 'arkhe-monorepo/Cargo.toml').",
-    ".github/workflows/workspace-hygiene.yml|nonexistent-watched-path|Trigger 'push.paths' watches nonexistent path 'arkhe-monorepo/Cargo.lock' (missing 'arkhe-monorepo/Cargo.lock').",
-    ".github/workflows/workspace-hygiene.yml|nonexistent-watched-path|Trigger 'push.paths' watches nonexistent path 'arkhe-monorepo/Cargo.toml' (missing 'arkhe-monorepo/Cargo.toml')."
-  ]
+  "updated_at": "2026-12-18T00:45:00+00:00",
+  "entries": []
 }
