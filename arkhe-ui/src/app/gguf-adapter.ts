@@ -43,8 +43,7 @@
  * explica quando é que isso deixa de ser aceitável.
  */
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { getCurrentWebview } from '@tauri-apps/api/webview';
-import { open } from '@tauri-apps/plugin-dialog';
+import { listen } from '@tauri-apps/api/event';
 
 import { PT_BR } from '../i18n/pt-BR';
 import type { MessageCatalog } from '../i18n/types';
@@ -80,6 +79,7 @@ export interface ModelSelection {
 }
 
 /** Os nomes dos comandos registados em `src-tauri/src/lib.rs`. */
+const PICK_MODEL_COMMAND = 'pick_gguf_model';
 const INSPECT_COMMAND = 'inspect_gguf_model';
 const VERIFY_MODEL_COMMAND = 'verify_model_attestation';
 
@@ -358,11 +358,28 @@ function formatTimeoutDuration(timeoutMs: number): string {
   return `${timeoutMs}ms`;
 }
 
+export function parseModelSelection(value: unknown): ModelSelection | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const raw = value as Record<string, unknown>;
+  if (
+    typeof raw.handle !== 'string' ||
+    raw.handle.trim().length === 0 ||
+    typeof raw.display_name !== 'string' ||
+    raw.display_name.trim().length === 0
+  ) {
+    return null;
+  }
+  return {
+    handle: raw.handle,
+    display_name: raw.display_name,
+  };
+}
+
 /**
- * Pede ao processo Rust que leia um modelo do disco e o inspeccione.
+ * Pede ao processo Rust que leia um modelo previamente aprovado do disco e o inspecione.
  *
  * **Nunca lança.** As saídas estão em [`InspectionResult`], para que o
- * chamador tenha de olhar para todas em vez de apanhar uma excepção genérica.
+ * chamador tenha de olhar para todas em vez de apanhar uma exceção genérica.
  *
  * Fora do Tauri devolve `unavailable` **sem chamar o `invoke`** — o `invoke`
  * desreferencia `window.__TAURI_INTERNALS__` e lançaria. A guarda não é
@@ -372,7 +389,7 @@ function formatTimeoutDuration(timeoutMs: number): string {
  * Rust em curso, mas resoluções ou rejeições tardias são ignoradas com segurança.
  */
 export async function inspectGgufModel(
-  path: string,
+  handle: ApprovedModelHandle,
   options?: InspectGgufOptions,
 ): Promise<InspectionResult> {
   if (!isTauri()) return { kind: 'unavailable' };
@@ -392,7 +409,7 @@ export async function inspectGgufModel(
     | { status: 'aborted' }
     | { status: 'timed-out'; timeoutMs: number };
 
-  const invokePromise = invoke<unknown>(INSPECT_COMMAND, { path });
+  const invokePromise = invoke<unknown>(INSPECT_COMMAND, { handle });
 
   const outcome = await new Promise<RaceOutcome>((resolve) => {
     let settled = false;
@@ -488,7 +505,7 @@ export type ModelAttestationResult =
 
 /** As quatro saídas de [`pickGgufModelFile`]. */
 export type FilePickResult =
-  | { kind: 'selected'; path: string }
+  | { kind: 'selected'; selection: ModelSelection }
   | { kind: 'cancelled' }
   | { kind: 'unavailable' }
   | { kind: 'failed'; message: string };
@@ -552,47 +569,54 @@ export function parseModelAttestationReport(value: unknown): GgufAttestationRepo
 }
 
 /**
- * Abre o diálogo nativo do sistema operativo para escolher um ficheiro `.gguf`.
+ * Abre o diálogo nativo do sistema operacional no processo Rust para escolher
+ * um arquivo `.gguf`, registrando o caminho canônico no backend e devolvendo
+ * apenas o identificador opaco e o nome de exibição.
  *
  * Guardado atrás de `isTauri()`: fora do Tauri devolve `unavailable` sem tocar
- * no plugin de diálogo.
+ * no IPC nativo.
  */
 export async function pickGgufModelFile(options: PickGgufOptions = {}): Promise<FilePickResult> {
   if (!isTauri()) return { kind: 'unavailable' };
 
   const catalog = options.catalog ?? PT_BR;
   try {
-    const selected = await open({
-      multiple: false,
-      directory: false,
-      filters: [{ name: catalog.app.ggufWorkbench.dialogFilterName, extensions: ['gguf'] }],
+    const raw = await invoke<unknown>(PICK_MODEL_COMMAND, {
+      filterName: catalog.app.ggufWorkbench.dialogFilterName,
     });
-    const chosen = Array.isArray(selected) ? selected[0] : selected;
-    if (typeof chosen === 'string' && chosen.trim().length > 0) {
-      return { kind: 'selected', path: chosen };
+    if (raw === null || raw === undefined) {
+      return { kind: 'cancelled' };
     }
-    return { kind: 'cancelled' };
+    const selection = parseModelSelection(raw);
+    if (selection === null) {
+      return {
+        kind: 'failed',
+        message: catalog.errors.adapter.ggufUnexpectedShape,
+      };
+    }
+    return { kind: 'selected', selection };
   } catch (error: unknown) {
     return { kind: 'failed', message: error instanceof Error ? error.message : String(error) };
   }
 }
 
 /**
- * Callbacks para o ciclo de vida de arrasto nativo de ficheiros sobre a janela
- * Tauri. Recebe apenas o caminho do primeiro ficheiro largado — nunca os bytes.
+ * Callbacks para o ciclo de vida de arrasto nativo de arquivos sobre a janela
+ * Tauri. Recebe apenas a seleção aprovada pelo backend (handle opaco + nome de
+ * exibição) — nunca caminhos brutos do sistema de arquivos nem os bytes.
  */
 export interface GgufFileDropHandlers {
   onEnter?: () => void;
   onLeave?: () => void;
-  onDrop: (path: string) => void;
+  onDrop: (selection: ModelSelection) => void;
   onError?: (message: string) => void;
 }
 
 /**
- * Subscreve os eventos nativos de drag-and-drop da webview Tauri e devolve uma
- * função síncrona de limpeza (`unlisten`).
+ * Subscreve os eventos nativos de drag-and-drop emitidos pelo backend Rust
+ * (`arkhe://gguf-file-drop`) e devolve uma função síncrona de limpeza (`unlisten`).
  *
- * Fora do Tauri devolve um no-op imediato sem tocar em `getCurrentWebview()`.
+ * Fora do Tauri devolve um no-op imediato sem tocar em `@tauri-apps/api/event`.
  */
 export function subscribeGgufFileDrop(handlers: GgufFileDropHandlers): () => void {
   if (!isTauri()) return () => {};
@@ -601,40 +625,47 @@ export function subscribeGgufFileDrop(handlers: GgufFileDropHandlers): () => voi
   let unlisten: (() => void) | null = null;
 
   try {
-    void getCurrentWebview()
-      .onDragDropEvent((event) => {
-        if (!active) return;
+    void listen<unknown>(GGUF_DRAG_DROP_EVENT, (event) => {
+      if (!active) return;
 
-        const { payload } = event;
-        if (payload.type === 'enter' || payload.type === 'over') {
-          handlers.onEnter?.();
+      const payload = event.payload;
+      if (typeof payload !== 'object' || payload === null) return;
+      const raw = payload as Record<string, unknown>;
+      if (raw.type === 'enter' || raw.type === 'over') {
+        handlers.onEnter?.();
+        return;
+      }
+      if (raw.type === 'leave') {
+        handlers.onLeave?.();
+        return;
+      }
+      if (raw.type === 'error') {
+        handlers.onLeave?.();
+        if (typeof raw.message === 'string' && raw.message.trim() !== '') {
+          handlers.onError?.(raw.message);
+        }
+        return;
+      }
+      if (raw.type === 'drop') {
+        handlers.onLeave?.();
+        const selection = parseModelSelection(raw.selection);
+        if (selection !== null) {
+          handlers.onDrop(selection);
+        }
+      }
+    }).then(
+      (fn) => {
+        if (!active) {
+          fn();
           return;
         }
-        if (payload.type === 'leave') {
-          handlers.onLeave?.();
-          return;
-        }
-        if (payload.type === 'drop') {
-          handlers.onLeave?.();
-          const firstPath = payload.paths[0];
-          if (typeof firstPath === 'string' && firstPath.trim() !== '') {
-            handlers.onDrop(firstPath);
-          }
-        }
-      })
-      .then(
-        (fn) => {
-          if (!active) {
-            fn();
-            return;
-          }
-          unlisten = fn;
-        },
-        (error: unknown) => {
-          if (!active) return;
-          handlers.onError?.(error instanceof Error ? error.message : String(error));
-        },
-      );
+        unlisten = fn;
+      },
+      (error: unknown) => {
+        if (!active) return;
+        handlers.onError?.(error instanceof Error ? error.message : String(error));
+      },
+    );
   } catch (error: unknown) {
     handlers.onError?.(error instanceof Error ? error.message : String(error));
   }
@@ -650,13 +681,14 @@ export function subscribeGgufFileDrop(handlers: GgufFileDropHandlers): () => voi
 }
 
 /**
- * Pede ao processo Rust que verifique a ligação entre o modelo em `path` e a
- * atestação/trust root fornecidos, delegando em `arkhe_verify::gguf::verify_model_attestation`.
+ * Pede ao processo Rust que verifique a ligação entre o modelo aprovado por
+ * `handle` e a atestação/trust root fornecidos, delegando em
+ * `arkhe_verify::gguf::verify_model_attestation`.
  *
  * Nunca lança: devolve `verified`, `unavailable` (fora do Tauri) ou `failed`.
  */
 export async function verifyModelAttestation(
-  path: string,
+  handle: ApprovedModelHandle,
   attestationJson: string,
   trustRootJson: string,
   catalog: MessageCatalog = PT_BR,
@@ -666,7 +698,7 @@ export async function verifyModelAttestation(
   let raw: unknown;
   try {
     raw = await invoke<unknown>(VERIFY_MODEL_COMMAND, {
-      path,
+      handle,
       attestationJson,
       trustRootJson,
     });

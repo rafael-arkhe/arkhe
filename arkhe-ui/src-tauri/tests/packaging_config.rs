@@ -179,3 +179,31 @@ fn capabilities_separam_permissoes_comuns_e_exclusivas_de_desktop() {
     assert!(desktop_perms.contains(&"hashtree-updater:default"));
     assert!(desktop_perms.contains(&"process:allow-restart"));
 }
+
+#[test]
+fn tauri_conf_define_csp_estrita_e_desktop_html_sem_script_inline() {
+    let doc = read_json("tauri.conf.json");
+    let csp = doc["app"]["security"]["csp"]
+        .as_str()
+        .expect("app.security.csp deve ser uma string não nula");
+    assert!(
+        !csp.trim().is_empty(),
+        "app.security.csp não pode estar vazio"
+    );
+    assert!(
+        !csp.contains("'unsafe-inline'"),
+        "app.security.csp não pode permitir 'unsafe-inline': {csp}"
+    );
+    assert!(
+        csp.contains("script-src 'self' 'wasm-unsafe-eval'"),
+        "app.security.csp deve restringir script-src para 'self' 'wasm-unsafe-eval': {csp}"
+    );
+
+    let desktop_html_path = manifest_dir().join("../desktop.html");
+    let desktop_html = std::fs::read_to_string(&desktop_html_path)
+        .unwrap_or_else(|err| panic!("falha ao ler {}: {err}", desktop_html_path.display()));
+    assert!(
+        !desktop_html.contains("<script>"),
+        "desktop.html não pode conter tags <script> inline"
+    );
+}

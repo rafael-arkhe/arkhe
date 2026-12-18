@@ -49,9 +49,11 @@
 //! estes testes fazem é não deixar que a **metade Rust** da fronteira dependa de
 //! a sessão gráfica existir.
 
+use arkhe_ui_app_lib::{ApprovedModelRegistry, ModelSelection, ARKHE_GGUF_PATH_NOT_APPROVED};
 use tauri::ipc::{CallbackFn, InvokeBody};
 use tauri::test::{get_ipc_response, mock_builder, MockRuntime, INVOKE_KEY};
 use tauri::webview::InvokeRequest;
+use tauri::Manager;
 
 /// Um caminho único no directorio temporário, sem trazer uma dependência
 /// (`tempfile`) só para isto.
@@ -149,6 +151,12 @@ fn app_de_teste() -> tauri::App<MockRuntime> {
         .expect("construir a app de teste")
 }
 
+fn aprovar_fixture(app: &tauri::App<MockRuntime>, caminho: &std::path::Path) -> ModelSelection {
+    app.state::<ApprovedModelRegistry>()
+        .approve_path(caminho)
+        .expect("aprovar fixture no ApprovedModelRegistry")
+}
+
 /// A webview de onde se despacha, com o label do `tauri.conf.json` (`main`).
 ///
 /// O label não é decorativo: é o que o resolver de ACL consulta por janela
@@ -236,16 +244,20 @@ fn despacho_do_caminho_feliz_traz_digest_e_cabecalho_ok() {
 
     let caminho = caminho_temporario("gguf-sintetico.bin");
     std::fs::write(&caminho, bytes_gguf_valido()).expect("escrever fixture");
-    let caminho = caminho.to_string_lossy().into_owned();
+    let selection = aprovar_fixture(&app, &caminho);
 
     let resposta = invocar(
         &webview,
         "inspect_gguf_model",
-        serde_json::json!({"path": caminho}),
+        serde_json::json!({"handle": selection.handle}),
     )
     .expect("um ficheiro legível é sucesso no IPC");
 
-    assert_eq!(resposta["path"].as_str(), Some(caminho.as_str()));
+    assert_eq!(resposta["handle"].as_str(), Some(selection.handle.as_str()));
+    assert_eq!(
+        resposta["path"].as_str(),
+        Some(selection.display_name.as_str())
+    );
     assert_eq!(resposta["bytes"].as_u64(), Some(28));
     assert_eq!(resposta["digest_hex"].as_str(), Some(SHA256_GGUF_SINTETICO));
 
@@ -265,14 +277,6 @@ fn despacho_do_caminho_feliz_traz_digest_e_cabecalho_ok() {
     std::fs::remove_file(&caminho).expect("remover fixture");
 }
 
-/// 2. O caso truncado: 16 dos 24 bytes do cabeçalho.
-///
-/// Duas coisas são afirmadas ao mesmo tempo, e é essa a razão de o teste
-/// existir: o **digest ainda vem** (dos bytes que existem — o valor é o do
-/// truncado, não o do inteiro) e o **cabeçalho diz `ok: false` com causa**. A
-/// resposta é `Ok`, não `Err`: conteúdo inválido é resultado. O `expect` do
-/// helper é a tradução fiel do "não vira isError" — o `Err` de
-/// `get_ipc_response` é o canal que rejeita a promessa do `invoke` no frontend.
 #[test]
 fn despacho_do_caso_truncado_e_resultado_e_nao_erro() {
     let app = app_de_teste();
@@ -284,12 +288,12 @@ fn despacho_do_caso_truncado_e_resultado_e_nao_erro() {
 
     let caminho = caminho_temporario("gguf-truncado.bin");
     std::fs::write(&caminho, &truncado).expect("escrever fixture");
-    let caminho = caminho.to_string_lossy().into_owned();
+    let selection = aprovar_fixture(&app, &caminho);
 
     let resposta = invocar(
         &webview,
         "inspect_gguf_model",
-        serde_json::json!({"path": caminho}),
+        serde_json::json!({"handle": selection.handle}),
     )
     .expect("um cabeçalho truncado não é erro de chamada — é resultado");
 
@@ -322,38 +326,122 @@ fn despacho_do_caso_truncado_e_resultado_e_nao_erro() {
     std::fs::remove_file(&caminho).expect("remover fixture");
 }
 
-/// 3. Um caminho que não existe: o comando devolve `Err`, e o IPC empacota-o no
-///    canal de erro.
-///
-/// O empacotamento, medido: `Err(String)` vira
-/// `InvokeError(serde_json::Value::String(msg))` — via
-/// `impl<T: Serialize> From<T> for InvokeError`
-/// (`tauri-2.11.5/src/ipc/mod.rs:240-245`) — e `get_ipc_response` devolve-o como
-/// o `Err` de um `Result<_, serde_json::Value>`. Daí a asserção `as_str`: o erro
-/// deste comando chega ao frontend como uma **string JSON**, não como um objeto.
 #[test]
 fn despacho_de_caminho_inexistente_chega_no_canal_de_erro() {
     let app = app_de_teste();
     let webview = webview_de_teste(&app);
 
-    let caminho = caminho_temporario("nao-existe-mesmo.bin")
-        .to_string_lossy()
-        .into_owned();
+    let caminho = caminho_temporario("removido-apos-aprovacao.bin");
+    std::fs::write(&caminho, bytes_gguf_valido()).expect("escrever fixture");
+    let selection = aprovar_fixture(&app, &caminho);
+    std::fs::remove_file(&caminho).expect("remover fixture antes da leitura");
 
     let erro = invocar(
         &webview,
         "inspect_gguf_model",
-        serde_json::json!({"path": caminho}),
+        serde_json::json!({"handle": selection.handle}),
     )
-    .expect_err("caminho ausente tem de ir pelo canal de erro do IPC");
+    .expect_err("arquivo removido tem de ir pelo canal de erro do IPC");
 
     let texto = erro
         .as_str()
         .expect("o Err de um comando Result<_, String> é uma string JSON");
     assert!(
-        texto.contains("não foi possível ler"),
+        texto.contains("[ARKHE_GGUF_FILE_NOT_FOUND]") && texto.contains("não foi possível ler"),
         "erro inesperado: {texto}"
     );
+}
+
+#[test]
+fn despacho_rejeita_caminho_nao_aprovado() {
+    let app = app_de_teste();
+    let webview = webview_de_teste(&app);
+
+    let caminho = caminho_temporario("nao-aprovado.bin");
+    std::fs::write(&caminho, bytes_gguf_valido()).expect("escrever fixture");
+    let caminho_str = caminho.to_string_lossy().into_owned();
+    let codigo_esperado = format!("[{ARKHE_GGUF_PATH_NOT_APPROVED}]");
+
+    // 1. Caminho bruto do host passado diretamente como handle deve ser rejeitado.
+    let erro_inspect_bruto = invocar(
+        &webview,
+        "inspect_gguf_model",
+        serde_json::json!({"handle": caminho_str}),
+    )
+    .expect_err("caminho bruto não aprovado tem de ser rejeitado em inspect_gguf_model");
+    let texto_inspect_bruto = erro_inspect_bruto.as_str().expect("erro como string JSON");
+    assert!(
+        texto_inspect_bruto.contains(&codigo_esperado),
+        "erro inesperado: {texto_inspect_bruto}"
+    );
+
+    let erro_verify_bruto = invocar(
+        &webview,
+        "verify_model_attestation",
+        serde_json::json!({
+            "handle": caminho_str,
+            "attestationJson": IPC_GGUF_ATTESTATION_JSON,
+            "trustRootJson": IPC_GGUF_TRUST_ROOT_JSON,
+        }),
+    )
+    .expect_err("caminho bruto não aprovado tem de ser rejeitado em verify_model_attestation");
+    let texto_verify_bruto = erro_verify_bruto.as_str().expect("erro como string JSON");
+    assert!(
+        texto_verify_bruto.contains(&codigo_esperado),
+        "erro inesperado: {texto_verify_bruto}"
+    );
+
+    // 2. Identificador desconhecido deve ser rejeitado em ambos os comandos.
+    let erro_desconhecido = invocar(
+        &webview,
+        "inspect_gguf_model",
+        serde_json::json!({"handle": "gguf-inexistente"}),
+    )
+    .expect_err("handle desconhecido tem de ser rejeitado");
+    assert!(
+        erro_desconhecido
+            .as_str()
+            .is_some_and(|msg| msg.contains(&codigo_esperado)),
+        "erro inesperado: {erro_desconhecido}"
+    );
+
+    // 3. Identificador revogado deve ser rejeitado em ambos os comandos.
+    let selection = aprovar_fixture(&app, &caminho);
+    assert!(app
+        .state::<ApprovedModelRegistry>()
+        .revoke(&selection.handle));
+
+    let erro_inspect_revogado = invocar(
+        &webview,
+        "inspect_gguf_model",
+        serde_json::json!({"handle": selection.handle}),
+    )
+    .expect_err("handle revogado tem de ser rejeitado em inspect_gguf_model");
+    assert!(
+        erro_inspect_revogado
+            .as_str()
+            .is_some_and(|msg| msg.contains(&codigo_esperado)),
+        "erro inesperado: {erro_inspect_revogado}"
+    );
+
+    let erro_verify_revogado = invocar(
+        &webview,
+        "verify_model_attestation",
+        serde_json::json!({
+            "handle": selection.handle,
+            "attestationJson": IPC_GGUF_ATTESTATION_JSON,
+            "trustRootJson": IPC_GGUF_TRUST_ROOT_JSON,
+        }),
+    )
+    .expect_err("handle revogado tem de ser rejeitado em verify_model_attestation");
+    assert!(
+        erro_verify_revogado
+            .as_str()
+            .is_some_and(|msg| msg.contains(&codigo_esperado)),
+        "erro inesperado: {erro_verify_revogado}"
+    );
+
+    std::fs::remove_file(&caminho).expect("remover fixture");
 }
 
 /// 4. Um comando que não existe é rejeitado pelo **despachante**.
@@ -422,30 +510,33 @@ fn despacho_le_a_chave_do_argumento_que_o_frontend_envia() {
 
     let caminho = caminho_temporario("gguf-chave.bin");
     std::fs::write(&caminho, bytes_gguf_valido()).expect("escrever fixture");
-    let caminho = caminho.to_string_lossy().into_owned();
+    let selection = aprovar_fixture(&app, &caminho);
 
-    // A chave certa: aceite, e o caminho vem ecoado.
+    // A chave certa (`handle`): aceita, e o handle + nome de exibição vêm ecoados.
     let resposta = invocar(
         &webview,
         "inspect_gguf_model",
-        serde_json::json!({"path": caminho}),
+        serde_json::json!({"handle": selection.handle}),
     )
-    .expect("`{ path }` é a forma que o comando declara");
-    assert_eq!(resposta["path"].as_str(), Some(caminho.as_str()));
+    .expect("`{ handle }` é a forma que o comando declara");
+    assert_eq!(resposta["handle"].as_str(), Some(selection.handle.as_str()));
+    assert_eq!(
+        resposta["path"].as_str(),
+        Some(selection.display_name.as_str())
+    );
 
-    // A chave errada: recusada na desserialização, com o nome do argumento e o
-    // nome do comando na causa.
+    // A chave antiga (`path`): recusada na desserialização.
     let erro = invocar(
         &webview,
         "inspect_gguf_model",
-        serde_json::json!({"caminho": caminho}),
+        serde_json::json!({"path": caminho.to_string_lossy().into_owned()}),
     )
-    .expect_err("uma chave que o comando não declara tem de falhar");
+    .expect_err("a chave legada `path` não é mais declarada e tem de falhar");
     assert_eq!(
         erro.as_str(),
         Some(
-            "invalid args `path` for command `inspect_gguf_model`: \
-             command inspect_gguf_model missing required key path"
+            "invalid args `handle` for command `inspect_gguf_model`: \
+             command inspect_gguf_model missing required key handle"
         ),
         "a causa tem de nomear o argumento e o comando"
     );
@@ -453,9 +544,6 @@ fn despacho_le_a_chave_do_argumento_que_o_frontend_envia() {
     std::fs::remove_file(&caminho).expect("remover fixture");
 }
 
-/// 6. Um GGUF sintético multi-bloco (1 MiB, 16 leituras de 64 KiB): valida que
-///    o streaming incremental produz exactamente o mesmo digest que o núcleo
-///    one-shot e reporta o tamanho completo em `bytes` e `header.available_bytes`.
 #[test]
 fn despacho_multi_bloco_preserva_digest_e_available_bytes() {
     const TOTAL_BYTES: usize = 1024 * 1024;
@@ -476,16 +564,20 @@ fn despacho_multi_bloco_preserva_digest_e_available_bytes() {
 
     let caminho = caminho_temporario("gguf-1mib.bin");
     std::fs::write(&caminho, &bytes).expect("escrever fixture multi-bloco");
-    let caminho = caminho.to_string_lossy().into_owned();
+    let selection = aprovar_fixture(&app, &caminho);
 
     let resposta = invocar(
         &webview,
         "inspect_gguf_model",
-        serde_json::json!({"path": caminho}),
+        serde_json::json!({"handle": selection.handle}),
     )
     .expect("ficheiro multi-bloco legível é sucesso no IPC");
 
-    assert_eq!(resposta["path"].as_str(), Some(caminho.as_str()));
+    assert_eq!(resposta["handle"].as_str(), Some(selection.handle.as_str()));
+    assert_eq!(
+        resposta["path"].as_str(),
+        Some(selection.display_name.as_str())
+    );
     assert_eq!(resposta["bytes"].as_u64(), Some(TOTAL_BYTES as u64));
     assert_eq!(
         resposta["digest_hex"].as_str(),
@@ -510,9 +602,6 @@ fn despacho_multi_bloco_preserva_digest_e_available_bytes() {
 const IPC_GGUF_ATTESTATION_JSON: &str = r#"{"payload_b64":"R0dVRgMAAAABAAAAAAAAAAIAAAAAAAAAqrvM3Q==","payload_sha256_hex":"a55ef674ce3d379bbfe58c512d000f5379234a7353895221b30028df5e1a02fb","merkle_leaf_index":1,"merkle_tree_size":3,"merkle_proof_hex":"2f4cb6916fa42005660d363b5da123f6afda6e64f0297462c1e61352215d5ac9288d5fe50b01d49b25c1610e3979545e7795403e825a0e7031aafbd811b7cf4b","merkle_root_hex":"805bc1a03715dd31fcb0414d77264509e0e1fccb081a3184cdf38be8852bb54b","signer_public_key_hex":"d54207da194977dcf46adbfec2bc2e75b52d5a8a42184fedfdc00024f0e3e8da","signature_hex":"a2b0f6ec682e2b20a785598ed17c3599a9bdfc12fd797484b75f3e3afff0d2f1dc9535b76aa0d9c174bdbc6a2878f41bd213634593e8579cc5a6706cae756509","witnesses":[{"public_key_hex":"511c34a1a2cb521df16bb246b8de8e7997ce235c7e76b22a3d7503a24819dd8a","signature_hex":"b9e1b7760070972381f26ae104b58de1c8b336320b16daa4aad3bb923f1840da4afedc42a43501a42b719b8c0ed599127eab06e9459dd241ec6ddeb4e0aa6707"},{"public_key_hex":"31debe55d37c722768b137131caa6087080b2e0b60b94bd785d14575cfa498bc","signature_hex":"78ab24b5438b4bb61c9ff9448b82a7a62e77720298529abd454ac3aa9e1d3cc0771ba15dd405ff3e3f9aa4230958e58ff43d52c66f9f46a11ee173260bcd8d09"}],"quorum_threshold":2}"#;
 const IPC_GGUF_TRUST_ROOT_JSON: &str = r#"["d54207da194977dcf46adbfec2bc2e75b52d5a8a42184fedfdc00024f0e3e8da","511c34a1a2cb521df16bb246b8de8e7997ce235c7e76b22a3d7503a24819dd8a","31debe55d37c722768b137131caa6087080b2e0b60b94bd785d14575cfa498bc"]"#;
 
-/// 7. Despacho IPC de `verify_model_attestation` para o caminho feliz:
-///    valida o registo em `registar_comandos`, o mapeamento camelCase dos
-///    argumentos (`attestationJson`, `trustRootJson`) e o JSON do relatório.
 #[test]
 fn despacho_verify_model_attestation_caminho_feliz() {
     let app = app_de_teste();
@@ -520,13 +609,13 @@ fn despacho_verify_model_attestation_caminho_feliz() {
 
     let caminho = caminho_temporario("gguf-atestado.bin");
     std::fs::write(&caminho, bytes_gguf_valido()).expect("escrever fixture");
-    let caminho = caminho.to_string_lossy().into_owned();
+    let selection = aprovar_fixture(&app, &caminho);
 
     let resposta = invocar(
         &webview,
         "verify_model_attestation",
         serde_json::json!({
-            "path": caminho,
+            "handle": selection.handle,
             "attestationJson": IPC_GGUF_ATTESTATION_JSON,
             "trustRootJson": IPC_GGUF_TRUST_ROOT_JSON,
         }),
@@ -551,8 +640,6 @@ fn despacho_verify_model_attestation_caminho_feliz() {
     std::fs::remove_file(&caminho).expect("remover fixture");
 }
 
-/// 8. Despacho IPC de `verify_model_attestation` com modelo divergente:
-///    devolve `Ok` com `ok: false`, `link.ok: false`, `payload_is_model: false`.
 #[test]
 fn despacho_verify_model_attestation_modelo_divergente() {
     let app = app_de_teste();
@@ -563,13 +650,13 @@ fn despacho_verify_model_attestation_modelo_divergente() {
 
     let caminho = caminho_temporario("gguf-divergente-ipc.bin");
     std::fs::write(&caminho, &alterado).expect("escrever fixture");
-    let caminho = caminho.to_string_lossy().into_owned();
+    let selection = aprovar_fixture(&app, &caminho);
 
     let resposta = invocar(
         &webview,
         "verify_model_attestation",
         serde_json::json!({
-            "path": caminho,
+            "handle": selection.handle,
             "attestationJson": IPC_GGUF_ATTESTATION_JSON,
             "trustRootJson": IPC_GGUF_TRUST_ROOT_JSON,
         }),
@@ -585,30 +672,30 @@ fn despacho_verify_model_attestation_modelo_divergente() {
     std::fs::remove_file(&caminho).expect("remover fixture");
 }
 
-/// 9. Despacho IPC de `verify_model_attestation` com ficheiro ausente devolve Err.
 #[test]
 fn despacho_verify_model_attestation_caminho_inexistente_e_erro() {
     let app = app_de_teste();
     let webview = webview_de_teste(&app);
 
-    let caminho = caminho_temporario("nao-existe-verify.bin")
-        .to_string_lossy()
-        .into_owned();
+    let caminho = caminho_temporario("removido-verify.bin");
+    std::fs::write(&caminho, bytes_gguf_valido()).expect("escrever fixture");
+    let selection = aprovar_fixture(&app, &caminho);
+    std::fs::remove_file(&caminho).expect("remover fixture antes da verificação");
 
     let erro = invocar(
         &webview,
         "verify_model_attestation",
         serde_json::json!({
-            "path": caminho,
+            "handle": selection.handle,
             "attestationJson": IPC_GGUF_ATTESTATION_JSON,
             "trustRootJson": IPC_GGUF_TRUST_ROOT_JSON,
         }),
     )
-    .expect_err("caminho ausente tem de ir pelo canal de erro do IPC");
+    .expect_err("arquivo removido tem de ir pelo canal de erro do IPC");
 
     let texto = erro.as_str().expect("erro como string JSON");
     assert!(
-        texto.contains("não foi possível ler"),
+        texto.contains("[ARKHE_GGUF_FILE_NOT_FOUND]") && texto.contains("não foi possível ler"),
         "erro inesperado: {texto}"
     );
 }
